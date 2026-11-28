@@ -23,7 +23,7 @@ class Bot {
     fs.mkdirSync(this.dataDir, { recursive: true });
     this.signer = this.live ? (opts.signer || loadSigner(opts.wif || readKey(cfg))) : null;
     this.address = this.live ? this.signer.getAddress() : 'PAPER';
-    this.paper = { koin: fromK(cfg.paper.startKoin), vhp: 0n, sentVhp: 0n };
+    this.paper = { koin: fromK(cfg.paper.startKoin), vhp: 0n, sentVhp: 0n, tokens: Object.fromEntries(Object.entries(cfg.paper.startTokens || {}).map(([t, v]) => [t, fromK(v)])) };
     this.shadow = new Map(); // paper mode: pool -> {realA, realB, simA, simB}
     this.lastHeight = 0;
     this.lastLoopScan = 0;
@@ -106,6 +106,21 @@ class Bot {
   async spendOp(token, spender, to, value) {
     if (this.guardOn) return this.chain.guardAllowanceOp(this.address, token, spender, to, value);
     return this.chain.approveOp(token, this.address, value, spender);
+  }
+
+  // how much of `token` is worth `koinAmount` KOIN (KoinDX prices); used so a UP loop needs the same real profit as a KOIN loop
+  async inToken(token, koinAmount) {
+    try {
+      const book = await priceBook();
+      const pk = book.get(ADDR.KOIN), pt = book.get(token);
+      if (!pk || !pt) return koinAmount * 1000000n; // unknown price: effectively never
+      return BigInt(Math.ceil(Number(koinAmount) * pk / pt));
+    } catch (e) { return koinAmount * 1000000n; }
+  }
+
+  async tokenBalance(token) {
+    if (!this.live) return (this.paper.tokens || {})[token] || 0n;
+    return this.chain.balance(token, this.address);
   }
 
   unlistedAllowed() {
@@ -228,12 +243,14 @@ class Bot {
         hops.push({ rin: fwd ? r.a : r.b, rout: fwd ? r.b : r.a, fwd, pool: e.p.id, venue: e.p.venue, feeBps: e.p.feeBps, from: e.from, to: e.to });
         reals.push(real);
       }
-      const cap = l.start === 'koin' ? this.spendable(w) : w.vhp;
+      // loops can start from KOIN, or from another token the bot holds (e.g. UP); profit stays in that token
+      const cap = l.start === 'koin' ? this.spendable(w) : l.start === 'vhp' ? w.vhp : await this.tokenBalance(l.start);
       if (cap <= 0n) continue;
       const b = LoopCore.bestSize(hops, hops[0].rin < cap ? hops[0].rin : cap);
-      if (b.profit < fromK(c.minProfitKoin)) continue;
+      const minProfit = l.start === 'koin' ? fromK(c.minProfitKoin) : await this.inToken(l.start, fromK(c.minProfitKoin));
+      if (b.profit < minProfit) continue;
       const plan = this.planSegments(hops, b.amountIn);
-      if (!plan || plan.profit < fromK(c.minProfitKoin)) continue;
+      if (!plan || plan.profit < minProfit) continue;
       if (!best || plan.profit > best.plan.profit) best = { l, hops, reals, b, plan };
     }
     if (!best) return;
@@ -266,9 +283,13 @@ class Bot {
         this.shadowTrade(h.pool, reals[i], h.fwd ? { a: nin, b: nout } : { a: nout, b: nin });
         x = out;
       });
-      if (l.start === 'koin') this.paper.koin += plan.profit; else this.paper.vhp += plan.profit;
+      if (l.start === 'koin') this.paper.koin += plan.profit;
+      else if (l.start === 'vhp') this.paper.vhp += plan.profit;
+      else this.paper.tokens[l.start] = (this.paper.tokens[l.start] || 0n) + plan.profit;
     }
-    this.stats.loops++; this.stats.loopProfit += plan.profit;
+    this.stats.loops++;
+    if (l.start === 'koin') this.stats.loopProfit += plan.profit;
+    else { this.stats.loopProfitOther = this.stats.loopProfitOther || {}; this.stats.loopProfitOther[l.start] = toK(plan.profit) + (this.stats.loopProfitOther[l.start] || 0); }
     if (l.start === 'koin') this.addEarned(plan.profit, 'loop');
     this.log(`LOOP ${pathIds.join('>')} [${info.venues.join('+')}]: ${info.amountIn.toFixed(4)} -> ${info.amountOut.toFixed(4)} (+${info.profit.toFixed(4)})`, info.tx ? { tx: info.tx } : undefined);
     this.record({ kind: 'loop', ...info, round });

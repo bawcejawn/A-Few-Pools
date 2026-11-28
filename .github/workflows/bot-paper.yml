@@ -40,7 +40,7 @@ jobs:
         run: |
           cp config.example.json config.json
           # paper only: also count loops through unlisted tokens (what the Bot Guard unlocks), and go easy on the free public node: check every 5 minutes (every block once it runs on your own node)
-          node -e "const f='config.json',c=require('./'+f);c.loops.includeUnlisted=true;c.pollMs=300000;c.loops.scanEverySec=300;c.heartbeatMin=60;require('fs').writeFileSync(f,JSON.stringify(c,null,2))"
+          node -e "const f='config.json',c=require('./'+f);c.loops.includeUnlisted=true;c.loops.starts=['koin','17t977jJZ7DYKPQsjqtStbpvmde1DditXW'];c.paper.startTokens={'17t977jJZ7DYKPQsjqtStbpvmde1DditXW':100000};c.pollMs=300000;c.loops.scanEverySec=300;c.heartbeatMin=60;require('fs').writeFileSync(f,JSON.stringify(c,null,2))"
           mkdir -p data
           # carry the previous run's pretend balances and moved pools (so the same gap isn't counted twice)
           git fetch -q origin paper-results 2>/dev/null && last=$(git ls-tree --name-only origin/paper-results:runs 2>/dev/null | tail -1) && git show "origin/paper-results:runs/$last/paper-state.json" > data/paper-state.json 2>/dev/null && git show "origin/paper-results:runs/$last/ledger.jsonl" > data/ledger.jsonl 2>/dev/null && echo "carried state from $last" || rm -f data/paper-state.json
