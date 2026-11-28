@@ -230,7 +230,7 @@ class Bot {
     const allow = id => unlistedOk || known(id);
     const cands = LoopCore.findLoops([...koindx, ...own], c.starts, { maxHops: 4, minEdge: 1.003, minUsd: c.minPoolUsd, allowToken: allow })
       .map(l => ({ l, est: LoopCore.estimate(l) })).filter(x => x.est.profit > 0n)
-      .sort((x, y) => (y.est.profit > x.est.profit ? 1 : -1)).slice(0, 12);
+      .sort((x, y) => (x.l.start === 'koin') !== (y.l.start === 'koin') ? (x.l.start === 'koin' ? -1 : 1) : (y.est.profit > x.est.profit ? 1 : -1)).slice(0, 12);
     if (!cands.length) return;
     const w = await this.wallet();
     let best = null;
@@ -251,7 +251,9 @@ class Bot {
       if (b.profit < minProfit) continue;
       const plan = this.planSegments(hops, b.amountIn);
       if (!plan || plan.profit < minProfit) continue;
-      if (!best || plan.profit > best.plan.profit) best = { l, hops, reals, b, plan };
+      // KOIN loops first; loops from other tokens (UP) only when no KOIN loop pays
+      if (best && best.l.start === 'koin' && l.start !== 'koin') continue;
+      if (!best || (l.start === 'koin' && best.l.start !== 'koin') || plan.profit > best.plan.profit) best = { l, hops, reals, b, plan };
     }
     if (!best) return;
     const { l, hops, reals, plan } = best;

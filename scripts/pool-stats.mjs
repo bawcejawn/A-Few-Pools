@@ -55,7 +55,7 @@ async function snapshotPools() {
 async function koindxPairs() {
   const all = [];
   for (let p = 1; p < 12; p++) { const j = await getJson(`https://api.koindx.com/v2/pairs?pageSize=100&page=${p}`); if (!j.result || !j.result.length) break; all.push(...j.result); if (j.result.length < 100) break; }
-  return all.map(p => ({ id: p.id, t0: p.token0.id, s0: p.token0.symbol, t1: p.token1.id, s1: p.token1.symbol, usd: +p.reserveUSD || 0, vol: +p.volumeUSD || 0 }));
+  return all.map(p => ({ id: p.id, t0: p.token0.id, s0: p.token0.symbol, t1: p.token1.id, s1: p.token1.symbol, usd: +p.reserveUSD || 0, vol: +p.volumeUSD || 0, tx: +p.txCount || 0 }));
 }
 
 function appendLine(file, obj, keep = 400) {
@@ -99,9 +99,48 @@ async function scout(pairs) {
   return lines.join('\n');
 }
 
+// UP liquidity planner: where the next UP deposit would earn the most.
+// Per UP pair: trades this week (txCount change), liquidity, and how often the bot's loops went through that pair
+// (from the paper/live ledgers on the paper-results branch). Ranked by trades per $ of liquidity, weighted by loop use.
+const UP = '17t977jJZ7DYKPQsjqtStbpvmde1DditXW';
+async function upPlanner(pairs) {
+  let hist = []; try { hist = fs.readFileSync(path.join(DIR, 'koindx.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l)); } catch (e) {}
+  const weekAgo = hist.filter(h => Date.now() - new Date(h.at).getTime() >= 6.5 * 864e5).pop();
+  const prevTx = weekAgo ? new Map(weekAgo.pairs.map(p => [p.id, p.tx])) : null;
+  // loop usage: count UP-adjacent hops in ledgers from the last 7 days
+  const uses = new Map();
+  try {
+    const { execSync } = await import('node:child_process');
+    execSync('git fetch -q origin paper-results', { stdio: 'ignore' });
+    const runs = execSync('git ls-tree --name-only origin/paper-results:runs').toString().trim().split('\n').slice(-30);
+    for (const r of runs) {
+      let txt = ''; try { txt = execSync(`git show origin/paper-results:runs/${r}/ledger.jsonl`, { stdio: ['ignore', 'pipe', 'ignore'] }).toString(); } catch (e) { continue; }
+      for (const line of txt.trim().split('\n')) {
+        let e; try { e = JSON.parse(line); } catch (x) { continue; }
+        if (e.kind !== 'loop' || Date.now() - new Date(e.t).getTime() > 7 * 864e5) continue;
+        for (let i = 0; i + 1 < e.path.length; i++) if (e.path[i] === UP || e.path[i + 1] === UP) { const o = e.path[i] === UP ? e.path[i + 1] : e.path[i]; uses.set(o, (uses.get(o) || 0) + 1); }
+      }
+    }
+  } catch (e) { /* no ledgers yet */ }
+  const rows = pairs.filter(p => p.t0 === UP || p.t1 === UP).map(p => {
+    const other = p.t0 === UP ? p.t1 : p.t0, sym = p.t0 === UP ? p.s1 : p.s0;
+    const wkTx = prevTx && prevTx.has(p.id) ? Math.max(0, p.tx - prevTx.get(p.id)) : null;
+    const loops = uses.get(other) || 0;
+    return { sym, usd: p.usd, wkTx, loops, score: ((wkTx ?? 0) + 5 * loops) / Math.max(5, p.usd) };
+  }).filter(r => !['vhp', 'VHP', 'KOINDX'].includes(r.sym));
+  rows.sort((a, b) => b.score - a.score);
+  const $ = x => '$' + (+x).toLocaleString('en-US', { maximumFractionDigits: x < 10 ? 2 : 0 });
+  const lines = ['', '**UP liquidity planner** (where your next UP deposit would work hardest):'];
+  if (!rows.length) return lines.concat('- No UP pairs found.').join('\n');
+  lines.push('| Pair | Liquidity | Trades this week | Bot loops through it (7 days) |', '|---|---|---|---|');
+  for (const r of rows.slice(0, 8)) lines.push(`| UP/${r.sym} | ${$(r.usd)} | ${r.wkTx == null ? 'next week' : r.wkTx} | ${r.loops} |`);
+  lines.push('', 'Top of the list = most trading and loop use per dollar of liquidity, so a deposit there earns more fees and lets loops trade bigger. Add both sides at the current price (no KOIN sold).');
+  return lines.join('\n');
+}
+
 async function postIssue(title, body) {
   const token = process.env.GITHUB_TOKEN;
-  if (!token) { console.log(body); return; }
+  if (!token || process.env.DRY === '1') { console.log('(dry run, no issue posted)'); return; }
   const h = { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'content-type': 'application/json' };
   await fetch(`https://api.github.com/repos/${REPO}/issues`, { method: 'POST', headers: h, body: JSON.stringify({ title, body, labels: ['pair-scout'] }) });
 }
@@ -110,10 +149,10 @@ const at = new Date().toISOString();
 const pools = await snapshotPools();
 if (pools) appendLine(path.join(DIR, 'pools.jsonl'), { at, pools });
 const kp = await koindxPairs();
-appendLine(path.join(DIR, 'koindx.jsonl'), { at, pairs: kp.map(p => ({ id: p.id, vol: p.vol, usd: p.usd })) }, 60);
+appendLine(path.join(DIR, 'koindx.jsonl'), { at, pairs: kp.map(p => ({ id: p.id, vol: p.vol, usd: p.usd, tx: p.tx })) }, 60);
 console.log(`snapshot: ${pools ? pools.length : 0} own pools, ${kp.length} KoinDX pairs`);
 if (process.env.SCOUT === '1') {
-  const body = await scout(kp);
+  const body = (await scout(kp)) + '\n' + (await upPlanner(kp));
   await postIssue(`Pair scout ${at.slice(0, 10)}`, body);
   console.log(body);
 }

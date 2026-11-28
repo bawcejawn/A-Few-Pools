@@ -8,6 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       scout: { description: 'Send the pair scout now', type: boolean, default: false }
+      dry: { description: 'Print the scout in the log instead of emailing it', type: boolean, default: false }
 
 permissions:
   contents: write
@@ -30,6 +31,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NOTIFY_USER: bawcejawn
+          DRY: ${{ github.event.inputs.dry == 'true' && '1' || '0' }}
           SCOUT: ${{ github.event.inputs.scout == 'true' && '1' || '0' }}
         run: |
           if [ "$GITHUB_EVENT_NAME" = "schedule" ] && [ "$(date -u +%u)" = "1" ]; then export SCOUT=1; fi
