@@ -33,6 +33,7 @@ class Bot {
     this.stopFile = opts.stopFile || path.join(__dirname, '..', 'STOP');
     this.remotePause = opts.remotePause || (cfg.remotePause === false ? null : new RemotePause((cfg.github && cfg.github.repo) || 'bawcejawn/Koin-chart', this.notifier.token));
     this.stats = { buys: 0, koinSpent: 0n, vhpGot: 0n, loops: 0, loopProfit: 0n, skipped: 0, errors: 0, startedAt: nowIso() };
+    if (!this.live) this.loadPaperState();
   }
 
   log(msg, extra) {
@@ -499,6 +500,23 @@ class Bot {
 
   writeSummary() {
     try { fs.writeFileSync(path.join(this.dataDir, 'summary.json'), JSON.stringify(this.summary(), null, 2)); } catch (e) {}
+    if (!this.live) this.savePaperState();
+  }
+
+  // Paper runs are chained (6-hour runs on GitHub). Carry the pretend balances and the moved pools over,
+  // so a new run doesn't "buy" the same gap again that an earlier run already took.
+  savePaperState() {
+    const big = o => JSON.parse(JSON.stringify(o, (k, v) => typeof v === 'bigint' ? 'n' + v.toString() : v));
+    try { fs.writeFileSync(path.join(this.dataDir, 'paper-state.json'), JSON.stringify(big({ paper: this.paper, shadow: [...this.shadow], stats: this.stats, at: new Date().toISOString() }))); } catch (e) {}
+  }
+  loadPaperState() {
+    const file = path.join(this.dataDir, 'paper-state.json');
+    if (!fs.existsSync(file)) return;
+    try {
+      const un = JSON.parse(fs.readFileSync(file, 'utf8'), (k, v) => typeof v === 'string' && /^n-?\d+$/.test(v) ? BigInt(v.slice(1)) : v);
+      this.paper = un.paper; this.shadow = new Map(un.shadow); Object.assign(this.stats || (this.stats = {}), un.stats);
+      this.carried = un.at;
+    } catch (e) {}
   }
 }
 

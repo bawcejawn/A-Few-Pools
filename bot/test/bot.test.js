@@ -333,3 +333,17 @@ test('reinvesting into a KOIN pool uses only earned KOIN (fees + loop profits), 
   assert.strictEqual(bot.earned, 0n);
   assert.ok(!chain.sent.flat().some(o => o.swap), 'no KOIN sold');
 });
+
+test('paper state carries over to the next run, so the same gap is not counted twice', async () => {
+  const dir = tmp();
+  const chain = mockChain();
+  const a = new Bot(cfg({ paper: { startKoin: 100000 } }), { chain, dataDir: dir, notifier });
+  await a.vhpCheck();
+  assert.strictEqual(a.stats.buys, 1);
+  a.writeSummary();
+  const b = new Bot(cfg({ paper: { startKoin: 100000 } }), { chain, dataDir: dir, notifier });
+  assert.strictEqual(b.stats.buys, 1, 'stats carried');
+  await b.vhpCheck();
+  assert.strictEqual(b.stats.buys, 1, 'no second buy of the same gap');
+  assert.strictEqual(b.paper.koin, a.paper.koin);
+});
