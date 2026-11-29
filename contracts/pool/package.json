@@ -18,5 +18,8 @@
     "as-proto": "npm:@koinos/as-proto@1.0.1",
     "assemblyscript": "0.27.29",
     "koinos-precompiler-as": "^1.7.2"
+  },
+  "dependencies": {
+    "koilib": "^9.4.1"
   }
 }

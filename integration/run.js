@@ -202,6 +202,19 @@ async function main() {
   const held = (await balance(KOIN, POOL)) - poolKoinStart;
   check('pool KOIN balance matches its books', held === koinReserves, { held: k(held), books: k(koinReserves) });
 
+  // the real deploy script (contracts/pool/deploy.js) against this chain: fresh key, upload, initialize(owner)
+  {
+    const { execFileSync } = require('child_process');
+    const dir = path.join(__dirname, '..', 'contracts', 'pool');
+    try { fs.unlinkSync(path.join(dir, 'pool-contract.key')); } catch (e) {}
+    const out1 = execFileSync('node', ['deploy.js', 'keygen'], { cwd: dir, env: { ...process.env, NODE_PATH: path.join(__dirname, 'node_modules') } }).toString();
+    const addr = out1.match(/Contract address: (\w+)/)[1];
+    await send(owner, [[token(KOIN, owner).functions.transfer, { from: owner.address, to: addr, value: (100n * E8).toString() }]]);
+    let ok = false, msg = '';
+    try { msg = execFileSync('node', ['deploy.js', 'deploy', owner.address, RPC], { cwd: dir, env: { ...process.env, NODE_PATH: path.join(__dirname, 'node_modules') } }).toString(); ok = /owned by/.test(msg); } catch (e) { msg = String(e.stdout || e.message); }
+    try { fs.unlinkSync(path.join(dir, 'pool-contract.key')); } catch (e) {}
+    check('deploy.js deploys and hands the contract to the owner', ok, msg.split('\n').slice(-3).join(' ').slice(0, 200));
+  }
   fs.writeFileSync(path.join(__dirname, 'deploy.json'), JSON.stringify({ rpc: RPC, pool: POOL, tokens: tok, koin: KOIN, owner: accounts[0].wif, lp: accounts[1].wif, trader: accounts[2].wif }, null, 2));
   if (!process.env.KEEP_NODE) lk.stopNode();
   const report = { when: new Date().toISOString(), pool: POOL, tokens: tok, koin: KOIN, passed: results.length - failures, failed: failures, results };
