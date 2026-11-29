@@ -81,7 +81,7 @@
   "paused": false,
   "fees": {
     "enabled": true,
-    "claimUsd": 5,
+    "claimUsd": 1,
     "checkEveryMin": 60,
     "compound": true,
     "liquidityWallet": ""

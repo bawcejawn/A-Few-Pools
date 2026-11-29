@@ -460,7 +460,7 @@ class Bot {
     if (!pools.length) return null;
     const usd = pools.reduce((a, p) => a + usdOf(p.tokenA, p.feesA) + usdOf(p.tokenB, p.feesB), 0);
     const weekly = Date.now() - (this.lastClaim || 0) > 7 * 864e5;
-    if (usd < (f.claimUsd ?? 5) && !weekly) return null;
+    if (usd < (f.claimUsd ?? 1) && !weekly) return null;
     const ops = [];
     for (const p of pools) ops.push(await this.chain.claimOp(op.contract, p.tokenA, p.tokenB, this.address));
     const tx = await this.chain.send(this.signer, ops);

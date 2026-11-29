@@ -126,5 +126,5 @@ After you've looked at the first live trades, send the rest of the KOIN to the b
 | `loops.minProfitKoin` | 0.5 | Smallest loop worth running (in KOIN value) |
 | `loops.keepProfitPct` | 50 | A loop cancels unless it keeps at least this share of the expected profit |
 | `loops.includeUnlisted` | false | Route through unlisted tokens too (live: only with the Bot Guard on) |
-| `fees.claimUsd` | 5 | Claim owner fees once they're worth this |
+| `fees.claimUsd` | 1 | Claim owner fees once they're worth this |
 | `fees.liquidityWallet` | | Where reinvested LP shares go |
