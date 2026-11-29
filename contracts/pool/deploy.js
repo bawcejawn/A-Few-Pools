@@ -30,11 +30,15 @@ async function main() {
   signer.provider = provider;
   const bytecode = fs.readFileSync(WASM);
   console.log(`Contract ${signer.address}\nwasm sha256 ${crypto.createHash('sha256').update(bytecode).digest('hex')}\nOwner will be ${owner}`);
+  const rc = Number(await provider.getAccountRc(signer.address));
+  console.log(`Mana available: ${(rc / 1e8).toFixed(2)} KOIN`);
+  if (rc < 5e8) throw new Error('The contract address needs more mana: send it ~50-100 KOIN and wait a minute.');
+  const limit = String(Math.floor(Math.min(rc * 0.9, 2e9)));
   const c = new Contract({ id: signer.address, abi: ABI, provider, signer, bytecode });
-  const dep = await c.deploy({ abi: JSON.stringify(ABI), authorizesCallContract: false, authorizesTransactionApplication: false, authorizesUploadContract: false, rcLimit: '2000000000' });
+  const dep = await c.deploy({ abi: JSON.stringify(ABI), authorizesCallContract: false, authorizesTransactionApplication: false, authorizesUploadContract: false, rcLimit: limit });
   console.log('Upload sent', dep.transaction.id);
   await dep.transaction.wait('byBlock', 120000);
-  const init = await c.functions.initialize({ owner }, { rcLimit: '200000000' });
+  const init = await c.functions.initialize({ owner }, { rcLimit: String(Math.floor(Math.min(Number(await provider.getAccountRc(signer.address)) * 0.9, 2e8))) });
   console.log('Initialize sent', init.transaction.id);
   await init.transaction.wait('byBlock', 120000);
   const got = (await c.functions.get_owner()).result?.value;
