@@ -142,6 +142,7 @@ class Bot {
     const real = await this.chain.reserves(ADDR.VHP_PAIR);
     const r = await this.reserves(ADDR.VHP_PAIR); // a = VHP, b = KOIN
     const edgePct = (Number(r.a) * 0.9975 / Number(r.b) - 1) * 100;
+    this.lastEdge = edgePct;
     if (edgePct < c.minEdgePct) return;
     const w = await this.wallet();
     const cap = this.spendable(w);
@@ -231,6 +232,7 @@ class Bot {
     const cands = LoopCore.findLoops([...koindx, ...own], c.starts, { maxHops: 4, minEdge: 1.003, minUsd: c.minPoolUsd, allowToken: allow })
       .map(l => ({ l, est: LoopCore.estimate(l) })).filter(x => x.est.profit > 0n)
       .sort((x, y) => (x.l.start === 'koin') !== (y.l.start === 'koin') ? (x.l.start === 'koin' ? -1 : 1) : (y.est.profit > x.est.profit ? 1 : -1)).slice(0, 12);
+    this.lastLoopCount = cands.length;
     if (!cands.length) return;
     const w = await this.wallet();
     let best = null;
@@ -364,6 +366,8 @@ class Bot {
       if (h.height === this.lastHeight) return;
       this.lastHeight = h.height;
       await this.vhpCheck();
+      // a quiet bot is a working bot: say what it's watching every 5 minutes
+      this.logEvery('watching', 300e3, `watching: block ${h.height} via ${this.chain.node || '?'} | VHP edge ${this.lastEdge == null ? '?' : this.lastEdge.toFixed(2) + '%'} (buys at ${this.cfg.vhp.minEdgePct}%+) | loops paying now: ${this.lastLoopCount ?? '…'}${this.live ? '' : ' | paper mode'}`);
       await this.loopCheck();
     } catch (e) {
       this.stats.errors++;
