@@ -32,8 +32,8 @@ async function main() {
   console.log(`Contract ${signer.address}\nwasm sha256 ${crypto.createHash('sha256').update(bytecode).digest('hex')}\nOwner will be ${owner}`);
   const rc = Number(await provider.getAccountRc(signer.address));
   console.log(`Mana available: ${(rc / 1e8).toFixed(2)} KOIN`);
-  if (rc < 5e8) throw new Error('The contract address needs more mana: send it ~50-100 KOIN and wait a minute.');
-  const limit = String(Math.floor(Math.min(rc * 0.9, 2e9)));
+  if (rc < 100e8) throw new Error('The contract address needs more mana for the upload: send it ~500 KOIN (it comes back as mana; you can send the leftover KOIN back later).');
+  const limit = String(Math.floor(rc * 0.95)); // a ~65 KB upload uses a lot of mana once; it recharges
   const c = new Contract({ id: signer.address, abi: ABI, provider, signer, bytecode });
   const dep = await c.deploy({ abi: JSON.stringify(ABI), authorizesCallContract: false, authorizesTransactionApplication: false, authorizesUploadContract: false, rcLimit: limit });
   console.log('Upload sent', dep.transaction.id);

@@ -27,9 +27,13 @@ const PINNED = 'ff6e6e153ff2ef1126ba379936f538dc077623feed8a46ff1544f28ec592eb16
   const ans = await new Promise(r => rl.question(`Install the Bot Guard on ${signer.address}? Type YES to continue: `, r));
   rl.close();
   if (ans.trim() !== 'YES') { console.log('Cancelled.'); return; }
+  // Uploading a contract (~65 KB) costs a lot of mana once (it recharges afterwards). Allow up to 95% of what's there.
+  const rc = Number(await provider.getAccountRc(signer.address));
+  console.log(`Mana available: ${(rc / 1e8).toFixed(2)} KOIN (uploading uses part of it once; it recharges over ~5 days)`);
   const c = new Contract({ id: signer.address, abi: ABI, provider, signer, bytecode: bytes });
-  const { transaction } = await c.deploy({ abi: JSON.stringify(ABI), authorizesCallContract: true, authorizesTransactionApplication: true, authorizesUploadContract: true, rcLimit: '1000000000' });
+  const { transaction } = await c.deploy({ abi: JSON.stringify(ABI), authorizesCallContract: true, authorizesTransactionApplication: true, authorizesUploadContract: true, rcLimit: String(Math.floor(rc * 0.95)) });
   console.log('Sent', transaction.id, '- waiting for the block...');
+  try { const used = rc - Number(await provider.getAccountRc(signer.address)); if (used > 0) console.log(`(used about ${(used / 1e8).toFixed(2)} KOIN of mana)`); } catch (e) {}
   await transaction.wait('byBlock', 120000);
   console.log((await chain.guardActive(signer.address)) ? 'Bot Guard is ON.' : 'Sent, but the guard does not show as active yet. Run this again in a minute to check.');
 })().catch(e => { console.error(e.message); process.exit(1); });
