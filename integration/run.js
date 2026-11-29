@@ -211,9 +211,9 @@ async function main() {
     const addr = out1.match(/Contract address: (\w+)/)[1];
     await send(owner, [[token(KOIN, owner).functions.transfer, { from: owner.address, to: addr, value: (100n * E8).toString() }]]);
     let ok = false, msg = '';
-    try { msg = execFileSync('node', ['deploy.js', 'deploy', owner.address, RPC], { cwd: dir, env: { ...process.env, NODE_PATH: path.join(__dirname, 'node_modules') } }).toString(); ok = /owned by/.test(msg); } catch (e) { msg = String(e.stdout || e.message); }
+    try { msg = execFileSync('node', ['deploy.js', 'deploy', owner.address, RPC], { cwd: dir, env: { ...process.env, NODE_PATH: path.join(__dirname, 'node_modules') } }).toString(); ok = /owned by/.test(msg); } catch (e) { msg = String(e.stdout || '') + ' ERR: ' + String(e.stderr || e.message); }
     try { fs.unlinkSync(path.join(dir, 'pool-contract.key')); } catch (e) {}
-    check('deploy.js deploys and hands the contract to the owner', ok, msg.split('\n').slice(-3).join(' ').slice(0, 200));
+    check('deploy.js deploys and hands the contract to the owner', ok, msg.replace(/\s+/g, ' ').slice(-400));
   }
   fs.writeFileSync(path.join(__dirname, 'deploy.json'), JSON.stringify({ rpc: RPC, pool: POOL, tokens: tok, koin: KOIN, owner: accounts[0].wif, lp: accounts[1].wif, trader: accounts[2].wif }, null, 2));
   if (!process.env.KEEP_NODE) lk.stopNode();
