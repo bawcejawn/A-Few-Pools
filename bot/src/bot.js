@@ -234,7 +234,7 @@ class Bot {
     const unlistedOk = this.unlistedAllowed();
     const known = id => listed.has(id) || ownTokens.has(id) || (c.allowTokens || []).includes(id);
     const allow = id => unlistedOk || known(id);
-    const cands = LoopCore.findLoops([...koindx, ...own], c.starts, { maxHops: 4, minEdge: 1.003, minUsd: c.minPoolUsd, allowToken: allow })
+    const cands = LoopCore.findLoops([...koindx, ...own], c.starts, { maxHops: 4, minEdge: c.minCandidateEdge ?? 1.0001, minUsd: c.minPoolUsd, allowToken: allow })
       .map(l => ({ l, est: LoopCore.estimate(l) })).filter(x => x.est.profit > 0n)
       .sort((x, y) => (x.l.start === 'koin') !== (y.l.start === 'koin') ? (x.l.start === 'koin' ? -1 : 1) : (y.est.profit > x.est.profit ? 1 : -1)).slice(0, 12);
     this.lastLoopCount = cands.length;

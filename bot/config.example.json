@@ -13,11 +13,11 @@
   "pollMs": 3000,
   "vhp": {
     "enabled": true,
-    "minEdgePct": 0.1,
+    "minEdgePct": 0.005,
     "slippagePct": 0.5,
     "minTradeKoin": 1,
     "sweepMinVhp": 1,
-    "minGainVhp": 0.5,
+    "minGainVhp": 0.005,
     "alertExtraVhp": 10
   },
   "loops": {
@@ -25,13 +25,14 @@
     "starts": [
       "koin"
     ],
-    "minProfitKoin": 0.5,
+    "minProfitKoin": 0.005,
     "keepProfitPct": 50,
     "includeUnlisted": false,
     "allowTokens": [],
     "minPoolUsd": 1,
     "scanEverySec": 60,
-    "segmentSlippagePct": 0.3
+    "segmentSlippagePct": 0.3,
+    "minCandidateEdge": 1.0001
   },
   "paper": {
     "startKoin": 30000,
