@@ -244,7 +244,9 @@ class Bot {
     const cands = LoopCore.findLoops([...koindx, ...own], c.starts, { maxHops: 4, minEdge: c.minCandidateEdge ?? 1.0001, minUsd: c.minPoolUsd, allowToken: allow })
       .map(l => ({ l, est: LoopCore.estimate(l) })).filter(x => x.est.profit > 0n)
       .sort((x, y) => (x.l.start === 'koin') !== (y.l.start === 'koin') ? (x.l.start === 'koin' ? -1 : 1) : (y.est.profit > x.est.profit ? 1 : -1)).slice(0, 12);
-    this.lastLoopCount = cands.length;
+    // count only loops big enough to take (the rest are below loops.minProfitKoin)
+    this.lastLoopCount = cands.filter(x => x.l.start !== 'koin' || x.est.profit >= fromK(c.minProfitKoin)).length;
+    this.lastLoopBest = cands.length ? toK(cands.filter(x => x.l.start === 'koin').reduce((m, x) => (x.est.profit > m ? x.est.profit : m), 0n)) : 0;
     if (!cands.length) return;
     const w = await this.wallet();
     let best = null;
@@ -381,7 +383,7 @@ class Bot {
       try { await this.sweepVhp(); } catch (e) { this.logEvery('sweep', 120e3, 'VHP send to producer will retry: ' + e.message); }
       await this.vhpCheck();
       // a quiet bot is a working bot: say what it's watching every 5 minutes
-      this.logEvery('watching', 300e3, `watching: block ${h.height} via ${this.chain.node || '?'} | VHP edge ${this.lastEdge == null ? '?' : this.lastEdge.toFixed(2) + '%'} (buys at ${this.cfg.vhp.minEdgePct}%+) | loops paying now: ${this.lastLoopCount ?? '…'}${this.live ? '' : ' | paper mode'}`);
+      this.logEvery('watching', 300e3, `watching: block ${h.height} via ${this.chain.node || '?'} | VHP edge ${this.lastEdge == null ? '?' : this.lastEdge.toFixed(2) + '%'} (buys at ${this.cfg.vhp.minEdgePct}%+) | loops worth taking: ${this.lastLoopCount ?? '…'} (best +${this.lastLoopBest == null ? '?' : this.lastLoopBest.toFixed(4)} KOIN, min ${this.cfg.loops.minProfitKoin})${this.live ? '' : ' | paper mode'}`);
       await this.loopCheck();
     } catch (e) {
       this.stats.errors++;
