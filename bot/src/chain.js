@@ -199,7 +199,9 @@ function makeChain(rpcUrls, verifyUrls = []) {
       return operation;
     },
     // Sign and send ops as one transaction, then wait for the block.
-    async send(signer, ops, maxManaRaw = 500000000n) {
+    // rc_limit is only a ceiling: the chain charges what the transaction really uses. 4-hop loops with the
+    // Bot Guard need more than a plain swap, so allow up to 50 KOIN of mana (or what the bot has).
+    async send(signer, ops, maxManaRaw = 5000000000n) {
       const owner = signer.getAddress();
       const rc = await api.mana(owner);
       const rcLimit = (rc < maxManaRaw ? rc : maxManaRaw).toString();
