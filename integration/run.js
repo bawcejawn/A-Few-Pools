@@ -202,22 +202,24 @@ async function main() {
   const held = (await balance(KOIN, POOL)) - poolKoinStart;
   check('pool KOIN balance matches its books', held === koinReserves, { held: k(held), books: k(koinReserves) });
 
+  fs.writeFileSync(path.join(__dirname, 'deploy.json'), JSON.stringify({ rpc: RPC, pool: POOL, tokens: tok, koin: KOIN, owner: accounts[0].wif, lp: accounts[1].wif, trader: accounts[2].wif }, null, 2));
   // the real deploy script (contracts/pool/deploy.js) against this chain: fresh key, upload, initialize(owner)
   {
     // async: this process produces the local chain's blocks, so it must not block while the script waits
     const execFileP = require('util').promisify(require('child_process').execFile);
-    const execFileSync = async (cmd, args, opts) => (await execFileP(cmd, args, opts)).stdout;
+    const execFileSync = async (cmd, args, opts) => { const r = await execFileP(cmd, args, opts); return String(r.stdout) + String(r.stderr); };
     const dir = path.join(__dirname, '..', 'contracts', 'pool');
     try { fs.unlinkSync(path.join(dir, 'pool-contract.key')); } catch (e) {}
-    const out1 = await execFileSync('node', ['deploy.js', 'keygen'], { cwd: dir, env: { ...process.env, NODE_PATH: path.join(__dirname, 'node_modules') } }).toString();
-    const addr = out1.match(/Contract address: (\w+)/)[1];
+    const out1 = await execFileSync('node', ['deploy.js', 'keygen'], { cwd: dir, env: { ...process.env, NODE_PATH: path.join(__dirname, 'node_modules') } });
+    const m1 = String(out1).match(/Contract address: (\w+)/);
+    if (!m1) throw new Error('deploy.js keygen said: ' + String(out1).slice(0, 300));
+    const addr = m1[1];
     await send(owner, [[token(KOIN, owner).functions.transfer, { from: owner.address, to: addr, value: (100n * E8).toString() }]]);
     let ok = false, msg = '';
-    try { msg = await execFileSync('node', ['deploy.js', 'deploy', owner.address, RPC], { cwd: dir, env: { ...process.env, NODE_PATH: path.join(__dirname, 'node_modules') } }).toString(); ok = /owned by/.test(msg); } catch (e) { msg = String(e.stdout || '') + ' ERR: ' + String(e.stderr || e.message); }
+    try { msg = await execFileSync('node', ['deploy.js', 'deploy', owner.address, RPC], { cwd: dir, env: { ...process.env, NODE_PATH: path.join(__dirname, 'node_modules') } }); ok = /owned by/.test(msg); } catch (e) { msg = String(e.stdout || '') + ' ERR: ' + String(e.stderr || e.message); }
     try { fs.unlinkSync(path.join(dir, 'pool-contract.key')); } catch (e) {}
     check('deploy.js deploys and hands the contract to the owner', ok, msg.replace(/\s+/g, ' ').slice(-400));
   }
-  fs.writeFileSync(path.join(__dirname, 'deploy.json'), JSON.stringify({ rpc: RPC, pool: POOL, tokens: tok, koin: KOIN, owner: accounts[0].wif, lp: accounts[1].wif, trader: accounts[2].wif }, null, 2));
   if (!process.env.KEEP_NODE) lk.stopNode();
   const report = { when: new Date().toISOString(), pool: POOL, tokens: tok, koin: KOIN, passed: results.length - failures, failed: failures, results };
   fs.writeFileSync(path.join(__dirname, 'report.json'), JSON.stringify(report, null, 2));
