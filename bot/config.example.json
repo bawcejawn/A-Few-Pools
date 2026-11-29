@@ -34,7 +34,10 @@
     "scanEverySec": 60,
     "segmentSlippagePct": 0.3,
     "minCandidateEdge": 1.0001,
-    "loopManaKoin": 200
+    "loopManaKoin": 0,
+    "everyBlock": "auto",
+    "watchLoops": 60,
+    "nearEdge": 0.995
   },
   "paper": {
     "startKoin": 30000,

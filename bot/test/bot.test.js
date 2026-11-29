@@ -357,3 +357,27 @@ test('small VHP edge (0.43%): still buys the best size, ending at the burn rate'
   const after = (Number(r.a) * 0.9975 / Number(r.b) - 1) * 100;
   assert.ok(after < 0.05 && after > -0.05, 'pool left at ~the burn rate: ' + after);
 });
+
+test('every-block loops: a loop the (stale) API shows as a loss is re-priced from the node and taken', async () => {
+  const X = '1Xtokenxxxxxxxxxxxxxxxxxxxxxxxxxx';
+  // API (stale): koin/X 1:1 in both pools -> loses the fees. Chain (now): pool B moved, X is cheap in pool A.
+  const api = { result: [
+    { id: 'PA', token0: { id: 'koin', decimals: 8 }, token1: { id: X, decimals: 8 }, reserve0: '10000', reserve1: '10000', reserveUSD: '1000' },
+    { id: 'PB', token0: { id: 'koin', decimals: 8 }, token1: { id: X, decimals: 8 }, reserve0: '10000', reserve1: '10000', reserveUSD: '1000' },
+  ] };
+  const origFetch = global.fetch;
+  global.fetch = async url => ({ ok: true, json: async () => (String(url).includes('tokens.koindx') ? { tokens: [{ address: X }, { address: 'koin' }] } : api) });
+  try {
+    const run = async rpc => {
+      const chain = mockChain();
+      chain.reserves = async id => (id === 'PA' ? { a: 10000n * E8, b: 10500n * E8 } : { a: 10500n * E8, b: 10000n * E8 });
+      chain.token0 = async () => ADDR.KOIN;
+      chain.ownPools = async () => [];
+      const bot = new Bot(cfg({ rpc, loops: { ...cfg().loops, enabled: true, starts: ['koin'], minProfitKoin: 0.001, scanEverySec: 60, minPoolUsd: 1 }, paper: { startKoin: 100000 } }), { chain, dataDir: tmp(), notifier });
+      await bot.loopCheck();
+      return bot.stats.loops;
+    };
+    assert.ok(await run(['http://127.0.0.1:8080']) >= 1, 'own node first: re-priced every block and taken');
+    assert.strictEqual(await run(['https://api.koinos.io']), 0, 'public node: only the API view (no loop)');
+  } finally { global.fetch = origFetch; }
+});
