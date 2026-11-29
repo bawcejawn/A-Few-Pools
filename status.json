@@ -1,15 +1,15 @@
 {
-  "at": "2026-11-29T20:27:17.532Z",
-  "mode": "paper",
-  "address": "PAPER",
+  "at": "2026-11-29T20:42:29.109Z",
+  "mode": "live",
+  "address": "17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ",
   "producer": "1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd",
   "paused": false,
-  "koin": 30000,
+  "koin": 500,
   "vhp": 0,
-  "mana": 30000,
+  "mana": 453.96426187,
   "node": {
-    "height": 41497595,
-    "lagSec": -2,
+    "height": 41497882,
+    "lagSec": 5,
     "url": "http://127.0.0.1:8080"
   },
   "today": {
@@ -21,7 +21,7 @@
     "loopProfit": 0
   },
   "totals": {
-    "since": "2026-11-29T20:27:02.513Z",
+    "since": "2026-11-29T20:42:13.702Z",
     "buys": 0,
     "koinSpent": 0,
     "vhpGot": 0,
@@ -31,8 +31,6 @@
     "skipped": 0,
     "errors": 0,
     "refills": 0,
-    "refilledKoin": 0,
-    "paperKoin": 30000,
-    "paperVhpSent": 0
+    "refilledKoin": 0
   }
 }
