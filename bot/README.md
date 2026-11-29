@@ -1,57 +1,130 @@
 # Koin-chart trading bot (Windows)
 
-What it does, every Koinos block (~3 seconds):
+What it does, every Koinos block (~3 seconds) once it runs on your PC:
 
-1. **Buys VHP below burn.** When the KoinDX VHP/KOIN pool gives at least **1% more VHP than burning**, it swaps the amount of KOIN that gives the **most extra VHP** (limited by what's available above the **100 KOIN reserve**). The trade carries a minimum: it can never get less VHP than burning would. Then it sends **all VHP to your producer address** `1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd`.
-2. **Runs loop trades** through KoinDX (tokens on KoinDX's official list only, by default). Each loop is one transaction with a minimum return above what goes in. It either makes money or doesn't happen (a cancelled try only uses some mana, which recharges).
-3. **Warns when the balance is low** (below 150 KOIN by default) in its log. The GitHub alert workflow also emails you (see the main README).
+1. **Buys VHP below burn.** When the KoinDX VHP/KOIN pool gives at least **1% more VHP than burning**, it buys the amount that gives the **most extra VHP** (never more than what's spendable above the **100 KOIN reserve** and the mana reserve). Every buy carries an on-chain minimum: it can never get less VHP than burning. All VHP goes straight to your **producer address**.
+2. **Runs loops**: KOIN first, biggest margin first, down to no margin; then loops from other tokens it holds (UP). One transaction per loop with an on-chain minimum above what goes in: it makes money or it doesn't happen.
+3. **Claims and reinvests your 10% owner fees** once they pass $5 (only earned KOIN goes into pools; KOIN is never sold except into VHP above the burn rate). LP shares go to your **liquidity wallet**.
+4. **Emails you** (through GitHub) for: the 8 AM daily summary, top-up needed, a VHP buy that wants more KOIN than the bot has, low mana, and the monthly proof report.
 
-It starts in **paper mode**: it reads the real chain and logs what it *would* do, without signing anything.
+Safety: Bot Guard (only the exact amount the bot approves per trade can leave its address), checks every trade's pools against your other nodes, single-instance lock, STOP file / pause from your phone.
 
-## One-time setup
+---
 
-1. Install **Node.js 20 or newer** from https://nodejs.org (the LTS installer).
-2. Download this repo (green **Code** button → **Download ZIP**, then unzip), or `git clone` it.
-3. Open **Command Prompt** in the `bot` folder and run:
+## Sunday night setup (about 45 minutes)
+
+Do these in order. Each step says what you should see.
+
+### 1. Your node's API
+In the folder where your Koinos node lives (the one with `docker-compose.yml` and `.env`), open PowerShell (Shift + right-click → "Open PowerShell window here"):
+```
+docker compose ps
+```
+Look for a line with **jsonrpc** and a port like `0.0.0.0:8080->8080` (or `127.0.0.1:8080`). Send me that output.
+- No jsonrpc line? Open `.env` in Notepad, find `COMPOSE_PROFILES=` and add `jsonrpc` (for example `COMPOSE_PROFILES=block_producer,jsonrpc`), save, then run `docker compose up -d`.
+- Test it: open http://127.0.0.1:8080 in a browser. Any answer (even an error page) means it's up.
+- Your other two nodes: same check; note each one's port. Nothing needs to be opened on your router.
+
+### 2. Install and get the bot files
+1. Install **Node.js 20 or newer** (LTS) from https://nodejs.org.
+2. Download this repo (green **Code** button → **Download ZIP**) and unzip it somewhere permanent, e.g. `C:\koin-chart`.
+3. In `C:\koin-chart\bot`, open Command Prompt and run:
    ```
    npm install
    copy config.example.json config.json
    ```
-4. Paper test (safe, no wallet needed):
+
+### 3. Wallets (all separate)
+| Wallet | Made where | Purpose |
+|---|---|---|
+| Producer (`1DAHm…Brd`) | already yours | only receives VHP |
+| Owner/admin | Kondor, new account | owns the pool contract, creates pools |
+| Liquidity | Kondor, new account | holds your pool shares |
+| Bot | `npm run keygen` (below) | runs everything |
+
+```
+npm run keygen
+```
+It prints the **bot address** and saves its key in `bot.key`.
+
+### 4. Settings (`config.json`, open in Notepad)
+- `"rpc"`: your main node first, the public nodes after it, e.g. `["http://127.0.0.1:8080", "https://api.koinos.io", "https://api.koinosblocks.com"]`
+- `"verifyRpc"`: your other two nodes, e.g. `["http://127.0.0.1:8081", "http://127.0.0.1:8082"]` (every trade is cross-checked against these)
+- `"pollMs"`: `3000` (every block, it's your own node now)
+- `"fees"` → `"liquidityWallet"`: your liquidity wallet address
+- `"github"` → `"token"`: the GitHub token from step 5
+- Leave `"mode": "paper"` for now.
+
+### 5. GitHub token (so the bot can email you)
+github.com → your picture → **Settings** → **Developer settings** → **Personal access tokens** → **Fine-grained tokens** → **Generate new token**:
+- Name: `koin-chart bot`, expiration: 1 year
+- Repository access: **Only select repositories** → `Koin-chart`
+- Permissions → Repository → **Contents: Read and write** (nothing else)
+Copy the token into `config.json` → `github.token`. It only lets the bot post to this one repo.
+
+### 6. Fund the bot, turn on the guard, back up
+1. Send **a few hundred KOIN** to the bot address from your wallet. (New KOIN arrives with little mana; it recharges over ~5 days, so fund early.)
+2. Turn on the Bot Guard (once):
    ```
-   npm start
+   install-guard.bat
    ```
-   Leave it running. Trades it would make go to `data\ledger.jsonl`, the full log to `data\bot.log`, and an hourly `data\summary.json`.
-
-## Going live
-
-1. Create the bot's own wallet (never use your main wallet):
+   Type `YES`. It should end with **Bot Guard is ON.**
+3. Back up to your USB stick:
    ```
-   npm run keygen
+   backup-bot.bat
    ```
-   It prints the **bot address** and saves the private key in `bot.key`. **Back up `bot.key` somewhere safe.** Anyone with it controls the bot's KOIN. It's ignored by git and must never be shared.
-2. Send KOIN to the bot address. Keep in mind KOIN can only move once its **mana is charged**, so newly received KOIN becomes spendable over time.
-3. In `config.json` change `"mode": "paper"` to `"mode": "live"`.
-4. `npm start`.
+   Choose a password (12+ characters, keep it in your password manager, not on the USB). Copy the `.kcbak` file from `bot\backups` to the USB stick.
 
-## Keep it running on Windows
+### 7. First live test (small)
+In `config.json` set `"mode": "live"`, then double-click **start-bot.bat**. You should see:
+- `Bot Guard is ON`
+- the bot's balances and node
+Then message me; we'll watch the first VHP buy / loop together. If anything looks wrong: **stop-bot.bat** (or close the window).
 
-Simplest: double-click `start-bot.bat`. It restarts the bot automatically if it ever stops. To start it when Windows boots, open **Task Scheduler** → Create Basic Task → "When the computer starts" → Start a program → `start-bot.bat` (set "Start in" to the `bot` folder).
+### 8. Make it start by itself
+```
+install-autostart.bat
+```
+From now on the bot starts when you log in to Windows (after a restart too). `remove-autostart.bat` undoes it.
 
-## Settings (`config.json`)
+### 9. Deploy the pool contract (in `C:\koin-chart\contracts\pool`)
+```
+npm install
+node deploy.js keygen
+```
+Send ~100 KOIN to the contract address it prints (for mana). Wait a few minutes, then:
+```
+node deploy.js deploy <your owner/admin address>
+```
+It ends with **Done. Pool contract … is owned by …**. Send me the contract address (I switch the pools page on), then move `pool-contract.key` to your USB stick and delete it from the PC.
+
+Then on https://bawcejawn.github.io/Koin-chart/pools.html with the **owner/admin** wallet: create the 5 pools, set auto-claim to the bot address, and from the **liquidity** wallet add the first $100 to each.
+
+### Monday: fill to 30,000
+After you've looked at the first live trades, send the rest of the KOIN to the bot.
+
+---
+
+## Everyday
+
+| To… | Do this |
+|---|---|
+| Stop trading now | `stop-bot.bat` (resume: `resume-bot.bat`) |
+| Pause from your phone | dashboard → **Pause the bot** (opens a GitHub issue; close it to resume) |
+| See how it's doing | https://bawcejawn.github.io/Koin-chart/bot.html |
+| Restore after a PC failure | install Node + repo again, drag the `.kcbak` onto `restore-bot.bat` |
+
+## Settings reference (`config.json`)
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `reserveKoin` | 100 | KOIN always left in the bot wallet |
-| `lowBalanceKoin` | 150 | Log a top-up warning below this |
+| `reserveKoin` | 100 | KOIN always left in the bot |
+| `manaReserveKoin` | 5 | Mana kept back for the next transactions |
+| `lowBalanceKoin` | 10000 | Email below this |
 | `vhp.minEdgePct` | 1.0 | Buy only when the pool beats burning by at least this % |
-| `vhp.slippagePct` | 0.5 | How far the price may move before the trade cancels (never below burn) |
-| `loops.minProfitKoin` | 0.5 | Smallest loop worth running |
+| `vhp.slippagePct` | 0.5 | Price movement allowed before a buy cancels (never below burn) |
+| `loops.minProfitKoin` | 0.5 | Smallest loop worth running (in KOIN value) |
 | `loops.keepProfitPct` | 50 | A loop cancels unless it keeps at least this share of the expected profit |
-| `loops.includeUnlisted` | false | Also route through tokens not on KoinDX's official list (riskier) |
-
-## Safety
-
-- The bot only ever holds what you send it, and VHP leaves for your producer right away.
-- Approvals are for the exact amount of each trade.
-- Every trade has a minimum return; if it isn't met, the transaction cancels and nothing is traded.
+| `loops.includeUnlisted` | false | Route through unlisted tokens too (live: only with the Bot Guard on) |
+| `fees.claimUsd` | 5 | Claim owner fees once they're worth this |
+| `fees.liquidityWallet` | | Where reinvested LP shares go |
