@@ -13,10 +13,12 @@
   "pollMs": 3000,
   "vhp": {
     "enabled": true,
-    "minEdgePct": 1.0,
+    "minEdgePct": 0.1,
     "slippagePct": 0.5,
     "minTradeKoin": 1,
-    "sweepMinVhp": 1
+    "sweepMinVhp": 1,
+    "minGainVhp": 0.5,
+    "alertExtraVhp": 10
   },
   "loops": {
     "enabled": true,

@@ -149,12 +149,17 @@ class Bot {
     const hop = [{ rin: r.b, rout: r.a }];
     const best = LoopCore.bestSize(hop, r.b);
     const amountIn = best.amountIn < cap ? best.amountIn : cap;
-    if (this.live && best.amountIn > cap + E8) {
+    const extra = best.amountIn > cap ? (LoopCore.simulate(hop, best.amountIn) - best.amountIn) - (LoopCore.simulate(hop, cap) - cap) : 0n;
+    // only email about a shortfall when topping up would actually be worth it
+    if (this.live && best.amountIn > cap + E8 && extra >= fromK(c.alertExtraVhp ?? 10)) {
       const short = best.amountIn - cap;
-      const extra = (LoopCore.simulate(hop, best.amountIn) - best.amountIn) - (LoopCore.simulate(hop, cap) - cap);
       this.notifier.send('alert', 'shortfall', `Bot needs ${Math.ceil(toK(short)).toLocaleString('en-US')} more KOIN for a +${edgePct.toFixed(1)}% VHP buy`,
         `The best VHP buy right now is **${toK(best.amountIn).toFixed(2)} KOIN** (edge +${edgePct.toFixed(2)}%), but the bot can spend **${toK(cap).toFixed(2)} KOIN**.\n\nTopping up **${toK(short).toFixed(2)} KOIN** would get about **+${toK(extra).toFixed(2)} more VHP** vs burning. Send KOIN to \`${this.address}\`, or take it yourself: https://bawcejawn.github.io/Koin-chart/#buy`, 2 * 3600e3).catch(() => {});
     }
+    // Buy down to the best size: the pool's own price after the buy ends just above the 1:1 burn, so every
+    // bit of extra VHP is taken. Skip only dust (gain smaller than minGainVhp).
+    const gain = amountIn > 0n ? LoopCore.simulate(hop, amountIn) - amountIn : 0n;
+    if (amountIn >= fromK(c.minTradeKoin) && gain < fromK(c.minGainVhp ?? 0.5)) return;
     if (amountIn < fromK(c.minTradeKoin)) {
       this.stats.skipped++;
       if (!this.live && this.cfg.paper.autoRefill) {

@@ -347,3 +347,13 @@ test('paper state carries over to the next run, so the same gap is not counted t
   assert.strictEqual(b.stats.buys, 1, 'no second buy of the same gap');
   assert.strictEqual(b.paper.koin, a.paper.koin);
 });
+
+test('small VHP edge (0.43%): still buys the best size, ending at the burn rate', async () => {
+  const chain = mockChain({ a: 303807n * E8, b: 301764n * E8 });
+  const bot = new Bot(cfg({ vhp: { ...cfg().vhp, minEdgePct: 0.1, minGainVhp: 0.5 }, paper: { startKoin: 100000 } }), { chain, dataDir: tmp(), notifier });
+  await bot.vhpCheck();
+  assert.strictEqual(bot.stats.buys, 1);
+  const r = await bot.reserves(ADDR.VHP_PAIR);
+  const after = (Number(r.a) * 0.9975 / Number(r.b) - 1) * 100;
+  assert.ok(after < 0.05 && after > -0.05, 'pool left at ~the burn rate: ' + after);
+});
