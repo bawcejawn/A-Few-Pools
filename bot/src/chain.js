@@ -41,9 +41,11 @@ function resilient(provider, tries = 4) {
   provider.call = async (method, params) => {
     let last;
     for (let i = 0; i < Math.max(tries, provider.rpcNodes.length + 1); i++) {
+      const node = provider.currentNodeId;
       try { return await raw(method, params); } catch (e) {
         last = e;
-        if (!TRANSPORT.test(String(e && e.message || e))) throw e; // a real chain error: don't retry
+        // a real chain error (e.g. not enough mana): the node was fine, stay on it
+        if (!TRANSPORT.test(String(e && e.message || e))) { provider.currentNodeId = node; throw e; }
         await sleep(Math.min(8000, 300 * 3 ** i));
       }
     }
@@ -88,6 +90,14 @@ function makeChain(rpcUrls, verifyUrls = []) {
   const api = {
     provider, utils, ADDR,
     async head() {
+      // drift back to your own node (the first one) whenever it is healthy again
+      if (provider.currentNodeId !== 0 && Date.now() - (this._lastPrimaryTry || 0) > 60e3) {
+        this._lastPrimaryTry = Date.now();
+        const was = provider.currentNodeId;
+        provider.currentNodeId = 0;
+        try { const h0 = await provider.getHeadInfo(); if (Date.now() - Number(h0.head_block_time) < 90e3) return { height: Number(h0.head_topology.height), id: h0.head_topology.id, time: Number(h0.head_block_time), node: provider.rpcNodes[0] }; } catch (e) {}
+        provider.currentNodeId = was;
+      }
       let h = await provider.getHeadInfo();
       // a node that stopped syncing still answers; if its head is old, move to the next node
       for (let i = 1; i < provider.rpcNodes.length && Date.now() - Number(h.head_block_time) > 90e3; i++) {
@@ -204,7 +214,10 @@ function makeChain(rpcUrls, verifyUrls = []) {
     async send(signer, ops, maxManaRaw = 5000000000n) {
       const owner = signer.getAddress();
       const rc = await api.mana(owner);
-      const rcLimit = (rc < maxManaRaw ? rc : maxManaRaw).toString();
+      // never reserve more than half the mana for one transaction, so the next one (e.g. sending VHP to the
+      // producer right after a buy) still fits while the first is pending
+      const half = rc / 2n;
+      const rcLimit = (half < maxManaRaw ? half : maxManaRaw).toString();
       const tx = await Transaction.prepareTransaction({ header: { rc_limit: rcLimit, payer: owner }, operations: ops.filter(Boolean) }, provider, owner);
       const signed = await signer.signTransaction(tx);
       const { receipt } = await provider.sendTransaction(signed, true);

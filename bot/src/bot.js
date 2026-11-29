@@ -195,7 +195,7 @@ class Bot {
     this.stats.buys++; this.stats.koinSpent += amountIn; this.stats.vhpGot += out;
     this.log(`BUY VHP: ${info.koinIn.toFixed(4)} KOIN -> ${info.vhpOut.toFixed(4)} VHP (+${info.extraVhp.toFixed(4)} vs burning, edge ${info.edgePct}%)`, info.tx ? { tx: info.tx } : undefined);
     this.record({ kind: 'vhp-buy', ...info });
-    await this.sweepVhp();
+    try { await this.sweepVhp(); } catch (e) { this.log('VHP send to producer will retry next block: ' + e.message); }
   }
 
   // send all VHP to the producer address
@@ -370,6 +370,8 @@ class Bot {
       const h = await this.chain.head();
       if (h.height === this.lastHeight) return;
       this.lastHeight = h.height;
+      // any VHP in the bot goes to the producer (also retries a send that failed earlier)
+      try { await this.sweepVhp(); } catch (e) { this.logEvery('sweep', 120e3, 'VHP send to producer will retry: ' + e.message); }
       await this.vhpCheck();
       // a quiet bot is a working bot: say what it's watching every 5 minutes
       this.logEvery('watching', 300e3, `watching: block ${h.height} via ${this.chain.node || '?'} | VHP edge ${this.lastEdge == null ? '?' : this.lastEdge.toFixed(2) + '%'} (buys at ${this.cfg.vhp.minEdgePct}%+) | loops paying now: ${this.lastLoopCount ?? '…'}${this.live ? '' : ' | paper mode'}`);
