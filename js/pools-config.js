@@ -4,8 +4,8 @@
 window.POOLS_CONFIG = {
   network: 'mainnet',
   rpc: 'https://api.koinos.io',
-  contract: '',            // pool contract address (empty = not deployed yet)
-  owner: '1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd', // shown as the pool operator; the contract itself decides who the owner is
+  contract: '17JXKTCKbhAemkUnU7414frEXBj2X6DebR', // pool contract (deployed 2026-11-29)
+  owner: '1AWBxG97KSXZmeYKRTX8LnCRY9g3R8wjSU', // owner/admin wallet; shown as the pool operator; the contract itself decides who the owner is
   explorer: 'https://koinosblocks.com/tx/',
   tokens: [
     { sym: 'KOIN', id: '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', dec: 8 },
