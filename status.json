@@ -1,15 +1,15 @@
 {
-  "at": "2026-11-29T18:06:06.207Z",
+  "at": "2026-11-29T19:06:06.213Z",
   "mode": "paper",
   "address": "PAPER",
   "producer": "1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd",
   "paused": false,
-  "koin": 6477.27847508,
+  "koin": 6481.25581117,
   "vhp": 0,
-  "mana": 6477.27847508,
+  "mana": 6481.25581117,
   "node": {
-    "height": 41494889,
-    "lagSec": 3,
+    "height": 41496001,
+    "lagSec": 1,
     "url": "https://api.koinosblocks.com"
   },
   "today": {
@@ -17,8 +17,8 @@
     "koinOnVhp": 23536.14340255,
     "extraVhp": 1332.61233949,
     "vhpSent": 24868.75574204,
-    "loops": 3,
-    "loopProfit": 13.42187763
+    "loops": 4,
+    "loopProfit": 17.39921372
   },
   "totals": {
     "since": "2026-11-29T15:06:05.885Z",
@@ -26,13 +26,13 @@
     "koinSpent": 23536.14340255,
     "vhpGot": 24868.75574204,
     "extraVhpVsBurn": 1332.61233949,
-    "loops": 3,
-    "loopProfitKoin": 13.42187763,
+    "loops": 4,
+    "loopProfitKoin": 17.39921372,
     "skipped": 0,
     "errors": 0,
     "refills": 0,
     "refilledKoin": 0,
-    "paperKoin": 6477.27847508,
+    "paperKoin": 6481.25581117,
     "paperVhpSent": 24868.75574204
   }
 }
