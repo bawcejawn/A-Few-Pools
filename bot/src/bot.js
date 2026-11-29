@@ -145,7 +145,11 @@ class Bot {
     this.lastEdge = edgePct;
     if (edgePct < c.minEdgePct) return;
     const w = await this.wallet();
-    const cap = this.spendable(w);
+    // Moving KOIN uses the same amount of mana, and mana takes ~5 days to refill. Loops make KOIN, VHP buys spend it,
+    // so VHP buys leave loopManaKoin of mana untouched for loops (unless the gap is big, vhp.bigEdgePct+).
+    const keep = edgePct >= (c.bigEdgePct ?? 3) ? 0n : fromK(this.cfg.loops.loopManaKoin ?? 200);
+    const capAll = this.spendable(w);
+    const cap = capAll > keep ? capAll - keep : 0n;
     const hop = [{ rin: r.b, rout: r.a }];
     const best = LoopCore.bestSize(hop, r.b);
     const amountIn = best.amountIn < cap ? best.amountIn : cap;
