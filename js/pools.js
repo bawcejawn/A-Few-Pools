@@ -18,6 +18,7 @@
 
   const W = { address: null, bal: {}, mana: 0, busy: false };
   let POOLS = [], OWNER = null, KOIN_USD = 0;
+  const SEEN = {}; // pools seen at least once, by sorted pair
 
   // ---------- helpers ----------
   const fmt = (x, d = 4) => (+x).toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: Math.min(2, d) });
@@ -63,14 +64,18 @@
     if (!pool) { POOLS = []; return; }
     const out = [];
     for (const [a, b] of CFG.pairs) {
+      const key = [a, b].sort().join('/');
+      const keepOld = () => { if (SEEN[key]) out.push(SEEN[key]); };
       try {
         const { result: r } = await pool.functions.get_pool({ token_a: T[a].id, token_b: T[b].id });
-        if (!r || !r.exists) continue;
+        // Pools can never be removed. The public API is several nodes behind one address, and one that is a
+        // block or two behind (or a failed request) can briefly say a new pool doesn't exist: keep what we saw.
+        if (!r || !r.exists) { keepOld(); continue; }
         const A = byId(r.token_a).sym, B = byId(r.token_b).sym;
         const p = { A, B, ra: big(r.reserve_a), rb: big(r.reserve_b), fee: +r.fee_bps, total: big(r.total_shares), ofA: big(r.owner_fees_a), ofB: big(r.owner_fees_b), mine: 0n };
         if (W.address) p.mine = big((await pool.functions.get_shares({ token_a: T[A].id, token_b: T[B].id, account: W.address })).result?.value);
-        out.push(p);
-      } catch (e) { console.warn('get_pool', a, b, e); }
+        out.push(p); SEEN[key] = p;
+      } catch (e) { console.warn('get_pool', a, b, e); keepOld(); }
     }
     POOLS = out;
   }
