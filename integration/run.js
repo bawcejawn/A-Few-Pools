@@ -214,7 +214,7 @@ async function main() {
     const m1 = String(out1).match(/Contract address: (\w+)/);
     if (!m1) throw new Error('deploy.js keygen said: ' + String(out1).slice(0, 300));
     const addr = m1[1];
-    await send(owner, [[token(KOIN, owner).functions.transfer, { from: owner.address, to: addr, value: (100n * E8).toString() }]]);
+    await send(owner, [[token(KOIN, owner).functions.transfer, { from: owner.address, to: addr, value: (1200n * E8).toString() } /* the local chain credits ~10% as mana; mainnet credits it all */]]);
     let ok = false, msg = '';
     try { msg = await execFileSync('node', ['deploy.js', 'deploy', owner.address, RPC], { cwd: dir, env: { ...process.env, NODE_PATH: path.join(__dirname, 'node_modules') } }); ok = /owned by/.test(msg); } catch (e) { msg = String(e.stdout || '') + ' ERR: ' + String(e.stderr || e.message); }
     try { fs.unlinkSync(path.join(dir, 'pool-contract.key')); } catch (e) {}
