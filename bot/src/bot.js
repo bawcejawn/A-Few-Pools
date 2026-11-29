@@ -204,7 +204,8 @@ class Bot {
     if (w.vhp < fromK(this.cfg.vhp.sweepMinVhp)) return;
     const to = this.cfg.producerAddress;
     if (this.live) {
-      const tx = await this.chain.send(this.signer, [await this.chain.transferOp('vhp', this.address, to, w.vhp)]);
+      // a plain transfer needs very little mana: keep its reservation small
+      const tx = await this.chain.send(this.signer, [await this.chain.transferOp('vhp', this.address, to, w.vhp)], 300000000n);
       this.log(`SENT ${toK(w.vhp).toFixed(4)} VHP to producer ${to}`, { tx: tx.id });
       this.record({ kind: 'vhp-sweep', vhp: toK(w.vhp), to, tx: tx.id });
     } else {
