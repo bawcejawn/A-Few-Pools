@@ -80,7 +80,7 @@ test('paper trade moves the shadow pool, so the same edge is not bought twice', 
   assert.equal(bot.stats.buys, 2);
 });
 
-test('live: one transaction approve+swap with minOut >= amountIn, then transfer to the producer only', async () => {
+test('live: one transaction approve+swap+send-to-producer, minOut >= amountIn', async () => {
   const chain = mockChain();
   const bot = new Bot(cfg({ mode: 'live' }), { chain, dataDir: tmp(), notifier, signer: fakeSigner });
   bot.signer = fakeSigner; bot.address = fakeSigner.getAddress();
@@ -89,16 +89,16 @@ test('live: one transaction approve+swap with minOut >= amountIn, then transfer 
   const origSend = chain.send.bind(chain);
   chain.send = async (s, ops) => { const r = await origSend(s, ops); if (ops.some(o => o.kind === 'swap')) chain.wallet.vhp = 500n * E8; return r; };
   await bot.vhpCheck();
-  assert.equal(chain.sent.length, 2);
-  const [swapTx, sweepTx] = chain.sent;
-  assert.deepEqual(swapTx.map(o => o.kind), ['approve', 'swap']);
+  const swapTx = chain.sent[0];
+  assert.deepEqual(swapTx.map(o => o.kind), ['approve', 'swap', 'transfer']);
   const sw = swapTx[1];
   assert.deepEqual(sw.path, ['koin', 'vhp']);
   assert.ok(sw.minOut > sw.amountIn, 'never accepts less than burning');
   assert.equal(sw.amountIn, 900n * E8, 'uses everything above the 100 KOIN reserve');
-  assert.equal(sweepTx[0].kind, 'transfer');
-  assert.equal(sweepTx[0].to, PRODUCER);
-  assert.equal(sweepTx[0].v, 500n * E8);
+  assert.equal(swapTx[2].to, PRODUCER, 'VHP goes to the producer in the same transaction');
+  assert.equal(swapTx[2].v, sw.minOut);
+  // whatever came in above the minimum follows to the producer, never anywhere else
+  assert.ok(chain.sent.slice(1).every(tx => tx.every(o => o.kind === 'transfer' && o.to === PRODUCER)));
 });
 
 test('live: limited by mana, not just balance', async () => {

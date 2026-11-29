@@ -190,6 +190,8 @@ class Bot {
       const ops = [];
       ops.push(await this.spendOp('koin', ADDR.PERIPHERY, ADDR.VHP_PAIR, amountIn));
       ops.push(await this.chain.swapOp(this.address, amountIn, minOut, ['koin', 'vhp']));
+      // same transaction: send the guaranteed minimum straight to the producer (the few VHP above it follow next block)
+      ops.push(await this.chain.transferOp('vhp', this.address, this.cfg.producerAddress, minOut + w.vhp));
       const tx = await this.chain.send(this.signer, ops);
       info.tx = tx.id;
     } else {

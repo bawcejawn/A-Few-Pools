@@ -88,6 +88,22 @@
   const usdOf = (sym, raw) => { const t = T[sym]; const v = fromRaw(raw, t.dec); return t.usd ? v * t.usd : sym === 'KOIN' ? v * KOIN_USD : 0; };
   const poolUsd = p => { const a = usdOf(p.A, p.ra), b = usdOf(p.B, p.rb); return a && b ? a + b : (a || b) * 2; };
 
+  // KoinDX market prices (USD) per token, from each token's deepest KoinDX pair. Used to start a new pool at
+  // the market price: starting off-price would let the first arbitrage trade take value from your deposit.
+  let MARKET = {};
+  async function loadMarket() {
+    try {
+      const all = [];
+      for (let pg = 1; pg < 12; pg++) { const j = await (await fetch(`https://api.koindx.com/v2/pairs?pageSize=100&page=${pg}`)).json(); if (!j.result || !j.result.length) break; all.push(...j.result); if (j.result.length < 100) break; }
+      const best = {};
+      for (const p of all) for (const [t, r] of [[p.token0.id, +p.reserve0], [p.token1.id, +p.reserve1]]) {
+        const u = +p.reserveUSD; const id = t === 'koin' ? T.KOIN.id : t;
+        if (r > 0 && u > ((best[id] || {}).liq || 0)) best[id] = { px: u / 2 / r, liq: u };
+      }
+      MARKET = Object.fromEntries(CFG.tokens.map(t => [t.sym, best[t.id] ? best[t.id].px : 0]));
+    } catch (e) { MARKET = {}; }
+  }
+
   // ---------- render ----------
   function renderPools() {
     const body = $('pBody');
@@ -217,7 +233,17 @@
     if (!CONTRACT || !s) { go.textContent = CONTRACT ? 'Choose a pool' : 'Opening soon'; go.disabled = true; return; }
     $('lB').readOnly = !s.first;
     if (!s.first) $('lB').value = s.b ? String(fromRaw(s.b, T[s.p.B].dec)) : '';
-    $('lBNote').textContent = s.first ? 'First deposit sets the price' : 'Matched to the pool ratio';
+    const pa = MARKET[s.p.A], pb = MARKET[s.p.B];
+    if (s.first && pa && pb && document.activeElement !== $('lB') && $('lA').value) {
+      // first deposit: fill the other side at the KoinDX market price
+      const v = (parseFloat($('lA').value) * pa / pb).toFixed(T[s.p.B].dec).replace(/\.?0+$/, '');
+      if (v !== $('lB').value) { $('lB').value = v; return renderAdd(); }
+    }
+    const usdA = s.a && pa ? fromRaw(s.a, T[s.p.A].dec) * pa : 0, usdB = s.b && pb ? fromRaw(s.b, T[s.p.B].dec) * pb : 0;
+    $('lBNote').textContent = s.first
+      ? (pa && pb ? `First deposit sets the price: filled at the KoinDX price (1 ${s.p.A} = ${fmt(pa / pb, 8)} ${s.p.B})` : 'First deposit sets the price')
+      : 'Matched to the pool ratio';
+    if (usdA || usdB) $('lABal').textContent += `  ·  about ${usd(usdA)} + ${usd(usdB)}`;
     $('lABal').textContent = W.address ? `Balance: ${fmt(fromRaw(W.bal[s.p.A] || 0n, T[s.p.A].dec), 6)}` : '';
     $('lBBal').textContent = W.address ? `Balance: ${fmt(fromRaw(W.bal[s.p.B] || 0n, T[s.p.B].dec), 6)}` : '';
     const share = s.minted && s.p.total ? Number(s.minted) / Number(s.p.total + s.minted) * 100 : (s.first ? 100 : 0);
@@ -404,7 +430,7 @@
     $('feeBody').onclick = e => { const b = e.target.closest('[data-claim]'); if (b) guarded(doClaim)(b.dataset.claim); };
     let saved = null; try { saved = localStorage.getItem('kc-wallet'); } catch (e) {}
     if (saved) W.address = saved;
-    renderActs(); renderAll(); refresh().then(renderStats);
+    renderActs(); renderAll(); loadMarket().then(renderAdd); refresh().then(renderStats);
     setInterval(refresh, 20000);
   });
 
