@@ -64,6 +64,7 @@ function dailyReport(ledgerFile, summary, extra = {}) {
     `| VHP sent to producer | ${fmt(sum('vhp-sweep', 'vhp'))} |`,
     `| Loops | ${loops} (**+${fmt(loopProfit)}** KOIN) |`,
     `| Net KOIN (loops − VHP buys) | ${fmt(loopProfit - koinIn)} |`,
+    `| Mana used by trades | ${fmt(rows.reduce((a, r) => a + (+r.manaUsed || 0), 0))} KOIN (refills by itself) |`,
     `| Top-ups needed | ${n('paper-refill') + n('topup-needed')} |`,
     `| Skipped (sources disagreed) | ${n('verify-fail')} |`,
   ];

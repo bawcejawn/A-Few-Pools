@@ -194,6 +194,7 @@ class Bot {
       ops.push(await this.chain.transferOp('vhp', this.address, this.cfg.producerAddress, minOut + w.vhp));
       const tx = await this.chain.send(this.signer, ops);
       info.tx = tx.id;
+      if (tx.receipt && tx.receipt.rc_used) info.manaUsed = toK(BigInt(tx.receipt.rc_used));
     } else {
       this.paper.koin -= amountIn; this.paper.vhp += out;
       this.shadowTrade(ADDR.VHP_PAIR, real, { a: r.a - out, b: r.b + amountIn });
@@ -245,10 +246,15 @@ class Bot {
       .map(l => ({ l, est: LoopCore.estimate(l) })).filter(x => x.est.profit > 0n)
       .sort((x, y) => (x.l.start === 'koin') !== (y.l.start === 'koin') ? (x.l.start === 'koin' ? -1 : 1) : (y.est.profit > x.est.profit ? 1 : -1)).slice(0, 12);
     // count only loops big enough to take (the rest are below loops.minProfitKoin)
-    this.lastLoopCount = cands.filter(x => x.l.start !== 'koin' || x.est.profit >= fromK(c.minProfitKoin)).length;
+    this.lastLoopCount = cands.filter(x => x.l.start !== 'koin' || x.est.profit >= fromK(this.lastLoopMin ?? c.minProfitKoin)).length;
     this.lastLoopBest = cands.length ? toK(cands.filter(x => x.l.start === 'koin').reduce((m, x) => (x.est.profit > m ? x.est.profit : m), 0n)) : 0;
     if (!cands.length) return;
     const w = await this.wallet();
+    // Each loop costs ~3.5-6 KOIN of mana (measured on mainnet), refilled for free over ~5 days. With plenty of
+    // mana, take even tiny loops; as mana gets scarce, only bigger ones, so mana is there for VHP buys.
+    const manaShare = w.koin > 0n ? Number(w.mana) / Number(w.koin) : 0;
+    const floorK = fromK(Math.max(c.minProfitKoin, manaShare >= 0.5 ? 0 : manaShare >= 0.2 ? 0.01 : 0.05));
+    this.lastLoopMin = toK(floorK);
     let best = null;
     for (const { l } of cands) {
       const hops = [], reals = [];
@@ -263,7 +269,7 @@ class Bot {
       const cap = l.start === 'koin' ? this.spendable(w) : l.start === 'vhp' ? w.vhp : await this.tokenBalance(l.start);
       if (cap <= 0n) continue;
       const b = LoopCore.bestSize(hops, hops[0].rin < cap ? hops[0].rin : cap);
-      const minProfit = l.start === 'koin' ? fromK(c.minProfitKoin) : await this.inToken(l.start, fromK(c.minProfitKoin));
+      const minProfit = l.start === 'koin' ? floorK : await this.inToken(l.start, floorK);
       if (b.profit < minProfit) continue;
       const plan = this.planSegments(hops, b.amountIn);
       if (!plan || plan.profit < minProfit) continue;
@@ -292,6 +298,7 @@ class Bot {
       }
       const tx = await this.chain.send(this.signer, ops);
       info.tx = tx.id;
+      if (tx.receipt && tx.receipt.rc_used) info.manaUsed = toK(BigInt(tx.receipt.rc_used));
     } else {
       // move each pool in the shadow book
       let x = plan.amountIn;
@@ -383,7 +390,7 @@ class Bot {
       try { await this.sweepVhp(); } catch (e) { this.logEvery('sweep', 120e3, 'VHP send to producer will retry: ' + e.message); }
       await this.vhpCheck();
       // a quiet bot is a working bot: say what it's watching every 5 minutes
-      this.logEvery('watching', 300e3, `watching: block ${h.height} via ${this.chain.node || '?'} | VHP edge ${this.lastEdge == null ? '?' : this.lastEdge.toFixed(2) + '%'} (buys at ${this.cfg.vhp.minEdgePct}%+) | loops worth taking: ${this.lastLoopCount ?? '…'} (best +${this.lastLoopBest == null ? '?' : this.lastLoopBest.toFixed(4)} KOIN, min ${this.cfg.loops.minProfitKoin})${this.live ? '' : ' | paper mode'}`);
+      this.logEvery('watching', 300e3, `watching: block ${h.height} via ${this.chain.node || '?'} | VHP edge ${this.lastEdge == null ? '?' : this.lastEdge.toFixed(2) + '%'} (buys at ${this.cfg.vhp.minEdgePct}%+) | loops worth taking: ${this.lastLoopCount ?? '…'} (best +${this.lastLoopBest == null ? '?' : this.lastLoopBest.toFixed(4)} KOIN, min ${this.lastLoopMin ?? this.cfg.loops.minProfitKoin})${this.live ? '' : ' | paper mode'}`);
       await this.loopCheck();
     } catch (e) {
       this.stats.errors++;
