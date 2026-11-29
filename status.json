@@ -1,5 +1,5 @@
 {
-  "at": "2026-11-29T12:25:51.251Z",
+  "at": "2026-11-29T13:25:51.332Z",
   "mode": "paper",
   "address": "PAPER",
   "producer": "1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd",
@@ -8,7 +8,7 @@
   "vhp": 0,
   "mana": 11076.76276308,
   "node": {
-    "height": 41488259,
+    "height": 41489434,
     "lagSec": -5,
     "url": "https://api.koinosblocks.com"
   },
