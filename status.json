@@ -1,16 +1,16 @@
 {
-  "at": "2026-11-29T20:53:17.669Z",
+  "at": "2026-11-29T20:55:30.918Z",
   "mode": "live",
   "address": "17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ",
   "producer": "1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd",
   "paused": false,
   "koin": 100,
   "vhp": 412.12132382,
-  "mana": 34.72317192,
+  "mana": 34.75547516,
   "node": {
-    "height": 41498086,
-    "lagSec": 6,
-    "url": "https://api.koinosblocks.com"
+    "height": 41498137,
+    "lagSec": 0,
+    "url": "http://127.0.0.1:8080"
   },
   "today": {
     "buys": 1,
@@ -21,15 +21,15 @@
     "loopProfit": 10.932632539999998
   },
   "totals": {
-    "since": "2026-11-29T20:53:01.926Z",
-    "buys": 1,
-    "koinSpent": 410.93263254,
-    "vhpGot": 412.12132382,
-    "extraVhpVsBurn": 1.18869128,
+    "since": "2026-11-29T20:55:15.863Z",
+    "buys": 0,
+    "koinSpent": 0,
+    "vhpGot": 0,
+    "extraVhpVsBurn": 0,
     "loops": 0,
     "loopProfitKoin": 0,
-    "skipped": 1,
-    "errors": 1,
+    "skipped": 5,
+    "errors": 0,
     "refills": 0,
     "refilledKoin": 0
   }
