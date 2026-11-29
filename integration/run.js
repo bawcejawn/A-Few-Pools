@@ -204,14 +204,16 @@ async function main() {
 
   // the real deploy script (contracts/pool/deploy.js) against this chain: fresh key, upload, initialize(owner)
   {
-    const { execFileSync } = require('child_process');
+    // async: this process produces the local chain's blocks, so it must not block while the script waits
+    const execFileP = require('util').promisify(require('child_process').execFile);
+    const execFileSync = async (cmd, args, opts) => (await execFileP(cmd, args, opts)).stdout;
     const dir = path.join(__dirname, '..', 'contracts', 'pool');
     try { fs.unlinkSync(path.join(dir, 'pool-contract.key')); } catch (e) {}
-    const out1 = execFileSync('node', ['deploy.js', 'keygen'], { cwd: dir, env: { ...process.env, NODE_PATH: path.join(__dirname, 'node_modules') } }).toString();
+    const out1 = await execFileSync('node', ['deploy.js', 'keygen'], { cwd: dir, env: { ...process.env, NODE_PATH: path.join(__dirname, 'node_modules') } }).toString();
     const addr = out1.match(/Contract address: (\w+)/)[1];
     await send(owner, [[token(KOIN, owner).functions.transfer, { from: owner.address, to: addr, value: (100n * E8).toString() }]]);
     let ok = false, msg = '';
-    try { msg = execFileSync('node', ['deploy.js', 'deploy', owner.address, RPC], { cwd: dir, env: { ...process.env, NODE_PATH: path.join(__dirname, 'node_modules') } }).toString(); ok = /owned by/.test(msg); } catch (e) { msg = String(e.stdout || '') + ' ERR: ' + String(e.stderr || e.message); }
+    try { msg = await execFileSync('node', ['deploy.js', 'deploy', owner.address, RPC], { cwd: dir, env: { ...process.env, NODE_PATH: path.join(__dirname, 'node_modules') } }).toString(); ok = /owned by/.test(msg); } catch (e) { msg = String(e.stdout || '') + ' ERR: ' + String(e.stderr || e.message); }
     try { fs.unlinkSync(path.join(dir, 'pool-contract.key')); } catch (e) {}
     check('deploy.js deploys and hands the contract to the owner', ok, msg.replace(/\s+/g, ' ').slice(-400));
   }
