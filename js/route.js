@@ -406,7 +406,7 @@
       const gap = best.out - r.out;
       const tag = i === 0 ? ' <span class="tag best">Most ' + esc(T0.sym) + '</span>' : ` <span class="tag">${gap / best.out < 0.0005 ? 'about the same' : fmt(gap) + ' ' + esc(T0.sym) + ' less'}</span>`;
       const sub = [words(r), `network costs about ${usd(costs)}`, r.minutes ? `about ${r.minutes + 5} min after the exchange sends` : 'arrives when the exchange sends'].join(' · ');
-      return `<div class="rcard ${i === 0 ? 'best' : ''}"><div class="rmain"><div class="rbig">Get ${fmt(r.out)} ${esc(T0.sym)}${tag}</div><div class="rsub">Start with ${esc(S.sym)} · ${sub}</div></div>
+      return `<div class="rcard ${i === 0 ? 'best' : ''}"><div class="rmain"><div class="rbig">Get ${fmt(r.out)} ${esc(T0.sym)}${tag}</div><div class="rsub">${sub}</div></div>
         <button type="button" class="rswap" data-i="${i}">Start</button></div>`;
     };
     out.innerHTML = `<p class="rhead">Turn <b>${usd(amt)}</b> on an exchange into the most <b>${esc(T0.sym)}</b> on ${CHAIN[T0.chain]}</p>
@@ -414,7 +414,7 @@
       <p class="status small">Exchange trading fees are left out (they're about the same whichever coin you buy). Check that your exchange lets you <b>withdraw</b> that coin on the <b>Ethereum</b> network; withdrawal fees vary by exchange. Prices right now (${new Date(M.at).toLocaleTimeString()}).</p>`;
     for (const b of out.querySelectorAll('.rswap')) b.onclick = () => run(LAST[+b.dataset.i]);
   }
-  const cashFirst = r => ({ text: `On Coinbase, Robinhood or your exchange, buy <span class="b">about ${fmt(r.input)} ${A[r.start].sym}</span>${r.costUsd > 0.005 ? ` plus about ${usd(r.costUsd)} of ETH for network costs` : ''}, and <span class="b">withdraw</span> it to your MetaMask address on the <span class="b">Ethereum</span> network` });
+  const cashFirst = r => ({ text: `On Coinbase, Robinhood or your exchange, buy <span class="b">${usd(r.input * M.price[r.start])} of ${A[r.start].sym}</span>${r.costUsd > 0.005 ? ` plus about ${usd(r.costUsd)} of ETH for network costs` : ''}, and <span class="b">withdraw</span> it to your MetaMask address on the <span class="b">Ethereum</span> network` });
 
   // the steps of a route as a checklist; one step: straight to the swap
   function run(r) {
