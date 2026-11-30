@@ -431,3 +431,12 @@ test('a loop split over KoinDX and our pool keeps its whole profit when priced f
   assert.ok(fast.profit > slow.profit, 'no 0.3% cushion taken out of the profit on our own node');
   assert.strictEqual(fast.segs[0].minOut, fast.segs[0].expected);
 });
+
+test('mana kept for VHP: loops only use mana above the reserve and pause at it; VHP buys can use it all', async () => {
+  const bot = new Bot(cfg({ mode: 'live', vhpManaReserveKoin: 2000, reserveKoin: 100, manaReserveKoin: 5 }), { chain: mockChain(), dataDir: tmp(), notifier, signer: fakeSigner });
+  const w = { koin: 4900n * E8, mana: 4250n * E8, vhp: 0n };
+  assert.strictEqual(bot.loopSpendable(w), (4250n - 2000n - 5n - 10n) * E8, 'loops: mana above the 2,000 reserve');
+  assert.strictEqual(bot.spendable(w), (4250n - 5n) * E8, 'VHP buys: everything');
+  assert.strictEqual(bot.manaHeld({ koin: 4900n * E8, mana: 2010n * E8 }, 'Loops'), true, 'paused at the reserve');
+  assert.strictEqual(bot.manaHeld({ koin: 4900n * E8, mana: 2100n * E8 }, 'Loops'), false, 'resumes once refilled');
+});

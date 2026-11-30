@@ -92,6 +92,25 @@ class Bot {
     return s > 0n ? s : 0n;
   }
 
+  // Mana held back for VHP buys (cfg.vhpManaReserveKoin). Loops, fee claims and reinvesting only use mana
+  // above it; VHP buys can use all of it. Mana refills by itself (~1/5 of the bot's KOIN per day).
+  vhpManaReserve() { return fromK(this.cfg.vhpManaReserveKoin ?? 0); }
+  // what a loop may spend: like spendable(), but never dipping into the VHP reserve
+  loopSpendable(w) {
+    const s = this.spendable(w);
+    const room = w.mana - this.vhpManaReserve() - fromK(this.cfg.manaReserveKoin ?? 5) - fromK(10); // 10 = one loop's own cost, with room
+    const cap = room < s ? room : s;
+    return cap > 0n ? cap : 0n;
+  }
+  // true when mana is down at the VHP reserve: loops and fee work wait for it to refill
+  manaHeld(w, what) {
+    const r = this.vhpManaReserve();
+    if (r <= 0n || w.mana - r > fromK(15)) { this.manaPaused = false; return false; }
+    if (!this.manaPaused) this.log(`${what} paused: mana ${toK(w.mana).toFixed(0)} is at the ${toK(r).toFixed(0)} kept for VHP buys. It refills by itself (about ${(toK(w.koin) / 5 / 24).toFixed(0)}/hour); loops resume above ${(toK(r) + 15).toFixed(0)}.`);
+    this.manaPaused = true;
+    return true;
+  }
+
   // Cross-check the pools we are about to trade against the other nodes. A bad read can never lose money
   // (every trade carries an on-chain minimum return), but this stops us even trying on a wrong price.
   async verified(pairs, reals, what) {
@@ -281,6 +300,7 @@ class Bot {
     this.lastWatchedOther = this.cycles.filter(l => l.start !== 'koin').length;
     if (!cands.length) return;
     const w = await this.wallet();
+    if (this.manaHeld(w, 'Loops')) return;
     // each loop costs ~3.5-6 KOIN of mana (measured), which refills by itself; the minimum is yours (loops.minProfitKoin)
     const floorK = fromK(c.minProfitKoin);
     let best = null;
@@ -298,7 +318,7 @@ class Bot {
         reals.push(real);
       }
       // loops can start from KOIN, or from another token the bot holds (e.g. UP); profit stays in that token
-      const cap = l.start === 'koin' ? this.spendable(w) : l.start === 'vhp' ? w.vhp : await this.tokenBalance(l.start);
+      const cap = l.start === 'koin' ? this.loopSpendable(w) : l.start === 'vhp' ? w.vhp : await this.tokenBalance(l.start);
       if (cap <= 0n) continue;
       const b = LoopCore.bestSize(hops, hops[0].rin < cap ? hops[0].rin : cap);
       // per-token minimum (in KOIN value), e.g. loops.minProfitByToken[UP] = 0.00001; otherwise loops.minProfitKoin
@@ -506,6 +526,7 @@ class Bot {
     if (!this.live || f.enabled === false || !op.contract) return null;
     if (Date.now() - (this.lastFeeCheck || 0) < (f.checkEveryMin ?? 60) * 60e3) return null;
     this.lastFeeCheck = Date.now();
+    if (this.vhpManaReserve() > 0n && this.manaHeld(await this.wallet(), 'Fee claims')) { this.lastFeeCheck = 0; return null; }
     const settings = await this.chain.feeSettings(op.contract);
     if (settings.collector !== this.address || settings.fee_to !== this.address) {
       this.logEvery('fees-setup', 24 * 3600e3, 'Auto-claim is off: in the owner panel, set the fee collector and fee destination to the bot address.');
@@ -567,7 +588,7 @@ class Bot {
         const held = await this.chain.balance(other, this.address);
         const rK = koinSide === 'a' ? p.reserveA : p.reserveB, rX = koinSide === 'a' ? p.reserveB : p.reserveA;
         let x = held, k = x * rK / rX;
-        const spendable = this.spendable(await this.wallet());
+        const spendable = this.loopSpendable(await this.wallet());
         const capK = this.earned < spendable ? this.earned : spendable;
         if (k > capK) { k = capK; x = k * rX / rK; }
         if (k <= 0n || x <= 0n) continue;

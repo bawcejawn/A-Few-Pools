@@ -89,5 +89,6 @@
     "checkEveryMin": 60,
     "compound": true,
     "liquidityWallet": ""
-  }
+  },
+  "vhpManaReserveKoin": 2000
 }
