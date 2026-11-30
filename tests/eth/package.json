@@ -1,0 +1,10 @@
+{
+  "name": "afp-eth-tests",
+  "private": true,
+  "scripts": { "test": "node golden.test.cjs" },
+  "devDependencies": {
+    "@uniswap/universal-router-sdk": "5.17.0",
+    "@uniswap/v4-sdk": "2.4.7",
+    "ethers": "6.17.0"
+  }
+}
