@@ -270,11 +270,15 @@ class Bot {
     if (!this.cycles) {
       // fast: loops within 0.5% of paying by the (slightly stale) API numbers; slow: only ones that pay now
       const found = LoopCore.findLoops([...koindx, ...own], c.starts, { maxHops: 4, minEdge: fast ? (c.nearEdge ?? 0.995) : (c.minCandidateEdge ?? 1.0001), minUsd: c.minPoolUsd, allowToken: allow });
-      found.sort((x, y) => (x.start === 'koin') !== (y.start === 'koin') ? (x.start === 'koin' ? -1 : 1) : y.edge - x.edge);
-      this.cycles = found.slice(0, fast ? (c.watchLoops ?? 60) : 12);
+      // the best loops for EACH starting token: KOIN loops used to fill every slot, so UP loops were never watched
+      const per = fast ? (c.watchLoops ?? 60) : 12;
+      const byStart = {};
+      for (const l of found.sort((x, y) => y.edge - x.edge)) (byStart[l.start] = byStart[l.start] || []).push(l);
+      this.cycles = [...(byStart.koin || []).slice(0, per), ...Object.entries(byStart).filter(([k]) => k !== 'koin').flatMap(([, v]) => v.slice(0, Math.ceil(per / 2)))];
     }
     const cands = this.cycles.map(l => ({ l, est: LoopCore.estimate(l) }));
-    this.lastLoopBest = 0; this.lastLoopCount = 0;
+    this.lastLoopBest = 0; this.lastLoopCount = 0; this.lastOtherCount = 0;
+    this.lastWatchedOther = this.cycles.filter(l => l.start !== 'koin').length;
     if (!cands.length) return;
     const w = await this.wallet();
     // each loop costs ~3.5-6 KOIN of mana (measured), which refills by itself; the minimum is yours (loops.minProfitKoin)
@@ -305,7 +309,7 @@ class Bot {
       // "best" in the log is what the loop really pays as it would be sent (after splitting into swaps)
       if (l.start === 'koin' && plan && plan.profit > 0n && toK(plan.profit) > this.lastLoopBest) this.lastLoopBest = toK(plan.profit);
       if (!plan || plan.profit < minProfit) continue;
-      this.lastLoopCount++;
+      this.lastLoopCount++; if (l.start !== 'koin') this.lastOtherCount++;
       // KOIN loops first; loops from other tokens (UP) only when no KOIN loop pays
       if (best && best.l.start === 'koin' && l.start !== 'koin') continue;
       if (!best || (l.start === 'koin' && best.l.start !== 'koin') || plan.profit > best.plan.profit) best = { l, hops, reals, b, plan };
@@ -443,7 +447,7 @@ class Bot {
       try { await this.sweepVhp(); } catch (e) { this.logEvery('sweep', 120e3, 'VHP send to producer will retry: ' + e.message); }
       await this.vhpCheck();
       // a quiet bot is a working bot: say what it's watching every 5 minutes
-      this.logEvery('watching', 300e3, `watching: block ${h.height} via ${this.chain.node || '?'} | VHP edge ${this.lastEdge == null ? '?' : this.lastEdge.toFixed(2) + '%'} (buys at ${this.cfg.vhp.minEdgePct}%+) | loops worth taking: ${this.lastLoopCount ?? '…'} (best +${this.lastLoopBest == null ? '?' : this.lastLoopBest.toFixed(4)} KOIN, min ${this.cfg.loops.minProfitKoin}${this.fastLoops() ? ', every block' : ''})${this.live ? '' : ' | paper mode'}`);
+      this.logEvery('watching', 300e3, `watching: block ${h.height} via ${this.chain.node || '?'} | VHP edge ${this.lastEdge == null ? '?' : this.lastEdge.toFixed(2) + '%'} (buys at ${this.cfg.vhp.minEdgePct}%+) | loops worth taking: ${this.lastLoopCount ?? '…'} (best +${this.lastLoopBest == null ? '?' : this.lastLoopBest.toFixed(4)} KOIN, min ${this.cfg.loops.minProfitKoin}${this.fastLoops() ? ', every block' : ''})${(this.cfg.loops.starts || []).some(x => x !== 'koin') ? ` | other-token loops watched ${this.lastWatchedOther ?? '…'}, paying ${this.lastOtherCount ?? '…'}` : ''}${this.live ? '' : ' | paper mode'}`);
       await this.loopCheck();
     } catch (e) {
       this.stats.errors++;
