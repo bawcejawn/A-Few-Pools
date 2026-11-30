@@ -201,19 +201,24 @@ td.what{text-align:left}
     if (DATA.holderCount == null) { DATA.holderCount = DATA.holders.length; DATA.heldTotal = DATA.holders.reduce((s, h) => s + big(h.b), 0n).toString(); DATA.complete = true; }
     const dec = DATA.decimals, supply = amount(DATA.totalSupply, dec) || 0, S = DATA.symbol;
     rows = DATA.holders.map((h, i) => { const a = amount(h.b, dec); return { rank: i + 1, a: h.a, amt: a, pct: supply ? a / supply * 100 : 0 }; });
-    await Promise.all([koindxPools(), ownPools(S)]);
-    const inPools = rows.filter(isPool).reduce((a, r) => a + r.pct, 0), nPools = rows.filter(isPool).length;
-    const top10 = rows.slice(0, 10).reduce((s, r) => s + r.pct, 0);
     document.title = `${S} holders · A Few Pools`;
     $('title').firstChild.textContent = `${S} holders`;
     const b = $('building');
     b.hidden = !!DATA.complete;
     if (!DATA.complete) b.textContent = `Still building: ${Math.round(DATA.historyRead / DATA.historyTotal * 100)}% of ${S}'s ${DATA.historyTotal.toLocaleString()} history entries read so far. A long history is read a slice every hour, so this list grows until it's complete.`;
-    $('stat').innerHTML = `<span><b>${DATA.holderCount.toLocaleString()}</b> holders</span><span>Supply <b>${amt(supply)}</b> ${esc(S)}</span>
-      <span>Top 10 hold <b>${top10.toFixed(1)}%</b></span><span>In <b>${nPools}</b> liquidity pools: <b>${inPools.toFixed(1)}%</b></span><span>Updated <b>${ago(DATA.updated)}</b></span>
-      <span>Token <a href="https://koinosblocks.com/address/${esc(DATA.token)}" target="_blank" rel="noopener">${esc(short(DATA.token))}</a></span>`;
-    render();
-    donut();
+    const paint = () => {
+      const inPools = rows.filter(isPool).reduce((a, r) => a + r.pct, 0), nPools = rows.filter(isPool).length;
+      const top10 = rows.slice(0, 10).reduce((s, r) => s + r.pct, 0);
+      $('stat').innerHTML = `<span><b>${DATA.holderCount.toLocaleString()}</b> holders</span><span>Supply <b>${amt(supply)}</b> ${esc(S)}</span>
+        <span>Top 10 hold <b>${top10.toFixed(1)}%</b></span><span>In <b>${nPools}</b> liquidity pools: <b>${inPools.toFixed(1)}%</b></span><span>Updated <b>${ago(DATA.updated)}</b></span>
+        <span>Token <a href="https://koinosblocks.com/address/${esc(DATA.token)}" target="_blank" rel="noopener">${esc(short(DATA.token))}</a></span>`;
+      render(); donut();
+    };
+    // show the list straight away, then again once pools are named (KoinDX's pair list takes a few seconds)
+    paint();
+    const me = TOKEN;
+    await Promise.all([koindxPools(), ownPools(S)]);
+    if (me === TOKEN) paint();
   }
 
   $('q').addEventListener('input', render);
