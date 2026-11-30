@@ -11,7 +11,8 @@
   const css = `
 .siteNav{position:relative;z-index:30;display:flex;align-items:center;gap:6px 18px;flex-wrap:wrap;padding:10px max(3vw,14px);background:rgba(15,17,21,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--line,#262a33)}
 .siteNav .brand{font-weight:700;font-size:15px;color:var(--ink,#e8eaee);text-decoration:none;letter-spacing:.2px;margin-right:6px;white-space:nowrap}
-.siteNav .brand i{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--acc,#ff7a1a);margin-right:8px;vertical-align:1px}
+.siteNav .brand{display:inline-flex;align-items:center;gap:9px}
+.siteNav .brand img{width:26px;height:26px;border-radius:7px;display:block}
 .siteNav .links{display:flex;gap:2px;overflow-x:auto;scrollbar-width:none}
 .siteNav .links::-webkit-scrollbar{display:none}
 .siteNav .links a{color:var(--mute,#8a909c);text-decoration:none;font-size:14px;padding:6px 10px;border-radius:7px;white-space:nowrap}
@@ -25,7 +26,7 @@
 
   const nav = document.createElement('nav');
   nav.className = 'siteNav'; nav.setAttribute('aria-label', 'Site');
-  nav.innerHTML = `<a class="brand" href="pools.html"><i></i>A Few Pools</a><div class="links">${LINKS.map(([h, t]) =>
+  nav.innerHTML = `<a class="brand" href="pools.html"><img src="img/logo-mark.svg" alt="" width="26" height="26">A Few Pools</a><div class="links">${LINKS.map(([h, t]) =>
     `<a href="${h}"${h === here || (here === '' && h === 'index.html') ? ' aria-current="page"' : ''}>${t}</a>`).join('')}</div>`;
   document.body.insertBefore(nav, document.body.firstChild);
 

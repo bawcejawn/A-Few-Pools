@@ -43,7 +43,6 @@ input[type=range]{accent-color:var(--brand)}
 .feeTag{background:#211c3d;color:#c4b8ff;font-size:13.5px}
 
 /* site menu */
-.siteNav .brand i{background:linear-gradient(135deg,var(--brand),var(--brand2))}
 .siteNav .links a{font-size:16px}
 .siteNav .brand{font-size:17px}
 .siteFoot{font-size:14px}
