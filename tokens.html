@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" type="image/svg+xml" href="img/favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<meta property="og:image" content="https://bawcejawn.github.io/A-Few-Pools/img/logo-512.png">
+<meta name="theme-color" content="#0c0e13">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Official token addresses · A Few Pools</title>
+<meta name="description" content="The official addresses of KOIN, vKOIN and every token traded on A Few Pools, on Koinos and Ethereum, each checked on the chain.">
+<link rel="stylesheet" href="css/base.css?v=1">
+<style>
+.ttab{width:100%;border-collapse:collapse}
+.ttab td,.ttab th{padding:10px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+.ttab th{font-size:12.5px;color:var(--mute);font-weight:500}
+.sym{font-weight:700;font-size:15px;color:var(--ink)}
+.nm{font-size:13px;color:var(--mute)}
+.addr{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;word-break:break-all;color:var(--ink)}
+.acts{display:flex;gap:10px;margin-top:5px;font-size:12.5px}
+.acts button,.acts a{font:inherit;font-size:12.5px;background:none;border:0;padding:0;color:var(--acc);cursor:pointer;text-decoration:underline}
+.chk{font-size:12.5px;white-space:nowrap}
+.ok{color:#6fe3ae}.bad{color:#ff8a8a}.wait{color:var(--mute)}
+.note{font-size:12.5px;color:var(--mute);margin-top:4px}
+.warnBox{border:1px solid #4a2b2b;background:#211414;border-radius:10px;padding:10px 14px;margin:6px 0 14px;font-size:14px;color:#ffc9c9}
+.tip{border:1px solid #233a30;background:#121d18;border-radius:10px;padding:10px 14px;margin:0 0 14px;font-size:14px;color:#bfe9d4}
+@media(max-width:700px){.ttab .hideS{display:none}}
+</style>
+<link rel="stylesheet" href="css/theme.css?v=202611301030">
+</head>
+<body>
+<script src="js/site-nav.js?v=202611301600"></script>
+<div class="top"><header>
+  <h1>Official token addresses<small>The real contract for every token here, on each network. Copy from here, never from a chat or a DM.</small></h1>
+</header></div>
+
+<section class="sec"><div class="panel">
+  <div class="tip">✓ means this page just read the token from the chain and its name and decimals match. On the Pools page, tokens from this list show a ✓ in the token picker; anything else is marked "not on the list".</div>
+  <h2 style="margin-top:0">Koinos</h2>
+  <div class="wrapT"><table class="ttab"><thead><tr><th>Token</th><th>Address</th><th class="hideS">Check</th></tr></thead><tbody id="tK"></tbody></table></div>
+  <div id="tExtra"></div>
+</div></section>
+
+<section class="sec"><div class="panel">
+  <h2 style="margin-top:0">Ethereum</h2>
+  <div class="wrapT"><table class="ttab"><thead><tr><th>Token</th><th>Address</th><th class="hideS">Check</th></tr></thead><tbody id="tE"></tbody></table></div>
+</div></section>
+
+<section class="sec"><div class="panel">
+  <h2 style="margin-top:0">Contracts you'll interact with</h2>
+  <div class="wrapT"><table class="ttab"><thead><tr><th>Contract</th><th>Address</th><th class="hideS">Network</th></tr></thead><tbody id="tC"></tbody></table></div>
+</div></section>
+
+<section class="sec"><div class="panel">
+  <h2 style="margin-top:0">Not these</h2>
+  <div class="warnBox">These are often confused with KOIN. They are not the tokens A Few Pools uses. Anyone can create a token with any name, so always match the address.</div>
+  <div class="wrapT"><table class="ttab"><thead><tr><th>What it is</th><th>Address</th><th class="hideS">Network</th></tr></thead><tbody id="tN"></tbody></table></div>
+</div></section>
+
+<script src="vendor/koilib-9.4.1.min.js"></script>
+<script src="js/pools-config.js?v=202611301500"></script>
+<script src="js/official-tokens.js?v=202611301600"></script>
+<script src="js/tokens-page.js?v=202611301600"></script>
+</body>
+</html>

@@ -5,6 +5,7 @@
     ['route.html', 'Best route'],
     ['index.html', 'VHP chart'],
     ['holders.html', 'Holders'],
+    ['tokens.html', 'Tokens'],
     ['bot.html', 'Bot'],
     ['terms.html', 'Terms'],
   ];

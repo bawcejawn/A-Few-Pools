@@ -291,7 +291,8 @@
   }
   const closePicker = () => { $('tokPick').hidden = true; };
   function row(t, extra = '') {
-    return `<button type="button" class="tpRow" data-id="${esc(t.id)}">${logo(t)}<span><b>${esc(t.sym)}</b><small>${esc(t.name || '')}${t.listed ? '' : ' · <span class="warn">not on KoinDX\'s list</span>'}</small></span><span class="bal">${extra}</span></button>`;
+    const off = window.OFFICIAL_TOKENS && OFFICIAL_TOKENS.isOfficial('koinos', t.id);
+    return `<button type="button" class="tpRow" data-id="${esc(t.id)}">${logo(t)}<span><b>${esc(t.sym)}</b>${off ? ' <span class="okTag" title="On the official A Few Pools token list (Tokens page)">✓ official</span>' : ''}<small>${esc(t.name || '')}${t.listed ? '' : ' · <span class="warn">not on KoinDX\'s list</span>'} · <span class="addrS">${esc(t.id.slice(0, 6))}…${esc(t.id.slice(-4))}</span></small></span><span class="bal">${extra}</span></button>`;
   }
   function listPicker() {
     buildPools();

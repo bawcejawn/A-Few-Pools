@@ -1,0 +1,33 @@
+// The official token and contract addresses A Few Pools uses: one list for the Tokens page, the ✓ marks in the
+// token pickers, and the Ethereum swap tab. Sources: Vortex bridge app config (vortexbridge.io), KoinDX token list,
+// Uniswap deployment docs, Circle/Tether. Each token's symbol and decimals are re-checked on the chain by the Tokens page.
+window.OFFICIAL_TOKENS = {
+  koinos: [
+    { sym: 'KOIN', name: 'Koinos (native token)', id: '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', dec: 8, note: 'The KOIN token itself.' },
+    { sym: 'VHP', name: 'Virtual Hash Power', id: '12Y5vW6gk8GceH53YfRkRre2Rrcsgw7Naq', dec: 8, note: 'Made by burning KOIN; used to produce blocks. No VHP pools on A Few Pools.' },
+    { sym: 'vETH', name: 'ETH bridged by Vortex', id: '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG', dec: 8, twin: 'ETH', note: 'Bridges 1:1 to ETH on Ethereum.' },
+    { sym: 'vUSDT', name: 'USDT bridged by Vortex', id: '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh', dec: 8, twin: 'USDT', note: 'Bridges 1:1 to USDT on Ethereum.' },
+    { sym: 'vUSDC', name: 'USDC bridged by Vortex', id: '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj', dec: 8, twin: 'USDC', note: 'Bridges 1:1 to USDC on Ethereum.' },
+    { sym: 'UP', name: 'UP', id: '17t977jJZ7DYKPQsjqtStbpvmde1DditXW', dec: 8 },
+  ],
+  ethereum: [
+    { sym: 'vKOIN', name: 'KOIN bridged by Vortex', id: '0xa50ad3a559A10f384a5bB2e27516f63E0B937b1A', dec: 8, twin: 'KOIN', note: 'The official KOIN on Ethereum: 1 vKOIN = 1 KOIN locked in the Vortex bridge.' },
+    { sym: 'ETH', name: 'Ether (native; WETH when wrapped)', id: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2', dec: 18, native: true, note: 'Address shown is WETH, the wrapped form Uniswap pools use.' },
+    { sym: 'USDT', name: 'Tether USD', id: '0xdAC17F958D2ee523a2206206994597C13D831ec7', dec: 6 },
+    { sym: 'USDC', name: 'USD Coin', id: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48', dec: 6 },
+  ],
+  contracts: [
+    { net: 'koinos', name: 'A Few Pools pool contract', id: '17JXKTCKbhAemkUnU7414frEXBj2X6DebR' },
+    { net: 'koinos', name: 'KoinDX router', id: '17e1q6Fh5RgnuA8K7v4KvXXH4k9qHgsT5s' },
+    { net: 'koinos', name: 'Vortex bridge (Koinos side)', id: '1aqHtNRDkiAZeFtuM8fRFuurcje6eHqF8' },
+    { net: 'ethereum', name: 'Vortex bridge (Ethereum side)', id: '0x2F2f36A88DD5ff8d53Ba2505b2DbC0C153d910Ab' },
+    { net: 'ethereum', name: 'Uniswap Universal Router (used by the Ethereum tab)', id: '0x66a9893cc07d91d95644aedd05d03f95e1dba8af' },
+    { net: 'ethereum', name: 'Uniswap Permit2 (approvals)', id: '0x000000000022D473030F116dDEE9F6B43aC78BA3' },
+  ],
+  // look-alikes people mix up with KOIN
+  notThese: [
+    { net: 'ethereum', name: 'The original ERC-20 KOIN (from before Koinos mainnet)', id: '0xed11c9BCF69fdD2EEFd9Fe751BfcA32f171D53Ae', note: 'A different token from vKOIN, not backed by the Vortex bridge. A Few Pools does not use it.' },
+    { net: 'solana', name: 'vKOIN on Solana (Wormhole copy of vKOIN)', id: '8AUxdPqYU4FBy5rZDhMJxTniPs7gtEfdHjP3UKM71m6G', note: 'Exists, but A Few Pools does not support Solana. Very little liquidity.' },
+  ],
+};
+window.OFFICIAL_TOKENS.isOfficial = (net, id) => (window.OFFICIAL_TOKENS[net] || []).some(t => t.id.toLowerCase() === String(id || '').toLowerCase());

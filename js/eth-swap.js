@@ -195,7 +195,8 @@
       $('eInfo').innerHTML = `<span>Route</span><b style="white-space:normal;text-align:right">${legs}</b>
         <span>Aggregator fee</span><b>0.1% · ${fmt(q.fee, T[FROM].dec)} ${FROM}${FROM !== 'ETH' && q.feeEth ? ` <span class="mute">(≈ ${fmt(q.feeEth, 18, 6)} ETH)</span>` : ''}</b>
         <span>Minimum you get</span><b>${fmt(min, T[TO].dec, 8)} ${TO}</b>
-        <span>Network cost</span><b>paid in ETH, shown by MetaMask</b>`;
+        <span>Network cost</span><b>paid in ETH, shown by MetaMask</b>
+        <span>Tokens</span><b><span class="okTag">✓ official addresses</span> <a href="tokens.html" target="_blank">check</a></b>`;
       if (CFG.ethFeeTo) { $('eGo').disabled = false; $('eGo').textContent = ACC ? `Swap ${FROM} → ${TO}` : 'Connect MetaMask'; }
     } catch (e) { if (my === seq) $('eInfo').innerHTML = `<span>Route</span><b class="warn">${esc(e.shortMessage || e.message || e)}</b>`; }
   }
