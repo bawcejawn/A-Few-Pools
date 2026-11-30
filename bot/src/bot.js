@@ -158,7 +158,7 @@ class Bot {
   async isPaused() {
     if (this.stopped()) return true;
     if (this.remotePause && await this.remotePause.check()) {
-      this.logEvery('remote-pause', 600e3, `PAUSED remotely (${this.remotePause.reason}).`);
+      this.logEvery('remote-pause:' + this.remotePause.reason, 600e3, `PAUSED remotely: ${this.remotePause.reason}. To resume, set "paused": false in pause.json on the bot-control branch (on github.com).`);
       return true;
     }
     return false;
