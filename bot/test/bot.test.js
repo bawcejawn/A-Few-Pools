@@ -224,7 +224,9 @@ test('single-instance lock refuses a second bot while the first is alive', () =>
 test('remote pause: an open "pause-bot" issue pauses trading; GitHub being down keeps the last state', async () => {
   const { RemotePause } = require('../src/guard');
   const rp = new RemotePause('o/r', '', 0);
-  rp.fetch = async () => ({ ok: true, json: async () => [{ number: 9, title: 'PAUSE BOT' }] });
+  rp.fetch = async () => ({ ok: true, json: async () => [{ number: 8, title: 'PAUSE BOT', author_association: 'NONE', user: { login: 'stranger' } }] });
+  assert.strictEqual(await rp.check(), false, 'an issue opened by someone else never pauses the bot');
+  rp.fetch = async () => ({ ok: true, json: async () => [{ number: 9, title: 'PAUSE BOT', author_association: 'OWNER', user: { login: 'o' } }] });
   assert.strictEqual(await rp.check(), true);
   rp.fetch = async () => { throw new Error('offline'); };
   assert.strictEqual(await rp.check(), true);

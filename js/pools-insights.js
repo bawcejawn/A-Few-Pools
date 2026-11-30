@@ -69,24 +69,46 @@
   }
 
   // ---------------- Pool chart (candles, volume, simple drawing tools) ----------------
-  let chart = null, candles = null, volume = null, CH = { rows: null, at: 0 }, invert = false, drawn = false, busy = false;
+  let chart = null, candles = null, volume = null, CHS = {}, invert = false, drawn = false, busy = false;
   let tf = 900, tool = 'none', pending = null, drawings = { h: [], t: [] }, drawnObjs = [];
   const LS = (() => { try { return window.localStorage; } catch (e) { return { getItem: () => null, setItem: () => {} }; } })();
   const drawKey = () => `afp-draw:${A().wallet || 'guest'}:${$('chPool').value}:${invert ? 'inv' : 'n'}`;
   const loadDrawings = () => { try { drawings = JSON.parse(LS.getItem(drawKey()) || 'null') || { h: [], t: [] }; } catch (e) { drawings = { h: [], t: [] }; } };
   const saveDrawings = () => { try { LS.setItem(drawKey(), JSON.stringify(drawings)); } catch (e) {} };
 
-  async function loadEvents() {
-    if (CH.rows && Date.now() - CH.at < 60e3) return CH.rows;
-    const vals = await history(A().CONTRACT, 8);
+  // The market chart: KoinDX's deepest KOIN/USD pool (the same pool the "KOIN price (USD)" at the top reads)
+  const MKT = 'MKT';
+  function marketPair() {
+    const id = (window.POOLS_CONFIG || {}).koinUsdPool; if (!id) return null;
+    const p = (A().KDX_RAW || []).find(x => x.id === id); if (!p) return null;
+    const T = A().T, norm = t => (t === 'koin' ? T.KOIN.id : t);
+    const t0 = norm(p.token0.id), t1 = norm(p.token1.id);
+    const sym = id => Object.values(T).find(t => t.id === id)?.sym;
+    if (!sym(t0) || !sym(t1)) return null;
+    return { id, t0, t1, A: 'KOIN', B: sym(t0) === 'KOIN' ? sym(t1) : sym(t0) };
+  }
+  async function loadEvents(src) {
+    const contract = src ? src.id : A().CONTRACT;
+    const c = CHS[contract]; if (c && Date.now() - c.at < 60e3) return c.rows;
+    const vals = await history(contract, src ? 2 : 8);
     const rows = [];
-    for (const v of vals) {
+    let prevS = null;
+    for (const v of [...vals].sort((x, y) => +x.seq_num - +y.seq_num)) {
       if (!v.trx) continue;
       const evs = (v.trx.receipt && v.trx.receipt.events) || [];
       for (const e of evs) {
-        if (e.source !== A().CONTRACT) continue;
+        if (e.source !== contract) continue;
         const d = A().pb(A().b64(e.data));
-        if (e.name === 'pool.sync_event') rows.push({ k: 's', seq: +v.seq_num, id: v.trx.transaction.id, a: ADDR(d[1]), b: ADDR(d[2]), ra: big(d[3]), rb: big(d[4]) });
+        if (src) {
+          // KoinDX pair: core.sync_event {reserve0, reserve1}; volume = how much of each side moved
+          if (e.name !== 'core.sync_event') continue;
+          const s = { k: 's', seq: +v.seq_num, id: v.trx.transaction.id, a: src.t0, b: src.t1, ra: big(d[1]), rb: big(d[2]) };
+          if (prevS && ((s.ra > prevS.ra && s.rb < prevS.rb) || (s.ra < prevS.ra && s.rb > prevS.rb))) {
+            const inA = s.ra > prevS.ra;
+            rows.push({ k: 'w', seq: s.seq, id: s.id, tin: inA ? src.t0 : src.t1, tout: inA ? src.t1 : src.t0, ain: inA ? s.ra - prevS.ra : s.rb - prevS.rb, aout: inA ? prevS.rb - s.rb : prevS.ra - s.ra });
+          }
+          rows.push(s); prevS = s;
+        } else if (e.name === 'pool.sync_event') rows.push({ k: 's', seq: +v.seq_num, id: v.trx.transaction.id, a: ADDR(d[1]), b: ADDR(d[2]), ra: big(d[3]), rb: big(d[4]) });
         else if (e.name === 'pool.swap_event') rows.push({ k: 'w', seq: +v.seq_num, id: v.trx.transaction.id, tin: ADDR(d[2]), tout: ADDR(d[3]), ain: big(d[4]), aout: big(d[5]) });
       }
     }
@@ -101,14 +123,16 @@
       for (const b of r.block_items || []) tsOf[b.block_id] = Math.floor(Number(b.block?.header?.timestamp || 0) / 1000);
     }
     for (const r of rows) r.t = tsOf[blockOf[r.id]] || 0;
-    CH = { rows: rows.filter(r => r.t).sort((x, y) => x.seq - y.seq), at: Date.now() };
-    return CH.rows;
+    CHS[contract] = { rows: rows.filter(r => r.t).sort((x, y) => x.seq - y.seq), at: Date.now() };
+    return CHS[contract].rows;
   }
   function fillChartSelect() {
     const sel = $('chPool'); if (!sel) return;
-    const keys = A().pools.map(p => `${p.A}/${p.B}`);
-    const cur = keys.includes(sel.value) ? sel.value : (keys.find(k => k === 'KOIN/vUSDC' || k === 'vUSDC/KOIN') || keys[0]);
-    const html = keys.map(k => `<option ${k === cur ? 'selected' : ''}>${k}</option>`).join('');
+    const keys = A().pools.map(p => `${p.A}/${p.B}`), m = marketPair();
+    if (m) keys.unshift(MKT);
+    const cur = keys.includes(sel.value) ? sel.value : keys[0];
+    const label = k => (k === MKT ? `KOIN market price (KoinDX KOIN/${m.B})` : `${k} · A Few Pools`);
+    const html = keys.map(k => `<option value="${k}" ${k === cur ? 'selected' : ''}>${label(k)}</option>`).join('');
     if (sel.dataset.h !== html) { sel.innerHTML = html; sel.dataset.h = html; }
   }
   function ensureChart() {
@@ -176,11 +200,12 @@
   async function drawChart() {
     fillChartSelect();
     const sel = $('chPool'); if (!sel || !sel.value || !window.LightweightCharts) return;
-    const p = A().pools.find(x => `${x.A}/${x.B}` === sel.value); if (!p) return;
+    const m = sel.value === MKT ? marketPair() : null;
+    const p = m || A().pools.find(x => `${x.A}/${x.B}` === sel.value); if (!p) return;
     const { T, fmt } = A();
     ensureChart();
     let rows = [];
-    try { rows = await loadEvents(); retries = 0; }
+    try { rows = await loadEvents(m); retries = 0; }
     catch (e) {
       // public nodes sometimes refuse a burst of requests: try again shortly, keep showing what we have
       if (retries++ < 5) { NOTE = 'Loading price history…'; renderNote(); setTimeout(renderChart, 3000 * retries); }

@@ -22,6 +22,7 @@
 .actions a{text-decoration:none}
 svg.spark{width:100%;height:120px;display:block}
 .small{font-size:12px;color:var(--mute)}
+.linkish{background:none;border:0;padding:0;color:var(--mute,#8a909c);font:inherit;text-decoration:underline;cursor:pointer}
 </style>
 <link rel="stylesheet" href="css/theme.css?v=202611300600">
 </head>
@@ -38,11 +39,14 @@ svg.spark{width:100%;height:120px;display:block}
   <div class="panel">
     <div id="stateLine" class="state warn">Loading…</div>
     <p class="small" id="stateNote" style="margin:8px 0 0"></p>
-    <div class="actions">
-      <a class="btn" id="pauseBtn" target="_blank" rel="noopener">Pause the bot</a>
-      <a class="btn" id="resumeBtn" target="_blank" rel="noopener">Resume (close the pause issue)</a>
+    <div id="ownerCtl" hidden>
+      <div class="actions">
+        <a class="btn" id="pauseBtn" target="_blank" rel="noopener">Pause the bot</a>
+        <a class="btn" id="resumeBtn" target="_blank" rel="noopener">Resume (close the pause issue)</a>
+      </div>
+      <p class="small" style="margin:8px 0 0">Pause opens a GitHub issue with the <b>pause-bot</b> label; the bot stops trading within about 2 minutes. Close that issue to resume. The bot only obeys pause issues opened by the repo owner's GitHub account, so nobody else can stop or resume it. On the PC, <code>stop-bot.bat</code> does the same instantly.</p>
     </div>
-    <p class="small" style="margin:8px 0 0">Pause opens a GitHub issue with the <b>pause-bot</b> label; the bot stops trading within about 2 minutes. Close that issue to resume. Only you can add that label. On the PC, <code>stop-bot.bat</code> does the same instantly.</p>
+    <p class="small" style="margin:8px 0 0"><button type="button" class="linkish" id="ownerSignIn">Owner sign-in</button> <span id="ownerMsg"></span></p>
   </div>
 </section>
 
@@ -65,8 +69,9 @@ svg.spark{width:100%;height:120px;display:block}
 <p class="foot">This page reads the status the bot publishes every 30 minutes (branch <code>bot-status</code>). It holds no keys and can't move funds. Balances shown here are public on chain anyway.</p>
 
 <script src="vendor/koilib-9.4.1.min.js"></script>
+<script src="vendor/kondor-js-0.4.3.min.js"></script>
 <script src="js/poolabi.js?v=202611300600"></script>
-<script src="js/pools-config.js?v=202611300600"></script>
-<script src="js/dashboard.js?v=202611300600"></script>
+<script src="js/pools-config.js?v=202611300900"></script>
+<script src="js/dashboard.js?v=202611300900"></script>
 </body>
 </html>

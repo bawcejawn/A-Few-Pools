@@ -19,7 +19,8 @@ function acquireLock(dir) {
 function alive(pid) { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } }
 
 // Remote pause: an OPEN issue in the repo carrying the "pause-bot" label pauses trading.
-// Only people with write access can put labels on an issue, so strangers can't pause your bot.
+// Only people with write access can put labels on an issue, and only issues opened by the repo owner count,
+// so strangers can't pause (or resume) your bot.
 // Reads the public GitHub API (no token needed; 60 requests/hour is plenty at one check every 2 minutes).
 class RemotePause {
   constructor(repo, token, everyMs = 120e3) {
@@ -33,10 +34,11 @@ class RemotePause {
     try {
       const headers = { accept: 'application/vnd.github+json', 'user-agent': 'a-few-pools-bot' };
       if (this.token) headers.authorization = `Bearer ${this.token}`;
-      const r = await this.fetch(`https://api.github.com/repos/${this.repo}/issues?labels=pause-bot&state=open&per_page=1`, { headers });
+      const r = await this.fetch(`https://api.github.com/repos/${this.repo}/issues?labels=pause-bot&state=open&per_page=30`, { headers });
       if (!r.ok) return this.paused; // keep the last known state if GitHub is unreachable
-      const list = await r.json();
-      this.paused = Array.isArray(list) && list.length > 0;
+      // only an issue opened by the repo owner counts (belt and braces: the label already needs write access)
+      const list = (await r.json() || []).filter(i => i && !i.pull_request && (i.author_association === 'OWNER' || (i.user && i.user.login && i.user.login.toLowerCase() === this.repo.split('/')[0].toLowerCase())));
+      this.paused = list.length > 0;
       this.reason = this.paused ? `issue #${list[0].number} "${list[0].title}"` : '';
     } catch (e) { /* keep last state */ }
     return this.paused;
