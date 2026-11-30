@@ -83,6 +83,8 @@
     }
     return v;
   }
+  // tokens never used as a middle hop (config `routeAvoid`; the page test uses it for the local chain's KOIN, which has no approve)
+  const AVOID = new Set(((window.POOLS_CONFIG_OVERRIDE || window.POOLS_CONFIG || {}).routeAvoid) || []);
   function paths(from, to, maxHops = 3) {
     const g = adj(), out = [];
     const walk = (at, seen, hops) => {
@@ -92,7 +94,7 @@
         for (const pool of pools) {
           const h = [...hops, { pool, from: at, to: nb }];
           if (nb === to) out.push({ hops: h });
-          else if (h.length < maxHops) walk(nb, new Set([...seen, nb]), h);
+          else if (h.length < maxHops && !AVOID.has(nb)) walk(nb, new Set([...seen, nb]), h);
         }
       }
     };

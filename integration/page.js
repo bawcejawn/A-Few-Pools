@@ -48,7 +48,7 @@ async function openPage(wif) {
       // keep the test on the local chain: no KoinDX market data or token list from mainnet
       w.fetch = (u, ...a) => (/koindx\.com/.test(String(u)) ? Promise.resolve(new Response(JSON.stringify({ result: [], tokens: [] }))) : fetch(u, ...a));
       w.POOLS_CONFIG_OVERRIDE = {
-        rpc: D.rpc, rpcBackups: [], contract: D.pool, koinUsdPool: '',
+        rpc: D.rpc, rpcBackups: [], routeAvoid: [D.koin], contract: D.pool, koinUsdPool: '',
         tokens: [
           { sym: 'KOIN', id: D.koin, dec: 8 }, { sym: 'vETH', id: D.tokens.tETH, dec: 8 },
           { sym: 'vUSDT', id: D.tokens.tUSDT, dec: 8, usd: 1 }, { sym: 'vUSDC', id: D.tokens.tUSDC, dec: 8, usd: 1 },
@@ -99,7 +99,7 @@ async function main() {
     const row = await waitFor(() => t.w.document.querySelector(`#tpList .tpRow[data-id="${id}"]`), 15000, 'token row ' + id);
     row.click();
   };
-  await pickTok('sFromBtn', D.tokens.tUSDT); await pickTok('sToBtn', D.tokens.tETH); set(t.$('sIn'), '0.1'); // small: a split through KOIN would need approve, which local KOIN lacks
+  await pickTok('sFromBtn', D.tokens.tUSDT); await pickTok('sToBtn', D.tokens.tETH); set(t.$('sIn'), '2');
   await waitFor(() => !t.$('sGo').disabled && /A Few Pools/.test(t.$('sInfo').textContent), 20000, 'swap button');
   check('no aggregator fee when the route uses A Few Pools', /None: uses A Few Pools/.test(t.$('sInfo').textContent), t.$('sInfo').textContent.slice(0, 200));
   const ethBefore = await balance(D.tokens.tETH, t.signer.address);
