@@ -90,7 +90,7 @@
   async function loadEvents(src) {
     const contract = src ? src.id : A().CONTRACT;
     const c = CHS[contract]; if (c && Date.now() - c.at < 60e3) return c.rows;
-    const vals = await history(contract, src ? 2 : 8);
+    const vals = await history(contract, src ? 1 : 8);
     const rows = [];
     let prevS = null;
     for (const v of [...vals].sort((x, y) => +x.seq_num - +y.seq_num)) {
@@ -207,6 +207,7 @@
     const { T, fmt } = A();
     ensureChart();
     let rows = [];
+    if (m && !CHS[m.id]) { NOTE = 'Loading the KoinDX market price history…'; renderNote(); }
     try { rows = await loadEvents(m); retries = 0; }
     catch (e) {
       // public nodes sometimes refuse a burst of requests: try again shortly, keep showing what we have
