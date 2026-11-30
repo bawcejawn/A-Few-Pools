@@ -27,8 +27,8 @@ window.OFFICIAL_TOKENS = {
   ],
   // look-alikes people mix up with KOIN
   notThese: [
-    { net: 'ethereum', name: 'The original ERC-20 KOIN (from before Koinos mainnet)', id: '0xed11c9BCF69fdD2EEFd9Fe751BfcA32f171D53Ae', note: 'A different token from vKOIN, not backed by the Vortex bridge. A Few Pools does not use it.' },
-    { net: 'solana', name: 'vKOIN on Solana (Wormhole copy of vKOIN)', id: '8AUxdPqYU4FBy5rZDhMJxTniPs7gtEfdHjP3UKM71m6G', note: 'Exists, but A Few Pools does not support Solana. Very little liquidity.' },
+    { net: 'ethereum', short: 'Old KOIN', name: 'The original ERC-20 KOIN (from before Koinos mainnet)', id: '0xed11c9BCF69fdD2EEFd9Fe751BfcA32f171D53Ae', note: 'from before Koinos launched; it is not vKOIN and the bridge does not use it.' },
+    { net: 'solana', short: 'vKOIN', name: 'vKOIN on Solana (Wormhole copy of vKOIN)', id: '8AUxdPqYU4FBy5rZDhMJxTniPs7gtEfdHjP3UKM71m6G', note: 'a copy made by another bridge (Wormhole); A Few Pools does not support Solana.' },
   ],
 };
 window.OFFICIAL_TOKENS.isOfficial = (net, id) => (window.OFFICIAL_TOKENS[net] || []).some(t => t.id.toLowerCase() === String(id || '').toLowerCase());

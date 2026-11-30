@@ -23,6 +23,8 @@
 .chk{font-size:12.5px;white-space:nowrap}
 .ok{color:#6fe3ae}.bad{color:#ff8a8a}.wait{color:var(--mute)}
 .note{font-size:12.5px;color:var(--mute);margin-top:4px}
+.lookalike summary{cursor:pointer;font-size:15px}
+.lookalike ul .addr{font-size:12px}
 .warnBox{border:1px solid #4a2b2b;background:#211414;border-radius:10px;padding:10px 14px;margin:6px 0 14px;font-size:14px;color:#ffc9c9}
 .tip{border:1px solid #233a30;background:#121d18;border-radius:10px;padding:10px 14px;margin:0 0 14px;font-size:14px;color:#bfe9d4}
 @media(max-width:700px){.ttab .hideS{display:none}}
@@ -53,14 +55,15 @@
 </div></section>
 
 <section class="sec"><div class="panel">
-  <h2 style="margin-top:0">Not these</h2>
-  <div class="warnBox">These are often confused with KOIN. They are not the tokens A Few Pools uses. Anyone can create a token with any name, so always match the address.</div>
-  <div class="wrapT"><table class="ttab"><thead><tr><th>What it is</th><th>Address</th><th class="hideS">Network</th></tr></thead><tbody id="tN"></tbody></table></div>
+  <details class="lookalike"><summary><b>Other tokens called "KOIN"</b> <span class="mute">— not used here</span></summary>
+    <p class="note" style="font-size:13.5px">If a token says KOIN but its address isn't in the lists above, it isn't the one A Few Pools uses. Two you may come across:</p>
+    <ul id="tN" class="note" style="font-size:13.5px;line-height:1.7;padding-left:20px"></ul>
+  </details>
 </div></section>
 
 <script src="vendor/koilib-9.4.1.min.js"></script>
 <script src="js/pools-config.js?v=202611301700"></script>
-<script src="js/official-tokens.js?v=202611301700"></script>
-<script src="js/tokens-page.js?v=202611301600"></script>
+<script src="js/official-tokens.js?v=202611301710"></script>
+<script src="js/tokens-page.js?v=202611301710"></script>
 </body>
 </html>

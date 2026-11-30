@@ -12,25 +12,34 @@
   $('tK').innerHTML = O.koinos.map((t, i) => row('koinos', t, i)).join('');
   $('tE').innerHTML = O.ethereum.map((t, i) => row('ethereum', t, i)).join('');
   $('tC').innerHTML = O.contracts.map(c => `<tr><td><div class="nm" style="color:var(--ink)">${esc(c.name)}</div></td><td><div class="addr">${esc(c.id)}</div>${acts(c.net, c.id).replace('/token/', '/address/')}</td><td class="hideS">${NET[c.net]}</td></tr>`).join('');
-  $('tN').innerHTML = O.notThese.map(c => `<tr><td><div class="nm" style="color:var(--ink)">${esc(c.name)}</div><div class="note">${esc(c.note)}</div></td><td><div class="addr">${esc(c.id)}</div>${acts(c.net, c.id)}</td><td class="hideS">${NET[c.net]}</td></tr>`).join('');
+  $('tN').innerHTML = O.notThese.map(c => `<li><b>${esc(c.short)}</b> on ${NET[c.net]}: <span class="addr">${esc(c.id)}</span> — ${esc(c.note)}</li>`).join('');
   document.addEventListener('click', e => {
     const b = e.target.closest('[data-copy]'); if (!b) return;
     navigator.clipboard.writeText(b.dataset.copy).then(() => { b.textContent = 'Copied ✓'; setTimeout(() => { b.textContent = 'Copy'; }, 1500); }, () => {});
   });
   const mark = (id, ok, why) => { const el = $(id); if (!el) return; el.className = 'chk ' + (ok ? 'ok' : 'bad'); el.textContent = ok ? '✓ matches the chain' : '✗ ' + why; };
 
-  // Koinos: symbol + decimals from the token contract
+  // Koinos: symbol + decimals from the token contract. One token at a time (public nodes turn away bursts),
+  // each tried up to 3 times, alternating between two nodes.
   (async () => {
-    const provider = new Provider([(window.POOLS_CONFIG || {}).rpc || 'https://api.koinos.io', 'https://api.koinosblocks.com']);
-    await Promise.all(O.koinos.map(async (t, i) => {
-      try {
-        const c = new Contract({ id: t.id, abi: utils.tokenAbi, provider });
-        const [s, d] = await Promise.all([c.functions.symbol(), c.functions.decimals()]);
-        const sym = s.result && s.result.value, dec = d.result && +d.result.value;
-        const symOk = String(sym || '').toLowerCase() === t.sym.toLowerCase() || (t.sym === 'KOIN' && /koin/i.test(sym));
-        mark(`c-koinos-${i}`, symOk && dec === t.dec, `chain says ${sym} / ${dec} decimals`);
-      } catch (e) { const el = $(`c-koinos-${i}`); if (el) el.textContent = 'could not check right now'; }
-    }));
+    const nodes = [(window.POOLS_CONFIG || {}).rpc || 'https://api.koinos.io', 'https://api.koinosblocks.com'];
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
+    for (let i = 0; i < O.koinos.length; i++) {
+      const t = O.koinos[i];
+      let done = false;
+      for (let attempt = 0; attempt < 3 && !done; attempt++) {
+        try {
+          const provider = new Provider([nodes[attempt % 2]]);
+          const c = new Contract({ id: t.id, abi: utils.tokenAbi, provider });
+          const s1 = await c.functions.symbol(), d1 = await c.functions.decimals();
+          const sym = s1.result && s1.result.value, dec = d1.result && +d1.result.value;
+          const symOk = String(sym || '').toLowerCase() === t.sym.toLowerCase() || (t.sym === 'KOIN' && /koin/i.test(sym));
+          mark(`c-koinos-${i}`, symOk && dec === t.dec, `chain says ${sym} / ${dec} decimals`);
+          done = true;
+        } catch (e) { await sleep(800 * (attempt + 1)); }
+      }
+      if (!done) { const el = $(`c-koinos-${i}`); if (el) el.textContent = 'could not check right now (reload to try again)'; }
+    }
   })();
   // Ethereum: symbol() + decimals() through a public node
   (async () => {
