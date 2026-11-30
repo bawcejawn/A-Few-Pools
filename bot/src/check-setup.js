@@ -1,0 +1,63 @@
+// Checks the bot's setup on this PC against what we agreed, and (with --apply) fixes the settings.
+//   node src/check-setup.js          report only
+//   node src/check-setup.js --apply  also set the agreed values in config.json (keeps a copy first)
+// It never prints or changes your keys.
+const fs = require('fs');
+const path = require('path');
+const { execSync } = require('child_process');
+
+const DIR = path.join(__dirname, '..');
+const ROOT = path.join(DIR, '..');
+const CFG = path.join(DIR, 'config.json');
+const UP = '17t977jJZ7DYKPQsjqtStbpvmde1DditXW';
+const apply = process.argv.includes('--apply');
+
+const ok = m => console.log('  OK    ' + m);
+const fix = m => console.log('  FIX   ' + m);
+const todo = m => console.log('  TODO  ' + m);
+
+let c;
+try { c = JSON.parse(fs.readFileSync(CFG, 'utf8')); } catch (e) { console.log('Could not read config.json: ' + e.message); process.exit(1); }
+c.loops = c.loops || {}; c.fees = c.fees || {}; c.ownPools = c.ownPools || {}; c.github = c.github || {};
+
+// what we agreed: [label, current value, wanted value, setter]
+const wanted = [
+  ['GitHub repo (emails, remote pause)', c.github.repo, 'bawcejawn/A-Few-Pools', v => { c.github.repo = v; }],
+  ['Pool contract', c.ownPools.contract, '17JXKTCKbhAemkUnU7414frEXBj2X6DebR', v => { c.ownPools.contract = v; }],
+  ['Reinvested LP shares go to', c.fees.liquidityWallet, '18FJuoSUyrEXjWjmYzTcfd4ANPwY2vrxjR', v => { c.fees.liquidityWallet = v; }],
+  ['Claim owner fees from ($)', c.fees.claimUsd, 1, v => { c.fees.claimUsd = v; }],
+  ['Mana kept for VHP buys (KOIN)', c.vhpManaReserveKoin, 2000, v => { c.vhpManaReserveKoin = v; }],
+  ['Loop minimum profit (KOIN)', c.loops.minProfitKoin, 0.001, v => { c.loops.minProfitKoin = v; }],
+  ['Loop mana kept back (KOIN)', c.loops.loopManaKoin, 0, v => { c.loops.loopManaKoin = v; }],
+  ['UP loop minimum (KOIN value)', (c.loops.minProfitByToken || {})[UP], 0.001, v => { c.loops.minProfitByToken = Object.assign(c.loops.minProfitByToken || {}, { [UP]: v }); }],
+  ['Loops start from KOIN and UP', (c.loops.starts || []).includes('koin') && (c.loops.starts || []).includes(UP), true, () => { c.loops.starts = [...new Set([...(c.loops.starts || ['koin']), 'koin', UP])]; }],
+];
+
+console.log('\nSettings (config.json)');
+let changes = 0;
+for (const [label, cur, want, set] of wanted) {
+  if (cur === want) ok(`${label}: ${want}`);
+  else { (apply ? fix : todo)(`${label}: is ${cur === undefined ? '(not set)' : JSON.stringify(cur)}, should be ${JSON.stringify(want)}`); if (apply) { set(want); changes++; } }
+}
+if (apply && changes) {
+  fs.copyFileSync(CFG, CFG + '.before-check');
+  fs.writeFileSync(CFG, JSON.stringify(c, null, 2));
+  console.log(`  Saved ${changes} change(s). Old settings kept in config.json.before-check. Restart the bot to use them.`);
+}
+
+console.log('\nFiles on this PC');
+const upd = fs.existsSync(path.join(DIR, 'update-bot.bat')) ? fs.readFileSync(path.join(DIR, 'update-bot.bat'), 'utf8') : '';
+upd.includes('A-Few-Pools') && upd.includes('Get-ChildItem') ? ok('update-bot.bat is the new version (renamed repo)') : todo('update-bot.bat is old: download the new one (see the chat) before updating');
+fs.existsSync(path.join(DIR, 'src', 'report.js')) ? ok('report-bot.bat / report.js present') : todo('report.js missing: run update-bot.bat');
+fs.existsSync(path.join(DIR, 'bot.key')) ? ok('bot.key present (keep it backed up)') : todo('bot.key missing');
+const pk = path.join(ROOT, 'contracts', 'pool', 'pool-contract.key');
+fs.existsSync(pk) ? todo('pool-contract.key is still on this PC: copy it to the USB stick, check the copy, then delete it here') : ok('pool-contract.key is not on this PC');
+const backups = fs.existsSync(path.join(DIR, 'backups')) ? fs.readdirSync(path.join(DIR, 'backups')).filter(f => f.endsWith('.kcbak')) : [];
+backups.length ? ok(`${backups.length} backup file(s) in bot\\backups (copy the newest to the USB stick)`) : todo('no backup yet: run backup-bot.bat');
+
+console.log('\nWindows');
+let auto = false;
+try { execSync('schtasks /query /tn "A Few Pools bot"', { stdio: 'ignore' }); auto = true; } catch (e) {}
+if (!auto) { try { execSync('schtasks /query /tn "Koin-chart bot"', { stdio: 'ignore' }); auto = 'old'; } catch (e) {} }
+auto === true ? ok('starts by itself at login') : auto === 'old' ? todo('autostart uses the old name: run install-autostart.bat once to rename it') : todo('not set to start at login: run install-autostart.bat');
+console.log('');
