@@ -1,4 +1,4 @@
-// Bot dashboard: reads the bot's heartbeat (bot-status branch) and pool fees from chain. Read-only.
+// Bot dashboard: reads the bot's heartbeat (bot-status branch). Read-only.
 (() => {
   const REPO = 'bawcejawn/A-Few-Pools';
   const RAW = `https://raw.githubusercontent.com/${REPO}/bot-status/`;
@@ -49,28 +49,11 @@
     $('spark').innerHTML = `<path d="${d}" fill="none" stroke="var(--acc)" stroke-width="2" vector-effect="non-scaling-stroke"/>`;
     $('sparkNote').textContent = `Low ${fmt(y0)} · high ${fmt(y1)} KOIN · ${pts.length} reports`;
   }
-  async function renderFees() {
-    const C = window.POOLS_CONFIG || {};
-    if (!C.contract) return;
-    try {
-      const provider = new Provider([...new Set([C.rpc, 'https://api.koinos.io', 'https://api.koinosblocks.com'])]);
-      const pool = new Contract({ id: C.contract, abi: POOL_ABI, provider });
-      const T = Object.fromEntries(C.tokens.map(t => [t.sym, t]));
-      const sym = id => (C.tokens.find(t => t.id === id) || {}).sym || id.slice(0, 6);
-      const rows = [];
-      for (const [a, b] of C.pairs) {
-        const { result: r } = await pool.functions.get_pool({ token_a: T[a].id, token_b: T[b].id });
-        if (!r || !r.exists) continue;
-        rows.push(`<tr><td>${sym(r.token_a)}/${sym(r.token_b)}</td><td>${fmt(Number(r.owner_fees_a || 0) / 1e8, 6)} ${sym(r.token_a)}</td><td>${fmt(Number(r.owner_fees_b || 0) / 1e8, 6)} ${sym(r.token_b)}</td></tr>`);
-      }
-      $('fees').innerHTML = rows.join('') || '<tr><td class="empty">No pools yet.</td></tr>';
-    } catch (e) { $('fees').innerHTML = '<tr><td class="empty">Could not read the pools right now.</td></tr>'; }
-  }
   async function refresh() {
     try { const s = await getStatus(); renderState(s); renderNow(s); }
     catch (e) { $('stateLine').className = 'state warn'; $('stateLine').textContent = 'No report from the bot yet'; $('stateNote').textContent = 'The bot publishes its first report a few seconds after it starts (it needs a GitHub token in config.json on your PC; the paper test uses GitHub\'s own).'; }
     renderSpark(await getHistory());
   }
-  refresh(); renderFees();
+  refresh();
   setInterval(refresh, 60e3);
 })();
