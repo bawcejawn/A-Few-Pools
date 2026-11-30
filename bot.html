@@ -42,10 +42,9 @@ svg.spark{width:100%;height:120px;display:block}
     <p class="small" id="stateNote" style="margin:8px 0 0"></p>
     <div id="ownerCtl" hidden>
       <div class="actions">
-        <a class="btn" id="pauseBtn" target="_blank" rel="noopener">Pause the bot</a>
-        <a class="btn" id="resumeBtn" target="_blank" rel="noopener">Resume (close the pause issue)</a>
+        <a class="btn" id="pauseBtn" target="_blank" rel="noopener">Pause or resume the bot</a>
       </div>
-      <p class="small" style="margin:8px 0 0">Pause opens a GitHub issue with the <b>pause-bot</b> label; the bot stops trading within about 2 minutes. Close that issue to resume. The bot only obeys pause issues opened by the repo owner's GitHub account, so nobody else can stop or resume it. On the PC, <code>stop-bot.bat</code> does the same instantly.</p>
+      <p class="small" style="margin:8px 0 0">Opens <b>pause.json</b> on the <b>bot-control</b> branch on GitHub. Set <code>"paused": true</code> to pause or <code>"paused": false</code> to resume, then <b>Commit changes</b>; the bot follows within about 3 minutes. It only obeys edits made on github.com by the repo owner's account; anyone else's change is ignored. If the bot can't read the file it stays paused. On the PC, <code>stop-bot.bat</code> stops it instantly.</p>
     </div>
     <p class="small" style="margin:8px 0 0"><button type="button" class="linkish" id="ownerSignIn">Owner sign-in</button> <span id="ownerMsg"></span></p>
   </div>
@@ -73,6 +72,6 @@ svg.spark{width:100%;height:120px;display:block}
 <script src="vendor/kondor-js-0.4.3.min.js"></script>
 <script src="js/poolabi.js?v=202611301000"></script>
 <script src="js/pools-config.js?v=202611301720"></script>
-<script src="js/dashboard.js?v=202611301730"></script>
+<script src="js/dashboard.js?v=202612010600"></script>
 </body>
 </html>

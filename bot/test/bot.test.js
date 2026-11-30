@@ -221,17 +221,42 @@ test('single-instance lock refuses a second bot while the first is alive', () =>
   l.release();
 });
 
-test('remote pause: an open "pause-bot" issue pauses trading; GitHub being down keeps the last state', async () => {
+// a fake GitHub: the history of pause.json (newest first) and the file's content at each commit
+function ghFake(commits, files) {
+  return async url => {
+    if (/\/commits\?/.test(url)) return { ok: true, json: async () => commits };
+    const sha = (url.match(/ref=([^&]+)/) || [])[1];
+    return files[sha] === undefined ? { ok: false, status: 404 } : { ok: true, text: async () => files[sha] };
+  };
+}
+const ghCommit = (sha, login, verified = true) => ({ sha, author: login ? { login } : null, commit: { verification: { verified } } });
+
+test('remote pause: starts paused until the pause file is read; only the owner\'s verified edits count', async () => {
   const { RemotePause } = require('../src/guard');
   const rp = new RemotePause('o/r', '', 0);
-  rp.fetch = async () => ({ ok: true, json: async () => [{ number: 8, title: 'PAUSE BOT', author_association: 'NONE', user: { login: 'stranger' } }] });
-  assert.strictEqual(await rp.check(), false, 'an issue opened by someone else never pauses the bot');
-  rp.fetch = async () => ({ ok: true, json: async () => [{ number: 9, title: 'PAUSE BOT', author_association: 'OWNER', user: { login: 'o' } }] });
-  assert.strictEqual(await rp.check(), true);
   rp.fetch = async () => { throw new Error('offline'); };
-  assert.strictEqual(await rp.check(), true);
-  rp.fetch = async () => ({ ok: true, json: async () => [] });
+  assert.strictEqual(await rp.check(), true, 'unreadable at start: paused');
+  rp.fetch = ghFake([ghCommit('a1', 'o')], { a1: '{"paused": false}' });
+  assert.strictEqual(await rp.check(), false, 'owner set paused:false: running');
+  rp.fetch = ghFake([ghCommit('b2', 'helper'), ghCommit('a1', 'o')], { b2: '{"paused": true}', a1: '{"paused": false}' });
+  assert.strictEqual(await rp.check(), false, 'a collaborator\'s change is ignored (no pause)');
+  rp.fetch = ghFake([ghCommit('c3', 'helper'), ghCommit('a2', 'o')], { c3: '{"paused": false}', a2: '{"paused": true}' });
+  assert.strictEqual(await rp.check(), true, 'a collaborator\'s change is ignored (no resume)');
+  rp.fetch = ghFake([ghCommit('d4', 'o', false), ghCommit('a2', 'o')], { d4: '{"paused": false}', a2: '{"paused": true}' });
+  assert.strictEqual(await rp.check(), true, 'an unverified commit in the owner\'s name is ignored');
+  rp.fetch = ghFake([ghCommit('e5', 'o')], { e5: 'not json' });
+  assert.strictEqual(await rp.check(), true, 'a broken file means paused');
+  rp.fetch = ghFake([ghCommit('f6', 'o')], { f6: '{"paused": "no"}' });
+  assert.strictEqual(await rp.check(), true, 'anything but exactly false means paused');
+  rp.fetch = ghFake([], {});
+  assert.strictEqual(await rp.check(), true, 'no owner edit yet: paused');
+  // GitHub down after a good read: last state kept for a while, then paused again
+  rp.fetch = ghFake([ghCommit('g7', 'o')], { g7: '{"paused": false}' });
   assert.strictEqual(await rp.check(), false);
+  rp.fetch = async () => ({ ok: false, status: 403 });
+  assert.strictEqual(await rp.check(), false, 'a short GitHub outage keeps the last state');
+  rp.okAt = Date.now() - 31 * 60e3;
+  assert.strictEqual(await rp.check(), true, 'unreadable for 30 minutes: paused');
   const chain = mockChain();
   const bot = new Bot(cfg({ paper: { startKoin: 100000 } }), { chain, dataDir: tmp(), notifier, remotePause: { paused: true, reason: 'x', check: async () => true } });
   await bot.tick();

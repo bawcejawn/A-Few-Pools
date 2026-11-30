@@ -29,7 +29,7 @@ Live site: https://afewpools.com (static, served by GitHub Pages; no backend, no
 - **Aggregator fee:** 0.1% of the input on swaps that do not use A Few Pools' own pools. It is a separate, visible transfer in the same transaction (Koinos fee to the bot address; Ethereum fee as ETH to `0xa7EDEaD00cA59C8Ef6c83Db9A328c5Af985B52Cb`). The fee address is a constant in `js/pools-config.js`.
 - **Content Security Policy** on every page: scripts only from this site, no inline scripts, `connect-src` limited to the named Koinos/Ethereum nodes and APIs, `frame-src` limited to WalletConnect Verify, `form-action 'none'`.
 - **No outside code at runtime:** all libraries are vendored and hashed.
-- **Bot safety:** the bot's address is protected by an on-chain Bot Guard (only amounts it approves per trade can leave), trades only when the end result is more KOIN, never sells KOIN except into VHP above the burn rate, and can be paused only by the owner (STOP file locally, or a GitHub issue opened by the owner account).
+- **Bot safety:** the bot's address is protected by an on-chain Bot Guard (only amounts it approves per trade can leave), trades only when the end result is more KOIN, never sells KOIN except into VHP above the burn rate, and can be paused only by the owner: the STOP file on the PC, or `pause.json` on the owner-only `bot-control` branch (only edits by the owner's account count; if it can't be read, the bot stays paused).
 - Report a vulnerability: `/.well-known/security.txt`.
 
 ## Known trust assumptions (for reviewers)
@@ -45,7 +45,7 @@ Every push runs `.github/workflows/ci.yml`:
 
 | Job | Command | What it checks |
 |---|---|---|
-| bot | `cd bot && npm install && npm test` | 33 unit tests: trade selection, fee conversion, owner-only pause, guards |
+| bot | `cd bot && npm install && npm test` | unit tests and the audit's regression tests (`bot/audit-bot-tests/`): trade selection, fee conversion, owner-only pause, guards |
 | eth-swap | `cd tests/eth && npm install && npm test` | Ethereum calldata is byte-identical to the official Uniswap SDKs (21 cases) |
 | pool-contract | `cd contracts/pool && npm ci && npm run build && npm test` | Contract unit tests; built wasm matches the committed one |
 | local-chain | `cd integration && npm ci && npm test && node page.js && node guard.js` | Deploys the contract on a local Koinos chain (Docker), runs 29 contract checks, drives the Pools page in jsdom, and runs a scam-token attack against the Bot Guard |

@@ -118,12 +118,17 @@ test('rt-ins STOP file: fee claim and reinvest must not sign while stopped', asy
   assert.strictEqual(chain.sent.length, 0, 'emergency stop must stop fee claims and the add_liquidity reinvest');
 });
 
-test('rt-ins remote pause: only an issue opened by the repo owner pauses (workflow bot and collaborator do not)', async () => {
+test('rt-ins remote pause: only the repo owner\'s verified edit of the pause file counts (workflow bot and collaborator do not)', async () => {
+  // (adapted after AB-009: the remote pause is pause.json on the owner-only bot-control branch)
   const { RemotePause } = require('../src/guard');
   const rp = new RemotePause('bawcejawn/A-Few-Pools', '', 0);
-  rp.fetch = async () => ({ ok: true, json: async () => [
-    { number: 5, title: 'x', author_association: 'NONE', user: { login: 'github-actions[bot]' } },
-    { number: 6, title: 'y', author_association: 'COLLABORATOR', user: { login: 'helper' } },
-  ] });
-  assert.strictEqual(await rp.check(), false, 'issues by github-actions[bot] or a collaborator must not pause the bot');
+  const commits = [
+    { sha: 's2', author: { login: 'github-actions[bot]' }, commit: { verification: { verified: true } } },
+    { sha: 's1', author: { login: 'helper' }, commit: { verification: { verified: true } } },
+    { sha: 's0', author: { login: 'bawcejawn' }, commit: { verification: { verified: true } } },
+  ];
+  const files = { s2: '{"paused": true}', s1: '{"paused": true}', s0: '{"paused": false}' };
+  rp.fetch = async url => (/\/commits\?/.test(url) ? { ok: true, json: async () => commits }
+    : { ok: true, text: async () => files[(url.match(/ref=([^&]+)/) || [])[1]] });
+  assert.strictEqual(await rp.check(), false, 'edits by github-actions[bot] or a collaborator must not pause the bot');
 });

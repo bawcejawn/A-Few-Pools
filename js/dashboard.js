@@ -9,7 +9,7 @@
   const ago = ms => { const m = Math.round(ms / 60e3); return m < 60 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
 
   // Pause/resume are owner tools: shown only after the owner wallet signs in with Kondor. (The real lock is on
-  // GitHub: the bot only obeys pause issues opened by the repo owner's account.)
+  // GitHub: the bot only obeys edits of pause.json on the bot-control branch made by the repo owner's account.)
   $('ownerSignIn').onclick = async () => {
     const owner = (window.POOLS_CONFIG || {}).owner;
     try {
@@ -20,8 +20,7 @@
       $('ownerMsg').textContent = ok ? 'Signed in as the owner.' : 'That wallet is not the owner.';
     } catch (e) { $('ownerMsg').textContent = e.message || String(e); }
   };
-  $('pauseBtn').href = `https://github.com/${REPO}/issues/new?labels=pause-bot&title=${encodeURIComponent('PAUSE BOT')}&body=${encodeURIComponent('The bot stops trading while this issue is open. Close it to resume.')}`;
-  $('resumeBtn').href = `https://github.com/${REPO}/issues?q=${encodeURIComponent('is:issue is:open label:pause-bot')}`;
+  $('pauseBtn').href = `https://github.com/${REPO}/edit/bot-control/pause.json`;
 
   async function getStatus() {
     const r = await fetch(RAW + 'status.json?t=' + Date.now());

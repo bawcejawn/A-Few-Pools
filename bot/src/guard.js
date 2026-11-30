@@ -18,29 +18,50 @@ function acquireLock(dir) {
 }
 function alive(pid) { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } }
 
-// Remote pause: an OPEN issue in the repo carrying the "pause-bot" label pauses trading.
-// Only people with write access can put labels on an issue, and only issues opened by the repo owner count,
-// so strangers can't pause (or resume) your bot.
-// Reads the public GitHub API (no token needed; 60 requests/hour is plenty at one check every 2 minutes).
+// Remote pause: a small file, pause.json, on the "bot-control" branch of the repo: {"paused": true} or {"paused": false}.
+// Only a change made by the repo OWNER counts: the bot reads the file's history and uses the newest version whose
+// commit was authored by the owner's account AND verified by GitHub (an edit made on github.com is). Anyone else's
+// change to that file is ignored. Branch protection on bot-control (owner only) is the second lock.
+// Fails closed: until the file has been read once the bot stays paused, and if it can't be read for 30 minutes
+// it pauses again. Anything other than exactly "paused": false means paused.
 class RemotePause {
-  constructor(repo, token, everyMs = 120e3) {
+  constructor(repo, token, everyMs = 180e3, opts = {}) {
     this.repo = repo; this.token = token; this.everyMs = everyMs;
-    this.paused = false; this.reason = ''; this.checkedAt = 0;
+    this.owner = String(repo.split('/')[0] || '').toLowerCase();
+    this.branch = opts.branch || 'bot-control'; this.file = opts.file || 'pause.json';
+    this.staleMs = opts.staleMs ?? 30 * 60e3;
+    this.paused = true; this.reason = 'pause state not read yet'; this.checkedAt = 0; this.okAt = 0;
     this.fetch = globalThis.fetch;
+  }
+  headers(raw) {
+    const h = { accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json', 'user-agent': 'a-few-pools-bot' };
+    if (this.token) h.authorization = `Bearer ${this.token}`;
+    return h;
+  }
+  async read() {
+    const api = `https://api.github.com/repos/${this.repo}`;
+    const r = await this.fetch(`${api}/commits?sha=${encodeURIComponent(this.branch)}&path=${encodeURIComponent(this.file)}&per_page=30`, { headers: this.headers() });
+    if (!r || !r.ok) throw new Error('GitHub ' + (r ? r.status : 'unreachable'));
+    const list = await r.json();
+    if (!Array.isArray(list)) throw new Error('unexpected reply');
+    const mine = list.find(c => c && c.sha && c.author && String(c.author.login || '').toLowerCase() === this.owner
+      && c.commit && c.commit.verification && c.commit.verification.verified === true);
+    if (!mine) return { paused: true, reason: `no change to ${this.file} by ${this.owner} yet` };
+    const f = await this.fetch(`${api}/contents/${encodeURIComponent(this.file)}?ref=${mine.sha}`, { headers: this.headers(true) });
+    if (!f || !f.ok) throw new Error('GitHub ' + (f ? f.status : 'unreachable'));
+    let j; try { j = JSON.parse(await f.text()); } catch (e) { return { paused: true, reason: `${this.file} is not valid JSON` }; }
+    const paused = !(j && j.paused === false);
+    return { paused, reason: paused ? `${this.file} says paused (${mine.sha.slice(0, 7)})` : '' };
   }
   async check() {
     if (Date.now() - this.checkedAt < this.everyMs) return this.paused;
     this.checkedAt = Date.now();
     try {
-      const headers = { accept: 'application/vnd.github+json', 'user-agent': 'a-few-pools-bot' };
-      if (this.token) headers.authorization = `Bearer ${this.token}`;
-      const r = await this.fetch(`https://api.github.com/repos/${this.repo}/issues?labels=pause-bot&state=open&per_page=30`, { headers });
-      if (!r.ok) return this.paused; // keep the last known state if GitHub is unreachable
-      // only an issue opened by the repo owner counts (belt and braces: the label already needs write access)
-      const list = (await r.json() || []).filter(i => i && !i.pull_request && (i.author_association === 'OWNER' || (i.user && i.user.login && i.user.login.toLowerCase() === this.repo.split('/')[0].toLowerCase())));
-      this.paused = list.length > 0;
-      this.reason = this.paused ? `issue #${list[0].number} "${list[0].title}"` : '';
-    } catch (e) { /* keep last state */ }
+      const st = await this.read();
+      this.paused = st.paused; this.reason = st.reason; this.okAt = Date.now();
+    } catch (e) {
+      if (!this.okAt || Date.now() - this.okAt > this.staleMs) { this.paused = true; this.reason = `can't read the pause file (${e.message})`; }
+    }
     return this.paused;
   }
 }

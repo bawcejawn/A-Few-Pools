@@ -110,7 +110,7 @@ After you've looked at the first live trades, send the rest of the KOIN to the b
 | To… | Do this |
 |---|---|
 | Stop trading now | `stop-bot.bat` (resume: `resume-bot.bat`) |
-| Pause from your phone | dashboard → **Pause the bot** (opens a GitHub issue; close it to resume) |
+| Pause from your phone | dashboard → **Pause or resume the bot** (edit `pause.json` on the `bot-control` branch on github.com: `"paused": true` or `false`) |
 | See how it's doing | https://bawcejawn.github.io/A-Few-Pools/bot.html |
 | Restore after a PC failure | install Node + repo again, drag the `.kcbak` onto `restore-bot.bat` |
 
