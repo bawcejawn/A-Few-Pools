@@ -4,11 +4,16 @@
   "private": true,
   "description": "Buys VHP below burn, sends it to your producer, and runs loss-proof KoinDX loops. Paper mode by default.",
   "main": "src/index.js",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "start": "node src/index.js",
     "keygen": "node src/keygen.js",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "report": "node src/report.js"
   },
-  "dependencies": { "koilib": "9.4.1" }
+  "dependencies": {
+    "koilib": "9.4.1"
+  }
 }

@@ -61,24 +61,45 @@
       return Number(u) / Number(k);
     } catch (e) { return 0; }
   }
+  let LOADED = false;
   async function loadPools() {
     if (!pool) { POOLS = []; return; }
-    const out = [];
-    for (const [a, b] of CFG.pairs) {
+    // all pools at once (one request each, in parallel) instead of one after another
+    const one = async ([a, b]) => {
       const key = [a, b].sort().join('/');
-      const keepOld = () => { if (SEEN[key]) out.push(SEEN[key]); };
       try {
         const { result: r } = await pool.functions.get_pool({ token_a: T[a].id, token_b: T[b].id });
         // Pools can never be removed. The public API is several nodes behind one address, and one that is a
         // block or two behind (or a failed request) can briefly say a new pool doesn't exist: keep what we saw.
-        if (!r || !r.exists) { keepOld(); continue; }
+        if (!r || !r.exists) return SEEN[key] || null;
         const A = byId(r.token_a).sym, B = byId(r.token_b).sym;
         const p = { A, B, ra: big(r.reserve_a), rb: big(r.reserve_b), fee: +r.fee_bps, total: big(r.total_shares), ofA: big(r.owner_fees_a), ofB: big(r.owner_fees_b), mine: 0n };
         if (W.address) p.mine = big((await pool.functions.get_shares({ token_a: T[A].id, token_b: T[B].id, account: W.address })).result?.value);
-        out.push(p); SEEN[key] = p;
-      } catch (e) { console.warn('get_pool', a, b, e); keepOld(); }
-    }
-    POOLS = out;
+        return (SEEN[key] = p);
+      } catch (e) { console.warn('get_pool', a, b, e); return SEEN[key] || null; }
+    };
+    POOLS = (await Promise.all(CFG.pairs.map(one))).filter(Boolean);
+    LOADED = true;
+    saveCache();
+  }
+  // Show the last pools seen on this browser straight away, then update them from the chain.
+  const CACHE_KEY = 'kc-pools-cache:' + CONTRACT;
+  function saveCache() {
+    try {
+      const extra = CFG.tokens.filter(t => !window.POOLS_CONFIG.tokens.some(k => k.id === t.id));
+      localStorage.setItem(CACHE_KEY, JSON.stringify({ extra, pairs: CFG.pairs, pools: POOLS, owner: OWNER }, (k, v) => (typeof v === 'bigint' ? { $b: v.toString() } : v)));
+    } catch (e) {}
+  }
+  function loadCache() {
+    try {
+      const c = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null', (k, v) => (v && typeof v === 'object' && '$b' in v ? BigInt(v.$b) : v));
+      if (!c) return;
+      for (const t of c.extra || []) addToken(t);
+      for (const pr of c.pairs || []) if (T[pr[0]] && T[pr[1]] && !CFG.pairs.some(([x, y]) => x === pr[0] && y === pr[1])) CFG.pairs.push(pr);
+      POOLS = (c.pools || []).filter(p => T[p.A] && T[p.B]).map(p => ({ ...p, mine: 0n }));
+      for (const p of POOLS) SEEN[[p.A, p.B].sort().join('/')] = p;
+      if (c.owner) OWNER = c.owner;
+    } catch (e) {}
   }
   let FEES = {};
   async function loadOwner() {
@@ -180,7 +201,7 @@
       body.innerHTML = CFG.pairs.slice(0, 5).map(([a, b]) => `<tr><td>${a} / ${b}</td><td><span class="feeTag">${a === 'KOIN' ? '3%' : '1%'}</span></td><td colspan="4" class="mute">planned</td></tr>`).join('');
       return;
     }
-    if (!POOLS.length) { body.innerHTML = '<tr><td colspan="6" class="empty">No pools yet.</td></tr>'; return; }
+    if (!POOLS.length) { body.innerHTML = `<tr><td colspan="6" class="empty">${LOADED ? 'No pools yet.' : 'Loading pools…'}</td></tr>`; return; }
     body.innerHTML = POOLS.map(p => {
       const share = p.total ? Number(p.mine) / Number(p.total) * 100 : 0;
       const price = p.ra ? fromRaw(p.rb, T[p.B].dec) / fromRaw(p.ra, T[p.A].dec) : 0;
@@ -524,8 +545,7 @@
   function renderAll() { renderWallet(); renderPools(); fillSelects(); renderSwap(); renderAdd(); renderRem(); renderFees(); }
   async function refresh() {
     try {
-      [KOIN_USD] = await Promise.all([koinUsd(), loadOwner()]);
-      await Promise.all([loadPools(), loadBalances()]);
+      [KOIN_USD] = await Promise.all([koinUsd(), loadOwner(), loadPools(), loadBalances()]);
       $('sKoin').textContent = KOIN_USD ? '$' + KOIN_USD.toFixed(4) : '—';
     } catch (e) { console.error(e); }
     renderAll();
@@ -562,7 +582,7 @@
     $('cA').addEventListener('change', () => { $('cAxRow').hidden = $('cA').value !== '__other'; });
     $('cB').addEventListener('change', () => { $('cBxRow').hidden = $('cB').value !== '__other'; });
     const discover = () => discoverPools().then(added => { if (added) return loadMarket().then(refresh); }).catch(e => console.warn('discover', e));
-    renderActs(); renderAll(); loadMarket().then(renderAdd); refresh().then(renderStats).then(discover);
+    loadCache(); renderActs(); renderAll(); loadMarket().then(renderAdd); refresh().then(renderStats).then(discover);
     setInterval(discover, 600000);
     setInterval(refresh, 20000);
   });
