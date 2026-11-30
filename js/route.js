@@ -60,7 +60,7 @@
       for (const p of j.result || []) {
         const r0 = +p.reserve0, r1 = +p.reserve1;
         if (!(r0 > 0 && r1 > 0) || +p.reserveUSD < 20) continue;
-        out.push({ venue: 'KoinDX', a: norm(p.token0.id), b: norm(p.token1.id), sa: p.token0.symbol, sb: p.token1.symbol, ra: r0, rb: r1, fee: 0.0025, usd: +p.reserveUSD });
+        out.push({ venue: 'KoinDX', id: p.id, d0: +p.token0.decimals || 8, d1: +p.token1.decimals || 8, a: norm(p.token0.id), b: norm(p.token1.id), sa: p.token0.symbol, sb: p.token1.symbol, ra: r0, rb: r1, fee: 0.0025, usd: +p.reserveUSD });
       }
       if (!j.result || j.result.length < 100) break;
     }
@@ -266,6 +266,29 @@
     return best;
   }
 
+  // ---------- on-chain check of the Koinos pools a route uses ----------
+  // The KoinDX list can lag a few blocks. Before we call anything "best", the reserves of every KoinDX pool the
+  // leading routes use are read straight from the chain (A Few Pools pools are already read from the chain).
+  let KPROV = null;
+  const pbDec = buf => { const o = {}; let i = 0; const vr = () => { let r = 0n, sh = 0n, b; do { b = buf[i++]; r |= BigInt(b & 127) << sh; sh += 7n; } while (b & 128); return r; };
+    while (i < buf.length) { const k = Number(vr()), f = k >> 3, t = k & 7; if (t === 0) o[f] = vr(); else if (t === 2) { const l = Number(vr()); o[f] = buf.slice(i, i + l); i += l; } else break; } return o; };
+  const b64d = x => Uint8Array.from(atob(String(x || '').replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+  async function verifyKoinos(routes) {
+    const pools = new Set();
+    for (const r of routes) for (const st of (r && r.steps) || []) if (st.kind === 'swap' && st.chain === 'koinos') for (const h of st.hops || []) if (h.p.venue === 'KoinDX' && h.p.id && !h.p.live) pools.add(h.p);
+    if (!pools.size) return 0;
+    KPROV = KPROV || new Provider([CFG.rpc || 'https://api.koinos.io', 'https://api.koinosblocks.com']);
+    let n = 0;
+    for (const p of pools) {
+      try {
+        const d = pbDec(b64d((await KPROV.call('chain.read_contract', { contract_id: p.id, entry_point: 0x6d0c5abf, args: '' })).result));
+        const r0 = Number(d[2] || 0n) / 10 ** p.d0, r1 = Number(d[3] || 0n) / 10 ** p.d1;
+        if (r0 > 0 && r1 > 0) { p.ra = r0; p.rb = r1; p.live = true; n++; }
+      } catch (e) { /* keep the listed reserves */ }
+    }
+    return n;
+  }
+
   // ---------- exact Ethereum quotes ----------
   // Ethereum steps that buy or sell vKOIN are re-priced with Uniswap's own on-chain quoters (the same ones the
   // Ethereum swap tab uses, fee included), because pool totals can hide one-sided liquidity.
@@ -273,9 +296,14 @@
   const ETHDEC = { ETH: 18, USDT: 6, USDC: 6, vKOIN: 8 };
   async function exactEth(fromKey, toKey, x) {
     const f = ethSym(fromKey), t = ethSym(toKey);
-    if (!window.EthSwap || (f !== 'vKOIN' && t !== 'vKOIN')) return null;
+    if (!window.EthSwap) return null;
     const raw = BigInt(Math.floor(x * 10 ** ETHDEC[f]));
     if (raw <= 0n) return null;
+    if (f !== 'vKOIN' && t !== 'vKOIN') {
+      // ETH, USDT, USDC: Uniswap's quoter on the deep v3 pool (fee and price impact included)
+      if (!window.EthSwap.quoteLeg) return null;
+      try { return Number(await window.EthSwap.quoteLeg({ v: 3, path: [f, t] }, raw)) / 10 ** ETHDEC[t]; } catch (e) { return null; }
+    }
     const q = await window.EthSwap.bestQuote(f, t, raw);
     return q ? Number(q.out) / 10 ** ETHDEC[t] : 0;
   }
@@ -292,9 +320,9 @@
     }
     return x;
   }
-  const touchesEthVkoin = r => r.steps.some(s => s.kind === 'swap' && s.chain === 'ethereum' && (A[s.from].sym === 'vKOIN' || A[s.to].sym === 'vKOIN'));
+  const touchesEth = r => r.steps.some(s => s.kind === 'swap' && s.chain === 'ethereum');
   async function refine(r, mode, target) {
-    if (!touchesEthVkoin(r) || !window.EthSwap) return r;
+    if (!touchesEth(r) || !window.EthSwap) return r;
     try {
       let input = r.input, out = await exactRun(r.steps, input);
       if (mode === 'want') { for (let i = 0; i < 2 && out > 0; i++) { input = input * target / out; out = await exactRun(r.steps, input); } }
@@ -338,11 +366,10 @@
     if (SIDE === 'cash') return planCash(amt, out);
     const koinKey = FAM[TOK][NET === 'koinos' ? 0 : 1], K = A[koinKey];
     const others = ASSETS.map(a => a.key).filter(k => !FAM[TOK].includes(k) && (A[k].chain === NET || OTHER));
-    const res = [];
-    for (const p of others) {
-      const r = SIDE === 'buy' ? bestRoute(p, koinKey, amt, 'want') : bestRoute(koinKey, p, amt, 'have');
-      if (r) res.push(r);
-    }
+    const compute = () => others.map(p => (SIDE === 'buy' ? bestRoute(p, koinKey, amt, 'want') : bestRoute(koinKey, p, amt, 'have'))).filter(Boolean);
+    let res = compute();
+    out.innerHTML = '<p class="mute">Checking the pools on-chain…</p>';
+    if (await verifyKoinos(res)) res = compute();
     // exact Uniswap prices for any Ethereum vKOIN step
     for (let i = 0; i < res.length; i++) res[i] = await refine(res[i], SIDE === 'buy' ? 'want' : 'have', amt);
     for (let i = res.length - 1; i >= 0; i--) if (!res[i]) res.splice(i, 1);
@@ -365,7 +392,7 @@
     const hint = !OTHER ? `<p class="status">Only ${CHAIN[NET]} is shown (instant, no bridging). <button type="button" class="linkish" id="rMore">Also check ${CHAIN[NET === 'koinos' ? 'ethereum' : 'koinos']}</button> — sometimes cheaper, but it needs the Vortex bridge (about 15 minutes).</p>` : '';
     out.innerHTML = `<p class="rhead">${SIDE === 'buy' ? 'Buy' : 'Sell'} <b>${fmt(amt)} ${K.sym}</b> on ${CHAIN[NET]}</p>
       ${card(best, 0)}${alts(res.slice(1, OTHER ? 6 : 3).map((r, i) => card(r, i + 1)))}${hint}<div id="rRun"></div>
-      ${down}<p class="status small">Prices right now (${new Date(M.at).toLocaleTimeString()}). Ethereum amounts are estimates; Uniswap shows the exact amount before you confirm.</p>`;
+      ${down}<p class="status small">${COUNTED} Checked ${new Date().toLocaleTimeString()}.</p>`;
     for (const b of out.querySelectorAll('.rswap')) b.onclick = () => run(LAST[+b.dataset.i]);
     if (best.steps.length > 1) run(best, true);
     const more = $('rMore'); if (more) more.onclick = () => { OTHER = true; $('rOther').checked = true; go(); };
@@ -376,45 +403,77 @@
   // to the token you want, and rank by how much of that token you end with. Ethereum network costs are paid from the
   // same dollars (you keep a little ETH for them), so the comparison is fair.
   const CASH_START = ['e:ETH', 'e:USDC', 'e:USDT'];
+  const COUNTED = 'Counted: every pool fee, price impact (slippage) for your amount, the 0.1% A Few Pools fee where it applies, and Ethereum network costs. Koinos pools are re-read on-chain and Ethereum amounts come from Uniswap\'s own quoter.';
   const SEND_GAS = { ETH: 21000, USDC: 65000, USDT: 65000 };
-  async function planCash(amt, out) {
-    if (!M.em || M.ethDown) { out.innerHTML = '<p class="warn">Ethereum prices are unavailable right now, and every route from an exchange starts on Ethereum. Trying again shortly.</p>'; clearTimeout(RETRY); RETRY = setTimeout(go, 20e3); return; }
-    const target = FAM[TOK][NET === 'koinos' ? 0 : 1], T0 = A[target];
+  // what each asset is worth at market, to compare "value for your dollar" across tokens. vUSDT/vUSDC/vETH/vKOIN
+  // bridge 1:1 to USDT/USDC/ETH/KOIN, so each is valued as its twin.
+  const refUsd = k => { const sym = A[k].sym.replace(/^v(?=(USDT|USDC|ETH|KOIN)$)/, ''); return sym === 'KOIN' ? M.price['k:KOIN'] : sym === 'ETH' ? M.ethUsd : 1; };
+  const baseSym = k => A[k].sym.replace(/^v(?=(USDT|USDC|ETH)$)/, '');
+  async function cashRoutes(amt, target) {
     const gasUsd = units => units * M.gasGwei * 1e-9 * M.ethUsd;
-    const res = [];
+    const list = [];
     for (const st of CASH_START) {
-      const S = A[st];
-      const sendUsd = gasUsd(SEND_GAS[S.sym]); // what the exchange's withdrawal roughly costs on Ethereum
-      if (st === target) { const got = (amt - sendUsd) / M.price[st]; if (got > 0) res.push({ start: st, steps: [], input: got, out: got, costUsd: 0, minutes: 0, sendUsd }); continue; }
+      const sendUsd = gasUsd(SEND_GAS[A[st].sym]); // what withdrawing it to your wallet roughly costs on Ethereum
+      if (st === target) { const got = (amt - sendUsd) / M.price[st]; if (got > 0) list.push({ start: st, steps: [], input: got, out: got, costUsd: 0, minutes: 0, sendUsd }); continue; }
       // first pass for the network costs, second pass with those dollars set aside
       let r = bestRoute(st, target, (amt - sendUsd) / M.price[st], 'have'); if (!r) continue;
       const spend = (amt - sendUsd - r.costUsd) / M.price[st]; if (!(spend > 0)) continue;
-      r = bestRoute(st, target, spend, 'have'); if (!r) continue;
-      r = await refine(r, 'have', spend); if (!r || !(r.out > 0)) continue;
-      res.push({ ...r, start: st, sendUsd });
+      r = bestRoute(st, target, spend, 'have'); if (r) list.push({ ...r, start: st, sendUsd, spend });
     }
-    if (!res.length) { out.innerHTML = '<p class="mute">No route right now. Try a larger amount (Ethereum network costs can eat a small one).</p>'; return; }
-    res.sort((x, y) => y.out - x.out);
-    LAST = res;
-    const best = res[0];
+    return list.sort((x, y) => y.out - x.out);
+  }
+  async function exactCash(list, n) {
+    const done = [];
+    for (const r of list.slice(0, n)) {
+      if (!r.steps.length) { done.push(r); continue; }
+      const x = await refine(r, 'have', r.spend); if (x && x.out > 0) done.push({ ...x, start: r.start, sendUsd: r.sendUsd });
+    }
+    return done.sort((x, y) => y.out - x.out);
+  }
+  async function planCash(amt, out) {
+    if (!M.em || M.ethDown) { out.innerHTML = '<p class="warn">Ethereum prices are unavailable right now, and every route from an exchange starts on Ethereum. Trying again shortly.</p>'; clearTimeout(RETRY); RETRY = setTimeout(go, 20e3); return; }
+    const target = FAM[TOK][NET === 'koinos' ? 0 : 1], T0 = A[target];
+    // every token, both networks: best way to each
+    out.innerHTML = '<p class="mute">Comparing every token on both networks…</p>';
+    let all = {}; for (const a of ASSETS) all[a.key] = await cashRoutes(amt, a.key);
+    out.innerHTML = '<p class="mute">Checking the pools on-chain…</p>';
+    if (await verifyKoinos(Object.values(all).flat())) for (const a of ASSETS) all[a.key] = await cashRoutes(amt, a.key);
+    out.innerHTML = '<p class="mute">Getting exact Uniswap quotes…</p>';
+    const top = {};
+    for (const a of ASSETS) { const ex = await exactCash(all[a.key], a.key === target ? 3 : 1); if (ex.length) top[a.key] = ex; }
+    const rows = Object.entries(top).map(([k, l]) => ({ k, r: l[0], worth: l[0].out * refUsd(k) })).sort((x, y) => y.worth - x.worth);
+    if (!rows.length) { out.innerHTML = '<p class="mute">No route right now. Try a larger amount (Ethereum network costs can eat a small one).</p>'; return; }
     const words = r => {
-      const S = A[r.start], bits = [`Buy ${S.sym} on your exchange`, 'send it to MetaMask'];
-      for (const s of r.steps) bits.push(s.kind === 'bridge' ? `bridge to ${CHAIN[A[s.to].chain]}` : `swap to ${A[s.to].sym} on ${s.chain === 'koinos' ? 'A Few Pools' : 'Uniswap'}`);
+      const bits = [`buy ${A[r.start].sym}`, 'send to MetaMask'];
+      for (const x of r.steps) bits.push(x.kind === 'bridge' ? `bridge to ${CHAIN[A[x.to].chain]}` : `swap to ${A[x.to].sym} (${x.chain === 'koinos' ? 'A Few Pools' : 'Uniswap'})`);
       return bits.join(' → ');
     };
+    const pct = w => (w / amt * 100);
+    const table = `<div class="cmpWrap"><table class="cmp"><thead><tr><th>You end with</th><th>Network</th><th>Worth at market</th><th title="Market value you end with for each $1 you start with">Per $1</th><th>Path</th></tr></thead><tbody>
+      ${rows.map((x, i) => `<tr class="${x.k === target ? 'sel' : ''}" data-k="${x.k}"><td><b>${fmt(x.r.out)} ${esc(A[x.k].sym)}</b>${i === 0 ? ' <span class="tag best">Best value</span>' : ''}</td><td>${CHAIN[A[x.k].chain]}</td><td>${usd(x.worth)}</td>
+        <td class="${pct(x.worth) >= 100 ? 'up' : ''}">$${(x.worth / amt).toFixed(3)}</td><td class="path">${words(x.r)}</td></tr>`).join('')}</tbody></table></div>`;
+    const res = top[target] || [];
+    LAST = res;
+    const best = res[0];
     const card = (r, i) => {
-      const S = A[r.start], costs = r.sendUsd + (r.costUsd || 0);
-      const gap = best.out - r.out;
+      const costs = r.sendUsd + (r.costUsd || 0), gap = best.out - r.out;
       const tag = i === 0 ? ' <span class="tag best">Most ' + esc(T0.sym) + '</span>' : ` <span class="tag">${gap / best.out < 0.0005 ? 'about the same' : fmt(gap) + ' ' + esc(T0.sym) + ' less'}</span>`;
       const sub = [words(r), `network costs about ${usd(costs)}`, r.minutes ? `about ${r.minutes + 5} min after the exchange sends` : 'arrives when the exchange sends'].join(' · ');
       return `<div class="rcard ${i === 0 ? 'best' : ''}"><div class="rmain"><div class="rbig">Get ${fmt(r.out)} ${esc(T0.sym)}${tag}</div><div class="rsub">${sub}</div></div>
         <button type="button" class="rswap" data-i="${i}">Start</button></div>`;
     };
-    out.innerHTML = `<p class="rhead">Turn <b>${usd(amt)}</b> on an exchange into the most <b>${esc(T0.sym)}</b> on ${CHAIN[T0.chain]}</p>
-      ${card(best, 0)}${alts(res.slice(1).map((r, i) => card(r, i + 1)))}<div id="rRun"></div>
-      <p class="status small">Exchange trading fees are left out (they're about the same whichever coin you buy). Check that your exchange lets you <b>withdraw</b> that coin on the <b>Ethereum</b> network; withdrawal fees vary by exchange. Prices right now (${new Date(M.at).toLocaleTimeString()}).</p>`;
+    out.innerHTML = `<p class="rhead">What <b>${usd(amt)}</b> on Coinbase, Robinhood or another exchange becomes, by the best path to each token</p>${table}
+      <p class="status small">"Worth at market" values each token at its market price (KOIN ${usd(M.price['k:KOIN'])}, ETH ${usd(M.ethUsd)}, stablecoins $1; vUSDT, vUSDC, vETH and vKOIN bridge 1:1 to their twins). Above $1.000 per $1 means that path gets the token below its market price. Click a row for its steps.</p>
+      <h3 class="cmpH">Most ${esc(T0.sym)} on ${CHAIN[T0.chain]}</h3>
+      ${best ? card(best, 0) + alts(res.slice(1).map((r, i) => card(r, i + 1))) : '<p class="mute">No route to this one right now.</p>'}<div id="rRun"></div>
+      <p class="status small">${COUNTED} Not counted: your exchange's own trading and withdrawal fees (check them; they're usually the same whichever coin you buy). Your exchange must let you withdraw that coin on the <b>Ethereum</b> network. Checked ${new Date().toLocaleTimeString()}.</p>`;
     for (const b of out.querySelectorAll('.rswap')) b.onclick = () => run(LAST[+b.dataset.i]);
-    run(best, true);
+    for (const tr of out.querySelectorAll('tr[data-k]')) tr.onclick = () => {
+      const k = tr.dataset.k; TOK = Object.keys(FAM).find(t => FAM[t].includes(k)); NET = A[k].chain;
+      for (const b of document.querySelectorAll('#rNet button')) b.classList.toggle('on', b.dataset.v === NET);
+      paintTok(); go();
+    };
+    if (best) run(best, true);
   }
   const cashFirst = r => ({ text: `On Coinbase, Robinhood or your exchange, buy <span class="b">${usd(r.input * M.price[r.start])} of ${A[r.start].sym}</span>${r.costUsd > 0.005 ? ` plus about ${usd(r.costUsd)} of ETH for network costs` : ''}, and <span class="b">withdraw</span> it to your MetaMask address on the <span class="b">Ethereum</span> network` });
 

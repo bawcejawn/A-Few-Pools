@@ -317,5 +317,5 @@
     window.dispatchEvent(new CustomEvent('afp:eth-ready'));
     if (q0.get('net') === 'ethereum' || q0.get('eth') === '1') show('e');
   });
-  window.EthSwap = { routes, bestQuote, buildPlan, C, T, SEL };
+  window.EthSwap = { routes, bestQuote, quoteLeg, buildPlan, C, T, SEL };
 })();
