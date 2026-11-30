@@ -5,6 +5,8 @@ window.POOLS_CONFIG = {
   network: 'mainnet',
   rpc: 'https://api.koinos.io',
   contract: '17JXKTCKbhAemkUnU7414frEXBj2X6DebR', // pool contract (deployed 2026-11-29)
+  // 0.1% aggregator fee (swaps that don't use A Few Pools) is paid in KOIN to this wallet: the operator's bot
+  feeTo: '17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ',
   owner: '1AWBxG97KSXZmeYKRTX8LnCRY9g3R8wjSU', // owner/admin wallet; shown as the pool operator; the contract itself decides who the owner is
   explorer: 'https://koinosblocks.com/tx/',
   tokens: [

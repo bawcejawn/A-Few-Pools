@@ -31,7 +31,7 @@
 <script src="js/site-nav.js?v=202611300600"></script>
 <div class="doc">
 <h1>Terms of Use</h1>
-<p class="meta">Version 1.0 · Effective November 30, 2026 · Applies to the A Few Pools website and every page, dashboard and tool published with it</p>
+<p class="meta">Version 1.1 · Effective November 30, 2026 · Applies to the A Few Pools website and every page, dashboard and tool published with it</p>
 
 <div class="box">
 <p><b>The short version.</b> This website is only a window onto public smart contracts on the Koinos blockchain. It never holds your
@@ -43,7 +43,7 @@ Using decentralized finance can lose you money, sometimes all of it. You use thi
 
 <nav>
 <a href="#s1">1. Agreement</a><a href="#s2">2. What this site is</a><a href="#s3">3. What it is not</a><a href="#s4">4. Eligibility</a>
-<a href="#s5">5. Your wallet and transactions</a><a href="#s6">6. The pool contracts</a><a href="#s7">7. Operator roles and activity</a>
+<a href="#s5">5. Your wallet and transactions</a><a href="#s6">6. The pool contracts</a><a href="#s7">7. Operator roles and activity</a><a href="#s7a">7A. Fees</a>
 <a href="#s8">8. Risks</a><a href="#s9">9. Acceptable use</a><a href="#s10">10. No warranty</a><a href="#s11">11. Limits on liability</a>
 <a href="#s12">12. Release and indemnity</a><a href="#s13">13. Taxes</a><a href="#s14">14. Disputes</a><a href="#s15">15. Privacy</a>
 <a href="#s16">16. Intellectual property</a><a href="#s17">17. Changes and ending access</a><a href="#s18">18. General</a>
@@ -111,13 +111,22 @@ We do not control them and are not responsible for them; their own terms apply.<
 <h2 id="s7">7. The operator's roles and activity (please read)</h2>
 <p>So that you can judge any conflict of interest, the operator discloses that it:</p>
 <ul>
-<li>is the on-chain owner of the A Few Pools contract, which lets it create new pools and choose who may collect the 10% owner share of fees, and receives that share;</li>
+<li>is the on-chain owner of the A Few Pools contract, which lets it create new pools and choose who may collect the 10% owner share of fees, and receives that share, plus any aggregator fee described in section 7A;</li>
 <li>provides liquidity to its own pools and may add or remove it at any time, like any other provider;</li>
 <li><b>runs automated trading software ("the bot")</b> that trades on Koinos, including in the A Few Pools pools and in other venues, to profit from price differences
 (arbitrage) and to buy VHP. The bot may trade before or after you, may move prices, and profits from those trades belong to the operator;</li>
 <li>may hold, buy, or sell tokens shown on the Site, including KOIN, VHP, UP, and others, and may change those positions at any time without notice.</li>
 </ul>
 <p>The operator does not see your transactions before they are public on the network, does not reorder them, and gives no one special access to the pools.</p>
+
+<h2 id="s7a">7A. Fees</h2>
+<ul>
+<li><b>Pool fees.</b> Each A Few Pools pool charges the fee fixed in its contract (shown on the Site). 90% stays in the pool for liquidity providers and 10% is set aside for the operator. KoinDX and other venues charge their own fees.</li>
+<li><b>Aggregator fee.</b> When you swap through the Site and <b>no part</b> of your swap goes through an A Few Pools pool (for example, the whole trade is routed through KoinDX), the Site adds an aggregator fee of <b>0.1% of the amount you pay</b>. If any part of the route uses an A Few Pools pool, there is no aggregator fee.</li>
+<li><b>How it's paid.</b> The aggregator fee is paid in KOIN to the operator's wallet <code>17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ</code> within the same transaction as your swap: as a KOIN transfer when you pay with KOIN; otherwise by swapping 0.1% of what you pay into KOIN on KoinDX, sent to that wallet; or, when you receive KOIN, as 0.1% of the minimum KOIN your swap guarantees. The operator uses these funds at its discretion, including buying VHP and providing liquidity.</li>
+<li><b>Always shown first.</b> Whether a fee applies, and how much, is shown in the swap box and on the review screen before your wallet asks you to sign. The fee is part of the transaction you sign and is not refundable once the transaction is on the blockchain.</li>
+<li>Calling the smart contracts directly, without the Site, never involves the aggregator fee.</li>
+</ul>
 
 <h2 id="s8">8. Risks you accept</h2>
 <p>Using blockchains and decentralized finance carries serious risks. You confirm that you understand them and accept all of them, including:</p>
