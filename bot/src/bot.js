@@ -297,7 +297,9 @@ class Bot {
       const cap = l.start === 'koin' ? this.spendable(w) : l.start === 'vhp' ? w.vhp : await this.tokenBalance(l.start);
       if (cap <= 0n) continue;
       const b = LoopCore.bestSize(hops, hops[0].rin < cap ? hops[0].rin : cap);
-      const minProfit = l.start === 'koin' ? floorK : await this.inToken(l.start, floorK);
+      // per-token minimum (in KOIN value), e.g. loops.minProfitByToken[UP] = 0.00001; otherwise loops.minProfitKoin
+      const perTok = l.start !== 'koin' && c.minProfitByToken && c.minProfitByToken[l.start];
+      const minProfit = l.start === 'koin' ? floorK : await this.inToken(l.start, perTok ? fromK(perTok) : floorK);
       if (b.profit < minProfit) { if (l.start === 'koin' && b.profit > 0n && toK(b.profit) > this.lastLoopBest) this.lastLoopBest = toK(b.profit); continue; }
       const plan = this.planSegments(hops, b.amountIn);
       // "best" in the log is what the loop really pays as it would be sent (after splitting into swaps)
