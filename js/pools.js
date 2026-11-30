@@ -136,7 +136,7 @@
 
   // KoinDX market prices (USD) per token, from each token's deepest KoinDX pair. Used to start a new pool at
   // the market price: starting off-price would let the first arbitrage trade take value from your deposit.
-  let MARKET = {}, KDX = [], KDX_RAW = [];
+  let MARKET = {}, KDX = [], KDX_RAW = [], KDX_DONE = false;
   async function loadMarket() {
     try {
       const all = [];
@@ -152,6 +152,7 @@
       KDX = all.map(p => ({ id: p.id, a: symOf(p.token0.id), b: symOf(p.token1.id) })).filter(p => p.a && p.b && p.a !== p.b);
       KDX_RAW = all;
     } catch (e) { MARKET = {}; }
+    KDX_DONE = true;
   }
 
   // ---------- any token: pools created from the Owner panel are found on chain ----------
@@ -620,6 +621,6 @@
   window.KP = { quote, toRaw, fromRaw, get pools() { return POOLS; } };
   // for js/pools-insights.js (positions and charts)
   window.AFP = { T, CONTRACT, provider, fmt, fromRaw, toRaw, usd, short, esc, pxOf, pb, b64, onRefresh: [], get pools() { return POOLS; }, get wallet() { return W.address; },
-    get W() { return W; }, get KDX_RAW() { return KDX_RAW; }, pool, periphery, PERIPHERY, op, send, review, ensureConnected, guarded, slipBps, lookupToken, loadPools, toast, big,
+    get W() { return W; }, get KDX_RAW() { return KDX_RAW; }, get KDX_DONE() { return KDX_DONE; }, pool, periphery, PERIPHERY, op, send, review, ensureConnected, guarded, slipBps, lookupToken, loadPools, toast, big,
     addAbi: id => { if (!plainAbis[id]) plainAbis[id] = JSON.parse(JSON.stringify(TOKEN_ABI)); } };
 })();

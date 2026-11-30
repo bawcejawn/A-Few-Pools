@@ -71,7 +71,7 @@
   // ---------------- Pool chart (candles, volume, simple drawing tools) ----------------
   let chart = null, candles = null, volume = null, CH = { rows: null, at: 0 }, invert = false, drawn = false, busy = false;
   let tf = 900, tool = 'none', pending = null, drawings = { h: [], t: [] }, drawnObjs = [];
-  const LS = window.localStorage;
+  const LS = (() => { try { return window.localStorage; } catch (e) { return { getItem: () => null, setItem: () => {} }; } })();
   const drawKey = () => `afp-draw:${A().wallet || 'guest'}:${$('chPool').value}:${invert ? 'inv' : 'n'}`;
   const loadDrawings = () => { try { drawings = JSON.parse(LS.getItem(drawKey()) || 'null') || { h: [], t: [] }; } catch (e) { drawings = { h: [], t: [] }; } };
   const saveDrawings = () => { try { LS.setItem(drawKey(), JSON.stringify(drawings)); } catch (e) {} };

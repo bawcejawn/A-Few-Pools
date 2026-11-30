@@ -45,7 +45,8 @@ async function openPage(wif) {
     url: 'file://' + path.join(ROOT, 'pools.html'), runScripts: 'dangerously', resources: new Loader(), virtualConsole: vc, pretendToBeVisual: true,
     beforeParse(w) {
       w.TextDecoder = require('util').TextDecoder; w.TextEncoder = require('util').TextEncoder; w.crypto = require('crypto').webcrypto;
-      w.fetch = (...a) => fetch(...a);
+      // keep the test on the local chain: no KoinDX market data or token list from mainnet
+      w.fetch = (u, ...a) => (/koindx\.com/.test(String(u)) ? Promise.resolve(new Response(JSON.stringify({ result: [], tokens: [] }))) : fetch(u, ...a));
       w.POOLS_CONFIG_OVERRIDE = {
         rpc: D.rpc, contract: D.pool, koinUsdPool: '',
         tokens: [
@@ -68,7 +69,12 @@ async function openPage(wif) {
     .observe(w.document.getElementById('toasts'), { childList: true });
   await waitFor(() => w.KP && w.document.getElementById('pBody').textContent.includes('/'), 60000, 'pools to load');
   // approve every review dialog automatically
-  const timer = setInterval(() => { const m = w.document.getElementById('modal'); if (m && !m.hidden) m.querySelector('.mOk').click(); }, 200);
+  const timer = setInterval(() => {
+    const m = w.document.getElementById('modal'); if (m && !m.hidden) m.querySelector('.mOk').click();
+    // and the Terms of Use dialog (asked on every connect)
+    const tg = w.document.getElementById('tg-agree');
+    if (tg && !tg.checked) { tg.checked = true; tg.dispatchEvent(new w.Event('change')); w.document.querySelector('.tg-ok').click(); }
+  }, 200);
   return { w, toastLog, $: id => w.document.getElementById(id), signer, errors, close: () => { clearInterval(timer); w.close(); } };
 }
 const set = (el, v) => { el.value = v; el.dispatchEvent(new el.ownerDocument.defaultView.Event('input')); el.dispatchEvent(new el.ownerDocument.defaultView.Event('change')); };
@@ -87,10 +93,17 @@ async function main() {
   check('pools table shows the 5 pools', (t.$('pBody').textContent.match(/%/g) || []).length >= 5, t.$('pBody').textContent.slice(0, 120));
 
   // (vUSDT -> vETH: the local chain's KOIN build has no approve, mainnet KOIN does)
-  set(t.$('sFrom'), 'vUSDT'); set(t.$('sTo'), 'vETH'); set(t.$('sIn'), '2');
-  await waitFor(() => !t.$('sGo').disabled, 10000, 'swap button');
+  // the token picker: choose "You pay", then "You receive"
+  const pickTok = async (btn, id) => {
+    t.$(btn).click();
+    const row = await waitFor(() => t.w.document.querySelector(`#tpList .tpRow[data-id="${id}"]`), 15000, 'token row ' + id);
+    row.click();
+  };
+  await pickTok('sFromBtn', D.tokens.tUSDT); await pickTok('sToBtn', D.tokens.tETH); set(t.$('sIn'), '2');
+  await waitFor(() => !t.$('sGo').disabled, 20000, 'swap button');
+  check('no aggregator fee when the route uses A Few Pools', /None: uses A Few Pools/.test(t.$('sInfo').textContent), t.$('sInfo').textContent.slice(0, 200));
   const ethBefore = await balance(D.tokens.tETH, t.signer.address);
-  console.log('  swap button:', t.$('sGo').textContent, 'disabled:', t.$('sGo').disabled, 'from/to', t.$('sFrom').value, t.$('sTo').value);
+  console.log('  swap button:', t.$('sGo').textContent, 'from/to', t.$('sFromBtn').textContent, t.$('sToBtn').textContent);
   t.$('sGo').click();
   await waitFor(() => confirmed(t, /^Swap/), 90000, 'swap confirmation');
   const gotEth = (await balance(D.tokens.tETH, t.signer.address)) - ethBefore;

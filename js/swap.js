@@ -5,7 +5,7 @@
 (() => {
   const $ = id => document.getElementById(id);
   const A = () => window.AFP;
-  const KOIN = '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', VHP = '12Y5vW6gk8GceH53YfRkRre2Rrcsgw7Naq';
+  const KOIN = ((window.POOLS_CONFIG_OVERRIDE || window.POOLS_CONFIG || {}).tokens || []).find(t => t.sym === 'KOIN')?.id || '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', VHP = '12Y5vW6gk8GceH53YfRkRre2Rrcsgw7Naq';
   const normId = id => (id === 'koin' ? KOIN : id === 'vhp' ? VHP : id);
   const pathId = id => (id === KOIN ? 'koin' : id === VHP ? 'vhp' : id);
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -338,7 +338,7 @@
   // ---------- start ----------
   document.addEventListener('DOMContentLoaded', () => {
     const ready = async () => {
-      if (!window.AFP || !(A().KDX_RAW || []).length) return setTimeout(ready, 400);
+      if (!window.AFP || !A().KDX_DONE) return setTimeout(ready, 400);
       await loadTokens(); buildPools();
       const vusdt = [...TOK.values()].find(t => t.sym === 'vUSDT');
       TO = TO || (vusdt ? vusdt.id : null);
