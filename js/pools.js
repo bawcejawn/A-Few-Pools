@@ -90,7 +90,18 @@
     W.bal = Object.fromEntries(rows);
     W.mana = Number(await provider.getAccountRc(W.address)) / 1e8;
   }
-  const usdOf = (sym, raw) => { const t = T[sym]; const v = fromRaw(raw, t.dec); return t.usd ? v * t.usd : sym === 'KOIN' ? v * KOIN_USD : 0; };
+  // USD value of each token at its price on Koinos (vUSDT = $1, KOIN from KoinDX's KOIN/vUSDT pool, every other
+  // token from its KOIN pool). Bridged tokens can trade away from their outside price, e.g. vUSDC below $1.
+  const pxOf = sym => {
+    const t = T[sym]; if (t.usd) return t.usd; if (sym === 'KOIN') return KOIN_USD;
+    const p = POOLS.find(q => (q.A === 'KOIN' && q.B === sym) || (q.B === 'KOIN' && q.A === sym));
+    if (p && p.ra && p.rb && KOIN_USD) {
+      const k = fromRaw(p.A === 'KOIN' ? p.ra : p.rb, T.KOIN.dec), o = fromRaw(p.A === 'KOIN' ? p.rb : p.ra, t.dec);
+      if (o > 0) return KOIN_USD * k / o;
+    }
+    return MARKET[sym] || 0;
+  };
+  const usdOf = (sym, raw) => fromRaw(raw, T[sym].dec) * pxOf(sym);
   const poolUsd = p => { const a = usdOf(p.A, p.ra), b = usdOf(p.B, p.rb); return a && b ? a + b : (a || b) * 2; };
 
   // KoinDX market prices (USD) per token, from each token's deepest KoinDX pair. Used to start a new pool at

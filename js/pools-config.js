@@ -11,7 +11,7 @@ window.POOLS_CONFIG = {
     { sym: 'KOIN', id: '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', dec: 8 },
     { sym: 'vETH', id: '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG', dec: 8 },
     { sym: 'vUSDT', id: '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh', dec: 8, usd: 1 },
-    { sym: 'vUSDC', id: '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj', dec: 8, usd: 1 },
+    { sym: 'vUSDC', id: '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj', dec: 8 }, // valued at its Koinos price, not a fixed $1
   ],
   // the pools the page looks for (fee comes from the chain)
   pairs: [
