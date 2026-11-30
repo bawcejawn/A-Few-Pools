@@ -280,7 +280,8 @@
     const box = $('eWallet'); if (!box) return;
     const syms = ['ETH', 'vKOIN', 'USDT', 'USDC'];
     const vals = await Promise.all(syms.map(async x => { try { return await balanceOf(x); } catch (e) { return null; } }));
-    box.innerHTML = '<span class="mute">Your Ethereum wallet:</span> ' + syms.map((x, i) => `<b>${vals[i] == null ? '?' : fmt(vals[i], T[x].dec, 4)}</b> ${x}`).join(' · ');
+    const shown = syms.map((x, i) => [x, vals[i]]).filter(([, v]) => v == null || v > 0n);
+    box.innerHTML = '<span class="mute">Your Ethereum wallet:</span> ' + (shown.length ? shown.map(([x, v]) => `<b>${v == null ? '?' : fmt(v, T[x].dec, 4)}</b> ${x}`).join(' · ') : 'no ETH, vKOIN, USDT or USDC yet');
     box.hidden = false;
   }
 

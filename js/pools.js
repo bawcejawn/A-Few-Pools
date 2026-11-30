@@ -239,7 +239,9 @@
     if (on) {
       $('wAddr').textContent = short(W.address); $('wAddr').title = W.address;
       renderPick(W.address);
-      $('wBal').innerHTML = CFG.tokens.map(t => `<div><b>${fmt(fromRaw(W.bal[t.sym] || 0n, t.dec), t.sym === 'vETH' ? 6 : 2)}</b><span>${t.sym}</span></div>`).join('')
+      const held = CFG.tokens.filter(t => (W.bal[t.sym] || 0n) > 0n);
+      $('wBal').innerHTML = (held.length ? held.map(t => `<div><b>${fmt(fromRaw(W.bal[t.sym], t.dec), t.sym === 'vETH' ? 6 : 2)}</b><span>${t.sym}</span></div>`).join('')
+        : (W.balErr ? '' : '<div class="mute" style="grid-column:1/-1;font-size:12.5px">No KOIN, vETH, vUSDT, vUSDC or UP in this account yet.</div>'))
         + (W.balErr ? '<div class="mute" style="grid-column:1/-1;font-size:12px">Some balances could not be read just now; they refresh every few seconds.</div>' : '');
     }
     $('ownerBox').hidden = !(on && OWNER && OWNER === W.address);
