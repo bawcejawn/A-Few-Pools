@@ -1,4 +1,4 @@
-# Koin-chart pools (Koinos smart contract)
+# A Few Pools (Koinos smart contract)
 
 Owner-created constant-product (x·y=k) pools with a fixed per-pool fee.
 
