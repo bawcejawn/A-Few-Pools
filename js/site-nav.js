@@ -2,6 +2,7 @@
 (() => {
   const LINKS = [
     ['pools.html', 'Pools'],
+    ['route.html', 'Best route'],
     ['index.html', 'VHP chart'],
     ['holders.html', 'Holders'],
     ['bot.html', 'Bot'],

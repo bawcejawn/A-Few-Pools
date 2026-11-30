@@ -53,7 +53,7 @@ td.what{text-align:left}
 <link rel="stylesheet" href="css/theme.css?v=202611301030">
 </head>
 <body>
-<script src="js/site-nav.js?v=202611301030"></script>
+<script src="js/site-nav.js?v=202611301100"></script>
 <div class="top">
 <header>
   <h1 id="title">Token holders<small>Every account holding each token in A Few Pools, built from the chain</small></h1>
@@ -73,7 +73,7 @@ td.what{text-align:left}
       <thead><tr><th>#</th><th style="text-align:left">Address</th><th style="text-align:left">What it is</th><th>Balance</th><th>Share of supply</th></tr></thead>
       <tbody id="rows"><tr><td colspan="5" class="mute">Loading…</td></tr></tbody>
     </table></div>
-    <p class="status" style="margin-top:10px">How this is made: Koinos has no "list every holder" call, so every hour a GitHub job reads each token contract's history,
+    <p class="status" style="margin-top:10px">How this is made: Koinos has no "list every holder" call. KOIN's complete list comes from KoinosScan's public index (its largest balances re-checked on the chain). For the other tokens, every few hours a GitHub job reads each token contract's history,
       notes every account its transfers touched, and asks the chain for that account's balance. Every token in an A Few Pools pool is listed, and a new pool's tokens are added automatically.
       Liquidity pools show up too, since they hold tokens: KoinDX pools are named from KoinDX's pair list, and the A Few Pools contract lists the pools it holds.</p>
   </div>
