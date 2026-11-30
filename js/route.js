@@ -407,7 +407,7 @@
   const SEND_GAS = { ETH: 21000, USDC: 65000, USDT: 65000 };
   // what each asset is worth at market, to compare "value for your dollar" across tokens. vUSDT/vUSDC/vETH/vKOIN
   // bridge 1:1 to USDT/USDC/ETH/KOIN, so each is valued as its twin.
-  const refUsd = k => { const sym = A[k].sym.replace(/^v(?=(USDT|USDC|ETH|KOIN)$)/, ''); return sym === 'KOIN' ? M.price['k:KOIN'] : sym === 'ETH' ? M.ethUsd : 1; };
+  const refUsd = k => { const sym = A[k].sym.replace(/^v(?=(USDT|USDC|ETH|KOIN)$)/, ''); return sym === 'KOIN' ? M.price['k:KOIN'] : sym === 'ETH' ? M.ethUsd : (M.price['e:' + sym] || 1); };
   const baseSym = k => A[k].sym.replace(/^v(?=(USDT|USDC|ETH)$)/, '');
   async function cashRoutes(amt, target) {
     const gasUsd = units => units * M.gasGwei * 1e-9 * M.ethUsd;
@@ -463,7 +463,7 @@
         <button type="button" class="rswap" data-i="${i}">Start</button></div>`;
     };
     out.innerHTML = `<p class="rhead">What <b>${usd(amt)}</b> on Coinbase, Robinhood or another exchange becomes, by the best path to each token</p>${table}
-      <p class="status small">"Worth at market" values each token at its market price (KOIN ${usd(M.price['k:KOIN'])}, ETH ${usd(M.ethUsd)}, stablecoins $1; vUSDT, vUSDC, vETH and vKOIN bridge 1:1 to their twins). Above $1.000 per $1 means that path gets the token below its market price. Click a row for its steps.</p>
+      <p class="status small">"Worth at market" values each token at its market price (KOIN ${usd(M.price['k:KOIN'])}, ETH ${usd(M.ethUsd)}, USDT ${'$' + M.price['e:USDT'].toFixed(4)}, USDC ${'$' + M.price['e:USDC'].toFixed(4)}; vUSDT, vUSDC, vETH and vKOIN bridge 1:1 to their twins). Above $1.000 per $1 means that path gets the token below its market price. Click a row for its steps.</p>
       <h3 class="cmpH">Most ${esc(T0.sym)} on ${CHAIN[T0.chain]}</h3>
       ${best ? card(best, 0) + alts(res.slice(1).map((r, i) => card(r, i + 1))) : '<p class="mute">No route to this one right now.</p>'}<div id="rRun"></div>
       <p class="status small">${COUNTED} Not counted: your exchange's own trading and withdrawal fees (check them; they're usually the same whichever coin you buy). Your exchange must let you withdraw that coin on the <b>Ethereum</b> network. Checked ${new Date().toLocaleTimeString()}.</p>`;
