@@ -164,7 +164,7 @@
     $('chart').classList.toggle('drawing', t !== 'none');
     if (t === 'none') renderNote();
   }
-  let NOTE = '';
+  let NOTE = '', retries = 0;
   const renderNote = () => { $('chNote').textContent = NOTE; };
   async function renderChart() {
     if (busy) return; busy = true;
@@ -177,7 +177,13 @@
     const { T, fmt } = A();
     ensureChart();
     let rows = [];
-    try { rows = await loadEvents(); } catch (e) { NOTE = 'Could not load the price history right now.'; renderNote(); return; }
+    try { rows = await loadEvents(); retries = 0; }
+    catch (e) {
+      // public nodes sometimes refuse a burst of requests: try again shortly, keep showing what we have
+      if (retries++ < 5) { NOTE = 'Loading price history…'; renderNote(); setTimeout(renderChart, 3000 * retries); }
+      else { NOTE = 'The price history is slow to load right now; it will retry in a minute.'; renderNote(); retries = 0; }
+      return;
+    }
     const ia = T[p.A].id, ib = T[p.B].id, da = T[p.A].dec, db = T[p.B].dec;
     const base = invert ? p.B : p.A, quote = invert ? p.A : p.B;
     // candles from every price change; volume in the quote token
