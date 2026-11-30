@@ -24,7 +24,8 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 20 }
       - run: npm ci --no-audit --no-fund
-      - run: npm run build || (sleep 5 && npm run build)   # protoc plugin sometimes hits EAGAIN on runners
+      # protoc reads stdin; on runners it can be a non-blocking pipe (EAGAIN). Give it /dev/null, retry up to 3 times.
+      - run: for i in 1 2 3; do npm run build < /dev/null && exit 0; sleep 5; done; exit 1
       - run: npm test
       - name: Built wasm matches the committed one
         run: git diff --exit-code -- build/release/pool.wasm || (echo "::warning::pool.wasm differs from the committed build"; exit 0)
