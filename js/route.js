@@ -28,7 +28,8 @@
   const CHAIN = { koinos: 'Koinos', ethereum: 'Ethereum' };
   // Ethereum gas used (approximate, typical): an approval, a Uniswap swap, a Vortex deposit, a Vortex redeem
   const GAS = { approve: 46000, swap: 170000, bridgeDeposit: 120000, redeem: 180000 };
-  const AGG_FEE = 0.001; // the A Few Pools aggregator fee, when a Koinos swap doesn't use an A Few Pools pool
+  const AGG_FEE = 0.001;
+  const KOINISH = new Set([KOIN, E.vKOIN]); // only ever the first or last token of a swap // the A Few Pools aggregator fee, when a Koinos swap doesn't use an A Few Pools pool
 
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const fmt = (x, max) => {
@@ -134,7 +135,7 @@
       if (at === to) { if (!best || amt > best.out) best = { out: amt, hops }; return; }
       if (hops.length >= maxHops) return;
       for (const e of adj.get(at) || []) {
-        if (seen.has(e.to)) continue;
+        if (seen.has(e.to) || (KOINISH.has(e.to) && e.to !== to)) continue;
         const o = hopOut(e.p, at, amt);
         if (o > 0) walk(e.to, o, [...hops, { p: e.p, from: at, to: e.to, in: amt, out: o }], new Set([...seen, e.to]));
       }
@@ -155,7 +156,7 @@
     const walk = (at, amt, hops, seen) => {
       if (at === to) { if (!best || amt > best.out) best = { out: amt, hops }; return; }
       if (hops.length >= maxHops) return;
-      for (const e of adj.get(at) || []) { if (seen.has(e.to)) continue; const o = hopOut(e.p, at, amt); if (o > 0) walk(e.to, o, [...hops, { p: e.p, from: at, to: e.to, in: amt, out: o }], new Set([...seen, e.to])); }
+      for (const e of adj.get(at) || []) { if (seen.has(e.to) || (KOINISH.has(e.to) && e.to !== to)) continue; const o = hopOut(e.p, at, amt); if (o > 0) walk(e.to, o, [...hops, { p: e.p, from: at, to: e.to, in: amt, out: o }], new Set([...seen, e.to])); }
     };
     walk(from, x, [], new Set([from]));
     return best;
@@ -173,14 +174,7 @@
       const tw = A[b.twin]; if (tw.chain !== t.chain) continue;
       routes.push([...swapStep(s, b), { kind: 'bridge', from: b.key, to: tw.key }, ...swapStep(tw, t)]);
     }
-    // two bridges (out and back), only when you start and end on the same chain
-    if (s.chain === t.chain) {
-      for (const b1 of onChain(s.chain)) for (const b2 of onChain(A[b1.twin].chain)) {
-        const back = A[b2.twin];
-        if (b1.twin === b2.key) continue; // straight there and back is pointless
-        routes.push([...swapStep(s, b1), { kind: 'bridge', from: b1.key, to: b1.twin }, ...swapStep(A[b1.twin], b2), { kind: 'bridge', from: b2.key, to: back.key }, ...swapStep(back, t)]);
-      }
-    }
+    // (no out-and-back routes with two bridges: slow, and they only pay by trading price gaps along the way)
     return routes.filter(r => r.length);
   }
 
