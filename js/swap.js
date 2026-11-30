@@ -171,7 +171,30 @@
     return { direct, more };
   }
 
-  function schedule() { clearTimeout(timer); timer = setTimeout(quote, 250); }
+  function schedule() { EDIT = 'in'; clearTimeout(timer); timer = setTimeout(quote, 250); }
+  // typed "You get": find the pay amount whose quote (fees and price impact included) reaches it, then quote that.
+  // The swap itself stays exact-input with a minimum out.
+  let EDIT = 'in', oseq = 0;
+  async function solveIn() {
+    const me = ++oseq;
+    if (!TO) return;
+    const want = A().toRaw($('sOut').value, tok(TO).dec);
+    if (!want) { $('sIn').value = ''; EDIT = 'in'; ROUTE = null; return render(); }
+    $('sGo').textContent = 'Working out how much to pay…'; $('sGo').disabled = true;
+    try {
+      const outOf = async x => { const r = await quoteWithFee(FROM, TO, x); return r && r.out ? r.out : 0n; };
+      const probe = 10n ** BigInt(tok(FROM).dec);
+      const o1 = await outOf(probe); if (me !== oseq) return;
+      if (!o1) { ROUTE = { from: FROM, to: TO, amt: 0n, out: 0n, parts: [] }; return render(); }
+      // grow until it's enough (a pool can only give so much), then narrow down
+      let lo = 0n, hi = want * probe / o1 + 1n, n = 0;
+      while ((await outOf(hi)) < want && n++ < 40) { lo = hi; hi *= 2n; if (me !== oseq) return; }
+      if (n > 40 || (await outOf(hi)) < want) { $('sGo').textContent = 'The pools can\'t give that much'; return; }
+      for (let i = 0; i < 60 && hi - lo > 1n; i++) { const mid = (lo + hi) / 2n; if ((await outOf(mid)) >= want) hi = mid; else lo = mid; if (me !== oseq) return; }
+      $('sIn').value = String(A().fromRaw(hi, tok(FROM).dec));
+      await quote();
+    } catch (e) { console.warn('solve', e); }
+  }
   async function quote() {
     const amt = A().toRaw($('sIn').value, tok(FROM).dec);
     const me = ++seq;
@@ -189,7 +212,7 @@
     $('sFromBal').textContent = b != null ? `Balance: ${fmtAmt(b, FROM)} ${tok(FROM).sym}` : '';
     const r = ROUTE && ROUTE.from === FROM && ROUTE.to === TO && ROUTE.amt === amt ? ROUTE : null;
     const shownOut = r && r.out ? r.out : 0n;
-    $('sOut').value = shownOut ? String(A().fromRaw(shownOut, tok(TO).dec)) : '';
+    if (!(EDIT === 'out' && document.activeElement === $('sOut'))) $('sOut').value = shownOut ? String(A().fromRaw(shownOut, tok(TO).dec)) : (EDIT === 'out' ? $('sOut').value : '');
     const go = $('sGo'); let label = 'Swap', ok = true;
     if (!TO) { label = 'Select a token to receive'; ok = false; }
     else if (!amt) { label = 'Enter an amount'; ok = false; }
@@ -357,6 +380,8 @@
       pick(b.dataset.id);
     });
     $('sIn').addEventListener('input', () => { schedule(); render(); });
+    $('sOut').readOnly = false; $('sOut').setAttribute('inputmode', 'decimal'); $('sOut').setAttribute('autocomplete', 'off');
+    $('sOut').addEventListener('input', () => { EDIT = 'out'; clearTimeout(timer); timer = setTimeout(solveIn, 400); });
     $('sFlip').onclick = () => { if (!TO) return; [FROM, TO] = [TO, FROM]; $('sIn').value = ''; schedule(); render(); };
     $('sMax').onclick = async () => { const b = await balance(FROM); if (b == null) return; let x = b; if (FROM === KOIN) { const m = A().toRaw(Math.max(0, A().W.mana - 1.5)); if (m < x) x = m; } $('sIn').value = String(A().fromRaw(x, tok(FROM).dec)); schedule(); render(); };
     $('sGo').onclick = () => A().guarded(doSwap)();

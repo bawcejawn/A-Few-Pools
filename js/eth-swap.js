@@ -215,14 +215,19 @@
   // ---------- UI ----------
   let FROM = 'ETH', TO = 'vKOIN', Q = null, seq = 0, timer = null;
   const slipBps = () => BigInt(Math.round(Math.min(20, Math.max(0.1, +($('slip') && $('slip').value) || 0.5)) * 100));
-  const opts = sel => Object.keys(T).map(s => `<option ${s === sel ? 'selected' : ''}>${s}</option>`).join('');
+  const opts = (list, sel) => list.map(s => `<option ${s === sel ? 'selected' : ''}>${s}</option>`).join('');
+  // Swaps here are always vKOIN <-> ETH, USDT or USDC, so "You get" only lists what works with "You pay"
+  let OTHER = 'ETH';
+  const toList = () => (FROM === 'vKOIN' ? ['ETH', 'USDT', 'USDC'] : ['vKOIN']);
   function paint() {
-    $('eFrom').innerHTML = opts(FROM); $('eTo').innerHTML = opts(TO);
+    if (!toList().includes(TO)) TO = FROM === 'vKOIN' ? OTHER : 'vKOIN';
+    if (FROM !== 'vKOIN') OTHER = FROM; else if (TO !== 'vKOIN') OTHER = TO;
+    $('eFrom').innerHTML = opts(Object.keys(T), FROM); $('eTo').innerHTML = opts(toList(), TO);
   }
   async function render() {
     const my = ++seq;
     const amt = toRaw($('eIn').value, T[FROM].dec);
-    $('eOut').value = ''; Q = null;
+    if (EDIT !== 'out') $('eOut').value = ''; Q = null;
     if (!CFG.ethFeeTo) { $('eGo').disabled = true; $('eGo').textContent = 'Opening soon'; $('eInfo').innerHTML = '<span>Status</span><b>Ethereum swaps open once the fee address is set</b>'; }
     if (amt <= 0n) { $('eInfo').innerHTML = ''; if (CFG.ethFeeTo) { $('eGo').disabled = !!ACC; $('eGo').textContent = ACC ? 'Enter an amount' : 'Connect MetaMask'; } return; }
     $('eInfo').innerHTML = '<span>Route</span><b>Finding the best Uniswap price…</b>';
@@ -232,7 +237,7 @@
       if (!q) { $('eInfo').innerHTML = '<span>Route</span><b class="warn">No route right now</b>'; return; }
       Q = q;
       const min = q.out * (10000n - slipBps()) / 10000n;
-      $('eOut').value = fmt(q.out, T[TO].dec, 8);
+      if (EDIT !== 'out' || document.activeElement !== $('eOut')) $('eOut').value = String(Number(q.out) / 10 ** T[TO].dec);
       const legs = q.best.map(l => (l.v === 3 ? `${l.path.join(' → ')} <span class="mute">(Uniswap v3)</span>` : `${legIn(l)} → ${legOut(l)} <span class="mute">(Uniswap v4, 1%)</span>`)).join(', then ');
       $('eInfo').innerHTML = `<span>Route</span><b style="white-space:normal;text-align:right">${legs}</b>
         <span>Aggregator fee</span><b>0.1% · ${fmt(q.fee, T[FROM].dec)} ${FROM}${FROM !== 'ETH' && q.feeEth ? ` <span class="mute">(≈ ${fmt(q.feeEth, 18, 6)} ETH)</span>` : ''}</b>
@@ -242,7 +247,30 @@
       if (CFG.ethFeeTo) { $('eGo').disabled = false; $('eGo').textContent = ACC ? `Swap ${FROM} → ${TO}` : 'Connect MetaMask'; }
     } catch (e) { if (my === seq) $('eInfo').innerHTML = `<span>Route</span><b class="warn">${esc(e.shortMessage || e.message || e)}</b>`; }
   }
-  const schedule = () => { clearTimeout(timer); timer = setTimeout(render, 450); };
+  const schedule = () => { EDIT = 'in'; clearTimeout(timer); timer = setTimeout(render, 450); };
+  // typed "You get": work out what to pay (Uniswap quotes, fee included), then quote that normally. The swap is
+  // still exact-input with a minimum out, so you never get less than the minimum shown.
+  let EDIT = 'in', oseq = 0;
+  async function solveIn() {
+    const my = ++oseq, want = toRaw($('eOut').value, T[TO].dec);
+    if (want <= 0n) { $('eIn').value = ''; EDIT = 'in'; return render(); }
+    $('eInfo').innerHTML = '<span>Route</span><b>Working out how much to pay…</b>';
+    try {
+      const probe = 10n ** BigInt(T[FROM].dec - (FROM === 'ETH' ? 3 : FROM === 'vKOIN' ? -2 : 0)); // ~0.001 ETH, 100 vKOIN, 1 USD
+      let q = await bestQuote(FROM, TO, probe); if (my !== oseq) return;
+      if (!q || q.out <= 0n) { $('eInfo').innerHTML = '<span>Route</span><b class="warn">No route right now</b>'; return; }
+      let x = want * probe / q.out;
+      for (let i = 0; i < 4; i++) {
+        q = await bestQuote(FROM, TO, x); if (my !== oseq) return;
+        if (!q || q.out <= 0n) break;
+        if (q.out >= want && q.out - want <= want / 2000n) break; // within 0.05% above the target
+        x = x * want / q.out + (q.out < want ? x / 5000n + 1n : 0n);
+      }
+      if (my !== oseq) return;
+      $('eIn').value = String(Number(x) / 10 ** T[FROM].dec);
+      await render(); bal();
+    } catch (e) { if (my === oseq) $('eInfo').innerHTML = `<span>Route</span><b class="warn">${esc(e.shortMessage || e.message || e)}</b>`; }
+  }
 
   async function bal() {
     if (!ACC) { $('eBal').textContent = ''; if ($('eWallet')) $('eWallet').hidden = true; return; }
@@ -312,11 +340,13 @@
     const tabs = document.querySelectorAll('#netTabs button');
     const show = n => { for (const b of tabs) b.classList.toggle('on', b.dataset.n === n); $('swapK').hidden = n !== 'k'; $('swapE').hidden = n !== 'e'; if (n === 'e') { render(); bal(); } };
     for (const b of tabs) b.onclick = () => show(b.dataset.n);
-    const fix = changed => { if (FROM === TO || (FROM !== 'vKOIN' && TO !== 'vKOIN')) { if (changed === 'from') TO = FROM === 'vKOIN' ? 'ETH' : 'vKOIN'; else FROM = TO === 'vKOIN' ? 'ETH' : 'vKOIN'; } paint(); };
+    const fix = () => paint();
     $('eFrom').onchange = () => { FROM = $('eFrom').value; fix('from'); bal(); schedule(); };
     $('eTo').onchange = () => { TO = $('eTo').value; fix('to'); schedule(); };
     $('eFlip').onclick = () => { [FROM, TO] = [TO, FROM]; paint(); $('eIn').value = ''; bal(); render(); };
     $('eIn').addEventListener('input', schedule);
+    $('eOut').readOnly = false; $('eOut').setAttribute('inputmode', 'decimal');
+    $('eOut').addEventListener('input', () => { EDIT = 'out'; clearTimeout(timer); timer = setTimeout(solveIn, 600); });
     $('eMax').onclick = async () => { const b = await balanceOf(FROM); if (b == null) return; let x = b; if (FROM === 'ETH') x = x > 3n * 10n ** 15n ? x - 3n * 10n ** 15n : 0n; $('eIn').value = String(Number(x) / 10 ** T[FROM].dec); render(); };
     const run = async () => { $('eGo').disabled = true; try { await swap(); } catch (e) { $('eSteps').innerHTML = `<span class="warn">${esc(e.shortMessage || e.message || e)}</span>`; } finally { $('eGo').disabled = false; } };
     $('eGo').onclick = run;
