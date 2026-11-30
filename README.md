@@ -1,25 +1,55 @@
 # A Few Pools
 
-Free live price chart for the KoinDX **VHP/KOIN** pool on Koinos
-(pair `1NqLghiFRwkXZR7NBFHHiCJkF5gLHyJap1`).
+Liquidity pools, a swap aggregator and a trading bot for the Koinos blockchain.
 
-Live page: https://bawcejawn.github.io/A-Few-Pools/
+Live site: https://afewpools.com (static, served by GitHub Pages; no backend, no server-side keys).
 
-## What's on the page
+## What's here
 
-- **Buy VHP cheaper than burning**: live edge vs burning 1:1, best amount, and a one-click **Buy** button
-- **Loop trades**: scans every KoinDX pool for routes that end with more KOIN or VHP than they start, re-checks them on-chain, and runs one as a single transaction with a minimum-return guard
-- **Liquidity**: pool size, volume, fees, measured LP growth, your position, one-click add/remove
-- **Cross-chain gaps**: bridged KOIN (vKOIN) on Ethereum, Base and Solana vs native KOIN (monitor only)
-- **Price chart** with edge history, and **Your results** (what each trade actually changed in your wallet)
-- **Email alerts** (GitHub Actions, every 10 min): VHP edge ≥ 5%, loop ≥ 25 KOIN, cross-chain gap ≥ 5%. Change the levels in `.github/workflows/vhp-alert.yml`.
+| Path | What it is |
+|---|---|
+| `index.html` + `js/pools.js`, `js/swap.js`, `js/pools-insights.js` | Pools page (home): pools, add/remove liquidity, swap with KoinDX routing, price chart |
+| `js/eth-swap.js`, `js/eth-abi.js` | Optional Ethereum tab: vKOIN ↔ ETH/USDT/USDC through Uniswap (Universal Router + Permit2) with MetaMask. Hidden unless `ethPublic: true` in `js/pools-config.js` or `?eth=1` |
+| `route.html` + `js/route.js` | Best route finder (read-only quotes; one-step routes link to the swap) |
+| `vhp.html` | VHP/KOIN chart and VHP buying tools |
+| `tokens.html` + `js/official-tokens.js` | Official token and contract addresses, checked on-chain in the browser |
+| `holders.html`, `bot.html` | Token holders list; bot status dashboard (pause controls only for the owner, after a Kondor sign-in) |
+| `contracts/pool/` | The pool smart contract (AssemblyScript, Koinos SDK). Deployed at `17JXKTCKbhAemkUnU7414frEXBj2X6DebR` |
+| `bot/` | Trading bot run by the owner on their own PC (Node.js). See `bot/README.md` |
+| `scripts/` + `.github/workflows/` | Scheduled jobs that publish public data (pool stats, holders, market history, bot status) to data branches |
+| `vendor/` | Third-party browser libraries, copied from npm and pinned (`vendor/SHA256SUMS`). No CDN scripts |
+| `terms.html`, `js/terms-gate.js` | Terms of Use; users must agree before connecting a wallet |
 
-## Wallet and safety
+## Security model
 
-- Connects with the **Kondor** browser extension. This page never sees your private key; every transaction opens in Kondor for you to approve or reject.
-- Every trade carries a minimum return. If prices move past it, the transaction cancels and nothing is traded (only some mana is used, and it recharges).
-- Approvals are for the exact amount of each trade, never unlimited.
-- `koilib` 9.4.1 and `kondor-js` 0.4.3 are vendored in `vendor/` (copied from npm) so no outside CDN can change the code that talks to your wallet.
-- Data: Koinos RPC (`api.koinos.io`), KoinDX API, GeckoTerminal. No backend, no keys.
+- **Wallets sign everything.** The site never sees a private key. Koinos transactions go to Kondor or a phone wallet over WalletConnect; Ethereum transactions go to MetaMask.
+- **Minimum return on every trade.** If the price moves past it, the transaction reverts.
+- **Exact approvals only.** Koinos approvals and Ethereum ERC-20/Permit2 approvals are for the exact trade amount (Permit2 expiry 30 minutes). USDT's allowance is reset to 0 before a new approve.
+- **Ethereum swaps are simulated** (`eth_call`) before the wallet is asked to sign.
+- **Aggregator fee:** 0.1% of the input on swaps that do not use A Few Pools' own pools. It is a separate, visible transfer in the same transaction (Koinos fee to the bot address; Ethereum fee as ETH to `0xa7EDEaD00cA59C8Ef6c83Db9A328c5Af985B52Cb`). The fee address is a constant in `js/pools-config.js`.
+- **Content Security Policy** on every page: scripts only from this site, no inline scripts, `connect-src` limited to the named Koinos/Ethereum nodes and APIs, `frame-src` limited to WalletConnect Verify, `form-action 'none'`.
+- **No outside code at runtime:** all libraries are vendored and hashed.
+- **Bot safety:** the bot's address is protected by an on-chain Bot Guard (only amounts it approves per trade can leave), trades only when the end result is more KOIN, never sells KOIN except into VHP above the burn rate, and can be paused only by the owner (STOP file locally, or a GitHub issue opened by the owner account).
+- Report a vulnerability: `/.well-known/security.txt`.
 
-Charts by [TradingView Lightweight Charts](https://github.com/tradingview/lightweight-charts).
+## Known trust assumptions (for reviewers)
+
+- The pool contract is upgradable by its contract key (Koinos default). An upgrade delay is planned before a wider public launch.
+- Only the owner can create pools; each pool's fee is fixed at creation (max 3%). The owner receives 10% of each fee; 90% stays in the pool for liquidity providers.
+- Public RPC and API endpoints (Koinos nodes, KoinDX API, GeckoTerminal, publicnode.com) can be wrong or unavailable. The UI uses them for quotes and display only; the wallet still shows the final transaction and the on-chain minimum return protects the user.
+- Bridging (Vortex) is never done by the site. The best route page links the user to vortexbridge.io for that step.
+
+## Tests
+
+Every push runs `.github/workflows/ci.yml`:
+
+| Job | Command | What it checks |
+|---|---|---|
+| bot | `cd bot && npm install && npm test` | 33 unit tests: trade selection, fee conversion, owner-only pause, guards |
+| eth-swap | `cd tests/eth && npm install && npm test` | Ethereum calldata is byte-identical to the official Uniswap SDKs (21 cases) |
+| pool-contract | `cd contracts/pool && npm ci && npm run build && npm test` | Contract unit tests; built wasm matches the committed one |
+| local-chain | `cd integration && npm ci && npm test && node page.js && node guard.js` | Deploys the contract on a local Koinos chain (Docker), runs 29 contract checks, drives the Pools page in jsdom, and runs a scam-token attack against the Bot Guard |
+
+## License
+
+See `LICENSE`. Charts by [TradingView Lightweight Charts](https://github.com/tradingview/lightweight-charts) (licence in `vendor/`).

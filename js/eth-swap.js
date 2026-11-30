@@ -181,6 +181,7 @@
     if (!accs || !accs[0]) throw new Error('MetaMask did not share an account.');
     await mainnet();
     ACC = accs[0];
+    window.dispatchEvent(new CustomEvent('afp:eth', { detail: { address: ACC } }));
     return ACC;
   }
   async function mainnet() {
@@ -307,7 +308,13 @@
     $('eMax').onclick = async () => { const b = await balanceOf(FROM); if (b == null) return; let x = b; if (FROM === 'ETH') x = x > 3n * 10n ** 15n ? x - 3n * 10n ** 15n : 0n; $('eIn').value = String(Number(x) / 10 ** T[FROM].dec); render(); };
     const run = async () => { $('eGo').disabled = true; try { await swap(); } catch (e) { $('eSteps').innerHTML = `<span class="warn">${esc(e.shortMessage || e.message || e)}</span>`; } finally { $('eGo').disabled = false; } };
     $('eGo').onclick = run;
-    if (window.ethereum && window.ethereum.on) { window.ethereum.on('accountsChanged', a => { ACC = a && a[0] ? a[0] : null; bal(); render(); }); }
+    if (window.ethereum && window.ethereum.on) { window.ethereum.on('accountsChanged', a => { ACC = a && a[0] ? a[0] : null; window.dispatchEvent(new CustomEvent('afp:eth', { detail: { address: ACC } })); bal(); render(); }); }
+    // The menu bar's "MetaMask" choice: open the Ethereum tab and connect.
+    window.addEventListener('afp:metamask', async () => {
+      show('e'); const box = $('swapE'); if (box && box.scrollIntoView) box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      try { if (!ACC) { await connect(); bal(); render(); } } catch (e) { $('eSteps').innerHTML = `<span class="warn">${esc(e.shortMessage || e.message || e)}</span>`; }
+    });
+    window.dispatchEvent(new CustomEvent('afp:eth-ready'));
     if (q0.get('net') === 'ethereum' || q0.get('eth') === '1') show('e');
   });
   window.EthSwap = { routes, bestQuote, buildPlan, C, T, SEL };

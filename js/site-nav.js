@@ -50,23 +50,32 @@
     w.innerHTML = '<button type="button" aria-haspopup="true" aria-expanded="false"><span class="d"></span><span class="t">Connect wallet</span></button>'
       + '<div class="menu" role="menu" hidden><button type="button" data-k="wConnect" role="menuitem">Kondor<small>Browser extension</small></button>'
       + '<button type="button" data-k="wConnectWC" role="menuitem">Phone wallet<small>Koin Vault and others, via WalletConnect</small></button>'
-      + '<button type="button" data-k="wDisconnect" role="menuitem" hidden>Disconnect</button></div>';
+      + '<button type="button" data-k="mm" role="menuitem" hidden>MetaMask<small>Ethereum swaps through Uniswap</small></button>'
+      + '<button type="button" data-k="wDisconnect" role="menuitem" hidden>Disconnect Koinos wallet</button></div>';
     const b = w.querySelector('button'), m = w.querySelector('.menu');
     const open = v => { m.hidden = !v; b.setAttribute('aria-expanded', String(v)); };
     b.onclick = e => { e.stopPropagation(); open(m.hidden); };
-    m.onclick = e => { const k = e.target.closest('[data-k]'); if (!k) return; open(false); const el = document.getElementById(k.dataset.k); if (el) el.click(); };
+    m.onclick = e => { const k = e.target.closest('[data-k]'); if (!k) return; open(false);
+      if (k.dataset.k === 'mm') { window.dispatchEvent(new CustomEvent('afp:metamask')); return; }
+      const el = document.getElementById(k.dataset.k); if (el) el.click(); };
     document.addEventListener('click', () => open(false));
     document.addEventListener('keydown', e => { if (e.key === 'Escape') open(false); });
-    window.addEventListener('afp:wallet', e => {
-      const a = e.detail && e.detail.address;
+    let KA = null, EA = null;
+    const mmItem = m.querySelector('[data-k=mm]');
+    window.addEventListener('afp:eth-ready', () => { mmItem.hidden = false; });
+    window.addEventListener('afp:eth', e => { EA = (e.detail && e.detail.address) || null; paintW(); });
+    window.addEventListener('afp:wallet', e => { KA = (e.detail && e.detail.address) || null; paintW(); });
+    function paintW() {
+      const a = KA || EA;
       w.classList.toggle('on', !!a);
       w.querySelector('.t').textContent = a ? a.slice(0, 5) + '…' + a.slice(-4) : 'Connect wallet';
       b.title = a || '';
-      m.querySelector('[data-k=wConnect]').hidden = !!a;
+      m.querySelector('[data-k=wConnect]').hidden = !!KA;
       const wc = document.getElementById('wConnectWC');
-      m.querySelector('[data-k=wConnectWC]').hidden = !!a || !!(wc && wc.hidden);
-      m.querySelector('[data-k=wDisconnect]').hidden = !a;
-    });
+      m.querySelector('[data-k=wConnectWC]').hidden = !!KA || !!(wc && wc.hidden);
+      m.querySelector('[data-k=wDisconnect]').hidden = !KA;
+      mmItem.querySelector('small').textContent = EA ? 'Connected ' + EA.slice(0, 6) + '…' + EA.slice(-4) : 'Ethereum swaps through Uniswap';
+    }
   }
 
   const foot = document.createElement('footer');
