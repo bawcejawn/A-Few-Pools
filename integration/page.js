@@ -48,7 +48,7 @@ async function openPage(wif) {
       // keep the test on the local chain: no KoinDX market data or token list from mainnet
       w.fetch = (u, ...a) => (/koindx\.com/.test(String(u)) ? Promise.resolve(new Response(JSON.stringify({ result: [], tokens: [] }))) : fetch(u, ...a));
       w.POOLS_CONFIG_OVERRIDE = {
-        rpc: D.rpc, contract: D.pool, koinUsdPool: '',
+        rpc: D.rpc, rpcBackups: [], contract: D.pool, koinUsdPool: '',
         tokens: [
           { sym: 'KOIN', id: D.koin, dec: 8 }, { sym: 'vETH', id: D.tokens.tETH, dec: 8 },
           { sym: 'vUSDT', id: D.tokens.tUSDT, dec: 8, usd: 1 }, { sym: 'vUSDC', id: D.tokens.tUSDC, dec: 8, usd: 1 },
