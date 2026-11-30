@@ -245,6 +245,47 @@
     return best;
   }
 
+  // ---------- exact Ethereum quotes ----------
+  // Ethereum steps that buy or sell vKOIN are re-priced with Uniswap's own on-chain quoters (the same ones the
+  // Ethereum swap tab uses, fee included), because pool totals can hide one-sided liquidity.
+  const ethSym = k => A[k].sym; // ETH, USDT, USDC, vKOIN
+  const ETHDEC = { ETH: 18, USDT: 6, USDC: 6, vKOIN: 8 };
+  async function exactEth(fromKey, toKey, x) {
+    const f = ethSym(fromKey), t = ethSym(toKey);
+    if (!window.EthSwap || (f !== 'vKOIN' && t !== 'vKOIN')) return null;
+    const raw = BigInt(Math.floor(x * 10 ** ETHDEC[f]));
+    if (raw <= 0n) return null;
+    const q = await window.EthSwap.bestQuote(f, t, raw);
+    return q ? Number(q.out) / 10 ** ETHDEC[t] : 0;
+  }
+  async function exactRun(steps, amountIn) {
+    let x = amountIn;
+    for (const st of steps) {
+      if (st.kind !== 'swap') continue;
+      if (st.chain === 'ethereum') {
+        const ex = await exactEth(st.from, st.to, x);
+        if (ex === 0) return 0; // no liquidity that way
+        if (ex != null) { x = ex; continue; }
+      }
+      const r = bestSwap(st.chain, A[st.from].id, A[st.to].id, x); if (!r) return 0; x = r.out;
+    }
+    return x;
+  }
+  const touchesEthVkoin = r => r.steps.some(s => s.kind === 'swap' && s.chain === 'ethereum' && (A[s.from].sym === 'vKOIN' || A[s.to].sym === 'vKOIN'));
+  async function refine(r, mode, target) {
+    if (!touchesEthVkoin(r) || !window.EthSwap) return r;
+    try {
+      let input = r.input, out = await exactRun(r.steps, input);
+      if (mode === 'want') { for (let i = 0; i < 2 && out > 0; i++) { input = input * target / out; out = await exactRun(r.steps, input); } }
+      if (!(out > 0)) return null;
+      const scale = out / r.out;
+      const steps = r.steps.map(s => ({ ...s, out: s.out * scale, in: s === r.steps[0] ? input : s.in * scale }));
+      // keep the step amounts consistent from start to end
+      let x = input; for (const s of steps) { s.in = x; if (s.kind === 'bridge') s.out = x; x = s.out; }
+      return { ...r, steps, input, out, usdIn: input * (M.price[r.from] || 0) + r.costUsd, usdOut: out * (M.price[r.to] || 0) - r.costUsd };
+    } catch (e) { return r; }
+  }
+
   // ---------- page ----------
   // You say: buy or sell, how much KOIN, and which network you're on. Results stay on your network (instant, no
   // bridge) unless you tick "also check the other network". Each result is a card with one Swap button.
@@ -278,6 +319,9 @@
       const r = SIDE === 'buy' ? bestRoute(p, koinKey, amt, 'want') : bestRoute(koinKey, p, amt, 'have');
       if (r) res.push(r);
     }
+    // exact Uniswap prices for any Ethereum vKOIN step
+    for (let i = 0; i < res.length; i++) res[i] = await refine(res[i], SIDE === 'buy' ? 'want' : 'have', amt);
+    for (let i = res.length - 1; i >= 0; i--) if (!res[i]) res.splice(i, 1);
     if (!res.length) { out.innerHTML = '<p class="mute">No route right now. Try a smaller amount.</p>'; return; }
     const val = r => (SIDE === 'buy' ? -r.usdIn : r.usdOut);
     res.sort((x, y) => val(y) - val(x));
