@@ -234,4 +234,4 @@ function loadSigner(wif) {
   return Signer.fromWif(wif.trim());
 }
 
-module.exports = { encodeTransfer, GUARD_ABI, resilient, TRANSPORT, makeChain, loadSigner, ADDR, LoopCore: globalThis.LoopCore, isOwn, ownParts, contractAddr };
+module.exports = { TRANSPORT, encodeTransfer, GUARD_ABI, resilient, TRANSPORT, makeChain, loadSigner, ADDR, LoopCore: globalThis.LoopCore, isOwn, ownParts, contractAddr };

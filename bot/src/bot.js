@@ -5,7 +5,7 @@
 // - "paper" mode reads the real chain and records what it would do, without signing anything.
 const fs = require('fs');
 const path = require('path');
-const { makeChain, loadSigner, ADDR, LoopCore, isOwn, ownParts } = require('./chain');
+const { makeChain, loadSigner, ADDR, LoopCore, isOwn, ownParts, TRANSPORT } = require('./chain');
 const { Notifier, dailyReport, monthlyReport } = require('./notify');
 const { RemotePause } = require('./guard');
 
@@ -275,7 +275,11 @@ class Bot {
     // each loop costs ~3.5-6 KOIN of mana (measured), which refills by itself; the minimum is yours (loops.minProfitKoin)
     const floorK = fromK(c.minProfitKoin);
     let best = null;
+    const loopKey = l => l.start + '>' + l.edges.map(e => e.p.id + '>' + e.to).join('|');
+    this.badLoops = this.badLoops || new Map();
     for (const { l } of cands) {
+      // a loop the chain just refused is parked for a while, so the next-best loop gets its turn
+      if ((this.badLoops.get(loopKey(l)) || 0) > Date.now()) continue;
       const hops = [], reals = [];
       for (const e of l.edges) {
         const real = await realRes(e.p.id);
@@ -317,7 +321,19 @@ class Bot {
           ? await this.chain.ownSwapOp(spender, this.address, sg.tokens[0], sg.tokens[1], sg.amountIn, sg.minOut)
           : await this.chain.swapOp(this.address, sg.amountIn, sg.minOut, sg.tokens));
       }
-      const tx = await this.chain.send(this.signer, ops);
+      let tx;
+      try { tx = await this.chain.send(this.signer, ops); }
+      catch (e) {
+        const msg = String(e && e.message ? e.message : e);
+        if (TRANSPORT.test(msg)) throw e;
+        // the chain refused it (nothing was sent, no mana used): park this loop and try the next one
+        const mins = c.failCooldownMin ?? 30;
+        this.badLoops.set(loopKey(l), Date.now() + mins * 60e3);
+        this.log(`LOOP refused, parked ${mins} min: ${pathIds.join('>')} [${info.venues.join('+')}] pools ${hops.map(h => h.pool).join(',')}: ${msg.slice(0, 300)}`);
+        this.record({ kind: 'loop-refused', ...info, pools: hops.map(h => h.pool), error: msg.slice(0, 300), round });
+        if (round + 1 < (c.maxRounds ?? 10)) return this.loopCheck(round + 1);
+        return;
+      }
       info.tx = tx.id;
       if (tx.receipt && tx.receipt.rc_used) info.manaUsed = toK(BigInt(tx.receipt.rc_used));
     } else {

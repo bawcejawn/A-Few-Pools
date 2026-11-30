@@ -381,3 +381,29 @@ test('every-block loops: a loop the (stale) API shows as a loss is re-priced fro
     assert.strictEqual(await run(['https://api.koinos.io']), 0, 'public node: only the API view (no loop)');
   } finally { global.fetch = origFetch; }
 });
+
+test('a loop the chain refuses is parked, so the bot moves on instead of retrying it every block', async () => {
+  const X = '1Xtokenxxxxxxxxxxxxxxxxxxxxxxxxxx';
+  const api = { result: [
+    { id: 'PA', token0: { id: 'koin', decimals: 8 }, token1: { id: X, decimals: 8 }, reserve0: '10000', reserve1: '10000', reserveUSD: '1000' },
+    { id: 'PB', token0: { id: 'koin', decimals: 8 }, token1: { id: X, decimals: 8 }, reserve0: '10000', reserve1: '10000', reserveUSD: '1000' },
+  ] };
+  const origFetch = global.fetch;
+  global.fetch = async url => ({ ok: true, json: async () => (String(url).includes('tokens.koindx') ? { tokens: [{ address: X }, { address: 'koin' }] } : api) });
+  try {
+    const chain = mockChain();
+    chain.reserves = async id => (id === 'PA' ? { a: 10000n * E8, b: 10500n * E8 } : { a: 10500n * E8, b: 10000n * E8 });
+    chain.token0 = async () => ADDR.KOIN;
+    chain.ownPools = async () => [];
+    let tries = 0;
+    chain.send = async () => { tries++; throw new Error('{"error":"from has not authorized transfer","code":1}'); };
+    const bot = new Bot(cfg({ mode: 'live', rpc: ['http://127.0.0.1:8080'], loops: { ...cfg().loops, enabled: true, starts: ['koin'], minProfitKoin: 0.001, scanEverySec: 60, minPoolUsd: 1 } }), { chain, dataDir: tmp(), notifier, signer: fakeSigner });
+    await bot.loopCheck();
+    const first = tries;
+    assert.ok(first >= 1, 'tried once');
+    bot.blockRes = new Map();
+    await bot.loopCheck();
+    assert.strictEqual(tries, first, 'not retried while parked');
+    assert.strictEqual(bot.stats.loops, 0);
+  } finally { global.fetch = origFetch; }
+});
