@@ -11,7 +11,7 @@ window.POOLS_CONFIG = {
   explorer: 'https://koinosscan.com/tx/',
   // WalletConnect (Reown) project for phone wallets. Not a secret: it ships in every page that uses WalletConnect.
   // Ethereum swaps: the 0.1% aggregator fee is sent as ETH to this address (receive-only; set it to open Ethereum swaps)
-  ethFeeTo: '',
+  ethFeeTo: '0xa7EDEaD00cA59C8Ef6c83Db9A328c5Af985B52Cb',
   walletConnectProjectId: '3450f4e88807ee3ac810201924215583',
   tokens: [
     { sym: 'KOIN', id: '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', dec: 8 },

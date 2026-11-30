@@ -31,7 +31,7 @@
 <script src="js/site-nav.js?v=202611301600"></script>
 <div class="doc">
 <h1>Terms of Use</h1>
-<p class="meta">Version 1.2 · Effective November 30, 2026 · Applies to the A Few Pools website and every page, dashboard and tool published with it</p>
+<p class="meta">Version 1.3 · Effective November 30, 2026 · Applies to the A Few Pools website and every page, dashboard and tool published with it</p>
 
 <div class="box">
 <p><b>The short version.</b> This website is only a window onto public smart contracts on the Koinos blockchain. It never holds your
@@ -122,8 +122,8 @@ We do not control them and are not responsible for them; their own terms apply.<
 <h2 id="s7a">7A. Fees</h2>
 <ul>
 <li><b>Pool fees.</b> Each A Few Pools pool charges the fee fixed in its contract (shown on the Site). 90% stays in the pool for liquidity providers and 10% is set aside for the operator. KoinDX and other venues charge their own fees.</li>
-<li><b>Aggregator fee.</b> When you swap through the Site and <b>no part</b> of your swap goes through an A Few Pools pool (for example, the whole trade is routed through KoinDX), the Site adds an aggregator fee of <b>0.1% of the amount you pay</b>. If any part of the route uses an A Few Pools pool, there is no aggregator fee.</li>
-<li><b>How it's paid.</b> The aggregator fee is 0.1% of the amount of the token you pay with, calculated on the full amount of your swap. It is sent as a plain transfer of that token to the operator's wallet <code>17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ</code> inside the same transaction as your swap, and the remaining 99.9% is swapped. The operator converts fees received in tokens other than KOIN into KOIN afterwards, on its own and at its own cost and risk; this never affects your swap. The operator uses these funds at its discretion, including buying VHP and providing liquidity.</li>
+<li><b>Aggregator fee.</b> When you swap through the Site and <b>no part</b> of your swap goes through an A Few Pools pool (for example, the whole trade is routed through KoinDX), the Site adds an aggregator fee of <b>0.1% of the amount you pay</b>. If any part of the route uses an A Few Pools pool, there is no aggregator fee. Swaps on Ethereum never use an A Few Pools pool, so they always include the fee.</li>
+<li><b>How it's paid.</b> The aggregator fee is 0.1% of the amount of the token you pay with, calculated on the full amount of your swap, inside the same transaction as your swap; the remaining 99.9% is swapped. On Koinos it is sent as a plain transfer of that token to the operator's wallet <code>17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ</code>, and the operator converts fees received in tokens other than KOIN into KOIN afterwards, on its own and at its own cost and risk. On Ethereum (swaps made through Uniswap from the Site) it is paid as ETH to the operator's address <code>0xa7EDEaD00cA59C8Ef6c83Db9A328c5Af985B52Cb</code>: sent directly when you pay with ETH, or otherwise by swapping that 0.1% to ETH on Uniswap within your transaction. The operator uses these funds at its discretion, including buying VHP, providing liquidity and covering network costs.</li>
 <li><b>Always shown first.</b> Whether a fee applies, and how much, is shown in the swap box and on the review screen before your wallet asks you to sign. The fee is part of the transaction you sign and is not refundable once the transaction is on the blockchain.</li>
 <li>Calling the smart contracts directly, without the Site, never involves the aggregator fee.</li>
 </ul>
