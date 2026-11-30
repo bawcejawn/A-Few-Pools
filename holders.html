@@ -17,6 +17,12 @@ td.addr a:hover{text-decoration:underline}
 .stat{display:flex;flex-wrap:wrap;gap:18px;font-size:13px;color:var(--mute);margin:6px 0 12px}
 .stat b{color:var(--ink);font-size:15px}
 .me td{background:#1d2430}
+.tag{font-size:11px;border-radius:4px;padding:2px 6px;white-space:nowrap}
+.tag.pool{background:#1f2a2a;color:#7fd8cf}
+.tag.own{background:#2a2416;color:#ffcf99}
+.tag.bot{background:#232733;color:var(--ink)}
+td.what{text-align:left}
+.tools label{font-size:13px;color:var(--mute);display:flex;gap:6px;align-items:center}
 </style>
 </head>
 <body>
@@ -29,24 +35,48 @@ td.addr a:hover{text-decoration:underline}
 <section class="sec">
   <div class="panel">
     <div class="stat" id="stat">Loading…</div>
-    <div class="tools"><input id="q" placeholder="Find an address…" autocomplete="off" spellcheck="false"><span class="status" id="count"></span></div>
+    <div class="tools"><input id="q" placeholder="Find an address or a pair (e.g. KOIN/UP)…" autocomplete="off" spellcheck="false"><label><input type="checkbox" id="onlyPools"> Pools only</label><label><input type="checkbox" id="noPools"> Hide pools</label><span class="status" id="count"></span></div>
     <div class="wrapT"><table>
-      <thead><tr><th>#</th><th style="text-align:left">Address</th><th>Balance</th><th>Share of supply</th></tr></thead>
-      <tbody id="rows"><tr><td colspan="4" class="mute">Loading…</td></tr></tbody>
+      <thead><tr><th>#</th><th style="text-align:left">Address</th><th style="text-align:left">What it is</th><th>Balance</th><th>Share of supply</th></tr></thead>
+      <tbody id="rows"><tr><td colspan="5" class="mute">Loading…</td></tr></tbody>
     </table></div>
     <p class="status" style="margin-top:10px">How this is made: Koinos has no "list every holder" call, so every hour a GitHub job reads the token contract's history,
-      notes each account its transfers touched, and asks the chain for that account's balance. Contracts (pools, bridges) show up too, since they hold tokens.</p>
+      notes each account its transfers touched, and asks the chain for that account's balance. Liquidity pools show up too, since they hold the token: KoinDX pools are named from KoinDX's pair list, and the A Few Pools contract lists the pools it holds.</p>
   </div>
 </section>
 
+<script src="vendor/koilib-9.4.1.min.js"></script>
+<script src="js/poolabi.js?v=1"></script>
+<script src="js/pools-config.js?v=1"></script>
 <script>
 (() => {
   const qs = new URLSearchParams(location.search);
   const TOKEN = (qs.get('token') || '17t977jJZ7DYKPQsjqtStbpvmde1DditXW').trim();
-  const LABELS = {
-    '17JXKTCKbhAemkUnU7414frEXBj2X6DebR': 'A Few Pools contract',
-    '17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ': 'Koin-chart bot',
-  };
+  const LABELS = { '17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ': { kind: 'bot', text: 'Koin-chart bot' } };
+  const CFG = window.POOLS_CONFIG || {};
+  const sym = s => (s === 'koin' ? 'KOIN' : s);
+  // KoinDX: every pair contract and its two tokens
+  async function koindxPools() {
+    try {
+      for (let pg = 1; pg < 12; pg++) {
+        const j = await (await fetch(`https://api.koindx.com/v2/pairs?pageSize=100&page=${pg}`)).json();
+        for (const p of j.result || []) LABELS[p.id] = { kind: 'pool', text: `KoinDX pool · ${sym(p.token0.symbol)}/${sym(p.token1.symbol)}`, pair: `${sym(p.token0.symbol)}/${sym(p.token1.symbol)}` };
+        if (!j.result || j.result.length < 100) break;
+      }
+    } catch (e) { console.warn('koindx pairs', e); }
+  }
+  // A Few Pools: one contract holds all its pools; list the ones with this token
+  async function ownPools(tokenSym) {
+    const C = (CFG.contract || '').trim(); if (!C || !window.Contract) return;
+    try {
+      const provider = new Provider([CFG.rpc || 'https://api.koinos.io']);
+      const pool = new Contract({ id: C, abi: POOL_ABI, provider });
+      const others = (CFG.tokens || []).filter(t => t.id !== TOKEN);
+      const found = [];
+      await Promise.all(others.map(async t => { try { const r = (await pool.functions.get_pool({ token_a: TOKEN, token_b: t.id })).result; if (r && r.exists) found.push(`${tokenSym}/${t.sym} ${(+r.fee_bps) / 100}%`); } catch (e) {} }));
+      LABELS[C] = { kind: 'own', text: `A Few Pools · ${found.length ? found.join(', ') : 'pool contract'}`, pair: found.join(' ') };
+    } catch (e) { LABELS[C] = { kind: 'own', text: 'A Few Pools contract' }; }
+  }
   const $ = id => document.getElementById(id);
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const fmt = (x, d = 2) => (+x).toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: 0 });
@@ -58,13 +88,16 @@ td.addr a:hover{text-decoration:underline}
 
   function render() {
     const q = $('q').value.trim().toLowerCase();
-    const show = rows.filter(r => !q || r.a.toLowerCase().includes(q) || (LABELS[r.a] || '').toLowerCase().includes(q));
+    const only = $('onlyPools').checked, hide = $('noPools').checked;
+    const isPool = r => LABELS[r.a] && (LABELS[r.a].kind === 'pool' || LABELS[r.a].kind === 'own');
+    const show = rows.filter(r => (!only || isPool(r)) && (!hide || !isPool(r)) && (!q || r.a.toLowerCase().includes(q) || (LABELS[r.a] ? LABELS[r.a].text.toLowerCase().includes(q) : false)));
     const top = show.slice(0, 1000);
     const max = rows.length ? rows[0].pct : 1;
     $('rows').innerHTML = top.length ? top.map(r => `<tr><td>${r.rank}</td>
-      <td class="addr"><a href="https://koinosblocks.com/address/${esc(r.a)}" target="_blank" rel="noopener">${esc(r.a)}</a>${LABELS[r.a] ? ` <span class="mute">· ${esc(LABELS[r.a])}</span>` : ''}</td>
+      <td class="addr"><a href="https://koinosblocks.com/address/${esc(r.a)}" target="_blank" rel="noopener">${esc(r.a)}</a></td>
+      <td class="what">${LABELS[r.a] ? `<span class="tag ${LABELS[r.a].kind}">${esc(LABELS[r.a].text)}</span>` : ''}</td>
       <td>${fmt(r.amt, 2)}</td><td>${r.pct.toFixed(r.pct < 0.01 ? 4 : 2)}%<span class="bar" style="width:${Math.max(2, Math.round(r.pct / max * 80))}px"></span></td></tr>`).join('')
-      : `<tr><td colspan="4" class="mute">${q ? 'No holder matches that.' : 'No holders yet.'}</td></tr>`;
+      : `<tr><td colspan="5" class="mute">${q || only ? 'No holder matches that.' : 'No holders yet.'}</td></tr>`;
     $('count').textContent = q ? `${show.length} of ${rows.length}` : (rows.length > 1000 ? `showing top 1,000 of ${rows.length.toLocaleString()} (search to find any)` : '');
   }
 
@@ -75,20 +108,25 @@ td.addr a:hover{text-decoration:underline}
       DATA = await r.json();
     } catch (e) {
       $('stat').textContent = `The holder list for this token isn't ready yet (${e.message}). The first build reads the whole token history and takes a few minutes; this page fills in once it's done.`;
-      $('rows').innerHTML = '<tr><td colspan="4" class="mute">—</td></tr>';
+      $('rows').innerHTML = '<tr><td colspan="5" class="mute">—</td></tr>';
       return;
     }
     const dec = DATA.decimals, supply = amount(DATA.totalSupply, dec) || 0;
     rows = DATA.holders.map((h, i) => { const amt = amount(h.b, dec); return { rank: i + 1, a: h.a, amt, pct: supply ? amt / supply * 100 : 0 }; });
     const top10 = rows.slice(0, 10).reduce((s, r) => s + r.pct, 0);
+    await Promise.all([koindxPools(), ownPools(DATA.symbol)]);
+    const inPools = rows.filter(r => LABELS[r.a] && LABELS[r.a].kind !== 'bot').reduce((a, r) => a + r.pct, 0);
+    const nPools = rows.filter(r => LABELS[r.a] && LABELS[r.a].kind !== 'bot').length;
     document.title = `${DATA.symbol} holders · Koinos`;
     $('title').firstChild.textContent = `${DATA.symbol} holders`;
     $('stat').innerHTML = `<span><b>${rows.length.toLocaleString()}</b> holders</span><span>Supply <b>${fmt(supply, 0)}</b> ${esc(DATA.symbol)}</span>
-      <span>Top 10 hold <b>${top10.toFixed(1)}%</b></span><span>Updated <b>${ago(DATA.updated)}</b></span>
+      <span>Top 10 hold <b>${top10.toFixed(1)}%</b></span><span>In <b>${nPools}</b> liquidity pools: <b>${inPools.toFixed(1)}%</b></span><span>Updated <b>${ago(DATA.updated)}</b></span>
       <span>Token <a href="https://koinosblocks.com/address/${esc(DATA.token)}" target="_blank" rel="noopener">${esc(DATA.token.slice(0, 6))}…${esc(DATA.token.slice(-4))}</a></span>`;
     render();
   }
   $('q').addEventListener('input', render);
+  $('onlyPools').addEventListener('change', () => { if ($('onlyPools').checked) $('noPools').checked = false; render(); });
+  $('noPools').addEventListener('change', () => { if ($('noPools').checked) $('onlyPools').checked = false; render(); });
   load();
   setInterval(load, 10 * 60e3);
 })();
