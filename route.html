@@ -9,7 +9,7 @@
 <meta property="og:image" content="https://afewpools.com/img/logo-512.png">
 <meta name="theme-color" content="#0c0e13">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Best route to buy KOIN · A Few Pools</title>
+<title>Best route · A Few Pools</title>
 <meta name="description" content="Where to buy KOIN or vKOIN for the most: compares swapping on Koinos and Ethereum and bridging with Vortex, and explains the best route step by step.">
 <link rel="stylesheet" href="css/base.css?v=1">
 <style>
@@ -63,6 +63,18 @@
 .cmpWrap{overflow-x:auto;margin:4px 0 6px}.cmp{width:100%;border-collapse:collapse;font-size:14px}.cmp th{text-align:left;color:var(--mute);font-weight:500;padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
 .cmp td{text-align:left;padding:8px;border-bottom:1px solid var(--line);white-space:nowrap}.cmp td.path{white-space:normal;color:var(--mute);font-size:12.5px;min-width:260px}.cmp td.up{color:#3ecf8e;font-weight:600}
 .cmp tr[data-k]{cursor:pointer}.cmp tr[data-k]:hover{background:#1b1f27}.cmp tr.sel{background:#1f1b2e}.cmpH{margin:18px 0 8px;font-size:16px}
+.qflow{display:grid;gap:14px;margin:2px 0 8px}
+.q{display:flex;gap:14px;align-items:flex-start}
+.qn{flex:none;width:28px;height:28px;border-radius:50%;background:#232733;color:var(--ink);font-weight:700;display:flex;align-items:center;justify-content:center;font-size:14px;margin-top:2px}
+.qb{flex:1;min-width:0;display:flex;flex-direction:column;gap:8px;align-items:flex-start}
+.ql{font-weight:600;font-size:15px;color:var(--ink)}
+.start{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;width:100%}
+.start button{font:inherit;text-align:left;padding:12px 14px;border-radius:11px;border:1px solid var(--line);background:#0f1115;color:var(--ink);cursor:pointer;display:flex;flex-direction:column;gap:3px}
+.start button span{font-size:12.5px;color:var(--mute)}
+.start button.on{border-color:var(--acc);background:#1e1a2e;box-shadow:0 0 0 1px var(--acc) inset}
+.ansH{margin:22px 0 10px;font-size:18px;border-top:1px solid var(--line);padding-top:18px}
+.insight{font-size:14.5px;line-height:1.55;margin:14px 0 6px;padding:10px 14px;border-radius:10px;background:#12151b;border:1px solid var(--line)}
+.more{margin:6px 0 10px}.more>summary{cursor:pointer;font-weight:600;font-size:14.5px;padding:8px 2px;color:var(--acc)}
 .alts{margin:4px 0 10px}.alts summary{cursor:pointer;color:var(--mute);font-size:14px;padding:8px 2px}.alts summary:hover{color:var(--ink)}.alts .rcard{opacity:.85}
 .route{border:1px solid var(--line);border-radius:10px;margin:0 0 10px;background:#12151b}
 .route summary{display:flex;gap:12px;align-items:center;padding:11px 14px;cursor:pointer;list-style:none;flex-wrap:wrap}
@@ -83,19 +95,28 @@
 <script src="js/site-nav.js?v=202611302100"></script>
 <div class="top">
 <header>
-  <h1>Best route<small>Buy or sell KOIN, ETH, USDT or USDC at the best price</small></h1>
+  <h1>Best route<small>Answer four questions; get the path that leaves you with the most, step by step</small></h1>
 </header>
 </div>
 
 <section class="sec">
   <div class="panel">
-    <div class="rform2">
-      <div class="seg2 tok" id="rTok" role="group" aria-label="Token"><button type="button" data-v="KOIN" class="on">KOIN</button><button type="button" data-v="ETH">ETH</button><button type="button" data-v="USDT">USDT</button><button type="button" data-v="USDC">USDC</button></div>
-      <div class="seg2" id="rSide" role="group" aria-label="Buy or sell"><button type="button" data-v="buy" class="on">Buy KOIN</button><button type="button" data-v="sell">Sell KOIN</button><button type="button" data-v="cash" title="You have dollars on Coinbase, Robinhood or a similar app">I have cash</button></div>
-      <label class="amt"><input id="rAmt" inputmode="decimal" value="1000" autocomplete="off" aria-label="How much KOIN"><span id="rUnit">KOIN</span></label>
-      <div class="netBox"><span id="rNetLbl">I'm on</span><div class="seg2 small" id="rNet" role="group" aria-label="Your network"><button type="button" data-v="koinos" class="on">Koinos</button><button type="button" data-v="ethereum">Ethereum</button></div></div>
-      <label class="chk" id="rOtherBox"><input type="checkbox" id="rOther"> Also check the other network (bridge)</label>
+    <div class="qflow">
+      <div class="q"><div class="qn">1</div><div class="qb"><div class="ql">What are you starting with?</div>
+        <div class="start" id="rSide" role="group" aria-label="Starting point">
+          <button type="button" data-v="cash" class="on"><b>Cash</b><span>Dollars on Coinbase, Robinhood or another exchange</span></button>
+          <button type="button" data-v="buy"><b>Crypto to spend</b><span>Buy a token with coins you already hold</span></button>
+          <button type="button" data-v="sell"><b>Crypto to sell</b><span>Turn a token into something else</span></button>
+        </div></div></div>
+      <div class="q"><div class="qn">2</div><div class="qb"><div class="ql" id="qTokLbl">What do you want to end up with?</div>
+        <div class="seg2" id="rTok" role="group" aria-label="Token"><button type="button" data-v="KOIN" class="on">KOIN</button><button type="button" data-v="ETH">ETH</button><button type="button" data-v="USDT">USDT</button><button type="button" data-v="USDC">USDC</button></div></div></div>
+      <div class="q"><div class="qn">3</div><div class="qb"><div class="ql" id="rNetLbl">On which network?</div>
+        <div class="seg2" id="rNet" role="group" aria-label="Network"><button type="button" data-v="koinos" class="on">Koinos</button><button type="button" data-v="ethereum">Ethereum</button></div></div></div>
+      <div class="q"><div class="qn">4</div><div class="qb"><div class="ql" id="qAmtLbl">How much?</div>
+        <label class="amt"><input id="rAmt" inputmode="decimal" value="500" autocomplete="off" aria-label="How many dollars"><span id="rUnit">USD</span></label>
+        <label class="chk" id="rOtherBox"><input type="checkbox" id="rOther"> Also look on the other network (uses the Vortex bridge, about 15 min)</label></div></div>
     </div>
+    <h2 class="ansH">Your best route</h2>
     <div id="rOut"></div>
   </div>
 </section>
@@ -117,6 +138,6 @@
 <script src="js/pools-config.js?v=202611301720"></script>
 <script src="js/eth-abi.js?v=202611301800"></script>
 <script src="js/eth-swap.js?v=202611302330"></script>
-<script src="js/route.js?v=202611302340"></script>
+<script src="js/route.js?v=202612010000"></script>
 </body>
 </html>

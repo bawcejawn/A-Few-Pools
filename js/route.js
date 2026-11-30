@@ -140,6 +140,13 @@
       'k:KOIN': koinUsd, 'k:vUSDT': 1, 'k:vUSDC': spot(KT.vUSDC, KOIN) * koinUsd || 1, 'k:vETH': spot(KT.vETH, KOIN) * koinUsd || em.price.ETH,
       'e:vKOIN': em.price.vKOIN, 'e:ETH': em.price.ETH, 'e:USDT': em.price.USDT, 'e:USDC': em.price.USDC,
     };
+    // ETH's dollar price from Uniswap's own ETH/USDC quote (the same quoter the routes use), so ETH and the
+    // stablecoins are priced consistently; USDT and USDC count as $1 (what an exchange charges for them)
+    price['e:USDT'] = 1; price['e:USDC'] = 1;
+    if (!ethDown && window.EthSwap && window.EthSwap.quoteLeg) {
+      try { const px = Number(await window.EthSwap.quoteLeg({ v: 3, path: ['ETH', 'USDC'] }, 10n ** 18n)) / 1e6; if (px > 0) { price['e:ETH'] = px; em.price.ETH = px; } } catch (e) {}
+    }
+    QCACHE.clear();
     M = { pools: { koinos: kp, ethereum: em.pools }, price, gasGwei: g, ethUsd: em.price.ETH, at: Date.now(), em: ethDown ? (M && M.em) : em, ethDown, koinosDown: kr.status !== 'fulfilled' };
     return M;
   }
@@ -304,9 +311,25 @@
       if (!window.EthSwap.quoteLeg) return null;
       try { return Number(await window.EthSwap.quoteLeg({ v: 3, path: [f, t] }, raw)) / 10 ** ETHDEC[t]; } catch (e) { return null; }
     }
-    const q = await window.EthSwap.bestQuote(f, t, raw);
-    return q ? Number(q.out) / 10 ** ETHDEC[t] : 0;
+    // vKOIN: quote every Uniswap route for it, then try splitting the amount between the best two (Uniswap's own
+    // app splits large orders the same way). These steps are done on app.uniswap.org, so no A Few Pools fee here.
+    const key = f + '>' + t + ':' + raw;
+    if (QCACHE.has(key)) return QCACHE.get(key);
+    const ES = window.EthSwap;
+    const quote = async (r, a) => { if (a <= 0n) return 0n; let v = a; for (const l of r) v = await ES.quoteLeg(l, v); return v; };
+    const full = (await Promise.all(ES.routes(f, t).map(async r => { try { return { r, out: await quote(r, raw) }; } catch (e) { return null; } })))
+      .filter(z => z && z.out > 0n).sort((a, b) => (b.out > a.out ? 1 : -1));
+    let best = full.length ? full[0].out : 0n;
+    if (full.length > 1) {
+      for (const pc of [25n, 50n, 75n]) {
+        try { const a = raw * pc / 100n; const v = (await quote(full[0].r, raw - a)) + (await quote(full[1].r, a)); if (v > best) best = v; } catch (e) {}
+      }
+    }
+    const res = Number(best) / 10 ** ETHDEC[t];
+    QCACHE.set(key, res);
+    return res;
   }
+  const QCACHE = new Map();
   async function exactRun(steps, amountIn) {
     let x = amountIn;
     for (const st of steps) {
@@ -338,7 +361,7 @@
   // ---------- page ----------
   // You say: which token (KOIN, ETH, USDT or USDC), buy or sell, how much, and which network you're on. Results stay on your network (instant, no
   // bridge) unless you tick "also check the other network". Each result is a card with one Swap button.
-  let SIDE = 'buy', NET = 'koinos', OTHER = false, LAST = [], TOK = 'KOIN', RETRY = null;
+  let SIDE = 'cash', NET = 'koinos', OTHER = false, LAST = [], TOK = 'KOIN', RETRY = null;
   // the four tokens Vortex bridges: [its Koinos asset, its Ethereum asset], and a starting amount
   const FAM = { KOIN: ['k:KOIN', 'e:vKOIN'], ETH: ['k:vETH', 'e:ETH'], USDT: ['k:vUSDT', 'e:USDT'], USDC: ['k:vUSDC', 'e:USDC'] };
   const START = { KOIN: '1000', ETH: '0.1', USDT: '100', USDC: '100' };
@@ -390,7 +413,7 @@
         <button type="button" class="rswap" data-i="${i}">${bridges ? 'Start' : 'Swap'}</button></div>`;
     };
     const hint = !OTHER ? `<p class="status">Only ${CHAIN[NET]} is shown (instant, no bridging). <button type="button" class="linkish" id="rMore">Also check ${CHAIN[NET === 'koinos' ? 'ethereum' : 'koinos']}</button> — sometimes cheaper, but it needs the Vortex bridge (about 15 minutes).</p>` : '';
-    out.innerHTML = `<p class="rhead">${SIDE === 'buy' ? 'Buy' : 'Sell'} <b>${fmt(amt)} ${K.sym}</b> on ${CHAIN[NET]}</p>
+    out.innerHTML = `<p class="rhead">To ${SIDE === 'buy' ? 'get' : 'sell'} <b>${fmt(amt)} ${K.sym}</b> on ${CHAIN[NET]}, ${SIDE === 'buy' ? 'this costs you the least' : 'this gets you the most'}:</p>
       ${card(best, 0)}${alts(res.slice(1, OTHER ? 6 : 3).map((r, i) => card(r, i + 1)))}${hint}<div id="rRun"></div>
       ${down}<p class="status small">${COUNTED} Checked ${new Date().toLocaleTimeString()}.</p>`;
     for (const b of out.querySelectorAll('.rswap')) b.onclick = () => run(LAST[+b.dataset.i]);
@@ -462,10 +485,16 @@
       return `<div class="rcard ${i === 0 ? 'best' : ''}"><div class="rmain"><div class="rbig">Get ${fmt(r.out)} ${esc(T0.sym)}${tag}</div><div class="rsub">${sub}</div></div>
         <button type="button" class="rswap" data-i="${i}">Start</button></div>`;
     };
-    out.innerHTML = `<p class="rhead">What <b>${usd(amt)}</b> on Coinbase, Robinhood or another exchange becomes, by the best path to each token</p>${table}
-      <p class="status small">"Worth at market" values each token at its market price (KOIN ${usd(M.price['k:KOIN'])}, ETH ${usd(M.ethUsd)}, USDT ${'$' + M.price['e:USDT'].toFixed(4)}, USDC ${'$' + M.price['e:USDC'].toFixed(4)}; vUSDT, vUSDC, vETH and vKOIN bridge 1:1 to their twins). Above $1.000 per $1 means that path gets the token below its market price. Click a row for its steps.</p>
-      <h3 class="cmpH">Most ${esc(T0.sym)} on ${CHAIN[T0.chain]}</h3>
-      ${best ? card(best, 0) + alts(res.slice(1).map((r, i) => card(r, i + 1))) : '<p class="mute">No route to this one right now.</p>'}<div id="rRun"></div>
+    const mine = rows.find(x => x.k === target), top1 = rows[0];
+    const lost = mine ? 1 - mine.worth / amt : 0;
+    const insight = mine ? `<div class="insight">${lost > 0.02
+        ? `Heads up: turning cash into <b>${esc(T0.sym)}</b> on ${CHAIN[T0.chain]} loses about <b>${(lost * 100).toFixed(1)}%</b> of its market value right now (thin markets on the way). ${top1.k !== target ? `Your dollars hold their value best as <b>${esc(A[top1.k].sym)}</b> on ${CHAIN[A[top1.k].chain]}.` : ''} A smaller amount usually loses less.`
+        : `Good value: you keep about <b>${((1 - lost) * 100).toFixed(1)}%</b> of your dollars' value as ${esc(T0.sym)}.`}</div>` : '';
+    out.innerHTML = `<p class="rhead">To turn <b>${usd(amt)}</b> into the most <b>${esc(T0.sym)}</b> on ${CHAIN[T0.chain]}:</p>
+      ${best ? card(best, 0) : '<p class="mute">No route to this one right now.</p>'}<div id="rRun"></div>${insight}
+      ${best && res.length > 1 ? alts(res.slice(1).map((r, i) => card(r, i + 1))) : ''}
+      <details class="more"><summary>Compare all 8: what ${usd(amt)} becomes in each token</summary>${table}
+      <p class="status small">"Worth at market" values each token at its market price (KOIN ${usd(M.price['k:KOIN'])}, ETH ${usd(M.ethUsd)}, USDT and USDC $1; vUSDT, vUSDC, vETH and vKOIN bridge 1:1 to their twins). Under $1.000 per $1 means value is lost on the way. Click a row to plan that one.</p></details>
       <p class="status small">${COUNTED} Not counted: your exchange's own trading and withdrawal fees (check them; they're usually the same whichever coin you buy). Your exchange must let you withdraw that coin on the <b>Ethereum</b> network. Checked ${new Date().toLocaleTimeString()}.</p>`;
     for (const b of out.querySelectorAll('.rswap')) b.onclick = () => run(LAST[+b.dataset.i]);
     for (const tr of out.querySelectorAll('tr[data-k]')) tr.onclick = () => {
@@ -488,7 +517,7 @@
     let done = []; try { done = JSON.parse(localStorage.getItem(key) || '[]'); } catch (e) {}
     const paint = () => {
       const next = acts.findIndex((_, i) => !done[i]);
-      $('rRun').innerHTML = `<div class="rrun"><div class="rrunHead">Your steps <span class="mute">(${done.filter(Boolean).length} of ${acts.length} done)</span><button type="button" class="linkish" id="rRunClose">Close</button></div>
+      $('rRun').innerHTML = `<div class="rrun"><div class="rrunHead">Do it in ${acts.length} step${acts.length > 1 ? 's' : ''} <span class="mute">(${done.filter(Boolean).length} done)</span><button type="button" class="linkish" id="rRunClose">Close</button></div>
         <ol>${acts.map((a, i) => `<li class="${done[i] ? 'done' : i === next ? 'now' : ''}"><div>${a.text}.</div>
           <div class="ract">${a.href ? `<a class="btnS" href="${a.href}" ${a.ext ? 'target="_blank" rel="noopener"' : 'target="_blank"'}>${a.label}</a>` : ''}
           <label><input type="checkbox" data-k="${i}" ${done[i] ? 'checked' : ''}> Done</label></div></li>`).join('')}</ol>
@@ -503,10 +532,11 @@
   function paintTok() {
     for (const b of document.querySelectorAll('#rTok button')) b.classList.toggle('on', b.dataset.v === TOK);
     const sym = A[FAM[TOK][NET === 'koinos' ? 0 : 1]].sym;
-    for (const b of document.querySelectorAll('#rSide button')) if (b.dataset.v !== 'cash') b.textContent = (b.dataset.v === 'buy' ? 'Buy ' : 'Sell ') + sym;
     const cash = SIDE === 'cash';
     $('rUnit').textContent = cash ? 'USD' : sym; $('rAmt').setAttribute('aria-label', cash ? 'How many dollars' : 'How much ' + sym);
-    $('rNetLbl').textContent = cash ? `Get ${sym} on` : "I'm on";
+    $('qTokLbl').textContent = SIDE === 'sell' ? 'What are you selling?' : 'What do you want to end up with?';
+    $('rNetLbl').textContent = SIDE === 'sell' ? 'Which network is it on now?' : cash ? 'On which network?' : 'Which network are your coins on?';
+    $('qAmtLbl').textContent = cash ? 'How many dollars?' : SIDE === 'buy' ? `How much ${sym} do you want?` : `How much ${sym} are you selling?`;
     $('rOtherBox').style.display = cash ? 'none' : '';
   }
   const go = () => plan().catch(e => { $('rOut').innerHTML = `<p class="warn">${esc(e.message || e)}</p>`; });
@@ -523,10 +553,10 @@
     let t = null;
     $('rAmt').addEventListener('input', () => { clearTimeout(t); t = setTimeout(go, 600); });
     const q = new URLSearchParams(location.search);
-    if (q.get('side') === 'sell') SIDE = 'sell';
+    if (q.get('side') === 'sell' || q.get('side') === 'buy') { SIDE = q.get('side'); $('rAmt').value = START[TOK]; }
     if (q.get('side') === 'cash') { SIDE = 'cash'; $('rAmt').value = '500'; }
     if (q.get('on') === 'ethereum') NET = 'ethereum';
-    if (FAM[(q.get('token') || '').toUpperCase()]) { TOK = q.get('token').toUpperCase(); $('rAmt').value = START[TOK]; }
+    if (FAM[(q.get('token') || '').toUpperCase()]) { TOK = q.get('token').toUpperCase(); if (SIDE !== 'cash') $('rAmt').value = START[TOK]; }
     if (+q.get('amount') > 0) $('rAmt').value = q.get('amount');
     if (+q.get('koin') > 0) $('rAmt').value = q.get('koin');
     seg('rSide', SIDE); seg('rNet', NET); paintTok();
