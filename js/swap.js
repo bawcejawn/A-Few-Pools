@@ -321,7 +321,10 @@
     buildPools();
     const q = $('tpSearch').value.trim().toLowerCase();
     const match = t => !q || t.sym.toLowerCase().includes(q) || (t.name || '').toLowerCase().includes(q) || t.id.toLowerCase() === q;
-    const order = (a, b) => (a.id === KOIN ? -1 : b.id === KOIN ? 1 : (b.listed - a.listed) || a.sym.localeCompare(b.sym));
+    // official tokens first, in the Tokens page's order (KOIN, VHP, vETH, vUSDT, vUSDC, UP), then the rest
+    const offList = ((window.OFFICIAL_TOKENS || {}).koinos || []).map(t => t.id);
+    const rank = t => { const i = offList.indexOf(t.id); return t.id === KOIN ? -1 : i < 0 ? 1e6 : i; };
+    const order = (a, b) => (rank(a) - rank(b)) || (b.listed - a.listed) || a.sym.localeCompare(b.sym);
     let html = '';
     if (pickMode === 'from') {
       const list = [...TOK.values()].filter(t => t.id !== FROM && match(t)).sort(order);
