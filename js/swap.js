@@ -11,8 +11,8 @@
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const MIN_POOL_USD = 5;        // ignore dust pools when routing
   const SPLIT_GAIN = 0.002;      // split only when it beats the best single route by 0.2%+
-  // Aggregator fee: 0.1% only when no part of the swap goes through an A Few Pools pool. Paid in KOIN to the
-  // operator's bot wallet (used for VHP buys and liquidity). Shown before signing; see the Terms of Use.
+  // Aggregator fee: 0.1% of what you pay, only when no part of the swap goes through an A Few Pools pool. Sent to the
+  // operator's bot wallet, which turns it into KOIN (used for VHP buys and liquidity). Shown before signing; see the Terms.
   const FEE_BPS = 10n, FEE_TO = (window.POOLS_CONFIG && window.POOLS_CONFIG.feeTo) || '17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ';
   const touchesOwn = r => r.parts.some(p => p.route.hops.some(h => h.pool.venue === 'own'));
 
@@ -133,30 +133,20 @@
     return { from, to, amt, parts: chosen, out: total, single: single.out, split: useSplit, spot, ownAlone: ownAlone ? ownAlone.out : 0n };
   }
 
-  // Quote including the fee: if the best way avoids our pools, 0.1% of the input is set aside as the fee and
-  // the rest is routed. The fee is taken in KOIN: directly when you pay KOIN, otherwise by swapping that 0.1% to
-  // KOIN on KoinDX straight to the fee wallet, or (if you receive KOIN) from what you receive.
+  // Quote including the fee: if the best way avoids our pools, 0.1% of what you pay is the fee and the rest is
+  // routed. The fee is a plain transfer of the token you pay with to the operator's bot wallet, inside your swap
+  // transaction (a transfer can't make the swap fail). KOIN stays KOIN; the bot converts any other token to KOIN.
   async function quoteWithFee(from, to, amt) {
     const full = await best(from, to, amt);
     if (!full || !full.out || touchesOwn(full)) return full && Object.assign(full, { fee: null });
     const feeIn = amt * FEE_BPS / 10000n;
+    if (feeIn <= 0n) return Object.assign(full, { fee: null }); // a dust amount: 0.1% rounds to nothing
     const net = await best(from, to, amt - feeIn);
     if (!net || !net.out) return Object.assign(full, { fee: null });
     if (touchesOwn(net)) return Object.assign(net, { fee: null, amt });
-    let fee = null;
-    if (from === KOIN) fee = { kind: 'transfer', koin: feeIn, feeIn };
-    else {
-      const toKoin = await best(from, KOIN, feeIn).catch(() => null);
-      const kdxOnly = toKoin && toKoin.parts.length === 1 && toKoin.parts[0].route.hops.every(h => h.pool.venue === 'koindx');
-      if (kdxOnly && toKoin.out > 0n) fee = { kind: 'swap', koin: toKoin.out, feeIn, route: toKoin.parts[0].route };
-      else if (to === KOIN) {
-        // receive KOIN: take 0.1% of what's guaranteed, after the swap
-        const res = await best(from, to, amt);
-        return Object.assign(res, { fee: { kind: 'fromOut', koin: res.out * FEE_BPS / 10000n, feeIn: 0n }, amt });
-      }
-    }
-    if (!fee) return Object.assign(full, { fee: null }); // no way to collect it in KOIN: no fee
-    return Object.assign(net, { fee, amt });
+    let koin = from === KOIN ? feeIn : null;
+    if (koin == null) { try { const k = await best(from, KOIN, feeIn); koin = k && k.out ? k.out : null; } catch (e) {} }
+    return Object.assign(net, { fee: { token: from, feeIn, koin }, amt });
   }
 
   // ---------- UI state ----------
@@ -198,7 +188,7 @@
     const b = await balance(FROM);
     $('sFromBal').textContent = b != null ? `Balance: ${fmtAmt(b, FROM)} ${tok(FROM).sym}` : '';
     const r = ROUTE && ROUTE.from === FROM && ROUTE.to === TO && ROUTE.amt === amt ? ROUTE : null;
-    const shownOut = r && r.out ? r.out - (r.fee && r.fee.kind === 'fromOut' ? r.fee.koin : 0n) : 0n;
+    const shownOut = r && r.out ? r.out : 0n;
     $('sOut').value = shownOut ? String(A().fromRaw(shownOut, tok(TO).dec)) : '';
     const go = $('sGo'); let label = 'Swap', ok = true;
     if (!TO) { label = 'Select a token to receive'; ok = false; }
@@ -218,7 +208,7 @@
         : routeLabel(r.parts[0].route);
       const gain = r.split && r.single ? ` <span class="up">(split: +${A().fmt((Number(r.out) / Number(r.single) - 1) * 100, 2)}% vs one route)</span>` : '';
       const feeLine = r.fee
-        ? `<span>Aggregator fee</span><b>0.1% · ${fmtAmt(r.fee.koin, KOIN)} KOIN</b>`
+        ? `<span>Aggregator fee</span><b>0.1% · ${fmtAmt(r.fee.feeIn, r.fee.token)} ${esc(tok(r.fee.token).sym)}${r.fee.token !== KOIN && r.fee.koin ? ` <span class="mute">(≈ ${fmtAmt(r.fee.koin, KOIN)} KOIN)</span>` : ''}</b>`
         : `<span>Aggregator fee</span><b class="up">None: uses A Few Pools</b>`;
       $('sInfo').innerHTML = `<span>Route${r.parts.length > 1 ? 's' : ''}</span><b style="white-space:normal;text-align:right">${routes}${gain}</b>${feeLine}
         <span>Price impact</span><b class="${impact > 5 ? 'down' : ''}">${A().fmt(impact, 2)}%</b>
@@ -254,14 +244,12 @@
     if (unlisted.length) warns.push(`${unlisted.map(id => tok(id).sym).join(', ')} ${unlisted.length > 1 ? 'are' : 'is'} not on KoinDX's token list. Anyone can create a token with any name, and a token's own code runs during the swap. Only continue if you're sure of the address.`);
     const ops = [], rows = [['You pay', `${fmtAmt(amt, FROM)} ${tok(FROM).sym}`]];
     const koinC = new Contract({ id: KOIN, abi: TOKEN_ABI, provider: A().provider });
-    if (r.fee && r.fee.kind === 'transfer') {
-      ops.push(await A().op(koinC, 'transfer', { from: A().wallet, to: FEE_TO, value: r.fee.koin.toString() }));
-    } else if (r.fee && r.fee.kind === 'swap') {
-      const tin = r.fee.route.hops[0].from; A().addAbi(tin);
-      const tc = new Contract({ id: tin, abi: TOKEN_ABI, provider: A().provider });
-      const minK = r.fee.koin * (10000n - A().slipBps()) / 10000n;
-      ops.push(await A().op(tc, 'approve', { owner: A().wallet, spender: A().PERIPHERY, value: r.fee.feeIn.toString() }));
-      ops.push(await A().op(A().periphery, 'swap_tokens_in', { from: A().wallet, receiver: FEE_TO, amountIn: r.fee.feeIn.toString(), amountOutMin: (minK > 0n ? minK : 1n).toString(), path: [r.fee.route.hops[0].from, ...r.fee.route.hops.map(h => h.to)].map(pathId) }));
+    if (r.fee) {
+      // the fee: a plain transfer of 0.1% of what you pay, to the operator's bot wallet (KOIN stays KOIN; the bot
+      // converts any other token to KOIN itself, later, so nothing about the fee can make this swap fail)
+      A().addAbi(r.fee.token);
+      const fc = r.fee.token === KOIN ? koinC : new Contract({ id: r.fee.token, abi: TOKEN_ABI, provider: A().provider });
+      ops.push(await A().op(fc, 'transfer', { from: A().wallet, to: FEE_TO, value: r.fee.feeIn.toString() }));
     }
     let leftovers = [];
     for (const p of r.parts) {
@@ -282,13 +270,8 @@
         if (si < segs.length - 1 && sg.minOut < sg.expected) leftovers.push([sg.path[sg.path.length - 1], sg.expected - sg.minOut]);
       }
     }
-    let feeOut = 0n;
-    if (r.fee && r.fee.kind === 'fromOut') {
-      feeOut = (r.out * k / 10000n) * FEE_BPS / 10000n; // 0.1% of the guaranteed amount, so you always end with at least the minimum shown
-      ops.push(await A().op(koinC, 'transfer', { from: A().wallet, to: FEE_TO, value: feeOut.toString() }));
-    }
-    rows.push(['You get about', `${fmtAmt(r.out - feeOut, TO)} ${tok(TO).sym}`], ['At least', `${fmtAmt(r.out * k / 10000n - feeOut, TO)} ${tok(TO).sym}`, 'up']);
-    rows.push(['Aggregator fee', r.fee ? `0.1% (${fmtAmt(feeOut || r.fee.koin, KOIN)} KOIN to A Few Pools; charged because this route doesn't use A Few Pools)` : 'None: this swap uses A Few Pools']);
+    rows.push(['You get about', `${fmtAmt(r.out, TO)} ${tok(TO).sym}`], ['At least', `${fmtAmt(r.out * k / 10000n, TO)} ${tok(TO).sym}`, 'up']);
+    rows.push(['Aggregator fee', r.fee ? `0.1% of what you pay: ${fmtAmt(r.fee.feeIn, r.fee.token)} ${tok(r.fee.token).sym}${r.fee.token !== KOIN && r.fee.koin ? ` (≈ ${fmtAmt(r.fee.koin, KOIN)} KOIN)` : ''}, sent to A Few Pools. Charged because no part of this route uses an A Few Pools pool.` : 'None: this swap uses A Few Pools']);
     for (const [id, x] of leftovers) rows.push(['May stay in your wallet', `up to ${fmtAmt(x, id)} ${tok(id).sym} (safety margin between swaps)`]);
     const ok = await A().review({
       title: `Swap ${tok(FROM).sym} → ${tok(TO).sym}`,

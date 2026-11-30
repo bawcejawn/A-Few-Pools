@@ -498,6 +498,7 @@ class Bot {
     setInterval(() => this.dailyCheck().catch(e => this.log('daily summary failed: ' + e.message)), 60e3);
     if (this.live) setInterval(async () => {
       try { await this.feeCheck(usdOfWith(await priceBook())); } catch (e) { this.log('fee check failed: ' + e.message); }
+      try { await this.aggCheck(); } catch (e) { this.log('aggregator fee check failed: ' + e.message); }
     }, 5 * 60e3);
     const beat = () => this.heartbeat().catch(e => this.log('heartbeat failed: ' + e.message));
     setTimeout(beat, 15e3);
@@ -565,6 +566,134 @@ class Bot {
     this.log(`CLAIMED owner fees from ${pools.length} pools (~$${usd.toFixed(2)})`, { tx: tx.id });
     if (f.compound !== false) await this.compound(op, pools).catch(e => this.log('compound skipped: ' + e.message));
     return { usd, pools: pools.length };
+  }
+
+  // ---- Aggregator fees ----
+  // Swaps on the website that don't use A Few Pools send 0.1% of what the trader pays to this bot, inside the
+  // trader's own transaction (a plain transfer, so it can't make their swap fail). KOIN counts as earned right
+  // away. Any other token is owed: converted to KOIN here by the best route (up to 3 hops, KoinDX and our pools)
+  // once enough has built up to be worth a transaction; if the chain refuses, it simply tries again later.
+  // Only the fee amounts are ever converted, never the bot's own tokens (e.g. its UP).
+  aggFile() { return path.join(this.dataDir, 'agg-fees.json'); }
+  get agg() {
+    if (!this._agg) { try { this._agg = JSON.parse(fs.readFileSync(this.aggFile(), 'utf8')); } catch (e) { this._agg = {}; } }
+    const a = this._agg; a.seq = a.seq ?? 0; a.owed = a.owed || {}; a.parked = a.parked || {}; a.koin = a.koin || '0'; a.converted = a.converted || {};
+    return a;
+  }
+  saveAgg() { try { fs.writeFileSync(this.aggFile(), JSON.stringify(this._agg)); } catch (e) {} }
+  // find fee payments in the bot's history: someone else paid for the transaction, it calls the KoinDX router or
+  // our pool contract (the swap), and it transfers a token to the bot
+  async aggScan() {
+    const a = this.agg, me = this.address, swapIds = new Set([ADDR.PERIPHERY, (this.cfg.ownPools || {}).contract].filter(Boolean));
+    for (let page = 0; page < 20; page++) {
+      const vals = await this.chain.accountHistory(me, a.seq, 500);
+      for (const v of vals) {
+        const t = v.trx; a.seq = Number(v.seq_num) + 1;
+        if (!t || !t.receipt || t.receipt.payer === me || (t.transaction && t.transaction.header && t.transaction.header.payer === me)) continue;
+        if (t.receipt.reverted) continue;
+        const calls = ((t.transaction && t.transaction.operations) || []).map(o => o.call_contract && o.call_contract.contract_id).filter(Boolean);
+        if (!calls.some(c => swapIds.has(c))) continue;
+        for (const e of t.receipt.events || []) {
+          if (e.name !== 'token.transfer_event') continue;
+          const f = pbFields(e.data);
+          if (!f[2] || b58(f[2]) !== me || (f[1] && b58(f[1]) === me)) continue;
+          const value = BigInt(f[3] || 0); if (value <= 0n) continue;
+          const token = e.source;
+          this.record({ kind: 'agg-fee', token, amount: value.toString(), tx: t.transaction && t.transaction.id });
+          if (token === ADDR.KOIN) { a.koin = (BigInt(a.koin) + value).toString(); this.addEarned(value, 'aggregator fee'); }
+          else if (token === ADDR.VHP) { /* VHP goes to the producer with the next sweep, like all VHP */ }
+          else a.owed[token] = (BigInt(a.owed[token] || 0) + value).toString();
+        }
+      }
+      this.saveAgg();
+      if (vals.length < 500) break;
+    }
+  }
+  async aggConvert() {
+    const a = this.agg, c = this.cfg.aggFees || {};
+    const book = await (this._priceBook || priceBook)();
+    const minK = c.minConvertKoin ?? 5; // about one transaction's worth of mana; mana refills by itself
+    for (const [token, owedS] of Object.entries(a.owed)) {
+      let owed = BigInt(owedS); if (owed <= 0n) { delete a.owed[token]; continue; }
+      if ((a.parked[token] || 0) > Date.now()) continue;
+      const have = await this.chain.balance(token, this.address);
+      const amt = owed < have ? owed : have; if (amt <= 0n) continue;
+      const pk = book.get(ADDR.KOIN), pt = book.get(token);
+      const worthK = pk && pt ? Number(amt) / 1e8 * pt / pk : 0;
+      if (worthK < minK) continue; // not worth a transaction yet (unknown price: waits until a route shows a value)
+      const w = await this.wallet(); if (this.manaHeld(w, 'Fee conversion')) return;
+      const route = await this.aggRoute(token, amt);
+      if (!route) { this.logEvery('agg-noroute:' + token, 3600e3, `aggregator fee: no route to KOIN for ${token} yet; it waits`); continue; }
+      const { plan, hops } = route;
+      const minOut = plan.amountOut * BigInt(10000 - Math.round((c.slippagePct ?? 1) * 100)) / 10000n;
+      plan.segs[plan.segs.length - 1].minOut = minOut;
+      const ops = [];
+      for (const sg of plan.segs) {
+        const spender = sg.venue === 'own' ? ownParts(sg.pool).c : ADDR.PERIPHERY;
+        ops.push(await this.spendOp(sg.tokens[0], spender, sg.venue === 'own' ? spender : sg.hops[0].pool, sg.amountIn));
+        ops.push(sg.venue === 'own' ? await this.chain.ownSwapOp(spender, this.address, sg.tokens[0], sg.tokens[1], sg.amountIn, sg.minOut)
+          : await this.chain.swapOp(this.address, sg.amountIn, sg.minOut, sg.tokens));
+      }
+      let tx;
+      try { tx = await this.chain.send(this.signer, ops); }
+      catch (e) {
+        const msg = String(e && e.message ? e.message : e);
+        if (TRANSPORT.test(msg)) throw e;
+        a.parked[token] = Date.now() + 30 * 60e3; this.saveAgg();
+        this.log(`aggregator fee conversion refused (nothing moved), retry in 30 min: ${token} ${msg.slice(0, 200)}`);
+        continue;
+      }
+      owed -= amt; if (owed > 0n) a.owed[token] = owed.toString(); else delete a.owed[token];
+      a.koin = (BigInt(a.koin) + plan.amountOut).toString();
+      a.converted[token] = (BigInt(a.converted[token] || 0) + amt).toString();
+      this.saveAgg();
+      this.addEarned(minOut, 'aggregator fee');
+      this.record({ kind: 'agg-convert', token, amount: amt.toString(), koin: toK(plan.amountOut), path: [hops[0].from, ...hops.map(h => h.to)], tx: tx.id });
+      this.log(`aggregator fee converted: ${toK(amt)} of ${token.slice(0, 6)}… -> ~${toK(plan.amountOut).toFixed(4)} KOIN`, { tx: tx.id });
+    }
+  }
+  // best route from `token` to KOIN on live reserves: candidate paths from the API numbers, the top few re-priced
+  async aggRoute(token, amt) {
+    const pools = [...await (this._fetchPairs || fetchPairs)(), ...(this.cfg.ownPools && this.cfg.ownPools.contract ? await this.chain.ownPools(this.cfg.ownPools.contract, await this.ownPairs()) : [])]
+      .filter(p => p.r0 > 0 && p.r1 > 0 && (p.usd ?? 0) >= 5);
+    const listed = await (this._fetchListed || fetchListed)();
+    const known = id => id === 'koin' || listed.has(id) || (this.cfg.loops.allowTokens || []).includes(id);
+    const adj = new Map();
+    for (const p of pools) for (const [x, y, rate] of [[p.t0, p.t1, p.r1 / p.r0], [p.t1, p.t0, p.r0 / p.r1]]) { if (!adj.has(x)) adj.set(x, []); adj.get(x).push({ p, from: x, to: y, rate }); }
+    const paths = [];
+    const walk = (at, path, seen, rate) => {
+      if (path.length >= 3) return;
+      for (const e of adj.get(at) || []) {
+        if (seen.has(e.to)) continue;
+        const r = rate * e.rate * (1 - (e.p.feeBps ?? 25) / 10000);
+        if (e.to === 'koin') { paths.push({ edges: [...path, e], r }); continue; }
+        if (!(this.unlistedAllowed() || known(e.to))) continue; // middle tokens: listed only unless the Bot Guard is on
+        walk(e.to, [...path, e], new Set([...seen, e.to]), r);
+      }
+    };
+    walk(token, [], new Set([token]), 1);
+    if (!paths.length) return null;
+    paths.sort((x, y) => y.r - x.r);
+    let best = null;
+    for (const pth of paths.slice(0, 5)) {
+      const hops = [];
+      for (const e of pth.edges) {
+        const r = await this.chain.reserves(e.p.id);
+        const fwd = (await this.chain.token0(e.p.id)) === (e.from === 'koin' ? ADDR.KOIN : e.from === 'vhp' ? ADDR.VHP : e.from);
+        hops.push({ rin: fwd ? r.a : r.b, rout: fwd ? r.b : r.a, fwd, pool: e.p.id, venue: e.p.venue, feeBps: e.p.feeBps ?? 25, from: e.from, to: e.to });
+      }
+      const plan = this.planSegments(hops, amt);
+      if (plan && plan.amountOut > 0n && (!best || plan.amountOut > best.plan.amountOut)) best = { plan, hops };
+    }
+    return best;
+  }
+  async aggCheck() {
+    const c = this.cfg.aggFees || {};
+    if (!this.live || c.enabled === false || !this.chain.accountHistory) return;
+    if (Date.now() - (this.lastAgg || 0) < (c.checkEveryMin ?? 10) * 60e3) return;
+    this.lastAgg = Date.now();
+    await this.aggScan();
+    await this.aggConvert();
   }
 
   // KOIN the bot has EARNED (KOIN fees claimed + loop profits) and not yet put into the pools.
@@ -694,6 +823,16 @@ function readKey(cfg) {
 }
 
 // USD price of each token from KoinDX: its deepest pair's reserveUSD / 2 / its reserve. Cached 10 min.
+
+// protobuf fields of an event's data (base64), and base58 for address bytes
+function pbFields(data) {
+  const b = Buffer.from(String(data || '').replace(/-/g, '+').replace(/_/g, '/'), 'base64'); const f = {}; let i = 0;
+  const varint = () => { let x, v = 0n, sh = 0n; do { x = b[i++]; v |= BigInt(x & 0x7f) << sh; sh += 7n; } while (x & 0x80); return v; };
+  while (i < b.length) { const tag = Number(varint()), n = tag >> 3, w = tag & 7; if (w === 2) { const len = Number(varint()); f[n] = b.subarray(i, i + len); i += len; } else if (w === 0) f[n] = varint(); else break; }
+  return f;
+}
+const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+function b58(u8) { let n = 0n; for (const x of u8) n = n * 256n + BigInt(x); let s = ''; while (n > 0n) { s = B58[Number(n % 58n)] + s; n /= 58n; } for (const x of u8) { if (x === 0) s = '1' + s; else break; } return s; }
 let priceCache = { at: 0, map: new Map() };
 async function priceBook() {
   if (Date.now() - priceCache.at < 600e3) return priceCache.map;

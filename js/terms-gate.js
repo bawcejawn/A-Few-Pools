@@ -2,7 +2,7 @@
 // the user must tick "I agree" to the Terms of Use. Nothing is sent anywhere; the date of agreement is kept
 // in this browser only.
 (() => {
-  const VERSION = '1.1';
+  const VERSION = '1.2';
   const KEY = 'afp-terms';
   let agreedThisVisit = false;
 
@@ -34,7 +34,7 @@
         <ul>
           <li>The site never holds your keys or tokens. Every transaction is signed by you in your own wallet and runs on the blockchain, not on this website, and the contracts can be used without it.</li>
           <li>Nothing here is financial advice. Trading and providing liquidity can lose some or all of your money, and transactions generally can't be reversed.</li>
-          <li>The pool contract is unaudited and can be upgraded by its operator, who also earns a share of pool fees and runs an automated trading bot on these markets. Swaps that don't use A Few Pools pay a 0.1% aggregator fee in KOIN, shown before you sign.</li>
+          <li>The pool contract is unaudited and can be upgraded by its operator, who also earns a share of pool fees and runs an automated trading bot on these markets. Swaps that don't use A Few Pools pay a 0.1% aggregator fee (0.1% of what you pay), shown before you sign.</li>
           <li>You use the site at your own risk; the operator's liability is limited, and disputes go to individual arbitration under South Carolina law, with no class actions or jury trials.</li>
           <li>You are 18 or older, not subject to sanctions, and using the site lawfully where you are.</li>
         </ul>

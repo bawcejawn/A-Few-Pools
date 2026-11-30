@@ -164,6 +164,14 @@ function makeChain(rpcUrls, verifyUrls = []) {
       }
       return pairs;
     },
+    // a page of an account's history from public nodes (the local block-producer node usually keeps none)
+    async accountHistory(address, seq, limit = 500, historyUrls = ['https://api.koinos.io', 'https://api.koinosblocks.com']) {
+      if (!this._hist) this._hist = resilient(new Provider(historyUrls), 2);
+      const params = { address, limit, ascending: true, irreversible: false };
+      if (seq != null) params.seq_num = String(seq);
+      const r = await this._hist.call('account_history.get_account_history', params);
+      return (r && r.values) || [];
+    },
     // owner fees waiting in each of our pools
     async ownFees(contract, pairs) {
       const out = [];
