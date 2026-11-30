@@ -293,7 +293,7 @@ class Bot {
       const per = fast ? (c.watchLoops ?? 60) : 12;
       const byStart = {};
       for (const l of found.sort((x, y) => y.edge - x.edge)) (byStart[l.start] = byStart[l.start] || []).push(l);
-      this.cycles = [...(byStart.koin || []).slice(0, per), ...Object.entries(byStart).filter(([k]) => k !== 'koin').flatMap(([, v]) => v.slice(0, Math.ceil(per / 2)))];
+      this.cycles = [...(byStart.koin || []).slice(0, per), ...Object.entries(byStart).filter(([k]) => k !== 'koin').flatMap(([, v]) => v.slice(0, fast ? (c.watchLoopsOther ?? per) : per))];
     }
     const cands = this.cycles.map(l => ({ l, est: LoopCore.estimate(l) }));
     this.lastLoopBest = 0; this.lastLoopCount = 0; this.lastOtherCount = 0;
