@@ -5,6 +5,7 @@
   const $ = id => document.getElementById(id);
   const qs = new URLSearchParams(location.search);
   const CFG = Object.assign({}, window.POOLS_CONFIG, window.POOLS_CONFIG_OVERRIDE || {}); // override: used by the automated page test
+  CFG.tokens = CFG.tokens.slice(); CFG.pairs = CFG.pairs.slice();
   if (qs.get('contract')) CFG.contract = qs.get('contract');
   if (qs.get('rpc')) CFG.rpc = qs.get('rpc');
   const CONTRACT = (CFG.contract || '').trim();
@@ -120,6 +121,58 @@
     } catch (e) { MARKET = {}; }
   }
 
+  // ---------- any token: pools created from the Owner panel are found on chain ----------
+  // The pool contract announces every new pool (pool.pool_created_event). Only the owner can create pools,
+  // so the owner wallet's history lists them all: no list to edit when a new pair is added.
+  const BLOCKED = { '12Y5vW6gk8GceH53YfRkRre2Rrcsgw7Naq': 'VHP' }; // your rule: no VHP pools (and no KOINDX, by symbol)
+  const blocked = t => BLOCKED[t.id] || /^(VHP|KOINDX)$/i.test(t.sym);
+  const isAddr = a => /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(a || '');
+  function addToken(t) {
+    const have = byId(t.id); if (have) return have;
+    const tk = { id: t.id, sym: T[t.sym] ? `${t.sym}·${t.id.slice(-4)}` : t.sym, dec: t.dec, name: t.name };
+    CFG.tokens.push(tk); T[tk.sym] = tk; plainAbis[tk.id] = JSON.parse(JSON.stringify(TOKEN_ABI));
+    return tk;
+  }
+  const TOKEN_CACHE = {};
+  async function lookupToken(id) {
+    const known = byId(id); if (known) return known;
+    if (TOKEN_CACHE[id]) return TOKEN_CACHE[id];
+    const c = new Contract({ id, abi: utils.tokenAbi, provider });
+    const get = f => c.functions[f]().then(r => r.result && r.result.value).catch(() => undefined);
+    const [sym, dec, name] = await Promise.all([get('symbol'), get('decimals'), get('name')]);
+    if (!sym || dec === undefined || dec === null) throw new Error(`${short(id)} doesn't answer like a token (no symbol or decimals). Check the address.`);
+    return (TOKEN_CACHE[id] = { id, sym: String(sym).replace(/[^\w.-]/g, '').slice(0, 12) || 'TOKEN', dec: Number(dec), name: String(name || sym) });
+  }
+  function decodeCreated(data) {
+    let d = String(data); while (d.length % 4) d += "=";
+    const b = b64(d), f = {}; let i = 0;
+    const varint = () => { let v = 0, sh = 0, x; do { x = b[i++]; v += (x & 0x7f) * 2 ** sh; sh += 7; } while (x & 0x80); return v; };
+    while (i < b.length) { const tag = varint(), n = tag >> 3, w = tag & 7; if (w === 2) { const len = varint(); f[n] = b.slice(i, i + len); i += len; } else if (w === 0) f[n] = varint(); else break; }
+    return { a: utils.encodeBase58(f[1]), b: utils.encodeBase58(f[2]), fee: f[3] };
+  }
+  async function discoverPools() {
+    const who = OWNER || CFG.owner; if (!CONTRACT || !isAddr(who)) return false;
+    const found = []; let seq = 0;
+    for (let page = 0; page < 20; page++) {
+      const r = await provider.call('account_history.get_account_history', { address: who, seq_num: String(seq), limit: 500, ascending: true, irreversible: false });
+      const vals = (r && r.values) || [];
+      for (const v of vals) for (const e of ((v.trx && v.trx.receipt && v.trx.receipt.events) || [])) {
+        if (e.source === CONTRACT && e.name === 'pool.pool_created_event') { try { found.push(decodeCreated(e.data)); } catch (err) {} }
+      }
+      if (vals.length < 500) break;
+      seq = Number(vals[vals.length - 1].seq_num || 0) + 1;
+    }
+    let added = false;
+    for (const f of found) {
+      try {
+        const ta = addToken(await lookupToken(f.a)), tb = addToken(await lookupToken(f.b));
+        const has = CFG.pairs.some(([x, y]) => T[x] && T[y] && ((T[x].id === ta.id && T[y].id === tb.id) || (T[x].id === tb.id && T[y].id === ta.id)));
+        if (!has) { CFG.pairs.push([ta.sym, tb.sym]); added = true; }
+      } catch (e) { console.warn('pool tokens', f, e); }
+    }
+    return added;
+  }
+
   // ---------- render ----------
   function renderPools() {
     const body = $('pBody');
@@ -161,8 +214,11 @@
     const lp = $('lPool').value;
     const list = CONTRACT ? POOLS.map(p => `${p.A}/${p.B}`) : CFG.pairs.slice(0, 5).map(x => x.join('/'));
     $('lPool').innerHTML = list.map(k => `<option ${k === lp ? 'selected' : ''}>${k}</option>`).join('');
-    $('cA').innerHTML = opt(syms, $('cA').value || 'KOIN');
-    $('cB').innerHTML = opt(syms, $('cB').value || 'vETH');
+    const other = v => `<option value="__other" ${v === '__other' ? 'selected' : ''}>Other token…</option>`;
+    const ca = $('cA').value || 'KOIN', cb = $('cB').value || 'vETH';
+    $('cA').innerHTML = opt(syms, ca) + other(ca);
+    $('cB').innerHTML = opt(syms, cb) + other(cb);
+    $('cAxRow').hidden = $('cA').value !== '__other'; $('cBxRow').hidden = $('cB').value !== '__other';
   }
   function renderFeeSettings() {
     $('fsNow').textContent = FEES.collector ? `Now: bot ${short(FEES.collector)} claims into ${short(FEES.fee_to)}` : 'Now: off (only you can claim)';
@@ -311,11 +367,28 @@
 
   // ---------- owner ----------
   async function doCreate() {
-    const a = $('cA').value, b = $('cB').value, fee = +$('cFee').value;
-    if (a === b) throw new Error('Pick two different tokens.');
-    if (findPool(a, b)) throw new Error('That pool already exists.');
-    if (!(await review({ title: `Create ${a}/${b} at ${fee / 100}%`, intro: 'The fee is permanent. After creating, add the first liquidity to set the price.', rows: [['Pool', `${a} / ${b}`], ['Fee', `${fee / 100}% (owner gets 10% of it)`]], warn: 'This cannot be changed later.' }))) return;
-    await send([await op(pool, 'create_pool', { token_a: T[a].id, token_b: T[b].id, fee_bps: fee })], `Create pool ${a}/${b} ${fee / 100}%`);
+    const pick = async (sel, inp, which) => {
+      if ($(sel).value !== '__other') return T[$(sel).value];
+      const id = $(inp).value.trim();
+      if (!isAddr(id)) throw new Error(`Paste the ${which} token's contract address (it starts with 1).`);
+      return lookupToken(id);
+    };
+    const A = await pick('cA', 'cAx', 'first'), B = await pick('cB', 'cBx', 'second'), fee = +$('cFee').value;
+    if (A.id === B.id) throw new Error('Pick two different tokens.');
+    for (const t of [A, B]) if (blocked(t)) throw new Error(`No ${t.sym} pools: that's one of your rules (no VHP or KOINDX pools).`);
+    const ex = (await pool.functions.get_pool({ token_a: A.id, token_b: B.id })).result;
+    if (ex && ex.exists) throw new Error(`A ${A.sym}/${B.sym} pool already exists (${(+ex.fee_bps) / 100}%).`);
+    const isNew = t => !window.POOLS_CONFIG.tokens.some(k => k.id === t.id);
+    const rows = [['Pool', `${A.sym} / ${B.sym}`], ['Fee', `${fee / 100}% (owner gets 10% of it)`]];
+    for (const t of [A, B]) rows.push([t.sym, `${t.name && t.name !== t.sym ? esc(t.name) + ' · ' : ''}${t.dec} decimals · ${t.id}`]);
+    const unknown = [A, B].filter(isNew);
+    const warn = 'The fee is permanent.' + (unknown.length ? ` Check ${unknown.map(t => t.sym).join(' and ')} on koinosblocks.com first: a token's own code runs on every swap and deposit, and anyone can make a token with any name.` : '');
+    if (!(await review({ title: `Create ${A.sym}/${B.sym} at ${fee / 100}%`, intro: 'After creating, add the first liquidity to set the price.', rows, warn }))) return;
+    await send([await op(pool, 'create_pool', { token_a: A.id, token_b: B.id, fee_bps: fee })], `Create pool ${A.sym}/${B.sym} ${fee / 100}%`);
+    const ta = addToken(A), tb = addToken(B);
+    if (!CFG.pairs.some(([x, y]) => (x === ta.sym && y === tb.sym) || (x === tb.sym && y === ta.sym))) CFG.pairs.push([ta.sym, tb.sym]);
+    $('cAx').value = ''; $('cBx').value = '';
+    await loadMarket(); await refresh();
   }
   async function doClaim(key) {
     const [a, b] = key.split('/'); const p = findPool(a, b);
@@ -486,7 +559,11 @@
     $('feeBody').onclick = e => { const b = e.target.closest('[data-claim]'); if (b) guarded(doClaim)(b.dataset.claim); };
     let saved = null; try { saved = localStorage.getItem('kc-wallet'); } catch (e) {}
     if (saved) W.address = saved;
-    renderActs(); renderAll(); loadMarket().then(renderAdd); refresh().then(renderStats);
+    $('cA').addEventListener('change', () => { $('cAxRow').hidden = $('cA').value !== '__other'; });
+    $('cB').addEventListener('change', () => { $('cBxRow').hidden = $('cB').value !== '__other'; });
+    const discover = () => discoverPools().then(added => { if (added) return loadMarket().then(refresh); }).catch(e => console.warn('discover', e));
+    renderActs(); renderAll(); loadMarket().then(renderAdd); refresh().then(renderStats).then(discover);
+    setInterval(discover, 600000);
     setInterval(refresh, 20000);
   });
 

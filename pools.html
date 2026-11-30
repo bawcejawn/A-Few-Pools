@@ -100,7 +100,10 @@ input[type=range]{width:100%;accent-color:var(--up)}
       <h3 style="margin:0 0 4px">Owner</h3>
       <p class="status" style="margin:0 0 8px">Only the owner's wallet sees this. Fees set here are permanent.</p>
       <div class="field"><label>Create a pool</label>
-        <div class="inrow"><select id="cA"></select><select id="cB"></select><select id="cFee"><option value="300">3%</option><option value="100">1%</option><option value="30">0.3%</option></select></div></div>
+        <div class="inrow"><select id="cA"></select><select id="cB"></select><select id="cFee"><option value="300">3%</option><option value="100">1%</option><option value="30">0.3%</option></select></div>
+        <div class="inrow" id="cAxRow" hidden><input id="cAx" placeholder="First token: paste its contract address (1...)" autocomplete="off" spellcheck="false" style="font-size:14px"></div>
+        <div class="inrow" id="cBxRow" hidden><input id="cBx" placeholder="Second token: paste its contract address (1...)" autocomplete="off" spellcheck="false" style="font-size:14px"></div>
+        <div class="hint">Pick "Other token…" to pool any Koinos token by its address. The page reads its symbol and decimals from the chain and shows them before you sign.</div></div>
       <button class="btn wide" id="cGo" type="button">Create pool</button>
       <h3 class="sub">Auto-claim by the bot</h3>
       <p class="status" style="margin:0 0 6px">Let the bot claim your 10% and put it back to work. The bot can only send fees to the address below, which only you can change.</p>
@@ -131,9 +134,9 @@ input[type=range]{width:100%;accent-color:var(--up)}
 
 <script src="vendor/koilib-9.4.1.min.js"></script>
 <script src="vendor/kondor-js-0.4.3.min.js"></script>
-<script src="js/abi.js?v=202611300052"></script>
-<script src="js/poolabi.js?v=202611300052"></script>
-<script src="js/pools-config.js?v=202611300052"></script>
-<script src="js/pools.js?v=202611300052"></script>
+<script src="js/abi.js?v=202611300105"></script>
+<script src="js/poolabi.js?v=202611300105"></script>
+<script src="js/pools-config.js?v=202611300105"></script>
+<script src="js/pools.js?v=202611300105"></script>
 </body>
 </html>
