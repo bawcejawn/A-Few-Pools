@@ -135,7 +135,7 @@
       if (at === to) { if (!best || amt > best.out) best = { out: amt, hops }; return; }
       if (hops.length >= maxHops) return;
       for (const e of adj.get(at) || []) {
-        if (seen.has(e.to) || (KOINISH.has(e.to) && e.to !== to)) continue;
+        if (seen.has(e.to) || (KOINISH.has(e.to) && e.to !== to && e.to !== KOIN)) continue;
         const o = hopOut(e.p, at, amt);
         if (o > 0) walk(e.to, o, [...hops, { p: e.p, from: at, to: e.to, in: amt, out: o }], new Set([...seen, e.to]));
       }
@@ -156,7 +156,7 @@
     const walk = (at, amt, hops, seen) => {
       if (at === to) { if (!best || amt > best.out) best = { out: amt, hops }; return; }
       if (hops.length >= maxHops) return;
-      for (const e of adj.get(at) || []) { if (seen.has(e.to) || (KOINISH.has(e.to) && e.to !== to)) continue; const o = hopOut(e.p, at, amt); if (o > 0) walk(e.to, o, [...hops, { p: e.p, from: at, to: e.to, in: amt, out: o }], new Set([...seen, e.to])); }
+      for (const e of adj.get(at) || []) { if (seen.has(e.to) || (KOINISH.has(e.to) && e.to !== to && e.to !== KOIN)) continue; const o = hopOut(e.p, at, amt); if (o > 0) walk(e.to, o, [...hops, { p: e.p, from: at, to: e.to, in: amt, out: o }], new Set([...seen, e.to])); }
     };
     walk(from, x, [], new Set([from]));
     return best;
@@ -219,7 +219,7 @@
         : `Sending from Koinos is free. After about 3 minutes the bridge signs it; then press <b>Redeem</b> to claim on Ethereum (about ${usd(gasUsd.redeem)} network cost, paid in ETH).`);
   }
 
-  // ---------- page: Buy or Sell KOIN, how much, and where your KOIN is (or should end up) ----------
+  // ---------- page: Buy or Sell a bridgeable token (KOIN, ETH, USDT, USDC), how much, and which network ----------
   function solveForOutput(steps, target, startKey) {
     // smallest input whose result (after Ethereum costs, in end-token terms) reaches the target
     const endKey = steps.length ? steps[steps.length - 1].to : startKey;
@@ -287,10 +287,12 @@
   }
 
   // ---------- page ----------
-  // You say: buy or sell, how much KOIN, and which network you're on. Results stay on your network (instant, no
+  // You say: which token (KOIN, ETH, USDT or USDC), buy or sell, how much, and which network you're on. Results stay on your network (instant, no
   // bridge) unless you tick "also check the other network". Each result is a card with one Swap button.
-  let SIDE = 'buy', NET = 'koinos', OTHER = false, LAST = [];
-  const PAY = ['e:USDT', 'e:USDC', 'e:ETH', 'k:vUSDT', 'k:vUSDC', 'k:vETH'];
+  let SIDE = 'buy', NET = 'koinos', OTHER = false, LAST = [], TOK = 'KOIN';
+  // the four tokens Vortex bridges: [its Koinos asset, its Ethereum asset], and a starting amount
+  const FAM = { KOIN: ['k:KOIN', 'e:vKOIN'], ETH: ['k:vETH', 'e:ETH'], USDT: ['k:vUSDT', 'e:USDT'], USDC: ['k:vUSDC', 'e:USDC'] };
+  const START = { KOIN: '1000', ETH: '0.1', USDT: '100', USDC: '100' };
   const UNI = a => (a.sym === 'ETH' ? 'ETH' : a.id);
 
   function actionFor(st) {
@@ -308,12 +310,12 @@
   async function plan() {
     const amt = +String($('rAmt').value).replace(/,/g, '');
     const out = $('rOut');
-    if (!(amt > 0)) { out.innerHTML = '<p class="mute">Enter how much KOIN.</p>'; return; }
+    if (!(amt > 0)) { out.innerHTML = `<p class="mute">Enter how much ${esc(A[FAM[TOK][NET === 'koinos' ? 0 : 1]].sym)}.</p>`; return; }
     out.innerHTML = '<p class="mute">Finding the best price…</p>';
     try { if (!M || Date.now() - M.at > 60e3) await loadMarkets(); }
     catch (e) { out.innerHTML = `<p class="warn">Couldn't load prices right now (${esc(e.message)}). Try again in a minute.</p>`; return; }
-    const koinKey = NET === 'koinos' ? 'k:KOIN' : 'e:vKOIN', K = A[koinKey];
-    const others = PAY.filter(p => A[p].chain === NET || OTHER);
+    const koinKey = FAM[TOK][NET === 'koinos' ? 0 : 1], K = A[koinKey];
+    const others = ASSETS.map(a => a.key).filter(k => !FAM[TOK].includes(k) && (A[k].chain === NET || OTHER));
     const res = [];
     for (const p of others) {
       const r = SIDE === 'buy' ? bestRoute(p, koinKey, amt, 'want') : bestRoute(koinKey, p, amt, 'have');
@@ -364,19 +366,28 @@
     $('rRun').scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
+  function paintTok() {
+    for (const b of document.querySelectorAll('#rTok button')) b.classList.toggle('on', b.dataset.v === TOK);
+    const sym = A[FAM[TOK][NET === 'koinos' ? 0 : 1]].sym;
+    for (const b of document.querySelectorAll('#rSide button')) b.textContent = (b.dataset.v === 'buy' ? 'Buy ' : 'Sell ') + sym;
+    $('rUnit').textContent = sym; $('rAmt').setAttribute('aria-label', 'How much ' + sym);
+  }
   const go = () => plan().catch(e => { $('rOut').innerHTML = `<p class="warn">${esc(e.message || e)}</p>`; });
   document.addEventListener('DOMContentLoaded', () => {
     const seg = (id, val) => { for (const b of document.querySelectorAll(`#${id} button`)) b.classList.toggle('on', b.dataset.v === val); };
     for (const b of document.querySelectorAll('#rSide button')) b.onclick = () => { SIDE = b.dataset.v; seg('rSide', SIDE); go(); };
-    for (const b of document.querySelectorAll('#rNet button')) b.onclick = () => { NET = b.dataset.v; seg('rNet', NET); go(); };
+    for (const b of document.querySelectorAll('#rNet button')) b.onclick = () => { NET = b.dataset.v; seg('rNet', NET); paintTok(); go(); };
+    for (const b of document.querySelectorAll('#rTok button')) b.onclick = () => { if (TOK === b.dataset.v) return; TOK = b.dataset.v; $('rAmt').value = START[TOK]; paintTok(); go(); };
     $('rOther').onchange = () => { OTHER = $('rOther').checked; go(); };
     let t = null;
     $('rAmt').addEventListener('input', () => { clearTimeout(t); t = setTimeout(go, 600); });
     const q = new URLSearchParams(location.search);
     if (q.get('side') === 'sell') SIDE = 'sell';
     if (q.get('on') === 'ethereum') NET = 'ethereum';
+    if (FAM[(q.get('token') || '').toUpperCase()]) { TOK = q.get('token').toUpperCase(); $('rAmt').value = START[TOK]; }
+    if (+q.get('amount') > 0) $('rAmt').value = q.get('amount');
     if (+q.get('koin') > 0) $('rAmt').value = q.get('koin');
-    seg('rSide', SIDE); seg('rNet', NET);
+    seg('rSide', SIDE); seg('rNet', NET); paintTok();
     go();
   });
 })();

@@ -79,15 +79,16 @@
 <script src="js/site-nav.js?v=202611302100"></script>
 <div class="top">
 <header>
-  <h1>Best route<small>Buy or sell KOIN at the best price</small></h1>
+  <h1>Best route<small>Buy or sell KOIN, ETH, USDT or USDC at the best price</small></h1>
 </header>
 </div>
 
 <section class="sec">
   <div class="panel">
     <div class="rform2">
+      <div class="seg2 tok" id="rTok" role="group" aria-label="Token"><button type="button" data-v="KOIN" class="on">KOIN</button><button type="button" data-v="ETH">ETH</button><button type="button" data-v="USDT">USDT</button><button type="button" data-v="USDC">USDC</button></div>
       <div class="seg2" id="rSide" role="group" aria-label="Buy or sell"><button type="button" data-v="buy" class="on">Buy KOIN</button><button type="button" data-v="sell">Sell KOIN</button></div>
-      <label class="amt"><input id="rAmt" inputmode="decimal" value="1000" autocomplete="off" aria-label="How much KOIN"><span>KOIN</span></label>
+      <label class="amt"><input id="rAmt" inputmode="decimal" value="1000" autocomplete="off" aria-label="How much KOIN"><span id="rUnit">KOIN</span></label>
       <div class="netBox"><span>I'm on</span><div class="seg2 small" id="rNet" role="group" aria-label="Your network"><button type="button" data-v="koinos" class="on">Koinos</button><button type="button" data-v="ethereum">Ethereum</button></div></div>
       <label class="chk"><input type="checkbox" id="rOther"> Also check the other network (bridge)</label>
     </div>
@@ -112,6 +113,6 @@
 <script src="js/pools-config.js?v=202611301720"></script>
 <script src="js/eth-abi.js?v=202611301800"></script>
 <script src="js/eth-swap.js?v=202611302100"></script>
-<script src="js/route.js?v=202611301900"></script>
+<script src="js/route.js?v=202611302130"></script>
 </body>
 </html>
