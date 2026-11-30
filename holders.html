@@ -8,13 +8,14 @@
 <link rel="stylesheet" href="css/base.css?v=1">
 <style>
 .wrapT{overflow-x:auto}
-td.addr{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
+td.addr{text-align:left;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
 td.addr a{color:var(--ink);text-decoration:none}
 td.addr a:hover{text-decoration:underline}
 .bar{display:inline-block;height:6px;border-radius:3px;background:var(--acc);vertical-align:middle;margin-left:8px;opacity:.7}
 .tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:10px}
-.tools input{flex:1;min-width:220px;font:inherit;font-size:14px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:#0f1115;color:var(--ink)}
-.stat{display:flex;flex-wrap:wrap;gap:18px;font-size:13px;color:var(--mute);margin:6px 0 12px}
+.tools #q{flex:1;min-width:220px;font:inherit;font-size:14px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:#0f1115;color:var(--ink)}
+.stat{display:flex;flex-wrap:wrap;gap:6px 22px;font-size:13px;color:var(--mute);margin:2px 0 16px}
+.stat span{display:inline-block;flex:none}
 .stat b{color:var(--ink);font-size:15px}
 .me td{background:#1d2430}
 .tag{font-size:11px;border-radius:4px;padding:2px 6px;white-space:nowrap}
@@ -35,7 +36,8 @@ td.what{text-align:left}
 .legend .pc{color:var(--ink);font-variant-numeric:tabular-nums}
 .donutTitle{font-size:14px;font-weight:600;margin:0 0 2px}
 .donutSub{font-size:12px;color:var(--mute);margin:0 0 10px}
-.tools label{font-size:13px;color:var(--mute);display:flex;gap:6px;align-items:center}
+.tools label{font-size:13px;color:var(--mute);display:flex;gap:6px;align-items:center;white-space:nowrap}
+.tools label input{margin:0;accent-color:var(--acc)}
 </style>
 </head>
 <body>
