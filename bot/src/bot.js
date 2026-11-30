@@ -154,6 +154,21 @@ class Bot {
     return !!(this.cfg.loops.includeUnlisted && (!this.live || this.guardOn));
   }
 
+  // ONE pause check for everything the bot signs: the STOP file, "paused": true in config, or the remote pause.
+  async isPaused() {
+    if (this.stopped()) return true;
+    if (this.remotePause && await this.remotePause.check()) {
+      this.logEvery('remote-pause', 600e3, `PAUSED remotely (${this.remotePause.reason}).`);
+      return true;
+    }
+    return false;
+  }
+  // every transaction the bot signs goes through here, so a pause stops all of them (checked again at send time)
+  async sign(ops, rcLimit) {
+    if (await this.isPaused()) throw new Error('paused: nothing was signed');
+    return rcLimit === undefined ? this.chain.send(this.signer, ops) : this.chain.send(this.signer, ops, rcLimit);
+  }
+
   stopped() {
     if (this.cfg.paused || fs.existsSync(this.stopFile)) {
       this.logEvery('stopped', 600e3, `STOPPED: ${this.cfg.paused ? '"paused": true in config' : 'STOP file present'} - not trading. Delete the STOP file (or run resume-bot.bat) to resume.`);
@@ -219,7 +234,7 @@ class Bot {
       ops.push(await this.chain.swapOp(this.address, amountIn, minOut, ['koin', 'vhp']));
       // same transaction: send the guaranteed minimum straight to the producer (the few VHP above it follow next block)
       ops.push(await this.chain.transferOp('vhp', this.address, this.cfg.producerAddress, minOut + w.vhp));
-      const tx = await this.chain.send(this.signer, ops);
+      const tx = await this.sign(ops);
       info.tx = tx.id;
       if (tx.receipt && tx.receipt.rc_used) info.manaUsed = toK(BigInt(tx.receipt.rc_used));
     } else {
@@ -239,7 +254,7 @@ class Bot {
     const to = this.cfg.producerAddress;
     if (this.live) {
       // a plain transfer needs very little mana: keep its reservation small
-      const tx = await this.chain.send(this.signer, [await this.chain.transferOp('vhp', this.address, to, w.vhp)], 300000000n);
+      const tx = await this.sign([await this.chain.transferOp('vhp', this.address, to, w.vhp)], 300000000n);
       this.log(`SENT ${toK(w.vhp).toFixed(4)} VHP to producer ${to}`, { tx: tx.id });
       this.record({ kind: 'vhp-sweep', vhp: toK(w.vhp), to, tx: tx.id });
     } else {
@@ -355,7 +370,7 @@ class Bot {
           : await this.chain.swapOp(this.address, sg.amountIn, sg.minOut, sg.tokens));
       }
       let tx;
-      try { tx = await this.chain.send(this.signer, ops); }
+      try { tx = await this.sign(ops); }
       catch (e) {
         const msg = String(e && e.message ? e.message : e);
         if (TRANSPORT.test(msg)) throw e;
@@ -465,11 +480,7 @@ class Bot {
     if (this.busy) return;
     this.busy = true;
     try {
-      if (this.stopped()) return;
-      if (this.remotePause && await this.remotePause.check()) {
-        this.logEvery('remote-pause', 600e3, `PAUSED from GitHub (${this.remotePause.reason}). Close that issue to resume.`);
-        return;
-      }
+      if (await this.isPaused()) return;
       const h = await this.chain.head();
       if (h.height === this.lastHeight) return;
       this.lastHeight = h.height;
@@ -498,6 +509,7 @@ class Bot {
     if (this.live) setInterval(() => this.lowBalanceCheck().catch(() => {}), 600e3);
     setInterval(() => this.dailyCheck().catch(e => this.log('daily summary failed: ' + e.message)), 60e3);
     if (this.live) setInterval(async () => {
+      if (await this.isPaused()) return;
       try { await this.feeCheck(usdOfWith(await priceBook())); } catch (e) { this.log('fee check failed: ' + e.message); }
       try { await this.aggCheck(); } catch (e) { this.log('aggregator fee check failed: ' + e.message); }
     }, 5 * 60e3);
@@ -537,6 +549,7 @@ class Bot {
     const f = this.cfg.fees || {};
     const op = this.cfg.ownPools || {};
     if (!this.live || f.enabled === false || !op.contract) return null;
+    if (await this.isPaused()) return null;
     if (Date.now() - (this.lastFeeCheck || 0) < (f.checkEveryMin ?? 60) * 60e3) return null;
     this.lastFeeCheck = Date.now();
     if (this.vhpManaReserve() > 0n && this.manaHeld(await this.wallet(), 'Fee claims')) { this.lastFeeCheck = 0; return null; }
@@ -559,7 +572,7 @@ class Bot {
     if (usd < (f.claimUsd ?? 1) && !weekly) return null;
     const ops = [];
     for (const p of pools) ops.push(await this.chain.claimOp(op.contract, p.tokenA, p.tokenB, this.address));
-    const tx = await this.chain.send(this.signer, ops);
+    const tx = await this.sign(ops);
     this.lastClaim = Date.now();
     try { fs.writeFileSync(path.join(this.dataDir, 'fees.json'), JSON.stringify({ lastClaim: this.lastClaim })); } catch (e) {}
     this.record({ kind: 'fee-claim', usd: +usd.toFixed(2), pools: pools.length, tx: tx.id });
@@ -675,7 +688,7 @@ class Bot {
     };
     const trySend = async list => {
       const ops = []; for (const it of list) ops.push(...await opsFor(it));
-      try { return await this.chain.send(this.signer, ops); }
+      try { return await this.sign(ops); }
       catch (e) { const msg = String(e && e.message ? e.message : e); if (TRANSPORT.test(msg)) throw e; return { refused: msg }; }
     };
     const tx = await trySend(items);
@@ -729,6 +742,7 @@ class Bot {
   async aggCheck() {
     const c = this.cfg.aggFees || {};
     if (!this.live || c.enabled === false || !this.chain.accountHistory) return;
+    if (await this.isPaused()) return;
     if (Date.now() - (this.lastAgg || 0) < (c.checkEveryMin ?? 10) * 60e3) return;
     this.lastAgg = Date.now();
     this._aggRun = {}; // fresh token list and pair list for this check, read at most once each
@@ -752,6 +766,7 @@ class Bot {
   // - vETH/vUSDT, vETH/vUSDC: both sides come from fees.
   // - KOIN pools: the fee token is matched with earned KOIN. Unmatched leftovers wait for the next claim.
   async compound(op, pools) {
+    if (await this.isPaused()) return;
     const f = this.cfg.fees || {};
     const sharesTo = f.liquidityWallet || undefined;
     for (const p of pools) {
@@ -778,7 +793,7 @@ class Bot {
       const sa = a * p.totalShares / p.reserveA, sb = b * p.totalShares / p.reserveB;
       const minShares = (sa < sb ? sa : sb) * 995n / 1000n;
       if (minShares <= 0n) continue;
-      const tx = await this.chain.send(this.signer, [
+      const tx = await this.sign([
         await this.spendOp(p.tokenA, op.contract, op.contract, a),
         await this.spendOp(p.tokenB, op.contract, op.contract, b),
         await this.chain.addLiquidityOp(op.contract, this.address, p.tokenA, p.tokenB, a, b, minShares, sharesTo),
