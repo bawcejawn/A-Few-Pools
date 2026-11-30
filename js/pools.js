@@ -218,7 +218,7 @@
       const price = p.ra ? fromRaw(p.rb, T[p.B].dec) / fromRaw(p.ra, T[p.A].dec) : 0;
       return `<tr><td>${p.A} / ${p.B}</td><td><span class="feeTag">${p.fee / 100}%</span></td>
         <td>${fmt(fromRaw(p.ra, T[p.A].dec), 4)} ${p.A} · ${fmt(fromRaw(p.rb, T[p.B].dec), 4)} ${p.B}</td>
-        <td>1 ${p.A} = ${fmt(price, price < 1 ? 8 : 4)} ${p.B}</td><td>${usd(poolUsd(p))}</td>
+        <td>${price && price < 0.001 ? `1 ${p.B} = ${fmt(1 / price, 4)} ${p.A}` : `1 ${p.A} = ${fmt(price, price < 1 ? 8 : 4)} ${p.B}`}</td><td>${usd(poolUsd(p))}</td>
         <td>${p.mine ? fmt(share, 2) + '%' : '—'}</td></tr>`;
     }).join('');
     $('sPools').textContent = String(POOLS.length);
