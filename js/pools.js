@@ -144,6 +144,7 @@
     $('wConnect').hidden = on; $('wInfo').hidden = !on;
     if (on) {
       $('wAddr').textContent = short(W.address); $('wAddr').title = W.address;
+      renderPick(W.address);
       $('wBal').innerHTML = CFG.tokens.map(t => `<div><b>${fmt(fromRaw(W.bal[t.sym] || 0n, t.dec), t.sym === 'vETH' ? 6 : 2)}</b><span>${t.sym}</span></div>`).join('');
     }
     $('ownerBox').hidden = !(on && OWNER && OWNER === W.address);
@@ -324,13 +325,37 @@
 
   // ---------- wallet / transactions ----------
   async function op(contract, fn, args) { const { operation } = await contract.functions[fn](args, { onlyOperation: true }); return operation; }
+
+  // Kondor can share several accounts (same seed or not). Keep all of them so you can switch here without
+  // disconnecting. "Accounts" asks Kondor again, to add or change which accounts this page can see.
+  const loadAccts = () => { try { return JSON.parse(localStorage.getItem('kc-accounts') || '[]').filter(a => a && a.address); } catch (e) { return []; } };
+  const saveAccts = list => { try { localStorage.setItem('kc-accounts', JSON.stringify(list)); } catch (e) {} };
+  const acctLabel = (a, i) => `${a.name || 'Account ' + (i + 1)} · ${short(a.address)}`;
+  function renderPick(cur) {
+    const list = loadAccts(), sel = $('wPick');
+    const many = !!cur && list.length > 1;
+    sel.hidden = !many; $('wAddr').hidden = many;
+    if (many) {
+      const html = list.map((a, i) => `<option value="${a.address}">${acctLabel(a, i).replace(/[<>&"]/g, '')}</option>`).join('');
+      if (sel.dataset.h !== html) { sel.innerHTML = html; sel.dataset.h = html; }
+      sel.value = cur;
+    }
+  }
   async function connect() {
     if (!window.kondor) throw new Error('The Kondor connector did not load. Refresh and try again.');
     const accounts = await withTimeout(kondor.getAccounts(), 120000, 'Kondor did not respond. Install or unlock Kondor, then try again.');
     if (!accounts || !accounts.length) throw new Error('No Kondor accounts were shared with this page.');
-    W.address = accounts[0].address;
-    try { localStorage.setItem('kc-wallet', W.address); } catch (e) {}
-    await refresh(); toast('Wallet connected: ' + short(W.address), 'ok');
+    const list = accounts.map(a => ({ address: a.address, name: a.name || '' }));
+    saveAccts(list);
+    const keep = list.find(a => a.address === W.address);
+    await useAccount(keep ? keep.address : list[0].address);
+    toast(list.length > 1 ? `${list.length} accounts shared. Pick one from the list at the top.` : 'Wallet connected: ' + short(W.address), 'ok');
+  }
+  async function useAccount(addr) {
+    if (W.busy) throw new Error('Wait for the current transaction to finish before switching accounts.');
+    W.address = addr; W.bal = {}; W.mana = 0;
+    try { localStorage.setItem('kc-wallet', addr); } catch (e) {}
+    renderAll(); await refresh();
   }
   async function ensureConnected() { if (!W.address) await connect(); return !!W.address; }
   async function send(ops, label) {
@@ -424,7 +449,9 @@
     $('notDeployed').hidden = !!CONTRACT;
     $('fContract').textContent = CONTRACT || 'not deployed yet';
     $('wConnect').onclick = guarded(connect);
-    $('wDisconnect').onclick = () => { W.address = null; W.bal = {}; try { localStorage.removeItem('kc-wallet'); } catch (e) {} renderAll(); };
+    $('wDisconnect').onclick = () => { W.address = null; W.bal = {}; try { localStorage.removeItem('kc-wallet'); localStorage.removeItem('kc-accounts'); } catch (e) {} renderAll(); };
+    $('wSwitch').onclick = guarded(connect);
+    $('wPick').onchange = e => guarded(useAccount)(e.target.value);
     $('sIn').oninput = renderSwap;
     $('sFrom').onchange = () => { fillSelects(); renderSwap(); };
     $('sTo').onchange = renderSwap;

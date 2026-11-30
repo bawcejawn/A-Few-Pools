@@ -53,6 +53,7 @@ a{color:var(--acc)}
 .wallet{min-width:min(100%,300px)}
 #wConnect{min-height:46px;padding:10px 20px;font-size:15px}
 .wTop{display:flex;align-items:center;gap:6px;justify-content:flex-end;font-size:14px}
+.wPick{max-width:220px;font-size:13px;padding:3px 6px}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--up);display:inline-block}
 .wBal{display:grid;grid-template-columns:repeat(4,auto);gap:4px 16px;margin-top:4px;justify-content:end}
 .wBal div{display:flex;flex-direction:column;align-items:flex-end}
@@ -152,7 +153,7 @@ body.txbusy .btn.primary{cursor:progress}
   <div class="wallet" id="wallet">
     <button class="btn primary" id="wConnect" type="button">Connect Kondor wallet</button>
     <div id="wInfo" hidden>
-      <div class="wTop"><span class="dot"></span><b id="wAddr"></b><button class="link" id="wCopy" type="button">Copy</button><button class="link" id="wDisconnect" type="button">Disconnect</button></div>
+      <div class="wTop"><span class="dot"></span><select id="wPick" class="wPick" aria-label="Account in use" hidden></select><b id="wAddr"></b><button class="link" id="wCopy" type="button">Copy</button><button class="link" id="wSwitch" type="button" title="Share more accounts from Kondor, or a different one">Accounts</button><button class="link" id="wDisconnect" type="button">Disconnect</button></div>
       <div class="wBal">
         <div><b id="wKoin">0</b><span>KOIN</span></div>
         <div><b id="wVhp">0</b><span>VHP</span></div>
@@ -335,8 +336,8 @@ body.txbusy .btn.primary{cursor:progress}
 
 <script src="vendor/koilib-9.4.1.min.js"></script>
 <script src="vendor/kondor-js-0.4.3.min.js"></script>
-<script src="js/abi.js?v=202611281609"></script>
-<script src="js/loopcore.js?v=202611281609"></script>
+<script src="js/abi.js?v=202611300035"></script>
+<script src="js/loopcore.js?v=202611300035"></script>
 <script>
 {
 const PAIR='1NqLghiFRwkXZR7NBFHHiCJkF5gLHyJap1';
@@ -682,10 +683,10 @@ window.KC={get rows(){return rows},get koinUsd(){return koinUsd},rpc,pb,b64,refr
 })();
 }
 </script>
-<script src="js/wallet.js?v=202611281609"></script>
-<script src="js/buy.js?v=202611281609"></script>
-<script src="js/loops.js?v=202611281609"></script>
-<script src="js/lp.js?v=202611281609"></script>
-<script src="js/xchain.js?v=202611281609"></script>
+<script src="js/wallet.js?v=202611300035"></script>
+<script src="js/buy.js?v=202611300035"></script>
+<script src="js/loops.js?v=202611300035"></script>
+<script src="js/lp.js?v=202611300035"></script>
+<script src="js/xchain.js?v=202611300035"></script>
 </body>
 </html>

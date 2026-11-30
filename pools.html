@@ -39,7 +39,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
   <div class="wallet">
     <button class="btn primary" id="wConnect" type="button">Connect Kondor wallet</button>
     <div id="wInfo" hidden>
-      <div class="wTop"><span class="dot"></span><span id="wAddr"></span><button class="link" id="wDisconnect" type="button">Disconnect</button></div>
+      <div class="wTop"><span class="dot"></span><select id="wPick" class="wPick" aria-label="Account in use" hidden></select><span id="wAddr"></span><button class="link" id="wSwitch" type="button" title="Share more accounts from Kondor, or a different one">Accounts</button><button class="link" id="wDisconnect" type="button">Disconnect</button></div>
       <div class="wBal" id="wBal"></div>
     </div>
   </div>
@@ -131,9 +131,9 @@ input[type=range]{width:100%;accent-color:var(--up)}
 
 <script src="vendor/koilib-9.4.1.min.js"></script>
 <script src="vendor/kondor-js-0.4.3.min.js"></script>
-<script src="js/abi.js?v=202611300012"></script>
-<script src="js/poolabi.js?v=202611300012"></script>
-<script src="js/pools-config.js?v=202611300012"></script>
-<script src="js/pools.js?v=202611300012"></script>
+<script src="js/abi.js?v=202611300035"></script>
+<script src="js/poolabi.js?v=202611300035"></script>
+<script src="js/pools-config.js?v=202611300035"></script>
+<script src="js/pools.js?v=202611300035"></script>
 </body>
 </html>

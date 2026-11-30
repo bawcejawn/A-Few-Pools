@@ -62,6 +62,21 @@
   // KOIN you can swap right now: Koinos only lets you move KOIN whose mana is available
   const spendableKoin = () => Math.max(0, Math.min(W.koin, W.mana - MANA_BUFFER));
 
+  // Kondor can share several accounts (same seed or not). Keep all of them so you can switch here without
+  // disconnecting. "Accounts" asks Kondor again, to add or change which accounts this page can see.
+  const loadAccts = () => { try { return JSON.parse(localStorage.getItem('kc-accounts') || '[]').filter(a => a && a.address); } catch (e) { return []; } };
+  const saveAccts = list => { try { localStorage.setItem('kc-accounts', JSON.stringify(list)); } catch (e) {} };
+  const acctLabel = (a, i) => `${a.name || 'Account ' + (i + 1)} · ${short(a.address)}`;
+  function renderPick(cur) {
+    const list = loadAccts(), sel = $('wPick');
+    const many = !!cur && list.length > 1;
+    sel.hidden = !many; $('wAddr').hidden = many;
+    if (many) {
+      const html = list.map((a, i) => `<option value="${a.address}">${acctLabel(a, i).replace(/[<>&"]/g, '')}</option>`).join('');
+      if (sel.dataset.h !== html) { sel.innerHTML = html; sel.dataset.h = html; }
+      sel.value = cur;
+    }
+  }
   async function connect() {
     if (!window.kondor) throw new Error('The Kondor connector did not load. Refresh the page and try again.');
     const hint = setTimeout(() => toast('Waiting for Kondor… Approve the request in the Kondor popup. No popup? Make sure the Kondor extension is installed and unlocked.', 'info', 12000), 4000);
@@ -70,20 +85,23 @@
       accounts = await withTimeout(kondor.getAccounts(), 120000, 'Kondor did not respond. Install or unlock the Kondor extension, then try again.');
     } finally { clearTimeout(hint); }
     if (!accounts || !accounts.length) throw new Error('No Kondor accounts were shared with this page.');
-    let address = accounts[0].address;
-    if (accounts.length > 1) {
+    const list = accounts.map(a => ({ address: a.address, name: a.name || '' }));
+    saveAccts(list);
+    let address = (list.find(a => a.address === W.address) || {}).address || list[0].address;
+    if (!W.address && list.length > 1) {
       address = await pickAccount(accounts);
       if (!address) return;
     }
     setAddress(address);
-    toast('Wallet connected: ' + short(address), 'ok');
+    toast(list.length > 1 ? `${list.length} accounts shared. Switch any time from the list at the top.` : 'Wallet connected: ' + short(address), 'ok');
   }
   function setAddress(a) {
+    if (a && a !== W.address) Object.assign(W, { koin: 0, vhp: 0, lp: 0, mana: 0 });
     W.address = a;
     try { a ? localStorage.setItem('kc-wallet', a) : localStorage.removeItem('kc-wallet'); } catch (e) {}
     emit(); refreshBalances();
   }
-  function disconnect() { Object.assign(W, { address: null, koin: 0, vhp: 0, lp: 0, mana: 0 }); setAddress(null); }
+  function disconnect() { Object.assign(W, { address: null, koin: 0, vhp: 0, lp: 0, mana: 0 }); saveAccts([]); setAddress(null); }
   async function ensureConnected() { if (!W.address) await connect(); return !!W.address; }
 
   // ---------- transactions ----------
@@ -217,6 +235,7 @@
     if (on) {
       $('wAddr').textContent = short(W.address);
       $('wAddr').title = W.address;
+      renderPick(W.address);
       $('wKoin').textContent = fmt(W.koin, 2);
       $('wVhp').textContent = fmt(W.vhp, 2);
       $('wMana').textContent = fmt(Math.max(0, W.mana), 2);
@@ -242,6 +261,8 @@
   document.addEventListener('DOMContentLoaded', () => {
     $('wConnect').addEventListener('click', () => guarded(connect));
     $('wDisconnect').addEventListener('click', disconnect);
+    $('wSwitch').addEventListener('click', () => guarded(connect));
+    $('wPick').addEventListener('change', e => { setAddress(e.target.value); toast('Using ' + short(e.target.value), 'ok', 2500); });
     $('wCopy').addEventListener('click', () => { navigator.clipboard?.writeText(W.address).then(() => toast('Address copied', 'ok', 2500)).catch(() => {}); });
     $('setSlip').value = S.slippage; $('setKeep').value = S.keepProfit;
     $('setSlip').addEventListener('change', e => { const v = parseFloat(e.target.value); if (v > 0 && v <= 20) { S.slippage = v; saveSettings(); } else e.target.value = S.slippage; });
