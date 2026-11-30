@@ -26,13 +26,27 @@
 .feeTag{font-size:11px;border-radius:4px;padding:2px 6px;background:#1f2a2a;color:#7fd8cf}
 input[type=range]{width:100%;accent-color:var(--up)}
 .owner{border-color:#4a3a20}
-.zapRow{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--mute);margin:8px 0 2px;cursor:pointer}
-.zapRow input{accent-color:var(--acc);width:16px;height:16px}
-.zapRow select{font:inherit;font-size:13px;padding:3px 6px;border-radius:6px;border:1px solid var(--line);background:#0f1115;color:var(--ink)}
+ .tv{padding:10px 12px}
+.tvBar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:6px}
+.tvBar select{font:inherit;font-size:15px;font-weight:600;padding:7px 10px;border-radius:9px;border:1px solid #2a3040;background:#0f1218;color:var(--ink)}
+.tvGrp{display:inline-flex;background:#0f1218;border:1px solid #2a3040;border-radius:9px;padding:2px}
+.tvGrp button,.tvBtn{background:none;border:0;color:var(--mute);font:inherit;font-size:14px;padding:6px 10px;border-radius:7px;cursor:pointer;min-height:34px}
+.tvBtn{background:#0f1218;border:1px solid #2a3040}
+.tvGrp button.on{background:#262b3c;color:#fff}
+.tvGrp button:hover,.tvBtn:hover{color:#fff}
+.tvInfo{margin-left:auto;font-size:13.5px;color:var(--mute)}
+.tvLegend{font-size:14px;color:var(--mute);min-height:22px;font-variant-numeric:tabular-nums}
+.tvLegend b{color:var(--ink);font-weight:600;margin-right:10px}
+.tvChart{height:min(60vh,520px);border:0;border-radius:8px;overflow:hidden;background:#11141b}
+.tvChart.drawing{cursor:crosshair}
+.seg{display:inline-flex;background:#0f1218;border:1px solid #2a3040;border-radius:10px;padding:3px;margin:10px 0 2px}
+.seg button{background:none;border:0;color:var(--mute);font:inherit;font-size:14px;padding:6px 14px;border-radius:8px;cursor:pointer}
+.seg button.on{background:#262b3c;color:#fff}
 </style>
+<link rel="stylesheet" href="css/theme.css?v=202611300500">
 </head>
 <body>
-<script src="js/site-nav.js?v=202611300420"></script>
+<script src="js/site-nav.js?v=202611300500"></script>
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <div class="top">
 <header>
@@ -70,10 +84,17 @@ input[type=range]{width:100%;accent-color:var(--up)}
 </section>
 
 <section class="sec" id="charts">
-  <div class="secHead"><h2>Pool price</h2><p>Every price change in the pool, from the chain. Click a pool in the list above to show it here.</p></div>
-  <div class="panel">
-    <div class="inrow" style="gap:10px;align-items:center;margin-bottom:8px"><select id="chPool" aria-label="Pool"></select><button class="btn" id="chFlip" type="button" style="padding:8px 12px">⇄ Flip price</button><span class="status" id="chNote" style="margin-left:auto"></span></div>
-    <div id="chart" style="height:320px"></div>
+  <div class="secHead"><h2>Chart</h2><p>Candles for any pool, built from every trade on chain. Draw trend lines and price levels; they're saved in this browser for the connected wallet.</p></div>
+  <div class="panel tv">
+    <div class="tvBar">
+      <select id="chPool" aria-label="Pool"></select>
+      <div class="tvGrp" id="chTf" role="group" aria-label="Timeframe"><button data-tf="300">5m</button><button data-tf="900">15m</button><button data-tf="3600" class="on">1h</button><button data-tf="14400">4h</button><button data-tf="86400">1D</button></div>
+      <div class="tvGrp" id="chTools" role="group" aria-label="Drawing tools"><button data-tool="none" class="on" title="Pointer">↖</button><button data-tool="trend" title="Trend line: click two points">╱ Trend</button><button data-tool="hline" title="Price level: click once">― Level</button><button data-tool="undo" title="Undo last drawing">↶</button><button data-tool="clear" title="Remove all drawings">✕</button></div>
+      <button class="tvBtn" id="chFlip" type="button" title="Show the price the other way round">⇄</button>
+      <span class="tvInfo" id="chNote"></span>
+    </div>
+    <div class="tvLegend" id="chLegend"></div>
+    <div id="chart" class="tvChart"></div>
   </div>
 </section>
 
@@ -97,8 +118,8 @@ input[type=range]{width:100%;accent-color:var(--up)}
       <div class="tabs"><button type="button" class="on" data-t="add">Add</button><button type="button" data-t="remove">Remove</button></div>
       <div class="field"><label for="lPool">Pool</label><div class="inrow"><select id="lPool" style="flex:1"></select></div></div>
       <div id="lAdd">
-        <label class="zapRow"><input type="checkbox" id="lZap"> Deposit with one token <select id="lZTok" hidden></select></label>
-        <div class="field"><label for="lA" id="lALbl">Amount</label><div class="inrow"><input id="lA" inputmode="decimal" placeholder="0.0"></div><div class="hint"><span id="lABal"></span><button type="button" id="lAMax">Max</button></div></div>
+        <div class="seg" role="group" aria-label="Deposit type"><button type="button" class="on" id="lTwo">Both tokens</button><button type="button" id="lOne">One token</button></div><input type="checkbox" id="lZap" hidden>
+        <div class="field"><label for="lA" id="lALbl">Amount</label><div class="inrow"><input id="lA" inputmode="decimal" placeholder="0.0"><select id="lZTok" hidden aria-label="Token to deposit"></select></div><div class="hint"><span id="lABal"></span><button type="button" id="lAMax">Max</button></div></div>
         <div class="field" id="lBField"><label for="lB" id="lBLbl">Amount</label><div class="inrow"><input id="lB" inputmode="decimal" placeholder="0.0"></div><div class="hint"><span id="lBBal"></span><span id="lBNote"></span></div></div>
         <div class="kv" id="lInfo"></div>
         <button class="btn primary wide" id="lGo" type="button" disabled>Enter amounts</button>
@@ -157,12 +178,12 @@ input[type=range]{width:100%;accent-color:var(--up)}
 
 <script src="vendor/koilib-9.4.1.min.js"></script>
 <script src="vendor/kondor-js-0.4.3.min.js"></script>
-<script src="js/abi.js?v=202611300420"></script>
-<script src="js/poolabi.js?v=202611300420"></script>
+<script src="js/abi.js?v=202611300500"></script>
+<script src="js/poolabi.js?v=202611300500"></script>
 <script src="js/loopcore.js?v=1"></script>
-<script src="js/pools-config.js?v=202611300420"></script>
-<script src="js/terms-gate.js?v=202611300420"></script>
-<script src="js/pools.js?v=202611300420"></script>
-<script src="js/pools-insights.js?v=202611300420"></script>
+<script src="js/pools-config.js?v=202611300500"></script>
+<script src="js/terms-gate.js?v=202611300500"></script>
+<script src="js/pools.js?v=202611300500"></script>
+<script src="js/pools-insights.js?v=202611300500"></script>
 </body>
 </html>

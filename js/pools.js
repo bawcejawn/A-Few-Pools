@@ -525,11 +525,12 @@
     const z = zapState(), go = $('lGo');
     if (!CONTRACT || !p) { go.textContent = 'Choose a pool'; go.disabled = true; return; }
     if (!p.total) { $('lInfo').innerHTML = ''; go.textContent = 'Empty pool: the first deposit needs both tokens'; go.disabled = true; return; }
-    $('lALbl').textContent = `${z.inSym} amount`;
+    $('lALbl').textContent = 'You deposit';
     $('lABal').textContent = W.address ? `Balance: ${fmt(fromRaw(W.bal[z.inSym] || 0n, T[z.inSym].dec), 6)}` : '';
     const share = z.shares && p.total ? Number(z.shares) / Number(p.total + z.shares) * 100 : 0;
-    $('lInfo').innerHTML = z.X && z.out ? `<span>Swapped first</span><b>${fmt(fromRaw(z.sIn, T[z.inSym].dec), 6)} ${z.inSym} → ${fmt(fromRaw(z.out, T[z.outSym].dec), 6)} ${z.outSym}</b>
-      <span>Your share of the pool</span><b>${fmt(share, 2)}%</b><span>Fee on the swapped part</span><b>${p.fee / 100}%</b>` : '';
+    $('lInfo').innerHTML = z.X && z.out ? `<span>Half goes in as</span><b>${fmt(fromRaw(z.keep, T[z.inSym].dec), 6)} ${z.inSym}</b>
+      <span>The other half becomes</span><b>${fmt(fromRaw(z.out, T[z.outSym].dec), 6)} ${z.outSym}</b>
+      <span>Your share of the pool</span><b>${fmt(share, share < 0.1 ? 4 : 2)}%</b><span>Fee on the swapped half</span><b>${p.fee / 100}%</b>` : `<span>How it works</span><b style="white-space:normal;text-align:right">About half is swapped for ${z.outSym} in this pool, then both go in together. One transaction.</b>`;
     let label = `Add with ${z.inSym} only`, ok = true;
     if (!z.X) { label = 'Enter an amount'; ok = false; }
     else if (!z.minShares) { label = 'Amount too small'; ok = false; }
@@ -749,7 +750,9 @@
     $('lPool').onchange = () => { $('lA').value = ''; $('lB').value = ''; renderAdd(); renderRem(); };
     $('lA').oninput = renderAdd; $('lB').oninput = renderAdd;
     $('lAMax').onclick = () => { const p = selPool(); if (p) { const sym = zapOn() ? ($('lZTok').value || p.A) : p.A; $('lA').value = String(fromRaw(W.bal[sym] || 0n, T[sym].dec)); renderAdd(); } };
-    $('lZap').onchange = () => { $('lA').value = ''; $('lB').value = ''; renderAdd(); };
+    const setZap = on => { $('lZap').checked = on; $('lOne').classList.toggle('on', on); $('lTwo').classList.toggle('on', !on); $('lA').value = ''; $('lB').value = ''; renderAdd(); };
+    $('lOne').onclick = () => setZap(true);
+    $('lTwo').onclick = () => setZap(false);
     $('lZTok').onchange = () => { $('lA').value = ''; renderAdd(); };
     $('lGo').onclick = guarded(doAdd);
     $('rPct').oninput = renderRem; $('rGo').onclick = guarded(doRemove);

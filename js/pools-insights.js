@@ -68,19 +68,29 @@
     $('posSum').innerHTML = totHold ? `Worth <b>${usd(totNow)}</b> now · <b class="${d >= 0 ? 'up' : 'down'}">${d >= 0 ? '+' : '-'}${usd(Math.abs(d))}</b> compared with just holding the tokens you put in` : '';
   }
 
-  // ---------------- Pool price chart ----------------
-  let chart = null, series = null, CH = { rows: null, at: 0 }, invert = false, drawn = false, busy = false;
-  async function loadSyncs() {
+  // ---------------- Pool chart (candles, volume, simple drawing tools) ----------------
+  let chart = null, candles = null, volume = null, CH = { rows: null, at: 0 }, invert = false, drawn = false, busy = false;
+  let tf = 3600, tool = 'none', pending = null, drawings = { h: [], t: [] }, drawnObjs = [];
+  const LS = window.localStorage;
+  const drawKey = () => `afp-draw:${A().wallet || 'guest'}:${$('chPool').value}:${invert ? 'inv' : 'n'}`;
+  const loadDrawings = () => { try { drawings = JSON.parse(LS.getItem(drawKey()) || 'null') || { h: [], t: [] }; } catch (e) { drawings = { h: [], t: [] }; } };
+  const saveDrawings = () => { try { LS.setItem(drawKey(), JSON.stringify(drawings)); } catch (e) {} };
+
+  async function loadEvents() {
     if (CH.rows && Date.now() - CH.at < 60e3) return CH.rows;
     const vals = await history(A().CONTRACT, 8);
     const rows = [];
-    for (const { e, v } of events(vals, 'pool.sync_event')) {
-      const d = A().pb(A().b64(e.data));
-      rows.push({ seq: +v.seq_num, id: v.trx.transaction.id, a: ADDR(d[1]), b: ADDR(d[2]), ra: big(d[3]), rb: big(d[4]), t: 0 });
+    for (const v of vals) {
+      if (!v.trx) continue;
+      const evs = (v.trx.receipt && v.trx.receipt.events) || [];
+      for (const e of evs) {
+        if (e.source !== A().CONTRACT) continue;
+        const d = A().pb(A().b64(e.data));
+        if (e.name === 'pool.sync_event') rows.push({ k: 's', seq: +v.seq_num, id: v.trx.transaction.id, a: ADDR(d[1]), b: ADDR(d[2]), ra: big(d[3]), rb: big(d[4]) });
+        else if (e.name === 'pool.swap_event') rows.push({ k: 'w', seq: +v.seq_num, id: v.trx.transaction.id, tin: ADDR(d[2]), tout: ADDR(d[3]), ain: big(d[4]), aout: big(d[5]) });
+      }
     }
-    // times: transaction -> block -> timestamp
-    const ids = [...new Set(rows.map(r => r.id))];
-    const blockOf = {};
+    const ids = [...new Set(rows.map(r => r.id))], blockOf = {};
     for (let i = 0; i < ids.length; i += 50) {
       const r = await A().provider.call('transaction_store.get_transactions_by_id', { transaction_ids: ids.slice(i, i + 50) });
       (r.transactions || []).forEach((t, k) => { blockOf[t.transaction?.id || ids[i + k]] = (t.containing_blocks || [])[0]; });
@@ -101,6 +111,61 @@
     const html = keys.map(k => `<option ${k === cur ? 'selected' : ''}>${k}</option>`).join('');
     if (sel.dataset.h !== html) { sel.innerHTML = html; sel.dataset.h = html; }
   }
+  function ensureChart() {
+    if (chart) return;
+    chart = LightweightCharts.createChart($('chart'), {
+      layout: { background: { color: '#11141b' }, textColor: '#a2a8b8', fontFamily: 'Geist, system-ui, sans-serif', fontSize: 13 },
+      grid: { vertLines: { color: '#1b1f2a' }, horzLines: { color: '#1b1f2a' } },
+      rightPriceScale: { borderColor: '#252a37', scaleMargins: { top: 0.08, bottom: 0.25 } },
+      timeScale: { borderColor: '#252a37', timeVisible: true, secondsVisible: false, rightOffset: 6 },
+      crosshair: { mode: LightweightCharts.CrosshairMode.Normal, vertLine: { color: '#5f6680', labelBackgroundColor: '#7c5cff' }, horzLine: { color: '#5f6680', labelBackgroundColor: '#7c5cff' } },
+      autoSize: true,
+    });
+    candles = chart.addCandlestickSeries({ upColor: '#2fd08a', downColor: '#ff5d6c', borderVisible: false, wickUpColor: '#2fd08a', wickDownColor: '#ff5d6c', priceFormat: { type: 'price', precision: 8, minMove: 0.00000001 } });
+    volume = chart.addHistogramSeries({ priceScaleId: 'vol', priceFormat: { type: 'volume' }, color: '#2a3145' });
+    chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } });
+    chart.subscribeCrosshairMove(param => legend(param));
+    chart.subscribeClick(param => onClick(param));
+  }
+  let LAST = null;
+  function legend(param) {
+    const { fmt } = A();
+    const c = param && param.time ? param.seriesData.get(candles) : LAST;
+    const v = param && param.time ? param.seriesData.get(volume) : null;
+    if (!c) { $('chLegend').innerHTML = ''; return; }
+    const d = x => fmt(x, x < 1 ? 8 : 4);
+    $('chLegend').innerHTML = `O <b>${d(c.open)}</b>H <b>${d(c.high)}</b>L <b>${d(c.low)}</b>C <b class="${c.close >= c.open ? 'up' : 'down'}">${d(c.close)}</b>${v ? `Vol <b>${fmt(v.value, 2)}</b>` : ''}`;
+  }
+  function paintDrawings() {
+    for (const o of drawnObjs) { try { o.kind === 'h' ? candles.removePriceLine(o.obj) : chart.removeSeries(o.obj); } catch (e) {} }
+    drawnObjs = [];
+    for (const price of drawings.h) drawnObjs.push({ kind: 'h', obj: candles.createPriceLine({ price, color: '#9b87ff', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: '' }) });
+    for (const [t1, p1, t2, p2] of drawings.t) {
+      const s = chart.addLineSeries({ color: '#ffb547', lineWidth: 2, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false });
+      const pts = [{ time: t1, value: p1 }, { time: t2, value: p2 }].sort((x, y) => x.time - y.time);
+      if (pts[0].time === pts[1].time) pts[1].time += 1;
+      s.setData(pts);
+      drawnObjs.push({ kind: 't', obj: s });
+    }
+  }
+  function onClick(param) {
+    if (tool === 'none' || !param.point || !param.time) return;
+    const price = candles.coordinateToPrice(param.point.y);
+    if (price == null) return;
+    if (tool === 'hline') { drawings.h.push(price); saveDrawings(); paintDrawings(); setTool('none'); return; }
+    if (tool === 'trend') {
+      if (!pending) { pending = [param.time, price]; $('chNote').textContent = 'Click the second point'; return; }
+      drawings.t.push([pending[0], pending[1], param.time, price]); pending = null; saveDrawings(); paintDrawings(); setTool('none');
+    }
+  }
+  function setTool(t) {
+    tool = t; pending = null;
+    for (const b of document.querySelectorAll('#chTools button')) b.classList.toggle('on', b.dataset.tool === t || (t === 'none' && b.dataset.tool === 'none'));
+    $('chart').classList.toggle('drawing', t !== 'none');
+    if (t === 'none') renderNote();
+  }
+  let NOTE = '';
+  const renderNote = () => { $('chNote').textContent = NOTE; };
   async function renderChart() {
     if (busy) return; busy = true;
     try { await drawChart(); } finally { busy = false; }
@@ -110,39 +175,59 @@
     const sel = $('chPool'); if (!sel || !sel.value || !window.LightweightCharts) return;
     const p = A().pools.find(x => `${x.A}/${x.B}` === sel.value); if (!p) return;
     const { T, fmt } = A();
-    if (!chart) {
-      chart = LightweightCharts.createChart($('chart'), {
-        layout: { background: { color: '#171a20' }, textColor: '#8a909c', fontFamily: 'Geist, system-ui, sans-serif' },
-        grid: { vertLines: { color: '#20242c' }, horzLines: { color: '#20242c' } },
-        rightPriceScale: { borderColor: '#262a33' }, timeScale: { borderColor: '#262a33', timeVisible: true, secondsVisible: false },
-        crosshair: { mode: 0 }, autoSize: true,
-      });
-      series = chart.addLineSeries({ color: '#ff7a1a', lineWidth: 2, priceFormat: { type: 'price', precision: 8, minMove: 0.00000001 } });
-    }
+    ensureChart();
     let rows = [];
-    try { rows = await loadSyncs(); } catch (e) { $('chNote').textContent = 'Could not load the price history right now.'; return; }
-    const ia = T[p.A].id, ib = T[p.B].id;
+    try { rows = await loadEvents(); } catch (e) { NOTE = 'Could not load the price history right now.'; renderNote(); return; }
+    const ia = T[p.A].id, ib = T[p.B].id, da = T[p.A].dec, db = T[p.B].dec;
     const base = invert ? p.B : p.A, quote = invert ? p.A : p.B;
-    const pts = new Map();
+    // candles from every price change; volume in the quote token
+    const bars = new Map(); let prev = null;
+    const priceOf = (ra, rb) => { const pa = Number(rb) / 10 ** db / (Number(ra) / 10 ** da); return invert ? 1 / pa : pa; };
     for (const r of rows) {
-      let ra, rb;
-      if (r.a === ia && r.b === ib) { ra = r.ra; rb = r.rb; } else if (r.a === ib && r.b === ia) { ra = r.rb; rb = r.ra; } else continue;
-      if (!ra || !rb) continue;
-      const pa = Number(rb) / 10 ** T[p.B].dec / (Number(ra) / 10 ** T[p.A].dec);
-      pts.set(r.t, invert ? 1 / pa : pa); // one point per second (last one wins)
+      const bucket = Math.floor(r.t / tf) * tf;
+      if (r.k === 's') {
+        let ra, rb;
+        if (r.a === ia && r.b === ib) { ra = r.ra; rb = r.rb; } else if (r.a === ib && r.b === ia) { ra = r.rb; rb = r.ra; } else continue;
+        if (!ra || !rb) continue;
+        const px = priceOf(ra, rb);
+        let c = bars.get(bucket);
+        if (!c) { const o = prev ?? px; c = { time: bucket, open: o, high: Math.max(o, px), low: Math.min(o, px), close: px, vol: 0 }; bars.set(bucket, c); }
+        else { c.high = Math.max(c.high, px); c.low = Math.min(c.low, px); c.close = px; }
+        prev = px;
+      } else {
+        const ids = [r.tin, r.tout];
+        if (!(ids.includes(ia) && ids.includes(ib))) continue;
+        const qId = invert ? ia : ib, qDec = invert ? da : db;
+        const v = r.tin === qId ? Number(r.ain) / 10 ** qDec : Number(r.aout) / 10 ** qDec;
+        const c = bars.get(bucket); if (c) c.vol += v; else bars.set(bucket, { time: bucket, open: prev, high: prev, low: prev, close: prev, vol: v, pendingVol: true });
+      }
     }
-    const data = [...pts].map(([time, value]) => ({ time, value }));
-    series.setData(data); drawn = true;
-    chart.timeScale().fitContent();
-    const last = data.length ? data[data.length - 1].value : 0;
-    $('chNote').textContent = data.length ? `1 ${base} = ${fmt(last, last < 1 ? 8 : 4)} ${quote} · ${data.length} price changes` : 'No trades in this pool yet.';
+    const data = [...bars.values()].filter(c => c.open != null).sort((x, y) => x.time - y.time);
+    candles.setData(data.map(({ time, open, high, low, close }) => ({ time, open, high, low, close })));
+    volume.setData(data.map(c => ({ time: c.time, value: c.vol, color: c.close >= c.open ? 'rgba(47,208,138,.35)' : 'rgba(255,93,108,.35)' })));
+    LAST = data.length ? data[data.length - 1] : null; legend(null);
+    if (!drawn) chart.timeScale().fitContent();
+    drawn = true;
+    loadDrawings(); paintDrawings();
+    const last = LAST ? LAST.close : 0;
+    NOTE = data.length ? `1 ${base} = ${fmt(last, last < 1 ? 8 : 4)} ${quote}` : 'No trades in this pool yet.';
+    if (tool === 'none') renderNote();
   }
 
   document.addEventListener('DOMContentLoaded', () => {
-    const go = () => { if (!window.AFP) return setTimeout(go, 300); A().onRefresh.push(() => { renderPositions(); fillChartSelect(); if (!drawn) renderChart(); }); renderChart(); };
+    const go = () => { if (!window.AFP) return setTimeout(go, 300); let lastKey = ''; A().onRefresh.push(() => { renderPositions(); fillChartSelect(); if (!drawn) renderChart(); else if (chart && $('chPool').value && drawKey() !== lastKey) { lastKey = drawKey(); loadDrawings(); paintDrawings(); } }); renderChart(); };
     go();
-    $('chPool') && ($('chPool').onchange = renderChart);
-    $('chFlip') && ($('chFlip').onclick = () => { invert = !invert; renderChart(); });
+    $('chPool') && ($('chPool').onchange = () => { drawn = false; renderChart(); });
+    $('chFlip') && ($('chFlip').onclick = () => { invert = !invert; drawn = false; renderChart(); });
+    for (const b of document.querySelectorAll('#chTf button')) b.onclick = () => { tf = +b.dataset.tf; for (const x of document.querySelectorAll('#chTf button')) x.classList.toggle('on', x === b); drawn = false; renderChart(); };
+    for (const b of document.querySelectorAll('#chTools button')) b.onclick = () => {
+      const t = b.dataset.tool;
+      if (t === 'undo') { if (drawings.t.length || drawings.h.length) { (drawings.t.length ? drawings.t : drawings.h).pop(); saveDrawings(); paintDrawings(); } return; }
+      if (t === 'clear') { drawings = { h: [], t: [] }; saveDrawings(); paintDrawings(); return; }
+      setTool(tool === t ? 'none' : t);
+      if (t === 'trend' && tool === 'trend') $('chNote').textContent = 'Click the first point';
+      if (t === 'hline' && tool === 'hline') $('chNote').textContent = 'Click a price level';
+    };
     document.addEventListener('click', e => { const tr = e.target.closest('#pBody tr'); if (!tr || !$('chPool')) return; const k = tr.firstElementChild && tr.firstElementChild.textContent.replace(/\s/g, ''); if ([...$('chPool').options].some(o => o.value === k)) { $('chPool').value = k; renderChart(); $('charts').scrollIntoView({ behavior: 'smooth', block: 'start' }); } });
     setInterval(() => { if (document.visibilityState === 'visible') renderChart(); }, 60e3);
   });
