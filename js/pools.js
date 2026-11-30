@@ -64,6 +64,8 @@
       return Number(u) / Number(k);
     } catch (e) { return 0; }
   }
+  const RANK = { KOIN: 0, vETH: 1, UP: 2, vUSDT: 8, vUSDC: 9 };
+  const rank = sym => (sym in RANK ? RANK[sym] : 5);
   let LOADED = false;
   async function loadPools() {
     if (!pool) { POOLS = []; return; }
@@ -75,8 +77,11 @@
         // Pools can never be removed. The public API is several nodes behind one address, and one that is a
         // block or two behind (or a failed request) can briefly say a new pool doesn't exist: keep what we saw.
         if (!r || !r.exists) return SEEN[key] || null;
-        const A = byId(r.token_a).sym, B = byId(r.token_b).sym;
-        const p = { A, B, ra: big(r.reserve_a), rb: big(r.reserve_b), fee: +r.fee_bps, total: big(r.total_shares), ofA: big(r.owner_fees_a), ofB: big(r.owner_fees_b), mine: 0n };
+        let A = byId(r.token_a).sym, B = byId(r.token_b).sym;
+        let p = { A, B, ra: big(r.reserve_a), rb: big(r.reserve_b), fee: +r.fee_bps, total: big(r.total_shares), ofA: big(r.owner_fees_a), ofB: big(r.owner_fees_b), mine: 0n };
+        // show pairs the same way round everywhere: KOIN first, stablecoins last (the contract itself
+        // orders tokens by address; every call passes the tokens explicitly, so this is display only)
+        if (rank(B) < rank(A)) { p = { ...p, A: B, B: A, ra: p.rb, rb: p.ra, ofA: p.ofB, ofB: p.ofA }; A = p.A; B = p.B; }
         if (W.address) p.mine = big((await pool.functions.get_shares({ token_a: T[A].id, token_b: T[B].id, account: W.address })).result?.value);
         return (SEEN[key] = p);
       } catch (e) { console.warn('get_pool', a, b, e); return SEEN[key] || null; }
