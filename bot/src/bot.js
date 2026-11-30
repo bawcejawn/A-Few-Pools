@@ -280,7 +280,8 @@ class Bot {
     const tok0 = id => { if (!this.token0s.has(id)) this.token0s.set(id, this.chain.token0(id)); return this.token0s.get(id); };
     const { koindx, listed } = this.scan;
     const own = this.cfg.ownPools && this.cfg.ownPools.contract ? await this.chain.ownPools(this.cfg.ownPools.contract, await this.ownPairs()) : [];
-    const ownTokens = new Set(own.flatMap(p => [p.t0, p.t1]));
+    // tokens of the pools YOU listed in config.json (not every pool found on chain) count as known
+    const ownTokens = new Set((this.cfg.ownPools && this.cfg.ownPools.pairs || []).flat().flatMap(t => (t === 'koin' || t === ADDR.KOIN ? ['koin', ADDR.KOIN] : [t])));
     // Unlisted tokens run their own code inside our signed transaction. Live trading only allows them
     // once the Bot Guard is on the bot's address (it blocks any contract but the router/our pool from moving funds).
     const unlistedOk = this.unlistedAllowed();
@@ -581,39 +582,61 @@ class Bot {
     return a;
   }
   saveAgg() { try { fs.writeFileSync(this.aggFile(), JSON.stringify(this._agg)); } catch (e) {} }
-  // find fee payments in the bot's history: someone else paid for the transaction, it calls the KoinDX router or
-  // our pool contract (the swap), and it transfers a token to the bot
+  // A token the bot trusts enough to hold and convert: KOIN, VHP, a token on KoinDX's list, or one the owner
+  // put in loops.allowTokens. Anything else is never booked and never converted (its code would run inside a
+  // transaction the bot signs).
+  aggTrusted(id, listed) {
+    return id === ADDR.KOIN || id === ADDR.VHP || listed.has(id) || (this.cfg.loops.allowTokens || []).includes(id);
+  }
+  // find fee payments in the bot's history. A fee counts only when the transaction itself contains a TRANSFER
+  // OPERATION of a trusted token from the account that paid for it to the bot, next to a call to the KoinDX
+  // router or our pool (that is exactly what the website builds). Events are never trusted on their own: any
+  // contract can emit an event named token.transfer_event.
   async aggScan() {
     const a = this.agg, me = this.address, swapIds = new Set([ADDR.PERIPHERY, (this.cfg.ownPools || {}).contract].filter(Boolean));
+    const listed = await this.aggListed();
     for (let page = 0; page < 20; page++) {
       const vals = await this.chain.accountHistory(me, a.seq, 500);
       for (const v of vals) {
         const t = v.trx; a.seq = Number(v.seq_num) + 1;
-        if (!t || !t.receipt || t.receipt.payer === me || (t.transaction && t.transaction.header && t.transaction.header.payer === me)) continue;
-        if (t.receipt.reverted) continue;
-        const calls = ((t.transaction && t.transaction.operations) || []).map(o => o.call_contract && o.call_contract.contract_id).filter(Boolean);
-        if (!calls.some(c => swapIds.has(c))) continue;
-        for (const e of t.receipt.events || []) {
-          if (e.name !== 'token.transfer_event') continue;
-          const f = pbFields(e.data);
-          if (!f[2] || b58(f[2]) !== me || (f[1] && b58(f[1]) === me)) continue;
+        if (!t || !t.receipt || !t.transaction || t.receipt.reverted) continue;
+        const payer = (t.transaction.header && t.transaction.header.payer) || t.receipt.payer;
+        if (!payer || payer === me || t.receipt.payer === me) continue;
+        const ops = (t.transaction.operations || []).map(o => o.call_contract).filter(Boolean);
+        if (!ops.some(c => swapIds.has(c.contract_id))) continue;
+        for (const c of ops) {
+          if (Number(c.entry_point) !== TRANSFER_EP) continue;
+          const token = c.contract_id;
+          if (!this.aggTrusted(token, listed)) continue;
+          const f = pbFields(c.args);
+          if (!f[1] || !f[2] || b58(f[1]) !== payer || b58(f[2]) !== me) continue;
           const value = BigInt(f[3] || 0); if (value <= 0n) continue;
-          const token = e.source;
-          this.record({ kind: 'agg-fee', token, amount: value.toString(), tx: t.transaction && t.transaction.id });
+          this.record({ kind: 'agg-fee', token, amount: value.toString(), tx: t.transaction.id });
           if (token === ADDR.KOIN) { a.koin = (BigInt(a.koin) + value).toString(); this.addEarned(value, 'aggregator fee'); }
           else if (token === ADDR.VHP) { /* VHP goes to the producer with the next sweep, like all VHP */ }
-          else a.owed[token] = (BigInt(a.owed[token] || 0) + value).toString();
+          else if (a.owed[token] || Object.keys(a.owed).length < AGG_MAX_TOKENS) a.owed[token] = (BigInt(a.owed[token] || 0) + value).toString();
+          else this.logEvery('agg-cap', 3600e3, `aggregator fee: ${AGG_MAX_TOKENS} different tokens already waiting; ${token} not booked`);
         }
       }
       this.saveAgg();
       if (vals.length < 500) break;
     }
   }
+  // the KoinDX token list and pair list, read once per aggregator check (not once per token)
+  async aggListed() { if (!this._aggRun || !this._aggRun.listed) { this._aggRun = this._aggRun || {}; this._aggRun.listed = await (this._fetchListed || fetchListed)(); } return this._aggRun.listed; }
+  async aggPairs() { if (!this._aggRun || !this._aggRun.pairs) { this._aggRun = this._aggRun || {}; this._aggRun.pairs = await (this._fetchPairs || fetchPairs)(); } return this._aggRun.pairs; }
   // Converts every owed fee token to KOIN as soon as a route exists, all together in ONE transaction (so the
   // cost is one transaction's mana however many tokens are waiting). If the chain refuses the batch, each token
   // is tried on its own so one bad token can't hold up the rest; a refused token waits 30 minutes.
   async aggConvert() {
     const a = this.agg, c = this.cfg.aggFees || {};
+    const listed = await this.aggListed();
+    // entries booked before this check existed (or no longer listed) are dropped, never converted
+    for (const token of Object.keys(a.owed)) if (!this.aggTrusted(token, listed)) { this.record({ kind: 'agg-drop', token, amount: a.owed[token] }); this.log(`aggregator fee: dropped ${token} (not a trusted token)`); delete a.owed[token]; }
+    this.saveAgg();
+    if (!Object.keys(a.owed).length) return;
+    // converting means calling that token's code from a transaction the bot signs: only with the Bot Guard on
+    if (!this.guardOn) { this.logEvery('agg-guard', 3600e3, 'aggregator fee tokens wait: the Bot Guard is off'); return; }
     const items = [];
     for (const [token, owedS] of Object.entries(a.owed)) {
       const owed = BigInt(owedS); if (owed <= 0n) { delete a.owed[token]; continue; }
@@ -669,9 +692,10 @@ class Bot {
   }
   // best route from `token` to KOIN on live reserves: candidate paths from the API numbers, the top few re-priced
   async aggRoute(token, amt) {
-    const pools = [...await (this._fetchPairs || fetchPairs)(), ...(this.cfg.ownPools && this.cfg.ownPools.contract ? await this.chain.ownPools(this.cfg.ownPools.contract, await this.ownPairs()) : [])]
+    const listed = await this.aggListed();
+    if (!this.aggTrusted(token, listed)) return null;
+    const pools = [...await this.aggPairs(), ...(this.cfg.ownPools && this.cfg.ownPools.contract ? await this.chain.ownPools(this.cfg.ownPools.contract, await this.ownPairs()) : [])]
       .filter(p => p.r0 > 0 && p.r1 > 0 && (p.usd ?? 0) >= 5);
-    const listed = await (this._fetchListed || fetchListed)();
     const known = id => id === 'koin' || listed.has(id) || (this.cfg.loops.allowTokens || []).includes(id);
     const adj = new Map();
     for (const p of pools) for (const [x, y, rate] of [[p.t0, p.t1, p.r1 / p.r0], [p.t1, p.t0, p.r0 / p.r1]]) { if (!adj.has(x)) adj.set(x, []); adj.get(x).push({ p, from: x, to: y, rate }); }
@@ -707,8 +731,8 @@ class Bot {
     if (!this.live || c.enabled === false || !this.chain.accountHistory) return;
     if (Date.now() - (this.lastAgg || 0) < (c.checkEveryMin ?? 10) * 60e3) return;
     this.lastAgg = Date.now();
-    await this.aggScan();
-    await this.aggConvert();
+    this._aggRun = {}; // fresh token list and pair list for this check, read at most once each
+    try { await this.aggScan(); await this.aggConvert(); } finally { this._aggRun = null; }
   }
 
   // KOIN the bot has EARNED (KOIN fees claimed + loop profits) and not yet put into the pools.
@@ -841,6 +865,8 @@ function readKey(cfg) {
 // USD price of each token from KoinDX: its deepest pair's reserveUSD / 2 / its reserve. Cached 10 min.
 
 // protobuf fields of an event's data (base64), and base58 for address bytes
+const TRANSFER_EP = 0x27f576ca; // token.transfer
+const AGG_MAX_TOKENS = 20;        // most different fee tokens waiting at once
 function pbFields(data) {
   const b = Buffer.from(String(data || '').replace(/-/g, '+').replace(/_/g, '/'), 'base64'); const f = {}; let i = 0;
   const varint = () => { let x, v = 0n, sh = 0n; do { x = b[i++]; v |= BigInt(x & 0x7f) << sh; sh += 7n; } while (x & 0x80); return v; };

@@ -10,7 +10,7 @@
   "scripts": {
     "start": "node src/index.js",
     "keygen": "node src/keygen.js",
-    "test": "node --test test/*.test.js",
+    "test": "node --test test/*.test.js audit-bot-tests/*.test.js",
     "report": "node src/report.js"
   },
   "dependencies": {
