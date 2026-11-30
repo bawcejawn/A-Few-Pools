@@ -315,7 +315,7 @@
     const order = (a, b) => (a.id === KOIN ? -1 : b.id === KOIN ? 1 : (b.listed - a.listed) || a.sym.localeCompare(b.sym));
     let html = '';
     if (pickMode === 'from') {
-      const list = [...TOK.values()].filter(t => t.id !== TO && match(t)).sort(order);
+      const list = [...TOK.values()].filter(t => t.id !== FROM && match(t)).sort(order);
       html = list.map(t => row(t)).join('');
     } else {
       const { direct, more } = reachable(FROM);
@@ -330,7 +330,7 @@
     $('tpNote').textContent = pickMode === 'to' ? 'Only tokens a pool can reach are shown. Prices come from KoinDX and A Few Pools.' : 'KoinDX\'s token list, plus any address you paste.';
   }
   async function pick(id) {
-    if (pickMode === 'from') { FROM = id; if (TO === id) TO = null; const { direct, more } = reachable(FROM); if (TO && !direct.has(TO) && !more.has(TO)) TO = null; }
+    if (pickMode === 'from') { const was = FROM; FROM = id; if (TO === id) TO = was; /* picking the receive token flips the pair */ const { direct, more } = reachable(FROM); if (TO && !direct.has(TO) && !more.has(TO)) TO = null; }
     else TO = id;
     closePicker(); schedule(); render();
   }
