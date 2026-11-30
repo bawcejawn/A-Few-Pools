@@ -774,7 +774,8 @@ class Bot {
       at: new Date().toISOString(), mode: this.cfg.mode, address: this.address, producer: this.cfg.producerAddress,
       paused: !!(this.cfg.paused || fs.existsSync(this.stopFile) || (this.remotePause && this.remotePause.paused)),
       koin: w ? toK(w.koin) : null, vhp: w ? toK(w.vhp) : null, mana: w ? toK(w.mana) : null,
-      node: head ? { height: head.height, lagSec: Math.round((Date.now() - head.time) / 1000), url: head.node } : null,
+      // never publish node addresses (a remote node URL could hold a key); just say what kind of node it is
+      node: head ? { height: head.height, lagSec: Math.round((Date.now() - head.time) / 1000), kind: nodeKind(head.node) } : null,
       today: this.todayTotals(), totals: this.summary(),
     };
     this.lastStatus = status;
@@ -848,6 +849,7 @@ function pbFields(data) {
 }
 const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
 function b58(u8) { let n = 0n; for (const x of u8) n = n * 256n + BigInt(x); let s = ''; while (n > 0n) { s = B58[Number(n % 58n)] + s; n /= 58n; } for (const x of u8) { if (x === 0) s = '1' + s; else break; } return s; }
+const nodeKind = u => { try { const h = new URL(u).hostname; return /^(localhost|127\.|\[?::1\]?$|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h) ? 'local node' : 'public node'; } catch (e) { return 'node'; } };
 let priceCache = { at: 0, map: new Map() };
 async function priceBook() {
   if (Date.now() - priceCache.at < 600e3) return priceCache.map;

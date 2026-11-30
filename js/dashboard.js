@@ -40,7 +40,9 @@
     if (quiet) { cls = 'bad'; text = 'Quiet: no report for ' + ago(age).replace(' ago', ''); }
     else if (lag != null && lag > 90) { cls = 'warn'; text = `Node behind by ${lag}s`; }
     $('stateLine').className = 'state ' + cls; $('stateLine').textContent = text;
-    $('stateNote').textContent = `Reports every 30 minutes. Node: ${s.node ? `${s.node.url || ''} at block ${s.node.height}` : 'unknown'}.`;
+    // only the kind of node is shown, never its address
+    const kind = s.node ? (s.node.kind || (/127\.0\.0\.1|localhost/.test(s.node.url || '') ? 'local node' : 'public node')) : '';
+    $('stateNote').textContent = `Reports every 30 minutes. ${s.node ? `Connected to its ${kind}, at block ${s.node.height.toLocaleString()}` : 'Node unknown'}.`;
     $('hState').textContent = text.split(':')[0]; $('hAge').textContent = ago(age); $('hMode').textContent = s.mode;
   }
   function renderNow(s) {
