@@ -18,6 +18,23 @@
 .rform .btns{display:flex;gap:8px}
 .rform .btns button{font:inherit;font-size:14px;padding:9px 14px;border-radius:8px;border:1px solid var(--line);background:#232733;color:var(--ink);cursor:pointer;white-space:nowrap}
 .rform .btns button.primary{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
+.rform2{display:flex;flex-wrap:wrap;gap:14px 18px;align-items:flex-end;margin:4px 0 18px}
+.seg2{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg2 button{font:inherit;font-size:16px;font-weight:600;padding:10px 18px;background:#0f1115;color:var(--mute);border:0;cursor:pointer}
+.seg2 button.on{background:var(--acc);color:#fff}
+.seg2.small button{font-size:14px;padding:8px 12px;font-weight:500}
+.rform2 .amt{display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--mute)}
+.rform2 .amt input{font:inherit;font-size:18px;font-weight:600;padding:9px 12px;border-radius:8px;border:1px solid var(--line);background:#0f1115;color:var(--ink);width:170px}
+.whereBox{display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--mute)}
+.rform2 .go{font:inherit;font-size:15px;font-weight:600;padding:11px 18px;border-radius:9px;border:0;background:var(--acc);color:#fff;cursor:pointer}
+.rtable td,.rtable th{padding:9px 10px}
+.rtable td.num{text-align:right;font-variant-numeric:tabular-nums}
+.rtable tr.bestRow td{background:#16221d}
+.rtable tr.how td{background:#12151b;text-align:left}
+.rtable tr.how ol{margin:4px 0;padding-left:22px}
+.rtable tr.how li{margin:7px 0;line-height:1.55;font-size:14px}
+.rtable tr.how code{font-size:12px;word-break:break-all}
+.linkish{background:none;border:0;padding:0;color:var(--acc);font:inherit;cursor:pointer;text-decoration:underline}
 .rhead{font-size:16px;margin:6px 0 12px}
 .route{border:1px solid var(--line);border-radius:10px;margin:0 0 10px;background:#12151b}
 .route summary{display:flex;gap:12px;align-items:center;padding:11px 14px;cursor:pointer;list-style:none;flex-wrap:wrap}
@@ -38,18 +55,17 @@
 <script src="js/site-nav.js?v=202611301100"></script>
 <div class="top">
 <header>
-  <h1>Best route<small>Where to buy KOIN or vKOIN for the most, across Koinos and Ethereum, explained step by step</small></h1>
+  <h1>Best route<small>The cheapest way to buy or sell KOIN, across Koinos and Ethereum</small></h1>
 </header>
 </div>
 
 <section class="sec">
   <div class="panel">
-    <div class="rform">
-      <label>I have<select id="rFrom" aria-label="Token you have"></select></label>
-      <label>I want<select id="rTo" aria-label="Token you want"></select></label>
-      <label>Plan by<select id="rMode"><option value="have">How much I have</option><option value="want">How much I want</option></select></label>
-      <label><span id="rAmtLabel">Amount you have</span><input id="rAmt" inputmode="decimal" value="100" autocomplete="off"></label>
-      <div class="btns"><button type="button" class="primary" id="rGo">Find the best route</button><button type="button" id="rSwap" title="Swap the two tokens">⇄</button></div>
+    <div class="rform2">
+      <div class="seg2" id="rSide" role="group" aria-label="Buy or sell"><button type="button" data-v="buy" class="on">Buy KOIN</button><button type="button" data-v="sell">Sell KOIN</button></div>
+      <label class="amt">How much KOIN<input id="rAmt" inputmode="decimal" value="1000" autocomplete="off"></label>
+      <div class="whereBox"><span id="rWhereLabel">Get my KOIN on</span><div class="seg2 small" id="rWhere" role="group"><button type="button" data-v="koinos" class="on">Koinos</button><button type="button" data-v="ethereum">Ethereum (vKOIN)</button></div></div>
+      <button type="button" class="go" id="rGo">Show the best way to buy</button>
     </div>
     <div id="rOut"></div>
   </div>
@@ -57,18 +73,19 @@
 
 <section class="sec">
   <div class="panel">
-    <h2 style="margin-top:0">How it works</h2>
-    <p class="status">KOIN lives on Koinos. On Ethereum it exists as <b>vKOIN</b>, made by the Vortex bridge (1 KOIN locked on Koinos = 1 vKOIN on Ethereum, and back).
-      Vortex also bridges ETH, USDT and USDC (as vETH, vUSDT and vUSDC on Koinos). Prices for the same thing can differ between the two chains and between pools, so the cheapest
-      way to get KOIN isn't always the obvious one. This page tries every sensible path (swap where you are, bridge, swap on the other side), takes off Ethereum network costs,
-      and shows the best few. Koinos transactions are free (they use mana from the KOIN in your wallet); a brand-new Koinos wallet needs a little KOIN, or Kondor's mana sponsor option, to claim tokens.</p>
-    <p class="status">Read only: nothing here connects to your wallet. Bridging takes about 3 minutes from Koinos and about 15 minutes from Ethereum, and you claim (Redeem) on the other side yourself. Not financial advice; see the <a href="terms.html">Terms</a>.</p>
+    <h2 style="margin-top:0">Good to know</h2>
+    <ul class="status" style="line-height:1.7;margin:0;padding-left:20px">
+      <li>KOIN on Ethereum is called <b>vKOIN</b>. The Vortex bridge swaps them 1 for 1, for free; you claim on the other side yourself.</li>
+      <li>Bridging takes about 3 minutes from Koinos and about 15 minutes from Ethereum.</li>
+      <li>Koinos transactions are free but need a little KOIN in your wallet (or Kondor's free mana option).</li>
+      <li>This page only compares prices. It never connects to your wallet. Not financial advice.</li>
+    </ul>
   </div>
 </section>
 
 <script src="vendor/koilib-9.4.1.min.js"></script>
 <script src="js/poolabi.js?v=1"></script>
 <script src="js/pools-config.js?v=202611301100"></script>
-<script src="js/route.js?v=202611301110"></script>
+<script src="js/route.js?v=202611301200"></script>
 </body>
 </html>
