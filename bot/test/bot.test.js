@@ -352,13 +352,53 @@ test('reinvesting into a KOIN pool uses only earned KOIN (fees + loop profits), 
   const bot = new Bot(cfg({ mode: 'live', fees: { liquidityWallet: LW } }), { chain, dataDir: tmp(), notifier, signer: fakeSigner });
   bot.address = fakeSigner.getAddress();
   bot.earned = 50n * E8; // earned so far
+  bot.addClaimed(USDT, 3n * E8); // the 3 USDT of fees just claimed
   await bot.compound({ contract: 'C' }, [{ tokenA: ADDR.KOIN, tokenB: USDT, feesA: 0n, feesB: 3n * E8, reserveA: 100000n * E8, reserveB: 2000n * E8, totalShares: 1000000n }]);
   const add = chain.sent[0].find(o => o.add).add;
   assert.strictEqual(add[4], 50n * E8, 'only the 50 earned KOIN, not the bot\'s other 9,950');
   assert.strictEqual(add[5], 1n * E8, 'matched with 1 USDT; the other 2 wait for more earned KOIN');
   assert.strictEqual(add[7], LW);
   assert.strictEqual(bot.earned, 0n);
+  assert.strictEqual(bot.claimedOf(USDT), 2n * E8, 'the 2 unmatched USDT stay claimed for next time');
   assert.ok(!chain.sent.flat().some(o => o.swap), 'no KOIN sold');
+});
+
+test('reinvesting never uses more than the claimed fees (not the bot\'s whole balance), and a refused deposit keeps them', async () => {
+  const ETH = '1ETHxxxxxxxxxxxxxxxxxxxxxxxxxxxxx', USDT = '1USDTxxxxxxxxxxxxxxxxxxxxxxxxxxxx';
+  const chain = mockChain();
+  chain.addLiquidityOp = async (...a) => ({ add: a });
+  chain.approveOp = async (t, o, v, sp) => ({ approve: [t, v, sp] });
+  chain.balance = async t => (t === ETH ? 10n * E8 : t === USDT ? 30000n * E8 : 0n); // the bot holds far more than it claimed
+  const bot = new Bot(cfg({ mode: 'live' }), { chain, dataDir: tmp(), notifier, signer: fakeSigner });
+  bot.address = fakeSigner.getAddress();
+  bot.addClaimed(ETH, 100000n); bot.addClaimed(USDT, 3n * E8);
+  const pool = { tokenA: ETH, tokenB: USDT, feesA: 0n, feesB: 0n, reserveA: 3333333n, reserveB: 100n * E8, totalShares: 1000000n };
+  // 1) the chain refuses the deposit: nothing is forgotten
+  const send0 = chain.send; chain.send = async () => { throw new Error('transaction reverted (min-return not met); nothing traded'); };
+  await assert.rejects(() => bot.compound({ contract: 'C' }, [pool]));
+  assert.strictEqual(bot.claimedOf(ETH), 100000n); assert.strictEqual(bot.claimedOf(USDT), 3n * E8);
+  // 2) accepted: only the claimed amounts go in
+  chain.send = send0;
+  await bot.compound({ contract: 'C' }, [pool]);
+  const add = chain.sent[0].find(o => o.add).add;
+  assert.ok(add[4] <= 100000n && add[5] <= 3n * E8, 'never more than the claimed fees');
+  assert.ok(bot.claimedOf(ETH) + add[4] === 100000n && bot.claimedOf(USDT) + add[5] === 3n * E8, 'claimed is lowered by exactly what went in');
+});
+
+test('reinvesting into a KOIN pool: a refused deposit leaves earned KOIN unchanged', async () => {
+  const USDT = '1USDTxxxxxxxxxxxxxxxxxxxxxxxxxxxx';
+  const chain = mockChain();
+  chain.addLiquidityOp = async (...a) => ({ add: a });
+  chain.approveOp = async (t, o, v, sp) => ({ approve: [t, v, sp] });
+  chain.balance = async t => (t === USDT ? 3n * E8 : 10000n * E8);
+  chain.wallet = { koin: 10000n * E8, vhp: 0n, mana: 10000n * E8 };
+  chain.send = async () => { throw new Error('transaction reverted'); };
+  const bot = new Bot(cfg({ mode: 'live' }), { chain, dataDir: tmp(), notifier, signer: fakeSigner });
+  bot.address = fakeSigner.getAddress();
+  bot.earned = 50n * E8; bot.addClaimed(USDT, 3n * E8);
+  await assert.rejects(() => bot.compound({ contract: 'C' }, [{ tokenA: ADDR.KOIN, tokenB: USDT, feesA: 0n, feesB: 0n, reserveA: 100000n * E8, reserveB: 2000n * E8, totalShares: 1000000n }]));
+  assert.strictEqual(bot.earned, 50n * E8, 'earned KOIN is not lost when the deposit fails');
+  assert.strictEqual(bot.claimedOf(USDT), 3n * E8);
 });
 
 test('paper state carries over to the next run, so the same gap is not counted twice', async () => {
