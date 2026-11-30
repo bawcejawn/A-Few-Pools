@@ -36,6 +36,7 @@ async function openPage(wif) {
   class Loader extends ResourceLoader {
     fetch(url) {
       if (url.includes('kondor-js')) return Promise.resolve(Buffer.from(fakeKondor(wif)));
+      if (url.includes('lightweight-charts')) return Promise.resolve(Buffer.from('')); // charts need a canvas; jsdom has none
       if (url.startsWith('file://')) return Promise.resolve(fs.readFileSync(decodeURIComponent(url.replace('file://', '').split('?')[0])));
       return Promise.resolve(Buffer.from(''));
     }
