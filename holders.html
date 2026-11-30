@@ -142,18 +142,18 @@ td.what{text-align:left}
     if (i < 0 || !OWN.length) return;
     const total = rows[i].amt;
     const out = OWN.map(p => ({ a: C, amt: amount(p.reserve, dec), label: { kind: 'own', text: `A Few Pools · ${p.pair} ${p.fee}%` } }));
-    const fees = OWN.reduce((s, p) => s + amount(p.ownerFees, dec), 0);
     const rest = total - out.reduce((s, r) => s + r.amt, 0);
-    if (rest > total * 1e-9 && rest > 0) out.push({ a: C, amt: rest, label: { kind: 'own', text: fees > 0 ? 'A Few Pools · owner fees not yet claimed' : 'A Few Pools · not in a pool' } });
+    // the operator's unclaimed fee share isn't listed publicly (the owner sees it on the pools page); it still counts as held by the pool contract
+    if (rest > total * 1e-9 && rest > 0) out.push({ a: C, amt: rest, hidden: true, label: { kind: 'own', text: 'A Few Pools contract' } });
     rows.splice(i, 1, ...out.map(r => ({ ...r, pct: supply ? r.amt / supply * 100 : 0 })));
     rows.sort((x, y) => y.amt - x.amt);
-    rows.forEach((r, k) => { r.rank = k + 1; });
+    let k = 0; rows.forEach(r => { r.rank = r.hidden ? 0 : ++k; });
   }
 
   function render() {
     const q = $('q').value.trim().toLowerCase();
     const only = $('onlyPools').checked, hide = $('noPools').checked;
-    const show = rows.filter(r => (!only || isPool(r)) && (!hide || !isPool(r)) && (!q || r.a.toLowerCase().includes(q) || (lab(r) ? lab(r).text.toLowerCase().includes(q) : false)));
+    const show = rows.filter(r => !r.hidden && (!only || isPool(r)) && (!hide || !isPool(r)) && (!q || r.a.toLowerCase().includes(q) || (lab(r) ? lab(r).text.toLowerCase().includes(q) : false)));
     const top = show.slice(0, 1000);
     const max = rows.length ? rows[0].pct : 1;
     $('rows').innerHTML = top.length ? top.map(r => `<tr><td>${r.rank}</td>
@@ -232,8 +232,8 @@ td.what{text-align:left}
     b.hidden = !!DATA.complete;
     if (!DATA.complete) b.textContent = `Still building: ${Math.round(DATA.historyRead / DATA.historyTotal * 100)}% of ${S}'s ${DATA.historyTotal.toLocaleString()} history entries read so far. A long history is read a slice every hour, so this list grows until it's complete.`;
     const paint = () => {
-      const inPools = rows.filter(isPool).reduce((a, r) => a + r.pct, 0), nPools = rows.filter(isPool).length;
-      const top10 = rows.slice(0, 10).reduce((s, r) => s + r.pct, 0);
+      const inPools = rows.filter(isPool).reduce((a, r) => a + r.pct, 0), nPools = rows.filter(r => isPool(r) && !r.hidden).length;
+      const top10 = rows.filter(r => !r.hidden).slice(0, 10).reduce((s, r) => s + r.pct, 0);
       $('stat').innerHTML = `<span><b>${DATA.holderCount.toLocaleString()}</b> holders</span><span>Supply <b>${amt(supply)}</b> ${esc(S)}</span>
         <span>Top 10 hold <b>${top10.toFixed(1)}%</b></span><span>In <b>${nPools}</b> liquidity pools: <b>${inPools.toFixed(1)}%</b></span><span>Updated <b>${ago(DATA.updated)}</b></span>
         <span>Token <a href="https://koinosblocks.com/address/${esc(DATA.token)}" target="_blank" rel="noopener">${esc(short(DATA.token))}</a></span>`;
