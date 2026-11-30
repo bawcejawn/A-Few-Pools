@@ -3,7 +3,7 @@
   const LINKS = [
     ['pools.html', 'Pools'],
     ['index.html', 'VHP chart'],
-    ['holders.html', 'UP holders'],
+    ['holders.html', 'Holders'],
     ['bot.html', 'Bot'],
     ['terms.html', 'Terms'],
   ];

@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>UP holders · Koinos</title>
-<meta name="description" content="Every account holding the UP token on Koinos, with its balance. Built from the chain.">
+<title>Token holders · A Few Pools</title>
+<meta name="description" content="Every account holding each token in A Few Pools, with its balance. Built from the chain.">
 <link rel="stylesheet" href="css/base.css?v=1">
 <style>
 .wrapT{overflow-x:auto}
@@ -38,29 +38,38 @@ td.what{text-align:left}
 .donutSub{font-size:12px;color:var(--mute);margin:0 0 10px}
 .tools label{font-size:13px;color:var(--mute);display:flex;gap:6px;align-items:center;white-space:nowrap}
 .tools label input{margin:0;accent-color:var(--acc)}
+.pick{display:flex;align-items:center;gap:10px;margin:2px 0 14px;flex-wrap:wrap}
+.pick select{font:inherit;font-size:15px;font-weight:600;padding:8px 12px;border-radius:8px;border:1px solid var(--line);background:#0f1115;color:var(--ink);min-width:200px}
+.pick .note{font-size:12.5px;color:var(--mute)}
+.legend li{grid-template-columns:12px 1fr auto auto}
+.legend .amt{color:var(--mute);font-variant-numeric:tabular-nums;font-size:12.5px;text-align:right}
+.building{border:1px solid #3a2a17;background:#21190f;color:#ffcf99;border-radius:8px;padding:8px 12px;font-size:13px;margin:0 0 12px}
 </style>
 </head>
 <body>
-<script src="js/site-nav.js?v=202611300300"></script>
+<script src="js/site-nav.js?v=202611300330"></script>
 <div class="top">
 <header>
-  <h1 id="title">UP holders<small>Every account holding the token, built from the chain</small></h1>
+  <h1 id="title">Token holders<small>Every account holding each token in A Few Pools, built from the chain</small></h1>
 </header>
 </div>
 
 <section class="sec">
   <div class="panel">
+    <div class="pick"><select id="tok" aria-label="Token"><option>Loading tokens…</option></select><span class="note" id="tokNote"></span></div>
+    <div class="building" id="building" hidden></div>
     <div class="hstat" id="stat">Loading…</div>
-    <h3 class="donutTitle">Who holds UP, leaving out liquidity pools</h3>
+    <h3 class="donutTitle" id="donutTitle">Who holds it, leaving out liquidity pools</h3>
     <p class="donutSub" id="donutSub"></p>
-    <div class="donutWrap"><svg id="donut" width="220" height="220" viewBox="0 0 220 220" role="img" aria-label="Share of UP held by each holder, liquidity pools left out"></svg><ul class="legend" id="legend"></ul></div>
+    <div class="donutWrap"><svg id="donut" width="220" height="220" viewBox="0 0 220 220" role="img" aria-label="Share held by each holder, liquidity pools left out"></svg><ul class="legend" id="legend"></ul></div>
     <div class="tools"><input id="q" placeholder="Find an address or a pair (e.g. KOIN/UP)…" autocomplete="off" spellcheck="false"><label><input type="checkbox" id="onlyPools"> Pools only</label><label><input type="checkbox" id="noPools"> Hide pools</label><span class="status" id="count"></span></div>
     <div class="wrapT"><table>
       <thead><tr><th>#</th><th style="text-align:left">Address</th><th style="text-align:left">What it is</th><th>Balance</th><th>Share of supply</th></tr></thead>
       <tbody id="rows"><tr><td colspan="5" class="mute">Loading…</td></tr></tbody>
     </table></div>
-    <p class="status" style="margin-top:10px">How this is made: Koinos has no "list every holder" call, so every hour a GitHub job reads the token contract's history,
-      notes each account its transfers touched, and asks the chain for that account's balance. Liquidity pools show up too, since they hold the token: KoinDX pools are named from KoinDX's pair list, and the A Few Pools contract lists the pools it holds.</p>
+    <p class="status" style="margin-top:10px">How this is made: Koinos has no "list every holder" call, so every hour a GitHub job reads each token contract's history,
+      notes every account its transfers touched, and asks the chain for that account's balance. Every token in an A Few Pools pool is listed, and a new pool's tokens are added automatically.
+      Liquidity pools show up too, since they hold tokens: KoinDX pools are named from KoinDX's pair list, and the A Few Pools contract lists the pools it holds.</p>
   </div>
 </section>
 
@@ -69,20 +78,39 @@ td.what{text-align:left}
 <script src="js/pools-config.js?v=1"></script>
 <script>
 (() => {
+  const RAW = 'https://raw.githubusercontent.com/bawcejawn/A-Few-Pools/stats/';
   const qs = new URLSearchParams(location.search);
-  const TOKEN = (qs.get('token') || '17t977jJZ7DYKPQsjqtStbpvmde1DditXW').trim();
-  const LABELS = { '17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ': { kind: 'bot', text: 'A Few Pools bot' } };
   const CFG = window.POOLS_CONFIG || {};
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const fmt = (x, d = 2) => (+x).toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: 0 });
+  const big = s => { try { return BigInt(s); } catch (e) { return 0n; } };
+  const amount = (raw, dec) => Number(big(raw)) / 10 ** dec;
+  const ago = iso => { const m = Math.round((Date.now() - new Date(iso)) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : Math.round(m / 60) + ' h ago'; };
+  const short = a => `${a.slice(0, 6)}…${a.slice(-4)}`;
+  // amounts: whole numbers when large, more digits when small (vETH)
+  const amt = x => fmt(x, x >= 1000 ? 0 : x >= 1 ? 2 : 6);
+
+  let INDEX = [], TOKEN = '', DATA = null, rows = [];
+  const LABELS = {};
+  const baseLabels = () => { for (const k of Object.keys(LABELS)) delete LABELS[k]; LABELS['17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ'] = { kind: 'bot', text: 'A Few Pools bot' }; };
+  const isPool = r => LABELS[r.a] && (LABELS[r.a].kind === 'pool' || LABELS[r.a].kind === 'own');
   const sym = s => (s === 'koin' ? 'KOIN' : s);
-  // KoinDX: every pair contract and its two tokens
+
+  // KoinDX: every pair contract and its two tokens (fetched once)
+  let KDX = null;
   async function koindxPools() {
-    try {
-      for (let pg = 1; pg < 12; pg++) {
-        const j = await (await fetch(`https://api.koindx.com/v2/pairs?pageSize=100&page=${pg}`)).json();
-        for (const p of j.result || []) LABELS[p.id] = { kind: 'pool', text: `KoinDX pool · ${sym(p.token0.symbol)}/${sym(p.token1.symbol)}`, pair: `${sym(p.token0.symbol)}/${sym(p.token1.symbol)}` };
-        if (!j.result || j.result.length < 100) break;
-      }
-    } catch (e) { console.warn('koindx pairs', e); }
+    if (!KDX) {
+      KDX = {};
+      try {
+        for (let pg = 1; pg < 12; pg++) {
+          const j = await (await fetch(`https://api.koindx.com/v2/pairs?pageSize=100&page=${pg}`)).json();
+          for (const p of j.result || []) KDX[p.id] = `${sym(p.token0.symbol)}/${sym(p.token1.symbol)}`;
+          if (!j.result || j.result.length < 100) break;
+        }
+      } catch (e) { console.warn('koindx pairs', e); }
+    }
+    for (const [id, pair] of Object.entries(KDX)) LABELS[id] = { kind: 'pool', text: `KoinDX pool · ${pair}` };
   }
   // A Few Pools: one contract holds all its pools; list the ones with this token
   async function ownPools(tokenSym) {
@@ -90,99 +118,113 @@ td.what{text-align:left}
     try {
       const provider = new Provider([CFG.rpc || 'https://api.koinos.io']);
       const pool = new Contract({ id: C, abi: POOL_ABI, provider });
-      const others = (CFG.tokens || []).filter(t => t.id !== TOKEN);
+      const others = INDEX.filter(t => t.token !== TOKEN);
       const found = [];
-      await Promise.all(others.map(async t => { try { const r = (await pool.functions.get_pool({ token_a: TOKEN, token_b: t.id })).result; if (r && r.exists) found.push(`${tokenSym}/${t.sym} ${(+r.fee_bps) / 100}%`); } catch (e) {} }));
-      LABELS[C] = { kind: 'own', text: `A Few Pools · ${found.length ? found.join(', ') : 'pool contract'}`, pair: found.join(' ') };
+      await Promise.all(others.map(async t => { try { const r = (await pool.functions.get_pool({ token_a: TOKEN, token_b: t.token })).result; if (r && r.exists) found.push(`${tokenSym}/${t.symbol} ${(+r.fee_bps) / 100}%`); } catch (e) {} }));
+      LABELS[C] = { kind: 'own', text: `A Few Pools · ${found.length ? found.sort().join(', ') : 'pool contract'}` };
     } catch (e) { LABELS[C] = { kind: 'own', text: 'A Few Pools contract' }; }
   }
-  const $ = id => document.getElementById(id);
-  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const fmt = (x, d = 2) => (+x).toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: 0 });
-  let DATA = null, rows = [];
-
-  const ago = iso => { const m = Math.round((Date.now() - new Date(iso)) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : Math.round(m / 60) + ' h ago'; };
-  const big = s => { try { return BigInt(s); } catch (e) { return 0n; } };
-  const amount = (raw, dec) => Number(big(raw)) / 10 ** dec;
 
   function render() {
     const q = $('q').value.trim().toLowerCase();
     const only = $('onlyPools').checked, hide = $('noPools').checked;
-    const isPool = r => LABELS[r.a] && (LABELS[r.a].kind === 'pool' || LABELS[r.a].kind === 'own');
     const show = rows.filter(r => (!only || isPool(r)) && (!hide || !isPool(r)) && (!q || r.a.toLowerCase().includes(q) || (LABELS[r.a] ? LABELS[r.a].text.toLowerCase().includes(q) : false)));
     const top = show.slice(0, 1000);
     const max = rows.length ? rows[0].pct : 1;
     $('rows').innerHTML = top.length ? top.map(r => `<tr><td>${r.rank}</td>
       <td class="addr"><a href="https://koinosblocks.com/address/${esc(r.a)}" target="_blank" rel="noopener">${esc(r.a)}</a></td>
       <td class="what">${LABELS[r.a] ? `<span class="tag ${LABELS[r.a].kind}">${esc(LABELS[r.a].text)}</span>` : ''}</td>
-      <td>${fmt(r.amt, 2)}</td><td>${r.pct.toFixed(r.pct < 0.01 ? 4 : 2)}%<span class="bar" style="width:${Math.max(2, Math.round(r.pct / max * 80))}px"></span></td></tr>`).join('')
+      <td>${amt(r.amt)}</td><td>${r.pct.toFixed(r.pct < 0.01 ? 4 : 2)}%<span class="bar" style="width:${Math.max(2, Math.round(r.pct / (max || 1) * 80))}px"></span></td></tr>`).join('')
       : `<tr><td colspan="5" class="mute">${q || only ? 'No holder matches that.' : 'No holders yet.'}</td></tr>`;
-    $('count').textContent = q ? `${show.length} of ${rows.length}` : (rows.length > 1000 ? `showing top 1,000 of ${rows.length.toLocaleString()} (search to find any)` : '');
+    const listed = rows.length < DATA.holderCount ? ` (largest ${rows.length.toLocaleString()} listed)` : '';
+    $('count').textContent = q || only || hide ? `${show.length.toLocaleString()} shown${listed}` : listed.trim();
   }
 
-
-  // Donut: holders only (no liquidity pools). Top 7 by balance + everyone else; shares are of the UP held outside pools.
+  // Donut: holders only (no liquidity pools). Top 7 + everyone else; shares are of the tokens held outside pools.
   const HUES = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef'], REST = '#4a505c';
   function donut() {
-    const isPool = r => LABELS[r.a] && (LABELS[r.a].kind === 'pool' || LABELS[r.a].kind === 'own');
+    const S = DATA.symbol, dec = DATA.decimals;
+    const held = amount(DATA.heldTotal || '0', dec) || rows.reduce((a, r) => a + r.amt, 0);
+    const inPools = rows.filter(isPool).reduce((a, r) => a + r.amt, 0);
     const people = rows.filter(r => !isPool(r));
-    const total = people.reduce((a, r) => a + r.amt, 0); if (!total) return;
-    const top = people.slice(0, 7), rest = people.slice(7);
-    const parts = top.map((r, i) => ({ name: LABELS[r.a] ? LABELS[r.a].text : `${r.a.slice(0, 6)}…${r.a.slice(-4)}`, addr: r.a, amt: r.amt, color: HUES[i] }));
-    if (rest.length) parts.push({ name: `${rest.length.toLocaleString()} other holders`, amt: rest.reduce((a, r) => a + r.amt, 0), color: REST });
-    const outside = rows.length ? total / rows.reduce((a, r) => a + r.amt, 0) * 100 : 0;
-    $('donutSub').textContent = `${people.length.toLocaleString()} holders keep ${outside.toFixed(1)}% of all ${DATA.symbol}; the other ${(100 - outside).toFixed(1)}% sits in liquidity pools. Shares below are of the ${DATA.symbol} outside pools.`;
+    const outside = held - inPools; // everything not in a pool, including holders past the listed top
+    const nPeople = DATA.holderCount - (rows.length - people.length);
+    $('donutTitle').textContent = `Who holds ${S}, leaving out liquidity pools`;
+    if (!(outside > 0)) { $('donut').innerHTML = ''; $('legend').innerHTML = ''; $('donutSub').textContent = ''; return; }
+    const top = people.slice(0, 7);
+    const parts = top.map((r, i) => ({ name: LABELS[r.a] ? LABELS[r.a].text : short(r.a), addr: r.a, amt: r.amt, color: HUES[i] }));
+    const restAmt = outside - top.reduce((a, r) => a + r.amt, 0);
+    if (restAmt > 0) parts.push({ name: `${Math.max(0, nPeople - top.length).toLocaleString()} other holders`, amt: restAmt, color: REST });
+    $('donutSub').textContent = `${nPeople.toLocaleString()} holders keep ${amt(outside)} ${S} (${(outside / held * 100).toFixed(1)}% of the ${amt(held)} ${S} held); the other ${amt(inPools)} ${S} (${(inPools / held * 100).toFixed(1)}%) sits in liquidity pools. Shares below are out of the ${amt(outside)} ${S} outside pools.`;
     const cx = 110, cy = 110, R = 100, r0 = 64; let a0 = -Math.PI / 2;
     const pt = (rad, a) => [cx + rad * Math.cos(a), cy + rad * Math.sin(a)];
     const arc = (a1, a2) => {
-      const big = a2 - a1 > Math.PI ? 1 : 0, [x1, y1] = pt(R, a1), [x2, y2] = pt(R, a2), [x3, y3] = pt(r0, a2), [x4, y4] = pt(r0, a1);
-      return `M${x1},${y1}A${R},${R} 0 ${big} 1 ${x2},${y2}L${x3},${y3}A${r0},${r0} 0 ${big} 0 ${x4},${y4}Z`;
+      const bigArc = a2 - a1 > Math.PI ? 1 : 0, [x1, y1] = pt(R, a1), [x2, y2] = pt(R, a2), [x3, y3] = pt(r0, a2), [x4, y4] = pt(r0, a1);
+      return `M${x1},${y1}A${R},${R} 0 ${bigArc} 1 ${x2},${y2}L${x3},${y3}A${r0},${r0} 0 ${bigArc} 0 ${x4},${y4}Z`;
     };
     const paths = parts.map((p, i) => {
-      const a1 = a0, a2 = a0 + Math.max(p.amt / total * 2 * Math.PI, 0.0001); a0 = a2;
-      p.pct = p.amt / total * 100;
-      return `<path data-i="${i}" d="${arc(a1, Math.min(a2, a1 + 2 * Math.PI - 0.0001))}" fill="${p.color}" stroke="var(--panel)" stroke-width="2"><title>${esc(p.name)}: ${fmt(p.amt, 0)} ${esc(DATA.symbol)} (${p.pct.toFixed(1)}%)</title></path>`;
+      p.pct = p.amt / outside * 100;
+      const a1 = a0, a2 = a0 + Math.max(p.amt / outside * 2 * Math.PI, 0.0001); a0 = a2;
+      return `<path data-i="${i}" d="${arc(a1, Math.min(a2, a1 + 2 * Math.PI - 0.0001))}" fill="${p.color}" stroke="var(--panel)" stroke-width="2"><title>${esc(p.name)}: ${amt(p.amt)} ${esc(S)} (${p.pct.toFixed(1)}%)</title></path>`;
     }).join('');
-    $('donut').innerHTML = paths + `<text x="110" y="104" text-anchor="middle" fill="var(--ink)" font-size="22" font-weight="700">${people.length.toLocaleString()}</text><text x="110" y="124" text-anchor="middle" fill="var(--mute)" font-size="12">holders</text>`;
-    $('legend').innerHTML = parts.map((p, i) => `<li data-i="${i}"><span class="sw" style="background:${p.color}"></span><span class="nm" title="${esc(p.addr || p.name)}">${esc(p.name)}${p.addr && LABELS[p.addr] ? '' : ''}</span><span class="pc">${p.pct.toFixed(1)}%</span></li>`).join('');
+    $('donut').innerHTML = paths + `<text x="110" y="104" text-anchor="middle" fill="var(--ink)" font-size="22" font-weight="700">${nPeople.toLocaleString()}</text><text x="110" y="124" text-anchor="middle" fill="var(--mute)" font-size="12">holders</text>`;
+    $('legend').innerHTML = parts.map((p, i) => `<li data-i="${i}"><span class="sw" style="background:${p.color}"></span><span class="nm" title="${esc(p.addr || p.name)}">${esc(p.name)}</span><span class="amt">${amt(p.amt)} ${esc(S)}</span><span class="pc">${p.pct.toFixed(1)}%</span></li>`).join('');
     const hi = i => {
       $('donut').classList.toggle('hov', i != null);
       $('donut').querySelectorAll('path').forEach(el => el.classList.toggle('on', el.dataset.i === String(i)));
       $('legend').querySelectorAll('li').forEach(el => el.classList.toggle('on', el.dataset.i === String(i)));
     };
-    for (const el of [...$('donut').querySelectorAll('path'), ...$('legend').querySelectorAll('li')]) {
-      el.onmouseenter = () => hi(el.dataset.i); el.onmouseleave = () => hi(null);
-    }
+    for (const el of [...$('donut').querySelectorAll('path'), ...$('legend').querySelectorAll('li')]) { el.onmouseenter = () => hi(el.dataset.i); el.onmouseleave = () => hi(null); }
   }
+
+  async function loadIndex() {
+    try { INDEX = await (await fetch(RAW + 'holders-index.json?t=' + Date.now())).json(); } catch (e) { INDEX = []; }
+    if (!INDEX.length) INDEX = [{ token: '17t977jJZ7DYKPQsjqtStbpvmde1DditXW', symbol: 'UP', complete: true }];
+    const want = TOKEN || qs.get('token') || (INDEX.find(t => t.symbol === 'UP') || INDEX[0]).token;
+    $('tok').innerHTML = INDEX.map(t => `<option value="${esc(t.token)}">${esc(t.symbol)}${t.complete ? '' : ` (building, ${Math.round((t.progress || 0) * 100)}%)`}</option>`).join('');
+    $('tok').value = INDEX.some(t => t.token === want) ? want : INDEX[0].token;
+    $('tokNote').textContent = `${INDEX.length} tokens · every token in A Few Pools`;
+  }
+
   async function load() {
+    TOKEN = $('tok').value;
+    baseLabels();
     try {
-      const r = await fetch(`https://raw.githubusercontent.com/bawcejawn/A-Few-Pools/stats/holders-${encodeURIComponent(TOKEN)}.json?t=${Date.now()}`);
+      const r = await fetch(`${RAW}holders-${encodeURIComponent(TOKEN)}.json?t=${Date.now()}`);
       if (!r.ok) throw new Error(r.status === 404 ? 'not built yet' : 'HTTP ' + r.status);
       DATA = await r.json();
     } catch (e) {
-      $('stat').textContent = `The holder list for this token isn't ready yet (${e.message}). The first build reads the whole token history and takes a few minutes; this page fills in once it's done.`;
-      $('rows').innerHTML = '<tr><td colspan="5" class="mute">—</td></tr>';
+      $('stat').textContent = `The holder list for this token isn't ready yet (${e.message}). It's built by an hourly job; this page fills in once it's done.`;
+      $('rows').innerHTML = '<tr><td colspan="5" class="mute">—</td></tr>'; $('donut').innerHTML = ''; $('legend').innerHTML = ''; $('donutSub').textContent = ''; $('building').hidden = true;
       return;
     }
-    const dec = DATA.decimals, supply = amount(DATA.totalSupply, dec) || 0;
-    rows = DATA.holders.map((h, i) => { const amt = amount(h.b, dec); return { rank: i + 1, a: h.a, amt, pct: supply ? amt / supply * 100 : 0 }; });
+    if (DATA.holderCount == null) { DATA.holderCount = DATA.holders.length; DATA.heldTotal = DATA.holders.reduce((s, h) => s + big(h.b), 0n).toString(); DATA.complete = true; }
+    const dec = DATA.decimals, supply = amount(DATA.totalSupply, dec) || 0, S = DATA.symbol;
+    rows = DATA.holders.map((h, i) => { const a = amount(h.b, dec); return { rank: i + 1, a: h.a, amt: a, pct: supply ? a / supply * 100 : 0 }; });
+    await Promise.all([koindxPools(), ownPools(S)]);
+    const inPools = rows.filter(isPool).reduce((a, r) => a + r.pct, 0), nPools = rows.filter(isPool).length;
     const top10 = rows.slice(0, 10).reduce((s, r) => s + r.pct, 0);
-    await Promise.all([koindxPools(), ownPools(DATA.symbol)]);
-    const inPools = rows.filter(r => LABELS[r.a] && LABELS[r.a].kind !== 'bot').reduce((a, r) => a + r.pct, 0);
-    const nPools = rows.filter(r => LABELS[r.a] && LABELS[r.a].kind !== 'bot').length;
-    document.title = `${DATA.symbol} holders · Koinos`;
-    $('title').firstChild.textContent = `${DATA.symbol} holders`;
-    $('stat').innerHTML = `<span><b>${rows.length.toLocaleString()}</b> holders</span><span>Supply <b>${fmt(supply, 0)}</b> ${esc(DATA.symbol)}</span>
+    document.title = `${S} holders · A Few Pools`;
+    $('title').firstChild.textContent = `${S} holders`;
+    const b = $('building');
+    b.hidden = !!DATA.complete;
+    if (!DATA.complete) b.textContent = `Still building: ${Math.round(DATA.historyRead / DATA.historyTotal * 100)}% of ${S}'s ${DATA.historyTotal.toLocaleString()} history entries read so far. A long history is read a slice every hour, so this list grows until it's complete.`;
+    $('stat').innerHTML = `<span><b>${DATA.holderCount.toLocaleString()}</b> holders</span><span>Supply <b>${amt(supply)}</b> ${esc(S)}</span>
       <span>Top 10 hold <b>${top10.toFixed(1)}%</b></span><span>In <b>${nPools}</b> liquidity pools: <b>${inPools.toFixed(1)}%</b></span><span>Updated <b>${ago(DATA.updated)}</b></span>
-      <span>Token <a href="https://koinosblocks.com/address/${esc(DATA.token)}" target="_blank" rel="noopener">${esc(DATA.token.slice(0, 6))}…${esc(DATA.token.slice(-4))}</a></span>`;
+      <span>Token <a href="https://koinosblocks.com/address/${esc(DATA.token)}" target="_blank" rel="noopener">${esc(short(DATA.token))}</a></span>`;
     render();
     donut();
   }
+
   $('q').addEventListener('input', render);
   $('onlyPools').addEventListener('change', () => { if ($('onlyPools').checked) $('noPools').checked = false; render(); });
   $('noPools').addEventListener('change', () => { if ($('noPools').checked) $('onlyPools').checked = false; render(); });
-  load();
-  setInterval(load, 10 * 60e3);
+  $('tok').addEventListener('change', () => {
+    const u = new URL(location.href); u.searchParams.set('token', $('tok').value); history.replaceState(null, '', u);
+    $('q').value = ''; load();
+  });
+  loadIndex().then(load);
+  setInterval(() => loadIndex().then(load), 10 * 60e3);
 })();
 </script>
 </body>
