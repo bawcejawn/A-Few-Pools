@@ -59,6 +59,7 @@ console.log('\nWindows');
 let auto = false;
 try { execSync('schtasks /query /tn "A Few Pools bot"', { stdio: 'ignore' }); auto = true; } catch (e) {}
 if (!auto) { try { execSync('schtasks /query /tn "Koin-chart bot"', { stdio: 'ignore' }); auto = 'old'; } catch (e) {} }
-if (auto !== true) { const lnk = path.join(process.env.APPDATA || '', 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'A Few Pools bot.lnk'); if (fs.existsSync(lnk)) auto = true; }
+if (auto !== true) { try { execSync('reg query "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v "A Few Pools bot"', { stdio: 'ignore' }); auto = true; } catch (e) {} }
+  if (auto !== true) { const lnk = path.join(process.env.APPDATA || '', 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'A Few Pools bot.lnk'); if (fs.existsSync(lnk)) auto = true; }
 auto === true ? ok('starts by itself at login') : auto === 'old' ? todo('autostart uses the old name: run install-autostart.bat once to rename it') : todo('not set to start at login: run install-autostart.bat');
 console.log('');
