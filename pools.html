@@ -71,6 +71,11 @@ input[type=range]{width:100%;accent-color:var(--up)}
 .seg button.on{background:#262b3c;color:#fff}
 .wBtns{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
 .wVia{font-size:12px;color:var(--mute);margin-left:6px}
+.swapHead{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 6px}
+.swapHead .seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.swapHead .seg button{font:inherit;font-size:13px;padding:5px 12px;border:0;background:#0f1115;color:var(--mute);cursor:pointer}
+.swapHead .seg button.on{background:var(--acc);color:#fff}
+.tokSel{font:inherit;font-size:15px;font-weight:600;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:#161a22;color:var(--ink);min-width:96px}
 </style>
 <link rel="stylesheet" href="css/theme.css?v=202611301000">
 </head>
@@ -129,7 +134,8 @@ input[type=range]{width:100%;accent-color:var(--up)}
     <div id="chart" class="tvChart"></div>
     </div>
     <div class="panel swapCell">
-      <h3 style="margin:0 0 2px">Swap</h3>
+      <div class="swapHead"><h3 style="margin:0">Swap</h3><div class="seg" id="netTabs" role="tablist" aria-label="Network"><button type="button" class="on" data-n="k">Koinos</button><button type="button" data-n="e">Ethereum</button></div></div>
+      <div id="swapK">
       <p class="status" style="margin:0 0 6px">Best price across KoinDX and A Few Pools, split across routes when that pays more. No fee when the route uses A Few Pools; otherwise a 0.1% aggregator fee on what you pay, shown before you sign.</p>
       <div class="field"><label for="sIn">You pay</label>
         <div class="inrow"><input id="sIn" inputmode="decimal" placeholder="0.0" autocomplete="off"><button type="button" class="tokBtn" id="sFromBtn" aria-haspopup="dialog"></button></div>
@@ -139,6 +145,19 @@ input[type=range]{width:100%;accent-color:var(--up)}
         <div class="inrow"><input id="sOut" readonly placeholder="0.0"><button type="button" class="tokBtn" id="sToBtn" aria-haspopup="dialog"></button></div></div>
       <div class="kv" id="sInfo"></div>
       <button class="btn primary wide" id="sGo" type="button" disabled>Enter an amount</button>
+      </div>
+      <div id="swapE" hidden>
+        <p class="status" style="margin:0 0 6px">Swap ETH, USDT or USDC for vKOIN (KOIN on Ethereum), or back, through Uniswap with MetaMask. Every swap is simulated before you sign; approvals are for the exact amount only. 0.1% aggregator fee, paid in ETH.</p>
+        <div class="field"><label for="eIn">You pay</label>
+          <div class="inrow"><input id="eIn" inputmode="decimal" placeholder="0.0" autocomplete="off"><select id="eFrom" class="tokSel" aria-label="Token you pay"></select></div>
+          <div class="hint"><span id="eBal"></span><button type="button" id="eMax">Max</button></div></div>
+        <button class="flip" id="eFlip" type="button" aria-label="Swap direction">⇅</button>
+        <div class="field"><label for="eOut">You get (estimate)</label>
+          <div class="inrow"><input id="eOut" readonly placeholder="0.0"><select id="eTo" class="tokSel" aria-label="Token you get"></select></div></div>
+        <div class="kv" id="eInfo"></div>
+        <button class="btn primary wide" id="eGo" type="button">Connect MetaMask</button>
+        <div class="status" id="eSteps" style="margin:8px 0 0"></div>
+      </div>
       <p class="status" style="margin:8px 0 0">Slippage limit <input id="slip" type="number" step="0.1" min="0.1" max="20" value="0.5" style="width:64px;font:inherit;background:#0f1115;color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:2px 6px">%. If the price moves more than this before your trade lands, it cancels and nothing is traded.</p>
     </div>
 
@@ -218,10 +237,11 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/abi.js?v=202611301000"></script>
 <script src="js/poolabi.js?v=202611301000"></script>
 <script src="js/loopcore.js?v=1"></script>
-<script src="js/pools-config.js?v=202611301430"></script>
+<script src="js/pools-config.js?v=202611301500"></script>
 <script src="js/terms-gate.js?v=202611301000"></script>
 <script src="js/pools.js?v=202611301430"></script>
 <script src="js/swap.js?v=202611301330"></script>
+<script src="js/eth-swap.js?v=202611301500"></script>
 <script src="js/pools-insights.js?v=202611301300"></script>
 </body>
 </html>
