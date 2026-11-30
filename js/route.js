@@ -78,13 +78,16 @@
     const pools = [];
     for (const p of j.data || []) {
       const at = p.attributes, liq = +at.reserve_in_usd;
-      if (!(liq >= 200)) continue;
+      // skip tiny or stale pools: under $1,000, or a vKOIN price far from vKOIN's market price (a pool nobody trades)
+      if (!(liq >= 1000)) continue;
       const addr = s => String(s || '').replace(/^eth_/, '').toLowerCase();
       let base = addr(p.relationships?.base_token?.data?.id), quote = addr(p.relationships?.quote_token?.data?.id);
       if (quote === NATIVE_ETH) quote = E.ETH;
       if (base === NATIVE_ETH) base = E.ETH;
       const pb = +at.base_token_price_usd, pq = +at.quote_token_price_usd;
       if (!(pb > 0 && pq > 0)) continue;
+      const vk = base === E.vKOIN ? pb : quote === E.vKOIN ? pq : 0;
+      if (vk && price.vKOIN > 0 && Math.abs(vk / price.vKOIN - 1) > 0.35) continue;
       const fee = (+((at.name || '').match(/([\d.]+)%/) || [])[1] || 0.3) / 100;
       const name = (at.name || '').replace(/\s+/g, ' ');
       // Uniswap v3/v4 pools are concentrated, so this is an estimate: half the pool's value on each side
@@ -274,7 +277,7 @@
       : `Cheapest route to <b>${fmt(amt)} ${T.sym}</b> on ${CHAIN[T.chain]}: about <b>${fmt(best.input)} ${F.sym}</b>${best.costUsd > 0.005 ? ` plus about ${usd(best.costUsd)} in Ethereum network costs` : ''}.`;
     const card = (r, i) => {
       const diff = mode === 'have' ? (best.net > 0 ? (r.net / best.net - 1) * 100 : 0) : (best.input > 0 ? (r.input / best.input - 1) * 100 : 0);
-      const badge = i === 0 ? '<span class="tag best">Best</span>' : `<span class="tag">${mode === 'have' ? fmt(diff, 1) + '% less' : fmt(diff, 1) + '% more needed'}</span>`;
+      const badge = i === 0 ? '<span class="tag best">Best</span>' : `<span class="tag">${mode === 'have' ? fmt(Math.abs(diff), 1) + '% less' : fmt(Math.abs(diff), 1) + '% more needed'}</span>`;
       const pathTxt = [F.sym + ' (' + CHAIN[F.chain] + ')', ...r.steps.map(s => s.kind === 'bridge' ? `bridge → ${A[s.to].sym} (${CHAIN[A[s.to].chain]})` : `swap → ${A[s.to].sym}`)].join('  ·  ');
       const time = r.minutes ? `about ${r.minutes + 2} min` : 'a few seconds';
       return `<details class="route" ${i === 0 ? 'open' : ''}><summary>${badge}<span class="rpath">${esc(pathTxt)}</span><span class="rget">${mode === 'have' ? `${fmt(r.out)} ${T.sym}` : `${fmt(r.input)} ${F.sym}`}</span></summary>
