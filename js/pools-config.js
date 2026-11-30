@@ -9,6 +9,8 @@ window.POOLS_CONFIG = {
   feeTo: '17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ',
   owner: '1AWBxG97KSXZmeYKRTX8LnCRY9g3R8wjSU', // owner/admin wallet; shown as the pool operator; the contract itself decides who the owner is
   explorer: 'https://koinosscan.com/tx/',
+  // WalletConnect (Reown) project for phone wallets. Not a secret: it ships in every page that uses WalletConnect.
+  walletConnectProjectId: '3450f4e88807ee3ac810201924215583',
   tokens: [
     { sym: 'KOIN', id: '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', dec: 8 },
     { sym: 'vETH', id: '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG', dec: 8 },

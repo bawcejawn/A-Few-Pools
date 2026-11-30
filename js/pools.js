@@ -228,7 +228,8 @@
   }
   function renderWallet() {
     const on = !!W.address;
-    $('wConnect').hidden = on; $('wInfo').hidden = !on;
+    $('wBtns').hidden = on; $('wInfo').hidden = !on;
+    $('wVia').textContent = on && viaWC(W.address) ? 'phone wallet' : '';
     if (on) {
       $('wAddr').textContent = short(W.address); $('wAddr').title = W.address;
       renderPick(W.address);
@@ -490,6 +491,47 @@
     await useAccount(accounts[accounts.length - 1].address);
     toast(list.length > 1 ? `${list.length} accounts shared. Pick one from the list at the top.` : 'Wallet connected: ' + short(W.address), 'ok');
   }
+  // ---- WalletConnect: Koinos phone wallets (e.g. Koin Vault) by QR code. The library (1.4 MB) loads only when picked.
+  let WC = null;
+  const WC_LIB = 'vendor/walletconnect-koinos-0.1.4.min.js';
+  async function wcClient() {
+    if (!CFG.walletConnectProjectId) throw new Error('WalletConnect is not set up on this site yet.');
+    if (!window.WalletConnectKoinos) await new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = WC_LIB; sc.onload = res; sc.onerror = () => rej(new Error('WalletConnect did not load. Check your connection and try again.')); document.head.appendChild(sc); });
+    if (!WC) {
+      const base = location.origin + location.pathname.replace(/[^/]*$/, '');
+      WC = new window.WalletConnectKoinos.WebWalletConnectKoinos({
+        projectId: CFG.walletConnectProjectId,
+        metadata: { name: 'A Few Pools', description: 'Swap and earn fees on Koinos', url: base, icons: [base + 'img/logo-512.png'] },
+        modalOptions: { explorerRecommendedWalletIds: 'NONE', enableExplorer: false },
+      }, { autoDisconnect: false });
+    }
+    return WC;
+  }
+  async function connectWC() {
+    if (window.TermsGate && !(await window.TermsGate.connect())) return;
+    const wc = await wcClient(), { ChainIds, Methods } = window.WalletConnectKoinos;
+    toast('Scan the QR code with your Koinos phone wallet (Koin Vault or another WalletConnect wallet).', 'info', 10000);
+    const accts = await wc.connect([ChainIds.Mainnet], [Methods.SignAndSendTransaction, Methods.SignTransaction]);
+    const addrs = (accts || []).map(a => String(a && a.address || a).split(':').pop()).filter(a => /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(a));
+    if (!addrs.length) throw new Error('The phone wallet did not share an account.');
+    const list = loadAccts();
+    for (const a of addrs) if (!list.some(x => x.address === a)) list.push({ address: a, name: '', via: 'wc' });
+    for (const x of list) if (addrs.includes(x.address)) x.via = 'wc';
+    saveAccts(list);
+    await useAccount(addrs[0]);
+    toast('Phone wallet connected: ' + short(W.address), 'ok');
+  }
+  const viaWC = addr => loadAccts().some(x => x.address === addr && x.via === 'wc');
+  async function wcSigner(addr) {
+    const wc = await wcClient();
+    // after a page reload the session may need to be opened again
+    if (!(wc.getAccounts() || []).some(a => String(a).split(':').pop() === addr)) {
+      const { ChainIds, Methods } = window.WalletConnectKoinos;
+      toast('Reconnect your phone wallet to sign.', 'info', 8000);
+      await wc.connect([ChainIds.Mainnet], [Methods.SignAndSendTransaction, Methods.SignTransaction]);
+    }
+    return wc.getSigner(addr, provider, window.WalletConnectKoinos.ChainIds.Mainnet);
+  }
   async function useAccount(addr) {
     if (W.busy) throw new Error('Wait for the current transaction to finish before switching accounts.');
     W.address = addr; W.bal = {}; W.mana = 0;
@@ -505,8 +547,10 @@
       const rc = Number(await provider.getAccountRc(W.address));
       if (rc < 5e7) throw new Error('Not enough mana to send a transaction. Mana comes from the KOIN in this wallet and recharges over time.');
       const tx = await Transaction.prepareTransaction({ header: { rc_limit: String(Math.min(rc, 5e8)), payer: W.address }, operations: ops }, provider, W.address);
-      toast('Check the Kondor popup to review and sign.', 'info', 8000);
-      const res = await kondor.getSigner(W.address).sendTransaction(JSON.parse(JSON.stringify(tx)), { broadcast: true, abis: plainAbis });
+      const wcMode = viaWC(W.address);
+      toast(wcMode ? 'Check your phone wallet to review and sign.' : 'Check the Kondor popup to review and sign.', 'info', 8000);
+      const signer = wcMode ? await wcSigner(W.address) : kondor.getSigner(W.address);
+      const res = await signer.sendTransaction(JSON.parse(JSON.stringify(tx)), { broadcast: true, abis: plainAbis });
       const id = res.transaction.id;
       if (res.receipt && res.receipt.reverted) throw new Error('The transaction reverted (the price moved past your minimum). Nothing was traded.');
       logAct({ t: Date.now(), label, id, status: 'sent' });
@@ -516,7 +560,7 @@
       await refresh();
     } catch (e) {
       const msg = String(e && e.message || e);
-      if (/reject|denied|cancel/i.test(msg)) throw new Error('You rejected the transaction in Kondor. Nothing was sent.');
+      if (/reject|denied|cancel/i.test(msg)) throw new Error('You rejected the transaction in your wallet. Nothing was sent.');
       throw e;
     } finally { W.busy = false; renderAll(); }
   }
@@ -588,8 +632,10 @@
     $('notDeployed').hidden = !!CONTRACT;
     $('fContract').textContent = CONTRACT || 'not deployed yet';
     $('wConnect').onclick = guarded(connect);
-    $('wDisconnect').onclick = () => { W.address = null; W.bal = {}; try { localStorage.removeItem('kc-wallet'); localStorage.removeItem('kc-accounts'); } catch (e) {} renderAll(); };
-    $('wSwitch').onclick = guarded(connect);
+    $('wConnectWC').onclick = guarded(connectWC);
+    $('wConnectWC').hidden = !CFG.walletConnectProjectId;
+    $('wDisconnect').onclick = () => { if (WC) WC.disconnect().catch(() => {}); W.address = null; W.bal = {}; try { localStorage.removeItem('kc-wallet'); localStorage.removeItem('kc-accounts'); } catch (e) {} renderAll(); };
+    $('wSwitch').onclick = guarded(() => (viaWC(W.address) ? connectWC() : connect()));
     $('wPick').onchange = e => guarded(useAccount)(e.target.value);
     $('slip').onchange = () => { renderAdd(); renderRem(); if (window.AFP && AFP.onSlip) AFP.onSlip(); };
     document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
