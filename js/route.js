@@ -311,6 +311,13 @@
       if (!window.EthSwap.quoteLeg) return null;
       try { return Number(await window.EthSwap.quoteLeg({ v: 3, path: [f, t] }, raw)) / 10 ** ETHDEC[t]; } catch (e) { return null; }
     }
+    // vKOIN on our own Ethereum tab: exactly what that tab will do (its best single route, 0.1% fee included)
+    if (OUR_ETH) {
+      const key0 = 'our:' + f + '>' + t + ':' + raw;
+      if (QCACHE.has(key0)) return QCACHE.get(key0);
+      const q = await window.EthSwap.bestQuote(f, t, raw); const v = q ? Number(q.out) / 10 ** ETHDEC[t] : 0;
+      QCACHE.set(key0, v); return v;
+    }
     // vKOIN: quote every Uniswap route for it, then try splitting the amount between the best two (Uniswap's own
     // app splits large orders the same way). These steps are done on app.uniswap.org, so no A Few Pools fee here.
     const key = f + '>' + t + ':' + raw;
@@ -330,6 +337,8 @@
     return res;
   }
   const QCACHE = new Map();
+  // our Ethereum swap tab is used once it's public (or when testing with ?eth=1)
+  const OUR_ETH = !!(CFG.ethPublic || new URLSearchParams(location.search).get('eth') === '1') && !!CFG.ethFeeTo;
   async function exactRun(steps, amountIn) {
     let x = amountIn;
     for (const st of steps) {
@@ -371,6 +380,11 @@
     const f = A[st.from], t = A[st.to];
     if (st.kind === 'swap' && st.chain === 'koinos')
       return { label: 'Swap on A Few Pools', href: `./?from=${f.id}&to=${t.id}&amount=${+st.in.toFixed(8)}`, text: `Swap <span class="b">${fmt(st.in)} ${f.sym}</span> for about <span class="b">${fmt(st.out)} ${t.sym}</span> on Koinos` };
+    // vKOIN swaps run on our own Ethereum tab (Pools page), which charges the 0.1% aggregator fee; the amounts
+    // here are quoted for exactly that. ETH/USDT/USDC among themselves stay on Uniswap.
+    if (st.kind === 'swap' && OUR_ETH && (f.sym === 'vKOIN' || t.sym === 'vKOIN'))
+      return { label: 'Swap on A Few Pools', href: `./?net=ethereum${CFG.ethPublic ? '' : '&eth=1'}&efrom=${f.sym}&eto=${t.sym}&eamt=${+st.in.toFixed(f.sym === 'ETH' ? 6 : 4)}`,
+        text: `Swap <span class="b">${fmt(st.in)} ${f.sym}</span> for about <span class="b">${fmt(st.out)} ${t.sym}</span> on Ethereum (MetaMask, on the Pools page)` };
     if (st.kind === 'swap')
       return { label: 'Swap on Uniswap', href: `https://app.uniswap.org/swap?chain=mainnet&inputCurrency=${UNI(f)}&outputCurrency=${UNI(t)}&value=${+st.in.toFixed(6)}&field=input`, ext: true,
         text: `Swap <span class="b">${fmt(st.in)} ${f.sym}</span> for about <span class="b">${fmt(st.out)} ${t.sym}</span> on Ethereum (MetaMask)` };
