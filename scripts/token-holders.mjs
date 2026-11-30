@@ -35,7 +35,7 @@ function b58decode(s) {
   for (const c of s) { if (c === '1') bytes.unshift(0); else break; }
   return Uint8Array.from(bytes);
 }
-const b64 = u8 => Buffer.from(u8).toString('base64');
+const b64 = u8 => Buffer.from(u8).toString('base64url'); // Koinos JSON-RPC wants URL-safe base64
 const unb64 = s => Buffer.from(String(s || '').replace(/-/g, '+').replace(/_/g, '/'), 'base64');
 function fields(buf) {
   const f = {}; let i = 0;
