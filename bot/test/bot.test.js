@@ -466,26 +466,35 @@ test('aggregator fees: KOIN fees count as earned; other tokens are converted to 
     const vb = []; let n = BigInt(v); do { let b = Number(n & 0x7fn); n >>= 7n; if (n) b |= 0x80; vb.push(b); } while (n);
     return { source: src, name: 'token.transfer_event', data: Buffer.from([0x0a, f.length, ...f, 0x12, t.length, ...t, 0x18, ...vb]).toString('base64') };
   };
-  const tx = (payer, calls, events) => ({ transaction: { id: '0x' + Math.random().toString(16).slice(2), header: { payer }, operations: calls.map(c => ({ call_contract: { contract_id: c } })) }, receipt: { payer, events } });
+  // what the website builds: a token.transfer OPERATION from the trader to the bot, next to the router call
+  const xfer = (token, from, to, v) => {
+    const f = enc(from), t = enc(to);
+    const vb = []; let n = BigInt(v); do { let b = Number(n & 0x7fn); n >>= 7n; if (n) b |= 0x80; vb.push(b); } while (n);
+    return { call_contract: { contract_id: token, entry_point: 0x27f576ca, args: Buffer.from([0x0a, f.length, ...f, 0x12, t.length, ...t, 0x18, ...vb]).toString('base64') } };
+  };
+  const tx = (payer, ops, events) => ({ transaction: { id: '0x' + Math.random().toString(16).slice(2), header: { payer }, operations: ops.map(o => (typeof o === 'string' ? { call_contract: { contract_id: o } } : o)) }, receipt: { payer, events } });
   const chain = mockChain();
   chain.history = [
-    { seq_num: '0', trx: tx(USER, [ADDR.KOIN, ADDR.PERIPHERY], [ev(ADDR.KOIN, USER, BOT, 100000000n)]) },             // 1 KOIN fee
-    { seq_num: '1', trx: tx(USER, [X, ADDR.PERIPHERY], [ev(X, USER, BOT, 2000n * E8)]) },                              // 2000 X fee
-    { seq_num: '2', trx: tx(BOT, [ADDR.PERIPHERY], [ev(ADDR.KOIN, ADDR.PERIPHERY, BOT, 50n * E8)]) },                // the bot's own loop: not a fee
-    { seq_num: '3', trx: tx(USER, [ADDR.KOIN], [ev(ADDR.KOIN, USER, BOT, 7n * E8)]) },                                 // a plain gift, no swap: not a fee
-    { seq_num: '4', trx: tx(USER, [Y, ADDR.PERIPHERY], [ev(Y, USER, BOT, 3n * E8)]) },                                 // a tiny Y fee (worth ~0.03 KOIN): converted too
+    { seq_num: '0', trx: tx(USER, [xfer(ADDR.KOIN, USER, BOT, 100000000n), ADDR.PERIPHERY], [ev(ADDR.KOIN, USER, BOT, 100000000n)]) }, // 1 KOIN fee
+    { seq_num: '1', trx: tx(USER, [xfer(X, USER, BOT, 2000n * E8), ADDR.PERIPHERY], [ev(X, USER, BOT, 2000n * E8)]) },              // 2000 X fee
+    { seq_num: '2', trx: tx(BOT, [ADDR.PERIPHERY], [ev(ADDR.KOIN, ADDR.PERIPHERY, BOT, 50n * E8)]) },                                // the bot's own loop: not a fee
+    { seq_num: '3', trx: tx(USER, [xfer(ADDR.KOIN, USER, BOT, 7n * E8)], [ev(ADDR.KOIN, USER, BOT, 7n * E8)]) },                     // a plain gift, no swap: not a fee
+    { seq_num: '4', trx: tx(USER, [xfer(Y, USER, BOT, 3n * E8), ADDR.PERIPHERY], [ev(Y, USER, BOT, 3n * E8)]) },                    // a tiny Y fee (worth ~0.03 KOIN): converted too
+    { seq_num: '5', trx: tx(USER, [ADDR.PERIPHERY], [ev(ADDR.KOIN, USER, BOT, 900n * E8)]) },                                        // an event with no transfer operation: not a fee
   ];
   chain.accountHistory = async (a, seq) => chain.history.filter(v => +v.seq_num >= (seq || 0));
   chain.balance = async t => (t === X ? 5000n * E8 : t === Y ? 3n * E8 : 1000n * E8); // the bot holds more X than the fee: only the fee is sold
   chain.reserves = async () => ({ a: 100000n * E8, b: 10000n * E8 });   // X:KOIN = 10:1
   chain.token0 = async id => (id === 'PAIRY' ? Y : X);
   const bot = new Bot(cfg({ live: true }), { chain, dataDir: tmp(), notifier, signer: fakeSigner });
-  bot.live = true; bot.address = BOT;
+  bot.live = true; bot.address = BOT; bot.guardOn = true;
   bot._fetchPairs = async () => [{ id: 'PAIRX', t0: X, t1: 'koin', r0: 100000, r1: 10000, usd: 5000, feeBps: 25 }, { id: 'PAIRY', t0: Y, t1: 'koin', r0: 100000, r1: 10000, usd: 5000, feeBps: 25 }];
   bot._fetchListed = async () => new Set([X, Y]);
   bot._priceBook = async () => new Map([[ADDR.KOIN, 0.015], [X, 0.0015]]);
   await bot.aggCheck();
-  assert.strictEqual(bot.agg.seq, 5);
+  assert.strictEqual(bot.agg.seq, 6);
+  const fees = require('fs').readFileSync(require('path').join(bot.dataDir, 'ledger.jsonl'), 'utf8').trim().split('\n').map(JSON.parse).filter(r => r.kind === 'agg-fee');
+  assert.deepStrictEqual(fees.map(r => [r.token, r.amount]), [[ADDR.KOIN, String(1n * E8)], [X, String(2000n * E8)], [Y, String(3n * E8)]], 'only real transfer operations next to a swap count (not the gift, not the bare event)');
   assert.strictEqual(chain.sent.length, 1, 'one conversion transaction for both tokens');
   const swaps = chain.sent[0].filter(o => o.kind === 'swap');
   assert.strictEqual(swaps.length, 2, 'X and the tiny Y fee converted together');
@@ -498,4 +507,22 @@ test('aggregator fees: KOIN fees count as earned; other tokens are converted to 
   // a second check reads only new history and sends nothing
   bot.lastAgg = 0; await bot.aggCheck();
   assert.strictEqual(chain.sent.length, 1);
+});
+
+test('aggregator fees: with the Bot Guard off, listed fee tokens wait (never converted); untrusted entries already on file are dropped', async () => {
+  const { utils } = require('koilib');
+  const BOT = fakeSigner.getAddress(), X = '1XtokenXXXXXXXXXXXXXXXXXXXXXXXXXXX', BAD = '1ZtokenZZZZZZZZZZZZZZZZZZZZZZZZZZZ';
+  const chain = mockChain();
+  chain.accountHistory = async () => [];
+  chain.balance = async () => 5000n * E8;
+  const dir = tmp();
+  require('fs').writeFileSync(require('path').join(dir, 'agg-fees.json'), JSON.stringify({ seq: 0, owed: { [X]: String(10n * E8), [BAD]: String(10n * E8) } }));
+  const bot = new Bot(cfg({ live: true }), { chain, dataDir: dir, notifier, signer: fakeSigner });
+  bot.live = true; bot.address = BOT; bot.guardOn = false;
+  bot._fetchPairs = async () => [{ id: 'PAIRX', t0: X, t1: 'koin', r0: 100000, r1: 10000, usd: 5000, feeBps: 25 }];
+  bot._fetchListed = async () => new Set([X]);
+  await bot.aggCheck();
+  assert.strictEqual(chain.sent.length, 0, 'nothing signed while the Guard is off');
+  assert.ok(bot.agg.owed[X], 'the listed fee token is kept for later');
+  assert.strictEqual(bot.agg.owed[BAD], undefined, 'an untrusted token on file is dropped, never converted');
 });
