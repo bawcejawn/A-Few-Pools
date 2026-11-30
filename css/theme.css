@@ -1,7 +1,7 @@
 /* A Few Pools look: loaded last on every page, so it overrides the older per-page styles.
    Bigger, easier-to-read type and a violet brand colour (distinct from KoinDX's teal). */
 :root{
-  --bg:#0c0e13;--panel:#141720;--line:#252a37;--ink:#f1f2f6;--mute:#a2a8b8;
+  --bg:#0c0e13;--panel:#141720;--line:#252a37;--ink:#f4f5f8;--mute:#b4bac8;
   --acc:#9b87ff;          /* links, focus, brand */
   --brand:#7c5cff;        /* primary buttons */
   --brand2:#5f7bff;
@@ -9,22 +9,25 @@
 }
 [hidden]{display:none!important}
 html{-webkit-text-size-adjust:100%}
-body{font-size:16px;line-height:1.55;background:var(--bg)}
+body{font-size:17px;line-height:1.55;background:var(--bg)}
 h1{font-size:30px;letter-spacing:-.2px}
-h1 small{font-size:14.5px}
+h1 small{font-size:15.5px}
+h3{font-size:19px}
 .secHead h2{font-size:24px}
-.secHead p{font-size:15px}
+.secHead p{font-size:16px}
 .panel{background:var(--panel);border-color:var(--line);border-radius:12px;padding:16px 18px}
-table{font-size:14.5px}
-th{font-size:13.5px;color:var(--mute)}
+table{font-size:16px}
+th{font-size:14.5px;color:var(--mute)}
 th,td{padding:8px 10px}
-.status,.hint,.field label,.kv span,.foot{font-size:14px}
-.kv b{font-size:14.5px}
+.status,.hint,.field label,.kv span,.foot,.note{font-size:15px}
+.kv b{font-size:16px}
+.hint button,.link{font-size:15px}
 .stat b{font-size:24px}
-.stat span{font-size:13px}
+.stat span{font-size:14px}
+.stat b{font-size:26px}
 
 /* buttons */
-.btn{border-radius:10px;font-size:15px;min-height:44px;background:#1d2130;border-color:#2e3446}
+.btn{border-radius:10px;font-size:16px;min-height:46px;background:#1d2130;border-color:#2e3446}
 .btn:hover:not(:disabled){border-color:#4b5470}
 .btn.primary{background:linear-gradient(135deg,var(--brand),var(--brand2));border:0;color:#fff;font-weight:600;letter-spacing:.2px;box-shadow:0 6px 18px rgba(124,92,255,.25)}
 .btn.primary:hover:not(:disabled){background:linear-gradient(135deg,#8d72ff,#7290ff)}
@@ -33,13 +36,23 @@ th,td{padding:8px 10px}
 input[type=range]{accent-color:var(--brand)}
 
 /* form fields */
-.inrow input,.inrow select{font-size:18px;border-radius:10px;border-color:#2a3040;background:#0f1218}
+.inrow input,.inrow select{font-size:19px;border-radius:10px;border-color:#2a3040;background:#0f1218}
 .field label{color:#b9bfcd}
-.tabs button{font-size:14.5px;padding:7px 14px;border-radius:9px}
+.tabs button{font-size:15.5px;padding:7px 14px;border-radius:9px}
 .tabs button.on{background:#262b3c;color:#fff}
-.feeTag{background:#211c3d;color:#c4b8ff;font-size:12.5px}
+.feeTag{background:#211c3d;color:#c4b8ff;font-size:13.5px}
 
 /* site menu */
 .siteNav .brand i{background:linear-gradient(135deg,var(--brand),var(--brand2))}
-.siteNav .links a{font-size:15px}
+.siteNav .links a{font-size:16px}
+.siteNav .brand{font-size:17px}
+.siteFoot{font-size:14px}
 .siteNav .links a[aria-current=page]{background:#231f3d;color:#fff}
+
+/* chart toolbar, liquidity switch, wallet bar */
+.tvBar select,.tvGrp button,.tvBtn,.seg button{font-size:15px}
+.tvInfo,.tvLegend{font-size:15px}
+.wBal b{font-size:17px}.wBal span{font-size:12.5px}
+.wTop{font-size:15px}
+.hstat{font-size:15px}.hstat b{font-size:17px}
+.legend{font-size:15px}

@@ -70,7 +70,7 @@
 
   // ---------------- Pool chart (candles, volume, simple drawing tools) ----------------
   let chart = null, candles = null, volume = null, CH = { rows: null, at: 0 }, invert = false, drawn = false, busy = false;
-  let tf = 3600, tool = 'none', pending = null, drawings = { h: [], t: [] }, drawnObjs = [];
+  let tf = 900, tool = 'none', pending = null, drawings = { h: [], t: [] }, drawnObjs = [];
   const LS = window.localStorage;
   const drawKey = () => `afp-draw:${A().wallet || 'guest'}:${$('chPool').value}:${invert ? 'inv' : 'n'}`;
   const loadDrawings = () => { try { drawings = JSON.parse(LS.getItem(drawKey()) || 'null') || { h: [], t: [] }; } catch (e) { drawings = { h: [], t: [] }; } };
@@ -107,17 +107,17 @@
   function fillChartSelect() {
     const sel = $('chPool'); if (!sel) return;
     const keys = A().pools.map(p => `${p.A}/${p.B}`);
-    const cur = keys.includes(sel.value) ? sel.value : keys[0];
+    const cur = keys.includes(sel.value) ? sel.value : (keys.find(k => k === 'KOIN/vUSDC' || k === 'vUSDC/KOIN') || keys[0]);
     const html = keys.map(k => `<option ${k === cur ? 'selected' : ''}>${k}</option>`).join('');
     if (sel.dataset.h !== html) { sel.innerHTML = html; sel.dataset.h = html; }
   }
   function ensureChart() {
     if (chart) return;
     chart = LightweightCharts.createChart($('chart'), {
-      layout: { background: { color: '#11141b' }, textColor: '#a2a8b8', fontFamily: 'Geist, system-ui, sans-serif', fontSize: 13 },
+      layout: { background: { color: '#11141b' }, textColor: '#a2a8b8', fontFamily: 'Geist, system-ui, sans-serif', fontSize: 14 },
       grid: { vertLines: { color: '#1b1f2a' }, horzLines: { color: '#1b1f2a' } },
       rightPriceScale: { borderColor: '#252a37', scaleMargins: { top: 0.08, bottom: 0.25 } },
-      timeScale: { borderColor: '#252a37', timeVisible: true, secondsVisible: false, rightOffset: 6 },
+      timeScale: { borderColor: '#252a37', timeVisible: true, secondsVisible: false, rightOffset: 4, barSpacing: 10, minBarSpacing: 4 },
       crosshair: { mode: LightweightCharts.CrosshairMode.Normal, vertLine: { color: '#5f6680', labelBackgroundColor: '#7c5cff' }, horzLine: { color: '#5f6680', labelBackgroundColor: '#7c5cff' } },
       autoSize: true,
     });
@@ -202,11 +202,22 @@
         const c = bars.get(bucket); if (c) c.vol += v; else bars.set(bucket, { time: bucket, open: prev, high: prev, low: prev, close: prev, vol: v, pendingVol: true });
       }
     }
-    const data = [...bars.values()].filter(c => c.open != null).sort((x, y) => x.time - y.time);
+    let data = [...bars.values()].filter(c => c.open != null).sort((x, y) => x.time - y.time);
+    // empty periods become flat candles at the last price, so time is even and a few trades don't fill the screen
+    if (data.length) {
+      const filled = [], end = Math.floor(Date.now() / 1000 / tf) * tf, start = Math.max(data[0].time, end - tf * 400);
+      let i = 0, last = null;
+      while (i < data.length && data[i].time < start) last = data[i++].close;
+      for (let t = start; t <= end; t += tf) {
+        if (i < data.length && data[i].time === t) { last = data[i].close; filled.push(data[i++]); }
+        else if (last != null) filled.push({ time: t, open: last, high: last, low: last, close: last, vol: 0 });
+      }
+      data = filled;
+    }
     candles.setData(data.map(({ time, open, high, low, close }) => ({ time, open, high, low, close })));
     volume.setData(data.map(c => ({ time: c.time, value: c.vol, color: c.close >= c.open ? 'rgba(47,208,138,.35)' : 'rgba(255,93,108,.35)' })));
     LAST = data.length ? data[data.length - 1] : null; legend(null);
-    if (!drawn) chart.timeScale().fitContent();
+    if (!drawn) { const n = data.length; if (n > 90) chart.timeScale().setVisibleLogicalRange({ from: n - 90, to: n + 3 }); else chart.timeScale().fitContent(); }
     drawn = true;
     loadDrawings(); paintDrawings();
     const last = LAST ? LAST.close : 0;
