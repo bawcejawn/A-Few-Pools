@@ -107,7 +107,12 @@ class Bot {
   // With the Bot Guard on: a one-time guard allowance (nothing else can move the bot's tokens).
   // Without it: an exact-amount approve on the token.
   async spendOp(token, spender, to, value) {
-    if (this.guardOn) return this.chain.guardAllowanceOp(this.address, token, spender, to, value);
+    // KOIN asks the bot's Bot Guard, which takes a one-shot allowance. Other tokens (vUSDC, vETH, vUSDT...)
+    // check their own approve list first and refuse a contract caller otherwise ("from has not authorized
+    // transfer"), so for them it's an exact-amount approve to the one contract, inside the same transaction:
+    // the swap uses all of it, and if anything fails the approve is undone with the rest.
+    const isKoin = token === 'koin' || token === ADDR.KOIN;
+    if (this.guardOn && isKoin) return this.chain.guardAllowanceOp(this.address, token, spender, to, value);
     return this.chain.approveOp(token, this.address, value, spender);
   }
 

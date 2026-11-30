@@ -345,10 +345,12 @@
     if (!window.kondor) throw new Error('The Kondor connector did not load. Refresh and try again.');
     const accounts = await withTimeout(kondor.getAccounts(), 120000, 'Kondor did not respond. Install or unlock Kondor, then try again.');
     if (!accounts || !accounts.length) throw new Error('No Kondor accounts were shared with this page.');
-    const list = accounts.map(a => ({ address: a.address, name: a.name || '' }));
+    // add to the accounts already shared (Kondor may share one account per request)
+    const list = loadAccts();
+    for (const a of accounts) if (!list.some(x => x.address === a.address)) list.push({ address: a.address, name: a.name || '' });
     saveAccts(list);
-    const keep = list.find(a => a.address === W.address);
-    await useAccount(keep ? keep.address : list[0].address);
+    // switch to the account Kondor just shared (the newest one), so "Accounts" also works as "switch"
+    await useAccount(accounts[accounts.length - 1].address);
     toast(list.length > 1 ? `${list.length} accounts shared. Pick one from the list at the top.` : 'Wallet connected: ' + short(W.address), 'ok');
   }
   async function useAccount(addr) {

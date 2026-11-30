@@ -85,10 +85,12 @@
       accounts = await withTimeout(kondor.getAccounts(), 120000, 'Kondor did not respond. Install or unlock the Kondor extension, then try again.');
     } finally { clearTimeout(hint); }
     if (!accounts || !accounts.length) throw new Error('No Kondor accounts were shared with this page.');
-    const list = accounts.map(a => ({ address: a.address, name: a.name || '' }));
+    // add to the accounts already shared (Kondor may share one account per request)
+    const list = loadAccts();
+    for (const a of accounts) if (!list.some(x => x.address === a.address)) list.push({ address: a.address, name: a.name || '' });
     saveAccts(list);
-    let address = (list.find(a => a.address === W.address) || {}).address || list[0].address;
-    if (!W.address && list.length > 1) {
+    let address = accounts[accounts.length - 1].address;
+    if (!W.address && accounts.length > 1) {
       address = await pickAccount(accounts);
       if (!address) return;
     }

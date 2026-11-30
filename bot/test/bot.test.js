@@ -407,3 +407,15 @@ test('a loop the chain refuses is parked, so the bot moves on instead of retryin
     assert.strictEqual(bot.stats.loops, 0);
   } finally { global.fetch = origFetch; }
 });
+
+test('with the Bot Guard on, KOIN uses the guard allowance and other tokens an exact approve to that one contract', async () => {
+  const chain = mockChain();
+  chain.guardAllowanceOp = async (bot, token, caller, to, value) => ({ guard: { token, caller, value } });
+  chain.approveOp = async (t, o, v, sp) => ({ approve: [t, v, sp] });
+  const bot = new Bot(cfg({ mode: 'live' }), { chain, dataDir: tmp(), notifier, signer: fakeSigner });
+  bot.address = fakeSigner.getAddress(); bot.guardOn = true;
+  const k = await bot.spendOp(ADDR.KOIN, 'POOL', 'POOL', 5n);
+  const v = await bot.spendOp('1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj', 'POOL', 'POOL', 7n);
+  assert.ok(k.guard, 'KOIN: guard allowance');
+  assert.deepStrictEqual(v.approve, ['1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj', 7n, 'POOL'], 'vUSDC: exact approve to the pool');
+});
