@@ -41,13 +41,22 @@
 
   // ---------- markets ----------
   let M = null; // { pools: {koinos: [...], ethereum: [...]}, price: {assetKey: usd}, gasGwei, ethUsd, at }
-  const getJson = async (u, opts) => { const r = await fetch(u, opts); if (!r.ok) throw new Error(u.split('/')[2] + ' ' + r.status); return r.json(); };
+  // each request gets 3 tries (rate limits and brief outages show up in browsers as "Failed to fetch")
+  const getJson = async (u, opts) => {
+    let err;
+    for (let i = 0; i < 3; i++) {
+      try { const r = await fetch(u, opts); if (r.ok) return await r.json(); err = new Error(u.split('/')[2] + ' ' + r.status); }
+      catch (e) { err = new Error(u.split('/')[2] + ' unreachable'); }
+      await new Promise(res => setTimeout(res, 800 * (i + 1)));
+    }
+    throw err;
+  };
 
   async function koinosPools() {
     const out = [];
     const norm = id => (id === 'koin' ? KOIN : id);
     for (let pg = 1; pg < 12; pg++) {
-      const j = await getJson(`https://api.koindx.com/v2/pairs?pageSize=100&page=${pg}`);
+      let j; try { j = await getJson(`https://api.koindx.com/v2/pairs?pageSize=100&page=${pg}`); } catch (e) { if (pg === 1) console.warn('KoinDX', e); break; }
       for (const p of j.result || []) {
         const r0 = +p.reserve0, r1 = +p.reserve1;
         if (!(r0 > 0 && r1 > 0) || +p.reserveUSD < 20) continue;
@@ -110,7 +119,19 @@
   }
 
   async function loadMarkets() {
-    const [kp, em, g] = await Promise.all([koinosPools(), ethereumMarkets(), gasGwei()]);
+    // one source failing must not blank the page: keep the last good data for that source, or skip it
+    const [kr, er, gr] = await Promise.allSettled([koinosPools(), ethereumMarkets(), gasGwei()]);
+    let kp = kr.status === 'fulfilled' && kr.value.length ? kr.value : (M ? M.pools.koinos : []);
+    let em = er.status === 'fulfilled' ? er.value : (M ? M.em : null);
+    const g = gr.status === 'fulfilled' ? gr.value : 3;
+    if (!kp.length && !em) throw new Error('price sources unreachable');
+    const ethDown = !em;
+    if (!em) {
+      // no Ethereum data: Koinos-only results; ETH priced from the Koinos vETH market
+      const spot0 = (x, y) => { const p = kp.filter(q => (q.a === x && q.b === y) || (q.a === y && q.b === x)).sort((m, n) => n.usd - m.usd)[0]; return p ? (p.a === x ? p.rb / p.ra : p.ra / p.rb) : 0; };
+      const k = spot0(KOIN, KT.vUSDT) || 0.015;
+      em = { pools: [], price: { ETH: spot0(KT.vETH, KT.vUSDT) || spot0(KT.vETH, KOIN) * k || 2000, USDT: 1, USDC: 1, vKOIN: k } };
+    }
     // USD prices on Koinos from the deepest KOIN/vUSDT pool (vUSDT counted at $1)
     const deepest = kp.filter(p => (p.a === KOIN && p.b === KT.vUSDT) || (p.b === KOIN && p.a === KT.vUSDT)).sort((x, y) => y.usd - x.usd)[0];
     const koinUsd = deepest ? (deepest.a === KOIN ? deepest.rb / deepest.ra : deepest.ra / deepest.rb) : em.price.vKOIN;
@@ -119,7 +140,7 @@
       'k:KOIN': koinUsd, 'k:vUSDT': 1, 'k:vUSDC': spot(KT.vUSDC, KOIN) * koinUsd || 1, 'k:vETH': spot(KT.vETH, KOIN) * koinUsd || em.price.ETH,
       'e:vKOIN': em.price.vKOIN, 'e:ETH': em.price.ETH, 'e:USDT': em.price.USDT, 'e:USDC': em.price.USDC,
     };
-    M = { pools: { koinos: kp, ethereum: em.pools }, price, gasGwei: g, ethUsd: em.price.ETH, at: Date.now() };
+    M = { pools: { koinos: kp, ethereum: em.pools }, price, gasGwei: g, ethUsd: em.price.ETH, at: Date.now(), em: ethDown ? (M && M.em) : em, ethDown, koinosDown: kr.status !== 'fulfilled' };
     return M;
   }
 
@@ -289,7 +310,7 @@
   // ---------- page ----------
   // You say: which token (KOIN, ETH, USDT or USDC), buy or sell, how much, and which network you're on. Results stay on your network (instant, no
   // bridge) unless you tick "also check the other network". Each result is a card with one Swap button.
-  let SIDE = 'buy', NET = 'koinos', OTHER = false, LAST = [], TOK = 'KOIN';
+  let SIDE = 'buy', NET = 'koinos', OTHER = false, LAST = [], TOK = 'KOIN', RETRY = null;
   // the four tokens Vortex bridges: [its Koinos asset, its Ethereum asset], and a starting amount
   const FAM = { KOIN: ['k:KOIN', 'e:vKOIN'], ETH: ['k:vETH', 'e:ETH'], USDT: ['k:vUSDT', 'e:USDT'], USDC: ['k:vUSDC', 'e:USDC'] };
   const START = { KOIN: '1000', ETH: '0.1', USDT: '100', USDC: '100' };
@@ -313,7 +334,7 @@
     if (!(amt > 0)) { out.innerHTML = `<p class="mute">Enter how much ${esc(A[FAM[TOK][NET === 'koinos' ? 0 : 1]].sym)}.</p>`; return; }
     out.innerHTML = '<p class="mute">Finding the best price…</p>';
     try { if (!M || Date.now() - M.at > 60e3) await loadMarkets(); }
-    catch (e) { out.innerHTML = `<p class="warn">Couldn't load prices right now (${esc(e.message)}). Try again in a minute.</p>`; return; }
+    catch (e) { if (!M) { out.innerHTML = `<p class="warn">Couldn't load prices right now (${esc(e.message)}). Trying again in 20 seconds…</p>`; clearTimeout(RETRY); RETRY = setTimeout(go, 20e3); return; } }
     const koinKey = FAM[TOK][NET === 'koinos' ? 0 : 1], K = A[koinKey];
     const others = ASSETS.map(a => a.key).filter(k => !FAM[TOK].includes(k) && (A[k].chain === NET || OTHER));
     const res = [];
@@ -324,7 +345,8 @@
     // exact Uniswap prices for any Ethereum vKOIN step
     for (let i = 0; i < res.length; i++) res[i] = await refine(res[i], SIDE === 'buy' ? 'want' : 'have', amt);
     for (let i = res.length - 1; i >= 0; i--) if (!res[i]) res.splice(i, 1);
-    if (!res.length) { out.innerHTML = '<p class="mute">No route right now. Try a smaller amount.</p>'; return; }
+    const down = M.ethDown ? '<p class="status small">Ethereum prices are unavailable right now, so only Koinos routes are shown. They come back on their own.</p>' : '';
+    if (!res.length) { out.innerHTML = (M.ethDown && (NET === 'ethereum' || OTHER) ? down : '<p class="mute">No route right now. Try a smaller amount.</p>'); return; }
     const val = r => (SIDE === 'buy' ? -r.usdIn : r.usdOut);
     res.sort((x, y) => val(y) - val(x));
     LAST = res;
@@ -342,7 +364,7 @@
     const hint = !OTHER ? `<p class="status">Only ${CHAIN[NET]} is shown (instant, no bridging). <button type="button" class="linkish" id="rMore">Also check ${CHAIN[NET === 'koinos' ? 'ethereum' : 'koinos']}</button> — sometimes cheaper, but it needs the Vortex bridge (about 15 minutes).</p>` : '';
     out.innerHTML = `<p class="rhead">${SIDE === 'buy' ? 'Buy' : 'Sell'} <b>${fmt(amt)} ${K.sym}</b> on ${CHAIN[NET]}</p>
       ${res.slice(0, OTHER ? 6 : 3).map(card).join('')}${hint}<div id="rRun"></div>
-      <p class="status small">Prices right now (${new Date(M.at).toLocaleTimeString()}). Ethereum amounts are estimates; Uniswap shows the exact amount before you confirm.</p>`;
+      ${down}<p class="status small">Prices right now (${new Date(M.at).toLocaleTimeString()}). Ethereum amounts are estimates; Uniswap shows the exact amount before you confirm.</p>`;
     for (const b of out.querySelectorAll('.rswap')) b.onclick = () => run(LAST[+b.dataset.i]);
     const more = $('rMore'); if (more) more.onclick = () => { OTHER = true; $('rOther').checked = true; go(); };
   }
