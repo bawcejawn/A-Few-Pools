@@ -53,7 +53,7 @@
     const C = window.POOLS_CONFIG || {};
     if (!C.contract) return;
     try {
-      const provider = new Provider([C.rpc]);
+      const provider = new Provider([...new Set([C.rpc, 'https://api.koinos.io', 'https://api.koinosblocks.com'])]);
       const pool = new Contract({ id: C.contract, abi: POOL_ABI, provider });
       const T = Object.fromEntries(C.tokens.map(t => [t.sym, t]));
       const sym = id => (C.tokens.find(t => t.id === id) || {}).sym || id.slice(0, 6);

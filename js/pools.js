@@ -10,7 +10,8 @@
   if (qs.get('rpc')) CFG.rpc = qs.get('rpc');
   const CONTRACT = (CFG.contract || '').trim();
 
-  const provider = new Provider([CFG.rpc]);
+  // a second public node: when one is busy or limits requests, koilib moves to the next
+  const provider = new Provider([...new Set([CFG.rpc, 'https://api.koinos.io', 'https://api.koinosblocks.com'])]);
   const T = {}; for (const t of CFG.tokens) T[t.sym] = t;
   const bySym = s => T[s], byId = id => CFG.tokens.find(t => t.id === id);
   const token = sym => new Contract({ id: T[sym].id, abi: TOKEN_ABI, provider });

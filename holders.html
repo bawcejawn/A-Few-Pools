@@ -47,7 +47,7 @@ td.what{text-align:left}
 </style>
 </head>
 <body>
-<script src="js/site-nav.js?v=202611300330"></script>
+<script src="js/site-nav.js?v=202611300345"></script>
 <div class="top">
 <header>
   <h1 id="title">Token holders<small>Every account holding each token in A Few Pools, built from the chain</small></h1>
@@ -116,7 +116,7 @@ td.what{text-align:left}
   async function ownPools(tokenSym) {
     const C = (CFG.contract || '').trim(); if (!C || !window.Contract) return;
     try {
-      const provider = new Provider([CFG.rpc || 'https://api.koinos.io']);
+      const provider = new Provider([...new Set([CFG.rpc || 'https://api.koinos.io', 'https://api.koinosblocks.com'])]);
       const pool = new Contract({ id: C, abi: POOL_ABI, provider });
       const others = INDEX.filter(t => t.token !== TOKEN);
       const found = [];

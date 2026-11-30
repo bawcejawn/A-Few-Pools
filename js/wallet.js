@@ -11,7 +11,7 @@
   const REGEN_DAYS = 5;    // Koinos mana fully recharges over about 5 days
   const contractAddr = id => id === 'koin' ? KOIN : id === 'vhp' ? VHP : id;
 
-  const provider = new Provider(['https://api.koinos.io']);
+  const provider = new Provider(['https://api.koinos.io', 'https://api.koinosblocks.com']);
   const periphery = new Contract({ id: PERIPHERY, abi: PERIPHERY_ABI, provider });
   const token = id => new Contract({ id: contractAddr(id), abi: TOKEN_ABI, provider });
   const plainAbis = JSON.parse(JSON.stringify({ [PERIPHERY]: PERIPHERY_ABI, [KOIN]: TOKEN_ABI, [VHP]: TOKEN_ABI, [VHP_PAIR]: TOKEN_ABI }));
