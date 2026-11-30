@@ -120,7 +120,10 @@
       timeScale: { borderColor: '#252a37', timeVisible: true, secondsVisible: false, rightOffset: 4, barSpacing: 10, minBarSpacing: 4 },
       crosshair: { mode: LightweightCharts.CrosshairMode.Normal, vertLine: { color: '#5f6680', labelBackgroundColor: '#7c5cff' }, horzLine: { color: '#5f6680', labelBackgroundColor: '#7c5cff' } },
       autoSize: true,
+      // your local time (the library defaults to UTC)
+      localization: { timeFormatter: t => new Date(t * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) },
     });
+    chart.applyOptions({ timeScale: { tickMarkFormatter: (t, type) => { const d = new Date(t * 1000); return type < 3 ? d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); } } });
     candles = chart.addCandlestickSeries({ upColor: '#2fd08a', downColor: '#ff5d6c', borderVisible: false, wickUpColor: '#2fd08a', wickDownColor: '#ff5d6c', priceFormat: { type: 'price', precision: 8, minMove: 0.00000001 } });
     volume = chart.addHistogramSeries({ priceScaleId: 'vol', priceFormat: { type: 'volume' }, color: '#2a3145', lastValueVisible: false, priceLineVisible: false });
     chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } });
