@@ -70,7 +70,7 @@
 
   // ---------------- Pool chart (candles, volume, simple drawing tools) ----------------
   let chart = null, candles = null, volume = null, CHS = {}, invert = false, drawn = false, busy = false;
-  let tf = 900, tool = 'none', pending = null, drawings = { h: [], t: [] }, drawnObjs = [];
+  let userPicked = false, tf = 900, tool = 'none', pending = null, drawings = { h: [], t: [] }, drawnObjs = [];
   const LS = (() => { try { return window.localStorage; } catch (e) { return { getItem: () => null, setItem: () => {} }; } })();
   const drawKey = () => `afp-draw:${A().wallet || 'guest'}:${$('chPool').value}:${invert ? 'inv' : 'n'}`;
   const loadDrawings = () => { try { drawings = JSON.parse(LS.getItem(drawKey()) || 'null') || { h: [], t: [] }; } catch (e) { drawings = { h: [], t: [] }; } };
@@ -130,7 +130,9 @@
     const sel = $('chPool'); if (!sel) return;
     const keys = A().pools.map(p => `${p.A}/${p.B}`), m = marketPair();
     if (m) keys.unshift(MKT);
-    const cur = keys.includes(sel.value) ? sel.value : keys[0];
+    // the market chart opens first, as soon as KoinDX's data is in (until you pick another chart yourself)
+    const cur = !userPicked && m ? MKT : keys.includes(sel.value) ? sel.value : keys[0];
+    if (sel.value && cur !== sel.value) drawn = false;
     const label = k => (k === MKT ? `KOIN market price (KoinDX KOIN/${m.B})` : `${k} · A Few Pools`);
     const html = keys.map(k => `<option value="${k}" ${k === cur ? 'selected' : ''}>${label(k)}</option>`).join('');
     if (sel.dataset.h !== html) { sel.innerHTML = html; sel.dataset.h = html; }
@@ -262,7 +264,7 @@
   document.addEventListener('DOMContentLoaded', () => {
     const go = () => { if (!window.AFP) return setTimeout(go, 300); let lastKey = ''; A().onRefresh.push(() => { renderPositions(); fillChartSelect(); if (!drawn) renderChart(); else if (chart && $('chPool').value && drawKey() !== lastKey) { lastKey = drawKey(); loadDrawings(); paintDrawings(); } }); renderChart(); };
     go();
-    $('chPool') && ($('chPool').onchange = () => { drawn = false; renderChart(); });
+    $('chPool') && ($('chPool').onchange = () => { userPicked = true; drawn = false; renderChart(); });
     $('chFlip') && ($('chFlip').onclick = () => { invert = !invert; drawn = false; renderChart(); });
     for (const b of document.querySelectorAll('#chTf button')) b.onclick = () => { tf = +b.dataset.tf; for (const x of document.querySelectorAll('#chTf button')) x.classList.toggle('on', x === b); drawn = false; renderChart(); };
     for (const b of document.querySelectorAll('#chTools button')) b.onclick = () => {
@@ -273,7 +275,7 @@
       if (t === 'trend' && tool === 'trend') $('chNote').textContent = 'Click the first point';
       if (t === 'hline' && tool === 'hline') $('chNote').textContent = 'Click a price level';
     };
-    document.addEventListener('click', e => { const tr = e.target.closest('#pBody tr'); if (!tr || !$('chPool')) return; const k = tr.firstElementChild && tr.firstElementChild.textContent.replace(/\s/g, ''); if ([...$('chPool').options].some(o => o.value === k)) { $('chPool').value = k; renderChart(); $('charts').scrollIntoView({ behavior: 'smooth', block: 'start' }); } });
+    document.addEventListener('click', e => { const tr = e.target.closest('#pBody tr'); if (!tr || !$('chPool')) return; const k = tr.firstElementChild && tr.firstElementChild.textContent.replace(/\s/g, ''); if ([...$('chPool').options].some(o => o.value === k)) { userPicked = true; $('chPool').value = k; drawn = false; renderChart(); $('charts').scrollIntoView({ behavior: 'smooth', block: 'start' }); } });
     setInterval(() => { if (document.visibilityState === 'visible') renderChart(); }, 60e3);
   });
 })();
