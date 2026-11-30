@@ -211,7 +211,13 @@ function makeChain(rpcUrls, verifyUrls = []) {
     // Sign and send ops as one transaction, then wait for the block.
     // rc_limit is only a ceiling: the chain charges what the transaction really uses. 4-hop loops with the
     // Bot Guard need more than a plain swap, so allow up to 50 KOIN of mana (or what the bot has).
-    async send(signer, ops, maxManaRaw = 5000000000n) {
+    // one transaction at a time from this bot: two sent together (a loop while a fee claim is still pending)
+    // would pick the same nonce and the second is refused ("invalid account nonce")
+    send(signer, ops, maxManaRaw) {
+      const run = this._queue = (this._queue || Promise.resolve()).catch(() => {}).then(() => this._send(signer, ops, maxManaRaw));
+      return run;
+    },
+    async _send(signer, ops, maxManaRaw = 5000000000n) {
       const owner = signer.getAddress();
       const rc = await api.mana(owner);
       // never reserve more than half the mana for one transaction, so the next one (e.g. sending VHP to the
@@ -234,4 +240,4 @@ function loadSigner(wif) {
   return Signer.fromWif(wif.trim());
 }
 
-module.exports = { TRANSPORT, encodeTransfer, GUARD_ABI, resilient, TRANSPORT, makeChain, loadSigner, ADDR, LoopCore: globalThis.LoopCore, isOwn, ownParts, contractAddr };
+module.exports = { TRANSPORT, encodeTransfer, GUARD_ABI, resilient, makeChain, loadSigner, ADDR, LoopCore: globalThis.LoopCore, isOwn, ownParts, contractAddr };

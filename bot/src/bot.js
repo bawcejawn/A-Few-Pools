@@ -331,6 +331,8 @@ class Bot {
       catch (e) {
         const msg = String(e && e.message ? e.message : e);
         if (TRANSPORT.test(msg)) throw e;
+        // a clash with another of the bot's own transactions, not a problem with the loop: try again next block
+        if (/nonce/i.test(msg)) { this.log('loop waits a block (another bot transaction was still pending)'); return; }
         // the chain refused it (nothing was sent, no mana used): park this loop and try the next one
         const mins = c.failCooldownMin ?? 30;
         this.badLoops.set(loopKey(l), Date.now() + mins * 60e3);
@@ -480,12 +482,20 @@ class Bot {
     const pools = (await this.chain.ownFees(op.contract, op.pairs || [])).filter(p => p.feesA > 0n || p.feesB > 0n);
     if (!pools.length) return null;
     const usd = pools.reduce((a, p) => a + usdOf(p.tokenA, p.feesA) + usdOf(p.tokenB, p.feesB), 0);
-    const weekly = Date.now() - (this.lastClaim || 0) > 7 * 864e5;
+    // the weekly claim counts from the last claim, or from the first time the bot saw auto-claim on
+    // (not from 1970, which made the very first check claim a few cents)
+    if (!this.lastClaim) {
+      const fp = path.join(this.dataDir, 'fees.json');
+      try { this.lastClaim = JSON.parse(fs.readFileSync(fp, 'utf8')).lastClaim; } catch (e) {}
+      if (!this.lastClaim) { this.lastClaim = Date.now(); try { fs.writeFileSync(fp, JSON.stringify({ lastClaim: this.lastClaim })); } catch (e) {} }
+    }
+    const weekly = Date.now() - this.lastClaim > 7 * 864e5;
     if (usd < (f.claimUsd ?? 1) && !weekly) return null;
     const ops = [];
     for (const p of pools) ops.push(await this.chain.claimOp(op.contract, p.tokenA, p.tokenB, this.address));
     const tx = await this.chain.send(this.signer, ops);
     this.lastClaim = Date.now();
+    try { fs.writeFileSync(path.join(this.dataDir, 'fees.json'), JSON.stringify({ lastClaim: this.lastClaim })); } catch (e) {}
     this.record({ kind: 'fee-claim', usd: +usd.toFixed(2), pools: pools.length, tx: tx.id });
     for (const p of pools) this.addEarned((p.tokenA === ADDR.KOIN ? p.feesA : 0n) + (p.tokenB === ADDR.KOIN ? p.feesB : 0n), 'fees');
     this.log(`CLAIMED owner fees from ${pools.length} pools (~$${usd.toFixed(2)})`, { tx: tx.id });
