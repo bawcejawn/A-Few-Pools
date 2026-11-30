@@ -25,12 +25,12 @@ function readLedger() {
 }
 
 function stats(rows) {
-  const s = { loops: 0, koin: 0, other: {}, viaOwn: 0, refused: 0, buys: 0, koinIn: 0, vhpOut: 0, extraVhp: 0, claims: 0, claimUsd: 0, reinvests: 0, mana: 0 };
+  const s = { loops: 0, koin: 0, other: {}, otherKoin: {}, viaOwn: 0, refused: 0, buys: 0, koinIn: 0, vhpOut: 0, extraVhp: 0, claims: 0, claimUsd: 0, reinvests: 0, mana: 0 };
   for (const r of rows) {
     if (r.kind === 'loop') {
       s.loops++;
       const start = (r.path || [])[0];
-      if (start === 'koin') s.koin += +r.profit || 0; else s.other[start] = (s.other[start] || 0) + (+r.profit || 0);
+      if (start === 'koin') s.koin += +r.profit || 0; else { s.other[start] = (s.other[start] || 0) + (+r.profit || 0); s.otherKoin[start] = (s.otherKoin[start] || 0) + (+r.profitKoinValue || 0); }
       if ((r.venues || []).includes('own')) s.viaOwn++;
       s.mana += +r.manaUsed || 0;
     } else if (r.kind === 'loop-refused') s.refused++;
@@ -45,7 +45,7 @@ function block(title, s) {
   const out = [`  ${title}`];
   out.push(`    Loops done        ${s.loops}${s.viaOwn ? `  (${s.viaOwn} through your pools)` : ''}${s.refused ? `   refused: ${s.refused}` : ''}`);
   out.push(`    KOIN profit       +${n(s.koin)} KOIN`);
-  for (const [t, v] of Object.entries(s.other)) out.push(`    ${(name(t) + ' profit').padEnd(18)}+${n(v)} ${name(t)}`);
+  for (const [t, v] of Object.entries(s.other)) out.push(`    ${(name(t) + ' profit').padEnd(18)}+${n(v)} ${name(t)}${s.otherKoin[t] ? `  (≈ ${n(s.otherKoin[t], 6)} KOIN)` : ''}`);
   if (s.buys) out.push(`    VHP buys          ${s.buys}: ${n(s.koinIn, 2)} KOIN -> ${n(s.vhpOut, 2)} VHP (+${n(s.extraVhp)} VHP over 1:1 burn)`);
   if (s.claims || s.reinvests) out.push(`    Pool owner fees   ${s.claims} claims (~$${n(s.claimUsd, 2)}), ${s.reinvests} reinvested`);
   if (s.mana) out.push(`    Mana used         ${n(s.mana, 1)} (refills by itself)`);

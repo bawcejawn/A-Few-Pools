@@ -387,7 +387,16 @@ class Bot {
     if (l.start === 'koin') this.stats.loopProfit += plan.profit;
     else { this.stats.loopProfitOther = this.stats.loopProfitOther || {}; this.stats.loopProfitOther[l.start] = toK(plan.profit) + (this.stats.loopProfitOther[l.start] || 0); }
     if (l.start === 'koin') this.addEarned(plan.profit, 'loop');
-    this.log(`LOOP ${pathIds.join('>')} [${info.venues.join('+')}]: ${info.amountIn.toFixed(4)} -> ${info.amountOut.toFixed(4)} (+${info.profit.toFixed(4)})`, info.tx ? { tx: info.tx } : undefined);
+    // say what the numbers are in: KOIN, or the start token with its rough KOIN value
+    let unit = 'KOIN';
+    if (l.start !== 'koin') {
+      const sym = l.start === '17t977jJZ7DYKPQsjqtStbpvmde1DditXW' ? 'UP' : l.start.slice(0, 6) + '…';
+      let worth = '';
+      try { const book = await priceBook(); const pk = book.get(ADDR.KOIN), pt = book.get(l.start); if (pk && pt) worth = `, ≈ ${(info.profit * pt / pk).toFixed(6)} KOIN`; } catch (e) {}
+      unit = sym + worth;
+      info.profitKoinValue = worth ? +(info.profit * (await priceBook()).get(l.start) / (await priceBook()).get(ADDR.KOIN)).toFixed(8) : undefined;
+    }
+    this.log(`LOOP ${pathIds.join('>')} [${info.venues.join('+')}]: ${info.amountIn.toFixed(4)} -> ${info.amountOut.toFixed(4)} (+${info.profit.toFixed(4)} ${unit})`, info.tx ? { tx: info.tx } : undefined);
     this.record({ kind: 'loop', ...info, round });
     if (round + 1 < (c.maxRounds ?? 10)) return this.loopCheck(round + 1);
   }
