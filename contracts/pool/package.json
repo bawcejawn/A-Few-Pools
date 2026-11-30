@@ -1,5 +1,5 @@
 {
-  "name": "koin-chart-pool",
+  "name": "a-few-pools-contract",
   "version": "0.1.0",
   "private": true,
   "description": "Owner-created AMM pools on Koinos with a fixed per-pool fee (max 3%) and a 10% owner share.",

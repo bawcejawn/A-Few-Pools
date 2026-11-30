@@ -140,6 +140,7 @@ body.txbusy .btn.primary{cursor:progress}
 </style>
 </head>
 <body>
+<script src="js/site-nav.js?v=202611300300"></script>
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <div class="top">
 <header>
@@ -165,11 +166,11 @@ body.txbusy .btn.primary{cursor:progress}
   </div>
 </div>
 <nav class="nav" aria-label="Sections">
-  <a href="#buy">Buy VHP</a><a href="#loops">Loops</a><a href="#liquidity">Liquidity</a><a href="#crosschain">Cross-chain</a><a href="#chart-sec">Chart</a><a href="#results">Your results</a><a href="pools.html">A Few Pools ↗</a><a href="bot.html">Bot ↗</a>
+  <a href="#buy">Buy VHP</a><a href="#loops">Loops</a><a href="#crosschain">Cross-chain</a><a href="#chart-sec">Chart</a><a href="#results">Your results</a>
   <details class="settings"><summary>Trade settings</summary>
     <div class="setBox">
       <label>Max price slippage <span><input id="setSlip" type="number" min="0.05" max="20" step="0.05">%</span></label>
-      <p class="note">For buys and liquidity: if the price moves more than this before your trade lands, it cancels.</p>
+      <p class="note">For buys: if the price moves more than this before your trade lands, it cancels.</p>
       <label>Loops: keep at least <span><input id="setKeep" type="number" min="0" max="100" step="5">% of profit</span></label>
       <p class="note">A loop cancels unless it returns at least this share of the expected profit. It can never return less than you put in.</p>
     </div>
@@ -248,42 +249,7 @@ body.txbusy .btn.primary{cursor:progress}
   </div>
 </section>
 
-<section class="sec" id="liquidity">
-  <div class="secHead"><h2>Earn fees as a liquidity provider</h2><p>Every swap in the VHP/KOIN pool pays a 0.25% fee, shared by everyone providing liquidity. KoinDX's protocol fee is switched on, so part of that goes to KoinDX.</p></div>
-  <div class="panel">
-    <div class="tiles">
-      <div><b id="lpTvl">—</b><span>Pool size</span></div>
-      <div><b id="lpVol">—</b><span>Swap volume, last 24 h</span></div>
-      <div><b id="lpFees">—</b><span>Fees from those swaps (before KoinDX's cut)</span></div>
-      <div><b id="lpApr">—</b><span>Yearly rate at today's volume (estimate)</span></div>
-      <div><b id="lpMeasured">—</b><span>Measured LP growth (what LPs actually earned, tracked in this browser)</span></div>
-    </div>
-    <div class="arbGrid">
-      <div class="card">
-        <h3>Your position</h3>
-        <p class="note" id="lpConnectNote">Connect Kondor to see your share and add or remove liquidity.</p>
-        <div id="lpMine" hidden>
-          <div class="kv"><span>Your share of the pool</span><b id="lpShare">—</b><span>You hold in the pool</span><b id="lpHold">—</b><span>Your share of fees</span><b id="lpEarn">—</b></div>
-          <div id="lpRemoveRow" hidden>
-            <div class="row"><span class="mute">Remove</span><div class="grp" id="lpRemovePct"><button data-p="25" type="button">25%</button><button data-p="50" class="on" type="button">50%</button><button data-p="75" type="button">75%</button><button data-p="100" type="button">100%</button></div></div>
-            <div class="kv"><span>You'd get back</span><b id="lpRemoveOut">—</b></div>
-            <button class="btn wide" id="lpRemoveBtn" type="button">Remove liquidity</button>
-          </div>
-        </div>
-      </div>
-      <div class="card">
-        <h3>Add liquidity</h3>
-        <form class="calc" onsubmit="return false">
-          <input id="lpAddKoin" type="number" inputmode="decimal" min="0" step="any" placeholder="0" aria-label="KOIN to add">
-          <span>KOIN</span><button type="button" id="lpAddMax">Max</button>
-        </form>
-        <div class="kv" style="margin-top:8px"><span>VHP added with it</span><b id="lpAddNeed">—</b></div>
-        <button class="btn primary wide" id="lpAddBtn" type="button">Add liquidity</button>
-        <p class="note">You deposit KOIN and VHP in the pool's current ratio. Your share earns fees from every swap. If the price moves, the mix you withdraw changes (this is called impermanent loss).</p>
-      </div>
-    </div>
-  </div>
-</section>
+
 
 <section class="sec" id="crosschain">
   <div class="secHead"><h2>Cross-chain price gaps</h2><p>Bridged KOIN (vKOIN) trades on Ethereum, Base and Solana. When its price drifts from native KOIN (<b id="xNative">—</b> on KoinDX), there's a gap you can capture by bridging with <a href="https://vortexbridge.io" target="_blank" rel="noopener">Vortex</a>. This section is a monitor only.</p></div>
@@ -336,8 +302,8 @@ body.txbusy .btn.primary{cursor:progress}
 
 <script src="vendor/koilib-9.4.1.min.js"></script>
 <script src="vendor/kondor-js-0.4.3.min.js"></script>
-<script src="js/abi.js?v=202611300135"></script>
-<script src="js/loopcore.js?v=202611300135"></script>
+<script src="js/abi.js?v=202611300300"></script>
+<script src="js/loopcore.js?v=202611300300"></script>
 <script>
 {
 const PAIR='1NqLghiFRwkXZR7NBFHHiCJkF5gLHyJap1';
@@ -683,10 +649,10 @@ window.KC={get rows(){return rows},get koinUsd(){return koinUsd},rpc,pb,b64,refr
 })();
 }
 </script>
-<script src="js/wallet.js?v=202611300135"></script>
-<script src="js/buy.js?v=202611300135"></script>
-<script src="js/loops.js?v=202611300135"></script>
-<script src="js/lp.js?v=202611300135"></script>
-<script src="js/xchain.js?v=202611300135"></script>
+<script src="js/terms-gate.js?v=202611300300"></script>
+<script src="js/wallet.js?v=202611300300"></script>
+<script src="js/buy.js?v=202611300300"></script>
+<script src="js/loops.js?v=202611300300"></script>
+<script src="js/xchain.js?v=202611300300"></script>
 </body>
 </html>

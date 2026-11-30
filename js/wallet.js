@@ -79,6 +79,7 @@
   }
   async function connect() {
     if (!window.kondor) throw new Error('The Kondor connector did not load. Refresh the page and try again.');
+    if (window.TermsGate && !(await window.TermsGate.connect())) return; // agree to the Terms on every connect
     const hint = setTimeout(() => toast('Waiting for Kondor… Approve the request in the Kondor popup. No popup? Make sure the Kondor extension is installed and unlocked.', 'info', 12000), 4000);
     let accounts;
     try {
@@ -139,6 +140,7 @@
   // Builds the transaction, hands it to Kondor to sign + send, waits for the block.
   async function send(ops, activity) {
     if (W.busy) throw new Error('Another transaction is still in progress.');
+    if (window.TermsGate && !(await window.TermsGate.beforeSend())) throw new Error('You need to agree to the Terms of Use before sending a transaction.');
     W.busy = true; emit();
     const before = { koin: W.koin, vhp: W.vhp, lp: W.lp };
     let entry = null;

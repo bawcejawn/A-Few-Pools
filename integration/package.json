@@ -1,5 +1,5 @@
 {
-  "name": "koin-chart-integration",
+  "name": "a-few-pools-integration",
   "private": true,
   "description": "End-to-end test on a private local Koinos chain (Docker): tokens, pool contract, liquidity, swaps, fees.",
   "scripts": {

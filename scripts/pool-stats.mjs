@@ -6,7 +6,7 @@ import path from 'node:path';
 
 const DIR = process.env.STATS_DIR || 'stats';
 const RPC = 'https://api.koinos.io';
-const REPO = process.env.GITHUB_REPOSITORY || 'bawcejawn/Koin-chart';
+const REPO = process.env.GITHUB_REPOSITORY || 'bawcejawn/A-Few-Pools';
 const NOTIFY_USER = process.env.NOTIFY_USER || 'bawcejawn';
 fs.mkdirSync(DIR, { recursive: true });
 

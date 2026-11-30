@@ -16,7 +16,7 @@ const CFG = {
   quiet: { min: env('BOT_QUIET_MIN', '45'), cooldownH: env('BOT_QUIET_COOLDOWN_H', '1') },
   bot: { minKoin: env('BOT_LOW_KOIN', '10000'), cooldownH: env('BOT_COOLDOWN_H', '2') },
 };
-const REPO = process.env.GITHUB_REPOSITORY || 'bawcejawn/Koin-chart';
+const REPO = process.env.GITHUB_REPOSITORY || 'bawcejawn/A-Few-Pools';
 const TOKEN = process.env.GH_TOKEN;
 const NOTIFY = process.env.NOTIFY_USER || REPO.split('/')[0];
 const PAGE = `https://${REPO.split('/')[0]}.github.io/${REPO.split('/')[1]}/`;
@@ -104,7 +104,7 @@ async function checkBot() {
 
 // ---------- 5. Bot went quiet (live bot only) ----------
 async function checkHeartbeat() {
-  const r = await fetch(`https://raw.githubusercontent.com/${process.env.GITHUB_REPOSITORY || 'bawcejawn/Koin-chart'}/bot-status/status.json?t=${Date.now()}`);
+  const r = await fetch(`https://raw.githubusercontent.com/${process.env.GITHUB_REPOSITORY || 'bawcejawn/A-Few-Pools'}/bot-status/status.json?t=${Date.now()}`);
   if (!r.ok) return { open: false, value: 0 };
   const s = await r.json();
   const ageMin = (Date.now() - new Date(s.at).getTime()) / 60e3;
@@ -213,7 +213,7 @@ async function handle(type, res) {
   let recent = 0;
   for (const l of Object.values(LABELS)) recent += ((await gh('GET', `/issues?labels=${l}&state=all&since=${since}&per_page=50`)) || []).filter(i => new Date(i.created_at) > new Date(since)).length;
   if (recent >= CFG.maxPerDay) return 'daily cap reached';
-  await gh('POST', '/labels', { name: label, color: '26a69a', description: 'Koin-chart alert' });
+  await gh('POST', '/labels', { name: label, color: '26a69a', description: 'A Few Pools alert' });
   await gh('POST', '/issues', { title: res.title, labels: [label], assignees: [NOTIFY], body: `@${NOTIFY} ${res.body}\n\nThis issue closes automatically when the opportunity is gone.` });
   return 'opened';
 }

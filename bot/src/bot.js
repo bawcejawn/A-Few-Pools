@@ -1,4 +1,4 @@
-// Koin-chart trading bot.
+// A Few Pools trading bot.
 // - Buys VHP in the KoinDX pool when it beats burning by >= minEdgePct, at the size that gives the most extra VHP,
 //   always keeping reserveKoin in the wallet, then sends all VHP to the producer address.
 // - Runs loss-proof loop trades (one transaction, minimum return >= amount in).
@@ -31,7 +31,7 @@ class Bot {
     this.lowWarned = 0;
     this.notifier = opts.notifier || new Notifier(cfg, (m) => this.log(m), this.dataDir);
     this.stopFile = opts.stopFile || path.join(__dirname, '..', 'STOP');
-    this.remotePause = opts.remotePause || (cfg.remotePause === false ? null : new RemotePause((cfg.github && cfg.github.repo) || 'bawcejawn/Koin-chart', this.notifier.token));
+    this.remotePause = opts.remotePause || (cfg.remotePause === false ? null : new RemotePause((cfg.github && cfg.github.repo) || 'bawcejawn/A-Few-Pools', this.notifier.token));
     this.stats = { buys: 0, koinSpent: 0n, vhpGot: 0n, loops: 0, loopProfit: 0n, skipped: 0, errors: 0, startedAt: nowIso() };
     if (!this.live) this.loadPaperState();
   }
@@ -185,7 +185,7 @@ class Bot {
     if (this.live && best.amountIn > cap + E8 && extra >= fromK(c.alertExtraVhp ?? 10)) {
       const short = best.amountIn - cap;
       this.notifier.send('alert', 'shortfall', `Bot needs ${Math.ceil(toK(short)).toLocaleString('en-US')} more KOIN for a +${edgePct.toFixed(1)}% VHP buy`,
-        `The best VHP buy right now is **${toK(best.amountIn).toFixed(2)} KOIN** (edge +${edgePct.toFixed(2)}%), but the bot can spend **${toK(cap).toFixed(2)} KOIN**.\n\nTopping up **${toK(short).toFixed(2)} KOIN** would get about **+${toK(extra).toFixed(2)} more VHP** vs burning. Send KOIN to \`${this.address}\`, or take it yourself: https://bawcejawn.github.io/Koin-chart/#buy`, 2 * 3600e3).catch(() => {});
+        `The best VHP buy right now is **${toK(best.amountIn).toFixed(2)} KOIN** (edge +${edgePct.toFixed(2)}%), but the bot can spend **${toK(cap).toFixed(2)} KOIN**.\n\nTopping up **${toK(short).toFixed(2)} KOIN** would get about **+${toK(extra).toFixed(2)} more VHP** vs burning. Send KOIN to \`${this.address}\`, or take it yourself: https://bawcejawn.github.io/A-Few-Pools/#buy`, 2 * 3600e3).catch(() => {});
     }
     // Buy down to the best size: the pool's own price after the buy ends just above the 1:1 burn, so every
     // bit of extra VHP is taken. Skip only dust (gain smaller than minGainVhp).

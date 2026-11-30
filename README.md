@@ -1,9 +1,9 @@
-# Koin-chart
+# A Few Pools
 
 Free live price chart for the KoinDX **VHP/KOIN** pool on Koinos
 (pair `1NqLghiFRwkXZR7NBFHHiCJkF5gLHyJap1`).
 
-Live page: https://bawcejawn.github.io/Koin-chart/
+Live page: https://bawcejawn.github.io/A-Few-Pools/
 
 ## What's on the page
 

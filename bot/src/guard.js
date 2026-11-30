@@ -31,7 +31,7 @@ class RemotePause {
     if (Date.now() - this.checkedAt < this.everyMs) return this.paused;
     this.checkedAt = Date.now();
     try {
-      const headers = { accept: 'application/vnd.github+json', 'user-agent': 'koin-chart-bot' };
+      const headers = { accept: 'application/vnd.github+json', 'user-agent': 'a-few-pools-bot' };
       if (this.token) headers.authorization = `Bearer ${this.token}`;
       const r = await this.fetch(`https://api.github.com/repos/${this.repo}/issues?labels=pause-bot&state=open&per_page=1`, { headers });
       if (!r.ok) return this.paused; // keep the last known state if GitHub is unreachable

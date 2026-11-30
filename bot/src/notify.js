@@ -9,7 +9,7 @@ class Notifier {
   constructor(cfg, log, dataDir) {
     const g = cfg.github || {};
     this.token = g.token || process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '';
-    this.repo = g.repo || process.env.GITHUB_REPOSITORY || 'bawcejawn/Koin-chart';
+    this.repo = g.repo || process.env.GITHUB_REPOSITORY || 'bawcejawn/A-Few-Pools';
     this.log = log;
     this.stateFile = path.join(dataDir, 'notify-state.json');
     try { this.state = JSON.parse(fs.readFileSync(this.stateFile, 'utf8')); } catch (e) { this.state = {}; }
@@ -25,7 +25,7 @@ class Notifier {
     if (!this.token) { if (!quiet) this.log(`(email not sent, no GitHub token) ${title}`); return false; }
     const r = await this.fetch(`https://api.github.com/repos/${this.repo}/dispatches`, {
       method: 'POST',
-      headers: { authorization: `Bearer ${this.token}`, accept: 'application/vnd.github+json', 'content-type': 'application/json', 'user-agent': 'koin-chart-bot' },
+      headers: { authorization: `Bearer ${this.token}`, accept: 'application/vnd.github+json', 'content-type': 'application/json', 'user-agent': 'a-few-pools-bot' },
       body: JSON.stringify({ event_type: `bot-${kind}`, client_payload: { title, body: body.slice(0, 60000), key } }),
     });
     if (!r.ok) { this.log(`email dispatch failed: HTTP ${r.status}`); return false; }

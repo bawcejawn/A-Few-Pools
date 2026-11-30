@@ -1,0 +1,51 @@
+A Few Pools — Source-Available License (All Rights Reserved)
+Version 1.0, November 30, 2026
+
+Copyright (c) 2026 A Few Pools. All rights reserved.
+
+This repository contains the A Few Pools website (including the Koin-chart pages, dashboards and tools),
+the A Few Pools smart contract source, the trading bot, scripts and documentation (together, "the Software"),
+except for the third-party components listed at the end of this file.
+
+1. What you may do
+   a. View and read the Software's source code on GitHub, and run the website as it is published at the
+      official address, for your personal use under the Terms of Use (terms.html).
+   b. Audit, test and review the Software for security or correctness, including running it locally for that
+      purpose only, and report what you find.
+   c. Call the deployed smart contracts directly on the Koinos blockchain by any means. Nothing in this License
+      limits anyone's use of the public blockchain.
+
+2. What you may not do without the copyright holder's prior written permission
+   a. Copy, modify, merge, publish, distribute, sublicense, sell, or host the Software or any substantial part of it,
+      or make derivative works from it.
+   b. Use the Software, its name "A Few Pools", or its look and feel to operate a website, app, bot, or service,
+      whether free or commercial, or deploy copies of its smart contracts.
+   c. Remove or alter this License, copyright notices, or the Terms of Use.
+
+3. No warranty
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+   THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, TITLE AND NON-INFRINGEMENT. THE SOFTWARE
+   INTERACTS WITH PUBLIC BLOCKCHAINS AND DIGITAL ASSETS, WHICH CARRY A RISK OF TOTAL LOSS.
+
+4. Limitation of liability
+   IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY CLAIM, DAMAGES, LOSS OF DIGITAL ASSETS OR
+   FUNDS, OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+   WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+5. Termination
+   Any breach of this License ends your permissions under it automatically.
+
+6. Governing law
+   This License is governed by the laws of the State of South Carolina, USA. Disputes are resolved as set out in
+   section 14 of the Terms of Use.
+
+7. Contact
+   To ask for permission, open an issue on this repository.
+
+-------------------------------------------------------------------------------------------------
+Third-party components (each remains under its own license, which this License does not change):
+
+- koilib (vendor/koilib-*.min.js) — MIT License, see vendor/LICENSE-koilib
+- kondor-js (vendor/kondor-js-*.min.js) — see vendor/LICENSE-kondor-js
+- Koinos Box SmartWalletAllowance contract (bot/guard/bot-guard.wasm) — MIT License, see bot/guard/LICENSE
+- npm packages installed under node_modules/ — under their own licenses

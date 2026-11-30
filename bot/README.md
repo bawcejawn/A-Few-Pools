@@ -1,4 +1,4 @@
-# Koin-chart trading bot (Windows)
+# A Few Pools trading bot (Windows)
 
 What it does, every Koinos block (~3 seconds) once it runs on your PC:
 
@@ -57,8 +57,8 @@ It prints the **bot address** and saves its key in `bot.key`.
 
 ### 5. GitHub token (so the bot can email you)
 github.com → your picture → **Settings** → **Developer settings** → **Personal access tokens** → **Fine-grained tokens** → **Generate new token**:
-- Name: `koin-chart bot`, expiration: 1 year
-- Repository access: **Only select repositories** → `Koin-chart`
+- Name: `a-few-pools bot`, expiration: 1 year
+- Repository access: **Only select repositories** → `A-Few-Pools`
 - Permissions → Repository → **Contents: Read and write** (nothing else)
 Copy the token into `config.json` → `github.token`. It only lets the bot post to this one repo.
 
@@ -98,7 +98,7 @@ node deploy.js deploy <your owner/admin address>
 ```
 It ends with **Done. Pool contract … is owned by …**. Send me the contract address (I switch the pools page on), then move `pool-contract.key` to your USB stick and delete it from the PC.
 
-Then on https://bawcejawn.github.io/Koin-chart/pools.html with the **owner/admin** wallet: create the 5 pools, set auto-claim to the bot address, and from the **liquidity** wallet add the first $100 to each.
+Then on https://bawcejawn.github.io/A-Few-Pools/pools.html with the **owner/admin** wallet: create the 5 pools, set auto-claim to the bot address, and from the **liquidity** wallet add the first $100 to each.
 
 ### Monday: fill to 30,000
 After you've looked at the first live trades, send the rest of the KOIN to the bot.
@@ -111,7 +111,7 @@ After you've looked at the first live trades, send the rest of the KOIN to the b
 |---|---|
 | Stop trading now | `stop-bot.bat` (resume: `resume-bot.bat`) |
 | Pause from your phone | dashboard → **Pause the bot** (opens a GitHub issue; close it to resume) |
-| See how it's doing | https://bawcejawn.github.io/Koin-chart/bot.html |
+| See how it's doing | https://bawcejawn.github.io/A-Few-Pools/bot.html |
 | Restore after a PC failure | install Node + repo again, drag the `.kcbak` onto `restore-bot.bat` |
 
 ## Settings reference (`config.json`)

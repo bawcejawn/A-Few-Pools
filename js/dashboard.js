@@ -1,6 +1,6 @@
 // Bot dashboard: reads the bot's heartbeat (bot-status branch) and pool fees from chain. Read-only.
 (() => {
-  const REPO = 'bawcejawn/Koin-chart';
+  const REPO = 'bawcejawn/A-Few-Pools';
   const RAW = `https://raw.githubusercontent.com/${REPO}/bot-status/`;
   const $ = id => document.getElementById(id);
   const fmt = (x, d = 2) => x == null || isNaN(x) ? '—' : (+x).toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: Math.min(d, 2) });

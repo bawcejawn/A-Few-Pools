@@ -77,7 +77,7 @@ async function report() {
   const first = rows.length ? new Date(rows[0].t) : null;
   const lines = [
     '',
-    `Koin-chart bot report  ${new Date().toLocaleString()}`,
+    `A Few Pools bot report  ${new Date().toLocaleString()}`,
     '-'.repeat(60),
     await balances(),
     '',

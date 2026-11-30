@@ -437,6 +437,7 @@
   }
   async function connect() {
     if (!window.kondor) throw new Error('The Kondor connector did not load. Refresh and try again.');
+    if (window.TermsGate && !(await window.TermsGate.connect())) return; // agree to the Terms on every connect
     let accounts = await withTimeout(kondor.getAccounts(), 120000, 'Kondor did not respond. Install or unlock Kondor, then try again.');
     if (!accounts || !accounts.length) throw new Error('No Kondor accounts were shared with this page.');
     // add to the accounts already shared (Kondor may share one account per request)
@@ -467,6 +468,7 @@
   async function ensureConnected() { if (!W.address) await connect(); return !!W.address; }
   async function send(ops, label) {
     if (W.busy) throw new Error('Another transaction is still in progress.');
+    if (window.TermsGate && !(await window.TermsGate.beforeSend())) throw new Error('You need to agree to the Terms of Use before sending a transaction.');
     W.busy = true; renderAll();
     try {
       const rc = Number(await provider.getAccountRc(W.address));
@@ -522,7 +524,7 @@
     if (!CONTRACT) return;
     let snaps = [];
     try {
-      const t = await (await fetch('https://raw.githubusercontent.com/bawcejawn/Koin-chart/stats/pools.jsonl?t=' + Date.now())).text();
+      const t = await (await fetch('https://raw.githubusercontent.com/bawcejawn/A-Few-Pools/stats/pools.jsonl?t=' + Date.now())).text();
       snaps = t.trim().split('\n').filter(Boolean).map(l => JSON.parse(l));
     } catch (e) { return; }
     if (!snaps.length) return;
