@@ -571,8 +571,8 @@ class Bot {
   // ---- Aggregator fees ----
   // Swaps on the website that don't use A Few Pools send 0.1% of what the trader pays to this bot, inside the
   // trader's own transaction (a plain transfer, so it can't make their swap fail). KOIN counts as earned right
-  // away. Any other token is owed: converted to KOIN here by the best route (up to 3 hops, KoinDX and our pools)
-  // once enough has built up to be worth a transaction; if the chain refuses, it simply tries again later.
+  // away. Any other token is owed: converted to KOIN by the best route (up to 3 hops, KoinDX and our pools) at the
+  // next check (every 10 minutes), all owed tokens in one transaction; if the chain refuses, it tries again later.
   // Only the fee amounts are ever converted, never the bot's own tokens (e.g. its UP).
   aggFile() { return path.join(this.dataDir, 'agg-fees.json'); }
   get agg() {
@@ -609,47 +609,62 @@ class Bot {
       if (vals.length < 500) break;
     }
   }
+  // Converts every owed fee token to KOIN as soon as a route exists, all together in ONE transaction (so the
+  // cost is one transaction's mana however many tokens are waiting). If the chain refuses the batch, each token
+  // is tried on its own so one bad token can't hold up the rest; a refused token waits 30 minutes.
   async aggConvert() {
     const a = this.agg, c = this.cfg.aggFees || {};
-    const book = await (this._priceBook || priceBook)();
-    const minK = c.minConvertKoin ?? 5; // about one transaction's worth of mana; mana refills by itself
+    const items = [];
     for (const [token, owedS] of Object.entries(a.owed)) {
-      let owed = BigInt(owedS); if (owed <= 0n) { delete a.owed[token]; continue; }
+      const owed = BigInt(owedS); if (owed <= 0n) { delete a.owed[token]; continue; }
       if ((a.parked[token] || 0) > Date.now()) continue;
       const have = await this.chain.balance(token, this.address);
       const amt = owed < have ? owed : have; if (amt <= 0n) continue;
-      const pk = book.get(ADDR.KOIN), pt = book.get(token);
-      const worthK = pk && pt ? Number(amt) / 1e8 * pt / pk : 0;
-      if (worthK < minK) continue; // not worth a transaction yet (unknown price: waits until a route shows a value)
-      const w = await this.wallet(); if (this.manaHeld(w, 'Fee conversion')) return;
       const route = await this.aggRoute(token, amt);
-      if (!route) { this.logEvery('agg-noroute:' + token, 3600e3, `aggregator fee: no route to KOIN for ${token} yet; it waits`); continue; }
-      const { plan, hops } = route;
-      const minOut = plan.amountOut * BigInt(10000 - Math.round((c.slippagePct ?? 1) * 100)) / 10000n;
-      plan.segs[plan.segs.length - 1].minOut = minOut;
+      if (!route || route.plan.amountOut <= 0n) { this.logEvery('agg-noroute:' + token, 3600e3, `aggregator fee: no route to KOIN for ${token} yet; it waits`); continue; }
+      const minOut = route.plan.amountOut * BigInt(10000 - Math.round((c.slippagePct ?? 1) * 100)) / 10000n;
+      if (minOut <= 0n) continue; // so small that it rounds to nothing in KOIN: waits until more arrives
+      route.plan.segs[route.plan.segs.length - 1].minOut = minOut;
+      items.push({ token, amt, owed, minOut, ...route });
+    }
+    if (!items.length) return;
+    const w = await this.wallet(); if (this.manaHeld(w, 'Fee conversion')) return;
+    const opsFor = async it => {
       const ops = [];
-      for (const sg of plan.segs) {
+      for (const sg of it.plan.segs) {
         const spender = sg.venue === 'own' ? ownParts(sg.pool).c : ADDR.PERIPHERY;
         ops.push(await this.spendOp(sg.tokens[0], spender, sg.venue === 'own' ? spender : sg.hops[0].pool, sg.amountIn));
         ops.push(sg.venue === 'own' ? await this.chain.ownSwapOp(spender, this.address, sg.tokens[0], sg.tokens[1], sg.amountIn, sg.minOut)
           : await this.chain.swapOp(this.address, sg.amountIn, sg.minOut, sg.tokens));
       }
-      let tx;
-      try { tx = await this.chain.send(this.signer, ops); }
-      catch (e) {
-        const msg = String(e && e.message ? e.message : e);
-        if (TRANSPORT.test(msg)) throw e;
-        a.parked[token] = Date.now() + 30 * 60e3; this.saveAgg();
-        this.log(`aggregator fee conversion refused (nothing moved), retry in 30 min: ${token} ${msg.slice(0, 200)}`);
-        continue;
+      return ops;
+    };
+    const done = (list, tx) => {
+      for (const it of list) {
+        const left = it.owed - it.amt; if (left > 0n) a.owed[it.token] = left.toString(); else delete a.owed[it.token];
+        a.koin = (BigInt(a.koin) + it.plan.amountOut).toString();
+        a.converted[it.token] = (BigInt(a.converted[it.token] || 0) + it.amt).toString();
+        this.addEarned(it.minOut, 'aggregator fee');
+        this.record({ kind: 'agg-convert', token: it.token, amount: it.amt.toString(), koin: toK(it.plan.amountOut), path: [it.hops[0].from, ...it.hops.map(h => h.to)], tx: tx.id });
       }
-      owed -= amt; if (owed > 0n) a.owed[token] = owed.toString(); else delete a.owed[token];
-      a.koin = (BigInt(a.koin) + plan.amountOut).toString();
-      a.converted[token] = (BigInt(a.converted[token] || 0) + amt).toString();
       this.saveAgg();
-      this.addEarned(minOut, 'aggregator fee');
-      this.record({ kind: 'agg-convert', token, amount: amt.toString(), koin: toK(plan.amountOut), path: [hops[0].from, ...hops.map(h => h.to)], tx: tx.id });
-      this.log(`aggregator fee converted: ${toK(amt)} of ${token.slice(0, 6)}… -> ~${toK(plan.amountOut).toFixed(4)} KOIN`, { tx: tx.id });
+      this.log(`aggregator fees converted: ${list.length} token(s) -> ~${toK(list.reduce((s2, it) => s2 + it.plan.amountOut, 0n)).toFixed(6)} KOIN`, { tx: tx.id });
+    };
+    const trySend = async list => {
+      const ops = []; for (const it of list) ops.push(...await opsFor(it));
+      try { return await this.chain.send(this.signer, ops); }
+      catch (e) { const msg = String(e && e.message ? e.message : e); if (TRANSPORT.test(msg)) throw e; return { refused: msg }; }
+    };
+    const tx = await trySend(items);
+    if (!tx.refused) return done(items, tx);
+    if (items.length === 1) {
+      a.parked[items[0].token] = Date.now() + 30 * 60e3; this.saveAgg();
+      return this.log(`aggregator fee conversion refused (nothing moved), retry in 30 min: ${items[0].token} ${tx.refused.slice(0, 200)}`);
+    }
+    for (const it of items) {
+      const t1 = await trySend([it]);
+      if (!t1.refused) done([it], t1);
+      else { a.parked[it.token] = Date.now() + 30 * 60e3; this.saveAgg(); this.log(`aggregator fee conversion refused (nothing moved), retry in 30 min: ${it.token} ${t1.refused.slice(0, 200)}`); }
     }
   }
   // best route from `token` to KOIN on live reserves: candidate paths from the API numbers, the top few re-priced

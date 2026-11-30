@@ -457,9 +457,9 @@ test('a pool found on chain is announced once, not on every check', async () => 
   assert.strictEqual((await bot.ownPairs()).length, 2);
 });
 
-test('aggregator fees: KOIN fees count as earned; other tokens are converted to KOIN by the best route, only the fee amount', async () => {
+test('aggregator fees: KOIN fees count as earned; other tokens are converted to KOIN at once (any size), only the fee amount', async () => {
   const { utils } = require('koilib');
-  const BOT = fakeSigner.getAddress(), X = '1XtokenXXXXXXXXXXXXXXXXXXXXXXXXXXX', USER = '1UserUserUserUserUserUserUserUsr';
+  const BOT = fakeSigner.getAddress(), X = '1XtokenXXXXXXXXXXXXXXXXXXXXXXXXXXX', Y = '1YtokenYYYYYYYYYYYYYYYYYYYYYYYYYYY', USER = '1UserUserUserUserUserUserUserUsr';
   const enc = a => Buffer.from(utils.decodeBase58(a));
   const ev = (src, from, to, v) => {
     const f = enc(from), t = enc(to);
@@ -473,24 +473,27 @@ test('aggregator fees: KOIN fees count as earned; other tokens are converted to 
     { seq_num: '1', trx: tx(USER, [X, ADDR.PERIPHERY], [ev(X, USER, BOT, 2000n * E8)]) },                              // 2000 X fee
     { seq_num: '2', trx: tx(BOT, [ADDR.PERIPHERY], [ev(ADDR.KOIN, ADDR.PERIPHERY, BOT, 50n * E8)]) },                // the bot's own loop: not a fee
     { seq_num: '3', trx: tx(USER, [ADDR.KOIN], [ev(ADDR.KOIN, USER, BOT, 7n * E8)]) },                                 // a plain gift, no swap: not a fee
+    { seq_num: '4', trx: tx(USER, [Y, ADDR.PERIPHERY], [ev(Y, USER, BOT, 3n * E8)]) },                                 // a tiny Y fee (worth ~0.03 KOIN): converted too
   ];
   chain.accountHistory = async (a, seq) => chain.history.filter(v => +v.seq_num >= (seq || 0));
-  chain.balance = async t => (t === X ? 5000n * E8 : 1000n * E8); // the bot holds more X than the fee: only the fee is sold
+  chain.balance = async t => (t === X ? 5000n * E8 : t === Y ? 3n * E8 : 1000n * E8); // the bot holds more X than the fee: only the fee is sold
   chain.reserves = async () => ({ a: 100000n * E8, b: 10000n * E8 });   // X:KOIN = 10:1
-  chain.token0 = async () => X;
+  chain.token0 = async id => (id === 'PAIRY' ? Y : X);
   const bot = new Bot(cfg({ live: true }), { chain, dataDir: tmp(), notifier, signer: fakeSigner });
   bot.live = true; bot.address = BOT;
-  bot._fetchPairs = async () => [{ id: 'PAIRX', t0: X, t1: 'koin', r0: 100000, r1: 10000, usd: 5000, feeBps: 25 }];
-  bot._fetchListed = async () => new Set([X]);
+  bot._fetchPairs = async () => [{ id: 'PAIRX', t0: X, t1: 'koin', r0: 100000, r1: 10000, usd: 5000, feeBps: 25 }, { id: 'PAIRY', t0: Y, t1: 'koin', r0: 100000, r1: 10000, usd: 5000, feeBps: 25 }];
+  bot._fetchListed = async () => new Set([X, Y]);
   bot._priceBook = async () => new Map([[ADDR.KOIN, 0.015], [X, 0.0015]]);
   await bot.aggCheck();
-  assert.strictEqual(bot.agg.seq, 4);
-  assert.strictEqual(chain.sent.length, 1, 'one conversion transaction');
-  const sw = chain.sent[0].find(o => o.kind === 'swap');
+  assert.strictEqual(bot.agg.seq, 5);
+  assert.strictEqual(chain.sent.length, 1, 'one conversion transaction for both tokens');
+  const swaps = chain.sent[0].filter(o => o.kind === 'swap');
+  assert.strictEqual(swaps.length, 2, 'X and the tiny Y fee converted together');
+  const sw = swaps.find(o => o.path[0] === X);
   assert.strictEqual(sw.amountIn, 2000n * E8, 'converts exactly the fee, not the bot\'s other X');
   assert.deepStrictEqual(sw.path, [X, 'koin']);
   assert.ok(sw.minOut > 190n * E8 && sw.minOut < 200n * E8, 'about 199 KOIN out, 1% minimum');
-  assert.ok(!bot.agg.owed[X], 'nothing owed after converting');
+  assert.ok(!bot.agg.owed[X] && !bot.agg.owed[Y], 'nothing owed after converting');
   assert.ok(bot.earned >= 1n * E8 + sw.minOut, 'KOIN fee + converted KOIN count as earned');
   // a second check reads only new history and sends nothing
   bot.lastAgg = 0; await bot.aggCheck();

@@ -50,10 +50,10 @@ td.what{text-align:left}
 .legend .amt{color:var(--mute);font-variant-numeric:tabular-nums;font-size:12.5px;text-align:right}
 .building{border:1px solid #3a2a17;background:#21190f;color:#ffcf99;border-radius:8px;padding:8px 12px;font-size:13px;margin:0 0 12px}
 </style>
-<link rel="stylesheet" href="css/theme.css?v=202611301000">
+<link rel="stylesheet" href="css/theme.css?v=202611301030">
 </head>
 <body>
-<script src="js/site-nav.js?v=202611301000"></script>
+<script src="js/site-nav.js?v=202611301030"></script>
 <div class="top">
 <header>
   <h1 id="title">Token holders<small>Every account holding each token in A Few Pools, built from the chain</small></h1>
@@ -211,7 +211,7 @@ td.what{text-align:left}
   async function loadIndex() {
     try { INDEX = await (await fetch(RAW + 'holders-index.json?t=' + Date.now())).json(); } catch (e) { INDEX = []; }
     if (!INDEX.length) INDEX = [{ token: '17t977jJZ7DYKPQsjqtStbpvmde1DditXW', symbol: 'UP', complete: true }];
-    const want = TOKEN || qs.get('token') || (INDEX.find(t => t.symbol === 'UP') || INDEX[0]).token;
+    const want = TOKEN || qs.get('token') || (INDEX.find(t => t.symbol === 'KOIN') || INDEX[0]).token;
     $('tok').innerHTML = INDEX.map(t => `<option value="${esc(t.token)}">${esc(t.symbol)}${t.complete ? '' : ' (partial)'}</option>`).join('');
     $('tok').value = INDEX.some(t => t.token === want) ? want : INDEX[0].token;
     $('tokNote').textContent = `${INDEX.length} tokens · every token in A Few Pools`;
@@ -225,7 +225,7 @@ td.what{text-align:left}
       if (!r.ok) throw new Error(r.status === 404 ? 'not built yet' : 'HTTP ' + r.status);
       DATA = await r.json();
     } catch (e) {
-      $('stat').textContent = `The holder list for this token isn't ready yet (${e.message}). It's built by an hourly job; this page fills in once it's done.`;
+      $('stat').textContent = `The holder list for this token isn't ready yet (${e.message}). It's built by a job that runs every few hours; this page fills in once it's done.`;
       $('rows').innerHTML = '<tr><td colspan="5" class="mute">—</td></tr>'; $('donut').innerHTML = ''; $('legend').innerHTML = ''; $('donutSub').textContent = ''; $('building').hidden = true;
       return;
     }
