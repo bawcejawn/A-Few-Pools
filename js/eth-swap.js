@@ -59,7 +59,7 @@
     const v4 = o => ({ v: 4, other: o, toV: buy });
     const v3vk = buy ? { v: 3, path: [X === 'ETH' ? 'ETH' : X, ...(X === 'ETH' ? [] : ['ETH']), 'vKOIN'] } : { v: 3, path: ['vKOIN', ...(X === 'ETH' ? [] : ['ETH']), X] };
     out.push([v3vk]);                                         // through the v3 vKOIN/WETH pool (one or two v3 hops)
-    out.push([v4(X)]);                                        // straight through the v4 vKOIN/X pool
+    if (X !== 'ETH') out.push([v4(X)]);                      // straight through the v4 vKOIN/USDT or vKOIN/USDC pool (the v4 ETH pool is empty)
     for (const m of ['USDT', 'USDC']) if (m !== X) {          // swap X <-> USDT/USDC on a deep v3 pool, then the v4 vKOIN pool
       out.push(buy ? [viaV3(m), v4(m)] : [v4(m), viaV3(m)]);
     }
