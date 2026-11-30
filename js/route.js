@@ -335,6 +335,7 @@
     out.innerHTML = '<p class="mute">Finding the best price…</p>';
     try { if (!M || Date.now() - M.at > 60e3) await loadMarkets(); }
     catch (e) { if (!M) { out.innerHTML = `<p class="warn">Couldn't load prices right now (${esc(e.message)}). Trying again in 20 seconds…</p>`; clearTimeout(RETRY); RETRY = setTimeout(go, 20e3); return; } }
+    if (SIDE === 'cash') return planCash(amt, out);
     const koinKey = FAM[TOK][NET === 'koinos' ? 0 : 1], K = A[koinKey];
     const others = ASSETS.map(a => a.key).filter(k => !FAM[TOK].includes(k) && (A[k].chain === NET || OTHER));
     const res = [];
@@ -369,17 +370,63 @@
     const more = $('rMore'); if (more) more.onclick = () => { OTHER = true; $('rOther').checked = true; go(); };
   }
 
+  // ---------- "I have cash": dollars on an exchange (Coinbase, Robinhood...), nothing bought yet ----------
+  // Try each coin you can buy there and send to an Ethereum wallet (ETH, USDC, USDT), follow the best route from it
+  // to the token you want, and rank by how much of that token you end with. Ethereum network costs are paid from the
+  // same dollars (you keep a little ETH for them), so the comparison is fair.
+  const CASH_START = ['e:ETH', 'e:USDC', 'e:USDT'];
+  const SEND_GAS = { ETH: 21000, USDC: 65000, USDT: 65000 };
+  async function planCash(amt, out) {
+    if (!M.em || M.ethDown) { out.innerHTML = '<p class="warn">Ethereum prices are unavailable right now, and every route from an exchange starts on Ethereum. Trying again shortly.</p>'; clearTimeout(RETRY); RETRY = setTimeout(go, 20e3); return; }
+    const target = FAM[TOK][NET === 'koinos' ? 0 : 1], T0 = A[target];
+    const gasUsd = units => units * M.gasGwei * 1e-9 * M.ethUsd;
+    const res = [];
+    for (const st of CASH_START) {
+      const S = A[st];
+      const sendUsd = gasUsd(SEND_GAS[S.sym]); // what the exchange's withdrawal roughly costs on Ethereum
+      if (st === target) { const got = (amt - sendUsd) / M.price[st]; if (got > 0) res.push({ start: st, steps: [], input: got, out: got, costUsd: 0, minutes: 0, sendUsd }); continue; }
+      // first pass for the network costs, second pass with those dollars set aside
+      let r = bestRoute(st, target, (amt - sendUsd) / M.price[st], 'have'); if (!r) continue;
+      const spend = (amt - sendUsd - r.costUsd) / M.price[st]; if (!(spend > 0)) continue;
+      r = bestRoute(st, target, spend, 'have'); if (!r) continue;
+      r = await refine(r, 'have', spend); if (!r || !(r.out > 0)) continue;
+      res.push({ ...r, start: st, sendUsd });
+    }
+    if (!res.length) { out.innerHTML = '<p class="mute">No route right now. Try a larger amount (Ethereum network costs can eat a small one).</p>'; return; }
+    res.sort((x, y) => y.out - x.out);
+    LAST = res;
+    const best = res[0];
+    const words = r => {
+      const S = A[r.start], bits = [`Buy ${S.sym} on your exchange`, 'send it to MetaMask'];
+      for (const s of r.steps) bits.push(s.kind === 'bridge' ? `bridge to ${CHAIN[A[s.to].chain]}` : `swap to ${A[s.to].sym} on ${s.chain === 'koinos' ? 'A Few Pools' : 'Uniswap'}`);
+      return bits.join(' → ');
+    };
+    const card = (r, i) => {
+      const S = A[r.start], costs = r.sendUsd + (r.costUsd || 0);
+      const gap = best.out - r.out;
+      const tag = i === 0 ? ' <span class="tag best">Most ' + esc(T0.sym) + '</span>' : ` <span class="tag">${gap / best.out < 0.0005 ? 'about the same' : fmt(gap) + ' ' + esc(T0.sym) + ' less'}</span>`;
+      const sub = [words(r), `network costs about ${usd(costs)}`, r.minutes ? `about ${r.minutes + 5} min after the exchange sends` : 'arrives when the exchange sends'].join(' · ');
+      return `<div class="rcard ${i === 0 ? 'best' : ''}"><div class="rmain"><div class="rbig">Get ${fmt(r.out)} ${esc(T0.sym)}${tag}</div><div class="rsub">Start with ${esc(S.sym)} · ${sub}</div></div>
+        <button type="button" class="rswap" data-i="${i}">Start</button></div>`;
+    };
+    out.innerHTML = `<p class="rhead">Turn <b>${usd(amt)}</b> on an exchange into the most <b>${esc(T0.sym)}</b> on ${CHAIN[T0.chain]}</p>
+      ${res.map(card).join('')}<div id="rRun"></div>
+      <p class="status small">Exchange trading fees are left out (they're about the same whichever coin you buy). Check that your exchange lets you <b>withdraw</b> that coin on the <b>Ethereum</b> network; withdrawal fees vary by exchange. Prices right now (${new Date(M.at).toLocaleTimeString()}).</p>`;
+    for (const b of out.querySelectorAll('.rswap')) b.onclick = () => run(LAST[+b.dataset.i]);
+  }
+  const cashFirst = r => ({ text: `On Coinbase, Robinhood or your exchange, buy <span class="b">about ${fmt(r.input)} ${A[r.start].sym}</span>${r.costUsd > 0.005 ? ` plus about ${usd(r.costUsd)} of ETH for network costs` : ''}, and <span class="b">withdraw</span> it to your MetaMask address on the <span class="b">Ethereum</span> network` });
+
   // the steps of a route as a checklist; one step: straight to the swap
   function run(r) {
-    const acts = r.steps.map(actionFor);
-    if (acts.length === 1) { const a = acts[0]; if (a.ext) window.open(a.href, '_blank', 'noopener'); else location.href = a.href; return; }
-    const key = 'afp-route:' + JSON.stringify(r.steps.map(s => [s.kind, s.from, s.to]));
+    const acts = [...(r.start ? [cashFirst(r)] : []), ...r.steps.map(actionFor)];
+    if (acts.length === 1 && acts[0].href) { const a = acts[0]; if (a.ext) window.open(a.href, '_blank', 'noopener'); else location.href = a.href; return; }
+    const key = 'afp-route:' + JSON.stringify([r.start || '', ...r.steps.map(s => [s.kind, s.from, s.to])]);
     let done = []; try { done = JSON.parse(localStorage.getItem(key) || '[]'); } catch (e) {}
     const paint = () => {
       const next = acts.findIndex((_, i) => !done[i]);
       $('rRun').innerHTML = `<div class="rrun"><div class="rrunHead">Your steps <span class="mute">(${done.filter(Boolean).length} of ${acts.length} done)</span><button type="button" class="linkish" id="rRunClose">Close</button></div>
         <ol>${acts.map((a, i) => `<li class="${done[i] ? 'done' : i === next ? 'now' : ''}"><div>${a.text}.</div>
-          <div class="ract"><a class="btnS" href="${a.href}" ${a.ext ? 'target="_blank" rel="noopener"' : 'target="_blank"'}>${a.label}</a>
+          <div class="ract">${a.href ? `<a class="btnS" href="${a.href}" ${a.ext ? 'target="_blank" rel="noopener"' : 'target="_blank"'}>${a.label}</a>` : ''}
           <label><input type="checkbox" data-k="${i}" ${done[i] ? 'checked' : ''}> Done</label></div></li>`).join('')}</ol>
         ${next < 0 ? '<p class="okMsg">All done.</p>' : '<p class="status small">Each button opens the right page with the trade filled in where it can. Tick Done as you go; this page remembers.</p>'}</div>`;
       for (const c of $('rRun').querySelectorAll('input[data-k]')) c.onchange = () => { done[+c.dataset.k] = c.checked; try { localStorage.setItem(key, JSON.stringify(done)); } catch (e) {} paint(); };
@@ -392,20 +439,28 @@
   function paintTok() {
     for (const b of document.querySelectorAll('#rTok button')) b.classList.toggle('on', b.dataset.v === TOK);
     const sym = A[FAM[TOK][NET === 'koinos' ? 0 : 1]].sym;
-    for (const b of document.querySelectorAll('#rSide button')) b.textContent = (b.dataset.v === 'buy' ? 'Buy ' : 'Sell ') + sym;
-    $('rUnit').textContent = sym; $('rAmt').setAttribute('aria-label', 'How much ' + sym);
+    for (const b of document.querySelectorAll('#rSide button')) if (b.dataset.v !== 'cash') b.textContent = (b.dataset.v === 'buy' ? 'Buy ' : 'Sell ') + sym;
+    const cash = SIDE === 'cash';
+    $('rUnit').textContent = cash ? 'USD' : sym; $('rAmt').setAttribute('aria-label', cash ? 'How many dollars' : 'How much ' + sym);
+    $('rNetLbl').textContent = cash ? `Get ${sym} on` : "I'm on";
+    $('rOtherBox').style.display = cash ? 'none' : '';
   }
   const go = () => plan().catch(e => { $('rOut').innerHTML = `<p class="warn">${esc(e.message || e)}</p>`; });
   document.addEventListener('DOMContentLoaded', () => {
     const seg = (id, val) => { for (const b of document.querySelectorAll(`#${id} button`)) b.classList.toggle('on', b.dataset.v === val); };
-    for (const b of document.querySelectorAll('#rSide button')) b.onclick = () => { SIDE = b.dataset.v; seg('rSide', SIDE); go(); };
+    for (const b of document.querySelectorAll('#rSide button')) b.onclick = () => {
+      const was = SIDE; SIDE = b.dataset.v; seg('rSide', SIDE);
+      if ((was === 'cash') !== (SIDE === 'cash')) $('rAmt').value = SIDE === 'cash' ? '500' : START[TOK];
+      paintTok(); go();
+    };
     for (const b of document.querySelectorAll('#rNet button')) b.onclick = () => { NET = b.dataset.v; seg('rNet', NET); paintTok(); go(); };
-    for (const b of document.querySelectorAll('#rTok button')) b.onclick = () => { if (TOK === b.dataset.v) return; TOK = b.dataset.v; $('rAmt').value = START[TOK]; paintTok(); go(); };
+    for (const b of document.querySelectorAll('#rTok button')) b.onclick = () => { if (TOK === b.dataset.v) return; TOK = b.dataset.v; if (SIDE !== 'cash') $('rAmt').value = START[TOK]; paintTok(); go(); };
     $('rOther').onchange = () => { OTHER = $('rOther').checked; go(); };
     let t = null;
     $('rAmt').addEventListener('input', () => { clearTimeout(t); t = setTimeout(go, 600); });
     const q = new URLSearchParams(location.search);
     if (q.get('side') === 'sell') SIDE = 'sell';
+    if (q.get('side') === 'cash') { SIDE = 'cash'; $('rAmt').value = '500'; }
     if (q.get('on') === 'ethereum') NET = 'ethereum';
     if (FAM[(q.get('token') || '').toUpperCase()]) { TOK = q.get('token').toUpperCase(); $('rAmt').value = START[TOK]; }
     if (+q.get('amount') > 0) $('rAmt').value = q.get('amount');

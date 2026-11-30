@@ -87,10 +87,10 @@
   <div class="panel">
     <div class="rform2">
       <div class="seg2 tok" id="rTok" role="group" aria-label="Token"><button type="button" data-v="KOIN" class="on">KOIN</button><button type="button" data-v="ETH">ETH</button><button type="button" data-v="USDT">USDT</button><button type="button" data-v="USDC">USDC</button></div>
-      <div class="seg2" id="rSide" role="group" aria-label="Buy or sell"><button type="button" data-v="buy" class="on">Buy KOIN</button><button type="button" data-v="sell">Sell KOIN</button></div>
+      <div class="seg2" id="rSide" role="group" aria-label="Buy or sell"><button type="button" data-v="buy" class="on">Buy KOIN</button><button type="button" data-v="sell">Sell KOIN</button><button type="button" data-v="cash" title="You have dollars on Coinbase, Robinhood or a similar app">I have cash</button></div>
       <label class="amt"><input id="rAmt" inputmode="decimal" value="1000" autocomplete="off" aria-label="How much KOIN"><span id="rUnit">KOIN</span></label>
-      <div class="netBox"><span>I'm on</span><div class="seg2 small" id="rNet" role="group" aria-label="Your network"><button type="button" data-v="koinos" class="on">Koinos</button><button type="button" data-v="ethereum">Ethereum</button></div></div>
-      <label class="chk"><input type="checkbox" id="rOther"> Also check the other network (bridge)</label>
+      <div class="netBox"><span id="rNetLbl">I'm on</span><div class="seg2 small" id="rNet" role="group" aria-label="Your network"><button type="button" data-v="koinos" class="on">Koinos</button><button type="button" data-v="ethereum">Ethereum</button></div></div>
+      <label class="chk" id="rOtherBox"><input type="checkbox" id="rOther"> Also check the other network (bridge)</label>
     </div>
     <div id="rOut"></div>
   </div>
@@ -113,6 +113,6 @@
 <script src="js/pools-config.js?v=202611301720"></script>
 <script src="js/eth-abi.js?v=202611301800"></script>
 <script src="js/eth-swap.js?v=202611302100"></script>
-<script src="js/route.js?v=202611302200"></script>
+<script src="js/route.js?v=202611302230"></script>
 </body>
 </html>
