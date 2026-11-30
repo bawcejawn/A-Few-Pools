@@ -1,4 +1,4 @@
-// Drives pools.html in a headless DOM against the local chain left running by run.js (KEEP_NODE=1).
+// Drives the pools page (index.html) in a headless DOM against the local chain left running by run.js (KEEP_NODE=1).
 // Kondor is replaced by a stand-in that signs with the test account's key, so every button press
 // builds, signs and sends a real transaction exactly as the page does in a browser.
 const fs = require('fs');
@@ -40,9 +40,9 @@ async function openPage(wif) {
       return Promise.resolve(Buffer.from(''));
     }
   }
-  const html = fs.readFileSync(path.join(ROOT, 'pools.html'), 'utf8');
+  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
   const dom = new JSDOM(html, {
-    url: 'file://' + path.join(ROOT, 'pools.html'), runScripts: 'dangerously', resources: new Loader(), virtualConsole: vc, pretendToBeVisual: true,
+    url: 'file://' + path.join(ROOT, 'index.html'), runScripts: 'dangerously', resources: new Loader(), virtualConsole: vc, pretendToBeVisual: true,
     beforeParse(w) {
       w.TextDecoder = require('util').TextDecoder; w.TextEncoder = require('util').TextEncoder; w.crypto = require('crypto').webcrypto;
       // keep the test on the local chain: no KoinDX market data or token list from mainnet

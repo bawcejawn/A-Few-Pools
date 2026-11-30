@@ -209,7 +209,7 @@
       const via = st.hops.length > 1 ? ` (through ${st.hops.map(h => symOfId(st.chain, h.to)).slice(0, -1).join(' and ')})` : '';
       const pools = st.hops.map(venueWords).join(', then ');
       if (st.chain === 'koinos') {
-        return `<b>Swap on Koinos.</b> On the <a href="pools.html">Pools page</a>, swap <b>${fmt(st.in)} ${f.sym}</b> for about <b>${fmt(st.out)} ${t.sym}</b>${via}. Best pools right now: ${pools}.${st.aggFee ? ` Includes the 0.1% A Few Pools aggregator fee (${fmt(st.aggFee)} ${f.sym}) because the best route here doesn't use an A Few Pools pool.` : ''} Network cost: free (uses mana from your KOIN).`;
+        return `<b>Swap on Koinos.</b> On the <a href="./">Pools page</a>, swap <b>${fmt(st.in)} ${f.sym}</b> for about <b>${fmt(st.out)} ${t.sym}</b>${via}. Best pools right now: ${pools}.${st.aggFee ? ` Includes the 0.1% A Few Pools aggregator fee (${fmt(st.aggFee)} ${f.sym}) because the best route here doesn't use an A Few Pools pool.` : ''} Network cost: free (uses mana from your KOIN).`;
       }
       return `<b>Swap on Ethereum.</b> On <a href="https://app.uniswap.org" target="_blank" rel="noopener">Uniswap</a>, swap <b>${fmt(st.in)} ${f.sym}</b> for about <b>${fmt(st.out)} ${t.sym}</b>${via}. Best pools right now: ${pools}. Uniswap shows the exact amount; check that its route uses the same pools.${t.sym === 'vKOIN' || f.sym === 'vKOIN' ? ` Use vKOIN's real address only: <code>${E.vKOIN}</code>.` : ''} Network cost about ${usd(gasUsd.swap(f))}.`;
     }
@@ -296,7 +296,7 @@
   function actionFor(st) {
     const f = A[st.from], t = A[st.to];
     if (st.kind === 'swap' && st.chain === 'koinos')
-      return { label: 'Swap on A Few Pools', href: `pools.html?from=${f.id}&to=${t.id}&amount=${+st.in.toFixed(8)}`, text: `Swap <span class="b">${fmt(st.in)} ${f.sym}</span> for about <span class="b">${fmt(st.out)} ${t.sym}</span> on Koinos` };
+      return { label: 'Swap on A Few Pools', href: `./?from=${f.id}&to=${t.id}&amount=${+st.in.toFixed(8)}`, text: `Swap <span class="b">${fmt(st.in)} ${f.sym}</span> for about <span class="b">${fmt(st.out)} ${t.sym}</span> on Koinos` };
     if (st.kind === 'swap')
       return { label: 'Swap on Uniswap', href: `https://app.uniswap.org/swap?chain=mainnet&inputCurrency=${UNI(f)}&outputCurrency=${UNI(t)}&value=${+st.in.toFixed(6)}&field=input`, ext: true,
         text: `Swap <span class="b">${fmt(st.in)} ${f.sym}</span> for about <span class="b">${fmt(st.out)} ${t.sym}</span> on Ethereum (MetaMask)` };

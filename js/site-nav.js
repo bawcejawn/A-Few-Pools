@@ -1,9 +1,9 @@
 // One menu and footer for every page. Add <script src="js/site-nav.js"></script> right after <body>.
 (() => {
   const LINKS = [
-    ['pools.html', 'Pools'],
+    ['index.html', 'Pools'],
     ['route.html', 'Best route'],
-    ['index.html', 'VHP chart'],
+    ['vhp.html', 'VHP chart'],
     ['holders.html', 'Holders'],
     ['tokens.html', 'Tokens'],
     ['bot.html', 'Bot'],
@@ -28,8 +28,8 @@
 
   const nav = document.createElement('nav');
   nav.className = 'siteNav'; nav.setAttribute('aria-label', 'Site');
-  nav.innerHTML = `<a class="brand" href="pools.html"><img src="img/logo-mark.svg" alt="" width="26" height="26">A Few Pools</a><div class="links">${LINKS.map(([h, t]) =>
-    `<a href="${h}"${h === here || (here === '' && h === 'index.html') ? ' aria-current="page"' : ''}>${t}</a>`).join('')}</div>`;
+  nav.innerHTML = `<a class="brand" href="./"><img src="img/logo-mark.svg" alt="" width="26" height="26">A Few Pools</a><div class="links">${LINKS.map(([h, t]) =>
+    `<a href="${h === 'index.html' ? './' : h}"${h === here || (here === '' && h === 'index.html') ? ' aria-current="page"' : ''}>${t}</a>`).join('')}</div>`;
   document.body.insertBefore(nav, document.body.firstChild);
 
   const foot = document.createElement('footer');

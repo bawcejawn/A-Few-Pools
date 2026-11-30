@@ -62,7 +62,7 @@ jobs:
         timeout-minutes: 15
         env:
           KEEP_NODE: '1'        # leave the chain up for the page test
-      - name: Pools page test (drives pools.html against the same chain)
+      - name: Pools page test (drives the pools page, index.html against the same chain)
         run: node page.js
         working-directory: integration
         timeout-minutes: 10

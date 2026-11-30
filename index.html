@@ -1,524 +1,252 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https://api.koinos.io https://api.koinosblocks.com https://api.koindx.com https://tokens.koindx.com https://raw.githubusercontent.com https://ethereum-rpc.publicnode.com wss://relay.walletconnect.org wss://relay.walletconnect.com https://rpc.walletconnect.org https://pulse.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://explorer-api.walletconnect.com https://echo.walletconnect.com; frame-src https://verify.walletconnect.org https://verify.walletconnect.com; object-src 'none'; base-uri 'self'; form-action 'none'; upgrade-insecure-requests">
 <link rel="icon" type="image/svg+xml" href="img/favicon.svg">
 <link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
 <meta property="og:image" content="https://afewpools.com/img/logo-512.png">
 <meta name="theme-color" content="#0c0e13">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>VHP/KOIN Chart</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;700&display=swap" rel="stylesheet">
-<script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>A Few Pools · trade and earn on Koinos</title>
+<meta name="description" content="Swap KOIN, vETH, vUSDT and vUSDC, and earn fees as a liquidity provider. Fixed fees, set when each pool was created.">
+<link rel="stylesheet" href="css/base.css?v=1">
+<script src="vendor/lightweight-charts-4.1.3.min.js"></script>
 <style>
-:root{--bg:#0f1115;--panel:#171a20;--line:#262a33;--ink:#e8eaee;--mute:#8a909c;--up:#26a69a;--down:#ef5350;--acc:#ff7a1a}
-*{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Geist,system-ui,sans-serif}
-.top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:14px 24px;padding:18px max(3vw,14px) 12px}
-header{display:flex;flex-wrap:wrap;gap:14px 28px;align-items:flex-end}
-h1{margin:0;font-size:26px;line-height:1.1;font-weight:700}
-h1 small{display:block;font-size:13px;color:var(--mute);font-weight:400;margin-top:4px}
-.stat{display:flex;flex-direction:column}
-.stat b{font-size:22px;font-weight:500;white-space:nowrap}
-.stat span{font-size:12px;color:var(--mute)}
-.up{color:var(--up)}.down{color:var(--down)}
-.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:0 0 10px}
-.grp{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
-.grp button{background:var(--panel);color:var(--mute);border:0;padding:8px 12px;font:inherit;font-size:13px;cursor:pointer;min-height:36px}
-.grp button+button{border-left:1px solid var(--line)}
-.grp button.on{color:var(--ink);background:#232733}
-.grp button:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
-#status{font-size:12px;color:var(--mute);margin-left:auto}
-#chart{height:min(62vh,560px);margin:0;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--panel)}
-.sec{padding:26px max(3vw,14px) 8px;scroll-margin-top:56px}
-.secHead{margin-bottom:12px}
-.secHead h2{font-size:22px;line-height:1.15;margin:0 0 4px;font-weight:700;color:var(--ink)}
-.secHead p{margin:0;color:var(--mute);font-size:14px;max-width:72ch}
-h3.sub{font-size:14px;font-weight:500;color:var(--mute);margin:16px 0 6px}
-.panel{border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:14px 16px}
-.scroll{overflow-x:auto}
-table{width:100%;border-collapse:collapse;font-size:13px}
-th,td{padding:6px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
-th:first-child,td:first-child{text-align:left}
-th{color:var(--mute);font-weight:400}
-a{color:var(--acc)}
-.foot{font-size:12px;color:var(--mute);padding:18px max(3vw,14px) 30px}
-.btn{background:#232733;color:var(--ink);border:1px solid #333947;border-radius:8px;padding:10px 16px;font:inherit;font-size:14px;font-weight:500;cursor:pointer;min-height:42px}
-.btn:hover:not(:disabled){border-color:#4a5163}
-.btn.primary{background:var(--up);border-color:var(--up);color:#06110f}
-.btn.primary:hover:not(:disabled){background:#2fbcae}
-.btn:disabled{opacity:.45;cursor:not-allowed}
-.btn.wide{width:100%;margin-top:12px}
-.btn.small{min-height:32px;padding:4px 10px;font-size:13px}
-.btn:focus-visible,.link:focus-visible,select:focus-visible,input:focus-visible,.nav a:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
-.link{background:none;border:0;color:var(--acc);font:inherit;font-size:13px;cursor:pointer;padding:4px 6px}
-.mute{color:var(--mute)}
-.wallet{min-width:min(100%,300px)}
-#wConnect{min-height:46px;padding:10px 20px;font-size:15px}
-.wTop{display:flex;align-items:center;gap:6px;justify-content:flex-end;font-size:14px}
-.wPick{max-width:220px;font-size:13px;padding:3px 6px}
-.dot{width:8px;height:8px;border-radius:50%;background:var(--up);display:inline-block}
-.wBal{display:grid;grid-template-columns:repeat(4,auto);gap:4px 16px;margin-top:4px;justify-content:end}
-.wBal div{display:flex;flex-direction:column;align-items:flex-end}
-.wNote{font-size:12px;color:#ffcf99;margin:6px 0 0;max-width:46ch;margin-left:auto;text-align:right}
-.wBal b{font-size:16px;font-weight:500;white-space:nowrap}.wBal span{font-size:11px;color:var(--mute)}
-.nav{position:sticky;top:0;z-index:20;display:flex;flex-wrap:wrap;align-items:center;gap:2px 4px;padding:6px max(3vw,14px);background:rgba(15,17,21,.92);backdrop-filter:blur(6px);border-bottom:1px solid var(--line)}
-.nav a{color:var(--ink);text-decoration:none;font-size:14px;padding:8px 10px;border-radius:6px}
-.nav a:hover{background:#1d2129}
-.settings{margin-left:auto;position:relative;font-size:14px}
-.settings summary{cursor:pointer;padding:8px 10px;color:var(--mute);list-style:none}
-.settings summary::-webkit-details-marker{display:none}
-.setBox{position:absolute;right:0;top:100%;width:min(340px,90vw);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;box-shadow:0 12px 30px rgba(0,0,0,.4)}
-.setBox label{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;margin-top:6px}
-.setBox input,.ctl input[type=number],.ctl select{width:80px;font:inherit;font-size:16px;padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:#0f1115;color:var(--ink);min-height:36px}
-.ctl select{width:auto}
-.how{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:10px;padding:14px max(3vw,14px) 0}
-.how div{display:flex;gap:10px;align-items:flex-start;font-size:13px;color:var(--mute);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
-.how b{flex:none;width:24px;height:24px;border-radius:50%;background:#232733;color:var(--ink);display:grid;place-items:center;font-size:13px}
-.how strong{color:var(--ink);font-weight:500}
-.ctl{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;font-size:13px;color:var(--mute)}
-.ctl label{display:flex;align-items:center;gap:8px}
-.ctl .btn{margin-left:auto}
-.chk input{width:18px;height:18px;accent-color:var(--up)}
-.status{font-size:12px;color:var(--mute);margin:10px 0}
-.empty{color:var(--mute);font-size:14px;padding:18px;text-align:center;border:1px dashed var(--line);border-radius:8px}
-td.empty{border:0}
-.loop{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,2fr) auto;gap:10px 16px;align-items:center;padding:12px;border:1px solid var(--line);border-radius:8px;margin-bottom:8px;background:#14171c}
-.lRoute{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
-.chip{background:#232733;border-radius:6px;padding:3px 8px;font-size:13px;font-weight:500}
-.chip.warn{background:#3a2a17;color:#ffb066}
-.arrow{color:var(--mute);font-size:12px}
-.badge{font-size:11px;border-radius:4px;padding:2px 6px;margin-left:6px}
-.badge.warn{background:#3a2a17;color:#ffb066}
-.lNums{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
-.lNums div{display:flex;flex-direction:column}.lNums b{font-weight:500;white-space:nowrap;font-size:15px}.lNums span{font-size:11px;color:var(--mute)}
-@media(max-width:760px){.nav{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.nav::-webkit-scrollbar{display:none}.nav a,.settings summary{white-space:nowrap}.setBox{position:fixed;right:12px;top:52px}.loop{grid-template-columns:1fr}.lNums{grid-template-columns:repeat(2,minmax(0,1fr))}.loop .btn{width:100%}.wBal{grid-template-columns:repeat(2,auto)}.wallet,.wTop{justify-content:flex-start}.settings{margin-left:0}}
-.row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:12px 0 8px;font-size:13px}
-.headline{margin:0 0 10px;font-size:14px}
-.toasts{position:fixed;right:16px;bottom:16px;z-index:60;display:flex;flex-direction:column;gap:8px;max-width:min(420px,calc(100vw - 32px))}
-.toast{background:#1d2129;border:1px solid var(--line);border-left:4px solid #5a6170;border-radius:8px;padding:10px 12px;font-size:14px;box-shadow:0 10px 24px rgba(0,0,0,.4)}
-.toast.ok{border-left-color:var(--up)}.toast.err{border-left-color:var(--down)}.toast.info{border-left-color:var(--acc)}
-.modal{position:fixed;inset:0;z-index:50;background:rgba(5,6,8,.7);display:grid;place-items:center;padding:16px}
-.modal[hidden]{display:none}
-.mBox{width:min(520px,100%);background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px 20px;box-shadow:0 20px 50px rgba(0,0,0,.5)}
-.mBox h3{margin:0 0 6px;font-size:19px}
-.mIntro{color:var(--mute);font-size:13px;margin:0 0 12px}
-.mRows{font-size:14px;gap:8px 16px}
-.mRows b{white-space:normal;text-align:right}
-.mWarn{background:#3a2a17;color:#ffcf99;border-radius:8px;padding:8px 10px;font-size:13px}
-.mBtns{display:flex;justify-content:flex-end;gap:10px;margin-top:16px}
-body.txbusy .btn.primary{cursor:progress}
-.arb{margin:0;border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:14px 16px}
-.arb.live{border-color:var(--up);box-shadow:0 0 0 1px var(--up) inset}
-.arbHead{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:baseline;margin-bottom:10px}
-.arbHead b{font-size:18px;font-weight:500}
-.arbHead span{font-size:13px;color:var(--mute)}
-.arbGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px}
-.card{border:1px solid var(--line);border-radius:8px;padding:12px}
-.card h3{margin:0 0 8px;font-size:14px;font-weight:500}
-.kv{display:grid;grid-template-columns:1fr auto;gap:4px 12px;font-size:13px}
-.kv span{color:var(--mute)}.kv b{font-weight:500;text-align:right;white-space:nowrap}
-.big{font-size:22px;font-weight:500;margin:2px 0 8px;white-space:nowrap}
-.calc{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px;font-size:13px}
-.calc input{width:140px;font:inherit;font-size:16px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:#0f1115;color:var(--ink);min-height:40px}
-.calc input:focus-visible{outline:2px solid var(--acc)}
-.calc button{background:#232733;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px 12px;font:inherit;font-size:13px;cursor:pointer;min-height:40px}
-.edge{margin-top:12px}
-.edgeHead{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px}
-.edgeHead h3{margin:0}
-.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:8px;overflow:hidden;margin-bottom:12px}
-.tiles div{background:var(--panel);padding:10px 12px;display:flex;flex-direction:column}
-.tiles b{font-size:20px;font-weight:500;line-height:1.25;overflow-wrap:anywhere}
-.tiles span{font-size:12px;color:var(--mute)}
-.efig{position:relative;height:260px}
-.efig svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
-.etip{position:absolute;top:4px;pointer-events:none;background:#0f1115;border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:12px;white-space:nowrap}
-.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12px;color:var(--mute);margin-top:8px}
-.legend i{display:inline-block;width:14px;height:10px;margin-right:6px;vertical-align:-1px;border-radius:2px}
-.lg-band{background:#26a69a}.lg-line{height:2px!important;background:var(--up)}.lg-grey{height:2px!important;background:#5a6170}.lg-thr{height:0!important;border-top:2px dashed var(--acc)}
-.edgeCtl{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
-.thr{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--mute)}
-.thr input{width:80px;font:inherit;font-size:16px;padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:#0f1115;color:var(--ink);min-height:36px}
-.note{font-size:12px;color:var(--mute);margin:10px 0 0}
+.pgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:12px}
+.tradeGrid{display:grid;gap:14px;grid-template-columns:1fr;grid-template-areas:"swap" "liq" "chart" "owner"}
+.swapCell{grid-area:swap}.liqCell{grid-area:liq}.chartCell{grid-area:chart}.ownerCell{grid-area:owner}
+@media(min-width:900px){.tradeGrid{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"swap liq" "chart chart" "owner owner"}}
+@media(min-width:1320px){.tradeGrid{grid-template-columns:minmax(0,1.35fr) minmax(360px,1fr) minmax(360px,1fr);grid-template-areas:"chart swap liq" "owner owner owner";align-items:start}}
+.field{display:flex;flex-direction:column;gap:6px;margin:10px 0}
+.field label{font-size:12px;color:var(--mute)}
+.inrow{display:flex;gap:8px}
+.inrow input{flex:1;font:inherit;font-size:18px;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:#0f1115;color:var(--ink);min-height:46px;width:100%}
+.inrow select{font:inherit;font-size:15px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:#0f1115;color:var(--ink);min-height:46px}
+.inrow input:focus-visible,.inrow select:focus-visible{outline:2px solid var(--acc)}
+.hint{font-size:12px;color:var(--mute);display:flex;justify-content:space-between;gap:8px}
+.hint button{background:none;border:0;color:var(--acc);font:inherit;font-size:12px;cursor:pointer;padding:0}
+.flip{display:block;margin:-2px auto;background:#232733;border:1px solid var(--line);color:var(--ink);border-radius:50%;width:34px;height:34px;cursor:pointer;font-size:16px}
+.tabs{display:flex;gap:4px;margin-bottom:6px}
+.tabs button{background:none;border:1px solid var(--line);color:var(--mute);border-radius:8px;padding:6px 12px;font:inherit;font-size:13px;cursor:pointer}
+.tabs button.on{color:var(--ink);background:#232733}
+.notice{border:1px solid #3a2a17;background:#21190f;color:#ffcf99;border-radius:10px;padding:12px 14px;font-size:14px;margin:12px max(3vw,14px) 0}
+.notice b{color:#ffe2bf}
+.feeTag{font-size:11px;border-radius:4px;padding:2px 6px;background:#1f2a2a;color:#7fd8cf}
+input[type=range]{width:100%;accent-color:var(--up)}
+.owner{border-color:#4a3a20}
+ .tv{padding:10px 12px}
+.tvBar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:6px}
+.tvBar select{font:inherit;font-size:15px;font-weight:600;padding:7px 10px;border-radius:9px;border:1px solid #2a3040;background:#0f1218;color:var(--ink)}
+.tvGrp{display:inline-flex;background:#0f1218;border:1px solid #2a3040;border-radius:9px;padding:2px}
+.tvGrp button,.tvBtn{background:none;border:0;color:var(--mute);font:inherit;font-size:14px;padding:6px 10px;border-radius:7px;cursor:pointer;min-height:34px}
+.tvBtn{background:#0f1218;border:1px solid #2a3040}
+.tvGrp button.on{background:#262b3c;color:#fff}
+.tvGrp button:hover,.tvBtn:hover{color:#fff}
+.tvInfo{margin-left:auto;font-size:13.5px;color:var(--mute)}
+.tvLegend{font-size:14px;color:var(--mute);min-height:22px;font-variant-numeric:tabular-nums}
+.tvLegend b{color:var(--ink);font-weight:600;margin-right:10px}
+.tvChart{height:380px;border:0;border-radius:8px;overflow:hidden;background:#11141b}
+.tvChart.drawing{cursor:crosshair}
+ .tokBtn{display:inline-flex;align-items:center;gap:8px;white-space:nowrap;font:inherit;font-size:17px;font-weight:600;padding:8px 12px;border-radius:10px;border:1px solid #2a3040;background:#1a1e2a;color:var(--ink);cursor:pointer;min-height:46px}
+.tokBtn:hover{border-color:#4b5470}
+.tokBtn img,.tpRow img{width:22px;height:22px;border-radius:50%;background:#262b3a}
+.tokBtn::after{content:"▾";color:var(--mute);font-size:13px}
+.tokPick{position:fixed;inset:0;background:rgba(5,6,8,.7);display:flex;align-items:flex-start;justify-content:center;z-index:200;padding:8vh 14px 14px}
+.tpBox{background:#151821;border:1px solid #2b303b;border-radius:14px;width:min(460px,100%);max-height:80vh;display:flex;flex-direction:column;padding:16px;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+.tpHead{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+.tpHead h3{margin:0}
+.tpX{background:none;border:0;color:var(--mute);font-size:18px;cursor:pointer}
+#tpSearch{font:inherit;font-size:16px;padding:10px 12px;border-radius:10px;border:1px solid #2a3040;background:#0f1218;color:var(--ink);margin-bottom:10px}
+.tpList{overflow:auto;display:flex;flex-direction:column;gap:2px}
+.tpGroup{font-size:13px;color:var(--mute);margin:10px 4px 4px;text-transform:uppercase;letter-spacing:.5px}
+.tpRow{display:grid;grid-template-columns:22px 1fr auto;gap:10px;align-items:center;padding:9px 10px;border-radius:9px;cursor:pointer;border:0;background:none;color:var(--ink);font:inherit;text-align:left}
+.tpRow:hover,.tpRow:focus{background:#20253a;outline:none}
+.tpRow b{font-size:16px}.tpRow small{display:block;color:var(--mute);font-size:13px}
+.tpRow .warn{color:#ffcf99;font-size:12px}
+.tpRow .bal{color:var(--mute);font-size:14px;font-variant-numeric:tabular-nums}
+.tpNote{font-size:13px;color:var(--mute);margin:10px 0 0}
+.seg{display:inline-flex;background:#0f1218;border:1px solid #2a3040;border-radius:10px;padding:3px;margin:10px 0 2px}
+.seg button{background:none;border:0;color:var(--mute);font:inherit;font-size:14px;padding:6px 14px;border-radius:8px;cursor:pointer}
+.seg button.on{background:#262b3c;color:#fff}
+.wBtns{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+.wVia{font-size:12px;color:var(--mute);margin-left:6px}
+.swapHead{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 6px}
+.swapHead .seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.swapHead .seg button{font:inherit;font-size:13px;padding:5px 12px;border:0;background:#0f1115;color:var(--mute);cursor:pointer}
+.swapHead .seg button.on{background:var(--acc);color:#fff}
+.tokSel{font:inherit;font-size:15px;font-weight:600;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:#161a22;color:var(--ink);min-width:96px}
+.okTag{font-size:11px;font-weight:600;color:#6fe3ae;background:#16271f;border-radius:4px;padding:1px 6px;margin-left:4px}
+.addrS{font-family:ui-monospace,Menlo,monospace;font-size:11px}
 </style>
 <link rel="stylesheet" href="css/theme.css?v=202611301000">
 </head>
 <body>
-<script src="js/site-nav.js?v=202611301600"></script>
+<script src="js/site-nav.js?v=202611301900"></script>
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <div class="top">
 <header>
-  <h1><span id="pairName">VHP / KOIN</span><small>KoinDX pool · 1NqLghiFRwkXZR7NBFHHiCJkF5gLHyJap1</small></h1>
-  <div class="stat"><b id="price">—</b><span id="priceLbl">KOIN per VHP</span></div>
-  <div class="stat"><b id="chg">—</b><span>24h change</span></div>
-  <div class="stat"><b id="vol">—</b><span>24h volume (KOIN)</span></div>
-  <div class="stat"><b id="usd">—</b><span id="usdLbl">≈ USD (via KoinDX KOIN/USDT)</span></div>
-  <div class="stat"><b id="res">—</b><span>Reserves VHP / KOIN</span></div>
+  <h1>A Few Pools<small>Swap and earn fees on Koinos</small></h1>
+  <div class="stat"><b id="sTvl">—</b><span>Total liquidity (USD)</span></div>
+  <div class="stat"><b id="sPools">—</b><span>Pools open</span></div>
+  <div class="stat"><b id="sKoin">—</b><span>KOIN price (USD)</span></div>
 </header>
-  <div class="wallet" id="wallet">
-    <button class="btn primary" id="wConnect" type="button">Connect Kondor wallet</button>
+  <div class="wallet">
+    <div class="wBtns" id="wBtns"><button class="btn primary" id="wConnect" type="button">Connect Kondor wallet</button><button class="btn" id="wConnectWC" type="button" title="Koinos phone wallets (for example Koin Vault): scan a QR code">Phone wallet (WalletConnect)</button></div>
     <div id="wInfo" hidden>
-      <div class="wTop"><span class="dot"></span><select id="wPick" class="wPick" aria-label="Account in use" hidden></select><b id="wAddr"></b><button class="link" id="wCopy" type="button">Copy</button><button class="link" id="wSwitch" type="button" title="Share more accounts from Kondor, or a different one">Accounts</button><button class="link" id="wDisconnect" type="button">Disconnect</button></div>
-      <div class="wBal">
-        <div><b id="wKoin">0</b><span>KOIN</span></div>
-        <div><b id="wVhp">0</b><span>VHP</span></div>
-        <div title="Mana comes from the KOIN you hold and recharges over time. Koinos only lets you move KOIN while its mana is available."><b id="wMana">0</b><span>Mana</span></div>
-        <div title="KOIN you can swap right now: KOIN can only move when its mana is fully charged."><b id="wSpend">0</b><span>Spendable KOIN</span></div>
+      <div class="wTop"><span class="dot"></span><select id="wPick" class="wPick" aria-label="Account in use" hidden></select><span id="wAddr"></span><span class="wVia" id="wVia"></span><button class="link" id="wSwitch" type="button" title="Share more accounts from Kondor, or a different one">Accounts</button><button class="link" id="wDisconnect" type="button">Disconnect</button></div>
+      <div class="wBal" id="wBal"></div>
+    </div>
+  </div>
+</div>
+
+<div class="notice" id="notDeployed" hidden><b>Opening soon.</b> The pool contract isn't deployed yet, so trading is off. Below is the plan: KOIN with vETH, vUSDT and vUSDC at a 3% fee, and vETH pairs at 1%.</div>
+
+<section class="sec" id="stats">
+  <details class="panel"><summary style="cursor:pointer;font-weight:600">Pool stats: liquidity provider returns</summary>
+  <p class="status">From daily snapshots of the contract. "LP return" is how much each pool share grew from trading fees, the honest measure of what liquidity providers earn.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Pool</th><th>Fee</th><th>Liquidity (USD)</th><th>LP return, 7 days</th><th>Yearly rate (if the week repeats)</th><th>Since</th></tr></thead>
+    <tbody id="stBody"><tr><td colspan="6" class="empty">Stats start the day after the pools open.</td></tr></tbody>
+  </table></div></details>
+</section>
+
+<section class="sec" id="list">
+  <div class="secHead"><h2>Pools</h2><p>Each pool's fee is fixed when it's created and can never change (3% maximum). 90% of every fee stays in the pool for liquidity providers; 10% goes to the pool operator.</p></div>
+  <div class="panel scroll"><table>
+    <thead><tr><th>Pool</th><th>Fee</th><th>Reserves</th><th>Price</th><th>Liquidity (USD)</th><th>Your share</th></tr></thead>
+    <tbody id="pBody"><tr><td colspan="6" class="empty">Loading pools…</td></tr></tbody>
+  </table></div>
+</section>
+
+
+
+<section class="sec" id="trade">
+  <div class="tradeGrid">
+    <div class="panel tv chartCell" id="charts">
+    <h3 style="margin:0 0 6px">Chart</h3>
+    <div class="tvBar">
+      <select id="chPool" aria-label="Pool"></select>
+      <div class="tvGrp" id="chTf" role="group" aria-label="Timeframe"><button data-tf="300">5m</button><button data-tf="900" class="on">15m</button><button data-tf="3600">1h</button><button data-tf="14400">4h</button><button data-tf="86400">1D</button></div>
+      <div class="tvGrp" id="chTools" role="group" aria-label="Drawing tools"><button data-tool="none" class="on" title="Pointer">↖</button><button data-tool="trend" title="Trend line: click two points">╱ Trend</button><button data-tool="hline" title="Price level: click once">― Level</button><button data-tool="undo" title="Undo last drawing">↶</button><button data-tool="clear" title="Remove all drawings">✕</button></div>
+      <button class="tvBtn" id="chFlip" type="button" title="Show the price the other way round">⇄</button>
+      <span class="tvInfo" id="chNote"></span>
+    </div>
+    <div class="tvLegend" id="chLegend"></div>
+    <div id="chart" class="tvChart"></div>
+    </div>
+    <div class="panel swapCell">
+      <div class="swapHead"><h3 style="margin:0">Swap</h3><div class="seg" id="netTabs" role="tablist" aria-label="Network"><button type="button" class="on" data-n="k">Koinos</button><button type="button" data-n="e">Ethereum</button></div></div>
+      <div id="swapK">
+      <p class="status" style="margin:0 0 6px">Best price across KoinDX and A Few Pools, split across routes when that pays more. No fee when the route uses A Few Pools; otherwise a 0.1% aggregator fee on what you pay, shown before you sign.</p>
+      <div class="field"><label for="sIn">You pay</label>
+        <div class="inrow"><input id="sIn" inputmode="decimal" placeholder="0.0" autocomplete="off"><button type="button" class="tokBtn" id="sFromBtn" aria-haspopup="dialog"></button></div>
+        <div class="hint"><span id="sFromBal"></span><button type="button" id="sMax">Max</button></div></div>
+      <button class="flip" id="sFlip" type="button" aria-label="Swap direction">⇅</button>
+      <div class="field"><label for="sOut">You get (estimate)</label>
+        <div class="inrow"><input id="sOut" readonly placeholder="0.0"><button type="button" class="tokBtn" id="sToBtn" aria-haspopup="dialog"></button></div></div>
+      <div class="kv" id="sInfo"></div>
+      <button class="btn primary wide" id="sGo" type="button" disabled>Enter an amount</button>
       </div>
-      <p class="wNote" id="wNote" hidden></p>
-    </div>
-  </div>
-</div>
-<nav class="nav" aria-label="Sections">
-  <a href="#buy">Buy VHP</a><a href="#crosschain">Cross-chain</a><a href="#chart-sec">Chart</a><a href="#results">Your results</a>
-  <details class="settings"><summary>Trade settings</summary>
-    <div class="setBox">
-      <label>Max price slippage <span><input id="setSlip" type="number" min="0.05" max="20" step="0.05">%</span></label>
-      <p class="note">For buys: if the price moves more than this before your trade lands, it cancels.</p>
-      <label>Loops: keep at least <span><input id="setKeep" type="number" min="0" max="100" step="5">% of profit</span></label>
-      <p class="note">A loop cancels unless it returns at least this share of the expected profit. It can never return less than you put in.</p>
-    </div>
-  </details>
-</nav>
-<div class="how">
-  <div><b>1</b><span><strong>Connect Kondor</strong> with the wallet you keep KOIN in. This page never sees your keys.</span></div>
-  <div><b>2</b><span><strong>Check the best buy</strong> below. It shows exactly what you put in and get back.</span></div>
-  <div><b>3</b><span><strong>Review, then sign in Kondor.</strong> If prices move against you, the trade cancels by itself.</span></div>
-</div>
-
-<section class="sec" id="buy">
-  <div class="secHead"><h2>Buy VHP cheaper than burning</h2><p>When the pool gives more than 1 VHP per KOIN, buying here beats burning.</p></div>
-<div class="arb" id="arb">
-  <div class="arbHead"><b id="arbTitle">Arb vs burning: checking…</b><span id="arbSub">Burning gives exactly 1 VHP per 1 KOIN. The pool charges a 0.25% fee per swap.</span></div>
-  <div class="arbGrid">
-    <div class="card">
-      <h3>Buy VHP in the pool instead of burning</h3>
-      <div class="big" id="buyBig">—</div>
-      <div class="kv">
-        <span>Rate on a tiny swap (after fee)</span><b id="buyRate">—</b>
-        <span>Best amount of KOIN to swap</span><b id="buyBest">—</b>
-        <span>VHP you get back at that amount</span><b id="buyOut">—</b>
-        <span>Extra VHP vs burning</span><b id="buyGain">—</b>
-        <span>Average rate at that amount</span><b id="buyAvg">—</b>
-        <span>Break-even size (no gain above this)</span><b id="buyBE">—</b>
+      <div id="swapE" hidden>
+        <p class="status" style="margin:0 0 6px">Swap ETH, USDT or USDC for vKOIN (KOIN on Ethereum), or back, through Uniswap with MetaMask. Every swap is simulated before you sign; approvals are for the exact amount only. 0.1% aggregator fee, paid in ETH.</p>
+        <div class="field"><label for="eIn">You pay</label>
+          <div class="inrow"><input id="eIn" inputmode="decimal" placeholder="0.0" autocomplete="off"><select id="eFrom" class="tokSel" aria-label="Token you pay"></select></div>
+          <div class="hint"><span id="eBal"></span><button type="button" id="eMax">Max</button></div></div>
+        <button class="flip" id="eFlip" type="button" aria-label="Swap direction">⇅</button>
+        <div class="field"><label for="eOut">You get (estimate)</label>
+          <div class="inrow"><input id="eOut" readonly placeholder="0.0"><select id="eTo" class="tokSel" aria-label="Token you get"></select></div></div>
+        <div class="kv" id="eInfo"></div>
+        <button class="btn primary wide" id="eGo" type="button">Connect MetaMask</button>
+        <div class="status" id="eSteps" style="margin:8px 0 0"></div>
       </div>
-      <button class="btn primary wide" id="buyBestBtn" type="button">Buy best amount</button>
+      <p class="status" style="margin:8px 0 0">Slippage limit <input id="slip" type="number" step="0.1" min="0.1" max="20" value="0.5" style="width:64px;font:inherit;background:#0f1115;color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:2px 6px">%. If the price moves more than this before your trade lands, it cancels and nothing is traded.</p>
     </div>
-    <div class="card">
-      <h3>Try an amount</h3>
-      <form class="calc" id="calc">
-        <input id="amt" type="number" inputmode="decimal" min="0" step="any" value="100" aria-label="KOIN to swap">
-        <span>KOIN</span>
-        <button type="button" id="useBest">Use best amount</button>
-      </form>
-      <div class="big" id="calcOut" style="margin-top:10px">—</div>
-      <div class="kv"><span>Compared with burning</span><b id="calcDiff">—</b><span>Average rate</span><b id="calcRate">—</b></div>
-      <button class="btn primary wide" id="buyAmtBtn" type="button">Buy VHP with this amount</button>
-      <p class="note" id="buyHint"></p>
-      <p class="note">"Best amount" is the swap size that gives you the most extra VHP in total. Smaller swaps get a better rate per KOIN but less extra VHP overall. Above it, each additional KOIN buys less than 1 extra VHP. This assumes your swap is the next one in the pool, so check again right before you trade.</p>
+
+    <div class="panel liqCell">
+      <h3 style="margin:0 0 4px">Liquidity</h3>
+      <div class="tabs"><button type="button" class="on" data-t="add">Add</button><button type="button" data-t="remove">Remove</button></div>
+      <div class="field"><label for="lPool">Pool</label><div class="inrow"><select id="lPool" style="flex:1"></select></div></div>
+      <div id="lAdd">
+        <div class="seg" role="group" aria-label="Deposit type"><button type="button" class="on" id="lTwo">Both tokens</button><button type="button" id="lOne">One token</button></div><input type="checkbox" id="lZap" hidden>
+        <div class="field"><label for="lA" id="lALbl">Amount</label><div class="inrow"><input id="lA" inputmode="decimal" placeholder="0.0"><select id="lZTok" hidden aria-label="Token to deposit"></select></div><div class="hint"><span id="lABal"></span><button type="button" id="lAMax">Max</button></div></div>
+        <div class="field" id="lBField"><label for="lB" id="lBLbl">Amount</label><div class="inrow"><input id="lB" inputmode="decimal" placeholder="0.0"></div><div class="hint"><span id="lBBal"></span><span id="lBNote"></span></div></div>
+        <div class="kv" id="lInfo"></div>
+        <button class="btn primary wide" id="lGo" type="button" disabled>Enter amounts</button>
+      </div>
+      <div id="lRem" hidden>
+        <div class="field"><label for="rPct">Remove <b id="rPctLbl">50%</b> of your shares</label><input id="rPct" type="range" min="1" max="100" value="50"></div>
+        <div class="kv" id="rInfo"></div>
+        <button class="btn primary wide" id="rGo" type="button" disabled>Remove liquidity</button>
+      </div>
     </div>
+
+    <div class="panel owner ownerCell" id="ownerBox" hidden>
+      <h3 style="margin:0 0 4px">Owner</h3>
+      <p class="status" style="margin:0 0 8px">Only the owner's wallet sees this. Fees set here are permanent.</p>
+      <div class="field"><label>Create a pool</label>
+        <div class="inrow"><select id="cA"></select><select id="cB"></select><select id="cFee"><option value="300">3%</option><option value="100">1%</option><option value="30">0.3%</option></select></div>
+        <div class="inrow" id="cAxRow" hidden><input id="cAx" placeholder="First token: paste its contract address (1...)" autocomplete="off" spellcheck="false" style="font-size:14px"></div>
+        <div class="inrow" id="cBxRow" hidden><input id="cBx" placeholder="Second token: paste its contract address (1...)" autocomplete="off" spellcheck="false" style="font-size:14px"></div>
+        <div class="hint">Pick "Other token…" to pool any Koinos token by its address. The page reads its symbol and decimals from the chain and shows them before you sign.</div></div>
+      <button class="btn wide" id="cGo" type="button">Create pool</button>
+      <h3 class="sub">Auto-claim by the bot</h3>
+      <p class="status" style="margin:0 0 6px">Let the bot claim your 10% and put it back to work. The bot can only send fees to the address below, which only you can change.</p>
+      <div class="field"><label for="fsAddr">Bot address (collector and fee destination)</label><div class="inrow"><input id="fsAddr" placeholder="1..." autocomplete="off" style="font-size:14px"></div><div class="hint"><span id="fsNow"></span></div></div>
+      <button class="btn wide" id="fsGo" type="button">Save auto-claim setting</button>
+      <h3 class="sub">Owner fees waiting to be claimed</h3>
+      <div class="scroll"><table><tbody id="feeBody"></tbody></table></div>
+    </div>
+  </div>
+</section>
+
+<section class="sec" id="positions">
+  <div class="secHead"><h2>Your positions</h2><p>Your share of each pool, what it's worth now, and how that compares with simply holding the tokens you deposited (fees earned minus the effect of price moves).</p></div>
+  <div class="panel scroll">
+    <p class="status" id="posSum" style="margin:0 0 8px"></p>
+    <table><thead><tr><th>Pool</th><th>Your share</th><th>You hold</th><th>Worth</th><th>You earn</th><th>vs just holding</th></tr></thead>
+    <tbody id="posBody"><tr><td colspan="6" class="empty">Connect a wallet to see your positions.</td></tr></tbody></table>
+  </div>
+</section>
+
+<section class="sec" id="acts">
+  <div class="secHead"><h2>Your activity</h2><p>Trades made from this browser.</p></div>
+  <div class="panel scroll"><table><thead><tr><th>When</th><th>What</th><th>Status</th><th>Tx</th></tr></thead><tbody id="aBody"></tbody></table></div>
+</section>
+
+<p class="foot">Contract: <span id="fContract">not deployed</span>. The page never sees your keys: every transaction is shown to you first, then signed in Kondor. Trades carry an on-chain minimum, so a trade that would get less than you approved cancels itself. Pools are new and small; prices can move a lot with size. Not financial advice.</p>
+
+<div class="tokPick" id="tokPick" hidden role="dialog" aria-modal="true" aria-labelledby="tpTitle">
+  <div class="tpBox">
+    <div class="tpHead"><h3 id="tpTitle">Select a token</h3><button type="button" class="tpX" id="tpClose" aria-label="Close">✕</button></div>
+    <input id="tpSearch" placeholder="Search name or symbol, or paste a token address" autocomplete="off" spellcheck="false">
+    <div class="tpList" id="tpList"></div>
+    <p class="tpNote" id="tpNote"></p>
   </div>
 </div>
-</section>
-
-
-
-
-<section class="sec" id="crosschain">
-  <div class="secHead"><h2>Cross-chain price gaps</h2><p>Bridged KOIN (vKOIN) trades on Ethereum, Base and Solana. When its price drifts from native KOIN (<b id="xNative">—</b> on KoinDX), there's a gap you can capture by bridging with <a href="https://vortexbridge.io" target="_blank" rel="noopener">Vortex</a>. This section is a monitor only.</p></div>
-  <div class="panel">
-    <p class="headline" id="xHeadline">Loading…</p>
-    <div class="scroll"><table><thead><tr><th>Chain</th><th>Pool</th><th>vKOIN price</th><th>Gap vs Koinos</th><th>After pool fees</th><th title="Rough most you could make by trading this pool back in line with Koinos, minus two swaps of gas. Bridge fees not included.">Max profit (est.)</th><th>Gas per swap</th><th>Liquidity</th><th>24h volume</th></tr></thead><tbody id="xBody"></tbody></table></div>
-    <p class="status" id="xStatus"></p>
-  </div>
-</section>
-
-<section class="sec" id="chart-sec">
-  <div class="secHead"><h2>VHP/KOIN price chart</h2></div>
-<div class="bar">
-  <div class="grp" id="tf">
-    <button data-v="900">15m</button><button data-v="3600" class="on">1h</button><button data-v="14400">4h</button><button data-v="86400">1D</button>
-  </div>
-  <div class="grp" id="inv"><button data-v="0" class="on">KOIN per VHP</button><button data-v="1">VHP per KOIN</button></div>
-  <div class="grp"><button id="more">Load older trades</button><button id="reload">Refresh</button></div>
-  <span id="status">Loading…</span>
-</div>
-  <div id="chart"></div>
-  <h3 class="sub">Latest pool updates</h3>
-  <div class="scroll"><table><thead><tr><th>Time</th><th>Type</th><th>Price</th><th>KOIN Δ</th><th>VHP Δ</th><th>Tx</th></tr></thead><tbody id="trades"></tbody></table></div>
-</section>
-
-<section class="sec" id="results">
-  <div class="secHead"><h2>Your results</h2><p>Trades made from this page, with what actually changed in your wallet. Stored in this browser.</p></div>
-  <div class="panel">
-    <div class="tiles">
-      <div><b id="actGainV">—</b><span>Extra VHP gained (vs burning, plus VHP loops)</span></div>
-      <div><b id="actGainK">—</b><span>KOIN gained from loops</span></div>
-      <div><b id="actCount">0</b><span>Trades</span></div>
-    </div>
-    <div class="scroll"><table><thead><tr><th>Time</th><th>Trade</th><th>Wallet change</th><th>Status</th><th>Tx</th></tr></thead><tbody id="actBody"></tbody></table></div>
-    <button class="link" id="actClear" type="button">Clear log</button>
-  </div>
-</section>
-<p class="foot">Data comes live from the public Koinos RPC (api.koinos.io), read from the pool's on-chain sync events. Recent history is cached in this browser so reopening it is fast. It auto-refreshes every 30 seconds. Informational only.</p>
-
 <div class="modal" id="modal" hidden role="dialog" aria-modal="true" aria-labelledby="mTitle">
   <div class="mBox">
     <h3 class="mTitle" id="mTitle"></h3>
     <p class="mIntro"></p>
     <div class="kv mRows"></div>
     <p class="mWarn" hidden></p>
-    <div class="mBtns"><button class="btn mNo" type="button">Cancel</button><button class="btn primary mOk" type="button">Confirm</button></div>
+    <div class="mBtns"><button class="btn mNo" type="button">Cancel</button><button class="btn primary mOk" type="button">Confirm in Kondor</button></div>
   </div>
 </div>
 
 <script src="vendor/koilib-9.4.1.min.js"></script>
 <script src="vendor/kondor-js-0.4.3.min.js"></script>
 <script src="js/abi.js?v=202611301000"></script>
-<script src="js/loopcore.js?v=202611301000"></script>
-<script>
-{
-const PAIR='1NqLghiFRwkXZR7NBFHHiCJkF5gLHyJap1';
-const RPC='https://api.koinos.io';
-const PAGE=100, CACHE_KEY='vhpkoin-cache-v1';
-let rows=[];            // {seq,id,t,a,b,swap} a=VHP reserve, b=KOIN reserve (raw 8-dec)
-let oldestSeq=null, tf=3600, mode='candle', inv=false, koinUsd=null, busy=false;
-
-const $=id=>document.getElementById(id);
-const status=s=>$('status').textContent=s;
-const rpc=async(m,p,tries=3)=>{
-  for(let k=0;k<tries;k++){
-    try{const r=await fetch(RPC,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:m,params:p})});
-      const j=await r.json(); if(j.error) throw new Error(j.error.data||j.error.message); return j.result;}
-    catch(e){ if(k===tries-1) throw e; await new Promise(r=>setTimeout(r,800*(k+1))); }
-  }
-};
-const b64=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
-const pb=u=>{const o={};let i=0;const vr=()=>{let r=0n,s=0n,b;do{b=u[i++];r|=BigInt(b&127)<<s;s+=7n}while(b&128);return r};
-  while(i<u.length){const k=Number(vr()),f=k>>3,t=k&7;if(t===0)o[f]=vr();else if(t===2){const l=Number(vr());o[f]=u.slice(i,i+l);i+=l}else break}return o};
-
-function parse(values){
-  const out=[];
-  for(const v of values){
-    if(!v.trx) continue;
-    const ev=(v.trx.receipt?.events||[]).filter(e=>e.source===PAIR);
-    const syncs=ev.filter(e=>e.name==='core.sync_event');
-    if(!syncs.length) continue;
-    const d=pb(b64(syncs[syncs.length-1].data));
-    const kind=ev.some(e=>e.name==='core.swap_event')?'Swap':ev.some(e=>e.name==='core.mint_event')?'Add liq.':ev.some(e=>e.name==='core.burn_event')?'Remove liq.':'Sync';
-    out.push({seq:+v.seq_num,id:v.trx.transaction.id,a:Number(d[1]||0n)/1e8,b:Number(d[2]||0n)/1e8,kind,t:null});
-  }
-  return out;
-}
-
-async function addTimes(list){
-  const need=list.filter(r=>!r.t);
-  for(let i=0;i<need.length;i+=50){
-    const chunk=need.slice(i,i+50);
-    const tx=await rpc('transaction_store.get_transactions_by_id',{transaction_ids:chunk.map(r=>r.id)});
-    const blkOf={};
-    (tx.transactions||[]).forEach((t,k)=>{const id=t.transaction?.id||chunk[k].id;blkOf[id]=t.containing_blocks?.[0];});
-    const bids=[...new Set(Object.values(blkOf).filter(Boolean))];
-    if(!bids.length) continue;
-    const bl=await rpc('block_store.get_blocks_by_id',{block_ids:bids,return_block:true,return_receipt:false});
-    const tsOf={};
-    for(const b of bl.block_items||[]) tsOf[b.block_id]=Number(b.block?.header?.timestamp||0);
-    for(const r of chunk){const ts=tsOf[blkOf[r.id]]; if(ts) r.t=Math.floor(ts/1000);}
-  }
-}
-
-async function fetchPage(beforeSeq){
-  const p={address:PAIR,limit:PAGE,ascending:false,irreversible:false};
-  if(beforeSeq!=null) p.seq_num=String(beforeSeq);
-  const h=await rpc('account_history.get_account_history',p);
-  return h.values||[];
-}
-
-function save(){try{localStorage.setItem(CACHE_KEY,JSON.stringify(rows.slice(-6000)))}catch(e){}}
-function load(){try{const r=JSON.parse(localStorage.getItem(CACHE_KEY)||'[]');if(Array.isArray(r))rows=r.filter(x=>x.t)}catch(e){rows=[]}}
-function merge(list){
-  const m=new Map(rows.map(r=>[r.seq,r]));
-  for(const r of list) if(r.t) m.set(r.seq,r);
-  rows=[...m.values()].sort((x,y)=>x.seq-y.seq);
-  oldestSeq=rows.length?rows[0].seq:oldestSeq;
-}
-
-async function loadOlder(pages){
-  for(let p=0;p<pages;p++){
-    const start=oldestSeq!=null?oldestSeq-1:null;
-    if(start!=null&&start<0){status('Reached the start of the pool history');return;}
-    status(`Loading older trades… (${rows.length} loaded)`);
-    const vals=await fetchPage(start);
-    if(!vals.length) return;
-    const list=parse(vals); await addTimes(list); merge(list);
-    const minSeq=Math.min(...vals.map(v=>+v.seq_num));
-    oldestSeq=Math.min(oldestSeq??minSeq,minSeq);
-    render();
-  }
-}
-
-async function loadNew(){
-  const newest=rows.length?rows[rows.length-1].seq:-1;
-  let start=null, got=[];
-  for(let p=0;p<20;p++){
-    const vals=await fetchPage(start);
-    if(!vals.length) break;
-    got.push(...parse(vals));
-    const minSeq=Math.min(...vals.map(v=>+v.seq_num));
-    if(minSeq<=newest||newest<0) break;
-    start=minSeq-1;
-  }
-  got=got.filter(r=>r.seq>newest);
-  if(got.length){await addTimes(got);merge(got);}
-}
-
-// ---- chart ----
-const el=$('chart');
-const chart=LightweightCharts.createChart(el,{
-  layout:{background:{color:'#171a20'},textColor:'#8a909c',fontFamily:'Geist, system-ui, sans-serif'},
-  grid:{vertLines:{color:'#20242c'},horzLines:{color:'#20242c'}},
-  rightPriceScale:{borderColor:'#262a33'},
-  timeScale:{borderColor:'#262a33',timeVisible:true,secondsVisible:false},
-  crosshair:{mode:0},autoSize:true
-});
-const fmt={type:'price',precision:6,minMove:0.000001};
-const candles=chart.addCandlestickSeries({upColor:'#26a69a',downColor:'#ef5350',borderVisible:false,wickUpColor:'#26a69a',wickDownColor:'#ef5350',priceFormat:fmt});
-const line=chart.addLineSeries({color:'#ff7a1a',lineWidth:2,priceFormat:fmt,visible:false});
-const vol=chart.addHistogramSeries({priceScaleId:'vol',priceFormat:{type:'volume'},color:'#2a3140'});
-chart.priceScale('vol').applyOptions({scaleMargins:{top:0.8,bottom:0}});
-
-const px=r=>{const p=r.b/r.a;return inv?1/p:p};
-const n=(x,d=4)=>x.toLocaleString(undefined,{maximumFractionDigits:d,minimumFractionDigits:Math.min(d,2)});
-
-function render(){
-  if(!rows.length) return;
-  const bars=new Map(); let prev=null;
-  for(const r of rows){
-    if(!r.a||!r.b) {prev=r;continue;}
-    const p=px(r), k=Math.floor(r.t/tf)*tf;
-    const dK=prev&&r.kind==='Swap'?Math.abs(r.b-prev.b):0;
-    let c=bars.get(k);
-    if(!c){const o=prev&&prev.a&&prev.b?px(prev):p;c={time:k,open:o,high:Math.max(o,p),low:Math.min(o,p),close:p,v:0};bars.set(k,c);}
-    c.high=Math.max(c.high,p);c.low=Math.min(c.low,p);c.close=p;c.v+=dK;
-    prev=r;
-  }
-  const arr=[...bars.values()].sort((x,y)=>x.time-y.time);
-  candles.setData(arr.map(({time,open,high,low,close})=>({time,open,high,low,close})));
-  line.setData(arr.map(c=>({time:c.time,value:c.close})));
-  vol.setData(arr.map(c=>({time:c.time,value:c.v,color:c.close>=c.open?'rgba(38,166,154,.35)':'rgba(239,83,80,.35)'})));
-  candles.applyOptions({visible:mode==='candle'});line.applyOptions({visible:mode==='line'});
-
-  const last=rows[rows.length-1], p=px(last);
-  $('price').textContent=n(p,6);
-  $('priceLbl').textContent=inv?'VHP per KOIN':'KOIN per VHP';
-  $('res').textContent=`${n(last.a,0)} / ${n(last.b,0)}`;
-  const now=Date.now()/1000, dayAgo=rows.filter(r=>r.t<=now-86400).pop();
-  if(dayAgo){const c=(p/px(dayAgo)-1)*100;$('chg').textContent=(c>=0?'+':'')+c.toFixed(2)+'%';$('chg').className=c>=0?'up':'down';}
-  else $('chg').textContent='—';
-  let v=0;for(let i=1;i<rows.length;i++){const r=rows[i];if(r.t>now-86400&&r.kind==='Swap')v+=Math.abs(r.b-rows[i-1].b);}
-  $('vol').textContent=n(v,0);
-  const vhpKoin=last.b/last.a;
-  $('usd').textContent=koinUsd?`VHP $${n(vhpKoin*koinUsd,5)}`:'—';
-  $('usdLbl').textContent=koinUsd?`≈ USD · KOIN $${n(koinUsd,5)} (KoinDX)`:'≈ USD (via KoinDX KOIN/USDT)';
-
-  const tb=[];
-  for(let i=rows.length-1;i>=Math.max(1,rows.length-40);i--){
-    const r=rows[i],q=rows[i-1],dK=r.b-q.b,dV=r.a-q.a;
-    const id=String(r.id);
-    tb.push(`<tr><td>${new Date(r.t*1000).toLocaleString()}</td><td>${r.kind}</td><td>${n(px(r),6)}</td><td class="${dK>=0?'up':'down'}">${(dK>=0?'+':'')+n(dK,2)}</td><td class="${dV>=0?'up':'down'}">${(dV>=0?'+':'')+n(dV,2)}</td><td><a href="https://koinosscan.com/tx/${encodeURIComponent(id)}" target="_blank" rel="noopener">${id.slice(6,14)}…</a></td></tr>`);
-  }
-  $('trades').innerHTML=tb.join('');
-  const first=rows[0];
-  arb();
-  for(const h of window.KC.hooks)try{h()}catch(e){console.error(e)}
-  status(`${rows.length} pool updates since ${new Date(first.t*1000).toLocaleDateString()} · updated ${new Date().toLocaleTimeString()}`);
-}
-
-// KOIN/USD from the KoinDX KOIN/vUSDT pool (both 8 decimals): get_reserves -> field 2 = KOIN, field 3 = vUSDT
-const USDT_POOL='1E8AjPZxKLJGFouXtNNkPcYxAgsTh4AUTN';
-// ---- arbitrage vs burning (burn: 1 KOIN -> 1 VHP) ----
-const FEE=0.9975;
-const swapOut=(rin,rout,x)=>rout*FEE*x/(rin+FEE*x);
-// best x maximises out(x)-x  =>  rin+FEE*x = sqrt(rin*rout*FEE)
-const bestSize=(rin,rout)=>Math.max(0,(Math.sqrt(rin*rout*FEE)-rin)/FEE);
-const breakEven=(rin,rout)=>Math.max(0,(rout*FEE-rin)/FEE);
-let bestBuy=0;
-function arb(){
-  const last=rows[rows.length-1]; if(!last||!last.a||!last.b) return;
-  const V=last.a, K=last.b, usd=v=>koinUsd?` ($${n(v*koinUsd,2)})`:'';
-  // buy VHP with KOIN in pool
-  const buyRate=FEE*V/K, bx=bestSize(K,V), bo=swapOut(K,V,bx), bg=bo-bx;
-  bestBuy=bx;
-  const buyOpen=buyRate>1;
-  $('buyRate').textContent=n(buyRate,5)+' VHP / KOIN';
-  $('buyBig').textContent=buyOpen?`+${((buyRate-1)*100).toFixed(3)}% vs burning`:`${((buyRate-1)*100).toFixed(3)}%: burning is better`;
-  $('buyBig').className='big '+(buyOpen?'up':'down');
-  $('buyBest').textContent=buyOpen?n(bx,2)+' KOIN':'—';
-  $('buyOut').textContent=buyOpen?n(bo,2)+' VHP':'—';
-  $('buyGain').textContent=buyOpen?'+'+n(bg,2)+' VHP'+usd(bg):'—';
-  $('buyAvg').textContent=buyOpen?n(bo/bx,5)+' VHP / KOIN':'—';
-  $('buyBE').textContent=buyOpen?n(breakEven(K,V),2)+' KOIN':'—';
-  const edge=(buyRate-1)*100;
-  $('arbTitle').textContent=edge>=thr()?`Buying VHP beats burning by ${edge.toFixed(2)}%, above your ${thr()}% alert level`:bg>=0.01?'Buying VHP in the pool beats burning right now':buyOpen?'Tiny edge right now: not worth a trade yet':'No edge right now: burning is as good or better';
-  $('arb').classList.toggle('live',edge>=thr());
-  calc();
-}
-
-// alert level for the headline (the edge-history chart was removed)
-const thr=()=>5;
-function calc(){
-  const last=rows[rows.length-1]; if(!last||!last.a) return;
-  const x=parseFloat($('amt').value);
-  if(!(x>0)){$('calcOut').textContent='—';$('calcDiff').textContent='—';$('calcRate').textContent='—';return;}
-  const o=swapOut(last.b,last.a,x), d=o-x;
-  $('calcOut').textContent=`${n(o,4)} VHP`;
-  $('calcDiff').textContent=`${d>=0?'+':''}${n(d,4)} VHP`;
-  $('calcDiff').className=d>=0?'up':'down';
-  $('calcRate').textContent=`${n(o/x,5)} VHP / KOIN`;
-}
-$('amt').addEventListener('input',calc);
-$('calc').addEventListener('submit',e=>{e.preventDefault();calc();});
-$('useBest').addEventListener('click',()=>{const x=bestBuy;if(x>0){$('amt').value=x.toFixed(2);calc();}});
-
-async function getUsd(){try{const r=await rpc('chain.read_contract',{contract_id:USDT_POOL,entry_point:0x6d0c5abf,args:''});
-  const d=pb(b64(r.result));const k=Number(d[2]||0n),u=Number(d[3]||0n);koinUsd=k&&u?u/k:null;}catch(e){}}
-
-async function refresh(){
-  if(busy) return; busy=true;
-  try{await loadNew();render();save();}
-  catch(e){status('Refresh failed: '+e.message+' (will retry)');}
-  busy=false;
-}
-
-function group(id,fn){$(id).addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
-  for(const x of $(id).children)x.classList.toggle('on',x===b);fn(b.dataset.v);});}
-group('tf',v=>{tf=+v;render();try{localStorage.setItem('vhpkoin-tf',v)}catch(e){}});
-group('inv',v=>{inv=v==='1';render();});
-$('more').addEventListener('click',async()=>{if(busy)return;busy=true;try{await loadOlder(5);save();}catch(e){status('Load failed: '+e.message);}busy=false;render();});
-$('reload').addEventListener('click',refresh);
-
-window.KC={get rows(){return rows},get koinUsd(){return koinUsd},rpc,pb,b64,refresh,hooks:[]};
-(async()=>{
-  try{const s=localStorage.getItem('vhpkoin-tf');if(s){tf=+s;for(const x of $('tf').children)x.classList.toggle('on',x.dataset.v===s);}}catch(e){}
-  load(); if(rows.length){oldestSeq=rows[0].seq;render();}
-  getUsd().then(render);
-  busy=true;
-  try{
-    await loadNew();
-    if(rows.length<800) await loadOlder(Math.ceil((800-rows.length)/PAGE));
-    render();save();chart.timeScale().fitContent();
-  }catch(e){status('Could not reach Koinos RPC: '+e.message);}
-  busy=false;
-  setInterval(refresh,30000);
-  setInterval(()=>getUsd().then(render),300000);
-})();
-}
-</script>
+<script src="js/poolabi.js?v=202611301000"></script>
+<script src="js/loopcore.js?v=1"></script>
+<script src="js/pools-config.js?v=202611301720"></script>
 <script src="js/terms-gate.js?v=202611301700"></script>
-<script src="js/wallet.js?v=202611301000"></script>
-<script src="js/buy.js?v=202611301000"></script>
-<script src="js/xchain.js?v=202611301000"></script>
+<script src="js/pools.js?v=202611301430"></script>
+<script src="js/swap.js?v=202611301900"></script>
+<script src="js/official-tokens.js?v=202611301710"></script>
+<script src="js/eth-abi.js?v=202611301800"></script>
+<script src="js/eth-swap.js?v=202611301900"></script>
+<script src="js/pools-insights.js?v=202611301300"></script>
 </body>
 </html>
