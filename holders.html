@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>UP holders · Koinos</title>
+<meta name="description" content="Every account holding the UP token on Koinos, with its balance. Built from the chain.">
+<link rel="stylesheet" href="css/base.css?v=1">
+<style>
+.wrapT{overflow-x:auto}
+td.addr{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
+td.addr a{color:var(--ink);text-decoration:none}
+td.addr a:hover{text-decoration:underline}
+.bar{display:inline-block;height:6px;border-radius:3px;background:var(--acc);vertical-align:middle;margin-left:8px;opacity:.7}
+.tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:10px}
+.tools input{flex:1;min-width:220px;font:inherit;font-size:14px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:#0f1115;color:var(--ink)}
+.stat{display:flex;flex-wrap:wrap;gap:18px;font-size:13px;color:var(--mute);margin:6px 0 12px}
+.stat b{color:var(--ink);font-size:15px}
+.me td{background:#1d2430}
+</style>
+</head>
+<body>
+<div class="top">
+<header>
+  <h1 id="title">UP holders<small>Every account holding the token, built from the chain · <a href="./">VHP/KOIN chart</a> · <a href="pools.html">A Few Pools</a></small></h1>
+</header>
+</div>
+
+<section class="sec">
+  <div class="panel">
+    <div class="stat" id="stat">Loading…</div>
+    <div class="tools"><input id="q" placeholder="Find an address…" autocomplete="off" spellcheck="false"><span class="status" id="count"></span></div>
+    <div class="wrapT"><table>
+      <thead><tr><th>#</th><th style="text-align:left">Address</th><th>Balance</th><th>Share of supply</th></tr></thead>
+      <tbody id="rows"><tr><td colspan="4" class="mute">Loading…</td></tr></tbody>
+    </table></div>
+    <p class="status" style="margin-top:10px">How this is made: Koinos has no "list every holder" call, so every hour a GitHub job reads the token contract's history,
+      notes each account its transfers touched, and asks the chain for that account's balance. Contracts (pools, bridges) show up too, since they hold tokens.</p>
+  </div>
+</section>
+
+<script>
+(() => {
+  const qs = new URLSearchParams(location.search);
+  const TOKEN = (qs.get('token') || '17t977jJZ7DYKPQsjqtStbpvmde1DditXW').trim();
+  const LABELS = {
+    '17JXKTCKbhAemkUnU7414frEXBj2X6DebR': 'A Few Pools contract',
+    '17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ': 'Koin-chart bot',
+  };
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const fmt = (x, d = 2) => (+x).toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: 0 });
+  let DATA = null, rows = [];
+
+  const ago = iso => { const m = Math.round((Date.now() - new Date(iso)) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : Math.round(m / 60) + ' h ago'; };
+  const big = s => { try { return BigInt(s); } catch (e) { return 0n; } };
+  const amount = (raw, dec) => Number(big(raw)) / 10 ** dec;
+
+  function render() {
+    const q = $('q').value.trim().toLowerCase();
+    const show = rows.filter(r => !q || r.a.toLowerCase().includes(q) || (LABELS[r.a] || '').toLowerCase().includes(q));
+    const top = show.slice(0, 1000);
+    const max = rows.length ? rows[0].pct : 1;
+    $('rows').innerHTML = top.length ? top.map(r => `<tr><td>${r.rank}</td>
+      <td class="addr"><a href="https://koinosblocks.com/address/${esc(r.a)}" target="_blank" rel="noopener">${esc(r.a)}</a>${LABELS[r.a] ? ` <span class="mute">· ${esc(LABELS[r.a])}</span>` : ''}</td>
+      <td>${fmt(r.amt, 2)}</td><td>${r.pct.toFixed(r.pct < 0.01 ? 4 : 2)}%<span class="bar" style="width:${Math.max(2, Math.round(r.pct / max * 80))}px"></span></td></tr>`).join('')
+      : `<tr><td colspan="4" class="mute">${q ? 'No holder matches that.' : 'No holders yet.'}</td></tr>`;
+    $('count').textContent = q ? `${show.length} of ${rows.length}` : (rows.length > 1000 ? `showing top 1,000 of ${rows.length.toLocaleString()} (search to find any)` : '');
+  }
+
+  async function load() {
+    try {
+      const r = await fetch(`https://raw.githubusercontent.com/bawcejawn/Koin-chart/stats/holders-${encodeURIComponent(TOKEN)}.json?t=${Date.now()}`);
+      if (!r.ok) throw new Error(r.status === 404 ? 'not built yet' : 'HTTP ' + r.status);
+      DATA = await r.json();
+    } catch (e) {
+      $('stat').textContent = `The holder list for this token isn't ready yet (${e.message}). The first build reads the whole token history and takes a few minutes; this page fills in once it's done.`;
+      $('rows').innerHTML = '<tr><td colspan="4" class="mute">—</td></tr>';
+      return;
+    }
+    const dec = DATA.decimals, supply = amount(DATA.totalSupply, dec) || 0;
+    rows = DATA.holders.map((h, i) => { const amt = amount(h.b, dec); return { rank: i + 1, a: h.a, amt, pct: supply ? amt / supply * 100 : 0 }; });
+    const top10 = rows.slice(0, 10).reduce((s, r) => s + r.pct, 0);
+    document.title = `${DATA.symbol} holders · Koinos`;
+    $('title').firstChild.textContent = `${DATA.symbol} holders`;
+    $('stat').innerHTML = `<span><b>${rows.length.toLocaleString()}</b> holders</span><span>Supply <b>${fmt(supply, 0)}</b> ${esc(DATA.symbol)}</span>
+      <span>Top 10 hold <b>${top10.toFixed(1)}%</b></span><span>Updated <b>${ago(DATA.updated)}</b></span>
+      <span>Token <a href="https://koinosblocks.com/address/${esc(DATA.token)}" target="_blank" rel="noopener">${esc(DATA.token.slice(0, 6))}…${esc(DATA.token.slice(-4))}</a></span>`;
+    render();
+  }
+  $('q').addEventListener('input', render);
+  load();
+  setInterval(load, 10 * 60e3);
+})();
+</script>
+</body>
+</html>

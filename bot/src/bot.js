@@ -520,8 +520,10 @@ class Bot {
         const found = await this.chain.discoverOwnPairs(op.contract);
         const key = ([a, b]) => [a === 'koin' ? ADDR.KOIN : a, b === 'koin' ? ADDR.KOIN : b].sort().join('/');
         const all = [...base]; const seen = new Set(base.map(key));
-        const added = [];
-        for (const p of found) if (!seen.has(key(p))) { seen.add(key(p)); all.push(p); added.push(p); }
+        for (const p of found) if (!seen.has(key(p))) { seen.add(key(p)); all.push(p); }
+        // only announce pools that are new since the last check (not every 10 minutes)
+        const before = new Set((this._ownPairs || []).map(key));
+        const added = all.filter(p => !before.has(key(p)));
         if (added.length && this._ownPairs) this.log(`found ${added.length} new pool(s) of yours: ${added.map(p => p.map(t => t.slice(0, 6)).join('/')).join(', ')}`);
         this._ownPairs = all; this._ownPairsAt = Date.now();
       } catch (e) { if (!this._ownPairs) { this._ownPairs = base; this._ownPairsAt = Date.now() - 540e3; } }

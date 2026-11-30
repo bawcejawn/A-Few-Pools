@@ -440,3 +440,17 @@ test('mana kept for VHP: loops only use mana above the reserve and pause at it; 
   assert.strictEqual(bot.manaHeld({ koin: 4900n * E8, mana: 2010n * E8 }, 'Loops'), true, 'paused at the reserve');
   assert.strictEqual(bot.manaHeld({ koin: 4900n * E8, mana: 2100n * E8 }, 'Loops'), false, 'resumes once refilled');
 });
+
+test('a pool found on chain is announced once, not on every check', async () => {
+  const chain = mockChain();
+  const C = '17JXKTCKbhAemkUnU7414frEXBj2X6DebR', UP = '17t977jJZ7DYKPQsjqtStbpvmde1DditXW';
+  let found = [];
+  chain.discoverOwnPairs = async () => found;
+  const bot = new Bot(cfg({ ownPools: { contract: C, pairs: [['koin', '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG']] } }), { chain, dataDir: tmp(), notifier });
+  const logs = []; bot.log = m => logs.push(m);
+  await bot.ownPairs();
+  found = [[UP, ADDR.KOIN]];
+  for (let i = 0; i < 3; i++) { bot._ownPairsAt = 0; await bot.ownPairs(); }
+  assert.strictEqual(logs.filter(m => /found 1 new pool/.test(m)).length, 1);
+  assert.strictEqual((await bot.ownPairs()).length, 2);
+});

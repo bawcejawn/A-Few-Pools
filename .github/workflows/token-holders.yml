@@ -1,0 +1,41 @@
+name: Token holders
+
+# Hourly: update the holder list for holders.html (reads the token's history from the chain; only new
+# entries each run, and every balance once a day). Free: public repo, standard runner.
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+    inputs:
+      full: { description: 'Re-read every balance now', type: boolean, default: false }
+
+permissions:
+  contents: write
+
+concurrency: { group: token-holders, cancel-in-progress: false }
+
+jobs:
+  holders:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - name: Get the stats branch
+        env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
+        run: |
+          if git clone -q --depth 1 --branch stats "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" stats 2>/dev/null; then echo cloned; else mkdir stats && cd stats && git init -q -b stats && git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"; fi
+      - name: Update holders
+        env:
+          TOKENS: '17t977jJZ7DYKPQsjqtStbpvmde1DditXW'
+          OUT: stats
+          FULL: ${{ github.event.inputs.full == 'true' && '1' || '0' }}
+        run: node scripts/token-holders.mjs
+      - name: Save
+        working-directory: stats
+        run: |
+          git config user.name "github-actions[bot]"; git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A; git commit -q -m "holders $(date -u +%FT%H)" || exit 0
+          git pull -q --rebase origin stats 2>/dev/null || true
+          git push -q origin stats
