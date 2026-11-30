@@ -99,8 +99,8 @@ async function main() {
     const row = await waitFor(() => t.w.document.querySelector(`#tpList .tpRow[data-id="${id}"]`), 15000, 'token row ' + id);
     row.click();
   };
-  await pickTok('sFromBtn', D.tokens.tUSDT); await pickTok('sToBtn', D.tokens.tETH); set(t.$('sIn'), '2');
-  await waitFor(() => !t.$('sGo').disabled, 20000, 'swap button');
+  await pickTok('sFromBtn', D.tokens.tUSDT); await pickTok('sToBtn', D.tokens.tETH); set(t.$('sIn'), '0.1'); // small: a split through KOIN would need approve, which local KOIN lacks
+  await waitFor(() => !t.$('sGo').disabled && /A Few Pools/.test(t.$('sInfo').textContent), 20000, 'swap button');
   check('no aggregator fee when the route uses A Few Pools', /None: uses A Few Pools/.test(t.$('sInfo').textContent), t.$('sInfo').textContent.slice(0, 200));
   const ethBefore = await balance(D.tokens.tETH, t.signer.address);
   console.log('  swap button:', t.$('sGo').textContent, 'from/to', t.$('sFromBtn').textContent, t.$('sToBtn').textContent);
