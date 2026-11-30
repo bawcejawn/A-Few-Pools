@@ -576,7 +576,12 @@ class Bot {
     this.lastClaim = Date.now();
     try { fs.writeFileSync(path.join(this.dataDir, 'fees.json'), JSON.stringify({ lastClaim: this.lastClaim })); } catch (e) {}
     this.record({ kind: 'fee-claim', usd: +usd.toFixed(2), pools: pools.length, tx: tx.id });
-    for (const p of pools) this.addEarned((p.tokenA === ADDR.KOIN ? p.feesA : 0n) + (p.tokenB === ADDR.KOIN ? p.feesB : 0n), 'fees');
+    for (const p of pools) {
+      this.addEarned((p.tokenA === ADDR.KOIN ? p.feesA : 0n) + (p.tokenB === ADDR.KOIN ? p.feesB : 0n), 'fees');
+      // the other fee tokens are remembered per token: only these amounts are ever reinvested
+      if (p.tokenA !== ADDR.KOIN) this.addClaimed(p.tokenA, p.feesA);
+      if (p.tokenB !== ADDR.KOIN) this.addClaimed(p.tokenB, p.feesB);
+    }
     this.log(`CLAIMED owner fees from ${pools.length} pools (~$${usd.toFixed(2)})`, { tx: tx.id });
     if (f.compound !== false) await this.compound(op, pools).catch(e => this.log('compound skipped: ' + e.message));
     return { usd, pools: pools.length };
@@ -759,6 +764,17 @@ class Bot {
   set earned(v) { this._earned = v < 0n ? 0n : v; try { fs.writeFileSync(this.earnedFile(), JSON.stringify({ koin: this._earned.toString(), at: new Date().toISOString() })); } catch (e) {} }
   addEarned(v, why) { if (v > 0n) { this.earned = this.earned + v; this.record({ kind: 'earned', koin: toK(v), why, total: toK(this.earned) }); } }
 
+  // Fee tokens (not KOIN) claimed from the pools and not yet reinvested, per token. Only these are ever put back
+  // into the pools, never the rest of the bot's balance of that token.
+  claimedFile() { return path.join(this.dataDir, 'claimed.json'); }
+  get claimed() {
+    if (!this._claimed) { try { this._claimed = JSON.parse(fs.readFileSync(this.claimedFile(), 'utf8')); } catch (e) { this._claimed = {}; } }
+    return this._claimed;
+  }
+  claimedOf(token) { return BigInt(this.claimed[token] || 0); }
+  setClaimed(token, v) { const c = this.claimed; if (v > 0n) c[token] = v.toString(); else delete c[token]; try { fs.writeFileSync(this.claimedFile(), JSON.stringify(c)); } catch (e) {} }
+  addClaimed(token, v) { if (v > 0n) this.setClaimed(token, this.claimedOf(token) + v); }
+
   // Reinvest the claimed fees as liquidity. The LP shares go to fees.liquidityWallet if set (a wallet of yours,
   // so you can remove them any time from the pools page), otherwise they stay with the bot.
   // Rules: never sell KOIN for this (KOIN is only ever sold into VHP above the burn rate), and only EARNED KOIN
@@ -774,12 +790,15 @@ class Bot {
       const koinSide = p.tokenA === ADDR.KOIN ? 'a' : p.tokenB === ADDR.KOIN ? 'b' : null;
       let a, b;
       if (!koinSide) {
-        const [ha, hb] = await Promise.all([this.chain.balance(p.tokenA, this.address), this.chain.balance(p.tokenB, this.address)]);
-        a = ha; b = ha * p.reserveB / p.reserveA;
+        const [balA, balB] = await Promise.all([this.chain.balance(p.tokenA, this.address), this.chain.balance(p.tokenB, this.address)]);
+        const ha = balA < this.claimedOf(p.tokenA) ? balA : this.claimedOf(p.tokenA);
+        const hb = balB < this.claimedOf(p.tokenB) ? balB : this.claimedOf(p.tokenB);
+        a = ha; b = p.reserveA > 0n ? ha * p.reserveB / p.reserveA : 0n;
         if (b > hb) { b = hb; a = hb * p.reserveA / p.reserveB; }
       } else {
         const other = koinSide === 'a' ? p.tokenB : p.tokenA;
-        const held = await this.chain.balance(other, this.address);
+        const bal = await this.chain.balance(other, this.address);
+        const held = bal < this.claimedOf(other) ? bal : this.claimedOf(other);
         const rK = koinSide === 'a' ? p.reserveA : p.reserveB, rX = koinSide === 'a' ? p.reserveB : p.reserveA;
         let x = held, k = x * rK / rX;
         const spendable = this.loopSpendable(await this.wallet());
@@ -787,7 +806,6 @@ class Bot {
         if (k > capK) { k = capK; x = k * rX / rK; }
         if (k <= 0n || x <= 0n) continue;
         if (koinSide === 'a') { a = k; b = x; } else { a = x; b = k; }
-        this.earned = this.earned - k;
       }
       if (!a || !b || a <= 0n || b <= 0n) continue;
       const sa = a * p.totalShares / p.reserveA, sb = b * p.totalShares / p.reserveB;
@@ -798,6 +816,11 @@ class Bot {
         await this.spendOp(p.tokenB, op.contract, op.contract, b),
         await this.chain.addLiquidityOp(op.contract, this.address, p.tokenA, p.tokenB, a, b, minShares, sharesTo),
       ]);
+      // only now that the chain accepted it: lower what is left to reinvest (a refused deposit keeps it all)
+      for (const [t, v] of [[p.tokenA, a], [p.tokenB, b]]) {
+        if (t === ADDR.KOIN) this.earned = this.earned - v;
+        else this.setClaimed(t, this.claimedOf(t) - v);
+      }
       this.record({ kind: 'compound', tokenA: p.tokenA, tokenB: p.tokenB, a: toK(a), b: toK(b), sharesTo, tx: tx.id });
       this.log(`REINVESTED fees into ${p.tokenA.slice(0, 6)}/${p.tokenB.slice(0, 6)} (shares to ${(sharesTo || 'the bot').slice(0, 8)}…)`, { tx: tx.id });
     }
