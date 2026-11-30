@@ -258,6 +258,10 @@
   // ---------- page wiring ----------
   document.addEventListener('DOMContentLoaded', () => {
     if (!$('swapE')) return;
+    // Hidden from the public until MetaMask's site check clears this domain (it showed a phishing warning on
+    // bawcejawn.github.io). Open with ?eth=1 to test. Set POOLS_CONFIG.ethPublic = true to show it to everyone.
+    const q0 = new URLSearchParams(location.search);
+    if (!CFG.ethPublic && q0.get('eth') !== '1') { const t = $('netTabs'); if (t) t.hidden = true; return; }
     paint();
     const tabs = document.querySelectorAll('#netTabs button');
     const show = n => { for (const b of tabs) b.classList.toggle('on', b.dataset.n === n); $('swapK').hidden = n !== 'k'; $('swapE').hidden = n !== 'e'; if (n === 'e') { render(); bal(); } };
@@ -271,7 +275,7 @@
     const run = async () => { $('eGo').disabled = true; try { await swap(); } catch (e) { $('eSteps').innerHTML = `<span class="warn">${esc(e.shortMessage || e.message || e)}</span>`; } finally { $('eGo').disabled = false; } };
     $('eGo').onclick = run;
     if (window.ethereum && window.ethereum.on) { window.ethereum.on('accountsChanged', a => { ACC = a && a[0] ? K && K.ethers.getAddress(a[0]) : null; if (ACC && bp) bp.getSigner().then(s => { signer = s; }); bal(); render(); }); }
-    if (new URLSearchParams(location.search).get('net') === 'ethereum') show('e');
+    if (q0.get('net') === 'ethereum' || q0.get('eth') === '1') show('e');
   });
   window.EthSwap = { routes, bestQuote: (...a) => kit().then(() => bestQuote(...a)), buildPlan: (...a) => buildPlan(...a), C, T };
 })();
