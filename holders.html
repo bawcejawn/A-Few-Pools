@@ -163,7 +163,7 @@ td.what{text-align:left}
     const top = show.slice(0, 1000);
     const max = rows.length ? rows[0].pct : 1;
     $('rows').innerHTML = top.length ? top.map(r => `<tr><td>${r.rank}</td>
-      <td class="addr"><a href="https://koinosblocks.com/address/${esc(r.a)}" target="_blank" rel="noopener">${esc(r.a)}</a></td>
+      <td class="addr"><a href="https://koinosscan.com/address/${esc(r.a)}" target="_blank" rel="noopener">${esc(r.a)}</a></td>
       <td class="what">${lab(r) ? `<span class="tag ${lab(r).kind}">${esc(lab(r).text)}</span>` : ''}</td>
       <td>${amt(r.amt)}</td><td>${r.pct.toFixed(r.pct < 0.01 ? 4 : 2)}%<span class="bar" style="width:${Math.max(2, Math.round(r.pct / (max || 1) * 80))}px"></span></td></tr>`).join('')
       : `<tr><td colspan="5" class="mute">${q || only ? 'No holder matches that.' : 'No holders yet.'}</td></tr>`;
@@ -212,7 +212,7 @@ td.what{text-align:left}
     try { INDEX = await (await fetch(RAW + 'holders-index.json?t=' + Date.now())).json(); } catch (e) { INDEX = []; }
     if (!INDEX.length) INDEX = [{ token: '17t977jJZ7DYKPQsjqtStbpvmde1DditXW', symbol: 'UP', complete: true }];
     const want = TOKEN || qs.get('token') || (INDEX.find(t => t.symbol === 'UP') || INDEX[0]).token;
-    $('tok').innerHTML = INDEX.map(t => `<option value="${esc(t.token)}">${esc(t.symbol)}${t.complete ? '' : ` (building, ${Math.round((t.progress || 0) * 100)}%)`}</option>`).join('');
+    $('tok').innerHTML = INDEX.map(t => `<option value="${esc(t.token)}">${esc(t.symbol)}${t.complete ? '' : ' (partial)'}</option>`).join('');
     $('tok').value = INDEX.some(t => t.token === want) ? want : INDEX[0].token;
     $('tokNote').textContent = `${INDEX.length} tokens · every token in A Few Pools`;
   }
@@ -235,14 +235,15 @@ td.what{text-align:left}
     document.title = `${S} holders · A Few Pools`;
     $('title').firstChild.textContent = `${S} holders`;
     const b = $('building');
-    b.hidden = !!DATA.complete;
-    if (!DATA.complete) b.textContent = `Still building: ${Math.round(DATA.historyRead / DATA.historyTotal * 100)}% of ${S}'s ${DATA.historyTotal.toLocaleString()} history entries read so far. A long history is read a slice every hour, so this list grows until it's complete.`;
+    b.hidden = !!DATA.complete && DATA.source !== 'koinosscan';
+    if (DATA.source === 'koinosscan') b.textContent = `Complete list of ${DATA.holderCount.toLocaleString()} ${S} holders from KoinosScan's public indexer (the 25 largest balances are re-checked on the chain each update). Updated ${new Date(DATA.updated).toLocaleString()}.`;
+    if (!DATA.complete) b.textContent = DATA.activeSince ? `Partial list: every ${S} account active since ${new Date(DATA.activeSince).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })} (${Math.round(DATA.historyRead / DATA.historyTotal * 100)}% of ${DATA.historyTotal.toLocaleString()} history entries read). Accounts that haven't moved ${S} since then aren't listed yet; the list reaches further back every few hours.` : `Still building: ${Math.round(DATA.historyRead / DATA.historyTotal * 100)}% of ${S}'s ${DATA.historyTotal.toLocaleString()} history entries read. It grows every few hours until it's complete.`;
     const paint = () => {
       const inPools = rows.filter(isPool).reduce((a, r) => a + r.pct, 0), nPools = rows.filter(r => isPool(r) && !r.hidden).length;
       const top10 = rows.filter(r => !r.hidden).slice(0, 10).reduce((s, r) => s + r.pct, 0);
       $('stat').innerHTML = `<span><b>${DATA.holderCount.toLocaleString()}</b> holders</span><span>Supply <b>${amt(supply)}</b> ${esc(S)}</span>
         <span>Top 10 hold <b>${top10.toFixed(1)}%</b></span><span>In <b>${nPools}</b> liquidity pools: <b>${inPools.toFixed(1)}%</b></span><span>Updated <b>${ago(DATA.updated)}</b></span>
-        <span>Token <a href="https://koinosblocks.com/address/${esc(DATA.token)}" target="_blank" rel="noopener">${esc(short(DATA.token))}</a></span>`;
+        <span>Token <a href="https://koinosscan.com/address/${esc(DATA.token)}" target="_blank" rel="noopener">${esc(short(DATA.token))}</a></span>`;
       render(); donut();
     };
     // show the list straight away, then again once pools are named (KoinDX's pair list takes a few seconds)

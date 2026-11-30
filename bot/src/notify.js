@@ -76,7 +76,7 @@ function dailyReport(ledgerFile, summary, extra = {}) {
 
 // #7 Loss-free proof: every trade of a month with its transaction link, and the totals.
 // Writes data/reports/YYYY-MM.csv and returns a markdown summary for the email.
-function monthlyReport(ledgerFile, outDir, month /* 'YYYY-MM' */, explorer = 'https://koinosblocks.com/tx/') {
+function monthlyReport(ledgerFile, outDir, month /* 'YYYY-MM' */, explorer = 'https://koinosscan.com/tx/') {
   let rows = [];
   try { rows = fs.readFileSync(ledgerFile, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l)).filter(r => String(r.t).startsWith(month)); } catch (e) {}
   const trades = rows.filter(r => ['vhp-buy', 'loop', 'vhp-sweep', 'fee-claim', 'compound'].includes(r.kind));

@@ -1,14 +1,15 @@
 // Holder lists for every token in A Few Pools (and any extra in TOKENS), built from the chain.
 // Koinos has no "list all holders" call, so this reads each token contract's own account history: every
 // transfer, mint and burn event names the accounts it touched. Those accounts are then asked for their balance.
-// Big histories (KOIN has millions of entries) are read a slice per run and resume next hour.
+// Each run reads what's new, then older history newest-first within a small time budget (KOIN has ~17M entries,
+// so its list is the accounts active since the date shown, growing further back every run).
 //   STATE=holders-state OUT=stats node scripts/token-holders.mjs
 import fs from 'node:fs';
 import path from 'node:path';
 
 const OUT = process.env.OUT || 'stats';            // published files (holders-<token>.json, holders-index.json)
 const STATE = process.env.STATE || 'holders-state'; // progress files (kept on a branch with no history)
-const BUDGET_MS = (+process.env.BUDGET_MIN || 40) * 60e3;
+const BUDGET_MS = (+process.env.BUDGET_MIN || 12) * 60e3;
 const TOP_N = 2000;                                 // holders published per token (the page searches these)
 const NODES = ['https://api.koinos.io', 'https://api.koinosblocks.com'];
 const started = Date.now();
@@ -94,7 +95,7 @@ async function historyEnd(token) {
 
 async function holders(token, budgetMs) {
   const stateFile = path.join(STATE, `${token}.json`);
-  let st = { seq: 0, bal: {}, all: [], failed: [] };
+  let st = {};
   try { st = JSON.parse(fs.readFileSync(stateFile, 'utf8')); } catch (e) {}
   st.failed = st.failed || []; st.all = st.all || []; st.bal = st.bal || {};
   const until = Date.now() + budgetMs;
@@ -105,9 +106,20 @@ async function holders(token, budgetMs) {
   const supply = (await read(token, 0xb0da3934))[1] || 0n;
   const end = await historyEnd(token);
 
-  // 1) read new history, noting every account the token's events touched; balances read and saved as we go
+  // What has been read is two ranges: [0, lo) from the old oldest-first reading, and [hi, top) read newest-first.
+  // Each run: (1) read anything new since `top` (cheap: only what happened since last time), then (2) if there's a
+  // gap, keep reading backwards from `hi`, so the most recently active accounts are found first. Done when hi <= lo.
+  if (st.lo == null) { st.lo = st.seq || 0; delete st.seq; }
+  if (st.top == null) { st.top = end; st.hi = end; }
+
   const all = new Set(st.all);
   let touched = new Set();
+  const note = vals => {
+    for (const v of vals) {
+      const evs = [...((v.trx && v.trx.receipt && v.trx.receipt.events) || []), ...((v.block && v.block.receipt && v.block.receipt.events) || [])];
+      for (const e of evs) if (e.source === token) for (const a of e.impacted || []) if (a !== token) { touched.add(a); all.add(a); }
+    }
+  };
   const flush = async () => {
     const list = [...new Set([...touched, ...st.failed])]; st.failed = [];
     for (let i = 0; i < list.length; i += 8) {
@@ -117,33 +129,101 @@ async function holders(token, budgetMs) {
     }
     touched = new Set(); st.all = [...all]; save();
   };
-  let pages = 0;
-  while (st.seq < end && Date.now() < until) {
-    const r = await rpc('account_history.get_account_history', { address: token, seq_num: String(st.seq), limit: 500, ascending: true, irreversible: false });
-    const vals = (r && r.values) || [];
-    for (const v of vals) {
-      const evs = [...((v.trx && v.trx.receipt && v.trx.receipt.events) || []), ...((v.block && v.block.receipt && v.block.receipt.events) || [])];
-      for (const e of evs) if (e.source === token) for (const a of e.impacted || []) if (a !== token) { touched.add(a); all.add(a); }
-    }
-    if (!vals.length) break;
-    st.seq = Number(vals[vals.length - 1].seq_num) + 1;
+  let pages = 0, fresh = 0;
+  // (1) new activity
+  while (st.top < end) {
+    const r = await rpc('account_history.get_account_history', { address: token, seq_num: String(st.top), limit: 500, ascending: true, irreversible: false });
+    const vals = (r && r.values) || []; if (!vals.length) break;
+    note(vals); fresh += vals.length;
+    st.top = Number(vals[vals.length - 1].seq_num) + 1;
     if (++pages % 40 === 0) await flush();
   }
+  // (2) older history, newest first, within the time budget
+  while (st.hi > st.lo && Date.now() < until) {
+    const r = await rpc('account_history.get_account_history', { address: token, seq_num: String(st.hi - 1), limit: 500, ascending: false, irreversible: false });
+    const vals = ((r && r.values) || []).filter(v => +v.seq_num >= st.lo);
+    if (!vals.length) { st.hi = st.lo; break; }
+    note(vals);
+    st.hi = Math.min(...vals.map(v => +v.seq_num));
+    if (++pages % 40 === 0) await flush();
+  }
+  if (st.hi <= st.lo) st.hi = st.lo = 0; // whole history read
+  // when the reading so far starts (for a list that isn't complete yet): one lookup per run
+  if (st.hi > st.lo) {
+    try {
+      const r = await rpc('account_history.get_account_history', { address: token, seq_num: String(st.hi), limit: 1, ascending: true, irreversible: false });
+      const id = r?.values?.[0]?.trx?.transaction?.id;
+      if (id) {
+        const t = await rpc('transaction_store.get_transactions_by_id', { transaction_ids: [id] });
+        const blk = t?.transactions?.[0]?.containing_blocks?.[0];
+        const b = blk && await rpc('block_store.get_blocks_by_id', { block_ids: [blk], return_block: true, return_receipt: false });
+        const ts = Number(b?.block_items?.[0]?.block?.header?.timestamp || 0);
+        if (ts) st.since = new Date(ts).toISOString();
+      }
+    } catch (e) {}
+  } else delete st.since;
   // a small token gets every balance re-read once a day (catches anything an event missed)
   if (all.size <= 5000 && new Date().getUTCHours() === 5) for (const a of all) touched.add(a);
   await flush();
 
-  const complete = st.seq >= end;
+  const complete = st.hi <= st.lo;
+  const readCount = (st.top - st.hi) + st.lo;
   const rows = Object.entries(st.bal).map(([a, b]) => [a, BigInt(b)]).sort((x, y) => (y[1] > x[1] ? 1 : y[1] < x[1] ? -1 : 0));
   const sumAll = rows.reduce((s, [, b]) => s + b, 0n);
   const out = {
     token, symbol: sym, decimals: dec, totalSupply: supply.toString(), updated: new Date().toISOString(),
-    holderCount: rows.length, heldTotal: sumAll.toString(), complete, historyRead: st.seq, historyTotal: end,
+    holderCount: rows.length, heldTotal: sumAll.toString(), complete, historyRead: readCount, historyTotal: end, activeSince: complete ? null : (st.since || null), newEntries: fresh,
     holders: rows.slice(0, TOP_N).map(([a, b]) => ({ a, b: b.toString() })),
   };
   fs.writeFileSync(path.join(OUT, `holders-${token}.json`), JSON.stringify(out));
-  console.log(`${sym}: ${rows.length} holders, history ${st.seq}/${end}${complete ? '' : ' (continues next run)'}, ${st.failed.length} reads to retry`);
-  return { token, symbol: sym, decimals: dec, holders: rows.length, complete, progress: end ? Math.min(1, st.seq / end) : 1, updated: out.updated };
+  console.log(`${sym}: ${rows.length} holders, ${fresh} new entries, history ${readCount}/${end}${complete ? '' : ` (covers activity since ${st.since || '?'}; continues next run)`}, ${st.failed.length} reads to retry`);
+  return { token, symbol: sym, decimals: dec, holders: rows.length, complete, progress: end ? Math.min(1, readCount / end) : 1, activeSince: out.activeSince, updated: out.updated };
+}
+
+// KOIN (and VHP) have millions of history entries, too many to read here. KoinosScan's free public indexer already
+// keeps their complete holder lists, so those come from it, checked against the chain: the 25 largest balances are
+// re-read on chain (and those on-chain values are used), and the indexer must be close to the chain head.
+// If it's down, stale or disagrees, the token falls back to reading history here like every other token.
+const KS = 'https://api.koinosscan.com/v1/indexer';
+const KS_TOKENS = ['19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', '12Y5vW6gk8GceH53YfRkRre2Rrcsgw7Naq'];
+async function fromKoinosScan(token) {
+  const get = async u => { const r = await fetch(u, { headers: { accept: 'application/json', 'user-agent': 'a-few-pools-holders' } }); if (!r.ok) throw new Error(`${u} ${r.status}`); return r.json(); };
+  const status = await get(`${KS}/status`);
+  const head = Number((await rpc('chain.get_head_info', {}))?.head_topology?.height || 0);
+  if (!head || head - Number(status.last_indexed_height || 0) > 1200) throw new Error(`indexer behind: ${status.last_indexed_height} vs ${head}`);
+  const rows = new Map(); let total = Infinity;
+  for (let off = 0; off < total && off < 50000; off += 1000) {
+    const j = await get(`${KS}/holders/${token}?limit=1000&offset=${off}`);
+    total = Number(j.total || 0);
+    for (const h of j.holders || []) if (h && h.Address && BigInt(h.Balance || 0) > 0n) rows.set(h.Address, BigInt(h.Balance));
+    if (!(j.holders || []).length) break;
+  }
+  if (!rows.size || rows.size < total * 0.98) throw new Error(`incomplete list: ${rows.size} of ${total}`);
+  const top = [...rows.entries()].sort((x, y) => (y[1] > x[1] ? 1 : -1)).slice(0, 25);
+  let off = 0;
+  for (const [a, b] of top) {
+    const live = await balanceOf(token, a);
+    const diff = live > b ? live - b : b - live;
+    if (diff * 100n > b) off++;
+    if (live > 0n) rows.set(a, live); else rows.delete(a);
+  }
+  if (off > 5) throw new Error(`${off} of the top 25 balances disagree with the chain`);
+  return { rows, total, indexed: Number(status.last_indexed_height) };
+}
+async function viaIndexer(token) {
+  const sym = (await read(token, 0xb76a7ca1))[1]?.toString() || '?';
+  const dec = Number((await read(token, 0xee80fd2f))[1] ?? 8n);
+  const supply = (await read(token, 0xb0da3934))[1] || 0n;
+  const { rows: m, total, indexed } = await fromKoinosScan(token);
+  const rows = [...m.entries()].sort((x, y) => (y[1] > x[1] ? 1 : y[1] < x[1] ? -1 : 0));
+  const out = {
+    token, symbol: sym, decimals: dec, totalSupply: supply.toString(), updated: new Date().toISOString(),
+    holderCount: rows.length, heldTotal: rows.reduce((s, [, b]) => s + b, 0n).toString(), complete: true, source: 'koinosscan', indexedHeight: indexed,
+    holders: rows.slice(0, TOP_N).map(([a, b]) => ({ a, b: b.toString() })),
+  };
+  fs.writeFileSync(path.join(OUT, `holders-${token}.json`), JSON.stringify(out));
+  console.log(`${sym}: ${rows.length} holders from the KoinosScan indexer (of ${total}), top 25 checked on chain`);
+  return { token, symbol: sym, decimals: dec, holders: rows.length, complete: true, progress: 1, source: 'koinosscan', updated: out.updated };
 }
 
 fs.mkdirSync(OUT, { recursive: true });
@@ -157,6 +237,10 @@ let index = [];
 try { index = JSON.parse(fs.readFileSync(path.join(OUT, 'holders-index.json'), 'utf8')); } catch (e) {}
 for (let i = 0; i < sized.length; i++) {
   const [t] = sized[i];
+  if (KS_TOKENS.includes(t)) {
+    try { const info = await viaIndexer(t); index = index.filter(x => x.token !== t).concat(info); continue; }
+    catch (e) { console.warn(`${t}: KoinosScan indexer not used (${e.message}); reading history instead`); }
+  }
   const share = Math.max(60e3, timeLeft() / (sized.length - i));
   try {
     const info = await holders(t, i === sized.length - 1 ? Math.max(60e3, timeLeft()) : share);

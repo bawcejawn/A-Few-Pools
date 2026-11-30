@@ -299,7 +299,7 @@ test('monthly proof report: one CSV row per trade with its link, and a count of 
   assert.strictEqual(r.trades, 2);
   assert.strictEqual(r.losing, 0);
   const csv = fs.readFileSync(r.file, 'utf8');
-  assert.match(csv, /koinosblocks\.com\/tx\/0xaa/);
+  assert.match(csv, /koinosscan\.com\/tx\/0xaa/);
   assert.doesNotMatch(csv, /0xcc/);
 });
 

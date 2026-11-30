@@ -434,7 +434,7 @@
     const rows = [['Pool', `${A.sym} / ${B.sym}`], ['Fee', `${fee / 100}% (owner gets 10% of it)`]];
     for (const t of [A, B]) rows.push([t.sym, `${t.name && t.name !== t.sym ? esc(t.name) + ' · ' : ''}${t.dec} decimals · ${t.id}`]);
     const unknown = [A, B].filter(isNew);
-    const warn = 'The fee is permanent.' + (unknown.length ? ` Check ${unknown.map(t => t.sym).join(' and ')} on koinosblocks.com first: a token's own code runs on every swap and deposit, and anyone can make a token with any name.` : '');
+    const warn = 'The fee is permanent.' + (unknown.length ? ` Check ${unknown.map(t => t.sym).join(' and ')} on koinosscan.com first: a token's own code runs on every swap and deposit, and anyone can make a token with any name.` : '');
     if (!(await review({ title: `Create ${A.sym}/${B.sym} at ${fee / 100}%`, intro: 'After creating, add the first liquidity to set the price.', rows, warn }))) return;
     await send([await op(pool, 'create_pool', { token_a: A.id, token_b: B.id, fee_bps: fee })], `Create pool ${A.sym}/${B.sym} ${fee / 100}%`);
     const ta = addToken(A), tb = addToken(B);

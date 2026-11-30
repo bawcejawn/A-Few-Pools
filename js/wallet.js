@@ -198,7 +198,7 @@
     $('actCount').textContent = String(list.length);
     el.innerHTML = list.length ? list.map(a => {
       const d = a.delta ? [a.delta.koin ? `${a.delta.koin >= 0 ? '+' : ''}${fmt(a.delta.koin, 4)} KOIN` : '', a.delta.vhp ? `${a.delta.vhp >= 0 ? '+' : ''}${fmt(a.delta.vhp, 4)} VHP` : '', a.delta.lp ? `${a.delta.lp >= 0 ? '+' : ''}${fmt(a.delta.lp, 4)} LP` : ''].filter(Boolean).join(' · ') : '—';
-      return `<tr><td>${esc(new Date(a.t).toLocaleString())}</td><td>${esc(a.label || a.kind)}</td><td>${esc(d)}</td><td>${esc(a.status)}</td><td><a href="https://koinosblocks.com/tx/${encodeURIComponent(a.txId)}" target="_blank" rel="noopener">${esc(String(a.txId).slice(6, 14))}…</a></td></tr>`;
+      return `<tr><td>${esc(new Date(a.t).toLocaleString())}</td><td>${esc(a.label || a.kind)}</td><td>${esc(d)}</td><td>${esc(a.status)}</td><td><a href="https://koinosscan.com/tx/${encodeURIComponent(a.txId)}" target="_blank" rel="noopener">${esc(String(a.txId).slice(6, 14))}…</a></td></tr>`;
     }).join('') : '<tr><td colspan="5" class="empty">No trades from this page yet. Your one-click trades and their results will show here.</td></tr>';
   }
 
