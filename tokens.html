@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https://api.koinos.io https://api.koinosblocks.com https://raw.githubusercontent.com https://ethereum-rpc.publicnode.com; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'; upgrade-insecure-requests">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https://raw.githubusercontent.com; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'; upgrade-insecure-requests">
 <link rel="icon" type="image/svg+xml" href="img/favicon.svg">
 <link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
@@ -10,7 +10,7 @@
 <meta name="theme-color" content="#0c0e13">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Official token addresses · A Few Pools</title>
-<meta name="description" content="The official addresses of KOIN, vKOIN and every token traded on A Few Pools, on Koinos and Ethereum, each checked on the chain.">
+<meta name="description" content="The official addresses of KOIN, vKOIN and every token traded on A Few Pools, on Koinos and Ethereum.">
 <link rel="stylesheet" href="css/base.css?v=1">
 <style>
 .ttab{width:100%;border-collapse:collapse}
@@ -39,15 +39,15 @@
 </header></div>
 
 <section class="sec"><div class="panel">
-  <div class="tip">✓ means this page just read the token from the chain and its name and decimals match. On the Pools page, tokens from this list show a ✓ in the token picker; anything else is marked "not on the list".</div>
+  <div class="tip">These are the only token addresses A Few Pools uses. On the Pools page, tokens from this list show a ✓ in the token picker; anything else is marked "not on the list".</div>
   <h2 style="margin-top:0">Koinos</h2>
-  <div class="wrapT"><table class="ttab"><thead><tr><th>Token</th><th>Address</th><th class="hideS">Check</th></tr></thead><tbody id="tK"></tbody></table></div>
+  <div class="wrapT"><table class="ttab"><thead><tr><th>Token</th><th>Address</th></tr></thead><tbody id="tK"></tbody></table></div>
   <div id="tExtra"></div>
 </div></section>
 
 <section class="sec"><div class="panel">
   <h2 style="margin-top:0">Ethereum</h2>
-  <div class="wrapT"><table class="ttab"><thead><tr><th>Token</th><th>Address</th><th class="hideS">Check</th></tr></thead><tbody id="tE"></tbody></table></div>
+  <div class="wrapT"><table class="ttab"><thead><tr><th>Token</th><th>Address</th></tr></thead><tbody id="tE"></tbody></table></div>
 </div></section>
 
 <section class="sec"><div class="panel">
@@ -62,9 +62,8 @@
   </details>
 </div></section>
 
-<script src="vendor/koilib-9.4.1.min.js"></script>
 <script src="js/pools-config.js?v=202611301720"></script>
 <script src="js/official-tokens.js?v=202611301710"></script>
-<script src="js/tokens-page.js?v=202611301710"></script>
+<script src="js/tokens-page.js?v=202612010400"></script>
 </body>
 </html>
