@@ -116,9 +116,15 @@
   }
   async function loadBalances() {
     if (!W.address) return;
-    const rows = await Promise.all(CFG.tokens.map(async t => [t.sym, big((await token(t.sym).functions.balanceOf({ owner: W.address })).result?.value)]));
-    W.bal = Object.fromEntries(rows);
-    W.mana = Number(await provider.getAccountRc(W.address)) / 1e8;
+    // each balance on its own, two tries; a failed read keeps the last known value instead of blanking the rest
+    const addr = W.address;
+    const one = async t => { for (let i = 0; i < 2; i++) { try { return big((await token(t.sym).functions.balanceOf({ owner: addr })).result?.value); } catch (e) { await new Promise(r => setTimeout(r, 600)); } } return null; };
+    const rows = await Promise.all(CFG.tokens.map(async t => [t.sym, await one(t)]));
+    if (W.address !== addr) return;
+    const prev = W.bal || {};
+    W.bal = Object.fromEntries(rows.map(([k, v]) => [k, v == null ? (prev[k] ?? 0n) : v]));
+    W.balErr = rows.some(([, v]) => v == null);
+    try { W.mana = Number(await provider.getAccountRc(addr)) / 1e8; } catch (e) {}
   }
   // USD value of each token at its price on Koinos (vUSDT = $1, KOIN from KoinDX's KOIN/vUSDT pool, every other
   // token from its KOIN pool). Bridged tokens can trade away from their outside price, e.g. vUSDC below $1.
@@ -233,7 +239,8 @@
     if (on) {
       $('wAddr').textContent = short(W.address); $('wAddr').title = W.address;
       renderPick(W.address);
-      $('wBal').innerHTML = CFG.tokens.map(t => `<div><b>${fmt(fromRaw(W.bal[t.sym] || 0n, t.dec), t.sym === 'vETH' ? 6 : 2)}</b><span>${t.sym}</span></div>`).join('');
+      $('wBal').innerHTML = CFG.tokens.map(t => `<div><b>${fmt(fromRaw(W.bal[t.sym] || 0n, t.dec), t.sym === 'vETH' ? 6 : 2)}</b><span>${t.sym}</span></div>`).join('')
+        + (W.balErr ? '<div class="mute" style="grid-column:1/-1;font-size:12px">Some balances could not be read just now; they refresh every few seconds.</div>' : '');
     }
     $('ownerBox').hidden = !(on && OWNER && OWNER === W.address);
     document.body.classList.toggle('txbusy', !!W.busy);
@@ -622,10 +629,10 @@
 
   function renderAll() { renderWallet(); renderPools(); fillSelects(); renderAdd(); renderRem(); renderFees(); if (window.AFP) for (const f of window.AFP.onRefresh) { try { f(); } catch (e) { console.warn(e); } } }
   async function refresh() {
-    try {
-      [KOIN_USD] = await Promise.all([koinUsd(), loadOwner(), loadPools(), loadBalances()]);
-      $('sKoin').textContent = KOIN_USD ? '$' + KOIN_USD.toFixed(4) : '—';
-    } catch (e) { console.error(e); }
+    // independent: one slow or failed read (price, owner, pools, balances) must not stop the others
+    const [px, , , ] = await Promise.allSettled([koinUsd(), loadOwner(), loadPools(), loadBalances()]).then(r => { r.forEach(x => x.status === 'rejected' && console.warn(x.reason)); return r; });
+    if (px.status === 'fulfilled' && px.value) KOIN_USD = px.value;
+    $('sKoin').textContent = KOIN_USD ? '$' + KOIN_USD.toFixed(4) : '—';
     renderAll();
   }
 

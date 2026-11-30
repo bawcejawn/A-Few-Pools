@@ -191,10 +191,15 @@
       catch (e) { throw new Error('Switch MetaMask to Ethereum Mainnet to swap here.'); }
     }
   }
+  // balances: read through MetaMask's own node first (it's connected anyway), then the public node
+  async function readEth(method, params) {
+    if (window.ethereum) { try { return await window.ethereum.request({ method, params }); } catch (e) {} }
+    return rpc(method, params);
+  }
   async function balanceOf(sym) {
     if (!ACC) return null;
-    if (sym === 'ETH') return BigInt(await rpc('eth_getBalance', [ACC, 'latest']));
-    return AB.readWord(await ethCall(T[sym].addr, AB.call(SEL.balanceOf, ['address'], [ACC])), 0);
+    if (sym === 'ETH') return BigInt(await readEth('eth_getBalance', [ACC, 'latest']));
+    return AB.readWord(await readEth('eth_call', [{ to: T[sym].addr, data: AB.call(SEL.balanceOf, ['address'], [ACC]) }, 'latest']), 0);
   }
   // send through MetaMask (it shows the transaction and asks you to confirm), then wait for Ethereum to include it
   async function sendTx(to, data, value = 0n) {
@@ -240,8 +245,15 @@
   const schedule = () => { clearTimeout(timer); timer = setTimeout(render, 450); };
 
   async function bal() {
-    if (!ACC) { $('eBal').textContent = ''; return; }
-    try { const b = await balanceOf(FROM); $('eBal').textContent = `Balance: ${fmt(b, T[FROM].dec)} ${FROM} · ${ACC.slice(0, 6)}…${ACC.slice(-4)}`; } catch (e) {}
+    if (!ACC) { $('eBal').textContent = ''; if ($('eWallet')) $('eWallet').hidden = true; return; }
+    try { const b = await balanceOf(FROM); $('eBal').textContent = `Balance: ${fmt(b, T[FROM].dec)} ${FROM} · ${ACC.slice(0, 6)}…${ACC.slice(-4)}`; }
+    catch (e) { $('eBal').textContent = `Couldn't read your ${FROM} balance just now · ${ACC.slice(0, 6)}…${ACC.slice(-4)}`; }
+    // all four, so you can see your whole Ethereum wallet at a glance
+    const box = $('eWallet'); if (!box) return;
+    const syms = ['ETH', 'vKOIN', 'USDT', 'USDC'];
+    const vals = await Promise.all(syms.map(async x => { try { return await balanceOf(x); } catch (e) { return null; } }));
+    box.innerHTML = '<span class="mute">Your Ethereum wallet:</span> ' + syms.map((x, i) => `<b>${vals[i] == null ? '?' : fmt(vals[i], T[x].dec, 4)}</b> ${x}`).join(' · ');
+    box.hidden = false;
   }
 
   async function swap() {
