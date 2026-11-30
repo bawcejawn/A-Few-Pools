@@ -364,9 +364,10 @@
     };
     const hint = !OTHER ? `<p class="status">Only ${CHAIN[NET]} is shown (instant, no bridging). <button type="button" class="linkish" id="rMore">Also check ${CHAIN[NET === 'koinos' ? 'ethereum' : 'koinos']}</button> — sometimes cheaper, but it needs the Vortex bridge (about 15 minutes).</p>` : '';
     out.innerHTML = `<p class="rhead">${SIDE === 'buy' ? 'Buy' : 'Sell'} <b>${fmt(amt)} ${K.sym}</b> on ${CHAIN[NET]}</p>
-      ${res.slice(0, OTHER ? 6 : 3).map(card).join('')}${hint}<div id="rRun"></div>
+      ${card(best, 0)}${alts(res.slice(1, OTHER ? 6 : 3).map((r, i) => card(r, i + 1)))}${hint}<div id="rRun"></div>
       ${down}<p class="status small">Prices right now (${new Date(M.at).toLocaleTimeString()}). Ethereum amounts are estimates; Uniswap shows the exact amount before you confirm.</p>`;
     for (const b of out.querySelectorAll('.rswap')) b.onclick = () => run(LAST[+b.dataset.i]);
+    if (best.steps.length > 1) run(best, true);
     const more = $('rMore'); if (more) more.onclick = () => { OTHER = true; $('rOther').checked = true; go(); };
   }
 
@@ -410,16 +411,20 @@
         <button type="button" class="rswap" data-i="${i}">Start</button></div>`;
     };
     out.innerHTML = `<p class="rhead">Turn <b>${usd(amt)}</b> on an exchange into the most <b>${esc(T0.sym)}</b> on ${CHAIN[T0.chain]}</p>
-      ${res.map(card).join('')}<div id="rRun"></div>
+      ${card(best, 0)}${alts(res.slice(1).map((r, i) => card(r, i + 1)))}<div id="rRun"></div>
       <p class="status small">Exchange trading fees are left out (they're about the same whichever coin you buy). Check that your exchange lets you <b>withdraw</b> that coin on the <b>Ethereum</b> network; withdrawal fees vary by exchange. Prices right now (${new Date(M.at).toLocaleTimeString()}).</p>`;
     for (const b of out.querySelectorAll('.rswap')) b.onclick = () => run(LAST[+b.dataset.i]);
+    run(best, true);
   }
   const cashFirst = r => ({ text: `On Coinbase, Robinhood or your exchange, buy <span class="b">${usd(r.input * M.price[r.start])} of ${A[r.start].sym}</span>${r.costUsd > 0.005 ? ` plus about ${usd(r.costUsd)} of ETH for network costs` : ''}, and <span class="b">withdraw</span> it to your MetaMask address on the <span class="b">Ethereum</span> network` });
 
-  // the steps of a route as a checklist; one step: straight to the swap
-  function run(r) {
+  // the other ways, folded away: the top card is the answer
+  const alts = cards => (cards.length ? `<details class="alts"><summary>${cards.length} other way${cards.length > 1 ? 's' : ''} (all give you less)</summary>${cards.join('')}</details>` : '');
+
+  // the steps of a route as a checklist; one step: straight to the swap. quiet: show it without jumping to it
+  function run(r, quiet) {
     const acts = [...(r.start ? [cashFirst(r)] : []), ...r.steps.map(actionFor)];
-    if (acts.length === 1 && acts[0].href) { const a = acts[0]; if (a.ext) window.open(a.href, '_blank', 'noopener'); else location.href = a.href; return; }
+    if (acts.length === 1 && acts[0].href && !quiet) { const a = acts[0]; if (a.ext) window.open(a.href, '_blank', 'noopener'); else location.href = a.href; return; }
     const key = 'afp-route:' + JSON.stringify([r.start || '', ...r.steps.map(s => [s.kind, s.from, s.to])]);
     let done = []; try { done = JSON.parse(localStorage.getItem(key) || '[]'); } catch (e) {}
     const paint = () => {
@@ -433,7 +438,7 @@
       $('rRunClose').onclick = () => { $('rRun').innerHTML = ''; };
     };
     paint();
-    $('rRun').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (!quiet) $('rRun').scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   function paintTok() {
