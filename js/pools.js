@@ -136,7 +136,7 @@
 
   // KoinDX market prices (USD) per token, from each token's deepest KoinDX pair. Used to start a new pool at
   // the market price: starting off-price would let the first arbitrage trade take value from your deposit.
-  let MARKET = {}, KDX = [];
+  let MARKET = {}, KDX = [], KDX_RAW = [];
   async function loadMarket() {
     try {
       const all = [];
@@ -150,6 +150,7 @@
       // KoinDX pairs between tokens this page knows, for the best-price router
       const symOf = id => { const t = byId(id === 'koin' ? T.KOIN.id : id); return t && t.sym; };
       KDX = all.map(p => ({ id: p.id, a: symOf(p.token0.id), b: symOf(p.token1.id) })).filter(p => p.a && p.b && p.a !== p.b);
+      KDX_RAW = all;
     } catch (e) { MARKET = {}; }
   }
 
@@ -238,11 +239,6 @@
   function fillSelects() {
     const syms = CFG.tokens.map(t => t.sym);
     const opt = (list, v) => list.map(s => `<option ${s === v ? 'selected' : ''}>${s}</option>`).join('');
-    const from = $('sFrom').value || 'KOIN';
-    const reachable = syms.filter(s => s !== from); // the router finds a path (direct, or through another token)
-    $('sFrom').innerHTML = opt(syms, from);
-    const to = reachable.includes($('sTo').value) ? $('sTo').value : reachable[0];
-    $('sTo').innerHTML = opt(reachable, to);
     const lp = $('lPool').value;
     const list = CONTRACT ? POOLS.map(p => `${p.A}/${p.B}`) : CFG.pairs.slice(0, 5).map(x => x.join('/'));
     $('lPool').innerHTML = list.map(k => `<option ${k === lp ? 'selected' : ''}>${k}</option>`).join('');
@@ -269,153 +265,6 @@
   }
 
   // ---------- swap ----------
-  // ---------- best-price router: A Few Pools + KoinDX ----------
-  // Every swap compares the direct pools and two-step routes through another token, on both A Few Pools and
-  // KoinDX, and takes the one that gives the most. A route can mix venues; it is still one transaction, and the
-  // final minimum makes the whole thing cancel if the result would be worse than you approved.
-  const kdxCache = new Map();
-  async function kdxReserves(id) {
-    const c = kdxCache.get(id); if (c && Date.now() - c.at < 12000) return c.r;
-    const d = pb(b64((await provider.call('chain.read_contract', { contract_id: id, entry_point: 0x6d0c5abf, args: '' })).result));
-    const r = { r0: d[2] || 0n, r1: d[3] || 0n };
-    kdxCache.set(id, { at: Date.now(), r });
-    return r;
-  }
-  // every way to go from a to b in one hop: [{venue, id, fee, rin, rout}]
-  async function edges(a, b) {
-    const out = [];
-    const p = findPool(a, b);
-    if (p && p.ra && p.rb) { const inA = p.A === a; out.push({ venue: 'own', from: a, to: b, fee: p.fee, rin: inA ? p.ra : p.rb, rout: inA ? p.rb : p.ra, pool: p }); }
-    for (const k of KDX) {
-      if (!((k.a === a && k.b === b) || (k.a === b && k.b === a))) continue;
-      try { const r = await kdxReserves(k.id); const fwd = k.a === a; if (r.r0 && r.r1) out.push({ venue: 'koindx', id: k.id, from: a, to: b, fee: 25, rin: fwd ? r.r0 : r.r1, rout: fwd ? r.r1 : r.r0 }); } catch (e) {}
-    }
-    return out;
-  }
-  const hopsOut = (hops, x) => LoopCore.simulate(hops.map(h => ({ rin: h.rin, rout: h.rout, venue: h.venue, feeBps: h.fee })), x);
-  async function bestRoute(from, to, amt) {
-    if (!amt || from === to) return null;
-    const routes = (await edges(from, to)).map(e => [e]);
-    const mids = Object.keys(T).filter(m => m !== from && m !== to);
-    await Promise.all(mids.map(async m => {
-      const [e1, e2] = await Promise.all([edges(from, m), edges(m, to)]);
-      for (const x of e1) for (const y of e2) routes.push([x, y]);
-    }));
-    let best = null, direct = null;
-    for (const hops of routes) {
-      const out = hopsOut(hops, amt);
-      if (out > 0n && (!best || out > best.out)) best = { hops, out };
-      if (hops.length === 1 && hops[0].venue === 'own') direct = out;
-    }
-    if (!best) return null;
-    best.direct = direct; best.from = from; best.to = to; best.amt = amt;
-    // spot price along the route, for price impact
-    best.spot = best.hops.reduce((r, h) => r * (Number(h.rout) / Number(h.rin)) * (1 - h.fee / 10000), 1);
-    return best;
-  }
-  // one swap per venue run: consecutive KoinDX hops go through its router in one call
-  function segments(route, minOutFinal) {
-    const segs = [];
-    for (const h of route.hops) {
-      const last = segs[segs.length - 1];
-      if (h.venue === 'koindx' && last && last.venue === 'koindx') { last.hops.push(h); last.path.push(h.to); }
-      else segs.push({ venue: h.venue, hops: [h], path: [h.from, h.to] });
-    }
-    const k = 10000n - slipBps();
-    let x = route.amt;
-    segs.forEach((sg, i) => {
-      sg.amountIn = x;
-      sg.expected = hopsOut(sg.hops, x);
-      sg.minOut = i === segs.length - 1 ? minOutFinal : sg.expected * k / 10000n;
-      x = sg.minOut;
-    });
-    return segs;
-  }
-  const venueName = v => (v === 'own' ? 'A Few Pools' : 'KoinDX');
-  const routeText = r => r.hops.map((h, i) => `${i ? '' : h.from}${i ? '' : ' → '}${h.to} <span class="mute">(${venueName(h.venue)} ${h.fee / 100}%)</span>`).join(' → ');
-  const pathId = sym => (sym === 'KOIN' ? 'koin' : T[sym].id);
-
-  let ROUTE = null, routeSeq = 0;
-  function swapState() {
-    const from = $('sFrom').value, to = $('sTo').value;
-    const amt = toRaw($('sIn').value, T[from] ? T[from].dec : 8);
-    const r = ROUTE && ROUTE.from === from && ROUTE.to === to && ROUTE.amt === amt ? ROUTE : null;
-    const out = r ? r.out : 0n;
-    const minOut = out * (10000n - slipBps()) / 10000n;
-    return { from, to, amt, r, out, minOut };
-  }
-  let routeTimer = null;
-  function updateRoute() {
-    clearTimeout(routeTimer);
-    routeTimer = setTimeout(async () => {
-      const from = $('sFrom').value, to = $('sTo').value;
-      if (!T[from] || !T[to]) return;
-      const amt = toRaw($('sIn').value, T[from].dec);
-      const me = ++routeSeq;
-      let r = null; try { r = await bestRoute(from, to, amt); } catch (e) { console.warn('route', e); }
-      if (me !== routeSeq) return;
-      ROUTE = r || { from, to, amt, out: 0n, hops: [] };
-      renderSwap(true);
-    }, 250);
-  }
-  function renderSwap(fromRoute) {
-    if (fromRoute !== true) updateRoute();
-    const s = swapState();
-    $('sFromBal').textContent = W.address ? `Balance: ${fmt(fromRaw(W.bal[s.from] || 0n, T[s.from].dec), 6)} ${s.from}` : '';
-    $('sOut').value = s.out ? String(fromRaw(s.out, T[s.to].dec)) : '';
-    const go = $('sGo');
-    let label = 'Swap', ok = true;
-    if (!CONTRACT) { label = 'Opening soon'; ok = false; }
-    else if (!s.amt) { label = 'Enter an amount'; ok = false; }
-    else if (!s.r) { label = 'Finding the best price…'; ok = false; }
-    else if (!s.out) { label = 'No route for this pair'; ok = false; }
-    else if (W.address && (W.bal[s.from] || 0n) < s.amt) { label = `Not enough ${s.from}`; ok = false; }
-    else if (!W.address) label = 'Connect wallet to swap';
-    go.textContent = label; go.disabled = !ok || W.busy;
-    if (s.r && s.out) {
-      const exec = fromRaw(s.out, T[s.to].dec) / fromRaw(s.amt, T[s.from].dec);
-      const spot = s.r.spot * 10 ** (T[s.from].dec - T[s.to].dec);
-      const impact = Math.max(0, (1 - exec / spot) * 100);
-      const better = s.r.direct && s.r.out > s.r.direct ? ` <span class="up">(+${fmt((Number(s.r.out) / Number(s.r.direct) - 1) * 100, 2)}% vs our pool alone)</span>` : '';
-      $('sInfo').innerHTML = `<span>Best route</span><b style="white-space:normal;text-align:right">${routeText(s.r)}${better}</b>
-        <span>Price impact</span><b class="${impact > 5 ? 'down' : ''}">${fmt(impact, 2)}%</b>
-        <span>Minimum you get</span><b>${fmt(fromRaw(s.minOut, T[s.to].dec), 8)} ${s.to}</b>`;
-    } else $('sInfo').innerHTML = '';
-  }
-  async function doSwap() {
-    if (!(await ensureConnected())) return;
-    const s0 = swapState();
-    kdxCache.clear();
-    await loadPools();
-    // fresh prices right before signing
-    const r = await bestRoute(s0.from, s0.to, s0.amt);
-    if (!r || !r.out) throw new Error('No route gives anything for this amount right now.');
-    const minOut = r.out * (10000n - slipBps()) / 10000n;
-    const segs = segments(r, minOut);
-    const left = segs.slice(0, -1).map(sg => ({ sym: sg.path[sg.path.length - 1], amt: sg.expected - sg.minOut })).filter(x => x.amt > 0n);
-    const ok = await review({
-      title: `Swap ${s0.from} → ${s0.to}`,
-      intro: segs.length > 1
-        ? `Best price uses ${segs.length} swaps in one transaction (${segs.map(sg => venueName(sg.venue)).join(' then ')}). Each pool is approved for exactly what it takes. If the end result would be below the minimum, the whole transaction cancels.`
-        : `One transaction on ${venueName(segs[0].venue)}: approve exactly this amount, then swap.`,
-      rows: [['You pay', `${fmt(fromRaw(r.amt, T[r.from].dec), 8)} ${r.from}`], ['Route', routeText(r).replace(/<[^>]+>/g, '')], ['You get about', `${fmt(fromRaw(r.out, T[r.to].dec), 8)} ${r.to}`], ['At least', `${fmt(fromRaw(minOut, T[r.to].dec), 8)} ${r.to}`, 'up'],
-        ...left.map(x => ['May stay in your wallet', `up to ${fmt(fromRaw(x.amt, T[x.sym].dec), 8)} ${x.sym} (a safety margin between the two swaps)`])],
-    });
-    if (!ok) return;
-    const ops = [];
-    for (const sg of segs) {
-      const tokenIn = sg.path[0];
-      if (sg.venue === 'own') {
-        ops.push(await op(token(tokenIn), 'approve', { owner: W.address, spender: CONTRACT, value: sg.amountIn.toString() }));
-        ops.push(await op(pool, 'swap', { from: W.address, token_in: T[tokenIn].id, token_out: T[sg.path[1]].id, amount_in: sg.amountIn.toString(), min_out: sg.minOut.toString() }));
-      } else {
-        ops.push(await op(token(tokenIn), 'approve', { owner: W.address, spender: PERIPHERY, value: sg.amountIn.toString() }));
-        ops.push(await op(periphery, 'swap_tokens_in', { from: W.address, receiver: W.address, amountIn: sg.amountIn.toString(), amountOutMin: sg.minOut.toString(), path: sg.path.map(pathId) }));
-      }
-    }
-    await send(ops, `Swap ${fmt(fromRaw(r.amt, T[r.from].dec), 6)} ${r.from} → ${r.to}`);
-  }
-
   // ---------- liquidity ----------
   const selPool = () => { const [a, b] = ($('lPool').value || '/').split('/'); return findPool(a, b); };
   function addState() {
@@ -662,7 +511,7 @@
       logAct({ t: Date.now(), label, id, status: 'sent' });
       try { await provider.wait(id, 'byBlock', 60000); logAct({ id, status: 'confirmed' }); toast(label + ': confirmed', 'ok'); }
       catch (e) { logAct({ id, status: 'sent (not yet confirmed)' }); }
-      $('sIn').value = ''; $('lA').value = ''; $('lB').value = '';
+      $('lA').value = ''; $('lB').value = ''; if (window.AFP && AFP.afterSend) AFP.afterSend();
       await refresh();
     } catch (e) {
       const msg = String(e && e.message || e);
@@ -725,7 +574,7 @@
     $('stBody').innerHTML = rows.join('') || '<tr><td colspan="6" class="empty">No pools yet.</td></tr>';
   }
 
-  function renderAll() { renderWallet(); renderPools(); fillSelects(); renderSwap(); renderAdd(); renderRem(); renderFees(); if (window.AFP) for (const f of window.AFP.onRefresh) { try { f(); } catch (e) { console.warn(e); } } }
+  function renderAll() { renderWallet(); renderPools(); fillSelects(); renderAdd(); renderRem(); renderFees(); if (window.AFP) for (const f of window.AFP.onRefresh) { try { f(); } catch (e) { console.warn(e); } } }
   async function refresh() {
     try {
       [KOIN_USD] = await Promise.all([koinUsd(), loadOwner(), loadPools(), loadBalances()]);
@@ -741,13 +590,7 @@
     $('wDisconnect').onclick = () => { W.address = null; W.bal = {}; try { localStorage.removeItem('kc-wallet'); localStorage.removeItem('kc-accounts'); } catch (e) {} renderAll(); };
     $('wSwitch').onclick = guarded(connect);
     $('wPick').onchange = e => guarded(useAccount)(e.target.value);
-    $('sIn').oninput = renderSwap;
-    $('sFrom').onchange = () => { fillSelects(); renderSwap(); };
-    $('sTo').onchange = renderSwap;
-    $('sFlip').onclick = () => { const f = $('sFrom').value, t = $('sTo').value; $('sFrom').value = t; fillSelects(); $('sTo').value = f; renderSwap(); };
-    $('sMax').onclick = () => { const f = $('sFrom').value; let b = W.bal[f] || 0n; if (f === 'KOIN') { const m = toRaw(Math.max(0, W.mana - 1.5)); if (m < b) b = m; } $('sIn').value = String(fromRaw(b, T[f].dec)); renderSwap(); };
-    $('slip').onchange = () => { renderSwap(); renderAdd(); renderRem(); };
-    $('sGo').onclick = guarded(doSwap);
+    $('slip').onchange = () => { renderAdd(); renderRem(); if (window.AFP && AFP.onSlip) AFP.onSlip(); };
     document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
       document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x === b));
       $('lAdd').hidden = b.dataset.t !== 'add'; $('lRem').hidden = b.dataset.t !== 'remove';
@@ -776,5 +619,7 @@
 
   window.KP = { quote, toRaw, fromRaw, get pools() { return POOLS; } };
   // for js/pools-insights.js (positions and charts)
-  window.AFP = { T, CONTRACT, provider, fmt, fromRaw, usd, short, esc, pxOf, pb, b64, onRefresh: [], get pools() { return POOLS; }, get wallet() { return W.address; } };
+  window.AFP = { T, CONTRACT, provider, fmt, fromRaw, toRaw, usd, short, esc, pxOf, pb, b64, onRefresh: [], get pools() { return POOLS; }, get wallet() { return W.address; },
+    get W() { return W; }, get KDX_RAW() { return KDX_RAW; }, pool, periphery, PERIPHERY, op, send, review, ensureConnected, guarded, slipBps, lookupToken, loadPools, toast, big,
+    addAbi: id => { if (!plainAbis[id]) plainAbis[id] = JSON.parse(JSON.stringify(TOKEN_ABI)); } };
 })();

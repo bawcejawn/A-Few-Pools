@@ -48,14 +48,32 @@ input[type=range]{width:100%;accent-color:var(--up)}
 .tvLegend b{color:var(--ink);font-weight:600;margin-right:10px}
 .tvChart{height:380px;border:0;border-radius:8px;overflow:hidden;background:#11141b}
 .tvChart.drawing{cursor:crosshair}
+ .tokBtn{display:inline-flex;align-items:center;gap:8px;white-space:nowrap;font:inherit;font-size:17px;font-weight:600;padding:8px 12px;border-radius:10px;border:1px solid #2a3040;background:#1a1e2a;color:var(--ink);cursor:pointer;min-height:46px}
+.tokBtn:hover{border-color:#4b5470}
+.tokBtn img,.tpRow img{width:22px;height:22px;border-radius:50%;background:#262b3a}
+.tokBtn::after{content:"▾";color:var(--mute);font-size:13px}
+.tokPick{position:fixed;inset:0;background:rgba(5,6,8,.7);display:flex;align-items:flex-start;justify-content:center;z-index:200;padding:8vh 14px 14px}
+.tpBox{background:#151821;border:1px solid #2b303b;border-radius:14px;width:min(460px,100%);max-height:80vh;display:flex;flex-direction:column;padding:16px;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+.tpHead{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+.tpHead h3{margin:0}
+.tpX{background:none;border:0;color:var(--mute);font-size:18px;cursor:pointer}
+#tpSearch{font:inherit;font-size:16px;padding:10px 12px;border-radius:10px;border:1px solid #2a3040;background:#0f1218;color:var(--ink);margin-bottom:10px}
+.tpList{overflow:auto;display:flex;flex-direction:column;gap:2px}
+.tpGroup{font-size:13px;color:var(--mute);margin:10px 4px 4px;text-transform:uppercase;letter-spacing:.5px}
+.tpRow{display:grid;grid-template-columns:22px 1fr auto;gap:10px;align-items:center;padding:9px 10px;border-radius:9px;cursor:pointer;border:0;background:none;color:var(--ink);font:inherit;text-align:left}
+.tpRow:hover,.tpRow:focus{background:#20253a;outline:none}
+.tpRow b{font-size:16px}.tpRow small{display:block;color:var(--mute);font-size:13px}
+.tpRow .warn{color:#ffcf99;font-size:12px}
+.tpRow .bal{color:var(--mute);font-size:14px;font-variant-numeric:tabular-nums}
+.tpNote{font-size:13px;color:var(--mute);margin:10px 0 0}
 .seg{display:inline-flex;background:#0f1218;border:1px solid #2a3040;border-radius:10px;padding:3px;margin:10px 0 2px}
 .seg button{background:none;border:0;color:var(--mute);font:inherit;font-size:14px;padding:6px 14px;border-radius:8px;cursor:pointer}
 .seg button.on{background:#262b3c;color:#fff}
 </style>
-<link rel="stylesheet" href="css/theme.css?v=202611300600">
+<link rel="stylesheet" href="css/theme.css?v=202611300700">
 </head>
 <body>
-<script src="js/site-nav.js?v=202611300600"></script>
+<script src="js/site-nav.js?v=202611300700"></script>
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <div class="top">
 <header>
@@ -111,11 +129,11 @@ input[type=range]{width:100%;accent-color:var(--up)}
     <div class="panel swapCell">
       <h3 style="margin:0 0 4px">Swap</h3>
       <div class="field"><label for="sIn">You pay</label>
-        <div class="inrow"><input id="sIn" inputmode="decimal" placeholder="0.0" autocomplete="off"><select id="sFrom"></select></div>
+        <div class="inrow"><input id="sIn" inputmode="decimal" placeholder="0.0" autocomplete="off"><button type="button" class="tokBtn" id="sFromBtn" aria-haspopup="dialog"></button></div>
         <div class="hint"><span id="sFromBal"></span><button type="button" id="sMax">Max</button></div></div>
       <button class="flip" id="sFlip" type="button" aria-label="Swap direction">⇅</button>
       <div class="field"><label for="sOut">You get (estimate)</label>
-        <div class="inrow"><input id="sOut" readonly placeholder="0.0"><select id="sTo"></select></div></div>
+        <div class="inrow"><input id="sOut" readonly placeholder="0.0"><button type="button" class="tokBtn" id="sToBtn" aria-haspopup="dialog"></button></div></div>
       <div class="kv" id="sInfo"></div>
       <button class="btn primary wide" id="sGo" type="button" disabled>Enter an amount</button>
       <p class="status" style="margin:8px 0 0">Slippage limit <input id="slip" type="number" step="0.1" min="0.1" max="20" value="0.5" style="width:64px;font:inherit;background:#0f1115;color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:2px 6px">%. If the price moves more than this before your trade lands, it cancels and nothing is traded.</p>
@@ -174,6 +192,14 @@ input[type=range]{width:100%;accent-color:var(--up)}
 
 <p class="foot">Contract: <span id="fContract">not deployed</span>. The page never sees your keys: every transaction is shown to you first, then signed in Kondor. Trades carry an on-chain minimum, so a trade that would get less than you approved cancels itself. Pools are new and small; prices can move a lot with size. Not financial advice.</p>
 
+<div class="tokPick" id="tokPick" hidden role="dialog" aria-modal="true" aria-labelledby="tpTitle">
+  <div class="tpBox">
+    <div class="tpHead"><h3 id="tpTitle">Select a token</h3><button type="button" class="tpX" id="tpClose" aria-label="Close">✕</button></div>
+    <input id="tpSearch" placeholder="Search name or symbol, or paste a token address" autocomplete="off" spellcheck="false">
+    <div class="tpList" id="tpList"></div>
+    <p class="tpNote" id="tpNote"></p>
+  </div>
+</div>
 <div class="modal" id="modal" hidden role="dialog" aria-modal="true" aria-labelledby="mTitle">
   <div class="mBox">
     <h3 class="mTitle" id="mTitle"></h3>
@@ -186,12 +212,13 @@ input[type=range]{width:100%;accent-color:var(--up)}
 
 <script src="vendor/koilib-9.4.1.min.js"></script>
 <script src="vendor/kondor-js-0.4.3.min.js"></script>
-<script src="js/abi.js?v=202611300600"></script>
-<script src="js/poolabi.js?v=202611300600"></script>
+<script src="js/abi.js?v=202611300700"></script>
+<script src="js/poolabi.js?v=202611300700"></script>
 <script src="js/loopcore.js?v=1"></script>
-<script src="js/pools-config.js?v=202611300600"></script>
-<script src="js/terms-gate.js?v=202611300600"></script>
-<script src="js/pools.js?v=202611300620"></script>
-<script src="js/pools-insights.js?v=202611300600"></script>
+<script src="js/pools-config.js?v=202611300700"></script>
+<script src="js/terms-gate.js?v=202611300700"></script>
+<script src="js/pools.js?v=202611300700"></script>
+<script src="js/swap.js?v=202611300700"></script>
+<script src="js/pools-insights.js?v=202611300700"></script>
 </body>
 </html>

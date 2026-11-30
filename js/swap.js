@@ -1,0 +1,324 @@
+// Swap any Koinos token at the best price across the venues this page supports (A Few Pools and KoinDX).
+// - Pick token A, then token B from the tokens it can actually reach (direct pairs first).
+// - Routes of up to 3 hops are compared on live reserves; a large trade can be split across up to 3 routes
+//   when that gives more in total. Everything is one transaction, each route with its own minimum.
+(() => {
+  const $ = id => document.getElementById(id);
+  const A = () => window.AFP;
+  const KOIN = '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', VHP = '12Y5vW6gk8GceH53YfRkRre2Rrcsgw7Naq';
+  const normId = id => (id === 'koin' ? KOIN : id === 'vhp' ? VHP : id);
+  const pathId = id => (id === KOIN ? 'koin' : id === VHP ? 'vhp' : id);
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const MIN_POOL_USD = 5;        // ignore dust pools when routing
+  const SPLIT_GAIN = 0.002;      // split only when it beats the best single route by 0.2%+
+
+  // ---------- tokens ----------
+  const TOK = new Map(); // id -> {id, sym, name, dec, logo, listed}
+  const addTok = t => { const id = normId(t.id); const cur = TOK.get(id); TOK.set(id, Object.assign({ listed: false }, cur || {}, t, { id })); return TOK.get(id); };
+  const custom = () => { try { return JSON.parse(localStorage.getItem('afp-custom-tokens') || '[]'); } catch (e) { return []; } };
+  async function loadTokens() {
+    for (const t of Object.values(A().T)) addTok({ id: t.id, sym: t.sym, name: t.name || t.sym, dec: t.dec, listed: true });
+    try {
+      const j = await (await fetch('https://tokens.koindx.com/mainnet.json')).json();
+      for (const t of j.tokens || []) addTok({ id: t.address, sym: t.symbol, name: t.name, dec: +t.decimals, logo: t.logoURI, listed: true });
+    } catch (e) { console.warn('token list', e); }
+    for (const t of custom()) if (!TOK.has(t.id)) addTok({ ...t, listed: false });
+  }
+
+  // ---------- pools (edges) ----------
+  // {venue, id, t: [id0, id1], r: [BigInt, BigInt], fee (bps), usd}
+  let POOLS = [];
+  function buildPools() {
+    const out = [];
+    for (const p of A().KDX_RAW || []) {
+      const t0 = normId(p.token0.id), t1 = normId(p.token1.id);
+      const d0 = +p.token0.decimals || (TOK.get(t0) || {}).dec || 8, d1 = +p.token1.decimals || (TOK.get(t1) || {}).dec || 8;
+      if (!TOK.has(t0)) addTok({ id: t0, sym: p.token0.symbol, name: p.token0.name || p.token0.symbol, dec: d0 });
+      if (!TOK.has(t1)) addTok({ id: t1, sym: p.token1.symbol, name: p.token1.name || p.token1.symbol, dec: d1 });
+      const r0 = BigInt(Math.floor((+p.reserve0 || 0) * 10 ** d0)), r1 = BigInt(Math.floor((+p.reserve1 || 0) * 10 ** d1));
+      if (r0 > 0n && r1 > 0n) out.push({ venue: 'koindx', id: p.id, t: [t0, t1], r: [r0, r1], fee: 25, usd: +p.reserveUSD || 0, live: false });
+    }
+    const T = A().T;
+    for (const p of A().pools) {
+      if (!p.ra || !p.rb || !T[p.A] || !T[p.B]) continue;
+      const usd = A().pxOf ? (A().fromRaw(p.ra, T[p.A].dec) * A().pxOf(p.A) + A().fromRaw(p.rb, T[p.B].dec) * A().pxOf(p.B)) : 1e6;
+      out.push({ venue: 'own', id: `own:${p.A}/${p.B}`, t: [T[p.A].id, T[p.B].id], r: [p.ra, p.rb], fee: p.fee, usd: usd || 1e6, live: true });
+    }
+    POOLS = out.filter(p => p.usd >= MIN_POOL_USD || p.venue === 'own');
+  }
+  const adj = () => { const m = new Map(); for (const p of POOLS) for (const [a, b] of [[p.t[0], p.t[1]], [p.t[1], p.t[0]]]) { if (!m.has(a)) m.set(a, new Map()); const n = m.get(a); if (!n.has(b)) n.set(b, []); n.get(b).push(p); } return m; };
+
+  // live KoinDX reserves (token0 order), cached 12 s
+  const liveCache = new Map();
+  async function live(p) {
+    if (p.venue !== 'koindx') return p;
+    const c = liveCache.get(p.id); if (c && Date.now() - c.at < 12000) return c.p;
+    const d = A().pb(A().b64((await A().provider.call('chain.read_contract', { contract_id: p.id, entry_point: 0x6d0c5abf, args: '' })).result));
+    const q = { ...p, r: [d[2] || 0n, d[3] || 0n], live: true };
+    liveCache.set(p.id, { at: Date.now(), p: q });
+    return q;
+  }
+
+  // ---------- route maths ----------
+  const hopOut = (pool, from, x, st) => {
+    const i = pool.t[0] === from ? 0 : 1, r = (st && st.get(pool.id)) || pool.r;
+    return LoopCore.hopOut({ rin: r[i], rout: r[1 - i], venue: pool.venue, feeBps: pool.fee }, x);
+  };
+  // route = {hops: [{pool, from, to}]}
+  function routeOut(route, x, st) {
+    let v = x;
+    for (const h of route.hops) { v = hopOut(h.pool, h.from, v, st); if (v <= 0n) return 0n; }
+    return v;
+  }
+  function applyRoute(route, x, st) {
+    let v = x;
+    for (const h of route.hops) {
+      const r = [...(st.get(h.pool.id) || h.pool.r)], i = h.pool.t[0] === h.from ? 0 : 1;
+      const out = hopOut(h.pool, h.from, v, st);
+      r[i] += v; r[1 - i] -= out; st.set(h.pool.id, r); v = out;
+    }
+    return v;
+  }
+  function paths(from, to, maxHops = 3) {
+    const g = adj(), out = [];
+    const walk = (at, seen, hops) => {
+      if (out.length > 400) return;
+      for (const [nb, pools] of (g.get(at) || new Map())) {
+        if (seen.has(nb)) continue;
+        for (const pool of pools) {
+          const h = [...hops, { pool, from: at, to: nb }];
+          if (nb === to) out.push({ hops: h });
+          else if (h.length < maxHops) walk(nb, new Set([...seen, nb]), h);
+        }
+      }
+    };
+    walk(from, new Set([from]), []);
+    return out;
+  }
+  async function best(from, to, amt) {
+    if (!amt || from === to) return null;
+    buildPools();
+    let cands = paths(from, to).map(r => ({ ...r, est: routeOut(r, amt) })).filter(r => r.est > 0n).sort((a, b) => (b.est > a.est ? 1 : -1)).slice(0, 8);
+    if (!cands.length) return null;
+    // re-price the candidates on live reserves
+    for (const r of cands) for (const h of r.hops) h.pool = await live(h.pool);
+    for (const r of cands) r.out = routeOut(r, amt);
+    cands = cands.filter(r => r.out > 0n).sort((a, b) => (b.out > a.out ? 1 : -1));
+    if (!cands.length) return null;
+    const single = cands[0];
+    // split: hand out the amount in 10 slices, each to whichever route pays most for it right now
+    const top = cands.slice(0, 3), st = new Map(), alloc = top.map(() => 0n);
+    const N = 10n, slice = amt / N;
+    for (let k = 0n; k < N; k++) {
+      const x = k === N - 1n ? amt - slice * (N - 1n) : slice;
+      let bi = 0, bo = -1n;
+      top.forEach((r, i) => { const o = routeOut(r, x, st); if (o > bo) { bo = o; bi = i; } });
+      applyRoute(top[bi], x, st); alloc[bi] += x;
+    }
+    const parts = top.map((r, i) => ({ route: r, amt: alloc[i] })).filter(p => p.amt > 0n);
+    parts.forEach(p => { p.out = routeOut(p.route, p.amt); });
+    const splitOut = parts.reduce((s, p) => s + p.out, 0n);
+    const useSplit = parts.length > 1 && Number(splitOut) > Number(single.out) * (1 + SPLIT_GAIN);
+    const chosen = useSplit ? parts : [{ route: single, amt, out: single.out }];
+    const total = chosen.reduce((s, p) => s + p.out, 0n);
+    // spot (no size) for price impact, from the best route
+    const spot = single.hops.reduce((m, h) => { const i = h.pool.t[0] === h.from ? 0 : 1; return m * Number(h.pool.r[1 - i]) / Number(h.pool.r[i]) * (1 - h.pool.fee / 10000); }, 1);
+    const ownAlone = cands.filter(r => r.hops.every(h => h.pool.venue === 'own'))[0];
+    return { from, to, amt, parts: chosen, out: total, single: single.out, split: useSplit, spot, ownAlone: ownAlone ? ownAlone.out : 0n };
+  }
+
+  // ---------- UI state ----------
+  let FROM = KOIN, TO = null, ROUTE = null, seq = 0, timer = null, BAL = {};
+  const tok = id => TOK.get(id) || { id, sym: id.slice(0, 6) + '…', dec: 8, name: id };
+  const fmtAmt = (raw, id) => A().fmt(A().fromRaw(raw, tok(id).dec), 8);
+  const logo = t => t.logo ? `<img src="${esc(t.logo)}" alt="" loading="lazy">` : `<img alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'%3E%3Ccircle cx='11' cy='11' r='11' fill='%23262b3a'/%3E%3C/svg%3E">`;
+  function btn(el, id) { const t = id ? tok(id) : null; el.innerHTML = t ? `${logo(t)}${esc(t.sym)}` : 'Select'; }
+  const venue = v => (v === 'own' ? 'A Few Pools' : 'KoinDX');
+  const routeLabel = r => r.hops.map((h, i) => `${i ? '' : esc(tok(h.from).sym) + ' → '}${esc(tok(h.to).sym)} <span class="mute">(${venue(h.pool.venue)} ${h.pool.fee / 100}%)</span>`).join(' → ');
+
+  async function balance(id) {
+    const W = A().W; if (!W.address) return null;
+    const t = Object.values(A().T).find(x => x.id === id);
+    if (t && W.bal[t.sym] != null) return W.bal[t.sym];
+    if (BAL[id] != null) return BAL[id];
+    try { const c = new Contract({ id, abi: TOKEN_ABI, provider: A().provider }); BAL[id] = A().big((await c.functions.balanceOf({ owner: W.address })).result?.value); return BAL[id]; } catch (e) { return null; }
+  }
+  function reachable(from) {
+    const g = adj(), direct = new Set((g.get(from) || new Map()).keys()), more = new Set();
+    for (const a of direct) for (const b of (g.get(a) || new Map()).keys()) { if (b !== from && !direct.has(b)) more.add(b); for (const c of (g.get(b) || new Map()).keys()) if (c !== from && !direct.has(c)) more.add(c); }
+    return { direct, more };
+  }
+
+  function schedule() { clearTimeout(timer); timer = setTimeout(quote, 250); }
+  async function quote() {
+    const amt = A().toRaw($('sIn').value, tok(FROM).dec);
+    const me = ++seq;
+    ROUTE = null; render();
+    if (!TO || !amt) return;
+    let r = null; try { r = await best(FROM, TO, amt); } catch (e) { console.warn('route', e); }
+    if (me !== seq) return;
+    ROUTE = r || { from: FROM, to: TO, amt, out: 0n, parts: [] };
+    render();
+  }
+  async function render() {
+    btn($('sFromBtn'), FROM); btn($('sToBtn'), TO);
+    const amt = A().toRaw($('sIn').value, tok(FROM).dec);
+    const b = await balance(FROM);
+    $('sFromBal').textContent = b != null ? `Balance: ${fmtAmt(b, FROM)} ${tok(FROM).sym}` : '';
+    const r = ROUTE && ROUTE.from === FROM && ROUTE.to === TO && ROUTE.amt === amt ? ROUTE : null;
+    $('sOut').value = r && r.out ? String(A().fromRaw(r.out, tok(TO).dec)) : '';
+    const go = $('sGo'); let label = 'Swap', ok = true;
+    if (!TO) { label = 'Select a token to receive'; ok = false; }
+    else if (!amt) { label = 'Enter an amount'; ok = false; }
+    else if (!r) { label = 'Finding the best price…'; ok = false; }
+    else if (!r.out) { label = 'No route for this pair'; ok = false; }
+    else if (b != null && b < amt) { label = `Not enough ${tok(FROM).sym}`; ok = false; }
+    else if (!A().wallet) label = 'Connect wallet to swap';
+    go.textContent = label; go.disabled = !ok || A().W.busy;
+    if (r && r.out) {
+      const exec = A().fromRaw(r.out, tok(TO).dec) / A().fromRaw(amt, tok(FROM).dec);
+      const spot = r.spot * 10 ** (tok(FROM).dec - tok(TO).dec);
+      const impact = Math.max(0, (1 - exec / spot) * 100);
+      const min = r.out * (10000n - A().slipBps()) / 10000n;
+      const routes = r.parts.length > 1
+        ? r.parts.map(p => `<div>${Math.round(Number(p.amt) / Number(r.amt) * 100)}% · ${routeLabel(p.route)}</div>`).join('')
+        : routeLabel(r.parts[0].route);
+      const gain = r.split && r.single ? ` <span class="up">(split: +${A().fmt((Number(r.out) / Number(r.single) - 1) * 100, 2)}% vs one route)</span>` : '';
+      $('sInfo').innerHTML = `<span>Route${r.parts.length > 1 ? 's' : ''}</span><b style="white-space:normal;text-align:right">${routes}${gain}</b>
+        <span>Price impact</span><b class="${impact > 5 ? 'down' : ''}">${A().fmt(impact, 2)}%</b>
+        <span>Minimum you get</span><b>${fmtAmt(min, TO)} ${esc(tok(TO).sym)}</b>`;
+      r.impact = impact;
+    } else $('sInfo').innerHTML = '';
+  }
+
+  // one swap per venue run along a route; each route gets its own minimum
+  function segments(route, amtIn, minFinal) {
+    const segs = [];
+    for (const h of route.hops) {
+      const last = segs[segs.length - 1];
+      if (h.pool.venue === 'koindx' && last && last.venue === 'koindx') { last.hops.push(h); last.path.push(h.to); }
+      else segs.push({ venue: h.pool.venue, pool: h.pool, hops: [h], path: [h.from, h.to] });
+    }
+    const k = 10000n - A().slipBps(); let x = amtIn;
+    segs.forEach((sg, i) => { sg.amountIn = x; sg.expected = routeOut({ hops: sg.hops }, x); sg.minOut = i === segs.length - 1 ? minFinal : sg.expected * k / 10000n; x = sg.minOut; });
+    return segs;
+  }
+  async function doSwap() {
+    if (!(await A().ensureConnected())) return;
+    await A().loadPools(); liveCache.clear();
+    const amt = A().toRaw($('sIn').value, tok(FROM).dec);
+    const r = await best(FROM, TO, amt);
+    if (!r || !r.out) throw new Error('No route gives anything for this amount right now.');
+    const k = 10000n - A().slipBps();
+    const exec = A().fromRaw(r.out, tok(TO).dec) / A().fromRaw(amt, tok(FROM).dec), spot = r.spot * 10 ** (tok(FROM).dec - tok(TO).dec);
+    const impact = Math.max(0, (1 - exec / spot) * 100);
+    const unlisted = [FROM, TO, ...r.parts.flatMap(p => p.route.hops.map(h => h.to))].filter((v, i, a) => a.indexOf(v) === i).filter(id => !tok(id).listed);
+    const warns = [];
+    if (impact > 15) warns.push(`Price impact is ${A().fmt(impact, 1)}%: this trade is large for these pools and you'll get noticeably less than the market price.`);
+    if (unlisted.length) warns.push(`${unlisted.map(id => tok(id).sym).join(', ')} ${unlisted.length > 1 ? 'are' : 'is'} not on KoinDX's token list. Anyone can create a token with any name, and a token's own code runs during the swap. Only continue if you're sure of the address.`);
+    const ops = [], rows = [['You pay', `${fmtAmt(amt, FROM)} ${tok(FROM).sym}`]];
+    let leftovers = [];
+    for (const p of r.parts) {
+      const minP = p.out * k / 10000n;
+      rows.push([r.parts.length > 1 ? `${Math.round(Number(p.amt) / Number(amt) * 100)}% via` : 'Route', routeLabel(p.route).replace(/<[^>]+>/g, '')]);
+      const segs = segments(p.route, p.amt, minP);
+      for (const [si, sg] of segs.entries()) {
+        const tin = sg.path[0];
+        A().addAbi(tin);
+        const tc = new Contract({ id: tin, abi: TOKEN_ABI, provider: A().provider });
+        if (sg.venue === 'own') {
+          ops.push(await A().op(tc, 'approve', { owner: A().wallet, spender: A().CONTRACT, value: sg.amountIn.toString() }));
+          ops.push(await A().op(A().pool, 'swap', { from: A().wallet, token_in: tin, token_out: sg.path[1], amount_in: sg.amountIn.toString(), min_out: sg.minOut.toString() }));
+        } else {
+          ops.push(await A().op(tc, 'approve', { owner: A().wallet, spender: A().PERIPHERY, value: sg.amountIn.toString() }));
+          ops.push(await A().op(A().periphery, 'swap_tokens_in', { from: A().wallet, receiver: A().wallet, amountIn: sg.amountIn.toString(), amountOutMin: sg.minOut.toString(), path: sg.path.map(pathId) }));
+        }
+        if (si < segs.length - 1 && sg.minOut < sg.expected) leftovers.push([sg.path[sg.path.length - 1], sg.expected - sg.minOut]);
+      }
+    }
+    rows.push(['You get about', `${fmtAmt(r.out, TO)} ${tok(TO).sym}`], ['At least', `${fmtAmt(r.out * k / 10000n, TO)} ${tok(TO).sym}`, 'up']);
+    for (const [id, x] of leftovers) rows.push(['May stay in your wallet', `up to ${fmtAmt(x, id)} ${tok(id).sym} (safety margin between swaps)`]);
+    const ok = await A().review({
+      title: `Swap ${tok(FROM).sym} → ${tok(TO).sym}`,
+      intro: r.parts.length > 1 ? `Split across ${r.parts.length} routes for a better total, all in one transaction. Each pool is approved for exactly what it takes; if a route would return less than its minimum, the whole transaction cancels.`
+        : 'One transaction. Each pool is approved for exactly what it takes; if the result would be below the minimum, nothing is traded.',
+      rows, warn: warns.join(' ') || undefined,
+    });
+    if (!ok) return;
+    await A().send(ops, `Swap ${A().fmt(A().fromRaw(amt, tok(FROM).dec), 6)} ${tok(FROM).sym} → ${tok(TO).sym}`);
+  }
+
+  // ---------- token picker ----------
+  let pickMode = 'from';
+  function openPicker(mode) {
+    pickMode = mode; $('tpTitle').textContent = mode === 'from' ? 'You pay' : 'You get';
+    $('tpSearch').value = ''; $('tokPick').hidden = false; listPicker(); setTimeout(() => $('tpSearch').focus(), 30);
+  }
+  const closePicker = () => { $('tokPick').hidden = true; };
+  function row(t, extra = '') {
+    return `<button type="button" class="tpRow" data-id="${esc(t.id)}">${logo(t)}<span><b>${esc(t.sym)}</b><small>${esc(t.name || '')}${t.listed ? '' : ' · <span class="warn">not on KoinDX\'s list</span>'}</small></span><span class="bal">${extra}</span></button>`;
+  }
+  function listPicker() {
+    buildPools();
+    const q = $('tpSearch').value.trim().toLowerCase();
+    const match = t => !q || t.sym.toLowerCase().includes(q) || (t.name || '').toLowerCase().includes(q) || t.id.toLowerCase() === q;
+    const order = (a, b) => (a.id === KOIN ? -1 : b.id === KOIN ? 1 : (b.listed - a.listed) || a.sym.localeCompare(b.sym));
+    let html = '';
+    if (pickMode === 'from') {
+      const list = [...TOK.values()].filter(t => t.id !== TO && match(t)).sort(order);
+      html = list.map(t => row(t)).join('');
+    } else {
+      const { direct, more } = reachable(FROM);
+      const d = [...direct].map(tok).filter(t => t.id !== FROM && match(t)).sort(order);
+      const m = [...more].map(tok).filter(t => match(t)).sort(order);
+      if (d.length) html += `<div class="tpGroup">Paired directly with ${esc(tok(FROM).sym)}</div>` + d.map(t => row(t)).join('');
+      if (m.length) html += `<div class="tpGroup">Through other tokens</div>` + m.map(t => row(t)).join('');
+      if (!d.length && !m.length && !/^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(q)) html = `<p class="tpNote">No pool reaches ${esc(tok(FROM).sym)}${q ? ' with that name' : ''}.</p>`;
+    }
+    if (/^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test($('tpSearch').value.trim()) && !TOK.has($('tpSearch').value.trim())) html = `<button type="button" class="tpRow" data-paste="${esc($('tpSearch').value.trim())}"><span></span><span><b>Use this address</b><small>Look up the token on chain</small></span><span></span></button>` + html;
+    $('tpList').innerHTML = html;
+    $('tpNote').textContent = pickMode === 'to' ? 'Only tokens a pool can reach are shown. Prices come from KoinDX and A Few Pools.' : 'KoinDX\'s token list, plus any address you paste.';
+  }
+  async function pick(id) {
+    if (pickMode === 'from') { FROM = id; if (TO === id) TO = null; const { direct, more } = reachable(FROM); if (TO && !direct.has(TO) && !more.has(TO)) TO = null; }
+    else TO = id;
+    closePicker(); schedule(); render();
+  }
+
+  // ---------- start ----------
+  document.addEventListener('DOMContentLoaded', () => {
+    const ready = async () => {
+      if (!window.AFP || !(A().KDX_RAW || []).length) return setTimeout(ready, 400);
+      await loadTokens(); buildPools();
+      const vusdt = [...TOK.values()].find(t => t.sym === 'vUSDT');
+      TO = TO || (vusdt ? vusdt.id : null);
+      render();
+    };
+    ready();
+    $('sFromBtn').onclick = () => openPicker('from');
+    $('sToBtn').onclick = () => openPicker('to');
+    $('tpClose').onclick = closePicker;
+    $('tokPick').addEventListener('click', e => { if (e.target === $('tokPick')) closePicker(); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('tokPick').hidden) closePicker(); });
+    $('tpSearch').addEventListener('input', listPicker);
+    $('tpList').addEventListener('click', A2 => {
+      const b = A2.target.closest('.tpRow'); if (!b) return;
+      if (b.dataset.paste) {
+        A().guarded(async () => {
+          const t = await A().lookupToken(b.dataset.paste);
+          addTok({ id: t.id, sym: t.sym, name: t.name, dec: t.dec, listed: false });
+          try { const c = custom().filter(x => x.id !== t.id); c.push({ id: t.id, sym: t.sym, name: t.name, dec: t.dec }); localStorage.setItem('afp-custom-tokens', JSON.stringify(c.slice(-30))); } catch (e) {}
+          pick(t.id);
+        })();
+        return;
+      }
+      pick(b.dataset.id);
+    });
+    $('sIn').addEventListener('input', () => { schedule(); render(); });
+    $('sFlip').onclick = () => { if (!TO) return; [FROM, TO] = [TO, FROM]; $('sIn').value = ''; schedule(); render(); };
+    $('sMax').onclick = async () => { const b = await balance(FROM); if (b == null) return; let x = b; if (FROM === KOIN) { const m = A().toRaw(Math.max(0, A().W.mana - 1.5)); if (m < x) x = m; } $('sIn').value = String(A().fromRaw(x, tok(FROM).dec)); schedule(); render(); };
+    $('sGo').onclick = () => A().guarded(doSwap)();
+    const hook = () => { if (window.AFP) { A().afterSend = () => { $('sIn').value = ''; BAL = {}; render(); }; A().onSlip = render; A().onRefresh.push(() => { BAL = {}; render(); }); } else setTimeout(hook, 300); };
+    hook();
+  });
+})();
