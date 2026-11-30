@@ -237,6 +237,7 @@
     }
     $('ownerBox').hidden = !(on && OWNER && OWNER === W.address);
     document.body.classList.toggle('txbusy', !!W.busy);
+    window.dispatchEvent(new CustomEvent('afp:wallet', { detail: { address: W.address || null } }));
   }
   function fillSelects() {
     const syms = CFG.tokens.map(t => t.sym);

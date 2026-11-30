@@ -23,7 +23,17 @@
 .siteFoot{margin:40px max(3vw,14px) 26px;padding-top:14px;border-top:1px solid var(--line,#262a33);display:flex;flex-wrap:wrap;gap:8px 18px;font-size:12.5px;color:var(--mute,#8a909c)}
 .siteFoot a{color:var(--mute,#8a909c)}
 .siteFoot a:hover{color:var(--ink,#e8eaee)}
-@media(max-width:560px){.siteNav{gap:4px}.siteNav .brand{width:100%}}`;
+.siteNav .navW{margin-left:auto;position:relative}
+.siteNav .navW>button,.siteNav .navW>a{display:inline-flex;align-items:center;gap:7px;font:inherit;font-size:13.5px;font-weight:600;padding:7px 13px;border-radius:9px;border:1px solid #3a4150;background:#1b1f27;color:var(--ink,#e8eaee);cursor:pointer;text-decoration:none;white-space:nowrap}
+.siteNav .navW>button:hover,.siteNav .navW>a:hover{border-color:#566079}
+.siteNav .navW .d{width:8px;height:8px;border-radius:50%;background:#5c6270}
+.siteNav .navW.on .d{background:#3ecf8e}
+.siteNav .navW .menu{position:absolute;right:0;top:calc(100% + 6px);min-width:220px;display:flex;flex-direction:column;gap:4px;padding:6px;background:#151820;border:1px solid #2c323e;border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.45)}
+.siteNav .navW .menu[hidden]{display:none}
+.siteNav .navW .menu button{font:inherit;font-size:14px;text-align:left;padding:9px 11px;border-radius:7px;border:0;background:none;color:var(--ink,#e8eaee);cursor:pointer}
+.siteNav .navW .menu button:hover{background:#232733}
+.siteNav .navW .menu small{display:block;color:var(--mute,#8a909c);font-size:12px}
+@media(max-width:560px){.siteNav{gap:4px}.siteNav .brand{width:auto}.siteNav .links{order:3;width:100%}}`;
   const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
 
   const nav = document.createElement('nav');
@@ -31,6 +41,33 @@
   nav.innerHTML = `<a class="brand" href="./"><img src="img/logo-mark.svg" alt="" width="26" height="26">A Few Pools</a><div class="links">${LINKS.map(([h, t]) =>
     `<a href="${h === 'index.html' ? './' : h}"${h === here || (here === '' && h === 'index.html') ? ' aria-current="page"' : ''}>${t}</a>`).join('')}</div>`;
   document.body.insertBefore(nav, document.body.firstChild);
+
+  // Wallet button, top right. On the Pools page it drives the page's own connect buttons; elsewhere it links to Pools.
+  const w = document.createElement('div'); w.className = 'navW'; nav.appendChild(w);
+  const homeHere = here === 'index.html' || here === '';
+  if (!homeHere) w.innerHTML = '<a href="./" title="Connect on the Pools page"><span class="d"></span>Connect wallet</a>';
+  else {
+    w.innerHTML = '<button type="button" aria-haspopup="true" aria-expanded="false"><span class="d"></span><span class="t">Connect wallet</span></button>'
+      + '<div class="menu" role="menu" hidden><button type="button" data-k="wConnect" role="menuitem">Kondor<small>Browser extension</small></button>'
+      + '<button type="button" data-k="wConnectWC" role="menuitem">Phone wallet<small>Koin Vault and others, via WalletConnect</small></button>'
+      + '<button type="button" data-k="wDisconnect" role="menuitem" hidden>Disconnect</button></div>';
+    const b = w.querySelector('button'), m = w.querySelector('.menu');
+    const open = v => { m.hidden = !v; b.setAttribute('aria-expanded', String(v)); };
+    b.onclick = e => { e.stopPropagation(); open(m.hidden); };
+    m.onclick = e => { const k = e.target.closest('[data-k]'); if (!k) return; open(false); const el = document.getElementById(k.dataset.k); if (el) el.click(); };
+    document.addEventListener('click', () => open(false));
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') open(false); });
+    window.addEventListener('afp:wallet', e => {
+      const a = e.detail && e.detail.address;
+      w.classList.toggle('on', !!a);
+      w.querySelector('.t').textContent = a ? a.slice(0, 5) + '…' + a.slice(-4) : 'Connect wallet';
+      b.title = a || '';
+      m.querySelector('[data-k=wConnect]').hidden = !!a;
+      const wc = document.getElementById('wConnectWC');
+      m.querySelector('[data-k=wConnectWC]').hidden = !!a || !!(wc && wc.hidden);
+      m.querySelector('[data-k=wDisconnect]').hidden = !a;
+    });
+  }
 
   const foot = document.createElement('footer');
   foot.className = 'siteFoot';
