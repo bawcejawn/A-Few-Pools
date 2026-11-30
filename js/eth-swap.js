@@ -292,7 +292,7 @@
   document.addEventListener('DOMContentLoaded', () => {
     if (!$('swapE')) return;
     // Hidden from the public until MetaMask's site check clears this domain (it showed a phishing warning on
-    // bawcejawn.github.io). Open with ?eth=1 to test. Set POOLS_CONFIG.ethPublic = true to show it to everyone.
+    // the old github.io address). Open with ?eth=1 to test. Set POOLS_CONFIG.ethPublic = true to show it to everyone.
     const q0 = new URLSearchParams(location.search);
     if (!CFG.ethPublic && q0.get('eth') !== '1') { const t = $('netTabs'); if (t) t.hidden = true; return; }
     paint();
