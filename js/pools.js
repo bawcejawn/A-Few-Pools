@@ -343,11 +343,22 @@
   }
   async function connect() {
     if (!window.kondor) throw new Error('The Kondor connector did not load. Refresh and try again.');
-    const accounts = await withTimeout(kondor.getAccounts(), 120000, 'Kondor did not respond. Install or unlock Kondor, then try again.');
+    let accounts = await withTimeout(kondor.getAccounts(), 120000, 'Kondor did not respond. Install or unlock Kondor, then try again.');
     if (!accounts || !accounts.length) throw new Error('No Kondor accounts were shared with this page.');
     // add to the accounts already shared (Kondor may share one account per request)
     const list = loadAccts();
+    if (W.address && !list.some(x => x.address === W.address)) list.push({ address: W.address, name: '' });
+    const before = list.length;
     for (const a of accounts) if (!list.some(x => x.address === a.address)) list.push({ address: a.address, name: a.name || '' });
+    // Kondor keeps sharing the same account once a site is allowed. If nothing new came back, let the user
+    // paste another address from their Kondor wallet; Kondor still asks them to approve every signature.
+    if (W.address && list.length === before) {
+      const typed = (window.prompt(`Kondor shared only ${accounts.map(a => short(a.address)).join(', ')} again.\n\nTo add another account from your Kondor wallet, paste its address here:`) || '').trim();
+      if (!typed) return;
+      if (!/^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(typed)) throw new Error('That is not a Koinos address.');
+      if (!list.some(x => x.address === typed)) list.push({ address: typed, name: '' });
+      accounts = [{ address: typed }];
+    }
     saveAccts(list);
     // switch to the account Kondor just shared (the newest one), so "Accounts" also works as "switch"
     await useAccount(accounts[accounts.length - 1].address);
