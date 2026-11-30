@@ -419,3 +419,15 @@ test('with the Bot Guard on, KOIN uses the guard allowance and other tokens an e
   assert.ok(k.guard, 'KOIN: guard allowance');
   assert.deepStrictEqual(v.approve, ['1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj', 7n, 'POOL'], 'vUSDC: exact approve to the pool');
 });
+
+test('a loop split over KoinDX and our pool keeps its whole profit when priced from our own node', async () => {
+  const mk = rpc => new Bot(cfg({ rpc, loops: { ...cfg().loops, segmentSlippagePct: 0.3 } }), { chain: mockChain(), dataDir: tmp(), notifier });
+  const hops = [
+    { rin: 10000n * E8, rout: 10100n * E8, venue: 'koindx', pool: 'P1', feeBps: 25, from: 'koin', to: 'X' },
+    { rin: 10000n * E8, rout: 10100n * E8, venue: 'own', pool: 'own:C:a:b', feeBps: 30, from: 'X', to: 'koin' },
+  ];
+  const fast = mk(['http://127.0.0.1:8080']).planSegments(hops, 10n * E8);
+  const slow = mk(['https://api.koinos.io']).planSegments(hops, 10n * E8);
+  assert.ok(fast.profit > slow.profit, 'no 0.3% cushion taken out of the profit on our own node');
+  assert.strictEqual(fast.segs[0].minOut, fast.segs[0].expected);
+});

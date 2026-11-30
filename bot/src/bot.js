@@ -298,9 +298,10 @@ class Bot {
       if (cap <= 0n) continue;
       const b = LoopCore.bestSize(hops, hops[0].rin < cap ? hops[0].rin : cap);
       const minProfit = l.start === 'koin' ? floorK : await this.inToken(l.start, floorK);
-      if (l.start === 'koin' && b.profit > 0n && toK(b.profit) > this.lastLoopBest) this.lastLoopBest = toK(b.profit);
-      if (b.profit < minProfit) continue;
+      if (b.profit < minProfit) { if (l.start === 'koin' && b.profit > 0n && toK(b.profit) > this.lastLoopBest) this.lastLoopBest = toK(b.profit); continue; }
       const plan = this.planSegments(hops, b.amountIn);
+      // "best" in the log is what the loop really pays as it would be sent (after splitting into swaps)
+      if (l.start === 'koin' && plan && plan.profit > 0n && toK(plan.profit) > this.lastLoopBest) this.lastLoopBest = toK(plan.profit);
       if (!plan || plan.profit < minProfit) continue;
       this.lastLoopCount++;
       // KOIN loops first; loops from other tokens (UP) only when no KOIN loop pays
@@ -370,7 +371,13 @@ class Bot {
   // so the next swap never asks for more than we are sure to have. All in one transaction: if any part
   // returns less than its minimum, the whole thing reverts and nothing is traded.
   planSegments(hops, amountIn) {
-    const slip = BigInt(Math.round((this.cfg.loops.segmentSlippagePct ?? 0.3) * 100));
+    // Between two swaps of one loop (KoinDX -> our pool) the next swap may only spend what the first one
+    // guarantees. Reading the exact reserves from our own node every block, that guarantee can be the exact
+    // amount: if another trade moves a pool first, the whole transaction simply cancels (nothing traded).
+    // With only API prices (public node) keep a 0.3% cushion. The old fixed 0.3% cost more than most loops paid.
+    const c = this.cfg.loops;
+    const pct = this.fastLoops() ? (c.segmentSlippageFastPct ?? 0) : (c.segmentSlippagePct ?? 0.3);
+    const slip = BigInt(Math.round(pct * 100));
     const segs = [];
     for (const h of hops) {
       const venue = h.venue === 'own' ? 'own' : 'koindx';
