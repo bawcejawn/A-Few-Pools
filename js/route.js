@@ -334,7 +334,8 @@
       const big = SIDE === 'buy' ? `Pay ${fmt(r.input)} ${tok.sym}` : `Get ${fmt(r.out)} ${tok.sym}`;
       const bridges = r.steps.filter(s => s.kind === 'bridge').length;
       const sub = [`≈ ${usd(SIDE === 'buy' ? r.usdIn : r.usdOut)}${r.costUsd > 0.005 ? ' incl. network costs' : ''}`, bridges ? `${r.steps.length} steps · about ${r.minutes + 2} min` : 'one step · instant', tok.chain !== NET ? `${tok.sym} is on ${CHAIN[tok.chain]}` : ''].filter(Boolean).join(' · ');
-      const diff = i === 0 ? '' : `<span class="tag">${usd(Math.abs(val(r) - val(best)))} ${SIDE === 'buy' ? 'more' : 'less'}</span>`;
+      const gap = Math.abs(val(r) - val(best));
+      const diff = i === 0 ? '' : `<span class="tag">${gap < 0.01 ? 'about the same' : usd(gap) + (SIDE === 'buy' ? ' more' : ' less')}</span>`;
       return `<div class="rcard ${i === 0 ? 'best' : ''}"><div class="rmain"><div class="rbig">${big}${i === 0 ? ' <span class="tag best">Best price</span>' : ' ' + diff}</div><div class="rsub">${sub}</div></div>
         <button type="button" class="rswap" data-i="${i}">${bridges ? 'Start' : 'Swap'}</button></div>`;
     };
