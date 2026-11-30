@@ -260,7 +260,7 @@ class Bot {
     const realRes = id => { if (!this.blockRes.has(id)) this.blockRes.set(id, this.chain.reserves(id)); return this.blockRes.get(id); };
     const tok0 = id => { if (!this.token0s.has(id)) this.token0s.set(id, this.chain.token0(id)); return this.token0s.get(id); };
     const { koindx, listed } = this.scan;
-    const own = this.cfg.ownPools && this.cfg.ownPools.contract ? await this.chain.ownPools(this.cfg.ownPools.contract, this.cfg.ownPools.pairs || []) : [];
+    const own = this.cfg.ownPools && this.cfg.ownPools.contract ? await this.chain.ownPools(this.cfg.ownPools.contract, await this.ownPairs()) : [];
     const ownTokens = new Set(own.flatMap(p => [p.t0, p.t1]));
     // Unlisted tokens run their own code inside our signed transaction. Live trading only allows them
     // once the Bot Guard is on the bot's address (it blocks any contract but the router/our pool from moving funds).
@@ -468,6 +468,25 @@ class Bot {
 
   // ---- #1 auto-claim and compound the owner's 10% ----
   // Needs set_fee_settings(fee_to = bot, collector = bot) on the pool contract (done once from the owner panel).
+  // your pools: the pairs in config plus every pool the owner has created since (found on chain every 10 min)
+  async ownPairs() {
+    const op = this.cfg.ownPools || {};
+    const base = op.pairs || [];
+    if (!op.contract || op.discover === false || !this.chain.discoverOwnPairs) return base;
+    if (!this._ownPairs || Date.now() - this._ownPairsAt > 600e3) {
+      try {
+        const found = await this.chain.discoverOwnPairs(op.contract);
+        const key = ([a, b]) => [a === 'koin' ? ADDR.KOIN : a, b === 'koin' ? ADDR.KOIN : b].sort().join('/');
+        const all = [...base]; const seen = new Set(base.map(key));
+        const added = [];
+        for (const p of found) if (!seen.has(key(p))) { seen.add(key(p)); all.push(p); added.push(p); }
+        if (added.length && this._ownPairs) this.log(`found ${added.length} new pool(s) of yours: ${added.map(p => p.map(t => t.slice(0, 6)).join('/')).join(', ')}`);
+        this._ownPairs = all; this._ownPairsAt = Date.now();
+      } catch (e) { if (!this._ownPairs) { this._ownPairs = base; this._ownPairsAt = Date.now() - 540e3; } }
+    }
+    return this._ownPairs;
+  }
+
   async feeCheck(usdOf) {
     const f = this.cfg.fees || {};
     const op = this.cfg.ownPools || {};
@@ -479,7 +498,7 @@ class Bot {
       this.logEvery('fees-setup', 24 * 3600e3, 'Auto-claim is off: in the owner panel, set the fee collector and fee destination to the bot address.');
       return null;
     }
-    const pools = (await this.chain.ownFees(op.contract, op.pairs || [])).filter(p => p.feesA > 0n || p.feesB > 0n);
+    const pools = (await this.chain.ownFees(op.contract, await this.ownPairs())).filter(p => p.feesA > 0n || p.feesB > 0n);
     if (!pools.length) return null;
     const usd = pools.reduce((a, p) => a + usdOf(p.tokenA, p.feesA) + usdOf(p.tokenB, p.feesB), 0);
     // the weekly claim counts from the last claim, or from the first time the bot saw auto-claim on

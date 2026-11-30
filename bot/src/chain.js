@@ -141,6 +141,29 @@ function makeChain(rpcUrls, verifyUrls = []) {
       }
       return out;
     },
+    // every pool the owner created, read from the owner wallet's history (pool.pool_created_event), so pools
+    // added from the Owner panel are found without editing config. Uses public nodes: a block-producer node
+    // usually has no account history.
+    async discoverOwnPairs(contract, historyUrls = ['https://api.koinos.io', 'https://api.koinosblocks.com']) {
+      const { result: o } = await poolC(contract).functions.get_owner();
+      const owner = o && o.value; if (!owner) return [];
+      const hist = resilient(new Provider(historyUrls), 2);
+      const pairs = []; let seq = 0;
+      for (let page = 0; page < 20; page++) {
+        const r = await hist.call('account_history.get_account_history', { address: owner, seq_num: String(seq), limit: 500, ascending: true, irreversible: false });
+        const vals = (r && r.values) || [];
+        for (const v of vals) for (const e of ((v.trx && v.trx.receipt && v.trx.receipt.events) || [])) {
+          if (e.source !== contract || e.name !== 'pool.pool_created_event') continue;
+          const b = Buffer.from(String(e.data).replace(/-/g, '+').replace(/_/g, '/'), 'base64'); const f = {}; let i = 0;
+          const varint = () => { let x, v2 = 0, sh = 0; do { x = b[i++]; v2 += (x & 0x7f) * 2 ** sh; sh += 7; } while (x & 0x80); return v2; };
+          while (i < b.length) { const tag = varint(), n = tag >> 3, w = tag & 7; if (w === 2) { const len = varint(); f[n] = b.subarray(i, i + len); i += len; } else if (w === 0) f[n] = varint(); else break; }
+          if (f[1] && f[2]) pairs.push([utils.encodeBase58(new Uint8Array(f[1])), utils.encodeBase58(new Uint8Array(f[2]))]);
+        }
+        if (vals.length < 500) break;
+        seq = Number(vals[vals.length - 1].seq_num || 0) + 1;
+      }
+      return pairs;
+    },
     // owner fees waiting in each of our pools
     async ownFees(contract, pairs) {
       const out = [];
