@@ -56,8 +56,9 @@ async function balanceOf(token, addr) {
 async function holders(token) {
   const stateFile = path.join(OUT, `holders-${token}.state.json`);
   const outFile = path.join(OUT, `holders-${token}.json`);
-  let st = { seq: 0, bal: {} };
+  let st = { seq: 0, bal: {}, all: [] };
   try { st = JSON.parse(fs.readFileSync(stateFile, 'utf8')); } catch (e) {}
+  if (!Array.isArray(st.all)) st = { seq: 0, bal: {}, all: [] }; // older state without the full account list: rebuild
 
   const sym = (await read(token, 0xb76a7ca1))[1]?.toString() || '?';
   const dec = Number((await read(token, 0xee80fd2f))[1] || 8n);
@@ -79,11 +80,16 @@ async function holders(token) {
   }
 
   // 2) ask the chain for the balance of every account that changed (and, once a day, everyone)
-  const ask = FULL ? new Set([...Object.keys(st.bal), ...touched]) : touched;
+  // every account ever touched is remembered, so one that failed to read is asked again next time
+  const all = new Set([...st.all, ...touched]);
+  st.all = [...all];
+  const failed = new Set(st.failed || []);
+  const ask = FULL ? all : new Set([...touched, ...failed]);
+  st.failed = [];
   const list = [...ask];
   for (let i = 0; i < list.length; i += 8) {
     await Promise.all(list.slice(i, i + 8).map(async a => {
-      try { const b = await balanceOf(token, a); if (b > 0n) st.bal[a] = b.toString(); else delete st.bal[a]; } catch (e) { console.warn('balance', a, e.message); }
+      try { const b = await balanceOf(token, a); if (b > 0n) st.bal[a] = b.toString(); else delete st.bal[a]; } catch (e) { st.failed.push(a); console.warn('balance', a, e.message); }
     }));
   }
   st.seq = seq;
@@ -95,7 +101,7 @@ async function holders(token) {
     holders: rows.map(([a, b]) => ({ a, b: b.toString() })),
   };
   fs.writeFileSync(outFile, JSON.stringify(out));
-  console.log(`${sym}: ${rows.length} holders, ${touched.size} accounts touched since last run, history up to #${seq}${FULL ? ' (full balance refresh)' : ''}`);
+  console.log(`${sym}: ${rows.length} holders of ${all.size} accounts seen, ${touched.size} touched since last run, ${st.failed.length} reads to retry, history up to #${seq}${FULL ? ' (full balance refresh)' : ''}`);
 }
 
 fs.mkdirSync(OUT, { recursive: true });
