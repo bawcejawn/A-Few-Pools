@@ -526,3 +526,21 @@ test('aggregator fees: with the Bot Guard off, listed fee tokens wait (never con
   assert.ok(bot.agg.owed[X], 'the listed fee token is kept for later');
   assert.strictEqual(bot.agg.owed[BAD], undefined, 'an untrusted token on file is dropped, never converted');
 });
+
+test('pause: the single signing gate refuses every transaction while the STOP file, config pause or remote pause is on', async () => {
+  const dir = tmp(), stopFile = require('path').join(dir, 'STOP');
+  const chain = mockChain();
+  const bot = new Bot(cfg({ live: true }), { chain, dataDir: dir, notifier, signer: fakeSigner, stopFile });
+  bot.live = true; bot.address = fakeSigner.getAddress();
+  await bot.sign([{ kind: 'x' }]);
+  assert.strictEqual(chain.sent.length, 1, 'not paused: sent');
+  require('fs').writeFileSync(stopFile, 'stop');
+  await assert.rejects(() => bot.sign([{ kind: 'x' }]), /paused/);
+  require('fs').unlinkSync(stopFile);
+  bot.cfg.paused = true;
+  await assert.rejects(() => bot.sign([{ kind: 'x' }]), /paused/);
+  bot.cfg.paused = false;
+  bot.remotePause = { reason: 'test', check: async () => true };
+  await assert.rejects(() => bot.sign([{ kind: 'x' }]), /paused/);
+  assert.strictEqual(chain.sent.length, 1, 'nothing more was sent while paused');
+});
