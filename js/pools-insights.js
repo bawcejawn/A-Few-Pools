@@ -112,6 +112,12 @@
         else if (e.name === 'pool.swap_event') rows.push({ k: 'w', seq: +v.seq_num, id: v.trx.transaction.id, tin: ADDR(d[2]), tout: ADDR(d[3]), ain: big(d[4]), aout: big(d[5]) });
       }
     }
+    await stamp(rows);
+    CHS[contract] = { rows: rows.filter(r => r.t).sort((x, y) => x.seq - y.seq), at: Date.now() };
+    return CHS[contract].rows;
+  }
+  // block time of each row's transaction (two batched lookups)
+  async function stamp(rows) {
     const ids = [...new Set(rows.map(r => r.id))], blockOf = {};
     for (let i = 0; i < ids.length; i += 50) {
       const r = await A().provider.call('transaction_store.get_transactions_by_id', { transaction_ids: ids.slice(i, i + 50) });
@@ -122,12 +128,46 @@
       const r = await A().provider.call('block_store.get_blocks_by_id', { block_ids: bids.slice(i, i + 50), return_block: true, return_receipt: false });
       for (const b of r.block_items || []) tsOf[b.block_id] = Math.floor(Number(b.block?.header?.timestamp || 0) / 1000);
     }
-    for (const r of rows) r.t = tsOf[blockOf[r.id]] || 0;
-    CHS[contract] = { rows: rows.filter(r => r.t).sort((x, y) => x.seq - y.seq), at: Date.now() };
-    return CHS[contract].rows;
+    for (const r of rows) r.t = r.t || tsOf[blockOf[r.id]] || 0;
+  }
+  // The market chart: the history is prepared every 30 minutes by a GitHub job (one small file), and only the
+  // trades since then are read live, so it loads in a second instead of making hundreds of lookups.
+  const RAW = 'https://raw.githubusercontent.com/bawcejawn/A-Few-Pools/stats/';
+  async function loadMarket(src) {
+    const c = CHS[src.id]; if (c && Date.now() - c.at < 60e3) return c.rows;
+    let base = null;
+    try { const r = await fetch(`${RAW}market-${src.id}.json?m=${Math.floor(Date.now() / 300e3)}`); if (r.ok) base = await r.json(); } catch (e) {}
+    if (!base || !(base.rows || []).length) return loadEvents(src); // no prepared file yet: read the chain directly
+    const syncs = base.rows.map(([t, seq, a, b]) => ({ t, seq, ra: BigInt(a), rb: BigInt(b) }));
+    try {
+      const r = await A().provider.call('account_history.get_account_history', { address: src.id, limit: 200, ascending: false, irreversible: false });
+      const tail = [];
+      for (const v of (r && r.values) || []) {
+        if (!v.trx || +v.seq_num < base.seq) continue;
+        for (const e of v.trx.receipt?.events || []) {
+          if (e.source !== src.id || e.name !== 'core.sync_event') continue;
+          const d = A().pb(A().b64(e.data));
+          tail.push({ seq: +v.seq_num, id: v.trx.transaction.id, ra: big(d[1]), rb: big(d[2]) });
+        }
+      }
+      if (tail.length) { await stamp(tail); syncs.push(...tail.filter(x => x.t)); }
+    } catch (e) { /* the prepared history is still shown */ }
+    syncs.sort((x, y) => x.seq - y.seq);
+    const rows = []; let prev = null;
+    for (const s2 of syncs) {
+      const sRow = { k: 's', seq: s2.seq, t: s2.t, a: src.t0, b: src.t1, ra: s2.ra, rb: s2.rb };
+      if (prev && ((s2.ra > prev.ra && s2.rb < prev.rb) || (s2.ra < prev.ra && s2.rb > prev.rb))) {
+        const inA = s2.ra > prev.ra;
+        rows.push({ k: 'w', seq: s2.seq, t: s2.t, tin: inA ? src.t0 : src.t1, tout: inA ? src.t1 : src.t0, ain: inA ? s2.ra - prev.ra : s2.rb - prev.rb, aout: inA ? prev.rb - s2.rb : prev.ra - s2.ra });
+      }
+      rows.push(sRow); prev = s2;
+    }
+    CHS[src.id] = { rows, at: Date.now() };
+    return rows;
   }
   function fillChartSelect() {
     const sel = $('chPool'); if (!sel) return;
+    if (!A().KDX_DONE && !userPicked) return; // wait for KoinDX's data, so the chart opens straight on the market price
     const keys = A().pools.map(p => `${p.A}/${p.B}`), m = marketPair();
     if (m) keys.unshift(MKT);
     // the market chart opens first, as soon as KoinDX's data is in (until you pick another chart yourself)
@@ -156,7 +196,7 @@
     chart.subscribeCrosshairMove(param => legend(param));
     chart.subscribeClick(param => onClick(param));
   }
-  let LAST = null;
+  let LAST = null, SHOWN = null;
   function legend(param) {
     const { fmt } = A();
     const c = param && param.time ? param.seriesData.get(candles) : LAST;
@@ -195,26 +235,35 @@
   }
   let NOTE = '', retries = 0;
   const renderNote = () => { $('chNote').textContent = NOTE; };
+  let again = false;
   async function renderChart() {
-    if (busy) return; busy = true;
-    try { await drawChart(); } finally { busy = false; }
+    if (busy) { again = true; return; } // asked while drawing (e.g. a new pool picked): draw once more after
+    busy = true;
+    try { await drawChart(); } finally { busy = false; if (again) { again = false; renderChart(); } }
   }
   async function drawChart() {
     fillChartSelect();
-    const sel = $('chPool'); if (!sel || !sel.value || !window.LightweightCharts) return;
-    const m = sel.value === MKT ? marketPair() : null;
-    const p = m || A().pools.find(x => `${x.A}/${x.B}` === sel.value); if (!p) return;
+    const sel = $('chPool'); if (!sel || !sel.value || !window.LightweightCharts) { if (!A().KDX_DONE) { NOTE = 'Loading price history…'; renderNote(); setTimeout(renderChart, 700); } return; }
+    const key = sel.value;
+    const m = key === MKT ? marketPair() : null;
+    const p = m || A().pools.find(x => `${x.A}/${x.B}` === key); if (!p) return;
     const { T, fmt } = A();
     ensureChart();
+    if (key !== SHOWN) {
+      // a different chart: clear the old one first, so one pool's candles never show under another's name
+      candles.setData([]); volume.setData([]); LAST = null; legend(null); drawn = false;
+      NOTE = 'Loading price history…'; renderNote();
+    }
     let rows = [];
-    if (m && !CHS[m.id]) { NOTE = 'Loading the KoinDX market price history…'; renderNote(); }
-    try { rows = await loadEvents(m); retries = 0; }
+    try { rows = m ? await loadMarket(m) : await loadEvents(null); retries = 0; }
     catch (e) {
       // public nodes sometimes refuse a burst of requests: try again shortly, keep showing what we have
       if (retries++ < 5) { NOTE = 'Loading price history…'; renderNote(); setTimeout(renderChart, 3000 * retries); }
       else { NOTE = 'The price history is slow to load right now; it will retry in a minute.'; renderNote(); retries = 0; }
       return;
     }
+    if ($('chPool').value !== key) return; // switched while this was loading
+    SHOWN = key;
     const ia = T[p.A].id, ib = T[p.B].id, da = T[p.A].dec, db = T[p.B].dec;
     const base = invert ? p.B : p.A, quote = invert ? p.A : p.B;
     // candles from every price change; volume in the quote token

@@ -1,0 +1,36 @@
+name: Market history
+
+# Every 30 minutes: add the newest KOIN/vUSDT price changes (KoinDX) to stats/market-<pair>.json for the
+# pools page chart. Reads only what's new since the last run, so a run takes well under a minute.
+on:
+  schedule:
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: { group: stats-branch-market, cancel-in-progress: false }
+
+jobs:
+  market:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - name: Get the stats branch
+        env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
+        run: |
+          url="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git clone -q --depth 1 --branch stats "$url" stats
+      - name: Update
+        env: { OUT: stats }
+        run: node scripts/market-history.mjs
+      - name: Publish
+        working-directory: stats
+        run: |
+          git config user.name "github-actions[bot]"; git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A; git commit -q -m "market $(date -u +%FT%H:%M)" || exit 0
+          for i in 1 2 3; do git pull -q --rebase origin stats && git push -q origin stats && exit 0; sleep 5; done; exit 1
