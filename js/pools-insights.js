@@ -69,7 +69,7 @@
   }
 
   // ---------------- Pool chart (candles, volume, simple drawing tools) ----------------
-  let chart = null, candles = null, volume = null, CHS = {}, invert = false, drawn = false, busy = false;
+  let chart = null, candles = null, volume = null, priceLine = null, CHS = {}, invert = false, drawn = false, busy = false;
   let userPicked = false, tf = 900, tool = 'none', pending = null, drawings = { h: [], t: [] }, drawnObjs = [];
   const LS = (() => { try { return window.localStorage; } catch (e) { return { getItem: () => null, setItem: () => {} }; } })();
   const drawKey = () => `afp-draw:${A().wallet || 'guest'}:${$('chPool').value}:${invert ? 'inv' : 'n'}`;
@@ -191,6 +191,8 @@
     });
     chart.applyOptions({ timeScale: { tickMarkFormatter: (t, type) => { const d = new Date(t * 1000); return type < 3 ? d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); } } });
     candles = chart.addCandlestickSeries({ upColor: '#2fd08a', downColor: '#ff5d6c', borderVisible: false, wickUpColor: '#2fd08a', wickDownColor: '#ff5d6c', priceFormat: { type: 'price', precision: 8, minMove: 0.00000001 } });
+    // a thin line through the closes, so quiet hours (no trades, flat candles) still read as a steady price
+    priceLine = chart.addLineSeries({ color: 'rgba(155,135,255,.55)', lineWidth: 1, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false });
     volume = chart.addHistogramSeries({ priceScaleId: 'vol', priceFormat: { type: 'volume' }, color: '#2a3145', lastValueVisible: false, priceLineVisible: false });
     chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } });
     chart.subscribeCrosshairMove(param => legend(param));
@@ -251,7 +253,7 @@
     ensureChart();
     if (key !== SHOWN) {
       // a different chart: clear the old one first, so one pool's candles never show under another's name
-      candles.setData([]); volume.setData([]); LAST = null; legend(null); drawn = false;
+      candles.setData([]); volume.setData([]); priceLine.setData([]); LAST = null; legend(null); drawn = false;
       NOTE = 'Loading price history…'; renderNote();
     }
     let rows = [];
@@ -301,6 +303,7 @@
       data = filled;
     }
     candles.setData(data.map(({ time, open, high, low, close }) => ({ time, open, high, low, close })));
+    priceLine.setData(data.map(c => ({ time: c.time, value: c.close })));
     volume.setData(data.map(c => ({ time: c.time, value: c.vol, color: c.close >= c.open ? 'rgba(47,208,138,.35)' : 'rgba(255,93,108,.35)' })));
     LAST = data.length ? data[data.length - 1] : null; legend(null);
     if (!drawn) { const n = data.length; if (n > 90) chart.timeScale().setVisibleLogicalRange({ from: n - 90, to: n + 3 }); else chart.timeScale().fitContent(); }

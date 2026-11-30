@@ -327,6 +327,12 @@
       await loadTokens(); buildPools();
       const vusdt = [...TOK.values()].find(t => t.sym === 'vUSDT');
       TO = TO || (vusdt ? vusdt.id : null);
+      // pre-filled from the Best route page: pools.html?from=<token>&to=<token>&amount=<n>
+      const q = new URLSearchParams(location.search), qf = q.get('from') && normId(q.get('from')), qt = q.get('to') && normId(q.get('to'));
+      if (qf && TOK.has(qf)) FROM = qf;
+      if (qt && TOK.has(qt) && qt !== FROM) TO = qt;
+      if (+q.get('amount') > 0) { $('sIn').value = q.get('amount'); schedule(); }
+      if (qf || qt) setTimeout(() => $('sIn').closest('.panel, section, div').scrollIntoView({ behavior: 'smooth', block: 'center' }), 300);
       render();
     };
     ready();
