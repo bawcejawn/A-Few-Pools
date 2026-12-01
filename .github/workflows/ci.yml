@@ -11,8 +11,9 @@ jobs:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: bot } }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: 20 }
       - run: npm install --no-audit --no-fund
       - run: npm test
@@ -20,8 +21,9 @@ jobs:
     # the website's audit regression tests (no network, no install)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: '20' }
       - name: Vendored libraries match their pinned hashes
         run: sha256sum -c vendor/SHA256SUMS
@@ -31,8 +33,9 @@ jobs:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: tests/eth } }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: 20 }
       - run: npm install --no-audit --no-fund
       - run: npm test
@@ -40,8 +43,9 @@ jobs:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: contracts/pool } }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: 20 }
       - run: npm ci --no-audit --no-fund
       # protoc reads stdin; on runners it can be a non-blocking pipe (EAGAIN). Give it /dev/null, retry up to 3 times.
@@ -56,8 +60,9 @@ jobs:
     env:
       JSONRPC_TAG: v1.0.0   # local-koinos 0.4.16 ships ".env" with a typo ("v1.0.0.")
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: 20 }
       - name: docker-compose shim (local-koinos calls the v1 command)
         run: |
@@ -85,6 +90,6 @@ jobs:
       - name: Node logs (on failure)
         if: failure()
         run: docker compose -p localkoinos logs --tail 60 || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with: { name: local-chain-report, path: 'integration/*report.json', if-no-files-found: ignore }
