@@ -502,7 +502,7 @@ test('a loop split over KoinDX and our pool keeps its whole profit when priced f
 test('mana kept for VHP: loops only use mana above the reserve and pause at it; VHP buys can use it all', async () => {
   const bot = new Bot(cfg({ mode: 'live', vhpManaReserveKoin: 2000, reserveKoin: 100, manaReserveKoin: 5 }), { chain: mockChain(), dataDir: tmp(), notifier, signer: fakeSigner });
   const w = { koin: 4900n * E8, mana: 4250n * E8, vhp: 0n };
-  assert.strictEqual(bot.loopSpendable(w), (4250n - 2000n - 5n - 10n) * E8, 'loops: mana above the 2,000 reserve');
+  assert.strictEqual(bot.loopSpendable(w), (4250n - 2000n - 5n - 20n) * E8, 'loops: mana above the 2,000 reserve');
   assert.strictEqual(bot.spendable(w), (4250n - 5n) * E8, 'VHP buys: everything');
   assert.strictEqual(bot.manaHeld({ koin: 4900n * E8, mana: 2010n * E8 }, 'Loops'), true, 'paused at the reserve');
   assert.strictEqual(bot.manaHeld({ koin: 4900n * E8, mana: 2100n * E8 }, 'Loops'), false, 'resumes once refilled');
@@ -653,3 +653,19 @@ test('loop float: VHP buys leave loops.floatKoin for loops, unless the VHP gap i
   assert.strictEqual(p4.amountIn, 1400n * E8);
 });
 
+
+test('out of mana for now: the loop is not parked and no other loop is tried this block', async () => {
+  const bot = new Bot(cfg({ mode: 'live', loops: { ...cfg().loops, enabled: true } }), { chain: mockChain(), dataDir: tmp(), notifier, signer: fakeSigner });
+  let tries = 0;
+  bot.sign = async () => { tries++; throw new Error('{"error":"insufficient pending account resources","code":104}'); };
+  bot.verified = async () => true;
+  bot.spendOp = async () => ({});
+  bot.chain.ownSwapOp = async () => ({});
+  const l = { start: 'koin', edges: [{ p: { id: 'p1' }, to: 'x' }, { p: { id: 'p2' }, to: 'koin' }] };
+  const best = { l, hops: [{ pool: 'p1' }, { pool: 'p2' }], reals: [], plan: { amountIn: 10n * E8, amountOut: 11n * E8, profit: E8, segs: [{ venue: 'koindx', hops: [{ pool: 'p1' }], tokens: ['koin', 'x', 'koin'], amountIn: 10n * E8, minOut: 11n * E8 }] } };
+  await bot.loopTrade({ best, known: () => true, c: bot.cfg.loops }, 0);
+  assert.strictEqual(tries, 1, 'one try, no burst through other loops');
+  assert.ok(!bot.badLoops || !bot.badLoops.size, 'loop not parked');
+  assert.ok(bot.manaShortUntil > Date.now());
+  assert.strictEqual(await bot.loopFind(0), null, 'loops wait a few blocks');
+});
