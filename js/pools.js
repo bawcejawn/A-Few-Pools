@@ -235,7 +235,7 @@
   function renderWallet() {
     const on = !!W.address;
     $('wBtns').hidden = on; $('wInfo').hidden = !on;
-    $('wVia').textContent = on && viaWC(W.address) ? 'phone wallet' : '';
+    $('wVia').textContent = on && viaKV(W.address) ? 'KOIN Vault' : on && viaWC(W.address) ? 'phone wallet' : '';
     if (on) {
       $('wAddr').textContent = short(W.address); $('wAddr').title = W.address;
       renderPick(W.address);
@@ -524,7 +524,7 @@
     await useAccount(accounts[accounts.length - 1].address);
     toast(list.length > 1 ? `${list.length} accounts shared. Pick one from the list at the top.` : 'Wallet connected: ' + short(W.address), 'ok');
   }
-  // ---- WalletConnect: Koinos phone wallets (e.g. Koin Vault) by QR code. The library (1.4 MB) loads only when picked.
+  // ---- WalletConnect: Koinos WalletConnect wallets (e.g. Portal) by QR code. The library (1.4 MB) loads only when picked.
   let WC = null;
   const WC_LIB = 'vendor/walletconnect-koinos-0.1.4.min.js';
   async function wcClient() {
@@ -543,7 +543,7 @@
   async function connectWC() {
     if (!(window.TermsGate && await window.TermsGate.connect())) return;
     const wc = await wcClient(), { ChainIds, Methods } = window.WalletConnectKoinos;
-    toast('Scan the QR code with your Koinos phone wallet (Koin Vault or another WalletConnect wallet).', 'info', 10000);
+    toast('Scan the QR code with a Koinos WalletConnect wallet (for example Portal). For KOIN Vault, use the KOIN Vault option.', 'info', 10000);
     const accts = await wc.connect([ChainIds.Mainnet], [Methods.SignAndSendTransaction, Methods.SignTransaction]);
     const addrs = (accts || []).map(a => String(a && a.address || a).split(':').pop()).filter(a => /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(a));
     if (!addrs.length) throw new Error('The phone wallet did not share an account.');
@@ -565,6 +565,131 @@
     }
     return wc.getSigner(addr, provider, window.WalletConnectKoinos.ChainIds.Mainnet);
   }
+  // ---- KOIN Vault: its own pairing API (not WalletConnect). Spec: github.com/therexdev/koin-vault docs/website-integration.md
+  // The site never sees a key or passkey: it asks KOIN Vault's server for a session, shows its link/QR, and each
+  // transaction is a request the user reviews and approves in KOIN Vault, which builds, signs and submits it.
+  const KV = 'https://koinvault.app', KV_MAX_OPS = 6, KV_KEY = 'afp-kv';
+  let KVS = null, kvTimer = null, kvGen = 0;
+  const viaKV = addr => loadAccts().some(x => x.address === addr && x.via === 'kv');
+  async function kvApi(path, { body, query } = {}) {
+    const url = new URL('/api/dapp/' + path, KV);
+    if (query) url.search = new URLSearchParams(query).toString();
+    const r = await fetch(url, { method: body === undefined ? 'GET' : 'POST', headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body), credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' });
+    let d = {}; try { d = await r.json(); } catch (e) {}
+    if (!r.ok || d.ok !== true) { const e = new Error(d.error ? 'KOIN Vault: ' + String(d.error).slice(0, 200) : `KOIN Vault returned ${r.status}`); e.status = r.status; throw e; }
+    return d;
+  }
+  const kvCreds = () => ({ sessionId: KVS.sessionId, secret: KVS.secret });
+  const kvSave = () => { try { if (KVS) sessionStorage.setItem(KV_KEY, JSON.stringify(KVS)); else sessionStorage.removeItem(KV_KEY); } catch (e) {} };
+  function kvForget(msg) {
+    kvGen++; clearTimeout(kvTimer); KVS = null; kvSave();
+    if (W.address && viaKV(W.address)) { W.address = null; W.bal = {}; try { localStorage.removeItem('kc-wallet'); } catch (e) {} renderAll(); }
+    if (msg) toast(msg, 'info', 8000);
+  }
+  // keep checking the session while connected, so a disconnect in KOIN Vault also clears this page
+  function kvWatch() {
+    clearTimeout(kvTimer); const gen = kvGen; let wait = 3000;
+    const tick = async () => {
+      if (gen !== kvGen || !KVS) return;
+      if (document.visibilityState === 'visible') {
+        try {
+          const st = await kvApi('status', { query: kvCreds() }); if (gen !== kvGen) return;
+          if (!st.connected || (KVS.address && st.address !== KVS.address)) return kvForget('KOIN Vault disconnected. Connect again to continue.');
+          wait = 3000;
+        } catch (e) {
+          if (gen !== kvGen) return;
+          if (e.status === 404 || e.status === 410) return kvForget('Your KOIN Vault session ended (they last 30 minutes). Connect again to continue.');
+          wait = Math.min(wait * 2, 30000); // network trouble: keep the session, retry later
+        }
+      }
+      kvTimer = setTimeout(tick, wait);
+    };
+    kvTimer = setTimeout(tick, wait);
+  }
+  let QR_READY = null;
+  const loadQr = () => QR_READY || (QR_READY = new Promise((res, rej) => { if (window.qrcode) return res(); const sc = document.createElement('script'); sc.src = 'vendor/qrcode-generator-1.4.4.js'; sc.onload = res; sc.onerror = () => rej(new Error('The QR code did not load. Use the Open KOIN Vault link instead.')); document.head.appendChild(sc); }));
+  function kvDialog() {
+    let d = $('kvBox');
+    if (!d) {
+      d = document.createElement('div'); d.id = 'kvBox'; d.className = 'kvBox'; d.hidden = true;
+      d.innerHTML = `<div class="kvBack"></div><div class="kvCard" role="dialog" aria-modal="true" aria-labelledby="kvTitle">
+        <h3 id="kvTitle"></h3><p class="kvText"></p><div class="kvQr" aria-hidden="true"></div>
+        <a class="btn primary wide kvOpen" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Open KOIN Vault</a>
+        <p class="kvNote"></p><button type="button" class="btn wide kvCancel">Cancel</button></div>`;
+      document.body.appendChild(d);
+    }
+    return d;
+  }
+  function kvShow({ title, text, link, qr, note, onCancel }) {
+    const d = kvDialog();
+    d.querySelector('#kvTitle').textContent = title; d.querySelector('.kvText').textContent = text;
+    d.querySelector('.kvNote').textContent = note || '';
+    const a = d.querySelector('.kvOpen'); a.href = link || KV + '/';
+    const q = d.querySelector('.kvQr'); q.innerHTML = ''; q.hidden = !qr;
+    if (qr) loadQr().then(() => { const g = window.qrcode(0, 'M'); g.addData(qr); g.make(); q.innerHTML = g.createSvgTag({ cellSize: 5, margin: 2, scalable: true }); }).catch(e => { q.textContent = e.message; });
+    d.querySelector('.kvCancel').onclick = () => { d.hidden = true; if (onCancel) onCancel(); };
+    d.hidden = false; a.focus();
+  }
+  const kvHide = () => { const d = $('kvBox'); if (d) d.hidden = true; };
+  async function connectKV() {
+    if (!(window.TermsGate && await window.TermsGate.connect())) return;
+    const base = location.origin + location.pathname.replace(/[^/]*$/, '');
+    if (!/^https:/.test(base)) throw new Error('KOIN Vault only connects to HTTPS websites. Open afewpools.com.');
+    const s = await kvApi('create', { body: { name: 'A Few Pools', icon: base + 'img/icon-192.png' } });
+    const link = new URL(s.uri);
+    if (link.origin !== KV || link.pathname !== '/') throw new Error('KOIN Vault returned an unexpected link. Nothing was connected.');
+    kvGen++; clearTimeout(kvTimer); const gen = kvGen;
+    KVS = { sessionId: s.sessionId, secret: s.secret, expiresAt: s.expiresAt, address: null };
+    let cancelled = false;
+    kvShow({ title: 'Connect KOIN Vault', text: 'On this phone: tap Open KOIN Vault. On a computer: scan the code with Connect in KOIN Vault. Then approve A Few Pools with your passkey.',
+      link: s.uri, qr: s.uri, note: 'This link works once and expires in a few minutes. Never share it.', onCancel: () => { cancelled = true; } });
+    const until = Math.min(Number(s.expiresAt) || Infinity, Date.now() + 5 * 60e3);
+    let addr = null;
+    while (!cancelled && gen === kvGen && Date.now() < until) {
+      await new Promise(r => setTimeout(r, 2000));
+      if (document.visibilityState !== 'visible') continue;
+      try { const st = await kvApi('status', { query: kvCreds() }); if (st.connected && /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(st.address || '')) { addr = st.address; break; } }
+      catch (e) { if (e.status === 404 || e.status === 410) break; }
+    }
+    kvHide();
+    if (!addr) { if (gen === kvGen) { kvApi('disconnect', { body: kvCreds() }).catch(() => {}); KVS = null; kvSave(); } if (!cancelled) throw new Error('KOIN Vault was not approved in time. Try Connect again.'); return; }
+    KVS.address = addr; kvSave();
+    const list = loadAccts();
+    if (!list.some(x => x.address === addr)) list.push({ address: addr, name: '', via: 'kv' });
+    for (const x of list) if (x.address === addr) x.via = 'kv';
+    saveAccts(list);
+    await useAccount(addr); kvWatch();
+    toast('KOIN Vault connected: ' + short(addr), 'ok');
+  }
+  // sends the operations to KOIN Vault as one request; resolves with the transaction id once it reports submission
+  async function kvSend(ops, label) {
+    if (!KVS || KVS.address !== W.address) {
+      toast('Your KOIN Vault session has ended. Connect again to sign.', 'info', 8000);
+      await connectKV();
+      if (!KVS || KVS.address !== W.address) throw new Error('KOIN Vault is connected to a different account than the one selected. Nothing was sent.');
+    }
+    if (ops.length > KV_MAX_OPS) throw new Error(`This trade needs ${ops.length} steps in one transaction; KOIN Vault allows ${KV_MAX_OPS}. Try a smaller amount (it then uses fewer routes).`);
+    const req = await kvApi('request', { body: { ...kvCreds(), operations: JSON.parse(JSON.stringify(ops)), mana: 'auto' } });
+    let cancelled = false;
+    kvShow({ title: 'Approve in KOIN Vault', text: `${label}: open KOIN Vault, check the details there and approve with your passkey. KOIN Vault shows exactly what will be sent.`,
+      link: KV + '/', note: `Mana: paid by ${req.funding && req.funding.payer === 'sponsor' ? 'KOIN Vault\'s sponsor' : 'your wallet'} (at most ${(req.funding && req.funding.maxMana) || '?'}). Keep this page open.`,
+      onCancel: () => { cancelled = true; } });
+    try {
+      const until = Number(req.expiresAt) || Date.now() + 10 * 60e3;
+      while (Date.now() < until + 5000) {
+        await new Promise(r => setTimeout(r, 2000));
+        let st;
+        try { st = await kvApi('request-status', { query: { ...kvCreds(), requestId: req.requestId } }); }
+        catch (e) { if (e.status === 404 || e.status === 410) throw new Error('The KOIN Vault request expired or the session ended. Check your activity before trying again.'); continue; }
+        if (st.status === 'approved' && st.txid) return st.txid;
+        if (st.status === 'rejected') throw new Error('You rejected the transaction in KOIN Vault. Nothing was sent.');
+        if (st.status === 'failed') throw new Error('KOIN Vault could not send it: ' + String(st.error || 'unknown error').slice(0, 200));
+        if (cancelled && st.status === 'pending') throw new Error('Stopped waiting. If you approve it in KOIN Vault later, it can still go through: check your activity.');
+      }
+      throw new Error('KOIN Vault did not answer in time. If you approved it, it may still go through: check your activity before trying again.');
+    } finally { kvHide(); }
+  }
   async function useAccount(addr) {
     if (W.busy) throw new Error('Wait for the current transaction to finish before switching accounts.');
     W.address = addr; W.bal = {}; W.mana = 0;
@@ -577,18 +702,27 @@
     if (!(window.TermsGate && await window.TermsGate.beforeSend())) throw new Error('You need to agree to the Terms of Use before sending a transaction.');
     W.busy = true; renderAll();
     try {
-      const rc = Number(await provider.getAccountRc(W.address));
-      if (rc < 5e7) throw new Error('Not enough mana to send a transaction. Mana comes from the KOIN in this wallet and recharges over time.');
-      const tx = await Transaction.prepareTransaction({ header: { rc_limit: String(Math.min(rc, 5e8)), payer: W.address }, operations: ops }, provider, W.address);
-      const wcMode = viaWC(W.address);
-      toast(wcMode ? 'Check your phone wallet to review and sign.' : 'Check the Kondor popup to review and sign.', 'info', 8000);
-      const signer = wcMode ? await wcSigner(W.address) : kondor.getSigner(W.address);
-      const res = await signer.sendTransaction(JSON.parse(JSON.stringify(tx)), { broadcast: true, abis: plainAbis });
-      const id = res.transaction.id;
-      if (res.receipt && res.receipt.reverted) throw new Error('The transaction reverted (the price moved past your minimum). Nothing was traded.');
+      let id;
+      if (viaKV(W.address)) {
+        id = await kvSend(ops, label); // KOIN Vault checks mana and builds, signs and submits the transaction itself
+      } else {
+        const rc = Number(await provider.getAccountRc(W.address));
+        if (rc < 5e7) throw new Error('Not enough mana to send a transaction. Mana comes from the KOIN in this wallet and recharges over time.');
+        const tx = await Transaction.prepareTransaction({ header: { rc_limit: String(Math.min(rc, 5e8)), payer: W.address }, operations: ops }, provider, W.address);
+        const wcMode = viaWC(W.address);
+        toast(wcMode ? 'Check your phone wallet to review and sign.' : 'Check the Kondor popup to review and sign.', 'info', 8000);
+        const signer = wcMode ? await wcSigner(W.address) : kondor.getSigner(W.address);
+        const res = await signer.sendTransaction(JSON.parse(JSON.stringify(tx)), { broadcast: true, abis: plainAbis });
+        id = res.transaction.id;
+        if (res.receipt && res.receipt.reverted) throw new Error('The transaction reverted (the price moved past your minimum). Nothing was traded.');
+      }
       logAct({ t: Date.now(), label, id, status: 'sent' });
-      try { await provider.wait(id, 'byBlock', 60000); logAct({ id, status: 'confirmed' }); toast(label + ': confirmed', 'ok'); }
-      catch (e) { logAct({ id, status: 'sent (not yet confirmed)' }); }
+      try {
+        const w = await provider.wait(id, 'byBlock', 60000);
+        if (w && w.receipt && w.receipt.reverted) { logAct({ id, status: 'reverted' }); throw new Error('The transaction reverted (the price moved past your minimum). Nothing was traded.'); }
+        logAct({ id, status: 'confirmed' }); toast(label + ': confirmed', 'ok');
+      }
+      catch (e) { if (/reverted/.test(String(e && e.message))) throw e; logAct({ id, status: 'sent (not yet confirmed)' }); }
       $('lA').value = ''; $('lB').value = ''; if (window.AFP && AFP.afterSend) AFP.afterSend();
       await refresh();
     } catch (e) {
@@ -612,7 +746,7 @@
     const d = document.createElement('div'); d.className = 'toast ' + kind; d.textContent = msg;
     $('toasts').appendChild(d); setTimeout(() => d.remove(), ms);
   }
-  function review({ title, intro, rows, warn, confirm = 'Confirm in Kondor' }) {
+  function review({ title, intro, rows, warn, confirm = viaKV(W.address) ? 'Continue to KOIN Vault' : viaWC(W.address) ? 'Continue to your phone wallet' : 'Confirm in Kondor' }) {
     return new Promise(resolve => {
       const m = $('modal');
       m.querySelector('.mTitle').textContent = title;
@@ -667,8 +801,11 @@
     $('wConnect').onclick = guarded(connect);
     $('wConnectWC').onclick = guarded(connectWC);
     $('wConnectWC').hidden = !CFG.walletConnectProjectId;
-    $('wDisconnect').onclick = () => { if (WC) WC.disconnect().catch(() => {}); W.address = null; W.bal = {}; try { localStorage.removeItem('kc-wallet'); localStorage.removeItem('kc-accounts'); } catch (e) {} renderAll(); };
-    $('wSwitch').onclick = guarded(() => (viaWC(W.address) ? connectWC() : connect()));
+    $('wConnectKV').onclick = guarded(connectKV);
+    $('wDisconnect').onclick = () => { if (KVS) { kvApi('disconnect', { body: kvCreds() }).catch(() => {}); kvForget(); } if (WC) WC.disconnect().catch(() => {}); W.address = null; W.bal = {}; try { localStorage.removeItem('kc-wallet'); localStorage.removeItem('kc-accounts'); } catch (e) {} renderAll(); };
+    $('wSwitch').onclick = guarded(() => (viaKV(W.address) ? connectKV() : viaWC(W.address) ? connectWC() : connect()));
+    // a KOIN Vault session survives a page refresh in this tab only; check it is still live before using it
+    try { const k = JSON.parse(sessionStorage.getItem(KV_KEY) || 'null'); if (k && k.sessionId && k.address) { KVS = k; kvApi('status', { query: kvCreds() }).then(st => { if (st.connected && st.address === k.address) kvWatch(); else kvForget(); }, e => { if (e.status === 404 || e.status === 410) kvForget(); else kvWatch(); }); } } catch (e) {}
     $('wPick').onchange = e => guarded(useAccount)(e.target.value);
     $('slip').onchange = () => { renderAdd(); renderRem(); if (window.AFP && AFP.onSlip) AFP.onSlip(); };
     document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {

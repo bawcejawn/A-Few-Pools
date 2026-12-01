@@ -57,6 +57,7 @@ html.appLock,html.appLock body{overflow:hidden}
   /* wallet choices open as a sheet above the tab bar, never under or over the menu */
   nav.siteNav .navW .menu{position:fixed;left:10px;right:10px;top:auto;bottom:calc(78px + env(safe-area-inset-bottom));min-width:0;padding:8px;border-radius:16px;z-index:65;box-shadow:0 -10px 40px rgba(0,0,0,.55)}
   nav.siteNav .navW:has(.menu:not([hidden]))::after{content:"";position:fixed;inset:0;background:rgba(5,6,10,.55);z-index:64}
+  nav.siteNav .navW .menu [data-k=wConnectKV]{order:-2}
   nav.siteNav .navW .menu [data-k=wConnectWC]{order:-1}
   nav.siteNav .navW .menu button{min-height:54px;font-size:16px;padding:10px 12px;border-radius:12px}
 
@@ -154,3 +155,17 @@ html.appLock,html.appLock body{overflow:hidden}
 /* opened from the home screen: no browser bar, so give the top a little room */
 html.appStandalone nav.siteNav{padding-top:calc(10px + env(safe-area-inset-top))}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+/* KOIN Vault pairing and approval (all sizes) */
+.kvBox{position:fixed;inset:0;z-index:90;display:flex;align-items:center;justify-content:center;padding:16px}
+.kvBox[hidden]{display:none!important}
+.kvBack{position:absolute;inset:0;background:rgba(5,6,10,.7)}
+.kvCard{position:relative;width:min(420px,100%);max-height:92vh;overflow:auto;background:#151925;border:1px solid #2a3042;border-radius:18px;padding:20px 18px;box-shadow:0 20px 50px rgba(0,0,0,.5)}
+.kvCard h3{margin:0 0 6px;font-size:20px}
+.kvText{margin:0 0 12px;color:var(--mute);font-size:15px}
+.kvQr{background:#fff;border-radius:12px;padding:10px;width:min(260px,100%);margin:0 auto 12px}
+.kvQr svg{display:block;width:100%;height:auto}
+.kvQr[hidden]{display:none}
+.kvOpen{display:flex;align-items:center;justify-content:center;text-decoration:none}
+.kvNote{font-size:13.5px;color:var(--mute);margin:10px 0 0}
+@media (max-width:760px){.kvBox{align-items:flex-end;padding:0}.kvCard{width:100%;border-radius:20px 20px 0 0;padding-bottom:calc(18px + env(safe-area-inset-bottom))}.kvQr{width:200px}}

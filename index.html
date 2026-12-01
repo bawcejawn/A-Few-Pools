@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https://api.koinos.io https://api.koinosblocks.com https://api.koindx.com https://tokens.koindx.com https://raw.githubusercontent.com https://ethereum-rpc.publicnode.com wss://relay.walletconnect.org wss://relay.walletconnect.com https://rpc.walletconnect.org https://pulse.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://explorer-api.walletconnect.com https://echo.walletconnect.com; frame-src https://verify.walletconnect.org https://verify.walletconnect.com; object-src 'none'; base-uri 'self'; form-action 'none'; upgrade-insecure-requests">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https://koinvault.app https://api.koinos.io https://api.koinosblocks.com https://api.koindx.com https://tokens.koindx.com https://raw.githubusercontent.com https://ethereum-rpc.publicnode.com wss://relay.walletconnect.org wss://relay.walletconnect.com https://rpc.walletconnect.org https://pulse.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://explorer-api.walletconnect.com https://echo.walletconnect.com; frame-src https://verify.walletconnect.org https://verify.walletconnect.com; object-src 'none'; base-uri 'self'; form-action 'none'; upgrade-insecure-requests">
 <link rel="icon" type="image/svg+xml" href="img/favicon.svg">
 <link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
 <meta name="theme-color" content="#0c0e13">
@@ -100,10 +100,10 @@ input[type=range]{width:100%;accent-color:var(--up)}
 .addrS{font-family:ui-monospace,Menlo,monospace;font-size:11px}
 </style>
 <link rel="stylesheet" href="css/theme.css?v=202611301000">
-<link rel="stylesheet" href="css/app.css?v=202612010100">
+<link rel="stylesheet" href="css/app.css?v=202612010200">
 </head>
 <body>
-<script src="js/site-nav.js?v=202612012300"></script>
+<script src="js/site-nav.js?v=202612010200"></script>
 <script src="js/app.js?v=202612010100"></script>
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <div class="top">
@@ -114,7 +114,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
   <div class="stat"><b id="sKoin">—</b><span>KOIN price (USD)</span></div>
 </header>
   <div class="wallet">
-    <div class="wBtns" id="wBtns" style="display:none"><button class="btn primary" id="wConnect" type="button">Connect Kondor wallet</button><button class="btn" id="wConnectWC" type="button" title="Koinos phone wallets (for example Koin Vault): scan a QR code">Phone wallet (WalletConnect)</button></div>
+    <div class="wBtns" id="wBtns" style="display:none"><button class="btn primary" id="wConnect" type="button">Connect Kondor wallet</button><button class="btn" id="wConnectWC" type="button" title="Koinos WalletConnect wallets, for example Portal: scan a QR code">WalletConnect</button><button class="btn" id="wConnectKV" type="button">KOIN Vault</button></div>
     <div id="wInfo" hidden>
       <div class="wTop"><span class="dot"></span><select id="wPick" class="wPick" aria-label="Account in use" hidden></select><span id="wAddr"></span><span class="wVia" id="wVia"></span><button class="link" id="wSwitch" type="button" title="Share more accounts from Kondor, or a different one">Accounts</button><button class="link" id="wDisconnect" type="button">Disconnect</button></div>
       <div class="wBal" id="wBal"></div>
@@ -270,7 +270,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/loopcore.js?v=1"></script>
 <script src="js/pools-config.js?v=202611301720"></script>
 <script src="js/terms-gate.js?v=202612010100"></script>
-<script src="js/pools.js?v=202612010100"></script>
+<script src="js/pools.js?v=202612010200"></script>
 <script src="js/swap.js?v=202612012300"></script>
 <script src="js/official-tokens.js?v=202611301710"></script>
 <script src="js/eth-abi.js?v=202611301800"></script>

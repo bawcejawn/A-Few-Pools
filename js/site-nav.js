@@ -49,7 +49,8 @@
   else {
     w.innerHTML = '<button type="button" aria-haspopup="true" aria-expanded="false"><span class="d"></span><span class="t">Connect wallet</span></button>'
       + '<div class="menu" role="menu" hidden><button type="button" data-k="wConnect" role="menuitem">Kondor<small>Browser extension</small></button>'
-      + '<button type="button" data-k="wConnectWC" role="menuitem">Phone wallet<small>Koin Vault and others, via WalletConnect</small></button>'
+      + '<button type="button" data-k="wConnectKV" role="menuitem">KOIN Vault<small>Phone wallet with passkey approval</small></button>'
+      + '<button type="button" data-k="wConnectWC" role="menuitem">WalletConnect<small>Koinos WalletConnect wallets, e.g. Portal</small></button>'
       + '<button type="button" data-k="mm" role="menuitem" hidden>MetaMask<small>Ethereum swaps through Uniswap</small></button>'
       + '<button type="button" data-k="wDisconnect" role="menuitem" hidden>Disconnect Koinos wallet</button></div>';
     const b = w.querySelector('button'), m = w.querySelector('.menu');
@@ -73,6 +74,7 @@
       m.querySelector('[data-k=wConnect]').hidden = !!KA;
       const wc = document.getElementById('wConnectWC');
       m.querySelector('[data-k=wConnectWC]').hidden = !!KA || !!(wc && wc.hidden);
+      m.querySelector('[data-k=wConnectKV]').hidden = !!KA;
       m.querySelector('[data-k=wDisconnect]').hidden = !KA;
       mmItem.querySelector('small').textContent = EA ? 'Connected ' + EA.slice(0, 6) + '…' + EA.slice(-4) : 'Ethereum swaps through Uniswap';
     }
