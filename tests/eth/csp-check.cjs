@@ -8,7 +8,9 @@ let bad = 0;
 for (const f of fs.readdirSync(root).filter(n => n.endsWith('.html'))) {
   const html = fs.readFileSync(path.join(root, f), 'utf8');
   const csp = (html.match(/http-equiv="Content-Security-Policy" content="([^"]*)"/) || [])[1];
-  if (!csp) continue;
+  if (!csp) { console.log(`FAIL ${f}: no Content-Security-Policy`); bad++; continue; }
+  if (/<script(?![^>]*\bsrc=)(?![^>]*type="application\/ld\+json")[^>]*>/i.test(html)) { console.log(`FAIL ${f}: inline <script> (move it to a file)`); bad++; }
+  if (!/object-src 'none'/.test(csp) || !/base-uri /.test(csp)) { console.log(`FAIL ${f}: CSP needs object-src 'none' and base-uri`); bad++; }
   const script = (csp.match(/script-src ([^;]*)/) || [])[1] || '';
   if (/vendor\/koilib/.test(html) && !script.includes("'unsafe-eval'")) { console.log(`FAIL ${f}: loads koilib but script-src lacks 'unsafe-eval'`); bad++; }
   if (/'unsafe-inline'/.test(script)) { console.log(`FAIL ${f}: script-src allows inline scripts`); bad++; }
