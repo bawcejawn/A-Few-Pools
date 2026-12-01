@@ -202,6 +202,16 @@
     });
     if (onHome) watchTables();
     slipSummary(); showInstall();
+    // arrived from another page's wallet menu (./?connect=kondor|vault|wc|mm): press that one connect button, once.
+    // Only these four fixed values do anything; the parameter is removed from the address bar straight away.
+    if (onHome) {
+      const q = new URLSearchParams(location.search), cw = q.get('connect');
+      if (cw) {
+        q.delete('connect'); history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash);
+        const id = { kondor: 'wConnect', vault: 'wConnectKV', wc: 'wConnectWC' }[cw];
+        setTimeout(() => { const el = id && $(id); if (el) el.click(); else if (cw === 'mm') window.dispatchEvent(new CustomEvent('afp:metamask')); }, 800);
+      }
+    }
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();

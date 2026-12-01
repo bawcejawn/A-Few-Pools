@@ -113,6 +113,7 @@
     if (a && a !== W.address) Object.assign(W, { koin: 0, vhp: 0, lp: 0, mana: 0 });
     W.address = a;
     try { a ? localStorage.setItem('kc-wallet', a) : localStorage.removeItem('kc-wallet'); } catch (e) {}
+    window.dispatchEvent(new CustomEvent('afp:wallet', { detail: { address: a || null } }));
     emit(); refreshBalances();
   }
   function disconnect() { Object.assign(W, { address: null, koin: 0, vhp: 0, lp: 0, mana: 0 }); saveAccts([]); setAddress(null); }
@@ -295,7 +296,7 @@
 
   window.KW = {
     W, S, PERIPHERY, KOIN, VHP, VHP_PAIR, provider, listeners,
-    connect, ensureConnected, refreshBalances, spendableKoin, send, review, toast, guarded,
+    connect, disconnect, ensureConnected, refreshBalances, spendableKoin, send, review, toast, guarded,
     approveOpIfNeeded, swapOp, peripheryOp, reserves, totalSupply, balanceOf,
     fmt, toRaw, fromRaw, esc, short, MANA_BUFFER,
   };

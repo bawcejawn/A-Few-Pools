@@ -762,31 +762,39 @@
   const guarded = fn => async (...a) => { try { await fn(...a); } catch (e) { console.error(e); toast(String(e && e.message || e), 'err', 10000); } };
 
   // ---------- public stats (daily snapshots on the stats branch) ----------
-  async function renderStats() {
-    if (!CONTRACT) return;
-    let snaps = [];
+  // ---------- pool stats: every live pool, from the contract now plus the daily snapshots on the stats branch ----------
+  let SNAPS = [], SNAPS_AT = 0;
+  async function loadSnaps() {
+    if (Date.now() - SNAPS_AT < 30 * 60e3 && SNAPS.length) return;
     try {
       const t = await (await fetch('https://raw.githubusercontent.com/bawcejawn/A-Few-Pools/stats/pools.jsonl?t=' + Date.now())).text();
-      snaps = t.trim().split('\n').filter(Boolean).map(l => JSON.parse(l));
-    } catch (e) { return; }
-    if (!snaps.length) return;
-    // value of one share, in "pool units": sqrt(ra*rb)/shares. Grows only from fees left in the pool.
-    const val = p => { const s = Number(p.shares); return s ? Math.sqrt(Number(p.ra) * Number(p.rb)) / s : 0; };
-    const last = snaps[snaps.length - 1];
-    const rows = last.pools.map(p => {
-      const key = p.a + p.b;
-      const old = snaps.filter(x => Date.now() - new Date(x.at).getTime() >= 6.5 * 864e5).map(x => x.pools.find(q => q.a + q.b === key)).filter(Boolean).pop();
-      const firstAt = snaps.find(x => x.pools.some(q => q.a + q.b === key)).at;
-      const r7 = old && val(old) ? val(p) / val(old) - 1 : null;
-      const A = byId(p.a), B = byId(p.b);
-      const live = POOLS.find(x => T[x.A].id === p.a && T[x.B].id === p.b);
-      return `<tr><td>${A ? A.sym : '?'} / ${B ? B.sym : '?'}</td><td><span class="feeTag">${p.fee / 100}%</span></td><td>${live ? usd(poolUsd(live)) : '—'}</td>
-        <td>${r7 == null ? 'after 7 days' : (r7 * 100).toFixed(3) + '%'}</td><td>${esc(firstAt.slice(0, 10))}</td></tr>`;
+      SNAPS = t.trim().split('\n').filter(Boolean).map(l => JSON.parse(l)); SNAPS_AT = Date.now();
+    } catch (e) { /* keep what we had */ }
+  }
+  async function renderStats() { await loadSnaps(); paintStats(); }
+  function paintStats() {
+    if (!CONTRACT || !$('stBody')) return;
+    // value of one share in "pool units": sqrt(ra*rb)/shares. Only fees left in the pool make it grow.
+    const val = (ra, rb, sh) => { const n = Number(sh); return n ? Math.sqrt(Number(ra) * Number(rb)) / n : 0; };
+    const same = (q, p) => (q.a === T[p.A].id && q.b === T[p.B].id) || (q.a === T[p.B].id && q.b === T[p.A].id);
+    const pct = x => (x * 100).toFixed(x < 0.001 ? 4 : 3) + '%';
+    const rows = POOLS.map(p => {
+      const hist = SNAPS.map(x => ({ at: x.at, q: x.pools.find(q => same(q, p)) })).filter(x => x.q);
+      const now = val(p.ra, p.rb, p.total), first = hist[0];
+      const g0 = first && val(first.q.ra, first.q.rb, first.q.shares) ? now / val(first.q.ra, first.q.rb, first.q.shares) - 1 : null;
+      const old = hist.filter(x => Date.now() - new Date(x.at).getTime() >= 6.5 * 864e5).pop();
+      const g7 = old && val(old.q.ra, old.q.rb, old.q.shares) ? now / val(old.q.ra, old.q.rb, old.q.shares) - 1 : null;
+      const liq = poolUsd(p), kept = g0 != null && liq ? Math.max(0, g0) * liq / (1 + Math.max(0, g0)) : null;
+      const small = (raw, dec) => { const n = fromRaw(raw, dec); return n < 0.01 ? String(+n.toPrecision(2)) : fmt(n); };
+      const own = [BigInt(p.ofA || 0) > 0n ? small(p.ofA, T[p.A].dec) + ' ' + p.A : '', BigInt(p.ofB || 0) > 0n ? small(p.ofB, T[p.B].dec) + ' ' + p.B : ''].filter(Boolean).join(' + ') || '0';
+      return `<tr><td>${esc(p.A)} / ${esc(p.B)}</td><td><span class="feeTag">${p.fee / 100}%</span></td><td>${liq ? usd(liq) : '—'}</td>
+        <td>${g0 == null ? 'first snapshot pending' : `${pct(Math.max(0, g0))}${kept ? ` <span class="mute">(≈ ${usd(kept)})</span>` : ''}`}</td>
+        <td>${g7 == null ? (first ? 'after 7 days' : '—') : pct(Math.max(0, g7))}</td><td>${esc(own)}</td><td>${first ? esc(first.at.slice(0, 10)) : 'today'}</td></tr>`;
     });
-    $('stBody').innerHTML = rows.join('') || '<tr><td colspan="5" class="empty">No pools yet.</td></tr>';
+    $('stBody').innerHTML = rows.join('') || '<tr><td colspan="7" class="empty">No pools yet.</td></tr>';
   }
 
-  function renderAll() { renderWallet(); renderPools(); fillSelects(); renderAdd(); renderRem(); renderFees(); if (window.AFP) for (const f of window.AFP.onRefresh) { try { f(); } catch (e) { console.warn(e); } } }
+  function renderAll() { renderWallet(); renderPools(); fillSelects(); renderAdd(); renderRem(); renderFees(); try { paintStats(); } catch (e) { console.warn('stats', e); } if (window.AFP) for (const f of window.AFP.onRefresh) { try { f(); } catch (e) { console.warn(e); } } }
   async function refresh() {
     // independent: one slow or failed read (price, owner, pools, balances) must not stop the others
     const [px, , , ] = await Promise.allSettled([koinUsd(), loadOwner(), loadPools(), loadBalances()]).then(r => { r.forEach(x => x.status === 'rejected' && console.warn(x.reason)); return r; });
@@ -836,6 +844,7 @@
     $('cB').addEventListener('change', () => { $('cBxRow').hidden = $('cB').value !== '__other'; });
     const discover = () => discoverPools().then(added => { if (added) return loadMarket().then(refresh); }).catch(e => console.warn('discover', e));
     loadCache(); renderActs(); renderAll(); loadMarket().then(renderAdd); refresh().then(renderStats).then(discover);
+    setInterval(renderStats, 30 * 60e3);
     setInterval(discover, 600000);
     setInterval(refresh, 20000);
   });
