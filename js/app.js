@@ -161,7 +161,7 @@
 
   // ---------- tables become cards on a phone ----------
   function label(table) {
-    const heads = [...table.querySelectorAll('thead th')].map(th => th.textContent.trim());
+    const heads = [...table.querySelectorAll('thead th')].map(th => th.textContent.replace(/[▲▼]/g, '').trim());
     if (!heads.length) return;
     table.classList.add('appCards');
     table.querySelectorAll('tbody tr').forEach(tr => {

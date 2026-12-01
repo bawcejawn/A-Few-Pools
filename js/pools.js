@@ -262,6 +262,17 @@
     VOL = vol; renderPools();
   }
   const volOf = p => (VOL ? VOL[pairKey(T[p.A].id, T[p.B].id)] || { usd: 0, n: 0 } : null);
+  // pools table order: largest liquidity first; click Liquidity / Volume / Your share (or pick on a phone) to change it
+  let SORT = { key: 'liq', dir: -1 };
+  const sortVal = { liq: p => poolUsd(p), vol: p => { const v = volOf(p); return v ? v.usd : 0; }, share: p => (p.total ? Number(p.mine) / Number(p.total) : 0) };
+  function paintSort() {
+    document.querySelectorAll('#list th[data-sort]').forEach(th => {
+      const on = th.dataset.sort === SORT.key;
+      th.setAttribute('aria-sort', on ? (SORT.dir < 0 ? 'descending' : 'ascending') : 'none');
+      th.querySelector('.arr').textContent = on ? (SORT.dir < 0 ? '▼' : '▲') : '';
+    });
+    if ($('pSort')) $('pSort').value = SORT.key;
+  }
   function renderPools() {
     const body = $('pBody');
     if (!CONTRACT) {
@@ -269,7 +280,10 @@
       return;
     }
     if (!POOLS.length) { body.innerHTML = `<tr><td colspan="8" class="empty">${LOADED ? 'No pools yet.' : 'Loading pools…'}</td></tr>`; return; }
-    body.innerHTML = POOLS.map(p => {
+    const by = sortVal[SORT.key];
+    const list = POOLS.slice().sort((x, y) => (by(y) - by(x)) * -SORT.dir || poolUsd(y) - poolUsd(x));
+    paintSort();
+    body.innerHTML = list.map(p => {
       const share = p.total ? Number(p.mine) / Number(p.total) * 100 : 0;
       const price = p.ra ? fromRaw(p.rb, T[p.B].dec) / fromRaw(p.ra, T[p.A].dec) : 0;
       return `<tr><td>${p.A} / ${p.B}</td><td><span class="feeTag">${p.fee / 100}%</span></td>
@@ -882,6 +896,11 @@
       document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x === b));
       $('lAdd').hidden = b.dataset.t !== 'add'; $('lRem').hidden = b.dataset.t !== 'remove';
     });
+    document.querySelectorAll('#list th[data-sort] button').forEach(b => b.onclick = () => {
+      const k = b.parentElement.dataset.sort;
+      SORT = { key: k, dir: SORT.key === k ? -SORT.dir : -1 }; renderPools();
+    });
+    if ($('pSort')) $('pSort').onchange = () => { SORT = { key: $('pSort').value, dir: -1 }; renderPools(); };
     $('lPool').onchange = () => { LEDIT = 'a'; $('lA').value = ''; $('lB').value = ''; renderAdd(); renderRem(); };
     $('lA').oninput = () => { LEDIT = 'a'; renderAdd(); }; $('lB').oninput = () => { LEDIT = 'b'; renderAdd(); };
     $('lAMax').onclick = () => { const p = selPool(); if (p) { const sym = zapOn() ? ($('lZTok').value || p.A) : p.A; $('lA').value = String(fromRaw(W.bal[sym] || 0n, T[sym].dec)); renderAdd(); } };

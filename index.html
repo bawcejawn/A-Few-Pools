@@ -100,11 +100,11 @@ input[type=range]{width:100%;accent-color:var(--up)}
 .addrS{font-family:ui-monospace,Menlo,monospace;font-size:11px}
 </style>
 <link rel="stylesheet" href="css/theme.css?v=202611301000">
-<link rel="stylesheet" href="css/app.css?v=202612012100">
+<link rel="stylesheet" href="css/app.css?v=202612012300">
 </head>
 <body>
 <script src="js/site-nav.js?v=202612011300"></script>
-<script src="js/app.js?v=202612011300"></script>
+<script src="js/app.js?v=202612012300"></script>
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <div class="top">
 <header>
@@ -127,9 +127,10 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <div class="notice" id="notDeployed" hidden><b>Opening soon.</b> The pool contract isn't deployed yet, so trading is off. Below is the plan: KOIN with vETH, vUSDT and vUSDC at a 3% fee, and vETH pairs at 1%.</div>
 
 <section class="sec" id="list">
-  <div class="secHead"><h2>Pools</h2><p>Each pool's fee is fixed when it's created and can never change (3% maximum). 90% of every fee stays in the pool for liquidity providers; 10% goes to the pool operator.</p></div>
+  <div class="secHead"><h2>Pools</h2><p>Each pool's fee is fixed when it's created and can never change (3% maximum). 90% of every fee stays in the pool for liquidity providers; 10% goes to the pool operator.</p>
+    <label class="sortPick phoneOnly">Sort by <select id="pSort"><option value="liq">Liquidity</option><option value="vol">Volume (24h)</option><option value="share">Your share</option></select></label></div>
   <div class="panel scroll"><table>
-    <thead><tr><th>Pool</th><th>Fee</th><th>Reserves</th><th>Price</th><th>Liquidity (USD)</th><th>Volume (24h)</th><th>Your share</th><th><span class="sr">Actions</span></th></tr></thead>
+    <thead><tr><th>Pool</th><th>Fee</th><th>Reserves</th><th>Price</th><th data-sort="liq" aria-sort="descending"><button type="button" class="thSort">Liquidity (USD) <span class="arr">▼</span></button></th><th data-sort="vol" aria-sort="none"><button type="button" class="thSort">Volume (24h) <span class="arr"></span></button></th><th data-sort="share" aria-sort="none"><button type="button" class="thSort">Your share <span class="arr"></span></button></th><th><span class="sr">Actions</span></th></tr></thead>
     <tbody id="pBody"><tr><td colspan="8" class="empty">Loading pools…</td></tr></tbody>
   </table></div>
 </section>
@@ -271,11 +272,11 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/loopcore.js?v=1"></script>
 <script src="js/pools-config.js?v=202612011300"></script>
 <script src="js/terms-gate.js?v=202612010100"></script>
-<script src="js/pools.js?v=202612012200"></script>
+<script src="js/pools.js?v=202612012300"></script>
 <script src="js/swap.js?v=202612012300"></script>
 <script src="js/official-tokens.js?v=202611301710"></script>
 <script src="js/eth-abi.js?v=202611301800"></script>
 <script src="js/eth-swap.js?v=202612011300"></script>
-<script src="js/pools-insights.js?v=202611301300"></script>
+<script src="js/pools-insights.js?v=202612012300"></script>
 </body>
 </html>
