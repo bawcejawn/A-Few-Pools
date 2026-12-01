@@ -104,7 +104,7 @@ async function checkBot() {
 
 // ---------- 5. Bot went quiet (live bot only) ----------
 async function checkHeartbeat() {
-  const r = await fetch(`https://raw.githubusercontent.com/${process.env.GITHUB_REPOSITORY || 'bawcejawn/A-Few-Pools'}/bot-status/status.json?t=${Date.now()}`);
+  const r = await fetch(`https://raw.githubusercontent.com/${process.env.STATUS_REPO || 'bawcejawn/A-Few-Pools-status'}/bot-status/status.json?t=${Date.now()}`);
   if (!r.ok) return { open: false, value: 0 };
   const s = await r.json();
   const ageMin = (Date.now() - new Date(s.at).getTime()) / 60e3;

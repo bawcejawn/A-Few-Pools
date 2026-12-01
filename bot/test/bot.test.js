@@ -609,3 +609,12 @@ test('pause: the single signing gate refuses every transaction while the STOP fi
   await assert.rejects(() => bot.sign([{ kind: 'x' }]), /paused/);
   assert.strictEqual(chain.sent.length, 1, 'nothing more was sent while paused');
 });
+
+test('notifications go to the status repo only, never the code repo (even if config names the code repo)', async () => {
+  const { Notifier } = require('../src/notify');
+  const urls = [];
+  const n = new Notifier({ github: { repo: 'bawcejawn/A-Few-Pools', token: 't' } }, () => {}, tmp());
+  n.fetch = async url => { urls.push(url); return { ok: true }; };
+  await n.send('alert', 'k', 'title', 'body');
+  assert.deepStrictEqual(urls, ['https://api.github.com/repos/bawcejawn/A-Few-Pools-status/dispatches']);
+});

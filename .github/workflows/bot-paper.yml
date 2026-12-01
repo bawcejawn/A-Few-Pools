@@ -35,8 +35,7 @@ jobs:
         run: npm ci || npm install
       - name: Run bot in paper mode
         working-directory: bot
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # lets the paper bot send the 8 AM summary email
+        # no GitHub token: the paper bot never sends status or emails (those go to the live bot's status repo only)
         run: |
           cp config.example.json config.json
           # paper only: also count loops through unlisted tokens (what the Bot Guard unlocks), and go easy on the free public node: check every 5 minutes (every block once it runs on your own node)

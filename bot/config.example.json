@@ -80,6 +80,7 @@
   },
   "github": {
     "repo": "bawcejawn/A-Few-Pools",
+    "statusRepo": "bawcejawn/A-Few-Pools-status",
     "token": ""
   },
   "paused": false,
