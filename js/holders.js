@@ -15,9 +15,14 @@
 
   let INDEX = [], TOKEN = '', DATA = null, rows = [];
   const LABELS = {};
-  const baseLabels = () => { for (const k of Object.keys(LABELS)) delete LABELS[k]; LABELS['17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ'] = { kind: 'bot', text: 'A Few Pools bot' }; };
+  const baseLabels = () => { for (const k of Object.keys(LABELS)) delete LABELS[k]; LABELS['17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ'] = { kind: 'bot', text: 'A Few Pools bot' };
+    // KoinCity contracts hold tokens for many users (staking pools and time locks are ids inside one contract each),
+    // so they are not single holders. Addresses as used by koincity.com (March 2025 bundle).
+    LABELS['1JpcbhG3PtPyDS8yumjoBC4EPHnN9tQVwQ'] = { kind: 'shared', text: 'KoinCity staking contract' };
+    LABELS['1FT1D2jLKeeEFcfG5Zo7WKfYNHH9MMeK5N'] = { kind: 'shared', text: 'KoinCity token lock contract' }; };
   const lab = r => r.label || LABELS[r.a];
   const isPool = r => lab(r) && (lab(r).kind === 'pool' || lab(r).kind === 'own');
+  const isShared = r => lab(r) && lab(r).kind === 'shared'; // staking / lock contracts: tokens of many users
   const sym = s => (s === 'koin' ? 'KOIN' : s);
 
   // KoinDX: every pair contract and its two tokens (fetched once)
@@ -93,16 +98,17 @@
     const S = DATA.symbol, dec = DATA.decimals;
     const held = amount(DATA.heldTotal || '0', dec) || rows.reduce((a, r) => a + r.amt, 0);
     const inPools = rows.filter(isPool).reduce((a, r) => a + r.amt, 0);
-    const people = rows.filter(r => !isPool(r));
-    const outside = held - inPools; // everything not in a pool, including holders past the listed top
-    const nPeople = DATA.holderCount - new Set(rows.filter(isPool).map(r => r.a)).size;
-    $('donutTitle').textContent = `Who holds ${S}, leaving out liquidity pools`;
+    const inShared = rows.filter(isShared).reduce((a, r) => a + r.amt, 0);
+    const people = rows.filter(r => !isPool(r) && !isShared(r));
+    const outside = held - inPools - inShared; // everything not in a pool or staking/lock contract, incl. holders past the listed top
+    const nPeople = DATA.holderCount - new Set(rows.filter(r => isPool(r) || isShared(r)).map(r => r.a)).size;
+    $('donutTitle').textContent = inShared > 0 ? `Who holds ${S}, leaving out liquidity pools and staking/lock contracts` : `Who holds ${S}, leaving out liquidity pools`;
     if (!(outside > 0)) { $('donut').innerHTML = ''; $('legend').innerHTML = ''; $('donutSub').textContent = ''; return; }
     const top = people.slice(0, 7);
     const parts = top.map((r, i) => ({ name: lab(r) ? lab(r).text : short(r.a), addr: r.a, amt: r.amt, color: HUES[i] }));
     const restAmt = outside - top.reduce((a, r) => a + r.amt, 0);
     if (restAmt > 0) parts.push({ name: `${Math.max(0, nPeople - top.length).toLocaleString()} other holders`, amt: restAmt, color: REST });
-    $('donutSub').textContent = `${nPeople.toLocaleString()} holders keep ${amt(outside)} ${S} (${(outside / held * 100).toFixed(1)}% of the ${amt(held)} ${S} held); the other ${amt(inPools)} ${S} (${(inPools / held * 100).toFixed(1)}%) sits in liquidity pools. Shares below are out of the ${amt(outside)} ${S} outside pools.`;
+    $('donutSub').textContent = `${nPeople.toLocaleString()} holders keep ${amt(outside)} ${S} (${(outside / held * 100).toFixed(1)}% of the ${amt(held)} ${S} held); the other ${amt(inPools)} ${S} (${(inPools / held * 100).toFixed(1)}%) sits in liquidity pools${inShared > 0 ? ` and ${amt(inShared)} ${S} (${(inShared / held * 100).toFixed(1)}%) in staking and lock contracts` : ''}. Shares below are out of the ${amt(outside)} ${S} held directly.`;
     const cx = 110, cy = 110, R = 100, r0 = 64; let a0 = -Math.PI / 2;
     const pt = (rad, a) => [cx + rad * Math.cos(a), cy + rad * Math.sin(a)];
     const arc = (a1, a2) => {
@@ -159,8 +165,9 @@
     const paint = () => {
       const inPools = rows.filter(isPool).reduce((a, r) => a + r.pct, 0), nPools = rows.filter(r => isPool(r) && !r.hidden).length;
       const top10 = rows.filter(r => !r.hidden).slice(0, 10).reduce((s, r) => s + r.pct, 0);
+      const inShared = rows.filter(isShared).reduce((a, r) => a + r.pct, 0);
       $('stat').innerHTML = `<span><b>${DATA.holderCount.toLocaleString()}</b> holders</span><span>Supply <b>${amt(supply)}</b> ${esc(S)}</span>
-        <span>Top 10 hold <b>${top10.toFixed(1)}%</b></span><span>In <b>${nPools}</b> liquidity pools: <b>${inPools.toFixed(1)}%</b></span><span>Updated <b>${ago(DATA.updated)}</b></span>
+        <span>Top 10 hold <b>${top10.toFixed(1)}%</b></span><span>In <b>${nPools}</b> liquidity pools: <b>${inPools.toFixed(1)}%</b></span>${inShared > 0 ? `<span>In staking &amp; locks: <b>${inShared.toFixed(1)}%</b></span>` : ''}<span>Updated <b>${ago(DATA.updated)}</b></span>
         <span>Token <a href="https://koinosscan.com/address/${esc(DATA.token)}" target="_blank" rel="noopener">${esc(short(DATA.token))}</a></span>`;
       render(); donut();
     };
