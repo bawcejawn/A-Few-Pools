@@ -21,6 +21,7 @@ const E8 = 100000000n;
 let failures = 0;
 const check = (name, ok, detail) => { if (!ok) failures++; console.log(`${ok ? 'PASS' : 'FAIL'}  upgrade: ${name}${detail !== undefined ? '  ' + JSON.stringify(detail, (k, v) => (typeof v === 'bigint' ? v.toString() : v)) : ''}`); };
 const expectFail = async (name, fn) => { try { await fn(); check(name, false, 'did not fail'); } catch (e) { check(name, true, String(e.message || e).slice(0, 140)); } };
+const rcOf = async s => String(Math.floor(Number(await provider.getAccountRc(s.address)) * 0.9));
 const signerOf = w => { const s = Signer.fromWif(w); s.provider = provider; return s; };
 const send = async (s, ops, rc = '1000000000') => {
   const tx = new Transaction({ signer: s, provider, options: { rcLimit: rc } });
@@ -42,9 +43,10 @@ async function main() {
   const key = Signer.fromSeed('a-few-pools-upgrade-test-' + Date.now()); key.provider = provider;
   await send(owner, [[tok(D.koin, owner).functions.transfer, { from: owner.address, to: key.address, value: (5000n * E8).toString() }]]);
   const v1 = new Contract({ id: key.address, abi: V1_ABI, provider, signer: key, bytecode: V1_WASM });
-  const up1 = await v1.deploy({ abi: JSON.stringify(V1_ABI), authorizesCallContract: false, authorizesTransactionApplication: false, authorizesUploadContract: false, rcLimit: '300000000000' });
+  console.log('info: contract key mana', Number(await provider.getAccountRc(key.address)) / 1e8);
+  const up1 = await v1.deploy({ abi: JSON.stringify(V1_ABI), authorizesCallContract: false, authorizesTransactionApplication: false, authorizesUploadContract: false, rcLimit: await rcOf(key) });
   await up1.transaction.wait('byBlock', 60000);
-  await send(key, [[v1.functions.initialize, { owner: owner.address }]]);
+  await send(key, [[v1.functions.initialize, { owner: owner.address }]], await rcOf(key));
   const P = (abi, s) => new Contract({ id: key.address, abi, provider, signer: s });
   await send(owner, [[P(V1_ABI, owner).functions.create_pool, { token_a: A, token_b: B, fee_bps: 100 }]]);
   await send(owner, [
@@ -59,7 +61,7 @@ async function main() {
   // in v1, the contract key CAN move the pool's tokens (the finding), proven with 1 satoshi
   const before = await bal(B, key.address);
   let v1Moved = false;
-  try { await send(key, [[tok(B, key).functions.transfer, { from: key.address, to: stranger.address, value: '1' }]]); v1Moved = (await bal(B, key.address)) === before - 1n; } catch (e) {}
+  try { await send(key, [[tok(B, key).functions.transfer, { from: key.address, to: stranger.address, value: '1' }]], await rcOf(key)); v1Moved = (await bal(B, key.address)) === before - 1n; } catch (e) {}
   check('v1: the contract key can move pool tokens directly (the AB-005 finding, shown with 1 satoshi)', v1Moved);
   if (v1Moved) { // put it back so the reserves add up
     await send(stranger, [[tok(B, stranger).functions.transfer, { from: stranger.address, to: key.address, value: '1' }]]);
@@ -67,7 +69,7 @@ async function main() {
 
   // ---- the upgrade, as on mainnet: same address, v2 code, override flags on ----
   const v2 = new Contract({ id: key.address, abi: V2_ABI, provider, signer: key, bytecode: V2_WASM });
-  const up2 = await v2.deploy({ abi: JSON.stringify(V2_ABI), authorizesCallContract: true, authorizesTransactionApplication: false, authorizesUploadContract: true, rcLimit: '300000000000' });
+  const up2 = await v2.deploy({ abi: JSON.stringify(V2_ABI), authorizesCallContract: true, authorizesTransactionApplication: false, authorizesUploadContract: true, rcLimit: await rcOf(key) });
   await up2.transaction.wait('byBlock', 60000);
   const meta = await provider.call('chain.get_contract_meta', { contract_id: key.address });
   check('v2 uploaded with authorizes_call_contract and authorizes_upload_contract on', !!(meta.meta && meta.meta.authorizes_call_contract && meta.meta.authorizes_upload_contract), meta.meta && { call: meta.meta.authorizes_call_contract, upload: meta.meta.authorizes_upload_contract, tx: meta.meta.authorizes_transaction_application });
@@ -91,11 +93,11 @@ async function main() {
 
   // AB-005: the contract key can no longer move pool tokens, nor upload without a 48-hour announcement
   const kb = await bal(B, key.address);
-  await expectFail('v2: a transfer of pool tokens signed with the contract key is refused', () => send(key, [[tok(B, key).functions.transfer, { from: key.address, to: stranger.address, value: '1' }]]));
+  await expectFail('v2: a transfer of pool tokens signed with the contract key is refused', async () => send(key, [[tok(B, key).functions.transfer, { from: key.address, to: stranger.address, value: '1' }]], await rcOf(key)));
   check('v2: pool tokens unchanged after the refused transfer', (await bal(B, key.address)) === kb);
   const again = new Contract({ id: key.address, abi: V2_ABI, provider, signer: key, bytecode: V1_WASM });
   await expectFail('v2: an upload with no announcement is refused, even signed by the contract key', async () => {
-    const d = await again.deploy({ abi: JSON.stringify(V1_ABI), authorizesCallContract: false, authorizesTransactionApplication: false, authorizesUploadContract: false, rcLimit: '300000000000' });
+    const d = await again.deploy({ abi: JSON.stringify(V1_ABI), authorizesCallContract: false, authorizesTransactionApplication: false, authorizesUploadContract: false, rcLimit: await rcOf(key) });
     await d.transaction.wait('byBlock', 60000);
     const m = await provider.call('chain.get_contract_meta', { contract_id: key.address });
     if (m.meta && m.meta.authorizes_upload_contract) throw new Error('upload did not take effect');
@@ -104,7 +106,7 @@ async function main() {
   const u = (await P(V2_ABI, owner).functions.get_upgrade()).result || {};
   check('v2: announce_upgrade records the 48-hour delay', BigInt(u.allowed_from || 0) - BigInt(u.announced_at || 0) === 48n * 3600000n, u);
   await expectFail('v2: an upload right after the announcement (before 48 hours) is refused', async () => {
-    const d = await again.deploy({ abi: JSON.stringify(V1_ABI), authorizesCallContract: false, authorizesTransactionApplication: false, authorizesUploadContract: false, rcLimit: '300000000000' });
+    const d = await again.deploy({ abi: JSON.stringify(V1_ABI), authorizesCallContract: false, authorizesTransactionApplication: false, authorizesUploadContract: false, rcLimit: await rcOf(key) });
     await d.transaction.wait('byBlock', 60000);
     const m = await provider.call('chain.get_contract_meta', { contract_id: key.address });
     if (m.meta && m.meta.authorizes_upload_contract) throw new Error('upload did not take effect');
