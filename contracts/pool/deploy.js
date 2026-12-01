@@ -17,6 +17,12 @@ const { Provider, Signer, Contract, utils } = require('koilib');
 const KEY = process.env.POOL_KEY || path.join(__dirname, 'pool-contract.key');
 const WASM = path.join(__dirname, 'build', 'release', 'pool.wasm');
 const ABI = require('./build/pool-abi.json');
+async function getMeta(provider, args) {
+  // the contract_meta_store service answers this; some nodes also map it under chain.
+  try { return await provider.call('contract_meta_store.get_contract_meta', args); }
+  catch (e) { return await provider.call('chain.get_contract_meta', args); }
+}
+
 
 async function main() {
   const [cmd, owner, rpc = process.env.KOINOS_RPC || 'https://api.koinos.io'] = process.argv.slice(2);
@@ -78,7 +84,7 @@ async function main() {
 async function verify(contract, rpc) {
   if (!/^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(contract || '')) throw new Error('Give the contract address: node deploy.js verify <contractAddress> [rpc]');
   const provider = new Provider([rpc]);
-  const m = (await provider.call('chain.get_contract_meta', { contract_id: contract })).meta || {};
+  const m = (await getMeta(provider, {contract_id: contract })).meta || {};
   const local = crypto.createHash('sha256').update(fs.readFileSync(WASM)).digest('hex');
   const live = Buffer.from(String(m.hash || ''), 'base64').toString('hex').replace(/^1220/, '');
   console.log(`Contract            ${contract}  (${rpc})`);

@@ -16,6 +16,12 @@ const V1_ABI = require('./fixtures/pool-v1-abi.json');
 const V2_WASM = fs.readFileSync(path.join(__dirname, '..', 'contracts', 'pool', 'build', 'release', 'pool.wasm'));
 const V2_ABI = require('../contracts/pool/build/pool-abi.json');
 const TOKEN_ABI = require('./fixtures/kcs4-token-abi.json');
+async function getMeta(provider, args) {
+  // the contract_meta_store service answers this; some nodes also map it under chain.
+  try { return await provider.call('contract_meta_store.get_contract_meta', args); }
+  catch (e) { return await provider.call('chain.get_contract_meta', args); }
+}
+
 const E8 = 100000000n;
 
 let failures = 0;
@@ -71,7 +77,7 @@ async function main() {
   const v2 = new Contract({ id: key.address, abi: V2_ABI, provider, signer: key, bytecode: V2_WASM });
   const up2 = await v2.deploy({ abi: JSON.stringify(V2_ABI), authorizesCallContract: true, authorizesTransactionApplication: false, authorizesUploadContract: true, rcLimit: await rcOf(key) });
   await up2.transaction.wait('byBlock', 60000);
-  const meta = await provider.call('chain.get_contract_meta', { contract_id: key.address });
+  const meta = await getMeta(provider, {contract_id: key.address });
   check('v2 uploaded with authorizes_call_contract and authorizes_upload_contract on', !!(meta.meta && meta.meta.authorizes_call_contract && meta.meta.authorizes_upload_contract), meta.meta && { call: meta.meta.authorizes_call_contract, upload: meta.meta.authorizes_upload_contract, tx: meta.meta.authorizes_transaction_application });
 
   const pool2 = (await P(V2_ABI, owner).functions.get_pool({ token_a: A, token_b: B })).result;
@@ -99,7 +105,7 @@ async function main() {
   await expectFail('v2: an upload with no announcement is refused, even signed by the contract key', async () => {
     const d = await again.deploy({ abi: JSON.stringify(V1_ABI), authorizesCallContract: false, authorizesTransactionApplication: false, authorizesUploadContract: false, rcLimit: await rcOf(key) });
     await d.transaction.wait('byBlock', 60000);
-    const m = await provider.call('chain.get_contract_meta', { contract_id: key.address });
+    const m = await getMeta(provider, {contract_id: key.address });
     if (m.meta && m.meta.authorizes_upload_contract) throw new Error('upload did not take effect');
   });
   await send(owner, [[P(V2_ABI, owner).functions.announce_upgrade, {}]]);
@@ -108,7 +114,7 @@ async function main() {
   await expectFail('v2: an upload right after the announcement (before 48 hours) is refused', async () => {
     const d = await again.deploy({ abi: JSON.stringify(V1_ABI), authorizesCallContract: false, authorizesTransactionApplication: false, authorizesUploadContract: false, rcLimit: await rcOf(key) });
     await d.transaction.wait('byBlock', 60000);
-    const m = await provider.call('chain.get_contract_meta', { contract_id: key.address });
+    const m = await getMeta(provider, {contract_id: key.address });
     if (m.meta && m.meta.authorizes_upload_contract) throw new Error('upload did not take effect');
   });
   await send(owner, [[P(V2_ABI, owner).functions.cancel_upgrade, {}]]);
