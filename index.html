@@ -7,8 +7,8 @@
 <link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
 <meta name="theme-color" content="#0c0e13">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>A Few Pools · Swap KOIN and earn fees on Koinos</title>
-<meta name="description" content="Swap KOIN, vETH, vUSDT and vUSDC at the best price on Koinos, and earn trading fees by adding liquidity. Fixed fees, no sign-up, works on your phone.">
+<title>A Few Pools · Swap KOIN and provide liquidity on Koinos</title>
+<meta name="description" content="Swap KOIN, vETH, vUSDT and vUSDC at the best available price on Koinos, or add liquidity to fixed-fee pools. Fixed fees, no sign-up, works on your phone.">
 <link rel="canonical" href="https://afewpools.com/">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
@@ -19,17 +19,17 @@
 <meta name="application-name" content="A Few Pools">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="A Few Pools">
-<meta property="og:title" content="A Few Pools · Swap KOIN and earn fees on Koinos">
-<meta property="og:description" content="Swap KOIN, vETH, vUSDT and vUSDC at the best price on Koinos, and earn trading fees by adding liquidity. Fixed fees, no sign-up, works on your phone.">
+<meta property="og:title" content="A Few Pools · Swap KOIN and provide liquidity on Koinos">
+<meta property="og:description" content="Swap KOIN, vETH, vUSDT and vUSDC at the best available price on Koinos, or add liquidity to fixed-fee pools. Fixed fees, no sign-up, works on your phone.">
 <meta property="og:url" content="https://afewpools.com/">
 <meta property="og:image" content="https://afewpools.com/img/social-card.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="A Few Pools · Swap KOIN and earn fees on Koinos">
-<meta name="twitter:description" content="Swap KOIN, vETH, vUSDT and vUSDC at the best price on Koinos, and earn trading fees by adding liquidity. Fixed fees, no sign-up, works on your phone.">
+<meta name="twitter:title" content="A Few Pools · Swap KOIN and provide liquidity on Koinos">
+<meta name="twitter:description" content="Swap KOIN, vETH, vUSDT and vUSDC at the best available price on Koinos, or add liquidity to fixed-fee pools. Fixed fees, no sign-up, works on your phone.">
 <meta name="twitter:image" content="https://afewpools.com/img/social-card.png">
-<script type="application/ld+json">[{"@context":"https://schema.org","@type":"WebSite","name":"A Few Pools","url":"https://afewpools.com/"},{"@context":"https://schema.org","@type":"WebApplication","name":"A Few Pools","url":"https://afewpools.com/","applicationCategory":"FinanceApplication","operatingSystem":"Any (iPhone, Android, desktop browser)","description":"Swap KOIN, vETH, vUSDT and vUSDC at the best price on Koinos, and earn trading fees by adding liquidity. Fixed fees, no sign-up, works on your phone.","image":"https://afewpools.com/img/icon-512.png","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}]</script>
+<script type="application/ld+json">[{"@context":"https://schema.org","@type":"WebSite","name":"A Few Pools","url":"https://afewpools.com/"},{"@context":"https://schema.org","@type":"WebApplication","name":"A Few Pools","url":"https://afewpools.com/","applicationCategory":"FinanceApplication","operatingSystem":"Any (iPhone, Android, desktop browser)","description":"Swap KOIN, vETH, vUSDT and vUSDC at the best available price on Koinos, or add liquidity to fixed-fee pools. Fixed fees, no sign-up, works on your phone.","image":"https://afewpools.com/img/icon-512.png","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}]</script>
 <link rel="stylesheet" href="css/base.css?v=1">
 <script src="vendor/lightweight-charts-4.1.3.min.js"></script>
 <style>
@@ -100,15 +100,15 @@ input[type=range]{width:100%;accent-color:var(--up)}
 .addrS{font-family:ui-monospace,Menlo,monospace;font-size:11px}
 </style>
 <link rel="stylesheet" href="css/theme.css?v=202611301000">
-<link rel="stylesheet" href="css/app.css?v=202612012300">
+<link rel="stylesheet" href="css/app.css?v=202612010100">
 </head>
 <body>
 <script src="js/site-nav.js?v=202612012300"></script>
-<script src="js/app.js?v=202612012300"></script>
+<script src="js/app.js?v=202612010100"></script>
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <div class="top">
 <header>
-  <h1>A Few Pools<small>Swap and earn fees on Koinos</small></h1>
+  <h1>A Few Pools<small>Swap and provide liquidity on Koinos</small></h1>
   <div class="stat"><b id="sTvl">—</b><span>Total liquidity (USD)</span></div>
   <div class="stat"><b id="sPools">—</b><span>Pools open</span></div>
   <div class="stat"><b id="sKoin">—</b><span>KOIN price (USD)</span></div>
@@ -126,11 +126,11 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <div class="notice" id="notDeployed" hidden><b>Opening soon.</b> The pool contract isn't deployed yet, so trading is off. Below is the plan: KOIN with vETH, vUSDT and vUSDC at a 3% fee, and vETH pairs at 1%.</div>
 
 <section class="sec" id="stats">
-  <details class="panel"><summary style="cursor:pointer;font-weight:600">Pool stats: liquidity provider returns</summary>
-  <p class="status">From daily snapshots of the contract. "LP return" is how much each pool share grew from trading fees, the honest measure of what liquidity providers earn.</p>
+  <details class="panel"><summary style="cursor:pointer;font-weight:600">Pool stats: fees collected</summary>
+  <p class="status">From daily snapshots of the contract. "Fees added per share" is how much each pool share grew from trading fees kept in the pool over the last 7 days. Past figures only, not a forecast. Prices can move against any position.</p>
   <div class="scroll"><table>
-    <thead><tr><th>Pool</th><th>Fee</th><th>Liquidity (USD)</th><th>LP return, 7 days</th><th>Yearly rate (if the week repeats)</th><th>Since</th></tr></thead>
-    <tbody id="stBody"><tr><td colspan="6" class="empty">Stats start the day after the pools open.</td></tr></tbody>
+    <thead><tr><th>Pool</th><th>Fee</th><th>Liquidity (USD)</th><th>Fees added per share, 7 days</th><th>Since</th></tr></thead>
+    <tbody id="stBody"><tr><td colspan="5" class="empty">Stats start the day after the pools open.</td></tr></tbody>
   </table></div></details>
 </section>
 
@@ -230,10 +230,10 @@ input[type=range]{width:100%;accent-color:var(--up)}
 </section>
 
 <section class="sec" id="positions">
-  <div class="secHead"><h2>Your positions</h2><p>Your share of each pool, what it's worth now, and how that compares with simply holding the tokens you deposited (fees earned minus the effect of price moves).</p></div>
+  <div class="secHead"><h2>Your positions</h2><p>Your share of each pool, what it's worth now, and how that compares with simply holding the tokens you deposited (trading fees kept in the pool, plus or minus the effect of price moves).</p></div>
   <div class="panel scroll">
     <p class="status" id="posSum" style="margin:0 0 8px"></p>
-    <table><thead><tr><th>Pool</th><th>Your share</th><th>You hold</th><th>Worth</th><th>You earn</th><th>vs just holding</th></tr></thead>
+    <table><thead><tr><th>Pool</th><th>Your share</th><th>You hold</th><th>Worth</th><th>LP fee share</th><th>vs just holding</th></tr></thead>
     <tbody id="posBody"><tr><td colspan="6" class="empty">Connect a wallet to see your positions.</td></tr></tbody></table>
   </div>
 </section>
@@ -269,8 +269,8 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/poolabi.js?v=202611301000"></script>
 <script src="js/loopcore.js?v=1"></script>
 <script src="js/pools-config.js?v=202611301720"></script>
-<script src="js/terms-gate.js?v=202612012210"></script>
-<script src="js/pools.js?v=202612012300"></script>
+<script src="js/terms-gate.js?v=202612010100"></script>
+<script src="js/pools.js?v=202612010100"></script>
 <script src="js/swap.js?v=202612012300"></script>
 <script src="js/official-tokens.js?v=202611301710"></script>
 <script src="js/eth-abi.js?v=202611301800"></script>

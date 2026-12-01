@@ -48,11 +48,11 @@
   }
   function renderNow(s) {
     $('now').innerHTML = [tile(fmt(s.koin), 'KOIN in the bot'), tile(fmt(s.vhp), 'VHP waiting to send'), tile(fmt(s.mana), 'Mana (KOIN)'),
-      tile(fmt(s.totals && s.totals.extraVhpVsBurn), 'Extra VHP vs burning (since start)'), tile(fmt(s.totals && s.totals.loopProfitKoin, 4), 'Loop profit KOIN (since start)'),
+      tile(fmt(s.totals && s.totals.extraVhpVsBurn), 'Extra VHP vs burning (since start)'), tile(fmt(s.totals && s.totals.loopProfitKoin, 4), 'Extra KOIN from loops (since start)'),
       tile(count(s.totals && s.totals.errors), 'Errors since start')].join('');
     const t = s.today || {};
     $('day').innerHTML = [tile(count(t.buys), 'VHP buys'), tile(fmt(t.koinOnVhp), 'KOIN spent on VHP'), tile('+' + fmt(t.extraVhp), 'VHP gained vs burning'),
-      tile(fmt(t.vhpSent), 'VHP sent to producer'), tile(count(t.loops), 'Loops'), tile('+' + fmt(t.loopProfit, 4), 'Loop profit KOIN')].join('');
+      tile(fmt(t.vhpSent), 'VHP sent to producer'), tile(count(t.loops), 'Loops'), tile('+' + fmt(t.loopProfit, 4), 'Extra KOIN from loops')].join('');
   }
   function renderSpark(h) {
     const pts = h.filter(x => x.koin != null);
