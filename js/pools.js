@@ -275,7 +275,7 @@
       return `<tr><td>${p.A} / ${p.B}</td><td><span class="feeTag">${p.fee / 100}%</span></td>
         <td>${fmt(fromRaw(p.ra, T[p.A].dec), 4)} ${p.A} · ${fmt(fromRaw(p.rb, T[p.B].dec), 4)} ${p.B}</td>
         <td>${price && price < 0.001 ? `1 ${p.B} = ${fmt(1 / price, 4)} ${p.A}` : `1 ${p.A} = ${fmt(price, price < 1 ? 8 : 4)} ${p.B}`}</td><td>${usd(poolUsd(p))}</td>
-        <td>${(v => (v == null ? '…' : v.n ? `${v.usd ? usd(v.usd) + ' ' : ''}<span class="mute">(${v.n} swap${v.n > 1 ? 's' : ''})</span>` : '$0'))(volOf(p))}</td>
+        <td>${(v => (v == null ? '…' : !v.n ? '$0' : v.usd ? usd(v.usd) : '—'))(volOf(p))}</td>
         <td>${p.mine ? fmt(share, 2) + '%' : '—'}</td>
         <td class="actCell"><span class="poolActs"><button type="button" class="go" data-pool-act="trade" data-a="${esc(p.A)}" data-b="${esc(p.B)}">Trade</button><button type="button" data-pool-act="add" data-a="${esc(p.A)}" data-b="${esc(p.B)}">Add liquidity</button></span></td></tr>`;
     }).join('');
