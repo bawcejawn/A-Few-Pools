@@ -501,7 +501,7 @@
   }
   async function connect() {
     if (!window.kondor) throw new Error('The Kondor connector did not load. Refresh and try again.');
-    if (window.TermsGate && !(await window.TermsGate.connect())) return; // agree to the Terms on every connect
+    if (!(window.TermsGate && await window.TermsGate.connect())) return; // agree to the Terms on every connect
     let accounts = await withTimeout(kondor.getAccounts(), 120000, 'Kondor did not respond. Install or unlock Kondor, then try again.');
     if (!accounts || !accounts.length) throw new Error('No Kondor accounts were shared with this page.');
     // add to the accounts already shared (Kondor may share one account per request)
@@ -540,7 +540,7 @@
     return WC;
   }
   async function connectWC() {
-    if (window.TermsGate && !(await window.TermsGate.connect())) return;
+    if (!(window.TermsGate && await window.TermsGate.connect())) return;
     const wc = await wcClient(), { ChainIds, Methods } = window.WalletConnectKoinos;
     toast('Scan the QR code with your Koinos phone wallet (Koin Vault or another WalletConnect wallet).', 'info', 10000);
     const accts = await wc.connect([ChainIds.Mainnet], [Methods.SignAndSendTransaction, Methods.SignTransaction]);
@@ -573,7 +573,7 @@
   async function ensureConnected() { if (!W.address) await connect(); return !!W.address; }
   async function send(ops, label) {
     if (W.busy) throw new Error('Another transaction is still in progress.');
-    if (window.TermsGate && !(await window.TermsGate.beforeSend())) throw new Error('You need to agree to the Terms of Use before sending a transaction.');
+    if (!(window.TermsGate && await window.TermsGate.beforeSend())) throw new Error('You need to agree to the Terms of Use before sending a transaction.');
     W.busy = true; renderAll();
     try {
       const rc = Number(await provider.getAccountRc(W.address));
