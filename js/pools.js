@@ -333,12 +333,15 @@
   const isqrt = n => { if (n < 2n) return n; let x = n, y = (x + 1n) / 2n; while (y < x) { x = y; y = (x + n / x) / 2n; } return x; };
   const firstShares = (a, b) => { const r = isqrt(a * b); return r > 1000n ? r - 1000n : 0n; };
   const selPool = () => { const [a, b] = ($('lPool').value || '/').split('/'); return findPool(a, b); };
+  let LEDIT = 'a'; // which amount you typed last; the other one is worked out from it
   function addState() {
     const p = selPool(); if (!p) return null;
-    let a = toRaw($('lA').value, T[p.A].dec), b;
+    let a = toRaw($('lA').value, T[p.A].dec), b = toRaw($('lB').value, T[p.B].dec);
     const first = p.total === 0n;
-    if (first) b = toRaw($('lB').value, T[p.B].dec);
-    else { b = p.ra ? a * p.rb / p.ra : 0n; }
+    if (!first) {
+      if (LEDIT === 'b') a = p.rb ? b * p.ra / p.rb : 0n; // typed the second token: match the first to the pool ratio
+      else b = p.ra ? a * p.rb / p.ra : 0n;
+    }
     const minted = first ? firstShares(a, b) : (() => { const sA = a * p.total / p.ra, sB = b * p.total / p.rb; return sA < sB ? sA : sB; })();
     // first deposit: exactly what an EMPTY pool mints (sqrt(a*b) - 1000). If someone deposits first, far fewer
     // shares would be minted and the transaction cancels instead of filling at their price.
@@ -354,13 +357,23 @@
     const s = addState();
     const go = $('lGo');
     if (!CONTRACT || !s) { go.textContent = CONTRACT ? 'Choose a pool' : 'Opening soon'; go.disabled = true; return; }
-    $('lB').readOnly = !s.first;
-    if (!s.first) $('lB').value = s.b ? String(fromRaw(s.b, T[s.p.B].dec)) : '';
+    $('lB').readOnly = false;
+    const show = (raw, sym) => (raw ? String(fromRaw(raw, T[sym].dec)) : '');
+    if (!s.first) { // fill the box you didn't type in
+      if (LEDIT === 'b') { if (document.activeElement !== $('lA')) $('lA').value = $('lB').value ? show(s.a, s.p.A) : ''; }
+      else if (document.activeElement !== $('lB')) $('lB').value = $('lA').value ? show(s.b, s.p.B) : '';
+    }
     const pa = MARKET[s.p.A], pb = MARKET[s.p.B];
-    if (s.first && pa && pb && document.activeElement !== $('lB') && $('lA').value) {
+    if (s.first && pa && pb) {
       // first deposit: fill the other side at the KoinDX market price
-      const v = (parseFloat($('lA').value) * pa / pb).toFixed(T[s.p.B].dec).replace(/\.?0+$/, '');
-      if (v !== $('lB').value) { $('lB').value = v; return renderAdd(); }
+      const fix = (x, d) => x.toFixed(d).replace(/\.?0+$/, '');
+      if (LEDIT === 'a' && document.activeElement !== $('lB') && $('lA').value) {
+        const v = fix(parseFloat($('lA').value) * pa / pb, T[s.p.B].dec);
+        if (v !== $('lB').value) { $('lB').value = v; return renderAdd(); }
+      } else if (LEDIT === 'b' && document.activeElement !== $('lA') && $('lB').value) {
+        const v = fix(parseFloat($('lB').value) * pb / pa, T[s.p.A].dec);
+        if (v !== $('lA').value) { $('lA').value = v; return renderAdd(); }
+      }
     }
     const usdA = s.a && pa ? fromRaw(s.a, T[s.p.A].dec) * pa : 0, usdB = s.b && pb ? fromRaw(s.b, T[s.p.B].dec) * pb : 0;
     $('lBNote').textContent = s.first
@@ -869,10 +882,10 @@
       document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x === b));
       $('lAdd').hidden = b.dataset.t !== 'add'; $('lRem').hidden = b.dataset.t !== 'remove';
     });
-    $('lPool').onchange = () => { $('lA').value = ''; $('lB').value = ''; renderAdd(); renderRem(); };
-    $('lA').oninput = renderAdd; $('lB').oninput = renderAdd;
+    $('lPool').onchange = () => { LEDIT = 'a'; $('lA').value = ''; $('lB').value = ''; renderAdd(); renderRem(); };
+    $('lA').oninput = () => { LEDIT = 'a'; renderAdd(); }; $('lB').oninput = () => { LEDIT = 'b'; renderAdd(); };
     $('lAMax').onclick = () => { const p = selPool(); if (p) { const sym = zapOn() ? ($('lZTok').value || p.A) : p.A; $('lA').value = String(fromRaw(W.bal[sym] || 0n, T[sym].dec)); renderAdd(); } };
-    const setZap = on => { $('lZap').checked = on; $('lOne').classList.toggle('on', on); $('lTwo').classList.toggle('on', !on); $('lA').value = ''; $('lB').value = ''; renderAdd(); };
+    const setZap = on => { $('lZap').checked = on; $('lOne').classList.toggle('on', on); $('lTwo').classList.toggle('on', !on); LEDIT = 'a'; $('lA').value = ''; $('lB').value = ''; renderAdd(); };
     $('lOne').onclick = () => setZap(true);
     $('lTwo').onclick = () => setZap(false);
     $('lZTok').onchange = () => { $('lA').value = ''; renderAdd(); };
