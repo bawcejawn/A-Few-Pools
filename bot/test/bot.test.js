@@ -620,8 +620,8 @@ test('notifications go to the status repo only, never the code repo (even if con
 });
 
 // VHP buys and KOIN loops compete for the same KOIN: extra VHP (vs burning) and extra KOIN count 1:1
-async function choiceRun(vhpGain, loopGain, loopStart = 'koin') {
-  const bot = new Bot(cfg({ loops: { ...cfg().loops, enabled: true }, paper: { startKoin: 100000 } }), { chain: mockChain(), dataDir: tmp(), notifier });
+async function choiceRun(vhpGain, loopGain, loopStart = 'koin', loopsOver = {}) {
+  const bot = new Bot(cfg({ loops: { ...cfg().loops, enabled: true, ...loopsOver }, paper: { startKoin: 100000 } }), { chain: mockChain(), dataDir: tmp(), notifier });
   const did = [];
   bot.isPaused = async () => false; bot.sweepVhp = async () => {};
   bot.vhpPlan = async () => (vhpGain == null ? null : { gain: BigInt(Math.round(vhpGain * 1e8)) });
@@ -631,10 +631,25 @@ async function choiceRun(vhpGain, loopGain, loopStart = 'koin') {
   await bot.tick();
   return did;
 }
-test('VHP buy vs loop: the bigger gain goes first (VHP and KOIN counted 1:1)', async () => {
-  assert.deepStrictEqual(await choiceRun(5, 12), ['loop'], 'loop pays more: no VHP buy this block');
-  assert.deepStrictEqual(await choiceRun(20, 12), ['vhp', 'loop'], 'buy pays more: buy first, then loops with what is left');
+test('VHP buy vs loop: loops go first while they pay 1+ KOIN; below that the bigger gain goes first (1:1)', async () => {
+  assert.deepStrictEqual(await choiceRun(20, 12), ['loop'], 'a loop paying 1+ KOIN goes first even if the buy gains more: it gives the KOIN back');
+  assert.deepStrictEqual(await choiceRun(20, 12, 'koin', { loopsFirstMinKoin: 50 }), ['vhp', 'loop'], 'threshold is a setting');
+  assert.deepStrictEqual(await choiceRun(5, 0.5), ['vhp', 'loop'], 'small loop, bigger buy: buy first');
+  assert.deepStrictEqual(await choiceRun(0.2, 0.5), ['loop'], 'small loop, smaller buy: loop first (1:1)');
   assert.deepStrictEqual(await choiceRun(5, null), ['vhp'], 'no paying loop: buy');
   assert.deepStrictEqual(await choiceRun(null, 12), ['loop'], 'no buy: loop');
   assert.deepStrictEqual(await choiceRun(5, 12, 'up'), ['vhp', 'loop'], 'UP loops do not use KOIN, so they do not hold the buy back');
 });
+
+test('loop float: VHP buys leave loops.floatKoin for loops, unless the VHP gap is very big', async () => {
+  const mk = (loops, res) => new Bot(cfg({ loops: { ...cfg().loops, enabled: true, ...loops }, paper: { startKoin: 1500 } }), { chain: mockChain(res), dataDir: tmp(), notifier });
+  const p1 = await mk({}).vhpPlan(); // ~9.7% gap: 1500 - 100 reserve - 1000 float
+  assert.strictEqual(p1.amountIn, 400n * E8);
+  const p2 = await mk({ floatKoin: 0 }).vhpPlan();
+  assert.strictEqual(p2.amountIn, 1400n * E8);
+  const p3 = await mk({}, { a: 400000n * E8, b: 300000n * E8 }).vhpPlan(); // ~33% gap: float released
+  assert.strictEqual(p3.amountIn, 1400n * E8);
+  const p4 = await new Bot(cfg({ paper: { startKoin: 1500 } }), { chain: mockChain(), dataDir: tmp(), notifier }).vhpPlan(); // loops off: no float
+  assert.strictEqual(p4.amountIn, 1400n * E8);
+});
+

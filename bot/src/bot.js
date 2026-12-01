@@ -192,7 +192,11 @@ class Bot {
     const w = await this.wallet();
     // Moving KOIN uses the same amount of mana, and mana takes ~5 days to refill. Loops make KOIN, VHP buys spend it,
     // so VHP buys leave loopManaKoin of mana untouched for loops (unless the gap is big, vhp.bigEdgePct+).
-    const keep = edgePct >= (c.bigEdgePct ?? 3) ? 0n : fromK(this.cfg.loops.loopManaKoin ?? 0);
+    let keep = edgePct >= (c.bigEdgePct ?? 3) ? 0n : fromK(this.cfg.loops.loopManaKoin ?? 0);
+    // Loop float: KOIN a VHP buy never spends, so loops always have capital for the next gap (loops give their
+    // KOIN back; a buy turns it into VHP for good). Only a very big VHP gap (loops.floatOverrideEdgePct+) uses it.
+    const float = this.loopFloat(edgePct);
+    if (float > keep) keep = float;
     const capAll = this.spendable(w);
     const cap = capAll > keep ? capAll - keep : 0n;
     const hop = [{ rin: r.b, rout: r.a }];
@@ -222,12 +226,18 @@ class Bot {
         this.log(`(paper) top-up needed: refilled ${toK(added).toFixed(2)} KOIN back to ${this.cfg.paper.startKoin} (refill #${this.stats.refills})`);
         return null;
       }
-      this.logEvery('topup', 600e3, `VHP edge ${edgePct.toFixed(2)}% but only ${toK(cap).toFixed(2)} KOIN spendable (reserve ${this.cfg.reserveKoin} KOIN). Top up the bot.`);
+      this.logEvery('topup', 600e3, `VHP edge ${edgePct.toFixed(2)}% but only ${toK(cap).toFixed(2)} KOIN spendable (reserve ${this.cfg.reserveKoin} KOIN${float > 0n ? ` + ${toK(float).toFixed(0)} kept for loops` : ''}). Top up the bot.`);
       return null;
     }
     const out = LoopCore.simulate(hop, amountIn);
     if (out <= amountIn) return null;
     return { c, r, real, w, edgePct, amountIn, out, gain: out - amountIn };
+  }
+
+  loopFloat(edgePct) {
+    const l = this.cfg.loops;
+    if (!l.enabled || edgePct >= (l.floatOverrideEdgePct ?? 15)) return 0n;
+    return fromK(l.floatKoin ?? 1000);
   }
 
   async vhpBuy({ c, r, real, w, edgePct, amountIn, out }) {
@@ -509,16 +519,20 @@ class Bot {
       this.lastHeight = h.height;
       // any VHP in the bot goes to the producer (also retries a send that failed earlier)
       try { await this.sweepVhp(); } catch (e) { this.logEvery('sweep', 120e3, 'VHP send to producer will retry: ' + e.message); }
-      // VHP buy and loops compete for the same KOIN: compare the extra VHP a buy gets (vs burning) with the extra
-      // KOIN the best KOIN loop makes, 1:1, and take the bigger gain first. The other is re-checked next block.
+      // VHP buy and loops compete for the same KOIN. Loops give their KOIN back (and can run again), a buy turns it
+      // into VHP for good, so: while the best KOIN loop pays loops.loopsFirstMinKoin+, loops go first and the buy
+      // waits a few seconds for them to dry up. Below that, extra VHP vs burning and extra KOIN count 1:1.
       const vp = await this.vhpPlan();
       let loopFirst = null;
       if (vp && this.cfg.loops.enabled && this.cfg.compareVhpAndLoops !== false) {
         const lf = await this.loopFind(0, true);
         const lg = lf && lf.best && lf.best.l.start === 'koin' ? lf.best.plan.profit : 0n;
-        if (lg > vp.gain) {
+        const firstMin = fromK(this.cfg.loops.loopsFirstMinKoin ?? 1);
+        if (lg > 0n && (lg >= firstMin || lg > vp.gain)) {
           loopFirst = lf;
-          this.log(`loop first: +${toK(lg).toFixed(4)} KOIN beats a VHP buy's +${toK(vp.gain).toFixed(4)} VHP (counted 1:1); the buy is re-checked next block`);
+          this.log(lg >= firstMin
+            ? `loop first: +${toK(lg).toFixed(4)} KOIN loop is still paying (${toK(firstMin)}+ KOIN), so the VHP buy (+${toK(vp.gain).toFixed(4)} VHP) waits for loops to dry up`
+            : `loop first: +${toK(lg).toFixed(4)} KOIN beats a VHP buy's +${toK(vp.gain).toFixed(4)} VHP (counted 1:1); the buy is re-checked next block`);
           this.record({ kind: 'choice', took: 'loop', loopGainKoin: toK(lg), vhpGain: toK(vp.gain) });
         } else if (lg > 0n) {
           this.log(`VHP buy first: +${toK(vp.gain).toFixed(4)} VHP beats the best loop's +${toK(lg).toFixed(4)} KOIN (counted 1:1)`);

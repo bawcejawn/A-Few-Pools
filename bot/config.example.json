@@ -35,6 +35,9 @@
     "segmentSlippagePct": 0.3,
     "minCandidateEdge": 1.0001,
     "loopManaKoin": 0,
+    "loopsFirstMinKoin": 1,
+    "floatKoin": 1000,
+    "floatOverrideEdgePct": 15,
     "everyBlock": "auto",
     "watchLoops": 60,
     "nearEdge": 0.995
