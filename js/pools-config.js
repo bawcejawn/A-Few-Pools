@@ -1,6 +1,6 @@
 // Settings for the pools page. After the pool contract is deployed, put its address in `contract`
 // (and the owner's address in `owner`). Everything else updates itself from the chain.
-// For testing you can also open ./?contract=<address>&rpc=<url>.
+// These values can't be changed by a link: the site ignores any contract or node given in the address bar.
 window.POOLS_CONFIG = {
   network: 'mainnet',
   rpc: 'https://api.koinos.io',

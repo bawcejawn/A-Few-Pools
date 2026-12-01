@@ -3,11 +3,10 @@
 // Every trade carries an on-chain minimum (min_out / min_shares / min_a+min_b), so it cancels rather than fill worse.
 (() => {
   const $ = id => document.getElementById(id);
-  const qs = new URLSearchParams(location.search);
-  const CFG = Object.assign({}, window.POOLS_CONFIG, window.POOLS_CONFIG_OVERRIDE || {}); // override: used by the automated page test
+  // The pool contract and the nodes come ONLY from pools-config.js, never from the address bar: a link must not be
+  // able to choose where a user's tokens go. (POOLS_CONFIG_OVERRIDE is set only by the automated page test.)
+  const CFG = Object.assign({}, window.POOLS_CONFIG, window.POOLS_CONFIG_OVERRIDE || {});
   CFG.tokens = CFG.tokens.slice(); CFG.pairs = CFG.pairs.slice();
-  if (qs.get('contract')) CFG.contract = qs.get('contract');
-  if (qs.get('rpc')) CFG.rpc = qs.get('rpc');
   const CONTRACT = (CFG.contract || '').trim();
 
   // a second public node: when one is busy or limits requests, koilib moves to the next
