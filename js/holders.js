@@ -145,6 +145,8 @@
       $('rows').innerHTML = '<tr><td colspan="5" class="mute">—</td></tr>'; $('donut').innerHTML = ''; $('legend').innerHTML = ''; $('donutSub').textContent = ''; $('building').hidden = true;
       return;
     }
+    // stats-branch values are data: counts are forced to numbers before they reach the page
+    if (DATA.holderCount != null) { DATA.holderCount = Number(DATA.holderCount); if (!isFinite(DATA.holderCount)) DATA.holderCount = null; }
     if (DATA.holderCount == null) { DATA.holderCount = DATA.holders.length; DATA.heldTotal = DATA.holders.reduce((s, h) => s + big(h.b), 0n).toString(); DATA.complete = true; }
     const dec = DATA.decimals, supply = amount(DATA.totalSupply, dec) || 0, S = DATA.symbol;
     rows = DATA.holders.map((h, i) => { const a = amount(h.b, dec); return { rank: i + 1, a: h.a, amt: a, pct: supply ? a / supply * 100 : 0 }; });
