@@ -6,6 +6,7 @@
     ['vhp.html', 'VHP chart'],
     ['holders.html', 'Holders'],
     ['tokens.html', 'Tokens'],
+    ['explorer.html', 'Explorer'],
     ['bot.html', 'Bot'],
     ['terms.html', 'Terms'],
   ];
