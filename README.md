@@ -34,7 +34,7 @@ Live site: https://afewpools.com (static, served by GitHub Pages; no backend, no
 
 ## Known trust assumptions (for reviewers)
 
-- The pool contract is upgradable by its contract key (Koinos default). An upgrade delay is planned before a wider public launch.
+- **Until the Step 3 contract upgrade, the pool's contract key can replace its code AND move the tokens the pool holds directly** (Koinos default when no `authorize` override is uploaded). The key is kept offline. The planned upgrade refuses direct transfers signed by that key and makes code changes wait 48 hours after an on-chain announcement. The Terms (section 6) say this plainly.
 - Only the owner can create pools; each pool's fee is fixed at creation (max 3%). The owner receives 10% of each fee; 90% stays in the pool for liquidity providers.
 - Public RPC and API endpoints (Koinos nodes, KoinDX API, GeckoTerminal, publicnode.com) can be wrong or unavailable. The UI uses them for quotes and display only; the wallet still shows the final transaction and the on-chain minimum return protects the user.
 - Bridging (Vortex) is never done by the site. The best route page links the user to vortexbridge.io for that step.
