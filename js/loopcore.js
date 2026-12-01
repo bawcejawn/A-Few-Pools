@@ -25,9 +25,23 @@
     return h.venue === 'own' ? amountOutOwn(x, h.rin, h.rout, h.feeBps) : amountOut(x, h.rin, h.rout);
   }
 
-  // hops: [{rin, rout, venue?, feeBps?}] reserves as BigInt
-  function simulate(hops, x) {
-    for (const h of hops) x = hopOut(h, x);
+  // One hop that remembers what it did to the pool (st: Map pool -> reserves by token), so a loop that goes
+  // into a pool and later back out of it (KOIN > vUSDT ... vUSDT > KOIN) prices the second hop on the moved pool.
+  // Hops without pool/from/to (e.g. the single VHP hop) are priced as given.
+  function step(h, x, st) {
+    if (!st || !h.pool || h.from == null || h.to == null) return hopOut(h, x);
+    let r = st.get(h.pool);
+    if (!r) { r = { [h.from]: h.rin, [h.to]: h.rout }; st.set(h.pool, r); }
+    const out = hopOut({ ...h, rin: r[h.from], rout: r[h.to] }, x);
+    // our pools keep the fee outside the swap math; count only what is swapped (the cautious side)
+    const kept = h.venue === 'own' ? x - (x * BigInt(h.feeBps) + 9999n) / 10000n : x;
+    r[h.from] += kept; r[h.to] -= out;
+    return out;
+  }
+
+  // hops: [{rin, rout, venue?, feeBps?, pool?, from?, to?}] reserves as BigInt
+  function simulate(hops, x, st = new Map()) {
+    for (const h of hops) x = step(h, x, st);
     return x;
   }
 
@@ -49,6 +63,9 @@
   function findLoops(pairs, starts, opts = {}) {
     const maxHops = opts.maxHops || 4, minEdge = opts.minEdge || 1.002, minUsd = opts.minUsd ?? 0.5;
     const allow = opts.allowToken || (() => true);
+    // revisit: a token in the middle may appear twice (never the same pool twice), so a price gap between two
+    // pools of the same pair is found, e.g. KOIN > vUSDT > vETH (pool 1) > vUSDT (pool 2) > KOIN
+    const maxVisits = opts.revisit ? 2 : 1;
     const adj = new Map();
     for (const p of pairs) {
       if (!(p.r0 > 0 && p.r1 > 0) || p.usd < minUsd) continue;
@@ -62,19 +79,22 @@
       const walk = (tok, path, used, seen, rate) => {
         if (path.length >= maxHops) return;
         for (const e of adj.get(tok) || []) {
-          if (used.has(e.p.id)) continue;
+          // a pool is used once, or (revisit) a second time in the other direction, not right after itself
+          const u = used.get(e.p.id);
+          if (u !== undefined && !(opts.revisit && u === e.to && path.length && path[path.length - 1].p.id !== e.p.id)) continue;
           const r = rate * e.rate * (1 - (e.p.feeBps ?? 25) / 10000);
           if (e.to === S) {
             if (path.length >= 1 && r > minEdge) out.push({ start: S, edges: [...path, e], edge: r });
             continue;
           }
-          if (seen.has(e.to) || !allow(e.to)) continue;
-          used.add(e.p.id); seen.add(e.to);
+          if ((seen.get(e.to) || 0) >= maxVisits || !allow(e.to)) continue;
+          used.set(e.p.id, u === undefined ? e.from : null); seen.set(e.to, (seen.get(e.to) || 0) + 1);
           walk(e.to, [...path, e], used, seen, r);
-          used.delete(e.p.id); seen.delete(e.to);
+          if (u === undefined) used.delete(e.p.id); else used.set(e.p.id, u);
+          seen.set(e.to, seen.get(e.to) - 1);
         }
       };
-      walk(S, [], new Set(), new Set([S]), 1);
+      walk(S, [], new Map(), new Map([[S, maxVisits]]), 1);
     }
     return out;
   }
@@ -94,5 +114,5 @@
     return bestSize(hops, cap);
   }
 
-  g.LoopCore = { amountOut, amountOutOwn, hopOut, simulate, bestSize, findLoops, estimate };
+  g.LoopCore = { amountOut, amountOutOwn, hopOut, step, simulate, bestSize, findLoops, estimate };
 })(typeof window !== 'undefined' ? window : globalThis);

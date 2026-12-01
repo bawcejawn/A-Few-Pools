@@ -320,7 +320,7 @@ class Bot {
     const allow = id => unlistedOk || known(id);
     if (!this.cycles) {
       // fast: loops within 0.5% of paying by the (slightly stale) API numbers; slow: only ones that pay now
-      const found = LoopCore.findLoops([...koindx, ...own], c.starts, { maxHops: 4, minEdge: fast ? (c.nearEdge ?? 0.995) : (c.minCandidateEdge ?? 1.0001), minUsd: c.minPoolUsd, allowToken: allow });
+      const found = LoopCore.findLoops([...koindx, ...own], c.starts, { maxHops: c.maxHops ?? 5, revisit: c.revisitTokens !== false, minEdge: fast ? (c.nearEdge ?? 0.995) : (c.minCandidateEdge ?? 1.0001), minUsd: c.minPoolUsd, allowToken: allow });
       // the best loops for EACH starting token: KOIN loops used to fill every slot, so UP loops were never watched
       const per = fast ? (c.watchLoops ?? 60) : 12;
       const byStart = {};
@@ -409,12 +409,13 @@ class Bot {
       if (tx.receipt && tx.receipt.rc_used) info.manaUsed = toK(BigInt(tx.receipt.rc_used));
     } else {
       // move each pool in the shadow book
-      let x = plan.amountIn;
+      const st = new Map();
+      LoopCore.simulate(hops, plan.amountIn, st);
+      const done = new Set();
       hops.forEach((h, i) => {
-        const out = LoopCore.hopOut(h, x);
-        const nin = h.rin + x, nout = h.rout - out;
-        this.shadowTrade(h.pool, reals[i], h.fwd ? { a: nin, b: nout } : { a: nout, b: nin });
-        x = out;
+        if (done.has(h.pool)) return; done.add(h.pool);
+        const r = st.get(h.pool), [ta, tb] = h.fwd ? [h.from, h.to] : [h.to, h.from];
+        this.shadowTrade(h.pool, reals[i], { a: r[ta], b: r[tb] });
       });
       if (l.start === 'koin') this.paper.koin += plan.profit;
       else if (l.start === 'vhp') this.paper.vhp += plan.profit;
@@ -458,9 +459,10 @@ class Bot {
       else segs.push({ venue, pool: h.pool, hops: [h], tokens: [h.from, h.to] });
     }
     let x = amountIn;
+    const st = new Map(); // one pool can appear twice in a loop (in, then back out): carry its reserves across swaps
     segs.forEach((sg, i) => {
       sg.amountIn = x;
-      sg.expected = LoopCore.simulate(sg.hops, x);
+      sg.expected = LoopCore.simulate(sg.hops, x, st);
       sg.minOut = i === segs.length - 1 ? sg.expected : sg.expected * (10000n - slip) / 10000n;
       x = sg.minOut;
     });

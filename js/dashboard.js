@@ -22,6 +22,17 @@
       $('ownerMsg').textContent = ok ? 'Signed in as the owner.' : 'That wallet is not the owner.';
     } catch (e) { $('ownerMsg').textContent = e.message || String(e); }
   };
+  // Refill address: from the site's own config (never from the status file, which is outside data)
+  const botAddr = (window.POOLS_CONFIG || {}).feeTo;
+  if (botAddr) {
+    $('botAddr').textContent = botAddr;
+    $('viewAddr').href = 'explorer.html?a=' + encodeURIComponent(botAddr);
+    try { const g = window.qrcode(0, 'M'); g.addData(botAddr); g.make(); $('botQr').innerHTML = g.createSvgTag({ cellSize: 4, margin: 2, scalable: true }); } catch (e) { $('botQr').hidden = true; }
+    $('copyAddr').onclick = async () => {
+      try { await navigator.clipboard.writeText(botAddr); $('copyMsg').textContent = 'Copied.'; }
+      catch (e) { const r = document.createRange(); r.selectNodeContents($('botAddr')); getSelection().removeAllRanges(); getSelection().addRange(r); $('copyMsg').textContent = 'Selected: press Ctrl+C (or Copy) to copy.'; }
+    };
+  } else $('refill').hidden = true;
   $('pauseBtn').href = `https://github.com/${REPO}/edit/bot-control/pause.json`;
 
   async function getStatus() {
