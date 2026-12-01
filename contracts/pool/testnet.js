@@ -48,7 +48,7 @@ async function connect() {
       if (id !== HARBINGER_CHAIN) console.log(`note: ${url} reports chain id ${id} (Harbinger may have been restarted with a new id). It is not mainnet, so continuing.`);
       // second guard: mainnet's KOIN contract address
       const koin = await p.invokeGetContractAddress('koin').then(r => r.value.address, () => '');
-      if (koin === '15DJN4a8SgrbGhhGksSBASiSYjGnMU8dGL') throw new Error(`${url} looks like MAINNET (mainnet KOIN contract). Nothing was sent.`);
+      if (['19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', '15DJN4a8SgrbGhhGksSBASiSYjGnMU8dGL'].includes(koin)) // mainnet KOIN (current and earlier contract) throw new Error(`${url} looks like MAINNET (mainnet KOIN contract). Nothing was sent.`);
       provider = p; RPC = url; return;
     } catch (e) { if (/MAINNET/.test(e.message)) throw e; }
   }
