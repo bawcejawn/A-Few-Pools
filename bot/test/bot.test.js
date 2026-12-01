@@ -618,3 +618,23 @@ test('notifications go to the status repo only, never the code repo (even if con
   await n.send('alert', 'k', 'title', 'body');
   assert.deepStrictEqual(urls, ['https://api.github.com/repos/bawcejawn/A-Few-Pools-status/dispatches']);
 });
+
+// VHP buys and KOIN loops compete for the same KOIN: extra VHP (vs burning) and extra KOIN count 1:1
+async function choiceRun(vhpGain, loopGain, loopStart = 'koin') {
+  const bot = new Bot(cfg({ loops: { ...cfg().loops, enabled: true }, paper: { startKoin: 100000 } }), { chain: mockChain(), dataDir: tmp(), notifier });
+  const did = [];
+  bot.isPaused = async () => false; bot.sweepVhp = async () => {};
+  bot.vhpPlan = async () => (vhpGain == null ? null : { gain: BigInt(Math.round(vhpGain * 1e8)) });
+  bot.loopFind = async () => (loopGain == null ? null : { best: { l: { start: loopStart }, plan: { profit: BigInt(Math.round(loopGain * 1e8)) } } });
+  bot.vhpBuy = async () => { did.push('vhp'); };
+  bot.loopTrade = async (f) => { if (f.best) did.push('loop'); };
+  await bot.tick();
+  return did;
+}
+test('VHP buy vs loop: the bigger gain goes first (VHP and KOIN counted 1:1)', async () => {
+  assert.deepStrictEqual(await choiceRun(5, 12), ['loop'], 'loop pays more: no VHP buy this block');
+  assert.deepStrictEqual(await choiceRun(20, 12), ['vhp', 'loop'], 'buy pays more: buy first, then loops with what is left');
+  assert.deepStrictEqual(await choiceRun(5, null), ['vhp'], 'no paying loop: buy');
+  assert.deepStrictEqual(await choiceRun(null, 12), ['loop'], 'no buy: loop');
+  assert.deepStrictEqual(await choiceRun(5, 12, 'up'), ['vhp', 'loop'], 'UP loops do not use KOIN, so they do not hold the buy back');
+});

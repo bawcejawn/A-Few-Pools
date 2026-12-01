@@ -178,14 +178,17 @@ class Bot {
   }
 
   // ---- strategy 1: buy VHP below burn ----
-  async vhpCheck() {
+  async vhpCheck() { const p = await this.vhpPlan(); if (p) await this.vhpBuy(p); }
+
+  // the best VHP buy right now, without trading: { amountIn, out, gain (extra VHP vs burning), ... } or null
+  async vhpPlan() {
     const c = this.cfg.vhp;
-    if (!c.enabled) return;
+    if (!c.enabled) return null;
     const real = await this.chain.reserves(ADDR.VHP_PAIR);
     const r = await this.reserves(ADDR.VHP_PAIR); // a = VHP, b = KOIN
     const edgePct = (Number(r.a) * 0.9975 / Number(r.b) - 1) * 100;
     this.lastEdge = edgePct;
-    if (edgePct < c.minEdgePct) return;
+    if (edgePct < c.minEdgePct) return null;
     const w = await this.wallet();
     // Moving KOIN uses the same amount of mana, and mana takes ~5 days to refill. Loops make KOIN, VHP buys spend it,
     // so VHP buys leave loopManaKoin of mana untouched for loops (unless the gap is big, vhp.bigEdgePct+).
@@ -205,7 +208,7 @@ class Bot {
     // Buy down to the best size: the pool's own price after the buy ends just above the 1:1 burn, so every
     // bit of extra VHP is taken. Skip only dust (gain smaller than minGainVhp).
     const gain = amountIn > 0n ? LoopCore.simulate(hop, amountIn) - amountIn : 0n;
-    if (amountIn >= fromK(c.minTradeKoin) && gain < fromK(c.minGainVhp ?? 0.5)) return;
+    if (amountIn >= fromK(c.minTradeKoin) && gain < fromK(c.minGainVhp ?? 0.5)) return null;
     if (amountIn < fromK(c.minTradeKoin)) {
       this.stats.skipped++;
       if (!this.live && this.cfg.paper.autoRefill) {
@@ -217,12 +220,17 @@ class Bot {
         this.stats.refilledKoin = (this.stats.refilledKoin || 0n) + added;
         this.record({ kind: 'paper-refill', koinAdded: toK(added), edgePct: +edgePct.toFixed(3) });
         this.log(`(paper) top-up needed: refilled ${toK(added).toFixed(2)} KOIN back to ${this.cfg.paper.startKoin} (refill #${this.stats.refills})`);
-        return;
+        return null;
       }
-      return this.logEvery('topup', 600e3, `VHP edge ${edgePct.toFixed(2)}% but only ${toK(cap).toFixed(2)} KOIN spendable (reserve ${this.cfg.reserveKoin} KOIN). Top up the bot.`);
+      this.logEvery('topup', 600e3, `VHP edge ${edgePct.toFixed(2)}% but only ${toK(cap).toFixed(2)} KOIN spendable (reserve ${this.cfg.reserveKoin} KOIN). Top up the bot.`);
+      return null;
     }
     const out = LoopCore.simulate(hop, amountIn);
-    if (out <= amountIn) return;
+    if (out <= amountIn) return null;
+    return { c, r, real, w, edgePct, amountIn, out, gain: out - amountIn };
+  }
+
+  async vhpBuy({ c, r, real, w, edgePct, amountIn, out }) {
     const slip = BigInt(Math.round(c.slippagePct * 100));
     let minOut = out * (10000n - slip) / 10000n;
     if (minOut <= amountIn) minOut = amountIn + 1n; // never accept less than burning would give
@@ -275,13 +283,21 @@ class Bot {
     return c.everyBlock === true || /^https?:\/\/(127\.0\.0\.1|localhost)/.test(String((this.cfg.rpc || [])[0] || ''));
   }
 
-  async loopCheck(round = 0) {
+  async loopCheck(round = 0, found = null) {
+    const f = found || await this.loopFind(round);
+    if (!f) return;
+    return this.loopTrade(f, round);
+  }
+
+  // the best paying loop right now, without trading: { best, known, c } (best may be null), or null
+  // compare: price loops now even between scans (for the VHP-vs-loop choice), reusing the last pool list
+  async loopFind(round = 0, compare = false) {
     const c = this.cfg.loops;
-    if (!c.enabled) return;
-    const fast = this.fastLoops();
+    if (!c.enabled) return null;
+    const fast = this.fastLoops() || (compare && !!this.scan);
     if (round === 0) {
       const due = !this.scan || Date.now() - this.lastLoopScan >= c.scanEverySec * 1000;
-      if (!due && !fast) return;
+      if (!due && !fast) return null;
       if (due) {
         this.lastLoopScan = Date.now();
         const [koindx, listed] = await Promise.all([fetchPairs(), fetchListed()]);
@@ -314,17 +330,16 @@ class Bot {
     const cands = this.cycles.map(l => ({ l, est: LoopCore.estimate(l) }));
     this.lastLoopBest = 0; this.lastLoopCount = 0; this.lastOtherCount = 0;
     this.lastWatchedOther = this.cycles.filter(l => l.start !== 'koin').length;
-    if (!cands.length) return;
+    if (!cands.length) return null;
     const w = await this.wallet();
-    if (this.manaHeld(w, 'Loops')) return;
+    if (this.manaHeld(w, 'Loops')) return null;
     // each loop costs ~3.5-6 KOIN of mana (measured), which refills by itself; the minimum is yours (loops.minProfitKoin)
     const floorK = fromK(c.minProfitKoin);
     let best = null;
-    const loopKey = l => l.start + '>' + l.edges.map(e => e.p.id + '>' + e.to).join('|');
     this.badLoops = this.badLoops || new Map();
     for (const { l } of cands) {
       // a loop the chain just refused is parked for a while, so the next-best loop gets its turn
-      if ((this.badLoops.get(loopKey(l)) || 0) > Date.now()) continue;
+      if ((this.badLoops.get(Bot.loopKey(l)) || 0) > Date.now()) continue;
       const hops = [], reals = [];
       for (const e of l.edges) {
         const real = await realRes(e.p.id);
@@ -350,6 +365,12 @@ class Bot {
       if (best && best.l.start === 'koin' && l.start !== 'koin') continue;
       if (!best || (l.start === 'koin' && best.l.start !== 'koin') || plan.profit > best.plan.profit) best = { l, hops, reals, b, plan };
     }
+    return { best, known, c };
+  }
+
+  static loopKey(l) { return l.start + '>' + l.edges.map(e => e.p.id + '>' + e.to).join('|'); }
+
+  async loopTrade({ best, known, c }, round = 0) {
     if (!best) return;
     const { l, hops, reals, plan } = best;
     const pathIds = [l.start, ...l.edges.map(e => e.to)];
@@ -378,7 +399,7 @@ class Bot {
         if (/nonce/i.test(msg)) { this.log('loop waits a block (another bot transaction was still pending)'); return; }
         // the chain refused it (nothing was sent, no mana used): park this loop and try the next one
         const mins = c.failCooldownMin ?? 30;
-        this.badLoops.set(loopKey(l), Date.now() + mins * 60e3);
+        this.badLoops.set(Bot.loopKey(l), Date.now() + mins * 60e3);
         this.log(`LOOP refused, parked ${mins} min: ${pathIds.join('>')} [${info.venues.join('+')}] pools ${hops.map(h => h.pool).join(',')}: ${msg.slice(0, 300)}`);
         this.record({ kind: 'loop-refused', ...info, pools: hops.map(h => h.pool), error: msg.slice(0, 300), round });
         if (round + 1 < (c.maxRounds ?? 10)) return this.loopCheck(round + 1);
@@ -486,10 +507,26 @@ class Bot {
       this.lastHeight = h.height;
       // any VHP in the bot goes to the producer (also retries a send that failed earlier)
       try { await this.sweepVhp(); } catch (e) { this.logEvery('sweep', 120e3, 'VHP send to producer will retry: ' + e.message); }
-      await this.vhpCheck();
+      // VHP buy and loops compete for the same KOIN: compare the extra VHP a buy gets (vs burning) with the extra
+      // KOIN the best KOIN loop makes, 1:1, and take the bigger gain first. The other is re-checked next block.
+      const vp = await this.vhpPlan();
+      let loopFirst = null;
+      if (vp && this.cfg.loops.enabled && this.cfg.compareVhpAndLoops !== false) {
+        const lf = await this.loopFind(0, true);
+        const lg = lf && lf.best && lf.best.l.start === 'koin' ? lf.best.plan.profit : 0n;
+        if (lg > vp.gain) {
+          loopFirst = lf;
+          this.log(`loop first: +${toK(lg).toFixed(4)} KOIN beats a VHP buy's +${toK(vp.gain).toFixed(4)} VHP (counted 1:1); the buy is re-checked next block`);
+          this.record({ kind: 'choice', took: 'loop', loopGainKoin: toK(lg), vhpGain: toK(vp.gain) });
+        } else if (lg > 0n) {
+          this.log(`VHP buy first: +${toK(vp.gain).toFixed(4)} VHP beats the best loop's +${toK(lg).toFixed(4)} KOIN (counted 1:1)`);
+          this.record({ kind: 'choice', took: 'vhp', loopGainKoin: toK(lg), vhpGain: toK(vp.gain) });
+        }
+      }
+      if (vp && !loopFirst) await this.vhpBuy(vp);
       // a quiet bot is a working bot: say what it's watching every 5 minutes
       this.logEvery('watching', 300e3, `watching: block ${h.height} via ${this.chain.node || '?'} | VHP edge ${this.lastEdge == null ? '?' : this.lastEdge.toFixed(2) + '%'} (buys at ${this.cfg.vhp.minEdgePct}%+) | loops worth taking: ${this.lastLoopCount ?? '…'} (best +${this.lastLoopBest == null ? '?' : this.lastLoopBest.toFixed(4)} KOIN, min ${this.cfg.loops.minProfitKoin}${this.fastLoops() ? ', every block' : ''})${(this.cfg.loops.starts || []).some(x => x !== 'koin') ? ` | other-token loops watched ${this.lastWatchedOther ?? '…'}, paying ${this.lastOtherCount ?? '…'}` : ''}${this.live ? '' : ' | paper mode'}`);
-      await this.loopCheck();
+      await this.loopCheck(0, loopFirst);
     } catch (e) {
       this.stats.errors++;
       this.logEvery('err:' + String(e && e.message ? e.message : e).slice(0, 60), 300e3, 'error: ' + (e && e.message ? e.message : e));
