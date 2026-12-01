@@ -100,7 +100,9 @@ async function deploy(s, bytecode, abi, flags, label) {
 }
 async function meta(id) {
   // ask the chain directly; fall back to the meta-store service; some test nodes have neither (then known=false)
-  const norm = v => ({ known: true, hash: v.hash ? Buffer.from(v.hash, 'base64').toString('hex').replace(/^1220/, '') : '', call: !!v.authorizes_call_contract, upload: !!v.authorizes_upload_contract, tx: !!v.authorizes_transaction_application });
+  // the chain gives the hash as "0x1220<sha256>" text (a system call) or as base64 (the RPC services); 1220 = sha256 multihash prefix
+  const hex = h => (/^0x/i.test(h) ? h.slice(2) : Buffer.from(h, 'base64').toString('hex')).toLowerCase().replace(/^1220/, '');
+  const norm = v => ({ known: true, hash: v.hash ? hex(String(v.hash)) : '', call: !!v.authorizes_call_contract, upload: !!v.authorizes_upload_contract, tx: !!v.authorizes_transaction_application });
   try { const r = await provider.invokeGetContractMetadata(id); return norm((r && r.value) || {}); } catch (e) {}
   for (const m of ['contract_meta_store.get_contract_meta', 'chain.get_contract_meta']) { try { return norm((await provider.call(m, { contract_id: id })).meta || {}); } catch (e) {} }
   return { known: false, hash: '', call: false, upload: false, tx: false };

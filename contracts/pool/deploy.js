@@ -18,10 +18,13 @@ const KEY = process.env.POOL_KEY || path.join(__dirname, 'pool-contract.key');
 const WASM = path.join(__dirname, 'build', 'release', 'pool.wasm');
 const ABI = require('./build/pool-abi.json');
 async function getMeta(provider, args) {
-  // the contract_meta_store service answers this; some nodes also map it under chain.
+  // ask the chain directly first (works on any node); fall back to the meta-store RPC services. Returns { meta }.
+  try { const r = await provider.invokeGetContractMetadata(args.contract_id); if (r && r.value) return { meta: r.value }; } catch (e) {}
   try { return await provider.call('contract_meta_store.get_contract_meta', args); }
   catch (e) { return await provider.call('chain.get_contract_meta', args); }
 }
+// the hash comes as "0x1220<sha256>" text (system call) or base64 (RPC services); 1220 = sha256 multihash prefix
+const hashHex = h => (!h ? '' : /^0x/i.test(String(h)) ? String(h).slice(2) : Buffer.from(String(h), 'base64').toString('hex')).toLowerCase().replace(/^1220/, '');
 
 
 async function main() {
@@ -86,7 +89,7 @@ async function verify(contract, rpc) {
   const provider = new Provider([rpc]);
   const m = (await getMeta(provider, {contract_id: contract })).meta || {};
   const local = crypto.createHash('sha256').update(fs.readFileSync(WASM)).digest('hex');
-  const live = Buffer.from(String(m.hash || ''), 'base64').toString('hex').replace(/^1220/, '');
+  const live = hashHex(m.hash);
   console.log(`Contract            ${contract}  (${rpc})`);
   console.log(`Live code sha256    ${live || '(none)'}`);
   console.log(`Local build sha256  ${local}${live === local ? '  <- MATCHES' : ''}`);
