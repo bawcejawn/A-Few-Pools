@@ -2,7 +2,7 @@
 
 What it does, every Koinos block (~3 seconds) once it runs on your PC:
 
-1. **Buys VHP below burn.** When the KoinDX VHP/KOIN pool gives at least **1% more VHP than burning**, it buys the amount that gives the **most extra VHP** (never more than what's spendable above the **100 KOIN reserve** and the mana reserve). Every buy carries an on-chain minimum: it can never get less VHP than burning. All VHP goes straight to your **producer address**.
+1. **Buys VHP below burn.** When the KoinDX VHP/KOIN pool gives at least **1% more VHP than burning**, it buys the amount that gives the **most extra VHP** (never more than what's spendable above the **100 KOIN reserve** and the mana reserve). Every buy carries an on-chain minimum: it can never get less VHP than burning. All VHP goes straight to your **producer address**. When a KOIN loop is also paying, the bot compares them **1:1** (extra VHP vs burning against extra KOIN from the loop) and does the bigger gain first; the other is checked again next block. (`"compareVhpAndLoops": false` in config.json turns this off.)
 2. **Runs loops**: KOIN first, biggest margin first, down to no margin; then loops from other tokens it holds (UP). One transaction per loop with an on-chain minimum above what goes in: it makes money or it doesn't happen.
 3. **Claims and reinvests your 10% owner fees** once they pass $5 (only earned KOIN goes into pools; KOIN is never sold except into VHP above the burn rate). LP shares go to your **liquidity wallet**.
 4. **Emails you** (through GitHub) for: the 8 AM daily summary, top-up needed, a VHP buy that wants more KOIN than the bot has, low mana, and the monthly proof report.
