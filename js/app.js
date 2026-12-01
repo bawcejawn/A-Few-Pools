@@ -1,0 +1,207 @@
+// A Few Pools as a phone app: bottom tab bar, "More" sheet, one screen at a time on the Pools page,
+// tables as cards, and the "Install app" button. Loaded on every page right after site-nav.js.
+// Nothing here signs, sends or reads a wallet; it only arranges the page.
+(() => {
+  const here = (location.pathname.split('/').pop() || 'index.html').toLowerCase();
+  const onHome = here === 'index.html' || here === '';
+  const mq = q => (window.matchMedia ? window.matchMedia(q) : { matches: false });
+  const phone = mq('(max-width: 760px)');
+  const standalone = () => mq('(display-mode: standalone)').matches || navigator.standalone === true;
+  const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} } };
+  const $ = id => document.getElementById(id);
+
+  // ---------- offline helper (installable app) ----------
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+    addEventListener('load', () => navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {}));
+  }
+
+  // ---------- icons ----------
+  const svg = p => `<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
+  const I = {
+    trade: svg('<path d="M7 7h11l-3-3"/><path d="M17 17H6l3 3"/>'),
+    earn: svg('<path d="M12 3s6 6.4 6 11a6 6 0 0 1-12 0c0-4.6 6-11 6-11z"/><path d="M12 11v6M9 14h6"/>'),
+    pools: svg('<circle cx="9" cy="13" r="5"/><circle cx="16" cy="8" r="3.5"/>'),
+    route: svg('<circle cx="6" cy="18" r="2"/><circle cx="18" cy="6" r="2"/><path d="M8 18h6a3 3 0 0 0 0-6h-4a3 3 0 0 1 0-6h6"/>'),
+    more: svg('<circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/>'),
+    chart: svg('<path d="M4 19V5M4 19h16"/><path d="M7 15l4-4 3 3 5-6"/>'),
+    people: svg('<circle cx="9" cy="8" r="3.2"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0"/><path d="M16 5.5a3 3 0 0 1 0 5.8M17.5 19a5 5 0 0 0-2-4"/>'),
+    coin: svg('<circle cx="12" cy="12" r="8"/><path d="M12 8v8M9.5 10.2c.5-1 1.4-1.4 2.5-1.4 1.5 0 2.5.8 2.5 1.8 0 2.4-5 1.2-5 3.6 0 1 1 1.8 2.5 1.8 1.1 0 2-.4 2.5-1.4"/>'),
+    bot: svg('<rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01"/>'),
+    doc: svg('<path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M10 12h5M10 16h5"/>'),
+    install: svg('<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"/><path d="M5 19h14"/>'),
+  };
+
+  // ---------- styles that only this file needs (the rest is in css/app.css) ----------
+  if (!document.querySelector('link[href^="css/app.css"]')) {
+    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'css/app.css'; document.head.appendChild(l);
+  }
+
+  // ---------- bottom tab bar ----------
+  const TABS = [
+    ['trade', 'Trade', I.trade, './#trade'],
+    ['earn', 'Earn', I.earn, './#earn'],
+    ['pools', 'Pools', I.pools, './#pools'],
+    ['route', 'Route', I.route, 'route.html'],
+  ];
+  const bar = document.createElement('nav');
+  bar.className = 'appBar'; bar.setAttribute('aria-label', 'App');
+  bar.innerHTML = TABS.map(([k, t, ic, href]) => `<a href="${href}" data-tab="${k}">${ic}<span>${t}</span></a>`).join('')
+    + `<button type="button" data-tab="more" aria-haspopup="dialog" aria-expanded="false">${I.more}<span>More</span></button>`;
+
+  // ---------- "More" sheet ----------
+  const MORE = [
+    ['vhp.html', 'VHP chart', 'Buy VHP for less than burning', I.chart],
+    ['holders.html', 'Holders', 'Who holds each token', I.people],
+    ['tokens.html', 'Official tokens', 'Check an address before you trade', I.coin],
+    ['bot.html', 'Bot', 'The trading bot\'s live status', I.bot],
+    ['terms.html', 'Terms', 'Terms of use and risks', I.doc],
+  ];
+  const sheet = document.createElement('div');
+  sheet.className = 'appSheet'; sheet.hidden = true;
+  sheet.innerHTML = `<div class="appSheetBack" data-close></div>
+    <div class="appSheetBox" role="dialog" aria-modal="true" aria-label="More">
+      <div class="appGrab" aria-hidden="true"></div>
+      <button type="button" class="appInstall" hidden>${I.install}<span><b>Install the app</b><small>One tap. No app store.</small></span></button>
+      <div class="appMore">${MORE.map(([h, t, d, ic]) => `<a href="${h}"${h === here ? ' aria-current="page"' : ''}>${ic}<span><b>${t}</b><small>${d}</small></span></a>`).join('')}</div>
+      <button type="button" class="appClose" data-close>Close</button>
+    </div>`;
+
+  const openSheet = v => {
+    sheet.hidden = !v;
+    bar.querySelector('[data-tab=more]').setAttribute('aria-expanded', String(v));
+    document.documentElement.classList.toggle('appLock', v);
+    if (v) (sheet.querySelector('.appInstall:not([hidden])') || sheet.querySelector('.appMore a')).focus();
+  };
+  bar.querySelector('[data-tab=more]').onclick = () => openSheet(sheet.hidden);
+  sheet.addEventListener('click', e => { if (e.target.closest('[data-close]')) openSheet(false); });
+  addEventListener('keydown', e => { if (e.key === 'Escape' && !sheet.hidden) openSheet(false); });
+
+  // ---------- install ----------
+  let deferred = null;
+  const iosSafari = /iphone|ipad|ipod/i.test(navigator.userAgent) && !/crios|fxios|edgios/i.test(navigator.userAgent);
+  const installBtn = sheet.querySelector('.appInstall');
+  const showInstall = () => {
+    const can = !standalone() && (deferred || iosSafari);
+    installBtn.hidden = !can;
+    document.querySelectorAll('.appInstallLink').forEach(b => { b.hidden = !can; });
+    const banner = $('appBanner');
+    if (banner) banner.hidden = !can || store.get('afp.installDismissed') === '1';
+  };
+  addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferred = e; showInstall(); });
+  addEventListener('appinstalled', () => { deferred = null; showInstall(); });
+  async function install() {
+    if (deferred) { deferred.prompt(); try { await deferred.userChoice; } catch (e) {} deferred = null; showInstall(); openSheet(false); return; }
+    if (iosSafari) iosHelp();
+  }
+  function iosHelp() {
+    openSheet(false);
+    const d = document.createElement('div'); d.className = 'appSheet';
+    d.innerHTML = `<div class="appSheetBack" data-close></div><div class="appSheetBox" role="dialog" aria-modal="true" aria-label="Install on iPhone">
+      <div class="appGrab" aria-hidden="true"></div>
+      <h2 class="appH">Install on iPhone</h2>
+      <ol class="appSteps"><li>Tap the <b>Share</b> button <span class="appShare" aria-hidden="true">${svg('<path d="M12 15V3M8 7l4-4 4 4"/><path d="M6 11H5v10h14V11h-1"/>')}</span> at the bottom of Safari.</li>
+      <li>Scroll down and tap <b>Add to Home Screen</b>.</li><li>Tap <b>Add</b>. A Few Pools now opens like an app.</li></ol>
+      <button type="button" class="appClose" data-close>Got it</button></div>`;
+    d.addEventListener('click', e => { if (e.target.closest('[data-close]')) d.remove(); });
+    document.body.appendChild(d); d.querySelector('.appClose').focus();
+  }
+  installBtn.onclick = install;
+  document.addEventListener('click', e => { if (e.target.closest('.appInstallLink')) { e.preventDefault(); install(); } });
+
+  // ---------- Pools page: one screen at a time on a phone ----------
+  const VIEWS = ['trade', 'earn', 'pools'];
+  function viewFromHash() {
+    const h = location.hash.replace('#', '');
+    if (h === 'list' || h === 'stats' || h === 'charts' || h === 'acts') return 'pools';
+    if (h === 'positions' || h === 'liquidity') return 'earn';
+    return VIEWS.includes(h) ? h : 'trade';
+  }
+  function setView(v, scroll) {
+    if (!onHome) return;
+    document.body.dataset.view = v;
+    bar.querySelectorAll('[data-tab]').forEach(a => {
+      if (a.dataset.tab === 'more') return;
+      if (a.dataset.tab === v) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    });
+    if (scroll === false) return;
+    if (phone.matches) scrollTo(0, 0);
+    else {
+      const el = v === 'earn' ? document.querySelector('.liqCell') : v === 'pools' ? $('list') : document.querySelector('.swapCell');
+      if (el && location.hash) el.scrollIntoView({ block: 'start' });
+    }
+  }
+  if (onHome) {
+    addEventListener('hashchange', () => setView(viewFromHash()));
+    bar.addEventListener('click', e => {
+      const a = e.target.closest('a[data-tab]'); if (!a || !VIEWS.includes(a.dataset.tab)) return;
+      e.preventDefault();
+      if (location.hash !== '#' + a.dataset.tab) location.hash = a.dataset.tab; else setView(a.dataset.tab);
+    });
+  } else {
+    const cur = bar.querySelector(`[data-tab="${here === 'route.html' ? 'route' : 'more'}"]`);
+    if (cur && cur.tagName === 'A') cur.setAttribute('aria-current', 'page');
+  }
+
+  // pool row buttons: "Trade" fills the swap with that pair, "Add" picks the pool in the liquidity form
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-pool-act]'); if (!b) return;
+    const a = b.dataset.a, c = b.dataset.b;
+    if (b.dataset.poolAct === 'trade') {
+      if (window.AFPSwapSetPair) window.AFPSwapSetPair(a, c);
+      location.hash = 'trade'; setView('trade');
+      setTimeout(() => { const i = $('sIn'); if (i) i.focus({ preventScroll: true }); }, 60);
+    } else {
+      const sel = $('lPool');
+      if (sel) { sel.value = a + '/' + c; sel.dispatchEvent(new Event('change')); }
+      const add = document.querySelector('.liqCell .tabs [data-t=add]'); if (add) add.click();
+      location.hash = 'earn'; setView('earn');
+      setTimeout(() => { const i = $('lA'); if (i) i.focus({ preventScroll: true }); }, 60);
+    }
+  });
+
+  // ---------- tables become cards on a phone ----------
+  function label(table) {
+    const heads = [...table.querySelectorAll('thead th')].map(th => th.textContent.trim());
+    if (!heads.length) return;
+    table.classList.add('appCards');
+    table.querySelectorAll('tbody tr').forEach(tr => {
+      let i = 0;
+      for (const td of tr.children) {
+        if (!td.hasAttribute('data-label') && heads[i]) td.setAttribute('data-label', heads[i]);
+        i += td.colSpan || 1;
+      }
+    });
+  }
+  function watchTables() {
+    document.querySelectorAll('main table, .sec table, .panel table').forEach(t => {
+      if (t.closest('.noCards') || t.classList.contains('noCards')) return;
+      label(t);
+      const body = t.tBodies[0];
+      if (body && !body._appWatch) { body._appWatch = true; new MutationObserver(() => label(t)).observe(body, { childList: true, subtree: true }); }
+    });
+  }
+
+  // ---------- slippage: a one-line setting that opens on tap ----------
+  function slipSummary() {
+    const s = $('slip'), out = $('slipShow');
+    if (!s || !out) return;
+    const paint = () => { out.textContent = (s.value || '0.5') + '%'; };
+    s.addEventListener('input', paint); s.addEventListener('change', paint); paint();
+  }
+
+  // ---------- start ----------
+  function start() {
+    document.body.appendChild(bar);
+    document.body.appendChild(sheet);
+    document.body.classList.add('hasAppBar');
+    if (standalone()) document.documentElement.classList.add('appStandalone');
+    if (onHome) setView(viewFromHash(), false);
+    const banner = $('appBanner');
+    if (banner) banner.addEventListener('click', e => {
+      if (e.target.closest('[data-dismiss]')) { store.set('afp.installDismissed', '1'); banner.hidden = true; }
+    });
+    if (onHome) watchTables();
+    slipSummary(); showInstall();
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+})();

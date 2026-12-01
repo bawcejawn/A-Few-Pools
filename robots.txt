@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+Disallow: /bot.html
+
+Sitemap: https://afewpools.com/sitemap.xml

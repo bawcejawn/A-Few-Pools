@@ -1,0 +1,156 @@
+/* A Few Pools phone app layer. Loaded after theme.css on every page.
+   Desktop keeps its layout; phones (760px and narrower) get a top bar, a bottom tab bar,
+   and one screen at a time on the Pools page. */
+
+/* bottom bar and sheets are phone-only */
+.appBar{display:none}
+.appSheet{position:fixed;inset:0;z-index:70;display:flex;align-items:flex-end;justify-content:center}
+.appSheet[hidden]{display:none!important}
+.appSheetBack{position:absolute;inset:0;background:rgba(5,6,10,.62);backdrop-filter:blur(2px)}
+.appSheetBox{position:relative;width:min(560px,100%);max-height:86vh;overflow:auto;background:#151925;border:1px solid #2a3042;border-bottom:0;border-radius:20px 20px 0 0;padding:8px 14px calc(14px + env(safe-area-inset-bottom));box-shadow:0 -14px 40px rgba(0,0,0,.45);animation:appUp .18s ease-out}
+@keyframes appUp{from{transform:translateY(24px);opacity:.4}to{transform:none;opacity:1}}
+@media (prefers-reduced-motion:reduce){.appSheetBox{animation:none}}
+.appGrab{width:40px;height:5px;border-radius:3px;background:#39405a;margin:4px auto 12px}
+.appMore{display:flex;flex-direction:column;gap:2px}
+.appMore a,.appInstall{display:flex;align-items:center;gap:14px;padding:12px;border-radius:14px;color:var(--ink);text-decoration:none;min-height:56px;border:0;background:none;font:inherit;text-align:left;width:100%;cursor:pointer}
+.appMore a:active,.appMore a:hover,.appInstall:hover{background:#1e2333}
+.appMore a[aria-current=page]{background:#231f3d}
+.appMore svg,.appInstall svg{flex:none;color:var(--acc)}
+.appMore b,.appInstall b{display:block;font-size:16.5px;font-weight:600}
+.appMore small,.appInstall small{display:block;font-size:13.5px;color:var(--mute);line-height:1.35}
+.appInstall{background:linear-gradient(135deg,rgba(124,92,255,.22),rgba(95,123,255,.14));border:1px solid #3a3570;margin:0 0 8px}
+.appInstall svg{color:#c9bcff}
+.appClose{display:block;width:100%;margin-top:8px;min-height:50px;border-radius:14px;border:1px solid #2e3446;background:#1d2130;color:var(--ink);font:inherit;font-size:16px;font-weight:600;cursor:pointer}
+.appH{font-size:20px;margin:2px 4px 8px}
+.appSteps{margin:0 0 6px;padding-left:22px;display:flex;flex-direction:column;gap:10px;font-size:16px}
+.appShare svg{vertical-align:-6px;color:var(--acc)}
+html.appLock,html.appLock body{overflow:hidden}
+
+/* pool row buttons (all sizes) */
+.poolActs{display:inline-flex;gap:6px}
+.poolActs button{font:inherit;font-size:14px;font-weight:600;padding:6px 12px;min-height:36px;border-radius:9px;cursor:pointer;border:1px solid #2e3446;background:#1d2130;color:var(--ink)}
+.poolActs button.go{background:linear-gradient(135deg,var(--brand),var(--brand2));border:0;color:#fff}
+
+/* slippage setting (all sizes) */
+.slipBox{margin:10px 0 0;font-size:15px;color:var(--mute)}
+.slipBox>summary{cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 2px;min-height:40px}
+.slipBox>summary::-webkit-details-marker{display:none}
+.slipBox>summary::after{content:"Change";color:var(--acc);font-size:14px}
+.slipBox[open]>summary::after{content:"Done"}
+.slipBox>summary b{color:var(--ink);font-weight:600}
+.slipBox p{margin:2px 0 4px}
+
+/* install banner (phone only, shown until dismissed) */
+.appBanner{display:none}
+
+.phoneOnly{display:none}
+
+@media (max-width:760px){
+  .phoneOnly{display:revert}
+  .deskOnly{display:none!important}
+
+  /* top bar: logo + wallet only; the page links move to the bottom bar */
+  nav.siteNav{position:sticky;top:0;flex-wrap:nowrap;backdrop-filter:none;-webkit-backdrop-filter:none;background:#0d0f15;padding:8px 14px;padding-top:calc(8px + env(safe-area-inset-top));gap:10px}
+  nav.siteNav .links{display:none}
+  nav.siteNav .brand{font-size:17px}
+  nav.siteNav .navW>button,.siteNav .navW>a{min-height:40px;font-size:14.5px;padding:8px 14px;border-radius:12px}
+  /* wallet choices open as a sheet above the tab bar, never under or over the menu */
+  nav.siteNav .navW .menu{position:fixed;left:10px;right:10px;top:auto;bottom:calc(78px + env(safe-area-inset-bottom));min-width:0;padding:8px;border-radius:16px;z-index:65;box-shadow:0 -10px 40px rgba(0,0,0,.55)}
+  nav.siteNav .navW:has(.menu:not([hidden]))::after{content:"";position:fixed;inset:0;background:rgba(5,6,10,.55);z-index:64}
+  nav.siteNav .navW .menu [data-k=wConnectWC]{order:-1}
+  nav.siteNav .navW .menu button{min-height:54px;font-size:16px;padding:10px 12px;border-radius:12px}
+
+  /* bottom tab bar */
+  body.hasAppBar{padding-bottom:calc(76px + env(safe-area-inset-bottom))}
+  .appBar{display:grid;grid-template-columns:repeat(5,1fr);position:fixed;left:0;right:0;bottom:0;z-index:40;background:rgba(14,16,23,.96);backdrop-filter:blur(12px);border-top:1px solid #222736;padding:6px 4px calc(6px + env(safe-area-inset-bottom))}
+  .appBar a,.appBar button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:56px;border:0;background:none;color:#8d94a6;text-decoration:none;font:inherit;font-size:12px;font-weight:600;letter-spacing:.2px;border-radius:12px;cursor:pointer;-webkit-tap-highlight-color:transparent}
+  .appBar [aria-current=page],.appBar [aria-expanded=true]{color:#fff}
+  .appBar [aria-current=page] svg{color:#b7a8ff}
+  .appBar a:active,.appBar button:active{background:#1b1f2c}
+  .toasts{left:12px;right:12px;bottom:calc(84px + env(safe-area-inset-bottom));max-width:none}
+  .siteFoot{margin-bottom:8px}
+
+  /* bigger, calmer type and spacing */
+  .sec{padding:16px 14px 4px;scroll-margin-top:70px}
+  .secHead h2{font-size:21px}
+  .secHead p{font-size:15px}
+  .panel{padding:16px 14px;border-radius:16px}
+  .top{padding:14px 14px 4px;gap:10px}
+  header{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;width:100%;align-items:stretch}
+  header h1{grid-column:1/-1;font-size:24px}
+  header h1 small{font-size:14.5px}
+  .stat{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px 10px}
+  .stat b{font-size:18px;overflow:hidden;text-overflow:ellipsis}
+  .stat span{font-size:12px;line-height:1.3}
+  .wallet{width:100%}
+  .wTop{justify-content:flex-start;flex-wrap:wrap}
+  .wBal{grid-template-columns:repeat(2,minmax(0,1fr));justify-content:stretch;gap:6px}
+  .wBal div{align-items:flex-start;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:6px 10px}
+
+  /* forms: thumb-sized, no zoom-on-focus (16px+) */
+  .inrow input,.inrow select{min-height:54px;font-size:20px}
+  .tokBtn{min-height:54px}
+  .btn{min-height:52px;font-size:17px;border-radius:14px}
+  .btn.wide{margin-top:14px}
+  .flip{width:44px;height:44px}
+  .hint button{min-height:36px;padding:4px 10px}
+  .tabs button,.seg button{min-height:42px}
+  .tokPick{padding:0!important;align-items:flex-end!important}
+  .tokPick>div{width:100%!important;max-width:none!important;max-height:88vh!important;border-radius:20px 20px 0 0!important;padding-bottom:calc(14px + env(safe-area-inset-bottom))!important}
+
+  /* tables become cards */
+  table.appCards thead{display:none}
+  table.appCards,table.appCards tbody{display:block;width:100%}
+  table.appCards tr{display:block;border:1px solid var(--line);border-radius:14px;padding:6px 12px;margin:0 0 10px;background:#11141c}
+  table.appCards td{display:flex;justify-content:space-between;align-items:center;gap:12px;border:0;padding:7px 0;white-space:normal;text-align:right;font-size:15.5px}
+  table.appCards td+td{border-top:1px solid #1d2230}
+  table.appCards td::before{content:attr(data-label);color:var(--mute);font-size:13.5px;text-align:left;flex:none;max-width:45%}
+  table.appCards td:first-child{font-size:17px;font-weight:700;justify-content:flex-start}
+  table.appCards td:first-child::before{display:none}
+  table.appCards td[colspan]{display:block;text-align:center}
+  table.appCards td[colspan]::before{display:none}
+  table.appCards td.actCell{justify-content:stretch;padding-top:10px}
+  table.appCards td.actCell::before{display:none}
+  .appCards .poolActs{display:grid;grid-template-columns:1fr 1fr;width:100%;gap:8px}
+  .appCards .poolActs button{min-height:46px;font-size:15.5px;border-radius:12px}
+  .scroll:has(table.appCards){overflow:visible}
+
+  /* Pools page: one screen at a time */
+  body[data-view] .tradeGrid{display:block}
+  body[data-view] .tradeGrid>.panel{margin:0 0 14px}
+  body[data-view=trade] :is(#stats,#list,#positions,#acts,.liqCell,.chartCell,.ownerCell,header){display:none!important}
+  body[data-view=earn] :is(#stats,#list,#acts,.swapCell,.chartCell,header){display:none!important}
+  body[data-view=pools] :is(#positions,.swapCell,.liqCell,.ownerCell,.wallet){display:none!important}
+  body[data-view=trade] #trade,body[data-view=earn] #trade{padding-top:8px}
+  body[data-view=trade] .foot,body[data-view=earn] .foot{display:none}
+  body[data-view=earn] #positions{padding-top:4px}
+  body[data-view=pools] #list{order:-1}
+  body[data-view] header h1{display:none}
+  #chTools{display:none}
+  body[data-view=trade] .top,body[data-view=earn] .top{padding-bottom:0}
+  .appBanner{display:flex;align-items:center;gap:12px;margin:12px 14px 0;padding:12px 14px;border-radius:16px;background:linear-gradient(135deg,rgba(124,92,255,.2),rgba(95,123,255,.12));border:1px solid #3a3570}
+  .appBanner[hidden]{display:none}
+  .appBanner img{width:40px;height:40px;border-radius:10px;flex:none}
+  .appBanner div{flex:1;min-width:0;font-size:14px;color:var(--mute);line-height:1.35}
+  .appBanner b{display:block;color:var(--ink);font-size:15.5px}
+  .appBanner .btn{min-height:40px;font-size:15px;padding:6px 14px;border-radius:11px}
+  .appBanner .x{background:none;border:0;color:var(--mute);font-size:22px;line-height:1;padding:6px;cursor:pointer;min-width:36px;min-height:36px}
+  body:not([data-view=trade]) .appBanner{display:none}
+
+  /* Tokens page: long addresses wrap instead of running off the screen */
+  .wrapT{overflow-x:auto}
+  .ttab td{white-space:normal;overflow-wrap:anywhere;text-align:left;vertical-align:top}
+  .ttab th{text-align:left}
+  .ttab td:first-child{width:38%}
+  /* Best route: answers wrap instead of running off the screen */
+  #rTok{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));width:100%}
+  #rTok button{padding-left:4px;padding-right:4px}
+  .q{gap:10px}
+  /* VHP chart page: section links scroll sideways without crowding */
+  .nav{gap:2px 6px;padding:6px 10px}
+  .nav a{padding:10px 12px;font-size:15px;flex:none;white-space:nowrap}
+}
+
+/* opened from the home screen: no browser bar, so give the top a little room */
+html.appStandalone nav.siteNav{padding-top:calc(10px + env(safe-area-inset-top))}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
