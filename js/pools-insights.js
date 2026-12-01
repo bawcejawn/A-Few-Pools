@@ -328,7 +328,16 @@
       if (t === 'trend' && tool === 'trend') $('chNote').textContent = 'Click the first point';
       if (t === 'hline' && tool === 'hline') $('chNote').textContent = 'Click a price level';
     };
-    document.addEventListener('click', e => { const tr = e.target.closest('#pBody tr'); if (!tr || !$('chPool')) return; const k = tr.firstElementChild && tr.firstElementChild.textContent.replace(/\s/g, ''); if ([...$('chPool').options].some(o => o.value === k)) { userPicked = true; $('chPool').value = k; drawn = false; renderChart(); $('charts').scrollIntoView({ behavior: 'smooth', block: 'start' }); } });
+    document.addEventListener('click', e => {
+      const tr = e.target.closest('#pBody tr'); if (!tr || !$('chPool')) return;
+      const btn = e.target.closest('[data-pool-act]');
+      if (!btn && e.target.closest('button, a, input, select')) return;
+      const k = btn ? `${btn.dataset.a}/${btn.dataset.b}` : tr.firstElementChild && tr.firstElementChild.textContent.replace(/\s/g, '');
+      if (![...$('chPool').options].some(o => o.value === k)) return;
+      userPicked = true; $('chPool').value = k; drawn = false; renderChart();
+      // the Trade / Add liquidity buttons take you to the swap or deposit form; only a plain row click opens the chart
+      if (!btn) $('charts').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
     setInterval(() => { if (document.visibilityState === 'visible') renderChart(); }, 60e3);
   });
 })();

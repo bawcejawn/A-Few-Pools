@@ -177,3 +177,11 @@ html.appStandalone nav.siteNav{padding-top:calc(10px + env(safe-area-inset-top))
 .navW .menu .mConn div{display:flex;justify-content:space-between;gap:12px;font-size:13.5px}
 .navW .menu .mConn span{color:var(--mute)}
 .navW .menu .mConn b{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:600}
+
+/* sortable pools table */
+.thSort{all:unset;cursor:pointer;color:inherit;font:inherit;white-space:nowrap}
+.thSort:hover,.thSort:focus-visible{color:var(--ink);text-decoration:underline}
+.thSort .arr{font-size:10px;margin-left:2px}
+.sortPick{display:none;align-items:center;gap:8px;margin-top:8px;font-size:15px;color:var(--mute)}
+.sortPick select{font:inherit;font-size:16px;background:#151925;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:8px 10px;min-height:42px}
+@media (max-width:760px){.sortPick.phoneOnly{display:flex}}
