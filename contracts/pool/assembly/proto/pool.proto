@@ -148,3 +148,24 @@ message pool_created_event {
   uint32 fee_bps = 3;
   uint32 owner_share_bps = 4;
 }
+
+// ---------- v2: pause and upgrade delay ----------
+
+message bool_value {
+  bool value = 1;
+}
+
+message upgrade_state {
+  uint64 announced_at = 1 [jstype = JS_STRING]; // block time (ms) the owner announced an upgrade; 0 = none
+}
+
+message upgrade_event {
+  uint64 announced_at = 1 [jstype = JS_STRING];
+  uint64 allowed_from = 2 [jstype = JS_STRING];  // no upload before this time (48 hours later)
+  uint64 allowed_until = 3 [jstype = JS_STRING]; // nor after this (7 days later): announce again
+  bool cancelled = 4;
+}
+
+message paused_event {
+  bool paused = 1;
+}

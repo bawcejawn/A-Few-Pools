@@ -1490,4 +1490,186 @@ export namespace pool {
       this.owner_share_bps = owner_share_bps;
     }
   }
+
+  @unmanaged
+  export class bool_value {
+    static encode(message: bool_value, writer: Writer): void {
+      if (message.value != false) {
+        writer.uint32(8);
+        writer.bool(message.value);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): bool_value {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new bool_value();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.value = reader.bool();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    value: bool;
+
+    constructor(value: bool = false) {
+      this.value = value;
+    }
+  }
+
+  @unmanaged
+  export class upgrade_state {
+    static encode(message: upgrade_state, writer: Writer): void {
+      if (message.announced_at != 0) {
+        writer.uint32(8);
+        writer.uint64(message.announced_at);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): upgrade_state {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new upgrade_state();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.announced_at = reader.uint64();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    announced_at: u64;
+
+    constructor(announced_at: u64 = 0) {
+      this.announced_at = announced_at;
+    }
+  }
+
+  @unmanaged
+  export class upgrade_event {
+    static encode(message: upgrade_event, writer: Writer): void {
+      if (message.announced_at != 0) {
+        writer.uint32(8);
+        writer.uint64(message.announced_at);
+      }
+
+      if (message.allowed_from != 0) {
+        writer.uint32(16);
+        writer.uint64(message.allowed_from);
+      }
+
+      if (message.allowed_until != 0) {
+        writer.uint32(24);
+        writer.uint64(message.allowed_until);
+      }
+
+      if (message.cancelled != false) {
+        writer.uint32(32);
+        writer.bool(message.cancelled);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): upgrade_event {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new upgrade_event();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.announced_at = reader.uint64();
+            break;
+
+          case 2:
+            message.allowed_from = reader.uint64();
+            break;
+
+          case 3:
+            message.allowed_until = reader.uint64();
+            break;
+
+          case 4:
+            message.cancelled = reader.bool();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    announced_at: u64;
+    allowed_from: u64;
+    allowed_until: u64;
+    cancelled: bool;
+
+    constructor(
+      announced_at: u64 = 0,
+      allowed_from: u64 = 0,
+      allowed_until: u64 = 0,
+      cancelled: bool = false
+    ) {
+      this.announced_at = announced_at;
+      this.allowed_from = allowed_from;
+      this.allowed_until = allowed_until;
+      this.cancelled = cancelled;
+    }
+  }
+
+  @unmanaged
+  export class paused_event {
+    static encode(message: paused_event, writer: Writer): void {
+      if (message.paused != false) {
+        writer.uint32(8);
+        writer.bool(message.paused);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): paused_event {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new paused_event();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.paused = reader.bool();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    paused: bool;
+
+    constructor(paused: bool = false) {
+      this.paused = paused;
+    }
+  }
 }

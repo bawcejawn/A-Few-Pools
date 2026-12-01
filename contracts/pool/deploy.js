@@ -2,6 +2,10 @@
 //   node deploy.js keygen                      -> makes pool-contract.key (keep it on your USB afterwards)
 //   node deploy.js deploy <ownerAddress> [rpc] -> uploads build/release/pool.wasm and calls initialize(owner)
 //   node deploy.js init <ownerAddress> [rpc]   -> only the initialize step (if the upload went through but initialize didn't)
+//   node deploy.js verify <contractAddress> [rpc] -> READ-ONLY: compares the chain's code and permission flags with build/
+//   node deploy.js upgrade <contractAddress> <rpc> --yes -> uploads build/release/pool.wasm (v2) to the existing contract,
+//                                                 with the v2 permission flags on (see Pool.ts). Needs the contract key.
+// The key file is pool-contract.key next to this script, or the path in the POOL_KEY environment variable.
 // The contract key pays its own mana for these two steps (send it ~50-100 KOIN first). After that it is only
 // needed to upgrade the contract, so move pool-contract.key to the USB stick and delete it from the PC.
 // Pool creation and everything else is done by the owner/admin wallet from the pools page.
@@ -10,7 +14,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { Provider, Signer, Contract, utils } = require('koilib');
 
-const KEY = path.join(__dirname, 'pool-contract.key');
+const KEY = process.env.POOL_KEY || path.join(__dirname, 'pool-contract.key');
 const WASM = path.join(__dirname, 'build', 'release', 'pool.wasm');
 const ABI = require('./build/pool-abi.json');
 
@@ -24,7 +28,9 @@ async function main() {
     console.log(`Contract address: ${Signer.fromWif(wif).getAddress()}\nKey saved to ${KEY}. Send ~50-100 KOIN to that address for mana, then run deploy.`);
     return;
   }
-  if (cmd !== 'deploy' && cmd !== 'init') { console.log('Usage: node deploy.js keygen | deploy <ownerAddress> [rpc] | init <ownerAddress> [rpc]'); return; }
+  if (cmd === 'verify') return verify(owner, rpc);
+  if (cmd === 'upgrade') return upgrade(owner, rpc);
+  if (cmd !== 'deploy' && cmd !== 'init') { console.log('Usage: node deploy.js keygen | deploy <ownerAddress> [rpc] | init <ownerAddress> [rpc] | verify <contract> [rpc] | upgrade <contract> <rpc> --yes'); return; }
   if (!/^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(owner || '')) throw new Error('Give the owner/admin wallet address: node deploy.js deploy <ownerAddress>');
   const provider = new Provider([rpc]);
   const signer = Signer.fromWif(fs.readFileSync(KEY, 'utf8').trim());
@@ -68,4 +74,47 @@ async function main() {
   if (got !== owner) throw new Error(`Owner check failed: contract reports ${got}`);
   console.log(`\nDone. Pool contract ${signer.address} is owned by ${owner}.\nSend me the contract address so the pools page switches on, then move pool-contract.key to your USB stick.`);
 }
+// READ-ONLY: what is live at <contract>, compared with the local build
+async function verify(contract, rpc) {
+  if (!/^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(contract || '')) throw new Error('Give the contract address: node deploy.js verify <contractAddress> [rpc]');
+  const provider = new Provider([rpc]);
+  const m = (await provider.call('chain.get_contract_meta', { contract_id: contract })).meta || {};
+  const local = crypto.createHash('sha256').update(fs.readFileSync(WASM)).digest('hex');
+  const live = Buffer.from(String(m.hash || ''), 'base64').toString('hex').replace(/^1220/, '');
+  console.log(`Contract            ${contract}  (${rpc})`);
+  console.log(`Live code sha256    ${live || '(none)'}`);
+  console.log(`Local build sha256  ${local}${live === local ? '  <- MATCHES' : ''}`);
+  console.log(`authorizes_call_contract         ${!!m.authorizes_call_contract}`);
+  console.log(`authorizes_upload_contract       ${!!m.authorizes_upload_contract}`);
+  console.log(`authorizes_transaction_application ${!!m.authorizes_transaction_application}`);
+  return { live, local, meta: m };
+}
+
+// Upload the v2 build to the EXISTING contract address with the v2 flags on. After this, the contract key can no
+// longer move the pool's tokens, and any later upload needs an owner announcement 48 hours earlier.
+async function upgrade(contract, rpc) {
+  if (!process.argv.includes('--yes')) throw new Error('Add --yes to confirm: node deploy.js upgrade <contractAddress> <rpc> --yes');
+  if (!rpc || !/^https?:\/\//.test(rpc)) throw new Error('Give the node explicitly (Harbinger first, then mainnet): node deploy.js upgrade <contract> <rpc> --yes');
+  const provider = new Provider([rpc]);
+  const signer = Signer.fromWif(fs.readFileSync(KEY, 'utf8').trim());
+  signer.provider = provider;
+  if (signer.address !== contract) throw new Error(`The key in ${KEY} is for ${signer.address}, not ${contract}. Nothing was sent.`);
+  const bytecode = fs.readFileSync(WASM);
+  const before = await verify(contract, rpc);
+  if (before.live === before.local) { console.log('That contract already runs this build. Nothing to do.'); return; }
+  const owner = (await new Contract({ id: contract, abi: ABI, provider }).functions.get_owner()).result?.value;
+  console.log(`Owner ${owner}. Uploading v2 (${bytecode.length} bytes) with authorize on...`);
+  const rc = Number(await provider.getAccountRc(signer.address));
+  console.log(`Mana available: ${(rc / 1e8).toFixed(2)} KOIN`);
+  const c = new Contract({ id: contract, abi: ABI, provider, signer, bytecode });
+  const dep = await c.deploy({ abi: JSON.stringify(ABI), authorizesCallContract: true, authorizesTransactionApplication: false, authorizesUploadContract: true, rcLimit: String(Math.floor(rc * 0.95)) });
+  console.log('Upload sent', dep.transaction.id);
+  await dep.transaction.wait('byBlock', 120000);
+  const after = await verify(contract, rpc);
+  if (after.live !== after.local || !after.meta.authorizes_call_contract || !after.meta.authorizes_upload_contract) throw new Error('The chain does not show the new code and flags yet. Run verify again in a minute.');
+  const ownerAfter = (await c.functions.get_owner()).result?.value;
+  if (ownerAfter !== owner) throw new Error(`Owner changed?! before ${owner}, after ${ownerAfter}`);
+  console.log(`\nDone: v2 is live at ${contract}, owner unchanged, flags on. Put the contract key back on the USB stick.`);
+}
+
 main().catch(e => { console.error(e.message || e); process.exit(1); });

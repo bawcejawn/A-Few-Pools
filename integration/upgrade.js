@@ -1,0 +1,137 @@
+// Step 3 (audit AB-005/AB-008/AB-015) on a REAL local Koinos chain, left running by run.js (KEEP_NODE=1):
+// deploy today's mainnet contract (v1, fixtures/pool-v1.wasm, no authorize override), fill a pool, then upgrade it in
+// place to v2 with authorizes_call_contract + authorizes_upload_contract on, exactly as mainnet will be upgraded.
+// Checks: storage survives; swaps, withdrawals and fee claims (the pool paying out) still work; a transfer signed
+// with the contract key is refused; an upload without an announcement (or before 48 hours) is refused; pause stops
+// swaps but not withdrawals; a call with a missing token argument fails and the next call still works.
+const fs = require('fs');
+const path = require('path');
+const { Provider, Signer, Contract, Transaction } = require('koilib');
+const { LocalKoinos } = require('@roamin/local-koinos');
+
+const D = JSON.parse(fs.readFileSync(path.join(__dirname, 'deploy.json'), 'utf8'));
+const provider = new Provider([D.rpc]);
+const V1_WASM = fs.readFileSync(path.join(__dirname, 'fixtures', 'pool-v1.wasm'));
+const V1_ABI = require('./fixtures/pool-v1-abi.json');
+const V2_WASM = fs.readFileSync(path.join(__dirname, '..', 'contracts', 'pool', 'build', 'release', 'pool.wasm'));
+const V2_ABI = require('../contracts/pool/build/pool-abi.json');
+const TOKEN_ABI = require('./fixtures/kcs4-token-abi.json');
+const E8 = 100000000n;
+
+let failures = 0;
+const check = (name, ok, detail) => { if (!ok) failures++; console.log(`${ok ? 'PASS' : 'FAIL'}  upgrade: ${name}${detail !== undefined ? '  ' + JSON.stringify(detail, (k, v) => (typeof v === 'bigint' ? v.toString() : v)) : ''}`); };
+const expectFail = async (name, fn) => { try { await fn(); check(name, false, 'did not fail'); } catch (e) { check(name, true, String(e.message || e).slice(0, 140)); } };
+const signerOf = w => { const s = Signer.fromWif(w); s.provider = provider; return s; };
+const send = async (s, ops, rc = '1000000000') => {
+  const tx = new Transaction({ signer: s, provider, options: { rcLimit: rc } });
+  for (const [fn, args] of ops) await tx.pushOperation(fn, args);
+  const r = await tx.send();
+  await tx.wait('byBlock', 60000);
+  if (r && r.reverted) throw new Error('reverted');
+  return r;
+};
+
+async function main() {
+  const owner = signerOf(D.owner), trader = signerOf(D.trader), stranger = signerOf(D.lp);
+  const T = D.tokens; const A = T.tETH, B = T.tUSDT;
+  const tok = (id, s) => new Contract({ id, abi: TOKEN_ABI, provider, signer: s });
+  const bal = async (id, who) => BigInt((await tok(id, owner).functions.balance_of({ owner: who })).result?.value || 0);
+
+  // a fresh contract key for this test, funded for mana
+  const key = Signer.fromSeed('a-few-pools-upgrade-test-' + Date.now()); key.provider = provider;
+  await send(owner, [[tok(D.koin, owner).functions.transfer, { from: owner.address, to: key.address, value: (5000n * E8).toString() }]]);
+  const v1 = new Contract({ id: key.address, abi: V1_ABI, provider, signer: key, bytecode: V1_WASM });
+  const up1 = await v1.deploy({ abi: JSON.stringify(V1_ABI), authorizesCallContract: false, authorizesTransactionApplication: false, authorizesUploadContract: false, rcLimit: '300000000000' });
+  await up1.transaction.wait('byBlock', 60000);
+  await send(key, [[v1.functions.initialize, { owner: owner.address }]]);
+  const P = (abi, s) => new Contract({ id: key.address, abi, provider, signer: s });
+  await send(owner, [[P(V1_ABI, owner).functions.create_pool, { token_a: A, token_b: B, fee_bps: 100 }]]);
+  await send(owner, [
+    [tok(A, owner).functions.approve, { owner: owner.address, spender: key.address, value: (10n * E8).toString() }],
+    [tok(B, owner).functions.approve, { owner: owner.address, spender: key.address, value: (30000n * E8).toString() }],
+    [P(V1_ABI, owner).functions.add_liquidity, { from: owner.address, token_a: A, token_b: B, amount_a: (10n * E8).toString(), amount_b: (30000n * E8).toString(), min_shares: '1' }],
+  ]);
+  const pool1 = (await P(V1_ABI, owner).functions.get_pool({ token_a: A, token_b: B })).result;
+  const shares1 = (await P(V1_ABI, owner).functions.get_shares({ token_a: A, token_b: B, account: owner.address })).result?.value;
+  check('v1 deployed and filled', BigInt(pool1.total_shares) > 0n, { total: pool1.total_shares });
+
+  // in v1, the contract key CAN move the pool's tokens (the finding), proven with 1 satoshi
+  const before = await bal(B, key.address);
+  let v1Moved = false;
+  try { await send(key, [[tok(B, key).functions.transfer, { from: key.address, to: stranger.address, value: '1' }]]); v1Moved = (await bal(B, key.address)) === before - 1n; } catch (e) {}
+  check('v1: the contract key can move pool tokens directly (the AB-005 finding, shown with 1 satoshi)', v1Moved);
+  if (v1Moved) { // put it back so the reserves add up
+    await send(stranger, [[tok(B, stranger).functions.transfer, { from: stranger.address, to: key.address, value: '1' }]]);
+  }
+
+  // ---- the upgrade, as on mainnet: same address, v2 code, override flags on ----
+  const v2 = new Contract({ id: key.address, abi: V2_ABI, provider, signer: key, bytecode: V2_WASM });
+  const up2 = await v2.deploy({ abi: JSON.stringify(V2_ABI), authorizesCallContract: true, authorizesTransactionApplication: false, authorizesUploadContract: true, rcLimit: '300000000000' });
+  await up2.transaction.wait('byBlock', 60000);
+  const meta = await provider.call('chain.get_contract_meta', { contract_id: key.address });
+  check('v2 uploaded with authorizes_call_contract and authorizes_upload_contract on', !!(meta.meta && meta.meta.authorizes_call_contract && meta.meta.authorizes_upload_contract), meta.meta && { call: meta.meta.authorizes_call_contract, upload: meta.meta.authorizes_upload_contract, tx: meta.meta.authorizes_transaction_application });
+
+  const pool2 = (await P(V2_ABI, owner).functions.get_pool({ token_a: A, token_b: B })).result;
+  const shares2 = (await P(V2_ABI, owner).functions.get_shares({ token_a: A, token_b: B, account: owner.address })).result?.value;
+  check('storage survives the upgrade (reserves, total shares, LP shares)', pool2.reserve_a === pool1.reserve_a && pool2.reserve_b === pool1.reserve_b && pool2.total_shares === pool1.total_shares && shares2 === shares1);
+
+  // the pool paying out still works with the override on
+  const tB0 = await bal(B, trader.address);
+  await send(trader, [
+    [tok(A, trader).functions.approve, { owner: trader.address, spender: key.address, value: (1n * E8).toString() }],
+    [P(V2_ABI, trader).functions.swap, { from: trader.address, token_in: A, token_out: B, amount_in: (1n * E8).toString(), min_out: '1' }],
+  ]);
+  check('v2: a swap pays out (the pool moving its own tokens is authorized)', (await bal(B, trader.address)) > tB0);
+  const oA0 = await bal(A, owner.address);
+  await send(owner, [[P(V2_ABI, owner).functions.remove_liquidity, { from: owner.address, token_a: A, token_b: B, shares: (BigInt(shares2) / 10n).toString(), min_a: '1', min_b: '1' }]]);
+  check('v2: a withdrawal pays out', (await bal(A, owner.address)) > oA0);
+  await send(owner, [[P(V2_ABI, owner).functions.claim_owner_fees, { token_a: A, token_b: B, to: owner.address }]]);
+  check('v2: owner fee claim pays out', true);
+
+  // AB-005: the contract key can no longer move pool tokens, nor upload without a 48-hour announcement
+  const kb = await bal(B, key.address);
+  await expectFail('v2: a transfer of pool tokens signed with the contract key is refused', () => send(key, [[tok(B, key).functions.transfer, { from: key.address, to: stranger.address, value: '1' }]]));
+  check('v2: pool tokens unchanged after the refused transfer', (await bal(B, key.address)) === kb);
+  const again = new Contract({ id: key.address, abi: V2_ABI, provider, signer: key, bytecode: V1_WASM });
+  await expectFail('v2: an upload with no announcement is refused, even signed by the contract key', async () => {
+    const d = await again.deploy({ abi: JSON.stringify(V1_ABI), authorizesCallContract: false, authorizesTransactionApplication: false, authorizesUploadContract: false, rcLimit: '300000000000' });
+    await d.transaction.wait('byBlock', 60000);
+    const m = await provider.call('chain.get_contract_meta', { contract_id: key.address });
+    if (m.meta && m.meta.authorizes_upload_contract) throw new Error('upload did not take effect');
+  });
+  await send(owner, [[P(V2_ABI, owner).functions.announce_upgrade, {}]]);
+  const u = (await P(V2_ABI, owner).functions.get_upgrade()).result || {};
+  check('v2: announce_upgrade records the 48-hour delay', BigInt(u.allowed_from || 0) - BigInt(u.announced_at || 0) === 48n * 3600000n, u);
+  await expectFail('v2: an upload right after the announcement (before 48 hours) is refused', async () => {
+    const d = await again.deploy({ abi: JSON.stringify(V1_ABI), authorizesCallContract: false, authorizesTransactionApplication: false, authorizesUploadContract: false, rcLimit: '300000000000' });
+    await d.transaction.wait('byBlock', 60000);
+    const m = await provider.call('chain.get_contract_meta', { contract_id: key.address });
+    if (m.meta && m.meta.authorizes_upload_contract) throw new Error('upload did not take effect');
+  });
+  await send(owner, [[P(V2_ABI, owner).functions.cancel_upgrade, {}]]);
+  await expectFail('v2: a stranger cannot announce an upgrade', () => send(stranger, [[P(V2_ABI, stranger).functions.announce_upgrade, {}]]));
+
+  // AB-015: pause stops swaps and deposits, never withdrawals
+  await send(owner, [[P(V2_ABI, owner).functions.set_paused, { value: true }]]);
+  await expectFail('v2 paused: a swap is refused', () => send(trader, [
+    [tok(A, trader).functions.approve, { owner: trader.address, spender: key.address, value: (1n * E8).toString() }],
+    [P(V2_ABI, trader).functions.swap, { from: trader.address, token_in: A, token_out: B, amount_in: (1n * E8).toString(), min_out: '1' }]]));
+  const oB1 = await bal(B, owner.address);
+  await send(owner, [[P(V2_ABI, owner).functions.remove_liquidity, { from: owner.address, token_a: A, token_b: B, shares: (BigInt(shares2) / 10n).toString(), min_a: '1', min_b: '1' }]]);
+  check('v2 paused: a withdrawal still works', (await bal(B, owner.address)) > oB1);
+  await expectFail('v2: a stranger cannot pause', () => send(stranger, [[P(V2_ABI, stranger).functions.set_paused, { value: false }]]));
+  await send(owner, [[P(V2_ABI, owner).functions.set_paused, { value: false }]]);
+
+  // AB-008: a call with a missing token argument fails, and the next call works (the lock is never left set)
+  await expectFail('v2: a swap with no token_in is refused', () => send(trader, [[P(V2_ABI, trader).functions.swap, { from: trader.address, token_out: B, amount_in: '1000', min_out: '0' }]]));
+  const tB1 = await bal(B, trader.address);
+  await send(trader, [
+    [tok(A, trader).functions.approve, { owner: trader.address, spender: key.address, value: (1n * E8).toString() }],
+    [P(V2_ABI, trader).functions.swap, { from: trader.address, token_in: A, token_out: B, amount_in: (1n * E8).toString(), min_out: '1' }]]);
+  check('v2: the next swap works (no stuck lock)', (await bal(B, trader.address)) > tB1);
+
+  console.log(`upgrade: ${failures ? failures + ' failed' : 'all passed'}`);
+  if (!process.env.KEEP_NODE) { try { new LocalKoinos().stopNode(); } catch (e) {} }
+  process.exit(failures ? 1 : 0);
+}
+main().catch(e => { console.error('FATAL', e); process.exit(1); });

@@ -75,6 +75,11 @@ jobs:
         working-directory: integration
         timeout-minutes: 10
         env: { KEEP_NODE: '1' }
+      - name: Contract upgrade test (v1 -> v2 in place, on the real chain)
+        run: node upgrade.js
+        working-directory: integration
+        timeout-minutes: 10
+        env: { KEEP_NODE: '1' }
       - name: Bot Guard attack test (a scam token tries to rob the trader)
         if: always()
         run: (cd ../bot && npm install --no-audit --no-fund --silent) && node guard.js

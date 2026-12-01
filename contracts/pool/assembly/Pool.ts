@@ -6,8 +6,16 @@
 // - The owner keeps owner_share_bps of every fee (10% of the fee); the rest stays in the pool for liquidity providers.
 // - Anyone can trade, add liquidity and remove their own liquidity. No function lets anyone take other people's deposits.
 // - Users approve this contract on the token first (exact amount), like on KoinDX.
+// v2 (audit fixes):
+// - authorize(): the contract key can no longer move the pool's tokens. A transfer out of the pool is only accepted
+//   when this contract's own code makes it (swaps, withdrawals, fee claims). (AB-005)
+// - Code upgrades need the contract key's signature AND an owner announcement made at least 48 hours earlier
+//   (announce_upgrade emits pool.upgrade_event; the window closes 7 days later). (AB-005)
+// - The owner can pause swaps and deposits; remove_liquidity always works. (AB-015)
+// - Every token argument is checked (25 bytes) before the reentrancy lock is taken; swaps move the pool's own
+//   token ids. (AB-008, AB-014)
 
-import { System, Storage, Protobuf, authority, u128, Arrays, StringBytes } from "@koinos/sdk-as";
+import { System, Storage, Protobuf, authority, u128, Arrays, StringBytes, Crypto } from "@koinos/sdk-as";
 import { pool } from "./proto/pool";
 
 const OWNER_SPACE_ID = 0;
@@ -15,6 +23,11 @@ const POOLS_SPACE_ID = 1;
 const SHARES_SPACE_ID = 2;
 const LOCK_SPACE_ID = 3;
 const FEES_SPACE_ID = 4;
+const PAUSE_SPACE_ID = 5;   // v2
+const UPGRADE_SPACE_ID = 6; // v2
+
+const UPGRADE_DELAY_MS: u64 = 48 * 3600 * 1000;      // an announced upgrade can't happen sooner than this
+const UPGRADE_WINDOW_MS: u64 = 7 * 24 * 3600 * 1000; // ...and must happen within this window after the delay
 
 const MAX_FEE_BPS: u32 = 300; // 3%
 const OWNER_SHARE_BPS: u32 = 1000; // 10% of the fee
@@ -39,6 +52,12 @@ function concat(a: Uint8Array, b: Uint8Array): Uint8Array {
   out.set(a, 0);
   out.set(b, a.length);
   return out;
+}
+
+function addChecked(a: u64, b: u64): u64 {
+  const r = a + b;
+  if (r < a) fail("overflow");
+  return r;
 }
 
 function mulDiv(a: u64, b: u64, c: u64): u64 {
@@ -112,7 +131,53 @@ export class Pool {
     () => new pool.fee_settings()
   );
 
+  pausedFlag: Storage.Obj<pool.bool_value> = new Storage.Obj(
+    this.contractId,
+    PAUSE_SPACE_ID,
+    pool.bool_value.decode,
+    pool.bool_value.encode,
+    () => new pool.bool_value(false)
+  );
+
+  upgrade: Storage.Obj<pool.upgrade_state> = new Storage.Obj(
+    this.contractId,
+    UPGRADE_SPACE_ID,
+    pool.upgrade_state.decode,
+    pool.upgrade_state.encode,
+    () => new pool.upgrade_state(0)
+  );
+
   // ---------- helpers ----------
+
+  // a token id must be a 25-byte Koinos address (checked before anything is stored or locked)
+  _token(t: Uint8Array | null): Uint8Array {
+    if (!t || t.length != 25) fail("invalid token");
+    return t!;
+  }
+
+  _address(a: Uint8Array | null, what: string): Uint8Array {
+    if (!a || a.length != 25) fail("invalid " + what);
+    return a!;
+  }
+
+  _notPaused(): void {
+    if (this.pausedFlag.get()!.value) fail("paused: swaps and deposits are stopped (withdrawals still work)");
+  }
+
+  _now(): u64 {
+    return System.getHeadInfo().head_block_time;
+  }
+
+  // true if the transaction carries a signature by this contract's own key
+  _signedByContractKey(): bool {
+    const tx = System.getTransaction();
+    if (tx.id.length == 0) return false;
+    for (let i = 0; i < tx.signatures.length; i++) {
+      const pub = System.recoverPublicKey(tx.signatures[i], tx.id);
+      if (pub && Arrays.equal(Crypto.addressFromPublicKey(pub), this.contractId)) return true;
+    }
+    return false;
+  }
 
   _enter(): void {
     if (this.lock.get()!.value != 0) fail("reentrancy");
@@ -135,6 +200,7 @@ export class Pool {
 
   // key for a pair, independent of argument order
   _key(t0: Uint8Array, t1: Uint8Array): Uint8Array {
+    if (t0.length != 25 || t1.length != 25) fail("invalid token");
     if (Arrays.equal(t0, t1)) fail("identical tokens");
     return lt(t0, t1) ? concat(t0, t1) : concat(t1, t0);
   }
@@ -195,6 +261,7 @@ export class Pool {
   create_pool(args: pool.create_pool_arguments): pool.empty_object {
     this._requireOwner();
     if (args.fee_bps == 0 || args.fee_bps > MAX_FEE_BPS) fail("fee must be between 1 and 300 bps");
+    this._token(args.token_a); this._token(args.token_b);
     const key = this._key(args.token_a!, args.token_b!);
     const existing = this.pools.get(key)!;
     if (existing.exists) fail("pool already exists");
@@ -237,7 +304,8 @@ export class Pool {
     // always go to fee_to, which only the owner can set.
     const o = this.owner.get()!;
     if (!o.value || o.value!.length == 0) fail("not initialized");
-    let to = args.to!;
+    const ta = this._token(args.token_a), tb = this._token(args.token_b);
+    let to = this._address(args.to, "to");
     if (!System.checkAuthority(authority.authorization_type.contract_call, o.value!)) {
       const fs = this.feeSettings.get()!;
       if (!fs.collector || fs.collector!.length == 0 || !fs.fee_to || fs.fee_to!.length == 0) fail("not authorized");
@@ -245,8 +313,8 @@ export class Pool {
       to = fs.fee_to!;
     }
     this._enter();
-    const key = this._key(args.token_a!, args.token_b!);
-    const p = this._getPool(args.token_a!, args.token_b!);
+    const key = this._key(ta, tb);
+    const p = this._getPool(ta, tb);
     const fa = p.owner_fees_a, fb = p.owner_fees_b;
     p.owner_fees_a = 0;
     p.owner_fees_b = 0;
@@ -257,6 +325,88 @@ export class Pool {
     return new pool.empty_object();
   }
 
+  // ---------- v2: pause and upgrade delay ----------
+
+  /**
+   * Owner only: pause (true) or resume (false) swaps and deposits. Withdrawals always work.
+   * @external
+   * @event pool.paused_event pool.paused_event
+   */
+  set_paused(args: pool.bool_value): pool.empty_object {
+    this._requireOwner();
+    this.pausedFlag.put(new pool.bool_value(args.value));
+    System.event("pool.paused_event", Protobuf.encode(new pool.paused_event(args.value), pool.paused_event.encode), []);
+    return new pool.empty_object();
+  }
+
+  /**
+   * @external
+   * @readonly
+   */
+  get_paused(): pool.bool_value {
+    return this.pausedFlag.get()!;
+  }
+
+  /**
+   * Owner only: announce a code upgrade. The contract key can upload new code only between 48 hours and
+   * 8 days after this (and the bot alerts on the event, so everyone can see it coming).
+   * @external
+   * @event pool.upgrade_event pool.upgrade_event
+   */
+  announce_upgrade(): pool.empty_object {
+    this._requireOwner();
+    const now = this._now();
+    this.upgrade.put(new pool.upgrade_state(now));
+    System.event("pool.upgrade_event",
+      Protobuf.encode(new pool.upgrade_event(now, now + UPGRADE_DELAY_MS, now + UPGRADE_DELAY_MS + UPGRADE_WINDOW_MS, false), pool.upgrade_event.encode), []);
+    return new pool.empty_object();
+  }
+
+  /**
+   * Owner only: cancel an announced upgrade.
+   * @external
+   * @event pool.upgrade_event pool.upgrade_event
+   */
+  cancel_upgrade(): pool.empty_object {
+    this._requireOwner();
+    this.upgrade.put(new pool.upgrade_state(0));
+    System.event("pool.upgrade_event", Protobuf.encode(new pool.upgrade_event(0, 0, 0, true), pool.upgrade_event.encode), []);
+    return new pool.empty_object();
+  }
+
+  /**
+   * @external
+   * @readonly
+   */
+  get_upgrade(): pool.upgrade_event {
+    const a = this.upgrade.get()!.announced_at;
+    return a == 0 ? new pool.upgrade_event(0, 0, 0, false) : new pool.upgrade_event(a, a + UPGRADE_DELAY_MS, a + UPGRADE_DELAY_MS + UPGRADE_WINDOW_MS, false);
+  }
+
+  /**
+   * Who may act for this contract's own address (uploaded with authorizes_call_contract and
+   * authorizes_upload_contract on).
+   * - contract_call: only this contract's own code (it pays out swaps, withdrawals and fee claims). A transfer
+   *   signed with the contract key, or started by any other contract, is refused.
+   * - upload_contract: the contract key's signature AND an upgrade announced 48 hours to 8 days ago.
+   * - anything else: refused.
+   * @external
+   */
+  authorize(args: authority.authorize_arguments): authority.authorize_result {
+    if (args.type == authority.authorization_type.contract_call) {
+      const ok = args.call != null && args.call!.caller.length > 0 && Arrays.equal(args.call!.caller, this.contractId);
+      return new authority.authorize_result(ok);
+    }
+    if (args.type == authority.authorization_type.contract_upload) {
+      const a = this.upgrade.get()!.announced_at;
+      if (a == 0) return new authority.authorize_result(false);
+      const now = this._now();
+      if (now < a + UPGRADE_DELAY_MS || now > a + UPGRADE_DELAY_MS + UPGRADE_WINDOW_MS) return new authority.authorize_result(false);
+      return new authority.authorize_result(this._signedByContractKey());
+    }
+    return new authority.authorize_result(false);
+  }
+
   // ---------- liquidity ----------
 
   /**
@@ -265,12 +415,16 @@ export class Pool {
    * @event pool.liquidity_event pool.liquidity_event
    */
   add_liquidity(args: pool.add_liquidity_arguments): pool.add_liquidity_result {
-    this._requireAuthority(args.from!);
+    const from = this._address(args.from, "from");
+    const ta = this._token(args.token_a), tb = this._token(args.token_b);
+    if (args.shares_to && args.shares_to!.length > 0 && args.shares_to!.length != 25) fail("invalid shares_to");
+    this._notPaused();
+    this._requireAuthority(from);
     this._enter();
-    const key = this._key(args.token_a!, args.token_b!);
-    const p = this._getPool(args.token_a!, args.token_b!);
+    const key = this._key(ta, tb);
+    const p = this._getPool(ta, tb);
     // map caller's a/b to the pool's sorted a/b
-    const sameOrder = Arrays.equal(args.token_a!, p.token_a!);
+    const sameOrder = Arrays.equal(ta, p.token_a!);
     let amountA = sameOrder ? args.amount_a : args.amount_b;
     let amountB = sameOrder ? args.amount_b : args.amount_a;
     if (amountA == 0 || amountB == 0) fail("amounts must be positive");
@@ -294,17 +448,17 @@ export class Pool {
     }
     if (minted == 0 || minted < args.min_shares) fail("not enough shares minted");
 
-    this._transfer(p.token_a!, args.from!, this.contractId, amountA);
-    this._transfer(p.token_b!, args.from!, this.contractId, amountB);
+    this._transfer(p.token_a!, from, this.contractId, amountA);
+    this._transfer(p.token_b!, from, this.contractId, amountB);
 
-    p.reserve_a += amountA;
-    p.reserve_b += amountB;
-    p.total_shares += minted;
+    p.reserve_a = addChecked(p.reserve_a, amountA);
+    p.reserve_b = addChecked(p.reserve_b, amountB);
+    p.total_shares = addChecked(p.total_shares, minted);
     this.pools.put(key, p);
     const holder = args.shares_to && args.shares_to!.length > 0 ? args.shares_to! : args.from!;
     const skey = concat(key, holder);
     const s = this.shares.get(skey)!;
-    s.value += minted;
+    s.value = addChecked(s.value, minted);
     this.shares.put(skey, s);
 
     System.event(
@@ -323,16 +477,19 @@ export class Pool {
    * @event pool.liquidity_event pool.liquidity_event
    */
   remove_liquidity(args: pool.remove_liquidity_arguments): pool.remove_liquidity_result {
-    this._requireAuthority(args.from!);
+    // never paused: liquidity providers can always leave
+    const from = this._address(args.from, "from");
+    const ta = this._token(args.token_a), tb = this._token(args.token_b);
+    this._requireAuthority(from);
     this._enter();
-    const key = this._key(args.token_a!, args.token_b!);
-    const p = this._getPool(args.token_a!, args.token_b!);
-    const skey = concat(key, args.from!);
+    const key = this._key(ta, tb);
+    const p = this._getPool(ta, tb);
+    const skey = concat(key, from);
     const s = this.shares.get(skey)!;
     if (args.shares == 0 || args.shares > s.value) fail("not enough shares");
     const outA = mulDiv(args.shares, p.reserve_a, p.total_shares);
     const outB = mulDiv(args.shares, p.reserve_b, p.total_shares);
-    const sameOrder = Arrays.equal(args.token_a!, p.token_a!);
+    const sameOrder = Arrays.equal(ta, p.token_a!);
     const minA = sameOrder ? args.min_a : args.min_b;
     const minB = sameOrder ? args.min_b : args.min_a;
     if (outA < minA || outB < minB) fail("below minimum amounts");
@@ -344,8 +501,8 @@ export class Pool {
     p.reserve_b -= outB;
     this.pools.put(key, p);
 
-    this._transfer(p.token_a!, this.contractId, args.from!, outA);
-    this._transfer(p.token_b!, this.contractId, args.from!, outB);
+    this._transfer(p.token_a!, this.contractId, from, outA);
+    this._transfer(p.token_b!, this.contractId, from, outB);
 
     System.event(
       "pool.liquidity_event",
@@ -389,39 +546,45 @@ export class Pool {
    * @event pool.swap_event pool.swap_event
    */
   swap(args: pool.swap_arguments): pool.uint64 {
-    this._requireAuthority(args.from!);
+    const from = this._address(args.from, "from");
+    const tin = this._token(args.token_in), tout = this._token(args.token_out);
+    if (args.receiver && args.receiver!.length > 0 && args.receiver!.length != 25) fail("invalid receiver");
+    this._notPaused();
+    this._requireAuthority(from);
     this._enter();
     if (args.amount_in == 0) fail("amount_in must be positive");
-    const key = this._key(args.token_in!, args.token_out!);
-    const p = this._getPool(args.token_in!, args.token_out!);
-    const inIsA = Arrays.equal(args.token_in!, p.token_a!);
+    const key = this._key(tin, tout);
+    const p = this._getPool(tin, tout);
+    const inIsA = Arrays.equal(tin, p.token_a!);
+    // the tokens moved are always the pool's own, in the direction the caller asked for
+    const tokenIn = inIsA ? p.token_a! : p.token_b!, tokenOut = inIsA ? p.token_b! : p.token_a!;
     const q = this._quote(p, inIsA, args.amount_in);
     const out = q[0], fee = q[1], ownerFee = q[2];
     if (out == 0) fail("amount too small");
     if (out >= (inIsA ? p.reserve_b : p.reserve_a)) fail("not enough liquidity");
     if (out < args.min_out) fail("below min_out");
-    const receiver = args.receiver && args.receiver!.length > 0 ? args.receiver! : args.from!;
+    const receiver = args.receiver && args.receiver!.length > 0 ? args.receiver! : from;
 
-    this._transfer(args.token_in!, args.from!, this.contractId, args.amount_in);
+    this._transfer(tokenIn, from, this.contractId, args.amount_in);
 
     // the LP part of the fee stays in the reserves; the owner part is set aside
     if (inIsA) {
-      p.reserve_a += args.amount_in - ownerFee;
+      p.reserve_a = addChecked(p.reserve_a, args.amount_in - ownerFee);
       p.reserve_b -= out;
-      p.owner_fees_a += ownerFee;
+      p.owner_fees_a = addChecked(p.owner_fees_a, ownerFee);
     } else {
-      p.reserve_b += args.amount_in - ownerFee;
+      p.reserve_b = addChecked(p.reserve_b, args.amount_in - ownerFee);
       p.reserve_a -= out;
-      p.owner_fees_b += ownerFee;
+      p.owner_fees_b = addChecked(p.owner_fees_b, ownerFee);
     }
     this.pools.put(key, p);
 
-    this._transfer(args.token_out!, this.contractId, receiver, out);
+    this._transfer(tokenOut, this.contractId, receiver, out);
 
     System.event(
       "pool.swap_event",
-      Protobuf.encode(new pool.swap_event(args.from, args.token_in, args.token_out, args.amount_in, out, fee, ownerFee), pool.swap_event.encode),
-      [args.from!, receiver]
+      Protobuf.encode(new pool.swap_event(from, tokenIn, tokenOut, args.amount_in, out, fee, ownerFee), pool.swap_event.encode),
+      [from, receiver]
     );
     this._sync(p);
     this._exit();
