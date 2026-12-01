@@ -1,7 +1,7 @@
 // Bot dashboard: reads the bot's heartbeat (bot-status branch). Read-only.
 (() => {
   const REPO = 'bawcejawn/A-Few-Pools';
-  const RAW = `https://raw.githubusercontent.com/${REPO}/bot-status/`;
+  const RAW = 'https://raw.githubusercontent.com/bawcejawn/A-Few-Pools-status/bot-status/'; // the bot's status lives in its own repo
   const $ = id => document.getElementById(id);
   const fmt = (x, d = 2) => x == null || isNaN(x) ? '—' : (+x).toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: Math.min(d, 2) });
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

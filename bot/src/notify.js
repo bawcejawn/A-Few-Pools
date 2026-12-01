@@ -1,7 +1,7 @@
 // Sends the bot's emails through GitHub: the bot fires a repository_dispatch event, and the
 // "Bot notifications" workflow posts it as an issue/comment from github-actions, which emails you.
-// Needs a GitHub token (config.github.token or env GITHUB_TOKEN) that can write to the repo's contents.
-// Without a token it just logs what it would have sent.
+// The events go to the separate STATUS repo (bawcejawn/A-Few-Pools-status), never to the code repo, so the bot's
+// token only needs (and should only have) access to that one repo. Without a token it just logs what it would send.
 const fs = require('fs');
 const path = require('path');
 
@@ -9,7 +9,7 @@ class Notifier {
   constructor(cfg, log, dataDir) {
     const g = cfg.github || {};
     this.token = g.token || process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '';
-    this.repo = g.repo || process.env.GITHUB_REPOSITORY || 'bawcejawn/A-Few-Pools';
+    this.repo = g.statusRepo || 'bawcejawn/A-Few-Pools-status';
     this.log = log;
     this.stateFile = path.join(dataDir, 'notify-state.json');
     try { this.state = JSON.parse(fs.readFileSync(this.stateFile, 'utf8')); } catch (e) { this.state = {}; }

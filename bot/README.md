@@ -58,9 +58,9 @@ It prints the **bot address** and saves its key in `bot.key`.
 ### 5. GitHub token (so the bot can email you)
 github.com → your picture → **Settings** → **Developer settings** → **Personal access tokens** → **Fine-grained tokens** → **Generate new token**:
 - Name: `a-few-pools bot`, expiration: 1 year
-- Repository access: **Only select repositories** → `A-Few-Pools`
+- Repository access: **Only select repositories** → `A-Few-Pools-status` (only that one; **never** `A-Few-Pools`)
 - Permissions → Repository → **Contents: Read and write** (nothing else)
-Copy the token into `config.json` → `github.token`. It only lets the bot post to this one repo.
+Copy the token into `config.json` → `github.token`. The bot's status and emails go to that separate repo, which has no code in it, so this token can't change the website or the bot.
 
 ### 6. Fund the bot, turn on the guard, back up
 1. Send **a few hundred KOIN** to the bot address from your wallet. (New KOIN arrives with little mana; it recharges over ~5 days, so fund early.)
