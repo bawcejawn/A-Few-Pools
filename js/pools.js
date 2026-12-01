@@ -785,13 +785,11 @@
       const old = hist.filter(x => Date.now() - new Date(x.at).getTime() >= 6.5 * 864e5).pop();
       const g7 = old && val(old.q.ra, old.q.rb, old.q.shares) ? now / val(old.q.ra, old.q.rb, old.q.shares) - 1 : null;
       const liq = poolUsd(p), kept = g0 != null && liq ? Math.max(0, g0) * liq / (1 + Math.max(0, g0)) : null;
-      const small = (raw, dec) => { const n = fromRaw(raw, dec); return n < 0.01 ? String(+n.toPrecision(2)) : fmt(n); };
-      const own = [BigInt(p.ofA || 0) > 0n ? small(p.ofA, T[p.A].dec) + ' ' + p.A : '', BigInt(p.ofB || 0) > 0n ? small(p.ofB, T[p.B].dec) + ' ' + p.B : ''].filter(Boolean).join(' + ') || '0';
       return `<tr><td>${esc(p.A)} / ${esc(p.B)}</td><td><span class="feeTag">${p.fee / 100}%</span></td><td>${liq ? usd(liq) : '—'}</td>
         <td>${g0 == null ? 'first snapshot pending' : `${pct(Math.max(0, g0))}${kept ? ` <span class="mute">(≈ ${usd(kept)})</span>` : ''}`}</td>
-        <td>${g7 == null ? (first ? 'after 7 days' : '—') : pct(Math.max(0, g7))}</td><td>${esc(own)}</td><td>${first ? esc(first.at.slice(0, 10)) : 'today'}</td></tr>`;
+        <td>${g7 == null ? (first ? 'after 7 days' : '—') : pct(Math.max(0, g7))}</td><td>${first ? esc(first.at.slice(0, 10)) : 'today'}</td></tr>`;
     });
-    $('stBody').innerHTML = rows.join('') || '<tr><td colspan="7" class="empty">No pools yet.</td></tr>';
+    $('stBody').innerHTML = rows.join('') || '<tr><td colspan="6" class="empty">No pools yet.</td></tr>';
   }
 
   function renderAll() { renderWallet(); renderPools(); fillSelects(); renderAdd(); renderRem(); renderFees(); try { paintStats(); } catch (e) { console.warn('stats', e); } if (window.AFP) for (const f of window.AFP.onRefresh) { try { f(); } catch (e) { console.warn(e); } } }
