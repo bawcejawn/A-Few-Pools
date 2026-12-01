@@ -169,3 +169,10 @@ html.appStandalone nav.siteNav{padding-top:calc(10px + env(safe-area-inset-top))
 .kvOpen{display:flex;align-items:center;justify-content:center;text-decoration:none}
 .kvNote{font-size:13.5px;color:var(--mute);margin:10px 0 0}
 @media (max-width:760px){.kvBox{align-items:flex-end;padding:0}.kvCard{width:100%;border-radius:20px 20px 0 0;padding-bottom:calc(18px + env(safe-area-inset-bottom))}.kvQr{width:200px}}
+
+/* wallet menu: connected addresses at the top (all sizes) */
+.navW .menu .mConn{display:flex;flex-direction:column;gap:4px;padding:6px 10px 8px;margin-bottom:4px;border-bottom:1px solid var(--line)}
+.navW .menu .mConn[hidden]{display:none}
+.navW .menu .mConn div{display:flex;justify-content:space-between;gap:12px;font-size:13.5px}
+.navW .menu .mConn span{color:var(--mute)}
+.navW .menu .mConn b{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:600}
