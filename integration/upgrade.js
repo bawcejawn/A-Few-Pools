@@ -32,6 +32,7 @@ const send = async (s, ops, rc = '1000000000') => {
 };
 
 async function main() {
+  await new LocalKoinos().startBlockProduction(); // run.js has exited: produce blocks for this test's transactions
   const owner = signerOf(D.owner), trader = signerOf(D.trader), stranger = signerOf(D.lp);
   const T = D.tokens; const A = T.tETH, B = T.tUSDT;
   const tok = (id, s) => new Contract({ id, abi: TOKEN_ABI, provider, signer: s });
