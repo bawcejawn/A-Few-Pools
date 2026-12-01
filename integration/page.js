@@ -148,9 +148,11 @@ async function main() {
   check('owner claims fees from the page', a !== 'KOIN' || claimed > 0n, { pool: key, koin: Number(claimed) / 1e8 });
 
   set(o.$('cA'), 'vUSDT'); set(o.$('cB'), 'vUSDC'); set(o.$('cFee'), '30');
+  set(o.$('cAmtA'), '100'); set(o.$('cAmtB'), '120'); // AB-006: the pool is created and filled in one transaction
   o.$('cGo').click();
   await waitFor(() => o.w.KP.pools.some(x => (x.A + x.B).includes('vUSDT') && (x.A + x.B).includes('vUSDC')), 90000, 'new pool');
-  check('owner creates a pool from the page (vUSDT/vUSDC 0.3%)', true);
+  const np = o.w.KP.pools.find(x => (x.A + x.B).includes('vUSDT') && (x.A + x.B).includes('vUSDC'));
+  check('owner creates a pool with its first deposit in one transaction (vUSDT/vUSDC 0.3%)', np && BigInt(np.total || 0) > 0n, np && { total: String(np.total) });
   const lpAddr = Signer.fromWif(D.lp).address;
   set(o.$('fsAddr'), lpAddr);
   o.$('fsGo').click();

@@ -277,6 +277,9 @@
 
   // ---------- swap ----------
   // ---------- liquidity ----------
+  // shares an empty pool mints for a first deposit of a and b (the contract: floor(sqrt(a*b)) - 1000 locked shares)
+  const isqrt = n => { if (n < 2n) return n; let x = n, y = (x + 1n) / 2n; while (y < x) { x = y; y = (x + n / x) / 2n; } return x; };
+  const firstShares = (a, b) => { const r = isqrt(a * b); return r > 1000n ? r - 1000n : 0n; };
   const selPool = () => { const [a, b] = ($('lPool').value || '/').split('/'); return findPool(a, b); };
   function addState() {
     const p = selPool(); if (!p) return null;
@@ -284,8 +287,10 @@
     const first = p.total === 0n;
     if (first) b = toRaw($('lB').value, T[p.B].dec);
     else { b = p.ra ? a * p.rb / p.ra : 0n; }
-    const minted = first ? 0n : (() => { const sA = a * p.total / p.ra, sB = b * p.total / p.rb; return sA < sB ? sA : sB; })();
-    return { p, a, b, first, minted, minShares: minted ? minted * (10000n - slipBps()) / 10000n : 1n };
+    const minted = first ? firstShares(a, b) : (() => { const sA = a * p.total / p.ra, sB = b * p.total / p.rb; return sA < sB ? sA : sB; })();
+    // first deposit: exactly what an EMPTY pool mints (sqrt(a*b) - 1000). If someone deposits first, far fewer
+    // shares would be minted and the transaction cancels instead of filling at their price.
+    return { p, a, b, first, minted, minShares: first ? minted : minted * (10000n - slipBps()) / 10000n };
   }
   function renderAdd() {
     $('lZTok').hidden = !zapOn();
@@ -316,6 +321,7 @@
     $('lInfo').innerHTML = s.a && s.b ? `<span>Your share of the pool</span><b>${fmt(share, 2)}%</b><span>Fee you earn on</span><b>${s.p.fee / 100 * 0.9}% of every trade (pool fee minus the 10% owner share), shared by LPs</b>` : '';
     let label = 'Add liquidity', ok = true;
     if (!s.a || !s.b) { label = 'Enter amounts'; ok = false; }
+    else if (s.first && !s.minShares) { label = 'First deposit too small'; ok = false; }
     else if (W.address && ((W.bal[s.p.A] || 0n) < s.a || (W.bal[s.p.B] || 0n) < s.b)) { label = 'Not enough balance'; ok = false; }
     else if (!W.address) label = 'Connect wallet';
     go.textContent = label; go.disabled = !ok || W.busy;
@@ -324,6 +330,11 @@
     if (zapOn()) return doZap();
     if (!(await ensureConnected())) return;
     const s = addState();
+    if (s.first) {
+      if (!s.minShares) throw new Error('First deposit too small: sqrt(amount A x amount B) must be above 1,000.');
+      const now = (await pool.functions.get_pool({ token_a: T[s.p.A].id, token_b: T[s.p.B].id })).result || {};
+      if (BigInt(now.total_shares || 0) > 0n) { await refresh(); throw new Error('Someone has deposited into this pool since the page loaded, so it is no longer empty. The page has been refreshed: check the price and try again.'); }
+    }
     const ok = await review({
       title: `Add liquidity to ${s.p.A}/${s.p.B}`, intro: s.first ? 'This is the first deposit: it sets the starting price. 1,000 tiny shares are locked forever (standard protection).' : 'Amounts follow the pool\'s current ratio.',
       rows: [[s.p.A, fmt(fromRaw(s.a, T[s.p.A].dec), 8)], [s.p.B, fmt(fromRaw(s.b, T[s.p.B].dec), 8)], ['Minimum shares', s.minShares.toString()]],
@@ -445,8 +456,20 @@
     for (const t of [A, B]) rows.push([t.sym, `${t.name && t.name !== t.sym ? esc(t.name) + ' · ' : ''}${t.dec} decimals · ${t.id}`]);
     const unknown = [A, B].filter(isNew);
     const warn = 'The fee is permanent.' + (unknown.length ? ` Check ${unknown.map(t => t.sym).join(' and ')} on koinosscan.com first: a token's own code runs on every swap and deposit, and anyone can make a token with any name.` : '');
-    if (!(await review({ title: `Create ${A.sym}/${B.sym} at ${fee / 100}%`, intro: 'After creating, add the first liquidity to set the price.', rows, warn }))) return;
-    await send([await op(pool, 'create_pool', { token_a: A.id, token_b: B.id, fee_bps: fee })], `Create pool ${A.sym}/${B.sym} ${fee / 100}%`);
+    const amtA = toRaw($('cAmtA').value, A.dec), amtB = toRaw($('cAmtB').value, B.dec);
+    if (!amtA || !amtB) throw new Error('Enter the first deposit for both tokens: the pool is created and filled in one transaction.');
+    const minShares = firstShares(amtA, amtB);
+    if (!minShares) throw new Error('First deposit too small: sqrt(amount A x amount B) must be above 1,000.');
+    rows.push(['First deposit', `${fmt(fromRaw(amtA, A.dec), 8)} ${A.sym} + ${fmt(fromRaw(amtB, B.dec), 8)} ${B.sym}`], ['Starting price', `1 ${A.sym} = ${fmt(fromRaw(amtB, B.dec) / fromRaw(amtA, A.dec), 8)} ${B.sym}`], ['Shares minted (exact)', minShares.toString()]);
+    if (!(await review({ title: `Create ${A.sym}/${B.sym} at ${fee / 100}% and add the first liquidity`, intro: 'One transaction: the pool is created and your deposit sets its price, so nobody can deposit first.', rows, warn }))) return;
+    for (const t of [A, B]) if (!plainAbis[t.id]) plainAbis[t.id] = JSON.parse(JSON.stringify(TOKEN_ABI)); // so the wallet can show the approves
+    await send([
+      await op(pool, 'create_pool', { token_a: A.id, token_b: B.id, fee_bps: fee }),
+      await op(new Contract({ id: A.id, abi: TOKEN_ABI, provider }), 'approve', { owner: W.address, spender: CONTRACT, value: amtA.toString() }),
+      await op(new Contract({ id: B.id, abi: TOKEN_ABI, provider }), 'approve', { owner: W.address, spender: CONTRACT, value: amtB.toString() }),
+      await op(pool, 'add_liquidity', { from: W.address, token_a: A.id, token_b: B.id, amount_a: amtA.toString(), amount_b: amtB.toString(), min_shares: minShares.toString() }),
+    ], `Create pool ${A.sym}/${B.sym} ${fee / 100}% with the first deposit`);
+    $('cAmtA').value = ''; $('cAmtB').value = '';
     const ta = addToken(A), tb = addToken(B);
     if (!CFG.pairs.some(([x, y]) => (x === ta.sym && y === tb.sym) || (x === tb.sym && y === ta.sym))) CFG.pairs.push([ta.sym, tb.sym]);
     $('cAx').value = ''; $('cBx').value = '';
@@ -661,6 +684,12 @@
     $('lGo').onclick = guarded(doAdd);
     $('rPct').oninput = renderRem; $('rGo').onclick = guarded(doRemove);
     $('cGo').onclick = guarded(doCreate);
+    // create form: show the market price and fill the second amount at it (the owner can still change it)
+    const cPrice = () => { const a = $('cA').value, b = $('cB').value; return MARKET[a] && MARKET[b] ? MARKET[a] / MARKET[b] : 0; };
+    const cFill = () => { const px = cPrice(); $('cPx').textContent = px ? fmt(px, 8) : '? (no market price: check it yourself)';
+      const x = parseFloat($('cAmtA').value); if (px && x > 0 && document.activeElement !== $('cAmtB')) $('cAmtB').value = (x * px).toFixed(8).replace(/\.?0+$/, ''); };
+    for (const id of ['cA', 'cB']) $(id).addEventListener('change', cFill);
+    $('cAmtA').addEventListener('input', cFill);
     $('fsGo').onclick = guarded(doFeeSettings);
     $('feeBody').onclick = e => { const b = e.target.closest('[data-claim]'); if (b) guarded(doClaim)(b.dataset.claim); };
     let saved = null; try { saved = localStorage.getItem('kc-wallet'); } catch (e) {}
