@@ -85,6 +85,7 @@
   }
   // tokens never used as a middle hop (config `routeAvoid`; the page test uses it for the local chain's KOIN, which has no approve)
   const AVOID = new Set(((window.POOLS_CONFIG_OVERRIDE || window.POOLS_CONFIG || {}).routeAvoid) || []);
+  const middleOk = id => !!(TOK.get(id) && TOK.get(id).listed);
   function paths(from, to, maxHops = 3) {
     const g = adj(), out = [];
     const walk = (at, seen, hops) => {
@@ -94,13 +95,16 @@
         for (const pool of pools) {
           const h = [...hops, { pool, from: at, to: nb }];
           if (nb === to) out.push({ hops: h });
-          else if (h.length < maxHops && !AVOID.has(nb)) walk(nb, new Set([...seen, nb]), h);
+          // a middle token's code runs inside the user's signed transaction: never route THROUGH an unlisted token
+          // (one the user picked as "pay" or "get" is shown with its full address and a warning instead)
+          else if (h.length < maxHops && !AVOID.has(nb) && middleOk(nb)) walk(nb, new Set([...seen, nb]), h);
         }
       }
     };
     walk(from, new Set([from]), []);
     return out;
   }
+  window.AFPSwapTest = { paths, addTok, setPools: p => { POOLS = p; } }; // for the routing tests only
   async function best(from, to, amt) {
     if (!amt || from === to) return null;
     buildPools();
@@ -264,7 +268,7 @@
     const unlisted = [FROM, TO, ...r.parts.flatMap(p => p.route.hops.map(h => h.to))].filter((v, i, a) => a.indexOf(v) === i).filter(id => !tok(id).listed);
     const warns = [];
     if (impact > 15) warns.push(`Price impact is ${A().fmt(impact, 1)}%: this trade is large for these pools and you'll get noticeably less than the market price.`);
-    if (unlisted.length) warns.push(`${unlisted.map(id => tok(id).sym).join(', ')} ${unlisted.length > 1 ? 'are' : 'is'} not on KoinDX's token list. Anyone can create a token with any name, and a token's own code runs during the swap. Only continue if you're sure of the address.`);
+    if (unlisted.length) warns.push(`${unlisted.map(id => `${tok(id).sym} (${id})`).join(', ')} ${unlisted.length > 1 ? 'are' : 'is'} not on KoinDX's token list. Anyone can create a token with any name, and a token's own code runs during the swap. Only continue if you're sure of the address.`);
     const ops = [], rows = [['You pay', `${fmtAmt(amt, FROM)} ${tok(FROM).sym}`]];
     const koinC = new Contract({ id: KOIN, abi: TOKEN_ABI, provider: A().provider });
     if (r.fee) {
