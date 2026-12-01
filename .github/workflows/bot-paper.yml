@@ -12,10 +12,7 @@ on:
         description: Runs left after this one (8 x 6h = 2 days)
         default: '0'
 
-permissions:
-  contents: write
-  actions: write
-  issues: write
+permissions: {}   # nothing by default; each job asks for only what it uses
 
 concurrency:
   group: bot-paper
@@ -24,10 +21,12 @@ concurrency:
 jobs:
   paper:
     runs-on: ubuntu-latest
+    permissions: { contents: write, actions: write }
     timeout-minutes: 355
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '20'
       - name: Install
@@ -47,6 +46,7 @@ jobs:
           node -e "const fs=require('fs');const l=fs.existsSync('data/ledger.jsonl')?fs.readFileSync('data/ledger.jsonl','utf8').trim().split('\n').filter(Boolean).length:0;console.log('ledger entries:',l)"
       - name: Save results to paper-results branch
         if: always()   # keep the data even if the run is cancelled or times out
+        env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
         run: |
           stamp=$(date -u +%Y%m%dT%H%MZ)
           mkdir -p /tmp/out && cp -r bot/data /tmp/out/$stamp
@@ -55,7 +55,7 @@ jobs:
           git fetch origin paper-results || true
           if git rev-parse --verify origin/paper-results >/dev/null 2>&1; then git checkout -B paper-results origin/paper-results; else git checkout --orphan paper-results && git rm -rf . -q; fi
           mkdir -p runs && cp -r /tmp/out/$stamp runs/
-          git add runs && git commit -qm "Paper run $stamp" && git push origin paper-results
+          git add runs && git commit -qm "Paper run $stamp" && git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" paper-results
       - name: Start the next run
         if: ${{ github.event.inputs.runs != '0' }}
         env:

@@ -9,9 +9,7 @@ on:
     - cron: '7,17,27,37,47,57 * * * *'   # every 10 min, off the busy top-of-hour slots
   workflow_dispatch:
 
-permissions:
-  issues: write
-  contents: read
+permissions: {}   # nothing by default; each job asks for only what it uses
 
 concurrency:
   group: opportunity-alerts
@@ -32,10 +30,12 @@ env:
 jobs:
   check:
     runs-on: ubuntu-latest
+    permissions: { contents: read, issues: write }
     timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '20'
       - name: Check opportunities and update alert issues

@@ -10,23 +10,22 @@ on:
       scout: { description: 'Send the pair scout now', type: boolean, default: false }
       dry: { description: 'Print the scout in the log instead of emailing it', type: boolean, default: false }
 
-permissions:
-  contents: write
-  issues: write
+permissions: {}   # nothing by default; each job asks for only what it uses
 
 concurrency: { group: pool-stats, cancel-in-progress: false }
 
 jobs:
   stats:
     runs-on: ubuntu-latest
+    permissions: { contents: write, issues: write }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: 20 }
-      - name: Get the stats branch
-        env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
+      - name: Get the stats branch (read-only; the token is only attached for the push)
         run: |
-          if git clone -q --depth 1 --branch stats "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" stats 2>/dev/null; then echo cloned; else mkdir stats && cd stats && git init -q -b stats && git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"; fi
+          if git clone -q --depth 1 --branch stats "https://github.com/${GITHUB_REPOSITORY}.git" stats 2>/dev/null; then echo cloned; else mkdir stats && cd stats && git init -q -b stats && git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"; fi
       - name: Snapshot (and scout on Mondays)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -38,7 +37,9 @@ jobs:
           node scripts/pool-stats.mjs
       - name: Save
         working-directory: stats
+        env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
         run: |
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           git config user.name "github-actions[bot]"; git config user.email "github-actions[bot]@users.noreply.github.com"
           git add -A; git commit -q -m "stats $(date -u +%F)" || exit 0
           git push -q origin stats

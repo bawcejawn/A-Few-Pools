@@ -11,23 +11,23 @@ on:
     inputs:
       budget: { description: 'Minutes to spend reading history', default: '12' }
 
-permissions:
-  contents: write
+permissions: {}   # nothing by default; each job asks for only what it uses
 
 concurrency: { group: token-holders, cancel-in-progress: false }
 
 jobs:
   holders:
     runs-on: ubuntu-latest
+    permissions: { contents: write }
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: 20 }
-      - name: Get the stats and progress branches
-        env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
+      - name: Get the stats and progress branches (read-only; the token is only attached for the push)
         run: |
-          url="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          url="https://github.com/${GITHUB_REPOSITORY}.git"
           if git clone -q --depth 1 --branch stats "$url" stats 2>/dev/null; then echo stats ok; else mkdir stats && cd stats && git init -q -b stats && git remote add origin "$url" && cd ..; fi
           if git clone -q --depth 1 --branch holders-state "$url" holders-state 2>/dev/null; then echo state ok; else mkdir holders-state && cd holders-state && git init -q -b holders-state && git remote add origin "$url" && cd ..; fi
       - name: Update holders
@@ -38,13 +38,17 @@ jobs:
       - name: Save progress (overwrites, no history)
         if: always()
         working-directory: holders-state
+        env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
         run: |
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           git config user.name "github-actions[bot]"; git config user.email "github-actions[bot]@users.noreply.github.com"
           git checkout -q --orphan fresh; git add -A; git commit -q -m "holder progress $(date -u +%FT%H)" || exit 0
           git push -q -f origin fresh:holders-state
       - name: Publish lists
         working-directory: stats
+        env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
         run: |
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           git config user.name "github-actions[bot]"; git config user.email "github-actions[bot]@users.noreply.github.com"
           git add -A; git commit -q -m "holders $(date -u +%FT%H)" || exit 0
           git pull -q --rebase origin stats 2>/dev/null || true
