@@ -119,15 +119,15 @@ html.appLock,html.appLock body{overflow:hidden}
   body[data-view] .tradeGrid{display:block}
   body[data-view] .tradeGrid>.panel{margin:0 0 14px}
   body[data-view=trade] :is(#stats,#list,#positions,#acts,.liqCell,.chartCell,.ownerCell,header){display:none!important}
-  body[data-view=earn] :is(#stats,#list,#acts,.swapCell,.chartCell,header){display:none!important}
+  body[data-view=liquidity] :is(#stats,#list,#acts,.swapCell,.chartCell,header){display:none!important}
   body[data-view=pools] :is(#positions,.swapCell,.liqCell,.ownerCell,.wallet){display:none!important}
-  body[data-view=trade] #trade,body[data-view=earn] #trade{padding-top:8px}
-  body[data-view=trade] .foot,body[data-view=earn] .foot{display:none}
-  body[data-view=earn] #positions{padding-top:4px}
+  body[data-view=trade] #trade,body[data-view=liquidity] #trade{padding-top:8px}
+  body[data-view=trade] .foot,body[data-view=liquidity] .foot{display:none}
+  body[data-view=liquidity] #positions{padding-top:4px}
   body[data-view=pools] #list{order:-1}
   body[data-view] header h1{display:none}
   #chTools{display:none}
-  body[data-view=trade] .top,body[data-view=earn] .top{padding-bottom:0}
+  body[data-view=trade] .top,body[data-view=liquidity] .top{padding-bottom:0}
   .appBanner{display:flex;align-items:center;gap:12px;margin:12px 14px 0;padding:12px 14px;border-radius:16px;background:linear-gradient(135deg,rgba(124,92,255,.2),rgba(95,123,255,.12));border:1px solid #3a3570}
   .appBanner[hidden]{display:none}
   .appBanner img{width:40px;height:40px;border-radius:10px;flex:none}

@@ -19,7 +19,7 @@
   const svg = p => `<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
   const I = {
     trade: svg('<path d="M7 7h11l-3-3"/><path d="M17 17H6l3 3"/>'),
-    earn: svg('<path d="M12 3s6 6.4 6 11a6 6 0 0 1-12 0c0-4.6 6-11 6-11z"/><path d="M12 11v6M9 14h6"/>'),
+    liquidity: svg('<path d="M12 3s6 6.4 6 11a6 6 0 0 1-12 0c0-4.6 6-11 6-11z"/><path d="M12 11v6M9 14h6"/>'),
     pools: svg('<circle cx="9" cy="13" r="5"/><circle cx="16" cy="8" r="3.5"/>'),
     route: svg('<circle cx="6" cy="18" r="2"/><circle cx="18" cy="6" r="2"/><path d="M8 18h6a3 3 0 0 0 0-6h-4a3 3 0 0 1 0-6h6"/>'),
     more: svg('<circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/>'),
@@ -39,7 +39,7 @@
   // ---------- bottom tab bar ----------
   const TABS = [
     ['trade', 'Trade', I.trade, './#trade'],
-    ['earn', 'Earn', I.earn, './#earn'],
+    ['liquidity', 'Liquidity', I.liquidity, './#liquidity'],
     ['pools', 'Pools', I.pools, './#pools'],
     ['route', 'Route', I.route, 'route.html'],
   ];
@@ -109,11 +109,11 @@
   document.addEventListener('click', e => { if (e.target.closest('.appInstallLink')) { e.preventDefault(); install(); } });
 
   // ---------- Pools page: one screen at a time on a phone ----------
-  const VIEWS = ['trade', 'earn', 'pools'];
+  const VIEWS = ['trade', 'liquidity', 'pools'];
   function viewFromHash() {
     const h = location.hash.replace('#', '');
     if (h === 'list' || h === 'stats' || h === 'charts' || h === 'acts') return 'pools';
-    if (h === 'positions' || h === 'liquidity') return 'earn';
+    if (h === 'positions' || h === 'earn') return 'liquidity'; // 'earn': links from the first app version
     return VIEWS.includes(h) ? h : 'trade';
   }
   function setView(v, scroll) {
@@ -126,7 +126,7 @@
     if (scroll === false) return;
     if (phone.matches) scrollTo(0, 0);
     else {
-      const el = v === 'earn' ? document.querySelector('.liqCell') : v === 'pools' ? $('list') : document.querySelector('.swapCell');
+      const el = v === 'liquidity' ? document.querySelector('.liqCell') : v === 'pools' ? $('list') : document.querySelector('.swapCell');
       if (el && location.hash) el.scrollIntoView({ block: 'start' });
     }
   }
@@ -154,7 +154,7 @@
       const sel = $('lPool');
       if (sel) { sel.value = a + '/' + c; sel.dispatchEvent(new Event('change')); }
       const add = document.querySelector('.liqCell .tabs [data-t=add]'); if (add) add.click();
-      location.hash = 'earn'; setView('earn');
+      location.hash = 'liquidity'; setView('liquidity');
       setTimeout(() => { const i = $('lA'); if (i) i.focus({ preventScroll: true }); }, 60);
     }
   });

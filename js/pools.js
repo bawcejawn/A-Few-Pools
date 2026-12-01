@@ -319,7 +319,7 @@
     $('lABal').textContent = W.address ? `Balance: ${fmt(fromRaw(W.bal[s.p.A] || 0n, T[s.p.A].dec), 6)}` : '';
     $('lBBal').textContent = W.address ? `Balance: ${fmt(fromRaw(W.bal[s.p.B] || 0n, T[s.p.B].dec), 6)}` : '';
     const share = s.minted && s.p.total ? Number(s.minted) / Number(s.p.total + s.minted) * 100 : (s.first ? 100 : 0);
-    $('lInfo').innerHTML = s.a && s.b ? `<span>Your share of the pool</span><b>${fmt(share, 2)}%</b><span>Fee you earn on</span><b>${s.p.fee / 100 * 0.9}% of every trade (pool fee minus the 10% owner share), shared by LPs</b>` : '';
+    $('lInfo').innerHTML = s.a && s.b ? `<span>Your share of the pool</span><b>${fmt(share, 2)}%</b><span>LP fee share on</span><b>${s.p.fee / 100 * 0.9}% of every trade (pool fee minus the 10% owner share), shared by LPs</b>` : '';
     let label = 'Add liquidity', ok = true;
     if (!s.a || !s.b) { label = 'Enter amounts'; ok = false; }
     else if (s.first && !s.minShares) { label = 'First deposit too small'; ok = false; }
@@ -534,7 +534,7 @@
       const base = location.origin + location.pathname.replace(/[^/]*$/, '');
       WC = new window.WalletConnectKoinos.WebWalletConnectKoinos({
         projectId: CFG.walletConnectProjectId,
-        metadata: { name: 'A Few Pools', description: 'Swap and earn fees on Koinos', url: base, icons: [base + 'img/logo-512.png'] },
+        metadata: { name: 'A Few Pools', description: 'Swap and provide liquidity on Koinos', url: base, icons: [base + 'img/logo-512.png'] },
         modalOptions: { explorerRecommendedWalletIds: 'NONE', enableExplorer: false },
       }, { autoDisconnect: false });
     }
@@ -647,9 +647,9 @@
       const A = byId(p.a), B = byId(p.b);
       const live = POOLS.find(x => T[x.A].id === p.a && T[x.B].id === p.b);
       return `<tr><td>${A ? A.sym : '?'} / ${B ? B.sym : '?'}</td><td><span class="feeTag">${p.fee / 100}%</span></td><td>${live ? usd(poolUsd(live)) : '—'}</td>
-        <td>${r7 == null ? 'after 7 days' : (r7 * 100).toFixed(3) + '%'}</td><td>${r7 == null ? '—' : ((Math.pow(1 + r7, 365 / 7) - 1) * 100).toFixed(1) + '%'}</td><td>${esc(firstAt.slice(0, 10))}</td></tr>`;
+        <td>${r7 == null ? 'after 7 days' : (r7 * 100).toFixed(3) + '%'}</td><td>${esc(firstAt.slice(0, 10))}</td></tr>`;
     });
-    $('stBody').innerHTML = rows.join('') || '<tr><td colspan="6" class="empty">No pools yet.</td></tr>';
+    $('stBody').innerHTML = rows.join('') || '<tr><td colspan="5" class="empty">No pools yet.</td></tr>';
   }
 
   function renderAll() { renderWallet(); renderPools(); fillSelects(); renderAdd(); renderRem(); renderFees(); if (window.AFP) for (const f of window.AFP.onRefresh) { try { f(); } catch (e) { console.warn(e); } } }

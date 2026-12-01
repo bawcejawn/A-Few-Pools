@@ -1,7 +1,7 @@
 {
   "name": "A Few Pools",
   "short_name": "A Few Pools",
-  "description": "Swap KOIN, vETH, vUSDT and vUSDC on Koinos and earn trading fees as a liquidity provider.",
+  "description": "Swap KOIN, vETH, vUSDT and vUSDC on Koinos, or add liquidity to fixed-fee pools.",
   "id": "/",
   "start_url": "./?source=app",
   "scope": "./",
@@ -20,7 +20,7 @@
   ],
   "shortcuts": [
     { "name": "Trade", "short_name": "Trade", "url": "./#trade", "icons": [{ "src": "img/icon-192.png", "sizes": "192x192" }] },
-    { "name": "Add liquidity", "short_name": "Earn", "url": "./#earn", "icons": [{ "src": "img/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Add liquidity", "short_name": "Liquidity", "url": "./#liquidity", "icons": [{ "src": "img/icon-192.png", "sizes": "192x192" }] },
     { "name": "Best route", "short_name": "Route", "url": "route.html", "icons": [{ "src": "img/icon-192.png", "sizes": "192x192" }] }
   ]
 }

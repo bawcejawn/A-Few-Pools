@@ -4,7 +4,7 @@
 //    The saved copy is only used when the network fails.
 //  - Only this site's own files are saved. Blockchain, price and wallet traffic (other hosts) is never touched.
 //  - Nothing is saved from a failed or redirected response, and nothing but GET requests.
-const CACHE = 'afp-v1';
+const CACHE = 'afp-v2';
 const SHELL = ['./', 'route.html', 'css/base.css', 'css/theme.css', 'css/app.css', 'js/site-nav.js', 'js/app.js', 'img/icon-192.png', 'img/logo-mark.svg'];
 
 self.addEventListener('install', e => {
