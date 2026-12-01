@@ -351,6 +351,13 @@
     closePicker(); schedule(); render();
   }
 
+  // "Trade" on a pool row: put that pool's two tokens in the swap. Only tokens from the site's own pool config.
+  window.AFPSwapSetPair = (symA, symB) => {
+    const T = window.AFP && A().T, a = T && T[symA] && T[symA].id, b = T && T[symB] && T[symB].id;
+    if (!a || !b || a === b) return;
+    FROM = a; TO = b; ROUTE = null; $('sIn').value = ''; $('sOut').value = ''; EDIT = 'in'; render();
+  };
+
   // ---------- start ----------
   document.addEventListener('DOMContentLoaded', () => {
     const ready = async () => {
