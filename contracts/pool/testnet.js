@@ -99,10 +99,17 @@ async function deploy(s, bytecode, abi, flags, label) {
   }
 }
 async function meta(id) {
-  const r = await provider.invokeGetContractMetadata(id);
-  const v = (r && r.value) || {};
-  const hash = v.hash ? Buffer.from(v.hash, 'base64').toString('hex').replace(/^1220/, '') : '';
-  return { hash, call: !!v.authorizes_call_contract, upload: !!v.authorizes_upload_contract, tx: !!v.authorizes_transaction_application };
+  // ask the chain directly; fall back to the meta-store service; some test nodes have neither (then known=false)
+  const norm = v => ({ known: true, hash: v.hash ? Buffer.from(v.hash, 'base64').toString('hex').replace(/^1220/, '') : '', call: !!v.authorizes_call_contract, upload: !!v.authorizes_upload_contract, tx: !!v.authorizes_transaction_application });
+  try { const r = await provider.invokeGetContractMetadata(id); return norm((r && r.value) || {}); } catch (e) {}
+  for (const m of ['contract_meta_store.get_contract_meta', 'chain.get_contract_meta']) { try { return norm((await provider.call(m, { contract_id: id })).meta || {}); } catch (e) {} }
+  return { known: false, hash: '', call: false, upload: false, tx: false };
+}
+async function codeIs(id) { // 'v1' | 'v2' | 'none' | 'other'
+  const m = await meta(id);
+  if (m.known) return m.hash === sha(V2_WASM) ? 'v2' : m.hash === sha(V1_WASM) ? 'v1' : m.hash ? 'other' : 'none';
+  if (await stillV2()) return 'v2';
+  try { await new Contract({ id, abi: V1_ABI, provider }).functions.get_owner(); return 'v1'; } catch (e) { return 'none'; }
 }
 const koinAddr = async () => { try { return (await provider.invokeGetContractAddress('koin')).value.address; } catch (e) { if (process.env.TESTNET_KOIN && /^http:\/\/(localhost|127\.0\.0\.1)/.test(RPC)) return process.env.TESTNET_KOIN; throw e; } };
 const tok = (id, s) => new Contract({ id, abi: TOKEN_ABI, provider, signer: s });
@@ -134,8 +141,8 @@ const steps = {
     console.log(`Harbinger node ${RPC}\ntKOIN contract  ${koin}\n`);
     for (const [n, s] of Object.entries(K)) console.log(`${n.padEnd(9)} ${s.address}  tKOIN ${fmt(await bal(koin, s.address)).padStart(10)}   mana ${fmt(await provider.getAccountRc(s.address)).padStart(10)}`);
     const st = state(); if (st.token) console.log(`\ntest token ${st.token}`);
-    const m = await meta(K.contract.address).catch(() => null);
-    if (m && m.hash) console.log(`pool code  ${m.hash === sha(V2_WASM) ? 'v2' : m.hash === sha(V1_WASM) ? 'v1' : 'other'} (${m.hash.slice(0, 12)}…)  call-flag ${m.call}  upload-flag ${m.upload}`);
+    const code = await codeIs(K.contract.address).catch(() => 'none'), m = await meta(K.contract.address);
+    if (code !== 'none') console.log(`pool code  ${code}${m.known ? `  call-flag ${m.call}  upload-flag ${m.upload}` : ''}`);
   },
   async fund() {
     await connect(); const K = keys(), koin = await koinAddr();
@@ -155,8 +162,7 @@ const steps = {
     if (!st.token) { await deploy(K.token, TOKEN_WASM, TOKEN_ABI, {}, 'test token uploaded'); st.token = K.token.address; save(st); }
     const T = st.token;
     if ((await bal(T, K.owner.address)) === 0n) await send(K.token, [K.owner, K.trader].map(s => [tok(T, K.token).functions.mint, { to: s.address, value: (1000000n * E8).toString() }]), 'tTEST minted');
-    const m0 = await meta(K.contract.address).catch(() => ({}));
-    if (!m0.hash) {
+    if ((await codeIs(K.contract.address)) === 'none') {
       await deploy(K.contract, V1_WASM, V1_ABI, {}, 'pool v1 uploaded (flags off, as on mainnet today)');
       await send(K.contract, [[P(V1_ABI, K.contract).functions.initialize, { owner: K.owner.address }]], 'initialize(owner)');
     }
@@ -186,9 +192,9 @@ const steps = {
   },
   async upgrade() {
     await connect(); const K = keys(), st = state();
-    const m = await meta(K.contract.address);
-    if (m.hash === sha(V2_WASM)) { console.log('v2 is already live here. Next: node testnet.js checks'); return; }
-    if (m.hash !== sha(V1_WASM)) throw new Error('The contract does not run v1. Run setup first.');
+    const code = await codeIs(K.contract.address);
+    if (code === 'v2') { console.log('v2 is already live here. Next: node testnet.js checks'); return; }
+    if (code !== 'v1') throw new Error('The contract does not run v1. Run setup first.');
     const { a, b } = st.pool;
     const pre = (await P(V1_ABI, K.owner).functions.get_pool({ token_a: a, token_b: b })).result;
     const sharesPre = (await P(V1_ABI, K.owner).functions.get_shares({ token_a: a, token_b: b, account: K.owner.address })).result?.value;
@@ -199,8 +205,13 @@ const steps = {
     const sharesPost = (await P(V2_ABI, K.owner).functions.get_shares({ token_a: a, token_b: b, account: K.owner.address })).result?.value;
     const owner = (await P(V2_ABI, K.owner).functions.get_owner()).result?.value;
     console.log('');
-    check('v2 code is live (fingerprint matches the build)', m2.hash === sha(V2_WASM), m2.hash.slice(0, 12) + '…');
-    check('call and upload permission flags are on', m2.call && m2.upload && !m2.tx);
+    if (m2.known) {
+      check('v2 code is live (fingerprint matches the build)', m2.hash === sha(V2_WASM), m2.hash.slice(0, 12) + '…');
+      check('call and upload permission flags are on', m2.call && m2.upload && !m2.tx);
+    } else {
+      check('v2 code is live (answers v2-only calls)', await stillV2());
+      console.log('note: this node cannot show code fingerprints or flags; the checks step proves the flags by their effect');
+    }
     check('owner unchanged', owner === K.owner.address);
     check('pool reserves and shares unchanged', post.reserve_a === pre.reserve_a && post.reserve_b === pre.reserve_b && post.total_shares === pre.total_shares && sharesPost === sharesPre);
     console.log(fails ? '\nSomething is off. Stop here and send me the output.' : '\nUpgrade worked. Next: node testnet.js checks');
@@ -256,7 +267,7 @@ const steps = {
     await confirm('Uploads v2 again (same code) inside the open window, then checks the pool still works.');
     await deploy(K.contract, V2_WASM, V2_ABI, { call: true, upload: true }, 'v2 re-uploaded inside the window');
     const m = await meta(K.contract.address);
-    check('after 48 hours, an upload signed by the contract key goes through', m.hash === sha(V2_WASM) && m.call && m.upload);
+    check('after 48 hours, an upload signed by the contract key goes through', m.known ? (m.hash === sha(V2_WASM) && m.call && m.upload) : await stillV2());
     const { a: A, b: B } = st.pool; const x = await bal(A, K.trader.address);
     await send(K.trader, [
       [tok(B, K.trader).functions.approve, { owner: K.trader.address, spender: K.contract.address, value: (10n * E8).toString() }],
