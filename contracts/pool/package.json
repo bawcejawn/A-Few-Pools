@@ -7,7 +7,7 @@
     "precompile": "koinos-precompiler-as .",
     "asbuild:release": "asc build/index.ts --config asconfig.json --target release",
     "build": "npm run precompile && npm run asbuild:release",
-    "test": "asp --config as-pect.config.js --as-config asconfig.test.json --no-logo assembly/__tests__/pool.spec.ts"
+    "test": "asp --config as-pect.config.js --as-config asconfig.test.json --no-logo assembly/__tests__/*.spec.ts"
   },
   "devDependencies": {
     "@as-covers/core": "^0.4.2",

@@ -191,7 +191,10 @@ input[type=range]{width:100%;accent-color:var(--up)}
         <div class="inrow" id="cAxRow" hidden><input id="cAx" placeholder="First token: paste its contract address (1...)" autocomplete="off" spellcheck="false" style="font-size:14px"></div>
         <div class="inrow" id="cBxRow" hidden><input id="cBx" placeholder="Second token: paste its contract address (1...)" autocomplete="off" spellcheck="false" style="font-size:14px"></div>
         <div class="hint">Pick "Other token…" to pool any Koinos token by its address. The page reads its symbol and decimals from the chain and shows them before you sign.</div></div>
-      <button class="btn wide" id="cGo" type="button">Create pool</button>
+      <div class="field"><label>First deposit (sets the starting price)</label>
+        <div class="inrow"><input id="cAmtA" inputmode="decimal" placeholder="Amount of the first token" autocomplete="off"><input id="cAmtB" inputmode="decimal" placeholder="Amount of the second token" autocomplete="off"></div>
+        <div class="hint">The pool is created and filled in <b>one</b> transaction, so nobody can deposit in between and set a different price. Use the market price (1 first token = <span id="cPx">?</span> second token).</div></div>
+      <button class="btn wide" id="cGo" type="button">Create pool and add the first liquidity</button>
       <h3 class="sub">Auto-claim by the bot</h3>
       <p class="status" style="margin:0 0 6px">Let the bot claim your 10% and put it back to work. The bot can only send fees to the address below, which only you can change.</p>
       <div class="field"><label for="fsAddr">Bot address (collector and fee destination)</label><div class="inrow"><input id="fsAddr" placeholder="1..." autocomplete="off" style="font-size:14px"></div><div class="hint"><span id="fsNow"></span></div></div>
@@ -243,8 +246,8 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/loopcore.js?v=1"></script>
 <script src="js/pools-config.js?v=202611301720"></script>
 <script src="js/terms-gate.js?v=202611301700"></script>
-<script src="js/pools.js?v=202612010400"></script>
-<script src="js/swap.js?v=202612010500"></script>
+<script src="js/pools.js?v=202612010700"></script>
+<script src="js/swap.js?v=202612010700"></script>
 <script src="js/official-tokens.js?v=202611301710"></script>
 <script src="js/eth-abi.js?v=202611301800"></script>
 <script src="js/eth-swap.js?v=202612010400"></script>
