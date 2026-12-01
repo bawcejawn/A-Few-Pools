@@ -1,0 +1,109 @@
+// Verified bot update (AB-007). Installs ONE specific commit of the repo, and only if the downloaded zip's
+// SHA-256 matches the value you paste in. Never touches bot.key, config.json, any *.key file, data or backups.
+//
+//   update-bot.bat <40-character commit id> <64-character sha256>
+//
+// What it copies: the bot folder, plus the three files outside it that the bot loads (js/abi.js,
+// js/loopcore.js, contracts/pool/build/pool-abi.json). Then `npm ci --ignore-scripts` (exact versions from the
+// lockfile, no install scripts). Stop the bot first.
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const crypto = require('crypto');
+const https = require('https');
+const { execFileSync } = require('child_process');
+
+const REPO = 'bawcejawn/A-Few-Pools';
+const OUTSIDE = ['js/abi.js', 'js/loopcore.js', 'contracts/pool/build/pool-abi.json'];
+// never copied from the download, never overwritten, never deleted
+const KEEP = /(^|[\\/])(bot\.key|config\.json|[^\\/]*\.key|STOP|bot\.lock)$|(^|[\\/])(data|backups|node_modules)([\\/]|$)/i;
+
+const isCommit = s => /^[0-9a-f]{40}$/.test(String(s || ''));
+const isSha256 = s => /^[0-9a-fA-F]{64}$/.test(String(s || ''));
+const sha256 = buf => crypto.createHash('sha256').update(buf).digest('hex');
+
+// refuse unless the bytes are exactly the ones the owner approved
+function verify(buf, expected) {
+  if (!isSha256(expected)) throw new Error('the SHA-256 must be 64 hexadecimal characters');
+  const got = sha256(buf);
+  if (got !== expected.toLowerCase()) throw new Error(`REFUSED: the download's SHA-256 is ${got}, not the ${expected.toLowerCase()} you approved. Nothing was installed.`);
+  return got;
+}
+
+function download(url, redirects = 5) {
+  return new Promise((resolve, reject) => {
+    https.get(url, { headers: { 'user-agent': 'a-few-pools-updater' } }, res => {
+      if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && redirects > 0) {
+        res.resume();
+        const next = new URL(res.headers.location, url);
+        if (next.protocol !== 'https:' || !/(^|\.)github(usercontent)?\.com$/.test(next.hostname)) return reject(new Error('refused redirect to ' + next.hostname));
+        return resolve(download(next.href, redirects - 1));
+      }
+      if (res.statusCode !== 200) { res.resume(); return reject(new Error('download failed: HTTP ' + res.statusCode)); }
+      const parts = []; res.on('data', c => parts.push(c)); res.on('end', () => resolve(Buffer.concat(parts))); res.on('error', reject);
+    }).on('error', reject);
+  });
+}
+
+// every file to install: [relative path in the repo, absolute destination]
+function plan(srcRoot, installRoot) {
+  const out = [];
+  const walk = rel => {
+    for (const e of fs.readdirSync(path.join(srcRoot, rel), { withFileTypes: true })) {
+      const r = path.posix.join(rel, e.name);
+      if (KEEP.test(r)) continue;
+      if (e.isDirectory()) walk(r); else if (e.isFile()) out.push([r, path.join(installRoot, ...r.split('/'))]);
+    }
+  };
+  walk('bot');
+  for (const r of OUTSIDE) if (fs.existsSync(path.join(srcRoot, r))) out.push([r, path.join(installRoot, ...r.split('/'))]);
+  return out;
+}
+
+function botRunning(botDir) {
+  try {
+    const l = JSON.parse(fs.readFileSync(path.join(botDir, 'data', 'bot.lock'), 'utf8'));
+    if (l.pid) { try { process.kill(l.pid, 0); return l.pid; } catch (e) { return e.code === 'EPERM' ? l.pid : 0; } }
+  } catch (e) {}
+  return 0;
+}
+
+async function main(argv) {
+  const [commit, expected] = argv;
+  if (!isCommit(commit) || !isSha256(expected)) {
+    console.log('Usage: update-bot.bat <40-character commit id> <64-character sha256>\nBoth values come from the release notes in the chat. Nothing was changed.');
+    process.exitCode = 1; return;
+  }
+  const botDir = path.join(__dirname, '..');
+  const installRoot = path.join(botDir, '..');
+  const pid = botRunning(botDir);
+  if (pid) { console.log(`The bot is running (PID ${pid}). Stop it first (stop-bot.bat, then close its window). Nothing was changed.`); process.exitCode = 1; return; }
+
+  console.log(`Downloading commit ${commit} ...`);
+  const zip = await download(`https://codeload.github.com/${REPO}/zip/${commit}`);
+  const got = verify(zip, expected);
+  console.log(`SHA-256 matches: ${got}`);
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'afp-update-'));
+  try {
+    const zf = path.join(tmp, 'release.zip');
+    fs.writeFileSync(zf, zip);
+    const out = path.join(tmp, 'x');
+    execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', `Expand-Archive -LiteralPath '${zf}' -DestinationPath '${out}' -Force`], { stdio: 'inherit' });
+    const top = fs.readdirSync(out).map(n => path.join(out, n)).filter(p => fs.statSync(p).isDirectory());
+    if (top.length !== 1) throw new Error('unexpected zip layout');
+    const files = plan(top[0], installRoot);
+    if (!files.some(([r]) => r === 'bot/src/bot.js')) throw new Error('the download has no bot/src/bot.js; nothing was installed');
+    for (const [r, dest] of files) { fs.mkdirSync(path.dirname(dest), { recursive: true }); fs.copyFileSync(path.join(top[0], ...r.split('/')), dest); }
+    console.log(`Installed ${files.length} files. Your bot.key, config.json, data and backups were not touched.`);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+
+  console.log('Installing the exact package versions (no install scripts) ...');
+  execFileSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: botDir, stdio: 'inherit', shell: process.platform === 'win32' });
+  fs.mkdirSync(path.join(botDir, 'data'), { recursive: true });
+  fs.writeFileSync(path.join(botDir, 'data', 'installed.json'), JSON.stringify({ commit, sha256: got, at: new Date().toISOString() }, null, 2));
+  console.log(`Done. Installed commit ${commit}. Start the bot again with start-bot.bat`);
+}
+
+if (require.main === module) main(process.argv.slice(2)).catch(e => { console.log('Update failed: ' + e.message); process.exitCode = 1; });
+module.exports = { verify, plan, isCommit, isSha256, sha256, KEEP, OUTSIDE };

@@ -111,8 +111,9 @@ After you've looked at the first live trades, send the rest of the KOIN to the b
 |---|---|
 | Stop trading now | `stop-bot.bat` (resume: `resume-bot.bat`) |
 | Pause from your phone | dashboard → **Pause or resume the bot** (edit `pause.json` on the `bot-control` branch on github.com: `"paused": true` or `false`) |
-| See how it's doing | https://bawcejawn.github.io/A-Few-Pools/bot.html |
+| See how it's doing | https://afewpools.com/bot.html |
 | Restore after a PC failure | install Node + repo again, drag the `.kcbak` onto `restore-bot.bat` |
+| Update the bot | stop it, then `.\update-bot.bat <commit id> <sha256>` with the two values from the release notes. It installs only that exact commit and only if the download's SHA-256 matches; `bot.key`, `config.json`, `data` and `backups` are never touched |
 
 ## Settings reference (`config.json`)
 
