@@ -25,6 +25,8 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: '20' }
+      - name: Vendored libraries match their pinned hashes
+        run: sha256sum -c vendor/SHA256SUMS
       - run: node --test tests/site/*.test.js
   eth-swap:
     # the Ethereum swap tab's transactions must be byte-identical to Uniswap's official SDK output
