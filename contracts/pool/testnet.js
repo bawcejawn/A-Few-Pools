@@ -106,6 +106,12 @@ async function meta(id) {
 }
 const koinAddr = async () => { try { return (await provider.invokeGetContractAddress('koin')).value.address; } catch (e) { if (process.env.TESTNET_KOIN && /^http:\/\/(localhost|127\.0\.0\.1)/.test(RPC)) return process.env.TESTNET_KOIN; throw e; } };
 const tok = (id, s) => new Contract({ id, abi: TOKEN_ABI, provider, signer: s });
+// Harbinger and mainnet KOIN have approve; an old local test chain's KOIN does not (then the signed call is enough)
+const hasApprove = {};
+async function approve(id, s, spender, value) {
+  if (hasApprove[id] === undefined) { try { await tok(id, s).functions.allowance({ owner: s.address, spender }); hasApprove[id] = true; } catch (e) { hasApprove[id] = false; } }
+  return hasApprove[id] ? [[tok(id, s).functions.approve, { owner: s.address, spender, value }]] : [];
+}
 const bal = async (id, who) => BigInt((await tok(id).functions.balance_of({ owner: who })).result?.value || 0);
 const P = (abi, s) => new Contract({ id: keys().contract.address, abi, provider, signer: s });
 let fails = 0;
@@ -158,7 +164,7 @@ const steps = {
     if (!st.pool) {
       await send(K.owner, [[pv1.functions.create_pool, { token_a: A, token_b: B, fee_bps: 100 }]], 'create_pool tKOIN/tTEST 1%');
       await send(K.owner, [
-        [tok(A, K.owner).functions.approve, { owner: K.owner.address, spender: K.contract.address, value: (10n * E8).toString() }],
+        ...(await approve(A, K.owner, K.contract.address, (10n * E8).toString())),
         [tok(B, K.owner).functions.approve, { owner: K.owner.address, spender: K.contract.address, value: (10000n * E8).toString() }],
         [pv1.functions.add_liquidity, { from: K.owner.address, token_a: A, token_b: B, amount_a: (10n * E8).toString(), amount_b: (10000n * E8).toString(), min_shares: '1' }],
       ], 'first liquidity: 10 tKOIN + 10,000 tTEST');
