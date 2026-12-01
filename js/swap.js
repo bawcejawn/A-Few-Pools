@@ -354,10 +354,15 @@
       await loadTokens(); buildPools();
       const vusdt = [...TOK.values()].find(t => t.sym === 'vUSDT');
       TO = TO || (vusdt ? vusdt.id : null);
-      // pre-filled from the Best route page: ./?from=<token>&to=<token>&amount=<n>
-      const q = new URLSearchParams(location.search), qf = q.get('from') && normId(q.get('from')), qt = q.get('to') && normId(q.get('to'));
-      if (qf && TOK.has(qf)) FROM = qf;
-      if (qt && TOK.has(qt) && qt !== FROM) TO = qt;
+      // pre-filled from the Best route page: ./?from=<token>&to=<token>&amount=<n>. A link may only pre-select tokens
+      // on the official list (Tokens page); anything else is ignored, so a link can't steer a swap into a strange token.
+      const official = id => !!(window.OFFICIAL_TOKENS && window.OFFICIAL_TOKENS.isOfficial('koinos', id));
+      const q = new URLSearchParams(location.search);
+      const qf = q.get('from') && normId(q.get('from')), qt = q.get('to') && normId(q.get('to'));
+      if (qf && !official(qf)) console.warn('ignored ?from= (not an official token)');
+      if (qt && !official(qt)) console.warn('ignored ?to= (not an official token)');
+      if (qf && official(qf) && TOK.has(qf)) FROM = qf;
+      if (qt && official(qt) && TOK.has(qt) && qt !== FROM) TO = qt;
       if (+q.get('amount') > 0) { $('sIn').value = q.get('amount'); schedule(); }
       if (qf || qt) setTimeout(() => $('sIn').closest('.panel, section, div').scrollIntoView({ behavior: 'smooth', block: 'center' }), 300);
       render();
