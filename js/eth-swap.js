@@ -134,8 +134,9 @@
     if (q.fee > 0n) {
       if (ethIn) p.add(CMD.TRANSFER, [ZERO, feeTo, q.fee]);
       else {
-        p.add(CMD.V3_SWAP_EXACT_IN, [ADDRESS_THIS, q.fee, 0n, v3path(q.from === 'vKOIN' ? ['vKOIN', 'ETH'] : [q.from, 'ETH']), true]);
-        p.add(CMD.UNWRAP_WETH, [feeTo, 0n]);
+        // the fee's own conversion to ETH has a minimum too (the quoted fee minus slippage), so it can't be sandwiched
+        p.add(CMD.V3_SWAP_EXACT_IN, [ADDRESS_THIS, q.fee, q.feeMin || 0n, v3path(q.from === 'vKOIN' ? ['vKOIN', 'ETH'] : [q.from, 'ETH']), true]);
+        p.add(CMD.UNWRAP_WETH, [feeTo, q.feeMin || 0n]);
       }
     }
     // 2) the swap, leg by leg; money between legs stays in the router
@@ -316,6 +317,10 @@
         step(`Step 2 of 3: let Uniswap's router use exactly ${fmt(amt, T[FROM].dec)} ${FROM} for the next 30 minutes. Confirm in MetaMask…`);
         failed(await sendTx(C.PERMIT2, AB.call(SEL.p2approve, ['address', 'address', 'uint160', 'uint48'], [tok, C.UR, amt, now + 1800])), 'The Permit2 approval');
       }
+    }
+    if (!ethIn) {
+      if (!(q.feeEth > 0n)) throw new Error('Could not price the 0.1% fee in ETH right now. Nothing was sent; try again in a minute.');
+      q.feeMin = q.feeEth * (10000n - slipBps()) / 10000n; // the fee leg's minimum, with the same slippage as the swap
     }
     const plan = buildPlan(q, min, CFG.ethFeeTo);
     const deadline = Math.floor(Date.now() / 1000) + 1200;
