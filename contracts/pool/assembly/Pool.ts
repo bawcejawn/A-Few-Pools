@@ -5,6 +5,8 @@
 // - Only the owner can create pools. Each pool's fee is fixed forever at creation (max 3%).
 // - The owner keeps owner_share_bps of every fee (10% of the fee); the rest stays in the pool for liquidity providers.
 // - Anyone can trade, add liquidity and remove their own liquidity. No function lets anyone take other people's deposits.
+//   NOTE: this version has no authorize override, so the key of this contract's own address (the contract key) can
+//   still replace the code and sign token transfers out of the contract directly. The next version closes that.
 // - Users approve this contract on the token first (exact amount), like on KoinDX.
 // v2 (audit fixes):
 // - authorize(): the contract key can no longer move the pool's tokens. A transfer out of the pool is only accepted

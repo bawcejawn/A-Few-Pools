@@ -1,10 +1,11 @@
-// Terms gate: before a wallet connects (every time) and before the first transaction of a page visit,
-// the user must tick "I agree" to the Terms of Use. Nothing is sent anywhere; the date of agreement is kept
+// Terms gate: before a wallet connects (every time) the user must tick "I agree" to the Terms of Use. Transactions
+// only ask if this browser has never agreed to the current version. Nothing is sent anywhere; the date of agreement is kept
 // in this browser only.
 (() => {
-  const VERSION = '1.3';
+  const VERSION = '1.4';
   const KEY = 'afp-terms';
   let agreedThisVisit = false;
+  const agreedBefore = () => { try { return (JSON.parse(localStorage.getItem(KEY) || 'null') || {}).version === VERSION; } catch (e) { return false; } };
 
   const css = `
 .tg-back{position:fixed;inset:0;background:rgba(5,6,8,.72);display:flex;align-items:center;justify-content:center;z-index:9999;padding:16px}
@@ -34,7 +35,7 @@
         <ul>
           <li>The site never holds your keys or tokens. Every transaction is signed by you in your own wallet and runs on the blockchain, not on this website, and the contracts can be used without it.</li>
           <li>Nothing here is financial advice. Trading and providing liquidity can lose some or all of your money, and transactions generally can't be reversed.</li>
-          <li>The pool contract is unaudited and can be upgraded by its operator, who also earns a share of pool fees and runs an automated trading bot on these markets. Swaps that don't use A Few Pools, including all Ethereum swaps, pay a 0.1% aggregator fee (0.1% of what you pay), shown before you sign.</li>
+          <li>Until a planned upgrade, the pool contract's key (held offline by the operator) can replace its code and move the tokens it holds directly. The operator also earns a share of pool fees and runs an automated trading bot on these markets. Swaps that don't use A Few Pools, including all Ethereum swaps, pay a 0.1% aggregator fee (0.1% of what you pay), shown before you sign.</li>
           <li>You use the site at your own risk; the operator's liability is limited, and disputes go to individual arbitration under South Carolina law, with no class actions or jury trials.</li>
           <li>You are 18 or older, not subject to sanctions, and using the site lawfully where you are.</li>
         </ul>
@@ -62,7 +63,8 @@
     version: VERSION,
     // every wallet connection asks again
     connect: () => ask(),
-    // first transaction of a visit (e.g. an address remembered from last time) asks once
-    beforeSend: () => (agreedThisVisit ? Promise.resolve(true) : ask()),
+    // before a transaction: no question if the user already agreed to THIS version (when connecting, this visit or
+    // earlier in this browser); otherwise it asks. Callers treat a missing gate as "not agreed".
+    beforeSend: () => (agreedThisVisit || agreedBefore() ? Promise.resolve(true) : ask()),
   };
 })();

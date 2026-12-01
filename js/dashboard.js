@@ -5,7 +5,9 @@
   const $ = id => document.getElementById(id);
   const fmt = (x, d = 2) => x == null || isNaN(x) ? '—' : (+x).toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: Math.min(d, 2) });
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const tile = (v, l) => `<div class="tile"><b>${v}</b><span>${esc(l)}</span></div>`;
+  // every value is escaped, and counts must be numbers: the status file is outside data, never page code
+  const tile = (v, l) => `<div class="tile"><b>${esc(v)}</b><span>${esc(l)}</span></div>`;
+  const count = x => (typeof x === 'number' && isFinite(x) ? x.toLocaleString() : '—');
   const ago = ms => { const m = Math.round(ms / 60e3); return m < 60 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
 
   // Pause/resume are owner tools: shown only after the owner wallet signs in with Kondor. (The real lock is on
@@ -41,16 +43,16 @@
     $('stateLine').className = 'state ' + cls; $('stateLine').textContent = text;
     // only the kind of node is shown, never its address
     const kind = s.node ? (s.node.kind || (/127\.0\.0\.1|localhost/.test(s.node.url || '') ? 'local node' : 'public node')) : '';
-    $('stateNote').textContent = `Reports every 30 minutes. ${s.node ? `Connected to its ${kind}, at block ${s.node.height.toLocaleString()}` : 'Node unknown'}.`;
-    $('hState').textContent = text.split(':')[0]; $('hAge').textContent = ago(age); $('hMode').textContent = s.mode;
+    $('stateNote').textContent = `Reports every 30 minutes. ${s.node ? `Connected to its ${kind}, at block ${count(s.node.height)}` : 'Node unknown'}.`;
+    $('hState').textContent = text.split(':')[0]; $('hAge').textContent = ago(age); $('hMode').textContent = String(s.mode || '');
   }
   function renderNow(s) {
     $('now').innerHTML = [tile(fmt(s.koin), 'KOIN in the bot'), tile(fmt(s.vhp), 'VHP waiting to send'), tile(fmt(s.mana), 'Mana (KOIN)'),
       tile(fmt(s.totals && s.totals.extraVhpVsBurn), 'Extra VHP vs burning (since start)'), tile(fmt(s.totals && s.totals.loopProfitKoin, 4), 'Loop profit KOIN (since start)'),
-      tile(s.totals ? s.totals.errors : '—', 'Errors since start')].join('');
+      tile(count(s.totals && s.totals.errors), 'Errors since start')].join('');
     const t = s.today || {};
-    $('day').innerHTML = [tile(t.buys ?? '—', 'VHP buys'), tile(fmt(t.koinOnVhp), 'KOIN spent on VHP'), tile('+' + fmt(t.extraVhp), 'VHP gained vs burning'),
-      tile(fmt(t.vhpSent), 'VHP sent to producer'), tile(t.loops ?? '—', 'Loops'), tile('+' + fmt(t.loopProfit, 4), 'Loop profit KOIN')].join('');
+    $('day').innerHTML = [tile(count(t.buys), 'VHP buys'), tile(fmt(t.koinOnVhp), 'KOIN spent on VHP'), tile('+' + fmt(t.extraVhp), 'VHP gained vs burning'),
+      tile(fmt(t.vhpSent), 'VHP sent to producer'), tile(count(t.loops), 'Loops'), tile('+' + fmt(t.loopProfit, 4), 'Loop profit KOIN')].join('');
   }
   function renderSpark(h) {
     const pts = h.filter(x => x.koin != null);

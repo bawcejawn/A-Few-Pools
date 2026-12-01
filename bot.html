@@ -5,11 +5,31 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https://api.koinos.io https://api.koinosblocks.com https://raw.githubusercontent.com https://api.github.com; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'; upgrade-insecure-requests">
 <link rel="icon" type="image/svg+xml" href="img/favicon.svg">
 <link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
-<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
-<meta property="og:image" content="https://afewpools.com/img/logo-512.png">
 <meta name="theme-color" content="#0c0e13">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Bot dashboard · A Few Pools</title>
+<meta name="description" content="Live status of the A Few Pools trading bot.">
+<link rel="canonical" href="https://afewpools.com/bot.html">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="A Few Pools">
+<meta name="application-name" content="A Few Pools">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="A Few Pools">
+<meta property="og:title" content="Bot dashboard · A Few Pools">
+<meta property="og:description" content="Live status of the A Few Pools trading bot.">
+<meta property="og:url" content="https://afewpools.com/bot.html">
+<meta property="og:image" content="https://afewpools.com/img/social-card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Bot dashboard · A Few Pools">
+<meta name="twitter:description" content="Live status of the A Few Pools trading bot.">
+<meta name="twitter:image" content="https://afewpools.com/img/social-card.png">
+<meta name="robots" content="noindex">
 <meta name="robots" content="noindex">
 <link rel="stylesheet" href="css/base.css?v=1">
 <style>
@@ -26,9 +46,11 @@ svg.spark{width:100%;height:120px;display:block}
 .linkish{background:none;border:0;padding:0;color:var(--mute,#8a909c);font:inherit;text-decoration:underline;cursor:pointer}
 </style>
 <link rel="stylesheet" href="css/theme.css?v=202611301000">
+<link rel="stylesheet" href="css/app.css?v=202612012300">
 </head>
 <body>
-<script src="js/site-nav.js?v=202611302100"></script>
+<script src="js/site-nav.js?v=202612012300"></script>
+<script src="js/app.js?v=202612012300"></script>
 <div class="top"><header>
   <h1>Bot dashboard<small>Live status of the A Few Pools trading bot</small></h1>
   <div class="stat"><b id="hState">—</b><span>Status</span></div>
@@ -72,6 +94,6 @@ svg.spark{width:100%;height:120px;display:block}
 <script src="vendor/kondor-js-0.4.3.min.js"></script>
 <script src="js/poolabi.js?v=202611301000"></script>
 <script src="js/pools-config.js?v=202611301720"></script>
-<script src="js/dashboard.js?v=202612010600"></script>
+<script src="js/dashboard.js?v=202612010010"></script>
 </body>
 </html>

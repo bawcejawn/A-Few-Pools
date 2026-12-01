@@ -1,0 +1,2 @@
+# vendored libraries are pinned by hash: never let a checkout change their line endings
+vendor/* -text

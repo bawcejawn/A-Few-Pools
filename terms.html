@@ -5,12 +5,30 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' ; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'; upgrade-insecure-requests">
 <link rel="icon" type="image/svg+xml" href="img/favicon.svg">
 <link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
-<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
-<meta property="og:image" content="https://afewpools.com/img/logo-512.png">
 <meta name="theme-color" content="#0c0e13">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Terms of Use · A Few Pools</title>
-<meta name="description" content="Terms of Use, risk disclosures and privacy notice for the A Few Pools website, an optional interface to smart contracts on the Koinos blockchain.">
+<meta name="description" content="Terms of Use, risk disclosures and privacy notice for A Few Pools, an optional interface to public smart contracts on Koinos.">
+<link rel="canonical" href="https://afewpools.com/terms.html">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="A Few Pools">
+<meta name="application-name" content="A Few Pools">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="A Few Pools">
+<meta property="og:title" content="Terms of Use · A Few Pools">
+<meta property="og:description" content="Terms of Use, risk disclosures and privacy notice for A Few Pools, an optional interface to public smart contracts on Koinos.">
+<meta property="og:url" content="https://afewpools.com/terms.html">
+<meta property="og:image" content="https://afewpools.com/img/social-card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Terms of Use · A Few Pools">
+<meta name="twitter:description" content="Terms of Use, risk disclosures and privacy notice for A Few Pools, an optional interface to public smart contracts on Koinos.">
+<meta name="twitter:image" content="https://afewpools.com/img/social-card.png">
 <link rel="stylesheet" href="css/base.css?v=1">
 <style>
 .doc{max-width:860px;margin:0 auto;padding:8px max(3vw,14px) 60px;font-size:15px;line-height:1.65}
@@ -27,12 +45,14 @@
 .doc nav a{display:inline-block;margin:0 12px 6px 0;font-size:13px}
 </style>
 <link rel="stylesheet" href="css/theme.css?v=202611301000">
+<link rel="stylesheet" href="css/app.css?v=202612012300">
 </head>
 <body>
-<script src="js/site-nav.js?v=202611302100"></script>
+<script src="js/site-nav.js?v=202612012300"></script>
+<script src="js/app.js?v=202612012300"></script>
 <div class="doc">
 <h1>Terms of Use</h1>
-<p class="meta">Version 1.3 · Effective November 30, 2026 · Applies to the A Few Pools website and every page, dashboard and tool published with it</p>
+<p class="meta">Version 1.4 · Effective December 1, 2026 · Applies to the A Few Pools website and every page, dashboard and tool published with it</p>
 
 <div class="box">
 <p><b>The short version.</b> This website is only a window onto public smart contracts on the Koinos blockchain. It never holds your
@@ -101,10 +121,14 @@ and a token may be fake, broken, malicious, frozen, or worthless.</li>
 <li>The A Few Pools contract holds liquidity pools that follow a constant-product formula. Each pool's trading fee is fixed on-chain when the pool is created
 (at most 3%) and cannot be changed afterwards. 90% of each fee stays in the pool for liquidity providers; 10% is set aside for the pool operator (section 7).</li>
 <li>When you add liquidity you receive pool shares recorded in the contract. Only the account holding the shares can remove that liquidity.
-The operator's wallets have no function to withdraw your liquidity.</li>
+No pool function lets the operator's wallets withdraw your liquidity, but the contract key described below can (until the planned upgrade).</li>
 <li>The contract's code has been tested but <b>has not been independently audited</b>. It may contain errors that cause partial or total loss.</li>
-<li><b>The contract can be upgraded.</b> On Koinos, the key of a contract's own address can upload new code to that address. The operator holds that key
-(kept offline). A code change could alter how the pools work. We intend to use it only to fix problems, but you accept this risk by using the pools.</li>
+<li><b>The contract key can move pool funds and replace the code.</b> On Koinos, the key of a contract's own address controls that address. Until the
+planned upgrade described below, whoever holds the A Few Pools contract key can, at any time and without notice or delay: (1) upload new code that changes
+how the pools work, and (2) sign transfers that move the tokens held by the pool contract directly, without using any pool function. The operator holds that
+key offline and intends to use it only to upgrade or fix the contract, but this means the safety of every deposit currently depends on that one key.
+<b>Planned upgrade:</b> a new version of the contract will refuse direct transfers signed by the contract key and will make any code change wait 48 hours after
+it is announced on-chain. This section will be updated when it is live.</li>
 <li>Other smart contracts you reach through the Site (for example KoinDX, token contracts, bridges such as Vortex, and wallet software) are run by third parties.
 We do not control them and are not responsible for them; their own terms apply.</li>
 </ul>

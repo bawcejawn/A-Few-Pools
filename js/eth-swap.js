@@ -134,8 +134,9 @@
     if (q.fee > 0n) {
       if (ethIn) p.add(CMD.TRANSFER, [ZERO, feeTo, q.fee]);
       else {
-        p.add(CMD.V3_SWAP_EXACT_IN, [ADDRESS_THIS, q.fee, 0n, v3path(q.from === 'vKOIN' ? ['vKOIN', 'ETH'] : [q.from, 'ETH']), true]);
-        p.add(CMD.UNWRAP_WETH, [feeTo, 0n]);
+        // the fee's own conversion to ETH has a minimum too (the quoted fee minus slippage), so it can't be sandwiched
+        p.add(CMD.V3_SWAP_EXACT_IN, [ADDRESS_THIS, q.fee, q.feeMin || 0n, v3path(q.from === 'vKOIN' ? ['vKOIN', 'ETH'] : [q.from, 'ETH']), true]);
+        p.add(CMD.UNWRAP_WETH, [feeTo, q.feeMin || 0n]);
       }
     }
     // 2) the swap, leg by leg; money between legs stays in the router
@@ -172,15 +173,16 @@
   }
 
   // ---------- wallet (MetaMask or any injected Ethereum wallet) ----------
-  let ACC = null;
+  let ACC = null, CONNECTED = false; // CONNECTED: the user connected (and passed the Terms) in this visit
   const eth = (method, params = []) => window.ethereum.request({ method, params });
   async function connect() {
     if (!window.ethereum) throw new Error('No Ethereum wallet found. Install MetaMask, then reload this page.');
-    if (window.TermsGate && !(await window.TermsGate.connect())) return null;
+    // fails closed: no Terms gate (script missing) means no connection
+    if (!(window.TermsGate && await window.TermsGate.connect())) return null;
     const accs = await eth('eth_requestAccounts');
     if (!accs || !accs[0]) throw new Error('MetaMask did not share an account.');
     await mainnet();
-    ACC = accs[0];
+    ACC = accs[0]; CONNECTED = true;
     window.dispatchEvent(new CustomEvent('afp:eth', { detail: { address: ACC } }));
     return ACC;
   }
@@ -286,7 +288,9 @@
   }
 
   async function swap() {
-    if (!ACC) { await connect(); await bal(); return render(); }
+    if (!ACC || !CONNECTED) { await connect(); await bal(); return render(); }
+    // the Terms were agreed when connecting; this only asks if they somehow weren't (fails closed if the gate is missing)
+    if (!(window.TermsGate && await window.TermsGate.beforeSend())) throw new Error('You need to agree to the Terms of Use before sending a transaction.');
     if (!/^0x[0-9a-fA-F]{40}$/.test(CFG.ethFeeTo || '')) throw new Error('Ethereum swaps are not open yet.');
     await mainnet();
     const amt = toRaw($('eIn').value, T[FROM].dec);
@@ -313,6 +317,10 @@
         step(`Step 2 of 3: let Uniswap's router use exactly ${fmt(amt, T[FROM].dec)} ${FROM} for the next 30 minutes. Confirm in MetaMask…`);
         failed(await sendTx(C.PERMIT2, AB.call(SEL.p2approve, ['address', 'address', 'uint160', 'uint48'], [tok, C.UR, amt, now + 1800])), 'The Permit2 approval');
       }
+    }
+    if (!ethIn) {
+      if (!(q.feeEth > 0n)) throw new Error('Could not price the 0.1% fee in ETH right now. Nothing was sent; try again in a minute.');
+      q.feeMin = q.feeEth * (10000n - slipBps()) / 10000n; // the fee leg's minimum, with the same slippage as the swap
     }
     const plan = buildPlan(q, min, CFG.ethFeeTo);
     const deadline = Math.floor(Date.now() / 1000) + 1200;
@@ -351,7 +359,7 @@
     $('eMax').onclick = async () => { const b = await balanceOf(FROM); if (b == null) return; let x = b; if (FROM === 'ETH') x = x > 3n * 10n ** 15n ? x - 3n * 10n ** 15n : 0n; $('eIn').value = String(Number(x) / 10 ** T[FROM].dec); render(); };
     const run = async () => { $('eGo').disabled = true; try { await swap(); } catch (e) { $('eSteps').innerHTML = `<span class="warn">${esc(e.shortMessage || e.message || e)}</span>`; } finally { $('eGo').disabled = false; } };
     $('eGo').onclick = run;
-    if (window.ethereum && window.ethereum.on) { window.ethereum.on('accountsChanged', a => { ACC = a && a[0] ? a[0] : null; window.dispatchEvent(new CustomEvent('afp:eth', { detail: { address: ACC } })); bal(); render(); }); }
+    if (window.ethereum && window.ethereum.on) { window.ethereum.on('accountsChanged', a => { if (!CONNECTED) return; /* MetaMask switching accounts is not a connection: only connect() connects */ ACC = a && a[0] ? a[0] : null; window.dispatchEvent(new CustomEvent('afp:eth', { detail: { address: ACC } })); bal(); render(); }); }
     // The menu bar's "MetaMask" choice: open the Ethereum tab and connect.
     window.addEventListener('afp:metamask', async () => {
       show('e'); const box = $('swapE'); if (box && box.scrollIntoView) box.scrollIntoView({ behavior: 'smooth', block: 'center' });

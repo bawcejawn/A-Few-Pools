@@ -5,12 +5,31 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https://api.koinos.io https://api.koinosblocks.com https://api.koindx.com https://tokens.koindx.com https://raw.githubusercontent.com https://ethereum-rpc.publicnode.com wss://relay.walletconnect.org wss://relay.walletconnect.com https://rpc.walletconnect.org https://pulse.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://explorer-api.walletconnect.com https://echo.walletconnect.com; frame-src https://verify.walletconnect.org https://verify.walletconnect.com; object-src 'none'; base-uri 'self'; form-action 'none'; upgrade-insecure-requests">
 <link rel="icon" type="image/svg+xml" href="img/favicon.svg">
 <link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
-<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
-<meta property="og:image" content="https://afewpools.com/img/logo-512.png">
 <meta name="theme-color" content="#0c0e13">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>A Few Pools · trade and earn on Koinos</title>
-<meta name="description" content="Swap KOIN, vETH, vUSDT and vUSDC, and earn fees as a liquidity provider. Fixed fees, set when each pool was created.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>A Few Pools · Swap KOIN and earn fees on Koinos</title>
+<meta name="description" content="Swap KOIN, vETH, vUSDT and vUSDC at the best price on Koinos, and earn trading fees by adding liquidity. Fixed fees, no sign-up, works on your phone.">
+<link rel="canonical" href="https://afewpools.com/">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="A Few Pools">
+<meta name="application-name" content="A Few Pools">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="A Few Pools">
+<meta property="og:title" content="A Few Pools · Swap KOIN and earn fees on Koinos">
+<meta property="og:description" content="Swap KOIN, vETH, vUSDT and vUSDC at the best price on Koinos, and earn trading fees by adding liquidity. Fixed fees, no sign-up, works on your phone.">
+<meta property="og:url" content="https://afewpools.com/">
+<meta property="og:image" content="https://afewpools.com/img/social-card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="A Few Pools · Swap KOIN and earn fees on Koinos">
+<meta name="twitter:description" content="Swap KOIN, vETH, vUSDT and vUSDC at the best price on Koinos, and earn trading fees by adding liquidity. Fixed fees, no sign-up, works on your phone.">
+<meta name="twitter:image" content="https://afewpools.com/img/social-card.png">
+<script type="application/ld+json">[{"@context":"https://schema.org","@type":"WebSite","name":"A Few Pools","url":"https://afewpools.com/"},{"@context":"https://schema.org","@type":"WebApplication","name":"A Few Pools","url":"https://afewpools.com/","applicationCategory":"FinanceApplication","operatingSystem":"Any (iPhone, Android, desktop browser)","description":"Swap KOIN, vETH, vUSDT and vUSDC at the best price on Koinos, and earn trading fees by adding liquidity. Fixed fees, no sign-up, works on your phone.","image":"https://afewpools.com/img/icon-512.png","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}]</script>
 <link rel="stylesheet" href="css/base.css?v=1">
 <script src="vendor/lightweight-charts-4.1.3.min.js"></script>
 <style>
@@ -81,9 +100,11 @@ input[type=range]{width:100%;accent-color:var(--up)}
 .addrS{font-family:ui-monospace,Menlo,monospace;font-size:11px}
 </style>
 <link rel="stylesheet" href="css/theme.css?v=202611301000">
+<link rel="stylesheet" href="css/app.css?v=202612012300">
 </head>
 <body>
-<script src="js/site-nav.js?v=202611302100"></script>
+<script src="js/site-nav.js?v=202612012300"></script>
+<script src="js/app.js?v=202612012300"></script>
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <div class="top">
 <header>
@@ -101,6 +122,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
   </div>
 </div>
 
+<div class="appBanner" id="appBanner" hidden><img src="img/icon-192.png" alt="" width="40" height="40"><div><b>Get the app</b>Trade from your home screen. No app store.</div><button type="button" class="btn primary appInstallLink">Install</button><button type="button" class="x" data-dismiss aria-label="Not now">×</button></div>
 <div class="notice" id="notDeployed" hidden><b>Opening soon.</b> The pool contract isn't deployed yet, so trading is off. Below is the plan: KOIN with vETH, vUSDT and vUSDC at a 3% fee, and vETH pairs at 1%.</div>
 
 <section class="sec" id="stats">
@@ -115,8 +137,8 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <section class="sec" id="list">
   <div class="secHead"><h2>Pools</h2><p>Each pool's fee is fixed when it's created and can never change (3% maximum). 90% of every fee stays in the pool for liquidity providers; 10% goes to the pool operator.</p></div>
   <div class="panel scroll"><table>
-    <thead><tr><th>Pool</th><th>Fee</th><th>Reserves</th><th>Price</th><th>Liquidity (USD)</th><th>Your share</th></tr></thead>
-    <tbody id="pBody"><tr><td colspan="6" class="empty">Loading pools…</td></tr></tbody>
+    <thead><tr><th>Pool</th><th>Fee</th><th>Reserves</th><th>Price</th><th>Liquidity (USD)</th><th>Your share</th><th><span class="sr">Actions</span></th></tr></thead>
+    <tbody id="pBody"><tr><td colspan="7" class="empty">Loading pools…</td></tr></tbody>
   </table></div>
 </section>
 
@@ -139,7 +161,8 @@ input[type=range]{width:100%;accent-color:var(--up)}
     <div class="panel swapCell">
       <div class="swapHead"><h3 style="margin:0">Swap</h3><div class="seg" id="netTabs" role="tablist" aria-label="Network"><button type="button" class="on" data-n="k">Koinos</button><button type="button" data-n="e">Ethereum</button></div></div>
       <div id="swapK">
-      <p class="status" style="margin:0 0 6px">Best price across KoinDX and A Few Pools, split across routes when that pays more. No fee when the route uses A Few Pools; otherwise a 0.1% aggregator fee on what you pay, shown before you sign.</p>
+      <p class="status phoneOnly" style="margin:0 0 6px">Best price across KoinDX and A Few Pools. Any fee is shown before you sign.</p>
+      <p class="status deskOnly" style="margin:0 0 6px">Best price across KoinDX and A Few Pools, split across routes when that pays more. No fee when the route uses A Few Pools; otherwise a 0.1% aggregator fee on what you pay, shown before you sign.</p>
       <div class="field"><label for="sIn">You pay</label>
         <div class="inrow"><input id="sIn" inputmode="decimal" placeholder="0.0" autocomplete="off"><button type="button" class="tokBtn" id="sFromBtn" aria-haspopup="dialog"></button></div>
         <div class="hint"><span id="sFromBal"></span><button type="button" id="sMax">Max</button></div></div>
@@ -162,7 +185,8 @@ input[type=range]{width:100%;accent-color:var(--up)}
         <button class="btn primary wide" id="eGo" type="button">Connect MetaMask</button>
         <div class="status" id="eSteps" style="margin:8px 0 0"></div>
       </div>
-      <p class="status" style="margin:8px 0 0">Slippage limit <input id="slip" type="number" step="0.1" min="0.1" max="20" value="0.5" style="width:64px;font:inherit;background:#0f1115;color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:2px 6px">%. If the price moves more than this before your trade lands, it cancels and nothing is traded.</p>
+      <details class="slipBox"><summary><span>Slippage limit <b id="slipShow">0.5%</b></span></summary>
+        <p class="status"><label for="slip">Limit</label> <input id="slip" type="number" inputmode="decimal" step="0.1" min="0.1" max="20" value="0.5" style="width:76px;font:inherit;font-size:16px;background:#0f1115;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:6px 8px">%. If the price moves more than this before your trade lands, it cancels and nothing is traded. Also used for liquidity.</p></details>
     </div>
 
     <div class="panel liqCell">
@@ -245,12 +269,12 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/poolabi.js?v=202611301000"></script>
 <script src="js/loopcore.js?v=1"></script>
 <script src="js/pools-config.js?v=202611301720"></script>
-<script src="js/terms-gate.js?v=202611301700"></script>
-<script src="js/pools.js?v=202612010700"></script>
-<script src="js/swap.js?v=202612010700"></script>
+<script src="js/terms-gate.js?v=202612012210"></script>
+<script src="js/pools.js?v=202612012300"></script>
+<script src="js/swap.js?v=202612012300"></script>
 <script src="js/official-tokens.js?v=202611301710"></script>
 <script src="js/eth-abi.js?v=202611301800"></script>
-<script src="js/eth-swap.js?v=202612010400"></script>
+<script src="js/eth-swap.js?v=202612012200"></script>
 <script src="js/pools-insights.js?v=202611301300"></script>
 </body>
 </html>

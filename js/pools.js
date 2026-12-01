@@ -216,17 +216,18 @@
   function renderPools() {
     const body = $('pBody');
     if (!CONTRACT) {
-      body.innerHTML = CFG.pairs.slice(0, 5).map(([a, b]) => `<tr><td>${a} / ${b}</td><td><span class="feeTag">${a === 'KOIN' ? '3%' : '1%'}</span></td><td colspan="4" class="mute">planned</td></tr>`).join('');
+      body.innerHTML = CFG.pairs.slice(0, 5).map(([a, b]) => `<tr><td>${a} / ${b}</td><td><span class="feeTag">${a === 'KOIN' ? '3%' : '1%'}</span></td><td colspan="5" class="mute">planned</td></tr>`).join('');
       return;
     }
-    if (!POOLS.length) { body.innerHTML = `<tr><td colspan="6" class="empty">${LOADED ? 'No pools yet.' : 'Loading pools…'}</td></tr>`; return; }
+    if (!POOLS.length) { body.innerHTML = `<tr><td colspan="7" class="empty">${LOADED ? 'No pools yet.' : 'Loading pools…'}</td></tr>`; return; }
     body.innerHTML = POOLS.map(p => {
       const share = p.total ? Number(p.mine) / Number(p.total) * 100 : 0;
       const price = p.ra ? fromRaw(p.rb, T[p.B].dec) / fromRaw(p.ra, T[p.A].dec) : 0;
       return `<tr><td>${p.A} / ${p.B}</td><td><span class="feeTag">${p.fee / 100}%</span></td>
         <td>${fmt(fromRaw(p.ra, T[p.A].dec), 4)} ${p.A} · ${fmt(fromRaw(p.rb, T[p.B].dec), 4)} ${p.B}</td>
         <td>${price && price < 0.001 ? `1 ${p.B} = ${fmt(1 / price, 4)} ${p.A}` : `1 ${p.A} = ${fmt(price, price < 1 ? 8 : 4)} ${p.B}`}</td><td>${usd(poolUsd(p))}</td>
-        <td>${p.mine ? fmt(share, 2) + '%' : '—'}</td></tr>`;
+        <td>${p.mine ? fmt(share, 2) + '%' : '—'}</td>
+        <td class="actCell"><span class="poolActs"><button type="button" class="go" data-pool-act="trade" data-a="${esc(p.A)}" data-b="${esc(p.B)}">Trade</button><button type="button" data-pool-act="add" data-a="${esc(p.A)}" data-b="${esc(p.B)}">Add liquidity</button></span></td></tr>`;
     }).join('');
     $('sPools').textContent = String(POOLS.length);
     $('sTvl').textContent = usd(POOLS.reduce((a, p) => a + poolUsd(p), 0));
@@ -501,7 +502,7 @@
   }
   async function connect() {
     if (!window.kondor) throw new Error('The Kondor connector did not load. Refresh and try again.');
-    if (window.TermsGate && !(await window.TermsGate.connect())) return; // agree to the Terms on every connect
+    if (!(window.TermsGate && await window.TermsGate.connect())) return; // agree to the Terms on every connect
     let accounts = await withTimeout(kondor.getAccounts(), 120000, 'Kondor did not respond. Install or unlock Kondor, then try again.');
     if (!accounts || !accounts.length) throw new Error('No Kondor accounts were shared with this page.');
     // add to the accounts already shared (Kondor may share one account per request)
@@ -540,7 +541,7 @@
     return WC;
   }
   async function connectWC() {
-    if (window.TermsGate && !(await window.TermsGate.connect())) return;
+    if (!(window.TermsGate && await window.TermsGate.connect())) return;
     const wc = await wcClient(), { ChainIds, Methods } = window.WalletConnectKoinos;
     toast('Scan the QR code with your Koinos phone wallet (Koin Vault or another WalletConnect wallet).', 'info', 10000);
     const accts = await wc.connect([ChainIds.Mainnet], [Methods.SignAndSendTransaction, Methods.SignTransaction]);
@@ -573,7 +574,7 @@
   async function ensureConnected() { if (!W.address) await connect(); return !!W.address; }
   async function send(ops, label) {
     if (W.busy) throw new Error('Another transaction is still in progress.');
-    if (window.TermsGate && !(await window.TermsGate.beforeSend())) throw new Error('You need to agree to the Terms of Use before sending a transaction.');
+    if (!(window.TermsGate && await window.TermsGate.beforeSend())) throw new Error('You need to agree to the Terms of Use before sending a transaction.');
     W.busy = true; renderAll();
     try {
       const rc = Number(await provider.getAccountRc(W.address));
