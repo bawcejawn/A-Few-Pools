@@ -126,15 +126,6 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <div class="appBanner" id="appBanner" hidden><img src="img/icon-192.png" alt="" width="40" height="40"><div><b>Get the app</b>Trade from your home screen. No app store.</div><button type="button" class="btn primary appInstallLink">Install</button><button type="button" class="x" data-dismiss aria-label="Not now">×</button></div>
 <div class="notice" id="notDeployed" hidden><b>Opening soon.</b> The pool contract isn't deployed yet, so trading is off. Below is the plan: KOIN with vETH, vUSDT and vUSDC at a 3% fee, and vETH pairs at 1%.</div>
 
-<section class="sec" id="stats">
-  <details class="panel"><summary style="cursor:pointer;font-weight:600">Pool stats: fees collected</summary>
-  <p class="status">Live from the contract, compared with daily snapshots. "Fees accumulated to date" is how much each pool share has grown from the trading fees that stay in the pool since the first snapshot (≈ dollar value at today's prices). "Last 7 days" is the same measure over the most recent week. Historical figures only: not a forecast and not a promise of any future amount. Prices can move against any position.</p>
-  <div class="scroll"><table>
-    <thead><tr><th>Pool</th><th>Fee</th><th>Liquidity (USD)</th><th>Fees accumulated to date</th><th>Last 7 days</th><th>Since</th></tr></thead>
-    <tbody id="stBody"><tr><td colspan="6" class="empty">Loading pools…</td></tr></tbody>
-  </table></div></details>
-</section>
-
 <section class="sec" id="list">
   <div class="secHead"><h2>Pools</h2><p>Each pool's fee is fixed when it's created and can never change (3% maximum). 90% of every fee stays in the pool for liquidity providers; 10% goes to the pool operator.</p></div>
   <div class="panel scroll"><table>
@@ -230,6 +221,15 @@ input[type=range]{width:100%;accent-color:var(--up)}
   </div>
 </section>
 
+<section class="sec" id="stats">
+  <details class="panel"><summary style="cursor:pointer;font-weight:600">Pool stats: fees collected</summary>
+  <p class="status">Live from the contract, compared with daily snapshots. "Fees accumulated to date" is how much each pool share has grown from the trading fees that stay in the pool since the first snapshot (≈ dollar value at today's prices). "Last 7 days" is the same measure over the most recent week. Historical figures only: not a forecast and not a promise of any future amount. Prices can move against any position.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Pool</th><th>Fee</th><th>Liquidity (USD)</th><th>Fees accumulated to date</th><th>Last 7 days</th><th>Since</th></tr></thead>
+    <tbody id="stBody"><tr><td colspan="6" class="empty">Loading pools…</td></tr></tbody>
+  </table></div></details>
+</section>
+
 <section class="sec" id="positions">
   <div class="secHead"><h2>Your positions</h2><p>Your share of each pool, what it's worth now, and how that compares with simply holding the tokens you deposited (trading fees kept in the pool, plus or minus the effect of price moves).</p></div>
   <div class="panel scroll">
@@ -271,7 +271,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/loopcore.js?v=1"></script>
 <script src="js/pools-config.js?v=202612011300"></script>
 <script src="js/terms-gate.js?v=202612010100"></script>
-<script src="js/pools.js?v=202612012100"></script>
+<script src="js/pools.js?v=202612012130"></script>
 <script src="js/swap.js?v=202612012300"></script>
 <script src="js/official-tokens.js?v=202611301710"></script>
 <script src="js/eth-abi.js?v=202611301800"></script>
