@@ -43,6 +43,10 @@
 .actions a{text-decoration:none}
 svg.spark{width:100%;height:120px;display:block}
 .small{font-size:12px;color:var(--mute)}
+.refill{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+.refill code{font-size:15px;word-break:break-all;user-select:all}
+.refill .qr{width:132px;height:132px;background:#fff;border-radius:8px;flex:none}
+.refill .qr svg{width:100%;height:100%;display:block}
 .linkish{background:none;border:0;padding:0;color:var(--mute,#8a909c);font:inherit;text-decoration:underline;cursor:pointer}
 </style>
 <link rel="stylesheet" href="css/theme.css?v=202611301000">
@@ -72,6 +76,18 @@ svg.spark{width:100%;height:120px;display:block}
   </div>
 </section>
 
+<section class="sec" id="refill">
+  <div class="secHead"><h2>Refill the bot</h2><p>Send KOIN on Koinos mainnet to the bot's address.</p></div>
+  <div class="panel refill">
+    <div class="qr" id="botQr" aria-hidden="true"></div>
+    <div>
+      <code id="botAddr">—</code>
+      <div class="actions"><button type="button" class="btn" id="copyAddr">Copy address</button><a class="btn" id="viewAddr">View in Explorer</a></div>
+      <p class="small" id="copyMsg" style="margin:8px 0 0" aria-live="polite"></p>
+    </div>
+  </div>
+</section>
+
 <section class="sec">
   <div class="secHead"><h2>Right now</h2></div>
   <div class="tiles" id="now"></div>
@@ -94,6 +110,7 @@ svg.spark{width:100%;height:120px;display:block}
 <script src="vendor/kondor-js-0.4.3.min.js"></script>
 <script src="js/poolabi.js?v=202611301000"></script>
 <script src="js/pools-config.js?v=202612011300"></script>
-<script src="js/dashboard.js?v=202612010100"></script>
+<script src="vendor/qrcode-generator-1.4.4.js"></script>
+<script src="js/dashboard.js?v=202612012315"></script>
 </body>
 </html>

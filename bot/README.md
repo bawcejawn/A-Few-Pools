@@ -120,6 +120,8 @@ After you've looked at the first live trades, send the rest of the KOIN to the b
 | Setting | Default | Meaning |
 |---|---|---|
 | `reserveKoin` | 100 | KOIN always left in the bot |
+| `loops.maxHops` | 5 | Longest loop (pools per trade) |
+| `loops.revisitTokens` | true | A loop may pass a token twice (and go back out through a pool it went in through), so price gaps between two pools of the same pair are found. It still starts and ends in KOIN with an on-chain minimum |
 | `manaReserveKoin` | 5 | Mana kept back for the next transactions |
 | `lowBalanceKoin` | 10000 | Email below this |
 | `vhp.minEdgePct` | 1.0 | Buy only when the pool beats burning by at least this % |
