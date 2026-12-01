@@ -6,6 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const { makeChain, loadSigner, ADDR, LoopCore, isOwn, ownParts, TRANSPORT } = require('./chain');
+const MANA_SHORT = /insufficient pending account resources|insufficient rc|"code":104/i;
 const { Notifier, dailyReport, monthlyReport } = require('./notify');
 const { RemotePause } = require('./guard');
 
@@ -98,7 +99,7 @@ class Bot {
   // what a loop may spend: like spendable(), but never dipping into the VHP reserve
   loopSpendable(w) {
     const s = this.spendable(w);
-    const room = w.mana - this.vhpManaReserve() - fromK(this.cfg.manaReserveKoin ?? 5) - fromK(10); // 10 = one loop's own cost, with room
+    const room = w.mana - this.vhpManaReserve() - fromK(this.cfg.manaReserveKoin ?? 5) - fromK(20); // 20 = one loop's own mana ceiling (rc_limit)
     const cap = room < s ? room : s;
     return cap > 0n ? cap : 0n;
   }
@@ -304,6 +305,7 @@ class Bot {
   async loopFind(round = 0, compare = false) {
     const c = this.cfg.loops;
     if (!c.enabled) return null;
+    if ((this.manaShortUntil || 0) > Date.now()) return null; // the node just said the bot's mana is busy
     const fast = this.fastLoops() || (compare && !!this.scan);
     if (round === 0) {
       const due = !this.scan || Date.now() - this.lastLoopScan >= c.scanEverySec * 1000;
@@ -407,6 +409,9 @@ class Bot {
         if (TRANSPORT.test(msg)) throw e;
         // a clash with another of the bot's own transactions, not a problem with the loop: try again next block
         if (/nonce/i.test(msg)) { this.log('loop waits a block (another bot transaction was still pending)'); return; }
+        // out of mana for now (the node counts the mana every pending transaction of the bot may use): nothing is
+        // wrong with the loop, so don't park it, and don't try every other loop this block either; retry next block
+        if (MANA_SHORT.test(msg)) { this.manaShortUntil = Date.now() + 15e3; this.logEvery('manashort', 300e3, `loops wait for mana: the node says the bot's mana is busy (${msg.slice(0, 120)}). Retrying every block.`); return; }
         // the chain refused it (nothing was sent, no mana used): park this loop and try the next one
         const mins = c.failCooldownMin ?? 30;
         this.badLoops.set(Bot.loopKey(l), Date.now() + mins * 60e3);
