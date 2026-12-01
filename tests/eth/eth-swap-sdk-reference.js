@@ -107,8 +107,8 @@
     if (q.fee > 0n) {
       if (ethIn) p.addCommand(CT.TRANSFER, [ZERO, feeTo, q.fee.toString()]);
       else {
-        p.addCommand(CT.V3_SWAP_EXACT_IN, [ADDRESS_THIS, q.fee.toString(), '0', v3path(q.from === 'vKOIN' ? ['vKOIN', 'ETH'] : [q.from, 'ETH']), true]);
-        p.addCommand(CT.UNWRAP_WETH, [feeTo, '0']);
+        p.addCommand(CT.V3_SWAP_EXACT_IN, [ADDRESS_THIS, q.fee.toString(), (q.feeMin || 0n).toString(), v3path(q.from === 'vKOIN' ? ['vKOIN', 'ETH'] : [q.from, 'ETH']), true]);
+        p.addCommand(CT.UNWRAP_WETH, [feeTo, (q.feeMin || 0n).toString()]);
       }
     }
     // 2) the swap, leg by leg; money between legs stays in the router

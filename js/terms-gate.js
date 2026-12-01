@@ -1,10 +1,11 @@
-// Terms gate: before a wallet connects (every time) and before the first transaction of a page visit,
-// the user must tick "I agree" to the Terms of Use. Nothing is sent anywhere; the date of agreement is kept
+// Terms gate: before a wallet connects (every time) the user must tick "I agree" to the Terms of Use. Transactions
+// only ask if this browser has never agreed to the current version. Nothing is sent anywhere; the date of agreement is kept
 // in this browser only.
 (() => {
   const VERSION = '1.4';
   const KEY = 'afp-terms';
   let agreedThisVisit = false;
+  const agreedBefore = () => { try { return (JSON.parse(localStorage.getItem(KEY) || 'null') || {}).version === VERSION; } catch (e) { return false; } };
 
   const css = `
 .tg-back{position:fixed;inset:0;background:rgba(5,6,8,.72);display:flex;align-items:center;justify-content:center;z-index:9999;padding:16px}
@@ -62,7 +63,8 @@
     version: VERSION,
     // every wallet connection asks again
     connect: () => ask(),
-    // first transaction of a visit (e.g. an address remembered from last time) asks once
-    beforeSend: () => (agreedThisVisit ? Promise.resolve(true) : ask()),
+    // before a transaction: no question if the user already agreed to THIS version (when connecting, this visit or
+    // earlier in this browser); otherwise it asks. Callers treat a missing gate as "not agreed".
+    beforeSend: () => (agreedThisVisit || agreedBefore() ? Promise.resolve(true) : ask()),
   };
 })();
