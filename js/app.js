@@ -28,6 +28,7 @@
     coin: svg('<circle cx="12" cy="12" r="8"/><path d="M12 8v8M9.5 10.2c.5-1 1.4-1.4 2.5-1.4 1.5 0 2.5.8 2.5 1.8 0 2.4-5 1.2-5 3.6 0 1 1 1.8 2.5 1.8 1.1 0 2-.4 2.5-1.4"/>'),
     bot: svg('<rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01"/>'),
     doc: svg('<path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M10 12h5M10 16h5"/>'),
+    search: svg('<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>'),
     install: svg('<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"/><path d="M5 19h14"/>'),
   };
 
@@ -53,6 +54,7 @@
     ['vhp.html', 'VHP chart', 'Buy VHP for less than burning', I.chart],
     ['holders.html', 'Holders', 'Who holds each token', I.people],
     ['tokens.html', 'Official tokens', 'Check an address before you trade', I.coin],
+    ['explorer.html', 'Explorer', 'Look up any address: balances and history', I.search],
     ['bot.html', 'Bot', 'The trading bot\'s live status', I.bot],
     ['terms.html', 'Terms', 'Terms of use and risks', I.doc],
   ];
