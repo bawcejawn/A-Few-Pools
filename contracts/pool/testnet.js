@@ -1,0 +1,270 @@
+// Harbinger TESTNET rehearsal of the pool contract upgrade (v1 -> v2), step by step. Run on your PC from this folder.
+// It refuses to run against mainnet. Testnet keys live in testnet-keys.json next to this file (never printed,
+// never committed, worthless tokens). Every step that sends a transaction says what it will do and asks first.
+//
+//   node testnet.js keys          make 4 testnet-only keys (owner, contract, token, trader); prints addresses only
+//   node testnet.js check         READ-ONLY: which Harbinger node answers, balances and mana of the 4 keys
+//   node testnet.js fund          owner sends tKOIN to the other 3 keys (for their mana)
+//   node testnet.js setup         deploys a test token and TODAY'S mainnet pool code (v1), fills a tKOIN pool,
+//                                 makes a trade, and shows the AB-005 problem with 1 satoshi
+//   node testnet.js upgrade       uploads v2 to the same address with the new permission flags, checks storage
+//   node testnet.js checks        the v2 safety checklist (refusals, pause, payouts, no stuck lock)
+//   node testnet.js announce      owner announces an upgrade: the 48-hour clock starts
+//   node testnet.js reupload      after 48 hours (and within 7 days): uploads v2 again; proves the window opens
+//   node testnet.js cancel        owner cancels an announced upgrade
+//
+// Node: set HARBINGER_RPC to use a specific Harbinger node (for example the one in Kondor's settings).
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const readline = require('readline');
+const { Provider, Signer, Contract, Transaction } = require('koilib');
+
+const HERE = __dirname;
+const KEYS = path.join(HERE, 'testnet-keys.json');
+const STATE = path.join(HERE, 'testnet-state.json');
+const FIX = path.join(HERE, '..', '..', 'integration', 'fixtures');
+const V1_WASM = fs.readFileSync(path.join(FIX, 'pool-v1.wasm'));
+const V1_ABI = require(path.join(FIX, 'pool-v1-abi.json'));
+const V2_WASM = fs.readFileSync(path.join(HERE, 'build', 'release', 'pool.wasm'));
+const V2_ABI = require('./build/pool-abi.json');
+const TOKEN_WASM = fs.readFileSync(path.join(FIX, 'kcs4-token.wasm'));
+const TOKEN_ABI = require(path.join(FIX, 'kcs4-token-abi.json'));
+const KOIN_ABI = TOKEN_ABI; // balance_of / transfer / approve have the same shape
+const MAINNET_CHAIN = 'EiBZK_GGVP0H_fXVAM3j6EAuz3-B-l3ejxRSewi7qIBfSA==';
+const HARBINGER_CHAIN = 'EiBncD4pKRIQWco_WRqo5Q-xnXR7JuO3PtZv983mKdKHSQ==';
+const NODES = [process.env.HARBINGER_RPC, 'https://harbinger-api.koinos.io', 'https://api.harbinger.koinos.io'].filter(Boolean);
+const E8 = 100000000n;
+const sha = b => crypto.createHash('sha256').update(b).digest('hex');
+const fmt = (raw, d = 8) => (Number(BigInt(raw)) / 10 ** d).toLocaleString(undefined, { maximumFractionDigits: 4 });
+
+let provider, RPC;
+async function connect() {
+  for (const url of NODES) {
+    try {
+      const p = new Provider([url]);
+      const id = (await p.call('chain.get_chain_id', {})).chain_id;
+      if (id === MAINNET_CHAIN) throw new Error(`${url} is MAINNET. This script only runs on Harbinger. Nothing was sent.`);
+      if (id !== HARBINGER_CHAIN) console.log(`note: ${url} reports chain id ${id} (Harbinger may have been restarted with a new id). It is not mainnet, so continuing.`);
+      // second guard: mainnet's KOIN contract address
+      const koin = await p.invokeGetContractAddress('koin').then(r => r.value.address, () => '');
+      if (koin === '15DJN4a8SgrbGhhGksSBASiSYjGnMU8dGL') throw new Error(`${url} looks like MAINNET (mainnet KOIN contract). Nothing was sent.`);
+      provider = p; RPC = url; return;
+    } catch (e) { if (/MAINNET/.test(e.message)) throw e; }
+  }
+  throw new Error(`No Harbinger node answered (${NODES.join(', ')}). In Kondor, switch to Harbinger, copy its node URL from the settings, then run:\n  $env:HARBINGER_RPC="<that url>"\nand try again.`);
+}
+const keys = () => {
+  if (!fs.existsSync(KEYS)) throw new Error('No testnet keys yet. Run: node testnet.js keys');
+  const k = JSON.parse(fs.readFileSync(KEYS, 'utf8'));
+  const s = w => { const x = Signer.fromWif(w); x.provider = provider; return x; };
+  return { owner: s(k.owner), contract: s(k.contract), token: s(k.token), trader: s(k.trader) };
+};
+const state = () => (fs.existsSync(STATE) ? JSON.parse(fs.readFileSync(STATE, 'utf8')) : {});
+const save = s => fs.writeFileSync(STATE, JSON.stringify(s, null, 2));
+const ask = q => new Promise(r => { const rl = readline.createInterface({ input: process.stdin, output: process.stdout }); rl.question(q + ' Type yes to continue: ', a => { rl.close(); r(a.trim().toLowerCase() === 'yes'); }); });
+async function confirm(what) { console.log('\n' + what); if (process.env.TESTNET_CI_YES === '1' && /^http:\/\/(localhost|127\.0\.0\.1)/.test(RPC)) return; if (!(await ask(`\nThis sends testnet transactions (${RPC}).`))) { console.log('Stopped. Nothing was sent.'); process.exit(0); } }
+
+const rcOf = async s => String(Math.floor(Number(await provider.getAccountRc(s.address)) * 0.9));
+async function send(s, ops, label) {
+  for (let i = 1; ; i++) {
+    try {
+      const tx = new Transaction({ signer: s, provider, options: { rcLimit: await rcOf(s) } });
+      for (const [fn, args] of ops) await tx.pushOperation(fn, args);
+      const r = await tx.send();
+      await tx.wait('byBlock', 120000);
+      if (r && r.reverted) throw new Error('reverted');
+      if (label) console.log(`  sent: ${label}  (tx ${tx.transaction.id})`);
+      return r;
+    } catch (e) {
+      const m = String(e.message || e);
+      if (i < 6 && /pending account resources|insufficient rc/i.test(m)) { console.log(`  node still settling mana, retrying in 15 s (${i}/5)`); await new Promise(r => setTimeout(r, 15000)); continue; }
+      throw e;
+    }
+  }
+}
+async function deploy(s, bytecode, abi, flags, label) {
+  for (let i = 1; ; i++) {
+    try {
+      const c = new Contract({ id: s.address, abi, provider, signer: s, bytecode });
+      const d = await c.deploy({ abi: JSON.stringify(abi), authorizesCallContract: !!flags.call, authorizesTransactionApplication: false, authorizesUploadContract: !!flags.upload, rcLimit: await rcOf(s) });
+      await d.transaction.wait('byBlock', 120000);
+      console.log(`  sent: ${label}  (tx ${d.transaction.id})`);
+      return;
+    } catch (e) {
+      const m = String(e.message || e);
+      if (i < 6 && /pending account resources|insufficient rc/i.test(m)) { console.log(`  node still settling mana, retrying in 15 s (${i}/5)`); await new Promise(r => setTimeout(r, 15000)); continue; }
+      throw e;
+    }
+  }
+}
+async function meta(id) {
+  const r = await provider.invokeGetContractMetadata(id);
+  const v = (r && r.value) || {};
+  const hash = v.hash ? Buffer.from(v.hash, 'base64').toString('hex').replace(/^1220/, '') : '';
+  return { hash, call: !!v.authorizes_call_contract, upload: !!v.authorizes_upload_contract, tx: !!v.authorizes_transaction_application };
+}
+const koinAddr = async () => { try { return (await provider.invokeGetContractAddress('koin')).value.address; } catch (e) { if (process.env.TESTNET_KOIN && /^http:\/\/(localhost|127\.0\.0\.1)/.test(RPC)) return process.env.TESTNET_KOIN; throw e; } };
+const tok = (id, s) => new Contract({ id, abi: TOKEN_ABI, provider, signer: s });
+const bal = async (id, who) => BigInt((await tok(id).functions.balance_of({ owner: who })).result?.value || 0);
+const P = (abi, s) => new Contract({ id: keys().contract.address, abi, provider, signer: s });
+let fails = 0;
+const check = (name, ok, detail) => { if (!ok) fails++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  ' + detail : ''}`); };
+const refused = async (name, fn) => { try { await fn(); check(name, false, '(it went through)'); } catch (e) { check(name, true, '(' + String(e.message || e).replace(/\s+/g, ' ').slice(0, 90) + ')'); } };
+const stillV2 = async () => { try { await P(V2_ABI, keys().owner).functions.get_upgrade(); return true; } catch (e) { return false; } };
+
+const steps = {
+  async keys() {
+    if (fs.existsSync(KEYS)) throw new Error('testnet-keys.json already exists. Not overwriting it.');
+    const k = {}; for (const n of ['owner', 'contract', 'token', 'trader']) k[n] = Signer.fromSeed(crypto.randomBytes(32).toString('hex')).getPrivateKey('wif');
+    fs.writeFileSync(KEYS, JSON.stringify(k, null, 2), { mode: 0o600 });
+    const a = n => Signer.fromWif(k[n]).address;
+    console.log('Testnet-only keys saved in testnet-keys.json (never use them on mainnet).\n');
+    for (const n of Object.keys(k)) console.log(`${n.padEnd(9)} ${a(n)}`);
+    console.log(`\nIn the Koinos Discord, channel #faucet, send this a few times (100 tKOIN each; about 400 tKOIN is enough):\n  !faucet ${a('owner')}\nThen run: node testnet.js check`);
+  },
+  async check() {
+    await connect(); const K = keys(), koin = await koinAddr();
+    console.log(`Harbinger node ${RPC}\ntKOIN contract  ${koin}\n`);
+    for (const [n, s] of Object.entries(K)) console.log(`${n.padEnd(9)} ${s.address}  tKOIN ${fmt(await bal(koin, s.address)).padStart(10)}   mana ${fmt(await provider.getAccountRc(s.address)).padStart(10)}`);
+    const st = state(); if (st.token) console.log(`\ntest token ${st.token}`);
+    const m = await meta(K.contract.address).catch(() => null);
+    if (m && m.hash) console.log(`pool code  ${m.hash === sha(V2_WASM) ? 'v2' : m.hash === sha(V1_WASM) ? 'v1' : 'other'} (${m.hash.slice(0, 12)}…)  call-flag ${m.call}  upload-flag ${m.upload}`);
+  },
+  async fund() {
+    await connect(); const K = keys(), koin = await koinAddr();
+    const have = await bal(koin, K.owner.address), want = { contract: 250n, token: 100n, trader: 20n };
+    const need = Object.values(want).reduce((a, b) => a + b, 0n) * E8 + 20n * E8;
+    if (have < need) throw new Error(`The owner key has ${fmt(have)} tKOIN; it needs about ${fmt(need)}. Ask the faucet a few more times, then run fund again.`);
+    await confirm(`Owner sends 250 tKOIN to the contract key, 100 to the token key and 20 to the trader (mana for their steps).`);
+    await send(K.owner, Object.entries(want).map(([n, v]) => [tok(koin, K.owner).functions.transfer, { from: K.owner.address, to: K[n].address, value: (v * E8).toString() }]), 'funding');
+    console.log('\nDone. Next: node testnet.js setup');
+  },
+  async setup() {
+    await connect(); const K = keys(), koin = await koinAddr(), st = state();
+    await confirm(`1. Upload a test token (tTEST) to ${K.token.address} and mint some to the owner and trader.
+2. Upload TODAY'S mainnet pool code (v1, ${sha(V1_WASM).slice(0, 12)}…) to ${K.contract.address}, owner = ${K.owner.address}.
+3. Owner creates a tKOIN / tTEST pool (1% fee) and adds the first liquidity. The trader makes a swap.
+4. Show the AB-005 problem: the contract key moves 1 satoshi of tTEST out of the pool, and it is sent back.`);
+    if (!st.token) { await deploy(K.token, TOKEN_WASM, TOKEN_ABI, {}, 'test token uploaded'); st.token = K.token.address; save(st); }
+    const T = st.token;
+    if ((await bal(T, K.owner.address)) === 0n) await send(K.token, [K.owner, K.trader].map(s => [tok(T, K.token).functions.mint, { to: s.address, value: (1000000n * E8).toString() }]), 'tTEST minted');
+    const m0 = await meta(K.contract.address).catch(() => ({}));
+    if (!m0.hash) {
+      await deploy(K.contract, V1_WASM, V1_ABI, {}, 'pool v1 uploaded (flags off, as on mainnet today)');
+      await send(K.contract, [[P(V1_ABI, K.contract).functions.initialize, { owner: K.owner.address }]], 'initialize(owner)');
+    }
+    const A = koin, B = T, pv1 = P(V1_ABI, K.owner);
+    if (!st.pool) {
+      await send(K.owner, [[pv1.functions.create_pool, { token_a: A, token_b: B, fee_bps: 100 }]], 'create_pool tKOIN/tTEST 1%');
+      await send(K.owner, [
+        [tok(A, K.owner).functions.approve, { owner: K.owner.address, spender: K.contract.address, value: (10n * E8).toString() }],
+        [tok(B, K.owner).functions.approve, { owner: K.owner.address, spender: K.contract.address, value: (10000n * E8).toString() }],
+        [pv1.functions.add_liquidity, { from: K.owner.address, token_a: A, token_b: B, amount_a: (10n * E8).toString(), amount_b: (10000n * E8).toString(), min_shares: '1' }],
+      ], 'first liquidity: 10 tKOIN + 10,000 tTEST');
+      st.pool = { a: A, b: B }; save(st);
+    }
+    await send(K.trader, [
+      [tok(B, K.trader).functions.approve, { owner: K.trader.address, spender: K.contract.address, value: (100n * E8).toString() }],
+      [P(V1_ABI, K.trader).functions.swap, { from: K.trader.address, token_in: B, token_out: A, amount_in: (100n * E8).toString(), min_out: '1' }],
+    ], 'trader swap: 100 tTEST -> tKOIN');
+    const before = await bal(B, K.contract.address);
+    let moved = false;
+    try { await send(K.contract, [[tok(B, K.contract).functions.transfer, { from: K.contract.address, to: K.trader.address, value: '1' }]], 'contract key moves 1 satoshi of tTEST'); moved = (await bal(B, K.contract.address)) === before - 1n; } catch (e) {}
+    if (moved) await send(K.trader, [[tok(B, K.trader).functions.transfer, { from: K.trader.address, to: K.contract.address, value: '1' }]], 'satoshi sent back');
+    console.log('');
+    check('v1 (today\'s mainnet code): the contract key CAN move pool tokens - this is what the upgrade fixes', moved);
+    const p = (await pv1.functions.get_pool({ token_a: A, token_b: B })).result;
+    st.v1 = { reserve_a: p.reserve_a, reserve_b: p.reserve_b, total_shares: p.total_shares }; save(st);
+    console.log(`pool: ${fmt(p.reserve_a)} tKOIN, ${fmt(p.reserve_b)} tTEST, ${p.total_shares} shares\n\nNext: node testnet.js upgrade`);
+  },
+  async upgrade() {
+    await connect(); const K = keys(), st = state();
+    const m = await meta(K.contract.address);
+    if (m.hash === sha(V2_WASM)) { console.log('v2 is already live here. Next: node testnet.js checks'); return; }
+    if (m.hash !== sha(V1_WASM)) throw new Error('The contract does not run v1. Run setup first.');
+    const { a, b } = st.pool;
+    const pre = (await P(V1_ABI, K.owner).functions.get_pool({ token_a: a, token_b: b })).result;
+    const sharesPre = (await P(V1_ABI, K.owner).functions.get_shares({ token_a: a, token_b: b, account: K.owner.address })).result?.value;
+    await confirm(`Upload v2 (${sha(V2_WASM).slice(0, 12)}…) to ${K.contract.address} with authorizes_call_contract and authorizes_upload_contract ON.\nThis is exactly what the mainnet upgrade will do.`);
+    await deploy(K.contract, V2_WASM, V2_ABI, { call: true, upload: true }, 'pool v2 uploaded');
+    const m2 = await meta(K.contract.address);
+    const post = (await P(V2_ABI, K.owner).functions.get_pool({ token_a: a, token_b: b })).result;
+    const sharesPost = (await P(V2_ABI, K.owner).functions.get_shares({ token_a: a, token_b: b, account: K.owner.address })).result?.value;
+    const owner = (await P(V2_ABI, K.owner).functions.get_owner()).result?.value;
+    console.log('');
+    check('v2 code is live (fingerprint matches the build)', m2.hash === sha(V2_WASM), m2.hash.slice(0, 12) + '…');
+    check('call and upload permission flags are on', m2.call && m2.upload && !m2.tx);
+    check('owner unchanged', owner === K.owner.address);
+    check('pool reserves and shares unchanged', post.reserve_a === pre.reserve_a && post.reserve_b === pre.reserve_b && post.total_shares === pre.total_shares && sharesPost === sharesPre);
+    console.log(fails ? '\nSomething is off. Stop here and send me the output.' : '\nUpgrade worked. Next: node testnet.js checks');
+  },
+  async checks() {
+    await connect(); const K = keys(), st = state(); const { a: A, b: B } = st.pool;
+    if (!(await stillV2())) throw new Error('v2 is not live yet. Run: node testnet.js upgrade');
+    await confirm('Runs the v2 checklist: swaps, a withdrawal, a fee claim, the refusals, and pause on/off. Uses small testnet amounts.');
+    const pv = s => P(V2_ABI, s);
+    const swap = (s, amt = 10n) => send(s, [
+      [tok(B, s).functions.approve, { owner: s.address, spender: K.contract.address, value: (amt * E8).toString() }],
+      [pv(s).functions.swap, { from: s.address, token_in: B, token_out: A, amount_in: (amt * E8).toString(), min_out: '1' }]]);
+    let x = await bal(A, K.trader.address); await swap(K.trader);
+    check('a swap pays out (the pool can still move its own tokens)', (await bal(A, K.trader.address)) > x);
+    const shares = BigInt((await pv(K.owner).functions.get_shares({ token_a: A, token_b: B, account: K.owner.address })).result?.value || 0);
+    x = await bal(B, K.owner.address);
+    await send(K.owner, [[pv(K.owner).functions.remove_liquidity, { from: K.owner.address, token_a: A, token_b: B, shares: (shares / 20n).toString(), min_a: '1', min_b: '1' }]]);
+    check('a withdrawal pays out', (await bal(B, K.owner.address)) > x);
+    await send(K.owner, [[pv(K.owner).functions.claim_owner_fees, { token_a: A, token_b: B, to: K.owner.address }]]);
+    check('owner fee claim goes through', true);
+    x = await bal(B, K.contract.address);
+    await refused('a transfer of pool tokens signed with the contract key is REFUSED (AB-005 fixed)', () => send(K.contract, [[tok(B, K.contract).functions.transfer, { from: K.contract.address, to: K.trader.address, value: '1' }]]));
+    check('pool tokens unchanged after that', (await bal(B, K.contract.address)) === x);
+    await refused('an upload with no announcement is REFUSED, even signed by the contract key', async () => { await deploy(K.contract, V2_WASM, V2_ABI, { call: true, upload: true }, 'upload'); });
+    await refused('a stranger (the trader) cannot announce an upgrade', () => send(K.trader, [[pv(K.trader).functions.announce_upgrade, {}]]));
+    await refused('a stranger cannot pause', () => send(K.trader, [[pv(K.trader).functions.set_paused, { value: true }]]));
+    await send(K.owner, [[pv(K.owner).functions.set_paused, { value: true }]]);
+    await refused('while paused, a swap is refused', () => swap(K.trader));
+    x = await bal(B, K.owner.address);
+    await send(K.owner, [[pv(K.owner).functions.remove_liquidity, { from: K.owner.address, token_a: A, token_b: B, shares: (shares / 20n).toString(), min_a: '1', min_b: '1' }]]);
+    check('while paused, a withdrawal still works', (await bal(B, K.owner.address)) > x);
+    await send(K.owner, [[pv(K.owner).functions.set_paused, { value: false }]]);
+    await refused('a swap with a missing token is refused', () => send(K.trader, [[pv(K.trader).functions.swap, { from: K.trader.address, token_out: A, amount_in: '1000', min_out: '0' }]]));
+    x = await bal(A, K.trader.address); await swap(K.trader);
+    check('the next swap works (nothing gets stuck)', (await bal(A, K.trader.address)) > x);
+    console.log(fails ? `\n${fails} check(s) failed. Stop here and send me the output.` : '\nAll v2 checks passed on Harbinger.\nNext (to test the 48-hour clock): node testnet.js announce');
+  },
+  async announce() {
+    await connect(); const K = keys();
+    await confirm('The owner announces an upgrade. Uploads become possible after 48 hours, for 7 days.');
+    await send(K.owner, [[P(V2_ABI, K.owner).functions.announce_upgrade, {}]], 'announce_upgrade');
+    const u = (await P(V2_ABI, K.owner).functions.get_upgrade()).result || {};
+    const when = t => new Date(Number(t)).toLocaleString();
+    check('the 48-hour delay is recorded', BigInt(u.allowed_from || 0) - BigInt(u.announced_at || 0) === 48n * 3600000n);
+    await refused('an upload right after the announcement is still REFUSED', async () => { await deploy(K.contract, V2_WASM, V2_ABI, { call: true, upload: true }, 'upload'); });
+    console.log(`\nUploads allowed from ${when(u.allowed_from)} until ${when(u.allowed_until)}.\nAfter ${when(u.allowed_from)}, run: node testnet.js reupload`);
+  },
+  async reupload() {
+    await connect(); const K = keys(), st = state();
+    const u = (await P(V2_ABI, K.owner).functions.get_upgrade()).result || {};
+    if (!u.allowed_from) throw new Error('No upgrade is announced. Run: node testnet.js announce');
+    if (Date.now() < Number(u.allowed_from)) throw new Error(`Too early: uploads open at ${new Date(Number(u.allowed_from)).toLocaleString()}.`);
+    await confirm('Uploads v2 again (same code) inside the open window, then checks the pool still works.');
+    await deploy(K.contract, V2_WASM, V2_ABI, { call: true, upload: true }, 'v2 re-uploaded inside the window');
+    const m = await meta(K.contract.address);
+    check('after 48 hours, an upload signed by the contract key goes through', m.hash === sha(V2_WASM) && m.call && m.upload);
+    const { a: A, b: B } = st.pool; const x = await bal(A, K.trader.address);
+    await send(K.trader, [
+      [tok(B, K.trader).functions.approve, { owner: K.trader.address, spender: K.contract.address, value: (10n * E8).toString() }],
+      [P(V2_ABI, K.trader).functions.swap, { from: K.trader.address, token_in: B, token_out: A, amount_in: (10n * E8).toString(), min_out: '1' }]]);
+    check('the pool still trades after the re-upload', (await bal(A, K.trader.address)) > x);
+    console.log(fails ? '\nSomething failed. Send me the output.' : '\nThe timelock works end to end on Harbinger. Send me this output: mainnet is next.');
+  },
+  async cancel() {
+    await connect(); const K = keys();
+    await confirm('The owner cancels the announced upgrade.');
+    await send(K.owner, [[P(V2_ABI, K.owner).functions.cancel_upgrade, {}]], 'cancel_upgrade');
+  },
+};
+
+const cmd = process.argv[2];
+if (!steps[cmd]) { console.log(fs.readFileSync(__filename, 'utf8').split('\n').slice(0, 16).join('\n')); process.exit(1); }
+steps[cmd]().then(() => process.exit(fails ? 1 : 0)).catch(e => { console.error('\n' + (e.message || e)); process.exit(1); });

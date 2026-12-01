@@ -88,6 +88,11 @@ jobs:
         working-directory: integration
         timeout-minutes: 10
         env: { KEEP_NODE: '1' }
+      - name: Testnet walkthrough rehearsal (runs contracts/pool/testnet.js step by step, as the owner will on Harbinger)
+        run: (cd ../contracts/pool && npm ci --ignore-scripts --no-audit --no-fund --silent) && node testnet-rehearsal.js
+        working-directory: integration
+        timeout-minutes: 15
+        env: { KEEP_NODE: '1' }
       - name: Bot Guard attack test (a scam token tries to rob the trader)
         if: always()
         run: (cd ../bot && npm install --no-audit --no-fund --silent) && node guard.js

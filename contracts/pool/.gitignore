@@ -9,3 +9,5 @@ build/release/*
 !build/release/pool.wasm
 !build/pool-abi.json
 pool-contract.key
+testnet-keys.json
+testnet-state.json
