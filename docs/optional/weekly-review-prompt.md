@@ -13,6 +13,6 @@ Do this:
    WEEKLY REVIEW <date>
    1. Health: green / needs attention (one line why)
    2. Waiting on Carl: (decisions, approvals, PRs waiting) - a numbered list, or "nothing"
-   3. Best next task: (task id from TASKS.md, and which chat to start it in - see chats/INDEX.md)
+   3. Best next task: (task id from TASKS.md, and which chat/lane should do it - see the lane tags at the top of TASKS.md)
    4. Risks I noticed: (max 3 bullets, or "none")
    5. Lessons waiting for approval: (L-ids, or "none")

@@ -8,7 +8,7 @@
 #    This script refuses to run in that case.
 #  * It only runs while the PC is on and you are logged in. Missed runs are caught up when the PC wakes (-StartWhenAvailable).
 # To pause it without uninstalling: create an empty file named PAUSE in the .kit folder.
-param([string]$Repo = (Split-Path -Parent $PSScriptRoot))
+param([string]$Repo = (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)))  # this file lives in docs\optional, two levels below the repo
 $ErrorActionPreference = 'Stop'
 Set-Location $Repo
 $kitDir = Join-Path $Repo '.kit'; $out = Join-Path $kitDir 'reports'
@@ -24,7 +24,7 @@ foreach ($scope in 'Process', 'User', 'Machine') {
 if (-not (Get-Command claude -ErrorAction SilentlyContinue)) { Stop-Run 'the claude command was not found' }
 if (git status --porcelain) { Write-Host 'Note: working tree has uncommitted changes; the review is read-only so this is fine.' }
 
-$prompt = Get-Content -Raw -Path (Join-Path $Repo 'harness\weekly-review-prompt.md')
+$prompt = Get-Content -Raw -Path (Join-Path $Repo 'docs\optional\weekly-review-prompt.md')
 $allowed = 'Read,Grep,Glob,Bash(git status:*),Bash(git log:*),Bash(git diff:*),Bash(git branch:*),Bash(gh issue list:*),Bash(gh issue view:*),Bash(gh pr list:*),Bash(gh run list:*)'
 $denied  = 'Edit,Write,NotebookEdit,Bash(git push:*),Bash(git commit:*),Bash(gh pr create:*),Bash(gh pr merge:*)'
 $result = $prompt | & claude -p 'Follow the instructions in the text I piped to you.' --permission-mode dontAsk --allowedTools $allowed --disallowedTools $denied --max-turns 12 2>&1

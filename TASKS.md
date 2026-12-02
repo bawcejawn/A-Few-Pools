@@ -22,7 +22,7 @@ Lane tags say which chat/lane should do it: [COORD] coordinator, [SEC] security 
 - [ ] T3.2 [SITE] Map pure money-math functions in `js/` (swap min-out, fee, approval amounts, loop math) that have no unit test; write tests for the top 5 by risk.
 - [ ] T3.3 [BOT] Plan only: split `bot/src/bot.js` (1,113 lines) into modules with no behaviour change. Carl approves the plan before any code moves.
 - [ ] T3.4 [SITE] Same plan idea for `js/pools.js` (940 lines).
-- [ ] T3.5 [OPS] Optional free Dependabot (`harness/optional/dependabot.yml`): weekly PRs for npm and pinned Actions. Carl decides.
+- [ ] T3.5 [OPS] Optional free Dependabot (`docs/optional/dependabot.yml`): weekly PRs for npm and pinned Actions. Carl decides.
 - [ ] T4.x [COORD] Product backlog from NOTES.md goals: ask Carl to rank (more KOIN/VHP edge, USDC/ETH/BTC via Vortex, a ~1% fee pool, KoinosScan listing, phone wallet polish, next bot step). Create tasks from his ranking.
 
 ## Ideas (anything noticed mid-task goes here; not yet approved work)
