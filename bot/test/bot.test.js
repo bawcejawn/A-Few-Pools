@@ -136,10 +136,18 @@ test('STOP file stops all trading', async () => {
 test('live: emails when the best VHP buy needs more KOIN than the bot can spend', async () => {
   notes.length = 0;
   const chain = mockChain(undefined, { koin: 1000n * E8, vhp: 0n, mana: 1000n * E8 });
-  const bot = new Bot(cfg({ mode: 'live' }), { chain, dataDir: tmp(), notifier, signer: fakeSigner });
+  // vhp.alertEdgePct 0: the edge email is off, so this ~9.7% gap gets the plain top-up email
+  const bot = new Bot(cfg({ mode: 'live', vhp: { ...cfg().vhp, alertEdgePct: 0 } }), { chain, dataDir: tmp(), notifier, signer: fakeSigner });
   await bot.vhpCheck();
   assert.ok(notes.some(n => n.key === 'shortfall'), 'shortfall email queued');
   assert.strictEqual(bot.stats.buys, 1); // still buys what it can
+  // default (5% level): the same gap sends ONE email, the edge email with the top-up numbers, instead
+  notes.length = 0;
+  const chain2 = mockChain(undefined, { koin: 1000n * E8, vhp: 0n, mana: 1000n * E8 });
+  const bot2 = new Bot(cfg({ mode: 'live' }), { chain: chain2, dataDir: tmp(), notifier, signer: fakeSigner });
+  await bot2.vhpCheck();
+  assert.deepStrictEqual(notes.map(n => n.key).filter(k => k === 'shortfall' || k === 'vhp-edge'), ['vhp-edge']);
+  assert.strictEqual(bot2.stats.buys, 1);
 });
 
 test('mixed-venue loop: each segment passes on only its guaranteed minimum, and the loop still profits', () => {

@@ -1,5 +1,6 @@
 // The live bot emails a VHP-below-burn gap from its own node data (the GitHub "every 10 minutes" alert really runs
-// hours late). Carl's rule: fast, but never annoying: one email per opening, rate-limited, never from paper mode.
+// hours late). Carl's rule: fast, but never annoying: only when he has something to do (the bot can't fill the buy),
+// one email per opening, at most one an hour (also across restarts), never two emails for one gap, never in paper mode.
 const test = require('node:test');
 const assert = require('node:assert');
 const os = require('os');
@@ -7,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const { Bot } = require('../src/bot');
 const { ADDR } = require('../src/chain');
+const { Notifier } = require('../src/notify');
 
 const E8 = 100000000n;
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'kcbot-alert-'));
@@ -16,82 +18,106 @@ const cfg = (vhp = {}, over = {}) => ({
   vhp: { enabled: true, minEdgePct: 1, slippagePct: 0.5, minTradeKoin: 1, sweepMinVhp: 1, ...vhp },
   loops: { enabled: false, starts: ['koin'], minProfitKoin: 0.5 }, paper: { startKoin: 1000 }, ...over,
 });
-// pool where VHP is `pct`% cheaper than burning (after the 0.25% pool fee)
+// pool where VHP is `pct`% cheaper than burning (after the 0.25% pool fee); 300k KOIN deep, so the best buy is thousands
 const pool = pct => ({ a: BigInt(Math.round(300000 * (1 + pct / 100) / 0.9975)) * E8, b: 300000n * E8 });
-function chain(res) {
+function chain(res, koin = 500n) {
   return {
-    res, async head() { return { height: Date.now() } }, async reserves() { return { ...this.res } }, async token0() { return ADDR.VHP },
-    async balance() { return 0n }, async mana() { return 0n }, async allowance() { return 0n },
+    res, koin, async head() { return { height: Date.now() } }, async reserves() { return { ...this.res } }, async token0() { return ADDR.VHP },
+    async balance(t) { return t === 'koin' ? this.koin * E8 : 0n }, async mana() { return this.koin * E8 }, async allowance() { return 0n },
     verifyResult: { ok: true, sources: 3, bad: [] }, async verify() { return this.verifyResult },
   };
 }
-// the real Notifier's per-key rate limit, without any network
-function notifier() {
-  const sent = [], state = {};
-  // only the VHP edge emails are collected (a live bot with no KOIN also sends its separate top-up email)
-  return { sent, async send(kind, key, title, body, everyMs = 0) {
-    if (everyMs && Date.now() - (state[key] || 0) < everyMs) return false;
-    state[key] = Date.now(); if (key === 'vhp-edge') sent.push({ kind, key, title, body, everyMs }); return true;
-  }, dailyDue() { return null } };
+// the REAL notifier (its per-key limit and its state file), with GitHub replaced by a counter
+function realNotifier(dir) {
+  const n = new Notifier({ github: { token: 'test-token' } }, () => {}, dir);
+  n.calls = [];
+  n.fetch = async (url, o) => { const b = JSON.parse(o.body); n.calls.push({ type: b.event_type, ...b.client_payload }); return { ok: true }; };
+  return n;
 }
-const mk = (vhp, over, pct = 9.7) => { const n = notifier(); const c = chain(pool(pct)); return { n, c, bot: new Bot(cfg(vhp, over), { chain: c, dataDir: tmp(), notifier: n, signer: fakeSigner }) }; };
+function mk(vhp, over, pct = 9.7, koin = 500n, dir = tmp()) {
+  const n = realNotifier(dir); const c = chain(pool(pct), koin);
+  const bot = new Bot(cfg(vhp, over), { chain: c, dataDir: dir, notifier: n, signer: fakeSigner });
+  return { n, c, bot, dir, edge: () => n.calls.filter(x => x.key === 'vhp-edge'), all: () => n.calls.filter(x => x.type === 'bot-alert') };
+}
+const settle = () => new Promise(r => setImmediate(r));
 
-test('a 5%+ VHP gap emails once, with the best amount and a link; staying open sends nothing more', async () => {
-  const { n, bot } = mk();
-  await bot.vhpPlan();
-  assert.strictEqual(n.sent.length, 1);
-  assert.strictEqual(n.sent[0].kind, 'alert');
-  assert.strictEqual(n.sent[0].key, 'vhp-edge');
-  assert.match(n.sent[0].title, /VHP buy edge \+9\.\d\d% vs burning/);
-  assert.match(n.sent[0].body, /Best amount: \*\*[\d.]+ KOIN\*\*/);
-  assert.match(n.sent[0].body, /afewpools\.com\/vhp\.html#buy/);
-  assert.strictEqual(n.sent[0].everyMs, 60 * 60e3);
-  for (let i = 0; i < 20; i++) await bot.vhpPlan(); // the gap stays open for 20 more blocks
-  assert.strictEqual(n.sent.length, 1, 'one email per opening');
+test('a 5%+ gap the bot can\'t fill: ONE email with the top-up numbers (no separate top-up email), then quiet while open', async () => {
+  const t = mk();
+  await t.bot.vhpPlan(); await settle();
+  assert.strictEqual(t.edge().length, 1);
+  assert.strictEqual(t.all().length, 1, 'the top-up email is not sent as well');
+  assert.match(t.edge()[0].title, /VHP 9\.\d% below burn: bot needs [\d,]+ more KOIN/);
+  assert.match(t.edge()[0].body, /Topping up \*\*[\d.]+ KOIN\*\*/);
+  assert.match(t.edge()[0].body, /afewpools\.com\/vhp\.html#buy/);
+  for (let i = 0; i < 20; i++) await t.bot.vhpPlan(); // the gap stays open for 20 more blocks
+  await settle();
+  assert.strictEqual(t.all().length, 1, 'one email per opening, and no top-up emails while it is open');
 });
 
-test('under the level: no email; the level is a setting and 0 turns it off', async () => {
-  assert.strictEqual((await (async () => { const { n, bot } = mk({}, {}, 3); await bot.vhpPlan(); return n.sent.length; })()), 0);
-  const low = mk({ alertEdgePct: 2 }, {}, 3); await low.bot.vhpPlan();
-  assert.strictEqual(low.n.sent.length, 1);
-  const off = mk({ alertEdgePct: 0 }); await off.bot.vhpPlan();
-  assert.strictEqual(off.n.sent.length, 0);
+test('the bot can fill the buy itself: no email at all (nothing for Carl to do)', async () => {
+  const t = mk({}, {}, 9.7, 100000n);
+  const plan = await t.bot.vhpPlan(); await settle();
+  assert.ok(plan.amountIn > 0n);
+  assert.strictEqual(t.all().length, 0);
+});
+
+test('under the level only the old top-up email can come; the level is a setting and 0 turns the new email off', async () => {
+  const under = mk({}, {}, 3); await under.bot.vhpPlan(); await settle();
+  assert.strictEqual(under.edge().length, 0);
+  assert.strictEqual(under.all().filter(x => x.key === 'shortfall').length, 1, 'a 3% gap the bot is short for: the old top-up email, as before');
+  const low = mk({ alertEdgePct: 2 }, {}, 3); await low.bot.vhpPlan(); await settle();
+  assert.strictEqual(low.edge().length, 1);
+  assert.strictEqual(low.all().length, 1);
+  const off = mk({ alertEdgePct: 0 }); await off.bot.vhpPlan(); await settle();
+  assert.strictEqual(off.edge().length, 0);
+  assert.strictEqual(off.all().filter(x => x.key === 'shortfall').length, 1, 'off: back to the old top-up email');
 });
 
 test('paper mode never emails', async () => {
-  const n = notifier();
-  const bot = new Bot(cfg({}, { mode: 'paper' }), { chain: chain(pool(9.7)), dataDir: tmp(), notifier: n });
-  await bot.vhpPlan();
-  assert.strictEqual(n.sent.filter(x => x.key === 'vhp-edge').length, 0);
+  const dir = tmp(); const n = realNotifier(dir);
+  const bot = new Bot(cfg({}, { mode: 'paper', paper: { startKoin: 500 } }), { chain: chain(pool(9.7)), dataDir: dir, notifier: n });
+  await bot.vhpPlan(); await settle();
+  assert.strictEqual(n.calls.length, 0);
 });
 
-test('a gap that closes and reopens emails again only after it really closed and the hour has passed', async () => {
-  const { n, c, bot } = mk();
-  await bot.vhpPlan();
-  c.res = pool(4.5); await bot.vhpPlan();  // dips under 5% but not under 4% (80%): still the same opening
-  c.res = pool(6); await bot.vhpPlan();
-  assert.strictEqual(n.sent.length, 1, 'wobbling around the level is one opening');
-  c.res = pool(2); await bot.vhpPlan();     // really closed
-  c.res = pool(8); await bot.vhpPlan();     // reopens within the hour: rate limit holds it
-  assert.strictEqual(n.sent.length, 1, 'never more than one email an hour');
+test('wobbling around the level is one opening; a real reopening emails again only after the hour', async () => {
+  const t = mk();
+  await t.bot.vhpPlan();
+  t.c.res = pool(4.5); await t.bot.vhpPlan();  // under 5% but over 4% (80%): same opening
+  t.c.res = pool(6); await t.bot.vhpPlan();
+  await settle();
+  assert.strictEqual(t.edge().length, 1);
+  t.c.res = pool(2); await t.bot.vhpPlan();     // really closed
+  t.c.res = pool(15); await t.bot.vhpPlan();    // reopens bigger within the hour: held by the hour limit
+  await settle();
+  assert.strictEqual(t.all().length, 1, 'never more than one email an hour, and no top-up email instead');
   const realNow = Date.now;
   try {
-    Date.now = () => realNow() + 61 * 60e3;
-    c.res = pool(2); await bot.vhpPlan();
-    c.res = pool(8); await bot.vhpPlan();
+    Date.now = () => realNow() + 61 * 60e3;     // still open an hour later: now it emails (the latch was not set while held)
+    await t.bot.vhpPlan(); await settle();
   } finally { Date.now = realNow; }
-  assert.strictEqual(n.sent.length, 2, 'a new opening after an hour emails again');
+  assert.strictEqual(t.edge().length, 2);
+  assert.match(t.edge()[1].title, /VHP 15\.\d% below burn/);
+});
+
+test('a restart inside the hour does not email the same gap again', async () => {
+  const dir = tmp();
+  const a = mk({}, {}, 9.7, 500n, dir); await a.bot.vhpPlan(); await settle();
+  assert.strictEqual(a.edge().length, 1);
+  const b = mk({}, {}, 9.7, 500n, dir); await b.bot.vhpPlan(); await settle(); // a new bot process, same data folder
+  assert.strictEqual(b.all().length, 0);
 });
 
 test('a failing email never stops the VHP buy plan', async () => {
   const bot = new Bot(cfg(), { chain: chain(pool(9.7)), dataDir: tmp(), signer: fakeSigner,
     notifier: { async send() { throw new Error('GitHub down'); }, dailyDue() { return null } } });
-  bot.wallet = async () => ({ koin: 1000n * E8, vhp: 0n, mana: 1000n * E8 });
   const plan = await bot.vhpPlan();
   assert.ok(plan && plan.amountIn > 0n);
 });
 
-test('the GitHub workflow is not made to run more often', () => {
-  const yml = fs.readFileSync(path.join(__dirname, '..', '..', '.github', 'workflows', 'vhp-alert.yml'), 'utf8');
+test('the GitHub workflows are not made to run more often or on new triggers', () => {
+  const dir = path.join(__dirname, '..', '..', '.github', 'workflows');
+  const yml = fs.readFileSync(path.join(dir, 'vhp-alert.yml'), 'utf8');
   assert.match(yml, /cron: '7,17,27,37,47,57 \* \* \* \*'/);
+  assert.ok(!/^\s*(push|pull_request|workflow_run|repository_dispatch):/m.test(yml), 'vhp-alert.yml only runs on its schedule or by hand');
 });
