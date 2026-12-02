@@ -150,6 +150,23 @@ Before any of this: the pull request into `step3/pool-v2` (option B + fee contro
     switch is refused, an upload right after an announcement is refused, and fee changes still work within the caps.
 13. Paste the whole output of steps 5-12 to Claude. Mainnet waits until Claude has checked it and says "testnet OK".
 
+### Part 1b: mainnet practice (instead of Part 1 while Harbinger is down)
+The same steps on mainnet, on a brand-new throwaway contract with its own 4 keys (`practice-keys.json`). It never touches the
+real pool: it only signs with those new keys, refuses if any of them is a real A Few Pools address, and refuses any node that
+is not mainnet. The practice owner key pays the mana for the contract and token keys (mana is used, not spent), so you send
+KOIN to one address only. Liquidity is 1 KOIN; you get everything back with `withdraw` and `sweep` (a few hundredths of a KOIN
+stay until mana recharges). Add `--mainnet-practice` to every command:
+1. In `C:\dev\pool-testnet`: `git checkout step3/pool-v2; git pull; cd contracts\pool; npm install`
+2. `node testnet.js keys --mainnet-practice`, then `node testnet.js check --mainnet-practice`. It reads mainnet's live mana
+   prices and prints "Send N KOIN to the owner key ...". Send exactly that from Kondor.
+3. `fund`, `setup`, `upgrade`, `checks`, `announce`, `reupload`, `cancel`, `delay-on` (each with `--mainnet-practice`). Every
+   line must say PASS. Each upload prints the mana it really used. If a step says "NOT ENOUGH MANA", nothing was sent: add the
+   KOIN it names (or wait a day) and run that step again.
+4. `node testnet.js withdraw --mainnet-practice`, then `node testnet.js sweep <your Kondor address> --mainnet-practice`.
+5. Paste the whole output to Claude. Mainnet (Part 2) waits until Claude says "practice OK".
+
+The CI rehearsal runs this whole practice flow on its private chain (with its own `ci-*.json` files, never yours).
+
 ### Part 2: mainnet (real pool, real money)
 Pool contract `17JXKTCKbhAemkUnU7414frEXBj2X6DebR`. Every command below is rehearsed in CI on a private chain
 (`integration/mainnet-runbook.js` for the deploy.js steps, `integration/page.js` for the owner panel).
