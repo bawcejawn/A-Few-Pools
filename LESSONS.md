@@ -28,9 +28,9 @@ Keep entries short. Target: CLAUDE.md stays under 120 lines; retire rules that n
 - Approval: "APPROVE L-001" - Carl, 2026-12-02
 
 ### L-002 Claude opens PRs; Carl only merges
-- Status: PROPOSED
+- Status: APPROVED
 - Found: 2026-12-02, project chat, chat/lane COORD
 - What happened: Carl: "I thought we built a harness so i wouldnt be involved much at all ... Copy and paste and this back and forth isnt ideal and is slow." Hard rule 1 made Claude hand Carl PowerShell push lines for every change, and branches got stranded on his PC (e.g. `chore/tick-carl-tasks` had no PR). Carl picked "Yes, Claude opens PRs; I merge" on 2026-12-02. `main` is protected (PR + 5 green checks), so a pushed branch cannot reach the live site without Carl's merge.
 - Proposed rule (one line): Push only to `claude/*` branches and open PRs to `main`; never push `main`, force-push, merge/close/delete PRs or branches, or touch `bot-control`, `bot-status`, `stats`, `holders-state`. RED changes need the reviewer subagent and Carl's OK before merge. (Replaces hard rule 1; `.claude/settings.json` allows `git push` to `claude/*` and `gh pr create`, keeps merge/close/delete/keys/deploy/bot denied.)
 - Why it helps / cost: Carl only clicks Merge on a PR link; no copy-paste, no stranded branches. Cost: unreviewed branches become public on GitHub (no secrets ever go in them; secret scanning + push protection are on).
-- Approval:
+- Approval: "APPROVE L-002" - Carl, 2026-12-02
