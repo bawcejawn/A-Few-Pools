@@ -1,6 +1,7 @@
 {
   "name": "a-few-pools-integration",
   "private": true,
+  "license": "UNLICENSED",
   "description": "End-to-end test on a private local Koinos chain (Docker): tokens, pool contract, liquidity, swaps, fees.",
   "scripts": {
     "test": "node run.js"
