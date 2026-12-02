@@ -1,0 +1,3 @@
+# Claude harness (local-only)
+.kit/
+.claude/settings.local.json

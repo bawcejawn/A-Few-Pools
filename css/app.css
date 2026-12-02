@@ -57,6 +57,7 @@ html.appLock,html.appLock body{overflow:hidden}
   /* wallet choices open as a sheet above the tab bar, never under or over the menu */
   nav.siteNav .navW .menu{position:fixed;left:10px;right:10px;top:auto;bottom:calc(78px + env(safe-area-inset-bottom));min-width:0;padding:8px;border-radius:16px;z-index:65;box-shadow:0 -10px 40px rgba(0,0,0,.55)}
   nav.siteNav .navW:has(.menu:not([hidden]))::after{content:"";position:fixed;inset:0;background:rgba(5,6,10,.55);z-index:64}
+  nav.siteNav .navW .menu [data-k=wConnectKV]{order:-2}
   nav.siteNav .navW .menu [data-k=wConnectWC]{order:-1}
   nav.siteNav .navW .menu button{min-height:54px;font-size:16px;padding:10px 12px;border-radius:12px}
 
@@ -119,15 +120,16 @@ html.appLock,html.appLock body{overflow:hidden}
   body[data-view] .tradeGrid{display:block}
   body[data-view] .tradeGrid>.panel{margin:0 0 14px}
   body[data-view=trade] :is(#stats,#list,#positions,#acts,.liqCell,.chartCell,.ownerCell,header){display:none!important}
-  body[data-view=earn] :is(#stats,#list,#acts,.swapCell,.chartCell,header){display:none!important}
+  body[data-view=liquidity] :is(#stats,#list,#acts,.swapCell,.chartCell,header){display:none!important}
   body[data-view=pools] :is(#positions,.swapCell,.liqCell,.ownerCell,.wallet){display:none!important}
-  body[data-view=trade] #trade,body[data-view=earn] #trade{padding-top:8px}
-  body[data-view=trade] .foot,body[data-view=earn] .foot{display:none}
-  body[data-view=earn] #positions{padding-top:4px}
+  body[data-view=trade] #trade,body[data-view=liquidity] #trade{padding-top:8px}
+  body[data-view=trade] .foot,body[data-view=liquidity] .foot{display:none}
+  body[data-view=liquidity] #positions{padding-top:4px}
   body[data-view=pools] #list{order:-1}
   body[data-view] header h1{display:none}
+  body[data-view] header{grid-template-columns:repeat(2,minmax(0,1fr))}
   #chTools{display:none}
-  body[data-view=trade] .top,body[data-view=earn] .top{padding-bottom:0}
+  body[data-view=trade] .top,body[data-view=liquidity] .top{padding-bottom:0}
   .appBanner{display:flex;align-items:center;gap:12px;margin:12px 14px 0;padding:12px 14px;border-radius:16px;background:linear-gradient(135deg,rgba(124,92,255,.2),rgba(95,123,255,.12));border:1px solid #3a3570}
   .appBanner[hidden]{display:none}
   .appBanner img{width:40px;height:40px;border-radius:10px;flex:none}
@@ -154,3 +156,32 @@ html.appLock,html.appLock body{overflow:hidden}
 /* opened from the home screen: no browser bar, so give the top a little room */
 html.appStandalone nav.siteNav{padding-top:calc(10px + env(safe-area-inset-top))}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+/* KOIN Vault pairing and approval (all sizes) */
+.kvBox{position:fixed;inset:0;z-index:90;display:flex;align-items:center;justify-content:center;padding:16px}
+.kvBox[hidden]{display:none!important}
+.kvBack{position:absolute;inset:0;background:rgba(5,6,10,.7)}
+.kvCard{position:relative;width:min(420px,100%);max-height:92vh;overflow:auto;background:#151925;border:1px solid #2a3042;border-radius:18px;padding:20px 18px;box-shadow:0 20px 50px rgba(0,0,0,.5)}
+.kvCard h3{margin:0 0 6px;font-size:20px}
+.kvText{margin:0 0 12px;color:var(--mute);font-size:15px}
+.kvQr{background:#fff;border-radius:12px;padding:10px;width:min(260px,100%);margin:0 auto 12px}
+.kvQr svg{display:block;width:100%;height:auto}
+.kvQr[hidden]{display:none}
+.kvOpen{display:flex;align-items:center;justify-content:center;text-decoration:none}
+.kvNote{font-size:13.5px;color:var(--mute);margin:10px 0 0}
+@media (max-width:760px){.kvBox{align-items:flex-end;padding:0}.kvCard{width:100%;border-radius:20px 20px 0 0;padding-bottom:calc(18px + env(safe-area-inset-bottom))}.kvQr{width:200px}}
+
+/* wallet menu: connected addresses at the top (all sizes) */
+.navW .menu .mConn{display:flex;flex-direction:column;gap:4px;padding:6px 10px 8px;margin-bottom:4px;border-bottom:1px solid var(--line)}
+.navW .menu .mConn[hidden]{display:none}
+.navW .menu .mConn div{display:flex;justify-content:space-between;gap:12px;font-size:13.5px}
+.navW .menu .mConn span{color:var(--mute)}
+.navW .menu .mConn b{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:600}
+
+/* sortable pools table */
+.thSort{all:unset;cursor:pointer;color:inherit;font:inherit;white-space:nowrap}
+.thSort:hover,.thSort:focus-visible{color:var(--ink);text-decoration:underline}
+.thSort .arr{font-size:10px;margin-left:2px}
+.sortPick{display:none;align-items:center;gap:8px;margin-top:8px;font-size:15px;color:var(--mute)}
+.sortPick select{font:inherit;font-size:16px;background:#151925;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:8px 10px;min-height:42px}
+@media (max-width:760px){.sortPick.phoneOnly{display:flex}}

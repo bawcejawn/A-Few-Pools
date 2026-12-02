@@ -2,6 +2,7 @@
   "name": "a-few-pools-bot",
   "version": "1.0.0",
   "private": true,
+  "license": "UNLICENSED",
   "description": "Buys VHP below burn, sends it to your producer, and runs loss-proof KoinDX loops. Paper mode by default.",
   "main": "src/index.js",
   "engines": {

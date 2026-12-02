@@ -1,0 +1,78 @@
+name: Kit watch (weekly health report)
+
+# Free weekly wake-up. Runs the repo's check script and a dependency audit, then keeps ONE open issue
+# labelled `kit-watch` up to date. Claude reads that issue at the start of the next session (see STATUS.md).
+# It does not use Claude, any API key, or any secret other than GitHub's built-in token. Read-only except
+# for that one issue. GitHub can run scheduled jobs late or skip one; that is normal (see NOTES.md, "Facts").
+on:
+  schedule:
+    - cron: '17 13 * * 1'   # Mondays ~8:17 AM ET, off the busy top-of-hour slot
+  workflow_dispatch:
+
+permissions: {}   # nothing by default; the job asks for only what it uses
+
+concurrency: { group: kit-watch, cancel-in-progress: false }
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    permissions: { contents: read, issues: write, actions: read, pull-requests: read }
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 20 }
+      - name: Build the report
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set +e
+          {
+            echo "## Weekly kit watch - $(date -u +%Y-%m-%d) UTC"
+            echo
+            echo "_Written automatically by .github/workflows/kit-watch.yml. Claude reads this at the start of the next session._"
+            echo
+            node scripts/check.mjs --quick --report check-report.md >/dev/null 2>&1; CHECK=$?
+            cat check-report.md
+            echo
+            echo "### Dependency audit (known security advisories in shipped dependencies)"
+            echo
+            AUDIT_BAD=0
+            for d in bot contracts/pool tests/eth integration; do
+              if [ -f "$d/package-lock.json" ]; then
+                OUT=$(cd "$d" && npm audit --omit=dev --audit-level=high 2>&1); RC=$?
+                if [ $RC -eq 0 ]; then echo "- \`$d\`: no high/critical advisories"; else echo "- \`$d\`: **needs a look**"; AUDIT_BAD=1; echo '```'; echo "$OUT" | head -12; echo '```'; fi
+              fi
+            done
+            echo
+            echo "### Scheduled jobs: last result of each"
+            echo
+            for w in "Opportunity alerts" "Market history" "Pool stats and pair scout" "Token holders" "CI"; do
+              R=$(gh run list --workflow "$w" --limit 1 --json conclusion,createdAt --jq '.[0] | "\(.conclusion // "running") (\(.createdAt))"' 2>/dev/null)
+              echo "- $w: ${R:-unknown}"
+            done
+            echo
+            echo "### Open pull requests and stale branches"
+            echo
+            gh pr list --state open --json number,title,updatedAt --jq '.[] | "- #\(.number) \(.title) (updated \(.updatedAt[0:10]))"'
+            echo
+            echo "Branches with no commit in 14+ days (do NOT delete without Carl's OK; bot-control and the data branches are in use):"
+            git for-each-ref --format='%(committerdate:short) %(refname:short)' refs/remotes/origin | awk -v d="$(date -u -d '14 days ago' +%Y-%m-%d)" '$1 < d {print "- " $2 " (" $1 ")"}'
+            echo
+            if [ $CHECK -ne 0 ] || [ $AUDIT_BAD -ne 0 ]; then echo "**STATUS: ATTENTION NEEDED**"; else echo "**STATUS: all green**"; fi
+          } > report.md
+          if grep -q "ATTENTION NEEDED" report.md; then echo "ATTN=1" >> "$GITHUB_ENV"; else echo "ATTN=0" >> "$GITHUB_ENV"; fi
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Update the one kit-watch issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh label create kit-watch --color 5319e7 --description "weekly health report" --force >/dev/null
+          N=$(gh issue list --label kit-watch --state open --json number --jq '.[0].number')
+          if [ -z "$N" ]; then
+            gh issue create --title "Weekly kit watch report" --label kit-watch --assignee "${{ github.repository_owner }}" --body-file report.md
+          else
+            gh issue edit "$N" --body-file report.md
+            if [ "$ATTN" = "1" ]; then gh issue comment "$N" --body "Attention needed this week. See the report above."; fi
+          fi

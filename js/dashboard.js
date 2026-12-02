@@ -22,6 +22,17 @@
       $('ownerMsg').textContent = ok ? 'Signed in as the owner.' : 'That wallet is not the owner.';
     } catch (e) { $('ownerMsg').textContent = e.message || String(e); }
   };
+  // Refill address: from the site's own config (never from the status file, which is outside data)
+  const botAddr = (window.POOLS_CONFIG || {}).feeTo;
+  if (botAddr) {
+    $('botAddr').textContent = botAddr;
+    $('viewAddr').href = 'explorer.html?a=' + encodeURIComponent(botAddr);
+    try { const g = window.qrcode(0, 'M'); g.addData(botAddr); g.make(); $('botQr').innerHTML = g.createSvgTag({ cellSize: 4, margin: 2, scalable: true }); } catch (e) { $('botQr').hidden = true; }
+    $('copyAddr').onclick = async () => {
+      try { await navigator.clipboard.writeText(botAddr); $('copyMsg').textContent = 'Copied.'; }
+      catch (e) { const r = document.createRange(); r.selectNodeContents($('botAddr')); getSelection().removeAllRanges(); getSelection().addRange(r); $('copyMsg').textContent = 'Selected: press Ctrl+C (or Copy) to copy.'; }
+    };
+  } else $('refill').hidden = true;
   $('pauseBtn').href = `https://github.com/${REPO}/edit/bot-control/pause.json`;
 
   async function getStatus() {
@@ -44,15 +55,86 @@
     // only the kind of node is shown, never its address
     const kind = s.node ? (s.node.kind || (/127\.0\.0\.1|localhost/.test(s.node.url || '') ? 'local node' : 'public node')) : '';
     $('stateNote').textContent = `Reports every 30 minutes. ${s.node ? `Connected to its ${kind}, at block ${count(s.node.height)}` : 'Node unknown'}.`;
+    renderVersion(s.version);
     $('hState').textContent = text.split(':')[0]; $('hAge').textContent = ago(age); $('hMode').textContent = String(s.mode || '');
   }
+  // Which code the bot runs (the commit update-bot.bat installed). Only a 40-hex commit id is ever put in a link.
+  function renderVersion(v) {
+    const el = $('versionNote'); if (!el) return;
+    const c = v && typeof v.commit === 'string' && /^[0-9a-f]{40}$/.test(v.commit) ? v.commit : null;
+    if (!c) { el.textContent = 'Running code: not reported yet. The bot reports it after its next update with update-bot.bat.'; return; }
+    const when = v.at && !isNaN(Date.parse(v.at)) ? ` on ${new Date(v.at).toLocaleDateString()}` : '';
+    el.innerHTML = `Running code: <a href="https://github.com/${REPO}/commit/${c}" target="_blank" rel="noopener"><code>${c.slice(0, 7)}</code></a> (installed${esc(when)}). `
+      + `<a href="https://github.com/${REPO}/compare/${c}...main" target="_blank" rel="noopener">What is new on main since then</a>`;
+  }
+  // Right now: read live from the chain (the bot's own report is a 30-minute snapshot)
+  const KOIN_ID = '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK';
+  const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+  const b58bytes = a => { let n = 0n; for (const c of a) { const i = B58.indexOf(c); if (i < 0) throw new Error('bad address'); n = n * 58n + BigInt(i); } const out = []; while (n > 0n) { out.unshift(Number(n & 255n)); n >>= 8n; } for (const c of a) { if (c === '1') out.unshift(0); else break; } return out; };
+  const rpc = async (method, params) => { const r = await fetch('https://api.koinos.io', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) }); const j = await r.json(); if (j.error) throw new Error(j.error.message || 'rpc error'); return j.result; };
+  const varint = b64 => { const by = atob(String(b64 || '').replace(/-/g, '+').replace(/_/g, '/')); let v = 0n, sh = 0n; for (let i = 1; i < by.length; i++) { const c = by.charCodeAt(i); v |= BigInt(c & 127) << sh; sh += 7n; if (!(c & 128)) break; } return v; };
+  let liveOk = false;
+  async function renderLive() {
+    const a = (window.POOLS_CONFIG || {}).feeTo;
+    if (!a) return;
+    try {
+      const ab = b58bytes(a);
+      const args = btoa(String.fromCharCode(10, ab.length, ...ab)).replace(/\+/g, '-').replace(/\//g, '_');
+      const [bal, rc] = await Promise.all([rpc('chain.read_contract', { contract_id: KOIN_ID, entry_point: 0x5c721497, args }), rpc('chain.get_account_rc', { account: a })]);
+      const koin = Number(varint(bal && bal.result)) / 1e8, mana = Number(BigInt((rc && rc.rc) || 0)) / 1e8;
+      $('now').innerHTML = [tile(fmt(koin), 'KOIN in the bot'), tile(fmt(mana), 'Mana available (KOIN it can move)')].join('');
+      $('nowNote').textContent = 'Live from the chain, updated every minute.';
+      liveOk = true;
+    } catch (e) { liveOk = false; }
+  }
   function renderNow(s) {
-    $('now').innerHTML = [tile(fmt(s.koin), 'KOIN in the bot'), tile(fmt(s.vhp), 'VHP waiting to send'), tile(fmt(s.mana), 'Mana (KOIN)'),
-      tile(fmt(s.totals && s.totals.extraVhpVsBurn), 'Extra VHP vs burning (since start)'), tile(fmt(s.totals && s.totals.loopProfitKoin, 4), 'Loop profit KOIN (since start)'),
-      tile(count(s.totals && s.totals.errors), 'Errors since start')].join('');
-    const t = s.today || {};
-    $('day').innerHTML = [tile(count(t.buys), 'VHP buys'), tile(fmt(t.koinOnVhp), 'KOIN spent on VHP'), tile('+' + fmt(t.extraVhp), 'VHP gained vs burning'),
-      tile(fmt(t.vhpSent), 'VHP sent to producer'), tile(count(t.loops), 'Loops'), tile('+' + fmt(t.loopProfit, 4), 'Loop profit KOIN')].join('');
+    if (!liveOk) {
+      $('now').innerHTML = [tile(fmt(s.koin), 'KOIN in the bot'), tile(fmt(s.mana), 'Mana available (KOIN it can move)')].join('');
+      $('nowNote').textContent = 'From the bot\'s last report.';
+    }
+    renderResults(s);
+  }
+  // Results by period (24 h, 7 d, 30 d, lifetime) from the bot's own ledger. Every number is checked to be a
+  // number and every label escaped: the status file is outside data, never page code.
+  const num = x => (typeof x === 'number' && isFinite(x) ? x : null);
+  const NAMES = { '17t977jJZ7DYKPQsjqtStbpvmde1DditXW': 'UP', '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG': 'vETH', '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh': 'vUSDT', '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj': 'vUSDC' };
+  const tokName = t => NAMES[t] || (/^[1-9A-HJ-NP-Za-km-z]{20,40}$/.test(t) ? t.slice(0, 6) + '…' : '?');
+  let resTab = 3; // phones open on Lifetime
+  function renderResults(s) {
+    const P = s.periods;
+    if (!P || typeof P !== 'object') { $('results').innerHTML = ''; $('resNote').textContent = 'Results by period appear after the bot is updated.'; return; }
+    const cols = ['d1', 'd7', 'd30', 'all'].map(k => P[k] || {});
+    const head = ['Last 24 h', '7 days', '30 days', 'Lifetime'];
+    const cell = (v, d = 2, plus = false) => { const n = num(v); return n == null ? '—' : (plus && n > 0 ? '+' : '') + fmt(n, d); };
+    const data = [];
+    const row = (label, f, cls = '') => { const vals = cols.map(f); data.push({ label, vals, cls }); return `<tr class="${cls}"><td>${esc(label)}</td>${vals.map(v => `<td class="${typeof v === 'string' && v.startsWith('+') ? 'pos' : ''}">${esc(v)}</td>`).join('')}</tr>`; };
+    const total = c => { const a = num(c.extraVhp), b = num(c.loopProfitKoin); return a == null && b == null ? null : (a || 0) + (b || 0); };
+    const rows = [
+      row('Total gain (extra VHP + extra KOIN)', c => cell(total(c), 2, true), 'key'),
+      row('Extra VHP vs burning', c => cell(c.extraVhp, 2, true)),
+      row('VHP bought (sent to producer)', c => cell(c.vhpGot)),
+      row('KOIN spent on VHP', c => cell(c.koinOnVhp)),
+      row('VHP buys', c => cell(c.buys, 0)),
+      row('Extra KOIN from loops', c => cell(c.loopProfitKoin, 2, true)),
+      row('KOIN loops', c => cell(c.loops, 0)),
+    ];
+    // loops started from other tokens (UP): their gains are in that token, shown on their own rows
+    const others = new Set(); cols.forEach(c => Object.keys(c.other && typeof c.other === 'object' ? c.other : {}).forEach(k => others.add(k)));
+    for (const t of [...others].slice(0, 5)) {
+      rows.push(row(`Extra ${tokName(t)} from ${tokName(t)} loops`, c => cell(c.other && c.other[t] && c.other[t].profit, 2, true)));
+      rows.push(row(`${tokName(t)} loops`, c => cell(c.other && c.other[t] && c.other[t].loops, 0)));
+    }
+    // phones: one period at a time (tabs), label on the left and the number on the right
+    const pick = i => {
+      $('resTabs').querySelectorAll('button').forEach((b, j) => b.setAttribute('aria-pressed', String(i === j)));
+      $('resList').innerHTML = data.map(d => `<div class="resRow ${d.cls}"><span>${esc(d.label)}</span><b class="${d.vals[i].startsWith('+') ? 'pos' : ''}">${esc(d.vals[i])}</b></div>`).join('');
+    };
+    $('resTabs').innerHTML = head.map((h, i) => `<button type="button" data-i="${i}">${esc(h)}</button>`).join('');
+    $('resTabs').onclick = e => { const b = e.target.closest('button'); if (b) { resTab = +b.dataset.i; pick(resTab); } };
+    pick(resTab);
+    $('results').innerHTML = `<thead><tr><th></th>${head.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody>`;
+    const since = P.since && !isNaN(new Date(P.since)) ? new Date(P.since).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : null;
+    $('resNote').textContent = (since ? `Lifetime counts from the bot's first trade on ${since}. ` : '') + 'Extra VHP and extra KOIN are added 1:1 in the total, the same way the bot compares them.';
   }
   function renderSpark(h) {
     const pts = h.filter(x => x.koin != null);
@@ -65,6 +147,7 @@
     $('sparkNote').textContent = `Low ${fmt(y0)} · high ${fmt(y1)} KOIN · ${pts.length} reports`;
   }
   async function refresh() {
+    await renderLive();
     try { const s = await getStatus(); renderState(s); renderNow(s); }
     catch (e) { $('stateLine').className = 'state warn'; $('stateLine').textContent = 'No report from the bot yet'; $('stateNote').textContent = 'The bot publishes its first report a few seconds after it starts (it needs a GitHub token in config.json on your PC; the paper test uses GitHub\'s own).'; }
     renderSpark(await getHistory());

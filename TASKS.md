@@ -1,0 +1,39 @@
+# TASKS.md - roadmap for A Few Pools (tick with [x]; one task per loop)
+Lane tags say which chat/lane should do it: [COORD] coordinator, [SEC] security review, [BOT], [SITE], [CONTRACT], [OPS], [RETRO], [CARL] = only Carl can do it (Claude gives click-by-click steps).
+"Now" = work these first, top to bottom. Evidence for each task is in REPO_ASSESSMENT.md.
+
+## Now
+- [x] T0.1 [COORD] Fresh clone has no `bot.key`; run `npm run check`; write the baseline (pass/fail, counts) into STATUS.md.
+- [x] T0.2 [CARL] Push branch `harness/v2` and open the pull request (Claude gives the click-path); merge after CI is green.
+- [x] T1.1 [CARL] GitHub: turn on secret scanning + push protection (Settings > Code security). Free for public repos.
+- [x] T1.2 [CARL] GitHub: protect `main` (Settings > Rules > Rulesets): require a pull request and passing checks `bot`, `site`, `eth-swap`, `pool-contract`, `local-chain`. 0 approvals needed (solo owner).
+- [x] T1.3 [COORD] Make NOTES.md honest: archive the 27 KB log to `docs/notes-archive-2026-11.md`, keep Goals/Rules/Facts + a "current state" paragraph; fix stale statements (Ethereum tab, README trust-assumption wording once PR #19 status is known).
+- [x] T1.4 [CARL] Turn on the free weekly wake-up: nothing to do once `kit-watch.yml` is merged except run it once by hand (Actions > Kit watch > Run workflow).
+
+## Next
+- [ ] T2.1 [SEC] Read-only review of draft PR #19 (pool v2: AB-005 contract-key lockout, 48 h announced upgrades, pause). Output `docs/reviews/pool-v2-review.md` + a numbered "what Carl must do" runbook for Harbinger testnet then mainnet. Claude never uploads anything.
+- [x] T2.2 [SEC] (PR #57) Review the 13 bot PRs #36-#48 (all merged within 5 hours on 2026-12-01) for missing regression tests and rule conflicts (loops-first vs float vs mana hold). Add missing tests.
+- [x] T2.3 [BOT] (PR #55) Investigate open alert #30 (cross-chain gap 17.28%): the notes archive (`docs/notes-archive-2026-11.md`, 2026-11-30) says the v4 vKOIN/USDT pool is one-sided, so its price is not sellable. Does `scripts/check-alerts.mjs` use quoter-sellable prices? Propose fix + test.
+- [x] T2.4 [OPS] (Carl chose 2026-12-02: the live bot sends the VHP alert; rate-limited, GitHub workflows unchanged) Alert cadence: the "every 10 minutes" workflow actually fires every ~6-8 h. Write 3 free options (e.g. let the always-on bot raise alerts; `/loop`; accept it) with trade-offs. Carl decides; build nothing yet.
+- [ ] T2.5 [OPS] Branch triage: list every remote branch (bawcejawn-patch-1, feat/phone-app [PR #20 merged], research/scaling [PR #1 closed], step3/pool-v2 [draft PR #19], paper-results, ...; bot-control, bot-status, stats and holders-state are in live use) with last commit date, merged or not, and keep/merge/delete advice. Delete nothing without Carl.
+
+## Later
+- [ ] T3.1 [COORD] Add a zero-dependency JavaScript syntax check (`node --check`) for `js/`, `bot/src`, `scripts` to `scripts/check.mjs`.
+- [ ] T3.2 [SITE] Map pure money-math functions in `js/` (swap min-out, fee, approval amounts, loop math) that have no unit test; write tests for the top 5 by risk.
+- [ ] T3.3 [BOT] Plan only: split `bot/src/bot.js` (1,113 lines) into modules with no behaviour change. Carl approves the plan before any code moves.
+- [ ] T3.4 [SITE] Same plan idea for `js/pools.js` (940 lines).
+- [ ] T3.5 [OPS] Optional free Dependabot (`harness/optional/dependabot.yml`): weekly PRs for npm and pinned Actions. Carl decides.
+- [ ] T4.x [COORD] Product backlog from NOTES.md goals: ask Carl to rank (more KOIN/VHP edge, USDC/ETH/BTC via Vortex, a ~1% fee pool, KoinosScan listing, phone wallet polish, next bot step). Create tasks from his ranking.
+
+## Ideas (anything noticed mid-task goes here; not yet approved work)
+- [x] (T1.3, RED) Stale dated NOTES.md pointers in CLAUDE.md and kit-watch.yml, and the outdated "Ethereum tab hidden" line: fixed on branch claude/fix-stale-notes-pointers (PR for Carl to merge); tests/site/doc-pointers.test.js now blocks dated pointers (L-001).
+
+- (T2.2 review) With `vhp.enabled: false`, mana is still held for VHP buys that can never happen (vhpManaReserve ignores vhp.enabled), which pauses fee claims and fee conversion for nothing. Small bot fix + test (RED).
+- (T2.2 review) Trade-off to watch: the VHP mana hold follows the current VHP gap (PR #57). If the gap jumps past 15% right after loops used that mana, the big buy is capped by mana for a few days.
+- (bot version review) If `npm ci` fails during update-bot.bat, the new files are copied but installed.json still names the old commit, so bot.html could show the old commit. Small update.js fix (RED).
+- (T2.3 review) js/eth-swap.js quoteLeg tries two v4 quoters and throws only the last error, so a timeout on one plus a refusal on the other reads as "can't trade" in the cross-chain alert. Small RED fix.
+- (T2.3 review) Base/Solana cross-chain pools pass the "traded in 24 h" check on one tiny trade; a volume floor would be tighter.
+- [x] (license review, done: PR for Carl) terms.html line 81 says "The Site is free, open software", which clashes with the all-rights-reserved LICENSE. Reword to "free-to-use software" (RED, needs Carl's OK).
+
+## Done
+-

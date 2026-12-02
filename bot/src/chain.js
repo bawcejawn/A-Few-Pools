@@ -241,14 +241,15 @@ function makeChain(rpcUrls, verifyUrls = []) {
     },
     // Sign and send ops as one transaction, then wait for the block.
     // rc_limit is only a ceiling: the chain charges what the transaction really uses. 4-hop loops with the
-    // Bot Guard need more than a plain swap, so allow up to 50 KOIN of mana (or what the bot has).
+    // Bot Guard need more than a plain swap (measured up to ~8 KOIN for 5 hops), so allow up to 20 KOIN of mana. The
+    // node adds up the ceilings of all the bot's pending transactions, so a smaller ceiling leaves room for the next one.
     // one transaction at a time from this bot: two sent together (a loop while a fee claim is still pending)
     // would pick the same nonce and the second is refused ("invalid account nonce")
     send(signer, ops, maxManaRaw) {
       const run = this._queue = (this._queue || Promise.resolve()).catch(() => {}).then(() => this._send(signer, ops, maxManaRaw));
       return run;
     },
-    async _send(signer, ops, maxManaRaw = 5000000000n) {
+    async _send(signer, ops, maxManaRaw = 2000000000n) {
       const owner = signer.getAddress();
       const rc = await api.mana(owner);
       // never reserve more than half the mana for one transaction, so the next one (e.g. sending VHP to the

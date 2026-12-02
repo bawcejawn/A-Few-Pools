@@ -10,6 +10,7 @@ const DIR = path.join(__dirname, '..');
 const ROOT = path.join(DIR, '..');
 const CFG = path.join(DIR, 'config.json');
 const UP = '17t977jJZ7DYKPQsjqtStbpvmde1DditXW';
+const VTOKENS = [['vETH', '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG'], ['vUSDT', '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh'], ['vUSDC', '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj']];
 const apply = process.argv.includes('--apply');
 
 const ok = m => console.log('  OK    ' + m);
@@ -18,7 +19,7 @@ const todo = m => console.log('  TODO  ' + m);
 
 let c;
 try { c = JSON.parse(fs.readFileSync(CFG, 'utf8')); } catch (e) { console.log('Could not read config.json: ' + e.message); process.exit(1); }
-c.loops = c.loops || {}; c.fees = c.fees || {}; c.ownPools = c.ownPools || {}; c.github = c.github || {};
+c.vhp = c.vhp || {}; c.loops = c.loops || {}; c.fees = c.fees || {}; c.ownPools = c.ownPools || {}; c.github = c.github || {};
 
 // what we agreed: [label, current value, wanted value, setter]
 const wanted = [
@@ -26,10 +27,24 @@ const wanted = [
   ['Pool contract', c.ownPools.contract, '17JXKTCKbhAemkUnU7414frEXBj2X6DebR', v => { c.ownPools.contract = v; }],
   ['Reinvested LP shares go to', c.fees.liquidityWallet, '18FJuoSUyrEXjWjmYzTcfd4ANPwY2vrxjR', v => { c.fees.liquidityWallet = v; }],
   ['Claim owner fees from ($)', c.fees.claimUsd, 1, v => { c.fees.claimUsd = v; }],
-  ['Mana kept for VHP buys (KOIN)', c.vhpManaReserveKoin, 2000, v => { c.vhpManaReserveKoin = v; }],
+  // 100 (Carl's live value, kept 2026-12-02): 2000 held loops back for VHP buys
+  ['Mana kept for VHP buys (KOIN)', c.vhpManaReserveKoin, 100, v => { c.vhpManaReserveKoin = v; }],
   ['Loop minimum profit (KOIN)', c.loops.minProfitKoin, 0.001, v => { c.loops.minProfitKoin = v; }],
   ['Loop mana kept back (KOIN)', c.loops.loopManaKoin, 0, v => { c.loops.loopManaKoin = v; }],
   ['UP loop minimum (KOIN value)', (c.loops.minProfitByToken || {})[UP], 0.001, v => { c.loops.minProfitByToken = Object.assign(c.loops.minProfitByToken || {}, { [UP]: v }); }],
+  // Carl, 2026-12-02: start VHP buys at a 1% gap, buy down to 0.25%; when flush (mana over 70% and KOIN over 20,000)
+  // buy down to 0.001%; loop bankroll 500 -> 300 KOIN
+  ['VHP buys start at a gap of (%)', c.vhp.minEdgePct, 1, v => { c.vhp.minEdgePct = v; }],
+  ['VHP buys stop at a gap of (%)', c.vhp.stopEdgePct, 0.25, v => { c.vhp.stopEdgePct = v; }],
+  ['When flush, VHP buys stop at (%)', c.vhp.richStopEdgePct, 0.001, v => { c.vhp.richStopEdgePct = v; }],
+  ['Flush means mana over (% of KOIN)', c.vhp.richManaPct, 70, v => { c.vhp.richManaPct = v; }],
+  ['Flush means KOIN over', c.vhp.richKoin, 20000, v => { c.vhp.richKoin = v; }],
+  ['KOIN kept for loops (bankroll)', c.loops.bankrollKoin, 300, v => { c.loops.bankrollKoin = v; }],
+  // vETH, vUSDT, vUSDC loops are on by default (loops.alsoStart); Carl, 2026-12-02: their minimum is 0.0005 KOIN value
+  ...VTOKENS.map(([sym, id]) => [`${sym} loop minimum (KOIN value)`, (c.loops.minProfitByToken || {})[id], 0.0005, v => { c.loops.minProfitByToken = Object.assign(c.loops.minProfitByToken || {}, { [id]: v }); }]),
+  // unset = on (the default); [] = turned off on purpose, left alone; a partial list gets the missing ones added
+  ['Loops also start from vETH, vUSDT, vUSDC', c.loops.alsoStart == null || (Array.isArray(c.loops.alsoStart) && (c.loops.alsoStart.length === 0 || VTOKENS.every(([, id]) => c.loops.alsoStart.includes(id)))), true,
+    () => { c.loops.alsoStart = [...new Set([...(Array.isArray(c.loops.alsoStart) ? c.loops.alsoStart : []), ...VTOKENS.map(([, id]) => id)])]; }],
   ['Loops start from KOIN and UP', (c.loops.starts || []).includes('koin') && (c.loops.starts || []).includes(UP), true, () => { c.loops.starts = [...new Set([...(c.loops.starts || ['koin']), 'koin', UP])]; }],
 ];
 
@@ -47,7 +62,8 @@ if (apply && changes) {
 
 console.log('\nFiles on this PC');
 const upd = fs.existsSync(path.join(DIR, 'update-bot.bat')) ? fs.readFileSync(path.join(DIR, 'update-bot.bat'), 'utf8') : '';
-upd.includes('A-Few-Pools') && upd.includes('Get-ChildItem') ? ok('update-bot.bat is the new version (renamed repo)') : todo('update-bot.bat is old: download the new one (see the chat) before updating');
+// the verified updater (update-bot.bat runs src\update.js, which checks the SHA-256); update-bot.bat itself comes with each update
+/src[\\/]update\.js/.test(upd) ? ok('update-bot.bat is the verified version (checks the SHA-256)') : todo('update-bot.bat is old: download the new one (see the chat) before updating');
 fs.existsSync(path.join(DIR, 'src', 'report.js')) ? ok('report-bot.bat / report.js present') : todo('report.js missing: run update-bot.bat');
 fs.existsSync(path.join(DIR, 'bot.key')) ? ok('bot.key present (keep it backed up)') : todo('bot.key missing');
 const pk = path.join(ROOT, 'contracts', 'pool', 'pool-contract.key');
