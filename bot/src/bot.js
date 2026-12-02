@@ -229,7 +229,14 @@ class Bot {
     const capAll = this.spendable(w);
     const cap = capAll > keep ? capAll - keep : 0n;
     const hop = [{ rin: r.b, rout: r.a }];
-    const best = LoopCore.bestSize(hop, r.b);
+    let best = LoopCore.bestSize(hop, r.b);
+    // vhp.stopEdgePct (0 = off, buy all the way down to the 1:1 burn as before): buy only down to this gap, so
+    // each KOIN goes in at a better price, and the rest of the gap is left for the next opening (it often grows
+    // back as people keep selling). The trigger is still vhp.minEdgePct.
+    const stop = +(c.stopEdgePct || 0);
+    if (stop > 0 && best.amountIn > 0n) best = { ...best, amountIn: Bot.vhpStopSize(hop, r, best.amountIn, stop) };
+    // the gap is at or just above the stop: nothing worth buying yet (this is waiting by choice, not a lack of KOIN)
+    if (stop > 0 && best.amountIn < fromK(c.minTradeKoin)) return null;
     const amountIn = best.amountIn < cap ? best.amountIn : cap;
     const extra = best.amountIn > cap ? (LoopCore.simulate(hop, best.amountIn) - best.amountIn) - (LoopCore.simulate(hop, cap) - cap) : 0n;
     // a gap at the alert level that the bot can't fill: one email (vhpEdgeAlert), which also carries the top-up
@@ -264,6 +271,15 @@ class Bot {
     const out = LoopCore.simulate(hop, amountIn);
     if (out <= amountIn) return null;
     return { c, r, real, w, edgePct, amountIn, out, gain: out - amountIn };
+  }
+
+  // the biggest buy (up to `max`) that leaves the pool's VHP price at least `stopPct`% under burn (r.a VHP, r.b KOIN)
+  static vhpStopSize(hop, r, max, stopPct) {
+    const edgeAfter = m => (Number(r.a - LoopCore.simulate(hop, m)) * 0.9975 / Number(r.b + m) - 1) * 100;
+    if (edgeAfter(max) >= stopPct) return max;
+    let lo = 0n, hi = max; // edgeAfter falls as the buy grows: find the last size still at or above stopPct
+    while (hi - lo > 1n) { const m = (lo + hi) / 2n; if (edgeAfter(m) >= stopPct) lo = m; else hi = m; }
+    return lo;
   }
 
   // VHP-below-burn email from the live bot, from its own node, seconds after the gap opens (the GitHub alert can be
@@ -669,7 +685,7 @@ class Bot {
       } else this.lastChoice = null;
       if (vp && !loopFirst) await this.vhpBuy(vp);
       // a quiet bot is a working bot: say what it's watching every 5 minutes
-      this.logEvery('watching', 300e3, `watching: block ${h.height} via ${this.chain.node || '?'} | VHP edge ${this.lastEdge == null ? '?' : this.lastEdge.toFixed(2) + '%'} (buys at ${this.cfg.vhp.minEdgePct}%+) | loops worth taking: ${this.lastLoopCount ?? '…'} (best +${this.lastLoopBest == null ? '?' : this.lastLoopBest.toFixed(4)} KOIN, min ${this.cfg.loops.minProfitKoin}${this.fastLoops() ? ', every block' : ''})${this.loopStarts().some(x => x !== 'koin') ? ` | other-token loops watched ${this.lastWatchedOther ?? '…'}, paying ${this.lastOtherCount ?? '…'}` : ''}${this.lastMissed && this.lastMissed.more >= fromK(this.cfg.loops.minProfitKoin) ? ` | missed for lack of KOIN: +${toK(this.lastMissed.more).toFixed(2)} KOIN (needs ${Math.ceil(toK(this.lastMissed.need))} more)` : ''}${this.live ? '' : ' | paper mode'}`);
+      this.logEvery('watching', 300e3, `watching: block ${h.height} via ${this.chain.node || '?'} | VHP edge ${this.lastEdge == null ? '?' : this.lastEdge.toFixed(2) + '%'} (buys at ${this.cfg.vhp.minEdgePct}%+${this.cfg.vhp.stopEdgePct > 0 ? `, down to ${this.cfg.vhp.stopEdgePct}%` : ''}) | loops worth taking: ${this.lastLoopCount ?? '…'} (best +${this.lastLoopBest == null ? '?' : this.lastLoopBest.toFixed(4)} KOIN, min ${this.cfg.loops.minProfitKoin}${this.fastLoops() ? ', every block' : ''})${this.loopStarts().some(x => x !== 'koin') ? ` | other-token loops watched ${this.lastWatchedOther ?? '…'}, paying ${this.lastOtherCount ?? '…'}` : ''}${this.lastMissed && this.lastMissed.more >= fromK(this.cfg.loops.minProfitKoin) ? ` | missed for lack of KOIN: +${toK(this.lastMissed.more).toFixed(2)} KOIN (needs ${Math.ceil(toK(this.lastMissed.need))} more)` : ''}${this.live ? '' : ' | paper mode'}`);
       await this.loopCheck(0, loopFirst);
     } catch (e) {
       this.stats.errors++;
@@ -679,6 +695,8 @@ class Bot {
 
   async run() {
     this.log(`started. address=${this.address} producer=${this.cfg.producerAddress} reserve=${this.cfg.reserveKoin} KOIN minEdge=${this.cfg.vhp.minEdgePct}%`);
+    const stopAt = +(this.cfg.vhp.stopEdgePct || 0);
+    if (stopAt > 0 && stopAt >= this.cfg.vhp.minEdgePct) this.log(`WARNING: vhp.stopEdgePct (${stopAt}%) is not below vhp.minEdgePct (${this.cfg.vhp.minEdgePct}%): VHP buys only happen above ${stopAt}%. Set stopEdgePct lower than minEdgePct.`);
     if (this.live) {
       this.guardOn = await this.chain.guardActive(this.address);
       this.log(this.guardOn ? 'Bot Guard is ON: only the exact amounts the bot approves per trade can leave this address.'

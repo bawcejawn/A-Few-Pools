@@ -134,6 +134,7 @@ After you've looked at the first live trades, send the rest of the KOIN to the b
 | `manaReserveKoin` | 5 | Mana kept back for the next transactions |
 | `lowBalanceKoin` | 10000 | Email below this |
 | `vhp.minEdgePct` | 1.0 | Buy only when the pool beats burning by at least this % |
+| `vhp.stopEdgePct` | 0 (off) | Buy only down to this gap instead of all the way to the 1:1 burn, so each KOIN goes in at a better price and the rest waits for the next opening. Keep it below `vhp.minEdgePct`. 0 = buy all the way down, as before |
 | `vhp.slippagePct` | 0.5 | Price movement allowed before a buy cancels (never below burn) |
 | `loops.minProfitKoin` | 0.5 | Smallest loop worth running (in KOIN value) |
 | `loops.keepProfitPct` | 50 | A loop cancels unless it keeps at least this share of the expected profit |
