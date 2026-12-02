@@ -33,6 +33,11 @@ How the findings in section 2 were handled:
   new, and the local chain now re-uploads v2 through the gate successfully.
 - **Also fixed:** `testnet.js`'s second mainnet guard (the mainnet KOIN address check) had its `throw` inside a comment, so it never fired. The chain-id guard still worked. It now throws.
 
+**Know this (new with v2):** every future upload needs the **owner wallet's** announcement. If the owner wallet is lost,
+the code, fees and pause can never be changed again (liquidity providers can still always withdraw). Keep the owner wallet's
+recovery phrase backed up offline. Also, after an upload the window stays open until `cancel_upgrade` (or 24 hours), so
+always run `cancel_upgrade` right after.
+
 **Question for Carl (not decided):** you said fee changes stay instant within the caps even once the delay is on. That is
 what was built. The alternative is a delay on fee *raises* once the delay is on (lowering stays instant). With the caps at 3%
 and 20%, the most a raise can do is cost a trader up to 3% on a trade they had not protected with a minimum, so instant is a
@@ -149,7 +154,9 @@ Before any of this: the pull request into `step3/pool-v2` (option B + fee contro
 7. `node deploy.js verify <pool contract address> https://api.koinos.io` again: the live code must match the local build, and both flags must be `true`.
 8. On afewpools.com, make one tiny swap and one tiny add/remove liquidity with your own wallet.
 9. Restart the bot.
-10. Merge PR #19 into `main`, so the site and Terms describe what is now on-chain.
+10. Merge PR #19 into `main`, so the site and Terms describe what is now on-chain. **Never merge PR #19 before step 7
+    shows v2 live with both flags `true`:** the new Terms text says the contract key can no longer move pool funds, which is
+    only true once v2 is on mainnet.
 11. **Do NOT run `enable_upgrade_delay` on mainnet now.** The delay stays off while you are still building.
 
 ### Later, on mainnet
