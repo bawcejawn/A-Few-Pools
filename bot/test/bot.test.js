@@ -510,6 +510,11 @@ test('mana kept for VHP: loops only use mana above the reserve and pause at it; 
   assert.strictEqual(bot.vhpManaReserve({ koin: 139n * E8, mana: 1n * E8 }), 39n * E8);
   assert.strictEqual(bot.vhpManaReserve({ koin: 100n * E8, mana: 1n * E8 }), 0n);
   assert.strictEqual(bot.manaHeld({ koin: 100n * E8, mana: 30n * E8 }, 'Loops'), false, 'nothing to buy VHP with: loops are not held');
+  // with loops on, the 500 bankroll is not buyable either: 172 KOIN -> nothing to hold mana for
+  const lb = new Bot(cfg({ mode: 'live', vhpManaReserveKoin: 100, reserveKoin: 100, loops: { ...cfg().loops, enabled: true } }), { chain: mockChain(), dataDir: tmp(), notifier, signer: fakeSigner });
+  assert.strictEqual(lb.vhpManaReserve({ koin: 172n * E8, mana: 31n * E8 }), 0n);
+  assert.strictEqual(lb.manaHeld({ koin: 172n * E8, mana: 31n * E8 }, 'KOIN loops'), false);
+  assert.strictEqual(lb.vhpManaReserve({ koin: 650n * E8, mana: 31n * E8 }), 50n * E8);
 });
 
 test('a pool found on chain is announced once, not on every check', async () => {

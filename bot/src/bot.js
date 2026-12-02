@@ -103,7 +103,9 @@ class Bot {
   vhpManaReserve(w) {
     const r = fromK(this.cfg.vhpManaReserveKoin ?? 0);
     if (!w) return r;
-    const canBuy = w.koin - fromK(this.cfg.reserveKoin);
+    // a VHP buy can only spend KOIN above the reserve AND the loop bankroll it never touches
+    const l = this.cfg.loops || {};
+    const canBuy = w.koin - fromK(this.cfg.reserveKoin) - (l.enabled ? fromK(l.bankrollKoin ?? 500) : 0n);
     return canBuy <= 0n ? 0n : canBuy < r ? canBuy : r;
   }
   // what a loop may spend: like spendable(), but never dipping into the VHP reserve
