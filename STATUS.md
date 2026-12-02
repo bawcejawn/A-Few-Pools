@@ -11,8 +11,8 @@ A new chat or session reads this and CLAUDE.md first. Nothing else is needed to 
 - **Waiting on Carl:**
   1. Push `chore/tick-carl-tasks` and open a PR (docs only, GREEN). Because `main` is now protected, every change goes through a PR with green checks.
   2. Optional RED wording (see TASKS Ideas): CLAUDE.md + kit-watch.yml cite dated NOTES.md entries now in the archive; CLAUDE.md "NOTES says Ethereum tab hidden" line is outdated.
-  3. Lesson L-001 (see LESSONS.md).
-- **Open risks / RED files touched and not yet reviewed:** none
-- **Lessons waiting for approval:** L-001 (cite facts by section, not dated log lines)
+  3. CLAUDE.md (RED) changed on this branch: L-001 added to "Approved rules" (reviewer subagent PASS). Look at it before pushing.
+- **Open risks / RED files touched and not yet reviewed:** CLAUDE.md (reviewer subagent PASS; needs Carl's OK before push)
+- **Lessons waiting for approval:** none (L-001 APPROVED 2026-12-02)
 - **Weekly report:** Kit watch ran once (Carl, by hand). No `.kit/reports/` file in this clone; the next session should look for the "Weekly kit watch report" issue on GitHub (Carl can paste it, since `gh` is not installed).
 - **Next step for the next session:** T2.1 [SEC] read-only review of draft PR #19 (in a SEC chat). Leave PR #19 unmerged; do not touch bot-control, bot-status, stats, holders-state.
