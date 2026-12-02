@@ -151,29 +151,31 @@ Before any of this: the pull request into `step3/pool-v2` (option B + fee contro
 13. Paste the whole output of steps 5-12 to Claude. Mainnet waits until Claude has checked it and says "testnet OK".
 
 ### Part 2: mainnet (real pool, real money)
-1. Claude merges `main` into `step3/pool-v2` on a `claude/*` branch (with the Terms version bump), CI goes green, and you merge
-   that into `step3/pool-v2`. Read the new Terms section 6 and 7 text.
-2. Read-only check, no key needed: `cd C:\dev\pool-testnet; git checkout step3/pool-v2; git pull; cd contracts\pool; node deploy.js verify <pool contract address> https://api.koinos.io`.
-   The live code must be today's v1, and both flags must be `false`.
-3. Stop the bot's trading for the upgrade (close it the way you normally do), so it does not trade during the change.
-4. Plug in the USB stick. `$env:POOL_KEY="E:\pool-contract.key"` (use your USB drive letter). The contract address needs some KOIN
-   for mana. Mana is used, then comes back on its own; it is not spent the way a fee is.
-5. `node deploy.js upgrade <pool contract address> https://api.koinos.io --yes`. It must end with "Done: v2 is live ... owner unchanged, flags on".
-   (v1 has no upgrade gate, so this first upload needs no announcement.)
-6. **Unplug the USB stick now.** Then run `Remove-Item Env:POOL_KEY`.
-7. `node deploy.js verify <pool contract address> https://api.koinos.io` again: the live code must match the local build, and both flags must be `true`.
-8. On afewpools.com, make one tiny swap and one tiny add/remove liquidity with your own wallet.
-9. Restart the bot.
-10. Merge PR #19 into `main`, so the site and Terms describe what is now on-chain. **Never merge PR #19 before step 7
-    shows v2 live with both flags `true`:** the new Terms text says the contract key can no longer move pool funds, which is
-    only true once v2 is on mainnet.
-11. **Do NOT run `enable_upgrade_delay` on mainnet now.** The delay stays off while you are still building.
+Pool contract `17JXKTCKbhAemkUnU7414frEXBj2X6DebR`. Every command below is rehearsed in CI on a private chain
+(`integration/mainnet-runbook.js` for the deploy.js steps, `integration/page.js` for the owner panel).
+1. Merge the `claude/*` PR that brings `main`, Terms 1.5, the owner panel and these deploy.js commands into `step3/pool-v2`.
+2. Read-only, no key: `cd C:\dev\pool-testnet; git checkout step3/pool-v2; git pull; cd contracts\pool; npm install`, then
+   `node deploy.js preflight 17JXKTCKbhAemkUnU7414frEXBj2X6DebR https://api.koinos.io`. It must end with `PREFLIGHT OK`
+   (live code v1, flags false, no pool SHORT, enough mana). Otherwise stop and send Claude the output.
+3. Stop the bot (`stop-bot.bat`), so it does not trade during the change.
+4. Plug in the USB stick. `$env:POOL_KEY="E:\pool-contract.key"` (your USB drive letter).
+5. `node deploy.js upgrade 17JXKTCKbhAemkUnU7414frEXBj2X6DebR https://api.koinos.io --yes`. It must end with "Done: v2 is live ... owner unchanged, flags on".
+6. `node deploy.js lockout-test 17JXKTCKbhAemkUnU7414frEXBj2X6DebR https://api.koinos.io`. Must print `PASS  the contract key can NOT move pool funds`.
+7. Keep the stick in. Merge PR #19 into `main` (the site now has the owner panel and Terms 1.5). Wait about 2 minutes, open afewpools.com, connect the owner wallet:
+   the owner panel now shows "Pool fees", "Pause" and "Code upgrades" (48-hour delay: OFF).
+8. Gate test: press **Announce upgrade**, sign in Kondor. Then `node deploy.js reupload 17JXKTCKbhAemkUnU7414frEXBj2X6DebR https://api.koinos.io --yes`.
+   It must print `PASS  an upgrade through the new gate works`. Then press **Cancel upgrade**, sign.
+9. **Unplug the USB stick now.** `Remove-Item Env:POOL_KEY`.
+10. Owner panel checks: change one pool's fee (e.g. 1% -> 1.5%, cut 10%), see it in the pools table, set it back. Press Pause: a swap
+    is refused, a tiny withdrawal still works; press Resume. Make one tiny swap.
+11. `node deploy.js verify 17JXKTCKbhAemkUnU7414frEXBj2X6DebR https://api.koinos.io`: live code matches the build, both flags `true`.
+12. Start the bot (`resume-bot.bat`). Send Claude the outputs of steps 2, 5, 6, 8 and 11.
+13. **Do NOT switch the 48-hour delay on now.** The panel has no button for it on purpose.
 
 ### Later, on mainnet
-- **Changing a fee:** from the owner wallet, call `set_pool_fees` (fee 1-300, owner cut 0-2000). The pools page has no button for
-  this yet; ask Claude for one (a small owner panel) when you need it. The bot and the site read each pool's fee live.
-- **Each future code upgrade while the delay is off:** owner wallet `announce_upgrade` -> within 24 hours the contract key uploads
-  (`deploy.js upgrade`) -> owner wallet `cancel_upgrade`. Rehearse every new version on Harbinger first.
+- **Changing a fee:** owner panel, "Pool fees" (fee up to 3%, owner cut up to 20% of it). The bot and the site read fees live.
+- **Each future code upgrade while the delay is off:** owner panel **Announce upgrade** -> within 24 hours `deploy.js reupload`
+  (Claude adapts the command to each new version) -> **Cancel upgrade**.
 - **When the code is finished:** the owner wallet calls `enable_upgrade_delay` once. It can never be undone. After that every
   upgrade waits 48 hours after its announcement. Tell Claude first, so the Terms say "the 48-hour delay is now on" the same day.
 
