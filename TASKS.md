@@ -7,7 +7,7 @@ Lane tags say which chat/lane should do it: [COORD] coordinator, [SEC] security 
 - [ ] T0.2 [CARL] Push branch `harness/v2` and open the pull request (Claude gives the click-path); merge after CI is green.
 - [ ] T1.1 [CARL] GitHub: turn on secret scanning + push protection (Settings > Code security). Free for public repos.
 - [ ] T1.2 [CARL] GitHub: protect `main` (Settings > Rules > Rulesets): require a pull request and passing checks `bot`, `site`, `eth-swap`, `pool-contract`, `local-chain`. 0 approvals needed (solo owner).
-- [ ] T1.3 [COORD] Make NOTES.md honest: archive the 27 KB log to `docs/notes-archive-2026-11.md`, keep Goals/Rules/Facts + a "current state" paragraph; fix stale statements (Ethereum tab, README trust-assumption wording once PR #19 status is known).
+- [x] T1.3 [COORD] Make NOTES.md honest: archive the 27 KB log to `docs/notes-archive-2026-11.md`, keep Goals/Rules/Facts + a "current state" paragraph; fix stale statements (Ethereum tab, README trust-assumption wording once PR #19 status is known).
 - [ ] T1.4 [CARL] Turn on the free weekly wake-up: nothing to do once `kit-watch.yml` is merged except run it once by hand (Actions > Kit watch > Run workflow).
 
 ## Next
@@ -26,7 +26,8 @@ Lane tags say which chat/lane should do it: [COORD] coordinator, [SEC] security 
 - [ ] T4.x [COORD] Product backlog from NOTES.md goals: ask Carl to rank (more KOIN/VHP edge, USDC/ETH/BTC via Vortex, a ~1% fee pool, KoinosScan listing, phone wallet polish, next bot step). Create tasks from his ranking.
 
 ## Ideas (anything noticed mid-task goes here; not yet approved work)
--
+- (T1.3, needs Carl: RED files) CLAUDE.md line "see NOTES.md, 2026-11-25 line" and `.github/workflows/kit-watch.yml` "see NOTES.md, 2026-11-26" now point to entries that live in `docs/notes-archive-2026-11.md` (NOTES.md says so and keeps both facts). The CLAUDE.md "Facts that bite" line saying NOTES.md claims the Ethereum tab is hidden is now out of date. Carl may want these wording tweaks.
+- (T1.3) T0.2 looks done already (PR #49 merged); Carl to confirm, then tick it.
 
 ## Done
 -
