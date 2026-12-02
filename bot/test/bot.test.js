@@ -263,9 +263,9 @@ test('remote pause: starts paused until the pause file is read; only the owner\'
   assert.strictEqual(bot.stats.buys, 0);
 });
 
-test('mana reserve: spendable keeps 5 KOIN of mana back for the next transactions', () => {
+test('mana reserve: spendable keeps 5 + one loop fee (20) of mana back for the next transactions', () => {
   const bot = new Bot(cfg(), { chain: mockChain(), dataDir: tmp(), notifier });
-  assert.strictEqual(bot.spendable({ koin: 1000n * E8, mana: 50n * E8 }), 45n * E8);
+  assert.strictEqual(bot.spendable({ koin: 1000n * E8, mana: 50n * E8 }), 25n * E8);
 });
 
 test('auto-claim: claims all pools with fees once they pass $5, then compounds non-KOIN pairs', async () => {
@@ -503,9 +503,13 @@ test('mana kept for VHP: loops only use mana above the reserve and pause at it; 
   const bot = new Bot(cfg({ mode: 'live', vhpManaReserveKoin: 2000, reserveKoin: 100, manaReserveKoin: 5 }), { chain: mockChain(), dataDir: tmp(), notifier, signer: fakeSigner });
   const w = { koin: 4900n * E8, mana: 4250n * E8, vhp: 0n };
   assert.strictEqual(bot.loopSpendable(w), (4250n - 2000n - 5n - 20n) * E8, 'loops: mana above the 2,000 reserve');
-  assert.strictEqual(bot.spendable(w), (4250n - 5n) * E8, 'VHP buys: everything');
+  assert.strictEqual(bot.spendable(w), (4250n - 5n - 20n) * E8, 'VHP buys: everything but the next fees');
   assert.strictEqual(bot.manaHeld({ koin: 4900n * E8, mana: 2010n * E8 }, 'Loops'), true, 'paused at the reserve');
   assert.strictEqual(bot.manaHeld({ koin: 4900n * E8, mana: 2100n * E8 }, 'Loops'), false, 'resumes once refilled');
+  // the hold is only what a VHP buy could spend: 139 KOIN with a 100 reserve -> 39; at or below the reserve -> none
+  assert.strictEqual(bot.vhpManaReserve({ koin: 139n * E8, mana: 1n * E8 }), 39n * E8);
+  assert.strictEqual(bot.vhpManaReserve({ koin: 100n * E8, mana: 1n * E8 }), 0n);
+  assert.strictEqual(bot.manaHeld({ koin: 100n * E8, mana: 30n * E8 }, 'Loops'), false, 'nothing to buy VHP with: loops are not held');
 });
 
 test('a pool found on chain is announced once, not on every check', async () => {
