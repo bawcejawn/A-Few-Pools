@@ -1,18 +1,18 @@
 # STATUS.md - handoff note (OVERWRITE this file at the end of every session; keep under 40 lines)
 A new chat or session reads this and CLAUDE.md first. Nothing else is needed to pick up cleanly.
 
-- **Updated:** 2026-12-02 by COORD chat
-- **Branch:** `chore/tick-carl-tasks` (local only, NOT pushed), from `main` at 97d9df0 (PR #51 notes/cleanup merged).
-- **Check baseline:** 2026-12-01 `npm run check` = PASS (vendor ok; site tests 67/0; bot tests 67/0; no secrets; 0 approved rules). Clone has no `bot/bot.key` / `bot/config.json`.
-- **Current task:** none in progress. All "Now" tasks (T0.1-T1.4) are done.
-- **Done since last handoff:**
-  - Carl: T0.2 (PR #49 merged), T1.1 (secret scanning + push protection on), T1.2 (`main` ruleset active), T1.4 (Kit watch run once by hand). PR #51 (T1.3 notes cleanup) merged.
-  - Ticked T0.2, T1.1, T1.2, T1.4 in TASKS.md.
+- **Updated:** 2026-12-02 ~05:45 UTC by the "Fix gaps found in the repo review" thread
+- **Workflow:** L-002 approved: Claude pushes `claude/*` branches and opens PRs; Carl merges. One PR per fix.
+- **Check:** `npm run check` = PASS on every branch below. Clone has no `bot/bot.key` / `bot/config.json`.
+- **PRs from this thread (each reviewed by the independent reviewer subagent, CI green):**
+  1. #55 MERGED: T2.3 cross-chain alert uses prices you can really trade at. The next alert run should close #30 by itself.
+  2. #56 MERGED: L-001 pointers (CLAUDE.md + kit-watch.yml point to NOTES.md "Facts"). This handoff is its own small docs PR.
+  3. #57 T2.2 bot: mana held for VHP buys matches what a buy can really spend (loop float); 7 rule-interaction tests. RED.
+  4. #58 bot status reports the commit it runs; bot.html shows it. RED (small).
+  5. #60 T2.4 live bot emails VHP-below-burn gaps it can't fill, rate-limited (Carl chose "live bot sends the alert"). RED.
 - **Waiting on Carl:**
-  1. Push `chore/tick-carl-tasks` and open a PR (docs only, GREEN). Because `main` is now protected, every change goes through a PR with green checks.
-  2. Done on branch claude/fix-stale-notes-pointers (PR for Carl to merge): CLAUDE.md + kit-watch.yml now point to NOTES.md "Facts", not dated log entries.
-  3. CLAUDE.md (RED) changed on this branch: L-001 added to "Approved rules" (reviewer subagent PASS). Look at it before pushing.
-- **Open risks / RED files touched and not yet reviewed:** CLAUDE.md (reviewer subagent PASS; needs Carl's OK before push)
-- **Lessons waiting for approval:** none (L-001 APPROVED 2026-12-02)
-- **Weekly report:** Kit watch ran once (Carl, by hand). No `.kit/reports/` file in this clone; the next session should look for the "Weekly kit watch report" issue on GitHub (Carl can paste it, since `gh` is not installed).
-- **Next step for the next session:** T2.1 [SEC] read-only review of draft PR #19 (in a SEC chat). Leave PR #19 unmerged; do not touch bot-control, bot-status, stats, holders-state.
+  1. Merge #57, #58 and #60 (any order; they touch bot/src/bot.js in different places) and this docs PR (#61).
+  2. After the bot PRs merge: run `update-bot.bat` with the line a thread gives him (bot changes reach the live bot only then).
+- **Open risks:** #57 trade-off (accepted by merging): the VHP mana hold follows the current gap, so a gap that jumps past 15% right after loops used the mana is capped by mana for a few days. No KOIN is lost.
+- **Lessons waiting for approval:** L-003 (test bot rules together, not one at a time).
+- **Next step for the next session:** T2.1 [SEC] read-only review of draft PR #19, then T2.5 branch triage. Leave PR #19 unmerged; do not touch bot-control, bot-status, stats, holders-state.

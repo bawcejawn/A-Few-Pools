@@ -34,3 +34,11 @@ Keep entries short. Target: CLAUDE.md stays under 120 lines; retire rules that n
 - Proposed rule (one line): Push only to `claude/*` branches and open PRs to `main`; never push `main`, force-push, merge/close/delete PRs or branches, or touch `bot-control`, `bot-status`, `stats`, `holders-state`. RED changes need the reviewer subagent and Carl's OK before merge. (Replaces hard rule 1; `.claude/settings.json` allows `git push` to `claude/*` and `gh pr create`, keeps merge/close/delete/keys/deploy/bot denied.)
 - Why it helps / cost: Carl only clicks Merge on a PR link; no copy-paste, no stranded branches. Cost: unreviewed branches become public on GitHub (no secrets ever go in them; secret scanning + push protection are on).
 - Approval: "APPROVE L-002" - Carl, 2026-12-02
+
+### L-003 Test bot rules together, not one at a time
+- Status: PROPOSED
+- Found: 2026-12-02, task T2.2, thread "Fix gaps found in the repo review"
+- What happened: bot PRs #36-#48 each tested their own rule (loops first, float, bankroll, mana hold) and all passed, but the mana hold still ignored the loop float, so loops paused while paying (PR #57). Only a test that ran vhpPlan and the mana hold on the same numbers found it.
+- Proposed rule (one line): When a bot change touches how KOIN or mana is kept, split or spent, add a case to `bot/test/rules-interaction.test.js` that checks the new rule against the others on the same numbers.
+- Why it helps / cost: catches rule clashes before they reach the live bot; costs one test case per such change.
+- Approval:
