@@ -10,3 +10,4 @@ Old history before this harness lives in NOTES.md (legacy; do not add to it).
 2026-12-02 | T2.2 | PR #57: one rule clash left after #47 (mana hold ignored the loop float); vhpPlan + hold share vhpKeep(); 7 interaction tests, 4 failed on old code | PASS | single-rule tests all passed; only testing rules together found it
 2026-12-02 | review gap | PR #58: heartbeat reports installed commit; bot.html shows it | PASS | -
 2026-12-02 | T2.4 | live bot VHP alert (Carl's pick), only when the bot can't fill the gap, one email per opening, 1/hour, replaces the top-up email | PASS | round-1 design was too chatty (2 emails per gap); fixed after review
+2026-12-02 | skip reasons | summary splits "skipped" into vhpNoKoin / vhpNoMana / nodesDisagree; watching line says when other-token loops can't be priced (bot holds none) | PASS | "skipped" never counted loops: it was VHP buys blocked by no free KOIN/mana, which read as missed loops
