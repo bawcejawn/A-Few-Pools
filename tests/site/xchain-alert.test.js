@@ -41,9 +41,13 @@ test('alert #30 replay: the one-sided vKOIN/USDT pool does not open an alert', a
     [WETH3, { sell: 0.01480, buy: 0.01512 }],
     [USDC4, { sell: 0.01490, buy: 0.01530 }],
   ]);
-  const { best, skipped } = XG.bestGap(NATIVE, pools, quotes);
+  const { best } = XG.bestGap(NATIVE, pools, quotes);
   assert.ok(best.netGap < 5, `still alerts: ${JSON.stringify(best)}`);
-  assert.ok(skipped.some(s => /USDT/.test(s.name) && /can't sell/.test(s.why)), JSON.stringify(skipped));
+  assert.ok(best.netGap < 2, 'about 1% once fees are counted, far under the 5% alert level');
+  // and with no quote at all for the USDT pool it is skipped, never priced from its mid
+  const r = XG.bestGap(NATIVE, pools, new Map([...quotes, [USDT4, { sell: null, buy: null }]]));
+  assert.ok(r.skipped.some(x => /USDT/.test(x.name) && /can't sell or buy/.test(x.why)), JSON.stringify(r.skipped));
+  assert.ok(r.best.netGap < 2);
 });
 
 test('a real, quote-checked gap still opens an alert', async () => {
@@ -67,7 +71,19 @@ test('a cheaper-abroad gap is checked on the BUY side, and a quote that flips si
   r = XG.bestGap(NATIVE, [p], new Map([[WETH3, { sell: 0.0128, buy: 0.0140 }]]));
   assert.ok(Math.abs(r.best.netGap - ((1 - 0.0140 / NATIVE) * 100 - 0.25)) < 1e-9);
   r = XG.bestGap(NATIVE, [p], new Map([[WETH3, { sell: 0.0128, buy: null }]]));
+  assert.ok(r.best.netGap < 0, 'selling at 0.0128 is a loss, not a gap');
+  r = XG.bestGap(NATIVE, [p], new Map([[WETH3, { sell: null, buy: null }]]));
   assert.equal(r.best, null);
+});
+
+test('the mid price does not pick the side: a real buy-side gap counts even when the mid looks dearer', async () => {
+  const XG = await load();
+  // stale mid says vKOIN is 18% dearer, but $100 really buys it at $0.0130 (15% cheaper)
+  const p = { ...XG.readPool('eth', gt(USDT4, 'vKOIN / USDT 1%', 0.01819, 1, 24000)), chain: 'Ethereum' };
+  const { best } = XG.bestGap(NATIVE, [p], new Map([[USDT4, { sell: null, buy: 0.0130 }]]));
+  assert.ok(Math.abs(best.netGap - ((1 - 0.0130 / NATIVE) * 100 - 0.25)) < 1e-9);
+  assert.ok(best.gap < 0, 'reported as cheaper abroad');
+  assert.ok(best.netGap >= 5);
 });
 
 test('pools without a quote check need real trades in that direction in the last 24 h', async () => {
@@ -110,7 +126,7 @@ test('quoteEthPool: amounts in, prices out, and a failed quote means "can\'t tra
   const calls = [];
   const quoteLeg = async (leg, raw) => {
     calls.push({ leg, raw });
-    if (!leg.toV) throw new Error('NotEnoughLiquidity'); // selling vKOIN fails
+    if (!leg.toV) throw Object.assign(new Error('execution reverted'), { data: '0x486aa307' }); // NotEnoughLiquidity
     return 6500n * 10n ** 8n; // $100 of USDT buys 6,500 vKOIN
   };
   const p = { addr: USDT4, name: 'vKOIN / USDT 1%' };
@@ -156,4 +172,31 @@ test('check-alerts.mjs uses the sellable-price module for the cross-chain alert'
   assert.match(s, /import \* as XG from '\.\/xchain-gap\.mjs'/);
   for (const k of ['XG.readPool', 'XG.loadEthQuoteLeg', 'XG.quoteEthPool', 'XG.bestGap']) assert.ok(x.includes(k), k);
   assert.ok(!/Math\.abs\(gap\) - 1 - 0\.25/.test(x), 'old mid-price gap math is back');
+});
+
+test('a network problem is never read as "can\'t trade": it is retried, then the check fails (an open alert stays open)', async () => {
+  const XG = await load();
+  const p = { addr: USDT4, name: 'vKOIN / USDT 1%' };
+  let n = 0;
+  const flaky = async (leg) => { n++; if (n === 1) throw new TypeError('fetch failed'); return leg.toV ? 6500n * 10n ** 8n : 98n * 10n ** 6n; };
+  const q = await XG.quoteEthPool(p, { native: NATIVE, testUsd: 100, quoteLeg: flaky, ethUsd: 3000, waitMs: 0 });
+  assert.ok(q.sell > 0 && q.buy > 0, 'one blip, then the retry answers');
+  const down = async () => { throw new TypeError('fetch failed'); };
+  await assert.rejects(XG.quoteEthPool(p, { native: NATIVE, testUsd: 100, quoteLeg: down, ethUsd: 3000, tries: 2, waitMs: 0 }), /network/);
+  const rateLimited = async () => { throw new Error('Too many requests'); }; // JSON-RPC error without revert data
+  await assert.rejects(XG.quoteEthPool(p, { native: NATIVE, testUsd: 100, quoteLeg: rateLimited, ethUsd: 3000, tries: 2, waitMs: 0 }), /network/);
+  assert.equal(XG.isRevert(Object.assign(new Error('call failed'), { data: '0x' })), true);
+  assert.equal(XG.isRevert(new Error('execution reverted')), true);
+  assert.equal(XG.isRevert(new Error('The operation was aborted due to timeout')), false);
+});
+
+test('the page code only gets a fetch that can reach the one Ethereum node, with a timeout', async () => {
+  const XG = await load();
+  const seen = [];
+  const f = XG.rpcOnlyFetch(async (url, opts) => { seen.push({ url, opts }); return { json: async () => ({}) }; }, 1000);
+  await assert.rejects(f('https://api.github.com/repos/x/issues', { method: 'POST' }), /blocked/);
+  await assert.rejects(f(XG.ETH_RPC, { method: 'GET' }), /blocked/);
+  await f(XG.ETH_RPC, { method: 'POST', body: '{}' });
+  assert.equal(seen.length, 1);
+  assert.ok(seen[0].opts.signal, 'has a timeout signal');
 });
