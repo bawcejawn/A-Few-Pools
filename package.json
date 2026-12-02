@@ -1,6 +1,7 @@
 {
   "name": "a-few-pools",
   "private": true,
+  "license": "UNLICENSED",
   "description": "Root helper scripts only. The site has no build step; bot/, contracts/pool, tests/eth and integration keep their own package.json.",
   "scripts": {
     "check": "node scripts/check.mjs",

@@ -1,7 +1,10 @@
 A Few Pools — Source-Available License (All Rights Reserved)
-Version 1.0, November 30, 2026
+Version 1.1, December 2, 2026
 
-Copyright (c) 2026 A Few Pools. All rights reserved.
+Copyright (c) 2026 the owner of the GitHub account "bawcejawn", operating as A Few Pools. All rights reserved.
+
+THIS IS NOT AN OPEN-SOURCE LICENSE. The source code is public so people can read and audit it.
+Being able to see it does not give anyone permission to copy, reuse or redistribute it.
 
 This repository contains the A Few Pools website (including the Koin-chart pages, dashboards and tools),
 the A Few Pools smart contract source, the trading bot, scripts and documentation (together, "the Software"),
@@ -17,7 +20,8 @@ except for the third-party components listed at the end of this file.
 
 2. What you may not do without the copyright holder's prior written permission
    a. Copy, modify, merge, publish, distribute, sublicense, sell, or host the Software or any substantial part of it,
-      or make derivative works from it.
+      or make derivative works from it. (GitHub's own Terms of Service let users view and fork public repositories
+      on GitHub; a fork made that way grants no other rights and may not be used, deployed or redistributed.)
    b. Use the Software, its name "A Few Pools", or its look and feel to operate a website, app, bot, or service,
       whether free or commercial, or deploy copies of its smart contracts.
    c. Remove or alter this License, copyright notices, or the Terms of Use.
@@ -46,6 +50,12 @@ except for the third-party components listed at the end of this file.
 Third-party components (each remains under its own license, which this License does not change):
 
 - koilib (vendor/koilib-*.min.js) — MIT License, see vendor/LICENSE-koilib
-- kondor-js (vendor/kondor-js-*.min.js) — see vendor/LICENSE-kondor-js
+- kondor-js (vendor/kondor-js-*.min.js) — MIT License, see vendor/LICENSE-kondor-js
+- walletconnect-koinos-sdk-js (vendor/walletconnect-koinos-*.min.js) — MIT License (bundled @walletconnect/* parts
+  Apache-2.0/MIT), see vendor/LICENSE-walletconnect-koinos-sdk-js
+- qrcode-generator (vendor/qrcode-generator-*.js) — MIT License, see vendor/LICENSE-qrcode-generator
+- TradingView Lightweight Charts (vendor/lightweight-charts-*.min.js) — Apache License 2.0,
+  see vendor/LICENSE-lightweight-charts
 - Koinos Box SmartWalletAllowance contract (bot/guard/bot-guard.wasm) — MIT License, see bot/guard/LICENSE
+- Koinos Box contract copies used as test fixtures (integration/fixtures/) — MIT License, see integration/fixtures/LICENSE-koinosbox
 - npm packages installed under node_modules/ — under their own licenses

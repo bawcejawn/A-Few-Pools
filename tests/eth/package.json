@@ -1,6 +1,7 @@
 {
   "name": "afp-eth-tests",
   "private": true,
+  "license": "UNLICENSED",
   "scripts": { "test": "node golden.test.cjs && node csp-check.cjs" },
   "devDependencies": {
     "@uniswap/universal-router-sdk": "5.17.0",
