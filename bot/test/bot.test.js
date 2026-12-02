@@ -672,3 +672,25 @@ test('out of mana for now: the loop is not parked and no other loop is tried thi
   assert.ok(bot.manaShortUntil > Date.now());
   assert.strictEqual(await bot.loopFind(0), null, 'loops wait a few blocks');
 });
+
+test('a KoinDX router swap never passes the same pool twice (split into two swaps instead)', () => {
+  const bot = new Bot(cfg({ loops: { ...cfg().loops, enabled: true } }), { chain: mockChain(), dataDir: tmp(), notifier });
+  const h = (pool, from, to) => ({ pool, from, to, rin: 100000n * E8, rout: 100000n * E8, venue: 'koindx', feeBps: 25 });
+  const plan = bot.planSegments([h('ku', 'koin', 'u'), h('ux', 'u', 'x'), h('xu', 'x', 'u'), h('ku', 'u', 'koin')], 10n * E8);
+  for (const sg of plan.segs) { const ids = sg.hops.map(x => x.pool); assert.strictEqual(new Set(ids).size, ids.length); }
+  assert.strictEqual(plan.segs.length, 2);
+});
+
+test('only the mempool "mana busy" refusal waits; a too-low mana ceiling still parks the loop', async () => {
+  const run = async (err) => {
+    const bot = new Bot(cfg({ mode: 'live', loops: { ...cfg().loops, enabled: true } }), { chain: mockChain(), dataDir: tmp(), notifier, signer: fakeSigner });
+    bot.sign = async () => { throw new Error(err); };
+    bot.verified = async () => true; bot.spendOp = async () => ({}); bot.loopCheck = async () => {};
+    const l = { start: 'koin', edges: [{ p: { id: 'p1' }, to: 'x' }, { p: { id: 'p2' }, to: 'koin' }] };
+    const best = { l, hops: [{ pool: 'p1' }, { pool: 'p2' }], reals: [], plan: { amountIn: E8, amountOut: 2n * E8, profit: E8, segs: [{ venue: 'koindx', hops: [{ pool: 'p1' }], tokens: ['koin', 'x', 'koin'], amountIn: E8, minOut: 2n * E8 }] } };
+    await bot.loopTrade({ best, known: () => true, c: bot.cfg.loops }, 0);
+    return bot.badLoops ? bot.badLoops.size : 0;
+  };
+  assert.strictEqual(await run('{"error":"insufficient pending account resources","code":104}'), 0);
+  assert.strictEqual(await run('insufficient rc'), 1);
+});

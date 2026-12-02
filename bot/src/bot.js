@@ -6,7 +6,8 @@
 const fs = require('fs');
 const path = require('path');
 const { makeChain, loadSigner, ADDR, LoopCore, isOwn, ownParts, TRANSPORT } = require('./chain');
-const MANA_SHORT = /insufficient pending account resources|insufficient rc|"code":104/i;
+const BIG_TX_MANA = 5000000000n; // 50 KOIN ceiling for fee claims / conversions / liquidity adds (loops and buys use 20)
+const MANA_SHORT = /insufficient pending account resources/i;
 const { Notifier, dailyReport, monthlyReport } = require('./notify');
 const { RemotePause } = require('./guard');
 
@@ -418,7 +419,7 @@ class Bot {
         if (MANA_SHORT.test(msg)) { this.manaShortUntil = Date.now() + 15e3; this.logEvery('manashort', 300e3, `loops wait for mana: the node says the bot's mana is busy (${msg.slice(0, 120)}). Retrying every block.`); return; }
         // the chain refused it (nothing was sent, no mana used): park this loop and try the next one
         const mins = c.failCooldownMin ?? 30;
-        this.badLoops.set(Bot.loopKey(l), Date.now() + mins * 60e3);
+        (this.badLoops = this.badLoops || new Map()).set(Bot.loopKey(l), Date.now() + mins * 60e3);
         this.log(`LOOP refused, parked ${mins} min: ${pathIds.join('>')} [${info.venues.join('+')}] pools ${hops.map(h => h.pool).join(',')}: ${msg.slice(0, 300)}`);
         this.record({ kind: 'loop-refused', ...info, pools: hops.map(h => h.pool), error: msg.slice(0, 300), round });
         if (round + 1 < (c.maxRounds ?? 10)) return this.loopCheck(round + 1);
@@ -474,7 +475,7 @@ class Bot {
     for (const h of hops) {
       const venue = h.venue === 'own' ? 'own' : 'koindx';
       const last = segs[segs.length - 1];
-      if (venue === 'koindx' && last && last.venue === 'koindx') { last.hops.push(h); last.tokens.push(h.to); }
+      if (venue === 'koindx' && last && last.venue === 'koindx' && !last.hops.some(x => x.pool === h.pool)) { last.hops.push(h); last.tokens.push(h.to); }
       else segs.push({ venue, pool: h.pool, hops: [h], tokens: [h.from, h.to] });
     }
     let x = amountIn;
@@ -531,7 +532,7 @@ class Bot {
       // VHP buy and loops compete for the same KOIN. Loops give their KOIN back (and can run again), a buy turns it
       // into VHP for good, so: while the best KOIN loop pays loops.loopsFirstMinKoin+, loops go first and the buy
       // waits a few seconds for them to dry up. Below that, extra VHP vs burning and extra KOIN count 1:1.
-      const vp = await this.vhpPlan();
+      const vp = (this.manaShortUntil || 0) > Date.now() ? null : await this.vhpPlan();
       let loopFirst = null;
       if (vp && this.cfg.loops.enabled && this.cfg.compareVhpAndLoops !== false) {
         const lf = await this.loopFind(0, true);
@@ -539,15 +540,17 @@ class Bot {
         const firstMin = fromK(this.cfg.loops.loopsFirstMinKoin ?? 1);
         if (lg > 0n && (lg >= firstMin || lg > vp.gain)) {
           loopFirst = lf;
-          this.log(lg >= firstMin
+          if (this.lastChoice !== 'loop') this.log(lg >= firstMin
             ? `loop first: +${toK(lg).toFixed(4)} KOIN loop is still paying (${toK(firstMin)}+ KOIN), so the VHP buy (+${toK(vp.gain).toFixed(4)} VHP) waits for loops to dry up`
             : `loop first: +${toK(lg).toFixed(4)} KOIN beats a VHP buy's +${toK(vp.gain).toFixed(4)} VHP (counted 1:1); the buy is re-checked next block`);
-          this.record({ kind: 'choice', took: 'loop', loopGainKoin: toK(lg), vhpGain: toK(vp.gain) });
+          if (this.lastChoice !== 'loop') this.record({ kind: 'choice', took: 'loop', loopGainKoin: toK(lg), vhpGain: toK(vp.gain) });
+          this.lastChoice = 'loop';
         } else if (lg > 0n) {
-          this.log(`VHP buy first: +${toK(vp.gain).toFixed(4)} VHP beats the best loop's +${toK(lg).toFixed(4)} KOIN (counted 1:1)`);
-          this.record({ kind: 'choice', took: 'vhp', loopGainKoin: toK(lg), vhpGain: toK(vp.gain) });
-        }
-      }
+          if (this.lastChoice !== 'vhp') this.log(`VHP buy first: +${toK(vp.gain).toFixed(4)} VHP beats the best loop's +${toK(lg).toFixed(4)} KOIN (counted 1:1)`);
+          if (this.lastChoice !== 'vhp') this.record({ kind: 'choice', took: 'vhp', loopGainKoin: toK(lg), vhpGain: toK(vp.gain) });
+          this.lastChoice = 'vhp';
+        } else this.lastChoice = null;
+      } else this.lastChoice = null;
       if (vp && !loopFirst) await this.vhpBuy(vp);
       // a quiet bot is a working bot: say what it's watching every 5 minutes
       this.logEvery('watching', 300e3, `watching: block ${h.height} via ${this.chain.node || '?'} | VHP edge ${this.lastEdge == null ? '?' : this.lastEdge.toFixed(2) + '%'} (buys at ${this.cfg.vhp.minEdgePct}%+) | loops worth taking: ${this.lastLoopCount ?? '…'} (best +${this.lastLoopBest == null ? '?' : this.lastLoopBest.toFixed(4)} KOIN, min ${this.cfg.loops.minProfitKoin}${this.fastLoops() ? ', every block' : ''})${(this.cfg.loops.starts || []).some(x => x !== 'koin') ? ` | other-token loops watched ${this.lastWatchedOther ?? '…'}, paying ${this.lastOtherCount ?? '…'}` : ''}${this.live ? '' : ' | paper mode'}`);
@@ -634,7 +637,7 @@ class Bot {
     if (usd < (f.claimUsd ?? 1) && !weekly) return null;
     const ops = [];
     for (const p of pools) ops.push(await this.chain.claimOp(op.contract, p.tokenA, p.tokenB, this.address));
-    const tx = await this.sign(ops);
+    const tx = await this.sign(ops, BIG_TX_MANA);
     this.lastClaim = Date.now();
     try { fs.writeFileSync(path.join(this.dataDir, 'fees.json'), JSON.stringify({ lastClaim: this.lastClaim })); } catch (e) {}
     this.record({ kind: 'fee-claim', usd: +usd.toFixed(2), pools: pools.length, tx: tx.id });
@@ -755,7 +758,7 @@ class Bot {
     };
     const trySend = async list => {
       const ops = []; for (const it of list) ops.push(...await opsFor(it));
-      try { return await this.sign(ops); }
+      try { return await this.sign(ops, BIG_TX_MANA); }
       catch (e) { const msg = String(e && e.message ? e.message : e); if (TRANSPORT.test(msg)) throw e; return { refused: msg }; }
     };
     const tx = await trySend(items);
@@ -877,7 +880,7 @@ class Bot {
         await this.spendOp(p.tokenA, op.contract, op.contract, a),
         await this.spendOp(p.tokenB, op.contract, op.contract, b),
         await this.chain.addLiquidityOp(op.contract, this.address, p.tokenA, p.tokenB, a, b, minShares, sharesTo),
-      ]);
+      ], BIG_TX_MANA);
       // only now that the chain accepted it: lower what is left to reinvest (a refused deposit keeps it all)
       for (const [t, v] of [[p.tokenA, a], [p.tokenB, b]]) {
         if (t === ADDR.KOIN) this.earned = this.earned - v;
