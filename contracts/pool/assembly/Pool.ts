@@ -2,8 +2,9 @@
 // Koin-chart Pool {{ version }}
 //
 // Constant-product (x*y=k) pools on Koinos.
-// - Only the owner can create pools. Each pool's fee is fixed forever at creation (max 3%).
-// - The owner keeps owner_share_bps of every fee (10% of the fee); the rest stays in the pool for liquidity providers.
+// - Only the owner can create pools. Each pool has a trading fee (max 3%).
+// - The owner keeps owner_share_bps of every fee (10% of the fee at creation); the rest stays in the pool for
+//   liquidity providers.
 // - Anyone can trade, add liquidity and remove their own liquidity. No function lets anyone take other people's deposits.
 //   NOTE: this version has no authorize override, so the key of this contract's own address (the contract key) can
 //   still replace the code and sign token transfers out of the contract directly. The next version closes that.
@@ -11,13 +12,19 @@
 // v2 (audit fixes):
 // - authorize(): the contract key can no longer move the pool's tokens. A transfer out of the pool is only accepted
 //   when this contract's own code makes it (swaps, withdrawals, fee claims). (AB-005)
-// - Code upgrades need the contract key's signature AND an owner announcement made at least 48 hours earlier
-//   (announce_upgrade emits pool.upgrade_event; the window closes 7 days later). (AB-005)
+// - Code upgrades need TWO keys: an owner announcement (announce_upgrade, public: pool.upgrade_event) AND the
+//   contract key's signature on the upload. The 48-hour delay is built in but OFF at first: while it is off, the
+//   upload may follow the announcement at once, within 24 hours. The owner can switch the delay on once
+//   (enable_upgrade_delay) and it can never be switched off again; then the upload must wait 48 hours after the
+//   announcement and happen within the 7 days after that. (AB-005)
+// - The owner can change each pool's fee (1 to 300 bps = up to 3%) and the owner's cut of it (0 to 2000 bps of the
+//   fee = up to 20%), up or down, at any time, whether the delay is on or off. Both caps are fixed in this code; only
+//   a code upgrade could change them. Every change emits pool.pool_fees_event. Traders are protected by min_out.
 // - The owner can pause swaps and deposits; remove_liquidity always works. (AB-015)
 // - Every token argument is checked (25 bytes) before the reentrancy lock is taken; swaps move the pool's own
 //   token ids. (AB-008, AB-014)
 
-import { System, Storage, Protobuf, authority, u128, Arrays, StringBytes, Crypto } from "@koinos/sdk-as";
+import { System, Storage, Protobuf, authority, u128, Arrays, StringBytes, Crypto, value } from "@koinos/sdk-as";
 import { pool } from "./proto/pool";
 
 const OWNER_SPACE_ID = 0;
@@ -27,12 +34,15 @@ const LOCK_SPACE_ID = 3;
 const FEES_SPACE_ID = 4;
 const PAUSE_SPACE_ID = 5;   // v2
 const UPGRADE_SPACE_ID = 6; // v2
+const DELAY_ON_SPACE_ID = 7; // v2: one-way switch for the upgrade delay
 
-const UPGRADE_DELAY_MS: u64 = 48 * 3600 * 1000;      // an announced upgrade can't happen sooner than this
+const UPGRADE_DELAY_MS: u64 = 48 * 3600 * 1000;      // delay ON: an announced upgrade can't happen sooner than this
 const UPGRADE_WINDOW_MS: u64 = 7 * 24 * 3600 * 1000; // ...and must happen within this window after the delay
+const NO_DELAY_WINDOW_MS: u64 = 24 * 3600 * 1000;    // delay OFF: the upload must happen within 24 hours of the announcement
 
 const MAX_FEE_BPS: u32 = 300; // 3%
-const OWNER_SHARE_BPS: u32 = 1000; // 10% of the fee
+const OWNER_SHARE_BPS: u32 = 1000; // 10% of the fee: the owner's cut when a pool is created
+const MAX_OWNER_SHARE_BPS: u32 = 2000; // v2: the owner's cut can be changed, but never above 20% of the fee
 const BPS: u64 = 10000;
 const MINIMUM_SHARES: u64 = 1000; // locked forever on the first deposit (prevents share-price manipulation)
 const TRANSFER_ENTRY: u32 = 0x27f576ca;
@@ -149,6 +159,14 @@ export class Pool {
     () => new pool.upgrade_state(0)
   );
 
+  delayOn: Storage.Obj<pool.bool_value> = new Storage.Obj(
+    this.contractId,
+    DELAY_ON_SPACE_ID,
+    pool.bool_value.decode,
+    pool.bool_value.encode,
+    () => new pool.bool_value(false)
+  );
+
   // ---------- helpers ----------
 
   // a token id must be a 25-byte Koinos address (checked before anything is stored or locked)
@@ -170,12 +188,36 @@ export class Pool {
     return System.getHeadInfo().head_block_time;
   }
 
-  // true if the transaction carries a signature by this contract's own key
+  // the upgrade gate's timing: [delay, window] in ms, depending on the one-way switch
+  _delayMs(): u64 {
+    return this.delayOn.get()!.value ? UPGRADE_DELAY_MS : 0;
+  }
+
+  _windowMs(): u64 {
+    return this.delayOn.get()!.value ? UPGRADE_WINDOW_MS : NO_DELAY_WINDOW_MS;
+  }
+
+  _upgradeInfo(a: u64): pool.upgrade_event {
+    if (a == 0) return new pool.upgrade_event(0, 0, 0, false);
+    const d = this._delayMs();
+    return new pool.upgrade_event(a, a + d, a + d + this._windowMs(), false);
+  }
+
+  // true if the transaction carries a signature by this contract's own key.
+  // Reads only the id and the signatures: an upload's full transaction carries the whole new wasm (~80 KB), which is
+  // bigger than the system-call return buffer, so System.getTransaction() fails there ("return buffer is not large
+  // enough") and would make every upload impossible. Found by the local-chain re-upload test.
   _signedByContractKey(): bool {
-    const tx = System.getTransaction();
-    if (tx.id.length == 0) return false;
-    for (let i = 0; i < tx.signatures.length; i++) {
-      const pub = System.recoverPublicKey(tx.signatures[i], tx.id);
+    const idField = System.getTransactionField("id");
+    if (!idField || idField.bytes_value.length == 0) return false;
+    const id = idField.bytes_value;
+    const sigField = System.getTransactionField("signatures");
+    if (!sigField || !sigField.message_value || !sigField.message_value!.value) return false;
+    const sigs = Protobuf.decode<value.list_type>(sigField.message_value!.value!, value.list_type.decode);
+    for (let i = 0; i < sigs.values.length; i++) {
+      const sig = sigs.values[i].bytes_value;
+      if (sig.length == 0) continue;
+      const pub = System.recoverPublicKey(sig, id);
       if (pub && Arrays.equal(Crypto.addressFromPublicKey(pub), this.contractId)) return true;
     }
     return false;
@@ -256,7 +298,7 @@ export class Pool {
   }
 
   /**
-   * Create a pool. Owner only. The fee is fixed forever (max 300 = 3%).
+   * Create a pool. Owner only. Fee 1 to 300 bps (3%); the owner's cut starts at 10% of the fee.
    * @external
    * @event pool.pool_created_event pool.pool_created_event
    */
@@ -327,6 +369,35 @@ export class Pool {
     return new pool.empty_object();
   }
 
+  // ---------- v2: fee controls ----------
+
+  /**
+   * Owner only: change one pool's trading fee (1 to 300 bps = up to 3%) and the owner's cut of that fee
+   * (0 to 2000 bps of the fee = up to 20%). Works the same whether the upgrade delay is on or off.
+   * @external
+   * @event pool.pool_fees_event pool.pool_fees_event
+   */
+  set_pool_fees(args: pool.set_pool_fees_arguments): pool.empty_object {
+    const ta = this._token(args.token_a), tb = this._token(args.token_b);
+    this._requireOwner();
+    if (args.fee_bps == 0 || args.fee_bps > MAX_FEE_BPS) fail("fee must be between 1 and 300 bps");
+    if (args.owner_share_bps > MAX_OWNER_SHARE_BPS) fail("owner share must be between 0 and 2000 bps of the fee");
+    const key = this._key(ta, tb);
+    const p = this._getPool(ta, tb);
+    this._enter();
+    const oldFee = p.fee_bps, oldShare = p.owner_share_bps;
+    p.fee_bps = args.fee_bps;
+    p.owner_share_bps = args.owner_share_bps;
+    this.pools.put(key, p);
+    System.event(
+      "pool.pool_fees_event",
+      Protobuf.encode(new pool.pool_fees_event(p.token_a, p.token_b, oldFee, args.fee_bps, oldShare, args.owner_share_bps), pool.pool_fees_event.encode),
+      [p.token_a!, p.token_b!]
+    );
+    this._exit();
+    return new pool.empty_object();
+  }
+
   // ---------- v2: pause and upgrade delay ----------
 
   /**
@@ -350,8 +421,32 @@ export class Pool {
   }
 
   /**
-   * Owner only: announce a code upgrade. The contract key can upload new code only between 48 hours and
-   * 8 days after this (and the bot alerts on the event, so everyone can see it coming).
+   * Owner only, ONE WAY: switch the 48-hour announced-upgrade delay on. It can never be switched off again.
+   * Any announcement made before this is cleared, so the first upload after it always needs a fresh one.
+   * @external
+   * @event pool.upgrade_delay_event pool.upgrade_delay_event
+   */
+  enable_upgrade_delay(): pool.empty_object {
+    this._requireOwner();
+    if (this.delayOn.get()!.value) fail("the upgrade delay is already on");
+    this.delayOn.put(new pool.bool_value(true));
+    this.upgrade.put(new pool.upgrade_state(0));
+    System.event("pool.upgrade_delay_event", Protobuf.encode(new pool.upgrade_delay_event(true), pool.upgrade_delay_event.encode), []);
+    return new pool.empty_object();
+  }
+
+  /**
+   * Is the 48-hour upgrade delay on?
+   * @external
+   * @readonly
+   */
+  get_upgrade_delay(): pool.bool_value {
+    return this.delayOn.get()!;
+  }
+
+  /**
+   * Owner only: announce a code upgrade (public, on-chain). Delay off: the contract key can upload new code within
+   * the next 24 hours. Delay on: only between 48 hours and 9 days after this. Run cancel_upgrade after the upload.
    * @external
    * @event pool.upgrade_event pool.upgrade_event
    */
@@ -359,8 +454,7 @@ export class Pool {
     this._requireOwner();
     const now = this._now();
     this.upgrade.put(new pool.upgrade_state(now));
-    System.event("pool.upgrade_event",
-      Protobuf.encode(new pool.upgrade_event(now, now + UPGRADE_DELAY_MS, now + UPGRADE_DELAY_MS + UPGRADE_WINDOW_MS, false), pool.upgrade_event.encode), []);
+    System.event("pool.upgrade_event", Protobuf.encode(this._upgradeInfo(now), pool.upgrade_event.encode), []);
     return new pool.empty_object();
   }
 
@@ -381,8 +475,7 @@ export class Pool {
    * @readonly
    */
   get_upgrade(): pool.upgrade_event {
-    const a = this.upgrade.get()!.announced_at;
-    return a == 0 ? new pool.upgrade_event(0, 0, 0, false) : new pool.upgrade_event(a, a + UPGRADE_DELAY_MS, a + UPGRADE_DELAY_MS + UPGRADE_WINDOW_MS, false);
+    return this._upgradeInfo(this.upgrade.get()!.announced_at);
   }
 
   /**
@@ -390,7 +483,8 @@ export class Pool {
    * authorizes_upload_contract on).
    * - contract_call: only this contract's own code (it pays out swaps, withdrawals and fee claims). A transfer
    *   signed with the contract key, or started by any other contract, is refused.
-   * - upload_contract: the contract key's signature AND an upgrade announced 48 hours to 8 days ago.
+   * - upload_contract: the contract key's signature AND an owner announcement: within 24 hours of it while the
+   *   upgrade delay is off; 48 hours to 9 days after it once the owner has switched the delay on.
    * - anything else: refused.
    * @external
    */
@@ -402,8 +496,8 @@ export class Pool {
     if (args.type == authority.authorization_type.contract_upload) {
       const a = this.upgrade.get()!.announced_at;
       if (a == 0) return new authority.authorize_result(false);
-      const now = this._now();
-      if (now < a + UPGRADE_DELAY_MS || now > a + UPGRADE_DELAY_MS + UPGRADE_WINDOW_MS) return new authority.authorize_result(false);
+      const u = this._upgradeInfo(a), now = this._now();
+      if (now < u.allowed_from || now > u.allowed_until) return new authority.authorize_result(false);
       return new authority.authorize_result(this._signedByContractKey());
     }
     return new authority.authorize_result(false);

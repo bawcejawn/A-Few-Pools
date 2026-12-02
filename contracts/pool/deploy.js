@@ -100,7 +100,8 @@ async function verify(contract, rpc) {
 }
 
 // Upload the v2 build to the EXISTING contract address with the v2 flags on. After this, the contract key can no
-// longer move the pool's tokens, and any later upload needs an owner announcement 48 hours earlier.
+// longer move the pool's tokens, and any later upload needs an owner announcement first (at once while the 48-hour
+// delay is off; 48 hours earlier once the owner has switched it on with enable_upgrade_delay).
 async function upgrade(contract, rpc) {
   if (!process.argv.includes('--yes')) throw new Error('Add --yes to confirm: node deploy.js upgrade <contractAddress> <rpc> --yes');
   if (!rpc || !/^https?:\/\//.test(rpc)) throw new Error('Give the node explicitly (Harbinger first, then mainnet): node deploy.js upgrade <contract> <rpc> --yes');
