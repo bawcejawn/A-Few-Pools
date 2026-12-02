@@ -31,7 +31,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'afp-runbook-'));
 const KEYFILE = path.join(tmp, 'pool-contract.key');
 const deployJs = (...args) => new Promise(ok => {
   console.log(`\n$ node deploy.js ${args.join(' ')}`);
-  execFile(process.execPath, ['deploy.js', ...args], { cwd: POOL_DIR, env: { ...process.env, POOL_KEY: KEYFILE, KOIN_ID: D.koin, POOL_TOKENS: [D.tokens.tETH, D.tokens.tUSDT].join(',') } }, (err, stdout, stderr) => {
+  execFile(process.execPath, ['deploy.js', ...args], { cwd: POOL_DIR, env: { ...process.env, POOL_KEY: KEYFILE, KOIN_ID: D.koin, POOL_TOKENS: [D.koin, D.tokens.tETH, D.tokens.tUSDT].join(',') } }, (err, stdout, stderr) => {
     const out = String(stdout) + String(stderr); process.stdout.write(out.split('\n').map(l => '  | ' + l).join('\n') + '\n'); ok({ code: err ? err.code || 1 : 0, out });
   });
 });
@@ -59,6 +59,13 @@ const deployJs = (...args) => new Promise(ok => {
     [tok(B, owner).functions.approve, { owner: owner.address, spender: contract, value: (30000n * E8).toString() }],
     [P(V1_ABI, owner).functions.add_liquidity, { from: owner.address, token_a: A, token_b: B, amount_a: (10n * E8).toString(), amount_b: (30000n * E8).toString(), min_shares: '1' }],
   ]);
+  // a KOIN pool too, so the KOIN on the contract is part pool money, part leftover mana funding (like mainnet)
+  await send(owner, [[P(V1_ABI, owner).functions.create_pool, { token_a: D.koin, token_b: A, fee_bps: 300 }]]);
+  await send(owner, [
+    [tok(A, owner).functions.approve, { owner: owner.address, spender: contract, value: (1n * E8).toString() }],
+    [P(V1_ABI, owner).functions.add_liquidity, { from: owner.address, token_a: D.koin, token_b: A, amount_a: (300n * E8).toString(), amount_b: (1n * E8).toString(), min_shares: '1' }],
+  ]);
+  const koinBal = async who => BigInt((await tok(D.koin, owner).functions.balance_of({ owner: who })).result?.value || 0);
   const poolBefore = (await P(V1_ABI, owner).functions.get_pool({ token_a: A, token_b: B })).result;
 
   // Part 2 of the runbook, in order
@@ -67,6 +74,8 @@ const deployJs = (...args) => new Promise(ok => {
   r = await deployJs('preflight', contract, D.rpc);
   check('preflight (read-only) says OK on a healthy v1 contract', r.code === 0 && /Live code: v1/.test(r.out) && /PREFLIGHT OK/.test(r.out), r.out.slice(-300));
   check('preflight lists the pool and its books', /pool .*fee 100 bps/.test(r.out) && /extra 0\b/.test(r.out), r.out.slice(0, 600));
+  r = await deployJs('preflight', contract, D.rpc);
+  check('preflight counts the KOIN pool: extra = the 5000 KOIN sent for mana, not pool money', /held 5300 +pools' books 300 +extra 5000\b/.test(r.out), r.out.slice(-600));
   r = await deployJs('upgrade', contract, D.rpc);
   check('upgrade without --yes sends nothing', r.code !== 0 && /--yes/.test(r.out));
   r = await deployJs('upgrade', contract, D.rpc, '--yes');

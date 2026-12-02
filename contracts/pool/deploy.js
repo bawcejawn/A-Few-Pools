@@ -27,6 +27,10 @@ const ABI = require('./build/pool-abi.json');
 const V1_SHA = crypto.createHash('sha256').update(fs.readFileSync(path.join(__dirname, '..', '..', 'integration', 'fixtures', 'pool-v1.wasm'))).digest('hex');
 const TOKEN_ABI = require('../../integration/fixtures/kcs4-token-abi.json');
 const E8 = 100000000;
+// a public node sometimes answers with an error page for a moment: retry a read a few times before giving up
+async function retry(fn, what = 'a read') {
+  for (let i = 1; ; i++) { try { return await fn(); } catch (e) { if (i >= 4) throw new Error(`The node kept failing on ${what} (${String(e.message || e).slice(0, 80)}). Nothing was sent. Try again in a minute.`); await new Promise(r => setTimeout(r, 1500 * i)); } }
+}
 const isAddr = a => /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(a || '');
 // mana an upload of this many bytes needs, from the node's live resource prices (stored once + carried in the
 // transaction + running it; the CI chain measures about half of this). null if the node does not say.
@@ -170,43 +174,75 @@ async function upgrade(contract, rpc) {
   console.log(`\nDone: v2 is live at ${contract}, owner unchanged, flags on.\nNext (key still plugged in): node deploy.js lockout-test ${contract} ${rpc}`);
 }
 
+// every pool of the contract: the owner's on-chain pool creations (pool.pool_created_event in its account history), plus
+// every pair among the tokens the site knows (js/pools-config.js, js/official-tokens.js) and POOL_TOKENS=id,id,...
+// Returns the pools, and per token the amount the pools' books say the contract holds (reserves + owner fees).
+async function poolBooks(provider, contract, owner) {
+  const names = {}, ids = new Set((process.env.POOL_TOKENS || '').split(',').filter(isAddr));
+  for (const f of ['pools-config.js', 'official-tokens.js']) {
+    try { for (const m of fs.readFileSync(path.join(__dirname, '..', '..', 'js', f), 'utf8').matchAll(/sym:\s*'([^']+)',(?:\s*name:\s*'[^']*',)?\s*id:\s*'([^']+)'/g)) if (isAddr(m[2])) { ids.add(m[2]); names[m[2]] = names[m[2]] || m[1]; } } catch (e) {}
+  }
+  const pairs = new Map(); const add = (a, b) => { if (a !== b) pairs.set([a, b].sort().join('/'), [a, b]); };
+  let found = null;
+  if (isAddr(owner)) {
+    try {
+      found = 0; let seq = 0;
+      for (let page = 0; page < 40; page++) {
+        const r = await provider.call('account_history.get_account_history', { address: owner, seq_num: String(seq), limit: 500, ascending: true, irreversible: false });
+        const vals = (r && r.values) || [];
+        for (const v of vals) for (const e of ((v.trx && v.trx.receipt && v.trx.receipt.events) || [])) {
+          if (e.source !== contract || e.name !== 'pool.pool_created_event') continue;
+          const b = Buffer.from(String(e.data).replace(/-/g, '+').replace(/_/g, '/'), 'base64'); const f = {}; let i = 0;
+          const vr = () => { let x = 0, sh = 0, c; do { c = b[i++]; x += (c & 0x7f) * 2 ** sh; sh += 7; } while (c & 0x80); return x; };
+          while (i < b.length) { const t = vr(), n = t >> 3, w = t & 7; if (w === 2) { const l = vr(); f[n] = b.subarray(i, i + l); i += l; } else if (w === 0) f[n] = vr(); else break; }
+          if (f[1] && f[2]) { add(utils.encodeBase58(f[1]), utils.encodeBase58(f[2])); found++; }
+        }
+        if (vals.length < 500) break;
+        seq = Number(vals[vals.length - 1].seq_num || 0) + 1;
+      }
+    } catch (e) { found = null; }
+  }
+  const list = [...ids]; for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) add(list[i], list[j]);
+  const pc = new Contract({ id: contract, abi: ABI, provider }), books = {}, pools = [];
+  const all = [...pairs.values()], got = [];
+  for (let i = 0; i < all.length; i += 8) { // 8 at a time: quick, and gentle on the public node
+    got.push(...await Promise.all(all.slice(i, i + 8).map(async ([a, b]) => {
+      for (let t = 0; t < 3; t++) { try { return (await pc.functions.get_pool({ token_a: a, token_b: b })).result; } catch (e) { await new Promise(r => setTimeout(r, 1000)); } }
+      throw new Error(`Could not read the pool ${a}/${b} from the node. Nothing was sent. Try again in a minute.`);
+    })));
+  }
+  for (const p of got) {
+    if (!p || !p.exists) continue;
+    pools.push(p);
+    books[p.token_a] = (books[p.token_a] || 0n) + BigInt(p.reserve_a || 0) + BigInt(p.owner_fees_a || 0);
+    books[p.token_b] = (books[p.token_b] || 0n) + BigInt(p.reserve_b || 0) + BigInt(p.owner_fees_b || 0);
+  }
+  return { books, names, pools, found };
+}
+
 // READ-ONLY, before the upgrade: is everything as expected, and can the contract's mana pay for the upload?
 async function preflight(contract, rpc) {
   if (!isAddr(contract)) throw new Error('Give the contract address: node deploy.js preflight <contractAddress> [rpc]');
   const provider = new Provider([rpc]);
   const v = await verify(contract, rpc);
   const pc = new Contract({ id: contract, abi: ABI, provider });
-  const owner = (await pc.functions.get_owner()).result?.value || '(none)';
+  const owner = (await retry(() => pc.functions.get_owner(), 'the owner')).result?.value || '(none)';
   const code = { v2: 'v2 (already upgraded)', v1: 'v1 (today\'s code: ready to upgrade)' }[await codeOf(provider, contract, v)] || 'UNKNOWN';
   console.log(`\nLive code: ${code}\nOwner: ${owner}`);
-  // tokens the pools page knows (js/pools-config.js), or POOL_TOKENS=id,id,... ; every pair among them is looked up
-  let ids = (process.env.POOL_TOKENS || '').split(',').filter(isAddr), names = {};
-  if (!ids.length) {
-    const cfg = fs.readFileSync(path.join(__dirname, '..', '..', 'js', 'pools-config.js'), 'utf8');
-    for (const m of cfg.matchAll(/sym:\s*'([^']+)',\s*id:\s*'([^']+)'/g)) { ids.push(m[2]); names[m[2]] = m[1]; }
-  }
+  const { books, names, pools, found } = await poolBooks(provider, contract, owner);
   const nm = id => names[id] || id.slice(0, 8) + '…';
-  const books = {}; let pools = 0;
-  for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) {
-    let p; try { p = (await pc.functions.get_pool({ token_a: ids[i], token_b: ids[j] })).result; } catch (e) { continue; }
-    if (!p || !p.exists) continue;
-    pools++;
-    const a = p.token_a, b = p.token_b;
-    books[a] = (books[a] || 0n) + BigInt(p.reserve_a || 0) + BigInt(p.owner_fees_a || 0);
-    books[b] = (books[b] || 0n) + BigInt(p.reserve_b || 0) + BigInt(p.owner_fees_b || 0);
-    console.log(`pool ${nm(a)}/${nm(b)}  fee ${p.fee_bps} bps  reserves ${Number(p.reserve_a) / E8} / ${Number(p.reserve_b) / E8}  shares ${p.total_shares}`);
-  }
-  console.log(`${pools} pool(s) found among the page's tokens.\n`);
+  for (const p of pools) console.log(`pool ${nm(p.token_a)}/${nm(p.token_b)}  fee ${p.fee_bps} bps  reserves ${Number(p.reserve_a) / E8} / ${Number(p.reserve_b) / E8}  shares ${p.total_shares}`);
+  console.log(`${pools.length} pool(s) found${found === null ? ' (the node could not list the owner\'s pool creations: only known tokens were checked)' : `, ${found} from the owner's on-chain pool creations`}.\n`);
   let short = false;
   for (const id of Object.keys(books)) {
-    const held = BigInt((await new Contract({ id, abi: TOKEN_ABI, provider }).functions.balance_of({ owner: contract })).result?.value || 0);
+    const held = BigInt((await retry(() => new Contract({ id, abi: TOKEN_ABI, provider }).functions.balance_of({ owner: contract }), 'a balance')).result?.value || 0);
     const extra = held - books[id];
     if (extra < 0n) short = true;
     console.log(`${nm(id).padEnd(6)} held ${Number(held) / E8}   pools' books ${Number(books[id]) / E8}   ${extra < 0n ? 'SHORT ' + Number(-extra) / E8 + '  <- STOP, send Claude this output' : 'extra ' + Number(extra) / E8}`);
   }
   const koin = await koinOf(provider);
-  const koinHeld = Number(BigInt((await new Contract({ id: koin, abi: TOKEN_ABI, provider }).functions.balance_of({ owner: contract })).result?.value || 0));
-  const rc = Number(await provider.getAccountRc(contract)), need = await uploadCost(provider, fs.readFileSync(WASM).length);
+  const koinHeld = Number(BigInt((await retry(() => new Contract({ id: koin, abi: TOKEN_ABI, provider }).functions.balance_of({ owner: contract }), 'the KOIN balance')).result?.value || 0));
+  const rc = Number(await retry(() => provider.getAccountRc(contract), 'the mana')), need = await uploadCost(provider, fs.readFileSync(WASM).length);
   console.log(`\nContract KOIN ${(koinHeld / E8).toFixed(2)}   mana ${(rc / E8).toFixed(2)}   one v2 upload needs about ${need ? (need / E8).toFixed(2) : '?'} (the test re-upload needs it again)`);
   if (need && books[koin] && rc - 2 * need < Number(books[koin])) console.log(`Note: the pools' KOIN (${(Number(books[koin]) / E8).toFixed(2)}) is more than the mana left after both uploads, so a very large KOIN withdrawal or swap may have to wait a few days for mana. Nothing is lost.`);
   if (need) console.log(`After both uploads the pool can pay out about ${(Math.max(0, rc - 2 * need) / E8).toFixed(2)} KOIN until its mana recharges (fully in about 5 days).`);
