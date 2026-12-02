@@ -3,7 +3,7 @@ Lane tags say which chat/lane should do it: [COORD] coordinator, [SEC] security 
 "Now" = work these first, top to bottom. Evidence for each task is in REPO_ASSESSMENT.md.
 
 ## Now
-- [ ] T0.1 [COORD] Fresh clone has no `bot.key`; run `npm run check`; write the baseline (pass/fail, counts) into STATUS.md.
+- [x] T0.1 [COORD] Fresh clone has no `bot.key`; run `npm run check`; write the baseline (pass/fail, counts) into STATUS.md.
 - [ ] T0.2 [CARL] Push branch `harness/v2` and open the pull request (Claude gives the click-path); merge after CI is green.
 - [ ] T1.1 [CARL] GitHub: turn on secret scanning + push protection (Settings > Code security). Free for public repos.
 - [ ] T1.2 [CARL] GitHub: protect `main` (Settings > Rules > Rulesets): require a pull request and passing checks `bot`, `site`, `eth-swap`, `pool-contract`, `local-chain`. 0 approvals needed (solo owner).

@@ -1,4 +1,5 @@
 # PROGRESS.md - short running log (append only; newest at the bottom; 3-6 lines per task)
 Format: `YYYY-MM-DD | task id | what changed | CHECK result | surprises / what slowed me down`
 Old history before this harness lives in NOTES.md (legacy; do not add to it).
+2026-12-01 | T0.1 | Baseline recorded in STATUS.md: vendor hashes ok, site tests 67/0, bot tests 67/0, no secrets tracked; clone has no bot.key | PASS | STATUS.md was still the blank template; T0.2 looks already done (PR #49 merged); a heredoc shell write was blocked by permissions, so use the Edit/Write tools for repo files
 
