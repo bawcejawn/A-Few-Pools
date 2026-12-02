@@ -21,11 +21,13 @@
   const TOK = new Map(); // id -> {id, sym, name, dec, logo, listed}
   const addTok = t => { const id = normId(t.id); const cur = TOK.get(id); TOK.set(id, Object.assign({ listed: false }, cur || {}, t, { id })); return TOK.get(id); };
   const custom = () => { try { return JSON.parse(localStorage.getItem('afp-custom-tokens') || '[]'); } catch (e) { return []; } };
+  // KoinDX's token list is requested as soon as this script loads, alongside KoinDX's pool list (not after it)
+  const TOKLIST = (async () => (await (await fetch('https://tokens.koindx.com/mainnet.json')).json()).tokens || [])();
+  TOKLIST.catch(() => {});
   async function loadTokens() {
     for (const t of Object.values(A().T)) addTok({ id: t.id, sym: t.sym, name: t.name || t.sym, dec: t.dec, listed: true });
     try {
-      const j = await (await fetch('https://tokens.koindx.com/mainnet.json')).json();
-      for (const t of j.tokens || []) addTok({ id: t.address, sym: t.symbol, name: t.name, dec: +t.decimals, logo: t.logoURI, listed: true });
+      for (const t of await TOKLIST) addTok({ id: t.address, sym: t.symbol, name: t.name, dec: +t.decimals, logo: t.logoURI, listed: true });
     } catch (e) { console.warn('token list', e); }
     for (const t of custom()) if (!TOK.has(t.id)) addTok({ ...t, listed: false });
   }
@@ -53,14 +55,18 @@
   }
   const adj = () => { const m = new Map(); for (const p of POOLS) for (const [a, b] of [[p.t[0], p.t[1]], [p.t[1], p.t[0]]]) { if (!m.has(a)) m.set(a, new Map()); const n = m.get(a); if (!n.has(b)) n.set(b, []); n.get(b).push(p); } return m; };
 
-  // live KoinDX reserves (token0 order), cached 12 s
+  // live KoinDX reserves (token0 order), cached 12 s. The cache holds the request itself, so a pool that several
+  // routes (or the fee quote) need at the same moment is read from the chain once, not once per route.
   const liveCache = new Map();
-  async function live(p) {
-    if (p.venue !== 'koindx') return p;
-    const c = liveCache.get(p.id); if (c && Date.now() - c.at < 12000) return c.p;
-    const d = A().pb(A().b64((await A().provider.call('chain.read_contract', { contract_id: p.id, entry_point: 0x6d0c5abf, args: '' })).result));
-    const q = { ...p, r: [d[2] || 0n, d[3] || 0n], live: true };
-    liveCache.set(p.id, { at: Date.now(), p: q });
+  function live(p) {
+    if (p.venue !== 'koindx') return Promise.resolve(p);
+    const c = liveCache.get(p.id); if (c && Date.now() - c.at < 12000) return c.q;
+    const q = (async () => {
+      const d = A().pb(A().b64((await A().provider.call('chain.read_contract', { contract_id: p.id, entry_point: 0x6d0c5abf, args: '' })).result));
+      return { ...p, r: [d[2] || 0n, d[3] || 0n], live: true };
+    })();
+    liveCache.set(p.id, { at: Date.now(), q });
+    q.catch(() => { if (liveCache.get(p.id) && liveCache.get(p.id).q === q) liveCache.delete(p.id); }); // a failed read is retried next time
     return q;
   }
 
@@ -105,14 +111,20 @@
     walk(from, new Set([from]), []);
     return out;
   }
-  window.AFPSwapTest = { paths, addTok, setPools: p => { POOLS = p; } }; // for the routing tests only
-  async function best(from, to, amt) {
+  window.AFPSwapTest = { paths, addTok, setPools: p => { POOLS = p; }, best: (...a) => best(...a), quoteWithFee: (...a) => quoteWithFee(...a) }; // for the routing tests only
+  // rough: price on the last known reserves only (no chain reads). Used to show an estimate at once while the live
+  // quote loads; a rough quote is never used to build a transaction.
+  async function best(from, to, amt, { rough = false } = {}) {
     if (!amt || from === to) return null;
     buildPools();
     let cands = paths(from, to).map(r => ({ ...r, est: routeOut(r, amt) })).filter(r => r.est > 0n).sort((a, b) => (b.est > a.est ? 1 : -1)).slice(0, 8);
     if (!cands.length) return null;
-    // re-price the candidates on live reserves
-    for (const r of cands) for (const h of r.hops) h.pool = await live(h.pool);
+    // re-price the candidates on live reserves: every pool they use is read at the same time, each pool once
+    if (!rough) {
+      const uniq = new Map(); for (const r of cands) for (const h of r.hops) uniq.set(h.pool.id, h.pool);
+      const fresh = new Map(await Promise.all([...uniq.values()].map(async p => [p.id, await live(p)])));
+      for (const r of cands) for (const h of r.hops) h.pool = fresh.get(h.pool.id);
+    }
     for (const r of cands) r.out = routeOut(r, amt);
     cands = cands.filter(r => r.out > 0n).sort((a, b) => (b.out > a.out ? 1 : -1));
     if (!cands.length) return null;
@@ -141,16 +153,16 @@
   // Quote including the fee: if the best way avoids our pools, 0.1% of what you pay is the fee and the rest is
   // routed. The fee is a plain transfer of the token you pay with to the operator's bot wallet, inside your swap
   // transaction (a transfer can't make the swap fail). KOIN stays KOIN; the bot converts any other token to KOIN.
-  async function quoteWithFee(from, to, amt) {
-    const full = await best(from, to, amt);
+  async function quoteWithFee(from, to, amt, opt = {}) {
+    const full = await best(from, to, amt, opt);
     if (!full || !full.out || touchesOwn(full)) return full && Object.assign(full, { fee: null });
     const feeIn = amt * FEE_BPS / 10000n;
     if (feeIn <= 0n) return Object.assign(full, { fee: null }); // a dust amount: 0.1% rounds to nothing
-    const net = await best(from, to, amt - feeIn);
+    const net = await best(from, to, amt - feeIn, opt);
     if (!net || !net.out) return Object.assign(full, { fee: null });
     if (touchesOwn(net)) return Object.assign(net, { fee: null, amt });
     let koin = from === KOIN ? feeIn : null;
-    if (koin == null) { try { const k = await best(from, KOIN, feeIn); koin = k && k.out ? k.out : null; } catch (e) {} }
+    if (koin == null) { try { const k = await best(from, KOIN, feeIn, opt); koin = k && k.out ? k.out : null; } catch (e) {} }
     return Object.assign(net, { fee: { token: from, feeIn, koin }, amt });
   }
 
@@ -205,6 +217,11 @@
     const me = ++seq;
     ROUTE = null; render();
     if (!TO || !amt) return;
+    // an estimate from the last known reserves straight away (no waiting on the chain), then the live price
+    try {
+      const e = await quoteWithFee(FROM, TO, amt, { rough: true });
+      if (me === seq && !ROUTE && e && e.out) { ROUTE = Object.assign(e, { rough: true }); render(); }
+    } catch (e) { /* the live quote below decides */ }
     let r = null; try { r = await quoteWithFee(FROM, TO, amt); } catch (e) { console.warn('route', e); }
     if (me !== seq) return;
     ROUTE = r || { from: FROM, to: TO, amt, out: 0n, parts: [] };
@@ -222,6 +239,7 @@
     if (!TO) { label = 'Select a token to receive'; ok = false; }
     else if (!amt) { label = 'Enter an amount'; ok = false; }
     else if (!r) { label = 'Finding the best price…'; ok = false; }
+    else if (r.rough) { label = 'Checking the live price…'; ok = false; }
     else if (!r.out) { label = 'No route for this pair'; ok = false; }
     else if (b != null && b < amt) { label = `Not enough ${tok(FROM).sym}`; ok = false; }
     else if (!A().wallet) label = 'Connect wallet to swap';
@@ -238,7 +256,7 @@
       const feeLine = r.fee
         ? `<span>Aggregator fee</span><b>0.1% · ${fmtAmt(r.fee.feeIn, r.fee.token)} ${esc(tok(r.fee.token).sym)}${r.fee.token !== KOIN && r.fee.koin ? ` <span class="mute">(≈ ${fmtAmt(r.fee.koin, KOIN)} KOIN)</span>` : ''}</b>`
         : `<span>Aggregator fee</span><b class="up">Waived: route uses A Few Pools (pool fees above still apply)</b>`;
-      $('sInfo').innerHTML = `<span>Route${r.parts.length > 1 ? 's' : ''}</span><b style="white-space:normal;text-align:right">${routes}${gain}</b>${feeLine}
+      $('sInfo').innerHTML = `${r.rough ? '<span>Price</span><b class="mute">Estimate, checking live prices…</b>' : ''}<span>Route${r.parts.length > 1 ? 's' : ''}</span><b style="white-space:normal;text-align:right">${routes}${gain}</b>${feeLine}
         <span>Price impact</span><b class="${impact > 5 ? 'down' : ''}">${A().fmt(impact, 2)}%</b>
         <span>Minimum you get</span><b>${fmtAmt(min, TO)} ${esc(tok(TO).sym)}</b>`;
       r.impact = impact;
@@ -299,12 +317,15 @@
       }
     }
     rows.push(['You get about', `${fmtAmt(r.out, TO)} ${tok(TO).sym}`], ['At least', `${fmtAmt(r.out * k / 10000n, TO)} ${tok(TO).sym}`, 'up']);
-    rows.push(['Aggregator fee', r.fee ? `0.1% of what you pay: ${fmtAmt(r.fee.feeIn, r.fee.token)} ${tok(r.fee.token).sym}${r.fee.token !== KOIN && r.fee.koin ? ` (≈ ${fmtAmt(r.fee.koin, KOIN)} KOIN)` : ''}, sent to A Few Pools. Charged because no part of this route uses an A Few Pools pool.` : 'Waived because this route uses an A Few Pools pool. Each pool still charges its own trading fee (the % shown in the route), already counted in "You get about".']);
+    // short values in the table; the why goes in the intro text above it (long values made the table unreadable)
+    rows.push(['Aggregator fee', r.fee ? `${fmtAmt(r.fee.feeIn, r.fee.token)} ${tok(r.fee.token).sym} (0.1%)${r.fee.token !== KOIN && r.fee.koin ? ` ≈ ${fmtAmt(r.fee.koin, KOIN)} KOIN` : ''}` : 'Waived', r.fee ? '' : 'up']);
+    const feeWhy = r.fee ? ' The 0.1% aggregator fee is sent to A Few Pools because no part of this route uses an A Few Pools pool.'
+      : ' The aggregator fee is waived because this route uses an A Few Pools pool. Each pool still charges its own trading fee (the % shown in the route), already counted in "You get about".';
     for (const [id, x] of leftovers) rows.push(['May stay in your wallet', `up to ${fmtAmt(x, id)} ${tok(id).sym} (safety margin between swaps)`]);
     const ok = await A().review({
       title: `Swap ${tok(FROM).sym} → ${tok(TO).sym}`,
-      intro: r.parts.length > 1 ? `Split across ${r.parts.length} routes for a better total, all in one transaction. Each pool is approved for exactly what it takes; if a route would return less than its minimum, the whole transaction cancels.`
-        : 'One transaction. Each pool is approved for exactly what it takes; if the result would be below the minimum, nothing is traded.',
+      intro: (r.parts.length > 1 ? `Split across ${r.parts.length} routes for a better total, all in one transaction. Each pool is approved for exactly what it takes; if a route would return less than its minimum, the whole transaction cancels.`
+        : 'One transaction. Each pool is approved for exactly what it takes; if the result would be below the minimum, nothing is traded.') + feeWhy,
       rows, warn: warns.join(' ') || undefined,
     });
     if (!ok) return;
@@ -362,7 +383,7 @@
   // ---------- start ----------
   document.addEventListener('DOMContentLoaded', () => {
     const ready = async () => {
-      if (!window.AFP || !A().KDX_DONE) return setTimeout(ready, 400);
+      if (!window.AFP || !A().KDX_DONE) return setTimeout(ready, 150);
       await loadTokens(); buildPools();
       const vusdt = [...TOK.values()].find(t => t.sym === 'vUSDT');
       TO = TO || (vusdt ? vusdt.id : null);

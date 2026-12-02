@@ -118,13 +118,15 @@ td.empty{border:0}
 .toasts{position:fixed;right:16px;bottom:16px;z-index:60;display:flex;flex-direction:column;gap:8px;max-width:min(420px,calc(100vw - 32px))}
 .toast{background:#1d2129;border:1px solid var(--line);border-left:4px solid #5a6170;border-radius:8px;padding:10px 12px;font-size:14px;box-shadow:0 10px 24px rgba(0,0,0,.4)}
 .toast.ok{border-left-color:var(--up)}.toast.err{border-left-color:var(--down)}.toast.info{border-left-color:var(--acc)}
-.modal{position:fixed;inset:0;z-index:50;background:rgba(5,6,8,.7);display:grid;place-items:center;padding:16px}
+.modal{position:fixed;inset:0;z-index:50;background:rgba(5,6,8,.86);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);display:grid;place-items:center;padding:16px;overflow-y:auto}
 .modal[hidden]{display:none}
-.mBox{width:min(520px,100%);background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px 20px;box-shadow:0 20px 50px rgba(0,0,0,.5)}
+.mBox{width:min(520px,100%);max-height:calc(100vh - 32px);overflow-y:auto;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px 20px;box-shadow:0 20px 50px rgba(0,0,0,.5)}
 .mBox h3{margin:0 0 6px;font-size:19px}
 .mIntro{color:var(--mute);font-size:13px;margin:0 0 12px}
-.mRows{font-size:14px;gap:8px 16px}
-.mRows b{white-space:normal;text-align:right}
+/* review table: labels keep one line (up to 45% of the width), values take the rest and wrap inside the box; on a phone each label sits above its value */
+.kv.mRows{grid-template-columns:fit-content(45%) minmax(0,1fr);align-items:baseline;font-size:14px;gap:8px 16px}
+.kv.mRows b{white-space:normal;text-align:right;overflow-wrap:anywhere;min-width:0}
+@media(max-width:480px){.mBox{padding:16px}.kv.mRows{grid-template-columns:minmax(0,1fr);gap:2px}.kv.mRows b{text-align:left;margin-bottom:8px}.mBtns .btn{flex:1 1 auto}}
 .mWarn{background:#3a2a17;color:#ffcf99;border-radius:8px;padding:8px 10px;font-size:13px}
 .mBtns{display:flex;justify-content:flex-end;gap:10px;margin-top:16px}
 body.txbusy .btn.primary{cursor:progress}

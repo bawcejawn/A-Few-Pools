@@ -150,10 +150,31 @@
   // KoinDX market prices (USD) per token, from each token's deepest KoinDX pair. Used to start a new pool at
   // the market price: starting off-price would let the first arbitrage trade take value from your deposit.
   let MARKET = {}, KDX = [], KDX_RAW = [], KDX_DONE = false;
+  const useKdx = all => {
+    const symOf = id => { const t = byId(id === 'koin' ? T.KOIN.id : id); return t && t.sym; };
+    KDX = all.map(p => ({ id: p.id, a: symOf(p.token0.id), b: symOf(p.token1.id) })).filter(p => p.a && p.b && p.a !== p.b);
+    KDX_RAW = all;
+  };
+  // KoinDX's pool list from this browser's last visit (2 days at most), so the swap can start routing at once.
+  // Only the pool list: every quote re-reads the reserves of the pools it uses from the chain before it is shown
+  // as live, and MARKET (the start price for a new pool) is only ever set from a fresh download.
+  const KDX_CACHE = 'afp-kdx-pairs';
+  const slimTok = t => ({ id: t.id, symbol: t.symbol, name: t.name, decimals: t.decimals });
+  function loadKdxCache() {
+    try {
+      const c = JSON.parse(localStorage.getItem(KDX_CACHE) || 'null');
+      if (!c || !Array.isArray(c.pairs) || !c.pairs.length || !(Date.now() - c.at < 2 * 864e5)) return;
+      useKdx(c.pairs); KDX_DONE = true;
+    } catch (e) {}
+  }
   async function loadMarket() {
     try {
-      const all = [];
-      for (let pg = 1; pg < 12; pg++) { const j = await (await fetch(`https://api.koindx.com/v2/pairs?pageSize=100&page=${pg}`)).json(); if (!j.result || !j.result.length) break; all.push(...j.result); if (j.result.length < 100) break; }
+      const page = async pg => (await (await fetch(`https://api.koindx.com/v2/pairs?pageSize=100&page=${pg}`)).json()).result || [];
+      // the first 3 pages at the same time (KoinDX's whole list fits today), more one by one only if they are full
+      const first = [1, 2, 3].map(pg => page(pg).then(r => ({ r }), e => ({ e })));
+      const all = []; let more = true;
+      for (const f of first) { if (!more) break; const x = await f; if (x.e) throw x.e; all.push(...x.r); if (x.r.length < 100) more = false; }
+      for (let pg = 4; more && pg < 12; pg++) { const r = await page(pg); all.push(...r); if (r.length < 100) more = false; }
       const best = {};
       for (const p of all) for (const [t, r] of [[p.token0.id, +p.reserve0], [p.token1.id, +p.reserve1]]) {
         const u = +p.reserveUSD; const id = t === 'koin' ? T.KOIN.id : t;
@@ -161,9 +182,8 @@
       }
       MARKET = Object.fromEntries(CFG.tokens.map(t => [t.sym, best[t.id] ? best[t.id].px : 0]));
       // KoinDX pairs between tokens this page knows, for the best-price router
-      const symOf = id => { const t = byId(id === 'koin' ? T.KOIN.id : id); return t && t.sym; };
-      KDX = all.map(p => ({ id: p.id, a: symOf(p.token0.id), b: symOf(p.token1.id) })).filter(p => p.a && p.b && p.a !== p.b);
-      KDX_RAW = all;
+      useKdx(all);
+      try { localStorage.setItem(KDX_CACHE, JSON.stringify({ at: Date.now(), pairs: all.map(p => ({ id: p.id, token0: slimTok(p.token0), token1: slimTok(p.token1), reserve0: p.reserve0, reserve1: p.reserve1, reserveUSD: p.reserveUSD })) })); } catch (e) {}
     } catch (e) { MARKET = {}; }
     KDX_DONE = true;
   }
@@ -974,7 +994,7 @@
     $('cA').addEventListener('change', () => { $('cAxRow').hidden = $('cA').value !== '__other'; });
     $('cB').addEventListener('change', () => { $('cBxRow').hidden = $('cB').value !== '__other'; });
     const discover = () => discoverPools().then(added => { if (added) return loadMarket().then(refresh); }).catch(e => console.warn('discover', e));
-    loadCache(); renderActs(); renderAll(); loadMarket().then(renderAdd); refresh().then(renderStats).then(discover);
+    loadCache(); loadKdxCache(); renderActs(); renderAll(); loadMarket().then(renderAdd); refresh().then(renderStats).then(discover);
     const vol = () => loadVolume().catch(e => console.warn('volume', e));
     setTimeout(vol, 1500); setInterval(vol, 5 * 60e3);
     setInterval(renderStats, 30 * 60e3);
