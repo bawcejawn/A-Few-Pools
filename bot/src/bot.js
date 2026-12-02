@@ -238,6 +238,9 @@ class Bot {
   loopFloat(edgePct) {
     const l = this.cfg.loops;
     if (!l.enabled || edgePct >= (l.floatOverrideEdgePct ?? 15)) return 0n;
+    // the float is only held while loops are actually paying (a KOIN loop worth loopsFirstMinKoin+ in the last
+    // floatHoldMin minutes); when loops are quiet, idle KOIN is better off as VHP below burn
+    if (Date.now() - (this.lastGoodLoopAt || 0) > (l.floatHoldMin ?? 30) * 60e3) return 0n;
     return fromK(l.floatKoin ?? 1000);
   }
 
@@ -377,6 +380,7 @@ class Bot {
       if (best && best.l.start === 'koin' && l.start !== 'koin') continue;
       if (!best || (l.start === 'koin' && best.l.start !== 'koin') || plan.profit > best.plan.profit) best = { l, hops, reals, b, plan };
     }
+    if (best && best.l.start === 'koin' && best.plan.profit >= fromK(c.loopsFirstMinKoin ?? 1)) this.lastGoodLoopAt = Date.now();
     return { best, known, c };
   }
 
