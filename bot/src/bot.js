@@ -969,10 +969,23 @@ class Bot {
       // never publish node addresses (a remote node URL could hold a key); just say what kind of node it is
       node: head ? { height: head.height, lagSec: Math.round((Date.now() - head.time) / 1000), kind: nodeKind(head.node) } : null,
       today: this.todayTotals(), periods: this.periodTotals(), totals: this.summary(),
+      version: this.installedVersion(),
     };
     this.lastStatus = status;
     try { fs.writeFileSync(path.join(this.dataDir, 'status.json'), JSON.stringify(status, null, 2)); } catch (e) {}
     await this.notifier.send('heartbeat', 'hb', 'heartbeat', JSON.stringify(status), 0, { quiet: true });
+  }
+
+  // Which code this bot runs: the commit update-bot.bat last installed (data/installed.json), so the dashboard can
+  // answer "is the bot up to date?". Only the commit id and install time are published (both public anyway).
+  // null when the bot was installed some other way (e.g. a ZIP before update-bot.bat existed).
+  installedVersion() {
+    try {
+      const v = JSON.parse(fs.readFileSync(path.join(this.dataDir, 'installed.json'), 'utf8'));
+      if (!v || typeof v.commit !== 'string' || !/^[0-9a-f]{40}$/.test(v.commit)) return null;
+      const at = typeof v.at === 'string' && !isNaN(Date.parse(v.at)) ? new Date(v.at).toISOString() : null;
+      return { commit: v.commit, at };
+    } catch (e) { return null; }
   }
 
   // Results over the last 24 h, 7 days, 30 days and since the first trade, from the ledger (this mode only).
