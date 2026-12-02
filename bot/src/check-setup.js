@@ -55,7 +55,8 @@ if (apply && changes) {
 
 console.log('\nFiles on this PC');
 const upd = fs.existsSync(path.join(DIR, 'update-bot.bat')) ? fs.readFileSync(path.join(DIR, 'update-bot.bat'), 'utf8') : '';
-upd.includes('A-Few-Pools') && upd.includes('Get-ChildItem') ? ok('update-bot.bat is the new version (renamed repo)') : todo('update-bot.bat is old: download the new one (see the chat) before updating');
+// the verified updater (update-bot.bat runs src\update.js, which checks the SHA-256); update-bot.bat itself comes with each update
+/src[\\/]update\.js/.test(upd) ? ok('update-bot.bat is the verified version (checks the SHA-256)') : todo('update-bot.bat is old: download the new one (see the chat) before updating');
 fs.existsSync(path.join(DIR, 'src', 'report.js')) ? ok('report-bot.bat / report.js present') : todo('report.js missing: run update-bot.bat');
 fs.existsSync(path.join(DIR, 'bot.key')) ? ok('bot.key present (keep it backed up)') : todo('bot.key missing');
 const pk = path.join(ROOT, 'contracts', 'pool', 'pool-contract.key');
