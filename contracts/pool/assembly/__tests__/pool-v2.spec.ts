@@ -69,8 +69,10 @@ describe("pool v2", () => {
     expect(p.authorize(new authority.authorize_arguments(authority.authorization_type.transaction_application, null)).value).toBe(false);
   });
 
-  it("AB-005: code upload needs an announcement 48 h to 8 days old AND the contract key's signature", () => {
+  it("AB-005: delay ON: code upload needs an announcement 48 h to 9 days old AND the contract key's signature", () => {
     const p = fresh();
+    auth(OWNER);
+    p.enable_upgrade_delay();
     signedBy(SIG_CONTRACT);
     expect(p.authorize(upload()).value).toBe(false, "no announcement: refused");
     auth(OWNER);
@@ -92,11 +94,20 @@ describe("pool v2", () => {
     expect(p.authorize(upload()).value).toBe(false, "cancelled: refused");
   });
 
-  it("AB-005: only the owner can announce an upgrade", () => {
+  it("AB-005: only the owner can announce an upgrade (delay off or on)", () => {
     const p = fresh();
     auth(USER);
     P = p;
-    expect(() => { P!.announce_upgrade(); }).toThrow("a stranger must not announce an upgrade");
+    expect(() => { P!.announce_upgrade(); }).toThrow("a stranger must not announce an upgrade (delay off)");
+  });
+
+  it("AB-005: only the owner can announce an upgrade once the delay is on", () => {
+    const p = fresh();
+    auth(OWNER);
+    p.enable_upgrade_delay();
+    auth(USER);
+    P = p;
+    expect(() => { P!.announce_upgrade(); }).toThrow("a stranger must not announce an upgrade (delay on)");
   });
 
   it("AB-015: paused stops swaps and deposits, withdrawals still work", () => {

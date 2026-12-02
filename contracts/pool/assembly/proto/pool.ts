@@ -1672,4 +1672,214 @@ export namespace pool {
       this.paused = paused;
     }
   }
+
+  export class set_pool_fees_arguments {
+    static encode(message: set_pool_fees_arguments, writer: Writer): void {
+      const unique_name_token_a = message.token_a;
+      if (unique_name_token_a !== null) {
+        writer.uint32(10);
+        writer.bytes(unique_name_token_a);
+      }
+
+      const unique_name_token_b = message.token_b;
+      if (unique_name_token_b !== null) {
+        writer.uint32(18);
+        writer.bytes(unique_name_token_b);
+      }
+
+      if (message.fee_bps != 0) {
+        writer.uint32(24);
+        writer.uint32(message.fee_bps);
+      }
+
+      if (message.owner_share_bps != 0) {
+        writer.uint32(32);
+        writer.uint32(message.owner_share_bps);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): set_pool_fees_arguments {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new set_pool_fees_arguments();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.token_a = reader.bytes();
+            break;
+
+          case 2:
+            message.token_b = reader.bytes();
+            break;
+
+          case 3:
+            message.fee_bps = reader.uint32();
+            break;
+
+          case 4:
+            message.owner_share_bps = reader.uint32();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    token_a: Uint8Array | null;
+    token_b: Uint8Array | null;
+    fee_bps: u32;
+    owner_share_bps: u32;
+
+    constructor(
+      token_a: Uint8Array | null = null,
+      token_b: Uint8Array | null = null,
+      fee_bps: u32 = 0,
+      owner_share_bps: u32 = 0
+    ) {
+      this.token_a = token_a;
+      this.token_b = token_b;
+      this.fee_bps = fee_bps;
+      this.owner_share_bps = owner_share_bps;
+    }
+  }
+
+  export class pool_fees_event {
+    static encode(message: pool_fees_event, writer: Writer): void {
+      const unique_name_token_a = message.token_a;
+      if (unique_name_token_a !== null) {
+        writer.uint32(10);
+        writer.bytes(unique_name_token_a);
+      }
+
+      const unique_name_token_b = message.token_b;
+      if (unique_name_token_b !== null) {
+        writer.uint32(18);
+        writer.bytes(unique_name_token_b);
+      }
+
+      if (message.old_fee_bps != 0) {
+        writer.uint32(24);
+        writer.uint32(message.old_fee_bps);
+      }
+
+      if (message.new_fee_bps != 0) {
+        writer.uint32(32);
+        writer.uint32(message.new_fee_bps);
+      }
+
+      if (message.old_owner_share_bps != 0) {
+        writer.uint32(40);
+        writer.uint32(message.old_owner_share_bps);
+      }
+
+      if (message.new_owner_share_bps != 0) {
+        writer.uint32(48);
+        writer.uint32(message.new_owner_share_bps);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): pool_fees_event {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new pool_fees_event();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.token_a = reader.bytes();
+            break;
+
+          case 2:
+            message.token_b = reader.bytes();
+            break;
+
+          case 3:
+            message.old_fee_bps = reader.uint32();
+            break;
+
+          case 4:
+            message.new_fee_bps = reader.uint32();
+            break;
+
+          case 5:
+            message.old_owner_share_bps = reader.uint32();
+            break;
+
+          case 6:
+            message.new_owner_share_bps = reader.uint32();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    token_a: Uint8Array | null;
+    token_b: Uint8Array | null;
+    old_fee_bps: u32;
+    new_fee_bps: u32;
+    old_owner_share_bps: u32;
+    new_owner_share_bps: u32;
+
+    constructor(
+      token_a: Uint8Array | null = null,
+      token_b: Uint8Array | null = null,
+      old_fee_bps: u32 = 0,
+      new_fee_bps: u32 = 0,
+      old_owner_share_bps: u32 = 0,
+      new_owner_share_bps: u32 = 0
+    ) {
+      this.token_a = token_a;
+      this.token_b = token_b;
+      this.old_fee_bps = old_fee_bps;
+      this.new_fee_bps = new_fee_bps;
+      this.old_owner_share_bps = old_owner_share_bps;
+      this.new_owner_share_bps = new_owner_share_bps;
+    }
+  }
+
+  @unmanaged
+  export class upgrade_delay_event {
+    static encode(message: upgrade_delay_event, writer: Writer): void {
+      if (message.enabled != false) {
+        writer.uint32(8);
+        writer.bool(message.enabled);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): upgrade_delay_event {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new upgrade_delay_event();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.enabled = reader.bool();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    enabled: bool;
+
+    constructor(enabled: bool = false) {
+      this.enabled = enabled;
+    }
+  }
 }

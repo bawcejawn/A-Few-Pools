@@ -34,8 +34,8 @@ Live site: https://afewpools.com (static, served by GitHub Pages; no backend, no
 
 ## Known trust assumptions (for reviewers)
 
-- **Until the Step 3 contract upgrade, the pool's contract key can replace its code AND move the tokens the pool holds directly** (Koinos default when no `authorize` override is uploaded). The key is kept offline. The planned upgrade refuses direct transfers signed by that key and makes code changes wait 48 hours after an on-chain announcement. The Terms (section 6) say this plainly.
-- Only the owner can create pools; each pool's fee is fixed at creation (max 3%). The owner receives 10% of each fee; 90% stays in the pool for liquidity providers.
+- **Pool contract v2:** the contract key can no longer move the tokens the pool holds (an `authorize` override refuses any transfer the pool's own code did not make). A code change needs two keys: an on-chain owner announcement, then the contract key's signature. A 48-hour wait between the two is built in but **off for now**; the owner can switch it on once, and then it can never be switched off. Until then, code can change with an on-chain announcement but no waiting period. The Terms (section 6) say this plainly.
+- Only the owner can create pools. The owner can raise or lower each pool's fee at any time, never above 3%, and the owner's cut of that fee (10% at creation), never above 20%; the rest stays in the pool for liquidity providers. Both caps are in the contract code.
 - Public RPC and API endpoints (Koinos nodes, KoinDX API, GeckoTerminal, publicnode.com) can be wrong or unavailable. The UI uses them for quotes and display only; the wallet still shows the final transaction and the on-chain minimum return protects the user.
 - Bridging (Vortex) is never done by the site. The best route page links the user to vortexbridge.io for that step.
 

@@ -118,17 +118,20 @@ and a token may be fake, broken, malicious, frozen, or worthless.</li>
 
 <h2 id="s6">6. The pool smart contracts</h2>
 <ul>
-<li>The A Few Pools contract holds liquidity pools that follow a constant-product formula. Each pool's trading fee is fixed on-chain when the pool is created
-(at most 3%) and cannot be changed afterwards. 90% of each fee stays in the pool for liquidity providers; 10% is set aside for the pool operator (section 7).</li>
+<li>The A Few Pools contract holds liquidity pools that follow a constant-product formula. Each pool has a trading fee of at most 3%. <b>The operator can
+raise or lower a pool's fee at any time, without notice, but never above 3%.</b> Part of each fee is set aside for the pool operator (10% of the fee when a
+pool is created; the operator can change this share at any time, but never above 20% of the fee); the rest stays in the pool for liquidity providers
+(section 7). Both limits are written in the contract code. Every change is recorded on-chain, and the minimum amount you accept in a trade protects you
+if a fee changes before your trade goes through.</li>
 <li>When you add liquidity you receive pool shares recorded in the contract. Only the account holding the shares can remove that liquidity.
-No pool function lets the operator's wallets withdraw your liquidity, but the contract key described below can (until the planned upgrade).</li>
+No pool function lets the operator's wallets withdraw your liquidity.</li>
 <li>The contract's code has been tested but <b>has not been independently audited</b>. It may contain errors that cause partial or total loss.</li>
-<li><b>The contract key can move pool funds and replace the code.</b> On Koinos, the key of a contract's own address controls that address. Until the
-planned upgrade described below, whoever holds the A Few Pools contract key can, at any time and without notice or delay: (1) upload new code that changes
-how the pools work, and (2) sign transfers that move the tokens held by the pool contract directly, without using any pool function. The operator holds that
-key offline and intends to use it only to upgrade or fix the contract, but this means the safety of every deposit currently depends on that one key.
-<b>Planned upgrade:</b> a new version of the contract will refuse direct transfers signed by the contract key and will make any code change wait 48 hours after
-it is announced on-chain. This section will be updated when it is live.</li>
+<li><b>The operator can replace the contract's code, with an on-chain announcement but no waiting period.</b> The contract refuses any transfer of pool
+tokens that its own code did not make, so the contract key cannot move pool funds directly. New code, however, can change how the pools work, including
+how funds can leave them. A code change needs both the operator's owner wallet (a public on-chain announcement) and the contract key (the upload). A 48-hour
+waiting period between the announcement and the upload is built into the contract but <b>is currently switched off</b>, so a code change can follow its
+announcement within minutes. The operator intends to switch the waiting period on when the contract is finished; once on, it can never be switched off,
+and this section will be updated. Until then, the safety of every deposit depends on those two keys.</li>
 <li>Other smart contracts you reach through the Site (for example KoinDX, token contracts, bridges such as Vortex, and wallet software) are run by third parties.
 We do not control them and are not responsible for them; their own terms apply.</li>
 </ul>
@@ -136,7 +139,8 @@ We do not control them and are not responsible for them; their own terms apply.<
 <h2 id="s7">7. The operator's roles and activity (please read)</h2>
 <p>So that you can judge any conflict of interest, the operator discloses that it:</p>
 <ul>
-<li>is the on-chain owner of the A Few Pools contract, which lets it create new pools and choose who may collect the 10% owner share of fees, and receives that share, plus any aggregator fee described in section 7A;</li>
+<li>is the on-chain owner of the A Few Pools contract, which lets it create new pools, change pool fees and the owner share within the limits in section 6,
+pause trading and deposits (withdrawals always stay open), announce code changes, and choose who may collect the owner share of fees, and receives that share, plus any aggregator fee described in section 7A;</li>
 <li>provides liquidity to its own pools and may add or remove it at any time, like any other provider;</li>
 <li><b>runs automated trading software ("the bot")</b> that trades on Koinos, including in the A Few Pools pools and in other venues, to profit from price differences
 (arbitrage) and to buy VHP. The bot may trade before or after you, may move prices, and profits from those trades belong to the operator;</li>
@@ -146,7 +150,7 @@ We do not control them and are not responsible for them; their own terms apply.<
 
 <h2 id="s7a">7A. Fees</h2>
 <ul>
-<li><b>Pool fees.</b> Each A Few Pools pool charges the fee fixed in its contract (shown on the Site). 90% stays in the pool for liquidity providers and 10% is set aside for the operator. KoinDX and other venues charge their own fees.</li>
+<li><b>Pool fees.</b> Each A Few Pools pool charges the fee currently set in its contract (shown on the Site; at most 3%). The operator's share of each fee is set in the contract too (at most 20% of the fee); the rest stays in the pool for liquidity providers. KoinDX and other venues charge their own fees.</li>
 <li><b>Aggregator fee.</b> When you swap through the Site and <b>no part</b> of your swap goes through an A Few Pools pool (for example, the whole trade is routed through KoinDX), the Site adds an aggregator fee of <b>0.1% of the amount you pay</b>. If any part of the route uses an A Few Pools pool, there is no aggregator fee. Swaps on Ethereum never use an A Few Pools pool, so they always include the fee.</li>
 <li><b>How it's paid.</b> The aggregator fee is 0.1% of the amount of the token you pay with, calculated on the full amount of your swap, inside the same transaction as your swap; the remaining 99.9% is swapped. On Koinos it is sent as a plain transfer of that token to the operator's wallet <code>17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ</code>, and the operator converts fees received in tokens other than KOIN into KOIN afterwards, on its own and at its own cost and risk. On Ethereum (swaps made through Uniswap from the Site) it is paid as ETH to the operator's address <code>0xa7EDEaD00cA59C8Ef6c83Db9A328c5Af985B52Cb</code>: sent directly when you pay with ETH, or otherwise by swapping that 0.1% to ETH on Uniswap within your transaction. The operator uses these funds at its discretion, including buying VHP, providing liquidity and covering network costs.</li>
 <li><b>Always shown first.</b> Whether a fee applies, and how much, is shown in the swap box and on the review screen before your wallet asks you to sign. The fee is part of the transaction you sign and is not refundable once the transaction is on the blockchain.</li>

@@ -29,7 +29,7 @@ const run = step => new Promise((ok, bad) => {
   const tx = new Transaction({ signer: s, provider, options: { rcLimit: '1000000000' } });
   await tx.pushOperation(koin.functions.transfer, { from: s.address, to, value: (1000n * 100000000n).toString() });
   await tx.send(); await tx.wait('byBlock', 60000);
-  for (const step of ['check', 'fund', 'setup', 'upgrade', 'checks', 'announce', 'check']) await run(step);
+  for (const step of ['check', 'fund', 'setup', 'upgrade', 'checks', 'announce', 'reupload', 'cancel', 'delay-on', 'check']) await run(step);
   console.log('\ntestnet rehearsal: all steps passed');
   if (!process.env.KEEP_NODE) { try { new LocalKoinos().stopNode(); } catch (e) {} }
   process.exit(0);
