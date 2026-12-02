@@ -188,6 +188,8 @@ test('a network problem is never read as "can\'t trade": it is retried, then the
   assert.equal(XG.isRevert(Object.assign(new Error('call failed'), { data: '0x' })), true);
   assert.equal(XG.isRevert(new Error('execution reverted')), true);
   assert.equal(XG.isRevert(new Error('The operation was aborted due to timeout')), false);
+  assert.equal(XG.isRevert(Object.assign(new Error('Too many requests'), { data: null })), false);
+  assert.equal(XG.isRevert(Object.assign(new Error('rate limited'), { data: 'try later' })), false);
 });
 
 test('the page code only gets a fetch that can reach the one Ethereum node, with a timeout', async () => {

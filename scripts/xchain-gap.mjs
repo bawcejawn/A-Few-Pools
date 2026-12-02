@@ -108,7 +108,7 @@ const DEC = { vKOIN: 8, USDT: 6, USDC: 6, ETH: 18 };
 const toRaw = (x, dec) => BigInt(Math.floor(x * 10 ** Math.min(dec, 12))) * 10n ** BigInt(Math.max(0, dec - 12));
 
 // A quote the chain refused (e.g. NotEnoughLiquidity) has revert data; a network or node problem does not.
-export const isRevert = e => !!e && (e.data !== undefined || /revert/i.test(String(e.message || '')));
+export const isRevert = e => !!e && ((typeof e.data === 'string' && /^0x/i.test(e.data)) || /revert/i.test(String(e.message || '')));
 // Quote once; a refused quote -> null ("can't trade that way"); a network problem is retried, then thrown, so the
 // whole cross-chain check ends in ERROR and an open alert is left as it is (never closed by a blip).
 async function tryQuote(quoteLeg, leg, raw, tries, waitMs) {
