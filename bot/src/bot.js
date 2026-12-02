@@ -108,9 +108,9 @@ class Bot {
   vhpManaReserve(w) {
     const r = fromK(this.cfg.vhpManaReserveKoin ?? 0);
     if (!w) return r;
-    // a VHP buy can only spend KOIN above the reserve AND the loop bankroll it never touches
-    const l = this.cfg.loops || {};
-    const canBuy = w.koin - fromK(this.cfg.reserveKoin) - (l.enabled ? fromK(l.bankrollKoin ?? 500) : 0n);
+    // a VHP buy can only spend KOIN above the reserve AND what it leaves for loops (bankroll, float while loops
+    // pay, loopManaKoin): the same vhpKeep() vhpPlan uses, at the last VHP gap seen (none yet: a small gap)
+    const canBuy = w.koin - fromK(this.cfg.reserveKoin) - this.vhpKeep(this.lastEdge ?? 0);
     return canBuy <= 0n ? 0n : canBuy < r ? canBuy : r;
   }
   // what a loop may spend: like spendable(), but never dipping into the VHP reserve
@@ -224,13 +224,8 @@ class Bot {
     this.vhpEdgeRearm(edgePct);
     if (edgePct < c.minEdgePct) return null;
     const w = await this.wallet();
-    // Moving KOIN uses the same amount of mana, and mana takes ~5 days to refill. Loops make KOIN, VHP buys spend it,
-    // so VHP buys leave loopManaKoin of mana untouched for loops (unless the gap is big, vhp.bigEdgePct+).
-    let keep = edgePct >= (c.bigEdgePct ?? 3) ? 0n : fromK(this.cfg.loops.loopManaKoin ?? 0);
-    // Loop float: KOIN a VHP buy never spends, so loops always have capital for the next gap (loops give their
-    // KOIN back; a buy turns it into VHP for good). Only a very big VHP gap (loops.floatOverrideEdgePct+) uses it.
     const float = this.loopFloat(edgePct);
-    if (float > keep) keep = float;
+    const keep = this.vhpKeep(edgePct);
     const capAll = this.spendable(w);
     const cap = capAll > keep ? capAll - keep : 0n;
     const hop = [{ rin: r.b, rout: r.a }];
@@ -313,8 +308,19 @@ class Bot {
     return true;
   }
 
+  // KOIN a VHP buy at this gap leaves alone for loops (vhpPlan and the VHP mana hold both use this, so they agree).
+  vhpKeep(edgePct) {
+    // Moving KOIN uses the same amount of mana, and mana takes ~5 days to refill. Loops make KOIN, VHP buys spend it,
+    // so VHP buys leave loopManaKoin of mana untouched for loops (unless the gap is big, vhp.bigEdgePct+).
+    const keep = edgePct >= ((this.cfg.vhp || {}).bigEdgePct ?? 3) ? 0n : fromK((this.cfg.loops || {}).loopManaKoin ?? 0);
+    // Loop float: KOIN a VHP buy never spends, so loops always have capital for the next gap (loops give their
+    // KOIN back; a buy turns it into VHP for good). Only a very big VHP gap (loops.floatOverrideEdgePct+) uses it.
+    const float = this.loopFloat(edgePct);
+    return float > keep ? float : keep;
+  }
+
   loopFloat(edgePct) {
-    const l = this.cfg.loops;
+    const l = this.cfg.loops || {};
     if (!l.enabled) return 0n;
     // standing bankroll: always left for loops, so the bot can act the moment a gap opens (VHP buys never use it)
     const bankroll = fromK(l.bankrollKoin ?? 500);
@@ -1015,10 +1021,23 @@ class Bot {
       // never publish node addresses (a remote node URL could hold a key); just say what kind of node it is
       node: head ? { height: head.height, lagSec: Math.round((Date.now() - head.time) / 1000), kind: nodeKind(head.node) } : null,
       today: this.todayTotals(), periods: this.periodTotals(), totals: this.summary(),
+      version: this.installedVersion(),
     };
     this.lastStatus = status;
     try { fs.writeFileSync(path.join(this.dataDir, 'status.json'), JSON.stringify(status, null, 2)); } catch (e) {}
     await this.notifier.send('heartbeat', 'hb', 'heartbeat', JSON.stringify(status), 0, { quiet: true });
+  }
+
+  // Which code this bot runs: the commit update-bot.bat last installed (data/installed.json), so the dashboard can
+  // answer "is the bot up to date?". Only the commit id and install time are published (both public anyway).
+  // null when the bot was installed some other way (e.g. a ZIP before update-bot.bat existed).
+  installedVersion() {
+    try {
+      const v = JSON.parse(fs.readFileSync(path.join(this.dataDir, 'installed.json'), 'utf8'));
+      if (!v || typeof v.commit !== 'string' || !/^[0-9a-f]{40}$/.test(v.commit)) return null;
+      const at = typeof v.at === 'string' && !isNaN(Date.parse(v.at)) ? new Date(v.at).toISOString() : null;
+      return { commit: v.commit, at };
+    } catch (e) { return null; }
   }
 
   // Results over the last 24 h, 7 days, 30 days and since the first trade, from the ledger (this mode only).

@@ -55,7 +55,17 @@
     // only the kind of node is shown, never its address
     const kind = s.node ? (s.node.kind || (/127\.0\.0\.1|localhost/.test(s.node.url || '') ? 'local node' : 'public node')) : '';
     $('stateNote').textContent = `Reports every 30 minutes. ${s.node ? `Connected to its ${kind}, at block ${count(s.node.height)}` : 'Node unknown'}.`;
+    renderVersion(s.version);
     $('hState').textContent = text.split(':')[0]; $('hAge').textContent = ago(age); $('hMode').textContent = String(s.mode || '');
+  }
+  // Which code the bot runs (the commit update-bot.bat installed). Only a 40-hex commit id is ever put in a link.
+  function renderVersion(v) {
+    const el = $('versionNote'); if (!el) return;
+    const c = v && typeof v.commit === 'string' && /^[0-9a-f]{40}$/.test(v.commit) ? v.commit : null;
+    if (!c) { el.textContent = 'Running code: not reported yet. The bot reports it after its next update with update-bot.bat.'; return; }
+    const when = v.at && !isNaN(Date.parse(v.at)) ? ` on ${new Date(v.at).toLocaleDateString()}` : '';
+    el.innerHTML = `Running code: <a href="https://github.com/${REPO}/commit/${c}" target="_blank" rel="noopener"><code>${c.slice(0, 7)}</code></a> (installed${esc(when)}). `
+      + `<a href="https://github.com/${REPO}/compare/${c}...main" target="_blank" rel="noopener">What is new on main since then</a>`;
   }
   // Right now: read live from the chain (the bot's own report is a 30-minute snapshot)
   const KOIN_ID = '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK';

@@ -18,10 +18,10 @@
 For any RED change: write or extend a test first, run the `reviewer` subagent on the diff, and list the files in your final message under "RED files touched".
 
 ## The loop (one task at a time)
-1. **Start:** read `STATUS.md`, the "Now" part of `TASKS.md`, and the last 15 lines of `PROGRESS.md`. If the weekly "Weekly kit watch report" issue or a `.kit/reports/` file is mentioned in STATUS.md, read it. Do not read all of NOTES.md (27 KB): read only its Goals, Rules and Facts sections, plus any entry you need.
+1. **Start:** read `STATUS.md`, the "Now" part of `TASKS.md`, and the last 15 lines of `PROGRESS.md`. If the weekly "Weekly kit watch report" issue or a `.kit/reports/` file is mentioned in STATUS.md, read it. NOTES.md is short (Goals, Rules, Facts); the old 27 KB log lives in `docs/notes-archive-2026-11.md`: read only the entry you need there.
 2. Pick the first unchecked task for the current chat's lane. Create a branch: `git checkout -b claude/<short-name>` (never work on `main`).
 3. Change the least you can. Add or update a test with every behaviour change (bot behaviour changes must have a regression test in `bot/test/`).
-4. If you changed any file in `js/`, bump the `?v=` stamp on the script tags (see NOTES.md, 2026-11-25 line) so browsers load the new code.
+4. If you changed any file in `js/`, bump the `?v=` stamp on the script tags (see NOTES.md, "Facts": the `?v=` line) so browsers load the new code.
 5. Run `npm run check`. Fix until it says `CHECK: PASS`. Never skip, weaken or delete a test to get green. (`npm run check:quick` skips the bot tests; use it only while iterating.)
 6. Commit with a message that names the task id, e.g. `T2.3 xchain alert uses sellable price`. Push the `claude/*` branch and open a PR to `main` (say in it which zone it is and list RED files). Never merge it.
 7. **Retro (never skip, takes 2 minutes):** run `/retro`. Append to `PROGRESS.md`, and if you learned something that would change how future work should go, add a PROPOSED lesson to `LESSONS.md`.
@@ -45,7 +45,8 @@ CI (GitHub, on every PR) also runs `tests/eth`, `contracts/pool` and `integratio
 - Live bot updates only through `update-bot.bat <commit> <sha256>` that Carl runs: merging code never changes the running bot by itself.
 - Carl's live bot folder must not be your working folder. Your clone has no `bot.key` and must never get one.
 - Scheduled GitHub workflows run late or skip runs (e.g. "every 10 minutes" alerts really fire every several hours). Never promise real-time behaviour.
-- `NOTES.md` is a legacy log and partly stale (e.g. it says the Ethereum tab is hidden; `js/pools-config.js` has `ethPublic: true`). Trust code over notes; fix the note when you notice.
+- `docs/notes-archive-2026-11.md` (the old NOTES.md log) is partly stale (e.g. it says the Ethereum tab is hidden; `js/pools-config.js` has `ethPublic: true`). Trust code over notes; fix NOTES.md when you notice.
 
 ## Approved rules (added only through LESSONS.md after Carl's APPROVE; the check script verifies each one has his signature)
 - L-001: When a file needs to cite a fact, put the fact in NOTES.md "Facts" (or the file itself) and point to that section, never to a dated log or PROGRESS.md line.
+- L-002: Push only to `claude/*` branches and open PRs to `main`; never push `main`, force-push, merge/close/delete PRs or branches, or touch `bot-control`, `bot-status`, `stats`, `holders-state`. RED changes need the reviewer subagent and Carl's OK before merge.
