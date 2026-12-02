@@ -1,3 +1,6 @@
 # Claude harness (local-only)
 .kit/
 .claude/settings.local.json
+
+# CI rehearsal key files (throwaway test keys; never commit)
+contracts/pool/ci-*.json

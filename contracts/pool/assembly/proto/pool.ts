@@ -1490,4 +1490,646 @@ export namespace pool {
       this.owner_share_bps = owner_share_bps;
     }
   }
+
+  @unmanaged
+  export class bool_value {
+    static encode(message: bool_value, writer: Writer): void {
+      if (message.value != false) {
+        writer.uint32(8);
+        writer.bool(message.value);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): bool_value {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new bool_value();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.value = reader.bool();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    value: bool;
+
+    constructor(value: bool = false) {
+      this.value = value;
+    }
+  }
+
+  @unmanaged
+  export class upgrade_state {
+    static encode(message: upgrade_state, writer: Writer): void {
+      if (message.announced_at != 0) {
+        writer.uint32(8);
+        writer.uint64(message.announced_at);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): upgrade_state {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new upgrade_state();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.announced_at = reader.uint64();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    announced_at: u64;
+
+    constructor(announced_at: u64 = 0) {
+      this.announced_at = announced_at;
+    }
+  }
+
+  @unmanaged
+  export class upgrade_event {
+    static encode(message: upgrade_event, writer: Writer): void {
+      if (message.announced_at != 0) {
+        writer.uint32(8);
+        writer.uint64(message.announced_at);
+      }
+
+      if (message.allowed_from != 0) {
+        writer.uint32(16);
+        writer.uint64(message.allowed_from);
+      }
+
+      if (message.allowed_until != 0) {
+        writer.uint32(24);
+        writer.uint64(message.allowed_until);
+      }
+
+      if (message.cancelled != false) {
+        writer.uint32(32);
+        writer.bool(message.cancelled);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): upgrade_event {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new upgrade_event();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.announced_at = reader.uint64();
+            break;
+
+          case 2:
+            message.allowed_from = reader.uint64();
+            break;
+
+          case 3:
+            message.allowed_until = reader.uint64();
+            break;
+
+          case 4:
+            message.cancelled = reader.bool();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    announced_at: u64;
+    allowed_from: u64;
+    allowed_until: u64;
+    cancelled: bool;
+
+    constructor(
+      announced_at: u64 = 0,
+      allowed_from: u64 = 0,
+      allowed_until: u64 = 0,
+      cancelled: bool = false
+    ) {
+      this.announced_at = announced_at;
+      this.allowed_from = allowed_from;
+      this.allowed_until = allowed_until;
+      this.cancelled = cancelled;
+    }
+  }
+
+  @unmanaged
+  export class paused_event {
+    static encode(message: paused_event, writer: Writer): void {
+      if (message.paused != false) {
+        writer.uint32(8);
+        writer.bool(message.paused);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): paused_event {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new paused_event();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.paused = reader.bool();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    paused: bool;
+
+    constructor(paused: bool = false) {
+      this.paused = paused;
+    }
+  }
+
+  export class set_pool_fees_arguments {
+    static encode(message: set_pool_fees_arguments, writer: Writer): void {
+      const unique_name_token_a = message.token_a;
+      if (unique_name_token_a !== null) {
+        writer.uint32(10);
+        writer.bytes(unique_name_token_a);
+      }
+
+      const unique_name_token_b = message.token_b;
+      if (unique_name_token_b !== null) {
+        writer.uint32(18);
+        writer.bytes(unique_name_token_b);
+      }
+
+      if (message.fee_bps != 0) {
+        writer.uint32(24);
+        writer.uint32(message.fee_bps);
+      }
+
+      if (message.owner_share_bps != 0) {
+        writer.uint32(32);
+        writer.uint32(message.owner_share_bps);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): set_pool_fees_arguments {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new set_pool_fees_arguments();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.token_a = reader.bytes();
+            break;
+
+          case 2:
+            message.token_b = reader.bytes();
+            break;
+
+          case 3:
+            message.fee_bps = reader.uint32();
+            break;
+
+          case 4:
+            message.owner_share_bps = reader.uint32();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    token_a: Uint8Array | null;
+    token_b: Uint8Array | null;
+    fee_bps: u32;
+    owner_share_bps: u32;
+
+    constructor(
+      token_a: Uint8Array | null = null,
+      token_b: Uint8Array | null = null,
+      fee_bps: u32 = 0,
+      owner_share_bps: u32 = 0
+    ) {
+      this.token_a = token_a;
+      this.token_b = token_b;
+      this.fee_bps = fee_bps;
+      this.owner_share_bps = owner_share_bps;
+    }
+  }
+
+  export class pool_fees_event {
+    static encode(message: pool_fees_event, writer: Writer): void {
+      const unique_name_token_a = message.token_a;
+      if (unique_name_token_a !== null) {
+        writer.uint32(10);
+        writer.bytes(unique_name_token_a);
+      }
+
+      const unique_name_token_b = message.token_b;
+      if (unique_name_token_b !== null) {
+        writer.uint32(18);
+        writer.bytes(unique_name_token_b);
+      }
+
+      if (message.old_fee_bps != 0) {
+        writer.uint32(24);
+        writer.uint32(message.old_fee_bps);
+      }
+
+      if (message.new_fee_bps != 0) {
+        writer.uint32(32);
+        writer.uint32(message.new_fee_bps);
+      }
+
+      if (message.old_owner_share_bps != 0) {
+        writer.uint32(40);
+        writer.uint32(message.old_owner_share_bps);
+      }
+
+      if (message.new_owner_share_bps != 0) {
+        writer.uint32(48);
+        writer.uint32(message.new_owner_share_bps);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): pool_fees_event {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new pool_fees_event();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.token_a = reader.bytes();
+            break;
+
+          case 2:
+            message.token_b = reader.bytes();
+            break;
+
+          case 3:
+            message.old_fee_bps = reader.uint32();
+            break;
+
+          case 4:
+            message.new_fee_bps = reader.uint32();
+            break;
+
+          case 5:
+            message.old_owner_share_bps = reader.uint32();
+            break;
+
+          case 6:
+            message.new_owner_share_bps = reader.uint32();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    token_a: Uint8Array | null;
+    token_b: Uint8Array | null;
+    old_fee_bps: u32;
+    new_fee_bps: u32;
+    old_owner_share_bps: u32;
+    new_owner_share_bps: u32;
+
+    constructor(
+      token_a: Uint8Array | null = null,
+      token_b: Uint8Array | null = null,
+      old_fee_bps: u32 = 0,
+      new_fee_bps: u32 = 0,
+      old_owner_share_bps: u32 = 0,
+      new_owner_share_bps: u32 = 0
+    ) {
+      this.token_a = token_a;
+      this.token_b = token_b;
+      this.old_fee_bps = old_fee_bps;
+      this.new_fee_bps = new_fee_bps;
+      this.old_owner_share_bps = old_owner_share_bps;
+      this.new_owner_share_bps = new_owner_share_bps;
+    }
+  }
+
+  @unmanaged
+  export class upgrade_delay_event {
+    static encode(message: upgrade_delay_event, writer: Writer): void {
+      if (message.enabled != false) {
+        writer.uint32(8);
+        writer.bool(message.enabled);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): upgrade_delay_event {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new upgrade_delay_event();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.enabled = reader.bool();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    enabled: bool;
+
+    constructor(enabled: bool = false) {
+      this.enabled = enabled;
+    }
+  }
+
+  export class swap_exact_out_arguments {
+    static encode(message: swap_exact_out_arguments, writer: Writer): void {
+      const unique_name_from = message.from;
+      if (unique_name_from !== null) {
+        writer.uint32(10);
+        writer.bytes(unique_name_from);
+      }
+
+      const unique_name_token_in = message.token_in;
+      if (unique_name_token_in !== null) {
+        writer.uint32(18);
+        writer.bytes(unique_name_token_in);
+      }
+
+      const unique_name_token_out = message.token_out;
+      if (unique_name_token_out !== null) {
+        writer.uint32(26);
+        writer.bytes(unique_name_token_out);
+      }
+
+      if (message.amount_out != 0) {
+        writer.uint32(32);
+        writer.uint64(message.amount_out);
+      }
+
+      if (message.max_in != 0) {
+        writer.uint32(40);
+        writer.uint64(message.max_in);
+      }
+
+      const unique_name_receiver = message.receiver;
+      if (unique_name_receiver !== null) {
+        writer.uint32(50);
+        writer.bytes(unique_name_receiver);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): swap_exact_out_arguments {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new swap_exact_out_arguments();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.from = reader.bytes();
+            break;
+
+          case 2:
+            message.token_in = reader.bytes();
+            break;
+
+          case 3:
+            message.token_out = reader.bytes();
+            break;
+
+          case 4:
+            message.amount_out = reader.uint64();
+            break;
+
+          case 5:
+            message.max_in = reader.uint64();
+            break;
+
+          case 6:
+            message.receiver = reader.bytes();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    from: Uint8Array | null;
+    token_in: Uint8Array | null;
+    token_out: Uint8Array | null;
+    amount_out: u64;
+    max_in: u64;
+    receiver: Uint8Array | null;
+
+    constructor(
+      from: Uint8Array | null = null,
+      token_in: Uint8Array | null = null,
+      token_out: Uint8Array | null = null,
+      amount_out: u64 = 0,
+      max_in: u64 = 0,
+      receiver: Uint8Array | null = null
+    ) {
+      this.from = from;
+      this.token_in = token_in;
+      this.token_out = token_out;
+      this.amount_out = amount_out;
+      this.max_in = max_in;
+      this.receiver = receiver;
+    }
+  }
+
+  export class quote_in_arguments {
+    static encode(message: quote_in_arguments, writer: Writer): void {
+      const unique_name_token_in = message.token_in;
+      if (unique_name_token_in !== null) {
+        writer.uint32(10);
+        writer.bytes(unique_name_token_in);
+      }
+
+      const unique_name_token_out = message.token_out;
+      if (unique_name_token_out !== null) {
+        writer.uint32(18);
+        writer.bytes(unique_name_token_out);
+      }
+
+      if (message.amount_out != 0) {
+        writer.uint32(24);
+        writer.uint64(message.amount_out);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): quote_in_arguments {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new quote_in_arguments();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.token_in = reader.bytes();
+            break;
+
+          case 2:
+            message.token_out = reader.bytes();
+            break;
+
+          case 3:
+            message.amount_out = reader.uint64();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    token_in: Uint8Array | null;
+    token_out: Uint8Array | null;
+    amount_out: u64;
+
+    constructor(
+      token_in: Uint8Array | null = null,
+      token_out: Uint8Array | null = null,
+      amount_out: u64 = 0
+    ) {
+      this.token_in = token_in;
+      this.token_out = token_out;
+      this.amount_out = amount_out;
+    }
+  }
+
+  @unmanaged
+  export class oracle_object {
+    static encode(message: oracle_object, writer: Writer): void {
+      if (message.price_a_hi != 0) {
+        writer.uint32(8);
+        writer.uint64(message.price_a_hi);
+      }
+
+      if (message.price_a_lo != 0) {
+        writer.uint32(16);
+        writer.uint64(message.price_a_lo);
+      }
+
+      if (message.price_b_hi != 0) {
+        writer.uint32(24);
+        writer.uint64(message.price_b_hi);
+      }
+
+      if (message.price_b_lo != 0) {
+        writer.uint32(32);
+        writer.uint64(message.price_b_lo);
+      }
+
+      if (message.time_s != 0) {
+        writer.uint32(40);
+        writer.uint64(message.time_s);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): oracle_object {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new oracle_object();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.price_a_hi = reader.uint64();
+            break;
+
+          case 2:
+            message.price_a_lo = reader.uint64();
+            break;
+
+          case 3:
+            message.price_b_hi = reader.uint64();
+            break;
+
+          case 4:
+            message.price_b_lo = reader.uint64();
+            break;
+
+          case 5:
+            message.time_s = reader.uint64();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    price_a_hi: u64;
+    price_a_lo: u64;
+    price_b_hi: u64;
+    price_b_lo: u64;
+    time_s: u64;
+
+    constructor(
+      price_a_hi: u64 = 0,
+      price_a_lo: u64 = 0,
+      price_b_hi: u64 = 0,
+      price_b_lo: u64 = 0,
+      time_s: u64 = 0
+    ) {
+      this.price_a_hi = price_a_hi;
+      this.price_a_lo = price_a_lo;
+      this.price_b_hi = price_b_hi;
+      this.price_b_lo = price_b_lo;
+      this.time_s = time_s;
+    }
+  }
 }
