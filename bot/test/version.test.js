@@ -35,8 +35,10 @@ test('installedVersion: the commit update-bot.bat wrote, or null', () => {
 test('update.js and the bot agree on where installed.json lives', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'update.js'), 'utf8');
   assert.match(src, /path\.join\(botDir, 'data', 'installed\.json'\)/);
-  const idx = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.js'), 'utf8');
-  assert.match(idx, /const dataDir = path\.join\(__dirname, '\.\.', 'data'\)/);
+  // the bot's own default data folder (index.js makes the Bot without a dataDir) is update.js's botDir/data
+  // (checked in the source, so the test never creates or reads a real bot/data folder)
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'src', 'bot.js'), 'utf8'), /this\.dataDir = opts\.dataDir \|\| path\.join\(__dirname, '\.\.', 'data'\)/);
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'src', 'update.js'), 'utf8'), /const botDir = path\.join\(__dirname, '\.\.'\)/);
 });
 
 test('the heartbeat carries the version', async () => {

@@ -39,11 +39,16 @@ test('no version, or anything that is not a 40-hex commit, is plain text', async
 });
 
 test('a hostile install time cannot inject markup', async () => {
-  const v = await render({ commit: C, at: '<img src=x>' });
-  assert.ok(!/<img/i.test(v.innerHTML));
+  for (const at of ['<img src=x>', '2026-12-01T22:30:00.000Z<img src=x>']) {
+    const v = await render({ commit: C, at });
+    assert.ok(!/<img/i.test(v.innerHTML), at);
+  }
 });
 
 test('bot.html has the versionNote line and loads the new dashboard.js', () => {
   const html = fs.readFileSync(path.join(ROOT, 'bot.html'), 'utf8');
   assert.match(html, /id="versionNote"/);
+  // the stamp must be newer than the last one before this change (202612020150), so browsers fetch the new file
+  const v = Number((html.match(/js\/dashboard\.js\?v=(\d+)/) || [])[1]);
+  assert.ok(v > 202612020150, 'dashboard.js ?v= stamp not bumped');
 });

@@ -28,5 +28,7 @@ Lane tags say which chat/lane should do it: [COORD] coordinator, [SEC] security 
 ## Ideas (anything noticed mid-task goes here; not yet approved work)
 - (T1.3, needs Carl: RED files) CLAUDE.md line "see NOTES.md, 2026-11-25 line" and `.github/workflows/kit-watch.yml` "see NOTES.md, 2026-11-26" now point to entries that live in `docs/notes-archive-2026-11.md` (NOTES.md says so and keeps both facts). The CLAUDE.md "Facts that bite" line saying NOTES.md claims the Ethereum tab is hidden is now out of date. Carl may want these wording tweaks.
 
+- (bot version review) If `npm ci` fails during update-bot.bat, the new files are already copied but installed.json still names the old commit, so the dashboard could show the old commit. Small update.js fix (RED).
+
 ## Done
 -
