@@ -193,3 +193,33 @@ message pool_fees_event {
 message upgrade_delay_event {
   bool enabled = 1;
 }
+
+// ---------- v2: exact-output swaps and the price oracle ----------
+
+// Swap for EXACTLY amount_out, paying at most max_in (the pool takes only what that output costs).
+message swap_exact_out_arguments {
+  bytes from = 1 [(koinos.btype) = ADDRESS];
+  bytes token_in = 2 [(koinos.btype) = ADDRESS];
+  bytes token_out = 3 [(koinos.btype) = ADDRESS];
+  uint64 amount_out = 4 [jstype = JS_STRING];
+  uint64 max_in = 5 [jstype = JS_STRING];
+  bytes receiver = 6 [(koinos.btype) = ADDRESS];
+}
+
+message quote_in_arguments {
+  bytes token_in = 1 [(koinos.btype) = ADDRESS];
+  bytes token_out = 2 [(koinos.btype) = ADDRESS];
+  uint64 amount_out = 3 [jstype = JS_STRING];
+}
+
+// Price oracle for one pool (time-weighted average price). Each running total is a 128-bit number split in two
+// (value = hi * 2^64 + lo). price_a_* adds up (price of token_a in token_b, as a Q64.64 number: reserve_b * 2^64 /
+// reserve_a) times the seconds it held; price_b_* the same the other way round. Totals wrap around at 2^128 on purpose.
+// Average price between two readings: ((total2 - total1) mod 2^128) / (time2 - time1) / 2^64.
+message oracle_object {
+  uint64 price_a_hi = 1 [jstype = JS_STRING];
+  uint64 price_a_lo = 2 [jstype = JS_STRING];
+  uint64 price_b_hi = 3 [jstype = JS_STRING];
+  uint64 price_b_lo = 4 [jstype = JS_STRING];
+  uint64 time_s = 5 [jstype = JS_STRING]; // block time (seconds) these totals are up to; 0 = no trade or deposit yet since v2
+}

@@ -31,6 +31,7 @@ describe("AUDIT remove_liquidity minimums apply to each side", () => {
   it("a withdrawal below the vUSDT minimum reverts even when the vETH minimum is met", () => {
     MockVM.reset();
     MockVM.setContractId(CONTRACT_ID);
+    MockVM.setHeadInfo(new chain.head_info(null, 1700000000000, 1)); // v2: the price oracle reads the block time
     MockVM.setCaller(new chain.caller_data(new Uint8Array(0), chain.privilege.user_mode));
     const p = new Pool();
     sign(CONTRACT_ID);

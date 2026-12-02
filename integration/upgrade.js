@@ -147,6 +147,30 @@ async function main() {
   check('v2: refused fee changes leave the fees as they were', String(await feesNow()) === '25,0', await feesNow());
   await setFees(owner, 100, 1000);
 
+  // exact-output swaps and the price oracle (v2 additions)
+  const want = 100n * E8; // exactly 100 B
+  const qin = BigInt(((await pv(owner).functions.get_quote_in({ token_in: A, token_out: B, amount_out: want.toString() })).result || {}).value || 0);
+  const tB2 = await bal(B, trader.address), tA2 = await bal(A, trader.address);
+  await send(trader, [
+    [tok(A, trader).functions.approve, { owner: trader.address, spender: key.address, value: qin.toString() }],
+    [pv(trader).functions.swap_exact_out, { from: trader.address, token_in: A, token_out: B, amount_out: want.toString(), max_in: qin.toString() }]]);
+  check('v2: swap_exact_out pays exactly amount_out', (await bal(B, trader.address)) - tB2 === want, { got: ((await bal(B, trader.address)) - tB2).toString() });
+  check('v2: swap_exact_out takes exactly the quoted input', tA2 - (await bal(A, trader.address)) === qin, { quoted: qin.toString() });
+  await expectFail('v2: swap_exact_out above max_in is refused', () => send(trader, [
+    [tok(A, trader).functions.approve, { owner: trader.address, spender: key.address, value: qin.toString() }],
+    [pv(trader).functions.swap_exact_out, { from: trader.address, token_in: A, token_out: B, amount_out: want.toString(), max_in: '1' }]]));
+  const o1 = (await pv(owner).functions.get_oracle({ token_a: A, token_b: B })).result || {};
+  await new Promise(r => setTimeout(r, 4000));
+  // reads are evaluated at the head block's time, so make a new block that does not touch the reserves
+  await send(owner, [[pv(owner).functions.set_paused, { value: false }]]);
+  const o2 = (await pv(owner).functions.get_oracle({ token_a: A, token_b: B })).result || {};
+  const tot = (o, s) => (BigInt(o[`price_${s}_hi`] || 0) << 64n) + BigInt(o[`price_${s}_lo`] || 0);
+  check('v2: the price oracle has started and its totals grow with time', BigInt(o1.time_s || 0) > 0n && BigInt(o2.time_s || 0) > BigInt(o1.time_s || 0) && tot(o2, 'a') > tot(o1, 'a') && tot(o2, 'b') > tot(o1, 'b'), { o1, o2 });
+  const r = (await pv(owner).functions.get_pool({ token_a: A, token_b: B })).result;
+  const twap = ((tot(o2, 'a') - tot(o1, 'a')) & ((1n << 128n) - 1n)) / (BigInt(o2.time_s) - BigInt(o1.time_s));
+  const spot = (BigInt(r.reserve_b) << 64n) / BigInt(r.reserve_a);
+  check('v2: with no trades in between, the oracle average equals the pool price', twap === spot, { twap: twap.toString(), spot: spot.toString() });
+
   // the one-way switch
   await expectFail('v2: a stranger cannot switch the delay on', () => send(stranger, [[pv(stranger).functions.enable_upgrade_delay, {}]]));
   check('v2: still off after the stranger tried', (await delayOn()) === false);

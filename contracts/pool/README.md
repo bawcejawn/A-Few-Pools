@@ -21,8 +21,17 @@ Owner-created constant-product (x·y=k) pools with a per-pool fee the owner can 
 | `add_liquidity(from, token_a, token_b, amount_a, amount_b, min_shares)` | anyone | first deposit sets the price; later ones use the pool ratio |
 | `remove_liquidity(from, token_a, token_b, shares, min_a, min_b)` | share holder | burn shares, get both tokens (fees included) |
 | `swap(from, token_in, token_out, amount_in, min_out, receiver)` | anyone | exact-in swap |
+| `swap_exact_out(from, token_in, token_out, amount_out, max_in, receiver)` | anyone | v2: get exactly `amount_out`, pay at most `max_in` (quote: `get_quote_in`) |
 | `claim_owner_fees(token_a, token_b, to)` | owner or collector | sends the owner's share |
-| `get_quote`, `get_pool`, `get_shares`, `get_owner`, `get_paused`, `get_upgrade`, `get_upgrade_delay`, `get_fee_settings` | read-only | |
+| `get_quote`, `get_quote_in`, `get_oracle`, `get_pool`, `get_shares`, `get_owner`, `get_paused`, `get_upgrade`, `get_upgrade_delay`, `get_fee_settings` | read-only | |
+
+## Price oracle (v2)
+`get_oracle(token_a, token_b)` returns two running totals per pool: price of token_a in token_b (and the reverse), as Q64.64
+numbers, times the seconds each price held. Each total is 128 bits, split into `*_hi` and `*_lo` (value = hi * 2^64 + lo), and
+wraps around at 2^128 on purpose. Read it twice and the time-weighted average price between the two readings is
+`((total2 - total1) mod 2^128) / (time_s2 - time_s1) / 2^64`. One trade cannot move that average much over a long window, so it
+is a safer price for other apps than the live reserves. `time_s = 0` means the pool had no trade or deposit since v2 yet. Use
+windows of many minutes, and check the pool has real liquidity: a nearly empty pool's price is cheap to push around.
 
 ## Build and test
 ```

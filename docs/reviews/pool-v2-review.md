@@ -18,6 +18,16 @@
 | **Fee controls** | New owner-only `set_pool_fees(token_a, token_b, fee_bps, owner_share_bps)`. Fee 1 to 300 bps (max 3%), owner cut 0 to 2000 bps of the fee (max 20%). Raise or lower freely, any time, delay on or off. Both caps are constants in the code. Emits `pool.pool_fees_event` (old and new values). New pools still start at a 10% owner cut. | `pool-v2-fees.spec.ts` (every cap edge, stranger, fee collector, missing pool, bad token, lock, swap math after a change), `integration/upgrade.js`, `testnet.js checks` |
 | **Kept** | Contract-key lockout, pause (withdrawals always work), input and overflow checks, and existing pools and shares (storage layout unchanged; the new switch uses a new storage slot, 7). | existing specs, `integration/upgrade.js` |
 
+**Added the same day, after Carl's OK (ideas from KoinDX v3 and Uniswap v2, written from scratch, no code copied; KoinDX v3 is GPL-3.0):**
+
+| Change | What it does | Tested by |
+|---|---|---|
+| **Exact-output swaps** | `swap_exact_out` gives exactly `amount_out` and takes the smallest input that pays for it (at most `max_in`); `get_quote_in` quotes it. Rounding always favours the pool. Same pause, authority, lock and fee rules as `swap` (both now share one `_swapCore`). | `pool-v2-oracle-exactout.spec.ts` (minimal input across sizes and fees, both directions, owner cut, k never falls, receiver, max_in, empty/missing pool, pause, authority), `integration/upgrade.js`, `testnet.js checks` |
+| **Price oracle** | Each pool keeps running price-times-seconds totals (Q64.64, 128-bit, wrap on purpose), updated before every swap, deposit and withdrawal; `get_oracle` reads them as of now. Free: no fees, only a little extra mana per trade. New storage slot 8. | same spec (exact totals, averages, same-second trades, wrap at 2^128), `integration/upgrade.js` (average equals the pool price on a real chain) |
+
+Independent review of these two: nothing serious. Notes: the oracle is only meaningful over long windows in pools with real
+liquidity, and v1 pools show `time_s = 0` until their first trade after the upgrade.
+
 How the findings in section 2 were handled:
 - **Finding 4 (alert claim):** the comment no longer says the bot alerts. An alert on `pool.upgrade_event` is still worth adding (BOT lane idea).
 - **Finding 5 (open announcement):** while the delay is off, the window closes by itself after 24 hours; the runbook still says "run `cancel_upgrade` after every upload". Switching the delay on clears any open announcement.
@@ -131,7 +141,7 @@ Before any of this: the pull request into `step3/pool-v2` (option B + fee contro
 5. `node testnet.js check`. It must list a Harbinger node and the owner's tKOIN. If it says "MAINNET", stop.
 6. `node testnet.js fund`, then `node testnet.js setup`. This puts today's v1 pool on testnet and shows the old problem.
 7. `node testnet.js upgrade`. This uploads v2 with the new flags. Every line must say PASS.
-8. `node testnet.js checks`. Every line must say PASS. New lines to look for: "the 48-hour upgrade delay starts OFF",
+8. `node testnet.js checks`. Every line must say PASS. It now also checks an exact-output swap, its max_in refusal and that the price oracle runs. Other new lines to look for: "the 48-hour upgrade delay starts OFF",
    the four fee lines (raise to 3% / 20%, lower, above 3% refused, above 20% refused) and "a stranger cannot change fees".
 9. `node testnet.js announce`. With the delay off it says "Now run: node testnet.js reupload".
 10. `node testnet.js reupload`. This proves a later upgrade still works after v2 is live (finding 6). **Do not skip it.**
