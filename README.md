@@ -4,21 +4,52 @@ Liquidity pools, a swap aggregator and a trading bot for the Koinos blockchain.
 
 Live site: https://afewpools.com (static, served by GitHub Pages; no backend, no server-side keys).
 
-## What's here
+## Where things are
 
-| Path | What it is |
+The top of the repo looks busy because the website is served straight from it: every page at the top is a live afewpools.com address, so those files stay where they are. Everything else lives in a folder.
+
+**Website pages (each one is a live address, e.g. afewpools.com/vhp.html; do not move or rename):**
+
+| File | Page |
 |---|---|
-| `index.html` + `js/pools.js`, `js/swap.js`, `js/pools-insights.js` | Pools page (home): pools, add/remove liquidity, swap with KoinDX routing, price chart |
-| `js/eth-swap.js`, `js/eth-abi.js` | Optional Ethereum tab: vKOIN ↔ ETH/USDT/USDC through Uniswap (Universal Router + Permit2) with MetaMask. Hidden unless `ethPublic: true` in `js/pools-config.js` or `?eth=1` |
-| `route.html` + `js/route.js` | Best route finder (read-only quotes; one-step routes link to the swap) |
+| `index.html` | Pools page (home): pools, add/remove liquidity, swap with KoinDX routing, price chart. Code: `js/pools.js`, `js/swap.js`, `js/pools-insights.js` |
+| `route.html` | Best route finder (read-only quotes; one-step routes link to the swap). Code: `js/route.js` |
 | `vhp.html` | VHP/KOIN chart and VHP buying tools |
-| `tokens.html` + `js/official-tokens.js` | Official token and contract addresses, checked on-chain in the browser |
-| `holders.html`, `bot.html` | Token holders list; bot status dashboard (pause controls only for the owner, after a Kondor sign-in) |
-| `contracts/pool/` | The pool smart contract (AssemblyScript, Koinos SDK). Deployed at `17JXKTCKbhAemkUnU7414frEXBj2X6DebR` |
-| `bot/` | Trading bot run by the owner on their own PC (Node.js). See `bot/README.md` |
-| `scripts/` + `.github/workflows/` | Scheduled jobs that publish public data (pool stats, holders, market history, bot status) to data branches |
+| `tokens.html` | Official token and contract addresses, checked on-chain in the browser. Code: `js/official-tokens.js` |
+| `explorer.html` | Look up any Koinos address: balances and history |
+| `holders.html` | Token holders list |
+| `bot.html` | Bot status dashboard (pause controls only for the owner, after a Kondor sign-in) |
+| `terms.html` | Terms of Use; users must agree before connecting a wallet (`js/terms-gate.js`) |
+| `pools.html` | Old address; forwards to the home page so old links keep working |
+
+**Website support files (GitHub Pages and browsers look for them at the top):** `CNAME` (the afewpools.com domain), `.nojekyll`, `robots.txt`, `sitemap.xml`, `sw.js` (offline/app support), `manifest.webmanifest` (phone app install), `.well-known/` (`security.txt`).
+
+**Folders:**
+
+| Folder | What it is |
+|---|---|
+| `js/`, `css/`, `img/` | Website code, styles and images. The Ethereum tab is `js/eth-swap.js` + `js/eth-abi.js` (vKOIN to ETH/USDT/USDC through Uniswap with MetaMask; shown when `ethPublic: true` in `js/pools-config.js`, or with `?eth=1`) |
 | `vendor/` | Third-party browser libraries, copied from npm and pinned (`vendor/SHA256SUMS`). No CDN scripts |
-| `terms.html`, `js/terms-gate.js` | Terms of Use; users must agree before connecting a wallet |
+| `bot/` | Trading bot run by the owner on their own PC (Node.js). See `bot/README.md`. The bot also loads `js/abi.js`, `js/loopcore.js` and `contracts/pool/build/pool-abi.json`, so those must not move |
+| `contracts/pool/` | The pool smart contract (AssemblyScript, Koinos SDK). Deployed at `17JXKTCKbhAemkUnU7414frEXBj2X6DebR` |
+| `scripts/` + `.github/workflows/` | Scheduled jobs that publish public data (pool stats, holders, market history, bot status) to data branches, plus `scripts/check.mjs` (`npm run check`) |
+| `tests/`, `integration/` | Website tests, Ethereum calldata tests, and the local-chain contract tests |
+| `docs/` | Plans, reviews and the old notes archive. `docs/optional/` holds extras that are off by default (weekly Claude review script, Dependabot config) |
+| `.claude/` | Claude Code settings, slash commands and the reviewer agent |
+
+**Project notes at the top (Claude reads these by name at the start of every session, so they stay at the top):**
+
+| File | What it is |
+|---|---|
+| `CLAUDE.md` | The rules Claude follows in this repo |
+| `STATUS.md` | Handoff note: where the work stands right now |
+| `TASKS.md` | The to-do list |
+| `PROGRESS.md` | One line per finished task |
+| `LESSONS.md` | Proposed and approved rule changes (each needs Carl's APPROVE) |
+| `NOTES.md` | Goals, rules and facts |
+| `README.md`, `LICENSE`, `package.json` | This page, the license, and the `npm run check` command |
+
+A test (`tests/site/repo-layout.test.js`) fails if a new file or folder appears at the top without being added to this map, so the top stays tidy.
 
 ## Security model
 

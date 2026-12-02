@@ -15,4 +15,5 @@ A new chat or session reads this and CLAUDE.md first. Nothing else is needed to 
   2. After the bot PRs merge: run `update-bot.bat` with the line a thread gives him (bot changes reach the live bot only then).
 - **Open risks:** #57 trade-off (accepted by merging): the VHP mana hold follows the current gap, so a gap that jumps past 15% right after loops used the mana is capped by mana for a few days. No KOIN is lost.
 - **Lessons waiting for approval:** L-003 (test bot rules together, not one at a time).
+- **Repo tidy (2026-12-02, PR from claude/project-thread-81dn5z):** harness/ moved to docs/optional/; README has a "Where things are" map; tests/site/repo-layout.test.js fails if a new top-level file appears without a place in that map. Docs only, no RED files.
 - **Next step for the next session:** T2.1 [SEC] read-only review of draft PR #19, then T2.5 branch triage. Leave PR #19 unmerged; do not touch bot-control, bot-status, stats, holders-state.
