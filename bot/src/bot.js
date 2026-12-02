@@ -10,7 +10,14 @@ const { makeChain, loadSigner, ADDR, LoopCore, isOwn, ownParts, TRANSPORT } = re
 // vUSDT and vUSDC count 1:1 as one token for closing a loop (both 8 decimals).
 const VETH = '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG', VUSDT = '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh', VUSDC = '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj';
 const SYMS = { [VETH]: 'vETH', [VUSDT]: 'vUSDT', [VUSDC]: 'vUSDC', '17t977jJZ7DYKPQsjqtStbpvmde1DditXW': 'UP', koin: 'KOIN', vhp: 'VHP' };
-const symOf = t => SYMS[t] || String(t).slice(0, 6) + '…';
+// names learned from the KoinDX token list / pairs API (only plain short symbols are kept: they go into the log)
+const LEARNED = new Map();
+// a different token calling itself KOIN, VHP, vUSDC... is refused, so a log line never passes it off as the real one
+const BUILTIN = new Set(Object.values(SYMS).map(x => x.toLowerCase()));
+const learnSym = (id, sym) => { if (id && typeof sym === 'string' && /^[A-Za-z0-9.$_-]{1,12}$/.test(sym) && !SYMS[id] && !BUILTIN.has(sym.toLowerCase())) LEARNED.set(id, sym); };
+const symOf = t => SYMS[t] || LEARNED.get(t) || String(t).slice(0, 6) + '…';
+// log amounts: 4 decimals, or 8 when small, so a tiny loop profit never shows as +0.0000
+const amt = v => (v !== 0 && Math.abs(v) < 0.01 ? v.toFixed(8) : v.toFixed(4));
 const LOOP_TX_MANA_KOIN = 20; // mana ceiling (rc_limit) for one loop or buy; measured use is 4-9
 const BIG_TX_MANA = 5000000000n; // 50 KOIN ceiling for fee claims / conversions / liquidity adds (loops and buys use 20)
 const MANA_SHORT = /insufficient pending account resources/i;
@@ -584,7 +591,7 @@ class Bot {
         // the chain refused it (nothing was sent, no mana used): park this loop and try the next one
         const mins = c.failCooldownMin ?? 30;
         (this.badLoops = this.badLoops || new Map()).set(Bot.loopKey(l), Date.now() + mins * 60e3);
-        this.log(`LOOP refused, parked ${mins} min: ${pathIds.join('>')} [${info.venues.join('+')}] pools ${hops.map(h => h.pool).join(',')}: ${msg.slice(0, 300)}`);
+        this.log(`LOOP refused, parked ${mins} min: ${pathIds.map(symOf).join('>')} [${info.venues.join('+')}] pools ${hops.map(h => h.pool).join(',')}: ${msg.slice(0, 300)}`);
         this.record({ kind: 'loop-refused', ...info, pools: hops.map(h => h.pool), error: msg.slice(0, 300), round });
         if (round + 1 < (c.maxRounds ?? 10)) return this.loopCheck(round + 1);
         return;
@@ -619,7 +626,7 @@ class Bot {
       unit = sym + worth;
       info.profitKoinValue = worth ? +(info.profit * (await priceBook()).get(l.start) / (await priceBook()).get(ADDR.KOIN)).toFixed(8) : undefined;
     }
-    this.log(`LOOP ${pathIds.join('>')} [${info.venues.join('+')}]: ${info.amountIn.toFixed(4)} -> ${info.amountOut.toFixed(4)} (+${info.profit.toFixed(4)} ${unit})`, info.tx ? { tx: info.tx } : undefined);
+    this.log(`LOOP ${pathIds.map(symOf).join('>')} [${info.venues.join('+')}]: ${amt(info.amountIn)} -> ${amt(info.amountOut)} (+${amt(info.profit)} ${unit})`, info.tx ? { tx: info.tx } : undefined);
     this.record({ kind: 'loop', ...info, round });
     if (round + 1 < (c.maxRounds ?? 10)) return this.loopCheck(round + 1);
   }
@@ -1216,6 +1223,7 @@ async function fetchPairs() {
   for (let page = 1; page < 12; page++) {
     const j = await getJson(`https://api.koindx.com/v2/pairs?pageSize=100&page=${page}`);
     if (!j.result || !j.result.length) break;
+    for (const p of j.result) { learnSym(p.token0 && p.token0.id, p.token0 && p.token0.symbol); learnSym(p.token1 && p.token1.id, p.token1 && p.token1.symbol); }
     out.push(...j.result.map(p => ({ id: p.id, t0: p.token0.id, t1: p.token1.id, d0: +p.token0.decimals || 8, d1: +p.token1.decimals || 8, r0: +p.reserve0, r1: +p.reserve1, usd: +p.reserveUSD || 0 })));
     if (j.result.length < 100) break;
   }
@@ -1224,8 +1232,8 @@ async function fetchPairs() {
 let listedCache = { at: 0, set: new Set(['koin', 'vhp']) };
 async function fetchListed() {
   if (Date.now() - listedCache.at < 3600e3) return listedCache.set;
-  try { listedCache = { at: Date.now(), set: new Set(((await getJson('https://tokens.koindx.com/mainnet.json')).tokens || []).map(t => t.address)) }; } catch (e) {}
+  try { listedCache = { at: Date.now(), set: new Set(((await getJson('https://tokens.koindx.com/mainnet.json')).tokens || []).map(t => { learnSym(t.address, t.symbol); return t.address; })) }; } catch (e) {}
   return listedCache.set;
 }
 
-module.exports = { Bot, priceBook, usdOfWith };
+module.exports = { Bot, priceBook, usdOfWith, symOf, learnSym, amt };
