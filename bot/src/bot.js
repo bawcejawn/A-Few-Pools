@@ -91,7 +91,8 @@ class Bot {
     const byBalance = w.koin - reserve;
     // keep enough mana for the next transactions after this one: the VHP transfer and at least one loop's fee
     // (a VHP buy that used it all left the bot at ~1 mana, so even UP loops, which move no KOIN, had to wait hours)
-    const byMana = w.mana - fromK(this.cfg.manaReserveKoin ?? 5) - fromK(LOOP_TX_MANA_KOIN);
+    // (+10: this transaction's own fee, ~4-5, and the follow-up VHP send, so a loop's 20 still fits afterwards)
+    const byMana = w.mana - fromK(this.cfg.manaReserveKoin ?? 5) - fromK(LOOP_TX_MANA_KOIN + 10);
     const s = byBalance < byMana ? byBalance : byMana;
     return s > 0n ? s : 0n;
   }

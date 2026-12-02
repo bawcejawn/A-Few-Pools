@@ -263,9 +263,9 @@ test('remote pause: starts paused until the pause file is read; only the owner\'
   assert.strictEqual(bot.stats.buys, 0);
 });
 
-test('mana reserve: spendable keeps 5 + one loop fee (20) of mana back for the next transactions', () => {
+test('mana reserve: spendable keeps 5 + one loop fee (20) + its own fees (10) of mana back for the next transactions', () => {
   const bot = new Bot(cfg(), { chain: mockChain(), dataDir: tmp(), notifier });
-  assert.strictEqual(bot.spendable({ koin: 1000n * E8, mana: 50n * E8 }), 25n * E8);
+  assert.strictEqual(bot.spendable({ koin: 1000n * E8, mana: 50n * E8 }), 15n * E8);
 });
 
 test('auto-claim: claims all pools with fees once they pass $5, then compounds non-KOIN pairs', async () => {
@@ -503,7 +503,7 @@ test('mana kept for VHP: loops only use mana above the reserve and pause at it; 
   const bot = new Bot(cfg({ mode: 'live', vhpManaReserveKoin: 2000, reserveKoin: 100, manaReserveKoin: 5 }), { chain: mockChain(), dataDir: tmp(), notifier, signer: fakeSigner });
   const w = { koin: 4900n * E8, mana: 4250n * E8, vhp: 0n };
   assert.strictEqual(bot.loopSpendable(w), (4250n - 2000n - 5n - 20n) * E8, 'loops: mana above the 2,000 reserve');
-  assert.strictEqual(bot.spendable(w), (4250n - 5n - 20n) * E8, 'VHP buys: everything but the next fees');
+  assert.strictEqual(bot.spendable(w), (4250n - 5n - 30n) * E8, 'VHP buys: everything but the next fees');
   assert.strictEqual(bot.manaHeld({ koin: 4900n * E8, mana: 2010n * E8 }, 'Loops'), true, 'paused at the reserve');
   assert.strictEqual(bot.manaHeld({ koin: 4900n * E8, mana: 2100n * E8 }, 'Loops'), false, 'resumes once refilled');
   // the hold is only what a VHP buy could spend: 139 KOIN with a 100 reserve -> 39; at or below the reserve -> none
@@ -708,4 +708,12 @@ test('a loop the bot is too small for is reported (log + email), with how much K
   assert.match(sent[0].title, /900 more KOIN for a \+250\.0 KOIN loop/);
   bot.reportMissedLoop({ more: 2n * E8, need: 10n * E8, size: 20n * E8, profit: 3n * E8, path: ['koin', 'x', 'koin'] });
   assert.strictEqual(sent.length, 1, 'small misses are not emailed');
+});
+
+test('after a VHP buy that spends all it can, an UP loop (fee mana only) still fits', () => {
+  const bot = new Bot(cfg({ vhpManaReserveKoin: 100 }), { chain: mockChain(), dataDir: tmp(), notifier });
+  const w = { koin: 297n * E8, mana: 177n * E8 };
+  const buy = bot.spendable(w);
+  const after = w.mana - buy - 5n * E8 /* buy fee, measured ~4.3 */ - 1n * E8 /* VHP send */;
+  assert.ok(after >= 25n * E8, 'mana left ' + after / E8);
 });
