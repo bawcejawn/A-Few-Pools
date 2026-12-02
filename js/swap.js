@@ -11,7 +11,8 @@
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const MIN_POOL_USD = 5;        // ignore dust pools when routing
   const SPLIT_GAIN = 0.002;      // split only when it beats the best single route by 0.2%+
-  // Aggregator fee: 0.1% of what you pay, only when no part of the swap goes through an A Few Pools pool. Sent to the
+  // Aggregator fee: 0.1% of what you pay, only when no part of the swap goes through an A Few Pools pool (pool trading
+  // fees, ours and KoinDX's, apply on every hop either way; they are in the quote). Sent to the
   // operator's bot wallet, which turns it into KOIN (used for VHP buys and liquidity). Shown before signing; see the Terms.
   const FEE_BPS = 10n, FEE_TO = (window.POOLS_CONFIG && window.POOLS_CONFIG.feeTo) || '17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ';
   const touchesOwn = r => r.parts.some(p => p.route.hops.some(h => h.pool.venue === 'own'));
@@ -236,7 +237,7 @@
       const gain = r.split && r.single ? ` <span class="up">(split: +${A().fmt((Number(r.out) / Number(r.single) - 1) * 100, 2)}% vs one route)</span>` : '';
       const feeLine = r.fee
         ? `<span>Aggregator fee</span><b>0.1% · ${fmtAmt(r.fee.feeIn, r.fee.token)} ${esc(tok(r.fee.token).sym)}${r.fee.token !== KOIN && r.fee.koin ? ` <span class="mute">(≈ ${fmtAmt(r.fee.koin, KOIN)} KOIN)</span>` : ''}</b>`
-        : `<span>Aggregator fee</span><b class="up">None: uses A Few Pools</b>`;
+        : `<span>Aggregator fee</span><b class="up">Waived: route uses A Few Pools (pool fees above still apply)</b>`;
       $('sInfo').innerHTML = `<span>Route${r.parts.length > 1 ? 's' : ''}</span><b style="white-space:normal;text-align:right">${routes}${gain}</b>${feeLine}
         <span>Price impact</span><b class="${impact > 5 ? 'down' : ''}">${A().fmt(impact, 2)}%</b>
         <span>Minimum you get</span><b>${fmtAmt(min, TO)} ${esc(tok(TO).sym)}</b>`;
@@ -298,7 +299,7 @@
       }
     }
     rows.push(['You get about', `${fmtAmt(r.out, TO)} ${tok(TO).sym}`], ['At least', `${fmtAmt(r.out * k / 10000n, TO)} ${tok(TO).sym}`, 'up']);
-    rows.push(['Aggregator fee', r.fee ? `0.1% of what you pay: ${fmtAmt(r.fee.feeIn, r.fee.token)} ${tok(r.fee.token).sym}${r.fee.token !== KOIN && r.fee.koin ? ` (≈ ${fmtAmt(r.fee.koin, KOIN)} KOIN)` : ''}, sent to A Few Pools. Charged because no part of this route uses an A Few Pools pool.` : 'None: this swap uses A Few Pools']);
+    rows.push(['Aggregator fee', r.fee ? `0.1% of what you pay: ${fmtAmt(r.fee.feeIn, r.fee.token)} ${tok(r.fee.token).sym}${r.fee.token !== KOIN && r.fee.koin ? ` (≈ ${fmtAmt(r.fee.koin, KOIN)} KOIN)` : ''}, sent to A Few Pools. Charged because no part of this route uses an A Few Pools pool.` : 'Waived because this route uses an A Few Pools pool. Each pool still charges its own trading fee (the % shown in the route), already counted in "You get about".']);
     for (const [id, x] of leftovers) rows.push(['May stay in your wallet', `up to ${fmtAmt(x, id)} ${tok(id).sym} (safety margin between swaps)`]);
     const ok = await A().review({
       title: `Swap ${tok(FROM).sym} → ${tok(TO).sym}`,
