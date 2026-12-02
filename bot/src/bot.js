@@ -221,6 +221,7 @@ class Bot {
     const r = await this.reserves(ADDR.VHP_PAIR); // a = VHP, b = KOIN
     const edgePct = (Number(r.a) * 0.9975 / Number(r.b) - 1) * 100;
     this.lastEdge = edgePct;
+    this.vhpEdgeRearm(edgePct);
     if (edgePct < c.minEdgePct) return null;
     const w = await this.wallet();
     const float = this.loopFloat(edgePct);
@@ -231,8 +232,11 @@ class Bot {
     const best = LoopCore.bestSize(hop, r.b);
     const amountIn = best.amountIn < cap ? best.amountIn : cap;
     const extra = best.amountIn > cap ? (LoopCore.simulate(hop, best.amountIn) - best.amountIn) - (LoopCore.simulate(hop, cap) - cap) : 0n;
+    // a gap at the alert level that the bot can't fill: one email (vhpEdgeAlert), which also carries the top-up
+    // numbers, so the separate top-up email below stays for smaller gaps only (never two emails for one gap)
+    const edgeAlertOn = this.vhpEdgeAlert(edgePct, best, cap, extra);
     // only email about a shortfall when topping up would actually be worth it
-    if (this.live && best.amountIn > cap + E8 && extra >= fromK(c.alertExtraVhp ?? 10)) {
+    if (this.live && !edgeAlertOn && !this.vhpAlertRecent() && best.amountIn > cap + E8 && extra >= fromK(c.alertExtraVhp ?? 10)) {
       const short = best.amountIn - cap;
       this.notifier.send('alert', 'shortfall', `Bot needs ${Math.ceil(toK(short)).toLocaleString('en-US')} more KOIN for a +${edgePct.toFixed(1)}% VHP buy`,
         `The best VHP buy right now is **${toK(best.amountIn).toFixed(2)} KOIN** (edge +${edgePct.toFixed(2)}%), but the bot can spend **${toK(cap).toFixed(2)} KOIN**.\n\nTopping up **${toK(short).toFixed(2)} KOIN** would get about **+${toK(extra).toFixed(2)} more VHP** vs burning. Send KOIN to \`${this.address}\`, or take it yourself: https://afewpools.com/vhp.html#buy`, 2 * 3600e3).catch(() => {});
@@ -260,6 +264,48 @@ class Bot {
     const out = LoopCore.simulate(hop, amountIn);
     if (out <= amountIn) return null;
     return { c, r, real, w, edgePct, amountIn, out, gain: out - amountIn };
+  }
+
+  // VHP-below-burn email from the live bot, from its own node, seconds after the gap opens (the GitHub alert can be
+  // hours late). Quiet by design (Carl, 2026-12-02: fast, but never annoying):
+  //  - only when the gap reaches vhp.alertEdgePct (default 5%; 0 = off) AND the bot can't fill the best buy itself
+  //    (when it can, it just buys: nothing for Carl to do, the daily summary reports it);
+  //  - one email per opening: quiet until the gap falls under 80% of the level;
+  //  - at most one per vhp.alertEveryMin (default 60), also across restarts (the notifier keeps the time on disk);
+  //  - live mode only; this email replaces the top-up email for gaps at the level, and no top-up email follows
+  //    within the same hour (one email, not two).
+  // Returns true when the gap is at the alert level and the bot is short, so the caller skips the top-up email.
+  vhpEdgeRearm(edgePct) {
+    const level = (this.cfg.vhp || {}).alertEdgePct ?? 5;
+    if (this.vhpAlertOpen && !(edgePct >= level * 0.8)) this.vhpAlertOpen = false; // closed: the next opening may email
+  }
+  // true within vhp.alertEveryMin of the last VHP edge email (also across restarts: the notifier keeps the time on disk)
+  vhpAlertRecent() {
+    const every = ((this.cfg.vhp || {}).alertEveryMin ?? 60) * 60e3;
+    // a top-up email in the last hour counts too, so a gap that widens from 3% to 5% does not send a second email
+    const st = this.notifier.state || {};
+    const last = Math.max(this.vhpAlertAt || 0, st['k:vhp-edge'] || 0, st['k:shortfall'] || 0);
+    return !!every && Date.now() - last < every;
+  }
+  vhpEdgeAlert(edgePct, best, cap, extra) {
+    const c = this.cfg.vhp || {};
+    const level = c.alertEdgePct ?? 5;
+    if (!this.live || !(level > 0) || !(edgePct >= level)) return false;
+    const short = best.amountIn > cap + E8 && extra >= fromK(c.alertExtraVhp ?? 10) ? best.amountIn - cap : 0n;
+    if (!short) return false; // the bot takes it (nearly) all itself: nothing worth a top-up
+    if (this.vhpAlertOpen) return true;
+    const every = (c.alertEveryMin ?? 60) * 60e3;
+    if (this.vhpAlertRecent()) return true; // too soon: the latch is not set, so a gap still open after the hour emails then
+    this.vhpAlertOpen = true;
+    this.vhpAlertAt = Date.now();
+    this.notifier.send('alert', 'vhp-edge', `VHP ${edgePct.toFixed(1)}% below burn: bot needs ${Math.ceil(toK(short)).toLocaleString('en-US')} more KOIN`,
+      `The bot's node sees VHP **${edgePct.toFixed(2)}% cheaper than burning** in the KoinDX pool (alert level ${level}%).\n\n`
+      + `Best buy: **${toK(best.amountIn).toFixed(2)} KOIN**. `
+      + (cap > 0n ? `The bot can spend **${toK(cap).toFixed(2)} KOIN** and is taking that part now (unless a paying loop goes first). ` : 'The bot has no KOIN to spend on it right now (reserve, loop money or mana). ')
+      + `Topping up **${toK(short).toFixed(2)} KOIN** gets about **+${toK(extra).toFixed(2)} more VHP** vs burning.\n\n`
+      + `Send KOIN to \`${this.address}\`, or take it yourself: https://afewpools.com/vhp.html#buy`, every).catch(() => {});
+    this.log(`VHP edge alert: +${edgePct.toFixed(2)}% (level ${level}%), bot short by ${toK(short).toFixed(2)} KOIN`);
+    return true;
   }
 
   // KOIN a VHP buy at this gap leaves alone for loops (vhpPlan and the VHP mana hold both use this, so they agree).

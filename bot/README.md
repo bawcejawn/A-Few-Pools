@@ -120,6 +120,8 @@ After you've looked at the first live trades, send the rest of the KOIN to the b
 | Setting | Default | Meaning |
 |---|---|---|
 | `reserveKoin` | 100 | KOIN always left in the bot |
+| `vhp.alertEdgePct` | 5 | Live bot only: emails you within seconds when VHP is this % cheaper than burning **and the bot can't fill the best buy itself** (the email says how much KOIN to top up). One email per opening; it replaces the top-up email for that gap. Not sent while the bot is paused, in paper mode, or with `vhp.enabled` off. 0 = off (then the plain top-up email is used, as before). On by default after an update |
+| `vhp.alertEveryMin` | 60 | At most one VHP alert email (and no top-up email) per this many minutes, also across restarts |
 | `loops.loopsFirstMinKoin` | 1 | A KOIN loop paying at least this goes before a VHP buy |
 | `loops.bankrollKoin` | 500 | KOIN always left in the bot for loops; VHP buys never spend it |
 | `loops.floatKoin` | 1000 | KOIN a VHP buy leaves in the bot for loops (only while loops are paying) |

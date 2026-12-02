@@ -19,6 +19,8 @@
     "sweepMinVhp": 1,
     "minGainVhp": 0.005,
     "alertExtraVhp": 10,
+    "alertEdgePct": 5,
+    "alertEveryMin": 60,
     "bigEdgePct": 3
   },
   "loops": {
