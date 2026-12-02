@@ -221,6 +221,7 @@ class Bot {
     const r = await this.reserves(ADDR.VHP_PAIR); // a = VHP, b = KOIN
     const edgePct = (Number(r.a) * 0.9975 / Number(r.b) - 1) * 100;
     this.lastEdge = edgePct;
+    this.vhpEdgeAlert(edgePct, r);
     if (edgePct < c.minEdgePct) return null;
     const w = await this.wallet();
     // Moving KOIN uses the same amount of mana, and mana takes ~5 days to refill. Loops make KOIN, VHP buys spend it,
@@ -265,6 +266,33 @@ class Bot {
     const out = LoopCore.simulate(hop, amountIn);
     if (out <= amountIn) return null;
     return { c, r, real, w, edgePct, amountIn, out, gain: out - amountIn };
+  }
+
+  // VHP-below-burn email from the live bot (seconds after the gap opens, from its own node; the GitHub alert can be
+  // hours late). Quiet by design: one email when the gap first reaches vhp.alertEdgePct (default 5%), then nothing
+  // until it has closed (fallen under 80% of that level) AND vhp.alertEveryMin (default 60) has passed; the
+  // notifier also never sends the same key twice inside that time. vhp.alertEdgePct: 0 turns it off. Live mode only.
+  vhpEdgeAlert(edgePct, r) {
+    const c = this.cfg.vhp || {};
+    const level = c.alertEdgePct ?? 5;
+    if (!this.live || !(level > 0)) return false;
+    if (this.vhpAlertOpen) {
+      if (edgePct < level * 0.8) this.vhpAlertOpen = false; // closed: the next opening may email again
+      return false;
+    }
+    if (!(edgePct >= level)) return false;
+    this.vhpAlertOpen = true;
+    const hop = [{ rin: r.b, rout: r.a }];
+    const best = LoopCore.bestSize(hop, r.b);
+    const extra = LoopCore.simulate(hop, best.amountIn) - best.amountIn;
+    const every = (c.alertEveryMin ?? 60) * 60e3;
+    this.notifier.send('alert', 'vhp-edge', `VHP buy edge +${edgePct.toFixed(2)}% vs burning (live bot)`,
+      `The bot's node sees VHP **${edgePct.toFixed(2)}% cheaper than burning** in the KoinDX pool (alert level ${level}%).\n\n`
+      + `Best amount: **${toK(best.amountIn).toFixed(2)} KOIN** for about **+${toK(extra).toFixed(2)} VHP** vs burning. `
+      + `The bot is already buying what it can spend; if it is short of KOIN you get a separate top-up email.\n\n`
+      + `Take it yourself: https://afewpools.com/vhp.html#buy`, every).catch(() => {});
+    this.log(`VHP edge alert: +${edgePct.toFixed(2)}% (level ${level}%)`);
+    return true;
   }
 
   loopFloat(edgePct) {

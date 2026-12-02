@@ -120,6 +120,8 @@ After you've looked at the first live trades, send the rest of the KOIN to the b
 | Setting | Default | Meaning |
 |---|---|---|
 | `reserveKoin` | 100 | KOIN always left in the bot |
+| `vhp.alertEdgePct` | 5 | Live bot emails you when VHP is this % cheaper than burning (seconds after it opens; 0 = off). One email per opening |
+| `vhp.alertEveryMin` | 60 | At most one VHP edge email per this many minutes |
 | `loops.loopsFirstMinKoin` | 1 | A KOIN loop paying at least this goes before a VHP buy |
 | `loops.bankrollKoin` | 500 | KOIN always left in the bot for loops; VHP buys never spend it |
 | `loops.floatKoin` | 1000 | KOIN a VHP buy leaves in the bot for loops (only while loops are paying) |
