@@ -49,3 +49,4 @@ CI (GitHub, on every PR) also runs `tests/eth`, `contracts/pool` and `integratio
 
 ## Approved rules (added only through LESSONS.md after Carl's APPROVE; the check script verifies each one has his signature)
 - L-001: When a file needs to cite a fact, put the fact in NOTES.md "Facts" (or the file itself) and point to that section, never to a dated log or PROGRESS.md line.
+- L-002: Push only to `claude/*` branches and open PRs to `main`; never push `main`, force-push, merge/close/delete PRs or branches, or touch `bot-control`, `bot-status`, `stats`, `holders-state`. RED changes need the reviewer subagent and Carl's OK before merge.
