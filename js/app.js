@@ -19,7 +19,7 @@
   const svg = p => `<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
   const I = {
     trade: svg('<path d="M7 7h11l-3-3"/><path d="M17 17H6l3 3"/>'),
-    earn: svg('<path d="M12 3s6 6.4 6 11a6 6 0 0 1-12 0c0-4.6 6-11 6-11z"/><path d="M12 11v6M9 14h6"/>'),
+    liquidity: svg('<path d="M12 3s6 6.4 6 11a6 6 0 0 1-12 0c0-4.6 6-11 6-11z"/><path d="M12 11v6M9 14h6"/>'),
     pools: svg('<circle cx="9" cy="13" r="5"/><circle cx="16" cy="8" r="3.5"/>'),
     route: svg('<circle cx="6" cy="18" r="2"/><circle cx="18" cy="6" r="2"/><path d="M8 18h6a3 3 0 0 0 0-6h-4a3 3 0 0 1 0-6h6"/>'),
     more: svg('<circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/>'),
@@ -28,6 +28,7 @@
     coin: svg('<circle cx="12" cy="12" r="8"/><path d="M12 8v8M9.5 10.2c.5-1 1.4-1.4 2.5-1.4 1.5 0 2.5.8 2.5 1.8 0 2.4-5 1.2-5 3.6 0 1 1 1.8 2.5 1.8 1.1 0 2-.4 2.5-1.4"/>'),
     bot: svg('<rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01"/>'),
     doc: svg('<path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M10 12h5M10 16h5"/>'),
+    search: svg('<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>'),
     install: svg('<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"/><path d="M5 19h14"/>'),
   };
 
@@ -39,7 +40,7 @@
   // ---------- bottom tab bar ----------
   const TABS = [
     ['trade', 'Trade', I.trade, './#trade'],
-    ['earn', 'Earn', I.earn, './#earn'],
+    ['liquidity', 'Liquidity', I.liquidity, './#liquidity'],
     ['pools', 'Pools', I.pools, './#pools'],
     ['route', 'Route', I.route, 'route.html'],
   ];
@@ -53,6 +54,7 @@
     ['vhp.html', 'VHP chart', 'Buy VHP for less than burning', I.chart],
     ['holders.html', 'Holders', 'Who holds each token', I.people],
     ['tokens.html', 'Official tokens', 'Check an address before you trade', I.coin],
+    ['explorer.html', 'Explorer', 'Look up any address: balances and history', I.search],
     ['bot.html', 'Bot', 'The trading bot\'s live status', I.bot],
     ['terms.html', 'Terms', 'Terms of use and risks', I.doc],
   ];
@@ -109,11 +111,11 @@
   document.addEventListener('click', e => { if (e.target.closest('.appInstallLink')) { e.preventDefault(); install(); } });
 
   // ---------- Pools page: one screen at a time on a phone ----------
-  const VIEWS = ['trade', 'earn', 'pools'];
+  const VIEWS = ['trade', 'liquidity', 'pools'];
   function viewFromHash() {
     const h = location.hash.replace('#', '');
     if (h === 'list' || h === 'stats' || h === 'charts' || h === 'acts') return 'pools';
-    if (h === 'positions' || h === 'liquidity') return 'earn';
+    if (h === 'positions' || h === 'earn') return 'liquidity'; // 'earn': links from the first app version
     return VIEWS.includes(h) ? h : 'trade';
   }
   function setView(v, scroll) {
@@ -126,7 +128,7 @@
     if (scroll === false) return;
     if (phone.matches) scrollTo(0, 0);
     else {
-      const el = v === 'earn' ? document.querySelector('.liqCell') : v === 'pools' ? $('list') : document.querySelector('.swapCell');
+      const el = v === 'liquidity' ? document.querySelector('.liqCell') : v === 'pools' ? $('list') : document.querySelector('.swapCell');
       if (el && location.hash) el.scrollIntoView({ block: 'start' });
     }
   }
@@ -154,14 +156,14 @@
       const sel = $('lPool');
       if (sel) { sel.value = a + '/' + c; sel.dispatchEvent(new Event('change')); }
       const add = document.querySelector('.liqCell .tabs [data-t=add]'); if (add) add.click();
-      location.hash = 'earn'; setView('earn');
+      location.hash = 'liquidity'; setView('liquidity');
       setTimeout(() => { const i = $('lA'); if (i) i.focus({ preventScroll: true }); }, 60);
     }
   });
 
   // ---------- tables become cards on a phone ----------
   function label(table) {
-    const heads = [...table.querySelectorAll('thead th')].map(th => th.textContent.trim());
+    const heads = [...table.querySelectorAll('thead th')].map(th => th.textContent.replace(/[▲▼]/g, '').trim());
     if (!heads.length) return;
     table.classList.add('appCards');
     table.querySelectorAll('tbody tr').forEach(tr => {
@@ -202,6 +204,16 @@
     });
     if (onHome) watchTables();
     slipSummary(); showInstall();
+    // arrived from another page's wallet menu (./?connect=kondor|vault|wc|mm): press that one connect button, once.
+    // Only these four fixed values do anything; the parameter is removed from the address bar straight away.
+    if (onHome) {
+      const q = new URLSearchParams(location.search), cw = q.get('connect');
+      if (cw) {
+        q.delete('connect'); history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash);
+        const id = { kondor: 'wConnect', vault: 'wConnectKV', wc: 'wConnectWC' }[cw];
+        setTimeout(() => { const el = id && $(id); if (el) el.click(); else if (cw === 'mm') window.dispatchEvent(new CustomEvent('afp:metamask')); }, 800);
+      }
+    }
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();

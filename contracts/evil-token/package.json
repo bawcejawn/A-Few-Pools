@@ -2,6 +2,7 @@
   "name": "evil-token-test-fixture",
   "version": "0.1.0",
   "private": true,
+  "license": "UNLICENSED",
   "description": "TEST FIXTURE ONLY: a malicious token that tries to steal from whoever trades it. Used to prove the Bot Guard blocks it.",
   "scripts": {
     "precompile": "koinos-precompiler-as .",

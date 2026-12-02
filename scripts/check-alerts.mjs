@@ -1,17 +1,18 @@
 // Checks three opportunities and opens/closes one GitHub issue per type (GitHub emails new issues to the owner).
 //  1. VHP buy edge  - buying VHP in the KoinDX pool beats burning by >= VHP_EDGE_PCT
 //  2. Loop trade    - a KoinDX loop (listed tokens only) returns >= LOOP_MIN_KOIN extra KOIN
-//  3. Cross-chain   - bridged KOIN price gap after pool fees >= XCHAIN_NET_PCT
+//  3. Cross-chain   - bridged KOIN price gap after pool fees >= XCHAIN_NET_PCT, at a price you could really trade at
 // Anti-spam: one open issue per type, a cooldown per type after it closes, and a daily cap across all types.
 import { appendFileSync } from 'node:fs';
 await import('../js/loopcore.js');
 const LoopCore = globalThis.LoopCore;
+import * as XG from './xchain-gap.mjs';
 
 const env = (k, d) => parseFloat(process.env[k] || d);
 const CFG = {
   vhp: { pct: env('VHP_EDGE_PCT', '5'), cooldownH: env('VHP_COOLDOWN_H', '1') },
   loop: { minKoin: env('LOOP_MIN_KOIN', '25'), cooldownH: env('LOOP_COOLDOWN_H', '6') },
-  xchain: { netPct: env('XCHAIN_NET_PCT', '5'), cooldownH: env('XCHAIN_COOLDOWN_H', '12') },
+  xchain: { netPct: env('XCHAIN_NET_PCT', '5'), cooldownH: env('XCHAIN_COOLDOWN_H', '12'), testUsd: env('XCHAIN_TEST_USD', '100') },
   maxPerDay: env('MAX_ALERTS_PER_DAY', '6'),
   quiet: { min: env('BOT_QUIET_MIN', '45'), cooldownH: env('BOT_QUIET_COOLDOWN_H', '1') },
   bot: { minKoin: env('BOT_LOW_KOIN', '10000'), cooldownH: env('BOT_COOLDOWN_H', '2') },
@@ -153,30 +154,39 @@ async function checkLoops() {
 }
 
 // ---------- 3. Cross-chain ----------
+// Uses prices you could really trade at (scripts/xchain-gap.mjs): Ethereum pools are checked with Uniswap's quoters,
+// so a one-sided pool (alert #30) no longer raises a false gap.
 async function checkXchain() {
   const ur = await reserves(USDT_POOL);
   const native = Number(ur.b) / Number(ur.a);
   const pools = { eth: ['0xd833a3afa936ca389966a9ed3a3d9abf7ec45c11b0d575aaaf6ca4d354687da6', '0xe447e81e2d7e7ca63a25ac0ee9de835dc6aae79a', '0xf3fb8ddbfb8845eb5caf0c7951a7bfc31826f6569ed4408a4d249b4de01b4fb4'], base: ['0x67e2b4bf9917e1ab76bff55dbe125d27858c04bfe77da71b8721d526059859c3'], solana: ['2kbZSkxa3M7VAWMnZDqBNarkFFBYUyskeavXnq1oK3gT'] };
   const names = { eth: 'Ethereum', base: 'Base', solana: 'Solana' };
-  let best = null;
+  const all = [];
   for (const [net, addrs] of Object.entries(pools)) {
     const j = await getJson(`https://api.geckoterminal.com/api/v2/networks/${net}/pools/multi/${addrs.join(',')}`);
-    for (const d of j.data || []) {
-      const a = d.attributes, liq = +a.reserve_in_usd || 0;
-      if (liq < 1000) continue;
-      const price = +(/^vKOIN/i.test(a.name) ? a.base_token_price_usd : a.quote_token_price_usd);
-      const gap = (price / native - 1) * 100, netGap = Math.abs(gap) - 1 - 0.25;
-      if (!best || netGap > best.netGap) best = { chain: names[net], name: a.name, gap, netGap, price };
-    }
+    for (const d of j.data || []) all.push({ ...XG.readPool(net, d), chain: names[net] });
   }
+  const quotes = new Map();
+  const eth = all.filter(p => p.net === 'eth' && p.liq >= XG.MIN_LIQ_USD);
+  if (eth.length) {
+    const quoteLeg = XG.loadEthQuoteLeg();
+    const weth = all.find(p => p.net === 'eth' && /WETH/i.test(p.name));
+    const ethUsd = weth ? weth.otherUsd : 0;
+    for (const p of eth) quotes.set(p.addr, await XG.quoteEthPool(p, { native, testUsd: CFG.xchain.testUsd, quoteLeg, ethUsd }));
+  }
+  const { best, skipped } = XG.bestGap(native, all, quotes);
+  if (skipped.length) console.log('xchain skipped: ' + skipped.map(s => `${s.name} (${s.why})`).join('; '));
   const v = best ? best.netGap : 0;
+  const how = best && best.checked
+    ? `Checked with Uniswap's own quote for a $${f(CFG.xchain.testUsd, 0)} trade (pool fee and price impact included).`
+    : 'Estimate from the pool\'s listed price (this chain has no quote check); vKOIN did trade this way in the last 24 hours.';
   return {
     open: v >= CFG.xchain.netPct, value: v,
     title: `Cross-chain KOIN gap ${f(v)}% after pool fees`,
     body: best ? [`Bridged KOIN on **${best.chain}** (${best.name}) is ${best.gap >= 0 ? 'above' : 'below'} native KOIN by **${f(Math.abs(best.gap))}%** (${f(best.netGap)}% after pool fees; alert level ${CFG.xchain.netPct}%).`,
-      `Native KOIN $${native.toFixed(5)} vs vKOIN $${best.price.toFixed(5)}. Bridge fees and gas are not included.`,
+      `Native KOIN $${native.toFixed(5)} vs vKOIN $${best.price.toFixed(5)}. ${how} Bridge fees and gas are not included.`,
       `Details: ${PAGE}#crosschain`].join('\n\n') : '',
-    closeNote: `the gap after fees is now ${f(v)}%`,
+    closeNote: `the gap after fees, at prices you can really trade at, is now ${f(v)}%`,
   };
 }
 
@@ -198,7 +208,7 @@ async function handle(type, res) {
     if (!res.open) {
       for (const is of open) {
         const mins = Math.round((Date.now() - new Date(is.created_at)) / 60000);
-        await gh('POST', `/issues/${is.number}/comments`, { body: `Window closed: ${res.closeNote}. It lasted about ${mins} minutes (checked every 10 minutes).` });
+        await gh('POST', `/issues/${is.number}/comments`, { body: `Window closed: ${res.closeNote}. It lasted about ${mins} minutes (checked on GitHub's schedule, which can run hours late, so this is rough).` });
         await gh('PATCH', `/issues/${is.number}`, { state: 'closed' });
       }
       return 'closed';

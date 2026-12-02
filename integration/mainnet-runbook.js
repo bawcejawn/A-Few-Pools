@@ -1,0 +1,104 @@
+// Rehearses the MAINNET upgrade runbook (docs/reviews/pool-v2-review.md, Part 2) command by command on the private
+// chain left running by run.js (KEEP_NODE=1): a v1 contract like today's mainnet one, then exactly the deploy.js
+// commands the owner will type (preflight, upgrade, verify, lockout-test, reupload), with the owner's announce and
+// cancel sent the way the pools page owner panel sends them. Uses its own temporary key file, never pool-contract.key.
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { execFile } = require('child_process');
+const { Provider, Signer, Contract, Transaction } = require('koilib');
+const { LocalKoinos } = require('@roamin/local-koinos');
+
+const D = JSON.parse(fs.readFileSync(path.join(__dirname, 'deploy.json'), 'utf8'));
+const provider = new Provider([D.rpc]);
+const POOL_DIR = path.join(__dirname, '..', 'contracts', 'pool');
+const V1_WASM = fs.readFileSync(path.join(__dirname, 'fixtures', 'pool-v1.wasm'));
+const V1_ABI = require('./fixtures/pool-v1-abi.json');
+const V2_ABI = require('../contracts/pool/build/pool-abi.json');
+const TOKEN_ABI = require('./fixtures/kcs4-token-abi.json');
+const E8 = 100000000n;
+let failures = 0;
+const check = (name, ok, detail) => { if (!ok) failures++; console.log(`${ok ? 'PASS' : 'FAIL'}  runbook: ${name}${detail ? '  ' + String(detail).replace(/\s+/g, ' ').slice(0, 300) : ''}`); };
+const signerOf = w => { const s = Signer.fromWif(w); s.provider = provider; return s; };
+const send = async (s, ops, rc = '1000000000') => {
+  const tx = new Transaction({ signer: s, provider, options: { rcLimit: rc } });
+  for (const [fn, args] of ops) await tx.pushOperation(fn, args);
+  const r = await tx.send(); await tx.wait('byBlock', 60000);
+  if (r && r.reverted) throw new Error('reverted');
+};
+// async on purpose: this process produces the chain's blocks, so it must never block while deploy.js waits
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'afp-runbook-'));
+const KEYFILE = path.join(tmp, 'pool-contract.key');
+const deployJs = (...args) => new Promise(ok => {
+  console.log(`\n$ node deploy.js ${args.join(' ')}`);
+  execFile(process.execPath, ['deploy.js', ...args], { cwd: POOL_DIR, env: { ...process.env, POOL_KEY: KEYFILE, KOIN_ID: D.koin, POOL_TOKENS: [D.tokens.tETH, D.tokens.tUSDT].join(',') } }, (err, stdout, stderr) => {
+    const out = String(stdout) + String(stderr); process.stdout.write(out.split('\n').map(l => '  | ' + l).join('\n') + '\n'); ok({ code: err ? err.code || 1 : 0, out });
+  });
+});
+
+(async () => {
+  await new LocalKoinos().startBlockProduction();
+  const owner = signerOf(D.owner), trader = signerOf(D.trader);
+  const A = D.tokens.tETH, B = D.tokens.tUSDT;
+  const tok = (id, s) => new Contract({ id, abi: TOKEN_ABI, provider, signer: s });
+
+  // today's mainnet situation: a v1 contract made with deploy.js keygen, owned by the owner wallet, with a filled pool
+  const kg = await deployJs('keygen');
+  const contract = (kg.out.match(/Contract address: (\w+)/) || [])[1];
+  if (!contract) throw new Error('keygen failed');
+  const key = signerOf(fs.readFileSync(KEYFILE, 'utf8').trim()); // the test's own throwaway key
+  await send(owner, [[tok(D.koin, owner).functions.transfer, { from: owner.address, to: contract, value: (5000n * E8).toString() }]]);
+  const v1 = new Contract({ id: contract, abi: V1_ABI, provider, signer: key, bytecode: V1_WASM });
+  const up = await v1.deploy({ abi: JSON.stringify(V1_ABI), authorizesCallContract: false, authorizesTransactionApplication: false, authorizesUploadContract: false, rcLimit: String(Math.floor(Number(await provider.getAccountRc(contract)) * 0.9)) });
+  await up.transaction.wait('byBlock', 60000);
+  await send(key, [[v1.functions.initialize, { owner: owner.address }]], '100000000');
+  const P = (abi, s) => new Contract({ id: contract, abi, provider, signer: s });
+  await send(owner, [[P(V1_ABI, owner).functions.create_pool, { token_a: A, token_b: B, fee_bps: 100 }]]);
+  await send(owner, [
+    [tok(A, owner).functions.approve, { owner: owner.address, spender: contract, value: (10n * E8).toString() }],
+    [tok(B, owner).functions.approve, { owner: owner.address, spender: contract, value: (30000n * E8).toString() }],
+    [P(V1_ABI, owner).functions.add_liquidity, { from: owner.address, token_a: A, token_b: B, amount_a: (10n * E8).toString(), amount_b: (30000n * E8).toString(), min_shares: '1' }],
+  ]);
+  const poolBefore = (await P(V1_ABI, owner).functions.get_pool({ token_a: A, token_b: B })).result;
+
+  // Part 2 of the runbook, in order
+  let r = await deployJs('lockout-test', contract, D.rpc);
+  check('lockout-test refuses to run while v1 is live (it would really move a satoshi)', r.code !== 0 && /v2 is not live/.test(r.out));
+  r = await deployJs('preflight', contract, D.rpc);
+  check('preflight (read-only) says OK on a healthy v1 contract', r.code === 0 && /Live code: v1/.test(r.out) && /PREFLIGHT OK/.test(r.out), r.out.slice(-300));
+  check('preflight lists the pool and its books', /pool .*fee 100 bps/.test(r.out) && /extra 0\b/.test(r.out), r.out.slice(0, 600));
+  r = await deployJs('upgrade', contract, D.rpc);
+  check('upgrade without --yes sends nothing', r.code !== 0 && /--yes/.test(r.out));
+  r = await deployJs('upgrade', contract, D.rpc, '--yes');
+  check('upgrade --yes puts v2 live, owner unchanged', r.code === 0 && /Done: v2 is live/.test(r.out), r.out.slice(-300));
+  r = await deployJs('upgrade', contract, D.rpc, '--yes');
+  check('running upgrade a second time does nothing', r.code === 0 && /already runs this build/.test(r.out));
+  const poolAfter = (await P(V2_ABI, owner).functions.get_pool({ token_a: A, token_b: B })).result;
+  check('pool reserves and shares unchanged by the upgrade', poolAfter.reserve_a === poolBefore.reserve_a && poolAfter.reserve_b === poolBefore.reserve_b && poolAfter.total_shares === poolBefore.total_shares);
+  r = await deployJs('verify', contract, D.rpc);
+  check('verify runs (read-only)', r.code === 0);
+  r = await deployJs('lockout-test', contract, D.rpc);
+  check('lockout-test: the contract key can no longer move pool funds', r.code === 0 && /PASS/.test(r.out), r.out.slice(-200));
+  r = await deployJs('reupload', contract, D.rpc, '--yes');
+  check('reupload with no announcement sends nothing', r.code !== 0 && /No upgrade is announced/.test(r.out));
+  // owner panel: Announce upgrade (delay off: the 24-hour window opens at once)
+  await send(owner, [[P(V2_ABI, owner).functions.announce_upgrade, {}]]);
+  r = await deployJs('reupload', contract, D.rpc, '--yes');
+  check('reupload inside the window goes through the new gate', r.code === 0 && /PASS/.test(r.out), r.out.slice(-300));
+  // owner panel: Cancel upgrade
+  await send(owner, [[P(V2_ABI, owner).functions.cancel_upgrade, {}]]);
+  check('cancel closes the window', !Number(((await P(V2_ABI, owner).functions.get_upgrade()).result || {}).announced_at || 0));
+  r = await deployJs('reupload', contract, D.rpc, '--yes');
+  check('after cancel, reupload sends nothing', r.code !== 0 && /No upgrade is announced/.test(r.out));
+  check('the delay switch is still OFF', !((await P(V2_ABI, owner).functions.get_upgrade_delay()).result || {}).value);
+  // the pool still trades after all of it
+  const x = BigInt((await tok(B, trader).functions.balance_of({ owner: trader.address })).result?.value || 0);
+  await send(trader, [
+    [tok(A, trader).functions.approve, { owner: trader.address, spender: contract, value: (E8 / 10n).toString() }],
+    [P(V2_ABI, trader).functions.swap, { from: trader.address, token_in: A, token_out: B, amount_in: (E8 / 10n).toString(), min_out: '1' }]]);
+  check('a swap still pays out afterwards', BigInt((await tok(B, trader).functions.balance_of({ owner: trader.address })).result?.value || 0) > x);
+  fs.rmSync(tmp, { recursive: true, force: true });
+  console.log(`\nmainnet runbook rehearsal: ${failures ? failures + ' FAILED' : 'all steps passed'}`);
+  if (!process.env.KEEP_NODE) { try { new LocalKoinos().stopNode(); } catch (e) {} }
+  process.exit(failures ? 1 : 0);
+})().catch(e => { console.error('runbook rehearsal FAILED:', e.message || e); process.exit(1); });

@@ -136,10 +136,18 @@ test('STOP file stops all trading', async () => {
 test('live: emails when the best VHP buy needs more KOIN than the bot can spend', async () => {
   notes.length = 0;
   const chain = mockChain(undefined, { koin: 1000n * E8, vhp: 0n, mana: 1000n * E8 });
-  const bot = new Bot(cfg({ mode: 'live' }), { chain, dataDir: tmp(), notifier, signer: fakeSigner });
+  // vhp.alertEdgePct 0: the edge email is off, so this ~9.7% gap gets the plain top-up email
+  const bot = new Bot(cfg({ mode: 'live', vhp: { ...cfg().vhp, alertEdgePct: 0 } }), { chain, dataDir: tmp(), notifier, signer: fakeSigner });
   await bot.vhpCheck();
   assert.ok(notes.some(n => n.key === 'shortfall'), 'shortfall email queued');
   assert.strictEqual(bot.stats.buys, 1); // still buys what it can
+  // default (5% level): the same gap sends ONE email, the edge email with the top-up numbers, instead
+  notes.length = 0;
+  const chain2 = mockChain(undefined, { koin: 1000n * E8, vhp: 0n, mana: 1000n * E8 });
+  const bot2 = new Bot(cfg({ mode: 'live' }), { chain: chain2, dataDir: tmp(), notifier, signer: fakeSigner });
+  await bot2.vhpCheck();
+  assert.deepStrictEqual(notes.map(n => n.key).filter(k => k === 'shortfall' || k === 'vhp-edge'), ['vhp-edge']);
+  assert.strictEqual(bot2.stats.buys, 1);
 });
 
 test('mixed-venue loop: each segment passes on only its guaranteed minimum, and the loop still profits', () => {
@@ -263,9 +271,9 @@ test('remote pause: starts paused until the pause file is read; only the owner\'
   assert.strictEqual(bot.stats.buys, 0);
 });
 
-test('mana reserve: spendable keeps 5 KOIN of mana back for the next transactions', () => {
+test('mana reserve: spendable keeps 5 + one loop fee (20) + its own fees (10) of mana back for the next transactions', () => {
   const bot = new Bot(cfg(), { chain: mockChain(), dataDir: tmp(), notifier });
-  assert.strictEqual(bot.spendable({ koin: 1000n * E8, mana: 50n * E8 }), 45n * E8);
+  assert.strictEqual(bot.spendable({ koin: 1000n * E8, mana: 50n * E8 }), 15n * E8);
 });
 
 test('auto-claim: claims all pools with fees once they pass $5, then compounds non-KOIN pairs', async () => {
@@ -502,10 +510,19 @@ test('a loop split over KoinDX and our pool keeps its whole profit when priced f
 test('mana kept for VHP: loops only use mana above the reserve and pause at it; VHP buys can use it all', async () => {
   const bot = new Bot(cfg({ mode: 'live', vhpManaReserveKoin: 2000, reserveKoin: 100, manaReserveKoin: 5 }), { chain: mockChain(), dataDir: tmp(), notifier, signer: fakeSigner });
   const w = { koin: 4900n * E8, mana: 4250n * E8, vhp: 0n };
-  assert.strictEqual(bot.loopSpendable(w), (4250n - 2000n - 5n - 10n) * E8, 'loops: mana above the 2,000 reserve');
-  assert.strictEqual(bot.spendable(w), (4250n - 5n) * E8, 'VHP buys: everything');
+  assert.strictEqual(bot.loopSpendable(w), (4250n - 2000n - 5n - 20n) * E8, 'loops: mana above the 2,000 reserve');
+  assert.strictEqual(bot.spendable(w), (4250n - 5n - 30n) * E8, 'VHP buys: everything but the next fees');
   assert.strictEqual(bot.manaHeld({ koin: 4900n * E8, mana: 2010n * E8 }, 'Loops'), true, 'paused at the reserve');
   assert.strictEqual(bot.manaHeld({ koin: 4900n * E8, mana: 2100n * E8 }, 'Loops'), false, 'resumes once refilled');
+  // the hold is only what a VHP buy could spend: 139 KOIN with a 100 reserve -> 39; at or below the reserve -> none
+  assert.strictEqual(bot.vhpManaReserve({ koin: 139n * E8, mana: 1n * E8 }), 39n * E8);
+  assert.strictEqual(bot.vhpManaReserve({ koin: 100n * E8, mana: 1n * E8 }), 0n);
+  assert.strictEqual(bot.manaHeld({ koin: 100n * E8, mana: 30n * E8 }, 'Loops'), false, 'nothing to buy VHP with: loops are not held');
+  // with loops on, the 500 bankroll is not buyable either: 172 KOIN -> nothing to hold mana for
+  const lb = new Bot(cfg({ mode: 'live', vhpManaReserveKoin: 100, reserveKoin: 100, loops: { ...cfg().loops, enabled: true } }), { chain: mockChain(), dataDir: tmp(), notifier, signer: fakeSigner });
+  assert.strictEqual(lb.vhpManaReserve({ koin: 172n * E8, mana: 31n * E8 }), 0n);
+  assert.strictEqual(lb.manaHeld({ koin: 172n * E8, mana: 31n * E8 }, 'KOIN loops'), false);
+  assert.strictEqual(lb.vhpManaReserve({ koin: 650n * E8, mana: 31n * E8 }), 50n * E8);
 });
 
 test('a pool found on chain is announced once, not on every check', async () => {
@@ -617,4 +634,131 @@ test('notifications go to the status repo only, never the code repo (even if con
   n.fetch = async url => { urls.push(url); return { ok: true }; };
   await n.send('alert', 'k', 'title', 'body');
   assert.deepStrictEqual(urls, ['https://api.github.com/repos/bawcejawn/A-Few-Pools-status/dispatches']);
+});
+
+// VHP buys and KOIN loops compete for the same KOIN: extra VHP (vs burning) and extra KOIN count 1:1
+async function choiceRun(vhpGain, loopGain, loopStart = 'koin', loopsOver = {}) {
+  const bot = new Bot(cfg({ loops: { ...cfg().loops, enabled: true, ...loopsOver }, paper: { startKoin: 100000 } }), { chain: mockChain(), dataDir: tmp(), notifier });
+  const did = [];
+  bot.isPaused = async () => false; bot.sweepVhp = async () => {};
+  bot.vhpPlan = async () => (vhpGain == null ? null : { gain: BigInt(Math.round(vhpGain * 1e8)) });
+  bot.loopFind = async () => (loopGain == null ? null : { best: { l: { start: loopStart }, plan: { profit: BigInt(Math.round(loopGain * 1e8)) } } });
+  bot.vhpBuy = async () => { did.push('vhp'); };
+  bot.loopTrade = async (f) => { if (f.best) did.push('loop'); };
+  await bot.tick();
+  return did;
+}
+test('VHP buy vs loop: loops go first while they pay 1+ KOIN; below that the bigger gain goes first (1:1)', async () => {
+  assert.deepStrictEqual(await choiceRun(20, 12), ['loop'], 'a loop paying 1+ KOIN goes first even if the buy gains more: it gives the KOIN back');
+  assert.deepStrictEqual(await choiceRun(20, 12, 'koin', { loopsFirstMinKoin: 50 }), ['vhp', 'loop'], 'threshold is a setting');
+  assert.deepStrictEqual(await choiceRun(5, 0.5), ['vhp', 'loop'], 'small loop, bigger buy: buy first');
+  assert.deepStrictEqual(await choiceRun(0.2, 0.5), ['loop'], 'small loop, smaller buy: loop first (1:1)');
+  assert.deepStrictEqual(await choiceRun(5, null), ['vhp'], 'no paying loop: buy');
+  assert.deepStrictEqual(await choiceRun(null, 12), ['loop'], 'no buy: loop');
+  assert.deepStrictEqual(await choiceRun(5, 12, 'up'), ['vhp', 'loop'], 'UP loops do not use KOIN, so they do not hold the buy back');
+});
+
+test('loop float: while loops pay, VHP buys leave loops.floatKoin for loops (unless the VHP gap is very big); when loops are quiet, only the standing bankroll', async () => {
+  const mk = (loops, res) => new Bot(cfg({ loops: { ...cfg().loops, enabled: true, ...loops }, paper: { startKoin: 1500 } }), { chain: mockChain(res), dataDir: tmp(), notifier });
+  const quiet = await mk({}).vhpPlan(); // no loop has paid 1+ KOIN lately: only the 500 bankroll stays, the rest goes to VHP
+  assert.strictEqual(quiet.amountIn, 900n * E8);
+  assert.strictEqual((await mk({ bankrollKoin: 0 }).vhpPlan()).amountIn, 1400n * E8, 'no bankroll set: all to VHP');
+  const mkHot = (loops, res) => { const b = mk(loops, res); b.lastGoodLoopAt = Date.now(); return b; };
+  const p1 = await mkHot({}).vhpPlan(); // ~9.7% gap, loops paying: 1500 - 100 reserve - 1000 float
+  assert.strictEqual(p1.amountIn, 400n * E8);
+  const p2 = await mkHot({ floatKoin: 0 }).vhpPlan(); // no float: the 500 bankroll still stays
+  assert.strictEqual(p2.amountIn, 900n * E8);
+  const p3 = await mkHot({}, { a: 400000n * E8, b: 300000n * E8 }).vhpPlan(); // ~33% gap: float released, bankroll kept
+  assert.strictEqual(p3.amountIn, 900n * E8);
+  const p4 = await new Bot(cfg({ paper: { startKoin: 1500 } }), { chain: mockChain(), dataDir: tmp(), notifier }).vhpPlan(); // loops off: no float
+  assert.strictEqual(p4.amountIn, 1400n * E8);
+});
+
+
+test('out of mana for now: the loop is not parked and no other loop is tried this block', async () => {
+  const bot = new Bot(cfg({ mode: 'live', loops: { ...cfg().loops, enabled: true } }), { chain: mockChain(), dataDir: tmp(), notifier, signer: fakeSigner });
+  let tries = 0;
+  bot.sign = async () => { tries++; throw new Error('{"error":"insufficient pending account resources","code":104}'); };
+  bot.verified = async () => true;
+  bot.spendOp = async () => ({});
+  bot.chain.ownSwapOp = async () => ({});
+  const l = { start: 'koin', edges: [{ p: { id: 'p1' }, to: 'x' }, { p: { id: 'p2' }, to: 'koin' }] };
+  const best = { l, hops: [{ pool: 'p1' }, { pool: 'p2' }], reals: [], plan: { amountIn: 10n * E8, amountOut: 11n * E8, profit: E8, segs: [{ venue: 'koindx', hops: [{ pool: 'p1' }], tokens: ['koin', 'x', 'koin'], amountIn: 10n * E8, minOut: 11n * E8 }] } };
+  await bot.loopTrade({ best, known: () => true, c: bot.cfg.loops }, 0);
+  assert.strictEqual(tries, 1, 'one try, no burst through other loops');
+  assert.ok(!bot.badLoops || !bot.badLoops.size, 'loop not parked');
+  assert.ok(bot.manaShortUntil > Date.now());
+  assert.strictEqual(await bot.loopFind(0), null, 'loops wait a few blocks');
+});
+
+test('a KoinDX router swap never passes the same pool twice (split into two swaps instead)', () => {
+  const bot = new Bot(cfg({ loops: { ...cfg().loops, enabled: true } }), { chain: mockChain(), dataDir: tmp(), notifier });
+  const h = (pool, from, to) => ({ pool, from, to, rin: 100000n * E8, rout: 100000n * E8, venue: 'koindx', feeBps: 25 });
+  const plan = bot.planSegments([h('ku', 'koin', 'u'), h('ux', 'u', 'x'), h('xu', 'x', 'u'), h('ku', 'u', 'koin')], 10n * E8);
+  for (const sg of plan.segs) { const ids = sg.hops.map(x => x.pool); assert.strictEqual(new Set(ids).size, ids.length); }
+  assert.strictEqual(plan.segs.length, 2);
+});
+
+test('only the mempool "mana busy" refusal waits; a too-low mana ceiling still parks the loop', async () => {
+  const run = async (err) => {
+    const bot = new Bot(cfg({ mode: 'live', loops: { ...cfg().loops, enabled: true } }), { chain: mockChain(), dataDir: tmp(), notifier, signer: fakeSigner });
+    bot.sign = async () => { throw new Error(err); };
+    bot.verified = async () => true; bot.spendOp = async () => ({}); bot.loopCheck = async () => {};
+    const l = { start: 'koin', edges: [{ p: { id: 'p1' }, to: 'x' }, { p: { id: 'p2' }, to: 'koin' }] };
+    const best = { l, hops: [{ pool: 'p1' }, { pool: 'p2' }], reals: [], plan: { amountIn: E8, amountOut: 2n * E8, profit: E8, segs: [{ venue: 'koindx', hops: [{ pool: 'p1' }], tokens: ['koin', 'x', 'koin'], amountIn: E8, minOut: 2n * E8 }] } };
+    await bot.loopTrade({ best, known: () => true, c: bot.cfg.loops }, 0);
+    return bot.badLoops ? bot.badLoops.size : 0;
+  };
+  assert.strictEqual(await run('{"error":"insufficient pending account resources","code":104}'), 0);
+  assert.strictEqual(await run('insufficient rc'), 1);
+});
+
+test('a loop the bot is too small for is reported (log + email), with how much KOIN it needs', async () => {
+  const sent = [];
+  const n = { async send(kind, key, title, body) { sent.push({ kind, key, title, body }); return true }, dailyDue() { return null } };
+  const bot = new Bot(cfg({ mode: 'live', loops: { ...cfg().loops, enabled: true, alertExtraKoin: 10 } }), { chain: mockChain(), dataDir: tmp(), notifier: n, signer: fakeSigner });
+  bot.reportMissedLoop({ more: 250n * E8, need: 900n * E8, size: 1000n * E8, profit: 260n * E8, path: ['koin', '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG', 'koin'] });
+  assert.strictEqual(sent.length, 1);
+  assert.match(sent[0].title, /900 more KOIN for a \+250\.0 KOIN loop/);
+  bot.reportMissedLoop({ more: 2n * E8, need: 10n * E8, size: 20n * E8, profit: 3n * E8, path: ['koin', 'x', 'koin'] });
+  assert.strictEqual(sent.length, 1, 'small misses are not emailed');
+});
+
+test('after a VHP buy that spends all it can, an UP loop (fee mana only) still fits', () => {
+  const bot = new Bot(cfg({ vhpManaReserveKoin: 100 }), { chain: mockChain(), dataDir: tmp(), notifier });
+  const w = { koin: 297n * E8, mana: 177n * E8 };
+  const buy = bot.spendable(w);
+  const after = w.mana - buy - 5n * E8 /* buy fee, measured ~4.3 */ - 1n * E8 /* VHP send */;
+  assert.ok(after >= 25n * E8, 'mana left ' + after / E8);
+});
+
+test('results by period: 24 h / 7 d / 30 d / lifetime, KOIN loops and UP loops kept apart, other modes ignored', () => {
+  const dir = tmp();
+  const ago = d => new Date(Date.now() - d * 864e5).toISOString();
+  const rows = [
+    { t: ago(40), mode: 'live', kind: 'vhp-buy', koinIn: 100, vhpOut: 110, extraVhp: 10 },
+    { t: ago(10), mode: 'live', kind: 'loop', path: ['koin', 'x', 'koin'], profit: 5 },
+    { t: ago(3), mode: 'live', kind: 'loop', path: ['17t977jJZ7DYKPQsjqtStbpvmde1DditXW', 'koin', '17t977jJZ7DYKPQsjqtStbpvmde1DditXW'], profit: 2 },
+    { t: ago(0.5), mode: 'live', kind: 'vhp-buy', koinIn: 50, vhpOut: 52, extraVhp: 2 },
+    { t: ago(0.5), mode: 'paper', kind: 'loop', path: ['koin', 'x', 'koin'], profit: 999 },
+  ];
+  fs.writeFileSync(path.join(dir, 'ledger.jsonl'), rows.map(r => JSON.stringify(r)).join('\n') + '\n');
+  const bot = new Bot(cfg({ mode: 'live' }), { chain: mockChain(), dataDir: dir, notifier, signer: fakeSigner });
+  const p = bot.periodTotals();
+  assert.deepStrictEqual([p.d1.buys, p.d7.buys, p.d30.buys, p.all.buys], [1, 1, 1, 2]);
+  assert.strictEqual(p.all.extraVhp, 12);
+  assert.strictEqual(p.d30.loopProfitKoin, 5);
+  assert.strictEqual(p.d7.loopProfitKoin, 0);
+  assert.deepStrictEqual(p.d7.other, { '17t977jJZ7DYKPQsjqtStbpvmde1DditXW': { loops: 1, profit: 2 } });
+  assert.strictEqual(p.all.loopProfitKoin, 5, 'paper rows and UP profit are not counted as KOIN');
+  assert.strictEqual(p.since, rows[0].t);
+});
+
+test('step 2: loops also start from vETH, vUSDT and vUSDC by default; vUSDT/vUSDC are one 1:1 group', () => {
+  const bot = new Bot(cfg({ loops: { ...cfg().loops, enabled: true, starts: ['koin', '17t977jJZ7DYKPQsjqtStbpvmde1DditXW'] } }), { chain: mockChain(), dataDir: tmp(), notifier });
+  assert.deepStrictEqual(bot.loopStarts(), ['koin', '17t977jJZ7DYKPQsjqtStbpvmde1DditXW', '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG', '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh', '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj']);
+  const eq = bot.loopEquiv();
+  assert.strictEqual(eq.get('12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh'), eq.get('1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj'));
+  const off = new Bot(cfg({ loops: { ...cfg().loops, alsoStart: [] } }), { chain: mockChain(), dataDir: tmp(), notifier });
+  assert.deepStrictEqual(off.loopStarts(), ['koin']);
 });

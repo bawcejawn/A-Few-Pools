@@ -1,0 +1,44 @@
+# LESSONS.md - self-improvement log (how this harness gets better without drifting)
+
+## How it works (the rule-proposal flow)
+1. After every task, `/retro` asks three questions: what slowed me down or went wrong, what would have prevented it, and is it a one-off or a pattern.
+2. A pattern becomes a **PROPOSED** entry below (`### L-0xx`). Claude may write PROPOSED entries. Claude may NOT change anything else because of them.
+3. Carl reads them (the Retro chat prepares a short list, weekly or after 5 tasks). To approve one, Carl writes in chat: `APPROVE L-0xx` (to refuse: `REJECT L-0xx`; to change: tell Claude what to change, a new PROPOSED version is written).
+4. Only after Carl's `APPROVE`, Claude sets `Status: APPROVED`, adds the line `Approval: "<Carl's exact words>" - Carl, <YYYY-MM-DD>`, and copies the one-line rule into CLAUDE.md under "Approved rules" (Carl is asked by the editor to confirm that edit).
+5. `npm run check` fails if CLAUDE.md lists a rule id whose entry here is not APPROVED with a valid Approval line. Rules can be retired the same way (`RETIRE L-0xx`).
+6. Never approved, never active: PROPOSED rules are suggestions only. Hard rules in CLAUDE.md change only through a lesson that Carl signs with `APPROVE L-0xx` and then merges himself.
+Keep entries short. Target: CLAUDE.md stays under 120 lines; retire rules that no longer pay for their tokens.
+
+## Entry template (copy for each new lesson)
+### L-000 <short title>
+- Status: PROPOSED | APPROVED | REJECTED | RETIRED
+- Found: <date>, task <id>, chat/lane <x>
+- What happened: <one or two sentences, with evidence such as a file, test or error>
+- Proposed rule (one line): <imperative sentence>
+- Why it helps / cost: <what it prevents; tokens or time it adds>
+- Approval: <empty until Carl approves; then "APPROVE L-000" - Carl, YYYY-MM-DD>
+
+## Entries
+### L-001 Point to facts by section, not by a dated log entry
+- Status: APPROVED
+- Found: 2026-12-01, task T1.3, chat/lane COORD
+- What happened: CLAUDE.md ("see NOTES.md, 2026-11-25 line") and `.github/workflows/kit-watch.yml` ("see NOTES.md, 2026-11-26") pointed into the dated log; archiving the log broke both pointers, and both files are RED, so they could not be fixed in the same task.
+- Proposed rule (one line): When a file needs to cite a fact, put the fact in NOTES.md "Facts" (or the file itself) and point to that section, never to a dated log or PROGRESS.md line.
+- Why it helps / cost: keeps references valid when logs are archived; costs one extra line in NOTES.md "Facts" now and then.
+- Approval: "APPROVE L-001" - Carl, 2026-12-02
+
+### L-002 Claude opens PRs; Carl only merges
+- Status: APPROVED
+- Found: 2026-12-02, project chat, chat/lane COORD
+- What happened: Carl: "I thought we built a harness so i wouldnt be involved much at all ... Copy and paste and this back and forth isnt ideal and is slow." Hard rule 1 made Claude hand Carl PowerShell push lines for every change, and branches got stranded on his PC (e.g. `chore/tick-carl-tasks` had no PR). Carl picked "Yes, Claude opens PRs; I merge" on 2026-12-02. `main` is protected (PR + 5 green checks), so a pushed branch cannot reach the live site without Carl's merge.
+- Proposed rule (one line): Push only to `claude/*` branches and open PRs to `main`; never push `main`, force-push, merge/close/delete PRs or branches, or touch `bot-control`, `bot-status`, `stats`, `holders-state`. RED changes need the reviewer subagent and Carl's OK before merge. (Replaces hard rule 1; `.claude/settings.json` allows `git push` to `claude/*` and `gh pr create`, keeps merge/close/delete/keys/deploy/bot denied.)
+- Why it helps / cost: Carl only clicks Merge on a PR link; no copy-paste, no stranded branches. Cost: unreviewed branches become public on GitHub (no secrets ever go in them; secret scanning + push protection are on).
+- Approval: "APPROVE L-002" - Carl, 2026-12-02
+
+### L-003 Test bot rules together, not one at a time
+- Status: PROPOSED
+- Found: 2026-12-02, task T2.2, thread "Fix gaps found in the repo review"
+- What happened: bot PRs #36-#48 each tested their own rule (loops first, float, bankroll, mana hold) and all passed, but the mana hold still ignored the loop float, so loops paused while paying (PR #57). Only a test that ran vhpPlan and the mana hold on the same numbers found it.
+- Proposed rule (one line): When a bot change touches how KOIN or mana is kept, split or spent, add a case to `bot/test/rules-interaction.test.js` that checks the new rule against the others on the same numbers.
+- Why it helps / cost: catches rule clashes before they reach the live bot; costs one test case per such change.
+- Approval:

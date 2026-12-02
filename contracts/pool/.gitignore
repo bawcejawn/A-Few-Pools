@@ -10,4 +10,7 @@ build/release/*
 !build/pool-abi.json
 pool-contract.key
 testnet-keys.json
+practice-keys.json
+practice-state.json
 testnet-state.json
+ci-*.json

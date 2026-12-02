@@ -6,6 +6,7 @@
     ['vhp.html', 'VHP chart'],
     ['holders.html', 'Holders'],
     ['tokens.html', 'Tokens'],
+    ['explorer.html', 'Explorer'],
     ['bot.html', 'Bot'],
     ['terms.html', 'Terms'],
   ];
@@ -42,40 +43,62 @@
     `<a href="${h === 'index.html' ? './' : h}"${h === here || (here === '' && h === 'index.html') ? ' aria-current="page"' : ''}>${t}</a>`).join('')}</div>`;
   document.body.insertBefore(nav, document.body.firstChild);
 
-  // Wallet button, top right. On the Pools page it drives the page's own connect buttons; elsewhere it links to Pools.
+  // Wallet button, top right, on every page. It shows the connected Koinos and Ethereum addresses. On the Pools page
+  // it drives the page's own connect buttons; on the VHP page Kondor connects in place; elsewhere a choice opens the
+  // Pools page and starts that wallet there (./?connect=...), so you only pick once.
   const w = document.createElement('div'); w.className = 'navW'; nav.appendChild(w);
   const homeHere = here === 'index.html' || here === '';
-  if (!homeHere) w.innerHTML = '<a href="./" title="Connect on the Pools page"><span class="d"></span>Connect wallet</a>';
-  else {
-    w.innerHTML = '<button type="button" aria-haspopup="true" aria-expanded="false"><span class="d"></span><span class="t">Connect wallet</span></button>'
-      + '<div class="menu" role="menu" hidden><button type="button" data-k="wConnect" role="menuitem">Kondor<small>Browser extension</small></button>'
-      + '<button type="button" data-k="wConnectWC" role="menuitem">Phone wallet<small>Koin Vault and others, via WalletConnect</small></button>'
-      + '<button type="button" data-k="mm" role="menuitem" hidden>MetaMask<small>Ethereum swaps through Uniswap</small></button>'
-      + '<button type="button" data-k="wDisconnect" role="menuitem" hidden>Disconnect Koinos wallet</button></div>';
+  const vhpHere = here === 'vhp.html';
+  const sh = a => a.slice(0, 5) + '…' + a.slice(-4);
+  w.innerHTML = '<button type="button" aria-haspopup="true" aria-expanded="false"><span class="d"></span><span class="t">Connect wallet</span></button>'
+    + '<div class="menu" role="menu" hidden><div class="mConn" hidden></div>'
+    + '<button type="button" data-k="wConnect" data-go="kondor" role="menuitem">Kondor<small>Browser extension</small></button>'
+    + '<button type="button" data-k="wConnectKV" data-go="vault" role="menuitem">KOIN Vault<small>Phone wallet with passkey approval</small></button>'
+    + '<button type="button" data-k="wConnectWC" data-go="wc" role="menuitem">WalletConnect<small>Koinos WalletConnect wallets, e.g. Portal</small></button>'
+    + '<button type="button" data-k="mm" data-go="mm" role="menuitem">MetaMask<small>Ethereum swaps through Uniswap</small></button>'
+    + '<button type="button" data-k="wDisconnect" role="menuitem" hidden>Disconnect Koinos wallet</button>'
+    + '<button type="button" data-k="mmOff" role="menuitem" hidden>Disconnect MetaMask</button></div>';
+  {
     const b = w.querySelector('button'), m = w.querySelector('.menu');
     const open = v => { m.hidden = !v; b.setAttribute('aria-expanded', String(v)); };
     b.onclick = e => { e.stopPropagation(); open(m.hidden); };
-    m.onclick = e => { const k = e.target.closest('[data-k]'); if (!k) return; open(false);
-      if (k.dataset.k === 'mm') { window.dispatchEvent(new CustomEvent('afp:metamask')); return; }
-      const el = document.getElementById(k.dataset.k); if (el) el.click(); };
+    m.onclick = e => {
+      const k = e.target.closest('[data-k]'); if (!k) return; open(false);
+      const key = k.dataset.k;
+      if (homeHere) {
+        if (key === 'mm') return window.dispatchEvent(new CustomEvent('afp:metamask'));
+        if (key === 'mmOff') return window.dispatchEvent(new CustomEvent('afp:eth-disconnect'));
+        const el = document.getElementById(key); if (el) el.click(); return;
+      }
+      if (vhpHere && key === 'wConnect' && window.KW) return window.KW.guarded(window.KW.connect)();
+      if (vhpHere && key === 'wDisconnect' && window.KW && window.KW.disconnect) return window.KW.disconnect();
+      if (key === 'wDisconnect') { try { localStorage.removeItem('kc-wallet'); } catch (err) {} KA = null; return paintW(); }
+      if (k.dataset.go) location.href = './?connect=' + k.dataset.go;
+    };
     document.addEventListener('click', () => open(false));
     document.addEventListener('keydown', e => { if (e.key === 'Escape') open(false); });
-    let KA = null, EA = null;
-    const mmItem = m.querySelector('[data-k=mm]');
-    window.addEventListener('afp:eth-ready', () => { mmItem.hidden = false; });
+    let KA = null, EA = null, NET = 'koinos';
+    if (!homeHere) { try { KA = localStorage.getItem('kc-wallet'); } catch (e) {} } // last Koinos wallet used on this browser
     window.addEventListener('afp:eth', e => { EA = (e.detail && e.detail.address) || null; paintW(); });
     window.addEventListener('afp:wallet', e => { KA = (e.detail && e.detail.address) || null; paintW(); });
+    window.addEventListener('afp:net-shown', e => { NET = e.detail; paintW(); });
     function paintW() {
-      const a = KA || EA;
+      const a = NET === 'ethereum' ? (EA || KA) : (KA || EA);
       w.classList.toggle('on', !!a);
-      w.querySelector('.t').textContent = a ? a.slice(0, 5) + '…' + a.slice(-4) : 'Connect wallet';
-      b.title = a || '';
+      w.querySelector('.t').textContent = a ? (KA && EA ? sh(a) + ' +1' : sh(a)) : 'Connect wallet';
+      b.title = [KA && 'Koinos ' + KA, EA && 'Ethereum ' + EA].filter(Boolean).join('\n');
+      const conn = m.querySelector('.mConn');
+      conn.hidden = !KA && !EA;
+      conn.innerHTML = (KA ? `<div><span>Koinos</span><b>${sh(KA)}</b></div>` : '') + (EA ? `<div><span>Ethereum</span><b>${sh(EA)}</b></div>` : '');
       m.querySelector('[data-k=wConnect]').hidden = !!KA;
-      const wc = document.getElementById('wConnectWC');
+      const wc = homeHere && document.getElementById('wConnectWC');
       m.querySelector('[data-k=wConnectWC]').hidden = !!KA || !!(wc && wc.hidden);
+      m.querySelector('[data-k=wConnectKV]').hidden = !!KA;
       m.querySelector('[data-k=wDisconnect]').hidden = !KA;
-      mmItem.querySelector('small').textContent = EA ? 'Connected ' + EA.slice(0, 6) + '…' + EA.slice(-4) : 'Ethereum swaps through Uniswap';
+      m.querySelector('[data-k=mm]').hidden = !!EA;
+      m.querySelector('[data-k=mmOff]').hidden = !EA || !homeHere;
     }
+    paintW();
   }
 
   const foot = document.createElement('footer');

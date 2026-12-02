@@ -77,7 +77,7 @@
         // block or two behind (or a failed request) can briefly say a new pool doesn't exist: keep what we saw.
         if (!r || !r.exists) return SEEN[key] || null;
         let A = byId(r.token_a).sym, B = byId(r.token_b).sym;
-        let p = { A, B, ra: big(r.reserve_a), rb: big(r.reserve_b), fee: +r.fee_bps, total: big(r.total_shares), ofA: big(r.owner_fees_a), ofB: big(r.owner_fees_b), mine: 0n };
+        let p = { A, B, ra: big(r.reserve_a), rb: big(r.reserve_b), fee: +r.fee_bps, os: r.owner_share_bps === undefined ? 1000 : +r.owner_share_bps, total: big(r.total_shares), ofA: big(r.owner_fees_a), ofB: big(r.owner_fees_b), mine: 0n };
         // show pairs the same way round everywhere: KOIN first, stablecoins last (the contract itself
         // orders tokens by address; every call passes the tokens explicitly, so this is display only)
         if (rank(B) < rank(A)) { p = { ...p, A: B, B: A, ra: p.rb, rb: p.ra, ofA: p.ofB, ofB: p.ofA }; A = p.A; B = p.B; }
@@ -112,7 +112,15 @@
   async function loadOwner() {
     try { OWNER = pool ? (await pool.functions.get_owner()).result?.value || null : null; } catch (e) { OWNER = null; }
     try { FEES = pool ? (await pool.functions.get_fee_settings()).result || {} : {}; } catch (e) { FEES = {}; }
+    // v2 owner controls: only a v2 contract answers these (on v1 the calls fail and the controls stay hidden)
+    if (pool && OWNER && W.address === OWNER) {
+      try {
+        const [d, pz, u] = await Promise.all([pool.functions.get_upgrade_delay(), pool.functions.get_paused(), pool.functions.get_upgrade()]);
+        V2 = { delay: !!(d.result || {}).value, paused: !!(pz.result || {}).value, up: u.result || {} };
+      } catch (e) { V2 = null; }
+    }
   }
+  let V2 = null;
   async function loadBalances() {
     if (!W.address) return;
     // each balance on its own, two tries; a failed read keeps the last known value instead of blanking the rest
@@ -213,29 +221,94 @@
   }
 
   // ---------- render ----------
+
+  // ---------- 24-hour volume: the contract's own swap events from the last 24 hours, valued in USD ----------
+  let VOL = null; // { 'idA/idB' (sorted): { usd, n } }, or null until the first read
+  const pairKey = (a, b) => [a, b].sort().join('/');
+  async function txTimes(ids) {
+    const blockOf = {}, ts = {};
+    for (let i = 0; i < ids.length; i += 50) {
+      const r = await provider.call('transaction_store.get_transactions_by_id', { transaction_ids: ids.slice(i, i + 50) });
+      (r.transactions || []).forEach((t, k) => { blockOf[(t.transaction && t.transaction.id) || ids[i + k]] = (t.containing_blocks || [])[0]; });
+    }
+    const bids = [...new Set(Object.values(blockOf).filter(Boolean))];
+    for (let i = 0; i < bids.length; i += 50) {
+      const r = await provider.call('block_store.get_blocks_by_id', { block_ids: bids.slice(i, i + 50), return_block: true, return_receipt: false });
+      for (const b of r.block_items || []) ts[b.block_id] = Number((b.block && b.block.header && b.block.header.timestamp) || 0);
+    }
+    const out = {}; for (const id of ids) out[id] = ts[blockOf[id]] || 0; return out;
+  }
+  async function loadVolume() {
+    if (!CONTRACT) return;
+    const cutoff = Date.now() - 864e5, swaps = [];
+    let seq = null;
+    for (let page = 0; page < 10; page++) { // newest first, 500 at a time, until we pass 24 hours ago
+      const params = { address: CONTRACT, limit: 500, ascending: false, irreversible: false };
+      if (seq != null) params.seq_num = String(seq);
+      const r = await provider.call('account_history.get_account_history', params);
+      const vals = (r && r.values) || [];
+      for (const v of vals) for (const e of ((v.trx && v.trx.receipt && v.trx.receipt.events) || [])) {
+        if (e.source !== CONTRACT || e.name !== 'pool.swap_event') continue;
+        const d = pb(b64(e.data));
+        if (d[2] && d[3]) swaps.push({ id: v.trx.transaction.id, a: utils.encodeBase58(d[2]), b: utils.encodeBase58(d[3]), amt: BigInt(d[4] || 0n), out: BigInt(d[5] || 0n) });
+      }
+      if (vals.length < 500) break;
+      const oldest = vals.reduce((m, v) => (+v.seq_num < +m.seq_num ? v : m), vals[0]);
+      if (oldest.trx) { const t = (await txTimes([oldest.trx.transaction.id]))[oldest.trx.transaction.id]; if (t && t < cutoff) break; }
+      seq = +oldest.seq_num - 1; if (seq < 0) break;
+    }
+    const times = swaps.length ? await txTimes([...new Set(swaps.map(x => x.id))]) : {};
+    const vol = {};
+    for (const x of swaps) {
+      if (!(times[x.id] >= cutoff)) continue;
+      const ti = byId(x.a), to = byId(x.b), k = pairKey(x.a, x.b);
+      const v = vol[k] = vol[k] || { usd: 0, n: 0 };
+      // valued at today's price of the token going in, or of the token coming out if the first has no price
+      const vin = ti ? fromRaw(x.amt, ti.dec) * pxOf(ti.sym) : 0, vout = to ? fromRaw(x.out, to.dec) * pxOf(to.sym) : 0;
+      v.n++; v.usd += vin || vout;
+    }
+    VOL = vol; renderPools();
+  }
+  const volOf = p => (VOL ? VOL[pairKey(T[p.A].id, T[p.B].id)] || { usd: 0, n: 0 } : null);
+  // pools table order: largest liquidity first; click Liquidity / Volume / Your share (or pick on a phone) to change it
+  let SORT = { key: 'liq', dir: -1 };
+  const sortVal = { liq: p => poolUsd(p), vol: p => { const v = volOf(p); return v ? v.usd : 0; }, share: p => (p.total ? Number(p.mine) / Number(p.total) : 0) };
+  function paintSort() {
+    document.querySelectorAll('#list th[data-sort]').forEach(th => {
+      const on = th.dataset.sort === SORT.key;
+      th.setAttribute('aria-sort', on ? (SORT.dir < 0 ? 'descending' : 'ascending') : 'none');
+      th.querySelector('.arr').textContent = on ? (SORT.dir < 0 ? '▼' : '▲') : '';
+    });
+    if ($('pSort')) $('pSort').value = SORT.key;
+  }
   function renderPools() {
     const body = $('pBody');
     if (!CONTRACT) {
-      body.innerHTML = CFG.pairs.slice(0, 5).map(([a, b]) => `<tr><td>${a} / ${b}</td><td><span class="feeTag">${a === 'KOIN' ? '3%' : '1%'}</span></td><td colspan="5" class="mute">planned</td></tr>`).join('');
+      body.innerHTML = CFG.pairs.slice(0, 5).map(([a, b]) => `<tr><td>${a} / ${b}</td><td><span class="feeTag">${a === 'KOIN' ? '3%' : '1%'}</span></td><td colspan="6" class="mute">planned</td></tr>`).join('');
       return;
     }
-    if (!POOLS.length) { body.innerHTML = `<tr><td colspan="7" class="empty">${LOADED ? 'No pools yet.' : 'Loading pools…'}</td></tr>`; return; }
-    body.innerHTML = POOLS.map(p => {
+    if (!POOLS.length) { body.innerHTML = `<tr><td colspan="8" class="empty">${LOADED ? 'No pools yet.' : 'Loading pools…'}</td></tr>`; return; }
+    const by = sortVal[SORT.key];
+    const list = POOLS.slice().sort((x, y) => (by(y) - by(x)) * -SORT.dir || poolUsd(y) - poolUsd(x));
+    paintSort();
+    body.innerHTML = list.map(p => {
       const share = p.total ? Number(p.mine) / Number(p.total) * 100 : 0;
       const price = p.ra ? fromRaw(p.rb, T[p.B].dec) / fromRaw(p.ra, T[p.A].dec) : 0;
       return `<tr><td>${p.A} / ${p.B}</td><td><span class="feeTag">${p.fee / 100}%</span></td>
         <td>${fmt(fromRaw(p.ra, T[p.A].dec), 4)} ${p.A} · ${fmt(fromRaw(p.rb, T[p.B].dec), 4)} ${p.B}</td>
         <td>${price && price < 0.001 ? `1 ${p.B} = ${fmt(1 / price, 4)} ${p.A}` : `1 ${p.A} = ${fmt(price, price < 1 ? 8 : 4)} ${p.B}`}</td><td>${usd(poolUsd(p))}</td>
+        <td>${(v => (v == null ? '…' : !v.n ? '$0' : v.usd ? usd(v.usd) : '—'))(volOf(p))}</td>
         <td>${p.mine ? fmt(share, 2) + '%' : '—'}</td>
         <td class="actCell"><span class="poolActs"><button type="button" class="go" data-pool-act="trade" data-a="${esc(p.A)}" data-b="${esc(p.B)}">Trade</button><button type="button" data-pool-act="add" data-a="${esc(p.A)}" data-b="${esc(p.B)}">Add liquidity</button></span></td></tr>`;
     }).join('');
     $('sPools').textContent = String(POOLS.length);
     $('sTvl').textContent = usd(POOLS.reduce((a, p) => a + poolUsd(p), 0));
+    if ($('sVol')) $('sVol').textContent = VOL ? usd(Object.values(VOL).reduce((a, v) => a + v.usd, 0)) : '—';
   }
   function renderWallet() {
     const on = !!W.address;
     $('wBtns').hidden = on; $('wInfo').hidden = !on;
-    $('wVia').textContent = on && viaWC(W.address) ? 'phone wallet' : '';
+    $('wVia').textContent = on && viaKV(W.address) ? 'KOIN Vault' : on && viaWC(W.address) ? 'phone wallet' : '';
     if (on) {
       $('wAddr').textContent = short(W.address); $('wAddr').title = W.address;
       renderPick(W.address);
@@ -269,8 +342,45 @@
     if (!(await review({ title: 'Let the bot auto-claim fees', intro: 'The bot will claim the owner fees and can only send them to this same address. You can change or turn this off any time.', rows: [['Collector', short(a)], ['Fees go to', short(a)]] }))) return;
     await send([await op(pool, 'set_fee_settings', { fee_to: a, collector: a })], 'Set auto-claim to ' + short(a));
   }
+  function renderV2() {
+    $('v2Box').hidden = !V2; if (!V2) return;
+    const keep = $('pfPool').value;
+    const html = POOLS.map(p => `<option value="${p.A}/${p.B}">${p.A}/${p.B} · now ${p.fee / 100}% fee, owner ${(p.os ?? 1000) / 100}% of it</option>`).join('');
+    if ($('pfPool').dataset.h !== html) { $('pfPool').innerHTML = html; $('pfPool').dataset.h = html; if (keep) $('pfPool').value = keep; }
+    $('pzNow').textContent = V2.paused ? 'PAUSED: swaps and deposits are stopped; withdrawals still work.' : 'Running normally.';
+    $('pzGo').textContent = V2.paused ? 'Resume swaps and deposits' : 'Pause swaps and deposits';
+    const t = x => new Date(Number(x)).toLocaleString();
+    const a = Number(V2.up.announced_at || 0), now = Date.now();
+    $('upNow').textContent = (V2.delay ? '48-hour delay: ON. ' : '48-hour delay: OFF (you can switch it on later; it is one way). ')
+      + (!a ? 'No upgrade announced.' : now > Number(V2.up.allowed_until) ? 'The last announcement has expired.' : `Upgrade announced: the contract key may upload from ${t(V2.up.allowed_from)} until ${t(V2.up.allowed_until)}.`);
+    $('upCancel').disabled = !a;
+  }
+  // set_pool_fees: fee 0.01%-3%, owner cut 0-20% of the fee (the contract enforces the same caps)
+  async function doPoolFees() {
+    const [a, b] = ($('pfPool').value || '').split('/'); const p = findPool(a, b);
+    if (!p) throw new Error('Pick a pool.');
+    const num = id => parseFloat(String($(id).value).replace(',', '.'));
+    const fee = Math.round(num('pfFee') * 100), os = Math.round(num('pfOwner') * 100);
+    if (!(fee >= 1 && fee <= 300)) throw new Error('The pool fee must be between 0.01% and 3%.');
+    if (!(os >= 0 && os <= 2000)) throw new Error('The owner cut must be between 0% and 20% of the fee.');
+    if (!(await review({ title: `Change the fees of ${a}/${b}`, intro: 'Takes effect from the next trade. You can change it again any time, within the caps.', rows: [['Pool fee', `${p.fee / 100}% → ${fee / 100}%`], ['Owner cut of the fee', `${(p.os ?? 1000) / 100}% → ${os / 100}%`], ['LPs earn', `${+(fee / 100 * (1 - os / 10000)).toFixed(4)}% of every trade`]] }))) return;
+    await send([await op(pool, 'set_pool_fees', { token_a: T[p.A].id, token_b: T[p.B].id, fee_bps: fee, owner_share_bps: os })], `Set fees ${a}/${b} to ${fee / 100}% / ${os / 100}%`);
+  }
+  async function doPause() {
+    const on = !((await pool.functions.get_paused()).result || {}).value; // from the chain, not the last refresh
+    if (!(await review({ title: on ? 'Pause swaps and deposits' : 'Resume swaps and deposits', intro: on ? 'Every pool stops swaps and deposits. Withdrawals keep working. Resume any time.' : 'Swaps and deposits start again in every pool.', rows: [['Contract', short(CONTRACT)]] }))) return;
+    await send([await op(pool, 'set_paused', { value: on })], on ? 'Pause pools' : 'Resume pools');
+  }
+  async function doAnnounce() {
+    if (!(await review({ title: 'Announce a code upgrade', intro: V2.delay ? 'Public and on-chain. The contract key can upload new code from 48 hours after this, for 7 days.' : 'Public and on-chain. The contract key can upload new code from now, for 24 hours. Press "Cancel upgrade" after the upload.', rows: [['Contract', short(CONTRACT)]], warn: 'Only do this when you are about to upgrade (Claude gives you the steps).' }))) return;
+    await send([await op(pool, 'announce_upgrade', {})], 'Announce upgrade');
+  }
+  async function doCancelUp() {
+    if (!(await review({ title: 'Cancel the announced upgrade', intro: 'Closes the upload window. No upload is possible until the next announcement.', rows: [['Contract', short(CONTRACT)]] }))) return;
+    await send([await op(pool, 'cancel_upgrade', {})], 'Cancel upgrade');
+  }
   function renderFees() {
-    renderFeeSettings();
+    renderFeeSettings(); renderV2();
     const rows = POOLS.filter(p => p.ofA || p.ofB);
     $('feeBody').innerHTML = rows.length ? rows.map(p => `<tr><td>${p.A}/${p.B}</td><td>${fmt(fromRaw(p.ofA, T[p.A].dec), 6)} ${p.A} · ${fmt(fromRaw(p.ofB, T[p.B].dec), 6)} ${p.B}</td><td><button class="btn small" data-claim="${p.A}/${p.B}">Claim</button></td></tr>`).join('')
       : '<tr><td class="empty">No fees waiting yet.</td></tr>';
@@ -282,12 +392,15 @@
   const isqrt = n => { if (n < 2n) return n; let x = n, y = (x + 1n) / 2n; while (y < x) { x = y; y = (x + n / x) / 2n; } return x; };
   const firstShares = (a, b) => { const r = isqrt(a * b); return r > 1000n ? r - 1000n : 0n; };
   const selPool = () => { const [a, b] = ($('lPool').value || '/').split('/'); return findPool(a, b); };
+  let LEDIT = 'a'; // which amount you typed last; the other one is worked out from it
   function addState() {
     const p = selPool(); if (!p) return null;
-    let a = toRaw($('lA').value, T[p.A].dec), b;
+    let a = toRaw($('lA').value, T[p.A].dec), b = toRaw($('lB').value, T[p.B].dec);
     const first = p.total === 0n;
-    if (first) b = toRaw($('lB').value, T[p.B].dec);
-    else { b = p.ra ? a * p.rb / p.ra : 0n; }
+    if (!first) {
+      if (LEDIT === 'b') a = p.rb ? b * p.ra / p.rb : 0n; // typed the second token: match the first to the pool ratio
+      else b = p.ra ? a * p.rb / p.ra : 0n;
+    }
     const minted = first ? firstShares(a, b) : (() => { const sA = a * p.total / p.ra, sB = b * p.total / p.rb; return sA < sB ? sA : sB; })();
     // first deposit: exactly what an EMPTY pool mints (sqrt(a*b) - 1000). If someone deposits first, far fewer
     // shares would be minted and the transaction cancels instead of filling at their price.
@@ -303,13 +416,23 @@
     const s = addState();
     const go = $('lGo');
     if (!CONTRACT || !s) { go.textContent = CONTRACT ? 'Choose a pool' : 'Opening soon'; go.disabled = true; return; }
-    $('lB').readOnly = !s.first;
-    if (!s.first) $('lB').value = s.b ? String(fromRaw(s.b, T[s.p.B].dec)) : '';
+    $('lB').readOnly = false;
+    const show = (raw, sym) => (raw ? String(fromRaw(raw, T[sym].dec)) : '');
+    if (!s.first) { // fill the box you didn't type in
+      if (LEDIT === 'b') { if (document.activeElement !== $('lA')) $('lA').value = $('lB').value ? show(s.a, s.p.A) : ''; }
+      else if (document.activeElement !== $('lB')) $('lB').value = $('lA').value ? show(s.b, s.p.B) : '';
+    }
     const pa = MARKET[s.p.A], pb = MARKET[s.p.B];
-    if (s.first && pa && pb && document.activeElement !== $('lB') && $('lA').value) {
+    if (s.first && pa && pb) {
       // first deposit: fill the other side at the KoinDX market price
-      const v = (parseFloat($('lA').value) * pa / pb).toFixed(T[s.p.B].dec).replace(/\.?0+$/, '');
-      if (v !== $('lB').value) { $('lB').value = v; return renderAdd(); }
+      const fix = (x, d) => x.toFixed(d).replace(/\.?0+$/, '');
+      if (LEDIT === 'a' && document.activeElement !== $('lB') && $('lA').value) {
+        const v = fix(parseFloat($('lA').value) * pa / pb, T[s.p.B].dec);
+        if (v !== $('lB').value) { $('lB').value = v; return renderAdd(); }
+      } else if (LEDIT === 'b' && document.activeElement !== $('lA') && $('lB').value) {
+        const v = fix(parseFloat($('lB').value) * pb / pa, T[s.p.A].dec);
+        if (v !== $('lA').value) { $('lA').value = v; return renderAdd(); }
+      }
     }
     const usdA = s.a && pa ? fromRaw(s.a, T[s.p.A].dec) * pa : 0, usdB = s.b && pb ? fromRaw(s.b, T[s.p.B].dec) * pb : 0;
     $('lBNote').textContent = s.first
@@ -319,7 +442,7 @@
     $('lABal').textContent = W.address ? `Balance: ${fmt(fromRaw(W.bal[s.p.A] || 0n, T[s.p.A].dec), 6)}` : '';
     $('lBBal').textContent = W.address ? `Balance: ${fmt(fromRaw(W.bal[s.p.B] || 0n, T[s.p.B].dec), 6)}` : '';
     const share = s.minted && s.p.total ? Number(s.minted) / Number(s.p.total + s.minted) * 100 : (s.first ? 100 : 0);
-    $('lInfo').innerHTML = s.a && s.b ? `<span>Your share of the pool</span><b>${fmt(share, 2)}%</b><span>Fee you earn on</span><b>${s.p.fee / 100 * 0.9}% of every trade (pool fee minus the 10% owner share), shared by LPs</b>` : '';
+    $('lInfo').innerHTML = s.a && s.b ? `<span>Your share of the pool</span><b>${fmt(share, 2)}%</b><span>LP fee share on</span><b>${+(s.p.fee / 100 * (1 - (s.p.os ?? 1000) / 10000)).toFixed(4)}% of every trade (pool fee minus the ${(s.p.os ?? 1000) / 100}% owner share), shared by LPs</b>` : '';
     let label = 'Add liquidity', ok = true;
     if (!s.a || !s.b) { label = 'Enter amounts'; ok = false; }
     else if (s.first && !s.minShares) { label = 'First deposit too small'; ok = false; }
@@ -366,8 +489,8 @@
     const q = quote(p, inSym, sIn);
     const k = 10000n - slipBps();
     const minOut = q.out * k / 10000n;
-    // pool after the swap: input side gains the swap minus the 10% owner share of the fee, output side loses q.out
-    const ownerFee = q.fee * 1000n / 10000n;
+    // pool after the swap: input side gains the swap minus the owner share of the fee, output side loses q.out
+    const ownerFee = q.fee * BigInt(p.os ?? 1000) / 10000n;
     const rin2 = rin + sIn - ownerFee, rout2 = rout - q.out;
     const keep = X - sIn;
     const sh1 = keep * p.total / rin2, sh2 = minOut * p.total / rout2;
@@ -453,10 +576,10 @@
     const ex = (await pool.functions.get_pool({ token_a: A.id, token_b: B.id })).result;
     if (ex && ex.exists) throw new Error(`A ${A.sym}/${B.sym} pool already exists (${(+ex.fee_bps) / 100}%).`);
     const isNew = t => !window.POOLS_CONFIG.tokens.some(k => k.id === t.id);
-    const rows = [['Pool', `${A.sym} / ${B.sym}`], ['Fee', `${fee / 100}% (owner gets 10% of it)`]];
+    const rows = [['Pool', `${A.sym} / ${B.sym}`], ['Fee', `${fee / 100}% (owner gets 10% of it; you can change both later in "Pool fees")`]];
     for (const t of [A, B]) rows.push([t.sym, `${t.name && t.name !== t.sym ? esc(t.name) + ' · ' : ''}${t.dec} decimals · ${t.id}`]);
     const unknown = [A, B].filter(isNew);
-    const warn = 'The fee is permanent.' + (unknown.length ? ` Check ${unknown.map(t => t.sym).join(' and ')} on koinosscan.com first: a token's own code runs on every swap and deposit, and anyone can make a token with any name.` : '');
+    const warn = 'The fee can be changed later, up to 3%.' + (unknown.length ? ` Check ${unknown.map(t => t.sym).join(' and ')} on koinosscan.com first: a token's own code runs on every swap and deposit, and anyone can make a token with any name.` : '');
     const amtA = toRaw($('cAmtA').value, A.dec), amtB = toRaw($('cAmtB').value, B.dec);
     if (!amtA || !amtB) throw new Error('Enter the first deposit for both tokens: the pool is created and filled in one transaction.');
     const minShares = firstShares(amtA, amtB);
@@ -524,7 +647,7 @@
     await useAccount(accounts[accounts.length - 1].address);
     toast(list.length > 1 ? `${list.length} accounts shared. Pick one from the list at the top.` : 'Wallet connected: ' + short(W.address), 'ok');
   }
-  // ---- WalletConnect: Koinos phone wallets (e.g. Koin Vault) by QR code. The library (1.4 MB) loads only when picked.
+  // ---- WalletConnect: Koinos WalletConnect wallets (e.g. Portal) by QR code. The library (1.4 MB) loads only when picked.
   let WC = null;
   const WC_LIB = 'vendor/walletconnect-koinos-0.1.4.min.js';
   async function wcClient() {
@@ -534,7 +657,7 @@
       const base = location.origin + location.pathname.replace(/[^/]*$/, '');
       WC = new window.WalletConnectKoinos.WebWalletConnectKoinos({
         projectId: CFG.walletConnectProjectId,
-        metadata: { name: 'A Few Pools', description: 'Swap and earn fees on Koinos', url: base, icons: [base + 'img/logo-512.png'] },
+        metadata: { name: 'A Few Pools', description: 'Swap and provide liquidity on Koinos', url: base, icons: [base + 'img/logo-512.png'] },
         modalOptions: { explorerRecommendedWalletIds: 'NONE', enableExplorer: false },
       }, { autoDisconnect: false });
     }
@@ -543,7 +666,7 @@
   async function connectWC() {
     if (!(window.TermsGate && await window.TermsGate.connect())) return;
     const wc = await wcClient(), { ChainIds, Methods } = window.WalletConnectKoinos;
-    toast('Scan the QR code with your Koinos phone wallet (Koin Vault or another WalletConnect wallet).', 'info', 10000);
+    toast('Scan the QR code with a Koinos WalletConnect wallet (for example Portal). For KOIN Vault, use the KOIN Vault option.', 'info', 10000);
     const accts = await wc.connect([ChainIds.Mainnet], [Methods.SignAndSendTransaction, Methods.SignTransaction]);
     const addrs = (accts || []).map(a => String(a && a.address || a).split(':').pop()).filter(a => /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(a));
     if (!addrs.length) throw new Error('The phone wallet did not share an account.');
@@ -565,6 +688,131 @@
     }
     return wc.getSigner(addr, provider, window.WalletConnectKoinos.ChainIds.Mainnet);
   }
+  // ---- KOIN Vault: its own pairing API (not WalletConnect). Spec: github.com/therexdev/koin-vault docs/website-integration.md
+  // The site never sees a key or passkey: it asks KOIN Vault's server for a session, shows its link/QR, and each
+  // transaction is a request the user reviews and approves in KOIN Vault, which builds, signs and submits it.
+  const KV = 'https://koinvault.app', KV_MAX_OPS = 6, KV_KEY = 'afp-kv';
+  let KVS = null, kvTimer = null, kvGen = 0;
+  const viaKV = addr => loadAccts().some(x => x.address === addr && x.via === 'kv');
+  async function kvApi(path, { body, query } = {}) {
+    const url = new URL('/api/dapp/' + path, KV);
+    if (query) url.search = new URLSearchParams(query).toString();
+    const r = await fetch(url, { method: body === undefined ? 'GET' : 'POST', headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body), credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' });
+    let d = {}; try { d = await r.json(); } catch (e) {}
+    if (!r.ok || d.ok !== true) { const e = new Error(d.error ? 'KOIN Vault: ' + String(d.error).slice(0, 200) : `KOIN Vault returned ${r.status}`); e.status = r.status; throw e; }
+    return d;
+  }
+  const kvCreds = () => ({ sessionId: KVS.sessionId, secret: KVS.secret });
+  const kvSave = () => { try { if (KVS) sessionStorage.setItem(KV_KEY, JSON.stringify(KVS)); else sessionStorage.removeItem(KV_KEY); } catch (e) {} };
+  function kvForget(msg) {
+    kvGen++; clearTimeout(kvTimer); KVS = null; kvSave();
+    if (W.address && viaKV(W.address)) { W.address = null; W.bal = {}; try { localStorage.removeItem('kc-wallet'); } catch (e) {} renderAll(); }
+    if (msg) toast(msg, 'info', 8000);
+  }
+  // keep checking the session while connected, so a disconnect in KOIN Vault also clears this page
+  function kvWatch() {
+    clearTimeout(kvTimer); const gen = kvGen; let wait = 3000;
+    const tick = async () => {
+      if (gen !== kvGen || !KVS) return;
+      if (document.visibilityState === 'visible') {
+        try {
+          const st = await kvApi('status', { query: kvCreds() }); if (gen !== kvGen) return;
+          if (!st.connected || (KVS.address && st.address !== KVS.address)) return kvForget('KOIN Vault disconnected. Connect again to continue.');
+          wait = 3000;
+        } catch (e) {
+          if (gen !== kvGen) return;
+          if (e.status === 404 || e.status === 410) return kvForget('Your KOIN Vault session ended (they last 30 minutes). Connect again to continue.');
+          wait = Math.min(wait * 2, 30000); // network trouble: keep the session, retry later
+        }
+      }
+      kvTimer = setTimeout(tick, wait);
+    };
+    kvTimer = setTimeout(tick, wait);
+  }
+  let QR_READY = null;
+  const loadQr = () => QR_READY || (QR_READY = new Promise((res, rej) => { if (window.qrcode) return res(); const sc = document.createElement('script'); sc.src = 'vendor/qrcode-generator-1.4.4.js'; sc.onload = res; sc.onerror = () => rej(new Error('The QR code did not load. Use the Open KOIN Vault link instead.')); document.head.appendChild(sc); }));
+  function kvDialog() {
+    let d = $('kvBox');
+    if (!d) {
+      d = document.createElement('div'); d.id = 'kvBox'; d.className = 'kvBox'; d.hidden = true;
+      d.innerHTML = `<div class="kvBack"></div><div class="kvCard" role="dialog" aria-modal="true" aria-labelledby="kvTitle">
+        <h3 id="kvTitle"></h3><p class="kvText"></p><div class="kvQr" aria-hidden="true"></div>
+        <a class="btn primary wide kvOpen" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Open KOIN Vault</a>
+        <p class="kvNote"></p><button type="button" class="btn wide kvCancel">Cancel</button></div>`;
+      document.body.appendChild(d);
+    }
+    return d;
+  }
+  function kvShow({ title, text, link, qr, note, onCancel }) {
+    const d = kvDialog();
+    d.querySelector('#kvTitle').textContent = title; d.querySelector('.kvText').textContent = text;
+    d.querySelector('.kvNote').textContent = note || '';
+    const a = d.querySelector('.kvOpen'); a.href = link || KV + '/';
+    const q = d.querySelector('.kvQr'); q.innerHTML = ''; q.hidden = !qr;
+    if (qr) loadQr().then(() => { const g = window.qrcode(0, 'M'); g.addData(qr); g.make(); q.innerHTML = g.createSvgTag({ cellSize: 5, margin: 2, scalable: true }); }).catch(e => { q.textContent = e.message; });
+    d.querySelector('.kvCancel').onclick = () => { d.hidden = true; if (onCancel) onCancel(); };
+    d.hidden = false; a.focus();
+  }
+  const kvHide = () => { const d = $('kvBox'); if (d) d.hidden = true; };
+  async function connectKV() {
+    if (!(window.TermsGate && await window.TermsGate.connect())) return;
+    const base = location.origin + location.pathname.replace(/[^/]*$/, '');
+    if (!/^https:/.test(base)) throw new Error('KOIN Vault only connects to HTTPS websites. Open afewpools.com.');
+    const s = await kvApi('create', { body: { name: 'A Few Pools', icon: base + 'img/icon-192.png' } });
+    const link = new URL(s.uri);
+    if (link.origin !== KV || link.pathname !== '/') throw new Error('KOIN Vault returned an unexpected link. Nothing was connected.');
+    kvGen++; clearTimeout(kvTimer); const gen = kvGen;
+    KVS = { sessionId: s.sessionId, secret: s.secret, expiresAt: s.expiresAt, address: null };
+    let cancelled = false;
+    kvShow({ title: 'Connect KOIN Vault', text: 'On this phone: tap Open KOIN Vault. On a computer: scan the code with Connect in KOIN Vault. Then approve A Few Pools with your passkey.',
+      link: s.uri, qr: s.uri, note: 'This link works once and expires in a few minutes. Never share it.', onCancel: () => { cancelled = true; } });
+    const until = Math.min(Number(s.expiresAt) || Infinity, Date.now() + 5 * 60e3);
+    let addr = null;
+    while (!cancelled && gen === kvGen && Date.now() < until) {
+      await new Promise(r => setTimeout(r, 2000));
+      if (document.visibilityState !== 'visible') continue;
+      try { const st = await kvApi('status', { query: kvCreds() }); if (st.connected && /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(st.address || '')) { addr = st.address; break; } }
+      catch (e) { if (e.status === 404 || e.status === 410) break; }
+    }
+    kvHide();
+    if (!addr) { if (gen === kvGen) { kvApi('disconnect', { body: kvCreds() }).catch(() => {}); KVS = null; kvSave(); } if (!cancelled) throw new Error('KOIN Vault was not approved in time. Try Connect again.'); return; }
+    KVS.address = addr; kvSave();
+    const list = loadAccts();
+    if (!list.some(x => x.address === addr)) list.push({ address: addr, name: '', via: 'kv' });
+    for (const x of list) if (x.address === addr) x.via = 'kv';
+    saveAccts(list);
+    await useAccount(addr); kvWatch();
+    toast('KOIN Vault connected: ' + short(addr), 'ok');
+  }
+  // sends the operations to KOIN Vault as one request; resolves with the transaction id once it reports submission
+  async function kvSend(ops, label) {
+    if (!KVS || KVS.address !== W.address) {
+      toast('Your KOIN Vault session has ended. Connect again to sign.', 'info', 8000);
+      await connectKV();
+      if (!KVS || KVS.address !== W.address) throw new Error('KOIN Vault is connected to a different account than the one selected. Nothing was sent.');
+    }
+    if (ops.length > KV_MAX_OPS) throw new Error(`This trade needs ${ops.length} steps in one transaction; KOIN Vault allows ${KV_MAX_OPS}. Try a smaller amount (it then uses fewer routes).`);
+    const req = await kvApi('request', { body: { ...kvCreds(), operations: JSON.parse(JSON.stringify(ops)), mana: 'auto' } });
+    let cancelled = false;
+    kvShow({ title: 'Approve in KOIN Vault', text: `${label}: open KOIN Vault, check the details there and approve with your passkey. KOIN Vault shows exactly what will be sent.`,
+      link: KV + '/', note: `Mana: paid by ${req.funding && req.funding.payer === 'sponsor' ? 'KOIN Vault\'s sponsor' : 'your wallet'} (at most ${(req.funding && req.funding.maxMana) || '?'}). Keep this page open.`,
+      onCancel: () => { cancelled = true; } });
+    try {
+      const until = Number(req.expiresAt) || Date.now() + 10 * 60e3;
+      while (Date.now() < until + 5000) {
+        await new Promise(r => setTimeout(r, 2000));
+        let st;
+        try { st = await kvApi('request-status', { query: { ...kvCreds(), requestId: req.requestId } }); }
+        catch (e) { if (e.status === 404 || e.status === 410) throw new Error('The KOIN Vault request expired or the session ended. Check your activity before trying again.'); continue; }
+        if (st.status === 'approved' && st.txid) return st.txid;
+        if (st.status === 'rejected') throw new Error('You rejected the transaction in KOIN Vault. Nothing was sent.');
+        if (st.status === 'failed') throw new Error('KOIN Vault could not send it: ' + String(st.error || 'unknown error').slice(0, 200));
+        if (cancelled && st.status === 'pending') throw new Error('Stopped waiting. If you approve it in KOIN Vault later, it can still go through: check your activity.');
+      }
+      throw new Error('KOIN Vault did not answer in time. If you approved it, it may still go through: check your activity before trying again.');
+    } finally { kvHide(); }
+  }
   async function useAccount(addr) {
     if (W.busy) throw new Error('Wait for the current transaction to finish before switching accounts.');
     W.address = addr; W.bal = {}; W.mana = 0;
@@ -577,18 +825,27 @@
     if (!(window.TermsGate && await window.TermsGate.beforeSend())) throw new Error('You need to agree to the Terms of Use before sending a transaction.');
     W.busy = true; renderAll();
     try {
-      const rc = Number(await provider.getAccountRc(W.address));
-      if (rc < 5e7) throw new Error('Not enough mana to send a transaction. Mana comes from the KOIN in this wallet and recharges over time.');
-      const tx = await Transaction.prepareTransaction({ header: { rc_limit: String(Math.min(rc, 5e8)), payer: W.address }, operations: ops }, provider, W.address);
-      const wcMode = viaWC(W.address);
-      toast(wcMode ? 'Check your phone wallet to review and sign.' : 'Check the Kondor popup to review and sign.', 'info', 8000);
-      const signer = wcMode ? await wcSigner(W.address) : kondor.getSigner(W.address);
-      const res = await signer.sendTransaction(JSON.parse(JSON.stringify(tx)), { broadcast: true, abis: plainAbis });
-      const id = res.transaction.id;
-      if (res.receipt && res.receipt.reverted) throw new Error('The transaction reverted (the price moved past your minimum). Nothing was traded.');
+      let id;
+      if (viaKV(W.address)) {
+        id = await kvSend(ops, label); // KOIN Vault checks mana and builds, signs and submits the transaction itself
+      } else {
+        const rc = Number(await provider.getAccountRc(W.address));
+        if (rc < 5e7) throw new Error('Not enough mana to send a transaction. Mana comes from the KOIN in this wallet and recharges over time.');
+        const tx = await Transaction.prepareTransaction({ header: { rc_limit: String(Math.min(rc, 5e8)), payer: W.address }, operations: ops }, provider, W.address);
+        const wcMode = viaWC(W.address);
+        toast(wcMode ? 'Check your phone wallet to review and sign.' : 'Check the Kondor popup to review and sign.', 'info', 8000);
+        const signer = wcMode ? await wcSigner(W.address) : kondor.getSigner(W.address);
+        const res = await signer.sendTransaction(JSON.parse(JSON.stringify(tx)), { broadcast: true, abis: plainAbis });
+        id = res.transaction.id;
+        if (res.receipt && res.receipt.reverted) throw new Error('The transaction reverted (the price moved past your minimum). Nothing was traded.');
+      }
       logAct({ t: Date.now(), label, id, status: 'sent' });
-      try { await provider.wait(id, 'byBlock', 60000); logAct({ id, status: 'confirmed' }); toast(label + ': confirmed', 'ok'); }
-      catch (e) { logAct({ id, status: 'sent (not yet confirmed)' }); }
+      try {
+        const w = await provider.wait(id, 'byBlock', 60000);
+        if (w && w.receipt && w.receipt.reverted) { logAct({ id, status: 'reverted' }); throw new Error('The transaction reverted (the price moved past your minimum). Nothing was traded.'); }
+        logAct({ id, status: 'confirmed' }); toast(label + ': confirmed', 'ok');
+      }
+      catch (e) { if (/reverted/.test(String(e && e.message))) throw e; logAct({ id, status: 'sent (not yet confirmed)' }); }
       $('lA').value = ''; $('lB').value = ''; if (window.AFP && AFP.afterSend) AFP.afterSend();
       await refresh();
     } catch (e) {
@@ -612,7 +869,7 @@
     const d = document.createElement('div'); d.className = 'toast ' + kind; d.textContent = msg;
     $('toasts').appendChild(d); setTimeout(() => d.remove(), ms);
   }
-  function review({ title, intro, rows, warn, confirm = 'Confirm in Kondor' }) {
+  function review({ title, intro, rows, warn, confirm = viaKV(W.address) ? 'Continue to KOIN Vault' : viaWC(W.address) ? 'Continue to your phone wallet' : 'Confirm in Kondor' }) {
     return new Promise(resolve => {
       const m = $('modal');
       m.querySelector('.mTitle').textContent = title;
@@ -628,31 +885,37 @@
   const guarded = fn => async (...a) => { try { await fn(...a); } catch (e) { console.error(e); toast(String(e && e.message || e), 'err', 10000); } };
 
   // ---------- public stats (daily snapshots on the stats branch) ----------
-  async function renderStats() {
-    if (!CONTRACT) return;
-    let snaps = [];
+  // ---------- pool stats: every live pool, from the contract now plus the daily snapshots on the stats branch ----------
+  let SNAPS = [], SNAPS_AT = 0;
+  async function loadSnaps() {
+    if (Date.now() - SNAPS_AT < 30 * 60e3 && SNAPS.length) return;
     try {
       const t = await (await fetch('https://raw.githubusercontent.com/bawcejawn/A-Few-Pools/stats/pools.jsonl?t=' + Date.now())).text();
-      snaps = t.trim().split('\n').filter(Boolean).map(l => JSON.parse(l));
-    } catch (e) { return; }
-    if (!snaps.length) return;
-    // value of one share, in "pool units": sqrt(ra*rb)/shares. Grows only from fees left in the pool.
-    const val = p => { const s = Number(p.shares); return s ? Math.sqrt(Number(p.ra) * Number(p.rb)) / s : 0; };
-    const last = snaps[snaps.length - 1];
-    const rows = last.pools.map(p => {
-      const key = p.a + p.b;
-      const old = snaps.filter(x => Date.now() - new Date(x.at).getTime() >= 6.5 * 864e5).map(x => x.pools.find(q => q.a + q.b === key)).filter(Boolean).pop();
-      const firstAt = snaps.find(x => x.pools.some(q => q.a + q.b === key)).at;
-      const r7 = old && val(old) ? val(p) / val(old) - 1 : null;
-      const A = byId(p.a), B = byId(p.b);
-      const live = POOLS.find(x => T[x.A].id === p.a && T[x.B].id === p.b);
-      return `<tr><td>${A ? A.sym : '?'} / ${B ? B.sym : '?'}</td><td><span class="feeTag">${p.fee / 100}%</span></td><td>${live ? usd(poolUsd(live)) : '—'}</td>
-        <td>${r7 == null ? 'after 7 days' : (r7 * 100).toFixed(3) + '%'}</td><td>${r7 == null ? '—' : ((Math.pow(1 + r7, 365 / 7) - 1) * 100).toFixed(1) + '%'}</td><td>${esc(firstAt.slice(0, 10))}</td></tr>`;
+      SNAPS = t.trim().split('\n').filter(Boolean).map(l => JSON.parse(l)); SNAPS_AT = Date.now();
+    } catch (e) { /* keep what we had */ }
+  }
+  async function renderStats() { await loadSnaps(); paintStats(); }
+  function paintStats() {
+    if (!CONTRACT || !$('stBody')) return;
+    // value of one share in "pool units": sqrt(ra*rb)/shares. Only fees left in the pool make it grow.
+    const val = (ra, rb, sh) => { const n = Number(sh); return n ? Math.sqrt(Number(ra) * Number(rb)) / n : 0; };
+    const same = (q, p) => (q.a === T[p.A].id && q.b === T[p.B].id) || (q.a === T[p.B].id && q.b === T[p.A].id);
+    const pct = x => (x * 100).toFixed(x < 0.001 ? 4 : 3) + '%';
+    const rows = POOLS.map(p => {
+      const hist = SNAPS.map(x => ({ at: x.at, q: x.pools.find(q => same(q, p)) })).filter(x => x.q);
+      const now = val(p.ra, p.rb, p.total), first = hist[0];
+      const g0 = first && val(first.q.ra, first.q.rb, first.q.shares) ? now / val(first.q.ra, first.q.rb, first.q.shares) - 1 : null;
+      const old = hist.filter(x => Date.now() - new Date(x.at).getTime() >= 6.5 * 864e5).pop();
+      const g7 = old && val(old.q.ra, old.q.rb, old.q.shares) ? now / val(old.q.ra, old.q.rb, old.q.shares) - 1 : null;
+      const liq = poolUsd(p), kept = g0 != null && liq ? Math.max(0, g0) * liq / (1 + Math.max(0, g0)) : null;
+      return `<tr><td>${esc(p.A)} / ${esc(p.B)}</td><td><span class="feeTag">${p.fee / 100}%</span></td><td>${liq ? usd(liq) : '—'}</td>
+        <td>${g0 == null ? 'first snapshot pending' : `${pct(Math.max(0, g0))}${kept ? ` <span class="mute">(≈ ${usd(kept)})</span>` : ''}`}</td>
+        <td>${g7 == null ? (first ? 'after 7 days' : '—') : pct(Math.max(0, g7))}</td><td>${first ? esc(first.at.slice(0, 10)) : 'today'}</td></tr>`;
     });
     $('stBody').innerHTML = rows.join('') || '<tr><td colspan="6" class="empty">No pools yet.</td></tr>';
   }
 
-  function renderAll() { renderWallet(); renderPools(); fillSelects(); renderAdd(); renderRem(); renderFees(); if (window.AFP) for (const f of window.AFP.onRefresh) { try { f(); } catch (e) { console.warn(e); } } }
+  function renderAll() { renderWallet(); renderPools(); fillSelects(); renderAdd(); renderRem(); renderFees(); try { paintStats(); } catch (e) { console.warn('stats', e); } if (window.AFP) for (const f of window.AFP.onRefresh) { try { f(); } catch (e) { console.warn(e); } } }
   async function refresh() {
     // independent: one slow or failed read (price, owner, pools, balances) must not stop the others
     const [px, , , ] = await Promise.allSettled([koinUsd(), loadOwner(), loadPools(), loadBalances()]).then(r => { r.forEach(x => x.status === 'rejected' && console.warn(x.reason)); return r; });
@@ -667,18 +930,26 @@
     $('wConnect').onclick = guarded(connect);
     $('wConnectWC').onclick = guarded(connectWC);
     $('wConnectWC').hidden = !CFG.walletConnectProjectId;
-    $('wDisconnect').onclick = () => { if (WC) WC.disconnect().catch(() => {}); W.address = null; W.bal = {}; try { localStorage.removeItem('kc-wallet'); localStorage.removeItem('kc-accounts'); } catch (e) {} renderAll(); };
-    $('wSwitch').onclick = guarded(() => (viaWC(W.address) ? connectWC() : connect()));
+    $('wConnectKV').onclick = guarded(connectKV);
+    $('wDisconnect').onclick = () => { if (KVS) { kvApi('disconnect', { body: kvCreds() }).catch(() => {}); kvForget(); } if (WC) WC.disconnect().catch(() => {}); W.address = null; W.bal = {}; try { localStorage.removeItem('kc-wallet'); localStorage.removeItem('kc-accounts'); } catch (e) {} renderAll(); };
+    $('wSwitch').onclick = guarded(() => (viaKV(W.address) ? connectKV() : viaWC(W.address) ? connectWC() : connect()));
+    // a KOIN Vault session survives a page refresh in this tab only; check it is still live before using it
+    try { const k = JSON.parse(sessionStorage.getItem(KV_KEY) || 'null'); if (k && k.sessionId && k.address) { KVS = k; kvApi('status', { query: kvCreds() }).then(st => { if (st.connected && st.address === k.address) kvWatch(); else kvForget(); }, e => { if (e.status === 404 || e.status === 410) kvForget(); else kvWatch(); }); } } catch (e) {}
     $('wPick').onchange = e => guarded(useAccount)(e.target.value);
     $('slip').onchange = () => { renderAdd(); renderRem(); if (window.AFP && AFP.onSlip) AFP.onSlip(); };
     document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
       document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x === b));
       $('lAdd').hidden = b.dataset.t !== 'add'; $('lRem').hidden = b.dataset.t !== 'remove';
     });
-    $('lPool').onchange = () => { $('lA').value = ''; $('lB').value = ''; renderAdd(); renderRem(); };
-    $('lA').oninput = renderAdd; $('lB').oninput = renderAdd;
+    document.querySelectorAll('#list th[data-sort] button').forEach(b => b.onclick = () => {
+      const k = b.parentElement.dataset.sort;
+      SORT = { key: k, dir: SORT.key === k ? -SORT.dir : -1 }; renderPools();
+    });
+    if ($('pSort')) $('pSort').onchange = () => { SORT = { key: $('pSort').value, dir: -1 }; renderPools(); };
+    $('lPool').onchange = () => { LEDIT = 'a'; $('lA').value = ''; $('lB').value = ''; renderAdd(); renderRem(); };
+    $('lA').oninput = () => { LEDIT = 'a'; renderAdd(); }; $('lB').oninput = () => { LEDIT = 'b'; renderAdd(); };
     $('lAMax').onclick = () => { const p = selPool(); if (p) { const sym = zapOn() ? ($('lZTok').value || p.A) : p.A; $('lA').value = String(fromRaw(W.bal[sym] || 0n, T[sym].dec)); renderAdd(); } };
-    const setZap = on => { $('lZap').checked = on; $('lOne').classList.toggle('on', on); $('lTwo').classList.toggle('on', !on); $('lA').value = ''; $('lB').value = ''; renderAdd(); };
+    const setZap = on => { $('lZap').checked = on; $('lOne').classList.toggle('on', on); $('lTwo').classList.toggle('on', !on); LEDIT = 'a'; $('lA').value = ''; $('lB').value = ''; renderAdd(); };
     $('lOne').onclick = () => setZap(true);
     $('lTwo').onclick = () => setZap(false);
     $('lZTok').onchange = () => { $('lA').value = ''; renderAdd(); };
@@ -692,6 +963,11 @@
     for (const id of ['cA', 'cB']) $(id).addEventListener('change', cFill);
     $('cAmtA').addEventListener('input', cFill);
     $('fsGo').onclick = guarded(doFeeSettings);
+    $('pfGo').onclick = guarded(doPoolFees);
+    $('pfPool').onchange = () => { const [a, b] = $('pfPool').value.split('/'); const p = findPool(a, b); if (p) { $('pfFee').value = p.fee / 100; $('pfOwner').value = (p.os ?? 1000) / 100; } };
+    $('pzGo').onclick = guarded(doPause);
+    $('upAnnounce').onclick = guarded(doAnnounce);
+    $('upCancel').onclick = guarded(doCancelUp);
     $('feeBody').onclick = e => { const b = e.target.closest('[data-claim]'); if (b) guarded(doClaim)(b.dataset.claim); };
     let saved = null; try { saved = localStorage.getItem('kc-wallet'); } catch (e) {}
     if (saved) W.address = saved;
@@ -699,6 +975,9 @@
     $('cB').addEventListener('change', () => { $('cBxRow').hidden = $('cB').value !== '__other'; });
     const discover = () => discoverPools().then(added => { if (added) return loadMarket().then(refresh); }).catch(e => console.warn('discover', e));
     loadCache(); renderActs(); renderAll(); loadMarket().then(renderAdd); refresh().then(renderStats).then(discover);
+    const vol = () => loadVolume().catch(e => console.warn('volume', e));
+    setTimeout(vol, 1500); setInterval(vol, 5 * 60e3);
+    setInterval(renderStats, 30 * 60e3);
     setInterval(discover, 600000);
     setInterval(refresh, 20000);
   });

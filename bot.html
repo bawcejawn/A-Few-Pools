@@ -43,14 +43,35 @@
 .actions a{text-decoration:none}
 svg.spark{width:100%;height:120px;display:block}
 .small{font-size:12px;color:var(--mute)}
+.refill{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+.refill code{font-size:15px;word-break:break-all;user-select:all}
+.refill .qr{width:132px;height:132px;background:#fff;border-radius:8px;flex:none}
+.refill .qr svg{width:100%;height:100%;display:block}
+.resWrap{overflow-x:auto}
+.resT{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:14px}
+.resT th,.resT td{padding:8px 10px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--line)}
+.resT th:first-child,.resT td:first-child{text-align:left;white-space:normal;color:var(--mute)}
+.resT thead th{font-size:12px;color:var(--mute);font-weight:600}
+.resT tr.key td{font-weight:700;color:var(--text,#e8eaf0)}
+.resT tr.key td:first-child{color:var(--text,#e8eaf0)}
+.resT td.pos{color:#7ee2a8}
+.resTabs,.resList{display:none}
+@media (max-width:640px){
+  .resWrap{display:none}.resTabs{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;background:var(--bg,#0c0e13);border:1px solid var(--line);border-radius:10px;padding:3px;margin-bottom:10px}
+  .resTabs button{background:none;border:0;color:var(--mute);font:inherit;font-size:13px;padding:8px 2px;border-radius:7px;cursor:pointer}
+  .resTabs button[aria-pressed="true"]{background:var(--panel2,#1b1f29);color:var(--text,#e8eaf0);font-weight:600}
+  .resList{display:block}.resRow{display:flex;justify-content:space-between;gap:12px;padding:10px 2px;border-bottom:1px solid var(--line);font-size:14px}
+  .resRow span{color:var(--mute)}.resRow b{font-variant-numeric:tabular-nums;font-weight:600}.resRow b.pos{color:#7ee2a8}
+  .resRow.key span,.resRow.key b{color:var(--text,#e8eaf0);font-weight:700}
+}
 .linkish{background:none;border:0;padding:0;color:var(--mute,#8a909c);font:inherit;text-decoration:underline;cursor:pointer}
 </style>
 <link rel="stylesheet" href="css/theme.css?v=202611301000">
-<link rel="stylesheet" href="css/app.css?v=202612012300">
+<link rel="stylesheet" href="css/app.css?v=202612012330">
 </head>
 <body>
-<script src="js/site-nav.js?v=202612012300"></script>
-<script src="js/app.js?v=202612012300"></script>
+<script src="js/site-nav.js?v=202612012330"></script>
+<script src="js/app.js?v=202612012330"></script>
 <div class="top"><header>
   <h1>Bot dashboard<small>Live status of the A Few Pools trading bot</small></h1>
   <div class="stat"><b id="hState">—</b><span>Status</span></div>
@@ -62,6 +83,7 @@ svg.spark{width:100%;height:120px;display:block}
   <div class="panel">
     <div id="stateLine" class="state warn">Loading…</div>
     <p class="small" id="stateNote" style="margin:8px 0 0"></p>
+    <p class="small" id="versionNote" style="margin:4px 0 0"></p>
     <div id="ownerCtl" hidden>
       <div class="actions">
         <a class="btn" id="pauseBtn" target="_blank" rel="noopener">Pause or resume the bot</a>
@@ -72,14 +94,27 @@ svg.spark{width:100%;height:120px;display:block}
   </div>
 </section>
 
-<section class="sec">
-  <div class="secHead"><h2>Right now</h2></div>
-  <div class="tiles" id="now"></div>
+<section class="sec" id="refill">
+  <div class="secHead"><h2>Refill the bot</h2><p>Send KOIN on Koinos mainnet to the bot's address.</p></div>
+  <div class="panel refill">
+    <div class="qr" id="botQr" aria-hidden="true"></div>
+    <div>
+      <code id="botAddr">—</code>
+      <div class="actions"><button type="button" class="btn" id="copyAddr">Copy address</button><a class="btn" id="viewAddr">View in Explorer</a></div>
+      <p class="small" id="copyMsg" style="margin:8px 0 0" aria-live="polite"></p>
+    </div>
+  </div>
 </section>
 
 <section class="sec">
-  <div class="secHead"><h2>Last 24 hours</h2></div>
-  <div class="tiles" id="day"></div>
+  <div class="secHead"><h2>Right now</h2></div>
+  <div class="tiles" id="now"></div>
+  <p class="small" id="nowNote" style="margin:8px 0 0"></p>
+</section>
+
+<section class="sec">
+  <div class="secHead"><h2>Results</h2><p>What the bot gained. Extra VHP is what buying got above burning the same KOIN (all of it goes to your producer); loop gains are extra KOIN.</p></div>
+  <div class="panel res"><div class="resTabs" id="resTabs" role="group" aria-label="Period"></div><div class="resList" id="resList"></div><div class="resWrap"><table class="resT" id="results" aria-label="Bot results by period"></table></div><p class="small" id="resNote" style="margin:8px 0 0"></p></div>
 </section>
 
 <section class="sec">
@@ -92,8 +127,9 @@ svg.spark{width:100%;height:120px;display:block}
 
 <script src="vendor/koilib-9.4.1.min.js"></script>
 <script src="vendor/kondor-js-0.4.3.min.js"></script>
-<script src="js/poolabi.js?v=202611301000"></script>
-<script src="js/pools-config.js?v=202611301720"></script>
-<script src="js/dashboard.js?v=202612010010"></script>
+<script src="js/poolabi.js?v=202612021800"></script>
+<script src="js/pools-config.js?v=202612011300"></script>
+<script src="vendor/qrcode-generator-1.4.4.js"></script>
+<script src="js/dashboard.js?v=202612020535"></script>
 </body>
 </html>

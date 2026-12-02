@@ -173,7 +173,7 @@
   }
 
   // ---------- wallet (MetaMask or any injected Ethereum wallet) ----------
-  let ACC = null, CONNECTED = false; // CONNECTED: the user connected (and passed the Terms) in this visit
+  let ACC = null, CONNECTED = false; const BALS = {}; // CONNECTED: the user connected (and passed the Terms) in this visit
   const eth = (method, params = []) => window.ethereum.request({ method, params });
   async function connect() {
     if (!window.ethereum) throw new Error('No Ethereum wallet found. Install MetaMask, then reload this page.');
@@ -246,7 +246,13 @@
         <span>Minimum you get</span><b>${fmt(min, T[TO].dec, 8)} ${TO}</b>
         <span>Network cost</span><b>paid in ETH, shown by MetaMask</b>
         <span>Tokens</span><b><span class="okTag">✓ official addresses</span> <a href="tokens.html" target="_blank">check</a></b>`;
-      if (CFG.ethFeeTo) { $('eGo').disabled = false; $('eGo').textContent = ACC ? `Swap ${FROM} → ${TO}` : 'Connect MetaMask'; }
+      if (CFG.ethFeeTo) {
+        // know before pressing: an empty or short wallet says so on the button (ETH also needs some left for network cost)
+        const have = ACC ? BALS[FROM] : null, gas = FROM === 'ETH' ? 2n * 10n ** 15n : 0n;
+        const tooLow = have != null && amt + gas > have;
+        $('eGo').disabled = tooLow;
+        $('eGo').textContent = !ACC ? 'Connect MetaMask' : tooLow ? (FROM === 'ETH' && amt <= have ? 'Leave some ETH for network cost' : `Not enough ${FROM}`) : `Swap ${FROM} → ${TO}`;
+      }
     } catch (e) { if (my === seq) $('eInfo').innerHTML = `<span>Route</span><b class="warn">${esc(e.shortMessage || e.message || e)}</b>`; }
   }
   const schedule = () => { EDIT = 'in'; clearTimeout(timer); timer = setTimeout(render, 450); };
@@ -276,7 +282,7 @@
 
   async function bal() {
     if (!ACC) { $('eBal').textContent = ''; if ($('eWallet')) $('eWallet').hidden = true; return; }
-    try { const b = await balanceOf(FROM); $('eBal').textContent = `Balance: ${fmt(b, T[FROM].dec)} ${FROM} · ${ACC.slice(0, 6)}…${ACC.slice(-4)}`; }
+    try { const b = await balanceOf(FROM); BALS[FROM] = b; $('eBal').textContent = `Balance: ${fmt(b, T[FROM].dec)} ${FROM} · ${ACC.slice(0, 6)}…${ACC.slice(-4)}`; }
     catch (e) { $('eBal').textContent = `Couldn't read your ${FROM} balance just now · ${ACC.slice(0, 6)}…${ACC.slice(-4)}`; }
     // all four, so you can see your whole Ethereum wallet at a glance
     const box = $('eWallet'); if (!box) return;
@@ -288,7 +294,12 @@
   }
 
   async function swap() {
-    if (!ACC || !CONNECTED) { await connect(); await bal(); return render(); }
+    if (!ACC || !CONNECTED) {
+      if (!(await connect())) return;
+      await bal(); await render();
+      $('eSteps').innerHTML = '<span class="okTag">MetaMask connected.</span> Check the details, then press Swap.';
+      return;
+    }
     // the Terms were agreed when connecting; this only asks if they somehow weren't (fails closed if the gate is missing)
     if (!(window.TermsGate && await window.TermsGate.beforeSend())) throw new Error('You need to agree to the Terms of Use before sending a transaction.');
     if (!/^0x[0-9a-fA-F]{40}$/.test(CFG.ethFeeTo || '')) throw new Error('Ethereum swaps are not open yet.');
@@ -347,7 +358,7 @@
     if (!CFG.ethPublic && q0.get('eth') !== '1') { const t = $('netTabs'); if (t) t.hidden = true; return; }
     paint();
     const tabs = document.querySelectorAll('#netTabs button');
-    const show = n => { for (const b of tabs) b.classList.toggle('on', b.dataset.n === n); $('swapK').hidden = n !== 'k'; $('swapE').hidden = n !== 'e'; if (n === 'e') { render(); bal(); } };
+    const show = n => { for (const b of tabs) b.classList.toggle('on', b.dataset.n === n); $('swapK').hidden = n !== 'k'; $('swapE').hidden = n !== 'e'; if (n === 'e') { render(); bal(); } window.dispatchEvent(new CustomEvent('afp:net-shown', { detail: n === 'e' ? 'ethereum' : 'koinos' })); };
     for (const b of tabs) b.onclick = () => show(b.dataset.n);
     const fix = () => paint();
     $('eFrom').onchange = () => { FROM = $('eFrom').value; fix('from'); bal(); schedule(); };
@@ -357,7 +368,16 @@
     $('eOut').readOnly = false; $('eOut').setAttribute('inputmode', 'decimal');
     $('eOut').addEventListener('input', () => { EDIT = 'out'; clearTimeout(timer); timer = setTimeout(solveIn, 600); });
     $('eMax').onclick = async () => { const b = await balanceOf(FROM); if (b == null) return; let x = b; if (FROM === 'ETH') x = x > 3n * 10n ** 15n ? x - 3n * 10n ** 15n : 0n; $('eIn').value = String(Number(x) / 10 ** T[FROM].dec); render(); };
-    const run = async () => { $('eGo').disabled = true; try { await swap(); } catch (e) { $('eSteps').innerHTML = `<span class="warn">${esc(e.shortMessage || e.message || e)}</span>`; } finally { $('eGo').disabled = false; } };
+    const run = async () => {
+      $('eGo').disabled = true;
+      try { await swap(); }
+      catch (e) {
+        const msg = String(e.shortMessage || e.message || e);
+        $('eSteps').innerHTML = `<span class="warn">${esc(msg)}</span>`;
+        if (window.AFP && AFP.toast) AFP.toast(msg, 'err', 9000); // also as a pop-up, so it can't be missed
+        const s = $('eSteps'); if (s && s.scrollIntoView) s.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      } finally { $('eGo').disabled = false; render(); }
+    };
     $('eGo').onclick = run;
     if (window.ethereum && window.ethereum.on) { window.ethereum.on('accountsChanged', a => { if (!CONNECTED) return; /* MetaMask switching accounts is not a connection: only connect() connects */ ACC = a && a[0] ? a[0] : null; window.dispatchEvent(new CustomEvent('afp:eth', { detail: { address: ACC } })); bal(); render(); }); }
     // The menu bar's "MetaMask" choice: open the Ethereum tab and connect.
@@ -365,6 +385,9 @@
       show('e'); const box = $('swapE'); if (box && box.scrollIntoView) box.scrollIntoView({ behavior: 'smooth', block: 'center' });
       try { if (!ACC) { await connect(); bal(); render(); } } catch (e) { $('eSteps').innerHTML = `<span class="warn">${esc(e.shortMessage || e.message || e)}</span>`; }
     });
+    // "Disconnect MetaMask" in the menu: this page forgets the account (MetaMask itself keeps its own site list)
+    window.addEventListener('afp:eth-disconnect', () => { ACC = null; CONNECTED = false; for (const k in BALS) delete BALS[k]; window.dispatchEvent(new CustomEvent('afp:eth', { detail: { address: null } })); bal(); render(); $('eSteps').innerHTML = ''; });
+    window.addEventListener('afp:net', e => show(e.detail === 'ethereum' ? 'e' : 'k'));
     window.dispatchEvent(new CustomEvent('afp:eth-ready'));
     // prefill from the Best route page: ?net=ethereum&efrom=ETH&eto=vKOIN&eamt=0.3
     const ef = q0.get('efrom'), et = q0.get('eto'), ea = q0.get('eamt');
