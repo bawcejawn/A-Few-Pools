@@ -73,8 +73,9 @@ a{color:var(--acc)}
 .btn:focus-visible,.link:focus-visible,select:focus-visible,input:focus-visible,.nav a:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 .link{background:none;border:0;color:var(--acc);font:inherit;font-size:13px;cursor:pointer;padding:4px 6px}
 .mute{color:var(--mute)}
-.wallet{min-width:min(100%,300px)}
-#wConnect{min-height:46px;padding:10px 20px;font-size:15px}
+body.connected .wallet{min-width:min(100%,300px)}
+/* One wallet button per page: the nav "Connect wallet" menu. This in-page button stays in the DOM only because js/wallet.js wires it up. */
+#wConnect{display:none!important}
 .wTop{display:flex;align-items:center;gap:6px;justify-content:flex-end;font-size:14px}
 .wPick{max-width:220px;font-size:13px;padding:3px 6px}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--up);display:inline-block}
