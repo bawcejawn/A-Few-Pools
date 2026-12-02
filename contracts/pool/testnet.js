@@ -8,7 +8,8 @@
 //   node testnet.js setup         deploys a test token and TODAY'S mainnet pool code (v1), fills a tKOIN pool,
 //                                 makes a trade, and shows the AB-005 problem with 1 satoshi
 //   node testnet.js upgrade       uploads v2 to the same address with the new permission flags, checks storage
-//   node testnet.js checks        the v2 safety checklist (refusals, pause, fee changes and caps, payouts, no stuck lock)
+//   node testnet.js checks        the v2 safety checklist (refusals, pause, fee changes and caps, exact-output swap,
+//                                 price oracle, payouts, no stuck lock)
 //   node testnet.js announce      owner announces an upgrade (delay off: uploads open at once, for 24 hours)
 //   node testnet.js reupload      inside the open window: uploads v2 again; proves future upgrades still work
 //   node testnet.js cancel        owner cancels the announcement (always do this after an upload)
@@ -253,6 +254,16 @@ const steps = {
     await refused('a stranger (the trader) cannot change fees', () => setFees(K.trader, 300, 2000));
     await setFees(K.owner, 100, 1000);
     check('fees set back to 1% / 10%', (await feesNow()) === '100/1000');
+    const want = 1n * E8; // exactly 1 tKOIN
+    const qin = BigInt(((await pv(K.owner).functions.get_quote_in({ token_in: B, token_out: A, amount_out: want.toString() })).result || {}).value || 0);
+    x = await bal(A, K.trader.address);
+    await send(K.trader, [
+      [tok(B, K.trader).functions.approve, { owner: K.trader.address, spender: K.contract.address, value: qin.toString() }],
+      [pv(K.trader).functions.swap_exact_out, { from: K.trader.address, token_in: B, token_out: A, amount_out: want.toString(), max_in: qin.toString() }]]);
+    check('an exact-output swap pays exactly 1 tKOIN', (await bal(A, K.trader.address)) - x === want);
+    await refused('an exact-output swap that would cost more than max_in is REFUSED', () => send(K.trader, [[pv(K.trader).functions.swap_exact_out, { from: K.trader.address, token_in: B, token_out: A, amount_out: (want / 100n).toString(), max_in: '1' }]]));
+    const o = (await pv(K.owner).functions.get_oracle({ token_a: A, token_b: B })).result || {};
+    check('the price oracle is running (it has a start time)', BigInt(o.time_s || 0) > 0n);
     await refused('a stranger (the trader) cannot announce an upgrade', () => send(K.trader, [[pv(K.trader).functions.announce_upgrade, {}]]));
     await refused('a stranger cannot pause', () => send(K.trader, [[pv(K.trader).functions.set_paused, { value: true }]]));
     await send(K.owner, [[pv(K.owner).functions.set_paused, { value: true }]]);
@@ -332,5 +343,5 @@ const steps = {
 };
 
 const cmd = process.argv[2];
-if (!steps[cmd]) { console.log(fs.readFileSync(__filename, 'utf8').split('\n').slice(0, 18).join('\n')); process.exit(1); }
+if (!steps[cmd]) { console.log(fs.readFileSync(__filename, 'utf8').split('\n').slice(0, 19).join('\n')); process.exit(1); }
 steps[cmd]().then(() => process.exit(fails ? 1 : 0)).catch(e => { console.error('\n' + (e.message || e)); process.exit(1); });

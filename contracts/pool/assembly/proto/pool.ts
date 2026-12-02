@@ -1882,4 +1882,254 @@ export namespace pool {
       this.enabled = enabled;
     }
   }
+
+  export class swap_exact_out_arguments {
+    static encode(message: swap_exact_out_arguments, writer: Writer): void {
+      const unique_name_from = message.from;
+      if (unique_name_from !== null) {
+        writer.uint32(10);
+        writer.bytes(unique_name_from);
+      }
+
+      const unique_name_token_in = message.token_in;
+      if (unique_name_token_in !== null) {
+        writer.uint32(18);
+        writer.bytes(unique_name_token_in);
+      }
+
+      const unique_name_token_out = message.token_out;
+      if (unique_name_token_out !== null) {
+        writer.uint32(26);
+        writer.bytes(unique_name_token_out);
+      }
+
+      if (message.amount_out != 0) {
+        writer.uint32(32);
+        writer.uint64(message.amount_out);
+      }
+
+      if (message.max_in != 0) {
+        writer.uint32(40);
+        writer.uint64(message.max_in);
+      }
+
+      const unique_name_receiver = message.receiver;
+      if (unique_name_receiver !== null) {
+        writer.uint32(50);
+        writer.bytes(unique_name_receiver);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): swap_exact_out_arguments {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new swap_exact_out_arguments();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.from = reader.bytes();
+            break;
+
+          case 2:
+            message.token_in = reader.bytes();
+            break;
+
+          case 3:
+            message.token_out = reader.bytes();
+            break;
+
+          case 4:
+            message.amount_out = reader.uint64();
+            break;
+
+          case 5:
+            message.max_in = reader.uint64();
+            break;
+
+          case 6:
+            message.receiver = reader.bytes();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    from: Uint8Array | null;
+    token_in: Uint8Array | null;
+    token_out: Uint8Array | null;
+    amount_out: u64;
+    max_in: u64;
+    receiver: Uint8Array | null;
+
+    constructor(
+      from: Uint8Array | null = null,
+      token_in: Uint8Array | null = null,
+      token_out: Uint8Array | null = null,
+      amount_out: u64 = 0,
+      max_in: u64 = 0,
+      receiver: Uint8Array | null = null
+    ) {
+      this.from = from;
+      this.token_in = token_in;
+      this.token_out = token_out;
+      this.amount_out = amount_out;
+      this.max_in = max_in;
+      this.receiver = receiver;
+    }
+  }
+
+  export class quote_in_arguments {
+    static encode(message: quote_in_arguments, writer: Writer): void {
+      const unique_name_token_in = message.token_in;
+      if (unique_name_token_in !== null) {
+        writer.uint32(10);
+        writer.bytes(unique_name_token_in);
+      }
+
+      const unique_name_token_out = message.token_out;
+      if (unique_name_token_out !== null) {
+        writer.uint32(18);
+        writer.bytes(unique_name_token_out);
+      }
+
+      if (message.amount_out != 0) {
+        writer.uint32(24);
+        writer.uint64(message.amount_out);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): quote_in_arguments {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new quote_in_arguments();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.token_in = reader.bytes();
+            break;
+
+          case 2:
+            message.token_out = reader.bytes();
+            break;
+
+          case 3:
+            message.amount_out = reader.uint64();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    token_in: Uint8Array | null;
+    token_out: Uint8Array | null;
+    amount_out: u64;
+
+    constructor(
+      token_in: Uint8Array | null = null,
+      token_out: Uint8Array | null = null,
+      amount_out: u64 = 0
+    ) {
+      this.token_in = token_in;
+      this.token_out = token_out;
+      this.amount_out = amount_out;
+    }
+  }
+
+  @unmanaged
+  export class oracle_object {
+    static encode(message: oracle_object, writer: Writer): void {
+      if (message.price_a_hi != 0) {
+        writer.uint32(8);
+        writer.uint64(message.price_a_hi);
+      }
+
+      if (message.price_a_lo != 0) {
+        writer.uint32(16);
+        writer.uint64(message.price_a_lo);
+      }
+
+      if (message.price_b_hi != 0) {
+        writer.uint32(24);
+        writer.uint64(message.price_b_hi);
+      }
+
+      if (message.price_b_lo != 0) {
+        writer.uint32(32);
+        writer.uint64(message.price_b_lo);
+      }
+
+      if (message.time_s != 0) {
+        writer.uint32(40);
+        writer.uint64(message.time_s);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): oracle_object {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new oracle_object();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.price_a_hi = reader.uint64();
+            break;
+
+          case 2:
+            message.price_a_lo = reader.uint64();
+            break;
+
+          case 3:
+            message.price_b_hi = reader.uint64();
+            break;
+
+          case 4:
+            message.price_b_lo = reader.uint64();
+            break;
+
+          case 5:
+            message.time_s = reader.uint64();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    price_a_hi: u64;
+    price_a_lo: u64;
+    price_b_hi: u64;
+    price_b_lo: u64;
+    time_s: u64;
+
+    constructor(
+      price_a_hi: u64 = 0,
+      price_a_lo: u64 = 0,
+      price_b_hi: u64 = 0,
+      price_b_lo: u64 = 0,
+      time_s: u64 = 0
+    ) {
+      this.price_a_hi = price_a_hi;
+      this.price_a_lo = price_a_lo;
+      this.price_b_hi = price_b_hi;
+      this.price_b_lo = price_b_lo;
+      this.time_s = time_s;
+    }
+  }
 }

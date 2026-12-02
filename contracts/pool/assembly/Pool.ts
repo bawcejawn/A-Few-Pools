@@ -20,6 +20,10 @@
 // - The owner can change each pool's fee (1 to 300 bps = up to 3%) and the owner's cut of it (0 to 2000 bps of the
 //   fee = up to 20%), up or down, at any time, whether the delay is on or off. Both caps are fixed in this code; only
 //   a code upgrade could change them. Every change emits pool.pool_fees_event. Traders are protected by min_out.
+// - swap_exact_out: buy EXACTLY amount_out, paying at most max_in (quote with get_quote_in).
+// - Price oracle: every pool keeps running time-weighted price totals (get_oracle), updated before each swap,
+//   deposit or withdrawal, so anyone can read an average price over a period that one trade cannot fake.
+//   Written from scratch from the public idea of cumulative prices; no third-party code.
 // - The owner can pause swaps and deposits; remove_liquidity always works. (AB-015)
 // - Every token argument is checked (25 bytes) before the reentrancy lock is taken; swaps move the pool's own
 //   token ids. (AB-008, AB-014)
@@ -35,6 +39,7 @@ const FEES_SPACE_ID = 4;
 const PAUSE_SPACE_ID = 5;   // v2
 const UPGRADE_SPACE_ID = 6; // v2
 const DELAY_ON_SPACE_ID = 7; // v2: one-way switch for the upgrade delay
+const ORACLE_SPACE_ID = 8;   // v2: price oracle totals per pool
 
 const UPGRADE_DELAY_MS: u64 = 48 * 3600 * 1000;      // delay ON: an announced upgrade can't happen sooner than this
 const UPGRADE_WINDOW_MS: u64 = 7 * 24 * 3600 * 1000; // ...and must happen within this window after the delay
@@ -165,6 +170,14 @@ export class Pool {
     pool.bool_value.decode,
     pool.bool_value.encode,
     () => new pool.bool_value(false)
+  );
+
+  oracle: Storage.Map<Uint8Array, pool.oracle_object> = new Storage.Map(
+    this.contractId,
+    ORACLE_SPACE_ID,
+    pool.oracle_object.decode,
+    pool.oracle_object.encode,
+    () => new pool.oracle_object()
   );
 
   // ---------- helpers ----------
@@ -519,6 +532,7 @@ export class Pool {
     this._enter();
     const key = this._key(ta, tb);
     const p = this._getPool(ta, tb);
+    this._updateOracle(key, p);
     // map caller's a/b to the pool's sorted a/b
     const sameOrder = Arrays.equal(ta, p.token_a!);
     let amountA = sameOrder ? args.amount_a : args.amount_b;
@@ -583,6 +597,7 @@ export class Pool {
     const skey = concat(key, from);
     const s = this.shares.get(skey)!;
     if (args.shares == 0 || args.shares > s.value) fail("not enough shares");
+    this._updateOracle(key, p);
     const outA = mulDiv(args.shares, p.reserve_a, p.total_shares);
     const outB = mulDiv(args.shares, p.reserve_b, p.total_shares);
     const sameOrder = Arrays.equal(ta, p.token_a!);
@@ -608,6 +623,46 @@ export class Pool {
     this._sync(p);
     this._exit();
     return new pool.remove_liquidity_result(sameOrder ? outA : outB, sameOrder ? outB : outA);
+  }
+
+  // ---------- v2: price oracle ----------
+
+  // The oracle totals as of nowS (seconds), given the reserves that held since the last update. Pure.
+  // Totals wrap at 2^128 on purpose (readers subtract two readings modulo 2^128).
+  _oracleAt(o: pool.oracle_object, p: pool.pool_object, nowS: u64): pool.oracle_object {
+    if (o.time_s != 0 && nowS <= o.time_s) return o;
+    const r = new pool.oracle_object(o.price_a_hi, o.price_a_lo, o.price_b_hi, o.price_b_lo, nowS);
+    if (o.time_s == 0 || p.reserve_a == 0 || p.reserve_b == 0) return r; // first reading, or no price: only start the clock
+    const dt = u128.fromU64(nowS - o.time_s);
+    const pa = u128.div(new u128(0, p.reserve_b), u128.fromU64(p.reserve_a)); // Q64.64, < 2^128 since reserve_b < 2^64
+    const pb = u128.div(new u128(0, p.reserve_a), u128.fromU64(p.reserve_b));
+    const ca = u128.add(new u128(o.price_a_lo, o.price_a_hi), u128.mul(pa, dt));
+    const cb = u128.add(new u128(o.price_b_lo, o.price_b_hi), u128.mul(pb, dt));
+    r.price_a_hi = ca.hi; r.price_a_lo = ca.lo;
+    r.price_b_hi = cb.hi; r.price_b_lo = cb.lo;
+    return r;
+  }
+
+  // call with the pool's reserves BEFORE they change
+  _updateOracle(key: Uint8Array, p: pool.pool_object): void {
+    const o = this.oracle.get(key)!;
+    const n = this._oracleAt(o, p, this._now() / 1000);
+    if (n.time_s != o.time_s) this.oracle.put(key, n);
+  }
+
+  /**
+   * Price oracle totals for a pool, as of the current block (includes the time since the last trade).
+   * Average price of token_a in token_b between two readings = ((a2 - a1) mod 2^128) / (t2 - t1) / 2^64,
+   * where a = price_a_hi * 2^64 + price_a_lo. time_s = 0 means no trade or deposit has happened since v2.
+   * @external
+   * @readonly
+   */
+  get_oracle(args: pool.pair_arguments): pool.oracle_object {
+    const key = this._key(this._token(args.token_a), this._token(args.token_b));
+    const p = this.pools.get(key)!;
+    if (!p.exists) fail("pool does not exist");
+    const o = this.oracle.get(key)!;
+    return o.time_s == 0 ? o : this._oracleAt(o, p, this._now() / 1000);
   }
 
   // ---------- trading ----------
@@ -649,27 +704,87 @@ export class Pool {
     this._requireAuthority(from);
     this._enter();
     if (args.amount_in == 0) fail("amount_in must be positive");
+    const receiver = args.receiver && args.receiver!.length > 0 ? args.receiver! : from;
+    const out = this._swapCore(from, tin, tout, args.amount_in, args.min_out, 0, receiver);
+    this._exit();
+    return new pool.uint64(out);
+  }
+
+  /**
+   * Swap for EXACTLY amount_out, paying at most max_in. Returns the amount paid in.
+   * @external
+   * @event pool.swap_event pool.swap_event
+   */
+  swap_exact_out(args: pool.swap_exact_out_arguments): pool.uint64 {
+    const from = this._address(args.from, "from");
+    const tin = this._token(args.token_in), tout = this._token(args.token_out);
+    if (args.receiver && args.receiver!.length > 0 && args.receiver!.length != 25) fail("invalid receiver");
+    this._notPaused();
+    this._requireAuthority(from);
+    this._enter();
+    if (args.amount_out == 0) fail("amount_out must be positive");
+    const p = this._getPool(tin, tout);
+    const amountIn = this._amountInFor(p, Arrays.equal(tin, p.token_a!), args.amount_out);
+    if (amountIn > args.max_in) fail("above max_in");
+    const receiver = args.receiver && args.receiver!.length > 0 ? args.receiver! : from;
+    this._swapCore(from, tin, tout, amountIn, args.amount_out, args.amount_out, receiver);
+    this._exit();
+    return new pool.uint64(amountIn);
+  }
+
+  /**
+   * Quote: how much you would pay in to get exactly amount_out
+   * @external
+   * @readonly
+   */
+  get_quote_in(args: pool.quote_in_arguments): pool.uint64 {
+    const p = this._getPool(this._token(args.token_in), this._token(args.token_out));
+    if (args.amount_out == 0) fail("amount_out must be positive");
+    return new pool.uint64(this._amountInFor(p, Arrays.equal(args.token_in!, p.token_a!), args.amount_out));
+  }
+
+  // the smallest amount in (within a unit or two) whose quote gives at least amountOut
+  _amountInFor(p: pool.pool_object, inIsA: bool, amountOut: u64): u64 {
+    const rin = inIsA ? p.reserve_a : p.reserve_b;
+    const rout = inIsA ? p.reserve_b : p.reserve_a;
+    if (rin == 0 || rout == 0) fail("pool has no liquidity");
+    if (amountOut >= rout) fail("not enough liquidity");
+    // input after the fee that makes floor(x * rout / (rin + x)) >= amountOut
+    const need = mulDivUp(amountOut, rin, rout - amountOut);
+    // gross it up for the fee (fee_bps <= 300, so BPS - fee_bps >= 9700); the fee is rounded up, so check and nudge
+    let amountIn = mulDivUp(need, BPS, BPS - (p.fee_bps as u64));
+    for (let i = 0; i < 3 && this._quote(p, inIsA, amountIn)[0] < amountOut; i++) amountIn = addChecked(amountIn, 1);
+    if (this._quote(p, inIsA, amountIn)[0] < amountOut) fail("cannot price this amount");
+    return amountIn;
+  }
+
+  // The swap itself, shared by swap and swap_exact_out. Call inside the lock, after the argument checks.
+  // payOut == 0: pay the quoted amount (at least minOut). payOut > 0: pay exactly payOut (the quote must cover it;
+  // any rounding extra stays in the pool for liquidity providers).
+  _swapCore(from: Uint8Array, tin: Uint8Array, tout: Uint8Array, amountIn: u64, minOut: u64, payOut: u64, receiver: Uint8Array): u64 {
     const key = this._key(tin, tout);
     const p = this._getPool(tin, tout);
+    this._updateOracle(key, p);
     const inIsA = Arrays.equal(tin, p.token_a!);
     // the tokens moved are always the pool's own, in the direction the caller asked for
     const tokenIn = inIsA ? p.token_a! : p.token_b!, tokenOut = inIsA ? p.token_b! : p.token_a!;
-    const q = this._quote(p, inIsA, args.amount_in);
-    const out = q[0], fee = q[1], ownerFee = q[2];
+    const q = this._quote(p, inIsA, amountIn);
+    const quoted = q[0], fee = q[1], ownerFee = q[2];
+    if (payOut > 0 && quoted < payOut) fail("below amount_out");
+    const out = payOut > 0 ? payOut : quoted;
     if (out == 0) fail("amount too small");
     if (out >= (inIsA ? p.reserve_b : p.reserve_a)) fail("not enough liquidity");
-    if (out < args.min_out) fail("below min_out");
-    const receiver = args.receiver && args.receiver!.length > 0 ? args.receiver! : from;
+    if (out < minOut) fail("below min_out");
 
-    this._transfer(tokenIn, from, this.contractId, args.amount_in);
+    this._transfer(tokenIn, from, this.contractId, amountIn);
 
     // the LP part of the fee stays in the reserves; the owner part is set aside
     if (inIsA) {
-      p.reserve_a = addChecked(p.reserve_a, args.amount_in - ownerFee);
+      p.reserve_a = addChecked(p.reserve_a, amountIn - ownerFee);
       p.reserve_b -= out;
       p.owner_fees_a = addChecked(p.owner_fees_a, ownerFee);
     } else {
-      p.reserve_b = addChecked(p.reserve_b, args.amount_in - ownerFee);
+      p.reserve_b = addChecked(p.reserve_b, amountIn - ownerFee);
       p.reserve_a -= out;
       p.owner_fees_b = addChecked(p.owner_fees_b, ownerFee);
     }
@@ -679,12 +794,11 @@ export class Pool {
 
     System.event(
       "pool.swap_event",
-      Protobuf.encode(new pool.swap_event(from, tokenIn, tokenOut, args.amount_in, out, fee, ownerFee), pool.swap_event.encode),
+      Protobuf.encode(new pool.swap_event(from, tokenIn, tokenOut, amountIn, out, fee, ownerFee), pool.swap_event.encode),
       [from, receiver]
     );
     this._sync(p);
-    this._exit();
-    return new pool.uint64(out);
+    return out;
   }
 
   // ---------- reads ----------
