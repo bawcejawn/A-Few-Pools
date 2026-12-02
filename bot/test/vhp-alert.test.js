@@ -121,3 +121,19 @@ test('the GitHub workflows are not made to run more often or on new triggers', (
   assert.match(yml, /cron: '7,17,27,37,47,57 \* \* \* \*'/);
   assert.ok(!/^\s*(push|pull_request|workflow_run|repository_dispatch):/m.test(yml), 'vhp-alert.yml only runs on its schedule or by hand');
 });
+
+test('no edge email for a tiny shortfall, and none right after a top-up email for the same widening gap', async () => {
+  // bot short by only a little: under vhp.alertExtraVhp (10 VHP) of extra, so no email
+  const t = mk({ alertExtraVhp: 1e9 }); await t.bot.vhpPlan(); await settle();
+  assert.strictEqual(t.all().length, 0);
+  // 3% gap: top-up email; it widens to 9.7% minutes later: no second email inside the hour
+  const w = mk({}, {}, 3); await w.bot.vhpPlan(); await settle();
+  assert.deepStrictEqual(w.all().map(x => x.key), ['shortfall']);
+  w.c.res = pool(9.7); await w.bot.vhpPlan(); await settle();
+  assert.deepStrictEqual(w.all().map(x => x.key), ['shortfall']);
+});
+
+test('the email says plainly when the bot has nothing to spend', async () => {
+  const t = mk({}, {}, 9.7, 100n); await t.bot.vhpPlan(); await settle(); // 100 KOIN = only the reserve
+  assert.match(t.edge()[0].body, /no KOIN to spend on it right now/);
+});

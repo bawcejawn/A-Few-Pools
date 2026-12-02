@@ -287,15 +287,17 @@ class Bot {
   // true within vhp.alertEveryMin of the last VHP edge email (also across restarts: the notifier keeps the time on disk)
   vhpAlertRecent() {
     const every = ((this.cfg.vhp || {}).alertEveryMin ?? 60) * 60e3;
-    const last = Math.max(this.vhpAlertAt || 0, (this.notifier.state && this.notifier.state['k:vhp-edge']) || 0);
+    // a top-up email in the last hour counts too, so a gap that widens from 3% to 5% does not send a second email
+    const st = this.notifier.state || {};
+    const last = Math.max(this.vhpAlertAt || 0, st['k:vhp-edge'] || 0, st['k:shortfall'] || 0);
     return !!every && Date.now() - last < every;
   }
   vhpEdgeAlert(edgePct, best, cap, extra) {
     const c = this.cfg.vhp || {};
     const level = c.alertEdgePct ?? 5;
     if (!this.live || !(level > 0) || !(edgePct >= level)) return false;
-    const short = best.amountIn > cap + E8 ? best.amountIn - cap : 0n;
-    if (!short) return false; // the bot takes it all itself
+    const short = best.amountIn > cap + E8 && extra >= fromK(c.alertExtraVhp ?? 10) ? best.amountIn - cap : 0n;
+    if (!short) return false; // the bot takes it (nearly) all itself: nothing worth a top-up
     if (this.vhpAlertOpen) return true;
     const every = (c.alertEveryMin ?? 60) * 60e3;
     if (this.vhpAlertRecent()) return true; // too soon: the latch is not set, so a gap still open after the hour emails then
@@ -303,8 +305,9 @@ class Bot {
     this.vhpAlertAt = Date.now();
     this.notifier.send('alert', 'vhp-edge', `VHP ${edgePct.toFixed(1)}% below burn: bot needs ${Math.ceil(toK(short)).toLocaleString('en-US')} more KOIN`,
       `The bot's node sees VHP **${edgePct.toFixed(2)}% cheaper than burning** in the KoinDX pool (alert level ${level}%).\n\n`
-      + `Best buy: **${toK(best.amountIn).toFixed(2)} KOIN**. The bot can spend **${toK(cap).toFixed(2)} KOIN** and is taking that part now `
-      + `(unless a paying loop goes first). Topping up **${toK(short).toFixed(2)} KOIN** gets about **+${toK(extra).toFixed(2)} more VHP** vs burning.\n\n`
+      + `Best buy: **${toK(best.amountIn).toFixed(2)} KOIN**. `
+      + (cap > 0n ? `The bot can spend **${toK(cap).toFixed(2)} KOIN** and is taking that part now (unless a paying loop goes first). ` : 'The bot has no KOIN to spend on it right now (reserve, loop money or mana). ')
+      + `Topping up **${toK(short).toFixed(2)} KOIN** gets about **+${toK(extra).toFixed(2)} more VHP** vs burning.\n\n`
       + `Send KOIN to \`${this.address}\`, or take it yourself: https://afewpools.com/vhp.html#buy`, every).catch(() => {});
     this.log(`VHP edge alert: +${edgePct.toFixed(2)}% (level ${level}%), bot short by ${toK(short).toFixed(2)} KOIN`);
     return true;
