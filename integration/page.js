@@ -102,7 +102,7 @@ async function main() {
   };
   await pickTok('sFromBtn', D.tokens.tUSDT); await pickTok('sToBtn', D.tokens.tETH); set(t.$('sIn'), '2');
   await waitFor(() => !t.$('sGo').disabled && /A Few Pools/.test(t.$('sInfo').textContent), 20000, 'swap button');
-  check('no aggregator fee when the route uses A Few Pools', /None: uses A Few Pools/.test(t.$('sInfo').textContent), t.$('sInfo').textContent.slice(0, 200));
+  check('aggregator fee waived (pool fees still apply) when the route uses A Few Pools', /Waived: route uses A Few Pools \(pool fees above still apply\)/.test(t.$('sInfo').textContent), t.$('sInfo').textContent.slice(0, 200));
   const ethBefore = await balance(D.tokens.tETH, t.signer.address);
   console.log('  swap button:', t.$('sGo').textContent, 'from/to', t.$('sFromBtn').textContent, t.$('sToBtn').textContent);
   t.$('sGo').click();
