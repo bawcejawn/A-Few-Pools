@@ -9,8 +9,11 @@
   CFG.tokens = CFG.tokens.slice(); CFG.pairs = CFG.pairs.slice();
   const CONTRACT = (CFG.contract || '').trim();
 
-  // a second public node: when one is busy or limits requests, koilib moves to the next
-  const provider = new Provider([...new Set([CFG.rpc, ...(CFG.rpcBackups || ['https://api.koinos.io', 'https://api.koinosblocks.com'])])]);
+  // a second public node: when one is slow, down or limits requests, reads move to the next (js/rpc-failover.js:
+  // 8 seconds per request, back to the first node after a minute, a transaction is never sent twice)
+  const NODES = [...new Set([CFG.rpc, ...(CFG.rpcBackups || ['https://api.koinos.io', 'https://api.koinosblocks.com'])])];
+  const provider = new Provider(NODES);
+  if (window.AFPRpc) window.AFPRpc.harden(provider, NODES);
   const T = {}; for (const t of CFG.tokens) T[t.sym] = t;
   const bySym = s => T[s], byId = id => CFG.tokens.find(t => t.id === id);
   const token = sym => new Contract({ id: T[sym].id, abi: TOKEN_ABI, provider });
@@ -81,7 +84,8 @@
         // show pairs the same way round everywhere: KOIN first, stablecoins last (the contract itself
         // orders tokens by address; every call passes the tokens explicitly, so this is display only)
         if (rank(B) < rank(A)) { p = { ...p, A: B, B: A, ra: p.rb, rb: p.ra, ofA: p.ofB, ofB: p.ofA }; A = p.A; B = p.B; }
-        if (W.address) p.mine = big((await pool.functions.get_shares({ token_a: T[A].id, token_b: T[B].id, account: W.address })).result?.value);
+        // a failed share read keeps the last one seen instead of dropping the whole pool from the table
+        if (W.address) { try { p.mine = big((await pool.functions.get_shares({ token_a: T[A].id, token_b: T[B].id, account: W.address })).result?.value); } catch (e) { p.mine = SEEN[key] && SEEN[key].who === W.address ? SEEN[key].mine : 0n; } p.who = W.address; }
         return (SEEN[key] = p);
       } catch (e) { console.warn('get_pool', a, b, e); return SEEN[key] || null; }
     };
@@ -110,15 +114,16 @@
   }
   let FEES = {};
   async function loadOwner() {
-    try { OWNER = pool ? (await pool.functions.get_owner()).result?.value || null : null; } catch (e) { OWNER = null; }
-    try { FEES = pool ? (await pool.functions.get_fee_settings()).result || {} : {}; } catch (e) { FEES = {}; }
+    // a failed read keeps the last owner and fee settings seen, so the owner area does not blink away
+    try { OWNER = pool ? (await pool.functions.get_owner()).result?.value || null : null; } catch (e) {}
+    try { FEES = pool ? (await pool.functions.get_fee_settings()).result || {} : {}; } catch (e) {}
     // v2 owner controls: only a v2 contract answers these (on v1 the calls fail and the controls stay hidden)
     if (pool && OWNER && W.address === OWNER) {
       try {
         const [d, pz, u] = await Promise.all([pool.functions.get_upgrade_delay(), pool.functions.get_paused(), pool.functions.get_upgrade()]);
         V2 = { delay: !!(d.result || {}).value, paused: !!(pz.result || {}).value, up: u.result || {} };
-      } catch (e) { V2 = null; }
-    }
+      } catch (e) { if (V2) V2.stale = true; /* keep the owner controls as last seen, marked as not refreshed */ }
+    } else V2 = null;
   }
   let V2 = null;
   async function loadBalances() {
@@ -131,6 +136,7 @@
     const prev = W.bal || {};
     W.bal = Object.fromEntries(rows.map(([k, v]) => [k, v == null ? (prev[k] ?? 0n) : v]));
     W.balErr = rows.some(([, v]) => v == null);
+    W.balFor = addr; // balances on screen are this account's (until then the wallet box says it is still reading)
     try { W.mana = Number(await provider.getAccountRc(addr)) / 1e8; } catch (e) {}
   }
   // USD value of each token at its price on Koinos (vUSDT = $1, KOIN from KoinDX's KOIN/vUSDT pool, every other
@@ -333,7 +339,7 @@
       $('wAddr').textContent = short(W.address); $('wAddr').title = W.address;
       renderPick(W.address);
       const held = CFG.tokens.filter(t => (W.bal[t.sym] || 0n) > 0n);
-      $('wBal').innerHTML = (held.length ? held.map(t => `<div><b>${fmt(fromRaw(W.bal[t.sym], t.dec), t.sym === 'vETH' ? 6 : 2)}</b><span>${t.sym}</span></div>`).join('')
+      $('wBal').innerHTML = W.balFor !== W.address && !held.length ? '<div class="mute" style="grid-column:1/-1;font-size:12.5px">Reading balances…</div>' : (held.length ? held.map(t => `<div><b>${fmt(fromRaw(W.bal[t.sym], t.dec), t.sym === 'vETH' ? 6 : 2)}</b><span>${t.sym}</span></div>`).join('')
         : (W.balErr ? '' : '<div class="mute" style="grid-column:1/-1;font-size:12.5px">No KOIN, vETH, vUSDT, vUSDC or UP in this account yet.</div>'))
         + (W.balErr ? '<div class="mute" style="grid-column:1/-1;font-size:12px">Some balances could not be read just now; they refresh every few seconds.</div>' : '');
     }
@@ -367,7 +373,7 @@
     const keep = $('pfPool').value;
     const html = POOLS.map(p => `<option value="${p.A}/${p.B}">${p.A}/${p.B} · now ${p.fee / 100}% fee, owner ${(p.os ?? 1000) / 100}% of it</option>`).join('');
     if ($('pfPool').dataset.h !== html) { $('pfPool').innerHTML = html; $('pfPool').dataset.h = html; if (keep) $('pfPool').value = keep; }
-    $('pzNow').textContent = V2.paused ? 'PAUSED: swaps and deposits are stopped; withdrawals still work.' : 'Running normally.';
+    $('pzNow').textContent = (V2.paused ? 'PAUSED: swaps and deposits are stopped; withdrawals still work.' : 'Running normally.') + (V2.stale ? ' (could not refresh just now; the button checks the chain before it sends)' : '');
     $('pzGo').textContent = V2.paused ? 'Resume swaps and deposits' : 'Pause swaps and deposits';
     const t = x => new Date(Number(x)).toLocaleString();
     const a = Number(V2.up.announced_at || 0), now = Date.now();
