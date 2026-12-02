@@ -21,8 +21,8 @@ message pool_object {
   bytes token_b = 3 [(koinos.btype) = ADDRESS];
   uint64 reserve_a = 4 [jstype = JS_STRING];
   uint64 reserve_b = 5 [jstype = JS_STRING];
-  uint32 fee_bps = 6;            // trading fee, fixed at creation, max 300 (3%)
-  uint32 owner_share_bps = 7;    // share of the fee kept for the owner (1000 = 10% of the fee)
+  uint32 fee_bps = 6;            // trading fee, max 300 (3%); v2: the owner can change it within that cap
+  uint32 owner_share_bps = 7;    // share of the fee kept for the owner (1000 = 10% of the fee); v2: owner can change it, max 2000 (20%)
   uint64 total_shares = 8 [jstype = JS_STRING];
   uint64 owner_fees_a = 9 [jstype = JS_STRING];
   uint64 owner_fees_b = 10 [jstype = JS_STRING];
@@ -147,4 +147,79 @@ message pool_created_event {
   bytes token_b = 2 [(koinos.btype) = ADDRESS];
   uint32 fee_bps = 3;
   uint32 owner_share_bps = 4;
+}
+
+// ---------- v2: pause and upgrade delay ----------
+
+message bool_value {
+  bool value = 1;
+}
+
+message upgrade_state {
+  uint64 announced_at = 1 [jstype = JS_STRING]; // block time (ms) the owner announced an upgrade; 0 = none
+}
+
+message upgrade_event {
+  uint64 announced_at = 1 [jstype = JS_STRING];
+  uint64 allowed_from = 2 [jstype = JS_STRING];  // no upload before this time (48 hours later)
+  uint64 allowed_until = 3 [jstype = JS_STRING]; // nor after this (7 days later): announce again
+  bool cancelled = 4;
+}
+
+message paused_event {
+  bool paused = 1;
+}
+
+// ---------- v2: fee controls and the optional upgrade delay ----------
+
+// Owner only: change one pool's trading fee (1..300 bps = up to 3%) and the owner's cut of that fee
+// (0..2000 bps of the fee = up to 20%). Both caps are fixed in the code.
+message set_pool_fees_arguments {
+  bytes token_a = 1 [(koinos.btype) = ADDRESS];
+  bytes token_b = 2 [(koinos.btype) = ADDRESS];
+  uint32 fee_bps = 3;
+  uint32 owner_share_bps = 4;
+}
+
+message pool_fees_event {
+  bytes token_a = 1 [(koinos.btype) = ADDRESS];
+  bytes token_b = 2 [(koinos.btype) = ADDRESS];
+  uint32 old_fee_bps = 3;
+  uint32 new_fee_bps = 4;
+  uint32 old_owner_share_bps = 5;
+  uint32 new_owner_share_bps = 6;
+}
+
+message upgrade_delay_event {
+  bool enabled = 1;
+}
+
+// ---------- v2: exact-output swaps and the price oracle ----------
+
+// Swap for EXACTLY amount_out, paying at most max_in (the pool takes only what that output costs).
+message swap_exact_out_arguments {
+  bytes from = 1 [(koinos.btype) = ADDRESS];
+  bytes token_in = 2 [(koinos.btype) = ADDRESS];
+  bytes token_out = 3 [(koinos.btype) = ADDRESS];
+  uint64 amount_out = 4 [jstype = JS_STRING];
+  uint64 max_in = 5 [jstype = JS_STRING];
+  bytes receiver = 6 [(koinos.btype) = ADDRESS];
+}
+
+message quote_in_arguments {
+  bytes token_in = 1 [(koinos.btype) = ADDRESS];
+  bytes token_out = 2 [(koinos.btype) = ADDRESS];
+  uint64 amount_out = 3 [jstype = JS_STRING];
+}
+
+// Price oracle for one pool (time-weighted average price). Each running total is a 128-bit number split in two
+// (value = hi * 2^64 + lo). price_a_* adds up (price of token_a in token_b, as a Q64.64 number: reserve_b * 2^64 /
+// reserve_a) times the seconds it held; price_b_* the same the other way round. Totals wrap around at 2^128 on purpose.
+// Average price between two readings: ((total2 - total1) mod 2^128) / (time2 - time1) / 2^64.
+message oracle_object {
+  uint64 price_a_hi = 1 [jstype = JS_STRING];
+  uint64 price_a_lo = 2 [jstype = JS_STRING];
+  uint64 price_b_hi = 3 [jstype = JS_STRING];
+  uint64 price_b_lo = 4 [jstype = JS_STRING];
+  uint64 time_s = 5 [jstype = JS_STRING]; // block time (seconds) these totals are up to; 0 = no trade or deposit yet since v2
 }

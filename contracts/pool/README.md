@@ -1,10 +1,10 @@
 # A Few Pools (Koinos smart contract)
 
-Owner-created constant-product (x·y=k) pools with a fixed per-pool fee.
+Owner-created constant-product (x·y=k) pools with a per-pool fee the owner can adjust inside hard caps.
 
 - **Only the owner creates pools.** Anyone can trade and add/remove liquidity.
-- **Fee is set when the pool is created and never changes**: 1–300 bps (0.01%–3%).
-- **Owner share = 10% of each fee** (a 1% pool pays the owner 0.1% of every trade). The other 90% stays in the pool for liquidity providers.
+- **Fee: 1–300 bps (0.01%–3%).** Set when the pool is created; from v2 the owner can raise or lower it at any time, never above 3% (`set_pool_fees`).
+- **Owner share starts at 10% of each fee** (a 1% pool pays the owner 0.1% of every trade); the rest stays in the pool for liquidity providers. From v2 the owner can change it between 0% and 20% of the fee. Both caps are in the code; only a code upgrade could change them. Each change emits `pool.pool_fees_event`, and traders are protected by `min_out`.
 - Fees are rounded up, so the pool never loses to rounding. 1,000 shares are locked on the first deposit (stops share-price manipulation).
 - Trades and deposits pull tokens with `transfer(from → pool)`, so the trader approves the pool for the exact amount in the same transaction (same pattern as KoinDX).
 - Reentrancy lock on every state-changing call.
@@ -13,18 +13,31 @@ Owner-created constant-product (x·y=k) pools with a fixed per-pool fee.
 | method | who | what |
 |---|---|---|
 | `initialize(owner)` | contract key, once | sets the owner |
-| `create_pool(token_a, token_b, fee_bps)` | owner | new pool, fee fixed forever |
+| `create_pool(token_a, token_b, fee_bps)` | owner | new pool (owner share 10% of the fee) |
+| `set_pool_fees(token_a, token_b, fee_bps, owner_share_bps)` | owner | v2: change fee (1–300) and owner share (0–2000 bps of the fee) |
+| `set_paused(value)` | owner | v2: stop/resume swaps and deposits; withdrawals always work |
+| `announce_upgrade`, `cancel_upgrade` | owner | v2: open/close the code-upload window (see below) |
+| `enable_upgrade_delay` | owner, once | v2: switch the 48-hour upgrade delay on, for good |
 | `add_liquidity(from, token_a, token_b, amount_a, amount_b, min_shares)` | anyone | first deposit sets the price; later ones use the pool ratio |
 | `remove_liquidity(from, token_a, token_b, shares, min_a, min_b)` | share holder | burn shares, get both tokens (fees included) |
 | `swap(from, token_in, token_out, amount_in, min_out, receiver)` | anyone | exact-in swap |
-| `claim_owner_fees(token_a, token_b, to)` | owner | sends the owner's 10% |
-| `get_quote`, `get_pool`, `get_shares`, `get_owner` | read-only | |
+| `swap_exact_out(from, token_in, token_out, amount_out, max_in, receiver)` | anyone | v2: get exactly `amount_out`, pay at most `max_in` (quote: `get_quote_in`) |
+| `claim_owner_fees(token_a, token_b, to)` | owner or collector | sends the owner's share |
+| `get_quote`, `get_quote_in`, `get_oracle`, `get_pool`, `get_shares`, `get_owner`, `get_paused`, `get_upgrade`, `get_upgrade_delay`, `get_fee_settings` | read-only | |
+
+## Price oracle (v2)
+`get_oracle(token_a, token_b)` returns two running totals per pool: price of token_a in token_b (and the reverse), as Q64.64
+numbers, times the seconds each price held. Each total is 128 bits, split into `*_hi` and `*_lo` (value = hi * 2^64 + lo), and
+wraps around at 2^128 on purpose. Read it twice and the time-weighted average price between the two readings is
+`((total2 - total1) mod 2^128) / (time_s2 - time_s1) / 2^64`. One trade cannot move that average much over a long window, so it
+is a safer price for other apps than the live reserves. `time_s = 0` means the pool had no trade or deposit since v2 yet. Use
+windows of many minutes, and check the pool has real liquidity: a nearly empty pool's price is cheap to push around.
 
 ## Build and test
 ```
 npm install
 npm run build   # build/release/pool.wasm + build/pool-abi.json
-npm test        # 10 unit tests on the Koinos mock VM
+npm test        # unit tests on the Koinos mock VM
 ```
 
 ## Deploying (not done yet)
@@ -36,4 +49,12 @@ npm test        # 10 unit tests on the Koinos mock VM
 Test on Harbinger (testnet) first.
 
 ## Trust note
-On Koinos the contract's key can upload new code to the same address. Keep that key offline after deploy (or give it to a multisig) and say so publicly, so LPs know who can change the code.
+v1 (live on mainnet until the v2 upgrade): on Koinos the contract's key can upload new code to the same address and can sign
+transfers of the pool's tokens. Keep that key offline.
+
+v2 (`authorize` override, uploaded with `authorizes_call_contract` and `authorizes_upload_contract` on):
+- Tokens leave the pool only when the pool's own code sends them. A transfer signed with the contract key is refused.
+- A code upload needs **two keys**: the owner's public `announce_upgrade`, then the contract key's signature on the upload.
+- The 48-hour delay is **built in but off**: while off, the upload may follow the announcement at once (within 24 hours).
+  `enable_upgrade_delay` (owner, one way, can never be undone) switches it on: then uploads are allowed only 48 hours to
+  9 days after an announcement. Run `cancel_upgrade` after every upload.

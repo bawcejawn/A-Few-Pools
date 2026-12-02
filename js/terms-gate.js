@@ -2,7 +2,7 @@
 // only ask if this browser has never agreed to the current version. Nothing is sent anywhere; the date of agreement is kept
 // in this browser only.
 (() => {
-  const VERSION = '1.4';
+  const VERSION = '1.5';
   const KEY = 'afp-terms';
   let agreedThisVisit = false;
   const agreedBefore = () => { try { return (JSON.parse(localStorage.getItem(KEY) || 'null') || {}).version === VERSION; } catch (e) { return false; } };

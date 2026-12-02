@@ -77,7 +77,7 @@
         // block or two behind (or a failed request) can briefly say a new pool doesn't exist: keep what we saw.
         if (!r || !r.exists) return SEEN[key] || null;
         let A = byId(r.token_a).sym, B = byId(r.token_b).sym;
-        let p = { A, B, ra: big(r.reserve_a), rb: big(r.reserve_b), fee: +r.fee_bps, total: big(r.total_shares), ofA: big(r.owner_fees_a), ofB: big(r.owner_fees_b), mine: 0n };
+        let p = { A, B, ra: big(r.reserve_a), rb: big(r.reserve_b), fee: +r.fee_bps, os: r.owner_share_bps === undefined ? 1000 : +r.owner_share_bps, total: big(r.total_shares), ofA: big(r.owner_fees_a), ofB: big(r.owner_fees_b), mine: 0n };
         // show pairs the same way round everywhere: KOIN first, stablecoins last (the contract itself
         // orders tokens by address; every call passes the tokens explicitly, so this is display only)
         if (rank(B) < rank(A)) { p = { ...p, A: B, B: A, ra: p.rb, rb: p.ra, ofA: p.ofB, ofB: p.ofA }; A = p.A; B = p.B; }
@@ -112,7 +112,15 @@
   async function loadOwner() {
     try { OWNER = pool ? (await pool.functions.get_owner()).result?.value || null : null; } catch (e) { OWNER = null; }
     try { FEES = pool ? (await pool.functions.get_fee_settings()).result || {} : {}; } catch (e) { FEES = {}; }
+    // v2 owner controls: only a v2 contract answers these (on v1 the calls fail and the controls stay hidden)
+    if (pool && OWNER && W.address === OWNER) {
+      try {
+        const [d, pz, u] = await Promise.all([pool.functions.get_upgrade_delay(), pool.functions.get_paused(), pool.functions.get_upgrade()]);
+        V2 = { delay: !!(d.result || {}).value, paused: !!(pz.result || {}).value, up: u.result || {} };
+      } catch (e) { V2 = null; }
+    }
   }
+  let V2 = null;
   async function loadBalances() {
     if (!W.address) return;
     // each balance on its own, two tries; a failed read keeps the last known value instead of blanking the rest
@@ -354,8 +362,45 @@
     if (!(await review({ title: 'Let the bot auto-claim fees', intro: 'The bot will claim the owner fees and can only send them to this same address. You can change or turn this off any time.', rows: [['Collector', short(a)], ['Fees go to', short(a)]] }))) return;
     await send([await op(pool, 'set_fee_settings', { fee_to: a, collector: a })], 'Set auto-claim to ' + short(a));
   }
+  function renderV2() {
+    $('v2Box').hidden = !V2; if (!V2) return;
+    const keep = $('pfPool').value;
+    const html = POOLS.map(p => `<option value="${p.A}/${p.B}">${p.A}/${p.B} · now ${p.fee / 100}% fee, owner ${(p.os ?? 1000) / 100}% of it</option>`).join('');
+    if ($('pfPool').dataset.h !== html) { $('pfPool').innerHTML = html; $('pfPool').dataset.h = html; if (keep) $('pfPool').value = keep; }
+    $('pzNow').textContent = V2.paused ? 'PAUSED: swaps and deposits are stopped; withdrawals still work.' : 'Running normally.';
+    $('pzGo').textContent = V2.paused ? 'Resume swaps and deposits' : 'Pause swaps and deposits';
+    const t = x => new Date(Number(x)).toLocaleString();
+    const a = Number(V2.up.announced_at || 0), now = Date.now();
+    $('upNow').textContent = (V2.delay ? '48-hour delay: ON. ' : '48-hour delay: OFF (you can switch it on later; it is one way). ')
+      + (!a ? 'No upgrade announced.' : now > Number(V2.up.allowed_until) ? 'The last announcement has expired.' : `Upgrade announced: the contract key may upload from ${t(V2.up.allowed_from)} until ${t(V2.up.allowed_until)}.`);
+    $('upCancel').disabled = !a;
+  }
+  // set_pool_fees: fee 0.01%-3%, owner cut 0-20% of the fee (the contract enforces the same caps)
+  async function doPoolFees() {
+    const [a, b] = ($('pfPool').value || '').split('/'); const p = findPool(a, b);
+    if (!p) throw new Error('Pick a pool.');
+    const num = id => parseFloat(String($(id).value).replace(',', '.'));
+    const fee = Math.round(num('pfFee') * 100), os = Math.round(num('pfOwner') * 100);
+    if (!(fee >= 1 && fee <= 300)) throw new Error('The pool fee must be between 0.01% and 3%.');
+    if (!(os >= 0 && os <= 2000)) throw new Error('The owner cut must be between 0% and 20% of the fee.');
+    if (!(await review({ title: `Change the fees of ${a}/${b}`, intro: 'Takes effect from the next trade. You can change it again any time, within the caps.', rows: [['Pool fee', `${p.fee / 100}% → ${fee / 100}%`], ['Owner cut of the fee', `${(p.os ?? 1000) / 100}% → ${os / 100}%`], ['LPs earn', `${+(fee / 100 * (1 - os / 10000)).toFixed(4)}% of every trade`]] }))) return;
+    await send([await op(pool, 'set_pool_fees', { token_a: T[p.A].id, token_b: T[p.B].id, fee_bps: fee, owner_share_bps: os })], `Set fees ${a}/${b} to ${fee / 100}% / ${os / 100}%`);
+  }
+  async function doPause() {
+    const on = !((await pool.functions.get_paused()).result || {}).value; // from the chain, not the last refresh
+    if (!(await review({ title: on ? 'Pause swaps and deposits' : 'Resume swaps and deposits', intro: on ? 'Every pool stops swaps and deposits. Withdrawals keep working. Resume any time.' : 'Swaps and deposits start again in every pool.', rows: [['Contract', short(CONTRACT)]] }))) return;
+    await send([await op(pool, 'set_paused', { value: on })], on ? 'Pause pools' : 'Resume pools');
+  }
+  async function doAnnounce() {
+    if (!(await review({ title: 'Announce a code upgrade', intro: V2.delay ? 'Public and on-chain. The contract key can upload new code from 48 hours after this, for 7 days.' : 'Public and on-chain. The contract key can upload new code from now, for 24 hours. Press "Cancel upgrade" after the upload.', rows: [['Contract', short(CONTRACT)]], warn: 'Only do this when you are about to upgrade (Claude gives you the steps).' }))) return;
+    await send([await op(pool, 'announce_upgrade', {})], 'Announce upgrade');
+  }
+  async function doCancelUp() {
+    if (!(await review({ title: 'Cancel the announced upgrade', intro: 'Closes the upload window. No upload is possible until the next announcement.', rows: [['Contract', short(CONTRACT)]] }))) return;
+    await send([await op(pool, 'cancel_upgrade', {})], 'Cancel upgrade');
+  }
   function renderFees() {
-    renderFeeSettings();
+    renderFeeSettings(); renderV2();
     const rows = POOLS.filter(p => p.ofA || p.ofB);
     $('feeBody').innerHTML = rows.length ? rows.map(p => `<tr><td>${p.A}/${p.B}</td><td>${fmt(fromRaw(p.ofA, T[p.A].dec), 6)} ${p.A} · ${fmt(fromRaw(p.ofB, T[p.B].dec), 6)} ${p.B}</td><td><button class="btn small" data-claim="${p.A}/${p.B}">Claim</button></td></tr>`).join('')
       : '<tr><td class="empty">No fees waiting yet.</td></tr>';
@@ -417,7 +462,7 @@
     $('lABal').textContent = W.address ? `Balance: ${fmt(fromRaw(W.bal[s.p.A] || 0n, T[s.p.A].dec), 6)}` : '';
     $('lBBal').textContent = W.address ? `Balance: ${fmt(fromRaw(W.bal[s.p.B] || 0n, T[s.p.B].dec), 6)}` : '';
     const share = s.minted && s.p.total ? Number(s.minted) / Number(s.p.total + s.minted) * 100 : (s.first ? 100 : 0);
-    $('lInfo').innerHTML = s.a && s.b ? `<span>Your share of the pool</span><b>${fmt(share, 2)}%</b><span>LP fee share on</span><b>${s.p.fee / 100 * 0.9}% of every trade (pool fee minus the 10% owner share), shared by LPs</b>` : '';
+    $('lInfo').innerHTML = s.a && s.b ? `<span>Your share of the pool</span><b>${fmt(share, 2)}%</b><span>LP fee share on</span><b>${+(s.p.fee / 100 * (1 - (s.p.os ?? 1000) / 10000)).toFixed(4)}% of every trade (pool fee minus the ${(s.p.os ?? 1000) / 100}% owner share), shared by LPs</b>` : '';
     let label = 'Add liquidity', ok = true;
     if (!s.a || !s.b) { label = 'Enter amounts'; ok = false; }
     else if (s.first && !s.minShares) { label = 'First deposit too small'; ok = false; }
@@ -464,8 +509,8 @@
     const q = quote(p, inSym, sIn);
     const k = 10000n - slipBps();
     const minOut = q.out * k / 10000n;
-    // pool after the swap: input side gains the swap minus the 10% owner share of the fee, output side loses q.out
-    const ownerFee = q.fee * 1000n / 10000n;
+    // pool after the swap: input side gains the swap minus the owner share of the fee, output side loses q.out
+    const ownerFee = q.fee * BigInt(p.os ?? 1000) / 10000n;
     const rin2 = rin + sIn - ownerFee, rout2 = rout - q.out;
     const keep = X - sIn;
     const sh1 = keep * p.total / rin2, sh2 = minOut * p.total / rout2;
@@ -551,10 +596,10 @@
     const ex = (await pool.functions.get_pool({ token_a: A.id, token_b: B.id })).result;
     if (ex && ex.exists) throw new Error(`A ${A.sym}/${B.sym} pool already exists (${(+ex.fee_bps) / 100}%).`);
     const isNew = t => !window.POOLS_CONFIG.tokens.some(k => k.id === t.id);
-    const rows = [['Pool', `${A.sym} / ${B.sym}`], ['Fee', `${fee / 100}% (owner gets 10% of it)`]];
+    const rows = [['Pool', `${A.sym} / ${B.sym}`], ['Fee', `${fee / 100}% (owner gets 10% of it; you can change both later in "Pool fees")`]];
     for (const t of [A, B]) rows.push([t.sym, `${t.name && t.name !== t.sym ? esc(t.name) + ' · ' : ''}${t.dec} decimals · ${t.id}`]);
     const unknown = [A, B].filter(isNew);
-    const warn = 'The fee is permanent.' + (unknown.length ? ` Check ${unknown.map(t => t.sym).join(' and ')} on koinosscan.com first: a token's own code runs on every swap and deposit, and anyone can make a token with any name.` : '');
+    const warn = 'The fee can be changed later, up to 3%.' + (unknown.length ? ` Check ${unknown.map(t => t.sym).join(' and ')} on koinosscan.com first: a token's own code runs on every swap and deposit, and anyone can make a token with any name.` : '');
     const amtA = toRaw($('cAmtA').value, A.dec), amtB = toRaw($('cAmtB').value, B.dec);
     if (!amtA || !amtB) throw new Error('Enter the first deposit for both tokens: the pool is created and filled in one transaction.');
     const minShares = firstShares(amtA, amtB);
@@ -938,6 +983,11 @@
     for (const id of ['cA', 'cB']) $(id).addEventListener('change', cFill);
     $('cAmtA').addEventListener('input', cFill);
     $('fsGo').onclick = guarded(doFeeSettings);
+    $('pfGo').onclick = guarded(doPoolFees);
+    $('pfPool').onchange = () => { const [a, b] = $('pfPool').value.split('/'); const p = findPool(a, b); if (p) { $('pfFee').value = p.fee / 100; $('pfOwner').value = (p.os ?? 1000) / 100; } };
+    $('pzGo').onclick = guarded(doPause);
+    $('upAnnounce').onclick = guarded(doAnnounce);
+    $('upCancel').onclick = guarded(doCancelUp);
     $('feeBody').onclick = e => { const b = e.target.closest('[data-claim]'); if (b) guarded(doClaim)(b.dataset.claim); };
     let saved = null; try { saved = localStorage.getItem('kc-wallet'); } catch (e) {}
     if (saved) W.address = saved;

@@ -48,7 +48,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: 20 }
       - run: npm ci --no-audit --no-fund
-      # protoc reads stdin; on runners it can be a non-blocking pipe (EAGAIN). Give it /dev/null, retry up to 3 times.
+      # the protoc plugins read their input in one call that can fail with EAGAIN; make them retry
+      - run: node scripts/fix-stdin.cjs
       - run: for i in 1 2 3; do npm run build < /dev/null && exit 0; sleep 5; done; exit 1
       - run: npm test
       - name: Built wasm matches the committed one
@@ -79,6 +80,21 @@ jobs:
           KEEP_NODE: '1'        # leave the chain up for the page test
       - name: Pools page test (drives the pools page, index.html against the same chain)
         run: node page.js
+        working-directory: integration
+        timeout-minutes: 10
+        env: { KEEP_NODE: '1' }
+      - name: Contract upgrade test (v1 -> v2 in place, on the real chain)
+        run: node upgrade.js
+        working-directory: integration
+        timeout-minutes: 10
+        env: { KEEP_NODE: '1' }
+      - name: Testnet walkthrough rehearsal (runs contracts/pool/testnet.js step by step, as the owner will on Harbinger)
+        run: (cd ../contracts/pool && npm ci --ignore-scripts --no-audit --no-fund --silent) && node testnet-rehearsal.js
+        working-directory: integration
+        timeout-minutes: 15
+        env: { KEEP_NODE: '1' }
+      - name: Mainnet upgrade runbook rehearsal (runs contracts/pool/deploy.js preflight, upgrade, lockout-test, reupload as the owner will)
+        run: node mainnet-runbook.js
         working-directory: integration
         timeout-minutes: 10
         env: { KEEP_NODE: '1' }
