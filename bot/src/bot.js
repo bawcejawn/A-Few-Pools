@@ -247,11 +247,15 @@ class Bot {
 
   loopFloat(edgePct) {
     const l = this.cfg.loops;
-    if (!l.enabled || edgePct >= (l.floatOverrideEdgePct ?? 15)) return 0n;
-    // the float is only held while loops are actually paying (a KOIN loop worth loopsFirstMinKoin+ in the last
-    // floatHoldMin minutes); when loops are quiet, idle KOIN is better off as VHP below burn
-    if (Date.now() - (this.lastGoodLoopAt || 0) > (l.floatHoldMin ?? 30) * 60e3) return 0n;
-    return fromK(l.floatKoin ?? 1000);
+    if (!l.enabled) return 0n;
+    // standing bankroll: always left for loops, so the bot can act the moment a gap opens (VHP buys never use it)
+    const bankroll = fromK(l.bankrollKoin ?? 500);
+    if (edgePct >= (l.floatOverrideEdgePct ?? 15)) return bankroll;
+    // the bigger float is only held while loops are actually paying (a KOIN loop worth loopsFirstMinKoin+ in the
+    // last floatHoldMin minutes); when loops are quiet, idle KOIN above the bankroll goes to VHP below burn
+    if (Date.now() - (this.lastGoodLoopAt || 0) > (l.floatHoldMin ?? 30) * 60e3) return bankroll;
+    const float = fromK(l.floatKoin ?? 1000);
+    return float > bankroll ? float : bankroll;
   }
 
   async vhpBuy({ c, r, real, w, edgePct, amountIn, out }) {

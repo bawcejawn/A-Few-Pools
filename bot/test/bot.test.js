@@ -645,17 +645,18 @@ test('VHP buy vs loop: loops go first while they pay 1+ KOIN; below that the big
   assert.deepStrictEqual(await choiceRun(5, 12, 'up'), ['vhp', 'loop'], 'UP loops do not use KOIN, so they do not hold the buy back');
 });
 
-test('loop float: while loops pay, VHP buys leave loops.floatKoin for loops (unless the VHP gap is very big); when loops are quiet, no float', async () => {
+test('loop float: while loops pay, VHP buys leave loops.floatKoin for loops (unless the VHP gap is very big); when loops are quiet, only the standing bankroll', async () => {
   const mk = (loops, res) => new Bot(cfg({ loops: { ...cfg().loops, enabled: true, ...loops }, paper: { startKoin: 1500 } }), { chain: mockChain(res), dataDir: tmp(), notifier });
-  const quiet = await mk({}).vhpPlan(); // no loop has paid 1+ KOIN lately: no float, idle KOIN goes to VHP
-  assert.strictEqual(quiet.amountIn, 1400n * E8);
+  const quiet = await mk({}).vhpPlan(); // no loop has paid 1+ KOIN lately: only the 500 bankroll stays, the rest goes to VHP
+  assert.strictEqual(quiet.amountIn, 900n * E8);
+  assert.strictEqual((await mk({ bankrollKoin: 0 }).vhpPlan()).amountIn, 1400n * E8, 'no bankroll set: all to VHP');
   const mkHot = (loops, res) => { const b = mk(loops, res); b.lastGoodLoopAt = Date.now(); return b; };
   const p1 = await mkHot({}).vhpPlan(); // ~9.7% gap, loops paying: 1500 - 100 reserve - 1000 float
   assert.strictEqual(p1.amountIn, 400n * E8);
-  const p2 = await mkHot({ floatKoin: 0 }).vhpPlan();
-  assert.strictEqual(p2.amountIn, 1400n * E8);
-  const p3 = await mkHot({}, { a: 400000n * E8, b: 300000n * E8 }).vhpPlan(); // ~33% gap: float released
-  assert.strictEqual(p3.amountIn, 1400n * E8);
+  const p2 = await mkHot({ floatKoin: 0 }).vhpPlan(); // no float: the 500 bankroll still stays
+  assert.strictEqual(p2.amountIn, 900n * E8);
+  const p3 = await mkHot({}, { a: 400000n * E8, b: 300000n * E8 }).vhpPlan(); // ~33% gap: float released, bankroll kept
+  assert.strictEqual(p3.amountIn, 900n * E8);
   const p4 = await new Bot(cfg({ paper: { startKoin: 1500 } }), { chain: mockChain(), dataDir: tmp(), notifier }).vhpPlan(); // loops off: no float
   assert.strictEqual(p4.amountIn, 1400n * E8);
 });

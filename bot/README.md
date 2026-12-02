@@ -121,6 +121,7 @@ After you've looked at the first live trades, send the rest of the KOIN to the b
 |---|---|---|
 | `reserveKoin` | 100 | KOIN always left in the bot |
 | `loops.loopsFirstMinKoin` | 1 | A KOIN loop paying at least this goes before a VHP buy |
+| `loops.bankrollKoin` | 500 | KOIN always left in the bot for loops; VHP buys never spend it |
 | `loops.floatKoin` | 1000 | KOIN a VHP buy leaves in the bot for loops (only while loops are paying) |
 | `loops.floatHoldMin` | 30 | How long after the last 1+ KOIN loop the float is held |
 | `loops.floatOverrideEdgePct` | 15 | A VHP gap this big may use the loop float too |
