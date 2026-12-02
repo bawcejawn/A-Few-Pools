@@ -40,7 +40,7 @@ class Bot {
     this.notifier = opts.notifier || new Notifier(cfg, (m) => this.log(m), this.dataDir);
     this.stopFile = opts.stopFile || path.join(__dirname, '..', 'STOP');
     this.remotePause = opts.remotePause || (cfg.remotePause === false ? null : new RemotePause((cfg.github && cfg.github.repo) || 'bawcejawn/A-Few-Pools', this.notifier.token));
-    this.stats = { buys: 0, koinSpent: 0n, vhpGot: 0n, loops: 0, loopProfit: 0n, skipped: 0, errors: 0, startedAt: nowIso() };
+    this.stats = { buys: 0, koinSpent: 0n, vhpGot: 0n, loops: 0, loopProfit: 0n, skipped: 0, skipWhy: {}, errors: 0, startedAt: nowIso() };
     if (!this.live) this.loadPaperState();
   }
 
@@ -134,10 +134,20 @@ class Bot {
   async verified(pairs, reals, what) {
     const v = await this.chain.verify(pairs, reals, this.cfg.verifyNeed || 1);
     if (v.ok) return true;
-    this.stats.skipped++;
+    this.skip('nodesDisagree');
     this.record({ kind: 'verify-fail', what, sources: v.sources, bad: v.bad });
     this.logEvery('verify:' + what, 300e3, `SKIP ${what}: nodes disagree on pool reserves (${v.bad.length} mismatches, ${v.sources} sources)`);
     return false;
+  }
+
+  // count one skip, by reason, so the summary says WHY (skipped is the total, kept for old readers):
+  //  vhpNoKoin  VHP is under burn but the bot has no KOIN free above the reserve and the loop bankroll/float
+  //  vhpNoMana  VHP is under burn and there is KOIN, but not the mana to move it (mana refills by itself)
+  //  nodesDisagree  the nodes gave different pool reserves, so the trade was not tried
+  skip(why) {
+    this.stats.skipped++;
+    const w = this.stats.skipWhy || (this.stats.skipWhy = {});
+    w[why] = (w[why] || 0) + 1;
   }
 
   // Permission for `spender` (KoinDX router or our pool) to move exactly `value` of `token` to `to` in this transaction.
@@ -229,7 +239,15 @@ class Bot {
     const capAll = this.spendable(w);
     const cap = capAll > keep ? capAll - keep : 0n;
     const hop = [{ rin: r.b, rout: r.a }];
-    const best = LoopCore.bestSize(hop, r.b);
+    let best = LoopCore.bestSize(hop, r.b);
+    // vhp.stopEdgePct (0 = off, buy all the way down to the 1:1 burn as before): buy only down to this gap, so
+    // each KOIN goes in at a better price, and the rest of the gap is left for the next opening (it often grows
+    // back as people keep selling). The trigger is still vhp.minEdgePct.
+    const stop = this.vhpStopFor(w);
+    this.lastStop = stop; // shown on the watching line (it changes when the bot is flush)
+    if (stop > 0 && best.amountIn > 0n) best = { ...best, amountIn: Bot.vhpStopSize(hop, r, best.amountIn, stop) };
+    // the gap is at or just above the stop: nothing worth buying yet (this is waiting by choice, not a lack of KOIN)
+    if (stop > 0 && best.amountIn < fromK(c.minTradeKoin)) return null;
     const amountIn = best.amountIn < cap ? best.amountIn : cap;
     const extra = best.amountIn > cap ? (LoopCore.simulate(hop, best.amountIn) - best.amountIn) - (LoopCore.simulate(hop, cap) - cap) : 0n;
     // a gap at the alert level that the bot can't fill: one email (vhpEdgeAlert), which also carries the top-up
@@ -246,7 +264,13 @@ class Bot {
     const gain = amountIn > 0n ? LoopCore.simulate(hop, amountIn) - amountIn : 0n;
     if (amountIn >= fromK(c.minTradeKoin) && gain < fromK(c.minGainVhp ?? 0.5)) return null;
     if (amountIn < fromK(c.minTradeKoin)) {
-      this.stats.skipped++;
+      // which limit bit (only the count and the log, never the trade): spendable() takes the smaller of KOIN above
+      // the reserve and usable mana, then the loop money (keep) comes off. No KOIN left after keep: a KOIN limit,
+      // however much mana there is; otherwise mana is the limit when it is the smaller one.
+      const byKoin = w.koin - fromK(this.cfg.reserveKoin);
+      const byMana = w.mana - fromK(this.cfg.manaReserveKoin ?? 5) - fromK(LOOP_TX_MANA_KOIN + 10);
+      const noMana = byKoin - keep > 0n && byMana < byKoin;
+      this.skip(noMana ? 'vhpNoMana' : 'vhpNoKoin');
       if (!this.live && this.cfg.paper.autoRefill) {
         // paper test: pretend the owner topped the bot up, so a 2-day test measures every opportunity
         const target = fromK(this.cfg.paper.startKoin);
@@ -258,12 +282,36 @@ class Bot {
         this.log(`(paper) top-up needed: refilled ${toK(added).toFixed(2)} KOIN back to ${this.cfg.paper.startKoin} (refill #${this.stats.refills})`);
         return null;
       }
-      this.logEvery('topup', 600e3, `VHP edge ${edgePct.toFixed(2)}% but only ${toK(cap).toFixed(2)} KOIN spendable (reserve ${this.cfg.reserveKoin} KOIN${float > 0n ? ` + ${toK(float).toFixed(0)} kept for loops` : ''}). Top up the bot.`);
+      this.logEvery('topup', 600e3, `VHP edge ${edgePct.toFixed(2)}% but only ${toK(cap).toFixed(2)} KOIN spendable (reserve ${this.cfg.reserveKoin} KOIN${float > 0n ? ` + ${toK(float).toFixed(0)} kept for loops` : ''}${noMana ? `; limit is mana: ${toK(byMana > 0n ? byMana : 0n).toFixed(0)} usable of ${toK(w.mana).toFixed(0)} mana, it refills by itself` : ''}). Top up the bot.`);
       return null;
     }
     const out = LoopCore.simulate(hop, amountIn);
     if (out <= amountIn) return null;
     return { c, r, real, w, edgePct, amountIn, out, gain: out - amountIn };
+  }
+
+  // the gap a VHP buy stops at (vhp.stopEdgePct; 0 = all the way to 1:1). When the bot is flush, KOIN is not
+  // scarce, so it buys deeper: mana above vhp.richManaPct % of the KOIN balance AND KOIN above vhp.richKoin ->
+  // vhp.richStopEdgePct (Carl, 2026-12-02: mana over 70% and KOIN over 20,000 -> down to 0.001%). Unset = off.
+  vhpStopFor(w) {
+    const c = this.cfg.vhp || {};
+    const stop = +(c.stopEdgePct || 0);
+    const rich = c.richStopEdgePct;
+    if (rich == null || rich === '' || !(+rich >= 0) || !w || !(w.koin > 0n)) return stop;
+    const manaPct = Number(w.mana * 1000000n / w.koin) / 10000;
+    const rk = +(c.richKoin ?? 20000), rm = +(c.richManaPct ?? 70);
+    if (!Number.isFinite(rk) || rk < 0 || !Number.isFinite(rm)) return stop; // a typo in config.json never stalls the bot
+    if (manaPct > rm && w.koin > fromK(rk)) return +rich;
+    return stop;
+  }
+
+  // the biggest buy (up to `max`) that leaves the pool's VHP price at least `stopPct`% under burn (r.a VHP, r.b KOIN)
+  static vhpStopSize(hop, r, max, stopPct) {
+    const edgeAfter = m => (Number(r.a - LoopCore.simulate(hop, m)) * 0.9975 / Number(r.b + m) - 1) * 100;
+    if (edgeAfter(max) >= stopPct) return max;
+    let lo = 0n, hi = max; // edgeAfter falls as the buy grows: find the last size still at or above stopPct
+    while (hi - lo > 1n) { const m = (lo + hi) / 2n; if (edgeAfter(m) >= stopPct) lo = m; else hi = m; }
+    return lo;
   }
 
   // VHP-below-burn email from the live bot, from its own node, seconds after the gap opens (the GitHub alert can be
@@ -431,7 +479,7 @@ class Bot {
       this.cycles = [...(byStart.koin || []).slice(0, per), ...Object.entries(byStart).filter(([k]) => k !== 'koin').flatMap(([, v]) => v.slice(0, fast ? (c.watchLoopsOther ?? per) : per))];
     }
     const cands = this.cycles.map(l => ({ l, est: LoopCore.estimate(l) }));
-    this.lastLoopBest = 0; this.lastLoopCount = 0; this.lastOtherCount = 0;
+    this.lastLoopBest = 0; this.lastLoopCount = 0; this.lastOtherCount = 0; this.lastOtherPriced = 0;
     this.lastWatchedOther = this.cycles.filter(l => l.start !== 'koin').length;
     if (!cands.length) return null;
     const w = await this.wallet();
@@ -466,6 +514,7 @@ class Bot {
         }
       }
       if (cap <= 0n) continue;
+      if (l.start !== 'koin') this.lastOtherPriced++; // the bot holds this start token, so the loop was really priced
       const b = LoopCore.bestSize(hops, hops[0].rin < cap ? hops[0].rin : cap);
       // per-token minimum (in KOIN value), e.g. loops.minProfitByToken[UP] = 0.00001; otherwise loops.minProfitKoin
       const perTok = l.start !== 'koin' && c.minProfitByToken && c.minProfitByToken[l.start];
@@ -630,7 +679,7 @@ class Bot {
     const s = this.stats;
     return {
       since: s.startedAt, buys: s.buys, koinSpent: toK(s.koinSpent), vhpGot: toK(s.vhpGot), extraVhpVsBurn: toK(s.vhpGot - s.koinSpent),
-      loops: s.loops, loopProfitKoin: toK(s.loopProfit), skipped: s.skipped, errors: s.errors, refills: s.refills || 0, refilledKoin: toK(s.refilledKoin || 0n),
+      loops: s.loops, loopProfitKoin: toK(s.loopProfit), skipped: s.skipped, skippedWhy: { ...(s.skipWhy || {}) }, errors: s.errors, refills: s.refills || 0, refilledKoin: toK(s.refilledKoin || 0n),
       ...(this.live ? {} : { paperKoin: toK(this.paper.koin), paperVhpSent: toK(this.paper.sentVhp) }),
     };
   }
@@ -669,7 +718,7 @@ class Bot {
       } else this.lastChoice = null;
       if (vp && !loopFirst) await this.vhpBuy(vp);
       // a quiet bot is a working bot: say what it's watching every 5 minutes
-      this.logEvery('watching', 300e3, `watching: block ${h.height} via ${this.chain.node || '?'} | VHP edge ${this.lastEdge == null ? '?' : this.lastEdge.toFixed(2) + '%'} (buys at ${this.cfg.vhp.minEdgePct}%+) | loops worth taking: ${this.lastLoopCount ?? '…'} (best +${this.lastLoopBest == null ? '?' : this.lastLoopBest.toFixed(4)} KOIN, min ${this.cfg.loops.minProfitKoin}${this.fastLoops() ? ', every block' : ''})${this.loopStarts().some(x => x !== 'koin') ? ` | other-token loops watched ${this.lastWatchedOther ?? '…'}, paying ${this.lastOtherCount ?? '…'}` : ''}${this.lastMissed && this.lastMissed.more >= fromK(this.cfg.loops.minProfitKoin) ? ` | missed for lack of KOIN: +${toK(this.lastMissed.more).toFixed(2)} KOIN (needs ${Math.ceil(toK(this.lastMissed.need))} more)` : ''}${this.live ? '' : ' | paper mode'}`);
+      this.logEvery('watching', 300e3, `watching: block ${h.height} via ${this.chain.node || '?'} | VHP edge ${this.lastEdge == null ? '?' : this.lastEdge.toFixed(2) + '%'} (buys at ${this.cfg.vhp.minEdgePct}%+${(this.lastStop ?? +(this.cfg.vhp.stopEdgePct || 0)) > 0 ? `, down to ${this.lastStop ?? this.cfg.vhp.stopEdgePct}%` : this.lastStop != null && this.cfg.vhp.stopEdgePct > 0 ? ', down to 1:1 (flush)' : ''}) | loops worth taking: ${this.lastLoopCount ?? '…'} (best +${this.lastLoopBest == null ? '?' : this.lastLoopBest.toFixed(4)} KOIN, min ${this.cfg.loops.minProfitKoin}${this.fastLoops() ? ', every block' : ''})${this.loopStarts().some(x => x !== 'koin') ? ` | other-token loops watched ${this.lastWatchedOther ?? '…'}, paying ${this.lastOtherCount ?? '…'}${this.lastWatchedOther > 0 && this.lastOtherPriced === 0 ? ' (none priced: the bot holds none of their start tokens, mana is low, or they are parked after a refusal)' : ''}` : ''}${this.lastMissed && this.lastMissed.more >= fromK(this.cfg.loops.minProfitKoin) ? ` | missed for lack of KOIN: +${toK(this.lastMissed.more).toFixed(2)} KOIN (needs ${Math.ceil(toK(this.lastMissed.need))} more)` : ''}${this.live ? '' : ' | paper mode'}`);
       await this.loopCheck(0, loopFirst);
     } catch (e) {
       this.stats.errors++;
@@ -679,6 +728,10 @@ class Bot {
 
   async run() {
     this.log(`started. address=${this.address} producer=${this.cfg.producerAddress} reserve=${this.cfg.reserveKoin} KOIN minEdge=${this.cfg.vhp.minEdgePct}%`);
+    const stopAt = +(this.cfg.vhp.stopEdgePct || 0);
+    const richAt = this.cfg.vhp.richStopEdgePct;
+    if (richAt != null && richAt !== '' && +richAt >= this.cfg.vhp.minEdgePct) this.log(`WARNING: vhp.richStopEdgePct (${richAt}%) is not below vhp.minEdgePct (${this.cfg.vhp.minEdgePct}%): while the bot is flush it only buys above ${richAt}%. Set it lower than minEdgePct.`);
+    if (stopAt > 0 && stopAt >= this.cfg.vhp.minEdgePct) this.log(`WARNING: vhp.stopEdgePct (${stopAt}%) is not below vhp.minEdgePct (${this.cfg.vhp.minEdgePct}%): VHP buys only happen above ${stopAt}%. Set stopEdgePct lower than minEdgePct.`);
     if (this.live) {
       this.guardOn = await this.chain.guardActive(this.address);
       this.log(this.guardOn ? 'Bot Guard is ON: only the exact amounts the bot approves per trade can leave this address.'

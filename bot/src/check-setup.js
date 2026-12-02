@@ -18,7 +18,7 @@ const todo = m => console.log('  TODO  ' + m);
 
 let c;
 try { c = JSON.parse(fs.readFileSync(CFG, 'utf8')); } catch (e) { console.log('Could not read config.json: ' + e.message); process.exit(1); }
-c.loops = c.loops || {}; c.fees = c.fees || {}; c.ownPools = c.ownPools || {}; c.github = c.github || {};
+c.vhp = c.vhp || {}; c.loops = c.loops || {}; c.fees = c.fees || {}; c.ownPools = c.ownPools || {}; c.github = c.github || {};
 
 // what we agreed: [label, current value, wanted value, setter]
 const wanted = [
@@ -30,6 +30,14 @@ const wanted = [
   ['Loop minimum profit (KOIN)', c.loops.minProfitKoin, 0.001, v => { c.loops.minProfitKoin = v; }],
   ['Loop mana kept back (KOIN)', c.loops.loopManaKoin, 0, v => { c.loops.loopManaKoin = v; }],
   ['UP loop minimum (KOIN value)', (c.loops.minProfitByToken || {})[UP], 0.001, v => { c.loops.minProfitByToken = Object.assign(c.loops.minProfitByToken || {}, { [UP]: v }); }],
+  // Carl, 2026-12-02: start VHP buys at a 1% gap, buy down to 0.25%; when flush (mana over 70% and KOIN over 20,000)
+  // buy down to 0.001%; loop bankroll 500 -> 300 KOIN
+  ['VHP buys start at a gap of (%)', c.vhp.minEdgePct, 1, v => { c.vhp.minEdgePct = v; }],
+  ['VHP buys stop at a gap of (%)', c.vhp.stopEdgePct, 0.25, v => { c.vhp.stopEdgePct = v; }],
+  ['When flush, VHP buys stop at (%)', c.vhp.richStopEdgePct, 0.001, v => { c.vhp.richStopEdgePct = v; }],
+  ['Flush means mana over (% of KOIN)', c.vhp.richManaPct, 70, v => { c.vhp.richManaPct = v; }],
+  ['Flush means KOIN over', c.vhp.richKoin, 20000, v => { c.vhp.richKoin = v; }],
+  ['KOIN kept for loops (bankroll)', c.loops.bankrollKoin, 300, v => { c.loops.bankrollKoin = v; }],
   ['Loops start from KOIN and UP', (c.loops.starts || []).includes('koin') && (c.loops.starts || []).includes(UP), true, () => { c.loops.starts = [...new Set([...(c.loops.starts || ['koin']), 'koin', UP])]; }],
 ];
 
