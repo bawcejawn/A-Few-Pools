@@ -16,7 +16,7 @@ const files = ['CLAUDE.md', 'NOTES.md', 'STATUS.md', 'TASKS.md', 'README.md',
 for (const f of files) {
   test(`${f}: no pointer to a dated NOTES.md or PROGRESS.md entry`, () => {
     const lines = fs.readFileSync(path.join(ROOT, f), 'utf8').split(/\r?\n/);
-    const bad = lines.map((l, i) => [l, i + 1]).filter(([l]) => /(NOTES|PROGRESS)\.md[^.\n]{0,12}\b20\d\d-\d\d-\d\d\b/.test(l));
+    const bad = lines.map((l, i) => [l, i + 1]).filter(([l]) => /(NOTES|PROGRESS)\.md[^.\n]{0,12}\b20\d\d-\d\d-\d\d\b/.test(l) || /\b20\d\d-\d\d-\d\d\b[^.\n]{0,20}(NOTES|PROGRESS)\.md/.test(l));
     assert.deepEqual(bad.map(([, n]) => `${f}:${n}`), []);
   });
 }

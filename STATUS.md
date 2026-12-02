@@ -10,7 +10,7 @@ A new chat or session reads this and CLAUDE.md first. Nothing else is needed to 
   - Ticked T0.2, T1.1, T1.2, T1.4 in TASKS.md.
 - **Waiting on Carl:**
   1. Push `chore/tick-carl-tasks` and open a PR (docs only, GREEN). Because `main` is now protected, every change goes through a PR with green checks.
-  2. Optional RED wording (see TASKS Ideas): CLAUDE.md + kit-watch.yml cite dated NOTES.md entries now in the archive; CLAUDE.md "NOTES says Ethereum tab hidden" line is outdated.
+  2. Done on branch claude/fix-stale-notes-pointers (PR for Carl to merge): CLAUDE.md + kit-watch.yml now point to NOTES.md "Facts", not dated log entries.
   3. CLAUDE.md (RED) changed on this branch: L-001 added to "Approved rules" (reviewer subagent PASS). Look at it before pushing.
 - **Open risks / RED files touched and not yet reviewed:** CLAUDE.md (reviewer subagent PASS; needs Carl's OK before push)
 - **Lessons waiting for approval:** none (L-001 APPROVED 2026-12-02)
