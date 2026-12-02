@@ -36,6 +36,7 @@
     "minCandidateEdge": 1.0001,
     "loopManaKoin": 0,
     "loopsFirstMinKoin": 1,
+    "bankrollKoin": 500,
     "floatKoin": 1000,
     "floatOverrideEdgePct": 15,
     "everyBlock": "auto",

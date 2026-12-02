@@ -57,8 +57,31 @@
     $('stateNote').textContent = `Reports every 30 minutes. ${s.node ? `Connected to its ${kind}, at block ${count(s.node.height)}` : 'Node unknown'}.`;
     $('hState').textContent = text.split(':')[0]; $('hAge').textContent = ago(age); $('hMode').textContent = String(s.mode || '');
   }
+  // Right now: read live from the chain (the bot's own report is a 30-minute snapshot)
+  const KOIN_ID = '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK';
+  const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+  const b58bytes = a => { let n = 0n; for (const c of a) { const i = B58.indexOf(c); if (i < 0) throw new Error('bad address'); n = n * 58n + BigInt(i); } const out = []; while (n > 0n) { out.unshift(Number(n & 255n)); n >>= 8n; } for (const c of a) { if (c === '1') out.unshift(0); else break; } return out; };
+  const rpc = async (method, params) => { const r = await fetch('https://api.koinos.io', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) }); const j = await r.json(); if (j.error) throw new Error(j.error.message || 'rpc error'); return j.result; };
+  const varint = b64 => { const by = atob(String(b64 || '').replace(/-/g, '+').replace(/_/g, '/')); let v = 0n, sh = 0n; for (let i = 1; i < by.length; i++) { const c = by.charCodeAt(i); v |= BigInt(c & 127) << sh; sh += 7n; if (!(c & 128)) break; } return v; };
+  let liveOk = false;
+  async function renderLive() {
+    const a = (window.POOLS_CONFIG || {}).feeTo;
+    if (!a) return;
+    try {
+      const ab = b58bytes(a);
+      const args = btoa(String.fromCharCode(10, ab.length, ...ab)).replace(/\+/g, '-').replace(/\//g, '_');
+      const [bal, rc] = await Promise.all([rpc('chain.read_contract', { contract_id: KOIN_ID, entry_point: 0x5c721497, args }), rpc('chain.get_account_rc', { account: a })]);
+      const koin = Number(varint(bal && bal.result)) / 1e8, mana = Number(BigInt((rc && rc.rc) || 0)) / 1e8;
+      $('now').innerHTML = [tile(fmt(koin), 'KOIN in the bot'), tile(fmt(mana), 'Mana available (KOIN it can move)')].join('');
+      $('nowNote').textContent = 'Live from the chain, updated every minute.';
+      liveOk = true;
+    } catch (e) { liveOk = false; }
+  }
   function renderNow(s) {
-    $('now').innerHTML = [tile(fmt(s.koin), 'KOIN in the bot'), tile(fmt(s.mana), 'Mana available (KOIN it can move)')].join('');
+    if (!liveOk) {
+      $('now').innerHTML = [tile(fmt(s.koin), 'KOIN in the bot'), tile(fmt(s.mana), 'Mana available (KOIN it can move)')].join('');
+      $('nowNote').textContent = 'From the bot\'s last report.';
+    }
     renderResults(s);
   }
   // Results by period (24 h, 7 d, 30 d, lifetime) from the bot's own ledger. Every number is checked to be a
@@ -113,6 +136,7 @@
     $('sparkNote').textContent = `Low ${fmt(y0)} · high ${fmt(y1)} KOIN · ${pts.length} reports`;
   }
   async function refresh() {
+    await renderLive();
     try { const s = await getStatus(); renderState(s); renderNow(s); }
     catch (e) { $('stateLine').className = 'state warn'; $('stateLine').textContent = 'No report from the bot yet'; $('stateNote').textContent = 'The bot publishes its first report a few seconds after it starts (it needs a GitHub token in config.json on your PC; the paper test uses GitHub\'s own).'; }
     renderSpark(await getHistory());
