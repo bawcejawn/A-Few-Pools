@@ -125,6 +125,8 @@ After you've looked at the first live trades, send the rest of the KOIN to the b
 | `loops.floatKoin` | 1000 | KOIN a VHP buy leaves in the bot for loops (only while loops are paying) |
 | `loops.floatHoldMin` | 30 | How long after the last 1+ KOIN loop the float is held |
 | `loops.floatOverrideEdgePct` | 15 | A VHP gap this big may use the loop float too |
+| `loops.alsoStart` | vETH, vUSDT, vUSDC | Loops also start from these tokens when the bot holds them (profit stays in that token). `[]` turns it off |
+| `loops.pegged` | [[vUSDT, vUSDC]] | Tokens counted 1:1 as one: a loop from vUSDT may end in vUSDC (and back), which also trades the peg gap |
 | `loops.maxHops` | 5 | Longest loop (pools per trade) |
 | `loops.revisitTokens` | true | A loop may pass a token twice (and go back out through a pool it went in through), so price gaps between two pools of the same pair are found. It still starts and ends in KOIN with an on-chain minimum |
 | `manaReserveKoin` | 5 | Mana kept back for the next transactions |
