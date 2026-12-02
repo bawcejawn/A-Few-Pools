@@ -3,7 +3,7 @@ name: Kit watch (weekly health report)
 # Free weekly wake-up. Runs the repo's check script and a dependency audit, then keeps ONE open issue
 # labelled `kit-watch` up to date. Claude reads that issue at the start of the next session (see STATUS.md).
 # It does not use Claude, any API key, or any secret other than GitHub's built-in token. Read-only except
-# for that one issue. GitHub can run scheduled jobs late or skip one; that is normal (see NOTES.md, 2026-11-26).
+# for that one issue. GitHub can run scheduled jobs late or skip one; that is normal (see NOTES.md, "Facts").
 on:
   schedule:
     - cron: '17 13 * * 1'   # Mondays ~8:17 AM ET, off the busy top-of-hour slot

@@ -13,7 +13,7 @@ Lane tags say which chat/lane should do it: [COORD] coordinator, [SEC] security 
 ## Next
 - [ ] T2.1 [SEC] Read-only review of draft PR #19 (pool v2: AB-005 contract-key lockout, 48 h announced upgrades, pause). Output `docs/reviews/pool-v2-review.md` + a numbered "what Carl must do" runbook for Harbinger testnet then mainnet. Claude never uploads anything.
 - [ ] T2.2 [SEC] Review the 13 bot PRs #36-#48 (all merged within 5 hours on 2026-12-01) for missing regression tests and rule conflicts (loops-first vs float vs mana hold). Add missing tests.
-- [ ] T2.3 [BOT] Investigate open alert #30 (cross-chain gap 17.28%): NOTES.md 2026-11-30 says the v4 vKOIN/USDT pool is one-sided, so its price is not sellable. Does `scripts/check-alerts.mjs` use quoter-sellable prices? Propose fix + test.
+- [ ] T2.3 [BOT] Investigate open alert #30 (cross-chain gap 17.28%): the notes archive (`docs/notes-archive-2026-11.md`, 2026-11-30) says the v4 vKOIN/USDT pool is one-sided, so its price is not sellable. Does `scripts/check-alerts.mjs` use quoter-sellable prices? Propose fix + test.
 - [ ] T2.4 [OPS] Alert cadence: the "every 10 minutes" workflow actually fires every ~6-8 h. Write 3 free options (e.g. let the always-on bot raise alerts; `/loop`; accept it) with trade-offs. Carl decides; build nothing yet.
 - [ ] T2.5 [OPS] Branch triage: list every remote branch (bawcejawn-patch-1, feat/phone-app [PR #20 merged], research/scaling [PR #1 closed], step3/pool-v2 [draft PR #19], paper-results, ...; bot-control, bot-status, stats and holders-state are in live use) with last commit date, merged or not, and keep/merge/delete advice. Delete nothing without Carl.
 
@@ -26,7 +26,7 @@ Lane tags say which chat/lane should do it: [COORD] coordinator, [SEC] security 
 - [ ] T4.x [COORD] Product backlog from NOTES.md goals: ask Carl to rank (more KOIN/VHP edge, USDC/ETH/BTC via Vortex, a ~1% fee pool, KoinosScan listing, phone wallet polish, next bot step). Create tasks from his ranking.
 
 ## Ideas (anything noticed mid-task goes here; not yet approved work)
-- (T1.3, needs Carl: RED files) CLAUDE.md line "see NOTES.md, 2026-11-25 line" and `.github/workflows/kit-watch.yml` "see NOTES.md, 2026-11-26" now point to entries that live in `docs/notes-archive-2026-11.md` (NOTES.md says so and keeps both facts). The CLAUDE.md "Facts that bite" line saying NOTES.md claims the Ethereum tab is hidden is now out of date. Carl may want these wording tweaks.
+- [x] (T1.3, RED) Stale dated NOTES.md pointers in CLAUDE.md and kit-watch.yml, and the outdated "Ethereum tab hidden" line: fixed on branch claude/fix-stale-notes-pointers (PR for Carl to merge); tests/site/doc-pointers.test.js now blocks dated pointers (L-001).
 
 ## Done
 -
