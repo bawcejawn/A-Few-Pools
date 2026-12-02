@@ -28,5 +28,8 @@ Lane tags say which chat/lane should do it: [COORD] coordinator, [SEC] security 
 ## Ideas (anything noticed mid-task goes here; not yet approved work)
 - (T1.3, needs Carl: RED files) CLAUDE.md line "see NOTES.md, 2026-11-25 line" and `.github/workflows/kit-watch.yml` "see NOTES.md, 2026-11-26" now point to entries that live in `docs/notes-archive-2026-11.md` (NOTES.md says so and keeps both facts). The CLAUDE.md "Facts that bite" line saying NOTES.md claims the Ethereum tab is hidden is now out of date. Carl may want these wording tweaks.
 
+- (T2.2 review) With `vhp.enabled: false`, mana is still held for VHP buys that can never happen (vhpManaReserve ignores vhp.enabled), which pauses fee claims and fee conversion for nothing. Small bot fix + test; needs Carl OK (RED).
+- (T2.2 review) Trade-off to watch: the VHP mana hold now follows the current VHP gap. If the gap jumps past 15% (floatOverrideEdgePct) right after loops used that mana, the big buy is capped by mana for a few days. Revisit if that ever happens.
+
 ## Done
 -

@@ -54,6 +54,13 @@ test('when loops are quiet the float is released, and the mana hold grows to mat
   const off = mk({}, { enabled: false }); // loops off: nothing kept for loops
   await off.vhpPlan();
   assert.strictEqual(off.vhpManaReserve({ koin: K(1500), mana: K(1500) }), K(1400));
+  // loops off but small buys still leave loopManaKoin: the hold leaves it out too (small gap, ~1.7%)
+  const offKeep = mk({}, { enabled: false, loopManaKoin: 300 }, { a: 306000n * E8, b: 300000n * E8 });
+  assert.strictEqual((await offKeep.vhpPlan()).amountIn, K(1100));
+  assert.strictEqual(offKeep.vhpManaReserve({ koin: K(1500), mana: K(1500) }), K(1100));
+  // no cfg.loops at all: no crash, nothing kept for loops
+  const bare = mk(); delete bare.cfg.loops;
+  assert.strictEqual(bare.loopFloat(1), 0n);
 });
 
 test('a very big VHP gap may use the float: the mana hold follows it', async () => {

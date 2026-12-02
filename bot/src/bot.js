@@ -274,7 +274,7 @@ class Bot {
   }
 
   loopFloat(edgePct) {
-    const l = this.cfg.loops;
+    const l = this.cfg.loops || {};
     if (!l.enabled) return 0n;
     // standing bankroll: always left for loops, so the bot can act the moment a gap opens (VHP buys never use it)
     const bankroll = fromK(l.bankrollKoin ?? 500);
