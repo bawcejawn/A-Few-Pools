@@ -18,7 +18,7 @@ test('no page, script or doc says swaps through A Few Pools have no fee', () => 
 test('the swap box says the aggregator fee is waived and the pool fee still applies', () => {
   const s = read('js/swap.js');
   assert.match(s, /Waived: route uses A Few Pools \(pool fees above still apply\)/);
-  assert.match(s, /Waived because this route uses an A Few Pools pool\. Each pool still charges its own trading fee/);
+  assert.match(s, /aggregator fee is waived because this route uses an A Few Pools pool\. Each pool still charges its own trading fee/);
   // the route line shows each pool's fee, which the "above" refers to
   assert.match(s, /\$\{venue\(h\.pool\.venue\)\} \$\{h\.pool\.fee \/ 100\}%/);
 });
