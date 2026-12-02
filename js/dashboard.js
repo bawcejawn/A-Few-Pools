@@ -58,12 +58,49 @@
     $('hState').textContent = text.split(':')[0]; $('hAge').textContent = ago(age); $('hMode').textContent = String(s.mode || '');
   }
   function renderNow(s) {
-    $('now').innerHTML = [tile(fmt(s.koin), 'KOIN in the bot'), tile(fmt(s.vhp), 'VHP waiting to send'), tile(fmt(s.mana), 'Mana (KOIN)'),
-      tile(fmt(s.totals && s.totals.extraVhpVsBurn), 'Extra VHP vs burning (since start)'), tile(fmt(s.totals && s.totals.loopProfitKoin, 4), 'Extra KOIN from loops (since start)'),
-      tile(count(s.totals && s.totals.errors), 'Errors since start')].join('');
-    const t = s.today || {};
-    $('day').innerHTML = [tile(count(t.buys), 'VHP buys'), tile(fmt(t.koinOnVhp), 'KOIN spent on VHP'), tile('+' + fmt(t.extraVhp), 'VHP gained vs burning'),
-      tile(fmt(t.vhpSent), 'VHP sent to producer'), tile(count(t.loops), 'Loops'), tile('+' + fmt(t.loopProfit, 4), 'Extra KOIN from loops')].join('');
+    $('now').innerHTML = [tile(fmt(s.koin), 'KOIN in the bot'), tile(fmt(s.mana), 'Mana available (KOIN it can move)')].join('');
+    renderResults(s);
+  }
+  // Results by period (24 h, 7 d, 30 d, lifetime) from the bot's own ledger. Every number is checked to be a
+  // number and every label escaped: the status file is outside data, never page code.
+  const num = x => (typeof x === 'number' && isFinite(x) ? x : null);
+  const tokName = t => (t === '17t977jJZ7DYKPQsjqtStbpvmde1DditXW' ? 'UP' : /^[1-9A-HJ-NP-Za-km-z]{20,40}$/.test(t) ? t.slice(0, 6) + '…' : '?');
+  let resTab = 3; // phones open on Lifetime
+  function renderResults(s) {
+    const P = s.periods;
+    if (!P || typeof P !== 'object') { $('results').innerHTML = ''; $('resNote').textContent = 'Results by period appear after the bot is updated.'; return; }
+    const cols = ['d1', 'd7', 'd30', 'all'].map(k => P[k] || {});
+    const head = ['Last 24 h', '7 days', '30 days', 'Lifetime'];
+    const cell = (v, d = 2, plus = false) => { const n = num(v); return n == null ? '—' : (plus && n > 0 ? '+' : '') + fmt(n, d); };
+    const data = [];
+    const row = (label, f, cls = '') => { const vals = cols.map(f); data.push({ label, vals, cls }); return `<tr class="${cls}"><td>${esc(label)}</td>${vals.map(v => `<td class="${typeof v === 'string' && v.startsWith('+') ? 'pos' : ''}">${esc(v)}</td>`).join('')}</tr>`; };
+    const total = c => { const a = num(c.extraVhp), b = num(c.loopProfitKoin); return a == null && b == null ? null : (a || 0) + (b || 0); };
+    const rows = [
+      row('Total gain (extra VHP + extra KOIN)', c => cell(total(c), 2, true), 'key'),
+      row('Extra VHP vs burning', c => cell(c.extraVhp, 2, true)),
+      row('VHP bought (sent to producer)', c => cell(c.vhpGot)),
+      row('KOIN spent on VHP', c => cell(c.koinOnVhp)),
+      row('VHP buys', c => cell(c.buys, 0)),
+      row('Extra KOIN from loops', c => cell(c.loopProfitKoin, 2, true)),
+      row('KOIN loops', c => cell(c.loops, 0)),
+    ];
+    // loops started from other tokens (UP): their gains are in that token, shown on their own rows
+    const others = new Set(); cols.forEach(c => Object.keys(c.other && typeof c.other === 'object' ? c.other : {}).forEach(k => others.add(k)));
+    for (const t of [...others].slice(0, 5)) {
+      rows.push(row(`Extra ${tokName(t)} from ${tokName(t)} loops`, c => cell(c.other && c.other[t] && c.other[t].profit, 2, true)));
+      rows.push(row(`${tokName(t)} loops`, c => cell(c.other && c.other[t] && c.other[t].loops, 0)));
+    }
+    // phones: one period at a time (tabs), label on the left and the number on the right
+    const pick = i => {
+      $('resTabs').querySelectorAll('button').forEach((b, j) => b.setAttribute('aria-pressed', String(i === j)));
+      $('resList').innerHTML = data.map(d => `<div class="resRow ${d.cls}"><span>${esc(d.label)}</span><b class="${d.vals[i].startsWith('+') ? 'pos' : ''}">${esc(d.vals[i])}</b></div>`).join('');
+    };
+    $('resTabs').innerHTML = head.map((h, i) => `<button type="button" data-i="${i}">${esc(h)}</button>`).join('');
+    $('resTabs').onclick = e => { const b = e.target.closest('button'); if (b) { resTab = +b.dataset.i; pick(resTab); } };
+    pick(resTab);
+    $('results').innerHTML = `<thead><tr><th></th>${head.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody>`;
+    const since = P.since && !isNaN(new Date(P.since)) ? new Date(P.since).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : null;
+    $('resNote').textContent = (since ? `Lifetime counts from the bot's first trade on ${since}. ` : '') + 'Extra VHP and extra KOIN are added 1:1 in the total, the same way the bot compares them.';
   }
   function renderSpark(h) {
     const pts = h.filter(x => x.koin != null);

@@ -939,20 +939,41 @@ class Bot {
       koin: w ? toK(w.koin) : null, vhp: w ? toK(w.vhp) : null, mana: w ? toK(w.mana) : null,
       // never publish node addresses (a remote node URL could hold a key); just say what kind of node it is
       node: head ? { height: head.height, lagSec: Math.round((Date.now() - head.time) / 1000), kind: nodeKind(head.node) } : null,
-      today: this.todayTotals(), totals: this.summary(),
+      today: this.todayTotals(), periods: this.periodTotals(), totals: this.summary(),
     };
     this.lastStatus = status;
     try { fs.writeFileSync(path.join(this.dataDir, 'status.json'), JSON.stringify(status, null, 2)); } catch (e) {}
     await this.notifier.send('heartbeat', 'hb', 'heartbeat', JSON.stringify(status), 0, { quiet: true });
   }
 
-  todayTotals() {
-    const since = Date.now() - 864e5;
+  // Results over the last 24 h, 7 days, 30 days and since the first trade, from the ledger (this mode only).
+  // Loop profits are kept per start token: KOIN loops in KOIN, UP loops in UP (never added together).
+  periodTotals() {
     let rows = [];
-    try { rows = fs.readFileSync(path.join(this.dataDir, 'ledger.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l)).filter(r => new Date(r.t).getTime() >= since); } catch (e) {}
-    const sum = (k, f) => rows.filter(r => r.kind === k).reduce((a, r) => a + (+r[f] || 0), 0);
-    return { buys: rows.filter(r => r.kind === 'vhp-buy').length, koinOnVhp: sum('vhp-buy', 'koinIn'), extraVhp: sum('vhp-buy', 'extraVhp'),
-      vhpSent: sum('vhp-sweep', 'vhp'), loops: rows.filter(r => r.kind === 'loop').length, loopProfit: sum('loop', 'profit') };
+    try { rows = fs.readFileSync(path.join(this.dataDir, 'ledger.jsonl'), 'utf8').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch (e) { return null; } }).filter(r => r && r.mode === this.cfg.mode); } catch (e) {}
+    const now = Date.now();
+    const one = days => {
+      const since = days ? now - days * 864e5 : 0;
+      const o = { buys: 0, koinOnVhp: 0, vhpGot: 0, extraVhp: 0, loops: 0, loopProfitKoin: 0, other: {} };
+      for (const r of rows) {
+        const t = new Date(r.t).getTime();
+        if (!(t >= since)) continue;
+        if (r.kind === 'vhp-buy') { o.buys++; o.koinOnVhp += +r.koinIn || 0; o.vhpGot += +r.vhpOut || 0; o.extraVhp += +r.extraVhp || 0; }
+        else if (r.kind === 'loop') {
+          const start = Array.isArray(r.path) ? r.path[0] : 'koin';
+          if (start === 'koin') { o.loops++; o.loopProfitKoin += +r.profit || 0; }
+          else { const x = o.other[start] = o.other[start] || { loops: 0, profit: 0 }; x.loops++; x.profit += +r.profit || 0; }
+        }
+      }
+      return o;
+    };
+    const first = rows.find(r => r.kind === 'vhp-buy' || r.kind === 'loop');
+    return { d1: one(1), d7: one(7), d30: one(30), all: one(0), since: first ? first.t : null };
+  }
+
+  todayTotals() {
+    const d = this.periodTotals().d1;
+    return { buys: d.buys, koinOnVhp: d.koinOnVhp, extraVhp: d.extraVhp, vhpSent: d.vhpGot, loops: d.loops, loopProfit: d.loopProfitKoin };
   }
 
   async dailyCheck() {

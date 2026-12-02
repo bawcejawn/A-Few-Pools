@@ -717,3 +717,25 @@ test('after a VHP buy that spends all it can, an UP loop (fee mana only) still f
   const after = w.mana - buy - 5n * E8 /* buy fee, measured ~4.3 */ - 1n * E8 /* VHP send */;
   assert.ok(after >= 25n * E8, 'mana left ' + after / E8);
 });
+
+test('results by period: 24 h / 7 d / 30 d / lifetime, KOIN loops and UP loops kept apart, other modes ignored', () => {
+  const dir = tmp();
+  const ago = d => new Date(Date.now() - d * 864e5).toISOString();
+  const rows = [
+    { t: ago(40), mode: 'live', kind: 'vhp-buy', koinIn: 100, vhpOut: 110, extraVhp: 10 },
+    { t: ago(10), mode: 'live', kind: 'loop', path: ['koin', 'x', 'koin'], profit: 5 },
+    { t: ago(3), mode: 'live', kind: 'loop', path: ['17t977jJZ7DYKPQsjqtStbpvmde1DditXW', 'koin', '17t977jJZ7DYKPQsjqtStbpvmde1DditXW'], profit: 2 },
+    { t: ago(0.5), mode: 'live', kind: 'vhp-buy', koinIn: 50, vhpOut: 52, extraVhp: 2 },
+    { t: ago(0.5), mode: 'paper', kind: 'loop', path: ['koin', 'x', 'koin'], profit: 999 },
+  ];
+  fs.writeFileSync(path.join(dir, 'ledger.jsonl'), rows.map(r => JSON.stringify(r)).join('\n') + '\n');
+  const bot = new Bot(cfg({ mode: 'live' }), { chain: mockChain(), dataDir: dir, notifier, signer: fakeSigner });
+  const p = bot.periodTotals();
+  assert.deepStrictEqual([p.d1.buys, p.d7.buys, p.d30.buys, p.all.buys], [1, 1, 1, 2]);
+  assert.strictEqual(p.all.extraVhp, 12);
+  assert.strictEqual(p.d30.loopProfitKoin, 5);
+  assert.strictEqual(p.d7.loopProfitKoin, 0);
+  assert.deepStrictEqual(p.d7.other, { '17t977jJZ7DYKPQsjqtStbpvmde1DditXW': { loops: 1, profit: 2 } });
+  assert.strictEqual(p.all.loopProfitKoin, 5, 'paper rows and UP profit are not counted as KOIN');
+  assert.strictEqual(p.since, rows[0].t);
+});
