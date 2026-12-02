@@ -35,3 +35,9 @@ test('every shipped third-party license file is listed in LICENSE', () => {
 test('README says the code is not open source', () => {
   assert.match(fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8'), /Not open source\. All rights reserved\./);
 });
+
+test('Terms of Use do not call the code open software', () => {
+  const terms = fs.readFileSync(path.join(ROOT, 'terms.html'), 'utf8');
+  assert.doesNotMatch(terms, /\bopen[- ]?source\b|open software/i);
+  assert.match(terms, /free-to-use software/);
+});
