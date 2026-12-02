@@ -108,9 +108,9 @@ class Bot {
   vhpManaReserve(w) {
     const r = fromK(this.cfg.vhpManaReserveKoin ?? 0);
     if (!w) return r;
-    // a VHP buy can only spend KOIN above the reserve AND the loop bankroll it never touches
-    const l = this.cfg.loops || {};
-    const canBuy = w.koin - fromK(this.cfg.reserveKoin) - (l.enabled ? fromK(l.bankrollKoin ?? 500) : 0n);
+    // a VHP buy can only spend KOIN above the reserve AND what it leaves for loops (bankroll, float while loops
+    // pay, loopManaKoin): the same vhpKeep() vhpPlan uses, at the last VHP gap seen (none yet: a small gap)
+    const canBuy = w.koin - fromK(this.cfg.reserveKoin) - this.vhpKeep(this.lastEdge ?? 0);
     return canBuy <= 0n ? 0n : canBuy < r ? canBuy : r;
   }
   // what a loop may spend: like spendable(), but never dipping into the VHP reserve
@@ -223,13 +223,8 @@ class Bot {
     this.lastEdge = edgePct;
     if (edgePct < c.minEdgePct) return null;
     const w = await this.wallet();
-    // Moving KOIN uses the same amount of mana, and mana takes ~5 days to refill. Loops make KOIN, VHP buys spend it,
-    // so VHP buys leave loopManaKoin of mana untouched for loops (unless the gap is big, vhp.bigEdgePct+).
-    let keep = edgePct >= (c.bigEdgePct ?? 3) ? 0n : fromK(this.cfg.loops.loopManaKoin ?? 0);
-    // Loop float: KOIN a VHP buy never spends, so loops always have capital for the next gap (loops give their
-    // KOIN back; a buy turns it into VHP for good). Only a very big VHP gap (loops.floatOverrideEdgePct+) uses it.
     const float = this.loopFloat(edgePct);
-    if (float > keep) keep = float;
+    const keep = this.vhpKeep(edgePct);
     const capAll = this.spendable(w);
     const cap = capAll > keep ? capAll - keep : 0n;
     const hop = [{ rin: r.b, rout: r.a }];
@@ -265,6 +260,17 @@ class Bot {
     const out = LoopCore.simulate(hop, amountIn);
     if (out <= amountIn) return null;
     return { c, r, real, w, edgePct, amountIn, out, gain: out - amountIn };
+  }
+
+  // KOIN a VHP buy at this gap leaves alone for loops (vhpPlan and the VHP mana hold both use this, so they agree).
+  vhpKeep(edgePct) {
+    // Moving KOIN uses the same amount of mana, and mana takes ~5 days to refill. Loops make KOIN, VHP buys spend it,
+    // so VHP buys leave loopManaKoin of mana untouched for loops (unless the gap is big, vhp.bigEdgePct+).
+    const keep = edgePct >= ((this.cfg.vhp || {}).bigEdgePct ?? 3) ? 0n : fromK((this.cfg.loops || {}).loopManaKoin ?? 0);
+    // Loop float: KOIN a VHP buy never spends, so loops always have capital for the next gap (loops give their
+    // KOIN back; a buy turns it into VHP for good). Only a very big VHP gap (loops.floatOverrideEdgePct+) uses it.
+    const float = this.loopFloat(edgePct);
+    return float > keep ? float : keep;
   }
 
   loopFloat(edgePct) {
