@@ -745,3 +745,12 @@ test('results by period: 24 h / 7 d / 30 d / lifetime, KOIN loops and UP loops k
   assert.strictEqual(p.all.loopProfitKoin, 5, 'paper rows and UP profit are not counted as KOIN');
   assert.strictEqual(p.since, rows[0].t);
 });
+
+test('step 2: loops also start from vETH, vUSDT and vUSDC by default; vUSDT/vUSDC are one 1:1 group', () => {
+  const bot = new Bot(cfg({ loops: { ...cfg().loops, enabled: true, starts: ['koin', '17t977jJZ7DYKPQsjqtStbpvmde1DditXW'] } }), { chain: mockChain(), dataDir: tmp(), notifier });
+  assert.deepStrictEqual(bot.loopStarts(), ['koin', '17t977jJZ7DYKPQsjqtStbpvmde1DditXW', '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG', '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh', '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj']);
+  const eq = bot.loopEquiv();
+  assert.strictEqual(eq.get('12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh'), eq.get('1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj'));
+  const off = new Bot(cfg({ loops: { ...cfg().loops, alsoStart: [] } }), { chain: mockChain(), dataDir: tmp(), notifier });
+  assert.deepStrictEqual(off.loopStarts(), ['koin']);
+});

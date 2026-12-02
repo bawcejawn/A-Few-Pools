@@ -66,6 +66,10 @@
     // revisit: a token in the middle may appear twice (never the same pool twice), so a price gap between two
     // pools of the same pair is found, e.g. KOIN > vUSDT > vETH (pool 1) > vUSDT (pool 2) > KOIN
     const maxVisits = opts.revisit ? 2 : 1;
+    // equiv: tokens counted as the same for closing a loop (e.g. vUSDT and vUSDC at 1:1, both 8 decimals):
+    // a loop from vUSDT may end in vUSDC, its profit being vUSDC out minus vUSDT in
+    const group = opts.equiv || new Map();
+    const same = (a, b) => a === b || (group.has(a) && group.get(a) === group.get(b));
     const adj = new Map();
     for (const p of pairs) {
       if (!(p.r0 > 0 && p.r1 > 0) || p.usd < minUsd) continue;
@@ -83,8 +87,9 @@
           const u = used.get(e.p.id);
           if (u !== undefined && !(opts.revisit && u === e.to && path.length && path[path.length - 1].p.id !== e.p.id)) continue;
           const r = rate * e.rate * (1 - (e.p.feeBps ?? 25) / 10000);
-          if (e.to === S) {
-            if (path.length >= 1 && r > minEdge) out.push({ start: S, edges: [...path, e], edge: r });
+          if (same(e.to, S)) {
+            // a loop back to the same token needs 2+ pools; to a 1:1 twin one pool is enough (the peg trade itself)
+            if ((path.length >= 1 || e.to !== S) && r > minEdge) out.push({ start: S, end: e.to, edges: [...path, e], edge: r });
             continue;
           }
           if ((seen.get(e.to) || 0) >= maxVisits || !allow(e.to)) continue;

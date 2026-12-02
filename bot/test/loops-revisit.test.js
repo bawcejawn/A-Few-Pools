@@ -66,3 +66,16 @@ test('revisit search stays fast on a big pool list', () => {
   LoopCore.findLoops(big, ['koin'], { maxHops: 5, minUsd: 1, minEdge: 0.995, revisit: true });
   assert.ok(Date.now() - t < 5000, 'took ' + (Date.now() - t) + ' ms');
 });
+
+test('vUSDT and vUSDC count 1:1: a loop may start in one and end in the other, even through a single pool', () => {
+  const equiv = new Map([['usdt', 0], ['usdc', 0]]);
+  const pairs = [
+    { id: 'peg', venue: 'koindx', t0: 'usdt', t1: 'usdc', r0: 10000, r1: 10400, usd: 20000, feeBps: 25 }, // vUSDC cheap vs vUSDT
+    { id: 'kdx-koin-usdt', venue: 'koindx', t0: 'koin', t1: 'usdt', r0: 100000, r1: 100000, usd: 200000, feeBps: 25 },
+  ];
+  assert.strictEqual(LoopCore.findLoops(pairs, ['usdt'], { maxHops: 5, minUsd: 1 }).length, 0, 'without the 1:1 rule there is no loop');
+  const found = LoopCore.findLoops(pairs, ['usdt'], { maxHops: 5, minUsd: 1, equiv });
+  const one = found.find(l => l.edges.length === 1);
+  assert.ok(one && one.end === 'usdc', 'the peg trade itself: vUSDT -> vUSDC');
+  assert.ok(!LoopCore.findLoops(pairs, ['usdc'], { maxHops: 5, minUsd: 1, equiv }).some(l => l.edges.length === 1), 'the other way loses at this price');
+});
