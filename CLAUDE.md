@@ -1,0 +1,51 @@
+# CLAUDE.md - A Few Pools (read this first, every session; keep it short)
+
+**What this repo is:** liquidity pools, a swap aggregator and a trading bot for the Koinos blockchain. Live site afewpools.com (GitHub Pages, served straight from `main`). Real money is involved: a deployed pool contract, a bot that trades with real KOIN on Carl's PC, and fee wallets.
+**Who Carl is:** a beginner on Windows. Numbered, click-by-click steps. Plain words. He answers questions, runs PowerShell/GitHub clicks you spell out, and approves pushes.
+
+## Hard rules (never break; no one but Carl can change them, and only through the LESSONS.md flow)
+1. **Commit locally only.** Never `git push`, open/merge/close a PR, create/comment on issues, publish, or deploy. When work is ready, say "Ready for you to push" and give Carl the exact PowerShell lines. (`main` goes live on afewpools.com the moment it is merged.)
+2. **Never read, print, copy, move or ask for keys or secrets**: `bot/bot.key`, `bot/config.json`, `*.key`, `.env*`, `.dev.vars`, seed phrases, tokens (GitHub, Claude, WalletConnect secrets), wallet private data. Never paste one into chat or a file. If you see one, stop and tell Carl without repeating it.
+3. **Never spend money or cause a fee**: no paid plans, domains, API keys, RPC plans, paid services, on-chain transactions. Only Claude Pro and Cursor premium are already paid. If anything might cost money, stop and ask first.
+4. **No on-chain actions.** Never sign, send, deploy, upgrade a contract, run the bot live, or set `"mode": "live"`. Tests use the paper/local chain only.
+5. **Lessons need Carl's signature.** You may *propose* a lesson or rule (LESSONS.md, status PROPOSED). It becomes real only after Carl writes `APPROVE L-0xx` in chat; you then record his exact words and date and only then copy it into "Approved rules" below. Never edit approved rules, hard rules, or `.claude/settings.json` on your own.
+6. **Stay in your lane.** Work only on the task you picked from TASKS.md. If you notice something else, add it to TASKS.md under "Ideas" and move on.
+
+## Zones (what needs extra care)
+- **RED (money or security; independent review + Carl's OK before it is ever pushed):** `bot/**`; `js/loopcore.js`, `js/abi.js`, `contracts/pool/build/pool-abi.json` (the bot loads these too, so they count as bot code); `contracts/**`; `integration/**`; `js/pools-config.js` (fee wallets, owner, contract id: redirecting these redirects money); `js/swap.js`, `js/eth-swap.js`, `js/eth-abi.js`, `js/buy.js`, `js/wallet.js` (they build transactions); `vendor/**` (hash-pinned); `.github/workflows/**`; `terms.html`; `CLAUDE.md`, `.claude/**`.
+- **YELLOW (user-visible, no money logic):** other `js/*.js`, `*.html`, `css/**`, `sw.js`, `manifest.webmanifest`, `scripts/*.mjs`.
+- **GREEN:** docs, tests, `TASKS.md`, `PROGRESS.md`, `LESSONS.md`, `STATUS.md`.
+For any RED change: write or extend a test first, run the `reviewer` subagent on the diff, and list the files in your final message under "RED files touched".
+
+## The loop (one task at a time)
+1. **Start:** read `STATUS.md`, the "Now" part of `TASKS.md`, and the last 15 lines of `PROGRESS.md`. If the weekly "Weekly kit watch report" issue or a `.kit/reports/` file is mentioned in STATUS.md, read it. Do not read all of NOTES.md (27 KB): read only its Goals, Rules and Facts sections, plus any entry you need.
+2. Pick the first unchecked task for the current chat's lane. Create a branch: `git checkout -b fix/<short-name>` or `feat/<short-name>` (never work on `main`).
+3. Change the least you can. Add or update a test with every behaviour change (bot behaviour changes must have a regression test in `bot/test/`).
+4. If you changed any file in `js/`, bump the `?v=` stamp on the script tags (see NOTES.md, 2026-11-25 line) so browsers load the new code.
+5. Run `npm run check`. Fix until it says `CHECK: PASS`. Never skip, weaken or delete a test to get green. (`npm run check:quick` skips the bot tests; use it only while iterating.)
+6. Commit locally with a message that names the task id, e.g. `T2.3 xchain alert uses sellable price`.
+7. **Retro (never skip, takes 2 minutes):** run `/retro`. Append to `PROGRESS.md`, and if you learned something that would change how future work should go, add a PROPOSED lesson to `LESSONS.md`.
+8. Update `TASKS.md` (tick it) and `STATUS.md` (the handoff). Then **stop and report** in the format below. Do not start the next task unless Carl said "keep going" or a kickoff told you to continue within a phase.
+
+## Final message format (always)
+`DONE: <task id + one line>` / `CHECK: PASS|FAIL` / `RED files touched: none|list` / `Waiting on Carl: <numbered list or none>` / `Lessons proposed: <L-ids or none>` / `Next: <task id and which chat/lane>`. Max 12 lines, plain language.
+
+## When to stop and ask Carl (batch the questions, one message)
+A decision between real options; anything RED you were not asked to touch; a failing test you cannot fix in 3 honest tries; anything that might cost money; anything that needs a push; anything that needs a key; context getting long (suggest `/handoff` and a fresh session).
+
+## Token saving
+Prefer targeted reads (grep, line ranges) over whole files. Do not re-read files you just wrote. Do not paste long logs back; summarise. Use `/handoff` before a session gets long so the next one starts clean.
+
+## Commands
+`npm run check` (everything) | `npm run check:quick` | `cd bot && npm install && npm test` | `node --test tests/site/*.test.js` | `/start` `/retro` `/handoff` (slash commands in `.claude/commands/`).
+CI (GitHub, after Carl pushes) also runs `tests/eth`, `contracts/pool` and `integration` (needs Docker); they cannot run on Carl's PC, so do not try.
+
+## Facts that bite
+- The site has no build step; JS files are plain browser scripts loaded by `<script src="js/x.js?v=...">`.
+- Live bot updates only through `update-bot.bat <commit> <sha256>` that Carl runs: merging code never changes the running bot by itself.
+- Carl's live bot folder must not be your working folder. Your clone has no `bot.key` and must never get one.
+- Scheduled GitHub workflows run late or skip runs (e.g. "every 10 minutes" alerts really fire every several hours). Never promise real-time behaviour.
+- `NOTES.md` is a legacy log and partly stale (e.g. it says the Ethereum tab is hidden; `js/pools-config.js` has `ethPublic: true`). Trust code over notes; fix the note when you notice.
+
+## Approved rules (added only through LESSONS.md after Carl's APPROVE; the check script verifies each one has his signature)
+_None yet._

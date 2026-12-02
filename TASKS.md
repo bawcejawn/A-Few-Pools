@@ -1,0 +1,32 @@
+# TASKS.md - roadmap for A Few Pools (tick with [x]; one task per loop)
+Lane tags say which chat/lane should do it: [COORD] coordinator, [SEC] security review, [BOT], [SITE], [CONTRACT], [OPS], [RETRO], [CARL] = only Carl can do it (Claude gives click-by-click steps).
+"Now" = work these first, top to bottom. Evidence for each task is in REPO_ASSESSMENT.md.
+
+## Now
+- [ ] T0.1 [COORD] Fresh clone has no `bot.key`; run `npm run check`; write the baseline (pass/fail, counts) into STATUS.md.
+- [ ] T0.2 [CARL] Push branch `harness/v2` and open the pull request (Claude gives the click-path); merge after CI is green.
+- [ ] T1.1 [CARL] GitHub: turn on secret scanning + push protection (Settings > Code security). Free for public repos.
+- [ ] T1.2 [CARL] GitHub: protect `main` (Settings > Rules > Rulesets): require a pull request and passing checks `bot`, `site`, `eth-swap`, `pool-contract`, `local-chain`. 0 approvals needed (solo owner).
+- [ ] T1.3 [COORD] Make NOTES.md honest: archive the 27 KB log to `docs/notes-archive-2026-11.md`, keep Goals/Rules/Facts + a "current state" paragraph; fix stale statements (Ethereum tab, README trust-assumption wording once PR #19 status is known).
+- [ ] T1.4 [CARL] Turn on the free weekly wake-up: nothing to do once `kit-watch.yml` is merged except run it once by hand (Actions > Kit watch > Run workflow).
+
+## Next
+- [ ] T2.1 [SEC] Read-only review of draft PR #19 (pool v2: AB-005 contract-key lockout, 48 h announced upgrades, pause). Output `docs/reviews/pool-v2-review.md` + a numbered "what Carl must do" runbook for Harbinger testnet then mainnet. Claude never uploads anything.
+- [ ] T2.2 [SEC] Review the 13 bot PRs #36-#48 (all merged within 5 hours on 2026-12-01) for missing regression tests and rule conflicts (loops-first vs float vs mana hold). Add missing tests.
+- [ ] T2.3 [BOT] Investigate open alert #30 (cross-chain gap 17.28%): NOTES.md 2026-11-30 says the v4 vKOIN/USDT pool is one-sided, so its price is not sellable. Does `scripts/check-alerts.mjs` use quoter-sellable prices? Propose fix + test.
+- [ ] T2.4 [OPS] Alert cadence: the "every 10 minutes" workflow actually fires every ~6-8 h. Write 3 free options (e.g. let the always-on bot raise alerts; `/loop`; accept it) with trade-offs. Carl decides; build nothing yet.
+- [ ] T2.5 [OPS] Branch triage: list every remote branch (bawcejawn-patch-1, feat/phone-app [PR #20 merged], research/scaling [PR #1 closed], step3/pool-v2 [draft PR #19], paper-results, ...; bot-control, bot-status, stats and holders-state are in live use) with last commit date, merged or not, and keep/merge/delete advice. Delete nothing without Carl.
+
+## Later
+- [ ] T3.1 [COORD] Add a zero-dependency JavaScript syntax check (`node --check`) for `js/`, `bot/src`, `scripts` to `scripts/check.mjs`.
+- [ ] T3.2 [SITE] Map pure money-math functions in `js/` (swap min-out, fee, approval amounts, loop math) that have no unit test; write tests for the top 5 by risk.
+- [ ] T3.3 [BOT] Plan only: split `bot/src/bot.js` (1,113 lines) into modules with no behaviour change. Carl approves the plan before any code moves.
+- [ ] T3.4 [SITE] Same plan idea for `js/pools.js` (940 lines).
+- [ ] T3.5 [OPS] Optional free Dependabot (`harness/optional/dependabot.yml`): weekly PRs for npm and pinned Actions. Carl decides.
+- [ ] T4.x [COORD] Product backlog from NOTES.md goals: ask Carl to rank (more KOIN/VHP edge, USDC/ETH/BTC via Vortex, a ~1% fee pool, KoinosScan listing, phone wallet polish, next bot step). Create tasks from his ranking.
+
+## Ideas (anything noticed mid-task goes here; not yet approved work)
+-
+
+## Done
+-
