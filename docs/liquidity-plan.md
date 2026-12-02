@@ -61,22 +61,28 @@ holding KOIN for VHP. So liquidity should be a set slice of your mining, not all
 first 30 days. At each milestone, look at fees and loop profit on the pools and bot pages and decide whether to raise
 or lower the slice. Bot loop profit and claimed fees come on top.
 
-Pool value targets (both sides added together, in dollars at today's KOIN price):
+**Each pool has its own target.** The table below is per pool, sorted by priority (fill the top one first).
+The bold totals at the bottom are all six pools added together, not a target for each pool.
+Values are both sides of a pool added together, in dollars at today's KOIN price.
 
-| Pool | Now | KoinDX same pair | Day 30 | Day 60 | Day 90 |
-|---|---|---|---|---|---|
-| KOIN/vUSDT | $310 | ~$10,200 | $800 | $1,300 | $2,000 |
-| KOIN/vUSDC | $360 | ~$470 | $600 | $900 | $1,300 |
-| KOIN/vETH | $350 | ~$1,300 | $650 | $1,000 | $1,500 |
-| vETH/vUSDT | $150 | small | $150 | $250 | $400 |
-| vETH/vUSDC | $160 | small | $150 | $250 | $400 |
-| vUSDT/vUSDC | $105 | small | $150 | $300 | $400 |
-| **Total** | **~$1,450** | | **$2,500** | **$4,000** | **$6,000** |
+| Priority | Pool | Now | KoinDX same pair | Day 30 | Day 60 | Day 90 | Why this order |
+|---|---|---|---|---|---|---|---|
+| 1 | KOIN/vUSDT | $310 | ~$10,200 | $800 | $1,300 | $2,000 | Busiest pair on Koinos; vUSDT is easy to buy |
+| 2 | KOIN/vETH | $350 | ~$1,300 | $650 | $1,000 | $1,500 | Earns the most fees today; pass KoinDX by day 90 |
+| 3 | KOIN/vUSDC | $360 | ~$470 | $600 | $900 | $1,300 | You become the deepest vUSDC pool; vUSDC is scarce |
+| 4 | vUSDT/vUSDC | $105 | small | $150 | $300 | $400 | Cheap to grow, helps loops between the two stables |
+| 5 | vETH/vUSDT | $150 | small | $150 (hold) | $250 | $400 | Little trading; grow only after the KOIN pools |
+| 6 | vETH/vUSDC | $160 | small | $150 (hold) | $250 | $400 | Same as above |
+| | **All pools together** | **~$1,450** | | **$2,500** | **$4,000** | **$6,000** | |
+
+Roughly, to reach the day-30 targets you add about $490 to KOIN/vUSDT (about 16,000 KOIN plus 245 vUSDT),
+$300 to KOIN/vETH (about 9,800 KOIN plus 0.075 vETH), $240 to KOIN/vUSDC (about 7,800 KOIN plus 120 vUSDC)
+and $45 to vUSDT/vUSDC. Half of each amount is KOIN and half is the other token.
 
 - **Day 30 ($2,500):** your mining alone gets you here. You become the deepest vUSDC pool on Koinos. Only KOIN
   pairs grow, because loops start in KOIN and that is where the trading is.
 - **Day 60 ($4,000):** about $500 of it should come from other people. That needs the pool v2 upgrade live
-  (see lever 1) and a visible return on the pools page (lever 3).
+  (see lever 1) and the community messages (lever 6).
 - **Day 90 ($6,000):** about $1,500 from other people. You pass KoinDX on KOIN/vETH and reach about 20% of
   KoinDX on KOIN/vUSDT. Your pools together would then be about the size of Koinos' biggest single pair.
 
@@ -97,13 +103,12 @@ Ranked by value for the effort. "You" means steps only you can take; Claude can 
 |---|---|---|---|---|
 | 1 | **Finish the pool v2 upgrade** (PR #19). Today the contract key can still replace the pool code, so an outsider adding money must trust you. After v2 the key is locked out and upgrades must be announced. This is the main thing that makes other people willing to deposit. | High | Medium | You run the Harbinger test, then mainnet; Claude checks each step |
 | 2 | **A set weekly deposit.** Turn the 25% slice into one routine, for example every Sunday add your week's slice to the pool furthest below its target. Small and steady keeps prices calm and the targets on track. | High | Low | You |
-| 3 | **Show the return on the pools page.** There is no "fees earned" or yearly-return figure on the site today. A live "this pool earned X% a year over the last 7 days" line is what makes people deposit. | High | Low | Claude (site PR, no money logic) |
-| 4 | **Test lower fees with the v2 fee controls** (after v2 is live). At 3%, KOIN/vUSDT wins only trades above about $70. Try 1% there for two weeks and compare fees a day. Keep 3% where you are already the deepest (vUSDC). Fee changes are instant within the 3% cap. | Medium-high | Low | You change it in the owner panel; Claude reads the results |
-| 5 | **A KOIN/VHP pool of your own** (after v2). It is the busiest pair with VHP sellers in it. A pool of yours would earn fees from them and slowly fill with VHP when people sell, which fits your main goal. It needs research first: whether the contract handles VHP, what fee to use, and how it interacts with the bot's VHP buying. | Medium-high | Medium | Claude researches; you decide |
-| 6 | **Let the bot reinvest part of its loop profit.** The bot already reinvests your 10% fee share. A setting (off by default) could also put a set share of loop profit into the pools. It is a bot change, so it needs a test, a review and your OK. | Medium | Medium | Claude builds after your OK |
-| 7 | **Ask Koinos projects and wallets to list or route through your pools**: Kondor wallet, KoinDX's token list, Koinos community channels and the Vortex bridge team (as a place to trade bridged vUSDC/vETH). Free, just messages. | Medium | Low | You send; Claude can draft them |
-| 8 | **A simple liquidity "how-to" page** with numbered steps and the risks in plain words. It lowers the fear for first-time liquidity providers. | Medium | Low | Claude (site PR) |
-| 9 | **Rewards for early depositors** (for example sharing part of your 10% owner cut with them). This works, but it pays out real money and needs careful contract or bot work. Leave it until the v2 upgrade is live and the earlier levers are tried. | Medium | High | Later, your decision |
+| 3 | **Test lower fees with the v2 fee controls** (after v2 is live). At 3%, KOIN/vUSDT wins only trades above about $70. Try 1% there for two weeks and compare fees a day. Keep 3% where you are already the deepest (vUSDC). Fee changes are instant within the 3% cap. | Medium-high | Low | You change it in the owner panel; Claude reads the results |
+| 4 | **A KOIN/VHP pool of your own** (after v2). It is the busiest pair with VHP sellers in it. A pool of yours would earn fees from them and slowly fill with VHP when people sell, which fits your main goal. It needs research first: whether the contract handles VHP, what fee to use, and how it interacts with the bot's VHP buying. | Medium-high | Medium | Claude researches; you decide |
+| 5 | **Let the bot reinvest part of its loop profit.** The bot already reinvests your 10% fee share. A setting (off by default) could also put a set share of loop profit into the pools. It is a bot change, so it needs a test, a review and your OK. | Medium | Medium | Claude builds after your OK |
+| 6 | **Ask Koinos projects and wallets to list or route through your pools**: Kondor wallet, KoinDX's token list, Koinos community channels and the Vortex bridge team (as a place to trade bridged vUSDC/vETH). Free, just messages. | Medium | Low | You send; Claude can draft them |
+| 7 | **A simple liquidity "how-to" page** with numbered steps and the risks in plain words. It lowers the fear for first-time liquidity providers. | Medium | Low | Claude (site PR) |
+| 8 | **Rewards for early depositors** (for example sharing part of your 10% owner cut with them). This works, but it pays out real money and needs careful contract or bot work. Leave it until the v2 upgrade is live and the earlier levers are tried. | Medium | High | Later, your decision |
 
 Everything above stays within the project rules: Claude makes no transactions and buys nothing. Deposits, fee changes,
 bridging and messages to other teams are steps you take yourself.
@@ -111,6 +116,6 @@ bridging and messages to other teams are steps you take yourself.
 ## 5. Check-ins
 
 - **Day 30 (around 2027-01-01):** total pool value against $2,500, fees a day, loop profit a day. Decide on the mining slice.
-- **Day 60 (around 2027-01-31):** has anyone else deposited? If not, look at levers 3, 7 and 8 again before adding more yourself.
+- **Day 60 (around 2027-01-31):** has anyone else deposited? If not, look at levers 6 and 7 again before adding more yourself.
 - **Day 90 (around 2027-03-02):** if fees per dollar fell as the pools grew, stop growing and hold. Depth past what
   the market trades is money sitting still.
