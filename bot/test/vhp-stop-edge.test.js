@@ -67,3 +67,39 @@ test('report: VHP buys are grouped by gap size, with extra VHP per KOIN', () => 
   assert.match(out, /gap under 0\.1%\s+2 buys/);
   assert.match(out, /gap 1-3%\s+1 buys .*\(0\.70% per KOIN\)/);
 });
+
+// Carl, 2026-12-02: start at 1%, buy down to 0.25%; but when mana is over 70% and KOIN over 20,000, down to 0.001%
+const carl = { minEdgePct: 1, stopEdgePct: 0.25, richStopEdgePct: 0.001, richManaPct: 70, richKoin: 20000 };
+const W = (koin, mana) => ({ koin: BigInt(koin) * E8, mana: BigInt(mana) * E8, vhp: 0n });
+
+test('rich rule: deeper stop only when mana is over 70% AND KOIN over 20,000', () => {
+  const bot = mk(carl, 2);
+  assert.strictEqual(bot.vhpStopFor(W(30000, 30000)), 0.001, 'flush: 100% mana, 30k KOIN');
+  assert.strictEqual(bot.vhpStopFor(W(30000, 21001)), 0.001, '70.003% mana');
+  assert.strictEqual(bot.vhpStopFor(W(30000, 21000)), 0.25, 'exactly 70% is not over 70%');
+  assert.strictEqual(bot.vhpStopFor(W(30000, 15000)), 0.25, 'mana 50%');
+  assert.strictEqual(bot.vhpStopFor(W(20000, 20000)), 0.25, 'exactly 20,000 KOIN is not over');
+  assert.strictEqual(bot.vhpStopFor(W(15000, 15000)), 0.25, 'under 20,000 KOIN');
+  assert.strictEqual(bot.vhpStopFor(W(0, 0)), 0.25, 'empty wallet: no divide by zero');
+  assert.strictEqual(mk({ stopEdgePct: 0.25 }, 2).vhpStopFor(W(30000, 30000)), 0.25, 'rich rule unset: off');
+  assert.strictEqual(mk({}, 2).vhpStopFor(W(30000, 30000)), 0, 'nothing set: buys to 1:1 as before');
+  assert.strictEqual(mk({ stopEdgePct: 0.25, richStopEdgePct: 0 }, 2).vhpStopFor(W(30000, 30000)), 0, 'rich 0 = all the way to 1:1 when flush');
+  for (const bad of [{ richKoin: '20k' }, { richKoin: -1 }, { richManaPct: 'lots' }, { richStopEdgePct: -1 }, { richStopEdgePct: 'x' }])
+    assert.strictEqual(mk({ ...carl, ...bad }, 2).vhpStopFor(W(30000, 30000)), 0.25, `typo ${JSON.stringify(bad)}: normal stop, no crash`);
+});
+
+test('Carl\'s settings end to end: a 2% gap buys down to 0.25%, or to 0.001% when flush; a 0.8% gap waits', async () => {
+  const r = pool(2);
+  const poor = new Bot({ ...cfg(carl), paper: { startKoin: 15000 } }, { chain: chain(r), dataDir: tmp(), notifier });
+  const p1 = await poor.vhpPlan();
+  const a1 = edgeAfter(r, p1.amountIn);
+  assert.ok(a1 >= 0.25 && a1 < 0.2501, `15k KOIN: gap left ${a1}`);
+  const rich = mk(carl, 2); // paper: 1,000,000 KOIN, mana = KOIN (100%)
+  const p2 = await rich.vhpPlan();
+  const a2 = edgeAfter(r, p2.amountIn);
+  assert.ok(a2 >= 0.001 && a2 < 0.0011, `flush: gap left ${a2}`);
+  assert.ok(p2.amountIn > p1.amountIn);
+  const wait = mk(carl, 0.8);
+  assert.strictEqual(await wait.vhpPlan(), null, 'under the 1% trigger: no buy');
+  assert.strictEqual(wait.stats.skipped, 0);
+});
