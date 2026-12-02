@@ -11,6 +11,8 @@
 //                                                 KOIN out of the pool; v2 must refuse it. Needs the contract key.
 //   node deploy.js reupload <contractAddress> <rpc> --yes -> after the owner's announce_upgrade: uploads the same v2
 //                                                 again through the new upload gate (proves later upgrades work)
+//   node deploy.js status <contractAddress> [rpc] -> READ-ONLY, after the upgrade: pause, 48-hour delay, any open upgrade
+//                                                 announcement, and per pool the fees, whether the price oracle runs and an exact-output quote
 // The key file is pool-contract.key next to this script, or the path in the POOL_KEY environment variable.
 // The contract key pays its own mana for these two steps (send it ~50-100 KOIN first). After that it is only
 // needed to upgrade the contract, so move pool-contract.key to the USB stick and delete it from the PC.
@@ -86,7 +88,8 @@ async function main() {
   if (cmd === 'preflight') return preflight(owner, rpc);
   if (cmd === 'lockout-test') return lockoutTest(owner, rpc);
   if (cmd === 'reupload') return reupload(owner, rpc);
-  if (cmd !== 'deploy' && cmd !== 'init') { console.log('Usage: node deploy.js keygen | deploy <ownerAddress> [rpc] | init <ownerAddress> [rpc] | verify <contract> [rpc] | preflight <contract> [rpc] | upgrade <contract> <rpc> --yes | lockout-test <contract> <rpc> | reupload <contract> <rpc> --yes'); return; }
+  if (cmd === 'status') return status(owner, rpc);
+  if (cmd !== 'deploy' && cmd !== 'init') { console.log('Usage: node deploy.js keygen | deploy <ownerAddress> [rpc] | init <ownerAddress> [rpc] | verify <contract> [rpc] | preflight <contract> [rpc] | upgrade <contract> <rpc> --yes | lockout-test <contract> <rpc> | reupload <contract> <rpc> --yes | status <contract> [rpc]'); return; }
   if (!/^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(owner || '')) throw new Error('Give the owner/admin wallet address: node deploy.js deploy <ownerAddress>');
   const provider = new Provider([rpc]);
   const signer = Signer.fromWif(fs.readFileSync(KEY, 'utf8').trim());
@@ -249,6 +252,48 @@ async function preflight(contract, rpc) {
   console.log('Note: KOIN or tokens on the contract beyond the pools\' books ("extra") stay there for good after v2: the contract key can no longer move them. Extra KOIN still gives the contract mana for future upgrades.');
   const ok = code.startsWith('v1') && !v.meta.authorizes_call_contract && !v.meta.authorizes_upload_contract && !short && (!need || rc >= need * 1.25);
   console.log(ok ? '\nPREFLIGHT OK' : '\nPREFLIGHT: something needs a look. Send Claude this whole output before upgrading.');
+}
+
+// READ-ONLY after the upgrade: the v2 switches, and per pool the fees, the oracle and an exact-output quote (no key needed)
+async function status(contract, rpc) {
+  if (!isAddr(contract)) throw new Error('Give the contract address: node deploy.js status <contractAddress> [rpc]');
+  const provider = new Provider([rpc]);
+  const pc = new Contract({ id: contract, abi: ABI, provider }), f = pc.functions;
+  const v = await verify(contract, rpc);
+  const code = await codeOf(provider, contract, v);
+  if (code === 'v1' || code === 'none') { console.log(`\nThis contract is ${code === 'v1' ? 'still running v1' : 'not answering'}: it is not running v2. Nothing else to check.`); return { v2: false }; }
+  const owner = (await retry(() => f.get_owner(), 'the owner')).result?.value || '(none)';
+  const delay = !!(await retry(() => f.get_upgrade_delay(), 'the delay switch')).result?.value;
+  const paused = !!(await retry(() => f.get_paused(), 'pause')).result?.value;
+  const up = (await retry(() => f.get_upgrade(), 'the upgrade announcement')).result || {};
+  const when = s => new Date(Number(s) * (Number(s) > 1e11 ? 1 : 1000)).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+  const announced = up.announced_at && up.announced_at !== '0' && !up.cancelled;
+  const expired = announced && Number(up.allowed_until || 0) < Date.now();
+  console.log(`\nOwner ${owner}\nPaused: ${paused ? 'YES (swaps refused, withdrawals work)' : 'no'}\n48-hour upgrade delay: ${delay ? 'ON (for good)' : 'OFF'}`);
+  console.log(`Upgrade announcement: ${!announced ? 'none open' : expired ? `expired (announced ${when(up.announced_at)}, window ended ${when(up.allowed_until)}); no upload is possible. Cancel upgrade tidies it up` : `OPEN since ${when(up.announced_at)}, uploads allowed ${when(up.allowed_from)} to ${when(up.allowed_until)}  <- press Cancel upgrade unless you are upgrading right now`}`);
+  const { names, pools } = await poolBooks(provider, contract, owner);
+  const nm = id => names[id] || id.slice(0, 8) + '…';
+  const rows = [];
+  for (const p of pools) {
+    const pair = `${nm(p.token_a)}/${nm(p.token_b)}`;
+    const o = (await retry(() => f.get_oracle({ token_a: p.token_a, token_b: p.token_b }), 'the oracle')).result || {};
+    const want = (BigInt(p.reserve_b || 0) / 1000n).toString(); // 0.1% of the pool's token_b
+    let need = '?', back = '?';
+    if (want !== '0') {
+      try {
+        need = (await f.get_quote_in({ token_in: p.token_a, token_out: p.token_b, amount_out: want })).result?.value || '0';
+        back = (await f.get_quote({ token_in: p.token_a, token_out: p.token_b, amount_in: need })).result?.value || '0';
+      } catch (e) { need = 'error: ' + String(e.message || e).slice(0, 60); }
+    }
+    const okq = need !== '?' && !String(need).startsWith('error') && BigInt(back) >= BigInt(want);
+    const fresh = o.time_s && o.time_s !== '0';
+    console.log(`\npool ${pair}  fee ${(Number(p.fee_bps) / 100).toFixed(2)}%  owner cut ${(Number(p.owner_share_bps) / 100).toFixed(0)}% of the fee`);
+    console.log(`  oracle: ${fresh ? 'running' : 'not started yet (it starts at the first swap or deposit after the upgrade)'}`);
+    console.log(want === '0' ? '  exact-output quote: pool empty, no quote' : `  exact-output quote: to get ${Number(want) / E8} ${nm(p.token_b)} you pay ${String(need).startsWith('error') ? need : Number(need) / E8 + ' ' + nm(p.token_a)}${okq ? '  (checked: that input really buys at least that much)' : '  <- send Claude this output'}`);
+    rows.push({ pair, fee_bps: Number(p.fee_bps), owner_share_bps: Number(p.owner_share_bps), oracle: !!fresh, quoteOk: okq });
+  }
+  console.log(`\n${pools.length} pool(s). Read-only: nothing was sent.`);
+  return { v2: true, paused, delay, open: !!announced && !expired, pools: rows };
 }
 
 // after the upgrade: the contract key must NOT be able to move pool funds any more
