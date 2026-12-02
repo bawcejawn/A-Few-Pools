@@ -1,6 +1,6 @@
 // Rehearses the MAINNET upgrade runbook (docs/reviews/pool-v2-review.md, Part 2) command by command on the private
 // chain left running by run.js (KEEP_NODE=1): a v1 contract like today's mainnet one, then exactly the deploy.js
-// commands the owner will type (preflight, upgrade, verify, lockout-test, reupload), with the owner's announce and
+// commands the owner will type (preflight, status, upgrade, verify, lockout-test, reupload), with the owner's announce and
 // cancel sent the way the pools page owner panel sends them. Uses its own temporary key file, never pool-contract.key.
 const fs = require('fs');
 const os = require('os');
@@ -69,7 +69,9 @@ const deployJs = (...args) => new Promise(ok => {
   const poolBefore = (await P(V1_ABI, owner).functions.get_pool({ token_a: A, token_b: B })).result;
 
   // Part 2 of the runbook, in order
-  let r = await deployJs('lockout-test', contract, D.rpc);
+  let r = await deployJs('status', contract, D.rpc);
+  check('status (read-only) on v1 says it is not v2 and sends nothing', r.code === 0 && /still running v1: it is not running v2/.test(r.out), r.out.slice(-300));
+  r = await deployJs('lockout-test', contract, D.rpc);
   check('lockout-test refuses to run while v1 is live (it would really move a satoshi)', r.code !== 0 && /v2 is not live/.test(r.out));
   r = await deployJs('preflight', contract, D.rpc);
   check('preflight (read-only) says OK on a healthy v1 contract', r.code === 0 && /Live code: v1/.test(r.out) && /PREFLIGHT OK/.test(r.out), r.out.slice(-300));
@@ -90,8 +92,13 @@ const deployJs = (...args) => new Promise(ok => {
   check('lockout-test: the contract key can no longer move pool funds', r.code === 0 && /PASS/.test(r.out), r.out.slice(-200));
   r = await deployJs('reupload', contract, D.rpc, '--yes');
   check('reupload with no announcement sends nothing', r.code !== 0 && /No upgrade is announced/.test(r.out));
+  r = await deployJs('status', contract, D.rpc);
+  check('status after the upgrade: not paused, delay OFF, no announcement open', r.code === 0 && /Paused: no/.test(r.out) && /upgrade delay: OFF/.test(r.out) && /Upgrade announcement: none open/.test(r.out) && /oracle: not started yet/.test(r.out) && !/oracle: running/.test(r.out), r.out.slice(0, 900));
+  check('status shows the pool fees and a checked exact-output quote', /fee 1\.00%  owner cut 10% of the fee/.test(r.out) && /exact-output quote: .*\(checked/.test(r.out) && !/send Claude/.test(r.out), r.out.slice(-900));
   // owner panel: Announce upgrade (delay off: the 24-hour window opens at once)
   await send(owner, [[P(V2_ABI, owner).functions.announce_upgrade, {}]]);
+  r = await deployJs('status', contract, D.rpc);
+  check('status shows the open announcement and says to cancel it', r.code === 0 && /Upgrade announcement: OPEN since/.test(r.out) && /Cancel upgrade/.test(r.out), r.out.slice(0, 600));
   r = await deployJs('reupload', contract, D.rpc, '--yes');
   check('reupload inside the window goes through the new gate', r.code === 0 && /PASS/.test(r.out), r.out.slice(-300));
   // owner panel: Cancel upgrade
@@ -106,6 +113,8 @@ const deployJs = (...args) => new Promise(ok => {
     [tok(A, trader).functions.approve, { owner: trader.address, spender: contract, value: (E8 / 10n).toString() }],
     [P(V2_ABI, trader).functions.swap, { from: trader.address, token_in: A, token_out: B, amount_in: (E8 / 10n).toString(), min_out: '1' }]]);
   check('a swap still pays out afterwards', BigInt((await tok(B, trader).functions.balance_of({ owner: trader.address })).result?.value || 0) > x);
+  r = await deployJs('status', contract, D.rpc);
+  check('status after a v2 swap: the oracle has a reading', r.code === 0 && /oracle: running/.test(r.out), r.out.slice(-900));
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log(`\nmainnet runbook rehearsal: ${failures ? failures + ' FAILED' : 'all steps passed'}`);
   if (!process.env.KEEP_NODE) { try { new LocalKoinos().stopNode(); } catch (e) {} }

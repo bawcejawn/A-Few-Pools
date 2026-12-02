@@ -188,6 +188,9 @@ Pool contract `17JXKTCKbhAemkUnU7414frEXBj2X6DebR`. Every command below is rehea
 11. `node deploy.js verify 17JXKTCKbhAemkUnU7414frEXBj2X6DebR https://api.koinos.io`: live code matches the build, both flags `true`.
 12. Start the bot (`resume-bot.bat`). Send Claude the outputs of steps 2, 5, 6, 8 and 11.
 13. **Do NOT switch the 48-hour delay on now.** The panel has no button for it on purpose.
+14. Any time later, read-only, no key: `node deploy.js status 17JXKTCKbhAemkUnU7414frEXBj2X6DebR https://api.koinos.io` shows pause,
+    the delay switch, any open upgrade announcement (cancel it unless you are upgrading), and per pool the fees, whether the price
+    oracle runs, and a checked exact-output quote.
 
 ### Later, on mainnet
 - **Changing a fee:** owner panel, "Pool fees" (fee up to 3%, owner cut up to 20% of it). The bot and the site read fees live.
