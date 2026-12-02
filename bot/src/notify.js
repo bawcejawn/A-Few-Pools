@@ -53,7 +53,9 @@ function dailyReport(ledgerFile, summary, extra = {}) {
   const n = kind => rows.filter(r => r.kind === kind).length;
   const fmt = x => (+x).toLocaleString('en-US', { maximumFractionDigits: 2, minimumFractionDigits: 2 });
   const buys = n('vhp-buy'), koinIn = sum('vhp-buy', 'koinIn'), vhpOut = sum('vhp-buy', 'vhpOut');
-  const loops = n('loop'), loopProfit = sum('loop', 'profit');
+  // KOIN loops only: UP loops make UP, which must not be added to KOIN
+  const koinLoops = rows.filter(r => r.kind === 'loop' && (!Array.isArray(r.path) || r.path[0] === 'koin'));
+  const loops = koinLoops.length, loopProfit = koinLoops.reduce((a, r) => a + (+r.profit || 0), 0);
   const lines = [
     `**Last 24 hours** (${extra.mode || 'paper'} mode)`,
     '',
@@ -61,8 +63,10 @@ function dailyReport(ledgerFile, summary, extra = {}) {
     `| VHP buys | ${buys} |`,
     `| KOIN spent on VHP | ${fmt(koinIn)} |`,
     `| VHP bought | ${fmt(vhpOut)} (**+${fmt(vhpOut - koinIn)}** vs burning) |`,
-    `| VHP sent to producer | ${fmt(sum('vhp-sweep', 'vhp'))} |`,
-    `| Loops | ${loops} (**+${fmt(loopProfit)}** KOIN) |`,
+    `| VHP sent to producer | ${fmt(vhpOut)} |`,
+    `| KOIN loops | ${loops} (**+${fmt(loopProfit)}** KOIN) |`,
+    ...Object.entries(rows.filter(r => r.kind === 'loop' && Array.isArray(r.path) && r.path[0] !== 'koin').reduce((m, r) => { const k = r.path[0]; m[k] = m[k] || { n: 0, p: 0 }; m[k].n++; m[k].p += +r.profit || 0; return m; }, {}))
+      .map(([k, v]) => `| ${k === '17t977jJZ7DYKPQsjqtStbpvmde1DditXW' ? 'UP' : k.slice(0, 8) + '…'} loops | ${v.n} (+${fmt(v.p)} in that token) |`),
     `| Net KOIN (loops − VHP buys) | ${fmt(loopProfit - koinIn)} |`,
     `| Mana used by trades | ${fmt(rows.reduce((a, r) => a + (+r.manaUsed || 0), 0))} KOIN (refills by itself) |`,
     `| Top-ups needed | ${n('paper-refill') + n('topup-needed')} |`,
@@ -83,7 +87,7 @@ function monthlyReport(ledgerFile, outDir, month /* 'YYYY-MM' */, explorer = 'ht
   const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const csv = ['time,kind,koin_in,out,gain,gain_unit,tx_link'].concat(trades.map(r => {
     const gain = r.kind === 'vhp-buy' ? r.extraVhp : r.kind === 'loop' ? r.profit : '';
-    const unit = r.kind === 'vhp-buy' ? 'VHP vs burning' : r.kind === 'loop' ? (r.path && r.path[0] === 'vhp' ? 'VHP' : 'KOIN') : '';
+    const unit = r.kind === 'vhp-buy' ? 'VHP vs burning' : r.kind === 'loop' ? (!r.path || r.path[0] === 'koin' ? 'KOIN' : r.path[0] === 'vhp' ? 'VHP' : r.path[0] === '17t977jJZ7DYKPQsjqtStbpvmde1DditXW' ? 'UP' : r.path[0]) : '';
     const out = r.kind === 'vhp-buy' ? r.vhpOut : r.kind === 'loop' ? r.amountOut : r.kind === 'vhp-sweep' ? r.vhp : '';
     return [r.t, r.kind, r.koinIn ?? r.amountIn ?? '', out, gain, unit, r.tx ? explorer + r.tx : ''].map(q).join(',');
   })).join('\n') + '\n';
@@ -97,8 +101,8 @@ function monthlyReport(ledgerFile, outDir, month /* 'YYYY-MM' */, explorer = 'ht
     `**${month} proof report**`, '',
     '| | |', '|---|---|',
     `| VHP buys | ${trades.filter(r => r.kind === 'vhp-buy').length} (+${fmt(sum('vhp-buy', 'extraVhp'))} VHP vs burning) |`,
-    `| Loops | ${trades.filter(r => r.kind === 'loop').length} (+${fmt(sum('loop', 'profit'))} KOIN) |`,
-    `| VHP sent to producer | ${fmt(sum('vhp-sweep', 'vhp'))} |`,
+    `| KOIN loops | ${trades.filter(r => r.kind === 'loop' && (!Array.isArray(r.path) || r.path[0] === 'koin')).length} (+${fmt(trades.filter(r => r.kind === 'loop' && (!Array.isArray(r.path) || r.path[0] === 'koin')).reduce((a, r) => a + (+r.profit || 0), 0))} KOIN) |`,
+    `| VHP sent to producer | ${fmt(sum('vhp-buy', 'vhpOut'))} |`,
     `| Fee claims | ${trades.filter(r => r.kind === 'fee-claim').length} (~$${fmt(sum('fee-claim', 'usd'))}) |`,
     `| Trades that lost | **${losing}** |`,
     '', `Every trade with its transaction link is in \`bot/data/reports/${month}.csv\` on your PC.`,
