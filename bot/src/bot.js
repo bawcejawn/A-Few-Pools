@@ -348,7 +348,9 @@ class Bot {
     this.lastWatchedOther = this.cycles.filter(l => l.start !== 'koin').length;
     if (!cands.length) return null;
     const w = await this.wallet();
-    if (this.manaHeld(w, 'Loops')) return null;
+    // while mana is held for VHP, loops don't trade, but KOIN loops are still priced so a big missed one is reported
+    const held = this.manaHeld(w, 'Loops');
+    let missed = null; // the KOIN loop that would pay the most more with more KOIN/mana in the bot
     // each loop costs ~3.5-6 KOIN of mana (measured), which refills by itself; the minimum is yours (loops.minProfitKoin)
     const floorK = fromK(c.minProfitKoin);
     let best = null;
@@ -365,7 +367,17 @@ class Bot {
         reals.push(real);
       }
       // loops can start from KOIN, or from another token the bot holds (e.g. UP); profit stays in that token
-      const cap = l.start === 'koin' ? this.loopSpendable(w) : l.start === 'vhp' ? w.vhp : await this.tokenBalance(l.start);
+      if (held && l.start !== 'koin') continue;
+      const cap = held ? 0n : l.start === 'koin' ? this.loopSpendable(w) : l.start === 'vhp' ? w.vhp : await this.tokenBalance(l.start);
+      if (l.start === 'koin') {
+        // what this loop would pay at its best size if the bot had the KOIN (and mana) for it
+        const full = LoopCore.bestSize(hops, hops[0].rin);
+        if (full.amountIn > cap && full.profit > 0n) {
+          const now = cap > 0n ? LoopCore.bestSize(hops, cap).profit : 0n;
+          const more = full.profit - (now > 0n ? now : 0n);
+          if (!missed || more > missed.more) missed = { more, need: full.amountIn - cap, size: full.amountIn, profit: full.profit, path: [l.start, ...l.edges.map(e => e.to)] };
+        }
+      }
       if (cap <= 0n) continue;
       const b = LoopCore.bestSize(hops, hops[0].rin < cap ? hops[0].rin : cap);
       // per-token minimum (in KOIN value), e.g. loops.minProfitByToken[UP] = 0.00001; otherwise loops.minProfitKoin
@@ -382,7 +394,22 @@ class Bot {
       if (!best || (l.start === 'koin' && best.l.start !== 'koin') || plan.profit > best.plan.profit) best = { l, hops, reals, b, plan };
     }
     if (best && best.l.start === 'koin' && best.plan.profit >= fromK(c.loopsFirstMinKoin ?? 1)) this.lastGoodLoopAt = Date.now();
+    this.reportMissedLoop(missed);
+    if (held) return null;
     return { best, known, c };
+  }
+
+  // A loop the bot can only take part of (or none of) for lack of KOIN or mana: log it, and email when topping
+  // up would make loops.alertExtraKoin+ more KOIN (at most every 2 hours)
+  reportMissedLoop(m) {
+    this.lastMissed = m;
+    const min = fromK(this.cfg.loops.alertExtraKoin ?? 10);
+    if (!m || m.more < min) return;
+    const name = t => (t === 'koin' ? 'KOIN' : t.slice(0, 6) + '…');
+    const line = `Loop ${m.path.map(name).join('>')} would make +${toK(m.more).toFixed(2)} KOIN more with ${Math.ceil(toK(m.need)).toLocaleString('en-US')} more KOIN in the bot (best size ${toK(m.size).toFixed(0)} KOIN, +${toK(m.profit).toFixed(2)} KOIN)`;
+    this.logEvery('missedloop', 300e3, 'MISSED: ' + line + '. Send KOIN to ' + this.address + ' (KOIN also brings the mana to move it).');
+    if (this.live) this.notifier.send('alert', 'loop-shortfall', `Bot needs ${Math.ceil(toK(m.need)).toLocaleString('en-US')} more KOIN for a +${toK(m.more).toFixed(1)} KOIN loop`,
+      `${line}.\n\nSend KOIN to \`${this.address}\`. Received KOIN also brings the mana needed to move it. Gaps like this close when someone trades, so it may be gone later.`, 2 * 3600e3).catch(() => {});
   }
 
   static loopKey(l) { return l.start + '>' + l.edges.map(e => e.p.id + '>' + e.to).join('|'); }
@@ -553,7 +580,7 @@ class Bot {
       } else this.lastChoice = null;
       if (vp && !loopFirst) await this.vhpBuy(vp);
       // a quiet bot is a working bot: say what it's watching every 5 minutes
-      this.logEvery('watching', 300e3, `watching: block ${h.height} via ${this.chain.node || '?'} | VHP edge ${this.lastEdge == null ? '?' : this.lastEdge.toFixed(2) + '%'} (buys at ${this.cfg.vhp.minEdgePct}%+) | loops worth taking: ${this.lastLoopCount ?? '…'} (best +${this.lastLoopBest == null ? '?' : this.lastLoopBest.toFixed(4)} KOIN, min ${this.cfg.loops.minProfitKoin}${this.fastLoops() ? ', every block' : ''})${(this.cfg.loops.starts || []).some(x => x !== 'koin') ? ` | other-token loops watched ${this.lastWatchedOther ?? '…'}, paying ${this.lastOtherCount ?? '…'}` : ''}${this.live ? '' : ' | paper mode'}`);
+      this.logEvery('watching', 300e3, `watching: block ${h.height} via ${this.chain.node || '?'} | VHP edge ${this.lastEdge == null ? '?' : this.lastEdge.toFixed(2) + '%'} (buys at ${this.cfg.vhp.minEdgePct}%+) | loops worth taking: ${this.lastLoopCount ?? '…'} (best +${this.lastLoopBest == null ? '?' : this.lastLoopBest.toFixed(4)} KOIN, min ${this.cfg.loops.minProfitKoin}${this.fastLoops() ? ', every block' : ''})${(this.cfg.loops.starts || []).some(x => x !== 'koin') ? ` | other-token loops watched ${this.lastWatchedOther ?? '…'}, paying ${this.lastOtherCount ?? '…'}` : ''}${this.lastMissed && this.lastMissed.more >= fromK(this.cfg.loops.minProfitKoin) ? ` | missed for lack of KOIN: +${toK(this.lastMissed.more).toFixed(2)} KOIN (needs ${Math.ceil(toK(this.lastMissed.need))} more)` : ''}${this.live ? '' : ' | paper mode'}`);
       await this.loopCheck(0, loopFirst);
     } catch (e) {
       this.stats.errors++;
