@@ -48,4 +48,4 @@ CI (GitHub, after Carl pushes) also runs `tests/eth`, `contracts/pool` and `inte
 - `NOTES.md` is a legacy log and partly stale (e.g. it says the Ethereum tab is hidden; `js/pools-config.js` has `ethPublic: true`). Trust code over notes; fix the note when you notice.
 
 ## Approved rules (added only through LESSONS.md after Carl's APPROVE; the check script verifies each one has his signature)
-_None yet._
+- L-001: When a file needs to cite a fact, put the fact in NOTES.md "Facts" (or the file itself) and point to that section, never to a dated log or PROGRESS.md line.

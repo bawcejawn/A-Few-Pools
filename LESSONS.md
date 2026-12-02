@@ -20,9 +20,9 @@ Keep entries short. Target: CLAUDE.md stays under 120 lines; retire rules that n
 
 ## Entries
 ### L-001 Point to facts by section, not by a dated log entry
-- Status: PROPOSED
+- Status: APPROVED
 - Found: 2026-12-01, task T1.3, chat/lane COORD
 - What happened: CLAUDE.md ("see NOTES.md, 2026-11-25 line") and `.github/workflows/kit-watch.yml` ("see NOTES.md, 2026-11-26") pointed into the dated log; archiving the log broke both pointers, and both files are RED, so they could not be fixed in the same task.
 - Proposed rule (one line): When a file needs to cite a fact, put the fact in NOTES.md "Facts" (or the file itself) and point to that section, never to a dated log or PROGRESS.md line.
 - Why it helps / cost: keeps references valid when logs are archived; costs one extra line in NOTES.md "Facts" now and then.
-- Approval:
+- Approval: "APPROVE L-001" - Carl, 2026-12-02
