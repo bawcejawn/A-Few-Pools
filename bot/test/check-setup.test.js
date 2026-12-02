@@ -11,7 +11,7 @@ test('check-setup --apply sets Carl\'s VHP and bankroll choices, keeps everythin
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kcbot-setup-'));
   const bot = path.join(root, 'bot'); fs.mkdirSync(path.join(bot, 'src'), { recursive: true });
   fs.copyFileSync(path.join(__dirname, '..', 'src', 'check-setup.js'), path.join(bot, 'src', 'check-setup.js'));
-  const before = { mode: 'live', reserveKoin: 100, vhp: { enabled: true, minEdgePct: 0.005, slippagePct: 0.5 }, loops: { enabled: true, bankrollKoin: 500, floatKoin: 1000 } };
+  const before = { mode: 'live', reserveKoin: 100, vhpManaReserveKoin: 100, vhp: { enabled: true, minEdgePct: 0.005, slippagePct: 0.5 }, loops: { enabled: true, bankrollKoin: 500, floatKoin: 1000 } };
   fs.writeFileSync(path.join(bot, 'config.json'), JSON.stringify(before));
   fs.copyFileSync(path.join(__dirname, '..', 'update-bot.bat'), path.join(bot, 'update-bot.bat'));
   const out = execFileSync(process.execPath, [path.join(bot, 'src', 'check-setup.js'), '--apply'], { encoding: 'utf8' });
@@ -22,6 +22,12 @@ test('check-setup --apply sets Carl\'s VHP and bankroll choices, keeps everythin
   assert.strictEqual(c.vhp.richManaPct, 70);
   assert.strictEqual(c.vhp.richKoin, 20000);
   assert.strictEqual(c.loops.bankrollKoin, 300);
+  for (const id of ['1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG', '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh', '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj'])
+    assert.strictEqual(c.loops.minProfitByToken[id], 0.0005, 'v-token loop minimum');
+  assert.strictEqual(c.loops.minProfitByToken['17t977jJZ7DYKPQsjqtStbpvmde1DditXW'], 0.001, 'UP minimum unchanged');
+  assert.strictEqual(c.loops.alsoStart, undefined, 'alsoStart left at its default (vETH, vUSDT, vUSDC on)');
+  assert.strictEqual(c.vhpManaReserveKoin, 100, 'Carl keeps 100');
+  assert.match(out, /OK {4}Loops also start from vETH, vUSDT, vUSDC: true/);
   assert.strictEqual(c.mode, 'live', 'never changes the mode');
   assert.strictEqual(c.vhp.slippagePct, 0.5); assert.strictEqual(c.loops.floatKoin, 1000); assert.strictEqual(c.reserveKoin, 100);
   assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(bot, 'config.json.before-check'), 'utf8')), before, 'old settings kept');
@@ -30,4 +36,21 @@ test('check-setup --apply sets Carl\'s VHP and bankroll choices, keeps everythin
   fs.writeFileSync(path.join(bot, 'update-bot.bat'), '@echo off\r\ngit pull\r\n');
   assert.match(execFileSync(process.execPath, [path.join(bot, 'src', 'check-setup.js')], { encoding: 'utf8' }), /TODO {2}update-bot\.bat is old/);
   fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('check-setup: a partial loops.alsoStart gets the missing v-tokens; [] (off on purpose) and null are left alone', () => {
+  const VT = ['1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG', '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh', '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj'];
+  const run = alsoStart => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kcbot-setup-'));
+    const bot = path.join(root, 'bot'); fs.mkdirSync(path.join(bot, 'src'), { recursive: true });
+    fs.copyFileSync(path.join(__dirname, '..', 'src', 'check-setup.js'), path.join(bot, 'src', 'check-setup.js'));
+    fs.writeFileSync(path.join(bot, 'config.json'), JSON.stringify({ vhp: {}, loops: { alsoStart } }));
+    execFileSync(process.execPath, [path.join(bot, 'src', 'check-setup.js'), '--apply'], { encoding: 'utf8' });
+    const c = JSON.parse(fs.readFileSync(path.join(bot, 'config.json'), 'utf8'));
+    fs.rmSync(root, { recursive: true, force: true });
+    return c.loops.alsoStart;
+  };
+  assert.deepStrictEqual([...run([VT[0]])].sort(), [...VT].sort());
+  assert.deepStrictEqual(run([]), [], 'off on purpose stays off');
+  assert.strictEqual(run(null), null, 'null = default (on), no crash');
 });

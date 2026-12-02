@@ -10,6 +10,7 @@ const DIR = path.join(__dirname, '..');
 const ROOT = path.join(DIR, '..');
 const CFG = path.join(DIR, 'config.json');
 const UP = '17t977jJZ7DYKPQsjqtStbpvmde1DditXW';
+const VTOKENS = [['vETH', '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG'], ['vUSDT', '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh'], ['vUSDC', '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj']];
 const apply = process.argv.includes('--apply');
 
 const ok = m => console.log('  OK    ' + m);
@@ -26,7 +27,8 @@ const wanted = [
   ['Pool contract', c.ownPools.contract, '17JXKTCKbhAemkUnU7414frEXBj2X6DebR', v => { c.ownPools.contract = v; }],
   ['Reinvested LP shares go to', c.fees.liquidityWallet, '18FJuoSUyrEXjWjmYzTcfd4ANPwY2vrxjR', v => { c.fees.liquidityWallet = v; }],
   ['Claim owner fees from ($)', c.fees.claimUsd, 1, v => { c.fees.claimUsd = v; }],
-  ['Mana kept for VHP buys (KOIN)', c.vhpManaReserveKoin, 2000, v => { c.vhpManaReserveKoin = v; }],
+  // 100 (Carl's live value, kept 2026-12-02): 2000 held loops back for VHP buys
+  ['Mana kept for VHP buys (KOIN)', c.vhpManaReserveKoin, 100, v => { c.vhpManaReserveKoin = v; }],
   ['Loop minimum profit (KOIN)', c.loops.minProfitKoin, 0.001, v => { c.loops.minProfitKoin = v; }],
   ['Loop mana kept back (KOIN)', c.loops.loopManaKoin, 0, v => { c.loops.loopManaKoin = v; }],
   ['UP loop minimum (KOIN value)', (c.loops.minProfitByToken || {})[UP], 0.001, v => { c.loops.minProfitByToken = Object.assign(c.loops.minProfitByToken || {}, { [UP]: v }); }],
@@ -38,6 +40,11 @@ const wanted = [
   ['Flush means mana over (% of KOIN)', c.vhp.richManaPct, 70, v => { c.vhp.richManaPct = v; }],
   ['Flush means KOIN over', c.vhp.richKoin, 20000, v => { c.vhp.richKoin = v; }],
   ['KOIN kept for loops (bankroll)', c.loops.bankrollKoin, 300, v => { c.loops.bankrollKoin = v; }],
+  // vETH, vUSDT, vUSDC loops are on by default (loops.alsoStart); Carl, 2026-12-02: their minimum is 0.0005 KOIN value
+  ...VTOKENS.map(([sym, id]) => [`${sym} loop minimum (KOIN value)`, (c.loops.minProfitByToken || {})[id], 0.0005, v => { c.loops.minProfitByToken = Object.assign(c.loops.minProfitByToken || {}, { [id]: v }); }]),
+  // unset = on (the default); [] = turned off on purpose, left alone; a partial list gets the missing ones added
+  ['Loops also start from vETH, vUSDT, vUSDC', c.loops.alsoStart == null || (Array.isArray(c.loops.alsoStart) && (c.loops.alsoStart.length === 0 || VTOKENS.every(([, id]) => c.loops.alsoStart.includes(id)))), true,
+    () => { c.loops.alsoStart = [...new Set([...(Array.isArray(c.loops.alsoStart) ? c.loops.alsoStart : []), ...VTOKENS.map(([, id]) => id)])]; }],
   ['Loops start from KOIN and UP', (c.loops.starts || []).includes('koin') && (c.loops.starts || []).includes(UP), true, () => { c.loops.starts = [...new Set([...(c.loops.starts || ['koin']), 'koin', UP])]; }],
 ];
 
