@@ -145,7 +145,7 @@ After you've looked at the first live trades, send the rest of the KOIN to the b
 | `fees.claimUsd` | 1 | Claim owner fees once they're worth this |
 | `fees.liquidityWallet` | | Where reinvested LP shares go |
 | `fees.reinvestEveryMin` | 60 | How often waiting fee tokens (claimed owner fees and website swap fees in your pools' tokens) are put into your pools, even when no owner fees are claimed |
-| `fees.reinvestMinKoin` | 20 | One liquidity add is sent only when it is worth at least this much KOIN (valued with your own KOIN pools), so small amounts never cost mana. `fees.compound: false` switches reinvesting off |
+| `fees.reinvestMinKoin` | 20 | One liquidity add is sent only when it is worth at least this much KOIN (valued with your own KOIN pools), so small amounts never cost mana. `fees.compound: false` (or `fees.enabled: false`) switches reinvesting off. An add the chain refuses is retried after 6 hours |
 | `aggFees.enabled` | true | Book the 0.1% fee that website swaps send to the bot. A fee in a token one of your pools holds (vETH, vUSDT, vUSDC...) goes into your pools; KOIN fees are earned KOIN for the KOIN side of those adds; any other token is converted to KOIN. A fee counts only when the token's own transfer event in that swap confirms it (one per swap) |
 | `aggFees.minConvertKoin` | 20 | A fee token is converted to KOIN only once its waiting fees are worth this much KOIN (a conversion costs mana). KOIN fees need no conversion |
 | `aggFees.dropAfterHours` | 24 | Fees still worth less than `minConvertKoin` after this long stop being tracked (dust); the tokens stay in the wallet |

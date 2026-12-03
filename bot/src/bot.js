@@ -919,10 +919,16 @@ class Bot {
     // tokens that one of your pools holds (besides KOIN): their fees go into the pools as they are, not into KOIN
     const poolTokens = await this.ownPoolTokens();
     // fees booked for conversion before this rule (or before that pool existed) move to the reinvest pile
+    // (taken out of `owed` and saved FIRST: a restart in between can only leave those tokens unbooked in the wallet,
+    // never count them twice, so trading stock can never be mistaken for fees)
+    const moved = [];
     for (const token of Object.keys(a.owed)) if (poolTokens.has(token)) {
-      this.addClaimed(token, BigInt(a.owed[token]));
-      this.record({ kind: 'agg-to-pools', token, amount: a.owed[token] });
+      moved.push([token, a.owed[token]]);
       delete a.owed[token]; delete a.small[token]; delete a.unpriced[token]; delete a.parked[token];
+    }
+    if (moved.length) {
+      this.saveAgg();
+      for (const [token, amount] of moved) { this.addClaimed(token, BigInt(amount)); this.record({ kind: 'agg-to-pools', token, amount }); }
     }
     for (let page = 0; page < 20; page++) {
       const vals = await this.chain.accountHistory(me, a.seq, 500);
@@ -1113,7 +1119,7 @@ class Bot {
   // sent only when it is worth at least fees.reinvestMinKoin (default 20 KOIN), so dust never costs mana.
   async reinvestCheck() {
     const f = this.cfg.fees || {}, op = this.cfg.ownPools || {};
-    if (!this.live || f.compound === false || !op.contract) return null;
+    if (!this.live || f.enabled === false || f.compound === false || !op.contract) return null;
     if (await this.isPaused()) return null;
     const every = Number(f.reinvestEveryMin ?? 60);
     if (Date.now() - (this.lastReinvest || 0) < (Number.isFinite(every) && every >= 5 ? every : 60) * 60e3) return null;
@@ -1166,6 +1172,8 @@ class Bot {
         if (koinSide === 'a') { a = k; b = x; } else { a = x; b = k; }
       }
       if (!a || !b || a <= 0n || b <= 0n) continue;
+      const pk = p.tokenA + '/' + p.tokenB;
+      if (minKoin > 0n && (this._reinvestParked || {})[pk] > Date.now()) continue; // refused recently: wait
       if (minKoin > 0n) {
         const va = koinOf(p.tokenA, a), vb = koinOf(p.tokenB, b);
         if (va == null || vb == null || va + vb < minKoin) continue;
@@ -1173,11 +1181,18 @@ class Bot {
       const sa = a * p.totalShares / p.reserveA, sb = b * p.totalShares / p.reserveB;
       const minShares = (sa < sb ? sa : sb) * 995n / 1000n;
       if (minShares <= 0n) continue;
-      const tx = await this.sign([
-        await this.spendOp(p.tokenA, op.contract, op.contract, a),
-        await this.spendOp(p.tokenB, op.contract, op.contract, b),
-        await this.chain.addLiquidityOp(op.contract, this.address, p.tokenA, p.tokenB, a, b, minShares, sharesTo),
-      ], BIG_TX_MANA);
+      let tx;
+      try {
+        tx = await this.sign([
+          await this.spendOp(p.tokenA, op.contract, op.contract, a),
+          await this.spendOp(p.tokenB, op.contract, op.contract, b),
+          await this.chain.addLiquidityOp(op.contract, this.address, p.tokenA, p.tokenB, a, b, minShares, sharesTo),
+        ], BIG_TX_MANA);
+      } catch (e) {
+        // on the schedule, a refused add waits 6 hours before that pool is tried again (no hourly mana burn)
+        if (minKoin > 0n) { this._reinvestParked = this._reinvestParked || {}; this._reinvestParked[pk] = Date.now() + 6 * 3600e3; }
+        throw e;
+      }
       // only now that the chain accepted it: lower what is left to reinvest (a refused deposit keeps it all)
       for (const [t, v] of [[p.tokenA, a], [p.tokenB, b]]) {
         if (t === ADDR.KOIN) this.earned = this.earned - v;

@@ -124,3 +124,48 @@ test('reinvesting waits while mana is down at the VHP reserve', async () => {
   await bot.reinvestCheck();
   assert.strictEqual(chain.sent.length, 0);
 });
+
+test('a restart during the move of old fees never counts them twice', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aggpool-restart-'));
+  const first = makeBot([]);
+  // point the first bot at a shared data folder, then make the history read fail after the move
+  first.bot.dataDir = dir; first.bot._agg = undefined; first.bot._claimed = undefined;
+  first.bot.agg.owed[Y] = String(7n * E8); first.bot.saveAgg();
+  first.chain.accountHistory = async () => { throw new Error('both nodes down'); };
+  await assert.rejects(first.bot.aggScan());
+  const again = makeBot([]);
+  again.bot.dataDir = dir; again.bot._agg = undefined; again.bot._claimed = undefined;
+  await again.bot.aggScan();
+  assert.strictEqual(again.bot.claimedOf(Y), 7n * E8, 'counted once, not 14');
+});
+
+test('the scheduled reinvest never adds more than the wallet holds (trading stock beyond the fees is never used)', async () => {
+  const { bot, chain } = makeBot([]);
+  chain.balance = async t => (t === 'koin' || t === ADDR.KOIN ? 4900n * E8 : 200n * E8); // holds only 200 X
+  bot.earned = 100n * E8; bot.addClaimed(X, 900n * E8);
+  await bot.reinvestCheck();
+  const add = chain.sent[0].find(o => o.add).add;
+  assert.strictEqual(add[5], 200n * E8, 'only the 200 X in the wallet');
+  assert.strictEqual(add[4], 20n * E8, 'matched with 20 KOIN at the pool price');
+});
+
+test('fee claims switched off (fees.enabled false) also stop the scheduled reinvest', async () => {
+  const { bot, chain } = makeBot([], { enabled: false });
+  bot.earned = 30n * E8; bot.addClaimed(X, 300n * E8);
+  await bot.reinvestCheck();
+  assert.strictEqual(chain.sent.length, 0);
+});
+
+test('a refused scheduled add waits 6 hours before that pool is tried again', async () => {
+  const { bot, chain } = makeBot([]);
+  chain.send = async () => { throw new Error('refused'); };
+  bot.earned = 30n * E8; bot.addClaimed(X, 300n * E8);
+  await assert.rejects(bot.reinvestCheck());
+  let tries = 0; chain.send = async (s, ops) => { tries++; return { id: '0x1' }; };
+  bot.lastReinvest = 0;
+  await bot.reinvestCheck();
+  assert.strictEqual(tries, 0, 'parked: no new attempt within 6 hours');
+  bot._reinvestParked = {}; bot.lastReinvest = 0;
+  await bot.reinvestCheck();
+  assert.strictEqual(tries, 1);
+});
