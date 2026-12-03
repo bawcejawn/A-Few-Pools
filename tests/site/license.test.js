@@ -41,3 +41,41 @@ test('Terms of Use do not call the code open software', () => {
   assert.doesNotMatch(terms, /\bopen[- ]?source\b|open software/i);
   assert.match(terms, /free-to-use software/);
 });
+
+// Our own files may only carry our own SPDX tag. Third-party folders keep theirs (listed at the end of LICENSE).
+const OUR_SPDX = 'LicenseRef-AFewPools-SourceAvailable';
+// Only the exact third-party files are skipped, so a file of ours added to bot/guard or integration/fixtures is still checked.
+const THIRD_PARTY = new Set(['contracts/pool/LICENSE-third-party', 'bot/guard/LICENSE', 'bot/guard/bot-guard-abi.json',
+  'integration/fixtures/LICENSE-koinosbox', 'integration/fixtures/bot-guard-abi.json', 'integration/fixtures/kcs4-token-abi.json']);
+const isThirdParty = f => THIRD_PARTY.has(f) || f.startsWith('vendor/') || /(^|\/)package-lock\.json$/.test(f);
+// Every tracked file is read except binaries (wasm, images, fonts, archives).
+const BINARY = /\.(wasm|png|jpe?g|gif|ico|webp|svg|woff2?|ttf|zip|pdf)$/i;
+
+test('LICENSE names our SPDX tag', () => {
+  assert.ok(LICENSE.includes(`SPDX-License-Identifier: ${OUR_SPDX}`));
+});
+
+test('no file of ours claims an open-source license (MIT, Apache, GPL ...)', () => {
+  const bad = [];
+  for (const f of tracked) {
+    if (isThirdParty(f) || BINARY.test(f) || f === 'tests/site/license.test.js') continue;
+    const src = fs.readFileSync(path.join(ROOT, f), 'utf8');
+    for (const m of src.matchAll(/SPDX-License-Identifier:\s*([^\s*"'`]+)/g)) if (m[1] !== OUR_SPDX) bad.push(`${f}: ${m[1]}`);
+  }
+  assert.deepStrictEqual(bad, []);
+});
+
+test('contract sources start with our copyright header', () => {
+  for (const f of ['contracts/pool/assembly/Pool.ts', 'contracts/evil-token/assembly/Evil.ts']) {
+    const head = fs.readFileSync(path.join(ROOT, f), 'utf8').split('\n').slice(0, 2).join('\n');
+    assert.ok(head.includes(`SPDX-License-Identifier: ${OUR_SPDX}`), f);
+    assert.match(head, /Copyright \(c\) 2026 A Few Pools.*All rights reserved/, f);
+  }
+});
+
+test('libraries compiled into our contract wasm keep their license texts', () => {
+  const n = fs.readFileSync(path.join(ROOT, 'contracts/pool/LICENSE-third-party'), 'utf8');
+  for (const s of ['Apache License', 'AssemblyScript', '@koinos/sdk-as', '@koinos/proto-as', '@koinos/as-proto', 'koinos-precompiler-as', 'as-bignum'])
+    assert.ok(n.includes(s), s);
+  assert.ok(LICENSE.includes('contracts/pool/LICENSE-third-party'));
+});

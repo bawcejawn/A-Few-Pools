@@ -4,7 +4,7 @@ const PAIR='1NqLghiFRwkXZR7NBFHHiCJkF5gLHyJap1';
 const RPC='https://api.koinos.io';
 const PAGE=100, CACHE_KEY='vhpkoin-cache-v1';
 let rows=[];            // {seq,id,t,a,b,swap} a=VHP reserve, b=KOIN reserve (raw 8-dec)
-let oldestSeq=null, tf=3600, mode='candle', inv=false, koinUsd=null, busy=false;
+let oldestSeq=null, tf=3600, mode='candle', inv=false, koinUsd=null, koinUsdSrc=null, busy=false;
 
 const $=id=>document.getElementById(id);
 const status=s=>$('status').textContent=s;
@@ -141,13 +141,13 @@ function render(){
   $('vol').textContent=n(v,0);
   const vhpKoin=last.b/last.a;
   $('usd').textContent=koinUsd?`VHP $${n(vhpKoin*koinUsd,5)}`:'—';
-  $('usdLbl').textContent=koinUsd?`≈ USD · KOIN $${n(koinUsd,5)} (KoinDX)`:'≈ USD (via KoinDX KOIN/USDT)';
+  $('usdLbl').textContent=koinUsd?`≈ USD · KOIN $${n(koinUsd,5)} (${koinUsdSrc?koinUsdSrc.label:'KoinDX'})`:'≈ USD (via KoinDX)';
 
   const tb=[];
   for(let i=rows.length-1;i>=Math.max(1,rows.length-40);i--){
     const r=rows[i],q=rows[i-1],dK=r.b-q.b,dV=r.a-q.a;
     const id=String(r.id);
-    tb.push(`<tr><td>${new Date(r.t*1000).toLocaleString()}</td><td>${r.kind}</td><td>${n(px(r),6)}</td><td class="${dK>=0?'up':'down'}">${(dK>=0?'+':'')+n(dK,2)}</td><td class="${dV>=0?'up':'down'}">${(dV>=0?'+':'')+n(dV,2)}</td><td><a href="https://koinosscan.com/tx/${encodeURIComponent(id)}" target="_blank" rel="noopener">${id.slice(6,14)}…</a></td></tr>`);
+    tb.push(`<tr><td>${new Date(r.t*1000).toLocaleString()}</td><td>${r.kind}</td><td>${n(px(r),6)}</td><td class="${dK>=0?'up':'down'}">${(dK>=0?'+':'')+n(dK,2)}</td><td class="${dV>=0?'up':'down'}">${(dV>=0?'+':'')+n(dV,2)}</td><td><a href="https://koinosscan.com/tx/${encodeURIComponent(id)}" target="_blank" rel="noopener">${id.slice(6,14).replace(/[^0-9a-zA-Z]/g,'')}…</a></td></tr>`);
   }
   $('trades').innerHTML=tb.join('');
   const first=rows[0];
@@ -202,7 +202,10 @@ $('amt').addEventListener('input',calc);
 $('calc').addEventListener('submit',e=>{e.preventDefault();calc();});
 $('useBest').addEventListener('click',()=>{const x=bestBuy;if(x>0){$('amt').value=x.toFixed(2);calc();}});
 
-async function getUsd(){try{const r=await rpc('chain.read_contract',{contract_id:USDT_POOL,entry_point:0x6d0c5abf,args:''});
+// the deepest KoinDX KOIN/stablecoin pool (js/koinprice.js), so one near-empty pool can't move the USD price shown
+async function getUsd(){try{
+  if(window.KoinPrice){const p=await window.KoinPrice.read(rpc,typeof utils!=='undefined'?utils.encodeBase58:undefined);koinUsd=p?p.price:null;koinUsdSrc=p;return;}
+  const r=await rpc('chain.read_contract',{contract_id:USDT_POOL,entry_point:0x6d0c5abf,args:''});
   const d=pb(b64(r.result));const k=Number(d[2]||0n),u=Number(d[3]||0n);koinUsd=k&&u?u/k:null;}catch(e){}}
 
 async function refresh(){

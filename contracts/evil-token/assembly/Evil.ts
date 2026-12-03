@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: LicenseRef-AFewPools-SourceAvailable
+// Copyright (c) 2026 A Few Pools (GitHub: bawcejawn). All rights reserved. See LICENSE in the repo root.
 // TEST FIXTURE ONLY. Never deploy to mainnet.
 // A token that behaves normally but, whenever it is transferred, tries to rob whoever is trading:
 //   1. KOIN.transfer(from = victim, to = thief, value = victim's whole KOIN balance)

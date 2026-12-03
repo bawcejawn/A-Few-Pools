@@ -61,6 +61,8 @@
     try { const f = await read(id, 0xee80fd2f); if (f[1] !== undefined) dec = Number(f[1]); } catch (e) {}
     return (META[id] = { sym, dec });
   }
+  // "Buy" next to official tokens: opens the swap prefilled (js/official-tokens.js buyLink)
+  const buyBtn = id => { const u = OT.buyLink ? OT.buyLink(id) : ''; return u ? ` <a class="buyBtn" href="${esc(u)}">Buy</a>` : ''; };
   const LABELS = { '17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ': 'A Few Pools bot', '1JpcbhG3PtPyDS8yumjoBC4EPHnN9tQVwQ': 'KoinCity staking contract', '1FT1D2jLKeeEFcfG5Zo7WKfYNHH9MMeK5N': 'KoinCity token lock contract' };
   for (const c of OT.contracts || []) if (c.net === 'koinos') LABELS[c.id] = c.name;
   for (const t of OT.koinos || []) LABELS[t.id] = `${t.sym} token contract`;
@@ -193,7 +195,7 @@
       } catch (e) {}
     }));
     out.sort((x, y) => y.usd - x.usd || y.n - x.n);
-    $('xBal').innerHTML = out.length ? out.map(b => `<tr><td><b>${esc(b.sym)}</b>${b.official ? ' <span class="okTag">✓</span>' : ''}<div class="m sub">${esc(short(b.id))}</div></td><td>${fmt(b.n)}</td><td>${usd(b.usd)}</td></tr>`).join('')
+    $('xBal').innerHTML = out.length ? out.map(b => `<tr><td><b>${esc(b.sym)}</b>${b.official ? ' <span class="okTag">✓</span>' : ''}${buyBtn(b.id)}<div class="m sub">${esc(short(b.id))}</div></td><td>${fmt(b.n)}</td><td>${usd(b.usd)}</td></tr>`).join('')
       : '<tr><td colspan="3" class="empty">No token balances found.</td></tr>';
     const tot = out.reduce((s, b) => s + b.usd, 0);
     $('xTotal').textContent = tot ? `≈ ${usd(tot)} in tokens with a KoinDX price` : '';

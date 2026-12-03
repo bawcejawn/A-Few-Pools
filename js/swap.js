@@ -111,7 +111,8 @@
     walk(from, new Set([from]), []);
     return out;
   }
-  window.AFPSwapTest = { paths, addTok, setPools: p => { POOLS = p; }, best: (...a) => best(...a), quoteWithFee: (...a) => quoteWithFee(...a) }; // for the routing tests only
+  // for the routing tests only: never exposed on the live site (AB-039); the tests set window.AFP_TEST
+  if (window.AFP_TEST === true) window.AFPSwapTest = { paths, addTok, setPools: p => { POOLS = p; }, best: (...a) => best(...a), quoteWithFee: (...a) => quoteWithFee(...a), safetyHtml: ids => safetyHtml(ids), maxUnderImpact: (...a) => maxUnderImpact(...a), impactLine: (...a) => impactLine(...a) }; // for the routing tests only
   // rough: price on the last known reserves only (no chain reads). Used to show an estimate at once while the live
   // quote loads; a rough quote is never used to build a transaction.
   async function best(from, to, amt, { rough = false } = {}) {
@@ -147,7 +148,20 @@
     // spot (no size) for price impact, from the best route
     const spot = single.hops.reduce((m, h) => { const i = h.pool.t[0] === h.from ? 0 : 1; return m * Number(h.pool.r[1 - i]) / Number(h.pool.r[i]) * (1 - h.pool.fee / 10000); }, 1);
     const ownAlone = cands.filter(r => r.hops.every(h => h.pool.venue === 'own'))[0];
-    return { from, to, amt, parts: chosen, out: total, single: single.out, split: useSplit, spot, ownAlone: ownAlone ? ownAlone.out : 0n };
+    return { from, to, amt, parts: chosen, out: total, single: single.out, split: useSplit, spot, ownAlone: ownAlone ? ownAlone.out : 0n, route1: single };
+  }
+
+  // Largest amount the best single route takes with at most `pct`% price impact (pool fees included, as in the
+  // quote), from the reserves already read for this quote: no extra chain reads. Display only (idea #9).
+  function maxUnderImpact(route, spot, pct) {
+    if (!route || !route.hops || !route.hops.length || !(spot > 0)) return 0n;
+    const h0 = route.hops[0], rin = h0.pool.r[h0.pool.t[0] === h0.from ? 0 : 1];
+    const ok = x => { const o = routeOut(route, x); return o > 0n && 1 - Number(o) / (Number(x) * spot) <= pct / 100; };
+    // start at a millionth of the reserve: far smaller amounts lose their price to whole-unit rounding
+    let lo = rin / 1000000n, hi = rin; // impact at a whole reserve is ~50%, far past any pct we ask for
+    if (lo < 1n || !ok(lo)) return 0n;
+    for (let i = 0; i < 60 && hi - lo > 1n; i++) { const mid = (lo + hi) / 2n; if (ok(mid)) lo = mid; else hi = mid; }
+    return lo;
   }
 
   // Quote including the fee: if the best way avoids our pools, 0.1% of what you pay is the fee and the rest is
@@ -258,9 +272,41 @@
         : `<span>Aggregator fee</span><b class="up">Waived: route uses A Few Pools (pool fees above still apply)</b>`;
       $('sInfo').innerHTML = `${r.rough ? '<span>Price</span><b class="mute">Estimate, checking live prices…</b>' : ''}<span>Route${r.parts.length > 1 ? 's' : ''}</span><b style="white-space:normal;text-align:right">${routes}${gain}</b>${feeLine}
         <span>Price impact</span><b class="${impact > 5 ? 'down' : ''}">${A().fmt(impact, 2)}%</b>
-        <span>Minimum you get</span><b>${fmtAmt(min, TO)} ${esc(tok(TO).sym)}</b>`;
+        <span>Minimum you get</span><b>${fmtAmt(min, TO)} ${esc(tok(TO).sym)}</b>${impactLine(r)}`;
       r.impact = impact;
     } else $('sInfo').innerHTML = '';
+    renderSafety();
+  }
+
+  // "Up to X with under 1% price impact" (idea #9 small version): helps size a big trade before sending it
+  // The cap is for the best single route at the current amount, so it says "on this route" (a split at a bigger
+  // size can do better). When the 0.1% aggregator fee applies, the shown "Price impact" counts it, so the route
+  // gets 0.9% and the cap is turned back into what you type (route amount + fee). Pools under a millionth-unit
+  // input reserve, or rounding on tiny middle hops, simply hide the line.
+  function impactLine(r, from = FROM) {
+    try {
+      const pct = r.fee ? 1 - Number(FEE_BPS) / 100 : 1;
+      const net = maxUnderImpact(r.route1, r.spot, pct);
+      const cap = r.fee ? net * 10000n / (10000n - FEE_BPS) : net;
+      return cap > 0n ? `<span>Under 1% price impact (this route)</span><b>up to ${fmtAmt(cap, from)} ${esc(tok(from).sym)}</b>` : '';
+    } catch (e) { return ''; }
+  }
+
+  // safety card (js/token-safety.js) for a pay/get token that is not on the official list. Display only: it never
+  // changes the route, amounts, fee or transaction. Our own pools with no known price (usd fallback 1e6) don't count as depth.
+  function safetyHtml(ids) {
+    const S = window.AFPSafety, isOff = id => !!(window.OFFICIAL_TOKENS && window.OFFICIAL_TOKENS.isOfficial('koinos', id));
+    if (!S) return '';
+    return ids.filter(Boolean).filter((v, i, a) => a.indexOf(v) === i)
+      .map(id => S.card({ sym: tok(id).sym, id, official: isOff(id), listed: !!tok(id).listed }, POOLS.filter(p => p.t.includes(id) && !(p.venue === 'own' && p.usd === 1e6))))
+      .filter(Boolean)
+      .map(c => `<div class="safety ${c.level === 'danger' ? 'danger' : 'caution'}"><b>Check ${esc(c.sym)} before you trade</b><span class="addrS">${esc(c.id)}</span>
+      <ul>${c.lines.map(l => `<li class="${l.bad ? 'down' : 'up'}">${esc(l.text)}</li>`).join('')}</ul></div>`).join('');
+  }
+  function renderSafety() {
+    const box = $('sSafety'); if (!box) return;
+    try { const h = safetyHtml([FROM, TO]); box.hidden = !h; box.innerHTML = h; }
+    catch (e) { console.warn('safety card', e); box.hidden = true; }
   }
 
   // one swap per venue run along a route; each route gets its own minimum

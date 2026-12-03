@@ -122,6 +122,32 @@ async function main() {
   let reuse = false;
   try { await send(thief, [[pool(thief).functions.swap, { from: bot.address, token_in: USDT, token_out: EVIL, amount_in: E8.toString(), min_out: '0', receiver: thief.address }]]); reuse = true; } catch (e) {}
   check('nobody can make the pool trade the bot\'s tokens', !reuse);
+
+  // ---- C: emergency rescue (rescue-bot.bat) from the guarded bot to a new wallet ----
+  const { runRescue, rescueTokens } = require('../bot/src/rescue');
+  const safe = await fresh('safe');
+  const chain = makeChain([D.rpc]);
+  const pre = { koin: await bal(KOIN, bot.address), usdt: await bal(USDT, bot.address), mana: await chain.mana(bot.address), thief: await bal(KOIN, thief.address) };
+  const said = [];
+  const r = await runRescue({ chain, signer: bot, to: safe.address, tokens: rescueTokens(null, [USDT]), koinId: KOIN, confirm: async () => true, log: s => said.push(s) });
+  const post = { koin: await bal(KOIN, bot.address), usdt: await bal(USDT, bot.address), safeKoin: await bal(KOIN, safe.address), safeUsdt: await bal(USDT, safe.address) };
+  info('rescue', { before: { koin: Number(pre.koin) / 1e8, mana: Number(pre.mana) / 1e8 }, sentKoin: Number(post.safeKoin) / 1e8, leftKoin: Number(post.koin) / 1e8, failed: r.failed, said: said.filter(s => /SENT|could not/.test(s)) });
+  check('rescue: every tUSDT went to the new wallet', pre.usdt > 0n && post.usdt === 0n && post.safeUsdt === pre.usdt, { moved: Number(post.safeUsdt) / 1e8 });
+  check('rescue: KOIN moved, as far as mana allows', post.safeKoin > 0n && post.safeKoin === pre.koin - post.koin, { moved: Number(post.safeKoin) / 1e8 });
+  check('rescue: the KOIN transfer was not refused', !said.some(s => /could not send KOIN/.test(s)), said.filter(s => /could not/.test(s)));
+  check('rescue: nothing failed', r.failed.length === 0, r.failed);
+  check('rescue: nothing went anywhere else', (await bal(KOIN, thief.address)) === pre.thief);
+  // the KOIN sent is exactly what mana allowed (mana before, less the 1 KOIN ceiling and 0.1 KOIN margin), less what
+  // the token transfer before it used: so the math in rescue.js matches the real KOIN contract
+  const { RC_KOIN, MARGIN } = require('../bot/src/rescue');
+  check('rescue: KOIN sent stays within mana minus the ceiling and margin', post.safeKoin <= pre.mana - RC_KOIN - MARGIN && post.safeKoin >= pre.mana - RC_KOIN - MARGIN - 2n * E8, { mana: Number(pre.mana) / 1e8, sent: Number(post.safeKoin) / 1e8 });
+  // a second run: only KOIN (mana) is left to send, nothing fails, nothing goes anywhere but the new wallet.
+  // (This chain's test KOIN is a plain token, not the mana-bearing system KOIN, so mana does not drop here as it does
+  // on mainnet; the mana math itself is covered by bot/test/rescue.test.js.)
+  const said2 = [];
+  const r2 = await runRescue({ chain, signer: bot, to: safe.address, tokens: rescueTokens(null, [USDT]), koinId: KOIN, confirm: async () => true, log: s => said2.push(s) });
+  const safe2 = await bal(KOIN, safe.address);
+  check('rescue: a second run sends only KOIN, within mana, and fails nothing', r2.done && r2.failed.length === 0 && r2.plan.known.length + r2.plan.others.length === 0 && safe2 - post.safeKoin <= pre.mana && (await bal(KOIN, thief.address)) === pre.thief, said2.filter(s => /SENT|could not/.test(s)));
 }
 
 main().catch(e => check('guard flow finished', false, String(e.message || e).slice(0, 300))).finally(() => {

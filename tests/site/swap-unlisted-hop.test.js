@@ -8,7 +8,7 @@ const vm = require('vm');
 const ROOT = path.join(__dirname, '..', '..');
 
 function loadSwap() {
-  const ctx = { console, setTimeout: () => 0, URLSearchParams, localStorage: { getItem: () => null, setItem() {} },
+  const ctx = { AFP_TEST: true, console, setTimeout: () => 0, URLSearchParams, localStorage: { getItem: () => null, setItem() {} },
     document: { getElementById: () => null, addEventListener() {} }, fetch: async () => { throw new Error('offline'); } };
   ctx.window = ctx;
   ctx.POOLS_CONFIG = { tokens: [{ sym: 'KOIN', id: 'KOIN' }] };
