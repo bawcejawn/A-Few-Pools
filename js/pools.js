@@ -494,16 +494,19 @@
   // unless they match exactly: the owner wallet, the official vUSDT, the site's fee wallet (CFG.feeTo, Carl's choice
   // 3 Dec 2026) and Carl's settings (10 vUSDT a week, 50 at once, 1 vUSDT request fee).
   const BASKETS_SETTINGS = { price_per_week: '1000000000', max_active: 50, request_fee: '100000000' };
+  // the fingerprint of contracts/baskets/build/release/baskets.wasm: initialize RUNS inside a transaction the owner wallet
+  // signs, so only this exact code may be set up from here (a test checks it against the build)
+  const BASKETS_WASM_SHA256 = '5121b684db73062a841feb4b88a42e08cce2350a9b7023d84686ba5166f8cc73';
   const basketsOps = (contract, bytecodeB64) => window.AFPPrepared.basketsSetupOps(Contract, window.BASKETS_ABI, contract, bytecodeB64,
     { owner: W.address, pay_token: window.OFFICIAL_TOKENS.koinos.find(t => t.sym === 'vUSDT').id, fee_to: CFG.feeTo, ...BASKETS_SETTINGS });
   async function doSendBaskets(fileObj) {
     if (!W.address || W.address !== OWNER) throw new Error('Connect the owner wallet first.');
     if (viaKV(W.address) || viaWC(W.address)) throw new Error('Sending the Baskets setup needs the Kondor browser wallet (KOIN Vault and phone wallets can not add a signature to it).');
     if (W.busy) throw new Error('Another transaction is still in progress.');
-    if (!window.BASKETS_ABI) throw new Error('This page could not load the Baskets contract description. Reload and try again.');
+    if (!window.BASKETS_ABI || !window.OFFICIAL_TOKENS || !window.OFFICIAL_TOKENS.koinos.some(t => t.sym === 'vUSDT')) throw new Error('This page could not load the Baskets contract description or the token list. Reload and try again.');
     if (fileObj.size > 2e6) throw new Error('That file is too big to be a Baskets setup file.');
     const [nonce, chainId] = await Promise.all([provider.getNextNonce(W.address), provider.getChainId()]);
-    const r = await window.AFPPrepared.checkPreparedBaskets(await fileObj.text(), { owner: W.address, feeTo: CFG.feeTo, payToken: window.OFFICIAL_TOKENS.koinos.find(t => t.sym === 'vUSDT').id, settings: BASKETS_SETTINGS, nonce, chainId, rebuildId, expectedOps: basketsOps });
+    const r = await window.AFPPrepared.checkPreparedBaskets(await fileObj.text(), { owner: W.address, feeTo: CFG.feeTo, payToken: window.OFFICIAL_TOKENS.koinos.find(t => t.sym === 'vUSDT').id, settings: BASKETS_SETTINGS, wasmSha256: BASKETS_WASM_SHA256, nonce, chainId, rebuildId, expectedOps: basketsOps });
     if (!r.ok) throw new Error('Not sent. ' + r.errors.join(' '));
     if (!(await review({ title: 'Set up the Baskets contract', intro: 'This uploads the Baskets contract and sets it up in one transaction. Compare the fingerprint with the one Claude gave you in chat: every character must match.', rows: r.rows, warn: 'Only send a file Claude gave you. If anything looks different, press Cancel.' }))) return;
     if (!(window.TermsGate && await window.TermsGate.beforeSend())) throw new Error('You need to agree to the Terms of Use before sending a transaction.');

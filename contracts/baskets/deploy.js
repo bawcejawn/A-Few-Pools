@@ -58,6 +58,11 @@ async function getMeta(provider, id) {
 }
 const hashHex = h => (!h ? '' : /^0x/i.test(String(h)) ? String(h).slice(2) : Buffer.from(String(h), 'base64').toString('hex')).toLowerCase().replace(/^1220/, '');
 
+// code at <id>: by its fingerprint, or (a node that can't show fingerprints) by whether the address answers at all
+async function hasCode(provider, id, v) {
+  if (v && v.live) return true;
+  try { await new Contract({ id, abi: ABI, provider }).functions.get_settings(); return true; } catch (e) { return false; }
+}
 // the exact operations of the set-up transaction, built here from this build and the given addresses
 async function setupOps(provider, signer, owner, feeTo) {
   const bytecode = fs.readFileSync(WASM);
@@ -93,9 +98,7 @@ async function deploy(owner, feeTo, rpc) {
   console.log(`Baskets contract  ${signer.address}\nCode fingerprint  ${wasm}\nOwner (pays)      ${owner}\nPayments go to    ${feeTo}\nPay token         ${PAY_TOKEN}`);
   // only onto an empty address
   const v = await verify(signer.address, rpc);
-  let answers = false; // a node that can't show code fingerprints: ask the address itself
-  try { answers = !!((await new Contract({ id: signer.address, abi: ABI, provider }).functions.get_settings()).result || {}).owner; } catch (e) {}
-  if (v.live || answers) throw new Error('There is already code at this address. deploy is only for a brand-new contract. Nothing was prepared.');
+  if (await hasCode(provider, signer.address, v)) throw new Error('There is already code at this address. deploy is only for a brand-new contract. Nothing was prepared.');
   const rc = Number(await retry(() => provider.getAccountRc(owner), 'the owner\'s mana')), need = await uploadCost(provider, bytecode.length);
   console.log(`Owner wallet mana ${(rc / E8).toFixed(2)} KOIN${need ? `   this needs about ${(need / E8).toFixed(2)}` : ''}`);
   if (need && rc < need * 1.25) throw new Error(`Not enough mana on the owner wallet (has ${(rc / E8).toFixed(2)}, needs about ${(need * 1.25 / E8).toFixed(2)} with a margin). Nothing was prepared.`);
@@ -144,7 +147,7 @@ async function sendSigned(file, rpc) {
   if (!(rc > 0) || rc > have) no(`The mana limit (${(rc / E8).toFixed(2)} KOIN) is not within the owner wallet's mana (${(have / E8).toFixed(2)} KOIN).`);
   const need = await uploadCost(provider, fs.statSync(WASM).size);
   if (need && rc < need / 2) no(`The mana limit Kondor set (${(rc / E8).toFixed(2)} KOIN) is too low for this upload.`);
-  if ((await verify(f.contract, rpc)).live) no('There is already code at this address.');
+  if (await hasCode(provider, f.contract, await verify(f.contract, rpc))) no('There is already code at this address.');
   const rebuilt = await Transaction.prepareTransaction({ header: { chain_id: h.chain_id, rc_limit: h.rc_limit, nonce: h.nonce, payer: h.payer, ...(h.payee ? { payee: h.payee } : {}) }, operations: ops });
   if (rebuilt.id !== t.id) no('The transaction id does not match its contents.');
   const ownerSigs = [];

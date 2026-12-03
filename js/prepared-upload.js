@@ -87,7 +87,8 @@
   // Owner page "Send prepared Baskets setup": a file made by contracts/baskets/deploy.js (deploy). It must hold exactly
   // two operations, rebuilt here from scratch and compared as text: the upload of the code in the file (its fingerprint
   // shown to the owner) with the call and upload flags on, and initialize with the connected owner, the official vUSDT,
-  // the site's fee wallet and Carl's settings. want: { owner, feeTo, payToken, settings, nonce, chainId, rebuildId,
+  // the site's fee wallet and Carl's settings. The code must be the build the page names (initialize runs inside the
+  // owner-signed transaction). want: { owner, feeTo, payToken, settings, wasmSha256, nonce, chainId, rebuildId,
   // expectedOps (async (contract, bytecodeB64) -> the two operations as the page builds them) }.
   async function checkPreparedBaskets(text, want) {
     const errors = [], no = m => errors.push(m);
@@ -111,6 +112,7 @@
     else {
       try { sha = await sha256Hex(fromB64url(u.bytecode)); } catch (e) { no('The code in the file can not be read.'); }
       if (sha && sha !== f.wasm_sha256) no('The code does not match the fingerprint the file names.');
+      if (!want.wasmSha256 || sha !== want.wasmSha256) no('The code is not the Baskets contract this page was built for.');
       let same = false;
       try { same = JSON.stringify(await want.expectedOps(f.contract, u.bytecode)) === JSON.stringify(tx.operations); } catch (e) {}
       if (!same) no('The operations are not exactly the upload (call and upload flags on) and initialize with your wallet, vUSDT, the fee wallet and your settings.');

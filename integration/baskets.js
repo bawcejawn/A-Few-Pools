@@ -79,6 +79,18 @@ async function main() {
   fs.writeFileSync(badFile, JSON.stringify({ ...f, transaction: badTx }));
   const bad = await deployJs('send', badFile, D.rpc);
   check('deploy.js send refuses a file with an operation missing', bad.code !== 0 && /Nothing was sent/.test(bad.out));
+  const otherFee = Signer.fromSeed('a-few-pools-baskets-other-fee').address;
+  for (const [name, ops, signer] of [
+    ['payments to another wallet (owner-signed)', await (async () => { const o = JSON.parse(JSON.stringify(ft.operations)); o[1] = (await C(owner).functions.initialize({ owner: owner.address, pay_token: PAY, fee_to: otherFee, price_per_week: PRICE.toString(), max_active: 50, request_fee: FEE.toString() }, { onlyOperation: true })).operation; return JSON.parse(JSON.stringify(o)); })(), owner],
+    ['signed by a wallet that is not the owner', ft.operations, stranger],
+  ]) {
+    const t2 = await Transaction.prepareTransaction({ header: { ...kondorTx.header }, operations: ops });
+    await signer.signTransaction(t2);
+    const p2 = path.join(TMP, 'baskets-tampered.json');
+    fs.writeFileSync(p2, JSON.stringify({ ...f, transaction: t2 }));
+    const r2 = await deployJs('send', p2, D.rpc);
+    check('deploy.js send refuses: ' + name, r2.code !== 0 && /Nothing was sent/.test(r2.out));
+  }
   const sent = await deployJs('send', signedFile, D.rpc);
   check('deploy.js send adds the contract key and sends it', sent.code === 0 && /Sent\./.test(sent.out), sent.out.slice(-200));
   const conf = await deployJs('confirm', signedFile, D.rpc);

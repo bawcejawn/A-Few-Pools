@@ -36,7 +36,7 @@ const prep = async (ops, header = {}) => {
   return JSON.parse(JSON.stringify(tx));
 };
 const fileOf = async (ops, header, meta = {}) => JSON.stringify({ what: 'baskets-deploy', contract: BK, owner: OWNER, fee_to: FEE_TO, pay_token: VUSDT, ...SETTINGS, wasm_sha256: sha, ...meta, transaction: await prep(ops, header) });
-const want = { owner: OWNER, feeTo: FEE_TO, payToken: VUSDT, settings: SETTINGS, nonce: NONCE, chainId: CHAIN, rebuildId,
+const want = { owner: OWNER, feeTo: FEE_TO, payToken: VUSDT, settings: SETTINGS, wasmSha256: sha, nonce: NONCE, chainId: CHAIN, rebuildId,
   expectedOps: (contract, b64) => basketsSetupOps(Contract, ABI, contract, b64, init()) };
 
 test('js/basketsabi.js is generated from the contract build ABI', () => {
@@ -69,6 +69,14 @@ test('a good set-up file passes and shows the fingerprint and where payments go'
   assert.deepStrictEqual(r.errors, []);
   assert.ok(r.rows.some(([l, v]) => l === 'Code fingerprint' && v === sha));
   assert.ok(r.rows.some(([l, v]) => l === 'Payments go to' && v === FEE_TO));
+});
+
+test('the page only sets up the committed Baskets build (initialize runs under the owner\'s signature)', async () => {
+  const built = crypto.createHash('sha256').update(fs.readFileSync(path.join(root, 'contracts', 'baskets', 'build', 'release', 'baskets.wasm'))).digest('hex');
+  assert.match(fs.readFileSync(path.join(root, 'js', 'pools.js'), 'utf8'), new RegExp(`const BASKETS_WASM_SHA256 = '${built}';`));
+  const good = await fileOf(await deployOps());
+  assert.strictEqual((await checkPreparedBaskets(good, { ...want, wasmSha256: built })).ok, false, 'other code than the build');
+  assert.strictEqual((await checkPreparedBaskets(good, { ...want, wasmSha256: undefined })).ok, false, 'no fingerprint given: refused');
 });
 
 const bad = {
