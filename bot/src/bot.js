@@ -482,7 +482,9 @@ class Bot {
       if (!due && !fast) return null;
       if (due) {
         this.lastLoopScan = Date.now();
-        const [koindx, listed] = await Promise.all([fetchPairs(), fetchListed()]);
+        // KoinDX unreachable: no fresh peg check, so cross-peg loops stop until the next good scan (fail closed)
+        let got; try { got = await Promise.all([fetchPairs(), fetchListed()]); } catch (e) { if (this.scan) this.scan.peg = new Map(); throw e; }
+        const [koindx, listed] = got;
         this.scan = { koindx, listed, peg: this.pegEquiv(koindx) };
         this.cycles = null;
       }

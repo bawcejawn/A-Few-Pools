@@ -68,3 +68,22 @@ test('peg band broken: no vUSDT<->vUSDC loop is found or traded, even one alread
   await broken.loopFind(0);
   assert.ok(!(broken.cycles || []).some(crossEnd), 'no cross-peg loop is even watched once the band is broken');
 });
+
+test('peg band fails closed: a bad band setting or a 3-token group with one price missing means no 1:1', () => {
+  for (const band of [NaN, -1, 'x']) {
+    const b = loopBot(20000, { pegBandPct: band });
+    assert.ok(!Bot.pegHolds(b.scan.peg, { start: VUSDT, end: VUSDC }), 'band ' + band);
+  }
+  const OTHER = '1OtherStableCoinxxxxxxxxxxxxxxxxx';
+  const three = loopBot(20000, { pegged: [[VUSDT, VUSDC, OTHER]] });
+  assert.ok(!Bot.pegHolds(three.scan.peg, { start: VUSDT, end: VUSDC }), 'no price for the third token: the whole group is off');
+});
+
+test('KoinDX unreachable at a scan: the old peg result is dropped, so no cross-peg loop runs on it', async () => {
+  const b = loopBot(20150);
+  assert.ok(Bot.pegHolds(b.scan.peg, { start: VUSDT, end: VUSDC }));
+  b.lastLoopScan = 0; // a scan is due
+  const realFetch = globalThis.fetch; globalThis.fetch = async () => { throw new Error('offline'); };
+  try { await b.loopFind(0).catch(() => {}); } finally { globalThis.fetch = realFetch; }
+  assert.ok(!Bot.pegHolds(b.scan.peg, { start: VUSDT, end: VUSDC }));
+});
