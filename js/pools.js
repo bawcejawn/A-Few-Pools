@@ -134,8 +134,12 @@
         V2 = { delay: !!(d.result || {}).value, paused: !!(pz.result || {}).value, up: u.result || {} };
       } catch (e) { if (V2) V2.stale = true; /* keep the owner controls as last seen, marked as not refreshed */ }
     } else V2 = null;
+    // v3: a proposed next owner (only a v3 contract answers; on older code the handover controls stay hidden)
+    if (pool && W.address) {
+      try { const v = String((await pool.functions.get_pending_owner()).result?.value || ''); PENDING = { v3: true, addr: v }; } catch (e) { if (!PENDING || !PENDING.v3) PENDING = null; }
+    } else PENDING = null;
   }
-  let V2 = null;
+  let V2 = null, PENDING = null;
   async function loadBalances() {
     if (!W.address) return;
     // each balance on its own, two tries; a failed read keeps the last known value instead of blanking the rest
@@ -346,6 +350,7 @@
         + (W.balErr ? '<div class="mute" style="grid-column:1/-1;font-size:12px">Some balances could not be read just now; they refresh every few seconds.</div>' : '');
     }
     $('ownerBox').hidden = !(on && OWNER && OWNER === W.address);
+    $('hoAcceptBox').hidden = !(on && PENDING && PENDING.addr && PENDING.addr === W.address && OWNER !== W.address);
     document.body.classList.toggle('txbusy', !!W.busy);
     window.dispatchEvent(new CustomEvent('afp:wallet', { detail: { address: W.address || null } }));
   }
@@ -382,6 +387,11 @@
     $('upNow').textContent = (V2.delay ? '48-hour delay: ON. ' : '48-hour delay: OFF (you can switch it on later; it is one way). ')
       + (!a ? 'No upgrade announced.' : now > Number(V2.up.allowed_until) ? 'The last announcement has expired.' : `Upgrade announced: the contract key may upload from ${t(V2.up.allowed_from)} until ${t(V2.up.allowed_until)}.`);
     $('upCancel').disabled = !a;
+    $('hoBox').hidden = !(PENDING && PENDING.v3);
+    if (PENDING && PENDING.v3) {
+      $('hoNow').textContent = PENDING.addr ? `Proposed new owner: ${PENDING.addr}. It must connect here and press "Accept owner role".` : 'No owner change is proposed.';
+      $('hoCancel').disabled = !PENDING.addr;
+    }
   }
   // set_pool_fees: fee 0.01%-3%, owner cut 0-20% of the fee (the contract enforces the same caps)
   async function doPoolFees() {
@@ -402,6 +412,26 @@
   async function doAnnounce() {
     if (!(await review({ title: 'Announce a code upgrade', intro: V2.delay ? 'Public and on-chain. The contract key can upload new code from 48 hours after this, for 7 days.' : 'Public and on-chain. The contract key can upload new code from now, for 24 hours. Press "Cancel upgrade" after the upload.', rows: [['Contract', short(CONTRACT)]], warn: 'Only do this when you are about to upgrade (Claude gives you the steps).' }))) return;
     await send([await op(pool, 'announce_upgrade', {})], 'Announce upgrade');
+  }
+  // v3 owner handover, step 1 (owner): propose a new owner wallet, or cancel a proposal
+  async function doPropose(cancel) {
+    const to = cancel ? '' : String($('hoAddr').value || '').trim();
+    if (!cancel) {
+      if (!isAddr(to)) throw new Error('Paste the new owner wallet address (it starts with 1).');
+      if (to === CONTRACT) throw new Error('The pool contract can not be its own owner.');
+      if (to === W.address) throw new Error('That wallet is already the owner.');
+    }
+    if (!(await review(cancel
+      ? { title: 'Cancel the owner proposal', intro: 'The proposed wallet can no longer accept. You stay the owner.', rows: [['Contract', short(CONTRACT)]] }
+      : { title: 'Propose a new owner', intro: 'Nothing changes yet. The new wallet must connect here and press "Accept owner role". Then it is the owner and this wallet is not; the auto-claim setting is switched off and the new owner sets it again.', rows: [['Contract', short(CONTRACT)], ['New owner', to]], warn: 'Check every character of the address. Only that wallet can accept. Use a normal wallet, never a contract address. If it is not accepted soon, press "Cancel proposal".' }))) return;
+    await send([await op(pool, 'propose_owner', { owner: to })], cancel ? 'Cancel owner proposal' : 'Propose new owner');
+  }
+  // step 2 (the proposed wallet): take over the owner role
+  async function doAcceptOwner() {
+    const v = (await pool.functions.get_pending_owner()).result?.value || ''; // from the chain, not the last refresh
+    if (v !== W.address) throw new Error('This wallet is not the proposed owner (any more).');
+    if (!(await review({ title: 'Accept the owner role', intro: 'This wallet becomes the pool owner at once. The old owner wallet loses every owner right: its auto-claim setting is switched off and any announced upgrade is cancelled. Set auto-claim again in the owner panel if you want it.', rows: [['Contract', short(CONTRACT)], ['New owner', W.address]] }))) return;
+    await send([await op(pool, 'accept_owner', {})], 'Accept owner role');
   }
   async function doCancelUp() {
     if (!(await review({ title: 'Cancel the announced upgrade', intro: 'Closes the upload window. No upload is possible until the next announcement.', rows: [['Contract', short(CONTRACT)]] }))) return;
@@ -634,6 +664,42 @@
     $('rInfo').innerHTML = `<span>Your shares</span><b>${s.p.mine.toString()}</b><span>You get about</span><b>${fmt(fromRaw(s.outA, T[s.p.A].dec), 8)} ${s.p.A} + ${fmt(fromRaw(s.outB, T[s.p.B].dec), 8)} ${s.p.B}</b>`;
     go.disabled = !s.shares || W.busy;
     go.textContent = !W.address ? 'Connect wallet' : s.p.mine ? 'Remove liquidity' : 'You have no shares here';
+    // AB-031 emergency exit: pick the frozen token of this pool (kept as a claimable balance, never called)
+    const hold = $('rHold'), cur = hold.value, want = [s.p.A, s.p.B];
+    // no token is preselected: the owner of the shares must choose the frozen one
+    if (hold.dataset.pair !== want.join('/')) { hold.innerHTML = '<option value="">Choose…</option>' + want.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join(''); hold.dataset.pair = want.join('/'); }
+    else if (want.includes(cur)) hold.value = cur;
+    $('rExit').disabled = !s.shares || W.busy || !want.includes(hold.value);
+  }
+  // AB-031: withdraw one token now, keep the frozen one recorded for this wallet (claim_balance later)
+  async function doExit() {
+    if (!(await ensureConnected())) return;
+    const s = remState(); if (!s || !s.shares) throw new Error('You have no shares in this pool.');
+    const hold = $('rHold').value; if (hold !== s.p.A && hold !== s.p.B) throw new Error('Pick the token that can\'t be moved.');
+    const paid = hold === s.p.A ? s.p.B : s.p.A, paidMin = hold === s.p.A ? s.minB : s.minA, keptMin = hold === s.p.A ? s.minA : s.minB;
+    if (!(await review({ title: `Emergency exit from ${s.p.A}/${s.p.B}`, intro: `Use this only if ${hold} can't be moved right now. You get ${paid} now; your ${hold} stays recorded as yours in the contract, to claim later once it can move again.`, rows: [['Shares', s.shares.toString()], ['You get now, at least', `${fmt(fromRaw(paidMin, T[paid].dec), 8)} ${paid}`], ['Recorded for you, at least', `${fmt(fromRaw(keptMin, T[hold].dec), 8)} ${hold}`]], warn: 'If both tokens can move, use the normal "Remove liquidity" button instead.' }))) return;
+    await send([await op(pool, 'exit_liquidity', { from: W.address, token_a: T[s.p.A].id, token_b: T[s.p.B].id, shares: s.shares.toString(), min_a: s.minA.toString(), min_b: s.minB.toString(), hold_token: T[hold].id })], `Emergency exit ${s.p.A}/${s.p.B}`);
+  }
+  // amounts recorded for this wallet by an emergency exit, per pool token (empty while the contract is older than v3)
+  let CLAIM_SKIP_UNTIL = 0; // the contract has no get_claimable (older than v3): ask again in 10 minutes, not every refresh
+  async function loadClaimables() {
+    if (!W.address || !pool || Date.now() < CLAIM_SKIP_UNTIL) return;
+    const addr = W.address, syms = [...new Set(POOLS.flatMap(p => [p.A, p.B]))].filter(x => T[x]);
+    const rows = await Promise.all(syms.map(async x => { try { return [x, big((await pool.functions.get_claimable({ token: T[x].id, account: addr })).result?.value)]; } catch (e) { return [x, null]; } }));
+    if (W.address !== addr) return;
+    if (rows.length && rows.every(([, v]) => v == null)) CLAIM_SKIP_UNTIL = Date.now() + 600000;
+    W.claim = Object.fromEntries(rows.filter(([, v]) => v != null && v > 0n)); W.claimFor = addr;
+  }
+  function renderClaim() {
+    const c = W.address && W.claimFor === W.address ? Object.entries(W.claim || {}) : []; // never another account's list
+    $('rClaimBox').hidden = !c.length;
+    $('rClaimBody').innerHTML = c.map(([x, v]) => `<tr><td>${esc(fmt(fromRaw(v, T[x].dec), 8))} ${esc(x)}</td><td><button class="btn small" data-claimbal="${esc(x)}" ${W.busy ? 'disabled' : ''}>Claim</button></td></tr>`).join('');
+  }
+  async function doClaimBalance(x) {
+    if (!(await ensureConnected())) return;
+    const v = W.claimFor === W.address ? (W.claim || {})[x] : 0n; if (!T[x] || !v) throw new Error('Nothing recorded for you in that token.');
+    if (!(await review({ title: `Claim your recorded ${x}`, intro: `Sends the ${x} recorded for you by an emergency exit to this wallet. If ${x} still can't be moved, the claim fails and the amount stays recorded.`, rows: [['Amount', `${fmt(fromRaw(v, T[x].dec), 8)} ${x}`], ['To', short(W.address)]] }))) return;
+    await send([await op(pool, 'claim_balance', { token: T[x].id, account: W.address, to: W.address })], `Claim recorded ${x}`);
   }
   async function doRemove() {
     if (!(await ensureConnected())) return;
@@ -999,10 +1065,10 @@
     $('stBody').innerHTML = rows.join('') || '<tr><td colspan="6" class="empty">No pools yet.</td></tr>';
   }
 
-  function renderAll() { renderWallet(); renderPools(); fillSelects(); renderAdd(); renderRem(); renderFees(); try { paintStats(); } catch (e) { console.warn('stats', e); } if (window.AFP) for (const f of window.AFP.onRefresh) { try { f(); } catch (e) { console.warn(e); } } }
+  function renderAll() { renderWallet(); renderPools(); fillSelects(); renderAdd(); renderRem(); renderClaim(); renderFees(); try { paintStats(); } catch (e) { console.warn('stats', e); } if (window.AFP) for (const f of window.AFP.onRefresh) { try { f(); } catch (e) { console.warn(e); } } }
   async function refresh() {
     // independent: one slow or failed read (price, owner, pools, balances) must not stop the others
-    const [px, , , ] = await Promise.allSettled([koinUsd(), loadOwner(), loadPools(), loadBalances()]).then(r => { r.forEach(x => x.status === 'rejected' && console.warn(x.reason)); return r; });
+    const [px, , , ] = await Promise.allSettled([koinUsd(), loadOwner(), loadPools(), loadBalances(), loadClaimables()]).then(r => { r.forEach(x => x.status === 'rejected' && console.warn(x.reason)); return r; });
     if (px.status === 'fulfilled' && px.value) KOIN_USD = px.value;
     $('sKoin').textContent = KOIN_USD ? '$' + KOIN_USD.toFixed(4) : '—';
     $('sKoin').title = !KOIN_USD_SRC ? '' : `From ${KOIN_USD_SRC.label}, the deepest KOIN/stablecoin pool (about $${Math.round(KOIN_USD_SRC.depthUsd).toLocaleString('en-US')})`;
@@ -1040,6 +1106,8 @@
     $('lZTok').onchange = () => { $('lA').value = ''; renderAdd(); };
     $('lGo').onclick = guarded(doAdd);
     $('rPct').oninput = renderRem; $('rGo').onclick = guarded(doRemove);
+    $('rExit').onclick = guarded(doExit); $('rHold').onchange = renderRem;
+    $('rClaimBody').onclick = e => { const b = e.target.closest('[data-claimbal]'); if (b) guarded(doClaimBalance)(b.dataset.claimbal); };
     $('cGo').onclick = guarded(doCreate);
     // create form: show the market price and fill the second amount at it (the owner can still change it)
     const cPrice = () => { const a = $('cA').value, b = $('cB').value; return MARKET[a] && MARKET[b] ? MARKET[a] / MARKET[b] : 0; };
@@ -1053,6 +1121,9 @@
     $('pzGo').onclick = guarded(doPause);
     $('upAnnounce').onclick = guarded(doAnnounce);
     $('upCancel').onclick = guarded(doCancelUp);
+    $('hoPropose').onclick = guarded(() => doPropose(false));
+    $('hoCancel').onclick = guarded(() => doPropose(true));
+    $('hoAccept').onclick = guarded(doAcceptOwner);
     $('upSend').onclick = () => { $('upFile').value = ''; $('upFile').click(); };
     $('upFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(doSendPrepared)(f); };
     $('feeBody').onclick = e => { const b = e.target.closest('[data-claim]'); if (b) guarded(doClaim)(b.dataset.claim); };

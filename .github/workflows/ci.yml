@@ -93,8 +93,18 @@ jobs:
         working-directory: integration
         timeout-minutes: 15
         env: { KEEP_NODE: '1' }
-      - name: Mainnet upgrade runbook rehearsal (runs contracts/pool/deploy.js preflight, upgrade, lockout-test, reupload as the owner will)
+      - name: Mainnet upgrade runbook rehearsal (runs contracts/pool/deploy.js preflight, upgrade, confirm, lockout-test, reupload as the owner will)
         run: node mainnet-runbook.js
+        working-directory: integration
+        timeout-minutes: 10
+        env: { KEEP_NODE: '1' }
+      - name: Emergency single-sided exit test (AB-031, a token that refuses transfers)
+        run: node exit.js
+        working-directory: integration
+        timeout-minutes: 10
+        env: { KEEP_NODE: '1' }
+      - name: Owner handover test (v3 propose_owner / accept_owner on a real chain)
+        run: node handover.js
         working-directory: integration
         timeout-minutes: 10
         env: { KEEP_NODE: '1' }

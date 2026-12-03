@@ -87,6 +87,7 @@ describe("pool v2: exact-output swaps", () => {
     const outs: u64[] = [1, 7, 999, 123456789, 10 * E8, 2999 * E8, 29000 * E8];
     for (let f = 0; f < fees.length; f++) {
       MockVM.reset(); MockVM.setContractId(CONTRACT_ID); at(T0);
+      MockVM.setCaller(new chain.caller_data(new Uint8Array(0), chain.privilege.user_mode)); // a real chain always has caller data (AB-021 reads it)
       const p = fresh(fees[f]);
       for (let i = 0; i < outs.length; i++) {
         const need = quoteIn(p, VETH, VUSDT, outs[i]);

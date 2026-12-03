@@ -4,8 +4,8 @@
 // "fee fixed forever", "fees go to fee_to, which only the owner can set").
 // Expected failures are each in their own `it` (a failed call inside toThrow leaves the reentrancy lock set).
 import { Base58, MockVM, System, authority, chain, system_calls, value } from "@koinos/sdk-as";
-import { Pool } from "../../Pool";
-import { pool } from "../../proto/pool";
+import { Pool } from "../Pool";
+import { pool } from "../proto/pool";
 
 const CONTRACT_ID = Base58.decode("1DQzuCcTKacbs9GGScRTU1Hc8BsyARTPqe");
 const OWNER = Base58.decode("1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd");
@@ -51,6 +51,7 @@ describe("Pool rt-ins roles", () => {
   beforeEach(() => {
     MockVM.reset();
     MockVM.setContractId(CONTRACT_ID);
+    MockVM.setHeadInfo(new chain.head_info(null, 1700000000000, 1)); // v2: the price oracle reads the block time
     MockVM.setCaller(new chain.caller_data(new Uint8Array(0), chain.privilege.user_mode));
   });
 
@@ -82,6 +83,7 @@ describe("Pool rt-ins roles", () => {
   it("rt-ins owner cannot remove liquidity for the LP", () => {
     const p = setupWithLp();
     const lpShares = p.get_shares(new pool.shares_arguments(VETH, VUSDT, USER)).value;
+    MockVM.commitTransaction(); // AB-036: save setup so the refused call below rolls back only itself
     expect(() => {
       const p2 = new Pool();
       authorize([OWNER]);
@@ -93,6 +95,7 @@ describe("Pool rt-ins roles", () => {
 
   it("rt-ins owner cannot swap with the LP as from", () => {
     setupWithLp();
+    MockVM.commitTransaction(); // AB-036: save setup so the refused call below rolls back only itself
     expect(() => {
       const p2 = new Pool();
       authorize([OWNER]);
@@ -114,6 +117,7 @@ describe("Pool rt-ins roles", () => {
 
   it("rt-ins owner cannot re-create a pool to change its fee", () => {
     setupWithLp();
+    MockVM.commitTransaction(); // AB-036: save setup so the refused call below rolls back only itself
     expect(() => {
       const p2 = new Pool();
       authorize([OWNER]);
@@ -125,6 +129,7 @@ describe("Pool rt-ins roles", () => {
     const p = setupWithLp();
     authorize([OWNER]);
     p.set_fee_settings(new pool.fee_settings(OWNER, COLLECTOR)); // fee_to = OWNER, collector = COLLECTOR
+    MockVM.commitTransaction(); // AB-036: save setup so the refused call below rolls back only itself
     expect(() => {
       const p2 = new Pool();
       authorize([COLLECTOR]);
@@ -152,6 +157,7 @@ describe("Pool rt-ins roles", () => {
     const p = setupWithLp();
     authorize([OWNER]);
     p.set_fee_settings(new pool.fee_settings(OWNER, COLLECTOR));
+    MockVM.commitTransaction(); // AB-036: save setup so the refused call below rolls back only itself
     expect(() => {
       const p2 = new Pool();
       authorize([COLLECTOR]);
@@ -161,6 +167,7 @@ describe("Pool rt-ins roles", () => {
 
   it("rt-ins owner cannot be replaced by initialize, even with the contract key", () => {
     const p = setupWithLp();
+    MockVM.commitTransaction(); // AB-036: save setup so the refused call below rolls back only itself
     expect(() => {
       const p2 = new Pool();
       authorize([CONTRACT_ID, OWNER]);
