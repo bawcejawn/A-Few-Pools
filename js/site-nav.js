@@ -8,6 +8,7 @@
     ['tokens.html', 'Tokens'],
     ['explorer.html', 'Explorer'],
     ['bot.html', 'Bot'],
+    ['learn.html', 'Learn'],
     ['terms.html', 'Terms'],
   ];
   const here = (location.pathname.split('/').pop() || 'index.html').toLowerCase();

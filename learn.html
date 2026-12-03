@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https://raw.githubusercontent.com; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'; upgrade-insecure-requests">
+<link rel="icon" type="image/svg+xml" href="img/favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
+<meta name="theme-color" content="#0c0e13">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Learn: KOIN, VHP, mana and pools · A Few Pools</title>
+<meta name="description" content="Plain-English answers: what KOIN, mana and VHP are, how liquidity pools and the swap work on Koinos, and what bridged tokens like vUSDT are.">
+<link rel="canonical" href="https://afewpools.com/learn.html">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="A Few Pools">
+<meta name="application-name" content="A Few Pools">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="A Few Pools">
+<meta property="og:title" content="Learn: KOIN, VHP, mana and pools · A Few Pools">
+<meta property="og:description" content="Plain-English answers: what KOIN, mana and VHP are, how liquidity pools and the swap work on Koinos, and what bridged tokens like vUSDT are.">
+<meta property="og:url" content="https://afewpools.com/learn.html">
+<meta property="og:image" content="https://afewpools.com/img/social-card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Learn: KOIN, VHP, mana and pools · A Few Pools">
+<meta name="twitter:description" content="Plain-English answers: what KOIN, mana and VHP are, how liquidity pools and the swap work on Koinos, and what bridged tokens like vUSDT are.">
+<meta name="twitter:image" content="https://afewpools.com/img/social-card.png">
+<link rel="stylesheet" href="css/base.css?v=202612021839">
+<style>
+.learn h2{margin-top:0}.learn p,.learn li{line-height:1.6;font-size:15px}.learn ul{padding-left:20px}
+.learn .btn{display:inline-block;margin-top:6px;padding:7px 16px;text-decoration:none}
+.toc{display:flex;flex-wrap:wrap;gap:8px}.toc a{padding:4px 12px;border:1px solid var(--line);border-radius:999px;text-decoration:none;font-size:14px}
+</style>
+<link rel="stylesheet" href="css/theme.css?v=202611301030">
+<link rel="stylesheet" href="css/app.css?v=202612031711">
+</head>
+<body>
+<script src="js/site-nav.js?v=202612031721"></script>
+<script src="js/app.js?v=202612012330"></script>
+<div class="top"><header>
+  <h1>Learn<small>Short, plain answers about Koinos and how this site works.</small></h1>
+</header></div>
+
+<section class="sec"><div class="panel"><nav class="toc" aria-label="On this page"><a href="#koin">What is KOIN?</a><a href="#mana">What is mana?</a><a href="#vhp">What is VHP?</a><a href="#pools">How do pools work?</a><a href="#swap">How does the swap pick a price?</a><a href="#bridged">What are vETH, vUSDT and vUSDC?</a></nav></div></section>
+
+<section class="sec learn" id="koin"><div class="panel">
+  <h2>What is KOIN?</h2>
+  <p>KOIN is the native token of the Koinos blockchain. You hold it in a Koinos wallet such as Kondor, swap it for other tokens, add it to liquidity pools, or burn it to make VHP. Koinos has no gas fees: instead of paying a fee per transaction, your KOIN gives you <a href="#mana">mana</a>.</p>
+  <a class="btn primary" href="./?from=12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh&amp;to=19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK">Buy KOIN</a>
+</div></section>
+
+<section class="sec learn" id="mana"><div class="panel">
+  <h2>What is mana?</h2>
+  <p>Every transaction on Koinos uses some mana instead of a fee. Your mana comes from the KOIN you hold, and it refills by itself over about 5 days.</p>
+  <ul>
+    <li>KOIN can only be sent once its mana is full again, so after a busy day some of your KOIN may be "recharging" for a while.</li>
+    <li>Keep a little KOIN that you never spend: it pays the mana for your swaps of other tokens.</li>
+    <li>Your wallet balance on this site shows how much KOIN is still recharging.</li>
+  </ul>
+</div></section>
+
+<section class="sec learn" id="vhp"><div class="panel">
+  <h2>What is VHP?</h2>
+  <p>VHP (Virtual Hash Power) is what Koinos block producers use to make blocks and earn KOIN rewards. Burning 1 KOIN always gives exactly 1 VHP. VHP also trades in pools, and when a pool gives more than 1 VHP per KOIN, buying VHP there beats burning.</p>
+  <a class="btn primary" href="vhp.html">See the VHP chart and buy-vs-burn calculator</a>
+</div></section>
+
+<section class="sec learn" id="pools"><div class="panel">
+  <h2>How do pools work?</h2>
+  <p>A liquidity pool holds two tokens, for example KOIN and vUSDT. Anyone can swap one for the other, and the price moves with every trade: the more of a token the pool holds, the cheaper it gets.</p>
+  <ul>
+    <li><b>Providing liquidity:</b> you add both tokens (or one token, and the site swaps part of it for you) and get a share of the pool.</li>
+    <li><b>What you earn:</b> each pool charges a trading fee, and the part that stays in the pool grows your share over time. A Few Pools pools charge at most 3%; KoinDX pools charge 0.25%.</li>
+    <li><b>The risk:</b> when prices move, the pool ends up holding more of the token that fell. Your share can be worth less than just holding the two tokens. The "Your positions" table on the Pools page shows that comparison.</li>
+  </ul>
+  <a class="btn primary" href="./#trade">Go to the pools</a>
+</div></section>
+
+<section class="sec learn" id="swap"><div class="panel">
+  <h2>How does the swap pick a price?</h2>
+  <p>The swap box checks the pools on KoinDX and on A Few Pools, tries routes of up to 3 steps, and can split a large trade across several routes in one transaction when that pays more. Before you sign you see every pool fee, the price impact and the minimum you will get; if the market moves past that minimum, the whole swap cancels.</p>
+  <p>When a route uses no A Few Pools pool, the site adds a 0.1% fee. When it uses one of our pools, that fee is waived.</p>
+</div></section>
+
+<section class="sec learn" id="bridged"><div class="panel">
+  <h2>What are vETH, vUSDT and vUSDC?</h2>
+  <p>They are ETH, USDT and USDC brought onto Koinos by the <a href="https://vortexbridge.io" target="_blank" rel="noopener">Vortex bridge</a>, 1 to 1. You can trade them on Koinos and bridge them back to Ethereum. Always check a token's address on the <a href="tokens.html">Tokens page</a>: anyone can create a token with the same name.</p>
+  <a class="btn primary" href="route.html">Find the cheapest way to buy KOIN</a>
+</div></section>
+</body>
+</html>
