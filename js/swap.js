@@ -111,7 +111,8 @@
     walk(from, new Set([from]), []);
     return out;
   }
-  window.AFPSwapTest = { paths, addTok, setPools: p => { POOLS = p; }, best: (...a) => best(...a), quoteWithFee: (...a) => quoteWithFee(...a) }; // for the routing tests only
+  // for the routing tests only: never exposed on the live site (AB-039); the tests set window.AFP_TEST
+  if (window.AFP_TEST === true) window.AFPSwapTest = { paths, addTok, setPools: p => { POOLS = p; }, best: (...a) => best(...a), quoteWithFee: (...a) => quoteWithFee(...a) }; // for the routing tests only
   // rough: price on the last known reserves only (no chain reads). Used to show an estimate at once while the live
   // quote loads; a rough quote is never used to build a transaction.
   async function best(from, to, amt, { rough = false } = {}) {

@@ -148,8 +148,24 @@
     $('spark').innerHTML = `<path d="${d}" fill="none" stroke="var(--acc)" stroke-width="2" vector-effect="non-scaling-stroke"/>`;
     $('sparkNote').textContent = `Low ${fmt(y0)} · high ${fmt(y1)} KOIN · ${pts.length} reports`;
   }
+  // the bot's own trades from its on-chain history (js/bottrades.js), so a trade shows up here within a minute
+  async function renderTrades() {
+    const T = window.BotTrades, el = $('trades'); if (!T || !el || typeof utils === 'undefined') return;
+    let list;
+    try { list = await T.recent(rpc, utils.encodeBase58, 200); }
+    catch (e) { $('tradesNote').textContent = 'Could not read the bot\'s trades from the chain right now; retrying in a minute.'; return; }
+    const top = list.filter(x => x.t).slice(0, 25);
+    if (!top.length) { el.innerHTML = ''; $('tradesNote').textContent = 'No trades in the bot\'s recent history.'; return; }
+    const when = t => new Date(t * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' });
+    el.innerHTML = '<thead><tr><th>When</th><th>Kind</th><th>Bot gained / spent</th></tr></thead><tbody>' + top.map(x => {
+      const d = T.describe(x.net);
+      return `<tr><td>${esc(when(x.t))}</td><td>${esc(T.kind(x.net))}</td><td class="${d.startsWith('+') && !d.includes('-') ? 'pos' : ''}">${esc(d)}</td></tr>`;
+    }).join('') + '</tbody>';
+    $('tradesNote').innerHTML = `${top.length} most recent trades. <a href="explorer.html?a=${encodeURIComponent(T.BOT)}">Every transaction in the Explorer</a>.`;
+  }
   async function refresh() {
     await renderLive();
+    renderTrades().catch(() => {}); // never holds up the status below (a slow node only delays this list)
     try { const s = await getStatus(); renderState(s); renderNow(s); }
     catch (e) { $('stateLine').className = 'state warn'; $('stateLine').textContent = 'No report from the bot yet'; $('stateNote').textContent = 'The bot publishes its first report a few seconds after it starts (it needs a GitHub token in config.json on your PC; the paper test uses GitHub\'s own).'; }
     renderSpark(await getHistory());

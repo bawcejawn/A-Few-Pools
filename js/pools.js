@@ -57,8 +57,15 @@
     return o;
   }
   const b64 = s => Uint8Array.from(atob(String(s || '').replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+  // KOIN's USD price from the deepest KoinDX KOIN/stablecoin pool (js/koinprice.js): one near-empty pool must not
+  // move the price the whole site shows. Falls back to the configured pool alone if that file didn't load.
+  let KOIN_USD_SRC = null;
   async function koinUsd() {
     try {
+      if (window.KoinPrice) {
+        const p = await window.KoinPrice.read((m, q) => provider.call(m, q), utils.encodeBase58);
+        KOIN_USD_SRC = p; if (p) return p.price; // none readable: fall back to the configured pool below
+      }
       const rd = async ep => pb(b64((await provider.call('chain.read_contract', { contract_id: CFG.koinUsdPool, entry_point: ep, args: '' })).result));
       const [r, t] = await Promise.all([rd(0x6d0c5abf), rd(0x7d5b5ed7)]);
       const t0 = utils.encodeBase58(t[1]);
@@ -739,7 +746,7 @@
     const many = !!cur && list.length > 1;
     sel.hidden = !many; $('wAddr').hidden = many;
     if (many) {
-      const html = list.map((a, i) => `<option value="${a.address}">${acctLabel(a, i).replace(/[<>&"]/g, '')}</option>`).join('');
+      const html = list.map((a, i) => `<option value="${esc(a.address)}">${acctLabel(a, i).replace(/[<>&"]/g, '')}</option>`).join('');
       if (sel.dataset.h !== html) { sel.innerHTML = html; sel.dataset.h = html; }
       sel.value = cur;
     }
@@ -1042,6 +1049,7 @@
     const [px, , , ] = await Promise.allSettled([koinUsd(), loadOwner(), loadPools(), loadBalances(), loadClaimables()]).then(r => { r.forEach(x => x.status === 'rejected' && console.warn(x.reason)); return r; });
     if (px.status === 'fulfilled' && px.value) KOIN_USD = px.value;
     $('sKoin').textContent = KOIN_USD ? '$' + KOIN_USD.toFixed(4) : '—';
+    $('sKoin').title = !KOIN_USD_SRC ? '' : `From ${KOIN_USD_SRC.label}, the deepest KOIN/stablecoin pool (about $${Math.round(KOIN_USD_SRC.depthUsd).toLocaleString('en-US')})`;
     renderAll();
   }
 
@@ -1113,6 +1121,6 @@
   window.KP = { quote, toRaw, fromRaw, get pools() { return POOLS; } };
   // for js/pools-insights.js (positions and charts)
   window.AFP = { T, CONTRACT, provider, fmt, fromRaw, toRaw, usd, short, esc, pxOf, pb, b64, onRefresh: [], get pools() { return POOLS; }, get wallet() { return W.address; },
-    get W() { return W; }, get KDX_RAW() { return KDX_RAW; }, get KDX_DONE() { return KDX_DONE; }, pool, periphery, PERIPHERY, op, send, review, ensureConnected, guarded, slipBps, lookupToken, loadPools, toast, big,
+    get W() { return W; }, get KOIN_USD_SRC() { return KOIN_USD_SRC; }, get KDX_RAW() { return KDX_RAW; }, get KDX_DONE() { return KDX_DONE; }, pool, periphery, PERIPHERY, op, send, review, ensureConnected, guarded, slipBps, lookupToken, loadPools, toast, big,
     addAbi: id => { if (!plainAbis[id]) plainAbis[id] = JSON.parse(JSON.stringify(TOKEN_ABI)); } };
 })();
