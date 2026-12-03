@@ -391,7 +391,7 @@
     window.dispatchEvent(new CustomEvent('afp:eth-ready'));
     // prefill from the Best route page: ?net=ethereum&efrom=ETH&eto=vKOIN&eamt=0.3
     const ef = q0.get('efrom'), et = q0.get('eto'), ea = q0.get('eamt');
-    if (T[ef] && T[et] && ef !== et && (ef === 'vKOIN' || et === 'vKOIN')) { FROM = ef; TO = et; paint(); if (+ea > 0) $('eIn').value = String(+ea); }
+    if (Object.hasOwn(T, ef || '') && Object.hasOwn(T, et || '') && ef !== et && (ef === 'vKOIN' || et === 'vKOIN')) { FROM = ef; TO = et; paint(); if (+ea > 0) $('eIn').value = String(+ea); }
     if (q0.get('net') === 'ethereum' || q0.get('eth') === '1') { show('e'); if (+ea > 0) schedule(); }
   });
   window.EthSwap = { routes, bestQuote, quoteLeg, buildPlan, C, T, SEL };

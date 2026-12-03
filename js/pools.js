@@ -636,7 +636,7 @@
     const many = !!cur && list.length > 1;
     sel.hidden = !many; $('wAddr').hidden = many;
     if (many) {
-      const html = list.map((a, i) => `<option value="${a.address}">${acctLabel(a, i).replace(/[<>&"]/g, '')}</option>`).join('');
+      const html = list.map((a, i) => `<option value="${esc(a.address)}">${acctLabel(a, i).replace(/[<>&"]/g, '')}</option>`).join('');
       if (sel.dataset.h !== html) { sel.innerHTML = html; sel.dataset.h = html; }
       sel.value = cur;
     }
