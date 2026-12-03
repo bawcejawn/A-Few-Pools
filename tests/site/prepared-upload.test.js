@@ -142,6 +142,8 @@ test('pools.js: a re-made transaction is saved for deploy.js send, never sent wi
   const f = js.slice(js.indexOf('async function doSendPrepared('), js.indexOf('\n  }\n', js.indexOf('async function doSendPrepared(')));
   assert.match(f, /const c = await window\.AFPPrepared\.checkSigned\(signed, r\.tx, \{ rebuildId, maxRc \}\)/);
   assert.match(f, /if \(!c\.ok\) throw/);
+  // the mana check is never skipped: an unreadable mana stops before Kondor opens
+  assert.ok(/if \(!\(Number\(maxRc\) > 0\)\) throw/.test(f) && f.indexOf('Number(maxRc) > 0') < f.indexOf('signTransaction(tx'));
   assert.ok(f.indexOf('if (!c.direct) {') < f.indexOf('provider.sendTransaction(signed'));
   assert.match(f, /a\.download = name/);
 });
