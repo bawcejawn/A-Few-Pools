@@ -17,9 +17,9 @@ A small Koinos contract for the Rebalance page. It is **not uploaded yet**. Uplo
 ## Safety
 
 - **Payments out:** tokens leave the contract only through its own code (a refund or an approval). The contract key alone can't move held payments (`authorize`).
-- **Code uploads:** an upload needs TWO keys. First the owner announces it (`announce_upgrade`, a public event), then the contract key signs the upload within 24 hours. This works like the pool with its delay off.
+- **Code uploads:** an upload needs TWO keys. First the owner announces it (`announce_upgrade`, a public event), then the contract key signs the upload within 24 hours. This works like the pool with its delay off. After an upload, the owner calls `cancel_upgrade` so the window closes at once.
 - **Setup:** `initialize` works only in a transaction signed by the contract key, so the contract can be uploaded ONCE with the overrides already on.
-- **Limits:** at most 50 requests can wait at the same time, and each one is listed until it is decided.
+- **Limits:** at most 50 requests can wait at the same time, and each one is listed until it is decided. Someone with about 500 vUSDT could keep all 50 places full (each refusal refunds them), which blocks real sponsors but risks no money. The page says "full, try later" then.
 - **Stray tokens:** tokens sent straight to the contract, not through `request_sponsor`, are stuck forever. There is no sweep, on purpose.
 - **Owner role:** the owner role moves only when the new wallet signs `accept_owner`.
 - **What the page still checks:** the contract stores any 25-byte token address. The page applies its own rules when it shows a Basket:

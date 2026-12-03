@@ -91,7 +91,7 @@ describe("baskets", () => {
     expect(() => { B!.initialize(new baskets.initialize_arguments(OWNER, VUSDT, FEE_TO, 100000 * E8 + 1)); }).toThrow("price above the typo guard");
     expect(() => { B!.initialize(new baskets.initialize_arguments(OWNER, VUSDT, CONTRACT_ID, PRICE)); }).toThrow("fee_to = the contract would trap approved payments");
     expect(() => { B!.initialize(new baskets.initialize_arguments(OWNER, new Uint8Array(3), FEE_TO, PRICE)); }).toThrow("bad pay token");
-    signedBy(SIG_CONTRACT); // mock-vm forgets the transaction when a call reverts
+    signedBy(SIG_CONTRACT);
     B!.initialize(new baskets.initialize_arguments(OWNER, VUSDT, FEE_TO, 100000 * E8));
     expect(B!.get_settings().price_per_week).toBe(100000 * E8, "the guard's own value is allowed");
   });

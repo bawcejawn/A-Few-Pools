@@ -100,6 +100,9 @@ async function main() {
   check('after the announcement the contract key can upload (the gate is not stuck)', ok);
   const after = ((await C(owner).functions.get_sponsored()).result || {}).requests || [];
   check('storage survives the re-upload', after.length === 1 && after[0].id === id1);
+  await send(owner, [[C(owner).functions.cancel_upgrade, {}]]);
+  check('cancel_upgrade closes the window after the upload', !BigInt(((await C(owner).functions.get_upgrade()).result || {}).announced_at || 0));
+  await expectFail('after cancel_upgrade, another upload is refused', upload);
 
   console.log(failures ? `BASKETS: ${failures} FAILED` : 'BASKETS: ALL PASS');
   process.exit(failures ? 1 : 0);
