@@ -200,9 +200,28 @@ test('a fee token with no price for over a day is never dropped (unknown is not 
   bot._fetchPairs = async () => []; // KoinDX API returns nothing
   await bot.aggCheck();
   assert.strictEqual(bot.agg.small[X], undefined);
-  bot.agg.small[X] = undefined; bot.lastAgg = 0;
+  bot.lastAgg = 0;
   const realNow = Date.now; Date.now = () => realNow() + 3 * 864e5;
   try { await bot.aggCheck(); } finally { Date.now = realNow; }
-  assert.strictEqual(bot.agg.owed[X], String(5000n * E8), 'still owed');
+  assert.strictEqual(bot.agg.owed[X], String(5000n * E8), 'still owed after 3 days without a price');
+  assert.strictEqual(bot.agg.small[X], undefined, 'never counted as dust');
   assert.strictEqual(chain.sent.length, 0);
+  // after a week with no price at all it stops being tracked
+  bot.lastAgg = 0; Date.now = () => realNow() + 8 * 864e5;
+  try { await bot.aggCheck(); } finally { Date.now = realNow; }
+  assert.strictEqual(bot.agg.owed[X], undefined);
+});
+
+test('20 unpriceable fee tokens never lock out a later real fee', async () => {
+  const toks = Array.from({ length: 20 }, (_, i) => utils.encodeBase58(new Uint8Array(25).fill(120 + i)));
+  const REAL = utils.encodeBase58(new Uint8Array(25).fill(99));
+  const { bot } = makeBot([]);
+  bot._fetchListed = async () => new Set([X, REAL, ...toks]);
+  for (const t of toks) bot.aggOwe(t, 1n); // as if booked one by one (one fee per transaction)
+  bot.lastAgg = 0; await bot.aggCheck();   // no route for any of them: all unpriced
+  assert.strictEqual(Object.keys(bot.agg.unpriced).length, 20);
+  bot.chain.history.push({ seq_num: '0', trx: tx(USER, [xfer(REAL, pb(USER, BOT, 5n * E8)), swap], [ev(REAL, pb(USER, BOT, 5n * E8))]) });
+  await bot.aggScan();
+  assert.strictEqual(bot.agg.owed[REAL], String(5n * E8), 'the real fee is booked');
+  assert.strictEqual(Object.keys(bot.agg.owed).length, 20);
 });

@@ -842,6 +842,7 @@ class Bot {
     if (!this._agg) { try { this._agg = JSON.parse(fs.readFileSync(this.aggFile(), 'utf8')); } catch (e) { this._agg = {}; } }
     const a = this._agg; a.seq = a.seq ?? 0; a.owed = a.owed || {}; a.parked = a.parked || {}; a.koin = a.koin || '0'; a.converted = a.converted || {};
     a.small = a.small || {}; // token -> when its waiting amount was first seen worth less than the conversion minimum
+    a.unpriced = a.unpriced || {}; // token -> since when it has had no price (no route, or none left in the wallet)
     return a;
   }
   saveAgg() { try { fs.writeFileSync(this.aggFile(), JSON.stringify(this._agg)); } catch (e) {} }
@@ -884,11 +885,13 @@ class Bot {
     return null;
   }
   // a non-KOIN fee waits in `owed` until it is converted. When the list is full, the oldest entry already found to
-  // be worth less than the conversion minimum makes room, so dust can never lock out a real fee.
+  // be worth less than the conversion minimum makes room, or else the one longest without any price, so dust or
+  // unpriceable tokens can never lock out a real fee.
   aggOwe(token, value) {
     const a = this.agg;
     if (!a.owed[token] && Object.keys(a.owed).length >= AGG_MAX_TOKENS) {
-      const small = Object.keys(a.owed).filter(x => a.small[x]).sort((x, y) => a.small[x] - a.small[y])[0];
+      const oldest = m => Object.keys(a.owed).filter(x => m[x]).sort((x, y) => m[x] - m[y])[0];
+      const small = oldest(a.small) || oldest(a.unpriced);
       if (!small) { this.logEvery('agg-cap', 3600e3, `aggregator fee: ${AGG_MAX_TOKENS} different tokens already waiting; ${token} not booked`); return false; }
       this.aggDrop(small, 'made room for a new fee token');
     }
@@ -899,7 +902,7 @@ class Bot {
     const a = this.agg;
     this.record({ kind: 'agg-drop', token, amount: a.owed[token], why });
     this.log(`aggregator fee: stopped tracking ${symOf(token)} (${why}); those tokens stay in the wallet`);
-    delete a.owed[token]; delete a.small[token]; delete a.parked[token];
+    delete a.owed[token]; delete a.small[token]; delete a.unpriced[token]; delete a.parked[token];
   }
   // find fee payments in the bot's history (irreversible blocks only, so a fork can't book a fee twice or one that
   // vanished). One ledger line per token per page of history, however many fees: the ledger can't be flooded.
@@ -945,14 +948,19 @@ class Bot {
     const floor = this.aggFloor(), dropMs = Math.max(1, Number(c.dropAfterHours ?? 24) || 24) * 3600e3;
     const items = [];
     for (const [token, owedS] of Object.entries(a.owed)) {
-      const owed = BigInt(owedS); if (owed <= 0n) { delete a.owed[token]; delete a.small[token]; continue; }
+      const owed = BigInt(owedS); if (owed <= 0n) { delete a.owed[token]; delete a.small[token]; delete a.unpriced[token]; continue; }
       if ((a.parked[token] || 0) > Date.now()) continue;
       const have = await this.chain.balance(token, this.address);
       const amt = owed < have ? owed : have;
       const route = amt > 0n ? await this.aggRoute(token, amt) : null;
       // no price right now (API down, no route, or the wallet no longer holds it): value unknown, so it just waits;
       // only an amount actually priced under the minimum counts toward the one-day drop
-      if (!route) { this.logEvery('agg-noroute:' + token, 3600e3, `aggregator fee: no route to KOIN for ${symOf(token)} right now; it waits`); continue; }
+      if (!route) {
+        a.unpriced[token] = a.unpriced[token] || Date.now();
+        if (Date.now() - a.unpriced[token] >= AGG_UNPRICED_DAYS * 864e5) { this.aggDrop(token, `no price for ${AGG_UNPRICED_DAYS} days`); continue; }
+        this.logEvery('agg-noroute:' + token, 3600e3, `aggregator fee: no route to KOIN for ${symOf(token)} right now; it waits`); continue;
+      }
+      delete a.unpriced[token];
       const out = route.plan.amountOut;
       if (out < floor) {
         a.small[token] = a.small[token] || Date.now();
@@ -1240,6 +1248,7 @@ function readKey(cfg) {
 // protobuf fields of an event's data (base64), and base58 for address bytes
 const TRANSFER_EP = 0x27f576ca; // token.transfer
 const AGG_MAX_TOKENS = 20;        // most different fee tokens waiting at once
+const AGG_UNPRICED_DAYS = 7;    // a fee token with no price at all for this long stops being tracked
 const AGG_MIN_CONVERT_KOIN = 20; // default aggFees.minConvertKoin: several times one conversion's mana (4-9 KOIN)
 // token arguments and events, read with the token ABI (koilib) and accepted only when they re-encode to the very
 // same bytes. A hand-rolled reader once disagreed with the token's own reader (unknown fields, 65-bit numbers), so
