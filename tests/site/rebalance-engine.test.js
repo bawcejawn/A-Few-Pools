@@ -538,3 +538,66 @@ test('a pasted token reporting impossible decimals is refused', async () => {
   await assert.rejects(F.R.addAddress(), /255 decimals/);
   assert.ok(!F.R.rows().some(r => r.to === PASTE2));
 });
+
+// ---------- Balance the rest (locks) ----------
+test('balance the rest: locked targets keep their %, the rest share what is left, total exactly 100%', () => {
+  const { R } = loadFlow();
+  const pct = rows => rows.map(r => r.pct).join(',');
+  const sum = rows => rows.reduce((t, r) => t + R.pctBps(r.pct), 0);
+  let b = R.balanceRest([{ to: 'AAA', pct: '70', lock: true }, { to: 'BBB', pct: '' }, { to: 'CCC', pct: '5' }]);
+  assert.strictEqual(pct(b.rows), '70,15,15'); assert.strictEqual(sum(b.rows), 10000);
+  assert.strictEqual(b.rows[0].lock, true); assert.ok(!b.rows[1].lock, 'filled rows stay unlocked');
+  b = R.balanceRest([{ to: 'AAA', pct: '50', lock: true }, { to: 'BBB', pct: '' }, { to: 'CCC', pct: '' }, { to: 'DDD', pct: '' }]);
+  assert.strictEqual(sum(b.rows), 10000, 'odd remainder: the last unlocked row takes the leftover'); assert.strictEqual(b.rows[3].pct, '16.68');
+  b = R.balanceRest([{ to: 'AAA', pct: '30' }, { to: 'BBB', pct: '30', lock: true }, { to: 'CCC', pct: '20', lock: true }]);
+  assert.strictEqual(pct(b.rows), '50,30,20', 'unlocked rows are refilled even if they had a %');
+  // nothing to fill, or locks already too big: refused with a reason, nothing changed
+  assert.match(R.balanceRest([{ to: 'AAA', pct: '60', lock: true }, { to: 'BBB', pct: '40', lock: true }]).err, /Every target is locked/);
+  assert.match(R.balanceRest([{ to: 'AAA', pct: '80', lock: true }, { to: 'BBB', pct: '30', lock: true }, { to: 'CCC', pct: '' }]).err, /110%, more than 100%/);
+  assert.match(R.balanceRest([{ to: 'AAA', pct: '100', lock: true }, { to: 'BBB', pct: '' }]).err, /too little to share/);
+  assert.match(R.balanceRest([{ to: 'AAA', pct: '', lock: true }, { to: 'BBB', pct: '' }]).err, /locked target needs a percentage between 0.01 and 100/);
+  const input = [{ to: 'AAA', pct: '70', lock: true }, { to: 'BBB', pct: '1' }];
+  R.balanceRest(input); assert.strictEqual(input[1].pct, '1', 'the input rows are not changed in place');
+});
+
+test('balance the rest: a balanced mix passes the 100% check and can be sent', async () => {
+  const F = loadFlow();
+  F.R.set('KOIN', [{ to: 'AAA', pct: '70', lock: true }, { to: 'BBB', pct: '' }, { to: 'CCC', pct: '' }]);
+  assert.match(String(F.R.problems()), /percentage|100/);
+  const b = F.R.balanceRest(F.R.rows());
+  F.R.set('KOIN', b.rows);
+  assert.ok(!F.R.problems(), String(F.R.problems()));
+  await F.R.go();
+  assert.strictEqual(F.reviews.length, 1); assert.strictEqual(F.sends.length, 1);
+});
+
+test('balance the rest: typing locks a row, the lock box and Split evenly change locks, the button refuses without changing anything', () => {
+  const F = loadFlow();
+  F.R.set('KOIN', [{ to: 'AAA', pct: '' }, { to: 'BBB', pct: '' }, { to: 'CCC', pct: '' }]);
+  assert.strictEqual(F.R.typePct(0, '70'), true, 'typing a % ticks its lock');
+  assert.strictEqual(F.R.rows()[0].lock, true);
+  assert.strictEqual(F.R.typePct(1, ''), false, 'clearing the box unticks it');
+  assert.strictEqual(F.R.typePct(1, '0'), false, 'typing 0 unticks it');
+  F.R.restClick();
+  assert.strictEqual(F.R.rows().map(r => r.pct).join(','), '70,15,15');
+  // the lock box: untick the 70 and lock BBB instead
+  F.R.setLock(0, false); F.R.setLock(1, true); F.R.typePct(1, '50');
+  F.R.restClick();
+  assert.strictEqual(F.R.rows().map(r => r.pct).join(','), '25,50,25');
+  // a refusal says why in the note line and leaves the mix alone
+  F.R.typePct(0, '60'); F.R.typePct(2, '60');
+  const before = JSON.stringify(F.R.rows());
+  F.R.restClick();
+  assert.match(F.el('rbNote').textContent, /Every target is locked/);
+  assert.strictEqual(JSON.stringify(F.R.rows()), before);
+  // a later success clears only that refusal, never another message (like a shared-link warning)
+  F.R.setLock(1, false); F.R.setLock(2, false); F.R.restClick();
+  assert.strictEqual(F.el('rbNote').textContent, '');
+  F.el('rbNote').textContent = 'Mix from a shared link. Nothing is sent until you confirm.';
+  F.R.restClick();
+  assert.match(F.el('rbNote').textContent, /shared link/);
+  // Split evenly clears every lock
+  F.R.splitEven();
+  assert.ok(F.R.rows().every(r => !r.lock));
+  assert.strictEqual(F.R.rows().reduce((t, r) => t + F.R.pctBps(r.pct), 0), 10000);
+});

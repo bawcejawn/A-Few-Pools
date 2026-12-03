@@ -27,6 +27,18 @@
   const dec = id => tok(id).dec;
   const pctBps = v => { const x = parseFloat(String(v).replace(',', '.')); return x > 0 && x <= 100 ? Math.round(x * 100) : 0; };
   const total = () => ROWS.reduce((s, r) => s + pctBps(r.pct), 0);
+  // "Balance the rest": locked targets keep their %, the rest of 100% is shared evenly by the unlocked ones.
+  // Returns the new rows (same order) or a plain-language reason it can't.
+  function balanceRest(rows) {
+    const free = rows.filter(r => !r.lock);
+    if (!free.length) return { err: 'Every target is locked. Untick a lock so there is something to fill.' };
+    const kept = rows.filter(r => r.lock).reduce((t, r) => t + pctBps(r.pct), 0);
+    if (rows.some(r => r.lock && !pctBps(r.pct))) return { err: 'A locked target needs a percentage between 0.01 and 100. Fix it or untick its lock.' };
+    const left = 10000 - kept;
+    if (left < free.length) return { err: left < 0 ? `The locked targets already add up to ${kept / 100}%, more than 100%.` : `The locked targets leave ${left / 100}%, too little to share. Lower one or remove a target.` };
+    const base = Math.floor(left / free.length); let k = 0;
+    return { rows: rows.map(r => r.lock ? { ...r } : { ...r, pct: String((++k === free.length ? left - base * (free.length - 1) : base) / 100) }) };
+  }
   function choices() {
     // official tokens first, then the rest of KoinDX's token list; never a token that isn't on a list (AB-003)
     const all = E().tokens().filter(t => t.listed);
@@ -168,6 +180,7 @@
     $('rbRows').innerHTML = ROWS.map((r, i) => `<div class="rbRow" data-i="${i}">
       <select class="rbTok" aria-label="Target token ${i + 1}">${options(r.to)}</select>
       <span class="rbPctW"><input class="rbPct" inputmode="decimal" aria-label="Percent for target ${i + 1}" value="${esc(r.pct)}" placeholder="0">%</span>
+      <label class="rbLock" title="Locked: Balance the rest leaves this % alone"><input type="checkbox" class="rbLockBox" aria-label="Lock the percent for target ${i + 1}"${r.lock ? ' checked' : ''}>🔒<span>Lock</span></label>
       <button type="button" class="rbDel" aria-label="Remove target ${i + 1}">×</button></div>`).join('');
     $('rbAdd').disabled = ROWS.length >= MAX_TARGETS;
     paintTotal();
@@ -351,8 +364,21 @@
 .rbPctW{display:flex;align-items:center;gap:4px;color:var(--mute,#8a909c)}
 .rbPct{width:72px;font:inherit;font-size:16px;padding:8px;border-radius:8px;background:#0f1115;color:var(--ink,#e8eaee);border:1px solid var(--line,#2c323e);text-align:right}
 .rbDel{font:inherit;font-size:18px;line-height:1;width:34px;height:34px;border-radius:8px;border:1px solid var(--line,#2c323e);background:none;color:var(--mute,#8a909c);cursor:pointer}
+.rbLock{display:flex;align-items:center;gap:4px;font-size:12.5px;color:var(--mute,#8a909c);cursor:pointer;white-space:nowrap}.rbLock input{width:16px;height:16px;margin:0}
+@media(max-width:400px){.rbLock span{display:none}.rbRow{gap:6px}}
 .rbBtns{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
 .rbPlan{margin-top:14px}.rbPlan table{width:100%}.rbPlan small{display:block}.rbRoute{font-size:12.5px;color:var(--mute,#8a909c)}`;
+  // ---------- percentage buttons and locks ----------
+  let restMsg = '';   // the last refusal "Balance the rest" wrote, so a later success clears only that one
+  function typePct(i, v) { const r = ROWS[i]; if (!r) return false; r.pct = v; r.lock = !!pctBps(v); clearBasket(); schedule(); return r.lock; }
+  function setLock(i, on) { if (ROWS[i]) ROWS[i].lock = !!on; }
+  function splitEven() { const n = ROWS.length; if (!n) return; const base = Math.floor(10000 / n); ROWS.forEach((r, i) => { r.pct = String((i === n - 1 ? 10000 - base * (n - 1) : base) / 100); r.lock = false; }); clearBasket(); paintRows(); schedule(); }
+  function restClick() {
+    const b = balanceRest(ROWS);
+    if (b.err) { restMsg = b.err; return say(b.err); }
+    ROWS = b.rows; if (restMsg && $('rbNote').textContent === restMsg) say(''); restMsg = '';
+    clearBasket(); paintRows(); schedule();
+  }
   function init() {
     if (!$('rebalance')) return;
     if (!window.AFP || !window.AFPSwapEngine || !window.OFFICIAL_TOKENS || !A().KDX_DONE) return setTimeout(init, 200);
@@ -368,11 +394,12 @@
     $('rbAddr').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('rbAddrGo').click(); } };
     $('rbShare').onclick = copyShare;
     $('rbDriftBtn').onclick = A().guarded(drift);
-    $('rbRows').addEventListener('change', e => { const row = e.target.closest('.rbRow'); if (!row) return; const i = +row.dataset.i; if (e.target.classList.contains('rbTok')) { ROWS[i].to = e.target.value; clearBasket(); schedule(); } });
-    $('rbRows').addEventListener('input', e => { const row = e.target.closest('.rbRow'); if (!row || !e.target.classList.contains('rbPct')) return; ROWS[+row.dataset.i].pct = e.target.value; clearBasket(); schedule(); });
+    $('rbRows').addEventListener('change', e => { const row = e.target.closest('.rbRow'); if (!row) return; const i = +row.dataset.i; if (e.target.classList.contains('rbTok')) { ROWS[i].to = e.target.value; clearBasket(); schedule(); } if (e.target.classList.contains('rbLockBox')) setLock(i, e.target.checked); });
+    $('rbRows').addEventListener('input', e => { const row = e.target.closest('.rbRow'); if (!row || !e.target.classList.contains('rbPct')) return; const on = typePct(+row.dataset.i, e.target.value); const box = row.querySelector('.rbLockBox'); if (box) box.checked = on; });
     $('rbRows').addEventListener('click', e => { const row = e.target.closest('.rbRow'); if (!row || !e.target.classList.contains('rbDel')) return; ROWS.splice(+row.dataset.i, 1); clearBasket(); paintRows(); schedule(); });
     $('rbAdd').onclick = () => { if (ROWS.length >= MAX_TARGETS) return; const used = new Set(ROWS.map(r => r.to)); const next = OFF().find(t => !used.has(t.id)) || choices().rest.find(t => !used.has(t.id)); ROWS.push({ to: next ? next.id : idOf('KOIN'), pct: '' }); clearBasket(); paintRows(); schedule(); };
-    $('rbEven').onclick = () => { const n = ROWS.length; if (!n) return; const base = Math.floor(10000 / n); ROWS.forEach((r, i) => { r.pct = String((i === n - 1 ? 10000 - base * (n - 1) : base) / 100); }); clearBasket(); paintRows(); schedule(); };
+    $('rbEven').onclick = splitEven;
+    $('rbRest').onclick = restClick;
     $('rbFrom').onchange = e => setFrom(e.target.value);
     $('rbIn').oninput = schedule;
     $('rbMax').onclick = async () => {
@@ -396,6 +423,6 @@
   }
   const clearBasket = () => document.querySelectorAll('#rbBaskets button[data-b]').forEach(x => x.classList.remove('on'));
   // test hooks only (AB-039: never on the live site)
-  if (window.AFP_TEST === true) window.AFPRebalanceTest = { BASKETS, manaFor, pctBps, batchesOf: plan => batches(plan), set: (from, rows) => { FROM = from; ROWS = rows; }, legsFor: a => legsFor(a), problems: () => problems(), go: () => go(), paintSafety: () => paintSafety(), label: id => label(id), addAddress: () => addAddress(), options: (s, o) => options(s, o), parseShare, shareLink, mine, useBasket: k => useBasket(k), saveCurrent: () => saveCurrent(), drift: () => drift(), validMix, driftTable, rows: () => ROWS };
+  if (window.AFP_TEST === true) window.AFPRebalanceTest = { BASKETS, manaFor, pctBps, batchesOf: plan => batches(plan), set: (from, rows) => { FROM = from; ROWS = rows; }, legsFor: a => legsFor(a), problems: () => problems(), go: () => go(), paintSafety: () => paintSafety(), label: id => label(id), addAddress: () => addAddress(), options: (s, o) => options(s, o), parseShare, shareLink, mine, useBasket: k => useBasket(k), saveCurrent: () => saveCurrent(), drift: () => drift(), validMix, driftTable, rows: () => ROWS, balanceRest, typePct, setLock, splitEven, restClick };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();
