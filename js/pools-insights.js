@@ -207,29 +207,13 @@
     const day = d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
     return d.getHours() || d.getMinutes() ? `${day} ${d.toLocaleTimeString(undefined, { hour: 'numeric' })}` : day;
   }
-  // The bot's own trades as markers on the chart (js/bottrades.js; its on-chain history, re-read at most once a minute)
-  let BOTT = { at: 0, list: [] };
-  async function botTrades() {
-    if (!window.BotTrades || typeof utils === 'undefined') return [];
-    if (Date.now() - BOTT.at > 60e3) { BOTT = { at: Date.now(), list: BOTT.list }; try { BOTT.list = await window.BotTrades.recent((m, q) => A().provider.call(m, q), utils.encodeBase58, 200); } catch (e) { BOTT.at = 0; } }
-    return BOTT.list;
-  }
-  // bot trades per candle on the chart now shown (time -> { n, net }), for the hover legend
-  let BOTC = new Map();
-  function botMarkers(list, m, ia, ib, first, last) {
-    const where = m ? { pool: m.id } : { pool: A().CONTRACT, pair: [ia, ib] };
-    BOTC = new Map(window.BotTrades.perCandle(list, where, tf, first, last).map(c => [c.time, c]));
-    return window.BotTrades.markers(list, where, tf, first, last);
-  }
-  const escT = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   function legend(param) {
     const { fmt } = A();
     const c = param && param.time ? param.seriesData.get(candles) : LAST;
     const v = param && param.time ? param.seriesData.get(volume) : null;
     if (!c) { $('chLegend').innerHTML = ''; return; }
     const d = x => fmt(x, x < 1 ? 8 : 4);
-    $('chLegend').innerHTML = `O <b>${d(c.open)}</b>H <b>${d(c.high)}</b>L <b>${d(c.low)}</b>C <b class="${c.close >= c.open ? 'up' : 'down'}">${d(c.close)}</b>${v ? `Vol <b>${fmt(v.value, 2)}</b>` : ''}`
-      + (param && param.time && BOTC.has(param.time) && window.BotTrades ? `<span class="botLeg">${escT(window.BotTrades.legendText(BOTC.get(param.time)))}</span>` : '');
+    $('chLegend').innerHTML = `O <b>${d(c.open)}</b>H <b>${d(c.high)}</b>L <b>${d(c.low)}</b>C <b class="${c.close >= c.open ? 'up' : 'down'}">${d(c.close)}</b>${v ? `Vol <b>${fmt(v.value, 2)}</b>` : ''}`;
   }
   function paintDrawings() {
     for (const o of drawnObjs) { try { o.kind === 'h' ? candles.removePriceLine(o.obj) : chart.removeSeries(o.obj); } catch (e) {} }
@@ -277,7 +261,7 @@
     ensureChart();
     if (key !== SHOWN) {
       // a different chart: clear the old one first, so one pool's candles never show under another's name
-      candles.setData([]); candles.setMarkers([]); BOTC = new Map(); volume.setData([]); priceLine.setData([]); LAST = null; legend(null); drawn = false;
+      candles.setData([]); volume.setData([]); priceLine.setData([]); LAST = null; legend(null); drawn = false;
       NOTE = 'Loading price history…'; renderNote();
     }
     let rows = [];
@@ -345,9 +329,7 @@
       warn.hidden = !(depth > 0 && depth < window.KoinPrice.SHALLOW_USD);
       if (!warn.hidden) warn.textContent = `Heads-up: this KoinDX pool holds only about $${Math.round(depth).toLocaleString('en-US')}, so small trades move its price a lot.` + (src && src.id !== m.id ? ` The KOIN price at the top of the page comes from ${src.label}, the deepest KOIN/stablecoin pool.` : '');
     }
-    // the bot's own trades in this pool, after the candles (the chart never waits for them)
-    if (data.length) botTrades().then(list => { if (SHOWN === key && candles) candles.setMarkers(botMarkers(list, m, ia, ib, data[0].time, data[data.length - 1].time)); }).catch(() => {});
-    else candles.setMarkers([]);
+    // (no bot-trade marks on the chart: Carl, 2026-12-03, they clutter it; the bot page lists the bot's trades)
   }
 
   document.addEventListener('DOMContentLoaded', () => {
