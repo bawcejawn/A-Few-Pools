@@ -754,6 +754,15 @@ class Bot {
       try { await this.feeCheck(usdOfWith(await priceBook())); } catch (e) { this.log('fee check failed: ' + e.message); }
       try { await this.aggCheck(); } catch (e) { this.log('aggregator fee check failed: ' + e.message); }
     }, 5 * 60e3);
+    // the pool upgrade watch runs even while the bot is paused (it only reads)
+    this.upgradeOkAt = Date.now();
+    const uw = () => this.upgradeWatch().then(() => { this.upgradeOkAt = Date.now(); }).catch(e => {
+      this.logEvery('upgrade-watch', 3600e3, 'upgrade watch check failed (will retry): ' + e.message);
+      // a watch that can't read the chain for an hour must not fail silently
+      if (Date.now() - this.upgradeOkAt > 3600e3) this.notifier.send('alert', 'upgrade-watch-broken', 'Pool upgrade watch is NOT working', `The bot could not check the pool contract for upgrades for over an hour (last error: ${String(e.message).slice(0, 200)}). Check the bot window and its internet connection.`, 6 * 3600e3).catch(() => {});
+    });
+    setTimeout(uw, 20e3);
+    setInterval(uw, Math.max(1, Number((this.cfg.upgradeWatch || {}).everyMin ?? 5)) * 60e3);
     const beat = () => this.heartbeat().catch(e => this.log('heartbeat failed: ' + e.message));
     setTimeout(beat, 15e3);
     setInterval(beat, (this.cfg.heartbeatMin ?? 30) * 60e3);
@@ -827,6 +836,66 @@ class Bot {
     this.log(`CLAIMED owner fees from ${pools.length} pools (~$${usd.toFixed(2)})`, { tx: tx.id });
     if (f.compound !== false) await this.compound(op, pools).catch(e => this.log('compound skipped: ' + e.message));
     return { usd, pools: pools.length };
+  }
+
+  // ---- Pool upgrade watch (AB-005) ----
+  // Every few minutes (also while paused, and in paper mode: it only reads) the bot checks the pool contract for
+  // anything that could change its code: a new or cancelled upgrade announcement (get_upgrade), a
+  // pool.upgrade_event / pool.upgrade_delay_event in the contract's history (catches an announce and cancel that
+  // both happen between two checks), and a new code hash or permission flags. Each change emails the owner once.
+  // The very first check emails "upgrade watch is on" with the current hash, so the owner sees the alert works.
+  upgradeFile() { return path.join(this.dataDir, 'upgrade-watch.json'); }
+  async upgradeWatch() {
+    const c = this.cfg.upgradeWatch || {};
+    const contract = (this.cfg.ownPools || {}).contract;
+    if (c.enabled === false || !contract || !this.chain.upgradeState) return;
+    let s = null; try { s = JSON.parse(fs.readFileSync(this.upgradeFile(), 'utf8')); } catch (e) {}
+    if (!s || typeof s !== 'object' || s.contract !== contract) s = { contract };
+    const when = ms => { const n = Number(ms); return n > 0 ? new Date(n).toLocaleString('en-US', { timeZone: c.timeZone || 'America/New_York', dateStyle: 'medium', timeStyle: 'short' }) + ` (${new Date(n).toISOString()})` : '-'; };
+    const st = await this.chain.upgradeState(contract);
+    const alerts = [];
+    const panel = 'https://afewpools.com/#pools';
+    if (!s.started) {
+      alerts.push({ key: 'start', title: 'Pool upgrade watch is ON',
+        body: `The bot now checks pool contract \`${contract}\` every ${c.everyMin ?? 5} minutes and emails you about any upgrade announcement, cancellation, or code change.\n\n` +
+          `Code hash now: \`${st.hash || 'unknown'}\`\nPermissions: ${st.flags || 'unknown'}\n` +
+          (st.announcedAt !== '0' ? `\n**An upgrade is announced right now** (at ${when(st.announcedAt)}; upload allowed ${when(st.allowedFrom)} to ${when(st.allowedUntil)}). If that wasn't you, cancel it in the Owner panel: ${panel}` : 'No upgrade is announced.') });
+    } else {
+      if (st.announcedAt !== s.announcedAt) {
+        if (st.announcedAt !== '0') alerts.push({ key: 'ann:' + st.announcedAt, title: 'ALERT: pool upgrade ANNOUNCED',
+          body: `An upgrade of pool contract \`${contract}\` was announced at ${when(st.announcedAt)}. New code can be uploaded from ${when(st.allowedFrom)} until ${when(st.allowedUntil)}.\n\n**If you did not do this, cancel it now** in the Owner panel (${panel}) and keep the contract key offline.` });
+        else alerts.push({ key: 'cancel:' + s.announcedAt, title: 'Pool upgrade announcement cancelled', body: `The upgrade announcement of pool contract \`${contract}\` (made ${when(s.announcedAt)}) is now cancelled.` });
+      }
+      if (st.hash && s.hash && st.hash !== s.hash) alerts.push({ key: 'hash:' + st.hash, title: 'ALERT: pool contract CODE CHANGED',
+        body: `The code of pool contract \`${contract}\` changed.\n\nOld hash: \`${s.hash}\`\nNew hash: \`${st.hash}\`\nPermissions: ${st.flags}\n\n**If you did not upload this, stop using the pool and check it now.**` });
+      else if (st.flags && s.flags && st.flags !== s.flags) alerts.push({ key: 'flags:' + st.flags, title: 'ALERT: pool contract permissions changed',
+        body: `The permission flags of pool contract \`${contract}\` changed.\n\nBefore: ${s.flags}\nNow: ${st.flags}` });
+    }
+    // events in the contract's history since the last check
+    const h = await this.chain.upgradeEvents(contract, s.seq ?? null);
+    s.seen = Array.isArray(s.seen) ? s.seen.slice(-50) : [];
+    for (const e of h.events) {
+      const key = `ev:${e.tx}:${e.name}`;
+      if (s.seen.includes(key)) continue;
+      s.seen.push(key);
+      const a = e.args || {};
+      if (e.name === 'upload_contract') alerts.push({ key, title: 'ALERT: new code UPLOADED to the pool contract', body: `Transaction ${e.tx} uploaded new code to pool contract \`${contract}\`.\n\n**If you did not do this, stop using the pool and check it now.**` });
+      else if (e.name === 'pool.upgrade_delay_event') alerts.push({ key, title: 'Pool upgrade delay switched ON', body: `The 48-hour upgrade delay of pool contract \`${contract}\` is now on (transaction ${e.tx}).` });
+      else if (a.cancelled) alerts.push({ key, title: 'Pool upgrade announcement cancelled (on chain)', body: `Transaction ${e.tx} cancelled the upgrade announcement of pool contract \`${contract}\`.` });
+      else alerts.push({ key, title: 'ALERT: pool upgrade ANNOUNCED (on chain)', body: `Transaction ${e.tx} announced an upgrade of pool contract \`${contract}\` at ${when(a.announced_at)}; upload allowed ${when(a.allowed_from)} to ${when(a.allowed_until)}.\n\n**If you did not do this, cancel it now** in the Owner panel (${panel}).` });
+    }
+    // the same announcement seen both ways (state and event) is one email
+    const sent = new Set();
+    for (const al of alerts) {
+      const dedupe = al.title.replace(/ \(on chain\)$/, '');
+      if (sent.has(dedupe)) continue; sent.add(dedupe);
+      this.log(`UPGRADE WATCH: ${al.title}`);
+      this.record({ kind: 'upgrade-watch', title: al.title, contract });
+      await this.notifier.send('alert', 'upgrade:' + al.key, al.title, al.body, 0).catch(e => this.log('upgrade alert email failed: ' + e.message));
+    }
+    Object.assign(s, { started: true, announcedAt: st.announcedAt, hash: st.hash || s.hash || '', flags: st.flags || s.flags || '', seq: h.next, checkedAt: Date.now() });
+    try { fs.writeFileSync(this.upgradeFile(), JSON.stringify(s)); } catch (e) {}
+    return alerts.length;
   }
 
   // ---- Aggregator fees ----

@@ -144,3 +144,5 @@ After you've looked at the first live trades, send the rest of the KOIN to the b
 | `loops.includeUnlisted` | false | Route through unlisted tokens too (live: only with the Bot Guard on) |
 | `fees.claimUsd` | 1 | Claim owner fees once they're worth this |
 | `fees.liquidityWallet` | | Where reinvested LP shares go |
+| `upgradeWatch.enabled` | true | Email you when the pool contract gets an upgrade announcement or cancellation, the 48-hour delay is switched on, new code is uploaded, or its code hash or permissions change (also while the bot is paused). The first check after starting sends "Pool upgrade watch is ON" so you know the emails work. If it can't check for over an hour it emails "Pool upgrade watch is NOT working" |
+| `upgradeWatch.everyMin` | 5 | How often it checks |

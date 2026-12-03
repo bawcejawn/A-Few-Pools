@@ -193,6 +193,57 @@ function makeChain(rpcUrls, verifyUrls = []) {
       const { operation } = await poolC(contract).functions.add_liquidity(args, { onlyOperation: true });
       return operation;
     },
+    // ---- pool upgrade watch (read-only) ----
+    // the announced upgrade (get_upgrade) plus the contract's code hash and permission flags
+    async upgradeState(contract, publicUrls = ['https://api.koinos.io', 'https://api.koinosblocks.com']) {
+      const { result: u } = await poolC(contract).functions.get_upgrade();
+      let meta = null;
+      const pub = this._pub || (this._pub = resilient(new Provider(publicUrls), 2));
+      for (const prov of [provider, pub]) {
+        try { const r = await prov.invokeGetContractMetadata(contract); if (r && r.value) { meta = r.value; break; } } catch (e) {}
+        for (const m of ['contract_meta_store.get_contract_meta', 'chain.get_contract_meta']) {
+          try { const r = await prov.call(m, { contract_id: contract }); if (r && r.meta) { meta = r.meta; break; } } catch (e) {}
+        }
+        if (meta) break;
+      }
+      const hex = h => (!h ? '' : /^0x/i.test(String(h)) ? String(h).slice(2) : Buffer.from(String(h).replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('hex')).toLowerCase().replace(/^1220/, '');
+      return {
+        announcedAt: String((u && u.announced_at) || '0'), allowedFrom: String((u && u.allowed_from) || '0'), allowedUntil: String((u && u.allowed_until) || '0'),
+        hash: meta ? hex(meta.hash) : '',
+        flags: meta ? ['authorizes_call_contract', 'authorizes_transaction_application', 'authorizes_upload_contract'].map(k => `${k.replace('authorizes_', '')}=${!!meta[k]}`).join(' ') : '',
+      };
+    },
+    // upgrade-related events of the pool contract, from its history after `seq` (null: just return where history
+    // ends now). Not irreversible on purpose: an alert should be early (a forked-out one only means a false alarm).
+    async upgradeEvents(contract, seq, historyUrls = ['https://api.koinos.io', 'https://api.koinosblocks.com']) {
+      const hist = this._uhist || (this._uhist = resilient(new Provider(historyUrls), 2));
+      const pc = poolC(contract);
+      if (seq == null) {
+        const r = await hist.call('account_history.get_account_history', { address: contract, limit: 1, ascending: false, irreversible: false });
+        const v = ((r && r.values) || [])[0];
+        return { events: [], next: v ? Number(v.seq_num || 0) + 1 : 0 };
+      }
+      const events = []; let next = seq;
+      for (let page = 0; page < 10; page++) {
+        const r = await hist.call('account_history.get_account_history', { address: contract, seq_num: String(next), limit: 500, ascending: true, irreversible: false });
+        const vals = (r && r.values) || [];
+        for (const v of vals) {
+          const t = v.trx; if (!t || !t.receipt) continue;
+          // new code uploaded to the contract (that transaction lands in its history too)
+          for (const o of ((t.transaction && t.transaction.operations) || [])) {
+            if (o.upload_contract && o.upload_contract.contract_id === contract && !t.receipt.reverted) events.push({ name: 'upload_contract', tx: t.transaction.id, seq: Number(v.seq_num || 0), args: {} });
+          }
+          for (const e of (t.receipt.events || [])) {
+            if (e.source !== contract || !/^pool\.(upgrade_event|upgrade_delay_event)$/.test(e.name)) continue;
+            let args = {}; try { args = (await pc.decodeEvent(e)).args || {}; } catch (err) {}
+            events.push({ name: e.name, tx: t.transaction && t.transaction.id, seq: Number(v.seq_num || 0), args });
+          }
+        }
+        if (vals.length) next = Number(vals[vals.length - 1].seq_num || 0) + 1;
+        if (vals.length < 500) break;
+      }
+      return { events, next };
+    },
     async feeSettings(contract) { return (await poolC(contract).functions.get_fee_settings()).result || {}; },
     // ---- Bot Guard (koinosbox SmartWalletAllowance on the bot's own address) ----
     // One allowance per spend in THIS transaction: exactly this token, only its transfer, only when called by
