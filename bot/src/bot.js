@@ -224,10 +224,10 @@ class Bot {
     return m;
   }
   // The 1:1 groups that hold right now: a group counts only while KoinDX's own prices for all its tokens are known
-  // and within loops.pegBandPct (default 1%) of each other. If one stablecoin loses its peg (or a price is missing),
+  // and within loops.pegBandPct (default 10%, Carl's choice 2026-12-03: loops keep closing gaps in a normal depeg and stop only when one coin falls far enough that its bridge may be broken) of each other. If one stablecoin loses its peg (or a price is missing),
   // loops must end in the token they started from, so the bot never keeps buying the weaker one as if it were equal.
   pegEquiv(pairs) {
-    const band = Number(this.cfg.loops.pegBandPct ?? 1) / 100;
+    const band = Number(this.cfg.loops.pegBandPct ?? PEG_BAND_PCT) / 100;
     const best = new Map();
     for (const p of pairs || []) for (const [id, r] of [[p.t0, p.r0], [p.t1, p.r1]]) {
       if (!(r > 0) || !(p.usd > 0)) continue;
@@ -1282,6 +1282,7 @@ function readKey(cfg) {
 const TRANSFER_EP = 0x27f576ca; // token.transfer
 const AGG_MAX_TOKENS = 20;        // most different fee tokens waiting at once
 const AGG_UNPRICED_DAYS = 7;    // a fee token with no price at all for this long stops being tracked
+const PEG_BAND_PCT = 10; // default loops.pegBandPct
 const AGG_MIN_CONVERT_KOIN = 20; // default aggFees.minConvertKoin: several times one conversion's mana (4-9 KOIN)
 // token arguments and events, read with the token ABI (koilib) and accepted only when they re-encode to the very
 // same bytes. A hand-rolled reader once disagreed with the token's own reader (unknown fields, 65-bit numbers), so

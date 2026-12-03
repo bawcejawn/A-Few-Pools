@@ -39,16 +39,19 @@ function loopBot(usdcKoin, over = {}) {
 }
 const crossEnd = l => l.end && l.end !== l.start;
 
-test('peg band: inside 1% the two stablecoins are one group; outside it, or with no price, they are not', () => {
+test('peg band: inside 10% (the default) the two stablecoins are one group; outside it, or with no price, they are not', () => {
   const inside = loopBot(20150);  // vUSDC $1.0075: 0.75% apart
+  assert.ok(!Bot.pegHolds(loopBot(20300, { pegBandPct: 1 }).scan.peg, { start: VUSDT, end: VUSDC }), 'a tighter band is a setting');
   assert.ok(Bot.pegHolds(inside.scan.peg, { start: VUSDT, end: VUSDC }));
-  const outside = loopBot(22000); // vUSDC $1.10: 10% apart (vUSDT has lost its peg against it)
+  assert.ok(Bot.pegHolds(loopBot(21000).scan.peg, { start: VUSDT, end: VUSDC }), 'a 5% depeg: loops keep closing the gap');
+  assert.ok(Bot.pegHolds(loopBot(21900).scan.peg, { start: VUSDT, end: VUSDC }), '9.5% apart: still inside');
+  const outside = loopBot(23000); // vUSDC $1.15: 15% apart (vUSDT has lost its peg against it, maybe a broken bridge)
   assert.ok(!Bot.pegHolds(outside.scan.peg, { start: VUSDT, end: VUSDC }));
   assert.ok(!Bot.pegHolds(outside.scan.peg, { start: VUSDC, end: VUSDT }));
   assert.ok(Bot.pegHolds(outside.scan.peg, { start: VUSDT, end: VUSDT }), 'a loop back to its own start token is always fine');
   const noPrice = loopBot(20000); noPrice.scan.peg = noPrice.pegEquiv([pairs(20000)[0]]);
   assert.ok(!Bot.pegHolds(noPrice.scan.peg, { start: VUSDT, end: VUSDC }), 'missing price: fail closed');
-  const wide = loopBot(22000, { pegBandPct: 15 });
+  const wide = loopBot(23000, { pegBandPct: 20 });
   assert.ok(Bot.pegHolds(wide.scan.peg, { start: VUSDT, end: VUSDC }), 'the band is a setting (loops.pegBandPct)');
 });
 
