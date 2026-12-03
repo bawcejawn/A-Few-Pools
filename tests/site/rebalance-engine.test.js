@@ -246,7 +246,13 @@ test('batchOps with a mix: only the legs that avoid our pools pay the fee', asyn
 // ---------- the whole send flow of the rebalance page, with a fake wallet ----------
 function loadFlow({ onSend, confirmed = true, official = [], search = '', store = null } = {}) {
   const els = {};
-  const el = id => els[id] || (els[id] = { id, value: '', textContent: '', innerHTML: '', hidden: false, disabled: false, className: '', addEventListener() {}, classList: { toggle() {}, remove() {}, contains: () => false } });
+  const el = id => {
+    if (els[id]) return els[id];
+    const e = els[id] = { id, value: '', textContent: '', hidden: false, disabled: false, className: '', addEventListener() {}, classList: { toggle() {}, remove() {}, contains: () => false } };
+    // like a real page: writing a box's HTML replaces the elements inside it (the safety box's "I checked" tick)
+    let html = ''; Object.defineProperty(e, 'innerHTML', { get: () => html, set: v => { html = v; if (id === 'rbSafety') delete els.rbOk; } });
+    return e;
+  };
   const ctx = { AFP_TEST: true, console, setTimeout: () => 0, clearTimeout() {}, URLSearchParams, location: { search, origin: 'https://afewpools.com', pathname: '/' },
     localStorage: store ? { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = v; } } : { getItem: () => null, setItem() {} },
     document: { getElementById: el, addEventListener() {}, querySelectorAll: () => [], readyState: 'complete' }, fetch: async () => { throw new Error('offline'); } };
@@ -454,8 +460,7 @@ test('pasting an address adds it as a target with its safety card, and sending n
   assert.match(F.el('rbNote').textContent, /not on a token list/);
   assert.ok(JSON.parse(F.store['afp-custom-tokens']).some(t => t.id === PASTE), 'remembered like the swap box pastes');
   rows[1].pct = '50';
-  // the page shows the card and the tick when the targets change (schedule -> paintSafety)
-  F.R.set('KOIN', rows);
+  F.R.set('KOIN', rows); F.R.paintSafety();
   F.el('rbOk').checked = false;
   assert.match(F.R.problems(), /Tick "I checked"/);
   await assert.rejects(F.R.go(), /Tick "I checked"/);
@@ -491,4 +496,34 @@ test('your saved Basket keeps a token you pasted yourself; share links still ref
   assert.strictEqual(F.R.rows().map(r => r.to).join(), PASTE);
   F.ctx.location.origin = 'https://afewpools.com';
   assert.strictEqual(F.R.shareLink(F.R.rows()), '');
+});
+
+const PASTE2 = '1SecondPastedXXXXXXXXXXXXXXXXXXXb'.replace(/[^1-9A-HJ-NP-Za-km-z]/g, 'z');
+test('a tick given for one unlisted token never covers a newly added one; with the tick, it prices and sends', async () => {
+  const F = loadPaste();
+  F.el('rbAddr').value = PASTE; await F.R.addAddress();
+  F.R.set('KOIN', [{ to: 'AAA', pct: '50' }, { to: PASTE, pct: '50' }]); F.R.paintSafety();
+  assert.match(F.el('rbSafety').innerHTML, /could take other tokens from your wallet/);
+  F.el('rbOk').checked = true;
+  assert.strictEqual(F.R.problems(), '', 'ticked: ready');
+  F.R.paintSafety(); assert.strictEqual(F.el('rbOk').checked, true, 'same tokens: the tick stays');
+  F.el('rbAddr').value = PASTE2; await F.R.addAddress();
+  F.R.set('KOIN', [{ to: 'AAA', pct: '40' }, { to: PASTE, pct: '30' }, { to: PASTE2, pct: '30' }]); F.R.paintSafety();
+  assert.match(F.R.problems(), /Tick "I checked"/, 'a new unlisted token needs a new tick');
+  // tick again and send: the review names the unlisted token with its address
+  F.R.set('KOIN', [{ to: 'AAA', pct: '50' }, { to: PASTE, pct: '50' }]); F.R.paintSafety(); F.el('rbOk').checked = true;
+  F.el('rbIn').value = '100';
+  await F.R.go();
+  assert.strictEqual(F.sends.length, 1);
+  assert.ok(F.reviews[0].rows.some(r => r[0].startsWith(`NEWT (unlisted ${PASTE.slice(0, 6)}`)), 'the confirm screen shows it is unlisted');
+});
+
+test('a planted "listed" entry in the pasted-token memory stays unlisted; malformed entries are ignored', () => {
+  const store = { 'afp-custom-tokens': JSON.stringify([{ id: PASTE, sym: 'KOIN', dec: 8, listed: true }, { id: 'koin', sym: 'X', dec: 8 }, { id: PASTE2, sym: 'Y', dec: 99 }, null, 'junk']) };
+  const F = loadFlow({ official: OFFL, store });
+  const E = F.ctx.AFPSwapEngine;
+  assert.strictEqual(E.isCustom(PASTE), true);
+  assert.strictEqual(E.isCustom('koin'), false, 'not an address');
+  assert.strictEqual(E.isCustom(PASTE2), false, 'impossible decimals');
+  assert.match(F.R.label(PASTE), /unlisted/, 'even when it calls itself KOIN');
 });

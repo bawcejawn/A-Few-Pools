@@ -36,6 +36,8 @@
     const pasted = E().tokens().filter(t => !t.listed && !isOff(t.id) && E().isCustom(t.id));
     return { off, rest, pasted };
   }
+  // a target's name on every summary: an unlisted token also shows its address, since it can call itself anything
+  const label = id => { const t = tok(id); return isOff(id) || t.listed ? t.sym : `${t.sym} (unlisted ${id.slice(0, 6)}…${id.slice(-4)})`; };
   const isPasted = id => !isOff(id) && !E().tok(id).listed && E().isCustom(id);
   function options(sel, { targets = true } = {}) {
     const { off, rest, pasted } = choices();
@@ -46,8 +48,11 @@
   }
   // a pasted target: look it up on chain and add it as a new row (or fill the last empty row)
   async function addAddress() {
+    if (BUSY) return;
     if (ROWS.length >= MAX_TARGETS) return say(`Up to ${MAX_TARGETS} targets.`);
     const t = await E().addCustom($('rbAddr').value);
+    if (BUSY) return; // a rebalance started while the token was being looked up: leave the locked panel alone
+    if (ROWS.length >= MAX_TARGETS) return say(`Up to ${MAX_TARGETS} targets.`);
     if (ROWS.some(r => r.to === t.id)) return say(`${t.sym} is already a target.`);
     ROWS.push({ to: t.id, pct: '' }); $('rbAddr').value = '';
     clearBasket(); paintRows(); schedule();
@@ -62,7 +67,7 @@
     safetyKey = ids.join();
     let h = ''; try { h = ids.length ? E().safetyHtml(ids) : ''; } catch (e) { h = ''; }
     box.hidden = !ids.length;
-    box.innerHTML = ids.length ? h + `<label class="rbOkL"><input type="checkbox" id="rbOk"> I checked ${ids.length > 1 ? 'these addresses' : 'this address'} myself. Anyone can create a token with any name.</label>` : '';
+    box.innerHTML = ids.length ? h + `<label class="rbOkL"><input type="checkbox" id="rbOk"> I checked ${ids.length > 1 ? 'these addresses' : 'this address'} myself and trust ${ids.length > 1 ? 'these contracts' : 'this contract'}. Anyone can create a token with any name, and an unlisted token's own code runs inside the transaction you sign: a malicious one could take other tokens from your wallet.</label>` : '';
     const ok = $('rbOk'); if (ok) ok.onchange = () => schedule();
   }
   // ---------- your own Baskets (this browser only) and share links (official tokens only) ----------
@@ -228,13 +233,13 @@
     let usdIn = usdOf(P.from, P.amt), usdOut = 0, priced = !!usdIn, fee = 0n;
     const rows = P.legs.map(l => {
       const t = tok(l.to);
-      if (l.keep) { const u = usdOf(l.to, l.amt); usdOut += u; priced = priced && !!u; return `<tr><td><b>${esc(t.sym)}</b></td><td>${l.pct / 100}%</td><td>${fmtAmt(l.amt, P.from)}</td><td colspan="3" class="mute">Kept as is, no swap</td></tr>`; }
-      if (!l.r) { priced = false; return `<tr><td><b>${esc(t.sym)}</b></td><td>${l.pct / 100}%</td><td>${fmtAmt(l.amt, P.from)}</td><td colspan="3" class="warn">No route for this amount right now</td></tr>`; }
+      if (l.keep) { const u = usdOf(l.to, l.amt); usdOut += u; priced = priced && !!u; return `<tr><td><b>${esc(label(l.to))}</b></td><td>${l.pct / 100}%</td><td>${fmtAmt(l.amt, P.from)}</td><td colspan="3" class="mute">Kept as is, no swap</td></tr>`; }
+      if (!l.r) { priced = false; return `<tr><td><b>${esc(label(l.to))}</b></td><td>${l.pct / 100}%</td><td>${fmtAmt(l.amt, P.from)}</td><td colspan="3" class="warn">No route for this amount right now</td></tr>`; }
       if (l.r.fee) fee += l.r.fee.feeIn;
       const u = usdOf(l.to, l.r.out); usdOut += u; priced = priced && !!u;
       const imp = impactOf(l);
       const route = l.r.parts.map(p => E().routeText(p.route)).join(' + '); // routeText is already escaped (symbols) with the tags removed
-      return `<tr><td><b>${esc(t.sym)}</b></td><td>${l.pct / 100}%</td><td>${fmtAmt(l.amt, P.from)}</td><td>${fmtAmt(l.r.out, l.to)}<small class="mute"> at least ${fmtAmt(l.r.out * k / 10000n, l.to)}</small></td><td class="${imp > 5 ? 'warn' : ''}">${A().fmt(imp, 2)}%</td><td class="rbRoute">${route}</td></tr>`;
+      return `<tr><td><b>${esc(label(l.to))}</b></td><td>${l.pct / 100}%</td><td>${fmtAmt(l.amt, P.from)}</td><td>${fmtAmt(l.r.out, l.to)}<small class="mute"> at least ${fmtAmt(l.r.out * k / 10000n, l.to)}</small></td><td class="${imp > 5 ? 'warn' : ''}">${A().fmt(imp, 2)}%</td><td class="rbRoute">${route}</td></tr>`;
     }).join('');
     $('rbPlan').innerHTML = `<table><thead><tr><th>Token</th><th>Share</th><th>You put in</th><th>You get about</th><th>Price impact</th><th>Route</th></tr></thead><tbody>${rows}</tbody></table>`;
     const nTx = P.batches.length, mana = P.batches.reduce((s, b) => s + manaOf(b), 0), have = A().W && A().W.address ? A().W.mana : null;
@@ -278,7 +283,7 @@
     PLAN = { amt, from: from, legs, batches: bs }; paintPlan();
     const fee = legs.reduce((s, l) => s + (l.r && l.r.fee ? l.r.fee.feeIn : 0n), 0n);
     const rows = [['You put in', `${fmtAmt(amt, from)} ${tok(from).sym}`]];
-    for (const l of legs) rows.push([`${tok(l.to).sym} (${l.pct / 100}%)`, l.keep ? `${fmtAmt(l.amt, from)} kept` : `about ${fmtAmt(l.r.out, l.to)}, at least ${fmtAmt(l.r.out * k() / 10000n, l.to)}`]);
+    for (const l of legs) rows.push([`${label(l.to)} (${l.pct / 100}%)`, l.keep ? `${fmtAmt(l.amt, from)} kept` : `about ${fmtAmt(l.r.out, l.to)}, at least ${fmtAmt(l.r.out * k() / 10000n, l.to)}`]);
     rows.push(['Aggregator fee', fee > 0n ? `${fmtAmt(fee, from)} ${tok(from).sym} (0.1%)` : 'Waived', fee > 0n ? '' : 'up']);
     rows.push(['Transactions to sign', String(bs.length)], ['Mana it may use', `about ${A().fmt(bs.reduce((s, b) => s + manaOf(b), 0), 1)} KOIN`]);
     const ok = await A().review({
@@ -391,6 +396,6 @@
   }
   const clearBasket = () => document.querySelectorAll('#rbBaskets button[data-b]').forEach(x => x.classList.remove('on'));
   // test hooks only (AB-039: never on the live site)
-  if (window.AFP_TEST === true) window.AFPRebalanceTest = { BASKETS, manaFor, pctBps, batchesOf: plan => batches(plan), set: (from, rows) => { FROM = from; ROWS = rows; }, legsFor: a => legsFor(a), problems: () => problems(), go: () => go(), addAddress: () => addAddress(), options: (s, o) => options(s, o), parseShare, shareLink, mine, useBasket: k => useBasket(k), saveCurrent: () => saveCurrent(), drift: () => drift(), validMix, driftTable, rows: () => ROWS };
+  if (window.AFP_TEST === true) window.AFPRebalanceTest = { BASKETS, manaFor, pctBps, batchesOf: plan => batches(plan), set: (from, rows) => { FROM = from; ROWS = rows; }, legsFor: a => legsFor(a), problems: () => problems(), go: () => go(), paintSafety: () => paintSafety(), label: id => label(id), addAddress: () => addAddress(), options: (s, o) => options(s, o), parseShare, shareLink, mine, useBasket: k => useBasket(k), saveCurrent: () => saveCurrent(), drift: () => drift(), validMix, driftTable, rows: () => ROWS };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();
