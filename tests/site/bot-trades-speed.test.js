@@ -211,7 +211,7 @@ test('a trade whose time is never found stops being looked up after 3 tries', as
 });
 
 test('the page scripts load the new bottrades.js (cache stamp bumped)', () => {
-  for (const f of ['index.html', 'bot.html']) {
+  for (const f of ['bot.html']) { // the pools page no longer loads it: no bot marks on the charts (Carl, 2026-12-03)
     const m = fs.readFileSync(path.join(ROOT, f), 'utf8').match(/js\/bottrades\.js\?v=(\d+)/);
     assert.ok(m && m[1] >= '202612031900', f + ' still loads the old bottrades.js');
   }

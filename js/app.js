@@ -3,7 +3,8 @@
 // Nothing here signs, sends or reads a wallet; it only arranges the page.
 (() => {
   const here = (location.pathname.split('/').pop() || 'index.html').toLowerCase();
-  const onHome = here === 'index.html' || here === '';
+  // the home page's Rebalance view (js/views.js) is its own page: the phone tab bar links leave it for the Pools view
+  const onHome = (here === 'index.html' || here === '') && window.AFP_VIEW !== 'rebalance';
   const mq = q => (window.matchMedia ? window.matchMedia(q) : { matches: false });
   const phone = mq('(max-width: 760px)');
   const standalone = () => mq('(display-mode: standalone)').matches || navigator.standalone === true;
