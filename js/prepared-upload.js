@@ -84,6 +84,62 @@
     const tx = errors.length ? null : { id: rebuilt.id, header: rebuilt.header, operations: JSON.parse(JSON.stringify(original.operations)), signatures: [...signed.signatures] };
     return { ok: errors.length === 0, errors, direct, tx };
   }
-  const api = { checkPrepared, checkSigned };
+  // Owner page "Send prepared Baskets setup": a file made by contracts/baskets/deploy.js (deploy). It must hold exactly
+  // two operations, rebuilt here from scratch and compared as text: the upload of the code in the file (its fingerprint
+  // shown to the owner) with the call and upload flags on, and initialize with the connected owner, the official vUSDT,
+  // the site's fee wallet and Carl's settings. want: { owner, feeTo, payToken, settings, nonce, chainId, rebuildId,
+  // expectedOps (async (contract, bytecodeB64) -> the two operations as the page builds them) }.
+  async function checkPreparedBaskets(text, want) {
+    const errors = [], no = m => errors.push(m);
+    let f = null; try { f = JSON.parse(text); } catch (e) {}
+    const tx = f && f.transaction;
+    if (!tx || !tx.header || !Array.isArray(tx.operations) || !tx.id || f.what !== 'baskets-deploy') return { ok: false, errors: ['This is not a Baskets setup file from contracts/baskets/deploy.js.'] };
+    const s = want.settings || {};
+    if (!/^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(f.contract || '') || f.contract === want.owner) no('The file does not name a separate contract address.');
+    if (f.owner !== want.owner || tx.header.payer !== want.owner) no('This file is for another owner, or paid by another wallet, not the connected owner wallet.');
+    if (tx.header.payee && tx.header.payee !== want.owner) no('This file uses another wallet\'s transaction count.');
+    if (f.fee_to !== want.feeTo) no('Payments would go to ' + String(f.fee_to).slice(0, 40) + ', not the site\'s fee wallet.');
+    if (f.pay_token !== want.payToken) no('The pay token is not the official vUSDT.');
+    if (f.price_per_week !== s.price_per_week || f.max_active !== s.max_active || f.request_fee !== s.request_fee) no('The price, the number at once or the request fee is not what you chose.');
+    if (want.chainId && tx.header.chain_id !== want.chainId) no('This file is for another network.');
+    if (want.nonce && tx.header.nonce !== want.nonce) no('This file is out of date (the owner wallet sent something since it was made). Run the deploy.js command again for a fresh file.');
+    if (!tx.header.chain_id || !tx.header.rc_limit || !tx.header.nonce) no('The file\'s header is incomplete.');
+    if (!Array.isArray(tx.signatures) || tx.signatures.length !== 1) no('The file must carry exactly one signature (the contract key\'s).');
+    let sha = '';
+    const u = tx.operations.length === 2 && tx.operations[0].upload_contract;
+    if (!u) no('The file must hold exactly the code upload and the initialize call, nothing else.');
+    else {
+      try { sha = await sha256Hex(fromB64url(u.bytecode)); } catch (e) { no('The code in the file can not be read.'); }
+      if (sha && sha !== f.wasm_sha256) no('The code does not match the fingerprint the file names.');
+      let same = false;
+      try { same = JSON.stringify(await want.expectedOps(f.contract, u.bytecode)) === JSON.stringify(tx.operations); } catch (e) {}
+      if (!same) no('The operations are not exactly the upload (call and upload flags on) and initialize with your wallet, vUSDT, the fee wallet and your settings.');
+    }
+    if (!errors.length) {
+      if (typeof want.rebuildId !== 'function') no('This page can not check the file.');
+      else { try { if ((await want.rebuildId(tx)) !== tx.id) no('The transaction id does not match the operations in the file.'); } catch (e) { no('The file\'s transaction can not be read.'); } }
+    }
+    const n = v => (Number(v || 0) / 1e8).toString();
+    const rows = [
+      ['New Baskets contract', String(f.contract || '')],
+      ['Paid by (owner wallet)', String(tx.header.payer || '')],
+      ['Code fingerprint', sha || '?'],
+      ['Payments go to', String(f.fee_to || '')],
+      ['Price', n(f.price_per_week) + ' vUSDT a week, request fee ' + n(f.request_fee) + ' vUSDT, up to ' + Number(f.max_active || 0) + ' at once'],
+      ['Most mana it may use', (Number(tx.header.rc_limit || 0) / 1e8).toFixed(2) + ' KOIN'],
+      ['Transaction id', String(tx.id).slice(0, 18) + '…'],
+    ];
+    return { ok: errors.length === 0, errors, tx, sha, rows, file: f };
+  }
+  // The two operations of the Baskets set-up, written exactly as contracts/baskets/deploy.js makes them with koilib
+  // (deploy() needs a signer, so the upload is written out here; the test compares both). init: initialize's arguments.
+  async function basketsSetupOps(Contract, abi, contract, bytecodeB64, init) {
+    const c = new Contract({ id: contract, abi: JSON.parse(JSON.stringify(abi)) });
+    return JSON.parse(JSON.stringify([
+      { upload_contract: { contract_id: contract, bytecode: String(bytecodeB64), abi: JSON.stringify(abi), authorizes_call_contract: true, authorizes_upload_contract: true } },
+      (await c.functions.initialize(init, { onlyOperation: true })).operation,
+    ]));
+  }
+  const api = { checkPrepared, checkSigned, checkPreparedBaskets, basketsSetupOps };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.AFPPrepared = api;
 })(typeof window !== 'undefined' ? window : globalThis);

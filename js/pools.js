@@ -489,6 +489,55 @@
       throw e;
     } finally { W.busy = false; renderAll(); }
   }
+  // Baskets contract set-up (one time): contracts/baskets/deploy.js prepares ONE transaction (upload + initialize, paid by
+  // the owner wallet, signed by the new contract key). The page rebuilds both operations itself and refuses the file
+  // unless they match exactly: the owner wallet, the official vUSDT, the site's fee wallet (CFG.feeTo, Carl's choice
+  // 3 Dec 2026) and Carl's settings (10 vUSDT a week, 50 at once, 1 vUSDT request fee).
+  const BASKETS_SETTINGS = { price_per_week: '1000000000', max_active: 50, request_fee: '100000000' };
+  const basketsOps = (contract, bytecodeB64) => window.AFPPrepared.basketsSetupOps(Contract, window.BASKETS_ABI, contract, bytecodeB64,
+    { owner: W.address, pay_token: window.OFFICIAL_TOKENS.koinos.find(t => t.sym === 'vUSDT').id, fee_to: CFG.feeTo, ...BASKETS_SETTINGS });
+  async function doSendBaskets(fileObj) {
+    if (!W.address || W.address !== OWNER) throw new Error('Connect the owner wallet first.');
+    if (viaKV(W.address) || viaWC(W.address)) throw new Error('Sending the Baskets setup needs the Kondor browser wallet (KOIN Vault and phone wallets can not add a signature to it).');
+    if (W.busy) throw new Error('Another transaction is still in progress.');
+    if (!window.BASKETS_ABI) throw new Error('This page could not load the Baskets contract description. Reload and try again.');
+    if (fileObj.size > 2e6) throw new Error('That file is too big to be a Baskets setup file.');
+    const [nonce, chainId] = await Promise.all([provider.getNextNonce(W.address), provider.getChainId()]);
+    const r = await window.AFPPrepared.checkPreparedBaskets(await fileObj.text(), { owner: W.address, feeTo: CFG.feeTo, payToken: window.OFFICIAL_TOKENS.koinos.find(t => t.sym === 'vUSDT').id, settings: BASKETS_SETTINGS, nonce, chainId, rebuildId, expectedOps: basketsOps });
+    if (!r.ok) throw new Error('Not sent. ' + r.errors.join(' '));
+    if (!(await review({ title: 'Set up the Baskets contract', intro: 'This uploads the Baskets contract and sets it up in one transaction. Compare the fingerprint with the one Claude gave you in chat: every character must match.', rows: r.rows, warn: 'Only send a file Claude gave you. If anything looks different, press Cancel.' }))) return;
+    if (!(window.TermsGate && await window.TermsGate.beforeSend())) throw new Error('You need to agree to the Terms of Use before sending a transaction.');
+    W.busy = true; renderAll();
+    try {
+      const tx = JSON.parse(JSON.stringify(r.tx)), id = tx.id;
+      toast('Check the Kondor popup to review and sign.', 'info', 8000);
+      const maxRc = await provider.getAccountRc(W.address).catch(() => 0);
+      if (!(Number(maxRc) > 0)) throw new Error('Could not read the owner wallet\'s mana from the node. Nothing was sent. Try again in a minute.');
+      const abis = { ...plainAbis, [r.file.contract]: JSON.parse(JSON.stringify(window.BASKETS_ABI)) };
+      const signed = await kondor.getSigner(W.address).signTransaction(tx, abis);
+      const c = await window.AFPPrepared.checkSigned(signed, r.tx, { rebuildTx, maxRc });
+      if (!c.ok) throw new Error('The transaction changed while signing. Nothing was sent. ' + c.errors.join(' '));
+      if (!c.direct) {
+        // Kondor re-made the header (new id): the contract key must sign that final id. Save it for deploy.js send.
+        const name = 'baskets-deploy-tx-signed.json';
+        const blob = new Blob([JSON.stringify({ ...r.file, signed_by_owner: new Date().toISOString(), transaction: c.tx })], { type: 'application/json' });
+        const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
+        setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 5000);
+        logAct({ t: Date.now(), label: 'Signed Baskets setup saved (not sent)', id: signed.id, status: 'saved' });
+        toast(`Signed and saved as ${name} in your Downloads (NOT sent yet). Now run the deploy.js send command Claude gave you.`, 'ok', 30000);
+        return;
+      }
+      const { receipt } = await provider.sendTransaction(c.tx, true);
+      logAct({ t: Date.now(), label: 'Send Baskets setup', id, status: 'sent' });
+      if (receipt && receipt.reverted) { logAct({ id, status: 'reverted' }); throw new Error('The chain refused it (reverted). Nothing was set up. Send Claude this message.'); }
+      try { await provider.wait(id, 'byBlock', 60000); logAct({ id, status: 'confirmed' }); toast('Sent. Now run the deploy.js confirm command Claude gave you.', 'ok', 15000); }
+      catch (e) { logAct({ id, status: 'sent (not yet confirmed)' }); toast('Sent. Run the deploy.js confirm command in a minute.', 'info', 15000); }
+    } catch (e) {
+      const msg = String(e && e.message || e);
+      if (/reject|denied|cancel/i.test(msg)) throw new Error('You rejected the transaction in Kondor. Nothing was sent.');
+      throw e;
+    } finally { W.busy = false; renderAll(); }
+  }
   function renderFees() {
     renderFeeSettings(); renderV2();
     const rows = POOLS.filter(p => p.ofA || p.ofB);
@@ -1161,6 +1210,8 @@
     $('hoAccept').onclick = guarded(doAcceptOwner);
     $('upSend').onclick = () => { $('upFile').value = ''; $('upFile').click(); };
     $('upFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(doSendPrepared)(f); };
+    $('bkSend').onclick = () => { $('bkFile').value = ''; $('bkFile').click(); };
+    $('bkFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(doSendBaskets)(f); };
     $('feeBody').onclick = e => { const b = e.target.closest('[data-claim]'); if (b) guarded(doClaim)(b.dataset.claim); };
     let saved = null; try { saved = localStorage.getItem('kc-wallet'); } catch (e) {}
     if (saved) W.address = saved;

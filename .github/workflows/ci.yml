@@ -97,8 +97,8 @@ jobs:
         working-directory: integration
         timeout-minutes: 10
         env: { KEEP_NODE: '1' }
-      - name: Baskets contract test (deploy with overrides on, save, sponsor, approve, refuse, withdraw, upload gate)
-        run: node baskets.js
+      - name: Baskets contract test (set up with deploy.js as on upload day, save, sponsor, approve, refuse, withdraw, upload gate)
+        run: (cd ../contracts/baskets && npm ci --ignore-scripts --no-audit --no-fund --silent) && node baskets.js
         working-directory: integration
         timeout-minutes: 10
         env: { KEEP_NODE: '1' }

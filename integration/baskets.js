@@ -1,6 +1,7 @@
 // Baskets contract (contracts/baskets) on a REAL local Koinos chain, left running by run.js (KEEP_NODE=1).
-// Deploys it the way mainnet will be deployed: ONE upload with authorizes_call_contract + authorizes_upload_contract
-// on, then initialize in a transaction signed by the contract key. Checks: a wallet saves and deletes its own Baskets;
+// Sets it up exactly the way mainnet will be: contracts/baskets/deploy.js prepares ONE owner-paid transaction (upload with
+// authorizes_call_contract + authorizes_upload_contract on, then initialize), the owner signs, deploy.js send adds the
+// contract key's signature, deploy.js confirm checks it. Checks: a wallet saves and deletes its own Baskets;
 // a sponsor pays (approve + request, like a swap): the weekly payment is held and the request fee goes to fee_to at
 // once; the owner approves (payment to fee_to, Basket shown) or refuses (weekly payment refunded, fee kept); the sponsor
 // withdraws (weekly payment refunded); a stranger can't decide; the contract
@@ -9,6 +10,17 @@ const fs = require('fs');
 const path = require('path');
 const { Provider, Signer, Contract, Transaction } = require('koilib');
 const { LocalKoinos } = require('@roamin/local-koinos');
+const os = require('os');
+const { execFile } = require('child_process');
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'afp-baskets-'));
+const KEYFILE = path.join(TMP, 'baskets-contract.key');
+// async on purpose: this process produces the chain's blocks, so it must never block while deploy.js waits
+const deployJs = (...args) => new Promise(ok => {
+  console.log(`\n$ node deploy.js ${args.join(' ')}`);
+  execFile(process.execPath, ['deploy.js', ...args], { cwd: path.join(__dirname, '..', 'contracts', 'baskets'), env: { ...process.env, BASKETS_KEY: KEYFILE, TX_DIR: TMP, PAY_TOKEN: JSON.parse(fs.readFileSync(path.join(__dirname, 'deploy.json'), 'utf8')).tokens.tUSDT } }, (err, stdout, stderr) => {
+    const out = String(stdout) + String(stderr); process.stdout.write(out.split('\n').map(l => '  | ' + l).join('\n') + '\n'); ok({ code: err ? err.code || 1 : 0, out });
+  });
+});
 
 const D = JSON.parse(fs.readFileSync(path.join(__dirname, 'deploy.json'), 'utf8'));
 const provider = new Provider([D.rpc]);
@@ -44,12 +56,37 @@ async function main() {
   const key = Signer.fromSeed('a-few-pools-baskets-test-' + Date.now()); key.provider = provider;
   await send(owner, [[tok(D.koin, owner).functions.transfer, { from: owner.address, to: key.address, value: (5000n * E8).toString() }]]);
   const C = s => new Contract({ id: key.address, abi: ABI, provider, signer: s });
-  const dep = new Contract({ id: key.address, abi: ABI, provider, signer: key, bytecode: WASM });
-  const up = await dep.deploy({ abi: JSON.stringify(ABI), authorizesCallContract: true, authorizesTransactionApplication: false, authorizesUploadContract: true, rcLimit: await rcOf(key) });
-  await up.transaction.wait('byBlock', 60000);
-  await send(key, [[C(key).functions.initialize, { owner: owner.address, pay_token: PAY, fee_to: feeTo, price_per_week: PRICE.toString(), max_active: 50, request_fee: FEE.toString() }]], await rcOf(key));
+  // set up exactly as on upload day: contracts/baskets/deploy.js prepares ONE transaction (upload + initialize, paid by
+  // the owner wallet, signed by the contract key); the owner signs it the way Kondor does (it re-makes the header with its
+  // own mana limit, so the id changes); deploy.js send checks it and adds the contract key's signature; confirm checks it
+  fs.writeFileSync(KEYFILE, key.getPrivateKey('wif', true), { mode: 0o600 });
+  const dj = await deployJs('deploy', owner.address, feeTo, D.rpc);
+  check('deploy.js deploy prepares the set-up file', dj.code === 0 && fs.existsSync(path.join(TMP, 'baskets-deploy-tx.json')), dj.out.slice(-200));
+  const f = JSON.parse(fs.readFileSync(path.join(TMP, 'baskets-deploy-tx.json'), 'utf8'));
+  const ft = f.transaction;
+  check('the file is paid by the owner, two operations, signed by the contract key only', ft.header.payer === owner.address && ft.operations.length === 2 && ft.signatures.length === 1);
+  // the Owner page rebuilds the two operations itself: they must be exactly deploy.js's
+  const { basketsSetupOps } = require('../js/prepared-upload.js');
+  const pageOps = await basketsSetupOps(Contract, ABI, key.address, ft.operations[0].upload_contract.bytecode, { owner: owner.address, pay_token: PAY, fee_to: feeTo, price_per_week: PRICE.toString(), max_active: 50, request_fee: FEE.toString() });
+  check('the Owner page builds the same operations as deploy.js', JSON.stringify(pageOps) === JSON.stringify(ft.operations));
+  const kondorTx = await Transaction.prepareTransaction({ header: { chain_id: ft.header.chain_id, rc_limit: String(BigInt(ft.header.rc_limit) - 1000n), nonce: ft.header.nonce, payer: ft.header.payer }, operations: ft.operations });
+  await owner.signTransaction(kondorTx);
+  const signedFile = path.join(TMP, 'baskets-deploy-tx-signed.json');
+  fs.writeFileSync(signedFile, JSON.stringify({ ...f, transaction: kondorTx }));
+  const badFile = path.join(TMP, 'baskets-bad-signed.json');
+  const badTx = await Transaction.prepareTransaction({ header: { ...kondorTx.header }, operations: [ft.operations[0]] });
+  await owner.signTransaction(badTx);
+  fs.writeFileSync(badFile, JSON.stringify({ ...f, transaction: badTx }));
+  const bad = await deployJs('send', badFile, D.rpc);
+  check('deploy.js send refuses a file with an operation missing', bad.code !== 0 && /Nothing was sent/.test(bad.out));
+  const sent = await deployJs('send', signedFile, D.rpc);
+  check('deploy.js send adds the contract key and sends it', sent.code === 0 && /Sent\./.test(sent.out), sent.out.slice(-200));
+  const conf = await deployJs('confirm', signedFile, D.rpc);
+  check('deploy.js confirm: settings match (code check where the node can show it)', /CONFIRMED|INCONCLUSIVE/.test(conf.out) && !/FAIL/.test(conf.out), conf.out.slice(-300));
   const st = (await C(owner).functions.get_settings()).result || {};
-  check('deployed with the overrides on and initialized by the contract key', st.owner === owner.address && st.price_per_week === PRICE.toString() && st.max_active === 50 && st.request_fee === FEE.toString(), st);
+  check('deployed with the overrides on and initialized in the same transaction', st.owner === owner.address && st.fee_to === feeTo && st.pay_token === PAY && st.price_per_week === PRICE.toString() && st.max_active === 50 && st.request_fee === FEE.toString(), st);
+  const again = await deployJs('deploy', owner.address, feeTo, D.rpc);
+  check('deploy.js deploy refuses an address that already has code', again.code !== 0 && /already code/.test(again.out));
   await expectFail('initialize a second time is refused', () => send(key, [[C(key).functions.initialize, { owner: stranger.address, pay_token: PAY, fee_to: stranger.address, price_per_week: '1', max_active: 1, request_fee: '0' }]], '500000000'));
 
   // saved Baskets

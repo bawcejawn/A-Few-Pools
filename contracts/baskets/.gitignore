@@ -10,3 +10,4 @@ build/release/*
 !build/baskets-abi.json
 ci-*.json
 *.key
+baskets-deploy-tx*.json
