@@ -21,6 +21,10 @@ test('emergency exit: this wallet, this pool, the held token is one of the pair,
   assert.match(f, /op\(pool, 'exit_liquidity', \{ from: W\.address, token_a: T\[s\.p\.A\]\.id, token_b: T\[s\.p\.B\]\.id, shares: s\.shares\.toString\(\), min_a: s\.minA\.toString\(\), min_b: s\.minB\.toString\(\), hold_token: T\[hold\]\.id \}\)/);
   assert.ok(f.indexOf('await review(') < f.indexOf("'exit_liquidity'"));
 });
+test('emergency exit: no token preselected; the button stays off until one of the pair is chosen', () => {
+  assert.match(js, /'<option value="">Choose…<\/option>' \+ want\.map/);
+  assert.match(js, /\$\('rExit'\)\.disabled = !s\.shares \|\| W\.busy \|\| !want\.includes\(hold\.value\)/);
+});
 test('claim: only to the connected wallet, reviewed first', () => {
   const f = fnOf('doClaimBalance');
   assert.match(f, /op\(pool, 'claim_balance', \{ token: T\[x\]\.id, account: W\.address, to: W\.address \}\)/);
@@ -29,7 +33,8 @@ test('claim: only to the connected wallet, reviewed first', () => {
 test('recorded amounts are escaped and refreshed with the page', () => {
   assert.match(js, /\$\('rClaimBody'\)\.innerHTML = c\.map\(\(\[x, v\]\) => `<tr><td>\$\{esc\(/);
   assert.match(js, /function renderAll\(\) \{[^\n]*renderClaim\(\)/);
-  assert.match(js, /await loadClaimables\(\)/);
+  assert.match(js, /Promise\.allSettled\(\[[^\]]*loadClaimables\(\)\]\)/);
+  assert.match(js, /W\.claimFor === W\.address \? Object\.entries/);
   const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
   for (const id of ['rExit', 'rHold', 'rClaimBody', 'rClaimBox']) assert.match(html, new RegExp(`id="${id}"`));
 });

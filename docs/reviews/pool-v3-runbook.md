@@ -24,10 +24,13 @@ Pool contract: `17JXKTCKbhAemkUnU7414frEXBj2X6DebR`.
    `node deploy.js preflight 17JXKTCKbhAemkUnU7414frEXBj2X6DebR https://api.koinos.io`
    It must end with `PREFLIGHT OK` (live code v2, no pool SHORT, enough owner-wallet mana for 2 uploads). Otherwise stop.
 2. Stop the bot: `stop-bot.bat`.
-3. Owner panel on afewpools.com: **Announce upgrade**, sign in Kondor.
+3. Owner panel on afewpools.com: **Announce upgrade**, sign in Kondor. This opens a 24-hour upload window: do steps 4-9
+   within it.
 4. Plug in the USB stick: `$env:POOL_KEY="E:\pool-contract.key"` (your drive letter), then
    `node deploy.js upgrade 17JXKTCKbhAemkUnU7414frEXBj2X6DebR https://api.koinos.io --yes`
    It prints `Prepared (NOT sent)` and a code fingerprint. Compare it with the one Claude gives you in chat.
+   **Do not use the owner wallet for anything else until step 5 is done**: any other owner transaction makes the file
+   out of date (nothing bad happens, the page just refuses it and you repeat step 4).
 5. Owner panel: **Send prepared upgrade**, choose `C:\dev\pool-testnet\contracts\pool\upgrade-tx.json`. The page must show
    the pool contract, your owner wallet as payer, the same fingerprint and "call, upload, transaction on". Press
    **Confirm in Kondor** and approve. (If the page says the file is out of date, repeat step 4.)
@@ -38,7 +41,8 @@ Pool contract: `17JXKTCKbhAemkUnU7414frEXBj2X6DebR`.
    **Send prepared upgrade** with `reupload-tx.json`; `node deploy.js confirm reupload-tx.json https://api.koinos.io`
    (`CONFIRMED`); **Cancel upgrade**.
 10. **Unplug the USB stick.** `Remove-Item Env:POOL_KEY`.
-11. Merge the v3 PR, then the Terms 1.6 PR, when Claude says so. Wait about 2 minutes, open afewpools.com: the
+11. Merge the Terms 1.6 PR first, then the v3 PR right after, when Claude says so (so the exit button never goes live
+    under the old Terms). Wait about 2 minutes, open afewpools.com: the
     "Remove" tab shows "Emergency exit".
 12. `node deploy.js status 17JXKTCKbhAemkUnU7414frEXBj2X6DebR https://api.koinos.io`, then start the bot (`resume-bot.bat`).
     Send Claude the outputs of steps 1, 4, 6, 8, 9 and 12.

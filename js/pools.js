@@ -574,9 +574,10 @@
     go.textContent = !W.address ? 'Connect wallet' : s.p.mine ? 'Remove liquidity' : 'You have no shares here';
     // AB-031 emergency exit: pick the frozen token of this pool (kept as a claimable balance, never called)
     const hold = $('rHold'), cur = hold.value, want = [s.p.A, s.p.B];
-    if (hold.dataset.pair !== want.join('/')) { hold.innerHTML = want.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join(''); hold.dataset.pair = want.join('/'); }
+    // no token is preselected: the owner of the shares must choose the frozen one
+    if (hold.dataset.pair !== want.join('/')) { hold.innerHTML = '<option value="">Choose…</option>' + want.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join(''); hold.dataset.pair = want.join('/'); }
     else if (want.includes(cur)) hold.value = cur;
-    $('rExit').disabled = !s.shares || W.busy;
+    $('rExit').disabled = !s.shares || W.busy || !want.includes(hold.value);
   }
   // AB-031: withdraw one token now, keep the frozen one recorded for this wallet (claim_balance later)
   async function doExit() {
@@ -588,21 +589,23 @@
     await send([await op(pool, 'exit_liquidity', { from: W.address, token_a: T[s.p.A].id, token_b: T[s.p.B].id, shares: s.shares.toString(), min_a: s.minA.toString(), min_b: s.minB.toString(), hold_token: T[hold].id })], `Emergency exit ${s.p.A}/${s.p.B}`);
   }
   // amounts recorded for this wallet by an emergency exit, per pool token (empty while the contract is older than v3)
+  let CLAIM_SKIP_UNTIL = 0; // the contract has no get_claimable (older than v3): ask again in 10 minutes, not every refresh
   async function loadClaimables() {
-    if (!W.address || !pool) return;
+    if (!W.address || !pool || Date.now() < CLAIM_SKIP_UNTIL) return;
     const addr = W.address, syms = [...new Set(POOLS.flatMap(p => [p.A, p.B]))].filter(x => T[x]);
     const rows = await Promise.all(syms.map(async x => { try { return [x, big((await pool.functions.get_claimable({ token: T[x].id, account: addr })).result?.value)]; } catch (e) { return [x, null]; } }));
     if (W.address !== addr) return;
-    W.claim = Object.fromEntries(rows.filter(([, v]) => v != null && v > 0n));
+    if (rows.length && rows.every(([, v]) => v == null)) CLAIM_SKIP_UNTIL = Date.now() + 600000;
+    W.claim = Object.fromEntries(rows.filter(([, v]) => v != null && v > 0n)); W.claimFor = addr;
   }
   function renderClaim() {
-    const c = W.address ? Object.entries(W.claim || {}) : [];
+    const c = W.address && W.claimFor === W.address ? Object.entries(W.claim || {}) : []; // never another account's list
     $('rClaimBox').hidden = !c.length;
     $('rClaimBody').innerHTML = c.map(([x, v]) => `<tr><td>${esc(fmt(fromRaw(v, T[x].dec), 8))} ${esc(x)}</td><td><button class="btn small" data-claimbal="${esc(x)}" ${W.busy ? 'disabled' : ''}>Claim</button></td></tr>`).join('');
   }
   async function doClaimBalance(x) {
     if (!(await ensureConnected())) return;
-    const v = (W.claim || {})[x]; if (!T[x] || !v) throw new Error('Nothing recorded for you in that token.');
+    const v = W.claimFor === W.address ? (W.claim || {})[x] : 0n; if (!T[x] || !v) throw new Error('Nothing recorded for you in that token.');
     if (!(await review({ title: `Claim your recorded ${x}`, intro: `Sends the ${x} recorded for you by an emergency exit to this wallet. If ${x} still can't be moved, the claim fails and the amount stays recorded.`, rows: [['Amount', `${fmt(fromRaw(v, T[x].dec), 8)} ${x}`], ['To', short(W.address)]] }))) return;
     await send([await op(pool, 'claim_balance', { token: T[x].id, account: W.address, to: W.address })], `Claim recorded ${x}`);
   }
@@ -969,8 +972,7 @@
   function renderAll() { renderWallet(); renderPools(); fillSelects(); renderAdd(); renderRem(); renderClaim(); renderFees(); try { paintStats(); } catch (e) { console.warn('stats', e); } if (window.AFP) for (const f of window.AFP.onRefresh) { try { f(); } catch (e) { console.warn(e); } } }
   async function refresh() {
     // independent: one slow or failed read (price, owner, pools, balances) must not stop the others
-    const [px, , , ] = await Promise.allSettled([koinUsd(), loadOwner(), loadPools(), loadBalances()]).then(r => { r.forEach(x => x.status === 'rejected' && console.warn(x.reason)); return r; });
-    await loadClaimables().catch(e => console.warn('claimable', e)); // after the pools: it reads their tokens
+    const [px, , , ] = await Promise.allSettled([koinUsd(), loadOwner(), loadPools(), loadBalances(), loadClaimables()]).then(r => { r.forEach(x => x.status === 'rejected' && console.warn(x.reason)); return r; });
     if (px.status === 'fulfilled' && px.value) KOIN_USD = px.value;
     $('sKoin').textContent = KOIN_USD ? '$' + KOIN_USD.toFixed(4) : '—';
     renderAll();
