@@ -237,7 +237,8 @@ function ghFake(commits, files) {
     return files[sha] === undefined ? { ok: false, status: 404 } : { ok: true, text: async () => files[sha] };
   };
 }
-const ghCommit = (sha, login, verified = true) => ({ sha, author: login ? { login } : null, commit: { verification: { verified } } });
+// like a real edit on github.com: committed (signed) by GitHub's web-flow (AB-024 also checks the committer)
+const ghCommit = (sha, login, verified = true, committer = 'web-flow') => ({ sha, author: login ? { login } : null, committer: committer ? { login: committer } : null, commit: { verification: { verified } } });
 
 test('remote pause: starts paused until the pause file is read; only the owner\'s verified edits count', async () => {
   const { RemotePause } = require('../src/guard');
