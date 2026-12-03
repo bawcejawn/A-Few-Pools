@@ -112,7 +112,7 @@
     return out;
   }
   // for the routing tests only: never exposed on the live site (AB-039); the tests set window.AFP_TEST
-  if (window.AFP_TEST === true) window.AFPSwapTest = { paths, addTok, setPools: p => { POOLS = p; }, best: (...a) => best(...a), quoteWithFee: (...a) => quoteWithFee(...a) }; // for the routing tests only
+  if (window.AFP_TEST === true) window.AFPSwapTest = { paths, addTok, setPools: p => { POOLS = p; }, best: (...a) => best(...a), quoteWithFee: (...a) => quoteWithFee(...a), safetyHtml: ids => safetyHtml(ids) }; // for the routing tests only
   // rough: price on the last known reserves only (no chain reads). Used to show an estimate at once while the live
   // quote loads; a rough quote is never used to build a transaction.
   async function best(from, to, amt, { rough = false } = {}) {
@@ -262,6 +262,24 @@
         <span>Minimum you get</span><b>${fmtAmt(min, TO)} ${esc(tok(TO).sym)}</b>`;
       r.impact = impact;
     } else $('sInfo').innerHTML = '';
+    renderSafety();
+  }
+
+  // safety card (js/token-safety.js) for a pay/get token that is not on the official list. Display only: it never
+  // changes the route, amounts, fee or transaction. Our own pools with no known price (usd fallback 1e6) don't count as depth.
+  function safetyHtml(ids) {
+    const S = window.AFPSafety, isOff = id => !!(window.OFFICIAL_TOKENS && window.OFFICIAL_TOKENS.isOfficial('koinos', id));
+    if (!S) return '';
+    return ids.filter(Boolean).filter((v, i, a) => a.indexOf(v) === i)
+      .map(id => S.card({ sym: tok(id).sym, id, official: isOff(id), listed: !!tok(id).listed }, POOLS.filter(p => p.t.includes(id) && !(p.venue === 'own' && p.usd === 1e6))))
+      .filter(Boolean)
+      .map(c => `<div class="safety ${c.level === 'danger' ? 'danger' : 'caution'}"><b>Check ${esc(c.sym)} before you trade</b><span class="addrS">${esc(c.id)}</span>
+      <ul>${c.lines.map(l => `<li class="${l.bad ? 'down' : 'up'}">${esc(l.text)}</li>`).join('')}</ul></div>`).join('');
+  }
+  function renderSafety() {
+    const box = $('sSafety'); if (!box) return;
+    try { const h = safetyHtml([FROM, TO]); box.hidden = !h; box.innerHTML = h; }
+    catch (e) { console.warn('safety card', e); box.hidden = true; }
   }
 
   // one swap per venue run along a route; each route gets its own minimum

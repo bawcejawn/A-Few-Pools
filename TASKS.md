@@ -27,7 +27,7 @@ Lane tags say which chat/lane should do it: [COORD] coordinator, [SEC] security 
 
 ## Features (Carl's picks 2026-12-03; plan in the ideas doc, Phase 1 = page-only quick wins)
 - [x] F50 [SITE] Buy buttons on Explorer, Holders and Tokens.
-- [ ] F29 [SITE] Safety card for unknown tokens.
+- [x] F29 [SITE] Safety card for unknown tokens.
 - [ ] F24 [SITE] Guided first swap.
 - [ ] F28 [SITE] Learn pages (KOIN, VHP, pools, mana).
 - [ ] F9 [SITE] "Max size under 1% impact" line in the swap box (small version).
