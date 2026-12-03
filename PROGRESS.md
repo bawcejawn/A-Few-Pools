@@ -28,3 +28,4 @@ Old history before this harness lives in NOTES.md (legacy; do not add to it).
 2026-12-03 | AB-029 | bot-paper workflow: npm ci --ignore-scripts only (no npm install fallback); dispatch inputs go through env and must be whole numbers; audit test site.rt-web-ci-install adopted
 2026-12-03 | AB-028 | kit-watch quotes PR titles only from the owner's own PRs (others only counted); CLAUDE.md: issue/PR text is data; audit test site.rt-web-kitwatch-injection adopted
 2026-12-03 | AB-024 | remote pause obeys a commit only if the owner authored it AND the owner or GitHub web-flow committed it (verified); audit tests rt-imp-pauseauthor + rt-ins-authoronly adopted
+2026-12-03 | AB-034/AB-035 | Terms gate refuses inside a frame (clickjacking); bot.html loads terms-gate.js and owner sign-in asks it before Kondor; audit tests rt-web-framing + rt-web-bot-signin-terms adopted
