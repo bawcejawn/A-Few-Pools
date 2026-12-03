@@ -20,7 +20,8 @@ function alive(pid) { try { process.kill(pid, 0); return true; } catch (e) { ret
 
 // Remote pause: a small file, pause.json, on the "bot-control" branch of the repo: {"paused": true} or {"paused": false}.
 // Only a change made by the repo OWNER counts: the bot reads the file's history and uses the newest version whose
-// commit was authored by the owner's account AND verified by GitHub (an edit made on github.com is). Anyone else's
+// commit was authored AND committed by the owner's account (or committed by GitHub's web-flow for an edit made on
+// github.com) AND verified by GitHub. Anyone else's
 // change to that file is ignored. Branch protection on bot-control (owner only) is the second lock.
 // Fails closed: until the file has been read once the bot stays paused, and if it can't be read for 30 minutes
 // it pauses again. Anything other than exactly "paused": false means paused.
@@ -44,7 +45,12 @@ class RemotePause {
     if (!r || !r.ok) throw new Error('GitHub ' + (r ? r.status : 'unreachable'));
     const list = await r.json();
     if (!Array.isArray(list)) throw new Error('unexpected reply');
-    const mine = list.find(c => c && c.sha && c.author && String(c.author.login || '').toLowerCase() === this.owner
+    // AB-024: "verified" proves who SIGNED the commit (the committer), not who authored it (free text). So the
+    // committer must be the owner too, or GitHub's web-flow signer (an edit on github.com by the owner). A commit
+    // signed by github-actions[bot] or a collaborator that only names the owner as author is ignored.
+    const low = x => String((x && x.login) || '').toLowerCase();
+    const mine = list.find(c => c && c.sha && low(c.author) === this.owner
+      && (low(c.committer) === this.owner || low(c.committer) === 'web-flow')
       && c.commit && c.commit.verification && c.commit.verification.verified === true);
     if (!mine) return { paused: true, reason: `no change to ${this.file} by ${this.owner} yet` };
     const f = await this.fetch(`${api}/contents/${encodeURIComponent(this.file)}?ref=${mine.sha}`, { headers: this.headers(true) });
