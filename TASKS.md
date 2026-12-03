@@ -26,6 +26,7 @@ Lane tags say which chat/lane should do it: [COORD] coordinator, [SEC] security 
 - [ ] T4.x [COORD] Product backlog from NOTES.md goals: ask Carl to rank (more KOIN/VHP edge, USDC/ETH/BTC via Vortex, a ~1% fee pool, KoinosScan listing, phone wallet polish, next bot step). Create tasks from his ranking.
 
 ## Ideas (anything noticed mid-task goes here; not yet approved work)
+- pools.js loadCache: re-clean cached extra-token symbols from browser storage before they reach the page (reviewer note on AB-039; no current exploit).
 - [x] (T1.3, RED) Stale dated NOTES.md pointers in CLAUDE.md and kit-watch.yml, and the outdated "Ethereum tab hidden" line: fixed on branch claude/fix-stale-notes-pointers (PR for Carl to merge); tests/site/doc-pointers.test.js now blocks dated pointers (L-001).
 
 - (T2.2 review) With `vhp.enabled: false`, mana is still held for VHP buys that can never happen (vhpManaReserve ignores vhp.enabled), which pauses fee claims and fee conversion for nothing. Small bot fix + test (RED).
