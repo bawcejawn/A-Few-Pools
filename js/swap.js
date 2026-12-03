@@ -20,7 +20,8 @@
   // ---------- tokens ----------
   const TOK = new Map(); // id -> {id, sym, name, dec, logo, listed}
   const addTok = t => { const id = normId(t.id); const cur = TOK.get(id); TOK.set(id, Object.assign({ listed: false }, cur || {}, t, { id })); return TOK.get(id); };
-  const custom = () => { try { return JSON.parse(localStorage.getItem('afp-custom-tokens') || '[]'); } catch (e) { return []; } };
+  // tokens pasted by address, remembered in this browser: only well-formed entries (a real address, sane decimals)
+  const custom = () => { let l = []; try { l = JSON.parse(localStorage.getItem('afp-custom-tokens') || '[]'); } catch (e) {} return (Array.isArray(l) ? l : []).filter(t => t && typeof t.id === 'string' && /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(t.id) && Number.isInteger(+t.dec) && +t.dec >= 0 && +t.dec <= 18).map(t => ({ id: t.id, sym: String(t.sym || 'TOKEN').replace(/[^\w.-]/g, '').slice(0, 12) || 'TOKEN', name: String(t.name || '').slice(0, 40), dec: +t.dec })); };
   // KoinDX's token list is requested as soon as this script loads, alongside KoinDX's pool list (not after it)
   const TOKLIST = (async () => (await (await fetch('https://tokens.koindx.com/mainnet.json')).json()).tokens || [])();
   TOKLIST.catch(() => {});
@@ -412,6 +413,21 @@
       }
       return { ops, leftovers, feeIn };
     },
+    // a token the user pasted by address (Rebalance target): looked up on chain, kept as NOT listed, so the router
+    // never passes through it (middleOk) and the page shows its safety card; remembered like the swap box's pastes
+    addCustom: async id => {
+      id = String(id || '').trim();
+      if (!/^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(id)) throw new Error('That is not a Koinos token address.');
+      if (TOK.has(id)) return tok(id);
+      const t = await A().lookupToken(id);
+      if (!Number.isInteger(+t.dec) || +t.dec < 0 || +t.dec > 18) throw new Error(`${t.sym} reports ${t.dec} decimals, which no real token uses. It was not added.`);
+      addTok({ id: t.id, sym: t.sym, name: t.name, dec: t.dec, listed: false });
+      try { const c = custom().filter(x => x.id !== t.id); c.push({ id: t.id, sym: t.sym, name: t.name, dec: t.dec }); localStorage.setItem('afp-custom-tokens', JSON.stringify(c.slice(-30))); } catch (e) {}
+      buildPools();
+      return tok(t.id);
+    },
+    isCustom: id => custom().some(x => x.id === id),
+    safetyHtml: ids => safetyHtml(ids),
     segCount: r => (r ? r.parts.reduce((n, p) => n + segments(p.route, p.amt, 0n, null).length, 0) : 0),
     balance: id => balance(id),
     fresh: () => { liveCache.clear(); },
@@ -543,7 +559,7 @@
     $('sOut').readOnly = false; $('sOut').setAttribute('inputmode', 'decimal'); $('sOut').setAttribute('autocomplete', 'off');
     $('sOut').addEventListener('input', () => { EDIT = 'out'; clearTimeout(timer); timer = setTimeout(solveIn, 400); });
     $('sFlip').onclick = () => { if (!TO) return; [FROM, TO] = [TO, FROM]; $('sIn').value = ''; schedule(); render(); };
-    $('sMax').onclick = async () => { const b = await balance(FROM); if (b == null) return; let x = b; if (FROM === KOIN) { const m = A().toRaw(Math.max(0, A().W.mana - 1.5)); if (m < x) x = m; } $('sIn').value = String(A().fromRaw(x, tok(FROM).dec)); schedule(); render(); };
+    $('sMax').onclick = async () => { const b = await balance(FROM); if (b == null) return; let x = b; if (FROM === KOIN) { const m = A().toRaw(Math.max(0, (Number(A().W.mana) || 0) - (A().MANA_KEEP || 5)).toFixed(8)); if (m < x) x = m; } $('sIn').value = String(A().fromRaw(x, tok(FROM).dec)); schedule(); render(); };
     $('sGo').onclick = () => A().guarded(doSwap)();
     const hook = () => { if (window.AFP) { A().afterSend = () => { $('sIn').value = ''; BAL = {}; render(); }; A().onSlip = render; A().onRefresh.push(() => { BAL = {}; render(); }); } else setTimeout(hook, 300); };
     hook();
