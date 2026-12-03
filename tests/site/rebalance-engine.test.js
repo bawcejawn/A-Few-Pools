@@ -244,10 +244,11 @@ test('batchOps with a mix: only the legs that avoid our pools pay the fee', asyn
 });
 
 // ---------- the whole send flow of the rebalance page, with a fake wallet ----------
-function loadFlow({ onSend, confirmed = true } = {}) {
+function loadFlow({ onSend, confirmed = true, official = [], search = '', store = null } = {}) {
   const els = {};
   const el = id => els[id] || (els[id] = { id, value: '', textContent: '', innerHTML: '', hidden: false, disabled: false, className: '', addEventListener() {}, classList: { toggle() {}, remove() {}, contains: () => false } });
-  const ctx = { AFP_TEST: true, console, setTimeout: () => 0, clearTimeout() {}, URLSearchParams, localStorage: { getItem: () => null, setItem() {} },
+  const ctx = { AFP_TEST: true, console, setTimeout: () => 0, clearTimeout() {}, URLSearchParams, location: { search, origin: 'https://afewpools.com', pathname: '/' },
+    localStorage: store ? { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = v; } } : { getItem: () => null, setItem() {} },
     document: { getElementById: el, addEventListener() {}, querySelectorAll: () => [], readyState: 'complete' }, fetch: async () => { throw new Error('offline'); } };
   ctx.window = ctx; ctx.globalThis = ctx;
   ctx.POOLS_CONFIG = { tokens: [{ sym: 'KOIN', id: 'KOIN' }], feeTo: 'FEEWALLET' };
@@ -269,9 +270,10 @@ function loadFlow({ onSend, confirmed = true } = {}) {
   };
   vm.runInContext(src('js/swap.js'), ctx);
   for (const s of syms) ctx.AFPSwapTest.addTok({ id: s, sym: s, dec: 8, listed: true });
-  ctx.OFFICIAL_TOKENS = { koinos: [] };
+  ctx.OFFICIAL_TOKENS = { koinos: official };
   vm.runInContext(src('js/rebalance.js'), ctx);
   const R = ctx.AFPRebalanceTest;
+  if (official.length || search) return { R, ctx, sends, reviews, el };
   R.set('KOIN', ['AAA', 'BBB', 'CCC', 'DDD', 'EEE'].map(to => ({ to, pct: '20' })));
   el('rbIn').value = '1000';
   return { R, ctx, sends, reviews, el };
@@ -316,4 +318,116 @@ test('send flow: an unconfirmed transaction stops the next one, and the last one
   await G.R.go();
   assert.strictEqual(G.sends.length, 1);
   assert.match(G.el('rbStatus').textContent, /not confirmed yet/);
+});
+
+// ---------- polish: share links, your own Baskets, drift ----------
+test('share links: official tokens only, must add up to 100%, and round-trip', () => {
+  const { R, ctx } = loadPage();
+  ctx.location = { origin: 'https://afewpools.com', pathname: '/' };
+  const id = s => ctx.OFFICIAL_TOKENS.koinos.find(t => t.sym === s).id;
+  const rows = R.parseShare('KOIN:60,VHP:40');
+  assert.strictEqual(rows.map(r => r.to).join(), [id('KOIN'), id('VHP')].join());
+  for (const bad of ['KOIN:60,VHP:30', 'KOIN:60,FAKE:40', 'KOIN:50,KOIN:50', 'KOIN:100,VHP:0', `${id('KOIN')}:100`, 'KOIN:60;VHP:40', '<img>:100', '', null, 'A:1,'.repeat(11), 'KOIN:10,VHP:10,vETH:10,vUSDT:10,vUSDC:10,UP:10,KOIN:10,VHP:10,vETH:10,vUSDT:10,vUSDC:10'])
+    assert.strictEqual(R.parseShare(bad), null, `rejected: ${bad}`);
+  const link = R.shareLink([{ to: id('vUSDT'), pct: '50' }, { to: id('vUSDC'), pct: '50' }]);
+  assert.strictEqual(link, 'https://afewpools.com/?rb=vUSDT:50,vUSDC:50#rebalance');
+  assert.strictEqual(R.parseShare(new URLSearchParams(link.split('?')[1].split('#')[0]).get('rb')).length, 2);
+  assert.strictEqual(R.shareLink([{ to: 'AAA', pct: '100' }]), '', 'a token that is not official is never put in a link');
+});
+
+test('your own Baskets: only well-formed ones are used', () => {
+  const { R, ctx } = loadPage();
+  const A1 = '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj', A2 = '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh';
+  const saved = [
+    { name: 'Mine', mix: [[A1, 30], [A2, 70]] },
+    { name: 'Bad sum', mix: [[A1, 30], [A2, 60]] },
+    { name: 'Dup', mix: [[A1, 50], [A1, 50]] },
+    { name: 'Not an address', mix: [['<script>', 100]] },
+    { name: '', mix: [[A1, 100]] },
+    { name: 'x'.repeat(41), mix: [[A1, 100]] },
+    'junk', null,
+  ];
+  ctx.localStorage = { getItem: () => JSON.stringify(saved), setItem() {} };
+  assert.strictEqual(R.mine().map(b => b.name).join(), 'Mine');
+  ctx.localStorage = { getItem: () => '{not json', setItem() {} };
+  assert.strictEqual(R.mine().length, 0);
+  ctx.localStorage = { getItem() { throw new Error('blocked'); }, setItem() {} };
+  assert.strictEqual(R.mine().length, 0, 'blocked storage: no crash');
+});
+
+test('drift: each target\'s share of the value now, and its gap from the mix', () => {
+  const { R } = loadPage();
+  const html = R.driftTable([{ id: 'AAA', target: 5000, bal: 10n * E8, v: 300n * E8 }, { id: 'BBB', target: 5000, bal: 5n * E8, v: 100n * E8 }]);
+  assert.match(html, /75\.0%<\/td><td class="warn">\+25\.0</);
+  assert.match(html, /25\.0%<\/td><td class="warn">-25\.0</);
+  assert.match(R.driftTable([{ id: 'AAA', target: 10000, bal: 0n, v: 0n }]), /holds none of these tokens/);
+});
+
+// official tokens for the page-level tests below (same ids as the fake pools: KOIN plus AAA..EEE)
+const OFFL = ['KOIN', 'AAA', 'BBB', 'CCC', 'DDD', 'EEE'].map(s => ({ sym: s, id: s, dec: 8 }));
+
+test('a share link fills in the mix at start and sends nothing; a bad link falls back to a Basket', async () => {
+  const F = loadFlow({ official: OFFL, search: '?rb=AAA:60,BBB:40' });
+  assert.strictEqual(F.R.rows().map(r => `${r.to}:${r.pct}`).join(), 'AAA:60,BBB:40');
+  assert.match(F.el('rbNote').textContent, /shared link/);
+  assert.strictEqual(F.sends.length + F.reviews.length, 0, 'opening a link never reviews or sends');
+  for (const q of ['?rb=AAA:60,FAKE:40', '?rb=1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj:100', '?rb=AAA:50,BBB:40']) {
+    const G = loadFlow({ official: OFFL, search: q });
+    assert.ok(!G.R.rows().some(r => r.to === 'FAKE' || r.to.startsWith('1N8')), q);
+    assert.doesNotMatch(G.el('rbNote').textContent, /shared link/, q);
+  }
+});
+
+test('a saved Basket with a token that is no longer listed: the token is left out, you are told, and sending is blocked', () => {
+  const UNL = '1UnListedTokenAddressXXXXXXXXXXXXa'.replace(/[^1-9A-HJ-NP-Za-km-z]/g, 'z');
+  const A1 = '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj';
+  const off2 = [...OFFL, { sym: 'vUSDC', id: A1, dec: 8 }];
+  const store2 = { 'afp.rbBaskets': JSON.stringify([{ name: 'Old', mix: [[A1, 70], [UNL, 30]] }]) };
+  const G = loadFlow({ official: off2, store: store2 });
+  G.R.useBasket('m0');
+  assert.strictEqual(G.R.rows().map(r => r.to).join(), A1);
+  assert.match(G.el('rbNote').textContent, /1 token in this Basket is no longer on a token list/);
+  assert.match(G.R.problems(), /add up to 100%/);
+  assert.doesNotMatch(G.el('rbBaskets').innerHTML, /UNL|>zUnListed/, 'the unlisted token is not shown by a name');
+  assert.match(G.el('rbBaskets').innerHTML, /unlisted /);
+});
+
+test('save, replace and delete your own Basket', () => {
+  const store = {};
+  const F = loadFlow({ official: OFFL.concat([{ sym: 'vUSDC', id: '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj', dec: 8 }, { sym: 'vUSDT', id: '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh', dec: 8 }]), store });
+  F.ctx.AFPSwapTest.addTok({ id: '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj', sym: 'vUSDC', dec: 8, listed: true });
+  F.ctx.AFPSwapTest.addTok({ id: '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh', sym: 'vUSDT', dec: 8, listed: true });
+  F.R.set('KOIN', [{ to: '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj', pct: '50' }, { to: '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh', pct: '50' }]);
+  F.el('rbName').value = 'Dollars';
+  F.R.saveCurrent();
+  assert.match(F.el('rbNote').textContent, /Saved "Dollars"/);
+  assert.strictEqual(F.R.mine().length, 1);
+  F.el('rbName').value = 'Dollars'; F.R.saveCurrent();
+  assert.match(F.el('rbNote').textContent, /Replaced "Dollars"/);
+  assert.strictEqual(F.R.mine().length, 1);
+  F.el('rbName').value = ''; F.R.saveCurrent();
+  assert.match(F.el('rbNote').textContent, /name first/);
+  F.R.set('KOIN', [{ to: 'AAA', pct: '50' }]); F.el('rbName').value = 'Bad'; F.R.saveCurrent();
+  assert.match(F.el('rbNote').textContent, /add up to 100%/);
+  assert.strictEqual(F.R.mine().length, 1, 'an unfinished mix is not saved');
+  assert.match(F.el('rbBaskets').innerHTML, /Dollars/);
+  F.el('rbBaskets').onclick({ target: { closest: sel => (sel === 'button[data-del]' ? { dataset: { del: 'm0' } } : null) } });
+  assert.strictEqual(F.R.mine().length, 0, 'deleted');
+  assert.doesNotMatch(F.el('rbBaskets').innerHTML, /Dollars/);
+});
+
+test('drift: values each target in KOIN from your balances; an older run never overwrites a newer one', async () => {
+  const F = loadFlow({ official: OFFL });
+  F.ctx.AFP.W.bal = { KOIN: 100n * E8, AAA: 50n * E8, BBB: 0n };
+  await new Promise(r => setImmediate(r)); // let the page finish starting up
+  F.R.set('KOIN', [{ to: 'KOIN', pct: '50' }, { to: 'AAA', pct: '50' }]);
+  await F.R.drift();
+  const t1 = F.el('rbDrift').innerHTML;
+  assert.match(t1, /<b>KOIN<\/b><\/td><td>50%<\/td><td>100<\/td><td>100<\/td><td>66\.\d%/);
+  assert.match(t1, /<b>AAA<\/b><\/td><td>50%<\/td><td>50<\/td><td>49\.\d+<\/td><td>33\.\d%/, 'AAA valued at its sale price in KOIN');
+  const older = F.R.drift();
+  F.R.set('KOIN', [{ to: 'BBB', pct: '100' }]);
+  const newer = F.R.drift();
+  await Promise.all([older, newer]);
+  assert.match(F.el('rbDrift').innerHTML, /holds none of these tokens/, 'only the newest mix (BBB, none held) is shown');
 });
