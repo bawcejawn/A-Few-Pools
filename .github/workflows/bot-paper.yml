@@ -29,11 +29,19 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '20'
+      - name: Check the inputs are whole numbers
+        # inputs reach the shell only through env and only after this check (never pasted into the script text)
+        env: { MINUTES: '${{ github.event.inputs.minutes }}', RUNS: '${{ github.event.inputs.runs }}' }
+        run: |
+          [[ "$MINUTES" =~ ^[1-9][0-9]{0,2}$ ]] && (( MINUTES >= 1 && MINUTES <= 340 )) || { echo "minutes must be a whole number from 1 to 340"; exit 1; }
+          [[ "$RUNS" =~ ^(0|[1-9][0-9]?)$ ]] || { echo "runs must be a whole number from 0 to 99"; exit 1; }
       - name: Install
         working-directory: bot
-        run: npm ci || npm install
+        # exact versions from the lockfile only, and no install scripts: this job holds a write token
+        run: npm ci --ignore-scripts
       - name: Run bot in paper mode
         working-directory: bot
+        env: { MINUTES: '${{ github.event.inputs.minutes }}' }
         # no GitHub token: the paper bot never sends status or emails (those go to the live bot's status repo only)
         run: |
           cp config.example.json config.json
@@ -42,7 +50,7 @@ jobs:
           mkdir -p data
           # carry the previous run's pretend balances and moved pools (so the same gap isn't counted twice)
           git fetch -q origin paper-results 2>/dev/null && last=$(git ls-tree --name-only origin/paper-results:runs 2>/dev/null | tail -1) && git show "origin/paper-results:runs/$last/paper-state.json" > data/paper-state.json 2>/dev/null && git show "origin/paper-results:runs/$last/ledger.jsonl" > data/ledger.jsonl 2>/dev/null && echo "carried state from $last" || rm -f data/paper-state.json
-          timeout "${{ github.event.inputs.minutes }}m" node src/index.js || true
+          timeout "${MINUTES}m" node src/index.js || true
           node -e "const fs=require('fs');const l=fs.existsSync('data/ledger.jsonl')?fs.readFileSync('data/ledger.jsonl','utf8').trim().split('\n').filter(Boolean).length:0;console.log('ledger entries:',l)"
       - name: Save results to paper-results branch
         if: always()   # keep the data even if the run is cancelled or times out
@@ -60,6 +68,8 @@ jobs:
         if: ${{ github.event.inputs.runs != '0' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MINUTES: ${{ github.event.inputs.minutes }}
+          RUNS: ${{ github.event.inputs.runs }}
         run: |
-          left=$(( ${{ github.event.inputs.runs }} - 1 ))
-          gh api -X POST repos/${{ github.repository }}/actions/workflows/bot-paper.yml/dispatches -f ref=main -f "inputs[minutes]=${{ github.event.inputs.minutes }}" -f "inputs[runs]=$left"
+          left=$(( RUNS - 1 ))
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/workflows/bot-paper.yml/dispatches" -f ref=main -f "inputs[minutes]=${MINUTES}" -f "inputs[runs]=${left}"
