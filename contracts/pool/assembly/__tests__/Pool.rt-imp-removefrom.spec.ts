@@ -1,15 +1,14 @@
-// Red-team IMPERSONATOR: swap as someone else.
-// Attack: OTHER signs a transaction calling swap(from = USER, receiver = OTHER), hoping the pool pulls USER's
-// tokens (USER approved the pool earlier) and pays the output to OTHER.
-// Safe behaviour: swap reverts on _requireAuthority(args.from) (Pool.ts:392) and the pool state is unchanged.
-// Place at: contracts/pool/assembly/__tests__/audit-bot/Pool.rt-imp-swapfrom.spec.ts
+// Red-team IMPERSONATOR: remove someone else's liquidity.
+// Attack: OTHER calls remove_liquidity(from = OWNER, shares = all of OWNER's shares).
+// Safe behaviour: reverts on _requireAuthority(args.from) (Pool.ts:326); OWNER's shares are untouched.
+// (Even if it passed, proceeds go to args.from, Pool.ts:347-348, so this is griefing at most.)
+// Place at: contracts/pool/assembly/__tests__/audit-bot/Pool.rt-imp-removefrom.spec.ts
 import { Base58, MockVM, authority, chain, system_calls } from "@koinos/sdk-as";
-import { Pool } from "../../Pool";
-import { pool } from "../../proto/pool";
+import { Pool } from "../Pool";
+import { pool } from "../proto/pool";
 
 const CONTRACT_ID = Base58.decode("1DQzuCcTKacbs9GGScRTU1Hc8BsyARTPqe");
 const OWNER = Base58.decode("1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd");
-const USER = Base58.decode("1FkSxrCK6D3ELi2taw8QLgxPMBUnnoxfgy");
 const OTHER = Base58.decode("19dG7aZ6oTVCmTPrLWAd3tbKeyG4jk1bAC");
 const VETH = Base58.decode("1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG");
 const VUSDT = Base58.decode("12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh");
@@ -27,14 +26,17 @@ function authorize(accounts: Uint8Array[]): void {
   MockVM.setAuthorities(auths);
 }
 
-describe("rt-imp swap from someone else", () => {
+// AB-036: unparked. mock-vm rolls a refused call back to the last commit, so each one commits its setup first;
+// the v2 oracle also needs a block time (setHeadInfo).
+describe("rt-imp remove liquidity of someone else", () => {
   beforeEach(() => {
     MockVM.reset();
     MockVM.setContractId(CONTRACT_ID);
+    MockVM.setHeadInfo(new chain.head_info(null, 1700000000000, 1)); // v2: the price oracle reads the block time
     MockVM.setCaller(new chain.caller_data(new Uint8Array(0), chain.privilege.user_mode));
   });
 
-  it("rt-imp-swapfrom: OTHER cannot swap with from=USER and receiver=OTHER", () => {
+  it("rt-imp-removefrom: OTHER cannot remove_liquidity with from=OWNER", () => {
     const p = new Pool();
     authorize([CONTRACT_ID]);
     p.initialize(new pool.initialize_arguments(OWNER));
@@ -42,18 +44,19 @@ describe("rt-imp swap from someone else", () => {
     p.create_pool(new pool.create_pool_arguments(VETH, VUSDT, 100));
     authorize([OWNER]);
     okCalls(2);
-    p.add_liquidity(new pool.add_liquidity_arguments(OWNER, VETH, VUSDT, 100 * E8, 300000 * E8, 0));
-    const before = p.get_pool(new pool.pair_arguments(VETH, VUSDT));
+    const minted = p.add_liquidity(new pool.add_liquidity_arguments(OWNER, VETH, VUSDT, 100 * E8, 300000 * E8, 0)).shares;
+
+
+    MockVM.commitTransaction(); // AB-036: save setup so the refused call below rolls back only itself
+
 
     expect(() => {
       const p2 = new Pool();
       authorize([OTHER]);
       okCalls(2);
-      p2.swap(new pool.swap_arguments(USER, VUSDT, VETH, 3000 * E8, 0, OTHER));
-    }).toThrow("swap with from=USER signed only by OTHER must revert");
+      p2.remove_liquidity(new pool.remove_liquidity_arguments(OWNER, VETH, VUSDT, 1000, 0, 0));
+    }).toThrow("remove_liquidity with from=OWNER signed only by OTHER must revert");
 
-    const after = p.get_pool(new pool.pair_arguments(VETH, VUSDT));
-    expect(after.reserve_a).toBe(before.reserve_a, "reserve_a unchanged after the refused impersonated swap");
-    expect(after.reserve_b).toBe(before.reserve_b, "reserve_b unchanged after the refused impersonated swap");
+    expect(p.get_shares(new pool.shares_arguments(VETH, VUSDT, OWNER)).value).toBe(minted, "OWNER keeps all shares");
   });
 });

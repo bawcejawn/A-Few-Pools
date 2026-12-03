@@ -25,3 +25,4 @@ Old history before this harness lives in NOTES.md (legacy; do not add to it).
 2026-12-03 | AB-021/AB-033 (v3) | owner actions need a direct call (not from inside another contract); set_fee_settings validates both addresses and emits pool.fee_settings_event; audit specs nestedowner + feesettings adopted
 2026-12-03 | AB-008 rest (v3) | zero swap / zero exact-out / zero-share removal / zero deposit refused before the lock; traplock spec extended with the three cases
 2026-12-03 | AB-040 (v3) | exact-boundary specs for M0025 (min met exactly), M0035 (one zero amount), M0040 (first deposit of exactly 1000 shares), M0037 (collector check)
+2026-12-03 | AB-036 (v3) | unparked the 5 mockvm-no-rollback specs: mock-vm rolls a refused call back to the last commit, so setup is committed first; v2 oracle needs setHeadInfo; collector-b also checks AB-033 refuses a collector with no fee_to; 135/135

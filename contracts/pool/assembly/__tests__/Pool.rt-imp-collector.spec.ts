@@ -5,8 +5,8 @@
 // the owner fees and fee settings stay as they were.
 // Place at: contracts/pool/assembly/__tests__/audit-bot/Pool.rt-imp-collector.spec.ts
 import { Base58, MockVM, authority, chain, system_calls } from "@koinos/sdk-as";
-import { Pool } from "../../Pool";
-import { pool } from "../../proto/pool";
+import { Pool } from "../Pool";
+import { pool } from "../proto/pool";
 
 const CONTRACT_ID = Base58.decode("1DQzuCcTKacbs9GGScRTU1Hc8BsyARTPqe");
 const OWNER = Base58.decode("1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd");
@@ -33,6 +33,7 @@ describe("rt-imp collector acting as owner", () => {
   beforeEach(() => {
     MockVM.reset();
     MockVM.setContractId(CONTRACT_ID);
+    MockVM.setHeadInfo(new chain.head_info(null, 1700000000000, 1)); // v2: the price oracle reads the block time
     MockVM.setCaller(new chain.caller_data(new Uint8Array(0), chain.privilege.user_mode));
   });
 
@@ -42,6 +43,10 @@ describe("rt-imp collector acting as owner", () => {
     p.initialize(new pool.initialize_arguments(OWNER));
     authorize([OWNER]);
     p.set_fee_settings(new pool.fee_settings(COLLECTOR, COLLECTOR));
+
+
+    MockVM.commitTransaction(); // AB-036: save setup so the refused call below rolls back only itself
+
 
     expect(() => {
       const p2 = new Pool();
@@ -66,9 +71,19 @@ describe("rt-imp collector acting as owner", () => {
     authorize([USER]);
     okCalls(2);
     p.swap(new pool.swap_arguments(USER, VUSDT, VETH, 3000 * E8, 0, new Uint8Array(0)));
-    authorize([OWNER]);
-    p.set_fee_settings(new pool.fee_settings(COLLECTOR, new Uint8Array(0)));
     const mid = p.get_pool(new pool.pair_arguments(VETH, VUSDT));
+
+    // AB-033: a collector with an empty fee_to can no longer even be set up; the owner's call is refused.
+    MockVM.commitTransaction(); // AB-036: save setup so the refused call below rolls back only itself
+    expect(() => {
+      const p1 = new Pool();
+      authorize([OWNER]);
+      p1.set_fee_settings(new pool.fee_settings(COLLECTOR, new Uint8Array(0)));
+    }).toThrow("setting a collector without a fee_to must revert");
+
+
+    MockVM.commitTransaction(); // AB-036: save setup so the refused call below rolls back only itself
+
 
     expect(() => {
       const p2 = new Pool();
