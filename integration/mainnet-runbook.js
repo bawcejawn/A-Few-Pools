@@ -1,14 +1,15 @@
 // Rehearses the MAINNET v2 -> v3 upgrade runbook command by command on the private chain left running by run.js
 // (KEEP_NODE=1): a v2 contract set up like today's mainnet one (contracts/pool code as of 2 Dec 2026, with the call and
-// upload flags on), then exactly the deploy.js commands the owner will type (keygen-payer, preflight, status, upgrade,
-// verify, lockout-test, reupload), with the owner's announce and cancel sent the way the pools page owner panel sends
-// them. Uses its own temporary key files, never pool-contract.key or upload-payer.key.
+// upload flags on), then exactly the deploy.js commands the owner will type (preflight, status, upgrade, confirm,
+// verify, lockout-test, reupload), with the owner's announce, cancel and "Send prepared upgrade" done the way the pools
+// page owner panel does them. Uses its own temporary key file and folder, never pool-contract.key.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
 const { Provider, Signer, Contract, Transaction } = require('koilib');
 const { LocalKoinos } = require('@roamin/local-koinos');
+const ownerSends = require('./owner-sends');
 
 const D = JSON.parse(fs.readFileSync(path.join(__dirname, 'deploy.json'), 'utf8'));
 const provider = new Provider([D.rpc]);
@@ -30,10 +31,9 @@ const send = async (s, ops, rc = '1000000000') => {
 // async on purpose: this process produces the chain's blocks, so it must never block while deploy.js waits
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'afp-runbook-'));
 const KEYFILE = path.join(tmp, 'pool-contract.key');
-const PAYERFILE = path.join(tmp, 'upload-payer.key');
 const deployJsWith = (keyfile, ...args) => new Promise(ok => {
   console.log(`\n$ node deploy.js ${args.join(' ')}`);
-  execFile(process.execPath, ['deploy.js', ...args], { cwd: POOL_DIR, env: { ...process.env, POOL_KEY: keyfile, UPLOAD_PAYER_KEY: PAYERFILE, KOIN_ID: D.koin, POOL_TOKENS: [D.koin, D.tokens.tETH, D.tokens.tUSDT].join(',') } }, (err, stdout, stderr) => {
+  execFile(process.execPath, ['deploy.js', ...args], { cwd: POOL_DIR, env: { ...process.env, POOL_KEY: keyfile, TX_DIR: tmp, KOIN_ID: D.koin, POOL_TOKENS: [D.koin, D.tokens.tETH, D.tokens.tUSDT].join(',') } }, (err, stdout, stderr) => {
     const out = String(stdout) + String(stderr); process.stdout.write(out.split('\n').map(l => '  | ' + l).join('\n') + '\n'); ok({ code: err ? err.code || 1 : 0, out });
   });
 });
@@ -72,23 +72,18 @@ const deployJs = (...args) => deployJsWith(KEYFILE, ...args);
     [P(V2_ABI, owner).functions.add_liquidity, { from: owner.address, token_a: D.koin, token_b: A, amount_a: (300n * E8).toString(), amount_b: (1n * E8).toString(), min_shares: '1' }],
   ]);
   const poolBefore = (await P(V2_ABI, owner).functions.get_pool({ token_a: A, token_b: B })).result;
+  const isV3 = async () => { try { await P(V3_ABI, owner).functions.get_claimable({ token: contract, account: contract }); return true; } catch (e) { return false; } };
   const upgradeInfo = async () => (await P(V3_ABI, owner).functions.get_upgrade()).result || {};
 
   // the runbook, in order
-  let r = await deployJs('upgrade', contract, D.rpc, '--yes');
-  check('upgrade without an upload wallet sends nothing and says how to make one', r.code !== 0 && /keygen-payer/.test(r.out) && /Nothing was sent/.test(r.out));
-  r = await deployJs('keygen-payer');
-  const payerAddr = (r.out.match(/Upload wallet address: (\w+)/) || [])[1];
-  check('keygen-payer makes the upload wallet', !!payerAddr && fs.existsSync(PAYERFILE));
-  r = await deployJs('preflight', contract, D.rpc);
-  check('preflight shows the upload wallet and its mana', r.code === 0 && new RegExp('Upload wallet ' + payerAddr + ' +mana').test(r.out), r.out.slice(-400));
-  await send(owner, [[tok(D.koin, owner).functions.transfer, { from: owner.address, to: payerAddr, value: (500n * E8).toString() }]]);
+  let r = await deployJs('preflight', contract, D.rpc);
+  check('preflight shows the owner wallet pays and its mana', r.code === 0 && /Owner wallet \(pays the upload\) mana \d/.test(r.out), r.out.slice(-400));
   r = await deployJs('status', contract, D.rpc);
   check('status (read-only) runs on v2', r.code === 0 && /upgrade delay: OFF/.test(r.out), r.out.slice(-300));
   r = await deployJs('lockout-test', contract, D.rpc);
   check('lockout-test refuses to run while v2 is live (it would really move a satoshi)', r.code !== 0 && /new code is not live/.test(r.out));
   r = await deployJs('preflight', contract, D.rpc);
-  check('preflight (read-only) says OK on a healthy v2 contract with a funded upload wallet', r.code === 0 && /Live code: v2/.test(r.out) && /PREFLIGHT OK/.test(r.out), r.out.slice(-400));
+  check('preflight (read-only) says OK on a healthy v2 contract', r.code === 0 && /Live code: v2/.test(r.out) && /PREFLIGHT OK/.test(r.out), r.out.slice(-400));
   check('preflight lists the pools and their books', /pool .*fee 100 bps/.test(r.out) && /held 5300 +pools' books 300 +extra 5000\b/.test(r.out), r.out.slice(0, 900));
   r = await deployJs('upgrade', contract, D.rpc);
   check('upgrade without --yes sends nothing', r.code !== 0 && /--yes/.test(r.out));
@@ -98,8 +93,16 @@ const deployJs = (...args) => deployJsWith(KEYFILE, ...args);
   await send(owner, [[P(V2_ABI, owner).functions.announce_upgrade, {}]]);
   const contractRc = String(await provider.getAccountRc(contract));
   r = await deployJs('upgrade', contract, D.rpc, '--yes');
-  check('upgrade --yes puts the new code live, owner unchanged, all three flags on', r.code === 0 && /Done: the new code is live/.test(r.out), r.out.slice(-300));
-  check('the upload wallet paid: the pool spent none of its own mana (AB-023)', String(await provider.getAccountRc(contract)) === contractRc);
+  const upFile = path.join(tmp, 'upgrade-tx.json');
+  check('upgrade --yes only prepares the file, paid by the owner wallet; nothing is sent', r.code === 0 && /Prepared \(NOT sent\)/.test(r.out) && fs.existsSync(upFile) && JSON.parse(fs.readFileSync(upFile, 'utf8')).transaction.header.payer === owner.address && !(await isV3()), r.out.slice(-300));
+  r = await deployJs('confirm', 'upgrade-tx.json', D.rpc);
+  check('confirm before the owner sent it: not found', r.code !== 0 && /NOT FOUND/.test(r.out), r.out.slice(-300));
+  // owner panel: Send prepared upgrade (Kondor adds the owner's signature)
+  let sent = null; try { sent = await ownerSends(provider, owner, upFile); } catch (e) { sent = { err: String(e.message || e) }; }
+  check('the owner wallet sends the prepared upgrade and it goes through', sent && !sent.err && !sent.reverted, sent && (sent.err || sent.receipt));
+  r = await deployJs('confirm', 'upgrade-tx.json', D.rpc);
+  check('confirm: the new code is live, all three flags on, owner unchanged', r.code === 0 && /CONFIRMED/.test(r.out), r.out.slice(-400));
+  check('the owner wallet paid: the pool spent none of its own mana (AB-023)', String(await provider.getAccountRc(contract)) === contractRc);
   r = await deployJs('upgrade', contract, D.rpc, '--yes');
   check('running upgrade a second time does nothing', r.code === 0 && /already runs this build/.test(r.out));
   // owner panel: Cancel upgrade
@@ -111,7 +114,9 @@ const deployJs = (...args) => deployJsWith(KEYFILE, ...args);
   // this local node cannot show flags (mainnet nodes can); lockout-test below proves them by behaviour here
   check('verify runs and shows all three flags on (or says this node cannot show them)', r.code === 0 && (/cannot show code fingerprints or flags/.test(r.out) || (/authorizes_call_contract +true/.test(r.out) && /authorizes_upload_contract +true/.test(r.out) && /authorizes_transaction_application true/.test(r.out))), r.out);
   r = await deployJs('lockout-test', contract, D.rpc);
-  check('lockout-test: the contract key can neither move pool funds nor make the pool pay mana', r.code === 0 && (r.out.match(/PASS/g) || []).length === 2, r.out.slice(-300));
+  // this local node cannot show the flags, so the first check says NOT CHECKED here (on mainnet nodes it is a PASS)
+  const passes = (r.out.match(/PASS/g) || []).length;
+  check('lockout-test: the contract key can neither move pool funds nor make the pool pay mana', (r.code === 0 && passes === 2) || (r.code === 2 && passes === 1 && /NOT CHECKED/.test(r.out) && /PASS +the contract key can NOT make the pool pay mana/.test(r.out)), r.out.slice(-300));
   r = await deployJs('reupload', contract, D.rpc, '--yes');
   check('reupload with no announcement sends nothing', r.code !== 0 && /No upgrade is announced/.test(r.out));
   r = await deployJs('status', contract, D.rpc);
@@ -121,8 +126,18 @@ const deployJs = (...args) => deployJsWith(KEYFILE, ...args);
   await send(owner, [[P(V3_ABI, owner).functions.announce_upgrade, {}]]);
   r = await deployJs('status', contract, D.rpc);
   check('status shows the open announcement and says to cancel it', r.code === 0 && /Upgrade announcement: OPEN since/.test(r.out) && /Cancel upgrade/.test(r.out), r.out.slice(0, 600));
+  const reFile = path.join(tmp, 'reupload-tx.json');
   r = await deployJs('reupload', contract, D.rpc, '--yes');
-  check('reupload inside the window goes through the new gate', r.code === 0 && /PASS/.test(r.out), r.out.slice(-300));
+  check('reupload inside the window prepares the file', r.code === 0 && /Prepared \(NOT sent\)/.test(r.out) && fs.existsSync(reFile), r.out.slice(-300));
+  // the owner wallet sends something else first: the prepared file goes stale and the chain refuses it (nothing happens)
+  await send(owner, [[tok(D.koin, owner).functions.transfer, { from: owner.address, to: trader.address, value: '1' }]]);
+  sent = null; try { sent = await ownerSends(provider, owner, reFile); } catch (e) { sent = { err: String(e.message || e) }; }
+  check('a stale prepared file is refused by the chain', !!(sent && (sent.err || sent.reverted)), sent && (sent.err || 'accepted'));
+  r = await deployJs('reupload', contract, D.rpc, '--yes');
+  sent = null; try { sent = await ownerSends(provider, owner, reFile); } catch (e) { sent = { err: String(e.message || e) }; }
+  check('prepared again, the owner wallet sends the re-upload and it goes through the new gate', r.code === 0 && sent && !sent.err && !sent.reverted, sent && (sent.err || sent.receipt));
+  r = await deployJs('confirm', 'reupload-tx.json', D.rpc);
+  check('confirm: the re-upload went through', r.code === 0 && /CONFIRMED/.test(r.out), r.out.slice(-400));
   // owner panel: Cancel upgrade
   await send(owner, [[P(V3_ABI, owner).functions.cancel_upgrade, {}]]);
   check('cancel closes the window', !Number(((await P(V3_ABI, owner).functions.get_upgrade()).result || {}).announced_at || 0));
@@ -152,7 +167,7 @@ const deployJs = (...args) => deployJsWith(KEYFILE, ...args);
   await send(bad, [[b3.functions.initialize, { owner: owner.address }]], '100000000');
   await upB(true);
   r = await deployJsWith(BADKEY, 'lockout-test', bad.address, D.rpc);
-  check('lockout-test FAILS when the pool can still be made to pay mana (no false PASS)', r.code !== 0 && /FAIL +the chain accepted a transaction paid with the pool's own mana/.test(r.out) && (r.out.match(/PASS/g) || []).length === 1, r.out.slice(-300));
+  check('lockout-test FAILS on a contract whose flags are not all on (no false PASS)', r.code === 1 && /FAIL /.test(r.out) && !/PASS/.test(r.out), r.out.slice(-300));
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log(`\nmainnet runbook rehearsal: ${failures ? failures + ' FAILED' : 'all steps passed'}`);
   if (!process.env.KEEP_NODE) { try { new LocalKoinos().stopNode(); } catch (e) {} }

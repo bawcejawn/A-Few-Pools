@@ -13,6 +13,7 @@ const POOL_WASM = path.join(__dirname, '..', 'contracts', 'pool', 'build', 'rele
 const POOL_ABI = require('../contracts/pool/build/pool-abi.json');
 const TOKEN_WASM = path.join(__dirname, 'fixtures', 'kcs4-token.wasm');
 const TOKEN_ABI = require('./fixtures/kcs4-token-abi.json');
+const ownerSends = require('./owner-sends');
 
 const results = [];
 let failures = 0;
@@ -203,34 +204,52 @@ async function main() {
   check('pool KOIN balance matches its books', held === koinReserves, { held: k(held), books: k(koinReserves) });
 
   fs.writeFileSync(path.join(__dirname, 'deploy.json'), JSON.stringify({ rpc: RPC, pool: POOL, tokens: tok, koin: KOIN, owner: accounts[0].wif, lp: accounts[1].wif, trader: accounts[2].wif }, null, 2));
-  // the real deploy script (contracts/pool/deploy.js) against this chain: fresh contract key and upload wallet, upload,
-  // initialize(owner), upload again with all three permission flags on (AB-025); the upload wallet pays (AB-023)
+  // the real deploy script (contracts/pool/deploy.js) against this chain: fresh contract key; deploy prepares ONE
+  // transaction (upload, initialize(owner), upload again with all three permission flags on, AB-025) paid by the owner
+  // wallet (AB-023); the owner signs and sends it the way the pools page owner panel does; confirm checks the result
   {
     // async: this process produces the local chain's blocks, so it must not block while the script waits
     const execFileP = require('util').promisify(require('child_process').execFile);
-    const execFileSync = async (cmd, args, opts) => { const r = await execFileP(cmd, args, opts); return String(r.stdout) + String(r.stderr); };
+    const run = async (args, env = {}) => { try { const r = await execFileP('node', ['deploy.js', ...args], { cwd: dir, env: { ...process.env, TX_DIR: txDir, NODE_PATH: path.join(__dirname, 'node_modules'), ...env } }); return { code: 0, out: String(r.stdout) + String(r.stderr) }; } catch (e) { return { code: e.code || 1, out: String(e.stdout || '') + String(e.stderr || e.message) }; } };
     const dir = path.join(__dirname, '..', 'contracts', 'pool');
-    const rmKeys = () => { for (const f of ['pool-contract.key', 'upload-payer.key']) { try { fs.unlinkSync(path.join(dir, f)); } catch (e) {} } };
+    const txDir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'afp-deploy-'));
+    const rmKeys = () => { try { fs.unlinkSync(path.join(dir, 'pool-contract.key')); } catch (e) {} };
     rmKeys();
-    const out1 = await execFileSync('node', ['deploy.js', 'keygen'], { cwd: dir, env: { ...process.env, NODE_PATH: path.join(__dirname, 'node_modules') } });
-    const m1 = String(out1).match(/Contract address: (\w+)/);
-    if (!m1) throw new Error('deploy.js keygen said: ' + String(out1).slice(0, 300));
+    const out1 = (await run(['keygen'])).out;
+    const m1 = out1.match(/Contract address: (\w+)/);
+    if (!m1) throw new Error('deploy.js keygen said: ' + out1.slice(0, 300));
     const addr = m1[1];
-    const out2 = await execFileSync('node', ['deploy.js', 'keygen-payer'], { cwd: dir, env: { ...process.env, NODE_PATH: path.join(__dirname, 'node_modules') } });
-    const payerAddr = (String(out2).match(/Upload wallet address: (\w+)/) || [])[1];
-    if (!payerAddr) throw new Error('deploy.js keygen-payer said: ' + String(out2).slice(0, 300));
-    await send(owner, [[token(KOIN, owner).functions.transfer, { from: owner.address, to: payerAddr, value: (2000n * E8).toString() } /* the local chain credits ~10% as mana; mainnet credits it all */]]);
-    const rcBefore = await provider.getAccountRc(addr);
-    let ok = false, msg = '';
-    try { msg = await execFileSync('node', ['deploy.js', 'deploy', owner.address, RPC], { cwd: dir, env: { ...process.env, MIN_MANA_KOIN: '5', NODE_PATH: path.join(__dirname, 'node_modules') } }); ok = /owned by .*all three permission flags on/.test(msg.replace(/\s+/g, ' ')); } catch (e) { msg = String(e.stdout || '') + ' ERR: ' + String(e.stderr || e.message); }
-    rmKeys();
-    check('deploy.js deploys, hands the contract to the owner and switches all three permission flags on', ok, msg.replace(/\s+/g, ' ').slice(-400));
+    const key = Signer.fromWif(fs.readFileSync(path.join(dir, 'pool-contract.key'), 'utf8').trim()); key.provider = provider;
+    const ownerRc0 = await provider.getAccountRc(owner.address);
+    const r1 = await run(['deploy', owner.address, RPC]);
+    const file = path.join(txDir, 'deploy-tx.json');
+    check('deploy.js prepares the deploy for the owner wallet to pay, and sends nothing itself', r1.code === 0 && /Prepared \(NOT sent\)/.test(r1.out) && fs.existsSync(file) && String(await provider.getAccountRc(owner.address)) === String(ownerRc0), r1.out.replace(/\s+/g, ' ').slice(-400));
+    const f = JSON.parse(fs.readFileSync(file, 'utf8'));
+    check('the prepared deploy is one transaction of 3 steps, paid by the owner, signed by the contract key only', f.transaction.operations.length === 3 && f.transaction.header.payer === owner.address && f.transaction.signatures.length === 1, f.transaction.header);
+    let sent = null; try { sent = await ownerSends(provider, owner, file); } catch (e) { sent = { err: String(e.message || e) }; }
+    check('the owner wallet signs and sends it (as the owner panel does) and it goes through', sent && !sent.err && !sent.reverted, sent && (sent.err || sent.receipt));
+    const r2 = await run(['confirm', 'deploy-tx.json', RPC]);
+    check('deploy.js confirm: this build, all three permission flags on, owned by the owner', r2.code === 0 && /CONFIRMED/.test(r2.out), r2.out.replace(/\s+/g, ' ').slice(-400));
     let meta = {}; try { meta = (await provider.invokeGetContractMetadata(addr)).value || {}; } catch (e) {}
-    // this local node cannot show flags (deploy.js then proves them by behaviour: the chain refuses a transaction the
+    // this local node cannot show flags (confirm then proves them by behaviour: the chain refuses a transaction the
     // pool would pay for); where the node can, check them directly too
     if (Object.keys(meta).length) check('the fresh contract has all three permission flags on (AB-025)', !!(meta.authorizes_call_contract && meta.authorizes_upload_contract && meta.authorizes_transaction_application), meta);
-    else results.push({ name: 'info: this node cannot show contract flags; deploy.js proved them by behaviour', ok: true });
-    check('the upload wallet paid: the contract spent none of its own mana (AB-023)', String(await provider.getAccountRc(addr)) === String(rcBefore), { before: rcBefore });
+    else results.push({ name: 'info: this node cannot show contract flags; deploy.js confirm proved them by behaviour', ok: true });
+    // the contract key can not move the contract's KOIN even in a transaction someone else pays for (AB-005)
+    await send(owner, [[token(KOIN, owner).functions.transfer, { from: owner.address, to: addr, value: E8.toString() }]]);
+    const k0 = await balance(KOIN, addr);
+    let why = '';
+    try {
+      const tx = new Transaction({ provider, signer: key, options: { payer: owner.address, rcLimit: '50000000' } });
+      await tx.pushOperation(token(KOIN, key).functions.transfer, { from: addr, to: owner.address, value: '1' });
+      await tx.prepare(); await key.signTransaction(tx.transaction); await owner.signTransaction(tx.transaction);
+      const { transaction, receipt } = await provider.sendTransaction(tx.transaction);
+      await transaction.wait('byBlock', 60000);
+      why = receipt && receipt.reverted ? 'reverted ' + JSON.stringify(receipt.logs || '') : 'accepted';
+    } catch (e) { why = String(e.message || e); }
+    check('the contract key can not move the fresh contract\'s KOIN (authorize refuses it)', (await balance(KOIN, addr)) === k0 && /authori/i.test(why), why.slice(0, 200));
+    // (AB-023: the payer is the owner wallet, checked in the prepared transaction above; the new contract has no mana anyway)
+    rmKeys(); fs.rmSync(txDir, { recursive: true, force: true });
   }
   if (!process.env.KEEP_NODE) lk.stopNode();
   const report = { when: new Date().toISOString(), pool: POOL, tokens: tok, koin: KOIN, passed: results.length - failures, failed: failures, results };

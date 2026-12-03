@@ -14,5 +14,5 @@ practice-keys.json
 practice-state.json
 testnet-state.json
 ci-*.json
-upload-payer.key
+*-tx.json
 *.key
