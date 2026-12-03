@@ -181,7 +181,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
       </div>
       <div id="swapE" hidden>
         <div id="eWallet" class="status small" style="margin:0 0 8px" hidden></div>
-        <p class="status" style="margin:0 0 6px">Swap ETH, USDT or USDC for vKOIN (KOIN on Ethereum), or back, through Uniswap with MetaMask. Every swap is simulated before you sign; approvals are for the exact amount only. 0.1% aggregator fee, paid in ETH.</p>
+        <p class="status" style="margin:0 0 6px">Swap ETH, USDT or USDC for vKOIN (KOIN on Ethereum), or back, through Uniswap with MetaMask. Every swap is simulated before you sign; approvals are for the exact amount only. 0.1% aggregator fee, sent in the token you pay with.</p>
         <div class="field"><label for="eIn">You pay</label>
           <div class="inrow"><input id="eIn" inputmode="decimal" placeholder="0.0" autocomplete="off"><select id="eFrom" class="tokSel" aria-label="Token you pay"></select></div>
           <div class="hint"><span id="eBal"></span><button type="button" id="eMax">Max</button></div></div>
@@ -284,7 +284,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
           <div class="hint"><span id="rbBal"></span><button type="button" id="rbMax">Max</button></div></div>
         <div class="rbHead"><b>Your targets</b><span id="rbTotal" class="rbTotal"></span></div>
         <div id="rbRows"></div>
-        <div class="rbBtns"><button type="button" class="btn" id="rbAdd">+ Add token</button><button type="button" class="btn" id="rbEven">Split evenly</button></div>
+        <div class="rbBtns"><button type="button" class="btn" id="rbAdd">+ Add token</button><button type="button" class="btn" id="rbEven">Split evenly</button><button type="button" class="btn" id="rbRest" title="Locked targets keep their %; the rest is shared evenly">Balance the rest</button></div>
         <div class="rbBtns"><input id="rbName" class="rbName" maxlength="40" placeholder="Name this mix" aria-label="Name for your Basket" autocomplete="off"><button type="button" class="btn" id="rbSave">Save as my Basket</button><button type="button" class="btn" id="rbShare">Copy share link</button></div>
         <div class="rbBtns"><input id="rbAddr" class="rbName" placeholder="Or paste a token address (1…)" aria-label="Token address to add as a target" autocomplete="off" spellcheck="false"><button type="button" class="btn" id="rbAddrGo">Add address</button></div>
         <p class="status small" id="rbNote" aria-live="polite"></p>
@@ -352,7 +352,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/poolabi.js?v=202612031800"></script>
 <script src="js/loopcore.js?v=1"></script>
 <script src="js/pools-config.js?v=202612011300"></script>
-<script src="js/terms-gate.js?v=202612030700"></script>
+<script src="js/terms-gate.js?v=202612040005"></script>
 <script src="js/rpc-failover.js?v=202612021930"></script>
 <script src="js/pool-discovery.js?v=202612030500"></script>
 <script src="js/prepared-upload.js?v=202612032330"></script>
@@ -360,10 +360,10 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/pools.js?v=202612040005"></script>
 <script src="js/token-safety.js?v=202612031711"></script>
 <script src="js/swap.js?v=202612032355"></script>
-<script src="js/rebalance.js?v=202612032355"></script>
-<script src="js/official-tokens.js?v=202612031709"></script>
+<script src="js/rebalance.js?v=202612040010"></script>
+<script src="js/official-tokens.js?v=202612040005"></script>
 <script src="js/eth-abi.js?v=202611301800"></script>
-<script src="js/eth-swap.js?v=202612031630"></script>
+<script src="js/eth-swap.js?v=202612040005"></script>
 <script src="js/pools-insights.js?v=202612032134"></script>
 </body>
 </html>

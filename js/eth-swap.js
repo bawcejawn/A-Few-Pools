@@ -7,7 +7,8 @@
 //    MetaMask asks you to sign. If the simulation fails, nothing is sent. No third-party wallet library is loaded.
 //  - Approvals are for the exact amount of this swap (never "unlimited"), and the Permit2 approval expires in 30 minutes.
 //  - Every swap has a minimum you receive (your slippage limit) and a 20-minute deadline; otherwise it cancels.
-//  - The 0.1% aggregator fee leaves as ETH to the operator's fee address, inside the same transaction.
+//  - The 0.1% aggregator fee goes to the operator's fee address inside the same transaction, in the token you pay
+//    (ETH, USDT, USDC or vKOIN) as a plain transfer (AB-026: it is never swapped, so it can never make the swap fail).
 (() => {
   const $ = id => document.getElementById(id);
   const CFG = window.POOLS_CONFIG || {};
@@ -97,18 +98,15 @@
     const res = await Promise.all(routes(from, to).map(async r => { try { return { r, out: await quoteRoute(r, main) }; } catch (e) { return null; } }));
     const ok = res.filter(x => x && x.out > 0n).sort((a, b) => (b.out > a.out ? 1 : -1));
     if (!ok.length) return null;
-    // the fee in ETH (what the fee address receives)
-    let feeEth = fee;
-    if (from !== 'ETH') { try { feeEth = await quoteLeg({ v: 3, path: from === 'vKOIN' ? ['vKOIN', 'ETH'] : [from, 'ETH'] }, fee); } catch (e) { feeEth = 0n; } }
-    return { from, to, amt, fee, main, feeEth, feeTo, best: ok[0].r, out: ok[0].out };
+    return { from, to, amt, fee, main, feeTo, best: ok[0].r, out: ok[0].out };
   }
 
   // ---------- the transaction (Universal Router 2.0) ----------
   // Universal Router commands and v4 actions (the numbers are Uniswap's own command and action codes)
-  const CMD = { V3_SWAP_EXACT_IN: 0x00, TRANSFER: 0x05, WRAP_ETH: 0x0b, UNWRAP_WETH: 0x0c, V4_SWAP: 0x10 };
+  const CMD = { V3_SWAP_EXACT_IN: 0x00, PERMIT2_TRANSFER_FROM: 0x02, TRANSFER: 0x05, WRAP_ETH: 0x0b, UNWRAP_WETH: 0x0c, V4_SWAP: 0x10 };
   const ACT = { SWAP_EXACT_IN_SINGLE: 0x06, SETTLE: 0x0b, SETTLE_ALL: 0x0c, TAKE: 0x0e, TAKE_ALL: 0x0f };
   const IN_T = {
-    [CMD.V3_SWAP_EXACT_IN]: ['address', 'uint256', 'uint256', 'bytes', 'bool'], [CMD.TRANSFER]: ['address', 'address', 'uint256'],
+    [CMD.V3_SWAP_EXACT_IN]: ['address', 'uint256', 'uint256', 'bytes', 'bool'], [CMD.TRANSFER]: ['address', 'address', 'uint256'], [CMD.PERMIT2_TRANSFER_FROM]: ['address', 'address', 'uint160'],
     [CMD.WRAP_ETH]: ['address', 'uint256'], [CMD.UNWRAP_WETH]: ['address', 'uint256'],
   };
   const ACT_T = {
@@ -130,14 +128,10 @@
   function buildPlan(q, minOut, feeTo) {
     const p = planner();
     const ethIn = q.from === 'ETH', ethOut = q.to === 'ETH';
-    // 1) the 0.1% fee, as ETH to the fee address
+    // 1) the 0.1% fee, as a plain transfer of what you pay to the fee address (no swap, so no price can fail it)
     if (q.fee > 0n) {
       if (ethIn) p.add(CMD.TRANSFER, [ZERO, feeTo, q.fee]);
-      else {
-        // the fee's own conversion to ETH has a minimum too (the quoted fee minus slippage), so it can't be sandwiched
-        p.add(CMD.V3_SWAP_EXACT_IN, [ADDRESS_THIS, q.fee, q.feeMin || 0n, v3path(q.from === 'vKOIN' ? ['vKOIN', 'ETH'] : [q.from, 'ETH']), true]);
-        p.add(CMD.UNWRAP_WETH, [feeTo, q.feeMin || 0n]);
-      }
+      else p.add(CMD.PERMIT2_TRANSFER_FROM, [T[q.from].addr, feeTo, q.fee]);
     }
     // 2) the swap, leg by leg; money between legs stays in the router
     const legs = q.best;
@@ -245,7 +239,7 @@
       if (EDIT !== 'out' || document.activeElement !== $('eOut')) $('eOut').value = String(Number(q.out) / 10 ** T[TO].dec);
       const legs = q.best.map(l => (l.v === 3 ? `${l.path.join(' → ')} <span class="mute">(Uniswap v3)</span>` : `${legIn(l)} → ${legOut(l)} <span class="mute">(Uniswap v4, 1%)</span>`)).join(', then ');
       $('eInfo').innerHTML = `<span>Route</span><b style="white-space:normal;text-align:right">${legs}</b>
-        <span>Aggregator fee</span><b>0.1% · ${fmt(q.fee, T[FROM].dec)} ${FROM}${FROM !== 'ETH' && q.feeEth ? ` <span class="mute">(≈ ${fmt(q.feeEth, 18, 6)} ETH)</span>` : ''}</b>
+        <span>Aggregator fee</span><b>0.1% · ${fmt(q.fee, T[FROM].dec)} ${FROM}</b>
         <span>Minimum you get</span><b>${fmt(min, T[TO].dec, 8)} ${TO}</b>
         <span>Network cost</span><b>paid in ETH, shown by MetaMask</b>
         <span>Tokens</span><b><span class="okTag">✓ official addresses</span> <a href="tokens.html" target="_blank">check</a></b>`;
@@ -331,10 +325,6 @@
         step(`Step 2 of 3: let Uniswap's router use exactly ${fmt(amt, T[FROM].dec)} ${FROM} for the next 30 minutes. Confirm in MetaMask…`);
         failed(await sendTx(C.PERMIT2, AB.call(SEL.p2approve, ['address', 'address', 'uint160', 'uint48'], [tok, C.UR, amt, now + 1800])), 'The Permit2 approval');
       }
-    }
-    if (!ethIn) {
-      if (!(q.feeEth > 0n)) throw new Error('Could not price the 0.1% fee in ETH right now. Nothing was sent; try again in a minute.');
-      q.feeMin = q.feeEth * (10000n - slipBps()) / 10000n; // the fee leg's minimum, with the same slippage as the swap
     }
     const plan = buildPlan(q, min, CFG.ethFeeTo);
     const deadline = Math.floor(Date.now() / 1000) + 1200;

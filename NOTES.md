@@ -8,10 +8,9 @@ If code and these notes disagree, trust the code and fix the note.
 
 afewpools.com is live (GitHub Pages from `main`, own domain since 2026-11-30). The site offers Koinos swaps through the
 aggregator (KoinDX + A Few Pools pools), loops, liquidity, cross-chain price compare, a Tokens page, and a public Ethereum
-tab (ETH/USDT/USDC <-> vKOIN via Uniswap; `ethPublic: true` in `js/pools-config.js`). The A Few Pools pool contract (v1)
-is deployed; its contract key can still replace the code and move pool tokens until the pool v2 upgrade
-(draft PR #19: contract-key lockout, 48 h announced upgrades, pause) is reviewed, tested and deployed by Carl - PR #19 is
-NOT merged, so the README "Known trust assumptions" wording ("Until the Step 3 contract upgrade...") is still correct.
+tab (ETH/USDT/USDC <-> vKOIN via Uniswap; `ethPublic: true` in `js/pools-config.js`). The A Few Pools pool contract runs v2 on mainnet since
+2026-12-02 (PR #19 merged): the contract key can no longer move pool tokens; code upgrades need an owner announcement plus
+the contract key, with the 48 h delay built in but OFF. v3 (emergency exit, owner wallet pays uploads) ships with Terms 1.6.
 The trading bot runs live on Carl's PC (KOIN loops first, then loops from vETH/vUSDT/vUSDC, VHP buys with a mana hold and a
 standing 500 KOIN loop bankroll; bot PRs #36-#48). It only changes when Carl runs `update-bot.bat`. Branches `bot-control`,
 `bot-status`, `stats` and `holders-state` are in live use by the bot/workflows: do not touch them. Alerts run from a
