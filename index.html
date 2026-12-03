@@ -103,7 +103,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <link rel="stylesheet" href="css/app.css?v=202612031720">
 </head>
 <body>
-<script src="js/views.js?v=202612032346"></script>
+<script src="js/views.js?v=202612040100"></script>
 <script src="js/site-nav.js?v=202612032346"></script>
 <script src="js/welcome.js?v=202612031720"></script>
 <script src="js/app.js?v=202612032346"></script>
@@ -253,7 +253,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
 </section>
 
 <section class="sec" id="rebalance">
-  <div class="secHead"><h2>Rebalance</h2><p>Put one token into up to 10 tokens at the mix you choose, in one go. Pick a Basket or set your own percentages. Every swap is priced after the ones before it, at the best route across KoinDX and A Few Pools, and has its own minimum.</p></div>
+  <div class="secHead"><h2>Rebalance</h2><p>Put one token into up to 10 tokens at the mix you choose, in one go. Small leftovers to tidy up? <a href="#dust">Sweep dust</a> below. Pick a Basket or set your own percentages. Every swap is priced after the ones before it, at the best route across KoinDX and A Few Pools, and has its own minimum.</p></div>
   <div class="panel rbPanel">
     <div class="rbBaskets" id="rbBaskets" role="group" aria-label="Baskets"></div>
     <div class="rbGrid">
@@ -279,6 +279,29 @@ input[type=range]{width:100%;accent-color:var(--up)}
     <div class="scroll rbPlan" id="rbPlan"></div>
     <div class="rbDriftW"><button type="button" class="btn" id="rbDriftBtn">Compare with my wallet</button><div class="scroll" id="rbDrift"></div></div>
     <p class="status small">Baskets are simple starting points, not advice. The slippage limit is the one under the swap box. Koinos has no gas fee; each transaction uses mana from the KOIN you hold, which refills over about 5 days.</p>
+  </div>
+</section>
+
+<section class="sec" id="dust">
+  <div class="secHead"><h2>Sweep dust</h2><p>Sell the small leftover balances in your wallet into one token, in one go. Only official tokens and tokens on KoinDX's token list are offered, every sale has its own minimum, and KOIN always keeps 5 KOIN plus the sweep's mana.</p></div>
+  <div class="panel">
+    <div class="rbGrid">
+      <div>
+        <div class="field"><label for="dsTo">Sell into</label><select id="dsTo" class="tokSel" aria-label="Token to sell into"></select></div>
+        <div class="field"><label for="dsLimit">Tick balances worth less than ($)</label><input id="dsLimit" inputmode="decimal" autocomplete="off"></div>
+        <button type="button" class="btn" id="dsScan">Find my small balances</button>
+        <p class="status small" id="dsNote" aria-live="polite"></p>
+      </div>
+      <div>
+        <div class="kv" id="dsSum"></div>
+        <p class="status warn" id="dsWarn" hidden></p>
+        <button class="btn primary wide" id="dsGo" type="button" disabled>Find your small balances first</button>
+        <p class="status small" id="dsStatus" aria-live="polite"></p>
+      </div>
+    </div>
+    <div class="scroll rbPlan" id="dsList"></div>
+    <div class="scroll rbPlan" id="dsPlan"></div>
+    <p class="status small">Tick or untick any token; KOIN is never ticked for you. A token with no route right now can't be sold. The 0.1% aggregator fee applies only to sales that use no A Few Pools pool, paid in the token sold. The slippage limit is the one under the swap box.</p>
   </div>
 </section>
 
@@ -338,8 +361,9 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/koinprice.js?v=202612031700"></script>
 <script src="js/pools.js?v=202612032346"></script>
 <script src="js/token-safety.js?v=202612031711"></script>
-<script src="js/swap.js?v=202612032355"></script>
+<script src="js/swap.js?v=202612040100"></script>
 <script src="js/rebalance.js?v=202612040010"></script>
+<script src="js/dust.js?v=202612040100"></script>
 <script src="js/official-tokens.js?v=202612040005"></script>
 <script src="js/eth-abi.js?v=202611301800"></script>
 <script src="js/eth-swap.js?v=202612040005"></script>
