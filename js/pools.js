@@ -427,6 +427,7 @@
       const tx = JSON.parse(JSON.stringify(r.tx)), id = tx.id, first = tx.signatures[0];
       toast('Check the Kondor popup to review and sign.', 'info', 8000);
       const maxRc = await provider.getAccountRc(W.address).catch(() => 0);
+      if (!(Number(maxRc) > 0)) throw new Error('Could not read the owner wallet\'s mana from the node. Nothing was sent. Try again in a minute.');
       const signed = await kondor.getSigner(W.address).signTransaction(tx, plainAbis);
       // Kondor may only add the owner's signature, or re-set the mana limit; the operations, network, nonce and payer
       // must stay exactly as checked above
