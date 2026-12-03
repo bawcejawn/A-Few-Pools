@@ -249,7 +249,16 @@ export class Pool {
     if (!System.checkAuthority(authority.authorization_type.contract_call, account)) fail("not authorized by " + "account");
   }
 
+  // AB-021: owner actions must be called DIRECTLY by the owner's transaction, never from inside another contract
+  // (a token or contract running in a transaction the owner signed would otherwise act as the owner). The website
+  // and the bot always call them as top-level operations.
+  _requireDirect(): void {
+    const c = System.getCaller();
+    if (c.caller.length > 0) fail("owner actions must be called directly, not from another contract");
+  }
+
   _requireOwner(): void {
+    this._requireDirect();
     const o = this.owner.get()!;
     if (!o.value || o.value!.length == 0) fail("not initialized");
     this._requireAuthority(o.value!);
@@ -336,11 +345,16 @@ export class Pool {
 
   /**
    * Owner only: who besides the owner may collect fees (collector), and where collected fees go (fee_to).
+   * Both must be real addresses (25 bytes), or both empty to switch the collector off. Every change is an event.
    * @external
+   * @event pool.fee_settings_event pool.fee_settings
    */
   set_fee_settings(args: pool.fee_settings): pool.empty_object {
     this._requireOwner();
+    const off = (!args.fee_to || args.fee_to!.length == 0) && (!args.collector || args.collector!.length == 0);
+    if (!off) { this._address(args.fee_to, "fee_to"); this._address(args.collector, "collector"); }
     this.feeSettings.put(args);
+    System.event("pool.fee_settings_event", Protobuf.encode(args, pool.fee_settings.encode), off ? [] : [args.fee_to!, args.collector!]);
     return new pool.empty_object();
   }
 
@@ -363,7 +377,9 @@ export class Pool {
     if (!o.value || o.value!.length == 0) fail("not initialized");
     const ta = this._token(args.token_a), tb = this._token(args.token_b);
     let to = this._address(args.to, "to");
-    if (!System.checkAuthority(authority.authorization_type.contract_call, o.value!)) {
+    // AB-021: the owner branch needs a direct call; called from a contract, only the collector rule applies
+    const direct = System.getCaller().caller.length == 0;
+    if (!direct || !System.checkAuthority(authority.authorization_type.contract_call, o.value!)) {
       const fs = this.feeSettings.get()!;
       if (!fs.collector || fs.collector!.length == 0 || !fs.fee_to || fs.fee_to!.length == 0) fail("not authorized");
       this._requireAuthority(fs.collector!);
