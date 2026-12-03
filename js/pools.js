@@ -404,6 +404,43 @@
     if (!(await review({ title: 'Cancel the announced upgrade', intro: 'Closes the upload window. No upload is possible until the next announcement.', rows: [['Contract', short(CONTRACT)]] }))) return;
     await send([await op(pool, 'cancel_upgrade', {})], 'Cancel upgrade');
   }
+  // AB-023: the owner wallet pays for code uploads. deploy.js builds the upload (payer = owner, signed by the contract
+  // key) into a file; here the file is checked (js/prepared-upload.js), Kondor adds the owner's signature, the page
+  // makes sure nothing in the transaction changed while signing, and sends it.
+  // the transaction id rebuilt offline from the header fields and the operations themselves (all fields given: no node call)
+  const rebuildId = async t => { const h = t.header; return (await Transaction.prepareTransaction({ header: { chain_id: h.chain_id, rc_limit: h.rc_limit, nonce: h.nonce, payer: h.payer, ...(h.payee ? { payee: h.payee } : {}) }, operations: JSON.parse(JSON.stringify(t.operations)) })).id; };
+  async function doSendPrepared(fileObj) {
+    if (!W.address || W.address !== OWNER) throw new Error('Connect the owner wallet first.');
+    if (viaKV(W.address) || viaWC(W.address)) throw new Error('Sending a prepared upgrade needs the Kondor browser wallet (KOIN Vault and phone wallets can not add a signature to it).');
+    if (W.busy) throw new Error('Another transaction is still in progress.');
+    if (fileObj.size > 2e6) throw new Error('That file is too big to be a prepared upgrade.');
+    const [nonce, chainId] = await Promise.all([provider.getNextNonce(W.address), provider.getChainId()]);
+    const r = await window.AFPPrepared.checkPrepared(await fileObj.text(), { owner: W.address, contract: CONTRACT, nonce, chainId, rebuildId });
+    if (!r.ok) throw new Error('Not sent. ' + r.errors.join(' '));
+    // the pool only accepts the upload inside the announced window: check before the owner signs (else mana is wasted)
+    const up = (await pool.functions.get_upgrade()).result || {}, now = Date.now();
+    if (!Number(up.announced_at || 0) || up.cancelled || now < Number(up.allowed_from) || now > Number(up.allowed_until)) throw new Error('Not sent. The upload window is not open: press "Announce upgrade" first (then get a fresh file from deploy.js).');
+    if (!(await review({ title: r.file.what === 'reupload' ? 'Send the prepared re-upload' : 'Send the prepared code upgrade', intro: 'This replaces the pool contract\'s code with the code in the file. Compare the fingerprint with the one Claude gave you in chat: every character must match.', rows: r.rows, warn: 'Only send a file Claude gave you, right after "Announce upgrade". If anything looks different, press Cancel.' }))) return;
+    if (!(window.TermsGate && await window.TermsGate.beforeSend())) throw new Error('You need to agree to the Terms of Use before sending a transaction.');
+    W.busy = true; renderAll();
+    try {
+      const tx = JSON.parse(JSON.stringify(r.tx)), id = tx.id, first = tx.signatures[0];
+      toast('Check the Kondor popup to review and sign.', 'info', 8000);
+      const signed = await kondor.getSigner(W.address).signTransaction(tx, plainAbis);
+      // Kondor must only add the owner's signature: same id (so same header and operations), the contract key's kept
+      if (!signed || signed.id !== id || (await rebuildId(signed)) !== id || !Array.isArray(signed.signatures) || signed.signatures.length !== 2 || signed.signatures[0] !== first || JSON.stringify(signed.operations) !== JSON.stringify(r.tx.operations)) throw new Error('The transaction changed while signing. Nothing was sent.');
+      const { receipt } = await provider.sendTransaction(signed, true);
+      logAct({ t: Date.now(), label: 'Send prepared ' + r.file.what, id, status: 'sent' });
+      if (receipt && receipt.reverted) { logAct({ id, status: 'reverted' }); throw new Error('The chain refused the upload (reverted). The contract did not change. Send Claude this message.'); }
+      try { await provider.wait(id, 'byBlock', 60000); logAct({ id, status: 'confirmed' }); toast('Upload confirmed. Now run the deploy.js confirm command Claude gave you.', 'ok', 15000); }
+      catch (e) { logAct({ id, status: 'sent (not yet confirmed)' }); toast('Sent. Run the deploy.js confirm command in a minute.', 'info', 15000); }
+      await refresh();
+    } catch (e) {
+      const msg = String(e && e.message || e);
+      if (/reject|denied|cancel/i.test(msg)) throw new Error('You rejected the transaction in Kondor. Nothing was sent.');
+      throw e;
+    } finally { W.busy = false; renderAll(); }
+  }
   function renderFees() {
     renderFeeSettings(); renderV2();
     const rows = POOLS.filter(p => p.ofA || p.ofB);
@@ -643,7 +680,7 @@
     const many = !!cur && list.length > 1;
     sel.hidden = !many; $('wAddr').hidden = many;
     if (many) {
-      const html = list.map((a, i) => `<option value="${a.address}">${acctLabel(a, i).replace(/[<>&"]/g, '')}</option>`).join('');
+      const html = list.map((a, i) => `<option value="${esc(a.address)}">${acctLabel(a, i).replace(/[<>&"]/g, '')}</option>`).join('');
       if (sel.dataset.h !== html) { sel.innerHTML = html; sel.dataset.h = html; }
       sel.value = cur;
     }
@@ -994,6 +1031,8 @@
     $('pzGo').onclick = guarded(doPause);
     $('upAnnounce').onclick = guarded(doAnnounce);
     $('upCancel').onclick = guarded(doCancelUp);
+    $('upSend').onclick = () => { $('upFile').value = ''; $('upFile').click(); };
+    $('upFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(doSendPrepared)(f); };
     $('feeBody').onclick = e => { const b = e.target.closest('[data-claim]'); if (b) guarded(doClaim)(b.dataset.claim); };
     let saved = null; try { saved = localStorage.getItem('kc-wallet'); } catch (e) {}
     if (saved) W.address = saved;

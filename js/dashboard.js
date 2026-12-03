@@ -16,6 +16,8 @@
     const owner = (window.POOLS_CONFIG || {}).owner;
     try {
       if (!window.kondor) throw new Error('Kondor did not load.');
+      // AB-035: the Terms gate comes first, like on every other wallet page (no gate loaded = not agreed)
+      if (!window.TermsGate || !(await window.TermsGate.connect())) { $('ownerMsg').textContent = 'Sign-in cancelled: the Terms of Use must be accepted first.'; return; }
       const acc = (await kondor.getAccounts()) || [];
       const ok = acc.some(a => a.address === owner);
       $('ownerCtl').hidden = !ok;
