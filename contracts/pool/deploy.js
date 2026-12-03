@@ -16,6 +16,11 @@
 //                                                 must refuse a transaction the pool itself would pay for
 //   node deploy.js reupload <contractAddress> <rpc> --yes -> after another announce_upgrade: prepares the same build
 //                                                 again (reupload-tx.json; proves later upgrades work), then: confirm
+//   node deploy.js send <signed file> <rpc>    -> only if the owner panel saved "<what>-tx-signed.json" instead of sending
+//                                                 (Kondor re-made the transaction while signing): checks it is still the
+//                                                 same upload of this build to the same contract, paid by the owner and
+//                                                 signed by the owner wallet, adds the contract key's signature and sends
+//                                                 it to that node. Then: confirm <signed file>
 //   node deploy.js status <contractAddress> [rpc] -> READ-ONLY, after the upgrade: pause, 48-hour delay, any open upgrade
 //                                                 announcement, and per pool the fees, whether the price oracle runs and an exact-output quote
 // The key file is pool-contract.key next to this script, or the path in POOL_KEY.
@@ -131,7 +136,8 @@ async function main() {
   if (cmd === 'reupload') return reupload(owner, rpc);
   if (cmd === 'status') return status(owner, rpc);
   if (cmd === 'confirm') return confirm(owner, rpc);
-  if (cmd !== 'deploy') { console.log('Usage: node deploy.js keygen | deploy <ownerAddress> <rpc> | verify <contract> [rpc] | preflight <contract> [rpc] | upgrade <contract> <rpc> --yes | confirm <file> <rpc> | lockout-test <contract> <rpc> | reupload <contract> <rpc> --yes | status <contract> [rpc]'); return; }
+  if (cmd === 'send') return sendSigned(owner, rpc);
+  if (cmd !== 'deploy') { console.log('Usage: node deploy.js keygen | deploy <ownerAddress> <rpc> | verify <contract> [rpc] | preflight <contract> [rpc] | upgrade <contract> <rpc> --yes | confirm <file> <rpc> | send <signed file> <rpc> | lockout-test <contract> <rpc> | reupload <contract> <rpc> --yes | status <contract> [rpc]'); return; }
   if (!isAddr(owner)) throw new Error('Give the owner/admin wallet address: node deploy.js deploy <ownerAddress> <rpc>');
   const provider = new Provider([rpc]);
   const signer = Signer.fromWif(fs.readFileSync(KEY, 'utf8').trim());
@@ -212,7 +218,9 @@ async function gatedPrepare(contract, rpc, expect, what) {
   1. On the pools page, connect the owner wallet in Kondor and open the owner panel.
   2. Press "Send prepared upgrade" and choose the file ${path.basename(file)}.
   3. Check the page shows contract ${contract} and fingerprint ${sha256(bytecode).slice(0, 16)}..., then approve in Kondor.
-  4. Then run:  node deploy.js confirm ${path.basename(file)} ${rpc}`);
+  4. Then run:  node deploy.js confirm ${path.basename(file)} ${rpc}
+     (If the page instead says it saved ${what}-tx-signed.json in your Downloads and sent nothing, run
+      node deploy.js send <that file> ${rpc}   and then confirm on that file.)`);
   return { file };
 }
 
@@ -427,6 +435,72 @@ async function confirm(file, rpc) {
   if (codeOk && flags === true && owner === f.owner && sent) console.log(`\nCONFIRMED  the ${f.what} went through: this build is live at ${f.contract}, all three flags on, owner ${f.owner}.${f.what === 'deploy' ? '' : '\nNow press "Cancel upgrade" in the owner panel.'}`);
   else if (codeOk && owner === f.owner && flags !== false) { console.log('\nINCONCLUSIVE  see the lines above. Send Claude this output.'); process.exitCode = 2; }
   else { console.log('\nNOT CONFIRMED  see the lines above. Send Claude this output.'); process.exitCode = 1; }
+}
+
+// The owner panel saved the transaction Kondor signed instead of sending it: Kondor re-made the header (for example its
+// own mana limit), so the id changed and the contract key's signature no longer fits. This checks the file as strictly as
+// the owner panel does (one upload of THIS build to the contract, all three flags on, paid by the owner, the owner's next
+// nonce, this network, an id rebuilt from the contents, a valid owner signature), keeps only the owner's signature, adds
+// the contract key's on the final id, sends it to <rpc> only, and writes the sent transaction back into the file so
+// confirm checks the right id. The chain itself still refuses it unless the upgrade window is open.
+async function sendSigned(file, rpc) {
+  if (!file) throw new Error('Give the signed file: node deploy.js send <path to upgrade-tx-signed.json> https://api.koinos.io');
+  if (!rpc || !/^https?:\/\//.test(rpc)) throw new Error('Give the node explicitly: node deploy.js send <signed file> https://api.koinos.io');
+  const p = fs.existsSync(file) ? file : path.join(TX_DIR, file);
+  if (!fs.existsSync(p)) throw new Error(`No file ${file} here. Nothing was sent.`);
+  let f = null; try { f = JSON.parse(fs.readFileSync(p, 'utf8')); } catch (e) {}
+  const t = f && f.transaction;
+  const no = m => { throw new Error(m + ' Nothing was sent.'); };
+  if (!t || !t.header || !Array.isArray(t.operations) || !t.id) no(`${file} is not a signed transaction file from the owner panel.`);
+  if (f.what !== 'upgrade' && f.what !== 'reupload') no(`${file} is not an upgrade or re-upload (it says "${String(f.what).slice(0, 20)}").`);
+  if (!isAddr(f.contract) || !isAddr(f.owner) || f.owner === f.contract) no('The file does not name a contract and a separate owner wallet.');
+  const provider = new Provider([rpc]);
+  const signer = loadKey(provider, f.contract);
+  const h = t.header, bytecode = fs.readFileSync(WASM), local = sha256(bytecode);
+  if (h.payer !== f.owner) no('The file is not paid by the owner wallet.');
+  if (h.payee && h.payee !== f.owner) no('The file uses another wallet\'s transaction count.');
+  const u = t.operations.length === 1 && t.operations[0].upload_contract;
+  if (!u) no('The file must hold exactly one code upload and nothing else.');
+  if (u.contract_id !== f.contract) no('The upload is for another contract.');
+  if (!(u.authorizes_call_contract && u.authorizes_upload_contract && u.authorizes_transaction_application)) no('The upload does not switch all three permission flags on.');
+  const sha = sha256(Buffer.from(String(u.bytecode || ''), 'base64url'));
+  if (sha !== local || f.wasm_sha256 !== local) no(`The code in the file (${sha.slice(0, 16)}...) is not this build (${local.slice(0, 16)}...).`);
+  const chainId = await retry(() => provider.getChainId(), 'the network id');
+  if (h.chain_id !== chainId) no('The file is for another network than this node.');
+  const nonce = await retry(() => provider.getNextNonce(f.owner), 'the owner\'s transaction count');
+  if (h.nonce !== nonce) no('The file is out of date (the owner wallet sent something since it was made). Prepare it again.');
+  const rc = Number(h.rc_limit || 0), have = Number(await retry(() => provider.getAccountRc(f.owner), 'the owner\'s mana'));
+  if (!(rc > 0) || rc > have) no(`The mana limit (${(rc / E8).toFixed(2)} KOIN) is not within the owner wallet's mana (${(have / E8).toFixed(2)} KOIN).`);
+  const rebuilt = await Transaction.prepareTransaction({ header: { chain_id: h.chain_id, rc_limit: h.rc_limit, nonce: h.nonce, payer: h.payer, ...(h.payee ? { payee: h.payee } : {}) }, operations: JSON.parse(JSON.stringify(t.operations)) });
+  if (rebuilt.id !== t.id) no('The transaction id does not match its contents.');
+  // keep the owner's signature only (a stale contract-key signature for an older id would make the chain refuse it)
+  const ownerSigs = [];
+  for (const s of Array.isArray(t.signatures) ? t.signatures : []) {
+    let a = ''; try { [a] = await Signer.recoverAddresses({ ...rebuilt, signatures: [s] }); } catch (e) {}
+    if (a === f.owner && !ownerSigs.includes(s)) ownerSigs.push(s);
+  }
+  if (!ownerSigs.length) no('The file has no valid signature from the owner wallet. Sign it again in the owner panel.');
+  // the code must still be the one this was prepared over, and the upload window open
+  const code = await codeOf(provider, f.contract, await verify(f.contract, rpc));
+  if (code !== (f.what === 'upgrade' ? 'v2' : 'new')) no(`The live code is ${code}, not what this ${f.what} expects.`);
+  const pc = new Contract({ id: f.contract, abi: ABI, provider });
+  const owner = (await pc.functions.get_owner()).result?.value;
+  if (owner !== f.owner) no(`The contract's owner is ${owner}, not the file's ${f.owner}.`);
+  const w = (await pc.functions.get_upgrade()).result || {}, now = Date.now();
+  if (!Number(w.announced_at || 0) || w.cancelled || now < Number(w.allowed_from) || now > Number(w.allowed_until)) no('The upload window is not open (press "Announce upgrade" in the owner panel).');
+  const tx = { ...rebuilt, signatures: [ownerSigs[0]] };
+  await signer.signTransaction(tx);
+  console.log(`Sending (checked):
+  contract          ${f.contract}
+  paid by (owner)   ${f.owner}
+  code fingerprint  ${local}
+  mana limit        ${(rc / E8).toFixed(2)} KOIN
+  transaction id    ${tx.id}`);
+  const { transaction, receipt } = await provider.sendTransaction(tx, true);
+  fs.writeFileSync(p, JSON.stringify({ ...f, sent: new Date().toISOString(), transaction: tx }));
+  try { await transaction.wait('byBlock', 120000); } catch (e) { console.log('note: no block seen yet; confirm will tell'); }
+  if (receipt && receipt.reverted) { console.log('FAIL  the chain refused the upload (reverted). Send Claude this output.'); process.exitCode = 1; return; }
+  console.log(`\nSent. Now run:  node deploy.js confirm "${p}" ${rpc}`);
 }
 
 main().catch(e => { console.error(e.message || e); process.exit(1); });

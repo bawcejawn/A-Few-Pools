@@ -97,10 +97,22 @@ const deployJs = (...args) => deployJsWith(KEYFILE, ...args);
   check('upgrade --yes only prepares the file, paid by the owner wallet; nothing is sent', r.code === 0 && /Prepared \(NOT sent\)/.test(r.out) && fs.existsSync(upFile) && JSON.parse(fs.readFileSync(upFile, 'utf8')).transaction.header.payer === owner.address && !(await isV3()), r.out.slice(-300));
   r = await deployJs('confirm', 'upgrade-tx.json', D.rpc);
   check('confirm before the owner sent it: not found', r.code !== 0 && /NOT FOUND/.test(r.out), r.out.slice(-300));
-  // owner panel: Send prepared upgrade (Kondor adds the owner's signature)
-  let sent = null; try { sent = await ownerSends(provider, owner, upFile); } catch (e) { sent = { err: String(e.message || e) }; }
-  check('the owner wallet sends the prepared upgrade and it goes through', sent && !sent.err && !sent.reverted, sent && (sent.err || sent.receipt));
-  r = await deployJs('confirm', 'upgrade-tx.json', D.rpc);
+  // owner panel: Send prepared upgrade, where Kondor re-makes the header with its own mana limit (new id, only the
+  // owner's signature), so the page saves upgrade-tx-signed.json and the owner runs deploy.js send on it
+  const prepRc = Number(JSON.parse(fs.readFileSync(upFile, 'utf8')).transaction.header.rc_limit);
+  const km = await ownerSends.kondorRemakes(owner, upFile, Math.floor(prepRc * 0.9));
+  check('Kondor\'s re-made transaction has a new id and only the owner signature', km.id !== km.oldId && JSON.parse(fs.readFileSync(km.out, 'utf8')).transaction.signatures.length === 1);
+  // a tampered signed file is refused and nothing is sent: another contract's upload, and the owner's signature removed
+  const tampered = (name, edit) => { const f = JSON.parse(fs.readFileSync(km.out, 'utf8')); edit(f); const p = path.join(tmp, name); fs.writeFileSync(p, JSON.stringify(f)); return p; };
+  r = await deployJs('send', tampered('t1.json', f => { f.transaction.header.rc_limit = String(prepRc - 1); }), D.rpc);
+  check('send refuses a header edited after the owner signed (id no longer matches)', r.code !== 0 && /does not match its contents/.test(r.out) && /Nothing was sent/.test(r.out) && !(await isV3()), r.out.slice(-300));
+  r = await deployJs('send', tampered('t2.json', f => { f.transaction.signatures = []; }), D.rpc);
+  check('send refuses a file without the owner signature', r.code !== 0 && /no valid signature from the owner/.test(r.out) && !(await isV3()), r.out.slice(-300));
+  r = await deployJs('send', tampered('t3.json', f => { f.contract = trader.address; }), D.rpc);
+  check('send refuses a file for another contract (key does not match)', r.code !== 0 && /Nothing was sent/.test(r.out) && !(await isV3()), r.out.slice(-300));
+  r = await deployJs('send', km.out, D.rpc);
+  check('deploy.js send adds the contract key signature and the upgrade goes through', r.code === 0 && /\nSent\./.test(r.out) && (await isV3()), r.out.slice(-400));
+  r = await deployJs('confirm', km.out, D.rpc);
   check('confirm: the new code is live, all three flags on, owner unchanged', ((r.code === 0 && /\nCONFIRMED/.test(r.out)) || (r.code === 2 && /only the transaction flag was proven/.test(r.out) && /ok +the contract runs this build/.test(r.out) && /ok +owner is/.test(r.out) && /ok +in a block, not reverted/.test(r.out))), r.out.slice(-400));
   check('the owner wallet paid: the pool spent none of its own mana (AB-023)', String(await provider.getAccountRc(contract)) === contractRc);
   r = await deployJs('upgrade', contract, D.rpc, '--yes');
@@ -131,7 +143,7 @@ const deployJs = (...args) => deployJsWith(KEYFILE, ...args);
   check('reupload inside the window prepares the file', r.code === 0 && /Prepared \(NOT sent\)/.test(r.out) && fs.existsSync(reFile), r.out.slice(-300));
   // the owner wallet sends something else first: the prepared file goes stale and the chain refuses it (nothing happens)
   await send(owner, [[tok(D.koin, owner).functions.transfer, { from: owner.address, to: trader.address, value: '1' }]]);
-  sent = null; try { sent = await ownerSends(provider, owner, reFile); } catch (e) { sent = { err: String(e.message || e) }; }
+  let sent = null; try { sent = await ownerSends(provider, owner, reFile); } catch (e) { sent = { err: String(e.message || e) }; }
   check('a stale prepared file is refused by the chain', !!(sent && (sent.err || sent.reverted)), sent && (sent.err || 'accepted'));
   r = await deployJs('reupload', contract, D.rpc, '--yes');
   sent = null; try { sent = await ownerSends(provider, owner, reFile); } catch (e) { sent = { err: String(e.message || e) }; }

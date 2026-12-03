@@ -36,6 +36,10 @@ Pool contract: `17JXKTCKbhAemkUnU7414frEXBj2X6DebR`.
 5. Owner panel: **Send prepared upgrade**, choose `C:\dev\pool-testnet\contracts\pool\upgrade-tx.json`. The page must show
    the pool contract, your owner wallet as payer, the same fingerprint and "call, upload, transaction on". Press
    **Confirm in Kondor** and approve. (If the page says the file is out of date, repeat step 4.)
+   Kondor may re-make the transaction with its own mana limit (seen on 3 Dec 2026). The page then checks that nothing
+   else changed and saves `upgrade-tx-signed.json` in Downloads WITHOUT sending it. In that case, with the USB stick in and
+   `POOL_KEY` set: `node deploy.js send <Downloads>\upgrade-tx-signed.json https://api.koinos.io` (it checks the file
+   again, adds the contract key's signature and sends it), and in step 6 confirm that file instead.
 6. `node deploy.js confirm upgrade-tx.json https://api.koinos.io` must end with `CONFIRMED`.
 7. Owner panel: **Cancel upgrade**, sign.
 8. `node deploy.js lockout-test 17JXKTCKbhAemkUnU7414frEXBj2X6DebR https://api.koinos.io`: two `PASS` lines.

@@ -21,3 +21,15 @@ module.exports = async function ownerSends(provider, owner, file) {
   await transaction.wait('byBlock', 120000);
   return { id, reverted: !!(receipt && receipt.reverted), receipt };
 };
+// What Kondor can do instead (seen on mainnet, 3 Dec 2026): it re-makes the header with its own mana limit, so the id
+// changes and only the owner's signature comes back. The owner panel then saves "<what>-tx-signed.json" (not sent) and
+// the owner runs deploy.js send on it. This writes that file the way the page does.
+module.exports.kondorRemakes = async function kondorRemakes(owner, file, rcLimit) {
+  const f = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const t = await Transaction.prepareTransaction({ header: { ...f.transaction.header, rc_limit: String(rcLimit) }, operations: JSON.parse(JSON.stringify(f.transaction.operations)) });
+  t.signatures = [];
+  await owner.signTransaction(t);
+  const out = file.replace(/\.json$/, '-signed.json');
+  fs.writeFileSync(out, JSON.stringify({ ...f, signed_by_owner: new Date().toISOString(), transaction: JSON.parse(JSON.stringify(t)) }));
+  return { out, id: t.id, oldId: f.transaction.id };
+};
