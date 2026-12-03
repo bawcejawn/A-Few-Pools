@@ -22,7 +22,7 @@ for (const [from, to] of [['ETH','vKOIN'],['USDT','vKOIN'],['USDC','vKOIN'],['vK
   const amt = 1234n * 10n ** dec / 10n, fee = amt / 1000n, main = amt - fee;
   // every route the old version knew (a superset of the new list), built both ways
   for (const r of ref.routes(from, to)) {
-    const q = { from, to, amt, fee, main, best: r, feeMin: from === 'ETH' ? undefined : 31415926n }; // AB-016: the fee leg carries a minimum
+    const q = { from, to, amt, fee, main, best: r };
     const a = ref.buildPlan(q, 987654321n, FEE), b = mine.buildPlan(q, 987654321n, FEE);
     const same = a.commands === b.commands && a.inputs.length === b.inputs.length && a.inputs.every((x, i) => x.toLowerCase() === b.inputs[i].toLowerCase());
     n++; if (!same) { bad++; console.log('DIFF', from, to, JSON.stringify(r), '\n ref', a.commands, a.inputs.map(x => x.slice(0, 80)), '\n new', b.commands, b.inputs.map(x => x.slice(0, 80))); }
@@ -39,13 +39,17 @@ const q2 = AB.call('0xaa9d21cb', ['((address,address,uint24,int24,address),bool,
 const p1 = iface.encodeFunctionData('approve', [k[1], '0x66a9893cc07d91d95644aedd05d03f95e1dba8af', 5000n, 1700000000]);
 const p2 = AB.call('0x87517c45', ['address', 'address', 'uint160', 'uint48'], [k[1], '0x66a9893cc07d91d95644aedd05d03f95e1dba8af', 5000n, 1700000000]);
 for (const [x, y, w] of [[ex1, ex2, 'execute'], [q1, q2, 'v4 quote'], [p1, p2, 'permit2 approve']]) { n++; if (x.toLowerCase() !== y.toLowerCase()) { bad++; console.log('DIFF', w); } }
-// AB-016: for a token input, the fee leg's amountOutMin and the unwrap minimum are the quoted fee minus slippage, never 0
-{
-  const q = { from: 'USDT', to: 'vKOIN', amt: 1000000n, fee: 1000n, main: 999000n, best: mine.routes('USDT', 'vKOIN')[0], feeMin: 31415926n };
+// AB-026: for a token input, the fee is a plain Permit2 transfer of that token to the fee address (first command
+// 0x02 with token, fee address, fee): no fee swap, so a moved fee pool can never make the swap fail. ETH input: a
+// plain ETH transfer (0x05).
+for (const from of ['USDT', 'USDC', 'vKOIN', 'ETH']) {
+  const to = from === 'vKOIN' ? 'USDT' : 'vKOIN';
+  const q = { from, to, amt: 1000000n, fee: 1000n, main: 999000n, best: mine.routes(from, to)[0] };
   const pl = mine.buildPlan(q, 1n, FEE);
-  const word = '0x' + 31415926n.toString(16).padStart(64, '0').toLowerCase();
-  const swapIn = pl.inputs[0].toLowerCase(), unwrap = pl.inputs[1].toLowerCase();
-  n++; if (!(swapIn.slice(2 + 128, 2 + 192) === word.slice(2) && unwrap.slice(2 + 64, 2 + 128) === word.slice(2))) { bad++; console.log('DIFF fee leg minimum (AB-016)'); }
+  const want = from === 'ETH' ? '0x05' : '0x02';
+  const tok = { USDT: '0xdAC17F958D2ee523a2206206994597C13D831ec7', USDC: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48', vKOIN: '0xa50ad3a559A10f384a5bB2e27516f63E0B937b1A', ETH: '0x0000000000000000000000000000000000000000' }[from];
+  const exp = ethers.AbiCoder.defaultAbiCoder().encode(['address', 'address', 'uint256'], [tok, FEE, 1000n]).toLowerCase();
+  n++; if (!(pl.commands.slice(0, 4) === want && pl.inputs[0].toLowerCase() === exp && !pl.commands.slice(4).includes('0c'))) { bad++; console.log('DIFF fee is a plain transfer (AB-026)', from, pl.commands); }
 }
 console.log(`${n - bad}/${n} identical`);
 process.exit(bad ? 1 : 0);

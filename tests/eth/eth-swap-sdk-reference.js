@@ -7,7 +7,8 @@
 //    simulation fails, nothing is sent.
 //  - Approvals are for the exact amount of this swap (never "unlimited"), and the Permit2 approval expires in 30 minutes.
 //  - Every swap has a minimum you receive (your slippage limit) and a 20-minute deadline; otherwise it cancels.
-//  - The 0.1% aggregator fee leaves as ETH to the operator's fee address, inside the same transaction.
+//  - The 0.1% aggregator fee goes to the operator's fee address inside the same transaction, in the token you pay
+//    (ETH, USDT, USDC or vKOIN) as a plain transfer (AB-026: it is never swapped, so it can never make the swap fail).
 (() => {
   const $ = id => document.getElementById(id);
   const CFG = window.POOLS_CONFIG || {};
@@ -103,13 +104,10 @@
     const { RoutePlanner, CommandType: CT, V4Planner, Actions: A } = K;
     const p = new RoutePlanner();
     const ethIn = q.from === 'ETH', ethOut = q.to === 'ETH';
-    // 1) the 0.1% fee, as ETH to the fee address
+    // 1) the 0.1% fee, as a plain transfer of what you pay to the fee address
     if (q.fee > 0n) {
       if (ethIn) p.addCommand(CT.TRANSFER, [ZERO, feeTo, q.fee.toString()]);
-      else {
-        p.addCommand(CT.V3_SWAP_EXACT_IN, [ADDRESS_THIS, q.fee.toString(), (q.feeMin || 0n).toString(), v3path(q.from === 'vKOIN' ? ['vKOIN', 'ETH'] : [q.from, 'ETH']), true]);
-        p.addCommand(CT.UNWRAP_WETH, [feeTo, (q.feeMin || 0n).toString()]);
-      }
+      else p.addCommand(CT.PERMIT2_TRANSFER_FROM, [T[q.from].addr, feeTo, q.fee.toString()]);
     }
     // 2) the swap, leg by leg; money between legs stays in the router
     const legs = q.best;
