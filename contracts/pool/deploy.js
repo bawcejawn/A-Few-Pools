@@ -459,19 +459,23 @@ async function sendSigned(file, rpc) {
   const h = t.header, bytecode = fs.readFileSync(WASM), local = sha256(bytecode);
   if (h.payer !== f.owner) no('The file is not paid by the owner wallet.');
   if (h.payee && h.payee !== f.owner) no('The file uses another wallet\'s transaction count.');
-  const u = t.operations.length === 1 && t.operations[0].upload_contract;
-  if (!u) no('The file must hold exactly one code upload and nothing else.');
-  if (u.contract_id !== f.contract) no('The upload is for another contract.');
-  if (!(u.authorizes_call_contract && u.authorizes_upload_contract && u.authorizes_transaction_application)) no('The upload does not switch all three permission flags on.');
-  const sha = sha256(Buffer.from(String(u.bytecode || ''), 'base64url'));
-  if (sha !== local || f.wasm_sha256 !== local) no(`The code in the file (${sha.slice(0, 16)}...) is not this build (${local.slice(0, 16)}...).`);
+  // the operations must be EXACTLY the upload deploy.js builds of this build (same bytes, abi, flags, no extra fields),
+  // compared as text, and the contract key signs over that locally built operation, never the file's own
+  if (f.wasm_sha256 !== local) no(`The file names code ${String(f.wasm_sha256).slice(0, 16)}..., not this build (${local.slice(0, 16)}...).`);
+  const expected = (await new Contract({ id: f.contract, abi: ABI, provider, signer, bytecode }).deploy({ abi: JSON.stringify(ABI), authorizesCallContract: true, authorizesTransactionApplication: true, authorizesUploadContract: true, onlyOperation: true })).operation;
+  const ops = JSON.parse(JSON.stringify([expected]));
+  if (JSON.stringify(t.operations) !== JSON.stringify(ops)) no('The file\'s operation is not exactly the upload of this build with all three permission flags on (code, abi or extra fields differ).');
   const chainId = await retry(() => provider.getChainId(), 'the network id');
   if (h.chain_id !== chainId) no('The file is for another network than this node.');
   const nonce = await retry(() => provider.getNextNonce(f.owner), 'the owner\'s transaction count');
   if (h.nonce !== nonce) no('The file is out of date (the owner wallet sent something since it was made). Prepare it again.');
   const rc = Number(h.rc_limit || 0), have = Number(await retry(() => provider.getAccountRc(f.owner), 'the owner\'s mana'));
   if (!(rc > 0) || rc > have) no(`The mana limit (${(rc / E8).toFixed(2)} KOIN) is not within the owner wallet's mana (${(have / E8).toFixed(2)} KOIN).`);
-  const rebuilt = await Transaction.prepareTransaction({ header: { chain_id: h.chain_id, rc_limit: h.rc_limit, nonce: h.nonce, payer: h.payer, ...(h.payee ? { payee: h.payee } : {}) }, operations: JSON.parse(JSON.stringify(t.operations)) });
+  // too low a limit would make the chain revert the upload and still take the owner's mana. uploadCost is a high
+  // estimate (the CI chain uses about half of it) and Kondor sets its own limit from a simulation, so refuse only below half
+  const need = await uploadCost(provider, bytecode.length);
+  if (need && rc < need / 2) no(`The mana limit Kondor set (${(rc / E8).toFixed(2)} KOIN) is too low for this upload (it needs about ${(need / 2 / E8).toFixed(2)} to ${(need / E8).toFixed(2)} KOIN).`);
+  const rebuilt = await Transaction.prepareTransaction({ header: { chain_id: h.chain_id, rc_limit: h.rc_limit, nonce: h.nonce, payer: h.payer, ...(h.payee ? { payee: h.payee } : {}) }, operations: ops });
   if (rebuilt.id !== t.id) no('The transaction id does not match its contents.');
   // keep the owner's signature only (a stale contract-key signature for an older id would make the chain refuse it)
   const ownerSigs = [];
