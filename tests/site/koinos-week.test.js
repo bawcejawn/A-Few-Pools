@@ -57,7 +57,7 @@ test('abiPackage: the app name from the ABI, never junk', async () => {
 });
 
 // a fake node: blocks 1..LIB, account history per contract, the Koinos Fund, labels
-function fakeNode({ lib = 2500, failAt = 0, uploads = {}, fundTotal = 2, slowMs = 0 } = {}) {
+function fakeNode({ lib = 2500, failAt = 0, uploads = {}, fundTotal = 2, slowMs = 0, slowReadMs = 0, noReceipt = [] } = {}) {
   const K = { calls: [] };
   const hist = {
     [C3]: [{ trx: { transaction: { id: 'up3', operations: [{ upload_contract: { contract_id: C3 } }] }, receipt: {} } }], // first upload = this one -> new
@@ -70,7 +70,9 @@ function fakeNode({ lib = 2500, failAt = 0, uploads = {}, fundTotal = 2, slowMs 
   K.rpc = async (method, p) => {
     K.calls.push(method);
     if (method === 'chain.get_head_info') return { last_irreversible_block: String(lib), head_topology: { id: '0xhead' } };
+    if (slowReadMs && method !== 'block_store.get_blocks_by_height' && method !== 'chain.get_head_info') { const t = Date.now(); while (Date.now() - t < slowReadMs); }
     if (method === 'block_store.get_blocks_by_height' && p.return_receipt) {
+      if (noReceipt.includes(p.ancestor_start_height)) return { block_items: [] };
       const u = uploads[p.ancestor_start_height];
       return { block_items: [{ block_height: String(p.ancestor_start_height), receipt: { transaction_receipts: u ? [{ id: u.tx, ...(u.reverted ? { reverted: true } : {}) }] : [] } }] };
     }
@@ -142,6 +144,45 @@ test('updateKoinosWeek: one time limit for the whole step, so a slow node can ne
   st = await K.updateKoinosWeek({ rpc: fakeNode({ slowMs: 60, lib: 60000, fundTotal: 100 }).rpc, state: st, now: T0, budgetMs: 400 });
   assert.ok(Date.now() - t < 1500, 'stopped near the limit: ' + (Date.now() - t) + ' ms');
   assert.ok(st.cursor > 1000 && st.cursor < 60000, 'some blocks read, the rest left for the next run');
+});
+
+test('the time limit also stops the upload, Fund and label steps when those calls are slow', async () => {
+  const K = await load();
+  const ups = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [1100 + i, { id: C3, tx: 'x' + i }]));
+  let st = K.emptyState(); st.cursor = 1000;
+  const t = Date.now();
+  st = await K.updateKoinosWeek({ rpc: fakeNode({ lib: 1200, uploads: ups, fundTotal: 100, slowReadMs: 40 }).rpc, state: st, now: T0, budgetMs: 300 });
+  assert.ok(Date.now() - t < 800, 'stopped near the limit: ' + (Date.now() - t) + ' ms');
+  assert.strictEqual(st.cursor, 1200, 'blocks were fast and all read');
+  assert.ok(st.uploads.some(u => !u.kind), 'some uploads left for the next run');
+});
+
+test('uploads that keep failing never block the others: newest first, given up after 3 runs', async () => {
+  const K = await load();
+  const ups = { 1100: { id: C3, tx: 'a' }, 1101: { id: C3, tx: 'b' }, 1102: { id: C3, tx: 'c' }, 1150: { id: C2, tx: 'up2' } };
+  const bad = [1100, 1101, 1102];
+  let st = K.emptyState(); st.cursor = 1000;
+  st = await K.updateKoinosWeek({ rpc: fakeNode({ lib: 1200, uploads: ups, noReceipt: bad }).rpc, state: st, now: T0 });
+  assert.strictEqual(st.uploads.find(u => u.tx === 'up2').kind, 'upgrade', 'the newest upload is sorted first');
+  for (let run = 0; run < 2; run++) st = await K.updateKoinosWeek({ rpc: fakeNode({ lib: 1200, uploads: ups, noReceipt: bad }).rpc, state: st, now: T0 });
+  assert.deepStrictEqual(st.uploads.filter(u => bad.includes(u.h)).map(u => u.kind), ['upload', 'upload', 'upload'], 'given up: shown as "Code uploaded"');
+});
+
+test('a blank contract name is retried the next day, never cached when time ran out', async () => {
+  const K = await load();
+  let metaCalls = 0;
+  const node = fakeNode({ lib: 1100, uploads: { 1050: { id: C3, tx: 'up3' } } });
+  const rpc = async (m, p) => { if (m === 'contract_meta_store.get_contract_meta') { if (p.contract_id === C3) metaCalls++; return { meta: { abi: '{}' } }; } return node.rpc(m, p); };
+  let st = K.emptyState(); st.cursor = 1000;
+  st = await K.updateKoinosWeek({ rpc, state: st, now: T0 });
+  assert.deepStrictEqual([st.labels[C3].l, metaCalls], ['', 1]);
+  st = await K.updateKoinosWeek({ rpc, state: st, now: T0 + 3600e3 });
+  assert.strictEqual(metaCalls, 1, 'not asked again within a day');
+  st = await K.updateKoinosWeek({ rpc, state: st, now: T0 + 25 * 3600e3 });
+  assert.strictEqual(metaCalls, 2, 'asked again the next day');
+  const st2 = K.emptyState(); st2.cursor = 1000;
+  const out = await K.updateKoinosWeek({ rpc: fakeNode({ lib: 1100, uploads: { 1050: { id: C3, tx: 'up3' } }, slowReadMs: 30 }).rpc, state: st2, now: T0, budgetMs: 100 });
+  assert.ok(!(C3 in out.labels) || out.labels[C3].l, 'no blank cached after running out of time');
 });
 
 test('wired into the existing daily job only (no new workflow), read-only node calls', () => {

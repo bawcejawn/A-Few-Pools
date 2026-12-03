@@ -185,9 +185,11 @@ export async function updateKoinosWeek({ rpc, state, known = {}, now = Date.now(
   } catch (e) { log('koinos week: block read stopped: ' + e.message); } // keep what was read; the next run carries on
   log(`koinos week: ${scanned} blocks read, now at ${state.cursor} (irreversible ${lib})`);
   let fails = 0;
-  for (const u of state.uploads.filter(x => !x.kind).slice(0, 40)) {
+  // newest first; an upload that fails on 3 runs is shown as plain "Code uploaded" so it never blocks the others
+  for (const u of state.uploads.filter(x => !x.kind).sort((x, y) => y.h - x.h).slice(0, 40)) {
     if (!left() || fails >= 3) break;
-    try { u.kind = (await reverted(rpc, headId, u)) ? 'reverted' : await classify(rpc, u); fails = 0; } catch (e) { fails++; log('upload check failed: ' + e.message); }
+    try { u.kind = (await reverted(rpc, headId, u)) ? 'reverted' : await classify(rpc, u); fails = 0; }
+    catch (e) { fails++; u.tries = (u.tries || 0) + 1; if (u.tries >= 3) u.kind = 'upload'; log('upload check failed: ' + e.message); }
   }
   state.uploads = state.uploads.filter(u => u.kind !== 'reverted');
   if (left()) try { state.fund = await readFund(rpc, state.fund, now, deadline); } catch (e) { log('fund read failed: ' + e.message); }
