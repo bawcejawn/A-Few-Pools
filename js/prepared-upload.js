@@ -13,7 +13,8 @@
   const hex = buf => Array.from(new Uint8Array(buf), x => x.toString(16).padStart(2, '0')).join('');
   async function sha256Hex(bytes) { return hex(await (root.crypto || globalThis.crypto).subtle.digest('SHA-256', bytes)); }
 
-  // text: the file's content. want: { owner, contract, nonce?, chainId?, computeId? (header -> id) }.
+  // text: the file's content. want: { owner, contract, nonce, chainId, rebuildId (async tx -> id rebuilt from the header
+  // fields AND the operations themselves: the header's operation fingerprint must not be able to name other operations) }.
   // Returns { ok, errors, tx, sha, rows } (rows: what to show the owner before Kondor opens).
   async function checkPrepared(text, want) {
     const errors = [], no = m => errors.push(m);
@@ -26,7 +27,9 @@
     if (tx.header.payee && tx.header.payee !== want.owner) no('This file uses another wallet\'s transaction count.');
     if (want.chainId && tx.header.chain_id !== want.chainId) no('This file is for another network.');
     if (want.nonce && tx.header.nonce !== want.nonce) no('This file is out of date (the owner wallet sent something since it was made). Run the deploy.js command again for a fresh file.');
-    if (want.computeId) { try { if (want.computeId(tx.header) !== tx.id) no('The file\'s transaction id does not match its contents.'); } catch (e) { no('The file\'s header can not be read.'); } }
+    if (!tx.header.chain_id || !tx.header.rc_limit || !tx.header.nonce) no('The file\'s header is incomplete.');
+    else if (typeof want.rebuildId !== 'function') no('This page can not check the file.');
+    else { try { if ((await want.rebuildId(tx)) !== tx.id) no('The transaction id does not match the operations in the file.'); } catch (e) { no('The file\'s transaction can not be read.'); } }
     if (!Array.isArray(tx.signatures) || tx.signatures.length !== 1) no('The file must carry exactly one signature (the contract key\'s).');
     let sha = '';
     const u = tx.operations.length === 1 && tx.operations[0].upload_contract;
