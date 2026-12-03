@@ -6,8 +6,8 @@
 // (deploy flags false) - that path is out of reach of this unit test.
 // Place at: contracts/pool/assembly/__tests__/audit-bot/Pool.rt-imp-contractkey.spec.ts
 import { Base58, MockVM, authority, chain } from "@koinos/sdk-as";
-import { Pool } from "../../Pool";
-import { pool } from "../../proto/pool";
+import { Pool } from "../Pool";
+import { pool } from "../proto/pool";
 
 const CONTRACT_ID = Base58.decode("1DQzuCcTKacbs9GGScRTU1Hc8BsyARTPqe");
 const OWNER = Base58.decode("1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd");
@@ -25,6 +25,7 @@ describe("rt-imp contract key acting as owner", () => {
   beforeEach(() => {
     MockVM.reset();
     MockVM.setContractId(CONTRACT_ID);
+    MockVM.setHeadInfo(new chain.head_info(null, 1700000000000, 1)); // v2: the price oracle reads the block time
     MockVM.setCaller(new chain.caller_data(new Uint8Array(0), chain.privilege.user_mode));
   });
 
@@ -33,11 +34,19 @@ describe("rt-imp contract key acting as owner", () => {
     authorize([CONTRACT_ID]);
     p.initialize(new pool.initialize_arguments(OWNER));
 
+
+    MockVM.commitTransaction(); // AB-036: save setup so the refused call below rolls back only itself
+
+
     expect(() => {
       const p2 = new Pool();
       authorize([CONTRACT_ID, OTHER]);
       p2.initialize(new pool.initialize_arguments(OTHER));
     }).toThrow("second initialize must revert even with the contract's authority");
+
+
+    MockVM.commitTransaction(); // AB-036: save setup so the refused call below rolls back only itself
+
 
     expect(() => {
       const p3 = new Pool();

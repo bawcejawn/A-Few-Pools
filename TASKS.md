@@ -31,10 +31,11 @@ Lane tags say which chat/lane should do it: [COORD] coordinator, [SEC] security 
 - [ ] F24 [SITE] Guided first swap.
 - [ ] F28 [SITE] Learn pages (KOIN, VHP, pools, mana).
 - [ ] F9 [SITE] "Max size under 1% impact" line in the swap box (small version).
-- [ ] F34 [SITE] Weekly market note page (existing data, no new GitHub runs).
+- [x] F34 [SITE] Weekly market note page (existing data, no new GitHub runs). Reworked 2026-12-03 to cover all of Koinos (Carl).
 - Phase 2 (RED): F13 remove liquidity to one token, F7 rebalance engine, F6 pay-me links. Phase 3 after v3: F8 dust swap, F3 Base tab, F2 swap box.
 
 ## Ideas (anything noticed mid-task goes here; not yet approved work)
+- lockout-test on mainnet (3 Dec 2026): the pool-paid test transaction was refused with "insufficient rc" (the node's mana check, before the authority check), so the behaviour check proved nothing there; find a mainnet-valid way (e.g. an rc_limit/mana read the node accepts) so it reaches the authority check. Also: rpc-failover should treat a node's "rpc failed, context deadline exceeded" JSON error as a node failure for reads.
 - (site speed, 2026-12-03) Older than today but the biggest remaining load: the home-page chart re-reads our pool's last 500 history entries (~600 KB compressed, plus transaction/block lookups) every minute (js/pools-insights.js, 60 s cache). Same keep-and-read-only-new approach as js/bottrades.js would cut it. Also the KOIN price now reads two pools every 20 s (4 small calls instead of 2): fine, but could be cached for a minute.
 - pools.js loadCache: re-clean cached extra-token symbols from browser storage before they reach the page (reviewer note on AB-039; no current exploit).
 - [x] (T1.3, RED) Stale dated NOTES.md pointers in CLAUDE.md and kit-watch.yml, and the outdated "Ethereum tab hidden" line: fixed on branch claude/fix-stale-notes-pointers (PR for Carl to merge); tests/site/doc-pointers.test.js now blocks dated pointers (L-001).

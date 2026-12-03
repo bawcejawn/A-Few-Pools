@@ -2132,4 +2132,407 @@ export namespace pool {
       this.time_s = time_s;
     }
   }
+
+  export class exit_liquidity_arguments {
+    static encode(message: exit_liquidity_arguments, writer: Writer): void {
+      const unique_name_from = message.from;
+      if (unique_name_from !== null) {
+        writer.uint32(10);
+        writer.bytes(unique_name_from);
+      }
+
+      const unique_name_token_a = message.token_a;
+      if (unique_name_token_a !== null) {
+        writer.uint32(18);
+        writer.bytes(unique_name_token_a);
+      }
+
+      const unique_name_token_b = message.token_b;
+      if (unique_name_token_b !== null) {
+        writer.uint32(26);
+        writer.bytes(unique_name_token_b);
+      }
+
+      if (message.shares != 0) {
+        writer.uint32(32);
+        writer.uint64(message.shares);
+      }
+
+      if (message.min_a != 0) {
+        writer.uint32(40);
+        writer.uint64(message.min_a);
+      }
+
+      if (message.min_b != 0) {
+        writer.uint32(48);
+        writer.uint64(message.min_b);
+      }
+
+      const unique_name_hold_token = message.hold_token;
+      if (unique_name_hold_token !== null) {
+        writer.uint32(58);
+        writer.bytes(unique_name_hold_token);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): exit_liquidity_arguments {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new exit_liquidity_arguments();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.from = reader.bytes();
+            break;
+
+          case 2:
+            message.token_a = reader.bytes();
+            break;
+
+          case 3:
+            message.token_b = reader.bytes();
+            break;
+
+          case 4:
+            message.shares = reader.uint64();
+            break;
+
+          case 5:
+            message.min_a = reader.uint64();
+            break;
+
+          case 6:
+            message.min_b = reader.uint64();
+            break;
+
+          case 7:
+            message.hold_token = reader.bytes();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    from: Uint8Array | null;
+    token_a: Uint8Array | null;
+    token_b: Uint8Array | null;
+    shares: u64;
+    min_a: u64;
+    min_b: u64;
+    hold_token: Uint8Array | null;
+
+    constructor(
+      from: Uint8Array | null = null,
+      token_a: Uint8Array | null = null,
+      token_b: Uint8Array | null = null,
+      shares: u64 = 0,
+      min_a: u64 = 0,
+      min_b: u64 = 0,
+      hold_token: Uint8Array | null = null
+    ) {
+      this.from = from;
+      this.token_a = token_a;
+      this.token_b = token_b;
+      this.shares = shares;
+      this.min_a = min_a;
+      this.min_b = min_b;
+      this.hold_token = hold_token;
+    }
+  }
+
+  export class claimable_arguments {
+    static encode(message: claimable_arguments, writer: Writer): void {
+      const unique_name_token = message.token;
+      if (unique_name_token !== null) {
+        writer.uint32(10);
+        writer.bytes(unique_name_token);
+      }
+
+      const unique_name_account = message.account;
+      if (unique_name_account !== null) {
+        writer.uint32(18);
+        writer.bytes(unique_name_account);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): claimable_arguments {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new claimable_arguments();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.token = reader.bytes();
+            break;
+
+          case 2:
+            message.account = reader.bytes();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    token: Uint8Array | null;
+    account: Uint8Array | null;
+
+    constructor(
+      token: Uint8Array | null = null,
+      account: Uint8Array | null = null
+    ) {
+      this.token = token;
+      this.account = account;
+    }
+  }
+
+  export class claim_balance_arguments {
+    static encode(message: claim_balance_arguments, writer: Writer): void {
+      const unique_name_token = message.token;
+      if (unique_name_token !== null) {
+        writer.uint32(10);
+        writer.bytes(unique_name_token);
+      }
+
+      const unique_name_account = message.account;
+      if (unique_name_account !== null) {
+        writer.uint32(18);
+        writer.bytes(unique_name_account);
+      }
+
+      const unique_name_to = message.to;
+      if (unique_name_to !== null) {
+        writer.uint32(26);
+        writer.bytes(unique_name_to);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): claim_balance_arguments {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new claim_balance_arguments();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.token = reader.bytes();
+            break;
+
+          case 2:
+            message.account = reader.bytes();
+            break;
+
+          case 3:
+            message.to = reader.bytes();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    token: Uint8Array | null;
+    account: Uint8Array | null;
+    to: Uint8Array | null;
+
+    constructor(
+      token: Uint8Array | null = null,
+      account: Uint8Array | null = null,
+      to: Uint8Array | null = null
+    ) {
+      this.token = token;
+      this.account = account;
+      this.to = to;
+    }
+  }
+
+  export class claimable_event {
+    static encode(message: claimable_event, writer: Writer): void {
+      const unique_name_account = message.account;
+      if (unique_name_account !== null) {
+        writer.uint32(10);
+        writer.bytes(unique_name_account);
+      }
+
+      const unique_name_token = message.token;
+      if (unique_name_token !== null) {
+        writer.uint32(18);
+        writer.bytes(unique_name_token);
+      }
+
+      if (message.amount != 0) {
+        writer.uint32(24);
+        writer.uint64(message.amount);
+      }
+
+      if (message.credited != false) {
+        writer.uint32(32);
+        writer.bool(message.credited);
+      }
+
+      const unique_name_to = message.to;
+      if (unique_name_to !== null) {
+        writer.uint32(42);
+        writer.bytes(unique_name_to);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): claimable_event {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new claimable_event();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.account = reader.bytes();
+            break;
+
+          case 2:
+            message.token = reader.bytes();
+            break;
+
+          case 3:
+            message.amount = reader.uint64();
+            break;
+
+          case 4:
+            message.credited = reader.bool();
+            break;
+
+          case 5:
+            message.to = reader.bytes();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    account: Uint8Array | null;
+    token: Uint8Array | null;
+    amount: u64;
+    credited: bool;
+    to: Uint8Array | null;
+
+    constructor(
+      account: Uint8Array | null = null,
+      token: Uint8Array | null = null,
+      amount: u64 = 0,
+      credited: bool = false,
+      to: Uint8Array | null = null
+    ) {
+      this.account = account;
+      this.token = token;
+      this.amount = amount;
+      this.credited = credited;
+      this.to = to;
+    }
+  }
+
+  export class propose_owner_arguments {
+    static encode(message: propose_owner_arguments, writer: Writer): void {
+      const unique_name_owner = message.owner;
+      if (unique_name_owner !== null) {
+        writer.uint32(10);
+        writer.bytes(unique_name_owner);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): propose_owner_arguments {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new propose_owner_arguments();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.owner = reader.bytes();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    owner: Uint8Array | null;
+
+    constructor(owner: Uint8Array | null = null) {
+      this.owner = owner;
+    }
+  }
+
+  export class owner_event {
+    static encode(message: owner_event, writer: Writer): void {
+      const unique_name_owner = message.owner;
+      if (unique_name_owner !== null) {
+        writer.uint32(10);
+        writer.bytes(unique_name_owner);
+      }
+
+      const unique_name_pending = message.pending;
+      if (unique_name_pending !== null) {
+        writer.uint32(18);
+        writer.bytes(unique_name_pending);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): owner_event {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new owner_event();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.owner = reader.bytes();
+            break;
+
+          case 2:
+            message.pending = reader.bytes();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    owner: Uint8Array | null;
+    pending: Uint8Array | null;
+
+    constructor(
+      owner: Uint8Array | null = null,
+      pending: Uint8Array | null = null
+    ) {
+      this.owner = owner;
+      this.pending = pending;
+    }
+  }
 }

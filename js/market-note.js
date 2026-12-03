@@ -1,8 +1,11 @@
-// "This week on Koinos" (idea #34): weekly KoinDX volume and trades per pair, from the snapshots the existing
-// pool-stats job already saves (stats branch koindx.jsonl: cumulative volumeUSD and txCount per pair). No new
-// GitHub runs. Names and token ids come from KoinDX's public pair list. Read-only page: links only pre-fill the swap.
+// "This week on Koinos": what happened on the whole Koinos chain in the last 7 days. The existing daily pool-stats job
+// (no new GitHub runs) reads every block and the Koinos Fund once a day and saves stats/koinos-week.json
+// (scripts/koinos-week.mjs). KoinDX trading stays as one smaller section, from the koindx.jsonl snapshots.
+// Read-only page: links only open the explorer or pre-fill the swap.
 (function (root) {
   const DAY = 864e5;
+  // Carl (2026-12-03): leave pVHP out of the page.
+  const HIDE = /pvhp/i;
   // hist = [{at, pairs:[{id, vol, usd, tx}]}] oldest first; meta = {pairId: {s0, s1, t0, t1}}; now = ms
   function weekly(hist, meta, now) {
     const snaps = (hist || []).filter(h => h && h.at && Array.isArray(h.pairs)).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
@@ -19,7 +22,9 @@
       const vol = Math.max(0, (+p.vol || 0) - (+b.vol || 0)), tx = Math.max(0, (+p.tx || 0) - (+b.tx || 0));
       if (!vol && !tx) continue;
       const m = (meta || {})[p.id] || {};
-      rows.push({ id: p.id, name: m.s0 && m.s1 ? `${m.s0}/${m.s1}` : p.id.slice(0, 6) + '…', t0: m.t0, t1: m.t1, vol, tx, usd: +p.usd || 0 });
+      const name = m.s0 && m.s1 ? `${m.s0}/${m.s1}` : p.id.slice(0, 6) + '…';
+      if (HIDE.test(name)) continue;
+      rows.push({ id: p.id, name, t0: m.t0, t1: m.t1, vol, tx, usd: +p.usd || 0 });
     }
     rows.sort((a, b) => b.vol - a.vol || b.tx - a.tx);
     return {
@@ -28,16 +33,80 @@
       stale: now ? now - Date.parse(last.at) > 3 * DAY : false,
     };
   }
-  const api = { weekly };
+
+  // Names: only our own list ('known', set by the stats job from official-tokens.js, pools-config and KoinDX's pair
+  // list) is shown as a plain name. Anything the contract picked itself (token symbol, app name in its ABI, name
+  // service) is shown in quotes with where it came from, so a fake "KOIN" can't pass as the real one.
+  function labelOf(data, id) {
+    const all = (data && data.labels) || {};
+    const c = Object.prototype.hasOwnProperty.call(all, id) && all[id] ? all[id] : {};
+    const l = String(c.l || '');
+    if (!l) return '';
+    if (c.kind === 'known') return l;
+    if (c.kind === 'app') return `"${l}" app`;
+    if (c.kind === 'name') return `"${l}" (name service)`;
+    return `"${l}" token`;
+  }
+  const valid = id => typeof id === 'string' && /^[1-9A-HJ-NP-Za-km-z]{25,35}$/.test(id);
+
+  // data = stats/koinos-week.json; now = ms. Returns what the page shows, or null if there is nothing yet.
+  function koinosWeek(data, now) {
+    if (!data || !data.cursorAt || !data.days) return null;
+    const end = Date.parse(data.cursorAt); if (!end) return null;
+    // one window for everything: the 7 UTC days up to the last block read (today's day is partial)
+    const keys = Object.keys(data.days).sort().filter(k => k <= data.cursorAt.slice(0, 10)).slice(-7);
+    if (!keys.length) return null;
+    const start = Date.parse(keys[0] + 'T00:00:00Z');
+    let tx = 0; const wallets = new Set(), calls = {};
+    for (const k of keys) {
+      const d = data.days[k] || {};
+      tx += +d.tx || 0;
+      for (const p of d.payers || []) wallets.add(p);
+      for (const [c, n] of Object.entries(d.calls || {})) calls[c] = (calls[c] || 0) + (+n || 0);
+    }
+    const inWeek = e => e && valid(e.id || e.target || '') && Date.parse(e.at) >= start && Date.parse(e.at) <= end;
+    // one row per contract: new this week and/or how many upgrades, latest first
+    const by = new Map();
+    for (const u of (data.uploads || []).filter(inWeek)) {
+      if (u.kind === 'reverted' || HIDE.test(labelOf(data, u.id))) continue;
+      const r = by.get(u.id) || { id: u.id, label: labelOf(data, u.id), at: u.at, isNew: false, upgrades: 0, uploads: 0 };
+      if (u.kind === 'new') r.isNew = true; else if (u.kind === 'upgrade') r.upgrades++; else r.uploads++;
+      if (Date.parse(u.at) > Date.parse(r.at)) r.at = u.at;
+      by.set(u.id, r);
+    }
+    const uploads = [...by.values()].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+    const system = (data.system || []).filter(e => e && Date.parse(e.at) >= start && Date.parse(e.at) <= end)
+      .map(e => ({ ...e, target: valid(e.target) ? e.target : '', label: valid(e.target) ? labelOf(data, e.target) : '' }));
+    const busiest = Object.entries(calls).filter(([c]) => valid(c)).map(([id, n]) => ({ id, n, label: labelOf(data, id) }))
+      .filter(r => !HIDE.test(r.label)).sort((a, b) => b.n - a.n).slice(0, 10);
+    const f = data.fund;
+    const fund = f && Array.isArray(f.projects) ? f.projects
+      .filter(p => p && (p.status === 'active' || p.status === 'upcoming') && !HIDE.test((p.title || '') + ' ' + (p.desc || '')))
+      .map(p => ({ ...p, isNew: !!p.firstSeen && Date.parse(p.firstSeen) >= start }))
+      .sort((a, b) => (b.isNew - a.isNew) || (+b.votes || 0) - (+a.votes || 0)) : null;
+    return {
+      from: keys[0], to: data.cursorAt, tx, wallets: wallets.size,
+      created: uploads.filter(u => u.isNew).length, upgraded: uploads.filter(u => u.upgrades > 0).length,
+      uploads, system, busiest, fund, stale: now ? now - end > 3 * DAY : false,
+    };
+  }
+  const api = { weekly, koinosWeek, labelOf };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.AFPMarketNote = api;
 })(typeof window !== 'undefined' ? window : globalThis);
 
 // page wiring (browser only)
-if (typeof document !== 'undefined' && document.getElementById('mnRows')) (() => {
+if (typeof document !== 'undefined' && document.getElementById('kwSum')) (() => {
   const $ = id => document.getElementById(id);
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const usd = x => '$' + Math.round(x).toLocaleString('en-US');
+  const num = x => Math.round(+x || 0).toLocaleString('en-US');
+  const big = x => (x >= 1e6 ? (x / 1e6).toFixed(1) + 'M' : x >= 1e3 ? (x / 1e3).toFixed(1) + 'k' : num(x));
   const day = s => new Date(s).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const when = s => new Date(s).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const month = s => new Date(s).toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
+  const short = id => id.slice(0, 5) + '…' + id.slice(-4);
+  // the explorer link carries only a checked address (letters and digits)
+  const who = (id, label) => `<a href="explorer.html?a=${encodeURIComponent(id)}">${label ? `<b>${esc(label)}</b> <span class="mute">${esc(short(id))}</span>` : esc(short(id))}</a>`;
   const O = window.OFFICIAL_TOKENS;
   const KOIN = O ? O.koinos.find(t => t.sym === 'KOIN').id : '';
   const tid = x => (x === 'koin' ? KOIN : x === 'vhp' && O ? O.koinos.find(t => t.sym === 'VHP').id : x);
@@ -46,9 +115,38 @@ if (typeof document !== 'undefined' && document.getElementById('mnRows')) (() =>
     if (!O || !a || !b || !O.isOfficial('koinos', a) || !O.isOfficial('koinos', b)) return '';
     return `<a class="buyBtn" href="./?from=${encodeURIComponent(a)}&amp;to=${encodeURIComponent(b)}">Swap</a>`;
   };
+  const bust = '?t=' + Math.floor(Date.now() / 600e3);
+  const STATS = 'https://raw.githubusercontent.com/bawcejawn/A-Few-Pools/stats/';
+
+  // 1) the whole chain
   (async () => {
     try {
-      const txt = await (await fetch('https://raw.githubusercontent.com/bawcejawn/A-Few-Pools/stats/koindx.jsonl?t=' + Math.floor(Date.now() / 600e3))).text();
+      const w = window.AFPMarketNote.koinosWeek(await (await fetch(STATS + 'koinos-week.json' + bust)).json(), Date.now());
+      if (!w) throw new Error('no data yet');
+      $('kwSum').innerHTML = `<span><b>${num(w.tx)}</b> transactions</span><span><b>${num(w.wallets)}</b> active wallets</span>`
+        + `<span><b>${w.created}</b> new contracts</span><span><b>${w.upgraded}</b> contracts upgraded</span>`
+        + `<span class="mute">${esc(day(w.from))} to ${esc(when(w.to))}</span>${w.stale ? '<span class="down">Data is more than 3 days old</span>' : ''}`;
+      const sys = w.system.map(e => `<tr><td>${esc(when(e.at))}</td><td>${e.target ? who(e.target, e.label) : '<span class="mute">Koinos system</span>'}</td><td><span class="badge warn">System change</span> ${esc(e.op === 'set_system_contract' ? (e.on ? 'made a system contract' : 'no longer a system contract') : 'a system call now points here')}</td></tr>`);
+      const times = n => (n === 1 ? 'once' : n + ' times');
+      const what = u => [u.isNew ? '<b class="up">New contract</b>' : '', u.upgrades ? `${u.isNew ? 'then upgraded' : 'Upgraded'} ${times(u.upgrades)}` : '', u.uploads ? `Code uploaded ${times(u.uploads)}` : ''].filter(Boolean).join(', ');
+      const ups = w.uploads.map(u => `<tr><td>${esc(when(u.at))}</td><td>${who(u.id, u.label)}</td><td>${what(u)}</td></tr>`);
+      $('kwUp').innerHTML = sys.concat(ups).join('') || '<tr><td colspan="3" class="mute">No contracts were deployed or upgraded this week.</td></tr>';
+      $('kwBusy').innerHTML = w.busiest.map((r, i) => `<tr><td>${i + 1}</td><td>${who(r.id, r.label)}</td><td>${num(r.n)}</td></tr>`).join('')
+        || '<tr><td colspan="3" class="mute">No calls in this window.</td></tr>';
+      if (!w.fund) $('kwFund').innerHTML = '<tr><td colspan="4" class="mute">Could not read the Koinos Fund this time.</td></tr>';
+      else $('kwFund').innerHTML = w.fund.map(p => `<tr><td><details><summary><b>${esc(p.title || 'Untitled')}</b>${p.isNew ? ' <span class="badge warn">New</span>' : ''}${p.status === 'upcoming' ? ' <span class="mute">(starts later)</span>' : ''}</summary><p class="mute">${esc(p.desc || '')}</p></details></td>`
+        + `<td>${num(p.koinMonth)}</td><td class="hideS">${big(+p.votes || 0)}</td><td class="hideS">${p.start ? esc(month(p.start)) : '?'} to ${p.end ? esc(month(p.end)) : '?'}</td></tr>`).join('')
+        || '<tr><td colspan="4" class="mute">No open proposals right now.</td></tr>';
+    } catch (e) {
+      console.warn('koinos week', e);
+      $('kwSum').textContent = 'Could not load this week\'s Koinos numbers. Try again in a few minutes.';
+    }
+  })();
+
+  // 2) KoinDX trading (smaller section)
+  (async () => {
+    try {
+      const txt = await (await fetch(STATS + 'koindx.jsonl' + bust)).text();
       const hist = txt.trim().split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch (e) { return null; } }).filter(Boolean);
       const meta = {};
       for (let pg = 1; pg < 12; pg++) {
@@ -58,12 +156,12 @@ if (typeof document !== 'undefined' && document.getElementById('mnRows')) (() =>
       }
       const w = window.AFPMarketNote.weekly(hist, meta, Date.now());
       if (!w) { $('mnSum').textContent = 'Not enough snapshots yet. Check back in a day.'; return; }
-      $('mnSum').innerHTML = `<span><b>${usd(w.vol)}</b> traded on KoinDX</span><span><b>${w.tx.toLocaleString()}</b> trades</span><span>${esc(day(w.from))} to ${esc(day(w.to))} (${w.days.toFixed(1)} days)</span>${w.stale ? '<span class="down">Data is more than 3 days old</span>' : ''}`;
-      $('mnRows').innerHTML = w.rows.slice(0, 10).map((r, i) => `<tr><td>${i + 1}</td><td><b>${esc(r.name)}</b></td><td>${usd(r.vol)}</td><td>${r.tx.toLocaleString()}</td><td>${usd(r.usd)}</td><td>${swapLink(r)}</td></tr>`).join('')
+      $('mnSum').innerHTML = `<span><b>${usd(w.vol)}</b> traded on KoinDX</span><span><b>${w.tx.toLocaleString()}</b> trades</span><span class="mute">${esc(day(w.from))} to ${esc(day(w.to))}</span>${w.stale ? '<span class="down">Data is more than 3 days old</span>' : ''}`;
+      $('mnRows').innerHTML = w.rows.slice(0, 5).map((r, i) => `<tr><td>${i + 1}</td><td><b>${esc(r.name)}</b></td><td>${usd(r.vol)}</td><td>${r.tx.toLocaleString()}</td><td class="hideS">${usd(r.usd)}</td><td>${swapLink(r)}</td></tr>`).join('')
         || '<tr><td colspan="6" class="mute">No trades in this window.</td></tr>';
     } catch (e) {
       console.warn('market note', e);
-      $('mnSum').textContent = 'Could not load this week\'s numbers. Try again in a few minutes.';
+      $('mnSum').textContent = 'Could not load KoinDX numbers. Try again in a few minutes.';
     }
   })();
 })();

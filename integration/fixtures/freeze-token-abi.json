@@ -1,0 +1,220 @@
+{
+  "methods": {
+    "balance_of": {
+      "argument": "freeze.balance_of_args",
+      "return": "freeze.uint64",
+      "description": "",
+      "entry_point": 1550980247,
+      "read_only": true,
+      "entry-point": "0x5c721497",
+      "read-only": true
+    },
+    "allowance": {
+      "argument": "freeze.allowance_args",
+      "return": "freeze.uint64",
+      "description": "",
+      "entry_point": 854630305,
+      "read_only": true,
+      "entry-point": "0x32f09fa1",
+      "read-only": true
+    },
+    "mint": {
+      "argument": "freeze.mint_args",
+      "return": "freeze.empty_object",
+      "description": "",
+      "entry_point": 3698268091,
+      "read_only": false,
+      "entry-point": "0xdc6f17bb",
+      "read-only": false
+    },
+    "set_mode": {
+      "argument": "freeze.mode_args",
+      "return": "freeze.empty_object",
+      "description": "",
+      "entry_point": 357982243,
+      "read_only": false,
+      "entry-point": "0x15566023",
+      "read-only": false
+    },
+    "approve": {
+      "argument": "freeze.approve_args",
+      "return": "freeze.empty_object",
+      "description": "",
+      "entry_point": 1960973952,
+      "read_only": false,
+      "entry-point": "0x74e21680",
+      "read-only": false
+    },
+    "transfer": {
+      "argument": "freeze.transfer_args",
+      "return": "freeze.empty_object",
+      "description": "",
+      "entry_point": 670398154,
+      "read_only": false,
+      "entry-point": "0x27f576ca",
+      "read-only": false
+    }
+  },
+  "types": "CogECgxmcmVlemUucHJvdG8SBmZyZWV6ZRoUa29pbm9zL29wdGlvbnMucHJvdG8iDgoMZW1wdHlfb2JqZWN0IiIKBnVpbnQ2NBIYCgV2YWx1ZRgBIAEoBEICMAFSBXZhbHVlIi0KD2JhbGFuY2Vfb2ZfYXJncxIaCgVvd25lchgBIAEoDEIEgLUYBlIFb3duZXIiWQoNdHJhbnNmZXJfYXJncxIYCgRmcm9tGAEgASgMQgSAtRgGUgRmcm9tEhQKAnRvGAIgASgMQgSAtRgGUgJ0bxIYCgV2YWx1ZRgDIAEoBEICMAFSBXZhbHVlIjsKCW1pbnRfYXJncxIUCgJ0bxgBIAEoDEIEgLUYBlICdG8SGAoFdmFsdWUYAiABKARCAjABUgV2YWx1ZSJkCgxhcHByb3ZlX2FyZ3MSGgoFb3duZXIYASABKAxCBIC1GAZSBW93bmVyEh4KB3NwZW5kZXIYAiABKAxCBIC1GAZSB3NwZW5kZXISGAoFdmFsdWUYAyABKARCAjABUgV2YWx1ZSJMCg5hbGxvd2FuY2VfYXJncxIaCgVvd25lchgBIAEoDEIEgLUYBlIFb3duZXISHgoHc3BlbmRlchgCIAEoDEIEgLUYBlIHc3BlbmRlciIjCgltb2RlX2FyZ3MSFgoEbW9kZRgBIAEoBEICMAFSBG1vZGViBnByb3RvMw==",
+  "koilib_types": {
+    "nested": {
+      "freeze": {
+        "nested": {
+          "empty_object": {
+            "fields": {}
+          },
+          "uint64": {
+            "fields": {
+              "value": {
+                "type": "uint64",
+                "id": 1,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
+              }
+            }
+          },
+          "balance_of_args": {
+            "fields": {
+              "owner": {
+                "type": "bytes",
+                "id": 1,
+                "options": {
+                  "(koinos.btype)": "ADDRESS"
+                }
+              }
+            }
+          },
+          "transfer_args": {
+            "fields": {
+              "from": {
+                "type": "bytes",
+                "id": 1,
+                "options": {
+                  "(koinos.btype)": "ADDRESS"
+                }
+              },
+              "to": {
+                "type": "bytes",
+                "id": 2,
+                "options": {
+                  "(koinos.btype)": "ADDRESS"
+                }
+              },
+              "value": {
+                "type": "uint64",
+                "id": 3,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
+              }
+            }
+          },
+          "mint_args": {
+            "fields": {
+              "to": {
+                "type": "bytes",
+                "id": 1,
+                "options": {
+                  "(koinos.btype)": "ADDRESS"
+                }
+              },
+              "value": {
+                "type": "uint64",
+                "id": 2,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
+              }
+            }
+          },
+          "approve_args": {
+            "fields": {
+              "owner": {
+                "type": "bytes",
+                "id": 1,
+                "options": {
+                  "(koinos.btype)": "ADDRESS"
+                }
+              },
+              "spender": {
+                "type": "bytes",
+                "id": 2,
+                "options": {
+                  "(koinos.btype)": "ADDRESS"
+                }
+              },
+              "value": {
+                "type": "uint64",
+                "id": 3,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
+              }
+            }
+          },
+          "allowance_args": {
+            "fields": {
+              "owner": {
+                "type": "bytes",
+                "id": 1,
+                "options": {
+                  "(koinos.btype)": "ADDRESS"
+                }
+              },
+              "spender": {
+                "type": "bytes",
+                "id": 2,
+                "options": {
+                  "(koinos.btype)": "ADDRESS"
+                }
+              }
+            }
+          },
+          "mode_args": {
+            "fields": {
+              "mode": {
+                "type": "uint64",
+                "id": 1,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
+              }
+            }
+          }
+        }
+      },
+      "koinos": {
+        "options": {
+          "go_package": "github.com/koinos/koinos-proto-golang/koinos"
+        },
+        "nested": {
+          "bytes_type": {
+            "values": {
+              "BASE64": 0,
+              "BASE58": 1,
+              "HEX": 2,
+              "BLOCK_ID": 3,
+              "TRANSACTION_ID": 4,
+              "CONTRACT_ID": 5,
+              "ADDRESS": 6
+            }
+          },
+          "_btype": {
+            "oneof": [
+              "btype"
+            ]
+          },
+          "btype": {
+            "type": "bytes_type",
+            "id": 50000,
+            "extend": "google.protobuf.FieldOptions",
+            "options": {
+              "proto3_optional": true
+            }
+          }
+        }
+      }
+    }
+  }
+}
