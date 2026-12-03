@@ -1,0 +1,52 @@
+// Owner panel "Send prepared upgrade": checks a transaction file made by contracts/pool/deploy.js (upgrade or reupload)
+// BEFORE the owner wallet signs it. The file holds one upload of new pool code, paid by the owner wallet (AB-023: the
+// pool's own address never pays mana) and already signed by the contract key. The page refuses anything else: another
+// contract, another payer, a second operation, a permission flag off, or code whose fingerprint differs from the one
+// the file names (the owner compares that fingerprint with the one Claude gives in chat).
+(function (root) {
+  const fromB64url = s => {
+    const b = String(s || '').replace(/-/g, '+').replace(/_/g, '/');
+    const bin = atob(b + '='.repeat((4 - (b.length % 4)) % 4));
+    const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+    return u;
+  };
+  const hex = buf => Array.from(new Uint8Array(buf), x => x.toString(16).padStart(2, '0')).join('');
+  async function sha256Hex(bytes) { return hex(await (root.crypto || globalThis.crypto).subtle.digest('SHA-256', bytes)); }
+
+  // text: the file's content. want: { owner, contract, nonce?, chainId?, computeId? (header -> id) }.
+  // Returns { ok, errors, tx, sha, rows } (rows: what to show the owner before Kondor opens).
+  async function checkPrepared(text, want) {
+    const errors = [], no = m => errors.push(m);
+    let f = null; try { f = JSON.parse(text); } catch (e) {}
+    const tx = f && f.transaction;
+    if (!tx || !tx.header || !Array.isArray(tx.operations) || !tx.id) return { ok: false, errors: ['This is not a prepared upgrade file from deploy.js.'] };
+    if (f.what !== 'upgrade' && f.what !== 'reupload') no('This file is not an upgrade (it says "' + String(f.what).slice(0, 20) + '").');
+    if (f.contract !== want.contract) no('This file is for another contract, not this pool.');
+    if (tx.header.payer !== want.owner) no('This file is paid by another wallet, not the connected owner wallet.');
+    if (tx.header.payee && tx.header.payee !== want.owner) no('This file uses another wallet\'s transaction count.');
+    if (want.chainId && tx.header.chain_id !== want.chainId) no('This file is for another network.');
+    if (want.nonce && tx.header.nonce !== want.nonce) no('This file is out of date (the owner wallet sent something since it was made). Run the deploy.js command again for a fresh file.');
+    if (want.computeId) { try { if (want.computeId(tx.header) !== tx.id) no('The file\'s transaction id does not match its contents.'); } catch (e) { no('The file\'s header can not be read.'); } }
+    if (!Array.isArray(tx.signatures) || tx.signatures.length !== 1) no('The file must carry exactly one signature (the contract key\'s).');
+    let sha = '';
+    const u = tx.operations.length === 1 && tx.operations[0].upload_contract;
+    if (!u) no('The file must hold exactly one code upload and nothing else.');
+    else {
+      if (u.contract_id !== want.contract) no('The upload is for another contract.');
+      if (!(u.authorizes_call_contract && u.authorizes_upload_contract && u.authorizes_transaction_application)) no('The upload does not switch all three permission flags on.');
+      try { sha = await sha256Hex(fromB64url(u.bytecode)); } catch (e) { no('The code in the file can not be read.'); }
+      if (sha && sha !== f.wasm_sha256) no('The code does not match the fingerprint the file names.');
+    }
+    const rows = [
+      ['Contract', String(f.contract || '')],
+      ['Paid by (owner wallet)', String(tx.header.payer || '')],
+      ['Code fingerprint', sha || '?'],
+      ['Permission flags', u ? [u.authorizes_call_contract && 'call', u.authorizes_upload_contract && 'upload', u.authorizes_transaction_application && 'transaction'].filter(Boolean).join(', ') + ' on' : '?'],
+      ['Most mana it may use', (Number(tx.header.rc_limit || 0) / 1e8).toFixed(2) + ' KOIN'],
+      ['Transaction id', String(tx.id).slice(0, 18) + '…'],
+    ];
+    return { ok: errors.length === 0, errors, tx, sha, rows, file: f };
+  }
+  const api = { checkPrepared };
+  if (typeof module === 'object' && module.exports) module.exports = api; else root.AFPPrepared = api;
+})(typeof window !== 'undefined' ? window : globalThis);
