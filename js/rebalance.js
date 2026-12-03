@@ -32,12 +32,38 @@
     const all = E().tokens().filter(t => t.listed);
     const off = OFF().map(o => all.find(t => t.id === o.id) || { id: o.id, sym: o.sym, dec: o.dec, listed: true });
     const rest = all.filter(t => !isOff(t.id)).sort((a, b) => a.sym.localeCompare(b.sym));
-    return { off, rest };
+    // tokens this browser's user pasted by address: targets only, always with their safety card (never a middle hop)
+    const pasted = E().tokens().filter(t => !t.listed && !isOff(t.id) && E().isCustom(t.id));
+    return { off, rest, pasted };
   }
-  function options(sel) {
-    const { off, rest } = choices();
+  const isPasted = id => !isOff(id) && !E().tok(id).listed && E().isCustom(id);
+  function options(sel, { targets = true } = {}) {
+    const { off, rest, pasted } = choices();
     const o = t => `<option value="${esc(t.id)}"${t.id === sel ? ' selected' : ''}>${esc(t.sym)}${isOff(t.id) ? '' : ' · ' + esc(t.id.slice(0, 5)) + '…'}</option>`;
-    return `<optgroup label="Official">${off.map(o).join('')}</optgroup>` + (rest.length ? `<optgroup label="Other KoinDX tokens">${rest.map(o).join('')}</optgroup>` : '');
+    const p = targets ? pasted : [];
+    return `<optgroup label="Official">${off.map(o).join('')}</optgroup>` + (rest.length ? `<optgroup label="Other KoinDX tokens">${rest.map(o).join('')}</optgroup>` : '')
+      + (p.length ? `<optgroup label="Pasted addresses (unlisted: check them)">${p.map(t => `<option value="${esc(t.id)}"${t.id === sel ? ' selected' : ''}>${esc(t.sym)} · unlisted · ${esc(t.id.slice(0, 6))}…${esc(t.id.slice(-4))}</option>`).join('')}</optgroup>` : '');
+  }
+  // a pasted target: look it up on chain and add it as a new row (or fill the last empty row)
+  async function addAddress() {
+    if (ROWS.length >= MAX_TARGETS) return say(`Up to ${MAX_TARGETS} targets.`);
+    const t = await E().addCustom($('rbAddr').value);
+    if (ROWS.some(r => r.to === t.id)) return say(`${t.sym} is already a target.`);
+    ROWS.push({ to: t.id, pct: '' }); $('rbAddr').value = '';
+    clearBasket(); paintRows(); schedule();
+    say(isOff(t.id) || t.listed ? `Added ${t.sym}.` : `Added ${t.sym} (${t.id}). It is not on a token list: read its safety card before you send.`);
+  }
+  // the safety card of every unlisted target, plus the "I checked" tick that sending needs
+  const unlistedTargets = () => ROWS.map(r => r.to).filter(id => !isOff(id) && !E().tok(id).listed);
+  let safetyKey = null;
+  function paintSafety() {
+    const ids = unlistedTargets(), box = $('rbSafety'); if (!box) return;
+    if (ids.join() === safetyKey) return; // same tokens: keep the card and the user's tick as they are
+    safetyKey = ids.join();
+    let h = ''; try { h = ids.length ? E().safetyHtml(ids) : ''; } catch (e) { h = ''; }
+    box.hidden = !ids.length;
+    box.innerHTML = ids.length ? h + `<label class="rbOkL"><input type="checkbox" id="rbOk"> I checked ${ids.length > 1 ? 'these addresses' : 'this address'} myself. Anyone can create a token with any name.</label>` : '';
+    const ok = $('rbOk'); if (ok) ok.onchange = () => schedule();
   }
   // ---------- your own Baskets (this browser only) and share links (official tokens only) ----------
   const MINE_KEY = 'afp.rbBaskets', MAX_MINE = 10;
@@ -73,14 +99,15 @@
   function paintBaskets() {
     const listed = new Set(E().tokens().filter(t => t.listed).map(t => t.id));
     // a token that is neither official nor on a list is shown as "unlisted", never by a name it gave itself
-    const sym = id => (OFF().find(t => t.id === id) || {}).sym || (listed.has(id) ? tok(id).sym : 'unlisted ' + id.slice(0, 5) + '…');
+    const sym = id => (OFF().find(t => t.id === id) || {}).sym || (listed.has(id) ? tok(id).sym : (isPasted(id) ? tok(id).sym + ' (unlisted)' : 'unlisted ' + id.slice(0, 5) + '…'));
     $('rbBaskets').innerHTML = allBaskets().map(b => `<div class="rbB"><button type="button" data-b="${b.key}"><b>${esc(b.name)}</b><small>${b.rows.map(r => `${esc(sym(r.to))} ${pctBps(r.pct) / 100}%`).join(' · ')}</small><small class="mute">${esc(b.mine ? 'Your Basket (saved in this browser)' : b.note)}</small></button>${b.mine ? `<button type="button" class="rbBDel" data-del="${b.key}" aria-label="Delete ${esc(b.name)}">×</button>` : ''}</div>`).join('');
   }
   function useBasket(key) {
     const b = allBaskets().find(x => x.key === key); if (!b) return;
     // a saved Basket can only hold tokens that are still on a token list (AB-003)
     const ok = new Set(E().tokens().filter(t => t.listed).map(t => t.id));
-    ROWS = b.rows.filter(r => r.to && (isOff(r.to) || ok.has(r.to))).map(r => ({ ...r }));
+    // ...or that this user pasted themselves in this browser (shown with its safety card and the "I checked" tick)
+    ROWS = b.rows.filter(r => r.to && (isOff(r.to) || ok.has(r.to) || (b.mine && isPasted(r.to)))).map(r => ({ ...r }));
     document.querySelectorAll('#rbBaskets button[data-b]').forEach(x => x.classList.toggle('on', x.dataset.b === key));
     paintRows(); schedule();
     const gone = b.rows.length - ROWS.length;
@@ -151,6 +178,7 @@
     if (new Set(ids).size !== ids.length) return 'Each token can only be listed once';
     if (ROWS.some(r => !pctBps(r.pct))) return 'Give every target a percentage';
     if (total() !== 10000) return `Percentages must add up to 100% (now ${total() / 100}%)`;
+    if (unlistedTargets().length && !($('rbOk') && $('rbOk').checked)) return 'Tick "I checked" under the unlisted token first';
     return '';
   }
 
@@ -183,7 +211,7 @@
   const fmtAmt = (raw, id) => A().fmt(A().fromRaw(raw, dec(id)), 6);
   const usdOf = (id, raw) => { try { const t = tok(id), T = A().T[t.sym]; if (!T || T.id !== id) return 0; return A().fromRaw(raw, t.dec) * A().pxOf(t.sym); } catch (e) { return 0; } };
 
-  function schedule() { clearTimeout(timer); PLAN = null; driftSeq++; if ($('rbDrift')) $('rbDrift').innerHTML = ''; paintTotal(); paintGo(); timer = setTimeout(quote, 450); }
+  function schedule() { clearTimeout(timer); PLAN = null; driftSeq++; paintSafety(); if ($('rbDrift')) $('rbDrift').innerHTML = ''; paintTotal(); paintGo(); timer = setTimeout(quote, 450); }
   async function quote() {
     const my = ++seq, why = problems(), amt = FROM ? A().toRaw($('rbIn').value || '0', dec(FROM)) : 0n;
     if (why || !(amt > 0n)) { $('rbPlan').innerHTML = ''; $('rbSum').innerHTML = ''; paintGo(why || 'Enter an amount'); return; }
@@ -295,7 +323,7 @@
   // while a rebalance is sending, nothing on this panel can change what the next transaction does
   const lock = on => { document.querySelectorAll('#rebalance input, #rebalance select, #rebalance button').forEach(x => { if (x.id !== 'rbGo') x.disabled = on; }); if (!on) $('rbAdd').disabled = ROWS.length >= MAX_TARGETS; };
   // ---------- wiring ----------
-  async function setFrom(id) { FROM = id; $('rbFrom').innerHTML = options(id); await paintBal(); schedule(); }
+  async function setFrom(id) { FROM = id; $('rbFrom').innerHTML = options(id, { targets: false }); await paintBal(); schedule(); }
   async function paintBal() {
     const b = FROM && A().W && A().W.address ? await E().balance(FROM) : null;
     $('rbBal').textContent = b != null ? `Balance: ${fmtAmt(b, FROM)} ${tok(FROM).sym}` : '';
@@ -307,6 +335,7 @@
 .rbB{position:relative;display:flex}.rbB>button[data-b]{flex:1}.rbBDel{position:absolute;top:4px;right:4px;width:26px;height:26px;padding:0!important;align-items:center;justify-content:center;font-size:16px!important;color:var(--mute,#8a909c)!important;background:none!important;border:0!important}
 .rbName{flex:1;min-width:140px;font:inherit;font-size:16px;padding:8px;border-radius:8px;background:#0f1115;color:var(--ink,#e8eaee);border:1px solid var(--line,#2c323e)}
 .rbDriftW{margin-top:14px}
+.rbOkL{display:flex;gap:8px;align-items:flex-start;margin:8px 0;font-size:13.5px}.rbOkL input{margin-top:3px;width:18px;height:18px}
 .rbBaskets small{font-size:12.5px;color:var(--ink,#e8eaee)}.rbBaskets small.mute{color:var(--mute,#8a909c)}
 .rbGrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px}
 @media(max-width:760px){.rbGrid{grid-template-columns:minmax(0,1fr)}}
@@ -330,6 +359,8 @@
       const b = e.target.closest('button[data-b]'); if (b) useBasket(b.dataset.b);
     };
     $('rbSave').onclick = saveCurrent;
+    $('rbAddrGo').onclick = A().guarded(addAddress);
+    $('rbAddr').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('rbAddrGo').click(); } };
     $('rbShare').onclick = copyShare;
     $('rbDriftBtn').onclick = A().guarded(drift);
     $('rbRows').addEventListener('change', e => { const row = e.target.closest('.rbRow'); if (!row) return; const i = +row.dataset.i; if (e.target.classList.contains('rbTok')) { ROWS[i].to = e.target.value; clearBasket(); schedule(); } });
@@ -360,6 +391,6 @@
   }
   const clearBasket = () => document.querySelectorAll('#rbBaskets button[data-b]').forEach(x => x.classList.remove('on'));
   // test hooks only (AB-039: never on the live site)
-  if (window.AFP_TEST === true) window.AFPRebalanceTest = { BASKETS, manaFor, pctBps, batchesOf: plan => batches(plan), set: (from, rows) => { FROM = from; ROWS = rows; }, legsFor: a => legsFor(a), problems: () => problems(), go: () => go(), parseShare, shareLink, mine, useBasket: k => useBasket(k), saveCurrent: () => saveCurrent(), drift: () => drift(), validMix, driftTable, rows: () => ROWS };
+  if (window.AFP_TEST === true) window.AFPRebalanceTest = { BASKETS, manaFor, pctBps, batchesOf: plan => batches(plan), set: (from, rows) => { FROM = from; ROWS = rows; }, legsFor: a => legsFor(a), problems: () => problems(), go: () => go(), addAddress: () => addAddress(), options: (s, o) => options(s, o), parseShare, shareLink, mine, useBasket: k => useBasket(k), saveCurrent: () => saveCurrent(), drift: () => drift(), validMix, driftTable, rows: () => ROWS };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();

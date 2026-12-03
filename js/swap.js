@@ -412,6 +412,20 @@
       }
       return { ops, leftovers, feeIn };
     },
+    // a token the user pasted by address (Rebalance target): looked up on chain, kept as NOT listed, so the router
+    // never passes through it (middleOk) and the page shows its safety card; remembered like the swap box's pastes
+    addCustom: async id => {
+      id = String(id || '').trim();
+      if (!/^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(id)) throw new Error('That is not a Koinos token address.');
+      if (TOK.has(id)) return tok(id);
+      const t = await A().lookupToken(id);
+      addTok({ id: t.id, sym: t.sym, name: t.name, dec: t.dec, listed: false });
+      try { const c = custom().filter(x => x.id !== t.id); c.push({ id: t.id, sym: t.sym, name: t.name, dec: t.dec }); localStorage.setItem('afp-custom-tokens', JSON.stringify(c.slice(-30))); } catch (e) {}
+      buildPools();
+      return tok(t.id);
+    },
+    isCustom: id => custom().some(x => x.id === id),
+    safetyHtml: ids => safetyHtml(ids),
     segCount: r => (r ? r.parts.reduce((n, p) => n + segments(p.route, p.amt, 0n, null).length, 0) : 0),
     balance: id => balance(id),
     fresh: () => { liveCache.clear(); },

@@ -431,3 +431,64 @@ test('drift: values each target in KOIN from your balances; an older run never o
   await Promise.all([older, newer]);
   assert.match(F.el('rbDrift').innerHTML, /holds none of these tokens/, 'only the newest mix (BBB, none held) is shown');
 });
+
+// ---------- custom token addresses as Rebalance targets ----------
+const PASTE = '1PasteTokenAddrXXXXXXXXXXXXXXXXXa'.replace(/[^1-9A-HJ-NP-Za-km-z]/g, 'z');
+function loadPaste(extra = {}) {
+  const store = extra.store || {};
+  const F = loadFlow({ official: OFFL, store });
+  F.ctx.AFP.lookupToken = async id => ({ id, sym: 'NEWT', name: 'New token', dec: 8 });
+  // a KoinDX-style pool for the pasted token, so it can be reached (as an end token only)
+  F.ctx.AFP.pools.push({ A: 'KOIN', B: 'NEWT', ra: 100000n * E8, rb: 100000n * E8, fee: 30 });
+  F.ctx.AFP.T.NEWT = { id: PASTE, sym: 'NEWT', dec: 8 };
+  return { ...F, store };
+}
+
+test('pasting an address adds it as a target with its safety card, and sending needs the "I checked" tick', async () => {
+  const F = loadPaste();
+  F.R.set('KOIN', [{ to: 'AAA', pct: '50' }]);
+  F.el('rbAddr').value = '  ' + PASTE + ' ';
+  await F.R.addAddress();
+  const rows = F.R.rows();
+  assert.strictEqual(rows[1].to, PASTE);
+  assert.match(F.el('rbNote').textContent, /not on a token list/);
+  assert.ok(JSON.parse(F.store['afp-custom-tokens']).some(t => t.id === PASTE), 'remembered like the swap box pastes');
+  rows[1].pct = '50';
+  // the page shows the card and the tick when the targets change (schedule -> paintSafety)
+  F.R.set('KOIN', rows);
+  F.el('rbOk').checked = false;
+  assert.match(F.R.problems(), /Tick "I checked"/);
+  await assert.rejects(F.R.go(), /Tick "I checked"/);
+  assert.strictEqual(F.sends.length, 0, 'nothing is sent without the tick');
+});
+
+test('a bad address is refused, and pasted tokens are never offered as the start token', async () => {
+  const F = loadPaste();
+  F.el('rbAddr').value = 'not-an-address';
+  await assert.rejects(F.R.addAddress(), /not a Koinos token address/);
+  F.el('rbAddr').value = PASTE; await F.R.addAddress();
+  assert.ok(F.R.options('AAA').includes('Pasted addresses'), 'offered as a target');
+  assert.ok(!F.R.options('KOIN', { targets: false }).includes(PASTE), 'not offered as the start token');
+});
+
+test('a pasted token is only ever the end of a route, never a hop in the middle', async () => {
+  const F = loadPaste();
+  F.el('rbAddr').value = PASTE; await F.R.addAddress();
+  // the only way from KOIN to AAA that is not direct would go through the pasted token: never used
+  F.ctx.AFP.pools.push({ A: 'NEWT', B: 'AAA', ra: 100000n * E8, rb: 100000n * E8, fee: 30 });
+  F.ctx.AFPSwapEngine.tokens(); // rebuild the pool graph
+  const paths = F.ctx.AFPSwapTest.paths('KOIN', 'AAA');
+  assert.ok(paths.length >= 1);
+  assert.ok(paths.every(r => r.hops.every(h => h.to !== PASTE && h.from !== PASTE)), 'no route through the pasted token');
+  assert.ok(F.ctx.AFPSwapTest.paths('KOIN', PASTE).length >= 1, 'but it can be the token you get');
+});
+
+test('your saved Basket keeps a token you pasted yourself; share links still refuse it', async () => {
+  const store = { 'afp.rbBaskets': JSON.stringify([{ name: 'Mine', mix: [[PASTE, 100]] }]) };
+  const F = loadPaste({ store });
+  F.el('rbAddr').value = PASTE; await F.R.addAddress();
+  F.R.useBasket('m0');
+  assert.strictEqual(F.R.rows().map(r => r.to).join(), PASTE);
+  F.ctx.location.origin = 'https://afewpools.com';
+  assert.strictEqual(F.R.shareLink(F.R.rows()), '');
+});
