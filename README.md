@@ -15,6 +15,8 @@ The top of the repo looks busy because the website is served straight from it: e
 | `index.html` | Pools page (home): pools, add/remove liquidity, swap with KoinDX routing, price chart. Code: `js/pools.js`, `js/swap.js`, `js/pools-insights.js` |
 | `route.html` | Best route finder (read-only quotes; one-step routes link to the swap). Code: `js/route.js` |
 | `vhp.html` | VHP/KOIN chart and VHP buying tools |
+| `learn.html` | Learn: plain-English answers (KOIN, mana, VHP, pools, the swap, bridged tokens), each with a link to act. No script of its own |
+| `market.html` | This week on Koinos: weekly KoinDX volume and trades per pair from the stats branch snapshots. Code: `js/market-note.js` |
 | `tokens.html` | Official token and contract addresses, checked on-chain in the browser. Code: `js/official-tokens.js` |
 | `explorer.html` | Look up any Koinos address: balances and history |
 | `holders.html` | Token holders list |
@@ -83,4 +85,4 @@ Every push runs `.github/workflows/ci.yml`:
 
 ## License
 
-**Not open source. All rights reserved.** The code is public so anyone can read and audit it, but it belongs to its owner (GitHub account `bawcejawn`, operating as A Few Pools). You may not copy, modify, redistribute, host or reuse it, or deploy copies of the contracts, without written permission. See `LICENSE` for the full terms. Third-party libraries in `vendor/`, `bot/guard/` and `integration/fixtures/` keep their own licenses (listed at the end of `LICENSE`). Charts by [TradingView Lightweight Charts](https://github.com/tradingview/lightweight-charts) (licence in `vendor/`).
+**Not open source. All rights reserved.** The code is public so anyone can read and audit it, but it belongs to its owner (GitHub account `bawcejawn`, operating as A Few Pools). You may not copy, modify, redistribute, host or reuse it, or deploy copies of the contracts, without written permission. See `LICENSE` for the full terms. Third-party libraries in `vendor/`, `bot/guard/` and `integration/fixtures/` keep their own licenses (listed at the end of `LICENSE`), and so do the open-source libraries compiled into our contract `.wasm` files (`contracts/pool/LICENSE-third-party`). Charts by [TradingView Lightweight Charts](https://github.com/tradingview/lightweight-charts) (licence in `vendor/`).

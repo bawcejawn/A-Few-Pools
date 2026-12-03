@@ -137,18 +137,25 @@ test('the bot page shows the trades list without trusting any text it reads', ()
   assert.match(fs.readFileSync(path.join(ROOT, 'bot.html'), 'utf8'), /id="trades"/);
 });
 
-test('chart markers: one per candle, only for this pool (and for our pools, this pair)', () => {
+test('chart markers: one small unlabeled dot per candle, only for this pool (and for our pools, this pair); details for hover', () => {
   const tf = 900, first = 1796290200, last = 1796292900;
   const list = [
-    { t: 1796292714, pools: [USDT_POOL, USDC_POOL], pairs: [] }, // the three dip trades: one candle, "Bot ×3"
-    { t: 1796292737, pools: ['vethpool', 'ourpool', USDT_POOL], pairs: [[VETH, VUSDT]] },
-    { t: 1796292745, pools: ['vethpool', USDT_POOL], pairs: [] },
+    { t: 1796292714, pools: [USDT_POOL, USDC_POOL], pairs: [], net: { [VUSDT]: -238480000n, [VUSDC]: 266050000n } }, // the three dip trades: one candle
+    { t: 1796292737, pools: ['vethpool', 'ourpool', USDT_POOL], pairs: [[VETH, VUSDT]], net: { [KOIN]: 114220000n } },
+    { t: 1796292745, pools: ['vethpool', USDT_POOL], pairs: [], net: { [KOIN]: 923000n } },
     { t: 1796292760, pools: [USDC_POOL], pairs: [] }, // other pool
     { t: 1796000000, pools: [USDT_POOL], pairs: [] }, // before the chart starts
     { t: 0, pools: [USDT_POOL], pairs: [] }, // no time yet
   ];
-  assert.deepStrictEqual(BotTrades.markers(list, { pool: USDT_POOL }, tf, first, last).map(m => [m.time, m.text]), [[1796292000, 'Bot ×3']]);
-  assert.deepStrictEqual(BotTrades.markers(list, { pool: 'ourpool', pair: [VUSDT, VETH] }, tf, first, last).map(m => m.text), ['Bot']);
+  const mk = BotTrades.markers(list, { pool: USDT_POOL }, tf, first, last);
+  assert.deepStrictEqual(mk.map(m => m.time), [1796292000]);
+  // no text on the chart itself (labels piled up and overlapped), a small dot
+  assert.ok(mk.every(m => !m.text && m.shape === 'circle' && m.size <= 1), JSON.stringify(mk));
+  const [c] = BotTrades.perCandle(list, { pool: USDT_POOL }, tf, first, last);
+  assert.strictEqual(c.n, 3);
+  assert.strictEqual(BotTrades.legendText(c), 'Bot: 3 trades (-2.3848 vUSDT, +2.6605 vUSDC, +1.1514 KOIN)');
+  assert.strictEqual(BotTrades.legendText(null), '');
+  assert.deepStrictEqual(BotTrades.perCandle(list, { pool: 'ourpool', pair: [VUSDT, VETH] }, tf, first, last).map(x => x.n), [1]);
   assert.deepStrictEqual(BotTrades.markers(list, { pool: 'ourpool', pair: [KOIN, VETH] }, tf, first, last), []);
 });
 

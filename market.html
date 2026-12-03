@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https://raw.githubusercontent.com https://api.koindx.com; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'; upgrade-insecure-requests">
+<link rel="icon" type="image/svg+xml" href="img/favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
+<meta name="theme-color" content="#0c0e13">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>This week on Koinos · A Few Pools</title>
+<meta name="description" content="The busiest Koinos trading pairs this week: volume, trades and liquidity on KoinDX, updated daily.">
+<link rel="canonical" href="https://afewpools.com/market.html">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="A Few Pools">
+<meta name="application-name" content="A Few Pools">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="A Few Pools">
+<meta property="og:title" content="This week on Koinos · A Few Pools">
+<meta property="og:description" content="The busiest Koinos trading pairs this week: volume, trades and liquidity on KoinDX, updated daily.">
+<meta property="og:url" content="https://afewpools.com/market.html">
+<meta property="og:image" content="https://afewpools.com/img/social-card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="This week on Koinos · A Few Pools">
+<meta name="twitter:description" content="The busiest Koinos trading pairs this week: volume, trades and liquidity on KoinDX, updated daily.">
+<meta name="twitter:image" content="https://afewpools.com/img/social-card.png">
+<link rel="stylesheet" href="css/base.css?v=202612021839">
+<style>
+.mnSum{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:15px;margin:0 0 12px}
+.mnT{width:100%;border-collapse:collapse;font-size:14px}.mnT th,.mnT td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left}
+.buyBtn{display:inline-block;padding:2px 10px;border-radius:999px;background:var(--acc);color:#fff;font-size:12px;font-weight:600;text-decoration:none}
+@media(max-width:600px){.mnT .hideS{display:none}}
+</style>
+<link rel="stylesheet" href="css/theme.css?v=202611301030">
+<link rel="stylesheet" href="css/app.css?v=202612031711">
+</head>
+<body>
+<script src="js/site-nav.js?v=202612031841"></script>
+<script src="js/app.js?v=202612012330"></script>
+<div class="top"><header>
+  <h1>This week on Koinos<small>The busiest trading pairs on KoinDX over the last 7 days, from the site's daily snapshots.</small></h1>
+</header></div>
+
+<section class="sec"><div class="panel">
+  <div class="mnSum" id="mnSum">Loading…</div>
+  <div class="wrapT"><table class="mnT"><thead><tr><th>#</th><th>Pair</th><th>Volume</th><th>Trades</th><th class="hideS">Liquidity</th><th></th></tr></thead><tbody id="mnRows"></tbody></table></div>
+  <p class="note">Volume and trades are the change between two daily snapshots of KoinDX's public pair list, so the window can be a little shorter or longer than 7 days (shown above). Swap buttons appear only when both tokens are on the <a href="tokens.html">official list</a>.</p>
+</div></section>
+
+<script src="js/official-tokens.js?v=202612031826"></script>
+<script src="js/market-note.js?v=202612031826"></script>
+</body>
+</html>
