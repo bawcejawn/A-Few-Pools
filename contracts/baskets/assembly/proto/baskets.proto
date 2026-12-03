@@ -31,8 +31,10 @@ message basket {
 message initialize_arguments {
   bytes owner = 1 [(koinos.btype) = ADDRESS];
   bytes pay_token = 2 [(koinos.btype) = ADDRESS];   // fixed forever: the token sponsors pay in (vUSDT)
-  bytes fee_to = 3 [(koinos.btype) = ADDRESS];      // where approved payments go
+  bytes fee_to = 3 [(koinos.btype) = ADDRESS];      // where approved payments and request fees go
   uint64 price_per_week = 4 [jstype = JS_STRING];   // in pay_token units (10 vUSDT = 1000000000)
+  uint32 max_active = 5;                            // sponsored Baskets shown at the same time (1 to 100)
+  uint64 request_fee = 6 [jstype = JS_STRING];      // paid to fee_to with every request, never refunded (0 = none)
 }
 
 message settings {
@@ -41,11 +43,15 @@ message settings {
   bytes fee_to = 3 [(koinos.btype) = ADDRESS];
   uint64 price_per_week = 4 [jstype = JS_STRING];
   bytes pending_owner = 5 [(koinos.btype) = ADDRESS];
+  uint32 max_active = 6;
+  uint64 request_fee = 7 [jstype = JS_STRING];
 }
 
 message set_settings_arguments {
   bytes fee_to = 1 [(koinos.btype) = ADDRESS];
   uint64 price_per_week = 2 [jstype = JS_STRING];
+  uint32 max_active = 3;
+  uint64 request_fee = 4 [jstype = JS_STRING];
 }
 
 // ---------- Baskets saved per wallet ----------
@@ -72,7 +78,7 @@ message saved_baskets {
 
 // ---------- sponsored Baskets ----------
 
-// status: 0 = waiting for the owner, 1 = approved (shown from start to end), 2 = refused (refunded), 3 = withdrawn by the sponsor (refunded)
+// status: 0 = waiting for the owner, 1 = approved (shown from start to end), 2 = refused (paid refunded), 3 = withdrawn by the sponsor (paid refunded)
 message sponsor_request {
   uint64 id = 1 [jstype = JS_STRING];
   bytes sponsor = 2 [(koinos.btype) = ADDRESS];
@@ -83,13 +89,14 @@ message sponsor_request {
   uint64 requested_at = 7 [jstype = JS_STRING];
   uint64 start = 8 [jstype = JS_STRING];
   uint64 end = 9 [jstype = JS_STRING];
+  uint64 fee = 10 [jstype = JS_STRING];   // the request fee paid to fee_to (never refunded)
 }
 
 message request_sponsor_arguments {
   bytes sponsor = 1 [(koinos.btype) = ADDRESS];
   basket basket = 2;
   uint32 weeks = 3;                              // 1, 2 or 4
-  uint64 max_pay = 4 [jstype = JS_STRING];       // the most the sponsor agreed to pay (protects against a price change)
+  uint64 max_pay = 4 [jstype = JS_STRING];       // the most the sponsor agreed to pay in total, request fee included (protects against a price change)
 }
 
 message id_arguments {
@@ -106,8 +113,15 @@ message upgrade_info {
   uint64 allowed_until = 2 [jstype = JS_STRING];
 }
 
+// a page of a list: up to 25 entries from offset (limit 0 = 25)
+message page_arguments {
+  uint32 offset = 1;
+  uint32 limit = 2;
+}
+
 message sponsor_requests {
   repeated sponsor_request requests = 1;
+  uint32 total = 2;   // how many are in the whole list (for paging)
 }
 
 message sponsor_event {
@@ -115,6 +129,7 @@ message sponsor_event {
   bytes sponsor = 2 [(koinos.btype) = ADDRESS];
   uint32 status = 3;
   uint64 paid = 4 [jstype = JS_STRING];
+  uint64 fee = 5 [jstype = JS_STRING];   // the request fee paid to fee_to (never refunded)
 }
 
 // ---------- the token's transfer call ----------

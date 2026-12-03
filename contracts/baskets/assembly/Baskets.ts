@@ -7,12 +7,14 @@
 //    shares add up to exactly 100%). Only that wallet can save or delete its own Baskets. Saving costs the wallet
 //    a little mana; no fee.
 // 2. Sponsored Baskets. Anyone can ask for a Basket to be shown on the page for 1, 2 or 4 weeks by paying
-//    price_per_week per week in pay_token (vUSDT, fixed forever). The payment waits in this contract until the
-//    owner decides:
+//    price_per_week per week in pay_token (vUSDT, fixed forever), plus a small request_fee that goes to fee_to at once
+//    and is never refunded (it makes filling the waiting list with requests cost real money). The weekly payment
+//    waits in this contract until the owner decides:
 //      - approve: the payment goes to fee_to and the Basket is shown from now for the paid weeks;
-//      - refuse:  the whole payment goes back to the sponsor;
-//      - the sponsor can also withdraw a request that is still waiting and get the whole payment back.
-//    At most 3 sponsored Baskets are shown at the same time; approve fails while 3 are running.
+//      - refuse:  the weekly payment goes back to the sponsor;
+//      - the sponsor can also withdraw a request that is still waiting and get the weekly payment back.
+//    At most max_active sponsored Baskets (an owner setting, 1 to 100) are shown at the same time; approve fails
+//    while that many are running.
 // - This contract never routes or swaps anything. It holds only sponsor payments that are waiting for a decision.
 // - authorize(): tokens leave this contract only through its own code (a refund or an approval). New code needs
 //   TWO keys: an owner announcement (announce_upgrade) and then, within 24 hours, the contract key's signature on
@@ -28,17 +30,18 @@ const SAVED_SPACE_ID = 1;
 const REQUESTS_SPACE_ID = 2;
 const NEXT_ID_SPACE_ID = 3;
 const LOCK_SPACE_ID = 4;
-const ACTIVE_SPACE_ID = 5;   // ids of approved requests (at most 3 still running)
-const WAITING_SPACE_ID = 6;  // ids of requests waiting for the owner (at most 50)
+const ACTIVE_SPACE_ID = 5;   // ids of approved requests (at most max_active still running)
+const WAITING_SPACE_ID = 6;  // ids of requests waiting for the owner (at most 100)
 const UPGRADE_SPACE_ID = 7;  // when the owner last announced an upgrade
 
 const MAX_SAVED: u32 = 10;        // Baskets per wallet
 const MAX_ENTRIES: i32 = 10;      // tokens per Basket
 const MAX_NAME_BYTES: i32 = 40;
-const MAX_SLOTS: u32 = 3;         // sponsored Baskets shown at the same time
+const MAX_ACTIVE_CAP: u32 = 100;  // the highest max_active the owner can set
 const MAX_PRICE: u64 = 100000 * 100000000; // a typo guard: 100 000 pay tokens per week
 const WEEK_MS: u64 = 7 * 24 * 3600 * 1000;
-const MAX_WAITING: i32 = 50;      // requests waiting for a decision at the same time
+const MAX_WAITING: i32 = 100;     // requests waiting for a decision at the same time
+const PAGE: u32 = 25;             // the most requests one read returns
 const UPGRADE_WINDOW_MS: u64 = 24 * 3600 * 1000;
 const TRANSFER_ENTRY: u32 = 0x27f576ca;
 
@@ -215,7 +218,7 @@ export class Baskets {
   _event(name: string, r: baskets.sponsor_request): void {
     System.event(
       name,
-      Protobuf.encode(new baskets.sponsor_event(r.id, r.sponsor, r.status, r.paid), baskets.sponsor_event.encode),
+      Protobuf.encode(new baskets.sponsor_event(r.id, r.sponsor, r.status, r.paid, r.fee), baskets.sponsor_event.encode),
       [r.sponsor!]
     );
   }
@@ -230,6 +233,12 @@ export class Baskets {
     return out;
   }
 
+  _checkLimits(price: u64, maxActive: u32, fee: u64): void {
+    if (price == 0 || price > MAX_PRICE) fail("invalid price");
+    if (maxActive == 0 || maxActive > MAX_ACTIVE_CAP) fail("max_active must be 1 to 100");
+    if (fee > MAX_PRICE) fail("invalid request fee");
+  }
+
   _request(id: u64): baskets.sponsor_request {
     const r = this.requests.get(idKey(id))!;
     if (r.id != id || id == 0) fail("no such request");
@@ -239,7 +248,8 @@ export class Baskets {
   // ---------- owner and settings ----------
 
   /**
-   * Set the owner, the pay token, where approved payments go and the weekly price. Once, signed by the contract key.
+   * Set the owner, the pay token, where payments go, the weekly price, max_active and the request fee. Once, signed
+   * by the contract key.
    * @external
    */
   initialize(args: baskets.initialize_arguments): baskets.empty_object {
@@ -250,8 +260,8 @@ export class Baskets {
     const pay = this._address(args.pay_token, "pay token");
     const to = this._feeTo(args.fee_to);
     if (Arrays.equal(owner, this.contractId)) fail("the contract can't own itself");
-    if (args.price_per_week == 0 || args.price_per_week > MAX_PRICE) fail("invalid price");
-    this.settings.put(new baskets.settings(owner, pay, to, args.price_per_week, new Uint8Array(0)));
+    this._checkLimits(args.price_per_week, args.max_active, args.request_fee);
+    this.settings.put(new baskets.settings(owner, pay, to, args.price_per_week, new Uint8Array(0), args.max_active, args.request_fee));
     return new baskets.empty_object();
   }
 
@@ -264,14 +274,17 @@ export class Baskets {
   }
 
   /**
-   * Change where approved payments go and the weekly price. Requests already made keep what they paid.
+   * Change where payments go, the weekly price, how many sponsored Baskets can run at once and the request fee.
+   * Requests already made keep what they paid; Baskets already running keep running if max_active is lowered.
    * @external
    */
   set_settings(args: baskets.set_settings_arguments): baskets.empty_object {
     const s = this._requireOwner();
     s.fee_to = this._feeTo(args.fee_to);
-    if (args.price_per_week == 0 || args.price_per_week > MAX_PRICE) fail("invalid price");
+    this._checkLimits(args.price_per_week, args.max_active, args.request_fee);
     s.price_per_week = args.price_per_week;
+    s.max_active = args.max_active;
+    s.request_fee = args.request_fee;
     this.settings.put(s);
     return new baskets.empty_object();
   }
@@ -416,8 +429,9 @@ export class Baskets {
   // ---------- sponsored Baskets ----------
 
   /**
-   * Ask for a Basket to be shown for 1, 2 or 4 weeks. Pays price_per_week x weeks in the pay token now; the payment
-   * waits here until the owner approves (it goes to fee_to) or refuses (it comes back), or the sponsor withdraws.
+   * Ask for a Basket to be shown for 1, 2 or 4 weeks. Pays the request fee to fee_to (never refunded) and
+   * price_per_week x weeks into this contract now; that payment waits here until the owner approves (it goes to
+   * fee_to) or refuses (it comes back), or the sponsor withdraws (it comes back).
    * @external
    * @event baskets.sponsor_event baskets.sponsor_event
    */
@@ -427,25 +441,27 @@ export class Baskets {
     const b = this._checkBasket(args.basket);
     const s = this._settings();
     const pay = s.price_per_week * u64(args.weeks);
-    if (pay > args.max_pay) fail("the price is higher than you agreed to");
+    const fee = s.request_fee;
+    if (pay + fee > args.max_pay) fail("the price is higher than you agreed to");
     this._requireAuthority(sponsor);
     const w = this.waiting.get()!;
     if (w.ids.length >= MAX_WAITING) fail("too many requests are waiting; try again later");
     this._enter();
     const id = this.nextId.get()!.value;
     this.nextId.put(new baskets.uint64(id + 1));
-    const r = new baskets.sponsor_request(id, sponsor, b, args.weeks, pay, WAITING, this._now(), 0, 0);
+    const r = new baskets.sponsor_request(id, sponsor, b, args.weeks, pay, WAITING, this._now(), 0, 0, fee);
     this.requests.put(idKey(id), r);
     w.ids.push(id);
     this.waiting.put(w);
     this._transfer(s.pay_token!, sponsor, this.contractId, pay);
+    if (fee > 0) this._transfer(s.pay_token!, sponsor, s.fee_to!, fee);
     this._exit();
     this._event("baskets.sponsor_event", r);
     return new baskets.uint64(id);
   }
 
   /**
-   * Owner: show a waiting request from now for its weeks; its payment goes to fee_to. Fails while 3 are running.
+   * Owner: show a waiting request from now for its weeks; its payment goes to fee_to. Fails while max_active run.
    * @external
    * @event baskets.sponsor_event baskets.sponsor_event
    */
@@ -455,7 +471,7 @@ export class Baskets {
     if (r.status != WAITING) fail("this request is not waiting");
     const now = this._now();
     const running = this._running(now);
-    if (u32(running.length) >= MAX_SLOTS) fail("all 3 sponsored places are taken");
+    if (u32(running.length) >= s.max_active) fail("all sponsored places are taken");
     this._enter();
     running.push(r.id);
     const list = new baskets.id_list();
@@ -473,7 +489,7 @@ export class Baskets {
   }
 
   /**
-   * Owner: refuse a waiting request; the whole payment goes back to the sponsor.
+   * Owner: refuse a waiting request; the weekly payment goes back to the sponsor (the request fee does not).
    * @external
    * @event baskets.sponsor_event baskets.sponsor_event
    */
@@ -484,7 +500,7 @@ export class Baskets {
   }
 
   /**
-   * Sponsor: withdraw your own request while it is still waiting; the whole payment comes back.
+   * Sponsor: withdraw your own request while it is still waiting; the weekly payment comes back (the fee does not).
    * @external
    * @event baskets.sponsor_event baskets.sponsor_event
    */
@@ -509,24 +525,29 @@ export class Baskets {
   }
 
   /**
-   * The sponsored Baskets to show right now (approved, time not run out).
+   * The sponsored Baskets to show right now (approved, time not run out), up to 25 per page.
    * @external
    * @readonly
    */
-  get_sponsored(): baskets.sponsor_requests {
-    const out = new baskets.sponsor_requests(), ids = this._running(this._now());
-    for (let i = 0; i < ids.length; i++) out.requests.push(this.requests.get(idKey(ids[i]))!);
-    return out;
+  get_sponsored(args: baskets.page_arguments): baskets.sponsor_requests {
+    return this._page(this._running(this._now()), args);
   }
 
   /**
-   * Requests waiting for the owner's decision.
+   * Requests waiting for the owner's decision, up to 25 per page.
    * @external
    * @readonly
    */
-  get_waiting(): baskets.sponsor_requests {
-    const out = new baskets.sponsor_requests(), ids = this.waiting.get()!.ids;
-    for (let i = 0; i < ids.length; i++) out.requests.push(this.requests.get(idKey(ids[i]))!);
+  get_waiting(args: baskets.page_arguments): baskets.sponsor_requests {
+    return this._page(this.waiting.get()!.ids, args);
+  }
+
+  // up to 25 full records per read (a read stays small with 100 in a list); total says how many there are
+  _page(ids: u64[], args: baskets.page_arguments): baskets.sponsor_requests {
+    const out = new baskets.sponsor_requests();
+    out.total = u32(ids.length);
+    const limit = args.limit == 0 || args.limit > PAGE ? PAGE : args.limit;
+    for (let i = args.offset; i < u32(ids.length) && i < args.offset + limit; i++) out.requests.push(this.requests.get(idKey(ids[i]))!);
     return out;
   }
 

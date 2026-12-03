@@ -1,8 +1,9 @@
 // Baskets contract (contracts/baskets) on a REAL local Koinos chain, left running by run.js (KEEP_NODE=1).
 // Deploys it the way mainnet will be deployed: ONE upload with authorizes_call_contract + authorizes_upload_contract
 // on, then initialize in a transaction signed by the contract key. Checks: a wallet saves and deletes its own Baskets;
-// a sponsor pays (approve + request, like a swap) and the payment is held; the owner approves (payment to fee_to,
-// Basket shown) or refuses (full refund); the sponsor withdraws (full refund); a stranger can't decide; the contract
+// a sponsor pays (approve + request, like a swap): the weekly payment is held and the request fee goes to fee_to at
+// once; the owner approves (payment to fee_to, Basket shown) or refuses (weekly payment refunded, fee kept); the sponsor
+// withdraws (weekly payment refunded); a stranger can't decide; the contract
 // key can't move held payments; an upload needs an owner announcement first.
 const fs = require('fs');
 const path = require('path');
@@ -15,6 +16,7 @@ const WASM = fs.readFileSync(path.join(__dirname, '..', 'contracts', 'baskets', 
 const ABI = require('../contracts/baskets/build/baskets-abi.json');
 const TOKEN_ABI = require('./fixtures/kcs4-token-abi.json');
 const E8 = 100000000n;
+const FEE = 1n * E8; // the request fee, never refunded
 const PRICE = 10n * E8;
 
 let failures = 0;
@@ -45,10 +47,10 @@ async function main() {
   const dep = new Contract({ id: key.address, abi: ABI, provider, signer: key, bytecode: WASM });
   const up = await dep.deploy({ abi: JSON.stringify(ABI), authorizesCallContract: true, authorizesTransactionApplication: false, authorizesUploadContract: true, rcLimit: await rcOf(key) });
   await up.transaction.wait('byBlock', 60000);
-  await send(key, [[C(key).functions.initialize, { owner: owner.address, pay_token: PAY, fee_to: feeTo, price_per_week: PRICE.toString() }]], await rcOf(key));
+  await send(key, [[C(key).functions.initialize, { owner: owner.address, pay_token: PAY, fee_to: feeTo, price_per_week: PRICE.toString(), max_active: 50, request_fee: FEE.toString() }]], await rcOf(key));
   const st = (await C(owner).functions.get_settings()).result || {};
-  check('deployed with the overrides on and initialized by the contract key', st.owner === owner.address && st.price_per_week === PRICE.toString(), st);
-  await expectFail('initialize a second time is refused', () => send(key, [[C(key).functions.initialize, { owner: stranger.address, pay_token: PAY, fee_to: stranger.address, price_per_week: '1' }]], '500000000'));
+  check('deployed with the overrides on and initialized by the contract key', st.owner === owner.address && st.price_per_week === PRICE.toString() && st.max_active === 50 && st.request_fee === FEE.toString(), st);
+  await expectFail('initialize a second time is refused', () => send(key, [[C(key).functions.initialize, { owner: stranger.address, pay_token: PAY, fee_to: stranger.address, price_per_week: '1', max_active: 1, request_fee: '0' }]], '500000000'));
 
   // saved Baskets
   const mix = (name, a, b) => ({ name, entries: [{ token: a, bps: 6000 }, { token: b, bps: 4000 }] });
@@ -62,33 +64,33 @@ async function main() {
 
   // sponsored: request (approve + request, as the page will send it)
   const request = async weeks => {
-    const pay = (PRICE * BigInt(weeks)).toString();
+    const pay = (PRICE * BigInt(weeks) + FEE).toString();
     await send(sponsor, [
       [tok(PAY, sponsor).functions.approve, { owner: sponsor.address, spender: key.address, value: pay }],
       [C(sponsor).functions.request_sponsor, { sponsor: sponsor.address, basket: mix('Alt', A, B2), weeks, max_pay: pay }],
     ]);
-    const w = ((await C(owner).functions.get_waiting()).result || {}).requests || [];
+    const w = ((await C(owner).functions.get_waiting({})).result || {}).requests || [];
     return w[w.length - 1].id;
   };
   const s0 = await bal(PAY, sponsor.address), k0 = await bal(PAY, key.address);
   const id1 = await request(2);
-  check('a sponsor pays 2 weeks; the payment is held by the contract', (await bal(PAY, sponsor.address)) === s0 - 2n * PRICE && (await bal(PAY, key.address)) === k0 + 2n * PRICE);
+  check('a sponsor pays 2 weeks plus the fee; the weekly payment is held, the fee is at fee_to', (await bal(PAY, sponsor.address)) === s0 - 2n * PRICE - FEE && (await bal(PAY, key.address)) === k0 + 2n * PRICE && (await bal(PAY, feeTo)) === FEE);
   await expectFail('a stranger cannot approve', () => send(stranger, [[C(stranger).functions.approve_sponsor, { id: id1 }]]));
   await expectFail('the contract key cannot move the held payment', async () => send(key, [[tok(PAY, key).functions.transfer, { from: key.address, to: stranger.address, value: '1' }]], await rcOf(key)));
   check('held payment unchanged after the refused transfer', (await bal(PAY, key.address)) === k0 + 2n * PRICE);
   await send(owner, [[C(owner).functions.approve_sponsor, { id: id1 }]]);
-  const shown = ((await C(owner).functions.get_sponsored()).result || {}).requests || [];
-  check('approve: payment goes to fee_to and the Basket is shown', (await bal(PAY, feeTo)) === 2n * PRICE && shown.length === 1 && shown[0].id === id1, { fee: await bal(PAY, feeTo) });
+  const shown = ((await C(owner).functions.get_sponsored({})).result || {}).requests || [];
+  check('approve: payment goes to fee_to and the Basket is shown', (await bal(PAY, feeTo)) === 2n * PRICE + FEE && shown.length === 1 && shown[0].id === id1, { fee: await bal(PAY, feeTo) });
 
   const id2 = await request(1);
   const s1 = await bal(PAY, sponsor.address);
   await send(owner, [[C(owner).functions.refuse_sponsor, { id: id2 }]]);
-  check('refuse: the whole payment goes back', (await bal(PAY, sponsor.address)) === s1 + PRICE);
+  check('refuse: the weekly payment goes back, the fee stays at fee_to', (await bal(PAY, sponsor.address)) === s1 + PRICE && (await bal(PAY, feeTo)) === 2n * PRICE + 2n * FEE);
   const id3 = await request(4);
   const s2 = await bal(PAY, sponsor.address);
   await expectFail('the owner cannot withdraw a sponsor\'s request', () => send(owner, [[C(owner).functions.withdraw_sponsor, { id: id3 }]]));
   await send(sponsor, [[C(sponsor).functions.withdraw_sponsor, { id: id3 }]]);
-  check('withdraw: the sponsor gets the whole payment back', (await bal(PAY, sponsor.address)) === s2 + 4n * PRICE);
+  check('withdraw: the sponsor gets the weekly payment back', (await bal(PAY, sponsor.address)) === s2 + 4n * PRICE);
   check('nothing left held in the contract', (await bal(PAY, key.address)) === k0);
 
   // uploads need an owner announcement first
@@ -98,7 +100,7 @@ async function main() {
   await send(owner, [[C(owner).functions.announce_upgrade, {}]]);
   let ok = false; try { await upload(); ok = true; } catch (e) { console.log('info: upload error', String(e.message || e).slice(0, 140)); }
   check('after the announcement the contract key can upload (the gate is not stuck)', ok);
-  const after = ((await C(owner).functions.get_sponsored()).result || {}).requests || [];
+  const after = ((await C(owner).functions.get_sponsored({})).result || {}).requests || [];
   check('storage survives the re-upload', after.length === 1 && after[0].id === id1);
   await send(owner, [[C(owner).functions.cancel_upgrade, {}]]);
   check('cancel_upgrade closes the window after the upload', !BigInt(((await C(owner).functions.get_upgrade()).result || {}).announced_at || 0));

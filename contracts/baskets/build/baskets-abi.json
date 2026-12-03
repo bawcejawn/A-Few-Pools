@@ -3,7 +3,7 @@
     "initialize": {
       "argument": "baskets.initialize_arguments",
       "return": "baskets.empty_object",
-      "description": "Set the owner, the pay token, where approved payments go and the weekly price. Once, signed by the contract key.",
+      "description": "Set the owner, the pay token, where payments go, the weekly price, max_active and the request fee. Once, signed by the contract key.",
       "entry_point": 1192148610,
       "read_only": false,
       "entry-point": "0x470ebe82",
@@ -21,7 +21,7 @@
     "set_settings": {
       "argument": "baskets.set_settings_arguments",
       "return": "baskets.empty_object",
-      "description": "Change where approved payments go and the weekly price. Requests already made keep what they paid.",
+      "description": "Change where payments go, the weekly price, how many sponsored Baskets can run at once and the request fee. Requests already made keep what they paid; Baskets already running keep running if max_active is lowered.",
       "entry_point": 4047081536,
       "read_only": false,
       "entry-point": "0xf1399040",
@@ -111,7 +111,7 @@
     "request_sponsor": {
       "argument": "baskets.request_sponsor_arguments",
       "return": "baskets.uint64",
-      "description": "Ask for a Basket to be shown for 1, 2 or 4 weeks. Pays price_per_week x weeks in the pay token now; the payment waits here until the owner approves (it goes to fee_to) or refuses (it comes back), or the sponsor withdraws.",
+      "description": "Ask for a Basket to be shown for 1, 2 or 4 weeks. Pays the request fee to fee_to (never refunded) and price_per_week x weeks into this contract now; that payment waits here until the owner approves (it goes to fee_to) or refuses (it comes back), or the sponsor withdraws (it comes back).",
       "entry_point": 3166912107,
       "read_only": false,
       "entry-point": "0xbcc33e6b",
@@ -120,7 +120,7 @@
     "approve_sponsor": {
       "argument": "baskets.id_arguments",
       "return": "baskets.empty_object",
-      "description": "Owner: show a waiting request from now for its weeks; its payment goes to fee_to. Fails while 3 are running.",
+      "description": "Owner: show a waiting request from now for its weeks; its payment goes to fee_to. Fails while max_active run.",
       "entry_point": 83385478,
       "read_only": false,
       "entry-point": "0x04f85c86",
@@ -129,7 +129,7 @@
     "refuse_sponsor": {
       "argument": "baskets.id_arguments",
       "return": "baskets.empty_object",
-      "description": "Owner: refuse a waiting request; the whole payment goes back to the sponsor.",
+      "description": "Owner: refuse a waiting request; the weekly payment goes back to the sponsor (the request fee does not).",
       "entry_point": 3688054414,
       "read_only": false,
       "entry-point": "0xdbd33e8e",
@@ -138,25 +138,25 @@
     "withdraw_sponsor": {
       "argument": "baskets.id_arguments",
       "return": "baskets.empty_object",
-      "description": "Sponsor: withdraw your own request while it is still waiting; the whole payment comes back.",
+      "description": "Sponsor: withdraw your own request while it is still waiting; the weekly payment comes back (the fee does not).",
       "entry_point": 2785004082,
       "read_only": false,
       "entry-point": "0xa5ffca32",
       "read-only": false
     },
     "get_sponsored": {
-      "argument": "",
+      "argument": "baskets.page_arguments",
       "return": "baskets.sponsor_requests",
-      "description": "The sponsored Baskets to show right now (approved, time not run out).",
+      "description": "The sponsored Baskets to show right now (approved, time not run out), up to 25 per page.",
       "entry_point": 2305383840,
       "read_only": true,
       "entry-point": "0x89695da0",
       "read-only": true
     },
     "get_waiting": {
-      "argument": "",
+      "argument": "baskets.page_arguments",
       "return": "baskets.sponsor_requests",
-      "description": "Requests waiting for the owner's decision.",
+      "description": "Requests waiting for the owner's decision, up to 25 per page.",
       "entry_point": 903625433,
       "read_only": true,
       "entry-point": "0x35dc3ad9",
@@ -172,7 +172,7 @@
       "read-only": true
     }
   },
-  "types": "CoMPCg1iYXNrZXRzLnByb3RvEgdiYXNrZXRzGhRrb2lub3Mvb3B0aW9ucy5wcm90byIOCgxlbXB0eV9vYmplY3QiJQoHYWRkcmVzcxIaCgV2YWx1ZRgBIAEoDEIEgLUYBlIFdmFsdWUiIgoGdWludDY0EhgKBXZhbHVlGAEgASgEQgIwAVIFdmFsdWUiNQoFZW50cnkSGgoFdG9rZW4YASABKAxCBIC1GAZSBXRva2VuEhAKA2JwcxgCIAEoDVIDYnBzIkYKBmJhc2tldBISCgRuYW1lGAEgASgJUgRuYW1lEigKB2VudHJpZXMYAiADKAsyDi5iYXNrZXRzLmVudHJ5UgdlbnRyaWVzIpwBChRpbml0aWFsaXplX2FyZ3VtZW50cxIaCgVvd25lchgBIAEoDEIEgLUYBlIFb3duZXISIQoJcGF5X3Rva2VuGAIgASgMQgSAtRgGUghwYXlUb2tlbhIbCgZmZWVfdG8YAyABKAxCBIC1GAZSBWZlZVRvEigKDnByaWNlX3Blcl93ZWVrGAQgASgEQgIwAVIMcHJpY2VQZXJXZWVrIrsBCghzZXR0aW5ncxIaCgVvd25lchgBIAEoDEIEgLUYBlIFb3duZXISIQoJcGF5X3Rva2VuGAIgASgMQgSAtRgGUghwYXlUb2tlbhIbCgZmZWVfdG8YAyABKAxCBIC1GAZSBWZlZVRvEigKDnByaWNlX3Blcl93ZWVrGAQgASgEQgIwAVIMcHJpY2VQZXJXZWVrEikKDXBlbmRpbmdfb3duZXIYBSABKAxCBIC1GAZSDHBlbmRpbmdPd25lciJfChZzZXRfc2V0dGluZ3NfYXJndW1lbnRzEhsKBmZlZV90bxgBIAEoDEIEgLUYBlIFZmVlVG8SKAoOcHJpY2VfcGVyX3dlZWsYAiABKARCAjABUgxwcmljZVBlcldlZWsicAoVc2F2ZV9iYXNrZXRfYXJndW1lbnRzEhoKBW93bmVyGAEgASgMQgSAtRgGUgVvd25lchISCgRzbG90GAIgASgNUgRzbG90EicKBmJhc2tldBgDIAEoCzIPLmJhc2tldHMuYmFza2V0UgZiYXNrZXQiQAoOc2xvdF9hcmd1bWVudHMSGgoFb3duZXIYASABKAxCBIC1GAZSBW93bmVyEhIKBHNsb3QYAiABKA1SBHNsb3QiSwoMc2F2ZWRfYmFza2V0EhIKBHNsb3QYASABKA1SBHNsb3QSJwoGYmFza2V0GAIgASgLMg8uYmFza2V0cy5iYXNrZXRSBmJhc2tldCJACg1zYXZlZF9iYXNrZXRzEi8KB2Jhc2tldHMYASADKAsyFS5iYXNrZXRzLnNhdmVkX2Jhc2tldFIHYmFza2V0cyKLAgoPc3BvbnNvcl9yZXF1ZXN0EhIKAmlkGAEgASgEQgIwAVICaWQSHgoHc3BvbnNvchgCIAEoDEIEgLUYBlIHc3BvbnNvchInCgZiYXNrZXQYAyABKAsyDy5iYXNrZXRzLmJhc2tldFIGYmFza2V0EhQKBXdlZWtzGAQgASgNUgV3ZWVrcxIWCgRwYWlkGAUgASgEQgIwAVIEcGFpZBIWCgZzdGF0dXMYBiABKA1SBnN0YXR1cxIlCgxyZXF1ZXN0ZWRfYXQYByABKARCAjABUgtyZXF1ZXN0ZWRBdBIYCgVzdGFydBgIIAEoBEICMAFSBXN0YXJ0EhQKA2VuZBgJIAEoBEICMAFSA2VuZCKXAQoZcmVxdWVzdF9zcG9uc29yX2FyZ3VtZW50cxIeCgdzcG9uc29yGAEgASgMQgSAtRgGUgdzcG9uc29yEicKBmJhc2tldBgCIAEoCzIPLmJhc2tldHMuYmFza2V0UgZiYXNrZXQSFAoFd2Vla3MYAyABKA1SBXdlZWtzEhsKB21heF9wYXkYBCABKARCAjABUgZtYXhQYXkiIgoMaWRfYXJndW1lbnRzEhIKAmlkGAEgASgEQgIwAVICaWQiHwoHaWRfbGlzdBIUCgNpZHMYASADKARCAjABUgNpZHMiXgoMdXBncmFkZV9pbmZvEiUKDGFubm91bmNlZF9hdBgBIAEoBEICMAFSC2Fubm91bmNlZEF0EicKDWFsbG93ZWRfdW50aWwYAiABKARCAjABUgxhbGxvd2VkVW50aWwiSAoQc3BvbnNvcl9yZXF1ZXN0cxI0CghyZXF1ZXN0cxgBIAMoCzIYLmJhc2tldHMuc3BvbnNvcl9yZXF1ZXN0UghyZXF1ZXN0cyJzCg1zcG9uc29yX2V2ZW50EhIKAmlkGAEgASgEQgIwAVICaWQSHgoHc3BvbnNvchgCIAEoDEIEgLUYBlIHc3BvbnNvchIWCgZzdGF0dXMYAyABKA1SBnN0YXR1cxIWCgRwYWlkGAQgASgEQgIwAVIEcGFpZCJkChh0b2tlbl90cmFuc2Zlcl9hcmd1bWVudHMSGAoEZnJvbRgBIAEoDEIEgLUYBlIEZnJvbRIUCgJ0bxgCIAEoDEIEgLUYBlICdG8SGAoFdmFsdWUYAyABKARCAjABUgV2YWx1ZWIGcHJvdG8zCo8EChxrb2lub3MvY2hhaW4vYXV0aG9yaXR5LnByb3RvEgxrb2lub3MuY2hhaW4aFGtvaW5vcy9vcHRpb25zLnByb3RvIn8KCWNhbGxfZGF0YRIlCgtjb250cmFjdF9pZBgBIAEoDEIEgLUYBlIKY29udHJhY3RJZBIfCgtlbnRyeV9wb2ludBgCIAEoDVIKZW50cnlQb2ludBIWCgZjYWxsZXIYAyABKAxSBmNhbGxlchISCgRkYXRhGAQgASgMUgRkYXRhIoYBChNhdXRob3JpemVfYXJndW1lbnRzEjQKBHR5cGUYASABKA4yIC5rb2lub3MuY2hhaW4uYXV0aG9yaXphdGlvbl90eXBlUgR0eXBlEjAKBGNhbGwYAiABKAsyFy5rb2lub3MuY2hhaW4uY2FsbF9kYXRhSABSBGNhbGyIAQFCBwoFX2NhbGwiKAoQYXV0aG9yaXplX3Jlc3VsdBIUCgV2YWx1ZRgBIAEoCFIFdmFsdWUqWQoSYXV0aG9yaXphdGlvbl90eXBlEhEKDWNvbnRyYWN0X2NhbGwQABIbChd0cmFuc2FjdGlvbl9hcHBsaWNhdGlvbhABEhMKD2NvbnRyYWN0X3VwbG9hZBACQjRaMmdpdGh1Yi5jb20va29pbm9zL2tvaW5vcy1wcm90by1nb2xhbmcva29pbm9zL2NoYWluYgZwcm90bzM=",
+  "types": "CtMRCg1iYXNrZXRzLnByb3RvEgdiYXNrZXRzGhRrb2lub3Mvb3B0aW9ucy5wcm90byIOCgxlbXB0eV9vYmplY3QiJQoHYWRkcmVzcxIaCgV2YWx1ZRgBIAEoDEIEgLUYBlIFdmFsdWUiIgoGdWludDY0EhgKBXZhbHVlGAEgASgEQgIwAVIFdmFsdWUiNQoFZW50cnkSGgoFdG9rZW4YASABKAxCBIC1GAZSBXRva2VuEhAKA2JwcxgCIAEoDVIDYnBzIkYKBmJhc2tldBISCgRuYW1lGAEgASgJUgRuYW1lEigKB2VudHJpZXMYAiADKAsyDi5iYXNrZXRzLmVudHJ5UgdlbnRyaWVzIuABChRpbml0aWFsaXplX2FyZ3VtZW50cxIaCgVvd25lchgBIAEoDEIEgLUYBlIFb3duZXISIQoJcGF5X3Rva2VuGAIgASgMQgSAtRgGUghwYXlUb2tlbhIbCgZmZWVfdG8YAyABKAxCBIC1GAZSBWZlZVRvEigKDnByaWNlX3Blcl93ZWVrGAQgASgEQgIwAVIMcHJpY2VQZXJXZWVrEh0KCm1heF9hY3RpdmUYBSABKA1SCW1heEFjdGl2ZRIjCgtyZXF1ZXN0X2ZlZRgGIAEoBEICMAFSCnJlcXVlc3RGZWUi/wEKCHNldHRpbmdzEhoKBW93bmVyGAEgASgMQgSAtRgGUgVvd25lchIhCglwYXlfdG9rZW4YAiABKAxCBIC1GAZSCHBheVRva2VuEhsKBmZlZV90bxgDIAEoDEIEgLUYBlIFZmVlVG8SKAoOcHJpY2VfcGVyX3dlZWsYBCABKARCAjABUgxwcmljZVBlcldlZWsSKQoNcGVuZGluZ19vd25lchgFIAEoDEIEgLUYBlIMcGVuZGluZ093bmVyEh0KCm1heF9hY3RpdmUYBiABKA1SCW1heEFjdGl2ZRIjCgtyZXF1ZXN0X2ZlZRgHIAEoBEICMAFSCnJlcXVlc3RGZWUiowEKFnNldF9zZXR0aW5nc19hcmd1bWVudHMSGwoGZmVlX3RvGAEgASgMQgSAtRgGUgVmZWVUbxIoCg5wcmljZV9wZXJfd2VlaxgCIAEoBEICMAFSDHByaWNlUGVyV2VlaxIdCgptYXhfYWN0aXZlGAMgASgNUgltYXhBY3RpdmUSIwoLcmVxdWVzdF9mZWUYBCABKARCAjABUgpyZXF1ZXN0RmVlInAKFXNhdmVfYmFza2V0X2FyZ3VtZW50cxIaCgVvd25lchgBIAEoDEIEgLUYBlIFb3duZXISEgoEc2xvdBgCIAEoDVIEc2xvdBInCgZiYXNrZXQYAyABKAsyDy5iYXNrZXRzLmJhc2tldFIGYmFza2V0IkAKDnNsb3RfYXJndW1lbnRzEhoKBW93bmVyGAEgASgMQgSAtRgGUgVvd25lchISCgRzbG90GAIgASgNUgRzbG90IksKDHNhdmVkX2Jhc2tldBISCgRzbG90GAEgASgNUgRzbG90EicKBmJhc2tldBgCIAEoCzIPLmJhc2tldHMuYmFza2V0UgZiYXNrZXQiQAoNc2F2ZWRfYmFza2V0cxIvCgdiYXNrZXRzGAEgAygLMhUuYmFza2V0cy5zYXZlZF9iYXNrZXRSB2Jhc2tldHMioQIKD3Nwb25zb3JfcmVxdWVzdBISCgJpZBgBIAEoBEICMAFSAmlkEh4KB3Nwb25zb3IYAiABKAxCBIC1GAZSB3Nwb25zb3ISJwoGYmFza2V0GAMgASgLMg8uYmFza2V0cy5iYXNrZXRSBmJhc2tldBIUCgV3ZWVrcxgEIAEoDVIFd2Vla3MSFgoEcGFpZBgFIAEoBEICMAFSBHBhaWQSFgoGc3RhdHVzGAYgASgNUgZzdGF0dXMSJQoMcmVxdWVzdGVkX2F0GAcgASgEQgIwAVILcmVxdWVzdGVkQXQSGAoFc3RhcnQYCCABKARCAjABUgVzdGFydBIUCgNlbmQYCSABKARCAjABUgNlbmQSFAoDZmVlGAogASgEQgIwAVIDZmVlIpcBChlyZXF1ZXN0X3Nwb25zb3JfYXJndW1lbnRzEh4KB3Nwb25zb3IYASABKAxCBIC1GAZSB3Nwb25zb3ISJwoGYmFza2V0GAIgASgLMg8uYmFza2V0cy5iYXNrZXRSBmJhc2tldBIUCgV3ZWVrcxgDIAEoDVIFd2Vla3MSGwoHbWF4X3BheRgEIAEoBEICMAFSBm1heFBheSIiCgxpZF9hcmd1bWVudHMSEgoCaWQYASABKARCAjABUgJpZCIfCgdpZF9saXN0EhQKA2lkcxgBIAMoBEICMAFSA2lkcyJeCgx1cGdyYWRlX2luZm8SJQoMYW5ub3VuY2VkX2F0GAEgASgEQgIwAVILYW5ub3VuY2VkQXQSJwoNYWxsb3dlZF91bnRpbBgCIAEoBEICMAFSDGFsbG93ZWRVbnRpbCI+Cg5wYWdlX2FyZ3VtZW50cxIWCgZvZmZzZXQYASABKA1SBm9mZnNldBIUCgVsaW1pdBgCIAEoDVIFbGltaXQiXgoQc3BvbnNvcl9yZXF1ZXN0cxI0CghyZXF1ZXN0cxgBIAMoCzIYLmJhc2tldHMuc3BvbnNvcl9yZXF1ZXN0UghyZXF1ZXN0cxIUCgV0b3RhbBgCIAEoDVIFdG90YWwiiQEKDXNwb25zb3JfZXZlbnQSEgoCaWQYASABKARCAjABUgJpZBIeCgdzcG9uc29yGAIgASgMQgSAtRgGUgdzcG9uc29yEhYKBnN0YXR1cxgDIAEoDVIGc3RhdHVzEhYKBHBhaWQYBCABKARCAjABUgRwYWlkEhQKA2ZlZRgFIAEoBEICMAFSA2ZlZSJkChh0b2tlbl90cmFuc2Zlcl9hcmd1bWVudHMSGAoEZnJvbRgBIAEoDEIEgLUYBlIEZnJvbRIUCgJ0bxgCIAEoDEIEgLUYBlICdG8SGAoFdmFsdWUYAyABKARCAjABUgV2YWx1ZWIGcHJvdG8zCo8EChxrb2lub3MvY2hhaW4vYXV0aG9yaXR5LnByb3RvEgxrb2lub3MuY2hhaW4aFGtvaW5vcy9vcHRpb25zLnByb3RvIn8KCWNhbGxfZGF0YRIlCgtjb250cmFjdF9pZBgBIAEoDEIEgLUYBlIKY29udHJhY3RJZBIfCgtlbnRyeV9wb2ludBgCIAEoDVIKZW50cnlQb2ludBIWCgZjYWxsZXIYAyABKAxSBmNhbGxlchISCgRkYXRhGAQgASgMUgRkYXRhIoYBChNhdXRob3JpemVfYXJndW1lbnRzEjQKBHR5cGUYASABKA4yIC5rb2lub3MuY2hhaW4uYXV0aG9yaXphdGlvbl90eXBlUgR0eXBlEjAKBGNhbGwYAiABKAsyFy5rb2lub3MuY2hhaW4uY2FsbF9kYXRhSABSBGNhbGyIAQFCBwoFX2NhbGwiKAoQYXV0aG9yaXplX3Jlc3VsdBIUCgV2YWx1ZRgBIAEoCFIFdmFsdWUqWQoSYXV0aG9yaXphdGlvbl90eXBlEhEKDWNvbnRyYWN0X2NhbGwQABIbChd0cmFuc2FjdGlvbl9hcHBsaWNhdGlvbhABEhMKD2NvbnRyYWN0X3VwbG9hZBACQjRaMmdpdGh1Yi5jb20va29pbm9zL2tvaW5vcy1wcm90by1nb2xhbmcva29pbm9zL2NoYWluYgZwcm90bzM=",
   "koilib_types": {
     "nested": {
       "baskets": {
@@ -259,6 +259,17 @@
                 "options": {
                   "jstype": "JS_STRING"
                 }
+              },
+              "max_active": {
+                "type": "uint32",
+                "id": 5
+              },
+              "request_fee": {
+                "type": "uint64",
+                "id": 6,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
               }
             }
           },
@@ -298,6 +309,17 @@
                 "options": {
                   "(koinos.btype)": "ADDRESS"
                 }
+              },
+              "max_active": {
+                "type": "uint32",
+                "id": 6
+              },
+              "request_fee": {
+                "type": "uint64",
+                "id": 7,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
               }
             }
           },
@@ -313,6 +335,17 @@
               "price_per_week": {
                 "type": "uint64",
                 "id": 2,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
+              },
+              "max_active": {
+                "type": "uint32",
+                "id": 3
+              },
+              "request_fee": {
+                "type": "uint64",
+                "id": 4,
                 "options": {
                   "jstype": "JS_STRING"
                 }
@@ -429,6 +462,13 @@
                 "options": {
                   "jstype": "JS_STRING"
                 }
+              },
+              "fee": {
+                "type": "uint64",
+                "id": 10,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
               }
             }
           },
@@ -499,12 +539,28 @@
               }
             }
           },
+          "page_arguments": {
+            "fields": {
+              "offset": {
+                "type": "uint32",
+                "id": 1
+              },
+              "limit": {
+                "type": "uint32",
+                "id": 2
+              }
+            }
+          },
           "sponsor_requests": {
             "fields": {
               "requests": {
                 "rule": "repeated",
                 "type": "sponsor_request",
                 "id": 1
+              },
+              "total": {
+                "type": "uint32",
+                "id": 2
               }
             }
           },
@@ -531,6 +587,13 @@
               "paid": {
                 "type": "uint64",
                 "id": 4,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
+              },
+              "fee": {
+                "type": "uint64",
+                "id": 5,
                 "options": {
                   "jstype": "JS_STRING"
                 }

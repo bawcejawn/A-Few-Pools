@@ -217,6 +217,16 @@ export namespace baskets {
         writer.uint32(32);
         writer.uint64(message.price_per_week);
       }
+
+      if (message.max_active != 0) {
+        writer.uint32(40);
+        writer.uint32(message.max_active);
+      }
+
+      if (message.request_fee != 0) {
+        writer.uint32(48);
+        writer.uint64(message.request_fee);
+      }
     }
 
     static decode(reader: Reader, length: i32): initialize_arguments {
@@ -242,6 +252,14 @@ export namespace baskets {
             message.price_per_week = reader.uint64();
             break;
 
+          case 5:
+            message.max_active = reader.uint32();
+            break;
+
+          case 6:
+            message.request_fee = reader.uint64();
+            break;
+
           default:
             reader.skipType(tag & 7);
             break;
@@ -255,17 +273,23 @@ export namespace baskets {
     pay_token: Uint8Array | null;
     fee_to: Uint8Array | null;
     price_per_week: u64;
+    max_active: u32;
+    request_fee: u64;
 
     constructor(
       owner: Uint8Array | null = null,
       pay_token: Uint8Array | null = null,
       fee_to: Uint8Array | null = null,
-      price_per_week: u64 = 0
+      price_per_week: u64 = 0,
+      max_active: u32 = 0,
+      request_fee: u64 = 0
     ) {
       this.owner = owner;
       this.pay_token = pay_token;
       this.fee_to = fee_to;
       this.price_per_week = price_per_week;
+      this.max_active = max_active;
+      this.request_fee = request_fee;
     }
   }
 
@@ -299,6 +323,16 @@ export namespace baskets {
         writer.uint32(42);
         writer.bytes(unique_name_pending_owner);
       }
+
+      if (message.max_active != 0) {
+        writer.uint32(48);
+        writer.uint32(message.max_active);
+      }
+
+      if (message.request_fee != 0) {
+        writer.uint32(56);
+        writer.uint64(message.request_fee);
+      }
     }
 
     static decode(reader: Reader, length: i32): settings {
@@ -328,6 +362,14 @@ export namespace baskets {
             message.pending_owner = reader.bytes();
             break;
 
+          case 6:
+            message.max_active = reader.uint32();
+            break;
+
+          case 7:
+            message.request_fee = reader.uint64();
+            break;
+
           default:
             reader.skipType(tag & 7);
             break;
@@ -342,19 +384,25 @@ export namespace baskets {
     fee_to: Uint8Array | null;
     price_per_week: u64;
     pending_owner: Uint8Array | null;
+    max_active: u32;
+    request_fee: u64;
 
     constructor(
       owner: Uint8Array | null = null,
       pay_token: Uint8Array | null = null,
       fee_to: Uint8Array | null = null,
       price_per_week: u64 = 0,
-      pending_owner: Uint8Array | null = null
+      pending_owner: Uint8Array | null = null,
+      max_active: u32 = 0,
+      request_fee: u64 = 0
     ) {
       this.owner = owner;
       this.pay_token = pay_token;
       this.fee_to = fee_to;
       this.price_per_week = price_per_week;
       this.pending_owner = pending_owner;
+      this.max_active = max_active;
+      this.request_fee = request_fee;
     }
   }
 
@@ -369,6 +417,16 @@ export namespace baskets {
       if (message.price_per_week != 0) {
         writer.uint32(16);
         writer.uint64(message.price_per_week);
+      }
+
+      if (message.max_active != 0) {
+        writer.uint32(24);
+        writer.uint32(message.max_active);
+      }
+
+      if (message.request_fee != 0) {
+        writer.uint32(32);
+        writer.uint64(message.request_fee);
       }
     }
 
@@ -387,6 +445,14 @@ export namespace baskets {
             message.price_per_week = reader.uint64();
             break;
 
+          case 3:
+            message.max_active = reader.uint32();
+            break;
+
+          case 4:
+            message.request_fee = reader.uint64();
+            break;
+
           default:
             reader.skipType(tag & 7);
             break;
@@ -398,10 +464,19 @@ export namespace baskets {
 
     fee_to: Uint8Array | null;
     price_per_week: u64;
+    max_active: u32;
+    request_fee: u64;
 
-    constructor(fee_to: Uint8Array | null = null, price_per_week: u64 = 0) {
+    constructor(
+      fee_to: Uint8Array | null = null,
+      price_per_week: u64 = 0,
+      max_active: u32 = 0,
+      request_fee: u64 = 0
+    ) {
       this.fee_to = fee_to;
       this.price_per_week = price_per_week;
+      this.max_active = max_active;
+      this.request_fee = request_fee;
     }
   }
 
@@ -654,6 +729,11 @@ export namespace baskets {
         writer.uint32(72);
         writer.uint64(message.end);
       }
+
+      if (message.fee != 0) {
+        writer.uint32(80);
+        writer.uint64(message.fee);
+      }
     }
 
     static decode(reader: Reader, length: i32): sponsor_request {
@@ -699,6 +779,10 @@ export namespace baskets {
             message.end = reader.uint64();
             break;
 
+          case 10:
+            message.fee = reader.uint64();
+            break;
+
           default:
             reader.skipType(tag & 7);
             break;
@@ -717,6 +801,7 @@ export namespace baskets {
     requested_at: u64;
     start: u64;
     end: u64;
+    fee: u64;
 
     constructor(
       id: u64 = 0,
@@ -727,7 +812,8 @@ export namespace baskets {
       status: u32 = 0,
       requested_at: u64 = 0,
       start: u64 = 0,
-      end: u64 = 0
+      end: u64 = 0,
+      fee: u64 = 0
     ) {
       this.id = id;
       this.sponsor = sponsor;
@@ -738,6 +824,7 @@ export namespace baskets {
       this.requested_at = requested_at;
       this.start = start;
       this.end = end;
+      this.fee = fee;
     }
   }
 
@@ -939,6 +1026,53 @@ export namespace baskets {
     }
   }
 
+  @unmanaged
+  export class page_arguments {
+    static encode(message: page_arguments, writer: Writer): void {
+      if (message.offset != 0) {
+        writer.uint32(8);
+        writer.uint32(message.offset);
+      }
+
+      if (message.limit != 0) {
+        writer.uint32(16);
+        writer.uint32(message.limit);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): page_arguments {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new page_arguments();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.offset = reader.uint32();
+            break;
+
+          case 2:
+            message.limit = reader.uint32();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    offset: u32;
+    limit: u32;
+
+    constructor(offset: u32 = 0, limit: u32 = 0) {
+      this.offset = offset;
+      this.limit = limit;
+    }
+  }
+
   export class sponsor_requests {
     static encode(message: sponsor_requests, writer: Writer): void {
       const unique_name_requests = message.requests;
@@ -947,6 +1081,11 @@ export namespace baskets {
         writer.fork();
         sponsor_request.encode(unique_name_requests[i], writer);
         writer.ldelim();
+      }
+
+      if (message.total != 0) {
+        writer.uint32(16);
+        writer.uint32(message.total);
       }
     }
 
@@ -963,6 +1102,10 @@ export namespace baskets {
             );
             break;
 
+          case 2:
+            message.total = reader.uint32();
+            break;
+
           default:
             reader.skipType(tag & 7);
             break;
@@ -973,9 +1116,11 @@ export namespace baskets {
     }
 
     requests: Array<sponsor_request>;
+    total: u32;
 
-    constructor(requests: Array<sponsor_request> = []) {
+    constructor(requests: Array<sponsor_request> = [], total: u32 = 0) {
       this.requests = requests;
+      this.total = total;
     }
   }
 
@@ -1000,6 +1145,11 @@ export namespace baskets {
       if (message.paid != 0) {
         writer.uint32(32);
         writer.uint64(message.paid);
+      }
+
+      if (message.fee != 0) {
+        writer.uint32(40);
+        writer.uint64(message.fee);
       }
     }
 
@@ -1026,6 +1176,10 @@ export namespace baskets {
             message.paid = reader.uint64();
             break;
 
+          case 5:
+            message.fee = reader.uint64();
+            break;
+
           default:
             reader.skipType(tag & 7);
             break;
@@ -1039,17 +1193,20 @@ export namespace baskets {
     sponsor: Uint8Array | null;
     status: u32;
     paid: u64;
+    fee: u64;
 
     constructor(
       id: u64 = 0,
       sponsor: Uint8Array | null = null,
       status: u32 = 0,
-      paid: u64 = 0
+      paid: u64 = 0,
+      fee: u64 = 0
     ) {
       this.id = id;
       this.sponsor = sponsor;
       this.status = status;
       this.paid = paid;
+      this.fee = fee;
     }
   }
 
