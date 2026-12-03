@@ -754,6 +754,7 @@ class Bot {
       if (await this.isPaused()) return;
       try { await this.feeCheck(usdOfWith(await priceBook())); } catch (e) { this.log('fee check failed: ' + e.message); }
       try { await this.aggCheck(); } catch (e) { this.log('aggregator fee check failed: ' + e.message); }
+      try { await this.reinvestCheck(); } catch (e) { this.log('reinvest check failed: ' + e.message); }
     }, 5 * 60e3);
     const beat = () => this.heartbeat().catch(e => this.log('heartbeat failed: ' + e.message));
     setTimeout(beat, 15e3);
@@ -915,6 +916,14 @@ class Bot {
   async aggScan() {
     const a = this.agg, me = this.address, swapIds = new Set([ADDR.PERIPHERY, (this.cfg.ownPools || {}).contract].filter(Boolean));
     const listed = await this.aggListed();
+    // tokens that one of your pools holds (besides KOIN): their fees go into the pools as they are, not into KOIN
+    const poolTokens = await this.ownPoolTokens();
+    // fees booked for conversion before this rule (or before that pool existed) move to the reinvest pile
+    for (const token of Object.keys(a.owed)) if (poolTokens.has(token)) {
+      this.addClaimed(token, BigInt(a.owed[token]));
+      this.record({ kind: 'agg-to-pools', token, amount: a.owed[token] });
+      delete a.owed[token]; delete a.small[token]; delete a.unpriced[token]; delete a.parked[token];
+    }
     for (let page = 0; page < 20; page++) {
       const vals = await this.chain.accountHistory(me, a.seq, 500);
       const got = new Map();
@@ -927,14 +936,23 @@ class Bot {
         got.set(fee.token, g);
       }
       for (const [token, g] of got) {
-        if (token !== ADDR.KOIN && token !== ADDR.VHP && !this.aggOwe(token, g.amount)) continue;
-        this.record({ kind: 'agg-fee', token, amount: g.amount.toString(), fees: g.n, tx: g.txs[0], ...(g.n > 1 ? { txs: g.txs } : {}) });
+        const toPool = token !== ADDR.KOIN && token !== ADDR.VHP && poolTokens.has(token);
+        if (token !== ADDR.KOIN && token !== ADDR.VHP && !toPool && !this.aggOwe(token, g.amount)) continue;
+        this.record({ kind: 'agg-fee', token, amount: g.amount.toString(), fees: g.n, tx: g.txs[0], ...(g.n > 1 ? { txs: g.txs } : {}), ...(toPool ? { to: 'pools' } : {}) });
         if (token === ADDR.KOIN) { a.koin = (BigInt(a.koin) + g.amount).toString(); this.addEarned(g.amount, 'aggregator fee'); }
+        // a token one of your pools holds waits with the claimed owner fees and is reinvested with them
+        if (toPool) this.addClaimed(token, g.amount);
         // VHP goes to the producer with the next sweep, like all VHP
       }
       this.saveAgg();
       if (vals.length < 500) break;
     }
+  }
+  // every token (other than KOIN) that one of your pools holds
+  async ownPoolTokens() {
+    const out = new Set();
+    for (const pr of await this.ownPairs()) for (const t of pr || []) { const id = t === 'koin' ? ADDR.KOIN : t === 'vhp' ? ADDR.VHP : t; if (id !== ADDR.KOIN && id !== ADDR.VHP) out.add(id); }
+    return out;
   }
   // the KoinDX token list and pair list, read once per aggregator check (not once per token)
   async aggListed() { if (!this._aggRun || !this._aggRun.listed) { this._aggRun = this._aggRun || {}; this._aggRun.listed = await (this._fetchListed || fetchListed)(); } return this._aggRun.listed; }
@@ -1090,14 +1108,39 @@ class Bot {
   setClaimed(token, v) { const c = this.claimed; if (v > 0n) c[token] = v.toString(); else delete c[token]; try { fs.writeFileSync(this.claimedFile(), JSON.stringify(c)); } catch (e) {} }
   addClaimed(token, v) { if (v > 0n) this.setClaimed(token, this.claimedOf(token) + v); }
 
+  // Puts the waiting fee tokens (claimed owner fees and website swap fees in your pools' tokens) into your pools
+  // on its own schedule (fees.reinvestEveryMin, default 60), not only right after an owner-fee claim. One add is
+  // sent only when it is worth at least fees.reinvestMinKoin (default 20 KOIN), so dust never costs mana.
+  async reinvestCheck() {
+    const f = this.cfg.fees || {}, op = this.cfg.ownPools || {};
+    if (!this.live || f.compound === false || !op.contract) return null;
+    if (await this.isPaused()) return null;
+    const every = Number(f.reinvestEveryMin ?? 60);
+    if (Date.now() - (this.lastReinvest || 0) < (Number.isFinite(every) && every >= 5 ? every : 60) * 60e3) return null;
+    this.lastReinvest = Date.now();
+    if (!Object.keys(this.claimed).length) return null;
+    if (this.manaHeld(await this.wallet(), 'Fee reinvesting')) { this.lastReinvest = 0; return null; }
+    const min = Number(f.reinvestMinKoin ?? REINVEST_MIN_KOIN);
+    const pools = await this.chain.ownFees(op.contract, await this.ownPairs());
+    return this.compound(op, pools, fromK(Number.isFinite(min) && min >= 0 ? min : REINVEST_MIN_KOIN));
+  }
+
   // Reinvest the claimed fees as liquidity. The LP shares go to fees.liquidityWallet if set (a wallet of yours,
   // so you can remove them any time from the pools page), otherwise they stay with the bot.
   // Rules: never sell KOIN for this (KOIN is only ever sold into VHP above the burn rate), and only EARNED KOIN
   // (fees + loop profits) goes into the KOIN pools, as much as is earned, no other cap.
   // - vETH/vUSDT, vETH/vUSDC: both sides come from fees.
   // - KOIN pools: the fee token is matched with earned KOIN. Unmatched leftovers wait for the next claim.
-  async compound(op, pools) {
+  // minKoin: skip an add worth less than this (in KOIN, valued with your own KOIN pools; unvalued = skipped)
+  async compound(op, pools, minKoin = 0n) {
     if (await this.isPaused()) return;
+    // KOIN value of an amount of a token, from your own KOIN/token pool (null when there is none)
+    const koinOf = (t, v) => {
+      if (t === ADDR.KOIN) return v;
+      const kp = pools.find(q => (q.tokenA === ADDR.KOIN && q.tokenB === t) || (q.tokenB === ADDR.KOIN && q.tokenA === t));
+      if (!kp || kp.reserveA === 0n || kp.reserveB === 0n) return null;
+      return kp.tokenA === ADDR.KOIN ? v * kp.reserveA / kp.reserveB : v * kp.reserveB / kp.reserveA;
+    };
     const f = this.cfg.fees || {};
     const sharesTo = f.liquidityWallet || undefined;
     for (const p of pools) {
@@ -1123,6 +1166,10 @@ class Bot {
         if (koinSide === 'a') { a = k; b = x; } else { a = x; b = k; }
       }
       if (!a || !b || a <= 0n || b <= 0n) continue;
+      if (minKoin > 0n) {
+        const va = koinOf(p.tokenA, a), vb = koinOf(p.tokenB, b);
+        if (va == null || vb == null || va + vb < minKoin) continue;
+      }
       const sa = a * p.totalShares / p.reserveA, sb = b * p.totalShares / p.reserveB;
       const minShares = (sa < sb ? sa : sb) * 995n / 1000n;
       if (minShares <= 0n) continue;
@@ -1255,6 +1302,7 @@ function readKey(cfg) {
 const TRANSFER_EP = 0x27f576ca; // token.transfer
 const AGG_MAX_TOKENS = 20;        // most different fee tokens waiting at once
 const AGG_UNPRICED_DAYS = 7;    // a fee token with no price at all for this long stops being tracked
+const REINVEST_MIN_KOIN = 20; // default fees.reinvestMinKoin: one liquidity add must be worth this much (mana)
 const AGG_MIN_CONVERT_KOIN = 20; // default aggFees.minConvertKoin: several times one conversion's mana (4-9 KOIN)
 // token arguments and events, read with the token ABI (koilib) and accepted only when they re-encode to the very
 // same bytes. A hand-rolled reader once disagreed with the token's own reader (unknown fields, 65-bit numbers), so
