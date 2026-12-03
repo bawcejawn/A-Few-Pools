@@ -109,7 +109,7 @@ async function main() {
     const pk = crypto.randomBytes(32);
     const wif = utils.bitcoinEncode(pk, 'private', true);
     fs.writeFileSync(KEY, wif, { mode: 0o600 });
-    console.log(`Contract address: ${Signer.fromWif(wif).getAddress()}\nKey saved to ${KEY}. Send ~50-100 KOIN to that address for mana, then run deploy.`);
+    console.log(`Contract address: ${Signer.fromWif(wif).getAddress()}\nKey saved to ${KEY}. Do NOT send KOIN to that address: the upload wallet pays (node deploy.js keygen-payer), and KOIN sent to the contract can't be taken out again.`);
     return;
   }
   if (cmd === 'keygen-payer') {
@@ -137,6 +137,9 @@ async function main() {
   const ownerNow = async () => { try { return (await c.functions.get_owner()).result?.value || ''; } catch { return ''; } };
   const limit = async () => String(Math.floor(Number(await provider.getAccountRc(payer.address)) * 0.95));
   if (cmd === 'deploy') {
+    // only ever onto an empty address: on an existing contract the first upload would switch its protections off
+    const v0 = await verify(signer.address, rpc);
+    if (v0.live || (await codeOf(provider, signer.address, v0)) !== 'none') throw new Error('There is already a contract at this address. deploy is only for a brand-new address (to upgrade, use: node deploy.js upgrade). Nothing was sent.');
     const rc = Number(await provider.getAccountRc(payer.address));
     console.log(`Upload wallet mana: ${(rc / 1e8).toFixed(2)} KOIN`);
     if (rc < Number(process.env.MIN_MANA_KOIN || 100) * 1e8) throw new Error('The upload wallet needs more mana for the upload: send it ~500 KOIN (it comes back as mana; you can send the leftover KOIN back later). Nothing was sent.');
@@ -248,7 +251,7 @@ async function gatedUpload(contract, rpc, expect, what) {
   const sent = await signAndSend(provider, transaction, signer, payer);
   console.log('Upload sent', sent.transaction.id);
   const after = await verify(contract, rpc);
-  const live = after.live ? after.live === after.local && allFlags(after.meta) : (await codeOf(provider, contract, after)) === 'new';
+  const live = after.live ? after.live === after.local && allFlags(after.meta) : (await codeOf(provider, contract, after)) === 'new' && await poolCannotPay(provider, c);
   if (!live) throw new Error('The chain does not show the new code and all three flags yet. Run verify again in a minute and send Claude the output.');
   const ownerAfter = (await pc.functions.get_owner()).result?.value;
   if (ownerAfter !== owner) throw new Error(`Owner changed?! before ${owner}, after ${ownerAfter}`);
@@ -391,26 +394,23 @@ async function lockoutTest(contract, rpc) {
   const koin = await koinOf(provider), k = new Contract({ id: koin, abi: TOKEN_ABI, provider, signer });
   const bal = async () => BigInt((await k.functions.balance_of({ owner: contract })).result?.value || 0);
   const owner = (await new Contract({ id: contract, abi: ABI, provider }).functions.get_owner()).result?.value;
-  const before = await bal(), rc0 = Number(await provider.getAccountRc(contract));
-  const attempt = async opts => {
-    try {
-      const { transaction } = await k.functions.transfer({ from: contract, to: owner, value: '1' }, { rcLimit: '50000000', signTransaction: false, sendTransaction: false, ...opts });
-      if (opts.payer) await signAndSend(provider, transaction, signer, payer);
-      else { await signer.signTransaction(transaction); const r = await provider.sendTransaction(transaction); await r.transaction.wait('byBlock', 120000); if (r.receipt && r.receipt.reverted) return 'reverted: ' + JSON.stringify(r.receipt.logs || '').slice(0, 120); }
-      return '';
-    } catch (e) { return String(e.message || e).replace(/\s+/g, ' ').slice(0, 160); }
-  };
-  // 1. a transfer out of the pool signed by the contract key (the upload wallet pays): the pool's authorize() says no
-  const why1 = await attempt({ payer: payer.address });
-  // 2. the same transfer paid with the pool's own mana: refused before anything runs (transaction application)
-  const why2 = await attempt({});
-  const after = await bal(), rc1 = Number(await provider.getAccountRc(contract));
+  const before = await bal();
+  // 1. a transfer of 1 satoshi out of the pool signed by the contract key (the upload wallet pays): authorize() says no
+  let why1 = '';
+  try {
+    const { transaction } = await k.functions.transfer({ from: contract, to: owner, value: '1' }, { rcLimit: '50000000', payer: payer.address, signTransaction: false, sendTransaction: false });
+    await signAndSend(provider, transaction, signer, payer);
+  } catch (e) { why1 = String(e.message || e).replace(/\s+/g, ' ').slice(0, 160); }
+  const after = await bal();
+  if (after !== before) { console.log(`FAIL  the contract key MOVED ${before - after} satoshi of KOIN out of the pool. Stop: do not run this again. Send Claude this output.`); process.exitCode = 1; return; }
   // only an authority refusal counts: a mana or network error means the check never ran
-  const auth = w => /authoriz|authority/i.test(w);
-  if (!auth(why1) || !auth(why2)) { console.log(`INCONCLUSIVE  a refusal had another reason (1: ${why1 || 'not refused'} | 2: ${why2 || 'not refused'}). Wait a few minutes and run this again; send Claude the output if it repeats.`); process.exitCode = 1; return; }
-  const ok = after === before && rc1 >= rc0;
-  console.log(ok ? `PASS  the contract key can NOT move pool funds (${why1})\nPASS  the contract key can NOT make the pool pay mana (${why2})` : 'FAIL  something went through. Stop and send Claude this output.');
-  if (!ok) process.exitCode = 1;
+  if (!/authoriz|authority/i.test(why1)) { console.log(`INCONCLUSIVE  the transfer was refused for another reason (${why1 || 'not refused, but nothing moved'}). Wait a few minutes and run this again; send Claude the output if it repeats.`); process.exitCode = 1; return; }
+  console.log(`PASS  the contract key can NOT move pool funds (${why1})`);
+  // 2. a transaction the pool itself would pay for (an owner-only call the contract key can't make anyway): the chain
+  // must refuse it before it runs ("has not authorized transaction"), not run it and revert
+  const c = new Contract({ id: contract, abi: ABI, provider, signer });
+  if (!(await poolCannotPay(provider, c))) { console.log('FAIL  the chain accepted a transaction paid with the pool\'s own mana: the transaction-application flag is not on. Send Claude this output.'); process.exitCode = 1; return; }
+  console.log('PASS  the contract key can NOT make the pool pay mana (has not authorized transaction)');
 }
 
 // after another announce_upgrade: upload the same build again through the gate (proves later upgrades still work)

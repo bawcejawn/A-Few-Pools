@@ -31,12 +31,13 @@ const send = async (s, ops, rc = '1000000000') => {
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'afp-runbook-'));
 const KEYFILE = path.join(tmp, 'pool-contract.key');
 const PAYERFILE = path.join(tmp, 'upload-payer.key');
-const deployJs = (...args) => new Promise(ok => {
+const deployJsWith = (keyfile, ...args) => new Promise(ok => {
   console.log(`\n$ node deploy.js ${args.join(' ')}`);
-  execFile(process.execPath, ['deploy.js', ...args], { cwd: POOL_DIR, env: { ...process.env, POOL_KEY: KEYFILE, UPLOAD_PAYER_KEY: PAYERFILE, KOIN_ID: D.koin, POOL_TOKENS: [D.koin, D.tokens.tETH, D.tokens.tUSDT].join(',') } }, (err, stdout, stderr) => {
+  execFile(process.execPath, ['deploy.js', ...args], { cwd: POOL_DIR, env: { ...process.env, POOL_KEY: keyfile, UPLOAD_PAYER_KEY: PAYERFILE, KOIN_ID: D.koin, POOL_TOKENS: [D.koin, D.tokens.tETH, D.tokens.tUSDT].join(',') } }, (err, stdout, stderr) => {
     const out = String(stdout) + String(stderr); process.stdout.write(out.split('\n').map(l => '  | ' + l).join('\n') + '\n'); ok({ code: err ? err.code || 1 : 0, out });
   });
 });
+const deployJs = (...args) => deployJsWith(KEYFILE, ...args);
 
 (async () => {
   await new LocalKoinos().startBlockProduction();
@@ -136,6 +137,22 @@ const deployJs = (...args) => new Promise(ok => {
   check('a swap still pays out afterwards', BigInt((await tok(B, trader).functions.balance_of({ owner: trader.address })).result?.value || 0) > x);
   r = await deployJs('status', contract, D.rpc);
   check('status after a swap on the new code: the oracle has a reading', r.code === 0 && /oracle: running/.test(r.out), r.out.slice(-900));
+  // deploy refuses an address that already has a contract (it would switch the protections off for a moment)
+  r = await deployJs('deploy', owner.address, D.rpc);
+  check('deploy refuses an existing contract and sends nothing', r.code !== 0 && /already a contract at this address/.test(r.out) && /Nothing was sent/.test(r.out));
+  // lockout-test must FAIL on a contract whose transaction-application flag is off (call flag on), not print PASS
+  const bad = Signer.fromSeed('a-few-pools-bad-flags-' + Date.now()); bad.provider = provider;
+  const BADKEY = path.join(tmp, 'bad.key');
+  fs.writeFileSync(BADKEY, bad.getPrivateKey('wif'));
+  await send(owner, [[tok(D.koin, owner).functions.transfer, { from: owner.address, to: bad.address, value: (300n * E8).toString() }]]);
+  const V3_WASM = fs.readFileSync(path.join(POOL_DIR, 'build', 'release', 'pool.wasm'));
+  const b3 = new Contract({ id: bad.address, abi: V3_ABI, provider, signer: bad, bytecode: V3_WASM });
+  const upB = async on => (await b3.deploy({ abi: JSON.stringify(V3_ABI), authorizesCallContract: on, authorizesTransactionApplication: false, authorizesUploadContract: on, rcLimit: await rcOf(bad.address) })).transaction.wait('byBlock', 60000);
+  await upB(false);
+  await send(bad, [[b3.functions.initialize, { owner: owner.address }]], '100000000');
+  await upB(true);
+  r = await deployJsWith(BADKEY, 'lockout-test', bad.address, D.rpc);
+  check('lockout-test FAILS when the pool can still be made to pay mana (no false PASS)', r.code !== 0 && /FAIL +the chain accepted a transaction paid with the pool's own mana/.test(r.out) && (r.out.match(/PASS/g) || []).length === 1, r.out.slice(-300));
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log(`\nmainnet runbook rehearsal: ${failures ? failures + ' FAILED' : 'all steps passed'}`);
   if (!process.env.KEEP_NODE) { try { new LocalKoinos().stopNode(); } catch (e) {} }
