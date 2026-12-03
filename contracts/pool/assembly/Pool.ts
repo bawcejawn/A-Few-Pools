@@ -545,6 +545,7 @@ export class Pool {
     if (args.shares_to && args.shares_to!.length > 0 && args.shares_to!.length != 25) fail("invalid shares_to");
     this._notPaused();
     this._requireAuthority(from);
+    if (args.amount_a == 0 || args.amount_b == 0) fail("amounts must be positive"); // AB-008: before the lock
     this._enter();
     const key = this._key(ta, tb);
     const p = this._getPool(ta, tb);
@@ -607,12 +608,13 @@ export class Pool {
     const from = this._address(args.from, "from");
     const ta = this._token(args.token_a), tb = this._token(args.token_b);
     this._requireAuthority(from);
+    if (args.shares == 0) fail("not enough shares"); // AB-008: before the lock
     this._enter();
     const key = this._key(ta, tb);
     const p = this._getPool(ta, tb);
     const skey = concat(key, from);
     const s = this.shares.get(skey)!;
-    if (args.shares == 0 || args.shares > s.value) fail("not enough shares");
+    if (args.shares > s.value) fail("not enough shares");
     this._updateOracle(key, p);
     const outA = mulDiv(args.shares, p.reserve_a, p.total_shares);
     const outB = mulDiv(args.shares, p.reserve_b, p.total_shares);
@@ -718,8 +720,8 @@ export class Pool {
     if (args.receiver && args.receiver!.length > 0 && args.receiver!.length != 25) fail("invalid receiver");
     this._notPaused();
     this._requireAuthority(from);
+    if (args.amount_in == 0) fail("amount_in must be positive"); // AB-008: every plain refusal before the lock
     this._enter();
-    if (args.amount_in == 0) fail("amount_in must be positive");
     const receiver = args.receiver && args.receiver!.length > 0 ? args.receiver! : from;
     const out = this._swapCore(from, tin, tout, args.amount_in, args.min_out, 0, receiver);
     this._exit();
@@ -737,8 +739,8 @@ export class Pool {
     if (args.receiver && args.receiver!.length > 0 && args.receiver!.length != 25) fail("invalid receiver");
     this._notPaused();
     this._requireAuthority(from);
+    if (args.amount_out == 0) fail("amount_out must be positive"); // AB-008: before the lock
     this._enter();
-    if (args.amount_out == 0) fail("amount_out must be positive");
     const p = this._getPool(tin, tout);
     const amountIn = this._amountInFor(p, Arrays.equal(tin, p.token_a!), args.amount_out);
     if (amountIn > args.max_in) fail("above max_in");
