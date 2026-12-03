@@ -889,8 +889,12 @@ class Bot {
       const a = e.args || {};
       if (e.name === 'upload_contract') alerts.push({ key, title: 'ALERT: new code UPLOADED to the pool contract', body: `Transaction ${e.tx} uploaded new code to pool contract \`${contract}\`.\n\n**If you did not do this, stop using the pool and check it now.**` });
       else if (e.name === 'pool.upgrade_delay_event') alerts.push({ key, title: 'Pool upgrade delay switched ON', body: `The 48-hour upgrade delay of pool contract \`${contract}\` is now on (transaction ${e.tx}).` });
-      else if (a.cancelled) alerts.push({ key, title: 'Pool upgrade announcement cancelled (on chain)', body: `Transaction ${e.tx} cancelled the upgrade announcement of pool contract \`${contract}\`.` });
-      else alerts.push({ key: a.announced_at ? 'ann:' + String(a.announced_at) : key, title: 'ALERT: pool upgrade ANNOUNCED (on chain)', body: `Transaction ${e.tx} announced an upgrade of pool contract \`${contract}\` at ${when(a.announced_at)}; upload allowed ${when(a.allowed_from)} to ${when(a.allowed_until)}.\n\n**If you did not do this, cancel it now** in the Owner panel (${panel}).` });
+      else if (a.cancelled) {
+        // the same cancel seen in get_upgrade this check already has its email (one cancel = one email). The
+        // contract's cancel event carries no announced_at (always 0), so it is keyed by its transaction.
+        if (alerts.some(x => String(x.key).startsWith('cancel:'))) continue;
+        alerts.push({ key, title: 'Pool upgrade announcement cancelled (on chain)', body: `Transaction ${e.tx} cancelled the upgrade announcement of pool contract \`${contract}\`.` });
+      } else alerts.push({ key: a.announced_at ? 'ann:' + String(a.announced_at) : key, title: 'ALERT: pool upgrade ANNOUNCED (on chain)', body: `Transaction ${e.tx} announced an upgrade of pool contract \`${contract}\` at ${when(a.announced_at)}; upload allowed ${when(a.allowed_from)} to ${when(a.allowed_until)}.\n\n**If you did not do this, cancel it now** in the Owner panel (${panel}).` });
     }
     // every alert waits in `pending` (saved) until its email is really sent, so a GitHub hiccup never loses one;
     // the same announcement seen both ways (state and event) has one key, so it is one email

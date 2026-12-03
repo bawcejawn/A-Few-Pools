@@ -156,3 +156,14 @@ test('chain.upgradeEvents reads uploads and the pool\'s own upgrade events from 
   assert.strictEqual(r.events[1].args.announced_at, '1');
   assert.strictEqual(r.next, 10);
 });
+
+test('one cancellation seen in the state and in history at once is one email', async () => {
+  const { bot, chain, mails } = makeBot();
+  await bot.upgradeWatch();
+  chain.state = { ...chain.state, announcedAt: '1764720000000', allowedFrom: '1764720000000', allowedUntil: '1764806400000' };
+  await bot.upgradeWatch();
+  chain.state = { ...chain.state, announcedAt: '0', allowedFrom: '0', allowedUntil: '0' };
+  chain.history.push({ name: 'pool.upgrade_event', tx: '0xcan', seq: 100, args: { cancelled: true } });
+  await bot.upgradeWatch(); await bot.upgradeWatch();
+  assert.deepStrictEqual(mails.slice(1).map(m => m.title), ['ALERT: pool upgrade ANNOUNCED', 'Pool upgrade announcement cancelled']);
+});
