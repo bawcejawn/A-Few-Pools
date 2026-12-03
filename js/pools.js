@@ -408,7 +408,8 @@
   // key) into a file; here the file is checked (js/prepared-upload.js), Kondor adds the owner's signature, the page
   // makes sure nothing in the transaction changed while signing, and sends it.
   // the transaction id rebuilt offline from the header fields and the operations themselves (all fields given: no node call)
-  const rebuildId = async t => { const h = t.header; return (await Transaction.prepareTransaction({ header: { chain_id: h.chain_id, rc_limit: h.rc_limit, nonce: h.nonce, payer: h.payer, ...(h.payee ? { payee: h.payee } : {}) }, operations: JSON.parse(JSON.stringify(t.operations)) })).id; };
+  const rebuildTx = async t => { const h = t.header; return JSON.parse(JSON.stringify(await Transaction.prepareTransaction({ header: { chain_id: h.chain_id, rc_limit: h.rc_limit, nonce: h.nonce, payer: h.payer, ...(h.payee ? { payee: h.payee } : {}) }, operations: JSON.parse(JSON.stringify(t.operations)) }))); };
+  const rebuildId = async t => (await rebuildTx(t)).id;
   async function doSendPrepared(fileObj) {
     if (!W.address || W.address !== OWNER) throw new Error('Connect the owner wallet first.');
     if (viaKV(W.address) || viaWC(W.address)) throw new Error('Sending a prepared upgrade needs the Kondor browser wallet (KOIN Vault and phone wallets can not add a signature to it).');
@@ -431,7 +432,7 @@
       const signed = await kondor.getSigner(W.address).signTransaction(tx, plainAbis);
       // Kondor may only add the owner's signature, or re-set the mana limit; the operations (as encoded), network, nonce
       // and payer must stay exactly as checked above
-      const c = await window.AFPPrepared.checkSigned(signed, r.tx, { rebuildId, maxRc });
+      const c = await window.AFPPrepared.checkSigned(signed, r.tx, { rebuildTx, maxRc });
       if (!c.ok) throw new Error('The transaction changed while signing. Nothing was sent. ' + c.errors.join(' '));
       if (!c.direct) {
         // Kondor re-made the header (new id): the contract key must sign that final id. Save it for deploy.js send.

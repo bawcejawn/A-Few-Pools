@@ -17,6 +17,7 @@ const POOL = key.address, OWNER = owner.address, OTHER = other.address;
 const code = crypto.randomBytes(500), sha = crypto.createHash('sha256').update(code).digest('hex');
 const CHAIN = 'EiBZK_GGVP0H_fXVAM3j6EAuz3-B-l3ejxRSewi7qIBfSA==';
 const NONCE = 'KAc=';
+const rebuildTx = async t => { const h = t.header; return JSON.parse(JSON.stringify(await Transaction.prepareTransaction({ header: { chain_id: h.chain_id, rc_limit: h.rc_limit, nonce: h.nonce, payer: h.payer, ...(h.payee ? { payee: h.payee } : {}) }, operations: JSON.parse(JSON.stringify(t.operations)) }))); };
 const rebuildId = async t => { const h = t.header; return (await Transaction.prepareTransaction({ header: { chain_id: h.chain_id, rc_limit: h.rc_limit, nonce: h.nonce, payer: h.payer, ...(h.payee ? { payee: h.payee } : {}) }, operations: JSON.parse(JSON.stringify(t.operations)) })).id; };
 const prep = async (ops, header = {}) => {
   const tx = await Transaction.prepareTransaction({ header: { chain_id: CHAIN, rc_limit: '6000000000', nonce: NONCE, payer: OWNER, ...header }, operations: ops });
@@ -86,8 +87,8 @@ test('the owner panel checks the file, then makes sure Kondor changed nothing bu
   assert.match(fn, /TermsGate/);
   // what Kondor returns goes through checkSigned (tested below): same operations, network, nonce, payer; the id is
   // rebuilt from its contents; only an unchanged transaction with the contract signature kept is sent directly
-  assert.match(fn, /checkSigned\(signed, r\.tx, \{ rebuildId, maxRc \}\)/);
-  assert.match(js, /const rebuildId = async t => .*prepareTransaction\(\{ header: \{ chain_id: h\.chain_id, rc_limit: h\.rc_limit, nonce: h\.nonce, payer: h\.payer/);
+  assert.match(fn, /checkSigned\(signed, r\.tx, \{ rebuildTx, maxRc \}\)/);
+  assert.match(js, /const rebuildTx = async t => .*prepareTransaction\(\{ header: \{ chain_id: h\.chain_id, rc_limit: h\.rc_limit, nonce: h\.nonce, payer: h\.payer/);
   // checked before it is sent: the send comes after the check
   assert.ok(fn.indexOf('provider.sendTransaction(c.tx') > 0 && fn.indexOf('checkSigned(') < fn.indexOf('provider.sendTransaction(c.tx'));
   assert.ok(!/sendTransaction\(signed/.test(fn) && /transaction: c\.tx \}/.test(fn), 'only the checked transaction (the file\'s operations) is sent or saved');
@@ -106,19 +107,19 @@ const kondorLike = async (orig, header = {}, keepContractSig = false) => {
 };
 test('signed: Kondor adding only its signature can be sent as it is', async () => {
   const orig = JSON.parse(await file()).transaction;
-  const c = await checkSigned(await kondorLike(orig, {}, true), orig, { rebuildId, maxRc: '9000000000' });
+  const c = await checkSigned(await kondorLike(orig, {}, true), orig, { rebuildTx, maxRc: '9000000000' });
   assert.deepStrictEqual(c.errors, []); assert.strictEqual(c.direct, true);
 });
 test('signed: Kondor re-setting the mana limit is accepted but not sent directly (contract key signs again)', async () => {
   const orig = JSON.parse(await file()).transaction;
   const s = await kondorLike(orig, { rc_limit: '5000000000' });
   assert.notStrictEqual(s.id, orig.id);
-  const c = await checkSigned(s, orig, { rebuildId, maxRc: '9000000000' });
+  const c = await checkSigned(s, orig, { rebuildTx, maxRc: '9000000000' });
   assert.deepStrictEqual(c.errors, []); assert.strictEqual(c.ok, true); assert.strictEqual(c.direct, false);
 });
 test('signed: Kondor dropping the contract signature (same id) is not sent directly', async () => {
   const orig = JSON.parse(await file()).transaction;
-  const c = await checkSigned(await kondorLike(orig), orig, { rebuildId, maxRc: '9000000000' });
+  const c = await checkSigned(await kondorLike(orig), orig, { rebuildTx, maxRc: '9000000000' });
   assert.strictEqual(c.ok, true); assert.strictEqual(c.direct, false);
 });
 const badSigned = {
@@ -134,14 +135,14 @@ const badSigned = {
 for (const [name, make] of Object.entries(badSigned)) {
   test(`signed: refused when Kondor returns ${name}`, async () => {
     const orig = JSON.parse(await file()).transaction;
-    const c = await checkSigned(await make(orig), orig, { rebuildId, maxRc: '9000000000' });
+    const c = await checkSigned(await make(orig), orig, { rebuildTx, maxRc: '9000000000' });
     assert.strictEqual(c.ok, false, name);
   });
 }
 test('pools.js: a re-made transaction is saved for deploy.js send, never sent with a stale contract signature', () => {
   const js = fs.readFileSync(path.join(__dirname, '..', '..', 'js', 'pools.js'), 'utf8');
   const f = js.slice(js.indexOf('async function doSendPrepared('), js.indexOf('\n  }\n', js.indexOf('async function doSendPrepared(')));
-  assert.match(f, /const c = await window\.AFPPrepared\.checkSigned\(signed, r\.tx, \{ rebuildId, maxRc \}\)/);
+  assert.match(f, /const c = await window\.AFPPrepared\.checkSigned\(signed, r\.tx, \{ rebuildTx, maxRc \}\)/);
   assert.match(f, /if \(!c\.ok\) throw/);
   // the mana check is never skipped: an unreadable mana stops before Kondor opens
   assert.ok(/if \(!\(Number\(maxRc\) > 0\)\) throw/.test(f) && f.indexOf('Number(maxRc) > 0') < f.indexOf('signTransaction(tx'));
@@ -159,7 +160,7 @@ test('signed: Kondor re-writing the operations (same encoding) is accepted, and 
   const s = await kondorLike(orig, { rc_limit: '5000000000' });
   s.operations = rewrite(s.operations);
   assert.notStrictEqual(JSON.stringify(s.operations), JSON.stringify(orig.operations));
-  const c = await checkSigned(s, orig, { rebuildId, maxRc: '9000000000' });
+  const c = await checkSigned(s, orig, { rebuildTx, maxRc: '9000000000' });
   assert.deepStrictEqual(c.errors, []); assert.strictEqual(c.ok, true); assert.strictEqual(c.direct, false);
   assert.strictEqual(JSON.stringify(c.tx.operations), JSON.stringify(orig.operations));
   assert.strictEqual(c.tx.id, s.id); assert.deepStrictEqual(c.tx.signatures, s.signatures);
@@ -169,8 +170,27 @@ test('signed: Kondor dropping the abi or a flag is refused and says what differs
   for (const edit of [u => { delete u.abi; }, u => { u.authorizes_upload_contract = false; }, u => { u.bytecode = u.bytecode.slice(0, -8); }]) {
     const ops = JSON.parse(JSON.stringify(orig.operations)); edit(ops[0].upload_contract);
     const t = await Transaction.prepareTransaction({ header: { ...orig.header }, operations: ops }); t.signatures = []; await owner.signTransaction(t);
-    const c = await checkSigned(JSON.parse(JSON.stringify(t)), orig, { rebuildId, maxRc: '9000000000' });
+    const c = await checkSigned(JSON.parse(JSON.stringify(t)), orig, { rebuildTx, maxRc: '9000000000' });
     assert.strictEqual(c.ok, false); assert.strictEqual(c.tx, null);
     assert.match(c.errors.join(' '), /Kondor changed the operations\. \(Kondor: upload_contract\{/);
   }
+});
+
+test('signed: what is sent or saved is the rebuilt header, the file operations and the signatures (direct path too)', async () => {
+  const orig = JSON.parse(await file()).transaction;
+  const s = await kondorLike(orig, {}, true);
+  s.extra = 'x'; s.header.extra = 'y';
+  const c = await checkSigned(s, orig, { rebuildTx, maxRc: '9000000000' });
+  assert.strictEqual(c.direct, true);
+  assert.deepStrictEqual(Object.keys(c.tx).sort(), ['header', 'id', 'operations', 'signatures']);
+  assert.deepStrictEqual(c.tx.header, orig.header); assert.strictEqual(c.tx.id, orig.id);
+  assert.strictEqual(JSON.stringify(c.tx.operations), JSON.stringify(orig.operations));
+  assert.deepStrictEqual(c.tx.signatures, s.signatures); assert.strictEqual(c.tx.signatures.length, 2);
+});
+test('signed: a header whose operation fingerprint names other operations is refused even if the id matches', async () => {
+  const orig = JSON.parse(await file()).transaction;
+  const s = await kondorLike(orig, { rc_limit: '5000000000' });
+  s.header.operation_merkle_root = 'EiA' + 'A'.repeat(43);
+  const c = await checkSigned(s, orig, { rebuildTx, maxRc: '9000000000' });
+  assert.strictEqual(c.ok, false); assert.match(c.errors.join(' '), /names other operations/);
 });
