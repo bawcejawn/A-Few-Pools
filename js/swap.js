@@ -228,7 +228,7 @@
       while ((await outOf(hi)) < want && n++ < 40) { lo = hi; hi *= 2n; if (me !== oseq) return; }
       if (n > 40 || (await outOf(hi)) < want) { $('sGo').textContent = 'The pools can\'t give that much'; return; }
       for (let i = 0; i < 60 && hi - lo > 1n; i++) { const mid = (lo + hi) / 2n; if ((await outOf(mid)) >= want) hi = mid; else lo = mid; if (me !== oseq) return; }
-      $('sIn').value = String(A().fromRaw(hi, tok(FROM).dec));
+      $('sIn').value = A().rawStr(hi, tok(FROM).dec);
       await quote();
     } catch (e) { console.warn('solve', e); }
   }
@@ -254,7 +254,7 @@
     $('sFromBal').textContent = b != null ? `Balance: ${fmtAmt(b, FROM)} ${tok(FROM).sym}` : '';
     const r = ROUTE && ROUTE.from === FROM && ROUTE.to === TO && ROUTE.amt === amt ? ROUTE : null;
     const shownOut = r && r.out ? r.out : 0n;
-    if (!(EDIT === 'out' && document.activeElement === $('sOut'))) $('sOut').value = shownOut ? String(A().fromRaw(shownOut, tok(TO).dec)) : (EDIT === 'out' ? $('sOut').value : '');
+    if (!(EDIT === 'out' && document.activeElement === $('sOut'))) $('sOut').value = shownOut ? A().rawStr(shownOut, tok(TO).dec) : (EDIT === 'out' ? $('sOut').value : '');
     const go = $('sGo'); let label = 'Swap', ok = true;
     if (!TO) { label = 'Select a token to receive'; ok = false; }
     else if (!amt) { label = 'Enter an amount'; ok = false; }
@@ -559,7 +559,7 @@
     $('sOut').readOnly = false; $('sOut').setAttribute('inputmode', 'decimal'); $('sOut').setAttribute('autocomplete', 'off');
     $('sOut').addEventListener('input', () => { EDIT = 'out'; clearTimeout(timer); timer = setTimeout(solveIn, 400); });
     $('sFlip').onclick = () => { if (!TO) return; [FROM, TO] = [TO, FROM]; $('sIn').value = ''; schedule(); render(); };
-    $('sMax').onclick = async () => { const b = await balance(FROM); if (b == null) return; let x = b; if (FROM === KOIN) { const m = A().toRaw(Math.max(0, (Number(A().W.mana) || 0) - (A().MANA_KEEP || 5)).toFixed(8)); if (m < x) x = m; } $('sIn').value = String(A().fromRaw(x, tok(FROM).dec)); schedule(); render(); };
+    $('sMax').onclick = async () => { const b = await balance(FROM); if (b == null) return; let x = b; if (FROM === KOIN) { const m = A().toRaw(Math.max(0, (Number(A().W.mana) || 0) - (A().MANA_KEEP || 5)).toFixed(8)); if (m < x) x = m; } $('sIn').value = A().rawStr(x, tok(FROM).dec); schedule(); render(); };
     $('sGo').onclick = () => A().guarded(doSwap)();
     const hook = () => { if (window.AFP) { A().afterSend = () => { $('sIn').value = ''; BAL = {}; render(); }; A().onSlip = render; A().onRefresh.push(() => { BAL = {}; render(); }); } else setTimeout(hook, 300); };
     hook();

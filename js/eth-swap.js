@@ -53,6 +53,8 @@
   const hex = v => '0x' + BigInt(v).toString(16);
   const ethCall = (to, data, from, value) => rpc('eth_call', [Object.assign({ to, data }, from ? { from } : {}, value ? { value: hex(value) } : {}), 'latest']);
   const fmt = (raw, dec, max = 6) => { const x = Number(raw) / 10 ** dec; return x.toLocaleString(undefined, { maximumFractionDigits: x >= 1000 ? 2 : max }); };
+  // exact text for an input box (never "5e-7", never rounded past the raw amount)
+  const rawStr = (x, dec = 8) => { x = BigInt(x || 0); const neg = x < 0n; if (neg) x = -x; const d = 10n ** BigInt(dec), i = x / d, f = (x % d).toString().padStart(Number(dec), '0').replace(/0+$/, ''); return (neg ? '-' : '') + i + (f ? '.' + f : ''); };
   const toRaw = (s, dec) => { const [i, f = ''] = String(s).trim().split('.'); if (!/^\d*$/.test(i) || !/^\d*$/.test(f)) return 0n; return BigInt(i || '0') * 10n ** BigInt(dec) + BigInt((f + '0'.repeat(dec)).slice(0, dec) || '0'); };
 
   // ---------- routes: one or two legs, one side is always vKOIN ----------
@@ -236,7 +238,7 @@
       if (!q) { $('eInfo').innerHTML = '<span>Route</span><b class="warn">No route right now</b>'; return; }
       Q = q;
       const min = q.out * (10000n - slipBps()) / 10000n;
-      if (EDIT !== 'out' || document.activeElement !== $('eOut')) $('eOut').value = String(Number(q.out) / 10 ** T[TO].dec);
+      if (EDIT !== 'out' || document.activeElement !== $('eOut')) $('eOut').value = rawStr(q.out, T[TO].dec);
       const legs = q.best.map(l => (l.v === 3 ? `${l.path.join(' → ')} <span class="mute">(Uniswap v3)</span>` : `${legIn(l)} → ${legOut(l)} <span class="mute">(Uniswap v4, 1%)</span>`)).join(', then ');
       $('eInfo').innerHTML = `<span>Route</span><b style="white-space:normal;text-align:right">${legs}</b>
         <span>Aggregator fee</span><b>0.1% · ${fmt(q.fee, T[FROM].dec)} ${FROM}</b>
@@ -272,7 +274,7 @@
         x = x * want / q.out + (q.out < want ? x / 5000n + 1n : 0n);
       }
       if (my !== oseq) return;
-      $('eIn').value = String(Number(x) / 10 ** T[FROM].dec);
+      $('eIn').value = rawStr(x, T[FROM].dec);
       await render(); bal();
     } catch (e) { if (my === oseq) $('eInfo').innerHTML = `<span>Route</span><b class="warn">${esc(e.shortMessage || e.message || e)}</b>`; }
   }
@@ -360,7 +362,7 @@
     $('eIn').addEventListener('input', schedule);
     $('eOut').readOnly = false; $('eOut').setAttribute('inputmode', 'decimal');
     $('eOut').addEventListener('input', () => { EDIT = 'out'; clearTimeout(timer); timer = setTimeout(solveIn, 600); });
-    $('eMax').onclick = async () => { const b = await balanceOf(FROM); if (b == null) return; let x = b; if (FROM === 'ETH') x = x > 3n * 10n ** 15n ? x - 3n * 10n ** 15n : 0n; $('eIn').value = String(Number(x) / 10 ** T[FROM].dec); render(); };
+    $('eMax').onclick = async () => { const b = await balanceOf(FROM); if (b == null) return; let x = b; if (FROM === 'ETH') x = x > 3n * 10n ** 15n ? x - 3n * 10n ** 15n : 0n; $('eIn').value = rawStr(x, T[FROM].dec); render(); };
     const run = async () => {
       $('eGo').disabled = true;
       try { await swap(); }
@@ -385,7 +387,7 @@
     window.dispatchEvent(new CustomEvent('afp:eth-ready'));
     // prefill from the Best route page: ?net=ethereum&efrom=ETH&eto=vKOIN&eamt=0.3
     const ef = q0.get('efrom'), et = q0.get('eto'), ea = q0.get('eamt');
-    if (Object.hasOwn(T, ef || '') && Object.hasOwn(T, et || '') && ef !== et && (ef === 'vKOIN' || et === 'vKOIN')) { FROM = ef; TO = et; paint(); if (+ea > 0) $('eIn').value = String(+ea); }
+    if (Object.hasOwn(T, ef || '') && Object.hasOwn(T, et || '') && ef !== et && (ef === 'vKOIN' || et === 'vKOIN')) { FROM = ef; TO = et; paint(); if (+ea > 0 && /^\d*\.?\d*$/.test(ea)) $('eIn').value = ea; }
     if (q0.get('net') === 'ethereum' || q0.get('eth') === '1') { show('e'); if (+ea > 0) schedule(); }
   });
   window.EthSwap = { routes, bestQuote, quoteLeg, buildPlan, C, T, SEL };
