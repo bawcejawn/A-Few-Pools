@@ -49,4 +49,10 @@ Pool contract: `17JXKTCKbhAemkUnU7414frEXBj2X6DebR`.
 12. `node deploy.js status 17JXKTCKbhAemkUnU7414frEXBj2X6DebR https://api.koinos.io`, then start the bot (`resume-bot.bat`).
     Send Claude the outputs of steps 1, 4, 6, 8, 9 and 12.
 
+Owner handover (after v3 is live, only if the owner wallet must change): owner panel "Propose new owner", then the new
+wallet connects and presses "Accept owner role" right away (a thief who still holds the old wallet can overwrite a
+proposal, so do both steps back to back). The auto-claim setting is switched off by the handover: set it again. The
+contract key on the USB stick is NOT handed over: an upgrade still needs both the new owner's announcement and that key.
+Never propose a contract address; cancel a proposal that is not accepted soon.
+
 Do NOT switch the 48-hour delay on. No pool creation or owner-fee claims until v3 is live (Carl, 3 Dec 2026).

@@ -1,7 +1,7 @@
 // v3: two-step owner handover (propose_owner by the owner, accept_owner signed by the proposed address).
 // Expected failures are each in their own `it` (a failed call inside toThrow leaves storage as it was at the last
 // commitTransaction).
-import { Base58, MockVM, Arrays, authority, chain } from "@koinos/sdk-as";
+import { Base58, MockVM, Arrays, authority, chain, system_calls } from "@koinos/sdk-as";
 import { Pool } from "../Pool";
 import { pool } from "../proto/pool";
 
@@ -12,6 +12,15 @@ const OTHER = Base58.decode("19dG7aZ6oTVCmTPrLWAd3tbKeyG4jk1bAC");
 const VETH = Base58.decode("1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG");
 const VUSDT = Base58.decode("12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh");
 const EMPTY = new Uint8Array(0);
+const BOT = Base58.decode("1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj");
+const E8: u64 = 100000000;
+
+function okCalls(n: i32): void {
+  const r = new system_calls.exit_arguments(0, new chain.result(new Uint8Array(0)));
+  const list: system_calls.exit_arguments[] = [];
+  for (let i = 0; i < n; i++) list.push(r);
+  MockVM.setCallContractResults(list);
+}
 
 function authorize(accounts: Uint8Array[]): void {
   const auths: MockVM.MockAuthority[] = [];
@@ -212,5 +221,49 @@ describe("Pool v3 owner handover", () => {
       authorize([OWNER]);
       p2.propose_owner(new pool.propose_owner_arguments(OWNER));
     }).toThrow("old owner must not take the pool back");
+  });
+  it("the handover switches the old owner's fee collector off", () => {
+    const p = setup();
+    authorize([OWNER]);
+    p.set_fee_settings(new pool.fee_settings(BOT, BOT));
+    proposeNew(p);
+    authorize([NEW_OWNER]);
+    p.accept_owner();
+    const f = p.get_fee_settings();
+    expect(!f.collector || f.collector!.length == 0).toBe(true, "collector cleared");
+    expect(!f.fee_to || f.fee_to!.length == 0).toBe(true, "fee_to cleared");
+  });
+
+  it("after the handover the old owner's collector can not claim fees", () => {
+    const p = setup();
+    authorize([OWNER]);
+    p.set_fee_settings(new pool.fee_settings(BOT, BOT));
+    p.create_pool(new pool.create_pool_arguments(VETH, VUSDT, 300));
+    authorize([OTHER]);
+    okCalls(2);
+    p.add_liquidity(new pool.add_liquidity_arguments(OTHER, VETH, VUSDT, 100 * E8, 300000 * E8, 0));
+    okCalls(2);
+    p.swap(new pool.swap_arguments(OTHER, VUSDT, VETH, 3000 * E8, 0, new Uint8Array(0)));
+    proposeNew(p);
+    authorize([NEW_OWNER]);
+    p.accept_owner();
+    MockVM.commitTransaction();
+    expect(() => {
+      const p2 = new Pool();
+      authorize([BOT]);
+      okCalls(2);
+      p2.claim_owner_fees(new pool.claim_arguments(VETH, VUSDT, BOT));
+    }).toThrow("the old owner's bot must not claim after the handover");
+  });
+
+  it("refuses an address that is not a normal wallet address (does not start with 1)", () => {
+    setup();
+    MockVM.commitTransaction();
+    expect(() => {
+      const p2 = new Pool();
+      authorize([OWNER]);
+      const bad = new Uint8Array(25); bad[0] = 5;
+      p2.propose_owner(new pool.propose_owner_arguments(bad));
+    }).toThrow("invalid owner");
   });
 });

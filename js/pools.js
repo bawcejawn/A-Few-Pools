@@ -126,7 +126,7 @@
     } else V2 = null;
     // v3: a proposed next owner (only a v3 contract answers; on older code the handover controls stay hidden)
     if (pool && W.address) {
-      try { const v = (await pool.functions.get_pending_owner()).result?.value || ''; PENDING = { v3: true, addr: isAddr(v) ? v : '' }; } catch (e) { if (!PENDING || !PENDING.v3) PENDING = null; }
+      try { const v = String((await pool.functions.get_pending_owner()).result?.value || ''); PENDING = { v3: true, addr: v }; } catch (e) { if (!PENDING || !PENDING.v3) PENDING = null; }
     } else PENDING = null;
   }
   let V2 = null, PENDING = null;
@@ -413,14 +413,14 @@
     }
     if (!(await review(cancel
       ? { title: 'Cancel the owner proposal', intro: 'The proposed wallet can no longer accept. You stay the owner.', rows: [['Contract', short(CONTRACT)]] }
-      : { title: 'Propose a new owner', intro: 'Nothing changes yet. The new wallet must connect here and press "Accept owner role". Then it is the owner and this wallet is not.', rows: [['Contract', short(CONTRACT)], ['New owner', to]], warn: 'Check every character of the address. Only that wallet can accept.' }))) return;
+      : { title: 'Propose a new owner', intro: 'Nothing changes yet. The new wallet must connect here and press "Accept owner role". Then it is the owner and this wallet is not; the auto-claim setting is switched off and the new owner sets it again.', rows: [['Contract', short(CONTRACT)], ['New owner', to]], warn: 'Check every character of the address. Only that wallet can accept. Use a normal wallet, never a contract address. If it is not accepted soon, press "Cancel proposal".' }))) return;
     await send([await op(pool, 'propose_owner', { owner: to })], cancel ? 'Cancel owner proposal' : 'Propose new owner');
   }
   // step 2 (the proposed wallet): take over the owner role
   async function doAcceptOwner() {
     const v = (await pool.functions.get_pending_owner()).result?.value || ''; // from the chain, not the last refresh
     if (v !== W.address) throw new Error('This wallet is not the proposed owner (any more).');
-    if (!(await review({ title: 'Accept the owner role', intro: 'This wallet becomes the pool owner at once. The old owner wallet loses every owner right, and any announced upgrade is cancelled.', rows: [['Contract', short(CONTRACT)], ['New owner', W.address]] }))) return;
+    if (!(await review({ title: 'Accept the owner role', intro: 'This wallet becomes the pool owner at once. The old owner wallet loses every owner right: its auto-claim setting is switched off and any announced upgrade is cancelled. Set auto-claim again in the owner panel if you want it.', rows: [['Contract', short(CONTRACT)], ['New owner', W.address]] }))) return;
     await send([await op(pool, 'accept_owner', {})], 'Accept owner role');
   }
   async function doCancelUp() {

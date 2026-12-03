@@ -1,7 +1,7 @@
 // v3 owner handover on a REAL local Koinos chain, left running by run.js (KEEP_NODE=1). A fresh v3 pool, set up the
 // way deploy.js does it, then: a stranger and the contract key can't propose; only the proposed wallet can accept; a
 // cancelled proposal can't be accepted; after the handover the old owner can do nothing an owner can, the new owner
-// can pause, resume, announce and cancel an upgrade, and the old owner's announcement is gone.
+// can pause, resume, announce and cancel an upgrade, and the old owner's announcement and fee collector are gone.
 const fs = require('fs');
 const path = require('path');
 const { Provider, Signer, Contract, Transaction } = require('koilib');
@@ -59,8 +59,11 @@ async function main() {
 
   await send(owner, [[P(owner).announce_upgrade, {}]]);
   check('old owner announced an upgrade', Number((await P(owner).get_upgrade()).result?.announced_at || 0) > 0);
+  await send(owner, [[P(owner).set_fee_settings, { collector: stranger.address, fee_to: stranger.address }]]);
   await send(owner, [[P(owner).propose_owner, { owner: next.address }]]);
   await send(next, [[P(next).accept_owner, {}]]);
+  const fs0 = (await P(owner).get_fee_settings()).result || {};
+  check('the old owner\'s fee collector and fee destination are switched off', !fs0.collector && !fs0.fee_to, fs0);
   check('the proposed wallet accepts and is the owner', (await ownerNow()) === next.address && (await pendingNow()) === '');
   check('the old owner\'s announcement is gone', Number((await P(owner).get_upgrade()).result?.announced_at || 0) === 0);
 

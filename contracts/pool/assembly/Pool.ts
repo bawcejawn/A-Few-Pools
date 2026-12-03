@@ -34,7 +34,8 @@
 //   the provider can withdraw with exit_liquidity: the other token is paid and the frozen one stays claimable for
 //   them (claim_balance). (AB-031)
 // - Owner handover in two steps: the owner proposes a wallet (propose_owner), and only that wallet can accept
-//   (accept_owner). The old owner then has no owner rights and any announced upgrade is cancelled.
+//   (accept_owner). The old owner then has no owner rights: its fee collector is switched off and any announced
+//   upgrade is cancelled.
 
 import { System, Storage, Protobuf, authority, u128, Arrays, StringBytes, Crypto, value } from "@koinos/sdk-as";
 import { pool } from "./proto/pool";
@@ -360,7 +361,8 @@ export class Pool {
   }
 
   /**
-   * Owner only, step 1 of 2 of an owner handover (v3): name the next owner. Nothing changes until that address
+   * Owner only, step 1 of 2 of an owner handover (v3): name the next owner (a wallet, never a contract: a contract
+   * owner would hand the owner rights to that contract's own code). Nothing changes until that address
    * accepts (accept_owner). Proposing the empty address cancels a proposal; a new proposal replaces the old one.
    * Never this contract's own address (its key must never act as the owner).
    * @external
@@ -370,7 +372,7 @@ export class Pool {
     this._requireOwner();
     const n = args.owner;
     const none = !n || n!.length == 0;
-    if (!none && n!.length != 25) fail("invalid owner");
+    if (!none && (n!.length != 25 || n![0] != 0)) fail("invalid owner"); // a normal Koinos address (starts with 1)
     if (!none && Arrays.equal(n!, this.contractId)) fail("the pool contract can not be its own owner");
     if (!none && Arrays.equal(n!, this.owner.get()!.value!)) fail("that address is already the owner");
     const pending = none ? new Uint8Array(0) : n!;
@@ -382,8 +384,8 @@ export class Pool {
 
   /**
    * Step 2 of 2: the proposed address takes over as owner. Must be signed by that address and called directly.
-   * The old owner loses every owner right at once, and any announced upgrade is cancelled (the new owner announces
-   * again if it wants one).
+   * The old owner loses every owner right at once: the fee collector and fee destination it set are switched off, and
+   * any announced upgrade is cancelled (the new owner sets them again if it wants them).
    * @external
    * @event pool.owner_event pool.owner_event
    * @event pool.upgrade_event pool.upgrade_event
@@ -398,6 +400,13 @@ export class Pool {
     this.owner.put(new pool.address(n));
     this.pendingOwner.put(new pool.address(new Uint8Array(0)));
     System.event("pool.owner_event", Protobuf.encode(new pool.owner_event(n, new Uint8Array(0)), pool.owner_event.encode), [old, n]);
+    // the old owner's fee collector and fee destination go with it: fee collection is off until the new owner sets it
+    const fs = this.feeSettings.get()!;
+    if ((fs.collector && fs.collector!.length > 0) || (fs.fee_to && fs.fee_to!.length > 0)) {
+      const offSettings = new pool.fee_settings(new Uint8Array(0), new Uint8Array(0));
+      this.feeSettings.put(offSettings);
+      System.event("pool.fee_settings_event", Protobuf.encode(offSettings, pool.fee_settings.encode), []);
+    }
     if (this.upgrade.get()!.announced_at != 0) {
       this.upgrade.put(new pool.upgrade_state(0));
       System.event("pool.upgrade_event", Protobuf.encode(new pool.upgrade_event(0, 0, 0, true), pool.upgrade_event.encode), []);

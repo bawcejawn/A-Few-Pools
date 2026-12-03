@@ -21,7 +21,7 @@
     "propose_owner": {
       "argument": "pool.propose_owner_arguments",
       "return": "pool.empty_object",
-      "description": "Owner only, step 1 of 2 of an owner handover (v3): name the next owner. Nothing changes until that address accepts (accept_owner). Proposing the empty address cancels a proposal; a new proposal replaces the old one. Never this contract's own address (its key must never act as the owner).",
+      "description": "Owner only, step 1 of 2 of an owner handover (v3): name the next owner (a wallet, never a contract: a contract owner would hand the owner rights to that contract's own code). Nothing changes until that address accepts (accept_owner). Proposing the empty address cancels a proposal; a new proposal replaces the old one. Never this contract's own address (its key must never act as the owner).",
       "entry_point": 198312784,
       "read_only": false,
       "entry-point": "0x0bd20350",
@@ -30,7 +30,7 @@
     "accept_owner": {
       "argument": "",
       "return": "pool.empty_object",
-      "description": "Step 2 of 2: the proposed address takes over as owner. Must be signed by that address and called directly. The old owner loses every owner right at once, and any announced upgrade is cancelled (the new owner announces again if it wants one).",
+      "description": "Step 2 of 2: the proposed address takes over as owner. Must be signed by that address and called directly. The old owner loses every owner right at once: the fee collector and fee destination it set are switched off, and any announced upgrade is cancelled (the new owner sets them again if it wants them).",
       "entry_point": 3668871220,
       "read_only": false,
       "entry-point": "0xdaae8834",
