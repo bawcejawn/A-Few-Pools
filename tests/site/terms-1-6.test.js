@@ -31,3 +31,7 @@ test('7A: fees in pool tokens go into the pools, Ethereum fees are sent in the t
 test('the new text makes no return promise', () => {
   assert.doesNotMatch(terms + gate, /\b(earn|earns|earning|yield|APY|guaranteed)\b/i);
 });
+test('Terms 1.6 names the v3 owner handover among the operator powers', () => {
+  const t = require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'terms.html'), 'utf8');
+  assert.match(t, /hand the owner role to another wallet, which must accept it/);
+});
