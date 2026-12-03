@@ -21,7 +21,7 @@
   const TOK = new Map(); // id -> {id, sym, name, dec, logo, listed}
   const addTok = t => { const id = normId(t.id); const cur = TOK.get(id); TOK.set(id, Object.assign({ listed: false }, cur || {}, t, { id })); return TOK.get(id); };
   // tokens pasted by address, remembered in this browser: only well-formed entries (a real address, sane decimals)
-  const custom = () => { let l = []; try { l = JSON.parse(localStorage.getItem('afp-custom-tokens') || '[]'); } catch (e) {} return (Array.isArray(l) ? l : []).filter(t => t && /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(t.id) && Number.isInteger(+t.dec) && +t.dec >= 0 && +t.dec <= 18).map(t => ({ id: t.id, sym: String(t.sym || 'TOKEN').replace(/[^\w.-]/g, '').slice(0, 12) || 'TOKEN', name: String(t.name || '').slice(0, 40), dec: +t.dec })); };
+  const custom = () => { let l = []; try { l = JSON.parse(localStorage.getItem('afp-custom-tokens') || '[]'); } catch (e) {} return (Array.isArray(l) ? l : []).filter(t => t && typeof t.id === 'string' && /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(t.id) && Number.isInteger(+t.dec) && +t.dec >= 0 && +t.dec <= 18).map(t => ({ id: t.id, sym: String(t.sym || 'TOKEN').replace(/[^\w.-]/g, '').slice(0, 12) || 'TOKEN', name: String(t.name || '').slice(0, 40), dec: +t.dec })); };
   // KoinDX's token list is requested as soon as this script loads, alongside KoinDX's pool list (not after it)
   const TOKLIST = (async () => (await (await fetch('https://tokens.koindx.com/mainnet.json')).json()).tokens || [])();
   TOKLIST.catch(() => {});
@@ -420,6 +420,7 @@
       if (!/^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(id)) throw new Error('That is not a Koinos token address.');
       if (TOK.has(id)) return tok(id);
       const t = await A().lookupToken(id);
+      if (!Number.isInteger(+t.dec) || +t.dec < 0 || +t.dec > 18) throw new Error(`${t.sym} reports ${t.dec} decimals, which no real token uses. It was not added.`);
       addTok({ id: t.id, sym: t.sym, name: t.name, dec: t.dec, listed: false });
       try { const c = custom().filter(x => x.id !== t.id); c.push({ id: t.id, sym: t.sym, name: t.name, dec: t.dec }); localStorage.setItem('afp-custom-tokens', JSON.stringify(c.slice(-30))); } catch (e) {}
       buildPools();

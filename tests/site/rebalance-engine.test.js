@@ -526,4 +526,15 @@ test('a planted "listed" entry in the pasted-token memory stays unlisted; malfor
   assert.strictEqual(E.isCustom('koin'), false, 'not an address');
   assert.strictEqual(E.isCustom(PASTE2), false, 'impossible decimals');
   assert.match(F.R.label(PASTE), /unlisted/, 'even when it calls itself KOIN');
+  assert.notStrictEqual(E.tok(PASTE).listed, true, 'never listed');
+  assert.strictEqual(E.tok('KOIN').sym, 'KOIN', 'the real KOIN entry is untouched');
+  assert.strictEqual(E.isCustom(['x']), false);
+});
+
+test('a pasted token reporting impossible decimals is refused', async () => {
+  const F = loadPaste();
+  F.ctx.AFP.lookupToken = async id => ({ id, sym: 'BAD', name: 'Bad', dec: 255 });
+  F.el('rbAddr').value = PASTE2;
+  await assert.rejects(F.R.addAddress(), /255 decimals/);
+  assert.ok(!F.R.rows().some(r => r.to === PASTE2));
 });
