@@ -777,7 +777,7 @@ class Bot {
         const sf = path.join(this.dataDir, 'own-pools.json');
         // (a damaged or old file is simply ignored: the finder checks it and starts over)
         if (!this._disc) { let f = null; try { f = JSON.parse(fs.readFileSync(sf, 'utf8')); } catch (e) {} this._disc = f && typeof f === 'object' && !Array.isArray(f) ? f : {}; }
-        if (this._disc.contract !== op.contract || !this._disc.state || typeof this._disc.state !== 'object') this._disc = { contract: op.contract, state: {} };
+        if (this._disc.contract !== op.contract || !this._disc.state || typeof this._disc.state !== 'object' || Array.isArray(this._disc.state)) this._disc = { contract: op.contract, state: {} };
         const found = await this.chain.discoverOwnPairs(op.contract, undefined, this._disc.state);
         try { fs.writeFileSync(sf, JSON.stringify(this._disc)); } catch (e) {}
         const key = ([a, b]) => [a === 'koin' ? ADDR.KOIN : a, b === 'koin' ? ADDR.KOIN : b].sort().join('/');

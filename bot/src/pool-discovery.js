@@ -44,14 +44,16 @@
         if (vals.length < LIMIT || last <= st.seq || last === 0) break;
         before = last - 1;
       }
-      // 2) forward from the saved position (never past the newest entry this check saw)
-      let seq = Math.min(st.seq, newest + 1);
+      // 2) forward from the saved position (never past the newest entry this check saw; a node that returns no
+      // newest page never moves the saved position back)
+      const cap = Math.max(newest + 1, st.seq);
+      let seq = st.seq;
       for (let page = 0; page < FORWARD_PAGES; page++) {
         const r = await call('account_history.get_account_history', { address: owner, seq_num: String(seq), limit: LIMIT, ascending: true, irreversible: false });
         const vals = (r && r.values) || [];
         await take(vals);
-        if (vals.length) seq = Math.min(seqOf(vals[vals.length - 1]) + 1, newest + 1);
-        if (vals.length < LIMIT || seq > newest) break;
+        if (vals.length) seq = Math.min(seqOf(vals[vals.length - 1]) + 1, cap);
+        if (vals.length < LIMIT || seq >= cap) break;
       }
       st.seq = seq;
     } catch (e) {
