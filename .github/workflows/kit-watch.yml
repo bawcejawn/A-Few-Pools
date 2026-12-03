@@ -59,7 +59,7 @@ jobs:
             # titles only from the owner's own PRs: anyone can open a PR on a public repo, and its title would be read
             # by the coding agent (prompt injection). Other people's PRs are only counted, never quoted.
             gh pr list --state open --author "${{ github.repository_owner }}" --json number,title,updatedAt --jq '.[] | "- #\(.number) \(.title) (updated \(.updatedAt[0:10]))"'
-            O=$(gh pr list --state open --json author --jq "[.[] | select(.author.login != \"$OWNER\")] | length")
+            O=$(gh pr list --state open --limit 500 --json author --jq "[.[] | select(.author.login != \"$OWNER\")] | length")
             if [ "${O:-0}" != "0" ]; then echo "- $O open pull request(s) from other people (titles not shown here; their text is untrusted, check them on GitHub)"; fi
             echo
             echo "Branches with no commit in 14+ days (do NOT delete without Carl's OK; bot-control and the data branches are in use):"
