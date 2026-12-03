@@ -543,7 +543,7 @@
     $('sOut').readOnly = false; $('sOut').setAttribute('inputmode', 'decimal'); $('sOut').setAttribute('autocomplete', 'off');
     $('sOut').addEventListener('input', () => { EDIT = 'out'; clearTimeout(timer); timer = setTimeout(solveIn, 400); });
     $('sFlip').onclick = () => { if (!TO) return; [FROM, TO] = [TO, FROM]; $('sIn').value = ''; schedule(); render(); };
-    $('sMax').onclick = async () => { const b = await balance(FROM); if (b == null) return; let x = b; if (FROM === KOIN) { const m = A().toRaw(Math.max(0, A().W.mana - 1.5)); if (m < x) x = m; } $('sIn').value = String(A().fromRaw(x, tok(FROM).dec)); schedule(); render(); };
+    $('sMax').onclick = async () => { const b = await balance(FROM); if (b == null) return; let x = b; if (FROM === KOIN) { const m = A().toRaw(Math.max(0, (Number(A().W.mana) || 0) - (A().MANA_KEEP || 5)).toFixed(8)); if (m < x) x = m; } $('sIn').value = String(A().fromRaw(x, tok(FROM).dec)); schedule(); render(); };
     $('sGo').onclick = () => A().guarded(doSwap)();
     const hook = () => { if (window.AFP) { A().afterSend = () => { $('sIn').value = ''; BAL = {}; render(); }; A().onSlip = render; A().onRefresh.push(() => { BAL = {}; render(); }); } else setTimeout(hook, 300); };
     hook();
