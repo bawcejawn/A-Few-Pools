@@ -54,6 +54,15 @@ jobs:
       - run: npm test
       - name: Built wasm matches the committed one
         run: git diff --exit-code -- build/release/pool.wasm || (echo "::warning::pool.wasm differs from the committed build"; exit 0)
+      # the Baskets contract (contracts/baskets) shares this job and its toolchain: no extra workflow run
+      - name: Baskets contract build and tests
+        working-directory: contracts/baskets
+        run: |
+          npm ci --no-audit --no-fund
+          node scripts/fix-stdin.cjs
+          for i in 1 2 3; do npm run build < /dev/null && break; [ $i = 3 ] && exit 1; sleep 5; done
+          npm test
+          git diff --exit-code -- build/release/baskets.wasm || (echo "::warning::baskets.wasm differs from the committed build"; exit 0)
   local-chain:
     # Full end-to-end test on a private Koinos chain in Docker: tokens, pool contract, liquidity, swaps, fees
     runs-on: ubuntu-latest
@@ -85,6 +94,11 @@ jobs:
         env: { KEEP_NODE: '1' }
       - name: Contract upgrade test (v1 -> v2 in place, on the real chain)
         run: node upgrade.js
+        working-directory: integration
+        timeout-minutes: 10
+        env: { KEEP_NODE: '1' }
+      - name: Baskets contract test (deploy with overrides on, save, sponsor, approve, refuse, withdraw, upload gate)
+        run: node baskets.js
         working-directory: integration
         timeout-minutes: 10
         env: { KEEP_NODE: '1' }
