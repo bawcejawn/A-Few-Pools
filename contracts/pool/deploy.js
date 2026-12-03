@@ -164,14 +164,25 @@ live pool, so for a brand-new contract ask Claude for the steps. Then check it: 
 }
 // true if the chain refuses, before running it, a transaction paid with the pool's own mana. The operation inside is an
 // owner-only call the contract key can't make anyway (set_paused false), so even if it were accepted it would only revert.
+// true if the chain refuses a transaction paid with the pool's own mana. The proof is the chain itself: the pool's
+// transaction count (nonce) must not move. The node's refusal text differs between nodes, so it is only printed.
 async function poolCannotPay(provider, c) {
+  const before = await retry(() => provider.getNonce(c.getId()), 'the pool\'s transaction count');
+  let refusal = '';
   try {
     const { transaction } = await c.functions.set_paused({ value: false }, { rcLimit: '10000000', signTransaction: false, sendTransaction: false });
     await c.signer.signTransaction(transaction);
     const r = await provider.sendTransaction(transaction);
     await r.transaction.wait('byBlock', 120000);
-    return false;
-  } catch (e) { return /has not authorized transaction/i.test(String(e.message || e)); }
+  } catch (e) { refusal = String(e.message || e); }
+  if (refusal) { console.log(`      the node answered: ${refusal.slice(0, 200)}`); await new Promise(r => setTimeout(r, 8000)); }
+  const after = await retry(() => provider.getNonce(c.getId()), 'the pool\'s transaction count');
+  if (Number(after) !== Number(before)) return false; // the chain took a transaction paid by the pool
+  if (!refusal) return false;
+  if (/has not authorized transaction/i.test(refusal)) return true; // the chain's own refusal of the pool as payer
+  // the pool was accepted as payer and only the call inside failed (the mempool drops a reverted transaction)
+  if (/transaction reverted/i.test(refusal)) return false;
+  return null; // refused for some other reason: not a proof either way
 }
 
 async function verify(contract, rpc) {
@@ -363,8 +374,10 @@ async function lockoutTest(contract, rpc) {
   else if (v.live !== v.local || !allFlags(v.meta)) { console.log('FAIL  the chain does not show this build with all three permission flags on, so the contract key may still act for the pool. Send Claude this output.'); process.exitCode = 1; return; }
   else console.log('PASS  this build with all three permission flags on: the contract key can NOT move pool funds (only the pool\'s own code can)');
   const c = new Contract({ id: contract, abi: ABI, provider, signer });
-  if (!(await poolCannotPay(provider, c))) { console.log('FAIL  the chain accepted a transaction paid with the pool\'s own mana: the transaction-application flag is not on. Send Claude this output.'); process.exitCode = 1; return; }
-  console.log('PASS  the contract key can NOT make the pool pay mana (has not authorized transaction)');
+  const paid = await poolCannotPay(provider, c);
+  if (paid === null) { console.log('NOT CHECKED  the node refused the test transaction for another reason (see "the node answered" above), so this proves nothing either way. Send Claude this output.'); process.exitCode = 2; return; }
+  if (!paid) { console.log('FAIL  the chain accepted the pool\'s own mana as payment: the transaction-application flag is not working. Send Claude this output.'); process.exitCode = 1; return; }
+  console.log('PASS  the contract key can NOT make the pool pay mana (the chain refused it; the pool\'s transaction count did not change)');
   if (unsure) { console.log('INCONCLUSIVE  one check could not run on this node (see above).'); process.exitCode = 2; }
 }
 
@@ -424,7 +437,8 @@ async function confirm(file, rpc) {
   else { // this node can't show flags: prove the transaction-application flag by behaviour (needs the contract key)
     let key = null; try { key = loadKey(provider, f.contract); } catch (e) {}
     // only the transaction-application flag is proven this way, so the result stays 'partial' (never a full CONFIRMED)
-    flags = key && code === 'new' ? ((await poolCannotPay(provider, new Contract({ id: f.contract, abi: ABI, provider, signer: key }))) ? 'partial' : false) : null;
+    const pc2 = key && code === 'new' ? await poolCannotPay(provider, new Contract({ id: f.contract, abi: ABI, provider, signer: key })) : null;
+    flags = pc2 === true ? 'partial' : pc2 === false ? false : null;
   }
   const codeOk = code === 'new' && f.wasm_sha256 === v.local;
   console.log(`${codeOk ? 'ok  ' : 'FAIL'}  the contract runs this build`);
