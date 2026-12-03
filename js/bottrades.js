@@ -70,27 +70,100 @@
     return 'Trade';
   };
 
-  // block time (unix seconds) for each item's transaction id, two batched lookups per 50 ids; sets item.t
+  // block time (unix seconds) for each item's transaction id, two batched lookups per 50 ids; sets item.t.
+  // Items that already have a time are skipped, and the batches run side by side (not one after another).
   async function stamp(call, items) {
-    const ids = [...new Set(items.map(r => r.id).filter(Boolean))], blockOf = {};
-    for (let i = 0; i < ids.length; i += 50) {
-      const r = await call('transaction_store.get_transactions_by_id', { transaction_ids: ids.slice(i, i + 50) });
-      (r && r.transactions || []).forEach((t, k) => { blockOf[(t.transaction && t.transaction.id) || ids[i + k]] = (t.containing_blocks || [])[0]; });
-    }
+    const ids = [...new Set(items.filter(r => !r.t).map(r => r.id).filter(Boolean))], blockOf = {};
+    const chunks = a => { const o = []; for (let i = 0; i < a.length; i += 50) o.push(a.slice(i, i + 50)); return o; };
+    await Promise.all(chunks(ids).map(async part => {
+      const r = await call('transaction_store.get_transactions_by_id', { transaction_ids: part });
+      (r && r.transactions || []).forEach((t, k) => { blockOf[(t.transaction && t.transaction.id) || part[k]] = (t.containing_blocks || [])[0]; });
+    }));
     const bids = [...new Set(Object.values(blockOf).filter(Boolean))], tsOf = {};
-    for (let i = 0; i < bids.length; i += 50) {
-      const r = await call('block_store.get_blocks_by_id', { block_ids: bids.slice(i, i + 50), return_block: true, return_receipt: false });
+    await Promise.all(chunks(bids).map(async part => {
+      const r = await call('block_store.get_blocks_by_id', { block_ids: part, return_block: true, return_receipt: false });
       for (const b of (r && r.block_items) || []) tsOf[b.block_id] = Math.floor(Number((b.block && b.block.header && b.block.header.timestamp) || 0) / 1000);
-    }
+    }));
     for (const r of items) r.t = r.t || tsOf[blockOf[r.id]] || 0;
     return items;
   }
 
-  // the bot's last `limit` history entries -> its recent trades with times. call(method, params) -> JSON-RPC result.
-  async function recent(call, b58, limit = 200) {
-    const r = await call('account_history.get_account_history', { address: BOT, limit, ascending: false, irreversible: false });
-    return stamp(call, fromHistory((r && r.values) || [], b58));
+  // Speed (2026-12-03): one history page of the bot is about 1.8 MB (each loop has dozens of events), and the chart
+  // and the bot page asked for it again every minute. Now the trades already read are kept (in this page and in
+  // this browser), and later reads ask only for the newest few history entries: usually a few KB.
+  const STORE = 'afp-bot-trades-v1', KEEP = 300;
+  // a catch-up read re-reads the last OVERLAP entries already seen (recent blocks can still be rolled back, so those
+  // are replaced by what the node says now) and takes at most CATCH entries; a full page means a bigger gap
+  const OVERLAP = 5, CATCH = 30;
+  let MEM = null, BUSY = null;
+  const ADDR = /^[1-9A-HJ-NP-Za-km-z]{20,40}$/;
+  const storage = () => { try { return typeof localStorage !== 'undefined' ? localStorage : null; } catch (e) { return null; } };
+  // a saved copy is only data from this browser, but check its shape anyway: an odd item is dropped, an odd file ignored
+  function restore() {
+    try {
+      const st = storage(), j = st && JSON.parse(st.getItem(STORE) || 'null');
+      if (!j || j.bot !== BOT || !Number.isSafeInteger(j.seq) || !Array.isArray(j.items)) return null;
+      const items = j.items.flatMap(x => {
+        try {
+          if (!x || typeof x.id !== 'string' || !x.id || !Number.isSafeInteger(x.seq) || !Number.isSafeInteger(x.t)) return [];
+          if (!Array.isArray(x.pools) || !x.pools.every(a => ADDR.test(a))) return [];
+          if (!Array.isArray(x.pairs) || !x.pairs.every(p => Array.isArray(p) && p.length === 2 && p.every(a => ADDR.test(a)))) return [];
+          const net = {};
+          for (const [k, v] of Object.entries(x.net || {})) { if (!ADDR.test(k) || !/^-?\d{1,40}$/.test(v)) return []; net[k] = BigInt(v); }
+          return [{ id: x.id, seq: x.seq, t: x.t, pools: x.pools, pairs: x.pairs, net }];
+        } catch (e) { return []; }
+      });
+      return { seq: j.seq, items };
+    } catch (e) { return null; }
   }
+  function save(c) {
+    try {
+      const st = storage(); if (!st) return;
+      const items = c.items.filter(x => typeof x.id === 'string' && x.id && x.pools.every(a => typeof a === 'string'));
+      st.setItem(STORE, JSON.stringify({ bot: BOT, seq: c.seq, items: items.map(({ tries, ...x }) => ({ ...x, net: Object.fromEntries(Object.entries(x.net).map(([k, v]) => [k, String(v)])) })) }));
+    } catch (e) {}
+  }
+  const page = (call, q) => call('account_history.get_account_history', { address: BOT, irreversible: false, ...q }).then(r => (r && r.values) || []);
+  // a trade whose time can't be found (a rolled-back block) is looked up again 3 times at most, not every minute forever
+  const untimed = items => items.filter(x => !x.t && (x.tries = (x.tries || 0) + 1) <= 3);
+  const seqOf = v => (Number.isSafeInteger(+v.seq_num) ? +v.seq_num : -1);
+  async function update(call, b58, limit) {
+    const c = MEM || restore();
+    let vals = null, from = 0;
+    if (c) {
+      // the newest few entries only (oldest first). A full page means the gap is bigger than that, and a node
+      // that refuses the read is no reason to stop: both start over from the newest `limit` entries.
+      from = Math.max(0, c.seq - OVERLAP + 1);
+      try { vals = await page(call, { seq_num: String(from), limit: CATCH, ascending: true }); } catch (e) { vals = null; }
+      if (vals && vals.length >= CATCH) vals = null;
+      // nothing at all, not even the entries already seen: a node that is behind, not a rollback. Keep what we have.
+      if (vals && !vals.length) { await stamp(call, untimed(c.items)); MEM = c; return MEM; }
+    }
+    const fresh = !vals;
+    if (fresh) vals = await page(call, { limit, ascending: false });
+    let seq = fresh ? -1 : from - 1;
+    for (const v of vals) seq = Math.max(seq, seqOf(v));
+    const got = fromHistory(vals, b58);
+    // entries from `from` on come from this read (a rolled-back one is gone); older ones are kept as they were
+    const keep = fresh ? [] : c.items.filter(x => x.seq < from && !got.some(y => y.id === x.id));
+    const items = [...got, ...keep].sort((x, y) => y.seq - x.seq).slice(0, KEEP);
+    // times: kept items already have theirs; a re-read one takes it back from the kept copy (no new lookup)
+    if (!fresh) for (const x of got) { const old = c.items.find(y => y.id === x.id); if (old) { x.t = old.t; x.tries = old.tries; } }
+    await stamp(call, untimed(items));
+    MEM = { seq, items };
+    save(MEM);
+    return MEM;
+  }
+
+  // the bot's recent trades with times, newest first (at most `limit` history entries are read per call).
+  // call(method, params) -> JSON-RPC result. Two callers at once share one read (the first caller's limit; both
+  // callers use 200 and never run on the same page).
+  async function recent(call, b58, limit = 200) {
+    if (!BUSY) BUSY = update(call, b58, limit).finally(() => { BUSY = null; });
+    return (await BUSY).items.slice();
+  }
+  // tests only: drop the kept trades
+  const forget = () => { MEM = null; BUSY = null; };
 
   // Chart markers: one per candle (tf seconds) that holds a bot trade in this pool. where = { pool } for a KoinDX pair,
   // or { pool: our contract, pair: [tokenA, tokenB] } for one of our pools (they all share one contract).
@@ -116,5 +189,5 @@
   // legend text for one candle: "Bot: 3 trades (+1.14 KOIN, +0.28 vUSDC)"
   const legendText = c => c ? `Bot: ${c.n} trade${c.n === 1 ? '' : 's'}${Object.keys(c.net).length ? ` (${describe(c.net)})` : ''}` : '';
 
-  g.BotTrades = { BOT, SYM, sym, fromHistory, describe, kind, stamp, recent, perCandle, markers, legendText };
+  g.BotTrades = { BOT, SYM, sym, fromHistory, describe, kind, stamp, recent, forget, STORE, perCandle, markers, legendText };
 })(typeof window !== 'undefined' ? window : globalThis);

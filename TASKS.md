@@ -35,6 +35,7 @@ Lane tags say which chat/lane should do it: [COORD] coordinator, [SEC] security 
 - Phase 2 (RED): F13 remove liquidity to one token, F7 rebalance engine, F6 pay-me links. Phase 3 after v3: F8 dust swap, F3 Base tab, F2 swap box.
 
 ## Ideas (anything noticed mid-task goes here; not yet approved work)
+- (site speed, 2026-12-03) Older than today but the biggest remaining load: the home-page chart re-reads our pool's last 500 history entries (~600 KB compressed, plus transaction/block lookups) every minute (js/pools-insights.js, 60 s cache). Same keep-and-read-only-new approach as js/bottrades.js would cut it. Also the KOIN price now reads two pools every 20 s (4 small calls instead of 2): fine, but could be cached for a minute.
 - pools.js loadCache: re-clean cached extra-token symbols from browser storage before they reach the page (reviewer note on AB-039; no current exploit).
 - [x] (T1.3, RED) Stale dated NOTES.md pointers in CLAUDE.md and kit-watch.yml, and the outdated "Ethereum tab hidden" line: fixed on branch claude/fix-stale-notes-pointers (PR for Carl to merge); tests/site/doc-pointers.test.js now blocks dated pointers (L-001).
 
