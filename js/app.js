@@ -4,7 +4,7 @@
 (() => {
   const here = (location.pathname.split('/').pop() || 'index.html').toLowerCase();
   // the home page's Rebalance view (js/views.js) is its own page: the phone tab bar links leave it for the Pools view
-  const onHome = (here === 'index.html' || here === '') && window.AFP_VIEW !== 'rebalance';
+  const onHome = (here === 'index.html' || here === '') && window.AFP_VIEW !== 'rebalance' && window.AFP_VIEW !== 'owner';
   const mq = q => (window.matchMedia ? window.matchMedia(q) : { matches: false });
   const phone = mq('(max-width: 760px)');
   const standalone = () => mq('(display-mode: standalone)').matches || navigator.standalone === true;

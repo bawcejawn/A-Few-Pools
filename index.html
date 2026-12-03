@@ -103,10 +103,10 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <link rel="stylesheet" href="css/app.css?v=202612031720">
 </head>
 <body>
-<script src="js/views.js?v=202612032346"></script>
-<script src="js/site-nav.js?v=202612032346"></script>
+<script src="js/views.js?v=202612040100"></script>
+<script src="js/site-nav.js?v=202612040100"></script>
 <script src="js/welcome.js?v=202612031720"></script>
-<script src="js/app.js?v=202612032346"></script>
+<script src="js/app.js?v=202612040100"></script>
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <div class="top">
 <header>
@@ -265,6 +265,8 @@ input[type=range]{width:100%;accent-color:var(--up)}
       <h3 class="sub">Owner fees waiting to be claimed</h3>
       <div class="scroll"><table><tbody id="feeBody"></tbody></table></div>
     </div>
+    <div class="panel owner ownerCell" id="ownerHint"><h3 style="margin:0 0 4px">Owner</h3><p class="status" style="margin:0">These tools are for the pool owner's wallet. Connect it to see them.</p></div>
+    <div class="panel owner ownerCell" id="ownerLinkBox"><p class="status" style="margin:0">You are the owner. Your tools (create pools, fees, pause, upgrades) are on their own page: <a href="owner.html">Owner panel</a>.</p></div>
     <div class="panel owner ownerCell" id="hoAcceptBox" hidden>
       <h3 style="margin:0 0 4px">Owner role offered to this wallet</h3>
       <p class="status" style="margin:0 0 8px">The pool owner proposed this wallet as the new owner. Accepting makes it the owner at once; the old wallet loses every owner right.</p>

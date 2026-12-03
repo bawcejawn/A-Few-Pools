@@ -1,15 +1,24 @@
-// The home page has two views: Pools (pools, swap, liquidity, stats) and Rebalance (its own page: rebalance.html
-// forwards to ./?view=rebalance). Both share the wallet and the pool data, so they stay one page under the hood.
+// The home page has three views: Pools (pools, swap, liquidity, stats), Rebalance (its own page: rebalance.html
+// forwards to ./?view=rebalance) and Owner (owner.html forwards to ./?view=owner: the owner tools on their own, so the
+// Pools page stays uncluttered). All share the wallet and the pool data, so they stay one page under the hood.
+// The Owner view only hides other sections: the owner tools still show only for the owner's wallet (js/pools.js).
 // Runs at the top of <body>, before the sections are drawn, so the hidden view never flashes.
 (() => {
   let q; try { q = new URLSearchParams(location.search); } catch (e) { q = new URLSearchParams(''); }
-  const view = q.get('view') === 'rebalance' || q.has('rb') ? 'rebalance' : 'pools';
+  const view = q.get('view') === 'rebalance' || q.has('rb') ? 'rebalance' : q.get('view') === 'owner' ? 'owner' : 'pools';
   document.documentElement.dataset.view = view;
   const st = document.createElement('style');
   st.textContent = `
 html[data-view=rebalance] #welcome,html[data-view=rebalance] #list,html[data-view=rebalance] #trade,html[data-view=rebalance] #stats,html[data-view=rebalance] #positions{display:none!important}
-html[data-view=pools] #rebalance{display:none!important}`;
+html[data-view=pools] #rebalance{display:none!important}
+html[data-view=owner] #welcome,html[data-view=owner] #list,html[data-view=owner] #stats,html[data-view=owner] #positions,html[data-view=owner] #rebalance,html[data-view=owner] #charts,html[data-view=owner] .swapCell,html[data-view=owner] .liqCell{display:none!important}
+html[data-view=pools] #ownerBox,html[data-view=rebalance] #ownerBox{display:none!important}
+#ownerHint,#ownerLinkBox{display:none}
+html[data-view=owner] #ownerHint{display:block}
+html[data-view=owner] #ownerBox:not([hidden])~#ownerHint{display:none}
+html[data-view=pools] #ownerBox:not([hidden])~#ownerLinkBox{display:block}`;
   document.head.appendChild(st);
   window.AFP_VIEW = view;
   if (view === 'rebalance') document.title = 'Rebalance: one token into up to 10 · A Few Pools';
+  if (view === 'owner') document.title = 'Owner · A Few Pools';
 })();
