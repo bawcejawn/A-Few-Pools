@@ -197,6 +197,16 @@ input[type=range]{width:100%;accent-color:var(--up)}
         <div class="field"><label for="rPct">Remove <b id="rPctLbl">50%</b> of your shares</label><input id="rPct" type="range" min="1" max="100" value="50"></div>
         <div class="kv" id="rInfo"></div>
         <button class="btn primary wide" id="rGo" type="button" disabled>Remove liquidity</button>
+        <details id="rExitBox" style="margin-top:10px"><summary>Emergency exit (one token of this pool can't be moved)</summary>
+          <p class="hint">Only for when a normal withdrawal fails because one token of the pool is frozen. You get the other token now. Your share of the frozen token stays recorded as yours in the contract, and you can claim it below once it can move again.</p>
+          <div class="field"><label for="rHold">The token that can't be moved</label><div class="inrow"><select id="rHold"></select></div></div>
+          <button class="btn wide" id="rExit" type="button" disabled>Withdraw the other token now</button>
+        </details>
+        <div id="rClaimBox" hidden>
+          <h3 class="sub">Tokens recorded for you</h3>
+          <p class="hint">Kept for you by an emergency exit. Only your wallet can claim them; a claim only works once the token can move again.</p>
+          <div class="scroll"><table><tbody id="rClaimBody"></tbody></table></div>
+        </div>
       </div>
     </div>
 
@@ -281,13 +291,13 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="vendor/koilib-9.4.1.min.js"></script>
 <script src="vendor/kondor-js-0.4.3.min.js"></script>
 <script src="js/abi.js?v=202611301000"></script>
-<script src="js/poolabi.js?v=202612021800"></script>
+<script src="js/poolabi.js?v=202612031600"></script>
 <script src="js/loopcore.js?v=1"></script>
 <script src="js/pools-config.js?v=202612011300"></script>
 <script src="js/terms-gate.js?v=202612021800"></script>
 <script src="js/rpc-failover.js?v=202612021930"></script>
 <script src="js/pool-discovery.js?v=202612030500"></script>
-<script src="js/pools.js?v=202612030500"></script>
+<script src="js/pools.js?v=202612031600"></script>
 <script src="js/swap.js?v=202612021839"></script>
 <script src="js/official-tokens.js?v=202611301710"></script>
 <script src="js/eth-abi.js?v=202611301800"></script>
