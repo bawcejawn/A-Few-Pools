@@ -112,13 +112,15 @@
     return out;
   }
   // for the routing tests only: never exposed on the live site (AB-039); the tests set window.AFP_TEST
-  if (window.AFP_TEST === true) window.AFPSwapTest = { paths, addTok, setPools: p => { POOLS = p; }, best: (...a) => best(...a), quoteWithFee: (...a) => quoteWithFee(...a), safetyHtml: ids => safetyHtml(ids), maxUnderImpact: (...a) => maxUnderImpact(...a), impactLine: (...a) => impactLine(...a) }; // for the routing tests only
+  if (window.AFP_TEST === true) window.AFPSwapTest = { paths, addTok, setPools: p => { POOLS = p; }, best: (...a) => best(...a), quoteWithFee: (...a) => quoteWithFee(...a), safetyHtml: ids => safetyHtml(ids), maxUnderImpact: (...a) => maxUnderImpact(...a), impactLine: (...a) => impactLine(...a), planLegs: (...a) => planLegs(...a), segments: (...a) => segments(...a) }; // for the routing tests only
   // rough: price on the last known reserves only (no chain reads). Used to show an estimate at once while the live
   // quote loads; a rough quote is never used to build a transaction.
-  async function best(from, to, amt, { rough = false } = {}) {
+  // base (optional): pool id -> reserves after earlier legs of the same rebalance (planLegs), so each leg is priced
+  // on the pools as the earlier legs leave them. Without it, the pools as read (the normal swap).
+  async function best(from, to, amt, { rough = false, base = null } = {}) {
     if (!amt || from === to) return null;
     buildPools();
-    let cands = paths(from, to).map(r => ({ ...r, est: routeOut(r, amt) })).filter(r => r.est > 0n).sort((a, b) => (b.est > a.est ? 1 : -1)).slice(0, 8);
+    let cands = paths(from, to).map(r => ({ ...r, est: routeOut(r, amt, base) })).filter(r => r.est > 0n).sort((a, b) => (b.est > a.est ? 1 : -1)).slice(0, 8);
     if (!cands.length) return null;
     // re-price the candidates on live reserves: every pool they use is read at the same time, each pool once
     if (!rough) {
@@ -126,12 +128,12 @@
       const fresh = new Map(await Promise.all([...uniq.values()].map(async p => [p.id, await live(p)])));
       for (const r of cands) for (const h of r.hops) h.pool = fresh.get(h.pool.id);
     }
-    for (const r of cands) r.out = routeOut(r, amt);
+    for (const r of cands) r.out = routeOut(r, amt, base);
     cands = cands.filter(r => r.out > 0n).sort((a, b) => (b.out > a.out ? 1 : -1));
     if (!cands.length) return null;
     const single = cands[0];
     // split: hand out the amount in 10 slices, each to whichever route pays most for it right now
-    const top = cands.slice(0, 3), st = new Map(), alloc = top.map(() => 0n);
+    const top = cands.slice(0, 3), st = new Map(base || []), alloc = top.map(() => 0n);
     const N = 10n, slice = amt / N;
     for (let k = 0n; k < N; k++) {
       const x = k === N - 1n ? amt - slice * (N - 1n) : slice;
@@ -140,13 +142,16 @@
       applyRoute(top[bi], x, st); alloc[bi] += x;
     }
     const parts = top.map((r, i) => ({ route: r, amt: alloc[i] })).filter(p => p.amt > 0n);
-    parts.forEach(p => { p.out = routeOut(p.route, p.amt); });
+    // price the parts one after another on one pool state: two routes can share a pool, and the second then gets
+    // the price the first one left (pricing each alone overstated the total and could fail the minimum)
+    const seqSt = new Map(base || []);
+    parts.forEach(p => { p.out = applyRoute(p.route, p.amt, seqSt); });
     const splitOut = parts.reduce((s, p) => s + p.out, 0n);
     const useSplit = parts.length > 1 && Number(splitOut) > Number(single.out) * (1 + SPLIT_GAIN);
     const chosen = useSplit ? parts : [{ route: single, amt, out: single.out }];
     const total = chosen.reduce((s, p) => s + p.out, 0n);
     // spot (no size) for price impact, from the best route
-    const spot = single.hops.reduce((m, h) => { const i = h.pool.t[0] === h.from ? 0 : 1; return m * Number(h.pool.r[1 - i]) / Number(h.pool.r[i]) * (1 - h.pool.fee / 10000); }, 1);
+    const spot = single.hops.reduce((m, h) => { const i = h.pool.t[0] === h.from ? 0 : 1, rr = (base && base.get(h.pool.id)) || h.pool.r; return m * Number(rr[1 - i]) / Number(rr[i]) * (1 - h.pool.fee / 10000); }, 1);
     const ownAlone = cands.filter(r => r.hops.every(h => h.pool.venue === 'own'))[0];
     return { from, to, amt, parts: chosen, out: total, single: single.out, split: useSplit, spot, ownAlone: ownAlone ? ownAlone.out : 0n, route1: single };
   }
@@ -310,7 +315,7 @@
   }
 
   // one swap per venue run along a route; each route gets its own minimum
-  function segments(route, amtIn, minFinal) {
+  function segments(route, amtIn, minFinal, base) {
     const segs = [];
     for (const h of route.hops) {
       const last = segs[segs.length - 1];
@@ -318,36 +323,35 @@
       else segs.push({ venue: h.pool.venue, pool: h.pool, hops: [h], path: [h.from, h.to] });
     }
     const k = 10000n - A().slipBps(); let x = amtIn;
-    segs.forEach((sg, i) => { sg.amountIn = x; sg.expected = routeOut({ hops: sg.hops }, x); sg.minOut = i === segs.length - 1 ? minFinal : sg.expected * k / 10000n; x = sg.minOut; });
+    segs.forEach((sg, i) => { sg.amountIn = x; sg.expected = routeOut({ hops: sg.hops }, x, base); sg.minOut = i === segs.length - 1 ? minFinal : sg.expected * k / 10000n; x = sg.minOut; });
     return segs;
   }
-  async function doSwap() {
-    if (!(await A().ensureConnected())) return;
-    await A().loadPools(); liveCache.clear();
-    const amt = A().toRaw($('sIn').value, tok(FROM).dec);
-    const r = await quoteWithFee(FROM, TO, amt);
-    if (!r || !r.out) throw new Error('No route gives anything for this amount right now.');
+  // The operations for one quoted swap (r from quoteWithFee): the 0.1% fee transfer when it applies, then for each route
+  // an exact approve and a swap with its own minimum. base: the pool state this swap was priced on (a rebalance leg),
+  // so the minimums between two venues match the quote. Shared by the swap box and the rebalance page.
+  // The pool state a quoted swap leaves behind, segment by segment as the chain runs it: a segment after a venue
+  // switch gets only the previous segment's minimum (the rest stays in the wallet), so that is what moves its pools.
+  function plannedSegs(r, st) {
     const k = 10000n - A().slipBps();
-    const exec = A().fromRaw(r.out, tok(TO).dec) / A().fromRaw(amt, tok(FROM).dec), spot = r.spot * 10 ** (tok(FROM).dec - tok(TO).dec);
-    const impact = Math.max(0, (1 - exec / spot) * 100);
-    const unlisted = [FROM, TO, ...r.parts.flatMap(p => p.route.hops.map(h => h.to))].filter((v, i, a) => a.indexOf(v) === i).filter(id => !tok(id).listed);
-    const warns = [];
-    if (impact > 15) warns.push(`Price impact is ${A().fmt(impact, 1)}%: this trade is large for these pools and you'll get noticeably less than the market price.`);
-    if (unlisted.length) warns.push(`${unlisted.map(id => `${tok(id).sym} (${id})`).join(', ')} ${unlisted.length > 1 ? 'are' : 'is'} not on KoinDX's token list. Anyone can create a token with any name, and a token's own code runs during the swap. Only continue if you're sure of the address.`);
-    const ops = [], rows = [['You pay', `${fmtAmt(amt, FROM)} ${tok(FROM).sym}`]];
-    const koinC = new Contract({ id: KOIN, abi: TOKEN_ABI, provider: A().provider });
+    return r.parts.map(p => {
+      const segs = segments(p.route, p.amt, p.out * k / 10000n, st);
+      for (const sg of segs) applyRoute({ hops: sg.hops }, sg.amountIn, st);
+      return segs;
+    });
+  }
+  // k (the slippage factor) is always the user's own setting, never a caller's value: no caller can drop the minimums.
+  async function legOps(r, base) {
+    const ops = [], leftovers = [];
     if (r.fee) {
       // the fee: a plain transfer of 0.1% of what you pay, to the operator's bot wallet (KOIN stays KOIN; the bot
       // converts any other token to KOIN itself, later, so nothing about the fee can make this swap fail)
       A().addAbi(r.fee.token);
-      const fc = r.fee.token === KOIN ? koinC : new Contract({ id: r.fee.token, abi: TOKEN_ABI, provider: A().provider });
+      const fc = new Contract({ id: r.fee.token, abi: TOKEN_ABI, provider: A().provider });
       ops.push(await A().op(fc, 'transfer', { from: A().wallet, to: FEE_TO, value: r.fee.feeIn.toString() }));
     }
-    let leftovers = [];
-    for (const p of r.parts) {
-      const minP = p.out * k / 10000n;
-      rows.push([r.parts.length > 1 ? `${Math.round(Number(p.amt) / Number(amt) * 100)}% via` : 'Route', routeLabel(p.route).replace(/<[^>]+>/g, '')]);
-      const segs = segments(p.route, p.amt, minP);
+    // each route's segments are priced on the pool state the earlier routes (and legs, via base) left
+    const partSegs = plannedSegs(r, new Map(base || []));
+    for (const segs of partSegs) {
       for (const [si, sg] of segs.entries()) {
         const tin = sg.path[0];
         A().addAbi(tin);
@@ -362,6 +366,52 @@
         if (si < segs.length - 1 && sg.minOut < sg.expected) leftovers.push([sg.path[sg.path.length - 1], sg.expected - sg.minOut]);
       }
     }
+    return { ops, leftovers };
+  }
+
+  // Rebalance planning: one start token split into legs [{to, amt}], each priced AFTER the earlier legs' effect on the
+  // pools they share (a naive plan quotes each leg alone and then fails its minimum when sent). A leg whose target is
+  // the start token is kept, not swapped. Returns the legs with their quote and the pool state each was priced on.
+  // A plan is a snapshot: right before building and sending its operations, call fresh() and plan again (as doSwap
+  // re-quotes at send time), or the minimums reflect old prices.
+  async function planLegs(from, legs, opt = {}) {
+    const st = new Map(), out = [];
+    for (const leg of legs) {
+      if (typeof leg.amt !== 'bigint') throw new TypeError('planLegs: each leg amount must be a BigInt (raw units)');
+      if (leg.to === from || !(leg.amt > 0n)) { out.push({ ...leg, keep: leg.to === from, r: null }); continue; }
+      const before = new Map(st);
+      const r = await quoteWithFee(from, leg.to, leg.amt, { ...opt, base: before });
+      if (r && r.out) plannedSegs(r, st);
+      out.push({ ...leg, r: r && r.out ? r : null, base: before });
+    }
+    return out;
+  }
+  // The rebalance page uses the same engine as the swap box (one routing and transaction builder, not two).
+  // Read-only helpers plus the planner; sending still goes through AFP.review / AFP.send and the wallet.
+  window.AFPSwapEngine = {
+    planLegs: (from, legs, opt) => { buildPools(); return planLegs(from, legs, opt); },
+    legOps: (r, base) => legOps(r, base),
+    fresh: () => { liveCache.clear(); },
+    tok: id => tok(id), tokens: () => (buildPools(), [...TOK.values()]), reachable: id => (buildPools(), reachable(id)),
+    routeText: route => routeLabel(route).replace(/<[^>]+>/g, ''),
+  };
+
+  async function doSwap() {
+    if (!(await A().ensureConnected())) return;
+    await A().loadPools(); liveCache.clear();
+    const amt = A().toRaw($('sIn').value, tok(FROM).dec);
+    const r = await quoteWithFee(FROM, TO, amt);
+    if (!r || !r.out) throw new Error('No route gives anything for this amount right now.');
+    const k = 10000n - A().slipBps();
+    const exec = A().fromRaw(r.out, tok(TO).dec) / A().fromRaw(amt, tok(FROM).dec), spot = r.spot * 10 ** (tok(FROM).dec - tok(TO).dec);
+    const impact = Math.max(0, (1 - exec / spot) * 100);
+    const unlisted = [FROM, TO, ...r.parts.flatMap(p => p.route.hops.map(h => h.to))].filter((v, i, a) => a.indexOf(v) === i).filter(id => !tok(id).listed);
+    const warns = [];
+    if (impact > 15) warns.push(`Price impact is ${A().fmt(impact, 1)}%: this trade is large for these pools and you'll get noticeably less than the market price.`);
+    if (unlisted.length) warns.push(`${unlisted.map(id => `${tok(id).sym} (${id})`).join(', ')} ${unlisted.length > 1 ? 'are' : 'is'} not on KoinDX's token list. Anyone can create a token with any name, and a token's own code runs during the swap. Only continue if you're sure of the address.`);
+    const rows = [['You pay', `${fmtAmt(amt, FROM)} ${tok(FROM).sym}`]];
+    for (const p of r.parts) rows.push([r.parts.length > 1 ? `${Math.round(Number(p.amt) / Number(amt) * 100)}% via` : 'Route', routeLabel(p.route).replace(/<[^>]+>/g, '')]);
+    const { ops, leftovers } = await legOps(r);
     rows.push(['You get about', `${fmtAmt(r.out, TO)} ${tok(TO).sym}`], ['At least', `${fmtAmt(r.out * k / 10000n, TO)} ${tok(TO).sym}`, 'up']);
     // short values in the table; the why goes in the intro text above it (long values made the table unreadable)
     rows.push(['Aggregator fee', r.fee ? `${fmtAmt(r.fee.feeIn, r.fee.token)} ${tok(r.fee.token).sym} (0.1%)${r.fee.token !== KOIN && r.fee.koin ? ` ≈ ${fmtAmt(r.fee.koin, KOIN)} KOIN` : ''}` : 'Waived', r.fee ? '' : 'up']);
