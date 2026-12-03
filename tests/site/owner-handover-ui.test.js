@@ -38,6 +38,8 @@ test('only the proposed wallet sees the accept box; the owner sees the propose c
   const box = html.slice(html.indexOf('id="ownerBox"'), html.indexOf('id="hoAcceptBox"'));
   assert.ok(box.includes('id="hoPropose"'));
 });
-test('the proposed address is shown as text, never as HTML', () => {
+test('the proposed address is shown as text, never as HTML, and any pending value counts (Cancel stays usable)', () => {
   assert.match(js, /\$\('hoNow'\)\.textContent = /);
+  assert.match(js, /PENDING = \{ v3: true, addr: v \}/);
+  assert.match(js, /\$\('hoCancel'\)\.disabled = !PENDING\.addr/);
 });

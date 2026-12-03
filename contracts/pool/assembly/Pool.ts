@@ -388,6 +388,7 @@ export class Pool {
    * any announced upgrade is cancelled (the new owner sets them again if it wants them).
    * @external
    * @event pool.owner_event pool.owner_event
+   * @event pool.fee_settings_event pool.fee_settings
    * @event pool.upgrade_event pool.upgrade_event
    */
   accept_owner(): pool.empty_object {
