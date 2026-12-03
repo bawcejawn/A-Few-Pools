@@ -208,7 +208,7 @@
     // AB-030: right before EVERY transaction, the wallet must still be on Ethereum mainnet (it can switch network
     // while the user confirms an earlier step). Never switch for them here: stop and say so.
     if ((await eth('eth_chainId')) !== '0x1') throw new Error('MetaMask is no longer on Ethereum Mainnet. Nothing more was sent. Switch back to Ethereum Mainnet and press the button again.');
-    const hash = await eth('eth_sendTransaction', [{ from: ACC, to, data, value: hex(value) }]);
+    const hash = await eth('eth_sendTransaction', [{ from: ACC, to, data, value: hex(value), chainId: '0x1' }]);
     for (let i = 0; i < 180; i++) {
       const rc = await rpc('eth_getTransactionReceipt', [hash]).catch(() => null);
       if (rc) return { hash, ok: rc.status === '0x1' };
