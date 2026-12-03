@@ -1,0 +1,33 @@
+// AB-037 (+ the fee and exit changes shipped with the v3 contract): Terms 1.6 match what the code does.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const path = require('path');
+const root = path.join(__dirname, '..', '..');
+const terms = fs.readFileSync(path.join(root, 'terms.html'), 'utf8');
+const gate = fs.readFileSync(path.join(root, 'js', 'terms-gate.js'), 'utf8');
+
+test('the Terms page and the agree dialog carry the same version', () => {
+  const v = (gate.match(/const VERSION = '([\d.]+)'/) || [])[1];
+  assert.strictEqual(v, '1.6');
+  assert.match(terms, new RegExp('Version ' + v.replace('.', '\\.') + ' ·'));
+});
+test('the agree dialog no longer says the contract key can move pool tokens (v1 text)', () => {
+  assert.doesNotMatch(gate, /can replace its code and move the tokens it holds/);
+  assert.match(gate, /contract key can not move pool tokens directly/);
+});
+test('section 6 does not promise minutes between announcement and upload, and describes the emergency exit', () => {
+  assert.doesNotMatch(terms, /within minutes/);
+  assert.match(terms, /very next block/);
+  assert.match(terms, /Emergency exit/);
+  assert.match(terms, /claim that recorded amount later, to any address/);
+});
+test('7A: fees in pool tokens go into the pools, Ethereum fees are sent in the token paid with', () => {
+  assert.match(terms, /fees received in KOIN, vETH, vUSDT or vUSDC to A Few Pools\s+pools/);
+  assert.doesNotMatch(terms, /converts fees received in tokens other than KOIN into KOIN/);
+  assert.match(terms, /in the token you pay with \(ETH, USDT, USDC or vKOIN\)/);
+  assert.doesNotMatch(terms, /paid as ETH to the operator's address/);
+});
+test('the new text makes no return promise', () => {
+  assert.doesNotMatch(terms + gate, /\b(earn|earns|earning|yield|APY|guaranteed)\b/i);
+});

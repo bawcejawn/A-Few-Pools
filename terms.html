@@ -52,7 +52,7 @@
 <script src="js/app.js?v=202612012330"></script>
 <div class="doc">
 <h1>Terms of Use</h1>
-<p class="meta">Version 1.5 · Effective December 2, 2026 · Applies to the A Few Pools website and every page, dashboard and tool published with it</p>
+<p class="meta">Version 1.6 · Effective December 4, 2026 · Applies to the A Few Pools website and every page, dashboard and tool published with it</p>
 
 <div class="box">
 <p><b>The short version.</b> This website is only a window onto public smart contracts on the Koinos blockchain. It never holds your
@@ -125,12 +125,16 @@ pool is created; the operator can change this share at any time, but never above
 if a fee changes before your trade goes through.</li>
 <li>When you add liquidity you receive pool shares recorded in the contract. Only the account holding the shares can remove that liquidity.
 No pool function lets the operator's wallets withdraw your liquidity.</li>
+<li><b>Emergency exit.</b> If one token of a pool stops allowing transfers (for example, its issuer freezes it), you can still
+take out your share of the pool: an emergency withdrawal sends you the other token at once and records the frozen token as owed to you
+in the contract. You (and only you) can claim that recorded amount later, to any address you choose, once the token can move again.
+Whether it ever can is up to that token's issuer, not the operator. No contract function lets the operator use or withdraw amounts recorded for you (a code change, described below, could change that).</li>
 <li>The contract's code has been tested but <b>has not been independently audited</b>. It may contain errors that cause partial or total loss.</li>
 <li><b>The operator can replace the contract's code, with an on-chain announcement but no waiting period.</b> The contract refuses any transfer of pool
 tokens that its own code did not make, so the contract key cannot move pool funds directly. New code, however, can change how the pools work, including
 how funds can leave them. A code change needs both the operator's owner wallet (a public on-chain announcement) and the contract key (the upload). A 48-hour
 waiting period between the announcement and the upload is built into the contract but <b>is currently switched off</b>, so a code change can follow its
-announcement within minutes. The operator intends to switch the waiting period on when the contract is finished; once on, it can never be switched off,
+announcement in the very next block (a few seconds), and no alert reaches users before it. The operator intends to switch the waiting period on when the contract is finished; once on, it can never be switched off,
 and this section will be updated. Until then, the safety of every deposit depends on those two keys.</li>
 <li>Other smart contracts you reach through the Site (for example KoinDX, token contracts, bridges such as Vortex, and wallet software) are run by third parties.
 We do not control them and are not responsible for them; their own terms apply.</li>
@@ -152,7 +156,9 @@ pause trading and deposits (withdrawals always stay open), announce code changes
 <ul>
 <li><b>Pool fees.</b> Each A Few Pools pool charges the fee currently set in its contract (shown on the Site; at most 3%). The operator's share of each fee is set in the contract too (at most 20% of the fee); the rest stays in the pool for liquidity providers. KoinDX and other venues charge their own fees.</li>
 <li><b>Aggregator fee.</b> When you swap through the Site and <b>no part</b> of your swap goes through an A Few Pools pool (for example, the whole trade is routed through KoinDX), the Site adds an aggregator fee of <b>0.1% of the amount you pay</b>. If any part of the route uses an A Few Pools pool, there is no aggregator fee. Swaps on Ethereum never use an A Few Pools pool, so they always include the fee.</li>
-<li><b>How it's paid.</b> The aggregator fee is 0.1% of the amount of the token you pay with, calculated on the full amount of your swap, inside the same transaction as your swap; the remaining 99.9% is swapped. On Koinos it is sent as a plain transfer of that token to the operator's wallet <code>17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ</code>, and the operator converts fees received in tokens other than KOIN into KOIN afterwards, on its own and at its own cost and risk. On Ethereum (swaps made through Uniswap from the Site) it is paid as ETH to the operator's address <code>0xa7EDEaD00cA59C8Ef6c83Db9A328c5Af985B52Cb</code>: sent directly when you pay with ETH, or otherwise by swapping that 0.1% to ETH on Uniswap within your transaction. The operator uses these funds at its discretion, including buying VHP, providing liquidity and covering network costs.</li>
+<li><b>How it's paid.</b> The aggregator fee is 0.1% of the amount of the token you pay with, calculated on the full amount of your swap, inside the same transaction as your swap; the remaining 99.9% is swapped. On Koinos it is sent as a plain transfer of that token to the operator's wallet <code>17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ</code>, and, afterwards and on its own (at its own cost and risk), the operator adds fees received in KOIN, vETH, vUSDT or vUSDC to A Few Pools
+pools in those tokens as the operator's own liquidity (the operator holds the resulting pool shares like any other provider and may remove
+them), and converts fees received in other tokens into KOIN. On Ethereum (swaps made through Uniswap from the Site) it is sent to the operator's address <code>0xa7EDEaD00cA59C8Ef6c83Db9A328c5Af985B52Cb</code> in the token you pay with (ETH, USDT, USDC or vKOIN), inside your transaction. The operator uses these funds at its discretion, including buying VHP, providing liquidity and covering network costs.</li>
 <li><b>Always shown first.</b> Whether a fee applies, and how much, is shown in the swap box and on the review screen before your wallet asks you to sign. The fee is part of the transaction you sign and is not refundable once the transaction is on the blockchain.</li>
 <li>Calling the smart contracts directly, without the Site, never involves the aggregator fee.</li>
 </ul>
