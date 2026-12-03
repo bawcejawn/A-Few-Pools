@@ -130,6 +130,27 @@ async function main() {
   await waitFor(() => confirmed(t, /^Remove/), 90000, 'remove confirmation');
   await waitFor(() => t.w.KP.pools.find(x => x.A + '/' + x.B === t.$('lPool').value)?.mine === 0n, 30000, 'shares to clear');
   check('remove liquidity from the page returns all shares', true);
+  // AB-031: emergency exit (hold vUSDT), then claim the recorded vUSDT, both from the page
+  t.w.document.querySelector('.tabs button[data-t="add"]').click();
+  set(t.$('lA'), p.A === 'vETH' ? '0.001' : '30');
+  await waitFor(() => !t.$('lGo').disabled, 10000, 'add button (again)');
+  t.$('lGo').click();
+  await waitFor(() => t.w.KP.pools.find(x => x.A + '/' + x.B === t.$('lPool').value)?.mine > 0n, 90000, 'shares to show (again)');
+  t.w.document.querySelector('.tabs button[data-t="remove"]').click();
+  set(t.$('rPct'), '100');
+  set(t.$('rHold'), 'vUSDT');
+  const usdt0 = await balance(D.tokens.tUSDT, t.signer.address), eth0 = await balance(D.tokens.tETH, t.signer.address);
+  await waitFor(() => !t.$('rExit').disabled, 10000, 'exit button');
+  t.$('rExit').click();
+  await waitFor(() => confirmed(t, /^Emergency exit/), 90000, 'exit confirmation');
+  await waitFor(() => t.w.KP.pools.find(x => x.A + '/' + x.B === t.$('lPool').value)?.mine === 0n, 30000, 'shares to clear after exit');
+  check('emergency exit from the page pays vETH now and does not move vUSDT', (await balance(D.tokens.tETH, t.signer.address)) > eth0 && (await balance(D.tokens.tUSDT, t.signer.address)) === usdt0);
+  const balBtn = await waitFor(() => t.w.document.querySelector('#rClaimBody [data-claimbal="vUSDT"]'), 40000, 'recorded vUSDT row');
+  check('the page lists the recorded vUSDT', !t.$('rClaimBox').hidden && /vUSDT/.test(t.$('rClaimBody').textContent), t.$('rClaimBody').textContent);
+  balBtn.click();
+  await waitFor(() => confirmed(t, /^Claim recorded vUSDT/), 90000, 'claim confirmation');
+  check('claim from the page pays the recorded vUSDT to the wallet', (await balance(D.tokens.tUSDT, t.signer.address)) > usdt0);
+  await waitFor(() => t.$('rClaimBox').hidden, 40000, 'recorded list to clear');
   check('owner panel hidden for a trader', t.$('ownerBox').hidden);
   check('no page errors (trader)', !t.errors.length, t.errors.slice(0, 3));
   t.close();

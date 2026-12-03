@@ -107,4 +107,41 @@ describe("RT-SAB traplock: a trapped call must not leave the global lock set", (
     const lockAfter = new Pool().lock.get()!.value;
     expect(lockAfter).toBe(0, "RT-SAB-traplock: remove_liquidity trap left the global reentrancy lock set");
   });
+
+  // AB-008 (rest): the zero-amount and zero-share refusals also happen before the lock is taken
+  it("rt-sab-traplock swap with amount_in 0 leaves the lock at 0", () => {
+    const p = setup(100);
+    seed(p, 100 * E8, 300000 * E8);
+    expect(() => {
+      const p2 = new Pool();
+      authorize([OTHER]);
+      okCalls(2);
+      p2.swap(new pool.swap_arguments(OTHER, VETH, VUSDT, 0, 0, new Uint8Array(0)));
+    }).toThrow("a zero swap must be refused");
+    expect(new Pool().lock.get()!.value).toBe(0, "AB-008: a zero swap left the lock set");
+  });
+
+  it("rt-sab-traplock swap_exact_out with amount_out 0 leaves the lock at 0", () => {
+    const p = setup(100);
+    seed(p, 100 * E8, 300000 * E8);
+    expect(() => {
+      const p2 = new Pool();
+      authorize([OTHER]);
+      okCalls(2);
+      p2.swap_exact_out(new pool.swap_exact_out_arguments(OTHER, VETH, VUSDT, 0, 10 * E8, new Uint8Array(0)));
+    }).toThrow("a zero exact-out swap must be refused");
+    expect(new Pool().lock.get()!.value).toBe(0, "AB-008: a zero exact-out swap left the lock set");
+  });
+
+  it("rt-sab-traplock remove_liquidity with 0 shares leaves the lock at 0", () => {
+    const p = setup(100);
+    seed(p, 100 * E8, 300000 * E8);
+    expect(() => {
+      const p2 = new Pool();
+      authorize([OWNER]);
+      okCalls(2);
+      p2.remove_liquidity(new pool.remove_liquidity_arguments(OWNER, VETH, VUSDT, 0, 0, 0));
+    }).toThrow("removing 0 shares must be refused");
+    expect(new Pool().lock.get()!.value).toBe(0, "AB-008: a zero-share removal left the lock set");
+  });
 });
