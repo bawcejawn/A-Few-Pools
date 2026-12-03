@@ -8,7 +8,8 @@ const path = require('path');
 const { makeChain, loadSigner, ADDR, LoopCore, isOwn, ownParts, TRANSPORT } = require('./chain');
 const { Serializer, utils } = require('koilib');
 // Step 2: loops may also start from these (profit stays in that token, building balances for liquidity adds).
-// vUSDT and vUSDC count 1:1 as one token for closing a loop (both 8 decimals).
+// vUSDT and vUSDC count 1:1 as one token for closing a loop (both 8 decimals), only while their KoinDX prices stay
+// inside loops.pegBandPct (pegEquiv).
 const VETH = '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG', VUSDT = '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh', VUSDC = '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj';
 const SYMS = { [VETH]: 'vETH', [VUSDT]: 'vUSDT', [VUSDC]: 'vUSDC', '17t977jJZ7DYKPQsjqtStbpvmde1DditXW': 'UP', koin: 'KOIN', vhp: 'VHP' };
 // names learned from the KoinDX token list / pairs API (only plain short symbols are kept: they go into the log)
@@ -222,6 +223,28 @@ class Bot {
     (this.cfg.loops.pegged ?? [[VUSDT, VUSDC]]).forEach((g, i) => g.forEach(t => m.set(t, i)));
     return m;
   }
+  // The 1:1 groups that hold right now: a group counts only while KoinDX's own prices for all its tokens are known
+  // and within loops.pegBandPct (default 1%) of each other. If one stablecoin loses its peg (or a price is missing),
+  // loops must end in the token they started from, so the bot never keeps buying the weaker one as if it were equal.
+  pegEquiv(pairs) {
+    const band = Number(this.cfg.loops.pegBandPct ?? 1) / 100;
+    const best = new Map();
+    for (const p of pairs || []) for (const [id, r] of [[p.t0, p.r0], [p.t1, p.r1]]) {
+      if (!(r > 0) || !(p.usd > 0)) continue;
+      const cur = best.get(id);
+      if (!cur || p.usd > cur.usd) best.set(id, { usd: p.usd, price: p.usd / 2 / r });
+    }
+    const all = this.loopEquiv(), m = new Map(), broken = [];
+    const groups = new Map(); for (const [t, i] of all) groups.set(i, [...(groups.get(i) || []), t]);
+    for (const [i, g] of groups) {
+      const ps = g.map(t => (best.get(t) || {}).price);
+      const ok = Number.isFinite(band) && band >= 0 && ps.every(x => x > 0) && Math.max(...ps) / Math.min(...ps) - 1 <= band;
+      if (ok) g.forEach(t => m.set(t, i)); else broken.push(g.map(symOf).join('/') + (ps.every(x => x > 0) ? ` ${((Math.max(...ps) / Math.min(...ps) - 1) * 100).toFixed(2)}% apart` : ' (no price)'));
+    }
+    if (broken.length) this.logEvery('peg-broken', 3600e3, `peg check: ${broken.join(', ')} is outside the ${(band * 100).toFixed(2)}% band on KoinDX; those loops must end in the token they start from`);
+    return m;
+  }
+  static pegHolds(equiv, l) { return !l.end || l.end === l.start || (equiv && equiv.has(l.start) && equiv.get(l.start) === equiv.get(l.end)); }
   // a token amount's worth in KOIN (raw units), from the price book; 0 if unknown
   async koinValue(token, amt) {
     if (token === 'koin') return amt;
@@ -460,7 +483,7 @@ class Bot {
       if (due) {
         this.lastLoopScan = Date.now();
         const [koindx, listed] = await Promise.all([fetchPairs(), fetchListed()]);
-        this.scan = { koindx, listed };
+        this.scan = { koindx, listed, peg: this.pegEquiv(koindx) };
         this.cycles = null;
       }
     }
@@ -479,7 +502,7 @@ class Bot {
     const allow = id => unlistedOk || known(id);
     if (!this.cycles) {
       // fast: loops within 0.5% of paying by the (slightly stale) API numbers; slow: only ones that pay now
-      const found = LoopCore.findLoops([...koindx, ...own], this.loopStarts(), { equiv: this.loopEquiv(), maxHops: c.maxHops ?? 5, revisit: c.revisitTokens !== false, minEdge: fast ? (c.nearEdge ?? 0.995) : (c.minCandidateEdge ?? 1.0001), minUsd: c.minPoolUsd, allowToken: allow });
+      const found = LoopCore.findLoops([...koindx, ...own], this.loopStarts(), { equiv: this.scan.peg || new Map(), maxHops: c.maxHops ?? 5, revisit: c.revisitTokens !== false, minEdge: fast ? (c.nearEdge ?? 0.995) : (c.minCandidateEdge ?? 1.0001), minUsd: c.minPoolUsd, allowToken: allow });
       // the best loops for EACH starting token: KOIN loops used to fill every slot, so UP loops were never watched
       const per = fast ? (c.watchLoops ?? 60) : 12;
       const byStart = {};
@@ -501,6 +524,8 @@ class Bot {
     for (const { l } of cands) {
       // a loop the chain just refused is parked for a while, so the next-best loop gets its turn
       if ((this.badLoops.get(Bot.loopKey(l)) || 0) > Date.now()) continue;
+      // a loop that ends in its pegged partner runs only while that peg holds (checked with every scan)
+      if (!Bot.pegHolds(this.scan.peg, l)) continue;
       const hops = [], reals = [];
       for (const e of l.edges) {
         const real = await realRes(e.p.id);
