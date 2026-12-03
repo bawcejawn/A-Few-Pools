@@ -206,7 +206,7 @@ function makeChain(rpcUrls, verifyUrls = []) {
         }
         if (meta) break;
       }
-      const hex = h => (!h ? '' : /^0x/i.test(String(h)) ? String(h).slice(2) : Buffer.from(String(h).replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('hex')).toLowerCase().replace(/^1220/, '');
+      const hex = h => (!h ? '' : /^0x/i.test(String(h)) ? String(h).slice(2) : /^(1220)?[0-9a-f]{64}$/i.test(String(h)) ? String(h) : Buffer.from(String(h).replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('hex')).toLowerCase().replace(/^1220/, '');
       return {
         announcedAt: String((u && u.announced_at) || '0'), allowedFrom: String((u && u.allowed_from) || '0'), allowedUntil: String((u && u.allowed_until) || '0'),
         hash: meta ? hex(meta.hash) : '',
@@ -221,7 +221,8 @@ function makeChain(rpcUrls, verifyUrls = []) {
       if (seq == null) {
         const r = await hist.call('account_history.get_account_history', { address: contract, limit: 1, ascending: false, irreversible: false });
         const v = ((r && r.values) || [])[0];
-        return { events: [], next: v ? Number(v.seq_num || 0) + 1 : 0 };
+        // no answer: keep 'unknown' (null) so the next check doesn't replay the whole history as new alerts
+        return { events: [], next: v ? Number(v.seq_num || 0) + 1 : null };
       }
       const events = []; let next = seq;
       for (let page = 0; page < 10; page++) {
