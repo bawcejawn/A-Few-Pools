@@ -118,6 +118,11 @@ svg.spark{width:100%;height:120px;display:block}
 </section>
 
 <section class="sec">
+  <div class="secHead"><h2>Recent trades</h2><p>The bot's last trades, read straight from the blockchain (newest first). A loop ends with at least what it started with; vUSDT and vUSDC count 1:1.</p></div>
+  <div class="panel"><div class="resWrap"><table class="resT" id="trades" aria-label="Recent bot trades"></table></div><p class="small" id="tradesNote" style="margin:8px 0 0">Loading…</p></div>
+</section>
+
+<section class="sec">
   <div class="secHead"><h2>Bot KOIN balance</h2><p>From the last ~8 days of reports. Refills show as jumps up; VHP buys as steps down.</p></div>
   <div class="panel"><svg class="spark" id="spark" viewBox="0 0 600 120" preserveAspectRatio="none" role="img" aria-label="Bot KOIN balance over time"></svg><p class="small" id="sparkNote"></p></div>
 </section>
@@ -131,6 +136,7 @@ svg.spark{width:100%;height:120px;display:block}
 <script src="js/pools-config.js?v=202612011300"></script>
 <script src="vendor/qrcode-generator-1.4.4.js"></script>
 <script src="js/terms-gate.js?v=202612031500"></script>
-<script src="js/dashboard.js?v=202612030700"></script>
+<script src="js/bottrades.js?v=202612031700"></script>
+<script src="js/dashboard.js?v=202612031700"></script>
 </body>
 </html>

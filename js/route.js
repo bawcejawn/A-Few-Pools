@@ -132,8 +132,10 @@
       const k = spot0(KOIN, KT.vUSDT) || 0.015;
       em = { pools: [], price: { ETH: spot0(KT.vETH, KT.vUSDT) || spot0(KT.vETH, KOIN) * k || 2000, USDT: 1, USDC: 1, vKOIN: k } };
     }
-    // USD prices on Koinos from the deepest KOIN/vUSDT pool (vUSDT counted at $1)
-    const deepest = kp.filter(p => (p.a === KOIN && p.b === KT.vUSDT) || (p.b === KOIN && p.a === KT.vUSDT)).sort((x, y) => y.usd - x.usd)[0];
+    // USD prices on Koinos from the deepest KOIN/vUSDT or KOIN/vUSDC pool (stablecoins counted at $1): since
+    // 2026-12-03 the KoinDX KOIN/vUSDT pool is nearly empty, so it alone can't be trusted for KOIN's price
+    const stable = t => t === KT.vUSDT || t === KT.vUSDC;
+    const deepest = kp.filter(p => (p.a === KOIN && stable(p.b)) || (p.b === KOIN && stable(p.a))).sort((x, y) => y.usd - x.usd)[0];
     const koinUsd = deepest ? (deepest.a === KOIN ? deepest.rb / deepest.ra : deepest.ra / deepest.rb) : em.price.vKOIN;
     const spot = (x, y) => { const p = kp.filter(q => (q.a === x && q.b === y) || (q.a === y && q.b === x)).sort((m, n) => n.usd - m.usd)[0]; return p ? (p.a === x ? p.rb / p.ra : p.ra / p.rb) : 0; };
     const price = {

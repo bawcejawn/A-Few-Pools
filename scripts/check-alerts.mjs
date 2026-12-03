@@ -5,7 +5,9 @@
 // Anti-spam: one open issue per type, a cooldown per type after it closes, and a daily cap across all types.
 import { appendFileSync } from 'node:fs';
 await import('../js/loopcore.js');
+await import('../js/koinprice.js');
 const LoopCore = globalThis.LoopCore;
+const KoinPrice = globalThis.KoinPrice;
 import * as XG from './xchain-gap.mjs';
 
 const env = (k, d) => parseFloat(process.env[k] || d);
@@ -22,7 +24,6 @@ const TOKEN = process.env.GH_TOKEN;
 const NOTIFY = process.env.NOTIFY_USER || REPO.split('/')[0];
 const PAGE = `https://${REPO.split('/')[0]}.github.io/${REPO.split('/')[1]}/`;
 const VHP_PAIR = '1NqLghiFRwkXZR7NBFHHiCJkF5gLHyJap1';
-const USDT_POOL = '1E8AjPZxKLJGFouXtNNkPcYxAgsTh4AUTN';
 const f = (x, d = 2) => (+x).toLocaleString('en-US', { maximumFractionDigits: d, minimumFractionDigits: d });
 
 async function retry(fn, n = 3) {
@@ -157,8 +158,11 @@ async function checkLoops() {
 // Uses prices you could really trade at (scripts/xchain-gap.mjs): Ethereum pools are checked with Uniswap's quoters,
 // so a one-sided pool (alert #30) no longer raises a false gap.
 async function checkXchain() {
-  const ur = await reserves(USDT_POOL);
-  const native = Number(ur.b) / Number(ur.a);
+  // native KOIN price from the deepest KoinDX KOIN/stablecoin pool: one near-empty pool (KOIN/vUSDT since
+  // 2026-12-03) would otherwise raise a false gap on any small trade
+  const src = await KoinPrice.read(rpc);
+  if (!src) throw new Error('no KOIN/stablecoin pool could be read');
+  const native = src.price;
   const pools = { eth: ['0xd833a3afa936ca389966a9ed3a3d9abf7ec45c11b0d575aaaf6ca4d354687da6', '0xe447e81e2d7e7ca63a25ac0ee9de835dc6aae79a', '0xf3fb8ddbfb8845eb5caf0c7951a7bfc31826f6569ed4408a4d249b4de01b4fb4'], base: ['0x67e2b4bf9917e1ab76bff55dbe125d27858c04bfe77da71b8721d526059859c3'], solana: ['2kbZSkxa3M7VAWMnZDqBNarkFFBYUyskeavXnq1oK3gT'] };
   const names = { eth: 'Ethereum', base: 'Base', solana: 'Solana' };
   const all = [];
