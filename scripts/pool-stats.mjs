@@ -22,7 +22,7 @@ const PAIRS = [...cfgText.matchAll(/\['(\w+)', '(\w+)'\]/g)].map(m => [m[1], m[2
 async function rpc(method, params) {
   for (const url of [RPC, 'https://api.koinosblocks.com']) {
     try {
-      const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
+      const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(30e3) });
       const j = await r.json();
       if (j.error) throw new Error(j.error.message);
       return j.result;
@@ -182,6 +182,21 @@ if (pools) appendLine(path.join(DIR, 'pools.jsonl'), { at, pools });
 const kp = await koindxPairs();
 appendLine(path.join(DIR, 'koindx.jsonl'), { at, pairs: kp.map(p => ({ id: p.id, vol: p.vol, usd: p.usd, tx: p.tx })) }, 60);
 console.log(`snapshot: ${pools ? pools.length : 0} own pools, ${kp.length} KoinDX pairs`);
+// "This week on Koinos" (market.html): the whole chain since the last run, plus the Koinos Fund proposals.
+// Never stops the snapshot above: any failure just leaves yesterday's file.
+try {
+  const { updateKoinosWeek, FUND } = await import('./koinos-week.mjs');
+  const file = path.join(DIR, 'koinos-week.json');
+  let prev = null; try { prev = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { /* first run */ }
+  const known = { [FUND]: 'Koinos Fund' };
+  for (const p of kp) known[p.id] = `KoinDX ${p.s0 === 'koin' ? 'KOIN' : p.s0}/${p.s1 === 'koin' ? 'KOIN' : p.s1} pool`;
+  const off = fs.readFileSync('js/official-tokens.js', 'utf8');
+  for (const m of off.matchAll(/\{ sym: '([^']+)', name: '[^']*', id: '([1-9A-HJ-NP-Za-km-z]{25,35})'/g)) known[m[2]] = m[1];
+  for (const m of off.matchAll(/\{ net: 'koinos', name: '([^']+)', id: '([^']+)'/g)) known[m[2]] = m[1];
+  if (CONTRACT) known[CONTRACT] = 'A Few Pools pool';
+  const week = await updateKoinosWeek({ rpc, state: prev, known, log: console.log });
+  fs.writeFileSync(file, JSON.stringify(week) + '\n');
+} catch (e) { console.log('koinos week skipped: ' + e.message); }
 if (process.env.SCOUT === '1') {
   const body = (await scout(kp)) + '\n' + (await upPlanner(kp));
   await postIssue(`Pair scout ${at.slice(0, 10)}`, body);

@@ -31,7 +31,7 @@ Lane tags say which chat/lane should do it: [COORD] coordinator, [SEC] security 
 - [ ] F24 [SITE] Guided first swap.
 - [ ] F28 [SITE] Learn pages (KOIN, VHP, pools, mana).
 - [ ] F9 [SITE] "Max size under 1% impact" line in the swap box (small version).
-- [ ] F34 [SITE] Weekly market note page (existing data, no new GitHub runs).
+- [x] F34 [SITE] Weekly market note page (existing data, no new GitHub runs). Reworked 2026-12-03 to cover all of Koinos (Carl).
 - Phase 2 (RED): F13 remove liquidity to one token, F7 rebalance engine, F6 pay-me links. Phase 3 after v3: F8 dust swap, F3 Base tab, F2 swap box.
 
 ## Ideas (anything noticed mid-task goes here; not yet approved work)
