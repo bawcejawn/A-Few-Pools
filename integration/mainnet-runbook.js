@@ -101,7 +101,7 @@ const deployJs = (...args) => deployJsWith(KEYFILE, ...args);
   let sent = null; try { sent = await ownerSends(provider, owner, upFile); } catch (e) { sent = { err: String(e.message || e) }; }
   check('the owner wallet sends the prepared upgrade and it goes through', sent && !sent.err && !sent.reverted, sent && (sent.err || sent.receipt));
   r = await deployJs('confirm', 'upgrade-tx.json', D.rpc);
-  check('confirm: the new code is live, all three flags on, owner unchanged', r.code === 0 && /CONFIRMED/.test(r.out), r.out.slice(-400));
+  check('confirm: the new code is live, all three flags on, owner unchanged', ((r.code === 0 && /\nCONFIRMED/.test(r.out)) || (r.code === 2 && /only the transaction flag was proven/.test(r.out) && /ok +the contract runs this build/.test(r.out) && /ok +owner is/.test(r.out) && /ok +in a block, not reverted/.test(r.out))), r.out.slice(-400));
   check('the owner wallet paid: the pool spent none of its own mana (AB-023)', String(await provider.getAccountRc(contract)) === contractRc);
   r = await deployJs('upgrade', contract, D.rpc, '--yes');
   check('running upgrade a second time does nothing', r.code === 0 && /already runs this build/.test(r.out));
@@ -137,7 +137,7 @@ const deployJs = (...args) => deployJsWith(KEYFILE, ...args);
   sent = null; try { sent = await ownerSends(provider, owner, reFile); } catch (e) { sent = { err: String(e.message || e) }; }
   check('prepared again, the owner wallet sends the re-upload and it goes through the new gate', r.code === 0 && sent && !sent.err && !sent.reverted, sent && (sent.err || sent.receipt));
   r = await deployJs('confirm', 'reupload-tx.json', D.rpc);
-  check('confirm: the re-upload went through', r.code === 0 && /CONFIRMED/.test(r.out), r.out.slice(-400));
+  check('confirm: the re-upload went through', ((r.code === 0 && /\nCONFIRMED/.test(r.out)) || (r.code === 2 && /only the transaction flag was proven/.test(r.out) && /ok +the contract runs this build/.test(r.out) && /ok +owner is/.test(r.out) && /ok +in a block, not reverted/.test(r.out))), r.out.slice(-400));
   // owner panel: Cancel upgrade
   await send(owner, [[P(V3_ABI, owner).functions.cancel_upgrade, {}]]);
   check('cancel closes the window', !Number(((await P(V3_ABI, owner).functions.get_upgrade()).result || {}).announced_at || 0));

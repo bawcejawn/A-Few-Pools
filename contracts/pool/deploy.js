@@ -2,7 +2,7 @@
 //   node deploy.js keygen                      -> makes pool-contract.key (keep it on your USB afterwards)
 //   node deploy.js deploy <ownerAddress> <rpc> -> prepares ONE transaction for a brand-new contract: upload this build,
 //                                                 initialize(owner), upload again with all three permission flags on.
-//                                                 The owner wallet pays and sends it (owner panel), then: confirm
+//                                                 The owner wallet pays, signs and sends it (not via the owner panel), then: confirm
 //   node deploy.js verify <contractAddress> [rpc] -> READ-ONLY: compares the chain's code and permission flags with build/
 //   node deploy.js preflight <contractAddress> [rpc] -> READ-ONLY, before the upgrade: live code, owner, the contract's
 //                                                 tokens against the pools' books, and the owner wallet's mana
@@ -99,8 +99,8 @@ async function prepareFile(provider, signer, owner, ops, rcLimit, info) {
   paid by (owner)   ${owner}
   code fingerprint  ${info.wasm_sha256}
   transaction id    ${t.id}
-It is signed by the contract key only. It does nothing until the owner wallet signs and sends it from the owner panel
-on the pools page ("Send prepared upgrade"). If the owner wallet sends any other transaction first, this file goes
+It is signed by the contract key only. It does nothing until the owner wallet signs and sends it${info.what === 'deploy' ? '' : ` from the owner panel
+on the pools page ("Send prepared upgrade")`}. If the owner wallet sends any other transaction first, this file goes
 stale (the chain refuses it, nothing happens): just run this command again.`);
   return file;
 }
@@ -153,7 +153,8 @@ async function main() {
     (await c.deploy({ abi: JSON.stringify(ABI), authorizesCallContract: true, authorizesTransactionApplication: true, authorizesUploadContract: true, onlyOperation: true })).operation,
   ];
   const file = await prepareFile(provider, signer, owner, ops, limitFor(m), { what: 'deploy', contract: signer.address, rpc, wasm_sha256: sha256(bytecode) });
-  console.log(`\nNext: send it from the owner wallet, then check it:  node deploy.js confirm ${path.basename(file)} ${rpc}`);
+  console.log(`\nNext: the owner wallet signs and sends it. The owner panel's "Send prepared upgrade" only takes upgrades of the
+live pool, so for a brand-new contract ask Claude for the steps. Then check it:  node deploy.js confirm ${path.basename(file)} ${rpc}`);
 }
 // true if the chain refuses, before running it, a transaction paid with the pool's own mana. The operation inside is an
 // owner-only call the contract key can't make anyway (set_paused false), so even if it were accepted it would only revert.
@@ -414,16 +415,17 @@ async function confirm(file, rpc) {
   if (v.live) flags = v.live === f.wasm_sha256 && allFlags(v.meta);
   else { // this node can't show flags: prove the transaction-application flag by behaviour (needs the contract key)
     let key = null; try { key = loadKey(provider, f.contract); } catch (e) {}
-    flags = key && code === 'new' ? await poolCannotPay(provider, new Contract({ id: f.contract, abi: ABI, provider, signer: key })) : null;
+    // only the transaction-application flag is proven this way, so the result stays 'partial' (never a full CONFIRMED)
+    flags = key && code === 'new' ? ((await poolCannotPay(provider, new Contract({ id: f.contract, abi: ABI, provider, signer: key }))) ? 'partial' : false) : null;
   }
   const codeOk = code === 'new' && f.wasm_sha256 === v.local;
   console.log(`${codeOk ? 'ok  ' : 'FAIL'}  the contract runs this build`);
-  console.log(`${flags ? 'ok  ' : flags === null ? '??  ' : 'FAIL'}  all three permission flags on${flags === null ? ' (this node cannot show them: run confirm again with https://api.koinos.io)' : ''}`);
+  console.log(flags === true ? 'ok    all three permission flags on' : flags === false ? 'FAIL  the permission flags are not all on' : flags === 'partial' ? '??    this node cannot show the flags: only the transaction flag was proven (the chain refused a pool-paid transaction). Run confirm again with https://api.koinos.io' : '??    this node cannot show the flags. Run confirm again with https://api.koinos.io');
   console.log(`${owner === f.owner ? 'ok  ' : 'FAIL'}  owner is ${owner || '(none)'}${owner === f.owner ? '' : `, expected ${f.owner}`}`);
   // a re-upload does not change the code, so only the chain's record of the transaction proves it went through
   const sent = found === true || (f.what !== 'reupload' && found === null);
-  if (codeOk && flags && owner === f.owner && sent) console.log(`\nCONFIRMED  the ${f.what} went through: this build is live at ${f.contract}, all three flags on, owner ${f.owner}.${f.what === 'deploy' ? '' : '\nNow press "Cancel upgrade" in the owner panel.'}`);
-  else if (codeOk && owner === f.owner && (flags === null || !sent)) { console.log('\nINCONCLUSIVE  see the lines above. Send Claude this output.'); process.exitCode = 2; }
+  if (codeOk && flags === true && owner === f.owner && sent) console.log(`\nCONFIRMED  the ${f.what} went through: this build is live at ${f.contract}, all three flags on, owner ${f.owner}.${f.what === 'deploy' ? '' : '\nNow press "Cancel upgrade" in the owner panel.'}`);
+  else if (codeOk && owner === f.owner && flags !== false) { console.log('\nINCONCLUSIVE  see the lines above. Send Claude this output.'); process.exitCode = 2; }
   else { console.log('\nNOT CONFIRMED  see the lines above. Send Claude this output.'); process.exitCode = 1; }
 }
 

@@ -229,7 +229,7 @@ async function main() {
     let sent = null; try { sent = await ownerSends(provider, owner, file); } catch (e) { sent = { err: String(e.message || e) }; }
     check('the owner wallet signs and sends it (as the owner panel does) and it goes through', sent && !sent.err && !sent.reverted, sent && (sent.err || sent.receipt));
     const r2 = await run(['confirm', 'deploy-tx.json', RPC]);
-    check('deploy.js confirm: this build, all three permission flags on, owned by the owner', r2.code === 0 && /CONFIRMED/.test(r2.out), r2.out.replace(/\s+/g, ' ').slice(-400));
+    check('deploy.js confirm: this build, all three permission flags on, owned by the owner', ((r2.code === 0 && /\nCONFIRMED/.test(r2.out)) || (r2.code === 2 && /only the transaction flag was proven/.test(r2.out) && /ok +the contract runs this build/.test(r2.out) && /ok +owner is/.test(r2.out) && /ok +in a block, not reverted/.test(r2.out))), r2.out.replace(/\s+/g, ' ').slice(-400));
     let meta = {}; try { meta = (await provider.invokeGetContractMetadata(addr)).value || {}; } catch (e) {}
     // this local node cannot show flags (confirm then proves them by behaviour: the chain refuses a transaction the
     // pool would pay for); where the node can, check them directly too
