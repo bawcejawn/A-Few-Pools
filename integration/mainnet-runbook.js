@@ -110,6 +110,18 @@ const deployJs = (...args) => deployJsWith(KEYFILE, ...args);
   check('send refuses a file without the owner signature', r.code !== 0 && /no valid signature from the owner/.test(r.out) && !(await isV3()), r.out.slice(-300));
   r = await deployJs('send', tampered('t3.json', f => { f.contract = trader.address; }), D.rpc);
   check('send refuses a file for another contract (key does not match)', r.code !== 0 && /Nothing was sent/.test(r.out) && !(await isV3()), r.out.slice(-300));
+  // files the owner wallet really signed (the id matches) but that are not exactly this build's upload: refused
+  const ownerSigned = async (name, edit, header = {}) => {
+    const f = JSON.parse(fs.readFileSync(km.out, 'utf8')); const ops = JSON.parse(JSON.stringify(f.transaction.operations)); edit(ops, f);
+    const t = await Transaction.prepareTransaction({ header: { ...f.transaction.header, ...header }, operations: ops }); t.signatures = []; await owner.signTransaction(t);
+    const p = path.join(tmp, name); fs.writeFileSync(p, JSON.stringify({ ...f, transaction: JSON.parse(JSON.stringify(t)) })); return p;
+  };
+  const refused = async (what, p, re) => { const x = await deployJs('send', p, D.rpc); check('send refuses ' + what, x.code !== 0 && re.test(x.out) && /Nothing was sent/.test(x.out) && !(await isV3()), x.out.slice(-300)); };
+  await refused('another abi text (signed by the owner)', await ownerSigned('t4.json', o => { o[0].upload_contract.abi = '{"x":1}'; }), /not exactly the upload/);
+  await refused('bytecode text with padding in the middle', await ownerSigned('t5.json', o => { const b = o[0].upload_contract.bytecode, pad = '='.repeat((4 - b.length % 4) % 4); o[0].upload_contract.bytecode = b + (pad || 'QQ==') + 'QUJD'; }), /not exactly the upload/);
+  await refused('an extra operation field', await ownerSigned('t6.json', o => { o[0].call_contract = { contract_id: contract, entry_point: 1, args: '' }; }), /not exactly the upload/);
+  await refused('a mana limit far too low for the upload', await ownerSigned('t7.json', () => {}, { rc_limit: '1000' }), /too low for this upload/);
+  await refused('a stale nonce', await ownerSigned('t8.json', () => {}, { nonce: 'KAE=' }), /out of date/);
   r = await deployJs('send', km.out, D.rpc);
   check('deploy.js send adds the contract key signature and the upgrade goes through', r.code === 0 && /\nSent\./.test(r.out) && (await isV3()), r.out.slice(-400));
   r = await deployJs('confirm', km.out, D.rpc);
