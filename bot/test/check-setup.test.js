@@ -54,3 +54,18 @@ test('check-setup: a partial loops.alsoStart gets the missing v-tokens; [] (off 
   assert.deepStrictEqual(run([]), [], 'off on purpose stays off');
   assert.strictEqual(run(null), null, 'null = default (on), no crash');
 });
+
+test('check-setup --apply never writes where money or control goes (pool contract, LP-share wallet, GitHub repo); it only reports them', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kcbot-setup-'));
+  const bot = path.join(root, 'bot'); fs.mkdirSync(path.join(bot, 'src'), { recursive: true });
+  fs.copyFileSync(path.join(__dirname, '..', 'src', 'check-setup.js'), path.join(bot, 'src', 'check-setup.js'));
+  fs.writeFileSync(path.join(bot, 'config.json'), JSON.stringify({ vhp: {}, loops: {}, fees: { liquidityWallet: '1MyOwnWalletxxxxxxxxxxxxxxxxxxxxx' }, ownPools: {}, github: {} }));
+  const out = execFileSync(process.execPath, [path.join(bot, 'src', 'check-setup.js'), '--apply'], { encoding: 'utf8' });
+  const c = JSON.parse(fs.readFileSync(path.join(bot, 'config.json'), 'utf8'));
+  assert.strictEqual(c.fees.liquidityWallet, '1MyOwnWalletxxxxxxxxxxxxxxxxxxxxx', 'LP-share wallet untouched');
+  assert.strictEqual(c.ownPools.contract, undefined, 'pool contract not written');
+  assert.strictEqual(c.github.repo, undefined, 'GitHub repo not written');
+  assert.match(out, /TODO {2}Reinvested LP shares go to: is "1MyOwnWallet[x]+", expected .* Not changed automatically/);
+  assert.strictEqual(c.vhp.minEdgePct, 1, 'ordinary settings are still applied');
+  fs.rmSync(root, { recursive: true, force: true });
+});
