@@ -54,12 +54,21 @@ test('the transaction: remove with its minimums, approve exactly the swapped amo
   assert.match(f, /op\(token\(other\), 'approve', \{ owner: W\.address, spender: CONTRACT, value: s\.sIn\.toString\(\) \}\)/);
   assert.match(f, /op\(pool, 'swap', \{ from: W\.address, token_in: T\[other\]\.id, token_out: T\[to\]\.id, amount_in: s\.sIn\.toString\(\), min_out: s\.swapMin\.toString\(\) \}\)/);
   assert.match(f, /if \(!s\.shares \|\| !s\.sIn \|\| !s\.swapMin\) throw/);
-  assert.match(fnOf('doRemove'), /if \(s && s\.to\) return doZapOut\(s\);/);
+  assert.match(fnOf('doRemove'), /if \(s && s\.to\) return doZapOut\(\);/);
+  assert.ok(f.indexOf('await loadPools()') < f.indexOf('remState()') && f.indexOf('remState()') < iRev, 'fresh reserves, then the state, then the review');
 });
 
 test('the page: a "You receive" choice under Remove, its options escaped', () => {
   const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
   assert.match(html, /<select id="rTo"><option value="">Both tokens<\/option><\/select>/);
-  assert.match(js, /<option value="\$\{esc\(s\.p\.A\)\}">Only \$\{esc\(s\.p\.A\)\}<\/option>/);
+  assert.match(js, /<option value="\$\{esc\(p0\.A\)\}">Only \$\{esc\(p0\.A\)\}<\/option>/);
   assert.match(js, /\$\('rTo'\)\.onchange = renderRem;/);
+});
+
+test('the choice is rebuilt for the chosen pool before anything is worked out (the screen never shows another pool\'s choice)', () => {
+  const r = js.slice(js.indexOf('  function renderRem() {'), js.indexOf('\n  }\n', js.indexOf('  function renderRem() {')));
+  assert.ok(r.indexOf("rTo.innerHTML =") > 0 && r.indexOf("rTo.innerHTML =") < r.indexOf('remState()'));
+  assert.match(r, /The pool would be empty: choose Both tokens/);
+  const { s } = state({ ...POOL, mine: POOL.total }, { to: 'KOIN' });
+  assert.strictEqual(s.swapMin, 0n, 'all shares out: nothing left to swap against, so no zap');
 });

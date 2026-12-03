@@ -669,16 +669,17 @@
   }
   function renderRem() {
     $('rPctLbl').textContent = $('rPct').value + '%';
+    // the "You receive" choice is rebuilt for the chosen pool BEFORE anything is worked out from it
+    const p0 = selPool(), rTo = $('rTo');
+    if (p0 && rTo.dataset.pair !== p0.A + '/' + p0.B) { rTo.innerHTML = `<option value="">Both tokens</option><option value="${esc(p0.A)}">Only ${esc(p0.A)}</option><option value="${esc(p0.B)}">Only ${esc(p0.B)}</option>`; rTo.dataset.pair = p0.A + '/' + p0.B; }
     const s = remState(), go = $('rGo');
     if (!CONTRACT || !s) { go.disabled = true; $('rInfo').innerHTML = ''; return; }
-    const rTo = $('rTo'), pair = s.p.A + '/' + s.p.B;
-    if (rTo.dataset.pair !== pair) { rTo.innerHTML = `<option value="">Both tokens</option><option value="${esc(s.p.A)}">Only ${esc(s.p.A)}</option><option value="${esc(s.p.B)}">Only ${esc(s.p.B)}</option>`; rTo.dataset.pair = pair; }
     $('rToHint').hidden = !s.to;
     $('rInfo').innerHTML = `<span>Your shares</span><b>${s.p.mine.toString()}</b>` + (s.to
       ? `<span>You get about</span><b>${fmt(fromRaw((s.to === s.p.A ? s.outA : s.outB) + s.swapOut, T[s.to].dec), 8)} ${esc(s.to)}</b><span>At least</span><b>${fmt(fromRaw(s.toMin, T[s.to].dec), 8)} ${esc(s.to)}</b><span>Swap fee on the ${esc(s.other)} part</span><b>${s.p.fee / 100}%</b>`
-      : `<span>You get about</span><b>${fmt(fromRaw(s.outA, T[s.p.A].dec), 8)} ${s.p.A} + ${fmt(fromRaw(s.outB, T[s.p.B].dec), 8)} ${s.p.B}</b>`);
+      : `<span>You get about</span><b>${fmt(fromRaw(s.outA, T[s.p.A].dec), 8)} ${esc(s.p.A)} + ${fmt(fromRaw(s.outB, T[s.p.B].dec), 8)} ${esc(s.p.B)}</b>`);
     go.disabled = !s.shares || W.busy || (!!s.to && !s.swapMin);
-    go.textContent = !W.address ? 'Connect wallet' : !s.p.mine ? 'You have no shares here' : s.to ? (s.swapMin ? `Remove and receive only ${s.to}` : 'Amount too small to swap') : 'Remove liquidity';
+    go.textContent = !W.address ? 'Connect wallet' : !s.p.mine ? 'You have no shares here' : s.to ? (s.swapMin ? `Remove and receive only ${s.to}` : s.shares === s.p.total ? 'The pool would be empty: choose Both tokens' : 'Amount too small to swap') : 'Remove liquidity';
     // AB-031 emergency exit: pick the frozen token of this pool (kept as a claimable balance, never called)
     const hold = $('rHold'), cur = hold.value, want = [s.p.A, s.p.B];
     // no token is preselected: the owner of the shares must choose the frozen one
@@ -719,12 +720,15 @@
   async function doRemove() {
     if (!(await ensureConnected())) return;
     const s = remState();
-    if (s && s.to) return doZapOut(s);
+    if (s && s.to) return doZapOut();
     if (!(await review({ title: `Remove liquidity from ${s.p.A}/${s.p.B}`, rows: [['Shares', s.shares.toString()], ['At least', `${fmt(fromRaw(s.minA, T[s.p.A].dec), 8)} ${s.p.A}`], ['and', `${fmt(fromRaw(s.minB, T[s.p.B].dec), 8)} ${s.p.B}`]] }))) return;
     await send([await op(pool, 'remove_liquidity', { from: W.address, token_a: T[s.p.A].id, token_b: T[s.p.B].id, shares: s.shares.toString(), min_a: s.minA.toString(), min_b: s.minB.toString() })], `Remove liquidity ${s.p.A}/${s.p.B}`);
   }
 
-  async function doZapOut(s) {
+  async function doZapOut() {
+    await loadPools(); // price the swap on fresh reserves, like the one-token deposit
+    const s = remState();
+    if (!s || !s.to) throw new Error('Choose which token to receive.');
     if (!s.shares || !s.sIn || !s.swapMin) throw new Error('Amount too small for a one-token withdrawal.');
     const p = s.p, other = s.other, to = s.to;
     if (!(await review({
