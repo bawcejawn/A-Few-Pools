@@ -6,7 +6,8 @@
   const EXP = { koinos: a => `https://koinosscan.com/address/${a}`, ethereum: a => `https://etherscan.io/token/${a}`, solana: a => `https://solscan.io/token/${a}` };
   const NET = { koinos: 'Koinos', ethereum: 'Ethereum', solana: 'Solana' };
   const acts = (net, id) => `<div class="acts"><button type="button" data-copy="${esc(id)}">Copy</button><a href="${EXP[net](id)}" target="_blank" rel="noopener">${net === 'koinos' ? 'KoinosScan' : net === 'ethereum' ? 'Etherscan' : 'Solscan'}</a></div>`;
-  const row = (net, t, i) => `<tr><td><div class="sym">${esc(t.sym)}</div><div class="nm">${esc(t.name)}</div></td>
+  const buy = (net, id) => { const u = net === 'koinos' && O.buyLink ? O.buyLink(id) : ''; return u ? `<a class="buyBtn" href="${esc(u)}">Buy</a>` : ''; };
+  const row = (net, t, i) => `<tr><td><div class="sym">${esc(t.sym)}</div><div class="nm">${esc(t.name)}</div>${buy(net, t.id)}</td>
     <td><div class="addr">${esc(t.id)}</div>${acts(net, t.id)}${t.note ? `<div class="note">${esc(t.note)}</div>` : ''}</td></tr>`;
   $('tK').innerHTML = O.koinos.map((t, i) => row('koinos', t, i)).join('');
   $('tE').innerHTML = O.ethereum.map((t, i) => row('ethereum', t, i)).join('');
