@@ -2,7 +2,7 @@
 // SHA-256 matches the value you paste in AND GitHub confirms the commit is on the main branch (merged code only:
 // a commit from a fork or an unmerged pull request is refused, even though GitHub serves it under this repo's name). Never touches bot.key, config.json, any *.key file, data or backups.
 //
-//   update-bot.bat <40-character commit id> <64-character sha256>
+//   update-bot.bat <40-character commit id> <64-character sha256> [--downgrade]
 //
 // What it copies: the bot folder, plus the three files outside it that the bot loads (js/abi.js,
 // js/loopcore.js, contracts/pool/build/pool-abi.json). Then `npm ci --ignore-scripts` (exact versions from the
@@ -51,10 +51,22 @@ function download(url, redirects = 5, headers = {}) {
 async function onMain(commit, get = download) {
   if (!isCommit(commit)) throw new Error('not a full commit id');
   let j;
-  try { j = JSON.parse((await get(`https://api.github.com/repos/${REPO}/compare/main...${commit}`, 5, { accept: 'application/vnd.github+json' })).toString('utf8')); }
+  try { j = JSON.parse((await get(`https://api.github.com/repos/${REPO}/compare/refs/heads/main...${commit}`, 5, { accept: 'application/vnd.github+json' })).toString('utf8')); }
   catch (e) { throw new Error(`could not ask GitHub whether commit ${commit} is on main (${e.message}). Nothing was installed. Try again in a few minutes.`); }
   if (j && (j.status === 'identical' || j.status === 'behind')) return j.status;
   throw new Error(`REFUSED: commit ${commit} is not on the main branch (GitHub says "${String((j && (j.status || j.message)) || 'no answer').slice(0, 80)}"). Only merged code is installed. Nothing was installed.`);
+}
+
+// AB-022 follow-up: never install code OLDER than what is installed now (an old commit could bring back an
+// updater without the main check, or bugs already fixed). installed...<new> must be "identical" or "ahead".
+// No record of what is installed (first update) = nothing to compare. --downgrade skips it on purpose.
+async function notOlder(installed, commit, get = download) {
+  if (!isCommit(installed) || installed === commit) return 'first';
+  let j;
+  try { j = JSON.parse((await get(`https://api.github.com/repos/${REPO}/compare/${installed}...${commit}`, 5, { accept: 'application/vnd.github+json' })).toString('utf8')); }
+  catch (e) { throw new Error(`could not ask GitHub whether commit ${commit} is newer than the installed ${installed} (${e.message}). Nothing was installed. Try again in a few minutes.`); }
+  if (j && (j.status === 'ahead' || j.status === 'identical')) return j.status;
+  throw new Error(`REFUSED: commit ${commit} is older than the installed ${installed} (GitHub says "${String((j && (j.status || j.message)) || 'no answer').slice(0, 80)}"). Going back to older code is refused unless you add --downgrade at the end. Nothing was installed.`);
 }
 
 // every file to install: [relative path in the repo, absolute destination]
@@ -81,9 +93,9 @@ function botRunning(botDir) {
 }
 
 async function main(argv) {
-  const [commit, expected] = argv;
-  if (!isCommit(commit) || !isSha256(expected)) {
-    console.log('Usage: update-bot.bat <40-character commit id> <64-character sha256>\nBoth values come from the release notes in the chat. Nothing was changed.');
+  const [commit, expected, flag] = argv;
+  if (!isCommit(commit) || !isSha256(expected) || (flag !== undefined && flag !== '--downgrade')) {
+    console.log('Usage: update-bot.bat <40-character commit id> <64-character sha256> [--downgrade]\nBoth values come from the release notes in the chat. Add --downgrade only to go back to an older version on purpose. Nothing was changed.');
     process.exitCode = 1; return;
   }
   const botDir = path.join(__dirname, '..');
@@ -97,6 +109,12 @@ async function main(argv) {
   console.log(`SHA-256 matches: ${got}`);
   const where = await onMain(commit);
   console.log(`GitHub confirms the commit is on main (${where === 'identical' ? 'the newest commit' : 'an earlier commit'}).`);
+
+  let installed = null;
+  try { installed = JSON.parse(fs.readFileSync(path.join(botDir, 'data', 'installed.json'), 'utf8')).commit; } catch (e) {}
+  if (!isCommit(installed)) console.log('No record of the installed version (data/installed.json missing or unreadable), so not checking that this is newer.');
+  if (flag === '--downgrade') console.log('--downgrade given: not checking that this is newer than what is installed.');
+  else if (await notOlder(installed, commit) === 'ahead') console.log('GitHub confirms it is newer than the installed version.');
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'afp-update-'));
   try {
@@ -122,4 +140,4 @@ async function main(argv) {
 }
 
 if (require.main === module) main(process.argv.slice(2)).catch(e => { console.log('Update failed: ' + e.message); process.exitCode = 1; });
-module.exports = { verify, plan, isCommit, isSha256, sha256, onMain, KEEP, OUTSIDE };
+module.exports = { verify, plan, isCommit, isSha256, sha256, onMain, notOlder, KEEP, OUTSIDE };
