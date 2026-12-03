@@ -6,6 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const { makeChain, loadSigner, ADDR, LoopCore, isOwn, ownParts, TRANSPORT } = require('./chain');
+const { Serializer, utils } = require('koilib');
 // Step 2: loops may also start from these (profit stays in that token, building balances for liquidity adds).
 // vUSDT and vUSDC count 1:1 as one token for closing a loop (both 8 decimals).
 const VETH = '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG', VUSDT = '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh', VUSDC = '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj';
@@ -832,13 +833,15 @@ class Bot {
   // ---- Aggregator fees ----
   // Swaps on the website that don't use A Few Pools send 0.1% of what the trader pays to this bot, inside the
   // trader's own transaction (a plain transfer, so it can't make their swap fail). KOIN counts as earned right
-  // away. Any other token is owed: converted to KOIN by the best route (up to 3 hops, KoinDX and our pools) at the
-  // next check (every 10 minutes), all owed tokens in one transaction; if the chain refuses, it tries again later.
-  // Only the fee amounts are ever converted, never the bot's own tokens (e.g. its UP).
+  // away. Any other token is owed: converted to KOIN by the best route (up to 3 hops, KoinDX and our pools) once
+  // its waiting fees are worth at least aggFees.minConvertKoin (default 20), all such tokens in one transaction; if
+  // the chain refuses, it tries again later. Fees still below that after a day stop being tracked (dust). Only the
+  // fee amounts are ever converted, never the bot's own tokens (e.g. its UP).
   aggFile() { return path.join(this.dataDir, 'agg-fees.json'); }
   get agg() {
     if (!this._agg) { try { this._agg = JSON.parse(fs.readFileSync(this.aggFile(), 'utf8')); } catch (e) { this._agg = {}; } }
     const a = this._agg; a.seq = a.seq ?? 0; a.owed = a.owed || {}; a.parked = a.parked || {}; a.koin = a.koin || '0'; a.converted = a.converted || {};
+    a.small = a.small || {}; // token -> when its waiting amount was first seen worth less than the conversion minimum
     return a;
   }
   saveAgg() { try { fs.writeFileSync(this.aggFile(), JSON.stringify(this._agg)); } catch (e) {} }
@@ -848,35 +851,77 @@ class Bot {
   aggTrusted(id, listed) {
     return id === ADDR.KOIN || id === ADDR.VHP || listed.has(id) || (this.cfg.loops.allowTokens || []).includes(id);
   }
-  // find fee payments in the bot's history. A fee counts only when the transaction itself contains a TRANSFER
-  // OPERATION of a trusted token from the account that paid for it to the bot, next to a call to the KoinDX
-  // router or our pool (that is exactly what the website builds). Events are never trusted on their own: any
-  // contract can emit an event named token.transfer_event.
+  // smallest KOIN value of one token's waiting fees worth converting (a conversion costs mana; dust never is)
+  aggFloor() { const c = this.cfg.aggFees || {}; const k = Number(c.minConvertKoin ?? AGG_MIN_CONVERT_KOIN); return fromK(Number.isFinite(k) && k >= 0 ? k : AGG_MIN_CONVERT_KOIN); }
+  // The one fee in a transaction someone else paid for, or null. It counts only when ALL of these hold:
+  //  - the transaction calls the KoinDX router or our pool (that is what the website builds);
+  //  - it has a token.transfer OPERATION of a trusted token whose arguments decode with the token ABI AND
+  //    re-encode to exactly the same bytes (no unknown fields, no over-long numbers, no repeated fields), from the
+  //    payer to the bot;
+  //  - that token's OWN token.transfer_event (source = the token, so no other contract can fake it) says the same
+  //    from, to and amount: the amount booked is what the token itself reports it moved.
+  // At most one fee per transaction (the website puts exactly one in a swap).
+  async aggFeeOf(t, me, swapIds, listed) {
+    if (!t || !t.receipt || !t.transaction || t.receipt.reverted) return null;
+    const payer = t.transaction.header && t.transaction.header.payer;
+    if (!payer || payer === me || t.receipt.payer !== payer) return null;
+    const ops = (t.transaction.operations || []).map(o => o.call_contract).filter(Boolean);
+    if (!ops.some(c => swapIds.has(c.contract_id))) return null;
+    const events = (t.receipt.events || []).filter(e => e && e.name === 'token.transfer_event');
+    for (const c of ops) {
+      if (Number(c.entry_point) !== TRANSFER_EP) continue;
+      const token = c.contract_id;
+      if (!this.aggTrusted(token, listed)) continue;
+      const arg = await strictToken(c.args, 'transfer_arguments');
+      if (!arg || arg.from !== payer || arg.to !== me) continue;
+      const value = BigInt(arg.value || 0); if (value <= 0n) continue;
+      for (const e of events) {
+        if (e.source !== token) continue;
+        const ev = await strictToken(e.data, 'transfer_event');
+        if (ev && ev.from === payer && ev.to === me && BigInt(ev.value || 0) === value) return { token, value, tx: t.transaction.id };
+      }
+    }
+    return null;
+  }
+  // a non-KOIN fee waits in `owed` until it is converted. When the list is full, the oldest entry already found to
+  // be worth less than the conversion minimum makes room, so dust can never lock out a real fee.
+  aggOwe(token, value) {
+    const a = this.agg;
+    if (!a.owed[token] && Object.keys(a.owed).length >= AGG_MAX_TOKENS) {
+      const small = Object.keys(a.owed).filter(x => a.small[x]).sort((x, y) => a.small[x] - a.small[y])[0];
+      if (!small) { this.logEvery('agg-cap', 3600e3, `aggregator fee: ${AGG_MAX_TOKENS} different tokens already waiting; ${token} not booked`); return false; }
+      this.aggDrop(small, 'made room for a new fee token');
+    }
+    a.owed[token] = (BigInt(a.owed[token] || 0) + value).toString();
+    return true;
+  }
+  aggDrop(token, why) {
+    const a = this.agg;
+    this.record({ kind: 'agg-drop', token, amount: a.owed[token], why });
+    this.log(`aggregator fee: stopped tracking ${symOf(token)} (${why}); those tokens stay in the wallet`);
+    delete a.owed[token]; delete a.small[token]; delete a.parked[token];
+  }
+  // find fee payments in the bot's history (irreversible blocks only, so a fork can't book a fee twice or one that
+  // vanished). One ledger line per token per page of history, however many fees: the ledger can't be flooded.
   async aggScan() {
     const a = this.agg, me = this.address, swapIds = new Set([ADDR.PERIPHERY, (this.cfg.ownPools || {}).contract].filter(Boolean));
     const listed = await this.aggListed();
     for (let page = 0; page < 20; page++) {
       const vals = await this.chain.accountHistory(me, a.seq, 500);
+      const got = new Map();
       for (const v of vals) {
-        const t = v.trx; a.seq = Number(v.seq_num) + 1;
-        if (!t || !t.receipt || !t.transaction || t.receipt.reverted) continue;
-        const payer = (t.transaction.header && t.transaction.header.payer) || t.receipt.payer;
-        if (!payer || payer === me || t.receipt.payer === me) continue;
-        const ops = (t.transaction.operations || []).map(o => o.call_contract).filter(Boolean);
-        if (!ops.some(c => swapIds.has(c.contract_id))) continue;
-        for (const c of ops) {
-          if (Number(c.entry_point) !== TRANSFER_EP) continue;
-          const token = c.contract_id;
-          if (!this.aggTrusted(token, listed)) continue;
-          const f = pbFields(c.args);
-          if (!f[1] || !f[2] || b58(f[1]) !== payer || b58(f[2]) !== me) continue;
-          const value = BigInt(f[3] || 0); if (value <= 0n) continue;
-          this.record({ kind: 'agg-fee', token, amount: value.toString(), tx: t.transaction.id });
-          if (token === ADDR.KOIN) { a.koin = (BigInt(a.koin) + value).toString(); this.addEarned(value, 'aggregator fee'); }
-          else if (token === ADDR.VHP) { /* VHP goes to the producer with the next sweep, like all VHP */ }
-          else if (a.owed[token] || Object.keys(a.owed).length < AGG_MAX_TOKENS) a.owed[token] = (BigInt(a.owed[token] || 0) + value).toString();
-          else this.logEvery('agg-cap', 3600e3, `aggregator fee: ${AGG_MAX_TOKENS} different tokens already waiting; ${token} not booked`);
-        }
+        a.seq = Number(v.seq_num) + 1;
+        const fee = await this.aggFeeOf(v.trx, me, swapIds, listed);
+        if (!fee) continue;
+        const g = got.get(fee.token) || { amount: 0n, n: 0, txs: [] };
+        g.amount += fee.value; g.n++; if (g.txs.length < 5) g.txs.push(fee.tx);
+        got.set(fee.token, g);
+      }
+      for (const [token, g] of got) {
+        if (token !== ADDR.KOIN && token !== ADDR.VHP && !this.aggOwe(token, g.amount)) continue;
+        this.record({ kind: 'agg-fee', token, amount: g.amount.toString(), fees: g.n, tx: g.txs[0], ...(g.n > 1 ? { txs: g.txs } : {}) });
+        if (token === ADDR.KOIN) { a.koin = (BigInt(a.koin) + g.amount).toString(); this.addEarned(g.amount, 'aggregator fee'); }
+        // VHP goes to the producer with the next sweep, like all VHP
       }
       this.saveAgg();
       if (vals.length < 500) break;
@@ -885,7 +930,7 @@ class Bot {
   // the KoinDX token list and pair list, read once per aggregator check (not once per token)
   async aggListed() { if (!this._aggRun || !this._aggRun.listed) { this._aggRun = this._aggRun || {}; this._aggRun.listed = await (this._fetchListed || fetchListed)(); } return this._aggRun.listed; }
   async aggPairs() { if (!this._aggRun || !this._aggRun.pairs) { this._aggRun = this._aggRun || {}; this._aggRun.pairs = await (this._fetchPairs || fetchPairs)(); } return this._aggRun.pairs; }
-  // Converts every owed fee token to KOIN as soon as a route exists, all together in ONE transaction (so the
+  // Converts every owed fee token worth at least the minimum to KOIN, all together in ONE transaction (so the
   // cost is one transaction's mana however many tokens are waiting). If the chain refuses the batch, each token
   // is tried on its own so one bad token can't hold up the rest; a refused token waits 30 minutes.
   async aggConvert() {
@@ -895,22 +940,36 @@ class Bot {
     for (const token of Object.keys(a.owed)) if (!this.aggTrusted(token, listed)) { this.record({ kind: 'agg-drop', token, amount: a.owed[token] }); this.log(`aggregator fee: dropped ${token} (not a trusted token)`); delete a.owed[token]; }
     this.saveAgg();
     if (!Object.keys(a.owed).length) return;
-    // converting means calling that token's code from a transaction the bot signs: only with the Bot Guard on
-    if (!this.guardOn) { this.logEvery('agg-guard', 3600e3, 'aggregator fee tokens wait: the Bot Guard is off'); return; }
+    // value every waiting token first (reads only): below the minimum it waits for more fees, and after a day
+    // below it, it stops being tracked, so dust never makes the bot sign anything and never fills the list
+    const floor = this.aggFloor(), dropMs = Math.max(1, Number(c.dropAfterHours ?? 24) || 24) * 3600e3;
     const items = [];
     for (const [token, owedS] of Object.entries(a.owed)) {
-      const owed = BigInt(owedS); if (owed <= 0n) { delete a.owed[token]; continue; }
+      const owed = BigInt(owedS); if (owed <= 0n) { delete a.owed[token]; delete a.small[token]; continue; }
       if ((a.parked[token] || 0) > Date.now()) continue;
       const have = await this.chain.balance(token, this.address);
-      const amt = owed < have ? owed : have; if (amt <= 0n) continue;
-      const route = await this.aggRoute(token, amt);
-      if (!route || route.plan.amountOut <= 0n) { this.logEvery('agg-noroute:' + token, 3600e3, `aggregator fee: no route to KOIN for ${token} yet; it waits`); continue; }
-      const minOut = route.plan.amountOut * BigInt(10000 - Math.round((c.slippagePct ?? 1) * 100)) / 10000n;
-      if (minOut <= 0n) continue; // so small that it rounds to nothing in KOIN: waits until more arrives
+      const amt = owed < have ? owed : have;
+      const route = amt > 0n ? await this.aggRoute(token, amt) : null;
+      // no price right now (API down, no route, or the wallet no longer holds it): value unknown, so it just waits;
+      // only an amount actually priced under the minimum counts toward the one-day drop
+      if (!route) { this.logEvery('agg-noroute:' + token, 3600e3, `aggregator fee: no route to KOIN for ${symOf(token)} right now; it waits`); continue; }
+      const out = route.plan.amountOut;
+      if (out < floor) {
+        a.small[token] = a.small[token] || Date.now();
+        if (Date.now() - a.small[token] >= dropMs) { this.aggDrop(token, `worth under ${toK(floor)} KOIN for a day`); continue; }
+        this.logEvery('agg-small:' + token, 3600e3, `aggregator fee: ${symOf(token)} waits until it is worth ${toK(floor)} KOIN (now ~${toK(out).toFixed(6)})`);
+        continue;
+      }
+      delete a.small[token];
+      const minOut = out * BigInt(10000 - Math.round((c.slippagePct ?? 1) * 100)) / 10000n;
+      if (minOut <= 0n) continue;
       route.plan.segs[route.plan.segs.length - 1].minOut = minOut;
       items.push({ token, amt, owed, minOut, ...route });
     }
+    this.saveAgg();
     if (!items.length) return;
+    // converting means calling that token's code from a transaction the bot signs: only with the Bot Guard on
+    if (!this.guardOn) { this.logEvery('agg-guard', 3600e3, 'aggregator fee tokens wait: the Bot Guard is off'); return; }
     const w = await this.wallet(); if (this.manaHeld(w, 'Fee conversion')) return;
     const opsFor = async it => {
       const ops = [];
@@ -1181,14 +1240,28 @@ function readKey(cfg) {
 // protobuf fields of an event's data (base64), and base58 for address bytes
 const TRANSFER_EP = 0x27f576ca; // token.transfer
 const AGG_MAX_TOKENS = 20;        // most different fee tokens waiting at once
-function pbFields(data) {
-  const b = Buffer.from(String(data || '').replace(/-/g, '+').replace(/_/g, '/'), 'base64'); const f = {}; let i = 0;
-  const varint = () => { let x, v = 0n, sh = 0n; do { x = b[i++]; v |= BigInt(x & 0x7f) << sh; sh += 7n; } while (x & 0x80); return v; };
-  while (i < b.length) { const tag = Number(varint()), n = tag >> 3, w = tag & 7; if (w === 2) { const len = Number(varint()); f[n] = b.subarray(i, i + len); i += len; } else if (w === 0) f[n] = varint(); else break; }
-  return f;
+const AGG_MIN_CONVERT_KOIN = 20; // default aggFees.minConvertKoin: several times one conversion's mana (4-9 KOIN)
+// token arguments and events, read with the token ABI (koilib) and accepted only when they re-encode to the very
+// same bytes. A hand-rolled reader once disagreed with the token's own reader (unknown fields, 65-bit numbers), so
+// the bot booked amounts the token never moved.
+// (addresses are read as raw bytes and shown in base58 by the bot itself, so the check never depends on koilib's
+// address validation)
+const U64 = { type: 'uint64', options: { jstype: 'JS_STRING' } };
+const tokenSer = new Serializer({ nested: { afp: { nested: {
+  transfer_arguments: { fields: { from: { type: 'bytes', id: 1 }, to: { type: 'bytes', id: 2 }, value: { ...U64, id: 3 }, memo: { type: 'string', id: 4 } } },
+  transfer_event: { fields: { from: { type: 'bytes', id: 1 }, to: { type: 'bytes', id: 2 }, value: { ...U64, id: 3 }, memo: { type: 'string', id: 4 } } },
+} } } }, { bytesConversion: false });
+async function strictToken(b64, type) {
+  try {
+    const bytes = Buffer.from(String(b64 || '').replace(/-/g, '+').replace(/_/g, '/'), 'base64');
+    if (!bytes.length) return null;
+    const d = await tokenSer.deserialize(bytes, 'afp.' + type);
+    if (d.memo === '') delete d.memo; // koilib writes empty fields out; the token never does
+    if (!Buffer.from(await tokenSer.serialize(d, 'afp.' + type)).equals(bytes)) return null;
+    if (!d.from || !d.to || !d.from.length || !d.to.length) return null;
+    return { from: utils.encodeBase58(new Uint8Array(d.from)), to: utils.encodeBase58(new Uint8Array(d.to)), value: String(d.value || '0') };
+  } catch (e) { return null; }
 }
-const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
-function b58(u8) { let n = 0n; for (const x of u8) n = n * 256n + BigInt(x); let s = ''; while (n > 0n) { s = B58[Number(n % 58n)] + s; n /= 58n; } for (const x of u8) { if (x === 0) s = '1' + s; else break; } return s; }
 const nodeKind = u => { try { const h = new URL(u).hostname; return /^(localhost|127\.|\[?::1\]?$|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h) ? 'local node' : 'public node'; } catch (e) { return 'node'; } };
 let priceCache = { at: 0, map: new Map() };
 async function priceBook() {

@@ -33,6 +33,8 @@ Lane tags say which chat/lane should do it: [COORD] coordinator, [SEC] security 
 - (bot version review) If `npm ci` fails during update-bot.bat, the new files are copied but installed.json still names the old commit, so bot.html could show the old commit. Small update.js fix (RED).
 - (T2.3 review) js/eth-swap.js quoteLeg tries two v4 quoters and throws only the last error, so a timeout on one plus a refusal on the other reads as "can't trade" in the cross-chain alert. Small RED fix.
 - (T2.3 review) Base/Solana cross-chain pools pass the "traded in 24 h" check on one tiny trade; a volume floor would be tighter.
+- (AB-019/020 review) A crash between booking a KOIN aggregator fee and saving the history position can book that fee twice (old behaviour). Save the position and the booking together (RED).
+- (AB-019/020 review) If the KoinDX token list can't be read when the bot first starts, fees in listed tokens on that history page are skipped for good and waiting listed tokens are dropped as untrusted. Skip the scan when the list is unavailable (RED).
 - [x] (license review, done: PR for Carl) terms.html line 81 says "The Site is free, open software", which clashes with the all-rights-reserved LICENSE. Reword to "free-to-use software" (RED, needs Carl's OK).
 
 ## Done

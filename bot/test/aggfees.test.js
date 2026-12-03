@@ -1,0 +1,208 @@
+// AB-019 / AB-020 regression tests: the aggregator fee is booked only from what the token itself reported, once
+// per transaction, and dust never makes the bot sign a conversion or fills the waiting list. Each case attacks the
+// fix from another side (inverse, bypass) next to the legitimate fee the website builds.
+const test = require('node:test');
+const assert = require('node:assert');
+const os = require('os');
+const fs = require('fs');
+const path = require('path');
+const { utils } = require('koilib');
+const { Bot } = require('../src/bot');
+const { ADDR, makeChain } = require('../src/chain');
+
+const E8 = 100000000n;
+const BOT = '1BotAddressxxxxxxxxxxxxxxxxxxxxxx';
+const USER = '1UserUserUserUserUserUserUserUsr';
+const OTHER = '1AttackerTwoAttackerTwoAttackerTw';
+const X = '1XtokenXXXXXXXXXXXXXXXXXXXXXXXXXXX'; // a KoinDX-listed token
+const FAKE = '1ZtokenZZZZZZZZZZZZZZZZZZZZZZZZZZZ'; // any other contract
+const notifier = { async send() { return true; }, dailyDue() { return null; } };
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'aggfees-'));
+
+const enc = a => Buffer.from(utils.decodeBase58(a));
+const varint = v => { const out = []; let n = BigInt(v); do { let b = Number(n & 0x7fn); n >>= 7n; if (n) b |= 0x80; out.push(b); } while (n); return out; };
+const pb = (from, to, v, extra = []) => { const f = enc(from), t = enc(to); return Buffer.from([0x0a, f.length, ...f, 0x12, t.length, ...t, 0x18, ...varint(v), ...extra]).toString('base64'); };
+const xfer = (token, args) => ({ call_contract: { contract_id: token, entry_point: 0x27f576ca, args } });
+const ev = (source, data) => ({ source, name: 'token.transfer_event', data });
+const swap = { call_contract: { contract_id: ADDR.PERIPHERY, entry_point: 1, args: '' } };
+const tx = (payer, ops, events, extra = {}) => ({ transaction: { id: '0x' + Math.random().toString(16).slice(2), header: { payer }, operations: ops }, receipt: { payer, events, ...extra } });
+
+function makeBot(history, over = {}) {
+  const sent = [];
+  const chain = {
+    sent, history,
+    async head() { return { height: 1 }; },
+    async mana() { return 4900n * E8; },
+    async reserves() { return { a: 100000n * E8, b: 10000n * E8 }; }, // X:KOIN = 10:1
+    async token0() { return X; },
+    async balance(t) { return t === X ? 100000n * E8 : 4900n * E8; },
+    async allowance() { return 0n; },
+    async approveOp(t, o, v, sp) { return { kind: 'approve', t, v, sp }; },
+    async guardAllowanceOp(b, t, sp, to, v) { return { kind: 'guard', t, sp, to, v }; },
+    async swapOp(o, i, m, p) { return { kind: 'swap', amountIn: i, minOut: m, path: p }; },
+    async transferOp(t, f, to, v) { return { kind: 'transfer', t, to, v }; },
+    async send(s, ops) { sent.push(ops); return { id: '0xsent' + sent.length }; },
+    async verify() { return { ok: true, sources: 3, bad: [] }; },
+    async accountHistory(a, seq) { return history.filter(v => +v.seq_num >= (seq || 0)); },
+  };
+  const dir = tmp();
+  const bot = new Bot({
+    mode: 'paper', rpc: [], producerAddress: '1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd', reserveKoin: 100, lowBalanceKoin: 150, pollMs: 3000, remotePause: false,
+    vhp: { enabled: false }, loops: { enabled: false, includeUnlisted: false, allowTokens: [] }, paper: { startKoin: 1000 }, ...over,
+  }, { chain, dataDir: dir, notifier, signer: { getAddress: () => BOT }, stopFile: path.join(dir, 'STOP') });
+  bot.live = true; bot.address = BOT; bot.guardOn = true;
+  bot._fetchPairs = async () => [{ id: 'PAIRX', t0: X, t1: 'koin', r0: 100000, r1: 10000, usd: 50000, feeBps: 25 }];
+  bot._fetchListed = async () => new Set([X]);
+  const ledger = () => { try { return fs.readFileSync(path.join(dir, 'ledger.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse); } catch (e) { return []; } };
+  return { bot, chain, ledger };
+}
+const h = (...trxs) => trxs.map((trx, i) => ({ seq_num: String(i), trx }));
+
+test('legitimate site fee (transfer operation + the token\'s own matching event) is booked', async () => {
+  const { bot } = makeBot(h(tx(USER, [xfer(ADDR.KOIN, pb(USER, BOT, 2n * E8)), swap], [ev(ADDR.KOIN, pb(USER, BOT, 2n * E8))])));
+  await bot.aggScan();
+  assert.strictEqual(bot.agg.koin, String(2n * E8));
+  assert.strictEqual(bot.earned, 2n * E8);
+});
+
+test('bypass: a matching transfer_event emitted by another contract (not the token) books nothing', async () => {
+  const { bot } = makeBot(h(tx(USER, [xfer(ADDR.KOIN, pb(USER, BOT, 2n * E8)), swap], [ev(FAKE, pb(USER, BOT, 2n * E8))])));
+  await bot.aggScan();
+  assert.strictEqual(bot.agg.koin, '0');
+  assert.strictEqual(bot.earned, 0n);
+});
+
+test('bypass: the token\'s event reports a different amount than the operation (fee-on-transfer, partial move): nothing booked', async () => {
+  const { bot } = makeBot(h(tx(USER, [xfer(X, pb(USER, BOT, 100n * E8)), swap], [ev(X, pb(USER, BOT, 1n))])));
+  await bot.aggScan();
+  assert.strictEqual(bot.agg.owed[X], undefined);
+});
+
+test('bypass: arguments that do not re-encode byte for byte (repeated field, explicit empty memo, unknown field) are refused', async () => {
+  const repeated = pb(USER, BOT, 100n * E8, [0x18, ...varint(1n)]);   // a second value field: the token keeps the last one
+  const unknown = pb(USER, BOT, 100n * E8, [0x7d, 1, 2, 3, 4]);        // field 15, fixed32
+  const emptyMemo = pb(USER, BOT, 100n * E8, [0x22, 0x00]);            // field 4 written out with nothing in it
+  for (const args of [repeated, unknown, emptyMemo]) {
+    const { bot } = makeBot(h(tx(USER, [xfer(X, args), swap], [ev(X, args), ev(X, pb(USER, BOT, 100n * E8))])));
+    await bot.aggScan();
+    assert.strictEqual(bot.agg.owed[X], undefined, 'refused: ' + args);
+  }
+});
+
+test('inverse: transfer to someone else, from someone other than the payer, by the bot itself, or reverted: never booked', async () => {
+  const cases = [
+    tx(USER, [xfer(X, pb(USER, OTHER, 100n * E8)), swap], [ev(X, pb(USER, OTHER, 100n * E8))]),
+    tx(USER, [xfer(X, pb(OTHER, BOT, 100n * E8)), swap], [ev(X, pb(OTHER, BOT, 100n * E8))]),
+    tx(BOT, [xfer(X, pb(BOT, BOT, 100n * E8)), swap], [ev(X, pb(BOT, BOT, 100n * E8))]),
+    tx(USER, [xfer(X, pb(USER, BOT, 100n * E8)), swap], [ev(X, pb(USER, BOT, 100n * E8))], { reverted: true }),
+    tx(USER, [xfer(X, pb(USER, BOT, 100n * E8))], [ev(X, pb(USER, BOT, 100n * E8))]), // no swap: a gift, not a fee
+  ];
+  const { bot } = makeBot(h(...cases));
+  await bot.aggScan();
+  assert.deepStrictEqual(bot.agg.owed, {});
+});
+
+test('one fee per transaction: several real transfers to the bot in one transaction book only the first', async () => {
+  const ops = [xfer(ADDR.KOIN, pb(USER, BOT, 1n * E8)), xfer(ADDR.KOIN, pb(USER, BOT, 3n * E8)), xfer(X, pb(USER, BOT, 50n * E8)), swap];
+  const { bot, ledger } = makeBot(h(tx(USER, ops, [ev(ADDR.KOIN, pb(USER, BOT, 1n * E8)), ev(ADDR.KOIN, pb(USER, BOT, 3n * E8)), ev(X, pb(USER, BOT, 50n * E8))])));
+  await bot.aggScan();
+  assert.strictEqual(bot.agg.koin, String(1n * E8));
+  assert.strictEqual(bot.agg.owed[X], undefined);
+  assert.strictEqual(ledger().filter(r => r.kind === 'agg-fee').length, 1);
+});
+
+test('many fees of one token in one page of history make one ledger line, not one per fee', async () => {
+  const trxs = Array.from({ length: 50 }, () => tx(USER, [xfer(ADDR.KOIN, pb(USER, BOT, 1n)), swap], [ev(ADDR.KOIN, pb(USER, BOT, 1n))]));
+  const { bot, ledger } = makeBot(h(...trxs));
+  await bot.aggScan();
+  const fees = ledger().filter(r => r.kind === 'agg-fee');
+  assert.deepStrictEqual(fees.map(r => [r.amount, r.fees]), [['50', 50]]);
+  assert.strictEqual(bot.agg.koin, '50');
+});
+
+test('a fee token worth at least 20 KOIN is converted; under it, it waits and the bot signs nothing', async () => {
+  const big = makeBot(h(tx(USER, [xfer(X, pb(USER, BOT, 300n * E8)), swap], [ev(X, pb(USER, BOT, 300n * E8))]))); // ~30 KOIN
+  await big.bot.aggCheck();
+  assert.strictEqual(big.chain.sent.length, 1, '~30 KOIN worth: converted');
+  const small = makeBot(h(tx(USER, [xfer(X, pb(USER, BOT, 100n * E8)), swap], [ev(X, pb(USER, BOT, 100n * E8))]))); // ~10 KOIN
+  await small.bot.aggCheck();
+  assert.strictEqual(small.chain.sent.length, 0, '~10 KOIN worth: waits');
+  assert.strictEqual(small.bot.agg.owed[X], String(100n * E8));
+  // the owner can set another minimum
+  const lower = makeBot(h(tx(USER, [xfer(X, pb(USER, BOT, 100n * E8)), swap], [ev(X, pb(USER, BOT, 100n * E8))])), { aggFees: { minConvertKoin: 5 } });
+  await lower.bot.aggCheck();
+  assert.strictEqual(lower.chain.sent.length, 1, 'minConvertKoin 5: converted');
+});
+
+test('fees under the minimum for a day stop being tracked (the tokens stay in the wallet, nothing is signed)', async () => {
+  const { bot, chain, ledger } = makeBot(h(tx(USER, [xfer(X, pb(USER, BOT, 100n * E8)), swap], [ev(X, pb(USER, BOT, 100n * E8))])));
+  await bot.aggCheck();
+  assert.ok(bot.agg.small[X], 'marked as under the minimum');
+  bot.agg.small[X] = Date.now() - 25 * 3600e3; bot.lastAgg = 0;
+  await bot.aggCheck();
+  assert.strictEqual(bot.agg.owed[X], undefined);
+  assert.strictEqual(chain.sent.length, 0);
+  assert.strictEqual(ledger().filter(r => r.kind === 'agg-drop').length, 1);
+});
+
+test('a full waiting list makes room by dropping an entry already found under the minimum; real-valued entries are never pushed out', async () => {
+  const { bot } = makeBot([]);
+  const a = bot.agg;
+  for (let i = 0; i < 20; i++) { const t = utils.encodeBase58(new Uint8Array(25).fill(60 + i)); a.owed[t] = '1'; if (i < 19) a.small[t] = Date.now() - i; }
+  const NEW = utils.encodeBase58(new Uint8Array(25).fill(99));
+  assert.strictEqual(bot.aggOwe(NEW, 5n * E8), true);
+  assert.strictEqual(Object.keys(a.owed).length, 20);
+  assert.ok(a.owed[NEW]);
+  const unvalued = utils.encodeBase58(new Uint8Array(25).fill(79));
+  assert.ok(a.owed[unvalued], 'the entry not (yet) known to be dust stays');
+  // nothing left that is known to be dust: a new token is refused rather than pushing out a real one
+  for (const t of Object.keys(a.small)) delete a.small[t];
+  assert.strictEqual(bot.aggOwe(utils.encodeBase58(new Uint8Array(25).fill(98)), 5n * E8), false);
+});
+
+test('account history is read from irreversible blocks only', async () => {
+  const chain = makeChain(['http://127.0.0.1:1']);
+  let params;
+  chain._hist = { async call(m, p) { params = p; return { values: [] }; } };
+  await chain.accountHistory(BOT, 0, 500);
+  assert.strictEqual(params.irreversible, true);
+});
+
+test('real mainnet website fees (copied from chain history, base64url data) are booked', async () => {
+  const hist = require('./fixtures/mainnet-aggfee.json');
+  const FEE_TO = '17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ';
+  const { bot, ledger } = makeBot(hist.map((v, i) => ({ ...v, seq_num: String(i) })));
+  bot.address = FEE_TO; bot.cfg.ownPools = { contract: '17JXKTCKbhAemkUnU7414frEXBj2X6DebR' };
+  await bot.aggScan();
+  const fees = ledger().filter(r => r.kind === 'agg-fee');
+  assert.deepStrictEqual(fees.map(r => [r.token, r.fees]), [[ADDR.KOIN, 2]]);
+  assert.strictEqual(bot.agg.koin, String(200000n + 100000n));
+});
+
+test('a transfer with a non-empty memo (KCS-4) is still a valid fee', async () => {
+  const memo = [0x22, 3, 0x61, 0x66, 0x70]; // memo "afp"
+  const args = pb(USER, BOT, 2n * E8, memo);
+  const { bot } = makeBot(h(tx(USER, [xfer(ADDR.KOIN, args), swap], [ev(ADDR.KOIN, args)])));
+  await bot.aggScan();
+  assert.strictEqual(bot.agg.koin, String(2n * E8));
+});
+
+test('payer must be the account that paid for the transaction (header and receipt agree)', async () => {
+  const t = tx(USER, [xfer(ADDR.KOIN, pb(USER, BOT, 2n * E8)), swap], [ev(ADDR.KOIN, pb(USER, BOT, 2n * E8))]);
+  t.receipt.payer = OTHER;
+  const { bot } = makeBot(h(t));
+  await bot.aggScan();
+  assert.strictEqual(bot.agg.koin, '0');
+});
+
+test('a fee token with no price for over a day is never dropped (unknown is not dust); it waits', async () => {
+  const { bot, chain } = makeBot(h(tx(USER, [xfer(X, pb(USER, BOT, 5000n * E8)), swap], [ev(X, pb(USER, BOT, 5000n * E8))])));
+  bot._fetchPairs = async () => []; // KoinDX API returns nothing
+  await bot.aggCheck();
+  assert.strictEqual(bot.agg.small[X], undefined);
+  bot.agg.small[X] = undefined; bot.lastAgg = 0;
+  const realNow = Date.now; Date.now = () => realNow() + 3 * 864e5;
+  try { await bot.aggCheck(); } finally { Date.now = realNow; }
+  assert.strictEqual(bot.agg.owed[X], String(5000n * E8), 'still owed');
+  assert.strictEqual(chain.sent.length, 0);
+});
