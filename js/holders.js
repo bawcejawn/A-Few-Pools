@@ -23,6 +23,8 @@
   const lab = r => r.label || LABELS[r.a];
   const isPool = r => lab(r) && (lab(r).kind === 'pool' || lab(r).kind === 'own');
   const isShared = r => lab(r) && lab(r).kind === 'shared'; // staking / lock contracts: tokens of many users
+  // "Buy" button for official tokens: opens the swap prefilled (js/official-tokens.js buyLink)
+  const buyBtn = (id, S) => { const u = window.OFFICIAL_TOKENS && window.OFFICIAL_TOKENS.buyLink ? window.OFFICIAL_TOKENS.buyLink(id) : ''; return u ? `<span><a class="buyBtn" href="${esc(u)}">Buy ${esc(S)}</a></span>` : ''; };
   const sym = s => (s === 'koin' ? 'KOIN' : s);
 
   // KoinDX: every pair contract and its two tokens (fetched once)
@@ -167,7 +169,7 @@
       const top10 = rows.filter(r => !r.hidden).slice(0, 10).reduce((s, r) => s + r.pct, 0);
       const inShared = rows.filter(isShared).reduce((a, r) => a + r.pct, 0);
       $('stat').innerHTML = `<span><b>${DATA.holderCount.toLocaleString()}</b> holders</span><span>Supply <b>${amt(supply)}</b> ${esc(S)}</span>
-        <span>Top 10 hold <b>${top10.toFixed(1)}%</b></span><span>In <b>${nPools}</b> liquidity pools: <b>${inPools.toFixed(1)}%</b></span>${inShared > 0 ? `<span>In staking &amp; locks: <b>${inShared.toFixed(1)}%</b></span>` : ''}<span>Updated <b>${ago(DATA.updated)}</b></span>
+        <span>Top 10 hold <b>${top10.toFixed(1)}%</b></span><span>In <b>${nPools}</b> liquidity pools: <b>${inPools.toFixed(1)}%</b></span>${inShared > 0 ? `<span>In staking &amp; locks: <b>${inShared.toFixed(1)}%</b></span>` : ''}<span>Updated <b>${ago(DATA.updated)}</b></span>${buyBtn(DATA.token, S)}
         <span>Token <a href="https://koinosscan.com/address/${esc(DATA.token)}" target="_blank" rel="noopener">${esc(short(DATA.token))}</a></span>`;
       render(); donut();
     };

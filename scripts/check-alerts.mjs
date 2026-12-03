@@ -22,7 +22,9 @@ const CFG = {
 const REPO = process.env.GITHUB_REPOSITORY || 'bawcejawn/A-Few-Pools';
 const TOKEN = process.env.GH_TOKEN;
 const NOTIFY = process.env.NOTIFY_USER || REPO.split('/')[0];
-const PAGE = `https://${REPO.split('/')[0]}.github.io/${REPO.split('/')[1]}/`;
+// The VHP buy panel and the cross-chain gap table live on the VHP chart page (vhp.html), not the home page.
+const SITE = 'https://afewpools.com/';
+const PAGE = SITE + 'vhp.html';
 const VHP_PAIR = '1NqLghiFRwkXZR7NBFHHiCJkF5gLHyJap1';
 const f = (x, d = 2) => (+x).toLocaleString('en-US', { maximumFractionDigits: d, minimumFractionDigits: d });
 
@@ -149,7 +151,7 @@ async function checkLoops() {
     title: `Loop trade worth +${f(profit)} KOIN`,
     body: best ? [`A loop returns **+${f(profit)} KOIN** (alert level ${CFG.loop.minKoin} KOIN).`,
       `Route: **${best.path.join(' → ')}**, putting in ${f(Number(best.amountIn) / 1e8)} KOIN.`,
-      `Run it from the Loops section: ${PAGE}#loops`].join('\n\n') : '',
+      `The bot runs loops by itself; its trades show on ${SITE}bot.html`].join('\n\n') : '',
     closeNote: `the best loop is now worth ${f(profit)} KOIN`,
   };
 }

@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-AFewPools-SourceAvailable
+// Copyright (c) 2026 A Few Pools (GitHub: bawcejawn). All rights reserved. See LICENSE in the repo root.
 // Koin-chart Pool {{ version }}
 //
 // Constant-product (x*y=k) pools on Koinos.

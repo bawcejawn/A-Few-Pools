@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const root = path.join(__dirname, '..', '..');
 const read = f => fs.readFileSync(path.join(root, f), 'utf8');
-const PAGES = ['index.html', 'route.html', 'vhp.html', 'holders.html', 'tokens.html', 'terms.html', 'bot.html', 'explorer.html'];
+const PAGES = ['index.html', 'learn.html', 'market.html', 'route.html', 'vhp.html', 'holders.html', 'tokens.html', 'terms.html', 'bot.html', 'explorer.html'];
 
 test('install file is valid and every icon it names exists', () => {
   const m = JSON.parse(read('manifest.webmanifest'));

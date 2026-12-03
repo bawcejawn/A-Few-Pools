@@ -66,6 +66,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
 .tvInfo{margin-left:auto;font-size:13.5px;color:var(--mute)}
 .tvLegend{font-size:14px;color:var(--mute);min-height:22px;font-variant-numeric:tabular-nums}
 .tvLegend b{color:var(--ink);font-weight:600;margin-right:10px}
+.tvLegend .botLeg{color:#9b87ff;white-space:nowrap}
 .tvChart{height:380px;border:0;border-radius:8px;overflow:hidden;background:#11141b}
 .tvChart.drawing{cursor:crosshair}
  .tokBtn{display:inline-flex;align-items:center;gap:8px;white-space:nowrap;font:inherit;font-size:17px;font-weight:600;padding:8px 12px;border-radius:10px;border:1px solid #2a3040;background:#1a1e2a;color:var(--ink);cursor:pointer;min-height:46px}
@@ -100,10 +101,11 @@ input[type=range]{width:100%;accent-color:var(--up)}
 .addrS{font-family:ui-monospace,Menlo,monospace;font-size:11px}
 </style>
 <link rel="stylesheet" href="css/theme.css?v=202611301000">
-<link rel="stylesheet" href="css/app.css?v=202612012330">
+<link rel="stylesheet" href="css/app.css?v=202612031720">
 </head>
 <body>
-<script src="js/site-nav.js?v=202612012330"></script>
+<script src="js/site-nav.js?v=202612031841"></script>
+<script src="js/welcome.js?v=202612031720"></script>
 <script src="js/app.js?v=202612012330"></script>
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <div class="top">
@@ -126,6 +128,16 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <div class="appBanner" id="appBanner" hidden><img src="img/icon-192.png" alt="" width="40" height="40"><div><b>Get the app</b>Trade from your home screen. No app store.</div><button type="button" class="btn primary appInstallLink">Install</button><button type="button" class="x" data-dismiss aria-label="Not now">×</button></div>
 <div class="notice" id="notDeployed" hidden><b>Opening soon.</b> The pool contract isn't deployed yet, so trading is off. Below is the plan: KOIN with vETH, vUSDT and vUSDC at a 3% fee, and vETH pairs at 1%.</div>
 
+<section class="sec welcome" id="welcome" hidden>
+  <div class="panel">
+    <div class="welHead"><h2>New to Koinos? Your first swap in 3 steps</h2><button type="button" class="welX" id="welX" aria-label="Hide these steps">Got it, hide this</button></div>
+    <ol class="welSteps">
+      <li><b>Get a Koinos wallet.</b> On a computer, install <a href="https://github.com/joticajulian/kondor" target="_blank" rel="noopener">Kondor</a> (use the link on its official page; copies with similar names exist). On a phone, tap <b>Connect wallet</b> above to see the phone options.</li>
+      <li><b>Get a little KOIN.</b> The <a href="route.html">Best route</a> page finds the cheapest way from cash, ETH, USDT or USDC. Keep some KOIN unspent: Koinos has no gas fees, it uses your KOIN's “mana” instead, which refills by itself.</li>
+      <li><b>Try a small swap.</b> <a class="btn primary" id="welTry" href="./?from=19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK&amp;to=12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh&amp;amount=10">Swap 10 KOIN to vUSDT</a> You see every fee and the minimum you get before you sign.</li>
+    </ol>
+  </div>
+</section>
 <section class="sec" id="list">
   <div class="secHead"><h2>Pools</h2><p>Each pool's fee is set by the operator and can be raised or lowered, but never above 3% (the contract enforces it). Most of every fee stays in the pool for liquidity providers; the operator's share is at most 20% of the fee (10% today).</p>
     <label class="sortPick phoneOnly">Sort by <select id="pSort"><option value="liq">Liquidity</option><option value="vol">Volume (24h)</option><option value="share">Your share</option></select></label></div>
@@ -164,6 +176,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
       <div class="field"><label for="sOut">You get (or type the amount you want)</label>
         <div class="inrow"><input id="sOut" readonly placeholder="0.0"><button type="button" class="tokBtn" id="sToBtn" aria-haspopup="dialog"></button></div></div>
       <div class="kv" id="sInfo"></div>
+      <div id="sSafety" hidden></div>
       <button class="btn primary wide" id="sGo" type="button" disabled>Enter an amount</button>
       </div>
       <div id="swapE" hidden>
@@ -314,12 +327,13 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/pool-discovery.js?v=202612030500"></script>
 <script src="js/prepared-upload.js?v=202612031530"></script>
 <script src="js/koinprice.js?v=202612031700"></script>
-<script src="js/pools.js?v=202612031900"></script>
-<script src="js/swap.js?v=202612031640"></script>
-<script src="js/official-tokens.js?v=202611301710"></script>
+<script src="js/pools.js?v=202612032010"></script>
+<script src="js/token-safety.js?v=202612031711"></script>
+<script src="js/swap.js?v=202612031825"></script>
+<script src="js/official-tokens.js?v=202612031709"></script>
 <script src="js/eth-abi.js?v=202611301800"></script>
 <script src="js/eth-swap.js?v=202612031630"></script>
-<script src="js/bottrades.js?v=202612031700"></script>
-<script src="js/pools-insights.js?v=202612031700"></script>
+<script src="js/bottrades.js?v=202612031900"></script>
+<script src="js/pools-insights.js?v=202612031753"></script>
 </body>
 </html>
