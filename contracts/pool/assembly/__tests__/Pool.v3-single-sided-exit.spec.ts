@@ -136,6 +136,10 @@ describe("AB-031 emergency single-sided exit", () => {
     expect(p.claim_balance(new pool.claim_balance_arguments(VUSDT, USER, OTHER)).value).toBe(owed, "paid out to the chosen address");
     expect(calls() == 1 && called(VUSDT)).toBe(true, "one vUSDT transfer");
     expect(claimable(p, VUSDT, USER)).toBe(0, "balance cleared");
+    // the claim released the reentrancy lock: the pool still works afterwards
+    authorize(OWNER);
+    okCalls(2);
+    p.remove_liquidity(new pool.remove_liquidity_arguments(OWNER, VETH, VUSDT, 1000, 0, 0));
     MockVM.commitTransaction();
 
     expect(() => {

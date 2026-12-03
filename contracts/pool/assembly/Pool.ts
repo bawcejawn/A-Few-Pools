@@ -696,7 +696,7 @@ export class Pool {
   }
 
   /**
-   * AB-031: collect an amount that remove_liquidity could not pay out. Signed by `account`; paid to `to` (any
+   * AB-031: collect an amount that exit_liquidity held back. Signed by `account`; paid to `to` (any
    * address, for example when `account` itself is blocked by the token). Works even while paused. If the token
    * still refuses, nothing changes and the balance stays claimable.
    * @external
