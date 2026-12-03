@@ -33,6 +33,8 @@
 // - Emergency single-sided exit: if one token of a pool can't be moved (for example its admin froze it),
 //   the provider can withdraw with exit_liquidity: the other token is paid and the frozen one stays claimable for
 //   them (claim_balance). (AB-031)
+// - Owner handover in two steps: the owner proposes a wallet (propose_owner), and only that wallet can accept
+//   (accept_owner). The old owner then has no owner rights and any announced upgrade is cancelled.
 
 import { System, Storage, Protobuf, authority, u128, Arrays, StringBytes, Crypto, value } from "@koinos/sdk-as";
 import { pool } from "./proto/pool";

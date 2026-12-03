@@ -241,9 +241,20 @@ input[type=range]{width:100%;accent-color:var(--up)}
         <p class="status" style="margin:6px 0">After "Announce upgrade", Claude gives you a file made by deploy.js (for example upgrade-tx.json). This button checks it, your owner wallet signs it in Kondor and pays its mana, and the page sends it.</p>
         <button class="btn wide" id="upSend" type="button">Send prepared upgrade</button>
         <input type="file" id="upFile" accept=".json,application/json" hidden>
+        <div id="hoBox" hidden>
+          <h3 class="sub">Move the owner role to another wallet</h3>
+          <p class="status" id="hoNow" style="margin:0 0 6px"></p>
+          <div class="field"><label for="hoAddr">New owner wallet</label><div class="inrow"><input id="hoAddr" placeholder="1..." autocomplete="off" spellcheck="false" style="font-size:14px"></div><div class="hint">Step 1 here. Step 2: connect the NEW wallet on this page and press "Accept owner role". Nothing changes until then.</div></div>
+          <div class="inrow"><button class="btn" id="hoPropose" type="button">Propose new owner</button><button class="btn" id="hoCancel" type="button">Cancel proposal</button></div>
+        </div>
       </div>
       <h3 class="sub">Owner fees waiting to be claimed</h3>
       <div class="scroll"><table><tbody id="feeBody"></tbody></table></div>
+    </div>
+    <div class="panel owner ownerCell" id="hoAcceptBox" hidden>
+      <h3 style="margin:0 0 4px">Owner role offered to this wallet</h3>
+      <p class="status" style="margin:0 0 8px">The pool owner proposed this wallet as the new owner. Accepting makes it the owner at once; the old wallet loses every owner right.</p>
+      <button class="btn wide" id="hoAccept" type="button">Accept owner role</button>
     </div>
   </div>
 </section>
@@ -294,7 +305,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="vendor/koilib-9.4.1.min.js"></script>
 <script src="vendor/kondor-js-0.4.3.min.js"></script>
 <script src="js/abi.js?v=202611301000"></script>
-<script src="js/poolabi.js?v=202612031600"></script>
+<script src="js/poolabi.js?v=202612031800"></script>
 <script src="js/loopcore.js?v=1"></script>
 <script src="js/pools-config.js?v=202612011300"></script>
 <script src="js/terms-gate.js?v=202612030700"></script>

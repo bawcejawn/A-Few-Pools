@@ -103,6 +103,11 @@ jobs:
         working-directory: integration
         timeout-minutes: 10
         env: { KEEP_NODE: '1' }
+      - name: Owner handover test (v3 propose_owner / accept_owner on a real chain)
+        run: node handover.js
+        working-directory: integration
+        timeout-minutes: 10
+        env: { KEEP_NODE: '1' }
       - name: Bot Guard attack test (a scam token tries to rob the trader)
         if: always()
         run: (cd ../bot && npm install --no-audit --no-fund --silent) && node guard.js

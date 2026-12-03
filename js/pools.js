@@ -124,8 +124,12 @@
         V2 = { delay: !!(d.result || {}).value, paused: !!(pz.result || {}).value, up: u.result || {} };
       } catch (e) { if (V2) V2.stale = true; /* keep the owner controls as last seen, marked as not refreshed */ }
     } else V2 = null;
+    // v3: a proposed next owner (only a v3 contract answers; on older code the handover controls stay hidden)
+    if (pool && W.address) {
+      try { const v = (await pool.functions.get_pending_owner()).result?.value || ''; PENDING = { v3: true, addr: isAddr(v) ? v : '' }; } catch (e) { if (!PENDING || !PENDING.v3) PENDING = null; }
+    } else PENDING = null;
   }
-  let V2 = null;
+  let V2 = null, PENDING = null;
   async function loadBalances() {
     if (!W.address) return;
     // each balance on its own, two tries; a failed read keeps the last known value instead of blanking the rest
@@ -336,6 +340,7 @@
         + (W.balErr ? '<div class="mute" style="grid-column:1/-1;font-size:12px">Some balances could not be read just now; they refresh every few seconds.</div>' : '');
     }
     $('ownerBox').hidden = !(on && OWNER && OWNER === W.address);
+    $('hoAcceptBox').hidden = !(on && PENDING && PENDING.addr && PENDING.addr === W.address && OWNER !== W.address);
     document.body.classList.toggle('txbusy', !!W.busy);
     window.dispatchEvent(new CustomEvent('afp:wallet', { detail: { address: W.address || null } }));
   }
@@ -372,6 +377,11 @@
     $('upNow').textContent = (V2.delay ? '48-hour delay: ON. ' : '48-hour delay: OFF (you can switch it on later; it is one way). ')
       + (!a ? 'No upgrade announced.' : now > Number(V2.up.allowed_until) ? 'The last announcement has expired.' : `Upgrade announced: the contract key may upload from ${t(V2.up.allowed_from)} until ${t(V2.up.allowed_until)}.`);
     $('upCancel').disabled = !a;
+    $('hoBox').hidden = !(PENDING && PENDING.v3);
+    if (PENDING && PENDING.v3) {
+      $('hoNow').textContent = PENDING.addr ? `Proposed new owner: ${PENDING.addr}. It must connect here and press "Accept owner role".` : 'No owner change is proposed.';
+      $('hoCancel').disabled = !PENDING.addr;
+    }
   }
   // set_pool_fees: fee 0.01%-3%, owner cut 0-20% of the fee (the contract enforces the same caps)
   async function doPoolFees() {
@@ -392,6 +402,26 @@
   async function doAnnounce() {
     if (!(await review({ title: 'Announce a code upgrade', intro: V2.delay ? 'Public and on-chain. The contract key can upload new code from 48 hours after this, for 7 days.' : 'Public and on-chain. The contract key can upload new code from now, for 24 hours. Press "Cancel upgrade" after the upload.', rows: [['Contract', short(CONTRACT)]], warn: 'Only do this when you are about to upgrade (Claude gives you the steps).' }))) return;
     await send([await op(pool, 'announce_upgrade', {})], 'Announce upgrade');
+  }
+  // v3 owner handover, step 1 (owner): propose a new owner wallet, or cancel a proposal
+  async function doPropose(cancel) {
+    const to = cancel ? '' : String($('hoAddr').value || '').trim();
+    if (!cancel) {
+      if (!isAddr(to)) throw new Error('Paste the new owner wallet address (it starts with 1).');
+      if (to === CONTRACT) throw new Error('The pool contract can not be its own owner.');
+      if (to === W.address) throw new Error('That wallet is already the owner.');
+    }
+    if (!(await review(cancel
+      ? { title: 'Cancel the owner proposal', intro: 'The proposed wallet can no longer accept. You stay the owner.', rows: [['Contract', short(CONTRACT)]] }
+      : { title: 'Propose a new owner', intro: 'Nothing changes yet. The new wallet must connect here and press "Accept owner role". Then it is the owner and this wallet is not.', rows: [['Contract', short(CONTRACT)], ['New owner', to]], warn: 'Check every character of the address. Only that wallet can accept.' }))) return;
+    await send([await op(pool, 'propose_owner', { owner: to })], cancel ? 'Cancel owner proposal' : 'Propose new owner');
+  }
+  // step 2 (the proposed wallet): take over the owner role
+  async function doAcceptOwner() {
+    const v = (await pool.functions.get_pending_owner()).result?.value || ''; // from the chain, not the last refresh
+    if (v !== W.address) throw new Error('This wallet is not the proposed owner (any more).');
+    if (!(await review({ title: 'Accept the owner role', intro: 'This wallet becomes the pool owner at once. The old owner wallet loses every owner right, and any announced upgrade is cancelled.', rows: [['Contract', short(CONTRACT)], ['New owner', W.address]] }))) return;
+    await send([await op(pool, 'accept_owner', {})], 'Accept owner role');
   }
   async function doCancelUp() {
     if (!(await review({ title: 'Cancel the announced upgrade', intro: 'Closes the upload window. No upload is possible until the next announcement.', rows: [['Contract', short(CONTRACT)]] }))) return;
@@ -1061,6 +1091,9 @@
     $('pzGo').onclick = guarded(doPause);
     $('upAnnounce').onclick = guarded(doAnnounce);
     $('upCancel').onclick = guarded(doCancelUp);
+    $('hoPropose').onclick = guarded(() => doPropose(false));
+    $('hoCancel').onclick = guarded(() => doPropose(true));
+    $('hoAccept').onclick = guarded(doAcceptOwner);
     $('upSend').onclick = () => { $('upFile').value = ''; $('upFile').click(); };
     $('upFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(doSendPrepared)(f); };
     $('feeBody').onclick = e => { const b = e.target.closest('[data-claim]'); if (b) guarded(doClaim)(b.dataset.claim); };

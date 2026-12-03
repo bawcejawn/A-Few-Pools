@@ -1,14 +1,16 @@
 # Pool v3 upgrade runbook (mainnet)
 
 What v3 adds: the emergency exit (AB-031: `exit_liquidity` pays one token now and keeps a frozen token claimable with
-`claim_balance`), the transaction-application flag (AB-023: the pool's own address can never pay mana) and the fixes in
+`claim_balance`), the two-step owner handover (`propose_owner` by the owner, `accept_owner` by the new wallet; owner panel
+"Move the owner role"), the transaction-application flag (AB-023: the pool's own address can never pay mana) and the fixes in
 the round-2 audit. Carl's choices (3 Dec 2026): the **owner wallet (Kondor) pays every upload**; the 48-hour delay stays OFF.
 
 How an upload works now: `deploy.js` only **prepares** a file (`upgrade-tx.json`, paid by the owner wallet, signed by
 the contract key). The owner panel button **Send prepared upgrade** checks the file, Kondor adds the owner's signature and
 the page sends it. `deploy.js confirm` then checks the result. Every step is rehearsed in CI on a private chain:
 `integration/mainnet-runbook.js` (deploy.js steps, including a stale file being refused), `integration/run.js`
-(fresh deploy, contract key refused), `integration/exit.js` (frozen-token exit on a real chain) and `integration/page.js`
+(fresh deploy, contract key refused), `integration/exit.js` (frozen-token exit on a real chain), `integration/handover.js`
+(owner handover on a real chain) and `integration/page.js`
 (the exit and claim buttons).
 
 Pool contract: `17JXKTCKbhAemkUnU7414frEXBj2X6DebR`.
