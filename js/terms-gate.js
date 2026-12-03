@@ -59,12 +59,18 @@
     });
   }
 
+  // AB-034: inside a frame (another site laying its own buttons over ours: clickjacking) the gate never opens and
+  // always answers "not agreed", so no wallet connects and nothing is sent. GitHub Pages can't send a header that
+  // forbids framing, so the page checks for itself.
+  const framed = () => { try { return window.top !== window.self; } catch (e) { return true; } };
+
   window.TermsGate = {
     version: VERSION,
+    framed,
     // every wallet connection asks again
-    connect: () => ask(),
+    connect: () => (framed() ? Promise.resolve(false) : ask()),
     // before a transaction: no question if the user already agreed to THIS version (when connecting, this visit or
     // earlier in this browser); otherwise it asks. Callers treat a missing gate as "not agreed".
-    beforeSend: () => (agreedThisVisit || agreedBefore() ? Promise.resolve(true) : ask()),
+    beforeSend: () => (framed() ? Promise.resolve(false) : agreedThisVisit || agreedBefore() ? Promise.resolve(true) : ask()),
   };
 })();

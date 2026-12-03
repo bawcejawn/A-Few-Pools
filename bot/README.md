@@ -111,9 +111,10 @@ After you've looked at the first live trades, send the rest of the KOIN to the b
 |---|---|
 | Stop trading now | `stop-bot.bat` (resume: `resume-bot.bat`) |
 | Pause from your phone | dashboard → **Pause or resume the bot** (edit `pause.json` on the `bot-control` branch on github.com: `"paused": true` or `false`) |
+| Emergency: bot.key may be stolen | close the bot, then `.\rescue-bot.bat <address of a NEW wallet>` (add `--dry` to only look first, `--watch` to keep sending KOIN as its mana refills). It moves every token to that address; you type the address's last 6 characters to confirm |
 | See how it's doing | https://afewpools.com/bot.html |
 | Restore after a PC failure | install Node + repo again, drag the `.kcbak` onto `restore-bot.bat` |
-| Update the bot | stop it, then `.\update-bot.bat <commit id> <sha256>` with the two values from the release notes. It installs only that exact commit and only if the download's SHA-256 matches; `bot.key`, `config.json`, `data` and `backups` are never touched |
+| Update the bot | stop it, then `.\update-bot.bat <commit id> <sha256>` with the two values from the release notes. It installs only that exact commit, only if the download's SHA-256 matches and GitHub confirms the commit is on main (merged code; a fork or unmerged pull request is refused) and that it is not older than the version installed now (going back needs `--downgrade` added at the end); `bot.key`, `config.json`, `data` and `backups` are never touched |
 
 ## Settings reference (`config.json`)
 
@@ -129,6 +130,7 @@ After you've looked at the first live trades, send the rest of the KOIN to the b
 | `loops.floatOverrideEdgePct` | 15 | A VHP gap this big may use the loop float too |
 | `loops.alsoStart` | vETH, vUSDT, vUSDC | Loops also start from these tokens when the bot holds them (profit stays in that token). `[]` turns it off |
 | `loops.pegged` | [[vUSDT, vUSDC]] | Tokens counted 1:1 as one: a loop from vUSDT may end in vUSDC (and back), which also trades the peg gap |
+| `loops.pegBandPct` | 10 | Loops keep closing vUSDT/vUSDC gaps through a normal depeg. Those tokens count 1:1 only while KoinDX's prices for them are within this % of each other (checked with every pool scan). Outside it, or with a price missing or KoinDX unreachable, a loop must end in the token it started from. KoinDX prices come from the Koinos pools themselves, so this limits how far apart the two pools can be when the bot treats them as equal; it does not see a depeg elsewhere that hasn't reached Koinos yet |
 | `loops.maxHops` | 5 | Longest loop (pools per trade) |
 | `loops.revisitTokens` | true | A loop may pass a token twice (and go back out through a pool it went in through), so price gaps between two pools of the same pair are found. It still starts and ends in KOIN with an on-chain minimum |
 | `manaReserveKoin` | 5 | Mana kept back for the next transactions |
@@ -144,6 +146,8 @@ After you've looked at the first live trades, send the rest of the KOIN to the b
 | `loops.includeUnlisted` | false | Route through unlisted tokens too (live: only with the Bot Guard on) |
 | `fees.claimUsd` | 1 | Claim owner fees once they're worth this |
 | `fees.liquidityWallet` | | Where reinvested LP shares go |
+| `upgradeWatch.enabled` | true | Email you when the pool contract gets an upgrade announcement or cancellation, the 48-hour delay is switched on, new code is uploaded, or its code hash or permissions change (also while the bot is paused). The first check after starting sends "Pool upgrade watch is ON" so you know the emails work. If it can't check for over an hour it emails "Pool upgrade watch is NOT working". The emails go out through the bot's GitHub notifier, so if the bot has no GitHub token set up, no email (not even "NOT working") can be sent; you then only see "upgrade watch" errors in the bot window. If you never got the "watch is ON" email, tell Claude |
+| `upgradeWatch.everyMin` | 5 | How often it checks |
 | `aggFees.enabled` | true | Book and convert the 0.1% fee that website swaps send to the bot. A fee counts only when the token's own transfer event in that swap confirms it (one per swap) |
 | `aggFees.minConvertKoin` | 20 | A fee token is converted to KOIN only once its waiting fees are worth this much KOIN (a conversion costs mana). KOIN fees need no conversion |
 | `aggFees.dropAfterHours` | 24 | Fees still worth less than `minConvertKoin` after this long stop being tracked (dust); the tokens stay in the wallet |

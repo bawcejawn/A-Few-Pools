@@ -32,3 +32,11 @@ window.OFFICIAL_TOKENS = {
   ],
 };
 window.OFFICIAL_TOKENS.isOfficial = (net, id) => (window.OFFICIAL_TOKENS[net] || []).some(t => t.id.toLowerCase() === String(id || '').toLowerCase());
+// "Buy" link for an official Koinos token: opens the swap on the home page with KOIN -> token (vUSDT -> KOIN for KOIN).
+// Only official tokens get a link (the swap ignores anything else in the address bar). Returns '' for any other token.
+window.OFFICIAL_TOKENS.buyLink = id => {
+  const list = window.OFFICIAL_TOKENS.koinos, t = list.find(x => x.id.toLowerCase() === String(id || '').toLowerCase());
+  if (!t) return '';
+  const koin = list.find(x => x.sym === 'KOIN').id, usdt = list.find(x => x.sym === 'vUSDT').id;
+  return `./?from=${encodeURIComponent(t.id === koin ? usdt : koin)}&to=${encodeURIComponent(t.id)}`;
+};

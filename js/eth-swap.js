@@ -199,7 +199,10 @@
   }
   // send through MetaMask (it shows the transaction and asks you to confirm), then wait for Ethereum to include it
   async function sendTx(to, data, value = 0n) {
-    const hash = await eth('eth_sendTransaction', [{ from: ACC, to, data, value: hex(value) }]);
+    // AB-030: right before EVERY transaction, the wallet must still be on Ethereum mainnet (it can switch network
+    // while the user confirms an earlier step). Never switch for them here: stop and say so.
+    if ((await eth('eth_chainId')) !== '0x1') throw new Error('MetaMask is no longer on Ethereum Mainnet. Nothing more was sent. Switch back to Ethereum Mainnet and press the button again.');
+    const hash = await eth('eth_sendTransaction', [{ from: ACC, to, data, value: hex(value), chainId: '0x1' }]);
     for (let i = 0; i < 180; i++) {
       const rc = await rpc('eth_getTransactionReceipt', [hash]).catch(() => null);
       if (rc) return { hash, ok: rc.status === '0x1' };
@@ -369,6 +372,7 @@
       } finally { $('eGo').disabled = false; render(); }
     };
     $('eGo').onclick = run;
+    if (window.ethereum && window.ethereum.on) window.ethereum.on('chainChanged', id => { if (CONNECTED && id !== '0x1' && $('eSteps')) $('eSteps').textContent = 'MetaMask moved off Ethereum Mainnet: no transaction will be sent until it is back.'; });
     if (window.ethereum && window.ethereum.on) { window.ethereum.on('accountsChanged', a => { if (!CONNECTED) return; /* MetaMask switching accounts is not a connection: only connect() connects */ ACC = a && a[0] ? a[0] : null; window.dispatchEvent(new CustomEvent('afp:eth', { detail: { address: ACC } })); bal(); render(); }); }
     // The menu bar's "MetaMask" choice: open the Ethereum tab and connect.
     window.addEventListener('afp:metamask', async () => {
@@ -381,7 +385,7 @@
     window.dispatchEvent(new CustomEvent('afp:eth-ready'));
     // prefill from the Best route page: ?net=ethereum&efrom=ETH&eto=vKOIN&eamt=0.3
     const ef = q0.get('efrom'), et = q0.get('eto'), ea = q0.get('eamt');
-    if (T[ef] && T[et] && ef !== et && (ef === 'vKOIN' || et === 'vKOIN')) { FROM = ef; TO = et; paint(); if (+ea > 0) $('eIn').value = String(+ea); }
+    if (Object.hasOwn(T, ef || '') && Object.hasOwn(T, et || '') && ef !== et && (ef === 'vKOIN' || et === 'vKOIN')) { FROM = ef; TO = et; paint(); if (+ea > 0) $('eIn').value = String(+ea); }
     if (q0.get('net') === 'ethereum' || q0.get('eth') === '1') { show('e'); if (+ea > 0) schedule(); }
   });
   window.EthSwap = { routes, bestQuote, quoteLeg, buildPlan, C, T, SEL };
