@@ -23,7 +23,7 @@ window.OFFICIAL_TOKENS = {
     { net: 'ethereum', name: 'Vortex bridge (Ethereum side)', id: '0x2F2f36A88DD5ff8d53Ba2505b2DbC0C153d910Ab' },
     { net: 'ethereum', name: 'Uniswap Universal Router (used by the Ethereum tab)', id: '0x66a9893cc07d91d95644aedd05d03f95e1dba8af' },
     { net: 'ethereum', name: 'Uniswap Permit2 (approvals)', id: '0x000000000022D473030F116dDEE9F6B43aC78BA3' },
-    { net: 'ethereum', name: 'A Few Pools fee address (receives the 0.1% fee as ETH)', id: '0xa7EDEaD00cA59C8Ef6c83Db9A328c5Af985B52Cb' },
+    { net: 'ethereum', name: 'A Few Pools fee address (receives the 0.1% Ethereum swap fee)', id: '0xa7EDEaD00cA59C8Ef6c83Db9A328c5Af985B52Cb' },
   ],
   // look-alikes people mix up with KOIN
   notThese: [
