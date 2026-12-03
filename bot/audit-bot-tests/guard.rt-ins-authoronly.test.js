@@ -38,3 +38,10 @@ test('rt-ins-authoronly: an owner-authored but collaborator-committed "resume" k
   const paused = await rp.check();
   assert.strictEqual(paused, true, 'rt-ins-authoronly: a commit pushed by someone else, with only the AUTHOR set to the owner, resumed the bot (reason: ' + rp.reason + ')');
 });
+
+test('rt-ins-authoronly (extra): the owner signing locally counts; a missing committer does not; login case does not matter', async () => {
+  const c = (sha, author, committer) => ({ sha, author: { login: author }, committer: committer === null ? null : { login: committer }, commit: { verification: { verified: true } } });
+  assert.strictEqual(await pauseWith([c('own', 'bawcejawn', 'bawcejawn')], { own: '{"paused": false}' }).check(), false, 'owner as committer counts');
+  assert.strictEqual(await pauseWith([c('nul', 'bawcejawn', null)], { nul: '{"paused": false}' }).check(), true, 'no committer: ignored, stays paused');
+  assert.strictEqual(await pauseWith([c('mix', 'BawceJawn', 'Web-Flow')], { mix: '{"paused": false}' }).check(), false, 'case-insensitive like GitHub logins');
+});

@@ -47,7 +47,9 @@ class RemotePause {
     if (!Array.isArray(list)) throw new Error('unexpected reply');
     // AB-024: "verified" proves who SIGNED the commit (the committer), not who authored it (free text). So the
     // committer must be the owner too, or GitHub's web-flow signer (an edit on github.com by the owner). A commit
-    // signed by github-actions[bot] or a collaborator that only names the owner as author is ignored.
+    // signed by github-actions[bot] or a collaborator that only names the owner as author is ignored. This narrows
+    // who can fake a pause edit but can't prove it: a commit made through GitHub's API with the owner's public email
+    // also shows web-flow. The real lock is branch protection on bot-control (only the owner may push there).
     const low = x => String((x && x.login) || '').toLowerCase();
     const mine = list.find(c => c && c.sha && low(c.author) === this.owner
       && (low(c.committer) === this.owner || low(c.committer) === 'web-flow')
