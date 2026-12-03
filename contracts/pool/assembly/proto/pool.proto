@@ -223,3 +223,36 @@ message oracle_object {
   uint64 price_b_lo = 4 [jstype = JS_STRING];
   uint64 time_s = 5 [jstype = JS_STRING]; // block time (seconds) these totals are up to; 0 = no trade or deposit yet since v2
 }
+
+// v3 (AB-031): emergency single-sided exit. exit_liquidity works like remove_liquidity, but the amount of hold_token
+// (for example a token whose admin froze it) is kept for the account as a claimable balance and only the other
+// token is paid now.
+message exit_liquidity_arguments {
+  bytes from = 1 [(koinos.btype) = ADDRESS];
+  bytes token_a = 2 [(koinos.btype) = ADDRESS];
+  bytes token_b = 3 [(koinos.btype) = ADDRESS];
+  uint64 shares = 4 [jstype = JS_STRING];
+  uint64 min_a = 5 [jstype = JS_STRING];
+  uint64 min_b = 6 [jstype = JS_STRING];
+  bytes hold_token = 7 [(koinos.btype) = ADDRESS];
+}
+
+message claimable_arguments {
+  bytes token = 1 [(koinos.btype) = ADDRESS];
+  bytes account = 2 [(koinos.btype) = ADDRESS];
+}
+
+message claim_balance_arguments {
+  bytes token = 1 [(koinos.btype) = ADDRESS];
+  bytes account = 2 [(koinos.btype) = ADDRESS];
+  bytes to = 3 [(koinos.btype) = ADDRESS];
+}
+
+// credited = true: the amount was added to the account's claimable balance; false: it was paid out to `to`
+message claimable_event {
+  bytes account = 1 [(koinos.btype) = ADDRESS];
+  bytes token = 2 [(koinos.btype) = ADDRESS];
+  uint64 amount = 3 [jstype = JS_STRING];
+  bool credited = 4;
+  bytes to = 5 [(koinos.btype) = ADDRESS];
+}

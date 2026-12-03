@@ -98,6 +98,11 @@ jobs:
         working-directory: integration
         timeout-minutes: 10
         env: { KEEP_NODE: '1' }
+      - name: Emergency single-sided exit test (AB-031, a token that refuses transfers)
+        run: node exit.js
+        working-directory: integration
+        timeout-minutes: 10
+        env: { KEEP_NODE: '1' }
       - name: Bot Guard attack test (a scam token tries to rob the trader)
         if: always()
         run: (cd ../bot && npm install --no-audit --no-fund --silent) && node guard.js

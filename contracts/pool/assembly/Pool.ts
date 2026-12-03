@@ -27,6 +27,12 @@
 // - The owner can pause swaps and deposits; remove_liquidity always works. (AB-015)
 // - Every token argument is checked (25 bytes) before the reentrancy lock is taken; swaps move the pool's own
 //   token ids. (AB-008, AB-014)
+// v3 (round-2 audit fixes):
+// - Owner actions must be called directly by the owner's transaction, not from inside another contract. (AB-021)
+// - set_fee_settings checks both addresses and emits pool.fee_settings_event. (AB-033)
+// - Emergency single-sided exit: if one token of a pool can't be moved (for example its admin froze it),
+//   the provider can withdraw with exit_liquidity: the other token is paid and the frozen one stays claimable for
+//   them (claim_balance). (AB-031)
 
 import { System, Storage, Protobuf, authority, u128, Arrays, StringBytes, Crypto, value } from "@koinos/sdk-as";
 import { pool } from "./proto/pool";
@@ -40,6 +46,7 @@ const PAUSE_SPACE_ID = 5;   // v2
 const UPGRADE_SPACE_ID = 6; // v2
 const DELAY_ON_SPACE_ID = 7; // v2: one-way switch for the upgrade delay
 const ORACLE_SPACE_ID = 8;   // v2: price oracle totals per pool
+const CLAIMABLE_SPACE_ID = 9; // v3: per token + account amounts a withdrawal could not pay out (AB-031)
 
 const UPGRADE_DELAY_MS: u64 = 48 * 3600 * 1000;      // delay ON: an announced upgrade can't happen sooner than this
 const UPGRADE_WINDOW_MS: u64 = 7 * 24 * 3600 * 1000; // ...and must happen within this window after the delay
@@ -180,6 +187,14 @@ export class Pool {
     () => new pool.oracle_object()
   );
 
+  claimable: Storage.Map<Uint8Array, pool.uint64> = new Storage.Map(
+    this.contractId,
+    CLAIMABLE_SPACE_ID,
+    pool.uint64.decode,
+    pool.uint64.encode,
+    () => new pool.uint64(0)
+  );
+
   // ---------- helpers ----------
 
   // a token id must be a 25-byte Koinos address (checked before anything is stored or locked)
@@ -285,6 +300,20 @@ export class Pool {
       const msg = res.res.error && res.res.error!.message ? res.res.error!.message : "unknown error";
       fail("token transfer failed: " + msg);
     }
+  }
+
+  // keep `amount` of `token` for `account` to collect later with claim_balance
+  _credit(token: Uint8Array, account: Uint8Array, amount: u64): void {
+    if (amount == 0) return;
+    const k = concat(token, account);
+    const c = this.claimable.get(k)!;
+    c.value = addChecked(c.value, amount);
+    this.claimable.put(k, c);
+    System.event(
+      "pool.claimable_event",
+      Protobuf.encode(new pool.claimable_event(account, token, amount, true, new Uint8Array(0)), pool.claimable_event.encode),
+      [account]
+    );
   }
 
   _sync(p: pool.pool_object): void {
@@ -604,6 +633,27 @@ export class Pool {
    * @event pool.liquidity_event pool.liquidity_event
    */
   remove_liquidity(args: pool.remove_liquidity_arguments): pool.remove_liquidity_result {
+    return this._remove(args, null);
+  }
+
+  /**
+   * AB-031, emergency single-sided exit: like remove_liquidity, but the amount of `hold_token` (one of the pair) is
+   * not sent now. It is kept for `from` as a claimable balance (claim_balance, get_claimable), and only the other
+   * token is paid. For when one token can't be moved (for example its admin froze it): the other token never waits.
+   * The held token is not called at all. (A refused token transfer can't be caught safely on Koinos, so the
+   * provider chooses which side to hold back.)
+   * @external
+   * @event pool.liquidity_event pool.liquidity_event
+   * @event pool.claimable_event pool.claimable_event
+   */
+  exit_liquidity(args: pool.exit_liquidity_arguments): pool.remove_liquidity_result {
+    const hold = this._token(args.hold_token);
+    const ta = this._token(args.token_a), tb = this._token(args.token_b);
+    if (!Arrays.equal(hold, ta) && !Arrays.equal(hold, tb)) fail("hold_token must be one of the pair");
+    return this._remove(new pool.remove_liquidity_arguments(args.from, ta, tb, args.shares, args.min_a, args.min_b), hold);
+  }
+
+  _remove(args: pool.remove_liquidity_arguments, hold: Uint8Array | null): pool.remove_liquidity_result {
     // never paused: liquidity providers can always leave
     const from = this._address(args.from, "from");
     const ta = this._token(args.token_a), tb = this._token(args.token_b);
@@ -630,8 +680,10 @@ export class Pool {
     p.reserve_b -= outB;
     this.pools.put(key, p);
 
-    this._transfer(p.token_a!, this.contractId, from, outA);
-    this._transfer(p.token_b!, this.contractId, from, outB);
+    const holdA = hold != null && Arrays.equal(hold!, p.token_a!);
+    const holdB = hold != null && Arrays.equal(hold!, p.token_b!);
+    if (holdA) this._credit(p.token_a!, from, outA); else this._transfer(p.token_a!, this.contractId, from, outA);
+    if (holdB) this._credit(p.token_b!, from, outB); else this._transfer(p.token_b!, this.contractId, from, outB);
 
     System.event(
       "pool.liquidity_event",
@@ -641,6 +693,45 @@ export class Pool {
     this._sync(p);
     this._exit();
     return new pool.remove_liquidity_result(sameOrder ? outA : outB, sameOrder ? outB : outA);
+  }
+
+  /**
+   * AB-031: collect an amount that remove_liquidity could not pay out. Signed by `account`; paid to `to` (any
+   * address, for example when `account` itself is blocked by the token). Works even while paused. If the token
+   * still refuses, nothing changes and the balance stays claimable.
+   * @external
+   * @event pool.claimable_event pool.claimable_event
+   */
+  claim_balance(args: pool.claim_balance_arguments): pool.uint64 {
+    const token = this._token(args.token);
+    const account = this._address(args.account, "account");
+    const to = this._address(args.to, "to");
+    this._requireAuthority(account);
+    const k = concat(token, account);
+    const c = this.claimable.get(k)!;
+    if (c.value == 0) fail("nothing to claim");
+    this._enter();
+    const amount = c.value;
+    this.claimable.remove(k);
+    this._transfer(token, this.contractId, to, amount);
+    System.event(
+      "pool.claimable_event",
+      Protobuf.encode(new pool.claimable_event(account, token, amount, false, to), pool.claimable_event.encode),
+      [account, to]
+    );
+    this._exit();
+    return new pool.uint64(amount);
+  }
+
+  /**
+   * AB-031: the amount of `token` waiting for `account` (see claim_balance).
+   * @external
+   * @readonly
+   */
+  get_claimable(args: pool.claimable_arguments): pool.uint64 {
+    const token = this._token(args.token);
+    const account = this._address(args.account, "account");
+    return new pool.uint64(this.claimable.get(concat(token, account))!.value);
   }
 
   // ---------- v2: price oracle ----------
