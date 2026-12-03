@@ -1,5 +1,6 @@
 A Few Pools — Source-Available License (All Rights Reserved)
-Version 1.1, December 2, 2026
+Version 1.2, December 3, 2026
+SPDX-License-Identifier: LicenseRef-AFewPools-SourceAvailable
 
 Copyright (c) 2026 the owner of the GitHub account "bawcejawn", operating as A Few Pools. All rights reserved.
 
@@ -25,6 +26,10 @@ except for the third-party components listed at the end of this file.
    b. Use the Software, its name "A Few Pools", or its look and feel to operate a website, app, bot, or service,
       whether free or commercial, or deploy copies of its smart contracts.
    c. Remove or alter this License, copyright notices, or the Terms of Use.
+
+   Files that carry the line "SPDX-License-Identifier: LicenseRef-AFewPools-SourceAvailable" are under this
+   License. Every other file in this repository is under it too unless it is one of the third-party components
+   listed below; a file does not need its own header to be covered.
 
 3. No warranty
    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
@@ -58,4 +63,8 @@ Third-party components (each remains under its own license, which this License d
   see vendor/LICENSE-lightweight-charts
 - Koinos Box SmartWalletAllowance contract (bot/guard/bot-guard.wasm) — MIT License, see bot/guard/LICENSE
 - Koinos Box contract copies used as test fixtures (integration/fixtures/) — MIT License, see integration/fixtures/LICENSE-koinosbox
+- Libraries compiled into our own contract files (contracts/pool/build/release/pool.wasm, integration/fixtures/pool-v1.wasm,
+  integration/fixtures/evil-token.wasm): AssemblyScript runtime and as-bignum (Apache-2.0), @koinos/sdk-as,
+  @koinos/proto-as, @koinos/as-proto and koinos-precompiler-as (MIT) — see contracts/pool/LICENSE-third-party.
+  The rest of those files is our own contract code and is covered by this License.
 - npm packages installed under node_modules/ — under their own licenses
