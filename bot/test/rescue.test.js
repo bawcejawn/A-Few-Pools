@@ -1,0 +1,193 @@
+// Emergency rescue (rescue-bot.bat): moves everything out of the bot's address to a new address.
+// These tests use a fake chain; integration/guard.js runs the real thing on the local chain with the Bot Guard on.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { planRescue, runRescue, rescueTokens, checkDestination, parseArgs, KNOWN, RC_KOIN, MARGIN } = require('../src/rescue');
+
+const E8 = 100000000n;
+const BOT = '17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ';
+const SAFE = '1BqtgWBcqm9cSZ97avLGZGJdgso7wx6pCA';
+const VETH = '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG', UP = '17t977jJZ7DYKPQsjqtStbpvmde1DditXW';
+const ODD = '1HmmeCrX6Fv5gYUXjSEPUjhEDK8UoSvBX5'; // some fee token the bot picked up
+
+function fakeChain(bal, mana, opts = {}) {
+  const sent = [];
+  const c = {
+    sent,
+    async balance(t, who) { assert.strictEqual(who, BOT); return bal[t] || 0n; },
+    async mana() { return c.manaNow; },
+    manaNow: mana,
+    async transferOp(token, from, to, value) { return { token, from, to, value: BigInt(value) }; },
+    async send(signer, ops, maxMana) {
+      if (opts.fail && ops.some(o => o.token === opts.fail)) throw new Error('reverted');
+      for (const o of ops) {
+        assert.strictEqual(o.from, BOT);
+        if (o.token === 'koin') {
+          // the KOIN contract: only what mana allows, after this transaction's own mana ceiling
+          if (o.value > c.manaNow - maxMana) throw new Error('insufficient mana for koin transfer');
+          c.manaNow -= o.value;
+        }
+        bal[o.token] = (bal[o.token] || 0n) - o.value;
+      }
+      sent.push({ ops, maxMana });
+      return { id: '0x' + sent.length };
+    },
+  };
+  return c;
+}
+const signer = { getAddress: () => BOT };
+const quiet = () => {};
+
+test('destination checks: refuses a bad address, the bot itself and token or pool contracts', () => {
+  assert.match(checkDestination('hello', BOT), /does not look like/);
+  assert.match(checkDestination(BOT, BOT), /bot's own address/);
+  assert.match(checkDestination('19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', BOT), /contract/);
+  assert.match(checkDestination('17JXKTCKbhAemkUnU7414frEXBj2X6DebR', BOT), /contract/);
+  assert.strictEqual(checkDestination(SAFE, BOT), null);
+  // one wrong letter: right shape, wrong checksum
+  assert.match(checkDestination(SAFE.slice(0, -1) + (SAFE.endsWith('A') ? 'B' : 'A'), BOT), /not a valid Koinos address/);
+});
+
+test('arguments: the address after --token is never taken as the destination', () => {
+  assert.deepStrictEqual(parseArgs(['--token', ODD, SAFE, '--watch']), { to: SAFE, extra: [ODD] });
+  assert.deepStrictEqual(parseArgs([SAFE, '--token', ODD]), { to: SAFE, extra: [ODD] });
+  assert.strictEqual(parseArgs(['--token', ODD]).to, undefined);
+  assert.strictEqual(parseArgs(['--dry']).to, undefined);
+});
+
+test('token list: the known tokens, plus fee tokens the bot has booked, plus extras, each once', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rescue-'));
+  fs.writeFileSync(path.join(dir, 'agg-fees.json'), JSON.stringify({ owed: { [ODD]: '5', 'not an address': 1 }, parked: { [VETH]: '1' }, small: { '1Fq2YyBCm5WmxKjthcJCBFBtW8ptyfR4sx': 1 } }));
+  const list = rescueTokens(dir, [UP, '1Fq2YyBCm5WmxKjthcJCBFBtW8ptyfR4sq']);
+  for (const k of KNOWN) assert.ok(list.includes(k.id), k.sym);
+  assert.ok(list.includes(ODD));
+  assert.ok(list.includes('1Fq2YyBCm5WmxKjthcJCBFBtW8ptyfR4sq'));
+  assert.ok(!list.includes('not an address'));
+  assert.ok(!list.includes('1Fq2YyBCm5WmxKjthcJCBFBtW8ptyfR4sx'), 'dust the bot stopped tracking is left out');
+  assert.strictEqual(new Set(list).size, list.length);
+  assert.deepStrictEqual(rescueTokens(path.join(dir, 'missing'), []).length, KNOWN.length);
+});
+
+test('plan: known tokens go together, other tokens one by one and last, KOIN limited by mana', () => {
+  const bal = { vhp: 7n * E8, [VETH]: 2n, [UP]: 0n, [ODD]: 9n, koin: 1000n * E8 };
+  const p = planRescue(bal, 300n * E8);
+  assert.deepStrictEqual(p.known.map(x => x.token).sort(), ['vhp', VETH].sort());
+  assert.deepStrictEqual(p.others, [{ token: ODD, amount: 9n }]);
+  assert.strictEqual(p.koinNow, 300n * E8 - RC_KOIN - MARGIN);
+  assert.strictEqual(p.koinLater, 1000n * E8 - (300n * E8 - RC_KOIN - MARGIN));
+});
+
+test('plan: KOIN is all sent when mana covers it; nothing when mana is below the ceiling', () => {
+  assert.strictEqual(planRescue({ koin: 50n * E8 }, 500n * E8).koinNow, 50n * E8);
+  assert.strictEqual(planRescue({ koin: 50n * E8 }, 500n * E8).koinLater, 0n);
+  const low = planRescue({ koin: 50n * E8 }, RC_KOIN + MARGIN);
+  assert.strictEqual(low.koinNow, 0n);
+  assert.strictEqual(low.koinLater, 50n * E8);
+});
+
+test('run: refuses without the exact confirmation and signs nothing', async () => {
+  const chain = fakeChain({ vhp: E8, koin: 10n * E8 }, 100n * E8);
+  const r = await runRescue({ chain, signer, to: SAFE, tokens: rescueTokens(null, []), confirm: async () => false, log: quiet });
+  assert.strictEqual(r.done, false);
+  assert.strictEqual(chain.sent.length, 0);
+});
+
+test('run: dry run shows the plan and signs nothing', async () => {
+  const chain = fakeChain({ vhp: E8, koin: 10n * E8 }, 100n * E8);
+  const r = await runRescue({ chain, signer, to: SAFE, tokens: rescueTokens(null, []), dry: true, confirm: async () => true, log: quiet });
+  assert.strictEqual(chain.sent.length, 0);
+  assert.strictEqual(r.plan.koinNow, 10n * E8);
+});
+
+test('run: moves everything to the new address, KOIN last, every transfer from the bot to that address', async () => {
+  const bal = { vhp: 3n * E8, [VETH]: 5n, [ODD]: 9n, koin: 40n * E8 };
+  const chain = fakeChain(bal, 500n * E8);
+  const r = await runRescue({ chain, signer, to: SAFE, tokens: rescueTokens(null, [ODD]), confirm: async () => true, log: quiet });
+  assert.strictEqual(r.done, true);
+  const all = chain.sent.flatMap(s => s.ops);
+  assert.ok(all.every(o => o.to === SAFE && o.from === BOT));
+  assert.strictEqual(chain.sent.length, 3); // known tokens together, the other token alone, then KOIN
+  assert.deepStrictEqual(chain.sent[1].ops.map(o => o.token), [ODD]);
+  assert.deepStrictEqual(chain.sent[2].ops.map(o => o.token), ['koin']);
+  assert.strictEqual(chain.sent[2].maxMana, RC_KOIN);
+  for (const t of ['vhp', VETH, ODD, 'koin']) assert.strictEqual(bal[t], 0n, t);
+});
+
+test('run: one token that refuses does not stop the rest', async () => {
+  const bal = { vhp: 3n * E8, [VETH]: 5n, [ODD]: 9n, koin: 40n * E8 };
+  const chain = fakeChain(bal, 500n * E8, { fail: VETH });
+  const lines = [];
+  const r = await runRescue({ chain, signer, to: SAFE, tokens: rescueTokens(null, [ODD]), confirm: async () => true, log: s => lines.push(s) });
+  assert.strictEqual(bal.vhp, 0n);
+  assert.strictEqual(bal[ODD], 0n);
+  assert.strictEqual(bal.koin, 0n);
+  assert.strictEqual(bal[VETH], 5n);
+  assert.ok(r.failed.includes(VETH));
+  assert.ok(lines.some(l => /could not send vETH/.test(l)));
+});
+
+test('watch: sends KOIN again as mana comes back, until the KOIN is out', async () => {
+  const bal = { koin: 100n * E8 };
+  const chain = fakeChain(bal, 30n * E8);
+  let ticks = 0;
+  const r = await runRescue({
+    chain, signer, to: SAFE, tokens: rescueTokens(null, []), confirm: async () => true, log: quiet, watch: true,
+    sleep: async () => { ticks++; chain.manaNow += 40n * E8; if (ticks > 10) throw new Error('loop did not stop'); },
+  });
+  assert.strictEqual(bal.koin, 0n);
+  assert.ok(chain.sent.length >= 3);
+  assert.strictEqual(r.done, true);
+});
+
+test('the hard-coded token and pool addresses still match js/pools-config.js', () => {
+  globalThis.window = globalThis;
+  require('../../js/pools-config.js');
+  const C = globalThis.POOLS_CONFIG;
+  const { POOL_CONTRACT, KOIN_USD_POOL } = require('../src/rescue');
+  assert.strictEqual(POOL_CONTRACT, C.contract);
+  assert.strictEqual(KOIN_USD_POOL, C.koinUsdPool);
+  for (const t of C.tokens.filter(t => t.sym !== 'KOIN')) assert.strictEqual((KNOWN.find(k => k.sym === t.sym) || {}).id, t.id, t.sym);
+});
+
+test('rescue only needs files that update-bot.bat installs (bot/ and the shared ABI files)', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'rescue.js'), 'utf8');
+  const reqs = [...src.matchAll(/require\(([^)]*)\)/g)].map(m => m[1]);
+  assert.ok(reqs.every(r => !/\.\.\/\.\.\//.test(r)), reqs.join(' '));
+});
+
+test('run: a token whose balance cannot be read is reported as not moved, never skipped quietly', async () => {
+  const bal = { vhp: 3n * E8, koin: 10n * E8 };
+  const chain = fakeChain(bal, 500n * E8);
+  const real = chain.balance;
+  chain.balance = async (t, who) => { if (t === VETH) throw new Error('node hiccup'); return real(t, who); };
+  const lines = [];
+  const r = await runRescue({ chain, signer, to: SAFE, tokens: rescueTokens(null, []), confirm: async () => true, log: s => lines.push(s), sleep: async () => {} });
+  assert.deepStrictEqual(r.unreadable, [VETH]);
+  assert.strictEqual(bal.vhp, 0n);
+  assert.ok(lines.some(l => /NOT moved: .*vETH/.test(l)));
+});
+
+test('run: the KOIN balance cannot be read: says so, and --watch keeps trying', async () => {
+  const bal = { koin: 10n * E8 };
+  const chain = fakeChain(bal, 500n * E8);
+  const real = chain.balance; let fails = 4; // first read for the plan, then the KOIN step twice
+  chain.balance = async (t, who) => { if (t === 'koin' && fails-- > 0 && fails < 3) throw new Error('node hiccup'); return real(t, who); };
+  const lines = [];
+  const r = await runRescue({ chain, signer, to: SAFE, tokens: rescueTokens(null, []), confirm: async () => true, log: s => lines.push(s), watch: true, sleep: async () => {} });
+  assert.ok(lines.some(l => /could not read the KOIN balance/.test(l)));
+  assert.strictEqual(bal.koin, 0n);
+  assert.strictEqual(r.koinLeft, 0n);
+});
+
+test('dry run and cancel do not stop the bot (STOP is written only after you confirm)', async () => {
+  let stopped = 0;
+  const mk = () => fakeChain({ vhp: E8, koin: 10n * E8 }, 100n * E8);
+  await runRescue({ chain: mk(), signer, to: SAFE, tokens: rescueTokens(null, []), dry: true, confirm: async () => true, log: quiet, onConfirmed: () => stopped++ });
+  await runRescue({ chain: mk(), signer, to: SAFE, tokens: rescueTokens(null, []), confirm: async () => false, log: quiet, onConfirmed: () => stopped++ });
+  assert.strictEqual(stopped, 0);
+  await runRescue({ chain: mk(), signer, to: SAFE, tokens: rescueTokens(null, []), confirm: async () => true, log: quiet, onConfirmed: () => stopped++ });
+  assert.strictEqual(stopped, 1);
+});
