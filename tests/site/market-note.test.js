@@ -1,4 +1,5 @@
-// #34 "This week on Koinos": weekly volume/trades from the daily KoinDX snapshots; read-only page.
+// #34 "This week on Koinos": the whole chain (contracts deployed/upgraded, Koinos Fund, busiest contracts) plus a
+// smaller KoinDX section from the daily snapshots; read-only page. Carl 2026-12-03: Koinos-wide, KoinDX okay, no pVHP.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -33,10 +34,75 @@ test('not enough data, unsorted input, stale data, counters that went backwards'
   assert.strictEqual(w.stale, true);
 });
 
+test('KoinDX: pVHP pairs are left out', () => {
+  const hist = [snap(0, [{ id: 'P', vol: 0, tx: 0 }, { id: 'A', vol: 0, tx: 0 }]), snap(7, [{ id: 'P', vol: 900, tx: 9 }, { id: 'A', vol: 10, tx: 1 }])];
+  const w = M.weekly(hist, { P: { s0: 'KOIN', s1: 'pVHP' }, A: { s0: 'KOIN', s1: 'UP' } }, T0 + 7 * D);
+  assert.deepStrictEqual(w.rows.map(r => r.name), ['KOIN/UP']);
+  assert.strictEqual(w.vol, 10);
+});
+
+const ID = n => '1' + String(n).repeat(33).slice(0, 33).replace(/[0OIl]/g, '2');
+const A1 = ID(3), A2 = ID(4), A3 = ID(5), PV = ID(6);
+function weekData() {
+  const at = d => new Date(T0 + d * D).toISOString();
+  return {
+    v: 1, cursor: 100, cursorAt: at(8),
+    days: Object.fromEntries([0, 1, 2, 3, 4, 5, 6, 7, 8].map(d => [at(d).slice(0, 10), { blocks: 1, tx: 10, payers: ['w' + (d % 3)], calls: { [A1]: d, [A2]: 1, [PV]: 99, '<script>': 50 } }])),
+    uploads: [
+      { at: at(7), id: A1, tx: 't1', kind: 'new' }, { at: at(7.1), id: A1, tx: 't1b', kind: 'upgrade' }, { at: at(8), id: A2, tx: 't2', kind: 'upgrade' },
+      { at: at(7.7), id: A2, tx: 't2r', kind: 'reverted' },
+      { at: at(0), id: A3, tx: 't0', kind: 'new' }, // older than 7 days before the last block read
+      { at: at(7.5), id: PV, tx: 't3', kind: 'new' },
+    ],
+    system: [{ at: at(7.2), op: 'set_system_call', target: A2 }, { at: at(7.3), op: 'set_system_contract', target: 'javascript:x', on: true }],
+    fund: { projects: [
+      { id: 1, title: 'Old idea', status: 'active', votes: 50, firstSeen: null },
+      { id: 2, title: 'Fresh idea', status: 'upcoming', votes: 1, firstSeen: at(7.9) },
+      { id: 3, title: 'Done', status: 'past', votes: 999, firstSeen: null },
+      { id: 4, title: 'pVHP rewards', status: 'active', votes: 9999, firstSeen: null },
+    ] },
+    labels: { [A1]: { l: 'Fogata pool', kind: 'known' }, [A2]: { l: 'kpred', kind: 'app' }, [PV]: { l: 'pVHP', kind: 'token' } },
+  };
+}
+
+test('Koinos week: last 7 days of blocks, contracts deployed/upgraded, fund, busiest, no pVHP', () => {
+  const w = M.koinosWeek(weekData(), T0 + 8 * D);
+  assert.strictEqual(w.tx, 70, 'the last 7 day buckets');
+  assert.strictEqual(w.wallets, 3);
+  assert.strictEqual(w.from, new Date(T0 + 2 * D).toISOString().slice(0, 10), 'uploads use the same window as the counts');
+  assert.deepStrictEqual(w.uploads.map(u => [u.id, u.label, u.isNew, u.upgrades]), [[A2, '"kpred" app', false, 1], [A1, 'Fogata pool', true, 1]], 'one row per contract; reverted never counted');
+  assert.strictEqual(w.created, 1); assert.strictEqual(w.upgraded, 2, 'contracts upgraded (A1 after its first upload, A2)');
+  assert.deepStrictEqual(w.busiest.map(r => r.id), [A1, A2], 'pVHP and a junk id are left out');
+  assert.strictEqual(w.system.length, 2);
+  assert.strictEqual(w.system[1].target, '', 'a bad address never becomes a link');
+  assert.deepStrictEqual(w.fund.map(p => [p.title, p.isNew]), [['Fresh idea', true], ['Old idea', false]], 'open proposals, new first, no past, no pVHP');
+  assert.strictEqual(w.stale, false);
+  assert.strictEqual(M.koinosWeek(weekData(), T0 + 12 * D).stale, true);
+  assert.strictEqual(M.koinosWeek(null, T0), null);
+  assert.strictEqual(M.koinosWeek({ days: {} }, T0), null);
+  const noFund = weekData(); delete noFund.fund;
+  assert.strictEqual(M.koinosWeek(noFund, T0 + 8 * D).fund, null);
+});
+
+test('Koinos week: names a contract picked itself are quoted with their source, never passed off as ours', () => {
+  const d = { labels: { [A1]: { l: 'KOIN', kind: 'token' }, [A2]: { l: 'koin', kind: 'name' }, [A3]: { l: 'fogata', kind: 'app' }, [PV]: { l: 'KOIN', kind: 'known' } } };
+  assert.strictEqual(M.labelOf(d, A1), '"KOIN" token');
+  assert.strictEqual(M.labelOf(d, A2), '"koin" (name service)');
+  assert.strictEqual(M.labelOf(d, A3), '"fogata" app');
+  assert.strictEqual(M.labelOf(d, PV), 'KOIN');
+  assert.strictEqual(M.labelOf(d, 'constructor'), '');
+  assert.strictEqual(M.labelOf({ labels: {} }, 'toString'), '');
+});
+
 test('page: escaped, official-only swap links, loads the helper first, only the data hosts it needs', () => {
   const s = src('js/market-note.js'), h = src('market.html');
   assert.match(s, /esc\(r\.name\)/);
+  assert.match(s, /esc\(p\.title \|\| 'Untitled'\)/);
+  assert.match(s, /esc\(p\.desc \|\| ''\)/);
+  assert.match(s, /explorer\.html\?a=\$\{encodeURIComponent\(id\)\}/);
   assert.match(s, /O\.isOfficial\('koinos', a\) \|\| !O\.isOfficial\('koinos', b\)/);
+  assert.ok(!/innerHTML = [^;]*\$\{(?:u|r|p|e)\.(?:label|title|desc|id)\}/.test(s), 'chain text always goes through esc()');
+  for (const id of ['kwSum', 'kwUp', 'kwFund', 'kwBusy', 'mnSum', 'mnRows']) assert.ok(h.includes(`id="${id}"`), id);
   assert.ok(h.indexOf('js/official-tokens.js') < h.indexOf('js/market-note.js'));
   assert.match(h, /connect-src 'self' https:\/\/raw\.githubusercontent\.com https:\/\/api\.koindx\.com;/);
   assert.ok(!/<script src="https?:/.test(h), 'no outside scripts');
