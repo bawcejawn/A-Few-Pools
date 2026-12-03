@@ -112,7 +112,7 @@
     return out;
   }
   // for the routing tests only: never exposed on the live site (AB-039); the tests set window.AFP_TEST
-  if (window.AFP_TEST === true) window.AFPSwapTest = { paths, addTok, setPools: p => { POOLS = p; }, best: (...a) => best(...a), quoteWithFee: (...a) => quoteWithFee(...a), safetyHtml: ids => safetyHtml(ids), maxUnderImpact: (...a) => maxUnderImpact(...a) }; // for the routing tests only
+  if (window.AFP_TEST === true) window.AFPSwapTest = { paths, addTok, setPools: p => { POOLS = p; }, best: (...a) => best(...a), quoteWithFee: (...a) => quoteWithFee(...a), safetyHtml: ids => safetyHtml(ids), maxUnderImpact: (...a) => maxUnderImpact(...a), impactLine: (...a) => impactLine(...a) }; // for the routing tests only
   // rough: price on the last known reserves only (no chain reads). Used to show an estimate at once while the live
   // quote loads; a rough quote is never used to build a transaction.
   async function best(from, to, amt, { rough = false } = {}) {
@@ -279,10 +279,16 @@
   }
 
   // "Up to X with under 1% price impact" (idea #9 small version): helps size a big trade before sending it
-  function impactLine(r) {
+  // The cap is for the best single route at the current amount, so it says "on this route" (a split at a bigger
+  // size can do better). When the 0.1% aggregator fee applies, the shown "Price impact" counts it, so the route
+  // gets 0.9% and the cap is turned back into what you type (route amount + fee). Pools under a millionth-unit
+  // input reserve, or rounding on tiny middle hops, simply hide the line.
+  function impactLine(r, from = FROM) {
     try {
-      const cap = maxUnderImpact(r.route1, r.spot, 1);
-      return cap > 0n ? `<span>Under 1% price impact</span><b>up to ${fmtAmt(cap, FROM)} ${esc(tok(FROM).sym)}</b>` : '';
+      const pct = r.fee ? 1 - Number(FEE_BPS) / 100 : 1;
+      const net = maxUnderImpact(r.route1, r.spot, pct);
+      const cap = r.fee ? net * 10000n / (10000n - FEE_BPS) : net;
+      return cap > 0n ? `<span>Under 1% price impact (this route)</span><b>up to ${fmtAmt(cap, from)} ${esc(tok(from).sym)}</b>` : '';
     } catch (e) { return ''; }
   }
 
