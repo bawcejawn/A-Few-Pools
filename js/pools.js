@@ -429,21 +429,21 @@
       const maxRc = await provider.getAccountRc(W.address).catch(() => 0);
       if (!(Number(maxRc) > 0)) throw new Error('Could not read the owner wallet\'s mana from the node. Nothing was sent. Try again in a minute.');
       const signed = await kondor.getSigner(W.address).signTransaction(tx, plainAbis);
-      // Kondor may only add the owner's signature, or re-set the mana limit; the operations, network, nonce and payer
-      // must stay exactly as checked above
+      // Kondor may only add the owner's signature, or re-set the mana limit; the operations (as encoded), network, nonce
+      // and payer must stay exactly as checked above
       const c = await window.AFPPrepared.checkSigned(signed, r.tx, { rebuildId, maxRc });
       if (!c.ok) throw new Error('The transaction changed while signing. Nothing was sent. ' + c.errors.join(' '));
       if (!c.direct) {
         // Kondor re-made the header (new id): the contract key must sign that final id. Save it for deploy.js send.
         const name = `${r.file.what}-tx-signed.json`;
-        const blob = new Blob([JSON.stringify({ ...r.file, signed_by_owner: new Date().toISOString(), transaction: signed })], { type: 'application/json' });
+        const blob = new Blob([JSON.stringify({ ...r.file, signed_by_owner: new Date().toISOString(), transaction: c.tx })], { type: 'application/json' });
         const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
         setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 5000);
         logAct({ t: Date.now(), label: 'Signed ' + r.file.what + ' saved (not sent)', id: signed.id, status: 'saved' });
         toast(`Signed and saved as ${name} in your Downloads (NOT sent yet). Now run the deploy.js send command Claude gave you.`, 'ok', 30000);
         return;
       }
-      const { receipt } = await provider.sendTransaction(signed, true);
+      const { receipt } = await provider.sendTransaction(c.tx, true);
       logAct({ t: Date.now(), label: 'Send prepared ' + r.file.what, id, status: 'sent' });
       if (receipt && receipt.reverted) { logAct({ id, status: 'reverted' }); throw new Error('The chain refused the upload (reverted). The contract did not change. Send Claude this message.'); }
       try { await provider.wait(id, 'byBlock', 60000); logAct({ id, status: 'confirmed' }); toast('Upload confirmed. Now run the deploy.js confirm command Claude gave you.', 'ok', 15000); }

@@ -55,11 +55,12 @@
   // the contract key signs the final id afterwards (deploy.js send). Returns { ok, errors, direct } where direct means
   // Kondor changed nothing and the contract key's signature is still there, so the page can send it as it is.
   // want: { rebuildId, maxRc (the owner's mana, raw) }
+  // A short description of the operations, so a refusal says what Kondor changed (keys, sizes; no full bytecode).
+  const describe = ops => (Array.isArray(ops) ? ops : []).map(o => Object.keys(o || {}).map(k => k + '{' + Object.entries(o[k] || {}).map(([f, v]) => f + (typeof v === 'string' && v.length > 60 ? ':' + v.length + 'ch' : ':' + String(v).slice(0, 12))).join(',') + '}').join('+')).join(' | ');
   async function checkSigned(signed, original, want) {
     const errors = [], no = m => errors.push(m);
     if (!signed || !signed.header || !Array.isArray(signed.operations) || !signed.id) return { ok: false, errors: ['Kondor did not return a transaction.'] };
     const h = signed.header, o = original.header;
-    if (JSON.stringify(signed.operations) !== JSON.stringify(original.operations)) no('Kondor changed the operations.');
     if (h.chain_id !== o.chain_id) no('Kondor changed the network.');
     if (h.payer !== o.payer) no('Kondor changed who pays.');
     if ((h.payee || '') !== (o.payee || '')) no('Kondor changed the transaction count owner.');
@@ -67,10 +68,19 @@
     const rc = Number(h.rc_limit || 0);
     if (!(rc > 0)) no('Kondor removed the mana limit.');
     else if (want.maxRc && rc > Number(want.maxRc)) no('Kondor set a mana limit above what the owner wallet has.');
-    try { if ((await want.rebuildId(signed)) !== signed.id) no('The signed transaction id does not match its contents.'); } catch (e) { no('The signed transaction can not be read.'); }
+    // Kondor may hand back the operations written differently (key order, base64 padding, default fields left out). What
+    // counts is what the signed id commits to: the id rebuilt from Kondor's header fields and the ORIGINAL operations must
+    // be the signed id, so the owner's signature covers exactly the checked operations, encoded.
+    let idOk = false;
+    try { idOk = (await want.rebuildId({ header: h, operations: original.operations })) === signed.id; } catch (e) {}
+    if (!idOk) no(JSON.stringify(signed.operations) !== JSON.stringify(original.operations)
+      ? 'Kondor changed the operations. (Kondor: ' + describe(signed.operations).slice(0, 400) + ' ; file: ' + describe(original.operations).slice(0, 400) + ')'
+      : 'The signed transaction id does not match its contents.');
     if (!Array.isArray(signed.signatures) || !signed.signatures.length) no('Kondor returned no signature.');
     const direct = errors.length === 0 && signed.id === original.id && signed.signatures.length === 2 && signed.signatures[0] === original.signatures[0];
-    return { ok: errors.length === 0, errors, direct };
+    // the transaction to send or save: Kondor's header, id and signatures with the checked operations as in the file
+    const tx = errors.length ? null : { ...signed, operations: JSON.parse(JSON.stringify(original.operations)) };
+    return { ok: errors.length === 0, errors, direct, tx };
   }
   const api = { checkPrepared, checkSigned };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.AFPPrepared = api;
