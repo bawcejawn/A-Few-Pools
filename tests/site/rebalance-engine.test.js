@@ -330,7 +330,7 @@ test('share links: official tokens only, must add up to 100%, and round-trip', (
   for (const bad of ['KOIN:60,VHP:30', 'KOIN:60,FAKE:40', 'KOIN:50,KOIN:50', 'KOIN:100,VHP:0', `${id('KOIN')}:100`, 'KOIN:60;VHP:40', '<img>:100', '', null, 'A:1,'.repeat(11), 'KOIN:10,VHP:10,vETH:10,vUSDT:10,vUSDC:10,UP:10,KOIN:10,VHP:10,vETH:10,vUSDT:10,vUSDC:10'])
     assert.strictEqual(R.parseShare(bad), null, `rejected: ${bad}`);
   const link = R.shareLink([{ to: id('vUSDT'), pct: '50' }, { to: id('vUSDC'), pct: '50' }]);
-  assert.strictEqual(link, 'https://afewpools.com/?rb=vUSDT:50,vUSDC:50#rebalance');
+  assert.strictEqual(link, 'https://afewpools.com/?view=rebalance&rb=vUSDT:50,vUSDC:50#rebalance');
   assert.strictEqual(R.parseShare(new URLSearchParams(link.split('?')[1].split('#')[0]).get('rb')).length, 2);
   assert.strictEqual(R.shareLink([{ to: 'AAA', pct: '100' }]), '', 'a token that is not official is never put in a link');
 });

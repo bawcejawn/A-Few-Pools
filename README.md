@@ -12,7 +12,7 @@ The top of the repo looks busy because the website is served straight from it: e
 
 | File | Page |
 |---|---|
-| `index.html` | Pools page (home): pools, add/remove liquidity, swap with KoinDX routing, Rebalance (one token into up to 10, Baskets), price chart. Code: `js/pools.js`, `js/swap.js`, `js/rebalance.js`, `js/pools-insights.js` |
+| `index.html` | Pools page (home): pools, add/remove liquidity, swap with KoinDX routing, price chart; its Rebalance view (`?view=rebalance`) is the Rebalance page. Code: `js/pools.js`, `js/swap.js`, `js/rebalance.js`, `js/pools-insights.js` |
 | `route.html` | Best route finder (read-only quotes; one-step routes link to the swap). Code: `js/route.js` |
 | `vhp.html` | VHP/KOIN chart and VHP buying tools |
 | `learn.html` | Learn: plain-English answers (KOIN, mana, VHP, pools, the swap, bridged tokens), each with a link to act. No script of its own |
@@ -23,6 +23,7 @@ The top of the repo looks busy because the website is served straight from it: e
 | `bot.html` | Bot status dashboard (pause controls only for the owner, after a Kondor sign-in) |
 | `terms.html` | Terms of Use; users must agree before connecting a wallet (`js/terms-gate.js`) |
 | `pools.html` | Old address; forwards to the home page so old links keep working |
+| `rebalance.html` | The Rebalance page's address; forwards to the home page's Rebalance view (`./?view=rebalance`, `js/views.js`). Code: `js/rebalance.js`, `js/to-rebalance.js` |
 
 **Website support files (GitHub Pages and browsers look for them at the top):** `CNAME` (the afewpools.com domain), `.nojekyll`, `robots.txt`, `sitemap.xml`, `sw.js` (offline/app support), `manifest.webmanifest` (phone app install), `.well-known/` (`security.txt`).
 

@@ -66,7 +66,7 @@
   function shareLink(rows) {
     if (!rows.length || rows.some(r => !isOff(r.to))) return '';
     const q = rows.map(r => `${OFF().find(t => t.id === r.to).sym}:${pctBps(r.pct) / 100}`).join(',');
-    return `${location.origin}${location.pathname}?rb=${encodeURIComponent(q).replace(/%3A/g, ':').replace(/%2C/g, ',')}#rebalance`;
+    return `${location.origin}${location.pathname.replace(/index\.html$/, '')}?view=rebalance&rb=${encodeURIComponent(q).replace(/%3A/g, ':').replace(/%2C/g, ',')}#rebalance`;
   }
   const allBaskets = () => [...BASKETS.map(b => ({ ...b, rows: b.mix.map(([sym, pct]) => ({ to: idOf(sym), pct: String(pct) })).filter(r => r.to) })).filter(b => b.rows.length),
     ...mine().map((b, i) => ({ key: 'm' + i, name: b.name, mine: true, rows: b.mix.map(([id, pct]) => ({ to: id, pct: String(pct) })) }))];
