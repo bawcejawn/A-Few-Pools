@@ -50,6 +50,28 @@
     ];
     return { ok: errors.length === 0, errors, tx, sha, rows, file: f };
   }
-  const api = { checkPrepared };
+  // After Kondor signed: Kondor may hand back the transaction with its own mana limit (a new header, so a new id) and
+  // only its own signature. That is fine as long as NOTHING else changed: same operations, chain, nonce, payer. Then
+  // the contract key signs the final id afterwards (deploy.js send). Returns { ok, errors, direct } where direct means
+  // Kondor changed nothing and the contract key's signature is still there, so the page can send it as it is.
+  // want: { rebuildId, maxRc (the owner's mana, raw) }
+  async function checkSigned(signed, original, want) {
+    const errors = [], no = m => errors.push(m);
+    if (!signed || !signed.header || !Array.isArray(signed.operations) || !signed.id) return { ok: false, errors: ['Kondor did not return a transaction.'] };
+    const h = signed.header, o = original.header;
+    if (JSON.stringify(signed.operations) !== JSON.stringify(original.operations)) no('Kondor changed the operations.');
+    if (h.chain_id !== o.chain_id) no('Kondor changed the network.');
+    if (h.payer !== o.payer) no('Kondor changed who pays.');
+    if ((h.payee || '') !== (o.payee || '')) no('Kondor changed the transaction count owner.');
+    if (h.nonce !== o.nonce) no('Kondor changed the transaction count (nonce).');
+    const rc = Number(h.rc_limit || 0);
+    if (!(rc > 0)) no('Kondor removed the mana limit.');
+    else if (want.maxRc && rc > Number(want.maxRc)) no('Kondor set a mana limit above what the owner wallet has.');
+    try { if ((await want.rebuildId(signed)) !== signed.id) no('The signed transaction id does not match its contents.'); } catch (e) { no('The signed transaction can not be read.'); }
+    if (!Array.isArray(signed.signatures) || !signed.signatures.length) no('Kondor returned no signature.');
+    const direct = errors.length === 0 && signed.id === original.id && signed.signatures.length === 2 && signed.signatures[0] === original.signatures[0];
+    return { ok: errors.length === 0, errors, direct };
+  }
+  const api = { checkPrepared, checkSigned };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.AFPPrepared = api;
 })(typeof window !== 'undefined' ? window : globalThis);
