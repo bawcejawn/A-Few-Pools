@@ -3,6 +3,8 @@
 // Writes to ./stats (a checkout of the `stats` branch). Needs only public data; posts the weekly issue with GITHUB_TOKEN.
 import fs from 'node:fs';
 import path from 'node:path';
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
 
 const DIR = process.env.STATS_DIR || 'stats';
 const RPC = 'https://api.koinos.io';
@@ -13,6 +15,7 @@ fs.mkdirSync(DIR, { recursive: true });
 // ---- config from the page's own settings file ----
 const cfgText = fs.readFileSync('js/pools-config.js', 'utf8');
 const CONTRACT = (cfgText.match(/contract:\s*'([^']*)'/) || [])[1] || '';
+const OWNER = (cfgText.match(/owner:\s*'([^']*)'/) || [])[1] || '';
 const TOKENS = [...cfgText.matchAll(/\{ sym: '([^']+)', id: '([^']+)'/g)].map(m => ({ sym: m[1], id: m[2] }));
 const PAIRS = [...cfgText.matchAll(/\['(\w+)', '(\w+)'\]/g)].map(m => [m[1], m[2]]);
 
@@ -36,15 +39,43 @@ function b58e(buf) { let n = BigInt('0x' + (Buffer.from(buf).toString('hex') || 
 function pb(buf) { const o = {}; let i = 0; const vr = () => { let r = 0n, s = 0n, b; do { b = buf[i++]; r |= BigInt(b & 127) << s; s += 7n; } while (b & 128); return r; }; while (i < buf.length) { const k = Number(vr()), f = k >> 3, t = k & 7; if (t === 0) o[f] = vr(); else if (t === 2) { const l = Number(vr()); o[f] = buf.subarray(i, i + l); i += l; } else break; } return o; }
 const ABI = JSON.parse(fs.readFileSync('contracts/pool/build/pool-abi.json', 'utf8'));
 
-async function snapshotPools() {
+// Pools made from the Owner panel (e.g. KOIN/UP) are not in pools-config.js: find them the same way the pools page
+// does (js/pool-discovery.js reads pool.pool_created_event from the owner wallet's history). Where the read got to is
+// kept in stats/discover.json so each daily run reads only a few pages. A failed read just means the listed pairs.
+const B58RE = /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/;
+function decodeCreated(e) { const d = pb(Buffer.from(e.data || '', 'base64')); return { args: { token_a: d[1] ? b58e(d[1]) : '', token_b: d[2] ? b58e(d[2]) : '' } }; }
+async function ownerPairs() {
+  const file = path.join(DIR, 'discover.json');
+  let state = {}; try { state = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {}
+  if (!state || typeof state !== 'object' || Array.isArray(state)) state = {};
+  let owner = OWNER, onChain = false;
+  try { const r = await rpc('chain.read_contract', { contract_id: CONTRACT, entry_point: ABI.methods.get_owner.entry_point, args: '' }); const d = pb(Buffer.from(r.result || '', 'base64url')); if (d[1]) { owner = b58e(d[1]); onChain = true; } } catch (e) { /* config owner */ }
+  // a guessed owner (node didn't answer) never throws away the progress saved for the real one
+  const keep = !onChain && state.owner && state.owner !== owner;
+  if (!B58RE.test(owner)) return [];
+  try {
+    const { discover } = require('../js/pool-discovery.js');
+    const pairs = await discover({ call: rpc, decode: decodeCreated, owner, contract: CONTRACT, state });
+    if (!keep) fs.writeFileSync(file, JSON.stringify(state) + '\n');
+    return pairs;
+  } catch (e) { console.log('pool discovery failed: ' + e.message); return []; }
+}
+
+async function snapshotPools(found = []) {
   if (!CONTRACT) return null;
   const ep = ABI.methods.get_pool.entry_point;
   const T = Object.fromEntries(TOKENS.map(t => [t.sym, t.id]));
+  const listed = PAIRS.length;
+  const ids = PAIRS.map(([a, b]) => [T[a], T[b]]).concat(found.filter(p => B58RE.test(p[0]) && B58RE.test(p[1])));
+  const done = new Set();
   const out = [];
-  for (const [a, b] of PAIRS) {
-    const A = b58d(T[a]), B = b58d(T[b]);
+  for (const [i, [ia, ib]] of ids.entries()) {
+    const key = [ia, ib].sort().join('/'); if (done.has(key)) continue; done.add(key);
+    const A = b58d(ia), B = b58d(ib);
     const args = Buffer.concat([Buffer.from([0x0a, A.length]), A, Buffer.from([0x12, B.length]), B]).toString('base64url');
-    const r = await rpc('chain.read_contract', { contract_id: CONTRACT, entry_point: ep, args });
+    let r;
+    try { r = await rpc('chain.read_contract', { contract_id: CONTRACT, entry_point: ep, args }); }
+    catch (e) { if (i < listed) throw e; console.log(`skipped found pool ${key}: ${e.message}`); continue; } // a found pool's failed read never costs the listed pools their snapshot
     const d = pb(Buffer.from(r.result || '', 'base64url'));
     if (!d[1]) continue;
     out.push({ a: b58e(d[2]), b: b58e(d[3]), ra: String(d[4] || 0n), rb: String(d[5] || 0n), fee: Number(d[6] || 0n), shares: String(d[8] || 0n), ofa: String(d[9] || 0n), ofb: String(d[10] || 0n) });
@@ -146,7 +177,7 @@ async function postIssue(title, body) {
 }
 
 const at = new Date().toISOString();
-const pools = await snapshotPools();
+const pools = CONTRACT ? await snapshotPools(await ownerPairs()) : null;
 if (pools) appendLine(path.join(DIR, 'pools.jsonl'), { at, pools });
 const kp = await koindxPairs();
 appendLine(path.join(DIR, 'koindx.jsonl'), { at, pairs: kp.map(p => ({ id: p.id, vol: p.vol, usd: p.usd, tx: p.tx })) }, 60);
