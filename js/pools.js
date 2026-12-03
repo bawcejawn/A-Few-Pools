@@ -216,25 +216,17 @@
     if (!sym || dec === undefined || dec === null) throw new Error(`${short(id)} doesn't answer like a token (no symbol or decimals). Check the address.`);
     return (TOKEN_CACHE[id] = { id, sym: String(sym).replace(/[^\w.-]/g, '').slice(0, 12) || 'TOKEN', dec: Number(dec), name: String(name || sym) });
   }
-  function decodeCreated(data) {
-    let d = String(data); while (d.length % 4) d += "=";
-    const b = b64(d), f = {}; let i = 0;
-    const varint = () => { let v = 0, sh = 0, x; do { x = b[i++]; v += (x & 0x7f) * 2 ** sh; sh += 7; } while (x & 0x80); return v; };
-    while (i < b.length) { const tag = varint(), n = tag >> 3, w = tag & 7; if (w === 2) { const len = varint(); f[n] = b.slice(i, i + len); i += len; } else if (w === 0) f[n] = varint(); else break; }
-    return { a: utils.encodeBase58(f[1]), b: utils.encodeBase58(f[2]), fee: f[3] };
-  }
+  // pools the owner created (js/pool-discovery.js: newest history first, then forward from where the last visit
+  // got to; that position is a per-browser convenience in localStorage and the page works the same without it)
   async function discoverPools() {
-    const who = OWNER || CFG.owner; if (!CONTRACT || !isAddr(who)) return false;
-    const found = []; let seq = 0;
-    for (let page = 0; page < 20; page++) {
-      const r = await provider.call('account_history.get_account_history', { address: who, seq_num: String(seq), limit: 500, ascending: true, irreversible: false });
-      const vals = (r && r.values) || [];
-      for (const v of vals) for (const e of ((v.trx && v.trx.receipt && v.trx.receipt.events) || [])) {
-        if (e.source === CONTRACT && e.name === 'pool.pool_created_event') { try { found.push(decodeCreated(e.data)); } catch (err) {} }
-      }
-      if (vals.length < 500) break;
-      seq = Number(vals[vals.length - 1].seq_num || 0) + 1;
-    }
+    const who = OWNER || CFG.owner; if (!CONTRACT || !isAddr(who) || !window.AFPDiscover) return false;
+    const KEY = 'afp-discover:' + CONTRACT;
+    // (the finder checks the saved state and starts over if it is damaged or belongs to another owner)
+    let state = {}; try { state = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) {}
+    if (!state || typeof state !== 'object' || Array.isArray(state)) state = {};
+    const pairs = await window.AFPDiscover.discover({ call: (m, p) => provider.call(m, p), decode: e => pool.decodeEvent(e), owner: who, contract: CONTRACT, state });
+    try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
+    const found = pairs.map(([a, b]) => ({ a, b }));
     let added = false;
     for (const f of found) {
       try {

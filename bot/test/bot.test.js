@@ -539,7 +539,7 @@ test('a pool found on chain is announced once, not on every check', async () => 
   assert.strictEqual((await bot.ownPairs()).length, 2);
 });
 
-test('aggregator fees: KOIN fees count as earned; other tokens are converted to KOIN at once (any size), only the fee amount', async () => {
+test('aggregator fees: KOIN fees count as earned; other tokens are converted to KOIN once worth the minimum (20 KOIN), only the fee amount', async () => {
   const { utils } = require('koilib');
   const BOT = fakeSigner.getAddress(), X = '1XtokenXXXXXXXXXXXXXXXXXXXXXXXXXXX', Y = '1YtokenYYYYYYYYYYYYYYYYYYYYYYYYYYY', USER = '1UserUserUserUserUserUserUserUsr';
   const enc = a => Buffer.from(utils.decodeBase58(a));
@@ -561,7 +561,7 @@ test('aggregator fees: KOIN fees count as earned; other tokens are converted to 
     { seq_num: '1', trx: tx(USER, [xfer(X, USER, BOT, 2000n * E8), ADDR.PERIPHERY], [ev(X, USER, BOT, 2000n * E8)]) },              // 2000 X fee
     { seq_num: '2', trx: tx(BOT, [ADDR.PERIPHERY], [ev(ADDR.KOIN, ADDR.PERIPHERY, BOT, 50n * E8)]) },                                // the bot's own loop: not a fee
     { seq_num: '3', trx: tx(USER, [xfer(ADDR.KOIN, USER, BOT, 7n * E8)], [ev(ADDR.KOIN, USER, BOT, 7n * E8)]) },                     // a plain gift, no swap: not a fee
-    { seq_num: '4', trx: tx(USER, [xfer(Y, USER, BOT, 3n * E8), ADDR.PERIPHERY], [ev(Y, USER, BOT, 3n * E8)]) },                    // a tiny Y fee (worth ~0.03 KOIN): converted too
+    { seq_num: '4', trx: tx(USER, [xfer(Y, USER, BOT, 3n * E8), ADDR.PERIPHERY], [ev(Y, USER, BOT, 3n * E8)]) },                    // a tiny Y fee (worth ~0.03 KOIN): waits (under the 20 KOIN minimum)
     { seq_num: '5', trx: tx(USER, [ADDR.PERIPHERY], [ev(ADDR.KOIN, USER, BOT, 900n * E8)]) },                                        // an event with no transfer operation: not a fee
   ];
   chain.accountHistory = async (a, seq) => chain.history.filter(v => +v.seq_num >= (seq || 0));
@@ -577,14 +577,15 @@ test('aggregator fees: KOIN fees count as earned; other tokens are converted to 
   assert.strictEqual(bot.agg.seq, 6);
   const fees = require('fs').readFileSync(require('path').join(bot.dataDir, 'ledger.jsonl'), 'utf8').trim().split('\n').map(JSON.parse).filter(r => r.kind === 'agg-fee');
   assert.deepStrictEqual(fees.map(r => [r.token, r.amount]), [[ADDR.KOIN, String(1n * E8)], [X, String(2000n * E8)], [Y, String(3n * E8)]], 'only real transfer operations next to a swap count (not the gift, not the bare event)');
-  assert.strictEqual(chain.sent.length, 1, 'one conversion transaction for both tokens');
+  assert.strictEqual(chain.sent.length, 1, 'one conversion transaction');
   const swaps = chain.sent[0].filter(o => o.kind === 'swap');
-  assert.strictEqual(swaps.length, 2, 'X and the tiny Y fee converted together');
+  assert.strictEqual(swaps.length, 1, 'only X is converted: the tiny Y fee is under the minimum and waits');
   const sw = swaps.find(o => o.path[0] === X);
   assert.strictEqual(sw.amountIn, 2000n * E8, 'converts exactly the fee, not the bot\'s other X');
   assert.deepStrictEqual(sw.path, [X, 'koin']);
   assert.ok(sw.minOut > 190n * E8 && sw.minOut < 200n * E8, 'about 199 KOIN out, 1% minimum');
-  assert.ok(!bot.agg.owed[X] && !bot.agg.owed[Y], 'nothing owed after converting');
+  assert.ok(!bot.agg.owed[X], 'X is no longer owed after converting');
+  assert.strictEqual(bot.agg.owed[Y], String(3n * E8), 'the tiny Y fee still waits');
   assert.ok(bot.earned >= 1n * E8 + sw.minOut, 'KOIN fee + converted KOIN count as earned');
   // a second check reads only new history and sends nothing
   bot.lastAgg = 0; await bot.aggCheck();
