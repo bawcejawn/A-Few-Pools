@@ -7,7 +7,7 @@
   const KOIN = '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK';
   const VHP = '12Y5vW6gk8GceH53YfRkRre2Rrcsgw7Naq';
   const VHP_PAIR = '1NqLghiFRwkXZR7NBFHHiCJkF5gLHyJap1';
-  const MANA_BUFFER = 1.5; // KOIN of mana kept free so the transaction itself can run (a swap uses ~0.5-4)
+  const MANA_BUFFER = 5; // KOIN of mana kept free so the transaction itself can run (measured on mainnet: a swap ~2.8-3.5, a VHP buy ~3.4; the site's per-transaction limit is 5)
   const REGEN_DAYS = 5;    // Koinos mana fully recharges over about 5 days
   const contractAddr = id => id === 'koin' ? KOIN : id === 'vhp' ? VHP : id;
 

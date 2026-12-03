@@ -29,6 +29,9 @@
   // ---------- helpers ----------
   const fmt = (x, d = 4) => (+x).toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: Math.min(2, d) });
   const usd = x => x ? '$' + (+x).toLocaleString(undefined, { maximumFractionDigits: x < 10 ? 2 : 0, minimumFractionDigits: x < 10 ? 2 : 0 }) : '—';
+  // KOIN kept unspent by every KOIN Max button: KOIN used as mana can't move until it refills, and one transaction
+  // may use up to 5 KOIN of mana (the site's normal limit; a swap measured on mainnet used ~2.8-3.5)
+  const MANA_KEEP = 5;
   const toRaw = (x, dec = 8) => { const s = String(x).trim(); if (!/^\d*\.?\d*$/.test(s) || s === '' || s === '.') return 0n; const [i, f = ''] = s.split('.'); return BigInt(i || '0') * 10n ** BigInt(dec) + BigInt((f + '0'.repeat(dec)).slice(0, dec) || '0'); };
   const fromRaw = (x, dec = 8) => Number(x) / 10 ** dec;
   const short = a => a ? a.slice(0, 6) + '…' + a.slice(-4) : '';
@@ -408,7 +411,8 @@
   // key) into a file; here the file is checked (js/prepared-upload.js), Kondor adds the owner's signature, the page
   // makes sure nothing in the transaction changed while signing, and sends it.
   // the transaction id rebuilt offline from the header fields and the operations themselves (all fields given: no node call)
-  const rebuildId = async t => { const h = t.header; return (await Transaction.prepareTransaction({ header: { chain_id: h.chain_id, rc_limit: h.rc_limit, nonce: h.nonce, payer: h.payer, ...(h.payee ? { payee: h.payee } : {}) }, operations: JSON.parse(JSON.stringify(t.operations)) })).id; };
+  const rebuildTx = async t => { const h = t.header; return JSON.parse(JSON.stringify(await Transaction.prepareTransaction({ header: { chain_id: h.chain_id, rc_limit: h.rc_limit, nonce: h.nonce, payer: h.payer, ...(h.payee ? { payee: h.payee } : {}) }, operations: JSON.parse(JSON.stringify(t.operations)) }))); };
+  const rebuildId = async t => (await rebuildTx(t)).id;
   async function doSendPrepared(fileObj) {
     if (!W.address || W.address !== OWNER) throw new Error('Connect the owner wallet first.');
     if (viaKV(W.address) || viaWC(W.address)) throw new Error('Sending a prepared upgrade needs the Kondor browser wallet (KOIN Vault and phone wallets can not add a signature to it).');
@@ -426,10 +430,24 @@
     try {
       const tx = JSON.parse(JSON.stringify(r.tx)), id = tx.id, first = tx.signatures[0];
       toast('Check the Kondor popup to review and sign.', 'info', 8000);
+      const maxRc = await provider.getAccountRc(W.address).catch(() => 0);
+      if (!(Number(maxRc) > 0)) throw new Error('Could not read the owner wallet\'s mana from the node. Nothing was sent. Try again in a minute.');
       const signed = await kondor.getSigner(W.address).signTransaction(tx, plainAbis);
-      // Kondor must only add the owner's signature: same id (so same header and operations), the contract key's kept
-      if (!signed || signed.id !== id || (await rebuildId(signed)) !== id || !Array.isArray(signed.signatures) || signed.signatures.length !== 2 || signed.signatures[0] !== first || JSON.stringify(signed.operations) !== JSON.stringify(r.tx.operations)) throw new Error('The transaction changed while signing. Nothing was sent.');
-      const { receipt } = await provider.sendTransaction(signed, true);
+      // Kondor may only add the owner's signature, or re-set the mana limit; the operations (as encoded), network, nonce
+      // and payer must stay exactly as checked above
+      const c = await window.AFPPrepared.checkSigned(signed, r.tx, { rebuildTx, maxRc });
+      if (!c.ok) throw new Error('The transaction changed while signing. Nothing was sent. ' + c.errors.join(' '));
+      if (!c.direct) {
+        // Kondor re-made the header (new id): the contract key must sign that final id. Save it for deploy.js send.
+        const name = `${r.file.what}-tx-signed.json`;
+        const blob = new Blob([JSON.stringify({ ...r.file, signed_by_owner: new Date().toISOString(), transaction: c.tx })], { type: 'application/json' });
+        const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
+        setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 5000);
+        logAct({ t: Date.now(), label: 'Signed ' + r.file.what + ' saved (not sent)', id: signed.id, status: 'saved' });
+        toast(`Signed and saved as ${name} in your Downloads (NOT sent yet). Now run the deploy.js send command Claude gave you.`, 'ok', 30000);
+        return;
+      }
+      const { receipt } = await provider.sendTransaction(c.tx, true);
       logAct({ t: Date.now(), label: 'Send prepared ' + r.file.what, id, status: 'sent' });
       if (receipt && receipt.reverted) { logAct({ id, status: 'reverted' }); throw new Error('The chain refused the upload (reverted). The contract did not change. Send Claude this message.'); }
       try { await provider.wait(id, 'byBlock', 60000); logAct({ id, status: 'confirmed' }); toast('Upload confirmed. Now run the deploy.js confirm command Claude gave you.', 'ok', 15000); }
@@ -882,7 +900,9 @@
     renderAll(); await refresh();
   }
   async function ensureConnected() { if (!W.address) await connect(); return !!W.address; }
-  async function send(ops, label) {
+  // opts.rcMax: a higher mana limit (raw, at most 30 KOIN) for a transaction with many swaps (the rebalance page). The
+  // limit only caps what the transaction may use; only the mana actually used is consumed, and it recharges.
+  async function send(ops, label, opts = {}) {
     if (W.busy) throw new Error('Another transaction is still in progress.');
     if (!(window.TermsGate && await window.TermsGate.beforeSend())) throw new Error('You need to agree to the Terms of Use before sending a transaction.');
     W.busy = true; renderAll();
@@ -893,7 +913,7 @@
       } else {
         const rc = Number(await provider.getAccountRc(W.address));
         if (rc < 5e7) throw new Error('Not enough mana to send a transaction. Mana comes from the KOIN in this wallet and recharges over time.');
-        const tx = await Transaction.prepareTransaction({ header: { rc_limit: String(Math.min(rc, 5e8)), payer: W.address }, operations: ops }, provider, W.address);
+        const tx = await Transaction.prepareTransaction({ header: { rc_limit: String(Math.min(rc, opts.rcMax > 5e8 ? Math.min(opts.rcMax, 30e8) : 5e8)), payer: W.address }, operations: ops }, provider, W.address);
         const wcMode = viaWC(W.address);
         toast(wcMode ? 'Check your phone wallet to review and sign.' : 'Check the Kondor popup to review and sign.', 'info', 8000);
         const signer = wcMode ? await wcSigner(W.address) : kondor.getSigner(W.address);
@@ -902,14 +922,16 @@
         if (res.receipt && res.receipt.reverted) throw new Error('The transaction reverted (the price moved past your minimum). Nothing was traded.');
       }
       logAct({ t: Date.now(), label, id, status: 'sent' });
+      let confirmed = false;
       try {
         const w = await provider.wait(id, 'byBlock', 60000);
         if (w && w.receipt && w.receipt.reverted) { logAct({ id, status: 'reverted' }); throw new Error('The transaction reverted (the price moved past your minimum). Nothing was traded.'); }
-        logAct({ id, status: 'confirmed' }); toast(label + ': confirmed', 'ok');
+        logAct({ id, status: 'confirmed' }); toast(label + ': confirmed', 'ok'); confirmed = true;
       }
       catch (e) { if (/reverted/.test(String(e && e.message))) throw e; logAct({ id, status: 'sent (not yet confirmed)' }); }
       $('lA').value = ''; $('lB').value = ''; if (window.AFP && AFP.afterSend) AFP.afterSend();
       await refresh();
+      return { id, confirmed };
     } catch (e) {
       const msg = String(e && e.message || e);
       if (/reject|denied|cancel/i.test(msg)) throw new Error('You rejected the transaction in your wallet. Nothing was sent.');
@@ -1011,7 +1033,7 @@
     if ($('pSort')) $('pSort').onchange = () => { SORT = { key: $('pSort').value, dir: -1 }; renderPools(); };
     $('lPool').onchange = () => { LEDIT = 'a'; $('lA').value = ''; $('lB').value = ''; renderAdd(); renderRem(); };
     $('lA').oninput = () => { LEDIT = 'a'; renderAdd(); }; $('lB').oninput = () => { LEDIT = 'b'; renderAdd(); };
-    $('lAMax').onclick = () => { const p = selPool(); if (p) { const sym = zapOn() ? ($('lZTok').value || p.A) : p.A; $('lA').value = String(fromRaw(W.bal[sym] || 0n, T[sym].dec)); renderAdd(); } };
+    $('lAMax').onclick = () => { const p = selPool(); if (p) { const sym = zapOn() ? ($('lZTok').value || p.A) : p.A; let x = W.bal[sym] || 0n; if (sym === 'KOIN') { const m = toRaw(String(Math.max(0, (Number(W.mana) || 0) - MANA_KEEP).toFixed(8))); if (m < x) x = m; } $('lA').value = String(fromRaw(x, T[sym].dec)); renderAdd(); } };
     const setZap = on => { $('lZap').checked = on; $('lOne').classList.toggle('on', on); $('lTwo').classList.toggle('on', !on); LEDIT = 'a'; $('lA').value = ''; $('lB').value = ''; renderAdd(); };
     $('lOne').onclick = () => setZap(true);
     $('lTwo').onclick = () => setZap(false);
@@ -1049,7 +1071,7 @@
 
   window.KP = { quote, toRaw, fromRaw, get pools() { return POOLS; } };
   // for js/pools-insights.js (positions and charts)
-  window.AFP = { T, CONTRACT, provider, fmt, fromRaw, toRaw, usd, short, esc, pxOf, pb, b64, onRefresh: [], get pools() { return POOLS; }, get wallet() { return W.address; },
+  window.AFP = { T, CONTRACT, MANA_KEEP, provider, fmt, fromRaw, toRaw, usd, short, esc, pxOf, pb, b64, onRefresh: [], get pools() { return POOLS; }, get wallet() { return W.address; },
     get W() { return W; }, get KOIN_USD_SRC() { return KOIN_USD_SRC; }, get KDX_RAW() { return KDX_RAW; }, get KDX_DONE() { return KDX_DONE; }, pool, periphery, PERIPHERY, op, send, review, ensureConnected, guarded, slipBps, lookupToken, loadPools, toast, big,
     addAbi: id => { if (!plainAbis[id]) plainAbis[id] = JSON.parse(JSON.stringify(TOKEN_ABI)); } };
 })();

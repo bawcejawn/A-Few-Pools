@@ -66,7 +66,6 @@ input[type=range]{width:100%;accent-color:var(--up)}
 .tvInfo{margin-left:auto;font-size:13.5px;color:var(--mute)}
 .tvLegend{font-size:14px;color:var(--mute);min-height:22px;font-variant-numeric:tabular-nums}
 .tvLegend b{color:var(--ink);font-weight:600;margin-right:10px}
-.tvLegend .botLeg{color:#9b87ff;white-space:nowrap}
 .tvChart{height:380px;border:0;border-radius:8px;overflow:hidden;background:#11141b}
 .tvChart.drawing{cursor:crosshair}
  .tokBtn{display:inline-flex;align-items:center;gap:8px;white-space:nowrap;font:inherit;font-size:17px;font-weight:600;padding:8px 12px;border-radius:10px;border:1px solid #2a3040;background:#1a1e2a;color:var(--ink);cursor:pointer;min-height:46px}
@@ -104,9 +103,10 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <link rel="stylesheet" href="css/app.css?v=202612031720">
 </head>
 <body>
-<script src="js/site-nav.js?v=202612031841"></script>
+<script src="js/views.js?v=202612032346"></script>
+<script src="js/site-nav.js?v=202612032346"></script>
 <script src="js/welcome.js?v=202612031720"></script>
-<script src="js/app.js?v=202612012330"></script>
+<script src="js/app.js?v=202612032346"></script>
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <div class="top">
 <header>
@@ -252,6 +252,36 @@ input[type=range]{width:100%;accent-color:var(--up)}
   </div>
 </section>
 
+<section class="sec" id="rebalance">
+  <div class="secHead"><h2>Rebalance</h2><p>Put one token into up to 10 tokens at the mix you choose, in one go. Pick a Basket or set your own percentages. Every swap is priced after the ones before it, at the best route across KoinDX and A Few Pools, and has its own minimum.</p></div>
+  <div class="panel rbPanel">
+    <div class="rbBaskets" id="rbBaskets" role="group" aria-label="Baskets"></div>
+    <div class="rbGrid">
+      <div>
+        <div class="field"><label for="rbIn">You start with</label>
+          <div class="inrow"><input id="rbIn" inputmode="decimal" placeholder="0.0" autocomplete="off"><select id="rbFrom" class="tokSel" aria-label="Token you start with"></select></div>
+          <div class="hint"><span id="rbBal"></span><button type="button" id="rbMax">Max</button></div></div>
+        <div class="rbHead"><b>Your targets</b><span id="rbTotal" class="rbTotal"></span></div>
+        <div id="rbRows"></div>
+        <div class="rbBtns"><button type="button" class="btn" id="rbAdd">+ Add token</button><button type="button" class="btn" id="rbEven">Split evenly</button></div>
+        <div class="rbBtns"><input id="rbName" class="rbName" maxlength="40" placeholder="Name this mix" aria-label="Name for your Basket" autocomplete="off"><button type="button" class="btn" id="rbSave">Save as my Basket</button><button type="button" class="btn" id="rbShare">Copy share link</button></div>
+        <div class="rbBtns"><input id="rbAddr" class="rbName" placeholder="Or paste a token address (1…)" aria-label="Token address to add as a target" autocomplete="off" spellcheck="false"><button type="button" class="btn" id="rbAddrGo">Add address</button></div>
+        <p class="status small" id="rbNote" aria-live="polite"></p>
+      </div>
+      <div>
+        <div class="kv" id="rbSum"></div>
+        <div id="rbSafety" hidden></div>
+        <p class="status warn" id="rbWarn" hidden></p>
+        <button class="btn primary wide" id="rbGo" type="button" disabled>Pick your targets</button>
+        <p class="status small" id="rbStatus" aria-live="polite"></p>
+      </div>
+    </div>
+    <div class="scroll rbPlan" id="rbPlan"></div>
+    <div class="rbDriftW"><button type="button" class="btn" id="rbDriftBtn">Compare with my wallet</button><div class="scroll" id="rbDrift"></div></div>
+    <p class="status small">Baskets are simple starting points, not advice. The slippage limit is the one under the swap box. Koinos has no gas fee; each transaction uses mana from the KOIN you hold, which refills over about 5 days.</p>
+  </div>
+</section>
+
 <section class="sec" id="stats">
   <details class="panel"><summary style="cursor:pointer;font-weight:600">Pool stats: fees collected</summary>
   <p class="status">Live from the contract, compared with daily snapshots. "Fees accumulated to date" is how much each pool share has grown from the trading fees that stay in the pool since the first snapshot (≈ dollar value at today's prices). "Last 7 days" is the same measure over the most recent week. Historical figures only: not a forecast and not a promise of any future amount. Prices can move against any position.</p>
@@ -304,15 +334,15 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/terms-gate.js?v=202612030700"></script>
 <script src="js/rpc-failover.js?v=202612021930"></script>
 <script src="js/pool-discovery.js?v=202612030500"></script>
-<script src="js/prepared-upload.js?v=202612031530"></script>
+<script src="js/prepared-upload.js?v=202612032330"></script>
 <script src="js/koinprice.js?v=202612031700"></script>
-<script src="js/pools.js?v=202612031700"></script>
+<script src="js/pools.js?v=202612032346"></script>
 <script src="js/token-safety.js?v=202612031711"></script>
-<script src="js/swap.js?v=202612031825"></script>
-<script src="js/official-tokens.js?v=202612032030"></script>
+<script src="js/swap.js?v=202612032355"></script>
+<script src="js/rebalance.js?v=202612032355"></script>
+<script src="js/official-tokens.js?v=202612040005"></script>
 <script src="js/eth-abi.js?v=202611301800"></script>
-<script src="js/eth-swap.js?v=202612032030"></script>
-<script src="js/bottrades.js?v=202612031900"></script>
-<script src="js/pools-insights.js?v=202612031753"></script>
+<script src="js/eth-swap.js?v=202612040005"></script>
+<script src="js/pools-insights.js?v=202612032134"></script>
 </body>
 </html>
