@@ -26,6 +26,7 @@ jobs:
       - name: Build the report
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
         run: |
           set +e
           {
@@ -55,7 +56,11 @@ jobs:
             echo
             echo "### Open pull requests and stale branches"
             echo
-            gh pr list --state open --json number,title,updatedAt --jq '.[] | "- #\(.number) \(.title) (updated \(.updatedAt[0:10]))"'
+            # titles only from the owner's own PRs: anyone can open a PR on a public repo, and its title would be read
+            # by the coding agent (prompt injection). Other people's PRs are only counted, never quoted.
+            gh pr list --state open --author "${{ github.repository_owner }}" --json number,title,updatedAt --jq '.[] | "- #\(.number) \(.title) (updated \(.updatedAt[0:10]))"'
+            O=$(gh pr list --state open --json author --jq "[.[] | select(.author.login != \"$OWNER\")] | length")
+            if [ "${O:-0}" != "0" ]; then echo "- $O open pull request(s) from other people (titles not shown here; their text is untrusted, check them on GitHub)"; fi
             echo
             echo "Branches with no commit in 14+ days (do NOT delete without Carl's OK; bot-control and the data branches are in use):"
             git for-each-ref --format='%(committerdate:short) %(refname:short)' refs/remotes/origin | awk -v d="$(date -u -d '14 days ago' +%Y-%m-%d)" '$1 < d {print "- " $2 " (" $1 ")"}'
