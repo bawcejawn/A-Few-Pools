@@ -31,3 +31,4 @@ Old history before this harness lives in NOTES.md (legacy; do not add to it).
 2026-12-03 | AB-034/AB-035 | Terms gate refuses inside a frame (clickjacking); bot.html loads terms-gate.js and owner sign-in asks it before Kondor; audit tests rt-web-framing + rt-web-bot-signin-terms adopted
 2026-12-03 | AB-027 | service worker: offline serves the exact file, else the newest saved copy of that path (never an older version); older ?v= copies dropped; cache afp-v5; audit test rt-web-sw-stale adopted
 2026-12-03 | AB-030 | Ethereum swap checks eth_chainId is mainnet right before every transaction and shows a notice on chainChanged; audit test rt-web-eth-chain-switch adopted
+2026-12-03 | RESCUE | bot/rescue-bot.bat: emergency move of every token from the bot address to a new wallet (confirm by typing the last 6 chars; known tokens together, other tokens one by one, KOIN last within mana, --watch/--dry); 11 unit tests + local-chain checks in integration/guard.js
