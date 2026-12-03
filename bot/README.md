@@ -145,6 +145,8 @@ After you've looked at the first live trades, send the rest of the KOIN to the b
 | `loops.includeUnlisted` | false | Route through unlisted tokens too (live: only with the Bot Guard on) |
 | `fees.claimUsd` | 1 | Claim owner fees once they're worth this |
 | `fees.liquidityWallet` | | Where reinvested LP shares go |
+| `upgradeWatch.enabled` | true | Email you when the pool contract gets an upgrade announcement or cancellation, the 48-hour delay is switched on, new code is uploaded, or its code hash or permissions change (also while the bot is paused). The first check after starting sends "Pool upgrade watch is ON" so you know the emails work. If it can't check for over an hour it emails "Pool upgrade watch is NOT working". The emails go out through the bot's GitHub notifier, so if the bot has no GitHub token set up, no email (not even "NOT working") can be sent; you then only see "upgrade watch" errors in the bot window. If you never got the "watch is ON" email, tell Claude |
+| `upgradeWatch.everyMin` | 5 | How often it checks |
 | `aggFees.enabled` | true | Book and convert the 0.1% fee that website swaps send to the bot. A fee counts only when the token's own transfer event in that swap confirms it (one per swap) |
 | `aggFees.minConvertKoin` | 20 | A fee token is converted to KOIN only once its waiting fees are worth this much KOIN (a conversion costs mana). KOIN fees need no conversion |
 | `aggFees.dropAfterHours` | 24 | Fees still worth less than `minConvertKoin` after this long stop being tracked (dust); the tokens stay in the wallet |
