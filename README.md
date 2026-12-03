@@ -16,6 +16,7 @@ The top of the repo looks busy because the website is served straight from it: e
 | `route.html` | Best route finder (read-only quotes; one-step routes link to the swap). Code: `js/route.js` |
 | `vhp.html` | VHP/KOIN chart and VHP buying tools |
 | `learn.html` | Learn: plain-English answers (KOIN, mana, VHP, pools, the swap, bridged tokens), each with a link to act. No script of its own |
+| `market.html` | This week on Koinos: weekly KoinDX volume and trades per pair from the stats branch snapshots. Code: `js/market-note.js` |
 | `tokens.html` | Official token and contract addresses, checked on-chain in the browser. Code: `js/official-tokens.js` |
 | `explorer.html` | Look up any Koinos address: balances and history |
 | `holders.html` | Token holders list |
