@@ -94,16 +94,27 @@
 
   // Chart markers: one per candle (tf seconds) that holds a bot trade in this pool. where = { pool } for a KoinDX pair,
   // or { pool: our contract, pair: [tokenA, tokenB] } for one of our pools (they all share one contract).
-  function markers(list, where, tf, first, last) {
+  // The bot's trades in this pool grouped per candle: [{ time, n, net }] (net = the bot's summed change in that candle)
+  function perCandle(list, where, tf, first, last) {
     const per = new Map();
     for (const x of list || []) {
       if (!x.t || x.t < first || x.t >= last + tf) continue;
       if (!x.pools.includes(where.pool)) continue;
       if (where.pair && !x.pairs.some(([a, b]) => (a === where.pair[0] && b === where.pair[1]) || (a === where.pair[1] && b === where.pair[0]))) continue;
-      const b = Math.floor(x.t / tf) * tf; per.set(b, (per.get(b) || 0) + 1);
+      const time = Math.floor(x.t / tf) * tf;
+      const c = per.get(time) || { time, n: 0, net: {} };
+      c.n++;
+      for (const [k, v] of Object.entries(x.net || {})) { c.net[k] = (c.net[k] || 0n) + v; if (c.net[k] === 0n) delete c.net[k]; }
+      per.set(time, c);
     }
-    return [...per].sort((a, b) => a[0] - b[0]).map(([time, n]) => ({ time, position: 'belowBar', color: '#7c5cff', shape: 'arrowUp', text: n > 1 ? `Bot ×${n}` : 'Bot' }));
+    return [...per.values()].sort((a, b) => a.time - b.time);
   }
+  // Chart marks: one small dot under each candle that holds bot trades. No text on the chart (labels piled up and
+  // overlapped); the count and what the bot made show in the legend when you hover that candle.
+  const markers = (list, where, tf, first, last) =>
+    perCandle(list, where, tf, first, last).map(c => ({ time: c.time, position: 'belowBar', color: 'rgba(155,135,255,.9)', shape: 'circle', size: 0.5 }));
+  // legend text for one candle: "Bot: 3 trades (+1.14 KOIN, +0.28 vUSDC)"
+  const legendText = c => c ? `Bot: ${c.n} trade${c.n === 1 ? '' : 's'}${Object.keys(c.net).length ? ` (${describe(c.net)})` : ''}` : '';
 
-  g.BotTrades = { BOT, SYM, sym, fromHistory, describe, kind, stamp, recent, markers };
+  g.BotTrades = { BOT, SYM, sym, fromHistory, describe, kind, stamp, recent, perCandle, markers, legendText };
 })(typeof window !== 'undefined' ? window : globalThis);
