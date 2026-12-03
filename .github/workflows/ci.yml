@@ -108,6 +108,11 @@ jobs:
         working-directory: integration
         timeout-minutes: 10
         env: { KEEP_NODE: '1' }
+      - name: Pool stress test (every function, hostile arguments, seeded random run; books checked after every step)
+        run: node stress.js
+        working-directory: integration
+        timeout-minutes: 15
+        env: { KEEP_NODE: '1', STRESS_SEED: '1', STRESS_STEPS: '160' }
       - name: Bot Guard attack test (a scam token tries to rob the trader)
         if: always()
         run: (cd ../bot && npm install --no-audit --no-fund --silent) && node guard.js
