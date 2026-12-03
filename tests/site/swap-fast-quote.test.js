@@ -25,7 +25,7 @@ function loadSwap(reserves) {
     id, token0: { id: a, symbol: a, decimals: 8 }, token1: { id: b, symbol: b, decimals: 8 },
     reserve0: String(Number(ra) / 1e8), reserve1: String(Number(rb) / 1e8), reserveUSD: '10000',
   }));
-  const ctx = { console, setTimeout: () => 0, setImmediate, URLSearchParams, localStorage: { getItem: () => null, setItem() {} },
+  const ctx = { AFP_TEST: true, console, setTimeout: () => 0, setImmediate, URLSearchParams, localStorage: { getItem: () => null, setItem() {} },
     document: { getElementById: () => null, addEventListener() {} }, fetch: async () => { throw new Error('offline'); } };
   ctx.window = ctx; ctx.globalThis = ctx;
   ctx.POOLS_CONFIG = { tokens: [{ sym: 'KOIN', id: 'KOIN' }] };

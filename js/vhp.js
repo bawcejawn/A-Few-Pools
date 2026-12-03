@@ -147,7 +147,7 @@ function render(){
   for(let i=rows.length-1;i>=Math.max(1,rows.length-40);i--){
     const r=rows[i],q=rows[i-1],dK=r.b-q.b,dV=r.a-q.a;
     const id=String(r.id);
-    tb.push(`<tr><td>${new Date(r.t*1000).toLocaleString()}</td><td>${r.kind}</td><td>${n(px(r),6)}</td><td class="${dK>=0?'up':'down'}">${(dK>=0?'+':'')+n(dK,2)}</td><td class="${dV>=0?'up':'down'}">${(dV>=0?'+':'')+n(dV,2)}</td><td><a href="https://koinosscan.com/tx/${encodeURIComponent(id)}" target="_blank" rel="noopener">${id.slice(6,14)}…</a></td></tr>`);
+    tb.push(`<tr><td>${new Date(r.t*1000).toLocaleString()}</td><td>${r.kind}</td><td>${n(px(r),6)}</td><td class="${dK>=0?'up':'down'}">${(dK>=0?'+':'')+n(dK,2)}</td><td class="${dV>=0?'up':'down'}">${(dV>=0?'+':'')+n(dV,2)}</td><td><a href="https://koinosscan.com/tx/${encodeURIComponent(id)}" target="_blank" rel="noopener">${id.slice(6,14).replace(/[^0-9a-zA-Z]/g,'')}…</a></td></tr>`);
   }
   $('trades').innerHTML=tb.join('');
   const first=rows[0];

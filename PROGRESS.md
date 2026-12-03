@@ -31,3 +31,4 @@ Old history before this harness lives in NOTES.md (legacy; do not add to it).
 2026-12-03 | AB-034/AB-035 | Terms gate refuses inside a frame (clickjacking); bot.html loads terms-gate.js and owner sign-in asks it before Kondor; audit tests rt-web-framing + rt-web-bot-signin-terms adopted
 2026-12-03 | AB-027 | service worker: offline serves the exact file, else the newest saved copy of that path (never an older version); older ?v= copies dropped; cache afp-v5; audit test rt-web-sw-stale adopted
 2026-12-03 | AB-030 | Ethereum swap checks eth_chainId is mainnet right before every transaction and shows a notice on chainChanged; audit test rt-web-eth-chain-switch adopted
+2026-12-03 | AB-039 site | wallet/pool account pickers escape addresses; VHP trades table sanitizes tx ids; Ethereum prefill uses Object.hasOwn; window.AFPSwapTest only in tests
