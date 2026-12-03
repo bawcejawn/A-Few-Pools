@@ -773,7 +773,13 @@ class Bot {
     if (!op.contract || op.discover === false || !this.chain.discoverOwnPairs) return base;
     if (!this._ownPairs || Date.now() - this._ownPairsAt > 600e3) {
       try {
-        const found = await this.chain.discoverOwnPairs(op.contract);
+        // where the forward read of the owner's history got to, and the pools found so far (kept across restarts)
+        const sf = path.join(this.dataDir, 'own-pools.json');
+        // (a damaged or old file is simply ignored: the finder checks it and starts over)
+        if (!this._disc) { let f = null; try { f = JSON.parse(fs.readFileSync(sf, 'utf8')); } catch (e) {} this._disc = f && typeof f === 'object' && !Array.isArray(f) ? f : {}; }
+        if (this._disc.contract !== op.contract || !this._disc.state || typeof this._disc.state !== 'object' || Array.isArray(this._disc.state)) this._disc = { contract: op.contract, state: {} };
+        const found = await this.chain.discoverOwnPairs(op.contract, undefined, this._disc.state);
+        try { fs.writeFileSync(sf, JSON.stringify(this._disc)); } catch (e) {}
         const key = ([a, b]) => [a === 'koin' ? ADDR.KOIN : a, b === 'koin' ? ADDR.KOIN : b].sort().join('/');
         const all = [...base]; const seen = new Set(base.map(key));
         for (const p of found) if (!seen.has(key(p))) { seen.add(key(p)); all.push(p); }
