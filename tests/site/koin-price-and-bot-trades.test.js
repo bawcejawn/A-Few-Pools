@@ -76,7 +76,10 @@ test('every USD price reader uses the deepest-pool helper', () => {
     const h = rd(page);
     assert.ok(h.indexOf('js/koinprice.js') > 0 && h.indexOf('js/koinprice.js') < h.indexOf(user), page);
   }
-  for (const [page, user] of [['index.html', 'js/pools-insights.js'], ['bot.html', 'js/dashboard.js']]) {
+  // Carl, 2026-12-03: no bot-trade marks on the price charts (they clutter them); the bot page keeps its trade list
+  assert.ok(!rd('index.html').includes('js/bottrades.js'), 'the pools page loads the bot-trade marks again');
+  assert.ok(!/setMarkers|BotTrades/.test(rd('js/pools-insights.js')), 'the pools chart draws bot-trade marks again');
+  for (const [page, user] of [['bot.html', 'js/dashboard.js']]) {
     const h = rd(page);
     assert.ok(h.indexOf('js/bottrades.js') > 0 && h.indexOf('js/bottrades.js') < h.indexOf(user), page);
   }
@@ -161,7 +164,7 @@ test('chart markers: one small unlabeled dot per candle, only for this pool (and
 
 test('chart day marks name the right day in US time zones (7 PM Dec 2 is not "Dec 2" right before Dec 3 morning)', () => {
   const src = fs.readFileSync(path.join(ROOT, 'js', 'pools-insights.js'), 'utf8');
-  const body = src.slice(src.indexOf('function dayTick'), src.indexOf('// The bot\'s own trades as markers'));
+  const body = src.slice(src.indexOf('function dayTick'), src.indexOf('function legend('));
   const dayTick = new Function(body + '; return dayTick;')();
   const old = process.env.TZ;
   try {
