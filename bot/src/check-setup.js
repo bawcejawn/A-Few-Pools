@@ -12,6 +12,7 @@ const CFG = path.join(DIR, 'config.json');
 const UP = '17t977jJZ7DYKPQsjqtStbpvmde1DditXW';
 const VTOKENS = [['vETH', '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG'], ['vUSDT', '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh'], ['vUSDC', '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj']];
 const apply = process.argv.includes('--apply');
+const MONEY = true;
 
 const ok = m => console.log('  OK    ' + m);
 const fix = m => console.log('  FIX   ' + m);
@@ -23,9 +24,10 @@ c.vhp = c.vhp || {}; c.loops = c.loops || {}; c.fees = c.fees || {}; c.ownPools 
 
 // what we agreed: [label, current value, wanted value, setter]
 const wanted = [
-  ['GitHub repo (emails, remote pause)', c.github.repo, 'bawcejawn/A-Few-Pools', v => { c.github.repo = v; }],
-  ['Pool contract', c.ownPools.contract, '17JXKTCKbhAemkUnU7414frEXBj2X6DebR', v => { c.ownPools.contract = v; }],
-  ['Reinvested LP shares go to', c.fees.liquidityWallet, '18FJuoSUyrEXjWjmYzTcfd4ANPwY2vrxjR', v => { c.fees.liquidityWallet = v; }],
+  // MONEY = where money or control goes: never written by --apply (only reported), so code can't redirect it (AB-022)
+  ['GitHub repo (emails, remote pause)', c.github.repo, 'bawcejawn/A-Few-Pools', v => { c.github.repo = v; }, MONEY],
+  ['Pool contract', c.ownPools.contract, '17JXKTCKbhAemkUnU7414frEXBj2X6DebR', v => { c.ownPools.contract = v; }, MONEY],
+  ['Reinvested LP shares go to', c.fees.liquidityWallet, '18FJuoSUyrEXjWjmYzTcfd4ANPwY2vrxjR', v => { c.fees.liquidityWallet = v; }, MONEY],
   ['Claim owner fees from ($)', c.fees.claimUsd, 1, v => { c.fees.claimUsd = v; }],
   // 100 (Carl's live value, kept 2026-12-02): 2000 held loops back for VHP buys
   ['Mana kept for VHP buys (KOIN)', c.vhpManaReserveKoin, 100, v => { c.vhpManaReserveKoin = v; }],
@@ -50,8 +52,9 @@ const wanted = [
 
 console.log('\nSettings (config.json)');
 let changes = 0;
-for (const [label, cur, want, set] of wanted) {
+for (const [label, cur, want, set, money] of wanted) {
   if (cur === want) ok(`${label}: ${want}`);
+  else if (money) todo(`${label}: is ${cur === undefined ? '(not set)' : JSON.stringify(cur)}, expected ${JSON.stringify(want)}. Not changed automatically: compare it with the chat or afewpools.com and change it in config.json yourself if it is really wrong`);
   else { (apply ? fix : todo)(`${label}: is ${cur === undefined ? '(not set)' : JSON.stringify(cur)}, should be ${JSON.stringify(want)}`); if (apply) { set(want); changes++; } }
 }
 if (apply && changes) {

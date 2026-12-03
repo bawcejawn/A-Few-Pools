@@ -228,6 +228,9 @@ input[type=range]{width:100%;accent-color:var(--up)}
         <h3 class="sub">Code upgrades</h3>
         <p class="status" id="upNow" style="margin:0 0 6px"></p>
         <div class="inrow"><button class="btn" id="upAnnounce" type="button">Announce upgrade</button><button class="btn" id="upCancel" type="button">Cancel upgrade</button></div>
+        <p class="status" style="margin:6px 0">After "Announce upgrade", Claude gives you a file made by deploy.js (for example upgrade-tx.json). This button checks it, your owner wallet signs it in Kondor and pays its mana, and the page sends it.</p>
+        <button class="btn wide" id="upSend" type="button">Send prepared upgrade</button>
+        <input type="file" id="upFile" accept=".json,application/json" hidden>
       </div>
       <h3 class="sub">Owner fees waiting to be claimed</h3>
       <div class="scroll"><table><tbody id="feeBody"></tbody></table></div>
@@ -287,11 +290,12 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/terms-gate.js?v=202612031500"></script>
 <script src="js/rpc-failover.js?v=202612021930"></script>
 <script src="js/pool-discovery.js?v=202612030500"></script>
-<script src="js/pools.js?v=202612030500"></script>
-<script src="js/swap.js?v=202612021839"></script>
+<script src="js/prepared-upload.js?v=202612031530"></script>
+<script src="js/pools.js?v=202612031640"></script>
+<script src="js/swap.js?v=202612031640"></script>
 <script src="js/official-tokens.js?v=202611301710"></script>
 <script src="js/eth-abi.js?v=202611301800"></script>
-<script src="js/eth-swap.js?v=202612011300"></script>
+<script src="js/eth-swap.js?v=202612031630"></script>
 <script src="js/pools-insights.js?v=202612012300"></script>
 </body>
 </html>
