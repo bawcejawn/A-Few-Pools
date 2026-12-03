@@ -189,7 +189,7 @@
       // your local time (the library defaults to UTC)
       localization: { timeFormatter: t => new Date(t * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) },
     });
-    chart.applyOptions({ timeScale: { tickMarkFormatter: (t, type) => { const d = new Date(t * 1000); return type < 3 ? d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); } } });
+    chart.applyOptions({ timeScale: { tickMarkFormatter: dayTick } });
     candles = chart.addCandlestickSeries({ upColor: '#2fd08a', downColor: '#ff5d6c', borderVisible: false, wickUpColor: '#2fd08a', wickDownColor: '#ff5d6c', priceFormat: { type: 'price', precision: 8, minMove: 0.00000001 } });
     // a thin line through the closes, so quiet hours (no trades, flat candles) still read as a steady price
     priceLine = chart.addLineSeries({ color: 'rgba(155,135,255,.55)', lineWidth: 1, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false });
@@ -199,6 +199,23 @@
     chart.subscribeClick(param => onClick(param));
   }
   let LAST = null, SHOWN = null;
+  // The library puts its day marks at midnight UTC, which is evening in the Americas: a plain date there named the
+  // wrong day (7 PM Dec 2 showed as "Dec 2" right before Dec 3's morning). Off local midnight, show the time too.
+  function dayTick(t, type) {
+    const d = new Date(t * 1000);
+    if (type >= 3) return d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    const day = d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    return d.getHours() || d.getMinutes() ? `${day} ${d.toLocaleTimeString(undefined, { hour: 'numeric' })}` : day;
+  }
+  // The bot's own trades as markers on the chart (js/bottrades.js; its on-chain history, re-read at most once a minute)
+  let BOTT = { at: 0, list: [] };
+  async function botTrades() {
+    if (!window.BotTrades || typeof utils === 'undefined') return [];
+    if (Date.now() - BOTT.at > 60e3) { BOTT = { at: Date.now(), list: BOTT.list }; try { BOTT.list = await window.BotTrades.recent((m, q) => A().provider.call(m, q), utils.encodeBase58, 200); } catch (e) { BOTT.at = 0; } }
+    return BOTT.list;
+  }
+  const botMarkers = (list, m, ia, ib, first, last) =>
+    window.BotTrades.markers(list, m ? { pool: m.id } : { pool: A().CONTRACT, pair: [ia, ib] }, tf, first, last);
   function legend(param) {
     const { fmt } = A();
     const c = param && param.time ? param.seriesData.get(candles) : LAST;
@@ -253,7 +270,7 @@
     ensureChart();
     if (key !== SHOWN) {
       // a different chart: clear the old one first, so one pool's candles never show under another's name
-      candles.setData([]); volume.setData([]); priceLine.setData([]); LAST = null; legend(null); drawn = false;
+      candles.setData([]); candles.setMarkers([]); volume.setData([]); priceLine.setData([]); LAST = null; legend(null); drawn = false;
       NOTE = 'Loading price history…'; renderNote();
     }
     let rows = [];
@@ -312,6 +329,18 @@
     const last = LAST ? LAST.close : 0;
     NOTE = data.length ? `1 ${base} = ${fmt(last, last < 1 ? 8 : 4)} ${quote}` : 'No trades in this pool yet.';
     if (tool === 'none') renderNote();
+    // a market pool with little money in it: say so, since a few dollars can draw a "crash" like 2026-12-03's
+    const warn = $('chWarn');
+    if (warn) {
+      let depth = 0;
+      if (m && window.KoinPrice) { const s = [...rows].reverse().find(r => r.k === 's'); if (s) depth = 2 * Number(s.a === ib ? s.ra : s.rb) / 10 ** db; }
+      const src = A().KOIN_USD_SRC;
+      warn.hidden = !(depth > 0 && depth < window.KoinPrice.SHALLOW_USD);
+      if (!warn.hidden) warn.textContent = `Heads-up: this KoinDX pool holds only about $${Math.round(depth).toLocaleString('en-US')}, so small trades move its price a lot.` + (src && src.id !== m.id ? ` The KOIN price at the top of the page comes from ${src.label}, the deepest KOIN/stablecoin pool.` : '');
+    }
+    // the bot's own trades in this pool, after the candles (the chart never waits for them)
+    if (data.length) botTrades().then(list => { if (SHOWN === key && candles) candles.setMarkers(botMarkers(list, m, ia, ib, data[0].time, data[data.length - 1].time)); }).catch(() => {});
+    else candles.setMarkers([]);
   }
 
   document.addEventListener('DOMContentLoaded', () => {
