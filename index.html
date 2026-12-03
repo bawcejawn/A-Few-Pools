@@ -181,7 +181,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
       </div>
       <div id="swapE" hidden>
         <div id="eWallet" class="status small" style="margin:0 0 8px" hidden></div>
-        <p class="status" style="margin:0 0 6px">Swap ETH, USDT or USDC for vKOIN (KOIN on Ethereum), or back, through Uniswap with MetaMask. Every swap is simulated before you sign; approvals are for the exact amount only. 0.1% aggregator fee, paid in ETH.</p>
+        <p class="status" style="margin:0 0 6px">Swap ETH, USDT or USDC for vKOIN (KOIN on Ethereum), or back, through Uniswap with MetaMask. Every swap is simulated before you sign; approvals are for the exact amount only. 0.1% aggregator fee, sent in the token you pay with.</p>
         <div class="field"><label for="eIn">You pay</label>
           <div class="inrow"><input id="eIn" inputmode="decimal" placeholder="0.0" autocomplete="off"><select id="eFrom" class="tokSel" aria-label="Token you pay"></select></div>
           <div class="hint"><span id="eBal"></span><button type="button" id="eMax">Max</button></div></div>
@@ -340,9 +340,9 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/token-safety.js?v=202612031711"></script>
 <script src="js/swap.js?v=202612032355"></script>
 <script src="js/rebalance.js?v=202612040010"></script>
-<script src="js/official-tokens.js?v=202612031709"></script>
+<script src="js/official-tokens.js?v=202612040005"></script>
 <script src="js/eth-abi.js?v=202611301800"></script>
-<script src="js/eth-swap.js?v=202612031630"></script>
+<script src="js/eth-swap.js?v=202612040005"></script>
 <script src="js/pools-insights.js?v=202612032134"></script>
 </body>
 </html>
