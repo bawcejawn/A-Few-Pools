@@ -655,15 +655,30 @@
     const shares = p.mine * pct / 100n;
     const outA = p.total ? shares * p.ra / p.total : 0n, outB = p.total ? shares * p.rb / p.total : 0n;
     const k = 10000n - slipBps();
-    return { p, shares, outA, outB, minA: outA * k / 10000n, minB: outB * k / 10000n };
+    const s = { p, shares, outA, outB, minA: outA * k / 10000n, minB: outB * k / 10000n, to: '' };
+    // one-token withdrawal ("zap out"): take the share out, then swap the guaranteed minimum of the other token for
+    // the chosen one in this same pool, priced on the pool as it is after the withdrawal
+    const to = $('rTo').value;
+    if ((to === p.A || to === p.B) && shares && p.total) {
+      const other = to === p.A ? p.B : p.A, sIn = other === p.A ? s.minA : s.minB;
+      const after = { ...p, ra: p.ra - outA, rb: p.rb - outB };
+      const q = quote(after, other, sIn);
+      Object.assign(s, { to, other, sIn, swapOut: q.out, swapMin: q.out * k / 10000n, toMin: (to === p.A ? s.minA : s.minB) + q.out * k / 10000n });
+    }
+    return s;
   }
   function renderRem() {
     $('rPctLbl').textContent = $('rPct').value + '%';
     const s = remState(), go = $('rGo');
     if (!CONTRACT || !s) { go.disabled = true; $('rInfo').innerHTML = ''; return; }
-    $('rInfo').innerHTML = `<span>Your shares</span><b>${s.p.mine.toString()}</b><span>You get about</span><b>${fmt(fromRaw(s.outA, T[s.p.A].dec), 8)} ${s.p.A} + ${fmt(fromRaw(s.outB, T[s.p.B].dec), 8)} ${s.p.B}</b>`;
-    go.disabled = !s.shares || W.busy;
-    go.textContent = !W.address ? 'Connect wallet' : s.p.mine ? 'Remove liquidity' : 'You have no shares here';
+    const rTo = $('rTo'), pair = s.p.A + '/' + s.p.B;
+    if (rTo.dataset.pair !== pair) { rTo.innerHTML = `<option value="">Both tokens</option><option value="${esc(s.p.A)}">Only ${esc(s.p.A)}</option><option value="${esc(s.p.B)}">Only ${esc(s.p.B)}</option>`; rTo.dataset.pair = pair; }
+    $('rToHint').hidden = !s.to;
+    $('rInfo').innerHTML = `<span>Your shares</span><b>${s.p.mine.toString()}</b>` + (s.to
+      ? `<span>You get about</span><b>${fmt(fromRaw((s.to === s.p.A ? s.outA : s.outB) + s.swapOut, T[s.to].dec), 8)} ${esc(s.to)}</b><span>At least</span><b>${fmt(fromRaw(s.toMin, T[s.to].dec), 8)} ${esc(s.to)}</b><span>Swap fee on the ${esc(s.other)} part</span><b>${s.p.fee / 100}%</b>`
+      : `<span>You get about</span><b>${fmt(fromRaw(s.outA, T[s.p.A].dec), 8)} ${s.p.A} + ${fmt(fromRaw(s.outB, T[s.p.B].dec), 8)} ${s.p.B}</b>`);
+    go.disabled = !s.shares || W.busy || (!!s.to && !s.swapMin);
+    go.textContent = !W.address ? 'Connect wallet' : !s.p.mine ? 'You have no shares here' : s.to ? (s.swapMin ? `Remove and receive only ${s.to}` : 'Amount too small to swap') : 'Remove liquidity';
     // AB-031 emergency exit: pick the frozen token of this pool (kept as a claimable balance, never called)
     const hold = $('rHold'), cur = hold.value, want = [s.p.A, s.p.B];
     // no token is preselected: the owner of the shares must choose the frozen one
@@ -704,8 +719,24 @@
   async function doRemove() {
     if (!(await ensureConnected())) return;
     const s = remState();
+    if (s && s.to) return doZapOut(s);
     if (!(await review({ title: `Remove liquidity from ${s.p.A}/${s.p.B}`, rows: [['Shares', s.shares.toString()], ['At least', `${fmt(fromRaw(s.minA, T[s.p.A].dec), 8)} ${s.p.A}`], ['and', `${fmt(fromRaw(s.minB, T[s.p.B].dec), 8)} ${s.p.B}`]] }))) return;
     await send([await op(pool, 'remove_liquidity', { from: W.address, token_a: T[s.p.A].id, token_b: T[s.p.B].id, shares: s.shares.toString(), min_a: s.minA.toString(), min_b: s.minB.toString() })], `Remove liquidity ${s.p.A}/${s.p.B}`);
+  }
+
+  async function doZapOut(s) {
+    if (!s.shares || !s.sIn || !s.swapMin) throw new Error('Amount too small for a one-token withdrawal.');
+    const p = s.p, other = s.other, to = s.to;
+    if (!(await review({
+      title: `Remove from ${p.A}/${p.B} as ${to} only`,
+      intro: `One transaction: your share of the pool comes out, then the ${other} part is swapped for ${to} in this same pool. The pool's ${p.fee / 100}% fee applies to the swapped part. If the price moves past your slippage setting, nothing happens.`,
+      rows: [['Shares', s.shares.toString()], ['Out of the pool, at least', `${fmt(fromRaw(s.minA, T[p.A].dec), 8)} ${p.A} + ${fmt(fromRaw(s.minB, T[p.B].dec), 8)} ${p.B}`], ['Swapped', `${fmt(fromRaw(s.sIn, T[other].dec), 8)} ${other} → at least ${fmt(fromRaw(s.swapMin, T[to].dec), 8)} ${to}`], ['You end with at least', `${fmt(fromRaw(s.toMin, T[to].dec), 8)} ${to}`]],
+    }))) return;
+    await send([
+      await op(pool, 'remove_liquidity', { from: W.address, token_a: T[p.A].id, token_b: T[p.B].id, shares: s.shares.toString(), min_a: s.minA.toString(), min_b: s.minB.toString() }),
+      await op(token(other), 'approve', { owner: W.address, spender: CONTRACT, value: s.sIn.toString() }),
+      await op(pool, 'swap', { from: W.address, token_in: T[other].id, token_out: T[to].id, amount_in: s.sIn.toString(), min_out: s.swapMin.toString() }),
+    ], `Remove ${p.A}/${p.B} as ${to}`);
   }
 
   // ---------- owner ----------
@@ -1105,7 +1136,7 @@
     $('lTwo').onclick = () => setZap(false);
     $('lZTok').onchange = () => { $('lA').value = ''; renderAdd(); };
     $('lGo').onclick = guarded(doAdd);
-    $('rPct').oninput = renderRem; $('rGo').onclick = guarded(doRemove);
+    $('rPct').oninput = renderRem; $('rTo').onchange = renderRem; $('rGo').onclick = guarded(doRemove);
     $('rExit').onclick = guarded(doExit); $('rHold').onchange = renderRem;
     $('rClaimBody').onclick = e => { const b = e.target.closest('[data-claimbal]'); if (b) guarded(doClaimBalance)(b.dataset.claimbal); };
     $('cGo').onclick = guarded(doCreate);
