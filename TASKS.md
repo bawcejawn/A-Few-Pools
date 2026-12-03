@@ -25,6 +25,15 @@ Lane tags say which chat/lane should do it: [COORD] coordinator, [SEC] security 
 - [ ] T3.5 [OPS] Optional free Dependabot (`docs/optional/dependabot.yml`): weekly PRs for npm and pinned Actions. Carl decides.
 - [ ] T4.x [COORD] Product backlog from NOTES.md goals: ask Carl to rank (more KOIN/VHP edge, USDC/ETH/BTC via Vortex, a ~1% fee pool, KoinosScan listing, phone wallet polish, next bot step). Create tasks from his ranking.
 
+## Features (Carl's picks 2026-12-03; plan in the ideas doc, Phase 1 = page-only quick wins)
+- [x] F50 [SITE] Buy buttons on Explorer, Holders and Tokens.
+- [ ] F29 [SITE] Safety card for unknown tokens.
+- [ ] F24 [SITE] Guided first swap.
+- [ ] F28 [SITE] Learn pages (KOIN, VHP, pools, mana).
+- [ ] F9 [SITE] "Max size under 1% impact" line in the swap box (small version).
+- [ ] F34 [SITE] Weekly market note page (existing data, no new GitHub runs).
+- Phase 2 (RED): F13 remove liquidity to one token, F7 rebalance engine, F6 pay-me links. Phase 3 after v3: F8 dust swap, F3 Base tab, F2 swap box.
+
 ## Ideas (anything noticed mid-task goes here; not yet approved work)
 - pools.js loadCache: re-clean cached extra-token symbols from browser storage before they reach the page (reviewer note on AB-039; no current exploit).
 - [x] (T1.3, RED) Stale dated NOTES.md pointers in CLAUDE.md and kit-watch.yml, and the outdated "Ethereum tab hidden" line: fixed on branch claude/fix-stale-notes-pointers (PR for Carl to merge); tests/site/doc-pointers.test.js now blocks dated pointers (L-001).
