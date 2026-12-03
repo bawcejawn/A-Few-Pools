@@ -60,13 +60,17 @@ test('Owner view: ?view=owner shows only the owner tools; the Pools view hides t
   for (const sel of ['#welcome', '#list', '#stats', '#positions', '#rebalance', '#charts', '.swapCell', '.liqCell']) assert.ok(o.css.includes(`html[data-view=owner] ${sel}`), sel + ' hidden in the Owner view');
   assert.ok(!/html\[data-view=owner\] #ownerBox\{/.test(o.css) && !/html\[data-view=owner\] #ownerBox,/.test(o.css), 'the owner tools themselves are not hidden in the Owner view');
   assert.match(o.css, /html\[data-view=pools\] #ownerBox,html\[data-view=rebalance\] #ownerBox\{display:none!important\}/);
-  assert.match(o.css, /html\[data-view=owner\] #ownerBox:not\(\[hidden\]\)~#ownerHint\{display:none\}/, 'the "connect the owner wallet" note goes once the tools show');
+  assert.match(o.css, /html\[data-view=owner\] #ownerBox:not\(\[hidden\]\)~#ownerHint,html\[data-view=owner\] #hoAcceptBox:not\(\[hidden\]\)~#ownerHint\{display:none\}/, 'the "connect the owner wallet" note goes once the tools or the Accept box show');
   assert.match(o.css, /html\[data-view=pools\] #ownerBox:not\(\[hidden\]\)~#ownerLinkBox\{display:block\}/, 'the owner sees a link on the Pools page');
   assert.strictEqual(view('?view=Owner').view, 'pools', 'anything else is the Pools view');
   assert.strictEqual(view('?view=owner&rb=KOIN:100').view, 'rebalance', 'a share link wins');
   // the hint and the link come after the owner box, so the ~ rules can see it
   const html = src('index.html'), i = html.indexOf('id="ownerBox"');
   assert.ok(i > 0 && html.indexOf('id="ownerHint"') > i && html.indexOf('id="ownerLinkBox"') > i);
+  assert.ok(html.indexOf('id="hoAcceptBox"') < html.indexOf('id="ownerHint"'), 'the Accept box comes first, so it can hide the hint');
+  // the hint and the link have no grid area of their own, so they never sit on top of the Accept box or the tools
+  assert.match(html, /<div class="panel owner" id="ownerHint">/); assert.match(html, /<div class="panel owner" id="ownerLinkBox">/);
+  assert.ok(src('sw.js').includes("'owner.html', 'js/to-owner.js'"), 'the Owner page opens offline too');
   assert.ok(html.includes('<a href="owner.html">Owner panel</a>'));
 });
 

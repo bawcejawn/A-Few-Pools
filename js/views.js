@@ -15,7 +15,7 @@ html[data-view=owner] #welcome,html[data-view=owner] #list,html[data-view=owner]
 html[data-view=pools] #ownerBox,html[data-view=rebalance] #ownerBox{display:none!important}
 #ownerHint,#ownerLinkBox{display:none}
 html[data-view=owner] #ownerHint{display:block}
-html[data-view=owner] #ownerBox:not([hidden])~#ownerHint{display:none}
+html[data-view=owner] #ownerBox:not([hidden])~#ownerHint,html[data-view=owner] #hoAcceptBox:not([hidden])~#ownerHint{display:none}
 html[data-view=pools] #ownerBox:not([hidden])~#ownerLinkBox{display:block}`;
   document.head.appendChild(st);
   window.AFP_VIEW = view;
