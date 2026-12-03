@@ -331,18 +331,22 @@
   // so the minimums between two venues match the quote. Shared by the swap box and the rebalance page.
   // The pool state a quoted swap leaves behind, segment by segment as the chain runs it: a segment after a venue
   // switch gets only the previous segment's minimum (the rest stays in the wallet), so that is what moves its pools.
-  function plannedSegs(r, st) {
+  function plannedSegs(r, st, floor = 0n) {
     const k = 10000n - A().slipBps();
     return r.parts.map(p => {
-      const segs = segments(p.route, p.amt, p.out * k / 10000n, st);
+      let minP = p.out * k / 10000n;
+      if (floor > 0n && r.out > 0n) { const f = (p.out * floor + r.out - 1n) / r.out; if (f > minP) minP = f < p.out ? f : p.out; }
+      const segs = segments(p.route, p.amt, minP, st);
       for (const sg of segs) applyRoute({ hops: sg.hops }, sg.amountIn, st);
       return segs;
     });
   }
   // k (the slippage factor) is always the user's own setting, never a caller's value: no caller can drop the minimums.
-  async function legOps(r, base) {
+  // floor (rebalance): the least this leg may return in total, the "at least" the user confirmed before a re-price;
+  // each route's minimum is raised to its share of it (never above what the route is quoted to give).
+  async function legOps(r, base, { fee = true, floor = 0n } = {}) {
     const ops = [], leftovers = [];
-    if (r.fee) {
+    if (fee && r.fee) {
       // the fee: a plain transfer of 0.1% of what you pay, to the operator's bot wallet (KOIN stays KOIN; the bot
       // converts any other token to KOIN itself, later, so nothing about the fee can make this swap fail)
       A().addAbi(r.fee.token);
@@ -350,7 +354,7 @@
       ops.push(await A().op(fc, 'transfer', { from: A().wallet, to: FEE_TO, value: r.fee.feeIn.toString() }));
     }
     // each route's segments are priced on the pool state the earlier routes (and legs, via base) left
-    const partSegs = plannedSegs(r, new Map(base || []));
+    const partSegs = plannedSegs(r, new Map(base || []), floor);
     for (const segs of partSegs) {
       for (const [si, sg] of segs.entries()) {
         const tin = sg.path[0];
@@ -391,6 +395,25 @@
   window.AFPSwapEngine = {
     planLegs: (from, legs, opt) => { buildPools(); return planLegs(from, legs, opt); },
     legOps: (r, base) => legOps(r, base),
+    // all legs of one rebalance transaction: their 0.1% fees (all in the start token) as ONE transfer, then each
+    // leg's approvals and swaps. Saves mana: a transfer per leg would cost about 0.5 KOIN of mana each.
+    batchOps: async legs => {
+      const ops = [], leftovers = []; let feeIn = 0n, feeTok = null;
+      for (const l of legs) {
+        if (!l.r) continue;
+        if (l.r.fee) { if (feeTok && feeTok !== l.r.fee.token) throw new Error('All legs must start from the same token.'); feeIn += l.r.fee.feeIn; feeTok = l.r.fee.token; }
+        const x = await legOps(l.r, l.base, { fee: false, floor: l.floor || 0n });
+        ops.push(...x.ops); leftovers.push(...x.leftovers);
+      }
+      if (feeIn > 0n) {
+        A().addAbi(feeTok);
+        const fc = new Contract({ id: feeTok, abi: TOKEN_ABI, provider: A().provider });
+        ops.unshift(await A().op(fc, 'transfer', { from: A().wallet, to: FEE_TO, value: feeIn.toString() }));
+      }
+      return { ops, leftovers, feeIn };
+    },
+    segCount: r => (r ? r.parts.reduce((n, p) => n + segments(p.route, p.amt, 0n, null).length, 0) : 0),
+    balance: id => balance(id),
     fresh: () => { liveCache.clear(); },
     tok: id => tok(id), tokens: () => (buildPools(), [...TOK.values()]), reachable: id => (buildPools(), reachable(id)),
     routeText: route => routeLabel(route).replace(/<[^>]+>/g, ''),

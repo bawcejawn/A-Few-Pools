@@ -882,7 +882,9 @@
     renderAll(); await refresh();
   }
   async function ensureConnected() { if (!W.address) await connect(); return !!W.address; }
-  async function send(ops, label) {
+  // opts.rcMax: a higher mana limit (raw, at most 30 KOIN) for a transaction with many swaps (the rebalance page). The
+  // limit only caps what the transaction may use; only the mana actually used is consumed, and it recharges.
+  async function send(ops, label, opts = {}) {
     if (W.busy) throw new Error('Another transaction is still in progress.');
     if (!(window.TermsGate && await window.TermsGate.beforeSend())) throw new Error('You need to agree to the Terms of Use before sending a transaction.');
     W.busy = true; renderAll();
@@ -893,7 +895,7 @@
       } else {
         const rc = Number(await provider.getAccountRc(W.address));
         if (rc < 5e7) throw new Error('Not enough mana to send a transaction. Mana comes from the KOIN in this wallet and recharges over time.');
-        const tx = await Transaction.prepareTransaction({ header: { rc_limit: String(Math.min(rc, 5e8)), payer: W.address }, operations: ops }, provider, W.address);
+        const tx = await Transaction.prepareTransaction({ header: { rc_limit: String(Math.min(rc, opts.rcMax > 5e8 ? Math.min(opts.rcMax, 30e8) : 5e8)), payer: W.address }, operations: ops }, provider, W.address);
         const wcMode = viaWC(W.address);
         toast(wcMode ? 'Check your phone wallet to review and sign.' : 'Check the Kondor popup to review and sign.', 'info', 8000);
         const signer = wcMode ? await wcSigner(W.address) : kondor.getSigner(W.address);
@@ -902,14 +904,16 @@
         if (res.receipt && res.receipt.reverted) throw new Error('The transaction reverted (the price moved past your minimum). Nothing was traded.');
       }
       logAct({ t: Date.now(), label, id, status: 'sent' });
+      let confirmed = false;
       try {
         const w = await provider.wait(id, 'byBlock', 60000);
         if (w && w.receipt && w.receipt.reverted) { logAct({ id, status: 'reverted' }); throw new Error('The transaction reverted (the price moved past your minimum). Nothing was traded.'); }
-        logAct({ id, status: 'confirmed' }); toast(label + ': confirmed', 'ok');
+        logAct({ id, status: 'confirmed' }); toast(label + ': confirmed', 'ok'); confirmed = true;
       }
       catch (e) { if (/reverted/.test(String(e && e.message))) throw e; logAct({ id, status: 'sent (not yet confirmed)' }); }
       $('lA').value = ''; $('lB').value = ''; if (window.AFP && AFP.afterSend) AFP.afterSend();
       await refresh();
+      return { id, confirmed };
     } catch (e) {
       const msg = String(e && e.message || e);
       if (/reject|denied|cancel/i.test(msg)) throw new Error('You rejected the transaction in your wallet. Nothing was sent.');
