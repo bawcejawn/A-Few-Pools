@@ -2448,4 +2448,91 @@ export namespace pool {
       this.to = to;
     }
   }
+
+  export class propose_owner_arguments {
+    static encode(message: propose_owner_arguments, writer: Writer): void {
+      const unique_name_owner = message.owner;
+      if (unique_name_owner !== null) {
+        writer.uint32(10);
+        writer.bytes(unique_name_owner);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): propose_owner_arguments {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new propose_owner_arguments();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.owner = reader.bytes();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    owner: Uint8Array | null;
+
+    constructor(owner: Uint8Array | null = null) {
+      this.owner = owner;
+    }
+  }
+
+  export class owner_event {
+    static encode(message: owner_event, writer: Writer): void {
+      const unique_name_owner = message.owner;
+      if (unique_name_owner !== null) {
+        writer.uint32(10);
+        writer.bytes(unique_name_owner);
+      }
+
+      const unique_name_pending = message.pending;
+      if (unique_name_pending !== null) {
+        writer.uint32(18);
+        writer.bytes(unique_name_pending);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): owner_event {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new owner_event();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.owner = reader.bytes();
+            break;
+
+          case 2:
+            message.pending = reader.bytes();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    owner: Uint8Array | null;
+    pending: Uint8Array | null;
+
+    constructor(
+      owner: Uint8Array | null = null,
+      pending: Uint8Array | null = null
+    ) {
+      this.owner = owner;
+      this.pending = pending;
+    }
+  }
 }

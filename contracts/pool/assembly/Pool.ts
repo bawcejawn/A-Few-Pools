@@ -47,6 +47,7 @@ const UPGRADE_SPACE_ID = 6; // v2
 const DELAY_ON_SPACE_ID = 7; // v2: one-way switch for the upgrade delay
 const ORACLE_SPACE_ID = 8;   // v2: price oracle totals per pool
 const CLAIMABLE_SPACE_ID = 9; // v3: per token + account amounts a withdrawal could not pay out (AB-031)
+const PENDING_OWNER_SPACE_ID = 10; // v3: the proposed next owner (two-step handover)
 
 const UPGRADE_DELAY_MS: u64 = 48 * 3600 * 1000;      // delay ON: an announced upgrade can't happen sooner than this
 const UPGRADE_WINDOW_MS: u64 = 7 * 24 * 3600 * 1000; // ...and must happen within this window after the delay
@@ -118,6 +119,14 @@ export class Pool {
   owner: Storage.Obj<pool.address> = new Storage.Obj(
     this.contractId,
     OWNER_SPACE_ID,
+    pool.address.decode,
+    pool.address.encode,
+    () => new pool.address()
+  );
+
+  pendingOwner: Storage.Obj<pool.address> = new Storage.Obj(
+    this.contractId,
+    PENDING_OWNER_SPACE_ID,
     pool.address.decode,
     pool.address.encode,
     () => new pool.address()
@@ -346,6 +355,61 @@ export class Pool {
    */
   get_owner(): pool.address {
     return this.owner.get()!;
+  }
+
+  /**
+   * Owner only, step 1 of 2 of an owner handover (v3): name the next owner. Nothing changes until that address
+   * accepts (accept_owner). Proposing the empty address cancels a proposal; a new proposal replaces the old one.
+   * Never this contract's own address (its key must never act as the owner).
+   * @external
+   * @event pool.owner_event pool.owner_event
+   */
+  propose_owner(args: pool.propose_owner_arguments): pool.empty_object {
+    this._requireOwner();
+    const n = args.owner;
+    const none = !n || n!.length == 0;
+    if (!none && n!.length != 25) fail("invalid owner");
+    if (!none && Arrays.equal(n!, this.contractId)) fail("the pool contract can not be its own owner");
+    if (!none && Arrays.equal(n!, this.owner.get()!.value!)) fail("that address is already the owner");
+    const pending = none ? new Uint8Array(0) : n!;
+    this.pendingOwner.put(new pool.address(pending));
+    const o = this.owner.get()!.value!;
+    System.event("pool.owner_event", Protobuf.encode(new pool.owner_event(o, pending), pool.owner_event.encode), none ? [o] : [o, pending]);
+    return new pool.empty_object();
+  }
+
+  /**
+   * Step 2 of 2: the proposed address takes over as owner. Must be signed by that address and called directly.
+   * The old owner loses every owner right at once, and any announced upgrade is cancelled (the new owner announces
+   * again if it wants one).
+   * @external
+   * @event pool.owner_event pool.owner_event
+   * @event pool.upgrade_event pool.upgrade_event
+   */
+  accept_owner(): pool.empty_object {
+    this._requireDirect();
+    const p = this.pendingOwner.get()!;
+    if (!p.value || p.value!.length == 0) fail("no owner change is proposed");
+    const n = p.value!;
+    this._requireAuthority(n);
+    const old = this.owner.get()!.value!;
+    this.owner.put(new pool.address(n));
+    this.pendingOwner.put(new pool.address(new Uint8Array(0)));
+    System.event("pool.owner_event", Protobuf.encode(new pool.owner_event(n, new Uint8Array(0)), pool.owner_event.encode), [old, n]);
+    if (this.upgrade.get()!.announced_at != 0) {
+      this.upgrade.put(new pool.upgrade_state(0));
+      System.event("pool.upgrade_event", Protobuf.encode(new pool.upgrade_event(0, 0, 0, true), pool.upgrade_event.encode), []);
+    }
+    return new pool.empty_object();
+  }
+
+  /**
+   * The proposed next owner (empty when none)
+   * @external
+   * @readonly
+   */
+  get_pending_owner(): pool.address {
+    return this.pendingOwner.get()!;
   }
 
   /**

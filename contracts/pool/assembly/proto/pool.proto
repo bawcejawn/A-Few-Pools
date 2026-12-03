@@ -256,3 +256,15 @@ message claimable_event {
   bool credited = 4;
   bytes to = 5 [(koinos.btype) = ADDRESS];
 }
+
+// v3: two-step owner handover. propose_owner (owner only) names the next owner; the empty address cancels.
+// accept_owner must be signed by that address, so a typo can never hand the pool to a wallet nobody controls.
+message propose_owner_arguments {
+  bytes owner = 1 [(koinos.btype) = ADDRESS];
+}
+
+// owner: the owner after this event; pending: the proposed next owner (empty when none)
+message owner_event {
+  bytes owner = 1 [(koinos.btype) = ADDRESS];
+  bytes pending = 2 [(koinos.btype) = ADDRESS];
+}
