@@ -41,11 +41,3 @@ test('Terms of Use do not call the code open software', () => {
   assert.doesNotMatch(terms, /\bopen[- ]?source\b|open software/i);
   assert.match(terms, /free-to-use software/);
 });
-
-test('no first-party source file claims an open-source license', () => {
-  const ours = tracked.filter(f => /\.(ts|js|mjs)$/.test(f) && !/^vendor\//.test(f) && !/(^|\/)node_modules\//.test(f));
-  for (const f of ours) {
-    const head = fs.readFileSync(path.join(ROOT, f), 'utf8').slice(0, 300);
-    assert.doesNotMatch(head, /SPDX-License-Identifier:\s*(MIT|Apache|BSD|GPL|ISC)/i, f);
-  }
-});

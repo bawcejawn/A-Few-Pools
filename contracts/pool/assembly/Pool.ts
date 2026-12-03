@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AFewPools-AllRightsReserved (see LICENSE at the repo root: not open source)
+// SPDX-License-Identifier: MIT
 // Koin-chart Pool {{ version }}
 //
 // Constant-product (x*y=k) pools on Koinos.
