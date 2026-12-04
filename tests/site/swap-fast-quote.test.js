@@ -89,7 +89,7 @@ test('swap-fast-quote: a rough estimate can never be swapped (button blocked; do
   assert.match(s, /else if \(r\.rough\) \{ label = 'Checking the live price…'; ok = false; \}/);
   const doSwap = s.slice(s.indexOf('async function doSwap()'), s.indexOf('// ---------- token picker'));
   assert.match(doSwap, /liveCache\.clear\(\);/, 'doSwap drops cached reserves first');
-  assert.match(doSwap, /const r = await quoteWithFee\(FROM, TO, amt\);/, 'doSwap quotes on live reserves (no rough option)');
+  assert.match(doSwap, /const r = await quoteWithFee\(FROM, TO, amt(, \{ code: true \})?\);/, 'doSwap quotes on live reserves (no rough option)');
   assert.ok(!/rough/.test(doSwap), 'doSwap never uses a rough quote');
 });
 

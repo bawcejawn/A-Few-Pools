@@ -182,6 +182,13 @@ function makeChain(rpcUrls, verifyUrls = []) {
       const { operation } = await poolC(contract).functions.add_liquidity(args, { onlyOperation: true });
       return operation;
     },
+    // ---- a token's code fingerprint (read-only): sha256 of its uploaded code as lower-case hex, without the 0x and
+    // multihash (1220) prefixes; '' when the node gives none. Used for CODE_TOKENS in bot.js. ----
+    async codeHash(contract) {
+      const r = await provider.invokeGetContractMetadata(contract);
+      const h = String((r && r.value && r.value.hash) || '').toLowerCase().replace(/^0x/, '').replace(/^1220(?=[0-9a-f]{64}$)/, '');
+      return /^[0-9a-f]{64}$/.test(h) ? h : '';
+    },
     // ---- pool upgrade watch (read-only) ----
     // the announced upgrade (get_upgrade) plus the contract's code hash and permission flags
     async upgradeState(contract, publicUrls = ['https://api.koinos.io', 'https://api.koinosblocks.com']) {

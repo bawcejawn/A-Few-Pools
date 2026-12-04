@@ -11,7 +11,16 @@ const { Serializer, utils } = require('koilib');
 // vUSDT and vUSDC count 1:1 as one token for closing a loop (both 8 decimals), only while their KoinDX prices stay
 // inside loops.pegBandPct (pegEquiv).
 const VETH = '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG', VUSDT = '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh', VUSDC = '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj';
-const SYMS = { [VETH]: 'vETH', [VUSDT]: 'vUSDT', [VUSDC]: 'vUSDC', '17t977jJZ7DYKPQsjqtStbpvmde1DditXW': 'UP', koin: 'KOIN', vhp: 'VHP' };
+// Code scan (Carl, 2026-12-04: "use all the Koincity tokens in the loops ... any new token should also get a code
+// scan before being brought into our loops"). A token on no list may join the loops only if its code is byte-for-byte
+// one we checked: KNOWN_CODE holds the sha256 of the KoinCity token template that UP (official), RLE and 17
+// KoinDX-listed tokens run (the site's js/token-safety.js holds the same hash). RLE's code was read on chain 2026-12-04: exactly this hash. Each such token's code is read before it first
+// joins (and again every CODE_RECHECK_MS at scans), and read again right before every loop trade that uses it:
+// unreadable or changed code means it is left out (fail closed). loops.codeTokens: false turns this off.
+const RLE = '1Ee4FLRyLWEhmhGZzwiRe82yXtJmq5J7yJ';
+const KNOWN_CODE = Object.freeze(['ad3776a10baeca82b244292daef4217fc09071e1faa920838f1d979c9ea223dc']);
+const CODE_RECHECK_MS = 30 * 60e3, CODE_SCAN_MAX = 120;
+const SYMS = { [VETH]: 'vETH', [VUSDT]: 'vUSDT', [VUSDC]: 'vUSDC', '17t977jJZ7DYKPQsjqtStbpvmde1DditXW': 'UP', [RLE]: 'RLE', koin: 'KOIN', vhp: 'VHP' };
 // names learned from the KoinDX token list / pairs API (only plain short symbols are kept: they go into the log)
 const LEARNED = new Map();
 // a different token calling itself KOIN, VHP, vUSDC... is refused, so a log line never passes it off as the real one
@@ -214,6 +223,40 @@ class Bot {
     return false;
   }
 
+  // does this token run exactly code we checked (KNOWN_CODE), read from the chain right now? Any error: no.
+  async codeOkNow(id) {
+    if ((this.cfg.loops || {}).codeTokens === false || !this.chain || typeof this.chain.codeHash !== 'function') return false;
+    if (this.live && !this.guardOn) return false;
+    try { return KNOWN_CODE.includes(await this.chain.codeHash(id)); } catch (e) { return false; }
+  }
+  // the code scan, at each loop scan: every token in a usable pool that is not otherwise known (listed, your own
+  // pools' tokens, allowTokens) is read before it can join; a passed token is read again every CODE_RECHECK_MS.
+  // A failed read is retried at the next scan. Returns the tokens that may join now.
+  // Live, only with the Bot Guard on: the token's own code runs inside the bot's signed transaction, and its admin could
+  // upload new code between our last read and the block; the Guard stops any contract but the router and our pool
+  // from moving the bot's funds (the same rule as loops.includeUnlisted).
+  async codeTokensOk(koindx, isKnown) {
+    const ok = new Set();
+    if ((this.cfg.loops || {}).codeTokens === false) return ok;
+    if (this.live && !this.guardOn) { this.logEvery('codeguard', 3600e3, 'code scan: KoinCity-template tokens stay out of live loops until the Bot Guard is on'); return ok; }
+    const seen = this.codeSeen = this.codeSeen || new Map(); // id -> { ok, at }
+    const minUsd = (this.cfg.loops || {}).minPoolUsd ?? 0;
+    const ids = [...new Set((koindx || []).filter(p => !(p.usd < minUsd)).flatMap(p => [p.t0, p.t1]))].filter(id => id && !isKnown(id));
+    const due = ids.filter(id => { const s = seen.get(id); return !s || Date.now() - s.at >= CODE_RECHECK_MS; }).slice(0, CODE_SCAN_MAX);
+    for (let i = 0; i < due.length; i += 4) {
+      await Promise.all(due.slice(i, i + 4).map(async id => {
+        let good = false, read = true;
+        try { good = KNOWN_CODE.includes(await this.chain.codeHash(id)); } catch (e) { read = false; }
+        const was = seen.get(id);
+        // a failed read is tried again in 5 minutes (not every scan, so a struggling node isn't flooded)
+        seen.set(id, read ? { ok: good, at: Date.now() } : { ok: false, at: Date.now() - CODE_RECHECK_MS + 5 * 60e3 });
+        if (good && !(was && was.ok)) this.log(`code scan: ${symOf(id)} (${id}) runs the checked token template; loops may use it`);
+        if (!good && was && was.ok) this.log(`code scan: ${symOf(id)} (${id}) ${read ? 'no longer runs the checked code' : 'could not be read'}; left out of loops`);
+      }));
+    }
+    for (const id of ids) { const s = seen.get(id); if (s && s.ok) ok.add(id); }
+    return ok;
+  }
   loopStarts() {
     const c = this.cfg.loops;
     return [...new Set([...(c.starts || ['koin']), ...(c.alsoStart ?? [VETH, VUSDT, VUSDC])])];
@@ -485,7 +528,9 @@ class Bot {
         // KoinDX unreachable: no fresh peg check, so cross-peg loops stop until the next good scan (fail closed)
         let got; try { got = await Promise.all([fetchPairs(), fetchListed()]); } catch (e) { if (this.scan) this.scan.peg = new Map(); throw e; }
         const [koindx, listed] = got;
-        this.scan = { koindx, listed, peg: this.pegEquiv(koindx) };
+        const ownT = new Set((this.cfg.ownPools && this.cfg.ownPools.pairs || []).flat().flatMap(t => (t === 'koin' || t === ADDR.KOIN ? ['koin', ADDR.KOIN] : [t])));
+        const codeOk = await this.codeTokensOk(koindx, id => listed.has(id) || ownT.has(id) || (c.allowTokens || []).includes(id) || id === 'koin' || id === ADDR.KOIN);
+        this.scan = { koindx, listed, peg: this.pegEquiv(koindx), codeOk };
         this.cycles = null;
       }
     }
@@ -500,7 +545,8 @@ class Bot {
     // Unlisted tokens run their own code inside our signed transaction. Live trading only allows them
     // once the Bot Guard is on the bot's address (it blocks any contract but the router/our pool from moving funds).
     const unlistedOk = this.unlistedAllowed();
-    const known = id => listed.has(id) || ownTokens.has(id) || (c.allowTokens || []).includes(id);
+    const codeOk = this.scan.codeOk || new Set();
+    const known = id => listed.has(id) || ownTokens.has(id) || (c.allowTokens || []).includes(id) || codeOk.has(id);
     const allow = id => unlistedOk || known(id);
     if (!this.cycles) {
       // fast: loops within 0.5% of paying by the (slightly stale) API numbers; slow: only ones that pay now
@@ -612,6 +658,17 @@ class Bot {
     if (minOut <= plan.amountIn) minOut = plan.amountIn + 1n;
     const unlisted = pathIds.filter(t => !known(t));
     const info = { unlisted: unlisted.length ? [...new Set(unlisted)] : undefined, path: pathIds, venues: plan.segs.map(sg => sg.venue), amountIn: toK(plan.amountIn), amountOut: toK(plan.amountOut), profit: toK(plan.profit), minOut: toK(minOut) };
+    // a token that is in this loop only because of the code scan: read its code again right before trading; changed
+    // or unreadable means no trade, and it is left out of loops until a later scan finds the checked code again
+    const byCode = (this.scan && this.scan.codeOk) || new Set();
+    for (const t of new Set(pathIds)) {
+      if (byCode.has(t) && !(await this.codeOkNow(t))) {
+        byCode.delete(t); if (this.codeSeen) this.codeSeen.delete(t);
+        this.cycles = null;
+        this.log(`loop skipped: ${symOf(t)}'s code changed or could not be read just now; it stays out of loops until it matches again`);
+        return;
+      }
+    }
     if (!(await this.verified(hops.map(h => h.pool), reals, 'loop ' + pathIds.join('>')))) return;
     if (this.live) {
       const ops = [];
@@ -1598,4 +1655,4 @@ async function fetchListed() {
   return listedCache.set;
 }
 
-module.exports = { Bot, priceBook, usdOfWith, symOf, learnSym, amt };
+module.exports = { KNOWN_CODE, Bot, priceBook, usdOfWith, symOf, learnSym, amt };

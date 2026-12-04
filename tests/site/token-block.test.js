@@ -87,7 +87,7 @@ test('pastes and the picker go through the block', () => {
   assert.ok(add.indexOf('blockFor(t)') > 0 && add.indexOf('blockFor(t)') < add.indexOf('addTok('), 'rebalance paste checks before adding');
   const lp = s.slice(s.indexOf('function listPicker'), s.indexOf('async function pick('));
   assert.strictEqual((lp.match(/!blockedWhy\(t\.id\)/g) || []).length, 3, 'all three picker lists hide blocked tokens');
-  assert.match(s, /const middleOk = id => [^\n]*!blockedWhy\(id\)/);
+  assert.match(s, /const middleOk = \(id[^)]*\) => [^\n]*!blockedWhy\(id\)/);
   assert.match(s, /async function legOps\([^\n]*\n\s*assertNotBlocked\(r\);/);
 });
 
