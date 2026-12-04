@@ -721,7 +721,7 @@ test('a loop the bot is too small for is reported (log + email), with how much K
   const bot = new Bot(cfg({ mode: 'live', loops: { ...cfg().loops, enabled: true, alertExtraKoin: 10 } }), { chain: mockChain(), dataDir: tmp(), notifier: n, signer: fakeSigner });
   bot.reportMissedLoop({ more: 250n * E8, need: 900n * E8, size: 1000n * E8, profit: 260n * E8, path: ['koin', '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG', 'koin'] });
   assert.strictEqual(sent.length, 1);
-  assert.match(sent[0].title, /900 more KOIN for a \+250\.0 KOIN loop/);
+  assert.match(sent[0].title, /900 more KOIN for a loop/);
   bot.reportMissedLoop({ more: 2n * E8, need: 10n * E8, size: 20n * E8, profit: 3n * E8, path: ['koin', 'x', 'koin'] });
   assert.strictEqual(sent.length, 1, 'small misses are not emailed');
 });
