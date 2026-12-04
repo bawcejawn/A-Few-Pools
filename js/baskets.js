@@ -10,6 +10,7 @@
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const MAX_SAVED = 10, PAGE = 25;
   const DAY = 86400000;
+  let spScrolled = false;
   let C = null, S = { settings: null, sponsored: [], waiting: [], wallet: [], who: null, at: 0 }, loading = null;
 
   const vusdt = () => (((window.OFFICIAL_TOKENS || {}).koinos || []).find(t => t.sym === 'vUSDT') || {}).id;
@@ -140,6 +141,13 @@
       const full = S.waiting.length >= 100;
       $('bkCost').textContent = `${money(BigInt(st.price_per_week) * BigInt(w))} vUSDT for ${w} week${w > 1 ? 's' : ''} (refunded if refused) + ${money(st.request_fee)} vUSDT request fee (kept). ${S.sponsored.length} of ${Number(st.max_active) || 0} places in use.${full ? ' The waiting list is full right now: try later.' : ''}`;
     }
+    // the Baskets page (?view=baskets): live numbers under its intro
+    if ($('bkLive')) {
+      const shown = S.sponsored.filter(r => r.basket && Number(r.end) > Date.now()).length, max = Number(st.max_active) || 0;
+      $('bkLive').textContent = C && st.price_per_week ? `Right now: ${shown} Sponsored Baskets shown, ${Math.max(0, max - shown)} of ${max} places free. Sponsoring costs ${money(st.price_per_week)} vUSDT a week plus a ${money(st.request_fee)} vUSDT request fee.` : '';
+    }
+    // "Sponsor a Basket" on the Baskets page links to ./?view=rebalance#bkSponsor: the form shows once the contract is read
+    if (!spScrolled && typeof location !== 'undefined' && location.hash === '#bkSponsor' && $('bkSponsor') && !$('bkSponsor').hidden) { spScrolled = true; $('bkSponsor').scrollIntoView({ block: 'start' }); }
     const minew = who ? S.waiting.filter(r => r.sponsor === who) : [];
     if ($('bkMine')) $('bkMine').innerHTML = minew.length ? '<table><tbody>' + minew.map(r => `<tr><td>${esc(r.basket.name)}</td><td>${esc(mixText(r.basket))}</td><td>waiting · ${money(r.paid)} vUSDT</td><td><button type="button" class="btn small" data-wd="${esc(r.id)}">Withdraw</button></td></tr>`).join('') + '</tbody></table>' : '';
     const owner = !!who && who === st.owner;

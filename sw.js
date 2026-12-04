@@ -6,10 +6,10 @@
 //  - Nothing is saved from a failed or redirected response, and nothing but GET requests.
 //  - Offline, the exact file asked for comes first, then the NEWEST saved copy of that path (AB-027: never an
 //    older version of a file, which would undo a security fix). The cache name changes on security releases.
-const CACHE = 'afp-v6';
+const CACHE = 'afp-v7';
 // the address of a file without its ?v= stamp: one entry per path, always the latest one saved
 const latestKey = u => { const x = new URL(u); x.search = ''; x.hash = ''; return x.href; };
-const SHELL = ['./', 'rebalance.html', 'js/to-rebalance.js', 'dust.html', 'js/to-dust.js', 'owner.html', 'js/to-owner.js', 'route.html', 'css/base.css', 'css/theme.css', 'css/app.css', 'css/views.css', 'js/site-nav.js', 'js/app.js', 'js/i18n.js', 'js/i18n-es.js', 'img/icon-192.png', 'img/logo-mark.svg'];
+const SHELL = ['./', 'rebalance.html', 'js/to-rebalance.js', 'baskets.html', 'js/to-baskets.js', 'dust.html', 'js/to-dust.js', 'owner.html', 'js/to-owner.js', 'route.html', 'css/base.css', 'css/theme.css', 'css/app.css', 'css/views.css', 'js/site-nav.js', 'js/app.js', 'js/i18n.js', 'js/i18n-es.js', 'img/icon-192.png', 'img/logo-mark.svg'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).catch(() => {}).then(() => self.skipWaiting()));

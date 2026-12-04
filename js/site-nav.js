@@ -5,6 +5,7 @@
   const LINKS = [
     ['index.html', 'Pools'],
     ['rebalance.html', 'Rebalance'],
+    ['baskets.html', 'Baskets'],
     ['dust.html', 'Sweep dust'],
     ['route.html', 'Best route'],
     ['vhp.html', 'VHP chart'],
@@ -20,7 +21,7 @@
     ['terms.html', 'Terms', 'Terms of use and risks'],
   ];
   // the home page's views count as their own pages (see js/views.js)
-  const VIEW_PAGE = { rebalance: 'rebalance.html', dust: 'dust.html', owner: 'owner.html' };
+  const VIEW_PAGE = { rebalance: 'rebalance.html', baskets: 'baskets.html', dust: 'dust.html', owner: 'owner.html' };
   const here = VIEW_PAGE[window.AFP_VIEW] || (location.pathname.split('/').pop() || 'index.html').toLowerCase();
   const css = `
 .siteNav{position:relative;z-index:30;display:flex;align-items:center;gap:6px 18px;flex-wrap:wrap;padding:10px max(3vw,14px);background:rgba(15,17,21,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--line,#262a33)}
