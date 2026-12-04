@@ -19,7 +19,14 @@
   const OFF = () => ((window.OFFICIAL_TOKENS || {}).koinos || []);
   const idOf = sym => (OFF().find(t => t.sym === sym) || {}).id;
   const tok = id => E().tok(id);
-  const fmtAmt = (raw, id) => A().fmt(A().fromRaw(raw, tok(id).dec), 6);
+  // amounts for people: 2 decimals from 100 up, 4 from 1 up, up to 6 below 1 (no long tails of digits)
+  const places = x => (x >= 100 ? 2 : x >= 1 ? 4 : 6);
+  const nice = (raw, id) => { const x = A().fromRaw(raw, tok(id).dec); return A().fmt(x, places(x)); };
+  // an "at least" figure: cut down (never rounded up) to the places shown, so it is never more than the minimums sent
+  const niceFloor = (raw, id) => {
+    const d = tok(id).dec, x = A().fromRaw(raw, d), keep = Math.min(d, places(x)), unit = 10n ** BigInt(d - keep);
+    return A().fmt(A().fromRaw(raw / unit * unit, d), keep);
+  };
   const keepRaw = () => A().toRaw(String(A().MANA_KEEP || 5), 8);
   let TARGET = null, FOUND = [], PICK = new Set(), PLAN = null, seq = 0, scanSeq = 0, timer = null, BUSY = false;
 
@@ -48,7 +55,7 @@
     return { koin, usd: px ? A().fromRaw(koin, 8) * px : null };
   }
   // ticked for you: has a price, is worth less than the limit, and is not KOIN (selling KOIN is always your own choice)
-  const autoPick = (f, limit) => f.id !== idOf('KOIN') && f.amt > 0n && f.usd != null && f.usd > 0 && f.usd < limit;
+  const autoPick = (f, limit) => !f.why && f.id !== idOf('KOIN') && f.amt > 0n && f.usd != null && f.usd > 0 && f.usd < limit;
 
   async function scan() {
     if (BUSY) return;
@@ -64,24 +71,31 @@
     for (const f of found) {
       f.amt = f.id === KOIN ? koinSellable(f.bal, 1) : f.bal;
       Object.assign(f, f.amt > 0n ? await worth(f.id, f.amt) : { koin: 0n, usd: null });
+      // no way to sell it into the target at all: say why on its row. Only reasons that don't depend on the amount or on
+      // live prices (no pool, tiny pools, unlisted hop, too far), so a token the live quote could sell is never locked out
+      f.why = '';
+      if (f.amt > 0n) { try { const w = E().whyNoRoute(f.id, target, f.amt); const [l] = await E().planLegs(f.id, [{ to: target, amt: f.amt }], { rough: true }); if (!l.r && ['none', 'tiny', 'unlisted', 'far'].includes(w.code)) f.why = w.text; } catch (e) {} }
       if (my !== scanSeq) return;
     }
-    found.sort((a, b) => (a.usd == null) - (b.usd == null) || (a.usd || 0) - (b.usd || 0));
+    found.sort((a, b) => (!!a.why - !!b.why) || (a.usd == null) - (b.usd == null) || (a.usd || 0) - (b.usd || 0)); // sellable first, smallest first
     FOUND = found; const lim = limitUsd();
     PICK = new Set(found.filter(f => autoPick(f, lim)).slice(0, MAX_PICK).map(f => f.id));
     paintList(); schedule();
   }
+  // one row per token: tick box, name and what you hold, then the dollar worth on the right (wraps, never overlaps)
   function paintList() {
     if (!FOUND.length) { $('dsList').innerHTML = '<p class="status">No other listed tokens in this wallet.</p>'; return; }
     const KOIN = idOf('KOIN');
-    $('dsList').innerHTML = `<table><thead><tr><th></th><th>Token</th><th>You hold</th><th>Sells</th><th>Worth ≈</th></tr></thead><tbody>${FOUND.map(f => {
-      const off = !(f.amt > 0n);
-      const note = f.id === KOIN ? (off ? 'kept for mana' : `all but ${A().MANA_KEEP || 5} KOIN + mana`) : '';
-      return `<tr><td><input type="checkbox" class="dsPick" data-id="${esc(f.id)}" aria-label="Sell ${esc(tok(f.id).sym)}"${PICK.has(f.id) ? ' checked' : ''}${off ? ' disabled' : ''}></td>
-        <td><b>${esc(tok(f.id).sym)}</b>${OFF().some(t => t.id === f.id) ? '' : `<small class="mute"> ${esc(f.id.slice(0, 5))}…</small>`}</td>
-        <td>${fmtAmt(f.bal, f.id)}</td><td>${off ? `<span class="mute">${esc(note)}</span>` : fmtAmt(f.amt, f.id) + (note ? `<small class="mute"> (${esc(note)})</small>` : '')}</td>
-        <td>${f.usd == null ? '<span class="mute">no price</span>' : '$' + A().fmt(f.usd, 2)}</td></tr>`;
-    }).join('')}</tbody></table>`;
+    $('dsList').innerHTML = `<h3 class="dsH">Your balances <span>${PICK.size} of ${FOUND.length} ticked</span></h3><div class="dsRows">${FOUND.map(f => {
+      const off = !(f.amt > 0n) || !!f.why, sym = esc(tok(f.id).sym);
+      const addr = OFF().some(t => t.id === f.id) ? '' : ` <span class="dsAddr">${esc(f.id.slice(0, 5))}…</span>`;
+      const sub = f.id === KOIN
+        ? (off ? 'You hold ' + nice(f.bal, f.id) + ' · all kept for mana' : `Sells ${nice(f.amt, f.id)} of ${nice(f.bal, f.id)} (keeps ${A().MANA_KEEP || 5} KOIN + mana)`)
+        : 'You hold ' + nice(f.bal, f.id) + (f.why ? `. Can't be sold: ${f.why[0].toLowerCase() + f.why.slice(1)}` : '');
+      return `<label class="dsRow dsPickRow${off ? ' off' : ''}"><input type="checkbox" class="dsPick" data-id="${esc(f.id)}" aria-label="Sell ${sym}"${PICK.has(f.id) ? ' checked' : ''}${off ? ' disabled' : ''}>
+        <span class="dsL"><span class="dsName"><b>${sym}</b>${addr}</span><span class="dsSub">${esc(sub)}</span></span>
+        <span class="dsR"><b>${f.why ? 'can\'t sell' : f.usd == null ? 'no price' : '$' + A().fmt(f.usd, 2)}</b></span></label>`;
+    }).join('')}</div>`;
   }
 
   // ---------- the plan ----------
@@ -119,34 +133,45 @@
       paintPlan();
     } catch (e) { if (my === seq) { $('dsSum').textContent = 'Could not price this right now: ' + (e && e.message || e); paintGo('Try again in a moment'); } }
   }
-  // plain text (the confirm box escapes it itself); paintPlan escapes it for the page
+  // the 0.1% fee, per token sold (plain text: the confirm box escapes it itself; the page escapes it)
   function feeText(legs) {
     const m = new Map(); for (const l of legs) if (l.r && l.r.fee) m.set(l.r.fee.token, (m.get(l.r.fee.token) || 0n) + l.r.fee.feeIn);
-    return m.size ? [...m].map(([id, a]) => `${fmtAmt(a, id)} ${tok(id).sym}`).join(', ') + ' (0.1% of the sales that use no A Few Pools pool)' : 'Waived';
+    return m.size ? [...m].map(([id, a]) => `${nice(a, id)} ${tok(id).sym}`).join(', ') : '';
   }
+  // the same fee counted in the token you get: taken from it (fee.after: selling a token that is not KOIN, VHP, UP,
+  // vETH, vUSDT or vUSDC), or what the fee amount sold would have given (each leg's own price)
+  const feeInTarget = legs => legs.reduce((s, l) => s + (!l.r || !l.r.fee ? 0n : l.r.fee.after ? l.r.fee.feeIn : l.amt > l.r.fee.feeIn ? l.r.out * l.r.fee.feeIn / (l.amt - l.r.fee.feeIn) : 0n), 0n);
+  // where the fee is paid from, in words (all legs of a sweep share one target)
+  const feeFrom = legs => { const ls = legs.filter(l => l.r && l.r.fee), a = ls.filter(l => l.r.fee.after).length; return a === ls.length ? 'taken from what you get' : a ? 'paid in KOIN, VHP, UP, vETH, vUSDT or vUSDC sold, otherwise taken from what you get' : 'paid in the tokens sold'; };
+  const why = l => { try { return E().whyNoRoute(l.from, l.to, l.amt).text; } catch (e) { return 'No pool could price it just now.'; } };
   function paintPlan() {
-    const P = PLAN, k = 10000n - A().slipBps();
-    let out = 0n;
+    const P = PLAN, k = 10000n - A().slipBps(), T = esc(tok(P.target).sym);
+    let out = 0n, least = 0n; // least: the sum of each sale's own minimum, the figure that is enforced
     const rows = P.legs.map(l => {
       const s = esc(tok(l.from).sym);
-      if (!l.r) return `<tr><td><b>${s}</b></td><td>${fmtAmt(l.amt, l.from)}</td><td colspan="2" class="warn">No route for this amount right now</td></tr>`;
-      out += l.r.out;
-      return `<tr><td><b>${s}</b></td><td>${fmtAmt(l.amt, l.from)}</td><td>${fmtAmt(l.r.out, P.target)}<small class="mute"> at least ${fmtAmt(l.r.out * k / 10000n, P.target)}</small></td><td class="rbRoute">${l.r.parts.map(p => E().routeText(p.route)).join(' + ')}</td></tr>`;
+      if (!l.r) return `<div class="dsRow dsNo"><span class="dsL"><b>${s}</b><span class="dsSub">Sell ${nice(l.amt, l.from)}</span></span><span class="dsR"><b>Can't be sold</b></span><span class="dsRoute">${esc(why(l))} Untick it to sell the rest.</span></div>`;
+      out += l.r.out; least += l.r.out * k / 10000n;
+      return `<div class="dsRow"><span class="dsL"><b>${s}</b><span class="dsSub">Sell ${nice(l.amt, l.from)}</span></span>
+        <span class="dsR"><b>≈ ${nice(l.r.out, P.target)} ${T}</b><span class="dsSub">at least ${niceFloor(l.r.out * k / 10000n, P.target)}</span></span>
+        <span class="dsRoute">Route: ${l.r.parts.map(p => E().routeText(p.route)).join(' + ')}</span></div>`;
     }).join('');
-    $('dsPlan').innerHTML = `<table><thead><tr><th>You sell</th><th>Amount</th><th>You get about (${esc(tok(P.target).sym)})</th><th>Route</th></tr></thead><tbody>${rows}</tbody></table>`;
+    $('dsPlan').innerHTML = `<h3 class="dsH">What each sale gives you</h3><div class="dsRows">${rows}</div>`;
     const nTx = P.batches.length, mana = P.batches.reduce((s, b) => s + manaOf(b), 0), have = A().W && A().W.address ? A().W.mana : null;
-    $('dsSum').innerHTML = [
-      ['You get in total', `about ${fmtAmt(out, P.target)} ${esc(tok(P.target).sym)}`],
-      ['Transactions', nTx ? `${nTx} (you sign ${nTx === 1 ? 'once' : nTx + ' times'})` : 'none'],
-      ['Mana it may use', `about ${A().fmt(mana, 1)} KOIN${have != null ? ` (you have ${A().fmt(have, 1)})` : ''}`],
-      ['Aggregator fee', esc(feeText(P.legs))],
-      ['Slippage limit', `${Number(A().slipBps()) / 100}% per swap`],
-    ].map(([a, b]) => `<span>${a}</span><b>${b}</b>`).join('');
+    const feeT = feeInTarget(P.legs), fees = feeText(P.legs);
+    $('dsSum').innerHTML = `<div class="dsBig"><span>You'll get about</span><b>${nice(out, P.target)} ${T}</b>
+      <span class="dsSub">At least ${niceFloor(least, P.target)} ${T} if prices move by your ${Number(A().slipBps()) / 100}% slippage limit. Pool fees and our fee are already taken off.</span></div>
+      <ul class="dsFacts">
+        <li><span>You sell</span><b>${P.legs.length} token${P.legs.length > 1 ? 's' : ''}</b></li>
+        <li><span>You sign</span><b>${nTx} transaction${nTx === 1 ? '' : 's'}</b></li>
+        <li><span>Mana used</span><b>about ${A().fmt(mana, 1)} KOIN${have != null ? ` of your ${A().fmt(have, 1)}` : ''}</b></li>
+        <li><span>Our 0.1% fee</span><b>${fees ? `about ${nice(feeT, P.target)} ${T}` : 'none (uses our pools)'}</b></li>
+      </ul>`;
     const warn = [];
     if (have != null && mana > have) warn.push(`This wallet has about ${A().fmt(have, 1)} KOIN of mana and the sweep may use ${A().fmt(mana, 1)}. Tick fewer tokens, or wait for mana to refill (about 5 days).`);
-    if (P.legs.some(l => !l.r)) warn.push('Some tokens have no route right now. Untick them to continue.');
+    const stuck = P.legs.filter(l => !l.r);
+    if (stuck.length) warn.push(`${stuck.map(l => tok(l.from).sym).join(', ')} can't be sold (the reason is under each one below). Untick ${stuck.length > 1 ? 'them' : 'it'} to sell the rest.`);
     $('dsWarn').hidden = !warn.length; $('dsWarn').textContent = warn.join(' ');
-    paintGo(P.legs.some(l => !l.r) ? 'A token has no route' : nTx ? '' : 'Nothing to sell');
+    paintGo(stuck.length ? `Untick ${stuck.length > 1 ? stuck.length + ' tokens that' : 'the token that'} can't be sold` : nTx ? '' : 'Nothing to sell');
   }
   function paintGo(why) {
     const b = $('dsGo'); if (BUSY) { b.disabled = true; return; }
@@ -176,19 +201,21 @@
     if (!want.length) throw new Error('Nothing left to sell: these balances are empty now.');
     E().fresh(); await A().loadPools();
     const legs = await E().planLegs(null, want);
-    if (legs.some(l => !l.r)) throw new Error(`${legs.filter(l => !l.r).map(l => tok(l.from).sym).join(', ')}: no route for this amount right now. Untick it and try again.`);
+    if (legs.some(l => !l.r)) throw new Error(legs.filter(l => !l.r).map(l => `${tok(l.from).sym} can't be sold: ${why(l)}`).join(' ') + ' Untick it and try again.');
     const bs = batches(legs);
     PLAN = { target, legs, batches: bs }; paintPlan();
     const K = 10000n - A().slipBps();
-    const rows = legs.map(l => [`${tok(l.from).sym} ${fmtAmt(l.amt, l.from)}`, `about ${fmtAmt(l.r.out, target)} ${tok(target).sym}, at least ${fmtAmt(l.r.out * K / 10000n, target)}`]);
-    const total = legs.reduce((s, l) => s + l.r.out, 0n);
-    rows.push(['You get in total', `about ${fmtAmt(total, target)} ${tok(target).sym}`]);
-    rows.push(['Aggregator fee', feeText(legs)]);
-    rows.push(['Transactions to sign', String(bs.length)], ['Mana it may use', `about ${A().fmt(bs.reduce((s, b) => s + manaOf(b), 0), 1)} KOIN`]);
+    // the total first, then one short line per token, then the costs
+    const T = tok(target).sym, total = legs.reduce((s, l) => s + l.r.out, 0n), fees = feeText(legs);
+    const least = legs.reduce((s, l) => s + l.r.out * K / 10000n, 0n); // each sale's own minimum, added up
+    const rows = [['You get about', `${nice(total, target)} ${T} (at least ${niceFloor(least, target)})`, 'up']];
+    for (const l of legs) rows.push([`Sell ${nice(l.amt, l.from)} ${tok(l.from).sym}`, `≈ ${nice(l.r.out, target)} ${T}`]);
+    rows.push(['Our 0.1% fee', fees ? `about ${nice(feeInTarget(legs), target)} ${T}, ${feeFrom(legs)} (${fees})` : 'none (uses our pools)']);
+    rows.push(['You sign', `${bs.length} transaction${bs.length === 1 ? '' : 's'}`], ['Mana used', `about ${A().fmt(bs.reduce((s, b) => s + manaOf(b), 0), 1)} KOIN`]);
     const ok = await A().review({
       title: `Sell ${legs.length} token${legs.length > 1 ? 's' : ''} into ${tok(target).sym}`,
-      intro: (bs.length > 1 ? `${bs.length} transactions, sent one after another; sign each in your wallet. Each one is priced again just before it is sent, and stops if prices moved past your slippage limit since now. ` : 'One transaction. ')
-        + 'Each pool is approved for exactly what it takes, and every swap has a minimum: if a price moves past it, that transaction cancels and nothing in it is traded. The 0.1% aggregator fee applies only to sales that use no A Few Pools pool.',
+      intro: (bs.length > 1 ? `You sign ${bs.length} transactions, one after another. Each is priced again just before it is sent. ` : 'You sign one transaction. ')
+        + 'Every swap has a minimum: if a price moves past it, that transaction cancels and nothing in it is traded.',
       rows,
     });
     if (!ok) return;
@@ -227,8 +254,32 @@
   // ---------- wiring ----------
   const scanSafe = () => scan().catch(e => { $('dsNote').textContent = 'Could not read your balances: ' + (e && e.message || e); });
   function setTarget(id) { TARGET = id; FOUND = FOUND.filter(f => f.id !== id); PICK.delete(id); if (FOUND.length) scanSafe(); else schedule(); }
+  const CSS = `
+#dust .rbGrid{align-items:start}
+.dsBig{background:#1a1830;border:1px solid #3a3366;border-radius:12px;padding:14px 16px;margin-bottom:12px}
+.dsBig>span:first-child{display:block;font-size:15px;color:var(--mute)}
+.dsBig>b{display:block;font-size:30px;font-weight:700;line-height:1.25;overflow-wrap:anywhere;color:#fff}
+.dsBig .dsSub{display:block;margin-top:6px}
+.dsFacts{list-style:none;margin:0 0 12px;padding:0;display:grid;gap:6px}
+.dsFacts li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 12px;font-size:16px}
+.dsFacts li span{color:var(--mute)}.dsFacts li b{font-weight:500;text-align:right;overflow-wrap:anywhere;min-width:0}
+.dsH{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;font-size:18px;margin:18px 0 8px}.dsH span{font-size:15px;font-weight:400;color:var(--mute)}
+.dsRows{display:grid;gap:8px}
+.dsRow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 14px;align-items:center;padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:#11141b}
+.dsPickRow{grid-template-columns:auto minmax(0,1fr) auto;cursor:pointer}.dsPickRow input{width:20px;height:20px;margin:0;accent-color:var(--brand,#7c5cff)}
+.dsPickRow.off{opacity:.7;cursor:default}
+.dsL,.dsR{display:flex;flex-direction:column;min-width:0}.dsR{text-align:right}
+.dsL b,.dsR b{font-size:17px;font-weight:600;overflow-wrap:anywhere}
+.dsSub{font-size:15px;color:var(--mute);overflow-wrap:anywhere}
+.dsName{overflow-wrap:anywhere}.dsAddr{font-size:14px;color:var(--mute)}
+#dsLimit{width:140px;font:inherit;font-size:17px;padding:8px 10px;border-radius:10px;border:1px solid #2a3040;background:#0f1218;color:var(--ink);min-height:44px}
+#dsLimit:focus-visible{outline:2px solid var(--acc)}
+.dsNo{border-color:#5a3a1e;background:#1d1610}.dsNo .dsR b{color:#ffcf99}.dsNo .dsRoute{color:#ffcf99}
+.dsRoute{grid-column:1/-1;font-size:14px;color:var(--mute);overflow-wrap:anywhere;border-top:1px solid var(--line);padding-top:6px;margin-top:2px}
+@media(max-width:480px){.dsBig>b{font-size:26px}.dsRow{padding:10px 12px}}`;
   function init() {
     if (!$('dust')) return;
+    if (!$('dsCss')) { const st = document.createElement('style'); st.id = 'dsCss'; st.textContent = CSS; document.head.appendChild(st); }
     if (!window.AFP || !window.AFPSwapEngine || !window.OFFICIAL_TOKENS || !A().KDX_DONE) return setTimeout(init, 200);
     $('dsTo').innerHTML = TARGETS.map(s => idOf(s) ? `<option value="${esc(idOf(s))}">${esc(s)}</option>` : '').join('');
     $('dsLimit').value = String(DEFAULT_LIMIT);
@@ -240,12 +291,12 @@
       if (BUSY || !e.target.classList.contains('dsPick')) return;
       const id = e.target.dataset.id;
       if (e.target.checked) { if (PICK.size >= MAX_PICK) { e.target.checked = false; $('dsNote').textContent = `Up to ${MAX_PICK} tokens at a time.`; return; } PICK.add(id); } else PICK.delete(id);
-      $('dsNote').textContent = ''; schedule();
+      $('dsNote').textContent = ''; const h = document.querySelector('#dsList .dsH span'); if (h) h.textContent = `${PICK.size} of ${FOUND.length} ticked`; schedule();
     });
     $('dsGo').onclick = A().guarded(go);
     paintGo('Find your small balances first');
   }
   // test hooks only (AB-039: never on the live site)
-  if (window.AFP_TEST === true) window.AFPDustTest = { TARGETS, MAX_PICK, manaFor, candidates, koinSellable, autoPick, batchesOf: p => batches(p), problems: () => problems(), go: () => go(), scan: () => scan(), quoteNow: () => quote(), set: (target, found, pick) => { TARGET = target; FOUND = found; PICK = new Set(pick); }, legsFor: () => legsFor(), pick: () => [...PICK] };
+  if (window.AFP_TEST === true) window.AFPDustTest = { TARGETS, MAX_PICK, manaFor, candidates, koinSellable, autoPick, batchesOf: p => batches(p), problems: () => problems(), go: () => go(), scan: () => scan(), quoteNow: () => quote(), niceFloor: (r, id) => niceFloor(r, id), set: (target, found, pick) => { TARGET = target; FOUND = found; PICK = new Set(pick); }, legsFor: () => legsFor(), pick: () => [...PICK] };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();

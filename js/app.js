@@ -58,6 +58,7 @@
     ['vhp.html', 'VHP chart', 'Buy VHP for less than burning', I.chart],
     ['holders.html', 'Holders', 'Who holds each token', I.people],
     ['tokens.html', 'Official tokens', 'Check an address before you trade', I.coin],
+    ['./#lookup', 'Check an address', 'Any wallet\'s liquidity in our pools, no wallet needed', I.liquidity],
     ['explorer.html', 'Explorer', 'Look up any address: balances and history', I.search],
     ['market.html', 'This week', 'New contracts, Koinos Fund votes, KoinDX trading', I.week],
     ['bot.html', 'Bot', 'Live status: is it watching, and why it is not trading', I.bot],
@@ -82,7 +83,7 @@
     if (v) (sheet.querySelector('.appInstall:not([hidden])') || sheet.querySelector('.appMore a:not([data-owner])')).focus();
   };
   bar.querySelector('[data-tab=more]').onclick = () => openSheet(sheet.hidden);
-  sheet.addEventListener('click', e => { if (e.target.closest('[data-close]')) openSheet(false); });
+  sheet.addEventListener('click', e => { if (e.target.closest('[data-close], .appMore a')) openSheet(false); });
   addEventListener('keydown', e => { if (e.key === 'Escape' && !sheet.hidden) openSheet(false); });
 
   // ---------- install ----------
@@ -122,7 +123,7 @@
   function viewFromHash() {
     const h = location.hash.replace('#', '');
     if (h === 'list' || h === 'stats' || h === 'charts' || h === 'acts') return 'pools';
-    if (h === 'positions' || h === 'earn') return 'liquidity'; // 'earn': links from the first app version
+    if (h === 'positions' || h === 'lookup' || h === 'earn') return 'liquidity'; // 'earn': links from the first app version
     return VIEWS.includes(h) ? h : 'trade';
   }
   function setView(v, scroll) {
@@ -133,7 +134,10 @@
       if (a.dataset.tab === v) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     });
     if (scroll === false) return;
-    if (phone.matches) scrollTo(0, 0);
+    // sections inside a view (#positions, #lookup) are scrolled to, not the top of the view
+    const sub = ['positions', 'lookup'].includes(location.hash.slice(1)) && $(location.hash.slice(1));
+    if (sub) sub.scrollIntoView({ block: 'start' });
+    else if (phone.matches) scrollTo(0, 0);
     else {
       const el = v === 'liquidity' ? document.querySelector('.liqCell') : v === 'pools' ? $('list') : document.querySelector('.swapCell');
       if (el && location.hash) el.scrollIntoView({ block: 'start' });

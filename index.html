@@ -100,13 +100,13 @@ input[type=range]{width:100%;accent-color:var(--up)}
 .addrS{font-family:ui-monospace,Menlo,monospace;font-size:13px}
 </style>
 <link rel="stylesheet" href="css/theme.css?v=202612040554">
-<link rel="stylesheet" href="css/app.css?v=202612040554">
+<link rel="stylesheet" href="css/app.css?v=202612041630">
 </head>
 <body>
 <script src="js/views.js?v=202612040120"></script>
 <script src="js/site-nav.js?v=202612040554"></script>
 <script src="js/welcome.js?v=202612031720"></script>
-<script src="js/app.js?v=202612041450"></script>
+<script src="js/app.js?v=202612041630"></script>
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <div class="top">
 <header>
@@ -342,7 +342,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
         <p class="status small" id="dsNote" aria-live="polite"></p>
       </div>
       <div>
-        <div class="kv" id="dsSum"></div>
+        <div id="dsSum"></div>
         <p class="status warn" id="dsWarn" hidden></p>
         <button class="btn primary wide" id="dsGo" type="button" disabled>Find your small balances first</button>
         <p class="status small" id="dsStatus" aria-live="polite"></p>
@@ -350,7 +350,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
     </div>
     <div class="scroll rbPlan" id="dsList"></div>
     <div class="scroll rbPlan" id="dsPlan"></div>
-    <p class="status small">Tick or untick any token; KOIN is never ticked for you. A token with no route right now can't be sold. The 0.1% aggregator fee applies only to sales that use no A Few Pools pool, paid in the token sold. The slippage limit is the one under the swap box.</p>
+    <p class="status small">Tick or untick any token; KOIN is never ticked for you. A token that can't be sold says why on its row. The 0.1% aggregator fee applies only to sales that use no A Few Pools pool, paid in the token sold. The slippage limit is the one under the swap box.</p>
   </div>
 </section>
 
@@ -369,6 +369,16 @@ input[type=range]{width:100%;accent-color:var(--up)}
     <p class="status" id="posSum" style="margin:0 0 8px"></p>
     <table><thead><tr><th>Pool</th><th>Your share</th><th>You hold</th><th>Worth</th><th>LP fee share</th><th>vs just holding</th></tr></thead>
     <tbody id="posBody"><tr><td colspan="6" class="empty">Connect a wallet to see your positions.</td></tr></tbody></table>
+  </div>
+</section>
+
+<section class="sec" id="lookup">
+  <div class="secHead"><h2>Check any address</h2><p>Paste any Koinos address to see its liquidity in A Few Pools: its share of each pool, the tokens that share is worth and the dollar value. Read only: no wallet needed, nothing is signed or sent.</p></div>
+  <div class="panel scroll">
+    <form id="lkForm" class="inrow" autocomplete="off" style="margin:0 0 10px"><input id="lkAddr" placeholder="Koinos address, e.g. 1AWBx…" aria-label="Koinos address to check" spellcheck="false" style="font-size:16px"><button class="btn primary" id="lkGo" type="submit">Check</button></form>
+    <p class="status" id="lkSum" style="margin:0 0 8px;overflow-wrap:anywhere"></p>
+    <table><thead><tr><th>Pool</th><th>Share</th><th>Holds</th><th>Worth</th><th>LP fee share</th><th>vs just holding</th></tr></thead>
+    <tbody id="lkBody"><tr><td colspan="6" class="empty">Paste an address above and press Check.</td></tr></tbody></table>
   </div>
 </section>
 
@@ -411,13 +421,13 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/koinprice.js?v=202612041316"></script>
 <script src="js/pools.js?v=202612041316"></script>
 <script src="js/token-safety.js?v=202612031711"></script>
-<script src="js/swap.js?v=202612041648"></script>
-<script src="js/rebalance.js?v=202612041648"></script>
+<script src="js/swap.js?v=202612041711"></script>
+<script src="js/rebalance.js?v=202612041711"></script>
 <script src="js/baskets.js?v=202612040500"></script>
-<script src="js/dust.js?v=202612041648"></script>
+<script src="js/dust.js?v=202612041711"></script>
 <script src="js/official-tokens.js?v=202612041421"></script>
 <script src="js/eth-abi.js?v=202611301800"></script>
 <script src="js/eth-swap.js?v=202612040300"></script>
-<script src="js/pools-insights.js?v=202612041316"></script>
+<script src="js/pools-insights.js?v=202612041530"></script>
 </body>
 </html>

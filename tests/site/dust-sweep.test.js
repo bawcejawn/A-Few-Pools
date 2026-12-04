@@ -159,9 +159,17 @@ test('send flow: 5 tokens sold into KOIN in 2 transactions; the second keeps the
   same(sold.map(x => x[0]), ['AAA', 'BBB', 'CCC', 'DDD', 'EEE']);
   for (const [id, amtIn] of sold) assert.strictEqual(BigInt(amtIn), bal[id]);
   const last = F.sends[1].ops.find(o => o.name === 'swap_tokens_in');
-  const shown = F.reviews[0].rows.find(r => /^EEE/.test(r[0]))[1].match(/at least ([\d.e+-]+)/)[1];
-  const fee2 = BigInt(F.sends[1].ops.find(o => o.name === 'transfer').args.value);
-  assert.ok(Number(BigInt(last.args.amountOutMin) - fee2) / 1e8 >= Number(shown) - 1e-8, 'what is left after the fee is never below the "at least" shown');
+  // the confirm box leads with the total, "at least" included, then one line per token
+  const rows = F.reviews[0].rows;
+  assert.strictEqual(rows[0][0], 'You get about');
+  const shown = rows[0][1].match(/at least ([\d.,]+)/)[1].replace(/,/g, '');
+  const mins = F.sends.flatMap(s => s.ops.filter(o => o.name === 'swap_tokens_in')).reduce((t, o) => t + Number(o.args.amountOutMin) / 1e8, 0);
+  const fees = F.sends.flatMap(s => s.ops.filter(o => o.name === 'transfer')).reduce((t, o) => t + Number(o.args.value) / 1e8, 0);
+  assert.ok(mins - fees >= Number(shown) - 1e-6, `the minimums sent less the KOIN fee (${mins - fees}) never add up to less than the "at least" shown (${shown})`);
+  assert.ok(rows.some(r => /^Sell [\d.,]+ EEE$/.test(r[0]) && /^≈ [\d.,]+ KOIN$/.test(r[1])), 'one short line per token');
+  const feeRow = rows.find(r => r[0] === 'Our 0.1% fee')[1];
+  assert.match(feeRow, /taken from what you get \([\d.,]+ KOIN\)/, 'the fee is in KOIN, from what you get');
+  assert.ok(Math.abs(Number(feeRow.match(/^about ([\d.,]+) KOIN/)[1].replace(/,/g, '')) - fees) < 1e-4, 'the fee shown matches the KOIN transfers');
   assert.strictEqual(last.args.path[last.args.path.length - 1], 'koin');
   assert.match(F.el('dsStatus').textContent, /Done\. Sold AAA, BBB, CCC, DDD, EEE into KOIN/);
 });
@@ -198,14 +206,14 @@ test('dust is wired on the Rebalance view only, and the hooks stay test-only', (
 });
 
 test('finding balances: listed tokens only, small ones ticked, big ones and KOIN left for you to choose', async () => {
-  const kdx = ['AAA', 'BBB'].map((s, i) => pair('p' + i, s, KOIN, 100000, 100000)).concat([pair('pz', 'ZZZ', KOIN, 100000, 100000)]);
+  const kdx = ['AAA', 'BBB'].map((s, i) => pair('p' + i, s, KOIN, 100000, 100000)).concat([pair('pz', 'ZZZ', KOIN, 100000, 100000), pair('pu', KOIN, VUSDT, 100000, 100000)]);
   const F = await load({ kdx, bal: { AAA: 10n * E8, BBB: 5000n * E8, ZZZ: 1n * E8, [KOIN]: 100n * E8 } });
   F.D.set(VUSDT, [], []); // sell into vUSDT, so KOIN is a possible source
   await F.D.scan();
   assert.match(F.el('dsList').innerHTML, /AAA/); assert.match(F.el('dsList').innerHTML, /BBB/);
   assert.doesNotMatch(F.el('dsList').innerHTML, /ZZZ/, 'a token on no list is never offered');
   same(F.D.pick(), ['AAA'], 'about $1 is dust; about $476 is not; KOIN is never ticked for you');
-  assert.match(F.el('dsList').innerHTML, /all but 5 KOIN \+ mana/);
+  assert.match(F.el('dsList').innerHTML, /keeps 5 KOIN \+ mana/);
 });
 
 test('engine: balance(id, {fresh: true}) reads the chain, not the wallet panel or the cache', async () => {
@@ -265,4 +273,58 @@ test('a token calling itself HTML is shown as text everywhere', async () => {
   await F.D.go();
   const rows = F.reviews[0].rows.map(r => r.join(' ')).join(' ');
   assert.ok(rows.includes(bad) && !rows.includes('&lt;'), 'the confirm box gets plain text (it escapes it itself)');
+});
+
+test('"can\'t be sold" says why, in plain words: no pool, tiny pools, unlisted hop, too small', async () => {
+  const tiny = pair('pt', 'CCC', KOIN, 1, 1); tiny.reserveUSD = '2';
+  const kdx = [pair('pa', 'AAA', 'ZZZ', 100000, 100000), pair('pz', 'ZZZ', KOIN, 100000, 100000), tiny, pair('pd', 'DDD', KOIN, 1000000, 0.00000002)];
+  const { E } = await load({ kdx });
+  assert.strictEqual(E.whyNoRoute('BBB', KOIN, E8).code, 'none');
+  assert.strictEqual(E.whyNoRoute('CCC', KOIN, E8).code, 'tiny');
+  assert.match(E.whyNoRoute('CCC', KOIN, E8).text, /less than \$5/);
+  assert.strictEqual(E.whyNoRoute('AAA', KOIN, E8).code, 'unlisted');
+  assert.strictEqual(E.whyNoRoute('DDD', KOIN, 1n).code, 'small');
+});
+
+test('the review leads with a big total, and a token that can\'t be sold shows its reason and blocks the button', async () => {
+  const kdx = [pair('p0', 'AAA', KOIN, 100000, 100000)];
+  const F = await load({ kdx, bal: { AAA: 10n * E8, BBB: 3n * E8 } });
+  F.D.set(KOIN, [{ id: 'AAA', bal: 10n * E8, amt: 10n * E8 }, { id: 'BBB', bal: 3n * E8, amt: 3n * E8 }], ['AAA', 'BBB']);
+  await F.D.quoteNow();
+  assert.match(F.el('dsSum').innerHTML, /class="dsBig"><span>You'll get about<\/span><b>[\d.,]+ KOIN<\/b>/);
+  assert.match(F.el('dsPlan').innerHTML, /BBB[\s\S]*Can't be sold[\s\S]*No pool trades this token/);
+  assert.match(F.el('dsWarn').textContent, /BBB can't be sold/);
+  assert.strictEqual(F.el('dsGo').disabled, true);
+  assert.match(F.el('dsGo').textContent, /Untick the token that can't be sold/);
+});
+
+test('"at least" is cut down, never rounded up, and the total is the sum of the minimums sent', async () => {
+  const kdx = [pair('p0', 'AAA', KOIN, 100000, 100000)];
+  const F = await load({ kdx, bal: { AAA: 300n * E8 } });
+  F.ctx.AFP.fmt = (x, d) => x.toFixed(d); // plain, so the test reads the digits exactly
+  assert.strictEqual(F.D.niceFloor(12345599999n, KOIN), '123.45', '123.45599999 shows as 123.45, never 123.46');
+  assert.strictEqual(F.D.niceFloor(199999n, KOIN), '0.001999');
+  F.D.set(KOIN, [{ id: 'AAA', bal: 300n * E8, amt: 300n * E8 }], ['AAA']);
+  await F.D.go();
+  const shown = Number(F.reviews[0].rows[0][1].match(/at least ([\d.]+)/)[1]);
+  const sent = F.sends.flatMap(s => s.ops.filter(o => o.name === 'swap_tokens_in')).reduce((t, o) => t + BigInt(o.args.amountOutMin), 0n);
+  assert.ok(shown > 100, 'the 2-decimal case');
+  assert.ok(BigInt(Math.round(shown * 1e8)) <= sent, `shown ${shown} must not exceed the minimums sent ${sent}`);
+});
+
+test('finding balances: a token that cannot be sold is never ticked, its box is off, and its reason shows', async () => {
+  const kdx = [pair('p0', 'AAA', KOIN, 100000, 100000)];
+  const F = await load({ kdx, bal: { AAA: 10n * E8, BBB: 1n * E8 } }); // BBB is listed but has no pool
+  F.D.set(KOIN, [], []);
+  await F.D.scan();
+  same(F.D.pick(), ['AAA']);
+  const html = F.el('dsList').innerHTML;
+  assert.match(html, /data-id="BBB"[^>]*disabled/);
+  assert.match(html, /Can&#39;t be sold: no pool trades this token/);
+});
+
+test('whyNoRoute: pools that never reach the target within 3 steps', async () => {
+  const kdx = [pair('a', 'AAA', 'BBB', 100000, 100000), pair('b', 'BBB', 'CCC', 100000, 100000), pair('c', 'CCC', 'DDD', 100000, 100000), pair('d', 'DDD', KOIN, 100000, 100000)];
+  const { E } = await load({ kdx });
+  assert.strictEqual(E.whyNoRoute('AAA', KOIN, E8).code, 'far');
 });
