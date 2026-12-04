@@ -7,6 +7,8 @@ window.POOLS_CONFIG = {
   contract: '17JXKTCKbhAemkUnU7414frEXBj2X6DebR', // pool contract (deployed 2026-11-29)
   // 0.1% aggregator fee (swaps that don't use A Few Pools) is paid in KOIN to this wallet: the operator's bot
   feeTo: '17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ',
+  // Baskets contract (contracts/baskets): saved and sponsored Baskets. Uploaded and confirmed 2026-12-04 (code 5121b684...f8cc73)
+  baskets: '175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch',
   owner: '1AWBxG97KSXZmeYKRTX8LnCRY9g3R8wjSU', // owner/admin wallet; shown as the pool operator; the contract itself decides who the owner is
   explorer: 'https://koinosscan.com/tx/',
   // WalletConnect (Reown) project for phone wallets. Not a secret: it ships in every page that uses WalletConnect.

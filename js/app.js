@@ -60,6 +60,8 @@
     ['explorer.html', 'Explorer', 'Look up any address: balances and history', I.search],
     ['bot.html', 'Bot', 'The trading bot\'s live status', I.bot],
     ['terms.html', 'Terms', 'Terms of use and risks', I.doc],
+    // shown only while the owner wallet is connected (html[data-owner], set by js/site-nav.js)
+    ['owner.html', 'Owner', 'Your owner tools: fees, pools, Baskets requests', I.doc, 1],
   ];
   const sheet = document.createElement('div');
   sheet.className = 'appSheet'; sheet.hidden = true;
@@ -67,7 +69,7 @@
     <div class="appSheetBox" role="dialog" aria-modal="true" aria-label="More">
       <div class="appGrab" aria-hidden="true"></div>
       <button type="button" class="appInstall" hidden>${I.install}<span><b>Install the app</b><small>One tap. No app store.</small></span></button>
-      <div class="appMore">${MORE.map(([h, t, d, ic]) => `<a href="${h}"${h === here || (h === 'rebalance.html' && window.AFP_VIEW === 'rebalance') ? ' aria-current="page"' : ''}>${ic}<span><b>${t}</b><small>${d}</small></span></a>`).join('')}</div>
+      <div class="appMore">${MORE.map(([h, t, d, ic, own]) => `<a href="${h}"${own ? ' data-owner' : ''}${h === here || (h === 'rebalance.html' && window.AFP_VIEW === 'rebalance') || (h === 'owner.html' && window.AFP_VIEW === 'owner') ? ' aria-current="page"' : ''}>${ic}<span><b>${t}</b><small>${d}</small></span></a>`).join('')}</div>
       <button type="button" class="appClose" data-close>Close</button>
     </div>`;
 
@@ -75,7 +77,7 @@
     sheet.hidden = !v;
     bar.querySelector('[data-tab=more]').setAttribute('aria-expanded', String(v));
     document.documentElement.classList.toggle('appLock', v);
-    if (v) (sheet.querySelector('.appInstall:not([hidden])') || sheet.querySelector('.appMore a')).focus();
+    if (v) (sheet.querySelector('.appInstall:not([hidden])') || sheet.querySelector('.appMore a:not([data-owner])')).focus();
   };
   bar.querySelector('[data-tab=more]').onclick = () => openSheet(sheet.hidden);
   sheet.addEventListener('click', e => { if (e.target.closest('[data-close]')) openSheet(false); });

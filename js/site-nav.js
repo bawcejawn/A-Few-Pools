@@ -25,6 +25,8 @@
 .siteNav .links a{color:var(--mute,#8a909c);text-decoration:none;font-size:14px;padding:6px 10px;border-radius:7px;white-space:nowrap}
 .siteNav .links a:hover{color:var(--ink,#e8eaee);background:#1b1f27}
 .siteNav .links a[aria-current=page]{color:var(--ink,#e8eaee);background:#232733}
+.siteNav .links a[data-owner]{display:none}
+html[data-owner] .siteNav .links a[data-owner]{display:inline}
 .siteFoot{margin:40px max(3vw,14px) 26px;padding-top:14px;border-top:1px solid var(--line,#262a33);display:flex;flex-wrap:wrap;gap:8px 18px;font-size:12.5px;color:var(--mute,#8a909c)}
 .siteFoot a{color:var(--mute,#8a909c)}
 .siteFoot a:hover{color:var(--ink,#e8eaee)}
@@ -44,7 +46,7 @@
   const nav = document.createElement('nav');
   nav.className = 'siteNav'; nav.setAttribute('aria-label', 'Site');
   nav.innerHTML = `<a class="brand" href="./"><img src="img/logo-mark.svg" alt="" width="26" height="26">A Few Pools</a><div class="links">${LINKS.map(([h, t]) =>
-    `<a href="${h === 'index.html' ? './' : h}"${h === here || (here === '' && h === 'index.html') ? ' aria-current="page"' : ''}>${t}</a>`).join('')}</div>`;
+    `<a href="${h === 'index.html' ? './' : h}"${h === here || (here === '' && h === 'index.html') ? ' aria-current="page"' : ''}>${t}</a>`).join('')}<a href="owner.html" data-owner${here === 'owner.html' ? ' aria-current="page"' : ''}>Owner</a></div>`;
   document.body.insertBefore(nav, document.body.firstChild);
 
   // Wallet button, top right, on every page. It shows the connected Koinos and Ethereum addresses. On the Pools page
@@ -86,8 +88,20 @@
     window.addEventListener('afp:eth', e => { EA = (e.detail && e.detail.address) || null; paintW(); });
     window.addEventListener('afp:wallet', e => { KA = (e.detail && e.detail.address) || null; paintW(); });
     window.addEventListener('afp:net-shown', e => { NET = e.detail; paintW(); });
+    // Owner link (top menu here, phone More menu in js/app.js): shown only while the owner wallet is connected. Pages
+    // without js/pools-config.js remember the owner address the home page last saw. It is only a link: the owner tools
+    // themselves still check the connected wallet (js/pools.js), so a wrong stored value shows a link and nothing more.
+    function paintOwner() {
+      const cfg = (window.POOLS_CONFIG || {}).owner;
+      if (cfg) { try { localStorage.setItem('afp.owner', cfg); } catch (e) {} }
+      let o = cfg; if (!o) { try { o = localStorage.getItem('afp.owner'); } catch (e) {} }
+      const on = !!(KA && o && KA === o);
+      document.documentElement.toggleAttribute('data-owner', on);
+    }
+    window.addEventListener('DOMContentLoaded', () => paintOwner());
     function paintW() {
       const a = NET === 'ethereum' ? (EA || KA) : (KA || EA);
+      paintOwner();
       w.classList.toggle('on', !!a);
       w.querySelector('.t').textContent = a ? (KA && EA ? sh(a) + ' +1' : sh(a)) : 'Connect wallet';
       b.title = [KA && 'Koinos ' + KA, EA && 'Ethereum ' + EA].filter(Boolean).join('\n');
