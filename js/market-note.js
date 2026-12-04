@@ -135,7 +135,7 @@
     if (Object.prototype.hasOwnProperty.call(KNODE, u.id)) src = 'knode';
     const name = String(lab.l || '');
     const pkg = String((info && info.pkg) || (lab.kind === 'app' ? name : ''));
-    const token = !!(info && info.token);
+    const token = !!(info && info.token) || lab.kind === 'token';
     let level = 'unknown', what, safe = UNKNOWN, how;
     if (src === 'ours-pool') {
       level = 'ours';
@@ -215,7 +215,14 @@
     if (u.upgrades) checks.push({ ok: null, t: `Code changed ${u.upgrades === 1 ? 'once' : u.upgrades + ' times'} this week, so something that was fine before may work differently now.` });
     // a short line for the closed card, different per contract
     const brief = [total ? `${total} functions` : (info || u.abi === false) ? 'no function list' : '', u.isNew ? 'new' : '', u.upgrades ? `changed ${u.upgrades}×` : '', u.by && !byUs && u.byCount > 1 ? `uploader made ${u.byCount}` : ''].filter(Boolean).join(' · ');
-    return { level, what, safe, how, warnings, checks, brief, writes: ms.filter(m => !m.ro).map(m => m.n), reads: ms.filter(m => m.ro).length, total };
+    // one short plain line for the list (Carl 2026-12-04: a small explanation, nothing to click)
+    const LINE = { 'ours-pool': 'Our pool contract. It runs the swaps on this site.', 'ours-bot': 'Our trading bot\'s wallet guard.',
+      'ours-baskets': 'Our Baskets contract (Rebalance page).', 'ours-upload': 'One of our contracts.', ours: 'One of our contracts.',
+      official: 'On our official token list.', koindx: 'A KoinDX trading pool.', fund: 'The Koinos Fund (community funding votes).',
+      knode: 'A Knode Games contract.' };
+    const line = LINE[src] || (pkg === 'fogata' ? 'Says it is a Fogata mining pool. Not checked by us.'
+      : token ? 'A token. Not checked by us.' : pkg ? 'An app. Not checked by us.' : 'Unknown. Not checked by us.');
+    return { level, what, safe, how, warnings, checks, brief, line, writes: ms.filter(m => !m.ro).map(m => m.n), reads: ms.filter(m => m.ro).length, total };
   }
   // The Koinos Fund System's own site (kfs.koinscan.com, run by Armana; its docs name the same fund contract
   // 1A5BmMqV5jN5zBrdkhQumAfDZBzXLPBeN9). Proposal pages are /projects/<on-chain project id>. Only whole numbers go in.
@@ -259,9 +266,8 @@ if (typeof document !== 'undefined' && document.getElementById('kwSum')) (() => 
   const when = s => new Date(s).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   const month = s => new Date(s).toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
   const short = id => id.slice(0, 5) + '…' + id.slice(-4);
-  // the explorer link carries only a checked address (letters and digits)
-  const who = (id, label) => `<a href="contract.html?a=${encodeURIComponent(id)}">${label ? `<b>${esc(label)}</b> <span class="mute">${esc(short(id))}</span>` : esc(short(id))}</a>`
-    + ` <a class="kwOpen" href="contract.html?a=${encodeURIComponent(id)}">Open</a>`;
+  // names only, nothing to click: we don't send people to contracts nobody has checked
+  const who = (id, label) => (label ? `<b>${esc(label)}</b> <span class="mute">${esc(short(id))}</span>` : `<span class="mute">${esc(short(id))}</span>`);
   const O = window.OFFICIAL_TOKENS;
   const KOIN = O ? O.koinos.find(t => t.sym === 'KOIN').id : '';
   const tid = x => (x === 'koin' ? KOIN : x === 'vhp' && O ? O.koinos.find(t => t.sym === 'VHP').id : x);
@@ -284,18 +290,9 @@ if (typeof document !== 'undefined' && document.getElementById('kwSum')) (() => 
       const sys = w.system.map(e => `<tr><td>${esc(when(e.at))}</td><td>${e.target ? who(e.target, e.label) : '<span class="mute">Koinos system</span>'}</td><td><span class="badge warn">System change</span> ${esc(e.op === 'set_system_contract' ? (e.on ? 'made a system contract' : 'no longer a system contract') : 'a system call now points here')}</td></tr>`);
       const times = n => (n === 1 ? 'once' : n + ' times');
       const what = u => [u.isNew ? '<b class="up">New contract</b>' : '', u.upgrades ? `${u.isNew ? 'then upgraded' : 'Upgraded'} ${times(u.upgrades)}` : '', u.uploads ? `Code uploaded ${times(u.uploads)}` : ''].filter(Boolean).join(', ');
-      const LEVEL = { ours: ['lvOurs', 'Ours'], listed: ['lvList', 'Official list'], known: ['lvKnown', '✓ Known'], unknown: ['lvNone', 'Not reviewed'] };
-      const MARK = { true: ['ckOk', '✓'], false: ['ckBad', '✗'], null: ['ckMid', '•'] };
-      const about = a => {
-        const [cls, word] = LEVEL[a.level] || LEVEL.unknown;
-        const fn = a.writes.length ? `<p><b>What it lets you do:</b> ${a.writes.slice(0, 15).map(n => `<code>${esc(n)}</code>`).join(', ')}${a.writes.length > 15 ? ' and more' : ''}${a.reads ? ` (plus ${a.reads} read-only lookups)` : ''}.</p>` : '';
-        const ck = (a.checks || []).map(c => { const [k, m] = MARK[String(c.ok)] || MARK.null; return `<li class="${k}"><span aria-hidden="true">${m}</span> ${esc(c.t)}</li>`; }).join('');
-        return `<details class="kwX"><summary><span class="lv ${cls}">${word}</span>${a.brief ? ` <span class="kwBrief">${esc(a.brief)}</span>` : ''} <span class="kwMore">What is this?</span></summary><div>`
-          + `<p><b>What it is:</b> ${esc(a.what)}</p>${ck ? `<p><b>Checks we ran:</b></p><ul class="kwCk">${ck}</ul>` : ''}<p><b>Is it safe?</b> ${esc(a.safe)}</p>`
-          + (a.warnings.length ? `<ul>${a.warnings.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '')
-          + `<p><b>How to use it:</b> ${esc(a.how)}</p>${fn}</div></details>`;
-      };
-      const ups = w.uploads.map(u => `<tr><td>${esc(when(u.at))}</td><td>${who(u.id, u.label)}${about(u.about)}</td><td>${what(u)}</td></tr>`);
+      const LEVEL = { ours: ['lvOurs', 'Ours'], listed: ['lvList', 'Official list'], known: ['lvKnown', '✓ Known'], unknown: ['lvNone', 'Not checked'] };
+      const pill = a => { const [cls, word] = LEVEL[a.level] || LEVEL.unknown; return `<span class="lv ${cls}">${word}</span>`; };
+      const ups = w.uploads.map(u => `<tr><td>${esc(when(u.at))}</td><td>${who(u.id, u.label)} ${pill(u.about)}<div class="kwLine">${esc(u.about.line)}</div></td><td>${what(u)}</td></tr>`);
       $('kwUp').innerHTML = sys.concat(ups).join('') || '<tr><td colspan="3" class="mute">No contracts were deployed or upgraded this week.</td></tr>';
       $('kwBusy').innerHTML = w.busiest.map((r, i) => `<tr><td>${i + 1}</td><td>${who(r.id, r.label)}</td><td>${num(r.n)}</td></tr>`).join('')
         || '<tr><td colspan="3" class="mute">No calls in this window.</td></tr>';
