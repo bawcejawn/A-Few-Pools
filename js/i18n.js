@@ -11,7 +11,12 @@
 // longer exists in the code (the English changed, so the translation must be checked again).
 (() => {
   const LANGS = { en: 'English', es: 'Español' };
-  const KEY = 'afp.lang';
+  // REVIEW = true while a native speaker checks the Spanish (Carl, 2026-12-04): Spanish is dark. Nobody gets it by
+  // their browser language and nobody sees a picker; only the review link (any page with ?lang=es) turns it on, and
+  // it then stays on for every page that reviewer opens. A separate storage key means an old choice from the public
+  // picker no longer counts. Set REVIEW = false to go live again (browser language + picker for everyone).
+  const REVIEW = true;
+  const KEY = REVIEW ? 'afp.langReview' : 'afp.lang';
   const store = { get() { try { return localStorage.getItem(KEY); } catch (e) { return null; } }, set(v) { try { localStorage.setItem(KEY, v); } catch (e) {} } };
   let lang = null;
   try {
@@ -19,16 +24,24 @@
     if (q && LANGS[q]) { lang = q; store.set(q); }
   } catch (e) {}
   if (!lang) { const s = store.get(); if (s && LANGS[s]) lang = s; }
-  if (!lang) {
+  if (!lang && !REVIEW) {
     const nav = (navigator.languages && navigator.languages[0]) || navigator.language || 'en';
     lang = /^es\b/i.test(nav) ? 'es' : 'en';
   }
+  if (!lang) lang = 'en';
   const table = (window.AFP_I18N || {})[lang];
   if (lang !== 'en' && !table) lang = 'en';
 
   window.AFP_LANG = lang;
-  window.AFP_LANGS = LANGS;
-  window.AFP_setLang = l => { if (!LANGS[l]) return; store.set(l); location.reload(); };
+  // the menu picker (site-nav.js) and the phone More sheet (app.js) only appear when AFP_LANGS is set: while in review,
+  // only the reviewer (already in Spanish) sees them, so they can switch back to English
+  if (!REVIEW || lang !== 'en') window.AFP_LANGS = LANGS;
+  // drop ?lang= from the address before reloading, or the link would switch the language straight back
+  window.AFP_setLang = l => {
+    if (!LANGS[l]) return; store.set(l);
+    try { const u = new URL(location.href); if (u.searchParams.has('lang')) { u.searchParams.delete('lang'); location.replace(u.href); return; } } catch (e) {}
+    location.reload();
+  };
   const norm = s => s.replace(/\s+/g, ' ').trim();
   // for site-nav.js and app.js: translate one fixed label (returns the English when there is no entry)
   window.AFP_t = s => (lang === 'en' ? s : (table.text[norm(s)] || s));
