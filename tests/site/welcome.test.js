@@ -34,3 +34,12 @@ test('hidden for returning visitors and swap links', () => {
   assert.match(s, /get\(\) === '1' \|\| q\.get\('from'\) \|\| q\.get\('to'\)\) return;/);
   assert.match(s, /catch \(e\) \{ return '1'; \}/, 'no storage: stay hidden');
 });
+
+test('the starter swap buys KOIN, and the steps have a clear X that keeps them hidden', () => {
+  const href = block.match(/id="welTry" href="([^"]+)"/)[1].replace(/&amp;/g, '&');
+  const q = new URLSearchParams(href.split('?')[1]);
+  assert.strictEqual(q.get('to'), '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', 'swaps INTO KOIN');
+  assert.match(block, /id="welTry"[^>]*>Swap 10 vUSDT to KOIN</);
+  assert.match(block, /<button type="button" class="welX" id="welX" aria-label="Close these steps" title="Close">&times;<\/button>/);
+  assert.match(src('js/welcome.js'), /getElementById\('welX'\)\.addEventListener\('click', \(\) => \{ done\(\); box\.hidden = true; \}\)/);
+});
