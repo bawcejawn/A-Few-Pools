@@ -112,7 +112,8 @@ test('updateKoinosWeek: reads every block once, sorts uploads, drops reverted on
   assert.deepStrictEqual(st.uploads.map(u => [u.id, u.kind]), [[C3, 'new'], [C2, 'upgrade']]);
   assert.strictEqual(st.fund.projects.length, 2);
   assert.ok(st.fund.projects.every(p => p.firstSeen === null), 'first Fund read: nothing is marked new');
-  assert.deepStrictEqual([st.fund.projects[0].title, st.fund.projects[0].koinMonth, st.fund.projects[0].status, st.fund.projects[0].votes], ['Proposal 1', 35000, 'active', 5]);
+  assert.deepStrictEqual([st.fund.projects[0].title, st.fund.projects[0].koinMonth, st.fund.projects[0].status, st.fund.projects[0].votes], ['Proposal 1', 35000, 'active', 0.25], 'votes in KOIN: raw total / 1e8 / 20 (5% steps)');
+  assert.strictEqual(st.fund.unit, 'koin');
   assert.strictEqual(new Date(st.fund.projects[0].start).toISOString().slice(0, 10), '2026-10-15', 'Fund dates are ms');
   assert.strictEqual(new Date(st.fund.projects[0].end).toISOString().slice(0, 10), '2027-01-15');
   assert.deepStrictEqual(st.labels[C2], { l: 'A Few Pools pool', kind: 'known', src: '', at: new Date(now).toISOString() });
@@ -230,7 +231,34 @@ test('wired into the existing daily job only (no new workflow), read-only node c
   assert.match(ps, /koinos-week\.json/);
   const kw = fs.readFileSync(path.join(ROOT, 'scripts', 'koinos-week.mjs'), 'utf8');
   const methods = [...kw.matchAll(/rpc\('([\w.]+)'/g)].map(m => m[1]);
-  for (const m of methods) assert.ok(/^(chain\.(get_head_info|read_contract)|block_store\.get_blocks_by_height|account_history\.get_account_history|contract_meta_store\.get_contract_meta)$/.test(m), 'not a read call: ' + m);
+  for (const m of methods) assert.ok(/^(chain\.(get_head_info|read_contract)|block_store\.get_blocks_by_height|account_history\.get_account_history|transaction_store\.get_transactions_by_id|contract_meta_store\.get_contract_meta)$/.test(m), 'not a read call: ' + m);
   const wf = fs.readdirSync(path.join(ROOT, '.github', 'workflows')).filter(f => fs.readFileSync(path.join(ROOT, '.github', 'workflows', f), 'utf8').includes('koinos-week'));
   assert.deepStrictEqual(wf, [], 'no workflow names it directly; it rides on pool-stats');
+});
+
+test('Fund payout estimate: budget = min(balance, 2 x (balance - left after last payout)), balance carried on to payout day', async () => {
+  const K = await load();
+  const at = Date.parse('2026-12-31T12:00:00Z'), last = Date.parse('2026-11-30T12:00:00Z'), now = last + (at - last) / 4;
+  const vi = (f, n) => { const o = [f << 3]; let v = BigInt(n); do { let b = Number(v & 127n); v >>= 7n; if (v) b |= 128; o.push(b); } while (v); return Buffer.from(o); };
+  const rpc = async (m, p) => {
+    assert.strictEqual(p.contract_id, K.KOIN); assert.strictEqual(p.entry_point, 0x5c721497);
+    return { result: vi(1, 110000e8).toString('base64url') };
+  };
+  const vars = { 5: [BigInt(at), BigInt(at + 31 * 864e5)], 6: [100000n * 100000000n] };
+  const p = await K.nextPayout(rpc, vars, now);
+  assert.strictEqual(p.at, at);
+  // 10,000 came in over a quarter of the month -> 40,000 by payout day -> balance 140,000 -> budget min(140k, 80k)
+  assert.strictEqual(Math.round(p.budget), 80000);
+  assert.strictEqual(await K.nextPayout(async () => { throw new Error('down'); }, vars, now), null, 'node down: no estimate, no crash');
+  assert.strictEqual((await K.nextPayout(rpc, vars, last - 1)).budget, null, 'before the last payout: no guess');
+});
+
+test('uploads remember who paid for them (the uploader), for the "Uploaded by" check', async () => {
+  const K = await load();
+  const st = K.emptyState();
+  K.foldBlocks(st, [{ block_height: 5, block: { header: { height: 5, timestamp: Date.parse('2026-12-03T00:00:00Z') }, transactions: [
+    { id: 't1', header: { payer: '1AWBxG97KSXZmeYKRTX8LnCRY9g3R8wjSU' }, operations: [{ upload_contract: { contract_id: '175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch', abi: '{}' } }] },
+    { id: 't2', operations: [{ upload_contract: { contract_id: '17JXKTCKbhAemkUnU7414frEXBj2X6DebR' } }] },
+  ] } }]);
+  assert.deepStrictEqual(st.uploads.map(u => u.by), ['1AWBxG97KSXZmeYKRTX8LnCRY9g3R8wjSU', null]);
 });
