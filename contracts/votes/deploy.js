@@ -1,18 +1,21 @@
 // Set up the Roadmap votes contract (contracts/votes). Run on your PC, in this folder:
 //   node deploy.js keygen                         -> makes votes-contract.key (keep it on your USB afterwards)
 //   node deploy.js deploy <ownerAddress> <rpc>    -> prepares ONE transaction (NOT sent): upload this build with all three
-//                                                    permission flags on (call, transaction and upload), paid by the owner
-//                                                    wallet, signed by the contract key, into votes-deploy-tx.json.
+//                                                    permission flags on (call, transaction and upload) AND initialize
+//                                                    (sets the owner), paid by the owner wallet, signed by the contract
+//                                                    key, into votes-deploy-tx.json.
 //   node deploy.js send <signed file> <rpc>       -> after the Owner page saved votes-deploy-tx-signed.json (Kondor re-made
 //                                                    the header while signing): checks it is still exactly that upload,
 //                                                    adds the contract key's signature and sends it to that node.
-//   node deploy.js confirm <file> <rpc>           -> READ-ONLY: is the code live with its three flags on?
+//   node deploy.js confirm <file> <rpc>           -> READ-ONLY: is the code live with its three flags on and the owner set?
 //   node deploy.js verify <contractAddress> [rpc] -> READ-ONLY: the chain's code fingerprint and flags.
 // The key file is votes-contract.key next to this script, or the path in VOTES_KEY.
 // The owner wallet pays the mana (Carl's choice, 3 Dec 2026): this script never sends an upload by itself, and the
 // contract's own address never pays (KOIN sent to it could never leave again).
-// With all three flags on, Votes.ts authorize() refuses everything: after this upload the code can never change and
-// nobody can act as the contract, so the key can no longer change anything. Keep it offline anyway.
+// With all three flags on, Votes.ts authorize() decides: nobody can act as the contract, and new code needs the owner's
+// announce_upgrade AND this key's signature within 24 hours. So keep the key offline (USB): it is one of the two keys.
+// Why one transaction: initialize only works in a transaction signed by the contract key, and doing both in one
+// transaction means nobody can initialize it in between.
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -55,11 +58,14 @@ async function hasCode(provider, id, v) {
   if (v && v.live) return true;
   try { await new Contract({ id, abi: ABI, provider }).functions.get_tallies({ ids: ['x'] }); return true; } catch (e) { return false; }
 }
-// the exact operation of the set-up transaction: the upload of this build with all three flags on
-async function setupOps(provider, signer) {
+// the exact operations of the set-up transaction: the upload of this build with all three flags on, then initialize
+async function setupOps(provider, signer, owner) {
   const bytecode = fs.readFileSync(WASM);
   const c = new Contract({ id: signer.address, abi: ABI, provider, signer, bytecode });
-  return [(await c.deploy({ abi: JSON.stringify(ABI), ...FLAGS, onlyOperation: true })).operation];
+  return [
+    (await c.deploy({ abi: JSON.stringify(ABI), ...FLAGS, onlyOperation: true })).operation,
+    (await c.functions.initialize({ owner }, { onlyOperation: true })).operation,
+  ];
 }
 
 async function verify(contract, rpc) {
@@ -92,7 +98,7 @@ async function deploy(owner, rpc) {
   if (need && rc < need * 1.25) throw new Error(`Not enough mana on the owner wallet (has ${(rc / E8).toFixed(2)}, needs about ${(need * 1.25 / E8).toFixed(2)} with a margin). Nothing was prepared.`);
   const rcLimit = String(Math.floor(need ? Math.min(rc * 0.95, need * 1.5) : rc * 0.95));
   const tx = new Transaction({ provider, signer, options: { payer: owner, rcLimit } });
-  for (const op of await setupOps(provider, signer)) await tx.pushOperation(op);
+  for (const op of await setupOps(provider, signer, owner)) await tx.pushOperation(op);
   await tx.prepare();
   const t = tx.transaction;
   if (t.header.payer !== owner) throw new Error('The prepared transaction is not paid by the owner wallet. Nothing was prepared.');
@@ -126,8 +132,8 @@ async function sendSigned(file, rpc) {
   const h = t.header, local = sha256(fs.readFileSync(WASM));
   if (f.wasm_sha256 !== local) no('The file names other code than this build.');
   if (h.payer !== f.owner || (h.payee && h.payee !== f.owner)) no('The file is not paid by the owner wallet.');
-  const ops = JSON.parse(JSON.stringify(await setupOps(provider, signer)));
-  if (JSON.stringify(t.operations) !== JSON.stringify(ops)) no('The file\'s operations are not exactly the upload of this build with the three flags on.');
+  const ops = JSON.parse(JSON.stringify(await setupOps(provider, signer, f.owner)));
+  if (JSON.stringify(t.operations) !== JSON.stringify(ops)) no('The file\'s operations are not exactly the upload of this build with the three flags on plus initialize with this owner.');
   if (h.chain_id !== await retry(() => provider.getChainId(), 'the network id')) no('The file is for another network than this node.');
   if (h.nonce !== await retry(() => provider.getNextNonce(f.owner), 'the owner\'s transaction count')) no('The file is out of date (the owner wallet sent something since). Prepare it again.');
   const rc = Number(h.rc_limit || 0), have = Number(await retry(() => provider.getAccountRc(f.owner), 'the owner\'s mana'));
@@ -162,12 +168,15 @@ async function confirm(file, rpc) {
   if (f.what !== 'votes-deploy' || !isAddr(f.contract)) throw new Error(`${file} is not a Roadmap votes set-up file from this script.`);
   const provider = new Provider([rpc]);
   const v = await verify(f.contract, rpc);
-  let reads = false; try { await new Contract({ id: f.contract, abi: ABI, provider }).functions.get_tallies({ ids: ['base-tab'] }); reads = true; } catch (e) {}
+  const c = new Contract({ id: f.contract, abi: ABI, provider });
+  let reads = false; try { await c.functions.get_tallies({ ids: ['base-tab'] }); reads = true; } catch (e) {}
+  let owner = ''; try { owner = ((await c.functions.get_settings()).result || {}).owner || ''; } catch (e) {}
   const m = v.meta || {};
   const lines = [
     [v.live ? v.live === f.wasm_sha256 && v.live === v.local : null, 'the contract runs this build'],
-    [v.live ? !!(m.authorizes_call_contract && m.authorizes_transaction_application && m.authorizes_upload_contract) : null, 'all three permission flags on (the code can never change)'],
+    [v.live ? !!(m.authorizes_call_contract && m.authorizes_transaction_application && m.authorizes_upload_contract) : null, 'all three permission flags on (new code needs the owner AND the contract key)'],
     [reads, 'the vote totals can be read'],
+    [owner === f.owner, 'the owner is ' + f.owner],
   ];
   for (const [ok, what] of lines) console.log(`${ok === true ? 'ok  ' : ok === null ? '??  ' : 'FAIL'}  ${what}`);
   if (lines.every(([ok]) => ok === true)) console.log(`\nCONFIRMED  the Roadmap votes contract is live at ${f.contract}. Send Claude this address.`);

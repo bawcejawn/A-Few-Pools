@@ -543,10 +543,11 @@
       throw e;
     } finally { W.busy = false; renderAll(); }
   }
-  // Roadmap votes contract set-up (one time): contracts/votes/deploy.js prepares ONE upload (paid by the owner wallet,
-  // signed by the new contract key, all three permission flags on). The code is frozen after it, so the page only sends
-  // the exact committed build with its own ABI (js/prepared-upload.js checkPreparedVotes; a test checks the fingerprint).
-  const VOTES_WASM_SHA256 = '5f47c4a0a660ef67600d83fefd60dcf44d25f3f6a410b283d924e97522a7b84a';
+  // Roadmap votes contract set-up (one time): contracts/votes/deploy.js prepares ONE transaction (paid by the owner
+  // wallet, signed by the new contract key): the upload with all three permission flags on plus initialize (this wallet
+  // becomes owner). The page only sends the exact committed build with its own ABI (js/prepared-upload.js
+  // checkPreparedVotes; a test checks the fingerprint).
+  const VOTES_WASM_SHA256 = 'c665d3ec2d9a30de4237e302a4fd7a60ca73b9ef20055c394a63b3fa466d2cbe';
   async function doSendVotes(fileObj) {
     if (!W.address || W.address !== OWNER) throw new Error('Connect the owner wallet first.');
     if (viaKV(W.address) || viaWC(W.address)) throw new Error('Sending the Roadmap votes setup needs the Kondor browser wallet (KOIN Vault and phone wallets can not add a signature to it).');
@@ -554,9 +555,11 @@
     if (!window.VOTES_ABI) throw new Error('This page could not load the Roadmap votes contract description. Reload and try again.');
     if (fileObj.size > 2e6) throw new Error('That file is too big to be a Roadmap votes setup file.');
     const [nonce, chainId] = await Promise.all([provider.getNextNonce(W.address), provider.getChainId()]);
-    const r = await window.AFPPrepared.checkPreparedVotes(await fileObj.text(), { owner: W.address, wasmSha256: VOTES_WASM_SHA256, abi: window.VOTES_ABI, nonce, chainId, rebuildId });
+    const owner = W.address;
+    const expectedOps = (contract, bytecodeB64) => window.AFPPrepared.votesSetupOps(Contract, window.VOTES_ABI, contract, bytecodeB64, owner);
+    const r = await window.AFPPrepared.checkPreparedVotes(await fileObj.text(), { owner, wasmSha256: VOTES_WASM_SHA256, nonce, chainId, rebuildId, expectedOps });
     if (!r.ok) throw new Error('Not sent. ' + r.errors.join(' '));
-    if (!(await review({ title: 'Set up the Roadmap votes contract', intro: 'This uploads the Roadmap votes contract. After it, its code can never change. Compare the fingerprint with the one Claude gave you in chat: every character must match.', rows: r.rows, warn: 'Only send a file Claude gave you. If anything looks different, press Cancel.' }))) return;
+    if (!(await review({ title: 'Set up the Roadmap votes contract', intro: 'This uploads the Roadmap votes contract and makes this wallet its owner. New code later needs this wallet AND the contract key. Compare the fingerprint with the one Claude gave you in chat: every character must match.', rows: r.rows, warn: 'Only send a file Claude gave you. If anything looks different, press Cancel.' }))) return;
     if (!(window.TermsGate && await window.TermsGate.beforeSend())) throw new Error('You need to agree to the Terms of Use before sending a transaction.');
     W.busy = true; renderAll();
     try {

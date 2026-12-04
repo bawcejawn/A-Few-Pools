@@ -41,7 +41,7 @@ The top of the repo looks busy because the website is served straight from it: e
 | `vendor/` | Third-party browser libraries, copied from npm and pinned (`vendor/SHA256SUMS`). No CDN scripts |
 | `bot/` | Trading bot run by the owner on their own PC (Node.js). See `bot/README.md`. The bot also loads `js/abi.js`, `js/loopcore.js` and `contracts/pool/build/pool-abi.json`, so those must not move |
 | `contracts/pool/` | The pool smart contract (AssemblyScript, Koinos SDK). Deployed at `17JXKTCKbhAemkUnU7414frEXBj2X6DebR` |
-| `contracts/votes/` | Roadmap votes contract: one thumbs up or down per wallet per item, frozen code, no owner or tokens. Not uploaded yet; see `docs/votes-contract.md` |
+| `contracts/votes/` | Roadmap votes contract: a thumbs up or down per wallet per item (one wallet one vote, or token-weighted per item), owner + two-key upgrades, never holds tokens. Not uploaded yet; see `docs/votes-contract.md` |
 | `scripts/` + `.github/workflows/` | Scheduled jobs that publish public data (pool stats, holders, market history, bot status) to data branches, plus `scripts/check.mjs` (`npm run check`) |
 | `tests/`, `integration/` | Website tests, Ethereum calldata tests, and the local-chain contract tests |
 | `docs/` | Plans, reviews and the old notes archive. `docs/optional/` holds extras that are off by default (weekly Claude review script, Dependabot config) |

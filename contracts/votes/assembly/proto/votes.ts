@@ -24,6 +24,264 @@ export namespace votes {
     constructor() {}
   }
 
+  export class address {
+    static encode(message: address, writer: Writer): void {
+      const unique_name_value = message.value;
+      if (unique_name_value !== null) {
+        writer.uint32(10);
+        writer.bytes(unique_name_value);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): address {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new address();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.value = reader.bytes();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    value: Uint8Array | null;
+
+    constructor(value: Uint8Array | null = null) {
+      this.value = value;
+    }
+  }
+
+  @unmanaged
+  export class uint64 {
+    static encode(message: uint64, writer: Writer): void {
+      if (message.value != 0) {
+        writer.uint32(8);
+        writer.uint64(message.value);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): uint64 {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new uint64();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.value = reader.uint64();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    value: u64;
+
+    constructor(value: u64 = 0) {
+      this.value = value;
+    }
+  }
+
+  export class initialize_arguments {
+    static encode(message: initialize_arguments, writer: Writer): void {
+      const unique_name_owner = message.owner;
+      if (unique_name_owner !== null) {
+        writer.uint32(10);
+        writer.bytes(unique_name_owner);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): initialize_arguments {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new initialize_arguments();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.owner = reader.bytes();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    owner: Uint8Array | null;
+
+    constructor(owner: Uint8Array | null = null) {
+      this.owner = owner;
+    }
+  }
+
+  export class settings {
+    static encode(message: settings, writer: Writer): void {
+      const unique_name_owner = message.owner;
+      if (unique_name_owner !== null) {
+        writer.uint32(10);
+        writer.bytes(unique_name_owner);
+      }
+
+      const unique_name_pending_owner = message.pending_owner;
+      if (unique_name_pending_owner !== null) {
+        writer.uint32(18);
+        writer.bytes(unique_name_pending_owner);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): settings {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new settings();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.owner = reader.bytes();
+            break;
+
+          case 2:
+            message.pending_owner = reader.bytes();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    owner: Uint8Array | null;
+    pending_owner: Uint8Array | null;
+
+    constructor(
+      owner: Uint8Array | null = null,
+      pending_owner: Uint8Array | null = null
+    ) {
+      this.owner = owner;
+      this.pending_owner = pending_owner;
+    }
+  }
+
+  export class rule {
+    static encode(message: rule, writer: Writer): void {
+      const unique_name_item = message.item;
+      if (unique_name_item !== null) {
+        writer.uint32(10);
+        writer.string(unique_name_item);
+      }
+
+      if (message.mode != 0) {
+        writer.uint32(16);
+        writer.uint32(message.mode);
+      }
+
+      const unique_name_token = message.token;
+      if (unique_name_token !== null) {
+        writer.uint32(26);
+        writer.bytes(unique_name_token);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): rule {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new rule();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.item = reader.string();
+            break;
+
+          case 2:
+            message.mode = reader.uint32();
+            break;
+
+          case 3:
+            message.token = reader.bytes();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    item: string | null;
+    mode: u32;
+    token: Uint8Array | null;
+
+    constructor(
+      item: string | null = null,
+      mode: u32 = 0,
+      token: Uint8Array | null = null
+    ) {
+      this.item = item;
+      this.mode = mode;
+      this.token = token;
+    }
+  }
+
+  export class item_arguments {
+    static encode(message: item_arguments, writer: Writer): void {
+      const unique_name_item = message.item;
+      if (unique_name_item !== null) {
+        writer.uint32(10);
+        writer.string(unique_name_item);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): item_arguments {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new item_arguments();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.item = reader.string();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    item: string | null;
+
+    constructor(item: string | null = null) {
+      this.item = item;
+    }
+  }
+
   export class vote_arguments {
     static encode(message: vote_arguments, writer: Writer): void {
       const unique_name_voter = message.voter;
@@ -142,6 +400,11 @@ export namespace votes {
         writer.uint32(8);
         writer.uint32(message.value);
       }
+
+      if (message.weight != 0) {
+        writer.uint32(16);
+        writer.uint64(message.weight);
+      }
     }
 
     static decode(reader: Reader, length: i32): choice {
@@ -155,6 +418,10 @@ export namespace votes {
             message.value = reader.uint32();
             break;
 
+          case 2:
+            message.weight = reader.uint64();
+            break;
+
           default:
             reader.skipType(tag & 7);
             break;
@@ -165,9 +432,11 @@ export namespace votes {
     }
 
     value: u32;
+    weight: u64;
 
-    constructor(value: u32 = 0) {
+    constructor(value: u32 = 0, weight: u64 = 0) {
       this.value = value;
+      this.weight = weight;
     }
   }
 
@@ -187,6 +456,27 @@ export namespace votes {
       if (message.down != 0) {
         writer.uint32(24);
         writer.uint64(message.down);
+      }
+
+      if (message.voters != 0) {
+        writer.uint32(32);
+        writer.uint32(message.voters);
+      }
+
+      if (message.mode != 0) {
+        writer.uint32(40);
+        writer.uint32(message.mode);
+      }
+
+      const unique_name_token = message.token;
+      if (unique_name_token !== null) {
+        writer.uint32(50);
+        writer.bytes(unique_name_token);
+      }
+
+      if (message.locked != false) {
+        writer.uint32(56);
+        writer.bool(message.locked);
       }
     }
 
@@ -209,6 +499,22 @@ export namespace votes {
             message.down = reader.uint64();
             break;
 
+          case 4:
+            message.voters = reader.uint32();
+            break;
+
+          case 5:
+            message.mode = reader.uint32();
+            break;
+
+          case 6:
+            message.token = reader.bytes();
+            break;
+
+          case 7:
+            message.locked = reader.bool();
+            break;
+
           default:
             reader.skipType(tag & 7);
             break;
@@ -221,11 +527,27 @@ export namespace votes {
     item: string | null;
     up: u64;
     down: u64;
+    voters: u32;
+    mode: u32;
+    token: Uint8Array | null;
+    locked: bool;
 
-    constructor(item: string | null = null, up: u64 = 0, down: u64 = 0) {
+    constructor(
+      item: string | null = null,
+      up: u64 = 0,
+      down: u64 = 0,
+      voters: u32 = 0,
+      mode: u32 = 0,
+      token: Uint8Array | null = null,
+      locked: bool = false
+    ) {
       this.item = item;
       this.up = up;
       this.down = down;
+      this.voters = voters;
+      this.mode = mode;
+      this.token = token;
+      this.locked = locked;
     }
   }
 
@@ -323,6 +645,11 @@ export namespace votes {
         writer.uint32(24);
         writer.uint32(message.choice);
       }
+
+      if (message.weight != 0) {
+        writer.uint32(32);
+        writer.uint64(message.weight);
+      }
     }
 
     static decode(reader: Reader, length: i32): vote_event {
@@ -344,6 +671,10 @@ export namespace votes {
             message.choice = reader.uint32();
             break;
 
+          case 4:
+            message.weight = reader.uint64();
+            break;
+
           default:
             reader.skipType(tag & 7);
             break;
@@ -356,15 +687,65 @@ export namespace votes {
     voter: Uint8Array | null;
     item: string | null;
     choice: u32;
+    weight: u64;
 
     constructor(
       voter: Uint8Array | null = null,
       item: string | null = null,
-      choice: u32 = 0
+      choice: u32 = 0,
+      weight: u64 = 0
     ) {
       this.voter = voter;
       this.item = item;
       this.choice = choice;
+      this.weight = weight;
+    }
+  }
+
+  @unmanaged
+  export class upgrade_info {
+    static encode(message: upgrade_info, writer: Writer): void {
+      if (message.announced_at != 0) {
+        writer.uint32(8);
+        writer.uint64(message.announced_at);
+      }
+
+      if (message.allowed_until != 0) {
+        writer.uint32(16);
+        writer.uint64(message.allowed_until);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): upgrade_info {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new upgrade_info();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.announced_at = reader.uint64();
+            break;
+
+          case 2:
+            message.allowed_until = reader.uint64();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    announced_at: u64;
+    allowed_until: u64;
+
+    constructor(announced_at: u64 = 0, allowed_until: u64 = 0) {
+      this.announced_at = announced_at;
+      this.allowed_until = allowed_until;
     }
   }
 }

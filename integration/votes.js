@@ -1,8 +1,9 @@
 // Roadmap votes contract (contracts/votes) on a REAL local Koinos chain, left running by run.js (KEEP_NODE=1).
-// Sets it up exactly the way mainnet will be: contracts/votes/deploy.js prepares ONE owner-paid upload (all three
-// permission flags on), the owner signs the way Kondor does (a re-made header), deploy.js send adds the contract key's
-// signature, deploy.js confirm checks it. Checks: one vote per wallet per item, change and take back; nobody votes for
-// someone else; nobody (not even the contract key) can upload new code or act as the contract.
+// Sets it up exactly the way mainnet will be: contracts/votes/deploy.js prepares ONE owner-paid transaction (upload with
+// all three permission flags on + initialize with the owner), the owner signs the way Kondor does (a re-made header),
+// deploy.js send adds the contract key's signature, deploy.js confirm checks it. Checks: one vote per wallet per item,
+// change and take back; nobody votes for someone else; token-weighted items count KOIN balances and anyone can recount;
+// new code needs the owner's announcement AND the contract key; nobody can act as the contract.
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -56,9 +57,9 @@ async function main() {
   check('deploy.js deploy prepares the set-up file', dj.code === 0 && fs.existsSync(path.join(TMP, 'votes-deploy-tx.json')), dj.out.slice(-200));
   const f = JSON.parse(fs.readFileSync(path.join(TMP, 'votes-deploy-tx.json'), 'utf8'));
   const ft = f.transaction;
-  check('the file is paid by the owner, one upload, signed by the contract key only', ft.header.payer === owner.address && ft.operations.length === 1 && !!ft.operations[0].upload_contract && ft.signatures.length === 1);
+  check('the file is paid by the owner, upload + initialize, signed by the contract key only', ft.header.payer === owner.address && ft.operations.length === 2 && !!ft.operations[0].upload_contract && !!ft.operations[1].call_contract && ft.signatures.length === 1);
   const { votesSetupOps } = require('../js/prepared-upload.js');
-  check('the Owner page builds the same upload as deploy.js', JSON.stringify(votesSetupOps(key.address, ft.operations[0].upload_contract.bytecode, ABI)) === JSON.stringify(ft.operations));
+  check('the Owner page builds the same operations as deploy.js', JSON.stringify(await votesSetupOps(Contract, ABI, key.address, ft.operations[0].upload_contract.bytecode, owner.address)) === JSON.stringify(ft.operations));
   // the owner signs the way Kondor does: its own mana limit, so the header and id change
   const kondorTx = await Transaction.prepareTransaction({ header: { chain_id: ft.header.chain_id, rc_limit: String(BigInt(ft.header.rc_limit) - 1000n), nonce: ft.header.nonce, payer: ft.header.payer }, operations: ft.operations });
   await owner.signTransaction(kondorTx);
@@ -85,6 +86,9 @@ async function main() {
   check('deploy.js confirm: the totals can be read (code and flags where the node can show them)', /CONFIRMED|INCONCLUSIVE/.test(conf.out) && !/FAIL/.test(conf.out), conf.out.slice(-300));
   const again = await deployJs('deploy', owner.address, D.rpc);
   check('deploy.js deploy refuses an address that already has code', again.code !== 0 && /already code/.test(again.out));
+  const settings = ((await C(owner).functions.get_settings()).result || {});
+  check('initialize made the owner wallet the owner', settings.owner === owner.address, settings);
+  await expectFail('initialize cannot run a second time', () => send(bob, [[C(bob).functions.initialize, { owner: bob.address }]]));
 
   const tallies = async ids => ((await C(owner).functions.get_tallies({ ids })).result || {}).tallies || [];
   const mine = async (s, item) => Number(((await C(owner).functions.get_vote({ voter: s.address, item })).result || {}).value || 0);
@@ -106,10 +110,29 @@ async function main() {
   await expectFail('nobody votes for another wallet', () => send(bob, [[C(bob).functions.vote, { voter: ann.address, item: 'base-tab', choice: 1 }]]), REFUSED);
   await expectFail('a bad item is refused', () => vote(ann, 'Base Tab', 1));
 
-  // frozen: nobody can upload new code or act as the contract, not even with the contract key
+  // token-weighted item: counts KOIN balances; anyone can recount after tokens move
+  const bal = async s => BigInt(((await tok(D.koin, owner).functions.balance_of({ owner: s.address })).result || {}).value || 0);
+  await expectFail('only the owner sets an item rule', () => send(bob, [[C(bob).functions.set_rule, { item: 'koin-poll', mode: 1, token: D.koin }]]));
+  await send(owner, [[C(owner).functions.set_rule, { item: 'koin-poll', mode: 1, token: D.koin }]]);
+  await expectFail('no rule change on an item people already voted on', () => send(owner, [[C(owner).functions.set_rule, { item: 'base-tab', mode: 1, token: D.koin }]]));
+  await vote(ann, 'koin-poll', 1);
+  const annKoin = await bal(ann);
+  t = await tallies(['koin-poll']);
+  check('a weighted vote counts the wallet\'s KOIN', BigInt(t[0].up) > 0n && BigInt(t[0].up) >= annKoin && Number(t[0].mode) === 1 && t[0].token === D.koin && t[0].voters === 1, { t, annKoin: String(annKoin) });
+  const half = annKoin / 2n;
+  await send(ann, [[tok(D.koin, ann).functions.transfer, { from: ann.address, to: bob.address, value: half.toString() }]]);
+  await send(bob, [[C(bob).functions.recount, { voter: ann.address, item: 'koin-poll' }]]);
+  const after = await bal(ann);
+  t = await tallies(['koin-poll']);
+  check('anyone recounts a weighted vote after tokens moved', BigInt(t[0].up) === after && after < annKoin, { t, after: String(after) });
+  await vote(bob, 'koin-poll', 2);
+  t = await tallies(['koin-poll']);
+  check('a second weighted voter counts on the other side', BigInt(t[0].down) === await bal(bob) && t[0].voters === 2, t);
+
+  // new code needs the owner's announcement AND the contract key; nobody can act as the contract
   const reup = new Contract({ id: key.address, abi: ABI, provider, signer: key, bytecode: WASM });
-  // paid by the owner and signed by both, so only the upload authority itself can refuse it
-  await expectFail('an upload signed by the contract key (owner pays) is refused: the code is frozen', async () => {
+  // paid by the owner and signed by both, so only the upload authority itself can refuse or allow it
+  const upload = async () => {
     const op = (await reup.deploy({ abi: JSON.stringify(ABI), authorizesCallContract: true, authorizesTransactionApplication: true, authorizesUploadContract: true, onlyOperation: true })).operation;
     const tx = new Transaction({ signer: owner, provider, options: { payer: owner.address, rcLimit: await rcOf(owner) } });
     await tx.pushOperation(op);
@@ -119,7 +142,16 @@ async function main() {
     const r = await provider.sendTransaction(tx.transaction, true);
     await r.transaction.wait('byBlock', 60000);
     if (r.receipt && r.receipt.reverted) throw new Error('reverted');
-  }, REFUSED);
+  };
+  await expectFail('an upload without an owner announcement is refused, even with the contract key', upload, REFUSED);
+  await expectFail('only the owner announces an upgrade', () => send(bob, [[C(bob).functions.announce_upgrade, {}]]));
+  await send(owner, [[C(owner).functions.announce_upgrade, {}]]);
+  let upOk = false; try { await upload(); upOk = true; } catch (e) { console.log('  upload error: ' + String(e.message || e).slice(0, 140)); }
+  check('after the owner announces, the contract key can upload new code', upOk);
+  t = await tallies(['koin-poll', 'base-tab']);
+  check('votes survive an upgrade', t[0].voters === 2 && t[1].down === '1', t);
+  await send(owner, [[C(owner).functions.cancel_upgrade, {}]]);
+  await expectFail('after cancel_upgrade the upload is refused again', upload, REFUSED);
   await expectFail('the contract key cannot vote as the contract', () => send(key, [[C(key).functions.vote, { voter: key.address, item: 'base-tab', choice: 1 }]], '500000000'), REFUSED);
   t = await tallies(['base-tab']);
   check('totals unchanged after the refused tries', !Number(t[0].up || 0) && t[0].down === '1', t);

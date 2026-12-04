@@ -6,6 +6,36 @@ import "koinos/options.proto";
 
 message empty_object {}
 
+message address {
+  bytes value = 1 [(koinos.btype) = ADDRESS];
+}
+
+message uint64 {
+  uint64 value = 1 [jstype = JS_STRING];
+}
+
+message initialize_arguments {
+  bytes owner = 1 [(koinos.btype) = ADDRESS];
+}
+
+message settings {
+  bytes owner = 1 [(koinos.btype) = ADDRESS];
+  bytes pending_owner = 2 [(koinos.btype) = ADDRESS];
+}
+
+// How an item's votes count. mode 0 = one wallet, one vote (the default for every item).
+// mode 1 = a vote counts the voter's balance of `token` (in the token's smallest units), read when the wallet votes
+// and again whenever anyone calls recount.
+message rule {
+  string item = 1;
+  uint32 mode = 2;
+  bytes token = 3 [(koinos.btype) = ADDRESS];
+}
+
+message item_arguments {
+  string item = 1;
+}
+
 // 0 = no vote (take a vote back), 1 = thumbs up, 2 = thumbs down
 // An item id is 1 to 32 characters, each a-z, 0-9 or "-" (for example "lp-share-move").
 message vote_arguments {
@@ -19,14 +49,20 @@ message get_vote_arguments {
   string item = 2;
 }
 
+// one wallet's vote: value = 0, 1 or 2; weight = how much it counts (1 in mode 0)
 message choice {
   uint32 value = 1;
+  uint64 weight = 2 [jstype = JS_STRING];
 }
 
 message tally {
   string item = 1;
   uint64 up = 2 [jstype = JS_STRING];
   uint64 down = 3 [jstype = JS_STRING];
+  uint32 voters = 4;
+  uint32 mode = 5;
+  bytes token = 6 [(koinos.btype) = ADDRESS];
+  bool locked = 7; // someone has voted on this item at least once: its rule can no longer change
 }
 
 message items {
@@ -41,4 +77,10 @@ message vote_event {
   bytes voter = 1 [(koinos.btype) = ADDRESS];
   string item = 2;
   uint32 choice = 3;
+  uint64 weight = 4 [jstype = JS_STRING];
+}
+
+message upgrade_info {
+  uint64 announced_at = 1 [jstype = JS_STRING];
+  uint64 allowed_until = 2 [jstype = JS_STRING];
 }

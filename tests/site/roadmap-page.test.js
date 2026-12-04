@@ -73,12 +73,12 @@ function el(tag, attrs = {}) {
   e.addEventListener = (k, f) => { e.listeners[k] = f; };
   return e;
 }
-function harness({ view = 'roadmap', votes = '1VotesContractXXXXXXXXXXXXXXXXXXX', wallet = null } = {}) {
+function harness({ view = 'roadmap', votes = '1VotesContractXXXXXXXXXXXXXXXXXXX', wallet = null, t = null } = {}) {
   const lis = [el('li', { title: 'Move your pool shares to another wallet' }), el('li', { title: 'A Base tab' })];
   lis[0].dataset.item = 'lp-share-move'; lis[1].dataset.item = 'base-tab';
   const nodes = { roadmap: el('section'), rmVoteHow: el('p', { hidden: true }) };
   const calls = [], sent = [], reviews = [];
-  let tallies = { 'lp-share-move': { up: '3', down: '1' }, 'base-tab': { up: '0', down: '2' } }, mine = {};
+  let tallies = t || { 'lp-share-move': { up: '3', down: '1' }, 'base-tab': { up: '0', down: '2' } }, mine = {};
   class Contract { constructor(o) { this.id = o.id; this.functions = {
     get_tallies: async a => { calls.push(['get_tallies', a]); return { result: { tallies: a.ids.map(i => ({ item: i, ...(tallies[i] || {}) })) } }; },
     get_vote: async a => { calls.push(['get_vote', a]); return { result: mine[a.item] ? { value: mine[a.item] } : {} }; },
@@ -90,7 +90,8 @@ function harness({ view = 'roadmap', votes = '1VotesContractXXXXXXXXXXXXXXXXXXX'
   };
   ctx.window = ctx;
   Object.assign(ctx, { AFP_VIEW: view, AFP_TEST: true, POOLS_CONFIG: votes ? { votes } : {}, VOTES_ABI: { methods: {} },
-    AFP: { provider: {}, get wallet() { return wallet; }, W: { busy: false }, onRefresh: [], ensureConnected: async () => true, guarded: f => f,
+    OFFICIAL_TOKENS: { koinos: [{ sym: 'KOIN', id: '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', dec: 8 }] },
+    AFP: { provider: {}, esc: x => String(x).replace(/[&<>"']/g, ''), get wallet() { return wallet; }, W: { busy: false }, onRefresh: [], ensureConnected: async () => true, guarded: f => f,
       review: async r => { reviews.push(r); return true; }, op: async (c, fn, args) => ({ fn, args }), send: async (ops, label) => { sent.push({ ops, label }); mine[ops[0].args.item] = ops[0].args.choice; } } });
   vm.createContext(ctx); vm.runInContext(src('js/roadmap-votes.js'), ctx);
   return { ctx, lis, nodes, calls, sent, reviews, setWallet: w => { wallet = w; } };
@@ -125,6 +126,23 @@ test('a vote is reviewed, then sent for the connected wallet; tapping your own t
   await h.ctx.AFPVotesTest.vote(h.lis[1], 2);
   assert.strictEqual(h.sent[2].ops[0].args.choice, 2);
   assert.ok(h.reviews[2].rows.some(([l, v]) => l === 'Was' && v === 'No vote') === false, 'no "Was" row when there was no vote');
+});
+
+test('a token-weighted item shows token amounts (even past 2^53 raw); an unknown token shows no thumbs', async () => {
+  const KOIN = '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK';
+  const h = harness({ wallet: '1AnnWalletXXXXXXXXXXXXXXXXXXXXXXX', t: {
+    'lp-share-move': { up: '12345678900000000', down: '150000000', mode: 1, token: KOIN },
+    'base-tab': { up: '5', down: '0', mode: 1, token: '1SomeOtherTokenXXXXXXXXXXXXXXXXXX' } } });
+  await tick(); await tick();
+  const box = h.lis[0].children[0];
+  assert.match(box.innerHTML, /👍.*123,456,789 KOIN<\/button>/);
+  assert.match(box.innerHTML, /👎.*1\.5 KOIN<\/button>/);
+  assert.strictEqual(h.lis[1].children.length, 0, 'unknown token: no thumbs');
+  await h.ctx.AFPVotesTest.vote(h.lis[0], 1);
+  assert.match(h.reviews[0].intro, /counts how much KOIN the wallet holds/);
+  assert.strictEqual(h.sent.length, 1);
+  await h.ctx.AFPVotesTest.vote(h.lis[1], 1);
+  assert.strictEqual(h.sent.length, 1, 'never votes on an item weighted by an unknown token');
 });
 
 test('an item id the contract would refuse is never sent', async () => {
