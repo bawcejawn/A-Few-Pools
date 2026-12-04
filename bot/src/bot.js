@@ -336,8 +336,10 @@ class Bot {
     // only email about a shortfall when topping up would actually be worth it
     if (this.live && !edgeAlertOn && !this.vhpAlertRecent() && best.amountIn > cap + E8 && extra >= fromK(c.alertExtraVhp ?? 10)) {
       const short = best.amountIn - cap;
-      this.notifier.send('alert', 'shortfall', `Bot needs ${Math.ceil(toK(short)).toLocaleString('en-US')} more KOIN for a +${edgePct.toFixed(1)}% VHP buy`,
-        `The best VHP buy right now is **${toK(best.amountIn).toFixed(2)} KOIN** (edge +${edgePct.toFixed(2)}%), but the bot can spend **${toK(cap).toFixed(2)} KOIN**.\n\nTopping up **${toK(short).toFixed(2)} KOIN** would get about **+${toK(extra).toFixed(2)} more VHP** vs burning. Send KOIN to \`${this.address}\`, or take it yourself: https://afewpools.com/vhp.html#buy`, 2 * 3600e3).catch(() => {});
+      // the email is a public GitHub issue: no gap, buy size or extra VHP in it (Carl 2026-12-04); the window has them
+      this.logEvery('vhp-topup', 2 * 3600e3, `VHP top-up email: best buy ${toK(best.amountIn).toFixed(2)} KOIN at +${edgePct.toFixed(2)}%, bot can spend ${toK(cap).toFixed(2)}, short ${toK(short).toFixed(2)} KOIN (+${toK(extra).toFixed(2)} VHP)`);
+      this.notifier.send('alert', 'shortfall', `Bot needs ${Math.ceil(toK(short)).toLocaleString('en-US')} more KOIN for a VHP buy`,
+        Bot.publicTopUpBody(this.address, 'a VHP buy', short) + `, or take it yourself: https://afewpools.com/vhp.html#buy`, 2 * 3600e3).catch(() => {});
     }
     // Buy down to the best size: the pool's own price after the buy ends just above the 1:1 burn, so every
     // bit of extra VHP is taken. Skip only dust (gain smaller than minGainVhp).
@@ -426,12 +428,11 @@ class Bot {
     if (this.vhpAlertRecent()) return true; // too soon: the latch is not set, so a gap still open after the hour emails then
     this.vhpAlertOpen = true;
     this.vhpAlertAt = Date.now();
-    this.notifier.send('alert', 'vhp-edge', `VHP ${edgePct.toFixed(1)}% below burn: bot needs ${Math.ceil(toK(short)).toLocaleString('en-US')} more KOIN`,
-      `The bot's node sees VHP **${edgePct.toFixed(2)}% cheaper than burning** in the KoinDX pool (alert level ${level}%).\n\n`
-      + `Best buy: **${toK(best.amountIn).toFixed(2)} KOIN**. `
-      + (cap > 0n ? `The bot can spend **${toK(cap).toFixed(2)} KOIN** and is taking that part now (unless a paying loop goes first). ` : 'The bot has no KOIN to spend on it right now (reserve, loop money or mana). ')
-      + `Topping up **${toK(short).toFixed(2)} KOIN** gets about **+${toK(extra).toFixed(2)} more VHP** vs burning.\n\n`
-      + `Send KOIN to \`${this.address}\`, or take it yourself: https://afewpools.com/vhp.html#buy`, every).catch(() => {});
+    // public GitHub issue: no gap %, alert level, buy size or extra VHP (Carl 2026-12-04); the log line below has them
+    this.notifier.send('alert', 'vhp-edge', `Bot needs ${Math.ceil(toK(short)).toLocaleString('en-US')} more KOIN for a VHP buy`,
+      // same title as the smaller top-up email, so the issue doesn't tell anyone the gap passed your alert level
+      (cap > 0n ? 'The bot is taking the part it can pay for now (unless a paying loop goes first). ' : 'The bot has no KOIN to spend on it right now (reserve, loop money or mana). ')
+      + Bot.publicTopUpBody(this.address, 'the rest', short) + `, or take it yourself: https://afewpools.com/vhp.html#buy`, every).catch(() => {});
     this.log(`VHP edge alert: +${edgePct.toFixed(2)}% (level ${level}%), bot short by ${toK(short).toFixed(2)} KOIN`);
     return true;
   }
@@ -649,8 +650,16 @@ class Bot {
     const name = t => (t === 'koin' ? 'KOIN' : t.slice(0, 6) + '…');
     const line = `Loop ${m.path.map(name).join('>')} would make +${toK(m.more).toFixed(2)} KOIN more with ${Math.ceil(toK(m.need)).toLocaleString('en-US')} more KOIN in the bot (best size ${toK(m.size).toFixed(0)} KOIN, +${toK(m.profit).toFixed(2)} KOIN)`;
     this.logEvery('missedloop', 300e3, 'MISSED: ' + line + '. Send KOIN to ' + this.address + ' (KOIN also brings the mana to move it).');
-    if (this.live) this.notifier.send('alert', 'loop-shortfall', `Bot needs ${Math.ceil(toK(m.need)).toLocaleString('en-US')} more KOIN for a +${toK(m.more).toFixed(1)} KOIN loop`,
-      `${line}.\n\nSend KOIN to \`${this.address}\`. Received KOIN also brings the mana needed to move it. Gaps like this close when someone trades, so it may be gone later.`, 2 * 3600e3).catch(() => {});
+    // public GitHub issue: no path, profit or size (Carl 2026-12-04); the MISSED line in the window has them
+    if (this.live) this.notifier.send('alert', 'loop-shortfall', `Bot needs ${Math.ceil(toK(m.need)).toLocaleString('en-US')} more KOIN for a loop`,
+      Bot.publicTopUpBody(this.address, 'a loop', m.need) + '. Received KOIN also brings the mana needed to move it. Gaps like this close when someone trades, so it may be gone later.', 2 * 3600e3).catch(() => {});
+  }
+
+  // Body of a top-up email. Alert emails become comments on a PUBLIC GitHub issue (A-Few-Pools-status), so they
+  // carry only what you need to act: how much KOIN and where to send it. Never the bot's trade levels, the gaps or
+  // loop paths it sees, or trade sizes (Carl 2026-12-04: don't give away the thresholds); the bot window has those.
+  static publicTopUpBody(address, what, short) {
+    return `Topping up about **${Math.ceil(toK(short)).toLocaleString('en-US')} KOIN** would let the bot take ${what}. Send KOIN to \`${address}\``;
   }
 
   static loopKey(l) { return l.start + '>' + l.edges.map(e => e.p.id + '>' + e.to).join('|'); }
@@ -786,7 +795,8 @@ class Bot {
       this.log(`LOW BALANCE: ${toK(w.koin).toFixed(2)} KOIN (warn below ${this.cfg.lowBalanceKoin}). Top up the bot address ${this.address}.`);
       this.record({ kind: 'topup-needed', koin: toK(w.koin) });
       await this.notifier.send('alert', 'low', `Bot needs KOIN: ${toK(w.koin).toFixed(0)} left`,
-        `The bot has **${toK(w.koin).toFixed(2)} KOIN** (alert below ${this.cfg.lowBalanceKoin}). Refill to ${this.cfg.refillToKoin || 30000} by sending KOIN to \`${this.address}\`.`, 24 * 3600e3);
+        // public GitHub issue: the balance is on chain anyway, but not your alert or refill levels (Carl 2026-12-04)
+        `The bot has **${toK(w.koin).toFixed(2)} KOIN**, below your alert level. Top it up by sending KOIN to \`${this.address}\`.`, 24 * 3600e3);
     }
   }
 
