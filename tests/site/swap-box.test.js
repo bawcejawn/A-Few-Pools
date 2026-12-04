@@ -1,0 +1,102 @@
+'use strict';
+// Swap box for other sites (embed.html + js/embed.js, code page swap-box.html + js/swap-box.js).
+// Carl's rules (2026-12-04): the box works with every wallet because signing happens on afewpools.com, never inside
+// the partner's frame; and nobody can use it to swap into honeypots or scam tokens (official tokens only).
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const ROOT = path.join(__dirname, '..', '..');
+const src = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
+
+function load() {
+  const ctx = { console, URL, URLSearchParams, setTimeout, clearTimeout };
+  ctx.globalThis = ctx; ctx.window = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(src('js/official-tokens.js'), ctx, { filename: 'official-tokens.js' });
+  vm.runInContext(src('js/embed.js'), ctx, { filename: 'embed.js' });
+  return { E: ctx.AFPEmbed, T: ctx.OFFICIAL_TOKENS };
+}
+const { E, T } = load();
+const id = sym => T.koinos.find(t => t.sym === sym).id;
+const SCAM = '1BeCbvn7ggmLyZpNXUQzCJAjTH3HYRiLKy'; // any address that is not on the official list
+
+test('only official tokens can be chosen; anything else falls back to the default pair', () => {
+  assert.equal(E.findToken('koin').id, id('KOIN'));
+  assert.equal(E.findToken(id('vETH')).sym, 'vETH');
+  assert.equal(E.findToken(SCAM), null);
+  assert.equal(E.findToken('<script>'), null);
+  const p = E.parse(`?from=${SCAM}&to=${SCAM}&amount=5`);
+  assert.equal(p.from.sym, 'KOIN');
+  assert.equal(p.to.sym, 'vUSDT');
+  const q = E.parse('?from=vusdc&to=vETH&amount=12.5&theme=light');
+  assert.deepEqual([q.from.sym, q.to.sym, q.amount, q.theme], ['vUSDC', 'vETH', '12.5', 'light']);
+  const same = E.parse('?from=vUSDT&to=vUSDT');
+  assert.notEqual(same.from.id, same.to.id);
+});
+
+test('amounts must be plain positive numbers', () => {
+  for (const bad of ['', '0', '-1', '1e9', 'abc', '1.123456789', 'Infinity', '1,5']) assert.equal(E.cleanAmount(bad), '', bad);
+  assert.equal(E.cleanAmount('007.5'), '7.5');
+  assert.equal(E.cleanAmount(' 3 '), '3');
+});
+
+test('the Swap button always opens afewpools.com with token addresses, never a partner-chosen site or token', () => {
+  const u = new URL(E.swapUrl(E.findToken('KOIN'), E.findToken('vUSDT'), '10'));
+  assert.equal(u.origin, 'https://afewpools.com');
+  assert.equal(u.searchParams.get('from'), id('KOIN'));
+  assert.equal(u.searchParams.get('to'), id('vUSDT'));
+  assert.equal(u.searchParams.get('amount'), '10');
+  assert.equal(u.hash, '#trade');
+  assert.equal(new URL(E.swapUrl(E.findToken('KOIN'), E.findToken('UP'), 'x')).searchParams.get('amount'), null);
+  // the box links out in a new tab and has no wallet code at all
+  const html = src('embed.html');
+  assert.match(html, /id="ebGo"[^>]*target="_blank" rel="noopener"/);
+  const scripts = [...html.matchAll(/<script src="([^"?]+)/g)].map(m => m[1]);
+  assert.deepEqual(scripts, ['js/official-tokens.js', 'js/koinprice.js', 'js/embed.js']);
+  assert.doesNotMatch(src('js/embed.js'), /kondor|walletconnect|signTransaction|submit_transaction|TermsGate/i);
+});
+
+test('the estimate uses the KOIN price median and says nothing when a price is missing or thin', () => {
+  const kp = { price: 0.2, ethUsd: 3000, thin: false };
+  assert.equal(E.estimate('10', E.findToken('KOIN'), E.findToken('vUSDT'), kp), 2);
+  assert.equal(E.estimate('100', E.findToken('vUSDC'), E.findToken('KOIN'), kp), 500);
+  assert.equal(E.estimate('1', E.findToken('vETH'), E.findToken('vUSDT'), kp), 3000);
+  assert.equal(E.estimate('5', E.findToken('vUSDT'), E.findToken('vUSDC'), null), 5);
+  assert.equal(E.estimate('1', E.findToken('KOIN'), E.findToken('UP'), kp), null);
+  assert.equal(E.estimate('1', E.findToken('VHP'), E.findToken('KOIN'), kp), null);
+  assert.equal(E.estimate('1', E.findToken('KOIN'), E.findToken('vUSDT'), { ...kp, thin: true }), null);
+  assert.equal(E.estimate('1', E.findToken('KOIN'), E.findToken('vUSDT'), false), null);
+});
+
+test('partner code is one iframe pointing at afewpools.com/embed.html, with symbols escaped for HTML', () => {
+  const c = E.embedCode({ from: 'KOIN', to: 'vUSDT', amount: '25', theme: 'light' });
+  assert.match(c, /^<iframe src="https:\/\/afewpools\.com\/embed\.html\?from=KOIN&amp;to=vUSDT&amp;amount=25&amp;theme=light" /);
+  assert.match(c, /<\/iframe>$/);
+  const d = E.embedCode({ from: SCAM, to: '"><script>', amount: '-1' });
+  assert.equal(d, '<iframe src="https://afewpools.com/embed.html" title="Swap on A Few Pools" width="360" height="420" style="border:0;max-width:100%" loading="lazy"></iframe>');
+});
+
+test('node reads fail over on a node failure but not on a chain error', async () => {
+  const calls = [];
+  const ok = { ok: true, json: async () => ({ result: { result: 'AA' } }) };
+  const r = await E.rpc('chain.read_contract', {}, async (u) => { calls.push(u); if (calls.length === 1) throw new Error('down'); return ok; });
+  assert.deepEqual(r, { result: 'AA' });
+  assert.deepEqual(calls, E.NODES);
+  let n = 0;
+  await assert.rejects(E.rpc('x', {}, async () => { n++; return { ok: true, json: async () => ({ error: { message: 'refused' } }) }; }), /refused/);
+  assert.equal(n, 1);
+});
+
+test('pages: the box can call only the Koinos nodes; the code page is linked from the menu, footer and sitemap', () => {
+  const csp = src('embed.html').match(/Content-Security-Policy" content="([^"]+)"/)[1];
+  assert.match(csp, /connect-src https:\/\/api\.koinos\.io https:\/\/api\.koinosblocks\.com;/);
+  assert.match(csp, /script-src 'self';/);
+  assert.match(src('js/app.js'), /\['swap-box\.html', 'Swap box for your site'/);
+  assert.match(src('js/site-nav.js'), /href="swap-box\.html"/);
+  assert.ok(src('sitemap.xml').includes('https://afewpools.com/swap-box.html'));
+  assert.ok(!src('sitemap.xml').includes('embed.html'));
+  for (const s of ['js/embed.js', 'js/swap-box.js']) assert.ok(src('swap-box.html').includes(`src="${s}?v=`), s);
+});

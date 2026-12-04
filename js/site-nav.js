@@ -16,6 +16,7 @@
     ['tokens.html', 'Tokens', 'Official tokens: check an address before you trade'],
     ['explorer.html', 'Explorer', 'Look up any address: balances and history'],
     ['learn.html', 'Learn', 'KOIN, VHP, mana and pools, explained simply'],
+    ['swap-box.html', 'Swap box for your site', 'Put a KOIN swap box on your own website'],
     ['terms.html', 'Terms', 'Terms of use and risks'],
   ];
   // the home page's views count as their own pages (see js/views.js)
@@ -208,7 +209,7 @@ html[data-owner] .siteNav .navMore .menu a[data-owner]{display:block}
 
   const foot = document.createElement('footer');
   foot.className = 'siteFoot';
-  foot.innerHTML = `<span>© ${new Date().getFullYear()} A Few Pools</span><a href="terms.html">Terms of Use</a><a href="https://github.com/bawcejawn/A-Few-Pools/blob/main/LICENSE" target="_blank" rel="noopener">License</a>
+  foot.innerHTML = `<span>© ${new Date().getFullYear()} A Few Pools</span><a href="terms.html">Terms of Use</a><a href="swap-box.html">Swap box for your site</a><a href="https://github.com/bawcejawn/A-Few-Pools/blob/main/LICENSE" target="_blank" rel="noopener">License</a>
     <span>An access point to public smart contracts on Koinos. Not financial advice.</span>`;
   const place = () => document.body.appendChild(foot);
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', place); else place();
