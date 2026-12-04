@@ -14,7 +14,7 @@ const VETH = '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG', VUSDT = '12VoHz41a4HtfiyhTWbg9
 // Code scan (Carl, 2026-12-04: "use all the Koincity tokens in the loops ... any new token should also get a code
 // scan before being brought into our loops"). A token on no list may join the loops only if its code is byte-for-byte
 // one we checked: KNOWN_CODE holds the sha256 of the KoinCity token template that UP (official), RLE and 17
-// KoinDX-listed tokens run (same as the site's js/token-safety.js). Each such token's code is read before it first
+// KoinDX-listed tokens run (the site's js/token-safety.js holds the same hash). RLE's code was read on chain 2026-12-04: exactly this hash. Each such token's code is read before it first
 // joins (and again every CODE_RECHECK_MS at scans), and read again right before every loop trade that uses it:
 // unreadable or changed code means it is left out (fail closed). loops.codeTokens: false turns this off.
 const RLE = '1Ee4FLRyLWEhmhGZzwiRe82yXtJmq5J7yJ';
@@ -226,14 +226,19 @@ class Bot {
   // does this token run exactly code we checked (KNOWN_CODE), read from the chain right now? Any error: no.
   async codeOkNow(id) {
     if ((this.cfg.loops || {}).codeTokens === false || !this.chain || typeof this.chain.codeHash !== 'function') return false;
+    if (this.live && !this.guardOn) return false;
     try { return KNOWN_CODE.includes(await this.chain.codeHash(id)); } catch (e) { return false; }
   }
   // the code scan, at each loop scan: every token in a usable pool that is not otherwise known (listed, your own
   // pools' tokens, allowTokens) is read before it can join; a passed token is read again every CODE_RECHECK_MS.
   // A failed read is retried at the next scan. Returns the tokens that may join now.
+  // Live, only with the Bot Guard on: the token's own code runs inside the bot's signed transaction, and its admin could
+  // upload new code between our last read and the block; the Guard stops any contract but the router and our pool
+  // from moving the bot's funds (the same rule as loops.includeUnlisted).
   async codeTokensOk(koindx, isKnown) {
     const ok = new Set();
     if ((this.cfg.loops || {}).codeTokens === false) return ok;
+    if (this.live && !this.guardOn) { this.logEvery('codeguard', 3600e3, 'code scan: KoinCity-template tokens stay out of live loops until the Bot Guard is on'); return ok; }
     const seen = this.codeSeen = this.codeSeen || new Map(); // id -> { ok, at }
     const minUsd = (this.cfg.loops || {}).minPoolUsd ?? 0;
     const ids = [...new Set((koindx || []).filter(p => !(p.usd < minUsd)).flatMap(p => [p.t0, p.t1]))].filter(id => id && !isKnown(id));
@@ -243,7 +248,8 @@ class Bot {
         let good = false, read = true;
         try { good = KNOWN_CODE.includes(await this.chain.codeHash(id)); } catch (e) { read = false; }
         const was = seen.get(id);
-        if (read) seen.set(id, { ok: good, at: Date.now() }); else seen.delete(id);
+        // a failed read is tried again in 5 minutes (not every scan, so a struggling node isn't flooded)
+        seen.set(id, read ? { ok: good, at: Date.now() } : { ok: false, at: Date.now() - CODE_RECHECK_MS + 5 * 60e3 });
         if (good && !(was && was.ok)) this.log(`code scan: ${symOf(id)} (${id}) runs the checked token template; loops may use it`);
         if (!good && was && was.ok) this.log(`code scan: ${symOf(id)} (${id}) ${read ? 'no longer runs the checked code' : 'could not be read'}; left out of loops`);
       }));

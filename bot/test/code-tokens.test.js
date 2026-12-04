@@ -102,3 +102,25 @@ test('code changes between the scan and the trade: no trade, and RLE drops out u
   st.hash = '0x1220' + CODE; await scan(bot);
   assert.ok(bot.scan.codeOk.has(RLE), 'back once a scan finds the checked code');
 });
+
+test('live: template tokens join loops only while the Bot Guard is on', async () => {
+  const { bot, reads } = loopBot();
+  bot.live = true; bot.guardOn = false;
+  await scan(bot);
+  assert.strictEqual(bot.scan.codeOk.size, 0);
+  assert.strictEqual(reads.length, 0, 'not even read');
+  assert.strictEqual(await bot.codeOkNow(RLE), false, 'and the before-trade check says no');
+  bot.guardOn = true;
+  await scan(bot);
+  assert.ok(bot.scan.codeOk.has(RLE));
+});
+
+test('a failed read is retried after 5 minutes, not at every scan', async () => {
+  const { bot, reads, st } = loopBot({ hash: new Error('node down') });
+  await scan(bot); await scan(bot);
+  assert.strictEqual(reads.length, 1);
+  bot.codeSeen.get(RLE).at -= 5 * 60e3 + 1000;
+  st.hash = '0x1220' + CODE;
+  await scan(bot);
+  assert.strictEqual(reads.length, 2); assert.ok(bot.scan.codeOk.has(RLE));
+});
