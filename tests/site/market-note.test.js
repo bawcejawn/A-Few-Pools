@@ -266,3 +266,16 @@ test('uploader check: our own addresses and self-uploads read plainly', () => {
   const X = '1G8dvbYJuL6zmUwKe5DdqvuNyVHFhAhawM';
   assert.ok(M.explain({ id: X, by: X }, { labels: {} }, ours).checks.some(c => /its own address/.test(c.t)));
 });
+
+test('Knode Games contracts: known and checked with their names, never "Ours" (Carl 2026-12-04: separate from A Few Pools)', () => {
+  const desk = '1FKTpXBhhHEbu5vVchM8UsVbAvPArJsRmR';
+  const ours = { contract: '17JXKTCKbhAemkUnU7414frEXBj2X6DebR', owner: '1AWBxG97KSXZmeYKRTX8LnCRY9g3R8wjSU' };
+  assert.strictEqual(M.labelOf({ labels: {} }, desk), 'Knode Games swap (desk)');
+  const a = M.explain({ id: desk }, { labels: {} }, ours);
+  assert.strictEqual(a.level, 'known');
+  assert.ok(a.checks[0].ok === true && /Knode Games/.test(a.checks[0].t));
+  assert.ok(!/A Few Pools|Ours|same owner/i.test(a.what + a.safe + a.how), 'not tied to A Few Pools');
+  // only these addresses: another contract from the same wallet is not marked
+  assert.strictEqual(M.explain({ id: '1G8dvbYJuL6zmUwKe5DdqvuNyVHFhAhawM', by: '1635QUrBNDp7WqmFkRvrkGwjJXTtFvH717' }, { labels: {} }, ours).level, 'unknown');
+  for (const id of Object.keys(M.KNODE)) assert.ok(/^[1-9A-HJ-NP-Za-km-z]{33,34}$/.test(id), id);
+});

@@ -228,7 +228,7 @@ if (typeof document !== 'undefined' && document.getElementById('cvFns')) (() => 
     const data = Object.assign({}, week || {}, { info: Object.assign({}, (week && week.info) || {}, { [id]: info }) });
     const a = M.explain({ id, isNew: ups.some(u => u.kind === 'new'), upgrades: ups.filter(u => u.kind === 'upgrade').length, flags: last ? last.flags : null, by, byCount, abi: !!abi }, data, window.POOLS_CONFIG || null);
     const label = M.labelOf(week || {}, id);
-    const LEVEL = { ours: ['lvOurs', 'Ours'], listed: ['lvList', 'Official list'], known: ['lvKnown', 'Known'], unknown: ['lvNone', 'Not reviewed'] };
+    const LEVEL = { ours: ['lvOurs', 'Ours'], listed: ['lvList', 'Official list'], known: ['lvKnown', '✓ Known'], unknown: ['lvNone', 'Not reviewed'] };
     const MARK = { true: ['ckOk', '✓'], false: ['ckBad', '✗'], null: ['ckMid', '•'] };
     const [cls, word] = LEVEL[a.level] || LEVEL.unknown;
     const ck = a.checks.map(c => { const [k2, m] = MARK[String(c.ok)] || MARK.null; return `<li class="${k2}"><span aria-hidden="true">${m}</span> ${esc(c.t)}</li>`; }).join('');
