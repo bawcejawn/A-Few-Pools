@@ -28,11 +28,19 @@ Lane tags say which chat/lane should do it: [COORD] coordinator, [SEC] security 
 ## Features (Carl's picks 2026-12-03; plan in the ideas doc, Phase 1 = page-only quick wins)
 - [x] F50 [SITE] Buy buttons on Explorer, Holders and Tokens.
 - [x] F29 [SITE] Safety card for unknown tokens.
-- [ ] F24 [SITE] Guided first swap.
-- [ ] F28 [SITE] Learn pages (KOIN, VHP, pools, mana).
-- [ ] F9 [SITE] "Max size under 1% impact" line in the swap box (small version).
+- [x] F24 [SITE] Guided first swap. (PR #103)
+- [x] F28 [SITE] Learn pages (KOIN, VHP, pools, mana). (PR #103)
+- [x] F9 [SITE] "Max size under 1% impact" line in the swap box (small version). (PR #104)
 - [x] F34 [SITE] Weekly market note page (existing data, no new GitHub runs). Reworked 2026-12-03 to cover all of Koinos (Carl).
-- Phase 2 (RED): F13 remove liquidity to one token, F7 rebalance engine, F6 pay-me links. Phase 3 after v3: F8 dust swap, F3 Base tab, F2 swap box.
+- [x] F7 [SITE, RED] Rebalance engine + page (PRs #108, #109, #111, #114-#116).
+- [x] F13 [SITE] Remove liquidity into one token (zap out, PR #121).
+- [x] F8 [SITE] Sweep dust (PR #118; review tidy PR #137).
+- [x] F2 [SITE] Swap box other sites can embed (PR #142).
+- [x] F27 [SITE] Spanish phase 1 (PR #145). Carl 2026-12-04: keep it quiet until a native speaker reviews it.
+- [x] F29b [SITE] Block copycat and known-scam tokens (PR #143).
+- [x] F29c [SITE] Swap box routes through tokens that run UP's exact code (PR #148).
+- [ ] Roadmap page in the More menu and the phone app (Carl 2026-12-04; PR from claude/roadmap-page).
+- Still open: F6 pay-me links, F3 Base tab (maybe; check depth first).
 
 ## Ideas (anything noticed mid-task goes here; not yet approved work)
 - (agg-fee-dust review 2026-12-04) js/route.js (Best route page, display only) still assumes the Koinos aggregator fee is paid in the token sold; fine while its Koinos tokens are all among the six fee tokens. Update if other tokens are added there (YELLOW).
