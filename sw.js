@@ -9,7 +9,7 @@
 const CACHE = 'afp-v6';
 // the address of a file without its ?v= stamp: one entry per path, always the latest one saved
 const latestKey = u => { const x = new URL(u); x.search = ''; x.hash = ''; return x.href; };
-const SHELL = ['./', 'rebalance.html', 'js/to-rebalance.js', 'dust.html', 'js/to-dust.js', 'owner.html', 'js/to-owner.js', 'route.html', 'css/base.css', 'css/theme.css', 'css/app.css', 'js/site-nav.js', 'js/app.js', 'js/i18n.js', 'js/i18n-es.js', 'img/icon-192.png', 'img/logo-mark.svg'];
+const SHELL = ['./', 'rebalance.html', 'js/to-rebalance.js', 'dust.html', 'js/to-dust.js', 'owner.html', 'js/to-owner.js', 'route.html', 'css/base.css', 'css/theme.css', 'css/app.css', 'css/views.css', 'js/site-nav.js', 'js/app.js', 'js/i18n.js', 'js/i18n-es.js', 'img/icon-192.png', 'img/logo-mark.svg'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).catch(() => {}).then(() => self.skipWaiting()));
