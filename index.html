@@ -103,10 +103,10 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <link rel="stylesheet" href="css/app.css?v=202612031720">
 </head>
 <body>
-<script src="js/views.js?v=202612040100"></script>
-<script src="js/site-nav.js?v=202612032346"></script>
+<script src="js/views.js?v=202612040120"></script>
+<script src="js/site-nav.js?v=202612040120"></script>
 <script src="js/welcome.js?v=202612031720"></script>
-<script src="js/app.js?v=202612032346"></script>
+<script src="js/app.js?v=202612040120"></script>
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <div class="top">
 <header>
@@ -209,6 +209,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
       </div>
       <div id="lRem" hidden>
         <div class="field"><label for="rPct">Remove <b id="rPctLbl">50%</b> of your shares</label><input id="rPct" type="range" min="1" max="100" value="50"></div>
+        <div class="field"><label for="rTo">You receive</label><div class="inrow"><select id="rTo"><option value="">Both tokens</option></select></div><div class="hint" id="rToHint" hidden>One transaction: your share comes out, then the other token is swapped for this one in the same pool (its fee applies to the swapped part). A tiny remainder of the other token may stay in your wallet.</div></div>
         <div class="kv" id="rInfo"></div>
         <button class="btn primary wide" id="rGo" type="button" disabled>Remove liquidity</button>
         <details id="rExitBox" style="margin-top:10px"><summary>Emergency exit (one token of this pool can't be moved)</summary>
@@ -270,6 +271,8 @@ input[type=range]{width:100%;accent-color:var(--up)}
       <p class="status" style="margin:0 0 8px">The pool owner proposed this wallet as the new owner. Accepting makes it the owner at once; the old wallet loses every owner right.</p>
       <button class="btn wide" id="hoAccept" type="button">Accept owner role</button>
     </div>
+    <div class="panel owner" id="ownerHint"><h3 style="margin:0 0 4px">Owner</h3><p class="status" style="margin:0">These tools are for the pool owner's wallet. Connect it to see them.</p></div>
+    <div class="panel owner" id="ownerLinkBox"><p class="status" style="margin:0">You are the owner. Your tools (create pools, fees, pause, upgrades) are on their own page: <a href="owner.html">Owner panel</a>.</p></div>
   </div>
 </section>
 
@@ -380,7 +383,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/pool-discovery.js?v=202612030500"></script>
 <script src="js/prepared-upload.js?v=202612032330"></script>
 <script src="js/koinprice.js?v=202612031700"></script>
-<script src="js/pools.js?v=202612040005"></script>
+<script src="js/pools.js?v=202612040110"></script>
 <script src="js/token-safety.js?v=202612031711"></script>
 <script src="js/swap.js?v=202612040100"></script>
 <script src="js/rebalance.js?v=202612040030"></script>

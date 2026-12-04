@@ -14,7 +14,7 @@
     ['terms.html', 'Terms'],
   ];
   // the home page's Rebalance view counts as rebalance.html (see js/views.js)
-  const here = window.AFP_VIEW === 'rebalance' ? 'rebalance.html' : (location.pathname.split('/').pop() || 'index.html').toLowerCase();
+  const here = window.AFP_VIEW === 'rebalance' ? 'rebalance.html' : window.AFP_VIEW === 'owner' ? 'owner.html' : (location.pathname.split('/').pop() || 'index.html').toLowerCase();
   const css = `
 .siteNav{position:relative;z-index:30;display:flex;align-items:center;gap:6px 18px;flex-wrap:wrap;padding:10px max(3vw,14px);background:rgba(15,17,21,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--line,#262a33)}
 .siteNav .brand{font-weight:700;font-size:15px;color:var(--ink,#e8eaee);text-decoration:none;letter-spacing:.2px;margin-right:6px;white-space:nowrap}
