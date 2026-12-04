@@ -23,19 +23,14 @@ async function render(extra) {
 }
 const W = { minutes: 30, scans: 590, errors: 0, lastScanAt: new Date().toISOString(), vhpBestPct: 0.003, vhpBuyAtPct: 1, loopBestKoin: 0.0002, loopMinKoin: 0.001 };
 
-test('a quiet but working bot: checks, best gaps vs triggers, and "waited"', async () => {
+test('a quiet but working bot: checks and "no trade worth taking", never trade levels', async () => {
   const { note, state } = await render({ watch: W });
   assert.strictEqual(note.hidden, false);
   assert.match(note.textContent, /Watching: 590 price checks in the 30 min before this report\./);
-  assert.match(note.textContent, /Best VHP gap seen: 0\.00% \(buys at 1%\+\)/);
-  assert.match(note.textContent, /Best KOIN loop seen: \+0\.0002 KOIN \(needs \+0\.001 KOIN\)/);
-  assert.match(note.textContent, /so it waited/);
+  assert.match(note.textContent, /No trade worth taking right now/);
+  // even if an old status still carries them, the page never shows gaps or trade levels (Carl 2026-12-04)
+  assert.ok(!/%|KOIN|gap|needs|buys at/i.test(note.textContent), note.textContent);
   assert.strictEqual(state.textContent, 'Running');
-});
-
-test('a gap at its trigger says it traded or tried to', async () => {
-  const { note } = await render({ watch: { ...W, loopBestKoin: 0.5 } });
-  assert.match(note.textContent, /reached its trigger/);
 });
 
 test('no finished price check marks the bot as not checking prices', async () => {

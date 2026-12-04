@@ -1,5 +1,5 @@
 // The 30-minute status says the bot is alive and why it isn't trading: price checks since the last report, the
-// last check's time, and the best VHP gap / KOIN loop seen next to the levels that make it trade.
+// last check's time. Never the trade levels or the gaps it sees (the status is public).
 const test = require('node:test');
 const assert = require('node:assert');
 const os = require('os');
@@ -29,7 +29,7 @@ const make = c => {
 };
 const lastWatch = sent => JSON.parse(sent.filter(x => x.kind === 'heartbeat').pop().body).watch;
 
-test('heartbeat reports scans, best VHP gap vs trigger, and resets each report', async () => {
+test('heartbeat reports scans and resets each report, never trade levels or gaps', async () => {
   const { bot, sent } = make(chain());
   for (let i = 0; i < 3; i++) await bot.tick();
   assert.strictEqual(bot.stats.buys, 0, 'gap is below 1%: no buy');
@@ -38,9 +38,9 @@ test('heartbeat reports scans, best VHP gap vs trigger, and resets each report',
   assert.strictEqual(w.scans, 3);
   assert.strictEqual(w.errors, 0);
   assert.ok(!isNaN(Date.parse(w.lastScanAt)));
-  assert.ok(w.vhpBestPct > -0.1 && w.vhpBestPct < 0.1, 'about 0%: ' + w.vhpBestPct);
-  assert.strictEqual(w.vhpBuyAtPct, 1);
-  assert.strictEqual(w.loopMinKoin, null, 'loops off: no loop minimum shown');
+  // the status is public (Carl 2026-12-04): only counts and a time, no thresholds or best gaps
+  assert.deepStrictEqual(Object.keys(w).sort(), ['errors', 'lastScanAt', 'minutes', 'scans']);
+  assert.ok(!/minEdge|minProfit|edge|gap|Pct|Koin/i.test(JSON.stringify(JSON.parse(sent.filter(x => x.kind === 'heartbeat').pop().body).watch)));
   await bot.heartbeat();
   const w2 = lastWatch(sent);
   assert.strictEqual(w2.scans, 0, 'the next report starts from zero');
@@ -54,17 +54,6 @@ test('a bot that cannot check prices reports 0 scans and its errors', async () =
   const w = lastWatch(sent);
   assert.strictEqual(w.scans, 0);
   assert.strictEqual(w.errors, 2);
-});
-
-test('the best gap is the highest seen since the last report', async () => {
-  const c = chain();
-  const { bot, sent } = make(c);
-  c.res = { a: 300300n * E8, b: 300000n * E8 }; await bot.tick();
-  c.res = { a: 301800n * E8, b: 300000n * E8 }; await bot.tick(); // ~0.35%
-  c.res = { a: 300000n * E8, b: 300000n * E8 }; await bot.tick();
-  await bot.heartbeat();
-  const w = lastWatch(sent);
-  assert.ok(w.vhpBestPct > 0.3 && w.vhpBestPct < 0.4, String(w.vhpBestPct));
 });
 
 test('a bot stuck inside one check reports its minutes with 0 checks', async () => {
