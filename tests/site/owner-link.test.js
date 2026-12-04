@@ -52,8 +52,8 @@ test('owner link on pages without the config: uses the owner the home page saw, 
 test('owner link is in both menus and hidden by CSS unless html has data-owner', () => {
   const nav = read('js/site-nav.js'), app = read('js/app.js'), css = read('css/app.css');
   assert.match(nav, /<a href="owner\.html" data-owner/);
-  assert.match(nav, /\.siteNav \.links a\[data-owner\]\{display:none\}/);
-  assert.match(nav, /html\[data-owner\] \.siteNav \.links a\[data-owner\]\{display:inline\}/);
+  assert.match(nav, /\.siteNav \.navMore \.menu a\[data-owner\]\{display:none\}/);
+  assert.match(nav, /html\[data-owner\] \.siteNav \.navMore \.menu a\[data-owner\]\{display:block\}/);
   assert.match(app, /\['owner\.html', 'Owner', [^\]]*, 1\]/);
   assert.match(css, /\.appMore a\[data-owner\]\{display:none\}/);
   assert.match(css, /html\[data-owner\] \.appMore a\[data-owner\]\{display:flex\}/);
