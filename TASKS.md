@@ -35,6 +35,7 @@ Lane tags say which chat/lane should do it: [COORD] coordinator, [SEC] security 
 - Phase 2 (RED): F13 remove liquidity to one token, F7 rebalance engine, F6 pay-me links. Phase 3 after v3: F8 dust swap, F3 Base tab, F2 swap box.
 
 ## Ideas (anything noticed mid-task goes here; not yet approved work)
+- (agg-fee-dust review 2026-12-04) js/route.js (Best route page, display only) still assumes the Koinos aggregator fee is paid in the token sold; fine while its Koinos tokens are all among the six fee tokens. Update if other tokens are added there (YELLOW).
 - [ ] js/wallet.js:25 clamp the stored kc-settings slippage to a sane range (RED; noticed in the contract-viewer review 2026-12-04).
 - (max-exact review) js/pools.js first-deposit fill `fix = (x, d) => x.toFixed(d).replace(/\.?0+$/, '')` turns "100" into "1" when d = 0 and uses exponents past 1e21. All pool tokens have 8 decimals today, so no live effect. Use exact raw math (YELLOW).
 - (Baskets page review, 2026-12-04) js/baskets.js builds transactions (sponsor approve, save, owner approve/refuse) but is not on the CLAUDE.md RED list, and the scripts/check.mjs high-risk pattern misses it (and js/loopcore.js, js/swap.js, js/pools.js). Carl to decide: add them to the RED list and the check pattern. Also terms.html (RED) still loads css/app.css, js/site-nav.js and js/app.js at old ?v= stamps, so the owner-only menu link may show late there.

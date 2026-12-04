@@ -59,6 +59,16 @@ html[data-owner] .siteNav .navMore .menu a[data-owner]{display:block}
 .siteNav .navW .menu button{font:inherit;font-size:15px;text-align:left;padding:9px 11px;border-radius:7px;border:0;background:none;color:var(--ink,#e8eaee);cursor:pointer}
 .siteNav .navW .menu button:hover{background:#232733}
 .siteNav .navW .menu small{display:block;color:var(--mute,#8a909c);font-size:13.5px}
+.siteNav .navW .mAccts{display:flex;flex-direction:column;gap:2px;padding-bottom:6px;margin-bottom:4px;border-bottom:1px solid var(--line,#262a33)}
+.siteNav .navW .mAccts[hidden]{display:none}
+.siteNav .navW .mAccts .h{font-size:13.5px;color:var(--mute,#8a909c);padding:4px 11px 2px}
+.siteNav .navW .mAccts button{display:flex;align-items:center;gap:10px}
+.siteNav .navW .mAccts .ck{width:16px;flex:none;color:#3ecf8e;font-weight:700}
+.siteNav .navW .mAccts .nm{flex:1;min-width:0;white-space:nowrap}
+.siteNav .navW .menu:has(.mAccts:not([hidden])){min-width:300px}
+.siteNav .navW .mAccts .ad{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:14px;color:var(--mute,#8a909c)}
+.siteNav .navW .mAccts .tag{font-size:13px;padding:1px 7px;border-radius:6px;background:#232733;color:var(--ink,#e8eaee);margin-left:6px}
+.siteNav .navW .mAccts button[aria-checked=true]{background:#1d2230}
 @media(max-width:920px){.siteNav{gap:6px 10px}.siteNav .brand .bt{display:none}.siteNav .links a,.siteNav .navMore>button{padding:6px 8px}}
 @media(max-width:560px){.siteNav{gap:4px}.siteNav .brand{width:auto}.siteNav .links{order:3;width:100%}}`;
   const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
@@ -93,20 +103,25 @@ html[data-owner] .siteNav .navMore .menu a[data-owner]{display:block}
   const vhpHere = here === 'vhp.html';
   const sh = a => a.slice(0, 5) + '…' + a.slice(-4);
   w.innerHTML = '<button type="button" aria-haspopup="true" aria-expanded="false"><span class="d"></span><span class="t">Connect wallet</span></button>'
-    + '<div class="menu" role="menu" hidden><div class="mConn" hidden></div>'
+    + '<div class="menu" role="menu" hidden><div class="mAccts" role="group" aria-label="Koinos accounts" hidden></div><div class="mConn" hidden></div>'
     + '<button type="button" data-k="wConnect" data-go="kondor" role="menuitem">Kondor<small>Browser extension</small></button>'
     + '<button type="button" data-k="wConnectKV" data-go="vault" role="menuitem">KOIN Vault<small>Phone wallet with passkey approval</small></button>'
     + '<button type="button" data-k="wConnectWC" data-go="wc" role="menuitem">WalletConnect<small>Koinos WalletConnect wallets, e.g. Portal</small></button>'
     + '<button type="button" data-k="mm" data-go="mm" role="menuitem">MetaMask<small>Ethereum swaps through Uniswap</small></button>'
+    + '<button type="button" data-k="wAdd" role="menuitem" hidden>Add another account<small>Another account from the same wallet</small></button>'
     + '<button type="button" data-k="wDisconnect" role="menuitem" hidden>Disconnect Koinos wallet</button>'
     + '<button type="button" data-k="mmOff" role="menuitem" hidden>Disconnect MetaMask</button></div>';
   {
     const b = w.querySelector('button'), m = w.querySelector('.menu');
     const open = v => { m.hidden = !v; b.setAttribute('aria-expanded', String(v)); };
-    b.onclick = e => { e.stopPropagation(); open(m.hidden); };
+    b.onclick = e => { e.stopPropagation(); if (m.hidden) paintW(); open(m.hidden); };
     m.onclick = e => {
+      const ac = e.target.closest('[data-acct]'); if (ac) { open(false); return switchTo(ac.dataset.acct); }
       const k = e.target.closest('[data-k]'); if (!k) return; open(false);
       const key = k.dataset.k;
+      // "Add another account" asks the wallet again (the page's Accounts button). Pages without a wallet box send you to
+      // the Pools page, which restores the account you were using and asks there.
+      if (key === 'wAdd') { const sw = (homeHere || vhpHere) && document.getElementById('wSwitch'); if (sw) return sw.click(); location.href = './?connect=add'; return; }
       if (homeHere) {
         if (key === 'mm') return window.dispatchEvent(new CustomEvent('afp:metamask'));
         if (key === 'mmOff') return window.dispatchEvent(new CustomEvent('afp:eth-disconnect'));
@@ -135,6 +150,40 @@ html[data-owner] .siteNav .navMore .menu a[data-owner]{display:block}
       document.documentElement.toggleAttribute('data-owner', on);
     }
     window.addEventListener('DOMContentLoaded', () => paintOwner());
+    // ---- account switcher: every Koinos account this browser has connected (kept in kc-accounts by the Pools and VHP
+    // pages), on every page. Switching only changes which address the site shows and uses; the wallet still asks you to
+    // approve every transaction, so a wrong or stale address here can never sign anything.
+    const isAddr = a => typeof a === 'string' && /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(a);
+    function accounts() {
+      let list = []; try { list = JSON.parse(localStorage.getItem('kc-accounts') || '[]'); } catch (e) {}
+      list = (Array.isArray(list) ? list : []).filter(a => a && isAddr(a.address)).map(a => ({ address: a.address, name: typeof a.name === 'string' ? a.name.slice(0, 40) : '' }));
+      if (isAddr(KA) && !list.some(a => a.address === KA)) list.unshift({ address: KA, name: '' });
+      return list;
+    }
+    const known = a => { const c = window.POOLS_CONFIG || {}; let o = c.owner; if (!o) { try { o = localStorage.getItem('afp.owner'); } catch (e) {} }
+      return a === o ? 'Owner' : c.feeTo && a === c.feeTo ? 'Bot' : ''; };
+    function switchTo(addr) {
+      if (!isAddr(addr) || addr === KA) return;
+      // Pools and VHP pages: use their own account list, so balances and transactions follow the switch
+      const sel = (homeHere || vhpHere) && document.getElementById('wPick');
+      if (sel && Array.from(sel.options || []).some(o => o.value === addr)) { sel.value = addr; sel.dispatchEvent(new Event('change')); return; }
+      try { localStorage.setItem('kc-wallet', addr); } catch (e) {}
+      if (homeHere || vhpHere) return location.reload(); // the page restores the saved account on load
+      KA = addr; paintW();
+      if (window.dispatchEvent && typeof CustomEvent === 'function') window.dispatchEvent(new CustomEvent('afp:wallet', { detail: { address: addr } }));
+    }
+    window.AFPNav = { accounts, switchTo };
+    function paintAccts() {
+      const box = m.querySelector('.mAccts'), list = KA ? accounts() : [];
+      box.hidden = !list.length;
+      if (!list.length) return;
+      const esc = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+      box.innerHTML = `<div class="h">${list.length > 1 ? 'Koinos account in use (tap to switch)' : 'Koinos account'}</div>` + list.map((a, i) => {
+        const on = a.address === KA, tag = known(a.address);
+        return `<button type="button" role="menuitemradio" aria-checked="${on}" data-acct="${esc(a.address)}" title="${esc(a.address)}"><span class="ck">${on ? '✓' : ''}</span>`
+          + `<span class="nm">${esc(a.name || 'Account ' + (i + 1))}${tag ? `<span class="tag">${tag}</span>` : ''}</span><span class="ad">${esc(sh(a.address))}</span></button>`;
+      }).join('');
+    }
     function paintW() {
       const a = NET === 'ethereum' ? (EA || KA) : (KA || EA);
       paintOwner();
@@ -142,8 +191,10 @@ html[data-owner] .siteNav .navMore .menu a[data-owner]{display:block}
       w.querySelector('.t').textContent = a ? (KA && EA ? sh(a) + ' +1' : sh(a)) : 'Connect wallet';
       b.title = [KA && 'Koinos ' + KA, EA && 'Ethereum ' + EA].filter(Boolean).join('\n');
       const conn = m.querySelector('.mConn');
-      conn.hidden = !KA && !EA;
-      conn.innerHTML = (KA ? `<div><span>Koinos</span><b>${sh(KA)}</b></div>` : '') + (EA ? `<div><span>Ethereum</span><b>${sh(EA)}</b></div>` : '');
+      conn.hidden = !EA; // the Koinos account is shown in the account list above
+      conn.innerHTML = EA ? `<div><span>Ethereum</span><b>${sh(EA)}</b></div>` : '';
+      paintAccts();
+      m.querySelector('[data-k=wAdd]').hidden = !KA;
       m.querySelector('[data-k=wConnect]').hidden = !!KA;
       const wc = homeHere && document.getElementById('wConnectWC');
       m.querySelector('[data-k=wConnectWC]').hidden = !!KA || !!(wc && wc.hidden);

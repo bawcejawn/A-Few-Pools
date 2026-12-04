@@ -100,13 +100,13 @@ input[type=range]{width:100%;accent-color:var(--up)}
 .addrS{font-family:ui-monospace,Menlo,monospace;font-size:13px}
 </style>
 <link rel="stylesheet" href="css/theme.css?v=202612040554">
-<link rel="stylesheet" href="css/app.css?v=202612041713">
+<link rel="stylesheet" href="css/app.css?v=202612041745">
 </head>
 <body>
-<script src="js/views.js?v=202612041711"></script>
-<script src="js/site-nav.js?v=202612041711"></script>
+<script src="js/views.js?v=202612041745"></script>
+<script src="js/site-nav.js?v=202612041745"></script>
 <script src="js/welcome.js?v=202612031720"></script>
-<script src="js/app.js?v=202612041711"></script>
+<script src="js/app.js?v=202612041745"></script>
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <div class="top">
 <header>
@@ -157,11 +157,14 @@ input[type=range]{width:100%;accent-color:var(--up)}
       <select id="chPool" aria-label="Pool"></select>
       <div class="tvGrp" id="chTf" role="group" aria-label="Timeframe"><button data-tf="300">5m</button><button data-tf="900" class="on">15m</button><button data-tf="3600">1h</button><button data-tf="14400">4h</button><button data-tf="86400">1D</button></div>
       <div class="tvGrp" id="chTools" role="group" aria-label="Drawing tools"><button data-tool="none" class="on" title="Pointer">↖</button><button data-tool="trend" title="Trend line: click two points">╱ Trend</button><button data-tool="hline" title="Price level: click once">― Level</button><button data-tool="undo" title="Undo last drawing">↶</button><button data-tool="clear" title="Remove all drawings">✕</button></div>
+      <button class="tvBtn" id="chFit" type="button" title="Back to the newest prices at the normal zoom">⟲ Reset</button>
       <button class="tvBtn" id="chFlip" type="button" title="Show the price the other way round">⇄</button>
       <span class="tvInfo" id="chNote"></span>
     </div>
     <div class="tvLegend" id="chLegend"></div>
     <div id="chart" class="tvChart"></div>
+    <p class="small chHint deskOnly" style="margin:6px 4px 0;color:var(--mute)">Drag to move the chart. Hold Ctrl and scroll (or pinch) to zoom.</p>
+    <p class="small chHint phoneOnly" style="margin:6px 4px 0;color:var(--mute)">Swipe sideways to move the chart. Pinch to zoom.</p>
     <p class="small" id="chWarn" style="margin:6px 4px 0" hidden></p>
     </div>
     <div class="panel swapCell">
@@ -413,7 +416,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/poolabi.js?v=202612031800"></script>
 <script src="js/loopcore.js?v=1"></script>
 <script src="js/pools-config.js?v=202612040500"></script>
-<script src="js/terms-gate.js?v=202612041316"></script>
+<script src="js/terms-gate.js?v=202612041649"></script>
 <script src="js/rpc-failover.js?v=202612021930"></script>
 <script src="js/pool-discovery.js?v=202612030500"></script>
 <script src="js/prepared-upload.js?v=202612040130"></script>
@@ -421,13 +424,14 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/koinprice.js?v=202612041316"></script>
 <script src="js/pools.js?v=202612041316"></script>
 <script src="js/token-safety.js?v=202612031711"></script>
-<script src="js/swap.js?v=202612040300"></script>
-<script src="js/rebalance.js?v=202612040554"></script>
+<script src="js/swap.js?v=202612041711"></script>
+<script src="js/rebalance.js?v=202612041711"></script>
 <script src="js/baskets.js?v=202612040500"></script>
-<script src="js/dust.js?v=202612041530"></script>
+<script src="js/dust.js?v=202612041711"></script>
 <script src="js/official-tokens.js?v=202612041421"></script>
 <script src="js/eth-abi.js?v=202611301800"></script>
 <script src="js/eth-swap.js?v=202612040300"></script>
-<script src="js/pools-insights.js?v=202612041530"></script>
+<script src="js/chart-view.js?v=202612041700"></script>
+<script src="js/pools-insights.js?v=202612041700"></script>
 </body>
 </html>
