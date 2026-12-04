@@ -1,0 +1,44 @@
+syntax = "proto3";
+
+package votes;
+
+import "koinos/options.proto";
+
+message empty_object {}
+
+// 0 = no vote (take a vote back), 1 = thumbs up, 2 = thumbs down
+// An item id is 1 to 32 characters, each a-z, 0-9 or "-" (for example "lp-share-move").
+message vote_arguments {
+  bytes voter = 1 [(koinos.btype) = ADDRESS];
+  string item = 2;
+  uint32 choice = 3;
+}
+
+message get_vote_arguments {
+  bytes voter = 1 [(koinos.btype) = ADDRESS];
+  string item = 2;
+}
+
+message choice {
+  uint32 value = 1;
+}
+
+message tally {
+  string item = 1;
+  uint64 up = 2 [jstype = JS_STRING];
+  uint64 down = 3 [jstype = JS_STRING];
+}
+
+message items {
+  repeated string ids = 1;
+}
+
+message tallies {
+  repeated tally tallies = 1;
+}
+
+message vote_event {
+  bytes voter = 1 [(koinos.btype) = ADDRESS];
+  string item = 2;
+  uint32 choice = 3;
+}
