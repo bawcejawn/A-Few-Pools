@@ -95,7 +95,7 @@
   // tokens never used as a middle hop (config `routeAvoid`; the page test uses it for the local chain's KOIN, which has no approve)
   const AVOID = new Set(((window.POOLS_CONFIG_OVERRIDE || window.POOLS_CONFIG || {}).routeAvoid) || []);
   const middleOk = id => !!(TOK.get(id) && TOK.get(id).listed);
-  function paths(from, to, maxHops = 3) {
+  function paths(from, to, maxHops = 3, anyMiddle = false) {
     const g = adj(), out = [];
     const walk = (at, seen, hops) => {
       if (out.length > 400) return;
@@ -106,7 +106,7 @@
           if (nb === to) out.push({ hops: h });
           // a middle token's code runs inside the user's signed transaction: never route THROUGH an unlisted token
           // (one the user picked as "pay" or "get" is shown with its full address and a warning instead)
-          else if (h.length < maxHops && !AVOID.has(nb) && middleOk(nb)) walk(nb, new Set([...seen, nb]), h);
+          else if (h.length < maxHops && !AVOID.has(nb) && (anyMiddle || middleOk(nb))) walk(nb, new Set([...seen, nb]), h);
         }
       }
     };
@@ -438,6 +438,23 @@
       try { const c = custom().filter(x => x.id !== t.id); c.push({ id: t.id, sym: t.sym, name: t.name, dec: t.dec }); localStorage.setItem('afp-custom-tokens', JSON.stringify(c.slice(-30))); } catch (e) {}
       buildPools();
       return tok(t.id);
+    },
+    // why a sale has no route, in plain words (display only: it never changes a route or a transaction).
+    // 'none': no pool trades it; 'tiny': its only pools hold under $5, which routing skips; 'unlisted': it only connects
+    // through a token on no list, which we never route through; 'far': its pools don't reach the target in 3 hops;
+    // 'small': routes exist but the amount is so small it gets nothing back after pool fees.
+    whyNoRoute: (from, to, amt) => {
+      buildPools();
+      const kdx = (A().KDX_RAW || []).filter(p => [normId(p.token0.id), normId(p.token1.id)].includes(from));
+      const own = (A().pools || []).filter(p => { const T = A().T; return [T[p.A] && T[p.A].id, T[p.B] && T[p.B].id].includes(from); });
+      if (!kdx.length && !own.length) return { code: 'none', text: 'No pool trades this token, on KoinDX or A Few Pools.' };
+      if (!POOLS.some(p => p.t.includes(from))) return { code: 'tiny', text: `Its pools hold less than $${MIN_POOL_USD} in total, too little to trade, so they are skipped.` };
+      const ps = paths(from, to);
+      if (!ps.length) return paths(from, to, 3, true).length
+        ? { code: 'unlisted', text: 'It only connects through a token that is on no token list. For your safety we never route through one.' }
+        : { code: 'far', text: `Its pools don't connect to ${tok(to).sym} within 3 steps.` };
+      if (!ps.some(r => routeOut(r, amt) > 0n)) return { code: 'small', text: 'The amount is so small that it would get nothing back after pool fees.' };
+      return { code: 'other', text: 'No pool could price it just now. Try again in a minute.' };
     },
     isCustom: id => custom().some(x => x.id === id),
     safetyHtml: ids => safetyHtml(ids),
