@@ -23,6 +23,26 @@
   const addTok = t => { const id = normId(t.id); const cur = TOK.get(id); TOK.set(id, Object.assign({ listed: false }, cur || {}, t, { id })); return TOK.get(id); };
   // tokens pasted by address, remembered in this browser: only well-formed entries (a real address, sane decimals)
   const custom = () => { let l = []; try { l = JSON.parse(localStorage.getItem('afp-custom-tokens') || '[]'); } catch (e) {} return (Array.isArray(l) ? l : []).filter(t => t && typeof t.id === 'string' && /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(t.id) && Number.isInteger(+t.dec) && +t.dec >= 0 && +t.dec <= 18).map(t => ({ id: t.id, sym: String(t.sym || 'TOKEN').replace(/[^\w.-]/g, '').slice(0, 12) || 'TOKEN', name: String(t.name || '').slice(0, 40), dec: +t.dec })); };
+  // copycat / known-scam block (js/token-safety.js blockReason): the reason a token must never be traded, or null.
+  // Trusted names = official tokens and KoinDX's token list. Never blocked by name: those, plus the site's own pool
+  // tokens (listed: the owner created those pools). Pastes and tokens only seen in someone's KoinDX pool are checked.
+  const isOff = id => !!(window.OFFICIAL_TOKENS && typeof window.OFFICIAL_TOKENS.isOfficial === 'function' && window.OFFICIAL_TOKENS.isOfficial('koinos', id));
+  // the trusted names, rebuilt only when KoinDX's list grows (it is read in the route search and the picker)
+  let TRUSTED = null, TRUSTED_N = -1;
+  const trusted = () => {
+    if (!TRUSTED || TRUSTED_N !== KDX_LIST.size) { TRUSTED_N = KDX_LIST.size; TRUSTED = [...((window.OFFICIAL_TOKENS || {}).koinos || []).map(t => ({ sym: t.sym, id: normId(t.id) })), ...[...KDX_LIST].map(id => TOK.get(id)).filter(Boolean)]; }
+    return TRUSTED;
+  };
+  function blockedWhy(id) {
+    const S = window.AFPSafety, t = TOK.get(id) || { id, sym: '', listed: false };
+    // a listed token can only be blocked by the address list: no need for the name comparison
+    if (S && S.blockReason && (t.listed || isOff(id))) return S.blockReason({ sym: t.sym, id, official: isOff(id), listed: true }, []);
+    // no safety script means no block check: then nothing may be traded that is not on a list
+    if (!S || !S.blockReason) return t.listed || isOff(id) ? null : 'Blocked: the token safety check did not load. Reload the page.';
+    return S.blockReason({ sym: t.sym, id, official: isOff(id), listed: !!t.listed || isOff(id) }, trusted());
+  }
+  // the same check for a token looked up by address that is not in the list yet (a paste)
+  const blockFor = t => { const S = window.AFPSafety, id = normId(t.id); if (TOK.has(id)) return blockedWhy(id); if (!S || !S.blockReason) return isOff(id) ? null : 'Blocked: the token safety check did not load. Reload the page.'; return S.blockReason({ sym: t.sym, id, official: isOff(id), listed: isOff(id) }, trusted()); };
   // KoinDX's token list is requested as soon as this script loads, alongside KoinDX's pool list (not after it)
   const TOKLIST = (async () => (await (await fetch('https://tokens.koindx.com/mainnet.json')).json()).tokens || [])();
   TOKLIST.catch(() => {});
@@ -94,7 +114,7 @@
   }
   // tokens never used as a middle hop (config `routeAvoid`; the page test uses it for the local chain's KOIN, which has no approve)
   const AVOID = new Set(((window.POOLS_CONFIG_OVERRIDE || window.POOLS_CONFIG || {}).routeAvoid) || []);
-  const middleOk = id => !!(TOK.get(id) && TOK.get(id).listed);
+  const middleOk = id => !!(TOK.get(id) && TOK.get(id).listed) && !blockedWhy(id);
   function paths(from, to, maxHops = 3, anyMiddle = false) {
     const g = adj(), out = [];
     const walk = (at, seen, hops) => {
@@ -303,12 +323,12 @@
   // safety card (js/token-safety.js) for a pay/get token that is not on the official list. Display only: it never
   // changes the route, amounts, fee or transaction. Our own pools with no known price (usd fallback 1e6) don't count as depth.
   function safetyHtml(ids) {
-    const S = window.AFPSafety, isOff = id => !!(window.OFFICIAL_TOKENS && window.OFFICIAL_TOKENS.isOfficial('koinos', id));
+    const S = window.AFPSafety;
     if (!S) return '';
     return ids.filter(Boolean).filter((v, i, a) => a.indexOf(v) === i)
-      .map(id => S.card({ sym: tok(id).sym, id, official: isOff(id), listed: !!tok(id).listed }, POOLS.filter(p => p.t.includes(id) && !(p.venue === 'own' && p.usd === 1e6))))
+      .map(id => S.card({ sym: tok(id).sym, id, official: isOff(id), listed: !!tok(id).listed, blocked: blockedWhy(id) }, POOLS.filter(p => p.t.includes(id) && !(p.venue === 'own' && p.usd === 1e6))))
       .filter(Boolean)
-      .map(c => `<div class="safety ${c.level === 'danger' ? 'danger' : 'caution'}"><b>Check ${esc(c.sym)} before you trade</b><span class="addrS">${esc(c.id)}</span>
+      .map(c => `<div class="safety ${c.level === 'caution' ? 'caution' : 'danger'}"><b>${c.level === 'blocked' ? `${esc(c.sym)} is blocked` : `Check ${esc(c.sym)} before you trade`}</b><span class="addrS">${esc(c.id)}</span>
       <ul>${c.lines.map(l => `<li class="${l.bad ? 'down' : 'up'}">${esc(l.text)}</li>`).join('')}</ul></div>`).join('');
   }
   function renderSafety() {
@@ -347,7 +367,14 @@
   // k (the slippage factor) is always the user's own setting, never a caller's value: no caller can drop the minimums.
   // floor (rebalance): the least this leg may return in total, the "at least" the user confirmed before a re-price;
   // each route's minimum is raised to its share of it (never above what the route is quoted to give).
+  // every transaction builder goes through legOps: a blocked token anywhere in a route (pay, get, middle or the fee
+  // token) stops the whole transaction before anything is signed
+  function assertNotBlocked(r) {
+    const ids = [...(r.fee ? [r.fee.token] : []), ...r.parts.flatMap(p => p.route.hops.flatMap(h => [h.from, h.to]))];
+    for (const id of new Set(ids)) { const why = blockedWhy(id); if (why) throw new Error(`${tok(id).sym} (${id}): ${why}`); }
+  }
   async function legOps(r, base, { fee = true, floor = 0n } = {}) {
+    assertNotBlocked(r);
     const ops = [], leftovers = [];
     if (fee && r.fee) {
       // the fee: a plain transfer of 0.1% of what you pay, to the operator's bot wallet (KOIN stays KOIN; the bot
@@ -425,7 +452,7 @@
     },
     // the dust sweep's allow-list: a token on the official list or on KoinDX's own token list (not a pasted address,
     // not a token that only appears in someone's pool)
-    allowListed: id => !!(window.OFFICIAL_TOKENS && window.OFFICIAL_TOKENS.isOfficial('koinos', id)) || KDX_LIST.has(id),
+    allowListed: id => (isOff(id) || KDX_LIST.has(id)) && !blockedWhy(id),
     // a token the user pasted by address (Rebalance target): looked up on chain, kept as NOT listed, so the router
     // never passes through it (middleOk) and the page shows its safety card; remembered like the swap box's pastes
     addCustom: async id => {
@@ -434,6 +461,7 @@
       if (TOK.has(id)) return tok(id);
       const t = await A().lookupToken(id);
       if (!Number.isInteger(+t.dec) || +t.dec < 0 || +t.dec > 18) throw new Error(`${t.sym} reports ${t.dec} decimals, which no real token uses. It was not added.`);
+      { const why = blockFor(t); if (why) throw new Error(`${t.sym} was not added. ${why}`); }
       addTok({ id: t.id, sym: t.sym, name: t.name, dec: t.dec, listed: false });
       try { const c = custom().filter(x => x.id !== t.id); c.push({ id: t.id, sym: t.sym, name: t.name, dec: t.dec }); localStorage.setItem('afp-custom-tokens', JSON.stringify(c.slice(-30))); } catch (e) {}
       buildPools();
@@ -451,7 +479,7 @@
       if (!POOLS.some(p => p.t.includes(from))) return { code: 'tiny', text: `Its pools hold less than $${MIN_POOL_USD} in total, too little to trade, so they are skipped.` };
       const ps = paths(from, to);
       if (!ps.length) return paths(from, to, 3, true).length
-        ? { code: 'unlisted', text: 'It only connects through a token that is on no token list. For your safety we never route through one.' }
+        ? { code: 'unlisted', text: 'It only connects through a token that is on no token list (or is blocked as a copy or scam). For your safety we never route through one.' }
         : { code: 'far', text: `Its pools don't connect to ${tok(to).sym} within 3 steps.` };
       if (!ps.some(r => routeOut(r, amt) > 0n)) return { code: 'small', text: 'The amount is so small that it would get nothing back after pool fees.' };
       return { code: 'other', text: 'No pool could price it just now. Try again in a minute.' };
@@ -518,12 +546,12 @@
     const order = (a, b) => (rank(a) - rank(b)) || (b.listed - a.listed) || a.sym.localeCompare(b.sym);
     let html = '';
     if (pickMode === 'from') {
-      const list = [...TOK.values()].filter(t => t.id !== FROM && match(t)).sort(order);
+      const list = [...TOK.values()].filter(t => t.id !== FROM && match(t) && !blockedWhy(t.id)).sort(order);
       html = list.map(t => row(t)).join('');
     } else {
       const { direct, more } = reachable(FROM);
-      const d = [...direct].map(tok).filter(t => t.id !== FROM && match(t)).sort(order);
-      const m = [...more].map(tok).filter(t => match(t)).sort(order);
+      const d = [...direct].map(tok).filter(t => t.id !== FROM && match(t) && !blockedWhy(t.id)).sort(order);
+      const m = [...more].map(tok).filter(t => match(t) && !blockedWhy(t.id)).sort(order);
       if (d.length) html += `<div class="tpGroup">Paired directly with ${esc(tok(FROM).sym)}</div>` + d.map(t => row(t)).join('');
       if (m.length) html += `<div class="tpGroup">Through other tokens</div>` + m.map(t => row(t)).join('');
       if (!d.length && !m.length && !/^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(q)) html = `<p class="tpNote">No pool reaches ${esc(tok(FROM).sym)}${q ? ' with that name' : ''}.</p>`;
@@ -577,6 +605,7 @@
       if (b.dataset.paste) {
         A().guarded(async () => {
           const t = await A().lookupToken(b.dataset.paste);
+          { const why = blockFor(t); if (why) throw new Error(`${t.sym} was not added. ${why}`); }
           addTok({ id: t.id, sym: t.sym, name: t.name, dec: t.dec, listed: false });
           try { const c = custom().filter(x => x.id !== t.id); c.push({ id: t.id, sym: t.sym, name: t.name, dec: t.dec }); localStorage.setItem('afp-custom-tokens', JSON.stringify(c.slice(-30))); } catch (e) {}
           pick(t.id);
