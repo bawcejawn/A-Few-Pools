@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https://api.koinos.io https://api.koinosblocks.com; frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; upgrade-insecure-requests">
+<link rel="icon" type="image/svg+xml" href="img/favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
+<meta name="theme-color" content="#0c0e13">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Swap box for your site · A Few Pools</title>
+<meta name="description" content="Put a KOIN swap box on your own website: one line of code. Visitors see a price estimate and swap on A Few Pools with their own wallet.">
+<link rel="canonical" href="https://afewpools.com/swap-box.html">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="A Few Pools">
+<meta name="application-name" content="A Few Pools">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="A Few Pools">
+<meta property="og:title" content="Swap box for your site · A Few Pools">
+<meta property="og:description" content="Put a KOIN swap box on your own website: one line of code. Visitors see a price estimate and swap on A Few Pools with their own wallet.">
+<meta property="og:url" content="https://afewpools.com/swap-box.html">
+<meta property="og:image" content="https://afewpools.com/img/social-card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Swap box for your site · A Few Pools">
+<meta name="twitter:description" content="Put a KOIN swap box on your own website: one line of code. Visitors see a price estimate and swap on A Few Pools with their own wallet.">
+<meta name="twitter:image" content="https://afewpools.com/img/social-card.png">
+<link rel="stylesheet" href="css/base.css?v=202612040554">
+<style>
+.sb p,.sb li{line-height:1.6;font-size:16px}.sb ul,.sb ol{padding-left:22px}
+.sbGrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,380px);gap:22px;align-items:start}
+@media (max-width:760px){.sbGrid{grid-template-columns:1fr}}
+.sbForm label{display:block;font-size:15px;color:var(--mute);margin:10px 0 4px}
+.sbForm select,.sbForm input{font:inherit;font-size:16px;width:100%;max-width:260px;padding:8px 10px;border-radius:9px;border:1px solid var(--line);background:#0f1219;color:var(--ink)}
+.sbCode{width:100%;min-height:96px;font:14px/1.5 ui-monospace,Consolas,monospace;padding:10px;border-radius:9px;border:1px solid var(--line);background:#0f1219;color:var(--ink);resize:vertical}
+.sbPrev{width:100%;max-width:380px;height:420px;border:0;display:block}
+.sb .btn{display:inline-block;margin-top:8px;padding:8px 16px}
+</style>
+<link rel="stylesheet" href="css/theme.css?v=202612040554">
+<link rel="stylesheet" href="css/app.css?v=202612041630">
+</head>
+<body>
+<script src="js/site-nav.js?v=202612041715"></script>
+<script src="js/app.js?v=202612041715"></script>
+<div class="top"><header>
+  <h1>Swap box for your site<small>Let your visitors swap Koinos tokens right from your own page. One line of code, free.</small></h1>
+</header></div>
+
+<section class="sec sb"><div class="panel">
+  <h2>How it works</h2>
+  <ol>
+    <li>You paste one line of code (below) into your page. It shows a small swap box with a price estimate.</li>
+    <li>Your visitor picks the tokens and the amount, then presses <b>Swap on A Few Pools</b>.</li>
+    <li>A Few Pools opens in a new tab with everything filled in. The visitor connects their own wallet (Kondor, KOIN Vault or a phone wallet) and signs there.</li>
+  </ol>
+  <ul>
+    <li><b>Safe by design:</b> the box never asks for a wallet and can't sign anything, so your site never touches anyone's tokens.</li>
+    <li><b>Official tokens only:</b> KOIN, VHP, vETH, vUSDT, vUSDC and UP. Nobody can use the box to push a scam token.</li>
+    <li><b>Fees:</b> the same as swapping on A Few Pools directly, shown in full before the visitor signs.</li>
+  </ul>
+</div></section>
+
+<section class="sec sb"><div class="panel">
+  <h2>Make your code</h2>
+  <div class="sbGrid">
+    <div class="sbForm">
+      <label for="sbFrom">Starts with "You pay"</label><select id="sbFrom"></select>
+      <label for="sbTo">Starts with "You get"</label><select id="sbTo"></select>
+      <label for="sbAmt">Starting amount (optional)</label><input id="sbAmt" inputmode="decimal" autocomplete="off" placeholder="leave empty">
+      <label for="sbTheme">Look</label><select id="sbTheme"><option value="dark">Dark</option><option value="light">Light</option></select>
+      <label for="sbCode">Your code: copy it into your page</label>
+      <textarea id="sbCode" class="sbCode" readonly spellcheck="false"></textarea>
+      <button type="button" class="btn primary" id="sbCopy">Copy code</button> <span id="sbCopied" class="mute" aria-live="polite"></span>
+    </div>
+    <div><p class="mute" style="margin:0 0 6px">Preview</p><iframe id="sbPrev" class="sbPrev" title="Swap box preview" src="embed.html"></iframe></div>
+  </div>
+</div></section>
+<script src="js/official-tokens.js?v=202612041421"></script>
+<script src="js/embed.js?v=202612041715"></script>
+<script src="js/swap-box.js?v=202612041715"></script>
+</body>
+</html>
