@@ -14,7 +14,7 @@ const ES = load();
 // pages whose own text is translated (other pages only get the menu, footer and phone app bar)
 const PAGES = ['index.html', 'learn.html'];
 // every page that shows the menu loads the translator
-const ALL = ['index.html', 'learn.html', 'market.html', 'route.html', 'vhp.html', 'holders.html', 'tokens.html', 'terms.html', 'bot.html', 'explorer.html'];
+const ALL = fs.readdirSync(root).filter(f => f.endsWith('.html') && /src="js\/site-nav\.js/.test(read(f)));
 const keep = new Set(ES.keep);
 const has = s => Object.prototype.hasOwnProperty.call(ES.text, s) || keep.has(s) || ES.patterns.some(([en]) => new RegExp('^' + en.split(/\{\d\}/).map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\S+') + '$').test(s));
 

@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src https://api.koinos.io https://api.koinosblocks.com; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Swap on A Few Pools</title>
+<!-- The swap box other sites show in an iframe (code on swap-box.html). It never connects a wallet: the button opens
+     the real swap on afewpools.com in a new tab. Code: js/embed.js -->
+<style>
+@font-face{font-family:Inter;font-style:normal;font-weight:100 900;font-display:swap;src:url(css/fonts/inter-latin-wght.woff2) format("woff2")}
+:root{--bg:#0c0e13;--panel:#141720;--line:#2c323e;--ink:#f4f5f8;--mute:#c0c5d1;--brand:#7c5cff;--field:#0f1219}
+html[data-theme=light]{--bg:#ffffff;--panel:#f5f6fa;--line:#d5d9e2;--ink:#12141a;--mute:#4a5160;--field:#ffffff}
+*{box-sizing:border-box}
+html,body{margin:0;background:transparent}
+body{font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-feature-settings:"cv05","cv08","tnum";color:var(--ink);font-size:17px}
+.box{max-width:360px;margin:0 auto;padding:16px;background:var(--panel);border:1px solid var(--line);border-radius:14px}
+.head{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;font-weight:700;font-size:17px}
+.head small{font-weight:500;font-size:13px;color:var(--mute)}
+label{display:block;font-size:14px;color:var(--mute);margin:8px 0 4px}
+.row{display:flex;gap:8px}
+input,select{font:inherit;font-size:17px;color:var(--ink);background:var(--field);border:1px solid var(--line);border-radius:9px;padding:9px 10px;min-width:0}
+input{flex:1}
+select{width:110px;cursor:pointer}
+.out{flex:1;display:flex;align-items:center;padding:9px 10px;border:1px dashed var(--line);border-radius:9px;min-height:44px;font-weight:600}
+.flip{display:block;margin:8px auto 0;font:inherit;font-size:15px;background:none;border:1px solid var(--line);color:var(--ink);border-radius:999px;padding:3px 14px;cursor:pointer}
+.go{display:block;margin-top:14px;text-align:center;text-decoration:none;font-weight:700;font-size:17px;color:#fff;background:var(--brand);border-radius:10px;padding:12px}
+.go[aria-disabled=true]{opacity:.5;cursor:not-allowed}
+.note{margin:10px 0 0;font-size:13px;line-height:1.45;color:var(--mute)}
+</style>
+</head>
+<body>
+<div class="box" id="ebBox">
+  <div class="head"><span>Swap</span><small>by A Few Pools</small></div>
+  <label for="ebIn">You pay</label>
+  <div class="row"><input id="ebIn" inputmode="decimal" autocomplete="off" placeholder="0.0" maxlength="24"><select id="ebFrom" aria-label="Token you pay"></select></div>
+  <button type="button" class="flip" id="ebFlip" aria-label="Swap the two tokens">⇅</button>
+  <label for="ebTo">You get about</label>
+  <div class="row"><div class="out" aria-live="polite"><span id="ebOut"></span>&nbsp;<span id="ebOutSym"></span></div><select id="ebTo" aria-label="Token you get"></select></div>
+  <a class="go" id="ebGo" href="https://afewpools.com/" target="_blank" rel="noopener">Swap on A Few Pools ↗</a>
+  <p class="note" id="ebNote"></p>
+  <p class="note">Opens afewpools.com in a new tab. You connect your wallet and sign there, never inside this box. Official tokens only.</p>
+</div>
+<script src="js/official-tokens.js?v=202612041421"></script>
+<script src="js/koinprice.js?v=202612041316"></script>
+<script src="js/embed.js?v=202612041835"></script>
+</body>
+</html>

@@ -33,6 +33,8 @@ window.AFP_I18N.es = {
     'Ethereum swaps through Uniswap': 'Intercambios en Ethereum a través de Uniswap',
     'Disconnect Koinos wallet': 'Desconectar billetera Koinos',
     'Sweep dust': 'Limpiar restos',
+    'Swap box for your site': 'Caja de intercambio para tu sitio',
+    'Put a KOIN swap box on your own website': 'Pon una caja de intercambio de KOIN en tu propio sitio web',
     'Sell small leftover balances into one token': 'Vende los saldos pequeños que te sobran en un solo token',
     'Official tokens: check an address before you trade': 'Tokens oficiales: revisa una dirección antes de operar',
     'KOIN, VHP, mana and pools, explained simply': 'KOIN, VHP, maná y pools, explicados de forma simple',
