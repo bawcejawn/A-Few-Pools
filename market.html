@@ -33,6 +33,7 @@
 <style>
 .mnSum{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:15px;margin:0 0 12px}
 .mnT details summary{cursor:pointer}
+.kwOpen{display:inline-block;margin-left:4px;padding:1px 9px;border-radius:999px;border:1px solid var(--line);font-size:12px;text-decoration:none}
 .kwX{margin-top:4px;font-size:13px;max-width:60ch}.kwX summary{color:var(--mute)}.kwX div{padding:6px 0 2px}.kwX p{margin:4px 0;white-space:normal}.kwX ul{margin:4px 0;padding-left:18px;max-width:60ch}.kwX li{white-space:normal}.kwX code{font-size:12px}.mnT details p{margin:6px 0 0;font-size:13px;white-space:pre-wrap;max-width:70ch}
 .mnT{width:100%;border-collapse:collapse;font-size:14px}.mnT th,.mnT td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left}
 .buyBtn{display:inline-block;padding:2px 10px;border-radius:999px;background:var(--acc);color:#fff;font-size:12px;font-weight:600;text-decoration:none}
@@ -52,7 +53,7 @@
   <div class="mnSum" id="kwSum">Loading…</div>
 </div></section>
 
-<section class="sec"><div class="secHead"><h2>Contracts deployed and upgraded</h2><p>Every contract uploaded on Koinos this week, latest first. "New" is a contract's first upload; "Upgraded" replaces the code of a contract that already existed. Names in quotes were picked by the contract itself. Tap "What is this?" under a contract for a plain explanation.</p></div>
+<section class="sec"><div class="secHead"><h2>Contracts deployed and upgraded</h2><p>Every contract uploaded on Koinos this week, latest first. "New" is a contract's first upload; "Upgraded" replaces the code of a contract that already existed. Names in quotes were picked by the contract itself. Tap "What is this?" under a contract for a plain explanation, or Open to see what it does and its recent activity.</p></div>
 <div class="panel"><div class="wrapT"><table class="mnT"><thead><tr><th>When</th><th>Contract</th><th>What happened</th></tr></thead><tbody id="kwUp"></tbody></table></div></div></section>
 
 <section class="sec"><div class="secHead"><h2>Koinos Fund proposals</h2><p>Open and upcoming funding proposals in the Koinos Fund, most votes first. Tap a title to read it.</p></div>
@@ -69,6 +70,6 @@
 </div></section>
 
 <script src="js/official-tokens.js?v=202612040005"></script>
-<script src="js/market-note.js?v=202612040455"></script>
+<script src="js/market-note.js?v=202612040458"></script>
 </body>
 </html>

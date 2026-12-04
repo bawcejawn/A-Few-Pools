@@ -99,7 +99,7 @@ test('page: escaped, official-only swap links, loads the helper first, only the 
   assert.match(s, /esc\(r\.name\)/);
   assert.match(s, /esc\(p\.title \|\| 'Untitled'\)/);
   assert.match(s, /esc\(p\.desc \|\| ''\)/);
-  assert.match(s, /explorer\.html\?a=\$\{encodeURIComponent\(id\)\}/);
+  assert.match(s, /contract\.html\?a=\$\{encodeURIComponent\(id\)\}/);
   assert.match(s, /O\.isOfficial\('koinos', a\) \|\| !O\.isOfficial\('koinos', b\)/);
   assert.ok(!/innerHTML = [^;]*\$\{(?:u|r|p|e)\.(?:label|title|desc|id)\}/.test(s), 'chain text always goes through esc()');
   for (const id of ['kwSum', 'kwUp', 'kwFund', 'kwBusy', 'mnSum', 'mnRows']) assert.ok(h.includes(`id="${id}"`), id);

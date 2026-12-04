@@ -172,7 +172,8 @@ if (typeof document !== 'undefined' && document.getElementById('kwSum')) (() => 
   const month = s => new Date(s).toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
   const short = id => id.slice(0, 5) + '…' + id.slice(-4);
   // the explorer link carries only a checked address (letters and digits)
-  const who = (id, label) => `<a href="explorer.html?a=${encodeURIComponent(id)}">${label ? `<b>${esc(label)}</b> <span class="mute">${esc(short(id))}</span>` : esc(short(id))}</a>`;
+  const who = (id, label) => `<a href="contract.html?a=${encodeURIComponent(id)}">${label ? `<b>${esc(label)}</b> <span class="mute">${esc(short(id))}</span>` : esc(short(id))}</a>`
+    + ` <a class="kwOpen" href="contract.html?a=${encodeURIComponent(id)}">Open</a>`;
   const O = window.OFFICIAL_TOKENS;
   const KOIN = O ? O.koinos.find(t => t.sym === 'KOIN').id : '';
   const tid = x => (x === 'koin' ? KOIN : x === 'vhp' && O ? O.koinos.find(t => t.sym === 'VHP').id : x);
