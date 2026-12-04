@@ -5,12 +5,12 @@
   const LINKS = [
     ['index.html', 'Pools'],
     ['rebalance.html', 'Rebalance'],
-    ['baskets.html', 'Baskets'],
     ['dust.html', 'Sweep dust'],
     ['route.html', 'Best route'],
     ['vhp.html', 'VHP chart'],
   ];
   const MORE = [
+    ['baskets.html', 'Baskets', 'Ready-made mixes: find one, buy it in one go'],
     ['market.html', 'This week', 'New contracts, Koinos Fund votes, KoinDX trading'],
     ['bot.html', 'Bot', 'Live status: is it watching, and why it is not trading'],
     ['holders.html', 'Holders', 'Who holds each token'],
