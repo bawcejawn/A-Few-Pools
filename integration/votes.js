@@ -28,7 +28,9 @@ const E8 = 100000000n;
 
 let failures = 0;
 const check = (name, ok, detail) => { if (!ok) failures++; console.log(`${ok ? 'PASS' : 'FAIL'}  votes: ${name}${detail !== undefined ? '  ' + JSON.stringify(detail) : ''}`); };
-const expectFail = async (name, fn) => { try { await fn(); check(name, false, 'did not fail'); } catch (e) { check(name, true, String(e.message || e).slice(0, 140)); } };
+// re: what the failure must say (an authority refusal, not a timeout or a node hiccup)
+const expectFail = async (name, fn, re) => { try { await fn(); check(name, false, 'did not fail'); } catch (e) { const m = String(e.message || e); check(name, !re || re.test(m), m.slice(0, 140)); } };
+const REFUSED = /authoriz|authority|reverted|not authorized/i;
 const rcOf = async s => String(Math.floor(Number(await provider.getAccountRc(s.address)) * 0.9));
 const signerOf = w => { const s = Signer.fromWif(w); s.provider = provider; return s; };
 const send = async (s, ops, rc = '1000000000') => {
@@ -70,13 +72,13 @@ async function main() {
   const badFile = path.join(TMP, 'votes-bad-signed.json');
   fs.writeFileSync(badFile, JSON.stringify({ ...f, transaction: badTx }));
   const bad = await deployJs('send', badFile, D.rpc);
-  check('deploy.js send refuses an upload with a flag off', bad.code !== 0 && /Nothing was sent/.test(bad.out));
+  check('deploy.js send refuses an upload with a flag off', bad.code !== 0 && /operations are not exactly/.test(bad.out) && /Nothing was sent/.test(bad.out));
   const strangerTx = await Transaction.prepareTransaction({ header: { ...kondorTx.header }, operations: ft.operations });
   await bob.signTransaction(strangerTx);
   const strangerFile = path.join(TMP, 'votes-stranger-signed.json');
   fs.writeFileSync(strangerFile, JSON.stringify({ ...f, transaction: strangerTx }));
   const st = await deployJs('send', strangerFile, D.rpc);
-  check('deploy.js send refuses a file not signed by the owner', st.code !== 0 && /Nothing was sent/.test(st.out));
+  check('deploy.js send refuses a file not signed by the owner', st.code !== 0 && /no valid signature from the owner/.test(st.out) && /Nothing was sent/.test(st.out));
   const sent = await deployJs('send', signedFile, D.rpc);
   check('deploy.js send adds the contract key and sends it', sent.code === 0 && /Sent\./.test(sent.out), sent.out.slice(-200));
   const conf = await deployJs('confirm', signedFile, D.rpc);
@@ -101,7 +103,7 @@ async function main() {
   await vote(ann, 'base-tab', 0);
   t = await tallies(['base-tab']);
   check('a wallet takes its vote back', !Number(t[0].up || 0) && t[0].down === '1' && (await mine(ann, 'base-tab')) === 0, t);
-  await expectFail('nobody votes for another wallet', () => send(bob, [[C(bob).functions.vote, { voter: ann.address, item: 'base-tab', choice: 1 }]]));
+  await expectFail('nobody votes for another wallet', () => send(bob, [[C(bob).functions.vote, { voter: ann.address, item: 'base-tab', choice: 1 }]]), REFUSED);
   await expectFail('a bad item is refused', () => vote(ann, 'Base Tab', 1));
 
   // frozen: nobody can upload new code or act as the contract, not even with the contract key
@@ -117,8 +119,8 @@ async function main() {
     const r = await provider.sendTransaction(tx.transaction, true);
     await r.transaction.wait('byBlock', 60000);
     if (r.receipt && r.receipt.reverted) throw new Error('reverted');
-  });
-  await expectFail('the contract key cannot vote as the contract', () => send(key, [[C(key).functions.vote, { voter: key.address, item: 'base-tab', choice: 1 }]], '500000000'));
+  }, REFUSED);
+  await expectFail('the contract key cannot vote as the contract', () => send(key, [[C(key).functions.vote, { voter: key.address, item: 'base-tab', choice: 1 }]], '500000000'), REFUSED);
   t = await tallies(['base-tab']);
   check('totals unchanged after the refused tries', !Number(t[0].up || 0) && t[0].down === '1', t);
 

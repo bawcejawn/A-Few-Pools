@@ -71,7 +71,8 @@ jobs:
           node scripts/fix-stdin.cjs
           for i in 1 2 3; do npm run build < /dev/null && break; [ $i = 3 ] && exit 1; sleep 5; done
           npm test
-          git diff --exit-code -- build/release/votes.wasm || (echo "::warning::votes.wasm differs from the committed build"; exit 0)
+          # its code is frozen once uploaded, so the committed wasm must be exactly what this source builds
+          git diff --exit-code -- build/release/votes.wasm || (echo "::error::votes.wasm differs from the committed build"; exit 1)
   local-chain:
     # Full end-to-end test on a private Koinos chain in Docker: tokens, pool contract, liquidity, swaps, fees
     runs-on: ubuntu-latest
