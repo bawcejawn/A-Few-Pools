@@ -129,13 +129,47 @@
   };
   const REVIEWED = new Set(BASKETS.flatMap(b => b.mix.map(([e]) => e && e.reviewed === true ? e.id : null)).filter(Boolean));
   const readyRows = b => { const rows = b.mix.map(([e, pct]) => ({ to: basketId(e), pct: String(pct) })); return rows.every(r => r.to) ? rows : []; };
-  const allBaskets = () => [...BASKETS.map(b => ({ ...b, rows: readyRows(b) })).filter(b => b.rows.length),
-    ...mine().map((b, i) => ({ key: 'm' + i, name: b.name, mine: true, rows: b.mix.map(([id, pct]) => ({ to: id, pct: String(pct) })) }))];
-  function paintBaskets() {
-    const listed = new Set(E().tokens().filter(t => t.listed).map(t => t.id));
+  // Baskets from other places (js/baskets.js: sponsored Baskets and the ones saved in the wallet, read from the Baskets
+  // contract). Their tokens can be anything a wallet stored, so one is shown only when EVERY token is official or on
+  // KoinDX's list right now (AB-003): no pasted or reviewed exceptions for them.
+  const SOURCES = [];
+  const listedNow = () => new Set(E().tokens().filter(t => t.listed).map(t => t.id));
+  const outside = () => { const ok = listedNow(); return SOURCES.flatMap(f => { try { return f() || []; } catch (e) { return []; } })
+    .filter(b => b && /^[sw]\d+$/.test(b.key) && typeof b.name === 'string' && Array.isArray(b.rows) && b.rows.length && b.rows.length <= MAX_TARGETS
+      && b.rows.every(r => isOff(r.to) || ok.has(r.to)) && b.rows.reduce((t, r) => t + pctBps(r.pct), 0) === 10000); };
+  const allBaskets = () => [...BASKETS.map(b => ({ ...b, kind: 'ours', rows: readyRows(b) })).filter(b => b.rows.length),
+    ...outside(),
+    ...mine().map((b, i) => ({ key: 'm' + i, name: b.name, mine: true, kind: 'mine', rows: b.mix.map(([id, pct]) => ({ to: id, pct: String(pct) })) }))];
+  // browsing: with up to 100 sponsored Baskets plus your own, the grid shows 12 at a time with tabs, a search, a token
+  // filter and a sort. Nothing here sends anything: picking a Basket only fills the targets.
+  const BROWSE = { tab: 'all', q: '', tok: '', sort: 'default', shown: 12 };
+  const symOf = id => { const listed = listedNow();
     // a token that is neither official nor on a list is shown as "unlisted", never by a name it gave itself
-    const sym = id => (OFF().find(t => t.id === id) || {}).sym || (listed.has(id) ? tok(id).sym : (isPasted(id) || REVIEWED.has(id) ? tok(id).sym + ' (unlisted)' : 'unlisted ' + id.slice(0, 5) + '…'));
-    $('rbBaskets').innerHTML = allBaskets().map(b => `<div class="rbB"><button type="button" data-b="${b.key}"><b>${esc(b.name)}</b><small>${b.rows.map(r => `${esc(sym(r.to))} ${pctBps(r.pct) / 100}%`).join(' · ')}</small><small class="mute">${esc(b.mine ? 'Your Basket (saved in this browser)' : b.note)}</small></button>${b.mine ? `<button type="button" class="rbBDel" data-del="${b.key}" aria-label="Delete ${esc(b.name)}">×</button>` : ''}</div>`).join('');
+    return (OFF().find(t => t.id === id) || {}).sym || (listed.has(id) ? tok(id).sym : (isPasted(id) || REVIEWED.has(id) ? tok(id).sym + ' (unlisted)' : 'unlisted ' + id.slice(0, 5) + '…')); };
+  const shareOf = (b, id) => { const r = b.rows.find(x => x.to === id); return r ? pctBps(r.pct) : 0; };
+  function browse(list) {
+    const q = BROWSE.q.trim().toLowerCase();
+    let out = list.filter(b => BROWSE.tab === 'all' || b.kind === BROWSE.tab || (BROWSE.tab === 'mine' && b.kind === 'wallet'));
+    if (BROWSE.tok) out = out.filter(b => shareOf(b, BROWSE.tok) > 0);
+    if (q) out = out.filter(b => b.name.toLowerCase().includes(q) || b.rows.some(r => symOf(r.to).toLowerCase().includes(q)));
+    const by = { newest: (a, b) => (b.start || 0) - (a.start || 0), timeLeft: (a, b) => (b.end || 0) - (a.end || 0), fewest: (a, b) => a.rows.length - b.rows.length, share: (a, b) => shareOf(b, BROWSE.tok) - shareOf(a, BROWSE.tok) }[BROWSE.sort];
+    return by ? out.map((b, i) => [b, i]).sort((x, y) => by(x[0], y[0]) || x[1] - y[1]).map(x => x[0]) : out;
+  }
+  const NOTE = { mine: 'Your Basket (saved in this browser)', wallet: 'Your Basket (saved in your wallet)' };
+  function paintBaskets() {
+    const all = allBaskets(), list = browse(all), on = (document.querySelector('#rbBaskets button.on') || {}).dataset;
+    if ($('rbTokF')) {
+      const ids = [...new Set(all.flatMap(b => b.rows.map(r => r.to)))].sort((a, b) => symOf(a).localeCompare(symOf(b)));
+      if (BROWSE.tok && !ids.includes(BROWSE.tok)) BROWSE.tok = '';
+      $('rbTokF').innerHTML = '<option value="">Any token</option>' + ids.map(id => `<option value="${esc(id)}"${id === BROWSE.tok ? ' selected' : ''}>${esc(symOf(id))}</option>`).join('');
+      $('rbSortF').querySelector('[value=share]').disabled = !BROWSE.tok;
+      if (!BROWSE.tok && BROWSE.sort === 'share') { BROWSE.sort = 'default'; $('rbSortF').value = 'default'; }
+      document.querySelectorAll('#rbTabs button').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.tab === BROWSE.tab)));
+    }
+    const shown = list.slice(0, BROWSE.shown);
+    $('rbBaskets').innerHTML = shown.map(b => `<div class="rbB"><button type="button" data-b="${esc(b.key)}"${on && on.b === b.key ? ' class="on"' : ''}><b>${esc(b.name)}</b><small>${b.rows.map(r => `${esc(symOf(r.to))} ${pctBps(r.pct) / 100}%`).join(' · ')}</small><small class="mute">${esc(NOTE[b.kind] || b.note || '')}</small></button>${b.mine || b.onDelete ? `<button type="button" class="rbBDel" data-del="${esc(b.key)}" aria-label="Delete ${esc(b.name)}">×</button>` : ''}</div>`).join('')
+      || '<p class="status small">No Basket matches. Clear the search or pick another tab.</p>';
+    if ($('rbMoreB')) { $('rbMoreB').hidden = list.length <= BROWSE.shown; $('rbMoreB').textContent = `Show more (${list.length - shown.length} more)`; }
   }
   function useBasket(key) {
     const b = allBaskets().find(x => x.key === key); if (!b) return;
@@ -143,7 +177,7 @@
     const ok = new Set(E().tokens().filter(t => t.listed).map(t => t.id));
     // ...or that this user pasted themselves in this browser (shown with its safety card and the "I checked" tick)
     // ...or that a ready-made Basket names and we checked (REVIEWED, still with its safety card and tick)
-    ROWS = b.rows.filter(r => r.to && (isOff(r.to) || ok.has(r.to) || (b.mine && isPasted(r.to)) || (REVIEWED.has(r.to) && known(r.to)))).map(r => ({ ...r }));
+    ROWS = b.rows.filter(r => r.to && (isOff(r.to) || ok.has(r.to) || (b.kind === 'mine' && isPasted(r.to)) || (b.kind === 'ours' && REVIEWED.has(r.to) && known(r.to)))).map(r => ({ ...r }));
     document.querySelectorAll('#rbBaskets button[data-b]').forEach(x => x.classList.toggle('on', x.dataset.b === key));
     paintRows(); schedule();
     const gone = b.rows.length - ROWS.length;
@@ -366,6 +400,11 @@
     $('rbBal').textContent = b != null ? `Balance: ${fmtAmt(b, FROM)} ${tok(FROM).sym}` : '';
   }
   const CSS = `
+.rbBrowse{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
+.rbBrowse input,.rbBrowse select{font:inherit;padding:7px 9px;border-radius:8px;border:1px solid var(--line,#2c323e);background:#151820;color:var(--ink,#e8eaee);min-width:0}
+.rbBrowse input{flex:1 1 140px}.rbTabs{display:flex;gap:4px;flex-wrap:wrap}
+.rbTabs button{font:inherit;font-size:13px;padding:6px 10px;border-radius:999px;border:1px solid var(--line,#2c323e);background:none;color:var(--mute,#9aa3b2);cursor:pointer}
+.rbTabs button[aria-pressed=true]{color:var(--ink,#e8eaee);border-color:#566079;background:#1b2030}
 .rbBaskets{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin-bottom:14px}
 .rbBaskets button{font:inherit;text-align:left;padding:10px 12px;border-radius:10px;border:1px solid var(--line,#2c323e);background:#151820;color:var(--ink,#e8eaee);cursor:pointer;display:flex;flex-direction:column;gap:3px}
 .rbBaskets button:hover{border-color:#566079}.rbBaskets button.on{border-color:#3ecf8e;background:#13211b}
@@ -414,10 +453,22 @@
     paintBaskets(); basketsLater(0);
     $('rbBaskets').onclick = e => {
       const d = e.target.closest('button[data-del]');
-      if (d) { const i = +d.dataset.del.slice(1), list = mine(); list.splice(i, 1); saveMine(list); paintBaskets(); return; }
+      if (d) {
+        const x = allBaskets().find(b => b.key === d.dataset.del);
+        if (x && x.onDelete) return A().guarded(x.onDelete)();
+        if (/^m\d+$/.test(d.dataset.del)) { const i = +d.dataset.del.slice(1), list = mine(); list.splice(i, 1); saveMine(list); paintBaskets(); }
+        return;
+      }
       const b = e.target.closest('button[data-b]'); if (b) useBasket(b.dataset.b);
     };
     $('rbSave').onclick = saveCurrent;
+    if ($('rbTabs')) {
+      $('rbTabs').onclick = e => { const t = e.target.closest('button[data-tab]'); if (!t) return; BROWSE.tab = t.dataset.tab; BROWSE.shown = 12; paintBaskets(); };
+      $('rbQ').oninput = () => { BROWSE.q = $('rbQ').value.slice(0, 40); BROWSE.shown = 12; paintBaskets(); };
+      $('rbTokF').onchange = () => { BROWSE.tok = $('rbTokF').value; BROWSE.shown = 12; if (BROWSE.tok) { BROWSE.sort = 'share'; $('rbSortF').value = 'share'; } paintBaskets(); };
+      $('rbSortF').onchange = () => { BROWSE.sort = $('rbSortF').value; paintBaskets(); };
+      $('rbMoreB').onclick = () => { BROWSE.shown += 12; paintBaskets(); };
+    }
     $('rbAddrGo').onclick = A().guarded(addAddress);
     $('rbAddr').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('rbAddrGo').click(); } };
     $('rbShare').onclick = copyShare;
@@ -449,8 +500,16 @@
     if (shared) { ROWS = shared; paintRows(); schedule(); say('Mix from a shared link. Check it, then enter your amount. Nothing is sent until you confirm.'); }
     else useBasket('balanced');
   }
+  // for js/baskets.js: add a source of Baskets, repaint, and read the current mix (to save or sponsor it)
+  window.AFPRebalance = {
+    addSource: f => { if (typeof f === 'function') SOURCES.push(f); if ($('rbBaskets') && window.AFPSwapEngine && A() && A().KDX_DONE) paintBaskets(); },
+    repaint: () => { if ($('rbBaskets') && window.AFPSwapEngine && A() && A().KDX_DONE) paintBaskets(); },
+    mix: () => ROWS.map(r => ({ to: r.to, bps: pctBps(r.pct) })),
+    problems: () => problems(), name: () => ($('rbName').value || '').trim().slice(0, 40), say: t => say(t),
+    tradable: id => isOff(id) || listedNow().has(id), symOf: id => symOf(id),
+  };
   const clearBasket = () => document.querySelectorAll('#rbBaskets button[data-b]').forEach(x => x.classList.remove('on'));
   // test hooks only (AB-039: never on the live site)
-  if (window.AFP_TEST === true) window.AFPRebalanceTest = { BASKETS, manaFor, pctBps, batchesOf: plan => batches(plan), set: (from, rows) => { FROM = from; ROWS = rows; }, legsFor: a => legsFor(a), problems: () => problems(), go: () => go(), paintSafety: () => paintSafety(), label: id => label(id), addAddress: () => addAddress(), options: (s, o) => options(s, o), parseShare, shareLink, mine, useBasket: k => useBasket(k), saveCurrent: () => saveCurrent(), drift: () => drift(), validMix, driftTable, rows: () => ROWS, readyRows, balanceRest, typePct, setLock, splitEven, restClick };
+  if (window.AFP_TEST === true) window.AFPRebalanceTest = { BASKETS, BROWSE, browse, allBaskets: () => allBaskets(), paintBaskets: () => paintBaskets(), manaFor, pctBps, batchesOf: plan => batches(plan), set: (from, rows) => { FROM = from; ROWS = rows; }, legsFor: a => legsFor(a), problems: () => problems(), go: () => go(), paintSafety: () => paintSafety(), label: id => label(id), addAddress: () => addAddress(), options: (s, o) => options(s, o), parseShare, shareLink, mine, useBasket: k => useBasket(k), saveCurrent: () => saveCurrent(), drift: () => drift(), validMix, driftTable, rows: () => ROWS, readyRows, balanceRest, typePct, setLock, splitEven, restClick };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();

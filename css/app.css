@@ -15,6 +15,8 @@
 .appMore a,.appInstall{display:flex;align-items:center;gap:14px;padding:12px;border-radius:14px;color:var(--ink);text-decoration:none;min-height:56px;border:0;background:none;font:inherit;text-align:left;width:100%;cursor:pointer}
 .appMore a:active,.appMore a:hover,.appInstall:hover{background:#1e2333}
 .appMore a[aria-current=page]{background:#231f3d}
+.appMore a[data-owner]{display:none}
+html[data-owner] .appMore a[data-owner]{display:flex}
 .appMore svg,.appInstall svg{flex:none;color:var(--acc)}
 .appMore b,.appInstall b{display:block;font-size:16.5px;font-weight:600}
 .appMore small,.appInstall small{display:block;font-size:13.5px;color:var(--mute);line-height:1.35}

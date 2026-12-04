@@ -21,6 +21,7 @@
   const PERIPHERY = '17e1q6Fh5RgnuA8K7v4KvXXH4k9qHgsT5s'; // KoinDX router
   const periphery = new Contract({ id: PERIPHERY, abi: PERIPHERY_ABI, provider });
   const plainAbis = JSON.parse(JSON.stringify(Object.assign({ [CONTRACT || 'none']: POOL_ABI, '17e1q6Fh5RgnuA8K7v4KvXXH4k9qHgsT5s': PERIPHERY_ABI }, ...CFG.tokens.map(t => ({ [t.id]: TOKEN_ABI })))));
+  if (CFG.baskets && window.BASKETS_ABI) plainAbis[CFG.baskets] = JSON.parse(JSON.stringify(window.BASKETS_ABI)); // so the wallet can show Baskets calls
 
   const W = { address: null, bal: {}, mana: 0, busy: false };
   let POOLS = [], OWNER = null, KOIN_USD = 0;
@@ -1215,6 +1216,8 @@
     $('hoAccept').onclick = guarded(doAcceptOwner);
     $('upSend').onclick = () => { $('upFile').value = ''; $('upFile').click(); };
     $('upFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(doSendPrepared)(f); };
+    // the one-time Baskets setup is done once js/pools-config.js names the live contract: hide its button
+    $('bkSetup').hidden = !!CFG.baskets;
     $('bkSend').onclick = () => { $('bkFile').value = ''; $('bkFile').click(); };
     $('bkFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(doSendBaskets)(f); };
     $('feeBody').onclick = e => { const b = e.target.closest('[data-claim]'); if (b) guarded(doClaim)(b.dataset.claim); };
