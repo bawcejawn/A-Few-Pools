@@ -32,7 +32,6 @@
     search: svg('<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>'),
     rebalance: svg('<path d="M12 3a9 9 0 1 0 9 9h-9z"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15z"/>'),
     week: svg('<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>'),
-    code: svg('<path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14"/>'),
     install: svg('<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"/><path d="M5 19h14"/>'),
   };
 
@@ -62,7 +61,6 @@
     ['./#lookup', 'Check an address', 'Any wallet\'s liquidity in our pools, no wallet needed', I.liquidity],
     ['explorer.html', 'Explorer', 'Look up any address: balances and history', I.search],
     ['market.html', 'This week', 'New contracts, Koinos Fund votes, KoinDX trading', I.week],
-    ['contract.html', 'Contract viewer', 'What any contract does, in plain words', I.code],
     ['bot.html', 'Bot', 'Live status: is it watching, and why it is not trading', I.bot],
     ['terms.html', 'Terms', 'Terms of use and risks', I.doc],
     // shown only while the owner wallet is connected (html[data-owner], set by js/site-nav.js)
