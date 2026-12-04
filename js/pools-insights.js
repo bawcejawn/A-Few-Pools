@@ -249,18 +249,31 @@
       timeScale: { borderColor: '#252a37', timeVisible: true, secondsVisible: false, rightOffset: 4, barSpacing: 10, minBarSpacing: 4 },
       crosshair: { mode: LightweightCharts.CrosshairMode.Normal, vertLine: { color: '#5f6680', labelBackgroundColor: '#7c5cff' }, horzLine: { color: '#5f6680', labelBackgroundColor: '#7c5cff' } },
       autoSize: true,
+      // a finger moving up or down over the chart scrolls the page; sideways moves the chart, two fingers zoom it
+      handleScroll: { vertTouchDrag: false },
       // your local time (the library defaults to UTC)
       localization: { timeFormatter: t => new Date(t * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) },
     });
     chart.applyOptions({ timeScale: { tickMarkFormatter: dayTick } });
-    candles = chart.addCandlestickSeries({ upColor: '#2fd08a', downColor: '#ff5d6c', borderVisible: false, wickUpColor: '#2fd08a', wickDownColor: '#ff5d6c', priceFormat: { type: 'price', precision: 8, minMove: 0.00000001 } });
+    // the price axis never zooms into a flat line (see js/chart-view.js)
+    const span = { autoscaleInfoProvider: orig => { const r = orig(); return r && r.priceRange ? { ...r, priceRange: CV().minSpan(r.priceRange) } : r; } };
+    candles = chart.addCandlestickSeries({ ...span, upColor: '#2fd08a', downColor: '#ff5d6c', borderVisible: false, wickUpColor: '#2fd08a', wickDownColor: '#ff5d6c', priceFormat: { type: 'price', precision: 8, minMove: 0.00000001 } });
     // a thin line through the closes, so quiet hours (no trades, flat candles) still read as a steady price
-    priceLine = chart.addLineSeries({ color: 'rgba(155,135,255,.55)', lineWidth: 1, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false });
+    priceLine = chart.addLineSeries({ ...span, color: 'rgba(155,135,255,.55)', lineWidth: 1, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false });
     volume = chart.addHistogramSeries({ priceScaleId: 'vol', priceFormat: { type: 'volume' }, color: '#2a3145', lastValueVisible: false, priceLineVisible: false });
     chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } });
     chart.subscribeCrosshairMove(param => legend(param));
     chart.subscribeClick(param => onClick(param));
+    // a plain mouse wheel scrolls the page past the chart instead of zooming it; Ctrl + wheel or a pinch zooms
+    $('chart').addEventListener('wheel', e => { if (CV().wheelForPage(e)) e.stopPropagation(); }, { capture: true });
   }
+  const CV = () => window.ChartView;
+  // the opening view: the newest 90 candles, price axis back on automatic
+  function homeView(n) {
+    chart.priceScale('right').applyOptions({ autoScale: true });
+    if (n > 90) chart.timeScale().setVisibleLogicalRange({ from: n - 90, to: n + 3 }); else chart.timeScale().fitContent();
+  }
+  let SHAPE = { n: 0, first: 0 };
   let LAST = null, SHOWN = null;
   // The library puts its day marks at midnight UTC, which is evening in the Americas: a plain date there named the
   // wrong day (7 PM Dec 2 showed as "Dec 2" right before Dec 3's morning). Off local midnight, show the time too.
@@ -373,12 +386,15 @@
       }
       data = filled;
     }
+    // keep the zoom and place you chose when the minute's refresh redraws the candles (js/chart-view.js)
+    const view = drawn ? chart.timeScale().getVisibleLogicalRange() : null, shape = { n: data.length, first: data.length ? data[0].time : 0 };
     candles.setData(data.map(({ time, open, high, low, close }) => ({ time, open, high, low, close })));
     priceLine.setData(data.map(c => ({ time: c.time, value: c.close })));
     volume.setData(data.map(c => ({ time: c.time, value: c.vol, color: c.close >= c.open ? 'rgba(47,208,138,.35)' : 'rgba(255,93,108,.35)' })));
     LAST = data.length ? data[data.length - 1] : null; legend(null);
-    if (!drawn) { const n = data.length; if (n > 90) chart.timeScale().setVisibleLogicalRange({ from: n - 90, to: n + 3 }); else chart.timeScale().fitContent(); }
-    drawn = true;
+    const next = view && CV().nextView(view, SHAPE, shape, tf);
+    if (!drawn) homeView(data.length); else if (next) chart.timeScale().setVisibleLogicalRange(next);
+    SHAPE = shape; drawn = true;
     loadDrawings(); paintDrawings();
     const last = LAST ? LAST.close : 0;
     NOTE = data.length ? `1 ${base} = ${fmt(last, last < 1 ? 8 : 4)} ${quote}` : 'No trades in this pool yet.';
@@ -400,6 +416,7 @@
     go();
     $('lkForm') && $('lkForm').addEventListener('submit', e => { e.preventDefault(); runLookup(); });
     $('chPool') && ($('chPool').onchange = () => { userPicked = true; drawn = false; renderChart(); });
+    $('chFit') && ($('chFit').onclick = () => { if (chart) homeView(SHAPE.n); });
     $('chFlip') && ($('chFlip').onclick = () => { invert = !invert; drawn = false; renderChart(); });
     for (const b of document.querySelectorAll('#chTf button')) b.onclick = () => { tf = +b.dataset.tf; for (const x of document.querySelectorAll('#chTf button')) x.classList.toggle('on', x === b); drawn = false; renderChart(); };
     for (const b of document.querySelectorAll('#chTools button')) b.onclick = () => {
