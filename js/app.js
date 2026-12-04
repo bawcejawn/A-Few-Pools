@@ -4,7 +4,7 @@
 (() => {
   const here = (location.pathname.split('/').pop() || 'index.html').toLowerCase();
   // the home page's Rebalance view (js/views.js) is its own page: the phone tab bar links leave it for the Pools view
-  const onHome = (here === 'index.html' || here === '') && window.AFP_VIEW !== 'rebalance' && window.AFP_VIEW !== 'owner';
+  const onHome = (here === 'index.html' || here === '') && window.AFP_VIEW !== 'rebalance' && window.AFP_VIEW !== 'owner' && window.AFP_VIEW !== 'dust';
   const mq = q => (window.matchMedia ? window.matchMedia(q) : { matches: false });
   const phone = mq('(max-width: 760px)');
   const standalone = () => mq('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -32,6 +32,8 @@
     search: svg('<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>'),
     rebalance: svg('<path d="M12 3a9 9 0 1 0 9 9h-9z"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15z"/>'),
     week: svg('<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>'),
+    dust: svg('<path d="M14 4 9.5 12.5"/><path d="M6.5 12.5h6l1.5 7.5H5z"/><path d="M17 15h3M18 18.5h2.5M16.5 11.5h2"/>'),
+    book: svg('<path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v16H5.5A1.5 1.5 0 0 1 4 18.5z"/><path d="M20 5.5A1.5 1.5 0 0 0 18.5 4H13v16h5.5a1.5 1.5 0 0 0 1.5-1.5z"/>'),
     install: svg('<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"/><path d="M5 19h14"/>'),
   };
 
@@ -53,15 +55,18 @@
     + `<button type="button" data-tab="more" aria-haspopup="dialog" aria-expanded="false">${I.more}<span>More</span></button>`;
 
   // ---------- "More" sheet ----------
+  // the same pages, in the same order, as the top menu (js/site-nav.js): money pages first, then its "More" menu
   const MORE = [
     ['rebalance.html', 'Rebalance', 'One token into a Basket of up to 10', I.rebalance],
+    ['dust.html', 'Sweep dust', 'Sell small leftover balances into one token', I.dust],
     ['vhp.html', 'VHP chart', 'Buy VHP for less than burning', I.chart],
-    ['holders.html', 'Holders', 'Who holds each token', I.people],
-    ['tokens.html', 'Official tokens', 'Check an address before you trade', I.coin],
-    ['./#lookup', 'Check an address', 'Any wallet\'s liquidity in our pools, no wallet needed', I.liquidity],
-    ['explorer.html', 'Explorer', 'Look up any address: balances and history', I.search],
     ['market.html', 'This week', 'New contracts, Koinos Fund votes, KoinDX trading', I.week],
     ['bot.html', 'Bot', 'Live status: is it watching, and why it is not trading', I.bot],
+    ['holders.html', 'Holders', 'Who holds each token', I.people],
+    ['tokens.html', 'Official tokens', 'Check an address before you trade', I.coin],
+    ['explorer.html', 'Explorer', 'Look up any address: balances and history', I.search],
+    ['./#lookup', 'Check an address', 'Any wallet\'s liquidity in our pools, no wallet needed', I.liquidity],
+    ['learn.html', 'Learn', 'KOIN, VHP, mana and pools, explained simply', I.book],
     ['swap-box.html', 'Swap box for your site', 'Put a KOIN swap box on your own website', I.trade],
     ['terms.html', 'Terms', 'Terms of use and risks', I.doc],
     // shown only while the owner wallet is connected (html[data-owner], set by js/site-nav.js)
@@ -73,7 +78,7 @@
     <div class="appSheetBox" role="dialog" aria-modal="true" aria-label="More">
       <div class="appGrab" aria-hidden="true"></div>
       <button type="button" class="appInstall" hidden>${I.install}<span><b>Install the app</b><small>One tap. No app store.</small></span></button>
-      <div class="appMore">${MORE.map(([h, t, d, ic, own]) => `<a href="${h}"${own ? ' data-owner' : ''}${h === here || (h === 'rebalance.html' && window.AFP_VIEW === 'rebalance') || (h === 'owner.html' && window.AFP_VIEW === 'owner') ? ' aria-current="page"' : ''}>${ic}<span><b>${t}</b><small>${d}</small></span></a>`).join('')}</div>
+      <div class="appMore">${MORE.map(([h, t, d, ic, own]) => `<a href="${h}"${own ? ' data-owner' : ''}${h === here || (h === 'rebalance.html' && window.AFP_VIEW === 'rebalance') || (h === 'dust.html' && window.AFP_VIEW === 'dust') || (h === 'owner.html' && window.AFP_VIEW === 'owner') ? ' aria-current="page"' : ''}>${ic}<span><b>${t}</b><small>${d}</small></span></a>`).join('')}</div>
       <button type="button" class="appClose" data-close>Close</button>
     </div>`;
 
