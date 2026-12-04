@@ -99,7 +99,7 @@ test('page: escaped, official-only swap links, loads the helper first, only the 
   assert.match(s, /esc\(r\.name\)/);
   assert.match(s, /esc\(p\.title \|\| 'Untitled'\)/);
   assert.match(s, /esc\(p\.desc \|\| ''\)/);
-  assert.match(s, /contract\.html\?a=\$\{encodeURIComponent\(id\)\}/);
+  assert.ok(!/contract\.html|kwOpen|Try it/.test(s + h), 'no contract viewer, Open or Try it buttons (Carl 2026-12-04)');
   assert.match(s, /O\.isOfficial\('koinos', a\) \|\| !O\.isOfficial\('koinos', b\)/);
   assert.ok(!/innerHTML = [^;]*\$\{(?:u|r|p|e)\.(?:label|title|desc|id)\}/.test(s), 'chain text always goes through esc()');
   for (const id of ['kwSum', 'kwUp', 'kwFund', 'kwBusy', 'mnSum', 'mnRows']) assert.ok(h.includes(`id="${id}"`), id);
@@ -152,12 +152,16 @@ test('contract explainer: trust only from our own lists; a contract\'s claims ab
   assert.ok(w.uploads.find(u => u.id === A1).about.warnings.some(x => /its own code decides/.test(x)));
 });
 
-test('page: explainer text is escaped and opens on tap (no inline script)', () => {
+test('page: the contracts list is look-only: a name, a pill and one short escaped line, no links (Carl 2026-12-04)', () => {
   const s = src('js/market-note.js'), h = src('market.html');
-  for (const k of ['a.what', 'a.safe', 'a.how', 'x', 'n']) assert.ok(s.includes(`esc(${k})`), 'esc(' + k + ')');
-  assert.match(s, /<details class="kwX"><summary><span class="lv \$\{cls\}">\$\{word\}<\/span>/);
-  for (const k of ['a.brief', 'c.t']) assert.ok(s.includes(`esc(${k})`), 'esc(' + k + ')');
+  assert.match(s, /<div class="kwLine">\$\{esc\(u\.about\.line\)\}<\/div>/);
+  assert.match(s, /const who = \(id, label\) => \(label \? `<b>\$\{esc\(label\)\}<\/b>/);
+  assert.ok(!/<details class="kwX"/.test(s), 'no long explainer cards');
+  assert.match(h, /never send tokens to, or sign anything for, a contract you don't know/);
   assert.ok(!/\son[a-z]+=/i.test(h.replace(/<script[\s\S]*?<\/script>/g, '')), 'no inline handlers');
+  const L = M.explain({ id: '1G8dvbYJuL6zmUwKe5DdqvuNyVHFhAhawM' }, { labels: {}, info: { '1G8dvbYJuL6zmUwKe5DdqvuNyVHFhAhawM': { pkg: 'club', n: 2, methods: [] } } }, null).line;
+  assert.strictEqual(L, 'An app. Not checked by us.');
+  assert.strictEqual(M.explain({ id: '1A5BmMqV5jN5zBrdkhQumAfDZBzXLPBeN9' }, { labels: {} }, null).line, 'Unknown. Not checked by us.');
 });
 
 test('a contract with no name yet falls back to the app name in its code (quoted, checked)', () => {
@@ -278,4 +282,10 @@ test('Knode Games contracts: known and checked with their names, never "Ours" (C
   // only these addresses: another contract from the same wallet is not marked
   assert.strictEqual(M.explain({ id: '1G8dvbYJuL6zmUwKe5DdqvuNyVHFhAhawM', by: '1635QUrBNDp7WqmFkRvrkGwjJXTtFvH717' }, { labels: {} }, ours).level, 'unknown');
   for (const id of Object.keys(M.KNODE)) assert.ok(/^[1-9A-HJ-NP-Za-km-z]{33,34}$/.test(id), id);
+});
+
+test('phone app: This week keeps its slot in the More sheet; the removed contract viewer has none', () => {
+  const a = src('js/app.js');
+  assert.match(a, /\['market\.html', 'This week', '[^']+', I\.week\]/);
+  assert.ok(!a.includes('contract.html'));
 });

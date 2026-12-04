@@ -121,9 +121,9 @@ html.appLock,html.appLock body{overflow:hidden}
   /* Pools page: one screen at a time */
   body[data-view] .tradeGrid{display:block}
   body[data-view] .tradeGrid>.panel{margin:0 0 14px}
-  body[data-view=trade] :is(#stats,#list,#positions,#acts,.liqCell,.chartCell,.ownerCell,header){display:none!important}
+  body[data-view=trade] :is(#stats,#list,#positions,#lookup,#acts,.liqCell,.chartCell,.ownerCell,header){display:none!important}
   body[data-view=liquidity] :is(#stats,#list,#acts,.swapCell,.chartCell,header){display:none!important}
-  body[data-view=pools] :is(#positions,.swapCell,.liqCell,.ownerCell,.wallet){display:none!important}
+  body[data-view=pools] :is(#positions,#lookup,.swapCell,.liqCell,.ownerCell,.wallet){display:none!important}
   body[data-view=trade] #trade,body[data-view=liquidity] #trade{padding-top:8px}
   body[data-view=trade] .foot,body[data-view=liquidity] .foot{display:none}
   body[data-view=liquidity] #positions{padding-top:4px}

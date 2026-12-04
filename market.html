@@ -34,19 +34,20 @@
 .mnSum{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:15px;margin:0 0 12px}
 .mnT details summary{cursor:pointer}
 #kwFund td{white-space:normal}#kwFund td:first-child{min-width:130px;overflow-wrap:anywhere}table:has(#kwFund) th{white-space:normal}
-.kwOpen,.kwVote{display:inline-block;margin-left:4px;padding:1px 9px;border-radius:999px;border:1px solid var(--line);font-size:13px;text-decoration:none}
-.kwX{margin-top:6px;font-size:14.5px;line-height:1.5;max-width:64ch}.kwX summary{color:var(--ink);cursor:pointer;white-space:normal}.kwX div{padding:6px 0 2px}.kwX p{margin:4px 0;white-space:normal}.kwX ul{margin:4px 0;padding-left:18px;max-width:60ch}.kwX li{white-space:normal}.kwX code{font-size:13.5px}.mnT details p{margin:6px 0 0;font-size:14.5px;white-space:pre-wrap;max-width:70ch}
+.kwVote{display:inline-block;margin-left:4px;padding:1px 9px;border-radius:999px;border:1px solid var(--line);font-size:13px;text-decoration:none}
+#kwUp td{white-space:normal}#kwUp td:nth-child(2){overflow-wrap:anywhere;min-width:150px}
+.kwLine{color:var(--mute);font-size:14px;margin-top:2px;white-space:normal}.mnT details p{margin:6px 0 0;font-size:14.5px;white-space:pre-wrap;max-width:70ch}
 .mnT{width:100%;border-collapse:collapse;font-size:15px}.mnT th,.mnT td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left}
 .buyBtn{display:inline-block;padding:2px 10px;border-radius:999px;background:var(--acc);color:#fff;font-size:13.5px;font-weight:600;text-decoration:none}
 @media(max-width:600px){.mnT .hideS{display:none}}
-.lv{display:inline-block;padding:1px 8px;border-radius:999px;font-size:13px;font-weight:600;border:1px solid var(--line);vertical-align:1px}.lvOurs{color:#0f1115;background:var(--up);border-color:var(--up)}.lvList{color:var(--up);border-color:var(--up)}.lvKnown{color:var(--ink)}.lvNone{color:var(--mute)}.kwCk{list-style:none;padding-left:0;margin:4px 0}.kwCk li{margin:4px 0;white-space:normal}.kwCk li span{display:inline-block;width:1.1em;font-weight:700}.ckOk span{color:var(--up)}.ckBad span{color:var(--down)}.ckMid span{color:var(--mute)}.kwBrief{color:var(--ink)}.kwMore{color:var(--acc);text-decoration:underline;text-underline-offset:2px}
+.lv{display:inline-block;padding:1px 8px;border-radius:999px;font-size:13px;font-weight:600;border:1px solid var(--line);vertical-align:1px}.lvOurs{color:#0f1115;background:var(--up);border-color:var(--up)}.lvList{color:var(--up);border-color:var(--up)}.lvKnown{color:var(--ink)}.lvNone{color:var(--mute)}
 </style>
 <link rel="stylesheet" href="css/theme.css?v=202612040554">
-<link rel="stylesheet" href="css/app.css?v=202612040554">
+<link rel="stylesheet" href="css/app.css?v=202612041630">
 </head>
 <body>
-<script src="js/site-nav.js?v=202612041617"></script>
-<script src="js/app.js?v=202612041617"></script>
+<script src="js/site-nav.js?v=202612041700"></script>
+<script src="js/app.js?v=202612041700"></script>
 <div class="top"><header>
   <h1>This week on Koinos<small>What happened on the whole Koinos chain in the last 7 days, read straight from the chain once a day.</small></h1>
 </header></div>
@@ -55,7 +56,7 @@
   <div class="mnSum" id="kwSum">Loading…</div>
 </div></section>
 
-<section class="sec"><div class="secHead"><h2>Contracts deployed and upgraded</h2><p>Every contract uploaded on Koinos this week, latest first. "New" is a contract's first upload; "Upgraded" replaces the code of a contract that already existed. Names in quotes were picked by the contract itself. Tap "What is this?" under a contract for a plain explanation, or Open to see what it does and its recent activity.</p></div>
+<section class="sec"><div class="secHead"><h2>Contracts deployed and upgraded</h2><p>New and upgraded contracts on Koinos this week, latest first, with a short note on what each one is. Names in quotes were picked by the contract itself. Anyone can put a contract on Koinos and we have not checked most of these, so this list is only to look at: never send tokens to, or sign anything for, a contract you don't know.</p></div>
 <div class="panel"><div class="wrapT"><table class="mnT"><thead><tr><th>When</th><th>Contract</th><th>What happened</th></tr></thead><tbody id="kwUp"></tbody></table></div></div></section>
 
 <section class="sec"><div class="secHead"><h2>Koinos Fund proposals</h2><p>How it works: KOIN and VHP holders put a share of their balance (5% steps) behind the proposals they like. There is no yes or no vote and no minimum. At noon UTC on the last day of each month the fund pays proposals in order of votes, each its full monthly ask, until that payout's budget runs out (at most twice what came into the fund since the last payout). Votes last six payouts. Tap a title to read it, or Vote to open it on the Koinos Fund System site (kfs.koinscan.com), where you vote with your own wallet. <span id="kwFundBudget"></span></p></div>
@@ -73,6 +74,6 @@
 
 <script src="js/pools-config.js?v=202612040500"></script>
 <script src="js/official-tokens.js?v=202612041421"></script>
-<script src="js/market-note.js?v=202612041415"></script>
+<script src="js/market-note.js?v=202612041455"></script>
 </body>
 </html>

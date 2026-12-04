@@ -19,7 +19,6 @@ The top of the repo looks busy because the website is served straight from it: e
 | `market.html` | This week on Koinos: weekly KoinDX volume and trades per pair from the stats branch snapshots. Code: `js/market-note.js` |
 | `tokens.html` | Official token and contract addresses, checked on-chain in the browser. Code: `js/official-tokens.js` |
 | `explorer.html` | Look up any Koinos address: balances and history |
-| `contract.html` | Contract viewer: what a Koinos contract does, read-only (functions, look-ups, recent activity) |
 | `holders.html` | Token holders list |
 | `bot.html` | Bot status dashboard (pause controls only for the owner, after a Kondor sign-in) |
 | `terms.html` | Terms of Use; users must agree before connecting a wallet (`js/terms-gate.js`) |
