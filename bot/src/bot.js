@@ -1018,14 +1018,16 @@ class Bot {
       if (!r || typeof r.token !== 'string' || !/^[1-9A-HJ-NP-Za-km-z]{25,40}$/.test(r.token)) continue;
       if (r.kind === 'agg-rebook') { done.add(r.token); continue; }
       if (r.kind !== 'agg-drop' || typeof r.why !== 'string' || !/ for a day$/.test(r.why) || !/^\d{1,40}$/.test(String(r.amount || ''))) continue;
-      if (r.token === ADDR.KOIN || r.token === ADDR.VHP || keep.has(r.token) || poolTokens.has(r.token)) continue;
+      if (r.token === ADDR.KOIN || r.token === ADDR.VHP || keep.has(r.token) || poolTokens.has(r.token) || (this.cfg.loops.allowTokens || []).includes(r.token)) continue;
       back.set(r.token, (back.get(r.token) || 0n) + BigInt(r.amount));
     }
     let all = true;
     for (const [token, sum] of back) {
       if (done.has(token)) continue;
-      const have = await this.chain.balance(token, this.address);
-      const v = sum < have ? sum : have;
+      // only with room in the list: rebooking never pushes out another pile
+      if (!a.owed[token] && Object.keys(a.owed).length >= AGG_MAX_TOKENS) { all = false; continue; }
+      const free = await this.chain.balance(token, this.address) - BigInt(a.owed[token] || 0); // not counted twice
+      const v = sum < free ? sum : free;
       if (v <= 0n) { this.record({ kind: 'agg-rebook', token, amount: '0' }); continue; }
       if (!this.aggOwe(token, v)) { all = false; continue; }
       this.saveAgg(); // owed saved before the ledger line: a crash in between can't book it twice (it is in owed already)
@@ -1042,29 +1044,33 @@ class Bot {
   //    payer to the bot;
   //  - that token's OWN token.transfer_event (source = the token, so no other contract can fake it) says the same
   //    from, to and amount: the amount booked is what the token itself reports it moved.
-  // At most one fee per transaction (the website puts exactly one in a swap).
-  async aggFeeOf(t, me, swapIds, listed) {
-    if (!t || !t.receipt || !t.transaction || t.receipt.reverted) return null;
+  // At most one fee per token per transaction, and at most AGG_FEES_PER_TX tokens (the website sends one transfer per
+  // fee token: a rebalance or dust sweep can pay in a few, e.g. UP before the swaps and KOIN after them).
+  async aggFeesOf(t, me, swapIds, listed) {
+    if (!t || !t.receipt || !t.transaction || t.receipt.reverted) return [];
     const payer = t.transaction.header && t.transaction.header.payer;
-    if (!payer || payer === me || t.receipt.payer !== payer) return null;
+    if (!payer || payer === me || t.receipt.payer !== payer) return [];
     const ops = (t.transaction.operations || []).map(o => o.call_contract).filter(Boolean);
-    if (!ops.some(c => swapIds.has(c.contract_id))) return null;
+    if (!ops.some(c => swapIds.has(c.contract_id))) return [];
     const events = (t.receipt.events || []).filter(e => e && e.name === 'token.transfer_event');
+    const out = [], seen = new Set();
     for (const c of ops) {
+      if (out.length >= AGG_FEES_PER_TX) break;
       if (Number(c.entry_point) !== TRANSFER_EP) continue;
       const token = c.contract_id;
-      if (!this.aggTrusted(token, listed)) continue;
+      if (seen.has(token) || !this.aggTrusted(token, listed)) continue;
       const arg = await strictToken(c.args, 'transfer_arguments');
       if (!arg || arg.from !== payer || arg.to !== me) continue;
       const value = BigInt(arg.value || 0); if (value <= 0n) continue;
       for (const e of events) {
         if (e.source !== token) continue;
         const ev = await strictToken(e.data, 'transfer_event');
-        if (ev && ev.from === payer && ev.to === me && BigInt(ev.value || 0) === value) return { token, value, tx: t.transaction.id };
+        if (ev && ev.from === payer && ev.to === me && BigInt(ev.value || 0) === value) { out.push({ token, value, tx: t.transaction.id }); seen.add(token); break; }
       }
     }
-    return null;
+    return out;
   }
+  async aggFeeOf(t, me, swapIds, listed) { return (await this.aggFeesOf(t, me, swapIds, listed))[0] || null; }
   // a non-KOIN fee waits in `owed` until it is converted. When the list is full, the oldest entry already found to
   // be worth less than the conversion minimum makes room, or else the one longest without any price, so dust or
   // unpriceable tokens can never lock out a real fee.
@@ -1115,11 +1121,11 @@ class Bot {
       const got = new Map();
       for (const v of vals) {
         a.seq = Number(v.seq_num) + 1;
-        const fee = await this.aggFeeOf(v.trx, me, swapIds, listed);
-        if (!fee) continue;
-        const g = got.get(fee.token) || { amount: 0n, n: 0, txs: [] };
-        g.amount += fee.value; g.n++; if (g.txs.length < 5) g.txs.push(fee.tx);
-        got.set(fee.token, g);
+        for (const fee of await this.aggFeesOf(v.trx, me, swapIds, listed)) {
+          const g = got.get(fee.token) || { amount: 0n, n: 0, txs: [] };
+          g.amount += fee.value; g.n++; if (g.txs.length < 5) g.txs.push(fee.tx);
+          got.set(fee.token, g);
+        }
       }
       for (const [token, g] of got) {
         const toPool = token !== ADDR.KOIN && token !== ADDR.VHP && poolTokens.has(token);
@@ -1524,6 +1530,7 @@ function readKey(cfg) {
 
 // protobuf fields of an event's data (base64), and base58 for address bytes
 const TRANSFER_EP = 0x27f576ca; // token.transfer
+const AGG_FEES_PER_TX = 6;       // most fee transfers (different tokens) booked from one transaction
 const AGG_MAX_TOKENS = 20;        // most different fee tokens waiting at once
 const AGG_UNPRICED_DAYS = 7;    // a fee token with no price at all for this long stops being tracked
 const REINVEST_MIN_KOIN = 20; // default fees.reinvestMinKoin: one liquidity add must be worth this much (mana)

@@ -172,3 +172,25 @@ test('the sale step itself never sells a kept token, even if one is still listed
   await bot.aggConvert();
   assert.strictEqual(chain.sent.length, 0);
 });
+
+test('a dust sweep that pays UP before its swaps and KOIN after them: both fees are booked', async () => {
+  const both = { transaction: { id: '0xboth', header: { payer: USER }, operations: [xfer(UP, pb(USER, BOT, 7n * E8)), swap, xfer(ADDR.KOIN, pb(USER, BOT, 2n * E8))] },
+    receipt: { payer: USER, events: [ev(UP, pb(USER, BOT, 7n * E8)), ev(ADDR.KOIN, pb(USER, BOT, 2n * E8))] } };
+  const { bot } = makeBot(h(both));
+  await bot.aggScan();
+  assert.strictEqual(bot.agg.kept[UP], String(7n * E8));
+  assert.strictEqual(bot.agg.koin, String(2n * E8));
+});
+
+test('rebook never pushes out a waiting pile, and does not count fees already waiting twice', async () => {
+  const old = [{ kind: 'agg-drop', token: X, amount: String(900000n * E8), why: 'worth under 20 KOIN for a day' }];
+  const full = makeBot([], {}, old);
+  for (let i = 0; i < 20; i++) { const t = utils.encodeBase58(new Uint8Array(25).fill(60 + i)); full.bot.agg.owed[t] = '1'; full.bot.agg.small[t] = Date.now(); }
+  await full.bot.aggScan();
+  assert.strictEqual(full.bot.agg.owed[X], undefined); assert.strictEqual(Object.keys(full.bot.agg.owed).length, 20, 'nothing pushed out');
+  assert.strictEqual(full.ledger().filter(r => r.kind === 'agg-drop').length, 1);
+  const part = makeBot([], {}, old);
+  part.bot.agg.owed[X] = String(30000n * E8);
+  await part.bot.aggScan();
+  assert.strictEqual(part.bot.agg.owed[X], String(100000n * E8), 'wallet 100000: 30000 already waiting + 70000 rebooked');
+});

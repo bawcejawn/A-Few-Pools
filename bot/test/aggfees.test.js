@@ -102,13 +102,21 @@ test('inverse: transfer to someone else, from someone other than the payer, by t
   assert.deepStrictEqual(bot.agg.owed, {});
 });
 
-test('one fee per transaction: several real transfers to the bot in one transaction book only the first', async () => {
+test('one fee per token per transaction: a second transfer of the same token is not booked; another token is (the site sends one per fee token)', async () => {
   const ops = [xfer(ADDR.KOIN, pb(USER, BOT, 1n * E8)), xfer(ADDR.KOIN, pb(USER, BOT, 3n * E8)), xfer(X, pb(USER, BOT, 50n * E8)), swap];
   const { bot, ledger } = makeBot(h(tx(USER, ops, [ev(ADDR.KOIN, pb(USER, BOT, 1n * E8)), ev(ADDR.KOIN, pb(USER, BOT, 3n * E8)), ev(X, pb(USER, BOT, 50n * E8))])));
   await bot.aggScan();
   assert.strictEqual(bot.agg.koin, String(1n * E8));
-  assert.strictEqual(bot.agg.owed[X], undefined);
-  assert.strictEqual(ledger().filter(r => r.kind === 'agg-fee').length, 1);
+  assert.strictEqual(bot.agg.owed[X], String(50n * E8));
+  assert.strictEqual(ledger().filter(r => r.kind === 'agg-fee').length, 2);
+});
+
+test('at most 6 fee tokens are booked from one transaction', async () => {
+  const toks = Array.from({ length: 8 }, (_, i) => utils.encodeBase58(new Uint8Array(25).fill(150 + i)));
+  const { bot } = makeBot(h(tx(USER, [...toks.map(t => xfer(t, pb(USER, BOT, E8))), swap], toks.map(t => ev(t, pb(USER, BOT, E8))))));
+  bot._fetchListed = async () => new Set(toks);
+  await bot.aggScan();
+  assert.strictEqual(Object.keys(bot.agg.owed).length, 6);
 });
 
 test('many fees of one token in one page of history make one ledger line, not one per fee', async () => {

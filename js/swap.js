@@ -289,7 +289,7 @@
       const routes = r.parts.length > 1
         ? r.parts.map(p => `<div>${Math.round(Number(p.amt) / Number(r.amt) * 100)}% · ${routeLabel(p.route)}</div>`).join('')
         : routeLabel(r.parts[0].route);
-      const gain = r.split && r.single ? ` <span class="up">(split: +${A().fmt((Number(r.out) / Number(r.single) - 1) * 100, 2)}% vs one route)</span>` : '';
+      const gain = r.split && r.single ? ` <span class="up">(split: +${A().fmt((Number(r.gross || r.out) / Number(r.single) - 1) * 100, 2)}% vs one route)</span>` : '';
       const feeLine = r.fee
         ? `<span>Aggregator fee</span><b>0.1% · ${fmtAmt(r.fee.feeIn, r.fee.token)} ${esc(tok(r.fee.token).sym)}${r.fee.token !== KOIN && r.fee.koin ? ` <span class="mute">(≈ ${fmtAmt(r.fee.koin, KOIN)} KOIN)</span>` : ''}</b>`
         : `<span>Aggregator fee</span><b class="up">Waived: route uses A Few Pools (pool fees above still apply)</b>`;
