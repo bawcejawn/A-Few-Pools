@@ -1060,13 +1060,14 @@
     if (W.busy) throw new Error('Another transaction is still in progress.');
     if (!(window.TermsGate && await window.TermsGate.beforeSend())) throw new Error('You need to agree to the Terms of Use before sending a transaction.');
     W.busy = true; renderAll();
+    let rcNow = null; // KOIN of mana read just before signing (for the plain mana messages)
     try {
       let id;
       if (viaKV(W.address)) {
         id = await kvSend(ops, label); // KOIN Vault checks mana and builds, signs and submits the transaction itself
       } else {
-        const rc = Number(await provider.getAccountRc(W.address));
-        if (rc < 5e7) throw new Error('Not enough mana to send a transaction. Mana comes from the KOIN in this wallet and recharges over time.');
+        const rc = Number(await provider.getAccountRc(W.address)); rcNow = rc / 1e8;
+        if (rc < 5e7) throw new Error(window.AFPManaMsg ? AFPManaMsg.low({ mana: rcNow, need: opts.manaNeed }) : 'Not enough mana to send a transaction.');
         const tx = await Transaction.prepareTransaction({ header: { rc_limit: String(Math.min(rc, opts.rcMax > 5e8 ? Math.min(opts.rcMax, 30e8) : 5e8)), payer: W.address }, operations: ops }, provider, W.address);
         const wcMode = viaWC(W.address);
         toast(wcMode ? 'Check your phone wallet to review and sign.' : 'Check the Kondor popup to review and sign.', 'info', 8000);
@@ -1089,6 +1090,10 @@
     } catch (e) {
       const msg = String(e && e.message || e);
       if (/reject|denied|cancel/i.test(msg)) throw new Error('You rejected the transaction in your wallet. Nothing was sent.');
+      // node mana errors (busy for ~5 minutes after a send, too little mana, KOIN locked as mana) in plain words.
+      // KOIN Vault may pay the mana from its sponsor, so no wallet mana number is quoted there.
+      const plain = window.AFPManaMsg && AFPManaMsg.explain(e, { mana: rcNow != null ? rcNow : viaKV(W.address) ? null : W.mana, need: opts.manaNeed, keep: MANA_KEEP });
+      if (plain) throw new Error(plain);
       throw e;
     } finally { W.busy = false; renderAll(); }
   }
