@@ -114,7 +114,7 @@ test('contract explainer: trust only from our own lists; a contract\'s claims ab
   const up = (id, extra = {}) => ({ id, isNew: true, upgrades: 0, flags: null, ...extra });
   const data = {
     labels: {
-      [A1]: { l: 'A Few Pools pool', kind: 'known', src: 'ours' },
+      [A1]: { l: 'A Few Pools pool', kind: 'known', src: 'ours-pool' },
       [A2]: { l: 'KOIN', kind: 'known', src: 'official' },
       [A3]: { l: 'KOIN', kind: 'token' }, // a fake "KOIN" token
       [PV]: { l: 'fogata', kind: 'app' },

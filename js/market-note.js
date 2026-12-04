@@ -105,7 +105,7 @@
     const pkg = String((info && info.pkg) || (lab.kind === 'app' ? name : ''));
     const token = !!(info && info.token);
     let level = 'unknown', what, safe = UNKNOWN, how;
-    if (src === 'ours' && /pool$/i.test(name)) {
+    if (src === 'ours-pool') {
       level = 'ours';
       what = 'The A Few Pools pool contract. It holds the liquidity in our pools and does the swaps on this site.';
       safe = 'Ours. This is the contract this site runs on.';
