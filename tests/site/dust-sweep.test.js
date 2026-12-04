@@ -197,7 +197,7 @@ test('send flow: balances are read again at send time, and an emptied token is l
 
 test('dust is wired on the Rebalance view only, and the hooks stay test-only', () => {
   const html = src('index.html'), views = src('js/views.js'), d = src('js/dust.js');
-  assert.match(html, /<section class="sec" id="dust">/);
+  assert.match(html, /<section class="sec" id="dust"( data-i18n-skip)?>/);
   assert.match(html, /<script src="js\/dust\.js\?v=\d+"><\/script>/);
   assert.ok(html.indexOf('js/dust.js') > html.indexOf('js/swap.js'), 'dust.js loads after the engine');
   assert.match(views, /html\[data-view=pools\] #dust\{display:none!important\}/);

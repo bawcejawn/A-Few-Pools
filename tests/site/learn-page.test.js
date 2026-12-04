@@ -33,5 +33,5 @@ test('links go to real pages and anchors; swap links use official tokens', () =>
 
 test('only the shared menu scripts', () => {
   const scripts = [...html.matchAll(/<script src="([^"?]+)/g)].map(m => m[1]);
-  assert.deepStrictEqual(scripts, ['js/site-nav.js', 'js/app.js']);
+  assert.deepStrictEqual(scripts, ['js/i18n-es.js', 'js/i18n.js', 'js/site-nav.js', 'js/app.js']);
 });

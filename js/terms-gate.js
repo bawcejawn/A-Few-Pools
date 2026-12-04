@@ -29,7 +29,7 @@
       const back = document.createElement('div');
       back.className = 'tg-back';
       back.setAttribute('role', 'dialog'); back.setAttribute('aria-modal', 'true'); back.setAttribute('aria-labelledby', 'tg-title');
-      back.innerHTML = `<div class="tg-box">
+      back.innerHTML = `<div class="tg-box" translate="no">
         <h2 id="tg-title">Before you connect</h2>
         <p>This website is only an access point to public smart contracts on the Koinos blockchain. By continuing you confirm that:</p>
         <ul>

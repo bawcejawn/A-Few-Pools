@@ -79,6 +79,7 @@
       <div class="appGrab" aria-hidden="true"></div>
       <button type="button" class="appInstall" hidden>${I.install}<span><b>Install the app</b><small>One tap. No app store.</small></span></button>
       <div class="appMore">${MORE.map(([h, t, d, ic, own]) => `<a href="${h}"${own ? ' data-owner' : ''}${h === here || (h === 'rebalance.html' && window.AFP_VIEW === 'rebalance') || (h === 'dust.html' && window.AFP_VIEW === 'dust') || (h === 'owner.html' && window.AFP_VIEW === 'owner') ? ' aria-current="page"' : ''}>${ic}<span><b>${t}</b><small>${d}</small></span></a>`).join('')}</div>
+      ${window.AFP_LANGS ? `<div class="appLang" translate="no" role="group" aria-label="Language / Idioma">${Object.entries(window.AFP_LANGS).map(([k, t]) => `<button type="button" data-lang="${k}"${k === window.AFP_LANG ? ' aria-pressed="true"' : ' aria-pressed="false"'}>${t}</button>`).join('')}</div>` : ''}
       <button type="button" class="appClose" data-close>Close</button>
     </div>`;
 
@@ -90,6 +91,7 @@
   };
   bar.querySelector('[data-tab=more]').onclick = () => openSheet(sheet.hidden);
   sheet.addEventListener('click', e => { if (e.target.closest('[data-close], .appMore a')) openSheet(false); });
+  sheet.addEventListener('click', e => { const b = e.target.closest('[data-lang]'); if (b && window.AFP_setLang && b.dataset.lang !== window.AFP_LANG) window.AFP_setLang(b.dataset.lang); });
   addEventListener('keydown', e => { if (e.key === 'Escape' && !sheet.hidden) openSheet(false); });
 
   // ---------- install ----------
