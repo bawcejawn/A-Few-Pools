@@ -179,7 +179,7 @@ test('a blank contract name is retried the next day, never cached when time ran 
   st = await K.updateKoinosWeek({ rpc, state: st, now: T0 + 3600e3 });
   assert.strictEqual(metaCalls, 2, 'not asked again within a day');
   st = await K.updateKoinosWeek({ rpc, state: st, now: T0 + 25 * 3600e3 });
-  assert.strictEqual(metaCalls, 3, 'the name is asked again the next day (the card only after a new upload)');
+  assert.strictEqual(metaCalls, 4, 'the next day both the blank name and the empty card are read again');
   const st2 = K.emptyState(); st2.cursor = 1000;
   const out = await K.updateKoinosWeek({ rpc: fakeNode({ lib: 1100, uploads: { 1050: { id: C3, tx: 'up3' } }, slowReadMs: 30 }).rpc, state: st2, now: T0, budgetMs: 100 });
   assert.ok(!(C3 in out.labels) || out.labels[C3].l, 'no blank cached after running out of time');
@@ -202,6 +202,26 @@ test('contract cards: upload flags, what each uploaded contract offers, and wher
   st.uploads = st.uploads.filter(u => u.id === C3);
   st = await K.updateKoinosWeek({ rpc: fakeNode({ lib: 1110 }).rpc, state: st, now: T0 + 1000 });
   assert.ok(!st.info[C2], 'card data dropped with its uploads');
+});
+
+test('a contract taken off our lists loses its trusted name on the next run; an empty card read is not kept', async () => {
+  const K = await load();
+  let st = K.emptyState(); st.cursor = 1000;
+  st = await K.updateKoinosWeek({ rpc: fakeNode({ lib: 1100, uploads: { 1050: { id: C2, tx: 'up2' } } }).rpc, state: st, known: { [C2]: { l: 'Trusted', src: 'official' } }, now: T0 });
+  assert.strictEqual(st.labels[C2].src, 'official');
+  st = await K.updateKoinosWeek({ rpc: fakeNode({ lib: 1110 }).rpc, state: st, known: {}, now: T0 + 1000 });
+  assert.ok(!st.labels[C2] || st.labels[C2].kind !== 'known', 'no longer trusted');
+  const node = fakeNode({ lib: 1100, uploads: { 1050: { id: C3, tx: 'up3' } } });
+  const rpc = async (m, p) => (m === 'contract_meta_store.get_contract_meta' ? {} : node.rpc(m, p));
+  let s2 = K.emptyState(); s2.cursor = 1000;
+  s2 = await K.updateKoinosWeek({ rpc, state: s2, now: T0 });
+  assert.ok(!s2.info[C3], 'no meta: nothing cached, read again next run');
+});
+
+test('KoinDX pairs are "known" only when both tokens are on our official list, named from our list', () => {
+  const ps = fs.readFileSync(path.join(ROOT, 'scripts', 'pool-stats.mjs'), 'utf8');
+  assert.match(ps, /if \(offSym\.has\(p\.t0\) && offSym\.has\(p\.t1\)\) known\[p\.id\] = \{ l: `KoinDX \$\{offSym\.get\(p\.t0\)\}\/\$\{offSym\.get\(p\.t1\)\} pool`, src: 'koindx' \}/);
+  assert.ok(!/p\.s0|p\.s1/.test(ps.slice(ps.indexOf('This week on Koinos'))), 'token-chosen symbols never become a trusted name');
 });
 
 test('wired into the existing daily job only (no new workflow), read-only node calls', () => {

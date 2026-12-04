@@ -118,12 +118,12 @@
     } else if (src === 'official') {
       level = 'listed';
       what = `${name}: on our official list of Koinos tokens and contracts.`;
-      safe = 'On our official list: we checked this address against the project\'s own sources. That means it is the real one, not that it is risk-free.';
+      safe = 'On our official list, which we took from the project\'s own published addresses. That means it is the real one, not that it is risk-free.';
       how = token ? 'Hold or send it with a Koinos wallet (Kondor or My Koinos Wallet), or swap it on our home page.' : 'Use it through its own project\'s website.';
     } else if (src === 'koindx') {
       level = 'known';
-      what = `A KoinDX trading pool (${name}).`;
-      safe = 'Made by KoinDX, a known Koinos exchange. The tokens inside a pool can still be anything, so check both tokens.';
+      what = `A KoinDX trading pool (${name}). Both of its tokens are on our official list.`;
+      safe = 'A pool on KoinDX, a known Koinos exchange, between two tokens on our official list. Pools can still lose value when prices move.';
       how = 'Trade through KoinDX, or compare prices on our Best route page.';
     } else if (src === 'fund') {
       level = 'known';
@@ -131,8 +131,8 @@
       safe = 'A known community contract that holds the Koinos Fund\'s proposals and votes.';
       how = 'Vote through the Koinos Fund\'s own website.';
     } else if (pkg === 'fogata') {
-      what = 'A Fogata mining pool. People put their VHP together to produce Koinos blocks and share the KOIN rewards.';
-      how = 'Join through the pool\'s own website. Check its fee and who runs it first.';
+      what = 'It calls itself a Fogata mining pool (a pool where people put their VHP together to produce Koinos blocks and share the KOIN rewards). Any contract can claim that name.';
+      how = 'Only join through a pool website you already know and trust. Check its fee and who runs it first.';
     } else if (token) {
       what = `A token${name ? ` that calls itself "${name}"` : ''}.`;
       how = 'You can hold or send it with a Koinos wallet. Before buying, check our Tokens page and whether it has a real pool with liquidity. Never trust the name alone: anyone can make a token called KOIN.';
@@ -146,7 +146,8 @@
     const warnings = [];
     if (u.isNew && !src) warnings.push('Brand new this week, so it has no track record.');
     if (u.upgrades) warnings.push(`Its code changed ${u.upgrades === 1 ? 'once' : u.upgrades + ' times'} this week. Something that was fine before may work differently now.`);
-    if (u.flags && u.flags.up) warnings.push('It can approve its own code upgrades, so whoever controls it can change what it does at any time.');
+    // On Koinos any contract's code can be replaced: by its own address key, or, with this flag, by whatever its own code allows
+    warnings.push(u.flags && u.flags.up ? 'Its code can be replaced; its own code decides who may do that.' : 'Whoever controls this contract can replace its code.');
     const ms = (info && Array.isArray(info.methods) ? info.methods : []).filter(m => m && typeof m.n === 'string' && /^[A-Za-z_][A-Za-z0-9_]{0,47}$/.test(m.n));
     return { level, what, safe, how, warnings, writes: ms.filter(m => !m.ro).map(m => m.n), reads: ms.filter(m => m.ro).length, total: info ? +info.n || ms.length : 0 };
   }

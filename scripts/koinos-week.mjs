@@ -220,14 +220,19 @@ export async function updateKoinosWeek({ rpc, state, known = {}, now = Date.now(
   let looked = 0;
   for (const id of want) { if (looked++ >= 60 || !left()) break; try { await label(rpc, state, known, id, now, left); } catch (e) { /* label() swallows misses; a throw here is unexpected */ } }
   for (const [id, v] of Object.entries(known)) if (want.has(id)) { const k = kn(v); state.labels[id] = { l: k.l, kind: 'known', src: k.src, at: new Date(now).toISOString() }; }
+  // taken off our lists (e.g. a token we no longer trust): forget the trusted name at once
+  for (const [id, v] of Object.entries(state.labels)) if (v && v.kind === 'known' && !Object.prototype.hasOwnProperty.call(known, id)) delete state.labels[id];
   // what each uploaded contract offers (read again after a new upload, since the code changed)
   state.info ||= {};
   for (const id of [...new Set(state.uploads.map(u => u.id))]) {
     if (!left()) break;
     const last = state.uploads.filter(u => u.id === id).reduce((m, u) => Math.max(m, +u.h || 0), 0);
     const have = state.info[id];
-    if (have && have.h >= last) continue;
-    try { state.info[id] = { ...(contractInfo(((await rpc('contract_meta_store.get_contract_meta', { contract_id: id })) || {}).meta) || { n: 0, methods: [] }), h: last, at: new Date(now).toISOString() }; }
+    if (have && have.h >= last && (have.n || Date.parse(have.at) > now - DAY)) continue; // an empty read is retried after a day
+    try {
+      const meta = ((await rpc('contract_meta_store.get_contract_meta', { contract_id: id })) || {}).meta;
+      if (meta) state.info[id] = { ...(contractInfo(meta) || { n: 0, methods: [] }), h: last, at: new Date(now).toISOString() };
+    }
     catch (e) { /* try again next run */ }
   }
   const upIds = new Set(state.uploads.map(u => u.id));

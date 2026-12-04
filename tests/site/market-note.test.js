@@ -127,7 +127,7 @@ test('contract explainer: trust only from our own lists; a contract\'s claims ab
   };
   const ours = M.explain(up(A1, { isNew: false, upgrades: 3, flags: { up: true } }), data);
   assert.strictEqual(ours.level, 'ours');
-  assert.ok(ours.warnings.some(w => /changed 3 times/.test(w)) && ours.warnings.some(w => /approve its own code upgrades/.test(w)), 'even our own contract gets the honest warnings');
+  assert.ok(ours.warnings.some(w => /changed 3 times/.test(w)) && ours.warnings.includes('Its code can be replaced; its own code decides who may do that.'), 'even our own contract gets the honest warnings');
   assert.ok(!ours.warnings.some(w => /Brand new/.test(w)));
   const real = M.explain(up(A2), data);
   assert.strictEqual(real.level, 'listed');
@@ -139,7 +139,8 @@ test('contract explainer: trust only from our own lists; a contract\'s claims ab
   assert.ok(fake.warnings.some(w => /Brand new/.test(w)));
   assert.deepStrictEqual(fake.writes, ['transfer', 'mint'], 'junk function names dropped');
   assert.strictEqual(fake.reads, 1);
-  assert.match(M.explain(up(PV), data).what, /Fogata mining pool/);
+  assert.match(M.explain(up(PV), data).what, /^It calls itself a Fogata mining pool/, 'a claim, not a fact');
+  assert.ok(fake.warnings.includes('Whoever controls this contract can replace its code.'), 'no flag still means the code can change');
   assert.strictEqual(M.explain(up(PV), data).level, 'unknown');
   const none = M.explain(up(ID(7)), { labels: { constructor: 1 }, info: {} });
   assert.strictEqual(none.level, 'unknown');
@@ -148,7 +149,7 @@ test('contract explainer: trust only from our own lists; a contract\'s claims ab
   const d = weekData(); d.uploads[1].flags = { up: true };
   const w = M.koinosWeek(d, T0 + 8 * D);
   assert.ok(w.uploads.every(u => u.about && u.about.what && u.about.safe && u.about.how));
-  assert.ok(w.uploads.find(u => u.id === A1).about.warnings.some(x => /approve its own/.test(x)));
+  assert.ok(w.uploads.find(u => u.id === A1).about.warnings.some(x => /its own code decides/.test(x)));
 });
 
 test('page: explainer text is escaped and opens on tap (no inline script)', () => {

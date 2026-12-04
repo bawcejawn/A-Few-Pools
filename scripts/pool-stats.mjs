@@ -189,8 +189,11 @@ try {
   const file = path.join(DIR, 'koinos-week.json');
   let prev = null; try { prev = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { /* first run */ }
   const known = { [FUND]: { l: 'Koinos Fund', src: 'fund' } };
-  for (const p of kp) known[p.id] = { l: `KoinDX ${p.s0 === 'koin' ? 'KOIN' : p.s0}/${p.s1 === 'koin' ? 'KOIN' : p.s1} pool`, src: 'koindx' };
   const off = fs.readFileSync('js/official-tokens.js', 'utf8');
+  // KoinDX pairs count as "known" only when both tokens are on our official list (anyone can pair a fake "KOIN");
+  // names then come from our list, never from the tokens' own symbols. Other pairs get no name from us.
+  const offSym = new Map([...off.matchAll(/\{ sym: '([^']+)', name: '[^']*', id: '([1-9A-HJ-NP-Za-km-z]{25,35})'/g)].map(m => [m[2], m[1]]).concat([['koin', 'KOIN'], ['vhp', 'VHP']]));
+  for (const p of kp) if (offSym.has(p.t0) && offSym.has(p.t1)) known[p.id] = { l: `KoinDX ${offSym.get(p.t0)}/${offSym.get(p.t1)} pool`, src: 'koindx' };
   for (const m of off.matchAll(/\{ sym: '([^']+)', name: '[^']*', id: '([1-9A-HJ-NP-Za-km-z]{25,35})'/g)) known[m[2]] = { l: m[1], src: 'official' };
   for (const m of off.matchAll(/\{ net: 'koinos', name: '([^']+)', id: '([^']+)'/g)) known[m[2]] = { l: m[1], src: 'official' };
   if (CONTRACT) known[CONTRACT] = { l: 'A Few Pools pool', src: 'ours' };
