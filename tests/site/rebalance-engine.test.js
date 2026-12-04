@@ -620,6 +620,8 @@ test('balance the rest: typing locks a row, the lock box and Split evenly change
   F.R.restClick();
   assert.match(F.el('rbNote').textContent, /Every target is locked/);
   assert.strictEqual(JSON.stringify(F.R.rows()), before);
+  // the page translator may have changed the words of the refusal since: it is still cleared
+  F.el('rbNote').textContent = 'Todos los objetivos están bloqueados.';
   // a later success clears only that refusal, never another message (like a shared-link warning)
   F.R.setLock(1, false); F.R.setLock(2, false); F.R.restClick();
   assert.strictEqual(F.el('rbNote').textContent, '');

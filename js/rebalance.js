@@ -212,7 +212,7 @@
     try { await navigator.clipboard.writeText(url); say('Link copied. Anyone who opens it sees this mix; nothing is sent until they confirm.'); }
     catch (e) { say('Copy this link: ' + url); }
   }
-  const say = t => { $('rbNote').textContent = t; };
+  const say = (t, rest) => { const n = $('rbNote'); n.textContent = t; n.afpRest = !!rest; };
 
   // ---------- how your wallet compares with this mix ----------
   // Each target you hold, valued in KOIN at what it would sell for now (pool fees and price impact included,
@@ -414,14 +414,15 @@
     $('rbBal').textContent = b != null ? `Balance: ${fmtAmt(b, FROM)} ${tok(FROM).sym}` : '';
   }
   // ---------- percentage buttons and locks ----------
-  let restMsg = '';   // the last refusal "Balance the rest" wrote, so a later success clears only that one
+  // say(text, true) marks the note as a "Balance the rest" refusal, so a later success clears only that one (a mark, not
+  // a word-for-word compare: js/i18n.js may have translated the words since)
   function typePct(i, v) { const r = ROWS[i]; if (!r) return false; r.pct = v; r.lock = !!pctBps(v); clearBasket(); schedule(); return r.lock; }
   function setLock(i, on) { if (ROWS[i]) ROWS[i].lock = !!on; }
   function splitEven() { const n = ROWS.length; if (!n) return; const base = Math.floor(10000 / n); ROWS.forEach((r, i) => { r.pct = String((i === n - 1 ? 10000 - base * (n - 1) : base) / 100); r.lock = false; }); clearBasket(); paintRows(); schedule(); }
   function restClick() {
     const b = balanceRest(ROWS);
-    if (b.err) { restMsg = b.err; return say(b.err); }
-    ROWS = b.rows; if (restMsg && $('rbNote').textContent === restMsg) say(''); restMsg = '';
+    if (b.err) return say(b.err, true);
+    ROWS = b.rows; if ($('rbNote').afpRest) say('');
     clearBasket(); paintRows(); schedule();
   }
   // KoinDX's token list can arrive a moment after this panel starts: show a Basket of listed tokens once it is in
