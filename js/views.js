@@ -4,11 +4,12 @@
 // in css/views.css), Sweep dust (its own page too: dust.html forwards to ./?view=dust, so it is not
 // hidden under Rebalance) and Owner (owner.html forwards to ./?view=owner: the owner tools on their own, so the
 // Pools page stays uncluttered). All share the wallet and the pool data, so they stay one page under the hood.
-// The Owner view only hides other sections: the owner tools still show only for the owner's wallet (js/pools.js).
+// KoinCity stakes (koincity.html forwards to ./?view=koincity) shows only #koincity: the connected wallet's KoinCity
+// stakes and locks with Unstake and Claim (js/koincity.js). The Owner view only hides other sections: the owner tools still show only for the owner's wallet (js/pools.js).
 // Runs at the top of <body>, before the sections are drawn, so the hidden view never flashes.
 (() => {
   let q; try { q = new URLSearchParams(location.search); } catch (e) { q = new URLSearchParams(''); }
-  const view = q.get('view') === 'rebalance' || q.has('rb') ? 'rebalance' : q.get('view') === 'owner' ? 'owner' : q.get('view') === 'dust' ? 'dust' : q.get('view') === 'baskets' ? 'baskets' : 'pools';
+  const view = q.get('view') === 'rebalance' || q.has('rb') ? 'rebalance' : q.get('view') === 'owner' ? 'owner' : q.get('view') === 'dust' ? 'dust' : q.get('view') === 'baskets' ? 'baskets' : q.get('view') === 'koincity' ? 'koincity' : 'pools';
   document.documentElement.dataset.view = view;
   const st = document.createElement('style');
   st.textContent = `
@@ -23,11 +24,14 @@ html[data-view=pools] #ownerBox,html[data-view=rebalance] #ownerBox{display:none
 html[data-view=owner] #ownerHint{display:block}
 html[data-view=owner] #ownerBox:not([hidden])~#ownerHint,html[data-view=owner] #hoAcceptBox:not([hidden])~#ownerHint{display:none}
 html[data-view=pools] #ownerBox:not([hidden])~#ownerLinkBox{display:block}
-html[data-view=pools] #dust{display:none!important}`;
+html[data-view=pools] #dust{display:none!important}
+html[data-view=koincity] .sec:not(#koincity),html[data-view=koincity] #notDeployed,html[data-view=koincity] .foot{display:none!important}
+html:not([data-view=koincity]) #koincity{display:none!important}`;
   document.head.appendChild(st);
   window.AFP_VIEW = view;
   if (view === 'rebalance') document.title = 'Rebalance: one token into up to 10 · A Few Pools';
   if (view === 'baskets') document.title = 'Baskets: ready-made token mixes, bought in one go · A Few Pools';
   if (view === 'dust') document.title = 'Sweep dust: sell small leftovers in one go · A Few Pools';
   if (view === 'owner') document.title = 'Owner · A Few Pools';
+  if (view === 'koincity') document.title = 'KoinCity stakes: unstake and claim · A Few Pools';
 })();
