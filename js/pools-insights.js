@@ -40,19 +40,16 @@
     }
     return f;
   }
-  async function renderPositions() {
-    const box = $('posBody'); if (!box) return;
-    const addr = A().wallet;
-    if (!addr) { box.innerHTML = '<tr><td colspan="6" class="empty">Connect a wallet to see your positions.</td></tr>'; $('posSum').textContent = ''; return; }
-    if (posFor !== addr) { posFor = addr; flows = {}; box.innerHTML = '<tr><td colspan="6" class="empty">Loading your positions…</td></tr>'; try { flows = await loadFlows(addr); } catch (e) { console.warn('flows', e); } if (A().wallet !== addr) return; }
+  // one table row per pool held, from the shares one wallet has in each pool. Used by "Your positions" (the
+  // connected wallet) and "Check any address" (any wallet, read only). held: [{ p, mine }], flows: from loadFlows.
+  function positionRows(held, flows) {
     const { T, fmt, fromRaw, usd, pxOf } = A();
-    const mine = A().pools.filter(p => p.mine > 0n);
-    if (!mine.length) { box.innerHTML = '<tr><td colspan="6" class="empty">No liquidity in A Few Pools from this wallet.</td></tr>'; $('posSum').textContent = ''; return; }
-    let totNow = 0, totHold = 0;
-    box.innerHTML = mine.map(p => {
-      const amtA = p.mine * p.ra / p.total, amtB = p.mine * p.rb / p.total;
+    let totNow = 0, totHold = 0, totAll = 0;
+    const html = held.map(({ p, mine }) => {
+      const amtA = mine * p.ra / p.total, amtB = mine * p.rb / p.total;
       const nA = fromRaw(amtA, T[p.A].dec), nB = fromRaw(amtB, T[p.B].dec);
       const now = nA * pxOf(p.A) + nB * pxOf(p.B);
+      totAll += now;
       const f = flows[[T[p.A].id, T[p.B].id].join('/')] || flows[[T[p.B].id, T[p.A].id].join('/')];
       let vs = '—';
       if (f && (f.a > 0n || f.b > 0n)) {
@@ -61,12 +58,70 @@
         const hold = Math.max(0, dA) * pxOf(p.A) + Math.max(0, dB) * pxOf(p.B);
         if (hold > 0) { totNow += now; totHold += hold; const d = now - hold, pc = d / hold * 100; vs = `<span class="${d >= 0 ? 'up' : 'down'}">${d >= 0 ? '+' : ''}${usd(Math.abs(d)) === '—' ? '$0' : (d < 0 ? '-' : '') + usd(Math.abs(d))} (${d >= 0 ? '+' : ''}${fmt(pc, 2)}%)</span>`; }
       }
-      const share = Number(p.mine) / Number(p.total) * 100;
-      return `<tr><td>${p.A} / ${p.B}</td><td>${fmt(share, share < 1 ? 4 : 2)}%</td><td>${fmt(nA, 6)} ${p.A}<br>${fmt(nB, 6)} ${p.B}</td><td>${usd(now)}</td><td>${p.fee / 100 * 0.9}%</td><td>${vs}</td></tr>`;
+      const share = Number(mine) / Number(p.total) * 100;
+      return `<tr><td>${p.A} / ${p.B}</td><td>${fmt(share, share < 1 ? 4 : 2)}%</td><td>${fmt(nA, 6)} ${p.A}<br>${fmt(nB, 6)} ${p.B}</td><td>${usd(now)}</td><td>${+(p.fee / 100 * (1 - (p.os ?? 1000) / 10000)).toFixed(4)}%</td><td>${vs}</td></tr>`;
     }).join('');
-    const d = totNow - totHold;
-    $('posSum').innerHTML = totHold ? `Worth <b>${usd(totNow)}</b> now · <b class="${d >= 0 ? 'up' : 'down'}">${d >= 0 ? '+' : '-'}${usd(Math.abs(d))}</b> compared with just holding the tokens you put in` : '';
+    return { html, totNow, totHold, totAll };
   }
+  const sumLine = (r, who) => {
+    const { usd } = A(), d = r.totNow - r.totHold;
+    return r.totHold ? `${who} <b>${usd(r.totNow)}</b> now · <b class="${d >= 0 ? 'up' : 'down'}">${d >= 0 ? '+' : '-'}${usd(Math.abs(d))}</b> compared with just holding the tokens put in` : '';
+  };
+  async function renderPositions() {
+    const box = $('posBody'); if (!box) return;
+    const addr = A().wallet;
+    if (!addr) { box.innerHTML = '<tr><td colspan="6" class="empty">Connect a wallet to see your positions.</td></tr>'; $('posSum').textContent = ''; return; }
+    if (posFor !== addr) { posFor = addr; flows = {}; box.innerHTML = '<tr><td colspan="6" class="empty">Loading your positions…</td></tr>'; try { flows = await loadFlows(addr); } catch (e) { console.warn('flows', e); } if (A().wallet !== addr) return; }
+    const mine = A().pools.filter(p => p.mine > 0n).map(p => ({ p, mine: p.mine }));
+    if (!mine.length) { box.innerHTML = '<tr><td colspan="6" class="empty">No liquidity in A Few Pools from this wallet.</td></tr>'; $('posSum').textContent = ''; return; }
+    const r = positionRows(mine, flows);
+    box.innerHTML = r.html;
+    $('posSum').innerHTML = sumLine(r, 'Worth');
+  }
+
+  // ---------------- Check any address (read only) ----------------
+  // The pool has no LP tokens: each wallet's shares are recorded inside the contract. This reads them for any
+  // address with the contract's read-only get_shares, so nothing is connected, signed or sent.
+  const ADDR_RE = /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/;
+  const checkAddress = s => {
+    const a = String(s || '').trim();
+    if (!ADDR_RE.test(a)) return null;
+    try { if (window.utils && utils.isChecksumAddress && !utils.isChecksumAddress(a)) return null; } catch (e) { return null; }
+    return a;
+  };
+  let look = null; // { addr, shares: { 'A/B': bigint }, failed: ['A/B'], flows }
+  async function readShares(addr, pools) {
+    const { T, pool } = A(), shares = {}, failed = [];
+    const res = await Promise.allSettled(pools.map(p => pool.functions.get_shares({ token_a: T[p.A].id, token_b: T[p.B].id, account: addr })));
+    res.forEach((r, i) => { const k = `${pools[i].A}/${pools[i].B}`; if (r.status === 'fulfilled') shares[k] = big(r.value && r.value.result && r.value.result.value); else failed.push(k); });
+    return { shares, failed };
+  }
+  function renderLookup() {
+    const box = $('lkBody'); if (!box || !look || !look.shares) return;
+    const held = A().pools.map(p => ({ p, mine: look.shares[`${p.A}/${p.B}`] || 0n })).filter(x => x.mine > 0n && x.p.total > 0n);
+    const miss = look.failed.length ? `<tr><td colspan="6" class="empty">Could not read ${look.failed.map(A().esc).join(', ')} right now. Press Check again in a moment.</td></tr>` : '';
+    if (!held.length) { box.innerHTML = (miss || '<tr><td colspan="6" class="empty">This address has no liquidity in A Few Pools.</td></tr>'); $('lkSum').innerHTML = `Address <b>${A().esc(look.addr)}</b>`; return; }
+    const r = positionRows(held, look.flows || {});
+    box.innerHTML = r.html + miss;
+    $('lkSum').innerHTML = `Address <b>${A().esc(look.addr)}</b> · worth <b>${A().usd(r.totAll)}</b> in ${held.length} pool${held.length > 1 ? 's' : ''}` + (r.totHold ? '<br>' + sumLine(r, 'Its deposits are worth') : '');
+  }
+  async function runLookup() {
+    const box = $('lkBody'), btn = $('lkGo'); if (!box) return;
+    const addr = checkAddress($('lkAddr').value);
+    if (!addr) { $('lkSum').textContent = ''; box.innerHTML = '<tr><td colspan="6" class="empty">That is not a Koinos address. Paste one that starts with 1 (about 34 letters and numbers).</td></tr>'; return; }
+    if (!window.AFP || !A().pools.length) { box.innerHTML = '<tr><td colspan="6" class="empty">Pools are still loading. Try again in a few seconds.</td></tr>'; return; }
+    btn.disabled = true; $('lkSum').textContent = '';
+    box.innerHTML = '<tr><td colspan="6" class="empty">Reading this address\'s shares from the pool contract…</td></tr>';
+    try {
+      const pools = A().pools.slice();
+      const [s, f] = await Promise.all([readShares(addr, pools), loadFlows(addr).catch(e => { console.warn('lookup flows', e); return {}; })]);
+      if (checkAddress($('lkAddr').value) !== addr) return; // the box changed while reading
+      look = { addr, shares: s.shares, failed: s.failed, flows: f };
+      renderLookup();
+    } catch (e) { box.innerHTML = '<tr><td colspan="6" class="empty">Could not read the pools right now. Try again in a moment.</td></tr>'; console.warn('lookup', e); }
+    finally { btn.disabled = false; }
+  }
+  if (window.AFP_TEST) window.AFPLookupTest = { checkAddress, positionRows, readShares };
 
   // ---------------- Pool chart (candles, volume, simple drawing tools) ----------------
   let chart = null, candles = null, volume = null, priceLine = null, CHS = {}, invert = false, drawn = false, busy = false;
@@ -357,8 +412,9 @@
   }
 
   document.addEventListener('DOMContentLoaded', () => {
-    const go = () => { if (!window.AFP) return setTimeout(go, 300); let lastKey = ''; A().onRefresh.push(() => { renderPositions(); fillChartSelect(); if (!drawn) renderChart(); else if (chart && $('chPool').value && drawKey() !== lastKey) { lastKey = drawKey(); loadDrawings(); paintDrawings(); } }); renderChart(); };
+    const go = () => { if (!window.AFP) return setTimeout(go, 300); let lastKey = ''; A().onRefresh.push(() => { renderPositions(); renderLookup(); fillChartSelect(); if (!drawn) renderChart(); else if (chart && $('chPool').value && drawKey() !== lastKey) { lastKey = drawKey(); loadDrawings(); paintDrawings(); } }); renderChart(); };
     go();
+    $('lkForm') && $('lkForm').addEventListener('submit', e => { e.preventDefault(); runLookup(); });
     $('chPool') && ($('chPool').onchange = () => { userPicked = true; drawn = false; renderChart(); });
     $('chFit') && ($('chFit').onclick = () => { if (chart) homeView(SHAPE.n); });
     $('chFlip') && ($('chFlip').onclick = () => { invert = !invert; drawn = false; renderChart(); });
