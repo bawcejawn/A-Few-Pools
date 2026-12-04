@@ -120,11 +120,11 @@ test('many fees of one token in one page of history make one ledger line, not on
   assert.strictEqual(bot.agg.koin, '50');
 });
 
-test('a fee token worth at least 20 KOIN is converted; under it, it waits and the bot signs nothing', async () => {
-  const big = makeBot(h(tx(USER, [xfer(X, pb(USER, BOT, 300n * E8)), swap], [ev(X, pb(USER, BOT, 300n * E8))]))); // ~30 KOIN
+test('minConvertKoin 20: a fee token worth at least 20 KOIN is converted; under it, it waits and the bot signs nothing', async () => {
+  const big = makeBot(h(tx(USER, [xfer(X, pb(USER, BOT, 300n * E8)), swap], [ev(X, pb(USER, BOT, 300n * E8))])), { aggFees: { minConvertKoin: 20 } }); // ~30 KOIN
   await big.bot.aggCheck();
   assert.strictEqual(big.chain.sent.length, 1, '~30 KOIN worth: converted');
-  const small = makeBot(h(tx(USER, [xfer(X, pb(USER, BOT, 100n * E8)), swap], [ev(X, pb(USER, BOT, 100n * E8))]))); // ~10 KOIN
+  const small = makeBot(h(tx(USER, [xfer(X, pb(USER, BOT, 100n * E8)), swap], [ev(X, pb(USER, BOT, 100n * E8))])), { aggFees: { minConvertKoin: 20 } }); // ~10 KOIN
   await small.bot.aggCheck();
   assert.strictEqual(small.chain.sent.length, 0, '~10 KOIN worth: waits');
   assert.strictEqual(small.bot.agg.owed[X], String(100n * E8));
@@ -134,8 +134,8 @@ test('a fee token worth at least 20 KOIN is converted; under it, it waits and th
   assert.strictEqual(lower.chain.sent.length, 1, 'minConvertKoin 5: converted');
 });
 
-test('fees under the minimum for a day stop being tracked (the tokens stay in the wallet, nothing is signed)', async () => {
-  const { bot, chain, ledger } = makeBot(h(tx(USER, [xfer(X, pb(USER, BOT, 100n * E8)), swap], [ev(X, pb(USER, BOT, 100n * E8))])));
+test('dropAfterHours 24 (set by the owner): fees under the minimum for a day stop being tracked (the tokens stay in the wallet, nothing is signed)', async () => {
+  const { bot, chain, ledger } = makeBot(h(tx(USER, [xfer(X, pb(USER, BOT, 100n * E8)), swap], [ev(X, pb(USER, BOT, 100n * E8))])), { aggFees: { minConvertKoin: 20, dropAfterHours: 24 } });
   await bot.aggCheck();
   assert.ok(bot.agg.small[X], 'marked as under the minimum');
   bot.agg.small[X] = Date.now() - 25 * 3600e3; bot.lastAgg = 0;

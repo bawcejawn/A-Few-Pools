@@ -982,15 +982,18 @@ class Bot {
   // Swaps on the website that don't use A Few Pools send 0.1% of what the trader pays to this bot, inside the
   // trader's own transaction (a plain transfer, so it can't make their swap fail). KOIN counts as earned right
   // away. Any other token is owed: converted to KOIN by the best route (up to 3 hops, KoinDX and our pools) once
-  // its waiting fees are worth at least aggFees.minConvertKoin (default 20), all such tokens in one transaction; if
-  // the chain refuses, it tries again later. Fees still below that after a day stop being tracked (dust). Only the
-  // fee amounts are ever converted, never the bot's own tokens (e.g. its UP).
+  // its waiting fees are worth at least aggFees.minConvertKoin (default 1, Carl 2026-12-04), all such tokens in one
+  // transaction; if the chain refuses, it tries again later. A small pile keeps waiting for more fees (it is only let
+  // go to make room in a full list, or after aggFees.dropAfterHours if the owner sets it). Fees in a token the owner
+  // keeps (aggFees.keepTokens, default UP: a loop token) are never sold: they wait in `kept` and go into your pools
+  // once one of them holds that token. Only the fee amounts are ever converted, never the bot's own tokens (e.g. its UP).
   aggFile() { return path.join(this.dataDir, 'agg-fees.json'); }
   get agg() {
     if (!this._agg) { try { this._agg = JSON.parse(fs.readFileSync(this.aggFile(), 'utf8')); } catch (e) { this._agg = {}; } }
     const a = this._agg; a.seq = a.seq ?? 0; a.owed = a.owed || {}; a.parked = a.parked || {}; a.koin = a.koin || '0'; a.converted = a.converted || {};
     a.small = a.small || {}; // token -> when its waiting amount was first seen worth less than the conversion minimum
     a.unpriced = a.unpriced || {}; // token -> since when it has had no price (no route, or none left in the wallet)
+    a.kept = a.kept || {}; // token -> fees in a kept token (aggFees.keepTokens): never sold
     return a;
   }
   saveAgg() { try { fs.writeFileSync(this.aggFile(), JSON.stringify(this._agg)); } catch (e) {} }
@@ -999,6 +1002,36 @@ class Bot {
   // transaction the bot signs).
   aggTrusted(id, listed) {
     return id === ADDR.KOIN || id === ADDR.VHP || listed.has(id) || (this.cfg.loops.allowTokens || []).includes(id);
+  }
+  // tokens whose fees are kept as they are, never sold (default: UP, which the bot loops through)
+  aggKeep() { const k = (this.cfg.aggFees || {}).keepTokens; return new Set(Array.isArray(k) ? k : [ADDR_UP]); }
+  // Piles let go under the old rule (worth under the minimum for a day) are booked again ONCE so they are sold when
+  // worth the minimum. Only amounts the ledger says were such fees, each capped at what the wallet holds now. A token
+  // already rebooked (an `agg-rebook` ledger line) is never booked again, even if agg-fees.json is lost; a pile that
+  // doesn't fit in a full list is tried again next check, and only when every pile is in is the rebook marked done.
+  async aggRebook(keep, poolTokens) {
+    const a = this.agg; if (a.rebooked) return;
+    const back = new Map(), done = new Set();
+    let lines = []; try { lines = fs.readFileSync(path.join(this.dataDir, 'ledger.jsonl'), 'utf8').split('\n'); } catch (e) {}
+    for (const l of lines) {
+      let r; try { r = l && JSON.parse(l); } catch (e) { continue; }
+      if (!r || typeof r.token !== 'string' || !/^[1-9A-HJ-NP-Za-km-z]{25,40}$/.test(r.token)) continue;
+      if (r.kind === 'agg-rebook') { done.add(r.token); continue; }
+      if (r.kind !== 'agg-drop' || typeof r.why !== 'string' || !/ for a day$/.test(r.why) || !/^\d{1,40}$/.test(String(r.amount || ''))) continue;
+      if (r.token === ADDR.KOIN || r.token === ADDR.VHP || keep.has(r.token) || poolTokens.has(r.token)) continue;
+      back.set(r.token, (back.get(r.token) || 0n) + BigInt(r.amount));
+    }
+    let all = true;
+    for (const [token, sum] of back) {
+      if (done.has(token)) continue;
+      const have = await this.chain.balance(token, this.address);
+      const v = sum < have ? sum : have;
+      if (v <= 0n) { this.record({ kind: 'agg-rebook', token, amount: '0' }); continue; }
+      if (!this.aggOwe(token, v)) { all = false; continue; }
+      this.saveAgg(); // owed saved before the ledger line: a crash in between can't book it twice (it is in owed already)
+      this.record({ kind: 'agg-rebook', token, amount: v.toString() });
+    }
+    if (all) { a.rebooked = true; this.saveAgg(); }
   }
   // smallest KOIN value of one token's waiting fees worth converting (a conversion costs mana; dust never is)
   aggFloor() { const c = this.cfg.aggFees || {}; const k = Number(c.minConvertKoin ?? AGG_MIN_CONVERT_KOIN); return fromK(Number.isFinite(k) && k >= 0 ? k : AGG_MIN_CONVERT_KOIN); }
@@ -1062,13 +1095,19 @@ class Bot {
     // fees booked for conversion before this rule (or before that pool existed) move to the reinvest pile
     // (taken out of `owed` and saved FIRST: a restart in between can only leave those tokens unbooked in the wallet,
     // never count them twice, so trading stock can never be mistaken for fees)
-    const moved = [];
+    const moved = [], keep = this.aggKeep();
+    for (const token of Object.keys(a.kept)) if (poolTokens.has(token)) { moved.push([token, a.kept[token]]); delete a.kept[token]; }
+    for (const token of Object.keys(a.owed)) if (!poolTokens.has(token) && keep.has(token)) {
+      a.kept[token] = (BigInt(a.kept[token] || 0) + BigInt(a.owed[token])).toString();
+      this.record({ kind: 'agg-kept', token, amount: a.owed[token] });
+      delete a.owed[token]; delete a.small[token]; delete a.unpriced[token]; delete a.parked[token];
+    }
     for (const token of Object.keys(a.owed)) if (poolTokens.has(token)) {
       moved.push([token, a.owed[token]]);
       delete a.owed[token]; delete a.small[token]; delete a.unpriced[token]; delete a.parked[token];
     }
+    this.saveAgg();
     if (moved.length) {
-      this.saveAgg();
       for (const [token, amount] of moved) { this.addClaimed(token, BigInt(amount)); this.record({ kind: 'agg-to-pools', token, amount }); }
     }
     for (let page = 0; page < 20; page++) {
@@ -1084,8 +1123,10 @@ class Bot {
       }
       for (const [token, g] of got) {
         const toPool = token !== ADDR.KOIN && token !== ADDR.VHP && poolTokens.has(token);
-        if (token !== ADDR.KOIN && token !== ADDR.VHP && !toPool && !this.aggOwe(token, g.amount)) continue;
-        this.record({ kind: 'agg-fee', token, amount: g.amount.toString(), fees: g.n, tx: g.txs[0], ...(g.n > 1 ? { txs: g.txs } : {}), ...(toPool ? { to: 'pools' } : {}) });
+        const kept = token !== ADDR.KOIN && token !== ADDR.VHP && !toPool && keep.has(token);
+        if (kept) a.kept[token] = (BigInt(a.kept[token] || 0) + g.amount).toString();
+        else if (token !== ADDR.KOIN && token !== ADDR.VHP && !toPool && !this.aggOwe(token, g.amount)) continue;
+        this.record({ kind: 'agg-fee', token, amount: g.amount.toString(), fees: g.n, tx: g.txs[0], ...(g.n > 1 ? { txs: g.txs } : {}), ...(toPool ? { to: 'pools' } : kept ? { to: 'kept' } : {}) });
         if (token === ADDR.KOIN) { a.koin = (BigInt(a.koin) + g.amount).toString(); this.addEarned(g.amount, 'aggregator fee'); }
         // a token one of your pools holds waits with the claimed owner fees and is reinvested with them
         if (toPool) this.addClaimed(token, g.amount);
@@ -1094,6 +1135,7 @@ class Bot {
       this.saveAgg();
       if (vals.length < 500) break;
     }
+    await this.aggRebook(keep, poolTokens);
   }
   // every token (other than KOIN) that one of your pools holds
   async ownPoolTokens() {
@@ -1111,16 +1153,19 @@ class Bot {
     const a = this.agg, c = this.cfg.aggFees || {};
     const listed = await this.aggListed();
     // entries booked before this check existed (or no longer listed) are dropped, never converted
+    const keep = this.aggKeep();
     for (const token of Object.keys(a.owed)) if (!this.aggTrusted(token, listed)) { this.record({ kind: 'agg-drop', token, amount: a.owed[token] }); this.log(`aggregator fee: dropped ${token} (not a trusted token)`); delete a.owed[token]; }
     this.saveAgg();
     if (!Object.keys(a.owed).length) return;
     // value every waiting token first (reads only): below the minimum it waits for more fees, and after a day
     // below it, it stops being tracked, so dust never makes the bot sign anything and never fills the list
-    const floor = this.aggFloor(), dropMs = Math.max(1, Number(c.dropAfterHours ?? 24) || 24) * 3600e3;
+    const dropH = Number(c.dropAfterHours ?? 0); // unset or 0: a small pile keeps waiting (Carl 2026-12-04)
+    const floor = this.aggFloor(), dropMs = Number.isFinite(dropH) && dropH > 0 ? dropH * 3600e3 : Infinity;
     const items = [];
     for (const [token, owedS] of Object.entries(a.owed)) {
       const owed = BigInt(owedS); if (owed <= 0n) { delete a.owed[token]; delete a.small[token]; delete a.unpriced[token]; continue; }
       if ((a.parked[token] || 0) > Date.now()) continue;
+      if (keep.has(token)) continue; // a kept token is never sold (moved to `kept` by the next scan)
       const have = await this.chain.balance(token, this.address);
       const amt = owed < have ? owed : have;
       const route = amt > 0n ? await this.aggRoute(token, amt) : null;
@@ -1135,7 +1180,7 @@ class Bot {
       const out = route.plan.amountOut;
       if (out < floor) {
         a.small[token] = a.small[token] || Date.now();
-        if (Date.now() - a.small[token] >= dropMs) { this.aggDrop(token, `worth under ${toK(floor)} KOIN for a day`); continue; }
+        if (Date.now() - a.small[token] >= dropMs) { this.aggDrop(token, `worth under ${toK(floor)} KOIN for ${Math.round(dropMs / 3600e3)} hours`); continue; }
         this.logEvery('agg-small:' + token, 3600e3, `aggregator fee: ${symOf(token)} waits until it is worth ${toK(floor)} KOIN (now ~${toK(out).toFixed(6)})`);
         continue;
       }
@@ -1483,7 +1528,9 @@ const AGG_MAX_TOKENS = 20;        // most different fee tokens waiting at once
 const AGG_UNPRICED_DAYS = 7;    // a fee token with no price at all for this long stops being tracked
 const REINVEST_MIN_KOIN = 20; // default fees.reinvestMinKoin: one liquidity add must be worth this much (mana)
 const PEG_BAND_PCT = 10; // default loops.pegBandPct
-const AGG_MIN_CONVERT_KOIN = 20; // default aggFees.minConvertKoin: several times one conversion's mana (4-9 KOIN)
+const AGG_MIN_CONVERT_KOIN = 1; // default aggFees.minConvertKoin (Carl 2026-12-04; was 20). All ready piles go in one
+                                // transaction, and mana is not spent: it recharges
+const ADDR_UP = '17t977jJZ7DYKPQsjqtStbpvmde1DditXW'; // UP: a loop token; its fees are kept, never sold
 // token arguments and events, read with the token ABI (koilib) and accepted only when they re-encode to the very
 // same bytes. A hand-rolled reader once disagreed with the token's own reader (unknown fields, 65-bit numbers), so
 // the bot booked amounts the token never moved.
