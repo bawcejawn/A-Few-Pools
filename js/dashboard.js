@@ -64,7 +64,7 @@
     renderWatch(s.paused || quiet ? null : w);
     $('hState').textContent = text.split(':')[0]; $('hAge').textContent = ago(age); $('hMode').textContent = String(s.mode || '');
   }
-  // "I'm alive": what the bot checked since its previous report and why it did not trade. Numbers only; a bot
+  // "I'm alive": how many price checks the bot finished since its previous report. Numbers only; a bot
   // version without these fields (or a paused / quiet bot) shows nothing here.
   function watchText(w) {
     const scans = num(w.scans), mins = num(w.minutes), errs = num(w.errors) || 0;
@@ -72,11 +72,8 @@
     const span = mins != null && mins > 0 ? `in the ${mins} min before this report` : 'since its previous report';
     if (scans === 0) return `No price check finished ${span}${errs ? ` (${count(errs)} errors: look at the bot window or data\\bot.log on the PC)` : ''}.`;
     const parts = [`Watching: ${count(scans)} price checks ${span}${errs ? `, ${count(errs)} with an error` : ''}.`];
-    const vb = num(w.vhpBestPct), va = num(w.vhpBuyAtPct), lb = num(w.loopBestKoin), lm = num(w.loopMinKoin);
-    if (vb != null && va != null) parts.push(`Best VHP gap seen: ${vb.toFixed(2)}% (buys at ${va}%+).`);
-    if (lb != null && lm != null) parts.push(`Best KOIN loop seen: ${lb > 0 ? '+' + lb.toFixed(4) + ' KOIN' : 'none paying'} (needs +${lm} KOIN).`);
-    const hit = (vb != null && va != null && vb >= va) || (lb != null && lm != null && lb >= lm);
-    parts.push(hit ? 'A gap reached its trigger, so it traded or tried to (see the trades below).' : 'Nothing paid enough to trade, so it waited. That is normal when prices are not moving.');
+    // no trade levels or gaps here: the status page is public (Carl 2026-12-04)
+    parts.push('No trade worth taking right now; it trades as soon as one pays.');
     return parts.join(' ');
   }
   function renderWatch(w) {

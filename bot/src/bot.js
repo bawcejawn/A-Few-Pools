@@ -1344,26 +1344,18 @@ class Bot {
     }
   }
 
-  // "I'm alive" numbers for the 30-minute status: how many price checks finished since the last report, when the
-  // last one finished, and the best VHP gap and best KOIN loop seen meanwhile, next to the levels that make it trade.
-  // Lets the bot page tell "quiet because nothing pays" from "not checking at all".
+  // "I'm alive" numbers for the 30-minute status: how many price checks finished since the last report and when the
+  // last one finished, so the bot page can tell "quiet" from "not checking at all". The trade levels and the gaps the
+  // bot sees are never in the status (Carl 2026-12-04: the status is public; don't give away the thresholds).
   // The window starts when the bot starts (run()) and again at each report, so a bot stuck inside one check still
   // reports its minutes with 0 checks.
-  watchWin() { return this.watch || (this.watch = { since: Date.now(), scans: 0, lastScanAt: null, vhpBest: null, loopBest: null, errors: 0 }); }
-  noteScan() {
-    const w = this.watchWin();
-    w.scans++; w.lastScanAt = Date.now();
-    if (Number.isFinite(this.lastEdge) && (w.vhpBest == null || this.lastEdge > w.vhpBest)) w.vhpBest = this.lastEdge;
-    if (Number.isFinite(this.lastLoopBest) && (w.loopBest == null || this.lastLoopBest > w.loopBest)) w.loopBest = this.lastLoopBest;
-  }
+  watchWin() { return this.watch || (this.watch = { since: Date.now(), scans: 0, lastScanAt: null, errors: 0 }); }
+  noteScan() { const w = this.watchWin(); w.scans++; w.lastScanAt = Date.now(); }
   watchReport() {
     const w = this.watchWin(); this.watch = null; this.watchWin(); // each report covers the time since the previous one
-    const r = (x, d) => (x == null ? null : +x.toFixed(d));
     return {
       minutes: Math.round((Date.now() - w.since) / 60e3), scans: w.scans, errors: w.errors,
       lastScanAt: w.lastScanAt ? new Date(w.lastScanAt).toISOString() : null,
-      vhpBestPct: r(w.vhpBest, 3), vhpBuyAtPct: this.cfg.vhp.enabled ? +this.cfg.vhp.minEdgePct : null,
-      loopBestKoin: r(w.loopBest, 6), loopMinKoin: this.cfg.loops.enabled ? +this.cfg.loops.minProfitKoin : null,
     };
   }
 
