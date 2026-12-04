@@ -102,15 +102,15 @@ input[type=range]{width:100%;accent-color:var(--up)}
 </style>
 <link rel="stylesheet" href="css/theme.css?v=202612040554">
 <link rel="stylesheet" href="css/app.css?v=202612041905">
-<link rel="stylesheet" href="css/views.css?v=202612041930">
+<link rel="stylesheet" href="css/views.css?v=202612042119">
 </head>
 <body>
-<script src="js/views.js?v=202612041745"></script>
-<script src="js/i18n-es.js?v=202612041905"></script>
+<script src="js/views.js?v=202612042119"></script>
+<script src="js/i18n-es.js?v=202612042119"></script>
 <script src="js/i18n.js?v=202612041905"></script>
-<script src="js/site-nav.js?v=202612041905"></script>
+<script src="js/site-nav.js?v=202612042119"></script>
 <script src="js/welcome.js?v=202612031720"></script>
-<script src="js/app.js?v=202612041905"></script>
+<script src="js/app.js?v=202612042119"></script>
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <div class="top">
 <header>
@@ -294,8 +294,28 @@ input[type=range]{width:100%;accent-color:var(--up)}
   </div>
 </section>
 
+<section class="sec" id="baskets">
+  <div class="secHead"><h2>Baskets</h2><p>A Basket is a ready-made mix of up to 10 Koinos tokens, for example 50% KOIN, 25% vUSDT and 25% vETH. Pick one and Rebalance buys the whole mix from one token, in one go.</p></div>
+  <div class="panel bkIntro">
+    <ol class="bkSteps">
+      <li><b>Find a Basket.</b> Search a name or a token, show only Baskets holding a token, or sort them.</li>
+      <li><b>Tap it.</b> Rebalance opens with that mix filled in.</li>
+      <li><b>Enter how much you start with</b>, check the review and sign in your wallet. Nothing is sent before you confirm.</li>
+    </ol>
+    <div class="bkKinds">
+      <p><b>Ours</b> Made by A Few Pools.</p>
+      <p><b>Sponsored</b> Made by someone who paid to show it for 1, 2 or 4 weeks. A Few Pools checks every one before it is shown.</p>
+      <p><b>Mine</b> Mixes you saved in this browser or in your wallet.</p>
+    </div>
+    <p class="status" id="bkLive" aria-live="polite"></p>
+    <p class="status">Want your own mix here? Build it on Rebalance, give it a name, then use <b>Sponsor this mix</b> under it. If A Few Pools refuses it, or you withdraw it while it waits, the weekly price comes back. The request fee is kept.</p>
+    <div class="rbBtns"><a class="btn" href="./?view=rebalance#bkSponsor">Sponsor a Basket</a><a class="btn" href="./?view=rebalance#rebalance">Make your own mix</a></div>
+    <p class="status small">Baskets are simple starting points, not advice.</p>
+  </div>
+</section>
+
 <section class="sec" id="rebalance" data-i18n-skip>
-  <div class="secHead"><h2>Rebalance</h2><p>Put one token into up to 10 tokens at the mix you choose, in one go. Small leftovers to tidy up? Use <a href="dust.html">Sweep dust</a>. Pick a Basket or set your own percentages. Every swap is priced after the ones before it, at the best route across KoinDX and A Few Pools, and has its own minimum.</p></div>
+  <div class="secHead"><h2>Rebalance</h2><p>Put one token into up to 10 tokens at the mix you choose, in one go. Small leftovers to tidy up? Use <a href="dust.html">Sweep dust</a>. Pick a Basket (all of them, explained, on the <a href="baskets.html">Baskets</a> page) or set your own percentages. Every swap is priced after the ones before it, at the best route across KoinDX and A Few Pools, and has its own minimum.</p></div>
   <div class="panel rbPanel">
     <div class="rbBrowse">
       <div class="rbTabs" id="rbTabs" role="group" aria-label="Which Baskets"><button type="button" data-tab="all" aria-pressed="true">All</button><button type="button" data-tab="ours">Ours</button><button type="button" data-tab="sponsored">Sponsored</button><button type="button" data-tab="mine">Mine</button></div>
@@ -429,8 +449,8 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/pools.js?v=202612041316"></script>
 <script src="js/token-safety.js?v=202612041928"></script>
 <script src="js/swap.js?v=202612041928"></script>
-<script src="js/rebalance.js?v=202612041930"></script>
-<script src="js/baskets.js?v=202612041751"></script>
+<script src="js/rebalance.js?v=202612042121"></script>
+<script src="js/baskets.js?v=202612042119"></script>
 <script src="js/dust.js?v=202612041930"></script>
 <script src="js/official-tokens.js?v=202612041421"></script>
 <script src="js/eth-abi.js?v=202611301800"></script>
