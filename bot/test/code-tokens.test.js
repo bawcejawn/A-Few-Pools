@@ -124,3 +124,16 @@ test('a failed read is retried after 5 minutes, not at every scan', async () => 
   await scan(bot);
   assert.strictEqual(reads.length, 2); assert.ok(bot.scan.codeOk.has(RLE));
 });
+
+test('the scan logs one summary line for the tokens that joined, and stays quiet on re-checks', async () => {
+  const { bot } = loopBot();
+  const lines = []; bot.log = m => lines.push(m);
+  const many = Array.from({ length: 12 }, (_, i) => ({ id: 'T' + i, t0: 'koin', t1: '1Tok' + i + 'xxxxxxxxxxxxxxxxxxxxxxxxxxx', r0: 1, r1: 1, usd: 100, feeBps: 25, d0: 8, d1: 8 }));
+  await bot.codeTokensOk([...pairs, ...many], id => id === 'koin' || id === UP);
+  const scanLines = lines.filter(l => /^code scan/.test(l));
+  assert.strictEqual(scanLines.length, 1, 'one line, not 13');
+  assert.match(scanLines[0], /^code scan: 13 tokens run the checked token template and may join loops \(RLE, .* and 5 more\)$/);
+  for (const v of bot.codeSeen.values()) v.at -= 31 * 60e3;
+  await bot.codeTokensOk([...pairs, ...many], id => id === 'koin' || id === UP);
+  assert.strictEqual(lines.filter(l => /^code scan/.test(l)).length, 1, 'a re-check that finds the same code logs nothing');
+});
