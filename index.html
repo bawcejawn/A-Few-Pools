@@ -256,6 +256,10 @@ input[type=range]{width:100%;accent-color:var(--up)}
         <p class="status" style="margin:6px 0">After "Announce upgrade", Claude gives you a file made by deploy.js (for example upgrade-tx.json). This button checks it, your owner wallet signs it in Kondor and pays its mana, and the page sends it.</p>
         <button class="btn wide" id="upSend" type="button">Send prepared upgrade</button>
         <input type="file" id="upFile" accept=".json,application/json" hidden>
+        <h3 class="sub">Baskets contract (one time)</h3>
+        <p class="status" style="margin:0 0 6px">Claude gives you a file made by contracts/baskets/deploy.js (baskets-deploy-tx.json). This button checks it, your owner wallet signs it in Kondor and pays its mana, and the page sends it.</p>
+        <button class="btn wide" id="bkSend" type="button">Send prepared Baskets setup</button>
+        <input type="file" id="bkFile" accept=".json,application/json" hidden>
         <div id="hoBox" hidden>
           <h3 class="sub">Move the owner role to another wallet</h3>
           <p class="status" id="hoNow" style="margin:0 0 6px"></p>
@@ -381,9 +385,10 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/terms-gate.js?v=202612040005"></script>
 <script src="js/rpc-failover.js?v=202612021930"></script>
 <script src="js/pool-discovery.js?v=202612030500"></script>
-<script src="js/prepared-upload.js?v=202612032330"></script>
+<script src="js/prepared-upload.js?v=202612040130"></script>
+<script src="js/basketsabi.js?v=202612040130"></script>
 <script src="js/koinprice.js?v=202612031700"></script>
-<script src="js/pools.js?v=202612040110"></script>
+<script src="js/pools.js?v=202612040130"></script>
 <script src="js/token-safety.js?v=202612031711"></script>
 <script src="js/swap.js?v=202612040100"></script>
 <script src="js/rebalance.js?v=202612040030"></script>

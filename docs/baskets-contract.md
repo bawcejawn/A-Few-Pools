@@ -38,14 +38,19 @@ With up to 100 sponsored Baskets plus each wallet's own, the Rebalance page list
 
 The cards show 12 at first, with a "Show more" button.
 
-## Deploy order (Carl, on upload day; steps are written out then)
+## Deploy order (Carl, on upload day; Claude gives the click-by-click steps then)
 
-1. Make a new contract key. Keep it offline, like the pool's key.
-2. Upload `build/release/baskets.wasm` signed by that key, with `authorizes_call_contract` and `authorizes_upload_contract` ON.
-3. Call `initialize` (owner = Carl's owner wallet, pay_token = vUSDT, fee_to = the fee wallet, price 1000000000 = 10 vUSDT a week, max_active 50, request_fee 100000000 = 1 vUSDT) in a transaction signed by the contract key.
-4. Check `get_settings` and the contract's metadata (both overrides on).
-5. Add the contract's address to `js/pools-config.js`. The page must approve exactly `price_per_week × weeks + request_fee` from the current settings, never a padded amount. That is a separate PR that turns the page features on.
+Everything goes through `contracts/baskets/deploy.js` and the Owner page, the same way as the pool upgrades:
+1. `node deploy.js keygen` makes the new contract key (`baskets-contract.key`). It prints the contract's address. Keep the key offline afterwards, like the pool's key. Never send KOIN or tokens to that address.
+2. `node deploy.js deploy <owner> <feeTo> https://api.koinos.io` prepares ONE transaction (`baskets-deploy-tx.json`). Nothing is sent. The transaction:
+   - uploads `build/release/baskets.wasm` with `authorizes_call_contract` and `authorizes_upload_contract` ON;
+   - calls `initialize`: owner = Carl's owner wallet, pay_token = vUSDT, fee_to = the bot fee wallet `17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ` (Carl's choice, 2026-12-03), 10 vUSDT a week, 50 at once, 1 vUSDT request fee;
+   - is paid by the owner wallet and signed by the contract key.
+3. On owner.html, press "Send prepared Baskets setup" and choose the file. The page rebuilds both operations itself and refuses the file unless they match exactly: the connected owner wallet, the official vUSDT, the site's `feeTo` and these settings. Compare the fingerprint, then sign in Kondor.
+   - If Kondor re-made the transaction, the page saves `baskets-deploy-tx-signed.json` instead of sending. Then `node deploy.js send <that file> https://api.koinos.io` checks it again, adds the contract key's signature and sends it.
+4. `node deploy.js confirm <file> https://api.koinos.io` checks the code, the flags and the settings.
+5. Add the contract's address to `js/pools-config.js`. That is a separate PR, and it turns the page features on. The page must approve exactly `price_per_week × weeks + request_fee` from the current settings, never a padded amount.
 
 ## Tests
 
-`cd contracts/baskets && npm ci && node scripts/fix-stdin.cjs && npm run build && npm test`. CI runs the same steps in the `pool-contract` job. `integration/baskets.js` runs the deploy order above on a real local chain in the `local-chain` job, then saves, sponsors, approves, refuses, withdraws and tries a refused transfer and a refused upload.
+`cd contracts/baskets && npm ci && node scripts/fix-stdin.cjs && npm run build && npm test`. CI runs the same steps in the `pool-contract` job. `integration/baskets.js` runs steps 2 to 4 above on a real local chain in the `local-chain` job (including a Kondor-style re-made header and a refused tampered file), then saves, sponsors, approves, refuses, withdraws and tries a refused transfer and a refused upload.
