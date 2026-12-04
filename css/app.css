@@ -42,6 +42,7 @@ html.appLock,html.appLock body{overflow:hidden}
 .slipBox>summary::-webkit-details-marker{display:none}
 .slipBox>summary::after{content:"Change";color:var(--acc);font-size:15px}
 html[lang=es] .slipBox>summary::after{content:"Cambiar"}
+html[lang=es] .slipBox[open]>summary::after{content:"Listo"}
 .slipBox[open]>summary::after{content:"Done"}
 .slipBox>summary b{color:var(--ink);font-weight:600}
 .slipBox p{margin:2px 0 4px}

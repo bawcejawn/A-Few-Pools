@@ -16,7 +16,7 @@ const PAGES = ['index.html', 'learn.html'];
 // every page that shows the menu loads the translator
 const ALL = ['index.html', 'learn.html', 'market.html', 'route.html', 'vhp.html', 'holders.html', 'tokens.html', 'terms.html', 'bot.html', 'explorer.html'];
 const keep = new Set(ES.keep);
-const has = s => Object.prototype.hasOwnProperty.call(ES.text, s) || keep.has(s) || ES.patterns.some(([en]) => new RegExp('^' + en.split(/\{\d\}/).map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.+?') + '$').test(s));
+const has = s => Object.prototype.hasOwnProperty.call(ES.text, s) || keep.has(s) || ES.patterns.some(([en]) => new RegExp('^' + en.split(/\{\d\}/).map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\S+') + '$').test(s));
 
 test('every English line on the translated pages has a Spanish line', () => {
   const missing = [];
@@ -76,6 +76,28 @@ test('translations never contain script or change where links go', () => {
   }
 });
 
+// A pattern must only fit the short labels it was written for, never a longer English sentence that happens to start
+// the same way (that once turned mana errors into nonsense). ${...} in the code counts as one placeholder word.
+test('patterns only match the labels they were written for', () => {
+  const lits = [];
+  for (const f of fs.readdirSync(path.join(root, 'js')).filter(f => f.endsWith('.js') && !f.startsWith('i18n'))) {
+    const src = read('js/' + f);
+    for (const m of src.matchAll(/'((?:[^'\\\n]|\\.)*)'|`((?:[^`\\]|\\.)*)`/g)) lits.push({ f, s: norm((m[1] ?? m[2]).replace(/\$\{[^}]*\}/g, '§')) });
+  }
+  const bad = [];
+  for (const [en] of ES.patterns) {
+    const re = new RegExp('^' + en.split(/(\{\d\})/).map(p => /^\{\d\}$/.test(p) ? '(\\S+)' : p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('') + '$');
+    for (const l of lits) {
+      // a literal that starts like the pattern must either not match, or match with only placeholders in the gaps
+      const head = en.split('{')[0].trim();
+      if (!l.s.startsWith(head) || Object.prototype.hasOwnProperty.call(ES.text, l.s)) continue; // exact lines win over patterns
+      const m = l.s.match(re);
+      if (m && m.slice(1).some(x => x !== '§')) bad.push(`${en}  ~  ${l.f}: ${l.s}`);
+    }
+  }
+  assert.deepEqual(bad, []);
+});
+
 test('every page with the menu loads the dictionary, then the translator, before the menu', () => {
   for (const f of ALL) {
     const h = read(f);
@@ -86,16 +108,17 @@ test('every page with the menu loads the dictionary, then the translator, before
 
 test('the Terms stay English: only the menu, footer and app bar are translated there, plus the notice', () => {
   const s = read('js/i18n.js');
-  assert.match(s, /TERMS && !chrome/);
+  assert.match(s, /!CONTENT && !chrome/);
+  assert.match(s, /CONTENT = .*index\\.html\|learn\\.html/);
   assert.match(ES.termsNote, /vale únicamente la versión en inglés/);
   assert.match(read('js/terms-gate.js'), /class="tg-box" translate="no"/);
   assert.match(read('index.html'), /id="ownerBox" hidden data-i18n-skip/);
 });
 
-test('the translator works on a page: text, attributes, patterns, links, skips', async () => {
+test('the translator works on a page: text, attributes, patterns, links, skips', async t => {
   // a tiny DOM is enough to run js/i18n.js under Node; the browser check is the screenshot step
-  let chromium; try { ({ chromium } = require('playwright')); } catch (e) { return; } // CI without a browser: skip
-  const browser = await chromium.launch().catch(() => null); if (!browser) return;
+  let chromium; try { ({ chromium } = require('playwright')); } catch (e) { return t.skip('Playwright is not installed here'); }
+  const browser = await chromium.launch().catch(() => null); if (!browser) return t.skip('no browser to run in');
   try {
     const page = await browser.newPage();
     const html = `<!doctype html><html><head><title>Learn: KOIN, VHP, mana and pools · A Few Pools</title></head><body>

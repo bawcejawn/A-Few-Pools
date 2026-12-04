@@ -40,7 +40,7 @@
   const P = (table.patterns || []).map(([en, tr]) => {
     const parts = en.split(/(\{\d\})/);
     const order = [];
-    const re = parts.map(p => { const m = p.match(/^\{(\d)\}$/); if (m) { order.push(+m[1]); return '(.+?)'; } return p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }).join('');
+    const re = parts.map(p => { const m = p.match(/^\{(\d)\}$/); if (m) { order.push(+m[1]); return '(\\S+)'; } return p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }).join('');
     return { re: new RegExp('^' + re + '$'), order, tr };
   });
   const look = s => {
@@ -56,8 +56,10 @@
     return null;
   };
   const SKIP_TAGS = { SCRIPT: 1, STYLE: 1, TEXTAREA: 1, CODE: 1, PRE: 1, NOSCRIPT: 1 };
-  // On the Terms page only the menu, footer and phone app bar are translated: the Terms themselves stay English.
+  // Page text is translated only on the pages that have been translated (home and Learn). Everywhere else only the
+  // menu, footer and phone app bar are, so an English page never gets odd single words, and the Terms stay English.
   const TERMS = /(^|\/)terms\.html$/i.test(location.pathname);
+  const CONTENT = /(^|\/)(index\.html|learn\.html)?$/i.test(location.pathname);
   const CHROME = /(^|\s)(siteNav|siteFoot|appBar|appSheet)(\s|$)/;
   const skipped = el => {
     let chrome = false;
@@ -65,7 +67,7 @@
       if (SKIP_TAGS[e.tagName] || e.getAttribute('translate') === 'no' || e.hasAttribute('data-i18n-skip')) return true;
       if (CHROME.test(e.getAttribute('class') || '')) chrome = true;
     }
-    return TERMS && !chrome && el.tagName !== 'TITLE' && el.tagName !== 'HTML' && el.tagName !== 'HEAD' && el.tagName !== 'BODY';
+    return !CONTENT && !chrome && el.tagName !== 'TITLE' && el.tagName !== 'HTML' && el.tagName !== 'HEAD' && el.tagName !== 'BODY';
   };
   const ATTRS = ['placeholder', 'title', 'aria-label', 'alt'];
   function doText(n) {
@@ -95,14 +97,14 @@
     });
     let n; while ((n = it.nextNode())) { if (n.nodeType === 3) doText(n); else doAttrs(n); }
   }
-  // The page is hidden while it loads (at most 3 seconds), then translated in one pass, so nobody sees English flash
+  // The page is hidden while it loads (at most 1.5 seconds), then translated in one pass, so nobody sees English flash
   // by and no half-loaded text is changed. After that, a watcher catches text that scripts write later (prices, buttons).
   const st = document.createElement('style');
   st.textContent = 'html.i18nWait body{visibility:hidden}';
   document.head.appendChild(st);
   document.documentElement.classList.add('i18nWait');
   const show = () => document.documentElement.classList.remove('i18nWait');
-  setTimeout(show, 3000);
+  setTimeout(show, 1500);
   const mo = new MutationObserver(list => {
     for (const m of list) {
       if (m.type === 'childList') m.addedNodes.forEach(walk);

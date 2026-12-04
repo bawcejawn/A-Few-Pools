@@ -275,8 +275,9 @@ window.AFP_I18N.es = {
     'Go to Rebalance': 'Ir a Rebalancear',
   },
 
-  // {0}, {1}: numbers, symbols or names that stay as they are
+  // {0}, {1}: one word each (a number, symbol or name) that stays as it is
   patterns: [
+    ['Balance: {0} {1}', 'Saldo: {0} {1}'],
     ['Balance: {0}', 'Saldo: {0}'],
     ['Not enough {0}', '{0} insuficiente'],
     ['Swap {0} → {1}', 'Cambiar {0} → {1}'],
@@ -302,6 +303,6 @@ window.AFP_I18N.es = {
     + '<li>Nada aquí es asesoría financiera. Operar y aportar liquidez puede hacerte perder parte o todo tu dinero, y en general las transacciones no se pueden revertir.</li>'
     + '<li>El operador puede reemplazar el código del contrato de los pools, cobra una parte de las comisiones de los pools y usa un bot de trading automático en estos mercados. Todas las comisiones se muestran antes de firmar.</li>'
     + '<li>Usas el sitio bajo tu propio riesgo; la responsabilidad del operador es limitada y las disputas van a arbitraje individual bajo la ley de Carolina del Sur, sin demandas colectivas ni juicios con jurado.</li>'
-    + '<li>Debes tener 18 años o más, no estar sujeto a sanciones y usar el sitio de forma legal donde estés.</li>'
+    + '<li>Debes tener 18 años o más (o la mayoría de edad donde vives, si es mayor), no estar sujeto a sanciones y usar el sitio de forma legal donde estés.</li>'
     + '</ul></div>',
 };
