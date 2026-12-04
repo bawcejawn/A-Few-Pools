@@ -49,7 +49,8 @@ big one (vUSDT). Going far past KoinDX's depth adds little income until Koinos t
 
 **VHP note.** Pool depth does not change the VHP edge. The bot buys VHP below burn on KoinDX's KOIN/VHP pool, and
 that edge depends on people selling VHP there. Your pools help VHP only through bigger loop profits that the bot
-can then spend on VHP.
+can then spend on VHP. Carl's rule (2026-12-04): no real amount of VHP goes into pools, because VHP in a pool is VHP that
+is not mining. A small KOIN/VHP seed pool (about 100 KOIN + 100 VHP) is fine, so others can add to it (lever 4).
 
 **Trade-off to keep in mind.** Every pool is half KOIN and half something else. To fill the other half you
 sell KOIN for vUSDT, vUSDC or vETH, and if KOIN rises the pool slowly sells KOIN as well. That is the opposite of
@@ -104,7 +105,7 @@ Ranked by value for the effort. "You" means steps only you can take; Claude can 
 | 1 | **Finish the pool v2 upgrade** (PR #19). Today the contract key can still replace the pool code, so an outsider adding money must trust you. After v2 the key is locked out and upgrades must be announced. This is the main thing that makes other people willing to deposit. | High | Medium | You run the Harbinger test, then mainnet; Claude checks each step |
 | 2 | **A set weekly deposit.** Turn the 25% slice into one routine, for example every Sunday add your week's slice to the pool furthest below its target. Small and steady keeps prices calm and the targets on track. | High | Low | You |
 | 3 | **Test lower fees with the v2 fee controls** (after v2 is live). At 3%, KOIN/vUSDT wins only trades above about $70. Try 1% there for two weeks and compare fees a day. Keep 3% where you are already the deepest (vUSDC). Fee changes are instant within the 3% cap. | Medium-high | Low | You change it in the owner panel; Claude reads the results |
-| 4 | **A KOIN/VHP pool of your own** (after v2). It is the busiest pair with VHP sellers in it. A pool of yours would earn fees from them and slowly fill with VHP when people sell, which fits your main goal. It needs research first: whether the contract handles VHP, what fee to use, and how it interacts with the bot's VHP buying. | Medium-high | Medium | Claude researches; you decide |
+| 4 | **A small KOIN/VHP seed pool** (after the v3 upgrade, when new pools can be created). Seed it with about 100 KOIN + 100 VHP so other people can add to it; never put more of your own VHP in, because VHP in a pool is not mining. It is the busiest pair on Koinos, so outside deposits could make it earn. | Medium | Low | You create and seed it; Claude checks the steps |
 | 5 | **Let the bot reinvest part of its loop profit.** The bot already reinvests your 10% fee share. A setting (off by default) could also put a set share of loop profit into the pools. It is a bot change, so it needs a test, a review and your OK. | Medium | Medium | Claude builds after your OK |
 | 6 | **Ask Koinos projects and wallets to list or route through your pools**: Kondor wallet, KoinDX's token list, Koinos community channels and the Vortex bridge team (as a place to trade bridged vUSDC/vETH). Free, just messages. | Medium | Low | You send; Claude can draft them |
 | 7 | **A simple liquidity "how-to" page** with numbered steps and the risks in plain words. It lowers the fear for first-time liquidity providers. | Medium | Low | Claude (site PR) |

@@ -18,7 +18,7 @@ scheduled workflow that really fires every several hours, not every 10 minutes. 
 
 ## Goals (from Carl, in priority order)
 
-1. Accumulate **KOIN and VHP** (Carl mines on Koinos, so VHP is the main target).
+1. Accumulate **KOIN and VHP** (Carl mines on Koinos, so VHP is the main target). No real amount of VHP goes into pools (Carl, 2026-12-04): VHP in a pool is VHP that is not mining. A small KOIN/VHP seed pool (about 100/100) is OK so others can add to it.
 2. Accumulate **USDC, ETH and BTC** from other chains, then bring them onto Koinos through the **Vortex bridge** (vortexbridge.io). Find where fees on other chains block arbitrage that a feeless chain (Koinos) or bridged vKOIN could capture.
 3. Possibly create Koinos liquidity pools with a higher fee (around 1%). KoinDX pools charge a fixed 0.25%, so a 1% pool would need its own pool contract or another DEX. Research only; needs Carl's decision.
 4. Keep everything one or two clicks with the connected Kondor wallet, clear and safe.
