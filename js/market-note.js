@@ -16,10 +16,20 @@
     let first = snaps[0];
     for (const s of snaps.slice(0, -1)) if (Math.abs(Date.parse(s.at) - target) < Math.abs(Date.parse(first.at) - target)) first = s;
     const before = new Map(first.pairs.map(p => [p.id, p]));
+    // Trade counts are all-time totals, and older snapshots have none (the field came later). Subtracting "nothing"
+    // turned the whole all-time count into "this week" (794,209 trades, Carl 2026-12-04). So each pair's trades come
+    // from the snapshot nearest a week back that has a count for it, and a pair with no earlier count shows 0.
+    const txBase = new Map();
+    for (const s of snaps.slice(0, -1)) for (const q of s.pairs) {
+      if (!q || !Number.isFinite(q.tx)) continue;
+      const cur = txBase.get(q.id);
+      if (!cur || Math.abs(Date.parse(s.at) - target) < Math.abs(Date.parse(cur.at) - target)) txBase.set(q.id, { at: s.at, tx: q.tx });
+    }
     const rows = [];
     for (const p of last.pairs) {
       const b = before.get(p.id); if (!b) continue;
-      const vol = Math.max(0, (+p.vol || 0) - (+b.vol || 0)), tx = Math.max(0, (+p.tx || 0) - (+b.tx || 0));
+      const tb = txBase.get(p.id);
+      const vol = Math.max(0, (+p.vol || 0) - (+b.vol || 0)), tx = tb && Number.isFinite(p.tx) ? Math.max(0, p.tx - tb.tx) : 0;
       if (!vol && !tx) continue;
       const m = (meta || {})[p.id] || {};
       const name = m.s0 && m.s1 ? `${m.s0}/${m.s1}` : p.id.slice(0, 6) + '…';

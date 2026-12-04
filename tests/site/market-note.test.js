@@ -190,3 +190,16 @@ test('Koinos Fund: each proposal links to its page on the KFS site to vote (Carl
   const s = require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'js', 'market-note.js'), 'utf8');
   assert.ok(s.includes('class="kwVote" href="${window.AFPMarketNote.voteUrl(p)}" target="_blank" rel="noopener noreferrer">Vote</a>'), 'Vote link opens in a new tab without opener');
 });
+
+test('KoinDX weekly trades: an older snapshot with no trade count never turns the all-time total into "this week" (Carl 2026-12-04)', () => {
+  const D = 86400e3, t = Date.parse('2026-12-04T05:00:00Z');
+  const hist = [
+    { at: new Date(t - 7 * D).toISOString(), pairs: [{ id: 'A', vol: 100 }, { id: 'B', vol: 50 }] },       // before trade counts existed
+    { at: new Date(t - 6 * D).toISOString(), pairs: [{ id: 'A', vol: 110, tx: 75000 }, { id: 'B', vol: 50 }] },
+    { at: new Date(t).toISOString(), pairs: [{ id: 'A', vol: 160, tx: 75012 }, { id: 'B', vol: 60, tx: 30000 }] },
+  ];
+  const w = M.weekly(hist, { A: { s0: 'KOIN', s1: 'X' }, B: { s0: 'KOIN', s1: 'Y' } }, t);
+  assert.strictEqual(w.vol, 70);
+  assert.deepStrictEqual(w.rows.map(r => [r.id, r.vol, r.tx]), [['A', 60, 12], ['B', 10, 0]]);
+  assert.strictEqual(w.tx, 12);
+});
