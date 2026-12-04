@@ -48,6 +48,7 @@
   // list) is shown as a plain name. Anything the contract picked itself (token symbol, app name in its ABI, name
   // service) is shown in quotes with where it came from, so a fake "KOIN" can't pass as the real one.
   function labelOf(data, id) {
+    if (Object.prototype.hasOwnProperty.call(KNODE, id)) return KNODE[id];
     const all = (data && data.labels) || {};
     const c = Object.prototype.hasOwnProperty.call(all, id) && all[id] ? all[id] : {};
     const l = String(c.l || '');
@@ -115,7 +116,16 @@
   // Trust comes only from our own lists (set by the stats job); anything a contract says about itself is just a claim.
   const own = (o, k) => (o && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : null);
   const UNKNOWN = 'Not reviewed. Nobody has checked this code. Anyone can put a contract on Koinos, including tests and scams. Don\'t approve tokens or sign anything for it unless you know and trust who made it.';
+  // Knode Games, Carl's games platform (same owner). From its repo's mainnet deployment files (bawcejawn/KnodeGames2
+  // */deployment.json, read 2026-12-04): contract -> name, and the wallets that own those contracts.
+  const KNODE = {
+    '1Mpmf2ERhjYpX7CCiM11WERuM4j17uT1sr': 'Knode Games pool', '1FKTpXBhhHEbu5vVchM8UsVbAvPArJsRmR': 'Knode Games swap (desk)',
+    '1EN7xU8R9tQXjHvrX79qZvvvGkkKWVnB5K': 'Knode Games race', '1ByDDSBUzy5zkRceELc54Jh8i41yNRoKt8': 'Knode Games sponsor',
+    '1LmgqBGctL9F2YkyjTXgieTXwnYHh8Y6Pm': 'Knode Games picks',
+  };
+  const KNODE_WALLETS = ['1635QUrBNDp7WqmFkRvrkGwjJXTtFvH717', '1LMV8EcRFLFGRMFSC7rKw3eQ3PSzLRRFmd'];
   function oursSrc(id, ours) {
+    if (Object.prototype.hasOwnProperty.call(KNODE, id)) return 'ours-knode';
     if (!ours || !valid(id)) return '';
     return id === ours.contract ? 'ours-pool' : id === ours.feeTo ? 'ours-bot' : id === ours.baskets ? 'ours-baskets' : '';
   }
@@ -124,6 +134,7 @@
     const byUs = !!(ours && valid(ours.owner) && u.by === ours.owner);
     let src = oursSrc(u.id, ours) || (lab.kind === 'known' ? String(lab.src || '') : '');
     if (!src && byUs) src = 'ours-upload';
+    if (!src && KNODE_WALLETS.includes(u.by)) src = 'ours-knode';
     const name = String(lab.l || '');
     const pkg = String((info && info.pkg) || (lab.kind === 'app' ? name : ''));
     const token = !!(info && info.token);
@@ -143,6 +154,11 @@
       what = 'The A Few Pools Baskets contract. It keeps saved and sponsored Baskets for the Rebalance page.';
       safe = 'Ours. We made and deployed it.';
       how = 'Use it through the Rebalance page on this site.';
+    } else if (src === 'ours-knode') {
+      level = 'ours';
+      what = `${own(KNODE, u.id) || (name ? `"${name}"` : 'A contract')}: part of Knode Games, the games platform run by the same owner as this site.`;
+      safe = 'Ours: a Knode Games contract (same owner as A Few Pools).';
+      how = 'Use it through the Knode Games website.';
     } else if (src === 'ours-upload') {
       level = 'ours';
       what = `${name || pkg ? `"${name || pkg}": ` : ''}a contract uploaded by the A Few Pools owner wallet, so it is one of ours (for example a test or a contract for another of our projects).`;
@@ -188,7 +204,7 @@
     const total = info ? +info.n || ms.length : 0;
     // The checks we can really run, each a plain yes / no / heads-up line (ok: true good, false bad, null neutral)
     const checks = [];
-    const LIST = { 'ours-pool': 'ours', 'ours-bot': 'ours', 'ours-baskets': 'ours', 'ours-upload': 'ours', ours: 'ours', official: 'our official token list', koindx: 'KoinDX pools between official tokens', fund: 'the Koinos Fund' };
+    const LIST = { 'ours-knode': 'ours', 'ours-pool': 'ours', 'ours-bot': 'ours', 'ours-baskets': 'ours', 'ours-upload': 'ours', ours: 'ours', official: 'our official token list', koindx: 'KoinDX pools between official tokens', fund: 'the Koinos Fund' };
     checks.push(src && LIST[src] ? { ok: true, t: LIST[src] === 'ours' ? 'Ours.' : `On a list we trust: ${LIST[src]}.` } : { ok: null, t: 'Not on any list we trust. We have not reviewed it.' });
     const ourAddr = ours ? [ours.owner, ours.contract, ours.feeTo, ours.baskets].filter(valid) : [];
     if (u.by) checks.push(byUs ? { ok: true, t: 'Uploaded by the A Few Pools owner wallet.' }
@@ -230,7 +246,7 @@
     return null;
   }
   const PLAN_WORDS = { full: 'Full payment', partial: 'Part payment', fund: 'Stays in the fund', out: 'Budget runs out first', novotes: 'No votes, no payment' };
-  const api = { weekly, koinosWeek, labelOf, explain, voteUrl, KFS, fundPlan, PLAN_WORDS };
+  const api = { KNODE, weekly, koinosWeek, labelOf, explain, voteUrl, KFS, fundPlan, PLAN_WORDS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.AFPMarketNote = api;
 })(typeof window !== 'undefined' ? window : globalThis);
 
