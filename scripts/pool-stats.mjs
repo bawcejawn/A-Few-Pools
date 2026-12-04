@@ -199,6 +199,9 @@ try {
   if (CONTRACT) known[CONTRACT] = { l: 'A Few Pools pool', src: 'ours-pool' };
   // our other contracts (Carl confirmed 2026-12-04; its upload was paid by the owner wallet in pools-config.js)
   known['175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch'] = { l: 'A Few Pools Baskets', src: 'ours' };
+  // the bot's own address carries Bot Guard (koinosbox SmartWalletAllowance, bot/src/install-guard.js)
+  const FEE_TO = (cfgText.match(/feeTo:\s*'([^']*)'/) || [])[1];
+  if (FEE_TO) known[FEE_TO] = { l: 'A Few Pools bot (Bot Guard)', src: 'ours-bot' };
   const week = await updateKoinosWeek({ rpc, state: prev, known, log: console.log });
   fs.writeFileSync(file, JSON.stringify(week) + '\n');
 } catch (e) { console.log('koinos week skipped: ' + e.message); }

@@ -173,3 +173,12 @@ test('our other contracts (Baskets) show as Ours with their own wording; the sta
   assert.ok(!a.warnings.some(w => /Brand new/.test(w)), 'ours: no "no track record" warning');
   assert.match(src('scripts/pool-stats.mjs'), /known\['175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch'\] = \{ l: 'A Few Pools Baskets', src: 'ours' \}/);
 });
+
+test('the bot address (Bot Guard) is labelled ours, read from pools-config feeTo', () => {
+  const BOT = '17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ';
+  assert.ok(src('js/pools-config.js').includes(`feeTo: '${BOT}'`));
+  assert.match(src('scripts/pool-stats.mjs'), /if \(FEE_TO\) known\[FEE_TO\] = \{ l: 'A Few Pools bot \(Bot Guard\)', src: 'ours-bot' \}/);
+  const a = M.explain({ id: BOT, isNew: true, upgrades: 0 }, { labels: { [BOT]: { l: 'A Few Pools bot (Bot Guard)', kind: 'known', src: 'ours-bot' } } });
+  assert.strictEqual(a.level, 'ours');
+  assert.match(a.what, /Bot Guard/);
+});

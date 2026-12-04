@@ -110,6 +110,11 @@
       what = 'The A Few Pools pool contract. It holds the liquidity in our pools and does the swaps on this site.';
       safe = 'Ours. This is the contract this site runs on.';
       how = 'Use it through this site: swap on the home page, add or take out liquidity on the Pools page.';
+    } else if (src === 'ours-bot') {
+      level = 'ours';
+      what = 'Our trading bot\'s wallet. It runs Bot Guard (koinosbox\'s SmartWalletAllowance), so another contract can only take what the bot allowed for that one trade.';
+      safe = 'Ours. It protects the bot; nobody else needs it.';
+      how = 'Nothing to do: only the bot uses it.';
     } else if (src === 'ours') {
       level = 'ours';
       what = `${name}: one of the A Few Pools contracts, run by the same owner as this site.`;
