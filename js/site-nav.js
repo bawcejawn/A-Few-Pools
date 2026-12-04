@@ -22,24 +22,24 @@
 .siteNav .brand img{width:26px;height:26px;border-radius:7px;display:block}
 .siteNav .links{display:flex;gap:2px;overflow-x:auto;scrollbar-width:none}
 .siteNav .links::-webkit-scrollbar{display:none}
-.siteNav .links a{color:var(--mute,#8a909c);text-decoration:none;font-size:14px;padding:6px 10px;border-radius:7px;white-space:nowrap}
+.siteNav .links a{color:var(--mute,#8a909c);text-decoration:none;font-size:15px;padding:6px 10px;border-radius:7px;white-space:nowrap}
 .siteNav .links a:hover{color:var(--ink,#e8eaee);background:#1b1f27}
 .siteNav .links a[aria-current=page]{color:var(--ink,#e8eaee);background:#232733}
 .siteNav .links a[data-owner]{display:none}
 html[data-owner] .siteNav .links a[data-owner]{display:inline}
-.siteFoot{margin:40px max(3vw,14px) 26px;padding-top:14px;border-top:1px solid var(--line,#262a33);display:flex;flex-wrap:wrap;gap:8px 18px;font-size:12.5px;color:var(--mute,#8a909c)}
+.siteFoot{margin:40px max(3vw,14px) 26px;padding-top:14px;border-top:1px solid var(--line,#262a33);display:flex;flex-wrap:wrap;gap:8px 18px;font-size:14px;color:var(--mute,#8a909c)}
 .siteFoot a{color:var(--mute,#8a909c)}
 .siteFoot a:hover{color:var(--ink,#e8eaee)}
 .siteNav .navW{margin-left:auto;position:relative}
-.siteNav .navW>button,.siteNav .navW>a{display:inline-flex;align-items:center;gap:7px;font:inherit;font-size:13.5px;font-weight:600;padding:7px 13px;border-radius:9px;border:1px solid #3a4150;background:#1b1f27;color:var(--ink,#e8eaee);cursor:pointer;text-decoration:none;white-space:nowrap}
+.siteNav .navW>button,.siteNav .navW>a{display:inline-flex;align-items:center;gap:7px;font:inherit;font-size:15px;font-weight:600;padding:7px 13px;border-radius:9px;border:1px solid #3a4150;background:#1b1f27;color:var(--ink,#e8eaee);cursor:pointer;text-decoration:none;white-space:nowrap}
 .siteNav .navW>button:hover,.siteNav .navW>a:hover{border-color:#566079}
 .siteNav .navW .d{width:8px;height:8px;border-radius:50%;background:#5c6270}
 .siteNav .navW.on .d{background:#3ecf8e}
 .siteNav .navW .menu{position:absolute;right:0;top:calc(100% + 6px);min-width:220px;display:flex;flex-direction:column;gap:4px;padding:6px;background:#151820;border:1px solid #2c323e;border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.45)}
 .siteNav .navW .menu[hidden]{display:none}
-.siteNav .navW .menu button{font:inherit;font-size:14px;text-align:left;padding:9px 11px;border-radius:7px;border:0;background:none;color:var(--ink,#e8eaee);cursor:pointer}
+.siteNav .navW .menu button{font:inherit;font-size:15px;text-align:left;padding:9px 11px;border-radius:7px;border:0;background:none;color:var(--ink,#e8eaee);cursor:pointer}
 .siteNav .navW .menu button:hover{background:#232733}
-.siteNav .navW .menu small{display:block;color:var(--mute,#8a909c);font-size:12px}
+.siteNav .navW .menu small{display:block;color:var(--mute,#8a909c);font-size:13.5px}
 @media(max-width:560px){.siteNav{gap:4px}.siteNav .brand{width:auto}.siteNav .links{order:3;width:100%}}`;
   const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
 

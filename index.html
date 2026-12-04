@@ -30,7 +30,7 @@
 <meta name="twitter:description" content="Swap KOIN, vETH, vUSDT and vUSDC at the best available price on Koinos, or add liquidity to low-fee pools (3% maximum). No sign-up, works on your phone.">
 <meta name="twitter:image" content="https://afewpools.com/img/social-card.png">
 <script type="application/ld+json">[{"@context":"https://schema.org","@type":"WebSite","name":"A Few Pools","url":"https://afewpools.com/"},{"@context":"https://schema.org","@type":"WebApplication","name":"A Few Pools","url":"https://afewpools.com/","applicationCategory":"FinanceApplication","operatingSystem":"Any (iPhone, Android, desktop browser)","description":"Swap KOIN, vETH, vUSDT and vUSDC at the best available price on Koinos, or add liquidity to low-fee pools (3% maximum). No sign-up, works on your phone.","image":"https://afewpools.com/img/icon-512.png","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}]</script>
-<link rel="stylesheet" href="css/base.css?v=202612021839">
+<link rel="stylesheet" href="css/base.css?v=202612040554">
 <script src="vendor/lightweight-charts-4.1.3.min.js"></script>
 <style>
 .pgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:12px}
@@ -39,39 +39,39 @@
 @media(min-width:900px){.tradeGrid{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"swap liq" "chart chart" "owner owner"}}
 @media(min-width:1320px){.tradeGrid{grid-template-columns:minmax(0,1.35fr) minmax(360px,1fr) minmax(360px,1fr);grid-template-areas:"chart swap liq" "owner owner owner";align-items:start}}
 .field{display:flex;flex-direction:column;gap:6px;margin:10px 0}
-.field label{font-size:12px;color:var(--mute)}
+.field label{font-size:13.5px;color:var(--mute)}
 .inrow{display:flex;gap:8px}
 .inrow input{flex:1;font:inherit;font-size:18px;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:#0f1115;color:var(--ink);min-height:46px;width:100%}
 .inrow select{font:inherit;font-size:15px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:#0f1115;color:var(--ink);min-height:46px}
 .inrow input:focus-visible,.inrow select:focus-visible{outline:2px solid var(--acc)}
-.hint{font-size:12px;color:var(--mute);display:flex;justify-content:space-between;gap:8px}
-.hint button{background:none;border:0;color:var(--acc);font:inherit;font-size:12px;cursor:pointer;padding:0}
+.hint{font-size:13.5px;color:var(--mute);display:flex;justify-content:space-between;gap:8px}
+.hint button{background:none;border:0;color:var(--acc);font:inherit;font-size:13.5px;cursor:pointer;padding:0}
 .flip{display:block;margin:-2px auto;background:#232733;border:1px solid var(--line);color:var(--ink);border-radius:50%;width:34px;height:34px;cursor:pointer;font-size:16px}
 .tabs{display:flex;gap:4px;margin-bottom:6px}
-.tabs button{background:none;border:1px solid var(--line);color:var(--mute);border-radius:8px;padding:6px 12px;font:inherit;font-size:13px;cursor:pointer}
+.tabs button{background:none;border:1px solid var(--line);color:var(--mute);border-radius:8px;padding:6px 12px;font:inherit;font-size:14.5px;cursor:pointer}
 .tabs button.on{color:var(--ink);background:#232733}
-.notice{border:1px solid #3a2a17;background:#21190f;color:#ffcf99;border-radius:10px;padding:12px 14px;font-size:14px;margin:12px max(3vw,14px) 0}
+.notice{border:1px solid #3a2a17;background:#21190f;color:#ffcf99;border-radius:10px;padding:12px 14px;font-size:15px;margin:12px max(3vw,14px) 0}
 .notice b{color:#ffe2bf}
-.feeTag{font-size:11px;border-radius:4px;padding:2px 6px;background:#1f2a2a;color:#7fd8cf}
+.feeTag{font-size:13px;border-radius:4px;padding:2px 6px;background:#1f2a2a;color:#7fd8cf}
 input[type=range]{width:100%;accent-color:var(--up)}
 .owner{border-color:#4a3a20}
  .tv{padding:10px 12px}
 .tvBar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:6px}
 .tvBar select{font:inherit;font-size:15px;font-weight:600;padding:7px 10px;border-radius:9px;border:1px solid #2a3040;background:#0f1218;color:var(--ink)}
 .tvGrp{display:inline-flex;background:#0f1218;border:1px solid #2a3040;border-radius:9px;padding:2px}
-.tvGrp button,.tvBtn{background:none;border:0;color:var(--mute);font:inherit;font-size:14px;padding:6px 10px;border-radius:7px;cursor:pointer;min-height:34px}
+.tvGrp button,.tvBtn{background:none;border:0;color:var(--mute);font:inherit;font-size:15px;padding:6px 10px;border-radius:7px;cursor:pointer;min-height:34px}
 .tvBtn{background:#0f1218;border:1px solid #2a3040}
 .tvGrp button.on{background:#262b3c;color:#fff}
 .tvGrp button:hover,.tvBtn:hover{color:#fff}
-.tvInfo{margin-left:auto;font-size:13.5px;color:var(--mute)}
-.tvLegend{font-size:14px;color:var(--mute);min-height:22px;font-variant-numeric:tabular-nums}
+.tvInfo{margin-left:auto;font-size:15px;color:var(--mute)}
+.tvLegend{font-size:15px;color:var(--mute);min-height:22px;font-variant-numeric:tabular-nums}
 .tvLegend b{color:var(--ink);font-weight:600;margin-right:10px}
 .tvChart{height:380px;border:0;border-radius:8px;overflow:hidden;background:#11141b}
 .tvChart.drawing{cursor:crosshair}
  .tokBtn{display:inline-flex;align-items:center;gap:8px;white-space:nowrap;font:inherit;font-size:17px;font-weight:600;padding:8px 12px;border-radius:10px;border:1px solid #2a3040;background:#1a1e2a;color:var(--ink);cursor:pointer;min-height:46px}
 .tokBtn:hover{border-color:#4b5470}
 .tokBtn img,.tpRow img{width:22px;height:22px;border-radius:50%;background:#262b3a}
-.tokBtn::after{content:"▾";color:var(--mute);font-size:13px}
+.tokBtn::after{content:"▾";color:var(--mute);font-size:14.5px}
 .tokPick{position:fixed;inset:0;background:rgba(5,6,8,.7);display:flex;align-items:flex-start;justify-content:center;z-index:200;padding:8vh 14px 14px}
 .tpBox{background:#151821;border:1px solid #2b303b;border-radius:14px;width:min(460px,100%);max-height:80vh;display:flex;flex-direction:column;padding:16px;box-shadow:0 20px 60px rgba(0,0,0,.5)}
 .tpHead{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
@@ -79,32 +79,32 @@ input[type=range]{width:100%;accent-color:var(--up)}
 .tpX{background:none;border:0;color:var(--mute);font-size:18px;cursor:pointer}
 #tpSearch{font:inherit;font-size:16px;padding:10px 12px;border-radius:10px;border:1px solid #2a3040;background:#0f1218;color:var(--ink);margin-bottom:10px}
 .tpList{overflow:auto;display:flex;flex-direction:column;gap:2px}
-.tpGroup{font-size:13px;color:var(--mute);margin:10px 4px 4px;text-transform:uppercase;letter-spacing:.5px}
+.tpGroup{font-size:14.5px;color:var(--mute);margin:10px 4px 4px;text-transform:uppercase;letter-spacing:.5px}
 .tpRow{display:grid;grid-template-columns:22px 1fr auto;gap:10px;align-items:center;padding:9px 10px;border-radius:9px;cursor:pointer;border:0;background:none;color:var(--ink);font:inherit;text-align:left}
 .tpRow:hover,.tpRow:focus{background:#20253a;outline:none}
-.tpRow b{font-size:16px}.tpRow small{display:block;color:var(--mute);font-size:13px}
-.tpRow .warn{color:#ffcf99;font-size:12px}
-.tpRow .bal{color:var(--mute);font-size:14px;font-variant-numeric:tabular-nums}
-.tpNote{font-size:13px;color:var(--mute);margin:10px 0 0}
+.tpRow b{font-size:16px}.tpRow small{display:block;color:var(--mute);font-size:14.5px}
+.tpRow .warn{color:#ffcf99;font-size:13.5px}
+.tpRow .bal{color:var(--mute);font-size:15px;font-variant-numeric:tabular-nums}
+.tpNote{font-size:14.5px;color:var(--mute);margin:10px 0 0}
 .seg{display:inline-flex;background:#0f1218;border:1px solid #2a3040;border-radius:10px;padding:3px;margin:10px 0 2px}
-.seg button{background:none;border:0;color:var(--mute);font:inherit;font-size:14px;padding:6px 14px;border-radius:8px;cursor:pointer}
+.seg button{background:none;border:0;color:var(--mute);font:inherit;font-size:15px;padding:6px 14px;border-radius:8px;cursor:pointer}
 .seg button.on{background:#262b3c;color:#fff}
 .wBtns{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
-.wVia{font-size:12px;color:var(--mute);margin-left:6px}
+.wVia{font-size:13.5px;color:var(--mute);margin-left:6px}
 .swapHead{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 6px}
 .swapHead .seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
-.swapHead .seg button{font:inherit;font-size:13px;padding:5px 12px;border:0;background:#0f1115;color:var(--mute);cursor:pointer}
+.swapHead .seg button{font:inherit;font-size:14.5px;padding:5px 12px;border:0;background:#0f1115;color:var(--mute);cursor:pointer}
 .swapHead .seg button.on{background:var(--acc);color:#fff}
 .tokSel{font:inherit;font-size:15px;font-weight:600;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:#161a22;color:var(--ink);min-width:96px}
-.okTag{font-size:11px;font-weight:600;color:#6fe3ae;background:#16271f;border-radius:4px;padding:1px 6px;margin-left:4px}
-.addrS{font-family:ui-monospace,Menlo,monospace;font-size:11px}
+.okTag{font-size:13px;font-weight:600;color:#6fe3ae;background:#16271f;border-radius:4px;padding:1px 6px;margin-left:4px}
+.addrS{font-family:ui-monospace,Menlo,monospace;font-size:13px}
 </style>
-<link rel="stylesheet" href="css/theme.css?v=202611301000">
-<link rel="stylesheet" href="css/app.css?v=202612040530">
+<link rel="stylesheet" href="css/theme.css?v=202612040554">
+<link rel="stylesheet" href="css/app.css?v=202612040554">
 </head>
 <body>
 <script src="js/views.js?v=202612040120"></script>
-<script src="js/site-nav.js?v=202612040530"></script>
+<script src="js/site-nav.js?v=202612040554"></script>
 <script src="js/welcome.js?v=202612031720"></script>
 <script src="js/app.js?v=202612040530"></script>
 <div id="toasts" class="toasts" aria-live="polite"></div>
@@ -230,8 +230,8 @@ input[type=range]{width:100%;accent-color:var(--up)}
       <p class="status" style="margin:0 0 8px">Only the owner's wallet sees this.</p>
       <div class="field"><label>Create a pool</label>
         <div class="inrow"><select id="cA"></select><select id="cB"></select><select id="cFee"><option value="300">3%</option><option value="100">1%</option><option value="30">0.3%</option></select></div>
-        <div class="inrow" id="cAxRow" hidden><input id="cAx" placeholder="First token: paste its contract address (1...)" autocomplete="off" spellcheck="false" style="font-size:14px"></div>
-        <div class="inrow" id="cBxRow" hidden><input id="cBx" placeholder="Second token: paste its contract address (1...)" autocomplete="off" spellcheck="false" style="font-size:14px"></div>
+        <div class="inrow" id="cAxRow" hidden><input id="cAx" placeholder="First token: paste its contract address (1...)" autocomplete="off" spellcheck="false" style="font-size:15px"></div>
+        <div class="inrow" id="cBxRow" hidden><input id="cBx" placeholder="Second token: paste its contract address (1...)" autocomplete="off" spellcheck="false" style="font-size:15px"></div>
         <div class="hint">Pick "Other token…" to pool any Koinos token by its address. The page reads its symbol and decimals from the chain and shows them before you sign.</div></div>
       <div class="field"><label>First deposit (sets the starting price)</label>
         <div class="inrow"><input id="cAmtA" inputmode="decimal" placeholder="Amount of the first token" autocomplete="off"><input id="cAmtB" inputmode="decimal" placeholder="Amount of the second token" autocomplete="off"></div>
@@ -239,7 +239,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
       <button class="btn wide" id="cGo" type="button">Create pool and add the first liquidity</button>
       <h3 class="sub">Auto-claim by the bot</h3>
       <p class="status" style="margin:0 0 6px">Let the bot claim your owner share and put it back to work. The bot can only send fees to the address below, which only you can change.</p>
-      <div class="field"><label for="fsAddr">Bot address (collector and fee destination)</label><div class="inrow"><input id="fsAddr" placeholder="1..." autocomplete="off" style="font-size:14px"></div><div class="hint"><span id="fsNow"></span></div></div>
+      <div class="field"><label for="fsAddr">Bot address (collector and fee destination)</label><div class="inrow"><input id="fsAddr" placeholder="1..." autocomplete="off" style="font-size:15px"></div><div class="hint"><span id="fsNow"></span></div></div>
       <button class="btn wide" id="fsGo" type="button">Save auto-claim setting</button>
       <div id="v2Box" hidden>
         <h3 class="sub">Pool fees</h3>
@@ -270,7 +270,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
         <div id="hoBox" hidden>
           <h3 class="sub">Move the owner role to another wallet</h3>
           <p class="status" id="hoNow" style="margin:0 0 6px"></p>
-          <div class="field"><label for="hoAddr">New owner wallet</label><div class="inrow"><input id="hoAddr" placeholder="1..." autocomplete="off" spellcheck="false" style="font-size:14px"></div><div class="hint">Step 1 here. Step 2: connect the NEW wallet on this page and press "Accept owner role". Nothing changes until then.</div></div>
+          <div class="field"><label for="hoAddr">New owner wallet</label><div class="inrow"><input id="hoAddr" placeholder="1..." autocomplete="off" spellcheck="false" style="font-size:15px"></div><div class="hint">Step 1 here. Step 2: connect the NEW wallet on this page and press "Accept owner role". Nothing changes until then.</div></div>
           <div class="inrow"><button class="btn" id="hoPropose" type="button">Propose new owner</button><button class="btn" id="hoCancel" type="button">Cancel proposal</button></div>
         </div>
       </div>
@@ -403,21 +403,21 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/poolabi.js?v=202612031800"></script>
 <script src="js/loopcore.js?v=1"></script>
 <script src="js/pools-config.js?v=202612040500"></script>
-<script src="js/terms-gate.js?v=202612040005"></script>
+<script src="js/terms-gate.js?v=202612041316"></script>
 <script src="js/rpc-failover.js?v=202612021930"></script>
 <script src="js/pool-discovery.js?v=202612030500"></script>
 <script src="js/prepared-upload.js?v=202612040130"></script>
 <script src="js/basketsabi.js?v=202612040130"></script>
-<script src="js/koinprice.js?v=202612040557"></script>
-<script src="js/pools.js?v=202612040557"></script>
+<script src="js/koinprice.js?v=202612041316"></script>
+<script src="js/pools.js?v=202612041316"></script>
 <script src="js/token-safety.js?v=202612031711"></script>
 <script src="js/swap.js?v=202612040300"></script>
-<script src="js/rebalance.js?v=202612040500"></script>
+<script src="js/rebalance.js?v=202612040554"></script>
 <script src="js/baskets.js?v=202612040500"></script>
 <script src="js/dust.js?v=202612040100"></script>
-<script src="js/official-tokens.js?v=202612040540"></script>
+<script src="js/official-tokens.js?v=202612041236"></script>
 <script src="js/eth-abi.js?v=202611301800"></script>
 <script src="js/eth-swap.js?v=202612040300"></script>
-<script src="js/pools-insights.js?v=202612040541"></script>
+<script src="js/pools-insights.js?v=202612041316"></script>
 </body>
 </html>

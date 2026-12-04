@@ -61,6 +61,7 @@ Third-party components (each remains under its own license, which this License d
 - qrcode-generator (vendor/qrcode-generator-*.js) — MIT License, see vendor/LICENSE-qrcode-generator
 - TradingView Lightweight Charts (vendor/lightweight-charts-*.min.js) — Apache License 2.0,
   see vendor/LICENSE-lightweight-charts
+- Inter font (css/fonts/inter-latin-wght.woff2) — SIL Open Font License 1.1, see css/fonts/LICENSE-inter.txt
 - Koinos Box SmartWalletAllowance contract (bot/guard/bot-guard.wasm) — MIT License, see bot/guard/LICENSE
 - Koinos Box contract copies used as test fixtures (integration/fixtures/) — MIT License, see integration/fixtures/LICENSE-koinosbox
 - Libraries compiled into our own contract files (contracts/pool/build/release/pool.wasm, integration/fixtures/pool-v1.wasm,
