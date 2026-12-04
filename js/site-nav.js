@@ -1,32 +1,51 @@
 // One menu and footer for every page. Add <script src="js/site-nav.js"></script> right after <body>.
 (() => {
+  // The top bar keeps the pages that move money; everything else sits in one "More" menu (the same list and order as
+  // the phone app's More sheet in js/app.js). Carl asked for a less crowded bar on 2026-12-04.
   const LINKS = [
     ['index.html', 'Pools'],
     ['rebalance.html', 'Rebalance'],
+    ['dust.html', 'Sweep dust'],
     ['route.html', 'Best route'],
     ['vhp.html', 'VHP chart'],
-    ['holders.html', 'Holders'],
-    ['tokens.html', 'Tokens'],
-    ['explorer.html', 'Explorer'],
-    ['bot.html', 'Bot'],
-    ['market.html', 'This week'],
-    ['learn.html', 'Learn'],
-    ['terms.html', 'Terms'],
   ];
-  // the home page's Rebalance view counts as rebalance.html (see js/views.js)
-  const here = window.AFP_VIEW === 'rebalance' ? 'rebalance.html' : window.AFP_VIEW === 'owner' ? 'owner.html' : (location.pathname.split('/').pop() || 'index.html').toLowerCase();
+  const MORE = [
+    ['market.html', 'This week', 'New contracts, Koinos Fund votes, KoinDX trading'],
+    ['bot.html', 'Bot', 'Live status: is it watching, and why it is not trading'],
+    ['holders.html', 'Holders', 'Who holds each token'],
+    ['tokens.html', 'Tokens', 'Official tokens: check an address before you trade'],
+    ['explorer.html', 'Explorer', 'Look up any address: balances and history'],
+    ['learn.html', 'Learn', 'KOIN, VHP, mana and pools, explained simply'],
+    ['terms.html', 'Terms', 'Terms of use and risks'],
+  ];
+  // the home page's views count as their own pages (see js/views.js)
+  const VIEW_PAGE = { rebalance: 'rebalance.html', dust: 'dust.html', owner: 'owner.html' };
+  const here = VIEW_PAGE[window.AFP_VIEW] || (location.pathname.split('/').pop() || 'index.html').toLowerCase();
   const css = `
 .siteNav{position:relative;z-index:30;display:flex;align-items:center;gap:6px 18px;flex-wrap:wrap;padding:10px max(3vw,14px);background:rgba(15,17,21,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--line,#262a33)}
 .siteNav .brand{font-weight:700;font-size:15px;color:var(--ink,#e8eaee);text-decoration:none;letter-spacing:.2px;margin-right:6px;white-space:nowrap}
 .siteNav .brand{display:inline-flex;align-items:center;gap:9px}
 .siteNav .brand img{width:26px;height:26px;border-radius:7px;display:block}
-.siteNav .links{display:flex;gap:2px;overflow-x:auto;scrollbar-width:none}
+.siteNav .navMore .menu.r{left:auto;right:0}
+.siteNav .links{display:flex;gap:2px;overflow-x:auto;scrollbar-width:none;min-width:0}
 .siteNav .links::-webkit-scrollbar{display:none}
 .siteNav .links a{color:var(--mute,#8a909c);text-decoration:none;font-size:15px;padding:6px 10px;border-radius:7px;white-space:nowrap}
 .siteNav .links a:hover{color:var(--ink,#e8eaee);background:#1b1f27}
 .siteNav .links a[aria-current=page]{color:var(--ink,#e8eaee);background:#232733}
-.siteNav .links a[data-owner]{display:none}
-html[data-owner] .siteNav .links a[data-owner]{display:inline}
+.siteNav .navMore{position:relative;flex:none}
+.siteNav .navMore>button{font:inherit;font-size:16px;color:var(--mute,#8a909c);background:none;border:0;padding:6px 10px;border-radius:7px;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:6px}
+.siteNav .navMore>button:hover,.siteNav .navMore>button[aria-expanded=true]{color:var(--ink,#e8eaee);background:#1b1f27}
+.siteNav .navMore>button.cur{color:var(--ink,#e8eaee);background:#232733}
+.siteNav .navMore>button svg{transition:transform .15s}
+.siteNav .navMore>button[aria-expanded=true] svg{transform:rotate(180deg)}
+.siteNav .navMore .menu{position:absolute;left:0;top:calc(100% + 6px);width:370px;max-width:calc(100vw - 20px);display:flex;flex-direction:column;gap:2px;padding:6px;background:#151820;border:1px solid #2c323e;border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.45);z-index:31}
+.siteNav .navMore .menu[hidden]{display:none}
+.siteNav .navMore .menu a{display:block;padding:8px 12px;border-radius:7px;color:var(--ink,#e8eaee);text-decoration:none;font-size:16px;font-weight:600}
+.siteNav .navMore .menu a small{display:block;font-weight:400;color:var(--mute,#8a909c);font-size:14px;margin-top:1px}
+.siteNav .navMore .menu a:hover,.siteNav .navMore .menu a:focus-visible{background:#232733}
+.siteNav .navMore .menu a[aria-current=page]{background:#231f3d}
+.siteNav .navMore .menu a[data-owner]{display:none}
+html[data-owner] .siteNav .navMore .menu a[data-owner]{display:block}
 .siteFoot{margin:40px max(3vw,14px) 26px;padding-top:14px;border-top:1px solid var(--line,#262a33);display:flex;flex-wrap:wrap;gap:8px 18px;font-size:14px;color:var(--mute,#8a909c)}
 .siteFoot a{color:var(--mute,#8a909c)}
 .siteFoot a:hover{color:var(--ink,#e8eaee)}
@@ -50,14 +69,31 @@ html[data-owner] .siteNav .links a[data-owner]{display:inline}
 .siteNav .navW .mAccts .ad{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:14px;color:var(--mute,#8a909c)}
 .siteNav .navW .mAccts .tag{font-size:13px;padding:1px 7px;border-radius:6px;background:#232733;color:var(--ink,#e8eaee);margin-left:6px}
 .siteNav .navW .mAccts button[aria-checked=true]{background:#1d2230}
+@media(max-width:920px){.siteNav{gap:6px 10px}.siteNav .brand .bt{display:none}.siteNav .links a,.siteNav .navMore>button{padding:6px 8px}}
 @media(max-width:560px){.siteNav{gap:4px}.siteNav .brand{width:auto}.siteNav .links{order:3;width:100%}}`;
   const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
 
   const nav = document.createElement('nav');
   nav.className = 'siteNav'; nav.setAttribute('aria-label', 'Site');
-  nav.innerHTML = `<a class="brand" href="./"><img src="img/logo-mark.svg" alt="" width="26" height="26">A Few Pools</a><div class="links">${LINKS.map(([h, t]) =>
-    `<a href="${h === 'index.html' ? './' : h}"${h === here || (here === '' && h === 'index.html') ? ' aria-current="page"' : ''}>${t}</a>`).join('')}<a href="owner.html" data-owner${here === 'owner.html' ? ' aria-current="page"' : ''}>Owner</a></div>`;
+  const cur = h => (h === here || (here === '' && h === 'index.html') ? ' aria-current="page"' : '');
+  const inMore = MORE.some(([h]) => h === here) || here === 'owner.html';
+  nav.innerHTML = `<a class="brand" href="./"><img src="img/logo-mark.svg" alt="" width="26" height="26"><span class="bt">A Few Pools</span></a><div class="links">${LINKS.map(([h, t]) =>
+    `<a href="${h === 'index.html' ? './' : h}"${cur(h)}>${t}</a>`).join('')}</div>`
+    + `<div class="navMore"><button type="button" aria-haspopup="true" aria-expanded="false"${inMore ? ' class="cur"' : ''}>More<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`
+    + `<div class="menu" hidden>${MORE.map(([h, t, d]) => `<a href="${h}"${cur(h)}>${t}<small>${d}</small></a>`).join('')}`
+    + `<a href="owner.html" data-owner${cur('owner.html')}>Owner<small>Your owner tools: fees, pools, Baskets requests</small></a></div></div>`;
   document.body.insertBefore(nav, document.body.firstChild);
+  {
+    const mb = nav.querySelector('.navMore>button'), mm = nav.querySelector('.navMore .menu');
+    const show = v => {
+      mm.hidden = !v; mb.setAttribute('aria-expanded', String(v));
+      // open to the left when there is no room on the right (narrow windows)
+      if (v) { mm.classList.remove('r'); const r = mm.getBoundingClientRect(); if (r.right > innerWidth - 8) mm.classList.add('r'); }
+    };
+    mb.onclick = () => show(mm.hidden); // no stopPropagation: the wallet menu closes when this opens
+    document.addEventListener('click', e => { if (!mm.hidden && !e.target.closest('.navMore')) show(false); }, true);
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && !mm.hidden) { show(false); mb.focus(); } });
+  }
 
   // Wallet button, top right, on every page. It shows the connected Koinos and Ethereum addresses. On the Pools page
   // it drives the page's own connect buttons; on the VHP page Kondor connects in place; elsewhere a choice opens the
