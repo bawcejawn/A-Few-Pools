@@ -601,6 +601,8 @@
   // shares an empty pool mints for a first deposit of a and b (the contract: floor(sqrt(a*b)) - 1000 locked shares)
   const isqrt = n => { if (n < 2n) return n; let x = n, y = (x + 1n) / 2n; while (y < x) { x = y; y = (x + n / x) / 2n; } return x; };
   const firstShares = (a, b) => { const r = isqrt(a * b); return r > 1000n ? r - 1000n : 0n; };
+  // how far a pool price is from the market price, in % (0 when either is unknown)
+  const priceGapPct = (pool, market) => (pool > 0 && market > 0 ? Math.abs(pool / market - 1) * 100 : 0);
   const selPool = () => { const [a, b] = ($('lPool').value || '/').split('/'); return findPool(a, b); };
   let LEDIT = 'a'; // which amount you typed last; the other one is worked out from it
   function addState() {
@@ -669,7 +671,16 @@
       const now = (await pool.functions.get_pool({ token_a: T[s.p.A].id, token_b: T[s.p.B].id })).result || {};
       if (BigInt(now.total_shares || 0) > 0n) { await refresh(); throw new Error('Someone has deposited into this pool since the page loaded, so it is no longer empty. The page has been refreshed: check the price and try again.'); }
     }
+    // an empty pool can be opened by the owner with no deposit; then anyone's first deposit sets the price, and a
+    // dust first deposit at a silly price is possible. Warn when the price you would add at is far from KoinDX's.
+    const mA = MARKET[s.p.A], mB = MARKET[s.p.B];
+    const at = s.first ? fromRaw(s.b, T[s.p.B].dec) / fromRaw(s.a, T[s.p.A].dec) : fromRaw(s.p.rb, T[s.p.B].dec) / fromRaw(s.p.ra, T[s.p.A].dec);
+    const gap = mA && mB ? priceGapPct(at, mA / mB) : 0;
+    const warn = gap > 10 ? `This ${s.first ? 'starting' : 'pool'} price (1 ${s.p.A} = ${fmt(at, 8)} ${s.p.B}) is ${fmt(gap, 0)}% away from the KoinDX price (${fmt(mA / mB, 8)} ${s.p.B}). ` +
+      (s.first ? 'Traders would buy the cheap side from your deposit until the price matches. Use the KoinDX price unless you are sure.'
+        : 'Traders would buy the cheap side from your deposit until the price matches. If the pool is tiny, a small swap first can bring its price back to the market, then add.') : '';
     const ok = await review({
+      warn,
       title: `Add liquidity to ${s.p.A}/${s.p.B}`, intro: s.first ? 'This is the first deposit: it sets the starting price. 1,000 tiny shares are locked forever (standard protection).' : 'Amounts follow the pool\'s current ratio.',
       rows: [[s.p.A, fmt(fromRaw(s.a, T[s.p.A].dec), 8)], [s.p.B, fmt(fromRaw(s.b, T[s.p.B].dec), 8)], ['Minimum shares', s.minShares.toString()]],
     });
@@ -862,7 +873,14 @@
     const unknown = [A, B].filter(isNew);
     const warn = 'The fee can be changed later, up to 3%.' + (unknown.length ? ` Check ${unknown.map(t => t.sym).join(' and ')} on koinosscan.com first: a token's own code runs on every swap and deposit, and anyone can make a token with any name.` : '');
     const amtA = toRaw($('cAmtA').value, A.dec), amtB = toRaw($('cAmtB').value, B.dec);
-    if (!amtA || !amtB) throw new Error('Enter the first deposit for both tokens: the pool is created and filled in one transaction.');
+    if (!amtA && !amtB) { // create only: the pool stays empty until someone (anyone) makes the first deposit
+      if (!(await review({ title: `Create an empty ${A.sym}/${B.sym} pool at ${fee / 100}%`, intro: 'Only the pool is created: no tokens leave your wallet. It stays empty until someone adds liquidity on the Pools page, and that first deposit sets the starting price (the page fills in the KoinDX price for them).', rows, warn: warn + ' Someone could make a tiny first deposit at a wrong price. That costs nobody money, but the next provider would need a small swap to fix the price before adding.' }))) return;
+      await send([await op(pool, 'create_pool', { token_a: A.id, token_b: B.id, fee_bps: fee })], `Create empty pool ${A.sym}/${B.sym} ${fee / 100}%`);
+      afterCreate(A, B);
+      await loadMarket(); await refresh();
+      return;
+    }
+    if (!amtA || !amtB) throw new Error('Enter the first deposit for both tokens, or leave both empty to create an empty pool.');
     const minShares = firstShares(amtA, amtB);
     if (!minShares) throw new Error('First deposit too small: sqrt(amount A x amount B) must be above 1,000.');
     rows.push(['First deposit', `${fmt(fromRaw(amtA, A.dec), 8)} ${A.sym} + ${fmt(fromRaw(amtB, B.dec), 8)} ${B.sym}`], ['Starting price', `1 ${A.sym} = ${fmt(fromRaw(amtB, B.dec) / fromRaw(amtA, A.dec), 8)} ${B.sym}`], ['Shares minted (exact)', minShares.toString()]);
@@ -874,11 +892,19 @@
       await op(new Contract({ id: B.id, abi: TOKEN_ABI, provider }), 'approve', { owner: W.address, spender: CONTRACT, value: amtB.toString() }),
       await op(pool, 'add_liquidity', { from: W.address, token_a: A.id, token_b: B.id, amount_a: amtA.toString(), amount_b: amtB.toString(), min_shares: minShares.toString() }),
     ], `Create pool ${A.sym}/${B.sym} ${fee / 100}% with the first deposit`);
-    $('cAmtA').value = ''; $('cAmtB').value = '';
+    afterCreate(A, B);
+    await loadMarket(); await refresh();
+  }
+  function afterCreate(A, B) {
+    $('cAmtA').value = ''; $('cAmtB').value = ''; cLabel();
     const ta = addToken(A), tb = addToken(B);
     if (!CFG.pairs.some(([x, y]) => (x === ta.sym && y === tb.sym) || (x === tb.sym && y === ta.sym))) CFG.pairs.push([ta.sym, tb.sym]);
     $('cAx').value = ''; $('cBx').value = '';
-    await loadMarket(); await refresh();
+  }
+  // the create button says what it will do: both deposit boxes empty = create an empty pool
+  function cLabel() {
+    const empty = !$('cAmtA').value.trim() && !$('cAmtB').value.trim();
+    $('cGo').textContent = empty ? 'Create an empty pool (no deposit)' : 'Create pool and add the first liquidity';
   }
   async function doClaim(key) {
     const [a, b] = key.split('/'); const p = findPool(a, b);
@@ -1255,6 +1281,8 @@
       const x = parseFloat($('cAmtA').value); if (px && x > 0 && document.activeElement !== $('cAmtB')) $('cAmtB').value = (x * px).toFixed(8).replace(/\.?0+$/, ''); };
     for (const id of ['cA', 'cB']) $(id).addEventListener('change', cFill);
     $('cAmtA').addEventListener('input', cFill);
+    for (const id of ['cAmtA', 'cAmtB']) $(id).addEventListener('input', cLabel);
+    cLabel();
     $('fsGo').onclick = guarded(doFeeSettings);
     $('pfGo').onclick = guarded(doPoolFees);
     $('pfPool').onchange = () => { const [a, b] = $('pfPool').value.split('/'); const p = findPool(a, b); if (p) { $('pfFee').value = p.fee / 100; $('pfOwner').value = (p.os ?? 1000) / 100; } };
