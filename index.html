@@ -100,13 +100,13 @@ input[type=range]{width:100%;accent-color:var(--up)}
 .addrS{font-family:ui-monospace,Menlo,monospace;font-size:11px}
 </style>
 <link rel="stylesheet" href="css/theme.css?v=202611301000">
-<link rel="stylesheet" href="css/app.css?v=202612031720">
+<link rel="stylesheet" href="css/app.css?v=202612040140">
 </head>
 <body>
-<script src="js/views.js?v=202612032346"></script>
-<script src="js/site-nav.js?v=202612032346"></script>
+<script src="js/views.js?v=202612040120"></script>
+<script src="js/site-nav.js?v=202612040120"></script>
 <script src="js/welcome.js?v=202612031720"></script>
-<script src="js/app.js?v=202612032346"></script>
+<script src="js/app.js?v=202612040140"></script>
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <div class="top">
 <header>
@@ -130,11 +130,11 @@ input[type=range]{width:100%;accent-color:var(--up)}
 
 <section class="sec welcome" id="welcome" hidden>
   <div class="panel">
-    <div class="welHead"><h2>New to Koinos? Your first swap in 3 steps</h2><button type="button" class="welX" id="welX" aria-label="Hide these steps">Got it, hide this</button></div>
+    <div class="welHead"><h2>New to Koinos? Your first swap in 3 steps</h2><button type="button" class="welX" id="welX" aria-label="Close these steps" title="Close">&times;</button></div>
     <ol class="welSteps">
       <li><b>Get a Koinos wallet.</b> On a computer, install <a href="https://github.com/joticajulian/kondor" target="_blank" rel="noopener">Kondor</a> (use the link on its official page; copies with similar names exist). On a phone, tap <b>Connect wallet</b> above to see the phone options.</li>
       <li><b>Get a little KOIN.</b> The <a href="route.html">Best route</a> page finds the cheapest way from cash, ETH, USDT or USDC. Keep some KOIN unspent: Koinos has no gas fees, it uses your KOIN's “mana” instead, which refills by itself.</li>
-      <li><b>Try a small swap.</b> <a class="btn primary" id="welTry" href="./?from=19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK&amp;to=12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh&amp;amount=10">Swap 10 KOIN to vUSDT</a> You see every fee and the minimum you get before you sign.</li>
+      <li><b>Try a small swap.</b> <a class="btn primary" id="welTry" href="./?from=12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh&amp;to=19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK&amp;amount=10">Swap 10 vUSDT to KOIN</a> You see every fee and the minimum you get before you sign.</li>
     </ol>
   </div>
 </section>
@@ -209,6 +209,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
       </div>
       <div id="lRem" hidden>
         <div class="field"><label for="rPct">Remove <b id="rPctLbl">50%</b> of your shares</label><input id="rPct" type="range" min="1" max="100" value="50"></div>
+        <div class="field"><label for="rTo">You receive</label><div class="inrow"><select id="rTo"><option value="">Both tokens</option></select></div><div class="hint" id="rToHint" hidden>One transaction: your share comes out, then the other token is swapped for this one in the same pool (its fee applies to the swapped part). A tiny remainder of the other token may stay in your wallet.</div></div>
         <div class="kv" id="rInfo"></div>
         <button class="btn primary wide" id="rGo" type="button" disabled>Remove liquidity</button>
         <details id="rExitBox" style="margin-top:10px"><summary>Emergency exit (one token of this pool can't be moved)</summary>
@@ -255,6 +256,10 @@ input[type=range]{width:100%;accent-color:var(--up)}
         <p class="status" style="margin:6px 0">After "Announce upgrade", Claude gives you a file made by deploy.js (for example upgrade-tx.json). This button checks it, your owner wallet signs it in Kondor and pays its mana, and the page sends it.</p>
         <button class="btn wide" id="upSend" type="button">Send prepared upgrade</button>
         <input type="file" id="upFile" accept=".json,application/json" hidden>
+        <h3 class="sub">Baskets contract (one time)</h3>
+        <p class="status" style="margin:0 0 6px">Claude gives you a file made by contracts/baskets/deploy.js (baskets-deploy-tx.json). This button checks it, your owner wallet signs it in Kondor and pays its mana, and the page sends it.</p>
+        <button class="btn wide" id="bkSend" type="button">Send prepared Baskets setup</button>
+        <input type="file" id="bkFile" accept=".json,application/json" hidden>
         <div id="hoBox" hidden>
           <h3 class="sub">Move the owner role to another wallet</h3>
           <p class="status" id="hoNow" style="margin:0 0 6px"></p>
@@ -270,11 +275,13 @@ input[type=range]{width:100%;accent-color:var(--up)}
       <p class="status" style="margin:0 0 8px">The pool owner proposed this wallet as the new owner. Accepting makes it the owner at once; the old wallet loses every owner right.</p>
       <button class="btn wide" id="hoAccept" type="button">Accept owner role</button>
     </div>
+    <div class="panel owner" id="ownerHint"><h3 style="margin:0 0 4px">Owner</h3><p class="status" style="margin:0">These tools are for the pool owner's wallet. Connect it to see them.</p></div>
+    <div class="panel owner" id="ownerLinkBox"><p class="status" style="margin:0">You are the owner. Your tools (create pools, fees, pause, upgrades) are on their own page: <a href="owner.html">Owner panel</a>.</p></div>
   </div>
 </section>
 
 <section class="sec" id="rebalance">
-  <div class="secHead"><h2>Rebalance</h2><p>Put one token into up to 10 tokens at the mix you choose, in one go. Pick a Basket or set your own percentages. Every swap is priced after the ones before it, at the best route across KoinDX and A Few Pools, and has its own minimum.</p></div>
+  <div class="secHead"><h2>Rebalance</h2><p>Put one token into up to 10 tokens at the mix you choose, in one go. Small leftovers to tidy up? <a href="#dust">Sweep dust</a> below. Pick a Basket or set your own percentages. Every swap is priced after the ones before it, at the best route across KoinDX and A Few Pools, and has its own minimum.</p></div>
   <div class="panel rbPanel">
     <div class="rbBaskets" id="rbBaskets" role="group" aria-label="Baskets"></div>
     <div class="rbGrid">
@@ -300,6 +307,29 @@ input[type=range]{width:100%;accent-color:var(--up)}
     <div class="scroll rbPlan" id="rbPlan"></div>
     <div class="rbDriftW"><button type="button" class="btn" id="rbDriftBtn">Compare with my wallet</button><div class="scroll" id="rbDrift"></div></div>
     <p class="status small">Baskets are simple starting points, not advice. The slippage limit is the one under the swap box. Koinos has no gas fee; each transaction uses mana from the KOIN you hold, which refills over about 5 days.</p>
+  </div>
+</section>
+
+<section class="sec" id="dust">
+  <div class="secHead"><h2>Sweep dust</h2><p>Sell the small leftover balances in your wallet into one token, in one go. Only official tokens and tokens on KoinDX's token list are offered, every sale has its own minimum, and KOIN always keeps 5 KOIN plus the sweep's mana.</p></div>
+  <div class="panel">
+    <div class="rbGrid">
+      <div>
+        <div class="field"><label for="dsTo">Sell into</label><select id="dsTo" class="tokSel" aria-label="Token to sell into"></select></div>
+        <div class="field"><label for="dsLimit">Tick balances worth less than ($)</label><input id="dsLimit" inputmode="decimal" autocomplete="off"></div>
+        <button type="button" class="btn" id="dsScan">Find my small balances</button>
+        <p class="status small" id="dsNote" aria-live="polite"></p>
+      </div>
+      <div>
+        <div class="kv" id="dsSum"></div>
+        <p class="status warn" id="dsWarn" hidden></p>
+        <button class="btn primary wide" id="dsGo" type="button" disabled>Find your small balances first</button>
+        <p class="status small" id="dsStatus" aria-live="polite"></p>
+      </div>
+    </div>
+    <div class="scroll rbPlan" id="dsList"></div>
+    <div class="scroll rbPlan" id="dsPlan"></div>
+    <p class="status small">Tick or untick any token; KOIN is never ticked for you. A token with no route right now can't be sold. The 0.1% aggregator fee applies only to sales that use no A Few Pools pool, paid in the token sold. The slippage limit is the one under the swap box.</p>
   </div>
 </section>
 
@@ -355,15 +385,17 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/terms-gate.js?v=202612040005"></script>
 <script src="js/rpc-failover.js?v=202612021930"></script>
 <script src="js/pool-discovery.js?v=202612030500"></script>
-<script src="js/prepared-upload.js?v=202612032330"></script>
+<script src="js/prepared-upload.js?v=202612040130"></script>
+<script src="js/basketsabi.js?v=202612040130"></script>
 <script src="js/koinprice.js?v=202612031700"></script>
-<script src="js/pools.js?v=202612040100"></script>
+<script src="js/pools.js?v=202612040300"></script>
 <script src="js/token-safety.js?v=202612031711"></script>
-<script src="js/swap.js?v=202612040100"></script>
-<script src="js/rebalance.js?v=202612040100"></script>
+<script src="js/swap.js?v=202612040300"></script>
+<script src="js/rebalance.js?v=202612040300"></script>
+<script src="js/dust.js?v=202612040100"></script>
 <script src="js/official-tokens.js?v=202612040005"></script>
 <script src="js/eth-abi.js?v=202611301800"></script>
-<script src="js/eth-swap.js?v=202612040100"></script>
+<script src="js/eth-swap.js?v=202612040300"></script>
 <script src="js/pools-insights.js?v=202612032134"></script>
 </body>
 </html>

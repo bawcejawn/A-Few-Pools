@@ -4,7 +4,7 @@
 (() => {
   const here = (location.pathname.split('/').pop() || 'index.html').toLowerCase();
   // the home page's Rebalance view (js/views.js) is its own page: the phone tab bar links leave it for the Pools view
-  const onHome = (here === 'index.html' || here === '') && window.AFP_VIEW !== 'rebalance';
+  const onHome = (here === 'index.html' || here === '') && window.AFP_VIEW !== 'rebalance' && window.AFP_VIEW !== 'owner';
   const mq = q => (window.matchMedia ? window.matchMedia(q) : { matches: false });
   const phone = mq('(max-width: 760px)');
   const standalone = () => mq('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -30,6 +30,7 @@
     bot: svg('<rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01"/>'),
     doc: svg('<path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M10 12h5M10 16h5"/>'),
     search: svg('<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>'),
+    rebalance: svg('<path d="M12 3a9 9 0 1 0 9 9h-9z"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15z"/>'),
     install: svg('<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"/><path d="M5 19h14"/>'),
   };
 
@@ -52,6 +53,7 @@
 
   // ---------- "More" sheet ----------
   const MORE = [
+    ['rebalance.html', 'Rebalance', 'One token into a Basket of up to 10', I.rebalance],
     ['vhp.html', 'VHP chart', 'Buy VHP for less than burning', I.chart],
     ['holders.html', 'Holders', 'Who holds each token', I.people],
     ['tokens.html', 'Official tokens', 'Check an address before you trade', I.coin],
@@ -65,7 +67,7 @@
     <div class="appSheetBox" role="dialog" aria-modal="true" aria-label="More">
       <div class="appGrab" aria-hidden="true"></div>
       <button type="button" class="appInstall" hidden>${I.install}<span><b>Install the app</b><small>One tap. No app store.</small></span></button>
-      <div class="appMore">${MORE.map(([h, t, d, ic]) => `<a href="${h}"${h === here ? ' aria-current="page"' : ''}>${ic}<span><b>${t}</b><small>${d}</small></span></a>`).join('')}</div>
+      <div class="appMore">${MORE.map(([h, t, d, ic]) => `<a href="${h}"${h === here || (h === 'rebalance.html' && window.AFP_VIEW === 'rebalance') ? ' aria-current="page"' : ''}>${ic}<span><b>${t}</b><small>${d}</small></span></a>`).join('')}</div>
       <button type="button" class="appClose" data-close>Close</button>
     </div>`;
 

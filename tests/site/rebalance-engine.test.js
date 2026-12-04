@@ -187,8 +187,25 @@ test('rebalance page: Baskets add up to 100% and use only official tokens', () =
   assert.ok(R.BASKETS.length >= 4);
   for (const b of R.BASKETS) {
     assert.strictEqual(b.mix.reduce((s, [, p]) => s + p, 0), 100, b.name);
-    for (const [sym] of b.mix) assert.ok(off.has(sym), `${b.name}: ${sym} is official`);
+    // an entry is an official symbol, or a token pinned by its address (used only while KoinDX lists it)
+    for (const [e] of b.mix) {
+      if (typeof e === 'string') assert.ok(off.has(e), `${b.name}: ${e} is official`);
+      else { assert.match(e.id, /^1[1-9A-HJ-NP-Za-km-z]{25,40}$/, `${b.name}: ${e.sym} pinned by address`); assert.ok(!off.has(e.sym), `${b.name}: ${e.sym} is not an official symbol`); }
+    }
   }
+});
+
+test('rebalance page: a Basket pinning a token by address shows only while that token is on a token list (AB-003)', () => {
+  const { R, ctx } = loadPage();
+  const ALT = '1QaxTokenAddressxxxxxxxxxxxxxxx', UP = ctx.OFFICIAL_TOKENS.koinos.find(t => t.sym === 'UP').id;
+  const b = { mix: [['UP', 60], [{ sym: 'ALT', id: ALT }, 40]] };
+  assert.strictEqual(R.readyRows(b).length, 0, 'unknown token: the whole Basket is hidden, never shown short of 100%');
+  ctx.AFPSwapTest.addTok({ id: ALT, sym: 'ALT', dec: 8, listed: false });
+  assert.strictEqual(R.readyRows(b).length, 0, 'a token that is known but not listed is not enough');
+  ctx.AFPSwapTest.addTok({ id: ALT, sym: 'ALT', dec: 8, listed: true });
+  assert.strictEqual(R.readyRows(b).map(r => `${r.to}:${r.pct}`).join(), `${UP}:60,${ALT}:40`);
+  assert.strictEqual(R.readyRows({ mix: [[{ sym: 'X', id: 'not an address' }, 100]] }).length, 0, 'a bad address is refused');
+  assert.strictEqual(R.readyRows({ mix: [[{ sym: 'UP', id: UP }, 100]] }).length, 0, 'an official token must be named by its symbol');
 });
 
 test('rebalance page: legs are grouped into transactions of at most 4 swaps, in order', async () => {
@@ -472,7 +489,7 @@ test('a bad address is refused, and pasted tokens are never offered as the start
   F.el('rbAddr').value = 'not-an-address';
   await assert.rejects(F.R.addAddress(), /not a Koinos token address/);
   F.el('rbAddr').value = PASTE; await F.R.addAddress();
-  assert.ok(F.R.options('AAA').includes('Pasted addresses'), 'offered as a target');
+  assert.ok(F.R.options('AAA').includes('Unlisted (check them)'), 'offered as a target');
   assert.ok(!F.R.options('KOIN', { targets: false }).includes(PASTE), 'not offered as the start token');
 });
 
@@ -600,4 +617,32 @@ test('balance the rest: typing locks a row, the lock box and Split evenly change
   F.R.splitEven();
   assert.ok(F.R.rows().every(r => !r.lock));
   assert.strictEqual(F.R.rows().reduce((t, r) => t + F.R.pctBps(r.pct), 0), 10000);
+});
+
+test('AltKoins: UP heaviest, RLE second (checked, off the lists: safety card + tick), KOINDX; hidden until all three are known', () => {
+  const UPID = '17t977jJZ7DYKPQsjqtStbpvmde1DditXW', RLE = '1Ee4FLRyLWEhmhGZzwiRe82yXtJmq5J7yJ', KDXT = '1DdERbxQte8XCwLQT8KVDyq1NJo5EGhpdg';
+  const F = loadFlow({ official: [{ sym: 'KOIN', id: 'KOIN', dec: 8 }, { sym: 'UP', id: UPID, dec: 8 }] });
+  const alt = F.R.BASKETS.find(b => b.key === 'alt');
+  assert.strictEqual(alt.name, 'AltKoins');
+  assert.deepStrictEqual(alt.mix.map(m => m[1]).join(), '50,30,20');
+  assert.strictEqual(F.R.readyRows(alt).length, 0, 'RLE and KOINDX not known yet: Basket hidden');
+  F.ctx.AFPSwapTest.addTok({ id: UPID, sym: 'UP', dec: 8, listed: true });
+  F.ctx.AFPSwapTest.addTok({ id: KDXT, sym: 'KOINDX', dec: 8, listed: true });
+  F.ctx.AFPSwapTest.addTok({ id: RLE, sym: 'RLE', dec: 8, listed: false });   // known from a KoinDX pool, not on the list
+  assert.strictEqual(F.R.readyRows(alt).map(r => r.to).join(), [UPID, RLE, KDXT].join());
+  assert.ok(!F.R.options('AAA').includes(RLE), 'RLE is offered in a row only while it is one of your targets');
+  F.R.useBasket('alt');
+  assert.strictEqual(F.R.rows().map(r => `${r.to}:${r.pct}`).join(), `${UPID}:50,${RLE}:30,${KDXT}:20`, 'RLE is kept, not dropped as unlisted');
+  assert.match(F.R.label(RLE), /RLE \(unlisted 1Ee4FL…J7yJ\)/);
+  assert.ok(F.R.options(RLE).includes('Unlisted (check them)'), 'the RLE row can show RLE');
+  assert.ok(F.R.options(RLE).includes(RLE));
+  // an address that turns out to be a different token (other symbol) is not shown under the Basket's name
+  F.ctx.AFPSwapTest.addTok({ id: KDXT, sym: 'OTHER', dec: 8, listed: true });
+  assert.strictEqual(F.R.readyRows(alt).length, 0, 'symbol mismatch: Basket hidden');
+  F.ctx.AFPSwapTest.addTok({ id: KDXT, sym: 'KOINDX', dec: 8, listed: true });
+  F.R.paintSafety();
+  assert.match(F.R.problems(), /Tick "I checked"/, 'RLE still needs the tick');
+  // KOINDX dropping off KoinDX's list hides the whole Basket (never shown short of 100%)
+  F.ctx.AFPSwapTest.addTok({ id: KDXT, sym: 'KOINDX', dec: 8, listed: false });
+  assert.strictEqual(F.R.readyRows(alt).length, 0);
 });

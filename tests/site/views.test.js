@@ -16,10 +16,10 @@ function view(search) {
   return { view: ctx.document.documentElement.dataset.view, css: head.kids[0].textContent, title: ctx.document.title, w: ctx.AFP_VIEW };
 }
 
-test('the view comes only from ?view=rebalance or a share link; anything else is the Pools view', () => {
+test('the view comes only from ?view=rebalance, a share link or ?view=owner; anything else is the Pools view', () => {
   assert.strictEqual(view('?view=rebalance').view, 'rebalance');
   assert.strictEqual(view('?rb=KOIN:100').view, 'rebalance');
-  for (const s of ['', '?view=owner', '?view=<b>', '?from=KOIN']) assert.strictEqual(view(s).view, 'pools', s);
+  for (const s of ['', '?view=<b>', '?from=KOIN']) assert.strictEqual(view(s).view, 'pools', s);
   assert.match(view('').css, /html\[data-view=pools\] #rebalance\{display:none!important\}/);
   assert.match(view('?view=rebalance').css, /#list.*#trade.*#stats.*#positions/);
   assert.match(view('?view=rebalance').title, /^Rebalance/);
@@ -45,10 +45,43 @@ test('the home page loads the view script first, and the menu points at the Reba
   assert.ok(src('sitemap.xml').includes('https://afewpools.com/rebalance.html'));
 });
 
-test('on a phone, the tab bar leaves the Rebalance view instead of jumping to a hidden section', () => {
+test('on a phone, the tab bar leaves the Rebalance and Owner views instead of jumping to a hidden section', () => {
   const app = src('js/app.js');
-  assert.match(app, /const onHome = \(here === 'index\.html' \|\| here === ''\) && window\.AFP_VIEW !== 'rebalance';/);
+  assert.match(app, /const onHome = \(here === 'index\.html' \|\| here === ''\) && window\.AFP_VIEW !== 'rebalance' && window\.AFP_VIEW !== 'owner';/, 'the Owner view too');
   assert.ok(src('sw.js').includes("'rebalance.html', 'js/to-rebalance.js'"), 'the Rebalance page opens offline too');
   const idx = src('index.html');
   assert.ok(idx.indexOf('js/views.js') < idx.indexOf('js/app.js'), 'AFP_VIEW is set before app.js reads it');
+});
+
+// ---------- the Owner panel's own page ----------
+test('Owner view: ?view=owner shows only the owner tools; the Pools view hides them and links there instead', () => {
+  const o = view('?view=owner');
+  assert.strictEqual(o.view, 'owner'); assert.strictEqual(o.w, 'owner'); assert.match(o.title, /^Owner/);
+  for (const sel of ['#welcome', '#list', '#stats', '#positions', '#rebalance', '#charts', '.swapCell', '.liqCell']) assert.ok(o.css.includes(`html[data-view=owner] ${sel}`), sel + ' hidden in the Owner view');
+  assert.ok(!/html\[data-view=owner\] #ownerBox\{/.test(o.css) && !/html\[data-view=owner\] #ownerBox,/.test(o.css), 'the owner tools themselves are not hidden in the Owner view');
+  assert.match(o.css, /html\[data-view=pools\] #ownerBox,html\[data-view=rebalance\] #ownerBox\{display:none!important\}/);
+  assert.match(o.css, /html\[data-view=owner\] #ownerBox:not\(\[hidden\]\)~#ownerHint,html\[data-view=owner\] #hoAcceptBox:not\(\[hidden\]\)~#ownerHint\{display:none\}/, 'the "connect the owner wallet" note goes once the tools or the Accept box show');
+  assert.match(o.css, /html\[data-view=pools\] #ownerBox:not\(\[hidden\]\)~#ownerLinkBox\{display:block\}/, 'the owner sees a link on the Pools page');
+  assert.strictEqual(view('?view=Owner').view, 'pools', 'anything else is the Pools view');
+  assert.strictEqual(view('?view=owner&rb=KOIN:100').view, 'rebalance', 'a share link wins');
+  // the hint and the link come after the owner box, so the ~ rules can see it
+  const html = src('index.html'), i = html.indexOf('id="ownerBox"');
+  assert.ok(i > 0 && html.indexOf('id="ownerHint"') > i && html.indexOf('id="ownerLinkBox"') > i);
+  assert.ok(html.indexOf('id="hoAcceptBox"') < html.indexOf('id="ownerHint"'), 'the Accept box comes first, so it can hide the hint');
+  // the hint and the link have no grid area of their own, so they never sit on top of the Accept box or the tools
+  assert.match(html, /<div class="panel owner" id="ownerHint">/); assert.match(html, /<div class="panel owner" id="ownerLinkBox">/);
+  assert.ok(src('sw.js').includes("'owner.html', 'js/to-owner.js'"), 'the Owner page opens offline too');
+  assert.ok(html.includes('<a href="owner.html">Owner panel</a>'));
+});
+
+test('owner.html forwards to the Owner view, passes nothing on, and is kept out of search', () => {
+  const html = src('owner.html');
+  assert.match(html, /<script src="js\/to-owner\.js"><\/script>/);
+  assert.match(html, /content="0; url=\.\/\?view=owner"/);
+  assert.match(html, /<meta name="robots" content="noindex">/);
+  assert.match(html, /Content-Security-Policy" content="default-src 'none'; script-src 'self'/);
+  let to = null; const ctx = { location: { search: '?view=rebalance&rb=X', replace: u => { to = u; } } };
+  vm.createContext(ctx); vm.runInContext(src('js/to-owner.js'), ctx);
+  assert.strictEqual(to, './?view=owner#trade');
+  assert.ok(!src('sitemap.xml').includes('owner.html'));
 });

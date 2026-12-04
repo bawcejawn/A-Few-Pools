@@ -19,6 +19,7 @@
 
   // ---------- tokens ----------
   const TOK = new Map(); // id -> {id, sym, name, dec, logo, listed}
+  const KDX_LIST = new Set(); // addresses on KoinDX's own token list (the dust sweep sells only these and official tokens)
   const addTok = t => { const id = normId(t.id); const cur = TOK.get(id); TOK.set(id, Object.assign({ listed: false }, cur || {}, t, { id })); return TOK.get(id); };
   // tokens pasted by address, remembered in this browser: only well-formed entries (a real address, sane decimals)
   const custom = () => { let l = []; try { l = JSON.parse(localStorage.getItem('afp-custom-tokens') || '[]'); } catch (e) {} return (Array.isArray(l) ? l : []).filter(t => t && typeof t.id === 'string' && /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(t.id) && Number.isInteger(+t.dec) && +t.dec >= 0 && +t.dec <= 18).map(t => ({ id: t.id, sym: String(t.sym || 'TOKEN').replace(/[^\w.-]/g, '').slice(0, 12) || 'TOKEN', name: String(t.name || '').slice(0, 40), dec: +t.dec })); };
@@ -28,7 +29,7 @@
   async function loadTokens() {
     for (const t of Object.values(A().T)) addTok({ id: t.id, sym: t.sym, name: t.name || t.sym, dec: t.dec, listed: true });
     try {
-      for (const t of await TOKLIST) addTok({ id: t.address, sym: t.symbol, name: t.name, dec: +t.decimals, logo: t.logoURI, listed: true });
+      for (const t of await TOKLIST) { const x = addTok({ id: t.address, sym: t.symbol, name: t.name, dec: +t.decimals, logo: t.logoURI, listed: true }); KDX_LIST.add(x.id); }
     } catch (e) { console.warn('token list', e); }
     for (const t of custom()) if (!TOK.has(t.id)) addTok({ ...t, listed: false });
   }
@@ -113,7 +114,7 @@
     return out;
   }
   // for the routing tests only: never exposed on the live site (AB-039); the tests set window.AFP_TEST
-  if (window.AFP_TEST === true) window.AFPSwapTest = { paths, addTok, setPools: p => { POOLS = p; }, best: (...a) => best(...a), quoteWithFee: (...a) => quoteWithFee(...a), safetyHtml: ids => safetyHtml(ids), maxUnderImpact: (...a) => maxUnderImpact(...a), impactLine: (...a) => impactLine(...a), planLegs: (...a) => planLegs(...a), segments: (...a) => segments(...a) }; // for the routing tests only
+  if (window.AFP_TEST === true) window.AFPSwapTest = { paths, addTok, setPools: p => { POOLS = p; }, best: (...a) => best(...a), quoteWithFee: (...a) => quoteWithFee(...a), safetyHtml: ids => safetyHtml(ids), maxUnderImpact: (...a) => maxUnderImpact(...a), impactLine: (...a) => impactLine(...a), planLegs: (...a) => planLegs(...a), segments: (...a) => segments(...a), loadTokens: () => loadTokens() }; // for the routing tests only
   // rough: price on the last known reserves only (no chain reads). Used to show an estimate at once while the live
   // quote loads; a rough quote is never used to build a transaction.
   // base (optional): pool id -> reserves after earlier legs of the same rebalance (planLegs), so each leg is priced
@@ -195,11 +196,12 @@
   const venue = v => (v === 'own' ? 'A Few Pools' : 'KoinDX');
   const routeLabel = r => r.hops.map((h, i) => `${i ? '' : esc(tok(h.from).sym) + ' → '}${esc(tok(h.to).sym)} <span class="mute">(${venue(h.pool.venue)} ${h.pool.fee / 100}%)</span>`).join(' → ');
 
-  async function balance(id) {
+  // fresh: read the chain now instead of the cached value (the dust sweep sells whole balances, so it must not use an old one)
+  async function balance(id, { fresh = false } = {}) {
     const W = A().W; if (!W.address) return null;
     const t = Object.values(A().T).find(x => x.id === id);
-    if (t && W.bal[t.sym] != null) return W.bal[t.sym];
-    if (BAL[id] != null) return BAL[id];
+    if (!fresh && t && W.bal[t.sym] != null) return W.bal[t.sym];
+    if (!fresh && BAL[id] != null) return BAL[id];
     try { const c = new Contract({ id, abi: TOKEN_ABI, provider: A().provider }); BAL[id] = A().big((await c.functions.balanceOf({ owner: W.address })).result?.value); return BAL[id]; } catch (e) { return null; }
   }
   function reachable(from) {
@@ -377,15 +379,17 @@
   // Rebalance planning: one start token split into legs [{to, amt}], each priced AFTER the earlier legs' effect on the
   // pools they share (a naive plan quotes each leg alone and then fails its minimum when sent). A leg whose target is
   // the start token is kept, not swapped. Returns the legs with their quote and the pool state each was priced on.
+  // A leg may name its own start token (leg.from): the dust sweep sells many tokens into one, on the same shared pool state.
   // A plan is a snapshot: right before building and sending its operations, call fresh() and plan again (as doSwap
   // re-quotes at send time), or the minimums reflect old prices.
   async function planLegs(from, legs, opt = {}) {
     const st = new Map(), out = [];
     for (const leg of legs) {
       if (typeof leg.amt !== 'bigint') throw new TypeError('planLegs: each leg amount must be a BigInt (raw units)');
-      if (leg.to === from || !(leg.amt > 0n)) { out.push({ ...leg, keep: leg.to === from, r: null }); continue; }
+      const src = leg.from || from;
+      if (leg.to === src || !(leg.amt > 0n)) { out.push({ ...leg, keep: leg.to === src, r: null }); continue; }
       const before = new Map(st);
-      const r = await quoteWithFee(from, leg.to, leg.amt, { ...opt, base: before });
+      const r = await quoteWithFee(src, leg.to, leg.amt, { ...opt, base: before });
       if (r && r.out) plannedSegs(r, st);
       out.push({ ...leg, r: r && r.out ? r : null, base: before });
     }
@@ -396,23 +400,32 @@
   window.AFPSwapEngine = {
     planLegs: (from, legs, opt) => { buildPools(); return planLegs(from, legs, opt); },
     legOps: (r, base) => legOps(r, base),
-    // all legs of one rebalance transaction: their 0.1% fees (all in the start token) as ONE transfer, then each
-    // leg's approvals and swaps. Saves mana: a transfer per leg would cost about 0.5 KOIN of mana each.
+    // all legs of one transaction: their 0.1% fees as ONE transfer per token paid with (a rebalance pays with one
+    // token, so one transfer; a dust sweep one per token it sells), then each leg's approvals and swaps. Saves mana:
+    // a transfer per leg would cost about 0.5 KOIN of mana each. feeIn is the rebalance's total (one token);
+    // fees lists every token's total, in the order the transfers are sent.
     batchOps: async legs => {
-      const ops = [], leftovers = []; let feeIn = 0n, feeTok = null;
+      const ops = [], leftovers = [], fees = new Map();
       for (const l of legs) {
         if (!l.r) continue;
-        if (l.r.fee) { if (feeTok && feeTok !== l.r.fee.token) throw new Error('All legs must start from the same token.'); feeIn += l.r.fee.feeIn; feeTok = l.r.fee.token; }
+        if (l.r.fee) fees.set(l.r.fee.token, (fees.get(l.r.fee.token) || 0n) + l.r.fee.feeIn);
         const x = await legOps(l.r, l.base, { fee: false, floor: l.floor || 0n });
         ops.push(...x.ops); leftovers.push(...x.leftovers);
       }
-      if (feeIn > 0n) {
+      const transfers = [];
+      for (const [feeTok, amt] of fees) {
+        if (!(amt > 0n)) continue;
         A().addAbi(feeTok);
         const fc = new Contract({ id: feeTok, abi: TOKEN_ABI, provider: A().provider });
-        ops.unshift(await A().op(fc, 'transfer', { from: A().wallet, to: FEE_TO, value: feeIn.toString() }));
+        transfers.push(await A().op(fc, 'transfer', { from: A().wallet, to: FEE_TO, value: amt.toString() }));
       }
-      return { ops, leftovers, feeIn };
+      ops.unshift(...transfers);
+      const feeIn = fees.size === 1 ? [...fees.values()][0] : 0n; // one token's total only: amounts in different tokens don't add up
+      return { ops, leftovers, feeIn, fees: [...fees].map(([token, amt]) => ({ token, amt })) };
     },
+    // the dust sweep's allow-list: a token on the official list or on KoinDX's own token list (not a pasted address,
+    // not a token that only appears in someone's pool)
+    allowListed: id => !!(window.OFFICIAL_TOKENS && window.OFFICIAL_TOKENS.isOfficial('koinos', id)) || KDX_LIST.has(id),
     // a token the user pasted by address (Rebalance target): looked up on chain, kept as NOT listed, so the router
     // never passes through it (middleOk) and the page shows its safety card; remembered like the swap box's pastes
     addCustom: async id => {
@@ -429,7 +442,7 @@
     isCustom: id => custom().some(x => x.id === id),
     safetyHtml: ids => safetyHtml(ids),
     segCount: r => (r ? r.parts.reduce((n, p) => n + segments(p.route, p.amt, 0n, null).length, 0) : 0),
-    balance: id => balance(id),
+    balance: (id, o) => balance(id, o),
     fresh: () => { liveCache.clear(); },
     tok: id => tok(id), tokens: () => (buildPools(), [...TOK.values()]), reachable: id => (buildPools(), reachable(id)),
     routeText: route => routeLabel(route).replace(/<[^>]+>/g, ''),

@@ -1,0 +1,141 @@
+syntax = "proto3";
+
+package baskets;
+
+import "koinos/options.proto";
+
+message empty_object {}
+
+message address {
+  bytes value = 1 [(koinos.btype) = ADDRESS];
+}
+
+message uint64 {
+  uint64 value = 1 [jstype = JS_STRING];
+}
+
+// One token of a Basket and its share in basis points (10000 = 100%).
+message entry {
+  bytes token = 1 [(koinos.btype) = ADDRESS];
+  uint32 bps = 2;
+}
+
+// A Basket: a name and 1 to 10 different tokens whose shares add up to exactly 10000.
+message basket {
+  string name = 1;
+  repeated entry entries = 2;
+}
+
+// ---------- settings ----------
+
+message initialize_arguments {
+  bytes owner = 1 [(koinos.btype) = ADDRESS];
+  bytes pay_token = 2 [(koinos.btype) = ADDRESS];   // fixed forever: the token sponsors pay in (vUSDT)
+  bytes fee_to = 3 [(koinos.btype) = ADDRESS];      // where approved payments and request fees go
+  uint64 price_per_week = 4 [jstype = JS_STRING];   // in pay_token units (10 vUSDT = 1000000000)
+  uint32 max_active = 5;                            // sponsored Baskets shown at the same time (1 to 100)
+  uint64 request_fee = 6 [jstype = JS_STRING];      // paid to fee_to with every request, never refunded (0 = none)
+}
+
+message settings {
+  bytes owner = 1 [(koinos.btype) = ADDRESS];
+  bytes pay_token = 2 [(koinos.btype) = ADDRESS];
+  bytes fee_to = 3 [(koinos.btype) = ADDRESS];
+  uint64 price_per_week = 4 [jstype = JS_STRING];
+  bytes pending_owner = 5 [(koinos.btype) = ADDRESS];
+  uint32 max_active = 6;
+  uint64 request_fee = 7 [jstype = JS_STRING];
+}
+
+message set_settings_arguments {
+  bytes fee_to = 1 [(koinos.btype) = ADDRESS];
+  uint64 price_per_week = 2 [jstype = JS_STRING];
+  uint32 max_active = 3;
+  uint64 request_fee = 4 [jstype = JS_STRING];
+}
+
+// ---------- Baskets saved per wallet ----------
+
+message save_basket_arguments {
+  bytes owner = 1 [(koinos.btype) = ADDRESS];
+  uint32 slot = 2;        // 0 to 9
+  basket basket = 3;
+}
+
+message slot_arguments {
+  bytes owner = 1 [(koinos.btype) = ADDRESS];
+  uint32 slot = 2;
+}
+
+message saved_basket {
+  uint32 slot = 1;
+  basket basket = 2;
+}
+
+message saved_baskets {
+  repeated saved_basket baskets = 1;
+}
+
+// ---------- sponsored Baskets ----------
+
+// status: 0 = waiting for the owner, 1 = approved (shown from start to end), 2 = refused (paid refunded), 3 = withdrawn by the sponsor (paid refunded)
+message sponsor_request {
+  uint64 id = 1 [jstype = JS_STRING];
+  bytes sponsor = 2 [(koinos.btype) = ADDRESS];
+  basket basket = 3;
+  uint32 weeks = 4;
+  uint64 paid = 5 [jstype = JS_STRING];
+  uint32 status = 6;
+  uint64 requested_at = 7 [jstype = JS_STRING];
+  uint64 start = 8 [jstype = JS_STRING];
+  uint64 end = 9 [jstype = JS_STRING];
+  uint64 fee = 10 [jstype = JS_STRING];   // the request fee paid to fee_to (never refunded)
+}
+
+message request_sponsor_arguments {
+  bytes sponsor = 1 [(koinos.btype) = ADDRESS];
+  basket basket = 2;
+  uint32 weeks = 3;                              // 1, 2 or 4
+  uint64 max_pay = 4 [jstype = JS_STRING];       // the most the sponsor agreed to pay in total, request fee included (protects against a price change)
+}
+
+message id_arguments {
+  uint64 id = 1 [jstype = JS_STRING];
+}
+
+message id_list {
+  repeated uint64 ids = 1 [jstype = JS_STRING];
+}
+
+// an owner announcement that opens a 24-hour window for a code upload (signed by the contract key)
+message upgrade_info {
+  uint64 announced_at = 1 [jstype = JS_STRING];
+  uint64 allowed_until = 2 [jstype = JS_STRING];
+}
+
+// a page of a list: up to 25 entries from offset (limit 0 = 25)
+message page_arguments {
+  uint32 offset = 1;
+  uint32 limit = 2;
+}
+
+message sponsor_requests {
+  repeated sponsor_request requests = 1;
+  uint32 total = 2;   // how many are in the whole list (for paging)
+}
+
+message sponsor_event {
+  uint64 id = 1 [jstype = JS_STRING];
+  bytes sponsor = 2 [(koinos.btype) = ADDRESS];
+  uint32 status = 3;
+  uint64 paid = 4 [jstype = JS_STRING];
+  uint64 fee = 5 [jstype = JS_STRING];   // the request fee paid to fee_to (never refunded)
+}
+
+// ---------- the token's transfer call ----------
+
+message token_transfer_arguments {
+  bytes from = 1 [(koinos.btype) = ADDRESS];
+  bytes to = 2 [(koinos.btype) = ADDRESS];
+  uint64 value = 3 [jstype = JS_STRING];
+}
