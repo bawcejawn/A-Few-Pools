@@ -238,7 +238,7 @@
         }
         $('dsStatus').textContent = `Transaction ${i + 1} of ${bs.length}: check your wallet… Please don't use the swap box until this finishes.`;
         const { ops } = await E().batchOps(b);
-        const res = last = await A().send(ops, `Sweep ${i + 1}/${bs.length}: ${b.map(l => tok(l.from).sym).join(', ')} → ${tok(target).sym}`, { rcMax: Math.ceil(manaOf(b) * 2 * 1e8) });
+        const res = last = await A().send(ops, `Sweep ${i + 1}/${bs.length}: ${b.map(l => tok(l.from).sym).join(', ')} → ${tok(target).sym}`, { rcMax: Math.ceil(manaOf(b) * 2 * 1e8), manaNeed: manaOf(b) });
         done.push(...b.map(l => tok(l.from).sym));
         if (i < bs.length - 1 && !(res && res.confirmed)) throw new Error(`Transaction ${i + 1} was sent but is not confirmed yet, so the next one was not sent (it would be priced on old pools). Check "Your activity", then find your balances again for the rest.`);
       }
