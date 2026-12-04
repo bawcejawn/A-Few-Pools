@@ -40,6 +40,11 @@ html[data-owner] .siteNav .links a[data-owner]{display:inline}
 .siteNav .navW .menu button{font:inherit;font-size:15px;text-align:left;padding:9px 11px;border-radius:7px;border:0;background:none;color:var(--ink,#e8eaee);cursor:pointer}
 .siteNav .navW .menu button:hover{background:#232733}
 .siteNav .navW .menu small{display:block;color:var(--mute,#8a909c);font-size:13.5px}
+/* language picker (js/i18n.js); the phone app has it in the More sheet instead */
+.siteNav .langPick{margin-left:auto;font:inherit;font-size:15px;padding:6px 8px;border-radius:9px;border:1px solid #3a4150;background:#1b1f27;color:var(--ink,#e8eaee);cursor:pointer}
+.siteNav .langPick + .navW{margin-left:0}
+html[lang=es] .siteNav{column-gap:10px}
+html[lang=es] .siteNav .links a{padding:6px 6px}
 @media(max-width:560px){.siteNav{gap:4px}.siteNav .brand{width:auto}.siteNav .links{order:3;width:100%}}`;
   const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
 
@@ -52,6 +57,14 @@ html[data-owner] .siteNav .links a[data-owner]{display:inline}
   // Wallet button, top right, on every page. It shows the connected Koinos and Ethereum addresses. On the Pools page
   // it drives the page's own connect buttons; on the VHP page Kondor connects in place; elsewhere a choice opens the
   // Pools page and starts that wallet there (./?connect=...), so you only pick once.
+  // Language picker: only when js/i18n.js is on the page. Language names stay in their own language.
+  if (window.AFP_LANGS) {
+    const lp = document.createElement('select');
+    lp.className = 'langPick'; lp.setAttribute('translate', 'no'); lp.setAttribute('aria-label', 'Language / Idioma'); lp.title = 'Language / Idioma';
+    lp.innerHTML = Object.entries(window.AFP_LANGS).map(([k, t]) => `<option value="${k}" title="${t}"${k === window.AFP_LANG ? ' selected' : ''}>${k.toUpperCase()}</option>`).join('');
+    lp.onchange = () => window.AFP_setLang(lp.value);
+    nav.appendChild(lp);
+  }
   const w = document.createElement('div'); w.className = 'navW'; nav.appendChild(w);
   const homeHere = here === 'index.html' || here === '';
   const vhpHere = here === 'vhp.html';
