@@ -214,8 +214,10 @@
   // ---------- any token: pools created from the Owner panel are found on chain ----------
   // The pool contract announces every new pool (pool.pool_created_event). Only the owner can create pools,
   // so the owner wallet's history lists them all: no list to edit when a new pair is added.
-  const BLOCKED = { '12Y5vW6gk8GceH53YfRkRre2Rrcsgw7Naq': 'VHP' }; // your rule: no VHP pools (and no KOINDX, by symbol)
-  const blocked = t => BLOCKED[t.id] || /^(VHP|KOINDX)$/i.test(t.sym);
+  // your rule: no KOINDX pools. VHP is allowed only as a small seed pool (Carl, 2026-12-04: VHP in a pool is VHP
+  // that is not mining), so the page lets the owner create KOIN/VHP but never pools a fake token named VHP.
+  const VHP_ID = '12Y5vW6gk8GceH53YfRkRre2Rrcsgw7Naq';
+  const blocked = t => /^KOINDX$/i.test(t.sym) || (/^VHP$/i.test(t.sym) && t.id !== VHP_ID);
   const isAddr = a => /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(a || '');
   function addToken(t) {
     const have = byId(t.id); if (have) return have;
@@ -808,7 +810,7 @@
     };
     const A = await pick('cA', 'cAx', 'first'), B = await pick('cB', 'cBx', 'second'), fee = +$('cFee').value;
     if (A.id === B.id) throw new Error('Pick two different tokens.');
-    for (const t of [A, B]) if (blocked(t)) throw new Error(`No ${t.sym} pools: that's one of your rules (no VHP or KOINDX pools).`);
+    for (const t of [A, B]) if (blocked(t)) throw new Error(/^VHP$/i.test(t.sym) ? `This ${t.sym} is not the real VHP (${t.id}). The real VHP is ${VHP_ID}.` : `No ${t.sym} pools: that's one of your rules.`);
     const ex = (await pool.functions.get_pool({ token_a: A.id, token_b: B.id })).result;
     if (ex && ex.exists) throw new Error(`A ${A.sym}/${B.sym} pool already exists (${(+ex.fee_bps) / 100}%).`);
     const isNew = t => !window.POOLS_CONFIG.tokens.some(k => k.id === t.id);
