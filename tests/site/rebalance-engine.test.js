@@ -290,6 +290,7 @@ function loadFlow({ onSend, confirmed = true, official = [], search = '', store 
   ctx.Contract = function (o) { this.id = o.id; }; ctx.TOKEN_ABI = {};
   vm.createContext(ctx);
   vm.runInContext(src('js/loopcore.js'), ctx);
+  vm.runInContext(src('js/token-safety.js'), ctx); // loads before swap.js, as on the page (the copycat block needs it)
   const syms = ['KOIN', 'AAA', 'BBB', 'CCC', 'DDD', 'EEE'];
   const R0 = 100000n * E8;
   const pools = syms.slice(1).map(s => ({ A: 'KOIN', B: s, ra: R0, rb: R0, fee: 30 }));
