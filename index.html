@@ -157,11 +157,14 @@ input[type=range]{width:100%;accent-color:var(--up)}
       <select id="chPool" aria-label="Pool"></select>
       <div class="tvGrp" id="chTf" role="group" aria-label="Timeframe"><button data-tf="300">5m</button><button data-tf="900" class="on">15m</button><button data-tf="3600">1h</button><button data-tf="14400">4h</button><button data-tf="86400">1D</button></div>
       <div class="tvGrp" id="chTools" role="group" aria-label="Drawing tools"><button data-tool="none" class="on" title="Pointer">↖</button><button data-tool="trend" title="Trend line: click two points">╱ Trend</button><button data-tool="hline" title="Price level: click once">― Level</button><button data-tool="undo" title="Undo last drawing">↶</button><button data-tool="clear" title="Remove all drawings">✕</button></div>
+      <button class="tvBtn" id="chFit" type="button" title="Back to the newest prices at the normal zoom">⟲ Reset</button>
       <button class="tvBtn" id="chFlip" type="button" title="Show the price the other way round">⇄</button>
       <span class="tvInfo" id="chNote"></span>
     </div>
     <div class="tvLegend" id="chLegend"></div>
     <div id="chart" class="tvChart"></div>
+    <p class="small chHint deskOnly" style="margin:6px 4px 0;color:var(--mute)">Drag to move the chart. Hold Ctrl and scroll (or pinch) to zoom.</p>
+    <p class="small chHint phoneOnly" style="margin:6px 4px 0;color:var(--mute)">Swipe sideways to move the chart. Pinch to zoom.</p>
     <p class="small" id="chWarn" style="margin:6px 4px 0" hidden></p>
     </div>
     <div class="panel swapCell">
@@ -418,6 +421,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/official-tokens.js?v=202612041421"></script>
 <script src="js/eth-abi.js?v=202611301800"></script>
 <script src="js/eth-swap.js?v=202612040300"></script>
-<script src="js/pools-insights.js?v=202612041316"></script>
+<script src="js/chart-view.js?v=202612041621"></script>
+<script src="js/pools-insights.js?v=202612041621"></script>
 </body>
 </html>
