@@ -100,13 +100,13 @@ input[type=range]{width:100%;accent-color:var(--up)}
 .addrS{font-family:ui-monospace,Menlo,monospace;font-size:13px}
 </style>
 <link rel="stylesheet" href="css/theme.css?v=202612040554">
-<link rel="stylesheet" href="css/app.css?v=202612040554">
+<link rel="stylesheet" href="css/app.css?v=202612041530">
 </head>
 <body>
 <script src="js/views.js?v=202612040120"></script>
 <script src="js/site-nav.js?v=202612040554"></script>
 <script src="js/welcome.js?v=202612031720"></script>
-<script src="js/app.js?v=202612041426"></script>
+<script src="js/app.js?v=202612041530"></script>
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <div class="top">
 <header>
@@ -372,6 +372,16 @@ input[type=range]{width:100%;accent-color:var(--up)}
   </div>
 </section>
 
+<section class="sec" id="lookup">
+  <div class="secHead"><h2>Check any address</h2><p>Paste any Koinos address to see its liquidity in A Few Pools: its share of each pool, the tokens that share is worth and the dollar value. Read only: no wallet needed, nothing is signed or sent.</p></div>
+  <div class="panel scroll">
+    <form id="lkForm" class="inrow" autocomplete="off" style="margin:0 0 10px"><input id="lkAddr" placeholder="Koinos address, e.g. 1AWBx…" aria-label="Koinos address to check" spellcheck="false" style="font-size:16px"><button class="btn primary" id="lkGo" type="submit">Check</button></form>
+    <p class="status" id="lkSum" style="margin:0 0 8px;overflow-wrap:anywhere"></p>
+    <table><thead><tr><th>Pool</th><th>Share</th><th>Holds</th><th>Worth</th><th>LP fee share</th><th>vs just holding</th></tr></thead>
+    <tbody id="lkBody"><tr><td colspan="6" class="empty">Paste an address above and press Check.</td></tr></tbody></table>
+  </div>
+</section>
+
 <section class="sec" id="acts">
   <div class="secHead"><h2>Your activity</h2><p>Trades made from this browser.</p></div>
   <div class="panel scroll"><table><thead><tr><th>When</th><th>What</th><th>Status</th><th>Tx</th></tr></thead><tbody id="aBody"></tbody></table></div>
@@ -418,6 +428,6 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/official-tokens.js?v=202612041421"></script>
 <script src="js/eth-abi.js?v=202611301800"></script>
 <script src="js/eth-swap.js?v=202612040300"></script>
-<script src="js/pools-insights.js?v=202612041316"></script>
+<script src="js/pools-insights.js?v=202612041530"></script>
 </body>
 </html>
