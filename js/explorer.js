@@ -67,6 +67,8 @@
   for (const c of OT.contracts || []) if (c.net === 'koinos') LABELS[c.id] = c.name;
   for (const t of OT.koinos || []) LABELS[t.id] = `${t.sym} token contract`;
   const PRICE = {}; // token id -> USD, from each token's deepest KoinDX pair
+  const DEPTH = {}; // token id -> { usd: that pair's liquidity in USD, pair: 'KOIN/VHP' }
+  const SYMS = []; // { sym, id, u } for every token in a KoinDX pair, so a symbol can be searched
   let market = null;
   function loadMarket() {
     if (market) return market;
@@ -79,19 +81,78 @@
             const s0 = p.token0.symbol === 'koin' ? 'KOIN' : p.token0.symbol, s1 = p.token1.symbol === 'koin' ? 'KOIN' : p.token1.symbol;
             LABELS[p.id] = LABELS[p.id] || `KoinDX pool · ${s0}/${s1}`;
             const u = +p.reserveUSD;
-            for (const [t, r] of [[p.token0.id, +p.reserve0], [p.token1.id, +p.reserve1]]) {
+            for (const [t, r, sym] of [[p.token0.id, +p.reserve0, s0], [p.token1.id, +p.reserve1, s1]]) {
               const id = t === 'koin' ? KOIN : t;
-              if (u > 0 && r > 0 && (!best[id] || u > best[id].u)) best[id] = { u, px: u / 2 / r };
+              if (u > 0 && r > 0 && (!best[id] || u > best[id].u)) best[id] = { u, px: u / 2 / r, pair: `${s0}/${s1}` };
+              if (sym && u > 0) SYMS.push({ sym: String(sym), id, u });
             }
           }
           if (!j.result || j.result.length < 100) break;
         }
       } catch (e) { console.warn('koindx', e); }
-      for (const [id, v] of Object.entries(best)) PRICE[id] = v.px;
+      for (const [id, v] of Object.entries(best)) { PRICE[id] = v.px; DEPTH[id] = { usd: v.u, pair: v.pair }; }
       PRICE[KOIN_OLD] = PRICE[KOIN];
     })());
   }
   const label = a => LABELS[a] || '';
+
+  // ---- token card (market cap) ----
+  // Market cap = total supply (read from the token contract) x USD price (from the token's deepest KoinDX pool).
+  // Koinos tokens have no standard "circulating supply", so total supply is used and labelled as such.
+  const THIN_USD = 1000; // below this pool depth the price is easy to move, so say so
+  function marketCap(supplyRaw, dec, px) {
+    if (supplyRaw == null || !(px > 0)) return null;
+    const supply = Number(supplyRaw) / 10 ** dec;
+    return supply > 0 ? supply * px : null;
+  }
+  // symbol search: official list first, then the KoinDX token with the deepest pool
+  function findBySymbol(q, official, syms) {
+    const want = String(q || '').trim().toLowerCase();
+    if (!want || want.length > 16) return null;
+    const off = (official || []).filter(t => String(t.sym).toLowerCase() === want);
+    if (off.length) return { id: off[0].id, others: 0 };
+    const hits = {};
+    for (const s of syms || []) if (s.sym.toLowerCase() === want && (!hits[s.id] || s.u > hits[s.id])) hits[s.id] = s.u;
+    const ids = Object.keys(hits).sort((a, b) => hits[b] - hits[a]);
+    return ids.length ? { id: ids[0], others: ids.length - 1 } : null;
+  }
+  async function tokenInfo(id) {
+    let sym = '', name = '', dec = 8, supply = null;
+    try { const f = await read(id, 0xb76a7ca1); if (f[1]) sym = new TextDecoder().decode(f[1]).slice(0, 16); } catch (e) {}
+    if (!sym) return null; // not a token contract
+    try { const f = await read(id, 0x82a3537f); if (f[1]) name = new TextDecoder().decode(f[1]).slice(0, 40); } catch (e) {}
+    try { const f = await read(id, 0xee80fd2f); if (f[1] !== undefined) dec = Number(f[1]); } catch (e) {}
+    try { const f = await read(id, 0xb0da3934); supply = f[1] !== undefined ? f[1] : 0n; } catch (e) {}
+    const known = META[id];
+    return { id, sym: (known && known.official && known.sym) || sym, name, dec, supply, official: !!(known && known.official) };
+  }
+  function tokenCard(t, px, depth) {
+    const supply = t.supply == null ? null : Number(t.supply) / 10 ** t.dec;
+    const cap = marketCap(t.supply, t.dec, px);
+    const row = (k, v) => `<tr><td>${k}</td><td>${v}</td></tr>`;
+    const priceTxt = px > 0 ? `$${fmt(px, px < 0.01 ? 8 : 4)}` : 'unknown';
+    const capTxt = cap != null ? usd(cap) : 'unknown';
+    const src = px > 0 && depth
+      ? `Price from the deepest KoinDX pool for this token (${esc(depth.pair)}, about ${usd(depth.usd)} in it).${depth.usd < THIN_USD ? ' <b>That pool is small, so this price and market cap can be far off.</b>' : ''}`
+      : 'No KoinDX pool prices this token, so its price and market cap are unknown.';
+    return `<div class="panel"><h2 style="margin:0 0 8px;font-size:18px">Token: ${esc(t.sym)}${t.official ? ' <span class="okTag">✓</span>' : ''}${t.name && t.name !== t.sym ? ` <span class="sub" style="font-weight:400">${esc(t.name)}</span>` : ''}${buyBtn(t.id)}</h2>
+      <div class="scroll"><table class="xTab noCards" id="xCapTab"><tbody>
+      ${row('Market cap', `<b>${capTxt}</b> <span class="sub">(total supply × price)</span>`)}
+      ${row('Price', priceTxt)}
+      ${row('Total supply', supply == null ? 'unknown' : `${fmt(supply)} ${esc(t.sym)}`)}
+      </tbody></table></div>
+      <p class="sub" style="margin:8px 0 0">${src} Total supply counts every token that exists, including any held by the creator, locked or sitting in pools.</p></div>`;
+  }
+  async function showToken(addr, run) {
+    const box = $('xToken');
+    const t = await tokenInfo(addr);
+    if (run !== RUN) return;
+    if (!t) { box.hidden = true; return; }
+    await loadMarket();
+    if (run !== RUN) return;
+    box.innerHTML = tokenCard(t, PRICE[addr], DEPTH[addr]);
+    box.hidden = false;
+  }
   const who = a => (label(a) ? `<span class="lbl">${esc(label(a))}</span>` : `<a class="m" href="?a=${esc(a)}" title="${esc(a)}">${esc(short(a))}</a>`);
 
   // ---- history ----
@@ -243,7 +304,14 @@
   const status = t => { $('xStatus').textContent = t; };
   async function lookup(addr, push) {
     addr = (addr || '').trim();
-    if (!valid(addr)) { status('That is not a Koinos address (they start with 1 and are 26-35 letters and numbers).'); return; }
+    let note = '';
+    if (!valid(addr)) {
+      await loadMarket();
+      const hit = findBySymbol(addr, OT.koinos, SYMS);
+      if (!hit) { status('That is not a Koinos address (they start with 1 and are 26-35 letters and numbers), and no token on KoinDX uses that symbol.'); return; }
+      if (hit.others) note = `${hit.others + 1} tokens use the symbol ${addr.toUpperCase()}; showing the one with the deepest KoinDX pool. Paste a contract address to pick another.`;
+      addr = hit.id;
+    }
     const run = ++RUN;
     ADDR = addr; NEXT = null; TXS = 0; ROWS = [];
     $('xAddr').value = addr;
@@ -251,10 +319,13 @@
     $('xOut').hidden = false;
     $('xWho').innerHTML = `<span class="m">${esc(addr)}</span>${label(addr) ? ` <span class="lbl">${esc(label(addr))}</span>` : ''} <a href="https://koinosscan.com/address/${esc(addr)}" target="_blank" rel="noopener noreferrer">KoinosScan</a>`;
     $('xBal').innerHTML = '<tr><td colspan="3" class="empty">Loading…</td></tr>'; $('xTok').innerHTML = ''; $('xRows').innerHTML = '';
+    $('xToken').hidden = true; $('xToken').innerHTML = '';
+    status(note);
+    showToken(addr, run).catch(e => console.warn('token card', e));
     try {
       loadMarket().then(() => { if (run === RUN && label(addr)) $('xWho').innerHTML = `<span class="m">${esc(addr)}</span> <span class="lbl">${esc(label(addr))}</span> <a href="https://koinosscan.com/address/${esc(addr)}" target="_blank" rel="noopener noreferrer">KoinosScan</a>`; });
       await loadPage(run); if (run !== RUN) return;
-      byToken(); paintRows(); status(''); await balances();
+      byToken(); paintRows(); status(note); await balances();
     } catch (e) { if (run === RUN) status('Could not read this address right now: ' + (e.message || e) + '. Try again in a minute.'); }
   }
   async function more() {
@@ -276,4 +347,5 @@
     const a = new URLSearchParams(location.search).get('a');
     if (valid(a)) lookup(a, false);
   });
+  if (window.AFP_TEST === true) window.AFPExplorerTest = { marketCap, findBySymbol, tokenCard };
 })();
