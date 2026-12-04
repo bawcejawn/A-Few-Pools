@@ -47,6 +47,10 @@ const wanted = [
   // unset = on (the default); [] = turned off on purpose, left alone; a partial list gets the missing ones added
   ['Loops also start from vETH, vUSDT, vUSDC', c.loops.alsoStart == null || (Array.isArray(c.loops.alsoStart) && (c.loops.alsoStart.length === 0 || VTOKENS.every(([, id]) => c.loops.alsoStart.includes(id)))), true,
     () => { c.loops.alsoStart = [...new Set([...(Array.isArray(c.loops.alsoStart) ? c.loops.alsoStart : []), ...VTOKENS.map(([, id]) => id)])]; }],
+  // Carl, 2026-12-04: sell website fee piles (not UP) once worth 1 KOIN, and keep small piles waiting instead of
+  // forgetting them after a day (unset = these values)
+  ['Sell website fee piles once worth (KOIN)', (c.aggFees || {}).minConvertKoin ?? 1, 1, v => { c.aggFees = Object.assign(c.aggFees || {}, { minConvertKoin: v }); }],
+  ['Forget small fee piles after (hours, 0 = never)', (c.aggFees || {}).dropAfterHours ?? 0, 0, v => { c.aggFees = Object.assign(c.aggFees || {}, { dropAfterHours: v }); }],
   ['Loops start from KOIN and UP', (c.loops.starts || []).includes('koin') && (c.loops.starts || []).includes(UP), true, () => { c.loops.starts = [...new Set([...(c.loops.starts || ['koin']), 'koin', UP])]; }],
 ];
 

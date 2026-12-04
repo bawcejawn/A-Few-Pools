@@ -1,7 +1,8 @@
 // Sweep dust (idea #8): many small balances sold into one token (KOIN, vUSDT, vUSDC, vETH or UP), on the Rebalance
 // engine. Money rules checked here: only official or KoinDX-listed tokens are sold, KOIN keeps 5 KOIN + the sweep's
-// mana, the 0.1% fee follows the swap box's rule (only without an A Few Pools pool, paid in the token sold, one
-// transfer per token), every sale is priced on the pools the earlier sales moved, and later transactions keep the
+// mana, the 0.1% fee follows the swap box's rule (only without an A Few Pools pool; paid in the token sold only when
+// it is KOIN, VHP, UP, vETH, vUSDT or vUSDC, otherwise out of the token swept into, after the swaps; one transfer per
+// token), every sale is priced on the pools the earlier sales moved, and later transactions keep the
 // minimums the user confirmed.
 const test = require('node:test');
 const assert = require('node:assert');
@@ -59,21 +60,36 @@ function load({ own = [], kdx = [], bal = {}, mana = 1000, onSend, confirmed = t
   })();
 }
 
-test('the engine: one transaction can sell several tokens, one fee transfer per token sold', async () => {
+test('the engine: selling other tokens into KOIN, the fee is taken in KOIN after the swaps, one transfer', async () => {
   const { E } = await load({ kdx: [pair('p1', 'AAA', KOIN, 100000, 100000), pair('p2', 'BBB', KOIN, 100000, 100000)] });
   const legs = await E.planLegs(null, [{ from: 'AAA', to: KOIN, amt: 10n * E8 }, { from: 'BBB', to: KOIN, amt: 20n * E8 }, { from: 'AAA', to: KOIN, amt: 10n * E8 }], { rough: true });
-  assert.ok(legs.every(l => l.r && l.r.fee), 'KoinDX only: each sale pays the 0.1% fee');
-  assert.strictEqual(legs[0].r.fee.token, 'AAA'); assert.strictEqual(legs[1].r.fee.token, 'BBB');
+  assert.ok(legs.every(l => l.r && l.r.fee && l.r.fee.after && l.r.fee.token === KOIN), 'KoinDX only: each sale pays 0.1% of the KOIN it gets');
+  for (const l of legs) { assert.strictEqual(l.r.fee.feeIn, l.r.gross / 1000n); assert.strictEqual(l.r.out, l.r.gross - l.r.fee.feeIn); }
   assert.ok(legs[2].r.out < legs[0].r.out, 'the second AAA sale is priced on the pool the first one moved');
   const { ops, fees } = await E.batchOps(legs);
   const tr = ops.filter(o => o.name === 'transfer');
-  assert.strictEqual(tr.length, 2, 'one transfer per token, not per sale');
-  same(tr.map(t => [t.c, t.args.value, t.args.to]), [['AAA', String(2n * 10n * E8 / 1000n), 'FEEWALLET'], ['BBB', String(20n * E8 / 1000n), 'FEEWALLET']]);
-  assert.strictEqual(fees.length, 2);
-  same(ops.slice(0, 2).map(o => o.name), ['transfer', 'transfer'], 'fees first, then the swaps');
+  assert.strictEqual(tr.length, 1, 'one KOIN transfer for all three sales');
+  same(tr.map(t => [t.c, t.args.value, t.args.to]), [[KOIN, String(legs.reduce((x, l) => x + l.r.fee.feeIn, 0n)), 'FEEWALLET']]);
+  same(fees.map(f => f.token), [KOIN]);
+  assert.strictEqual(ops[ops.length - 1].name, 'transfer', 'the fee goes last, after the swaps brought the KOIN');
   assert.strictEqual(ops.filter(o => o.name === 'swap_tokens_in').length, 3);
+  // the whole amount is sold (nothing held back for the fee), and every swap minimum covers the "at least" plus the fee
+  const sw = ops.filter(o => o.name === 'swap_tokens_in');
+  same(sw.map(o => o.args.amountIn), [String(10n * E8), String(20n * E8), String(10n * E8)]);
+  for (const [n, l] of legs.entries()) assert.ok(BigInt(sw[n].args.amountOutMin) >= l.r.out * 9950n / 10000n + l.r.fee.feeIn, 'minimum = at least + fee');
   // each approve is for exactly what its swap takes, right before it
-  for (let i = 2; i < ops.length; i += 2) { assert.strictEqual(ops[i].name, 'approve'); assert.strictEqual(ops[i].args.value, ops[i + 1].args.amountIn); }
+  for (let i = 0; i < ops.length - 1; i += 2) { assert.strictEqual(ops[i].name, 'approve'); assert.strictEqual(ops[i].args.value, ops[i + 1].args.amountIn); }
+});
+
+test('the engine: an official token sold pays the fee in itself, first; two other tokens swapped pay none', async () => {
+  const { E } = await load({ kdx: [pair('p1', VUSDT, KOIN, 100000, 100000), pair('p2', 'AAA', 'BBB', 100000, 100000)] });
+  const legs = await E.planLegs(null, [{ from: VUSDT, to: KOIN, amt: 10n * E8 }, { from: 'AAA', to: 'BBB', amt: 10n * E8 }], { rough: true });
+  assert.strictEqual(legs[0].r.fee.token, VUSDT); assert.ok(!legs[0].r.fee.after);
+  assert.strictEqual(legs[0].r.fee.feeIn, 10n * E8 / 1000n);
+  assert.strictEqual(legs[1].r.fee, null, 'AAA -> BBB: neither is one of the six, no fee');
+  const { ops } = await E.batchOps(legs);
+  same(ops.map(o => o.name), ['transfer', 'approve', 'swap_tokens_in', 'approve', 'swap_tokens_in']);
+  assert.strictEqual(ops[0].c, VUSDT);
 });
 
 test('the engine: a sale through an A Few Pools pool pays no fee', async () => {
@@ -133,20 +149,27 @@ test('send flow: 5 tokens sold into KOIN in 2 transactions; the second keeps the
   assert.strictEqual(F.sends.length, 2, '4 sales + 1');
   for (const s of F.sends) assert.ok(s.opts.rcMax > 5e8 && s.opts.rcMax <= 30e8);
   const first = F.sends[0].ops;
-  assert.strictEqual(first.filter(o => o.name === 'transfer').length, 4, 'a fee transfer per token sold (KoinDX only)');
-  assert.ok(first.filter(o => o.name === 'transfer').every(o => o.args.to === 'FEEWALLET'));
+  for (const s of F.sends) {
+    const tr = s.ops.filter(o => o.name === 'transfer');
+    assert.strictEqual(tr.length, 1, 'one fee transfer per transaction, in KOIN (KoinDX only)');
+    assert.ok(tr[0].c === KOIN && tr[0].args.to === 'FEEWALLET' && s.ops[s.ops.length - 1] === tr[0], 'in KOIN, after the swaps');
+  }
   const sold = F.sends.flatMap(s => s.ops.filter(o => o.name === 'swap_tokens_in').map(o => [o.args.path[0], o.args.amountIn]));
-  // whole balances, less the 0.1% fee
+  // whole balances: the fee comes out of the KOIN
   same(sold.map(x => x[0]), ['AAA', 'BBB', 'CCC', 'DDD', 'EEE']);
-  for (const [id, amtIn] of sold) assert.strictEqual(BigInt(amtIn), bal[id] - bal[id] / 1000n);
+  for (const [id, amtIn] of sold) assert.strictEqual(BigInt(amtIn), bal[id]);
   const last = F.sends[1].ops.find(o => o.name === 'swap_tokens_in');
   // the confirm box leads with the total, "at least" included, then one line per token
   const rows = F.reviews[0].rows;
   assert.strictEqual(rows[0][0], 'You get about');
   const shown = rows[0][1].match(/at least ([\d.,]+)/)[1].replace(/,/g, '');
   const mins = F.sends.flatMap(s => s.ops.filter(o => o.name === 'swap_tokens_in')).reduce((t, o) => t + Number(o.args.amountOutMin) / 1e8, 0);
-  assert.ok(mins >= Number(shown) - 1e-6, `the minimums sent (${mins}) never add up to less than the "at least" shown (${shown})`);
+  const fees = F.sends.flatMap(s => s.ops.filter(o => o.name === 'transfer')).reduce((t, o) => t + Number(o.args.value) / 1e8, 0);
+  assert.ok(mins - fees >= Number(shown) - 1e-6, `the minimums sent less the KOIN fee (${mins - fees}) never add up to less than the "at least" shown (${shown})`);
   assert.ok(rows.some(r => /^Sell [\d.,]+ EEE$/.test(r[0]) && /^≈ [\d.,]+ KOIN$/.test(r[1])), 'one short line per token');
+  const feeRow = rows.find(r => r[0] === 'Our 0.1% fee')[1];
+  assert.match(feeRow, /taken from what you get \([\d.,]+ KOIN\)/, 'the fee is in KOIN, from what you get');
+  assert.ok(Math.abs(Number(feeRow.match(/^about ([\d.,]+) KOIN/)[1].replace(/,/g, '')) - fees) < 1e-4, 'the fee shown matches the KOIN transfers');
   assert.strictEqual(last.args.path[last.args.path.length - 1], 'koin');
   assert.match(F.el('dsStatus').textContent, /Done\. Sold AAA, BBB, CCC, DDD, EEE into KOIN/);
 });
@@ -169,7 +192,7 @@ test('send flow: balances are read again at send time, and an emptied token is l
   await F.D.go();
   const swaps = F.sends[0].ops.filter(o => o.name === 'swap_tokens_in');
   assert.strictEqual(swaps.length, 1, 'BBB is empty now: not sold');
-  assert.strictEqual(BigInt(swaps[0].args.amountIn), 10n * E8 - 10n * E8 / 1000n, 'AAA: the balance read now, not the old 99');
+  assert.strictEqual(BigInt(swaps[0].args.amountIn), 10n * E8, 'AAA: the balance read now, not the old 99');
 });
 
 test('dust is wired on the Rebalance view only, and the hooks stay test-only', () => {

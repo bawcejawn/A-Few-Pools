@@ -29,6 +29,7 @@ test('menu, footer and phone app labels have Spanish lines', () => {
   const nav = read('js/site-nav.js'), app = read('js/app.js');
   const labels = [
     ...[...nav.match(/const LINKS = \[([\s\S]*?)\];/)[1].matchAll(/\['[^']*', '([^']*)'\]/g)].map(m => m[1]),
+    ...(nav.match(/const MORE = \[([\s\S]*?)\];/) || ['', ''])[1].split('\n').flatMap(l => [...l.matchAll(/'((?:[^'\\]|\\.)*)'/g)].slice(1).map(m => m[1])),
     ...[...nav.matchAll(/role="menuitem">([^<]+)<small>([^<]+)<\/small>/g)].flatMap(m => [m[1], m[2]]),
     ...[...app.match(/const TABS = \[([\s\S]*?)\];/)[1].matchAll(/\['[^']*', '([^']*)'/g)].map(m => m[1]),
     ...[...app.match(/const MORE = \[([\s\S]*?)\];/)[1].matchAll(/\['[^']*', '((?:[^'\\]|\\.)*)', '((?:[^'\\]|\\.)*)'/g)].flatMap(m => [m[1], m[2]].map(s => s.replace(/\\'/g, "'"))),

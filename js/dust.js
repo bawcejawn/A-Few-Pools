@@ -3,7 +3,9 @@
 // have moved the pools they share, each has its own minimum, and they go in as few transactions as fit (about 4 swaps
 // each). Only tokens on the official list or KoinDX's token list are offered (an unlisted token's own code would run
 // inside the transaction you sign), and the router never passes through an unlisted token. The 0.1% aggregator fee
-// follows the swap box's rule: only on a sale that uses no A Few Pools pool, paid in the token sold.
+// follows the swap box's rule: only on a sale that uses no A Few Pools pool. Selling a token other than KOIN, VHP, UP,
+// vETH, vUSDT or vUSDC (most dust), it is taken out of the token you sweep into, after the swaps, so no small piles of
+// other tokens reach the operator's wallet.
 (() => {
   const $ = id => document.getElementById(id);
   const A = () => window.AFP, E = () => window.AFPSwapEngine;
@@ -136,8 +138,11 @@
     const m = new Map(); for (const l of legs) if (l.r && l.r.fee) m.set(l.r.fee.token, (m.get(l.r.fee.token) || 0n) + l.r.fee.feeIn);
     return m.size ? [...m].map(([id, a]) => `${nice(a, id)} ${tok(id).sym}`).join(', ') : '';
   }
-  // the same fee counted in the token you get: what those fee amounts would have sold for (each leg's own price)
-  const feeInTarget = legs => legs.reduce((s, l) => s + (l.r && l.r.fee && l.amt > l.r.fee.feeIn ? l.r.out * l.r.fee.feeIn / (l.amt - l.r.fee.feeIn) : 0n), 0n);
+  // the same fee counted in the token you get: taken from it (fee.after: selling a token that is not KOIN, VHP, UP,
+  // vETH, vUSDT or vUSDC), or what the fee amount sold would have given (each leg's own price)
+  const feeInTarget = legs => legs.reduce((s, l) => s + (!l.r || !l.r.fee ? 0n : l.r.fee.after ? l.r.fee.feeIn : l.amt > l.r.fee.feeIn ? l.r.out * l.r.fee.feeIn / (l.amt - l.r.fee.feeIn) : 0n), 0n);
+  // where the fee is paid from, in words (all legs of a sweep share one target)
+  const feeFrom = legs => { const ls = legs.filter(l => l.r && l.r.fee), a = ls.filter(l => l.r.fee.after).length; return a === ls.length ? 'taken from what you get' : a ? 'paid in KOIN, VHP, UP, vETH, vUSDT or vUSDC sold, otherwise taken from what you get' : 'paid in the tokens sold'; };
   const why = l => { try { return E().whyNoRoute(l.from, l.to, l.amt).text; } catch (e) { return 'No pool could price it just now.'; } };
   function paintPlan() {
     const P = PLAN, k = 10000n - A().slipBps(), T = esc(tok(P.target).sym);
@@ -205,7 +210,7 @@
     const least = legs.reduce((s, l) => s + l.r.out * K / 10000n, 0n); // each sale's own minimum, added up
     const rows = [['You get about', `${nice(total, target)} ${T} (at least ${niceFloor(least, target)})`, 'up']];
     for (const l of legs) rows.push([`Sell ${nice(l.amt, l.from)} ${tok(l.from).sym}`, `≈ ${nice(l.r.out, target)} ${T}`]);
-    rows.push(['Our 0.1% fee', fees ? `about ${nice(feeInTarget(legs), target)} ${T}, paid in the tokens sold (${fees})` : 'none (uses our pools)']);
+    rows.push(['Our 0.1% fee', fees ? `about ${nice(feeInTarget(legs), target)} ${T}, ${feeFrom(legs)} (${fees})` : 'none (uses our pools)']);
     rows.push(['You sign', `${bs.length} transaction${bs.length === 1 ? '' : 's'}`], ['Mana used', `about ${A().fmt(bs.reduce((s, b) => s + manaOf(b), 0), 1)} KOIN`]);
     const ok = await A().review({
       title: `Sell ${legs.length} token${legs.length > 1 ? 's' : ''} into ${tok(target).sym}`,

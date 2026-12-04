@@ -9,7 +9,7 @@ const gate = fs.readFileSync(path.join(root, 'js', 'terms-gate.js'), 'utf8');
 
 test('the Terms page and the agree dialog carry the same version', () => {
   const v = (gate.match(/const VERSION = '([\d.]+)'/) || [])[1];
-  assert.strictEqual(v, '1.6');
+  assert.strictEqual(v, '1.7'); // 1.7 (2026-12-04): fee taken from what you receive when you pay with another token
   assert.match(terms, new RegExp('Version ' + v.replace('.', '\\.') + ' ·'));
 });
 test('the agree dialog no longer says the contract key can move pool tokens (v1 text)', () => {
@@ -34,4 +34,11 @@ test('the new text makes no return promise', () => {
 test('Terms 1.6 names the v3 owner handover among the operator powers', () => {
   const t = require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'terms.html'), 'utf8');
   assert.match(t, /hand the owner role to another wallet, which must accept it/);
+});
+
+test('7A (1.7): the fee is in the token paid with only for the six tokens, otherwise out of what you receive; UP fees are kept', () => {
+  assert.match(terms, /when the token you pay with is KOIN, VHP, UP, vETH, vUSDT or vUSDC, the aggregator fee is 0\.1% of the amount you pay/);
+  assert.match(terms, /0\.1% of what the swap gives you, taken right after it in the token you receive/);
+  assert.match(terms, /a swap between two other tokens has no aggregator fee/);
+  assert.match(terms, /keeps fees received in UP or VHP/);
 });

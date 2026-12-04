@@ -10,7 +10,7 @@ const src = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
 const html = src('learn.html');
 
 test('in the site menu and sitemap', () => {
-  assert.match(src('js/site-nav.js'), /\['learn\.html', 'Learn'\]/);
+  assert.match(src('js/site-nav.js'), /\['learn\.html', 'Learn', /);
   assert.ok(src('sitemap.xml').includes('https://afewpools.com/learn.html'));
 });
 

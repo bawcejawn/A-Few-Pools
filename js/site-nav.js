@@ -1,32 +1,51 @@
 // One menu and footer for every page. Add <script src="js/site-nav.js"></script> right after <body>.
 (() => {
+  // The top bar keeps the pages that move money; everything else sits in one "More" menu (the same list and order as
+  // the phone app's More sheet in js/app.js). Carl asked for a less crowded bar on 2026-12-04.
   const LINKS = [
     ['index.html', 'Pools'],
     ['rebalance.html', 'Rebalance'],
+    ['dust.html', 'Sweep dust'],
     ['route.html', 'Best route'],
     ['vhp.html', 'VHP chart'],
-    ['holders.html', 'Holders'],
-    ['tokens.html', 'Tokens'],
-    ['explorer.html', 'Explorer'],
-    ['bot.html', 'Bot'],
-    ['market.html', 'This week'],
-    ['learn.html', 'Learn'],
-    ['terms.html', 'Terms'],
   ];
-  // the home page's Rebalance view counts as rebalance.html (see js/views.js)
-  const here = window.AFP_VIEW === 'rebalance' ? 'rebalance.html' : window.AFP_VIEW === 'owner' ? 'owner.html' : (location.pathname.split('/').pop() || 'index.html').toLowerCase();
+  const MORE = [
+    ['market.html', 'This week', 'New contracts, Koinos Fund votes, KoinDX trading'],
+    ['bot.html', 'Bot', 'Live status: is it watching, and why it is not trading'],
+    ['holders.html', 'Holders', 'Who holds each token'],
+    ['tokens.html', 'Tokens', 'Official tokens: check an address before you trade'],
+    ['explorer.html', 'Explorer', 'Look up any address: balances and history'],
+    ['learn.html', 'Learn', 'KOIN, VHP, mana and pools, explained simply'],
+    ['terms.html', 'Terms', 'Terms of use and risks'],
+  ];
+  // the home page's views count as their own pages (see js/views.js)
+  const VIEW_PAGE = { rebalance: 'rebalance.html', dust: 'dust.html', owner: 'owner.html' };
+  const here = VIEW_PAGE[window.AFP_VIEW] || (location.pathname.split('/').pop() || 'index.html').toLowerCase();
   const css = `
 .siteNav{position:relative;z-index:30;display:flex;align-items:center;gap:6px 18px;flex-wrap:wrap;padding:10px max(3vw,14px);background:rgba(15,17,21,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--line,#262a33)}
 .siteNav .brand{font-weight:700;font-size:15px;color:var(--ink,#e8eaee);text-decoration:none;letter-spacing:.2px;margin-right:6px;white-space:nowrap}
 .siteNav .brand{display:inline-flex;align-items:center;gap:9px}
 .siteNav .brand img{width:26px;height:26px;border-radius:7px;display:block}
-.siteNav .links{display:flex;gap:2px;overflow-x:auto;scrollbar-width:none}
+.siteNav .navMore .menu.r{left:auto;right:0}
+.siteNav .links{display:flex;gap:2px;overflow-x:auto;scrollbar-width:none;min-width:0}
 .siteNav .links::-webkit-scrollbar{display:none}
 .siteNav .links a{color:var(--mute,#8a909c);text-decoration:none;font-size:15px;padding:6px 10px;border-radius:7px;white-space:nowrap}
 .siteNav .links a:hover{color:var(--ink,#e8eaee);background:#1b1f27}
 .siteNav .links a[aria-current=page]{color:var(--ink,#e8eaee);background:#232733}
-.siteNav .links a[data-owner]{display:none}
-html[data-owner] .siteNav .links a[data-owner]{display:inline}
+.siteNav .navMore{position:relative;flex:none}
+.siteNav .navMore>button{font:inherit;font-size:16px;color:var(--mute,#8a909c);background:none;border:0;padding:6px 10px;border-radius:7px;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:6px}
+.siteNav .navMore>button:hover,.siteNav .navMore>button[aria-expanded=true]{color:var(--ink,#e8eaee);background:#1b1f27}
+.siteNav .navMore>button.cur{color:var(--ink,#e8eaee);background:#232733}
+.siteNav .navMore>button svg{transition:transform .15s}
+.siteNav .navMore>button[aria-expanded=true] svg{transform:rotate(180deg)}
+.siteNav .navMore .menu{position:absolute;left:0;top:calc(100% + 6px);width:370px;max-width:calc(100vw - 20px);display:flex;flex-direction:column;gap:2px;padding:6px;background:#151820;border:1px solid #2c323e;border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.45);z-index:31}
+.siteNav .navMore .menu[hidden]{display:none}
+.siteNav .navMore .menu a{display:block;padding:8px 12px;border-radius:7px;color:var(--ink,#e8eaee);text-decoration:none;font-size:16px;font-weight:600}
+.siteNav .navMore .menu a small{display:block;font-weight:400;color:var(--mute,#8a909c);font-size:14px;margin-top:1px}
+.siteNav .navMore .menu a:hover,.siteNav .navMore .menu a:focus-visible{background:#232733}
+.siteNav .navMore .menu a[aria-current=page]{background:#231f3d}
+.siteNav .navMore .menu a[data-owner]{display:none}
+html[data-owner] .siteNav .navMore .menu a[data-owner]{display:block}
 .siteFoot{margin:40px max(3vw,14px) 26px;padding-top:14px;border-top:1px solid var(--line,#262a33);display:flex;flex-wrap:wrap;gap:8px 18px;font-size:14px;color:var(--mute,#8a909c)}
 .siteFoot a{color:var(--mute,#8a909c)}
 .siteFoot a:hover{color:var(--ink,#e8eaee)}
@@ -40,6 +59,17 @@ html[data-owner] .siteNav .links a[data-owner]{display:inline}
 .siteNav .navW .menu button{font:inherit;font-size:15px;text-align:left;padding:9px 11px;border-radius:7px;border:0;background:none;color:var(--ink,#e8eaee);cursor:pointer}
 .siteNav .navW .menu button:hover{background:#232733}
 .siteNav .navW .menu small{display:block;color:var(--mute,#8a909c);font-size:13.5px}
+.siteNav .navW .mAccts{display:flex;flex-direction:column;gap:2px;padding-bottom:6px;margin-bottom:4px;border-bottom:1px solid var(--line,#262a33)}
+.siteNav .navW .mAccts[hidden]{display:none}
+.siteNav .navW .mAccts .h{font-size:13.5px;color:var(--mute,#8a909c);padding:4px 11px 2px}
+.siteNav .navW .mAccts button{display:flex;align-items:center;gap:10px}
+.siteNav .navW .mAccts .ck{width:16px;flex:none;color:#3ecf8e;font-weight:700}
+.siteNav .navW .mAccts .nm{flex:1;min-width:0;white-space:nowrap}
+.siteNav .navW .menu:has(.mAccts:not([hidden])){min-width:300px}
+.siteNav .navW .mAccts .ad{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:14px;color:var(--mute,#8a909c)}
+.siteNav .navW .mAccts .tag{font-size:13px;padding:1px 7px;border-radius:6px;background:#232733;color:var(--ink,#e8eaee);margin-left:6px}
+.siteNav .navW .mAccts button[aria-checked=true]{background:#1d2230}
+@media(max-width:920px){.siteNav{gap:6px 10px}.siteNav .brand .bt{display:none}.siteNav .links a,.siteNav .navMore>button{padding:6px 8px}}
 /* language picker (js/i18n.js); the phone app has it in the More sheet instead */
 .siteNav .langPick{margin-left:auto;font:inherit;font-size:15px;padding:6px 8px;border-radius:9px;border:1px solid #3a4150;background:#1b1f27;color:var(--ink,#e8eaee);cursor:pointer}
 .siteNav .langPick + .navW{margin-left:0}
@@ -50,9 +80,25 @@ html[lang=es] .siteNav .links a{padding:6px 6px}
 
   const nav = document.createElement('nav');
   nav.className = 'siteNav'; nav.setAttribute('aria-label', 'Site');
-  nav.innerHTML = `<a class="brand" href="./"><img src="img/logo-mark.svg" alt="" width="26" height="26">A Few Pools</a><div class="links">${LINKS.map(([h, t]) =>
-    `<a href="${h === 'index.html' ? './' : h}"${h === here || (here === '' && h === 'index.html') ? ' aria-current="page"' : ''}>${t}</a>`).join('')}<a href="owner.html" data-owner${here === 'owner.html' ? ' aria-current="page"' : ''}>Owner</a></div>`;
+  const cur = h => (h === here || (here === '' && h === 'index.html') ? ' aria-current="page"' : '');
+  const inMore = MORE.some(([h]) => h === here) || here === 'owner.html';
+  nav.innerHTML = `<a class="brand" href="./"><img src="img/logo-mark.svg" alt="" width="26" height="26"><span class="bt">A Few Pools</span></a><div class="links">${LINKS.map(([h, t]) =>
+    `<a href="${h === 'index.html' ? './' : h}"${cur(h)}>${t}</a>`).join('')}</div>`
+    + `<div class="navMore"><button type="button" aria-haspopup="true" aria-expanded="false"${inMore ? ' class="cur"' : ''}>More<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`
+    + `<div class="menu" hidden>${MORE.map(([h, t, d]) => `<a href="${h}"${cur(h)}>${t}<small>${d}</small></a>`).join('')}`
+    + `<a href="owner.html" data-owner${cur('owner.html')}>Owner<small>Your owner tools: fees, pools, Baskets requests</small></a></div></div>`;
   document.body.insertBefore(nav, document.body.firstChild);
+  {
+    const mb = nav.querySelector('.navMore>button'), mm = nav.querySelector('.navMore .menu');
+    const show = v => {
+      mm.hidden = !v; mb.setAttribute('aria-expanded', String(v));
+      // open to the left when there is no room on the right (narrow windows)
+      if (v) { mm.classList.remove('r'); const r = mm.getBoundingClientRect(); if (r.right > innerWidth - 8) mm.classList.add('r'); }
+    };
+    mb.onclick = () => show(mm.hidden); // no stopPropagation: the wallet menu closes when this opens
+    document.addEventListener('click', e => { if (!mm.hidden && !e.target.closest('.navMore')) show(false); }, true);
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && !mm.hidden) { show(false); mb.focus(); } });
+  }
 
   // Wallet button, top right, on every page. It shows the connected Koinos and Ethereum addresses. On the Pools page
   // it drives the page's own connect buttons; on the VHP page Kondor connects in place; elsewhere a choice opens the
@@ -70,20 +116,25 @@ html[lang=es] .siteNav .links a{padding:6px 6px}
   const vhpHere = here === 'vhp.html';
   const sh = a => a.slice(0, 5) + '…' + a.slice(-4);
   w.innerHTML = '<button type="button" aria-haspopup="true" aria-expanded="false"><span class="d"></span><span class="t">Connect wallet</span></button>'
-    + '<div class="menu" role="menu" hidden><div class="mConn" hidden></div>'
+    + '<div class="menu" role="menu" hidden><div class="mAccts" role="group" aria-label="Koinos accounts" hidden></div><div class="mConn" hidden></div>'
     + '<button type="button" data-k="wConnect" data-go="kondor" role="menuitem">Kondor<small>Browser extension</small></button>'
     + '<button type="button" data-k="wConnectKV" data-go="vault" role="menuitem">KOIN Vault<small>Phone wallet with passkey approval</small></button>'
     + '<button type="button" data-k="wConnectWC" data-go="wc" role="menuitem">WalletConnect<small>Koinos WalletConnect wallets, e.g. Portal</small></button>'
     + '<button type="button" data-k="mm" data-go="mm" role="menuitem">MetaMask<small>Ethereum swaps through Uniswap</small></button>'
+    + '<button type="button" data-k="wAdd" role="menuitem" hidden>Add another account<small>Another account from the same wallet</small></button>'
     + '<button type="button" data-k="wDisconnect" role="menuitem" hidden>Disconnect Koinos wallet</button>'
     + '<button type="button" data-k="mmOff" role="menuitem" hidden>Disconnect MetaMask</button></div>';
   {
     const b = w.querySelector('button'), m = w.querySelector('.menu');
     const open = v => { m.hidden = !v; b.setAttribute('aria-expanded', String(v)); };
-    b.onclick = e => { e.stopPropagation(); open(m.hidden); };
+    b.onclick = e => { e.stopPropagation(); if (m.hidden) paintW(); open(m.hidden); };
     m.onclick = e => {
+      const ac = e.target.closest('[data-acct]'); if (ac) { open(false); return switchTo(ac.dataset.acct); }
       const k = e.target.closest('[data-k]'); if (!k) return; open(false);
       const key = k.dataset.k;
+      // "Add another account" asks the wallet again (the page's Accounts button). Pages without a wallet box send you to
+      // the Pools page, which restores the account you were using and asks there.
+      if (key === 'wAdd') { const sw = (homeHere || vhpHere) && document.getElementById('wSwitch'); if (sw) return sw.click(); location.href = './?connect=add'; return; }
       if (homeHere) {
         if (key === 'mm') return window.dispatchEvent(new CustomEvent('afp:metamask'));
         if (key === 'mmOff') return window.dispatchEvent(new CustomEvent('afp:eth-disconnect'));
@@ -112,6 +163,40 @@ html[lang=es] .siteNav .links a{padding:6px 6px}
       document.documentElement.toggleAttribute('data-owner', on);
     }
     window.addEventListener('DOMContentLoaded', () => paintOwner());
+    // ---- account switcher: every Koinos account this browser has connected (kept in kc-accounts by the Pools and VHP
+    // pages), on every page. Switching only changes which address the site shows and uses; the wallet still asks you to
+    // approve every transaction, so a wrong or stale address here can never sign anything.
+    const isAddr = a => typeof a === 'string' && /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(a);
+    function accounts() {
+      let list = []; try { list = JSON.parse(localStorage.getItem('kc-accounts') || '[]'); } catch (e) {}
+      list = (Array.isArray(list) ? list : []).filter(a => a && isAddr(a.address)).map(a => ({ address: a.address, name: typeof a.name === 'string' ? a.name.slice(0, 40) : '' }));
+      if (isAddr(KA) && !list.some(a => a.address === KA)) list.unshift({ address: KA, name: '' });
+      return list;
+    }
+    const known = a => { const c = window.POOLS_CONFIG || {}; let o = c.owner; if (!o) { try { o = localStorage.getItem('afp.owner'); } catch (e) {} }
+      return a === o ? 'Owner' : c.feeTo && a === c.feeTo ? 'Bot' : ''; };
+    function switchTo(addr) {
+      if (!isAddr(addr) || addr === KA) return;
+      // Pools and VHP pages: use their own account list, so balances and transactions follow the switch
+      const sel = (homeHere || vhpHere) && document.getElementById('wPick');
+      if (sel && Array.from(sel.options || []).some(o => o.value === addr)) { sel.value = addr; sel.dispatchEvent(new Event('change')); return; }
+      try { localStorage.setItem('kc-wallet', addr); } catch (e) {}
+      if (homeHere || vhpHere) return location.reload(); // the page restores the saved account on load
+      KA = addr; paintW();
+      if (window.dispatchEvent && typeof CustomEvent === 'function') window.dispatchEvent(new CustomEvent('afp:wallet', { detail: { address: addr } }));
+    }
+    window.AFPNav = { accounts, switchTo };
+    function paintAccts() {
+      const box = m.querySelector('.mAccts'), list = KA ? accounts() : [];
+      box.hidden = !list.length;
+      if (!list.length) return;
+      const esc = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+      box.innerHTML = `<div class="h">${list.length > 1 ? 'Koinos account in use (tap to switch)' : 'Koinos account'}</div>` + list.map((a, i) => {
+        const on = a.address === KA, tag = known(a.address);
+        return `<button type="button" role="menuitemradio" aria-checked="${on}" data-acct="${esc(a.address)}" title="${esc(a.address)}"><span class="ck">${on ? '✓' : ''}</span>`
+          + `<span class="nm">${esc(a.name || 'Account ' + (i + 1))}${tag ? `<span class="tag">${tag}</span>` : ''}</span><span class="ad">${esc(sh(a.address))}</span></button>`;
+      }).join('');
+    }
     function paintW() {
       const a = NET === 'ethereum' ? (EA || KA) : (KA || EA);
       paintOwner();
@@ -119,8 +204,10 @@ html[lang=es] .siteNav .links a{padding:6px 6px}
       w.querySelector('.t').textContent = a ? (KA && EA ? sh(a) + ' +1' : sh(a)) : 'Connect wallet';
       b.title = [KA && 'Koinos ' + KA, EA && 'Ethereum ' + EA].filter(Boolean).join('\n');
       const conn = m.querySelector('.mConn');
-      conn.hidden = !KA && !EA;
-      conn.innerHTML = (KA ? `<div><span>Koinos</span><b>${sh(KA)}</b></div>` : '') + (EA ? `<div><span>Ethereum</span><b>${sh(EA)}</b></div>` : '');
+      conn.hidden = !EA; // the Koinos account is shown in the account list above
+      conn.innerHTML = EA ? `<div><span>Ethereum</span><b>${sh(EA)}</b></div>` : '';
+      paintAccts();
+      m.querySelector('[data-k=wAdd]').hidden = !KA;
       m.querySelector('[data-k=wConnect]').hidden = !!KA;
       const wc = homeHere && document.getElementById('wConnectWC');
       m.querySelector('[data-k=wConnectWC]').hidden = !!KA || !!(wc && wc.hidden);

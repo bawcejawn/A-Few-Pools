@@ -11,10 +11,16 @@
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const MIN_POOL_USD = 5;        // ignore dust pools when routing
   const SPLIT_GAIN = 0.002;      // split only when it beats the best single route by 0.2%+
-  // Aggregator fee: 0.1% of what you pay, only when no part of the swap goes through an A Few Pools pool (pool trading
-  // fees, ours and KoinDX's, apply on every hop either way; they are in the quote). Sent to the
-  // operator's bot wallet, which turns it into KOIN (used for VHP buys and liquidity). Shown before signing; see the Terms.
+  // Aggregator fee: 0.1%, only when no part of the swap goes through an A Few Pools pool (pool trading fees, ours and
+  // KoinDX's, apply on every hop either way; they are in the quote). Paid in the token you sell when it is KOIN, VHP,
+  // UP, vETH, vUSDT or vUSDC, otherwise out of what you get (see FEE_TOKENS). Sent to the operator's bot wallet (used
+  // for VHP buys and liquidity). Shown before signing; see the Terms.
   const FEE_BPS = 10n, FEE_TO = (window.POOLS_CONFIG && window.POOLS_CONFIG.feeTo) || '17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ';
+  // Carl 2026-12-04: the fee is paid in the token you sell only when it is one of these six (the bot keeps or uses
+  // them). Selling any other token, the fee comes out of what you get instead, after your swap: KOIN, or another of
+  // these six. A swap between two other tokens pays no fee. So no small piles of other tokens reach the bot.
+  const FEE_TOKENS = new Set([KOIN, VHP, '17t977jJZ7DYKPQsjqtStbpvmde1DditXW' /* UP */, '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG' /* vETH */,
+    '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh' /* vUSDT */, '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj' /* vUSDC */]);
   const touchesOwn = r => r.parts.some(p => p.route.hops.some(h => h.pool.venue === 'own'));
 
   // ---------- tokens ----------
@@ -174,9 +180,18 @@
   // Quote including the fee: if the best way avoids our pools, 0.1% of what you pay is the fee and the rest is
   // routed. The fee is a plain transfer of the token you pay with to the operator's bot wallet, inside your swap
   // transaction (a transfer can't make the swap fail). KOIN stays KOIN; the bot converts any other token to KOIN.
+  // Selling a token that is not in FEE_TOKENS: the whole amount is routed and 0.1% of what it gives is the fee (fee.after),
+  // sent after the swaps; `out` is what you keep (`gross` minus the fee) and the swap minimums cover the fee too.
   async function quoteWithFee(from, to, amt, opt = {}) {
     const full = await best(from, to, amt, opt);
     if (!full || !full.out || touchesOwn(full)) return full && Object.assign(full, { fee: null });
+    if (!FEE_TOKENS.has(normId(from))) {
+      const feeOut = FEE_TOKENS.has(normId(to)) ? full.out * FEE_BPS / 10000n : 0n;
+      if (feeOut <= 0n) return Object.assign(full, { fee: null }); // between two other tokens, or 0.1% rounds to nothing
+      let koin = normId(to) === KOIN ? feeOut : null;
+      if (koin == null) { try { const k = await best(to, KOIN, feeOut, opt); koin = k && k.out ? k.out : null; } catch (e) {} }
+      return Object.assign(full, { gross: full.out, out: full.out - feeOut, fee: { token: normId(to), feeIn: feeOut, after: true, koin }, amt });
+    }
     const feeIn = amt * FEE_BPS / 10000n;
     if (feeIn <= 0n) return Object.assign(full, { fee: null }); // a dust amount: 0.1% rounds to nothing
     const net = await best(from, to, amt - feeIn, opt);
@@ -274,7 +289,7 @@
       const routes = r.parts.length > 1
         ? r.parts.map(p => `<div>${Math.round(Number(p.amt) / Number(r.amt) * 100)}% · ${routeLabel(p.route)}</div>`).join('')
         : routeLabel(r.parts[0].route);
-      const gain = r.split && r.single ? ` <span class="up">(split: +${A().fmt((Number(r.out) / Number(r.single) - 1) * 100, 2)}% vs one route)</span>` : '';
+      const gain = r.split && r.single ? ` <span class="up">(split: +${A().fmt((Number(r.gross || r.out) / Number(r.single) - 1) * 100, 2)}% vs one route)</span>` : '';
       const feeLine = r.fee
         ? `<span>Aggregator fee</span><b>0.1% · ${fmtAmt(r.fee.feeIn, r.fee.token)} ${esc(tok(r.fee.token).sym)}${r.fee.token !== KOIN && r.fee.koin ? ` <span class="mute">(≈ ${fmtAmt(r.fee.koin, KOIN)} KOIN)</span>` : ''}</b>`
         : `<span>Aggregator fee</span><b class="up">Waived: route uses A Few Pools (pool fees above still apply)</b>`;
@@ -293,9 +308,10 @@
   // input reserve, or rounding on tiny middle hops, simply hide the line.
   function impactLine(r, from = FROM) {
     try {
+      const pre = !!(r.fee && !r.fee.after); // a fee taken from what you get leaves the route the whole amount (no turning back)
       const pct = r.fee ? 1 - Number(FEE_BPS) / 100 : 1;
       const net = maxUnderImpact(r.route1, r.spot, pct);
-      const cap = r.fee ? net * 10000n / (10000n - FEE_BPS) : net;
+      const cap = pre ? net * 10000n / (10000n - FEE_BPS) : net;
       return cap > 0n ? `<span>Under 1% price impact (this route)</span><b>up to ${fmtAmt(cap, from)} ${esc(tok(from).sym)}</b>` : '';
     } catch (e) { return ''; }
   }
@@ -334,11 +350,15 @@
   // so the minimums between two venues match the quote. Shared by the swap box and the rebalance page.
   // The pool state a quoted swap leaves behind, segment by segment as the chain runs it: a segment after a venue
   // switch gets only the previous segment's minimum (the rest stays in the wallet), so that is what moves its pools.
+  // A fee taken after the swap (fee.after): the routes must bring at least the "at least" you see PLUS the fee, so
+  // the floor is raised by the fee and shared over the routes by their gross amounts.
   function plannedSegs(r, st, floor = 0n) {
     const k = 10000n - A().slipBps();
+    const after = !!(r.fee && r.fee.after), tot = after ? r.gross : r.out;
+    if (after) floor = (floor > 0n ? floor : r.out * k / 10000n) + r.fee.feeIn;
     return r.parts.map(p => {
       let minP = p.out * k / 10000n;
-      if (floor > 0n && r.out > 0n) { const f = (p.out * floor + r.out - 1n) / r.out; if (f > minP) minP = f < p.out ? f : p.out; }
+      if (floor > 0n && tot > 0n) { const f = (p.out * floor + tot - 1n) / tot; if (f > minP) minP = f < p.out ? f : p.out; }
       const segs = segments(p.route, p.amt, minP, st);
       for (const sg of segs) applyRoute({ hops: sg.hops }, sg.amountIn, st);
       return segs;
@@ -349,9 +369,9 @@
   // each route's minimum is raised to its share of it (never above what the route is quoted to give).
   async function legOps(r, base, { fee = true, floor = 0n } = {}) {
     const ops = [], leftovers = [];
-    if (fee && r.fee) {
-      // the fee: a plain transfer of 0.1% of what you pay, to the operator's bot wallet (KOIN stays KOIN; the bot
-      // converts any other token to KOIN itself, later, so nothing about the fee can make this swap fail)
+    if (fee && r.fee && !r.fee.after) {
+      // the fee: a plain transfer of 0.1% of what you pay, to the operator's bot wallet (a token from FEE_TOKENS, which
+      // the bot keeps or uses as it is, so nothing about the fee can make this swap fail)
       A().addAbi(r.fee.token);
       const fc = new Contract({ id: r.fee.token, abi: TOKEN_ABI, provider: A().provider });
       ops.push(await A().op(fc, 'transfer', { from: A().wallet, to: FEE_TO, value: r.fee.feeIn.toString() }));
@@ -372,6 +392,12 @@
         }
         if (si < segs.length - 1 && sg.minOut < sg.expected) leftovers.push([sg.path[sg.path.length - 1], sg.expected - sg.minOut]);
       }
+    }
+    if (fee && r.fee && r.fee.after) {
+      // the fee out of what you got: sent after the swaps, which bring at least this much more (their minimums count it)
+      A().addAbi(r.fee.token);
+      const fc = new Contract({ id: r.fee.token, abi: TOKEN_ABI, provider: A().provider });
+      ops.push(await A().op(fc, 'transfer', { from: A().wallet, to: FEE_TO, value: r.fee.feeIn.toString() }));
     }
     return { ops, leftovers };
   }
@@ -403,25 +429,28 @@
     // all legs of one transaction: their 0.1% fees as ONE transfer per token paid with (a rebalance pays with one
     // token, so one transfer; a dust sweep one per token it sells), then each leg's approvals and swaps. Saves mana:
     // a transfer per leg would cost about 0.5 KOIN of mana each. feeIn is the rebalance's total (one token);
-    // fees lists every token's total, in the order the transfers are sent.
+    // fees lists every token's total, in the order the transfers are sent. Fees taken out of what a leg gets
+    // (fee.after) are sent after all the swaps, one transfer per token too.
     batchOps: async legs => {
       const ops = [], leftovers = [], fees = new Map();
       for (const l of legs) {
         if (!l.r) continue;
-        if (l.r.fee) fees.set(l.r.fee.token, (fees.get(l.r.fee.token) || 0n) + l.r.fee.feeIn);
+        if (l.r.fee) { const key = (l.r.fee.after ? '>' : '<') + l.r.fee.token; fees.set(key, (fees.get(key) || 0n) + l.r.fee.feeIn); }
         const x = await legOps(l.r, l.base, { fee: false, floor: l.floor || 0n });
         ops.push(...x.ops); leftovers.push(...x.leftovers);
       }
-      const transfers = [];
-      for (const [feeTok, amt] of fees) {
+      const before = [], after = [];
+      for (const [key, amt] of fees) {
         if (!(amt > 0n)) continue;
+        const feeTok = key.slice(1);
         A().addAbi(feeTok);
         const fc = new Contract({ id: feeTok, abi: TOKEN_ABI, provider: A().provider });
-        transfers.push(await A().op(fc, 'transfer', { from: A().wallet, to: FEE_TO, value: amt.toString() }));
+        (key[0] === '>' ? after : before).push(await A().op(fc, 'transfer', { from: A().wallet, to: FEE_TO, value: amt.toString() }));
       }
-      ops.unshift(...transfers);
-      const feeIn = fees.size === 1 ? [...fees.values()][0] : 0n; // one token's total only: amounts in different tokens don't add up
-      return { ops, leftovers, feeIn, fees: [...fees].map(([token, amt]) => ({ token, amt })) };
+      ops.unshift(...before); ops.push(...after);
+      const list = [...fees].map(([key, amt]) => ({ token: key.slice(1), amt, after: key[0] === '>' }));
+      const feeIn = list.length === 1 ? list[0].amt : 0n; // one token's total only: amounts in different tokens don't add up
+      return { ops, leftovers, feeIn, fees: [...list.filter(f => !f.after), ...list.filter(f => f.after)].map(({ token, amt }) => ({ token, amt })) };
     },
     // the dust sweep's allow-list: a token on the official list or on KoinDX's own token list (not a pasted address,
     // not a token that only appears in someone's pool)
@@ -484,7 +513,7 @@
     rows.push(['You get about', `${fmtAmt(r.out, TO)} ${tok(TO).sym}`], ['At least', `${fmtAmt(r.out * k / 10000n, TO)} ${tok(TO).sym}`, 'up']);
     // short values in the table; the why goes in the intro text above it (long values made the table unreadable)
     rows.push(['Aggregator fee', r.fee ? `${fmtAmt(r.fee.feeIn, r.fee.token)} ${tok(r.fee.token).sym} (0.1%)${r.fee.token !== KOIN && r.fee.koin ? ` ≈ ${fmtAmt(r.fee.koin, KOIN)} KOIN` : ''}` : 'Waived', r.fee ? '' : 'up']);
-    const feeWhy = r.fee ? ' The 0.1% aggregator fee is sent to A Few Pools because no part of this route uses an A Few Pools pool.'
+    const feeWhy = r.fee ? ` The 0.1% aggregator fee is sent to A Few Pools because no part of this route uses an A Few Pools pool.${r.fee.after ? ` It is taken from the ${esc(tok(r.fee.token).sym)} you get, after the swap, and is already left out of "You get about".` : ''}`
       : ' The aggregator fee is waived because this route uses an A Few Pools pool. Each pool still charges its own trading fee (the % shown in the route), already counted in "You get about".';
     for (const [id, x] of leftovers) rows.push(['May stay in your wallet', `up to ${fmtAmt(x, id)} ${tok(id).sym} (safety margin between swaps)`]);
     const ok = await A().review({

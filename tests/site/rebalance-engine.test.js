@@ -249,15 +249,27 @@ test('legOps floor: each route\'s minimum is raised to its share of the confirme
 });
 
 test('batchOps with a mix: only the legs that avoid our pools pay the fee', async () => {
+  // AAA is not one of the six fee tokens, so the KOIN leg's fee is 0.1% of the KOIN it gets, after the swaps (Carl 2026-12-04)
   const own = [{ A: 'AAA', B: 'MID', ra: 10000n * E8, rb: 10000n * E8, fee: 30 }];
-  const { S, E } = load([pair('p2', 'AAA', 'BBB', 10000, 10000)], own);
-  const legs = await S.planLegs('AAA', [{ to: 'MID', amt: 100n * E8 }, { to: 'BBB', amt: 200n * E8 }], { rough: true });
+  const { S, E } = load([pair('p2', 'AAA', 'KOIN', 10000, 10000)], own);
+  const legs = await S.planLegs('AAA', [{ to: 'MID', amt: 100n * E8 }, { to: 'KOIN', amt: 200n * E8 }], { rough: true });
   assert.strictEqual(legs[0].r.fee, null, 'our own pool: no fee');
-  assert.ok(legs[1].r.fee);
+  assert.ok(legs[1].r.fee && legs[1].r.fee.after);
   const { ops, feeIn } = await E.batchOps(legs);
-  assert.strictEqual(feeIn, 200n * E8 / 1000n);
-  assert.strictEqual(ops.map(o => o.name).join(), 'transfer,approve,swap,approve,swap_tokens_in');
-  assert.strictEqual(ops[0].args.value, String(feeIn)); assert.strictEqual(ops[0].args.to, 'FEEWALLET');
+  assert.strictEqual(feeIn, legs[1].r.gross / 1000n);
+  assert.strictEqual(ops.map(o => o.name).join(), 'approve,swap,approve,swap_tokens_in,transfer');
+  assert.strictEqual(ops[4].args.value, String(feeIn)); assert.strictEqual(ops[4].args.to, 'FEEWALLET');
+});
+
+test('rebalance from a token that is not one of the six: each leg into KOIN or one of the six pays in what it gets, after the swaps; a leg into another token pays none', async () => {
+  const { S, E } = load([pair('p1', 'AAA', 'KOIN', 10000, 10000), pair('p2', 'AAA', 'BBB', 10000, 10000)]);
+  const legs = await S.planLegs('AAA', [{ to: 'KOIN', amt: 100n * E8 }, { to: 'BBB', amt: 200n * E8 }], { rough: true });
+  assert.ok(legs[0].r.fee.after); assert.strictEqual(legs[0].r.fee.token, 'KOIN');
+  assert.strictEqual(legs[1].r.fee, null);
+  const { ops, fees } = await E.batchOps(legs);
+  assert.strictEqual(ops.map(o => o.name).join(), 'approve,swap_tokens_in,approve,swap_tokens_in,transfer');
+  assert.strictEqual(ops[4].c, 'KOIN'); assert.strictEqual(ops[4].args.value, String(legs[0].r.fee.feeIn));
+  assert.strictEqual(fees.length, 1);
 });
 
 // ---------- the whole send flow of the rebalance page, with a fake wallet ----------
@@ -797,4 +809,18 @@ test('sponsor reads the price fresh even while a background read is running', as
   await new Promise(r => setImmediate(r)); // sponsor reaches its own read while the slow one still runs
   release(); await bg; await sp;
   assert.strictEqual(L.sends[0].ops[0].args.value, String(5n * 10n ** 8n * 2n + 10n ** 8n), 'approve uses the new price');
+});
+
+test('swap box (legOps): selling a token that is not one of the six into KOIN sends the KOIN fee last; selling KOIN sends it first', async () => {
+  const { S, E } = load([pair('p1', 'AAA', 'KOIN', 10000, 10000)]);
+  const r = await S.quoteWithFee('AAA', 'KOIN', 10n * E8, { rough: true });
+  assert.ok(r.fee.after); assert.strictEqual(r.out, r.gross - r.fee.feeIn);
+  const { ops } = await E.legOps(r, null);
+  assert.strictEqual(ops.map(o => o.name).join(), 'approve,swap_tokens_in,transfer');
+  assert.strictEqual(ops[0].args.value, String(10n * E8), 'the whole amount is swapped');
+  assert.ok(BigInt(ops[1].args.amountOutMin) >= r.out * 9950n / 10000n + r.fee.feeIn, 'the minimum covers the at-least and the fee');
+  assert.strictEqual(ops[2].c, 'KOIN'); assert.strictEqual(ops[2].args.value, String(r.fee.feeIn));
+  const k = await S.quoteWithFee('KOIN', 'AAA', 10n * E8, { rough: true });
+  assert.strictEqual(k.fee.token, 'KOIN'); assert.ok(!k.fee.after);
+  assert.strictEqual((await E.legOps(k, null)).ops[0].name, 'transfer');
 });

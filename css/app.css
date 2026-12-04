@@ -58,7 +58,7 @@ html[lang=es] .slipBox[open]>summary::after{content:"Listo"}
 
   /* top bar: logo + wallet only; the page links move to the bottom bar */
   nav.siteNav{position:sticky;top:0;flex-wrap:nowrap;backdrop-filter:none;-webkit-backdrop-filter:none;background:#0d0f15;padding:8px 14px;padding-top:calc(8px + env(safe-area-inset-top));gap:10px}
-  nav.siteNav .links{display:none}
+  nav.siteNav .links,nav.siteNav .navMore{display:none}
   nav.siteNav .langPick{display:none}
   nav.siteNav .brand{font-size:17px}
   nav.siteNav .navW>button,.siteNav .navW>a{min-height:40px;font-size:14.5px;padding:8px 14px;border-radius:12px}
