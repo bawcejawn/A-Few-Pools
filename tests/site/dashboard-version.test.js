@@ -48,6 +48,8 @@ test('a hostile install time cannot inject markup', async () => {
 test('bot.html has the versionNote line and loads the new dashboard.js', () => {
   const html = fs.readFileSync(path.join(ROOT, 'bot.html'), 'utf8');
   assert.match(html, /id="versionNote"/);
+  // owner-only (Carl 2026-12-04): the version line sits inside the owner block, hidden until Owner sign-in
+  assert.match(html, /<div id="ownerCtl" hidden>\s*<p[^>]*id="versionNote"/);
   // the stamp must be newer than the last one before this change (202612020150), so browsers fetch the new file
   const v = Number((html.match(/js\/dashboard\.js\?v=(\d+)/) || [])[1]);
   assert.ok(v > 202612020150, 'dashboard.js ?v= stamp not bumped');
