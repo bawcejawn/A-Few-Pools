@@ -6,7 +6,8 @@
 //  - a short label per contract: our own list, the Koinos name service, or the token's symbol
 // Read-only: it never signs or sends anything.
 
-export const FUND = '1A5BmMqV5jN5zBrdkhQumAfDZBzXLPBeN9';      // koinos-fund (name service)
+export const FUND = '1A5BmMqV5jN5zBrdkhQumAfDZBzXLPBeN9';
+export const KOIN = '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK';      // koinos-fund (name service)
 export const NAMESERVICE = '19WxDJ9Kcvx4VqQFkpwVmwVEy1hMuwXtQE';
 // Entry points checked against the live contracts' ABIs on 2026-12-03 (contract_meta_store): name service get_name
 // 0xe5070a16; Koinos Fund get_global_vars 776169940 and get_project 3495374342 (its dates are in ms).
@@ -173,11 +174,31 @@ export async function readFund(rpc, prev, now, deadline = Infinity) {
     const n = f => Number((q[f] || [0n])[0]);
     projects.push({
       id, title: clean(str((q[4] || [])[0]), 120), desc: clean(str((q[5] || [])[0]), 400),
-      koinMonth: n(6) / 1e8, start: n(7), end: n(8), status: ['upcoming', 'active', 'past'][n(9)] || 'past', votes: n(10) / 1e8,
+      // total_votes adds up balance x weight, and weight counts 5% steps (20 = 100%), so KOIN of votes = total / 20
+      // (matches kfs.koinscan.com exactly; Carl 2026-12-04 saw ours 20x too high)
+      koinMonth: n(6) / 1e8, start: n(7), end: n(8), status: ['upcoming', 'active', 'past'][n(9)] || 'past', votes: n(10) / 1e8 / 20,
+      toFund: q[3] && q[3][0] ? b58e(q[3][0]) === FUND : false, // "Save the Funds for Later": its share stays in the fund
       firstSeen: seen.has(id) ? seen.get(id) : (prev ? new Date(now).toISOString() : null),
     });
   }
-  return { at: new Date(now).toISOString(), total, active: Number((vars[4] || [0n])[0]), upcoming: Number((vars[3] || [0n])[0]), projects };
+  return { at: new Date(now).toISOString(), unit: 'koin', total, active: Number((vars[4] || [0n])[0]), upcoming: Number((vars[3] || [0n])[0]), projects,
+    payout: await nextPayout(rpc, vars, now) };
+}
+// The next monthly payout and its budget, the way the fund's docs give it: budget = min(balance, 2 x (balance - remaining_balance)),
+// where remaining_balance is what was left after the last payout. The balance at payout time is a guess: what came in since
+// the last payout, carried on at the same pace (kfs.koinscan.com does the same; it gave 277,870 KOIN when we got 277,886).
+export async function nextPayout(rpc, vars, now) {
+  try {
+    const at = Number(((vars[5] || []).map(Number).filter(t => t > now).sort((a, b) => a - b))[0] || 0);
+    const remaining = Number((vars[6] || [0n])[0]) / 1e8;
+    if (!at) return null;
+    const d = new Date(at), last = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 0, 12); // payouts: noon UTC, last day of the month
+    const r = await rpc('chain.read_contract', { contract_id: KOIN, entry_point: 0x5c721497, args: b64(Buffer.concat([Buffer.from([0x0a, 25]), b58d(FUND)])) });
+    const balance = Number((pbAll(Buffer.from((r && r.result) || '', 'base64url'))[1] || [0n])[0]) / 1e8;
+    if (!(now > last) || !(balance >= remaining)) return { at, balance, remaining, budget: null };
+    const est = remaining + (balance - remaining) * (at - last) / (now - last);
+    return { at, balance, remaining, budget: Math.max(0, Math.min(est, 2 * (est - remaining))) };
+  } catch (e) { return null; }
 }
 function varint(n) { const o = []; let v = BigInt(n); do { let b = Number(v & 127n); v >>= 7n; if (v) b |= 128; o.push(b); } while (v); return o; }
 

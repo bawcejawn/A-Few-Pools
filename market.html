@@ -33,6 +33,7 @@
 <style>
 .mnSum{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:15px;margin:0 0 12px}
 .mnT details summary{cursor:pointer}
+#kwFund td{white-space:normal}#kwFund td:first-child{min-width:130px;overflow-wrap:anywhere}table:has(#kwFund) th{white-space:normal}
 .kwOpen,.kwVote{display:inline-block;margin-left:4px;padding:1px 9px;border-radius:999px;border:1px solid var(--line);font-size:12px;text-decoration:none}
 .kwX{margin-top:4px;font-size:13px;max-width:60ch}.kwX summary{color:var(--mute)}.kwX div{padding:6px 0 2px}.kwX p{margin:4px 0;white-space:normal}.kwX ul{margin:4px 0;padding-left:18px;max-width:60ch}.kwX li{white-space:normal}.kwX code{font-size:12px}.mnT details p{margin:6px 0 0;font-size:13px;white-space:pre-wrap;max-width:70ch}
 .mnT{width:100%;border-collapse:collapse;font-size:14px}.mnT th,.mnT td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left}
@@ -56,8 +57,8 @@
 <section class="sec"><div class="secHead"><h2>Contracts deployed and upgraded</h2><p>Every contract uploaded on Koinos this week, latest first. "New" is a contract's first upload; "Upgraded" replaces the code of a contract that already existed. Names in quotes were picked by the contract itself. Tap "What is this?" under a contract for a plain explanation, or Open to see what it does and its recent activity.</p></div>
 <div class="panel"><div class="wrapT"><table class="mnT"><thead><tr><th>When</th><th>Contract</th><th>What happened</th></tr></thead><tbody id="kwUp"></tbody></table></div></div></section>
 
-<section class="sec"><div class="secHead"><h2>Koinos Fund proposals</h2><p>Open and upcoming funding proposals in the Koinos Fund, most votes first. Tap a title to read it, or Vote to open it on the Koinos Fund System site (kfs.koinscan.com), where you vote with your own wallet.</p></div>
-<div class="panel"><div class="wrapT"><table class="mnT"><thead><tr><th>Proposal</th><th>KOIN / month</th><th class="hideS">Votes</th><th class="hideS">Runs</th></tr></thead><tbody id="kwFund"></tbody></table></div></div></section>
+<section class="sec"><div class="secHead"><h2>Koinos Fund proposals</h2><p>How it works: KOIN and VHP holders put a share of their balance (5% steps) behind the proposals they like. There is no yes or no vote and no minimum. At noon UTC on the last day of each month the fund pays proposals in order of votes, each its full monthly ask, until that payout's budget runs out (at most twice what came into the fund since the last payout). Votes last six payouts. Tap a title to read it, or Vote to open it on the Koinos Fund System site (kfs.koinscan.com), where you vote with your own wallet. <span id="kwFundBudget"></span></p></div>
+<div class="panel"><div class="wrapT"><table class="mnT"><thead><tr><th>Proposal</th><th>Votes (KOIN)</th><th class="hideS">Asks / month</th><th id="kwFundGets">Gets next payout</th><th class="hideS">Runs</th></tr></thead><tbody id="kwFund"></tbody></table></div></div></section>
 
 <section class="sec"><div class="secHead"><h2>Busiest contracts</h2><p>The contracts that transactions called most often this week.</p></div>
 <div class="panel"><div class="wrapT"><table class="mnT"><thead><tr><th>#</th><th>Contract</th><th>Calls</th></tr></thead><tbody id="kwBusy"></tbody></table></div></div></section>
@@ -70,6 +71,6 @@
 </div></section>
 
 <script src="js/official-tokens.js?v=202612040005"></script>
-<script src="js/market-note.js?v=202612041600"></script>
+<script src="js/market-note.js?v=202612041630"></script>
 </body>
 </html>

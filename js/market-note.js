@@ -96,12 +96,15 @@
     const f = data.fund;
     const fund = f && Array.isArray(f.projects) ? f.projects
       .filter(p => p && (p.status === 'active' || p.status === 'upcoming') && !HIDE.test((p.title || '') + ' ' + (p.desc || '')))
-      .map(p => ({ ...p, isNew: !!p.firstSeen && Date.parse(p.firstSeen) >= start }))
-      .sort((a, b) => (b.isNew - a.isNew) || (+b.votes || 0) - (+a.votes || 0)) : null;
+      // older saved data kept the contract's raw total (5% steps, 20 = 100%): bring it to KOIN like the fund's site
+      .map(p => ({ ...p, votes: f.unit === 'koin' ? +p.votes || 0 : (+p.votes || 0) / 20, isNew: !!p.firstSeen && Date.parse(p.firstSeen) >= start }))
+      .sort((a, b) => b.votes - a.votes) : null; // most votes first: the order the fund pays in
+    const plan = fund ? fundPlan(f, fund) : null;
+    if (fund) for (const p of fund) { p.plan = plan && plan.by[p.id] || null; p.replacedBy = replacedBy(fund, p.id); }
     return {
       from: keys[0], to: data.cursorAt, tx, wallets: wallets.size,
       created: uploads.filter(u => u.isNew).length, upgraded: uploads.filter(u => u.upgrades > 0).length,
-      uploads, system, busiest, fund, stale: now ? now - end > 3 * DAY : false,
+      uploads, system, busiest, fund, payout: plan ? { at: plan.at, budget: plan.budget } : null, stale: now ? now - end > 3 * DAY : false,
     };
   }
   // Plain-words card for one deployed/upgraded contract: what it is, how far to trust it, how to use it.
@@ -170,7 +173,30 @@
   // 1A5BmMqV5jN5zBrdkhQumAfDZBzXLPBeN9). Proposal pages are /projects/<on-chain project id>. Only whole numbers go in.
   const KFS = 'https://kfs.koinscan.com';
   const voteUrl = p => (p && Number.isSafeInteger(p.id) && p.id > 0 ? `${KFS}/projects/${p.id}` : null);
-  const api = { weekly, koinosWeek, labelOf, explain, voteUrl, KFS };
+  // Who gets paid at the next payout, as the fund's docs describe it: proposals running on payout day, most votes first,
+  // each takes its monthly ask from that payout's budget until it runs out. A proposal with no votes gets nothing but still
+  // uses its share. One paid to the fund itself ("Save the Funds for Later") keeps its share in the fund.
+  function fundPlan(f, list) {
+    const pay = f && f.payout;
+    if (!pay || !Number.isFinite(pay.budget) || !Number.isFinite(pay.at)) return null;
+    let left = pay.budget; const by = {};
+    const running = list.filter(p => (+p.start || 0) <= pay.at && (+p.end || 0) >= pay.at).sort((a, b) => b.votes - a.votes);
+    running.forEach((p, i) => {
+      const ask = Math.max(0, +p.koinMonth || 0), share = Math.min(ask, left);
+      left -= share;
+      const gets = p.votes > 0 ? share : 0;
+      const kind = !(p.votes > 0) ? 'novotes' : !gets ? 'out' : p.toFund ? 'fund' : gets >= ask ? 'full' : 'partial';
+      by[p.id] = { rank: i + 1, gets, kind };
+    });
+    return { at: pay.at, budget: pay.budget, by };
+  }
+  // "Replaces #9" in a newer proposal: the older one was a mistake and its author asks voters to move their votes
+  function replacedBy(list, id) {
+    for (const q of list) { const m = /\breplaces #(\d+)\b/i.exec(q.desc || ''); if (m && +m[1] === id && q.id !== id) return q.id; }
+    return null;
+  }
+  const PLAN_WORDS = { full: 'Full payment', partial: 'Part payment', fund: 'Stays in the fund', out: 'Budget runs out first', novotes: 'No votes, no payment' };
+  const api = { weekly, koinosWeek, labelOf, explain, voteUrl, KFS, fundPlan, PLAN_WORDS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.AFPMarketNote = api;
 })(typeof window !== 'undefined' ? window : globalThis);
 
@@ -223,10 +249,18 @@ if (typeof document !== 'undefined' && document.getElementById('kwSum')) (() => 
       $('kwUp').innerHTML = sys.concat(ups).join('') || '<tr><td colspan="3" class="mute">No contracts were deployed or upgraded this week.</td></tr>';
       $('kwBusy').innerHTML = w.busiest.map((r, i) => `<tr><td>${i + 1}</td><td>${who(r.id, r.label)}</td><td>${num(r.n)}</td></tr>`).join('')
         || '<tr><td colspan="3" class="mute">No calls in this window.</td></tr>';
-      if (!w.fund) $('kwFund').innerHTML = '<tr><td colspan="4" class="mute">Could not read the Koinos Fund this time.</td></tr>';
-      else $('kwFund').innerHTML = w.fund.map(p => `<tr><td><details><summary><b>${esc(p.title || 'Untitled')}</b>${p.isNew ? ' <span class="badge warn">New</span>' : ''}${p.status === 'upcoming' ? ' <span class="mute">(starts later)</span>' : ''}</summary><p class="mute">${esc(p.desc || '')}</p></details>${window.AFPMarketNote.voteUrl(p) ? ` <a class="kwVote" href="${window.AFPMarketNote.voteUrl(p)}" target="_blank" rel="noopener noreferrer">Vote</a>` : ''}</td>`
-        + `<td>${num(p.koinMonth)}</td><td class="hideS">${big(+p.votes || 0)}</td><td class="hideS">${p.start ? esc(month(p.start)) : '?'} to ${p.end ? esc(month(p.end)) : '?'}</td></tr>`).join('')
-        || '<tr><td colspan="4" class="mute">No open proposals right now.</td></tr>';
+      const MN = window.AFPMarketNote;
+      const payDay = w.payout ? new Date(w.payout.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '';
+      $('kwFundGets').textContent = payDay ? 'Gets on ' + payDay : 'Gets next payout';
+      $('kwFundBudget').textContent = w.payout ? `The ${payDay} payout can spend about ${num(w.payout.budget)} KOIN (our estimate, from what has come into the fund so far this month).` : '';
+      const gets = p => !w.payout ? '<span class="mute">?</span>' : !p.plan ? '<span class="mute">Not running then</span>'
+        : `<b>${num(p.plan.gets)}</b><div class="mute m">${esc(MN.PLAN_WORDS[p.plan.kind] || '')}</div>`;
+      if (!w.fund) $('kwFund').innerHTML = '<tr><td colspan="5" class="mute">Could not read the Koinos Fund this time.</td></tr>';
+      else $('kwFund').innerHTML = w.fund.map((p, i) => `<tr${p.replacedBy ? ' class="mute"' : ''}><td><details><summary><span class="mute">${i + 1}.</span> <b>${esc(p.title || 'Untitled')}</b>${p.isNew ? ' <span class="badge warn">New</span>' : ''}${p.status === 'upcoming' ? ' <span class="mute">(starts later)</span>' : ''}</summary><p class="mute">${esc(p.desc || '')}</p></details>`
+        + (p.replacedBy ? `<div class="down m">Replaced by proposal #${num(p.replacedBy)}: its author asks voters to move their votes there.</div>` : '')
+        + `${MN.voteUrl(p) ? ` <a class="kwVote" href="${MN.voteUrl(p)}" target="_blank" rel="noopener noreferrer">Vote</a>` : ''}</td>`
+        + `<td>${num(p.votes)}</td><td class="hideS">${num(p.koinMonth)}</td><td>${gets(p)}</td><td class="hideS">${p.start ? esc(month(p.start)) : '?'} to ${p.end ? esc(month(p.end)) : '?'}</td></tr>`).join('')
+        || '<tr><td colspan="5" class="mute">No open proposals right now.</td></tr>';
     } catch (e) {
       console.warn('koinos week', e);
       $('kwSum').textContent = 'Could not load this week\'s Koinos numbers. Try again in a few minutes.';

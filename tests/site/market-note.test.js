@@ -75,7 +75,7 @@ test('Koinos week: last 7 days of blocks, contracts deployed/upgraded, fund, bus
   assert.deepStrictEqual(w.busiest.map(r => r.id), [A1, A2], 'pVHP and a junk id are left out');
   assert.strictEqual(w.system.length, 2);
   assert.strictEqual(w.system[1].target, '', 'a bad address never becomes a link');
-  assert.deepStrictEqual(w.fund.map(p => [p.title, p.isNew]), [['Fresh idea', true], ['Old idea', false]], 'open proposals, new first, no past, no pVHP');
+  assert.deepStrictEqual(w.fund.map(p => [p.title, p.isNew]), [['Old idea', false], ['Fresh idea', true]], 'open proposals, most votes first (the order the fund pays), no past, no pVHP');
   assert.strictEqual(w.stale, false);
   assert.strictEqual(M.koinosWeek(weekData(), T0 + 12 * D).stale, true);
   assert.strictEqual(M.koinosWeek(null, T0), null);
@@ -188,7 +188,7 @@ test('Koinos Fund: each proposal links to its page on the KFS site to vote (Carl
   assert.strictEqual(M.voteUrl({ id: 9 }), 'https://kfs.koinscan.com/projects/9');
   for (const bad of [{ id: '9"><script>' }, { id: 0 }, { id: -1 }, { id: 1.5 }, { id: '9' }, {}, null]) assert.strictEqual(M.voteUrl(bad), null, JSON.stringify(bad));
   const s = require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'js', 'market-note.js'), 'utf8');
-  assert.ok(s.includes('class="kwVote" href="${window.AFPMarketNote.voteUrl(p)}" target="_blank" rel="noopener noreferrer">Vote</a>'), 'Vote link opens in a new tab without opener');
+  assert.ok(s.includes('class="kwVote" href="${MN.voteUrl(p)}" target="_blank" rel="noopener noreferrer">Vote</a>'), 'Vote link opens in a new tab without opener');
 });
 
 test('KoinDX weekly trades: an older snapshot with no trade count never turns the all-time total into "this week" (Carl 2026-12-04)', () => {
@@ -202,4 +202,26 @@ test('KoinDX weekly trades: an older snapshot with no trade count never turns th
   assert.strictEqual(w.vol, 70);
   assert.deepStrictEqual(w.rows.map(r => [r.id, r.vol, r.tx]), [['A', 60, 12], ['B', 10, 0]]);
   assert.strictEqual(w.tx, 12);
+});
+
+test('Koinos Fund: votes in KOIN, who gets paid next payout, replaced proposals flagged (Carl 2026-12-04, matches kfs.koinscan.com)', () => {
+  const at = Date.parse('2026-12-31T12:00:00Z'), s = Date.parse('2026-10-01'), e = Date.parse('2027-03-01');
+  const P = (id, title, votes, ask, extra = {}) => ({ id, title, status: 'active', votes, koinMonth: ask, start: s, end: e, firstSeen: null, ...extra });
+  const data = weekData();
+  data.fund = { unit: 'koin', payout: { at, budget: 277886 }, projects: [
+    P(1, 'Ref On Me', 1984, 5000), P(3, 'Save the Funds', 90094, 100000000, { toFund: true }), P(6, 'KNode', 0, 30000),
+    P(9, 'Infra docs (old)', 48837, 34000), P(10, 'Infra docs', 1449925, 34000, { desc: 'Replaces #9; please move votes to this corrected proposal.' }),
+    P(11, 'Dev', 2435634, 35000), P(12, 'Armana', 1263987, 50000), P(13, 'Later', 5, 1000, { start: at + 1 }),
+  ] };
+  const w = M.koinosWeek(data, T0 + 8 * D);
+  assert.deepStrictEqual(w.fund.map(p => p.id), [11, 10, 12, 3, 9, 1, 13, 6]);
+  const g = Object.fromEntries(w.fund.map(p => [p.id, p.plan && [Math.round(p.plan.gets), p.plan.kind]]));
+  assert.deepStrictEqual(g, { 11: [35000, 'full'], 10: [34000, 'full'], 12: [50000, 'full'], 3: [158886, 'fund'], 9: [0, 'out'], 1: [0, 'out'], 13: null, 6: [0, 'novotes'] });
+  assert.strictEqual(w.fund.find(p => p.id === 9).replacedBy, 10);
+  assert.strictEqual(w.fund.find(p => p.id === 10).replacedBy, null);
+  assert.deepStrictEqual(w.payout, { at, budget: 277886 });
+  // older saved data (raw contract totals) shows the same KOIN numbers
+  const old = weekData(); old.fund = { projects: [P(11, 'Dev', 48712673.27, 35000)] };
+  assert.strictEqual(Math.round(M.koinosWeek(old, T0 + 8 * D).fund[0].votes), 2435634);
+  assert.strictEqual(M.koinosWeek(old, T0 + 8 * D).payout, null, 'no budget known: no guesses');
 });
