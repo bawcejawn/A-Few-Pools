@@ -135,3 +135,10 @@ test('hostile ABI: a field descriptor cannot swap in its own name', () => {
   // text that flips direction is stripped so it cannot disguise an address
   assert.deepStrictEqual(V.decode(Uint8Array.from(enc.len(1, [...Buffer.from('a\u202Eb')])), null, ''), { field_1: 'ab' });
 });
+
+test('phone app: This week and the Contract viewer have a slot in the More sheet (Carl 2026-12-04: web features get an app slot)', () => {
+  const a = src('js/app.js');
+  assert.match(a, /\['market\.html', 'This week', '[^']+', I\.week\]/);
+  assert.match(a, /\['contract\.html', 'Contract viewer', '[^']+', I\.code\]/);
+  for (const f of ['market.html', 'contract.html']) assert.ok(src(f).includes('<script src="js/app.js?v='), f + ' loads the app shell');
+});
