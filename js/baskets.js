@@ -130,6 +130,7 @@
 
   // ---------- painting ----------
   function paint() {
+    if (!document) return; // the page was closed while a read was running (CI tears the test page down mid-read)
     if (R()) R().repaint();
     const who = A().wallet, st = S.settings || {};
     if ($('bkSaveW')) $('bkSaveW').hidden = !C;
