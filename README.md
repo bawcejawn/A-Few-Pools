@@ -17,6 +17,7 @@ The top of the repo looks busy because the website is served straight from it: e
 | `vhp.html` | VHP/KOIN chart and VHP buying tools |
 | `learn.html` | Learn: plain-English answers (KOIN, mana, VHP, pools, the swap, bridged tokens), each with a link to act. No script of its own |
 | `roadmap.html` | Roadmap: what is built and what is coming next (public; never bot thresholds, gaps or private plans). Text only, styles in `css/views.css` |
+| `install.html` | Get the app: an Install button and the steps for each phone and browser (the link to share on social media). Text only; `js/app.js` opens the right steps, styles in `css/views.css` |
 | `market.html` | This week on Koinos: weekly KoinDX volume and trades per pair from the stats branch snapshots. Code: `js/market-note.js` |
 | `tokens.html` | Official token and contract addresses, checked on-chain in the browser. Code: `js/official-tokens.js` |
 | `explorer.html` | Look up any Koinos address: balances and history |
