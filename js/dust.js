@@ -254,32 +254,8 @@
   // ---------- wiring ----------
   const scanSafe = () => scan().catch(e => { $('dsNote').textContent = 'Could not read your balances: ' + (e && e.message || e); });
   function setTarget(id) { TARGET = id; FOUND = FOUND.filter(f => f.id !== id); PICK.delete(id); if (FOUND.length) scanSafe(); else schedule(); }
-  const CSS = `
-#dust .rbGrid{align-items:start}
-.dsBig{background:#1a1830;border:1px solid #3a3366;border-radius:12px;padding:14px 16px;margin-bottom:12px}
-.dsBig>span:first-child{display:block;font-size:15px;color:var(--mute)}
-.dsBig>b{display:block;font-size:30px;font-weight:700;line-height:1.25;overflow-wrap:anywhere;color:#fff}
-.dsBig .dsSub{display:block;margin-top:6px}
-.dsFacts{list-style:none;margin:0 0 12px;padding:0;display:grid;gap:6px}
-.dsFacts li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 12px;font-size:16px}
-.dsFacts li span{color:var(--mute)}.dsFacts li b{font-weight:500;text-align:right;overflow-wrap:anywhere;min-width:0}
-.dsH{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;font-size:18px;margin:18px 0 8px}.dsH span{font-size:15px;font-weight:400;color:var(--mute)}
-.dsRows{display:grid;gap:8px}
-.dsRow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 14px;align-items:center;padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:#11141b}
-.dsPickRow{grid-template-columns:auto minmax(0,1fr) auto;cursor:pointer}.dsPickRow input{width:20px;height:20px;margin:0;accent-color:var(--brand,#7c5cff)}
-.dsPickRow.off{opacity:.7;cursor:default}
-.dsL,.dsR{display:flex;flex-direction:column;min-width:0}.dsR{text-align:right}
-.dsL b,.dsR b{font-size:17px;font-weight:600;overflow-wrap:anywhere}
-.dsSub{font-size:15px;color:var(--mute);overflow-wrap:anywhere}
-.dsName{overflow-wrap:anywhere}.dsAddr{font-size:14px;color:var(--mute)}
-#dsLimit{width:140px;font:inherit;font-size:17px;padding:8px 10px;border-radius:10px;border:1px solid #2a3040;background:#0f1218;color:var(--ink);min-height:44px}
-#dsLimit:focus-visible{outline:2px solid var(--acc)}
-.dsNo{border-color:#5a3a1e;background:#1d1610}.dsNo .dsR b{color:#ffcf99}.dsNo .dsRoute{color:#ffcf99}
-.dsRoute{grid-column:1/-1;font-size:14px;color:var(--mute);overflow-wrap:anywhere;border-top:1px solid var(--line);padding-top:6px;margin-top:2px}
-@media(max-width:480px){.dsBig>b{font-size:26px}.dsRow{padding:10px 12px}}`;
   function init() {
     if (!$('dust')) return;
-    if (!$('dsCss')) { const st = document.createElement('style'); st.id = 'dsCss'; st.textContent = CSS; document.head.appendChild(st); }
     if (!window.AFP || !window.AFPSwapEngine || !window.OFFICIAL_TOKENS || !A().KDX_DONE) return setTimeout(init, 200);
     $('dsTo').innerHTML = TARGETS.map(s => idOf(s) ? `<option value="${esc(idOf(s))}">${esc(s)}</option>` : '').join('');
     $('dsLimit').value = String(DEFAULT_LIMIT);

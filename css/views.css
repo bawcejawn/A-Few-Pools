@@ -1,0 +1,53 @@
+/* The Rebalance and Sweep dust views' styles (home page ?view=rebalance and ?view=dust).
+   Loaded in <head> so the page never paints unstyled: these used to be added by js/rebalance.js and js/dust.js,
+   which run at the end of the page, and Rebalance only added them once KoinDX data had loaded. */
+/* Rebalance */
+.rbBrowse{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
+.rbBrowse input,.rbBrowse select{font:inherit;padding:7px 9px;border-radius:8px;border:1px solid var(--line,#2c323e);background:#151820;color:var(--ink,#e8eaee);min-width:0}
+.rbBrowse input{flex:1 1 140px}.rbTabs{display:flex;gap:4px;flex-wrap:wrap}
+.rbTabs button{font:inherit;font-size:14.5px;padding:6px 10px;border-radius:999px;border:1px solid var(--line,#2c323e);background:none;color:var(--mute,#9aa3b2);cursor:pointer}
+.rbTabs button[aria-pressed=true]{color:var(--ink,#e8eaee);border-color:#566079;background:#1b2030}
+.rbBaskets{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin-bottom:14px}
+.rbBaskets button{font:inherit;text-align:left;padding:10px 12px;border-radius:10px;border:1px solid var(--line,#2c323e);background:#151820;color:var(--ink,#e8eaee);cursor:pointer;display:flex;flex-direction:column;gap:3px}
+.rbBaskets button:hover{border-color:#566079}.rbBaskets button.on{border-color:#3ecf8e;background:#13211b}
+.rbB{position:relative;display:flex}.rbB>button[data-b]{flex:1}.rbBDel{position:absolute;top:4px;right:4px;width:26px;height:26px;padding:0!important;align-items:center;justify-content:center;font-size:16px!important;color:var(--mute,#8a909c)!important;background:none!important;border:0!important}
+.rbName{flex:1;min-width:140px;font:inherit;font-size:16px;padding:8px;border-radius:8px;background:#0f1115;color:var(--ink,#e8eaee);border:1px solid var(--line,#2c323e)}
+.rbDriftW{margin-top:14px}
+.rbOkL{display:flex;gap:8px;align-items:flex-start;margin:8px 0;font-size:15px}.rbOkL input{margin-top:3px;width:18px;height:18px}
+.rbBaskets small{font-size:14px;color:var(--ink,#e8eaee)}.rbBaskets small.mute{color:var(--mute,#8a909c)}
+.rbGrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px}
+@media(max-width:760px){.rbGrid{grid-template-columns:minmax(0,1fr)}}
+.rbHead{display:flex;justify-content:space-between;align-items:center;margin:12px 0 6px}
+.rbTotal{font-size:14.5px;font-weight:600}.rbTotal.ok{color:#3ecf8e}.rbTotal.bad{color:#f0b429}
+.rbRow{display:flex;gap:8px;align-items:center;margin-bottom:6px}
+.rbRow select{flex:1;min-width:0;font:inherit;font-size:16px;padding:8px;border-radius:8px;background:#0f1115;color:var(--ink,#e8eaee);border:1px solid var(--line,#2c323e)}
+.rbPctW{display:flex;align-items:center;gap:4px;color:var(--mute,#8a909c)}
+.rbPct{width:72px;font:inherit;font-size:16px;padding:8px;border-radius:8px;background:#0f1115;color:var(--ink,#e8eaee);border:1px solid var(--line,#2c323e);text-align:right}
+.rbDel{font:inherit;font-size:18px;line-height:1;width:34px;height:34px;border-radius:8px;border:1px solid var(--line,#2c323e);background:none;color:var(--mute,#8a909c);cursor:pointer}
+.rbLock{display:flex;align-items:center;gap:4px;font-size:14px;color:var(--mute,#8a909c);cursor:pointer;white-space:nowrap}.rbLock input{width:16px;height:16px;margin:0}
+@media(max-width:400px){.rbLock span{display:none}.rbRow{gap:6px}}
+.rbBtns{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
+.rbPlan{margin-top:14px}.rbPlan table{width:100%}.rbPlan small{display:block}.rbRoute{font-size:14px;color:var(--mute,#8a909c)}
+/* Sweep dust */
+#dust .rbGrid{align-items:start}
+.dsBig{background:#1a1830;border:1px solid #3a3366;border-radius:12px;padding:14px 16px;margin-bottom:12px}
+.dsBig>span:first-child{display:block;font-size:15px;color:var(--mute)}
+.dsBig>b{display:block;font-size:30px;font-weight:700;line-height:1.25;overflow-wrap:anywhere;color:#fff}
+.dsBig .dsSub{display:block;margin-top:6px}
+.dsFacts{list-style:none;margin:0 0 12px;padding:0;display:grid;gap:6px}
+.dsFacts li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 12px;font-size:16px}
+.dsFacts li span{color:var(--mute)}.dsFacts li b{font-weight:500;text-align:right;overflow-wrap:anywhere;min-width:0}
+.dsH{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;font-size:18px;margin:18px 0 8px}.dsH span{font-size:15px;font-weight:400;color:var(--mute)}
+.dsRows{display:grid;gap:8px}
+.dsRow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 14px;align-items:center;padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:#11141b}
+.dsPickRow{grid-template-columns:auto minmax(0,1fr) auto;cursor:pointer}.dsPickRow input{width:20px;height:20px;margin:0;accent-color:var(--brand,#7c5cff)}
+.dsPickRow.off{opacity:.7;cursor:default}
+.dsL,.dsR{display:flex;flex-direction:column;min-width:0}.dsR{text-align:right}
+.dsL b,.dsR b{font-size:17px;font-weight:600;overflow-wrap:anywhere}
+.dsSub{font-size:15px;color:var(--mute);overflow-wrap:anywhere}
+.dsName{overflow-wrap:anywhere}.dsAddr{font-size:14px;color:var(--mute)}
+#dsLimit{width:140px;font:inherit;font-size:17px;padding:8px 10px;border-radius:10px;border:1px solid #2a3040;background:#0f1218;color:var(--ink);min-height:44px}
+#dsLimit:focus-visible{outline:2px solid var(--acc)}
+.dsNo{border-color:#5a3a1e;background:#1d1610}.dsNo .dsR b{color:#ffcf99}.dsNo .dsRoute{color:#ffcf99}
+.dsRoute{grid-column:1/-1;font-size:14px;color:var(--mute);overflow-wrap:anywhere;border-top:1px solid var(--line);padding-top:6px;margin-top:2px}
+@media(max-width:480px){.dsBig>b{font-size:26px}.dsRow{padding:10px 12px}}

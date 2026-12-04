@@ -399,33 +399,6 @@
     const b = FROM && A().W && A().W.address ? await E().balance(FROM) : null;
     $('rbBal').textContent = b != null ? `Balance: ${fmtAmt(b, FROM)} ${tok(FROM).sym}` : '';
   }
-  const CSS = `
-.rbBrowse{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
-.rbBrowse input,.rbBrowse select{font:inherit;padding:7px 9px;border-radius:8px;border:1px solid var(--line,#2c323e);background:#151820;color:var(--ink,#e8eaee);min-width:0}
-.rbBrowse input{flex:1 1 140px}.rbTabs{display:flex;gap:4px;flex-wrap:wrap}
-.rbTabs button{font:inherit;font-size:14.5px;padding:6px 10px;border-radius:999px;border:1px solid var(--line,#2c323e);background:none;color:var(--mute,#9aa3b2);cursor:pointer}
-.rbTabs button[aria-pressed=true]{color:var(--ink,#e8eaee);border-color:#566079;background:#1b2030}
-.rbBaskets{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin-bottom:14px}
-.rbBaskets button{font:inherit;text-align:left;padding:10px 12px;border-radius:10px;border:1px solid var(--line,#2c323e);background:#151820;color:var(--ink,#e8eaee);cursor:pointer;display:flex;flex-direction:column;gap:3px}
-.rbBaskets button:hover{border-color:#566079}.rbBaskets button.on{border-color:#3ecf8e;background:#13211b}
-.rbB{position:relative;display:flex}.rbB>button[data-b]{flex:1}.rbBDel{position:absolute;top:4px;right:4px;width:26px;height:26px;padding:0!important;align-items:center;justify-content:center;font-size:16px!important;color:var(--mute,#8a909c)!important;background:none!important;border:0!important}
-.rbName{flex:1;min-width:140px;font:inherit;font-size:16px;padding:8px;border-radius:8px;background:#0f1115;color:var(--ink,#e8eaee);border:1px solid var(--line,#2c323e)}
-.rbDriftW{margin-top:14px}
-.rbOkL{display:flex;gap:8px;align-items:flex-start;margin:8px 0;font-size:15px}.rbOkL input{margin-top:3px;width:18px;height:18px}
-.rbBaskets small{font-size:14px;color:var(--ink,#e8eaee)}.rbBaskets small.mute{color:var(--mute,#8a909c)}
-.rbGrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px}
-@media(max-width:760px){.rbGrid{grid-template-columns:minmax(0,1fr)}}
-.rbHead{display:flex;justify-content:space-between;align-items:center;margin:12px 0 6px}
-.rbTotal{font-size:14.5px;font-weight:600}.rbTotal.ok{color:#3ecf8e}.rbTotal.bad{color:#f0b429}
-.rbRow{display:flex;gap:8px;align-items:center;margin-bottom:6px}
-.rbRow select{flex:1;min-width:0;font:inherit;font-size:16px;padding:8px;border-radius:8px;background:#0f1115;color:var(--ink,#e8eaee);border:1px solid var(--line,#2c323e)}
-.rbPctW{display:flex;align-items:center;gap:4px;color:var(--mute,#8a909c)}
-.rbPct{width:72px;font:inherit;font-size:16px;padding:8px;border-radius:8px;background:#0f1115;color:var(--ink,#e8eaee);border:1px solid var(--line,#2c323e);text-align:right}
-.rbDel{font:inherit;font-size:18px;line-height:1;width:34px;height:34px;border-radius:8px;border:1px solid var(--line,#2c323e);background:none;color:var(--mute,#8a909c);cursor:pointer}
-.rbLock{display:flex;align-items:center;gap:4px;font-size:14px;color:var(--mute,#8a909c);cursor:pointer;white-space:nowrap}.rbLock input{width:16px;height:16px;margin:0}
-@media(max-width:400px){.rbLock span{display:none}.rbRow{gap:6px}}
-.rbBtns{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
-.rbPlan{margin-top:14px}.rbPlan table{width:100%}.rbPlan small{display:block}.rbRoute{font-size:14px;color:var(--mute,#8a909c)}`;
   // ---------- percentage buttons and locks ----------
   let restMsg = '';   // the last refusal "Balance the rest" wrote, so a later success clears only that one
   function typePct(i, v) { const r = ROWS[i]; if (!r) return false; r.pct = v; r.lock = !!pctBps(v); clearBasket(); schedule(); return r.lock; }
@@ -449,7 +422,6 @@
   function init() {
     if (!$('rebalance')) return;
     if (!window.AFP || !window.AFPSwapEngine || !window.OFFICIAL_TOKENS || !A().KDX_DONE) return setTimeout(init, 200);
-    if (!$('rbCss')) { const st = document.createElement('style'); st.id = 'rbCss'; st.textContent = CSS; document.head.appendChild(st); }
     paintBaskets(); basketsLater(0);
     $('rbBaskets').onclick = e => {
       const d = e.target.closest('button[data-del]');
