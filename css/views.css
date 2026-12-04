@@ -12,7 +12,6 @@
 .rbBaskets button:hover{border-color:#566079}.rbBaskets button.on{border-color:#3ecf8e;background:#13211b}
 .rbB{position:relative;display:flex}.rbB>button[data-b]{flex:1}.rbBDel{position:absolute;top:4px;right:4px;width:26px;height:26px;padding:0!important;align-items:center;justify-content:center;font-size:16px!important;color:var(--mute,#8a909c)!important;background:none!important;border:0!important}
 .rbName{flex:1;min-width:140px;font:inherit;font-size:16px;padding:8px;border-radius:8px;background:#0f1115;color:var(--ink,#e8eaee);border:1px solid var(--line,#2c323e)}
-.rbDriftW{margin-top:14px}
 .rbOkL{display:flex;gap:8px;align-items:flex-start;margin:8px 0;font-size:15px}.rbOkL input{margin-top:3px;width:18px;height:18px}
 .rbBaskets small{font-size:14px;color:var(--ink,#e8eaee)}.rbBaskets small.mute{color:var(--mute,#8a909c)}
 .rbGrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px}
@@ -55,11 +54,8 @@
    Tapping a Basket opens the Rebalance view with it filled in (js/rebalance.js). */
 #baskets{display:none}
 html[data-view=baskets] #baskets{display:block}
-html[data-view=baskets] #rebalance>.secHead,html[data-view=baskets] #rebalance .rbGrid,html[data-view=baskets] #rbPlan,html[data-view=baskets] #bkSponsor,html[data-view=baskets] #rebalance .rbDriftW,html[data-view=baskets] #rebalance .rbPanel>p.status{display:none!important}
-.bkSteps{margin:0 0 12px;padding-left:22px;display:flex;flex-direction:column;gap:6px}
-.bkKinds{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;margin:0 0 12px}
-.bkKinds p{margin:0;padding:10px 12px;border-radius:10px;border:1px solid var(--line,#2c323e);background:#151820}
-.bkKinds b{display:block;margin-bottom:2px}
-.bkIntro .rbBtns a.btn{text-decoration:none}
+html[data-view=baskets] #rebalance>.secHead,html[data-view=baskets] #rebalance .rbGrid,html[data-view=baskets] #rbPlan,html[data-view=baskets] #bkSponsor,html[data-view=baskets] #rebalance .rbPanel>p.status{display:none!important}
+.bkHead{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:6px 16px;margin-bottom:0}
+.bkLinks{display:flex;gap:16px;margin:0;font-size:15px}
 .rbBaskets .bkBuy{display:none}
 html[data-view=baskets] .rbBaskets .bkBuy{display:block;color:#3ecf8e;font-weight:600;margin-top:2px}

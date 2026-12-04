@@ -356,7 +356,7 @@ test('send flow: an unconfirmed transaction stops the next one, and the last one
   assert.match(G.el('rbStatus').textContent, /not confirmed yet/);
 });
 
-// ---------- polish: share links, your own Baskets, drift ----------
+// ---------- polish: share links, your own Baskets ----------
 test('share links: official tokens only, must add up to 100%, and round-trip', () => {
   const { R, ctx } = loadPage();
   ctx.location = { origin: 'https://afewpools.com', pathname: '/' };
@@ -389,14 +389,6 @@ test('your own Baskets: only well-formed ones are used', () => {
   assert.strictEqual(R.mine().length, 0);
   ctx.localStorage = { getItem() { throw new Error('blocked'); }, setItem() {} };
   assert.strictEqual(R.mine().length, 0, 'blocked storage: no crash');
-});
-
-test('drift: each target\'s share of the value now, and its gap from the mix', () => {
-  const { R } = loadPage();
-  const html = R.driftTable([{ id: 'AAA', target: 5000, bal: 10n * E8, v: 300n * E8 }, { id: 'BBB', target: 5000, bal: 5n * E8, v: 100n * E8 }]);
-  assert.match(html, /75\.0%<\/td><td class="warn">\+25\.0</);
-  assert.match(html, /25\.0%<\/td><td class="warn">-25\.0</);
-  assert.match(R.driftTable([{ id: 'AAA', target: 10000, bal: 0n, v: 0n }]), /holds none of these tokens/);
 });
 
 // official tokens for the page-level tests below (same ids as the fake pools: KOIN plus AAA..EEE)
@@ -450,22 +442,6 @@ test('save, replace and delete your own Basket', () => {
   F.el('rbBaskets').onclick({ target: { closest: sel => (sel === 'button[data-del]' ? { dataset: { del: 'm0' } } : null) } });
   assert.strictEqual(F.R.mine().length, 0, 'deleted');
   assert.doesNotMatch(F.el('rbBaskets').innerHTML, /Dollars/);
-});
-
-test('drift: values each target in KOIN from your balances; an older run never overwrites a newer one', async () => {
-  const F = loadFlow({ official: OFFL });
-  F.ctx.AFP.W.bal = { KOIN: 100n * E8, AAA: 50n * E8, BBB: 0n };
-  await new Promise(r => setImmediate(r)); // let the page finish starting up
-  F.R.set('KOIN', [{ to: 'KOIN', pct: '50' }, { to: 'AAA', pct: '50' }]);
-  await F.R.drift();
-  const t1 = F.el('rbDrift').innerHTML;
-  assert.match(t1, /<b>KOIN<\/b><\/td><td>50%<\/td><td>100<\/td><td>100<\/td><td>66\.\d%/);
-  assert.match(t1, /<b>AAA<\/b><\/td><td>50%<\/td><td>50<\/td><td>49\.\d+<\/td><td>33\.\d%/, 'AAA valued at its sale price in KOIN');
-  const older = F.R.drift();
-  F.R.set('KOIN', [{ to: 'BBB', pct: '100' }]);
-  const newer = F.R.drift();
-  await Promise.all([older, newer]);
-  assert.match(F.el('rbDrift').innerHTML, /holds none of these tokens/, 'only the newest mix (BBB, none held) is shown');
 });
 
 // ---------- custom token addresses as Rebalance targets ----------
@@ -877,13 +853,25 @@ test('?bk=: a mix the person types meanwhile wins; a saved key fills in at once;
   for (const q of ['?bk=<script>', '?bk=' + 'x'.repeat(21)]) assert.doesNotMatch(loadFlow({ official: OFFL, search: q }).el('rbNote').textContent, /Loading/, q + ' is ignored (the usual Basket instead)');
 });
 
-test('Baskets page: live numbers come from the contract settings', () => {
-  const F = loadFlow({ official: OFF2, view: 'baskets' });
+// Carl 2026-12-04: "Sponsor this mix" asked for a name again after he had saved and picked his Basket, because the
+// name box was emptied on save and never filled when a Basket was picked. Now the picked Basket's name fills the box.
+test('a saved Basket can be sponsored straight away: picking it fills its name, saving keeps the name', async () => {
+  const off = [...SHOP_OFF, { sym: 'vUSDT', id: 'VUSDT', dec: 8 }];
+  const F = loadFlow({ official: off, store: { ...SHOP_STORE } });
   const B = withBaskets(F);
-  F.el('bkWeeks').value = '1';
-  B.set({ sponsored: [spon(1, 'One', [{ token: 'AAA', bps: 10000 }]), { ...spon(2, 'Ended', [{ token: 'AAA', bps: 10000 }]), end: Date.now() - 1 }] });
-  B.setC(null); B.paint();
-  assert.strictEqual(F.el('bkLive').textContent, '', 'nothing before the contract is reachable');
-  B.setC({}); B.paint();
-  assert.strictEqual(F.el('bkLive').textContent, 'Right now: 1 Sponsored Baskets shown, 49 of 50 places free. Sponsoring costs 10 vUSDT a week plus a 1 vUSDT request fee.');
+  F.R.useBasket('m0');
+  assert.strictEqual(F.el('rbName').value, 'Mine', 'picking a Basket puts its name in the box');
+  F.el('bkWeeks').value = '2';
+  await B.sponsor();
+  assert.strictEqual(F.reviews.length, 1); assert.strictEqual(F.sends.length, 1);
+  const [ap, rq] = F.sends[0].ops;
+  assert.strictEqual(ap.name, 'approve'); assert.strictEqual(ap.args.value, '2100000000', 'exactly 2 weeks x 10 + 1 fee');
+  assert.strictEqual(rq.name, 'request_sponsor');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(rq.args)), { sponsor: 'ME', basket: { name: 'Mine', entries: [{ token: SHOP_A1, bps: 10000 }] }, weeks: 2, max_pay: '2100000000' });
+  // a mix you type and save keeps its name in the box too, so Sponsor works right after Save
+  F.R.set('KOIN', [{ to: 'AAA', pct: '100' }]); F.el('rbName').value = 'Typed';
+  F.R.saveCurrent();
+  assert.strictEqual(F.el('rbName').value, 'Typed');
+  await B.sponsor();
+  assert.strictEqual(F.sends[1].ops[1].args.basket.name, 'Typed');
 });
