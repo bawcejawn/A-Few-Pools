@@ -774,8 +774,10 @@ class Bot {
       // a quiet bot is a working bot: say what it's watching every 5 minutes
       this.logEvery('watching', 300e3, `watching: block ${h.height} via ${this.chain.node || '?'} | VHP edge ${this.lastEdge == null ? '?' : this.lastEdge.toFixed(2) + '%'} (buys at ${this.cfg.vhp.minEdgePct}%+${(this.lastStop ?? +(this.cfg.vhp.stopEdgePct || 0)) > 0 ? `, down to ${this.lastStop ?? this.cfg.vhp.stopEdgePct}%` : this.lastStop != null && this.cfg.vhp.stopEdgePct > 0 ? ', down to 1:1 (flush)' : ''}) | loops worth taking: ${this.lastLoopCount ?? '…'} (best +${this.lastLoopBest == null ? '?' : this.lastLoopBest.toFixed(4)} KOIN, min ${this.cfg.loops.minProfitKoin}${this.fastLoops() ? ', every block' : ''})${this.loopStarts().some(x => x !== 'koin') ? ` | other-token loops watched ${this.lastWatchedOther ?? '…'}, paying ${this.lastOtherCount ?? '…'}${this.lastWatchedOther > 0 && this.lastOtherPriced === 0 ? ' (none priced: the bot holds none of their start tokens, mana is low, or they are parked after a refusal)' : ''}` : ''}${this.lastMissed && this.lastMissed.more >= fromK(this.cfg.loops.minProfitKoin) ? ` | missed for lack of KOIN: +${toK(this.lastMissed.more).toFixed(2)} KOIN (needs ${Math.ceil(toK(this.lastMissed.need))} more)` : ''}${this.live ? '' : ' | paper mode'}`);
       await this.loopCheck(0, loopFirst);
+      this.noteScan();
     } catch (e) {
       this.stats.errors++;
+      this.watchWin().errors++;
       this.logEvery('err:' + String(e && e.message ? e.message : e).slice(0, 60), 300e3, 'error: ' + (e && e.message ? e.message : e));
     } finally { this.busy = false; }
   }
@@ -792,6 +794,7 @@ class Bot {
         : 'Bot Guard is OFF: trading listed tokens only. Run install-guard.bat to turn it on.');
       await this.lowBalanceCheck();
     }
+    this.watchWin();
     setInterval(() => this.tick(), this.cfg.pollMs);
     setInterval(() => { this.log('summary', this.summary()); this.writeSummary(); }, 3600e3);
     if (this.live) setInterval(() => this.lowBalanceCheck().catch(() => {}), 600e3);
@@ -1341,6 +1344,29 @@ class Bot {
     }
   }
 
+  // "I'm alive" numbers for the 30-minute status: how many price checks finished since the last report, when the
+  // last one finished, and the best VHP gap and best KOIN loop seen meanwhile, next to the levels that make it trade.
+  // Lets the bot page tell "quiet because nothing pays" from "not checking at all".
+  // The window starts when the bot starts (run()) and again at each report, so a bot stuck inside one check still
+  // reports its minutes with 0 checks.
+  watchWin() { return this.watch || (this.watch = { since: Date.now(), scans: 0, lastScanAt: null, vhpBest: null, loopBest: null, errors: 0 }); }
+  noteScan() {
+    const w = this.watchWin();
+    w.scans++; w.lastScanAt = Date.now();
+    if (Number.isFinite(this.lastEdge) && (w.vhpBest == null || this.lastEdge > w.vhpBest)) w.vhpBest = this.lastEdge;
+    if (Number.isFinite(this.lastLoopBest) && (w.loopBest == null || this.lastLoopBest > w.loopBest)) w.loopBest = this.lastLoopBest;
+  }
+  watchReport() {
+    const w = this.watchWin(); this.watch = null; this.watchWin(); // each report covers the time since the previous one
+    const r = (x, d) => (x == null ? null : +x.toFixed(d));
+    return {
+      minutes: Math.round((Date.now() - w.since) / 60e3), scans: w.scans, errors: w.errors,
+      lastScanAt: w.lastScanAt ? new Date(w.lastScanAt).toISOString() : null,
+      vhpBestPct: r(w.vhpBest, 3), vhpBuyAtPct: this.cfg.vhp.enabled ? +this.cfg.vhp.minEdgePct : null,
+      loopBestKoin: r(w.loopBest, 6), loopMinKoin: this.cfg.loops.enabled ? +this.cfg.loops.minProfitKoin : null,
+    };
+  }
+
   // Every 30 min: publish a small status (balances, today's results, node health) for the dashboard,
   // and so the alert job can email you if the bot goes quiet.
   async heartbeat() {
@@ -1354,7 +1380,7 @@ class Bot {
       // never publish node addresses (a remote node URL could hold a key); just say what kind of node it is
       node: head ? { height: head.height, lagSec: Math.round((Date.now() - head.time) / 1000), kind: nodeKind(head.node) } : null,
       today: this.todayTotals(), periods: this.periodTotals(), totals: this.summary(),
-      version: this.installedVersion(),
+      version: this.installedVersion(), watch: this.watchReport(),
     };
     this.lastStatus = status;
     try { fs.writeFileSync(path.join(this.dataDir, 'status.json'), JSON.stringify(status, null, 2)); } catch (e) {}
