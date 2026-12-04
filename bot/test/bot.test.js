@@ -764,3 +764,62 @@ test('step 2: loops also start from vETH, vUSDT and vUSDC by default; vUSDT/vUSD
   const off = new Bot(cfg({ loops: { ...cfg().loops, alsoStart: [] } }), { chain: mockChain(), dataDir: tmp(), notifier });
   assert.deepStrictEqual(off.loopStarts(), ['koin']);
 });
+
+test('one pool the node cannot read only skips the loops through it: other loops and the VHP buy still run', async () => {
+  const X = '1Xtokenxxxxxxxxxxxxxxxxxxxxxxxxxx', Y = '1Ytokenxxxxxxxxxxxxxxxxxxxxxxxxxx';
+  // PC/PD look like the best loop (bigger gap), but reading PC fails; PA/PB pay too
+  const api = { result: [
+    { id: 'PA', token0: { id: 'koin', decimals: 8 }, token1: { id: X, decimals: 8 }, reserve0: '10000', reserve1: '10000', reserveUSD: '1000' },
+    { id: 'PB', token0: { id: 'koin', decimals: 8 }, token1: { id: X, decimals: 8 }, reserve0: '10000', reserve1: '10000', reserveUSD: '1000' },
+    { id: 'PC', token0: { id: 'koin', decimals: 8 }, token1: { id: Y, decimals: 8 }, reserve0: '10000', reserve1: '11000', reserveUSD: '1000' },
+    { id: 'PD', token0: { id: 'koin', decimals: 8 }, token1: { id: Y, decimals: 8 }, reserve0: '11000', reserve1: '10000', reserveUSD: '1000' },
+  ] };
+  const origFetch = global.fetch;
+  global.fetch = async url => ({ ok: true, json: async () => (String(url).includes('tokens.koindx') ? { tokens: [{ address: X }, { address: Y }, { address: 'koin' }] } : api) });
+  try {
+    const mk = failWith => {
+      const chain = mockChain();
+      chain.reserves = async id => {
+        if (id === 'PC') throw new Error(failWith);
+        return id === 'PA' ? { a: 10000n * E8, b: 10500n * E8 } : id === 'PB' ? { a: 10500n * E8, b: 10000n * E8 } : { a: 11000n * E8, b: 10000n * E8 };
+      };
+      chain.token0 = async () => ADDR.KOIN;
+      chain.ownPools = async () => [];
+      // allowTokens: the listed-token list is cached across tests, so name both tokens here
+      return new Bot(cfg({ rpc: ['http://127.0.0.1:8080'], loops: { ...cfg().loops, enabled: true, starts: ['koin'], minProfitKoin: 0.001, scanEverySec: 60, minPoolUsd: 1, allowTokens: [X, Y] }, paper: { startKoin: 100000 } }), { chain, dataDir: tmp(), notifier });
+    };
+    // a contract error on one pool: that loop is skipped (and parked), the PA/PB loop is still taken
+    const bot = mk('{"error":"contract reverted","code":1}');
+    await bot.loopCheck();
+    assert.ok(bot.stats.loops >= 1, 'the readable loop is taken');
+    assert.ok((bot.badPools.get('PC') || 0) > Date.now(), 'the unreadable pool is skipped for a while');
+    assert.ok(![...bot.badLoops.keys()].some(k => k.includes('PC')), 'the loop itself is not parked for the long refusal time');
+    // a token0 read that fails is not remembered: it is tried again on the next pass
+    const bot4 = mk('fetch failed');
+    bot4.chain.reserves = async () => ({ a: 10000n * E8, b: 10500n * E8 });
+    const n = {};
+    bot4.chain.token0 = async id => { n[id] = (n[id] || 0) + 1; if (id === 'PC' && n[id] === 1) throw new Error('{"error":"contract reverted","code":1}'); return ADDR.KOIN; };
+    await bot4.loopCheck();
+    assert.strictEqual(n.PC, 1);
+    bot4.badPools.clear();
+    await bot4.loopCheck();
+    assert.ok(n.PC >= 2, 'token0 of the failed pool is read again after a failure');
+    // a bug in the code (TypeError) still stops the check, so it is counted as an error and seen
+    const bot5 = mk('x');
+    bot5.chain.reserves = async () => null;
+    await assert.rejects(bot5.loopCheck(), TypeError);
+    // the VHP buy is not held back by a loop pool that cannot be read
+    const bot2 = mk('{"error":"contract reverted","code":1}');
+    const did = [];
+    bot2.isPaused = async () => false; bot2.sweepVhp = async () => {};
+    bot2.vhpPlan = async () => ({ gain: 5n * E8 });
+    bot2.vhpBuy = async () => { did.push('vhp'); };
+    bot2.loopFind = async () => { throw new Error('boom'); };
+    bot2.loopTrade = async () => {};
+    await bot2.tick();
+    assert.deepStrictEqual(did, ['vhp'], 'a failed loop check does not stop the VHP buy');
+    // the node itself being down is still an error for the whole check (nothing is priced from a dead node)
+    const bot3 = mk('fetch failed');
+    await assert.rejects(bot3.loopCheck(), /fetch failed/);
+  } finally { global.fetch = origFetch; }
+});
