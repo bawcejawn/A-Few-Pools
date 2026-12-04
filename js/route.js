@@ -129,14 +129,15 @@
     if (!em) {
       // no Ethereum data: Koinos-only results; ETH priced from the Koinos vETH market
       const spot0 = (x, y) => { const p = kp.filter(q => (q.a === x && q.b === y) || (q.a === y && q.b === x)).sort((m, n) => n.usd - m.usd)[0]; return p ? (p.a === x ? p.rb / p.ra : p.ra / p.rb) : 0; };
-      const k = spot0(KOIN, KT.vUSDT) || 0.015;
+      const k0 = window.KoinPrice ? window.KoinPrice.fromPools(kp) : null;
+      const k = (k0 && k0.price) || spot0(KOIN, KT.vUSDT) || 0.015;
       em = { pools: [], price: { ETH: spot0(KT.vETH, KT.vUSDT) || spot0(KT.vETH, KOIN) * k || 2000, USDT: 1, USDC: 1, vKOIN: k } };
     }
-    // USD prices on Koinos from the deepest KOIN/vUSDT or KOIN/vUSDC pool (stablecoins counted at $1): since
-    // 2026-12-03 the KoinDX KOIN/vUSDT pool is nearly empty, so it alone can't be trusted for KOIN's price
-    const stable = t => t === KT.vUSDT || t === KT.vUSDC;
-    const deepest = kp.filter(p => (p.a === KOIN && stable(p.b)) || (p.b === KOIN && stable(p.a))).sort((x, y) => y.usd - x.usd)[0];
-    const koinUsd = deepest ? (deepest.a === KOIN ? deepest.rb / deepest.ra : deepest.ra / deepest.rb) : em.price.vKOIN;
+    // KOIN's USD price on Koinos: the liquidity-weighted median of the KOIN/stablecoin pools (js/koinprice.js,
+    // stablecoins counted at $1). Since 2026-12-03 the KoinDX KOIN/vUSDT pool is nearly empty, so no single pool
+    // (not even "the deepest") decides it
+    const kpx = window.KoinPrice ? window.KoinPrice.fromPools(kp) : null;
+    const koinUsd = kpx ? kpx.price : em.price.vKOIN;
     const spot = (x, y) => { const p = kp.filter(q => (q.a === x && q.b === y) || (q.a === y && q.b === x)).sort((m, n) => n.usd - m.usd)[0]; return p ? (p.a === x ? p.rb / p.ra : p.ra / p.rb) : 0; };
     const price = {
       'k:KOIN': koinUsd, 'k:vUSDT': 1, 'k:vUSDC': spot(KT.vUSDC, KOIN) * koinUsd || 1, 'k:vETH': spot(KT.vETH, KOIN) * koinUsd || em.price.ETH,
