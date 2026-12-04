@@ -39,6 +39,7 @@ window.AFP_I18N.es = {
     'Baskets': 'Canastas',
     'Ready-made mixes: find one, buy it in one go': 'Mezclas listas: encuentra una y cómprala de una vez',
     // ---- Baskets page (index.html ?view=baskets) ----
+    'Sponsor this mix': 'Patrocinar esta mezcla',
     'Sponsor a Basket': 'Patrocinar una Canasta',
     'Make your own mix': 'Arma tu propia mezcla',
     'Official tokens: check an address before you trade': 'Tokens oficiales: revisa una dirección antes de operar',

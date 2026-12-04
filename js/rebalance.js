@@ -194,7 +194,8 @@
     document.querySelectorAll('#rbBaskets button[data-b]').forEach(x => x.classList.toggle('on', x.dataset.b === key));
     // the picked Basket's name goes in the name box, so "Sponsor this mix" and "Save to my wallet" use it straight away
     // (Carl 2026-12-04: sponsoring a saved Basket asked for a name again)
-    if ($('rbName')) $('rbName').value = String(b.name || '').slice(0, 40);
+    // only for your own Baskets (this browser or your wallet): a copy of ours or of someone else's starts unnamed
+    setAutoName(b.kind === 'mine' || b.kind === 'wallet' ? String(b.name || '').slice(0, 40) : '');
     paintRows(); schedule();
     const gone = b.rows.length - ROWS.length;
     say(gone ? `${gone} token${gone > 1 ? 's' : ''} in this Basket ${gone > 1 ? 'are' : 'is'} no longer on a token list and ${gone > 1 ? 'were' : 'was'} left out. Adjust the percentages before sending.` : '');
@@ -477,7 +478,11 @@
     problems: () => problems(), name: () => ($('rbName').value || '').trim().slice(0, 40), say: t => say(t),
     tradable: id => isOff(id) || listedNow().has(id), symOf: id => symOf(id),
   };
-  const clearBasket = () => { WANT = null; document.querySelectorAll('#rbBaskets button[data-b]').forEach(x => x.classList.remove('on')); };
+  // the name the page filled in for a picked Basket; editing the mix clears it again, so an edited mix is never
+  // saved over (or sponsored as) the original by accident. A name you typed yourself stays.
+  let AUTO_NAME = null;
+  function setAutoName(n) { const box = $('rbName'); if (!box) return; if (n || box.value === AUTO_NAME) box.value = n; AUTO_NAME = n || null; }
+  const clearBasket = () => { WANT = null; setAutoName(''); document.querySelectorAll('#rbBaskets button[data-b]').forEach(x => x.classList.remove('on')); };
   // test hooks only (AB-039: never on the live site)
   if (window.AFP_TEST === true) window.AFPRebalanceTest = { BASKETS, BROWSE, browse, allBaskets: () => allBaskets(), paintBaskets: () => paintBaskets(), manaFor, pctBps, batchesOf: plan => batches(plan), set: (from, rows) => { FROM = from; ROWS = rows; }, legsFor: a => legsFor(a), problems: () => problems(), go: () => go(), paintSafety: () => paintSafety(), label: id => label(id), addAddress: () => addAddress(), options: (s, o) => options(s, o), parseShare, shareLink, mine, useBasket: k => useBasket(k), saveCurrent: () => saveCurrent(), validMix, rows: () => ROWS, readyRows, balanceRest, typePct, setLock, splitEven, restClick };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();

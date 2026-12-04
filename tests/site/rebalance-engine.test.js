@@ -875,3 +875,18 @@ test('a saved Basket can be sponsored straight away: picking it fills its name, 
   await B.sponsor();
   assert.strictEqual(F.sends[1].ops[1].args.basket.name, 'Typed');
 });
+
+test('the filled-in name: only for your own Baskets, and editing the mix clears it (a typed name stays)', () => {
+  const F = loadFlow({ official: SHOP_OFF, store: { ...SHOP_STORE } });
+  F.R.useBasket('m0');
+  assert.strictEqual(F.el('rbName').value, 'Mine');
+  F.R.splitEven(); // any edit of the mix
+  assert.strictEqual(F.el('rbName').value, '', 'an edited mix is not saved over, or sponsored as, the original');
+  const B = withBaskets(F);
+  B.set({ sponsored: [spon(3, 'Theirs', [{ token: 'AAA', bps: 10000 }])] });
+  F.R.useBasket('m0'); F.R.useBasket('s3');
+  assert.deepStrictEqual(F.R.rows().map(r => r.to), ['AAA']);
+  assert.strictEqual(F.el('rbName').value, '', 'one of ours (or someone else\'s sponsored one) starts unnamed');
+  F.el('rbName').value = 'My own'; F.R.splitEven();
+  assert.strictEqual(F.el('rbName').value, 'My own', 'a name you typed is kept');
+});
