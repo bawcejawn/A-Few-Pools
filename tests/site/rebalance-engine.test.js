@@ -265,14 +265,14 @@ function loadFlow({ onSend, confirmed = true, official = [], search = '', store 
   const els = {};
   const el = id => {
     if (els[id]) return els[id];
-    const e = els[id] = { id, value: '', textContent: '', hidden: false, disabled: false, className: '', addEventListener() {}, classList: { toggle() {}, remove() {}, contains: () => false } };
+    const e = els[id] = { id, value: '', textContent: '', hidden: false, disabled: false, className: '', addEventListener() {}, querySelector: () => ({}), setAttribute() {}, classList: { toggle() {}, remove() {}, contains: () => false } };
     // like a real page: writing a box's HTML replaces the elements inside it (the safety box's "I checked" tick)
     let html = ''; Object.defineProperty(e, 'innerHTML', { get: () => html, set: v => { html = v; if (id === 'rbSafety') delete els.rbOk; } });
     return e;
   };
   const ctx = { AFP_TEST: true, console, setTimeout: () => 0, clearTimeout() {}, URLSearchParams, location: { search, origin: 'https://afewpools.com', pathname: '/' },
     localStorage: store ? { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = v; } } : { getItem: () => null, setItem() {} },
-    document: { getElementById: el, addEventListener() {}, querySelectorAll: () => [], readyState: 'complete' }, fetch: async () => { throw new Error('offline'); } };
+    document: { getElementById: el, addEventListener() {}, querySelector: () => null, querySelectorAll: () => [], readyState: 'complete' }, fetch: async () => { throw new Error('offline'); } };
   ctx.window = ctx; ctx.globalThis = ctx;
   ctx.POOLS_CONFIG = { tokens: [{ sym: 'KOIN', id: 'KOIN' }], feeTo: 'FEEWALLET' };
   ctx.Contract = function (o) { this.id = o.id; }; ctx.TOKEN_ABI = {};
@@ -645,4 +645,156 @@ test('AltKoins: UP heaviest, RLE second (checked, off the lists: safety card + t
   // KOINDX dropping off KoinDX's list hides the whole Basket (never shown short of 100%)
   F.ctx.AFPSwapTest.addTok({ id: KDXT, sym: 'KOINDX', dec: 8, listed: false });
   assert.strictEqual(F.R.readyRows(alt).length, 0);
+});
+
+// ---------- Baskets from the Baskets contract (js/baskets.js) and browsing them ----------
+const OFF2 = [{ sym: 'KOIN', id: 'KOIN' }, { sym: 'vUSDT', id: 'VUSDT' }];
+function loadBaskets(over = {}) {
+  const F = loadFlow({ official: OFF2 });
+  const { ctx, el } = F;
+  ctx.console = { log() {}, warn() {}, error() {} }; ctx.setInterval = () => 0; ctx.TextEncoder = TextEncoder;
+  ctx.POOLS_CONFIG.baskets = 'BASKETS'; ctx.BASKETS_ABI = { methods: {} };
+  vm.runInContext(src('js/baskets.js'), ctx);
+  const B = ctx.AFPBasketsTest;
+  B.set({ settings: { owner: 'OWNER', pay_token: 'VUSDT', price_per_week: '1000000000', request_fee: '100000000', max_active: 50 }, sponsored: [], waiting: [], wallet: [], who: 'ME', ...over });
+  return { ...F, B };
+}
+const spon = (id, name, entries, days = 3) => ({ id: String(id), start: Date.now() - 86400000, end: Date.now() + days * 86400000, basket: { name, entries } });
+
+test('Baskets from the contract show only when every token is official or listed, the key is safe and it adds up to 100%', () => {
+  const { R, B } = loadBaskets();
+  B.set({ sponsored: [
+    spon(1, 'Good', [{ token: 'AAA', bps: 6000 }, { token: 'VUSDT', bps: 4000 }]),
+    spon(2, 'Unlisted token', [{ token: '1Unlistedxxxxxxxxxxxxxxxxxxx', bps: 10000 }]),
+    spon(3, 'Short', [{ token: 'AAA', bps: 9000 }]),
+    { ...spon(4, 'Ended', [{ token: 'AAA', bps: 10000 }]), end: Date.now() - 1000 },
+  ], wallet: [{ slot: 2, basket: { name: 'Saved', entries: [{ token: 'BBB', bps: 10000 }] } }] });
+  const names = [...R.allBaskets().filter(b => b.kind === 'sponsored' || b.kind === 'wallet').map(b => b.name)];
+  assert.deepStrictEqual(names, ['Good', 'Saved']);
+  const w = R.allBaskets().find(b => b.name === 'Saved');
+  assert.strictEqual(w.key, 'w2'); assert.strictEqual(typeof w.onDelete, 'function');
+});
+
+test('a wallet\'s saved Baskets show only for that wallet', () => {
+  const { R, B, ctx } = loadBaskets();
+  B.set({ who: 'SOMEONE', wallet: [{ slot: 0, basket: { name: 'Theirs', entries: [{ token: 'AAA', bps: 10000 }] } }] });
+  assert.ok(!R.allBaskets().some(b => b.name === 'Theirs'));
+  ctx.AFP.wallet = 'SOMEONE';
+  assert.ok(R.allBaskets().some(b => b.name === 'Theirs'));
+});
+
+test('browsing: tabs, token filter, search and sort', () => {
+  const { R, B } = loadBaskets();
+  B.set({ sponsored: [
+    spon(1, 'Old mix', [{ token: 'AAA', bps: 2000 }, { token: 'BBB', bps: 8000 }], 1),
+    { ...spon(2, 'New mix', [{ token: 'AAA', bps: 7000 }, { token: 'CCC', bps: 3000 }], 20), start: Date.now() },
+  ] });
+  const all = R.allBaskets();
+  Object.assign(R.BROWSE, { tab: 'sponsored', q: '', tok: '', sort: 'default' });
+  assert.deepStrictEqual([...R.browse(all).map(b => b.name)], ['Old mix', 'New mix']);
+  R.BROWSE.sort = 'newest'; assert.deepStrictEqual([...R.browse(all).map(b => b.name)], ['New mix', 'Old mix']);
+  R.BROWSE.sort = 'timeLeft'; assert.strictEqual(R.browse(all)[0].name, 'New mix');
+  Object.assign(R.BROWSE, { tok: 'BBB', sort: 'default' }); assert.deepStrictEqual([...R.browse(all).map(b => b.name)], ['Old mix']);
+  Object.assign(R.BROWSE, { tok: 'AAA', sort: 'share' }); assert.deepStrictEqual([...R.browse(all).map(b => b.name)], ['New mix', 'Old mix']);
+  Object.assign(R.BROWSE, { tok: '', sort: 'default', q: 'ccc' }); assert.deepStrictEqual([...R.browse(all).map(b => b.name)], ['New mix']);
+  Object.assign(R.BROWSE, { tab: 'ours', q: '' }); assert.ok(R.browse(all).every(b => b.kind === 'ours'));
+  Object.assign(R.BROWSE, { tab: 'all' });
+});
+
+const mixOf = (R, el, name = 'My mix') => { R.set('KOIN', [{ to: 'AAA', pct: '60' }, { to: 'VUSDT', pct: '40' }]); el('rbName').value = name; el('bkWeeks').value = '2'; };
+
+test('sponsor: approves exactly price x weeks + fee to the Baskets contract and passes the same total as max_pay', async () => {
+  const { R, B, el, sends, reviews } = loadBaskets();
+  mixOf(R, el);
+  await B.sponsor();
+  assert.strictEqual(reviews.length, 1);
+  assert.strictEqual(sends.length, 1);
+  const [ap, rq] = sends[0].ops;
+  assert.strictEqual(ap.name, 'approve'); assert.strictEqual(ap.c, 'VUSDT');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(ap.args)), { owner: 'ME', spender: 'BASKETS', value: '2100000000' });
+  assert.strictEqual(rq.name, 'request_sponsor'); assert.strictEqual(rq.c, 'BASKETS');
+  assert.strictEqual(rq.args.max_pay, '2100000000'); assert.strictEqual(rq.args.weeks, 2); assert.strictEqual(rq.args.sponsor, 'ME');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(rq.args.basket)), { name: 'My mix', entries: [{ token: 'AAA', bps: 6000 }, { token: 'VUSDT', bps: 4000 }] });
+});
+
+test('sponsor: refused when the contract takes another token, for odd weeks, or for an unlisted token', async () => {
+  let L = loadBaskets(); mixOf(L.R, L.el);
+  L.B.set({ settings: { ...L.B.get().settings, pay_token: 'AAA' } });
+  await assert.rejects(L.B.sponsor(), /does not take vUSDT/); assert.strictEqual(L.sends.length, 0);
+  L = loadBaskets(); mixOf(L.R, L.el); L.el('bkWeeks').value = '3';
+  await assert.rejects(L.B.sponsor(), /1, 2 or 4 weeks/); assert.strictEqual(L.sends.length, 0);
+  L = loadBaskets(); mixOf(L.R, L.el, 'x'.repeat(30) + 'éééééé');
+  await assert.rejects(L.B.sponsor(), /shorter name/); assert.strictEqual(L.sends.length, 0);
+});
+
+test('save to wallet: first free place, or the place with the same name', async () => {
+  let L = loadBaskets({ wallet: [{ slot: 0, basket: { name: 'A', entries: [] } }, { slot: 1, basket: { name: 'My mix', entries: [] } }] });
+  mixOf(L.R, L.el); await L.B.saveWallet();
+  assert.strictEqual(L.sends[0].ops[0].name, 'save_basket'); assert.strictEqual(L.sends[0].ops[0].args.slot, 1); assert.strictEqual(L.sends[0].ops[0].args.owner, 'ME');
+  L = loadBaskets({ wallet: [{ slot: 0, basket: { name: 'A', entries: [] } }] });
+  mixOf(L.R, L.el); await L.B.saveWallet(); assert.strictEqual(L.sends[0].ops[0].args.slot, 1);
+});
+
+test('approve / refuse: only the owner wallet; withdraw: only your own request', async () => {
+  const req = { id: '7', sponsor: 'SPONSOR', weeks: 1, paid: '1000000000', basket: { name: 'R', entries: [{ token: 'AAA', bps: 10000 }] } };
+  let L = loadBaskets({ waiting: [req] });
+  await assert.rejects(L.B.decide('7', true), /Only the owner/); assert.strictEqual(L.sends.length, 0);
+  await assert.rejects(L.B.withdraw('7'), /no longer waiting/); assert.strictEqual(L.sends.length, 0);
+  L.ctx.AFP.wallet = 'OWNER';
+  await L.B.decide('7', true); assert.strictEqual(L.sends[0].ops[0].name, 'approve_sponsor'); assert.strictEqual(L.sends[0].ops[0].args.id, '7');
+  L = loadBaskets({ waiting: [req] }); L.ctx.AFP.wallet = 'SPONSOR';
+  await L.B.withdraw('7'); assert.strictEqual(L.sends[0].ops[0].name, 'withdraw_sponsor');
+});
+
+test('baskets.js keeps its test hooks off the live site and the page knows the live Baskets contract', () => {
+  assert.match(src('js/baskets.js'), /if \(window\.AFP_TEST === true\) window\.AFPBasketsTest = /);
+  assert.match(src('js/pools-config.js'), /baskets: '175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch'/);
+  const html = src('index.html');
+  assert.ok(html.indexOf('js/basketsabi.js') < html.indexOf('js/baskets.js') && html.indexOf('js/rebalance.js') < html.indexOf('js/baskets.js'));
+});
+
+test('owner: a request with a token the site would never show cannot be approved, and the list says so', async () => {
+  const bad = { id: '8', sponsor: 'SPONSOR', weeks: 1, paid: '1000000000', basket: { name: 'Fake', entries: [{ token: '1LookAlikexxxxxxxxxxxxxxxxxx', bps: 10000 }] } };
+  const L = loadBaskets({ waiting: [bad] }); L.ctx.AFP.wallet = 'OWNER';
+  await assert.rejects(L.B.decide('8', true), /never show it/); assert.strictEqual(L.sends.length, 0);
+  L.B.paint();
+  assert.ok(!/data-ok=/.test(L.el('bkWaitBody').innerHTML)); assert.match(L.el('bkWaitBody').innerHTML, /Never shown/);
+  await L.B.decide('8', false); assert.strictEqual(L.sends[0].ops[0].name, 'refuse_sponsor');
+});
+
+test('names and tokens from the contract are escaped everywhere they are shown', () => {
+  const evil = '<img src=x onerror=alert(1)>';
+  const req = { id: '9', sponsor: 'ME', weeks: 1, paid: '1000000000', basket: { name: evil, entries: [{ token: 'AAA', bps: 10000 }] } };
+  const L = loadBaskets({ waiting: [req], sponsored: [spon(1, evil, [{ token: 'AAA', bps: 10000 }])] }); L.ctx.AFP.wallet = 'OWNER';
+  L.B.paint(); L.R.paintBaskets();
+  L.ctx.AFP.wallet = 'ME'; L.B.set({ settings: { ...L.B.get().settings } }); L.B.paint();
+  for (const id of ['bkWaitBody', 'bkMine', 'rbBaskets']) { assert.ok(!/<img/i.test(L.el(id).innerHTML), id); }
+  assert.match(L.el('rbBaskets').innerHTML, /&lt;img/); assert.match(L.el('bkMine').innerHTML, /&lt;img/);
+});
+
+test('deleting a Basket saved in the wallet sends delete_basket for its place', async () => {
+  const L = loadBaskets({ wallet: [{ slot: 3, basket: { name: 'Old', entries: [{ token: 'AAA', bps: 10000 }] } }] });
+  const w = L.R.allBaskets().find(b => b.key === 'w3');
+  await w.onDelete();
+  assert.strictEqual(L.sends[0].ops[0].name, 'delete_basket'); assert.strictEqual(L.sends[0].ops[0].args.slot, 3); assert.strictEqual(L.sends[0].ops[0].args.owner, 'ME');
+});
+
+test('sponsor reads the price fresh even while a background read is running', async () => {
+  const L = loadBaskets(); mixOf(L.R, L.el);
+  await new Promise(r => setImmediate(r)); // the page's first read (offline here) has ended
+  let price = '1000000000', release;
+  const slow = new Promise(r => { release = r; });
+  let first = true;
+  L.B.setC({ functions: new Proxy({}, { get: (t, fn) => async () => {
+    const seen = price; // the price at the moment the read reaches the chain
+    if (first && fn === 'get_settings') { first = false; await slow; }
+    if (fn === 'get_settings') return { result: { owner: 'OWNER', pay_token: 'VUSDT', price_per_week: seen, request_fee: '100000000', max_active: 50 } };
+    return { result: { total: 0, requests: [], baskets: [] } };
+  } }) });
+  const bg = L.B.load(true);          // the 60 s refresh, still reading the old price
+  price = '500000000';                // the owner lowered the price meanwhile
+  const sp = L.B.sponsor();
+  await new Promise(r => setImmediate(r)); // sponsor reaches its own read while the slow one still runs
+  release(); await bg; await sp;
+  assert.strictEqual(L.sends[0].ops[0].args.value, String(5n * 10n ** 8n * 2n + 10n ** 8n), 'approve uses the new price');
 });
