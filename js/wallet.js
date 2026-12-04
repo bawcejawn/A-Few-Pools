@@ -145,9 +145,10 @@
     W.busy = true; emit();
     const before = { koin: W.koin, vhp: W.vhp, lp: W.lp };
     let entry = null;
+    let rcNow = null; // KOIN of mana read just before signing (for the plain mana messages)
     try {
-      const rc = Number(await provider.getAccountRc(W.address));
-      if (rc < 5e7) throw new Error('Not enough mana to send a transaction. Mana comes from the KOIN in this wallet and recharges over time.');
+      const rc = Number(await provider.getAccountRc(W.address)); rcNow = rc / 1e8;
+      if (rc < 5e7) throw new Error(window.AFPManaMsg ? AFPManaMsg.low({ mana: rcNow }) : 'Not enough mana to send a transaction.');
       const rcLimit = String(Math.min(rc, 5e8)); // at most 5 KOIN of mana; only what is used is consumed (and it recharges)
       const tx = await Transaction.prepareTransaction({ header: { rc_limit: rcLimit, payer: W.address }, operations: ops.filter(Boolean) }, provider, W.address);
       const signer = kondor.getSigner(W.address);
@@ -172,6 +173,9 @@
     } catch (e) {
       const msg = String(e && e.message || e);
       if (/reject|denied|cancel/i.test(msg)) throw new Error('You rejected the transaction in Kondor. Nothing was sent.');
+      // node mana errors (busy for ~5 minutes after a send, too little mana, KOIN locked as mana) in plain words
+      const plain = window.AFPManaMsg && window.AFPManaMsg.explain(e, { mana: rcNow != null ? rcNow : W.mana, keep: MANA_BUFFER });
+      if (plain) throw new Error(plain);
       throw e;
     } finally { W.busy = false; emit(); }
   }
