@@ -9,7 +9,7 @@
   const MAX_TARGETS = 10;
   const SEGS_PER_TX = 4; // swaps per transaction: ~8 KOIN of mana and well inside Koinos's per-transaction limits
   // measured on mainnet (2026-12-03): approve + swap ~2.8 KOIN of mana, each further one ~1.5 KOIN; kept on the high side
-  const manaFor = (segs, fee) => 1.5 + 1.8 * segs + (fee ? 0.5 : 0);
+  const manaFor = (segs, fee) => 1.5 + 1.8 * segs + 0.5 * (+fee || 0); // fee: true, or how many fee transfers
   const OFF = () => ((window.OFFICIAL_TOKENS || {}).koinos || []);
   const idOf = sym => (OFF().find(t => t.sym === sym) || {}).id;
   const isOff = id => OFF().some(t => t.id === id);
@@ -273,7 +273,9 @@
     if (cur.length) out.push(cur);
     return out;
   }
-  const manaOf = b => manaFor(b.reduce((n, l) => n + E().segCount(l.r), 0), b.some(l => l.r.fee));
+  const manaOf = b => manaFor(b.reduce((n, l) => n + E().segCount(l.r), 0), new Set(b.filter(l => l.r.fee).map(l => (l.r.fee.after ? '>' : '<') + l.r.fee.token)).size);
+  // the fee per token: in the start token, or (start token not KOIN, VHP, UP, vETH, vUSDT or vUSDC) out of what a leg gets
+  const feeText = legs => { const m = new Map(); for (const l of legs) if (l.r && l.r.fee) m.set(l.r.fee.token, (m.get(l.r.fee.token) || 0n) + l.r.fee.feeIn); return [...m].map(([t, v]) => `${fmtAmt(v, t)} ${tok(t).sym}`).join(' + '); };
   const impactOf = l => {
     const r = l.r; if (!r || !r.spot) return 0;
     const exec = A().fromRaw(r.out, dec(l.to)) / A().fromRaw(l.amt, dec(FROM)), spot = r.spot * 10 ** (dec(FROM) - dec(l.to));
@@ -296,12 +298,11 @@
   }
   function paintPlan() {
     const P = PLAN, k = 10000n - A().slipBps();
-    let usdIn = usdOf(P.from, P.amt), usdOut = 0, priced = !!usdIn, fee = 0n;
+    let usdIn = usdOf(P.from, P.amt), usdOut = 0, priced = !!usdIn;
     const rows = P.legs.map(l => {
       const t = tok(l.to);
       if (l.keep) { const u = usdOf(l.to, l.amt); usdOut += u; priced = priced && !!u; return `<tr><td><b>${esc(label(l.to))}</b></td><td>${l.pct / 100}%</td><td>${fmtAmt(l.amt, P.from)}</td><td colspan="3" class="mute">Kept as is, no swap</td></tr>`; }
       if (!l.r) { priced = false; return `<tr><td><b>${esc(label(l.to))}</b></td><td>${l.pct / 100}%</td><td>${fmtAmt(l.amt, P.from)}</td><td colspan="3" class="warn">No route for this amount right now</td></tr>`; }
-      if (l.r.fee) fee += l.r.fee.feeIn;
       const u = usdOf(l.to, l.r.out); usdOut += u; priced = priced && !!u;
       const imp = impactOf(l);
       const route = l.r.parts.map(p => E().routeText(p.route)).join(' + '); // routeText is already escaped (symbols) with the tags removed
@@ -312,7 +313,7 @@
     const lines = [
       ['Transactions', nTx ? `${nTx} (you sign ${nTx === 1 ? 'once' : nTx + ' times'})` : 'none'],
       ['Mana it may use', `about ${A().fmt(mana, 1)} KOIN${have != null ? ` (you have ${A().fmt(have, 1)})` : ''}`],
-      ['Aggregator fee', fee > 0n ? `${fmtAmt(fee, P.from)} ${esc(tok(P.from).sym)} (0.1% of the legs that use no A Few Pools pool)` : 'Waived'],
+      ['Aggregator fee', feeText(P.legs) ? `${esc(feeText(P.legs))} (0.1% of the legs that use no A Few Pools pool)` : 'Waived'],
       ['Slippage limit', `${Number(A().slipBps()) / 100}% per swap`],
     ];
     if (priced && usdIn) lines.push(['Value in → out', `$${A().fmt(usdIn, 2)} → about $${A().fmt(usdOut, 2)}`]);
@@ -347,10 +348,9 @@
     if (legs.some(l => !l.keep && !l.r)) throw new Error('A token has no route for this amount right now.');
     const bs = batches(legs); if (!bs.length) throw new Error('Nothing to swap: every target is the token you start with.');
     PLAN = { amt, from: from, legs, batches: bs }; paintPlan();
-    const fee = legs.reduce((s, l) => s + (l.r && l.r.fee ? l.r.fee.feeIn : 0n), 0n);
     const rows = [['You put in', `${fmtAmt(amt, from)} ${tok(from).sym}`]];
     for (const l of legs) rows.push([`${label(l.to)} (${l.pct / 100}%)`, l.keep ? `${fmtAmt(l.amt, from)} kept` : `about ${fmtAmt(l.r.out, l.to)}, at least ${fmtAmt(l.r.out * k() / 10000n, l.to)}`]);
-    rows.push(['Aggregator fee', fee > 0n ? `${fmtAmt(fee, from)} ${tok(from).sym} (0.1%)` : 'Waived', fee > 0n ? '' : 'up']);
+    rows.push(['Aggregator fee', feeText(legs) ? `${feeText(legs)} (0.1%)` : 'Waived', feeText(legs) ? '' : 'up']);
     rows.push(['Transactions to sign', String(bs.length)], ['Mana it may use', `about ${A().fmt(bs.reduce((s, b) => s + manaOf(b), 0), 1)} KOIN`]);
     const ok = await A().review({
       title: `Rebalance ${fmtAmt(amt, from)} ${tok(from).sym} into ${legs.length} tokens`,

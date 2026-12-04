@@ -102,13 +102,21 @@ test('inverse: transfer to someone else, from someone other than the payer, by t
   assert.deepStrictEqual(bot.agg.owed, {});
 });
 
-test('one fee per transaction: several real transfers to the bot in one transaction book only the first', async () => {
+test('one fee per token per transaction: a second transfer of the same token is not booked; another token is (the site sends one per fee token)', async () => {
   const ops = [xfer(ADDR.KOIN, pb(USER, BOT, 1n * E8)), xfer(ADDR.KOIN, pb(USER, BOT, 3n * E8)), xfer(X, pb(USER, BOT, 50n * E8)), swap];
   const { bot, ledger } = makeBot(h(tx(USER, ops, [ev(ADDR.KOIN, pb(USER, BOT, 1n * E8)), ev(ADDR.KOIN, pb(USER, BOT, 3n * E8)), ev(X, pb(USER, BOT, 50n * E8))])));
   await bot.aggScan();
   assert.strictEqual(bot.agg.koin, String(1n * E8));
-  assert.strictEqual(bot.agg.owed[X], undefined);
-  assert.strictEqual(ledger().filter(r => r.kind === 'agg-fee').length, 1);
+  assert.strictEqual(bot.agg.owed[X], String(50n * E8));
+  assert.strictEqual(ledger().filter(r => r.kind === 'agg-fee').length, 2);
+});
+
+test('at most 6 fee tokens are booked from one transaction', async () => {
+  const toks = Array.from({ length: 8 }, (_, i) => utils.encodeBase58(new Uint8Array(25).fill(150 + i)));
+  const { bot } = makeBot(h(tx(USER, [...toks.map(t => xfer(t, pb(USER, BOT, E8))), swap], toks.map(t => ev(t, pb(USER, BOT, E8))))));
+  bot._fetchListed = async () => new Set(toks);
+  await bot.aggScan();
+  assert.strictEqual(Object.keys(bot.agg.owed).length, 6);
 });
 
 test('many fees of one token in one page of history make one ledger line, not one per fee', async () => {
@@ -120,11 +128,11 @@ test('many fees of one token in one page of history make one ledger line, not on
   assert.strictEqual(bot.agg.koin, '50');
 });
 
-test('a fee token worth at least 20 KOIN is converted; under it, it waits and the bot signs nothing', async () => {
-  const big = makeBot(h(tx(USER, [xfer(X, pb(USER, BOT, 300n * E8)), swap], [ev(X, pb(USER, BOT, 300n * E8))]))); // ~30 KOIN
+test('minConvertKoin 20: a fee token worth at least 20 KOIN is converted; under it, it waits and the bot signs nothing', async () => {
+  const big = makeBot(h(tx(USER, [xfer(X, pb(USER, BOT, 300n * E8)), swap], [ev(X, pb(USER, BOT, 300n * E8))])), { aggFees: { minConvertKoin: 20 } }); // ~30 KOIN
   await big.bot.aggCheck();
   assert.strictEqual(big.chain.sent.length, 1, '~30 KOIN worth: converted');
-  const small = makeBot(h(tx(USER, [xfer(X, pb(USER, BOT, 100n * E8)), swap], [ev(X, pb(USER, BOT, 100n * E8))]))); // ~10 KOIN
+  const small = makeBot(h(tx(USER, [xfer(X, pb(USER, BOT, 100n * E8)), swap], [ev(X, pb(USER, BOT, 100n * E8))])), { aggFees: { minConvertKoin: 20 } }); // ~10 KOIN
   await small.bot.aggCheck();
   assert.strictEqual(small.chain.sent.length, 0, '~10 KOIN worth: waits');
   assert.strictEqual(small.bot.agg.owed[X], String(100n * E8));
@@ -134,8 +142,8 @@ test('a fee token worth at least 20 KOIN is converted; under it, it waits and th
   assert.strictEqual(lower.chain.sent.length, 1, 'minConvertKoin 5: converted');
 });
 
-test('fees under the minimum for a day stop being tracked (the tokens stay in the wallet, nothing is signed)', async () => {
-  const { bot, chain, ledger } = makeBot(h(tx(USER, [xfer(X, pb(USER, BOT, 100n * E8)), swap], [ev(X, pb(USER, BOT, 100n * E8))])));
+test('dropAfterHours 24 (set by the owner): fees under the minimum for a day stop being tracked (the tokens stay in the wallet, nothing is signed)', async () => {
+  const { bot, chain, ledger } = makeBot(h(tx(USER, [xfer(X, pb(USER, BOT, 100n * E8)), swap], [ev(X, pb(USER, BOT, 100n * E8))])), { aggFees: { minConvertKoin: 20, dropAfterHours: 24 } });
   await bot.aggCheck();
   assert.ok(bot.agg.small[X], 'marked as under the minimum');
   bot.agg.small[X] = Date.now() - 25 * 3600e3; bot.lastAgg = 0;

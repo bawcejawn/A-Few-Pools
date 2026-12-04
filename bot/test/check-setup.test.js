@@ -69,3 +69,23 @@ test('check-setup --apply never writes where money or control goes (pool contrac
   assert.strictEqual(c.vhp.minEdgePct, 1, 'ordinary settings are still applied');
   fs.rmSync(root, { recursive: true, force: true });
 });
+
+test('check-setup --apply sets the 1 KOIN fee-pile minimum and keeps small piles waiting (Carl 2026-12-04); unset is already right', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kcbot-setup-'));
+  const bot = path.join(root, 'bot'); fs.mkdirSync(path.join(bot, 'src'), { recursive: true });
+  fs.copyFileSync(path.join(__dirname, '..', 'src', 'check-setup.js'), path.join(bot, 'src', 'check-setup.js'));
+  fs.copyFileSync(path.join(__dirname, '..', 'update-bot.bat'), path.join(bot, 'update-bot.bat'));
+  const run = cfg => {
+    fs.writeFileSync(path.join(bot, 'config.json'), JSON.stringify(cfg));
+    const out = execFileSync(process.execPath, [path.join(bot, 'src', 'check-setup.js'), '--apply'], { encoding: 'utf8' });
+    return { out, c: JSON.parse(fs.readFileSync(path.join(bot, 'config.json'), 'utf8')) };
+  };
+  const set = run({ mode: 'live', vhp: {}, loops: {}, aggFees: { enabled: true, minConvertKoin: 20, dropAfterHours: 24 } });
+  assert.strictEqual(set.c.aggFees.minConvertKoin, 1);
+  assert.strictEqual(set.c.aggFees.dropAfterHours, 0);
+  assert.strictEqual(set.c.aggFees.enabled, true);
+  const unset = run({ mode: 'live', vhp: {}, loops: {} });
+  assert.strictEqual(unset.c.aggFees, undefined, 'unset already means 1 KOIN and never forget: nothing written');
+  assert.match(unset.out, /OK {4}Sell website fee piles once worth \(KOIN\): 1/);
+  fs.rmSync(root, { recursive: true, force: true });
+});
