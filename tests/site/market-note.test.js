@@ -163,3 +163,12 @@ test('a contract with no name yet falls back to the app name in its code (quoted
   assert.strictEqual(M.labelOf({ labels: {}, info: { [A1]: { pkg: '<b>x' } } }, A1), '');
   assert.strictEqual(M.labelOf({ labels: {}, info: {} }, 'constructor'), '');
 });
+
+test('our other contracts (Baskets) show as Ours with their own wording; the stats job lists it', () => {
+  const B = '175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch';
+  const a = M.explain({ id: B, isNew: true, upgrades: 0 }, { labels: { [B]: { l: 'A Few Pools Baskets', kind: 'known', src: 'ours' } }, info: {} });
+  assert.strictEqual(a.level, 'ours');
+  assert.match(a.what, /^A Few Pools Baskets: one of the A Few Pools contracts/);
+  assert.ok(!a.warnings.some(w => /Brand new/.test(w)), 'ours: no "no track record" warning');
+  assert.match(src('scripts/pool-stats.mjs'), /known\['175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch'\] = \{ l: 'A Few Pools Baskets', src: 'ours' \}/);
+});

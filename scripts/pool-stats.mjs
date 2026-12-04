@@ -194,6 +194,8 @@ try {
   for (const m of off.matchAll(/\{ sym: '([^']+)', name: '[^']*', id: '([1-9A-HJ-NP-Za-km-z]{25,35})'/g)) known[m[2]] = { l: m[1], src: 'official' };
   for (const m of off.matchAll(/\{ net: 'koinos', name: '([^']+)', id: '([^']+)'/g)) known[m[2]] = { l: m[1], src: 'official' };
   if (CONTRACT) known[CONTRACT] = { l: 'A Few Pools pool', src: 'ours' };
+  // our other contracts (Carl confirmed 2026-12-04)
+  known['175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch'] = { l: 'A Few Pools Baskets', src: 'ours' };
   const week = await updateKoinosWeek({ rpc, state: prev, known, log: console.log });
   fs.writeFileSync(file, JSON.stringify(week) + '\n');
 } catch (e) { console.log('koinos week skipped: ' + e.message); }

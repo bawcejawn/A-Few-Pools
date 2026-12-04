@@ -105,11 +105,16 @@
     const pkg = String((info && info.pkg) || (lab.kind === 'app' ? name : ''));
     const token = !!(info && info.token);
     let level = 'unknown', what, safe = UNKNOWN, how;
-    if (src === 'ours') {
+    if (src === 'ours' && /pool$/i.test(name)) {
       level = 'ours';
       what = 'The A Few Pools pool contract. It holds the liquidity in our pools and does the swaps on this site.';
       safe = 'Ours. This is the contract this site runs on.';
       how = 'Use it through this site: swap on the home page, add or take out liquidity on the Pools page.';
+    } else if (src === 'ours') {
+      level = 'ours';
+      what = `${name}: one of the A Few Pools contracts, run by the same owner as this site.`;
+      safe = 'Ours. We made and deployed it.';
+      how = 'Use it through this site\'s own pages once they offer it. You never need to call it any other way.';
     } else if (src === 'official') {
       level = 'listed';
       what = `${name}: on our official list of Koinos tokens and contracts.`;
