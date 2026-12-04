@@ -243,6 +243,7 @@ class Bot {
     const minUsd = (this.cfg.loops || {}).minPoolUsd ?? 0;
     const ids = [...new Set((koindx || []).filter(p => !(p.usd < minUsd)).flatMap(p => [p.t0, p.t1]))].filter(id => id && !isKnown(id));
     const due = ids.filter(id => { const s = seen.get(id); return !s || Date.now() - s.at >= CODE_RECHECK_MS; }).slice(0, CODE_SCAN_MAX);
+    const joined = [];
     for (let i = 0; i < due.length; i += 4) {
       await Promise.all(due.slice(i, i + 4).map(async id => {
         let good = false, read = true;
@@ -250,9 +251,14 @@ class Bot {
         const was = seen.get(id);
         // a failed read is tried again in 5 minutes (not every scan, so a struggling node isn't flooded)
         seen.set(id, read ? { ok: good, at: Date.now() } : { ok: false, at: Date.now() - CODE_RECHECK_MS + 5 * 60e3 });
-        if (good && !(was && was.ok)) this.log(`code scan: ${symOf(id)} (${id}) runs the checked token template; loops may use it`);
+        if (good && !(was && was.ok)) joined.push(id);
         if (!good && was && was.ok) this.log(`code scan: ${symOf(id)} (${id}) ${read ? 'no longer runs the checked code' : 'could not be read'}; left out of loops`);
       }));
+    }
+    // one line for all the tokens that joined (at start: every template token at once), not one line each
+    if (joined.length) {
+      const names = joined.map(symOf), shown = names.slice(0, 8).join(', ');
+      this.log(`code scan: ${joined.length} token${joined.length > 1 ? 's' : ''} run${joined.length > 1 ? '' : 's'} the checked token template and may join loops (${shown}${names.length > 8 ? ` and ${names.length - 8} more` : ''})`);
     }
     for (const id of ids) { const s = seen.get(id); if (s && s.ok) ok.add(id); }
     return ok;
