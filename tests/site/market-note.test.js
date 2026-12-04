@@ -109,3 +109,76 @@ test('page: escaped, official-only swap links, loads the helper first, only the 
   assert.match(src('js/site-nav.js'), /\['market\.html', 'This week'\]/, 'in the menu');
   assert.ok(src('sitemap.xml').includes('https://afewpools.com/market.html'));
 });
+
+test('contract explainer: trust only from our own lists; a contract\'s claims about itself stay claims', () => {
+  const up = (id, extra = {}) => ({ id, isNew: true, upgrades: 0, flags: null, ...extra });
+  const data = {
+    labels: {
+      [A1]: { l: 'A Few Pools pool', kind: 'known', src: 'ours-pool' },
+      [A2]: { l: 'KOIN', kind: 'known', src: 'official' },
+      [A3]: { l: 'KOIN', kind: 'token' }, // a fake "KOIN" token
+      [PV]: { l: 'fogata', kind: 'app' },
+    },
+    info: {
+      [A2]: { token: true, n: 3, methods: [{ n: 'transfer', ro: false }, { n: 'balance_of', ro: true }, { n: 'symbol', ro: true }] },
+      [A3]: { token: true, n: 4, methods: [{ n: 'transfer', ro: false }, { n: 'mint', ro: false }, { n: '<img src=x>', ro: false }, { n: 'balance_of', ro: true }] },
+      [PV]: { pkg: 'fogata', n: 1, methods: [] },
+    },
+  };
+  const ours = M.explain(up(A1, { isNew: false, upgrades: 3, flags: { up: true } }), data);
+  assert.strictEqual(ours.level, 'ours');
+  assert.ok(ours.warnings.some(w => /changed 3 times/.test(w)) && ours.warnings.includes('Its code can be replaced; its own code decides who may do that.'), 'even our own contract gets the honest warnings');
+  assert.ok(!ours.warnings.some(w => /Brand new/.test(w)));
+  const real = M.explain(up(A2), data);
+  assert.strictEqual(real.level, 'listed');
+  assert.match(real.how, /swap it on our home page/);
+  const fake = M.explain(up(A3), data);
+  assert.strictEqual(fake.level, 'unknown', 'a token calling itself KOIN is not trusted');
+  assert.match(fake.what, /calls itself "KOIN"/);
+  assert.match(fake.how, /anyone can make a token called KOIN/);
+  assert.ok(fake.warnings.some(w => /Brand new/.test(w)));
+  assert.deepStrictEqual(fake.writes, ['transfer', 'mint'], 'junk function names dropped');
+  assert.strictEqual(fake.reads, 1);
+  assert.match(M.explain(up(PV), data).what, /^It calls itself a Fogata mining pool/, 'a claim, not a fact');
+  assert.ok(fake.warnings.includes('Whoever controls this contract can replace its code.'), 'no flag still means the code can change');
+  assert.strictEqual(M.explain(up(PV), data).level, 'unknown');
+  const none = M.explain(up(ID(7)), { labels: { constructor: 1 }, info: {} });
+  assert.strictEqual(none.level, 'unknown');
+  assert.match(none.what, /know nothing about/);
+  // the week view carries the card, built from the latest upload's flags
+  const d = weekData(); d.uploads[1].flags = { up: true };
+  const w = M.koinosWeek(d, T0 + 8 * D);
+  assert.ok(w.uploads.every(u => u.about && u.about.what && u.about.safe && u.about.how));
+  assert.ok(w.uploads.find(u => u.id === A1).about.warnings.some(x => /its own code decides/.test(x)));
+});
+
+test('page: explainer text is escaped and opens on tap (no inline script)', () => {
+  const s = src('js/market-note.js'), h = src('market.html');
+  for (const k of ['a.what', 'a.safe', 'a.how', 'x', 'n']) assert.ok(s.includes(`esc(${k})`), 'esc(' + k + ')');
+  assert.match(s, /<details class="kwX"><summary>What is this\? Is it safe\?/);
+  assert.ok(!/\son[a-z]+=/i.test(h.replace(/<script[\s\S]*?<\/script>/g, '')), 'no inline handlers');
+});
+
+test('a contract with no name yet falls back to the app name in its code (quoted, checked)', () => {
+  assert.strictEqual(M.labelOf({ labels: {}, info: { [A1]: { pkg: 'baskets' } } }, A1), '"baskets" app');
+  assert.strictEqual(M.labelOf({ labels: {}, info: { [A1]: { pkg: '<b>x' } } }, A1), '');
+  assert.strictEqual(M.labelOf({ labels: {}, info: {} }, 'constructor'), '');
+});
+
+test('our other contracts (Baskets) show as Ours with their own wording; the stats job lists it', () => {
+  const B = '175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch';
+  const a = M.explain({ id: B, isNew: true, upgrades: 0 }, { labels: { [B]: { l: 'A Few Pools Baskets', kind: 'known', src: 'ours' } }, info: {} });
+  assert.strictEqual(a.level, 'ours');
+  assert.match(a.what, /^A Few Pools Baskets: one of the A Few Pools contracts/);
+  assert.ok(!a.warnings.some(w => /Brand new/.test(w)), 'ours: no "no track record" warning');
+  assert.match(src('scripts/pool-stats.mjs'), /known\['175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch'\] = \{ l: 'A Few Pools Baskets', src: 'ours' \}/);
+});
+
+test('the bot address (Bot Guard) is labelled ours, read from pools-config feeTo', () => {
+  const BOT = '17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ';
+  assert.ok(src('js/pools-config.js').includes(`feeTo: '${BOT}'`));
+  assert.match(src('scripts/pool-stats.mjs'), /if \(FEE_TO\) known\[FEE_TO\] = \{ l: 'A Few Pools bot \(Bot Guard\)', src: 'ours-bot' \}/);
+  const a = M.explain({ id: BOT, isNew: true, upgrades: 0 }, { labels: { [BOT]: { l: 'A Few Pools bot (Bot Guard)', kind: 'known', src: 'ours-bot' } } });
+  assert.strictEqual(a.level, 'ours');
+  assert.match(a.what, /Bot Guard/);
+});
