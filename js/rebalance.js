@@ -440,7 +440,7 @@
         const m = A().toRaw(String(Math.max(0, Number(A().W.mana) || 0)), 8) - keep;
         if (m < x) x = m > 0n ? m : 0n;
       }
-      $('rbIn').value = String(A().fromRaw(x, dec(FROM))); schedule();
+      $('rbIn').value = A().rawStr(x, dec(FROM)); schedule();
     };
     $('rbGo').onclick = A().guarded(go);
     if (A().onRefresh) A().onRefresh.push(() => { paintBal(); });
