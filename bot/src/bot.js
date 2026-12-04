@@ -492,7 +492,7 @@ class Bot {
     this.blockRes = new Map(); // fresh on-chain reserves for this pass (pools shared by many loops are read once)
     this.token0s = this.token0s || new Map();
     const realRes = id => { if (!this.blockRes.has(id)) this.blockRes.set(id, this.chain.reserves(id)); return this.blockRes.get(id); };
-    const tok0 = id => { if (!this.token0s.has(id)) this.token0s.set(id, this.chain.token0(id)); return this.token0s.get(id); };
+    const tok0 = id => { if (!this.token0s.has(id)) this.token0s.set(id, this.chain.token0(id).catch(e => { this.token0s.delete(id); throw e; })); return this.token0s.get(id); }; // a failed read is retried later, never kept
     const { koindx, listed } = this.scan;
     const own = this.cfg.ownPools && this.cfg.ownPools.contract ? await this.chain.ownPools(this.cfg.ownPools.contract, await this.ownPairs()) : [];
     // tokens of the pools YOU listed in config.json (not every pool found on chain) count as known
@@ -523,18 +523,35 @@ class Bot {
     const floorK = fromK(c.minProfitKoin);
     let best = null;
     this.badLoops = this.badLoops || new Map();
+    this.badPools = this.badPools || new Map();
     for (const { l } of cands) {
       // a loop the chain just refused is parked for a while, so the next-best loop gets its turn
       if ((this.badLoops.get(Bot.loopKey(l)) || 0) > Date.now()) continue;
       // a loop that ends in its pegged partner runs only while that peg holds (checked with every scan)
       if (!Bot.pegHolds(this.scan.peg, l)) continue;
+      // a pool the node could not read a moment ago is skipped for a few minutes (every loop through it)
+      if (l.edges.some(e => (this.badPools.get(e.p.id) || 0) > Date.now())) continue;
       const hops = [], reals = [];
-      for (const e of l.edges) {
-        const real = await realRes(e.p.id);
-        const r = this.live ? real : this.shadowOf(e.p.id, real);
-        const fwd = (await tok0(e.p.id)) === (e.from === 'koin' ? ADDR.KOIN : e.from === 'vhp' ? ADDR.VHP : e.from);
-        hops.push({ rin: fwd ? r.a : r.b, rout: fwd ? r.b : r.a, fwd, pool: e.p.id, venue: e.p.venue, feeBps: e.p.feeBps, from: e.from, to: e.to });
-        reals.push(real);
+      let at = null;
+      try {
+        for (const e of l.edges) {
+          at = e.p.id;
+          const real = await realRes(e.p.id);
+          const r = this.live ? real : this.shadowOf(e.p.id, real);
+          const fwd = (await tok0(e.p.id)) === (e.from === 'koin' ? ADDR.KOIN : e.from === 'vhp' ? ADDR.VHP : e.from);
+          hops.push({ rin: fwd ? r.a : r.b, rout: fwd ? r.b : r.a, fwd, pool: e.p.id, venue: e.p.venue, feeBps: e.p.feeBps, from: e.from, to: e.to });
+          reals.push(real);
+        }
+      } catch (e) {
+        // the node is down, or a bug in this code: stop the whole check (as before), so it shows as an error
+        const msg = String(e && e.message ? e.message : e);
+        if (TRANSPORT.test(msg) || e instanceof TypeError || e instanceof RangeError) throw e;
+        // one pool the node answers for but cannot read (a broken or odd contract) must not stop every other
+        // loop and the VHP buy: skip that pool for a few minutes and go on with the rest
+        const mins = c.unreadablePoolMin ?? 5;
+        this.badPools.set(at, Date.now() + mins * 60e3);
+        this.logEvery('unreadable:' + at, 3600e3, `pool ${at} could not be read, loops through it skipped for ${mins} min (${msg.slice(0, 160)})`);
+        continue;
       }
       // loops can start from KOIN, or from another token the bot holds (e.g. UP); profit stays in that token
       if (l.start !== 'koin' && w.mana < fromK((this.cfg.manaReserveKoin ?? 5) + LOOP_TX_MANA_KOIN)) continue;
@@ -735,7 +752,9 @@ class Bot {
       const vp = (this.manaShortUntil || 0) > Date.now() ? null : await this.vhpPlan();
       let loopFirst = null;
       if (vp && this.cfg.loops.enabled && this.cfg.compareVhpAndLoops !== false) {
-        const lf = await this.loopFind(0, true);
+        // a failed loop check must not hold back the VHP buy: no loop found counts as no loop
+        let lf = null;
+        try { lf = await this.loopFind(0, true); } catch (e) { this.logEvery('loopcompare', 300e3, 'loop check failed, VHP buy goes ahead: ' + (e && e.message ? e.message : e)); }
         const lg = lf && lf.best && lf.best.l.start === 'koin' ? lf.best.plan.profit : 0n;
         const firstMin = fromK(this.cfg.loops.loopsFirstMinKoin ?? 1);
         if (lg > 0n && (lg >= firstMin || lg > vp.gain)) {
