@@ -76,12 +76,20 @@
   const loadDrawings = () => { try { drawings = JSON.parse(LS.getItem(drawKey()) || 'null') || { h: [], t: [] }; } catch (e) { drawings = { h: [], t: [] }; } };
   const saveDrawings = () => { try { LS.setItem(drawKey(), JSON.stringify(drawings)); } catch (e) {} };
 
-  // The market chart: KoinDX's deepest KOIN/USD pool (the same pool the "KOIN price (USD)" at the top reads)
+  // The market chart: KoinDX's deepest KOIN/stablecoin pool right now (most stablecoin in it). The configured
+  // koinUsdPool is only the fallback: it was drained to about $78 on 2026-12-03, and its chart then showed a "crash".
   const MKT = 'MKT';
   function marketPair() {
-    const id = (window.POOLS_CONFIG || {}).koinUsdPool; if (!id) return null;
-    const p = (A().KDX_RAW || []).find(x => x.id === id); if (!p) return null;
     const T = A().T, norm = t => (t === 'koin' ? T.KOIN.id : t);
+    const stable = new Set([T.vUSDT && T.vUSDT.id, T.vUSDC && T.vUSDC.id].filter(Boolean));
+    let best = null, bestUsd = 0;
+    for (const x of A().KDX_RAW || []) {
+      const a = norm(x.token0.id), b = norm(x.token1.id);
+      const usd = a === T.KOIN.id && stable.has(b) ? +x.reserve1 : b === T.KOIN.id && stable.has(a) ? +x.reserve0 : 0;
+      if (usd > bestUsd) { best = x; bestUsd = usd; }
+    }
+    const id = best ? best.id : (window.POOLS_CONFIG || {}).koinUsdPool; if (!id) return null;
+    const p = best || (A().KDX_RAW || []).find(x => x.id === id); if (!p) return null;
     const t0 = norm(p.token0.id), t1 = norm(p.token1.id);
     const sym = id => Object.values(T).find(t => t.id === id)?.sym;
     if (!sym(t0) || !sym(t1)) return null;
@@ -327,7 +335,7 @@
       if (m && window.KoinPrice) { const s = [...rows].reverse().find(r => r.k === 's'); if (s) depth = 2 * Number(s.a === ib ? s.ra : s.rb) / 10 ** db; }
       const src = A().KOIN_USD_SRC;
       warn.hidden = !(depth > 0 && depth < window.KoinPrice.SHALLOW_USD);
-      if (!warn.hidden) warn.textContent = `Heads-up: this KoinDX pool holds only about $${Math.round(depth).toLocaleString('en-US')}, so small trades move its price a lot.` + (src && src.id !== m.id ? ` The KOIN price at the top of the page comes from ${src.label}, the deepest KOIN/stablecoin pool.` : '');
+      if (!warn.hidden) warn.textContent = `Heads-up: this KoinDX pool holds only about $${Math.round(depth).toLocaleString('en-US')}, so small trades move its price a lot.` + (src && src.id !== m.id ? ` The KOIN price at the top of the page comes from ${src.used > 1 ? `the middle price of ${src.used} KOIN pools, weighted by the money in each` : src.label}, so one thin pool can't move it.` : '');
     }
     // (no bot-trade marks on the chart: Carl, 2026-12-03, they clutter it; the bot page lists the bot's trades)
   }

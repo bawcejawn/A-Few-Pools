@@ -141,7 +141,7 @@ function render(){
   $('vol').textContent=n(v,0);
   const vhpKoin=last.b/last.a;
   $('usd').textContent=koinUsd?`VHP $${n(vhpKoin*koinUsd,5)}`:'—';
-  $('usdLbl').textContent=koinUsd?`≈ USD · KOIN $${n(koinUsd,5)} (${koinUsdSrc?koinUsdSrc.label:'KoinDX'})`:'≈ USD (via KoinDX)';
+  $('usdLbl').textContent=koinUsd?`≈ USD · KOIN $${n(koinUsd,5)} (${koinUsdSrc?koinUsdSrc.label+(koinUsdSrc.thin?', thin: rough':''):'KoinDX'})`:'≈ USD (no deep enough KOIN pool right now)';
 
   const tb=[];
   for(let i=rows.length-1;i>=Math.max(1,rows.length-40);i--){
@@ -156,8 +156,6 @@ function render(){
   status(`${rows.length} pool updates since ${new Date(first.t*1000).toLocaleDateString()} · updated ${new Date().toLocaleTimeString()}`);
 }
 
-// KOIN/USD from the KoinDX KOIN/vUSDT pool (both 8 decimals): get_reserves -> field 2 = KOIN, field 3 = vUSDT
-const USDT_POOL='1E8AjPZxKLJGFouXtNNkPcYxAgsTh4AUTN';
 // ---- arbitrage vs burning (burn: 1 KOIN -> 1 VHP) ----
 const FEE=0.9975;
 const swapOut=(rin,rout,x)=>rout*FEE*x/(rin+FEE*x);
@@ -202,11 +200,11 @@ $('amt').addEventListener('input',calc);
 $('calc').addEventListener('submit',e=>{e.preventDefault();calc();});
 $('useBest').addEventListener('click',()=>{const x=bestBuy;if(x>0){$('amt').value=x.toFixed(2);calc();}});
 
-// the deepest KoinDX KOIN/stablecoin pool (js/koinprice.js), so one near-empty pool can't move the USD price shown
+// liquidity-weighted median of the KOIN/stablecoin pools (js/koinprice.js), so one near-empty pool can't move the
+// USD price shown; no single-pool fallback (no usable pool = no USD price)
 async function getUsd(){try{
-  if(window.KoinPrice){const p=await window.KoinPrice.read(rpc,typeof utils!=='undefined'?utils.encodeBase58:undefined);koinUsd=p?p.price:null;koinUsdSrc=p;return;}
-  const r=await rpc('chain.read_contract',{contract_id:USDT_POOL,entry_point:0x6d0c5abf,args:''});
-  const d=pb(b64(r.result));const k=Number(d[2]||0n),u=Number(d[3]||0n);koinUsd=k&&u?u/k:null;}catch(e){}}
+  if(!window.KoinPrice)return;
+  const p=await window.KoinPrice.read(rpc,typeof utils!=='undefined'?utils.encodeBase58:undefined);koinUsd=p?p.price:null;koinUsdSrc=p;}catch(e){}}
 
 async function refresh(){
   if(busy) return; busy=true;
