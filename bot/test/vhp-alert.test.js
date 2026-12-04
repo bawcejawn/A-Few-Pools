@@ -46,8 +46,8 @@ test('a 5%+ gap the bot can\'t fill: ONE email with the top-up numbers (no separ
   await t.bot.vhpPlan(); await settle();
   assert.strictEqual(t.edge().length, 1);
   assert.strictEqual(t.all().length, 1, 'the top-up email is not sent as well');
-  assert.match(t.edge()[0].title, /VHP 9\.\d% below burn: bot needs [\d,]+ more KOIN/);
-  assert.match(t.edge()[0].body, /Topping up \*\*[\d.]+ KOIN\*\*/);
+  assert.match(t.edge()[0].title, /^Bot needs [\d,]+ more KOIN for a VHP buy$/);
+  assert.match(t.edge()[0].body, /Topping up about \*\*[\d,]+ KOIN\*\*/);
   assert.match(t.edge()[0].body, /afewpools\.com\/vhp\.html#buy/);
   for (let i = 0; i < 20; i++) await t.bot.vhpPlan(); // the gap stays open for 20 more blocks
   await settle();
@@ -97,7 +97,7 @@ test('wobbling around the level is one opening; a real reopening emails again on
     await t.bot.vhpPlan(); await settle();
   } finally { Date.now = realNow; }
   assert.strictEqual(t.edge().length, 2);
-  assert.match(t.edge()[1].title, /VHP 15\.\d% below burn/);
+  assert.match(t.edge()[1].title, /more KOIN for a VHP buy/);
 });
 
 test('a restart inside the hour does not email the same gap again', async () => {
@@ -136,4 +136,34 @@ test('no edge email for a tiny shortfall, and none right after a top-up email fo
 test('the email says plainly when the bot has nothing to spend', async () => {
   const t = mk({}, {}, 9.7, 100n); await t.bot.vhpPlan(); await settle(); // 100 KOIN = only the reserve
   assert.match(t.edge()[0].body, /no KOIN to spend on it right now/);
+});
+
+// Alert emails become comments on a PUBLIC GitHub issue (A-Few-Pools-status). Carl 2026-12-04: never publish the
+// bot's trade levels or the best gaps it sees. Regression for the Dec 1-4 emails that showed "edge +13.61%",
+// "alert level 5%", "alert below 10000, refill to 30000" and loop paths/profits.
+const leaks = (x, extra = []) => {
+  const text = x.title + '\n' + x.body;
+  for (const re of [/%/, /edge/i, /alert level \d|alert below \d|refill to \d/i, /below burn/i, /more VHP/i, /best (buy|size)/i, ...extra]) {
+    assert.ok(!re.test(text), `public alert must not match ${re}: ${text}`);
+  }
+};
+test('public VHP alerts carry no gap %, alert level, buy size or extra VHP', async () => {
+  const big = mk({ alertEdgePct: 4 }, {}, 9.7); await big.bot.vhpPlan(); await settle();     // the big-gap email
+  const small = mk({}, {}, 3); await small.bot.vhpPlan(); await settle();                   // the top-up email
+  const sent = [...big.all(), ...small.all()];
+  assert.deepStrictEqual(sent.map(x => x.key), ['vhp-edge', 'shortfall']);
+  for (const x of sent) { leaks(x, [/\b9\.\d/, /level/i]); assert.match(x.body, /1BotAddress/); }
+  assert.strictEqual(sent[0].title, sent[1].title.replace(/[\d,]+/, sent[0].title.match(/[\d,]+/)[0]), 'same title: the issue does not show which level was passed');
+});
+test('public loop and low-balance alerts carry no path, profit, size, alert or refill level', async () => {
+  const sent = [];
+  const n = { async send(kind, key, title, body) { sent.push({ kind, key, title, body }); return true }, dailyDue() { return null } };
+  const bot = new Bot(cfg({}, { loops: { enabled: true, starts: ['koin'], minProfitKoin: 0.5, alertExtraKoin: 10 }, lowBalanceKoin: 10000, refillToKoin: 30000 }),
+    { chain: chain(pool(0), 1464n), dataDir: tmp(), notifier: n, signer: fakeSigner });
+  bot.reportMissedLoop({ more: 250n * E8, need: 900n * E8, size: 1000n * E8, profit: 260n * E8, path: ['koin', '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG', 'koin'] });
+  bot.lowWarned = 0; await bot.lowBalanceCheck(); await settle();
+  assert.deepStrictEqual(sent.map(x => x.key), ['loop-shortfall', 'low']);
+  for (const x of sent) leaks(x, [/1Tf1QK/, /250|260|1,?000\b/, /10,?000|30,?000/, />/]);
+  assert.match(sent[0].title, /^Bot needs 900 more KOIN for a loop$/);
+  assert.match(sent[1].body, /1,?464\.\d\d KOIN\*\*, below your alert level/);
 });
