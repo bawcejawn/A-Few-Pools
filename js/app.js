@@ -58,7 +58,7 @@
     ['holders.html', 'Holders', 'Who holds each token', I.people],
     ['tokens.html', 'Official tokens', 'Check an address before you trade', I.coin],
     ['explorer.html', 'Explorer', 'Look up any address: balances and history', I.search],
-    ['bot.html', 'Bot', 'The trading bot\'s live status', I.bot],
+    ['bot.html', 'Bot', 'Live status: is it watching, and why it is not trading', I.bot],
     ['terms.html', 'Terms', 'Terms of use and risks', I.doc],
     // shown only while the owner wallet is connected (html[data-owner], set by js/site-nav.js)
     ['owner.html', 'Owner', 'Your owner tools: fees, pools, Baskets requests', I.doc, 1],
