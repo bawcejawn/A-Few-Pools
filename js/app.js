@@ -62,7 +62,7 @@
     ['explorer.html', 'Explorer', 'Look up any address: balances and history', I.search],
     ['market.html', 'This week', 'New contracts, Koinos Fund votes, KoinDX trading', I.week],
     ['contract.html', 'Contract viewer', 'What any contract does, in plain words', I.code],
-    ['bot.html', 'Bot', 'The trading bot\'s live status', I.bot],
+    ['bot.html', 'Bot', 'Live status: is it watching, and why it is not trading', I.bot],
     ['terms.html', 'Terms', 'Terms of use and risks', I.doc],
     // shown only while the owner wallet is connected (html[data-owner], set by js/site-nav.js)
     ['owner.html', 'Owner', 'Your owner tools: fees, pools, Baskets requests', I.doc, 1],

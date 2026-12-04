@@ -51,14 +51,38 @@
     const lag = s.node && s.node.lagSec;
     let cls = 'ok', text = 'Running';
     if (s.paused) { cls = 'warn'; text = 'Paused'; }
+    const w = s.watch && typeof s.watch === 'object' ? s.watch : null;
+    const blind = !s.paused && w && w.scans === 0 && (w.minutes || 0) >= 5; // running, but no price check finished
     if (quiet) { cls = 'bad'; text = 'Quiet: no report for ' + ago(age).replace(' ago', ''); }
     else if (lag != null && lag > 90) { cls = 'warn'; text = `Node behind by ${lag}s`; }
+    else if (blind) { cls = 'bad'; text = 'Running, but not checking prices'; }
     $('stateLine').className = 'state ' + cls; $('stateLine').textContent = text;
     // only the kind of node is shown, never its address
     const kind = s.node ? (s.node.kind || (/127\.0\.0\.1|localhost/.test(s.node.url || '') ? 'local node' : 'public node')) : '';
     $('stateNote').textContent = `Reports every 30 minutes. ${s.node ? `Connected to its ${kind}, at block ${count(s.node.height)}` : 'Node unknown'}.`;
     renderVersion(s.version);
+    renderWatch(s.paused || quiet ? null : w);
     $('hState').textContent = text.split(':')[0]; $('hAge').textContent = ago(age); $('hMode').textContent = String(s.mode || '');
+  }
+  // "I'm alive": what the bot checked since its previous report and why it did not trade. Numbers only; a bot
+  // version without these fields (or a paused / quiet bot) shows nothing here.
+  function watchText(w) {
+    const scans = num(w.scans), mins = num(w.minutes), errs = num(w.errors) || 0;
+    if (scans == null) return '';
+    const span = mins != null && mins > 0 ? `in the ${mins} min before this report` : 'since its previous report';
+    if (scans === 0) return `No price check finished ${span}${errs ? ` (${count(errs)} errors: look at the bot window or data\\bot.log on the PC)` : ''}.`;
+    const parts = [`Watching: ${count(scans)} price checks ${span}${errs ? `, ${count(errs)} with an error` : ''}.`];
+    const vb = num(w.vhpBestPct), va = num(w.vhpBuyAtPct), lb = num(w.loopBestKoin), lm = num(w.loopMinKoin);
+    if (vb != null && va != null) parts.push(`Best VHP gap seen: ${vb.toFixed(2)}% (buys at ${va}%+).`);
+    if (lb != null && lm != null) parts.push(`Best KOIN loop seen: ${lb > 0 ? '+' + lb.toFixed(4) + ' KOIN' : 'none paying'} (needs +${lm} KOIN).`);
+    const hit = (vb != null && va != null && vb >= va) || (lb != null && lm != null && lb >= lm);
+    parts.push(hit ? 'A gap reached its trigger, so it traded or tried to (see the trades below).' : 'Nothing paid enough to trade, so it waited. That is normal when prices are not moving.');
+    return parts.join(' ');
+  }
+  function renderWatch(w) {
+    const el = $('watchNote'); if (!el) return;
+    const t = w ? watchText(w) : '';
+    el.textContent = t; el.hidden = !t;
   }
   // Which code the bot runs (the commit update-bot.bat installed). Only a 40-hex commit id is ever put in a link.
   function renderVersion(v) {
