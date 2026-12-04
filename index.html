@@ -100,13 +100,13 @@ input[type=range]{width:100%;accent-color:var(--up)}
 .addrS{font-family:ui-monospace,Menlo,monospace;font-size:11px}
 </style>
 <link rel="stylesheet" href="css/theme.css?v=202611301000">
-<link rel="stylesheet" href="css/app.css?v=202612040140">
+<link rel="stylesheet" href="css/app.css?v=202612040530">
 </head>
 <body>
 <script src="js/views.js?v=202612040120"></script>
-<script src="js/site-nav.js?v=202612040120"></script>
+<script src="js/site-nav.js?v=202612040530"></script>
 <script src="js/welcome.js?v=202612031720"></script>
-<script src="js/app.js?v=202612040140"></script>
+<script src="js/app.js?v=202612040530"></script>
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <div class="top">
 <header>
@@ -256,10 +256,17 @@ input[type=range]{width:100%;accent-color:var(--up)}
         <p class="status" style="margin:6px 0">After "Announce upgrade", Claude gives you a file made by deploy.js (for example upgrade-tx.json). This button checks it, your owner wallet signs it in Kondor and pays its mana, and the page sends it.</p>
         <button class="btn wide" id="upSend" type="button">Send prepared upgrade</button>
         <input type="file" id="upFile" accept=".json,application/json" hidden>
-        <h3 class="sub">Baskets contract (one time)</h3>
+        <div id="bkSetup">
+          <h3 class="sub">Baskets contract (one time)</h3>
         <p class="status" style="margin:0 0 6px">Claude gives you a file made by contracts/baskets/deploy.js (baskets-deploy-tx.json). This button checks it, your owner wallet signs it in Kondor and pays its mana, and the page sends it.</p>
         <button class="btn wide" id="bkSend" type="button">Send prepared Baskets setup</button>
         <input type="file" id="bkFile" accept=".json,application/json" hidden>
+        </div>
+        <div id="bkOwner" hidden>
+          <h3 class="sub">Sponsored Basket requests</h3>
+          <p class="status" id="bkOwnerNow" style="margin:0 0 6px"></p>
+          <div class="scroll"><table><tbody id="bkWaitBody"></tbody></table></div>
+        </div>
         <div id="hoBox" hidden>
           <h3 class="sub">Move the owner role to another wallet</h3>
           <p class="status" id="hoNow" style="margin:0 0 6px"></p>
@@ -283,7 +290,14 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <section class="sec" id="rebalance">
   <div class="secHead"><h2>Rebalance</h2><p>Put one token into up to 10 tokens at the mix you choose, in one go. Small leftovers to tidy up? <a href="#dust">Sweep dust</a> below. Pick a Basket or set your own percentages. Every swap is priced after the ones before it, at the best route across KoinDX and A Few Pools, and has its own minimum.</p></div>
   <div class="panel rbPanel">
+    <div class="rbBrowse">
+      <div class="rbTabs" id="rbTabs" role="group" aria-label="Which Baskets"><button type="button" data-tab="all" aria-pressed="true">All</button><button type="button" data-tab="ours">Ours</button><button type="button" data-tab="sponsored">Sponsored</button><button type="button" data-tab="mine">Mine</button></div>
+      <input id="rbQ" type="search" maxlength="40" placeholder="Search a name or token" aria-label="Search Baskets" autocomplete="off" spellcheck="false">
+      <select id="rbTokF" aria-label="Only Baskets holding this token"><option value="">Any token</option></select>
+      <select id="rbSortF" aria-label="Sort Baskets"><option value="default">Our order</option><option value="newest">Newest</option><option value="timeLeft">Most time left</option><option value="fewest">Fewest tokens</option><option value="share">Biggest share of that token</option></select>
+    </div>
     <div class="rbBaskets" id="rbBaskets" role="group" aria-label="Baskets"></div>
+    <button type="button" class="btn" id="rbMoreB" hidden>Show more</button>
     <div class="rbGrid">
       <div>
         <div class="field"><label for="rbIn">You start with</label>
@@ -292,7 +306,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
         <div class="rbHead"><b>Your targets</b><span id="rbTotal" class="rbTotal"></span></div>
         <div id="rbRows"></div>
         <div class="rbBtns"><button type="button" class="btn" id="rbAdd">+ Add token</button><button type="button" class="btn" id="rbEven">Split evenly</button><button type="button" class="btn" id="rbRest" title="Locked targets keep their %; the rest is shared evenly">Balance the rest</button></div>
-        <div class="rbBtns"><input id="rbName" class="rbName" maxlength="40" placeholder="Name this mix" aria-label="Name for your Basket" autocomplete="off"><button type="button" class="btn" id="rbSave">Save as my Basket</button><button type="button" class="btn" id="rbShare">Copy share link</button></div>
+        <div class="rbBtns"><input id="rbName" class="rbName" maxlength="40" placeholder="Name this mix" aria-label="Name for your Basket" autocomplete="off"><button type="button" class="btn" id="rbSave">Save as my Basket</button><button type="button" class="btn" id="bkSaveW" hidden title="Saved on chain: it follows your wallet to any device. Uses a little mana, no fee.">Save to my wallet</button><button type="button" class="btn" id="rbShare">Copy share link</button></div>
         <div class="rbBtns"><input id="rbAddr" class="rbName" placeholder="Or paste a token address (1…)" aria-label="Token address to add as a target" autocomplete="off" spellcheck="false"><button type="button" class="btn" id="rbAddrGo">Add address</button></div>
         <p class="status small" id="rbNote" aria-live="polite"></p>
       </div>
@@ -305,6 +319,13 @@ input[type=range]{width:100%;accent-color:var(--up)}
       </div>
     </div>
     <div class="scroll rbPlan" id="rbPlan"></div>
+    <div class="bkSponsor" id="bkSponsor" hidden>
+      <h3 class="sub">Sponsor this mix</h3>
+      <p class="status small">Show the mix above (with its name) in the Sponsored Baskets for everyone. A Few Pools checks every request first: if it is refused, or you withdraw it while it waits, the weekly price comes back. The request fee is kept.</p>
+      <div class="inrow"><select id="bkWeeks" aria-label="How long"><option value="1">1 week</option><option value="2">2 weeks</option><option value="4">4 weeks</option></select><button type="button" class="btn" id="bkGo">Sponsor this mix</button></div>
+      <p class="status small" id="bkCost" aria-live="polite"></p>
+      <div class="scroll" id="bkMine"></div>
+    </div>
     <div class="rbDriftW"><button type="button" class="btn" id="rbDriftBtn">Compare with my wallet</button><div class="scroll" id="rbDrift"></div></div>
     <p class="status small">Baskets are simple starting points, not advice. The slippage limit is the one under the swap box. Koinos has no gas fee; each transaction uses mana from the KOIN you hold, which refills over about 5 days.</p>
   </div>
@@ -381,17 +402,18 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/abi.js?v=202611301000"></script>
 <script src="js/poolabi.js?v=202612031800"></script>
 <script src="js/loopcore.js?v=1"></script>
-<script src="js/pools-config.js?v=202612011300"></script>
+<script src="js/pools-config.js?v=202612040500"></script>
 <script src="js/terms-gate.js?v=202612040005"></script>
 <script src="js/rpc-failover.js?v=202612021930"></script>
 <script src="js/pool-discovery.js?v=202612030500"></script>
 <script src="js/prepared-upload.js?v=202612040130"></script>
 <script src="js/basketsabi.js?v=202612040130"></script>
 <script src="js/koinprice.js?v=202612031700"></script>
-<script src="js/pools.js?v=202612040300"></script>
+<script src="js/pools.js?v=202612040530"></script>
 <script src="js/token-safety.js?v=202612031711"></script>
 <script src="js/swap.js?v=202612040300"></script>
-<script src="js/rebalance.js?v=202612040300"></script>
+<script src="js/rebalance.js?v=202612040500"></script>
+<script src="js/baskets.js?v=202612040500"></script>
 <script src="js/dust.js?v=202612040100"></script>
 <script src="js/official-tokens.js?v=202612040005"></script>
 <script src="js/eth-abi.js?v=202611301800"></script>
