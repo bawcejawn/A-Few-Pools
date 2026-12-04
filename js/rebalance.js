@@ -489,7 +489,7 @@
     if (shared) { ROWS = shared; paintRows(); schedule(); say('Mix from a shared link. Check it, then enter your amount. Nothing is sent until you confirm.'); }
     else if (!SHOP && bk && KEY_OK.test(bk)) {
       WANT = bk; wanted();
-      if (WANT) { say('Loading the Basket you picked…'); setTimeout(() => { if (WANT) { WANT = null; say('That Basket is not shown any more (its weeks may have ended). Pick another one above.'); } }, 30000); }
+      if (WANT) { say('Loading the Basket you picked…'); setTimeout(() => { if (WANT) { WANT = null; if (!ROWS.length) useBasket('balanced'); say('That Basket is not shown any more (its weeks may have ended), so the Balanced Basket is filled in instead. Pick another one above if you like.'); } }, 30000); }
     }
     else if (!SHOP) useBasket('balanced');
   }
