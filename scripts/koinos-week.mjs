@@ -35,7 +35,25 @@ export function pbAll(buf) {
 const str = v => (v ? Buffer.from(v).toString('utf8') : '');
 const clean = (s, n) => String(s || '').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim().slice(0, n);
 
-export function emptyState() { return { v: 1, cursor: 0, cursorAt: null, days: {}, uploads: [], system: [], fund: null, labels: {} }; }
+export function emptyState() { return { v: 1, cursor: 0, cursorAt: null, days: {}, uploads: [], system: [], fund: null, labels: {}, info: {} }; }
+// known labels come as 'name' or {l, src} (src: ours | official | koindx | fund)
+const kn = v => (typeof v === 'string' ? { l: v, src: '' } : { l: String((v && v.l) || ''), src: String((v && v.src) || '') });
+
+// What a contract offers, from its current ABI: its function names (read-only or not) and whether it looks like a token.
+const NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,47}$/;
+export function contractInfo(meta) {
+  let a; try { a = JSON.parse((meta && meta.abi) || '{}'); } catch (e) { return null; }
+  const ms = Object.entries((a && a.methods) || {}).filter(([n]) => NAME_RE.test(n));
+  if (!ms.length) return null;
+  const ro = m => !!(m && (m['read-only'] || m.read_only));
+  const names = new Set(ms.map(([n]) => n));
+  return {
+    pkg: abiPackage(meta),
+    token: ['transfer', 'balance_of', 'symbol'].every(n => names.has(n)),
+    n: ms.length,
+    methods: ms.slice(0, 40).map(([n, m]) => ({ n, ro: ro(m) })),
+  };
+}
 
 // Add a batch of blocks (node JSON) to the state. Pure: no network.
 export function foldBlocks(state, items) {
@@ -56,7 +74,9 @@ export function foldBlocks(state, items) {
           const c = op.call_contract.contract_id; if (c) d.calls[c] = (d.calls[c] || 0) + 1;
         } else if (op.upload_contract) {
           const u = op.upload_contract;
-          if (u.contract_id && !state.uploads.some(x => x.tx === t.id && x.id === u.contract_id)) state.uploads.push({ at: new Date(ts).toISOString(), h, tx: t.id, id: u.contract_id, kind: null, abi: !!u.abi });
+          // flags: the contract approves its own calls / transactions / code uploads (then whoever controls it can upgrade it)
+          const flags = { call: !!u.authorizes_call_contract, tx: !!u.authorizes_transaction_application, up: !!u.authorizes_upload_contract };
+          if (u.contract_id && !state.uploads.some(x => x.tx === t.id && x.id === u.contract_id)) state.uploads.push({ at: new Date(ts).toISOString(), h, tx: t.id, id: u.contract_id, kind: null, abi: !!u.abi, flags });
         } else if (op.set_system_call || op.set_system_contract) {
           const s = op.set_system_call ? { op: 'set_system_call', call: op.set_system_call.call_id ?? null, target: (op.set_system_call.target && op.set_system_call.target.system_call_bundle && op.set_system_call.target.system_call_bundle.contract_id) || null }
             : { op: 'set_system_contract', target: op.set_system_contract.contract_id || null, on: !!op.set_system_contract.system_contract };
@@ -122,7 +142,7 @@ export function abiPackage(meta) {
 }
 // A short name for a contract: our list first, then the Koinos name service, the token symbol, then the ABI's app name.
 async function label(rpc, state, known, id, now, left = () => true) {
-  if (known[id]) return known[id];
+  if (known[id]) return kn(known[id]).l;
   const c = state.labels[id];
   if (c && (c.l || Date.parse(c.at) > now - DAY)) return c.l; // a blank is retried the next day
   let l = '', kind = '';
@@ -199,6 +219,18 @@ export async function updateKoinosWeek({ rpc, state, known = {}, now = Date.now(
   const want = new Set([...state.uploads.map(u => u.id), ...state.system.map(s => s.target).filter(Boolean), ...Object.keys(tally).sort((a, b) => tally[b] - tally[a]).slice(0, 20)]);
   let looked = 0;
   for (const id of want) { if (looked++ >= 60 || !left()) break; try { await label(rpc, state, known, id, now, left); } catch (e) { /* label() swallows misses; a throw here is unexpected */ } }
-  for (const [id, l] of Object.entries(known)) if (want.has(id)) state.labels[id] = { l, kind: 'known', at: new Date(now).toISOString() };
+  for (const [id, v] of Object.entries(known)) if (want.has(id)) { const k = kn(v); state.labels[id] = { l: k.l, kind: 'known', src: k.src, at: new Date(now).toISOString() }; }
+  // what each uploaded contract offers (read again after a new upload, since the code changed)
+  state.info ||= {};
+  for (const id of [...new Set(state.uploads.map(u => u.id))]) {
+    if (!left()) break;
+    const last = state.uploads.filter(u => u.id === id).reduce((m, u) => Math.max(m, +u.h || 0), 0);
+    const have = state.info[id];
+    if (have && have.h >= last) continue;
+    try { state.info[id] = { ...(contractInfo(((await rpc('contract_meta_store.get_contract_meta', { contract_id: id })) || {}).meta) || { n: 0, methods: [] }), h: last, at: new Date(now).toISOString() }; }
+    catch (e) { /* try again next run */ }
+  }
+  const upIds = new Set(state.uploads.map(u => u.id));
+  for (const id of Object.keys(state.info)) if (!upIds.has(id)) delete state.info[id];
   return prune(state, now);
 }

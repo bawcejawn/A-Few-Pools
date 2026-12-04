@@ -115,7 +115,7 @@ test('updateKoinosWeek: reads every block once, sorts uploads, drops reverted on
   assert.deepStrictEqual([st.fund.projects[0].title, st.fund.projects[0].koinMonth, st.fund.projects[0].status, st.fund.projects[0].votes], ['Proposal 1', 35000, 'active', 5]);
   assert.strictEqual(new Date(st.fund.projects[0].start).toISOString().slice(0, 10), '2026-10-15', 'Fund dates are ms');
   assert.strictEqual(new Date(st.fund.projects[0].end).toISOString().slice(0, 10), '2027-01-15');
-  assert.deepStrictEqual(st.labels[C2], { l: 'A Few Pools pool', kind: 'known', at: new Date(now).toISOString() });
+  assert.deepStrictEqual(st.labels[C2], { l: 'A Few Pools pool', kind: 'known', src: '', at: new Date(now).toISOString() });
   assert.deepStrictEqual([st.labels[C3].l, st.labels[C3].kind], ['chat_groups', 'app']);
   // next day: one more proposal shows up -> only that one is new
   const node2 = fakeNode({ lib: 2600, fundTotal: 3 });
@@ -175,14 +175,33 @@ test('a blank contract name is retried the next day, never cached when time ran 
   const rpc = async (m, p) => { if (m === 'contract_meta_store.get_contract_meta') { if (p.contract_id === C3) metaCalls++; return { meta: { abi: '{}' } }; } return node.rpc(m, p); };
   let st = K.emptyState(); st.cursor = 1000;
   st = await K.updateKoinosWeek({ rpc, state: st, now: T0 });
-  assert.deepStrictEqual([st.labels[C3].l, metaCalls], ['', 1]);
+  assert.deepStrictEqual([st.labels[C3].l, metaCalls], ['', 2], 'one call for the name, one for the contract card');
   st = await K.updateKoinosWeek({ rpc, state: st, now: T0 + 3600e3 });
-  assert.strictEqual(metaCalls, 1, 'not asked again within a day');
+  assert.strictEqual(metaCalls, 2, 'not asked again within a day');
   st = await K.updateKoinosWeek({ rpc, state: st, now: T0 + 25 * 3600e3 });
-  assert.strictEqual(metaCalls, 2, 'asked again the next day');
+  assert.strictEqual(metaCalls, 3, 'the name is asked again the next day (the card only after a new upload)');
   const st2 = K.emptyState(); st2.cursor = 1000;
   const out = await K.updateKoinosWeek({ rpc: fakeNode({ lib: 1100, uploads: { 1050: { id: C3, tx: 'up3' } }, slowReadMs: 30 }).rpc, state: st2, now: T0, budgetMs: 100 });
   assert.ok(!(C3 in out.labels) || out.labels[C3].l, 'no blank cached after running out of time');
+});
+
+test('contract cards: upload flags, what each uploaded contract offers, and where a known name came from', async () => {
+  const K = await load();
+  const s0 = K.emptyState();
+  K.foldBlocks(s0, [blk(10, T0, [{ id: 'u', header: { payer: 'w' }, operations: [{ upload_contract: { contract_id: C3, authorizes_upload_contract: true } }] }])]);
+  assert.deepStrictEqual(s0.uploads[0].flags, { call: false, tx: false, up: true });
+  const abi = JSON.stringify({ methods: { transfer: { argument: 'tok.a', 'read-only': false }, balance_of: { argument: 'tok.b', 'read-only': true }, symbol: { argument: 'tok.c', read_only: true }, 'bad name': {} } });
+  assert.deepStrictEqual(K.contractInfo({ abi }), { pkg: 'tok', token: true, n: 3, methods: [{ n: 'transfer', ro: false }, { n: 'balance_of', ro: true }, { n: 'symbol', ro: true }] });
+  assert.strictEqual(K.contractInfo({ abi: 'nope' }), null);
+  const node = fakeNode({ lib: 1100, uploads: { 1050: { id: C3, tx: 'up3' }, 1060: { id: C2, tx: 'up2' } } });
+  let st = K.emptyState(); st.cursor = 1000;
+  st = await K.updateKoinosWeek({ rpc: node.rpc, state: st, known: { [C2]: { l: 'A Few Pools pool', src: 'ours' } }, now: T0 });
+  assert.strictEqual(st.labels[C2].src, 'ours');
+  assert.strictEqual(st.info[C3].pkg, 'chat_groups');
+  assert.ok(st.info[C2], 'every uploaded contract gets its card data');
+  st.uploads = st.uploads.filter(u => u.id === C3);
+  st = await K.updateKoinosWeek({ rpc: fakeNode({ lib: 1110 }).rpc, state: st, now: T0 + 1000 });
+  assert.ok(!st.info[C2], 'card data dropped with its uploads');
 });
 
 test('wired into the existing daily job only (no new workflow), read-only node calls', () => {

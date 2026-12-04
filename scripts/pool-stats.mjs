@@ -188,12 +188,12 @@ try {
   const { updateKoinosWeek, FUND } = await import('./koinos-week.mjs');
   const file = path.join(DIR, 'koinos-week.json');
   let prev = null; try { prev = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { /* first run */ }
-  const known = { [FUND]: 'Koinos Fund' };
-  for (const p of kp) known[p.id] = `KoinDX ${p.s0 === 'koin' ? 'KOIN' : p.s0}/${p.s1 === 'koin' ? 'KOIN' : p.s1} pool`;
+  const known = { [FUND]: { l: 'Koinos Fund', src: 'fund' } };
+  for (const p of kp) known[p.id] = { l: `KoinDX ${p.s0 === 'koin' ? 'KOIN' : p.s0}/${p.s1 === 'koin' ? 'KOIN' : p.s1} pool`, src: 'koindx' };
   const off = fs.readFileSync('js/official-tokens.js', 'utf8');
-  for (const m of off.matchAll(/\{ sym: '([^']+)', name: '[^']*', id: '([1-9A-HJ-NP-Za-km-z]{25,35})'/g)) known[m[2]] = m[1];
-  for (const m of off.matchAll(/\{ net: 'koinos', name: '([^']+)', id: '([^']+)'/g)) known[m[2]] = m[1];
-  if (CONTRACT) known[CONTRACT] = 'A Few Pools pool';
+  for (const m of off.matchAll(/\{ sym: '([^']+)', name: '[^']*', id: '([1-9A-HJ-NP-Za-km-z]{25,35})'/g)) known[m[2]] = { l: m[1], src: 'official' };
+  for (const m of off.matchAll(/\{ net: 'koinos', name: '([^']+)', id: '([^']+)'/g)) known[m[2]] = { l: m[1], src: 'official' };
+  if (CONTRACT) known[CONTRACT] = { l: 'A Few Pools pool', src: 'ours' };
   const week = await updateKoinosWeek({ rpc, state: prev, known, log: console.log });
   fs.writeFileSync(file, JSON.stringify(week) + '\n');
 } catch (e) { console.log('koinos week skipped: ' + e.message); }
