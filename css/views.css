@@ -63,3 +63,15 @@ html[data-view=baskets] #rebalance>.secHead,html[data-view=baskets] #rebalance .
 .bkIntro .rbBtns a.btn{text-decoration:none}
 .rbBaskets .bkBuy{display:none}
 html[data-view=baskets] .rbBaskets .bkBuy{display:block;color:#3ecf8e;font-weight:600;margin-top:2px}
+/* Roadmap page (roadmap.html) */
+.rm h2{margin:0 0 6px}.rm p,.rm li{font-size:17px;line-height:1.6}.rm>.panel>p{color:var(--mute,#c0c5d1);margin:0 0 12px}
+.rm h3{font-size:19px;margin:20px 0 6px}
+.rmDone{list-style:none;padding:0;margin:0}
+.rmDone li{position:relative;padding:4px 0 4px 28px}
+.rmDone li::before{content:"\2713";position:absolute;left:4px;top:4px;color:#3ecf8e;font-weight:700}
+.rmNext{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:10px}
+.rmNext li{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border:1px solid var(--line,#252a37);border-radius:10px;background:#11141b}
+.rmNext li b{display:block;font-size:17px;margin-bottom:2px}
+.rmTag{flex:none;font-size:14px;font-weight:600;padding:3px 10px;border-radius:999px;border:1px solid;white-space:nowrap;margin-top:2px}
+.rmTag.now{color:#3ecf8e;border-color:#2b6b4f;background:#13211b}.rmTag.plan{color:#8fb4ff;border-color:#3a4f7a;background:#151c2c}.rmTag.maybe{color:var(--mute,#c0c5d1);border-color:#3a4050;background:#171a22}
+@media(max-width:560px){.rmNext li{flex-direction:column;gap:6px}}

@@ -23,6 +23,8 @@ window.AFP_I18N.es = {
     'Bot': 'Bot',
     'This week': 'Esta semana',
     'Learn': 'Aprende',
+    'Roadmap': 'Hoja de ruta',
+    'What we have built and what is coming next': 'Lo que ya hemos construido y lo que viene',
     'Terms': 'Términos',
     'Owner': 'Dueño',
     'Site': 'Sitio',

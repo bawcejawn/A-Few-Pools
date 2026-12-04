@@ -69,6 +69,7 @@
     ['explorer.html', 'Explorer', 'Look up any address: balances and history', I.search],
     ['./#lookup', 'Check an address', 'Any wallet\'s liquidity in our pools, no wallet needed', I.liquidity],
     ['learn.html', 'Learn', 'KOIN, VHP, mana and pools, explained simply', I.book],
+    ['roadmap.html', 'Roadmap', 'What we have built and what is coming next', I.route],
     ['swap-box.html', 'Swap box for your site', 'Put a KOIN swap box on your own website', I.trade],
     ['terms.html', 'Terms', 'Terms of use and risks', I.doc],
     // shown only while the owner wallet is connected (html[data-owner], set by js/site-nav.js)

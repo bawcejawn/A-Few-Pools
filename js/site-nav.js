@@ -17,6 +17,7 @@
     ['tokens.html', 'Tokens', 'Official tokens: check an address before you trade'],
     ['explorer.html', 'Explorer', 'Look up any address: balances and history'],
     ['learn.html', 'Learn', 'KOIN, VHP, mana and pools, explained simply'],
+    ['roadmap.html', 'Roadmap', 'What we have built and what is coming next'],
     ['swap-box.html', 'Swap box for your site', 'Put a KOIN swap box on your own website'],
     ['terms.html', 'Terms', 'Terms of use and risks'],
   ];
