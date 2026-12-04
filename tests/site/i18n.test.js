@@ -123,7 +123,7 @@ test('the translator works on a page: text, attributes, patterns, links, skips',
   try {
     const page = await browser.newPage();
     const html = `<!doctype html><html><head><title>Learn: KOIN, VHP, mana and pools · A Few Pools</title></head><body>
-      <script>${read('js/i18n-es.js')}</script><script>localStorage.setItem('afp.lang','es')</script><script>${read('js/i18n.js')}</script>
+      <script>${read('js/i18n-es.js')}</script><script>localStorage.setItem('afp.langReview','es')</script><script>${read('js/i18n.js')}</script>
       <h2 id="a">What is mana?</h2><input id="b" placeholder="Koinos address to check"><span id="c">Balance: 12.5 KOIN</span>
       <ol><li data-i18n="wel.1">${ES.html['wel.1'].en}</li></ol>
       <div data-i18n-skip><b id="d">Swap</b></div><div translate="no"><b id="e">Swap</b></div><b id="f">1AWBx 12.3</b>
@@ -145,5 +145,27 @@ test('the translator works on a page: text, attributes, patterns, links, skips',
     assert.equal(r.d, 'Swap'); assert.equal(r.e, 'Swap'); assert.equal(r.f, '1AWBx 12.3');
     assert.equal(r.g, 'Buscando el mejor precio…');
     assert.equal(r.hidden, false);
+  } finally { await browser.close(); }
+});
+
+test('Spanish is dark while in review: only the ?lang=es link turns it on, and it carries to the next page', async t => {
+  let chromium; try { ({ chromium } = require('playwright')); } catch (e) { return t.skip('Playwright is not installed here'); }
+  const browser = await chromium.launch().catch(() => null); if (!browser) return t.skip('no browser to run in');
+  try {
+    // a visitor whose browser is set to Spanish, and who once picked Spanish on the old public picker
+    const ctx = await browser.newContext({ locale: 'es-ES' });
+    const page = await ctx.newPage();
+    const html = `<!doctype html><html><head><title>t</title></head><body>
+      <script>${read('js/i18n-es.js')}</script><script>${read('js/i18n.js')}</script><h2 id="a">What is mana?</h2></body></html>`;
+    await page.route(/^https:\/\/afp\.test\//, r => r.fulfill({ contentType: 'text/html; charset=utf-8', body: html }));
+    const state = async url => { await page.goto(url); await page.waitForTimeout(100); return page.evaluate(() => ({ lang: window.AFP_LANG, picker: !!window.AFP_LANGS, a: document.getElementById('a').textContent })); };
+    await page.goto('https://afp.test/x'); await page.evaluate(() => localStorage.setItem('afp.lang', 'es'));
+    assert.deepEqual(await state('https://afp.test/learn.html'), { lang: 'en', picker: false, a: 'What is mana?' });
+    assert.deepEqual(await state('https://afp.test/?lang=es'), { lang: 'es', picker: true, a: '¿Qué es el maná?' });
+    assert.deepEqual(await state('https://afp.test/learn.html'), { lang: 'es', picker: true, a: '¿Qué es el maná?' });
+    // the reviewer switches back to English from a page opened with the link: the link must not switch it back
+    await page.goto('https://afp.test/learn.html?lang=es');
+    await Promise.all([page.waitForURL('https://afp.test/learn.html'), page.evaluate(() => window.AFP_setLang('en'))]);
+    assert.deepEqual(await state('https://afp.test/learn.html'), { lang: 'en', picker: false, a: 'What is mana?' });
   } finally { await browser.close(); }
 });
