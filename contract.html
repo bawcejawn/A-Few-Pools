@@ -2,13 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https://api.koinos.io https://api.koinosblocks.com https://raw.githubusercontent.com; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'; upgrade-insecure-requests">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https://api.koinos.io https://api.koinosblocks.com https://raw.githubusercontent.com; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'; upgrade-insecure-requests">
 <link rel="icon" type="image/svg+xml" href="img/favicon.svg">
 <link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
 <meta name="theme-color" content="#0c0e13">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Koinos contract viewer · A Few Pools</title>
-<meta name="description" content="See what any Koinos contract does, in plain words: its functions, safe read-only look-ups and its recent activity. Read-only, straight from the chain.">
+<meta name="description" content="See what any Koinos contract does, in plain words: its functions, free read-only look-ups and its recent activity, straight from the chain.">
 <link rel="canonical" href="https://afewpools.com/contract.html">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
@@ -20,14 +20,14 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="A Few Pools">
 <meta property="og:title" content="Koinos contract viewer · A Few Pools">
-<meta property="og:description" content="See what any Koinos contract does, in plain words: its functions, safe read-only look-ups and its recent activity. Read-only, straight from the chain.">
+<meta property="og:description" content="See what any Koinos contract does, in plain words: its functions, free read-only look-ups and its recent activity, straight from the chain.">
 <meta property="og:url" content="https://afewpools.com/contract.html">
 <meta property="og:image" content="https://afewpools.com/img/social-card.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Koinos contract viewer · A Few Pools">
-<meta name="twitter:description" content="See what any Koinos contract does, in plain words: its functions, safe read-only look-ups and its recent activity. Read-only, straight from the chain.">
+<meta name="twitter:description" content="See what any Koinos contract does, in plain words: its functions, free read-only look-ups and its recent activity, straight from the chain.">
 <meta name="twitter:image" content="https://afewpools.com/img/social-card.png">
 <link rel="stylesheet" href="css/base.css?v=202612021839">
 <style>
@@ -51,7 +51,7 @@
 <script src="js/site-nav.js?v=202612040120"></script>
 <script src="js/app.js?v=202612040140"></script>
 <div class="top"><header>
-  <h1>Contract viewer<small>What a Koinos contract does, in plain words. Read-only: nothing here can sign or move funds.</small></h1>
+  <h1>Contract viewer<small>What a Koinos contract does, in plain words. It only reads the chain and never asks for a signature.</small></h1>
 </header></div>
 
 <section class="sec"><div class="panel">
@@ -66,8 +66,7 @@
 <section class="sec"><div class="secHead"><h2>What's been going on</h2><p>Its last 25 transactions: who did what, and what the contract reported back (its events).</p></div>
 <div class="panel"><div class="scroll"><table class="cvT cvA noCards"><thead><tr><th>When</th><th>What happened</th><th>Contract reported</th></tr></thead><tbody id="cvAct"><tr><td colspan="3" class="mute">Loading…</td></tr></tbody></table></div></div></section>
 
-<script src="vendor/koilib-9.4.1.min.js"></script>
 <script src="js/market-note.js?v=202612040458"></script>
-<script src="js/contract-view.js?v=202612040458"></script>
+<script src="js/contract-view.js?v=202612041530"></script>
 </body>
 </html>

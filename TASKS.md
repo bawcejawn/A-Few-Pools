@@ -35,6 +35,7 @@ Lane tags say which chat/lane should do it: [COORD] coordinator, [SEC] security 
 - Phase 2 (RED): F13 remove liquidity to one token, F7 rebalance engine, F6 pay-me links. Phase 3 after v3: F8 dust swap, F3 Base tab, F2 swap box.
 
 ## Ideas (anything noticed mid-task goes here; not yet approved work)
+- [ ] js/wallet.js:25 clamp the stored kc-settings slippage to a sane range (RED; noticed in the contract-viewer review 2026-12-04).
 - (max-exact review) js/pools.js first-deposit fill `fix = (x, d) => x.toFixed(d).replace(/\.?0+$/, '')` turns "100" into "1" when d = 0 and uses exponents past 1e21. All pool tokens have 8 decimals today, so no live effect. Use exact raw math (YELLOW).
 - lockout-test on mainnet (3 Dec 2026): the pool-paid test transaction was refused with "insufficient rc" (the node's mana check, before the authority check), so the behaviour check proved nothing there; find a mainnet-valid way (e.g. an rc_limit/mana read the node accepts) so it reaches the authority check. Also: rpc-failover should treat a node's "rpc failed, context deadline exceeded" JSON error as a node failure for reads.
 - (site speed, 2026-12-03) Older than today but the biggest remaining load: the home-page chart re-reads our pool's last 500 history entries (~600 KB compressed, plus transaction/block lookups) every minute (js/pools-insights.js, 60 s cache). Same keep-and-read-only-new approach as js/bottrades.js would cut it. Also the KOIN price now reads two pools every 20 s (4 small calls instead of 2): fine, but could be cached for a minute.
