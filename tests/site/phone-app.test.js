@@ -50,3 +50,9 @@ test('pool buttons only put pool-config tokens into the swap', () => {
   const s = read('js/swap.js');
   assert.match(s, /window\.AFPSwapSetPair = \(symA, symB\) => \{\s*const T = window\.AFP && A\(\)\.T/);
 });
+
+test('Rebalance is in the phone menu (More), marked current on the Rebalance view', () => {
+  const a = fs.readFileSync(path.join(__dirname, '..', '..', 'js', 'app.js'), 'utf8');
+  assert.match(a, /\['rebalance\.html', 'Rebalance', 'One token into a Basket of up to 10', I\.rebalance\]/);
+  assert.match(a, /h === 'rebalance\.html' && window\.AFP_VIEW === 'rebalance'/);
+});

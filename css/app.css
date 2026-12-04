@@ -194,8 +194,9 @@ html.appStandalone nav.siteNav{padding-top:calc(10px + env(safe-area-inset-top))
 .safety ul{margin:0;padding-left:18px}.safety li{margin:2px 0}
 
 /* first-visit steps (js/welcome.js) */
-.welHead{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
-.welHead h2{margin:0;font-size:18px}
-.welX{background:none;border:0;color:var(--mute);text-decoration:underline;cursor:pointer;font:inherit;font-size:13px}
+.welHead{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.welHead h2{margin:0;font-size:18px;flex:1}
+.welX{flex:none;width:40px;height:40px;margin:-6px -6px 0 0;display:grid;place-items:center;background:none;border:1px solid var(--line);border-radius:50%;color:var(--ink);cursor:pointer;font:inherit;font-size:22px;line-height:1}
+.welX:hover,.welX:focus-visible{background:rgba(127,127,127,.15)}
 .welSteps{margin:10px 0 0;padding-left:20px;line-height:1.5}.welSteps li{margin:6px 0}
 .welSteps .btn{display:inline-block;margin:4px 6px 4px 0;padding:6px 14px;text-decoration:none}

@@ -100,13 +100,13 @@ input[type=range]{width:100%;accent-color:var(--up)}
 .addrS{font-family:ui-monospace,Menlo,monospace;font-size:11px}
 </style>
 <link rel="stylesheet" href="css/theme.css?v=202611301000">
-<link rel="stylesheet" href="css/app.css?v=202612031720">
+<link rel="stylesheet" href="css/app.css?v=202612040140">
 </head>
 <body>
 <script src="js/views.js?v=202612040120"></script>
 <script src="js/site-nav.js?v=202612040120"></script>
 <script src="js/welcome.js?v=202612031720"></script>
-<script src="js/app.js?v=202612040120"></script>
+<script src="js/app.js?v=202612040140"></script>
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <div class="top">
 <header>
@@ -130,11 +130,11 @@ input[type=range]{width:100%;accent-color:var(--up)}
 
 <section class="sec welcome" id="welcome" hidden>
   <div class="panel">
-    <div class="welHead"><h2>New to Koinos? Your first swap in 3 steps</h2><button type="button" class="welX" id="welX" aria-label="Hide these steps">Got it, hide this</button></div>
+    <div class="welHead"><h2>New to Koinos? Your first swap in 3 steps</h2><button type="button" class="welX" id="welX" aria-label="Close these steps" title="Close">&times;</button></div>
     <ol class="welSteps">
       <li><b>Get a Koinos wallet.</b> On a computer, install <a href="https://github.com/joticajulian/kondor" target="_blank" rel="noopener">Kondor</a> (use the link on its official page; copies with similar names exist). On a phone, tap <b>Connect wallet</b> above to see the phone options.</li>
       <li><b>Get a little KOIN.</b> The <a href="route.html">Best route</a> page finds the cheapest way from cash, ETH, USDT or USDC. Keep some KOIN unspent: Koinos has no gas fees, it uses your KOIN's “mana” instead, which refills by itself.</li>
-      <li><b>Try a small swap.</b> <a class="btn primary" id="welTry" href="./?from=19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK&amp;to=12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh&amp;amount=10">Swap 10 KOIN to vUSDT</a> You see every fee and the minimum you get before you sign.</li>
+      <li><b>Try a small swap.</b> <a class="btn primary" id="welTry" href="./?from=12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh&amp;to=19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK&amp;amount=10">Swap 10 vUSDT to KOIN</a> You see every fee and the minimum you get before you sign.</li>
     </ol>
   </div>
 </section>
