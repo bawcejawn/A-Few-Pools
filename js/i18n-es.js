@@ -47,6 +47,8 @@ window.AFP_I18N.es = {
     'You get back': 'Recibes de vuelta',
     'To': 'A',
     'Lock': 'Bloqueo',
+    'This pool is still paying rewards. Once you unstake, you stop earning them.': 'Este pool todavía paga recompensas. Cuando retires, dejas de ganarlas.',
+    'You switched wallets while the review box was open. Nothing was sent. Check the list and try again.': 'Cambiaste de billetera con la ventana de revisión abierta. No se envió nada. Revisa la lista e inténtalo de nuevo.',
     'Terms': 'Términos',
     'Owner': 'Dueño',
     'Site': 'Sitio',

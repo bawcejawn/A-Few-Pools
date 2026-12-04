@@ -50,6 +50,7 @@
     const out = new Map();
     for (const r of rows || []) {
       const p = (r && r.lock_params) || {}, it = p.locks_item || {}, id = Number(r && r.lock_id);
+      // getMyTokenLocks lists locks under their receiver and under their token, so the receiver check matters
       if (!Number.isInteger(id) || id < 1 || it.receiver !== address || it.claimed || !pos(it.amount)) continue;
       const t = r.token_info || {}, end = Number(it.endDate || 0), at = Number(p.blocktime || now || Date.now());
       out.set(id, {
@@ -75,7 +76,10 @@
     throw new Error('Unknown action.');
   }
 
-  const core = { STAKING, LOCKS, units, stakeRow, pickStakes, pickLocks, callArgs };
+  // a lock's end date as 2027-03-01 (one word, so the Spanish pattern matches). Its creator picks any uint64, so an
+  // absurd or missing date shows as "?" instead of breaking the page.
+  const day = ms => { const n = Number(ms); return Number.isFinite(n) && n > 0 && n < 8.64e15 ? new Date(n).toISOString().slice(0, 10) : '?'; };
+  const core = { STAKING, LOCKS, units, stakeRow, pickStakes, pickLocks, callArgs, day };
   if (typeof module !== 'undefined' && module.exports) { module.exports = core; return; }
 
   // ---------- page ----------
@@ -118,6 +122,7 @@
     const l = kc().lock;
     const count = Number(((await tries(() => l.functions.getMyTokenLocksCount({ value: address }))).result || {}).value || 0);
     const rows = [];
+    // start is a 1-based position in this wallet's list (checked on mainnet 2026-12-04: start 5 = the 5th lock)
     for (let start = 1; start <= count; start += LOCK_PAGE) {
       const limit = Math.min(LOCK_PAGE, count - start + 1);
       rows.push(...(((await tries(() => l.functions.getMyTokenLocks({ address, start, limit, direction: 0 }))).result || {}).value || []));
@@ -127,7 +132,6 @@
 
   let S = { who: null, stakes: [], locks: [], busy: false }, seq = 0;
   const fmt = (raw, dec) => { const x = units(raw, dec), [w, f = ''] = x.split('.'); return BigInt(w).toLocaleString() + (f ? '.' + f.slice(0, 6) : ''); };
-  const when = ms => new Date(ms).toISOString().slice(0, 10); // 2027-03-01: one word, so the Spanish pattern matches
 
   function render() {
     const note = $('kcNote'), box = $('kcList');
@@ -144,7 +148,7 @@
       <div class="kcBtns">${r.rewards !== '0' ? `<button class="btn primary" type="button" data-kc="claim" data-i="${i}"${off}>Claim</button>` : ''}${r.staked !== '0' ? `<button class="btn" type="button" data-kc="unstake" data-i="${i}"${off}>Unstake</button>` : ''}</div>
     </div>`).join('');
     const locks = S.locks.map((r, i) => `<div class="kcRow">
-      <div class="kcWhat"><b>${esc(r.what || 'Token lock')}</b><span>Locked: ${esc(fmt(r.amount, r.dec))} ${esc(r.sym)}</span><span>${r.ready ? 'Ready to claim' : 'Unlocks ' + esc(when(r.end))}</span></div>
+      <div class="kcWhat"><b>${esc(r.what || 'Token lock')}</b><span>Locked: ${esc(fmt(r.amount, r.dec))} ${esc(r.sym)}</span><span>${r.ready ? 'Ready to claim' : 'Unlocks ' + esc(day(r.end))}</span></div>
       <div class="kcBtns">${r.ready ? `<button class="btn primary" type="button" data-kc="release" data-i="${i}"${off}>Claim</button>` : ''}</div>
     </div>`).join('');
     box.innerHTML = (stakes ? `<h3>Stakes</h3>${stakes}` : '') + (locks ? `<h3>Locks</h3>${locks}` : '');
@@ -164,7 +168,7 @@
       if (my !== seq) return;
       Object.assign(S, { loading: false, err: true });
     }
-    render();
+    try { render(); } catch (e) { console.warn('koincity', e); S.err = true; render(); }
   }
 
   async function act(kind, row) {
@@ -173,10 +177,11 @@
     const lines = kind === 'claim'
       ? { title: 'Claim rewards', rows: [['Pool', row.title], ['You get', fmt(row.rewards, row.rewardDec) + ' ' + row.rewardSym], ['To', A().short(who)]] }
       : kind === 'unstake'
-        ? { title: 'Unstake everything', rows: [['Pool', row.title], ['You get back', fmt(row.staked, row.stakeDec) + ' ' + row.stakeSym], ['To', A().short(who)]] }
+        ? { title: 'Unstake everything', rows: [['Pool', row.title], ['You get back', fmt(row.staked, row.stakeDec) + ' ' + row.stakeSym], ['To', A().short(who)]], warn: row.ended ? '' : 'This pool is still paying rewards. Once you unstake, you stop earning them.' }
         : { title: 'Claim locked tokens', rows: [['Lock', row.what || 'Token lock'], ['You get', fmt(row.amount, row.dec) + ' ' + row.sym], ['To', A().short(who)]] };
-    const ok = await A().review({ title: lines.title, intro: 'This calls KoinCity\'s own contract. The tokens go back to your connected wallet. It uses a little mana, which recharges.', rows: lines.rows });
+    const ok = await A().review({ title: lines.title, warn: lines.warn, intro: 'This calls KoinCity\'s own contract. The tokens go back to your connected wallet. It uses a little mana, which recharges.', rows: lines.rows });
     if (!ok) return;
+    if (A().wallet !== who) throw new Error('You switched wallets while the review box was open. Nothing was sent. Check the list and try again.');
     const k = c.contract === STAKING ? kc().staking : kc().lock;
     const { operation } = await k.functions[c.method](c.args, { onlyOperation: true });
     S.busy = true; render();

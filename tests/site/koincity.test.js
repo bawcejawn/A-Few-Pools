@@ -35,6 +35,15 @@ test('amounts are exact: raw integers to decimals with no rounding', () => {
   for (const bad of [null, undefined, '', '-5', '1e9', '1.5', 'abc']) assert.strictEqual(K.units(bad, 8), '0', String(bad));
 });
 
+test('a lock end date the creator set to nonsense shows "?" instead of breaking the page', () => {
+  assert.strictEqual(K.day(1730358000000), '2024-10-31');
+  for (const bad of ['18446744073709551615', '9e15', 0, '', null, 'x', -5]) assert.strictEqual(K.day(bad), '?', String(bad));
+  const js = src('js/koincity.js');
+  assert.match(js, /'Unlocks ' \+ esc\(day\(r\.end\)\)/);
+  assert.match(js, /if \(A\(\)\.wallet !== who\) throw new Error\('You switched wallets/, 'a wallet switched during the review box sends nothing');
+  assert.ok(js.indexOf("A().wallet !== who") < js.indexOf('A().send(['), 'checked before sending');
+});
+
 test('stakes: only pools where this wallet has something staked or rewards waiting', () => {
   const rows = K.pickStakes([
     entry(48, {}),                                                        // never staked here
