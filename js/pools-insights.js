@@ -150,34 +150,43 @@
     if (!sym(t0) || !sym(t1)) return null;
     return { id, t0, t1, A: 'KOIN', B: sym(t0) === 'KOIN' ? sym(t1) : sym(t0) };
   }
+  // KoinDX pairs only report reserves (sync events): a swap is two syncs in a row where one side went up and the other down
+  function withSwaps(syncs, src) {
+    const rows = []; let prev = null;
+    for (const s of syncs) {
+      if (prev && ((s.ra > prev.ra && s.rb < prev.rb) || (s.ra < prev.ra && s.rb > prev.rb))) {
+        const inA = s.ra > prev.ra;
+        rows.push({ k: 'w', seq: s.seq, id: s.id, t: s.t, tin: inA ? src.t0 : src.t1, tout: inA ? src.t1 : src.t0, ain: inA ? s.ra - prev.ra : s.rb - prev.rb, aout: inA ? prev.rb - s.rb : prev.ra - s.ra });
+      }
+      rows.push(s); prev = s;
+    }
+    return rows;
+  }
+  // one history entry -> chart rows. src: a KoinDX pair (sync rows only) or null for our pool (sync and swap rows)
+  const parseFor = (contract, src, since = 0) => (v, seq) => {
+    const out = [];
+    if (seq < since) return out;
+    for (const e of (v.trx.receipt && v.trx.receipt.events) || []) {
+      if (e.source !== contract) continue;
+      if (src) {
+        if (e.name !== 'core.sync_event') continue;
+        const d = A().pb(A().b64(e.data));
+        out.push({ k: 's', seq, id: v.trx.transaction.id, a: src.t0, b: src.t1, ra: big(d[1]), rb: big(d[2]) });
+      } else if (e.name === 'pool.sync_event') { const d = A().pb(A().b64(e.data)); out.push({ k: 's', seq, id: v.trx.transaction.id, a: ADDR(d[1]), b: ADDR(d[2]), ra: big(d[3]), rb: big(d[4]) }); }
+      else if (e.name === 'pool.swap_event') { const d = A().pb(A().b64(e.data)); out.push({ k: 'w', seq, id: v.trx.transaction.id, tin: ADDR(d[2]), tout: ADDR(d[3]), ain: big(d[4]), aout: big(d[5]) }); }
+    }
+    return out;
+  };
+  // History entries already read are kept (js/chart-history.js): each minute only the newest entries are read and
+  // only new trades get time lookups.
+  const call = (m, q) => A().provider.call(m, q);
   async function loadEvents(src) {
     const contract = src ? src.id : A().CONTRACT;
     const c = CHS[contract]; if (c && Date.now() - c.at < 60e3) return c.rows;
-    const vals = await history(contract, src ? 1 : 8);
-    const rows = [];
-    let prevS = null;
-    for (const v of [...vals].sort((x, y) => +x.seq_num - +y.seq_num)) {
-      if (!v.trx) continue;
-      const evs = (v.trx.receipt && v.trx.receipt.events) || [];
-      for (const e of evs) {
-        if (e.source !== contract) continue;
-        const d = A().pb(A().b64(e.data));
-        if (src) {
-          // KoinDX pair: core.sync_event {reserve0, reserve1}; volume = how much of each side moved
-          if (e.name !== 'core.sync_event') continue;
-          const s = { k: 's', seq: +v.seq_num, id: v.trx.transaction.id, a: src.t0, b: src.t1, ra: big(d[1]), rb: big(d[2]) };
-          if (prevS && ((s.ra > prevS.ra && s.rb < prevS.rb) || (s.ra < prevS.ra && s.rb > prevS.rb))) {
-            const inA = s.ra > prevS.ra;
-            rows.push({ k: 'w', seq: s.seq, id: s.id, tin: inA ? src.t0 : src.t1, tout: inA ? src.t1 : src.t0, ain: inA ? s.ra - prevS.ra : s.rb - prevS.rb, aout: inA ? prevS.rb - s.rb : prevS.ra - s.ra });
-          }
-          rows.push(s); prevS = s;
-        } else if (e.name === 'pool.sync_event') rows.push({ k: 's', seq: +v.seq_num, id: v.trx.transaction.id, a: ADDR(d[1]), b: ADDR(d[2]), ra: big(d[3]), rb: big(d[4]) });
-        else if (e.name === 'pool.swap_event') rows.push({ k: 'w', seq: +v.seq_num, id: v.trx.transaction.id, tin: ADDR(d[2]), tout: ADDR(d[3]), ain: big(d[4]), aout: big(d[5]) });
-      }
-    }
-    await stamp(rows);
-    CHS[contract] = { rows: rows.filter(r => r.t).sort((x, y) => x.seq - y.seq), at: Date.now() };
-    return CHS[contract].rows;
+    const got = (await window.ChartHistory.rows(contract, { call, stamp, parse: parseFor(contract, src), pages: src ? 1 : 8 })).filter(r => r.t);
+    const rows = src ? withSwaps(got, src) : got;
+    CHS[contract] = { rows, at: Date.now() };
+    return rows;
   }
   // block time of each row's transaction (two batched lookups)
   async function stamp(rows) {
@@ -201,30 +210,14 @@
     let base = null;
     try { const r = await fetch(`${RAW}market-${src.id}.json?m=${Math.floor(Date.now() / 300e3)}`); if (r.ok) base = await r.json(); } catch (e) {}
     if (!base || !(base.rows || []).length) return loadEvents(src); // no prepared file yet: read the chain directly
-    const syncs = base.rows.map(([t, seq, a, b]) => ({ t, seq, ra: BigInt(a), rb: BigInt(b) }));
+    const syncs = base.rows.map(([t, seq, a, b]) => ({ k: 's', seq, t, a: src.t0, b: src.t1, ra: BigInt(a), rb: BigInt(b) }));
     try {
-      const r = await A().provider.call('account_history.get_account_history', { address: src.id, limit: 200, ascending: false, irreversible: false });
-      const tail = [];
-      for (const v of (r && r.values) || []) {
-        if (!v.trx || +v.seq_num < base.seq) continue;
-        for (const e of v.trx.receipt?.events || []) {
-          if (e.source !== src.id || e.name !== 'core.sync_event') continue;
-          const d = A().pb(A().b64(e.data));
-          tail.push({ seq: +v.seq_num, id: v.trx.transaction.id, ra: big(d[1]), rb: big(d[2]) });
-        }
-      }
-      if (tail.length) { await stamp(tail); syncs.push(...tail.filter(x => x.t)); }
+      // only the trades after the prepared file; kept between refreshes, so each minute reads just the newest entries
+      const tail = await window.ChartHistory.rows(src.id, { call, stamp, parse: parseFor(src.id, src, base.seq), size: 200, key: src.id + ':tail' });
+      syncs.push(...tail.filter(x => x.t && x.seq >= base.seq));
     } catch (e) { /* the prepared history is still shown */ }
     syncs.sort((x, y) => x.seq - y.seq);
-    const rows = []; let prev = null;
-    for (const s2 of syncs) {
-      const sRow = { k: 's', seq: s2.seq, t: s2.t, a: src.t0, b: src.t1, ra: s2.ra, rb: s2.rb };
-      if (prev && ((s2.ra > prev.ra && s2.rb < prev.rb) || (s2.ra < prev.ra && s2.rb > prev.rb))) {
-        const inA = s2.ra > prev.ra;
-        rows.push({ k: 'w', seq: s2.seq, t: s2.t, tin: inA ? src.t0 : src.t1, tout: inA ? src.t1 : src.t0, ain: inA ? s2.ra - prev.ra : s2.rb - prev.rb, aout: inA ? prev.rb - s2.rb : prev.ra - s2.ra });
-      }
-      rows.push(sRow); prev = s2;
-    }
+    const rows = withSwaps(syncs, src);
     CHS[src.id] = { rows, at: Date.now() };
     return rows;
   }
