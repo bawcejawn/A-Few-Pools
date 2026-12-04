@@ -217,19 +217,27 @@ if (typeof document !== 'undefined' && document.getElementById('cvFns')) (() => 
     let week = null;
     try { week = await (await fetch('https://raw.githubusercontent.com/bawcejawn/A-Few-Pools/stats/koinos-week.json?t=' + Math.floor(Date.now() / 600e3))).json(); } catch (e) { /* card without week data */ }
     const M = window.AFPMarketNote;
+    // its published function list (read now, straight from the chain)
+    try { const meta = (await call('contract_meta_store.get_contract_meta', { contract_id: id })).meta; abi = meta && meta.abi ? V.normalizeAbi(JSON.parse(meta.abi)) : null; } catch (e) { /* no ABI */ }
     const ups = ((week && week.uploads) || []).filter(u => u && u.id === id && u.kind !== 'reverted').sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
     const last = ups[ups.length - 1];
-    const a = M.explain({ id, isNew: ups.some(u => u.kind === 'new'), upgrades: ups.filter(u => u.kind === 'upgrade').length, flags: last ? last.flags : null }, week || {});
+    const by = (ups.find(u => V.valid(u.by)) || {}).by || null;
+    const byCount = by ? new Set(((week && week.uploads) || []).filter(u => u && u.by === by && u.kind !== 'reverted').map(u => u.id)).size : 0;
+    const names = abi ? Object.keys(abi.methods) : [];
+    const info = abi ? { n: names.length, token: names.includes('balance_of') && names.includes('transfer'), methods: names.map(n => ({ n, ro: abi.methods[n].read_only })) } : null;
+    const data = Object.assign({}, week || {}, { info: Object.assign({}, (week && week.info) || {}, { [id]: info }) });
+    const a = M.explain({ id, isNew: ups.some(u => u.kind === 'new'), upgrades: ups.filter(u => u.kind === 'upgrade').length, flags: last ? last.flags : null, by, byCount, abi: !!abi }, data, window.POOLS_CONFIG || null);
     const label = M.labelOf(week || {}, id);
-    const LEVEL = { ours: ['up', 'Ours'], listed: ['up', 'Official list'], known: ['', 'Known'], unknown: ['down', 'Unknown'] };
+    const LEVEL = { ours: ['lvOurs', 'Ours'], listed: ['lvList', 'Official list'], known: ['lvKnown', 'Known'], unknown: ['lvNone', 'Not reviewed'] };
+    const MARK = { true: ['ckOk', '✓'], false: ['ckBad', '✗'], null: ['ckMid', '•'] };
     const [cls, word] = LEVEL[a.level] || LEVEL.unknown;
-    $('cvHead').innerHTML = `<h2 style="margin:0 0 6px">${label ? esc(label) : 'Contract'} <span class="mute m">${esc(short(id))}</span> <span class="${cls}">${word}</span></h2>`
-      + `<p><b>What it is:</b> ${esc(a.what)}</p><p><b>Is it safe?</b> ${esc(a.safe)}</p>`
+    const ck = a.checks.map(c => { const [k2, m] = MARK[String(c.ok)] || MARK.null; return `<li class="${k2}"><span aria-hidden="true">${m}</span> ${esc(c.t)}</li>`; }).join('');
+    $('cvHead').innerHTML = `<h2 style="margin:0 0 6px">${label ? esc(label) : 'Contract'} <span class="mute m">${esc(short(id))}</span> <span class="lv ${cls}">${word}</span></h2>`
+      + `<p><b>What it is:</b> ${esc(a.what)}</p>${ck ? `<p><b>Checks we ran:</b></p><ul class="kwCk">${ck}</ul>` : ''}<p><b>Is it safe?</b> ${esc(a.safe)}</p>`
       + (a.warnings.length ? `<ul>${a.warnings.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '')
       + `<p><b>How to use it:</b> ${esc(a.how)}</p><p class="mute">Balances and token moves: <a href="explorer.html?a=${encodeURIComponent(id)}">open in the Explorer</a>.</p>`;
 
     // 2) what it can do
-    try { const meta = (await call('contract_meta_store.get_contract_meta', { contract_id: id })).meta; abi = meta && meta.abi ? V.normalizeAbi(JSON.parse(meta.abi)) : null; } catch (e) { /* no ABI */ }
     if (!abi || !Object.keys(abi.methods).length) { $('cvFns').innerHTML = '<tr><td colspan="3" class="mute">This contract published no list of functions, so we can\'t show what it does.</td></tr>'; $('cvAct').innerHTML = '<tr><td colspan="3" class="mute">Nothing to show.</td></tr>'; return; }
     const fns = V.functionsOf(abi);
     $('cvFns').innerHTML = fns.map((f, i) => `<tr><td><b>${esc(f.title)}</b><div class="mute m">${esc(f.n)}</div></td><td>${esc(f.what)}</td>`

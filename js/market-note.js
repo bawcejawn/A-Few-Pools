@@ -64,7 +64,8 @@
   const valid = id => typeof id === 'string' && /^[1-9A-HJ-NP-Za-km-z]{25,35}$/.test(id);
 
   // data = stats/koinos-week.json; now = ms. Returns what the page shows, or null if there is nothing yet.
-  function koinosWeek(data, now) {
+  // ours = { contract, baskets, feeTo, owner } from js/pools-config.js on the page (our own addresses, never from the data file)
+  function koinosWeek(data, now, ours) {
     if (!data || !data.cursorAt || !data.days) return null;
     const end = Date.parse(data.cursorAt); if (!end) return null;
     // one window for everything: the 7 UTC days up to the last block read (today's day is partial)
@@ -83,12 +84,15 @@
     const by = new Map();
     for (const u of (data.uploads || []).filter(inWeek)) {
       if (u.kind === 'reverted' || HIDE.test(labelOf(data, u.id))) continue;
-      const r = by.get(u.id) || { id: u.id, label: labelOf(data, u.id), at: u.at, isNew: false, upgrades: 0, uploads: 0, flags: u.flags || null };
+      const r = by.get(u.id) || { id: u.id, label: labelOf(data, u.id), at: u.at, isNew: false, upgrades: 0, uploads: 0, flags: u.flags || null, by: null, abi: false };
+      if (!r.by && valid(u.by)) r.by = u.by; // the first uploader seen this week
+      if (u.abi) r.abi = true;
       if (u.kind === 'new') r.isNew = true; else if (u.kind === 'upgrade') r.upgrades++; else r.uploads++;
       if (Date.parse(u.at) >= Date.parse(r.at)) { r.at = u.at; r.flags = u.flags || r.flags; }
       by.set(u.id, r);
     }
-    const uploads = [...by.values()].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).map(u => ({ ...u, about: explain(u, data) }));
+    const perWallet = {}; for (const u of by.values()) if (u.by) perWallet[u.by] = (perWallet[u.by] || 0) + 1;
+    const uploads = [...by.values()].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).map(u => ({ ...u, byCount: u.by ? perWallet[u.by] : 0, about: explain({ ...u, byCount: u.by ? perWallet[u.by] : 0 }, data, ours) }));
     const system = (data.system || []).filter(e => e && Date.parse(e.at) >= start && Date.parse(e.at) <= end)
       .map(e => ({ ...e, target: valid(e.target) ? e.target : '', label: valid(e.target) ? labelOf(data, e.target) : '' }));
     const busiest = Object.entries(calls).filter(([c]) => valid(c)).map(([id, n]) => ({ id, n, label: labelOf(data, id) }))
@@ -110,10 +114,16 @@
   // Plain-words card for one deployed/upgraded contract: what it is, how far to trust it, how to use it.
   // Trust comes only from our own lists (set by the stats job); anything a contract says about itself is just a claim.
   const own = (o, k) => (o && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : null);
-  const UNKNOWN = 'Unknown. Nobody has checked this code. Anyone can put a contract on Koinos, including tests and scams. Don\'t approve tokens or sign anything for it unless you know and trust who made it.';
-  function explain(u, data) {
+  const UNKNOWN = 'Not reviewed. Nobody has checked this code. Anyone can put a contract on Koinos, including tests and scams. Don\'t approve tokens or sign anything for it unless you know and trust who made it.';
+  function oursSrc(id, ours) {
+    if (!ours || !valid(id)) return '';
+    return id === ours.contract ? 'ours-pool' : id === ours.feeTo ? 'ours-bot' : id === ours.baskets ? 'ours-baskets' : '';
+  }
+  function explain(u, data, ours) {
     const lab = own(data && data.labels, u.id) || {}, info = own(data && data.info, u.id);
-    const src = lab.kind === 'known' ? String(lab.src || '') : '';
+    const byUs = !!(ours && valid(ours.owner) && u.by === ours.owner);
+    let src = oursSrc(u.id, ours) || (lab.kind === 'known' ? String(lab.src || '') : '');
+    if (!src && byUs) src = 'ours-upload';
     const name = String(lab.l || '');
     const pkg = String((info && info.pkg) || (lab.kind === 'app' ? name : ''));
     const token = !!(info && info.token);
@@ -128,6 +138,16 @@
       what = 'Our trading bot\'s wallet. It runs Bot Guard (koinosbox\'s SmartWalletAllowance), so another contract can only take what the bot allowed for that one trade.';
       safe = 'Ours. It protects the bot; nobody else needs it.';
       how = 'Nothing to do: only the bot uses it.';
+    } else if (src === 'ours-baskets') {
+      level = 'ours';
+      what = 'The A Few Pools Baskets contract. It keeps saved and sponsored Baskets for the Rebalance page.';
+      safe = 'Ours. We made and deployed it.';
+      how = 'Use it through the Rebalance page on this site.';
+    } else if (src === 'ours-upload') {
+      level = 'ours';
+      what = `${name || pkg ? `"${name || pkg}": ` : ''}a contract uploaded by the A Few Pools owner wallet, so it is one of ours (for example a test or a contract for another of our projects).`;
+      safe = 'Ours: the upload was paid for by our owner wallet.';
+      how = 'Only use it through a page of ours that offers it.';
     } else if (src === 'ours') {
       level = 'ours';
       what = `${name}: one of the A Few Pools contracts, run by the same owner as this site.`;
@@ -162,12 +182,26 @@
       how = 'There is no safe way to use it from here. Leave it alone unless you know who made it.';
     }
     const warnings = [];
-    if (u.isNew && !src) warnings.push('Brand new this week, so it has no track record.');
-    if (u.upgrades) warnings.push(`Its code changed ${u.upgrades === 1 ? 'once' : u.upgrades + ' times'} this week. Something that was fine before may work differently now.`);
     // On Koinos any contract's code can be replaced: by its own address key, or, with this flag, by whatever its own code allows
     warnings.push(u.flags && u.flags.up ? 'Its code can be replaced; its own code decides who may do that.' : 'Whoever controls this contract can replace its code.');
     const ms = (info && Array.isArray(info.methods) ? info.methods : []).filter(m => m && typeof m.n === 'string' && /^[A-Za-z_][A-Za-z0-9_]{0,47}$/.test(m.n));
-    return { level, what, safe, how, warnings, writes: ms.filter(m => !m.ro).map(m => m.n), reads: ms.filter(m => m.ro).length, total: info ? +info.n || ms.length : 0 };
+    const total = info ? +info.n || ms.length : 0;
+    // The checks we can really run, each a plain yes / no / heads-up line (ok: true good, false bad, null neutral)
+    const checks = [];
+    const LIST = { 'ours-pool': 'ours', 'ours-bot': 'ours', 'ours-baskets': 'ours', 'ours-upload': 'ours', ours: 'ours', official: 'our official token list', koindx: 'KoinDX pools between official tokens', fund: 'the Koinos Fund' };
+    checks.push(src && LIST[src] ? { ok: true, t: LIST[src] === 'ours' ? 'Ours.' : `On a list we trust: ${LIST[src]}.` } : { ok: null, t: 'Not on any list we trust. We have not reviewed it.' });
+    const ourAddr = ours ? [ours.owner, ours.contract, ours.feeTo, ours.baskets].filter(valid) : [];
+    if (u.by) checks.push(byUs ? { ok: true, t: 'Uploaded by the A Few Pools owner wallet.' }
+      : ourAddr.includes(u.by) ? { ok: true, t: 'Uploaded by one of our own addresses.' }
+      : u.by === u.id ? { ok: null, t: 'Uploaded by its own address, so whoever holds that address\'s key controls it.' }
+      : { ok: null, t: `Uploaded by ${u.by.slice(0, 5)}…${u.by.slice(-4)}${u.byCount > 1 ? `, who uploaded ${u.byCount} contracts this week` : ''}.` });
+    if (total) checks.push({ ok: true, t: `Publishes its list of functions: ${total} (${ms.filter(m => m.ro).length} free look-ups, ${ms.filter(m => !m.ro).length} actions).` });
+    else if (info || u.abi === false) checks.push({ ok: false, t: 'Publishes no list of functions, so nobody can easily see what it does.' });
+    checks.push(u.isNew ? { ok: null, t: 'First uploaded this week: no track record yet.' } : { ok: true, t: 'Existed before this week.' });
+    if (u.upgrades) checks.push({ ok: null, t: `Code changed ${u.upgrades === 1 ? 'once' : u.upgrades + ' times'} this week, so something that was fine before may work differently now.` });
+    // a short line for the closed card, different per contract
+    const brief = [total ? `${total} functions` : (info || u.abi === false) ? 'no function list' : '', u.isNew ? 'new' : '', u.upgrades ? `changed ${u.upgrades}×` : '', u.by && !byUs && u.byCount > 1 ? `uploader made ${u.byCount}` : ''].filter(Boolean).join(' · ');
+    return { level, what, safe, how, warnings, checks, brief, writes: ms.filter(m => !m.ro).map(m => m.n), reads: ms.filter(m => m.ro).length, total };
   }
   // The Koinos Fund System's own site (kfs.koinscan.com, run by Armana; its docs name the same fund contract
   // 1A5BmMqV5jN5zBrdkhQumAfDZBzXLPBeN9). Proposal pages are /projects/<on-chain project id>. Only whole numbers go in.
@@ -228,7 +262,7 @@ if (typeof document !== 'undefined' && document.getElementById('kwSum')) (() => 
   // 1) the whole chain
   (async () => {
     try {
-      const w = window.AFPMarketNote.koinosWeek(await (await fetch(STATS + 'koinos-week.json' + bust)).json(), Date.now());
+      const w = window.AFPMarketNote.koinosWeek(await (await fetch(STATS + 'koinos-week.json' + bust)).json(), Date.now(), window.POOLS_CONFIG || null);
       if (!w) throw new Error('no data yet');
       $('kwSum').innerHTML = `<span><b>${num(w.tx)}</b> transactions</span><span><b>${num(w.wallets)}</b> active wallets</span>`
         + `<span><b>${w.created}</b> new contracts</span><span><b>${w.upgraded}</b> contracts upgraded</span>`
@@ -236,12 +270,14 @@ if (typeof document !== 'undefined' && document.getElementById('kwSum')) (() => 
       const sys = w.system.map(e => `<tr><td>${esc(when(e.at))}</td><td>${e.target ? who(e.target, e.label) : '<span class="mute">Koinos system</span>'}</td><td><span class="badge warn">System change</span> ${esc(e.op === 'set_system_contract' ? (e.on ? 'made a system contract' : 'no longer a system contract') : 'a system call now points here')}</td></tr>`);
       const times = n => (n === 1 ? 'once' : n + ' times');
       const what = u => [u.isNew ? '<b class="up">New contract</b>' : '', u.upgrades ? `${u.isNew ? 'then upgraded' : 'Upgraded'} ${times(u.upgrades)}` : '', u.uploads ? `Code uploaded ${times(u.uploads)}` : ''].filter(Boolean).join(', ');
-      const LEVEL = { ours: ['up', 'Ours'], listed: ['up', 'Official list'], known: ['', 'Known'], unknown: ['down', 'Unknown'] };
+      const LEVEL = { ours: ['lvOurs', 'Ours'], listed: ['lvList', 'Official list'], known: ['lvKnown', 'Known'], unknown: ['lvNone', 'Not reviewed'] };
+      const MARK = { true: ['ckOk', '✓'], false: ['ckBad', '✗'], null: ['ckMid', '•'] };
       const about = a => {
         const [cls, word] = LEVEL[a.level] || LEVEL.unknown;
         const fn = a.writes.length ? `<p><b>What it lets you do:</b> ${a.writes.slice(0, 15).map(n => `<code>${esc(n)}</code>`).join(', ')}${a.writes.length > 15 ? ' and more' : ''}${a.reads ? ` (plus ${a.reads} read-only lookups)` : ''}.</p>` : '';
-        return `<details class="kwX"><summary>What is this? Is it safe? <span class="${cls}">${word}</span></summary><div>`
-          + `<p><b>What it is:</b> ${esc(a.what)}</p><p><b>Is it safe?</b> ${esc(a.safe)}</p>`
+        const ck = (a.checks || []).map(c => { const [k, m] = MARK[String(c.ok)] || MARK.null; return `<li class="${k}"><span aria-hidden="true">${m}</span> ${esc(c.t)}</li>`; }).join('');
+        return `<details class="kwX"><summary><span class="lv ${cls}">${word}</span>${a.brief ? ` <span class="kwBrief">${esc(a.brief)}</span>` : ''} <span class="kwMore">What is this?</span></summary><div>`
+          + `<p><b>What it is:</b> ${esc(a.what)}</p>${ck ? `<p><b>Checks we ran:</b></p><ul class="kwCk">${ck}</ul>` : ''}<p><b>Is it safe?</b> ${esc(a.safe)}</p>`
           + (a.warnings.length ? `<ul>${a.warnings.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '')
           + `<p><b>How to use it:</b> ${esc(a.how)}</p>${fn}</div></details>`;
       };

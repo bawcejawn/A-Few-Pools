@@ -127,8 +127,8 @@ test('contract explainer: trust only from our own lists; a contract\'s claims ab
   };
   const ours = M.explain(up(A1, { isNew: false, upgrades: 3, flags: { up: true } }), data);
   assert.strictEqual(ours.level, 'ours');
-  assert.ok(ours.warnings.some(w => /changed 3 times/.test(w)) && ours.warnings.includes('Its code can be replaced; its own code decides who may do that.'), 'even our own contract gets the honest warnings');
-  assert.ok(!ours.warnings.some(w => /Brand new/.test(w)));
+  assert.ok(ours.checks.some(c => /changed 3 times/.test(c.t)) && ours.warnings.includes('Its code can be replaced; its own code decides who may do that.'), 'even our own contract gets the honest warnings');
+  assert.ok(!ours.warnings.some(w => /Brand new/.test(w)) && ours.checks[0].ok === true);
   const real = M.explain(up(A2), data);
   assert.strictEqual(real.level, 'listed');
   assert.match(real.how, /swap it on our home page/);
@@ -136,7 +136,7 @@ test('contract explainer: trust only from our own lists; a contract\'s claims ab
   assert.strictEqual(fake.level, 'unknown', 'a token calling itself KOIN is not trusted');
   assert.match(fake.what, /calls itself "KOIN"/);
   assert.match(fake.how, /anyone can make a token called KOIN/);
-  assert.ok(fake.warnings.some(w => /Brand new/.test(w)));
+  assert.ok(fake.checks.some(c => /First uploaded this week/.test(c.t)));
   assert.deepStrictEqual(fake.writes, ['transfer', 'mint'], 'junk function names dropped');
   assert.strictEqual(fake.reads, 1);
   assert.match(M.explain(up(PV), data).what, /^It calls itself a Fogata mining pool/, 'a claim, not a fact');
@@ -155,7 +155,8 @@ test('contract explainer: trust only from our own lists; a contract\'s claims ab
 test('page: explainer text is escaped and opens on tap (no inline script)', () => {
   const s = src('js/market-note.js'), h = src('market.html');
   for (const k of ['a.what', 'a.safe', 'a.how', 'x', 'n']) assert.ok(s.includes(`esc(${k})`), 'esc(' + k + ')');
-  assert.match(s, /<details class="kwX"><summary>What is this\? Is it safe\?/);
+  assert.match(s, /<details class="kwX"><summary><span class="lv \$\{cls\}">\$\{word\}<\/span>/);
+  for (const k of ['a.brief', 'c.t']) assert.ok(s.includes(`esc(${k})`), 'esc(' + k + ')');
   assert.ok(!/\son[a-z]+=/i.test(h.replace(/<script[\s\S]*?<\/script>/g, '')), 'no inline handlers');
 });
 
@@ -224,4 +225,44 @@ test('Koinos Fund: votes in KOIN, who gets paid next payout, replaced proposals 
   const old = weekData(); old.fund = { projects: [P(11, 'Dev', 48712673.27, 35000)] };
   assert.strictEqual(Math.round(M.koinosWeek(old, T0 + 8 * D).fund[0].votes), 2435634);
   assert.strictEqual(M.koinosWeek(old, T0 + 8 * D).payout, null, 'no budget known: no guesses');
+});
+
+test('contract checks: ours from our own config (not the data file), uploader, function list, age; neutral "Not reviewed" (Carl 2026-12-04)', () => {
+  const OWNER = '1AWBxG97KSXZmeYKRTX8LnCRY9g3R8wjSU', POOL = '17JXKTCKbhAemkUnU7414frEXBj2X6DebR', BASK = '175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch';
+  const cfg = require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'js', 'pools-config.js'), 'utf8');
+  for (const a of [OWNER, POOL, BASK]) assert.ok(cfg.includes(`'${a}'`), 'test ids match pools-config: ' + a);
+  const ours = { contract: POOL, baskets: BASK, owner: OWNER, feeTo: '17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ' };
+  const OTHER = '1Naod2KPf1Y2ChVJVSCRXEz8VNzD2Absxx', X = '1G8dvbYJuL6zmUwKe5DdqvuNyVHFhAhawM';
+  // old data with no "src": ours still shows as ours, from our own config
+  assert.strictEqual(M.explain({ id: POOL }, { labels: { [POOL]: { l: 'A Few Pools pool', kind: 'known' } } }, ours).level, 'ours');
+  assert.strictEqual(M.explain({ id: BASK }, { labels: {} }, ours).level, 'ours');
+  // uploaded by our owner wallet = ours
+  const mine = M.explain({ id: X, by: OWNER, isNew: true }, { labels: { [X]: { l: 'tournament', kind: 'app' } } }, ours);
+  assert.strictEqual(mine.level, 'ours');
+  assert.ok(mine.checks.some(c => c.ok === true && /owner wallet/.test(c.t)));
+  // someone else's: neutral, with real checks
+  const info = { [X]: { pkg: 'club', n: 3, methods: [{ n: 'join', ro: false }, { n: 'get_info', ro: true }, { n: 'leave', ro: false }] } };
+  const theirs = M.explain({ id: X, by: OTHER, byCount: 4, isNew: true, upgrades: 2 }, { labels: {}, info }, ours);
+  assert.strictEqual(theirs.level, 'unknown');
+  assert.match(theirs.safe, /^Not reviewed\./);
+  assert.deepStrictEqual(theirs.checks.map(c => c.ok), [null, null, true, null, null]);
+  assert.match(theirs.checks[1].t, /^Uploaded by 1Naod…bsxx, who uploaded 4 contracts this week\.$/);
+  assert.match(theirs.checks[2].t, /3 \(1 free look-ups, 2 actions\)/);
+  assert.strictEqual(theirs.brief, '3 functions · new · changed 2× · uploader made 4');
+  const bare = M.explain({ id: X, abi: false }, { labels: {} }, ours);
+  assert.ok(bare.checks.some(c => c.ok === false && /no list of functions/.test(c.t)));
+  // a data file can never make something "ours" by itself claiming our owner as a label
+  assert.strictEqual(M.explain({ id: X, by: OTHER }, { labels: { [X]: { l: 'A Few Pools', kind: 'app' } } }, ours).level, 'unknown');
+  // koinosWeek carries the uploader and counts their uploads
+  const d = weekData(); d.uploads.forEach(u => { u.by = OTHER; });
+  const w = M.koinosWeek(d, T0 + 8 * D, ours);
+  assert.ok(w.uploads.every(u => u.by === OTHER && u.byCount === 2));
+});
+
+test('uploader check: our own addresses and self-uploads read plainly', () => {
+  const ours = { contract: '17JXKTCKbhAemkUnU7414frEXBj2X6DebR', owner: '1AWBxG97KSXZmeYKRTX8LnCRY9g3R8wjSU' };
+  const a = M.explain({ id: ours.contract, by: ours.contract }, { labels: {} }, ours);
+  assert.ok(a.checks.some(c => c.ok === true && c.t === 'Uploaded by one of our own addresses.'));
+  const X = '1G8dvbYJuL6zmUwKe5DdqvuNyVHFhAhawM';
+  assert.ok(M.explain({ id: X, by: X }, { labels: {} }, ours).checks.some(c => /its own address/.test(c.t)));
 });

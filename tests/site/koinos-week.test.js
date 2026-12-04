@@ -231,7 +231,7 @@ test('wired into the existing daily job only (no new workflow), read-only node c
   assert.match(ps, /koinos-week\.json/);
   const kw = fs.readFileSync(path.join(ROOT, 'scripts', 'koinos-week.mjs'), 'utf8');
   const methods = [...kw.matchAll(/rpc\('([\w.]+)'/g)].map(m => m[1]);
-  for (const m of methods) assert.ok(/^(chain\.(get_head_info|read_contract)|block_store\.get_blocks_by_height|account_history\.get_account_history|contract_meta_store\.get_contract_meta)$/.test(m), 'not a read call: ' + m);
+  for (const m of methods) assert.ok(/^(chain\.(get_head_info|read_contract)|block_store\.get_blocks_by_height|account_history\.get_account_history|transaction_store\.get_transactions_by_id|contract_meta_store\.get_contract_meta)$/.test(m), 'not a read call: ' + m);
   const wf = fs.readdirSync(path.join(ROOT, '.github', 'workflows')).filter(f => fs.readFileSync(path.join(ROOT, '.github', 'workflows', f), 'utf8').includes('koinos-week'));
   assert.deepStrictEqual(wf, [], 'no workflow names it directly; it rides on pool-stats');
 });
@@ -251,4 +251,14 @@ test('Fund payout estimate: budget = min(balance, 2 x (balance - left after last
   assert.strictEqual(Math.round(p.budget), 80000);
   assert.strictEqual(await K.nextPayout(async () => { throw new Error('down'); }, vars, now), null, 'node down: no estimate, no crash');
   assert.strictEqual((await K.nextPayout(rpc, vars, last - 1)).budget, null, 'before the last payout: no guess');
+});
+
+test('uploads remember who paid for them (the uploader), for the "Uploaded by" check', async () => {
+  const K = await load();
+  const st = K.emptyState();
+  K.foldBlocks(st, [{ block_height: 5, block: { header: { height: 5, timestamp: Date.parse('2026-12-03T00:00:00Z') }, transactions: [
+    { id: 't1', header: { payer: '1AWBxG97KSXZmeYKRTX8LnCRY9g3R8wjSU' }, operations: [{ upload_contract: { contract_id: '175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch', abi: '{}' } }] },
+    { id: 't2', operations: [{ upload_contract: { contract_id: '17JXKTCKbhAemkUnU7414frEXBj2X6DebR' } }] },
+  ] } }]);
+  assert.deepStrictEqual(st.uploads.map(u => u.by), ['1AWBxG97KSXZmeYKRTX8LnCRY9g3R8wjSU', null]);
 });
