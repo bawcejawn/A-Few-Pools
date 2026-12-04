@@ -97,7 +97,7 @@ async function loadNew(){
 // ---- chart ----
 const el=$('chart');
 const chart=LightweightCharts.createChart(el,{
-  layout:{background:{color:'#171a20'},textColor:'#8a909c',fontFamily:'Geist, system-ui, sans-serif'},
+  layout:{background:{color:'#171a20'},textColor:'#b4bac8',fontFamily:'Inter, system-ui, sans-serif',fontSize:14},
   grid:{vertLines:{color:'#20242c'},horzLines:{color:'#20242c'}},
   rightPriceScale:{borderColor:'#262a33'},
   timeScale:{borderColor:'#262a33',timeVisible:true,secondsVisible:false},

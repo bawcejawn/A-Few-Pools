@@ -9,7 +9,7 @@
 
   const css = `
 .tg-back{position:fixed;inset:0;background:rgba(5,6,8,.72);display:flex;align-items:center;justify-content:center;z-index:9999;padding:16px}
-.tg-box{background:#171a20;border:1px solid #2b303b;border-radius:12px;max-width:560px;width:100%;max-height:92vh;overflow:auto;padding:20px 22px;color:#e8eaee;font:14px/1.55 Geist,system-ui,sans-serif;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+.tg-box{background:#171a20;border:1px solid #2b303b;border-radius:12px;max-width:560px;width:100%;max-height:92vh;overflow:auto;padding:20px 22px;color:#e8eaee;font:16px/1.6 Inter,system-ui,"Segoe UI",Roboto,sans-serif;box-shadow:0 20px 60px rgba(0,0,0,.5)}
 .tg-box h2{margin:0 0 6px;font-size:19px}
 .tg-box p{margin:6px 0;color:#c9ced6}
 .tg-box ul{margin:8px 0 12px;padding-left:20px}
@@ -18,10 +18,10 @@
 .tg-chk{display:flex;gap:10px;align-items:flex-start;margin:14px 0 6px;padding:10px 12px;border:1px solid #2b303b;border-radius:8px;background:#12151a;cursor:pointer}
 .tg-chk input{margin-top:3px;width:18px;height:18px;accent-color:#ff7a1a;flex:none}
 .tg-row{display:flex;gap:10px;justify-content:flex-end;margin-top:14px}
-.tg-row button{font:inherit;font-size:14px;border-radius:8px;padding:9px 16px;cursor:pointer;border:1px solid #2b303b;background:#232733;color:#e8eaee}
+.tg-row button{font:inherit;font-size:15px;border-radius:8px;padding:9px 16px;cursor:pointer;border:1px solid #2b303b;background:#232733;color:#e8eaee}
 .tg-row button.tg-ok{background:#ff7a1a;border-color:#ff7a1a;color:#111;font-weight:600}
 .tg-row button:disabled{opacity:.4;cursor:not-allowed}
-.tg-meta{font-size:12px;color:#8a909c}`;
+.tg-meta{font-size:13.5px;color:#8a909c}`;
 
   function ask() {
     return new Promise(resolve => {

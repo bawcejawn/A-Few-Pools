@@ -180,7 +180,7 @@
   function ensureChart() {
     if (chart) return;
     chart = LightweightCharts.createChart($('chart'), {
-      layout: { background: { color: '#11141b' }, textColor: '#a2a8b8', fontFamily: 'Geist, system-ui, sans-serif', fontSize: 14 },
+      layout: { background: { color: '#11141b' }, textColor: '#b4bac8', fontFamily: 'Inter, system-ui, sans-serif', fontSize: 14 },
       grid: { vertLines: { color: '#1b1f2a' }, horzLines: { color: '#1b1f2a' } },
       rightPriceScale: { borderColor: '#252a37', scaleMargins: { top: 0.08, bottom: 0.25 } },
       timeScale: { borderColor: '#252a37', timeVisible: true, secondsVisible: false, rightOffset: 4, barSpacing: 10, minBarSpacing: 4 },
