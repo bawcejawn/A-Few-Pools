@@ -120,8 +120,38 @@
   }
   // tokens never used as a middle hop (config `routeAvoid`; the page test uses it for the local chain's KOIN, which has no approve)
   const AVOID = new Set(((window.POOLS_CONFIG_OVERRIDE || window.POOLS_CONFIG || {}).routeAvoid) || []);
-  const middleOk = id => !!(TOK.get(id) && TOK.get(id).listed) && !blockedWhy(id);
-  function paths(from, to, maxHops = 3, anyMiddle = false) {
+  // a middle token must be on a list or, in the swap box only (code), run code we have checked (CODE_OK, filled by
+  // checkCodes); never a blocked one. Rebalance and the dust sweep keep listed middles only (their reviews show no
+  // per-token safety card, and the sweep could not sell a leftover of an unlisted middle token).
+  const middleOk = (id, code = false) => !!(TOK.get(id) && (TOK.get(id).listed || (code && CODE_OK.has(id)))) && !blockedWhy(id);
+  // ---------- unlisted tokens with known code (js/token-safety.js KNOWN_CODE) ----------
+  // Read-only: the chain's record of a token's code. Ids whose code matched (CODE_OK) and ids already read (CODE_SEEN).
+  const CODE_OK = new Set(), CODE_SEEN = new Set();
+  async function codeMatches(id) {
+    const S = window.AFPSafety, P = A().provider;
+    if (!S || !S.knownCode || !P || typeof P.invokeGetContractMetadata !== 'function') return false;
+    const r = await P.invokeGetContractMetadata(id);
+    return !!(r && r.value && S.knownCode(r.value.hash));
+  }
+  // checks the unlisted tokens that sit in usable pools, a few at a time, then re-quotes if a new middle step opened up
+  let codeRun = null;
+  function checkCodes() {
+    if (codeRun) return codeRun;
+    codeRun = (async () => {
+      const todo = [...new Set(POOLS.flatMap(p => p.t))].filter(id => TOK.has(id) && !TOK.get(id).listed && !CODE_SEEN.has(id) && !blockedWhy(id)).slice(0, 80);
+      let added = false;
+      for (let i = 0; i < todo.length; i += 4) {
+        await Promise.all(todo.slice(i, i + 4).map(async id => {
+          try { if (await codeMatches(id)) { CODE_OK.add(id); added = true; } CODE_SEEN.add(id); } catch (e) { /* not read: stays out, tried again next time */ }
+        }));
+      }
+      // re-quote the way the user is typing: "You get" (EDIT 'out') solves for the pay amount, else a normal quote
+      if (added && $('sIn') && ($('sIn').value || ($('sOut') && $('sOut').value))) { if (EDIT === 'out') { clearTimeout(timer); timer = setTimeout(solveIn, 250); } else schedule(); }
+      if (added && $('sSafety')) renderSafety();
+    })().finally(() => { codeRun = null; });
+    return codeRun;
+  }
+  function paths(from, to, maxHops = 3, anyMiddle = false, code = false) {
     const g = adj(), out = [];
     const walk = (at, seen, hops) => {
       if (out.length > 400) return;
@@ -132,7 +162,7 @@
           if (nb === to) out.push({ hops: h });
           // a middle token's code runs inside the user's signed transaction: never route THROUGH an unlisted token
           // (one the user picked as "pay" or "get" is shown with its full address and a warning instead)
-          else if (h.length < maxHops && !AVOID.has(nb) && (anyMiddle || middleOk(nb))) walk(nb, new Set([...seen, nb]), h);
+          else if (h.length < maxHops && !AVOID.has(nb) && (anyMiddle || middleOk(nb, code))) walk(nb, new Set([...seen, nb]), h);
         }
       }
     };
@@ -140,15 +170,15 @@
     return out;
   }
   // for the routing tests only: never exposed on the live site (AB-039); the tests set window.AFP_TEST
-  if (window.AFP_TEST === true) window.AFPSwapTest = { paths, addTok, setPools: p => { POOLS = p; }, best: (...a) => best(...a), quoteWithFee: (...a) => quoteWithFee(...a), safetyHtml: ids => safetyHtml(ids), maxUnderImpact: (...a) => maxUnderImpact(...a), impactLine: (...a) => impactLine(...a), planLegs: (...a) => planLegs(...a), segments: (...a) => segments(...a), loadTokens: () => loadTokens() }; // for the routing tests only
+  if (window.AFP_TEST === true) window.AFPSwapTest = { paths, addTok, checkCodes: () => checkCodes(), codeOk: id => CODE_OK.has(id), setPools: p => { POOLS = p; }, best: (...a) => best(...a), quoteWithFee: (...a) => quoteWithFee(...a), safetyHtml: ids => safetyHtml(ids), maxUnderImpact: (...a) => maxUnderImpact(...a), impactLine: (...a) => impactLine(...a), planLegs: (...a) => planLegs(...a), segments: (...a) => segments(...a), loadTokens: () => loadTokens() }; // for the routing tests only
   // rough: price on the last known reserves only (no chain reads). Used to show an estimate at once while the live
   // quote loads; a rough quote is never used to build a transaction.
   // base (optional): pool id -> reserves after earlier legs of the same rebalance (planLegs), so each leg is priced
   // on the pools as the earlier legs leave them. Without it, the pools as read (the normal swap).
-  async function best(from, to, amt, { rough = false, base = null } = {}) {
+  async function best(from, to, amt, { rough = false, base = null, code = false } = {}) {
     if (!amt || from === to) return null;
     buildPools();
-    let cands = paths(from, to).map(r => ({ ...r, est: routeOut(r, amt, base) })).filter(r => r.est > 0n).sort((a, b) => (b.est > a.est ? 1 : -1)).slice(0, 8);
+    let cands = paths(from, to, 3, false, code).map(r => ({ ...r, est: routeOut(r, amt, base) })).filter(r => r.est > 0n).sort((a, b) => (b.est > a.est ? 1 : -1)).slice(0, 8);
     if (!cands.length) return null;
     // re-price the candidates on live reserves: every pool they use is read at the same time, each pool once
     if (!rough) {
@@ -256,7 +286,7 @@
     if (!want) { $('sIn').value = ''; EDIT = 'in'; ROUTE = null; return render(); }
     $('sGo').textContent = 'Working out how much to pay…'; $('sGo').disabled = true;
     try {
-      const outOf = async x => { const r = await quoteWithFee(FROM, TO, x); return r && r.out ? r.out : 0n; };
+      const outOf = async x => { const r = await quoteWithFee(FROM, TO, x, { code: true }); return r && r.out ? r.out : 0n; };
       const probe = 10n ** BigInt(tok(FROM).dec);
       const o1 = await outOf(probe); if (me !== oseq) return;
       if (!o1) { ROUTE = { from: FROM, to: TO, amt: 0n, out: 0n, parts: [] }; return render(); }
@@ -276,10 +306,10 @@
     if (!TO || !amt) return;
     // an estimate from the last known reserves straight away (no waiting on the chain), then the live price
     try {
-      const e = await quoteWithFee(FROM, TO, amt, { rough: true });
+      const e = await quoteWithFee(FROM, TO, amt, { rough: true, code: true });
       if (me === seq && !ROUTE && e && e.out) { ROUTE = Object.assign(e, { rough: true }); render(); }
     } catch (e) { /* the live quote below decides */ }
-    let r = null; try { r = await quoteWithFee(FROM, TO, amt); } catch (e) { console.warn('route', e); }
+    let r = null; try { r = await quoteWithFee(FROM, TO, amt, { code: true }); } catch (e) { console.warn('route', e); }
     if (me !== seq) return;
     ROUTE = r || { from: FROM, to: TO, amt, out: 0n, parts: [] };
     render();
@@ -342,7 +372,7 @@
     const S = window.AFPSafety;
     if (!S) return '';
     return ids.filter(Boolean).filter((v, i, a) => a.indexOf(v) === i)
-      .map(id => S.card({ sym: tok(id).sym, id, official: isOff(id), listed: !!tok(id).listed, blocked: blockedWhy(id) }, POOLS.filter(p => p.t.includes(id) && !(p.venue === 'own' && p.usd === 1e6))))
+      .map(id => S.card({ sym: tok(id).sym, id, official: isOff(id), listed: !!tok(id).listed, blocked: blockedWhy(id), sameCode: CODE_OK.has(id) }, POOLS.filter(p => p.t.includes(id) && !(p.venue === 'own' && p.usd === 1e6))))
       .filter(Boolean)
       .map(c => `<div class="safety ${c.level === 'caution' ? 'caution' : 'danger'}"><b>${c.level === 'blocked' ? `${esc(c.sym)} is blocked` : `Check ${esc(c.sym)} before you trade`}</b><span class="addrS">${esc(c.id)}</span>
       <ul>${c.lines.map(l => `<li class="${l.bad ? 'down' : 'up'}">${esc(l.text)}</li>`).join('')}</ul></div>`).join('');
@@ -393,8 +423,19 @@
     const ids = [...(r.fee ? [r.fee.token] : []), ...r.parts.flatMap(p => p.route.hops.flatMap(h => [h.from, h.to]))];
     for (const id of new Set(ids)) { const why = blockedWhy(id); if (why) throw new Error(`${tok(id).sym} (${id}): ${why}`); }
   }
+  // a middle step that is on no list was allowed only for its checked code: read the code again now, right before the
+  // transaction is built, so a token whose code was replaced since the quote never runs inside it
+  async function recheckMiddles(r) {
+    const mids = new Set(r.parts.flatMap(p => p.route.hops.slice(0, -1).map(h => h.to)));
+    for (const id of mids) {
+      if ((TOK.get(id) && TOK.get(id).listed) || isOff(id)) continue;
+      let ok = false; try { ok = await codeMatches(id); } catch (e) {}
+      if (!ok) { CODE_OK.delete(id); throw new Error(`${tok(id).sym} (${id}) is no longer running the token code we checked, or its code could not be read. Nothing was sent. Get a new quote.`); }
+    }
+  }
   async function legOps(r, base, { fee = true, floor = 0n } = {}) {
     assertNotBlocked(r);
+    await recheckMiddles(r);
     const ops = [], leftovers = [];
     if (fee && r.fee && !r.fee.after) {
       // the fee: a plain transfer of 0.1% of what you pay, to the operator's bot wallet (a token from FEE_TOKENS, which
@@ -483,7 +524,7 @@
     // not a token that only appears in someone's pool)
     allowListed: id => (isOff(id) || KDX_LIST.has(id)) && !blockedWhy(id),
     // a token the user pasted by address (Rebalance target): looked up on chain, kept as NOT listed, so the router
-    // never passes through it (middleOk) and the page shows its safety card; remembered like the swap box's pastes
+    // never passes through it here (Rebalance keeps listed middles only) and the page shows its safety card; remembered like the swap box's pastes
     addCustom: async id => {
       id = String(id || '').trim();
       if (!/^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(id)) throw new Error('That is not a Koinos token address.');
@@ -526,7 +567,7 @@
     if (!(await A().ensureConnected())) return;
     await A().loadPools(); liveCache.clear();
     const amt = A().toRaw($('sIn').value, tok(FROM).dec);
-    const r = await quoteWithFee(FROM, TO, amt);
+    const r = await quoteWithFee(FROM, TO, amt, { code: true });
     if (!r || !r.out) throw new Error('No route gives anything for this amount right now.');
     const k = 10000n - A().slipBps();
     const exec = A().fromRaw(r.out, tok(TO).dec) / A().fromRaw(amt, tok(FROM).dec), spot = r.spot * 10 ** (tok(FROM).dec - tok(TO).dec);
@@ -606,7 +647,7 @@
   document.addEventListener('DOMContentLoaded', () => {
     const ready = async () => {
       if (!window.AFP || !A().KDX_DONE) return setTimeout(ready, 150);
-      await loadTokens(); buildPools();
+      await loadTokens(); buildPools(); checkCodes(); // in the background: routing starts at once with listed middles only
       const vusdt = [...TOK.values()].find(t => t.sym === 'vUSDT');
       TO = TO || (vusdt ? vusdt.id : null);
       // pre-filled from the Best route page: ./?from=<token>&to=<token>&amount=<n>. A link may only pre-select tokens

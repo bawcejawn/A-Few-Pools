@@ -7,6 +7,15 @@
   // Known scam or honeypot token addresses on Koinos: never offered, never routed, never swapped (pay, get or middle).
   // Add an address here with a short reason, in a pull request Carl merges. Empty until one is confirmed.
   const BLOCKED = Object.freeze({});
+  // Token code we have checked: the exact code (sha256 of the uploaded wasm, as the chain reports it) that UP (official)
+  // and 17 other KoinDX-listed tokens run, very likely KoinCity's launch template. Its transfer is UP's transfer, so it
+  // has no hidden "can't sell" rule. An unlisted token running exactly this code may be a middle step of a route; its
+  // creator can still mint or replace the code, so the swap box re-reads the code right before every swap.
+  // Checked 2026-12-04 (project files token-vetting/unlisted-check-2026-12-04.md). Carl chose site routing only.
+  const KNOWN_CODE = Object.freeze(['ad3776a10baeca82b244292daef4217fc09071e1faa920838f1d979c9ea223dc']);
+  // the chain's hash: hex, optionally 0x and the multihash prefix 1220 (sha2-256, 32 bytes)
+  const codeHex = h => String(h || '').toLowerCase().replace(/^0x/, '').replace(/^1220(?=[0-9a-f]{64}$)/, '');
+  const knownCode = h => { const x = codeHex(h); return /^[0-9a-f]{64}$/.test(x) && KNOWN_CODE.includes(x); };
   // a symbol as people read it: case, spaces, dots and dashes ignored, and the look-alikes 0/O and 1/l/I made the same
   // Cyrillic and Greek capitals and small letters that look like Latin ones ("КОIN" with a Cyrillic К and О) are read as
   // the Latin letter first, and full-width letters are folded by NFKC, so those copies are caught too
@@ -35,12 +44,13 @@
     const lines = [];
     lines.push({ bad: true, text: 'Not on the official A Few Pools token list (Tokens page).' });
     lines.push(t.listed ? { bad: false, text: "On KoinDX's token list." } : { bad: true, text: "Not on KoinDX's token list either. Anyone can make a token with any name, and its own code runs during your swap." });
+    if (!t.listed && t.sameCode) lines.push({ bad: false, text: 'Runs exactly the same token code as UP (checked on chain), so selling works the same way. Its maker can still create more of it.' });
     lines.push(depths.length
       ? { bad: deepest < THIN_USD, text: `${depths.length} pool${depths.length > 1 ? 's' : ''}; the deepest holds about ${usd(deepest)}${deepest < THIN_USD ? ': very thin, small trades move the price a lot' : ''}.` }
       : { bad: true, text: 'No pool with more than a few dollars in it (or none with a known value).' });
     const level = !t.listed && deepest < THIN_USD ? 'danger' : 'caution';
     return { sym: String(t.sym || ''), id: String(t.id || ''), level, lines };
   }
-  const api = { card, blockReason, look, BLOCKED, THIN_USD };
+  const api = { card, blockReason, look, BLOCKED, THIN_USD, KNOWN_CODE, knownCode, codeHex };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.AFPSafety = api;
 })(typeof window !== 'undefined' ? window : globalThis);
