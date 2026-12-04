@@ -21,7 +21,8 @@
     let f = null; try { f = JSON.parse(text); } catch (e) {}
     const tx = f && f.transaction;
     if (!tx || !tx.header || !Array.isArray(tx.operations) || !tx.id) return { ok: false, errors: ['This is not a prepared upgrade file from deploy.js.'] };
-    if (f.what !== 'upgrade' && f.what !== 'reupload') no('This file is not an upgrade (it says "' + String(f.what).slice(0, 20) + '").');
+    const kinds = want.kinds || ['upgrade', 'reupload'];
+    if (!kinds.includes(f.what)) no('This file is not ' + (want.kinds ? 'the right kind of file' : 'an upgrade') + ' (it says "' + String(f.what).slice(0, 20) + '").');
     if (f.contract !== want.contract) no('This file is for another contract, not this pool.');
     if (tx.header.payer !== want.owner) no('This file is paid by another wallet, not the connected owner wallet.');
     if (tx.header.payee && tx.header.payee !== want.owner) no('This file uses another wallet\'s transaction count.');
@@ -142,6 +143,29 @@
       (await c.functions.initialize(init, { onlyOperation: true })).operation,
     ]));
   }
-  const api = { checkPrepared, checkSigned, checkPreparedBaskets, basketsSetupOps };
+  // Owner page "Send prepared Roadmap votes setup": a file made by contracts/votes/deploy.js (deploy). One upload of a
+  // NEW contract (its own address, never the owner's), paid by the connected owner wallet, all three permission flags on
+  // (Votes.ts then refuses every authority, so the code is frozen for good). Because it can never be fixed, only the exact
+  // build the page names may be uploaded, with the page's own ABI: the upload is rebuilt here and compared as text.
+  // want: { owner, wasmSha256, abi, nonce, chainId, rebuildId }
+  async function checkPreparedVotes(text, want) {
+    let f = null; try { f = JSON.parse(text); } catch (e) {}
+    if (!f || f.what !== 'votes-deploy' || !f.transaction) return { ok: false, errors: ['This is not a Roadmap votes setup file from contracts/votes/deploy.js.'] };
+    const contract = /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(f.contract || '') ? f.contract : '';
+    const r = await checkPrepared(text, { ...want, contract, kinds: ['votes-deploy'] });
+    const errors = [...r.errors], no = m => errors.push(m);
+    if (!contract || contract === want.owner) no('The file does not name a separate contract address.');
+    if (f.owner !== want.owner) no('This file is for another owner wallet.');
+    if (!want.wasmSha256 || r.sha !== want.wasmSha256) no('The code is not the Roadmap votes contract this page was built for.');
+    const u = r.tx && Array.isArray(r.tx.operations) && r.tx.operations.length === 1 ? r.tx.operations[0].upload_contract : null;
+    if (u && JSON.stringify(r.tx.operations) !== JSON.stringify(votesSetupOps(contract, u.bytecode, want.abi))) no('The upload is not exactly this contract\'s code and description with the three flags on.');
+    const rows = r.rows.map(([l, v]) => [l === 'Contract' ? 'New Roadmap votes contract' : l, v]);
+    return { ok: errors.length === 0, errors, tx: r.tx, sha: r.sha, rows, file: f };
+  }
+  // the one operation of the Roadmap votes set-up, written exactly as contracts/votes/deploy.js makes it with koilib
+  function votesSetupOps(contract, bytecodeB64, abi) {
+    return JSON.parse(JSON.stringify([{ upload_contract: { contract_id: contract, bytecode: String(bytecodeB64), abi: JSON.stringify(abi), authorizes_call_contract: true, authorizes_transaction_application: true, authorizes_upload_contract: true } }]));
+  }
+  const api = { checkPrepared, checkSigned, checkPreparedBaskets, basketsSetupOps, checkPreparedVotes, votesSetupOps };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.AFPPrepared = api;
 })(typeof window !== 'undefined' ? window : globalThis);

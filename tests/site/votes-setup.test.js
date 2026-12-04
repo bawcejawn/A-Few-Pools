@@ -1,0 +1,100 @@
+// Owner page "Send prepared Roadmap votes setup": the owner wallet only signs a contracts/votes/deploy.js file that
+// uploads EXACTLY the committed votes build (its code is frozen afterwards) to a new address, with all three permission
+// flags on and the page's own ABI, paid by the connected owner wallet.
+const test = require('node:test');
+const assert = require('node:assert');
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+const root = path.join(__dirname, '..', '..');
+const { checkPreparedVotes, votesSetupOps } = require('../../js/prepared-upload.js');
+
+globalThis.window = globalThis; globalThis.self = globalThis;
+require('../../vendor/koilib-9.4.1.min.js');
+const { Transaction, Contract, Signer } = globalThis;
+
+const ABI = JSON.parse(fs.readFileSync(path.join(root, 'contracts', 'votes', 'build', 'votes-abi.json'), 'utf8'));
+const key = Signer.fromSeed('afp-test-votes-key'), owner = Signer.fromSeed('afp-test-owner'), other = Signer.fromSeed('afp-test-other');
+const VT = key.address, OWNER = owner.address, OTHER = other.address;
+const code = crypto.randomBytes(600), sha = crypto.createHash('sha256').update(code).digest('hex');
+const CHAIN = 'EiBZK_GGVP0H_fXVAM3j6EAuz3-B-l3ejxRSewi7qIBfSA==', NONCE = 'KAc=';
+const rebuildId = async t => { const h = t.header; return (await Transaction.prepareTransaction({ header: { chain_id: h.chain_id, rc_limit: h.rc_limit, nonce: h.nonce, payer: h.payer, ...(h.payee ? { payee: h.payee } : {}) }, operations: JSON.parse(JSON.stringify(t.operations)) })).id; };
+// exactly what contracts/votes/deploy.js builds (koilib deploy(), signer = the contract key)
+const deployOps = async (flags = {}, opts = {}) => {
+  const c = new Contract({ id: opts.id || VT, abi: ABI, signer: key, bytecode: opts.code || code });
+  return JSON.parse(JSON.stringify([(await c.deploy({ abi: opts.abi || JSON.stringify(ABI), authorizesCallContract: true, authorizesTransactionApplication: true, authorizesUploadContract: true, ...flags, onlyOperation: true })).operation]));
+};
+const prep = async (ops, header = {}) => {
+  const tx = await Transaction.prepareTransaction({ header: { chain_id: CHAIN, rc_limit: '5000000000', nonce: NONCE, payer: OWNER, ...header }, operations: ops });
+  await key.signTransaction(tx);
+  return JSON.parse(JSON.stringify(tx));
+};
+const fileOf = async (ops, header, meta = {}) => JSON.stringify({ what: 'votes-deploy', contract: VT, owner: OWNER, wasm_sha256: sha, ...meta, transaction: await prep(ops, header) });
+const want = { owner: OWNER, wasmSha256: sha, abi: ABI, nonce: NONCE, chainId: CHAIN, rebuildId };
+
+test('js/votesabi.js is generated from the contract build ABI', () => {
+  const abi = fs.readFileSync(path.join(root, 'contracts', 'votes', 'build', 'votes-abi.json'), 'utf8');
+  const exp = '// Generated from contracts/votes/build/votes-abi.json - do not edit by hand\nwindow.VOTES_ABI = ' + JSON.stringify(JSON.parse(abi)) + ';\n';
+  assert.strictEqual(fs.readFileSync(path.join(root, 'js', 'votesabi.js'), 'utf8'), exp);
+});
+
+test('the page builds the same upload as deploy.js, and both switch all three flags on', async () => {
+  const ops = await deployOps();
+  assert.deepStrictEqual(votesSetupOps(VT, ops[0].upload_contract.bytecode, ABI), ops);
+  assert.match(fs.readFileSync(path.join(root, 'contracts', 'votes', 'deploy.js'), 'utf8'), /const FLAGS = \{ authorizesCallContract: true, authorizesTransactionApplication: true, authorizesUploadContract: true \};/);
+});
+
+test('a good set-up file passes and shows the fingerprint', async () => {
+  const r = await checkPreparedVotes(await fileOf(await deployOps()), want);
+  assert.deepStrictEqual(r.errors, []);
+  assert.ok(r.rows.some(([l, v]) => l === 'Code fingerprint' && v === sha));
+  assert.ok(r.rows.some(([l, v]) => l === 'New Roadmap votes contract' && v === VT));
+});
+
+test('the page only uploads the committed votes build, and checks the file before the review and Kondor', async () => {
+  const built = crypto.createHash('sha256').update(fs.readFileSync(path.join(root, 'contracts', 'votes', 'build', 'release', 'votes.wasm'))).digest('hex');
+  const p = fs.readFileSync(path.join(root, 'js', 'pools.js'), 'utf8');
+  assert.match(p, new RegExp(`const VOTES_WASM_SHA256 = '${built}';`));
+  const good = await fileOf(await deployOps());
+  assert.strictEqual((await checkPreparedVotes(good, { ...want, wasmSha256: built })).ok, false, 'other code than the build');
+  assert.strictEqual((await checkPreparedVotes(good, { ...want, wasmSha256: undefined })).ok, false, 'no fingerprint given: refused');
+  const f = p.slice(p.indexOf('async function doSendVotes('), p.indexOf('function renderFees()'));
+  assert.ok(f.indexOf('checkPreparedVotes') < f.indexOf('await review(') && f.indexOf('await review(') < f.indexOf('signTransaction'));
+  assert.match(f, /checkSigned\(signed, r\.tx/);
+  assert.match(f, /W\.address !== OWNER/);
+});
+
+const bad = {
+  'not JSON': async () => 'nope',
+  'a Baskets file': async () => fileOf(await deployOps(), {}, { what: 'baskets-deploy' }),
+  'a pool upgrade file': async () => fileOf(await deployOps(), {}, { what: 'upgrade' }),
+  'upload flag off (code could be replaced)': async () => fileOf(await deployOps({ authorizesUploadContract: false })),
+  'call flag off': async () => fileOf(await deployOps({ authorizesCallContract: false })),
+  'transaction flag off': async () => fileOf(await deployOps({ authorizesTransactionApplication: false })),
+  'another ABI': async () => fileOf(await deployOps({}, { abi: '{}' })),
+  'upload to another address than the file names': async () => fileOf(await deployOps({}, { id: OTHER })),
+  'the owner wallet as the contract': async () => fileOf(await deployOps({}, { id: OWNER }), {}, { contract: OWNER }),
+  'another owner': async () => fileOf(await deployOps(), {}, { owner: OTHER }),
+  'a second operation': async () => { const o = await deployOps(); return fileOf([...o, { call_contract: { contract_id: VT, entry_point: 1, args: '' } }]); },
+  'paid by the contract': async () => fileOf(await deployOps(), { payer: VT }),
+  'another payee': async () => fileOf(await deployOps(), { payee: OTHER }),
+  'stale nonce': async () => fileOf(await deployOps(), { nonce: 'KAY=' }),
+  'another network': async () => fileOf(await deployOps(), { chain_id: 'EiAAAA==' }),
+  'wrong fingerprint': async () => fileOf(await deployOps(), {}, { wasm_sha256: 'ab'.repeat(32) }),
+  'other code than the file names': async () => fileOf(await deployOps({}, { code: crypto.randomBytes(600) })),
+  'id that does not match': async () => { const f = JSON.parse(await fileOf(await deployOps())); f.transaction.id = '0x1220' + 'cd'.repeat(32); return JSON.stringify(f); },
+};
+for (const [name, make] of Object.entries(bad)) {
+  test('refused: ' + name, async () => {
+    const r = await checkPreparedVotes(await make(), want);
+    assert.strictEqual(r.ok, false, JSON.stringify(r.errors));
+  });
+}
+
+test('the Owner page has the button, hides it once the contract is configured, and loads the ABI before pools.js', () => {
+  const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  assert.match(html, /id="vtSend"/);
+  assert.match(html, /id="vtFile"/);
+  assert.ok(html.indexOf('js/votesabi.js') > 0 && html.indexOf('js/votesabi.js') < html.indexOf('js/pools.js'));
+  assert.match(fs.readFileSync(path.join(root, 'js', 'pools.js'), 'utf8'), /\$\('vtSetup'\)\.hidden = !!CFG\.votes;/);
+});
