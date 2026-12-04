@@ -34,6 +34,8 @@
   const MANA_KEEP = 5;
   const toRaw = (x, dec = 8) => { const s = String(x).trim(); if (!/^\d*\.?\d*$/.test(s) || s === '' || s === '.') return 0n; const [i, f = ''] = s.split('.'); return BigInt(i || '0') * 10n ** BigInt(dec) + BigInt((f + '0'.repeat(dec)).slice(0, dec) || '0'); };
   const fromRaw = (x, dec = 8) => Number(x) / 10 ** dec;
+  // exact text for an input box (never "5e-7", never rounded past the raw amount): toRaw(rawStr(x, d), d) === x
+  const rawStr = (x, dec = 8) => { x = BigInt(x || 0); const neg = x < 0n; if (neg) x = -x; const d = 10n ** BigInt(dec), i = x / d, f = (x % d).toString().padStart(Number(dec), '0').replace(/0+$/, ''); return (neg ? '-' : '') + i + (f ? '.' + f : ''); };
   const short = a => a ? a.slice(0, 6) + '…' + a.slice(-4) : '';
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const slipBps = () => { const v = parseFloat($('slip').value); return BigInt(Math.round((v > 0 && v <= 20 ? v : 0.5) * 100)); };
@@ -579,7 +581,7 @@
     const go = $('lGo');
     if (!CONTRACT || !s) { go.textContent = CONTRACT ? 'Choose a pool' : 'Opening soon'; go.disabled = true; return; }
     $('lB').readOnly = false;
-    const show = (raw, sym) => (raw ? String(fromRaw(raw, T[sym].dec)) : '');
+    const show = (raw, sym) => (raw ? rawStr(raw, T[sym].dec) : '');
     if (!s.first) { // fill the box you didn't type in
       if (LEDIT === 'b') { if (document.activeElement !== $('lA')) $('lA').value = $('lB').value ? show(s.a, s.p.A) : ''; }
       else if (document.activeElement !== $('lB')) $('lB').value = $('lA').value ? show(s.b, s.p.B) : '';
@@ -1186,7 +1188,7 @@
     if ($('pSort')) $('pSort').onchange = () => { SORT = { key: $('pSort').value, dir: -1 }; renderPools(); };
     $('lPool').onchange = () => { LEDIT = 'a'; $('lA').value = ''; $('lB').value = ''; renderAdd(); renderRem(); };
     $('lA').oninput = () => { LEDIT = 'a'; renderAdd(); }; $('lB').oninput = () => { LEDIT = 'b'; renderAdd(); };
-    $('lAMax').onclick = () => { const p = selPool(); if (p) { const sym = zapOn() ? ($('lZTok').value || p.A) : p.A; let x = W.bal[sym] || 0n; if (sym === 'KOIN') { const m = toRaw(String(Math.max(0, (Number(W.mana) || 0) - MANA_KEEP).toFixed(8))); if (m < x) x = m; } $('lA').value = String(fromRaw(x, T[sym].dec)); renderAdd(); } };
+    $('lAMax').onclick = () => { const p = selPool(); if (p) { const sym = zapOn() ? ($('lZTok').value || p.A) : p.A; let x = W.bal[sym] || 0n; if (sym === 'KOIN') { const m = toRaw(String(Math.max(0, (Number(W.mana) || 0) - MANA_KEEP).toFixed(8))); if (m < x) x = m; } $('lA').value = rawStr(x, T[sym].dec); renderAdd(); } };
     const setZap = on => { $('lZap').checked = on; $('lOne').classList.toggle('on', on); $('lTwo').classList.toggle('on', !on); LEDIT = 'a'; $('lA').value = ''; $('lB').value = ''; renderAdd(); };
     $('lOne').onclick = () => setZap(true);
     $('lTwo').onclick = () => setZap(false);
@@ -1231,7 +1233,7 @@
 
   window.KP = { quote, toRaw, fromRaw, get pools() { return POOLS; } };
   // for js/pools-insights.js (positions and charts)
-  window.AFP = { T, CONTRACT, MANA_KEEP, provider, fmt, fromRaw, toRaw, usd, short, esc, pxOf, pb, b64, onRefresh: [], get pools() { return POOLS; }, get wallet() { return W.address; },
+  window.AFP = { T, CONTRACT, MANA_KEEP, provider, fmt, fromRaw, toRaw, rawStr, usd, short, esc, pxOf, pb, b64, onRefresh: [], get pools() { return POOLS; }, get wallet() { return W.address; },
     get W() { return W; }, get KOIN_USD_SRC() { return KOIN_USD_SRC; }, get KDX_RAW() { return KDX_RAW; }, get KDX_DONE() { return KDX_DONE; }, pool, periphery, PERIPHERY, op, send, review, ensureConnected, guarded, slipBps, lookupToken, loadPools, toast, big,
     addAbi: id => { if (!plainAbis[id]) plainAbis[id] = JSON.parse(JSON.stringify(TOKEN_ABI)); } };
 })();
