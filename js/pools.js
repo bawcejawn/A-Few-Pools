@@ -1090,8 +1090,9 @@
     } catch (e) {
       const msg = String(e && e.message || e);
       if (/reject|denied|cancel/i.test(msg)) throw new Error('You rejected the transaction in your wallet. Nothing was sent.');
-      // node mana errors (busy for ~5 minutes after a send, too little mana, KOIN locked as mana) in plain words
-      const plain = window.AFPManaMsg && AFPManaMsg.explain(e, { mana: rcNow != null ? rcNow : W.mana, need: opts.manaNeed, keep: MANA_KEEP });
+      // node mana errors (busy for ~5 minutes after a send, too little mana, KOIN locked as mana) in plain words.
+      // KOIN Vault may pay the mana from its sponsor, so no wallet mana number is quoted there.
+      const plain = window.AFPManaMsg && AFPManaMsg.explain(e, { mana: rcNow != null ? rcNow : viaKV(W.address) ? null : W.mana, need: opts.manaNeed, keep: MANA_KEEP });
       if (plain) throw new Error(plain);
       throw e;
     } finally { W.busy = false; renderAll(); }

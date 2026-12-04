@@ -26,21 +26,27 @@ test('a second send before the first lands (nonce) says wait a minute', () => {
 });
 
 test('too little mana says how much the wallet has and what this needs', () => {
-  for (const e of LOW) assert.strictEqual(M.explain(e, { mana: 1.234, need: 7.9 }), 'Not enough mana to send this. Nothing was sent. Your wallet has about 1.23 KOIN of mana. This needs about 7.90 KOIN of mana. Mana comes from the KOIN in your wallet and refills by itself over about 5 days. Wait a while, or add a little KOIN, then try again.');
+  for (const e of LOW) assert.strictEqual(M.explain(e, { mana: 1.234, need: 7.9 }), 'Not enough mana to send this. Nothing was traded. Your wallet has about 1.23 KOIN of mana. This needs about 7.90 KOIN of mana. Mana comes from the KOIN in your wallet and refills by itself over about 5 days. Wait a while, or add a little KOIN, then try again.');
   assert.match(M.explain(LOW[0], { mana: 0.3 }), /about 0\.30 KOIN of mana\. A swap usually needs about 3 KOIN of mana\./);
-  assert.match(M.explain(LOW[0], {}), /^Not enough mana to send this\. Nothing was sent\. A swap usually needs about 3 KOIN of mana\./);
+  assert.match(M.explain(LOW[0], {}), /^Not enough mana to send this\. Nothing was traded\. A swap usually needs about 3 KOIN of mana\./);
   assert.strictEqual(M.low({ mana: 0.42 }), M.explain(LOW[0], { mana: 0.42 }), 'the check before signing says the same thing');
+});
+
+test('a revert never claims "Nothing was sent" (it may be in a block and have used mana)', () => {
+  for (const m of ["transaction reverted: account 'from' has insufficient mana for transfer", 'transaction reverted: insufficient rc'])
+    { const t = M.explain(new Error(m), { mana: 4 }); assert.ok(t && /Nothing was traded\./.test(t) && !/Nothing was sent/.test(t), t); }
 });
 
 test('KOIN that is paying for mana says how much can move now', () => {
   const e = new Error("account 'from' has insufficient mana for transfer");
-  assert.match(M.explain(e, { mana: 12.5, keep: 5 }), /can't move yet\. Nothing was sent\. You can move about 7\.50 KOIN right now/);
+  assert.match(M.explain(e, { mana: 12.5, keep: 5 }), /can't move yet\. Nothing was traded\. You can move about 7\.50 KOIN right now/);
   assert.match(M.explain(e, { mana: 3, keep: 5 }), /You can move about 0\.00 KOIN right now/, 'never a negative amount');
   assert.match(M.explain(e, {}), /Try a smaller amount/);
 });
 
 test('other errors are left alone (the original message is shown)', () => {
-  for (const m of ['The transaction reverted (the price moved past your minimum). Nothing was traded.', 'You rejected the transaction in your wallet. Nothing was sent.', 'network error', '', undefined])
+  for (const m of ['{"nonce":"KAY=","error":"invalid signature"}', '{"code":104,"error":"something else"}', 'KOIN Vault could not send it: unknown error', 'nonce used in header; signature invalid',
+    'The transaction reverted (the price moved past your minimum). Nothing was traded.', 'You rejected the transaction in your wallet. Nothing was sent.', 'network error', '', undefined])
     assert.strictEqual(M.explain(m === undefined ? m : new Error(m), { mana: 10 }), null, String(m));
 });
 
@@ -49,7 +55,7 @@ test('every send path goes through the plain messages', () => {
   // pools.js send(): swap, liquidity, Rebalance, Sweep dust, Baskets and owner actions all use it
   const ps = p.slice(p.indexOf('async function send(ops, label, opts = {})'), p.indexOf('function getActs()'));
   assert.match(ps, /AFPManaMsg\.low\(\{ mana: rcNow, need: opts\.manaNeed \}\)/);
-  assert.match(ps, /AFPManaMsg\.explain\(e, \{ mana: rcNow != null \? rcNow : W\.mana, need: opts\.manaNeed, keep: MANA_KEEP \}\)/);
+  assert.match(ps, /AFPManaMsg\.explain\(e, \{ mana: rcNow != null \? rcNow : viaKV\(W\.address\) \? null : W\.mana, need: opts\.manaNeed, keep: MANA_KEEP \}\)/);
   assert.ok(ps.indexOf('You rejected the transaction') < ps.indexOf('AFPManaMsg.explain'), 'a wallet "reject" is still reported as a reject');
   // wallet.js send(): VHP page buys
   const ws = w.slice(w.indexOf('async function send(ops, activity)'), w.indexOf('// ---------- activity log'));
