@@ -1,7 +1,11 @@
-/* A Few Pools look: loaded last on every page, so it overrides the older per-page styles.
+/* A Few Pools look: loaded after base.css and each page's own styles, so it overrides them.
    Bigger, easier-to-read type and a violet brand colour (distinct from KoinDX's teal). */
+
+/* Inter: a clear, open font made for screens (self-hosted, SIL Open Font License, css/fonts/LICENSE-inter.txt).
+   Same file for everyone, so Windows, Mac and phones all see the same letters. */
+@font-face{font-family:Inter;font-style:normal;font-weight:100 900;font-display:swap;src:url(fonts/inter-latin-wght.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
 :root{
-  --bg:#0c0e13;--panel:#141720;--line:#252a37;--ink:#f4f5f8;--mute:#b4bac8;
+  --bg:#0c0e13;--panel:#141720;--line:#252a37;--ink:#f4f5f8;--mute:#c0c5d1;
   --acc:#9b87ff;          /* links, focus, brand */
   --brand:#7c5cff;        /* primary buttons */
   --brand2:#5f7bff;
@@ -9,7 +13,13 @@
 }
 [hidden]{display:none!important}
 html{-webkit-text-size-adjust:100%}
-body{font-size:17px;line-height:1.55;background:var(--bg)}
+body{font-family:Inter,system-ui,"Segoe UI",Roboto,sans-serif;font-size:17px;line-height:1.6;background:var(--bg);
+  /* cv05 = lowercase l with a tail, cv08 = capital I with bars: so l, I and 1 never look alike.
+     tabular-nums = every digit the same width, so prices and amounts line up in columns. */
+  font-feature-settings:"cv05","cv08";font-variant-numeric:tabular-nums;letter-spacing:.005em}
+button,input,select,textarea{font-family:inherit;font-feature-settings:inherit;letter-spacing:inherit}
+h1,h2,h3,.secHead h2{letter-spacing:-.01em}
+b,strong,th{font-weight:600}
 h1{font-size:30px;letter-spacing:-.2px}
 h1 small{font-size:15.5px}
 h3{font-size:19px}
@@ -23,7 +33,7 @@ th,td{padding:8px 10px}
 .kv b{font-size:16px}
 .hint button,.link{font-size:15px}
 .stat b{font-size:24px}
-.stat span{font-size:14px}
+.stat span{font-size:15px}
 .stat b{font-size:26px}
 
 /* buttons */
@@ -40,18 +50,25 @@ input[type=range]{accent-color:var(--brand)}
 .field label{color:#b9bfcd}
 .tabs button{font-size:15.5px;padding:7px 14px;border-radius:9px}
 .tabs button.on{background:#262b3c;color:#fff}
-.feeTag{background:#211c3d;color:#c4b8ff;font-size:13.5px}
+.feeTag{background:#211c3d;color:#c4b8ff;font-size:15px}
 
 /* site menu */
 .siteNav .links a{font-size:16px}
 .siteNav .brand{font-size:17px}
-.siteFoot{font-size:14px}
+.siteFoot{font-size:15px}
 .siteNav .links a[aria-current=page]{background:#231f3d;color:#fff}
 
 /* chart toolbar, liquidity switch, wallet bar */
 .tvBar select,.tvGrp button,.tvBtn,.seg button{font-size:15px}
 .tvInfo,.tvLegend{font-size:15px}
-.wBal b{font-size:17px}.wBal span{font-size:12.5px}
+.wBal b{font-size:17px}.wBal span{font-size:14px}
 .wTop{font-size:15px}
 .hstat{font-size:15px}.hstat b{font-size:17px}
 .legend{font-size:15px}
+
+/* pool list: each reserve amount stays on one line, but the two can stack so the Trade buttons fit on laptop screens */
+#pBody td.resCell{white-space:normal;line-height:1.4}
+#pBody td.resCell span span{white-space:nowrap;display:inline-block}
+#list th,#list td{padding-left:8px;padding-right:8px}
+/* long wallet and contract addresses wrap instead of pushing the page sideways on phones */
+.doc code,code{overflow-wrap:anywhere}

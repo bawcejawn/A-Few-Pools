@@ -328,7 +328,7 @@
       const share = p.total ? Number(p.mine) / Number(p.total) * 100 : 0;
       const price = p.ra ? fromRaw(p.rb, T[p.B].dec) / fromRaw(p.ra, T[p.A].dec) : 0;
       return `<tr><td>${p.A} / ${p.B}</td><td><span class="feeTag">${p.fee / 100}%</span></td>
-        <td>${fmt(fromRaw(p.ra, T[p.A].dec), 4)} ${p.A} · ${fmt(fromRaw(p.rb, T[p.B].dec), 4)} ${p.B}</td>
+        <td class="resCell"><span><span>${fmt(fromRaw(p.ra, T[p.A].dec), 4)} ${p.A}</span> <span>· ${fmt(fromRaw(p.rb, T[p.B].dec), 4)} ${p.B}</span></span></td>
         <td>${price && price < 0.001 ? `1 ${p.B} = ${fmt(1 / price, 4)} ${p.A}` : `1 ${p.A} = ${fmt(price, price < 1 ? 8 : 4)} ${p.B}`}</td><td>${usd(poolUsd(p))}</td>
         <td>${(v => (v == null ? '…' : !v.n ? '$0' : v.usd ? usd(v.usd) : '—'))(volOf(p))}</td>
         <td>${p.mine ? fmt(share, 2) + '%' : '—'}</td>
@@ -346,9 +346,9 @@
       $('wAddr').textContent = short(W.address); $('wAddr').title = W.address;
       renderPick(W.address);
       const held = CFG.tokens.filter(t => (W.bal[t.sym] || 0n) > 0n);
-      $('wBal').innerHTML = W.balFor !== W.address && !held.length ? '<div class="mute" style="grid-column:1/-1;font-size:12.5px">Reading balances…</div>' : (held.length ? held.map(t => `<div><b>${fmt(fromRaw(W.bal[t.sym], t.dec), t.sym === 'vETH' ? 6 : 2)}</b><span>${t.sym}</span></div>`).join('')
-        : (W.balErr ? '' : '<div class="mute" style="grid-column:1/-1;font-size:12.5px">No KOIN, vETH, vUSDT, vUSDC or UP in this account yet.</div>'))
-        + (W.balErr ? '<div class="mute" style="grid-column:1/-1;font-size:12px">Some balances could not be read just now; they refresh every few seconds.</div>' : '');
+      $('wBal').innerHTML = W.balFor !== W.address && !held.length ? '<div class="mute" style="grid-column:1/-1;font-size:14px">Reading balances…</div>' : (held.length ? held.map(t => `<div><b>${fmt(fromRaw(W.bal[t.sym], t.dec), t.sym === 'vETH' ? 6 : 2)}</b><span>${t.sym}</span></div>`).join('')
+        : (W.balErr ? '' : '<div class="mute" style="grid-column:1/-1;font-size:14px">No KOIN, vETH, vUSDT, vUSDC or UP in this account yet.</div>'))
+        + (W.balErr ? '<div class="mute" style="grid-column:1/-1;font-size:13.5px">Some balances could not be read just now; they refresh every few seconds.</div>' : '');
     }
     $('ownerBox').hidden = !(on && OWNER && OWNER === W.address);
     $('hoAcceptBox').hidden = !(on && PENDING && PENDING.addr && PENDING.addr === W.address && OWNER !== W.address);

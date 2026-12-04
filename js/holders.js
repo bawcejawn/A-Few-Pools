@@ -122,7 +122,7 @@
       const a1 = a0, a2 = a0 + Math.max(p.amt / outside * 2 * Math.PI, 0.0001); a0 = a2;
       return `<path data-i="${i}" d="${arc(a1, Math.min(a2, a1 + 2 * Math.PI - 0.0001))}" fill="${p.color}" stroke="var(--panel)" stroke-width="2"><title>${esc(p.name)}: ${amt(p.amt)} ${esc(S)} (${p.pct.toFixed(1)}%)</title></path>`;
     }).join('');
-    $('donut').innerHTML = paths + `<text x="110" y="104" text-anchor="middle" fill="var(--ink)" font-size="22" font-weight="700">${nPeople.toLocaleString()}</text><text x="110" y="124" text-anchor="middle" fill="var(--mute)" font-size="12">holders</text>`;
+    $('donut').innerHTML = paths + `<text x="110" y="104" text-anchor="middle" fill="var(--ink)" font-size="22" font-weight="700">${nPeople.toLocaleString()}</text><text x="110" y="124" text-anchor="middle" fill="var(--mute)" font-size="13">holders</text>`;
     $('legend').innerHTML = parts.map((p, i) => `<li data-i="${i}"><span class="sw" style="background:${p.color}"></span><span class="nm" title="${esc(p.addr || p.name)}">${esc(p.name)}</span><span class="amt">${amt(p.amt)} ${esc(S)}</span><span class="pc">${p.pct.toFixed(1)}%</span></li>`).join('');
     const hi = i => {
       $('donut').classList.toggle('hov', i != null);
