@@ -182,3 +182,11 @@ test('the bot address (Bot Guard) is labelled ours, read from pools-config feeTo
   assert.strictEqual(a.level, 'ours');
   assert.match(a.what, /Bot Guard/);
 });
+
+test('Koinos Fund: each proposal links to its page on the KFS site to vote (Carl 2026-12-04)', () => {
+  assert.strictEqual(M.KFS, 'https://kfs.koinscan.com');
+  assert.strictEqual(M.voteUrl({ id: 9 }), 'https://kfs.koinscan.com/projects/9');
+  for (const bad of [{ id: '9"><script>' }, { id: 0 }, { id: -1 }, { id: 1.5 }, { id: '9' }, {}, null]) assert.strictEqual(M.voteUrl(bad), null, JSON.stringify(bad));
+  const s = require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'js', 'market-note.js'), 'utf8');
+  assert.ok(s.includes('class="kwVote" href="${window.AFPMarketNote.voteUrl(p)}" target="_blank" rel="noopener noreferrer">Vote</a>'), 'Vote link opens in a new tab without opener');
+});

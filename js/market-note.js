@@ -134,7 +134,7 @@
       level = 'known';
       what = 'The Koinos Fund: VHP holders vote on community funding proposals here.';
       safe = 'A known community contract that holds the Koinos Fund\'s proposals and votes.';
-      how = 'Vote through the Koinos Fund\'s own website.';
+      how = 'Vote on the Koinos Fund System site (kfs.koinscan.com) with your wallet. Each proposal below has a Vote link.';
     } else if (pkg === 'fogata') {
       what = 'It calls itself a Fogata mining pool (a pool where people put their VHP together to produce Koinos blocks and share the KOIN rewards). Any contract can claim that name.';
       how = 'Only join through a pool website you already know and trust. Check its fee and who runs it first.';
@@ -156,7 +156,11 @@
     const ms = (info && Array.isArray(info.methods) ? info.methods : []).filter(m => m && typeof m.n === 'string' && /^[A-Za-z_][A-Za-z0-9_]{0,47}$/.test(m.n));
     return { level, what, safe, how, warnings, writes: ms.filter(m => !m.ro).map(m => m.n), reads: ms.filter(m => m.ro).length, total: info ? +info.n || ms.length : 0 };
   }
-  const api = { weekly, koinosWeek, labelOf, explain };
+  // The Koinos Fund System's own site (kfs.koinscan.com, run by Armana; its docs name the same fund contract
+  // 1A5BmMqV5jN5zBrdkhQumAfDZBzXLPBeN9). Proposal pages are /projects/<on-chain project id>. Only whole numbers go in.
+  const KFS = 'https://kfs.koinscan.com';
+  const voteUrl = p => (p && Number.isSafeInteger(p.id) && p.id > 0 ? `${KFS}/projects/${p.id}` : null);
+  const api = { weekly, koinosWeek, labelOf, explain, voteUrl, KFS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.AFPMarketNote = api;
 })(typeof window !== 'undefined' ? window : globalThis);
 
@@ -210,7 +214,7 @@ if (typeof document !== 'undefined' && document.getElementById('kwSum')) (() => 
       $('kwBusy').innerHTML = w.busiest.map((r, i) => `<tr><td>${i + 1}</td><td>${who(r.id, r.label)}</td><td>${num(r.n)}</td></tr>`).join('')
         || '<tr><td colspan="3" class="mute">No calls in this window.</td></tr>';
       if (!w.fund) $('kwFund').innerHTML = '<tr><td colspan="4" class="mute">Could not read the Koinos Fund this time.</td></tr>';
-      else $('kwFund').innerHTML = w.fund.map(p => `<tr><td><details><summary><b>${esc(p.title || 'Untitled')}</b>${p.isNew ? ' <span class="badge warn">New</span>' : ''}${p.status === 'upcoming' ? ' <span class="mute">(starts later)</span>' : ''}</summary><p class="mute">${esc(p.desc || '')}</p></details></td>`
+      else $('kwFund').innerHTML = w.fund.map(p => `<tr><td><details><summary><b>${esc(p.title || 'Untitled')}</b>${p.isNew ? ' <span class="badge warn">New</span>' : ''}${p.status === 'upcoming' ? ' <span class="mute">(starts later)</span>' : ''}</summary><p class="mute">${esc(p.desc || '')}</p></details>${window.AFPMarketNote.voteUrl(p) ? ` <a class="kwVote" href="${window.AFPMarketNote.voteUrl(p)}" target="_blank" rel="noopener noreferrer">Vote</a>` : ''}</td>`
         + `<td>${num(p.koinMonth)}</td><td class="hideS">${big(+p.votes || 0)}</td><td class="hideS">${p.start ? esc(month(p.start)) : '?'} to ${p.end ? esc(month(p.end)) : '?'}</td></tr>`).join('')
         || '<tr><td colspan="4" class="mute">No open proposals right now.</td></tr>';
     } catch (e) {
