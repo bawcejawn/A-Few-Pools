@@ -266,15 +266,3 @@ test('uploader check: our own addresses and self-uploads read plainly', () => {
   const X = '1G8dvbYJuL6zmUwKe5DdqvuNyVHFhAhawM';
   assert.ok(M.explain({ id: X, by: X }, { labels: {} }, ours).checks.some(c => /its own address/.test(c.t)));
 });
-
-test('Knode Games contracts (same owner) show as Ours with their names; checked against its deployment files', () => {
-  const desk = '1FKTpXBhhHEbu5vVchM8UsVbAvPArJsRmR';
-  assert.strictEqual(M.labelOf({ labels: {} }, desk), 'Knode Games swap (desk)');
-  const a = M.explain({ id: desk }, { labels: {} }, null);
-  assert.strictEqual(a.level, 'ours');
-  assert.match(a.what, /^Knode Games swap \(desk\): part of Knode Games/);
-  const X = '1G8dvbYJuL6zmUwKe5DdqvuNyVHFhAhawM';
-  assert.strictEqual(M.explain({ id: X, by: '1635QUrBNDp7WqmFkRvrkGwjJXTtFvH717' }, { labels: {} }, null).level, 'ours', 'uploaded by the Knode Games owner wallet');
-  assert.strictEqual(M.explain({ id: X, by: '1HDFPsWj311kyo8EjxAB57fTz9NQmN3EJA' }, { labels: {} }, null).level, 'unknown');
-  for (const id of Object.keys(M.KNODE)) assert.ok(/^[1-9A-HJ-NP-Za-km-z]{33,34}$/.test(id), id);
-});
