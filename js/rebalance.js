@@ -192,6 +192,10 @@
     // ...or that a ready-made Basket names and we checked (REVIEWED, still with its safety card and tick)
     ROWS = b.rows.filter(r => r.to && (isOff(r.to) || ok.has(r.to) || (b.kind === 'mine' && isPasted(r.to)) || (b.kind === 'ours' && REVIEWED.has(r.to) && known(r.to)))).map(r => ({ ...r }));
     document.querySelectorAll('#rbBaskets button[data-b]').forEach(x => x.classList.toggle('on', x.dataset.b === key));
+    // the picked Basket's name goes in the name box, so "Sponsor this mix" and "Save to my wallet" use it straight away
+    // (Carl 2026-12-04: sponsoring a saved Basket asked for a name again)
+    // only for your own Baskets (this browser or your wallet): a copy of ours or of someone else's starts unnamed
+    setAutoName(b.kind === 'mine' || b.kind === 'wallet' ? String(b.name || '').slice(0, 40) : '');
     paintRows(); schedule();
     const gone = b.rows.length - ROWS.length;
     say(gone ? `${gone} token${gone > 1 ? 's' : ''} in this Basket ${gone > 1 ? 'are' : 'is'} no longer on a token list and ${gone > 1 ? 'were' : 'was'} left out. Adjust the percentages before sending.` : '');
@@ -204,7 +208,9 @@
     if (list.length >= MAX_MINE) return say(`You can keep up to ${MAX_MINE} Baskets. Delete one first.`);
     list.push({ name, mix: ROWS.map(r => [r.to, pctBps(r.pct) / 100]) });
     if (!saveMine(list)) return say('This browser would not save it (private mode?).');
-    $('rbName').value = ''; paintBaskets(); say(`${replaced ? 'Replaced' : 'Saved'} "${name}" in this browser.`);
+    paintBaskets(); // the name stays in the box, so this mix can be sponsored or saved to the wallet right after
+    document.querySelectorAll('#rbBaskets button[data-b]').forEach(x => x.classList.toggle('on', x.dataset.b === 'm' + (list.length - 1)));
+    say(`${replaced ? 'Replaced' : 'Saved'} "${name}" in this browser.`);
   }
   async function copyShare() {
     const url = shareLink(ROWS);
@@ -215,34 +221,6 @@
   const say = t => { $('rbNote').textContent = t; };
 
   // ---------- how your wallet compares with this mix ----------
-  // Each target you hold, valued in KOIN at what it would sell for now (pool fees and price impact included,
-  // from the last known pool reserves, no chain reads). Tokens outside the mix are left out.
-  let driftSeq = 0;
-  async function drift() {
-    const my = ++driftSeq, rows0 = ROWS.map(r => ({ ...r })); // a snapshot: editing the mix meanwhile starts over
-    if (!(A().W && A().W.address)) { $('rbDrift').innerHTML = '<p class="status">Connect a wallet to compare it with this mix.</p>'; return; }
-    const KOIN = idOf('KOIN'), why = problems(); if (why) { $('rbDrift').innerHTML = `<p class="status">${esc(why)}.</p>`; return; }
-    $('rbDrift').innerHTML = '<p class="status">Reading your balances…</p>';
-    const rows = [];
-    for (const r of rows0) {
-      if (my !== driftSeq) return;
-      const bal = BigInt((await E().balance(r.to)) || 0n);
-      let v = r.to === KOIN ? bal : 0n;
-      if (r.to !== KOIN && bal > 0n) { try { const [l] = await E().planLegs(r.to, [{ to: KOIN, amt: bal }], { rough: true }); v = l.r ? l.r.out : 0n; } catch (e) { v = 0n; } }
-      rows.push({ id: r.to, target: pctBps(r.pct), bal, v });
-    }
-    if (my === driftSeq) $('rbDrift').innerHTML = driftTable(rows);
-  }
-  function driftTable(rows) {
-    const total = rows.reduce((t, r) => t + r.v, 0n);
-    if (total <= 0n) return '<p class="status">This wallet holds none of these tokens yet.</p>';
-    const body = rows.map(r => {
-      const now = Number(r.v * 10000n / total), gap = now - r.target;
-      return `<tr><td><b>${esc(tok(r.id).sym)}</b></td><td>${r.target / 100}%</td><td>${fmtAmt(r.bal, r.id)}</td><td>${A().fmt(A().fromRaw(r.v, 8), 2)}</td><td>${(now / 100).toFixed(1)}%</td><td class="${Math.abs(gap) >= 500 ? 'warn' : ''}">${gap > 0 ? '+' : ''}${(gap / 100).toFixed(1)}</td></tr>`;
-    }).join('');
-    return `<table><thead><tr><th>Token</th><th>Target</th><th>You hold</th><th>Worth ≈ KOIN</th><th>Now</th><th>Gap (points)</th></tr></thead><tbody>${body}</tbody></table>
-      <p class="status small">Worth is what each would sell for in KOIN right now, after pool fees. Only the tokens in this mix are counted. A gap of 5 points or more is marked. To move toward the mix, put new funds in with Rebalance.</p>`;
-  }
   function paintRows() {
     $('rbRows').innerHTML = ROWS.map((r, i) => `<div class="rbRow" data-i="${i}">
       <select class="rbTok" aria-label="Target token ${i + 1}">${options(r.to)}</select>
@@ -298,7 +276,7 @@
   const fmtAmt = (raw, id) => A().fmt(A().fromRaw(raw, dec(id)), 6);
   const usdOf = (id, raw) => { try { const t = tok(id), T = A().T[t.sym]; if (!T || T.id !== id) return 0; return A().fromRaw(raw, t.dec) * A().pxOf(t.sym); } catch (e) { return 0; } };
 
-  function schedule() { clearTimeout(timer); PLAN = null; driftSeq++; paintSafety(); if ($('rbDrift')) $('rbDrift').innerHTML = ''; paintTotal(); paintGo(); timer = setTimeout(quote, 450); }
+  function schedule() { clearTimeout(timer); PLAN = null; paintSafety(); paintTotal(); paintGo(); timer = setTimeout(quote, 450); }
   async function quote() {
     const my = ++seq, why = problems(), amt = FROM ? A().toRaw($('rbIn').value || '0', dec(FROM)) : 0n;
     if (why || !(amt > 0n)) { $('rbPlan').innerHTML = ''; $('rbSum').innerHTML = ''; paintGo(why || 'Enter an amount'); return; }
@@ -460,7 +438,6 @@
     $('rbAddrGo').onclick = A().guarded(addAddress);
     $('rbAddr').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('rbAddrGo').click(); } };
     $('rbShare').onclick = copyShare;
-    $('rbDriftBtn').onclick = A().guarded(drift);
     $('rbRows').addEventListener('change', e => { const row = e.target.closest('.rbRow'); if (!row) return; const i = +row.dataset.i; if (e.target.classList.contains('rbTok')) { ROWS[i].to = e.target.value; clearBasket(); schedule(); } if (e.target.classList.contains('rbLockBox')) setLock(i, e.target.checked); });
     $('rbRows').addEventListener('input', e => { const row = e.target.closest('.rbRow'); if (!row || !e.target.classList.contains('rbPct')) return; const on = typePct(+row.dataset.i, e.target.value); const box = row.querySelector('.rbLockBox'); if (box) box.checked = on; });
     $('rbRows').addEventListener('click', e => { const row = e.target.closest('.rbRow'); if (!row || !e.target.classList.contains('rbDel')) return; ROWS.splice(+row.dataset.i, 1); clearBasket(); paintRows(); schedule(); });
@@ -501,8 +478,12 @@
     problems: () => problems(), name: () => ($('rbName').value || '').trim().slice(0, 40), say: t => say(t),
     tradable: id => isOff(id) || listedNow().has(id), symOf: id => symOf(id),
   };
-  const clearBasket = () => { WANT = null; document.querySelectorAll('#rbBaskets button[data-b]').forEach(x => x.classList.remove('on')); };
+  // the name the page filled in for a picked Basket; editing the mix clears it again, so an edited mix is never
+  // saved over (or sponsored as) the original by accident. A name you typed yourself stays.
+  let AUTO_NAME = null;
+  function setAutoName(n) { const box = $('rbName'); if (!box) return; if (n || box.value === AUTO_NAME) box.value = n; AUTO_NAME = n || null; }
+  const clearBasket = () => { WANT = null; setAutoName(''); document.querySelectorAll('#rbBaskets button[data-b]').forEach(x => x.classList.remove('on')); };
   // test hooks only (AB-039: never on the live site)
-  if (window.AFP_TEST === true) window.AFPRebalanceTest = { BASKETS, BROWSE, browse, allBaskets: () => allBaskets(), paintBaskets: () => paintBaskets(), manaFor, pctBps, batchesOf: plan => batches(plan), set: (from, rows) => { FROM = from; ROWS = rows; }, legsFor: a => legsFor(a), problems: () => problems(), go: () => go(), paintSafety: () => paintSafety(), label: id => label(id), addAddress: () => addAddress(), options: (s, o) => options(s, o), parseShare, shareLink, mine, useBasket: k => useBasket(k), saveCurrent: () => saveCurrent(), drift: () => drift(), validMix, driftTable, rows: () => ROWS, readyRows, balanceRest, typePct, setLock, splitEven, restClick };
+  if (window.AFP_TEST === true) window.AFPRebalanceTest = { BASKETS, BROWSE, browse, allBaskets: () => allBaskets(), paintBaskets: () => paintBaskets(), manaFor, pctBps, batchesOf: plan => batches(plan), set: (from, rows) => { FROM = from; ROWS = rows; }, legsFor: a => legsFor(a), problems: () => problems(), go: () => go(), paintSafety: () => paintSafety(), label: id => label(id), addAddress: () => addAddress(), options: (s, o) => options(s, o), parseShare, shareLink, mine, useBasket: k => useBasket(k), saveCurrent: () => saveCurrent(), validMix, rows: () => ROWS, readyRows, balanceRest, typePct, setLock, splitEven, restClick };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();

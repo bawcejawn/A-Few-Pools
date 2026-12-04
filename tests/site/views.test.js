@@ -87,7 +87,7 @@ test('owner.html forwards to the Owner view, passes nothing on, and is kept out 
 });
 
 // ---------- the Baskets page (Carl 2026-12-04: Baskets get their own page in the top bar and the phone More sheet) ----------
-test('Baskets view: ?view=baskets shows the intro and the browse grid, not the Pools sections or the Rebalance form', () => {
+test('Baskets view: ?view=baskets shows just the Baskets (two small links), not the Pools sections or the Rebalance form', () => {
   const b = view('?view=baskets');
   assert.strictEqual(b.view, 'baskets'); assert.strictEqual(b.w, 'baskets'); assert.match(b.title, /^Baskets/);
   for (const sel of ['#welcome', '#list', '#trade', '#stats', '#positions', '#dust', '#lookup', '#ownerBox']) assert.ok(b.css.includes(`html[data-view=baskets] ${sel}`), sel + ' hidden in the Baskets view');
@@ -95,10 +95,9 @@ test('Baskets view: ?view=baskets shows the intro and the browse grid, not the P
   assert.strictEqual(view('?view=baskets&rb=KOIN:100').view, 'rebalance', 'a share link wins');
   const css = src('css/views.css');
   assert.match(css, /#baskets\{display:none\}\nhtml\[data-view=baskets\] #baskets\{display:block\}/, 'the intro shows only in the Baskets view');
-  for (const sel of ['#rebalance>.secHead', '#rebalance .rbGrid', '#rbPlan', '#bkSponsor', '#rebalance .rbDriftW']) assert.ok(css.includes(`html[data-view=baskets] ${sel}`), sel + ' hidden in the Baskets view');
+  for (const sel of ['#rebalance>.secHead', '#rebalance .rbGrid', '#rbPlan', '#bkSponsor']) assert.ok(css.includes(`html[data-view=baskets] ${sel}`), sel + ' hidden in the Baskets view');
   const html = src('index.html');
   assert.ok(html.indexOf('id="baskets"') > 0 && html.indexOf('id="baskets"') < html.indexOf('id="rebalance"'), 'the intro sits right above the grid');
-  assert.ok(html.includes('id="bkLive"'));
   assert.ok(html.includes('href="./?view=rebalance#bkSponsor"'), 'Sponsor a Basket goes to the sponsor form');
   assert.ok(html.includes('<a href="baskets.html">Baskets</a>'), 'Rebalance links to the Baskets page');
 });
@@ -109,8 +108,8 @@ test('baskets.html forwards to the Baskets view, is dark while it forwards, and 
   assert.match(html, /content="0; url=\.\/\?view=baskets"/);
   assert.match(src('js/to-baskets.js'), /location\.replace\('\.\/\?view=baskets#baskets'\)/);
   const nav = src('js/site-nav.js'), app = src('js/app.js');
-  assert.match(nav, /\['rebalance\.html', 'Rebalance'\],\n    \['baskets\.html', 'Baskets'\],/, 'top bar: right after Rebalance');
-  assert.match(app, /\['rebalance\.html', [^\n]+\n    \['baskets\.html', 'Baskets', /, 'phone More sheet: right after Rebalance');
+  assert.match(nav, /const MORE = \[\n    \['baskets\.html', 'Baskets', /, 'Carl 2026-12-04: first in the More menu, not the top bar');
+  assert.match(app, /\['vhp\.html', [^\n]+\n    \['baskets\.html', 'Baskets', /, 'phone More sheet: same place (after the top-bar pages)');
   assert.ok(app.includes("(h === 'baskets.html' && window.AFP_VIEW === 'baskets')"), 'marked as the current page');
   assert.ok(src('sitemap.xml').includes('https://afewpools.com/baskets.html'));
   assert.ok(src('sw.js').includes("'baskets.html', 'js/to-baskets.js'"), 'opens offline too');

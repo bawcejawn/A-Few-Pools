@@ -59,9 +59,9 @@
   // the same pages, in the same order, as the top menu (js/site-nav.js): money pages first, then its "More" menu
   const MORE = [
     ['rebalance.html', 'Rebalance', 'One token into a Basket of up to 10', I.rebalance],
-    ['baskets.html', 'Baskets', 'Ready-made mixes: find one, buy it in one go', I.basket],
     ['dust.html', 'Sweep dust', 'Sell small leftover balances into one token', I.dust],
     ['vhp.html', 'VHP chart', 'Buy VHP for less than burning', I.chart],
+    ['baskets.html', 'Baskets', 'Ready-made mixes: find one, buy it in one go', I.basket],
     ['market.html', 'This week', 'New contracts, Koinos Fund votes, KoinDX trading', I.week],
     ['bot.html', 'Bot', 'Live status: is it watching, and why it is not trading', I.bot],
     ['holders.html', 'Holders', 'Who holds each token', I.people],
