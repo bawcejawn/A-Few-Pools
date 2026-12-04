@@ -273,7 +273,7 @@ test('rebalance from a token that is not one of the six: each leg into KOIN or o
 });
 
 // ---------- the whole send flow of the rebalance page, with a fake wallet ----------
-function loadFlow({ onSend, confirmed = true, official = [], search = '', store = null } = {}) {
+function loadFlow({ onSend, confirmed = true, official = [], search = '', store = null, view = undefined } = {}) {
   const els = {};
   const el = id => {
     if (els[id]) return els[id];
@@ -285,7 +285,7 @@ function loadFlow({ onSend, confirmed = true, official = [], search = '', store 
   const ctx = { AFP_TEST: true, console, setTimeout: () => 0, clearTimeout() {}, URLSearchParams, location: { search, origin: 'https://afewpools.com', pathname: '/' },
     localStorage: store ? { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = v; } } : { getItem: () => null, setItem() {} },
     document: { getElementById: el, addEventListener() {}, querySelector: () => null, querySelectorAll: () => [], readyState: 'complete' }, fetch: async () => { throw new Error('offline'); } };
-  ctx.window = ctx; ctx.globalThis = ctx;
+  ctx.window = ctx; ctx.globalThis = ctx; if (view) ctx.AFP_VIEW = view;
   ctx.POOLS_CONFIG = { tokens: [{ sym: 'KOIN', id: 'KOIN' }], feeTo: 'FEEWALLET' };
   ctx.Contract = function (o) { this.id = o.id; }; ctx.TOKEN_ABI = {};
   vm.createContext(ctx);
@@ -824,4 +824,66 @@ test('swap box (legOps): selling a token that is not one of the six into KOIN se
   const k = await S.quoteWithFee('KOIN', 'AAA', 10n * E8, { rough: true });
   assert.strictEqual(k.fee.token, 'KOIN'); assert.ok(!k.fee.after);
   assert.strictEqual((await E.legOps(k, null)).ops[0].name, 'transfer');
+});
+
+// ---------- the Baskets page (?view=baskets) and its one-tap buy on Rebalance (?view=rebalance&bk=<key>) ----------
+const SHOP_A1 = '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj';
+const SHOP_OFF = [...OFFL, { sym: 'vUSDC', id: SHOP_A1, dec: 8 }];
+const SHOP_STORE = { 'afp.rbBaskets': JSON.stringify([{ name: 'Mine', mix: [[SHOP_A1, 100]] }]) };
+function withBaskets(F) {
+  const { ctx } = F;
+  ctx.console = { log() {}, warn() {}, error() {} }; ctx.setInterval = () => 0; ctx.TextEncoder = TextEncoder;
+  ctx.POOLS_CONFIG.baskets = 'BASKETS'; ctx.BASKETS_ABI = { methods: {} };
+  vm.runInContext(src('js/baskets.js'), ctx);
+  const B = ctx.AFPBasketsTest;
+  B.set({ settings: { owner: 'OWNER', pay_token: 'VUSDT', price_per_week: '1000000000', request_fee: '100000000', max_active: 50 }, sponsored: [], waiting: [], wallet: [], who: 'ME' });
+  return B;
+}
+
+test('Baskets page: tapping a Basket opens Rebalance with its key; nothing is picked, quoted or sent there', () => {
+  const F = loadFlow({ official: SHOP_OFF, view: 'baskets', store: { ...SHOP_STORE } });
+  assert.strictEqual(F.R.rows().length, 0, 'the shop window does not fill in a default Basket');
+  assert.match(F.el('rbBaskets').innerHTML, /<small class="bkBuy">Buy this Basket<\/small>/);
+  const tap = key => F.el('rbBaskets').onclick({ target: { closest: q => (q === 'button[data-b]' ? { dataset: { b: key } } : null) } });
+  tap('core');
+  assert.strictEqual(F.ctx.location.href, './?view=rebalance&bk=core#rebalance');
+  F.ctx.location.href = undefined;
+  tap('a"b<c'); // never put anything odd in the address
+  assert.strictEqual(F.ctx.location.href, undefined);
+  assert.strictEqual(F.sends.length + F.reviews.length, 0);
+});
+
+test('?bk= fills in a Sponsored Basket once it has loaded, and sends nothing', () => {
+  const F = loadFlow({ official: OFF2, search: '?view=rebalance&bk=s7' });
+  assert.strictEqual(F.R.rows().length, 0, 'waits for the sponsored Baskets instead of showing a different mix');
+  assert.match(F.el('rbNote').textContent, /Loading the Basket you picked/);
+  const B = withBaskets(F);
+  B.set({ sponsored: [spon(7, 'Picked', [{ token: 'AAA', bps: 6000 }, { token: 'VUSDT', bps: 4000 }])] });
+  F.R.paintBaskets();
+  assert.strictEqual(F.R.rows().map(r => `${r.to}:${r.pct}`).join(), 'AAA:60,VUSDT:40');
+  assert.match(F.el('rbNote').textContent, /filled in from the Baskets page/);
+  assert.strictEqual(F.sends.length + F.reviews.length, 0);
+});
+
+test('?bk=: a mix the person types meanwhile wins; a saved key fills in at once; a bad key falls back', () => {
+  const F = loadFlow({ official: OFF2, search: '?bk=s7' });
+  const B = withBaskets(F);
+  F.R.set('KOIN', [{ to: 'BBB', pct: '' }]); F.R.typePct(0, '100'); // the person types their own mix while it loads
+  B.set({ sponsored: [spon(7, 'Late', [{ token: 'AAA', bps: 10000 }])] });
+  F.R.paintBaskets();
+  assert.strictEqual(F.R.rows().map(r => r.to).join(), 'BBB', 'a late Basket never replaces what the person typed');
+  const G = loadFlow({ official: SHOP_OFF, search: '?bk=m0', store: { ...SHOP_STORE } });
+  assert.strictEqual(G.R.rows().map(r => r.to).join(), SHOP_A1, 'a Basket saved in this browser fills in at once');
+  for (const q of ['?bk=<script>', '?bk=' + 'x'.repeat(21)]) assert.doesNotMatch(loadFlow({ official: OFFL, search: q }).el('rbNote').textContent, /Loading/, q + ' is ignored (the usual Basket instead)');
+});
+
+test('Baskets page: live numbers come from the contract settings', () => {
+  const F = loadFlow({ official: OFF2, view: 'baskets' });
+  const B = withBaskets(F);
+  F.el('bkWeeks').value = '1';
+  B.set({ sponsored: [spon(1, 'One', [{ token: 'AAA', bps: 10000 }]), { ...spon(2, 'Ended', [{ token: 'AAA', bps: 10000 }]), end: Date.now() - 1 }] });
+  B.setC(null); B.paint();
+  assert.strictEqual(F.el('bkLive').textContent, '', 'nothing before the contract is reachable');
+  B.setC({}); B.paint();
+  assert.strictEqual(F.el('bkLive').textContent, 'Right now: 1 Sponsored Baskets shown, 49 of 50 places free. Sponsoring costs 10 vUSDT a week plus a 1 vUSDT request fee.');
 });
