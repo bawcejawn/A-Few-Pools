@@ -39,7 +39,7 @@ Lane tags say which chat/lane should do it: [COORD] coordinator, [SEC] security 
 - [x] F27 [SITE] Spanish phase 1 (PR #145). Carl 2026-12-04: keep it quiet until a native speaker reviews it.
 - [x] F29b [SITE] Block copycat and known-scam tokens (PR #143).
 - [x] F29c [SITE] Swap box routes through tokens that run UP's exact code (PR #148).
-- [ ] Roadmap page in the More menu and the phone app (Carl 2026-12-04; PR from claude/roadmap-page).
+- [ ] Roadmap page in the More menu and the phone app (Carl 2026-12-04; PR #161).
 - Still open: F6 pay-me links, F3 Base tab (maybe; check depth first).
 
 ## Ideas (anything noticed mid-task goes here; not yet approved work)
