@@ -25,3 +25,21 @@ test('the owner panel creates the pool and makes the first deposit in one transa
   assert.ok(m, 'create_pool is sent together with other operations');
   assert.ok(/'add_liquidity'/.test(m[0]) && /min_shares: minShares/.test(m[0]), 'the same transaction adds the first liquidity with the exact minimum');
 });
+
+// Carl, 2026-12-04: the owner can also open a pair with NO deposit, so someone else can be the first provider.
+test('the owner panel can create an empty pool: create_pool alone, only when both amounts are empty', () => {
+  assert.ok(/if \(!amtA && !amtB\) \{[\s\S]{0,1200}await send\(\[await op\(pool, 'create_pool', \{[^}]*\}\)\], `Create empty pool/.test(s), 'both empty: create_pool is sent on its own');
+  const empty = s.match(/if \(!amtA && !amtB\) \{[\s\S]*?return;\n\s*\}/)[0];
+  assert.ok(!/add_liquidity|approve/.test(empty), 'the empty-pool path moves no tokens');
+  assert.ok(/if \(!amtA \|\| !amtB\) throw new Error\('Enter the first deposit for both tokens, or leave both empty/.test(s), 'one amount alone is refused');
+  assert.ok(/Create an empty pool \(no deposit\)/.test(s), 'the button says when it creates an empty pool');
+});
+
+test('adding at a price far from KoinDX warns before signing (covers a dust first deposit in an empty pool)', () => {
+  const src = s.match(/const priceGapPct = [^\n]+/)[0];
+  const priceGapPct = new Function(src + '; return priceGapPct;')();
+  assert.ok(Math.abs(priceGapPct(110, 100) - 10) < 1e-9);
+  assert.strictEqual(priceGapPct(50, 100), 50);
+  assert.strictEqual(priceGapPct(0, 100), 0, 'unknown price: no warning');
+  assert.ok(/const warn = gap > 10 \?/.test(s) && /const ok = await review\(\{\s*warn,/.test(s), 'the add review shows the warning');
+});
