@@ -160,10 +160,16 @@ async function checkLoops() {
 // Uses prices you could really trade at (scripts/xchain-gap.mjs): Ethereum pools are checked with Uniswap's quoters,
 // so a one-sided pool (alert #30) no longer raises a false gap.
 async function checkXchain() {
-  // native KOIN price from the deepest KoinDX KOIN/stablecoin pool: one near-empty pool (KOIN/vUSDT since
-  // 2026-12-03) would otherwise raise a false gap on any small trade
+  // native KOIN price: the liquidity-weighted median of the KOIN/stablecoin pools (js/koinprice.js). One near-empty
+  // pool (KoinDX KOIN/vUSDT since 2026-12-03) would otherwise raise a false gap on any small trade. When little money
+  // is behind the price, or it disagrees with the exchanges' price, the alert neither opens nor closes this run.
   const src = await KoinPrice.read(rpc);
   if (!src) throw new Error('no KOIN/stablecoin pool could be read');
+  if (src.thin) throw new Error(`KOIN price too thin to trust (${src.used} pool(s), about $${f(src.depthUsd, 0)}); skipped`);
+  let ref = 0;
+  try { ref = +(await getJson('https://api.coingecko.com/api/v3/simple/price?ids=koinos&vs_currencies=usd')).koinos.usd || 0; } catch (e) { console.log('xchain: exchange price unavailable, using the on-chain median alone'); }
+  const sane = KoinPrice.offChainCheck(src, ref);
+  if (!sane.ok) throw new Error(`on-chain KOIN $${src.price.toFixed(5)} is ${f(sane.diffPct)}% from the exchange price $${ref.toFixed(5)}; skipped`);
   const native = src.price;
   const pools = { eth: ['0xd833a3afa936ca389966a9ed3a3d9abf7ec45c11b0d575aaaf6ca4d354687da6', '0xe447e81e2d7e7ca63a25ac0ee9de835dc6aae79a', '0xf3fb8ddbfb8845eb5caf0c7951a7bfc31826f6569ed4408a4d249b4de01b4fb4'], base: ['0x67e2b4bf9917e1ab76bff55dbe125d27858c04bfe77da71b8721d526059859c3'], solana: ['2kbZSkxa3M7VAWMnZDqBNarkFFBYUyskeavXnq1oK3gT'] };
   const names = { eth: 'Ethereum', base: 'Base', solana: 'Solana' };

@@ -63,20 +63,16 @@
     return o;
   }
   const b64 = s => Uint8Array.from(atob(String(s || '').replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
-  // KOIN's USD price from the deepest KoinDX KOIN/stablecoin pool (js/koinprice.js): one near-empty pool must not
-  // move the price the whole site shows. Falls back to the configured pool alone if that file didn't load.
+  // KOIN's USD price: the liquidity-weighted median of every KOIN/stablecoin pool with enough money in it
+  // (js/koinprice.js). One near-empty pool must not move the price the whole site shows, so there is no
+  // single-pool fallback: no usable pool = no USD price shown.
   let KOIN_USD_SRC = null;
   async function koinUsd() {
     try {
-      if (window.KoinPrice) {
-        const p = await window.KoinPrice.read((m, q) => provider.call(m, q), utils.encodeBase58);
-        KOIN_USD_SRC = p; if (p) return p.price; // none readable: fall back to the configured pool below
-      }
-      const rd = async ep => pb(b64((await provider.call('chain.read_contract', { contract_id: CFG.koinUsdPool, entry_point: ep, args: '' })).result));
-      const [r, t] = await Promise.all([rd(0x6d0c5abf), rd(0x7d5b5ed7)]);
-      const t0 = utils.encodeBase58(t[1]);
-      const k = t0 === T.KOIN.id ? r[2] : r[3], u = t0 === T.KOIN.id ? r[3] : r[2];
-      return Number(u) / Number(k);
+      if (!window.KoinPrice) return 0;
+      const p = await window.KoinPrice.read((m, q) => provider.call(m, q), utils.encodeBase58, { own: CFG.contract || '' });
+      KOIN_USD_SRC = p;
+      return p ? p.price : 0;
     } catch (e) { return 0; }
   }
   const RANK = { KOIN: 0, vETH: 1, UP: 2, vUSDT: 8, vUSDC: 9 };
@@ -1163,7 +1159,7 @@
     const [px, , , ] = await Promise.allSettled([koinUsd(), loadOwner(), loadPools(), loadBalances(), loadClaimables()]).then(r => { r.forEach(x => x.status === 'rejected' && console.warn(x.reason)); return r; });
     if (px.status === 'fulfilled' && px.value) KOIN_USD = px.value;
     $('sKoin').textContent = KOIN_USD ? '$' + KOIN_USD.toFixed(4) : '—';
-    $('sKoin').title = !KOIN_USD_SRC ? '' : `From ${KOIN_USD_SRC.label}, the deepest KOIN/stablecoin pool (about $${Math.round(KOIN_USD_SRC.depthUsd).toLocaleString('en-US')})`;
+    $('sKoin').title = !KOIN_USD_SRC ? '' : `From ${KOIN_USD_SRC.used === 1 ? KOIN_USD_SRC.label : `the middle price of ${KOIN_USD_SRC.used} KOIN pools, weighted by the money in each`} (about $${Math.round(KOIN_USD_SRC.depthUsd).toLocaleString('en-US')}; pools holding under $${window.KoinPrice.MIN_POOL_USD} are left out)${KOIN_USD_SRC.thin ? '. Little money behind this price right now: treat it as rough.' : ''}`;
     renderAll();
   }
 
