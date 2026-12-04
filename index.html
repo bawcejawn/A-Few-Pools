@@ -107,7 +107,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <body>
 <script src="js/views.js?v=202612042119"></script>
 <script src="js/i18n-es.js?v=202612042119"></script>
-<script src="js/i18n.js?v=202612042142"></script>
+<script src="js/i18n.js?v=202612042200"></script>
 <script src="js/site-nav.js?v=202612042119"></script>
 <script src="js/welcome.js?v=202612031720"></script>
 <script src="js/app.js?v=202612042119"></script>
@@ -232,7 +232,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
       </div>
     </div>
 
-    <div class="panel owner ownerCell" id="ownerBox" hidden data-i18n-skip>
+    <div class="panel owner ownerCell" id="ownerBox" hidden>
       <h3 style="margin:0 0 4px">Owner</h3>
       <p class="status" style="margin:0 0 8px">Only the owner's wallet sees this.</p>
       <div class="field"><label>Create a pool</label>
@@ -284,7 +284,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
       <h3 class="sub">Owner fees waiting to be claimed</h3>
       <div class="scroll"><table><tbody id="feeBody"></tbody></table></div>
     </div>
-    <div class="panel owner ownerCell" id="hoAcceptBox" hidden data-i18n-skip>
+    <div class="panel owner ownerCell" id="hoAcceptBox" hidden>
       <h3 style="margin:0 0 4px">Owner role offered to this wallet</h3>
       <p class="status" style="margin:0 0 8px">The pool owner proposed this wallet as the new owner. Accepting makes it the owner at once; the old wallet loses every owner right.</p>
       <button class="btn wide" id="hoAccept" type="button">Accept owner role</button>
@@ -314,7 +314,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
   </div>
 </section>
 
-<section class="sec" id="rebalance" data-i18n-skip>
+<section class="sec" id="rebalance">
   <div class="secHead"><h2>Rebalance</h2><p>Put one token into up to 10 tokens at the mix you choose, in one go. Small leftovers to tidy up? Use <a href="dust.html">Sweep dust</a>. Pick a Basket (all of them, explained, on the <a href="baskets.html">Baskets</a> page) or set your own percentages. Every swap is priced after the ones before it, at the best route across KoinDX and A Few Pools, and has its own minimum.</p></div>
   <div class="panel rbPanel">
     <div class="rbBrowse">
@@ -358,7 +358,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
   </div>
 </section>
 
-<section class="sec" id="dust" data-i18n-skip>
+<section class="sec" id="dust">
   <div class="secHead"><h2>Sweep dust</h2><p>Sell the small leftover balances in your wallet into one token, in one go. Only official tokens and tokens on KoinDX's token list are offered, every sale has its own minimum, and KOIN always keeps 5 KOIN plus the sweep's mana.</p></div>
   <div class="panel">
     <div class="rbGrid">
@@ -449,7 +449,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/pools.js?v=202612041316"></script>
 <script src="js/token-safety.js?v=202612041928"></script>
 <script src="js/swap.js?v=202612041928"></script>
-<script src="js/rebalance.js?v=202612042121"></script>
+<script src="js/rebalance.js?v=202612042200"></script>
 <script src="js/baskets.js?v=202612042119"></script>
 <script src="js/dust.js?v=202612041930"></script>
 <script src="js/official-tokens.js?v=202612041421"></script>

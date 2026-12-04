@@ -48,12 +48,26 @@
   if (lang === 'en') return;
   document.documentElement.lang = lang;
 
+  // The rest of the Spanish (every other page, scripts' messages, errors) is in js/i18n-<lang>-pages.js. Only a visitor
+  // who is reading Spanish downloads it: it is written in right here, so it runs before the page below is read, and it
+  // adds its lines to the same table before anything is translated.
+  if (document.readyState === 'loading' && document.currentScript && !table.pagesLoaded) {
+    try {
+      const src = new URL(document.currentScript.src);
+      const more = new URL('i18n-' + lang + '-pages.js' + src.search, src);
+      if (more.origin === location.origin) document.write('<script src="' + more.pathname + more.search + '"><\/script>');
+    } catch (e) {}
+  }
   const T = table.text || {};
   const H = table.html || {};
-  const P = (table.patterns || []).map(([en, tr]) => {
-    const parts = en.split(/(\{\d\})/);
+  let P = [];
+  // longest English first: a short pattern ("You hold {0*}") must never catch a longer sentence that starts the same
+  // way ("You hold {0*}. Can't be sold: {1*}") and leave half of it in English
+  const compile = () => (table.patterns || []).slice().sort((x, y) => y[0].length - x[0].length).map(([en, tr]) => {
+    const parts = en.split(/(\{\d\*?\})/);
     const order = [];
-    const re = parts.map(p => { const m = p.match(/^\{(\d)\}$/); if (m) { order.push(+m[1]); return '(\\S+)'; } return p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }).join('');
+    // {0} stands for one word or number; {0*} (scripts' longer messages) for any text, such as a date or "12.5 KOIN"
+    const re = parts.map(p => { const m = p.match(/^\{(\d)(\*?)\}$/); if (m) { order.push(+m[1]); return m[2] ? '(.+?)' : '(\\S+)'; } return p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }).join('');
     return { re: new RegExp('^' + re + '$'), order, tr };
   });
   const look = s => {
@@ -69,10 +83,10 @@
     return null;
   };
   const SKIP_TAGS = { SCRIPT: 1, STYLE: 1, TEXTAREA: 1, CODE: 1, PRE: 1, NOSCRIPT: 1 };
-  // Page text is translated only on the pages that have been translated (home and Learn). Everywhere else only the
-  // menu, footer and phone app bar are, so an English page never gets odd single words, and the Terms stay English.
+  // Every page's own text is translated except the Terms: there only the menu, footer and phone app bar are, so the
+  // binding English text stays as it is (a Spanish note on top says so).
   const TERMS = /(^|\/)terms\.html$/i.test(location.pathname);
-  const CONTENT = /(^|\/)(index\.html|learn\.html)?$/i.test(location.pathname);
+  const CONTENT = !TERMS;
   const CHROME = /(^|\s)(siteNav|siteFoot|appBar|appSheet)(\s|$)/;
   const skipped = el => {
     let chrome = false;
@@ -126,6 +140,7 @@
     }
   });
   const start = () => {
+    P = compile();
     walk(document.documentElement);
     mo.observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ATTRS });
     show();
