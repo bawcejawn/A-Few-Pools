@@ -3,7 +3,9 @@
 // have moved the pools they share, each has its own minimum, and they go in as few transactions as fit (about 4 swaps
 // each). Only tokens on the official list or KoinDX's token list are offered (an unlisted token's own code would run
 // inside the transaction you sign), and the router never passes through an unlisted token. The 0.1% aggregator fee
-// follows the swap box's rule: only on a sale that uses no A Few Pools pool, paid in the token sold.
+// follows the swap box's rule: only on a sale that uses no A Few Pools pool. Selling a token other than KOIN, VHP, UP,
+// vETH, vUSDT or vUSDC (most dust), it is taken out of the token you sweep into, after the swaps, so no small piles of
+// other tokens reach the operator's wallet.
 (() => {
   const $ = id => document.getElementById(id);
   const A = () => window.AFP, E = () => window.AFPSwapEngine;
