@@ -1,7 +1,7 @@
 // 2026-12-03: a provider pulled ~99% of the KoinDX KOIN/vUSDT pool (about $10,000 down to $77), a $4 sale then moved
 // KOIN's price there from 0.0152 to 0.0126, and our bot closed the gap 5 seconds later. The site showed a "crash"
 // (it read KOIN's USD price from that one pool) and nowhere showed the bot's trades. These tests pin both fixes:
-// js/koinprice.js (deepest KOIN/stablecoin pool) and js/bottrades.js (the bot's trades from its on-chain history).
+// js/koinprice.js (now: liquidity-weighted median of the KOIN pools, 2026-12-04) and js/bottrades.js (the bot's trades from its on-chain history).
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -14,24 +14,77 @@ const { KoinPrice, BotTrades } = globalThis;
 const KOIN = '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', VUSDT = '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh', VUSDC = '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj';
 const VETH = '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG', VHP = '12Y5vW6gk8GceH53YfRkRre2Rrcsgw7Naq';
 const USDT_POOL = '1E8AjPZxKLJGFouXtNNkPcYxAgsTh4AUTN', USDC_POOL = '19ygpmxRiM9zU7yiVc9wnbtHEK4Aa6s2gL';
+const ETH_POOL = '1PWto4ZxqG9HMiBLzesRUiBULuzosKexsg', OWN = KoinPrice.OWN;
+// whole-token reserves as read from the chain on 2026-12-04 (KoinDX pairs + A Few Pools pools)
+const DEC04 = () => [
+  { id: USDT_POOL, label: 'KoinDX KOIN/vUSDT', a: KOIN, b: VUSDT, ra: 2484.79, rb: 39.21 },
+  { id: USDC_POOL, label: 'KoinDX KOIN/vUSDC', a: KOIN, b: VUSDC, ra: 15163.10, rb: 240.50 },
+  { id: ETH_POOL, label: 'KoinDX KOIN/vETH', a: KOIN, b: VETH, ra: 42698.0, rb: 0.34417 },
+  { id: 'own-kt', label: 'A Few Pools KOIN/vUSDT', a: VUSDT, b: KOIN, ra: 155.23, rb: 10178.13 },
+  { id: 'own-kc', label: 'A Few Pools KOIN/vUSDC', a: KOIN, b: VUSDC, ra: 11814.76, rb: 182.70 },
+  { id: 'own-ke', label: 'A Few Pools KOIN/vETH', a: VETH, b: KOIN, ra: 0.089154, rb: 11374.08 },
+  { id: 'own-et', label: 'A Few Pools vETH/vUSDT', a: VETH, b: VUSDT, ra: 0.03977, rb: 76.63 },
+  { id: 'own-ec', label: 'A Few Pools vETH/vUSDC', a: VETH, b: VUSDC, ra: 0.042095, rb: 82.72 },
+];
 
-test('KOIN price comes from the deepest KOIN/stablecoin pool, not the drained one', () => {
-  // reserves right after the $4 sale (chain, 2026-12-03 10:11:49 UTC) and the KOIN/vUSDC pool that day
-  const p = KoinPrice.pick([
-    { id: USDT_POOL, label: 'KoinDX KOIN/vUSDT', koin: 2779.37, stable: 35.03 },
-    { id: USDC_POOL, label: 'KoinDX KOIN/vUSDC', koin: 15609.69, stable: 233.59 },
-  ]);
-  assert.strictEqual(p.id, USDC_POOL);
-  assert.ok(Math.abs(p.price - 0.014964) < 1e-5, String(p.price));
-  assert.ok(p.depthUsd > 400 && p.depthUsd < 500);
-  // before the drain, KOIN/vUSDT was the deep one and still wins
-  assert.strictEqual(KoinPrice.pick([{ id: USDT_POOL, koin: 337084, stable: 5127 }, { id: USDC_POOL, koin: 15609, stable: 233 }]).id, USDT_POOL);
+test('weighted median: the price where half the money is below and half above', () => {
+  const m = KoinPrice.weightedMedian;
+  assert.strictEqual(m([]), 0);
+  assert.strictEqual(m([{ price: 1, weight: 1 }, { price: 2, weight: 1 }, { price: 100, weight: 1 }]), 2);
+  assert.strictEqual(m([{ price: 1, weight: 10 }, { price: 2, weight: 1 }, { price: 100, weight: 1 }]), 1);
+  assert.strictEqual(m([{ price: 1, weight: 1 }, { price: 3, weight: 1 }]), 2); // exact tie: halfway
+  assert.strictEqual(m([{ price: NaN, weight: 5 }, { price: 2, weight: 0 }, { price: 3, weight: 1 }]), 3);
 });
 
-test('empty, broken or missing pools are skipped; nothing usable gives null', () => {
-  assert.strictEqual(KoinPrice.pick([]), null);
-  assert.strictEqual(KoinPrice.pick([null, { id: 'x', koin: 0, stable: 5 }, { id: 'y', koin: 5, stable: NaN }]), null);
-  assert.strictEqual(KoinPrice.pick([{ id: 'x', koin: 0, stable: 5 }, { id: 'y', koin: 100, stable: 2 }]).id, 'y');
+test('KOIN price on 2026-12-04: the median of 5 pools, the drained KoinDX KOIN/vUSDT pool left out', () => {
+  const p = KoinPrice.fromPools(DEC04());
+  assert.strictEqual(p.used, 5);
+  assert.strictEqual(p.thin, false);
+  assert.ok(Math.abs(p.price - 0.01546) < 0.0001, String(p.price));
+  assert.ok(p.ethUsd > 1900 && p.ethUsd < 2000, String(p.ethUsd));
+  const drained = p.sources.find(s => s.id === USDT_POOL);
+  assert.strictEqual(drained.used, false);
+  assert.match(drained.why, /too little/);
+  // a KOIN/vETH pool never weighs more than the vETH/stablecoin pools that price it
+  const viaEth = p.sources.find(s => s.id === ETH_POOL);
+  assert.ok(viaEth.used && viaEth.depthUsd > 1000);
+  assert.ok(Math.abs(p.depthUsd - (481 + 310 + 365 + 2 * (153.26 + 165.44))) < 5, String(p.depthUsd));
+});
+
+test('one pool pushed far off moves nothing; a pushed pool under the floor is ignored even when refilled a little', () => {
+  const base = KoinPrice.fromPools(DEC04()).price;
+  // the 2026-12-03 attack shape: a $4 sale into the drained pool, 17% lower there
+  const rows = DEC04(); rows[0] = { ...rows[0], ra: 2779.37, rb: 35.03 };
+  assert.strictEqual(KoinPrice.fromPools(rows).price, base);
+  // the biggest single pool pushed 50% up: dropped as an outlier, the others decide
+  const up = DEC04(); up[1] = { ...up[1], ra: up[1].ra / 1.22, rb: up[1].rb * 1.22 };
+  const p = KoinPrice.fromPools(up);
+  assert.strictEqual(p.sources.find(s => s.id === USDC_POOL).used, false);
+  assert.ok(Math.abs(p.price / base - 1) < 0.02, `${p.price} vs ${base}`);
+  // a pool just under the floor never votes, whatever its price
+  const tiny = DEC04(); tiny[0] = { ...tiny[0], ra: 100, rb: 49 }; // $0.49 per KOIN, $98 in it
+  assert.strictEqual(KoinPrice.fromPools(tiny).price, base);
+});
+
+test('thin: one pool left, or little money in total, is flagged; nothing usable gives null', () => {
+  const one = KoinPrice.fromPools([DEC04()[1]]);
+  assert.strictEqual(one.used, 1);
+  assert.strictEqual(one.thin, true);
+  assert.strictEqual(one.label, 'KoinDX KOIN/vUSDC');
+  assert.strictEqual(KoinPrice.fromPools([]), null);
+  assert.strictEqual(KoinPrice.fromPools([DEC04()[0]]), null); // only the drained pool: no price at all
+  assert.strictEqual(KoinPrice.fromPools([null, { a: KOIN, b: VUSDT, ra: 0, rb: 5 }, { a: KOIN, b: VUSDC, ra: 5, rb: NaN }]), null);
+  // pools of other tokens are not counted; KOIN/vETH without any vETH/stablecoin price is not counted
+  assert.strictEqual(KoinPrice.fromPools([{ a: KOIN, b: VHP, ra: 1000, rb: 1000 }, DEC04()[2]]), null);
+});
+
+test('off-chain check: on-chain price far from the exchange price is not trusted', () => {
+  const p = KoinPrice.fromPools(DEC04());
+  assert.strictEqual(KoinPrice.offChainCheck(p, p.price * 1.1).ok, true);
+  assert.strictEqual(KoinPrice.offChainCheck(p, p.price * 1.5).ok, false);
+  assert.strictEqual(KoinPrice.offChainCheck(p, p.price / 1.5).ok, false);
+  const none = KoinPrice.offChainCheck(p, 0);
+  assert.strictEqual(none.ok, true); assert.strictEqual(none.checked, false); // no outside price: median alone
 });
 
 // get_reserves answer: field 2 = reserve0, field 3 = reserve1 (raw, 8 decimals)
@@ -40,39 +93,92 @@ const reservesB64 = (r0, r1) => Buffer.from([0x10, ...varint(r0), 0x18, ...varin
 const ABC = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
 function unb58(s) { let n = 0n; for (const c of s) n = n * 58n + BigInt(ABC.indexOf(c)); const out = []; while (n > 0n) { out.unshift(Number(n & 255n)); n >>= 8n; } for (const c of s) { if (c !== '1') break; out.unshift(0); } return out; }
 const tokensB64 = (t0, t1) => { const a = unb58(t0), b = unb58(t1); return Buffer.from([0x0a, a.length, ...a, 0x12, b.length, ...b]).toString('base64'); };
+const raw = x => BigInt(Math.round(x * 1e8));
+// A Few Pools get_pool answer: 1 exists, 2 token_a, 3 token_b, 4 reserve_a, 5 reserve_b
+const poolB64 = (ta, tb, ra, rb) => { const a = unb58(ta), b = unb58(tb); return Buffer.from([0x08, 1, 0x12, a.length, ...a, 0x1a, b.length, ...b, 0x20, ...varint(raw(ra)), 0x28, ...varint(raw(rb))]).toString('base64'); };
 
-test('read() finds the KOIN side by address in every pool (also with no decoder passed) and survives one pool failing', async () => {
-  const state = {
-    [USDT_POOL]: { r: [277937000000n, 3503000000n], t: [KOIN, VUSDT] },
-    [USDC_POOL]: { r: [23359000000n, 1560969000000n], t: [VUSDC, KOIN] }, // vUSDC listed first: must flip, not read 66.8 $/KOIN
-  };
+function fakeChain(rows) {
+  const kdx = Object.fromEntries(rows.filter(r => !r.id.startsWith('own')).map(r => [r.id, r]));
+  const own = rows.filter(r => r.id.startsWith('own'));
+  const seen = [];
   const call = async (m, q) => {
     assert.strictEqual(m, 'chain.read_contract');
-    const s = state[q.contract_id];
-    if (q.entry_point === 0x6d0c5abf) return { result: reservesB64(...s.r) };
-    return { result: tokensB64(...s.t) };
+    seen.push(q);
+    if (q.contract_id === OWN) {
+      assert.strictEqual(q.entry_point, 0x5c137711);
+      assert.ok(!/[+/=]/.test(q.args), 'contract arguments go out as base64url');
+      const buf = Buffer.from(q.args, 'base64url');
+      const x = KoinPrice.base58(buf.slice(2, 2 + buf[1])), y = KoinPrice.base58(buf.slice(4 + buf[1]));
+      const r = own.find(o => [o.a, o.b].sort().join() === [x, y].sort().join());
+      if (!r) return { result: '' };
+      return { result: poolB64(r.a, r.b, r.ra, r.rb) };
+    }
+    const s = kdx[q.contract_id]; if (!s) throw new Error('unknown contract');
+    if (q.entry_point === 0x6d0c5abf) return { result: reservesB64(raw(s.ra), raw(s.rb)) };
+    return { result: tokensB64(s.a, s.b) };
   };
-  assert.strictEqual(KoinPrice.base58(unb58(KOIN)), KOIN);
+  return { call, seen };
+}
+
+test('read() reads KoinDX pairs and our pools from the chain, finds KOIN by address, and survives failures', async () => {
+  const { call } = fakeChain(DEC04());
+  const want = KoinPrice.fromPools(DEC04()).price;
   for (const p of [await KoinPrice.read(call), await KoinPrice.read(call, KoinPrice.base58)]) {
-    assert.strictEqual(p.id, USDC_POOL);
-    assert.ok(Math.abs(p.price - 233.59 / 15609.69) < 1e-9, String(p.price));
+    assert.strictEqual(p.used, 5);
+    assert.ok(Math.abs(p.price / want - 1) < 1e-6, `${p.price} vs ${want}`);
   }
-  const failing = async (m, q) => { if (q.contract_id === USDC_POOL) throw new Error('node down'); return call(m, q); };
-  assert.strictEqual((await KoinPrice.read(failing)).id, USDT_POOL);
-  // a pool without KOIN, or whose token list can't be read, is skipped instead of guessed
-  state[USDC_POOL].t = [VUSDC, VUSDT];
-  assert.strictEqual((await KoinPrice.read(call)).id, USDT_POOL);
+  assert.strictEqual(KoinPrice.base58(unb58(KOIN)), KOIN);
+  assert.deepStrictEqual(KoinPrice.unbase58(KOIN), unb58(KOIN));
+  // our pool contract down: KoinDX alone still gives a (thin-checked) price
+  const noOwn = async (m, q) => { if (q.contract_id === OWN) throw new Error('node down'); return call(m, q); };
+  const k = await KoinPrice.read(noOwn);
+  assert.ok(k && k.price > 0);
+  assert.strictEqual(k.used, 1); // vETH can't be priced without our vETH/stable pools; only KOIN/vUSDC is deep enough
+  // own: '' skips our pools
+  assert.strictEqual((await KoinPrice.read(call, undefined, { own: '' })).used, 1);
+  // a KoinDX pair whose tokens are not KOIN/stable is skipped instead of guessed
+  KoinPrice.forget(); // pair tokens are read once per page load; start fresh for this case
+  const odd = DEC04(); odd[1] = { ...odd[1], a: VUSDC, b: VUSDT };
+  const q = await KoinPrice.read(fakeChain(odd).call);
+  assert.ok(!q.sources.some(s => s.id === USDC_POOL));
 });
 
-test('every USD price reader uses the deepest-pool helper', () => {
+test('node down on a fresh page: read() gives null without a stray rejected read (that would crash the alert script)', async () => {
+  KoinPrice.forget();
+  const stray = [];
+  const onRej = e => stray.push(e);
+  process.on('unhandledRejection', onRej);
+  try {
+    assert.strictEqual(await KoinPrice.read(async () => { throw new Error('node down'); }), null);
+    await new Promise(r => setTimeout(r, 20));
+    assert.deepStrictEqual(stray, []);
+  } finally { process.off('unhandledRejection', onRej); }
+});
+
+test('two equal pools far apart still give a price (the one nearest the middle), flagged thin', () => {
+  const p = KoinPrice.fromPools([
+    { id: 'x', a: KOIN, b: VUSDT, ra: 10000, rb: 150 }, // $0.015
+    { id: 'y', a: KOIN, b: VUSDC, ra: 10000 / 1.5, rb: 150 }, // $0.0225, same money in it
+  ]);
+  assert.ok(p && p.price > 0);
+  assert.strictEqual(p.used, 1);
+  assert.strictEqual(p.thin, true);
+});
+
+test('every USD price reader uses the multi-pool median, with no single-pool fallback', () => {
+  assert.match(fs.readFileSync(path.join(ROOT, 'js/pools-insights.js'), 'utf8'), /bestUsd/, 'the market chart follows the configured pool only again');
   const rd = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
   assert.match(rd('js/pools.js'), /KoinPrice\.read\(/);
+  assert.ok(!/CFG\.koinUsdPool/.test(rd('js/pools.js')), 'pools.js falls back to the configured (drained) pool again');
   assert.match(rd('js/vhp.js'), /KoinPrice\.read\(/);
+  assert.ok(!/USDT_POOL/.test(rd('js/vhp.js')), 'vhp.js falls back to the drained pool again');
   assert.match(rd('scripts/check-alerts.mjs'), /KoinPrice\.read\(rpc\)/);
+  assert.match(rd('scripts/check-alerts.mjs'), /src\.thin/);
+  assert.match(rd('scripts/check-alerts.mjs'), /KoinPrice\.offChainCheck\(/);
   assert.ok(!/USDT_POOL/.test(rd('scripts/check-alerts.mjs')), 'the cross-chain alert reads the drained pool alone again');
-  assert.match(rd('js/route.js'), /stable\(p\.b\)/);
+  assert.match(rd('js/route.js'), /KoinPrice\.fromPools\(kp\)/);
   // the helper loads before the code that uses it
-  for (const [page, user] of [['index.html', 'js/pools.js'], ['vhp.html', 'js/vhp.js']]) {
+  for (const [page, user] of [['index.html', 'js/pools.js'], ['vhp.html', 'js/vhp.js'], ['route.html', 'js/route.js']]) {
     const h = rd(page);
     assert.ok(h.indexOf('js/koinprice.js') > 0 && h.indexOf('js/koinprice.js') < h.indexOf(user), page);
   }

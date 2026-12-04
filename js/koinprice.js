@@ -1,34 +1,108 @@
-// KOIN's USD price for display, from the DEEPEST KOIN/stablecoin pool on KoinDX (vUSDT and vUSDC counted at $1, the
-// same 1:1 Carl chose for the bot on 2026-12-03; other vUSDC values on the site still use its own Koinos price).
+// KOIN's USD price for display and alerts: a liquidity-weighted MEDIAN over every KOIN/stablecoin pool on Koinos that
+// holds enough money (KoinDX and A Few Pools; KOIN/vETH pools count too, priced through the vETH/stablecoin pools).
+// vUSDT and vUSDC count as $1 (the same 1:1 Carl chose for the bot on 2026-12-03).
 // Why: on 2026-12-03 a provider pulled ~99% of the KoinDX KOIN/vUSDT pool (about $10,000 down to about $77), so a $4
-// trade there moved KOIN's price 17%. Reading only that one pool made the whole site show a crash that wasn't real.
+// trade there moved KOIN's price 17%. Reading one pool (or "the deepest" one) lets one thin pool move the whole site.
+// Rules: a pool below MIN_POOL_USD is ignored; each pool's vote weighs as much as the money in it; a pool more than
+// OUTLIER_PCT away from the first median is dropped and the median is taken again. thin=true when what is left is
+// small, so callers that act on the price (alerts) can hold back.
 // Runs in the browser (window.KoinPrice) and in Node (globalThis.KoinPrice). Display and alerts only: no trade uses it.
 (function (g) {
-  const KOIN = '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK';
+  const KOIN = '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', VETH = '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG';
+  const VUSDT = '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh', VUSDC = '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj';
+  const SYM = { [KOIN]: 'KOIN', [VETH]: 'vETH', [VUSDT]: 'vUSDT', [VUSDC]: 'vUSDC' };
+  const STABLE = new Set([VUSDT, VUSDC]);
+  const OWN = '17JXKTCKbhAemkUnU7414frEXBj2X6DebR'; // A Few Pools pool contract (js/pools-config.js `contract`)
+  // KoinDX pairs read straight from the chain (KoinDX's own API is not needed)
   const POOLS = [
     { id: '1E8AjPZxKLJGFouXtNNkPcYxAgsTh4AUTN', label: 'KoinDX KOIN/vUSDT' },
     { id: '19ygpmxRiM9zU7yiVc9wnbtHEK4Aa6s2gL', label: 'KoinDX KOIN/vUSDC' },
+    { id: '1PWto4ZxqG9HMiBLzesRUiBULuzosKexsg', label: 'KoinDX KOIN/vETH' },
   ];
-  // a pool whose stablecoin side holds less than this many dollars is "shallow": a few dollars move its price a lot
-  const SHALLOW_USD = 500;
+  const OWN_PAIRS = [[KOIN, VUSDT], [KOIN, VUSDC], [KOIN, VETH], [VETH, VUSDT], [VETH, VUSDC]];
+  const MIN_POOL_USD = 100;   // a pool holding less than this (both sides, in $) is ignored
+  const OUTLIER_PCT = 15;     // a pool this far from the first median is dropped
+  const THIN_USD = 500;       // less than this in total (or only one pool left) = thin
+  const SHALLOW_USD = 500;    // the market chart warns when its pool holds less than this
+  const REF_MAX_PCT = 25;     // offChainCheck: on-chain vs off-chain price this far apart = do not trust either
 
-  // rows: [{ id, label, koin, stable }] in whole tokens. The pool with the most stablecoin in it wins
-  // (deepest = hardest to push around). Returns { price, id, label, depthUsd } or null when none is usable.
-  function pick(rows) {
-    let best = null;
-    for (const r of rows || []) {
-      if (!r) continue;
-      const k = Number(r.koin), s = Number(r.stable);
-      if (!(k > 0) || !(s > 0) || !Number.isFinite(k) || !Number.isFinite(s)) continue;
-      if (!best || s > best.stable) best = { id: r.id, label: r.label, koin: k, stable: s };
+  // sources: [{ price, weight }]. The price where half the weight is below and half above.
+  function weightedMedian(sources) {
+    const s = sources.filter(x => x.price > 0 && x.weight > 0 && Number.isFinite(x.price) && Number.isFinite(x.weight))
+      .sort((a, b) => a.price - b.price);
+    if (!s.length) return 0;
+    const total = s.reduce((a, x) => a + x.weight, 0);
+    let cum = 0;
+    for (let i = 0; i < s.length; i++) {
+      cum += s[i].weight;
+      if (cum * 2 > total) return s[i].price;
+      if (cum * 2 === total) return i + 1 < s.length ? (s[i].price + s[i + 1].price) / 2 : s[i].price;
     }
-    return best ? { price: best.stable / best.koin, id: best.id, label: best.label, depthUsd: 2 * best.stable } : null;
+    return s[s.length - 1].price;
+  }
+
+  // pools: [{ id, label, a, b, ra, rb }] with token ids and reserves in whole tokens (any venue, any token order;
+  // pools of other tokens are skipped). Returns { price, depthUsd, used, thin, label, id, ethUsd, sources } or null.
+  function fromPools(pools) {
+    const ok = p => p && SYM[p.a] && SYM[p.b] && p.a !== p.b && p.ra > 0 && p.rb > 0 && Number.isFinite(+p.ra) && Number.isFinite(+p.rb);
+    const rows = (pools || []).filter(ok).map(p => ({ ...p, ra: +p.ra, rb: +p.rb }));
+    const side = (p, t) => (p.a === t ? p.ra : p.rb), other = (p, t) => (p.a === t ? p.b : p.a);
+    const has = (p, t) => p.a === t || p.b === t;
+    const name = p => p.label || `${p.venue ? p.venue + ' ' : ''}${SYM[p.a]}/${SYM[p.b]}`;
+    // ETH's dollar price from the vETH/stablecoin pools (same floor and median)
+    const eth = rows.filter(p => has(p, VETH) && STABLE.has(other(p, VETH)))
+      .map(p => ({ price: side(p, other(p, VETH)) / side(p, VETH), weight: 2 * side(p, other(p, VETH)) }))
+      .filter(x => x.weight >= MIN_POOL_USD);
+    const ethUsd = weightedMedian(eth), ethDepth = eth.reduce((a, x) => a + x.weight, 0);
+    const all = [];
+    for (const p of rows) {
+      if (!has(p, KOIN)) continue;
+      const o = other(p, KOIN), k = side(p, KOIN), q = side(p, o);
+      if (STABLE.has(o)) all.push({ id: p.id || name(p), label: name(p), price: q / k, depthUsd: 2 * q, weight: 2 * q });
+      else if (o === VETH && ethUsd > 0) {
+        // a KOIN/vETH pool is only as trustworthy as the ETH price behind it: it never weighs more than that
+        const d = 2 * q * ethUsd;
+        all.push({ id: p.id || name(p), label: name(p) + ' (via vETH)', price: q / k * ethUsd, depthUsd: d, weight: Math.min(d, ethDepth) });
+      }
+    }
+    for (const s of all) if (s.depthUsd < MIN_POOL_USD) s.skip = 'too little money in it';
+    let use = all.filter(s => !s.skip);
+    const first = weightedMedian(use);
+    if (!(first > 0)) return null;
+    for (const s of use) if (Math.abs(s.price / first - 1) * 100 > OUTLIER_PCT) s.skip = `more than ${OUTLIER_PCT}% from the others`;
+    if (use.every(s => s.skip)) { // all far apart (e.g. two equal pools 30%+ apart): keep the one nearest the median
+      const near = use.reduce((a, s) => (Math.abs(s.price - first) < Math.abs(a.price - first) ? s : a), use[0]);
+      near.skip = '';
+    }
+    use = use.filter(s => !s.skip);
+    const price = weightedMedian(use);
+    if (!(price > 0)) return null;
+    const depthUsd = use.reduce((a, s) => a + s.weight, 0);
+    const top = use.reduce((a, s) => (s.weight > a.weight ? s : a), use[0]);
+    return {
+      price, depthUsd, used: use.length, thin: use.length < 2 || depthUsd < THIN_USD, ethUsd: ethUsd || 0,
+      label: use.length === 1 ? use[0].label : `median of ${use.length} KOIN pools`, id: top.id,
+      sources: all.map(s => ({ id: s.id, label: s.label, price: s.price, depthUsd: s.depthUsd, used: !s.skip, why: s.skip || '' })),
+    };
+  }
+
+  // Compares the on-chain result with an outside price (e.g. an exchange average). ok=false when they are more than
+  // maxPct apart: one of them is being pushed around or is broken, so nothing should act on it.
+  function offChainCheck(res, ref, maxPct = REF_MAX_PCT) {
+    if (!res || !(res.price > 0) || !(ref > 0) || !Number.isFinite(ref)) return { ok: true, checked: false, diffPct: 0 };
+    const diffPct = (res.price / ref - 1) * 100;
+    return { ok: Math.abs(diffPct) <= maxPct, checked: true, diffPct };
   }
 
   function bytes(s) {
     const t = String(s || '').replace(/-/g, '+').replace(/_/g, '/');
     if (typeof atob === 'function') return Uint8Array.from(atob(t), c => c.charCodeAt(0));
     return Uint8Array.from(Buffer.from(t, 'base64'));
+  }
+  // contract arguments go out as base64url (what koilib sends)
+  function b64(arr) {
+    const t = typeof btoa === 'function' ? btoa(String.fromCharCode(...arr)) : Buffer.from(arr).toString('base64');
+    return t.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   }
   function pb(buf) {
     const o = {}; let i = 0;
@@ -37,7 +111,7 @@
     return o;
   }
 
-  // address bytes -> base58 text (used when the caller has no koilib, e.g. the GitHub alert script)
+  // address bytes <-> base58 text (used when the caller has no koilib, e.g. the GitHub alert script)
   const ABC = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
   function base58(buf) {
     let n = 0n; for (const b of buf) n = n * 256n + BigInt(b);
@@ -45,25 +119,46 @@
     for (const b of buf) { if (b !== 0) break; s = '1' + s; }
     return s;
   }
-
-  // Reads every pool in POOLS and picks the deepest. call(method, params) is a Koinos JSON-RPC call (returns the
-  // result). b58(bytes) turns token0's address bytes into an address (a built-in encoder is used when none is given),
-  // so the KOIN side is always found, whichever token a pool lists first. One pool failing to read just leaves it out.
-  async function read(call, b58 = base58) {
-    const rows = await Promise.all(POOLS.map(async p => {
-      try {
-        const rd = async ep => pb(bytes((await call('chain.read_contract', { contract_id: p.id, entry_point: ep, args: '' })).result));
-        const [r, t] = await Promise.all([rd(0x6d0c5abf), rd(0x7d5b5ed7)]);
-        if (!t || !t[1] || !t[2]) return null; // token order unknown: never guess which side is KOIN
-        const t0 = b58(t[1]), t1 = b58(t[2]);
-        if (t0 !== KOIN && t1 !== KOIN) return null;
-        const koinFirst = t0 === KOIN;
-        const k = koinFirst ? r[2] : r[3], s = koinFirst ? r[3] : r[2];
-        return { id: p.id, label: p.label, koin: Number(k || 0n) / 1e8, stable: Number(s || 0n) / 1e8 };
-      } catch (e) { return null; }
-    }));
-    return pick(rows);
+  function unbase58(s) {
+    let n = 0n; for (const c of s) { const v = ABC.indexOf(c); if (v < 0) throw new Error('bad address'); n = n * 58n + BigInt(v); }
+    const out = []; while (n > 0n) { out.unshift(Number(n & 255n)); n >>= 8n; }
+    for (const c of s) { if (c !== '1') break; out.unshift(0); }
+    return out;
   }
 
-  g.KoinPrice = { KOIN, POOLS, SHALLOW_USD, pick, read, base58 };
+  const TOKENS = new Map(); // KoinDX pair -> [token0, token1]: a pair's tokens never change, read them once
+  // Reads the KoinDX pairs in POOLS and the A Few Pools pools, then combines them with fromPools().
+  // call(method, params) is a Koinos JSON-RPC call (returns the result). b58(bytes) turns address bytes into an
+  // address (a built-in encoder is used when none is given). opts.own = pool contract (default OWN; '' = skip it).
+  // One pool failing to read just leaves it out.
+  async function read(call, b58 = base58, opts = {}) {
+    const rc = async (id, ep, args = '') => pb(bytes((await call('chain.read_contract', { contract_id: id, entry_point: ep, args })).result));
+    const kdx = POOLS.map(async p => {
+      try {
+        let t = TOKENS.get(p.id);
+        // both reads together, and both always awaited (a stray rejected read would crash the Node alert script)
+        const [res, x] = await Promise.all([rc(p.id, 0x6d0c5abf), t ? null : rc(p.id, 0x7d5b5ed7)]);
+        if (!t) {
+          if (!x || !x[1] || !x[2]) return null; // token order unknown: never guess which side is KOIN
+          t = [b58(x[1]), b58(x[2])]; TOKENS.set(p.id, t);
+        }
+        return { id: p.id, label: p.label, a: t[0], b: t[1], ra: Number(res[2] || 0n) / 1e8, rb: Number(res[3] || 0n) / 1e8 };
+      } catch (e) { return null; }
+    });
+    const own = opts.own === undefined ? OWN : opts.own;
+    const mine = !own ? [] : OWN_PAIRS.map(async ([x, y]) => {
+      try {
+        const ax = unbase58(x), ay = unbase58(y);
+        const d = await rc(own, 0x5c137711, b64([0x0a, ax.length, ...ax, 0x12, ay.length, ...ay]));
+        if (!d[1] || !d[2] || !d[3]) return null;
+        const a = b58(d[2]), b = b58(d[3]);
+        if (![x, y].includes(a) || ![x, y].includes(b)) return null;
+        return { id: `${own}:${SYM[x]}/${SYM[y]}`, label: `A Few Pools ${SYM[x]}/${SYM[y]}`, a, b, ra: Number(d[4] || 0n) / 1e8, rb: Number(d[5] || 0n) / 1e8 };
+      } catch (e) { return null; }
+    });
+    return fromPools(await Promise.all([...kdx, ...mine]));
+  }
+
+  g.KoinPrice = { KOIN, VETH, VUSDT, VUSDC, OWN, POOLS, OWN_PAIRS, MIN_POOL_USD, OUTLIER_PCT, THIN_USD, SHALLOW_USD, REF_MAX_PCT,
+    weightedMedian, fromPools, offChainCheck, read, base58, unbase58, forget: () => TOKENS.clear() };
 })(typeof window !== 'undefined' ? window : globalThis);
