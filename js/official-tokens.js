@@ -4,7 +4,7 @@
 window.OFFICIAL_TOKENS = {
   koinos: [
     { sym: 'KOIN', name: 'Koinos (native token)', id: '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', dec: 8, note: 'The KOIN token itself.' },
-    { sym: 'VHP', name: 'Virtual Hash Power', id: '12Y5vW6gk8GceH53YfRkRre2Rrcsgw7Naq', dec: 8, note: 'Made by burning KOIN; used to produce blocks. Only a small KOIN/VHP seed pool on A Few Pools.' },
+    { sym: 'VHP', name: 'Virtual Hash Power', id: '12Y5vW6gk8GceH53YfRkRre2Rrcsgw7Naq', dec: 8, note: 'Made by burning KOIN; used to produce blocks.' },
     { sym: 'vETH', name: 'ETH bridged by Vortex', id: '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG', dec: 8, twin: 'ETH', note: 'Bridges 1:1 to ETH on Ethereum.' },
     { sym: 'vUSDT', name: 'USDT bridged by Vortex', id: '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh', dec: 8, twin: 'USDT', note: 'Bridges 1:1 to USDT on Ethereum.' },
     { sym: 'vUSDC', name: 'USDC bridged by Vortex', id: '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj', dec: 8, twin: 'USDC', note: 'Bridges 1:1 to USDC on Ethereum.' },
