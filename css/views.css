@@ -51,6 +51,18 @@
 .dsNo{border-color:#5a3a1e;background:#1d1610}.dsNo .dsR b{color:#ffcf99}.dsNo .dsRoute{color:#ffcf99}
 .dsRoute{grid-column:1/-1;font-size:14px;color:var(--mute);overflow-wrap:anywhere;border-top:1px solid var(--line);padding-top:6px;margin-top:2px}
 @media(max-width:480px){.dsBig>b{font-size:26px}.dsRow{padding:10px 12px}}
+/* Baskets (home page ?view=baskets, baskets.html): the intro on top, then the Rebalance browse grid on its own.
+   Tapping a Basket opens the Rebalance view with it filled in (js/rebalance.js). */
+#baskets{display:none}
+html[data-view=baskets] #baskets{display:block}
+html[data-view=baskets] #rebalance>.secHead,html[data-view=baskets] #rebalance .rbGrid,html[data-view=baskets] #rbPlan,html[data-view=baskets] #bkSponsor,html[data-view=baskets] #rebalance .rbDriftW,html[data-view=baskets] #rebalance .rbPanel>p.status{display:none!important}
+.bkSteps{margin:0 0 12px;padding-left:22px;display:flex;flex-direction:column;gap:6px}
+.bkKinds{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;margin:0 0 12px}
+.bkKinds p{margin:0;padding:10px 12px;border-radius:10px;border:1px solid var(--line,#2c323e);background:#151820}
+.bkKinds b{display:block;margin-bottom:2px}
+.bkIntro .rbBtns a.btn{text-decoration:none}
+.rbBaskets .bkBuy{display:none}
+html[data-view=baskets] .rbBaskets .bkBuy{display:block;color:#3ecf8e;font-weight:600;margin-top:2px}
 /* Roadmap page (roadmap.html) */
 .rm h2{margin:0 0 6px}.rm p,.rm li{font-size:17px;line-height:1.6}.rm>.panel>p{color:var(--mute,#c0c5d1);margin:0 0 12px}
 .rm h3{font-size:19px;margin:20px 0 6px}

@@ -155,6 +155,17 @@
     const by = { newest: (a, b) => (b.start || 0) - (a.start || 0), timeLeft: (a, b) => (b.end || 0) - (a.end || 0), fewest: (a, b) => a.rows.length - b.rows.length, share: (a, b) => shareOf(b, BROWSE.tok) - shareOf(a, BROWSE.tok) }[BROWSE.sort];
     return by ? out.map((b, i) => [b, i]).sort((x, y) => by(x[0], y[0]) || x[1] - y[1]).map(x => x[0]) : out;
   }
+  // The Baskets page (?view=baskets) shows this grid on its own as a shop window: tapping a Basket opens the Rebalance
+  // view with ?bk=<key>, which fills that Basket in once it is shown (sponsored and wallet ones load a moment later).
+  const SHOP = window.AFP_VIEW === 'baskets';
+  const KEY_OK = /^[a-z0-9]{1,20}$/i;
+  let WANT = null;
+  function wanted() {
+    if (!WANT || !allBaskets().some(b => b.key === WANT)) return;
+    const gone = useBasket(WANT);
+    if (!gone) say('Basket filled in from the Baskets page. Enter how much you start with, then check the review. Nothing is sent until you confirm.');
+    const g = document.querySelector('#rebalance .rbGrid'); if (g && g.scrollIntoView) g.scrollIntoView({ block: 'start' });
+  }
   const NOTE = { mine: 'Your Basket (saved in this browser)', wallet: 'Your Basket (saved in your wallet)' };
   function paintBaskets() {
     const all = allBaskets(), list = browse(all), on = (document.querySelector('#rbBaskets button.on') || {}).dataset;
@@ -167,12 +178,14 @@
       document.querySelectorAll('#rbTabs button').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.tab === BROWSE.tab)));
     }
     const shown = list.slice(0, BROWSE.shown);
-    $('rbBaskets').innerHTML = shown.map(b => `<div class="rbB"><button type="button" data-b="${esc(b.key)}"${on && on.b === b.key ? ' class="on"' : ''}><b>${esc(b.name)}</b><small>${b.rows.map(r => `${esc(symOf(r.to))} ${pctBps(r.pct) / 100}%`).join(' · ')}</small><small class="mute">${esc(NOTE[b.kind] || b.note || '')}</small></button>${b.mine || b.onDelete ? `<button type="button" class="rbBDel" data-del="${esc(b.key)}" aria-label="Delete ${esc(b.name)}">×</button>` : ''}</div>`).join('')
+    $('rbBaskets').innerHTML = shown.map(b => `<div class="rbB"><button type="button" data-b="${esc(b.key)}"${on && on.b === b.key ? ' class="on"' : ''}><b>${esc(b.name)}</b><small>${b.rows.map(r => `${esc(symOf(r.to))} ${pctBps(r.pct) / 100}%`).join(' · ')}</small><small class="mute">${esc(NOTE[b.kind] || b.note || '')}</small><small class="bkBuy">Buy this Basket</small></button>${b.mine || b.onDelete ? `<button type="button" class="rbBDel" data-del="${esc(b.key)}" aria-label="Delete ${esc(b.name)}">×</button>` : ''}</div>`).join('')
       || '<p class="status small">No Basket matches. Clear the search or pick another tab.</p>';
     if ($('rbMoreB')) { $('rbMoreB').hidden = list.length <= BROWSE.shown; $('rbMoreB').textContent = `Show more (${list.length - shown.length} more)`; }
+    wanted();
   }
   function useBasket(key) {
     const b = allBaskets().find(x => x.key === key); if (!b) return;
+    WANT = null; // picking a Basket replaces one still waiting from the Baskets page
     // a saved Basket can only hold tokens that are still on a token list (AB-003)
     const ok = new Set(E().tokens().filter(t => t.listed).map(t => t.id));
     // ...or that this user pasted themselves in this browser (shown with its safety card and the "I checked" tick)
@@ -182,6 +195,7 @@
     paintRows(); schedule();
     const gone = b.rows.length - ROWS.length;
     say(gone ? `${gone} token${gone > 1 ? 's' : ''} in this Basket ${gone > 1 ? 'are' : 'is'} no longer on a token list and ${gone > 1 ? 'were' : 'was'} left out. Adjust the percentages before sending.` : '');
+    return gone;
   }
   function saveCurrent() {
     const why = problems(); if (why) return say(why + '.');
@@ -431,7 +445,9 @@
         if (/^m\d+$/.test(d.dataset.del)) { const i = +d.dataset.del.slice(1), list = mine(); list.splice(i, 1); saveMine(list); paintBaskets(); }
         return;
       }
-      const b = e.target.closest('button[data-b]'); if (b) useBasket(b.dataset.b);
+      const b = e.target.closest('button[data-b]'); if (!b) return;
+      if (SHOP) { if (KEY_OK.test(b.dataset.b)) location.href = './?view=rebalance&bk=' + b.dataset.b + '#rebalance'; return; }
+      useBasket(b.dataset.b);
     };
     $('rbSave').onclick = saveCurrent;
     if ($('rbTabs')) {
@@ -469,8 +485,13 @@
     if (A().onRefresh) A().onRefresh.push(() => { paintBal(); });
     setFrom(idOf('KOIN'));
     let shared = null; try { shared = parseShare(new URLSearchParams(location.search).get('rb')); } catch (e) {}
+    let bk = null; try { bk = new URLSearchParams(location.search).get('bk'); } catch (e) {}
     if (shared) { ROWS = shared; paintRows(); schedule(); say('Mix from a shared link. Check it, then enter your amount. Nothing is sent until you confirm.'); }
-    else useBasket('balanced');
+    else if (!SHOP && bk && KEY_OK.test(bk)) {
+      WANT = bk; wanted();
+      if (WANT) { say('Loading the Basket you picked…'); setTimeout(() => { if (WANT) { WANT = null; if (!ROWS.length) useBasket('balanced'); say('That Basket is not shown any more (its weeks may have ended), so the Balanced Basket is filled in instead. Pick another one above if you like.'); } }, 30000); }
+    }
+    else if (!SHOP) useBasket('balanced');
   }
   // for js/baskets.js: add a source of Baskets, repaint, and read the current mix (to save or sponsor it)
   window.AFPRebalance = {
@@ -480,7 +501,7 @@
     problems: () => problems(), name: () => ($('rbName').value || '').trim().slice(0, 40), say: t => say(t),
     tradable: id => isOff(id) || listedNow().has(id), symOf: id => symOf(id),
   };
-  const clearBasket = () => document.querySelectorAll('#rbBaskets button[data-b]').forEach(x => x.classList.remove('on'));
+  const clearBasket = () => { WANT = null; document.querySelectorAll('#rbBaskets button[data-b]').forEach(x => x.classList.remove('on')); };
   // test hooks only (AB-039: never on the live site)
   if (window.AFP_TEST === true) window.AFPRebalanceTest = { BASKETS, BROWSE, browse, allBaskets: () => allBaskets(), paintBaskets: () => paintBaskets(), manaFor, pctBps, batchesOf: plan => batches(plan), set: (from, rows) => { FROM = from; ROWS = rows; }, legsFor: a => legsFor(a), problems: () => problems(), go: () => go(), paintSafety: () => paintSafety(), label: id => label(id), addAddress: () => addAddress(), options: (s, o) => options(s, o), parseShare, shareLink, mine, useBasket: k => useBasket(k), saveCurrent: () => saveCurrent(), drift: () => drift(), validMix, driftTable, rows: () => ROWS, readyRows, balanceRest, typePct, setLock, splitEven, restClick };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
