@@ -6,7 +6,8 @@
 //  - a short label per contract: our own list, the Koinos name service, or the token's symbol
 // Read-only: it never signs or sends anything.
 
-export const FUND = '1A5BmMqV5jN5zBrdkhQumAfDZBzXLPBeN9';      // koinos-fund (name service)
+export const FUND = '1A5BmMqV5jN5zBrdkhQumAfDZBzXLPBeN9';
+export const KOIN = '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK';      // koinos-fund (name service)
 export const NAMESERVICE = '19WxDJ9Kcvx4VqQFkpwVmwVEy1hMuwXtQE';
 // Entry points checked against the live contracts' ABIs on 2026-12-03 (contract_meta_store): name service get_name
 // 0xe5070a16; Koinos Fund get_global_vars 776169940 and get_project 3495374342 (its dates are in ms).
@@ -17,6 +18,7 @@ const CHUNK = 1000;             // blocks per node request
 const KEEP_DAYS = 9, KEEP_EVENTS_DAYS = 30, TOP_CALLS = 100, MAX_PAYERS = 5000;
 
 const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+const B58RE = /^[1-9A-HJ-NP-Za-km-z]{25,35}$/;
 export function b58d(s) { let n = 0n; for (const c of s) n = n * 58n + BigInt(B58.indexOf(c)); const b = []; while (n > 0n) { b.unshift(Number(n & 255n)); n >>= 8n; } for (const c of s) { if (c !== '1') break; b.unshift(0); } return Buffer.from(b); }
 export function b58e(buf) { let n = BigInt('0x' + (Buffer.from(buf).toString('hex') || '0')); let s = ''; while (n > 0n) { s = B58[Number(n % 58n)] + s; n /= 58n; } for (const x of buf) { if (x !== 0) break; s = '1' + s; } return s; }
 // the node wants padded base64 (url alphabet) for read_contract args
@@ -76,7 +78,7 @@ export function foldBlocks(state, items) {
           const u = op.upload_contract;
           // flags: the contract approves its own calls / transactions / code uploads (then whoever controls it can upgrade it)
           const flags = { call: !!u.authorizes_call_contract, tx: !!u.authorizes_transaction_application, up: !!u.authorizes_upload_contract };
-          if (u.contract_id && !state.uploads.some(x => x.tx === t.id && x.id === u.contract_id)) state.uploads.push({ at: new Date(ts).toISOString(), h, tx: t.id, id: u.contract_id, kind: null, abi: !!u.abi, flags });
+          if (u.contract_id && !state.uploads.some(x => x.tx === t.id && x.id === u.contract_id)) state.uploads.push({ at: new Date(ts).toISOString(), h, tx: t.id, id: u.contract_id, kind: null, abi: !!u.abi, flags, by: payer || null }); // by: who paid for the upload
         } else if (op.set_system_call || op.set_system_contract) {
           const s = op.set_system_call ? { op: 'set_system_call', call: op.set_system_call.call_id ?? null, target: (op.set_system_call.target && op.set_system_call.target.system_call_bundle && op.set_system_call.target.system_call_bundle.contract_id) || null }
             : { op: 'set_system_contract', target: op.set_system_contract.contract_id || null, on: !!op.set_system_contract.system_contract };
@@ -173,11 +175,31 @@ export async function readFund(rpc, prev, now, deadline = Infinity) {
     const n = f => Number((q[f] || [0n])[0]);
     projects.push({
       id, title: clean(str((q[4] || [])[0]), 120), desc: clean(str((q[5] || [])[0]), 400),
-      koinMonth: n(6) / 1e8, start: n(7), end: n(8), status: ['upcoming', 'active', 'past'][n(9)] || 'past', votes: n(10) / 1e8,
+      // total_votes adds up balance x weight, and weight counts 5% steps (20 = 100%), so KOIN of votes = total / 20
+      // (matches kfs.koinscan.com exactly; Carl 2026-12-04 saw ours 20x too high)
+      koinMonth: n(6) / 1e8, start: n(7), end: n(8), status: ['upcoming', 'active', 'past'][n(9)] || 'past', votes: n(10) / 1e8 / 20,
+      toFund: q[3] && q[3][0] ? b58e(q[3][0]) === FUND : false, // "Save the Funds for Later": its share stays in the fund
       firstSeen: seen.has(id) ? seen.get(id) : (prev ? new Date(now).toISOString() : null),
     });
   }
-  return { at: new Date(now).toISOString(), total, active: Number((vars[4] || [0n])[0]), upcoming: Number((vars[3] || [0n])[0]), projects };
+  return { at: new Date(now).toISOString(), unit: 'koin', total, active: Number((vars[4] || [0n])[0]), upcoming: Number((vars[3] || [0n])[0]), projects,
+    payout: await nextPayout(rpc, vars, now) };
+}
+// The next monthly payout and its budget, the way the fund's docs give it: budget = min(balance, 2 x (balance - remaining_balance)),
+// where remaining_balance is what was left after the last payout. The balance at payout time is a guess: what came in since
+// the last payout, carried on at the same pace (kfs.koinscan.com does the same; it gave 277,870 KOIN when we got 277,886).
+export async function nextPayout(rpc, vars, now) {
+  try {
+    const at = Number(((vars[5] || []).map(Number).filter(t => t > now).sort((a, b) => a - b))[0] || 0);
+    const remaining = Number((vars[6] || [0n])[0]) / 1e8;
+    if (!at) return null;
+    const d = new Date(at), last = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 0, 12); // payouts: noon UTC, last day of the month
+    const r = await rpc('chain.read_contract', { contract_id: KOIN, entry_point: 0x5c721497, args: b64(Buffer.concat([Buffer.from([0x0a, 25]), b58d(FUND)])) });
+    const balance = Number((pbAll(Buffer.from((r && r.result) || '', 'base64url'))[1] || [0n])[0]) / 1e8;
+    if (!(now > last) || !(balance >= remaining)) return { at, balance, remaining, budget: null };
+    const est = remaining + (balance - remaining) * (at - last) / (now - last);
+    return { at, balance, remaining, budget: Math.max(0, Math.min(est, 2 * (est - remaining))) };
+  } catch (e) { return null; }
 }
 function varint(n) { const o = []; let v = BigInt(n); do { let b = Number(v & 127n); v >>= 7n; if (v) b |= 128; o.push(b); } while (v); return o; }
 
@@ -212,6 +234,13 @@ export async function updateKoinosWeek({ rpc, state, known = {}, now = Date.now(
     catch (e) { fails++; u.tries = (u.tries || 0) + 1; if (u.tries >= 3) u.kind = 'upload'; log('upload check failed: ' + e.message); }
   }
   state.uploads = state.uploads.filter(u => u.kind !== 'reverted');
+  // uploads saved before we kept the uploader: look the payer up once (one call for up to 50 transactions)
+  const noBy = state.uploads.filter(u => u.by === undefined && u.tx).slice(0, 50);
+  if (noBy.length && left()) try {
+    const r = await rpc('transaction_store.get_transactions_by_id', { transaction_ids: [...new Set(noBy.map(u => u.tx))] });
+    const payer = {}; for (const t of (r && r.transactions) || []) { const x = t && t.transaction; if (x && x.id) payer[x.id] = (x.header && x.header.payer) || null; }
+    for (const u of noBy) if (u.tx in payer) u.by = B58RE.test(payer[u.tx] || '') ? payer[u.tx] : null;
+  } catch (e) { log('uploader lookup failed: ' + e.message); }
   if (left()) try { state.fund = await readFund(rpc, state.fund, now, deadline); } catch (e) { log('fund read failed: ' + e.message); }
   // labels: uploads, system targets and the busiest contracts of the week
   const tally = {};
