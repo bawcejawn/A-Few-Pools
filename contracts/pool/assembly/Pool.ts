@@ -37,6 +37,15 @@
 // - Owner handover in two steps: the owner proposes a wallet (propose_owner), and only that wallet can accept
 //   (accept_owner). The old owner then has no owner rights: its fee collector is switched off and any announced
 //   upgrade is cancelled.
+// v4:
+// - transfer_shares: a liquidity provider can move pool shares to another wallet without taking the liquidity out
+//   first. Only the shares' owner can sign it; the tokens in the pool do not move, so reserves and share value stay
+//   the same. Works while paused (like withdrawals). The 1,000 shares locked at the first deposit belong to nobody,
+//   so nobody can move them.
+// - get_version: returns 4, so the website and tools can tell which code runs without reading the code fingerprint.
+// - This contract's own address is refused wherever a call names who receives something (swap receiver, shares_to,
+//   claim_owner_fees `to`, claim_balance `to`, fee_to/collector, transfer_shares `to`): anything sent there would
+//   be stuck in the pool for good, because no function can pay out more than the books say.
 
 import { System, Storage, Protobuf, authority, u128, Arrays, StringBytes, Crypto, value } from "@koinos/sdk-as";
 import { pool } from "./proto/pool";
@@ -58,6 +67,7 @@ const UPGRADE_WINDOW_MS: u64 = 7 * 24 * 3600 * 1000; // ...and must happen withi
 const NO_DELAY_WINDOW_MS: u64 = 24 * 3600 * 1000;    // delay OFF: the upload must happen within 24 hours of the announcement
 
 const MAX_FEE_BPS: u32 = 300; // 3%
+const VERSION: u64 = 4;
 const OWNER_SHARE_BPS: u32 = 1000; // 10% of the fee: the owner's cut when a pool is created
 const MAX_OWNER_SHARE_BPS: u32 = 2000; // v2: the owner's cut can be changed, but never above 20% of the fee
 const BPS: u64 = 10000;
@@ -221,6 +231,14 @@ export class Pool {
     return a!;
   }
 
+  // v4: an address that receives something (tokens, shares, fees). Never this contract itself: whatever it "received"
+  // would sit in the pool outside the books, and no function could ever pay it out.
+  _recipient(a: Uint8Array | null, what: string): Uint8Array {
+    const r = this._address(a, what);
+    if (Arrays.equal(r, this.contractId)) fail(what + " can not be the pool contract itself");
+    return r;
+  }
+
   _notPaused(): void {
     if (this.pausedFlag.get()!.value) fail("paused: swaps and deposits are stopped (withdrawals still work)");
   }
@@ -362,10 +380,11 @@ export class Pool {
   }
 
   /**
-   * Owner only, step 1 of 2 of an owner handover (v3): name the next owner (a wallet, never a contract: a contract
-   * owner would hand the owner rights to that contract's own code). Nothing changes until that address
-   * accepts (accept_owner). Proposing the empty address cancels a proposal; a new proposal replaces the old one.
-   * Never this contract's own address (its key must never act as the owner).
+   * Owner only, step 1 of 2 of an owner handover (v3): name the next owner. Nothing changes until that address
+   * accepts (accept_owner), and accepting needs that address's own signature on a direct call, so a typo can never
+   * hand the pool to an address nobody controls. Proposing the empty address cancels a proposal; a new proposal
+   * replaces the old one. Never this contract's own address (its key must never act as the owner).
+   * (Koinos wallet and contract addresses look the same, so this code can't tell them apart; propose a wallet.)
    * @external
    * @event pool.owner_event pool.owner_event
    */
@@ -373,7 +392,7 @@ export class Pool {
     this._requireOwner();
     const n = args.owner;
     const none = !n || n!.length == 0;
-    if (!none && (n!.length != 25 || n![0] != 0)) fail("invalid owner"); // a normal Koinos address (starts with 1)
+    if (!none && (n!.length != 25 || n![0] != 0)) fail("invalid owner"); // 25 bytes, version byte 0 (every Koinos address)
     if (!none && Arrays.equal(n!, this.contractId)) fail("the pool contract can not be its own owner");
     if (!none && Arrays.equal(n!, this.owner.get()!.value!)) fail("that address is already the owner");
     const pending = none ? new Uint8Array(0) : n!;
@@ -458,7 +477,7 @@ export class Pool {
   set_fee_settings(args: pool.fee_settings): pool.empty_object {
     this._requireOwner();
     const off = (!args.fee_to || args.fee_to!.length == 0) && (!args.collector || args.collector!.length == 0);
-    if (!off) { this._address(args.fee_to, "fee_to"); this._address(args.collector, "collector"); }
+    if (!off) { this._recipient(args.fee_to, "fee_to"); this._recipient(args.collector, "collector"); }
     this.feeSettings.put(args);
     System.event("pool.fee_settings_event", Protobuf.encode(args, pool.fee_settings.encode), off ? [] : [args.fee_to!, args.collector!]);
     return new pool.empty_object();
@@ -482,7 +501,7 @@ export class Pool {
     const o = this.owner.get()!;
     if (!o.value || o.value!.length == 0) fail("not initialized");
     const ta = this._token(args.token_a), tb = this._token(args.token_b);
-    let to = this._address(args.to, "to");
+    let to = this._recipient(args.to, "to");
     // AB-021: the owner branch needs a direct call; called from a contract, only the collector rule applies
     const direct = System.getCaller().caller.length == 0;
     if (!direct || !System.checkAuthority(authority.authorization_type.contract_call, o.value!)) {
@@ -648,7 +667,7 @@ export class Pool {
   add_liquidity(args: pool.add_liquidity_arguments): pool.add_liquidity_result {
     const from = this._address(args.from, "from");
     const ta = this._token(args.token_a), tb = this._token(args.token_b);
-    if (args.shares_to && args.shares_to!.length > 0 && args.shares_to!.length != 25) fail("invalid shares_to");
+    if (args.shares_to && args.shares_to!.length > 0) this._recipient(args.shares_to, "shares_to");
     this._notPaused();
     this._requireAuthority(from);
     if (args.amount_a == 0 || args.amount_b == 0) fail("amounts must be positive"); // AB-008: before the lock
@@ -773,6 +792,50 @@ export class Pool {
   }
 
   /**
+   * v4: move `shares` of a pool from `from` to `to` (another wallet), without taking the liquidity out. Signed by
+   * `from`. The pool's tokens do not move, so the reserves, the total shares and the value of every share stay the
+   * same; `to` can then withdraw them like any other shares. Works while paused (like withdrawals).
+   * @external
+   * @event pool.shares_transfer_event pool.shares_transfer_event
+   */
+  transfer_shares(args: pool.transfer_shares_arguments): pool.empty_object {
+    const from = this._address(args.from, "from");
+    const to = this._recipient(args.to, "to");
+    const ta = this._token(args.token_a), tb = this._token(args.token_b);
+    if (Arrays.equal(from, to)) fail("from and to are the same wallet");
+    this._requireAuthority(from);
+    if (args.shares == 0) fail("shares must be positive"); // AB-008: before the lock
+    this._enter();
+    const key = this._key(ta, tb);
+    const p = this._getPool(ta, tb);
+    const fkey = concat(key, from);
+    const fromShares = this.shares.get(fkey)!;
+    if (args.shares > fromShares.value) fail("not enough shares");
+    const tkey = concat(key, to);
+    const toShares = this.shares.get(tkey)!;
+    toShares.value = addChecked(toShares.value, args.shares); // can't overflow (all shares fit in total_shares); checked anyway
+    fromShares.value -= args.shares;
+    this.shares.put(fkey, fromShares);
+    this.shares.put(tkey, toShares);
+    System.event(
+      "pool.shares_transfer_event",
+      Protobuf.encode(new pool.shares_transfer_event(from, to, p.token_a, p.token_b, args.shares), pool.shares_transfer_event.encode),
+      [from, to]
+    );
+    this._exit();
+    return new pool.empty_object();
+  }
+
+  /**
+   * v4: which version of the pool code runs (4). Older versions don't have this read.
+   * @external
+   * @readonly
+   */
+  get_version(): pool.uint64 {
+    return new pool.uint64(VERSION);
+  }
+
+  /**
    * AB-031: collect an amount that exit_liquidity held back. Signed by `account`; paid to `to` (any
    * address, for example when `account` itself is blocked by the token). Works even while paused. If the token
    * still refuses, nothing changes and the balance stays claimable.
@@ -782,7 +845,7 @@ export class Pool {
   claim_balance(args: pool.claim_balance_arguments): pool.uint64 {
     const token = this._token(args.token);
     const account = this._address(args.account, "account");
-    const to = this._address(args.to, "to");
+    const to = this._recipient(args.to, "to");
     this._requireAuthority(account);
     const k = concat(token, account);
     const c = this.claimable.get(k)!;
@@ -885,7 +948,7 @@ export class Pool {
   swap(args: pool.swap_arguments): pool.uint64 {
     const from = this._address(args.from, "from");
     const tin = this._token(args.token_in), tout = this._token(args.token_out);
-    if (args.receiver && args.receiver!.length > 0 && args.receiver!.length != 25) fail("invalid receiver");
+    if (args.receiver && args.receiver!.length > 0) this._recipient(args.receiver, "receiver");
     this._notPaused();
     this._requireAuthority(from);
     if (args.amount_in == 0) fail("amount_in must be positive"); // AB-008: every plain refusal before the lock
@@ -904,7 +967,7 @@ export class Pool {
   swap_exact_out(args: pool.swap_exact_out_arguments): pool.uint64 {
     const from = this._address(args.from, "from");
     const tin = this._token(args.token_in), tout = this._token(args.token_out);
-    if (args.receiver && args.receiver!.length > 0 && args.receiver!.length != 25) fail("invalid receiver");
+    if (args.receiver && args.receiver!.length > 0) this._recipient(args.receiver, "receiver");
     this._notPaused();
     this._requireAuthority(from);
     if (args.amount_out == 0) fail("amount_out must be positive"); // AB-008: before the lock

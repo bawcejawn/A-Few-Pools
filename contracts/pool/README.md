@@ -20,10 +20,26 @@ Owner-created constant-product (x·y=k) pools with a per-pool fee the owner can 
 | `enable_upgrade_delay` | owner, once | v2: switch the 48-hour upgrade delay on, for good |
 | `add_liquidity(from, token_a, token_b, amount_a, amount_b, min_shares)` | anyone | first deposit sets the price; later ones use the pool ratio |
 | `remove_liquidity(from, token_a, token_b, shares, min_a, min_b)` | share holder | burn shares, get both tokens (fees included) |
+| `transfer_shares(from, to, token_a, token_b, shares)` | share holder | v4: move shares to another wallet without withdrawing; the pool's tokens don't move. Works while paused |
 | `swap(from, token_in, token_out, amount_in, min_out, receiver)` | anyone | exact-in swap |
 | `swap_exact_out(from, token_in, token_out, amount_out, max_in, receiver)` | anyone | v2: get exactly `amount_out`, pay at most `max_in` (quote: `get_quote_in`) |
 | `claim_owner_fees(token_a, token_b, to)` | owner or collector | sends the owner's share |
-| `get_quote`, `get_quote_in`, `get_oracle`, `get_pool`, `get_shares`, `get_owner`, `get_paused`, `get_upgrade`, `get_upgrade_delay`, `get_fee_settings` | read-only | |
+| `get_quote`, `get_quote_in`, `get_oracle`, `get_pool`, `get_shares`, `get_version` (v4), `get_owner`, `get_paused`, `get_upgrade`, `get_upgrade_delay`, `get_fee_settings` | read-only | |
+
+## v4 (next upgrade, not live yet)
+- `transfer_shares` lets a liquidity provider move pool shares to another wallet (for example a new wallet, or one
+  kept offline) without taking the liquidity out first. Only the shares' owner can sign it. Reserves, total shares and
+  the value of every share stay exactly the same; `pool.shares_transfer_event` names both wallets.
+- Nothing to migrate: v4 is uploaded over v3 at the same address, so every pool, every share and every claimable
+  balance stays where it is. Existing providers do nothing; the new function is simply there after the upgrade.
+- The pool's own address is refused wherever a call names who receives something (swap `receiver`, `shares_to`,
+  `claim_owner_fees`/`claim_balance` `to`, `fee_to`/`collector`, `transfer_shares` `to`): anything sent there could
+  never be paid out again.
+- `get_version` answers 4. The pools page shows "Move these shares to another wallet" only once it does.
+- Upgrade steps: the same runbook as v3 (`node deploy.js preflight`, owner panel "Announce upgrade",
+  `node deploy.js upgrade <contract> https://api.koinos.io --yes`, owner panel "Send prepared upgrade", `confirm`,
+  `lockout-test`, then "Cancel upgrade"). The owner panel only accepts this exact build (its fingerprint is pinned in
+  `js/pools.js`), and `deploy.js upgrade` only runs over the v3 code (`integration/fixtures/pool-v3.wasm`).
 
 ## Price oracle (v2)
 `get_oracle(token_a, token_b)` returns two running totals per pool: price of token_a in token_b (and the reverse), as Q64.64

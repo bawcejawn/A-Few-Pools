@@ -191,6 +191,26 @@ async function main() {
   await refused('swap_exact_out of 0', () => send(trader, [[P(trader).swap_exact_out, { from: trader.address, token_in: A, token_out: B, amount_out: '0', max_in: E8.toString() }]]), snapPool(A, B));
   await checkBooks('swap edges');
 
+  // ---------- 5b. v4: the pool's own address is never a receiver; shares move only when their owner signs ----------
+  const snapShares = async () => ({ p: await getPool(A, B), s: await Promise.all([lp, trader, stranger].map(u => shares(A, B, u.address))) });
+  await refused('swap with the pool itself as receiver', () => send(trader, [...approve(A, trader, E8), [P(trader).swap, { from: trader.address, token_in: A, token_out: B, amount_in: E8.toString(), min_out: '1', receiver: POOL }]]), snapPool(A, B), /pool contract itself/);
+  await refused('swap_exact_out with the pool itself as receiver', async () => { const need = await qin(A, B, 1000n); return send(trader, [...approve(A, trader, need), [P(trader).swap_exact_out, { from: trader.address, token_in: A, token_out: B, amount_out: '1000', max_in: need.toString(), receiver: POOL }]]); }, snapPool(A, B), /pool contract itself/);
+  await refused('deposit with shares_to = the pool itself', () => addLiq(trader, A, B, E8, 600n, '1', POOL), snapPool(A, B), /pool contract itself/);
+  await refused('owner fees sent to the pool itself', () => send(owner, [[P(owner).claim_owner_fees, { token_a: A, token_b: B, to: POOL }]]), snapPool(A, B), /pool contract itself/);
+  await refused('fee settings naming the pool itself', () => send(owner, [[P(owner).set_fee_settings, { collector: lp.address, fee_to: POOL }]]), null, /pool contract itself/);
+  const lpMv = await shares(A, B, lp.address);
+  await refused('move someone else\'s shares (from = lp, signed by stranger)', () => send(stranger, [[P(stranger).transfer_shares, { from: lp.address, to: stranger.address, token_a: A, token_b: B, shares: '1' }]]), snapShares);
+  await refused('move shares to the pool itself', () => send(lp, [[P(lp).transfer_shares, { from: lp.address, to: POOL, token_a: A, token_b: B, shares: '1' }]]), snapShares, /pool contract itself/);
+  await refused('move shares to the same wallet', () => send(lp, [[P(lp).transfer_shares, { from: lp.address, to: lp.address, token_a: A, token_b: B, shares: '1' }]]), snapShares);
+  await refused('move more shares than owned', () => send(lp, [[P(lp).transfer_shares, { from: lp.address, to: stranger.address, token_a: A, token_b: B, shares: (lpMv + 1n).toString() }]]), snapShares);
+  await refused('move 0 shares', () => send(lp, [[P(lp).transfer_shares, { from: lp.address, to: stranger.address, token_a: A, token_b: B, shares: '0' }]]), snapShares);
+  await send(lp, [[P(lp).transfer_shares, { from: lp.address, to: stranger.address, token_a: B, token_b: A, shares: '7' }]]);
+  check('move 7 shares (tokens in either order): only the two share counts change', (await shares(A, B, lp.address)) === lpMv - 7n && (await shares(A, B, stranger.address)) === 7n);
+  await send(stranger, [[P(stranger).transfer_shares, { from: stranger.address, to: lp.address, token_a: A, token_b: B, shares: '7' }]]);
+  check('and back', (await shares(A, B, lp.address)) === lpMv && (await shares(A, B, stranger.address)) === 0n);
+  check('get_version answers 4', String((await R.get_version()).result?.value) === '4');
+  await checkBooks('v4 receivers and share moves');
+
   // ---------- 6. pause: swaps and deposits stop, withdrawals and claims keep working ----------
   await send(owner, [[P(owner).set_paused, { value: true }]]);
   await refused('swap while paused', () => send(trader, swapOp(trader, A, B, E8)), snapPool(A, B));
@@ -273,7 +293,7 @@ async function main() {
     const [a, b] = pick(PAIRS);
     const key = `${a}|${b}`;
     const s = pick([lp, trader, stranger, heir]);
-    const kind = pick(['swap', 'swap', 'swap', 'exact', 'exact', 'add', 'remove', 'exit', 'claimfees', 'fees', 'pause']);
+    const kind = pick(['swap', 'swap', 'swap', 'exact', 'exact', 'add', 'remove', 'exit', 'move', 'claimfees', 'fees', 'pause']);
     const p0 = await getPool(a, b);
     const [tin, tout] = rand() < 0.5 ? [a, b] : [b, a];
     let ok = true, sent = false, info = {};
@@ -317,6 +337,15 @@ async function main() {
           let c = true; try { await send(s, [[P(s).claim_balance, { token: t, account: s.address, to: pick(USERS).address }]]); } catch (e) { c = why(e); }
           check(`step ${step}: claim of an exit's held token`, c === true, c);
         }
+      } else if (kind === 'move') {
+        // v4: part or all of s's shares to another user; the pool's books and every other count stay the same
+        const to = pick(USERS.filter(u => u.address !== s.address));
+        const sh = await shares(a, b, s.address), sh2 = await shares(a, b, to.address);
+        const n = rand() < 0.3 ? sh : amount(sh);
+        info = { sh, n, to: to.address };
+        await send(s, [[P(s).transfer_shares, { from: s.address, to: to.address, token_a: a, token_b: b, shares: n.toString() }]]);
+        sent = true;
+        check(`step ${step}: a move only shifts shares between the two wallets`, (await shares(a, b, s.address)) === sh - n && (await shares(a, b, to.address)) === sh2 + n && j(await getPool(a, b)) === j(p0), info);
       } else if (kind === 'claimfees') {
         await send(owner, [[P(owner).claim_owner_fees, { token_a: a, token_b: b, to: pick(USERS).address }]]);
         sent = true;
@@ -347,7 +376,7 @@ async function main() {
   }
   console.log('random run (seed ' + SEED + '):', j(stats));
   // a run where everything was refused proves nothing: each kind of action must have gone through at least once
-  for (const k of ['swap', 'exact', 'add', 'remove', 'exit', 'claimfees', 'fees', 'pause']) check(`random run did some ${k} for real`, !!stats[k] && stats[k].ok > 0, stats[k]);
+  for (const k of ['swap', 'exact', 'add', 'remove', 'exit', 'move', 'claimfees', 'fees', 'pause']) check(`random run did some ${k} for real`, !!stats[k] && stats[k].ok > 0, stats[k]);
 
   // ---------- 12. everyone leaves: the pool must be able to pay every share and every claim ----------
   for (const [a, b] of PAIRS) for (const u of USERS) {

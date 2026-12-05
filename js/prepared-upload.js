@@ -13,7 +13,7 @@
   const hex = buf => Array.from(new Uint8Array(buf), x => x.toString(16).padStart(2, '0')).join('');
   async function sha256Hex(bytes) { return hex(await (root.crypto || globalThis.crypto).subtle.digest('SHA-256', bytes)); }
 
-  // text: the file's content. want: { owner, contract, nonce, chainId, rebuildId (async tx -> id rebuilt from the header
+  // text: the file's content. want: { owner, contract, nonce, chainId, wasmSha256 (the build accepted), rebuildId (async tx -> id rebuilt from the header
   // fields AND the operations themselves: the header's operation fingerprint must not be able to name other operations) }.
   // Returns { ok, errors, tx, sha, rows } (rows: what to show the owner before Kondor opens).
   async function checkPrepared(text, want) {
@@ -40,6 +40,8 @@
       if (!(u.authorizes_call_contract && u.authorizes_upload_contract && u.authorizes_transaction_application)) no('The upload does not switch all three permission flags on.');
       try { sha = await sha256Hex(fromB64url(u.bytecode)); } catch (e) { no('The code in the file can not be read.'); }
       if (sha && sha !== f.wasm_sha256) no('The code does not match the fingerprint the file names.');
+      // the page also names the one build it accepts (the pool build in the repo, js/pools.js POOL_WASM_SHA256)
+      if (sha && want.wasmSha256 && sha !== want.wasmSha256) no('This is not the pool code build this page expects (fingerprint ' + sha.slice(0, 16) + '…, expected ' + want.wasmSha256.slice(0, 16) + '…).');
     }
     const rows = [
       ['Contract', String(f.contract || '')],

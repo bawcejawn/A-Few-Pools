@@ -256,6 +256,11 @@ input[type=range]{width:100%;accent-color:var(--up)}
           <div class="field"><label for="rHold">The token that can't be moved</label><div class="inrow"><select id="rHold"></select></div></div>
           <button class="btn wide" id="rExit" type="button" disabled>Withdraw the other token now</button>
         </details>
+        <details id="rMoveBox" style="margin-top:10px" hidden><summary>Move these shares to another wallet</summary>
+          <p class="hint">Moves the share of this pool chosen above to another wallet of yours. Nothing is withdrawn: the liquidity stays in the pool and keeps earning, and the other wallet can remove it later. Check the address carefully: shares sent to a wrong address can't be brought back.</p>
+          <div class="field"><label for="rMoveTo">Wallet to move them to</label><div class="inrow"><input id="rMoveTo" placeholder="1…" autocomplete="off" spellcheck="false"></div></div>
+          <button class="btn wide" id="rMove" type="button" disabled>Move shares</button>
+        </details>
         <div id="rClaimBox" hidden>
           <h3 class="sub">Tokens recorded for you</h3>
           <p class="hint">Kept for you by an emergency exit. Only your wallet can claim them; a claim only works once the token can move again.</p>
@@ -562,18 +567,18 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="vendor/koilib-9.4.1.min.js"></script>
 <script src="vendor/kondor-js-0.4.3.min.js"></script>
 <script src="js/abi.js?v=202611301000"></script>
-<script src="js/poolabi.js?v=202612031800"></script>
+<script src="js/poolabi.js?v=202612050613"></script>
 <script src="js/loopcore.js?v=1"></script>
 <script src="js/pools-config.js?v=202612040500"></script>
 <script src="js/terms-gate.js?v=202612041905"></script>
 <script src="js/rpc-failover.js?v=202612021930"></script>
 <script src="js/pool-discovery.js?v=202612030500"></script>
-<script src="js/prepared-upload.js?v=202612050000"></script>
+<script src="js/prepared-upload.js?v=202612050613"></script>
 <script src="js/basketsabi.js?v=202612040130"></script>
 <script src="js/votesabi.js?v=202612050000"></script>
 <script src="js/koinprice.js?v=202612041316"></script>
 <script src="js/mana-msg.js?v=202612042216"></script>
-<script src="js/pools.js?v=202612050145"></script>
+<script src="js/pools.js?v=202612050613"></script>
 <script src="js/token-safety.js?v=202612041928"></script>
 <script src="js/swap.js?v=202612050145"></script>
 <script src="js/basket-perf.js?v=202612050541"></script>
@@ -589,7 +594,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/eth-swap.js?v=202612040300"></script>
 <script src="js/chart-view.js?v=202612041700"></script>
 <script src="js/chart-history.js?v=202612042116"></script>
-<script src="js/pools-insights.js?v=202612050250"></script>
+<script src="js/pools-insights.js?v=202612050613"></script>
 <script src="js/owner-income.js?v=202612050531"></script>
 <script src="js/embed.js?v=202612050029"></script>
 <script src="js/swap-share-box.js?v=202612050423"></script>
