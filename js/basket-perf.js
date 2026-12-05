@@ -134,7 +134,10 @@
     return loading;
   }
 
-  g.AFPBasketPerf = { PAIRS, KOIN, USD, BASES, SYM, series, priceAt, steadyAt, valueAt, perf, spark, html, sparkSvg, load, setBase, base: () => BASE, ready: () => loaded };
+  // KOIN per whole token right now from its history (every token listed here has 8 decimals, like KOIN, so the raw
+  // reserve ratio is the whole-token price); 0 when unknown
+  const koinNow = id => { if (id === KOIN) return 1; const s = SERIES[(PAIRS[id] || {}).pair]; return (s && steadyAt(s, Date.now() / 1000)) || 0; };
+  g.AFPBasketPerf = { koinNow, PAIRS, KOIN, USD, BASES, SYM, series, priceAt, steadyAt, valueAt, perf, spark, html, sparkSvg, load, setBase, base: () => BASE, ready: () => loaded };
 
   // the Baskets page only: load the histories, then redraw the cards (js/rebalance.js puts html() in each card) and
   // offer "Best last 30 days" in the sort list

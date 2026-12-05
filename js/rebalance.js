@@ -360,6 +360,9 @@
     for (const l of legs) if (l.r) l.floor = l.r.out * K / 10000n;
     BUSY = true; lock(true); paintGo();
     const done = []; let last = null;
+    // My Baskets (js/my-baskets.js): balances just before, so the record holds what really arrived. Display only:
+    // a failed read leaves that token out of the record and never stops the rebalance.
+    const before = await trackStart(legs), sentLegs = [];
     try {
       for (const [i, b0] of bs.entries()) {
         let b = b0;
@@ -377,7 +380,7 @@
         $('rbStatus').textContent = `Transaction ${i + 1} of ${bs.length}: check your wallet… Please don't use the swap box until this finishes.`;
         const { ops } = await E().batchOps(b);
         const res = last = await A().send(ops, `Rebalance ${i + 1}/${bs.length}: ${tok(from).sym} → ${b.map(l => tok(l.to).sym).join(', ')}`, { rcMax: Math.ceil(manaOf(b) * 2 * 1e8), manaNeed: manaOf(b) });
-        done.push(...b.map(l => tok(l.to).sym));
+        done.push(...b.map(l => tok(l.to).sym)); sentLegs.push(...b);
         if (i < bs.length - 1 && !(res && res.confirmed)) throw new Error(`Transaction ${i + 1} was sent but is not confirmed yet, so the next one was not sent (it would be priced on old pools). Check "Your activity", then press Rebalance again for the rest.`);
       }
       if (last && last.confirmed) { $('rbStatus').textContent = 'Rebalance done. Your new balances are in the wallet panel.'; A().toast('Rebalance done', 'ok'); }
@@ -385,7 +388,41 @@
     } catch (e) {
       $('rbStatus').textContent = done.length ? `Stopped. Already done: ${done.join(', ')}. ${e && e.message || e}` : String(e && e.message || e);
       throw e;
-    } finally { BUSY = false; lock(false); schedule(); }
+    } finally {
+      BUSY = false; lock(false); schedule();
+      trackEnd(from, amt, legs, sentLegs, before); // not awaited: it waits for the balances to arrive by itself
+    }
+  }
+  // ---------- My Baskets: what this rebalance bought, kept in this browser (js/my-baskets.js) ----------
+  async function trackStart(legs) {
+    const out = {};
+    if (!window.AFPMyBaskets) return out;
+    // at most 4 seconds in all (the node can be slow): a token not read in time is just left out of the record
+    const ids = [...new Set(legs.filter(l => !l.keep).map(l => l.to))];
+    const give = new Promise(r => setTimeout(r, 4000, 'late'));
+    await Promise.all(ids.map(async id => { try { const v = await Promise.race([E().balance(id, { fresh: true }), give]); out[id] = v === 'late' ? null : v; } catch (e) { out[id] = null; } }));
+    return out;
+  }
+  async function trackEnd(from, amt, all, sent, before) {
+    try {
+      if (!window.AFPMyBaskets || !sent.length) return;
+      // the kept leg (the token you start with) counts when everything was sent; swapped legs wait for their tokens
+      const legs = [...sent.filter(l => !l.keep && before[l.to] != null), ...(sent.length === all.filter(l => !l.keep).length ? all.filter(l => l.keep) : [])];
+      if (!legs.length) return;
+      const after = {};
+      for (let i = 0; i < 13; i++) { // up to about 2 minutes for the last transaction to land
+        for (const l of legs) if (!l.keep) { try { after[l.to] = await E().balance(l.to, { fresh: true }); } catch (e) { after[l.to] = null; } }
+        if (legs.every(l => l.keep || (after[l.to] != null && after[l.to] > before[l.to]))) break;
+        await new Promise(r => setTimeout(r, 10000));
+      }
+      const picked = document.querySelector('#rbBaskets button.on b');
+      const name = (picked && picked.textContent) || ($('rbName') && $('rbName').value.trim()) || 'My mix';
+      // a token bought on several legs counts its arrival once, on its first leg
+      const seen = new Set();
+      window.AFPMyBaskets.record({ name, from, fromSym: tok(from).sym, fromDec: dec(from),
+        legs: legs.map(l => { const first = !seen.has(l.to); seen.add(l.to);
+          return { to: l.to, sym: tok(l.to).sym, dec: dec(l.to), spent: String(l.amt), before: String(first ? before[l.to] ?? 0n : 0n), after: String(first ? after[l.to] ?? 0n : 0n) }; }) });
+    } catch (e) { console.warn('my baskets', e); }
   }
 
   // while a rebalance is sending, nothing on this panel can change what the next transaction does
