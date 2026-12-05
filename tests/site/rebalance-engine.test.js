@@ -231,7 +231,8 @@ test('rebalance page: re-prices later transactions, stops past slippage, and rai
   assert.match(go, /lock\(true\)/); assert.match(go, /lock\(false\)/);
   assert.match(s, /await A\(\)\.review\(/);
   assert.match(s, /A\(\)\.send\(ops, [^;]*\{ rcMax: /);
-  assert.match(p, /rc_limit: String\(Math\.min\(rc, opts\.rcMax > 5e8 \? Math\.min\(opts\.rcMax, 30e8\) : 5e8\)\)/);
+  assert.match(p, /rc_limit: String\(manaLimit\(rc, ops, opts\.rcMax\)\)/);
+  assert.match(p, /const rcCap = \(rc, nOps, rcMax\) => Math\.min\(rc, 30e8, [^\n]*Math\.min\(\+rcMax \|\| 0, 30e8\)\)\);/, 'capped at 30 KOIN and the wallet\'s mana');
   assert.match(s, /if \(window\.AFP_TEST === true\) window\.AFPRebalanceTest = /);
 });
 

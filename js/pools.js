@@ -916,7 +916,16 @@
   }
 
   // ---------- wallet / transactions ----------
-  async function op(contract, fn, args) { const { operation } = await contract.functions[fn](args, { onlyOperation: true }); return operation; }
+  // KOIN the connected wallet lets go of in an operation (an approve the pool then pulls, or a transfer), so send() can
+  // keep the mana limit below the KOIN left behind: KOIN held as mana for the transaction can't move during it.
+  const KOIN_OUT = new WeakMap();
+  async function op(contract, fn, args) {
+    const { operation } = await contract.functions[fn](args, { onlyOperation: true });
+    try {
+      if ((fn === 'approve' || fn === 'transfer') && W.address && (args.owner || args.from) === W.address && contract.getId() === T.KOIN.id) KOIN_OUT.set(operation, BigInt(args.value || 0));
+    } catch (e) {}
+    return operation;
+  }
 
   // Kondor can share several accounts (same seed or not). Keep all of them so you can switch here without
   // disconnecting. "Accounts" asks Kondor again, to add or change which accounts this page can see.
@@ -1130,8 +1139,20 @@
     renderAll(); await refresh();
   }
   async function ensureConnected() { if (!W.address) await connect(); return !!W.address; }
-  // opts.rcMax: a higher mana limit (raw, at most 30 KOIN) for a transaction with many swaps (the rebalance page). The
-  // limit only caps what the transaction may use; only the mana actually used is consumed, and it recharges.
+  // opts.rcMax: a higher mana limit (raw, at most 30 KOIN) a caller knows its transaction needs (swap, rebalance, dust).
+  // The mana limit (rc_limit) of a transaction, raw: twice a rough estimate from its operation count (mainnet: about
+  // 1-1.2 KOIN per operation, more for KoinCity tokens like RLE), at least 8 KOIN, at most 30, raised to a caller's own
+  // rcMax, and never more than the wallet's mana. Only the mana really used is consumed (it recharges). A flat 5 KOIN
+  // cap blocked split swaps that the wallet had the mana for (2026-12-05): no send may be held up by a site-side cap.
+  const rcCap = (rc, nOps, rcMax) => Math.min(rc, 30e8, Math.max(8e8, Math.ceil((1.5 + 1.2 * nOps) * 2e8), Math.min(+rcMax || 0, 30e8)));
+  // The limit actually used: rcCap, but never more than the mana left after the KOIN this transaction moves out of the
+  // wallet (a KOIN Max keeps MANA_KEEP for this), and never less than the old rule (min(mana, the caller's rcMax or
+  // 5 KOIN)), so no send gets a smaller limit than before. (KOIN received mid-route and approved again counts as
+  // moved too: that only ever lowers the limit, never below the old rule.)
+  const manaLimit = (rc, ops, rcMax) => {
+    const out = Number(ops.reduce((s, o) => s + (KOIN_OUT.get(o) || 0n), 0n));
+    return Math.max(Math.min(rcCap(rc, ops.length, rcMax), rc - out), Math.min(rc, rcMax > 5e8 ? Math.min(rcMax, 30e8) : 5e8));
+  };
   async function send(ops, label, opts = {}) {
     if (W.busy) throw new Error('Another transaction is still in progress.');
     if (!(window.TermsGate && await window.TermsGate.beforeSend())) throw new Error('You need to agree to the Terms of Use before sending a transaction.');
@@ -1144,7 +1165,7 @@
       } else {
         const rc = Number(await provider.getAccountRc(W.address)); rcNow = rc / 1e8;
         if (rc < 5e7) throw new Error(window.AFPManaMsg ? AFPManaMsg.low({ mana: rcNow, need: opts.manaNeed }) : 'Not enough mana to send a transaction.');
-        const tx = await Transaction.prepareTransaction({ header: { rc_limit: String(Math.min(rc, opts.rcMax > 5e8 ? Math.min(opts.rcMax, 30e8) : 5e8)), payer: W.address }, operations: ops }, provider, W.address);
+        const tx = await Transaction.prepareTransaction({ header: { rc_limit: String(manaLimit(rc, ops, opts.rcMax)), payer: W.address }, operations: ops }, provider, W.address);
         const wcMode = viaWC(W.address);
         toast(wcMode ? 'Check your phone wallet to review and sign.' : 'Check the Kondor popup to review and sign.', 'info', 8000);
         const signer = wcMode ? await wcSigner(W.address) : kondor.getSigner(W.address);
