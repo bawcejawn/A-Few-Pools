@@ -199,7 +199,9 @@ test('ab056: a destination with contract code (Baskets, a KoinDX pair, any token
   const BASKETS = '175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch';
   assert.match(await checkNotContract({ async isContract(a) { return a === BASKETS; } }, BASKETS), /contract/);
   assert.strictEqual(await checkNotContract({ async isContract() { return false; } }, SAFE), null);
-  assert.match(await checkNotContract({ async isContract() { throw new Error('down'); } }, SAFE), /Nothing was sent/);
+  assert.match(await checkNotContract({ async isContract() { throw new Error('down'); } }, SAFE, async () => {}), /Nothing was sent/);
+  let n = 0;
+  assert.strictEqual(await checkNotContract({ async isContract() { if (++n < 3) throw new Error('blip'); return false; } }, SAFE, async () => {}), null, 'a node blip is tried again');
   assert.match(await checkNotContract({}, SAFE), /Nothing was sent/);
 });
 test('ab056: rescue to a contract address signs nothing', async () => {
@@ -210,7 +212,7 @@ test('ab056: rescue to a contract address signs nothing', async () => {
 });
 test('ab056: the token list includes kept fees, claimed fees and RLE', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rescue-'));
-  const K = '1Fq2YyBCm5WmxKjthcJCBFBtW8ptyfR4sq', C = '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj';
+  const K = '1Fq2YyBCm5WmxKjthcJCBFBtW8ptyfR4sq', C = '1HmmeCrX6Fv5gYUXjSEPUjhEDK8UoSvBX5'; // neither is in KNOWN
   fs.writeFileSync(path.join(dir, 'agg-fees.json'), JSON.stringify({ kept: { [K]: '5' } }));
   fs.writeFileSync(path.join(dir, 'claimed.json'), JSON.stringify({ [C]: '7', junk: '1' }));
   const list = rescueTokens(dir, []);

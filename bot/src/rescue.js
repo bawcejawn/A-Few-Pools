@@ -6,7 +6,7 @@
 //   add --token <address> for any other token the bot holds (more than one: --token a,b)
 // The bot must be closed first. Once you confirm, it leaves a STOP file so the bot does not trade if started again.
 // Order: the known tokens (VHP, vETH, vUSDT, vUSDC, UP) in one transaction, then any other token on its own (its code
-// runs in a transaction the bot signs, so it goes after everything valuable is out), then KOIN last. On Koinos, KOIN
+// runs in a transaction the bot signs, so it goes after the known tokens), then KOIN last. On Koinos, KOIN
 // can only move as fast as its mana allows (it refills over about 5 days), for a thief too: --watch keeps sending.
 const fs = require('fs');
 const path = require('path');
@@ -46,10 +46,14 @@ function checkDestination(to, bot) {
 
 // AB-056: null if the destination has no contract code (a plain wallet), else why not. Any contract (Baskets, a
 // KoinDX pair, another token...) is refused, not only the ones listed above. A failed read refuses too.
-async function checkNotContract(chain, to) {
+// A wallet that has code of its own (a smart-contract wallet) is refused too: use a plain new wallet.
+async function checkNotContract(chain, to, wait = ms => new Promise(r => setTimeout(r, ms))) {
   if (!chain || typeof chain.isContract !== 'function') return 'Could not check that the address is a wallet. Nothing was sent.';
   let c;
-  try { c = await chain.isContract(to); } catch (e) { return 'Could not check that the address is a wallet (the node did not answer). Nothing was sent. Try again in a minute.'; }
+  for (let i = 0; i < 3 && c === undefined; i++) {
+    try { c = await chain.isContract(to); } catch (e) { if (i < 2) await wait(2000); }
+  }
+  if (c === undefined) return 'Could not check that the address is a wallet (the node did not answer). Nothing was sent. Try again in a minute.';
   return c ? 'That address is a contract (it has code), not a plain wallet. Tokens sent there can be lost. Use the address of a new wallet you control.' : null;
 }
 
