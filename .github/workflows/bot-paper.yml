@@ -19,9 +19,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # AB-051: the job that runs third-party npm code (the bot and koilib's tree) holds no write token. It hands its
+  # data to the "save" job as an artifact; "save" runs no npm code and is the only one that can push or re-dispatch.
   paper:
     runs-on: ubuntu-latest
-    permissions: { contents: write, actions: write }
+    permissions: { contents: read }
     timeout-minutes: 355
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -37,7 +39,7 @@ jobs:
           [[ "$RUNS" =~ ^(0|[1-9][0-9]?)$ ]] || { echo "runs must be a whole number from 0 to 99"; exit 1; }
       - name: Install
         working-directory: bot
-        # exact versions from the lockfile only, and no install scripts: this job holds a write token
+        # exact versions from the lockfile only, and no install scripts
         run: npm ci --ignore-scripts
       - name: Run bot in paper mode
         working-directory: bot
@@ -48,28 +50,48 @@ jobs:
           # paper only: also count loops through unlisted tokens (what the Bot Guard unlocks), and go easy on the free public node: check every 5 minutes (every block once it runs on your own node)
           node -e "const f='config.json',c=require('./'+f);c.loops.includeUnlisted=true;c.loops.starts=['koin','17t977jJZ7DYKPQsjqtStbpvmde1DditXW'];c.paper.startTokens={'17t977jJZ7DYKPQsjqtStbpvmde1DditXW':100000};c.pollMs=300000;c.loops.scanEverySec=300;c.heartbeatMin=60;require('fs').writeFileSync(f,JSON.stringify(c,null,2))"
           mkdir -p data
-          # carry the previous run's pretend balances and moved pools (so the same gap isn't counted twice)
-          git fetch -q origin paper-results 2>/dev/null && last=$(git ls-tree --name-only origin/paper-results:runs 2>/dev/null | tail -1) && git show "origin/paper-results:runs/$last/paper-state.json" > data/paper-state.json 2>/dev/null && git show "origin/paper-results:runs/$last/ledger.jsonl" > data/ledger.jsonl 2>/dev/null && echo "carried state from $last" || rm -f data/paper-state.json
+          # carry the previous run's pretend balances and moved pools (so the same gap isn't counted twice); the folder
+          # name must look like a run stamp before it is used in a path
+          git fetch -q origin paper-results 2>/dev/null && last=$(git ls-tree --name-only origin/paper-results:runs 2>/dev/null | grep -E '^[0-9]{8}T[0-9]{4}Z$' | tail -1) && [ -n "$last" ] && git show "origin/paper-results:runs/$last/paper-state.json" > data/paper-state.json 2>/dev/null && git show "origin/paper-results:runs/$last/ledger.jsonl" > data/ledger.jsonl 2>/dev/null && echo "carried state from $last" || rm -f data/paper-state.json
           timeout "${MINUTES}m" node src/index.js || true
           node -e "const fs=require('fs');const l=fs.existsSync('data/ledger.jsonl')?fs.readFileSync('data/ledger.jsonl','utf8').trim().split('\n').filter(Boolean).length:0;console.log('ledger entries:',l)"
-      - name: Save results to paper-results branch
+      - name: Hand the data to the save job
         if: always()   # keep the data even if the run is cancelled or times out
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: paper-data, path: bot/data, retention-days: 3, if-no-files-found: ignore }
+
+  save:
+    needs: paper
+    if: ${{ always() && needs.paper.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    permissions: { contents: write, actions: write }
+    timeout-minutes: 15
+    steps:
+      # no checkout of the repo's code and no npm: only git, gh and the data files
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        continue-on-error: true
+        with: { name: paper-data, path: /tmp/data }
+      - name: Save results to paper-results branch
         env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
         run: |
+          [ -d /tmp/data ] || { echo "no data from the paper run"; exit 0; }
           stamp=$(date -u +%Y%m%dT%H%MZ)
-          mkdir -p /tmp/out && cp -r bot/data /tmp/out/$stamp
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git fetch origin paper-results || true
-          if git rev-parse --verify origin/paper-results >/dev/null 2>&1; then git checkout -B paper-results origin/paper-results; else git checkout --orphan paper-results && git rm -rf . -q; fi
-          mkdir -p runs && cp -r /tmp/out/$stamp runs/
-          git add runs && git commit -qm "Paper run $stamp" && git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" paper-results
+          url="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          G="git -c core.hooksPath=/dev/null"
+          if $G clone -q --depth 1 --branch paper-results "https://github.com/${GITHUB_REPOSITORY}.git" out 2>/dev/null; then :; else mkdir out && cd out && $G init -q -b paper-results && cd ..; fi
+          cd out
+          mkdir -p runs && cp -r /tmp/data "runs/$stamp"
+          $G config user.name "github-actions[bot]"
+          $G config user.email "github-actions[bot]@users.noreply.github.com"
+          $G add runs && $G commit -qm "Paper run $stamp" && $G push -q "$url" HEAD:paper-results
       - name: Start the next run
-        if: ${{ github.event.inputs.runs != '0' }}
+        # only after a paper run that finished normally: cancelling the run (or a failed run) stops the chain
+        if: ${{ needs.paper.result == 'success' && github.event.inputs.runs != '0' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MINUTES: ${{ github.event.inputs.minutes }}
           RUNS: ${{ github.event.inputs.runs }}
         run: |
+          [[ "$MINUTES" =~ ^[1-9][0-9]{0,2}$ ]] && [[ "$RUNS" =~ ^[1-9][0-9]?$ ]] || { echo "bad inputs"; exit 1; }
           left=$(( RUNS - 1 ))
           gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/workflows/bot-paper.yml/dispatches" -f ref=main -f "inputs[minutes]=${MINUTES}" -f "inputs[runs]=${left}"
