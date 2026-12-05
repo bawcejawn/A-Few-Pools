@@ -233,7 +233,7 @@ html[lang=es] .siteNav .links a{padding:6px 6px}
 
   const foot = document.createElement('footer');
   foot.className = 'siteFoot';
-  foot.innerHTML = `<span>© ${new Date().getFullYear()} A Few Pools</span><a href="install.html">Get the phone app</a><a href="terms.html">Terms of Use</a><a href="swap-box.html">Swap box for your site</a><a href="https://github.com/bawcejawn/A-Few-Pools/blob/main/LICENSE" target="_blank" rel="noopener">License</a>
+  foot.innerHTML = `<span>© ${new Date().getFullYear()} A Few Pools</span><a href="install.html">Get the phone app</a><a href="terms.html">Terms of Use</a><a href="swap-box.html">Swap box for your site</a><a href="press.html">For listing sites</a><a href="https://github.com/bawcejawn/A-Few-Pools/blob/main/LICENSE" target="_blank" rel="noopener">License</a>
     <span>An access point to public smart contracts on Koinos. Not financial advice.</span>`;
   const place = () => document.body.appendChild(foot);
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', place); else place();

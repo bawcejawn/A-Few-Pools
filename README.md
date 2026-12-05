@@ -31,6 +31,7 @@ The top of the repo looks busy because the website is served straight from it: e
 | `rebalance.html` | The Rebalance page's address; forwards to the home page's Rebalance view (`./?view=rebalance`, `js/views.js`). Code: `js/rebalance.js`, `js/to-rebalance.js` |
 | `owner.html` | The Owner panel's address (not in search or the menu); forwards to the home page's Owner view (`./?view=owner`, `js/views.js`). The owner tools still show only for the owner's wallet. Code: `js/pools.js`, `js/to-owner.js` |
 | `swap-box.html` | Swap box for other sites: partners pick tokens and copy a one-line iframe code. Code: `js/swap-box.js` |
+| `press.html` | For listing sites and press: descriptions, facts, logos, contract addresses and the public data links. Listing drafts: `docs/listings/` |
 | `swap.html` | The link to post on social media: the same swap box as a full page, set to a pair with `?from=KOIN&to=UP&amount=10`. Code: `js/embed.js`, `js/swap-share.js` |
 | `embed.html` | The swap box itself, shown inside partner sites. Never connects a wallet; its button opens the swap here in a new tab. Code: `js/embed.js` |
 
