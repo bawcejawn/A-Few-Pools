@@ -71,3 +71,15 @@ html[data-view=baskets] .rbBaskets .bkBuy{display:block;color:#3ecf8e;font-weigh
 .rmTag{flex:none;font-size:14px;font-weight:600;padding:3px 10px;border-radius:999px;border:1px solid;white-space:nowrap;margin-top:2px}
 .rmTag.now{color:#3ecf8e;border-color:#2b6b4f;background:#13211b}.rmTag.plan{color:#8fb4ff;border-color:#3a4f7a;background:#151c2c}.rmTag.maybe{color:var(--mute,#c0c5d1);border-color:#3a4050;background:#171a22}
 @media(max-width:560px){.rmNext li{flex-direction:column;gap:6px}}
+/* Roadmap (home page ?view=roadmap, roadmap.html): shown only in its own view; thumbs from js/roadmap-votes.js */
+#roadmap{display:none}
+html[data-view=roadmap] #roadmap{display:block}
+#roadmap .rm+.rm{margin-top:18px}
+.rmVote{flex:none;display:flex;gap:6px;margin-left:auto;align-self:center}
+.rmVote button{font:inherit;font-size:16px;font-weight:600;min-width:64px;min-height:40px;padding:6px 10px;border-radius:999px;border:1px solid var(--line,#2c323e);background:#151820;color:var(--ink,#e8eaee);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;font-variant-numeric:tabular-nums}
+.rmVote button:hover{border-color:#566079}
+.rmVote button[aria-pressed=true][data-c="1"]{border-color:#2b6b4f;background:#13211b;color:#3ecf8e}
+.rmVote button[aria-pressed=true][data-c="2"]{border-color:#7a3a3a;background:#2a1616;color:#ff9b9b}
+.rmVote button:disabled{opacity:.6;cursor:default}
+.rmVoteHow{font-size:16px}
+@media(max-width:560px){.rmVote{margin-left:0;align-self:flex-start}}

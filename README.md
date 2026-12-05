@@ -16,7 +16,7 @@ The top of the repo looks busy because the website is served straight from it: e
 | `route.html` | Best route finder (read-only quotes; one-step routes link to the swap). Code: `js/route.js` |
 | `vhp.html` | VHP/KOIN chart and VHP buying tools |
 | `learn.html` | Learn: plain-English answers (KOIN, mana, VHP, pools, the swap, bridged tokens), each with a link to act. No script of its own |
-| `roadmap.html` | Roadmap: what is built and what is coming next (public; never bot thresholds, gaps or private plans). Text only, styles in `css/views.css` |
+| `roadmap.html` | The Roadmap page's address; forwards to the home page's Roadmap view (`./?view=roadmap`, `js/views.js`): what is built and what is coming next, with a thumbs up or down per coming item once the votes contract is live (`js/roadmap-votes.js`, `contracts/votes`). Public: never bot thresholds, gaps or private plans |
 | `market.html` | This week on Koinos: weekly KoinDX volume and trades per pair from the stats branch snapshots. Code: `js/market-note.js` |
 | `tokens.html` | Official token and contract addresses, checked on-chain in the browser. Code: `js/official-tokens.js` |
 | `explorer.html` | Look up any Koinos address: balances and history |
@@ -41,6 +41,7 @@ The top of the repo looks busy because the website is served straight from it: e
 | `vendor/` | Third-party browser libraries, copied from npm and pinned (`vendor/SHA256SUMS`). No CDN scripts |
 | `bot/` | Trading bot run by the owner on their own PC (Node.js). See `bot/README.md`. The bot also loads `js/abi.js`, `js/loopcore.js` and `contracts/pool/build/pool-abi.json`, so those must not move |
 | `contracts/pool/` | The pool smart contract (AssemblyScript, Koinos SDK). Deployed at `17JXKTCKbhAemkUnU7414frEXBj2X6DebR` |
+| `contracts/votes/` | Roadmap votes contract: a thumbs up or down per wallet per item (one wallet one vote, or token-weighted per item), owner + two-key upgrades, never holds tokens. Not uploaded yet; see `docs/votes-contract.md` |
 | `scripts/` + `.github/workflows/` | Scheduled jobs that publish public data (pool stats, holders, market history, bot status) to data branches, plus `scripts/check.mjs` (`npm run check`) |
 | `tests/`, `integration/` | Website tests, Ethereum calldata tests, and the local-chain contract tests |
 | `docs/` | Plans, reviews and the old notes archive. `docs/optional/` holds extras that are off by default (weekly Claude review script, Dependabot config) |
