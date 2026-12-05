@@ -19,9 +19,9 @@
     { key: 'dollar', name: 'Dollar stable', note: 'Both bridged dollars, half each', mix: [['vUSDT', 50], ['vUSDC', 50]] },
     { key: 'balanced', name: 'Balanced', note: 'KOIN, ETH and dollars', mix: [['KOIN', 40], ['vETH', 20], ['vUSDT', 20], ['vUSDC', 20]] },
     { key: 'producer', name: 'Producer', note: 'Mostly VHP, for block production', mix: [['VHP', 70], ['KOIN', 30]] },
-    // RLE (RL-ENERGY) is not on KoinDX's token list: checked on chain 2026-12-03 (get_info: RL-ENERGY / RLE / 8 decimals;
-    // its owner can mint more). KOINDX checked the same day (get_info: Koindx Token / KOINDX / 8; on KoinDX's list). It still gets its safety card and the "I checked" tick, and is never a middle hop.
-    { key: 'alt', name: 'AltKoins', note: 'Koinos community tokens: higher risk', mix: [['UP', 50], [{ sym: 'RLE', id: '1Ee4FLRyLWEhmhGZzwiRe82yXtJmq5J7yJ', reviewed: true }, 30], [{ sym: 'KOINDX', id: '1DdERbxQte8XCwLQT8KVDyq1NJo5EGhpdg' }, 20]] },
+    // RLE (RL-ENERGY) is on our official list since 2026-12-05 (js/official-tokens.js; its owner can mint more), so it is
+    // named by its symbol. KOINDX checked 2026-12-03 (get_info: Koindx Token / KOINDX / 8; on KoinDX's list).
+    { key: 'alt', name: 'AltKoins', note: 'Koinos community tokens: higher risk', mix: [['UP', 50], ['RLE', 30], [{ sym: 'KOINDX', id: '1DdERbxQte8XCwLQT8KVDyq1NJo5EGhpdg' }, 20]] },
   ];
   let FROM = null, ROWS = [], PLAN = null, seq = 0, timer = null, BUSY = false;
 

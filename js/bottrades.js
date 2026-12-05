@@ -6,7 +6,7 @@
   const SYM = {
     '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK': 'KOIN', '12Y5vW6gk8GceH53YfRkRre2Rrcsgw7Naq': 'VHP',
     '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG': 'vETH', '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh': 'vUSDT', '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj': 'vUSDC',
-    '17t977jJZ7DYKPQsjqtStbpvmde1DditXW': 'UP',
+    '17t977jJZ7DYKPQsjqtStbpvmde1DditXW': 'UP', '1Ee4FLRyLWEhmhGZzwiRe82yXtJmq5J7yJ': 'RLE',
   };
   const sym = id => SYM[id] || (String(id).slice(0, 6) + '…');
 
