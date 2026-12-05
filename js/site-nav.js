@@ -48,6 +48,7 @@
 .siteNav .navMore .menu a small{display:block;font-weight:400;color:var(--mute,#8a909c);font-size:14px;margin-top:1px}
 .siteNav .navMore .menu a:hover,.siteNav .navMore .menu a:focus-visible{background:#232733}
 .siteNav .navMore .menu a[aria-current=page]{background:#231f3d}
+.siteNav .navMore .menu a.getApp{background:linear-gradient(135deg,rgba(124,92,255,.22),rgba(95,123,255,.14));border:1px solid #3a3570;margin-bottom:4px}
 .siteNav .navMore .menu a[data-owner]{display:none}
 html[data-owner] .siteNav .navMore .menu a[data-owner]{display:block}
 .siteFoot{margin:40px max(3vw,14px) 26px;padding-top:14px;border-top:1px solid var(--line,#262a33);display:flex;flex-wrap:wrap;gap:8px 18px;font-size:14px;color:var(--mute,#8a909c)}
@@ -85,11 +86,13 @@ html[lang=es] .siteNav .links a{padding:6px 6px}
   const nav = document.createElement('nav');
   nav.className = 'siteNav'; nav.setAttribute('aria-label', 'Site');
   const cur = h => (h === here || (here === '' && h === 'index.html') ? ' aria-current="page"' : '');
-  const inMore = MORE.some(([h]) => h === here) || here === 'owner.html';
+  const inMore = MORE.some(([h]) => h === here) || here === 'owner.html' || here === 'install.html';
   nav.innerHTML = `<a class="brand" href="./"><img src="img/logo-mark.svg" alt="" width="26" height="26"><span class="bt">A Few Pools</span></a><div class="links">${LINKS.map(([h, t]) =>
     `<a href="${h === 'index.html' ? './' : h}"${cur(h)}>${t}</a>`).join('')}</div>`
     + `<div class="navMore"><button type="button" aria-haspopup="true" aria-expanded="false"${inMore ? ' class="cur"' : ''}>More<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`
-    + `<div class="menu" hidden>${MORE.map(([h, t, d]) => `<a href="${h}"${cur(h)}>${t}<small>${d}</small></a>`).join('')}`
+    // "Get the phone app" sits on its own above the pages, highlighted, like the Install button at the top of the phone
+    // More sheet (Carl, 2026-12-04: visitors could not find a way to install the app)
+    + `<div class="menu" hidden><a href="install.html" class="getApp"${cur('install.html')}>Get the phone app<small>Install A Few Pools on your phone. Free, no app store</small></a>${MORE.map(([h, t, d]) => `<a href="${h}"${cur(h)}>${t}<small>${d}</small></a>`).join('')}`
     + `<a href="owner.html" data-owner${cur('owner.html')}>Owner<small>Your owner tools: fees, pools, Baskets requests</small></a></div></div>`;
   document.body.insertBefore(nav, document.body.firstChild);
   {
@@ -225,7 +228,7 @@ html[lang=es] .siteNav .links a{padding:6px 6px}
 
   const foot = document.createElement('footer');
   foot.className = 'siteFoot';
-  foot.innerHTML = `<span>© ${new Date().getFullYear()} A Few Pools</span><a href="terms.html">Terms of Use</a><a href="swap-box.html">Swap box for your site</a><a href="https://github.com/bawcejawn/A-Few-Pools/blob/main/LICENSE" target="_blank" rel="noopener">License</a>
+  foot.innerHTML = `<span>© ${new Date().getFullYear()} A Few Pools</span><a href="install.html">Get the phone app</a><a href="terms.html">Terms of Use</a><a href="swap-box.html">Swap box for your site</a><a href="https://github.com/bawcejawn/A-Few-Pools/blob/main/LICENSE" target="_blank" rel="noopener">License</a>
     <span>An access point to public smart contracts on Koinos. Not financial advice.</span>`;
   const place = () => document.body.appendChild(foot);
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', place); else place();

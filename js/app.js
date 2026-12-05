@@ -81,7 +81,7 @@
   sheet.innerHTML = `<div class="appSheetBack" data-close></div>
     <div class="appSheetBox" role="dialog" aria-modal="true" aria-label="More">
       <div class="appGrab" aria-hidden="true"></div>
-      <button type="button" class="appInstall" hidden>${I.install}<span><b>Install the app</b><small>One tap. No app store.</small></span></button>
+      <button type="button" class="appInstall" hidden>${I.install}<span><b>Install the app</b><small>Free. No app store.</small></span></button>
       <div class="appMore">${MORE.map(([h, t, d, ic, own]) => `<a href="${h}"${own ? ' data-owner' : ''}${h === here || (h === 'rebalance.html' && window.AFP_VIEW === 'rebalance') || (h === 'dust.html' && window.AFP_VIEW === 'dust') || (h === 'baskets.html' && window.AFP_VIEW === 'baskets') || (h === 'roadmap.html' && window.AFP_VIEW === 'roadmap') || (h === 'owner.html' && window.AFP_VIEW === 'owner') || (h === 'koincity.html' && window.AFP_VIEW === 'koincity') ? ' aria-current="page"' : ''}>${ic}<span><b>${t}</b><small>${d}</small></span></a>`).join('')}</div>
       ${window.AFP_LANGS ? `<div class="appLang" translate="no" role="group" aria-label="Language / Idioma">${Object.entries(window.AFP_LANGS).map(([k, t]) => `<button type="button" data-lang="${k}"${k === window.AFP_LANG ? ' aria-pressed="true"' : ' aria-pressed="false"'}>${t}</button>`).join('')}</div>` : ''}
       <button type="button" class="appClose" data-close>Close</button>
@@ -99,36 +99,109 @@
   addEventListener('keydown', e => { if (e.key === 'Escape' && !sheet.hidden) openSheet(false); });
 
   // ---------- install ----------
+  // Carl (2026-12-04): people who tap our link on Facebook, X or Instagram only ever saw the website. The Install
+  // button now shows on every phone that has not installed the app yet. Where the browser can install in one tap
+  // (Chrome, Edge, Samsung Internet) it does; everywhere else it opens the steps for that phone and browser. Inside a
+  // social app's own browser nothing can be installed, so the steps first move the page to the phone's real browser.
+  // install.html is the page to share ("afewpools.com/install.html"): it shows the same steps for every phone.
   let deferred = null;
-  const iosSafari = /iphone|ipad|ipod/i.test(navigator.userAgent) && !/crios|fxios|edgios/i.test(navigator.userAgent);
+  const ua = navigator.userAgent || '';
+  const IN_APP = [
+    [/FBAN|FBAV|FB_IAB|FBIOS/, 'Facebook'], [/Instagram/, 'Instagram'], [/Barcelona|Threads/, 'Threads'],
+    [/Twitter/, 'X'], [/TikTok|musical_ly|Bytedance/i, 'TikTok'], [/Snapchat/, 'Snapchat'], [/LinkedInApp/, 'LinkedIn'],
+    [/Pinterest/, 'Pinterest'], [/\bLine\//, 'LINE'], [/MicroMessenger/, 'WeChat'], [/Telegram/, 'Telegram'], [/Discord/, 'Discord'],
+  ];
+  const deviceKind = () => {
+    const ios = /iphone|ipad|ipod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const android = /android/i.test(ua);
+    if (standalone()) return { kind: 'installed' };
+    const app = IN_APP.find(([re]) => re.test(ua));
+    if (app || (android && /; wv\)/.test(ua))) return { kind: 'inapp', app: app ? app[1] : '', os: ios ? 'ios' : android ? 'android' : '' };
+    if (ios) return { kind: /crios|fxios|edgios|opios|gsa\//i.test(ua) ? 'ios-other' : 'ios' };
+    if (android) return { kind: 'android' };
+    return { kind: 'desktop' };
+  };
+  const dev = deviceKind();
+  window.AFP_installKind = dev.kind;
   const installBtn = sheet.querySelector('.appInstall');
+  const dismissed = () => { const t = Number(store.get('afp.installDismissed')); return t > Date.now() - 14 * 864e5; };
   const showInstall = () => {
-    const can = !standalone() && (deferred || iosSafari);
+    // phones always get the button (one-tap install or the steps); computers only when the browser can install
+    const can = !standalone() && (!!deferred || dev.kind !== 'desktop');
     installBtn.hidden = !can;
-    document.querySelectorAll('.appInstallLink').forEach(b => { b.hidden = !can; });
+    document.querySelectorAll('.appInstallLink').forEach(b => { b.hidden = standalone() || (!can && !b.hasAttribute('data-always')); });
     const banner = $('appBanner');
-    if (banner) banner.hidden = !can || store.get('afp.installDismissed') === '1';
+    if (banner) banner.hidden = !can || dev.kind === 'desktop' || dismissed();
   };
   addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferred = e; showInstall(); });
   addEventListener('appinstalled', () => { deferred = null; showInstall(); });
   async function install() {
-    if (deferred) { deferred.prompt(); try { await deferred.userChoice; } catch (e) {} deferred = null; showInstall(); openSheet(false); return; }
-    if (iosSafari) iosHelp();
+    if (deferred) {
+      const d = deferred; deferred = null;
+      d.prompt(); try { await d.userChoice; } catch (e) {}
+      showInstall(); openSheet(false); return;
+    }
+    help(dev.kind);
   }
-  function iosHelp() {
+  const SHARE_URL = 'https://afewpools.com/install.html';
+  const shareIc = `<span class="appShare" aria-hidden="true">${svg('<path d="M12 15V3M8 7l4-4 4 4"/><path d="M6 11H5v10h14V11h-1"/>')}</span>`;
+  const STEPS = {
+    ios: ['Install on iPhone', [
+      'Tap the Share button ' + shareIc + ' in Safari. On newer iPhones, tap ••• at the bottom first, then Share.',
+      'Scroll down and tap "Add to Home Screen".',
+      'If you see "Open as Web App", leave it on. Then tap "Add".',
+    ]],
+    'ios-other': ['Install on iPhone', [
+      'Tap the Share button ' + shareIc + '. In Chrome it is next to the address at the top.',
+      'Scroll down and tap "Add to Home Screen".',
+      'Tap "Add". If you do not see it, open afewpools.com in Safari and try there.',
+    ]],
+    android: ['Install on Android', [
+      'Tap the menu ⋮ at the top right of Chrome (in Samsung Internet, the menu ≡ at the bottom).',
+      'Tap "Install app" or "Add to Home screen".',
+      'Tap "Install". A Few Pools now opens like an app.',
+    ]],
+    inapp: ['Open it in your browser first', [
+      'Apps like Facebook, Instagram and X open links in their own small browser, and it cannot install apps.',
+      'Tap the menu (••• or ⋮) at the top or bottom of this screen, then "Open in browser" (on iPhone: "Open in Safari").',
+      'In your browser, tap Install app again.',
+    ]],
+    desktop: ['Get the app on your phone', [
+      'Open afewpools.com/install.html on your phone.',
+      'Tap "Install app" and follow the steps for your phone.',
+    ]],
+  };
+  function help(kind) {
     openSheet(false);
+    const [title, steps] = STEPS[kind] || STEPS.desktop;
     const d = document.createElement('div'); d.className = 'appSheet';
-    d.innerHTML = `<div class="appSheetBack" data-close></div><div class="appSheetBox" role="dialog" aria-modal="true" aria-label="Install on iPhone">
+    const chrome = kind === 'inapp' && dev.os === 'android'
+      ? `<a class="btn primary appWide" href="intent://afewpools.com/install.html#Intent;scheme=https;package=com.android.chrome;end">Open in Chrome</a>` : '';
+    d.innerHTML = `<div class="appSheetBack" data-close></div><div class="appSheetBox" role="dialog" aria-modal="true" aria-label="${title}">
       <div class="appGrab" aria-hidden="true"></div>
-      <h2 class="appH">Install on iPhone</h2>
-      <ol class="appSteps"><li>Tap the <b>Share</b> button <span class="appShare" aria-hidden="true">${svg('<path d="M12 15V3M8 7l4-4 4 4"/><path d="M6 11H5v10h14V11h-1"/>')}</span> at the bottom of Safari.</li>
-      <li>Scroll down and tap <b>Add to Home Screen</b>.</li><li>Tap <b>Add</b>. A Few Pools now opens like an app.</li></ol>
+      <h2 class="appH">${title}</h2>
+      <ol class="appSteps">${steps.map(s => `<li>${s}</li>`).join('')}</ol>
+      ${chrome}${kind === 'inapp' || kind === 'desktop' ? '<button type="button" class="appClose appCopy">Copy the link</button>' : ''}
+      ${location.pathname.endsWith('/install.html') ? '' : '<a class="appMoreHelp" href="install.html">Steps for other phones</a>'}
       <button type="button" class="appClose" data-close>Got it</button></div>`;
-    d.addEventListener('click', e => { if (e.target.closest('[data-close]')) d.remove(); });
+    d.addEventListener('click', e => {
+      if (e.target.closest('[data-close]')) d.remove();
+      const c = e.target.closest('.appCopy');
+      if (c) copyLink(c);
+    });
     document.body.appendChild(d); d.querySelector('.appClose').focus();
   }
+  function copyLink(btn) {
+    const done = () => { btn.textContent = window.AFP_t ? window.AFP_t('Link copied') : 'Link copied'; };
+    // no clipboard (some in-app browsers): show the link in a box, selected, so a long press copies it
+    const show = () => { const i = document.createElement('input'); i.className = 'appLinkBox'; i.readOnly = true; i.value = SHARE_URL; i.setAttribute('aria-label', 'Link'); btn.replaceWith(i); i.focus(); i.select(); };
+    try { navigator.clipboard.writeText(SHARE_URL).then(done, show); } catch (e) { show(); }
+  }
   installBtn.onclick = install;
-  document.addEventListener('click', e => { if (e.target.closest('.appInstallLink')) { e.preventDefault(); install(); } });
+  document.addEventListener('click', e => {
+    if (e.target.closest('.appInstallLink')) { e.preventDefault(); install(); }
+    const c = e.target.closest('.appCopyLink'); if (c) { e.preventDefault(); copyLink(c); }
+  });
 
   // ---------- Pools page: one screen at a time on a phone ----------
   const VIEWS = ['trade', 'liquidity', 'pools'];
@@ -221,12 +294,28 @@
     document.body.classList.add('hasAppBar');
     if (standalone()) document.documentElement.classList.add('appStandalone');
     if (onHome) setView(viewFromHash(), false);
+    // the "Get the app" strip: on the home page it is in index.html; every other page (except the install page) gets it
+    // under the menu, so a phone visitor who lands anywhere from a shared link sees it
+    if (!$('appBanner') && !here.startsWith('install')) {
+      const nav = document.querySelector('nav.siteNav');
+      const b = document.createElement('div'); b.className = 'appBanner'; b.id = 'appBanner'; b.hidden = true;
+      b.innerHTML = '<img src="img/icon-192.png" alt="" width="40" height="40"><div><b>Get the app</b>Free on your home screen. No app store.</div><button type="button" class="btn primary appInstallLink">Install</button><button type="button" class="x" data-dismiss aria-label="Not now">×</button>';
+      if (nav) nav.after(b); else document.body.prepend(b);
+    }
     const banner = $('appBanner');
+    // "×" hides it for two weeks; the Install button in More (and install.html) stay
     if (banner) banner.addEventListener('click', e => {
-      if (e.target.closest('[data-dismiss]')) { store.set('afp.installDismissed', '1'); banner.hidden = true; }
+      if (e.target.closest('[data-dismiss]')) { store.set('afp.installDismissed', String(Date.now())); banner.hidden = true; }
     });
     if (onHome) watchTables();
     slipSummary(); showInstall();
+    // install.html: open the steps for this phone and browser (the others stay one tap away)
+    document.querySelectorAll('details[data-kind]').forEach(d => {
+      const mine = d.dataset.kind === dev.kind || (dev.kind === 'installed' && d.dataset.kind === 'desktop');
+      if (mine) { d.open = true; d.classList.add('mine'); }
+    });
+    document.querySelectorAll('.instDone').forEach(p => { p.hidden = !standalone(); });
+    document.querySelectorAll('.instChrome').forEach(a => { a.hidden = !(dev.kind === 'inapp' && dev.os === 'android'); });
     // arrived from another page's wallet menu (./?connect=kondor|vault|wc|mm|add): press that one connect button, once
     // ("add" is the Accounts button: share another account from the wallet). Only these five fixed values do anything; the parameter is removed from the address bar straight away.
     if (onHome) {

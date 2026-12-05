@@ -33,7 +33,7 @@ test('menu, footer and phone app labels have Spanish lines', () => {
     ...[...nav.matchAll(/role="menuitem">([^<]+)<small>([^<]+)<\/small>/g)].flatMap(m => [m[1], m[2]]),
     ...[...app.match(/const TABS = \[([\s\S]*?)\];/)[1].matchAll(/\['[^']*', '([^']*)'/g)].map(m => m[1]),
     ...[...app.match(/const MORE = \[([\s\S]*?)\];/)[1].matchAll(/\['[^']*', '((?:[^'\\]|\\.)*)', '((?:[^'\\]|\\.)*)'/g)].flatMap(m => [m[1], m[2]].map(s => s.replace(/\\'/g, "'"))),
-    'Owner', 'Connect wallet', 'Terms of Use', 'License', 'More', 'Close', 'Install the app', 'One tap. No app store.',
+    'Owner', 'Connect wallet', 'Terms of Use', 'License', 'More', 'Close', 'Install the app', 'Free. No app store.', 'Get the phone app',
     'An access point to public smart contracts on Koinos. Not financial advice.',
   ];
   assert.ok(labels.length > 30, 'label lists not found: update this test if site-nav.js or app.js changed shape');
