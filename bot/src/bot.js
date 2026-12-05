@@ -970,9 +970,15 @@ class Bot {
       this.logEvery('fees-setup', 24 * 3600e3, 'Auto-claim is off: in the owner panel, set the fee collector and fee destination to the bot address.');
       return null;
     }
-    const pools = (await this.chain.ownFees(op.contract, await this.ownPairs())).filter(p => p.feesA > 0n || p.feesB > 0n);
+    // AB-050: a pool whose claim the chain refused on its own (e.g. a token froze the pool contract) is parked for a
+    // day, so it cannot block the claims of every other pool
+    const pk = p => p.tokenA + '/' + p.tokenB;
+    this.feeParked = this.feeParked || {};
+    const ownPairs = await this.ownPairs();
+    const readFees = async () => (await this.chain.ownFees(op.contract, ownPairs)).filter(p => (p.feesA > 0n || p.feesB > 0n) && !(this.feeParked[pk(p)] > Date.now()));
+    let pools = await readFees();
     if (!pools.length) return null;
-    const usd = pools.reduce((a, p) => a + usdOf(p.tokenA, p.feesA) + usdOf(p.tokenB, p.feesB), 0);
+    let usd = pools.reduce((a, p) => a + usdOf(p.tokenA, p.feesA) + usdOf(p.tokenB, p.feesB), 0);
     // the weekly claim counts from the last claim, or from the first time the bot saw auto-claim on
     // (not from 1970, which made the very first check claim a few cents)
     if (!this.lastClaim) {
@@ -984,7 +990,31 @@ class Bot {
     if (usd < (f.claimUsd ?? 1) && !weekly) return null;
     const ops = [];
     for (const p of pools) ops.push(await this.chain.claimOp(op.contract, p.tokenA, p.tokenB, this.address));
-    const tx = await this.sign(ops, BIG_TX_MANA);
+    let tx;
+    try { tx = await this.sign(ops, BIG_TX_MANA); }
+    catch (e) {
+      if (pools.length < 2 || /^paused/.test(e.message)) throw e;
+      // one batch refused: claim pool by pool. Fees are read again first, so nothing is booked twice if the
+      // batch did go through after all.
+      this.log(`fee claim batch refused (${String(e.message).slice(0, 120)}); claiming pool by pool`);
+      const done = [], ids = [];
+      for (const p of await readFees()) {
+        try {
+          const t = await this.sign([await this.chain.claimOp(op.contract, p.tokenA, p.tokenB, this.address)], BIG_TX_MANA);
+          done.push(p); ids.push(t.id);
+        } catch (e1) {
+          if (/^paused/.test(e1.message)) break;
+          this.feeParked[pk(p)] = Date.now() + 24 * 3600e3;
+          this.log(`fee claim refused for pool ${p.tokenA.slice(0, 6)}/${p.tokenB.slice(0, 6)}: skipped for 24 hours (${String(e1.message).slice(0, 120)})`);
+          await this.notifier.send('alert', 'fee-claim-parked:' + pk(p), 'Owner fees of one pool could not be claimed',
+            `The chain refused the owner-fee claim of pool ${p.tokenA} / ${p.tokenB} (${String(e1.message).slice(0, 200)}). Often a token in that pool has frozen or blocked transfers. The bot skips that pool for 24 hours and keeps claiming the others.`, 24 * 3600e3).catch(() => {});
+        }
+      }
+      if (!done.length) throw e;
+      pools = done;
+      usd = pools.reduce((a, p) => a + usdOf(p.tokenA, p.feesA) + usdOf(p.tokenB, p.feesB), 0);
+      tx = { id: ids.join(',') };
+    }
     this.lastClaim = Date.now();
     try { fs.writeFileSync(path.join(this.dataDir, 'fees.json'), JSON.stringify({ lastClaim: this.lastClaim })); } catch (e) {}
     this.record({ kind: 'fee-claim', usd: +usd.toFixed(2), pools: pools.length, tx: tx.id });

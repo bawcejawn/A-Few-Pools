@@ -146,7 +146,7 @@ After you've looked at the first live trades, send the rest of the KOIN to the b
 | `loops.keepProfitPct` | 50 | A loop cancels unless it keeps at least this share of the expected profit |
 | `loops.includeUnlisted` | false | Route through unlisted tokens too (live: only with the Bot Guard on) |
 | `loops.codeTokens` | true | Code scan: a token on no list may join the loops only if its code is exactly the checked KoinCity token template (the code UP, RLE and most KoinCity tokens run). Each token is scanned before it joins, re-scanned every 30 minutes, and again right before every loop trade that uses it; changed or unreadable code keeps it out. `false` turns it off. |
-| `fees.claimUsd` | 1 | Claim owner fees once they're worth this |
+| `fees.claimUsd` | 1 | Claim owner fees once they're worth this | (one transaction for all pools; if the chain refuses it, the bot claims pool by pool and skips a refused pool for 24 hours, with an email)
 | `fees.liquidityWallet` | | Where reinvested LP shares go |
 | `fees.reinvestEveryMin` | 60 | How often waiting fee tokens (claimed owner fees and website swap fees in your pools' tokens) are put into your pools, even when no owner fees are claimed |
 | `fees.reinvestMinKoin` | 20 | One liquidity add is sent only when it is worth at least this much KOIN (valued with your own KOIN pools), so small amounts never cost mana. `fees.compound: false` (or `fees.enabled: false`) switches reinvesting off. An add the chain refuses is retried after 6 hours |
