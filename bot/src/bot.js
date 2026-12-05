@@ -46,9 +46,9 @@ const nowIso = () => new Date().toISOString();
 // Carl picked mockup A: one line per trade, a coloured tag, then the route, the amounts and the gain.
 const C = { loop: '\x1b[30;102m', vhp: '\x1b[97;45m', gain: '\x1b[92m', vgain: '\x1b[95m', dim: '\x1b[90m', off: '\x1b[0m' };
 // LOOP KOIN>vUSDT>KOIN [koindx+afp]: 10.0000 -> 10.0100 (+0.0100 KOIN){ tx }
-const LOOP_RE = /^LOOP (\S+) \[[^\]]*\]: (\S+) -> (\S+) \(\+(.+?)\)( \{.*\})?$/;
+const LOOP_RE = /^LOOP (\S+) (\[[^\]]*\]): (\S+) -> (\S+) \(\+(.+?)\)( \{.*\})?$/;
 // BUY VHP: 42.8754 KOIN -> 44.0123 VHP (+1.1369 vs burning, edge 2.65%){ tx }
-const VHP_RE = /^BUY VHP: (\S+) KOIN -> (\S+) VHP \(\+(\S+) vs burning[^)]*\)( \{.*\})?$/;
+const VHP_RE = /^BUY VHP: (\S+) KOIN -> (\S+) VHP \(\+(\S+) vs burning(?:, ([^)]*))?\)( \{.*\})?$/;
 // quiet lines (nothing traded) are grey, so trades stand out
 const QUIET_RE = /^(watching: |SENT |\(paper\) would send |summary )/;
 function localTime(now = new Date(), tz) {
@@ -63,10 +63,11 @@ function consoleLine(msg, { live = false, tz, color = false, now = new Date() } 
   let m = text.match(LOOP_RE);
   if (m) {
     const route = m[1].split('>').join(' > ');
-    return head + (color ? `${C.loop} LOOP ${C.off}` : '[LOOP]') + ` ${route}   ${m[2]} -> ${m[3]}   ${paint(C.gain, '+' + m[4])}${m[5] ? paint(C.dim, m[5]) : ''}`;
+    // the venues and the tx id stay on the line, in grey at the end (nothing is lost; bot.log has the full line too)
+    return head + (color ? `${C.loop} LOOP ${C.off}` : '[LOOP]') + ` ${route}   ${m[3]} -> ${m[4]}   ${paint(C.gain, '+' + m[5])}   ${paint(C.dim, m[2] + (m[6] || ''))}`;
   }
   m = text.match(VHP_RE);
-  if (m) return head + (color ? `${C.vhp} VHP BUY ${C.off}` : '[VHP BUY]') + ` ${m[1]} KOIN -> ${m[2]} VHP   ${paint(C.vgain, `+${m[3]} VHP vs burning`)}${m[4] ? paint(C.dim, m[4]) : ''}`;
+  if (m) return head + (color ? `${C.vhp} VHP BUY ${C.off}` : '[VHP BUY]') + ` ${m[1]} KOIN -> ${m[2]} VHP   ${paint(C.vgain, `+${m[3]} VHP vs burning`)}${m[4] || m[5] ? '   ' + paint(C.dim, [m[4], (m[5] || '').trim()].filter(Boolean).join(' ')) : ''}`;
   return QUIET_RE.test(text) ? paint(C.dim, head + text) : head + text;
 }
 // colours only in a real window (not when the output goes to a file), and never with NO_COLOR set
@@ -1705,4 +1706,4 @@ async function fetchListed() {
   return listedCache.set;
 }
 
-module.exports = { KNOWN_CODE, Bot, priceBook, usdOfWith, symOf, learnSym, amt, consoleLine };
+module.exports = { KNOWN_CODE, Bot, priceBook, usdOfWith, symOf, learnSym, amt, consoleLine, useColor };

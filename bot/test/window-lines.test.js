@@ -6,7 +6,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { consoleLine, Bot } = require('../src/bot');
+const { consoleLine, useColor, Bot } = require('../src/bot');
 const NOW = new Date(Date.UTC(2026, 11, 5, 5, 29, 41)); // Sat Dec 5, 12:29 AM in New York
 const NY = 'America/New_York';
 
@@ -20,15 +20,15 @@ test('plain local time instead of a UTC timestamp', () => {
 
 test('mockup A: a loop is one line with a LOOP tag, the route, the amounts and the gain', () => {
   const loop = consoleLine('LOOP KOIN>vUSDT>KOIN [koindx+afp]: 10.0000 -> 10.0100 (+0.0100 KOIN) {"tx":"0xab"}', { tz: NY, now: NOW });
-  assert.strictEqual(loop, 'Sat, Dec 5, 12:29 AM  PAPER  [LOOP] KOIN > vUSDT > KOIN   10.0000 -> 10.0100   +0.0100 KOIN {"tx":"0xab"}');
+  assert.strictEqual(loop, 'Sat, Dec 5, 12:29 AM  PAPER  [LOOP] KOIN > vUSDT > KOIN   10.0000 -> 10.0100   +0.0100 KOIN   [koindx+afp] {"tx":"0xab"}');
   // a loop from another token keeps its KOIN value
   assert.strictEqual(consoleLine('LOOP UP>KOIN>UP [koindx]: 250.0000 -> 250.4100 (+0.4100 UP, ≈ 0.006200 KOIN)', { tz: NY, now: NOW }),
-    'Sat, Dec 5, 12:29 AM  PAPER  [LOOP] UP > KOIN > UP   250.0000 -> 250.4100   +0.4100 UP, ≈ 0.006200 KOIN');
+    'Sat, Dec 5, 12:29 AM  PAPER  [LOOP] UP > KOIN > UP   250.0000 -> 250.4100   +0.4100 UP, ≈ 0.006200 KOIN   [koindx]');
 });
 
 test('mockup A: a VHP buy is one line with a VHP BUY tag and the extra VHP', () => {
   const buy = consoleLine('BUY VHP: 42.8754 KOIN -> 44.0123 VHP (+1.1369 vs burning, edge 2.65%) {"tx":"0x1"}', { tz: NY, now: NOW, live: true });
-  assert.strictEqual(buy, 'Sat, Dec 5, 12:29 AM  LIVE   [VHP BUY] 42.8754 KOIN -> 44.0123 VHP   +1.1369 VHP vs burning {"tx":"0x1"}');
+  assert.strictEqual(buy, 'Sat, Dec 5, 12:29 AM  LIVE   [VHP BUY] 42.8754 KOIN -> 44.0123 VHP   +1.1369 VHP vs burning   edge 2.65% {"tx":"0x1"}');
 });
 
 test('a refused loop and other lines get no tag and stay as they were', () => {
@@ -42,9 +42,9 @@ test('a refused loop and other lines get no tag and stay as they were', () => {
 
 test('in a real window: green LOOP, purple VHP BUY, gains coloured, quiet lines grey, colour always reset', () => {
   const loop = consoleLine('LOOP a>b [x]: 1 -> 2 (+1 KOIN)', { tz: NY, now: NOW, color: true });
-  assert.match(loop, /\x1b\[30;102m LOOP \x1b\[0m a > b   1 -> 2   \x1b\[92m\+1 KOIN\x1b\[0m$/);
+  assert.match(loop, /\x1b\[30;102m LOOP \x1b\[0m a > b   1 -> 2   \x1b\[92m\+1 KOIN\x1b\[0m   \x1b\[90m\[x\]\x1b\[0m$/);
   const buy = consoleLine('BUY VHP: 1 KOIN -> 1.1 VHP (+0.1 vs burning, edge 1%)', { tz: NY, now: NOW, color: true });
-  assert.match(buy, /\x1b\[97;45m VHP BUY \x1b\[0m 1 KOIN -> 1\.1 VHP   \x1b\[95m\+0\.1 VHP vs burning\x1b\[0m$/);
+  assert.match(buy, /\x1b\[97;45m VHP BUY \x1b\[0m 1 KOIN -> 1\.1 VHP   \x1b\[95m\+0\.1 VHP vs burning\x1b\[0m   \x1b\[90medge 1%\x1b\[0m$/);
   assert.match(consoleLine('watching: block 1', { tz: NY, now: NOW, color: true }), /^\x1b\[90m.*watching: block 1\x1b\[0m$/);
   assert.ok(!consoleLine('error: x', { tz: NY, now: NOW, color: true }).includes('\x1b'));
 });
@@ -65,4 +65,16 @@ test('bot.log keeps the exact UTC line (no colours), the window gets the readabl
   assert.ok(!file.includes('\x1b'));
   assert.strictEqual(out.length, 1);
   assert.match(out[0], /^\w{3}, \w{3} \d{1,2}, \d{1,2}:\d{2} [AP]M  PAPER  (\[LOOP\]|\x1b\[30;102m LOOP \x1b\[0m) KOIN > vUSDC > KOIN/);
+});
+
+test('no colour codes when the output goes to a file or NO_COLOR is set', () => {
+  const tty = process.stdout.isTTY, nc = process.env.NO_COLOR;
+  try {
+    process.stdout.isTTY = false; delete process.env.NO_COLOR;
+    assert.strictEqual(useColor(), false);
+    process.stdout.isTTY = true; process.env.NO_COLOR = '1';
+    assert.strictEqual(useColor(), false);
+    delete process.env.NO_COLOR;
+    assert.strictEqual(useColor(), true);
+  } finally { process.stdout.isTTY = tty; if (nc === undefined) delete process.env.NO_COLOR; else process.env.NO_COLOR = nc; }
 });
