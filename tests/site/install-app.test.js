@@ -100,7 +100,7 @@ for (const [name, ua, kind, phone] of [
 }
 
 test('a phone visitor landing on any other page sees "Get the app"; the × hides it', t => withPage(t, UA.iphoneInsta, true, async page => {
-  await page.goto('https://afp.test/roadmap.html');
+  await page.goto('https://afp.test/market.html');
   await page.waitForFunction(() => window.AFP_installKind);
   assert.strictEqual(await page.isVisible('#appBanner'), true);
   await page.click('#appBanner [data-dismiss]');
@@ -109,7 +109,7 @@ test('a phone visitor landing on any other page sees "Get the app"; the × hides
 }));
 
 test('computers get no banner', t => withPage(t, UA.desktop, false, async page => {
-  await page.goto('https://afp.test/roadmap.html');
+  await page.goto('https://afp.test/market.html');
   await page.waitForFunction(() => window.AFP_installKind);
   assert.strictEqual(await page.isVisible('#appBanner'), false);
 }));

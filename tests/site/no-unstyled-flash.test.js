@@ -35,5 +35,5 @@ test('every page that uses the Inter font preloads it in <head>', () => {
 });
 
 test('the forwarding pages show a dark background, not a white flash', () => {
-  for (const f of ['rebalance.html', 'baskets.html', 'dust.html', 'owner.html', 'pools.html']) assert.ok(head(src(f)).includes('<meta name="color-scheme" content="dark">'), f);
+  for (const f of ['rebalance.html', 'baskets.html', 'roadmap.html', 'dust.html', 'owner.html', 'pools.html']) assert.ok(head(src(f)).includes('<meta name="color-scheme" content="dark">'), f);
 });
