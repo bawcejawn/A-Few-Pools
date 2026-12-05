@@ -65,6 +65,30 @@ test('selling a token takes it out of every Basket holding it, in proportion, an
   assert.strictEqual(a.legs[1].held, '0'); assert.strictEqual(b.legs[1].held, '0');
 });
 
+test('sold out: the Basket stays as a closed record of its buy and sells, with the realized gain or loss', () => {
+  const b = buy();
+  // UP sold at 0.25 KOIN (half the buy price), the 40 KOIN moved away too
+  assert.strictEqual(M.applySales([b], { [UP]: 0n, [KOIN]: 0n }, prices({ [UP]: 0.25 }), 1800000500000), true);
+  assert.strictEqual(b.closedAt, 1800000500000);
+  const s = M.summary(b, prices({ [UP]: 9 }), 'paid');
+  assert.strictEqual(s.worth, 0, 'nothing left: later price moves do not change it');
+  assert.ok(Math.abs(s.sold - 70) < 1e-9, '120 UP x 0.25 + 40 KOIN');
+  assert.ok(Math.abs(s.gain + 0.3) < 1e-9, 'sold for 70 after paying 100: -30%');
+  // a Basket with something left is not closed
+  const open = buy(); M.applySales([open], { [UP]: 0n, [KOIN]: null }, prices({ [UP]: 1 }));
+  assert.strictEqual(open.closedAt, undefined);
+});
+
+test('hide (archive): a hidden Basket stays hidden after saving, and can be shown again', () => {
+  const a = buy(), b = buy();
+  const list = M.setHidden([a, b], a.id);
+  assert.strictEqual(list[0].hidden, true); assert.ok(!list[1].hidden);
+  const saved = M.clean(JSON.parse(JSON.stringify(list)));
+  assert.strictEqual(saved[0].hidden, true, 'kept through saving');
+  assert.strictEqual(M.setHidden(saved, a.id)[0].hidden, false, 'shown again');
+  assert.match(src('index.html'), /id="myBkShowHidden" hidden>Show hidden Baskets<\/button>/);
+});
+
 test('your wallet: up to 10 biggest holdings by value, not counting what your Baskets hold', () => {
   const b = buy();
   const bal = { [UP]: 220n * E8, [KOIN]: 1000n * E8, [VHP]: 0n };

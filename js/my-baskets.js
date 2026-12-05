@@ -6,6 +6,8 @@
 //   price moves included), with what was spent on each token.
 // - Selling: when your wallet holds less of a token than your Baskets do, the difference is taken out of every Basket
 //   that holds it, in proportion, and its value at that moment is kept as "sold", so the gain still counts it.
+// - Sold out: when every token of a Basket is gone it stays as a closed record (bought, sold, realized gain or loss).
+// - Hide: any Basket can be hidden (archived); hidden ones stay hidden until you show them again.
 // - Your wallet: the rest of your wallet (up to your 10 biggest holdings by value, minus what your Baskets hold) shows
 //   as one more basket, with how that mix did over 7 and 30 days (js/basket-perf.js). It has no buy price, so no gain.
 // Prices: each token's deepest KOIN pool right now (KoinDX or A Few Pools); USD from the site's KOIN price.
@@ -28,6 +30,7 @@
       && b.legs.every(l => l && ADDR.test(l.to) && typeof l.sym === 'string' && Number.isInteger(l.dec) && INT.test(String(l.spent)) && INT.test(String(l.got)) && INT.test(String(l.held))))
       .slice(0, MAX)
       .map(b => ({ ...b, name: b.name.slice(0, 40), koinPerFrom: fin(b.koinPerFrom), koinUsd: fin(b.koinUsd),
+        hidden: b.hidden === true, closedAt: Number.isSafeInteger(b.closedAt) ? b.closedAt : 0,
         legs: b.legs.map(l => ({ ...l, sym: l.sym.slice(0, 12), soldKoin: fin(l.soldKoin), soldUsd: fin(l.soldUsd), soldFrom: fin(l.soldFrom) })) }));
   }
   const store = () => { try { return typeof localStorage !== 'undefined' ? localStorage : null; } catch (e) { return null; } };
@@ -50,7 +53,7 @@
   // ---------- sales: your wallet holds less of a token than your Baskets do ----------
   // bal: { tokenId: raw BigInt or null (unknown: left alone) }; px: { koin(id), usd() }
   // Returns true when anything changed.
-  function applySales(list, bal, px) {
+  function applySales(list, bal, px, now = Date.now()) {
     let changed = false;
     const ids = [...new Set(list.flatMap(b => b.legs.map(l => l.to)))];
     for (const id of ids) {
@@ -70,6 +73,8 @@
         changed = true;
       });
     }
+    // sold out: every token gone. The Basket stays as a closed record of its buy and sells (realized gain or loss).
+    for (const b of list) if (!b.closedAt && b.legs.every(l => big(l.held) === 0n)) { b.closedAt = now; changed = true; }
     return changed;
   }
 
@@ -139,7 +144,9 @@
     return best;
   }
 
-  g.AFPMyBaskets = { KEY, clean, make, applySales, summary, portfolio, koinPrice, read, write };
+  // hide (archive) or show again one Basket; hidden ones stay hidden (saved)
+  const setHidden = (list, id) => list.map(b => (b.id === id ? { ...b, hidden: !b.hidden } : b));
+  g.AFPMyBaskets = { setHidden, KEY, clean, make, applySales, summary, portfolio, koinPrice, read, write };
 
   // ---------- the browser: record buys (js/rebalance.js calls record) and draw the Baskets page panel ----------
   if (typeof document === 'undefined') return;
@@ -188,24 +195,36 @@
     } finally { busy = false; }
   }
 
-  let BAL = null;
+  let BAL = null, SHOW_HIDDEN = false;
   function paint(bal) {
     const box = $('myBk'); if (!box || !A()) return;
     if (bal) BAL = bal;
     const w = A().wallet; if (!w) { box.hidden = true; return; }
     const list = read(w), p = px();
-    const meta = id => { try { const x = E().tok(id); return x && x.sym ? { sym: x.sym, dec: x.dec } : null; } catch (e) { return null; } };
+    // official tokens by their own symbol first; otherwise the swap engine's name (a token it doesn't know is skipped)
+    const meta = id => { const o = ((g.OFFICIAL_TOKENS || {}).koinos || []).find(x => x.id === id); if (o) return { sym: o.sym, dec: o.dec };
+      try { const x = E().tok(id); return x && x.sym && !x.sym.endsWith('…') ? { sym: x.sym, dec: x.dec } : null; } catch (e) { return null; } };
     const pf = BAL ? portfolio(list, BAL, meta, p) : null;
     if (!list.length && !pf) { box.hidden = true; return; }
     box.hidden = false;
-    const cards = list.map(b => {
+    const hiddenN = list.filter(b => b.hidden).length;
+    if (!hiddenN) SHOW_HIDDEN = false;
+    const shown = list.filter(b => SHOW_HIDDEN || !b.hidden).sort((a, b) => (!!a.closedAt - !!b.closedAt) || b.at - a.at);
+    const cards = shown.map(b => {
       const s = summary(b, p, BASE), sym = BASE === 'usd' ? '' : b.fromSym || (meta(b.from) || {}).sym || '';
-      const rows = s.rows.map(r => `<tr><td>${esc(r.sym)}</td><td>${fmt(r.held, r.held >= 100 ? 2 : 4)}</td><td>${money(r.worth, BASE, sym)}</td><td class="${cls(r.gain)}">${pct(r.gain)}</td></tr>`).join('');
-      return `<div class="myBkCard"><div class="myBkTop"><b>${esc(b.name)}</b><button type="button" class="myBkDel" data-del="${esc(b.id)}" aria-label="${esc(t('Stop tracking'))} ${esc(b.name)}" title="${esc(t('Stop tracking'))}">×</button></div>`
-        + `<small class="mute">${esc(t('Bought'))} ${esc(day(b.at))} · ${esc(t('paid'))} ${money(s.cost, BASE, sym)}</small>`
-        + `<div class="myBkNow"><span>${esc(t('Worth now'))} <b>${money(s.worth, BASE, sym)}</b></span><b class="myBkGain ${cls(s.gain)}">${pct(s.gain)}</b></div>`
-        + (s.sold > 0 ? `<small class="mute">${esc(t('Sold so far'))}: ${money(s.sold, BASE, sym)}</small>` : '')
-        + `<table class="myBkT"><thead><tr><th>${esc(t('Token'))}</th><th>${esc(t('Held'))}</th><th>${esc(t('Worth'))}</th><th>${esc(t('Gain'))}</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+      const closed = !!b.closedAt;
+      // open: what you hold and what it is worth; sold out: what each token was sold for
+      const rows = s.rows.map(r => `<tr><td>${esc(r.sym)}</td>${closed ? '' : `<td>${fmt(r.held, r.held >= 100 ? 2 : 4)}</td>`}<td>${money(closed ? r.sold : r.worth, BASE, sym)}</td><td class="${cls(r.gain)}">${pct(r.gain)}</td></tr>`).join('');
+      const head = closed ? `<th>${esc(t('Token'))}</th><th>${esc(t('Sold for'))}</th><th>${esc(t('Gain'))}</th>` : `<th>${esc(t('Token'))}</th><th>${esc(t('Held'))}</th><th>${esc(t('Worth'))}</th><th>${esc(t('Gain'))}</th>`;
+      const hideL = b.hidden ? t('Show') : t('Hide');
+      const gainAbs = s.cost != null && s.worth != null ? s.worth + s.sold - s.cost : null;
+      return `<div class="myBkCard${closed ? ' myBkClosed' : ''}${b.hidden ? ' myBkHidden' : ''}"><div class="myBkTop"><b>${esc(b.name)}</b>${closed ? `<span class="myBkTag">${esc(t('Sold out'))}</span>` : ''}<button type="button" class="btn small myBkHide" data-hide="${esc(b.id)}" aria-label="${esc(hideL)} ${esc(b.name)}">${esc(hideL)}</button></div>`
+        + `<small class="mute">${esc(t('Bought'))} ${esc(day(b.at))} · ${esc(t('paid'))} ${money(s.cost, BASE, sym)}${closed ? ` · ${esc(t('sold out'))} ${esc(day(b.closedAt))}` : ''}</small>`
+        + (closed
+          ? `<div class="myBkNow"><span>${esc(t('Sold for'))} <b>${money(s.sold, BASE, sym)}</b> · ${esc(gainAbs != null && gainAbs < 0 ? t('loss') : t('gain'))} <b class="${cls(s.gain)}">${money(gainAbs == null ? null : Math.abs(gainAbs), BASE, sym)}</b></span><b class="myBkGain ${cls(s.gain)}">${pct(s.gain)}</b></div>`
+          : `<div class="myBkNow"><span>${esc(t('Worth now'))} <b>${money(s.worth, BASE, sym)}</b></span><b class="myBkGain ${cls(s.gain)}">${pct(s.gain)}</b></div>`)
+        + (s.sold > 0 && !closed ? `<small class="mute">${esc(t('Sold so far'))}: ${money(s.sold, BASE, sym)}</small>` : '')
+        + `<table class="myBkT"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
     });
     if (pf) {
       const perf = g.AFPBasketPerf, ku = p.usd();
@@ -216,7 +235,9 @@
         + `<div class="myBkNow"><span>${esc(t('Worth now'))} <b>${total}</b></span></div>${line ? line.replace('class="bkPerf"', 'class="bkPerf myBkPerf"') : ''}`
         + `<table class="myBkT"><thead><tr><th>${esc(t('Token'))}</th><th>${esc(t('Held'))}</th><th>%</th></tr></thead><tbody>${pf.rows.map((r, i) => `<tr><td>${esc(r.sym)}</td><td>${fmt(r.held, r.held >= 100 ? 2 : 4)}</td><td>${esc((pf.mix[i] || {}).pct || '0')}%</td></tr>`).join('')}</tbody></table></div>`);
     }
-    $('myBkList').innerHTML = cards.join('');
+    $('myBkList').innerHTML = cards.join('') || `<p class="status small">${esc(t('All your Baskets are hidden.'))}</p>`;
+    const hb = $('myBkShowHidden');
+    if (hb) { hb.hidden = !hiddenN; hb.textContent = SHOW_HIDDEN ? t('Hide hidden Baskets') : `${t('Show hidden Baskets')} (${hiddenN})`; }
     document.querySelectorAll('#myBkBase button').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.base === BASE)));
   }
 
@@ -225,9 +246,10 @@
     if (!A() || !E() || !A().KDX_DONE) return setTimeout(init, 400);
     $('myBkBase').onclick = e => { const b = e.target.closest('button[data-base]'); if (!b) return; BASE = b.dataset.base === 'usd' ? 'usd' : 'paid'; try { store().setItem('afp.myBasketsBase', BASE); } catch (x) {} paint(); };
     $('myBkList').onclick = e => {
-      const b = e.target.closest('button[data-del]'); if (!b || !A().wallet) return;
-      write(A().wallet, read(A().wallet).filter(x => x.id !== b.dataset.del)); paint();
+      const b = e.target.closest('button[data-hide]'); if (!b || !A().wallet) return;
+      write(A().wallet, setHidden(read(A().wallet), b.dataset.hide)); paint();
     };
+    if ($('myBkShowHidden')) $('myBkShowHidden').onclick = () => { SHOW_HIDDEN = !SHOW_HIDDEN; paint(); };
     if (A().onRefresh) A().onRefresh.push(() => refresh());
     if (g.AFPBasketPerf && g.AFPBasketPerf.load) g.AFPBasketPerf.load().then(() => paint()).catch(() => {});
     setInterval(refresh, 60000);
