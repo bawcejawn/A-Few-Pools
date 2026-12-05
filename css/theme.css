@@ -72,3 +72,8 @@ input[type=range]{accent-color:var(--brand)}
 #list th,#list td{padding-left:8px;padding-right:8px}
 /* long wallet and contract addresses wrap instead of pushing the page sideways on phones */
 .doc code,code{overflow-wrap:anywhere}
+/* wallet block (account row, balances, mana note): when the page header is too wide to share its row, the
+   block wraps below it. Keep it on the right edge, under the Connect wallet button, so its right-aligned
+   rows line up instead of sitting stranded on the left. Phones (app.css) make it full width and left-aligned. */
+.wallet{margin-left:auto}
+@media (max-width:760px){.wallet{margin-left:0}.wNote{margin-left:0;text-align:left;max-width:none}}

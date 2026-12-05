@@ -1,5 +1,5 @@
 // swap-box.html: lets a partner pick the starting tokens, amount and look of the swap box, shows a live preview and the
-// one-line iframe code to paste. The code always points at afewpools.com (js/embed.js embedCode); the preview loads
+// one-line iframe code to paste, plus the swap.html link to post on social media. The code always points at afewpools.com (js/embed.js embedCode); the preview loads
 // this site's own embed.html so it also works on a test copy.
 (() => {
   const E = window.AFPEmbed, $ = id => document.getElementById(id);
@@ -15,6 +15,7 @@
     const amt = E.cleanAmount($('sbAmt').value);
     const opts = { from: $('sbFrom').value, to: $('sbTo').value, amount: amt, theme: $('sbTheme').value };
     $('sbCode').value = E.embedCode(opts);
+    $('sbLink').value = E.shareUrl(opts);
     clearTimeout(timer);
     timer = setTimeout(() => {
       const u = new URL('embed.html', location.href);
@@ -25,10 +26,12 @@
   }
   for (const id of ['sbFrom', 'sbTo', 'sbTheme']) $(id).addEventListener('change', update);
   $('sbAmt').addEventListener('input', update);
-  $('sbCopy').onclick = async () => {
-    try { await navigator.clipboard.writeText($('sbCode').value); $('sbCopied').textContent = 'Copied.'; }
-    catch (e) { $('sbCode').select(); $('sbCopied').textContent = 'Press Ctrl+C to copy.'; }
-    setTimeout(() => { $('sbCopied').textContent = ''; }, 3000);
+  const copier = (field, msg) => async () => {
+    try { await navigator.clipboard.writeText($(field).value); $(msg).textContent = 'Copied.'; }
+    catch (e) { $(field).select(); $(msg).textContent = 'Press Ctrl+C to copy.'; }
+    setTimeout(() => { $(msg).textContent = ''; }, 3000);
   };
+  $('sbCopy').onclick = copier('sbCode', 'sbCopied');
+  $('sbLinkCopy').onclick = copier('sbLink', 'sbLinkCopied');
   update();
 })();
