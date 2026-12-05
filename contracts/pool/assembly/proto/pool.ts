@@ -2535,4 +2535,182 @@ export namespace pool {
       this.pending = pending;
     }
   }
+
+  export class transfer_shares_arguments {
+    static encode(message: transfer_shares_arguments, writer: Writer): void {
+      const unique_name_from = message.from;
+      if (unique_name_from !== null) {
+        writer.uint32(10);
+        writer.bytes(unique_name_from);
+      }
+
+      const unique_name_to = message.to;
+      if (unique_name_to !== null) {
+        writer.uint32(18);
+        writer.bytes(unique_name_to);
+      }
+
+      const unique_name_token_a = message.token_a;
+      if (unique_name_token_a !== null) {
+        writer.uint32(26);
+        writer.bytes(unique_name_token_a);
+      }
+
+      const unique_name_token_b = message.token_b;
+      if (unique_name_token_b !== null) {
+        writer.uint32(34);
+        writer.bytes(unique_name_token_b);
+      }
+
+      if (message.shares != 0) {
+        writer.uint32(40);
+        writer.uint64(message.shares);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): transfer_shares_arguments {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new transfer_shares_arguments();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.from = reader.bytes();
+            break;
+
+          case 2:
+            message.to = reader.bytes();
+            break;
+
+          case 3:
+            message.token_a = reader.bytes();
+            break;
+
+          case 4:
+            message.token_b = reader.bytes();
+            break;
+
+          case 5:
+            message.shares = reader.uint64();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    from: Uint8Array | null;
+    to: Uint8Array | null;
+    token_a: Uint8Array | null;
+    token_b: Uint8Array | null;
+    shares: u64;
+
+    constructor(
+      from: Uint8Array | null = null,
+      to: Uint8Array | null = null,
+      token_a: Uint8Array | null = null,
+      token_b: Uint8Array | null = null,
+      shares: u64 = 0
+    ) {
+      this.from = from;
+      this.to = to;
+      this.token_a = token_a;
+      this.token_b = token_b;
+      this.shares = shares;
+    }
+  }
+
+  export class shares_transfer_event {
+    static encode(message: shares_transfer_event, writer: Writer): void {
+      const unique_name_from = message.from;
+      if (unique_name_from !== null) {
+        writer.uint32(10);
+        writer.bytes(unique_name_from);
+      }
+
+      const unique_name_to = message.to;
+      if (unique_name_to !== null) {
+        writer.uint32(18);
+        writer.bytes(unique_name_to);
+      }
+
+      const unique_name_token_a = message.token_a;
+      if (unique_name_token_a !== null) {
+        writer.uint32(26);
+        writer.bytes(unique_name_token_a);
+      }
+
+      const unique_name_token_b = message.token_b;
+      if (unique_name_token_b !== null) {
+        writer.uint32(34);
+        writer.bytes(unique_name_token_b);
+      }
+
+      if (message.shares != 0) {
+        writer.uint32(40);
+        writer.uint64(message.shares);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): shares_transfer_event {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new shares_transfer_event();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.from = reader.bytes();
+            break;
+
+          case 2:
+            message.to = reader.bytes();
+            break;
+
+          case 3:
+            message.token_a = reader.bytes();
+            break;
+
+          case 4:
+            message.token_b = reader.bytes();
+            break;
+
+          case 5:
+            message.shares = reader.uint64();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    from: Uint8Array | null;
+    to: Uint8Array | null;
+    token_a: Uint8Array | null;
+    token_b: Uint8Array | null;
+    shares: u64;
+
+    constructor(
+      from: Uint8Array | null = null,
+      to: Uint8Array | null = null,
+      token_a: Uint8Array | null = null,
+      token_b: Uint8Array | null = null,
+      shares: u64 = 0
+    ) {
+      this.from = from;
+      this.to = to;
+      this.token_a = token_a;
+      this.token_b = token_b;
+      this.shares = shares;
+    }
+  }
 }

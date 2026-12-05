@@ -138,8 +138,17 @@
     if (pool && W.address) {
       try { const v = String((await pool.functions.get_pending_owner()).result?.value || ''); PENDING = { v3: true, addr: v }; } catch (e) { if (!PENDING || !PENDING.v3) PENDING = null; }
     } else PENDING = null;
+    await loadVersion();
   }
   let V2 = null, PENDING = null;
+  // v4: "Move shares" shows only once the contract answers get_version with 4 or more (older code has no
+  // transfer_shares). A failed read keeps what was last seen; a "no" is asked again after 10 minutes.
+  let V4 = false, V4_NEXT = 0;
+  async function loadVersion() {
+    if (!pool || V4 || Date.now() < V4_NEXT) return;
+    V4_NEXT = Date.now() + 600000;
+    try { V4 = Number((await pool.functions.get_version()).result?.value || 0) >= 4; } catch (e) {}
+  }
   async function loadBalances() {
     if (!W.address) return;
     // each balance on its own, two tries; a failed read keeps the last known value instead of blanking the rest
@@ -445,13 +454,15 @@
   // the transaction id rebuilt offline from the header fields and the operations themselves (all fields given: no node call)
   const rebuildTx = async t => { const h = t.header; return JSON.parse(JSON.stringify(await Transaction.prepareTransaction({ header: { chain_id: h.chain_id, rc_limit: h.rc_limit, nonce: h.nonce, payer: h.payer, ...(h.payee ? { payee: h.payee } : {}) }, operations: JSON.parse(JSON.stringify(t.operations)) }))); };
   const rebuildId = async t => (await rebuildTx(t)).id;
+  // the pool code build "Send prepared upgrade" accepts: v4 (contracts/pool/build/release/pool.wasm; a test checks it)
+  const POOL_WASM_SHA256 = '70ff3dc94f4826b311169dd6c5ba91cad1f6810c3e6abc2bae19006f5ef9f240';
   async function doSendPrepared(fileObj) {
     if (!W.address || W.address !== OWNER) throw new Error('Connect the owner wallet first.');
     if (viaKV(W.address) || viaWC(W.address)) throw new Error('Sending a prepared upgrade needs the Kondor browser wallet (KOIN Vault and phone wallets can not add a signature to it).');
     if (W.busy) throw new Error('Another transaction is still in progress.');
     if (fileObj.size > 2e6) throw new Error('That file is too big to be a prepared upgrade.');
     const [nonce, chainId] = await Promise.all([provider.getNextNonce(W.address), provider.getChainId()]);
-    const r = await window.AFPPrepared.checkPrepared(await fileObj.text(), { owner: W.address, contract: CONTRACT, nonce, chainId, rebuildId });
+    const r = await window.AFPPrepared.checkPrepared(await fileObj.text(), { owner: W.address, contract: CONTRACT, nonce, chainId, rebuildId, wasmSha256: POOL_WASM_SHA256 });
     if (!r.ok) throw new Error('Not sent. ' + r.errors.join(' '));
     // the pool only accepts the upload inside the announced window: check before the owner signs (else mana is wasted)
     const up = (await pool.functions.get_upgrade()).result || {}, now = Date.now();
@@ -800,6 +811,31 @@
     if (hold.dataset.pair !== want.join('/')) { hold.innerHTML = '<option value="">Choose…</option>' + want.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join(''); hold.dataset.pair = want.join('/'); }
     else if (want.includes(cur)) hold.value = cur;
     $('rExit').disabled = !s.shares || W.busy || !want.includes(hold.value);
+    // v4: move the chosen part of the shares to another wallet
+    $('rMoveBox').hidden = !V4;
+    const mv = moveTarget();
+    $('rMove').disabled = !s.shares || W.busy || !mv.ok;
+    $('rMove').textContent = !W.address ? 'Connect wallet' : !s.p.mine ? 'You have no shares here' : mv.msg || `Move ${$('rPct').value}% of your shares`;
+  }
+  // the address typed in "Wallet to move them to": a real Koinos address, not this wallet, not the pool contract
+  function moveTarget() {
+    const to = ($('rMoveTo').value || '').trim();
+    if (!to) return { ok: false, msg: 'Paste the other wallet\'s address' };
+    let good = isAddr(to);
+    try { if (good) good = utils.isChecksumAddress(to); } catch (e) { good = false; } // no checksum check, no move
+    if (!good) return { ok: false, msg: 'That is not a Koinos address' };
+    if (to === W.address) return { ok: false, msg: 'That is this wallet' };
+    if (to === CONTRACT) return { ok: false, msg: 'That is the pool contract, not a wallet' };
+    return { ok: true, to };
+  }
+  async function doMoveShares() {
+    if (!(await ensureConnected())) return;
+    if (!V4) throw new Error('Moving shares needs the next version of the pool contract. It is not live yet.');
+    const s = remState(); if (!s || !s.shares) throw new Error('You have no shares in this pool.');
+    const mv = moveTarget(); if (!mv.ok) throw new Error(mv.msg + '.');
+    if (!(await review({ title: `Move shares of ${s.p.A}/${s.p.B}`, intro: `Moves ${$('rPct').value}% of your shares in this pool to another wallet. Nothing is withdrawn: the tokens stay in the pool, and the other wallet can remove them later.`, rows: [['Shares', s.shares.toString()], ['Worth about', `${fmt(fromRaw(s.outA, T[s.p.A].dec), 8)} ${s.p.A} + ${fmt(fromRaw(s.outB, T[s.p.B].dec), 8)} ${s.p.B}`], ['To wallet', mv.to]], warn: 'Check every character of the address. Shares sent to a wrong address can\'t be brought back.' }))) return;
+    await send([await op(pool, 'transfer_shares', { from: W.address, to: mv.to, token_a: T[s.p.A].id, token_b: T[s.p.B].id, shares: s.shares.toString() })], `Move shares ${s.p.A}/${s.p.B}`);
+    $('rMoveTo').value = '';
   }
   // AB-031: withdraw one token now, keep the frozen one recorded for this wallet (claim_balance later)
   async function doExit() {
@@ -1296,7 +1332,7 @@
     $('lZTok').onchange = () => { $('lA').value = ''; renderAdd(); };
     $('lGo').onclick = guarded(doAdd);
     $('rPct').oninput = renderRem; $('rTo').onchange = renderRem; $('rGo').onclick = guarded(doRemove);
-    $('rExit').onclick = guarded(doExit); $('rHold').onchange = renderRem;
+    $('rExit').onclick = guarded(doExit); $('rMove').onclick = guarded(doMoveShares); $('rMoveTo').oninput = renderRem; $('rHold').onchange = renderRem;
     $('rClaimBody').onclick = e => { const b = e.target.closest('[data-claimbal]'); if (b) guarded(doClaimBalance)(b.dataset.claimbal); };
     $('cGo').onclick = guarded(doCreate);
     // create form: show the market price and fill the second amount at it (the owner can still change it)
