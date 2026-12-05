@@ -1,4 +1,4 @@
-// Audit area test (bot), A-Few-Pools b8b3564. Runner places it at bot/audit-bot-tests/bot.area-reupload.test.js
+// Audit round 3 proof test for AB-047 (bot), from the audit of commit b8b3564 (line numbers below are from that commit).
 // Finding BOT-N2 (AB-005 alert): the code-change alert is keyed by the NEW hash only ('hash:' + st.hash,
 // bot/src/bot.js:1042) and an alert whose key was ever sent is never sent again (bot.js:1068, 'sent:' keys kept in
 // s.seen). An upload does not close the 24 h announcement window (contracts/pool/assembly/Pool.ts:650-655: the
@@ -7,7 +7,7 @@
 //   2. owner re-uploads the good code A                 -> "CODE CHANGED" email (hash:A)
 //   3. attacker uploads B again (same window, no new announcement needed) -> NO email: 'sent:hash:B' is already seen.
 // SAFE behaviour asserted: every change of the live code hash emails, also a change back to a hash seen before.
-// FAILS on b8b3564 (the third change is silent).
+// Failed on b8b3564 (the third change was silent); passes since the AB-047 fix.
 const test = require('node:test');
 const assert = require('node:assert');
 const os = require('os');

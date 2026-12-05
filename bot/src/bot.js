@@ -1024,11 +1024,11 @@ class Bot {
     try {
       const errs = [];
       for (const t of this.upgradeTargets()) { try { await this.upgradeWatch(t); } catch (e) { errs.push(`${t.Name}: ${e.message}`); } }
-      if (errs.length) throw new Error(errs.join('; '));
+      if (errs.length) throw new Error(errs.join('\n'));
       this.upgradeOkAt = Date.now();
     } catch (e) {
       this.logEvery('upgrade-watch', 3600e3, 'upgrade watch check failed (will retry): ' + e.message);
-      if (Date.now() - this.upgradeOkAt > 3600e3) await this.notifier.send('alert', 'upgrade-watch-broken', 'Pool upgrade watch is NOT working', `The bot could not check the pool or Baskets contract for upgrades, or could not email you about one, for over an hour (last error: ${String(e.message).slice(0, 200)}). Check the bot window and its internet connection.`, 6 * 3600e3).catch(() => {});
+      if (Date.now() - this.upgradeOkAt > 3600e3) await this.notifier.send('alert', 'upgrade-watch-broken', /^Pool:/m.test(e.message) || !/Baskets:/.test(e.message) ? 'Pool upgrade watch is NOT working' : 'Baskets upgrade watch is NOT working', `The bot could not check the pool or Baskets contract for upgrades, or could not email you about one, for over an hour (last error: ${String(e.message).slice(0, 200)}). Check the bot window and its internet connection.`, 6 * 3600e3).catch(() => {});
     } finally { this.upgradeBusy = false; }
   }
   async upgradeWatch(t = this.upgradeTargets()[0]) {

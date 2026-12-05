@@ -233,3 +233,17 @@ test('the bot\'s copy of the Baskets ABI is the contract\'s own build (bot/src/b
   const b = fs.readFileSync(path.join(__dirname, '..', '..', 'contracts', 'baskets', 'build', 'baskets-abi.json'), 'utf8');
   assert.strictEqual(a, b);
 });
+
+test('a failing Baskets check still lets the pool be checked, counts as a failed check, and after an hour emails "NOT working"', async () => {
+  const { bot, chain, mails } = makeBot();
+  const BK = '175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch', asked = [];
+  const st = chain.upgradeState;
+  chain.upgradeState = async (c, u, kind) => { asked.push(c); if (c === BK) throw new Error('node down'); return st.call(chain); };
+  bot.upgradeOkAt = Date.now() - 2 * 3600e3;
+  await bot.upgradeTick();
+  assert.deepStrictEqual(asked, [POOL, BK]);
+  assert.ok(mails.some(m => m.title === 'Pool upgrade watch is ON'), 'the pool was still checked');
+  const broken = mails.find(m => /NOT working/.test(m.title));
+  assert.ok(broken && broken.title === 'Baskets upgrade watch is NOT working' && /Baskets: node down/.test(broken.body), JSON.stringify(mails.map(m => m.title)));
+  assert.ok(Date.now() - bot.upgradeOkAt > 3600e3, 'not counted as a good check');
+});
