@@ -14,7 +14,7 @@ const params = u => new URLSearchParams(u.split('?')[1]);
 
 test('buyLink: KOIN -> token for official Koinos tokens', () => {
   const O = load();
-  for (const sym of ['vETH', 'vUSDT', 'vUSDC', 'VHP', 'UP', 'RLE']) {
+  for (const sym of ['vETH', 'vUSDT', 'vUSDC', 'VHP', 'UP', 'RLE', 'KOINDX']) {
     const u = O.buyLink(id(O, sym));
     assert.ok(u.startsWith('./?'), `${sym}: ${u}`);
     assert.strictEqual(params(u).get('from'), id(O, 'KOIN'));

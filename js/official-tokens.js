@@ -12,6 +12,9 @@ window.OFFICIAL_TOKENS = {
     // RLE: added 2026-12-05 at Carl's request (he is opening a pool with it). Same KoinCity token code as UP (hash
     // checked on chain 2026-12-04); get_info on chain says RL-ENERGY / RLE / 8 decimals. Not on KoinDX's list.
     { sym: 'RLE', name: 'RL-ENERGY', id: '1Ee4FLRyLWEhmhGZzwiRe82yXtJmq5J7yJ', dec: 8, note: 'A Koinos community token (KoinCity).' },
+    // KOINDX: added 2026-12-05 at Carl's request. Read on chain that day: symbol KOINDX, 8 decimals, supply 350,000,000;
+    // its own code (not the KoinCity template), with mint and burn. On KoinDX's token list.
+    { sym: 'KOINDX', name: 'Koindx Token', id: '1DdERbxQte8XCwLQT8KVDyq1NJo5EGhpdg', dec: 8, note: 'The token of the KoinDX exchange.' },
   ],
   ethereum: [
     { sym: 'vKOIN', name: 'KOIN bridged by Vortex', id: '0xa50ad3a559A10f384a5bB2e27516f63E0B937b1A', dec: 8, twin: 'KOIN', note: 'The official KOIN on Ethereum: 1 vKOIN = 1 KOIN locked in the Vortex bridge.' },
