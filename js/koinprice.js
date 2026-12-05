@@ -159,6 +159,37 @@
     return fromPools(await Promise.all([...kdx, ...mine]));
   }
 
-  g.KoinPrice = { KOIN, VETH, VUSDT, VUSDC, OWN, POOLS, OWN_PAIRS, MIN_POOL_USD, OUTLIER_PCT, THIN_USD, SHALLOW_USD, REF_MAX_PCT,
+  // KoinDX KOIN/token pairs for official tokens that have no dollar pool of their own (same pairs as
+  // scripts/market-history.mjs and js/basket-perf.js). Used by the swap box (js/embed.js) for a rough price.
+  const KOIN_PAIRS = {
+    '12Y5vW6gk8GceH53YfRkRre2Rrcsgw7Naq': '1NqLghiFRwkXZR7NBFHHiCJkF5gLHyJap1', // VHP
+    '17t977jJZ7DYKPQsjqtStbpvmde1DditXW': '1914pEZsFMmAUJ1BkPgRzhTSn8muxKgRYa', // UP
+    '1Ee4FLRyLWEhmhGZzwiRe82yXtJmq5J7yJ': '156dxwshpLoFfcfQLchk8LRYw7WXSjLb1X', // RLE
+    '1DdERbxQte8XCwLQT8KVDyq1NJo5EGhpdg': '14U6hjB6mdDj3HtHiT2Cgjmv2TfKmcveXR', // KOINDX
+  };
+  // Reads each KOIN_PAIRS pool: { [token id]: { koin: KOIN per 1 token, koinSide: KOIN in the pool } }.
+  // A pool that fails to read, or whose tokens are not KOIN + that token, is left out (never guessed).
+  // Display only: assumes 8 decimals on both sides (true for every token in KOIN_PAIRS, js/official-tokens.js).
+  async function koinRates(call, b58 = base58) {
+    const rc = async (id, ep) => pb(bytes((await call('chain.read_contract', { contract_id: id, entry_point: ep, args: '' })).result));
+    const out = {};
+    await Promise.all(Object.entries(KOIN_PAIRS).map(async ([tok, pair]) => {
+      try {
+        let t = TOKENS.get(pair);
+        const [res, x] = await Promise.all([rc(pair, 0x6d0c5abf), t ? null : rc(pair, 0x7d5b5ed7)]);
+        if (!t) {
+          if (!x || !x[1] || !x[2]) return;
+          t = [b58(x[1]), b58(x[2])]; TOKENS.set(pair, t);
+        }
+        const ra = Number(res[2] || 0n) / 1e8, rb = Number(res[3] || 0n) / 1e8;
+        let k, q;
+        if (t[0] === KOIN && t[1] === tok) { k = ra; q = rb; } else if (t[1] === KOIN && t[0] === tok) { k = rb; q = ra; } else return;
+        if (k > 0 && q > 0 && Number.isFinite(k) && Number.isFinite(q)) out[tok] = { koin: k / q, koinSide: k };
+      } catch (e) { /* left out */ }
+    }));
+    return out;
+  }
+
+  g.KoinPrice = { KOIN_PAIRS, koinRates, KOIN, VETH, VUSDT, VUSDC, OWN, POOLS, OWN_PAIRS, MIN_POOL_USD, OUTLIER_PCT, THIN_USD, SHALLOW_USD, REF_MAX_PCT,
     weightedMedian, fromPools, offChainCheck, read, base58, unbase58, forget: () => TOKENS.clear() };
 })(typeof window !== 'undefined' ? window : globalThis);
