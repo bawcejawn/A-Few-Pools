@@ -80,8 +80,14 @@ test('the owner panel checks the file, then makes sure Kondor changed nothing bu
   const js = fs.readFileSync(path.join(__dirname, '..', '..', 'js', 'pools.js'), 'utf8');
   const fn = js.slice(js.indexOf('async function doSendPrepared'), js.indexOf('function renderFees'));
   assert.match(fn, /W\.address !== OWNER/);
-  assert.match(fn, /checkPrepared\(.*owner: W\.address, contract: CONTRACT, nonce, chainId, rebuildId/);
-  assert.match(fn, /get_upgrade\(\)/);
+  // (audit round 3: the same flow serves the pool and the Baskets contract through a target; both targets read the
+  // contract's own upload window before the owner signs)
+  assert.match(fn, /checkPrepared\(.*owner: W\.address, contract: tgt\.contract, kinds: tgt\.kinds, name: tgt\.name, nonce, chainId, rebuildId/);
+  assert.match(fn, /await tgt\.window\(\)/);
+  assert.match(fn, /\(await tgt\.owner\(\)\) !== W\.address/);
+  const targets = js.slice(js.indexOf('const POOL_TARGET'), js.indexOf('async function doSendPrepared'));
+  assert.strictEqual((targets.match(/get_upgrade\(\)/g) || []).length, 2, 'pool and Baskets targets both read the window');
+  assert.match(targets, /kinds: \['baskets-upgrade'\], wasm: BASKETS_WASM_SHA256/);
   assert.match(fn, /if \(!r\.ok\) throw/);
   assert.match(fn, /await review\(/);
   assert.match(fn, /TermsGate/);
@@ -201,4 +207,21 @@ test('with a pinned build, any other code is refused even when the file names it
   const r = await checkPrepared(await file(), { ...want, wasmSha256: 'ab'.repeat(32) });
   assert.ok(!r.ok);
   assert.ok(r.errors.some(e => /not the pool code build this page expects/.test(e)), r.errors.join(' | '));
+});
+
+// AB-041 Baskets upgrade: the kind of file decides which Owner-page button can send it (defence in depth beside the contract and code pins)
+test('a Baskets upgrade file is refused by the pool button, and a pool file by the Baskets button', async () => {
+  const bk = await file(f => { f.what = 'baskets-upgrade'; });
+  const viaPool = await checkPrepared(bk, want);
+  assert.strictEqual(viaPool.ok, false);
+  assert.ok(viaPool.errors.some(e => /not an upgrade/.test(e)), viaPool.errors.join(' | '));
+  const viaBk = await checkPrepared(bk, { ...want, kinds: ['baskets-upgrade'], name: 'Baskets' });
+  assert.deepStrictEqual(viaBk.errors, []);
+  for (const kind of ['upgrade', 'reupload']) {
+    const r = await checkPrepared(await file(f => { f.what = kind; }), { ...want, kinds: ['baskets-upgrade'], name: 'Baskets' });
+    assert.strictEqual(r.ok, false, kind);
+    assert.ok(r.errors.some(e => /not the right kind of file/.test(e)), r.errors.join(' | '));
+  }
+  const other = await checkPrepared(await file(f => { f.what = 'baskets-upgrade'; f.contract = OTHER; }), { ...want, kinds: ['baskets-upgrade'], name: 'Baskets' });
+  assert.ok(other.errors.some(e => /not the Baskets contract/.test(e)), other.errors.join(' | '));
 });

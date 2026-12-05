@@ -23,7 +23,8 @@
     if (!tx || !tx.header || !Array.isArray(tx.operations) || !tx.id) return { ok: false, errors: ['This is not a prepared upgrade file from deploy.js.'] };
     const kinds = want.kinds || ['upgrade', 'reupload'];
     if (!kinds.includes(f.what)) no('This file is not ' + (want.kinds ? 'the right kind of file' : 'an upgrade') + ' (it says "' + String(f.what).slice(0, 20) + '").');
-    if (f.contract !== want.contract) no('This file is for another contract, not this pool.');
+    const what = want.name || 'pool';
+    if (f.contract !== want.contract) no('This file is for another contract, not the ' + what + ' contract.');
     if (tx.header.payer !== want.owner) no('This file is paid by another wallet, not the connected owner wallet.');
     if (tx.header.payee && tx.header.payee !== want.owner) no('This file uses another wallet\'s transaction count.');
     if (want.chainId && tx.header.chain_id !== want.chainId) no('This file is for another network.');
@@ -41,7 +42,7 @@
       try { sha = await sha256Hex(fromB64url(u.bytecode)); } catch (e) { no('The code in the file can not be read.'); }
       if (sha && sha !== f.wasm_sha256) no('The code does not match the fingerprint the file names.');
       // the page also names the one build it accepts (the pool build in the repo, js/pools.js POOL_WASM_SHA256)
-      if (sha && want.wasmSha256 && sha !== want.wasmSha256) no('This is not the pool code build this page expects (fingerprint ' + sha.slice(0, 16) + '…, expected ' + want.wasmSha256.slice(0, 16) + '…).');
+      if (sha && want.wasmSha256 && sha !== want.wasmSha256) no('This is not the ' + what + ' code build this page expects (fingerprint ' + sha.slice(0, 16) + '…, expected ' + want.wasmSha256.slice(0, 16) + '…).');
     }
     const rows = [
       ['Contract', String(f.contract || '')],

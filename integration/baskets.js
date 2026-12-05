@@ -142,18 +142,62 @@ async function main() {
   check('withdraw: the sponsor gets the weekly payment back', (await bal(PAY, sponsor.address)) === s2 + 4n * PRICE);
   check('nothing left held in the contract', (await bal(PAY, key.address)) === k0);
 
-  // uploads need an owner announcement first
-  const reup = new Contract({ id: key.address, abi: ABI, provider, signer: key, bytecode: WASM });
-  const upload = async () => { const d = await reup.deploy({ abi: JSON.stringify(ABI), authorizesCallContract: true, authorizesTransactionApplication: false, authorizesUploadContract: true, rcLimit: await rcOf(key) }); await d.transaction.wait('byBlock', 60000); if (d.receipt && d.receipt.reverted) throw new Error('reverted'); };
-  await expectFail('an upload without an owner announcement is refused, even signed by the contract key', upload);
+  // uploads (audit round 3, AB-043): the owner announces, the upload is paid by the owner wallet AND signed by the
+  // contract key, and the upload itself uses the announcement up (one announcement, one upload)
+  const UPGRADE_FLAGS = { authorizesCallContract: true, authorizesTransactionApplication: true, authorizesUploadContract: true };
+  const uploadTx = async (id, signerKey, payer, bytecode, abi, signers) => {
+    const c = new Contract({ id, abi, provider, signer: signerKey, bytecode });
+    const op = (await c.deploy({ abi: JSON.stringify(abi), ...UPGRADE_FLAGS, onlyOperation: true })).operation;
+    const tx = new Transaction({ provider, signer: signers[0], options: { payer: payer.address, rcLimit: await rcOf(payer) } });
+    await tx.pushOperation(op);
+    await tx.prepare();
+    for (const s of signers) await s.signTransaction(tx.transaction);
+    const r = await provider.sendTransaction(tx.transaction, true);
+    await r.transaction.wait('byBlock', 60000);
+    if (r.receipt && r.receipt.reverted) throw new Error('reverted');
+  };
+  const ownerPaid = () => uploadTx(key.address, key, owner, WASM, ABI, [owner, key]);
+  const keyPaid = () => uploadTx(key.address, key, key, WASM, ABI, [key]);
+  const windowOf = async (c = C(owner)) => BigInt(((await c.functions.get_upgrade()).result || {}).announced_at || 0);
+  await expectFail('an upload without an owner announcement is refused, even paid by the owner and signed by the contract key', ownerPaid);
   await send(owner, [[C(owner).functions.announce_upgrade, {}]]);
-  let ok = false; try { await upload(); ok = true; } catch (e) { console.log('info: upload error', String(e.message || e).slice(0, 140)); }
-  check('after the announcement the contract key can upload (the gate is not stuck)', ok);
+  await expectFail('AB-043: inside the window, an upload paid by the contract key alone is refused', keyPaid);
+  await expectFail('AB-043: inside the window, an upload paid by the owner but not signed by the contract key is refused', () => uploadTx(key.address, key, owner, WASM, ABI, [owner]));
+  let ok = false; try { await ownerPaid(); ok = true; } catch (e) { console.log('info: upload error', String(e.message || e).slice(0, 140)); }
+  check('AB-043: the owner-paid upload signed by the contract key goes through inside the window', ok);
+  check('AB-043: the upload used the announcement up (the write in authorize persists on a real chain)', (await windowOf()) === 0n);
   const after = ((await C(owner).functions.get_sponsored({})).result || {}).requests || [];
   check('storage survives the re-upload', after.length === 1 && after[0].id === id1);
+  await expectFail('AB-043: a second upload with the same announcement is refused', ownerPaid);
+  await send(owner, [[C(owner).functions.announce_upgrade, {}]]);
   await send(owner, [[C(owner).functions.cancel_upgrade, {}]]);
-  check('cancel_upgrade closes the window after the upload', !BigInt(((await C(owner).functions.get_upgrade()).result || {}).announced_at || 0));
-  await expectFail('after cancel_upgrade, another upload is refused', upload);
+  check('cancel_upgrade closes the window', (await windowOf()) === 0n);
+  await expectFail('after cancel_upgrade, an upload is refused', ownerPaid);
+  const status = await deployJs('status', key.address, D.rpc);
+  check('deploy.js status reads the owner and a closed window', status.code === 0 && status.out.includes(owner.address) && /Upgrade window\s+closed/.test(status.out), status.out.slice(-300));
+
+  // the mainnet path: today's live code (fixtures/baskets-v1.wasm, sha 5121b684...) upgraded in place to this build.
+  // The OLD code authorizes that upload (contract key inside the window; it does not use the window up), so the window
+  // is still open right after it: that is why the runbook says "Cancel Baskets upgrade" at once.
+  const V1_WASM = fs.readFileSync(path.join(__dirname, 'fixtures', 'baskets-v1.wasm'));
+  const V1_ABI = require('./fixtures/baskets-v1-abi.json');
+  const key1 = Signer.fromSeed('a-few-pools-baskets-v1-' + Date.now()); key1.provider = provider;
+  await send(owner, [[tok(D.koin, owner).functions.transfer, { from: owner.address, to: key1.address, value: (5000n * E8).toString() }]]);
+  const c1 = new Contract({ id: key1.address, abi: V1_ABI, provider, signer: key1, bytecode: V1_WASM });
+  const t1 = new Transaction({ provider, signer: key1, options: { payer: owner.address, rcLimit: await rcOf(owner) } });
+  await t1.pushOperation((await c1.deploy({ abi: JSON.stringify(V1_ABI), authorizesCallContract: true, authorizesTransactionApplication: false, authorizesUploadContract: true, onlyOperation: true })).operation);
+  await t1.pushOperation((await c1.functions.initialize({ owner: owner.address, pay_token: PAY, fee_to: feeTo, price_per_week: PRICE.toString(), max_active: 50, request_fee: FEE.toString() }, { onlyOperation: true })).operation);
+  await t1.prepare(); await owner.signTransaction(t1.transaction); await key1.signTransaction(t1.transaction);
+  { const r = await provider.sendTransaction(t1.transaction, true); await r.transaction.wait('byBlock', 60000); }
+  const B1 = s => new Contract({ id: key1.address, abi: ABI, provider, signer: s });
+  await send(owner, [[B1(owner).functions.announce_upgrade, {}]]);
+  ok = false; try { await uploadTx(key1.address, key1, owner, WASM, ABI, [owner, key1]); ok = true; } catch (e) { console.log('info: v1 upgrade error', String(e.message || e).slice(0, 140)); }
+  check('mainnet path: the live v1 code is upgraded in place to this build (owner pays, contract key signs)', ok);
+  const st1 = (await B1(owner).functions.get_settings()).result || {};
+  check('mainnet path: settings survive the upgrade', st1.owner === owner.address && st1.fee_to === feeTo && st1.price_per_week === PRICE.toString(), st1);
+  check('mainnet path: right after the v1 -> new upload the window is still open (v1 does not use it up)', (await windowOf(B1(owner))) > 0n);
+  await send(owner, [[B1(owner).functions.cancel_upgrade, {}]]);
+  await expectFail('mainnet path: after "Cancel Baskets upgrade" no further upload is possible', () => uploadTx(key1.address, key1, owner, WASM, ABI, [owner, key1]));
 
   console.log(failures ? `BASKETS: ${failures} FAILED` : 'BASKETS: ALL PASS');
   process.exit(failures ? 1 : 0);

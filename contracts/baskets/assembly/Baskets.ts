@@ -21,6 +21,14 @@
 //   the upload. Deploy order and why: docs/baskets-contract.md.
 // - initialize is accepted only from a transaction signed by the contract key, so it works with the overrides on.
 // - The owner can hand the owner role to another wallet (propose_owner, then accept_owner signed by that wallet).
+// - Audit round 3 (v2 of this contract):
+//   AB-041: owner actions and accept_owner must be called DIRECTLY by the signed transaction, never from inside another
+//           contract (the pool's AB-021 rule): a token's code running in an owner-signed transaction can't act as owner.
+//   AB-052: every settings or owner change, and every close of the upgrade window, is an event; accept_owner closes any
+//           upgrade window the old owner opened.
+//   AB-043: an upload must be paid by the owner wallet (as well as signed by the contract key, inside the announced
+//           window), and one announcement allows ONE upload: the window closes as the upload is accepted.
+//   AB-047: upgrade events name this contract and the owner (impacted), so a watcher keyed on either sees them.
 
 import { System, Storage, Protobuf, authority, Arrays, StringBytes, Crypto, value } from "@koinos/sdk-as";
 import { baskets } from "./proto/baskets";
@@ -172,10 +180,32 @@ export class Baskets {
     return s;
   }
 
+  // AB-041: called directly by the transaction (a top-level operation), not from inside another contract
+  _requireDirect(): void {
+    const c = System.getCaller();
+    if (c.caller.length > 0) fail("owner actions must be called directly, not from another contract");
+  }
+
   _requireOwner(): baskets.settings {
+    this._requireDirect();
     const s = this._settings();
     this._requireAuthority(s.owner!);
     return s;
+  }
+
+  // AB-052: settings and owner changes are public events (impacted: who receives payments, the owner and the offer)
+  // (also: a withdrawn owner offer names the wallet it was made to)
+  _settingsEvent(s: baskets.settings, also: Uint8Array = new Uint8Array(0)): void {
+    const imp: Uint8Array[] = [s.owner!];
+    if (s.fee_to && s.fee_to!.length > 0) imp.push(s.fee_to!);
+    if (s.pending_owner && s.pending_owner!.length > 0) imp.push(s.pending_owner!);
+    else if (also.length > 0) imp.push(also);
+    System.event("baskets.settings_event", Protobuf.encode(s, baskets.settings.encode), imp);
+  }
+
+  // AB-047: every change of the upgrade window is an event naming this contract and the owner
+  _upgradeEvent(info: baskets.upgrade_info, owner: Uint8Array): void {
+    System.event("baskets.upgrade_event", Protobuf.encode(info, baskets.upgrade_info.encode), [this.contractId, owner]);
   }
 
   _enter(): void {
@@ -277,6 +307,7 @@ export class Baskets {
    * Change where payments go, the weekly price, how many sponsored Baskets can run at once and the request fee.
    * Requests already made keep what they paid; Baskets already running keep running if max_active is lowered.
    * @external
+   * @event baskets.settings_event baskets.settings
    */
   set_settings(args: baskets.set_settings_arguments): baskets.empty_object {
     const s = this._requireOwner();
@@ -286,6 +317,7 @@ export class Baskets {
     s.max_active = args.max_active;
     s.request_fee = args.request_fee;
     this.settings.put(s);
+    this._settingsEvent(s);
     return new baskets.empty_object();
   }
 
@@ -293,28 +325,41 @@ export class Baskets {
    * Offer the owner role to another wallet; it becomes owner only when that wallet signs accept_owner.
    * An empty address cancels the offer.
    * @external
+   * @event baskets.settings_event baskets.settings
    */
   propose_owner(args: baskets.address): baskets.empty_object {
     const s = this._requireOwner();
+    const prev = s.pending_owner && s.pending_owner!.length > 0 ? s.pending_owner! : new Uint8Array(0);
     if (args.value && args.value!.length > 0) {
       this._address(args.value, "owner");
       if (Arrays.equal(args.value!, this.contractId)) fail("the contract can't own itself");
       s.pending_owner = args.value;
     } else s.pending_owner = new Uint8Array(0);
     this.settings.put(s);
+    this._settingsEvent(s, prev);
     return new baskets.empty_object();
   }
 
   /**
    * @external
+   * @event baskets.settings_event baskets.settings
+   * @event baskets.upgrade_event baskets.upgrade_info
    */
   accept_owner(): baskets.empty_object {
+    this._requireDirect();
     const s = this._settings();
     if (!s.pending_owner || s.pending_owner!.length == 0) fail("no owner offer");
     this._requireAuthority(s.pending_owner!);
+    const old = s.owner!;
     s.owner = s.pending_owner;
     s.pending_owner = new Uint8Array(0);
     this.settings.put(s);
+    this._settingsEvent(s);
+    // the old owner's announcement must not stay usable by the new owner's contract key (AB-052)
+    if (this.upgrade.get()!.value != 0) {
+      this.upgrade.put(new baskets.uint64(0));
+      System.event("baskets.upgrade_event", Protobuf.encode(new baskets.upgrade_info(0, 0), baskets.upgrade_info.encode), [this.contractId, old, s.owner!]);
+    }
     return new baskets.empty_object();
   }
 
@@ -327,17 +372,18 @@ export class Baskets {
     this._requireOwner();
     const now = this._now();
     this.upgrade.put(new baskets.uint64(now));
-    const info = new baskets.upgrade_info(now, now + UPGRADE_WINDOW_MS);
-    System.event("baskets.upgrade_event", Protobuf.encode(info, baskets.upgrade_info.encode), []);
+    this._upgradeEvent(new baskets.upgrade_info(now, now + UPGRADE_WINDOW_MS), this._settings().owner!);
     return new baskets.empty_object();
   }
 
   /**
    * @external
+   * @event baskets.upgrade_event baskets.upgrade_info
    */
   cancel_upgrade(): baskets.empty_object {
-    this._requireOwner();
+    const s = this._requireOwner();
     this.upgrade.put(new baskets.uint64(0));
+    this._upgradeEvent(new baskets.upgrade_info(0, 0), s.owner!);
     return new baskets.empty_object();
   }
 
@@ -352,8 +398,10 @@ export class Baskets {
 
   /**
    * Tokens leave this contract only through its own code (refunds and approvals). An upload needs an owner
-   * announcement less than 24 hours old AND the contract key's signature.
+   * announcement less than 24 hours old, the contract key's signature AND the owner wallet as the payer; the
+   * announcement is used up by that upload (one announcement, one upload).
    * @external
+   * @event baskets.upgrade_event baskets.upgrade_info
    */
   authorize(args: authority.authorize_arguments): authority.authorize_result {
     if (args.type == authority.authorization_type.contract_call) {
@@ -363,7 +411,16 @@ export class Baskets {
     if (args.type == authority.authorization_type.contract_upload) {
       const a = this.upgrade.get()!.value, now = this._now();
       if (a == 0 || now < a || now > a + UPGRADE_WINDOW_MS) return new authority.authorize_result(false);
-      return new authority.authorize_result(this._signedByContractKey());
+      const s = this.settings.get()!;
+      if (!s.owner || s.owner!.length == 0) return new authority.authorize_result(false);
+      // AB-043: the owner wallet pays (and so signs) the upload; a stolen contract key alone can't choose new code
+      const payer = System.getTransactionField("header.payer");
+      if (!payer || !Arrays.equal(payer.bytes_value, s.owner!)) return new authority.authorize_result(false);
+      if (!this._signedByContractKey()) return new authority.authorize_result(false);
+      // AB-043: one announcement allows one upload; the window closes now
+      this.upgrade.put(new baskets.uint64(0));
+      this._upgradeEvent(new baskets.upgrade_info(0, 0), s.owner!);
+      return new authority.authorize_result(true);
     }
     return new authority.authorize_result(false);
   }

@@ -75,7 +75,7 @@
     "authorize": {
       "argument": "authority.authorize_arguments",
       "return": "authority.authorize_result",
-      "description": "Tokens leave this contract only through its own code (refunds and approvals). An upload needs an owner announcement less than 24 hours old AND the contract key's signature.",
+      "description": "Tokens leave this contract only through its own code (refunds and approvals). An upload needs an owner announcement less than 24 hours old, the contract key's signature AND the owner wallet as the payer; the announcement is used up by that upload (one announcement, one upload).",
       "entry_point": 1244511632,
       "read_only": false,
       "entry-point": "0x4a2dbd90",
@@ -728,6 +728,10 @@
     }
   },
   "events": {
+    "baskets.settings_event": {
+      "type": "baskets.settings",
+      "argument": "baskets.settings"
+    },
     "baskets.upgrade_event": {
       "type": "baskets.upgrade_info",
       "argument": "baskets.upgrade_info"

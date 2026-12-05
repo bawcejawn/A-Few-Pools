@@ -306,6 +306,14 @@ input[type=range]{width:100%;accent-color:var(--up)}
         <button class="btn wide" id="bkSend" type="button">Send prepared Baskets setup</button>
         <input type="file" id="bkFile" accept=".json,application/json" hidden>
         </div>
+        <div id="bkUp" hidden>
+          <h3 class="sub">Baskets contract upgrades</h3>
+        <p class="status" id="bkUpNow" style="margin:0 0 6px"></p>
+        <div class="inrow"><button class="btn" id="bkAnnounce" type="button">Announce Baskets upgrade</button><button class="btn" id="bkCancel" type="button">Cancel Baskets upgrade</button></div>
+        <p class="status" style="margin:6px 0">These buttons are for the Baskets contract, not the pool. After "Announce Baskets upgrade", Claude gives you baskets-upgrade-tx.json (made by contracts/baskets/deploy.js). This button checks it, your owner wallet signs it in Kondor and pays its mana, and the page sends it.</p>
+        <button class="btn wide" id="bkUpSend" type="button">Send prepared Baskets upgrade</button>
+        <input type="file" id="bkUpFile" accept=".json,application/json" hidden>
+        </div>
         <div id="vtSetup">
           <h3 class="sub">Roadmap votes contract (one time)</h3>
         <p class="status" style="margin:0 0 6px">Claude gives you a file made by contracts/votes/deploy.js (votes-deploy-tx.json). This button checks it, your owner wallet signs it in Kondor and pays its mana, and the page sends it.</p>
@@ -574,12 +582,12 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/terms-gate.js?v=202612041905"></script>
 <script src="js/rpc-failover.js?v=202612021930"></script>
 <script src="js/pool-discovery.js?v=202612030500"></script>
-<script src="js/prepared-upload.js?v=202612050613"></script>
-<script src="js/basketsabi.js?v=202612040130"></script>
+<script src="js/prepared-upload.js?v=202612051510"></script>
+<script src="js/basketsabi.js?v=202612051456"></script>
 <script src="js/votesabi.js?v=202612050000"></script>
 <script src="js/koinprice.js?v=202612050400"></script>
 <script src="js/mana-msg.js?v=202612042216"></script>
-<script src="js/pools.js?v=202612050618"></script>
+<script src="js/pools.js?v=202612051510"></script>
 <script src="js/token-safety.js?v=202612041928"></script>
 <script src="js/swap.js?v=202612051500"></script>
 <script src="js/basket-perf.js?v=202612050541"></script>
