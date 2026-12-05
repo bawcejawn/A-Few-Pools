@@ -9,6 +9,8 @@ const vm = require('vm');
 const ROOT = path.join(__dirname, '..', '..');
 const src = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
 const E8 = 10n ** 8n;
+// every middle token's code is read before a transaction is built and pinned (AB-045): a fixed, readable code record
+const CODE_READER = { invokeGetContractMetadata: async () => ({ value: { hash: '0x1220' + 'cd'.repeat(32) } }) };
 
 function load(kdx, own) {
   const ctx = { AFP_TEST: true, console, setTimeout: () => 0, URLSearchParams, localStorage: { getItem: () => null, setItem() {} },
@@ -20,10 +22,11 @@ function load(kdx, own) {
   ctx.TOKEN_ABI = {};
   vm.createContext(ctx);
   vm.runInContext(src('js/loopcore.js'), ctx);
+  vm.runInContext(src('js/token-safety.js'), ctx); // as on the page: the middle-token code check needs it
   ctx.AFP = {
     T: Object.fromEntries(['AAA', 'MID'].map(id => [id, { id, sym: id, dec: 8 }])), pools: own || [], KDX_RAW: kdx || [], KDX_DONE: true, fmt: x => String(x), fromRaw: (r, d) => Number(r) / 10 ** d,
     slipBps: () => 50n, wallet: 'ME', CONTRACT: 'OWNPOOL', PERIPHERY: 'PERI', pool: { id: 'OWNPOOL' }, periphery: { id: 'PERI' },
-    addAbi() {}, provider: {}, op: async (c, name, args) => ({ c: c.id, name, args }),
+    addAbi() {}, provider: CODE_READER, op: async (c, name, args) => ({ c: c.id, name, args }),
   };
   vm.runInContext(src('js/swap.js'), ctx);
   for (const id of ['KOIN', 'AAA', 'BBB', 'CCC', 'MID']) ctx.AFPSwapTest.addTok({ id, sym: id, dec: 8, listed: true });
@@ -300,7 +303,7 @@ function loadFlow({ onSend, confirmed = true, official = [], search = '', store 
     T: Object.fromEntries(syms.map(s => [s, { id: s, sym: s, dec: 8 }])), pools, KDX_RAW: [], KDX_DONE: true,
     fmt: x => String(x), fromRaw: (r, d) => Number(r) / 10 ** d, toRaw: (x, d = 8) => BigInt(Math.round(parseFloat(x) * 10 ** d)), pxOf: () => 0,
     slipBps: () => 50n, wallet: 'ME', CONTRACT: 'OWNPOOL', PERIPHERY: 'PERI', pool: { id: 'OWNPOOL' }, periphery: { id: 'PERI' },
-    W: { address: 'ME', bal: { KOIN: 10000n * E8 }, mana: 9999 }, addAbi() {}, provider: {}, lookupToken: async id => ({ id, sym: id, dec: 8 }) /* the token's own contract (AB-044) */, op: async (c, name, args) => ({ c: c.id, name, args }),
+    W: { address: 'ME', bal: { KOIN: 10000n * E8 }, mana: 9999 }, addAbi() {}, provider: CODE_READER, lookupToken: async id => ({ id, sym: id, dec: 8 }) /* the token's own contract (AB-044) */, op: async (c, name, args) => ({ c: c.id, name, args }),
     ensureConnected: async () => true, loadPools: async () => {}, toast() {}, guarded: f => f, onRefresh: [],
     review: async o => { reviews.push(o); return true; },
     send: async (ops, label, opts) => { sends.push({ ops, label, opts }); if (onSend) onSend(sends.length, ctx); return { id: 'tx' + sends.length, confirmed }; },

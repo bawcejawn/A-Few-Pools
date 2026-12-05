@@ -141,3 +141,25 @@ test('page wiring: own view, More menu entry, forwarding page, scripts after the
   assert.match(js, /A\(\)\.send\(\[operation\]/);
   assert.match(js, /A\(\)\.review\(/, 'every call is shown in the review box first');
 });
+
+// Audit round 3, AB-042: rows carry the token addresses and the creator, and the trust check names what it knows.
+test('AB-042: rows carry token addresses and creator; trust is official, listed, known code, blocked or not checked', () => {
+  const [l] = K.pickLocks([lockRow(1, {})], ME, 0);
+  assert.strictEqual(l.token, '1Q9o3uTa6L9XMFeUM5yfZyYuyGxn1ai2gx'); assert.strictEqual(l.creator, OTHER);
+  assert.deepStrictEqual(K.tokensFor('release', l), [l.token]);
+  const UPID = '17t977jJZ7DYKPQsjqtStbpvmde1DditXW', RW = '1Q9o3uTa6L9XMFeUM5yfZyYuyGxn1ai2gx';
+  const s = K.stakeRow({ contract: 3, stake_contract_info_result: { create_arguments: { user: OTHER, title: 'x', stakingToken: UPID, rewardsToken: RW } }, user_info_result: { staked: '1', current_user_rewards: '1' } });
+  assert.deepStrictEqual([s.stakeToken, s.rewardToken, s.creator], [UPID, RW, OTHER]);
+  assert.deepStrictEqual(K.tokensFor('claim', s), [RW]);
+  assert.deepStrictEqual(K.tokensFor('unstake', s), [UPID, RW], 'unstake names both tokens');
+  const ctx = { official: [UPID], listed: id => id === 'listedXXXXXXXXXXXXXXXXXXXXXXXXXX'.replace(/X/g, '1'), knownCode: id => id === RW };
+  assert.strictEqual(K.trustOf(UPID, ctx), 'official');
+  assert.strictEqual(K.trustOf(RW, ctx), 'code');
+  assert.strictEqual(K.trustOf(RW, { ...ctx, blocked: id => id === RW }), 'blocked', 'blocked beats everything');
+  assert.strictEqual(K.trustOf(RW, { official: [] }), 'unchecked');
+  assert.strictEqual(K.trustOf('not-an-address', ctx), 'unchecked');
+  assert.match(K.warnFor(RW), new RegExp(RW + '[\\s\\S]*own code runs in your transaction and can move your other tokens'));
+  // a missing or bad token field never becomes a trusted id
+  const [bad] = K.pickLocks([lockRow(2, { token: 'junk', owner: 5 })], ME, 0);
+  assert.deepStrictEqual([bad.token, bad.creator], ['', '']);
+});

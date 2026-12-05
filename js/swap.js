@@ -463,16 +463,39 @@
     const ids = [...(r.fee ? [r.fee.token] : []), ...r.parts.flatMap(p => p.route.hops.flatMap(h => [h.from, h.to]))];
     for (const id of new Set(ids)) { const why = blockedWhy(id); if (why) throw new Error(`${tok(id).sym} (${id}): ${why}`); }
   }
-  // a middle step that is on no list was allowed only for its checked code: read the code again now, right before the
-  // transaction is built, so a token whose code was replaced since the quote never runs inside it
-  async function recheckMiddles(r) {
-    const mids = new Set(r.parts.flatMap(p => p.route.hops.slice(0, -1).map(h => h.to)));
-    for (const id of mids) {
-      if ((TOK.get(id) && TOK.get(id).listed) || isOff(id)) continue;
-      let ok = false; try { ok = await codeMatches(id); } catch (e) {}
-      if (!ok) { CODE_OK.delete(id); throw new Error(`${tok(id).sym} (${id}) is no longer running the token code we checked, or its code could not be read. Nothing was sent. Get a new quote.`); }
-    }
+  // Every middle step's code is pinned (audit round 3, AB-045): a token's creator can replace its code at any time, and
+  // a middle token's code runs inside the user's signed transaction. The first code hash read for a middle token on
+  // this page is its pin. recheckMiddles reads every middle again (listed and official ones too) when the transaction
+  // is built, and checkMiddlesAfterReview reads them once more right after the user presses Confirm, just before the
+  // wallet opens. Any change from the pin, an unreadable code record, or an unlisted middle that no longer runs the
+  // known code stops the send. A change inside the same block as the swap can't be caught by any page check.
+  const PIN = new Map();
+  const middlesOf = r => new Set(r.parts.flatMap(p => p.route.hops.slice(0, -1).map(h => h.to)));
+  async function readCode(id) {
+    const S = window.AFPSafety, P = A().provider;
+    if (!S || !S.codeHex || !P || typeof P.invokeGetContractMetadata !== 'function') throw new Error('no code reader');
+    // a slow node must not stall the swap with no message: give up after 10 s (the send is then refused, nothing moves)
+    const r = await Promise.race([P.invokeGetContractMetadata(id), new Promise(done => setTimeout(() => done(null), 10000))]);
+    const h = S.codeHex(r && r.value && r.value.hash);
+    if (!/^[0-9a-f]{64}$/.test(h)) throw new Error('no code record');
+    return h;
   }
+  async function pinMiddle(id) {
+    const listed = (TOK.get(id) && TOK.get(id).listed) || isOff(id);
+    let h = null; try { h = await readCode(id); } catch (e) {}
+    if (!h || (!listed && !window.AFPSafety.knownCode(h))) {
+      CODE_OK.delete(id);
+      throw new Error(`${tok(id).sym} (${id}) is ${listed ? 'a middle step of this route and its code could not be read' : 'no longer running the token code we checked, or its code could not be read'}. Nothing was sent. Get a new quote.`);
+    }
+    if (PIN.has(id) && PIN.get(id) !== h) {
+      CODE_OK.delete(id);
+      throw new Error(`${tok(id).sym} (${id}) is a middle step of this route and its code has changed since this page first read it. Nothing was sent. Reload the page and get a new quote, and avoid this token if you don't know why it changed.`);
+    }
+    PIN.set(id, h);
+  }
+  async function recheckMiddles(r) { for (const id of middlesOf(r)) await pinMiddle(id); }
+  // right after Confirm, before send: the same check again, for every leg of the transaction
+  async function checkMiddlesAfterReview(routes) { for (const r of routes) if (r) await recheckMiddles(r); }
   async function legOps(r, base, { fee = true, floor = 0n } = {}) {
     assertNotBlocked(r);
     await recheckMiddles(r);
@@ -564,6 +587,9 @@
     // not a token that only appears in someone's pool)
     // a token's decimals from its own contract, before a typed amount becomes raw units (AB-044; Rebalance uses it)
     sureDec: id => sureDec(normId(id)),
+    // the after-Confirm check on its own. Rebalance and the dust sweep don't need it: they build each transaction with
+    // batchOps after their review and right before its send, and batchOps reads every middle again (AB-045)
+    checkAfterReview: legs => checkMiddlesAfterReview((legs || []).map(l => l && l.r)),
     allowListed: id => (isOff(id) || KDX_LIST.has(id)) && !blockedWhy(id),
     // a token the user pasted by address (Rebalance target): looked up on chain, kept as NOT listed, so the router
     // never passes through it here (Rebalance keeps listed middles only) and the page shows its safety card; remembered like the swap box's pastes
@@ -620,6 +646,8 @@
     const warns = [];
     if (impact > 15) warns.push(`Price impact is ${A().fmt(impact, 1)}%: this trade is large for these pools and you'll get noticeably less than the market price.`);
     if (unlisted.length) warns.push(`${unlisted.map(id => `${tok(id).sym} (${id})`).join(', ')} ${unlisted.length > 1 ? 'are' : 'is'} not on KoinDX's token list. Anyone can create a token with any name, and a token's own code runs during the swap. Only continue if you're sure of the address.`);
+    const mids = [...middlesOf(r)];
+    if (mids.length) warns.push(`This route goes via ${mids.map(id => tok(id).sym).join(', ')}. A token's creator can replace its code at any time. The code of every middle token is checked again right after you press Confirm, but a change made while your wallet window is open, or in the same block as your swap, can't be caught.`);
     const rows = [['You pay', `${fmtAmt(amt, FROM)} ${tok(FROM).sym}`]];
     for (const p of r.parts) rows.push([r.parts.length > 1 ? `${Math.round(Number(p.amt) / Number(amt) * 100)}% via` : 'Route', routeLabel(p.route).replace(/<[^>]+>/g, '')]);
     const { ops, leftovers } = await legOps(r);
@@ -637,6 +665,7 @@
       rows, warn: warns.join(' ') || undefined,
     });
     if (!ok) return;
+    await checkMiddlesAfterReview([r]);
     await A().send(ops, `Swap ${A().fmt(A().fromRaw(amt, tok(FROM).dec), 6)} ${tok(FROM).sym} → ${tok(TO).sym}`, { rcMax: swapRcMax(r), manaNeed: swapMana(r) });
   }
 

@@ -6,6 +6,11 @@
 // `user` is always the connected wallet and unstake always takes out everything staked, so the page can only move a
 // wallet's own tokens back to that same wallet. Every call is shown in the review box and signed in the wallet; the
 // page never sees a key. Based on Carl's earlier recovery tool (github.com/bawcejawn/Koincity-stake-pools).
+// Token trust (audit round 3, AB-042): anyone can make a lock for any wallet, in any token, with any note, and a stake
+// pool's creator picks its tokens. Claim / Unstake make KoinCity call that token's own transfer inside the user's
+// signed transaction, so every row carries the token addresses and the creator, the review box names each token's
+// full address and whether it is official, on KoinDX's list or known KoinCity token code, and warns for any other
+// token. Known code is re-read right after Confirm, before the wallet is asked to sign (narrows, can't close, the gap).
 (() => {
   const STAKING = '1JpcbhG3PtPyDS8yumjoBC4EPHnN9tQVwQ';
   const LOCKS = '1FT1D2jLKeeEFcfG5Zo7WKfYNHH9MMeK5N';
@@ -33,8 +38,10 @@
     if (!pos(staked) && !pos(rewards)) return null;
     const st = info.staking_token || {}, rw = info.rewards_token || {};
     return {
-      id, title: String(c.title || 'Pool ' + id).slice(0, 80),
+      id, title: String(c.title || '').slice(0, 80),
       staked, rewards, ended: !!e.ended,
+      stakeToken: isAddr(c.stakingToken) ? c.stakingToken : '', rewardToken: isAddr(c.rewardsToken) ? c.rewardsToken : '',
+      creator: isAddr(c.user) ? c.user : '',
       stakeSym: String(st.symbol || '?').slice(0, 16), stakeDec: Number(st.decimals || 0),
       rewardSym: String(rw.symbol || '?').slice(0, 16), rewardDec: Number(rw.decimals || 0),
     };
@@ -55,12 +62,32 @@
       const t = r.token_info || {}, end = Number(it.endDate || 0), at = Number(p.blocktime || now || Date.now());
       out.set(id, {
         id, amount: digits(it.amount), end, ready: end > 0 && end <= at,
+        token: isAddr(it.token) ? it.token : '', creator: isAddr(it.owner) ? it.owner : '',
         sym: String(t.symbol || '?').slice(0, 16), dec: Number(t.decimals || 0),
         what: String(it.description || '').slice(0, 80),
       });
     }
     return [...out.values()].sort((a, b) => a.id - b.id);
   }
+  // the token contracts whose own code runs when this call is sent: a claim pays the rewards token, a lock release
+  // pays the lock's token, an unstake pays back the staked token (and may pay rewards too, so both are named)
+  function tokensFor(kind, row) {
+    const ids = kind === 'claim' ? [row.rewardToken] : kind === 'unstake' ? [row.stakeToken, row.rewardToken] : [row.token];
+    return [...new Set(ids.map(x => x || ''))];
+  }
+  // what the site knows about a token: 'official' (js/official-tokens.js), 'listed' (KoinDX's own token list),
+  // 'code' (runs the known KoinCity token code, js/token-safety.js KNOWN_CODE), 'blocked', else 'unchecked'.
+  // `knownCode` says whether a code read matched; lists are passed in so this stays a pure function.
+  function trustOf(id, { official = [], listed = () => false, blocked = () => false, knownCode = () => false } = {}) {
+    if (!isAddr(id)) return 'unchecked';
+    if (blocked(id)) return 'blocked';
+    if (official.includes(id)) return 'official';
+    if (listed(id)) return 'listed';
+    if (knownCode(id)) return 'code';
+    return 'unchecked';
+  }
+  const TRUST_LABEL = { official: 'official token', listed: "on KoinDX's token list", code: 'known KoinCity token code', blocked: 'BLOCKED scam token', unchecked: 'not checked' };
+  const warnFor = id => 'Not checked: token ' + (id || '(no address given)') + " is not on the official list or KoinDX's list, and its code is not one we have checked. Its own code runs in your transaction and can move your other tokens. Only continue if you know and trust whoever made it.";
   // the only three calls this page sends; each checks its input so a bad row can never become a different call
   function callArgs(kind, row, address) {
     if (!isAddr(address)) throw new Error('Connect a wallet first.');
@@ -79,7 +106,7 @@
   // a lock's end date as 2027-03-01 (one word, so the Spanish pattern matches). Its creator picks any uint64, so an
   // absurd or missing date shows as "?" instead of breaking the page.
   const day = ms => { const n = Number(ms); return Number.isFinite(n) && n > 0 && n < 8.64e15 ? new Date(n).toISOString().slice(0, 10) : '?'; };
-  const core = { STAKING, LOCKS, units, stakeRow, pickStakes, pickLocks, callArgs, day };
+  const core = { STAKING, LOCKS, units, stakeRow, pickStakes, pickLocks, callArgs, day, tokensFor, trustOf, TRUST_LABEL, warnFor };
   if (typeof module !== 'undefined' && module.exports) { module.exports = core; return; }
 
   // ---------- page ----------
@@ -130,6 +157,41 @@
     return pickLocks(rows, address, Date.now());
   }
 
+  // ---------- token trust on the page ----------
+  const CODE = new Map(); // token id -> true when its code read matched known KoinCity token code
+  const trustCtx = () => {
+    const E = window.AFPSwapEngine, SF = window.AFPSafety;
+    return {
+      official: ((window.OFFICIAL_TOKENS || {}).koinos || []).map(t => t.id),
+      listed: id => !!(E && typeof E.allowListed === 'function' && E.allowListed(id)),
+      blocked: id => !!(SF && SF.BLOCKED && Object.prototype.hasOwnProperty.call(SF.BLOCKED, id)),
+      knownCode: id => CODE.get(id) === true,
+    };
+  };
+  const trust = id => trustOf(id, trustCtx());
+  // reads a token's code record from the chain (read-only); true only when it is exactly the known KoinCity code
+  async function codeKnown(id) {
+    const SF = window.AFPSafety, P = A().provider;
+    if (!isAddr(id) || !SF || !SF.knownCode || !P || typeof P.invokeGetContractMetadata !== 'function') return false;
+    try { const r = await P.invokeGetContractMetadata(id); return !!(r && r.value && SF.knownCode(r.value.hash)); } catch (e) { return false; }
+  }
+  // after a load: check the code of every token that is not official or listed, then show the result
+  async function checkCodes(my) {
+    const ids = new Set();
+    for (const r of S.stakes) { ids.add(r.stakeToken); ids.add(r.rewardToken); }
+    for (const r of S.locks) ids.add(r.token);
+    let changed = false;
+    for (const id of ids) {
+      if (!isAddr(id) || CODE.has(id) || trust(id) !== 'unchecked') continue;
+      const ok = await codeKnown(id);
+      if (my !== seq) return;
+      CODE.set(id, ok); changed = changed || ok;
+    }
+    if (changed) render();
+  }
+  const tokLine = (label, id) => `<span class="kcAddr">${label}: ${id ? esc(id) : '(no address given)'} · ${esc(TRUST_LABEL[trust(id)])}</span>`;
+  const warnLine = ids => ids.some(id => trust(id) === 'unchecked') ? '<span class="kcWarn">Not checked: this token\'s own code runs when you claim. Read the warning before you confirm.</span>' : '';
+
   let S = { who: null, stakes: [], locks: [], busy: false }, seq = 0;
   const fmt = (raw, dec) => { const x = units(raw, dec), [w, f = ''] = x.split('.'); return BigInt(w).toLocaleString() + (f ? '.' + f.slice(0, 6) : ''); };
 
@@ -143,13 +205,15 @@
     if (!S.stakes.length && !S.locks.length) { note.textContent = 'This wallet has no KoinCity stakes or locks.'; box.innerHTML = ''; return; }
     note.textContent = '';
     const off = S.busy ? ' disabled' : '';
+    // a blocked token never gets a button; the pool name and lock note are the creator's words, shown as such
+    const can = (kind, r) => !tokensFor(kind, r).some(id => trust(id) === 'blocked');
     const stakes = S.stakes.map((r, i) => `<div class="kcRow">
-      <div class="kcWhat"><b>${esc(r.title)}</b>${r.staked !== '0' ? `<span>Staked: ${esc(fmt(r.staked, r.stakeDec))} ${esc(r.stakeSym)}</span>` : ''}<span>Rewards: ${esc(fmt(r.rewards, r.rewardDec))} ${esc(r.rewardSym)}</span></div>
-      <div class="kcBtns">${r.rewards !== '0' ? `<button class="btn primary" type="button" data-kc="claim" data-i="${i}"${off}>Claim</button>` : ''}${r.staked !== '0' ? `<button class="btn" type="button" data-kc="unstake" data-i="${i}"${off}>Unstake</button>` : ''}</div>
+      <div class="kcWhat"><b>KoinCity pool ${r.id}</b>${r.title ? `<span class="kcNote">Name set by its creator: “${esc(r.title)}”</span>` : ''}${r.staked !== '0' ? `<span>Staked: ${esc(fmt(r.staked, r.stakeDec))} ${esc(r.stakeSym)}</span>` : ''}<span>Rewards: ${esc(fmt(r.rewards, r.rewardDec))} ${esc(r.rewardSym)}</span>${tokLine('Staked token', r.stakeToken)}${tokLine('Rewards token', r.rewardToken)}<span class="kcAddr">Made by: ${r.creator ? esc(r.creator) : '?'}</span>${warnLine(tokensFor('unstake', r))}</div>
+      <div class="kcBtns">${r.rewards !== '0' && can('claim', r) ? `<button class="btn primary" type="button" data-kc="claim" data-i="${i}"${off}>Claim</button>` : ''}${r.staked !== '0' && can('unstake', r) ? `<button class="btn" type="button" data-kc="unstake" data-i="${i}"${off}>Unstake</button>` : ''}</div>
     </div>`).join('');
     const locks = S.locks.map((r, i) => `<div class="kcRow">
-      <div class="kcWhat"><b>${esc(r.what || 'Token lock')}</b><span>Locked: ${esc(fmt(r.amount, r.dec))} ${esc(r.sym)}</span><span>${r.ready ? 'Ready to claim' : 'Unlocks ' + esc(day(r.end))}</span></div>
-      <div class="kcBtns">${r.ready ? `<button class="btn primary" type="button" data-kc="release" data-i="${i}"${off}>Claim</button>` : ''}</div>
+      <div class="kcWhat"><b>Token lock ${r.id}</b><span>Locked: ${esc(fmt(r.amount, r.dec))} ${esc(r.sym)}</span><span>${r.ready ? 'Ready to claim' : 'Unlocks ' + esc(day(r.end))}</span>${tokLine('Token', r.token)}<span class="kcAddr">Made by: ${r.creator ? esc(r.creator) : '?'}</span>${r.what ? `<span class="kcNote">Note from its creator (not from A Few Pools): “${esc(r.what)}”</span>` : ''}${warnLine([r.token])}</div>
+      <div class="kcBtns">${r.ready && can('release', r) ? `<button class="btn primary" type="button" data-kc="release" data-i="${i}"${off}>Claim</button>` : ''}</div>
     </div>`).join('');
     box.innerHTML = (stakes ? `<h3>Stakes</h3>${stakes}` : '') + (locks ? `<h3>Locks</h3>${locks}` : '');
   }
@@ -163,6 +227,7 @@
       const [stakes, locks] = await Promise.all([loadStakes(who), loadLocks(who)]);
       if (my !== seq) return;
       Object.assign(S, { stakes, locks, loading: false, err: false });
+      checkCodes(my).catch(e => console.warn('koincity', e));
     } catch (e) {
       console.warn('koincity', e);
       if (my !== seq) return;
@@ -174,14 +239,26 @@
   async function act(kind, row) {
     const who = A().wallet;
     const c = callArgs(kind, row, who);
+    const ids = tokensFor(kind, row);
+    const before = new Map(ids.map(id => [id, trust(id)]));
+    if ([...before.values()].includes('blocked')) throw new Error('This token is on our blocked list. Nothing was sent.');
+    const pool = 'KoinCity pool ' + row.id;
     const lines = kind === 'claim'
-      ? { title: 'Claim rewards', rows: [['Pool', row.title], ['You get', fmt(row.rewards, row.rewardDec) + ' ' + row.rewardSym], ['To', A().short(who)]] }
+      ? { title: 'Claim rewards', rows: [['Pool', pool], ['You get', fmt(row.rewards, row.rewardDec) + ' ' + row.rewardSym], ['Rewards token', (row.rewardToken || '?') + ' (' + TRUST_LABEL[before.get(row.rewardToken)] + ')'], ['Pool made by', row.creator || '?'], ['To', A().short(who)]] }
       : kind === 'unstake'
-        ? { title: 'Unstake everything', rows: [['Pool', row.title], ['You get back', fmt(row.staked, row.stakeDec) + ' ' + row.stakeSym], ['To', A().short(who)]], warn: row.ended ? '' : 'This pool is still paying rewards. Once you unstake, you stop earning them.' }
-        : { title: 'Claim locked tokens', rows: [['Lock', row.what || 'Token lock'], ['You get', fmt(row.amount, row.dec) + ' ' + row.sym], ['To', A().short(who)]] };
-    const ok = await A().review({ title: lines.title, warn: lines.warn, intro: 'This calls KoinCity\'s own contract. The tokens go back to your connected wallet. It uses a little mana, which recharges.', rows: lines.rows });
+        ? { title: 'Unstake everything', rows: [['Pool', pool], ['You get back', fmt(row.staked, row.stakeDec) + ' ' + row.stakeSym], ['Staked token', (row.stakeToken || '?') + ' (' + TRUST_LABEL[before.get(row.stakeToken)] + ')'], ['Rewards token', (row.rewardToken || '?') + ' (' + TRUST_LABEL[before.get(row.rewardToken)] + ')'], ['Pool made by', row.creator || '?'], ['To', A().short(who)]], warn: row.ended ? '' : 'This pool is still paying rewards. Once you unstake, you stop earning them.' }
+        : { title: 'Claim locked tokens', rows: [['Lock', 'Token lock ' + row.id], ['You get', fmt(row.amount, row.dec) + ' ' + row.sym], ['Token', (row.token || '?') + ' (' + TRUST_LABEL[before.get(row.token)] + ')'], ['Lock made by', row.creator || '?'], ['To', A().short(who)]] };
+    const warns = ids.filter(id => before.get(id) === 'unchecked').map(warnFor);
+    const warn = [...warns, lines.warn].filter(Boolean).join(' ');
+    const ok = await A().review({ title: lines.title, warn, intro: 'This calls KoinCity\'s own contract. The tokens go back to your connected wallet. It uses a little mana, which recharges.', rows: lines.rows });
     if (!ok) return;
     if (A().wallet !== who) throw new Error('You switched wallets while the review box was open. Nothing was sent. Check the list and try again.');
+    // checked at the last moment: a token trusted only for its code is read again now, so a code swap during the
+    // review is caught before the wallet opens (this narrows the gap; a swap while the wallet popup is open can't be seen)
+    for (const id of ids) {
+      if (before.get(id) !== 'code') continue;
+      if (!(await codeKnown(id))) { CODE.set(id, false); render(); throw new Error('The code of token ' + id + ' changed while the review box was open, so nothing was sent. Read the warning on the list before you try again.'); }
+    }
     const k = c.contract === STAKING ? kc().staking : kc().lock;
     const { operation } = await k.functions[c.method](c.args, { onlyOperation: true });
     S.busy = true; render();
