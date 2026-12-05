@@ -231,25 +231,6 @@
     return { steps: done, out: x, costUsd, gasUnits, ethTx, koinosTx, minutes };
   }
 
-  // ---------- plain-language steps ----------
-  const venueWords = h => (h.p.venue === 'Uniswap' ? `Uniswap ${esc(h.p.name || '')}` : `${h.p.venue} ${esc(h.p.sa || '')}/${esc(h.p.sb || '')} pool${h.p.venue === 'A Few Pools' ? ` (${fmt(h.p.fee * 100)}% fee)` : ''}`);
-  const symOfId = (chain, id) => { const a = ASSETS.find(x => x.chain === chain && x.id === id); if (a) return a.sym; const p = M.pools[chain].find(q => q.a === id || q.b === id); return p ? (p.a === id ? p.sa : p.sb) || id.slice(0, 6) : id.slice(0, 6); };
-  function stepWords(st, i, gasUsd) {
-    const f = A[st.from], t = A[st.to];
-    if (st.kind === 'swap') {
-      const via = st.hops.length > 1 ? ` (through ${st.hops.map(h => symOfId(st.chain, h.to)).slice(0, -1).join(' and ')})` : '';
-      const pools = st.hops.map(venueWords).join(', then ');
-      if (st.chain === 'koinos') {
-        return `<b>Swap on Koinos.</b> On the <a href="./">Pools page</a>, swap <b>${fmt(st.in)} ${f.sym}</b> for about <b>${fmt(st.out)} ${t.sym}</b>${via}. Best pools right now: ${pools}.${st.aggFee ? ` Includes the 0.1% A Few Pools aggregator fee (${fmt(st.aggFee)} ${f.sym}) because the best route here doesn't use an A Few Pools pool.` : ''} Network cost: free (uses mana from your KOIN).`;
-      }
-      return `<b>Swap on Ethereum.</b> On <a href="https://app.uniswap.org" target="_blank" rel="noopener">Uniswap</a>, swap <b>${fmt(st.in)} ${f.sym}</b> for about <b>${fmt(st.out)} ${t.sym}</b>${via}. Best pools right now: ${pools}. Uniswap shows the exact amount; check that its route uses the same pools.${t.sym === 'vKOIN' || f.sym === 'vKOIN' ? ` Use vKOIN's real address only: <code>${E.vKOIN}</code>.` : ''} Network cost about ${usd(gasUsd.swap(f))}.`;
-    }
-    const fromEth = f.chain === 'ethereum';
-    return `<b>Bridge to ${CHAIN[t.chain]}.</b> On <a href="https://vortexbridge.io" target="_blank" rel="noopener">vortexbridge.io</a>, connect ${fromEth ? 'MetaMask (Ethereum) and Kondor (Koinos)' : 'Kondor (Koinos) and MetaMask (Ethereum)'}, and bridge <b>${fmt(st.in)} ${f.sym}</b> from ${CHAIN[f.chain]} to ${CHAIN[t.chain]}. You receive the same amount as <b>${t.sym}</b> (Vortex charges no bridge fee). `
-      + (fromEth ? `Sending costs about ${usd(gasUsd.bridgeIn(f))} on Ethereum. After about 15 minutes the bridge signs it; then press <b>Redeem</b> to claim on Koinos (free, uses a little mana).`
-        : `Sending from Koinos is free. After about 3 minutes the bridge signs it; then press <b>Redeem</b> to claim on Ethereum (about ${usd(gasUsd.redeem)} network cost, paid in ETH).`);
-  }
-
   // ---------- page: Buy or Sell a bridgeable token (KOIN, ETH, USDT, USDC), how much, and which network ----------
   function solveForOutput(steps, target, startKey) {
     // smallest input whose result (after Ethereum costs, in end-token terms) reaches the target
@@ -448,7 +429,6 @@
   // what each asset is worth at market, to compare "value for your dollar" across tokens. vUSDT/vUSDC/vETH/vKOIN
   // bridge 1:1 to USDT/USDC/ETH/KOIN, so each is valued as its twin.
   const refUsd = k => { const sym = A[k].sym.replace(/^v(?=(USDT|USDC|ETH|KOIN)$)/, ''); return sym === 'KOIN' ? M.price['k:KOIN'] : sym === 'ETH' ? M.ethUsd : (M.price['e:' + sym] || 1); };
-  const baseSym = k => A[k].sym.replace(/^v(?=(USDT|USDC|ETH)$)/, '');
   async function cashRoutes(amt, target) {
     const gasUsd = units => units * M.gasGwei * 1e-9 * M.ethUsd;
     const list = [];
