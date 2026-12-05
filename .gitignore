@@ -4,3 +4,21 @@
 
 # CI rehearsal key files (throwaway test keys; never commit)
 contracts/pool/ci-*.json
+
+# Backstop for the whole repo (the bot and contract folders have their own lists too):
+# keys, wallet files and secrets must never be committed, wherever they land
+*.key
+.env
+.env.*
+.dev.vars
+bot/config.json
+bot/data/
+bot/backups/
+node_modules/
+
+# Editor and OS junk
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*~
