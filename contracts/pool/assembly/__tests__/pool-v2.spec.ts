@@ -29,8 +29,10 @@ function auth(account: Uint8Array): void {
   MockVM.setAuthorities(a);
 }
 function at(ms: u64): void { MockVM.setHeadInfo(new chain.head_info(null, ms, 1)); }
+// AB-043: an upload transaction is paid by the owner wallet unless a test says otherwise
+function paidByOwner(tx: protocol.transaction): protocol.transaction { const h = new protocol.transaction_header(); h.payer = OWNER; tx.header = h; return tx; }
 function signedBy(sig: u8[]): void {
-  const tx = new protocol.transaction(bytes(TXID));
+  const tx = paidByOwner(new protocol.transaction(bytes(TXID)));
   tx.signatures.push(bytes(sig));
   MockVM.setTransaction(tx);
 }
