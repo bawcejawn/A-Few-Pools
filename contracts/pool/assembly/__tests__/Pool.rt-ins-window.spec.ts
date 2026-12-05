@@ -1,6 +1,4 @@
-// Red-team INSIDER (fix-check, commit b8b3564). Place at contracts/pool/assembly/__tests__/audit-bot/Pool.rt-ins-window.spec.ts
-// Run: cd contracts/pool && npx asp --config as-pect.config.js --as-config asconfig.test.json --no-logo assembly/__tests__/audit-bot/Pool.rt-ins-window.spec.ts
-// (the package "test" glob is not recursive, so give the path explicitly)
+// Red-team INSIDER (audit of commit b8b3564, where it failed; kept as a regression test since the AB-043 fix).
 //
 // Abuse 1 (window stays open): the owner announces, the contract key uploads (authorize says yes). Nothing in
 // authorize() consumes the announcement (Pool.ts:650-655), so for the rest of the 24 h the contract key ALONE can

@@ -130,8 +130,8 @@ const deployJs = (...args) => deployJsWith(KEYFILE, ...args);
   check('the owner wallet paid: the pool spent none of its own mana (AB-023)', String(await provider.getAccountRc(contract)) === contractRc);
   r = await deployJs('upgrade', contract, D.rpc, '--yes');
   check('running upgrade a second time does nothing', r.code === 0 && /already runs this build/.test(r.out));
-  check('the re-upload under the new code used the announcement up (AB-043: one announcement, one upload)', !Number(((await P(NEW_ABI, owner).functions.get_upgrade()).result || {}).announced_at || 0));
-  // owner panel: Cancel upgrade (still pressed after every upload: harmless when the window is already closed)
+  check('v3 authorized the v4 upload and left the window open (it predates AB-043): "Cancel upgrade" right after is required', !!Number(((await P(NEW_ABI, owner).functions.get_upgrade()).result || {}).announced_at || 0));
+  // owner panel: Cancel upgrade (required here: the old code that approved this upload does not close the window)
   await send(owner, [[P(NEW_ABI, owner).functions.cancel_upgrade, {}]]);
   check('cancel closes the window', !Number((await upgradeInfo()).announced_at || 0));
   const poolAfter = (await P(NEW_ABI, owner).functions.get_pool({ token_a: A, token_b: B })).result;

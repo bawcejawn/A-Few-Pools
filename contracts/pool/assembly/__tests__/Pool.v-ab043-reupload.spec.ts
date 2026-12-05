@@ -2,7 +2,7 @@
 // announcement is in its window and the contract key signed; nothing in authorize clears announced_at, so a second (and
 // third) upload in the same window is approved by the contract key ALONE. With the delay ON the window is 7 days.
 // Asserts the SAFE behaviour (one upload per announcement): FAILS while the gap exists.
-// Place at: contracts/pool/assembly/__tests__/audit-bot/Pool.v-ab043-reupload.spec.ts
+// (from the audit of b8b3564, where it failed; kept as a regression test since the AB-043 fix)
 import { Pool } from "../Pool";
 import { pool } from "../proto/pool";
 import { Base58, MockVM, authority, chain, protocol } from "@koinos/sdk-as";
@@ -23,7 +23,7 @@ function auth(account: Uint8Array): void {
 function at(ms: u64): void { MockVM.setHeadInfo(new chain.head_info(null, ms, 1)); }
 // (repo note: since the AB-043 fix a legitimate upload is paid by the owner wallet, so the fixture sets that payer;
 // the second upload is refused even when the owner pays: the announcement is used up)
-function signedByContractKeyOnly(): void {
+function ownerPaidUpload(): void {
   const tx = new protocol.transaction(bytes(TXID));
   const h = new protocol.transaction_header(); h.payer = OWNER; tx.header = h;
   tx.signatures.push(bytes(SIG_CONTRACT));
@@ -45,12 +45,13 @@ describe("AB-043 verify: one announcement, many uploads", () => {
     p.initialize(new pool.initialize_arguments(OWNER));
     auth(OWNER);
     p.announce_upgrade();
-    signedByContractKeyOnly();
+    ownerPaidUpload();
     expect(p.authorize(upload()).value).toBe(true, "fixture: the legitimate upload is approved");
     MockVM.commitTransaction();
     at(T0 + 20 * HOUR); // the owner has not pressed Cancel yet
-    signedByContractKeyOnly();
+    ownerPaidUpload();
     expect(p.authorize(upload()).value).toBe(false, "a second upload by the contract key alone must need a new announcement");
+    expect(p.get_upgrade().announced_at).toBe(0, "the first upload used the announcement up");
   });
 
   it("v-ab043-b: delay on: window is 7 days; a second upload 6 days after the first is refused", () => {
@@ -62,11 +63,11 @@ describe("AB-043 verify: one announcement, many uploads", () => {
     auth(OWNER);
     p.announce_upgrade();
     at(T0 + 49 * HOUR);
-    signedByContractKeyOnly();
+    ownerPaidUpload();
     expect(p.authorize(upload()).value).toBe(true, "fixture: first upload inside the delayed window");
     MockVM.commitTransaction();
     at(T0 + 49 * HOUR + 6 * 24 * HOUR);
-    signedByContractKeyOnly();
+    ownerPaidUpload();
     expect(p.authorize(upload()).value).toBe(false, "a second upload days later by the contract key alone must be refused");
   });
 });

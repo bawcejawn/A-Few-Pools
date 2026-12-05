@@ -43,7 +43,8 @@ Owner-created constant-product (x·y=k) pools with a per-pool fee the owner can 
 - Upload gate (audit round 3, AB-043): an upload must be **paid by the owner wallet** (so the owner's own signature
   covers the exact code and permission flags) and signed by the contract key, and **one announcement allows one
   upload**: the upload closes the window itself. The v3 code that authorizes the v4 upload does not do this yet, so
-  press "Cancel upgrade" right after the v4 upload.
+  press "Cancel upgrade" right after the v4 upload. From v4 on, an upload emits `pool.upgrade_event` (cancelled), so
+  the bot's upgrade alert sends "announcement cancelled" together with "CODE CHANGED" for the same upload.
 - Upgrade steps: the same runbook as v3 (`node deploy.js preflight`, owner panel "Announce upgrade",
   `node deploy.js upgrade <contract> https://api.koinos.io --yes`, owner panel "Send prepared upgrade", `confirm`,
   `lockout-test`, then "Cancel upgrade"). The owner panel only accepts this exact build (its fingerprint is pinned in

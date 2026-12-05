@@ -125,6 +125,7 @@ async function main() {
   check('v2 (delay off): announce_upgrade opens the gate at once, for 24 hours', u.allowed_from === u.announced_at && BigInt(u.allowed_until || 0) - BigInt(u.announced_at || 0) === 24n * 3600000n, u);
   // AB-043 (audit round 3): the upload must be paid by the owner wallet AND signed by the contract key, and one
   // announcement allows one upload (the gate uses it up on a real chain, which the mock VM can't show)
+  // (all three permission flags on, as deploy.js uploads it on mainnet; the contract key never pays after this point)
   const reupload = async (payer, signers) => {
     const op = (await reup.deploy({ abi: JSON.stringify(V2_ABI), authorizesCallContract: true, authorizesTransactionApplication: true, authorizesUploadContract: true, onlyOperation: true })).operation;
     const tx = new Transaction({ provider, signer: signers[0], options: { payer: payer.address, rcLimit: await rcOf(payer) } });
