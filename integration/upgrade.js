@@ -123,15 +123,29 @@ async function main() {
   await send(owner, [[pv(owner).functions.announce_upgrade, {}]]);
   let u = (await pv(owner).functions.get_upgrade()).result || {};
   check('v2 (delay off): announce_upgrade opens the gate at once, for 24 hours', u.allowed_from === u.announced_at && BigInt(u.allowed_until || 0) - BigInt(u.announced_at || 0) === 24n * 3600000n, u);
+  // AB-043 (audit round 3): the upload must be paid by the owner wallet AND signed by the contract key, and one
+  // announcement allows one upload (the gate uses it up on a real chain, which the mock VM can't show)
+  // (all three permission flags on, as deploy.js uploads it on mainnet; the contract key never pays after this point)
+  const reupload = async (payer, signers) => {
+    const op = (await reup.deploy({ abi: JSON.stringify(V2_ABI), authorizesCallContract: true, authorizesTransactionApplication: true, authorizesUploadContract: true, onlyOperation: true })).operation;
+    const tx = new Transaction({ provider, signer: signers[0], options: { payer: payer.address, rcLimit: await rcOf(payer) } });
+    await tx.pushOperation(op);
+    await tx.prepare();
+    for (const s of signers) await s.signTransaction(tx.transaction);
+    const r = await provider.sendTransaction(tx.transaction, true);
+    await r.transaction.wait('byBlock', 60000);
+    if (r.receipt && r.receipt.reverted) throw new Error('reverted');
+  };
+  const announcedAt = async () => BigInt(((await pv(owner).functions.get_upgrade()).result || {}).announced_at || 0);
+  await expectFail('v2 (delay off): inside the window, an upload paid by another wallet (with the contract key) is refused (AB-043)', () => reupload(stranger, [stranger, key]));
+  await expectFail('v2 (delay off): inside the window, an upload paid by the owner but not signed by the contract key is refused (AB-043)', () => reupload(owner, [owner]));
   let reupOk = false;
-  try {
-    const d = await reup.deploy({ abi: JSON.stringify(V2_ABI), authorizesCallContract: true, authorizesTransactionApplication: false, authorizesUploadContract: true, rcLimit: await rcOf(key) });
-    await d.transaction.wait('byBlock', 60000);
-    reupOk = !(d.receipt && d.receipt.reverted) && (await stillV2());
-  } catch (e) { console.log('info: re-upload error', String(e.message || e).slice(0, 140)); }
-  check('v2 (delay off): after the announcement, the contract key can upload (v2 re-uploaded, the gate is not stuck)', reupOk);
+  try { await reupload(owner, [owner, key]); reupOk = await stillV2(); } catch (e) { console.log('info: re-upload error', String(e.message || e).slice(0, 140)); }
+  check('v2 (delay off): after the announcement, the owner-paid upload signed by the contract key goes through (the gate is not stuck)', reupOk);
+  check('v2: the upload used the announcement up (AB-043: the write in authorize persists on a real chain)', (await announcedAt()) === 0n);
+  await expectFail('v2: a second upload with the same announcement is refused (AB-043)', () => reupload(owner, [owner, key]));
   await send(owner, [[pv(owner).functions.cancel_upgrade, {}]]);
-  check('v2: cancel_upgrade clears the announcement after the upload', !BigInt(((await pv(owner).functions.get_upgrade()).result || {}).announced_at || 0));
+  check('v2: cancel_upgrade still works after the upload', (await announcedAt()) === 0n);
   await expectFail('v2: a stranger cannot announce an upgrade', () => send(stranger, [[pv(stranger).functions.announce_upgrade, {}]]));
 
   // fee controls: the owner can raise or lower fee (max 3%) and owner cut (max 20% of the fee), nobody else

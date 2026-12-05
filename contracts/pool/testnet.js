@@ -11,7 +11,7 @@
 //   node testnet.js checks        the v2 safety checklist (refusals, pause, fee changes and caps, exact-output swap,
 //                                 price oracle, payouts, no stuck lock)
 //   node testnet.js announce      owner announces an upgrade (delay off: uploads open at once, for 24 hours)
-//   node testnet.js reupload      inside the open window: uploads v2 again; proves future upgrades still work
+//   node testnet.js reupload      inside the open window: the owner pays, the contract key signs, v2 is uploaded again; proves future upgrades still work
 //   node testnet.js cancel        owner cancels the announcement (always do this after an upload)
 //   node testnet.js delay-on      TESTNET rehearsal of the one-way switch: turns the 48-hour delay on for good,
 //                                 then proves an upload right after an announcement is refused
@@ -116,13 +116,13 @@ const keys = () => {
 // "a stranger is refused" checks would be meaningless with the owner's signature on them.
 let PAYER = null, PAID = [];
 const payerOf = s => (PAYER && PAID.includes(s.address) ? PAYER : s);
-const payFor = s => (payerOf(s) !== s ? { payer: PAYER.address, beforeSend: async tx => { await PAYER.signTransaction(tx); } } : {});
+const payFor = (s, by = payerOf(s)) => (by !== s ? { payer: by.address, beforeSend: async tx => { await by.signTransaction(tx); } } : {});
 const state = () => (fs.existsSync(STATE) ? JSON.parse(fs.readFileSync(STATE, 'utf8')) : {});
 const save = s => { const u = state().uploads || []; if (u.length > (s.uploads || []).length) s.uploads = u; fs.writeFileSync(STATE, JSON.stringify(s, null, 2)); };
 const ask = q => new Promise(r => { const rl = readline.createInterface({ input: process.stdin, output: process.stdout }); rl.question(q + ' Type yes to continue: ', a => { rl.close(); r(a.trim().toLowerCase() === 'yes'); }); });
 async function confirm(what) { console.log('\n' + what); if (process.env.TESTNET_CI_YES === '1' && LOCAL(RPC)) return; if (!(await ask(PRACTICE ? `\nThis sends MAINNET transactions from the practice keys only (${RPC}). Mana is used, not spent.` : `\nThis sends testnet transactions (${RPC}).`))) { console.log('Stopped. Nothing was sent.'); process.exit(0); } }
 
-const rcOf = async s => String(Math.floor(Number(await provider.getAccountRc(payerOf(s).address)) * 0.9));
+const rcOf = async (s, by = payerOf(s)) => String(Math.floor(Number(await provider.getAccountRc(by.address)) * 0.9));
 // what an upload of this many bytes needs in mana, from the node's live resource prices (null if the node does not say)
 async function uploadCost(bytes) {
   try {
@@ -133,8 +133,8 @@ async function uploadCost(bytes) {
   } catch (e) { return null; }
 }
 const NO_MANA = 'NOT ENOUGH MANA';
-async function manaGuard(s, bytes, label) {
-  const p = payerOf(s), need = await uploadCost(bytes); if (need === null) return;
+async function manaGuard(s, bytes, label, by) {
+  const p = by || payerOf(s), need = await uploadCost(bytes); if (need === null) return;
   const have = BigInt(await provider.getAccountRc(p.address)), want = need + need / 4n;
   if (have < want) throw new Error(`${NO_MANA} for "${label}": ${p.address} has ${fmt(have)} mana, this needs about ${fmt(want)}.\nSend about ${fmt(want - have + E8)} more ${SYM} to ${p.address} (or wait for its mana to recharge), then run this step again. Nothing was sent.`);
 }
@@ -156,12 +156,14 @@ async function send(s, ops, label) {
   }
 }
 async function deploy(s, bytecode, abi, flags, label) {
-  if (!flags.expectRefusal) await manaGuard(s, bytecode.length, label);
-  const p = payerOf(s), before = BigInt(await provider.getAccountRc(p.address));
+  // flags.payer: who pays (and co-signs). Since AB-043 a pool upgrade must be paid by the owner and signed by the contract key.
+  const p = flags.payer || payerOf(s);
+  if (!flags.expectRefusal) await manaGuard(s, bytecode.length, label, p);
+  const before = BigInt(await provider.getAccountRc(p.address));
   for (let i = 1; ; i++) {
     try {
       const c = new Contract({ id: s.address, abi, provider, signer: s, bytecode });
-      const d = await c.deploy({ abi: JSON.stringify(abi), authorizesCallContract: !!flags.call, authorizesTransactionApplication: false, authorizesUploadContract: !!flags.upload, rcLimit: await rcOf(s), ...payFor(s) });
+      const d = await c.deploy({ abi: JSON.stringify(abi), authorizesCallContract: !!flags.call, authorizesTransactionApplication: false, authorizesUploadContract: !!flags.upload, rcLimit: await rcOf(s, p), ...payFor(s, p) });
       await d.transaction.wait('byBlock', 120000);
       const used = BigInt((d.receipt && d.receipt.rc_used) || 0), est = await uploadCost(bytecode.length);
       console.log(`  sent: ${label}  (tx ${d.transaction.id})\n        mana used ${fmt(used)} (had ${fmt(before)})${est ? ` (estimate was ${fmt(est)})` : ''}`);
@@ -219,7 +221,7 @@ const steps = {
     }
     console.log('Testnet-only keys saved in testnet-keys.json (never use them on mainnet).\n');
     for (const n of Object.keys(k)) console.log(`${n.padEnd(9)} ${a(n)}`);
-    console.log(`\nIn the Koinos Discord, channel #faucet, send this a few times (100 tKOIN each; about 600 tKOIN is enough):\n  !faucet ${a('owner')}\nThen run: node testnet.js check`);
+    console.log(`\nIn the Koinos Discord, channel #faucet, send this a few times (100 tKOIN each; about 700 tKOIN is enough):\n  !faucet ${a('owner')}\nThen run: node testnet.js check`);
   },
   async check() {
     await connect(); const K = keys(), koin = await koinAddr();
@@ -251,10 +253,10 @@ const steps = {
       await send(K.owner, [[tok(koin, K.owner).functions.transfer, { from: K.owner.address, to: K.trader.address, value: (PRACTICE_TRADER * E8).toString() }]], 'trader funded');
       console.log('\nDone. Next: node testnet.js setup'); return;
     } const K = keys(), koin = await koinAddr();
-    const have = await bal(koin, K.owner.address), want = { contract: 400n, token: 100n, trader: 20n };
-    const need = Object.values(want).reduce((a, b) => a + b, 0n) * E8 + 20n * E8;
+    const have = await bal(koin, K.owner.address), want = { contract: 250n, token: 100n, trader: 20n };
+    const need = Object.values(want).reduce((a, b) => a + b, 0n) * E8 + 220n * E8; // the owner keeps ~220 for its own steps and the owner-paid re-upload (AB-043)
     if (have < need) throw new Error(`The owner key has ${fmt(have)} tKOIN; it needs about ${fmt(need)}. Ask the faucet a few more times, then run fund again.`);
-    await confirm(`Owner sends 400 tKOIN to the contract key, 100 to the token key and 20 to the trader (mana for their steps).`);
+    await confirm(`Owner sends 250 tKOIN to the contract key, 100 to the token key and 20 to the trader (mana for their steps). The owner keeps the rest: it pays for the later re-upload.`);
     await send(K.owner, Object.entries(want).map(([n, v]) => [tok(koin, K.owner).functions.transfer, { from: K.owner.address, to: K[n].address, value: (v * E8).toString() }]), 'funding');
     console.log('\nDone. Next: node testnet.js setup');
   },
@@ -341,7 +343,7 @@ const steps = {
     await refused('a transfer of pool tokens signed with the contract key is REFUSED (AB-005 fixed)', () => send(K.contract, [[tok(B, K.contract).functions.transfer, { from: K.contract.address, to: K.trader.address, value: '1' }]]));
     check('pool tokens unchanged after that', (await bal(B, K.contract.address)) === x);
     check('the 48-hour upgrade delay starts OFF', !((await pv(K.owner).functions.get_upgrade_delay()).result || {}).value);
-    await refused('an upload with no announcement is REFUSED, even signed by the contract key', async () => { await deploy(K.contract, V2_WASM, V2_ABI, { call: true, upload: true, expectRefusal: true }, 'upload'); });
+    await refused('an upload with no announcement is REFUSED, even signed by the contract key', async () => { await deploy(K.contract, V2_WASM, V2_ABI, { call: true, upload: true, expectRefusal: true, payer: K.owner }, 'upload'); });
     const feesNow = async () => { const r = (await pv(K.owner).functions.get_pool({ token_a: A, token_b: B })).result; return `${r.fee_bps || 0}/${r.owner_share_bps || 0}`; };
     const setFees = (s, fee_bps, owner_share_bps) => send(s, [[pv(s).functions.set_pool_fees, { token_a: A, token_b: B, fee_bps, owner_share_bps }]]);
     await setFees(K.owner, 300, 2000);
@@ -386,7 +388,7 @@ const steps = {
     const when = t => new Date(Number(t)).toLocaleString();
     if (on) {
       check('the 48-hour delay is recorded', BigInt(u.allowed_from || 0) - BigInt(u.announced_at || 0) === 48n * 3600000n);
-      await refused('an upload right after the announcement is REFUSED (delay on)', async () => { await deploy(K.contract, V2_WASM, V2_ABI, { call: true, upload: true, expectRefusal: true }, 'upload'); });
+      await refused('an upload right after the announcement is REFUSED (delay on)', async () => { await deploy(K.contract, V2_WASM, V2_ABI, { call: true, upload: true, expectRefusal: true, payer: K.owner }, 'upload'); });
     } else {
       check('no waiting while the delay is off; the window is 24 hours', u.allowed_from === u.announced_at && BigInt(u.allowed_until || 0) - BigInt(u.announced_at || 0) === 24n * 3600000n);
     }
@@ -398,9 +400,11 @@ const steps = {
     if (!u.allowed_from) throw new Error('No upgrade is announced. Run: node testnet.js announce');
     if (Date.now() < Number(u.allowed_from)) throw new Error(`Too early: uploads open at ${new Date(Number(u.allowed_from)).toLocaleString()}.`);
     await confirm('Uploads v2 again (same code) inside the open window, then checks the pool still works.');
-    await deploy(K.contract, V2_WASM, V2_ABI, { call: true, upload: true }, 'v2 re-uploaded inside the window');
+    // AB-043: the upload is paid by the owner key and signed by the contract key; it uses the announcement up
+    await deploy(K.contract, V2_WASM, V2_ABI, { call: true, upload: true, payer: K.owner }, 'v2 re-uploaded inside the window');
     const m = await meta(K.contract.address);
-    check('inside the window, an upload signed by the contract key goes through', m.known ? (m.hash === sha(V2_WASM) && m.call && m.upload) : await stillV2());
+    check('inside the window, an upload paid by the owner and signed by the contract key goes through', m.known ? (m.hash === sha(V2_WASM) && m.call && m.upload) : await stillV2());
+    check('the upload used the announcement up (a second upload needs a new announcement)', !BigInt(((await P(V2_ABI, K.owner).functions.get_upgrade()).result || {}).announced_at || 0));
     const { a: A, b: B } = st.pool; const x = await bal(A, K.trader.address);
     await send(K.trader, [
       [tok(B, K.trader).functions.approve, { owner: K.trader.address, spender: K.contract.address, value: (10n * E8).toString() }],
@@ -430,7 +434,7 @@ const steps = {
     await send(K.owner, [[pv(K.owner).functions.announce_upgrade, {}]], 'announce_upgrade');
     const u = (await pv(K.owner).functions.get_upgrade()).result || {};
     check('the announcement now records the 48-hour wait', BigInt(u.allowed_from || 0) - BigInt(u.announced_at || 0) === 48n * 3600000n);
-    await refused('an upload right after the announcement is now REFUSED', async () => { await deploy(K.contract, V2_WASM, V2_ABI, { call: true, upload: true, expectRefusal: true }, 'upload'); });
+    await refused('an upload right after the announcement is now REFUSED', async () => { await deploy(K.contract, V2_WASM, V2_ABI, { call: true, upload: true, expectRefusal: true, payer: K.owner }, 'upload'); });
     await send(K.owner, [[pv(K.owner).functions.cancel_upgrade, {}]], 'cancel_upgrade');
     const { a: A, b: B } = state().pool;
     await send(K.owner, [[pv(K.owner).functions.set_pool_fees, { token_a: A, token_b: B, fee_bps: 200, owner_share_bps: 1500 }]], 'set_pool_fees 2% / 15%');
