@@ -42,13 +42,17 @@
     u.hash = 'trade';
     return u.href;
   }
-  // US dollar value of one token, from a KoinPrice.read() result; null when unknown (VHP, UP and others)
+  const MIN_POOL_USD = 100; // a KOIN/token pool holding less than this (both sides, in $) gives no estimate
+  // US dollar value of one token, from a KoinPrice.read() result; null when unknown.
+  // kp.rates (KoinPrice.koinRates()) prices tokens with only a KOIN pool (VHP, UP, RLE, KOINDX) through KOIN.
   function usdOf(tok, kp) {
     if (!tok) return null;
     if (tok.sym === 'vUSDT' || tok.sym === 'vUSDC') return 1;
     if (!kp) return null;
     if (tok.sym === 'KOIN') return kp.price > 0 ? kp.price : null;
     if (tok.sym === 'vETH') return kp.ethUsd > 0 ? kp.ethUsd : null;
+    const r = kp.rates && kp.rates[tok.id];
+    if (r && kp.price > 0 && !kp.thin && r.koin > 0 && 2 * r.koinSide * kp.price >= MIN_POOL_USD) return r.koin * kp.price;
     return null;
   }
   // rough amount out: value in dollars, before price impact and fees. null when a price is missing or thin.
@@ -149,7 +153,11 @@
   render();
 
   async function prices() {
-    try { KP = (g.KoinPrice && await g.KoinPrice.read((m, p) => rpc(m, p))) || false; } catch (e) { KP = false; }
+    try {
+      const call = (m, p) => rpc(m, p);
+      const [kp, rates] = await Promise.all([g.KoinPrice.read(call), g.KoinPrice.koinRates ? g.KoinPrice.koinRates(call).catch(() => ({})) : {}]);
+      KP = kp ? Object.assign(kp, { rates }) : false;
+    } catch (e) { KP = false; }
     render();
   }
   prices();

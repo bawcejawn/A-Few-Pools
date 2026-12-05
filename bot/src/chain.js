@@ -17,6 +17,10 @@ const tokenName = addr => (addr === ADDR.KOIN ? 'koin' : addr === ADDR.VHP ? 'vh
 const GUARD_ABI = require(path.join(__dirname, '../guard/bot-guard-abi.json'));
 const { discover: discoverPools } = require('./pool-discovery');
 const POOL_ABI = require(path.join(__dirname, '../../contracts/pool/build/pool-abi.json'));
+// the Baskets contract's ABI: read-only use in the upgrade watch (get_upgrade, baskets.upgrade_event); AB-047.
+// A copy inside the bot folder (a test keeps it equal to contracts/baskets/build/baskets-abi.json): the installed
+// update-bot.bat copies only the bot folder and three named files, so a file elsewhere would be missing on the PC
+const BASKETS_ABI = require('./baskets-abi.json');
 // our own pools are addressed as "own:<poolContract>:<tokenA>:<tokenB>" (tokens as contract addresses)
 const isOwn = id => typeof id === 'string' && id.startsWith('own:');
 const ownParts = id => { const [, c, a, b] = id.split(':'); return { c, a, b }; };
@@ -223,8 +227,11 @@ function makeChain(rpcUrls, verifyUrls = []) {
     },
     // ---- pool upgrade watch (read-only) ----
     // the announced upgrade (get_upgrade) plus the contract's code hash and permission flags
-    async upgradeState(contract, publicUrls = ['https://api.koinos.io', 'https://api.koinosblocks.com']) {
-      const { result: u } = await poolC(contract).functions.get_upgrade();
+    // kind 'baskets': the Baskets contract (its get_upgrade has no allowed_from: an upload is allowed at once)
+    async upgradeState(contract, publicUrls = ['https://api.koinos.io', 'https://api.koinosblocks.com'], kind = 'pool') {
+      const c = kind === 'baskets' ? new Contract({ id: contract, abi: BASKETS_ABI, provider }) : poolC(contract);
+      const { result: u0 } = await c.functions.get_upgrade();
+      const u = kind === 'baskets' && u0 ? { ...u0, allowed_from: u0.announced_at } : u0;
       let meta = null;
       const pub = this._pub || (this._pub = resilient(new Provider(publicUrls), 2));
       for (const prov of [provider, pub]) {
@@ -245,7 +252,7 @@ function makeChain(rpcUrls, verifyUrls = []) {
     // ends now). Not irreversible on purpose: an alert should be early (a forked-out one only means a false alarm).
     async upgradeEvents(contract, seq, historyUrls = ['https://api.koinos.io', 'https://api.koinosblocks.com']) {
       const hist = this._uhist || (this._uhist = resilient(new Provider(historyUrls), 2));
-      const pc = poolC(contract);
+      const pc = poolC(contract), bc = new Contract({ id: contract, abi: BASKETS_ABI, provider });
       if (seq == null) {
         const r = await hist.call('account_history.get_account_history', { address: contract, limit: 1, ascending: false, irreversible: false });
         const v = ((r && r.values) || [])[0];
@@ -263,8 +270,8 @@ function makeChain(rpcUrls, verifyUrls = []) {
             if (o.upload_contract && o.upload_contract.contract_id === contract && !t.receipt.reverted) events.push({ name: 'upload_contract', tx: t.transaction.id, seq: Number(v.seq_num || 0), args: {} });
           }
           for (const e of (t.receipt.events || [])) {
-            if (e.source !== contract || !/^pool\.(upgrade_event|upgrade_delay_event)$/.test(e.name)) continue;
-            let args = {}; try { args = (await pc.decodeEvent(e)).args || {}; } catch (err) {}
+            if (e.source !== contract || !/^(pool\.(upgrade_event|upgrade_delay_event)|baskets\.upgrade_event)$/.test(e.name)) continue;
+            let args = {}; try { args = (await (e.name.startsWith('baskets.') ? bc : pc).decodeEvent(e)).args || {}; } catch (err) {}
             events.push({ name: e.name, tx: t.transaction && t.transaction.id, seq: Number(v.seq_num || 0), args });
           }
         }

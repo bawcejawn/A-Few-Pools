@@ -18,6 +18,9 @@ const VETH = '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG', VUSDT = '12VoHz41a4HtfiyhTWbg9
 // joins (and again every CODE_RECHECK_MS at scans), and read again right before every loop trade that uses it:
 // unreadable or changed code means it is left out (fail closed). loops.codeTokens: false turns this off.
 const RLE = '1Ee4FLRyLWEhmhGZzwiRe82yXtJmq5J7yJ';
+// the live pool and Baskets contracts (js/pools-config.js CFG.contract and CFG.baskets; a test checks they match).
+// Used only by the read-only upgrade watch when config.json has no pool address (AB-047)
+const LIVE_POOL = '17JXKTCKbhAemkUnU7414frEXBj2X6DebR', LIVE_BASKETS = '175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch';
 const KNOWN_CODE = Object.freeze(['ad3776a10baeca82b244292daef4217fc09071e1faa920838f1d979c9ea223dc']);
 const CODE_RECHECK_MS = 30 * 60e3, CODE_SCAN_MAX = 120;
 const SYMS = { [VETH]: 'vETH', [VUSDT]: 'vUSDT', [VUSDC]: 'vUSDC', '17t977jJZ7DYKPQsjqtStbpvmde1DditXW': 'UP', [RLE]: 'RLE', koin: 'KOIN', vhp: 'VHP' };
@@ -970,9 +973,15 @@ class Bot {
       this.logEvery('fees-setup', 24 * 3600e3, 'Auto-claim is off: in the owner panel, set the fee collector and fee destination to the bot address.');
       return null;
     }
-    const pools = (await this.chain.ownFees(op.contract, await this.ownPairs())).filter(p => p.feesA > 0n || p.feesB > 0n);
+    // AB-050: a pool whose claim the chain refused on its own (e.g. a token froze the pool contract) is parked for a
+    // day, so it cannot block the claims of every other pool
+    const pk = p => p.tokenA + '/' + p.tokenB;
+    this.feeParked = this.feeParked || {};
+    const ownPairs = await this.ownPairs();
+    const readFees = async () => (await this.chain.ownFees(op.contract, ownPairs)).filter(p => (p.feesA > 0n || p.feesB > 0n) && !(this.feeParked[pk(p)] > Date.now()));
+    let pools = await readFees();
     if (!pools.length) return null;
-    const usd = pools.reduce((a, p) => a + usdOf(p.tokenA, p.feesA) + usdOf(p.tokenB, p.feesB), 0);
+    let usd = pools.reduce((a, p) => a + usdOf(p.tokenA, p.feesA) + usdOf(p.tokenB, p.feesB), 0);
     // the weekly claim counts from the last claim, or from the first time the bot saw auto-claim on
     // (not from 1970, which made the very first check claim a few cents)
     if (!this.lastClaim) {
@@ -984,10 +993,45 @@ class Bot {
     if (usd < (f.claimUsd ?? 1) && !weekly) return null;
     const ops = [];
     for (const p of pools) ops.push(await this.chain.claimOp(op.contract, p.tokenA, p.tokenB, this.address));
-    const tx = await this.sign(ops, BIG_TX_MANA);
+    let tx;
+    try { tx = await this.sign(ops, BIG_TX_MANA); }
+    catch (e) {
+      if (pools.length < 2 || /^paused/.test(e.message)) throw e;
+      // one batch refused: claim pool by pool. Fees are read again first, so nothing is booked twice if the
+      // batch did go through after all.
+      this.log(`fee claim batch refused (${String(e.message).slice(0, 120)}); claiming pool by pool`);
+      const done = [], ids = [], refused = [];
+      for (const p of await readFees()) {
+        // the split sends extra transactions: stop when the mana kept back for VHP would be touched
+        if (done.length + refused.length && this.vhpManaReserve(await this.wallet()) > 0n && this.manaHeld(await this.wallet(), 'Fee claims')) break;
+        try {
+          const t = await this.sign([await this.chain.claimOp(op.contract, p.tokenA, p.tokenB, this.address)], BIG_TX_MANA);
+          done.push(p); ids.push(t.id);
+        } catch (e1) {
+          if (/^paused/.test(e1.message)) break;
+          refused.push(p);
+          this.log(`fee claim refused for pool ${p.tokenA.slice(0, 6)}/${p.tokenB.slice(0, 6)} (${String(e1.message).slice(0, 120)})`);
+        }
+      }
+      // a pool is parked only when another pool's claim went through in the same split: then the node works and
+      // the refusal is that pool's own (a node or network problem refuses every claim, and parks nothing)
+      if (done.length) {
+        for (const p of refused) {
+          this.feeParked[pk(p)] = Date.now() + 24 * 3600e3;
+          this.log(`pool ${p.tokenA.slice(0, 6)}/${p.tokenB.slice(0, 6)}: fee claim skipped for 24 hours`);
+          // the error text is not emailed: a token can choose its own revert text, and alerts may be published
+          await this.notifier.send('alert', 'fee-claim-parked:' + pk(p), 'Owner fees of one pool could not be claimed',
+            `The chain refused the owner-fee claim of pool ${p.tokenA} / ${p.tokenB}, while the other pools' claims went through. Often a token in that pool has frozen or blocked transfers (the bot log has the error). The bot skips that pool for 24 hours and keeps claiming the others.`, 24 * 3600e3).catch(() => {});
+        }
+      }
+      if (!done.length) throw e;
+      pools = done;
+      usd = pools.reduce((a, p) => a + usdOf(p.tokenA, p.feesA) + usdOf(p.tokenB, p.feesB), 0);
+      tx = { id: ids[0], txs: ids };
+    }
     this.lastClaim = Date.now();
     try { fs.writeFileSync(path.join(this.dataDir, 'fees.json'), JSON.stringify({ lastClaim: this.lastClaim })); } catch (e) {}
-    this.record({ kind: 'fee-claim', usd: +usd.toFixed(2), pools: pools.length, tx: tx.id });
+    this.record({ kind: 'fee-claim', usd: +usd.toFixed(2), pools: pools.length, tx: tx.id, ...(tx.txs && tx.txs.length > 1 ? { txs: tx.txs } : {}) });
     for (const p of pools) {
       this.addEarned((p.tokenA === ADDR.KOIN ? p.feesA : 0n) + (p.tokenB === ADDR.KOIN ? p.feesB : 0n), 'fees');
       // the other fee tokens are remembered per token: only these amounts are ever reinvested
@@ -999,50 +1043,64 @@ class Bot {
     return { usd, pools: pools.length };
   }
 
-  // ---- Pool upgrade watch (AB-005) ----
-  // Every few minutes (also while paused, and in paper mode: it only reads) the bot checks the pool contract for
-  // anything that could change its code: a new or cancelled upgrade announcement (get_upgrade), a
-  // pool.upgrade_event / pool.upgrade_delay_event in the contract's history (catches an announce and cancel that
-  // both happen between two checks), and a new code hash or permission flags. Each change emails the owner once.
-  // The very first check emails "upgrade watch is on" with the current hash, so the owner sees the alert works.
-  upgradeFile() { return path.join(this.dataDir, 'upgrade-watch.json'); }
+  // ---- Upgrade watch (AB-005; AB-047: also Baskets, every code change, never off for lack of config) ----
+  // Every few minutes (also while paused, and in paper mode: it only reads) the bot checks the pool contract and the
+  // Baskets contract for anything that could change their code: a new or closed upgrade announcement (get_upgrade),
+  // an upgrade event in the contract's history (catches an announce and cancel that both happen between two checks),
+  // an upload in its history, and a new code hash or permission flags. Each change emails the owner once; a change
+  // back to code seen before is a new change and emails again (AB-047: keyed by old -> new and the time it was seen).
+  // The very first check of each contract emails "upgrade watch is on" with its current hash, so the owner sees it works.
+  upgradeFile(t) { return path.join(this.dataDir, t && t.kind === 'baskets' ? 'upgrade-watch-baskets.json' : 'upgrade-watch.json'); }
+  // what is watched: the pool (config, else the live pool) and the live Baskets contract. Read-only, so a default
+  // address can't move money; the watch is never silently off because config.json lacks an address (AB-047)
+  upgradeTargets() {
+    return [{ kind: 'pool', name: 'pool', Name: 'Pool', contract: (this.cfg.ownPools || {}).contract || LIVE_POOL },
+      { kind: 'baskets', name: 'Baskets', Name: 'Baskets', contract: LIVE_BASKETS }];
+  }
   // one timed run: never two at once; a watch that can't check (or can't email) for an hour says so by email
   async upgradeTick() {
     if (this.upgradeBusy) return;
     this.upgradeBusy = true;
     if (this.upgradeOkAt == null) this.upgradeOkAt = Date.now();
-    try { await this.upgradeWatch(); this.upgradeOkAt = Date.now(); }
-    catch (e) {
+    try {
+      const errs = [];
+      for (const t of this.upgradeTargets()) { try { await this.upgradeWatch(t); } catch (e) { errs.push(`${t.Name}: ${e.message}`); } }
+      if (errs.length) throw new Error(errs.join('\n'));
+      this.upgradeOkAt = Date.now();
+    } catch (e) {
       this.logEvery('upgrade-watch', 3600e3, 'upgrade watch check failed (will retry): ' + e.message);
-      if (Date.now() - this.upgradeOkAt > 3600e3) await this.notifier.send('alert', 'upgrade-watch-broken', 'Pool upgrade watch is NOT working', `The bot could not check the pool contract for upgrades, or could not email you about one, for over an hour (last error: ${String(e.message).slice(0, 200)}). Check the bot window and its internet connection.`, 6 * 3600e3).catch(() => {});
+      if (Date.now() - this.upgradeOkAt > 3600e3) await this.notifier.send('alert', 'upgrade-watch-broken', /^Pool:/m.test(e.message) || !/Baskets:/.test(e.message) ? 'Pool upgrade watch is NOT working' : 'Baskets upgrade watch is NOT working', `The bot could not check the pool or Baskets contract for upgrades, or could not email you about one, for over an hour (last error: ${String(e.message).slice(0, 200)}). Check the bot window and its internet connection.`, 6 * 3600e3).catch(() => {});
     } finally { this.upgradeBusy = false; }
   }
-  async upgradeWatch() {
+  async upgradeWatch(t = this.upgradeTargets()[0]) {
     const c = this.cfg.upgradeWatch || {};
-    const contract = (this.cfg.ownPools || {}).contract;
+    const { contract, name: n, Name: N } = t;
     if (c.enabled === false || !this.chain.upgradeState) return;
-    if (!contract) { this.logEvery('upgrade-nocontract', 24 * 3600e3, 'upgrade watch is OFF: ownPools.contract is empty in config.json'); return; }
-    let s = null; try { s = JSON.parse(fs.readFileSync(this.upgradeFile(), 'utf8')); } catch (e) {}
+    if (t.kind === 'pool' && !(this.cfg.ownPools || {}).contract) this.logEvery('upgrade-nocontract', 24 * 3600e3, `ownPools.contract is empty in config.json: the upgrade watch checks the live pool ${contract}`);
+    let s = null; try { s = JSON.parse(fs.readFileSync(this.upgradeFile(t), 'utf8')); } catch (e) {}
     if (!s || typeof s !== 'object' || s.contract !== contract) s = { contract };
     const when = ms => { const n = Number(ms); return n > 0 ? new Date(n).toLocaleString('en-US', { timeZone: c.timeZone || 'America/New_York', dateStyle: 'medium', timeStyle: 'short' }) + ` (${new Date(n).toISOString()})` : '-'; };
-    const st = await this.chain.upgradeState(contract);
+    const st = await this.chain.upgradeState(contract, undefined, t.kind);
     const alerts = [];
     const panel = 'https://afewpools.com/#pools';
     if (!s.started) {
-      alerts.push({ key: 'start', title: 'Pool upgrade watch is ON',
-        body: `The bot now checks pool contract \`${contract}\` every ${c.everyMin ?? 5} minutes and emails you about any upgrade announcement, cancellation, or code change.\n\n` +
+      alerts.push({ key: 'start', title: `${N} upgrade watch is ON`,
+        body: `The bot now checks ${n} contract \`${contract}\` every ${c.everyMin ?? 5} minutes and emails you about any upgrade announcement, cancellation, or code change.\n\n` +
           `Code hash now: \`${st.hash || 'unknown'}\`\nPermissions: ${st.flags || 'unknown'}\n` +
           (st.announcedAt !== '0' ? `\n**An upgrade is announced right now** (at ${when(st.announcedAt)}; upload allowed ${when(st.allowedFrom)} to ${when(st.allowedUntil)}). If that wasn't you, cancel it in the Owner panel: ${panel}` : 'No upgrade is announced.') });
     } else {
       if (st.announcedAt !== s.announcedAt) {
-        if (st.announcedAt !== '0') alerts.push({ key: 'ann:' + st.announcedAt, title: 'ALERT: pool upgrade ANNOUNCED',
-          body: `An upgrade of pool contract \`${contract}\` was announced at ${when(st.announcedAt)}. New code can be uploaded from ${when(st.allowedFrom)} until ${when(st.allowedUntil)}.\n\n**If you did not do this, cancel it now** in the Owner panel (${panel}) and keep the contract key offline.` });
-        else alerts.push({ key: 'cancel:' + s.announcedAt, title: 'Pool upgrade announcement cancelled', body: `The upgrade announcement of pool contract \`${contract}\` (made ${when(s.announcedAt)}) is now cancelled.` });
+        if (st.announcedAt !== '0') alerts.push({ key: 'ann:' + st.announcedAt, title: `ALERT: ${n} upgrade ANNOUNCED`,
+          body: `An upgrade of ${n} contract \`${contract}\` was announced at ${when(st.announcedAt)}. New code can be uploaded from ${when(st.allowedFrom)} until ${when(st.allowedUntil)}.\n\n**If you did not do this, cancel it now** in the Owner panel (${panel}) and keep the contract key offline.` });
+        else alerts.push({ key: 'cancel:' + s.announcedAt, title: t.kind === 'baskets' ? 'Baskets upgrade window closed' : 'Pool upgrade announcement cancelled',
+          body: t.kind === 'baskets' ? `The upgrade window of Baskets contract \`${contract}\` (announced ${when(s.announcedAt)}) is now closed: cancelled, used by an upload, or the owner role moved. Any upload shows as a code change.`
+            : `The upgrade announcement of pool contract \`${contract}\` (made ${when(s.announcedAt)}) is now cancelled.` });
       }
-      if (st.hash && s.hash && st.hash !== s.hash) alerts.push({ key: 'hash:' + st.hash, title: 'ALERT: pool contract CODE CHANGED',
-        body: `The code of pool contract \`${contract}\` changed.\n\nOld hash: \`${s.hash}\`\nNew hash: \`${st.hash}\`\nPermissions: ${st.flags}\n\n**If you did not upload this, stop using the pool and check it now.**` });
-      else if (st.flags && s.flags && st.flags !== s.flags) alerts.push({ key: 'flags:' + st.flags, title: 'ALERT: pool contract permissions changed',
-        body: `The permission flags of pool contract \`${contract}\` changed.\n\nBefore: ${s.flags}\nNow: ${st.flags}` });
+      // keyed by old -> new and the time: a change back to code seen before (A -> B -> A -> B) emails every time (AB-047)
+      if (st.hash && s.hash && st.hash !== s.hash) alerts.push({ key: `hash:${s.hash}>${st.hash}@${Date.now()}`, title: `ALERT: ${n} contract CODE CHANGED`,
+        body: `The code of ${n} contract \`${contract}\` changed.\n\nOld hash: \`${s.hash}\`\nNew hash: \`${st.hash}\`\nPermissions: ${st.flags}\n\n**If you did not upload this, stop using the ${n} and check it now.**` });
+      else if (st.flags && s.flags && st.flags !== s.flags) alerts.push({ key: `flags:${s.flags}>${st.flags}@${Date.now()}`, title: `ALERT: ${n} contract permissions changed`,
+        body: `The permission flags of ${n} contract \`${contract}\` changed.\n\nBefore: ${s.flags}\nNow: ${st.flags}` });
     }
     // events in the contract's history since the last check
     const h = await this.chain.upgradeEvents(contract, s.seq ?? null);
@@ -1052,14 +1110,15 @@ class Bot {
       if (s.seen.includes(key)) continue;
       s.seen.push(key);
       const a = e.args || {};
-      if (e.name === 'upload_contract') alerts.push({ key, title: 'ALERT: new code UPLOADED to the pool contract', body: `Transaction ${e.tx} uploaded new code to pool contract \`${contract}\`.\n\n**If you did not do this, stop using the pool and check it now.**` });
+      if (e.name === 'upload_contract') alerts.push({ key, title: `ALERT: new code UPLOADED to the ${n} contract`, body: `Transaction ${e.tx} uploaded new code to ${n} contract \`${contract}\`.\n\n**If you did not do this, stop using the ${n} and check it now.**` });
       else if (e.name === 'pool.upgrade_delay_event') alerts.push({ key, title: 'Pool upgrade delay switched ON', body: `The 48-hour upgrade delay of pool contract \`${contract}\` is now on (transaction ${e.tx}).` });
-      else if (a.cancelled) {
+      // Baskets: an upgrade event with announced_at 0 closes the window (cancel, an upload used it up, or a handover)
+      else if (a.cancelled || (e.name === 'baskets.upgrade_event' && !Number(a.announced_at || 0))) {
         // the same cancel seen in get_upgrade this check already has its email (one cancel = one email). The
         // contract's cancel event carries no announced_at (always 0), so it is keyed by its transaction.
         if (alerts.some(x => String(x.key).startsWith('cancel:'))) continue;
-        alerts.push({ key, title: 'Pool upgrade announcement cancelled (on chain)', body: `Transaction ${e.tx} cancelled the upgrade announcement of pool contract \`${contract}\`.` });
-      } else alerts.push({ key: a.announced_at ? 'ann:' + String(a.announced_at) : key, title: 'ALERT: pool upgrade ANNOUNCED (on chain)', body: `Transaction ${e.tx} announced an upgrade of pool contract \`${contract}\` at ${when(a.announced_at)}; upload allowed ${when(a.allowed_from)} to ${when(a.allowed_until)}.\n\n**If you did not do this, cancel it now** in the Owner panel (${panel}).` });
+        alerts.push({ key, title: t.kind === 'baskets' ? 'Baskets upgrade window closed (on chain)' : 'Pool upgrade announcement cancelled (on chain)', body: t.kind === 'baskets' ? `Transaction ${e.tx} closed the upgrade window of Baskets contract \`${contract}\`.` : `Transaction ${e.tx} cancelled the upgrade announcement of pool contract \`${contract}\`.` });
+      } else alerts.push({ key: a.announced_at ? 'ann:' + String(a.announced_at) : key, title: `ALERT: ${n} upgrade ANNOUNCED (on chain)`, body: `Transaction ${e.tx} announced an upgrade of ${n} contract \`${contract}\` at ${when(a.announced_at)}; upload allowed ${when(a.allowed_from || a.announced_at)} to ${when(a.allowed_until)}.\n\n**If you did not do this, cancel it now** in the Owner panel (${panel}).` });
     }
     // every alert waits in `pending` (saved) until its email is really sent, so a GitHub hiccup never loses one;
     // the same announcement seen both ways (state and event) has one key, so it is one email
@@ -1071,7 +1130,7 @@ class Bot {
       this.record({ kind: 'upgrade-watch', title: al.title, contract });
     }
     Object.assign(s, { started: true, announcedAt: st.announcedAt, hash: st.hash || s.hash || '', flags: st.flags || s.flags || '', seq: h.next ?? s.seq ?? null, checkedAt: Date.now() });
-    const save = () => fs.writeFileSync(this.upgradeFile(), JSON.stringify(s)); // a failed save is an error (never a silent resend loop)
+    const save = () => fs.writeFileSync(this.upgradeFile(t), JSON.stringify(s)); // a failed save is an error (never a silent resend loop)
     save();
     const left = [];
     for (const al of s.pending) {
@@ -1082,7 +1141,7 @@ class Bot {
     s.pending = left; s.seen = s.seen.slice(-100);
     save();
     if (left.length) throw new Error(`${left.length} upgrade alert email(s) not sent yet; retrying every check`);
-    if (!st.hash) throw new Error('could not read the pool contract code hash from any node');
+    if (!st.hash) throw new Error(`could not read the ${n} contract code hash from any node`);
     return alerts.length;
   }
 
@@ -1112,8 +1171,18 @@ class Bot {
   aggTrusted(id, listed) {
     return id === ADDR.KOIN || id === ADDR.VHP || listed.has(id) || (this.cfg.loops.allowTokens || []).includes(id);
   }
-  // tokens whose fees are kept as they are, never sold (default: UP, which the bot loops through)
-  aggKeep() { const k = (this.cfg.aggFees || {}).keepTokens; return new Set(Array.isArray(k) ? k : [ADDR_UP]); }
+  // tokens whose fees are kept as they are, never sold. UP is ALWAYS kept (owner rule: never sell UP, AB-048), whatever
+  // keepTokens says; a known symbol (UP, vETH, RLE...) is read as its address; anything else is ignored with a log line
+  aggKeep() {
+    const k = (this.cfg.aggFees || {}).keepTokens, out = new Set([ADDR_UP]);
+    for (const x of Array.isArray(k) ? k : []) {
+      const s = String(x || '').trim();
+      const id = /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(s) ? s : Object.keys(SYMS).find(a => /^1/.test(a) && SYMS[a].toLowerCase() === s.toLowerCase());
+      if (id) out.add(id);
+      else this.logEvery('keep-bad', 24 * 3600e3, 'aggFees.keepTokens has an entry that is not a token address or a known symbol, so it is ignored (UP is always kept)');
+    }
+    return out;
+  }
   // Piles let go under the old rule (worth under the minimum for a day) are booked again ONCE so they are sold when
   // worth the minimum. Only amounts the ledger says were such fees, each capped at what the wallet holds now. A token
   // already rebooked (an `agg-rebook` ledger line) is never booked again, even if agg-fees.json is lost; a pile that

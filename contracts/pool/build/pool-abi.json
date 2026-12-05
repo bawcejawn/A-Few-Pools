@@ -156,7 +156,7 @@
     "authorize": {
       "argument": "authority.authorize_arguments",
       "return": "authority.authorize_result",
-      "description": "Who may act for this contract's own address (uploaded with authorizes_call_contract and authorizes_upload_contract on). - contract_call: only this contract's own code (it pays out swaps, withdrawals and fee claims). A transfer signed with the contract key, or started by any other contract, is refused. - upload_contract: the contract key's signature AND an owner announcement: within 24 hours of it while the upgrade delay is off; 48 hours to 9 days after it once the owner has switched the delay on. - anything else: refused.",
+      "description": "Who may act for this contract's own address (uploaded with authorizes_call_contract and authorizes_upload_contract on). - contract_call: only this contract's own code (it pays out swaps, withdrawals and fee claims). A transfer signed with the contract key, or started by any other contract, is refused. - upload_contract: the contract key's signature AND an owner announcement: within 24 hours of it while the upgrade delay is off; 48 hours to 9 days after it once the owner has switched the delay on. The owner wallet must pay for the upload, and one announcement allows one upload (AB-043). - anything else: refused.",
       "entry_point": 1244511632,
       "read_only": false,
       "entry-point": "0x4a2dbd90",
