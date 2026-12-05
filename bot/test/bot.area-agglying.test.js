@@ -133,14 +133,15 @@ test('ab046: not final yet / node error: the scan stops at that transaction and 
 
 test('ab046: chain.confirmedTx reads the transaction, its block receipt and the irreversible height from the own node', async () => {
   const calls = [];
-  let lib = 100;
+  let lib = 100, mainId = '0xb1';
   const srv = http.createServer((req, res) => {
     let body = ''; req.on('data', d => { body += d; }); req.on('end', () => {
       const { method, params, id } = JSON.parse(body); calls.push(method);
       let result = {};
       if (method === 'transaction_store.get_transactions_by_id') result = params.transaction_ids[0] === '0xgood' ? { transactions: [{ transaction: { id: '0xgood' }, containing_blocks: ['0xb1'] }] } : {};
       if (method === 'block_store.get_blocks_by_id') result = { block_items: [{ block_id: '0xb1', block_height: '90', receipt: { transaction_receipts: [{ id: '0xother' }, { id: '0xgood', payer: USER, events: [] }] } }] };
-      if (method === 'chain.get_head_info') result = { last_irreversible_block: String(lib) };
+      if (method === 'chain.get_head_info') result = { last_irreversible_block: String(lib), head_topology: { id: '0xhead', height: '120' } };
+      if (method === 'block_store.get_blocks_by_height') result = { block_items: [{ block_id: mainId, block_height: params.ancestor_start_height }] };
       res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ jsonrpc: '2.0', id, result }));
     });
   });
@@ -154,6 +155,8 @@ test('ab046: chain.confirmedTx reads the transaction, its block receipt and the 
     assert.strictEqual((await c.confirmedTx('0xnope')).state, 'missing');
     lib = 80;
     assert.strictEqual((await c.confirmedTx('0xgood')).state, 'later', 'a block above the irreversible height waits');
+    lib = 100; mainId = '0xforkwinner';
+    assert.strictEqual((await c.confirmedTx('0xgood')).state, 'later', 'a block that is not on the main chain is not accepted');
     assert.ok(calls.includes('block_store.get_blocks_by_id'));
   } finally { srv.close(); }
 });
@@ -165,8 +168,51 @@ test('ab046: a node that cannot confirm for over a day emails the owner (once a 
   bot.notifier = { async send(k, key, title) { sent.push(title); return true; }, dailyDue() { return null; } };
   await bot.aggScan();
   assert.strictEqual(sent.length, 0, 'not at once');
-  bot._aggWaitSince = Date.now() - 25 * 3600e3;
+  bot.agg.wait.since = Date.now() - 25 * 3600e3;
   await bot.aggScan();
   assert.ok(sent.some(t => /not being booked/.test(t)));
   assert.strictEqual(bot.earned, 0n);
+});
+
+test('ab046: the confirmation never fails over to another rpc node (a public node can\'t answer for yours)', async () => {
+  const liar = http.createServer((req, res) => { let body = ''; req.on('data', d => { body += d; }); req.on('end', () => {
+    const { id } = JSON.parse(body); res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ jsonrpc: '2.0', id, result: { transactions: [{ transaction: { id: '0xfake' }, containing_blocks: ['0xb'] }], block_items: [{ block_id: '0xb', block_height: '1', receipt: { transaction_receipts: [{ id: '0xfake' }] } }], last_irreversible_block: '9', head_topology: { id: '0xh' } } }));
+  }); });
+  await new Promise(r => liar.listen(0, '127.0.0.1', r));
+  try {
+    const c = makeChain(['http://127.0.0.1:1', 'http://127.0.0.1:' + liar.address().port]); // own node down, then a public node
+    await assert.rejects(c.confirmedTx('0xfake'));
+  } finally { liar.close(); }
+});
+
+test('ab046: a public node repeating one real fee transaction books it once', async () => {
+  const t = realFee('0xreal', 5n * E8);
+  const hist = [0, 1, 2, 3].map(i => ({ seq_num: String(i), trx: t }));
+  const { bot } = botWith(hist, async () => ({ state: 'ok', trx: t }));
+  await bot.aggScan();
+  assert.strictEqual(bot.earned, 5n * E8);
+});
+
+test('ab046: a transaction your node lacks waits 6 hours (node catching up), then is skipped; a stuck one is skipped after 3 days', async () => {
+  const t0 = realFee('0x01', 1n * E8), t1 = realFee('0x02', 2n * E8);
+  let has = false;
+  const { bot } = botWith([{ seq_num: '0', trx: t0 }, { seq_num: '1', trx: t1 }], async id => (id === '0x01' ? (has ? { state: 'ok', trx: t0 } : { state: 'missing' }) : { state: 'ok', trx: t1 }));
+  await bot.aggScan();
+  assert.strictEqual(bot.earned, 0n, 'waits; nothing after it is booked yet');
+  has = true; await bot.aggScan();
+  assert.strictEqual(bot.earned, 3n * E8, 'the node caught up: both booked');
+  const f0 = realFee('0x03', 1n * E8), f1 = realFee('0x04', 2n * E8);
+  const b2 = botWith([{ seq_num: '0', trx: f0 }, { seq_num: '1', trx: f1 }], async id => (id === '0x03' ? { state: 'missing' } : { state: 'ok', trx: f1 })).bot;
+  await b2.aggScan();
+  b2.agg.wait.since = Date.now() - 7 * 3600e3;
+  await b2.aggScan();
+  assert.strictEqual(b2.earned, 2n * E8, 'after 6 hours the missing one is skipped and the next fee is booked');
+  const g0 = realFee('0x05', 1n * E8), g1 = realFee('0x06', 2n * E8);
+  const b3 = botWith([{ seq_num: '0', trx: g0 }, { seq_num: '1', trx: g1 }], async id => (id === '0x05' ? { state: 'later' } : { state: 'ok', trx: g1 })).bot;
+  await b3.aggScan();
+  b3.agg.wait.since = Date.now() - 2 * 864e5; await b3.aggScan();
+  assert.strictEqual(b3.earned, 0n, 'still waiting after 2 days');
+  b3.agg.wait.since = Date.now() - 4 * 864e5; await b3.aggScan();
+  assert.strictEqual(b3.earned, 2n * E8, 'skipped after 3 days');
 });

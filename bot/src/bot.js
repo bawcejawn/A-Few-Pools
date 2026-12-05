@@ -1102,6 +1102,7 @@ class Bot {
     a.small = a.small || {}; // token -> when its waiting amount was first seen worth less than the conversion minimum
     a.unpriced = a.unpriced || {}; // token -> since when it has had no price (no route, or none left in the wallet)
     a.kept = a.kept || {}; // token -> fees in a kept token (aggFees.keepTokens): never sold
+    a.booked = Array.isArray(a.booked) ? a.booked : []; // ids of the last fee transactions booked (AB-046: never twice)
     return a;
   }
   saveAgg() { try { fs.writeFileSync(this.aggFile(), JSON.stringify(this._agg)); } catch (e) {} }
@@ -1236,18 +1237,30 @@ class Bot {
         if ((await this.aggFeesOf(trx, me, swapIds, listed)).length) {
           const id = trx.transaction.id;
           let c = null;
-          try { c = typeof this.chain.confirmedTx === 'function' ? await this.chain.confirmedTx(id) : null; } catch (e) { c = { state: 'later', err: e.message }; }
-          if (!c || c.state === 'missing') {
-            this.logEvery('agg-unconfirmed:' + id, 24 * 3600e3, `aggregator fee: transaction ${id} is in the public history but your node does not have it, so it is not booked`);
+          if (a.booked.includes(id)) { c = { state: 'dup' }; trx = null; }
+          else {
+            try { c = typeof this.chain.confirmedTx === 'function' ? await this.chain.confirmedTx(id) : null; } catch (e) { c = { state: 'later', err: e.message }; }
+            if (c && c.state === 'ok' && !(c.trx && c.trx.transaction && c.trx.transaction.id === id)) c = { state: 'missing' };
+          }
+          // a transaction your node lacks may only mean the node is catching up: it waits like 'later' for 6 hours
+          // first. Anything still not confirmed after 3 days is skipped (never booked), so one transaction can't
+          // hold up every later fee for ever.
+          const w = a.wait && a.wait.id === id ? a.wait : { id, since: Date.now() };
+          const age = Date.now() - w.since;
+          if (c && c.state === 'dup') { /* already booked: a repeated history entry books nothing */ }
+          else if (c && c.state === 'ok') { trx = c.trx; a.wait = null; }
+          else if ((!c || c.state === 'missing') ? age > 6 * 3600e3 : age > 3 * 864e5) {
+            this.log(`aggregator fee: transaction ${id} could not be confirmed by your node, so it is not booked`);
             this.record({ kind: 'agg-unconfirmed', tx: id });
-            trx = null;
-          } else if (c.state !== 'ok') {
-            this.logEvery('agg-wait', 3600e3, `aggregator fees: waiting for your node to confirm transaction ${id}${c.err ? ' (' + String(c.err).slice(0, 80) + ')' : ''}; will try again`);
-            this._aggWaitSince = this._aggWaitSince || Date.now();
-            if (Date.now() - this._aggWaitSince > 24 * 3600e3) await this.notifier.send('alert', 'agg-wait', 'Website swap fees are not being booked',
-              'For over a day your own node (the first "rpc" node in config.json) could not confirm a website swap fee transaction, so fee booking is waiting. Check that the node is running and synced; a standard Koinos node has the transaction and block store this needs. Nothing is lost: booking continues once the node answers.', 24 * 3600e3).catch(() => {});
+            trx = null; a.wait = null;
+          } else {
+            a.wait = w;
+            this.logEvery('agg-wait', 3600e3, `aggregator fees: waiting for your node to confirm transaction ${id}${c && c.err ? ' (' + String(c.err).slice(0, 80) + ')' : ''}; will try again`);
+            if (age > 24 * 3600e3) await this.notifier.send('alert', 'agg-wait', 'Website swap fees are not being booked',
+              'For over a day your own node (the first "rpc" node in config.json) could not confirm a website swap fee transaction, so fee booking is waiting. Check that the node is running and synced; a standard Koinos node has the transaction and block store this needs. After 3 days the bot skips that transaction (its tokens stay in the wallet, unbooked) and goes on.', 24 * 3600e3).catch(() => {});
             wait = true; break;
-          } else { trx = c.trx; this._aggWaitSince = 0; }
+          }
+          if (trx) { a.booked.push(id); if (a.booked.length > 5000) a.booked = a.booked.slice(-5000); }
         }
         a.seq = Number(v.seq_num) + 1;
         for (const fee of await this.aggFeesOf(trx, me, swapIds, listed)) {

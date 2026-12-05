@@ -163,25 +163,32 @@ function makeChain(rpcUrls, verifyUrls = []) {
       const r = await this._hist.call('account_history.get_account_history', params);
       return (r && r.values) || [];
     },
-    // AB-046: read one transaction and its receipt from the bot's own node ("rpc" in config.json), not from the
-    // public history nodes, so a lying history node can't make the bot book a fee that never arrived.
-    // { state: 'ok', trx } | { state: 'missing' } (this node has no such transaction) | { state: 'later' } (not in
-    // an irreversible block yet). A failed read throws: the caller tries again later.
+    // AB-046: read one transaction and its receipt from the bot's own node (the FIRST "rpc" node in config.json,
+    // with no fail-over to the other nodes), not from the public history nodes, so a lying history node can't make
+    // the bot book a fee that never arrived. The block must be final and on the main chain (the block at that
+    // height seen from the head is the same block).
+    // { state: 'ok', trx } | { state: 'missing' } (this node has no such transaction) | { state: 'later' } (not
+    // final yet, or no receipt). A failed read (node down, no transaction store) throws: the caller tries again later.
     async confirmedTx(id) {
-      const r = await provider.call('transaction_store.get_transactions_by_id', { transaction_ids: [id] });
+      const own = this._own || (this._own = new Provider([rpcUrls[0]]));
+      const r = await own.call('transaction_store.get_transactions_by_id', { transaction_ids: [id] });
       const t = r && Array.isArray(r.transactions) ? r.transactions.find(x => x && x.transaction && x.transaction.id === id) : null;
       if (!t) return { state: 'missing' };
       const blocks = t.containing_blocks || [];
       if (!blocks.length) return { state: 'later' };
       const [b, hi] = await Promise.all([
-        provider.call('block_store.get_blocks_by_id', { block_ids: blocks, return_block: false, return_receipt: true }),
-        provider.call('chain.get_head_info', {}),
+        own.call('block_store.get_blocks_by_id', { block_ids: blocks, return_block: false, return_receipt: true }),
+        own.call('chain.get_head_info', {}),
       ]);
       const lib = BigInt((hi && hi.last_irreversible_block) || 0);
+      const headId = hi && hi.head_topology && hi.head_topology.id;
       for (const it of (b && b.block_items) || []) {
         const rc = it && it.receipt && (it.receipt.transaction_receipts || []).find(x => x && x.id === id);
         if (!rc) continue;
-        if (BigInt(it.block_height || 0) > lib) return { state: 'later' };
+        if (!headId || BigInt(it.block_height || 0) > lib) return { state: 'later' };
+        const main = await own.call('block_store.get_blocks_by_height', { head_block_id: headId, ancestor_start_height: String(it.block_height), num_blocks: 1, return_block: false, return_receipt: false });
+        const m = main && main.block_items && main.block_items[0];
+        if (!m || m.block_id !== it.block_id) continue; // a block of a fork that lost
         return { state: 'ok', trx: { transaction: t.transaction, receipt: rc } };
       }
       return { state: 'later' };
