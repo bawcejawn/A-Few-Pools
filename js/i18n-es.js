@@ -314,6 +314,18 @@ window.AFP_I18N.es = {
     'Your activity': 'Tu actividad',
     'Trades made from this browser.': 'Operaciones hechas desde este navegador.',
     'When': 'Cuándo',
+
+    // ---- Bot page: recent trades (bot.html, js/dashboard.js) ----
+    'Recent trades': 'Operaciones recientes',
+    "The bot's last trades, read straight from the blockchain (newest first).": 'Las últimas operaciones del bot, leídas directamente de la blockchain (las más nuevas primero).',
+    '= bought and sold back, ending with at least what it started with (vUSDT and vUSDC count 1:1).': '= compró y vendió de vuelta, terminando con al menos lo que tenía al empezar (vUSDT y vUSDC cuentan 1:1).',
+    '= bought VHP for the producer.': '= compró VHP para el productor.',
+    'Today': 'Hoy',
+    'Yesterday': 'Ayer',
+    'Loop': 'Loop',
+    'VHP buy': 'Compra de VHP',
+    'Other trade': 'Otra operación',
+    'Every transaction in the Explorer': 'Todas las transacciones en el Explorador',
     'What': 'Qué',
     'Status': 'Estado',
     'Nothing yet.': 'Nada todavía.',
@@ -439,6 +451,7 @@ window.AFP_I18N.es = {
 
   // {0}, {1}: one word each (a number, symbol or name) that stays as it is
   patterns: [
+    ['{0} most recent trades. Times are in your time zone.', '{0} operaciones más recientes. Las horas están en tu zona horaria.'],
     ['Balance: {0} {1}', 'Saldo: {0} {1}'],
     ['Staked: {0} {1}', 'En stake: {0} {1}'],
     ['Rewards: {0} {1}', 'Recompensas: {0} {1}'],

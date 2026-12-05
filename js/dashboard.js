@@ -177,12 +177,20 @@
     catch (e) { $('tradesNote').textContent = 'Could not read the bot\'s trades from the chain right now; retrying in a minute.'; return; }
     const top = list.filter(x => x.t).slice(0, 25);
     if (!top.length) { el.innerHTML = ''; $('tradesNote').textContent = 'No trades in the bot\'s recent history.'; return; }
-    const when = t => new Date(t * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' });
-    el.innerHTML = '<thead><tr><th>When</th><th>Kind</th><th>Bot gained / spent</th></tr></thead><tbody>' + top.map(x => {
-      const d = T.describe(x.net);
-      return `<tr><td>${esc(when(x.t))}</td><td>${esc(T.kind(x.net))}</td><td class="${d.startsWith('+') && !d.includes('-') ? 'pos' : ''}">${esc(d)}</td></tr>`;
-    }).join('') + '</tbody>';
-    $('tradesNote').innerHTML = `${top.length} most recent trades. <a href="explorer.html?a=${encodeURIComponent(T.BOT)}">Every transaction in the Explorer</a>.`;
+    // grouped by the reader's own day ("Today · Sat, Dec 5"), each trade with its time and a coloured tag (Loop / VHP buy)
+    const tr = s => (window.AFP_t ? window.AFP_t(s) : s), lang = window.AFP_LANG === 'es' ? 'es' : 'en';
+    let html = '', day = null;
+    for (const x of top) {
+      const w = T.when(x.t, { lang }), k = T.tag(T.kind(x.net)), d = T.describe(x.net);
+      if (w.key !== day) {
+        day = w.key;
+        html += `<div class="tDay">${w.rel ? `<b>${esc(tr(w.rel))}</b> · ` : ''}${esc(w.day)}</div>`;
+      }
+      html += `<div class="tRow t-${k.cls}"><span class="tTime">${esc(w.time)}</span><span class="tTag t-${k.cls}">${esc(tr(k.text))}</span>`
+        + `<span class="tAmt${d.startsWith('+') && !d.includes('-') ? ' pos' : ''}">${esc(d)}</span></div>`;
+    }
+    el.innerHTML = html;
+    $('tradesNote').innerHTML = `${top.length} most recent trades. Times are in your time zone. <a href="explorer.html?a=${encodeURIComponent(T.BOT)}">Every transaction in the Explorer</a>.`;
   }
   async function refresh() {
     await renderLive();
