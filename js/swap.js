@@ -52,12 +52,41 @@
   // KoinDX's token list is requested as soon as this script loads, alongside KoinDX's pool list (not after it)
   const TOKLIST = (async () => (await (await fetch('https://tokens.koindx.com/mainnet.json')).json()).tokens || [])();
   TOKLIST.catch(() => {});
+  // KoinDX's token list is third-party data: it may ADD tokens, never change the decimals or symbol of the site's own
+  // tokens (js/pools-config.js) or the official list (js/official-tokens.js), because decimals turn the typed amount
+  // into the signed amount (audit round 3, AB-044). Its other entries need whole-number decimals 0-18, and the swap
+  // still reads a token's decimals from its own contract before it is used to pay or receive (sureDec below).
   async function loadTokens() {
-    for (const t of Object.values(A().T)) addTok({ id: t.id, sym: t.sym, name: t.name || t.sym, dec: t.dec, listed: true });
+    const own = new Set();
+    for (const t of Object.values(A().T)) { addTok({ id: t.id, sym: t.sym, name: t.name || t.sym, dec: t.dec, listed: true, decOk: true }); own.add(normId(t.id)); }
+    const official = new Map(((globalThis.OFFICIAL_TOKENS || {}).koinos || []).map(t => [normId(t.id), t]));
     try {
-      for (const t of await TOKLIST) { const x = addTok({ id: t.address, sym: t.symbol, name: t.name, dec: +t.decimals, logo: t.logoURI, listed: true }); KDX_LIST.add(x.id); }
+      for (const t of await TOKLIST) {
+        if (!t || typeof t.address !== 'string') continue;
+        const id = normId(t.address), off = official.get(id), dec = Number(t.decimals);
+        if (own.has(id) || (TOK.get(id) && TOK.get(id).decOk && !off)) { const cur = TOK.get(id); cur.listed = true; if (!cur.logo && t.logoURI) cur.logo = t.logoURI; KDX_LIST.add(id); continue; }
+        if (off) { addTok({ id, sym: off.sym, name: off.name || off.sym, dec: off.dec, logo: t.logoURI, listed: true, decOk: true }); KDX_LIST.add(id); continue; }
+        if (String(t.decimals).trim() === '' || !Number.isInteger(dec) || dec < 0 || dec > 18) { console.warn('token list: bad decimals for', id); continue; }
+        const x = addTok({ id, sym: t.symbol, name: t.name, dec, logo: t.logoURI, listed: true });
+        KDX_LIST.add(x.id);
+      }
     } catch (e) { console.warn('token list', e); }
     for (const t of custom()) if (!TOK.has(t.id)) addTok({ ...t, listed: false });
+  }
+
+  // a token's decimals as its own contract reports them, read once before it is used to pay or receive. The site's
+  // own and official tokens keep their fixed values; any other token (from KoinDX's lists or a pool) is read on chain
+  // and its decimals replaced by the chain's (AB-044). A token whose contract gives no sane decimals can't be swapped.
+  async function sureDec(id) {
+    const t = TOK.get(id);
+    if (!t || t.decOk) return;
+    if (t.decFail && Date.now() - t.decFail < 60e3) throw new Error(`${t.sym} (${id}): its decimals could not be read from its contract. Try again in a minute.`);
+    if (isOff(id)) { const off = ((window.OFFICIAL_TOKENS || {}).koinos || []).find(x => normId(x.id) === id); if (off) { t.dec = off.dec; t.decOk = true; return; } }
+    let c; try { c = await A().lookupToken(id); } catch (e) { t.decFail = Date.now(); throw e; }
+    const d = Number(c && c.dec);
+    if (!Number.isInteger(d) || d < 0 || d > 18) throw new Error(`${t.sym} (${id}) reports ${c && c.dec} decimals on chain, which no real token uses. Nothing was sent.`);
+    if (d !== t.dec) console.warn('decimals from chain differ from the list for', id, t.dec, '->', d);
+    t.dec = d; t.decOk = true;
   }
 
   // ---------- pools (edges) ----------
@@ -170,7 +199,7 @@
     return out;
   }
   // for the routing tests only: never exposed on the live site (AB-039); the tests set window.AFP_TEST
-  if (window.AFP_TEST === true) window.AFPSwapTest = { swapMana: r => swapMana(r), swapRcMax: r => swapRcMax(r), paths, addTok, checkCodes: () => checkCodes(), codeOk: id => CODE_OK.has(id), setPools: p => { POOLS = p; }, best: (...a) => best(...a), quoteWithFee: (...a) => quoteWithFee(...a), safetyHtml: ids => safetyHtml(ids), maxUnderImpact: (...a) => maxUnderImpact(...a), impactLine: (...a) => impactLine(...a), planLegs: (...a) => planLegs(...a), segments: (...a) => segments(...a), loadTokens: () => loadTokens() }; // for the routing tests only
+  if (window.AFP_TEST === true) window.AFPSwapTest = { swapMana: r => swapMana(r), swapRcMax: r => swapRcMax(r), paths, addTok, checkCodes: () => checkCodes(), codeOk: id => CODE_OK.has(id), setPools: p => { POOLS = p; }, best: (...a) => best(...a), quoteWithFee: (...a) => quoteWithFee(...a), safetyHtml: ids => safetyHtml(ids), maxUnderImpact: (...a) => maxUnderImpact(...a), impactLine: (...a) => impactLine(...a), planLegs: (...a) => planLegs(...a), segments: (...a) => segments(...a), loadTokens: () => loadTokens(), sureDec: id => sureDec(id), tokInfo: id => TOK.get(id) }; // for the routing tests only
   // rough: price on the last known reserves only (no chain reads). Used to show an estimate at once while the live
   // quote loads; a rough quote is never used to build a transaction.
   // base (optional): pool id -> reserves after earlier legs of the same rebalance (planLegs), so each leg is priced
@@ -282,6 +311,8 @@
   async function solveIn() {
     const me = ++oseq;
     if (!TO) return;
+    try { await Promise.all([sureDec(FROM), sureDec(TO)]); } catch (e) { console.warn('decimals', e); }
+    if (me !== oseq) return;
     const want = A().toRaw($('sOut').value, tok(TO).dec);
     if (!want) { $('sIn').value = ''; EDIT = 'in'; ROUTE = null; return render(); }
     $('sGo').textContent = 'Working out how much to pay…'; $('sGo').disabled = true;
@@ -300,6 +331,7 @@
     } catch (e) { console.warn('solve', e); }
   }
   async function quote() {
+    try { await Promise.all([sureDec(FROM), sureDec(TO)]); } catch (e) { console.warn('decimals', e); } // doSwap checks again and stops
     const amt = A().toRaw($('sIn').value, tok(FROM).dec);
     const me = ++seq;
     ROUTE = null; render();
@@ -530,6 +562,8 @@
     },
     // the dust sweep's allow-list: a token on the official list or on KoinDX's own token list (not a pasted address,
     // not a token that only appears in someone's pool)
+    // a token's decimals from its own contract, before a typed amount becomes raw units (AB-044; Rebalance uses it)
+    sureDec: id => sureDec(normId(id)),
     allowListed: id => (isOff(id) || KDX_LIST.has(id)) && !blockedWhy(id),
     // a token the user pasted by address (Rebalance target): looked up on chain, kept as NOT listed, so the router
     // never passes through it here (Rebalance keeps listed middles only) and the page shows its safety card; remembered like the swap box's pastes
@@ -540,7 +574,7 @@
       const t = await A().lookupToken(id);
       if (!Number.isInteger(+t.dec) || +t.dec < 0 || +t.dec > 18) throw new Error(`${t.sym} reports ${t.dec} decimals, which no real token uses. It was not added.`);
       { const why = blockFor(t); if (why) throw new Error(`${t.sym} was not added. ${why}`); }
-      addTok({ id: t.id, sym: t.sym, name: t.name, dec: t.dec, listed: false });
+      addTok({ id: t.id, sym: t.sym, name: t.name, dec: t.dec, listed: false, decOk: true }); // read on chain just now
       try { const c = custom().filter(x => x.id !== t.id); c.push({ id: t.id, sym: t.sym, name: t.name, dec: t.dec }); localStorage.setItem('afp-custom-tokens', JSON.stringify(c.slice(-30))); } catch (e) {}
       buildPools();
       return tok(t.id);
@@ -574,6 +608,8 @@
   async function doSwap() {
     if (!(await A().ensureConnected())) return;
     await A().loadPools(); liveCache.clear();
+    await sureDec(FROM); await sureDec(TO); // the typed amount becomes raw units with these decimals
+    if (!tok(FROM).decOk || !(TO && tok(TO).decOk)) throw new Error('The tokens changed while their details were being read. Nothing was sent. Press Swap again.');
     const amt = A().toRaw($('sIn').value, tok(FROM).dec);
     const r = await quoteWithFee(FROM, TO, amt, { code: true });
     if (!r || !r.out) throw new Error('No route gives anything for this amount right now.');
@@ -685,7 +721,7 @@
         A().guarded(async () => {
           const t = await A().lookupToken(b.dataset.paste);
           { const why = blockFor(t); if (why) throw new Error(`${t.sym} was not added. ${why}`); }
-          addTok({ id: t.id, sym: t.sym, name: t.name, dec: t.dec, listed: false });
+          addTok({ id: t.id, sym: t.sym, name: t.name, dec: t.dec, listed: false, decOk: true }); // read on chain just now
           try { const c = custom().filter(x => x.id !== t.id); c.push({ id: t.id, sym: t.sym, name: t.name, dec: t.dec }); localStorage.setItem('afp-custom-tokens', JSON.stringify(c.slice(-30))); } catch (e) {}
           pick(t.id);
         })();
@@ -697,7 +733,7 @@
     $('sOut').readOnly = false; $('sOut').setAttribute('inputmode', 'decimal'); $('sOut').setAttribute('autocomplete', 'off');
     $('sOut').addEventListener('input', () => { EDIT = 'out'; clearTimeout(timer); timer = setTimeout(solveIn, 400); });
     $('sFlip').onclick = () => { if (!TO) return; [FROM, TO] = [TO, FROM]; $('sIn').value = ''; schedule(); render(); };
-    $('sMax').onclick = async () => { const b = await balance(FROM); if (b == null) return; let x = b; if (FROM === KOIN) { const m = A().toRaw(Math.max(0, (Number(A().W.mana) || 0) - (A().MANA_KEEP || 5)).toFixed(8)); if (m < x) x = m; } $('sIn').value = A().rawStr(x, tok(FROM).dec); schedule(); render(); };
+    $('sMax').onclick = async () => { try { await sureDec(FROM); } catch (e) { console.warn('decimals', e); return; } const b = await balance(FROM); if (b == null) return; let x = b; if (FROM === KOIN) { const m = A().toRaw(Math.max(0, (Number(A().W.mana) || 0) - (A().MANA_KEEP || 5)).toFixed(8)); if (m < x) x = m; } $('sIn').value = A().rawStr(x, tok(FROM).dec); schedule(); render(); };
     $('sGo').onclick = () => A().guarded(doSwap)();
     const hook = () => { if (window.AFP) { A().afterSend = () => { $('sIn').value = ''; BAL = {}; render(); }; A().onSlip = render; A().onRefresh.push(() => { BAL = {}; render(); }); } else setTimeout(hook, 300); };
     hook();

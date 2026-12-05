@@ -283,6 +283,7 @@
 
   function schedule() { clearTimeout(timer); PLAN = null; paintSafety(); paintTotal(); paintGo(); timer = setTimeout(quote, 450); }
   async function quote() {
+    if (FROM) { try { await E().sureDec(FROM); } catch (e) { console.warn('decimals', e); } }
     const my = ++seq, why = problems(), amt = FROM ? A().toRaw($('rbIn').value || '0', dec(FROM)) : 0n;
     if (why || !(amt > 0n)) { $('rbPlan').innerHTML = ''; $('rbSum').innerHTML = ''; paintGo(why || 'Enter an amount'); return; }
     $('rbSum').innerHTML = '<span class="mute">Pricing every leg…</span>';
@@ -336,6 +337,7 @@
     if (!(await A().ensureConnected())) return;
     const from = FROM; // fixed for the whole run: the inputs are locked while sending, and nothing below reads FROM again
     const why = problems(); if (why) throw new Error(why);
+    await E().sureDec(from); // decimals from the token's own contract, never only from KoinDX's list (AB-044)
     const amt = A().toRaw($('rbIn').value || '0', dec(from)); if (!(amt > 0n)) throw new Error('Enter an amount.');
     const bal = await E().balance(from);
     if (bal != null && amt > bal) throw new Error(`You have ${fmtAmt(bal, from)} ${tok(from).sym}; that is less than this amount.`);
