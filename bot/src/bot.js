@@ -1129,8 +1129,18 @@ class Bot {
   aggTrusted(id, listed) {
     return id === ADDR.KOIN || id === ADDR.VHP || listed.has(id) || (this.cfg.loops.allowTokens || []).includes(id);
   }
-  // tokens whose fees are kept as they are, never sold (default: UP, which the bot loops through)
-  aggKeep() { const k = (this.cfg.aggFees || {}).keepTokens; return new Set(Array.isArray(k) ? k : [ADDR_UP]); }
+  // tokens whose fees are kept as they are, never sold. UP is ALWAYS kept (owner rule: never sell UP, AB-048), whatever
+  // keepTokens says; a known symbol (UP, vETH, RLE...) is read as its address; anything else is ignored with a log line
+  aggKeep() {
+    const k = (this.cfg.aggFees || {}).keepTokens, out = new Set([ADDR_UP]);
+    for (const x of Array.isArray(k) ? k : []) {
+      const s = String(x || '').trim();
+      const id = /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(s) ? s : Object.keys(SYMS).find(a => /^1/.test(a) && SYMS[a].toLowerCase() === s.toLowerCase());
+      if (id) out.add(id);
+      else this.logEvery('keep-bad', 24 * 3600e3, 'aggFees.keepTokens has an entry that is not a token address or a known symbol, so it is ignored (UP is always kept)');
+    }
+    return out;
+  }
   // Piles let go under the old rule (worth under the minimum for a day) are booked again ONCE so they are sold when
   // worth the minimum. Only amounts the ledger says were such fees, each capped at what the wallet holds now. A token
   // already rebooked (an `agg-rebook` ledger line) is never booked again, even if agg-fees.json is lost; a pile that
