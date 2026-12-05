@@ -56,3 +56,7 @@ test('AB-051: the save job runs no npm code and no checkout of the repo code; gi
   assert.ok(!/npm |node |actions\/checkout|actions\/setup-node/.test(save));
   assert.match(save, /core\.hooksPath=\/dev\/null/);
 });
+
+test('AB-051: the next run starts only after a paper run that succeeded (cancel stops the chain)', () => {
+  assert.match(yml, /if: \$\{\{ needs\.paper\.result == 'success' && github\.event\.inputs\.runs != '0' \}\}/);
+});

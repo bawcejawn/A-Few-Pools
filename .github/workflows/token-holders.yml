@@ -13,7 +13,7 @@ on:
 
 permissions: {}   # nothing by default; each job asks for only what it uses
 
-concurrency: { group: stats-branch, cancel-in-progress: false } # AB-060: one group for every job that pushes to stats
+concurrency: { group: token-holders, cancel-in-progress: false }
 
 jobs:
   holders:

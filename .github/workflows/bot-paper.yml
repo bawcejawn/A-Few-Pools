@@ -85,7 +85,8 @@ jobs:
           $G config user.email "github-actions[bot]@users.noreply.github.com"
           $G add runs && $G commit -qm "Paper run $stamp" && $G push -q "$url" HEAD:paper-results
       - name: Start the next run
-        if: ${{ github.event.inputs.runs != '0' }}
+        # only after a paper run that finished normally: cancelling the run (or a failed run) stops the chain
+        if: ${{ needs.paper.result == 'success' && github.event.inputs.runs != '0' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MINUTES: ${{ github.event.inputs.minutes }}
