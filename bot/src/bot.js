@@ -1253,7 +1253,7 @@ class Bot {
       const got = new Map();
       let wait = false;
       for (const v of vals) {
-        const sq = Number(v && v.seq_num);
+        const sq = Number((v && v.seq_num) ?? 0); // position 0 can come without the field (protobuf default)
         // history positions come one after another: anything else (a jump, a step back, not a number) is not taken
         if (!Number.isSafeInteger(sq) || sq !== a.seq) { this.logEvery('agg-seq', 3600e3, 'aggregator fees: the history node sent a bad position; will try again'); a.stuckSince = a.stuckSince || Date.now(); await this.aggStuckAlert(); wait = true; break; }
         // AB-046: the history comes from public nodes. A transaction that looks like a fee there is read again
