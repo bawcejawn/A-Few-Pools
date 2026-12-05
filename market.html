@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https://raw.githubusercontent.com https://api.koindx.com; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'; upgrade-insecure-requests">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https://raw.githubusercontent.com https://api.koindx.com https://api.koinos.io https://api.koinosblocks.com; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'; upgrade-insecure-requests">
 <link rel="icon" type="image/svg+xml" href="img/favicon.svg">
 <link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
 <meta name="theme-color" content="#0c0e13">
@@ -47,7 +47,7 @@
 <link rel="stylesheet" href="css/app.css?v=202612050112">
 </head>
 <body>
-<script src="js/i18n-es.js?v=202612050129"></script>
+<script src="js/i18n-es.js?v=202612050423"></script>
 <script src="js/i18n.js?v=202612042217"></script>
 <script src="js/site-nav.js?v=202612050427"></script>
 <script src="js/app.js?v=202612050129"></script>
@@ -75,8 +75,17 @@
   <p class="note">Volume and trades are the change between two daily snapshots of KoinDX's public pair list, so the window can be a little shorter or longer than 7 days. Swap buttons appear only when both tokens are on the <a href="tokens.html">official list</a>. Contract names come from our token list, the Koinos name service, the token's symbol or the app name in its code; anyone can pick those names, so check the address before you trust one.</p>
 </div></section>
 
+<section class="sec"><div class="secHead"><h2>Order books</h2><p>Trade Koinos is an order book on Koinos: people leave orders to buy or sell at a set price. We check it for orders close to the pool price with real money behind them, so we can send swaps through it when it would give you a better price. We don't send swaps there yet. Read straight from the chain when you open this page.</p></div>
+<div class="panel">
+  <div class="mnSum" id="obSum">Loading…</div>
+  <div class="wrapT"><table class="mnT"><thead><tr><th>Market</th><th>Pool price</th><th>Cheapest sell order</th><th>Best buy order</th><th>Usable</th></tr></thead><tbody id="obRows"></tbody></table></div>
+  <p class="note">Usable = within 2% of the pool price (or better) with at least $25 left on the order. Pool price: KOIN from our and KoinDX's KOIN pools, vUSDT and vUSDC as $1, other tokens from their biggest KoinDX pool with KOIN. Only markets whose two tokens have a pool price are shown. We have not checked who placed these orders.</p>
+</div></section>
+
 <script src="js/pools-config.js?v=202612040500"></script>
 <script src="js/official-tokens.js?v=202612050155"></script>
-<script src="js/market-note.js?v=202612041455"></script>
+<script src="js/koinprice.js?v=202612050400"></script>
+<script src="js/orderbook-watch.js?v=202612050400"></script>
+<script src="js/market-note.js?v=202612050400"></script>
 </body>
 </html>

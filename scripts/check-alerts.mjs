@@ -1,19 +1,24 @@
-// Checks three opportunities and opens/closes one GitHub issue per type (GitHub emails new issues to the owner).
+// Checks four opportunities and opens/closes one GitHub issue per type (GitHub emails new issues to the owner).
 //  1. VHP buy edge  - buying VHP in the KoinDX pool beats burning by >= VHP_EDGE_PCT
 //  2. Loop trade    - a KoinDX loop (listed tokens only) returns >= LOOP_MIN_KOIN extra KOIN
 //  3. Cross-chain   - bridged KOIN price gap after pool fees >= XCHAIN_NET_PCT, at a price you could really trade at
+//  4. Order book    - Trade Koinos holds an order within OB_FAIR_PCT of the pool price with >= OB_MIN_USD left
+//                     (js/orderbook-watch.js; read only, in this same run: no extra workflow runs)
 // Anti-spam: one open issue per type, a cooldown per type after it closes, and a daily cap across all types.
 import { appendFileSync } from 'node:fs';
 await import('../js/loopcore.js');
 await import('../js/koinprice.js');
+await import('../js/orderbook-watch.js');
 const LoopCore = globalThis.LoopCore;
 const KoinPrice = globalThis.KoinPrice;
+const OrderbookWatch = globalThis.OrderbookWatch;
 import * as XG from './xchain-gap.mjs';
 
 const env = (k, d) => parseFloat(process.env[k] || d);
 const CFG = {
   vhp: { pct: env('VHP_EDGE_PCT', '5'), cooldownH: env('VHP_COOLDOWN_H', '1') },
   loop: { minKoin: env('LOOP_MIN_KOIN', '25'), cooldownH: env('LOOP_COOLDOWN_H', '6') },
+  orderbook: { fairPct: env('OB_FAIR_PCT', '2'), minUsd: env('OB_MIN_USD', '25'), minRefUsd: env('OB_MIN_REF_USD', '1000'), cooldownH: env('OB_COOLDOWN_H', '24') },
   xchain: { netPct: env('XCHAIN_NET_PCT', '5'), cooldownH: env('XCHAIN_COOLDOWN_H', '12'), testUsd: env('XCHAIN_TEST_USD', '100') },
   maxPerDay: env('MAX_ALERTS_PER_DAY', '6'),
   quiet: { min: env('BOT_QUIET_MIN', '45'), cooldownH: env('BOT_QUIET_COOLDOWN_H', '1') },
@@ -124,14 +129,25 @@ async function checkHeartbeat() {
 }
 
 // ---------- 2. Loops ----------
+// KoinDX's pair list, read once per run (loops and the order-book check both use it)
+let kdxPairsP = null;
+function kdxPairs() {
+  kdxPairsP ||= (async () => {
+    const pairs = [];
+    for (let page = 1; page < 12; page++) {
+      const j = await getJson(`https://api.koindx.com/v2/pairs?pageSize=100&page=${page}`);
+      if (!j.result || !j.result.length) break;
+      // dd0/dd1 = KoinDX's decimals as given (the order-book check skips a token without them; loops keep the 8 default)
+      pairs.push(...j.result.map(p => ({ id: p.id, t0: p.token0.id, t1: p.token1.id, s0: p.token0.symbol, s1: p.token1.symbol, d0: +p.token0.decimals || 8, d1: +p.token1.decimals || 8, dd0: p.token0.decimals, dd1: p.token1.decimals, r0: +p.reserve0, r1: +p.reserve1, usd: +p.reserveUSD || 0 })));
+      if (j.result.length < 100) break;
+    }
+    return pairs;
+  })();
+  return kdxPairsP;
+}
+
 async function checkLoops() {
-  const pairs = [];
-  for (let page = 1; page < 12; page++) {
-    const j = await getJson(`https://api.koindx.com/v2/pairs?pageSize=100&page=${page}`);
-    if (!j.result || !j.result.length) break;
-    pairs.push(...j.result.map(p => ({ id: p.id, t0: p.token0.id, t1: p.token1.id, s0: p.token0.symbol, s1: p.token1.symbol, d0: +p.token0.decimals || 8, d1: +p.token1.decimals || 8, r0: +p.reserve0, r1: +p.reserve1, usd: +p.reserveUSD || 0 })));
-    if (j.result.length < 100) break;
-  }
+  const pairs = await kdxPairs();
   let listed = new Set(['koin', 'vhp']);
   try { listed = new Set(((await getJson('https://tokens.koindx.com/mainnet.json')).tokens || []).map(t => t.address)); } catch {}
   const sym = {}; for (const p of pairs) { sym[p.t0] = p.t0 === 'koin' ? 'KOIN' : p.t0 === 'vhp' ? 'VHP' : p.s0; sym[p.t1] = p.t1 === 'koin' ? 'KOIN' : p.t1 === 'vhp' ? 'VHP' : p.s1; }
@@ -202,6 +218,36 @@ async function checkXchain() {
   };
 }
 
+// ---------- 4. Order book (Trade Koinos) ----------
+// Read only. Opens when any market of two tokens we can price has a resting order near the pool price with real money
+// left on it, so we know it is worth routing swaps through. Closes only after a complete read (alertDecision); any
+// failed read throws, so the issue neither opens nor closes this run. Tokens other than KOIN/vETH/stablecoins need a
+// KoinDX pool with at least OB_MIN_REF_USD in it, so a small made-up pool can't set their price.
+async function checkOrderbook() {
+  const kp = await KoinPrice.read(rpc);
+  if (!kp) throw new Error('no KOIN price');
+  let pairs = [], pairsOk = true;
+  try { pairs = (await kdxPairs()).map(p => ({ ...p, d0: p.dd0, d1: p.dd1 })); }
+  catch (e) { pairsOk = false; console.log('orderbook: KoinDX prices unavailable, KOIN/vETH/stablecoins only'); }
+  const ref = OrderbookWatch.refsFrom(kp, pairs, { minRefUsd: CFG.orderbook.minRefUsd });
+  const { markets, books } = await OrderbookWatch.read(rpc, ref);
+  const a = OrderbookWatch.assess(markets, books, ref, { fairPct: CFG.orderbook.fairPct, minUsd: CFG.orderbook.minUsd });
+  const d = OrderbookWatch.alertDecision(a, { pairsOk });
+  if (d.act === 'skip') throw new Error(`${d.why}; skipped`);
+  const good = a.rows.filter(r => r.usable);
+  const px = x => (x >= 1 ? f(x, 4) : x.toPrecision(4));
+  const vs = p => (Math.abs(p) < 0.005 ? 'at the pool price' : `${f(Math.abs(p))}% ${p > 0 ? 'above' : 'below'} the pool price`);
+  const side = (o, word) => (o && o.ok ? `${word} at ${px(o.price)} (${vs(o.diffPct)}, $${f(o.sizeUsd, 0)} left)` : '');
+  return {
+    open: d.act === 'open', value: good.length,
+    title: `Trade Koinos has usable orders in ${good.length} market${good.length === 1 ? '' : 's'}`,
+    body: good.length ? [`Trade Koinos (order book ${OrderbookWatch.BOOK}) has orders within ${f(a.fairPct, 1)}% of the pool price (or better for the taker) with at least $${f(a.minUsd, 0)} left:`,
+      good.map(r => `- **${r.pair}** (market ${r.id}): ${[side(r.bestAsk, 'sell order'), side(r.bestBid, 'buy order')].filter(Boolean).join('; ') || 'deeper in the book'}; usable total about $${f(r.usableUsd, 0)}. Pool price ${px(r.fair)}.`).join('\n'),
+      `Worth a look: an order below the pool price (sell order) or above it (buy order) beats the pool; one slightly the other way can still beat a pool trade once the pool fee and price impact are counted. If this lasts, swaps could route through it. Nothing is traded automatically. Details: ${SITE}market.html`].join('\n\n') : '',
+    closeNote: 'no order near the pool price with real money left',
+  };
+}
+
 // ---------- GitHub issues ----------
 async function gh(method, path, body) {
   const r = await fetch(`https://api.github.com/repos/${REPO}${path}`, {
@@ -211,7 +257,7 @@ async function gh(method, path, body) {
   if (!r.ok && r.status !== 422) throw new Error(`GitHub ${method} ${path}: ${r.status} ${await r.text()}`);
   return r.status === 204 ? null : r.json();
 }
-const LABELS = { vhp: 'vhp-alert', loop: 'loop-alert', xchain: 'xchain-alert', bot: 'bot-topup', quiet: 'bot-offline' };
+const LABELS = { vhp: 'vhp-alert', loop: 'loop-alert', xchain: 'xchain-alert', orderbook: 'orderbook-alert', bot: 'bot-topup', quiet: 'bot-offline' };
 
 async function handle(type, res) {
   const label = LABELS[type];
@@ -240,7 +286,7 @@ async function handle(type, res) {
   return 'opened';
 }
 
-const checks = { vhp: checkVhp, loop: checkLoops, xchain: checkXchain, ...(BOT_ADDRESS ? { bot: checkBot, quiet: checkHeartbeat } : {}) };
+const checks = { vhp: checkVhp, loop: checkLoops, xchain: checkXchain, orderbook: checkOrderbook, ...(BOT_ADDRESS ? { bot: checkBot, quiet: checkHeartbeat } : {}) };
 const summary = [];
 let failed = 0;
 for (const [type, fn] of Object.entries(checks)) {
