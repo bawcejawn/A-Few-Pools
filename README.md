@@ -50,7 +50,7 @@ The top of the repo looks busy because the website is served straight from it: e
 | `contracts/evil-token/`, `contracts/freeze-token/` | Test-only tokens that misbehave on purpose (attack and frozen-token tests on the local chain). Never uploaded to mainnet |
 | `scripts/` + `.github/workflows/` | Scheduled jobs that publish public data (pool stats, holders, market history, bot status) to data branches, plus `scripts/check.mjs` (`npm run check`) |
 | `tests/`, `integration/` | Website tests, Ethereum calldata tests, and the local-chain contract tests |
-| `docs/` | Plans, reviews and the old notes archive. `docs/optional/` holds extras that are off by default (weekly Claude review script, Dependabot config) |
+| `docs/` | Contract notes (`baskets-contract.md`, `votes-contract.md`), the liquidity plan, listing drafts and the old notes archive. `docs/optional/` holds a Dependabot config that is off by default |
 | `.claude/` | Claude Code settings, slash commands and the reviewer agent |
 
 **Project notes at the top (Claude reads these by name at the start of every session, so they stay at the top):**
