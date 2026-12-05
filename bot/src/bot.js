@@ -1204,6 +1204,17 @@ class Bot {
   // vanished). One ledger line per token per page of history, however many fees: the ledger can't be flooded.
   async aggScan() {
     const a = this.agg, me = this.address, swapIds = new Set([ADDR.PERIPHERY, (this.cfg.ownPools || {}).contract].filter(Boolean));
+    // AB-046: fees are booked in chain order, so a fee from a block below the last booked one is old and is never
+    // booked again (a lying history node can't replay one). First run with this rule: the start is the block about
+    // an hour before agg-fees.json was last written (no file: nothing was booked before, so 0).
+    if (a.bookedHeight == null) {
+      let h = 0;
+      try {
+        const m = fs.statSync(this.aggFile()).mtimeMs;
+        if (typeof this.chain.ownLib === 'function') h = Math.max(0, (await this.chain.ownLib()) - Math.ceil((Date.now() - m) / 3000) - 1200);
+      } catch (e) { if (e.code !== 'ENOENT') { this.logEvery('agg-lib', 3600e3, 'aggregator fees: your node did not answer; will try again'); return; } }
+      a.bookedHeight = h; this.saveAgg();
+    }
     const listed = await this.aggListed();
     // tokens that one of your pools holds (besides KOIN): their fees go into the pools as they are, not into KOIN
     const poolTokens = await this.ownPoolTokens();
@@ -1230,6 +1241,8 @@ class Bot {
       const got = new Map();
       let wait = false;
       for (const v of vals) {
+        const sq = Number(v && v.seq_num);
+        if (!Number.isSafeInteger(sq) || sq < a.seq) { this.logEvery('agg-seq', 3600e3, 'aggregator fees: the history node sent a bad position; will try again'); wait = true; break; }
         // AB-046: the history comes from public nodes. A transaction that looks like a fee there is read again
         // from the bot's own node, and only what that copy shows is booked. Not there: skipped (never booked).
         // Not final yet, or the node can't answer: the scan stops here and tries again next time.
@@ -1237,32 +1250,38 @@ class Bot {
         if ((await this.aggFeesOf(trx, me, swapIds, listed)).length) {
           const id = trx.transaction.id;
           let c = null;
-          if (a.booked.includes(id)) { c = { state: 'dup' }; trx = null; }
+          if (a.booked.includes(id)) c = { state: 'dup' };
           else {
             try { c = typeof this.chain.confirmedTx === 'function' ? await this.chain.confirmedTx(id) : null; } catch (e) { c = { state: 'later', err: e.message }; }
             if (c && c.state === 'ok' && !(c.trx && c.trx.transaction && c.trx.transaction.id === id)) c = { state: 'missing' };
+            // older than the last booked fee (fees are booked in chain order): a replay, never booked again
+            if (c && c.state === 'ok' && c.height != null && Number(c.height) < a.bookedHeight) c = { state: 'dup' };
           }
-          // a transaction your node lacks may only mean the node is catching up: it waits like 'later' for 6 hours
-          // first. Anything still not confirmed after 3 days is skipped (never booked), so one transaction can't
-          // hold up every later fee for ever.
-          const w = a.wait && a.wait.id === id ? a.wait : { id, since: Date.now() };
+          // the wait is timed per history position (not per transaction id), so a history node that sends a new
+          // transaction each time can't keep the clock at zero. A transaction your node lacks may only mean the
+          // node is catching up: it waits 6 hours. Anything not confirmed after 3 days is skipped (never booked).
+          const w = a.wait && a.wait.seq === sq ? a.wait : { seq: sq, since: Date.now() };
           const age = Date.now() - w.since;
-          if (c && c.state === 'dup') { /* already booked: a repeated history entry books nothing */ }
-          else if (c && c.state === 'ok') { trx = c.trx; a.wait = null; }
+          if (c && c.state === 'dup') { trx = null; a.wait = null; }
+          else if (c && c.state === 'ok') { trx = c.trx; a.wait = null; a.stuckSince = 0; }
           else if ((!c || c.state === 'missing') ? age > 6 * 3600e3 : age > 3 * 864e5) {
             this.log(`aggregator fee: transaction ${id} could not be confirmed by your node, so it is not booked`);
             this.record({ kind: 'agg-unconfirmed', tx: id });
             trx = null; a.wait = null;
           } else {
-            a.wait = w;
+            a.wait = w; a.stuckSince = a.stuckSince || w.since;
             this.logEvery('agg-wait', 3600e3, `aggregator fees: waiting for your node to confirm transaction ${id}${c && c.err ? ' (' + String(c.err).slice(0, 80) + ')' : ''}; will try again`);
-            if (age > 24 * 3600e3) await this.notifier.send('alert', 'agg-wait', 'Website swap fees are not being booked',
-              'For over a day your own node (the first "rpc" node in config.json) could not confirm a website swap fee transaction, so fee booking is waiting. Check that the node is running and synced; a standard Koinos node has the transaction and block store this needs. After 3 days the bot skips that transaction (its tokens stay in the wallet, unbooked) and goes on.', 24 * 3600e3).catch(() => {});
+            // the email counts the whole time no fee could be booked, across positions
+            if (Date.now() - a.stuckSince > 24 * 3600e3) await this.notifier.send('alert', 'agg-wait', 'Website swap fees are not being booked',
+              'For over a day your own node (the first "rpc" node in config.json) could not confirm website swap fee transactions, so fee booking is waiting. Check that the node is running and synced; a standard Koinos node has the transaction and block store this needs. A transaction that cannot be confirmed is skipped after 6 hours (missing) or 3 days (its tokens stay in the wallet, unbooked).', 24 * 3600e3).catch(() => {});
             wait = true; break;
           }
-          if (trx) { a.booked.push(id); if (a.booked.length > 5000) a.booked = a.booked.slice(-5000); }
+          if (trx) {
+            a.booked.push(id); if (a.booked.length > 5000) a.booked = a.booked.slice(-5000);
+            if (c.height != null && Number(c.height) > a.bookedHeight) a.bookedHeight = Number(c.height);
+          }
         }
-        a.seq = Number(v.seq_num) + 1;
+        a.seq = sq + 1;
         for (const fee of await this.aggFeesOf(trx, me, swapIds, listed)) {
           const g = got.get(fee.token) || { amount: 0n, n: 0, txs: [] };
           g.amount += fee.value; g.n++; if (g.txs.length < 5) g.txs.push(fee.tx);

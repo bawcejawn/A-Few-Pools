@@ -168,7 +168,7 @@ test('ab046: a node that cannot confirm for over a day emails the owner (once a 
   bot.notifier = { async send(k, key, title) { sent.push(title); return true; }, dailyDue() { return null; } };
   await bot.aggScan();
   assert.strictEqual(sent.length, 0, 'not at once');
-  bot.agg.wait.since = Date.now() - 25 * 3600e3;
+  bot.agg.stuckSince = Date.now() - 25 * 3600e3;
   await bot.aggScan();
   assert.ok(sent.some(t => /not being booked/.test(t)));
   assert.strictEqual(bot.earned, 0n);
@@ -215,4 +215,60 @@ test('ab046: a transaction your node lacks waits 6 hours (node catching up), the
   assert.strictEqual(b3.earned, 0n, 'still waiting after 2 days');
   b3.agg.wait.since = Date.now() - 4 * 864e5; await b3.aggScan();
   assert.strictEqual(b3.earned, 2n * E8, 'skipped after 3 days');
+});
+
+test('ab046: a real but OLD fee (below the last booked block) replayed by a history node is not booked again', async () => {
+  const t1 = realFee('0x10', 1n * E8), old = realFee('0x0f', 7n * E8);
+  const hist = [{ seq_num: '0', trx: t1 }];
+  const { bot } = botWith(hist, async id => (id === '0x10' ? { state: 'ok', height: '500', trx: t1 } : { state: 'ok', height: '400', trx: old }));
+  await bot.aggScan();
+  assert.strictEqual(bot.earned, 1n * E8);
+  bot.agg.booked = []; // even once it has dropped out of the recent-id list
+  hist.push({ seq_num: '1', trx: old });
+  await bot.aggScan();
+  assert.strictEqual(bot.earned, 1n * E8, 'the replayed old fee is not booked');
+});
+
+test('ab046: two fees in the same block are both booked', async () => {
+  const a1 = realFee('0x21', 1n * E8), a2 = realFee('0x22', 2n * E8);
+  const { bot } = botWith([{ seq_num: '0', trx: a1 }, { seq_num: '1', trx: a2 }], async id => ({ state: 'ok', height: '600', trx: id === '0x21' ? a1 : a2 }));
+  await bot.aggScan();
+  assert.strictEqual(bot.earned, 3n * E8);
+});
+
+test('ab046: a history node sending a new fake id at the same position each time does not reset the wait clock', async () => {
+  let n = 0;
+  const hist = () => [{ seq_num: '0', trx: realFee('0xfake' + (n++), 1n * E8) }];
+  const { bot, chain } = botWith([], async () => ({ state: 'missing' }));
+  chain.accountHistory = async (a, seq) => (+(seq || 0) <= 0 ? hist() : []);
+  await bot.aggScan();
+  const since = bot.agg.wait.since;
+  await bot.aggScan();
+  assert.strictEqual(bot.agg.wait.since, since, 'same position, same clock');
+  bot.agg.wait.since = Date.now() - 7 * 3600e3;
+  await bot.aggScan();
+  assert.strictEqual(bot.agg.seq, 1, 'skipped after 6 hours');
+  assert.strictEqual(bot.earned, 0n);
+});
+
+test('ab046: a bad history position (huge, not a number, or going back) is not taken', async () => {
+  const t = realFee('0x31', 1n * E8);
+  for (const bad of ['9e99', 'x', '-1']) {
+    const { bot } = botWith([], async () => ({ state: 'ok', trx: t }));
+    bot.chain.accountHistory = async () => [{ seq_num: bad, trx: t }];
+    await bot.aggScan();
+    assert.strictEqual(bot.agg.seq, 0, 'position ' + bad + ' is not taken');
+    assert.strictEqual(bot.earned, 0n);
+  }
+});
+
+test('ab046: first run with an existing fee file starts about an hour before it was last written', async () => {
+  const { bot, chain } = botWith([], async () => ({ state: 'missing' }));
+  bot.agg.seq = 5; bot.saveAgg();
+  fs.utimesSync(bot.aggFile(), new Date(Date.now() - 3000e3), new Date(Date.now() - 3000e3)); // written 50 minutes ago
+  delete bot._agg.bookedHeight; bot.saveAgg();
+  fs.utimesSync(bot.aggFile(), new Date(Date.now() - 3000e3), new Date(Date.now() - 3000e3));
+  chain.ownLib = async () => 100000;
+  await bot.aggScan();
+  assert.ok(Math.abs(bot.agg.bookedHeight - (100000 - 1000 - 1200)) <= 2, 'about 50 minutes + 1 hour of 3-second blocks back: ' + bot.agg.bookedHeight);
 });

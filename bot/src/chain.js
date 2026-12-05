@@ -189,9 +189,15 @@ function makeChain(rpcUrls, verifyUrls = []) {
         const main = await own.call('block_store.get_blocks_by_height', { head_block_id: headId, ancestor_start_height: String(it.block_height), num_blocks: 1, return_block: false, return_receipt: false });
         const m = main && main.block_items && main.block_items[0];
         if (!m || m.block_id !== it.block_id) continue; // a block of a fork that lost
-        return { state: 'ok', trx: { transaction: t.transaction, receipt: rc } };
+        return { state: 'ok', height: String(it.block_height), trx: { transaction: t.transaction, receipt: rc } };
       }
       return { state: 'later' };
+    },
+    // the last irreversible block of the bot's own node (the first "rpc" node, no fail-over)
+    async ownLib() {
+      const own = this._own || (this._own = new Provider([rpcUrls[0]]));
+      const hi = await own.call('chain.get_head_info', {});
+      return Number((hi && hi.last_irreversible_block) || 0);
     },
     // owner fees waiting in each of our pools
     async ownFees(contract, pairs) {
