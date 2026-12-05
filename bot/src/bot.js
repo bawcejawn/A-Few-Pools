@@ -1188,10 +1188,30 @@ class Bot {
       const oldest = m => Object.keys(a.owed).filter(x => m[x]).sort((x, y) => m[x] - m[y])[0];
       const small = oldest(a.small) || oldest(a.unpriced);
       if (!small) { this.logEvery('agg-cap', 3600e3, `aggregator fee: ${AGG_MAX_TOKENS} different tokens already waiting; ${token} not booked`); return false; }
+      // AB-059: a pile pushed out to make room is remembered, so dust in many tokens can't make a real pile vanish:
+      // it comes back with that token's next fee, or when the list has room again (aggEvictedBack)
+      const amt = a.owed[small];
       this.aggDrop(small, 'made room for a new fee token');
+      a.evicted = a.evicted || {};
+      a.evicted[small] = (BigInt(a.evicted[small] || 0) + BigInt(amt || 0)).toString();
+      const ks = Object.keys(a.evicted); if (ks.length > 200) delete a.evicted[ks[0]];
     }
-    a.owed[token] = (BigInt(a.owed[token] || 0) + value).toString();
+    const back = a.evicted && a.evicted[token] ? BigInt(a.evicted[token]) : 0n;
+    if (back) delete a.evicted[token];
+    a.owed[token] = (BigInt(a.owed[token] || 0) + value + back).toString();
     return true;
+  }
+  // AB-059: piles pushed out earlier come back while the list has room (never more than the wallet holds)
+  async aggEvictedBack() {
+    const a = this.agg;
+    for (const token of Object.keys(a.evicted || {})) {
+      if (Object.keys(a.owed).length >= AGG_MAX_TOKENS) break;
+      let free = 0n; try { free = await this.chain.balance(token, this.address) - BigInt(a.owed[token] || 0); } catch (e) { continue; }
+      const sum = BigInt(a.evicted[token]); delete a.evicted[token];
+      const v = sum < free ? sum : free;
+      if (v > 0n) { a.owed[token] = (BigInt(a.owed[token] || 0) + v).toString(); this.record({ kind: 'agg-rebook', token, amount: v.toString(), why: 'room again' }); }
+      this.saveAgg();
+    }
   }
   aggDrop(token, why) {
     const a = this.agg;
@@ -1250,6 +1270,7 @@ class Bot {
       if (vals.length < 500) break;
     }
     await this.aggRebook(keep, poolTokens);
+    await this.aggEvictedBack();
   }
   // every token (other than KOIN) that one of your pools holds
   async ownPoolTokens() {

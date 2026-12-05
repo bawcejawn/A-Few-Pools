@@ -17,3 +17,36 @@ test('AB-059: install-autostart.bat passes the folder to PowerShell through an e
   for (const line of bat.split(/\r?\n/).filter(l => /powershell/i.test(l))) assert.ok(!/%~dp0/.test(line), line);
   assert.match(bat, /set "AFP_BOT_DIR=%~dp0"/);
 });
+
+// ---- dust can't make a real small fee pile vanish ----
+const os = require('os');
+const { Bot } = require('../src/bot');
+function aggBot(balances = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ab059-'));
+  const chain = { async balance(t) { return balances[t] || 0n; } };
+  const bot = new Bot({ mode: 'paper', rpc: [], producerAddress: '1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd', reserveKoin: 100, lowBalanceKoin: 150, pollMs: 3000, remotePause: false, vhp: { enabled: false }, loops: { enabled: false, allowTokens: [] }, paper: { startKoin: 1000 } },
+    { chain, dataDir: dir, notifier: { async send() { return true; }, dailyDue() { return null; } }, signer: { getAddress: () => '1Bot' }, stopFile: path.join(dir, 'STOP') });
+  bot.address = '1Bot';
+  return bot;
+}
+const tok = i => '1Tok' + String(i).padStart(30, 'x');
+
+test('AB-059: a real small pile pushed out by dust comes back with its next fee', () => {
+  const bot = aggBot(), a = bot.agg;
+  const REAL = tok('real');
+  bot.aggOwe(REAL, 500n); a.small[REAL] = 1; // the real pile, worth under the minimum, seen first
+  for (let i = 0; i < 19; i++) { bot.aggOwe(tok(i), 1n); a.small[tok(i)] = 10 + i; }
+  bot.aggOwe(tok('new'), 1n); // the list is full: the oldest small pile (the real one) makes room
+  assert.ok(!a.owed[REAL]);
+  bot.aggOwe(REAL, 7n);
+  assert.strictEqual(a.owed[REAL], '507', 'the old amount is booked again with the next fee');
+});
+
+test('AB-059: a pushed-out pile comes back when the list has room, never more than the wallet holds', async () => {
+  const REAL = tok('real');
+  const bot = aggBot({ [REAL]: 300n }), a = bot.agg;
+  a.evicted = { [REAL]: '500' };
+  await bot.aggEvictedBack();
+  assert.strictEqual(a.owed[REAL], '300');
+  assert.deepStrictEqual(a.evicted, {});
+});
