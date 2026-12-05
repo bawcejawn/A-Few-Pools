@@ -83,3 +83,20 @@ html[data-view=roadmap] #roadmap{display:block}
 .rmVote button:disabled{opacity:.6;cursor:default}
 .rmVoteHow{font-size:16px}
 @media(max-width:560px){.rmVote{margin-left:0;align-self:flex-start}}
+
+/* Install page (install.html) */
+.inst h2{margin:0 0 6px}.inst p,.inst li{font-size:17px;line-height:1.6}
+.inst .instBig{display:block;width:100%;max-width:420px;min-height:56px;font-size:18px;margin:4px 0 14px}
+.inst .instBig[hidden]{display:none}
+.instDone{color:#3ecf8e;font-weight:600}
+.instShare{margin-top:6px;padding:12px 14px;border:1px solid var(--line,#252a37);border-radius:10px;background:#11141b}
+.instShare p{margin:0 0 8px}
+.instLink{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px}
+.instLink b{font-size:17px;overflow-wrap:anywhere}
+.inst details{border:1px solid var(--line,#252a37);border-radius:10px;margin:10px 0;background:#11141b}
+.inst details.mine{border-color:#3a3570}
+.inst summary{cursor:pointer;padding:14px 16px;font-size:17px;font-weight:600;min-height:48px}
+.inst details .appSteps{margin:0 16px 14px 18px}
+.inst details>p{margin:0 16px 14px}
+.inst .instChrome{display:inline-flex;align-items:center;margin:0 16px 16px;text-decoration:none}
+.inst .instChrome[hidden]{display:none}
