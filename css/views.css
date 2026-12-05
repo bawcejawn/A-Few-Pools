@@ -113,3 +113,14 @@ html[data-view=roadmap] #roadmap{display:block}
 .inst details>p{margin:0 16px 14px}
 .inst .instChrome{display:inline-flex;align-items:center;margin:0 16px 16px;text-decoration:none}
 .inst .instChrome[hidden]{display:none}
+/* My Baskets (Baskets page, js/my-baskets.js): the Baskets you bought, tracked in this browser */
+.myBk{margin-bottom:14px}.myBkHead{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}.myBkHead h3{margin:0;font-size:19px}
+.myBkList{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px}
+.myBkCard{border:1px solid var(--line,#2c323e);border-radius:10px;background:#151820;padding:12px 14px;display:flex;flex-direction:column;gap:4px}
+.myBkTop{display:flex;justify-content:space-between;align-items:center;gap:8px}.myBkTop b{font-size:17px}
+.myBkDel{background:none;border:0;color:var(--mute,#c0c5d1);font-size:18px;cursor:pointer;padding:0 4px}
+.myBkNow{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:16px;margin-top:4px}.myBkGain{font-size:22px}
+.myBkGain.up,.myBkT .up{color:var(--up,#2fd08a)}.myBkGain.down,.myBkT .down{color:var(--down,#ff5d6c)}
+.myBkT{width:100%;border-collapse:collapse;font-size:15px;margin-top:6px}.myBkT th{text-align:left;color:var(--mute,#c0c5d1);font-weight:500;padding:3px 4px}.myBkT td{padding:3px 4px;border-top:1px solid var(--line,#2c323e)}
+.myBkT th:not(:first-child),.myBkT td:not(:first-child){text-align:right}
+.myBkCard .myBkPerf{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px}.myBkPerf b.up{color:var(--up,#2fd08a)}.myBkPerf b.down{color:var(--down,#ff5d6c)}

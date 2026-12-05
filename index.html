@@ -127,7 +127,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
 </head>
 <body>
 <script src="js/views.js?v=202612050129"></script>
-<script src="js/i18n-es.js?v=202612050512"></script>
+<script src="js/i18n-es.js?v=202612050541"></script>
 <script src="js/i18n.js?v=202612042217"></script>
 <script src="js/site-nav.js?v=202612050427"></script>
 <script src="js/welcome.js?v=202612031720"></script>
@@ -344,6 +344,11 @@ input[type=range]{width:100%;accent-color:var(--up)}
 
 <section class="sec" id="baskets">
   <div class="secHead bkHead"><h2>Baskets</h2><p class="bkLinks"><a href="./?view=rebalance#rebalance">Make your own mix</a><a href="./?view=rebalance#bkSponsor">Sponsor a Basket</a></p></div>
+  <div class="panel myBk" id="myBk" hidden>
+    <div class="myBkHead"><h3>My Baskets</h3><div class="rbTabs" id="myBkBase" role="group" aria-label="Show gains in"><button type="button" data-base="paid" aria-pressed="true">In what I paid with</button><button type="button" data-base="usd" aria-pressed="false">In US dollars</button></div></div>
+    <div class="myBkList" id="myBkList"></div>
+    <p class="status small">Kept in this browser for the connected wallet. When you sell a token, it comes out of each Basket that holds it, and what it was worth then still counts in that Basket's gain.</p>
+  </div>
 </section>
 
 <section class="sec" id="rebalance" data-i18n-skip>
@@ -571,8 +576,9 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/pools.js?v=202612050145"></script>
 <script src="js/token-safety.js?v=202612041928"></script>
 <script src="js/swap.js?v=202612050145"></script>
-<script src="js/basket-perf.js?v=202612050512"></script>
-<script src="js/rebalance.js?v=202612050427"></script>
+<script src="js/basket-perf.js?v=202612050541"></script>
+<script src="js/my-baskets.js?v=202612050541"></script>
+<script src="js/rebalance.js?v=202612050541"></script>
 <script src="js/baskets.js?v=202612042304"></script>
 <script src="js/roadmap-votes.js?v=202612050000"></script>
 <script src="js/dust.js?v=202612042216"></script>
