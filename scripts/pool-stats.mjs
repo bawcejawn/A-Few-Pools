@@ -141,11 +141,12 @@ async function upPlanner(pairs) {
   // loop usage: count UP-adjacent hops in ledgers from the last 7 days
   const uses = new Map();
   try {
-    const { execSync } = await import('node:child_process');
-    execSync('git fetch -q origin paper-results', { stdio: 'ignore' });
-    const runs = execSync('git ls-tree --name-only origin/paper-results:runs').toString().trim().split('\n').slice(-30);
+    // AB-051: no shell, and only folder names that look like a run stamp (the branch's names are data, not commands)
+    const { execFileSync } = await import('node:child_process');
+    execFileSync('git', ['fetch', '-q', 'origin', 'paper-results'], { stdio: 'ignore' });
+    const runs = execFileSync('git', ['ls-tree', '--name-only', 'origin/paper-results:runs']).toString().trim().split('\n').filter(r => /^[0-9]{8}T[0-9]{4}Z$/.test(r)).slice(-30);
     for (const r of runs) {
-      let txt = ''; try { txt = execSync(`git show origin/paper-results:runs/${r}/ledger.jsonl`, { stdio: ['ignore', 'pipe', 'ignore'] }).toString(); } catch (e) { continue; }
+      let txt = ''; try { txt = execFileSync('git', ['show', `origin/paper-results:runs/${r}/ledger.jsonl`], { stdio: ['ignore', 'pipe', 'ignore'] }).toString(); } catch (e) { continue; }
       for (const line of txt.trim().split('\n')) {
         let e; try { e = JSON.parse(line); } catch (x) { continue; }
         if (e.kind !== 'loop' || Date.now() - new Date(e.t).getTime() > 7 * 864e5) continue;

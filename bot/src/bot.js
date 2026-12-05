@@ -973,9 +973,15 @@ class Bot {
       this.logEvery('fees-setup', 24 * 3600e3, 'Auto-claim is off: in the owner panel, set the fee collector and fee destination to the bot address.');
       return null;
     }
-    const pools = (await this.chain.ownFees(op.contract, await this.ownPairs())).filter(p => p.feesA > 0n || p.feesB > 0n);
+    // AB-050: a pool whose claim the chain refused on its own (e.g. a token froze the pool contract) is parked for a
+    // day, so it cannot block the claims of every other pool
+    const pk = p => p.tokenA + '/' + p.tokenB;
+    this.feeParked = this.feeParked || {};
+    const ownPairs = await this.ownPairs();
+    const readFees = async () => (await this.chain.ownFees(op.contract, ownPairs)).filter(p => (p.feesA > 0n || p.feesB > 0n) && !(this.feeParked[pk(p)] > Date.now()));
+    let pools = await readFees();
     if (!pools.length) return null;
-    const usd = pools.reduce((a, p) => a + usdOf(p.tokenA, p.feesA) + usdOf(p.tokenB, p.feesB), 0);
+    let usd = pools.reduce((a, p) => a + usdOf(p.tokenA, p.feesA) + usdOf(p.tokenB, p.feesB), 0);
     // the weekly claim counts from the last claim, or from the first time the bot saw auto-claim on
     // (not from 1970, which made the very first check claim a few cents)
     if (!this.lastClaim) {
@@ -987,10 +993,45 @@ class Bot {
     if (usd < (f.claimUsd ?? 1) && !weekly) return null;
     const ops = [];
     for (const p of pools) ops.push(await this.chain.claimOp(op.contract, p.tokenA, p.tokenB, this.address));
-    const tx = await this.sign(ops, BIG_TX_MANA);
+    let tx;
+    try { tx = await this.sign(ops, BIG_TX_MANA); }
+    catch (e) {
+      if (pools.length < 2 || /^paused/.test(e.message)) throw e;
+      // one batch refused: claim pool by pool. Fees are read again first, so nothing is booked twice if the
+      // batch did go through after all.
+      this.log(`fee claim batch refused (${String(e.message).slice(0, 120)}); claiming pool by pool`);
+      const done = [], ids = [], refused = [];
+      for (const p of await readFees()) {
+        // the split sends extra transactions: stop when the mana kept back for VHP would be touched
+        if (done.length + refused.length && this.vhpManaReserve(await this.wallet()) > 0n && this.manaHeld(await this.wallet(), 'Fee claims')) break;
+        try {
+          const t = await this.sign([await this.chain.claimOp(op.contract, p.tokenA, p.tokenB, this.address)], BIG_TX_MANA);
+          done.push(p); ids.push(t.id);
+        } catch (e1) {
+          if (/^paused/.test(e1.message)) break;
+          refused.push(p);
+          this.log(`fee claim refused for pool ${p.tokenA.slice(0, 6)}/${p.tokenB.slice(0, 6)} (${String(e1.message).slice(0, 120)})`);
+        }
+      }
+      // a pool is parked only when another pool's claim went through in the same split: then the node works and
+      // the refusal is that pool's own (a node or network problem refuses every claim, and parks nothing)
+      if (done.length) {
+        for (const p of refused) {
+          this.feeParked[pk(p)] = Date.now() + 24 * 3600e3;
+          this.log(`pool ${p.tokenA.slice(0, 6)}/${p.tokenB.slice(0, 6)}: fee claim skipped for 24 hours`);
+          // the error text is not emailed: a token can choose its own revert text, and alerts may be published
+          await this.notifier.send('alert', 'fee-claim-parked:' + pk(p), 'Owner fees of one pool could not be claimed',
+            `The chain refused the owner-fee claim of pool ${p.tokenA} / ${p.tokenB}, while the other pools' claims went through. Often a token in that pool has frozen or blocked transfers (the bot log has the error). The bot skips that pool for 24 hours and keeps claiming the others.`, 24 * 3600e3).catch(() => {});
+        }
+      }
+      if (!done.length) throw e;
+      pools = done;
+      usd = pools.reduce((a, p) => a + usdOf(p.tokenA, p.feesA) + usdOf(p.tokenB, p.feesB), 0);
+      tx = { id: ids[0], txs: ids };
+    }
     this.lastClaim = Date.now();
     try { fs.writeFileSync(path.join(this.dataDir, 'fees.json'), JSON.stringify({ lastClaim: this.lastClaim })); } catch (e) {}
-    this.record({ kind: 'fee-claim', usd: +usd.toFixed(2), pools: pools.length, tx: tx.id });
+    this.record({ kind: 'fee-claim', usd: +usd.toFixed(2), pools: pools.length, tx: tx.id, ...(tx.txs && tx.txs.length > 1 ? { txs: tx.txs } : {}) });
     for (const p of pools) {
       this.addEarned((p.tokenA === ADDR.KOIN ? p.feesA : 0n) + (p.tokenB === ADDR.KOIN ? p.feesB : 0n), 'fees');
       // the other fee tokens are remembered per token: only these amounts are ever reinvested
@@ -1129,8 +1170,18 @@ class Bot {
   aggTrusted(id, listed) {
     return id === ADDR.KOIN || id === ADDR.VHP || listed.has(id) || (this.cfg.loops.allowTokens || []).includes(id);
   }
-  // tokens whose fees are kept as they are, never sold (default: UP, which the bot loops through)
-  aggKeep() { const k = (this.cfg.aggFees || {}).keepTokens; return new Set(Array.isArray(k) ? k : [ADDR_UP]); }
+  // tokens whose fees are kept as they are, never sold. UP is ALWAYS kept (owner rule: never sell UP, AB-048), whatever
+  // keepTokens says; a known symbol (UP, vETH, RLE...) is read as its address; anything else is ignored with a log line
+  aggKeep() {
+    const k = (this.cfg.aggFees || {}).keepTokens, out = new Set([ADDR_UP]);
+    for (const x of Array.isArray(k) ? k : []) {
+      const s = String(x || '').trim();
+      const id = /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(s) ? s : Object.keys(SYMS).find(a => /^1/.test(a) && SYMS[a].toLowerCase() === s.toLowerCase());
+      if (id) out.add(id);
+      else this.logEvery('keep-bad', 24 * 3600e3, 'aggFees.keepTokens has an entry that is not a token address or a known symbol, so it is ignored (UP is always kept)');
+    }
+    return out;
+  }
   // Piles let go under the old rule (worth under the minimum for a day) are booked again ONCE so they are sold when
   // worth the minimum. Only amounts the ledger says were such fees, each capped at what the wallet holds now. A token
   // already rebooked (an `agg-rebook` ledger line) is never booked again, even if agg-fees.json is lost; a pile that
@@ -1206,10 +1257,33 @@ class Bot {
       const oldest = m => Object.keys(a.owed).filter(x => m[x]).sort((x, y) => m[x] - m[y])[0];
       const small = oldest(a.small) || oldest(a.unpriced);
       if (!small) { this.logEvery('agg-cap', 3600e3, `aggregator fee: ${AGG_MAX_TOKENS} different tokens already waiting; ${token} not booked`); return false; }
+      // AB-059: a pile pushed out to make room is remembered, so dust in many tokens can't make a real pile vanish:
+      // it comes back when the list has room again (aggEvictedBack), never more than the wallet holds
+      const amt = a.owed[small];
       this.aggDrop(small, 'made room for a new fee token');
+      a.evicted = a.evicted || {};
+      a.evicted[small] = (BigInt(a.evicted[small] || 0) + BigInt(amt || 0)).toString();
+      const ks = Object.keys(a.evicted); if (ks.length > 200) delete a.evicted[ks[0]];
     }
     a.owed[token] = (BigInt(a.owed[token] || 0) + value).toString();
     return true;
+  }
+  // AB-059: piles pushed out earlier come back while the list has room: only tokens that are still converted (not
+  // KOIN, VHP, kept, pool or loop tokens), and never more than the wallet holds beyond what is already booked
+  async aggEvictedBack(keep = this.aggKeep(), poolTokens = new Set()) {
+    const a = this.agg;
+    for (const token of Object.keys(a.evicted || {})) {
+      const skip = token === ADDR.KOIN || token === ADDR.VHP || keep.has(token) || poolTokens.has(token) || (this.cfg.loops.allowTokens || []).includes(token);
+      if (skip) { delete a.evicted[token]; this.saveAgg(); continue; }
+      if (!a.owed[token] && Object.keys(a.owed).length >= AGG_MAX_TOKENS) break;
+      let bal; try { bal = await this.chain.balance(token, this.address); } catch (e) { continue; }
+      const free = bal - BigInt(a.owed[token] || 0) - BigInt(a.kept[token] || 0) - this.claimedOf(token);
+      const sum = BigInt(a.evicted[token]); delete a.evicted[token];
+      const v = sum < free ? sum : free;
+      if (v > 0n) a.owed[token] = (BigInt(a.owed[token] || 0) + v).toString();
+      this.saveAgg(); // saved before the ledger line (a crash in between can't book it twice)
+      if (v > 0n) this.record({ kind: 'agg-evicted-back', token, amount: v.toString() });
+    }
   }
   aggDrop(token, why) {
     const a = this.agg;
@@ -1268,6 +1342,7 @@ class Bot {
       if (vals.length < 500) break;
     }
     await this.aggRebook(keep, poolTokens);
+    await this.aggEvictedBack(keep, poolTokens);
   }
   // every token (other than KOIN) that one of your pools holds
   async ownPoolTokens() {

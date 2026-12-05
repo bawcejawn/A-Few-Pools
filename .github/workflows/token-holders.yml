@@ -51,5 +51,4 @@ jobs:
           git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           git config user.name "github-actions[bot]"; git config user.email "github-actions[bot]@users.noreply.github.com"
           git add -A; git commit -q -m "holders $(date -u +%FT%H)" || exit 0
-          git pull -q --rebase origin stats 2>/dev/null || true
-          git push -q origin stats
+          for i in 1 2 3; do git pull -q --rebase origin stats && git push -q origin stats && exit 0; sleep 5; done; exit 1

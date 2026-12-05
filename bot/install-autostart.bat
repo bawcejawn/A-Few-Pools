@@ -14,7 +14,9 @@ if not errorlevel 1 (
   echo Done. The bot will start by itself when you log in ^(your Windows startup list^).
   goto :end
 )
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Startup')+'\A Few Pools bot.lnk'); $s.TargetPath='%~dp0start-bot.bat'; $s.WorkingDirectory='%~dp0'; $s.WindowStyle=7; $s.Save()" >nul 2>&1
+rem AB-059: the folder reaches PowerShell through an environment variable, never inside its quoted text
+set "AFP_BOT_DIR=%~dp0"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$d=$env:AFP_BOT_DIR; $s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Startup')+'\A Few Pools bot.lnk'); $s.TargetPath=(Join-Path $d 'start-bot.bat'); $s.WorkingDirectory=$d; $s.WindowStyle=7; $s.Save()" >nul 2>&1
 if not errorlevel 1 (
   echo Done. The bot will start by itself when you log in ^(Startup folder shortcut^).
   goto :end
