@@ -31,10 +31,14 @@ window.OFFICIAL_TOKENS = {
     { net: 'ethereum', name: 'Uniswap Permit2 (approvals)', id: '0x000000000022D473030F116dDEE9F6B43aC78BA3' },
     { net: 'ethereum', name: 'A Few Pools fee address (receives the 0.1% Ethereum swap fee)', id: '0xa7EDEaD00cA59C8Ef6c83Db9A328c5Af985B52Cb' },
   ],
-  // look-alikes people mix up with KOIN
+  // look-alikes people mix up with official tokens (the Koinos ones were read on chain 2026-12-05: each has its own
+  // code, with mint and burn, and none is the Vortex token; Carl asked to list them the same day)
   notThese: [
     { net: 'ethereum', short: 'Old KOIN', name: 'The original ERC-20 KOIN (from before Koinos mainnet)', id: '0xed11c9BCF69fdD2EEFd9Fe751BfcA32f171D53Ae', note: 'from before Koinos launched; it is not vKOIN and the bridge does not use it.' },
     { net: 'solana', short: 'vKOIN', name: 'vKOIN on Solana (Wormhole copy of vKOIN)', id: '8AUxdPqYU4FBy5rZDhMJxTniPs7gtEfdHjP3UKM71m6G', note: 'a copy made by another bridge (Wormhole); A Few Pools does not support Solana.' },
+    { net: 'koinos', short: 'ETH', name: 'A token called ETH on Koinos', id: '15twURbNdh6S7GVXhqVs6MoZAhCfDSdoyd', note: 'not vETH; the Vortex bridge does not use it (likely from an older bridge).' },
+    { net: 'koinos', short: 'USDT', name: 'A token called USDT on Koinos', id: '19WrWze3XAoMa3Mwqys4rJMP6emZX2wfpH', note: 'not vUSDT; the Vortex bridge does not use it.' },
+    { net: 'koinos', short: 'USDT', name: 'Another token called USDT on Koinos', id: '14MjxccMUZrtBPXnNkuAC5MLtPev2Zsk3N', note: 'not vUSDT; the Vortex bridge does not use it.' },
   ],
 };
 window.OFFICIAL_TOKENS.isOfficial = (net, id) => (window.OFFICIAL_TOKENS[net] || []).some(t => t.id.toLowerCase() === String(id || '').toLowerCase());

@@ -40,3 +40,18 @@ test('bot trades and bot dashboard name RLE', () => {
   assert.match(src('js/bottrades.js'), new RegExp(`'${RLE}': 'RLE'`));
   assert.match(src('js/dashboard.js'), new RegExp(`NAMES = \\{[^}]*'${RLE}': 'RLE'`));
 });
+
+test('"Not these": the look-alike ETH and two USDT on Koinos are listed, are never official, and get no Buy link', () => {
+  const window = {}; vm.runInNewContext(src('js/official-tokens.js'), { window });
+  const O = window.OFFICIAL_TOKENS;
+  const fakes = { '15twURbNdh6S7GVXhqVs6MoZAhCfDSdoyd': 'ETH', '19WrWze3XAoMa3Mwqys4rJMP6emZX2wfpH': 'USDT', '14MjxccMUZrtBPXnNkuAC5MLtPev2Zsk3N': 'USDT' };
+  for (const [id, sym] of Object.entries(fakes)) {
+    const n = O.notThese.find(c => c.id === id);
+    assert.ok(n, id);
+    assert.strictEqual(n.net, 'koinos');
+    assert.strictEqual(n.short, sym);
+    assert.ok(!O.isOfficial('koinos', id), `${id} must not be official`);
+    assert.strictEqual(O.buyLink(id), '');
+  }
+  assert.match(src('tokens.html'), /Look-alike tokens/);
+});
