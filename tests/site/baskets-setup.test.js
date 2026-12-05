@@ -114,3 +114,14 @@ test('the Owner page has the button and loads the ABI before pools.js', () => {
   assert.match(html, /id="bkFile"/);
   assert.ok(html.indexOf('js/basketsabi.js') > 0 && html.indexOf('js/basketsabi.js') < html.indexOf('js/pools.js'));
 });
+
+// Audit round 3: the Baskets upgrade has its own Owner page buttons (never the pool's), shown once Baskets is live
+test('Owner page: Baskets upgrade buttons announce, cancel and send on the Baskets contract', () => {
+  const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8'), js = fs.readFileSync(path.join(root, 'js', 'pools.js'), 'utf8');
+  for (const id of ['bkUp', 'bkUpNow', 'bkAnnounce', 'bkCancel', 'bkUpSend', 'bkUpFile']) assert.ok(html.includes(`id="${id}"`), id);
+  assert.match(js, /\$\('bkUp'\)\.hidden = !CFG\.baskets;/);
+  assert.match(js, /send\(\[await op\(bkC\(\), 'announce_upgrade', \{\}\)\], 'Announce Baskets upgrade'\)/);
+  assert.match(js, /send\(\[await op\(bkC\(\), 'cancel_upgrade', \{\}\)\], 'Cancel Baskets upgrade'\)/);
+  assert.match(js, /doSendPrepared\(fo, BASKETS_TARGET\(\)\)/);
+  assert.match(js, /const bkC = \(\) => new Contract\(\{ id: CFG\.baskets, abi: window\.BASKETS_ABI, provider \}\);/);
+});

@@ -1,6 +1,6 @@
 # Baskets contract (contracts/baskets)
 
-A small Koinos contract for the Rebalance page. It is **not uploaded yet**. Uploading it is Carl's step, like the pool contract: a new contract key, the upload signed by that key, the mana paid as Carl chooses. Nothing on the site uses it until its address is added to `js/pools-config.js`.
+A small Koinos contract for the Rebalance page. **Live on mainnet** at `175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch` since 2026-12-04 (v1, code `5121b684…f8cc73`). v2 (audit round 3) is built and waits for its upgrade (steps below).
 
 ## What it does
 
@@ -18,7 +18,9 @@ A small Koinos contract for the Rebalance page. It is **not uploaded yet**. Uplo
 ## Safety
 
 - **Payments out:** tokens leave the contract only through its own code (a refund or an approval). The contract key alone can't move held payments (`authorize`).
-- **Code uploads:** an upload needs TWO keys. First the owner announces it (`announce_upgrade`, a public event), then the contract key signs the upload within 24 hours. This works like the pool with its delay off. After an upload, the owner calls `cancel_upgrade` so the window closes at once.
+- **Code uploads:** an upload needs the owner AND the contract key. First the owner announces it (`announce_upgrade`, a public event), then, within 24 hours, an upload **paid by the owner wallet** and signed by the contract key (v2, audit round 3, AB-043: a stolen contract key alone can't upload). One announcement allows ONE upload: the upload closes the window itself. The owner still presses "Cancel Baskets upgrade" right after, because the live v1 code (until it is replaced) does not close the window on its own.
+- **Owner actions are direct calls only** (v2, AB-041): `set_settings`, `propose_owner`, `announce_upgrade`, `cancel_upgrade`, `approve_sponsor`, `refuse_sponsor` and `accept_owner` fail when another contract calls them, so a token's code running inside a transaction the owner signs can't act as the owner (the pool's AB-021 rule).
+- **Events** (v2, AB-052, AB-047): `baskets.settings_event` on every settings or owner change; `baskets.upgrade_event` when a window opens or closes (announce, cancel, an upload, a handover), naming this contract and the owner, so the upgrade alert sees it. `accept_owner` closes any window the old owner opened.
 - **Setup:** `initialize` works only in a transaction signed by the contract key, so the contract can be uploaded ONCE with the overrides already on.
 - **Limits:** at most 100 requests can wait at the same time, and each one is listed until it is decided. Every request pays the request fee, which is never refunded, so keeping the list full costs a spammer that fee for every refused request. This only works while the fee is above 0. If it is full anyway, the page says "full, try later".
 - **Reads:** `get_sponsored` and `get_waiting` return up to 25 requests per call (`offset`, `limit`), plus `total`, so a read stays small with 100 in a list. `approve_sponsor` still reads every running Basket (up to `max_active`) to count them. The upload-day check is to measure its mana with 50 running on the local chain.
@@ -54,3 +56,14 @@ Everything goes through `contracts/baskets/deploy.js` and the Owner page, the sa
 ## Tests
 
 `cd contracts/baskets && npm ci && node scripts/fix-stdin.cjs && npm run build && npm test`. CI runs the same steps in the `pool-contract` job. `integration/baskets.js` runs steps 2 to 4 above on a real local chain in the `local-chain` job (including a Kondor-style re-made header and a refused tampered file), then saves, sponsors, approves, refuses, withdraws and tries a refused transfer and a refused upload.
+
+## Upgrade to v2 (audit round 3; Carl, on upgrade day; Claude gives the click-by-click steps then)
+
+Before: the upgrade alert must already watch Baskets (AB-047), and the owner wallet signs only owner-page actions until this is live. The Owner page's Baskets buttons need a wallet that owns both Baskets and the pool (today the same wallet); if the Baskets owner role ever moves to another wallet, use `deploy.js send` instead of the page.
+1. Owner page: press "Announce Baskets upgrade" (opens a 24-hour window).
+2. `node deploy.js upgrade 175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch https://api.koinos.io --yes` prepares `baskets-upgrade-tx.json`: one upload of this build with all three permission flags on (AB-062), paid by the owner wallet, signed by the contract key. Nothing is sent.
+3. Owner page: press "Send prepared Baskets upgrade", choose the file, compare the fingerprint, approve in Kondor (or `node deploy.js send <signed file> https://api.koinos.io` if the page saved a signed file instead).
+4. **At once:** press "Cancel Baskets upgrade" (the old code that authorized this upload leaves the window open).
+5. `node deploy.js confirm baskets-upgrade-tx.json https://api.koinos.io`: new fingerprint, three flags on, owner unchanged, window closed. `node deploy.js status 175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch` shows the same any time.
+6. Check that the upgrade alert email arrived.
+`integration/baskets.js` rehearses this on a real local chain in CI (v1 code upgraded in place, settings kept, window still open until cancelled, then refused), plus the v2 rules: no payer other than the owner, no upload without the contract key, one upload per announcement.

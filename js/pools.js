@@ -444,6 +444,30 @@
     if (!(await review({ title: 'Accept the owner role', intro: 'This wallet becomes the pool owner at once. The old owner wallet loses every owner right: its auto-claim setting is switched off and any announced upgrade is cancelled. Set auto-claim again in the owner panel if you want it.', rows: [['Contract', short(CONTRACT)], ['New owner', W.address]] }))) return;
     await send([await op(pool, 'accept_owner', {})], 'Accept owner role');
   }
+  // Baskets contract upgrade window (audit round 3): its own buttons, so the pool's are never pressed by mistake
+  async function doBkAnnounce() {
+    if (!CFG.baskets) throw new Error('This page does not know the Baskets contract.');
+    if (!W.address || ((await bkC().functions.get_settings()).result || {}).owner !== W.address) throw new Error('Connect the Baskets owner wallet first.');
+    if (!(await review({ title: 'Announce a Baskets code upgrade', intro: 'Public and on-chain. For 24 hours, ONE upload paid by this wallet and signed by the Baskets contract key is allowed. Press "Cancel Baskets upgrade" right after the upload.', rows: [['Contract', CFG.baskets]], warn: 'This is the Baskets contract, not the pool. Only do this when you are about to upgrade it (Claude gives you the steps).' }))) return;
+    await send([await op(bkC(), 'announce_upgrade', {})], 'Announce Baskets upgrade');
+    await paintBk();
+  }
+  async function doBkCancel() {
+    if (!CFG.baskets) throw new Error('This page does not know the Baskets contract.');
+    if (!W.address || ((await bkC().functions.get_settings()).result || {}).owner !== W.address) throw new Error('Connect the Baskets owner wallet first.');
+    if (!(await review({ title: 'Cancel the Baskets upgrade window', intro: 'Closes the Baskets upload window. No upload is possible until the next announcement.', rows: [['Contract', CFG.baskets]] }))) return;
+    await send([await op(bkC(), 'cancel_upgrade', {})], 'Cancel Baskets upgrade');
+    await paintBk();
+  }
+  async function paintBk() {
+    const el = $('bkUpNow'); if (!el || !CFG.baskets) return;
+    try {
+      const up = (await bkC().functions.get_upgrade()).result || {}, a = Number(up.announced_at || 0);
+      const open = !!a && Date.now() <= Number(up.allowed_until);
+      el.textContent = open ? `Baskets upgrade window OPEN until ${new Date(Number(up.allowed_until)).toLocaleString()}. Press "Cancel Baskets upgrade" unless you are uploading right now.` : 'No Baskets upgrade window open.';
+      $('bkCancel').disabled = !a;
+    } catch (e) { el.textContent = 'Could not read the Baskets upgrade window just now.'; }
+  }
   async function doCancelUp() {
     if (!(await review({ title: 'Cancel the announced upgrade', intro: 'Closes the upload window. No upload is possible until the next announcement.', rows: [['Contract', short(CONTRACT)]] }))) return;
     await send([await op(pool, 'cancel_upgrade', {})], 'Cancel upgrade');
@@ -456,18 +480,26 @@
   const rebuildId = async t => (await rebuildTx(t)).id;
   // the pool code build "Send prepared upgrade" accepts: v4 (contracts/pool/build/release/pool.wasm; a test checks it)
   const POOL_WASM_SHA256 = '70ff3dc94f4826b311169dd6c5ba91cad1f6810c3e6abc2bae19006f5ef9f240';
-  async function doSendPrepared(fileObj) {
-    if (!W.address || W.address !== OWNER) throw new Error('Connect the owner wallet first.');
+  // Baskets (audit round 3): the same flow for an upgrade of the Baskets contract (contracts/baskets/deploy.js upgrade)
+  const bkC = () => new Contract({ id: CFG.baskets, abi: window.BASKETS_ABI, provider });
+  const POOL_TARGET = () => ({ contract: CONTRACT, kinds: ['upgrade', 'reupload'], wasm: POOL_WASM_SHA256, name: 'pool',
+    window: async () => { const up = (await pool.functions.get_upgrade()).result || {}, now = Date.now(); return !!Number(up.announced_at || 0) && !up.cancelled && now >= Number(up.allowed_from) && now <= Number(up.allowed_until); },
+    owner: async () => OWNER, announce: 'Announce upgrade' });
+  const BASKETS_TARGET = () => ({ contract: CFG.baskets, kinds: ['baskets-upgrade'], wasm: BASKETS_WASM_SHA256, name: 'Baskets',
+    window: async () => { const up = (await bkC().functions.get_upgrade()).result || {}; return !!Number(up.announced_at || 0) && Date.now() <= Number(up.allowed_until); },
+    owner: async () => ((await bkC().functions.get_settings()).result || {}).owner, announce: 'Announce Baskets upgrade' });
+  async function doSendPrepared(fileObj, tgt = POOL_TARGET()) {
+    if (!tgt.contract) throw new Error('This page does not know that contract.');
+    if (!W.address || W.address !== OWNER || (await tgt.owner()) !== W.address) throw new Error('Connect the owner wallet first.');
     if (viaKV(W.address) || viaWC(W.address)) throw new Error('Sending a prepared upgrade needs the Kondor browser wallet (KOIN Vault and phone wallets can not add a signature to it).');
     if (W.busy) throw new Error('Another transaction is still in progress.');
     if (fileObj.size > 2e6) throw new Error('That file is too big to be a prepared upgrade.');
     const [nonce, chainId] = await Promise.all([provider.getNextNonce(W.address), provider.getChainId()]);
-    const r = await window.AFPPrepared.checkPrepared(await fileObj.text(), { owner: W.address, contract: CONTRACT, nonce, chainId, rebuildId, wasmSha256: POOL_WASM_SHA256 });
+    const r = await window.AFPPrepared.checkPrepared(await fileObj.text(), { owner: W.address, contract: tgt.contract, kinds: tgt.kinds, name: tgt.name, nonce, chainId, rebuildId, wasmSha256: tgt.wasm });
     if (!r.ok) throw new Error('Not sent. ' + r.errors.join(' '));
-    // the pool only accepts the upload inside the announced window: check before the owner signs (else mana is wasted)
-    const up = (await pool.functions.get_upgrade()).result || {}, now = Date.now();
-    if (!Number(up.announced_at || 0) || up.cancelled || now < Number(up.allowed_from) || now > Number(up.allowed_until)) throw new Error('Not sent. The upload window is not open: press "Announce upgrade" first (then get a fresh file from deploy.js).');
-    if (!(await review({ title: r.file.what === 'reupload' ? 'Send the prepared re-upload' : 'Send the prepared code upgrade', intro: 'This replaces the pool contract\'s code with the code in the file. Compare the fingerprint with the one Claude gave you in chat: every character must match.', rows: r.rows, warn: 'Only send a file Claude gave you, right after "Announce upgrade". If anything looks different, press Cancel.' }))) return;
+    // the contract only accepts the upload inside the announced window: check before the owner signs (else mana is wasted)
+    if (!(await tgt.window())) throw new Error(`Not sent. The upload window is not open: press "${tgt.announce}" first (then get a fresh file from deploy.js).`);
+    if (!(await review({ title: r.file.what === 'reupload' ? 'Send the prepared re-upload' : r.file.what === 'baskets-upgrade' ? 'Send the prepared Baskets upgrade' : 'Send the prepared code upgrade', intro: 'This replaces the ' + tgt.name + ' contract\'s code with the code in the file. Compare the fingerprint with the one Claude gave you in chat: every character must match.', rows: r.rows, warn: 'Only send a file Claude gave you, right after "' + tgt.announce + '". If anything looks different, press Cancel.' }))) return;
     if (!(window.TermsGate && await window.TermsGate.beforeSend())) throw new Error('You need to agree to the Terms of Use before sending a transaction.');
     W.busy = true; renderAll();
     try {
@@ -509,7 +541,7 @@
   const BASKETS_SETTINGS = { price_per_week: '1000000000', max_active: 50, request_fee: '100000000' };
   // the fingerprint of contracts/baskets/build/release/baskets.wasm: initialize RUNS inside a transaction the owner wallet
   // signs, so only this exact code may be set up from here (a test checks it against the build)
-  const BASKETS_WASM_SHA256 = '5121b684db73062a841feb4b88a42e08cce2350a9b7023d84686ba5166f8cc73';
+  const BASKETS_WASM_SHA256 = '8931872a83f63bb9f8cef0e4562adbce85bc35357a1d733b861b5b6945edeb6a';
   const basketsOps = (contract, bytecodeB64) => window.AFPPrepared.basketsSetupOps(Contract, window.BASKETS_ABI, contract, bytecodeB64,
     { owner: W.address, pay_token: window.OFFICIAL_TOKENS.koinos.find(t => t.sym === 'vUSDT').id, fee_to: CFG.feeTo, ...BASKETS_SETTINGS });
   async function doSendBaskets(fileObj) {
@@ -1356,6 +1388,12 @@
     $('upFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(doSendPrepared)(f); };
     // the one-time Baskets setup is done once js/pools-config.js names the live contract: hide its button
     $('bkSetup').hidden = !!CFG.baskets;
+    $('bkUp').hidden = !CFG.baskets;
+    $('bkAnnounce').onclick = guarded(doBkAnnounce);
+    $('bkCancel').onclick = guarded(doBkCancel);
+    $('bkUpSend').onclick = () => { $('bkUpFile').value = ''; $('bkUpFile').click(); };
+    $('bkUpFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(fo => doSendPrepared(fo, BASKETS_TARGET()))(f); };
+    paintBk();
     $('vtSetup').hidden = !!CFG.votes;
     $('bkSend').onclick = () => { $('bkFile').value = ''; $('bkFile').click(); };
     $('bkFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(doSendBaskets)(f); };

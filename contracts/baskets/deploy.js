@@ -12,6 +12,14 @@
 //   node deploy.js confirm <file> <rpc>                    -> READ-ONLY: is the code live with its flags, and are the
 //                                                             settings what the file asked for?
 //   node deploy.js verify <contractAddress> [rpc]          -> READ-ONLY: the chain's code fingerprint and flags.
+//   node deploy.js status <contractAddress> [rpc]          -> READ-ONLY: fingerprint, flags, owner and the upgrade window.
+//   node deploy.js upgrade <contractAddress> <rpc> --yes   -> (audit round 3) prepares ONE transaction (NOT sent): upload
+//                                                             this build over the live contract with all three permission
+//                                                             flags on (AB-062). Paid by the owner wallet (the contract
+//                                                             refuses any other payer, AB-043), signed by the contract
+//                                                             key, into baskets-upgrade-tx.json. Needs an open owner
+//                                                             announcement; the upload itself closes the window.
+//   node deploy.js send / confirm also take baskets-upgrade files.
 // The key file is baskets-contract.key next to this script, or the path in BASKETS_KEY.
 // The owner wallet pays the mana (Carl's choice, 3 Dec 2026): this script never sends an upload by itself, and the
 // contract's own address never pays (KOIN sent to it could never leave again).
@@ -32,6 +40,8 @@ const PAY_TOKEN = process.env.PAY_TOKEN || '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh';
 // Carl's settings (3 Dec 2026): 10 vUSDT a week, up to 50 sponsored Baskets at once, 1 vUSDT request fee (never refunded)
 const SETTINGS = { price_per_week: String(10 * E8), max_active: 50, request_fee: String(1 * E8) };
 const FLAGS = { authorizesCallContract: true, authorizesTransactionApplication: false, authorizesUploadContract: true };
+// an upgrade switches all three on, like the pool (AB-062): the contract's own address can then never pay a transaction
+const UPGRADE_FLAGS = { authorizesCallContract: true, authorizesTransactionApplication: true, authorizesUploadContract: true };
 
 const isAddr = a => /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(a || '');
 const sha256 = b => crypto.createHash('sha256').update(b).digest('hex');
@@ -131,23 +141,29 @@ async function sendSigned(file, rpc) {
   if (!fs.existsSync(p)) throw new Error(`No file ${file} here. Nothing was sent.`);
   let f = null; try { f = JSON.parse(fs.readFileSync(p, 'utf8')); } catch (e) {}
   const t = f && f.transaction, no = m => { throw new Error(m + ' Nothing was sent.'); };
-  if (!t || !t.header || !Array.isArray(t.operations) || !t.id || f.what !== 'baskets-deploy') no(`${file} is not a signed Baskets set-up file.`);
-  if (!isAddr(f.contract) || !isAddr(f.owner) || !isAddr(f.fee_to) || f.owner === f.contract) no('The file does not name the contract, a separate owner and the fee wallet.');
-  if (f.pay_token !== PAY_TOKEN || f.price_per_week !== SETTINGS.price_per_week || f.max_active !== SETTINGS.max_active || f.request_fee !== SETTINGS.request_fee) no('The file\'s settings are not the ones this script uses.');
+  const isUp = !!(f && f.what === 'baskets-upgrade');
+  if (!t || !t.header || !Array.isArray(t.operations) || !t.id || !(isUp || f.what === 'baskets-deploy')) no(`${file} is not a signed Baskets set-up or upgrade file.`);
+  if (!isAddr(f.contract) || !isAddr(f.owner) || (!isUp && !isAddr(f.fee_to)) || f.owner === f.contract) no('The file does not name the contract, a separate owner and the fee wallet.');
+  if (!isUp && (f.pay_token !== PAY_TOKEN || f.price_per_week !== SETTINGS.price_per_week || f.max_active !== SETTINGS.max_active || f.request_fee !== SETTINGS.request_fee)) no('The file\'s settings are not the ones this script uses.');
   const provider = new Provider([rpc]);
   const signer = loadKey(provider, f.contract);
   const h = t.header, local = sha256(fs.readFileSync(WASM));
   if (f.wasm_sha256 !== local) no('The file names other code than this build.');
   if (h.payer !== f.owner || (h.payee && h.payee !== f.owner)) no('The file is not paid by the owner wallet.');
-  const ops = JSON.parse(JSON.stringify(await setupOps(provider, signer, f.owner, f.fee_to)));
-  if (JSON.stringify(t.operations) !== JSON.stringify(ops)) no('The file\'s operations are not exactly the upload of this build plus initialize with these settings.');
+  const ops = JSON.parse(JSON.stringify(isUp ? await upgradeOps(provider, signer) : await setupOps(provider, signer, f.owner, f.fee_to)));
+  if (JSON.stringify(t.operations) !== JSON.stringify(ops)) no(isUp ? 'The file\'s operation is not exactly the upload of this build with all three flags on.' : 'The file\'s operations are not exactly the upload of this build plus initialize with these settings.');
+  if (isUp) {
+    const { st, up } = await readState(provider, f.contract);
+    if (st.owner !== f.owner) no('The contract\'s owner is not the wallet that pays this file.');
+    if (!Number(up.announced_at || 0) || Date.now() > Number(up.allowed_until)) no('The upload window is not open: announce the upgrade on the Owner page first, then prepare a fresh file.');
+  }
   if (h.chain_id !== await retry(() => provider.getChainId(), 'the network id')) no('The file is for another network than this node.');
   if (h.nonce !== await retry(() => provider.getNextNonce(f.owner), 'the owner\'s transaction count')) no('The file is out of date (the owner wallet sent something since). Prepare it again.');
   const rc = Number(h.rc_limit || 0), have = Number(await retry(() => provider.getAccountRc(f.owner), 'the owner\'s mana'));
   if (!(rc > 0) || rc > have) no(`The mana limit (${(rc / E8).toFixed(2)} KOIN) is not within the owner wallet's mana (${(have / E8).toFixed(2)} KOIN).`);
   const need = await uploadCost(provider, fs.statSync(WASM).size);
   if (need && rc < need / 2) no(`The mana limit Kondor set (${(rc / E8).toFixed(2)} KOIN) is too low for this upload.`);
-  if (await hasCode(provider, f.contract, await verify(f.contract, rpc))) no('There is already code at this address.');
+  if (!isUp && await hasCode(provider, f.contract, await verify(f.contract, rpc))) no('There is already code at this address.');
   const rebuilt = await Transaction.prepareTransaction({ header: { chain_id: h.chain_id, rc_limit: h.rc_limit, nonce: h.nonce, payer: h.payer, ...(h.payee ? { payee: h.payee } : {}) }, operations: ops });
   if (rebuilt.id !== t.id) no('The transaction id does not match its contents.');
   const ownerSigs = [];
@@ -158,12 +174,76 @@ async function sendSigned(file, rpc) {
   if (!ownerSigs.length) no('The file has no valid signature from the owner wallet. Sign it again on the Owner page.');
   const tx = { ...rebuilt, signatures: [ownerSigs[0]] };
   await signer.signTransaction(tx);
-  console.log(`Sending (checked): Baskets set-up of ${f.contract}, paid by ${f.owner}, mana limit ${(rc / E8).toFixed(2)} KOIN, id ${tx.id}`);
+  console.log(`Sending (checked): Baskets ${isUp ? 'upgrade' : 'set-up'} of ${f.contract}, paid by ${f.owner}, mana limit ${(rc / E8).toFixed(2)} KOIN, id ${tx.id}`);
   const { transaction, receipt } = await provider.sendTransaction(tx, true);
   fs.writeFileSync(p, JSON.stringify({ ...f, sent: new Date().toISOString(), transaction: tx }));
   try { await transaction.wait('byBlock', 120000); } catch (e) { console.log('note: no block seen yet; confirm will tell'); }
   if (receipt && receipt.reverted) { console.log('FAIL  the chain refused it (reverted). Send Claude this output.'); process.exitCode = 1; return; }
   console.log(`\nSent. Now run:  node deploy.js confirm "${p}" ${rpc}`);
+}
+
+// the one operation of an upgrade: this build uploaded over the live contract with all three flags on
+async function upgradeOps(provider, signer) {
+  const c = new Contract({ id: signer.address, abi: ABI, provider, signer, bytecode: fs.readFileSync(WASM) });
+  return [(await c.deploy({ abi: JSON.stringify(ABI), ...UPGRADE_FLAGS, onlyOperation: true })).operation];
+}
+async function readState(provider, contract) {
+  const c = new Contract({ id: contract, abi: ABI, provider });
+  const st = (await retry(() => c.functions.get_settings(), 'the settings')).result || {};
+  const up = (await retry(() => c.functions.get_upgrade(), 'the upgrade window')).result || {};
+  return { st, up };
+}
+
+async function upgrade(contract, rpc) {
+  if (!isAddr(contract)) throw new Error('Give the Baskets contract address: node deploy.js upgrade <contractAddress> <rpc> --yes');
+  if (!process.argv.includes('--yes')) throw new Error(`Add --yes to confirm: node deploy.js upgrade ${contract} <rpc> --yes`);
+  if (!rpc || !/^https?:\/\//.test(rpc)) throw new Error('Give the node explicitly: node deploy.js upgrade <contract> https://api.koinos.io --yes');
+  const provider = new Provider([rpc]);
+  const signer = loadKey(provider, contract);
+  const bytecode = fs.readFileSync(WASM), wasm = sha256(bytecode);
+  const v = await verify(contract, rpc);
+  if (!(await hasCode(provider, contract, v))) throw new Error('There is no Baskets contract at this address. Nothing was prepared.');
+  if (v.live && v.live === wasm) { console.log('That contract already runs this build. Nothing to do.'); return null; }
+  const { st, up } = await readState(provider, contract);
+  const owner = st.owner, now = Date.now();
+  if (!isAddr(owner)) throw new Error('Could not read the contract\'s owner. Nothing was prepared.');
+  if (!Number(up.announced_at || 0)) throw new Error('No upgrade is announced. On the Owner page, press "Announce Baskets upgrade" first. Nothing was prepared.');
+  if (now > Number(up.allowed_until)) throw new Error(`The upload window closed at ${new Date(Number(up.allowed_until)).toLocaleString()}. Announce again. Nothing was prepared.`);
+  const rc = Number(await retry(() => provider.getAccountRc(owner), 'the owner\'s mana')), need = await uploadCost(provider, bytecode.length);
+  console.log(`Baskets contract  ${contract}\nNew code          ${wasm}\nOwner (pays)      ${owner}\nOwner mana        ${(rc / E8).toFixed(2)} KOIN${need ? `   this needs about ${(need / E8).toFixed(2)}` : ''}`);
+  if (need && rc < need * 1.25) throw new Error(`Not enough mana on the owner wallet (has ${(rc / E8).toFixed(2)}, needs about ${(need * 1.25 / E8).toFixed(2)} with a margin). Nothing was prepared.`);
+  const rcLimit = String(Math.floor(need ? Math.min(rc * 0.95, need * 1.5) : rc * 0.95));
+  const tx = new Transaction({ provider, signer, options: { payer: owner, rcLimit } });
+  for (const op of await upgradeOps(provider, signer)) await tx.pushOperation(op);
+  await tx.prepare();
+  const t = tx.transaction;
+  if (t.header.payer !== owner) throw new Error('The prepared transaction is not paid by the owner wallet. Nothing was prepared.');
+  await signer.signTransaction(t);
+  const file = path.join(TX_DIR, 'baskets-upgrade-tx.json');
+  fs.writeFileSync(file, JSON.stringify({ what: 'baskets-upgrade', contract, owner, rpc, wasm_sha256: wasm, window_until: String(up.allowed_until), created: new Date().toISOString(), transaction: t }));
+  console.log(`\nPrepared (NOT sent): ${file}
+  transaction id    ${t.id}
+Send it before the upload window closes (${new Date(Number(up.allowed_until)).toLocaleString()}):
+  1. Open owner.html on afewpools.com with the owner wallet in Kondor.
+  2. Press "Send prepared Baskets upgrade", choose ${path.basename(file)}, check the fingerprint ${wasm.slice(0, 16)}..., approve in Kondor.
+  3. Then:  node deploy.js confirm ${path.basename(file)} ${rpc}
+     (If the page saved baskets-upgrade-tx-signed.json in your Downloads instead of sending, run
+      node deploy.js send <that file> ${rpc}   and then confirm on that file.)
+  4. On the Owner page press "Cancel Baskets upgrade" (the upload already closes the window; this makes sure).`);
+  return file;
+}
+
+// READ-ONLY: what runs at the address and whether an upgrade window is open
+async function status(contract, rpc) {
+  if (!isAddr(contract)) throw new Error('Give the contract address: node deploy.js status <contractAddress> [rpc]');
+  const provider = new Provider([rpc]);
+  const v = await verify(contract, rpc);
+  const { st, up } = await readState(provider, contract);
+  const open = Number(up.announced_at || 0) > 0 && Date.now() <= Number(up.allowed_until || 0);
+  console.log(`Owner               ${st.owner || '(none)'}${st.pending_owner ? `   (offered to ${st.pending_owner})` : ''}`);
+  console.log(`Payments go to      ${st.fee_to || '(none)'}`);
+  console.log(`Upgrade window      ${open ? `OPEN until ${new Date(Number(up.allowed_until)).toLocaleString()}  <- press "Cancel Baskets upgrade" unless you are uploading now` : 'closed'}`);
+  return { ...v, settings: st, upgrade: up, open };
 }
 
 // READ-ONLY: the code is this build with the call and upload flags on, and the settings are the file's
@@ -172,6 +252,7 @@ async function confirm(file, rpc) {
   const p = fs.existsSync(file) ? file : path.join(TX_DIR, file);
   if (!fs.existsSync(p)) throw new Error(`No file ${file} here.`);
   const f = JSON.parse(fs.readFileSync(p, 'utf8'));
+  if (f.what === 'baskets-upgrade' && isAddr(f.contract)) return confirmUpgrade(f, rpc);
   if (f.what !== 'baskets-deploy' || !isAddr(f.contract)) throw new Error(`${file} is not a Baskets set-up file from this script.`);
   const provider = new Provider([rpc]);
   const v = await verify(f.contract, rpc);
@@ -190,6 +271,21 @@ async function confirm(file, rpc) {
   else { console.log('\nNOT CONFIRMED  see the lines above. Send Claude this output.'); process.exitCode = 1; }
 }
 
+// READ-ONLY, after an upgrade: the new build runs with all three flags, the owner is unchanged and the window is closed
+async function confirmUpgrade(f, rpc) {
+  const s = await status(f.contract, rpc);
+  const lines = [
+    [s.live ? s.live === f.wasm_sha256 && s.live === s.local : null, 'the contract runs this build'],
+    [s.live ? !!(s.meta.authorizes_call_contract && s.meta.authorizes_upload_contract && s.meta.authorizes_transaction_application) : null, 'all three permission flags on'],
+    [s.settings.owner === f.owner, `owner is still ${s.settings.owner || '(none)'}`],
+    [!s.open, 'the upgrade window is closed'],
+  ];
+  for (const [ok, what] of lines) console.log(`${ok === true ? 'ok  ' : ok === null ? '??  ' : 'FAIL'}  ${what}`);
+  if (lines.every(([ok]) => ok === true)) console.log(`\nCONFIRMED  Baskets at ${f.contract} runs the new code.`);
+  else if (lines.every(([ok]) => ok !== false)) { console.log('\nINCONCLUSIVE  this node cannot show the code. Run confirm again with https://api.koinos.io'); process.exitCode = 2; }
+  else { console.log('\nNOT CONFIRMED  see the lines above. Send Claude this output.'); process.exitCode = 1; }
+}
+
 async function main() {
   const [cmd, a, b, c] = process.argv.slice(2);
   if (cmd === 'keygen') {
@@ -203,7 +299,9 @@ async function main() {
   if (cmd === 'send') return sendSigned(a, b);
   if (cmd === 'confirm') return confirm(a, b);
   if (cmd === 'verify') return verify(a, b || process.env.KOINOS_RPC || 'https://api.koinos.io');
-  console.log('Usage: node deploy.js keygen | deploy <owner> <feeTo> <rpc> | send <signed file> <rpc> | confirm <file> <rpc> | verify <contract> [rpc]');
+  if (cmd === 'status') return status(a, b || process.env.KOINOS_RPC || 'https://api.koinos.io');
+  if (cmd === 'upgrade') return upgrade(a, b);
+  console.log('Usage: node deploy.js keygen | deploy <owner> <feeTo> <rpc> | upgrade <contract> <rpc> --yes | send <signed file> <rpc> | confirm <file> <rpc> | verify <contract> [rpc] | status <contract> [rpc]');
 }
 if (require.main === module) main().catch(e => { console.error(e.message || e); process.exit(1); });
-module.exports = { setupOps, SETTINGS, FLAGS };
+module.exports = { setupOps, upgradeOps, SETTINGS, FLAGS, UPGRADE_FLAGS };

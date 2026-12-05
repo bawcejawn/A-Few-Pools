@@ -36,6 +36,14 @@ function auth(account: Uint8Array): void {
   MockVM.setAuthorities(a);
 }
 function at(ms: u64): void { MockVM.setHeadInfo(new chain.head_info(null, ms, 1)); }
+function paidBy(sig: u8[], payer: Uint8Array): void {
+  const tx = new protocol.transaction(bytes(TXID));
+  const h = new protocol.transaction_header();
+  h.payer = payer;
+  tx.header = h;
+  tx.signatures.push(bytes(sig));
+  MockVM.setTransaction(tx);
+}
 function signedBy(sig: u8[]): void {
   const tx = new protocol.transaction(bytes(TXID));
   tx.signatures.push(bytes(sig));
@@ -338,7 +346,8 @@ describe("baskets", () => {
     expect(b.authorize(call(new Uint8Array(0))).value).toBe(false, "the contract key alone can't move the held payments");
     expect(b.authorize(call(USER)).value).toBe(false);
     const up = new authority.authorize_arguments(authority.authorization_type.contract_upload, null);
-    signedBy(SIG_CONTRACT);
+    // AB-043: an upload is paid by the owner wallet and signed by the contract key
+    paidBy(SIG_CONTRACT, OWNER);
     expect(b.authorize(up).value).toBe(false, "no announcement: refused even with the contract key");
     B = b;
     auth(USER);
@@ -346,14 +355,22 @@ describe("baskets", () => {
     auth(OWNER);
     b.announce_upgrade();
     MockVM.commitTransaction();
-    expect(b.authorize(up).value).toBe(true, "announced + contract key");
-    signedBy(SIG_OTHER);
+    paidBy(SIG_OTHER, OWNER);
     expect(b.authorize(up).value).toBe(false, "announced but another key: refused");
+    paidBy(SIG_CONTRACT, USER);
+    expect(b.authorize(up).value).toBe(false, "announced + contract key but not paid by the owner: refused");
     signedBy(SIG_CONTRACT);
+    expect(b.authorize(up).value).toBe(false, "no payer in the header: refused");
+    paidBy(SIG_CONTRACT, OWNER);
     at(1000 * HOUR + 24 * HOUR + 1);
     expect(b.authorize(up).value).toBe(false, "window over after 24 hours");
     at(1000 * HOUR + HOUR);
+    expect(b.authorize(up).value).toBe(true, "announced + contract key + paid by the owner");
+    MockVM.commitTransaction();
+    expect(b.get_upgrade().announced_at).toBe(0, "the upload used the announcement up");
+    expect(b.authorize(up).value).toBe(false, "a second upload needs a new announcement");
     auth(OWNER);
+    b.announce_upgrade();
     b.cancel_upgrade();
     MockVM.commitTransaction();
     expect(b.authorize(up).value).toBe(false, "cancelled");
