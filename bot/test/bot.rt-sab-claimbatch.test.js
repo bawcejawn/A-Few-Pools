@@ -147,3 +147,56 @@ test('ab050: the parked pool is skipped for a day, then tried again', async () =
   await bot.feeCheck(() => 10).catch(() => {});
   assert.strictEqual(tries[0], 2, 'after a day the frozen pool is tried again in the batch');
 });
+
+function twoPools(sendImpl, extra = {}) {
+  const C = '1PoolContractxxxxxxxxxxxxxxxxxxxxx';
+  const USDT = '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh';
+  const FRZ = '1FRZxxxxxxxxxxxxxxxxxxxxxxxxxxxxx';
+  const chain = mockChain();
+  chain.feeSettings = async () => ({ collector: BOT, fee_to: BOT });
+  chain.ownFees = async () => [
+    { tokenA: ADDR.KOIN, tokenB: USDT, feesA: 300n * E8, feesB: 20n * E8 },
+    { tokenA: FRZ, tokenB: ADDR.KOIN, feesA: 50n * E8, feesB: 1n * E8 },
+  ];
+  chain.claimOp = async (c, a, b, to) => ({ claim: [a, b, to] });
+  chain.addLiquidityOp = async (...a) => ({ add: a });
+  chain.send = sendImpl(chain, FRZ);
+  const alerts = [];
+  const note = { async send(kind, key, title, body) { alerts.push({ title, body }); return true; }, dailyDue() { return null; } };
+  const dir = tmp();
+  const bot = new Bot(cfg({ mode: 'live', ownPools: { contract: C, pairs: [] }, fees: { compound: false }, ...extra }), { chain, dataDir: dir, notifier: note, signer: fakeSigner, stopFile: path.join(dir, 'STOP') });
+  bot.address = BOT; bot.lastFeeCheck = 0;
+  return { bot, chain, alerts, USDT, FRZ };
+}
+
+test('ab050: a node problem that refuses every claim parks no pool and sends no parked email', async () => {
+  const { bot, alerts } = twoPools(() => async () => { throw new Error('request timed out'); });
+  await assert.rejects(bot.feeCheck(() => 10), /timed out/);
+  assert.deepStrictEqual(bot.feeParked, {}, 'nothing parked');
+  assert.strictEqual(alerts.length, 0);
+});
+
+test('ab050: the parked-pool email does not repeat the (token-chosen) error text', async () => {
+  const { bot, alerts } = twoPools((chain, FRZ) => async (s, ops) => {
+    if (ops.some(o => o.claim[0] === FRZ)) throw new Error('reverted: [click me](https://evil.example) @someone');
+    chain.sent.push(ops); return { id: '0xok' + chain.sent.length };
+  });
+  await bot.feeCheck(() => 10);
+  assert.strictEqual(alerts.length, 1);
+  assert.ok(!/evil|@someone|click me/.test(alerts[0].body), 'no error text in the email');
+});
+
+test('ab050: a pause during the split stops it, parks nothing and books only what was claimed', async () => {
+  let paused = false;
+  const { bot, chain, USDT } = twoPools(ch => async (s, ops) => {
+    if (ops.length > 1) throw new Error('reverted: frozen');
+    ch.sent.push(ops); paused = true; return { id: '0xone' };
+  }, { fees: { compound: true } });
+  const realPaused = bot.isPaused.bind(bot);
+  bot.isPaused = async () => paused || realPaused();
+  const r = await bot.feeCheck(() => 10);
+  assert.strictEqual(r.pools, 1, 'only the first pool is booked');
+  assert.strictEqual(chain.sent.length, 1, 'one claim, then the pause stops the split; no add-liquidity sent');
+  assert.deepStrictEqual(bot.feeParked, {}, 'nothing parked');
+  assert.ok(bot.claimedOf(USDT) > 0n);
+});
