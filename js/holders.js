@@ -88,10 +88,10 @@
     const show = rows.filter(r => !r.hidden && (!only || isPool(r)) && (!hide || !isPool(r)) && (!q || r.a.toLowerCase().includes(q) || (lab(r) ? lab(r).text.toLowerCase().includes(q) : false)));
     const top = show.slice(0, 1000);
     const max = rows.length ? rows[0].pct : 1;
-    $('rows').innerHTML = top.length ? top.map(r => `<tr><td>${r.rank}</td>
+    $('rows').innerHTML = top.length ? top.map(r => `<tr><td>${esc(r.rank)}</td>
       <td class="addr"><a href="https://koinosscan.com/address/${esc(r.a)}" target="_blank" rel="noopener">${esc(r.a)}</a></td>
       <td class="what">${lab(r) ? `<span class="tag ${lab(r).kind}">${esc(lab(r).text)}</span>` : ''}</td>
-      <td>${amt(r.amt)}</td><td>${r.pct.toFixed(r.pct < 0.01 ? 4 : 2)}%<span class="bar" style="width:${Math.max(2, Math.round(r.pct / (max || 1) * 80))}px"></span></td></tr>`).join('')
+      <td>${esc(amt(Number(r.amt) || 0))}</td><td>${(Number(r.pct) || 0).toFixed(Number(r.pct) < 0.01 ? 4 : 2)}%<span class="bar" style="width:${Math.max(2, Math.round((Number(r.pct) || 0) / (Number(max) || 1) * 80))}px"></span></td></tr>`).join('') // AB-059: data-branch values never reach the page as HTML
       : `<tr><td colspan="5" class="mute">${q || only ? 'No holder matches that.' : 'No holders yet.'}</td></tr>`;
     const listed = rows.length < DATA.holderCount ? ` (largest ${rows.length.toLocaleString()} listed)` : '';
     $('count').textContent = q || only || hide ? `${show.length.toLocaleString()} shown${listed}` : listed.trim();
