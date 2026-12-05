@@ -170,7 +170,7 @@
     return out;
   }
   // for the routing tests only: never exposed on the live site (AB-039); the tests set window.AFP_TEST
-  if (window.AFP_TEST === true) window.AFPSwapTest = { paths, addTok, checkCodes: () => checkCodes(), codeOk: id => CODE_OK.has(id), setPools: p => { POOLS = p; }, best: (...a) => best(...a), quoteWithFee: (...a) => quoteWithFee(...a), safetyHtml: ids => safetyHtml(ids), maxUnderImpact: (...a) => maxUnderImpact(...a), impactLine: (...a) => impactLine(...a), planLegs: (...a) => planLegs(...a), segments: (...a) => segments(...a), loadTokens: () => loadTokens() }; // for the routing tests only
+  if (window.AFP_TEST === true) window.AFPSwapTest = { swapMana: r => swapMana(r), swapRcMax: r => swapRcMax(r), paths, addTok, checkCodes: () => checkCodes(), codeOk: id => CODE_OK.has(id), setPools: p => { POOLS = p; }, best: (...a) => best(...a), quoteWithFee: (...a) => quoteWithFee(...a), safetyHtml: ids => safetyHtml(ids), maxUnderImpact: (...a) => maxUnderImpact(...a), impactLine: (...a) => impactLine(...a), planLegs: (...a) => planLegs(...a), segments: (...a) => segments(...a), loadTokens: () => loadTokens() }; // for the routing tests only
   // rough: price on the last known reserves only (no chain reads). Used to show an estimate at once while the live
   // quote loads; a rough quote is never used to build a transaction.
   // base (optional): pool id -> reserves after earlier legs of the same rebalance (planLegs), so each leg is priced
@@ -384,6 +384,14 @@
   }
 
   // one swap per venue run along a route; each route gets its own minimum
+  // how many approve + swap pairs a route needs: one per A Few Pools hop, one per run of KoinDX hops (as segments())
+  const segN = route => route.hops.reduce((n, h, i) => n + (h.pool.venue === 'koindx' && i > 0 && route.hops[i - 1].pool.venue === 'koindx' ? 0 : 1), 0);
+  // Mana a swap transaction uses, in KOIN: the same rough model as the rebalance page (mainnet receipts: 2 ops about
+  // 2-3 KOIN, 6-8 ops 6-8 KOIN, a KoinCity token like RLE costs more). The site's default mana limit is 5 KOIN, which a
+  // split swap (3 routes, 4 approve + swap pairs) passes: the node refuses it and Kondor's check never clears. So a
+  // swap asks for twice the estimate (at least 8 KOIN, at most 30). Only the mana really used is consumed.
+  const swapMana = r => 1.5 + 1.8 * r.parts.reduce((n, p) => n + segN(p.route), 0) + (r.fee ? 0.5 : 0);
+  const swapRcMax = r => Math.min(30e8, Math.max(8e8, Math.ceil(swapMana(r) * 2 * 1e8)));
   function segments(route, amtIn, minFinal, base) {
     const segs = [];
     for (const h of route.hops) {
@@ -584,6 +592,7 @@
     rows.push(['Aggregator fee', r.fee ? `${fmtAmt(r.fee.feeIn, r.fee.token)} ${tok(r.fee.token).sym} (0.1%)${r.fee.token !== KOIN && r.fee.koin ? ` ≈ ${fmtAmt(r.fee.koin, KOIN)} KOIN` : ''}` : 'Waived', r.fee ? '' : 'up']);
     const feeWhy = r.fee ? ` The 0.1% aggregator fee is sent to A Few Pools because no part of this route uses an A Few Pools pool.${r.fee.after ? ` It is taken from the ${esc(tok(r.fee.token).sym)} you get, after the swap, and is already left out of "You get about".` : ''}`
       : ' The aggregator fee is waived because this route uses an A Few Pools pool. Each pool still charges its own trading fee (the % shown in the route), already counted in "You get about".';
+    rows.push(['Mana used', `about ${A().fmt(swapMana(r), 1)} KOIN (it recharges)`]);
     for (const [id, x] of leftovers) rows.push(['May stay in your wallet', `up to ${fmtAmt(x, id)} ${tok(id).sym} (safety margin between swaps)`]);
     const ok = await A().review({
       title: `Swap ${tok(FROM).sym} → ${tok(TO).sym}`,
@@ -592,7 +601,7 @@
       rows, warn: warns.join(' ') || undefined,
     });
     if (!ok) return;
-    await A().send(ops, `Swap ${A().fmt(A().fromRaw(amt, tok(FROM).dec), 6)} ${tok(FROM).sym} → ${tok(TO).sym}`);
+    await A().send(ops, `Swap ${A().fmt(A().fromRaw(amt, tok(FROM).dec), 6)} ${tok(FROM).sym} → ${tok(TO).sym}`, { rcMax: swapRcMax(r), manaNeed: swapMana(r) });
   }
 
   // ---------- token picker ----------
