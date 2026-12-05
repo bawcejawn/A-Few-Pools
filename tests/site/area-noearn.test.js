@@ -45,3 +45,10 @@ test('Spanish translation has no ganar / rendimiento / ingresos pasivos wording'
   const m = es.match(BAD_ES) || [];
   assert.deepStrictEqual([...new Set(m.map(x => x.toLowerCase()))], []);
 });
+
+test('AB-055: owner panel strings (js/pools.js, js/owner-income.js) do not say "earn"', () => {
+  for (const f of ['js/pools.js', 'js/owner-income.js']) {
+    const strs = [...read(f).matchAll(/'((?:[^'\\]|\\.)*)'|`((?:[^`\\]|\\.)*)`/g)].map(m => m[1] || m[2] || '');
+    assert.deepStrictEqual(strs.filter(s => BAD_EN.test(s)), [], f);
+  }
+});
