@@ -27,6 +27,7 @@ The top of the repo looks busy because the website is served straight from it: e
 | `pools.html` | Old address; forwards to the home page so old links keep working |
 | `baskets.html` | The Baskets page's address; forwards to the home page's Baskets view (`./?view=baskets`, `js/views.js`): what Baskets are, live sponsor numbers and the browse grid; tapping a Basket opens Rebalance with it filled in. Code: `js/rebalance.js`, `js/baskets.js`, `js/to-baskets.js` |
 | `dust.html` | The Sweep dust page's address; forwards to the home page's Sweep dust view (`./?view=dust`, `js/views.js`). Code: `js/dust.js`, `js/to-dust.js` |
+| `koincity.html` | The KoinCity stakes page's address; forwards to the home page's KoinCity view (`./?view=koincity`, `js/views.js`): only the connected wallet's KoinCity stake pools and token locks, with Unstake and Claim. Code: `js/koincity.js`, `js/koincityabi.js`, `js/to-koincity.js` |
 | `rebalance.html` | The Rebalance page's address; forwards to the home page's Rebalance view (`./?view=rebalance`, `js/views.js`). Code: `js/rebalance.js`, `js/to-rebalance.js` |
 | `owner.html` | The Owner panel's address (not in search or the menu); forwards to the home page's Owner view (`./?view=owner`, `js/views.js`). The owner tools still show only for the owner's wallet. Code: `js/pools.js`, `js/to-owner.js` |
 | `swap-box.html` | Swap box for other sites: partners pick tokens and copy a one-line iframe code. Code: `js/swap-box.js` |
