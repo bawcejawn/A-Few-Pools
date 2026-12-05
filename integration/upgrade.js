@@ -137,7 +137,7 @@ async function main() {
     if (r.receipt && r.receipt.reverted) throw new Error('reverted');
   };
   const announcedAt = async () => BigInt(((await pv(owner).functions.get_upgrade()).result || {}).announced_at || 0);
-  await expectFail('v2 (delay off): inside the window, an upload paid by the contract key alone is refused (AB-043)', () => reupload(key, [key]));
+  await expectFail('v2 (delay off): inside the window, an upload paid by another wallet (with the contract key) is refused (AB-043)', () => reupload(stranger, [stranger, key]));
   await expectFail('v2 (delay off): inside the window, an upload paid by the owner but not signed by the contract key is refused (AB-043)', () => reupload(owner, [owner]));
   let reupOk = false;
   try { await reupload(owner, [owner, key]); reupOk = await stillV2(); } catch (e) { console.log('info: re-upload error', String(e.message || e).slice(0, 140)); }
