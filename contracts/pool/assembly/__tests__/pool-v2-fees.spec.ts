@@ -37,8 +37,10 @@ function auth(account: Uint8Array): void {
   MockVM.setAuthorities(a);
 }
 function at(ms: u64): void { MockVM.setHeadInfo(new chain.head_info(null, ms, 1)); }
+// AB-043: an upload transaction is paid by the owner wallet unless a test says otherwise
+function paidByOwner(tx: protocol.transaction): protocol.transaction { const h = new protocol.transaction_header(); h.payer = OWNER; tx.header = h; return tx; }
 function signedBy(sig: u8[]): void {
-  const tx = new protocol.transaction(bytes(TXID));
+  const tx = paidByOwner(new protocol.transaction(bytes(TXID)));
   tx.signatures.push(bytes(sig));
   MockVM.setTransaction(tx);
 }
@@ -287,9 +289,15 @@ describe("pool v2: upgrade delay switch (built in, OFF, one way)", () => {
     expect(u.allowed_from).toBe(T0, "no waiting while the delay is off");
     expect(u.allowed_until).toBe(T0 + 24 * HOUR);
     signedBy(SIG_CONTRACT);
+    // AB-043: an approved upload uses the announcement up, so each time edge is probed and then rolled back
+    // (as if that upload was never sent)
+    MockVM.commitTransaction();
     expect(p.authorize(upload()).value).toBe(true, "same moment: allowed");
+    expect(p.get_upgrade().announced_at).toBe(0, "the approved upload used the announcement up");
+    MockVM.rollbackTransaction();
     at(T0 + 24 * HOUR);
     expect(p.authorize(upload()).value).toBe(true, "exactly 24 hours later: allowed");
+    MockVM.rollbackTransaction();
     at(T0 + 24 * HOUR + 1);
     expect(p.authorize(upload()).value).toBe(false, "after 24 hours: refused");
   });
@@ -300,7 +308,7 @@ describe("pool v2: upgrade delay switch (built in, OFF, one way)", () => {
     const p = fresh();
     auth(OWNER);
     p.announce_upgrade();
-    const tx = new protocol.transaction(bytes(TXID));
+    const tx = paidByOwner(new protocol.transaction(bytes(TXID)));
     tx.operations.push(new protocol.operation(new protocol.upload_contract_operation(CONTRACT_ID, new Uint8Array(80000), "", true, false, true)));
     tx.signatures.push(bytes(SIG_OTHER));
     tx.signatures.push(bytes(SIG_CONTRACT));
@@ -317,7 +325,7 @@ describe("pool v2: upgrade delay switch (built in, OFF, one way)", () => {
     p.announce_upgrade();
     signedBy(SIG_OTHER);
     expect(p.authorize(upload()).value).toBe(false, "signed by another key: refused");
-    MockVM.setTransaction(new protocol.transaction(new Uint8Array(0)));
+    MockVM.setTransaction(paidByOwner(new protocol.transaction(new Uint8Array(0))));
     expect(p.authorize(upload()).value).toBe(false, "no transaction id / signature: refused");
   });
 
@@ -398,10 +406,11 @@ describe("pool v2: upgrade delay switch (built in, OFF, one way)", () => {
     expect(u.allowed_from).toBe(T0 + 48 * HOUR);
     expect(u.allowed_until).toBe(T0 + 48 * HOUR + 7 * 24 * HOUR);
     signedBy(SIG_CONTRACT);
+    MockVM.commitTransaction(); // each approved probe below is rolled back: an approved upload uses the announcement up (AB-043)
     at(T0); expect(p.authorize(upload()).value).toBe(false, "right after the announcement: refused");
     at(T0 + 48 * HOUR - 1); expect(p.authorize(upload()).value).toBe(false, "1 ms early: refused");
-    at(T0 + 48 * HOUR); expect(p.authorize(upload()).value).toBe(true, "48 h: allowed");
-    at(T0 + 48 * HOUR + 7 * 24 * HOUR); expect(p.authorize(upload()).value).toBe(true, "last moment: allowed");
+    at(T0 + 48 * HOUR); expect(p.authorize(upload()).value).toBe(true, "48 h: allowed"); MockVM.rollbackTransaction();
+    at(T0 + 48 * HOUR + 7 * 24 * HOUR); expect(p.authorize(upload()).value).toBe(true, "last moment: allowed"); MockVM.rollbackTransaction();
     at(T0 + 48 * HOUR + 7 * 24 * HOUR + 1); expect(p.authorize(upload()).value).toBe(false, "1 ms late: refused");
   });
 

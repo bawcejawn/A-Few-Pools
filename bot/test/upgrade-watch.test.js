@@ -75,12 +75,11 @@ test('the delay switch is reported; a restart does not repeat old alerts; anothe
   assert.deepStrictEqual(again.mails.map(m => m.title), ['Pool upgrade watch is ON']);
 });
 
-test('upgradeWatch can be switched off, and does nothing without a pool contract', async () => {
+// (without a pool contract in config it now watches the live pool: AB-047, test below)
+test('upgradeWatch can be switched off on purpose (upgradeWatch.enabled false)', async () => {
   const { bot, mails } = makeBot();
   bot.cfg.upgradeWatch = { enabled: false };
-  await bot.upgradeWatch();
-  bot.cfg.upgradeWatch = {}; bot.cfg.ownPools = {};
-  await bot.upgradeWatch();
+  await bot.upgradeWatch(); await bot.upgradeTick();
   assert.strictEqual(mails.length, 0);
 });
 
@@ -133,12 +132,57 @@ test('an unknown code hash counts as a failed check; an hour of failed checks em
   assert.ok(mails.some(m => m.title === 'Pool upgrade watch is NOT working' && m.every === 6 * 3600e3));
 });
 
-test('no pool contract in config: the watch says it is off in the log', async () => {
-  const { bot, mails, dir } = makeBot();
+// AB-047: the watch is never off because config.json lacks the pool address: it checks the live pool and says so
+test('no pool contract in config: the watch checks the live pool anyway and says so in the log', async () => {
+  const { bot, chain, mails, dir } = makeBot();
   bot.cfg.ownPools = {};
+  const asked = []; const st = chain.upgradeState; chain.upgradeState = async (c, u, kind) => { asked.push([c, kind]); return st.call(chain); };
   await bot.upgradeWatch();
-  assert.strictEqual(mails.length, 0);
-  assert.match(fs.readFileSync(path.join(dir, 'bot.log'), 'utf8'), /upgrade watch is OFF/);
+  assert.deepStrictEqual(asked, [[POOL, 'pool']]);
+  assert.deepStrictEqual(mails.map(m => m.title), ['Pool upgrade watch is ON']);
+  assert.match(fs.readFileSync(path.join(dir, 'bot.log'), 'utf8'), /ownPools\.contract is empty.*checks the live pool/);
+});
+
+// AB-047: Baskets is watched too, in its own state file, with its own emails
+test('every timed check watches the pool and the Baskets contract', async () => {
+  const { bot, chain, mails, dir } = makeBot();
+  const BASKETS = '175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch';
+  const states = { [POOL]: { ...chain.state }, [BASKETS]: { ...chain.state, hash: 'baba' } }, asked = [];
+  chain.upgradeState = async (c, u, kind) => { asked.push([c, kind]); return { ...states[c] }; };
+  await bot.upgradeTick();
+  assert.deepStrictEqual(asked, [[POOL, 'pool'], [BASKETS, 'baskets']]);
+  assert.deepStrictEqual(mails.map(m => m.title), ['Pool upgrade watch is ON', 'Baskets upgrade watch is ON']);
+  assert.match(mails[1].body, /175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch/);
+  assert.ok(fs.existsSync(path.join(dir, 'upgrade-watch.json')) && fs.existsSync(path.join(dir, 'upgrade-watch-baskets.json')));
+  // a Baskets announcement, then the upload uses the window up (announced_at back to 0) and changes the code
+  states[BASKETS] = { ...states[BASKETS], announcedAt: '1764720000000', allowedFrom: '1764720000000', allowedUntil: '1764806400000' };
+  await bot.upgradeTick();
+  states[BASKETS] = { ...states[BASKETS], announcedAt: '0', allowedFrom: '0', allowedUntil: '0', hash: 'cdcd' };
+  await bot.upgradeTick(); await bot.upgradeTick();
+  assert.deepStrictEqual(mails.slice(2).map(m => m.title), ['ALERT: Baskets upgrade ANNOUNCED', 'Baskets upgrade window closed', 'ALERT: Baskets contract CODE CHANGED']);
+  assert.match(mails[4].body, /Old hash: `baba`[\s\S]*New hash: `cdcd`/);
+  // the pool stayed quiet
+  assert.ok(!mails.slice(2).some(m => /pool/i.test(m.title)));
+});
+
+test('a Baskets upgrade event with announced_at 0 (cancel, upload or handover) is a "window closed" email, not an announcement', async () => {
+  const { bot, chain, mails } = makeBot();
+  const t = bot.upgradeTargets()[1];
+  assert.strictEqual(t.kind, 'baskets');
+  await bot.upgradeWatch(t);
+  chain.history.push({ name: 'baskets.upgrade_event', tx: '0xann', seq: 100, args: { announced_at: '1764720000000', allowed_until: '1764806400000' } });
+  chain.history.push({ name: 'baskets.upgrade_event', tx: '0xclose', seq: 101, args: { announced_at: '0', allowed_until: '0' } });
+  await bot.upgradeWatch(t); await bot.upgradeWatch(t);
+  assert.deepStrictEqual(mails.slice(1).map(m => m.title), ['ALERT: Baskets upgrade ANNOUNCED (on chain)', 'Baskets upgrade window closed (on chain)']);
+});
+
+test('the watched live addresses are the site\'s own (js/pools-config.js)', () => {
+  const cfg = fs.readFileSync(path.join(__dirname, '..', '..', 'js', 'pools-config.js'), 'utf8');
+  const { Bot: B } = require('../src/bot');
+  const b = Object.create(B.prototype); b.cfg = {};
+  const [p, k] = b.upgradeTargets();
+  assert.match(cfg, new RegExp(`contract: '${p.contract}'`));
+  assert.match(cfg, new RegExp(`baskets: '${k.contract}'`));
 });
 
 test('chain.upgradeEvents reads uploads and the pool\'s own upgrade events from the contract history (not other contracts\')', async () => {
@@ -166,4 +210,40 @@ test('one cancellation seen in the state and in history at once is one email', a
   chain.history.push({ name: 'pool.upgrade_event', tx: '0xcan', seq: 100, args: { cancelled: true } });
   await bot.upgradeWatch(); await bot.upgradeWatch();
   assert.deepStrictEqual(mails.slice(1).map(m => m.title), ['ALERT: pool upgrade ANNOUNCED', 'Pool upgrade announcement cancelled']);
+});
+
+// AB-047: the Baskets contract's own upgrade events are read from its history and decoded with the Baskets ABI
+test('chain.upgradeEvents reads baskets.upgrade_event (Baskets ABI) and Baskets uploads', async () => {
+  const { makeChain } = require('../src/chain');
+  const chain = makeChain(['http://127.0.0.1:1']);
+  const BK = '175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch';
+  const vals = [
+    { seq_num: '3', trx: { transaction: { id: '0xbann', operations: [] }, receipt: { events: [{ source: BK, name: 'baskets.upgrade_event', data: 'CAEQAg==' }, { source: BK, name: 'baskets.sponsor_event', data: '' }] } } },
+    { seq_num: '4', trx: { transaction: { id: '0xbup', operations: [{ upload_contract: { contract_id: BK } }] }, receipt: { events: [] } } },
+  ];
+  chain._uhist = { async call(m, p) { return { values: vals.filter(v => +v.seq_num >= +p.seq_num) }; } };
+  const r = await chain.upgradeEvents(BK, 0);
+  assert.deepStrictEqual(r.events.map(e => [e.name, e.tx]), [['baskets.upgrade_event', '0xbann'], ['upload_contract', '0xbup']]);
+  assert.strictEqual(r.events[0].args.announced_at, '1');
+  assert.strictEqual(r.events[0].args.allowed_until, '2');
+});
+
+test('the bot\'s copy of the Baskets ABI is the contract\'s own build (bot/src/baskets-abi.json)', () => {
+  const a = fs.readFileSync(path.join(__dirname, '..', 'src', 'baskets-abi.json'), 'utf8');
+  const b = fs.readFileSync(path.join(__dirname, '..', '..', 'contracts', 'baskets', 'build', 'baskets-abi.json'), 'utf8');
+  assert.strictEqual(a, b);
+});
+
+test('a failing Baskets check still lets the pool be checked, counts as a failed check, and after an hour emails "NOT working"', async () => {
+  const { bot, chain, mails } = makeBot();
+  const BK = '175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch', asked = [];
+  const st = chain.upgradeState;
+  chain.upgradeState = async (c, u, kind) => { asked.push(c); if (c === BK) throw new Error('node down'); return st.call(chain); };
+  bot.upgradeOkAt = Date.now() - 2 * 3600e3;
+  await bot.upgradeTick();
+  assert.deepStrictEqual(asked, [POOL, BK]);
+  assert.ok(mails.some(m => m.title === 'Pool upgrade watch is ON'), 'the pool was still checked');
+  const broken = mails.find(m => /NOT working/.test(m.title));
+  assert.ok(broken && broken.title === 'Baskets upgrade watch is NOT working' && /Baskets: node down/.test(broken.body), JSON.stringify(mails.map(m => m.title)));
+  assert.ok(Date.now() - bot.upgradeOkAt > 3600e3, 'not counted as a good check');
 });
