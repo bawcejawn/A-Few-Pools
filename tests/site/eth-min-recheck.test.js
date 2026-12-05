@@ -13,7 +13,7 @@ const src = f => fs.readFileSync(path.join(ROOT, 'js', f), 'utf8');
 const WORD = '0x' + (10n ** 18n).toString(16).padStart(64, '0');
 const UR = '0x66a9893cc07d91d95644aedd05d03f95e1dba8af';
 
-async function runSwap(walletWord) {
+async function runSwap(walletWord, between = () => {}) {
   const els = {};
   const el = id => els[id] || (els[id] = {
     id, value: '', innerHTML: '', textContent: '', hidden: false, disabled: false, readOnly: true, onclick: null, onchange: null,
@@ -61,6 +61,7 @@ async function runSwap(walletWord) {
   for (const f of ready) f();
   el('eIn').value = '1';
   await el('eGo').onclick(); // first press: connect (Terms agreed in the mock)
+  between(el);
   await el('eGo').onclick(); // second press: approvals + swap
   return { sent: sent.filter(s => s.to === UR), steps: el('eSteps').innerHTML };
 }
@@ -74,4 +75,10 @@ test('AB-058: the price at send time (read through the wallet) is lower than sho
 test('AB-058 control: the same price at send time: the swap is sent', async () => {
   const r = await runSwap(WORD);
   assert.strictEqual(r.sent.length, 1);
+});
+
+test('AB-058: the amount changed after the quote was shown (no new quote on screen): nothing is sent', async () => {
+  const r = await runSwap(WORD, el => { el('eIn').value = '2'; });
+  assert.strictEqual(r.sent.length, 0);
+  assert.match(r.steps, /not up to date/);
 });
