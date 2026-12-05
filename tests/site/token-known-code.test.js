@@ -100,3 +100,47 @@ test('the swap box asks for known-code middles; Rebalance and dust do not', () =
   const plan = s.slice(s.indexOf('async function planLegs'), s.indexOf('window.AFPSwapEngine = {'));
   assert.ok(!/code:\s*true/.test(plan), 'planLegs (Rebalance, dust) never sets it');
 });
+
+// Audit round 3, AB-045: listed middles are read and pinned too; any later change stops the transaction, including
+// one made between the review and the send (the rebalance and dust sweep build their transaction after Confirm, and
+// the swap box checks again through checkAfterReview).
+test('AB-045: a listed middle token is pinned at its first code read; a later change stops the build and the after-review check', async () => {
+  const LISTED = '0x1220' + 'cd'.repeat(32);
+  const h = { USDC: LISTED, '1rle': UPCODE };
+  const { ctx, T, reads, pool } = engine(h);
+  T.addTok({ id: 'MIDL', sym: 'MIDL', dec: 8, listed: true });
+  h.MIDL = LISTED;
+  const r = { parts: [{ amt: 1000n, out: 1n, route: { hops: [{ pool: pool('m1', 'KOIN', 'MIDL'), from: 'KOIN', to: 'MIDL' }, { pool: pool('m2', 'MIDL', 'USDC'), from: 'MIDL', to: 'USDC' }] } }], out: 1n };
+  const n = reads.length;
+  await ctx.AFPSwapEngine.legOps(r, null);
+  assert.strictEqual(reads.length, n + 1, 'the listed middle is read');
+  await ctx.AFPSwapEngine.checkAfterReview([{ r }]);
+  assert.strictEqual(reads.length, n + 2, 'and read again after Confirm');
+  h.MIDL = OTHER; // its creator replaced the code
+  await assert.rejects(ctx.AFPSwapEngine.checkAfterReview([{ r }]), /code has changed[\s\S]*Nothing was sent/);
+  await assert.rejects(ctx.AFPSwapEngine.legOps(r, null), /code has changed/, 'the pin stays: building again is refused too');
+  h.MIDL = new Error('node down');
+  await assert.rejects(ctx.AFPSwapEngine.legOps(r, null), /could not be read/, 'an unreadable listed middle stops it as well');
+});
+
+test('AB-045: doSwap re-checks the middles after the review and before the send', () => {
+  const s = src('js/swap.js');
+  const doSwap = s.slice(s.indexOf('async function doSwap()'), s.indexOf('// ---------- token picker'));
+  const iReview = doSwap.indexOf('await A().review('), iCheck = doSwap.indexOf('await checkMiddlesAfterReview([r])'), iSend = doSwap.indexOf('await A().send(');
+  assert.ok(iReview > 0 && iCheck > iReview && iSend > iCheck, 'review, then the code check, then send');
+});
+
+test('AB-045: rebalance and dust (batchOps after their review) refuse a listed middle whose code changed', async () => {
+  const h = { MIDL: '0x1220' + 'cd'.repeat(32) };
+  const { ctx, T, pool } = engine(h);
+  T.addTok({ id: 'MIDL', sym: 'MIDL', dec: 8, listed: true });
+  const r = { parts: [{ amt: 1000n, out: 1n, route: { hops: [{ pool: pool('m1', 'KOIN', 'MIDL'), from: 'KOIN', to: 'MIDL' }, { pool: pool('m2', 'MIDL', 'USDC'), from: 'MIDL', to: 'USDC' }] } }], out: 1n };
+  await ctx.AFPSwapEngine.legOps(r, null); // planned and shown in the review
+  h.MIDL = OTHER;                          // replaced while the review was open
+  await assert.rejects(ctx.AFPSwapEngine.batchOps([{ r, base: null }]), /code has changed[\s\S]*Nothing was sent/);
+});
+
+test('AB-045: the swap review names the middle tokens and the risk that remains', () => {
+  const s = src('js/swap.js');
+  assert.match(s, /This route goes via \$\{mids[\s\S]{0,120}\}\. A token's creator can replace its code at any time\. The code of every middle token is checked again right after you press Confirm, but a change made while your wallet window is open, or in the same block as your swap, can't be caught\./);
+});
