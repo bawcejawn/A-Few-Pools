@@ -1,5 +1,5 @@
 // Every KOIN "Max" keeps enough KOIN unspent for the transaction's mana: KOIN used as mana can't move until it
-// refills, and measured mainnet swaps use ~2.8-3.5 KOIN of mana (the site's per-transaction limit is 5 KOIN).
+// refills, and measured mainnet swaps use ~2.8-3.5 KOIN of mana (the per-transaction mana limit is sized to the transaction: see swap-mana-limit.test.js).
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -7,10 +7,9 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..', '..');
 const src = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
 
-test('one mana reserve: 5 KOIN, the same as the normal per-transaction mana limit', () => {
+test('one mana reserve: 5 KOIN', () => {
   const p = src('js/pools.js');
   assert.match(p, /const MANA_KEEP = 5;/);
-  assert.match(p, /rc_limit: String\(Math\.min\(rc, opts\.rcMax > 5e8 \? Math\.min\(opts\.rcMax, 30e8\) : 5e8\)\)/, 'the normal limit is 5 KOIN');
   assert.match(src('js/wallet.js'), /const MANA_BUFFER = 5;/);
 });
 

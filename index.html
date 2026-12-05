@@ -37,6 +37,13 @@
 .pgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:12px}
 .tradeGrid{display:grid;gap:14px;grid-template-columns:1fr;grid-template-areas:"swap" "liq" "chart" "owner"}
 .swapCell{grid-area:swap}.liqCell{grid-area:liq}.chartCell{grid-area:chart}.ownerCell{grid-area:owner}
+/* Liquidity panel summary (Add, One token, Remove): label left, value right; long values wrap inside the box instead of
+   squeezing the label to one word per line or spilling out of the panel */
+.liqCell .kv{grid-template-columns:fit-content(52%) minmax(0,1fr);align-items:baseline;gap:10px 16px;margin:12px 0 14px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.025)}
+.liqCell .kv:empty{display:none}
+.liqCell .kv b{white-space:normal;text-align:right;overflow-wrap:break-word;min-width:0;line-height:1.4}
+.liqCell .kv span{line-height:1.4}
+@media(max-width:480px){.liqCell .kv{grid-template-columns:fit-content(44%) minmax(0,1fr);gap:10px 12px;padding:12px}}
 @media(min-width:900px){.tradeGrid{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"swap liq" "chart chart" "owner owner"}}
 @media(min-width:1320px){.tradeGrid{grid-template-columns:minmax(0,1.35fr) minmax(360px,1fr) minmax(360px,1fr);grid-template-areas:"chart swap liq" "owner owner owner";align-items:start}}
 .field{display:flex;flex-direction:column;gap:6px;margin:10px 0}
@@ -102,15 +109,15 @@ input[type=range]{width:100%;accent-color:var(--up)}
 </style>
 <link rel="stylesheet" href="css/theme.css?v=202612040554">
 <link rel="stylesheet" href="css/app.css?v=202612050112">
-<link rel="stylesheet" href="css/views.css?v=202612050015">
+<link rel="stylesheet" href="css/views.css?v=202612050129">
 </head>
 <body>
-<script src="js/views.js?v=202612050000"></script>
-<script src="js/i18n-es.js?v=202612050015"></script>
+<script src="js/views.js?v=202612050129"></script>
+<script src="js/i18n-es.js?v=202612050129"></script>
 <script src="js/i18n.js?v=202612042217"></script>
-<script src="js/site-nav.js?v=202612050112"></script>
+<script src="js/site-nav.js?v=202612050129"></script>
 <script src="js/welcome.js?v=202612031720"></script>
-<script src="js/app.js?v=202612050015"></script>
+<script src="js/app.js?v=202612050129"></script>
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <div class="top">
 <header>
@@ -370,6 +377,15 @@ input[type=range]{width:100%;accent-color:var(--up)}
   </div>
 </section>
 
+<section class="sec" id="koincity">
+  <div class="secHead"><h2>KoinCity stakes</h2><p>Your stake pools and token locks on KoinCity. Only what this wallet has, with Unstake and Claim.</p></div>
+  <div class="panel">
+    <p class="status" id="kcNote" aria-live="polite">Connect a wallet to see your KoinCity stakes and locks.</p>
+    <div id="kcList"></div>
+    <p class="status small">This page calls KoinCity's own contracts, and the tokens go back to your connected wallet. A lock can be claimed only by the wallet it was made for, after its end date.</p>
+  </div>
+</section>
+
 <section class="sec" id="roadmap" data-i18n-skip>
   <div class="secHead"><h2>Roadmap</h2><p>What A Few Pools can do today, and what we are working on next.</p></div>
 <div class="rm"><div class="panel">
@@ -507,13 +523,15 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/votesabi.js?v=202612050000"></script>
 <script src="js/koinprice.js?v=202612041316"></script>
 <script src="js/mana-msg.js?v=202612042216"></script>
-<script src="js/pools.js?v=202612050000"></script>
+<script src="js/pools.js?v=202612050145"></script>
 <script src="js/token-safety.js?v=202612041928"></script>
-<script src="js/swap.js?v=202612041928"></script>
+<script src="js/swap.js?v=202612050145"></script>
 <script src="js/rebalance.js?v=202612050012"></script>
 <script src="js/baskets.js?v=202612042304"></script>
 <script src="js/roadmap-votes.js?v=202612050000"></script>
 <script src="js/dust.js?v=202612042216"></script>
+<script src="js/koincityabi.js?v=202612050129"></script>
+<script src="js/koincity.js?v=202612050129"></script>
 <script src="js/official-tokens.js?v=202612050012"></script>
 <script src="js/eth-abi.js?v=202611301800"></script>
 <script src="js/eth-swap.js?v=202612040300"></script>
