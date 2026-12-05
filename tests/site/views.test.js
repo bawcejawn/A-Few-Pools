@@ -41,13 +41,13 @@ test('the home page loads the view script first, and the menu points at the Reba
   assert.ok(idx.indexOf('js/views.js') < idx.indexOf('id="list"'), 'and before the sections are drawn');
   const nav = src('js/site-nav.js');
   assert.match(nav, /\['rebalance\.html', 'Rebalance'\]/);
-  assert.match(nav, /const VIEW_PAGE = \{ rebalance: 'rebalance\.html', baskets: 'baskets\.html', dust: 'dust\.html', owner: 'owner\.html' \};/);
+  assert.match(nav, /const VIEW_PAGE = \{ rebalance: 'rebalance\.html', baskets: 'baskets\.html', dust: 'dust\.html', owner: 'owner\.html', roadmap: 'roadmap\.html' \};/);
   assert.ok(src('sitemap.xml').includes('https://afewpools.com/rebalance.html'));
 });
 
 test('on a phone, the tab bar leaves the Rebalance and Owner views instead of jumping to a hidden section', () => {
   const app = src('js/app.js');
-  assert.match(app, /const onHome = \(here === 'index\.html' \|\| here === ''\) && window\.AFP_VIEW !== 'rebalance' && window\.AFP_VIEW !== 'owner' && window\.AFP_VIEW !== 'dust' && window\.AFP_VIEW !== 'baskets';/, 'the Owner, Sweep dust and Baskets views too');
+  assert.match(app, /const onHome = \(here === 'index\.html' \|\| here === ''\) && window\.AFP_VIEW !== 'rebalance' && window\.AFP_VIEW !== 'owner' && window\.AFP_VIEW !== 'dust' && window\.AFP_VIEW !== 'baskets' && window\.AFP_VIEW !== 'roadmap';/, 'the Owner, Sweep dust and Baskets views too');
   assert.ok(src('sw.js').includes("'rebalance.html', 'js/to-rebalance.js'"), 'the Rebalance page opens offline too');
   const idx = src('index.html');
   assert.ok(idx.indexOf('js/views.js') < idx.indexOf('js/app.js'), 'AFP_VIEW is set before app.js reads it');
