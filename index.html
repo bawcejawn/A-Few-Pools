@@ -294,6 +294,16 @@ input[type=range]{width:100%;accent-color:var(--up)}
           <div class="inrow"><button class="btn" id="hoPropose" type="button">Propose new owner</button><button class="btn" id="hoCancel" type="button">Cancel proposal</button></div>
         </div>
       </div>
+      <div id="incBox">
+        <h3 class="sub">Income</h3>
+        <p class="status" style="margin:0 0 6px">What came in each day: aggregator fees (to the bot wallet), your owner cut of the pool fees, and what the bot's loops made. Read from the chain; only shown here.</p>
+        <div class="inrow"><select id="incDays" aria-label="How many days"><option value="7">Last 7 days</option><option value="14">Last 14 days</option><option value="30">Last 30 days</option></select><button class="btn" id="incGo" type="button">Show income</button></div>
+        <p class="status" id="incNow" style="margin:6px 0">Press "Show income" to read it (it takes a few seconds).</p>
+        <div class="scroll"><table><thead><tr><th>Day</th><th>Fees</th><th>Owner cut</th><th>Loops</th><th>All</th></tr></thead><tbody id="incBody"></tbody></table></div>
+        <div class="status" id="incTokens" style="margin:6px 0"></div>
+        <h3 class="sub">Pool fee changes: before and after</h3>
+        <div class="scroll"><table><thead id="incFeeHead" hidden><tr><th></th><th>Volume in</th><th>Pool fee</th><th>Owner cut</th></tr></thead><tbody id="incFeeBody"></tbody></table></div>
+      </div>
       <h3 class="sub">Owner fees waiting to be claimed</h3>
       <div class="scroll"><table><tbody id="feeBody"></tbody></table></div>
     </div>
@@ -548,5 +558,6 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/chart-view.js?v=202612041700"></script>
 <script src="js/chart-history.js?v=202612042116"></script>
 <script src="js/pools-insights.js?v=202612050250"></script>
+<script src="js/owner-income.js?v=202612050400"></script>
 </body>
 </html>
