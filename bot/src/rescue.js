@@ -16,6 +16,7 @@ const { utils } = require('koilib');
 // Hard-coded on purpose: update-bot.bat installs only bot/ plus a few shared files, not js/pools-config.js
 // (bot/test/rescue.test.js checks these still match it).
 const TOKENS = { vETH: '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG', vUSDT: '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh', vUSDC: '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj' };
+const RLE = '1Ee4FLRyLWEhmhGZzwiRe82yXtJmq5J7yJ'; // official token, not in KNOWN: its code runs in its own transaction
 const POOL_CONTRACT = '17JXKTCKbhAemkUnU7414frEXBj2X6DebR', KOIN_USD_POOL = '1E8AjPZxKLJGFouXtNNkPcYxAgsTh4AUTN';
 const KNOWN = [
   { sym: 'VHP', id: 'vhp' },
@@ -43,13 +44,27 @@ function checkDestination(to, bot) {
   return null;
 }
 
-// every token to look at: the known ones, any fee token the bot has booked (data/agg-fees.json), and extras
+// AB-056: null if the destination has no contract code (a plain wallet), else why not. Any contract (Baskets, a
+// KoinDX pair, another token...) is refused, not only the ones listed above. A failed read refuses too.
+async function checkNotContract(chain, to) {
+  if (!chain || typeof chain.isContract !== 'function') return 'Could not check that the address is a wallet. Nothing was sent.';
+  let c;
+  try { c = await chain.isContract(to); } catch (e) { return 'Could not check that the address is a wallet (the node did not answer). Nothing was sent. Try again in a minute.'; }
+  return c ? 'That address is a contract (it has code), not a plain wallet. Tokens sent there can be lost. Use the address of a new wallet you control.' : null;
+}
+
+// every token to look at: the known ones, RLE, every fee token the bot has booked (data/agg-fees.json: waiting,
+// parked and kept) or claimed (data/claimed.json), and extras
 function rescueTokens(dataDir, extra = []) {
   const out = KNOWN.map(t => t.id);
   let agg = {};
   try { if (dataDir) agg = JSON.parse(fs.readFileSync(path.join(dataDir, 'agg-fees.json'), 'utf8')); } catch (e) {}
   // fees the bot is still holding (dust it stopped tracking is left out: add it with --token if you want it)
-  for (const part of ['owed', 'parked']) for (const k of Object.keys((agg && agg[part]) || {})) if (isAddr(k)) out.push(k);
+  for (const part of ['owed', 'parked', 'kept']) for (const k of Object.keys((agg && agg[part]) || {})) if (isAddr(k)) out.push(k);
+  let claimed = {};
+  try { if (dataDir) claimed = JSON.parse(fs.readFileSync(path.join(dataDir, 'claimed.json'), 'utf8')); } catch (e) {}
+  for (const k of Object.keys((claimed && typeof claimed === 'object' && claimed) || {})) if (isAddr(k)) out.push(k);
+  out.push(RLE);
   for (const k of extra) if (isAddr(k)) out.push(k);
   const conv = t => (t === ADDR.KOIN ? 'koin' : t === ADDR.VHP ? 'vhp' : t);
   return [...new Set(out.map(conv))];
@@ -83,7 +98,7 @@ async function readBalances(chain, tokens, who, unreadable = [], wait = ms => ne
 
 async function runRescue({ chain, signer, to, tokens, confirm, koinId = 'koin' /* tests: the local chain's KOIN */, log = console.log, dry = false, watch = false, onConfirmed = () => {}, sleep = ms => new Promise(r => setTimeout(r, ms)) }) {
   const bot = signer.getAddress();
-  const bad = checkDestination(to, bot);
+  const bad = checkDestination(to, bot) || await checkNotContract(chain, to);
   if (bad) throw new Error(bad);
   const unreadable = [];
   const bal = await readBalances(chain, koinId === 'koin' ? tokens : tokens.filter(t => t !== 'koin'), bot, unreadable, sleep);
@@ -179,4 +194,4 @@ async function main() {
 }
 
 if (require.main === module) main();
-module.exports = { planRescue, runRescue, rescueTokens, checkDestination, parseArgs, KNOWN, RC_KOIN, MARGIN, POOL_CONTRACT, KOIN_USD_POOL };
+module.exports = { planRescue, runRescue, rescueTokens, checkDestination, checkNotContract, RLE, parseArgs, KNOWN, RC_KOIN, MARGIN, POOL_CONTRACT, KOIN_USD_POOL };

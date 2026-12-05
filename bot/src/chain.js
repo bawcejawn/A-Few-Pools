@@ -191,6 +191,12 @@ function makeChain(rpcUrls, verifyUrls = []) {
       const h = String((r && r.value && r.value.hash) || '').toLowerCase().replace(/^0x/, '').replace(/^1220(?=[0-9a-f]{64}$)/, '');
       return /^[0-9a-f]{64}$/.test(h) ? h : '';
     },
+    // AB-056: does this address have contract code (a token, pool or other contract, not a plain wallet)? A failed
+    // read throws: the caller refuses to send.
+    async isContract(addr) {
+      const r = await provider.invokeGetContractMetadata(addr);
+      return !!(r && r.value && r.value.hash && String(r.value.hash).replace(/^0x/, '').length > 0);
+    },
     // ---- pool upgrade watch (read-only) ----
     // the announced upgrade (get_upgrade) plus the contract's code hash and permission flags
     async upgradeState(contract, publicUrls = ['https://api.koinos.io', 'https://api.koinosblocks.com']) {

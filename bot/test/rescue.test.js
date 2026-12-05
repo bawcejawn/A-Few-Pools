@@ -19,6 +19,7 @@ function fakeChain(bal, mana, opts = {}) {
     sent,
     async balance(t, who) { assert.strictEqual(who, BOT); return bal[t] || 0n; },
     async mana() { return c.manaNow; },
+    async isContract() { return false; }, // the destination is a plain wallet (AB-056)
     manaNow: mana,
     async transferOp(token, from, to, value) { return { token, from, to, value: BigInt(value) }; },
     async send(signer, ops, maxMana) {
@@ -68,7 +69,7 @@ test('token list: the known tokens, plus fee tokens the bot has booked, plus ext
   assert.ok(!list.includes('not an address'));
   assert.ok(!list.includes('1Fq2YyBCm5WmxKjthcJCBFBtW8ptyfR4sx'), 'dust the bot stopped tracking is left out');
   assert.strictEqual(new Set(list).size, list.length);
-  assert.deepStrictEqual(rescueTokens(path.join(dir, 'missing'), []).length, KNOWN.length);
+  assert.deepStrictEqual(rescueTokens(path.join(dir, 'missing'), []).length, KNOWN.length + 1, 'the known tokens plus RLE');
 });
 
 test('plan: known tokens go together, other tokens one by one and last, KOIN limited by mana', () => {
@@ -190,4 +191,31 @@ test('dry run and cancel do not stop the bot (STOP is written only after you con
   assert.strictEqual(stopped, 0);
   await runRescue({ chain: mk(), signer, to: SAFE, tokens: rescueTokens(null, []), confirm: async () => true, log: quiet, onConfirmed: () => stopped++ });
   assert.strictEqual(stopped, 1);
+});
+
+// ---- AB-056 (audit round 3): any contract is refused as a destination; kept, claimed and RLE are rescued ----
+const { checkNotContract, RLE } = require('../src/rescue');
+test('ab056: a destination with contract code (Baskets, a KoinDX pair, any token) is refused; a failed check refuses too', async () => {
+  const BASKETS = '175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch';
+  assert.match(await checkNotContract({ async isContract(a) { return a === BASKETS; } }, BASKETS), /contract/);
+  assert.strictEqual(await checkNotContract({ async isContract() { return false; } }, SAFE), null);
+  assert.match(await checkNotContract({ async isContract() { throw new Error('down'); } }, SAFE), /Nothing was sent/);
+  assert.match(await checkNotContract({}, SAFE), /Nothing was sent/);
+});
+test('ab056: rescue to a contract address signs nothing', async () => {
+  const c = fakeChain({ koin: 10n * E8 }, 100n * E8);
+  c.isContract = async () => true;
+  await assert.rejects(runRescue({ chain: c, signer: { getAddress: () => BOT }, to: SAFE, tokens: ['koin'], confirm: async () => true, log: () => {} }), /contract/);
+  assert.strictEqual(c.sent.length, 0);
+});
+test('ab056: the token list includes kept fees, claimed fees and RLE', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rescue-'));
+  const K = '1Fq2YyBCm5WmxKjthcJCBFBtW8ptyfR4sq', C = '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj';
+  fs.writeFileSync(path.join(dir, 'agg-fees.json'), JSON.stringify({ kept: { [K]: '5' } }));
+  fs.writeFileSync(path.join(dir, 'claimed.json'), JSON.stringify({ [C]: '7', junk: '1' }));
+  const list = rescueTokens(dir, []);
+  assert.ok(list.includes(K), 'kept');
+  assert.ok(list.includes(C), 'claimed');
+  assert.ok(list.includes(RLE), 'RLE');
+  assert.ok(!list.includes('junk'));
 });
