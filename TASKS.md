@@ -43,6 +43,7 @@ Lane tags say which chat/lane should do it: [COORD] coordinator, [SEC] security 
 - Still open: F6 pay-me links, F3 Base tab (maybe; check depth first).
 
 ## Ideas (anything noticed mid-task goes here; not yet approved work)
+- (RED, bot) If a loop's send times out but the transaction did land, the retry gets a nonce error and the loop is never written to the ledger (same for plain timeouts). Idea: after a send timeout, look the tx up by id before moving on. Found 2026-12-05 in the overnight no-trades check.
 - Swap box KOIN Max keeps a flat 5 KOIN for mana; a split swap uses ~8. Keep swapMana(r) instead (RED, js/swap.js). Also a test that segN in js/swap.js matches segments().length.
 - (agg-fee-dust review 2026-12-04) js/route.js (Best route page, display only) still assumes the Koinos aggregator fee is paid in the token sold; fine while its Koinos tokens are all among the six fee tokens. Update if other tokens are added there (YELLOW).
 - [ ] js/wallet.js:25 clamp the stored kc-settings slippage to a sane range (RED; noticed in the contract-viewer review 2026-12-04).

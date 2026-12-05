@@ -31,8 +31,10 @@ function encodeTransfer(from, to, value) {
   return new Uint8Array(out);
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-// Errors that mean "this node had a bad moment", not "the chain said no"
-const TRANSPORT = /invalid json|unexpected token|fetch failed|failed to fetch|ECONN|ETIMEDOUT|EAI_AGAIN|socket|network|timeout|<html|\b5\d\d\b|429|too many/i;
+// Errors that mean "this node had a bad moment", not "the chain said no".
+// "context deadline exceeded" is a Koinos node's own timeout (seen 2026-12-05 on Carl's local node): retry it, never
+// treat it as a refusal (that would park a good pool for 5 min, or a good loop or fee token for 30 min).
+const TRANSPORT = /invalid json|unexpected token|fetch failed|failed to fetch|ECONN|ETIMEDOUT|EAI_AGAIN|socket|network|timeout|deadline exceeded|<html|\b5\d\d\b|429|too many/i;
 
 // Node failover: koilib moves to the next node on an error; we retry with backoff instead of giving up,
 // so a public node's hiccup (rate limit page, 502) just rolls over to the next node.
