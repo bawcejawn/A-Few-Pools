@@ -590,7 +590,7 @@
   // wallet, signed by the new contract key): the upload with all three permission flags on plus initialize (this wallet
   // becomes owner). The page only sends the exact committed build with its own ABI (js/prepared-upload.js
   // checkPreparedVotes; a test checks the fingerprint).
-  const VOTES_WASM_SHA256 = '8119d7e0e35c49bb330a5576a8b1dcd9b1355bb1ae63bb65b22f4c8077cb1b0e';
+  const VOTES_WASM_SHA256 = '129ef5a9cf7d9212b48e3443548718fb303ee8de580cfd948252060bbb659c2f';
   // AB-049: only items the owner opened accept votes. Opening = set_rule(item, mode 0: one wallet, one vote), owner
   // only, and only while nobody has voted on the item yet (the contract refuses otherwise)
   async function doVtOpen() {

@@ -165,7 +165,7 @@ export class Votes {
   _settingsEvent(s: votes.settings, also: Uint8Array = new Uint8Array(0)): void {
     const imp: Uint8Array[] = [s.owner!];
     if (s.pending_owner && s.pending_owner!.length > 0) imp.push(s.pending_owner!);
-    else if (also.length > 0) imp.push(also);
+    if (also.length > 0 && !(s.pending_owner && Arrays.equal(also, s.pending_owner!))) imp.push(also);
     System.event("votes.settings_event", Protobuf.encode(s, votes.settings.encode), imp);
   }
 

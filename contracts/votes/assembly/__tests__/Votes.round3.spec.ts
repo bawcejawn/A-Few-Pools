@@ -31,6 +31,7 @@ function fresh(): Votes {
   return v;
 }
 const b58 = (a: Uint8Array): string => Base58.encode(a);
+let VV: Votes | null = null; // closures in AssemblyScript can't capture locals
 
 describe("votes round 3", () => {
   beforeEach(() => {
@@ -100,5 +101,44 @@ describe("votes round 3", () => {
     expect(v.authorize(up).value).toBe(true);
     expect(v.get_upgrade().announced_at).toBe(0);
     expect(MockVM.getEvents()[0].name).toBe("votes.upgrade_event");
+  });
+});
+
+describe("votes round 3: direct calls only (AB-041)", () => {
+  beforeEach(() => {
+    MockVM.reset();
+    MockVM.setContractId(CONTRACT_ID);
+    MockVM.setCaller(new chain.caller_data(new Uint8Array(0), chain.privilege.user_mode));
+    MockVM.setHeadInfo(new chain.head_info(null, 1000 * HOUR, 1));
+  });
+
+  it("accept_owner and cancel_upgrade made by another contract inside a signed transaction are refused", () => {
+    const EVIL = Base58.decode("1NsQbH5AhQXgtSNg1ejpFqTi2hmCWz1eQS");
+    VV = fresh();
+    auth(OWNER);
+    VV!.propose_owner(new votes.address(BOB));
+    VV!.announce_upgrade();
+    MockVM.commitTransaction();
+    MockVM.setCaller(new chain.caller_data(EVIL, chain.privilege.user_mode));
+    auth(BOB);
+    expect(() => { VV!.accept_owner(); }).toThrow("accept_owner from inside another contract");
+    MockVM.setCaller(new chain.caller_data(EVIL, chain.privilege.user_mode));
+    auth(OWNER);
+    expect(() => { VV!.cancel_upgrade(); }).toThrow("cancel_upgrade from inside another contract");
+    MockVM.setCaller(new chain.caller_data(new Uint8Array(0), chain.privilege.user_mode));
+    expect(b58(VV!.get_settings().owner!)).toBe(b58(OWNER));
+  });
+
+  it("replacing an owner offer names the withdrawn wallet too", () => {
+    const CAT = Base58.decode("1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj");
+    const v = fresh();
+    auth(OWNER);
+    v.propose_owner(new votes.address(BOB));
+    MockVM.clearEvents();
+    v.propose_owner(new votes.address(CAT));
+    const ev = MockVM.getEvents();
+    expect(ev[0].impacted.length).toBe(3);
+    expect(b58(ev[0].impacted[1])).toBe(b58(CAT));
+    expect(b58(ev[0].impacted[2])).toBe(b58(BOB), "the replaced offer's wallet sees it too");
   });
 });
