@@ -71,6 +71,24 @@ test('the estimate uses the KOIN price median and says nothing when a price is m
   assert.equal(E.estimate('1', E.findToken('KOIN'), E.findToken('vUSDT'), false), null);
 });
 
+// Carl 2026-12-05: 1000 UP -> RLE showed no price at all (screenshot from X on Android). UP, RLE, VHP and KOINDX have
+// only KOIN pools, so the box now prices them through KOIN (kp.rates from KoinPrice.koinRates()).
+test('tokens with only a KOIN pool get an estimate through KOIN; tiny pools and a thin KOIN price give none', () => {
+  const rates = {
+    [id('UP')]: { koin: 2, koinSide: 10000 },       // 1 UP = 2 KOIN, pool holds 10,000 KOIN ($4,000 both sides)
+    [id('RLE')]: { koin: 0.01, koinSide: 5000 },    // 1 RLE = 0.01 KOIN
+    [id('KOINDX')]: { koin: 1, koinSide: 100 },     // pool holds $40 both sides: too small to trust
+  };
+  const kp = { price: 0.2, ethUsd: 3000, thin: false, rates };
+  assert.equal(E.estimate('1000', E.findToken('UP'), E.findToken('RLE'), kp), 200000);
+  assert.equal(E.estimate('10', E.findToken('UP'), E.findToken('vUSDT'), kp), 4);
+  assert.equal(E.estimate('10', E.findToken('KOIN'), E.findToken('UP'), kp), 5);
+  assert.equal(E.estimate('1', E.findToken('KOINDX'), E.findToken('KOIN'), kp), null);
+  assert.equal(E.estimate('1', E.findToken('VHP'), E.findToken('KOIN'), kp), null); // no VHP rate read
+  assert.equal(E.estimate('1000', E.findToken('UP'), E.findToken('RLE'), { ...kp, thin: true }), null);
+  assert.equal(E.estimate('1000', E.findToken('UP'), E.findToken('RLE'), { ...kp, price: 0 }), null);
+});
+
 test('partner code is one iframe pointing at afewpools.com/embed.html, with symbols escaped for HTML', () => {
   const c = E.embedCode({ from: 'KOIN', to: 'vUSDT', amount: '25', theme: 'light' });
   assert.match(c, /^<iframe src="https:\/\/afewpools\.com\/embed\.html\?from=KOIN&amp;to=vUSDT&amp;amount=25&amp;theme=light" /);
