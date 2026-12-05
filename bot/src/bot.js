@@ -1119,7 +1119,7 @@ class Bot {
       const s = String(x || '').trim();
       const id = /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(s) ? s : Object.keys(SYMS).find(a => /^1/.test(a) && SYMS[a].toLowerCase() === s.toLowerCase());
       if (id) out.add(id);
-      else this.logEvery('keep-bad:' + s, 24 * 3600e3, `aggFees.keepTokens: "${s.slice(0, 40)}" is not a token address or a known symbol, so it is ignored (UP is always kept)`);
+      else this.logEvery('keep-bad', 24 * 3600e3, 'aggFees.keepTokens has an entry that is not a token address or a known symbol, so it is ignored (UP is always kept)');
     }
     return out;
   }

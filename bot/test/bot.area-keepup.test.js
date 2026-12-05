@@ -11,7 +11,6 @@ const os = require('os');
 const fs = require('fs');
 const path = require('path');
 const { Bot } = require('../src/bot');
-const { ADDR } = require('../src/chain');
 
 const E8 = 100000000n;
 const BOT = '1BotAddressxxxxxxxxxxxxxxxxxxxxxx';
@@ -71,5 +70,16 @@ test('area-keepup (control): a non-kept listed fee token is still converted (the
   chain.balance = async t => (t === X ? 1000n * E8 : 4900n * E8);
   await bot.aggConvert();
   assert.strictEqual(chain.sent.length, 1, 'control: one conversion is sent for an ordinary fee token');
-  assert.ok(ADDR.PERIPHERY);
+});
+
+test('area-keepup: an unknown keepTokens entry is ignored with one log line a day that does not echo the value', () => {
+  const { bot } = makeBot(['UP', 'not-a-token-SECRETISH']);
+  const logs = [];
+  bot.logEvery = (key, every, msg) => logs.push({ key, every, msg });
+  const keep = bot.aggKeep();
+  assert.ok(keep.has(UP), 'UP is kept');
+  assert.strictEqual(keep.size, 1, 'the unknown entry is not added');
+  assert.strictEqual(logs.length, 1);
+  assert.strictEqual(logs[0].every, 24 * 3600e3, 'logged at most once a day');
+  assert.ok(!logs[0].msg.includes('SECRETISH'), 'the log does not repeat the raw config value');
 });
