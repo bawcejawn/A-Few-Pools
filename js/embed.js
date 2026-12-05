@@ -78,6 +78,16 @@
     return `<iframe src="${src}" title="Swap on A Few Pools" width="360" height="420" style="border:0;max-width:100%" loading="lazy"></iframe>`;
   }
 
+  // the link to post on social media: afewpools.com/swap.html with the pair (symbols) and amount, the same box as a page
+  function shareUrl(opts = {}, site = SITE) {
+    const u = new URL('swap.html', site);
+    const from = findToken(opts.from), to = findToken(opts.to), a = cleanAmount(opts.amount);
+    if (from) u.searchParams.set('from', from.sym);
+    if (to && (!from || to.id !== from.id)) u.searchParams.set('to', to.sym);
+    if (a) u.searchParams.set('amount', a);
+    return u.href;
+  }
+
   // Koinos JSON-RPC read with a timeout; tries the next node only when a node fails
   async function rpc(method, params, fetchFn = (...x) => fetch(...x)) {
     let last;
@@ -99,7 +109,7 @@
     throw last || new Error('no node answered');
   }
 
-  g.AFPEmbed = { SITE, NODES, findToken, cleanAmount, parse, swapUrl, usdOf, estimate, fmt, embedCode, rpc };
+  g.AFPEmbed = { SITE, NODES, findToken, cleanAmount, parse, swapUrl, usdOf, estimate, fmt, embedCode, shareUrl, rpc };
 
   // ---------- the box (browser only) ----------
   if (typeof document === 'undefined' || !document.getElementById('ebBox')) return;

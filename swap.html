@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src https://api.koinos.io https://api.koinosblocks.com; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0c0e13">
+<!-- The link to post on social media: the same swap box as embed.html, as a full page, set to a pair with
+     ?from=KOIN&to=UP&amount=10 (official tokens only). It never connects a wallet: the button opens the real swap
+     on afewpools.com, where the visitor connects and signs. Code: js/embed.js (the box) + js/swap-share.js (share). -->
+<title>Swap Koinos tokens · A Few Pools</title>
+<meta name="description" content="Swap KOIN, VHP, UP, RLE, vETH, vUSDT and vUSDC on A Few Pools. See a price estimate, then swap with your own wallet.">
+<link rel="canonical" href="https://afewpools.com/swap.html">
+<link rel="icon" type="image/svg+xml" href="img/favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="A Few Pools">
+<meta property="og:title" content="Swap Koinos tokens on A Few Pools">
+<meta property="og:description" content="KOIN, VHP, UP, RLE, vETH, vUSDT and vUSDC. See a price estimate, then swap with your own wallet.">
+<meta property="og:url" content="https://afewpools.com/swap.html">
+<meta property="og:image" content="https://afewpools.com/img/social-card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Swap Koinos tokens on A Few Pools">
+<meta name="twitter:description" content="KOIN, VHP, UP, RLE, vETH, vUSDT and vUSDC. See a price estimate, then swap with your own wallet.">
+<meta name="twitter:image" content="https://afewpools.com/img/social-card.png">
+<link rel="preload" href="css/fonts/inter-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+@font-face{font-family:Inter;font-style:normal;font-weight:100 900;font-display:swap;src:url(css/fonts/inter-latin-wght.woff2) format("woff2")}
+:root{--bg:#0c0e13;--panel:#141720;--line:#2c323e;--ink:#f4f5f8;--mute:#c0c5d1;--brand:#7c5cff;--field:#0f1219}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg)}
+body{font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-feature-settings:"cv05","cv08","tnum";color:var(--ink);font-size:17px;min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:28px 14px}
+.brand{display:flex;align-items:center;gap:10px;color:var(--ink);text-decoration:none;font-weight:700;font-size:20px;margin-bottom:18px}
+.brand img{width:36px;height:36px}
+.box{width:100%;max-width:400px;margin:0 auto;padding:18px;background:var(--panel);border:1px solid var(--line);border-radius:14px}
+.head{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;font-weight:700;font-size:18px}
+.head small{font-weight:500;font-size:14px;color:var(--mute)}
+label{display:block;font-size:15px;color:var(--mute);margin:8px 0 4px}
+.row{display:flex;gap:8px}
+input,select{font:inherit;font-size:17px;color:var(--ink);background:var(--field);border:1px solid var(--line);border-radius:9px;padding:9px 10px;min-width:0}
+input{flex:1}
+select{width:110px;cursor:pointer}
+.out{flex:1;display:flex;align-items:center;padding:9px 10px;border:1px dashed var(--line);border-radius:9px;min-height:44px;font-weight:600}
+.flip{display:block;margin:8px auto 0;font:inherit;font-size:15px;background:none;border:1px solid var(--line);color:var(--ink);border-radius:999px;padding:3px 14px;cursor:pointer}
+.go{display:block;margin-top:14px;text-align:center;text-decoration:none;font-weight:700;font-size:17px;color:#fff;background:var(--brand);border-radius:10px;padding:12px}
+.go[aria-disabled=true]{opacity:.5;cursor:not-allowed}
+.note{margin:10px 0 0;font-size:14px;line-height:1.5;color:var(--mute)}
+.share{display:flex;gap:8px;margin-top:12px}
+.share button{flex:1;font:inherit;font-size:15px;font-weight:600;color:var(--ink);background:none;border:1px solid var(--line);border-radius:10px;padding:9px;cursor:pointer}
+.share button:hover,.flip:hover{border-color:var(--brand)}
+.more{margin-top:16px;font-size:15px;color:var(--mute);text-align:center}
+.more a{color:var(--ink)}
+</style>
+</head>
+<body>
+<a class="brand" href="./"><img src="img/logo-mark.svg" alt="" width="36" height="36">A Few Pools</a>
+<div class="box" id="ebBox">
+  <div class="head"><span>Swap</span><small>Koinos tokens</small></div>
+  <label for="ebIn">You pay</label>
+  <div class="row"><input id="ebIn" inputmode="decimal" autocomplete="off" placeholder="0.0" maxlength="24"><select id="ebFrom" aria-label="Token you pay"></select></div>
+  <button type="button" class="flip" id="ebFlip" aria-label="Swap the two tokens">⇅</button>
+  <label for="ebTo">You get about</label>
+  <div class="row"><div class="out" aria-live="polite"><span id="ebOut"></span>&nbsp;<span id="ebOutSym"></span></div><select id="ebTo" aria-label="Token you get"></select></div>
+  <a class="go" id="ebGo" href="./#trade">Swap on A Few Pools</a>
+  <p class="note" id="ebNote"></p>
+  <div class="share"><button type="button" id="shCopy">Copy share link</button><button type="button" id="shShare" hidden>Share…</button></div>
+  <p class="note" id="shMsg" aria-live="polite"></p>
+  <p class="note">You connect your own wallet and sign on the next page. Official tokens only.</p>
+</div>
+<p class="more"><a href="./">Pools, charts and more on afewpools.com</a></p>
+<script src="js/official-tokens.js?v=202612050012"></script>
+<script src="js/koinprice.js?v=202612041316"></script>
+<script src="js/embed.js?v=202612050029"></script>
+<script src="js/swap-share.js?v=202612050029"></script>
+</body>
+</html>

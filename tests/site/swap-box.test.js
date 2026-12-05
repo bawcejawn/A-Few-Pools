@@ -100,3 +100,28 @@ test('pages: the box can call only the Koinos nodes; the code page is linked fro
   assert.ok(!src('sitemap.xml').includes('embed.html'));
   for (const s of ['js/embed.js', 'js/swap-box.js']) assert.ok(src('swap-box.html').includes(`src="${s}?v=`), s);
 });
+
+// Carl 2026-12-05: "a link that's the same I can share on social media, that links to specific pools".
+test('share link: afewpools.com/swap.html with official symbols only; junk is dropped', () => {
+  assert.equal(E.shareUrl({ from: 'koin', to: 'up', amount: '10' }), 'https://afewpools.com/swap.html?from=KOIN&to=UP&amount=10');
+  assert.equal(E.shareUrl({ from: id('KOIN'), to: id('RLE') }), 'https://afewpools.com/swap.html?from=KOIN&to=RLE');
+  assert.equal(E.shareUrl({ from: SCAM, to: '"><script>', amount: '-1' }), 'https://afewpools.com/swap.html');
+  assert.equal(E.shareUrl({ from: 'KOIN', to: 'KOIN' }), 'https://afewpools.com/swap.html?from=KOIN');
+  // what the link opens: the same pair the box parses
+  const p = E.parse(new URL(E.shareUrl({ from: 'KOIN', to: 'UP', amount: '10' })).search);
+  assert.deepEqual([p.from.sym, p.to.sym, p.amount], ['KOIN', 'UP', '10']);
+});
+
+test('share page: the box as a page, no wallet code, Koinos nodes only, a social preview, in the sitemap', () => {
+  const html = src('swap.html');
+  const scripts = [...html.matchAll(/<script src="([^"?]+)/g)].map(m => m[1]);
+  assert.deepEqual(scripts, ['js/official-tokens.js', 'js/koinprice.js', 'js/embed.js', 'js/swap-share.js']);
+  for (const s of scripts) assert.doesNotMatch(src(s), /kondor|walletconnect|signTransaction|submit_transaction/i, s);
+  const csp = html.match(/Content-Security-Policy" content="([^"]+)"/)[1];
+  assert.match(csp, /connect-src https:\/\/api\.koinos\.io https:\/\/api\.koinosblocks\.com;/);
+  assert.match(csp, /script-src 'self';/);
+  for (const m of ['og:title', 'og:description', 'og:image', 'twitter:card']) assert.ok(html.includes(m), m);
+  assert.match(html, /<meta property="og:image" content="https:\/\/afewpools\.com\/img\/social-card\.png">/);
+  assert.ok(src('sitemap.xml').includes('https://afewpools.com/swap.html'));
+  assert.match(src('js/swap-box.js'), /E\.shareUrl\(opts\)/);
+});
