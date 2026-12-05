@@ -122,40 +122,40 @@
   const num = x => (typeof x === 'number' && isFinite(x) ? x : null);
   const NAMES = { '17t977jJZ7DYKPQsjqtStbpvmde1DditXW': 'UP', '1Ee4FLRyLWEhmhGZzwiRe82yXtJmq5J7yJ': 'RLE', '1DdERbxQte8XCwLQT8KVDyq1NJo5EGhpdg': 'KOINDX', '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG': 'vETH', '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh': 'vUSDT', '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj': 'vUSDC' };
   const tokName = t => NAMES[t] || (/^[1-9A-HJ-NP-Za-km-z]{20,40}$/.test(t) ? t.slice(0, 6) + '…' : '?');
-  let resTab = 3; // phones open on Lifetime
+  // Carl picked mockup 1 (2026-12-05): time-span tabs, three big numbers (Total, VHP buys, Loops), then a small card
+  // for each token that loops started from. Replaces the old 16-row table.
+  let resTab = 1; // opens on 7 days
   function renderResults(s) {
     const P = s.periods;
-    if (!P || typeof P !== 'object') { $('results').innerHTML = ''; $('resNote').textContent = 'Results by period appear after the bot is updated.'; return; }
-    const cols = ['d1', 'd7', 'd30', 'all'].map(k => P[k] || {});
+    if (!P || typeof P !== 'object') { $('resBig').innerHTML = ''; $('resMinis').innerHTML = ''; $('resOtherHead').hidden = true; $('resNote').textContent = 'Results by period appear after the bot is updated.'; return; }
+    const cols = ['d1', 'd7', 'd30', 'all'].map(k => (P[k] && typeof P[k] === 'object' ? P[k] : {}));
     const head = ['Last 24 h', '7 days', '30 days', 'Lifetime'];
-    const cell = (v, d = 2, plus = false) => { const n = num(v); return n == null ? '—' : (plus && n > 0 ? '+' : '') + fmt(n, d); };
-    const data = [];
-    const row = (label, f, cls = '') => { const vals = cols.map(f); data.push({ label, vals, cls }); return `<tr class="${cls}"><td>${esc(label)}</td>${vals.map(v => `<td class="${typeof v === 'string' && v.startsWith('+') ? 'pos' : ''}">${esc(v)}</td>`).join('')}</tr>`; };
+    const signed = (v, d = 2) => { const n = num(v); return n == null ? '—' : (n > 0 ? '+' : '') + fmt(n, d); };
+    const plain = (v, d = 2) => { const n = num(v); return n == null ? '—' : fmt(n, d); };
+    const whole = v => { const n = num(v); return n == null ? '—' : fmt(n, 0); };
+    const upCls = v => (num(v) > 0 ? ' up' : '');
     const total = c => { const a = num(c.extraVhp), b = num(c.loopProfitKoin); return a == null && b == null ? null : (a || 0) + (b || 0); };
-    const rows = [
-      row('Total gain (extra VHP + extra KOIN)', c => cell(total(c), 2, true), 'key'),
-      row('Extra VHP vs burning', c => cell(c.extraVhp, 2, true)),
-      row('VHP bought (sent to producer)', c => cell(c.vhpGot)),
-      row('KOIN spent on VHP', c => cell(c.koinOnVhp)),
-      row('VHP buys', c => cell(c.buys, 0)),
-      row('Extra KOIN from loops', c => cell(c.loopProfitKoin, 2, true)),
-      row('KOIN loops', c => cell(c.loops, 0)),
-    ];
-    // loops started from other tokens (UP): their gains are in that token, shown on their own rows
     const others = new Set(); cols.forEach(c => Object.keys(c.other && typeof c.other === 'object' ? c.other : {}).forEach(k => others.add(k)));
-    for (const t of [...others].slice(0, 5)) {
-      rows.push(row(`Extra ${tokName(t)} from ${tokName(t)} loops`, c => cell(c.other && c.other[t] && c.other[t].profit, 2, true)));
-      rows.push(row(`${tokName(t)} loops`, c => cell(c.other && c.other[t] && c.other[t].loops, 0)));
-    }
-    // phones: one period at a time (tabs), label on the left and the number on the right
+    const otherList = [...others].slice(0, 8);
     const pick = i => {
+      const c = cols[i];
       $('resTabs').querySelectorAll('button').forEach((b, j) => b.setAttribute('aria-pressed', String(i === j)));
-      $('resList').innerHTML = data.map(d => `<div class="resRow ${d.cls}"><span>${esc(d.label)}</span><b class="${d.vals[i].startsWith('+') ? 'pos' : ''}">${esc(d.vals[i])}</b></div>`).join('');
+      const t = total(c), nb = num(c.buys), nl = num(c.loops);
+      $('resBig').innerHTML =
+        `<div class="rCard rTotal"><div class="rNum${upCls(t)}">${esc(signed(t))}</div><div class="rLab">Total gain</div><div class="rSub">extra VHP + extra KOIN, counted 1:1</div></div>`
+        + `<div class="rCard"><span class="tTag t-vhp">VHP buy</span><div class="rNum vhp">${esc(signed(c.extraVhp))}</div><div class="rLab">extra VHP vs burning</div>`
+        + `<div class="rSub">${nb === 1 ? `${esc(whole(c.buys))} buy · ${esc(plain(c.vhpGot, 0))} VHP for ${esc(plain(c.koinOnVhp, 0))} KOIN` : `${esc(whole(c.buys))} buys · ${esc(plain(c.vhpGot, 0))} VHP for ${esc(plain(c.koinOnVhp, 0))} KOIN`}</div></div>`
+        + `<div class="rCard"><span class="tTag t-loop">Loop</span><div class="rNum${upCls(c.loopProfitKoin)}">${esc(signed(c.loopProfitKoin))}</div><div class="rLab">extra KOIN from loops</div>`
+        + `<div class="rSub">${nl === 1 ? `${esc(whole(c.loops))} KOIN loop` : `${esc(whole(c.loops))} KOIN loops`}</div></div>`;
+      $('resOtherHead').hidden = !otherList.length;
+      $('resMinis').innerHTML = otherList.map(k => {
+        const o = (c.other && c.other[k]) || {}, n = num(o.loops);
+        return `<div class="rMini"><b class="${upCls(o.profit).trim()}">${esc(signed(o.profit))} ${esc(tokName(k))}</b><span>${esc(whole(o.loops))} loop${n === 1 ? '' : 's'}</span></div>`;
+      }).join('');
     };
     $('resTabs').innerHTML = head.map((h, i) => `<button type="button" data-i="${i}">${esc(h)}</button>`).join('');
     $('resTabs').onclick = e => { const b = e.target.closest('button'); if (b) { resTab = +b.dataset.i; pick(resTab); } };
     pick(resTab);
-    $('results').innerHTML = `<thead><tr><th></th>${head.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody>`;
     const since = P.since && !isNaN(new Date(P.since)) ? new Date(P.since).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : null;
     $('resNote').textContent = (since ? `Lifetime counts from the bot's first trade on ${since}. ` : '') + 'Extra VHP and extra KOIN are added 1:1 in the total, the same way the bot compares them.';
   }
