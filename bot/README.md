@@ -111,6 +111,7 @@ After you've looked at the first live trades, send the rest of the KOIN to the b
 |---|---|
 | Stop trading now | `stop-bot.bat` (resume: `resume-bot.bat`) |
 | Pause from your phone | dashboard → **Pause or resume the bot** (edit `pause.json` on the `bot-control` branch on github.com: `"paused": true` or `false`) |
+| Take some tokens out (e.g. UP to your wallet) | close the bot, then `.\withdraw-bot.bat <token> <amount or all> <your wallet address>` (token: KOIN, VHP, vETH, vUSDT, vUSDC, UP or RLE; add `--dry` to only look). It sends only that token; you type the address's last 6 characters to confirm. Then start-bot.bat. KOIN can only move as fast as the bot's mana allows |
 | Emergency: bot.key may be stolen | close the bot, then `.\rescue-bot.bat <address of a NEW wallet>` (add `--dry` to only look first, `--watch` to keep sending KOIN as its mana refills). It moves every token to that address; you type the address's last 6 characters to confirm |
 | See how it's doing | https://afewpools.com/bot.html |
 | Restore after a PC failure | install Node + repo again, drag the `.kcbak` onto `restore-bot.bat` |

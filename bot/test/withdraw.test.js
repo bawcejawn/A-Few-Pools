@@ -1,0 +1,99 @@
+// withdraw-bot.bat: sends one token, a chosen amount, from the bot to the owner's wallet. Fake chain only.
+const test = require('node:test');
+const assert = require('node:assert');
+const { resolveToken, parseAmount, planWithdraw, runWithdraw } = require('../src/withdraw');
+const { RC_KOIN, MARGIN, POOL_CONTRACT } = require('../src/rescue');
+
+const E8 = 100000000n;
+const BOT = '17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ';
+const MINE = '1BqtgWBcqm9cSZ97avLGZGJdgso7wx6pCA';
+const UP = '17t977jJZ7DYKPQsjqtStbpvmde1DditXW', VETH = '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG';
+
+function fakeChain(bal, mana) {
+  const sent = [];
+  return {
+    sent,
+    async balance(t, who) { assert.strictEqual(who, BOT); return bal[t] || 0n; },
+    async mana() { return mana; },
+    async transferOp(token, from, to, value) { return { token, from, to, value: BigInt(value) }; },
+    async send(signer, ops, maxMana) { sent.push({ ops, maxMana }); return { id: '0x1' }; },
+  };
+}
+const signer = { getAddress: () => BOT };
+const run = (chain, o) => runWithdraw({ chain, signer, confirm: async () => true, log: () => {}, ...o });
+
+test('token names and addresses', () => {
+  assert.deepStrictEqual(resolveToken('up'), { id: UP, label: 'UP' });
+  assert.deepStrictEqual(resolveToken('VETH'), { id: VETH, label: 'vETH' });
+  assert.deepStrictEqual(resolveToken('koin'), { id: 'koin', label: 'KOIN' });
+  assert.deepStrictEqual(resolveToken('19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK'), { id: 'koin', label: 'KOIN' });
+  assert.deepStrictEqual(resolveToken('1Ee4FLRyLWEhmhGZzwiRe82yXtJmq5J7yJ').label, 'RLE');
+  assert.strictEqual(resolveToken('DOGE'), null);
+});
+
+test('amounts: decimals, commas, nothing odd', () => {
+  assert.strictEqual(parseAmount('100', 8), 100n * E8);
+  assert.strictEqual(parseAmount('1,000.5', 8), 1000n * E8 + E8 / 2n);
+  assert.strictEqual(parseAmount('0.000000001', 8), null); // more decimals than the token has
+  for (const bad of ['0', '-1', '1e5', 'abc', '', '1.2.3']) assert.strictEqual(parseAmount(bad, 8), null, bad);
+});
+
+test('sends exactly the amount asked, one transfer, to the given wallet', async () => {
+  const chain = fakeChain({ [UP]: 500n * E8 }, 50n * E8);
+  const r = await run(chain, { tokenArg: 'UP', amountArg: '100', to: MINE });
+  assert.ok(r.sent);
+  assert.strictEqual(chain.sent.length, 1);
+  assert.deepStrictEqual(chain.sent[0].ops, [{ token: UP, from: BOT, to: MINE, value: 100n * E8 }]);
+});
+
+test('"all" sends the whole balance of that token only', async () => {
+  const chain = fakeChain({ [UP]: 123n, koin: 900n * E8 }, 50n * E8);
+  await run(chain, { tokenArg: 'UP', amountArg: 'all', to: MINE });
+  assert.deepStrictEqual(chain.sent[0].ops.map(o => [o.token, o.value]), [[UP, 123n]]);
+});
+
+test('refuses more than the bot holds, and bad addresses, before signing', async () => {
+  const chain = fakeChain({ [UP]: 10n * E8 }, 50n * E8);
+  await assert.rejects(run(chain, { tokenArg: 'UP', amountArg: '11', to: MINE }), /holds only 10/);
+  await assert.rejects(run(chain, { tokenArg: 'UP', amountArg: '1', to: BOT }), /own address/);
+  await assert.rejects(run(chain, { tokenArg: 'UP', amountArg: '1', to: POOL_CONTRACT }), /contract/);
+  await assert.rejects(run(chain, { tokenArg: 'UP', amountArg: '1', to: MINE.slice(0, -1) + 'B' }), /not a valid|does not look/);
+  await assert.rejects(run(chain, { tokenArg: 'UP', amountArg: '1', to: MINE, decimals: async () => NaN }), /decimals/);
+  await assert.rejects(run(chain, { tokenArg: 'UP', amountArg: '1', to: '1Ee4FLRyLWEhmhGZzwiRe82yXtJmq5J7yJ' }), /token contract/);
+  await assert.rejects(run(chain, { tokenArg: 'UP', amountArg: '1', to: UP }), /token contract/);
+  assert.strictEqual(chain.sent.length, 0);
+});
+
+test('KOIN: only as much as mana allows', () => {
+  const mana = 10n * E8;
+  const room = mana - RC_KOIN - MARGIN;
+  assert.strictEqual(planWithdraw({ token: 'koin', amountArg: '8.9', balance: 900n * E8, mana, dec: 8 }).value, room);
+  assert.match(planWithdraw({ token: 'koin', amountArg: '9', balance: 900n * E8, mana, dec: 8 }).error, /mana/);
+  assert.match(planWithdraw({ token: UP, amountArg: '1', balance: E8, mana: RC_KOIN - 1n, dec: 8 }).error, /mana/);
+});
+
+test('dry run and a wrong confirmation sign nothing', async () => {
+  const chain = fakeChain({ [UP]: 10n * E8 }, 50n * E8);
+  assert.strictEqual((await run(chain, { tokenArg: 'UP', amountArg: '1', to: MINE, dry: true })).sent, false);
+  assert.strictEqual((await run(chain, { tokenArg: 'UP', amountArg: '1', to: MINE, confirm: async () => false })).sent, false);
+  assert.strictEqual(chain.sent.length, 0);
+});
+
+test('a token outside the usual list needs --any-token', async () => {
+  const ODD = '1HmmeCrX6Fv5gYUXjSEPUjhEDK8UoSvBX5';
+  const chain = fakeChain({ [ODD]: 5n * E8 }, 50n * E8);
+  await assert.rejects(run(chain, { tokenArg: ODD, amountArg: '1', to: MINE }), /--any-token/);
+  assert.strictEqual(chain.sent.length, 0);
+  await run(chain, { tokenArg: ODD, amountArg: '1', to: MINE, anyToken: true });
+  assert.deepStrictEqual(chain.sent[0].ops, [{ token: ODD, from: BOT, to: MINE, value: E8 }]);
+});
+
+test('KOIN end to end, and a 6-decimal token', async () => {
+  const KOIN_LOCAL = 'local-koin'; // the local chain's KOIN contract in integration runs
+  const chain = fakeChain({ [KOIN_LOCAL]: 900n * E8 }, 50n * E8);
+  await run(chain, { tokenArg: 'KOIN', amountArg: '20', to: MINE, koinId: KOIN_LOCAL });
+  assert.deepStrictEqual(chain.sent[0].ops, [{ token: KOIN_LOCAL, from: BOT, to: MINE, value: 20n * E8 }]);
+  const c6 = fakeChain({ [VETH]: 5000000n }, 50n * E8);
+  await run(c6, { tokenArg: 'vETH', amountArg: '1.5', to: MINE, decimals: async () => 6 });
+  assert.strictEqual(c6.sent[0].ops[0].value, 1500000n);
+});
