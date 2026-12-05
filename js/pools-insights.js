@@ -30,13 +30,21 @@
   // ---------------- Your positions ----------------
   let posFor = null, flows = {};
   async function loadFlows(addr) {
-    const f = {};
-    for (const { e } of events(await history(addr), 'pool.liquidity_event')) {
+    const f = {}, vals = await history(addr);
+    for (const { e } of events(vals, 'pool.liquidity_event')) {
       const d = A().pb(A().b64(e.data));
       const ta = ADDR(d[2]), tb = ADDR(d[3]), key = [ta, tb].join('/');
       const s = d[7] ? 1n : -1n;
       const x = f[key] = f[key] || { a: 0n, b: 0n, n: 0 };
       x.a += s * big(d[4]); x.b += s * big(d[5]); x.n++;
+    }
+    // v4: shares moved in or out (transfer_shares). Deposits and withdrawals no longer tell what this wallet put in
+    // for the shares it holds, so that pool's "vs holding" is not worked out (shown as —).
+    for (const { e } of events(vals, 'pool.shares_transfer_event')) {
+      const d = A().pb(A().b64(e.data));
+      if (!d[3] || !d[4]) continue;
+      const key = [ADDR(d[3]), ADDR(d[4])].join('/');
+      (f[key] = f[key] || { a: 0n, b: 0n, n: 0 }).moved = true;
     }
     return f;
   }
@@ -52,7 +60,7 @@
       totAll += now;
       const f = flows[[T[p.A].id, T[p.B].id].join('/')] || flows[[T[p.B].id, T[p.A].id].join('/')];
       let vs = '—';
-      if (f && (f.a > 0n || f.b > 0n)) {
+      if (f && !f.moved && (f.a > 0n || f.b > 0n)) {
         const sameOrder = flows[[T[p.A].id, T[p.B].id].join('/')] === f;
         const dA = fromRaw(sameOrder ? f.a : f.b, T[p.A].dec), dB = fromRaw(sameOrder ? f.b : f.a, T[p.B].dec);
         const hold = Math.max(0, dA) * pxOf(p.A) + Math.max(0, dB) * pxOf(p.B);
@@ -124,8 +132,9 @@
   if (window.AFP_TEST) window.AFPLookupTest = { checkAddress, positionRows, readShares };
 
   // ---------------- Who provides liquidity (read only) ----------------
-  // Every deposit or withdrawal leaves a pool.liquidity_event naming the wallet, and shares can't be moved between
-  // wallets, so the wallets in those events are everyone who can hold shares. Their current shares come from the
+  // Every deposit or withdrawal leaves a pool.liquidity_event naming the wallet, and (from pool v4) every move of shares
+  // to another wallet leaves a pool.shares_transfer_event naming the new wallet, so the wallets in those events are
+  // everyone who can hold shares. Their current shares come from the
   // contract's read-only get_shares. Nothing is connected, signed or sent. Shares nobody was found for (history too
   // long to read, or a node gap) are shown as one "not found" line, never hidden.
   const LOCKED = 1000n; // minimum liquidity, locked forever by the contract's first deposit in each pool
@@ -138,6 +147,13 @@
       if (!d[1] || !d[2] || !d[3]) continue;
       const k = pairKey(ADDR(d[2]), ADDR(d[3]));
       (out[k] = out[k] || new Set()).add(ADDR(d[1]));
+    }
+    // v4 transfer_shares: 1 from, 2 to, 3 token_a, 4 token_b
+    for (const { e } of events(vals, 'pool.shares_transfer_event')) {
+      const d = A().pb(A().b64(e.data));
+      if (!d[2] || !d[3] || !d[4]) continue;
+      const k = pairKey(ADDR(d[3]), ADDR(d[4]));
+      (out[k] = out[k] || new Set()).add(ADDR(d[2]));
     }
     return out;
   }
