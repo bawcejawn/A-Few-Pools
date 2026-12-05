@@ -455,7 +455,7 @@
   const rebuildTx = async t => { const h = t.header; return JSON.parse(JSON.stringify(await Transaction.prepareTransaction({ header: { chain_id: h.chain_id, rc_limit: h.rc_limit, nonce: h.nonce, payer: h.payer, ...(h.payee ? { payee: h.payee } : {}) }, operations: JSON.parse(JSON.stringify(t.operations)) }))); };
   const rebuildId = async t => (await rebuildTx(t)).id;
   // the pool code build "Send prepared upgrade" accepts: v4 (contracts/pool/build/release/pool.wasm; a test checks it)
-  const POOL_WASM_SHA256 = 'ed1bcd64f054eb5bd073735b5e0ac0cdda86d08c812730bf86c535a1a34ef6d3';
+  const POOL_WASM_SHA256 = '70ff3dc94f4826b311169dd6c5ba91cad1f6810c3e6abc2bae19006f5ef9f240';
   async function doSendPrepared(fileObj) {
     if (!W.address || W.address !== OWNER) throw new Error('Connect the owner wallet first.');
     if (viaKV(W.address) || viaWC(W.address)) throw new Error('Sending a prepared upgrade needs the Kondor browser wallet (KOIN Vault and phone wallets can not add a signature to it).');
@@ -822,7 +822,7 @@
     const to = ($('rMoveTo').value || '').trim();
     if (!to) return { ok: false, msg: 'Paste the other wallet\'s address' };
     let good = isAddr(to);
-    try { if (good && window.utils && utils.isChecksumAddress) good = utils.isChecksumAddress(to); } catch (e) { good = false; }
+    try { if (good) good = utils.isChecksumAddress(to); } catch (e) { good = false; } // no checksum check, no move
     if (!good) return { ok: false, msg: 'That is not a Koinos address' };
     if (to === W.address) return { ok: false, msg: 'That is this wallet' };
     if (to === CONTRACT) return { ok: false, msg: 'That is the pool contract, not a wallet' };

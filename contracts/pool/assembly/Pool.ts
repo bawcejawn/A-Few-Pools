@@ -802,6 +802,7 @@ export class Pool {
     const from = this._address(args.from, "from");
     const to = this._recipient(args.to, "to");
     const ta = this._token(args.token_a), tb = this._token(args.token_b);
+    if (Arrays.equal(from, this.contractId)) fail("from can not be the pool contract itself");
     if (Arrays.equal(from, to)) fail("from and to are the same wallet");
     this._requireAuthority(from);
     if (args.shares == 0) fail("shares must be positive"); // AB-008: before the lock
@@ -820,7 +821,7 @@ export class Pool {
     System.event(
       "pool.shares_transfer_event",
       Protobuf.encode(new pool.shares_transfer_event(from, to, p.token_a, p.token_b, args.shares), pool.shares_transfer_event.encode),
-      [from, to]
+      [from, to, this.contractId] // the pool too, so its own history lists every wallet that can hold shares
     );
     this._exit();
     return new pool.empty_object();

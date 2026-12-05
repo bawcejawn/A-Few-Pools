@@ -44,6 +44,12 @@ function setup(): Pool {
   MockVM.commitTransaction(); // save setup: mock-vm rolls a refused call back to the last commit
   return p;
 }
+// the shares key the contract uses: token_a + token_b (sorted, VETH first) + account
+function concat2(a: Uint8Array, b: Uint8Array, c: Uint8Array): Uint8Array {
+  const out = new Uint8Array(a.length + b.length + c.length);
+  out.set(a, 0); out.set(b, a.length); out.set(c, a.length + b.length);
+  return out;
+}
 function sharesOf(p: Pool, a: Uint8Array): u64 {
   return p.get_shares(new pool.shares_arguments(VETH, VUSDT, a)).value;
 }
@@ -83,7 +89,8 @@ describe("v4 transfer_shares", () => {
     expect(Arrays.equal(e.from, USER) && Arrays.equal(e.to, NEW_WALLET)).toBe(true);
     expect(Arrays.equal(e.token_a, VETH) && Arrays.equal(e.token_b, VUSDT)).toBe(true, "the event names the pair in the pool's own order");
     expect(e.shares).toBe(SHARES);
-    expect(ev[0].impacted.length).toBe(2, "both wallets see it in their history");
+    expect(ev[0].impacted.length).toBe(3, "both wallets and the pool see it in their history");
+    expect(Arrays.equal(ev[0].impacted[2], CONTRACT_ID)).toBe(true);
   });
 
   it("v4-move-b: part of the shares, onto a wallet that already has some; the totals add up", () => {
@@ -163,6 +170,15 @@ describe("v4 transfer_shares", () => {
     expect(total).toBe(sharesOf(p, OWNER) + SHARES + 1000, "every share but the locked 1,000 belongs to a wallet");
     expect(sharesOf(p, CONTRACT_ID)).toBe(0, "the pool itself holds none");
     expect(() => { const p2 = new Pool(); authorize(CONTRACT_ID); p2.transfer_shares(move(CONTRACT_ID, NEW_WALLET, 1)); }).toThrow();
+  });
+
+  it("v4-move-f2: shares held in the pool's own name (possible under v3) can't be moved, even with its authority", () => {
+    const p = setup();
+    p.shares.put(concat2(VETH, VUSDT, CONTRACT_ID), new pool.uint64(500));
+    MockVM.commitTransaction();
+    expect(() => { const p2 = new Pool(); authorize(CONTRACT_ID); p2.transfer_shares(move(CONTRACT_ID, NEW_WALLET, 1)); }).toThrow("from = the pool");
+    expect(sharesOf(p, CONTRACT_ID)).toBe(500, "still there");
+    expect(sharesOf(p, NEW_WALLET)).toBe(0);
   });
 
   it("v4-move-g: works while swaps and deposits are paused (like withdrawals)", () => {
