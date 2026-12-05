@@ -1322,5 +1322,5 @@
   // for js/pools-insights.js (positions and charts)
   window.AFP = { T, CONTRACT, MANA_KEEP, provider, fmt, fromRaw, toRaw, rawStr, usd, short, esc, pxOf, pb, b64, onRefresh: [], get pools() { return POOLS; }, get wallet() { return W.address; },
     get W() { return W; }, get KOIN_USD_SRC() { return KOIN_USD_SRC; }, get KDX_RAW() { return KDX_RAW; }, get KDX_DONE() { return KDX_DONE; }, pool, periphery, PERIPHERY, op, send, review, ensureConnected, guarded, slipBps, lookupToken, loadPools, toast, big,
-    addAbi: id => { if (!plainAbis[id]) plainAbis[id] = JSON.parse(JSON.stringify(TOKEN_ABI)); } };
+    addAbi: (id, abi) => { if (!plainAbis[id]) plainAbis[id] = JSON.parse(JSON.stringify(abi || TOKEN_ABI)); } }; // abi: another contract's calls (KoinCity page)
 })();

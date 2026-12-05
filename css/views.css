@@ -71,6 +71,14 @@ html[data-view=baskets] .rbBaskets .bkBuy{display:block;color:#3ecf8e;font-weigh
 .rmTag{flex:none;font-size:14px;font-weight:600;padding:3px 10px;border-radius:999px;border:1px solid;white-space:nowrap;margin-top:2px}
 .rmTag.now{color:#3ecf8e;border-color:#2b6b4f;background:#13211b}.rmTag.plan{color:#8fb4ff;border-color:#3a4f7a;background:#151c2c}.rmTag.maybe{color:var(--mute,#c0c5d1);border-color:#3a4050;background:#171a22}
 @media(max-width:560px){.rmNext li{flex-direction:column;gap:6px}}
+/* KoinCity stakes view (js/koincity.js): one row per stake or lock, name and amounts left, buttons right */
+#koincity h3{margin:14px 0 8px;font-size:17px}
+#koincity .kcRow{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:12px 14px;margin:0 0 8px;border:1px solid var(--line,#252a37);border-radius:10px;background:#11141b}
+#koincity .kcWhat{display:flex;flex-direction:column;gap:2px;min-width:0;overflow-wrap:anywhere}
+#koincity .kcWhat b{font-size:17px}
+#koincity .kcWhat span{font-size:15px;color:var(--mute,#c0c5d1)}
+#koincity .kcBtns{display:flex;gap:8px;flex:none}
+@media(max-width:560px){#koincity .kcRow{flex-direction:column;align-items:stretch}#koincity .kcBtns .btn{flex:1}}
 /* Roadmap (home page ?view=roadmap, roadmap.html): shown only in its own view; thumbs from js/roadmap-votes.js */
 #roadmap{display:none}
 html[data-view=roadmap] #roadmap{display:block}
