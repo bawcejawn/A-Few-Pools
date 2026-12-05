@@ -70,15 +70,23 @@ td.what{text-align:left}
 .legend li{grid-template-columns:12px 1fr auto auto}
 .legend .amt{color:var(--mute);font-variant-numeric:tabular-nums;font-size:14px;text-align:right}
 .building{border:1px solid #3a2a17;background:#21190f;color:#ffcf99;border-radius:8px;padding:8px 12px;font-size:14.5px;margin:0 0 12px}
+.lookup{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;margin:-4px 0 14px}
+.lookup input{flex:1;min-width:240px;max-width:520px;font:inherit;font-size:15px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:#0f1115;color:var(--ink);font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.lookup button{font:inherit;font-size:15px;font-weight:600;padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:#1d2430;color:var(--ink);cursor:pointer}
+.lookup .note{font-size:14.5px;color:#ffb3a8}
+.unvetted{border:1px solid #5a2a24;background:#2a1512;color:#ffd2c9;border-radius:8px;padding:10px 12px;font-size:15px;line-height:1.45;margin:0 0 12px}
+.unvetted b{color:#fff}
+.building .more{margin-left:8px;font:inherit;font-size:14.5px;font-weight:600;padding:4px 12px;border-radius:8px;border:1px solid #6a4a22;background:#3a2a17;color:#ffe2bd;cursor:pointer}
+.building .more:disabled{opacity:.5;cursor:default}
 .buyBtn{display:inline-block;margin-left:6px;padding:2px 10px;border-radius:999px;background:var(--acc);color:#fff;font-size:13.5px;font-weight:600;text-decoration:none;vertical-align:middle}
 </style>
 <link rel="stylesheet" href="css/theme.css?v=202612040554">
-<link rel="stylesheet" href="css/app.css?v=202612050015">
+<link rel="stylesheet" href="css/app.css?v=202612050112">
 </head>
 <body>
-<script src="js/i18n-es.js?v=202612050015"></script>
+<script src="js/i18n-es.js?v=202612050113"></script>
 <script src="js/i18n.js?v=202612042217"></script>
-<script src="js/site-nav.js?v=202612050015"></script>
+<script src="js/site-nav.js?v=202612050112"></script>
 <script src="js/app.js?v=202612050015"></script>
 <div class="top">
 <header>
@@ -89,6 +97,8 @@ td.what{text-align:left}
 <section class="sec">
   <div class="panel">
     <div class="pick"><select id="tok" aria-label="Token"><option>Loading tokens…</option></select><span class="note" id="tokNote"></span></div>
+    <div class="lookup"><input id="addr" placeholder="Or paste any Koinos token address…" aria-label="Any token address" autocomplete="off" spellcheck="false"><button type="button" id="addrGo">Show holders</button><span class="note" id="addrMsg" role="status"></span></div>
+    <div class="unvetted" id="unvetted" role="note" hidden></div>
     <div class="building" id="building" hidden></div>
     <div class="hstat" id="stat">Loading…</div>
     <h3 class="donutTitle" id="donutTitle">Who holds it, leaving out liquidity pools</h3>
@@ -102,6 +112,7 @@ td.what{text-align:left}
     <p class="status" style="margin-top:10px">How this is made: Koinos has no "list every holder" call. KOIN's complete list comes from KoinosScan's public index (its largest balances re-checked on the chain). For the other tokens, every few hours a GitHub job reads each token contract's history,
       notes every account its transfers touched, and asks the chain for that account's balance. Every token in an A Few Pools pool is listed, and a new pool's tokens are added automatically.
       Liquidity pools show up too, since they hold tokens: KoinDX pools are named from KoinDX's pair list, and the A Few Pools contract lists the pools it holds.</p>
+    <p class="status">Any other token: paste its address above. Your browser reads that token's history and balances straight from the chain (read-only, nothing is signed), a batch at a time, so a busy token can take a minute and may start as a partial list. A Few Pools has not checked these tokens.</p>
   </div>
 </section>
 
@@ -109,6 +120,8 @@ td.what{text-align:left}
 <script src="js/poolabi.js?v=202612031800"></script>
 <script src="js/pools-config.js?v=202612040500"></script>
 <script src="js/official-tokens.js?v=202612050116"></script>
-<script src="js/holders.js?v=202612041236"></script>
+<script src="js/token-safety.js?v=202612041928"></script>
+<script src="js/holders-live.js?v=202612042358"></script>
+<script src="js/holders.js?v=202612042358"></script>
 </body>
 </html>

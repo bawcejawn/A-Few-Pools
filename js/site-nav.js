@@ -41,13 +41,18 @@
 .siteNav .navMore>button.cur{color:var(--ink,#e8eaee);background:#232733}
 .siteNav .navMore>button svg{transition:transform .15s}
 .siteNav .navMore>button[aria-expanded=true] svg{transform:rotate(180deg)}
-.siteNav .navMore .menu{position:absolute;left:0;top:calc(100% + 6px);width:370px;max-width:calc(100vw - 20px);display:flex;flex-direction:column;gap:2px;padding:6px;background:#151820;border:1px solid #2c323e;border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.45);z-index:31}
+.siteNav .navMore .menu{position:absolute;left:0;top:calc(100% + 6px);width:400px;max-width:calc(100vw - 20px);display:flex;flex-direction:column;gap:0;padding:6px;background:#151820;border:1px solid #2c323e;border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.45);z-index:31}
 .siteNav .navMore .menu[hidden]{display:none}
-.siteNav .navMore .menu a{display:block;padding:8px 12px;border-radius:7px;color:var(--ink,#e8eaee);text-decoration:none;font-size:16px;font-weight:600}
-.siteNav .navMore .menu a small{display:block;font-weight:400;color:var(--mute,#8a909c);font-size:14px;margin-top:1px}
-.siteNav .navMore .menu a:hover,.siteNav .navMore .menu a:focus-visible{background:#232733}
-.siteNav .navMore .menu a[aria-current=page]{background:#231f3d}
+/* More menu: bright bold title, calmer description, a line between items (Carl: title and text blended) */
+.siteNav .navMore .menu a{display:block;padding:11px 14px 11px 13px;border-left:3px solid transparent;border-radius:8px;color:#fff;text-decoration:none;font-size:16.5px;font-weight:650;line-height:1.3;letter-spacing:.005em;position:relative}
+.siteNav .navMore .menu a+a::before{content:'';position:absolute;left:14px;right:14px;top:0;border-top:1px solid #232835}
+.siteNav .navMore .menu a small{display:block;font-weight:400;color:#a3abbc;font-size:14.5px;line-height:1.4;margin-top:4px;letter-spacing:0}
+.siteNav .navMore .menu a:hover,.siteNav .navMore .menu a:focus-visible{background:#20253a;border-left-color:var(--acc,#7c5cff)}
+.siteNav .navMore .menu a:hover small,.siteNav .navMore .menu a:focus-visible small{color:#c6cbd8}
+.siteNav .navMore .menu a:hover::before,.siteNav .navMore .menu a:hover+a::before,.siteNav .navMore .menu a:focus-visible::before,.siteNav .navMore .menu a:focus-visible+a::before{border-top-color:transparent}
+.siteNav .navMore .menu a[aria-current=page]{background:#231f3d;border-left-color:var(--acc,#7c5cff)}
 .siteNav .navMore .menu a.getApp{background:linear-gradient(135deg,rgba(124,92,255,.22),rgba(95,123,255,.14));border:1px solid #3a3570;margin-bottom:4px}
+.siteNav .navMore .menu a.getApp+a::before{border-top-color:transparent}
 .siteNav .navMore .menu a[data-owner]{display:none}
 html[data-owner] .siteNav .navMore .menu a[data-owner]{display:block}
 .siteFoot{margin:40px max(3vw,14px) 26px;padding-top:14px;border-top:1px solid var(--line,#262a33);display:flex;flex-wrap:wrap;gap:8px 18px;font-size:14px;color:var(--mute,#8a909c)}
