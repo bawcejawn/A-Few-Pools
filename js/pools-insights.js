@@ -123,6 +123,93 @@
   }
   if (window.AFP_TEST) window.AFPLookupTest = { checkAddress, positionRows, readShares };
 
+  // ---------------- Who provides liquidity (read only) ----------------
+  // Every deposit or withdrawal leaves a pool.liquidity_event naming the wallet, and shares can't be moved between
+  // wallets, so the wallets in those events are everyone who can hold shares. Their current shares come from the
+  // contract's read-only get_shares. Nothing is connected, signed or sent. Shares nobody was found for (history too
+  // long to read, or a node gap) are shown as one "not found" line, never hidden.
+  const LOCKED = 1000n; // minimum liquidity, locked forever by the contract's first deposit in each pool
+  const pairKey = (a, b) => [a, b].sort().join('/');
+  // history entries -> { 'idA/idB' (sorted): Set of wallets that ever added or removed liquidity there }
+  function providerAccounts(vals) {
+    const out = {};
+    for (const { e } of events(vals, 'pool.liquidity_event')) {
+      const d = A().pb(A().b64(e.data));
+      if (!d[1] || !d[2] || !d[3]) continue;
+      const k = pairKey(ADDR(d[2]), ADDR(d[3]));
+      (out[k] = out[k] || new Set()).add(ADDR(d[1]));
+    }
+    return out;
+  }
+  // shares: { wallet: bigint } for one pool -> rows sorted largest first, plus the part no wallet was found for
+  function providerRows(total, shares) {
+    const rows = Object.entries(shares).filter(([, s]) => s > 0n).map(([addr, s]) => ({ addr, s, pct: total > 0n ? Number(s * 1000000n / total) / 10000 : 0 }))
+      .sort((x, y) => (y.s > x.s ? 1 : y.s < x.s ? -1 : 0));
+    const found = rows.reduce((n, r) => n + r.s, 0n);
+    const locked = total >= LOCKED ? LOCKED : total;
+    const missing = total - found - locked;
+    return { rows, locked, missing: missing > 0n ? missing : 0n };
+  }
+  const PAGES = 40; // up to 20,000 history entries, newest first
+  let provCache = null; // { at, byPair, partial }
+  async function loadProviderAccounts() {
+    if (provCache && Date.now() - provCache.at < 120e3) return provCache;
+    const vals = await history(A().CONTRACT, PAGES);
+    provCache = { at: Date.now(), byPair: providerAccounts(vals), partial: vals.length >= PAGES * 500 };
+    return provCache;
+  }
+  function whoLabel(addr) {
+    const cfg = window.POOLS_CONFIG || {};
+    const tags = [];
+    if (A().wallet && addr === A().wallet) tags.push('you');
+    if (addr === cfg.owner) tags.push('pool owner');
+    if (addr === cfg.feeTo) tags.push('A Few Pools bot');
+    return tags.length ? ` <span style="color:var(--mute)">(${tags.join(', ')})</span>` : '';
+  }
+  function fillProviderSelect() {
+    const sel = $('lpPool'); if (!sel) return;
+    const keep = sel.value;
+    const opts = A().pools.filter(p => p.total > 0n).map(p => `${p.A}/${p.B}`);
+    if (opts.join('|') === [...sel.options].map(o => o.value).join('|')) return;
+    sel.innerHTML = opts.map(k => `<option value="${A().esc(k)}">${A().esc(k.replace('/', ' / '))}</option>`).join('');
+    if (opts.includes(keep)) sel.value = keep;
+  }
+  async function runProviders() {
+    const box = $('lpBody'), btn = $('lpGo'), sum = $('lpSum'); if (!box) return;
+    if (!window.AFP || !A().pools.length) { box.innerHTML = '<tr><td colspan="5" class="empty">Pools are still loading. Try again in a few seconds.</td></tr>'; return; }
+    const key = $('lpPool').value;
+    const p = A().pools.find(x => `${x.A}/${x.B}` === key);
+    if (!p) return;
+    btn.disabled = true; sum.textContent = '';
+    box.innerHTML = '<tr><td colspan="5" class="empty">Reading this pool\'s deposits and shares from the pool contract…</td></tr>';
+    try {
+      const { T, pool, fmt, fromRaw, usd, pxOf, esc } = A();
+      const c = await loadProviderAccounts();
+      const cfg = window.POOLS_CONFIG || {};
+      const who = new Set(c.byPair[pairKey(T[p.A].id, T[p.B].id)] || []);
+      for (const a of [A().wallet, cfg.owner, cfg.feeTo]) if (a) who.add(a); // always checked, even if history was cut short
+      const list = [...who];
+      const res = await Promise.allSettled(list.map(a => pool.functions.get_shares({ token_a: T[p.A].id, token_b: T[p.B].id, account: a })));
+      if ($('lpPool').value !== key) return; // a different pool was picked while reading
+      const shares = {}, failed = [];
+      res.forEach((r, i) => { if (r.status === 'fulfilled') shares[list[i]] = big(r.value && r.value.result && r.value.result.value); else failed.push(list[i]); });
+      const out = providerRows(p.total, shares);
+      const row = (label, s) => {
+        const a = fromRaw(s * p.ra / p.total, T[p.A].dec), b = fromRaw(s * p.rb / p.total, T[p.B].dec);
+        const pct = Number(s * 1000000n / p.total) / 10000;
+        return `<tr><td style="overflow-wrap:anywhere">${label}</td><td>${fmt(pct, pct < 1 ? 4 : 2)}%</td><td>${fmt(a, 6)} ${esc(p.A)}<br>${fmt(b, 6)} ${esc(p.B)}</td><td>${usd(a * pxOf(p.A) + b * pxOf(p.B))}</td><td>`;
+      };
+      let html = out.rows.map(r => row(`${esc(r.addr)}${whoLabel(r.addr)}`, r.s) + `<button class="btn" type="button" data-lp-check="${esc(r.addr)}">Check</button></td></tr>`).join('');
+      if (out.missing > 0n) html += row('<span style="color:var(--mute)">Shares whose wallet was not found (older history not read)</span>', out.missing) + '</td></tr>';
+      // the 1,000 locked shares (out.locked) are left out: a tiny sliver nobody owns would only confuse
+      if (failed.length) html += `<tr><td colspan="5" class="empty">Could not read ${failed.length} wallet${failed.length > 1 ? 's' : ''} right now. Press Show again in a moment.</td></tr>`;
+      box.innerHTML = html || '<tr><td colspan="5" class="empty">No one provides liquidity to this pool yet.</td></tr>';
+      sum.innerHTML = `<b>${out.rows.length}</b> wallet${out.rows.length === 1 ? '' : 's'} provide liquidity to <b>${esc(p.A)} / ${esc(p.B)}</b>` + (c.partial ? ' (this pool contract has a very long history; only the newest 20,000 entries were read)' : '');
+    } catch (e) { box.innerHTML = '<tr><td colspan="5" class="empty">Could not read the pool right now. Try again in a moment.</td></tr>'; console.warn('providers', e); }
+    finally { btn.disabled = false; }
+  }
+  if (window.AFP_TEST) window.AFPProvidersTest = { providerAccounts, providerRows, pairKey };
+
   // ---------------- Pool chart (candles, volume, simple drawing tools) ----------------
   let chart = null, candles = null, volume = null, priceLine = null, CHS = {}, invert = false, drawn = false, busy = false;
   let userPicked = false, tf = 900, tool = 'none', pending = null, drawings = { h: [], t: [] }, drawnObjs = [];
@@ -405,9 +492,15 @@
   }
 
   document.addEventListener('DOMContentLoaded', () => {
-    const go = () => { if (!window.AFP) return setTimeout(go, 300); let lastKey = ''; A().onRefresh.push(() => { renderPositions(); renderLookup(); fillChartSelect(); if (!drawn) renderChart(); else if (chart && $('chPool').value && drawKey() !== lastKey) { lastKey = drawKey(); loadDrawings(); paintDrawings(); } }); renderChart(); };
+    const go = () => { if (!window.AFP) return setTimeout(go, 300); let lastKey = ''; A().onRefresh.push(() => { renderPositions(); renderLookup(); fillProviderSelect(); fillChartSelect(); if (!drawn) renderChart(); else if (chart && $('chPool').value && drawKey() !== lastKey) { lastKey = drawKey(); loadDrawings(); paintDrawings(); } }); renderChart(); };
     go();
     $('lkForm') && $('lkForm').addEventListener('submit', e => { e.preventDefault(); runLookup(); });
+    $('lpForm') && $('lpForm').addEventListener('submit', e => { e.preventDefault(); runProviders(); });
+    // "Check" next to a provider: show that wallet's liquidity in every pool in "Check any address"
+    document.addEventListener('click', e => {
+      const b = e.target.closest('[data-lp-check]'); if (!b || !$('lkAddr')) return;
+      $('lkAddr').value = b.dataset.lpCheck; runLookup(); $('lookup').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
     $('chPool') && ($('chPool').onchange = () => { userPicked = true; drawn = false; renderChart(); });
     $('chFit') && ($('chFit').onclick = () => { if (chart) homeView(SHAPE.n); });
     $('chFlip') && ($('chFlip').onclick = () => { invert = !invert; drawn = false; renderChart(); });
