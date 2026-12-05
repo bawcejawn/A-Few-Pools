@@ -13,18 +13,22 @@ Owner-created constant-product (x·y=k) pools with a per-pool fee the owner can 
 | method | who | what |
 |---|---|---|
 | `initialize(owner)` | contract key, once | sets the owner |
+| `propose_owner(owner)`, `accept_owner()` | owner, then the new owner | v3: two-step owner handover. Nothing changes until the proposed wallet signs `accept_owner`; an empty `owner` cancels |
 | `create_pool(token_a, token_b, fee_bps)` | owner | new pool (owner share 10% of the fee) |
 | `set_pool_fees(token_a, token_b, fee_bps, owner_share_bps)` | owner | v2: change fee (1–300) and owner share (0–2000 bps of the fee) |
 | `set_paused(value)` | owner | v2: stop/resume swaps and deposits; withdrawals always work |
 | `announce_upgrade`, `cancel_upgrade` | owner | v2: open/close the code-upload window (see below) |
 | `enable_upgrade_delay` | owner, once | v2: switch the 48-hour upgrade delay on, for good |
+| `set_fee_settings(fee_to, collector)` | owner | who besides the owner may collect owner fees, and where that collector's claims are paid (the owner can still claim to any address) |
 | `add_liquidity(from, token_a, token_b, amount_a, amount_b, min_shares)` | anyone | first deposit sets the price; later ones use the pool ratio |
 | `remove_liquidity(from, token_a, token_b, shares, min_a, min_b)` | share holder | burn shares, get both tokens (fees included) |
+| `exit_liquidity(from, token_a, token_b, shares, min_a, min_b, hold_token)` | share holder | v3 emergency exit: like `remove_liquidity`, but `hold_token` is not sent now (for a token that refuses transfers); it is kept for `from` to collect later |
+| `claim_balance(token, account, to)` | `account` | v3: collect what `exit_liquidity` held back, paid to `to` |
 | `transfer_shares(from, to, token_a, token_b, shares)` | share holder | v4: move shares to another wallet without withdrawing; the pool's tokens don't move. Works while paused |
 | `swap(from, token_in, token_out, amount_in, min_out, receiver)` | anyone | exact-in swap |
 | `swap_exact_out(from, token_in, token_out, amount_out, max_in, receiver)` | anyone | v2: get exactly `amount_out`, pay at most `max_in` (quote: `get_quote_in`) |
 | `claim_owner_fees(token_a, token_b, to)` | owner or collector | sends the owner's share |
-| `get_quote`, `get_quote_in`, `get_oracle`, `get_pool`, `get_shares`, `get_version` (v4), `get_owner`, `get_paused`, `get_upgrade`, `get_upgrade_delay`, `get_fee_settings` | read-only | |
+| `get_quote`, `get_quote_in`, `get_oracle`, `get_pool`, `get_shares`, `get_version` (v4), `get_owner`, `get_pending_owner`, `get_claimable`, `get_paused`, `get_upgrade`, `get_upgrade_delay`, `get_fee_settings` | read-only | |
 
 ## v4 (next upgrade, not live yet)
 - `transfer_shares` lets a liquidity provider move pool shares to another wallet (for example a new wallet, or one
@@ -56,13 +60,11 @@ npm run build   # build/release/pool.wasm + build/pool-abi.json
 npm test        # unit tests on the Koinos mock VM
 ```
 
-## Deploying (not done yet)
-1. Make a fresh key for the contract (its address *is* the contract).
-2. Upload `build/release/pool.wasm` with the ABI, signed by that key (your main wallet can pay the mana).
-3. Call `initialize(owner = your address)` signed by the contract key.
-4. `create_pool(...)`, then `add_liquidity(...)` from your wallet.
-
-Test on Harbinger (testnet) first.
+## Deploying
+Done: the contract was first uploaded on 2026-11-29 at `17JXKTCKbhAemkUnU7414frEXBj2X6DebR` and upgraded in place
+since (v2, then v3 on 2026-12-03). An upgrade keeps the same address, every pool and every share. `deploy.js` prepares
+upgrade uploads (paid by the owner wallet); normally the owner panel sends them, and `deploy.js send` is the fallback for a
+Kondor-signed file (see "v4" above for the steps). For a fresh practice copy, use the local chain tests in `integration/` (they run in CI).
 
 ## Trust note
 v1 (live on mainnet until the v2 upgrade): on Koinos the contract's key can upload new code to the same address and can sign
