@@ -193,12 +193,6 @@ function makeChain(rpcUrls, verifyUrls = []) {
       }
       return { state: 'later' };
     },
-    // the last irreversible block of the bot's own node (the first "rpc" node, no fail-over)
-    async ownLib() {
-      const own = this._own || (this._own = new Provider([rpcUrls[0]]));
-      const hi = await own.call('chain.get_head_info', {});
-      return Number((hi && hi.last_irreversible_block) || 0);
-    },
     // owner fees waiting in each of our pools
     async ownFees(contract, pairs) {
       const out = [];

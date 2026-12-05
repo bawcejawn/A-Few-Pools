@@ -152,6 +152,7 @@ test('ab046: chain.confirmedTx reads the transaction, its block receipt and the 
     assert.strictEqual(ok.state, 'ok');
     assert.strictEqual(ok.trx.transaction.id, '0xgood');
     assert.strictEqual(ok.trx.receipt.payer, USER, 'the receipt of this transaction, not another one in the block');
+    assert.strictEqual(ok.height, '90', 'the block height comes back');
     assert.strictEqual((await c.confirmedTx('0xnope')).state, 'missing');
     lib = 80;
     assert.strictEqual((await c.confirmedTx('0xgood')).state, 'later', 'a block above the irreversible height waits');
@@ -262,13 +263,44 @@ test('ab046: a bad history position (huge, not a number, or going back) is not t
   }
 });
 
-test('ab046: first run with an existing fee file starts about an hour before it was last written', async () => {
-  const { bot, chain } = botWith([], async () => ({ state: 'missing' }));
-  bot.agg.seq = 5; bot.saveAgg();
-  fs.utimesSync(bot.aggFile(), new Date(Date.now() - 3000e3), new Date(Date.now() - 3000e3)); // written 50 minutes ago
-  delete bot._agg.bookedHeight; bot.saveAgg();
-  fs.utimesSync(bot.aggFile(), new Date(Date.now() - 3000e3), new Date(Date.now() - 3000e3));
-  chain.ownLib = async () => 100000;
+test('ab046: first run: the start is the newest block of the fees the ledger already booked (read from your node)', async () => {
+  const { bot } = botWith([], async id => ({ state: 'ok', height: { '0xa1': '700', '0xa2': '900', '0xa3': '800' }[id], trx: realFee(id, 1n) }));
+  fs.writeFileSync(path.join(bot.dataDir, 'ledger.jsonl'), [
+    { kind: 'agg-fee', mode: 'paper', tx: '0xa1' }, { kind: 'trade', mode: 'paper', tx: '0xzz' }, { kind: 'agg-fee', mode: 'paper', tx: '0xa2', txs: ['0xa2', '0xa3'] },
+  ].map(r => JSON.stringify(r)).join('\n') + '\n');
   await bot.aggScan();
-  assert.ok(Math.abs(bot.agg.bookedHeight - (100000 - 1000 - 1200)) <= 2, 'about 50 minutes + 1 hour of 3-second blocks back: ' + bot.agg.bookedHeight);
+  assert.strictEqual(bot.agg.bookedHeight, 900);
+  assert.ok(['0xa1', '0xa2', '0xa3'].every(i => bot.agg.booked.includes(i)));
+});
+
+test('ab046: first run: a node that cannot answer stops the scan (tried again later), nothing is set', async () => {
+  const { bot } = botWith([], async () => { throw new Error('node down'); });
+  fs.writeFileSync(path.join(bot.dataDir, 'ledger.jsonl'), JSON.stringify({ kind: 'agg-fee', mode: 'paper', tx: '0xa1' }) + '\n');
+  await assert.rejects(bot.aggScan(), /node down/);
+  assert.strictEqual(bot.agg.bookedHeight, undefined);
+});
+
+test('ab046: a huge but valid history position (a jump) is not taken', async () => {
+  const t = realFee('0x41', 1n * E8);
+  const { bot } = botWith([], async () => ({ state: 'ok', trx: t }));
+  bot.chain.accountHistory = async () => [{ seq_num: '9000000000000000', trx: t }];
+  await bot.aggScan();
+  assert.strictEqual(bot.agg.seq, 0);
+  assert.strictEqual(bot.earned, 0n);
+});
+
+test('ab046: after a stuck transaction is skipped, a short normal wait sends no email', async () => {
+  const s0 = realFee('0x51', 1n * E8), s1 = realFee('0x52', 1n * E8);
+  const hist = [{ seq_num: '0', trx: s0 }];
+  const { bot, chain } = botWith(hist, async id => (id === '0x51' ? { state: 'missing' } : { state: 'later' }));
+  const sent = [];
+  bot.notifier = { async send(k, key, title) { sent.push(title); return true; }, dailyDue() { return null; } };
+  await bot.aggScan();
+  bot.agg.wait.since = Date.now() - 7 * 3600e3; bot.agg.stuckSince = Date.now() - 7 * 3600e3;
+  await bot.aggScan(); // skipped
+  hist.push({ seq_num: '1', trx: s1 });
+  bot.agg.stuckSince = bot.agg.stuckSince || 0;
+  await bot.aggScan(); // a normal wait for the new one
+  assert.strictEqual(sent.length, 0);
+  assert.ok(bot.agg.stuckSince >= Date.now() - 60e3, 'the clock started again');
 });

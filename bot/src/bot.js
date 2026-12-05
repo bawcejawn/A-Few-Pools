@@ -1205,14 +1205,26 @@ class Bot {
   async aggScan() {
     const a = this.agg, me = this.address, swapIds = new Set([ADDR.PERIPHERY, (this.cfg.ownPools || {}).contract].filter(Boolean));
     // AB-046: fees are booked in chain order, so a fee from a block below the last booked one is old and is never
-    // booked again (a lying history node can't replay one). First run with this rule: the start is the block about
-    // an hour before agg-fees.json was last written (no file: nothing was booked before, so 0).
+    // booked again (a lying history node can't replay one). First run with this rule: the start is the newest block
+    // of the fee transactions the ledger already lists as booked (read from your own node); none: 0. A node that
+    // can't answer stops the scan (the caller logs it) and it is tried again next time.
     if (a.bookedHeight == null) {
       let h = 0;
-      try {
-        const m = fs.statSync(this.aggFile()).mtimeMs;
-        if (typeof this.chain.ownLib === 'function') h = Math.max(0, (await this.chain.ownLib()) - Math.ceil((Date.now() - m) / 3000) - 1200);
-      } catch (e) { if (e.code !== 'ENOENT') { this.logEvery('agg-lib', 3600e3, 'aggregator fees: your node did not answer; will try again'); return; } }
+      if (typeof this.chain.confirmedTx === 'function') {
+        let lines = []; try { lines = fs.readFileSync(path.join(this.dataDir, 'ledger.jsonl'), 'utf8').split('\n'); } catch (e) {}
+        const ids = [];
+        for (let i = lines.length - 1; i >= 0 && ids.length < 40; i--) {
+          let r = null; try { r = JSON.parse(lines[i]); } catch (e) {}
+          if (r && r.kind === 'agg-fee' && r.mode === this.cfg.mode) for (const t of [r.tx, ...(r.txs || [])]) if (t && !ids.includes(t)) ids.push(t);
+        }
+        for (const id of ids) {
+          const c = await this.chain.confirmedTx(id);
+          const n = c && c.state === 'ok' ? Number(c.height) : 0;
+          if (c && c.state === 'ok' && !(Number.isSafeInteger(n) && n > 0)) throw new Error('your node gave no block height');
+          if (n > h) h = n;
+          if (!a.booked.includes(id)) a.booked.push(id);
+        }
+      }
       a.bookedHeight = h; this.saveAgg();
     }
     const listed = await this.aggListed();
@@ -1242,7 +1254,8 @@ class Bot {
       let wait = false;
       for (const v of vals) {
         const sq = Number(v && v.seq_num);
-        if (!Number.isSafeInteger(sq) || sq < a.seq) { this.logEvery('agg-seq', 3600e3, 'aggregator fees: the history node sent a bad position; will try again'); wait = true; break; }
+        // history positions come one after another: anything else (a jump, a step back, not a number) is not taken
+        if (!Number.isSafeInteger(sq) || sq !== a.seq) { this.logEvery('agg-seq', 3600e3, 'aggregator fees: the history node sent a bad position; will try again'); a.stuckSince = a.stuckSince || Date.now(); await this.aggStuckAlert(); wait = true; break; }
         // AB-046: the history comes from public nodes. A transaction that looks like a fee there is read again
         // from the bot's own node, and only what that copy shows is booked. Not there: skipped (never booked).
         // Not final yet, or the node can't answer: the scan stops here and tries again next time.
@@ -1262,18 +1275,16 @@ class Bot {
           // node is catching up: it waits 6 hours. Anything not confirmed after 3 days is skipped (never booked).
           const w = a.wait && a.wait.seq === sq ? a.wait : { seq: sq, since: Date.now() };
           const age = Date.now() - w.since;
-          if (c && c.state === 'dup') { trx = null; a.wait = null; }
+          if (c && c.state === 'dup') { trx = null; a.wait = null; a.stuckSince = 0; }
           else if (c && c.state === 'ok') { trx = c.trx; a.wait = null; a.stuckSince = 0; }
           else if ((!c || c.state === 'missing') ? age > 6 * 3600e3 : age > 3 * 864e5) {
             this.log(`aggregator fee: transaction ${id} could not be confirmed by your node, so it is not booked`);
             this.record({ kind: 'agg-unconfirmed', tx: id });
-            trx = null; a.wait = null;
+            trx = null; a.wait = null; a.stuckSince = 0;
           } else {
             a.wait = w; a.stuckSince = a.stuckSince || w.since;
             this.logEvery('agg-wait', 3600e3, `aggregator fees: waiting for your node to confirm transaction ${id}${c && c.err ? ' (' + String(c.err).slice(0, 80) + ')' : ''}; will try again`);
-            // the email counts the whole time no fee could be booked, across positions
-            if (Date.now() - a.stuckSince > 24 * 3600e3) await this.notifier.send('alert', 'agg-wait', 'Website swap fees are not being booked',
-              'For over a day your own node (the first "rpc" node in config.json) could not confirm website swap fee transactions, so fee booking is waiting. Check that the node is running and synced; a standard Koinos node has the transaction and block store this needs. A transaction that cannot be confirmed is skipped after 6 hours (missing) or 3 days (its tokens stay in the wallet, unbooked).', 24 * 3600e3).catch(() => {});
+            await this.aggStuckAlert();
             wait = true; break;
           }
           if (trx) {
@@ -1300,9 +1311,16 @@ class Bot {
         // VHP goes to the producer with the next sweep, like all VHP
       }
       this.saveAgg();
+      if (!wait) a.stuckSince = 0;
       if (wait || vals.length < 500) break;
     }
     await this.aggRebook(keep, poolTokens);
+  }
+  // the email counts the whole time no fee could be booked (across positions), once a day
+  async aggStuckAlert() {
+    const a = this.agg;
+    if (a.stuckSince && Date.now() - a.stuckSince > 24 * 3600e3) await this.notifier.send('alert', 'agg-wait', 'Website swap fees are not being booked',
+      'For over a day website swap fees could not be booked: your own node (the first "rpc" node in config.json) could not confirm the fee transactions, or the public history nodes sent bad data. Check that your node is running and synced; a standard Koinos node has the transaction and block store this needs. A transaction that cannot be confirmed is skipped after 6 hours (missing) or 3 days (its tokens stay in the wallet, unbooked).', 24 * 3600e3).catch(() => {});
   }
   // every token (other than KOIN) that one of your pools holds
   async ownPoolTokens() {
