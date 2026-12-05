@@ -6,7 +6,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const OUT = process.env.OUT || 'stats';
-const PAIRS = (process.env.PAIRS || '1E8AjPZxKLJGFouXtNNkPcYxAgsTh4AUTN').split(',').filter(Boolean);
+// KOIN/vUSDT first (the chart); then the KoinDX KOIN pools of the other Basket tokens (VHP, vETH, vUSDC, UP, RLE,
+// KOINDX) for "How each Basket has done" on the Baskets page (js/basket-perf.js keeps the same list). Same run, no extra
+// runs: these pools trade a few times a day, so each adds a few rows per run.
+const PAIRS = (process.env.PAIRS || ['1E8AjPZxKLJGFouXtNNkPcYxAgsTh4AUTN', '1NqLghiFRwkXZR7NBFHHiCJkF5gLHyJap1',
+  '1PWto4ZxqG9HMiBLzesRUiBULuzosKexsg', '19ygpmxRiM9zU7yiVc9wnbtHEK4Aa6s2gL', '1914pEZsFMmAUJ1BkPgRzhTSn8muxKgRYa',
+  '156dxwshpLoFfcfQLchk8LRYw7WXSjLb1X', '14U6hjB6mdDj3HtHiT2Cgjmv2TfKmcveXR'].join(',')).split(',').filter(Boolean);
 const KEEP_DAYS = +process.env.KEEP_DAYS || 45;
 const NODES = ['https://api.koinos.io', 'https://api.koinosblocks.com'];
 
@@ -48,6 +53,14 @@ async function timesOf(txIds) {
   return out;
 }
 
+// rows newer than `cut`, plus the newest older one: a quiet pool's price from before the cut still holds after it
+// (needed to know its price 30 days ago when it did not trade for weeks). Ordered by seq.
+export function trim(rows, cut) {
+  const s = rows.slice().sort((x, y) => x[1] - y[1]);
+  let k = -1; s.forEach((r, i) => { if (r[0] < cut) k = i; });
+  return s.filter((r, i) => r[0] >= cut || i === k);
+}
+
 async function update(pair) {
   const file = path.join(OUT, `market-${pair}.json`);
   let st = { pair, rows: [], seq: 0 };
@@ -76,12 +89,14 @@ async function update(pair) {
     const t = await timesOf([...new Set(fresh.map(x => x.id))]);
     for (const x of fresh) if (t[x.id]) st.rows.push([t[x.id], x.s, x.a, x.b]);
   }
-  const cut = Date.now() / 1000 - KEEP_DAYS * 86400;
-  st.rows = st.rows.filter(r => r[0] >= cut).sort((x, y) => x[1] - y[1]);
+  st.rows = trim(st.rows, Date.now() / 1000 - KEEP_DAYS * 86400);
   st.updated = new Date().toISOString();
   fs.writeFileSync(file, JSON.stringify(st));
   console.log(`${pair}: +${fresh.length} price changes, ${st.rows.length} kept, next seq ${st.seq}`);
 }
 
-fs.mkdirSync(OUT, { recursive: true });
-for (const p of PAIRS) { try { await update(p); } catch (e) { console.warn(p, e.message); } }
+if (process.argv[1] && import.meta.url === new URL('file://' + path.resolve(process.argv[1])).href) {
+  fs.mkdirSync(OUT, { recursive: true });
+  for (const p of PAIRS) { try { await update(p); } catch (e) { console.warn(p, e.message); } }
+}
+export { PAIRS };

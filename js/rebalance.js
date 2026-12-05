@@ -147,12 +147,15 @@
     // a token that is neither official nor on a list is shown as "unlisted", never by a name it gave itself
     return (OFF().find(t => t.id === id) || {}).sym || (listed.has(id) ? tok(id).sym : (isPasted(id) || REVIEWED.has(id) ? tok(id).sym + ' (unlisted)' : 'unlisted ' + id.slice(0, 5) + '…')); };
   const shareOf = (b, id) => { const r = b.rows.find(x => x.to === id); return r ? pctBps(r.pct) : 0; };
+  // "Best last 30 days" (Baskets page, js/basket-perf.js): a Basket with no figure goes last
+  const perf30 = b => { const x = window.AFPBasketPerf ? window.AFPBasketPerf.perf(b.rows, 30) : null; return x == null ? -1e9 : x; };
   function browse(list) {
     const q = BROWSE.q.trim().toLowerCase();
     let out = list.filter(b => BROWSE.tab === 'all' || b.kind === BROWSE.tab || (BROWSE.tab === 'mine' && b.kind === 'wallet'));
     if (BROWSE.tok) out = out.filter(b => shareOf(b, BROWSE.tok) > 0);
     if (q) out = out.filter(b => b.name.toLowerCase().includes(q) || b.rows.some(r => symOf(r.to).toLowerCase().includes(q)));
-    const by = { newest: (a, b) => (b.start || 0) - (a.start || 0), timeLeft: (a, b) => (b.end || 0) - (a.end || 0), fewest: (a, b) => a.rows.length - b.rows.length, share: (a, b) => shareOf(b, BROWSE.tok) - shareOf(a, BROWSE.tok) }[BROWSE.sort];
+    const by = { newest: (a, b) => (b.start || 0) - (a.start || 0), timeLeft: (a, b) => (b.end || 0) - (a.end || 0), fewest: (a, b) => a.rows.length - b.rows.length, share: (a, b) => shareOf(b, BROWSE.tok) - shareOf(a, BROWSE.tok),
+      best30: (a, b) => perf30(b) - perf30(a) }[BROWSE.sort];
     return by ? out.map((b, i) => [b, i]).sort((x, y) => by(x[0], y[0]) || x[1] - y[1]).map(x => x[0]) : out;
   }
   // The Baskets page (?view=baskets) shows this grid on its own as a shop window: tapping a Basket opens the Rebalance
@@ -166,6 +169,8 @@
     if (!gone) say('Basket filled in from the Baskets page. Enter how much you start with, then check the review. Nothing is sent until you confirm.');
     const g = document.querySelector('#rebalance .rbGrid'); if (g && g.scrollIntoView) g.scrollIntoView({ block: 'start' });
   }
+  // how the mix did (7 and 30 days vs holding KOIN): only numbers and fixed text, shown on the Baskets page only
+  const perfLine = b => (SHOP && window.AFPBasketPerf ? window.AFPBasketPerf.html(b.rows) : '');
   const NOTE = { mine: 'Your Basket (saved in this browser)', wallet: 'Your Basket (saved in your wallet)' };
   function paintBaskets() {
     const all = allBaskets(), list = browse(all), on = (document.querySelector('#rbBaskets button.on') || {}).dataset;
@@ -178,7 +183,7 @@
       document.querySelectorAll('#rbTabs button').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.tab === BROWSE.tab)));
     }
     const shown = list.slice(0, BROWSE.shown);
-    $('rbBaskets').innerHTML = shown.map(b => `<div class="rbB"><button type="button" data-b="${esc(b.key)}"${on && on.b === b.key ? ' class="on"' : ''}><b>${esc(b.name)}</b><small>${b.rows.map(r => `${esc(symOf(r.to))} ${pctBps(r.pct) / 100}%`).join(' · ')}</small><small class="mute">${esc(NOTE[b.kind] || b.note || '')}</small><small class="bkBuy">Buy this Basket</small></button>${b.mine || b.onDelete ? `<button type="button" class="rbBDel" data-del="${esc(b.key)}" aria-label="Delete ${esc(b.name)}">×</button>` : ''}</div>`).join('')
+    $('rbBaskets').innerHTML = shown.map(b => `<div class="rbB"><button type="button" data-b="${esc(b.key)}"${on && on.b === b.key ? ' class="on"' : ''}><b>${esc(b.name)}</b><small>${b.rows.map(r => `${esc(symOf(r.to))} ${pctBps(r.pct) / 100}%`).join(' · ')}</small><small class="mute">${esc(NOTE[b.kind] || b.note || '')}</small>${perfLine(b)}<small class="bkBuy">Buy this Basket</small></button>${b.mine || b.onDelete ? `<button type="button" class="rbBDel" data-del="${esc(b.key)}" aria-label="Delete ${esc(b.name)}">×</button>` : ''}</div>`).join('')
       || '<p class="status small">No Basket matches. Clear the search or pick another tab.</p>';
     if ($('rbMoreB')) { $('rbMoreB').hidden = list.length <= BROWSE.shown; $('rbMoreB').textContent = `Show more (${list.length - shown.length} more)`; }
     wanted();
