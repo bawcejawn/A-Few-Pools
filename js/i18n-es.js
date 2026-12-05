@@ -441,8 +441,6 @@ window.AFP_I18N.es = {
     ['{0} buy · {1} VHP for {2} KOIN', '{0} compra · {1} VHP por {2} KOIN'],
     ['{0} KOIN loops', '{0} loops de KOIN'],
     ['{0} KOIN loop', '{0} loop de KOIN'],
-    ['{0} loops', '{0} loops'],
-    ['{0} loop', '{0} loop'],
     ['{0} most recent trades. Times are in your time zone.', '{0} operaciones más recientes. Las horas están en tu zona horaria.'],
     ['Balance: {0} {1}', 'Saldo: {0} {1}'],
     ['Staked: {0} {1}', 'En stake: {0} {1}'],

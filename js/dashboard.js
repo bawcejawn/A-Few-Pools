@@ -144,9 +144,9 @@
       $('resBig').innerHTML =
         `<div class="rCard rTotal"><div class="rNum${upCls(t)}">${esc(signed(t))}</div><div class="rLab">Total gain</div><div class="rSub">extra VHP + extra KOIN, counted 1:1</div></div>`
         + `<div class="rCard"><span class="tTag t-vhp">VHP buy</span><div class="rNum vhp">${esc(signed(c.extraVhp))}</div><div class="rLab">extra VHP vs burning</div>`
-        + `<div class="rSub">${esc(whole(c.buys))} buy${nb === 1 ? '' : 's'} · ${esc(plain(c.vhpGot, 0))} VHP for ${esc(plain(c.koinOnVhp, 0))} KOIN</div></div>`
+        + `<div class="rSub">${nb === 1 ? `${esc(whole(c.buys))} buy · ${esc(plain(c.vhpGot, 0))} VHP for ${esc(plain(c.koinOnVhp, 0))} KOIN` : `${esc(whole(c.buys))} buys · ${esc(plain(c.vhpGot, 0))} VHP for ${esc(plain(c.koinOnVhp, 0))} KOIN`}</div></div>`
         + `<div class="rCard"><span class="tTag t-loop">Loop</span><div class="rNum${upCls(c.loopProfitKoin)}">${esc(signed(c.loopProfitKoin))}</div><div class="rLab">extra KOIN from loops</div>`
-        + `<div class="rSub">${esc(whole(c.loops))} KOIN loop${nl === 1 ? '' : 's'}</div></div>`;
+        + `<div class="rSub">${nl === 1 ? `${esc(whole(c.loops))} KOIN loop` : `${esc(whole(c.loops))} KOIN loops`}</div></div>`;
       $('resOtherHead').hidden = !otherList.length;
       $('resMinis').innerHTML = otherList.map(k => {
         const o = (c.other && c.other[k]) || {}, n = num(o.loops);
