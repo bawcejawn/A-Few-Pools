@@ -325,6 +325,16 @@ window.AFP_I18N.es = {
     'Loop': 'Loop',
     'VHP buy': 'Compra de VHP',
     'Other trade': 'Otra operación',
+    // Bot page: Results cards
+    'Results': 'Resultados',
+    'Total gain': 'Ganancia total',
+    'extra VHP + extra KOIN, counted 1:1': 'VHP extra + KOIN extra, contados 1:1',
+    'extra VHP vs burning': 'VHP extra frente a quemar',
+    'extra KOIN from loops': 'KOIN extra de los loops',
+    'Loops that started from other tokens': 'Loops que empezaron desde otros tokens',
+    'Last 24 h': 'Últimas 24 h',
+    'Lifetime': 'Desde el inicio',
+    'Time span': 'Periodo',
     'Every transaction in the Explorer': 'Todas las transacciones en el Explorador',
     'What': 'Qué',
     'Status': 'Estado',
@@ -451,6 +461,10 @@ window.AFP_I18N.es = {
 
   // {0}, {1}: one word each (a number, symbol or name) that stays as it is
   patterns: [
+    ['{0} buys · {1} VHP for {2} KOIN', '{0} compras · {1} VHP por {2} KOIN'],
+    ['{0} buy · {1} VHP for {2} KOIN', '{0} compra · {1} VHP por {2} KOIN'],
+    ['{0} KOIN loops', '{0} loops de KOIN'],
+    ['{0} KOIN loop', '{0} loop de KOIN'],
     ['{0} most recent trades. Times are in your time zone.', '{0} operaciones más recientes. Las horas están en tu zona horaria.'],
     ['Balance: {0} {1}', 'Saldo: {0} {1}'],
     ['Staked: {0} {1}', 'En stake: {0} {1}'],
