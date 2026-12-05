@@ -195,6 +195,26 @@ function makeChain(rpcUrls, verifyUrls = []) {
       const h = String((r && r.value && r.value.hash) || '').toLowerCase().replace(/^0x/, '').replace(/^1220(?=[0-9a-f]{64}$)/, '');
       return /^[0-9a-f]{64}$/.test(h) ? h : '';
     },
+    // AB-056: does this address have contract code (a token, pool or other contract, not a plain wallet)? A failed
+    // read throws: the caller refuses to send.
+    async isContract(addr) {
+      // mainnet nodes answer the metadata system call. Only a private local test chain (localhost) lacks it ("unknown
+      // rpc"); there, and only there, ask the node to run a read on that address: a plain wallet gives exactly
+      // {"error":"contract does not exist","code":102} with no logs. Anything else counts as a contract or throws, so a
+      // failure is never read as "wallet" (the caller then refuses and sends nothing).
+      try {
+        const r = await provider.invokeGetContractMetadata(addr);
+        return !!(r && r.value && r.value.hash && String(r.value.hash).replace(/^0x/, '').length > 0);
+      } catch (e) {
+        if (!/unknown rpc/i.test(String(e && e.message || e)) || !rpcUrls.every(u => /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/.test(u))) throw e;
+      }
+      try { await provider.call('chain.read_contract', { contract_id: addr, entry_point: 0, args: '' }); return true; } catch (e) {
+        let j = null; try { j = JSON.parse(String(e && e.message || '')); } catch (x) {}
+        if (j && j.error === 'contract does not exist' && j.code === 102 && (!j.logs || j.logs.length === 0)) return false;
+        if (j && typeof j.code === 'number' && j.code !== 102 && !/unknown rpc|deadline|internal server error/i.test(String(j.error) + String(j.data || ''))) return true;
+        throw e;
+      }
+    },
     // ---- pool upgrade watch (read-only) ----
     // the announced upgrade (get_upgrade) plus the contract's code hash and permission flags
     // kind 'baskets': the Baskets contract (its get_upgrade has no allowed_from: an upload is allowed at once)
