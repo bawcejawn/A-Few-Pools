@@ -1,6 +1,7 @@
 // How each Basket has done (Roadmap item 9): on the Baskets page every Basket shows how its mix did over the last 7
-// and 30 days compared with just holding KOIN, plus a tiny 30-day line. "Did" = the mix bought that many days ago at
-// its percentages and then held (no rebalancing), measured in KOIN: +3% means it ended 3% ahead of keeping the KOIN.
+// and 30 days compared with just holding KOIN (or another token you pay with, or in US dollars: the "Compare with"
+// list), plus a tiny 30-day line. "Did" = the mix bought that many days ago at its percentages and then held (no
+// rebalancing): +3% vs KOIN means it ended 3% ahead of keeping the KOIN.
 // Each price is the middle of the 12 hourly prices before that moment (steadyAt), so one odd trade can't swing it.
 // Prices come from the KoinDX KOIN/<token> pool histories that the existing 30-minute "Market history" job already
 // writes to the stats branch (scripts/market-history.mjs): no extra job runs, no paid service, no wallet needed.
@@ -58,31 +59,42 @@
     return (ps[5] + ps[6]) / 2;
   }
   const pct = v => { const x = parseFloat(String(v).replace(',', '.')); return x > 0 && x <= 100 ? x : 0; };
-  // value at time t of the mix bought at t0, in KOIN, per 1 KOIN put in (1 = same as holding KOIN). null = unknown.
-  function valueAt(rows, t0, t, get = id => SERIES[(PAIRS[id] || {}).pair]) {
+  // What the mix is compared with (Carl 2026-12-05): holding the token you would pay with (KOIN by default, or any token
+  // priced here), or US dollars. USD = vUSDC's price (vUSDT and vUSDC count as $1). Chosen in the "Compare with" list.
+  const USD = 'USD', USDC = '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj';
+  const SYM = { [KOIN]: 'KOIN', '12Y5vW6gk8GceH53YfRkRre2Rrcsgw7Naq': 'VHP', '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh': 'vUSDT', [USDC]: 'vUSDC',
+    '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG': 'vETH', '17t977jJZ7DYKPQsjqtStbpvmde1DditXW': 'UP', '1Ee4FLRyLWEhmhGZzwiRe82yXtJmq5J7yJ': 'RLE', '1DdERbxQte8XCwLQT8KVDyq1NJo5EGhpdg': 'KOINDX' };
+  const BASES = [...Object.keys(SYM), USD];
+  const BASE_KEY = 'afp.bkVs';
+  let BASE = KOIN;
+  const setBase = b => { BASE = BASES.includes(b) ? b : KOIN; return BASE; };
+  const baseToken = b => (b === USD ? USDC : b);
+  // value at time t of the mix bought at t0, per 1 unit of the base put in (1 = same as holding the base). null = unknown.
+  function valueAt(rows, t0, t, get = id => SERIES[(PAIRS[id] || {}).pair], base = BASE) {
     if (!Array.isArray(rows) || !rows.length) return null;
     const total = rows.reduce((s, r) => s + pct(r.pct), 0);
     if (Math.abs(total - 100) > 0.01) return null;
-    let v = 0;
-    for (const r of rows) {
-      const w = pct(r.pct) / 100;
-      if (r.to === KOIN) { v += w; continue; }
-      const s = get(r.to); if (!s) return null;
+    // how many times its starting KOIN price a token is worth at t (KOIN itself: always 1)
+    const move = id => {
+      if (id === KOIN) return 1;
+      const s = get(id); if (!s) return null;
       const p0 = steadyAt(s, t0), p1 = steadyAt(s, t);
-      if (!(p0 > 0 && p1 > 0)) return null;
-      v += w * p1 / p0;
-    }
-    return v;
+      return p0 > 0 && p1 > 0 ? p1 / p0 : null;
+    };
+    const b = move(baseToken(base)); if (b == null) return null;
+    let v = 0;
+    for (const r of rows) { const m = move(r.to); if (m == null) return null; v += pct(r.pct) / 100 * m; }
+    return v / b;
   }
-  // change over the last `days` days compared with holding KOIN, as a fraction (0.031 = +3.1%), or null
-  function perf(rows, days, now = Date.now() / 1000, get) {
-    const v = valueAt(rows, now - days * DAY, now, get);
+  // change over the last `days` days compared with holding the base, as a fraction (0.031 = +3.1%), or null
+  function perf(rows, days, now = Date.now() / 1000, get, base = BASE) {
+    const v = valueAt(rows, now - days * DAY, now, get, base);
     return v == null ? null : v - 1;
   }
-  // 31 daily points of the 30-day line (1 = holding KOIN), or null
-  function spark(rows, now = Date.now() / 1000, get) {
+  // 31 daily points of the 30-day line (1 = holding the base), or null
+  function spark(rows, now = Date.now() / 1000, get, base = BASE) {
     const out = [];
-    for (let d = 30; d >= 0; d--) { const v = valueAt(rows, now - 30 * DAY, now - d * DAY, get); if (v == null) return null; out.push(v); }
+    for (let d = 30; d >= 0; d--) { const v = valueAt(rows, now - 30 * DAY, now - d * DAY, get, base); if (v == null) return null; out.push(v); }
     return out;
   }
 
@@ -97,12 +109,15 @@
     return `<svg class="bkSpark ${cls(pts[pts.length - 1] - 1)}" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" aria-hidden="true"><line x1="0" x2="${W}" y1="${y(1)}" y2="${y(1)}"/><polyline points="${line}"/></svg>`;
   }
   // the line shown on a Basket card ('' when there is nothing trustworthy to show)
-  function html(rows, now = Date.now() / 1000, get) {
+  function html(rows, now = Date.now() / 1000, get, base = BASE) {
     if (!loaded && !get) return '';
-    const parts = [[7, t('7 days')], [30, t('30 days')]].map(([d, label]) => { const x = perf(rows, d, now, get); return x == null ? '' : `${label} <b class="${cls(x)}">${fmt(x)}</b>`; }).filter(Boolean);
+    const parts = [[7, t('7 days')], [30, t('30 days')]].map(([d, label]) => { const x = perf(rows, d, now, get, base); return x == null ? '' : `${label} <b class="${cls(x)}">${fmt(x)}</b>`; }).filter(Boolean);
     if (!parts.length) return '';
-    const tip = t('If you had bought this mix then and held it, compared with just holding KOIN. Past moves, not a promise.');
-    return `<small class="bkPerf" title="${tip}">${sparkSvg(spark(rows, now, get))}<span>${parts.join(' · ')} ${t('vs holding KOIN')}</span></small>`;
+    const usd = base === USD;
+    const tip = usd ? t('If you had bought this mix then and held it, measured in US dollars (vUSDT and vUSDC count as $1). Past moves, not a promise.')
+      : t('If you had bought this mix then and held it, compared with just keeping the token you paid with. Past moves, not a promise.');
+    const vs = usd ? t('in US dollars') : `${t('vs holding')} ${SYM[base] || 'KOIN'}`;
+    return `<small class="bkPerf" title="${tip}">${sparkSvg(spark(rows, now, get, base))}<span>${parts.join(' · ')} ${vs}</span></small>`;
   }
 
   async function load(fetchFn = g.fetch) {
@@ -119,7 +134,7 @@
     return loading;
   }
 
-  g.AFPBasketPerf = { PAIRS, KOIN, series, priceAt, steadyAt, valueAt, perf, spark, html, sparkSvg, load, ready: () => loaded };
+  g.AFPBasketPerf = { PAIRS, KOIN, USD, BASES, SYM, series, priceAt, steadyAt, valueAt, perf, spark, html, sparkSvg, load, setBase, base: () => BASE, ready: () => loaded };
 
   // the Baskets page only: load the histories, then redraw the cards (js/rebalance.js puts html() in each card) and
   // offer "Best last 30 days" in the sort list
@@ -127,6 +142,16 @@
     const start = () => {
       const sel = document.getElementById('rbSortF');
       if (sel && !sel.querySelector('[value=best30]')) { const o = document.createElement('option'); o.value = 'best30'; o.textContent = t('Best last 30 days'); sel.appendChild(o); }
+      // "Compare with": the token you would pay with, or US dollars (remembered in this browser)
+      try { setBase(localStorage.getItem(BASE_KEY)); } catch (e) {}
+      if (sel && !document.getElementById('bkVs')) {
+        const vs = document.createElement('select');
+        vs.id = 'bkVs'; vs.setAttribute('aria-label', t('Compare with'));
+        for (const b of BASES) { const o = document.createElement('option'); o.value = b; o.textContent = b === USD ? t('Compare in US dollars') : `${t('Compare with')} ${SYM[b]}`; vs.appendChild(o); }
+        vs.value = BASE;
+        vs.onchange = () => { setBase(vs.value); try { localStorage.setItem(BASE_KEY, BASE); } catch (e) {} if (g.AFPRebalance) g.AFPRebalance.repaint(); };
+        sel.parentNode.insertBefore(vs, sel.nextSibling);
+      }
       load().then(() => { if (g.AFPRebalance) g.AFPRebalance.repaint(); }).catch(() => {});
       setInterval(() => { loading = null; load().then(() => { if (g.AFPRebalance) g.AFPRebalance.repaint(); }).catch(() => {}); }, 30 * 60e3);
     };

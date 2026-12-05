@@ -32,6 +32,22 @@ test('buy-and-hold math: half in a token that doubled is +50% against KOIN; a to
   assert.ok(Math.abs(P.perf(rows, 30, NOW, () => step(1, 2, 10)) - 0.5) < 1e-9);
 });
 
+test('compare with the token you pay with, or in US dollars (Carl 2026-12-05)', () => {
+  const VUSDC = '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj';
+  // UP doubled in KOIN, the dollar (vUSDC) also doubled in KOIN (KOIN halved in dollars)
+  const get = id => (id === UP ? step(1, 2, 3) : id === VUSDC ? step(1, 2, 3) : null);
+  const rows = [{ to: KOIN, pct: '50' }, { to: UP, pct: '50' }];
+  assert.ok(Math.abs(P.perf(rows, 7, NOW, get, KOIN) - 0.5) < 1e-9, 'vs KOIN: +50%');
+  assert.ok(Math.abs(P.perf(rows, 7, NOW, get, UP) + 0.25) < 1e-9, 'vs holding UP: -25%');
+  assert.ok(Math.abs(P.perf(rows, 7, NOW, get, 'USD') + 0.25) < 1e-9, 'in dollars: -25%');
+  assert.strictEqual(P.perf([{ to: UP, pct: '100' }], 7, NOW, get, UP), 0, 'a Basket of only the token you pay with is level');
+  assert.strictEqual(P.perf(rows, 7, NOW, () => null, 'USD'), null, 'no dollar history: nothing shown');
+  // the list offers every priced token plus US dollars; anything else falls back to KOIN
+  assert.strictEqual(JSON.stringify(P.BASES), JSON.stringify([...Object.keys(P.SYM), 'USD']));
+  for (const id of Object.keys(P.SYM)) assert.ok(id === KOIN || P.PAIRS[id], id + ' has a price history');
+  assert.strictEqual(P.setBase('1Evil'), KOIN); assert.strictEqual(P.setBase('USD'), 'USD'); P.setBase(KOIN);
+});
+
 test('one odd trade that is undone within the hour does not swing the figure', () => {
   const s = [[NOW - 40 * DAY, 1], [NOW - 7 * DAY - 1800, 5], [NOW - 7 * DAY - 60, 1]];
   assert.strictEqual(P.perf([{ to: VHP, pct: '100' }], 7, NOW, () => s), 0);
@@ -56,8 +72,10 @@ test('a prepared file is read carefully: stale files and odd rows are dropped; K
 test('the card line: 7 and 30 days with signs and colours, a 30-day line, and never an APR or yearly figure', () => {
   const h = P.html([{ to: KOIN, pct: '50' }, { to: UP, pct: '50' }], NOW, () => step(1, 1.2, 3));
   assert.match(h, /7 days <b class="up">\+10\.0%<\/b> · 30 days <b class="up">\+10\.0%<\/b> vs holding KOIN/);
+  assert.match(P.html([{ to: KOIN, pct: '50' }, { to: UP, pct: '50' }], NOW, () => step(1, 1.2, 3), UP), /vs holding UP/);
+  assert.match(P.html([{ to: KOIN, pct: '50' }, { to: UP, pct: '50' }], NOW, () => step(1, 1.2, 3), 'USD'), /in US dollars/);
   assert.match(h, /<svg class="bkSpark up"[^>]*aria-hidden="true">/);
-  assert.match(h, /title="If you had bought this mix then and held it, compared with just holding KOIN\. Past moves, not a promise\."/);
+  assert.match(h, /title="If you had bought this mix then and held it, compared with just keeping the token you paid with\. Past moves, not a promise\."/);
   const d = P.html([{ to: UP, pct: '100' }], NOW, () => step(1, 0.9, 3));
   assert.match(d, /<b class="down">−10\.0%<\/b>/);
   for (const x of [h, d]) assert.doesNotMatch(x, /\bAPR\b|APY|per year|a year|yearly/i);
@@ -70,10 +88,12 @@ test('the browser loads the histories only on the Baskets page, from the stats b
   await p.load();
   assert.strictEqual(asked.length, new Set(Object.values(P.PAIRS).map(x => x.pair)).size);
   for (const u of asked) assert.match(u, /^https:\/\/raw\.githubusercontent\.com\/bawcejawn\/A-Few-Pools\/stats\/market-1[1-9A-HJ-NP-Za-km-z]{25,34}\.json\?m=\d+$/);
-  const es = load({ AFP_t: s => ({ '7 days': '7 días', '30 days': '30 días', 'vs holding KOIN': 'frente a solo tener KOIN' }[s] || s) });
+  const es = load({ AFP_t: s => ({ '7 days': '7 días', '30 days': '30 días', 'vs holding': 'frente a solo tener' }[s] || s) });
   assert.match(es.html([{ to: VHP, pct: '100' }], NOW, () => step(1, 1, 3)), /7 días .* 30 días .* frente a solo tener KOIN/);
   const ES = (() => { const w = {}; vm.runInNewContext(src('js/i18n-es.js'), { window: w }); return w.AFP_I18N.es; })();
-  for (const k of ['7 days', '30 days', 'vs holding KOIN', 'Best last 30 days', 'If you had bought this mix then and held it, compared with just holding KOIN. Past moves, not a promise.']) assert.ok(ES.text[k], 'Spanish line for ' + k);
+  for (const k of ['7 days', '30 days', 'vs holding', 'in US dollars', 'Compare with', 'Compare in US dollars', 'Best last 30 days',
+    'If you had bought this mix then and held it, compared with just keeping the token you paid with. Past moves, not a promise.',
+    'If you had bought this mix then and held it, measured in US dollars (vUSDT and vUSDC count as $1). Past moves, not a promise.']) assert.ok(ES.text[k], 'Spanish line for ' + k);
   assert.match(src('js/basket-perf.js'), /g\.AFP_VIEW === 'baskets'/);
 });
 

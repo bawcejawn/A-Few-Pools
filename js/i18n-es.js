@@ -384,8 +384,12 @@ window.AFP_I18N.es = {
     // how each Basket has done, on the Baskets page (js/basket-perf.js)
     '7 days': '7 días',
     '30 days': '30 días',
-    'vs holding KOIN': 'frente a solo tener KOIN',
-    'If you had bought this mix then and held it, compared with just holding KOIN. Past moves, not a promise.': 'Si hubieras comprado esta mezcla entonces y la hubieras guardado, comparado con solo tener KOIN. Movimientos pasados, no una promesa.',
+    'vs holding': 'frente a solo tener',
+    'in US dollars': 'en dólares',
+    'Compare with': 'Comparar con',
+    'Compare in US dollars': 'Comparar en dólares',
+    'If you had bought this mix then and held it, compared with just keeping the token you paid with. Past moves, not a promise.': 'Si hubieras comprado esta mezcla entonces y la hubieras guardado, comparado con solo quedarte con el token con el que pagaste. Movimientos pasados, no una promesa.',
+    'If you had bought this mix then and held it, measured in US dollars (vUSDT and vUSDC count as $1). Past moves, not a promise.': 'Si hubieras comprado esta mezcla entonces y la hubieras guardado, medido en dólares (vUSDT y vUSDC cuentan como $1). Movimientos pasados, no una promesa.',
     'Best last 30 days': 'Mejores últimos 30 días',
     // Share button on the swap box (js/swap-share-box.js)
     'Share this swap': 'Compartir este intercambio',
