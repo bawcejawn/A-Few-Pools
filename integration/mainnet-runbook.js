@@ -130,7 +130,8 @@ const deployJs = (...args) => deployJsWith(KEYFILE, ...args);
   check('the owner wallet paid: the pool spent none of its own mana (AB-023)', String(await provider.getAccountRc(contract)) === contractRc);
   r = await deployJs('upgrade', contract, D.rpc, '--yes');
   check('running upgrade a second time does nothing', r.code === 0 && /already runs this build/.test(r.out));
-  // owner panel: Cancel upgrade
+  check('v3 authorized the v4 upload and left the window open (it predates AB-043): "Cancel upgrade" right after is required', !!Number(((await P(NEW_ABI, owner).functions.get_upgrade()).result || {}).announced_at || 0));
+  // owner panel: Cancel upgrade (required here: the old code that approved this upload does not close the window)
   await send(owner, [[P(NEW_ABI, owner).functions.cancel_upgrade, {}]]);
   check('cancel closes the window', !Number((await upgradeInfo()).announced_at || 0));
   const poolAfter = (await P(NEW_ABI, owner).functions.get_pool({ token_a: A, token_b: B })).result;
@@ -174,7 +175,8 @@ const deployJs = (...args) => deployJsWith(KEYFILE, ...args);
   check('prepared again, the owner wallet sends the re-upload and it goes through the new gate', r.code === 0 && sent && !sent.err && !sent.reverted, sent && (sent.err || sent.receipt));
   r = await deployJs('confirm', 'reupload-tx.json', D.rpc);
   check('confirm: the re-upload went through', ((r.code === 0 && /\nCONFIRMED/.test(r.out)) || (r.code === 2 && /only the transaction flag was proven/.test(r.out) && /ok +the contract runs this build/.test(r.out) && /ok +owner is/.test(r.out) && /ok +in a block, not reverted/.test(r.out))), r.out.slice(-400));
-  // owner panel: Cancel upgrade
+  check('the re-upload under the new code used the announcement up (AB-043: one announcement, one upload)', !Number(((await P(NEW_ABI, owner).functions.get_upgrade()).result || {}).announced_at || 0));
+  // owner panel: Cancel upgrade (still pressed after every upload: harmless when the window is already closed)
   await send(owner, [[P(NEW_ABI, owner).functions.cancel_upgrade, {}]]);
   check('cancel closes the window', !Number(((await P(NEW_ABI, owner).functions.get_upgrade()).result || {}).announced_at || 0));
   r = await deployJs('reupload', contract, D.rpc, '--yes');

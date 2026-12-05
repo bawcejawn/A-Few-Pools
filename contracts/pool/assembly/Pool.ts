@@ -42,6 +42,9 @@
 //   first. Only the shares' owner can sign it; the tokens in the pool do not move, so reserves and share value stay
 //   the same. Works while paused (like withdrawals). The 1,000 shares locked at the first deposit belong to nobody,
 //   so nobody can move them.
+// - Upgrades (audit round 3, AB-043): the upload must be paid by the owner wallet (its signature covers the exact
+//   code and permission flags) and signed by the contract key; one announcement allows ONE upload, then the window
+//   closes by itself.
 // - get_version: returns 4, so the website and tools can tell which code runs without reading the code fingerprint.
 // - This contract's own address is refused wherever a call names who receives something (swap receiver, shares_to,
 //   claim_owner_fees `to`, claim_balance `to`, fee_to/collector, transfer_shares `to`): anything sent there would
@@ -638,7 +641,8 @@ export class Pool {
    * - contract_call: only this contract's own code (it pays out swaps, withdrawals and fee claims). A transfer
    *   signed with the contract key, or started by any other contract, is refused.
    * - upload_contract: the contract key's signature AND an owner announcement: within 24 hours of it while the
-   *   upgrade delay is off; 48 hours to 9 days after it once the owner has switched the delay on.
+   *   upgrade delay is off; 48 hours to 9 days after it once the owner has switched the delay on. The owner wallet
+   *   must pay for the upload, and one announcement allows one upload (AB-043).
    * - anything else: refused.
    * @external
    */
@@ -652,7 +656,16 @@ export class Pool {
       if (a == 0) return new authority.authorize_result(false);
       const u = this._upgradeInfo(a), now = this._now();
       if (now < u.allowed_from || now > u.allowed_until) return new authority.authorize_result(false);
-      return new authority.authorize_result(this._signedByContractKey());
+      // AB-043: the owner wallet pays (and so signs) the upload, so a stolen contract key alone can't choose the code
+      const o = this.owner.get()!;
+      if (!o.value || o.value!.length == 0) return new authority.authorize_result(false);
+      const payer = System.getTransactionField("header.payer");
+      if (!payer || !Arrays.equal(payer.bytes_value, o.value!)) return new authority.authorize_result(false);
+      if (!this._signedByContractKey()) return new authority.authorize_result(false);
+      // AB-043: one announcement allows one upload; the window closes now (pool.upgrade_event: cancelled)
+      this.upgrade.put(new pool.upgrade_state(0));
+      System.event("pool.upgrade_event", Protobuf.encode(new pool.upgrade_event(0, 0, 0, true), pool.upgrade_event.encode), []);
+      return new authority.authorize_result(true);
     }
     return new authority.authorize_result(false);
   }
