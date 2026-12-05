@@ -609,30 +609,25 @@ test('balance the rest: typing locks a row, the lock box and Split evenly change
   assert.strictEqual(F.R.rows().reduce((t, r) => t + F.R.pctBps(r.pct), 0), 10000);
 });
 
-test('AltKoins: UP heaviest, RLE second (both official, named by symbol), KOINDX; hidden until all three are known', () => {
+test('AltKoins: UP 50, RLE 30, KOINDX 20 (all official, named by symbol); hidden until all three are known', () => {
   const UPID = '17t977jJZ7DYKPQsjqtStbpvmde1DditXW', RLE = '1Ee4FLRyLWEhmhGZzwiRe82yXtJmq5J7yJ', KDXT = '1DdERbxQte8XCwLQT8KVDyq1NJo5EGhpdg';
-  const F = loadFlow({ official: [{ sym: 'KOIN', id: 'KOIN', dec: 8 }, { sym: 'UP', id: UPID, dec: 8 }, { sym: 'RLE', id: RLE, dec: 8 }] });
+  const F = loadFlow({ official: [{ sym: 'KOIN', id: 'KOIN', dec: 8 }, { sym: 'UP', id: UPID, dec: 8 }, { sym: 'RLE', id: RLE, dec: 8 }, { sym: 'KOINDX', id: KDXT, dec: 8 }] });
   const alt = F.R.BASKETS.find(b => b.key === 'alt');
   assert.strictEqual(alt.name, 'AltKoins');
-  assert.deepStrictEqual(alt.mix.map(m => m[1]).join(), '50,30,20');
-  assert.strictEqual(alt.mix.slice(0, 2).map(m => m[0]).join(), 'UP,RLE', 'official tokens are named by symbol');
-  assert.strictEqual(F.R.readyRows(alt).length, 0, 'KOINDX not known yet: Basket hidden');
+  assert.strictEqual(alt.mix.map(m => `${m[0]}:${m[1]}`).join(), 'UP:50,RLE:30,KOINDX:20', 'official tokens are named by symbol');
+  assert.strictEqual(F.R.readyRows(alt).map(r => r.to).join(), [UPID, RLE, KDXT].join());
   F.ctx.AFPSwapTest.addTok({ id: UPID, sym: 'UP', dec: 8, listed: true });
   F.ctx.AFPSwapTest.addTok({ id: RLE, sym: 'RLE', dec: 8, listed: true });
   F.ctx.AFPSwapTest.addTok({ id: KDXT, sym: 'KOINDX', dec: 8, listed: true });
-  assert.strictEqual(F.R.readyRows(alt).map(r => r.to).join(), [UPID, RLE, KDXT].join());
   F.R.useBasket('alt');
   assert.strictEqual(F.R.rows().map(r => `${r.to}:${r.pct}`).join(), `${UPID}:50,${RLE}:30,${KDXT}:20`);
   assert.strictEqual(F.R.label(RLE), 'RLE', 'RLE shows as an official token, not "unlisted"');
-  // an address that turns out to be a different token (other symbol) is not shown under the Basket's name
-  F.ctx.AFPSwapTest.addTok({ id: KDXT, sym: 'OTHER', dec: 8, listed: true });
-  assert.strictEqual(F.R.readyRows(alt).length, 0, 'symbol mismatch: Basket hidden');
-  F.ctx.AFPSwapTest.addTok({ id: KDXT, sym: 'KOINDX', dec: 8, listed: true });
+  assert.strictEqual(F.R.label(KDXT), 'KOINDX');
   F.R.paintSafety();
-  assert.doesNotMatch(F.R.problems(), /Tick "I checked"/, 'official RLE needs no "I checked" tick');
-  // KOINDX dropping off KoinDX's list hides the whole Basket (never shown short of 100%)
-  F.ctx.AFPSwapTest.addTok({ id: KDXT, sym: 'KOINDX', dec: 8, listed: false });
-  assert.strictEqual(F.R.readyRows(alt).length, 0);
+  assert.doesNotMatch(F.R.problems(), /Tick "I checked"/, 'official tokens need no "I checked" tick');
+  // an official token missing from the list (e.g. the list failed to load) hides the whole Basket, never short of 100%
+  const G = loadFlow({ official: [{ sym: 'KOIN', id: 'KOIN', dec: 8 }, { sym: 'UP', id: UPID, dec: 8 }, { sym: 'RLE', id: RLE, dec: 8 }] });
+  assert.strictEqual(G.R.readyRows(G.R.BASKETS.find(b => b.key === 'alt')).length, 0);
 });
 
 // ---------- Baskets from the Baskets contract (js/baskets.js) and browsing them ----------
