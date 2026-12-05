@@ -113,7 +113,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
 </head>
 <body>
 <script src="js/views.js?v=202612050129"></script>
-<script src="js/i18n-es.js?v=202612050129"></script>
+<script src="js/i18n-es.js?v=202612050251"></script>
 <script src="js/i18n.js?v=202612042217"></script>
 <script src="js/site-nav.js?v=202612050129"></script>
 <script src="js/welcome.js?v=202612031720"></script>
@@ -481,6 +481,13 @@ input[type=range]{width:100%;accent-color:var(--up)}
     <p class="status" id="lkSum" style="margin:0 0 8px;overflow-wrap:anywhere"></p>
     <table><thead><tr><th>Pool</th><th>Share</th><th>Holds</th><th>Worth</th><th>LP fee share</th><th>vs just holding</th></tr></thead>
     <tbody id="lkBody"><tr><td colspan="6" class="empty">Paste an address above and press Check.</td></tr></tbody></table>
+    <details id="providers" style="margin-top:12px"><summary>Who provides liquidity to a pool?</summary>
+      <p class="status" style="margin:8px 0">Pick a pool to see every wallet with liquidity in it and its share. Read only.</p>
+      <form id="lpForm" class="inrow" autocomplete="off" style="margin:0 0 10px"><select id="lpPool" aria-label="Pool" style="font-size:16px"></select><button class="btn primary" id="lpGo" type="submit">Show</button></form>
+      <p class="status" id="lpSum" style="margin:0 0 8px"></p>
+      <table><thead><tr><th>Wallet</th><th>Share</th><th>Holds</th><th>Worth</th><th></th></tr></thead>
+      <tbody id="lpBody"><tr><td colspan="5" class="empty">Pick a pool above and press Show.</td></tr></tbody></table>
+    </details>
   </div>
 </section>
 
@@ -537,6 +544,6 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/eth-swap.js?v=202612040300"></script>
 <script src="js/chart-view.js?v=202612041700"></script>
 <script src="js/chart-history.js?v=202612042116"></script>
-<script src="js/pools-insights.js?v=202612042116"></script>
+<script src="js/pools-insights.js?v=202612050250"></script>
 </body>
 </html>
