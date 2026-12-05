@@ -478,8 +478,8 @@
   // the transaction id rebuilt offline from the header fields and the operations themselves (all fields given: no node call)
   const rebuildTx = async t => { const h = t.header; return JSON.parse(JSON.stringify(await Transaction.prepareTransaction({ header: { chain_id: h.chain_id, rc_limit: h.rc_limit, nonce: h.nonce, payer: h.payer, ...(h.payee ? { payee: h.payee } : {}) }, operations: JSON.parse(JSON.stringify(t.operations)) }))); };
   const rebuildId = async t => (await rebuildTx(t)).id;
-  // the pool code build "Send prepared upgrade" accepts: v4 (contracts/pool/build/release/pool.wasm; a test checks it)
-  const POOL_WASM_SHA256 = '70ff3dc94f4826b311169dd6c5ba91cad1f6810c3e6abc2bae19006f5ef9f240';
+  // the pool code build "Send prepared upgrade" accepts: v4 with the AB-043 upload gate (contracts/pool/build/release/pool.wasm; a test checks it)
+  const POOL_WASM_SHA256 = 'a8cf1a548de1750484714fa2d55fe87eaf651f336c5766f2a7dbde0800638c7f';
   // Baskets (audit round 3): the same flow for an upgrade of the Baskets contract (contracts/baskets/deploy.js upgrade)
   const bkC = () => new Contract({ id: CFG.baskets, abi: window.BASKETS_ABI, provider });
   const POOL_TARGET = () => ({ contract: CONTRACT, kinds: ['upgrade', 'reupload'], wasm: POOL_WASM_SHA256, name: 'pool', abi: JSON.stringify(window.POOL_ABI),

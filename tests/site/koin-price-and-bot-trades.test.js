@@ -282,3 +282,20 @@ test('chart day marks name the right day in US time zones (7 PM Dec 2 is not "De
     assert.match(dayTick(utcMidnight, 2), /^Dec 3$/);
   } finally { if (old === undefined) delete process.env.TZ; else process.env.TZ = old; }
 });
+
+// swap box (js/embed.js): KOIN per token from the KoinDX KOIN/token pairs, with the token order read from the chain
+test('koinRates() reads KOIN/token pairs in either token order and skips pairs it cannot place', async () => {
+  KoinPrice.forget();
+  const P = KoinPrice.KOIN_PAIRS;
+  const UP = '17t977jJZ7DYKPQsjqtStbpvmde1DditXW', RLE = '1Ee4FLRyLWEhmhGZzwiRe82yXtJmq5J7yJ', VHP = '12Y5vW6gk8GceH53YfRkRre2Rrcsgw7Naq';
+  const rows = [
+    { id: P[UP], a: UP, b: KOIN, ra: 500, rb: 1000 },     // UP first: 1 UP = 2 KOIN
+    { id: P[RLE], a: KOIN, b: RLE, ra: 50, rb: 5000 },    // KOIN first: 1 RLE = 0.01 KOIN
+    { id: P[VHP], a: VUSDC, b: VUSDT, ra: 1, rb: 1 },     // wrong tokens: left out, never guessed
+  ];
+  const r = await KoinPrice.koinRates(fakeChain(rows).call); // the KOINDX pair is unknown to the fake chain: left out
+  assert.deepStrictEqual(Object.keys(r).sort(), [RLE, UP].sort());
+  assert.ok(Math.abs(r[UP].koin - 2) < 1e-9 && r[UP].koinSide === 1000);
+  assert.ok(Math.abs(r[RLE].koin - 0.01) < 1e-9 && r[RLE].koinSide === 50);
+  assert.deepStrictEqual(await KoinPrice.koinRates(async () => { throw new Error('node down'); }), {});
+});
