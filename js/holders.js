@@ -304,7 +304,7 @@
       const inPools = rows.filter(isPool).reduce((a, r) => a + r.pct, 0), nPools = rows.filter(r => isPool(r) && !r.hidden).length;
       const top10 = rows.filter(r => !r.hidden).slice(0, 10).reduce((s, r) => s + r.pct, 0);
       const inShared = rows.filter(isShared).reduce((a, r) => a + r.pct, 0);
-      $('stat').innerHTML = `<span><b>${DATA.holderCount.toLocaleString()}</b> holders</span><span>Supply <b>${amt(supply)}</b> ${esc(S)}</span>
+      $('stat').innerHTML = `<span><b>${(Number(DATA.holderCount) || 0).toLocaleString()}</b> holders</span><span>Supply <b>${amt(supply)}</b> ${esc(S)}</span>
         <span>Top 10 hold <b>${top10.toFixed(1)}%</b></span><span>In <b>${nPools}</b> liquidity pools: <b>${inPools.toFixed(1)}%</b></span>${inShared > 0 ? `<span>In staking &amp; locks: <b>${inShared.toFixed(1)}%</b></span>` : ''}<span>Updated <b>${ago(DATA.updated)}</b></span>${buyBtn(DATA.token, S)}
         <span>Token <a href="https://koinosscan.com/address/${esc(DATA.token)}" target="_blank" rel="noopener">${esc(short(DATA.token))}</a></span>`;
       render(); donut();

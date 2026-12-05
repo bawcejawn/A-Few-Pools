@@ -10,7 +10,7 @@ const S = require(path.join(ROOT, 'js', 'token-safety.js'));
 
 test('AB-059: Latin small-capital, Cherokee and Armenian look-alikes of a trusted symbol are copycats', () => {
   const trusted = [{ sym: 'KOIN', id: '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK' }, { sym: 'vUSDT', id: '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh' }];
-  for (const sym of ['ᴋᴏɪɴ', 'ᏦOIN', 'KօIN', 'vՍSDT', 'ᴠᴜꜱᴅᴛ']) {
+  for (const sym of ['ᴋᴏɪɴ', 'ᏦOIN', 'KօIN', 'vՍSDT', 'ᴠᴜꜱᴅᴛ', 'ꮶᴏɪɴ', 'KỌỊN', 'ＫＯＩＮ', 'КОIN']) {
     assert.ok(S.blockReason({ sym, id: '1Fake' + sym.length }, trusted), sym + ' is caught');
   }
   assert.strictEqual(S.blockReason({ sym: 'KOINDX', id: '1Other' }, trusted), null, 'a different name is not a copycat');
@@ -26,6 +26,7 @@ test('AB-059: the holders table escapes data-branch values', () => {
   const src = read('js/holders.js');
   assert.match(src, /<tr><td>\$\{esc\(r\.rank\)\}<\/td>/);
   assert.match(src, /\$\{esc\(amt\(Number\(r\.amt\) \|\| 0\)\)\}/);
+  assert.match(src, /\(Number\(DATA\.holderCount\) \|\| 0\)\.toLocaleString\(\)/);
 });
 
 test('AB-059: terms.html does not allow unsafe-eval', () => {
