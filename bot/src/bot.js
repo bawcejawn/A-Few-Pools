@@ -40,6 +40,30 @@ const toK = raw => Number(raw) / 1e8;
 const fromK = x => BigInt(Math.floor(x * 1e8));
 const nowIso = () => new Date().toISOString();
 
+// Carl 2026-12-05: make the bot window easier to read. Each window line starts with a plain local time
+// ("Sat, Dec 5, 12:29 AM") and every loop or VHP buy gets its own tag: green LOOP, purple VHP BUY.
+// Only the window changes; data/bot.log keeps the exact UTC time for reports and troubleshooting.
+const TAGS = [
+  { re: /^LOOP (?!refused)/, label: 'LOOP', ansi: '\x1b[30;102m' },
+  { re: /^BUY VHP: /, label: 'VHP BUY', ansi: '\x1b[97;45m' },
+];
+function localTime(now = new Date(), tz) {
+  try { return new Intl.DateTimeFormat('en-US', { timeZone: tz || undefined, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(now); }
+  catch (e) { return new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(now); }
+}
+function consoleLine(msg, { live = false, tz, color = false, now = new Date() } = {}) {
+  let text = String(msg), tag = '';
+  for (const t of TAGS) {
+    if (!t.re.test(text)) continue;
+    text = text.replace(t.re, '');
+    tag = (color ? `${t.ansi} ${t.label} \x1b[0m` : `[${t.label}]`) + ' ';
+    break;
+  }
+  return `${localTime(now, tz)}  ${live ? 'LIVE ' : 'PAPER'}  ${tag}${text}`;
+}
+// colours only in a real window (not when the output goes to a file), and never with NO_COLOR set
+const useColor = () => !!(process.stdout && process.stdout.isTTY) && !process.env.NO_COLOR;
+
 class Bot {
   constructor(cfg, opts = {}) {
     this.cfg = cfg;
@@ -63,8 +87,10 @@ class Bot {
   }
 
   log(msg, extra) {
-    const line = `[${nowIso()}] ${this.live ? 'LIVE ' : 'PAPER'} ${msg}${extra ? ' ' + JSON.stringify(extra) : ''}`;
-    console.log(line);
+    const tail = extra ? ' ' + JSON.stringify(extra) : '';
+    const line = `[${nowIso()}] ${this.live ? 'LIVE ' : 'PAPER'} ${msg}${tail}`;
+    // the window gets an easy-to-read local time and a coloured LOOP / VHP BUY tag; bot.log keeps the exact UTC line
+    console.log(consoleLine(msg + tail, { live: this.live, tz: this.cfg.timeZone, color: useColor() }));
     fs.appendFileSync(path.join(this.dataDir, 'bot.log'), line + '\n');
   }
   // same message at most once per `everyMs` (keeps the log readable when nothing changes)
@@ -1671,4 +1697,4 @@ async function fetchListed() {
   return listedCache.set;
 }
 
-module.exports = { KNOWN_CODE, Bot, priceBook, usdOfWith, symOf, learnSym, amt };
+module.exports = { KNOWN_CODE, Bot, priceBook, usdOfWith, symOf, learnSym, amt, consoleLine };
