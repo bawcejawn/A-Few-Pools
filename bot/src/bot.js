@@ -40,6 +40,39 @@ const toK = raw => Number(raw) / 1e8;
 const fromK = x => BigInt(Math.floor(x * 1e8));
 const nowIso = () => new Date().toISOString();
 
+// Carl 2026-12-05: make the bot window easier to read. Each window line starts with a plain local time
+// ("Sat, Dec 5, 12:29 AM") and every loop or VHP buy gets its own tag: green LOOP, purple VHP BUY.
+// Only the window changes; data/bot.log keeps the exact UTC time for reports and troubleshooting.
+// Carl picked mockup A: one line per trade, a coloured tag, then the route, the amounts and the gain.
+const C = { loop: '\x1b[30;102m', vhp: '\x1b[97;45m', gain: '\x1b[92m', vgain: '\x1b[95m', dim: '\x1b[90m', off: '\x1b[0m' };
+// LOOP KOIN>vUSDT>KOIN [koindx+afp]: 10.0000 -> 10.0100 (+0.0100 KOIN){ tx }
+const LOOP_RE = /^LOOP (\S+) (\[[^\]]*\]): (\S+) -> (\S+) \(\+(.+?)\)( \{.*\})?$/;
+// BUY VHP: 42.8754 KOIN -> 44.0123 VHP (+1.1369 vs burning, edge 2.65%){ tx }
+const VHP_RE = /^BUY VHP: (\S+) KOIN -> (\S+) VHP \(\+(\S+) vs burning(?:, ([^)]*))?\)( \{.*\})?$/;
+// quiet lines (nothing traded) are grey, so trades stand out
+const QUIET_RE = /^(watching: |SENT |\(paper\) would send |summary )/;
+function localTime(now = new Date(), tz) {
+  const o = { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' };
+  try { return new Intl.DateTimeFormat('en-US', { ...o, timeZone: tz || undefined }).format(now); }
+  catch (e) { return new Intl.DateTimeFormat('en-US', o).format(now); }
+}
+function consoleLine(msg, { live = false, tz, color = false, now = new Date() } = {}) {
+  const paint = (code, s) => (color ? code + s + C.off : s);
+  const head = `${localTime(now, tz)}  ${live ? 'LIVE ' : 'PAPER'}  `;
+  const text = String(msg);
+  let m = text.match(LOOP_RE);
+  if (m) {
+    const route = m[1].split('>').join(' > ');
+    // the venues and the tx id stay on the line, in grey at the end (nothing is lost; bot.log has the full line too)
+    return head + (color ? `${C.loop} LOOP ${C.off}` : '[LOOP]') + ` ${route}   ${m[3]} -> ${m[4]}   ${paint(C.gain, '+' + m[5])}   ${paint(C.dim, m[2] + (m[6] || ''))}`;
+  }
+  m = text.match(VHP_RE);
+  if (m) return head + (color ? `${C.vhp} VHP BUY ${C.off}` : '[VHP BUY]') + ` ${m[1]} KOIN -> ${m[2]} VHP   ${paint(C.vgain, `+${m[3]} VHP vs burning`)}${m[4] || m[5] ? '   ' + paint(C.dim, [m[4], (m[5] || '').trim()].filter(Boolean).join(' ')) : ''}`;
+  return QUIET_RE.test(text) ? paint(C.dim, head + text) : head + text;
+}
+// colours only in a real window (not when the output goes to a file), and never with NO_COLOR set
+const useColor = () => !!(process.stdout && process.stdout.isTTY) && !process.env.NO_COLOR;
+
 class Bot {
   constructor(cfg, opts = {}) {
     this.cfg = cfg;
@@ -63,8 +96,10 @@ class Bot {
   }
 
   log(msg, extra) {
-    const line = `[${nowIso()}] ${this.live ? 'LIVE ' : 'PAPER'} ${msg}${extra ? ' ' + JSON.stringify(extra) : ''}`;
-    console.log(line);
+    const tail = extra ? ' ' + JSON.stringify(extra) : '';
+    const line = `[${nowIso()}] ${this.live ? 'LIVE ' : 'PAPER'} ${msg}${tail}`;
+    // the window gets an easy-to-read local time and a coloured LOOP / VHP BUY tag; bot.log keeps the exact UTC line
+    console.log(consoleLine(msg + tail, { live: this.live, tz: this.cfg.timeZone, color: useColor() }));
     fs.appendFileSync(path.join(this.dataDir, 'bot.log'), line + '\n');
   }
   // same message at most once per `everyMs` (keeps the log readable when nothing changes)
@@ -1671,4 +1706,4 @@ async function fetchListed() {
   return listedCache.set;
 }
 
-module.exports = { KNOWN_CODE, Bot, priceBook, usdOfWith, symOf, learnSym, amt };
+module.exports = { KNOWN_CODE, Bot, priceBook, usdOfWith, symOf, learnSym, amt, consoleLine, useColor };
