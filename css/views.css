@@ -59,6 +59,11 @@ html[data-view=baskets] #rebalance>.secHead,html[data-view=baskets] #rebalance .
 .bkLinks{display:flex;gap:16px;margin:0;font-size:15px}
 .rbBaskets .bkBuy{display:none}
 html[data-view=baskets] .rbBaskets .bkBuy{display:block;color:#3ecf8e;font-weight:600;margin-top:2px}
+/* how each Basket has done: 7 and 30 days vs holding KOIN, with a tiny 30-day line (js/basket-perf.js) */
+.rbBaskets .bkPerf{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.rbBaskets .bkPerf b.up{color:var(--up,#2fd08a)}.rbBaskets .bkPerf b.down{color:var(--down,#ff5d6c)}
+.bkSpark{flex:none;overflow:visible}.bkSpark polyline{fill:none;stroke:var(--mute,#c0c5d1);stroke-width:1.5;stroke-linejoin:round}
+.bkSpark.up polyline{stroke:var(--up,#2fd08a)}.bkSpark.down polyline{stroke:var(--down,#ff5d6c)}.bkSpark line{stroke:#566079;stroke-width:1;stroke-dasharray:2 2}
 /* Roadmap page (roadmap.html) */
 .rm h2{margin:0 0 6px}.rm p,.rm li{font-size:17px;line-height:1.6}.rm>.panel>p{color:var(--mute,#c0c5d1);margin:0 0 12px}
 .rm h3{font-size:19px;margin:20px 0 6px}

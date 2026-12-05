@@ -381,6 +381,12 @@ window.AFP_I18N.es = {
     ', so keep that much KOIN unspent. The Max button does this for you.': ', así que guarda esa cantidad de KOIN sin gastar. El botón Máx. lo hace por ti.',
     'Baskets are simple starting points, not advice.': 'Las Canastas son puntos de partida simples, no asesoría.',
     'Go to Rebalance': 'Ir a Rebalancear',
+    // how each Basket has done, on the Baskets page (js/basket-perf.js)
+    '7 days': '7 días',
+    '30 days': '30 días',
+    'vs holding KOIN': 'frente a solo tener KOIN',
+    'If you had bought this mix then and held it, compared with just holding KOIN. Past moves, not a promise.': 'Si hubieras comprado esta mezcla entonces y la hubieras guardado, comparado con solo tener KOIN. Movimientos pasados, no una promesa.',
+    'Best last 30 days': 'Mejores últimos 30 días',
     // plain mana messages when a send fails (js/mana-msg.js)
     "Your wallet's mana is still recharging from your last transaction. Nothing was sent. Try again in about 5 minutes.": "El maná de tu billetera todavía se está recargando por tu última transacción. No se envió nada. Vuelve a intentarlo en unos 5 minutos.",
     "Your last transaction is still going through. Nothing new was sent. Wait about a minute, check your activity list, then try again.": "Tu última transacción todavía se está procesando. No se envió nada nuevo. Espera más o menos un minuto, revisa tu lista de actividad y vuelve a intentarlo.",
