@@ -179,6 +179,12 @@ async function postIssue(title, body) {
 const at = new Date().toISOString();
 const pools = CONTRACT ? await snapshotPools(await ownerPairs()) : null;
 if (pools) appendLine(path.join(DIR, 'pools.jsonl'), { at, pools });
+// Public summary for listing sites and trackers (see scripts/pool-summary.mjs). A failure only skips the file.
+if (pools) try {
+  const { summarize, tokensFrom } = await import('./pool-summary.mjs');
+  let off = ''; try { off = fs.readFileSync('js/official-tokens.js', 'utf8'); } catch (e) { /* config tokens only */ }
+  fs.writeFileSync(path.join(DIR, 'summary.json'), JSON.stringify(summarize({ pools, tokens: tokensFrom(cfgText, off), contract: CONTRACT, at }), null, 1) + '\n');
+} catch (e) { console.log('summary skipped: ' + e.message); }
 const kp = await koindxPairs();
 appendLine(path.join(DIR, 'koindx.jsonl'), { at, pairs: kp.map(p => ({ id: p.id, vol: p.vol, usd: p.usd, tx: p.tx })) }, 60);
 console.log(`snapshot: ${pools ? pools.length : 0} own pools, ${kp.length} KoinDX pairs`);
