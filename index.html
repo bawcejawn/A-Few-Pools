@@ -37,6 +37,13 @@
 .pgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:12px}
 .tradeGrid{display:grid;gap:14px;grid-template-columns:1fr;grid-template-areas:"swap" "liq" "chart" "owner"}
 .swapCell{grid-area:swap}.liqCell{grid-area:liq}.chartCell{grid-area:chart}.ownerCell{grid-area:owner}
+/* Liquidity panel summary (Add, One token, Remove): label left, value right; long values wrap inside the box instead of
+   squeezing the label to one word per line or spilling out of the panel */
+.liqCell .kv{grid-template-columns:fit-content(52%) minmax(0,1fr);align-items:baseline;gap:10px 16px;margin:12px 0 14px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.025)}
+.liqCell .kv:empty{display:none}
+.liqCell .kv b{white-space:normal;text-align:right;overflow-wrap:break-word;min-width:0;line-height:1.4}
+.liqCell .kv span{line-height:1.4}
+@media(max-width:480px){.liqCell .kv{grid-template-columns:fit-content(44%) minmax(0,1fr);gap:10px 12px;padding:12px}}
 @media(min-width:900px){.tradeGrid{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"swap liq" "chart chart" "owner owner"}}
 @media(min-width:1320px){.tradeGrid{grid-template-columns:minmax(0,1.35fr) minmax(360px,1fr) minmax(360px,1fr);grid-template-areas:"chart swap liq" "owner owner owner";align-items:start}}
 .field{display:flex;flex-direction:column;gap:6px;margin:10px 0}
