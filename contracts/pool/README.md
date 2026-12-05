@@ -40,6 +40,10 @@ Owner-created constant-product (x·y=k) pools with a per-pool fee the owner can 
   `claim_owner_fees`/`claim_balance` `to`, `fee_to`/`collector`, `transfer_shares` `to`): anything sent there could
   never be paid out again.
 - `get_version` answers 4. The pools page shows "Move these shares to another wallet" only once it does.
+- Upload gate (audit round 3, AB-043): an upload must be **paid by the owner wallet** (so the owner's own signature
+  covers the exact code and permission flags) and signed by the contract key, and **one announcement allows one
+  upload**: the upload closes the window itself. The v3 code that authorizes the v4 upload does not do this yet, so
+  press "Cancel upgrade" right after the v4 upload.
 - Upgrade steps: the same runbook as v3 (`node deploy.js preflight`, owner panel "Announce upgrade",
   `node deploy.js upgrade <contract> https://api.koinos.io --yes`, owner panel "Send prepared upgrade", `confirm`,
   `lockout-test`, then "Cancel upgrade"). The owner panel only accepts this exact build (its fingerprint is pinned in
@@ -72,7 +76,8 @@ transfers of the pool's tokens. Keep that key offline.
 
 v2 (`authorize` override, uploaded with `authorizes_call_contract` and `authorizes_upload_contract` on):
 - Tokens leave the pool only when the pool's own code sends them. A transfer signed with the contract key is refused.
-- A code upload needs **two keys**: the owner's public `announce_upgrade`, then the contract key's signature on the upload.
+- A code upload needs **two keys**: the owner's public `announce_upgrade`, then the contract key's signature on the upload
+  (from v4 also: paid by the owner wallet, one upload per announcement; see v4 above).
 - The 48-hour delay is **built in but off**: while off, the upload may follow the announcement at once (within 24 hours).
   `enable_upgrade_delay` (owner, one way, can never be undone) switches it on: then uploads are allowed only 48 hours to
   9 days after an announcement. Run `cancel_upgrade` after every upload.
