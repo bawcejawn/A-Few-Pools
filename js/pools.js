@@ -590,7 +590,20 @@
   // wallet, signed by the new contract key): the upload with all three permission flags on plus initialize (this wallet
   // becomes owner). The page only sends the exact committed build with its own ABI (js/prepared-upload.js
   // checkPreparedVotes; a test checks the fingerprint).
-  const VOTES_WASM_SHA256 = 'c665d3ec2d9a30de4237e302a4fd7a60ca73b9ef20055c394a63b3fa466d2cbe';
+  const VOTES_WASM_SHA256 = '8119d7e0e35c49bb330a5576a8b1dcd9b1355bb1ae63bb65b22f4c8077cb1b0e';
+  // AB-049: only items the owner opened accept votes. Opening = set_rule(item, mode 0: one wallet, one vote), owner
+  // only, and only while nobody has voted on the item yet (the contract refuses otherwise)
+  async function doVtOpen() {
+    if (!CFG.votes || !window.VOTES_ABI) throw new Error('This page does not know the Roadmap votes contract.');
+    const item = String(($('vtItem') || {}).value || '').trim();
+    if (!/^[a-z0-9-]{1,32}$/.test(item)) throw new Error('The item id must be 1 to 32 characters: a-z, 0-9 and -.');
+    const vc = new Contract({ id: CFG.votes, abi: JSON.parse(JSON.stringify(window.VOTES_ABI)), provider });
+    if (!W.address || ((await vc.functions.get_settings()).result || {}).owner !== W.address) throw new Error('Connect the Roadmap votes owner wallet first.');
+    const t = (((await vc.functions.get_tallies({ ids: [item] })).result || {}).tallies || [])[0] || {};
+    if (t.open) throw new Error('That item is already open for votes.');
+    if (!(await review({ title: 'Open a Roadmap item for votes', intro: 'From now on every wallet can vote once on this item (one wallet, one vote). Votes are public and advisory.', rows: [['Item', item], ['Contract', CFG.votes]] }))) return;
+    await send([await op(vc, 'set_rule', { item, mode: 0 })], 'Open Roadmap item: ' + item);
+  }
   async function doSendVotes(fileObj) {
     if (!W.address || W.address !== OWNER) throw new Error('Connect the owner wallet first.');
     if (viaKV(W.address) || viaWC(W.address)) throw new Error('Sending the Roadmap votes setup needs the Kondor browser wallet (KOIN Vault and phone wallets can not add a signature to it).');
@@ -1397,6 +1410,8 @@
     $('vtSetup').hidden = !!CFG.votes;
     $('bkSend').onclick = () => { $('bkFile').value = ''; $('bkFile').click(); };
     $('bkFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(doSendBaskets)(f); };
+    $('vtOpen').hidden = !CFG.votes;
+    $('vtOpenBtn').onclick = guarded(doVtOpen);
     $('vtSend').onclick = () => { $('vtFile').value = ''; $('vtFile').click(); };
     $('vtFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(doSendVotes)(f); };
     $('feeBody').onclick = e => { const b = e.target.closest('[data-claim]'); if (b) guarded(doClaim)(b.dataset.claim); };
