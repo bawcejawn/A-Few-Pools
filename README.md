@@ -45,10 +45,12 @@ The top of the repo looks busy because the website is served straight from it: e
 | `vendor/` | Third-party browser libraries, copied from npm and pinned (`vendor/SHA256SUMS`). No CDN scripts |
 | `bot/` | Trading bot run by the owner on their own PC (Node.js). See `bot/README.md`. The bot also loads `js/abi.js`, `js/loopcore.js` and `contracts/pool/build/pool-abi.json`, so those must not move |
 | `contracts/pool/` | The pool smart contract (AssemblyScript, Koinos SDK). Deployed at `17JXKTCKbhAemkUnU7414frEXBj2X6DebR` |
+| `contracts/baskets/` | The Baskets contract (saved and sponsored Baskets). Live on mainnet at `175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch` since 2026-12-04; see `docs/baskets-contract.md` |
 | `contracts/votes/` | Roadmap votes contract: a thumbs up or down per wallet per item (one wallet one vote, or token-weighted per item), owner + two-key upgrades, never holds tokens. Not uploaded yet; see `docs/votes-contract.md` |
+| `contracts/evil-token/`, `contracts/freeze-token/` | Test-only tokens that misbehave on purpose (attack and frozen-token tests on the local chain). Never uploaded to mainnet |
 | `scripts/` + `.github/workflows/` | Scheduled jobs that publish public data (pool stats, holders, market history, bot status) to data branches, plus `scripts/check.mjs` (`npm run check`) |
 | `tests/`, `integration/` | Website tests, Ethereum calldata tests, and the local-chain contract tests |
-| `docs/` | Plans, reviews and the old notes archive. `docs/optional/` holds extras that are off by default (weekly Claude review script, Dependabot config) |
+| `docs/` | Contract notes (`baskets-contract.md`, `votes-contract.md`), the liquidity plan, listing drafts and the old notes archive. `docs/optional/` holds a Dependabot config that is off by default |
 | `.claude/` | Claude Code settings, slash commands and the reviewer agent |
 
 **Project notes at the top (Claude reads these by name at the start of every session, so they stay at the top):**
@@ -71,7 +73,7 @@ A test (`tests/site/repo-layout.test.js`) fails if a new file or folder appears 
 - **Minimum return on every trade.** If the price moves past it, the transaction reverts.
 - **Exact approvals only.** Koinos approvals and Ethereum ERC-20/Permit2 approvals are for the exact trade amount (Permit2 expiry 30 minutes). USDT's allowance is reset to 0 before a new approve.
 - **Ethereum swaps are simulated** (`eth_call`) before the wallet is asked to sign.
-- **Aggregator fee:** 0.1% of the input on swaps that do not use A Few Pools' own pools (waived when they do). Every pool's own trading fee, A Few Pools or KoinDX, applies either way and is already in the quote. It is a separate, visible transfer in the same transaction (Koinos fee to the bot address; Ethereum fee in the token you pay with, to `0xa7EDEaD00cA59C8Ef6c83Db9A328c5Af985B52Cb`, so a moving fee route can never make the swap fail). The fee address is a constant in `js/pools-config.js`.
+- **Aggregator fee:** 0.1%, only on swaps where no part of the route uses an A Few Pools pool (waived when one does; Ethereum swaps always pay it). On Koinos, when you pay with KOIN, VHP, UP, vETH, vUSDT or vUSDC the fee is 0.1% of what you pay; when you pay with any other token, the whole amount is swapped and the fee is 0.1% of what you receive, if that is one of those six tokens (a swap between two other tokens has no fee). Every pool's own trading fee, A Few Pools or KoinDX, applies either way and is already in the quote. The fee is a separate, visible transfer in the same transaction (Koinos fee to the operator's wallet `17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ`; Ethereum fee in the token you pay with, to `0xa7EDEaD00cA59C8Ef6c83Db9A328c5Af985B52Cb`, so a moving fee route can never make the swap fail). Fee addresses are constants in `js/pools-config.js` and `js/swap.js`; the full rule is in the Terms, section 7A.
 - **Content Security Policy** on every page: scripts only from this site, no inline scripts, `connect-src` limited to the named Koinos/Ethereum nodes and APIs, `frame-src` limited to WalletConnect Verify, `form-action 'none'`.
 - **No outside code at runtime:** all libraries are vendored and hashed.
 - **Bot safety:** the bot's address is protected by an on-chain Bot Guard (only amounts it approves per trade can leave), trades only when the end result is more KOIN, never sells KOIN except into VHP above the burn rate, and can be paused only by the owner: the STOP file on the PC, or `pause.json` on the owner-only `bot-control` branch (only edits by the owner's account count; if it can't be read, the bot stays paused).
@@ -79,7 +81,7 @@ A test (`tests/site/repo-layout.test.js`) fails if a new file or folder appears 
 
 ## Known trust assumptions (for reviewers)
 
-- **Pool contract v2:** the contract key can no longer move the tokens the pool holds (an `authorize` override refuses any transfer the pool's own code did not make). A code change needs two keys: an on-chain owner announcement, then the contract key's signature. A 48-hour wait between the two is built in but **off for now**; the owner can switch it on once, and then it can never be switched off. Until then, code can change with an on-chain announcement but no waiting period. The Terms (section 6) say this plainly.
+- **Pool contract (v3 on mainnet since 2026-12-03):** the contract key can no longer move the tokens the pool holds (an `authorize` override refuses any transfer the pool's own code did not make). A code change needs two keys: an on-chain owner announcement, then the contract key's signature. A 48-hour wait between the two is built in but **off for now**; the owner can switch it on once, and then it can never be switched off. Until then, code can change with an on-chain announcement but no waiting period. v3 adds an emergency withdrawal (if one token of a pool refuses transfers, a provider can still take out the other token, and the refused one is recorded as owed) and a two-step owner handover (the new wallet must accept). The Terms (section 6) say this plainly.
 - Only the owner can create pools. The owner can raise or lower each pool's fee at any time, never above 3%, and the owner's cut of that fee (10% at creation), never above 20%; the rest stays in the pool for liquidity providers. Both caps are in the contract code.
 - Public RPC and API endpoints (Koinos nodes, KoinDX API, GeckoTerminal, publicnode.com) can be wrong or unavailable. The UI uses them for quotes and display only; the wallet still shows the final transaction and the on-chain minimum return protects the user.
 - Bridging (Vortex) is never done by the site. The best route page links the user to vortexbridge.io for that step.
@@ -93,7 +95,7 @@ Every push runs `.github/workflows/ci.yml`:
 | bot | `cd bot && npm install && npm test` | unit tests and the audit's regression tests (`bot/audit-bot-tests/`): trade selection, fee conversion, owner-only pause, guards |
 | eth-swap | `cd tests/eth && npm install && npm test` | Ethereum calldata is byte-identical to the official Uniswap SDKs (21 cases) |
 | pool-contract | `cd contracts/pool && npm ci && npm run build && npm test` | Contract unit tests; built wasm matches the committed one |
-| local-chain | `cd integration && npm ci && npm test && node page.js && node guard.js` | Deploys the contract on a local Koinos chain (Docker), runs 29 contract checks, drives the Pools page in jsdom, and runs a scam-token attack against the Bot Guard |
+| local-chain | `cd integration && npm ci && npm test`, then `page.js`, `guard.js`, `upgrade.js`, `baskets.js`, `votes.js`, `exit.js`, `handover.js`, `stress.js` and the runbook rehearsals | Deploys the contracts on a local Koinos chain (Docker) and runs the contract checks, drives the Pools page in jsdom, runs a scam-token attack against the Bot Guard, and rehearses upgrades, the emergency exit and the owner handover |
 
 ## License
 

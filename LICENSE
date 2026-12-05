@@ -64,8 +64,9 @@ Third-party components (each remains under its own license, which this License d
 - Inter font (css/fonts/inter-latin-wght.woff2) — SIL Open Font License 1.1, see css/fonts/LICENSE-inter.txt
 - Koinos Box SmartWalletAllowance contract (bot/guard/bot-guard.wasm) — MIT License, see bot/guard/LICENSE
 - Koinos Box contract copies used as test fixtures (integration/fixtures/) — MIT License, see integration/fixtures/LICENSE-koinosbox
-- Libraries compiled into our own contract files (contracts/pool/build/release/pool.wasm, integration/fixtures/pool-v1.wasm,
-  integration/fixtures/evil-token.wasm): AssemblyScript runtime and as-bignum (Apache-2.0), @koinos/sdk-as,
+- Libraries compiled into our own contract files (contracts/pool/build/release/pool.wasm,
+  contracts/baskets/build/release/baskets.wasm, contracts/votes/build/release/votes.wasm, integration/fixtures/pool-v1.wasm,
+  integration/fixtures/pool-v2.wasm, integration/fixtures/evil-token.wasm, integration/fixtures/freeze-token.wasm): AssemblyScript runtime and as-bignum (Apache-2.0), @koinos/sdk-as,
   @koinos/proto-as, @koinos/as-proto and koinos-precompiler-as (MIT) — see contracts/pool/LICENSE-third-party.
   The rest of those files is our own contract code and is covered by this License.
 - npm packages installed under node_modules/ — under their own licenses
