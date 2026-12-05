@@ -120,7 +120,7 @@
   // Results by period (24 h, 7 d, 30 d, lifetime) from the bot's own ledger. Every number is checked to be a
   // number and every label escaped: the status file is outside data, never page code.
   const num = x => (typeof x === 'number' && isFinite(x) ? x : null);
-  const NAMES = { '17t977jJZ7DYKPQsjqtStbpvmde1DditXW': 'UP', '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG': 'vETH', '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh': 'vUSDT', '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj': 'vUSDC' };
+  const NAMES = { '17t977jJZ7DYKPQsjqtStbpvmde1DditXW': 'UP', '1Ee4FLRyLWEhmhGZzwiRe82yXtJmq5J7yJ': 'RLE', '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG': 'vETH', '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh': 'vUSDT', '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj': 'vUSDC' };
   const tokName = t => NAMES[t] || (/^[1-9A-HJ-NP-Za-km-z]{20,40}$/.test(t) ? t.slice(0, 6) + '…' : '?');
   let resTab = 3; // phones open on Lifetime
   function renderResults(s) {
