@@ -268,3 +268,21 @@ message owner_event {
   bytes owner = 1 [(koinos.btype) = ADDRESS];
   bytes pending = 2 [(koinos.btype) = ADDRESS];
 }
+
+// v4: move pool shares to another wallet. Signed by `from`; the shares keep their value, nothing is withdrawn.
+message transfer_shares_arguments {
+  bytes from = 1 [(koinos.btype) = ADDRESS];
+  bytes to = 2 [(koinos.btype) = ADDRESS];
+  bytes token_a = 3 [(koinos.btype) = ADDRESS];
+  bytes token_b = 4 [(koinos.btype) = ADDRESS];
+  uint64 shares = 5 [jstype = JS_STRING];
+}
+
+// token_a < token_b (the pool's own order)
+message shares_transfer_event {
+  bytes from = 1 [(koinos.btype) = ADDRESS];
+  bytes to = 2 [(koinos.btype) = ADDRESS];
+  bytes token_a = 3 [(koinos.btype) = ADDRESS];
+  bytes token_b = 4 [(koinos.btype) = ADDRESS];
+  uint64 shares = 5 [jstype = JS_STRING];
+}

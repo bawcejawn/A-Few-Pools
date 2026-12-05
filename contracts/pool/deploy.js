@@ -7,7 +7,7 @@
 //   node deploy.js preflight <contractAddress> [rpc] -> READ-ONLY, before the upgrade: live code, owner, the contract's
 //                                                 tokens against the pools' books, and the owner wallet's mana
 //   node deploy.js upgrade <contractAddress> <rpc> --yes -> after the owner's announce_upgrade: prepares the upload of
-//                                                 this build over today's mainnet code (v2), flags on, signed by the
+//                                                 this build over today's mainnet code (v3), flags on, signed by the
 //                                                 contract key, into upgrade-tx.json. The owner wallet pays and sends it
 //   node deploy.js confirm <file> <rpc>        -> READ-ONLY, after the owner sent a prepared file: was it accepted, and
 //                                                 is the new code live with all three flags on and the owner unchanged?
@@ -43,6 +43,8 @@ const ABI = require('./build/pool-abi.json');
 const V1_SHA = crypto.createHash('sha256').update(fs.readFileSync(path.join(__dirname, '..', '..', 'integration', 'fixtures', 'pool-v1.wasm'))).digest('hex');
 // the code mainnet runs since 2 Dec 2026 (v2), kept in the repo so the v3 upgrade refuses to run over anything else
 const V2_SHA = crypto.createHash('sha256').update(fs.readFileSync(path.join(__dirname, '..', '..', 'integration', 'fixtures', 'pool-v2.wasm'))).digest('hex');
+// the code mainnet runs since 3 Dec 2026 (v3), kept in the repo so the v4 upgrade refuses to run over anything else
+const V3_SHA = crypto.createHash('sha256').update(fs.readFileSync(path.join(__dirname, '..', '..', 'integration', 'fixtures', 'pool-v3.wasm'))).digest('hex');
 const TOKEN_ABI = require('../../integration/fixtures/kcs4-token-abi.json');
 const E8 = 100000000;
 // a public node sometimes answers with an error page for a moment: retry a read a few times before giving up
@@ -67,12 +69,13 @@ const loadKey = (provider, contract) => {
 };
 const allFlags = m => !!(m && m.authorizes_call_contract && m.authorizes_upload_contract && m.authorizes_transaction_application);
 // which code runs at <contract>: by its fingerprint, or (on a node that cannot show fingerprints) by what it answers
-// 'new' = this build, 'v2' = today's mainnet code, 'v1' = the code before 2 Dec 2026
+// 'new' = this build (v4), 'v3' = today's mainnet code, 'v2' = 2-3 Dec 2026, 'v1' = the code before 2 Dec 2026
 async function codeOf(provider, contract, v) {
-  if (v.live) return v.live === v.local ? 'new' : v.live === V2_SHA ? 'v2' : v.live === V1_SHA ? 'v1' : 'other';
+  if (v.live) return v.live === v.local ? 'new' : v.live === V3_SHA ? 'v3' : v.live === V2_SHA ? 'v2' : v.live === V1_SHA ? 'v1' : 'other';
   const c = new Contract({ id: contract, abi: ABI, provider });
   const note = () => console.log('note: this node cannot show code fingerprints; identified by what the contract answers');
-  try { await c.functions.get_claimable({ token: contract, account: contract }); note(); return 'new'; } catch (e) {}
+  try { if (Number((await c.functions.get_version()).result?.value || 0) >= 4) { note(); return 'new'; } } catch (e) {}
+  try { await c.functions.get_claimable({ token: contract, account: contract }); note(); return 'v3'; } catch (e) {}
   try { await c.functions.get_upgrade_delay(); note(); return 'v2'; } catch (e) {}
   try { await c.functions.get_owner(); note(); return 'v1'; } catch (e) { return 'none'; }
 }
@@ -213,7 +216,7 @@ async function gatedPrepare(contract, rpc, expect, what) {
   const code = await codeOf(provider, contract, before);
   if (code !== expect) {
     if (what === 'upgrade' && code === 'new') { console.log(`That contract already runs this build. Nothing to do. (If you just sent upgrade-tx.json: node deploy.js confirm upgrade-tx.json ${rpc})`); return { file: null }; }
-    throw new Error(what === 'upgrade' ? `The live code is ${code}, not the v2 build this upgrade was tested from. Nothing was sent. Send Claude this output.` : 'This is for a contract that already runs this build. Nothing was sent.');
+    throw new Error(what === 'upgrade' ? `The live code is ${code}, not the v3 build this upgrade was tested from. Nothing was sent. Send Claude this output.` : 'This is for a contract that already runs this build. Nothing was sent.');
   }
   const pc = new Contract({ id: contract, abi: ABI, provider });
   const u = (await pc.functions.get_upgrade()).result || {}, now = Date.now();
@@ -235,9 +238,9 @@ async function gatedPrepare(contract, rpc, expect, what) {
   return { file };
 }
 
-// v2 (mainnet today) -> this build
+// v3 (mainnet today) -> this build (v4)
 async function upgrade(contract, rpc) {
-  return gatedPrepare(contract, rpc, 'v2', 'upgrade');
+  return gatedPrepare(contract, rpc, 'v3', 'upgrade');
 }
 // every pool of the contract: the owner's on-chain pool creations (pool.pool_created_event in its account history), plus
 // every pair among the tokens the site knows (js/pools-config.js, js/official-tokens.js) and POOL_TOKENS=id,id,...
@@ -292,7 +295,7 @@ async function preflight(contract, rpc) {
   const v = await verify(contract, rpc);
   const pc = new Contract({ id: contract, abi: ABI, provider });
   const owner = (await retry(() => pc.functions.get_owner(), 'the owner')).result?.value || '(none)';
-  const code = { new: 'this build (already upgraded)', v2: 'v2 (today\'s mainnet code: ready to upgrade)', v1: 'v1 (old: upgrade it to v2 first)' }[await codeOf(provider, contract, v)] || 'UNKNOWN';
+  const code = { new: 'this build (already upgraded)', v3: 'v3 (today\'s mainnet code: ready to upgrade)', v2: 'v2 (old: this build is tested over v3 only)', v1: 'v1 (old: this build is tested over v3 only)' }[await codeOf(provider, contract, v)] || 'UNKNOWN';
   console.log(`\nLive code: ${code}\nOwner: ${owner}`);
   const { books, names, pools, found } = await poolBooks(provider, contract, owner);
   const nm = id => names[id] || id.slice(0, 8) + '…';
@@ -311,8 +314,7 @@ async function preflight(contract, rpc) {
   console.log(`\nOwner wallet (pays the upload) mana ${(orc / E8).toFixed(2)}   one upload needs about ${need ? (need / E8).toFixed(2) : '?'} (the test re-upload needs it again)`);
   if (need && orc < 2 * need * 1.25) console.log(`The owner wallet needs about ${Math.ceil((2 * need * 1.25 - orc) / E8)} KOIN more mana before upgrading (wait for it to recharge, or add KOIN to the owner wallet).`);
   console.log('Note: tokens on the contract beyond the pools\' books ("extra") stay there: the contract key can not move them. After the upgrade, "extra" also includes amounts providers held back with exit_liquidity and can still claim.');
-  const flagsV2 = v.meta.authorizes_call_contract && v.meta.authorizes_upload_contract;
-  const ok = code.startsWith('v2') && (flagsV2 || !v.live) && !short && isAddr(owner) && (!need || orc >= 2 * need * 1.25);
+  const ok = code.startsWith('v3') && (allFlags(v.meta) || !v.live) && !short && isAddr(owner) && (!need || orc >= 2 * need * 1.25);
   console.log(ok ? '\nPREFLIGHT OK' : '\nPREFLIGHT: something needs a look. Send Claude this whole output before upgrading.');
 }
 
@@ -500,7 +502,7 @@ async function sendSigned(file, rpc) {
   if (!ownerSigs.length) no('The file has no valid signature from the owner wallet. Sign it again in the owner panel.');
   // the code must still be the one this was prepared over, and the upload window open
   const code = await codeOf(provider, f.contract, await verify(f.contract, rpc));
-  if (code !== (f.what === 'upgrade' ? 'v2' : 'new')) no(`The live code is ${code}, not what this ${f.what} expects.`);
+  if (code !== (f.what === 'upgrade' ? 'v3' : 'new')) no(`The live code is ${code}, not what this ${f.what} expects.`);
   const pc = new Contract({ id: f.contract, abi: ABI, provider });
   const owner = (await pc.functions.get_owner()).result?.value;
   if (owner !== f.owner) no(`The contract's owner is ${owner}, not the file's ${f.owner}.`);

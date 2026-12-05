@@ -194,3 +194,11 @@ test('signed: a header whose operation fingerprint names other operations is ref
   const c = await checkSigned(s, orig, { rebuildTx, maxRc: '9000000000' });
   assert.strictEqual(c.ok, false); assert.match(c.errors.join(' '), /names other operations/);
 });
+
+test('with a pinned build, any other code is refused even when the file names its fingerprint', async () => {
+  const ok = await checkPrepared(await file(), { ...want, wasmSha256: sha });
+  assert.deepStrictEqual(ok.errors, []);
+  const r = await checkPrepared(await file(), { ...want, wasmSha256: 'ab'.repeat(32) });
+  assert.ok(!r.ok);
+  assert.ok(r.errors.some(e => /not the pool code build this page expects/.test(e)), r.errors.join(' | '));
+});
