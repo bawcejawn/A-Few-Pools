@@ -12,7 +12,7 @@ on:
 
 permissions: {}   # nothing by default; each job asks for only what it uses
 
-concurrency: { group: pool-stats, cancel-in-progress: false }
+concurrency: { group: stats-branch, cancel-in-progress: false } # AB-060: one group for every job that pushes to stats
 
 jobs:
   stats:
@@ -42,4 +42,4 @@ jobs:
           git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           git config user.name "github-actions[bot]"; git config user.email "github-actions[bot]@users.noreply.github.com"
           git add -A; git commit -q -m "stats $(date -u +%F)" || exit 0
-          git push -q origin stats
+          for i in 1 2 3; do git pull -q --rebase origin stats && git push -q origin stats && exit 0; sleep 5; done; exit 1
