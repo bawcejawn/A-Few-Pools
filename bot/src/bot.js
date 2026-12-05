@@ -1189,28 +1189,31 @@ class Bot {
       const small = oldest(a.small) || oldest(a.unpriced);
       if (!small) { this.logEvery('agg-cap', 3600e3, `aggregator fee: ${AGG_MAX_TOKENS} different tokens already waiting; ${token} not booked`); return false; }
       // AB-059: a pile pushed out to make room is remembered, so dust in many tokens can't make a real pile vanish:
-      // it comes back with that token's next fee, or when the list has room again (aggEvictedBack)
+      // it comes back when the list has room again (aggEvictedBack), never more than the wallet holds
       const amt = a.owed[small];
       this.aggDrop(small, 'made room for a new fee token');
       a.evicted = a.evicted || {};
       a.evicted[small] = (BigInt(a.evicted[small] || 0) + BigInt(amt || 0)).toString();
       const ks = Object.keys(a.evicted); if (ks.length > 200) delete a.evicted[ks[0]];
     }
-    const back = a.evicted && a.evicted[token] ? BigInt(a.evicted[token]) : 0n;
-    if (back) delete a.evicted[token];
-    a.owed[token] = (BigInt(a.owed[token] || 0) + value + back).toString();
+    a.owed[token] = (BigInt(a.owed[token] || 0) + value).toString();
     return true;
   }
-  // AB-059: piles pushed out earlier come back while the list has room (never more than the wallet holds)
-  async aggEvictedBack() {
+  // AB-059: piles pushed out earlier come back while the list has room: only tokens that are still converted (not
+  // KOIN, VHP, kept, pool or loop tokens), and never more than the wallet holds beyond what is already booked
+  async aggEvictedBack(keep = this.aggKeep(), poolTokens = new Set()) {
     const a = this.agg;
     for (const token of Object.keys(a.evicted || {})) {
-      if (Object.keys(a.owed).length >= AGG_MAX_TOKENS) break;
-      let free = 0n; try { free = await this.chain.balance(token, this.address) - BigInt(a.owed[token] || 0); } catch (e) { continue; }
+      const skip = token === ADDR.KOIN || token === ADDR.VHP || keep.has(token) || poolTokens.has(token) || (this.cfg.loops.allowTokens || []).includes(token);
+      if (skip) { delete a.evicted[token]; this.saveAgg(); continue; }
+      if (!a.owed[token] && Object.keys(a.owed).length >= AGG_MAX_TOKENS) break;
+      let bal; try { bal = await this.chain.balance(token, this.address); } catch (e) { continue; }
+      const free = bal - BigInt(a.owed[token] || 0) - BigInt(a.kept[token] || 0) - this.claimedOf(token);
       const sum = BigInt(a.evicted[token]); delete a.evicted[token];
       const v = sum < free ? sum : free;
-      if (v > 0n) { a.owed[token] = (BigInt(a.owed[token] || 0) + v).toString(); this.record({ kind: 'agg-rebook', token, amount: v.toString(), why: 'room again' }); }
-      this.saveAgg();
+      if (v > 0n) a.owed[token] = (BigInt(a.owed[token] || 0) + v).toString();
+      this.saveAgg(); // saved before the ledger line (a crash in between can't book it twice)
+      if (v > 0n) this.record({ kind: 'agg-evicted-back', token, amount: v.toString() });
     }
   }
   aggDrop(token, why) {
@@ -1270,7 +1273,7 @@ class Bot {
       if (vals.length < 500) break;
     }
     await this.aggRebook(keep, poolTokens);
-    await this.aggEvictedBack();
+    await this.aggEvictedBack(keep, poolTokens);
   }
   // every token (other than KOIN) that one of your pools holds
   async ownPoolTokens() {

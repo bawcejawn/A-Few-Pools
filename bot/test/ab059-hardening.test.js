@@ -31,15 +31,32 @@ function aggBot(balances = {}) {
 }
 const tok = i => '1Tok' + String(i).padStart(30, 'x');
 
-test('AB-059: a real small pile pushed out by dust comes back with its next fee', () => {
+test('AB-059: a real small pile pushed out by dust is remembered, and its next fee books only the new amount', () => {
   const bot = aggBot(), a = bot.agg;
   const REAL = tok('real');
   bot.aggOwe(REAL, 500n); a.small[REAL] = 1; // the real pile, worth under the minimum, seen first
   for (let i = 0; i < 19; i++) { bot.aggOwe(tok(i), 1n); a.small[tok(i)] = 10 + i; }
   bot.aggOwe(tok('new'), 1n); // the list is full: the oldest small pile (the real one) makes room
   assert.ok(!a.owed[REAL]);
+  assert.strictEqual(a.evicted[REAL], '500');
+  delete a.owed[tok(0)];
   bot.aggOwe(REAL, 7n);
-  assert.strictEqual(a.owed[REAL], '507', 'the old amount is booked again with the next fee');
+  assert.strictEqual(a.owed[REAL], '7', 'no unchecked amount is added with a new fee');
+});
+
+test('AB-059: kept, pool and loop tokens are never brought back; kept and claimed amounts are not counted twice', async () => {
+  const K = tok('kept'), P = tok('pool'), L = tok('loop'), X = tok('x');
+  const bot = aggBot({ [X]: 1000n }), a = bot.agg;
+  bot.cfg.loops.allowTokens = [L];
+  a.evicted = { [K]: '5', [P]: '5', [L]: '5', [X]: '900' };
+  a.kept[X] = '200'; bot.setClaimed(X, 300n);
+  await bot.aggEvictedBack(new Set([K]), new Set([P]));
+  assert.deepStrictEqual(Object.keys(a.owed), [X]);
+  assert.strictEqual(a.owed[X], '500', '1000 held - 200 kept - 300 claimed');
+  assert.deepStrictEqual(a.evicted, {});
+  const rows = fs.readFileSync(path.join(bot.dataDir, 'ledger.jsonl'), 'utf8');
+  assert.match(rows, /"kind":"agg-evicted-back"/);
+  assert.doesNotMatch(rows, /agg-rebook/, 'its own ledger kind: never mistaken for the one-time rebook');
 });
 
 test('AB-059: a pushed-out pile comes back when the list has room, never more than the wallet holds', async () => {
