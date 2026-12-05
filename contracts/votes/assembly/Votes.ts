@@ -1,0 +1,381 @@
+// SPDX-License-Identifier: LicenseRef-AFewPools-SourceAvailable
+// Copyright (c) 2026 A Few Pools (GitHub: bawcejawn). All rights reserved. See LICENSE in the repo root.
+// A Few Pools Roadmap votes {{ version }}
+//
+// A thumbs up or thumbs down on each "Coming next" item of the Roadmap page (roadmap.html).
+// - A wallet signs its own vote, so nobody can vote for someone else. It can change its vote or take it back at any
+//   time. Voting costs the wallet a little mana; no fee, and the contract never holds or moves tokens.
+// - Each item has a rule (Carl, 2026-12-04):
+//     mode 0 (default): one wallet, one vote.
+//     mode 1: a vote counts the voter's balance of one token (the owner picks the token). The balance is read when
+//       the wallet votes. Tokens can move after that, so anyone can call recount(voter, item) to read that wallet's
+//       balance again and correct its vote (a wallet that now holds none loses its vote).
+//   The owner sets an item's rule only before its first vote (it then locks for good), so a poll's counting never
+//   changes halfway.
+// - Anyone can read the totals. Item ids are short names (1 to 32 characters: a-z, 0-9, "-"); the page shows only
+//   the items it lists, so votes on other ids do nothing.
+// - New code (for other voting styles later) needs TWO keys, like the Baskets contract: an owner announcement
+//   (announce_upgrade) and then, within 24 hours, the contract key's signature on the upload. Nobody can act as this
+//   contract (authorize refuses contract calls and transactions). Deploy order and why: docs/votes-contract.md.
+// - The owner can hand the owner role to another wallet (propose_owner, then accept_owner signed by that wallet).
+
+import { System, Storage, Protobuf, authority, Arrays, StringBytes, Crypto, value, kcs4 } from "@koinos/sdk-as";
+import { votes } from "./proto/votes";
+
+const VOTES_SPACE_ID = 0;    // (item, voter) -> choice and weight
+const TALLY_SPACE_ID = 1;    // item -> up and down totals, number of voters
+const RULE_SPACE_ID = 2;     // item -> how its votes count
+const SETTINGS_SPACE_ID = 3; // owner
+const UPGRADE_SPACE_ID = 4;  // when the owner last announced an upgrade
+
+const NONE: u32 = 0;
+const UP: u32 = 1;
+const DOWN: u32 = 2;
+const ONE_WALLET: u32 = 0;
+const TOKEN_BALANCE: u32 = 1;
+const MAX_ITEM_BYTES: i32 = 32;
+const MAX_READ: i32 = 20;   // items one get_tallies call returns
+const UPGRADE_WINDOW_MS: u64 = 24 * 3600 * 1000;
+const BALANCE_OF_ENTRY: u32 = 0x5c721497; // the standard token balance_of
+
+function fail(msg: string): void {
+  System.revert(msg);
+}
+
+// checks the item id and returns its bytes
+function itemBytes(id: string | null): Uint8Array {
+  if (id == null) fail("item must be 1 to 32 characters");
+  const b = StringBytes.stringToBytes(id!);
+  if (b.length < 1 || b.length > MAX_ITEM_BYTES) fail("item must be 1 to 32 characters");
+  for (let i = 0; i < b.length; i++) {
+    const c = b[i];
+    const ok = (c >= 0x61 && c <= 0x7a) || (c >= 0x30 && c <= 0x39) || c == 0x2d;
+    if (!ok) fail("item may use only a-z, 0-9 and -");
+  }
+  return b;
+}
+
+// [item length][item][voter]: the length byte keeps every item's keys apart
+function voteKey(item: Uint8Array, voter: Uint8Array): Uint8Array {
+  const k = new Uint8Array(1 + item.length + voter.length);
+  k[0] = u8(item.length);
+  k.set(item, 1);
+  k.set(voter, 1 + item.length);
+  return k;
+}
+
+function isAddress(a: Uint8Array | null): bool {
+  return a != null && a.length == 25 && a[0] == 0;
+}
+
+export class Votes {
+  callArgs: System.getArgumentsReturn | null;
+
+  contractId: Uint8Array = System.getContractId();
+
+  votes: Storage.Map<Uint8Array, votes.choice> = new Storage.Map(
+    this.contractId,
+    VOTES_SPACE_ID,
+    votes.choice.decode,
+    votes.choice.encode,
+    () => new votes.choice(NONE, 0)
+  );
+
+  totals: Storage.Map<Uint8Array, votes.tally> = new Storage.Map(
+    this.contractId,
+    TALLY_SPACE_ID,
+    votes.tally.decode,
+    votes.tally.encode,
+    () => new votes.tally("", 0, 0, 0, 0, new Uint8Array(0), false)
+  );
+
+  rules: Storage.Map<Uint8Array, votes.rule> = new Storage.Map(
+    this.contractId,
+    RULE_SPACE_ID,
+    votes.rule.decode,
+    votes.rule.encode,
+    () => new votes.rule("", ONE_WALLET, new Uint8Array(0))
+  );
+
+  settings: Storage.Obj<votes.settings> = new Storage.Obj(
+    this.contractId,
+    SETTINGS_SPACE_ID,
+    votes.settings.decode,
+    votes.settings.encode,
+    () => new votes.settings(new Uint8Array(0), new Uint8Array(0))
+  );
+
+  upgrade: Storage.Obj<votes.uint64> = new Storage.Obj(
+    this.contractId,
+    UPGRADE_SPACE_ID,
+    votes.uint64.decode,
+    votes.uint64.encode,
+    () => new votes.uint64(0)
+  );
+
+  _voter(a: Uint8Array | null): Uint8Array {
+    if (!isAddress(a)) fail("voter must be a Koinos address");
+    return a!;
+  }
+
+  _now(): u64 {
+    return System.getHeadInfo().head_block_time;
+  }
+
+  _requireAuthority(account: Uint8Array): void {
+    if (!System.checkAuthority(authority.authorization_type.contract_call, account)) fail("not authorized");
+  }
+
+  _settings(): votes.settings {
+    const s = this.settings.get()!;
+    if (!s.owner || s.owner!.length == 0) fail("not initialized");
+    return s;
+  }
+
+  _requireOwner(): votes.settings {
+    const s = this._settings();
+    this._requireAuthority(s.owner!);
+    return s;
+  }
+
+  // how much a vote by `voter` on an item with rule `r` counts right now
+  _weight(r: votes.rule, voter: Uint8Array): u64 {
+    if (r.mode != TOKEN_BALANCE) return 1;
+    const args = Protobuf.encode(new kcs4.balance_of_arguments(voter), kcs4.balance_of_arguments.encode);
+    const res = System.call(r.token!, BALANCE_OF_ENTRY, args);
+    if (res.code != 0 || !res.res.object) fail("could not read the voter's token balance");
+    return Protobuf.decode<kcs4.balance_of_result>(res.res.object!, kcs4.balance_of_result.decode).value;
+  }
+
+  // move one wallet's vote on one item from (old choice, old weight) to (new choice, new weight), keeping the totals
+  _apply(item: Uint8Array, name: string, voter: Uint8Array, was: votes.choice, choice: u32, weight: u64): void {
+    if (choice == NONE) weight = 0;
+    if (was.value == choice && was.weight == weight) return;
+    const t = this.totals.get(item)!;
+    t.item = name;
+    if (was.value == UP) { if (t.up < was.weight) fail("totals out of step"); t.up -= was.weight; }
+    else if (was.value == DOWN) { if (t.down < was.weight) fail("totals out of step"); t.down -= was.weight; }
+    if (choice == UP) {
+      if (t.up + weight < t.up) fail("total too large");
+      t.up += weight;
+    } else if (choice == DOWN) {
+      if (t.down + weight < t.down) fail("total too large");
+      t.down += weight;
+    }
+    if (was.value == NONE && choice != NONE) { t.voters += 1; t.locked = true; }
+    else if (was.value != NONE && choice == NONE) { if (t.voters == 0) fail("totals out of step"); t.voters -= 1; }
+    this.totals.put(item, t);
+
+    const key = voteKey(item, voter);
+    if (choice == NONE) this.votes.remove(key);
+    else this.votes.put(key, new votes.choice(choice, weight));
+    System.event("votes.vote_event", Protobuf.encode(new votes.vote_event(voter, name, choice, weight), votes.vote_event.encode), [voter]);
+  }
+
+  // ---------- voting ----------
+
+  /**
+   * Vote on one item: 1 = thumbs up, 2 = thumbs down, 0 = take the vote back. Signed by the voter. On a token-weighted
+   * item the vote counts the voter's balance of that token now; a wallet holding none of it can't vote there.
+   * @external
+   * @event votes.vote_event votes.vote_event
+   */
+  vote(args: votes.vote_arguments): votes.empty_object {
+    const voter = this._voter(args.voter);
+    const item = itemBytes(args.item);
+    if (args.choice > DOWN) fail("choice must be 0, 1 or 2");
+    this._requireAuthority(voter);
+    // the token is asked BEFORE this vote is read, so nothing the token does during the call can make it stale
+    let weight: u64 = 0;
+    if (args.choice != NONE) {
+      weight = this._weight(this.rules.get(item)!, voter);
+      if (weight == 0) fail("this vote counts a token: hold some of it to vote");
+    }
+    const was = this.votes.get(voteKey(item, voter))!;
+    this._apply(item, args.item!, voter, was, args.choice, weight);
+    return new votes.empty_object();
+  }
+
+  /**
+   * Anyone: read a voter's token balance again and correct its vote on a token-weighted item (a wallet that now holds
+   * none of the token loses its vote). Does nothing on a one-wallet item or for a wallet that has not voted.
+   * @external
+   * @event votes.vote_event votes.vote_event
+   */
+  recount(args: votes.get_vote_arguments): votes.empty_object {
+    const voter = this._voter(args.voter);
+    const item = itemBytes(args.item);
+    const r = this.rules.get(item)!;
+    if (r.mode != TOKEN_BALANCE || this.votes.get(voteKey(item, voter))!.value == NONE) return new votes.empty_object();
+    const weight = this._weight(r, voter);
+    const was = this.votes.get(voteKey(item, voter))!; // read again after the token call
+    if (was.value == NONE) return new votes.empty_object();
+    this._apply(item, args.item!, voter, was, weight == 0 ? NONE : was.value, weight);
+    return new votes.empty_object();
+  }
+
+  /**
+   * One wallet's vote on one item (value 0 = none, 1 = up, 2 = down) and how much it counts.
+   * @external
+   * @readonly
+   */
+  get_vote(args: votes.get_vote_arguments): votes.choice {
+    const voter = this._voter(args.voter);
+    const item = itemBytes(args.item);
+    return this.votes.get(voteKey(item, voter))!;
+  }
+
+  /**
+   * Up and down totals for up to 20 items, in the order asked, with each item's rule and number of voters.
+   * @external
+   * @readonly
+   */
+  get_tallies(args: votes.items): votes.tallies {
+    if (args.ids.length > MAX_READ) fail("at most 20 items at a time");
+    const out = new votes.tallies();
+    for (let i = 0; i < args.ids.length; i++) {
+      const b = itemBytes(args.ids[i]);
+      const t = this.totals.get(b)!, r = this.rules.get(b)!;
+      out.tallies.push(new votes.tally(args.ids[i], t.up, t.down, t.voters, r.mode, r.token, t.locked));
+    }
+    return out;
+  }
+
+  // ---------- owner ----------
+
+  /**
+   * Set the owner. Once, in a transaction signed by the contract key (the deploy transaction).
+   * @external
+   */
+  initialize(args: votes.initialize_arguments): votes.empty_object {
+    const s = this.settings.get()!;
+    if (s.owner && s.owner!.length > 0) fail("already initialized");
+    if (!this._signedByContractKey()) fail("initialize needs the contract key's signature");
+    if (!isAddress(args.owner)) fail("owner must be a Koinos address");
+    if (Arrays.equal(args.owner, this.contractId)) fail("the contract can't own itself");
+    this.settings.put(new votes.settings(args.owner, new Uint8Array(0)));
+    return new votes.empty_object();
+  }
+
+  /**
+   * @external
+   * @readonly
+   */
+  get_settings(): votes.settings {
+    return this.settings.get()!;
+  }
+
+  /**
+   * Owner: choose how an item's votes count (mode 0 = one wallet one vote, mode 1 = the voter's balance of `token`).
+   * Only while nobody has ever voted on that item (the rule locks at the first vote, even if votes are taken back).
+   * @external
+   */
+  set_rule(args: votes.rule): votes.empty_object {
+    this._requireOwner();
+    const item = itemBytes(args.item);
+    if (this.totals.get(item)!.locked) fail("people already voted on this item: use a new item id");
+    if (args.mode == ONE_WALLET) {
+      this.rules.remove(item);
+      return new votes.empty_object();
+    }
+    if (args.mode != TOKEN_BALANCE) fail("mode must be 0 or 1");
+    if (!isAddress(args.token) || Arrays.equal(args.token, this.contractId)) fail("token must be a token contract address");
+    this.rules.put(item, new votes.rule(args.item, TOKEN_BALANCE, args.token));
+    return new votes.empty_object();
+  }
+
+  /**
+   * Offer the owner role to another wallet; it becomes owner only when that wallet signs accept_owner.
+   * An empty address cancels the offer.
+   * @external
+   */
+  propose_owner(args: votes.address): votes.empty_object {
+    const s = this._requireOwner();
+    if (args.value && args.value!.length > 0) {
+      if (!isAddress(args.value)) fail("owner must be a Koinos address");
+      if (Arrays.equal(args.value!, this.contractId)) fail("the contract can't own itself");
+      s.pending_owner = args.value;
+    } else s.pending_owner = new Uint8Array(0);
+    this.settings.put(s);
+    return new votes.empty_object();
+  }
+
+  /**
+   * The offered wallet takes the owner role (signed by it). Any announced upgrade is cancelled.
+   * @external
+   */
+  accept_owner(): votes.empty_object {
+    const s = this._settings();
+    if (!s.pending_owner || s.pending_owner!.length == 0) fail("no owner offer");
+    this._requireAuthority(s.pending_owner!);
+    s.owner = s.pending_owner;
+    s.pending_owner = new Uint8Array(0);
+    this.settings.put(s);
+    this.upgrade.put(new votes.uint64(0));
+    return new votes.empty_object();
+  }
+
+  /**
+   * Owner: open a 24-hour window in which the contract key may upload new code.
+   * @external
+   * @event votes.upgrade_event votes.upgrade_info
+   */
+  announce_upgrade(): votes.empty_object {
+    this._requireOwner();
+    const now = this._now();
+    this.upgrade.put(new votes.uint64(now));
+    const info = new votes.upgrade_info(now, now + UPGRADE_WINDOW_MS);
+    System.event("votes.upgrade_event", Protobuf.encode(info, votes.upgrade_info.encode), []);
+    return new votes.empty_object();
+  }
+
+  /**
+   * @external
+   */
+  cancel_upgrade(): votes.empty_object {
+    this._requireOwner();
+    this.upgrade.put(new votes.uint64(0));
+    return new votes.empty_object();
+  }
+
+  /**
+   * @external
+   * @readonly
+   */
+  get_upgrade(): votes.upgrade_info {
+    const a = this.upgrade.get()!.value;
+    return new votes.upgrade_info(a, a == 0 ? 0 : a + UPGRADE_WINDOW_MS);
+  }
+
+  /**
+   * Nobody can act as this contract. An upload needs an owner announcement less than 24 hours old AND the contract
+   * key's signature.
+   * @external
+   */
+  authorize(args: authority.authorize_arguments): authority.authorize_result {
+    if (args.type == authority.authorization_type.contract_upload) {
+      const a = this.upgrade.get()!.value, now = this._now();
+      if (a == 0 || now < a || now > a + UPGRADE_WINDOW_MS) return new authority.authorize_result(false);
+      return new authority.authorize_result(this._signedByContractKey());
+    }
+    return new authority.authorize_result(false);
+  }
+
+  // true if the transaction carries a signature by this contract's own key (same reading as the pool and Baskets
+  // contracts: id and signatures only, since an upload's full transaction is too big for the return buffer)
+  _signedByContractKey(): bool {
+    const idField = System.getTransactionField("id");
+    if (!idField || idField.bytes_value.length == 0) return false;
+    const id = idField.bytes_value;
+    const sigField = System.getTransactionField("signatures");
+    if (!sigField || !sigField.message_value || !sigField.message_value!.value) return false;
+    const sigs = Protobuf.decode<value.list_type>(sigField.message_value!.value!, value.list_type.decode);
+    for (let i = 0; i < sigs.values.length; i++) {
+      const sig = sigs.values[i].bytes_value;
+      if (sig.length == 0) continue;
+      const pub = System.recoverPublicKey(sig, id);
+      if (pub && Arrays.equal(Crypto.addressFromPublicKey(pub), this.contractId)) return true;
+    }
+    return false;
+  }
+}

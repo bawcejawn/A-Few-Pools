@@ -63,6 +63,16 @@ jobs:
           for i in 1 2 3; do npm run build < /dev/null && break; [ $i = 3 ] && exit 1; sleep 5; done
           npm test
           git diff --exit-code -- build/release/baskets.wasm || (echo "::warning::baskets.wasm differs from the committed build"; exit 0)
+      # the Roadmap votes contract (contracts/votes) shares this job too
+      - name: Roadmap votes contract build and tests
+        working-directory: contracts/votes
+        run: |
+          npm ci --no-audit --no-fund
+          node scripts/fix-stdin.cjs
+          for i in 1 2 3; do npm run build < /dev/null && break; [ $i = 3 ] && exit 1; sleep 5; done
+          npm test
+          # its code is frozen once uploaded, so the committed wasm must be exactly what this source builds
+          git diff --exit-code -- build/release/votes.wasm || (echo "::error::votes.wasm differs from the committed build"; exit 1)
   local-chain:
     # Full end-to-end test on a private Koinos chain in Docker: tokens, pool contract, liquidity, swaps, fees
     runs-on: ubuntu-latest
@@ -99,6 +109,11 @@ jobs:
         env: { KEEP_NODE: '1' }
       - name: Baskets contract test (set up with deploy.js as on upload day, save, sponsor, approve, refuse, withdraw, upload gate)
         run: (cd ../contracts/baskets && npm ci --ignore-scripts --no-audit --no-fund --silent) && node baskets.js
+        working-directory: integration
+        timeout-minutes: 10
+        env: { KEEP_NODE: '1' }
+      - name: Roadmap votes contract test (set up with deploy.js as on upload day, vote, change, take back, frozen code)
+        run: (cd ../contracts/votes && npm ci --ignore-scripts --no-audit --no-fund --silent) && node votes.js
         working-directory: integration
         timeout-minutes: 10
         env: { KEEP_NODE: '1' }
