@@ -43,23 +43,31 @@ const nowIso = () => new Date().toISOString();
 // Carl 2026-12-05: make the bot window easier to read. Each window line starts with a plain local time
 // ("Sat, Dec 5, 12:29 AM") and every loop or VHP buy gets its own tag: green LOOP, purple VHP BUY.
 // Only the window changes; data/bot.log keeps the exact UTC time for reports and troubleshooting.
-const TAGS = [
-  { re: /^LOOP (?!refused)/, label: 'LOOP', ansi: '\x1b[30;102m' },
-  { re: /^BUY VHP: /, label: 'VHP BUY', ansi: '\x1b[97;45m' },
-];
+// Carl picked mockup A: one line per trade, a coloured tag, then the route, the amounts and the gain.
+const C = { loop: '\x1b[30;102m', vhp: '\x1b[97;45m', gain: '\x1b[92m', vgain: '\x1b[95m', dim: '\x1b[90m', off: '\x1b[0m' };
+// LOOP KOIN>vUSDT>KOIN [koindx+afp]: 10.0000 -> 10.0100 (+0.0100 KOIN){ tx }
+const LOOP_RE = /^LOOP (\S+) \[[^\]]*\]: (\S+) -> (\S+) \(\+(.+?)\)( \{.*\})?$/;
+// BUY VHP: 42.8754 KOIN -> 44.0123 VHP (+1.1369 vs burning, edge 2.65%){ tx }
+const VHP_RE = /^BUY VHP: (\S+) KOIN -> (\S+) VHP \(\+(\S+) vs burning[^)]*\)( \{.*\})?$/;
+// quiet lines (nothing traded) are grey, so trades stand out
+const QUIET_RE = /^(watching: |SENT |\(paper\) would send |summary )/;
 function localTime(now = new Date(), tz) {
-  try { return new Intl.DateTimeFormat('en-US', { timeZone: tz || undefined, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(now); }
-  catch (e) { return new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(now); }
+  const o = { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' };
+  try { return new Intl.DateTimeFormat('en-US', { ...o, timeZone: tz || undefined }).format(now); }
+  catch (e) { return new Intl.DateTimeFormat('en-US', o).format(now); }
 }
 function consoleLine(msg, { live = false, tz, color = false, now = new Date() } = {}) {
-  let text = String(msg), tag = '';
-  for (const t of TAGS) {
-    if (!t.re.test(text)) continue;
-    text = text.replace(t.re, '');
-    tag = (color ? `${t.ansi} ${t.label} \x1b[0m` : `[${t.label}]`) + ' ';
-    break;
+  const paint = (code, s) => (color ? code + s + C.off : s);
+  const head = `${localTime(now, tz)}  ${live ? 'LIVE ' : 'PAPER'}  `;
+  const text = String(msg);
+  let m = text.match(LOOP_RE);
+  if (m) {
+    const route = m[1].split('>').join(' > ');
+    return head + (color ? `${C.loop} LOOP ${C.off}` : '[LOOP]') + ` ${route}   ${m[2]} -> ${m[3]}   ${paint(C.gain, '+' + m[4])}${m[5] ? paint(C.dim, m[5]) : ''}`;
   }
-  return `${localTime(now, tz)}  ${live ? 'LIVE ' : 'PAPER'}  ${tag}${text}`;
+  m = text.match(VHP_RE);
+  if (m) return head + (color ? `${C.vhp} VHP BUY ${C.off}` : '[VHP BUY]') + ` ${m[1]} KOIN -> ${m[2]} VHP   ${paint(C.vgain, `+${m[3]} VHP vs burning`)}${m[4] ? paint(C.dim, m[4]) : ''}`;
+  return QUIET_RE.test(text) ? paint(C.dim, head + text) : head + text;
 }
 // colours only in a real window (not when the output goes to a file), and never with NO_COLOR set
 const useColor = () => !!(process.stdout && process.stdout.isTTY) && !process.env.NO_COLOR;
