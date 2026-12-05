@@ -70,6 +70,25 @@
     return 'Trade';
   };
 
+  // Easy-to-read trade times (Carl 2026-12-05: "make the time and date a lot easier to read"). Days are the
+  // reader's own calendar days, never UTC days, so a trade at 12:29 AM is listed under the right day (UTC would put
+  // an evening trade in the US under the next day). opt: { now (ms), lang ('en' | 'es'), timeZone (tests only) }.
+  // Returns { key: '2026-12-05', rel: 'Today' | 'Yesterday' | '', day: 'Sat, Dec 5', time: '12:29 AM' }.
+  function when(t, opt = {}) {
+    const tz = opt.timeZone, loc = opt.lang === 'es' ? 'es' : 'en-US';
+    const d = new Date(t * 1000), now = new Date(opt.now != null ? opt.now : Date.now());
+    const ymd = x => new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(x);
+    const key = ymd(d), today = ymd(now);
+    const [y, m, dd] = today.split('-').map(Number);
+    const yest = new Date(Date.UTC(y, m - 1, dd - 1)).toISOString().slice(0, 10);
+    const sameYear = key.slice(0, 4) === today.slice(0, 4);
+    const day = new Intl.DateTimeFormat(loc, { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }) }).format(d);
+    const time = new Intl.DateTimeFormat(loc, { timeZone: tz, hour: 'numeric', minute: '2-digit' }).format(d);
+    return { key, rel: key === today ? 'Today' : key === yest ? 'Yesterday' : '', day, time };
+  }
+  // the tag shown next to each trade: a green "Loop", a purple "VHP buy", a plain grey "Other trade"
+  const tag = k => (k === 'Loop' ? { cls: 'loop', text: 'Loop' } : k === 'VHP buy' ? { cls: 'vhp', text: 'VHP buy' } : { cls: 'other', text: 'Other trade' });
+
   // block time (unix seconds) for each item's transaction id, two batched lookups per 50 ids; sets item.t.
   // Items that already have a time are skipped, and the batches run side by side (not one after another).
   async function stamp(call, items) {
@@ -189,5 +208,5 @@
   // legend text for one candle: "Bot: 3 trades (+1.14 KOIN, +0.28 vUSDC)"
   const legendText = c => c ? `Bot: ${c.n} trade${c.n === 1 ? '' : 's'}${Object.keys(c.net).length ? ` (${describe(c.net)})` : ''}` : '';
 
-  g.BotTrades = { BOT, SYM, sym, fromHistory, describe, kind, stamp, recent, forget, STORE, perCandle, markers, legendText };
+  g.BotTrades = { BOT, SYM, sym, fromHistory, describe, kind, when, tag, stamp, recent, forget, STORE, perCandle, markers, legendText };
 })(typeof window !== 'undefined' ? window : globalThis);

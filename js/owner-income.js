@@ -182,7 +182,7 @@
 
   // The bot-trade reader (js/bottrades.js) is loaded only when the owner presses "Show income": the pools page
   // itself doesn't load it (Carl, 2026-12-03: no bot-trade marks on the price charts).
-  const BT_SRC = 'js/bottrades.js?v=202612050116';
+  const BT_SRC = 'js/bottrades.js?v=202612050531';
   function loadBotTrades() {
     if (window.BotTrades) return Promise.resolve(window.BotTrades);
     return new Promise((ok, no) => {
