@@ -104,7 +104,7 @@ test('page: escaped, official-only swap links, loads the helper first, only the 
   assert.ok(!/innerHTML = [^;]*\$\{(?:u|r|p|e)\.(?:label|title|desc|id)\}/.test(s), 'chain text always goes through esc()');
   for (const id of ['kwSum', 'kwUp', 'kwFund', 'kwBusy', 'mnSum', 'mnRows']) assert.ok(h.includes(`id="${id}"`), id);
   assert.ok(h.indexOf('js/official-tokens.js') < h.indexOf('js/market-note.js'));
-  assert.match(h, /connect-src 'self' https:\/\/raw\.githubusercontent\.com https:\/\/api\.koindx\.com;/);
+  assert.match(h, /connect-src 'self' https:\/\/raw\.githubusercontent\.com https:\/\/api\.koindx\.com https:\/\/api\.koinos\.io https:\/\/api\.koinosblocks\.com;/);
   assert.ok(!/<script src="https?:/.test(h), 'no outside scripts');
   assert.match(src('js/site-nav.js'), /\['market\.html', 'This week', /, 'in the menu');
   assert.ok(src('sitemap.xml').includes('https://afewpools.com/market.html'));
