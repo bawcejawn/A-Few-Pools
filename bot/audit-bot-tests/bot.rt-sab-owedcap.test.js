@@ -75,6 +75,7 @@ test('rt-sab-owedcap: 20 one-unit dust fees do not stop a later real website fee
     { seq_num: '1', trx: tx(TRADER, [xfer(REAL, TRADER, BOT, 5n * E8), ADDR.PERIPHERY]) },               // a real 0.1% site fee, later
   ];
   chain.accountHistory = async (a, seq) => chain.history.filter(v => +v.seq_num >= (seq || 0));
+  chain.confirmedTx = async id => { const v = chain.history.find(x => x.trx && x.trx.transaction && x.trx.transaction.id === id); return v ? { state: 'ok', trx: v.trx } : { state: 'missing' }; }; // the bot's own node agrees (AB-046)
   chain.balance = async t => (dust.includes(t) ? 1n : t === REAL ? 5n * E8 : chain.wallet.koin);
   chain.reserves = async () => ({ a: 100000n * E8, b: 10000n * E8 });
   chain.token0 = async id => all[+id.slice(4)];

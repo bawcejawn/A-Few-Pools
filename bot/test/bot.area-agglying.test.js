@@ -1,0 +1,172 @@
+// Audit round 3 proof test for AB-046 (from the audit of commit b8b3564).
+// Finding BOT-N1: aggregator fees are booked from account history served by PUBLIC nodes only
+// (chain.accountHistory -> api.koinos.io / api.koinosblocks.com, bot/src/chain.js:157-163). The receipt "events"
+// in that answer are whatever that node says. A malicious, compromised or buggy public node can return a made-up
+// transaction (payer -> bot KOIN transfer + router call + matching token.transfer_event). The bot then:
+//   - books it as EARNED KOIN (bot.js:1244 addEarned), which compound() puts into the owner's KOIN pools
+//     (bot.js:1469), i.e. the deposit KOIN the README promises is never used for liquidity;
+//   - books a fee in a pool token (vUSDT...) as "claimed" (bot.js:1246), so reinvest adds the bot's own trading
+//     stock of that token to the pools (AB-017 regression through another door).
+// SAFE behaviour asserted here: a fee is booked only after the bot's own node (or the verify nodes) confirms the
+// transaction and its receipt. Every chain method this mock does not define answers "not found" (null), so any
+// confirmation step the fix adds sees "not found". Failed on b8b3564 (the fake fee was booked); passes since the fix.
+const test = require('node:test');
+const assert = require('node:assert');
+const os = require('os');
+const fs = require('fs');
+const path = require('path');
+const { utils } = require('koilib');
+const { Bot } = require('../src/bot');
+const { ADDR } = require('../src/chain');
+
+const E8 = 100000000n;
+const BOT = '1BotAddressxxxxxxxxxxxxxxxxxxxxxx';
+const USER = '1UserUserUserUserUserUserUserUsr';
+const VUSDT = '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh';
+const notifier = { async send() { return true; }, dailyDue() { return null; } };
+
+const enc = a => Buffer.from(utils.decodeBase58(a));
+const varint = v => { const out = []; let n = BigInt(v); do { let b = Number(n & 0x7fn); n >>= 7n; if (n) b |= 0x80; out.push(b); } while (n); return out; };
+const pb = (from, to, v) => { const f = enc(from), t = enc(to); return Buffer.from([0x0a, f.length, ...f, 0x12, t.length, ...t, 0x18, ...varint(v)]).toString('base64'); };
+const xfer = (token, args) => ({ call_contract: { contract_id: token, entry_point: 0x27f576ca, args } });
+const ev = (source, data) => ({ source, name: 'token.transfer_event', data });
+const swap = { call_contract: { contract_id: ADDR.PERIPHERY, entry_point: 1, args: '' } };
+
+// any method the mock does not define answers "nothing found"
+function lenient(target) {
+  const fallback = () => new Proxy(async function () { return null; }, { get: (t, p) => (typeof p === 'symbol' || p === 'then' ? undefined : fallback()) });
+  return new Proxy(target, { get: (t, p) => (p in t ? t[p] : (typeof p === 'symbol' || p === 'then') ? undefined : fallback()) });
+}
+
+function makeBot() {
+  const sent = [];
+  // what a lying public history node serves: a transaction that never happened on chain
+  const fake = {
+    seq_num: '0',
+    trx: {
+      transaction: { id: '0x1220' + 'ab'.repeat(32), header: { payer: USER }, operations: [xfer(ADDR.KOIN, pb(USER, BOT, 10000n * E8)), xfer(VUSDT, pb(USER, BOT, 5000n * E8)), swap] },
+      receipt: { payer: USER, events: [ev(ADDR.KOIN, pb(USER, BOT, 10000n * E8)), ev(VUSDT, pb(USER, BOT, 5000n * E8))] },
+    },
+  };
+  const chain = lenient({
+    sent,
+    async head() { return { height: 1 }; },
+    async mana() { return 4900n * E8; },
+    async reserves() { return { a: 100000n * E8, b: 10000n * E8 }; },
+    async token0() { return VUSDT; },
+    async balance() { return 1000n * E8; },
+    async allowance() { return 0n; },
+    async approveOp(t, o, v, sp) { return { kind: 'approve', t, v, sp }; },
+    async guardAllowanceOp(b, t, sp) { return { kind: 'guard', t, sp }; },
+    async swapOp(o, i, m, p) { return { kind: 'swap', amountIn: i, minOut: m, path: p }; },
+    async transferOp(t, f, to, v) { return { kind: 'transfer', t, to, v }; },
+    async send(s, ops) { sent.push(ops); return { id: '0xsent' + sent.length }; },
+    async verify() { return { ok: true, sources: 3, bad: [] }; },
+    // public-node history (chain.js:157): the only place the fee is "seen"
+    async accountHistory(a, seq) { return +(seq || 0) <= 0 ? [fake] : []; },
+  });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'area-agglying-'));
+  const bot = new Bot({
+    mode: 'paper', rpc: [], producerAddress: '1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd', reserveKoin: 100, lowBalanceKoin: 150, pollMs: 3000, remotePause: false,
+    vhp: { enabled: false }, loops: { enabled: false, includeUnlisted: false, allowTokens: [] }, paper: { startKoin: 1000 },
+    ownPools: { pairs: [['koin', VUSDT]] },
+  }, { chain, dataDir: dir, notifier, signer: { getAddress: () => BOT }, stopFile: path.join(dir, 'STOP') });
+  bot.live = true; bot.address = BOT; bot.guardOn = true;
+  bot._fetchPairs = async () => [];
+  bot._fetchListed = async () => new Set([VUSDT]);
+  return { bot, chain };
+}
+
+test('area-agglying: a KOIN "fee" that only a public history node reports is not booked as earned KOIN', async () => {
+  const { bot } = makeBot();
+  try { await bot.aggScan(); } catch (e) { /* a fix may refuse loudly; what matters is what got booked */ }
+  assert.strictEqual(bot.earned, 0n, 'area-agglying: 10,000 KOIN of unconfirmed "aggregator fees" became earned KOIN, which reinvest puts into the pools');
+  assert.strictEqual(String(bot.agg.koin), '0', 'area-agglying: unconfirmed KOIN fee was booked');
+});
+
+test('area-agglying: a pool-token "fee" that only a public history node reports is not added to the reinvest pile', async () => {
+  const { bot } = makeBot();
+  try { await bot.aggScan(); } catch (e) { /* see above */ }
+  assert.strictEqual(bot.claimedOf(VUSDT), 0n, 'area-agglying: 5,000 vUSDT of the bot\'s own stock became "claimed fees" and would be reinvested');
+});
+
+// ---- AB-046 fix behaviour: what the bot's own node says is what gets booked ----
+const http = require('http');
+const { makeChain } = require('../src/chain');
+
+function realFee(id, koin) {
+  return { transaction: { id, header: { payer: USER }, operations: [xfer(ADDR.KOIN, pb(USER, BOT, koin)), swap] },
+    receipt: { payer: USER, events: [ev(ADDR.KOIN, pb(USER, BOT, koin))] } };
+}
+function botWith(history, confirmedTx) {
+  const { bot, chain } = makeBot();
+  chain.accountHistory = async (a, seq) => history.filter(v => +v.seq_num >= (seq || 0));
+  chain.confirmedTx = confirmedTx;
+  return { bot, chain };
+}
+
+test('ab046: the own node\'s copy is booked, not the public node\'s (a public node inflating an amount books the real amount)', async () => {
+  const pub = realFee('0xaa', 9000n * E8), own = realFee('0xaa', 2n * E8);
+  const { bot } = botWith([{ seq_num: '0', trx: pub }], async id => ({ state: 'ok', trx: own }));
+  await bot.aggScan();
+  assert.strictEqual(bot.earned, 2n * E8);
+});
+
+test('ab046: not final yet / node error: the scan stops at that transaction and books it once confirmed', async () => {
+  let state = 'later';
+  const t0 = realFee('0x01', 1n * E8), t1 = realFee('0x02', 3n * E8);
+  const { bot } = botWith([{ seq_num: '0', trx: t0 }, { seq_num: '1', trx: t1 }], async id => {
+    if (id === '0x01') return { state: 'ok', trx: t0 };
+    if (state === 'error') throw new Error('node down');
+    return state === 'later' ? { state: 'later' } : { state: 'ok', trx: t1 };
+  });
+  await bot.aggScan();
+  assert.strictEqual(bot.earned, 1n * E8, 'the first fee is booked, the second waits');
+  assert.strictEqual(bot.agg.seq, 1, 'history position stays at the waiting transaction');
+  state = 'error'; await bot.aggScan();
+  assert.strictEqual(bot.earned, 1n * E8);
+  state = 'ok'; await bot.aggScan();
+  assert.strictEqual(bot.earned, 4n * E8, 'booked once it is confirmed');
+  await bot.aggScan();
+  assert.strictEqual(bot.earned, 4n * E8, 'never twice');
+});
+
+test('ab046: chain.confirmedTx reads the transaction, its block receipt and the irreversible height from the own node', async () => {
+  const calls = [];
+  let lib = 100;
+  const srv = http.createServer((req, res) => {
+    let body = ''; req.on('data', d => { body += d; }); req.on('end', () => {
+      const { method, params, id } = JSON.parse(body); calls.push(method);
+      let result = {};
+      if (method === 'transaction_store.get_transactions_by_id') result = params.transaction_ids[0] === '0xgood' ? { transactions: [{ transaction: { id: '0xgood' }, containing_blocks: ['0xb1'] }] } : {};
+      if (method === 'block_store.get_blocks_by_id') result = { block_items: [{ block_id: '0xb1', block_height: '90', receipt: { transaction_receipts: [{ id: '0xother' }, { id: '0xgood', payer: USER, events: [] }] } }] };
+      if (method === 'chain.get_head_info') result = { last_irreversible_block: String(lib) };
+      res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ jsonrpc: '2.0', id, result }));
+    });
+  });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  try {
+    const c = makeChain(['http://127.0.0.1:' + srv.address().port]);
+    const ok = await c.confirmedTx('0xgood');
+    assert.strictEqual(ok.state, 'ok');
+    assert.strictEqual(ok.trx.transaction.id, '0xgood');
+    assert.strictEqual(ok.trx.receipt.payer, USER, 'the receipt of this transaction, not another one in the block');
+    assert.strictEqual((await c.confirmedTx('0xnope')).state, 'missing');
+    lib = 80;
+    assert.strictEqual((await c.confirmedTx('0xgood')).state, 'later', 'a block above the irreversible height waits');
+    assert.ok(calls.includes('block_store.get_blocks_by_id'));
+  } finally { srv.close(); }
+});
+
+test('ab046: a node that cannot confirm for over a day emails the owner (once a day)', async () => {
+  const t0 = realFee('0x01', 1n * E8);
+  const { bot } = botWith([{ seq_num: '0', trx: t0 }], async () => { throw new Error('unknown method'); });
+  const sent = [];
+  bot.notifier = { async send(k, key, title) { sent.push(title); return true; }, dailyDue() { return null; } };
+  await bot.aggScan();
+  assert.strictEqual(sent.length, 0, 'not at once');
+  bot._aggWaitSince = Date.now() - 25 * 3600e3;
+  await bot.aggScan();
+  assert.ok(sent.some(t => /not being booked/.test(t)));
+  assert.strictEqual(bot.earned, 0n);
+});

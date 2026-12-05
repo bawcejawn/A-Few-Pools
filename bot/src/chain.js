@@ -163,6 +163,29 @@ function makeChain(rpcUrls, verifyUrls = []) {
       const r = await this._hist.call('account_history.get_account_history', params);
       return (r && r.values) || [];
     },
+    // AB-046: read one transaction and its receipt from the bot's own node ("rpc" in config.json), not from the
+    // public history nodes, so a lying history node can't make the bot book a fee that never arrived.
+    // { state: 'ok', trx } | { state: 'missing' } (this node has no such transaction) | { state: 'later' } (not in
+    // an irreversible block yet). A failed read throws: the caller tries again later.
+    async confirmedTx(id) {
+      const r = await provider.call('transaction_store.get_transactions_by_id', { transaction_ids: [id] });
+      const t = r && Array.isArray(r.transactions) ? r.transactions.find(x => x && x.transaction && x.transaction.id === id) : null;
+      if (!t) return { state: 'missing' };
+      const blocks = t.containing_blocks || [];
+      if (!blocks.length) return { state: 'later' };
+      const [b, hi] = await Promise.all([
+        provider.call('block_store.get_blocks_by_id', { block_ids: blocks, return_block: false, return_receipt: true }),
+        provider.call('chain.get_head_info', {}),
+      ]);
+      const lib = BigInt((hi && hi.last_irreversible_block) || 0);
+      for (const it of (b && b.block_items) || []) {
+        const rc = it && it.receipt && (it.receipt.transaction_receipts || []).find(x => x && x.id === id);
+        if (!rc) continue;
+        if (BigInt(it.block_height || 0) > lib) return { state: 'later' };
+        return { state: 'ok', trx: { transaction: t.transaction, receipt: rc } };
+      }
+      return { state: 'later' };
+    },
     // owner fees waiting in each of our pools
     async ownFees(contract, pairs) {
       const out = [];

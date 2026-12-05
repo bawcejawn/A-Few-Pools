@@ -32,6 +32,8 @@ function encEvent(src, from, to, v) {
 
 test('rt-imp-aggowed: a transfer_event emitted by an unknown contract is not counted as an owed fee', async () => {
   const chain = {
+    // the bot's own node has the same transaction (AB-046)
+    async confirmedTx(id) { const [v] = await this.accountHistory(); return { state: 'ok', trx: v.trx }; },
     async accountHistory(a, seq) {
       return [{
         seq_num: '0',

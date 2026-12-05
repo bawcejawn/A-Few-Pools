@@ -1227,9 +1227,30 @@ class Bot {
     for (let page = 0; page < 20; page++) {
       const vals = await this.chain.accountHistory(me, a.seq, 500);
       const got = new Map();
+      let wait = false;
       for (const v of vals) {
+        // AB-046: the history comes from public nodes. A transaction that looks like a fee there is read again
+        // from the bot's own node, and only what that copy shows is booked. Not there: skipped (never booked).
+        // Not final yet, or the node can't answer: the scan stops here and tries again next time.
+        let trx = v.trx;
+        if ((await this.aggFeesOf(trx, me, swapIds, listed)).length) {
+          const id = trx.transaction.id;
+          let c = null;
+          try { c = typeof this.chain.confirmedTx === 'function' ? await this.chain.confirmedTx(id) : null; } catch (e) { c = { state: 'later', err: e.message }; }
+          if (!c || c.state === 'missing') {
+            this.logEvery('agg-unconfirmed:' + id, 24 * 3600e3, `aggregator fee: transaction ${id} is in the public history but your node does not have it, so it is not booked`);
+            this.record({ kind: 'agg-unconfirmed', tx: id });
+            trx = null;
+          } else if (c.state !== 'ok') {
+            this.logEvery('agg-wait', 3600e3, `aggregator fees: waiting for your node to confirm transaction ${id}${c.err ? ' (' + String(c.err).slice(0, 80) + ')' : ''}; will try again`);
+            this._aggWaitSince = this._aggWaitSince || Date.now();
+            if (Date.now() - this._aggWaitSince > 24 * 3600e3) await this.notifier.send('alert', 'agg-wait', 'Website swap fees are not being booked',
+              'For over a day your own node (the first "rpc" node in config.json) could not confirm a website swap fee transaction, so fee booking is waiting. Check that the node is running and synced; a standard Koinos node has the transaction and block store this needs. Nothing is lost: booking continues once the node answers.', 24 * 3600e3).catch(() => {});
+            wait = true; break;
+          } else { trx = c.trx; this._aggWaitSince = 0; }
+        }
         a.seq = Number(v.seq_num) + 1;
-        for (const fee of await this.aggFeesOf(v.trx, me, swapIds, listed)) {
+        for (const fee of await this.aggFeesOf(trx, me, swapIds, listed)) {
           const g = got.get(fee.token) || { amount: 0n, n: 0, txs: [] };
           g.amount += fee.value; g.n++; if (g.txs.length < 5) g.txs.push(fee.tx);
           got.set(fee.token, g);
@@ -1247,7 +1268,7 @@ class Bot {
         // VHP goes to the producer with the next sweep, like all VHP
       }
       this.saveAgg();
-      if (vals.length < 500) break;
+      if (wait || vals.length < 500) break;
     }
     await this.aggRebook(keep, poolTokens);
   }

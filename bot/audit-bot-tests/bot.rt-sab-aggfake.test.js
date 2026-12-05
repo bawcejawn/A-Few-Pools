@@ -70,6 +70,7 @@ test('rt-sab-aggfake: a fake transfer event from an unlisted contract never make
   // each cycle the attacker sends one cheap tx: Z emits a fake transfer to the bot, plus a read-only call to the pool
   const arm = () => { const s = chain.history.length; chain.history.push({ seq_num: String(s), trx: tx(ATT, [Z, POOL], [ev(Z, ATT, BOT, 1000n * E8)]) }); };
   chain.accountHistory = async (a, seq) => chain.history.filter(v => +v.seq_num >= (seq || 0));
+  chain.confirmedTx = async id => { const v = chain.history.find(x => x.trx && x.trx.transaction && x.trx.transaction.id === id); return v ? { state: 'ok', trx: v.trx } : { state: 'missing' }; }; // the bot's own node agrees (AB-046)
   chain.balance = async t => (t === Z ? 1000n * E8 : t === 'koin' || t === ADDR.KOIN ? chain.wallet.koin : 0n); // Z's balance_of lies
   chain.reserves = async () => ({ a: 10000n * E8, b: 1000n });   // attacker's dust Z/KOIN pair: ~90 satoshi of KOIN out per conversion
   chain.token0 = async () => Z;
