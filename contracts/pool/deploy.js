@@ -169,11 +169,17 @@ live pool, so for a brand-new contract ask Claude for the steps. Then check it: 
 // owner-only call the contract key can't make anyway (set_paused false), so even if it were accepted it would only revert.
 // true if the chain refuses a transaction paid with the pool's own mana. The proof is the chain itself: the pool's
 // transaction count (nonce) must not move. The node's refusal text differs between nodes, so it is only printed.
+// Mana room for the lockout test transaction. On mainnet the chain runs the pool's authorize (106 KB of code) before it
+// can refuse the pool as payer, and that costs more than 0.1 KOIN of mana: with a 0.1 KOIN limit the node answered
+// "insufficient rc" (2026-12-06, v4) instead of refusing. 3 KOIN is plenty. A refused transaction costs nothing; only a
+// broken flag would let the pool pay, and then at most this much MANA (not KOIN), and the test says FAIL.
+const LOCKOUT_RC = '300000000';
 async function poolCannotPay(provider, c) {
   const before = await retry(() => provider.getNonce(c.getId()), 'the pool\'s transaction count');
+  try { console.log(`      the pool's mana: ${Number(await provider.getAccountRc(c.getId())) / E8} (the test allows up to ${Number(LOCKOUT_RC) / E8})`); } catch (e) {}
   let refusal = '';
   try {
-    const { transaction } = await c.functions.set_paused({ value: false }, { rcLimit: '10000000', signTransaction: false, sendTransaction: false });
+    const { transaction } = await c.functions.set_paused({ value: false }, { rcLimit: LOCKOUT_RC, signTransaction: false, sendTransaction: false });
     await c.signer.signTransaction(transaction);
     const r = await provider.sendTransaction(transaction);
     await r.transaction.wait('byBlock', 120000);
