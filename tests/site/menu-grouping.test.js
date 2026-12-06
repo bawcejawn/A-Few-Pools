@@ -18,7 +18,7 @@ function lists() {
 test('top bar: only the money pages; everything else is in More', () => {
   const { bar, more } = lists();
   assert.deepStrictEqual(bar, ['index.html', 'rebalance.html', 'dust.html', 'route.html', 'vhp.html']);
-  assert.deepStrictEqual(more, ['baskets.html', 'market.html', 'bot.html', 'holders.html', 'tokens.html', 'explorer.html', 'learn.html', 'roadmap.html', 'koincity.html', 'escrow.html', 'cross-chain.html', 'swap-box.html', 'terms.html']);
+  assert.deepStrictEqual(more, ['baskets.html', 'market.html', 'bot.html', 'holders.html', 'tokens.html', 'explorer.html', 'learn.html', 'roadmap.html', 'koincity.html', 'launch.html', 'escrow.html', 'cross-chain.html', 'swap-box.html', 'terms.html']);
   for (const f of [...bar, ...more]) assert.ok(fs.existsSync(path.join(ROOT, f)), f + ' exists');
   assert.match(src('js/site-nav.js'), />More<svg/, 'the dropdown is labelled More');
 });

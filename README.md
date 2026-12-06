@@ -30,6 +30,7 @@ The top of the repo looks busy because the website is served straight from it: e
 | `koincity.html` | The KoinCity stakes page's address; forwards to the home page's KoinCity view (`./?view=koincity`, `js/views.js`): only the connected wallet's KoinCity stake pools and token locks, with Unstake and Claim. Code: `js/koincity.js`, `js/koincityabi.js`, `js/to-koincity.js` |
 | `escrow.html` | Escrow swap: trade Koinos tokens with anyone in one step (the maker locks tokens, the taker pays and both sides get theirs at once), a 0.3% A Few Pools fee in the same take transaction, and a board of listed deals (1 vUSDT per listing). Code: `js/escrow-page.js`, `js/p2p-fee.js`, `js/p2p-board.js`, `kt/tools/escrow/`. Off until the contracts are uploaded; see `docs/p2p-swaps.md` |
 | `cross-chain.html` | Cross-chain swap: KOIN for coins on other chains with time-locked swaps (no bridge), a 0.3% fee in the Koinos claim, and a board of listed asks. Code: `js/xchain-page.js`, `kt/tools/cross-chain-swap/`. Off until the contracts are uploaded; see `docs/p2p-swaps.md` |
+| `launch.html` | The Launch a pair page's address; forwards to the home page's Launch view (`./?view=launch`, `js/views.js`): check a token, send the owner a request link, add the first liquidity with its required lock in one transaction. Code: `js/launch.js`, `js/launch-rules.js`, `js/to-launch.js`; lock contract `contracts/sharelock/` |
 | `rebalance.html` | The Rebalance page's address; forwards to the home page's Rebalance view (`./?view=rebalance`, `js/views.js`). Code: `js/rebalance.js`, `js/to-rebalance.js` |
 | `owner.html` | The Owner panel's address (not in search or the menu); forwards to the home page's Owner view (`./?view=owner`, `js/views.js`). The owner tools still show only for the owner's wallet. Code: `js/pools.js`, `js/to-owner.js` |
 | `swap-box.html` | Swap box for other sites: partners pick tokens and copy a one-line iframe code. Code: `js/swap-box.js` |
@@ -67,7 +68,7 @@ The top of the repo looks busy because the website is served straight from it: e
 | `PROGRESS.md` | One line per finished task |
 | `LESSONS.md` | Proposed and approved rule changes (each needs Carl's APPROVE) |
 | `NOTES.md` | Goals, rules and facts |
-| `README.md`, `LICENSE`, `package.json` | This page, the license, and the `npm run check` command |
+| `README.md`, `LICENSE`, `LICENSE-MIT`, `package.json` | This page, the license (plus the MIT text for the few parts also released under MIT), and the `npm run check` command |
 
 A test (`tests/site/repo-layout.test.js`) fails if a new file or folder appears at the top without being added to this map, so the top stays tidy.
 
@@ -103,4 +104,4 @@ Every push runs `.github/workflows/ci.yml`:
 
 ## License
 
-**Not open source. All rights reserved.** The code is public so anyone can read and audit it, but it belongs to its owner (GitHub account `bawcejawn`, operating as A Few Pools). You may not copy, modify, redistribute, host or reuse it, or deploy copies of the contracts, without written permission. See `LICENSE` for the full terms. Third-party libraries in `vendor/`, `bot/guard/` and `integration/fixtures/` keep their own licenses (listed at the end of `LICENSE`), and so do the open-source libraries compiled into our contract `.wasm` files (`contracts/pool/LICENSE-third-party`). Charts by [TradingView Lightweight Charts](https://github.com/tradingview/lightweight-charts) (licence in `vendor/`).
+**Not open source. All rights reserved.** The code is public so anyone can read and audit it, but it belongs to its owner (GitHub account `bawcejawn`, operating as A Few Pools). You may not copy, modify, redistribute, host or reuse it, or deploy copies of the contracts, without written permission. See `LICENSE` for the full terms. Exception: three parts (the Roadmap votes contract, the KoinCity stakes viewer and the liquidity positions view) are also released under the MIT License; `LICENSE` section 8 lists the exact files. Third-party libraries in `vendor/`, `bot/guard/` and `integration/fixtures/` keep their own licenses (listed at the end of `LICENSE`), and so do the open-source libraries compiled into our contract `.wasm` files (`contracts/pool/LICENSE-third-party`). Charts by [TradingView Lightweight Charts](https://github.com/tradingview/lightweight-charts) (licence in `vendor/`).

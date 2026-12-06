@@ -4,7 +4,7 @@
 (() => {
   const here = (location.pathname.split('/').pop() || 'index.html').toLowerCase();
   // the home page's Rebalance view (js/views.js) is its own page: the phone tab bar links leave it for the Pools view
-  const onHome = (here === 'index.html' || here === '') && window.AFP_VIEW !== 'rebalance' && window.AFP_VIEW !== 'owner' && window.AFP_VIEW !== 'dust' && window.AFP_VIEW !== 'baskets' && window.AFP_VIEW !== 'roadmap' && window.AFP_VIEW !== 'koincity';
+  const onHome = (here === 'index.html' || here === '') && window.AFP_VIEW !== 'rebalance' && window.AFP_VIEW !== 'owner' && window.AFP_VIEW !== 'dust' && window.AFP_VIEW !== 'baskets' && window.AFP_VIEW !== 'roadmap' && window.AFP_VIEW !== 'koincity' && window.AFP_VIEW !== 'launch';
   const mq = q => (window.matchMedia ? window.matchMedia(q) : { matches: false });
   const phone = mq('(max-width: 760px)');
   const standalone = () => mq('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -71,6 +71,7 @@
     ['learn.html', 'Learn', 'KOIN, VHP, mana and pools, explained simply', I.book],
     ['roadmap.html', 'Roadmap', 'What we have built and what is coming next', I.route],
     ['koincity.html', 'KoinCity stakes', 'Your KoinCity stakes and locks: unstake and claim', I.coin],
+    ['launch.html', 'Launch a pair', 'Open a pool for your token (checked tokens only)', I.liquidity],
     ['escrow.html', 'Escrow swap', 'Trade Koinos tokens with anyone, safely, in one step', I.trade],
     ['cross-chain.html', 'Cross-chain swap', 'Swap KOIN for coins on other chains, with no bridge', I.trade],
     ['swap-box.html', 'Swap box for your site', 'Put a KOIN swap box on your own website', I.trade],
@@ -84,7 +85,7 @@
     <div class="appSheetBox" role="dialog" aria-modal="true" aria-label="More">
       <div class="appGrab" aria-hidden="true"></div>
       <button type="button" class="appInstall" hidden>${I.install}<span><b>Install the app</b><small>Free. No app store.</small></span></button>
-      <div class="appMore">${MORE.map(([h, t, d, ic, own]) => `<a href="${h}"${own ? ' data-owner' : ''}${h === here || (h === 'rebalance.html' && window.AFP_VIEW === 'rebalance') || (h === 'dust.html' && window.AFP_VIEW === 'dust') || (h === 'baskets.html' && window.AFP_VIEW === 'baskets') || (h === 'roadmap.html' && window.AFP_VIEW === 'roadmap') || (h === 'owner.html' && window.AFP_VIEW === 'owner') || (h === 'koincity.html' && window.AFP_VIEW === 'koincity') ? ' aria-current="page"' : ''}>${ic}<span><b>${t}</b><small>${d}</small></span></a>`).join('')}</div>
+      <div class="appMore">${MORE.map(([h, t, d, ic, own]) => `<a href="${h}"${own ? ' data-owner' : ''}${h === here || (h === 'rebalance.html' && window.AFP_VIEW === 'rebalance') || (h === 'dust.html' && window.AFP_VIEW === 'dust') || (h === 'baskets.html' && window.AFP_VIEW === 'baskets') || (h === 'roadmap.html' && window.AFP_VIEW === 'roadmap') || (h === 'owner.html' && window.AFP_VIEW === 'owner') || (h === 'koincity.html' && window.AFP_VIEW === 'koincity') || (h === 'launch.html' && window.AFP_VIEW === 'launch') ? ' aria-current="page"' : ''}>${ic}<span><b>${t}</b><small>${d}</small></span></a>`).join('')}</div>
       ${window.AFP_LANGS ? `<div class="appLang" translate="no" role="group" aria-label="Language / Idioma">${Object.entries(window.AFP_LANGS).map(([k, t]) => `<button type="button" data-lang="${k}"${k === window.AFP_LANG ? ' aria-pressed="true"' : ' aria-pressed="false"'}>${t}</button>`).join('')}</div>` : ''}
       <button type="button" class="appClose" data-close>Close</button>
     </div>`;

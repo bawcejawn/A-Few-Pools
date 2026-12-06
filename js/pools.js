@@ -23,6 +23,7 @@
   const plainAbis = JSON.parse(JSON.stringify(Object.assign({ [CONTRACT || 'none']: POOL_ABI, '17e1q6Fh5RgnuA8K7v4KvXXH4k9qHgsT5s': PERIPHERY_ABI }, ...CFG.tokens.map(t => ({ [t.id]: TOKEN_ABI })))));
   if (CFG.baskets && window.BASKETS_ABI) plainAbis[CFG.baskets] = JSON.parse(JSON.stringify(window.BASKETS_ABI)); // so the wallet can show Baskets calls
   if (CFG.votes && window.VOTES_ABI) plainAbis[CFG.votes] = JSON.parse(JSON.stringify(window.VOTES_ABI)); // and Roadmap votes
+  if (CFG.shareLock && window.SHARELOCK_ABI) plainAbis[CFG.shareLock] = JSON.parse(JSON.stringify(window.SHARELOCK_ABI)); // and the liquidity lock
 
   const W = { address: null, bal: {}, mana: 0, busy: false };
   let POOLS = [], OWNER = null, KOIN_USD = 0;
@@ -315,6 +316,7 @@
   const volOf = p => (VOL ? VOL[pairKey(T[p.A].id, T[p.B].id)] || { usd: 0, n: 0 } : null);
   // pools table order: largest liquidity first; click Liquidity / Volume / Your share (or pick on a phone) to change it
   let SORT = { key: 'liq', dir: -1 };
+  const LIST = { all: false, small: false }; // "Show all" / "Show small launch pools" (js/pools-list.js)
   const sortVal = { liq: p => poolUsd(p), vol: p => { const v = volOf(p); return v ? v.usd : 0; }, share: p => (p.total ? Number(p.mine) / Number(p.total) : 0) };
   function paintSort() {
     document.querySelectorAll('#list th[data-sort]').forEach(th => {
@@ -332,12 +334,31 @@
     }
     if (!POOLS.length) { body.innerHTML = `<tr><td colspan="8" class="empty">${LOADED ? 'No pools yet.' : 'Loading pools…'}</td></tr>`; return; }
     const by = sortVal[SORT.key];
-    const list = POOLS.slice().sort((x, y) => (by(y) - by(x)) * -SORT.dir || poolUsd(y) - poolUsd(x));
+    const sorted = POOLS.slice().sort((x, y) => (by(y) - by(x)) * -SORT.dir || poolUsd(y) - poolUsd(x));
     paintSort();
-    body.innerHTML = list.map(p => {
+    // top pools first, search, small launch pools hidden (js/pools-list.js)
+    let list = sorted, TAG = new Map(), shaped = null;
+    if (window.AFPPoolsList) {
+      const S5 = (window.AFPLaunch && window.AFPLaunch.SETTINGS) || {}, kpx = pxOf('KOIN');
+      const rows = sorted.map(p => ({ p, A: p.A, B: p.B, idA: T[p.A].id, idB: T[p.B].id, mine: !!p.mine,
+        koin: p.A === 'KOIN' ? fromRaw(p.ra, T.KOIN.dec) : p.B === 'KOIN' ? fromRaw(p.rb, T.KOIN.dec) : kpx ? poolUsd(p) / 2 / kpx : null }));
+      shaped = window.AFPPoolsList.shape(rows, { query: ($('pFind') || {}).value, showAll: LIST.all, showSmall: LIST.small, top: S5.topPools || 10, minKoin: S5.minKoin || 0,
+        official: [...((window.OFFICIAL_TOKENS || {}).koinos || []).map(t => t.id), ...CFG.tokens.map(t => t.id)], verified: ((window.AFPLaunch && window.AFPLaunch.OWNER_VERIFIED) || []).map(v => v.id) });
+      list = shaped.rows.map(r => r.p.p); shaped.rows.forEach(r => TAG.set(r.p.p, r.tag));
+    }
+    const tagHtml = t => (t === 'verified' ? ' <span class="feeTag" title="This token is on the Verified by A Few Pools list">Verified</span>' : t === 'launch' ? ' <span class="feeTag" title="A launched token: check it before you trade">Launch</span>' : '');
+    if ($('pListNote')) {
+      const bits = [];
+      if (shaped && shaped.more) bits.push(`<button type="button" class="btn small" data-list="all">Show all ${shaped.total} pools</button>`);
+      if (shaped && shaped.small) bits.push(`<button type="button" class="btn small" data-list="small">Show ${shaped.small} small launch pool${shaped.small === 1 ? '' : 's'}</button>`);
+      if (LIST.all || LIST.small) bits.push('<button type="button" class="btn small" data-list="top">Top pools only</button>');
+      $('pListNote').innerHTML = bits.join(' ');
+    }
+    if (!list.length) { body.innerHTML = '<tr><td colspan="8" class="empty">No pool matches that search.</td></tr>'; }
+    else body.innerHTML = list.map(p => {
       const share = p.total ? Number(p.mine) / Number(p.total) * 100 : 0;
       const price = p.ra ? fromRaw(p.rb, T[p.B].dec) / fromRaw(p.ra, T[p.A].dec) : 0;
-      return `<tr><td>${p.A} / ${p.B}</td><td><span class="feeTag">${p.fee / 100}%</span></td>
+      return `<tr><td>${esc(p.A)} / ${esc(p.B)}${tagHtml(TAG.get(p))}</td><td><span class="feeTag">${p.fee / 100}%</span></td>
         <td class="resCell"><span><span>${fmt(fromRaw(p.ra, T[p.A].dec), 4)} ${p.A}</span> <span>· ${fmt(fromRaw(p.rb, T[p.B].dec), 4)} ${p.B}</span></span></td>
         <td>${price && price < 0.001 ? `1 ${p.B} = ${fmt(1 / price, 4)} ${p.A}` : `1 ${p.A} = ${fmt(price, price < 1 ? 8 : 4)} ${p.B}`}</td><td>${usd(poolUsd(p))}</td>
         <td>${(v => (v == null ? '…' : !v.n ? '$0' : v.usd ? usd(v.usd) : '—'))(volOf(p))}</td>
@@ -604,43 +625,43 @@
     if (!(await review({ title: 'Open a Roadmap item for votes', intro: 'From now on every wallet can vote once on this item (one wallet, one vote). Votes are public and advisory.', rows: [['Item', item], ['Contract', CFG.votes]] }))) return;
     await send([await op(vc, 'set_rule', { item, mode: 0 })], 'Open Roadmap item: ' + item);
   }
-  async function doSendVotes(fileObj) {
-    return sendPreparedSetup(fileObj, {
-      name: 'Roadmap votes', abi: window.VOTES_ABI, file: 'votes-deploy-tx-signed.json',
-      check: (text, want) => window.AFPPrepared.checkPreparedVotes(text, want),
-      ops: (contract, bytecodeB64, owner) => window.AFPPrepared.votesSetupOps(Contract, window.VOTES_ABI, contract, bytecodeB64, owner),
-      wasmSha256: VOTES_WASM_SHA256,
-      reviewTitle: 'Set up the Roadmap votes contract',
-      reviewIntro: 'This uploads the Roadmap votes contract and makes this wallet its owner. New code later needs this wallet AND the contract key. Compare the fingerprint with the one Claude gave you in chat: every character must match.',
-    });
-  }
-  // Offer board set-up (one time, Escrow swap + Cross-chain swap pages): contracts/offers/deploy.js prepares ONE
-  // transaction the same way (paid by the owner wallet, signed by the new contract key): the upload with all three flags
-  // on plus initialize with the 1 vUSDT listing fee to the fee wallet. The board has no owner. The page only sends the
-  // exact committed build (js/p2p-board.js names the same fingerprint; a test checks both).
+  // Liquidity lock contract set-up (one time), the same way: contracts/sharelock/deploy.js prepares ONE transaction
+  // (paid by the owner wallet, signed by the new contract key): the upload with all three flags on plus initialize with
+  // this site's pool contract. The lock has no owner and its code can never change (js/prepared-upload.js
+  // checkPreparedSharelock; a test checks the fingerprint).
+  const SHARELOCK_WASM_SHA256 = 'd4946568456c32348557c462292559b319a50f6698a92c1c42a003eca234ceec';
+  // Offer board set-up (one time, Escrow swap + Cross-chain swap pages), the same way: contracts/offers/deploy.js; the
+  // upload with all three flags on plus initialize with the 1 vUSDT listing fee to the fee wallet. No owner. The page
+  // only sends the exact committed build (js/p2p-board.js names the same fingerprint; a test checks both).
   const OFFERS_WASM_SHA256 = '896fe82f775ae970bfc0c1953553eff469ce1c069ff8d79ed86e69a2c9f91393';
-  async function doSendOffers(fileObj) {
-    return sendPreparedSetup(fileObj, {
-      name: 'offer board', abi: window.OFFERS_ABI, file: 'offers-deploy-tx-signed.json',
-      check: (text, want) => window.AFPPrepared.checkPreparedOffers(text, want),
-      ops: (contract, bytecodeB64) => window.AFPPrepared.offersSetupOps(Contract, window.OFFERS_ABI, contract, bytecodeB64),
-      wasmSha256: OFFERS_WASM_SHA256,
-      reviewTitle: 'Set up the offer board',
-      reviewIntro: 'This uploads the offer board for the Escrow swap and Cross-chain swap pages. Each listing will cost 1 vUSDT, paid to the A Few Pools fee wallet. Nobody owns the board and its code can never be replaced. Compare the fingerprint with the one Claude gave you in chat: every character must match.',
-    });
-  }
-  async function sendPreparedSetup(fileObj, S) {
+  const FROZEN_SETUP = {
+    offers: { name: 'offer board', abi: () => window.OFFERS_ABI, sha: OFFERS_WASM_SHA256, file: 'offers-deploy-tx-signed.json',
+      check: (t, w) => window.AFPPrepared.checkPreparedOffers(t, w), ops: (abi, c, b) => window.AFPPrepared.offersSetupOps(Contract, abi, c, b),
+      title: 'Set up the offer board', intro: 'This uploads the offer board for the Escrow swap and Cross-chain swap pages. Each listing will cost 1 vUSDT, paid to the A Few Pools fee wallet. Nobody owns the board and its code can never be replaced. This wallet only pays the mana.' },
+    votes: { name: 'Roadmap votes', abi: () => window.VOTES_ABI, sha: VOTES_WASM_SHA256, file: 'votes-deploy-tx-signed.json',
+      check: (t, w) => window.AFPPrepared.checkPreparedVotes(t, w), ops: (abi, c, b, owner) => window.AFPPrepared.votesSetupOps(Contract, abi, c, b, owner),
+      title: 'Set up the Roadmap votes contract', intro: 'This uploads the Roadmap votes contract and makes this wallet its owner. New code later needs this wallet AND the contract key.' },
+    sharelock: { name: 'liquidity lock', abi: () => window.SHARELOCK_ABI, sha: SHARELOCK_WASM_SHA256, file: 'sharelock-deploy-tx-signed.json',
+      check: (t, w) => window.AFPPrepared.checkPreparedSharelock(t, w), ops: (abi, c, b) => window.AFPPrepared.sharelockSetupOps(Contract, abi, c, b, CFG.contract),
+      title: 'Set up the liquidity lock contract', intro: 'This uploads the liquidity lock contract for this site\'s pool contract. It has no owner and its code can never change: nobody, not even you, can take locked shares out early (as long as the pool contract itself is not upgraded). This wallet only pays the mana.' },
+  };
+  const doSendVotes = fileObj => doSendFrozen('votes', fileObj);
+  const doSendOffers = fileObj => doSendFrozen('offers', fileObj);
+  const doSendSharelock = fileObj => doSendFrozen('sharelock', fileObj);
+  async function doSendFrozen(kind, fileObj) {
+    const K = FROZEN_SETUP[kind];
     if (!W.address || W.address !== OWNER) throw new Error('Connect the owner wallet first.');
-    if (viaKV(W.address) || viaWC(W.address)) throw new Error(`Sending the ${S.name} setup needs the Kondor browser wallet (KOIN Vault and phone wallets can not add a signature to it).`);
+    if (viaKV(W.address) || viaWC(W.address)) throw new Error(`Sending the ${K.name} setup needs the Kondor browser wallet (KOIN Vault and phone wallets can not add a signature to it).`);
     if (W.busy) throw new Error('Another transaction is still in progress.');
-    if (!S.abi) throw new Error(`This page could not load the ${S.name} contract description. Reload and try again.`);
-    if (fileObj.size > 2e6) throw new Error(`That file is too big to be a ${S.name} setup file.`);
+    const ABI = K.abi();
+    if (!ABI) throw new Error(`This page could not load the ${K.name} contract description. Reload and try again.`);
+    if (fileObj.size > 2e6) throw new Error(`That file is too big to be a ${K.name} setup file.`);
     const [nonce, chainId] = await Promise.all([provider.getNextNonce(W.address), provider.getChainId()]);
     const owner = W.address;
-    const expectedOps = (contract, bytecodeB64) => S.ops(contract, bytecodeB64, owner);
-    const r = await S.check(await fileObj.text(), { owner, wasmSha256: S.wasmSha256, nonce, chainId, rebuildId, expectedOps });
+    const expectedOps = (contract, bytecodeB64) => K.ops(ABI, contract, bytecodeB64, owner);
+    const r = await K.check(await fileObj.text(), { owner, pool: CFG.contract, wasmSha256: K.sha, nonce, chainId, rebuildId, expectedOps });
     if (!r.ok) throw new Error('Not sent. ' + r.errors.join(' '));
-    if (!(await review({ title: S.reviewTitle, intro: S.reviewIntro, rows: r.rows, warn: 'Only send a file Claude gave you. If anything looks different, press Cancel.' }))) return;
+    if (!(await review({ title: K.title, intro: K.intro + ' Compare the fingerprint with the one Claude gave you in chat: every character must match.', rows: r.rows, warn: 'Only send a file Claude gave you. If anything looks different, press Cancel.' }))) return;
     if (!(window.TermsGate && await window.TermsGate.beforeSend())) throw new Error('You need to agree to the Terms of Use before sending a transaction.');
     W.busy = true; renderAll();
     try {
@@ -648,22 +669,22 @@
       toast('Check the Kondor popup to review and sign.', 'info', 8000);
       const maxRc = await provider.getAccountRc(W.address).catch(() => 0);
       if (!(Number(maxRc) > 0)) throw new Error('Could not read the owner wallet\'s mana from the node. Nothing was sent. Try again in a minute.');
-      const abis = { ...plainAbis, [r.file.contract]: JSON.parse(JSON.stringify(S.abi)) };
+      const abis = { ...plainAbis, [r.file.contract]: JSON.parse(JSON.stringify(ABI)) };
       const signed = await kondor.getSigner(W.address).signTransaction(tx, abis);
       const c = await window.AFPPrepared.checkSigned(signed, r.tx, { rebuildTx, maxRc });
       if (!c.ok) throw new Error('The transaction changed while signing. Nothing was sent. ' + c.errors.join(' '));
       if (!c.direct) {
         // Kondor re-made the header (new id): the contract key must sign that final id. Save it for deploy.js send.
-        const name = S.file;
+        const name = K.file;
         const blob = new Blob([JSON.stringify({ ...r.file, signed_by_owner: new Date().toISOString(), transaction: c.tx })], { type: 'application/json' });
         const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
         setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 5000);
-        logAct({ t: Date.now(), label: `Signed ${S.name} setup saved (not sent)`, id: signed.id, status: 'saved' });
+        logAct({ t: Date.now(), label: `Signed ${K.name} setup saved (not sent)`, id: signed.id, status: 'saved' });
         toast(`Signed and saved as ${name} in your Downloads (NOT sent yet). Now run the deploy.js send command Claude gave you.`, 'ok', 30000);
         return;
       }
       const { receipt } = await provider.sendTransaction(c.tx, true);
-      logAct({ t: Date.now(), label: `Send ${S.name} setup`, id, status: 'sent' });
+      logAct({ t: Date.now(), label: `Send ${K.name} setup`, id, status: 'sent' });
       if (receipt && receipt.reverted) { logAct({ id, status: 'reverted' }); throw new Error('The chain refused it (reverted). Nothing was set up. Send Claude this message.'); }
       try { await provider.wait(id, 'byBlock', 60000); logAct({ id, status: 'confirmed' }); toast('Sent. Now run the deploy.js confirm command Claude gave you.', 'ok', 15000); }
       catch (e) { logAct({ id, status: 'sent (not yet confirmed)' }); toast('Sent. Run the deploy.js confirm command in a minute.', 'info', 15000); }
@@ -754,6 +775,10 @@
       if (!s.minShares) throw new Error('First deposit too small: sqrt(amount A x amount B) must be above 1,000.');
       const now = (await pool.functions.get_pool({ token_a: T[s.p.A].id, token_b: T[s.p.B].id })).result || {};
       if (BigInt(now.total_shares || 0) > 0n) { await refresh(); throw new Error('Someone has deposited into this pool since the page loaded, so it is no longer empty. The page has been refreshed: check the price and try again.'); }
+      // launched pairs (a token not on the official list): the first deposit goes through the Launch page, which applies
+      // the minimum and the required lock (js/launch.js). The owner may still seed any pool here.
+      const offIds = [...((window.OFFICIAL_TOKENS || {}).koinos || []).map(t => t.id), ...CFG.tokens.map(t => t.id)];
+      if (W.address !== OWNER && ![s.p.A, s.p.B].every(sym => offIds.includes(T[sym].id))) throw new Error('This is a launch pool: its first liquidity is added on the Launch a pair page (launch.html), which applies the minimum and the lock rules. Nothing was sent.');
     }
     // an empty pool can be opened by the owner with no deposit; then anyone's first deposit sets the price, and a
     // dust first deposit at a silly price is possible. Warn when the price you would add at is far from KoinDX's.
@@ -1393,6 +1418,8 @@
       SORT = { key: k, dir: SORT.key === k ? -SORT.dir : -1 }; renderPools();
     });
     if ($('pSort')) $('pSort').onchange = () => { SORT = { key: $('pSort').value, dir: -1 }; renderPools(); };
+    if ($('pFind')) $('pFind').addEventListener('input', renderPools);
+    if ($('pListNote')) $('pListNote').onclick = e => { const b = e.target.closest('[data-list]'); if (!b) return; const k = b.dataset.list; if (k === 'top') { LIST.all = false; LIST.small = false; } else LIST[k] = true; renderPools(); };
     $('lPool').onchange = () => { LEDIT = 'a'; $('lA').value = ''; $('lB').value = ''; renderAdd(); renderRem(); };
     $('lA').oninput = () => { LEDIT = 'a'; renderAdd(); }; $('lB').oninput = () => { LEDIT = 'b'; renderAdd(); };
     $('lAMax').onclick = () => { const p = selPool(); if (p) { const sym = zapOn() ? ($('lZTok').value || p.A) : p.A; let x = W.bal[sym] || 0n; if (sym === 'KOIN') { const m = toRaw(String(Math.max(0, (Number(W.mana) || 0) - MANA_KEEP).toFixed(8))); if (m < x) x = m; } $('lA').value = rawStr(x, T[sym].dec); renderAdd(); } };
@@ -1433,15 +1460,18 @@
     $('bkUpFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(fo => doSendPrepared(fo, BASKETS_TARGET()))(f); };
     paintBk();
     $('vtSetup').hidden = !!CFG.votes;
-    if ($('obSetup')) $('obSetup').hidden = !!CFG.offers;
     $('bkSend').onclick = () => { $('bkFile').value = ''; $('bkFile').click(); };
     $('bkFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(doSendBaskets)(f); };
     $('vtOpen').hidden = !CFG.votes;
     $('vtOpenBtn').onclick = guarded(doVtOpen);
     $('vtSend').onclick = () => { $('vtFile').value = ''; $('vtFile').click(); };
     $('vtFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(doSendVotes)(f); };
+    $('slSetup').hidden = !!CFG.shareLock;
+    if ($('obSetup')) $('obSetup').hidden = !!CFG.offers;
     $('obSend').onclick = () => { $('obFile').value = ''; $('obFile').click(); };
     $('obFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(doSendOffers)(f); };
+    $('slSend').onclick = () => { $('slFile').value = ''; $('slFile').click(); };
+    $('slFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(doSendSharelock)(f); };
     $('feeBody').onclick = e => { const b = e.target.closest('[data-claim]'); if (b) guarded(doClaim)(b.dataset.claim); };
     let saved = null; try { saved = localStorage.getItem('kc-wallet'); } catch (e) {}
     if (saved) W.address = saved;

@@ -61,9 +61,10 @@ test('the page only uploads the committed offer board build, and checks the file
   const good = await fileOf(await deployOps());
   assert.strictEqual((await checkPreparedOffers(good, { ...want, wasmSha256: built })).ok, false, 'other code than the build');
   assert.strictEqual((await checkPreparedOffers(good, { ...want, wasmSha256: undefined })).ok, false, 'no fingerprint given: refused');
-  const f = p.slice(p.indexOf('async function sendPreparedSetup('), p.indexOf('function renderFees()'));
-  assert.match(p.slice(p.indexOf('async function doSendOffers('), p.indexOf('async function sendPreparedSetup(')), /checkPreparedOffers[\s\S]*offersSetupOps[\s\S]*OFFERS_WASM_SHA256/);
-  assert.ok(f.indexOf('S.check(') > 0 && f.indexOf('S.check(') < f.indexOf('await review(') && f.indexOf('await review(') < f.indexOf('signTransaction'));
+  const f = p.slice(p.indexOf('async function doSendFrozen('), p.indexOf('function renderFees()'));
+  assert.match(p, /offers: \{ name: 'offer board', abi: \(\) => window\.OFFERS_ABI, sha: OFFERS_WASM_SHA256[\s\S]*?checkPreparedOffers[\s\S]*?offersSetupOps/);
+  assert.match(p, /const doSendOffers = fileObj => doSendFrozen\('offers', fileObj\);/);
+  assert.ok(f.indexOf('K.check(') > 0 && f.indexOf('K.check(') < f.indexOf('await review(') && f.indexOf('await review(') < f.indexOf('signTransaction'));
   assert.match(f, /checkSigned\(signed, r\.tx/);
   assert.match(f, /W\.address !== OWNER/);
 });
