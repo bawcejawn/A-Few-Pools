@@ -35,6 +35,7 @@ The top of the repo looks busy because the website is served straight from it: e
 | `press.html` | For listing sites and press: descriptions, facts, logos, contract addresses and the public data links. Listing drafts: `docs/listings/` |
 | `swap.html` | The link to post on social media: the same swap box as a full page, set to a pair with `?from=KOIN&to=UP&amount=10`. Code: `js/embed.js`, `js/swap-share.js` |
 | `embed.html` | The swap box itself, shown inside partner sites. Never connects a wallet; its button opens the swap here in a new tab. Code: `js/embed.js` |
+| `liquidity.html` | Liquidity links for other sites and the Koinos Tools picture book: `?pool=BUN/FLOUR&action=add&amount=5` forwards to the home page with that pool picked (`#liquidity`). Code: `js/to-liquidity.js`, `js/deep-links.js`. Link formats: `docs/book-links.md` |
 
 **Website support files (GitHub Pages and browsers look for them at the top):** `CNAME` (the afewpools.com domain), `.nojekyll`, `robots.txt`, `sitemap.xml`, `sw.js` (offline/app support), `manifest.webmanifest` (phone app install), `.well-known/` (`security.txt`).
 
