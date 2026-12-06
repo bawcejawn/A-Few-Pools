@@ -42,7 +42,10 @@ test('the page builds the same upload + initialize as deploy.js, and both switch
   assert.strictEqual(JSON.stringify(await offersSetupOps(Contract, ABI, OB, ops[0].upload_contract.bytecode)), JSON.stringify(ops));
   const d = fs.readFileSync(path.join(root, 'contracts', 'offers', 'deploy.js'), 'utf8');
   assert.match(d, /c\.functions\.initialize\(SETTINGS, \{ onlyOperation: true \}\)/);
-  assert.deepStrictEqual({ ...require('../../contracts/offers/deploy.js').SETTINGS }, SETTINGS, 'deploy.js and the Owner page set the same fee');
+  // read as text: deploy.js needs koilib from contracts/offers/node_modules, which site CI does not install
+  const m = d.match(/const SETTINGS = Object\.freeze\((\{[^}]*\})\);/);
+  assert.ok(m, 'deploy.js names its SETTINGS');
+  assert.deepStrictEqual(JSON.parse(m[1].replace(/'/g, '"').replace(/(\w+):/g, '"$1":')), SETTINGS, 'deploy.js and the Owner page set the same fee');
   assert.match(d, /const FLAGS = \{ authorizesCallContract: true, authorizesTransactionApplication: true, authorizesUploadContract: true \};/);
 });
 
