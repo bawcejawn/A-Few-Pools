@@ -25,10 +25,11 @@
     return s.replace(/^0+(?=\d)/, '');
   }
   // settings from the iframe's address: ?from=KOIN&to=vUSDT&amount=10&theme=light
+  // ?in= and ?out= mean the same as ?from= and ?to= (the Koinos Tools picture book's links use them)
   function parse(search) {
     let q; try { q = new URLSearchParams(search || ''); } catch (e) { q = new URLSearchParams(''); }
-    let from = findToken(q.get('from')) || findToken(DEFAULT_FROM);
-    let to = findToken(q.get('to')) || findToken(DEFAULT_TO);
+    let from = findToken(q.get('from') || q.get('in')) || findToken(DEFAULT_FROM);
+    let to = findToken(q.get('to') || q.get('out')) || findToken(DEFAULT_TO);
     if (from && to && from.id === to.id) to = findToken(from.sym === DEFAULT_TO ? DEFAULT_FROM : DEFAULT_TO);
     return { from, to, amount: cleanAmount(q.get('amount')), theme: q.get('theme') === 'light' ? 'light' : 'dark' };
   }

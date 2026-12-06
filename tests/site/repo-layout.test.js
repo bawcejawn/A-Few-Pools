@@ -10,7 +10,7 @@ const ROOT = path.join(__dirname, '..', '..');
 
 const ALLOWED = [
   // website pages (live afewpools.com addresses)
-  'index.html', 'learn.html', 'roadmap.html', 'install.html', 'market.html', 'route.html', 'vhp.html', 'tokens.html', 'explorer.html', 'holders.html', 'bot.html', 'terms.html', 'pools.html', 'rebalance.html', 'baskets.html', 'dust.html', 'koincity.html', 'owner.html', 'swap-box.html', 'press.html', 'embed.html', 'swap.html',
+  'index.html', 'learn.html', 'roadmap.html', 'install.html', 'market.html', 'route.html', 'vhp.html', 'tokens.html', 'explorer.html', 'holders.html', 'bot.html', 'terms.html', 'pools.html', 'rebalance.html', 'baskets.html', 'dust.html', 'koincity.html', 'owner.html', 'swap-box.html', 'press.html', 'embed.html', 'swap.html', 'liquidity.html',
   // GitHub Pages and browser files that must sit at the root
   'CNAME', '.nojekyll', 'robots.txt', 'sitemap.xml', 'sw.js', 'manifest.webmanifest', '.well-known',
   // folders
