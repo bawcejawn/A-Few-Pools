@@ -57,10 +57,16 @@ test('blocked copycats lose even with the right code; official and owner-verifie
   assert.strictEqual(L.checkToken(tpl({ blocked: 'Blocked: this is not the real KOIN.' })).ok, false);
   const off = L.checkToken({ id: KOIN, official: true });
   assert.deepStrictEqual([off.ok, off.kind, off.botOk], [true, 'official', true]);
-  const list = [{ sym: 'RLE', id: ID, dec: 8, checked: '2026-12-06' }];
-  const v = L.checkToken({ id: ID, hash: 'something-else' }, L.SETTINGS, list);
+  const CODE = 'ad3776a10baeca82b244292daef4217fc09071e1faa920838f1d979c9ea223dc';
+  const list = [{ sym: 'RLE', id: ID, dec: 8, code: CODE, checked: '2026-12-06' }];
+  const v = L.checkToken({ id: ID, hash: '0x1220' + CODE }, L.SETTINGS, list);
   assert.deepStrictEqual([v.ok, v.kind, v.botOk], [true, 'owner', true]);
   assert.match(v.notes[0], /Verified by A Few Pools \(2026-12-06\)/);
+  // the code changed after Carl checked it (or could not be read): no label, no bot loops
+  for (const hash of ['0x1220' + 'ab'.repeat(32), '', undefined]) {
+    const c = L.checkToken({ id: ID, hash }, L.SETTINGS, list);
+    assert.deepStrictEqual([c.ok, c.botOk], [false, false], String(hash)); assert.match(c.problems[0], /code changed/);
+  }
 });
 
 test('the owner-verified list starts empty, and every entry is well formed', () => {
@@ -68,6 +74,7 @@ test('the owner-verified list starts empty, and every entry is well formed', () 
   for (const t of L.OWNER_VERIFIED) {
     assert.match(t.id, /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/);
     assert.ok(t.sym && Number.isInteger(t.dec) && /^\d{4}-\d{2}-\d{2}$/.test(t.checked), JSON.stringify(t));
+    assert.match(t.code, /^[0-9a-f]{64}$/, 'each entry pins the code Carl checked');
   }
 });
 

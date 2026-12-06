@@ -10,8 +10,9 @@
   // actions pass for app contracts the owner signed for, so it is left out on purpose.
   const TEMPLATE = Object.freeze({ name: 'koinos-tools-launch-token/1', code: Object.freeze(['f1e6c0ef417fec6c44ff50baf82dc7e466b1d73f4bf4760cb63570302bd33fc4']) });
   // Tokens Carl checked himself (Carl, 2026-12-06: "I can verify some tokens myself"). Each entry:
-  // { sym, id, dec, checked: 'YYYY-MM-DD', note }. They pass the launch check, show "Verified by A Few Pools" and may
-  // be used in bot loops. Add one in a pull request Carl merges. The owner can create any pair from the Owner page
+  // { sym, id, dec, code: '<64 hex: the code fingerprint Carl checked>', checked: 'YYYY-MM-DD', note }. They pass the
+  // launch check, show "Verified by A Few Pools" and may be used in bot loops, but only while the token still runs
+  // exactly that code (a token whose code changes after Carl checked it loses the label and leaves the loops). Add one in a pull request Carl merges. The owner can create any pair from the Owner page
   // anyway; this list is only about what the public pages and the bot trust.
   const OWNER_VERIFIED = Object.freeze([]);
   // All amounts are KOIN worth on the base side (KOIN, or the KOIN value of an official-list token), at the time of
@@ -61,7 +62,10 @@
     if (i.blocked) return { ok: false, kind: null, problems: [String(i.blocked)], notes, botOk: false };
     if (i.official) return { ok: true, kind: 'official', problems, notes: ['On the official A Few Pools token list.'], botOk: true };
     const v = verified(i.id, list);
-    if (v) return { ok: true, kind: 'owner', problems, notes: [`Verified by A Few Pools${v.checked ? ` (${v.checked})` : ''}.`], botOk: true };
+    if (v) {
+      if (codeHex(i.hash) !== codeHex(v.code)) return { ok: false, kind: null, problems: ['Its code changed after A Few Pools checked it (or could not be read).'], notes, botOk: false };
+      return { ok: true, kind: 'owner', problems, notes: [`Verified by A Few Pools${v.checked ? ` (${v.checked})` : ''}.`], botOk: true };
+    }
     if (!templateCode(i.hash)) {
       problems.push('Not made with the Koinos Tools launch template (its code fingerprint does not match), and not verified by A Few Pools.');
       return { ok: false, kind: null, problems, notes, botOk: false };
