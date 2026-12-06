@@ -153,18 +153,25 @@
       (await c.functions.initialize(init, { onlyOperation: true })).operation,
     ]));
   }
-  // Owner page "Send prepared Roadmap votes setup": a file made by contracts/votes/deploy.js (deploy). It must hold exactly
-  // two operations, rebuilt here from scratch and compared as text: the upload of a NEW contract (its own address, never
-  // the owner's) with all three permission flags on, and initialize with the connected owner wallet. Paid by that
-  // wallet. Only the exact build the page names, with the page's own ABI. want: { owner, wasmSha256, nonce, chainId,
-  // rebuildId, expectedOps (async (contract, bytecodeB64) -> the two operations as the page builds them) }.
-  async function checkPreparedVotes(text, want) {
-    const errors = [], no = m => errors.push(m);
+  // Owner page "Send prepared Roadmap votes setup" / "Send prepared liquidity lock setup": a file made by
+  // contracts/votes/deploy.js or contracts/sharelock/deploy.js (deploy). It must hold exactly two operations, rebuilt
+  // here from scratch and compared as text: the upload of a NEW contract (its own address, never the owner's) with all
+  // three permission flags on, and initialize (votes: the connected owner wallet; lock: the page's own pool contract).
+  // Paid by the connected owner wallet. Only the exact build the page names, with the page's own ABI.
+  // want: { owner, wasmSha256, nonce, chainId, rebuildId, expectedOps (async (contract, bytecodeB64) -> the two
+  // operations as the page builds them), pool (lock only) }.
+  const FROZEN = {
+    votes: { what: 'votes-deploy', name: 'Roadmap votes', script: 'contracts/votes/deploy.js', init: 'initialize with your wallet as owner' },
+    sharelock: { what: 'sharelock-deploy', name: 'liquidity lock', script: 'contracts/sharelock/deploy.js', init: 'initialize with this site\'s pool contract' },
+  };
+  async function checkPreparedFrozen(kind, text, want) {
+    const K = FROZEN[kind], errors = [], no = m => errors.push(m);
     let f = null; try { f = JSON.parse(text); } catch (e) {}
     const tx = f && f.transaction;
-    if (!tx || !tx.header || !Array.isArray(tx.operations) || !tx.id || f.what !== 'votes-deploy') return { ok: false, errors: ['This is not a Roadmap votes setup file from contracts/votes/deploy.js.'] };
+    if (!K || !tx || !tx.header || !Array.isArray(tx.operations) || !tx.id || f.what !== K.what) return { ok: false, errors: [`This is not a ${K ? K.name : ''} setup file from ${K ? K.script : 'deploy.js'}.`] };
     if (!/^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(f.contract || '') || f.contract === want.owner) no('The file does not name a separate contract address.');
     if (f.owner !== want.owner || tx.header.payer !== want.owner) no('This file is for another owner, or paid by another wallet, not the connected owner wallet.');
+    if (kind === 'sharelock' && (!want.pool || f.pool !== want.pool)) no('This file names another pool contract than this site\'s.');
     if (tx.header.payee && tx.header.payee !== want.owner) no('This file uses another wallet\'s transaction count.');
     if (want.chainId && tx.header.chain_id !== want.chainId) no('This file is for another network.');
     if (want.nonce && tx.header.nonce !== want.nonce) no('This file is out of date (the owner wallet sent something since it was made). Run the deploy.js command again for a fresh file.');
@@ -177,25 +184,27 @@
       if (!(u.authorizes_call_contract && u.authorizes_upload_contract && u.authorizes_transaction_application)) no('The upload does not switch all three permission flags on.');
       try { sha = await sha256Hex(fromB64url(u.bytecode)); } catch (e) { no('The code in the file can not be read.'); }
       if (sha && sha !== f.wasm_sha256) no('The code does not match the fingerprint the file names.');
-      if (!want.wasmSha256 || sha !== want.wasmSha256) no('The code is not the Roadmap votes contract this page was built for.');
+      if (!want.wasmSha256 || sha !== want.wasmSha256) no(`The code is not the ${K.name} contract this page was built for.`);
       let same = false;
       try { same = JSON.stringify(await want.expectedOps(f.contract, u.bytecode)) === JSON.stringify(tx.operations); } catch (e) {}
-      if (!same) no('The operations are not exactly the upload (three flags on) and initialize with your wallet as owner.');
+      if (!same) no(`The operations are not exactly the upload (three flags on) and ${K.init}.`);
     }
     if (!errors.length) {
       if (typeof want.rebuildId !== 'function') no('This page can not check the file.');
       else { try { if ((await want.rebuildId(tx)) !== tx.id) no('The transaction id does not match the operations in the file.'); } catch (e) { no('The file\'s transaction can not be read.'); } }
     }
     const rows = [
-      ['New Roadmap votes contract', String(f.contract || '')],
+      [`New ${K.name} contract`, String(f.contract || '')],
       ['Paid by (owner wallet)', String(tx.header.payer || '')],
-      ['Owner of the contract', String(f.owner || '')],
+      kind === 'sharelock' ? ['Pool contract it holds shares of', String(f.pool || '')] : ['Owner of the contract', String(f.owner || '')],
       ['Code fingerprint', sha || '?'],
       ['Most mana it may use', (Number(tx.header.rc_limit || 0) / 1e8).toFixed(2) + ' KOIN'],
       ['Transaction id', String(tx.id).slice(0, 18) + '…'],
     ];
     return { ok: errors.length === 0, errors, tx, sha, rows, file: f };
   }
+  const checkPreparedVotes = (text, want) => checkPreparedFrozen('votes', text, want);
+  const checkPreparedSharelock = (text, want) => checkPreparedFrozen('sharelock', text, want);
   // The two operations of the Roadmap votes set-up, written exactly as contracts/votes/deploy.js makes them with koilib
   // (deploy() needs a signer, so the upload is written out here; the test compares both).
   async function votesSetupOps(Contract, abi, contract, bytecodeB64, owner) {
@@ -205,6 +214,14 @@
       (await c.functions.initialize({ owner }, { onlyOperation: true })).operation,
     ]));
   }
-  const api = { checkPrepared, checkSigned, checkPreparedBaskets, basketsSetupOps, checkPreparedVotes, votesSetupOps };
+  // The two operations of the liquidity lock set-up, exactly as contracts/sharelock/deploy.js makes them.
+  async function sharelockSetupOps(Contract, abi, contract, bytecodeB64, pool) {
+    const c = new Contract({ id: contract, abi: JSON.parse(JSON.stringify(abi)) });
+    return JSON.parse(JSON.stringify([
+      { upload_contract: { contract_id: contract, bytecode: String(bytecodeB64), abi: JSON.stringify(abi), authorizes_call_contract: true, authorizes_transaction_application: true, authorizes_upload_contract: true } },
+      (await c.functions.initialize({ pool }, { onlyOperation: true })).operation,
+    ]));
+  }
+  const api = { checkPrepared, checkSigned, checkPreparedBaskets, basketsSetupOps, checkPreparedVotes, votesSetupOps, checkPreparedSharelock, sharelockSetupOps };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.AFPPrepared = api;
 })(typeof window !== 'undefined' ? window : globalThis);

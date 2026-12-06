@@ -1,0 +1,509 @@
+{
+  "methods": {
+    "initialize": {
+      "argument": "sharelock.initialize_arguments",
+      "return": "sharelock.empty_object",
+      "description": "Set once, in the upload transaction, signed by this contract's own key: the pool contract whose shares it holds.",
+      "entry_point": 1192148610,
+      "read_only": false,
+      "entry-point": "0x470ebe82",
+      "read-only": false
+    },
+    "get_settings": {
+      "argument": "",
+      "return": "sharelock.settings",
+      "description": "",
+      "entry_point": 4074626303,
+      "read_only": true,
+      "entry-point": "0xf2dddcff",
+      "read-only": true
+    },
+    "lock": {
+      "argument": "sharelock.lock_arguments",
+      "return": "sharelock.uint64",
+      "description": "Lock `shares` of the pool token_a/token_b held by `from` until unlock_ms (milliseconds since 1970, later than now), or for good when unlock_ms is 0. Signed by `from`. Returns the new lock id.",
+      "entry_point": 201524614,
+      "read_only": false,
+      "entry-point": "0x0c030586",
+      "read-only": false
+    },
+    "unlock": {
+      "argument": "sharelock.id_arguments",
+      "return": "sharelock.empty_object",
+      "description": "After its date, the lock's owner takes the shares back (to the owner's own wallet). Signed by the owner. A lifetime lock never unlocks.",
+      "entry_point": 2020999403,
+      "read_only": false,
+      "entry-point": "0x787600eb",
+      "read-only": false
+    },
+    "extend": {
+      "argument": "sharelock.extend_arguments",
+      "return": "sharelock.empty_object",
+      "description": "The lock's owner pushes the date later, or makes it a lifetime lock (unlock_ms 0). Never earlier.",
+      "entry_point": 3205215470,
+      "read_only": false,
+      "entry-point": "0xbf0bb4ee",
+      "read-only": false
+    },
+    "get_lock": {
+      "argument": "sharelock.id_arguments",
+      "return": "sharelock.lock_object",
+      "description": "",
+      "entry_point": 2824809491,
+      "read_only": true,
+      "entry-point": "0xa85f2c13",
+      "read-only": true
+    },
+    "get_pair_total": {
+      "argument": "sharelock.pair_arguments",
+      "return": "sharelock.pair_total",
+      "description": "Shares still locked in one pool (either token order).",
+      "entry_point": 687638491,
+      "read_only": true,
+      "entry-point": "0x28fc87db",
+      "read-only": true
+    },
+    "get_locks": {
+      "argument": "sharelock.list_arguments",
+      "return": "sharelock.lock_list",
+      "description": "Locks by id, from `start` (1 = the first), at most 50 per call.",
+      "entry_point": 2374129243,
+      "read_only": true,
+      "entry-point": "0x8d82565b",
+      "read-only": true
+    },
+    "authorize": {
+      "argument": "authority.authorize_arguments",
+      "return": "authority.authorize_result",
+      "description": "Nobody can upload new code or send transactions as this contract. Contract calls: only this contract's own code.",
+      "entry_point": 1244511632,
+      "read_only": false,
+      "entry-point": "0x4a2dbd90",
+      "read-only": false
+    }
+  },
+  "types": "Cu4KCg9zaGFyZWxvY2sucHJvdG8SCXNoYXJlbG9jaxoUa29pbm9zL29wdGlvbnMucHJvdG8iDgoMZW1wdHlfb2JqZWN0IiIKBnVpbnQ2NBIYCgV2YWx1ZRgBIAEoBEICMAFSBXZhbHVlIjAKFGluaXRpYWxpemVfYXJndW1lbnRzEhgKBHBvb2wYASABKAxCBIC1GAZSBHBvb2wiQQoIc2V0dGluZ3MSGAoEcG9vbBgBIAEoDEIEgLUYBlIEcG9vbBIbCgduZXh0X2lkGAIgASgEQgIwAVIGbmV4dElkIqUBCg5sb2NrX2FyZ3VtZW50cxIYCgRmcm9tGAEgASgMQgSAtRgGUgRmcm9tEh0KB3Rva2VuX2EYAiABKAxCBIC1GAZSBnRva2VuQRIdCgd0b2tlbl9iGAMgASgMQgSAtRgGUgZ0b2tlbkISGgoGc2hhcmVzGAQgASgEQgIwAVIGc2hhcmVzEh8KCXVubG9ja19tcxgFIAEoBEICMAFSCHVubG9ja01zIpECCgtsb2NrX29iamVjdBISCgJpZBgBIAEoBEICMAFSAmlkEhoKBW93bmVyGAIgASgMQgSAtRgGUgVvd25lchIdCgd0b2tlbl9hGAMgASgMQgSAtRgGUgZ0b2tlbkESHQoHdG9rZW5fYhgEIAEoDEIEgLUYBlIGdG9rZW5CEhoKBnNoYXJlcxgFIAEoBEICMAFSBnNoYXJlcxIdCghzdGFydF9tcxgGIAEoBEICMAFSB3N0YXJ0TXMSHwoJdW5sb2NrX21zGAcgASgEQgIwAVIIdW5sb2NrTXMSGgoIbGlmZXRpbWUYCCABKAhSCGxpZmV0aW1lEhwKCXdpdGhkcmF3bhgJIAEoCFIJd2l0aGRyYXduIiIKDGlkX2FyZ3VtZW50cxISCgJpZBgBIAEoBEICMAFSAmlkIkcKEGV4dGVuZF9hcmd1bWVudHMSEgoCaWQYASABKARCAjABUgJpZBIfCgl1bmxvY2tfbXMYAiABKARCAjABUgh1bmxvY2tNcyJOCg5wYWlyX2FyZ3VtZW50cxIdCgd0b2tlbl9hGAEgASgMQgSAtRgGUgZ0b2tlbkESHQoHdG9rZW5fYhgCIAEoDEIEgLUYBlIGdG9rZW5CIm8KCnBhaXJfdG90YWwSGgoGc2hhcmVzGAEgASgEQgIwAVIGc2hhcmVzEhgKBWxvY2tzGAIgASgEQgIwAVIFbG9ja3MSKwoPbGlmZXRpbWVfc2hhcmVzGAMgASgEQgIwAVIObGlmZXRpbWVTaGFyZXMiQAoObGlzdF9hcmd1bWVudHMSGAoFc3RhcnQYASABKARCAjABUgVzdGFydBIUCgVsaW1pdBgCIAEoDVIFbGltaXQiOQoJbG9ja19saXN0EiwKBWxvY2tzGAEgAygLMhYuc2hhcmVsb2NrLmxvY2tfb2JqZWN0UgVsb2NrcyKqAQoecG9vbF90cmFuc2Zlcl9zaGFyZXNfYXJndW1lbnRzEhgKBGZyb20YASABKAxCBIC1GAZSBGZyb20SFAoCdG8YAiABKAxCBIC1GAZSAnRvEh0KB3Rva2VuX2EYAyABKAxCBIC1GAZSBnRva2VuQRIdCgd0b2tlbl9iGAQgASgMQgSAtRgGUgZ0b2tlbkISGgoGc2hhcmVzGAUgASgEQgIwAVIGc2hhcmVzInUKFXBvb2xfc2hhcmVzX2FyZ3VtZW50cxIdCgd0b2tlbl9hGAEgASgMQgSAtRgGUgZ0b2tlbkESHQoHdG9rZW5fYhgCIAEoDEIEgLUYBlIGdG9rZW5CEh4KB2FjY291bnQYAyABKAxCBIC1GAZSB2FjY291bnRiBnByb3RvMwqPBAoca29pbm9zL2NoYWluL2F1dGhvcml0eS5wcm90bxIMa29pbm9zLmNoYWluGhRrb2lub3Mvb3B0aW9ucy5wcm90byJ/CgljYWxsX2RhdGESJQoLY29udHJhY3RfaWQYASABKAxCBIC1GAZSCmNvbnRyYWN0SWQSHwoLZW50cnlfcG9pbnQYAiABKA1SCmVudHJ5UG9pbnQSFgoGY2FsbGVyGAMgASgMUgZjYWxsZXISEgoEZGF0YRgEIAEoDFIEZGF0YSKGAQoTYXV0aG9yaXplX2FyZ3VtZW50cxI0CgR0eXBlGAEgASgOMiAua29pbm9zLmNoYWluLmF1dGhvcml6YXRpb25fdHlwZVIEdHlwZRIwCgRjYWxsGAIgASgLMhcua29pbm9zLmNoYWluLmNhbGxfZGF0YUgAUgRjYWxsiAEBQgcKBV9jYWxsIigKEGF1dGhvcml6ZV9yZXN1bHQSFAoFdmFsdWUYASABKAhSBXZhbHVlKlkKEmF1dGhvcml6YXRpb25fdHlwZRIRCg1jb250cmFjdF9jYWxsEAASGwoXdHJhbnNhY3Rpb25fYXBwbGljYXRpb24QARITCg9jb250cmFjdF91cGxvYWQQAkI0WjJnaXRodWIuY29tL2tvaW5vcy9rb2lub3MtcHJvdG8tZ29sYW5nL2tvaW5vcy9jaGFpbmIGcHJvdG8z",
+  "koilib_types": {
+    "nested": {
+      "sharelock": {
+        "nested": {
+          "empty_object": {
+            "fields": {}
+          },
+          "uint64": {
+            "fields": {
+              "value": {
+                "type": "uint64",
+                "id": 1,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
+              }
+            }
+          },
+          "initialize_arguments": {
+            "fields": {
+              "pool": {
+                "type": "bytes",
+                "id": 1,
+                "options": {
+                  "(koinos.btype)": "ADDRESS"
+                }
+              }
+            }
+          },
+          "settings": {
+            "fields": {
+              "pool": {
+                "type": "bytes",
+                "id": 1,
+                "options": {
+                  "(koinos.btype)": "ADDRESS"
+                }
+              },
+              "next_id": {
+                "type": "uint64",
+                "id": 2,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
+              }
+            }
+          },
+          "lock_arguments": {
+            "fields": {
+              "from": {
+                "type": "bytes",
+                "id": 1,
+                "options": {
+                  "(koinos.btype)": "ADDRESS"
+                }
+              },
+              "token_a": {
+                "type": "bytes",
+                "id": 2,
+                "options": {
+                  "(koinos.btype)": "ADDRESS"
+                }
+              },
+              "token_b": {
+                "type": "bytes",
+                "id": 3,
+                "options": {
+                  "(koinos.btype)": "ADDRESS"
+                }
+              },
+              "shares": {
+                "type": "uint64",
+                "id": 4,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
+              },
+              "unlock_ms": {
+                "type": "uint64",
+                "id": 5,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
+              }
+            }
+          },
+          "lock_object": {
+            "fields": {
+              "id": {
+                "type": "uint64",
+                "id": 1,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
+              },
+              "owner": {
+                "type": "bytes",
+                "id": 2,
+                "options": {
+                  "(koinos.btype)": "ADDRESS"
+                }
+              },
+              "token_a": {
+                "type": "bytes",
+                "id": 3,
+                "options": {
+                  "(koinos.btype)": "ADDRESS"
+                }
+              },
+              "token_b": {
+                "type": "bytes",
+                "id": 4,
+                "options": {
+                  "(koinos.btype)": "ADDRESS"
+                }
+              },
+              "shares": {
+                "type": "uint64",
+                "id": 5,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
+              },
+              "start_ms": {
+                "type": "uint64",
+                "id": 6,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
+              },
+              "unlock_ms": {
+                "type": "uint64",
+                "id": 7,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
+              },
+              "lifetime": {
+                "type": "bool",
+                "id": 8
+              },
+              "withdrawn": {
+                "type": "bool",
+                "id": 9
+              }
+            }
+          },
+          "id_arguments": {
+            "fields": {
+              "id": {
+                "type": "uint64",
+                "id": 1,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
+              }
+            }
+          },
+          "extend_arguments": {
+            "fields": {
+              "id": {
+                "type": "uint64",
+                "id": 1,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
+              },
+              "unlock_ms": {
+                "type": "uint64",
+                "id": 2,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
+              }
+            }
+          },
+          "pair_arguments": {
+            "fields": {
+              "token_a": {
+                "type": "bytes",
+                "id": 1,
+                "options": {
+                  "(koinos.btype)": "ADDRESS"
+                }
+              },
+              "token_b": {
+                "type": "bytes",
+                "id": 2,
+                "options": {
+                  "(koinos.btype)": "ADDRESS"
+                }
+              }
+            }
+          },
+          "pair_total": {
+            "fields": {
+              "shares": {
+                "type": "uint64",
+                "id": 1,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
+              },
+              "locks": {
+                "type": "uint64",
+                "id": 2,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
+              },
+              "lifetime_shares": {
+                "type": "uint64",
+                "id": 3,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
+              }
+            }
+          },
+          "list_arguments": {
+            "fields": {
+              "start": {
+                "type": "uint64",
+                "id": 1,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
+              },
+              "limit": {
+                "type": "uint32",
+                "id": 2
+              }
+            }
+          },
+          "lock_list": {
+            "fields": {
+              "locks": {
+                "rule": "repeated",
+                "type": "lock_object",
+                "id": 1
+              }
+            }
+          },
+          "pool_transfer_shares_arguments": {
+            "fields": {
+              "from": {
+                "type": "bytes",
+                "id": 1,
+                "options": {
+                  "(koinos.btype)": "ADDRESS"
+                }
+              },
+              "to": {
+                "type": "bytes",
+                "id": 2,
+                "options": {
+                  "(koinos.btype)": "ADDRESS"
+                }
+              },
+              "token_a": {
+                "type": "bytes",
+                "id": 3,
+                "options": {
+                  "(koinos.btype)": "ADDRESS"
+                }
+              },
+              "token_b": {
+                "type": "bytes",
+                "id": 4,
+                "options": {
+                  "(koinos.btype)": "ADDRESS"
+                }
+              },
+              "shares": {
+                "type": "uint64",
+                "id": 5,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
+              }
+            }
+          },
+          "pool_shares_arguments": {
+            "fields": {
+              "token_a": {
+                "type": "bytes",
+                "id": 1,
+                "options": {
+                  "(koinos.btype)": "ADDRESS"
+                }
+              },
+              "token_b": {
+                "type": "bytes",
+                "id": 2,
+                "options": {
+                  "(koinos.btype)": "ADDRESS"
+                }
+              },
+              "account": {
+                "type": "bytes",
+                "id": 3,
+                "options": {
+                  "(koinos.btype)": "ADDRESS"
+                }
+              }
+            }
+          }
+        }
+      },
+      "koinos": {
+        "options": {
+          "go_package": "github.com/koinos/koinos-proto-golang/koinos"
+        },
+        "nested": {
+          "bytes_type": {
+            "values": {
+              "BASE64": 0,
+              "BASE58": 1,
+              "HEX": 2,
+              "BLOCK_ID": 3,
+              "TRANSACTION_ID": 4,
+              "CONTRACT_ID": 5,
+              "ADDRESS": 6
+            }
+          },
+          "_btype": {
+            "oneof": [
+              "btype"
+            ]
+          },
+          "btype": {
+            "type": "bytes_type",
+            "id": 50000,
+            "extend": "google.protobuf.FieldOptions",
+            "options": {
+              "proto3_optional": true
+            }
+          },
+          "chain": {
+            "options": {
+              "go_package": "github.com/koinos/koinos-proto-golang/koinos/chain"
+            },
+            "nested": {
+              "authorization_type": {
+                "values": {
+                  "contract_call": 0,
+                  "transaction_application": 1,
+                  "contract_upload": 2
+                }
+              },
+              "call_data": {
+                "fields": {
+                  "contract_id": {
+                    "type": "bytes",
+                    "id": 1,
+                    "options": {
+                      "(btype)": "ADDRESS"
+                    }
+                  },
+                  "entry_point": {
+                    "type": "uint32",
+                    "id": 2
+                  },
+                  "caller": {
+                    "type": "bytes",
+                    "id": 3
+                  },
+                  "data": {
+                    "type": "bytes",
+                    "id": 4
+                  }
+                }
+              },
+              "authorize_arguments": {
+                "oneofs": {
+                  "_call": {
+                    "oneof": [
+                      "call"
+                    ]
+                  }
+                },
+                "fields": {
+                  "type": {
+                    "type": "authorization_type",
+                    "id": 1
+                  },
+                  "call": {
+                    "type": "call_data",
+                    "id": 2,
+                    "options": {
+                      "proto3_optional": true
+                    }
+                  }
+                }
+              },
+              "authorize_result": {
+                "fields": {
+                  "value": {
+                    "type": "bool",
+                    "id": 1
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "events": {
+    "sharelock.lock_event": {
+      "type": "sharelock.lock_object",
+      "argument": "sharelock.lock_object"
+    },
+    "sharelock.unlock_event": {
+      "type": "sharelock.lock_object",
+      "argument": "sharelock.lock_object"
+    },
+    "sharelock.extend_event": {
+      "type": "sharelock.lock_object",
+      "argument": "sharelock.lock_object"
+    }
+  }
+}

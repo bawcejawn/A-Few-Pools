@@ -65,8 +65,10 @@ test('the page only uploads the committed votes build, and checks the file befor
   const good = await fileOf(await deployOps());
   assert.strictEqual((await checkPreparedVotes(good, { ...want, wasmSha256: built })).ok, false, 'other code than the build');
   assert.strictEqual((await checkPreparedVotes(good, { ...want, wasmSha256: undefined })).ok, false, 'no fingerprint given: refused');
-  const f = p.slice(p.indexOf('async function doSendVotes('), p.indexOf('function renderFees()'));
-  assert.ok(f.indexOf('checkPreparedVotes') < f.indexOf('await review(') && f.indexOf('await review(') < f.indexOf('signTransaction'));
+  const f = p.slice(p.indexOf('async function doSendFrozen('), p.indexOf('function renderFees()'));
+  assert.match(p, /const doSendVotes = fileObj => doSendFrozen\('votes', fileObj\);/);
+  assert.match(p, /check: \(t, w\) => window\.AFPPrepared\.checkPreparedVotes\(t, w\)/);
+  assert.ok(f.indexOf('K.check(') < f.indexOf('await review(') && f.indexOf('await review(') < f.indexOf('signTransaction'));
   assert.match(f, /checkSigned\(signed, r\.tx/);
   assert.match(f, /W\.address !== OWNER/);
 });
