@@ -80,7 +80,7 @@ function harness({ view = 'roadmap', votes = '1VotesContractXXXXXXXXXXXXXXXXXXX'
   const calls = [], sent = [], reviews = [];
   let tallies = t || { 'lp-share-move': { up: '3', down: '1' }, 'base-tab': { up: '0', down: '2' } }, mine = {};
   class Contract { constructor(o) { this.id = o.id; this.functions = {
-    get_tallies: async a => { calls.push(['get_tallies', a]); return { result: { tallies: a.ids.map(i => ({ item: i, ...(tallies[i] || {}) })) } }; },
+    get_tallies: async a => { calls.push(['get_tallies', a]); return { result: { tallies: a.ids.map(i => ({ item: i, open: true /* AB-049: the owner opened these */, ...(tallies[i] || {}) })) } }; },
     get_vote: async a => { calls.push(['get_vote', a]); return { result: mine[a.item] ? { value: mine[a.item] } : {} }; },
   }; } }
   const ctx = {
@@ -143,6 +143,32 @@ test('a token-weighted item shows token amounts (even past 2^53 raw); an unknown
   assert.strictEqual(h.sent.length, 1);
   await h.ctx.AFPVotesTest.vote(h.lis[1], 1);
   assert.strictEqual(h.sent.length, 1, 'never votes on an item weighted by an unknown token');
+});
+
+// AB-049: only items the owner opened take votes; weighted totals are labelled advisory
+test('an item the owner has not opened shows no thumbs and is never voted on; a weighted total says advisory', async () => {
+  const KOIN = '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK';
+  const h = harness({ wallet: '1AnnWalletXXXXXXXXXXXXXXXXXXXXXXX', t: {
+    'lp-share-move': { up: '100000000', down: '0', mode: 1, token: KOIN },
+    'base-tab': { up: '0', down: '0', open: false } } });
+  await tick(); await tick();
+  assert.strictEqual(h.lis[1].children.length, 0, 'not open: no thumbs');
+  await h.ctx.AFPVotesTest.vote(h.lis[1], 1);
+  assert.strictEqual(h.sent.length, 0, 'never votes on an item that is not open');
+  assert.match(h.lis[0].children[0].innerHTML, /\(advisory\)/);
+  assert.match(h.lis[0].children[0].innerHTML, /<small class="rmAdv">advisory<\/small>/);
+  await h.ctx.AFPVotesTest.vote(h.lis[0], 1);
+  assert.match(h.reviews[0].intro, /totals are advisory/);
+});
+
+test('the Owner page opens a Roadmap item with set_rule mode 0, owner checked on chain, item id checked, reviewed first', () => {
+  const js = src('js/pools.js'), f = js.slice(js.indexOf('async function doVtOpen('), js.indexOf('async function doSendVotes('));
+  assert.match(f, /\/\^\[a-z0-9-\]\{1,32\}\$\/\.test\(item\)/);
+  assert.match(f, /get_settings\(\)\)\.result \|\| \{\}\)\.owner !== W\.address\) throw/);
+  assert.match(f, /op\(vc, 'set_rule', \{ item, mode: 0 \}\)/);
+  assert.ok(f.indexOf('await review(') < f.indexOf("'set_rule'"));
+  assert.match(idx, /<div id="vtOpen" hidden>[\s\S]*id="vtItem"[\s\S]*id="vtOpenBtn"/);
+  assert.match(js, /\$\('vtOpen'\)\.hidden = !CFG\.votes;/);
 });
 
 test('an item id the contract would refuse is never sent', async () => {

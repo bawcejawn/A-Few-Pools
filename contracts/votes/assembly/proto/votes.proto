@@ -63,6 +63,7 @@ message tally {
   uint32 mode = 5;
   bytes token = 6 [(koinos.btype) = ADDRESS];
   bool locked = 7; // someone has voted on this item at least once: its rule can no longer change
+  bool open = 8;   // the owner opened this item (set_rule): only open items accept votes (AB-049)
 }
 
 message items {
