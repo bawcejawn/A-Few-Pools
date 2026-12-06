@@ -64,6 +64,22 @@ test('cross-chain claim fee: mainnet KOIN only, receiver only, none on test netw
   assert.match(f.feeWords(null), /No A Few Pools fee/);
 });
 
+test('kt escrow signing: Kondor\'s re-encoded operations pass only when the signed id is ours (Koinos Tools PR 113)', async () => {
+  const e = await imp('kt/tools/escrow/src/escrow.js');
+  const { Transaction } = await imp('kt/koilib-global.js');
+  const ESC = '1AtomicxFzn5XbFpSbsW2D1xj4Vo291vE2';
+  const operations = [{ call_contract: { contract_id: ESC, entry_point: 1, args: 'AAE' } }];
+  const built = await Transaction.prepareTransaction({ header: { chain_id: 'EiBZK_GGVP0H_fXVAM3j6EAuz3-B-l3ejxRSewi7qIBfSA==', rc_limit: '1000', nonce: 'KAE=', payer: ANN }, operations: JSON.parse(JSON.stringify(operations)) });
+  const target = { payer: ANN, operations };
+  const kondor = { ...built, operations: [{ call_contract: { args: 'AAE=', entry_point: 1, contract_id: ESC } }], signatures: ['sig'] };
+  const kept = await e.signedAsBuilt(kondor, target, { header: built.header });
+  assert.deepStrictEqual(kept.operations, operations);
+  const other = await Transaction.prepareTransaction({ header: { chain_id: built.header.chain_id, rc_limit: '1000', nonce: 'KAE=', payer: ANN }, operations: [{ call_contract: { contract_id: ESC, entry_point: 2, args: 'AAE' } }] });
+  await assert.rejects(e.signedAsBuilt({ ...other, operations: kondor.operations, signatures: ['sig'] }, target, {}), /operations were changed/);
+  assert.throws(() => e.checkWalletRc('2000', 1000n), /Mana limit/);
+  assert.match(read('kt/tools/escrow/src/escrow.js'), /if \(transaction\.transaction\.id !== wantId\) throw/);
+});
+
 test('board: post arguments are checked for every kind', async () => {
   const b = await imp('js/p2p-board.js');
   assert.deepStrictEqual(b.KIND, { escrow: 1, crossChain: 2, message: 3 });
