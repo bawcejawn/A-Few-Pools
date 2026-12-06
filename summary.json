@@ -3,17 +3,33 @@
  "site": "https://afewpools.com",
  "chain": "koinos",
  "contract": "17JXKTCKbhAemkUnU7414frEXBj2X6DebR",
- "updated": "2026-12-05T20:55:28.309Z",
- "tvl_usd": 2199.37,
+ "updated": "2026-12-06T20:56:45.870Z",
+ "tvl_usd": 2813.86,
  "prices_usd": {
   "vUSDT": 1,
   "vUSDC": 1,
-  "KOIN": 0.01536023,
-  "vETH": 1948.54689849,
-  "UP": 0.00001071,
+  "KOIN": 0.01540985,
+  "vETH": 1726.45118273,
+  "UP": 0.00001076,
   "RLE": 0.00000143
  },
  "pools": [
+  {
+   "pair": "vETH/KOIN",
+   "token_a": {
+    "symbol": "vETH",
+    "id": "1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG",
+    "amount": "0.19601438"
+   },
+   "token_b": {
+    "symbol": "KOIN",
+    "id": "19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK",
+    "amount": "21960.57619216"
+   },
+   "fee_percent": 3,
+   "usd": 676.82,
+   "priced": "both"
+  },
   {
    "pair": "KOIN/vUSDC",
    "token_a": {
@@ -27,23 +43,7 @@
     "amount": "210.53850324"
    },
    "fee_percent": 3,
-   "usd": 419.66,
-   "priced": "both"
-  },
-  {
-   "pair": "vETH/KOIN",
-   "token_a": {
-    "symbol": "vETH",
-    "id": "1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG",
-    "amount": "0.10359654"
-   },
-   "token_b": {
-    "symbol": "KOIN",
-    "id": "19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK",
-    "amount": "13141.90502003"
-   },
-   "fee_percent": 3,
-   "usd": 403.73,
+   "usd": 420.34,
    "priced": "both"
   },
   {
@@ -67,31 +67,15 @@
    "token_a": {
     "symbol": "vUSDT",
     "id": "12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh",
-    "amount": "182.77708004"
+    "amount": "183.41871161"
    },
    "token_b": {
     "symbol": "KOIN",
     "id": "19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK",
-    "amount": "11991.33271683"
+    "amount": "11950.51701642"
    },
    "fee_percent": 3,
-   "usd": 366.97,
-   "priced": "both"
-  },
-  {
-   "pair": "UP/KOIN",
-   "token_a": {
-    "symbol": "UP",
-    "id": "17t977jJZ7DYKPQsjqtStbpvmde1DditXW",
-    "amount": "9351153.08631729"
-   },
-   "token_b": {
-    "symbol": "KOIN",
-    "id": "19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK",
-    "amount": "6519.97501007"
-   },
-   "fee_percent": 3,
-   "usd": 200.3,
+   "usd": 367.57,
    "priced": "both"
   },
   {
@@ -99,15 +83,15 @@
    "token_a": {
     "symbol": "vETH",
     "id": "1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG",
-    "amount": "0.04299458"
+    "amount": "0.09656729"
    },
    "token_b": {
     "symbol": "vUSDC",
     "id": "1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj",
-    "amount": "81.00800386"
+    "amount": "167.81166655"
    },
    "fee_percent": 1,
-   "usd": 164.78,
+   "usd": 334.53,
    "priced": "both"
   },
   {
@@ -115,15 +99,31 @@
    "token_a": {
     "symbol": "vETH",
     "id": "1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG",
-    "amount": "0.04053117"
+    "amount": "0.09298424"
    },
    "token_b": {
     "symbol": "vUSDT",
     "id": "12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh",
-    "amount": "75.2329999"
+    "amount": "163.15614208"
    },
    "fee_percent": 1,
-   "usd": 154.21,
+   "usd": 323.69,
+   "priced": "both"
+  },
+  {
+   "pair": "UP/KOIN",
+   "token_a": {
+    "symbol": "UP",
+    "id": "17t977jJZ7DYKPQsjqtStbpvmde1DditXW",
+    "amount": "9346299.8304621"
+   },
+   "token_b": {
+    "symbol": "KOIN",
+    "id": "19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK",
+    "amount": "6523.45489425"
+   },
+   "fee_percent": 3,
+   "usd": 201.05,
    "priced": "both"
   },
   {
@@ -131,15 +131,15 @@
    "token_a": {
     "symbol": "UP",
     "id": "17t977jJZ7DYKPQsjqtStbpvmde1DditXW",
-    "amount": "4112343.58368826"
+    "amount": "4100756.16162808"
    },
    "token_b": {
     "symbol": "RLE",
     "id": "1Ee4FLRyLWEhmhGZzwiRe82yXtJmq5J7yJ",
-    "amount": "30768294.52785306"
+    "amount": "30856026.82648679"
    },
    "fee_percent": 1,
-   "usd": 88.08,
+   "usd": 88.21,
    "priced": "both"
   },
   {
