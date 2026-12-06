@@ -9,6 +9,8 @@ window.POOLS_CONFIG = {
   feeTo: '17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ',
   // Baskets contract (contracts/baskets): saved and sponsored Baskets. Uploaded and confirmed 2026-12-04 (code 5121b684...f8cc73)
   baskets: '175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch',
+  // Roadmap votes contract (contracts/votes). Set up and confirmed 2026-12-06 (code 129ef5a9...9c2f, all three flags on)
+  votes: '13MaPxYJYkmbjthL9X9JCmXfjS5Gi1yr24',
   // Escrow swap (escrow.html) and Cross-chain swap (cross-chain.html), code from Koinos Tools (MIT, kt/LICENSE).
   // Each address is filled in a reviewed pull request after Carl uploads that contract (docs/p2p-swaps.md). Empty = not live.
   escrow: '', // the Koinos Tools escrow contract on mainnet (no owner, no fee, code can never change)

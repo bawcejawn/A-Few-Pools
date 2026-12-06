@@ -487,7 +487,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
   <p>Plans can change, so this list is not a promise or a date.</p>
   <p class="rmVoteHow" id="rmVoteHow" hidden>Want it or not? Tap the thumb up or down on an item. One vote per wallet, and you can change it or take it back. It uses a little mana; no fee and no tokens move.</p>
   <ul class="rmNext">
-    <li data-item="lp-share-move"><span class="rmTag plan">Planned</span><div><b>Move your pool shares to another wallet</b>Coming with the next version of our pool contract, so you can move your liquidity to a new wallet without taking it out first.</div></li>
+    <li data-item="p2p-swaps"><span class="rmTag plan">Planned</span><div><b>Person-to-person swaps and cross-chain swaps</b>Post an offer to trade tokens with another person, held safely by a contract until both sides are done, including trades between Koinos and other chains. Not live yet: it turns on only after its contract is checked and live and the Terms say what it costs.</div></li>
     <li data-item="more-listings"><span class="rmTag plan">Planned</span><div><b>Find us on more sites</b>We are now listed on KoinosScan. Next: more Koinos explorers, wallet app lists and price-tracking sites, so more people can find our pools.</div></li>
   </ul>
 </div></div>
@@ -510,10 +510,14 @@ input[type=range]{width:100%;accent-color:var(--up)}
 
   <h3>Liquidity pools</h3>
   <ul class="rmDone">
-    <li><b>Our own pool contract</b>, now on version 3. The pool's own key can no longer move the tokens in it.</li>
+    <li><b>Our own pool contract</b>, now on version 4. The pool's own key can no longer move the tokens in it.</li>
+    <li><b>Move your pool shares to another wallet</b> without taking your liquidity out first.</li>
+    <li><b>Launch a pair:</b> start a new pool for a checked token against KOIN or an official token. Smaller first deposits must be locked for a set time, and big ones need no lock.</li>
+    <li><b>Liquidity locks:</b> lock pool shares in a lock contract that has no owner, so nobody can change it or open a lock early. Anyone can see how long a lock lasts.</li>
     <li><b>Add liquidity</b> with both tokens, from either side, or with just one token.</li>
     <li><b>Take liquidity out into one token</b> in a single step.</li>
-    <li><b>Pools table</b> with 24-hour volume, sorting, and your positions compared with just holding.</li>
+    <li><b>Pools table</b> with 24-hour volume, sorting, and your positions compared with just holding. It shows the top pools first, with search, and marks launched and verified pools.</li>
+    <li><b>Add-liquidity links:</b> a link can open the add-liquidity page for a pool, so guides and other sites can send you straight there.</li>
     <li><b>Check any address:</b> see any wallet's liquidity in our pools, no wallet needed.</li>
   </ul>
 
@@ -523,6 +527,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
     <li><b>Baskets:</b> ready-made mixes of tokens on their own page. Find one, buy it in one go, save your own to your wallet, or sponsor one for everyone to see.</li>
     <li><b>How each Basket has done:</b> every Basket shows its last 7 and 30 days with a small chart, compared with holding KOIN, another token, or in US dollars. Past results are not a promise of future ones.</li>
     <li><b>My Baskets:</b> a Basket you buy stays on the Baskets page as yours, with what it is worth now and your gain or loss on each token, kept in your browser.</li>
+    <li><b>Baskets contract upgraded</b> after our latest security review, with the fixes live.</li>
     <li><b>Sweep dust:</b> sell small leftover balances into one token, with a clear total before you sign.</li>
     <li><b>VHP chart:</b> see when buying VHP costs less than burning KOIN, and buy it in one tap.</li>
   </ul>
@@ -533,6 +538,9 @@ input[type=range]{width:100%;accent-color:var(--up)}
     <li><b>Holders, Tokens and Explorer:</b> who holds each token, the official token list, and any address's balances and history.</li>
     <li><b>Learn:</b> short, plain answers about KOIN, mana, VHP and pools.</li>
     <li><b>Bot page:</b> the live status of our trading bot, which keeps prices in line between pools.</li>
+    <li><b>KoinCity stakes:</b> see your KoinCity stakes and rewards, and claim them.</li>
+    <li><b>Roadmap votes:</b> vote thumbs up or down on what we build next, from your wallet. Votes are a guide for us, not a binding decision.</li>
+    <li><b>Free tools for builders:</b> our voting contract, KoinCity stakes view and liquidity positions code are open for anyone to reuse under the MIT license.</li>
   </ul>
 
   <h3>Safety</h3>
@@ -618,7 +626,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/abi.js?v=202611301000"></script>
 <script src="js/poolabi.js?v=202612051700"></script>
 <script src="js/loopcore.js?v=202611301000"></script>
-<script src="js/pools-config.js?v=202612060714"></script>
+<script src="js/pools-config.js?v=202612060758"></script>
 <script src="js/terms-gate.js?v=202612041905"></script>
 <script src="js/rpc-failover.js?v=202612021930"></script>
 <script src="js/pool-discovery.js?v=202612030500"></script>
