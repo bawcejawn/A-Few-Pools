@@ -9,6 +9,8 @@ window.POOLS_CONFIG = {
   feeTo: '17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ',
   // Baskets contract (contracts/baskets): saved and sponsored Baskets. Uploaded and confirmed 2026-12-04 (code 5121b684...f8cc73)
   baskets: '175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch',
+  // Roadmap votes contract (contracts/votes). Set up and confirmed 2026-12-06 (code 129ef5a9...9c2f, all three flags on)
+  votes: '13MaPxYJYkmbjthL9X9JCmXfjS5Gi1yr24',
   owner: '1AWBxG97KSXZmeYKRTX8LnCRY9g3R8wjSU', // owner/admin wallet; shown as the pool operator; the contract itself decides who the owner is
   explorer: 'https://koinosscan.com/tx/',
   // WalletConnect (Reown) project for phone wallets. Not a secret: it ships in every page that uses WalletConnect.
