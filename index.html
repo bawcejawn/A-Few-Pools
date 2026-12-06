@@ -320,6 +320,12 @@ input[type=range]{width:100%;accent-color:var(--up)}
         <button class="btn wide" id="vtSend" type="button">Send prepared Roadmap votes setup</button>
         <input type="file" id="vtFile" accept=".json,application/json" hidden>
         </div>
+        <div id="slSetup">
+          <h3 class="sub">Liquidity lock contract (one time, after the pool v4 upgrade)</h3>
+        <p class="status" style="margin:0 0 6px">Claude gives you a file made by contracts/sharelock/deploy.js (sharelock-deploy-tx.json). This button checks it, your owner wallet signs it in Kondor and pays its mana, and the page sends it. The lock contract has no owner and can never be changed.</p>
+        <button class="btn wide" id="slSend" type="button">Send prepared liquidity lock setup</button>
+        <input type="file" id="slFile" accept=".json,application/json" hidden>
+        </div>
         <div id="vtOpen" hidden>
           <h3 class="sub">Roadmap votes: open an item</h3>
           <p class="status" style="margin:0 0 6px">Only items you open take votes (one wallet, one vote). Type the item id exactly as on the Roadmap (a-z, 0-9 and -), for example base-tab.</p>
@@ -587,12 +593,13 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/terms-gate.js?v=202612041905"></script>
 <script src="js/rpc-failover.js?v=202612021930"></script>
 <script src="js/pool-discovery.js?v=202612030500"></script>
-<script src="js/prepared-upload.js?v=202612052010"></script>
+<script src="js/prepared-upload.js?v=202612060559"></script>
 <script src="js/basketsabi.js?v=202612051456"></script>
 <script src="js/votesabi.js?v=202612051800"></script>
+<script src="js/sharelockabi.js?v=202612060559"></script>
 <script src="js/koinprice.js?v=202612051546"></script>
 <script src="js/mana-msg.js?v=202612042216"></script>
-<script src="js/pools.js?v=202612060100"></script>
+<script src="js/pools.js?v=202612060559"></script>
 <script src="js/token-safety.js?v=202612052110"></script>
 <script src="js/swap.js?v=202612051500"></script>
 <script src="js/basket-perf.js?v=202612050541"></script>
