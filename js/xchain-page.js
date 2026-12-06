@@ -1,6 +1,6 @@
 // Cross-chain swap page (cross-chain.html). Adapted from Koinos Tools' cross-chain swap page
 // (github.com/bawcejawn/Koinos-Tools, site/cross-chain-swap/app.js at commit 8c86a5d, MIT licence: see kt/LICENSE).
-// A Few Pools changes: the 0.3% fee in the receiver's Koinos claim on mainnet (js/p2p-fee.js), the offer board
+// A Few Pools changes: the 0.15% fee (at most $15) in the receiver's Koinos claim on mainnet (js/p2p-fee.js), the offer board
 // (js/p2p-board.js: list an offer for 1 vUSDT; free board messages carry the offer and reply links), no deploy
 // section (contracts are put on chains from the Koinos Tools page), and the mainnet switch and contracts from
 // js/pools-config.js. Builds each step here; the person's own wallets sign (Kondor for Koinos, MetaMask or
@@ -23,8 +23,8 @@ import {
   backupFileName, checkAddressFor, checkMakerLock, checkOffer, checkTokenFor, decodeBackup, decodeOffer, encodeBackup, encodeOffer, hashOf, knownToken,
   makerDeadlineFrom, newSecret, planActions, sameTerms, secretFromTakerLock, secretMayBePublic, takerDeadline, timeLeft,
 } from '../kt/tools/cross-chain-swap/src/swap.js';
-import { claimFee, feeWallet, feeWords } from './p2p-fee.js';
-import { KIND, boardAddress, feeOperation, myListings, openListings, postArgs, readBoard, sendBoardAction } from './p2p-board.js';
+import { claimFees, feeWallet, feeWords } from './p2p-fee.js';
+import { KIND, boardAddress, feeOperation, myListings, openListings, postArgs, readBoard, readFeePrices, sendBoardAction } from './p2p-board.js';
 
 // Terms of Use (js/terms-gate.js, same as the Pools page): agree on every wallet connect, and before a send if this
 // browser has not agreed to the current version yet. A missing gate counts as "not agreed".
@@ -267,8 +267,8 @@ async function claim(chain, contract, id, secret, secretPublic, onStep, offer) {
   await termsAgreed('beforeSend');
   if (chain.kind === 'koinos') {
     const payer = koinosWallet();
-    // A Few Pools fee (mainnet): 0.3% of the KOIN claimed, from the receiver, in the claim transaction itself
-    const fee = isMainnet(chain) ? claimFee(await readKoinosLock({ provider: kProvider(chain.rpc), address: contract, id }), payer, feeWallet(), chain.network) : null;
+    // A Few Pools fee (mainnet): 0.15% of the KOIN claimed (at most $15), from the receiver, in the claim transaction itself
+    const fee = isMainnet(chain) ? claimFees(await readKoinosLock({ provider: kProvider(chain.rpc), address: contract, id }), payer, feeWallet(), chain.network, await readFeePrices(kProvider(chain.rpc))) : [];
     return claimSwap({ chain, contract, id, secret, secretPublic, offer, onStep, provider: kProvider(chain.rpc), nodeUrl: chain.rpc, signer: window.kondor.getSigner(payer), koinos, extraOperations: await feeOperation(fee) });
   }
   return claimSwap({ chain, contract, id, secret, secretPublic, offer, onStep, url: chain.rpc, wallet: window.ethereum, from: evmWallet() });
