@@ -124,3 +124,41 @@ test('the bot copy matches the site rules (code list, verified list, read ABI) a
     assert.strictEqual(LAUNCH.botOk(info), site.botOk, JSON.stringify({ v, uploadFlag }));
   }
 });
+
+test('the loop scan feeds your own pools\' tokens to the code scan (and a failing pool list does not stop the scan)', async () => {
+  for (const [what, own, joins] of [['found', async () => [['koin', NEW], [UP, 'koin']], true], ['list fails', async () => { throw new Error('history node down'); }, false]]) {
+    const { bot } = loopBot();
+    bot._fetchPairs = async () => [];                      // KoinDX has no pool for the new token
+    bot._fetchListed = async () => new Set(['koin', ADDR.KOIN, UP]);
+    bot.ownPairs = own;
+    await bot.loopFind(0);
+    assert.ok(bot.scan, what + ': the scan finished');
+    assert.strictEqual(bot.scan.codeOk.has(NEW), joins, what);
+  }
+});
+
+test('owner-verified tokens are not trusted blindly: they go through the code scan like any other', () => {
+  // the list is empty today; an entry only counts while the token runs exactly the code Carl checked
+  assert.strictEqual(LAUNCH.OWNER_VERIFIED.length, 0);
+  assert.strictEqual(LAUNCH.verifiedCode(NEW, TPL), false);
+  assert.ok(!/OWNER_VERIFIED|verifiedCode/.test(require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'bot.js'), 'utf8').split('async tokenCodeOk')[0].split('loopStarts')[1] || ''));
+});
+
+test('the trimmed read ABI keeps the field numbers of the template (tools/token-launch/contract/launch-token.proto)', () => {
+  // copied from the template's proto: buy_tax_bps = 5, sell_tax_bps = 6, code_locked = 8, template = 10, decimals = 3
+  const f = LAUNCH.READ_ABI.koilib_types.nested.token.nested.token_settings.fields;
+  assert.deepStrictEqual([f.decimals.id, f.buy_tax_bps.id, f.sell_tax_bps.id, f.code_locked.id, f.template.id], [3, 5, 6, 8, 10]);
+  assert.deepStrictEqual([f.buy_tax_bps.type, f.sell_tax_bps.type, f.code_locked.type, f.template.type], ['uint32', 'uint32', 'bool', 'string']);
+});
+
+test('a decode round trip with koilib: tax and lock read back exactly (zero stays zero, not missing)', async () => {
+  const { Serializer } = require('koilib');
+  const ser = new Serializer(LAUNCH.READ_ABI.koilib_types, { defaultTypeName: 'token.token_settings' });
+  for (const s of [{ ...goodSettings(), initial_supply: '1000' }, { ...goodSettings(), sell_tax_bps: 250, code_locked: false }]) {
+    const bytes = await ser.serialize(s);
+    const back = await ser.deserialize(bytes);
+    // proto3 leaves zero and false off the wire: botOk reads a missing tax as 0 and a missing code_locked as NOT locked
+    assert.deepStrictEqual([Number(back.buy_tax_bps || 0), Number(back.sell_tax_bps || 0), back.code_locked === true, back.template, back.decimals], [s.buy_tax_bps, s.sell_tax_bps, s.code_locked, s.template, s.decimals]);
+    assert.strictEqual(LAUNCH.botOk({ hash: TPL, uploadFlag: true, settings: back }), s.code_locked === true && !s.sell_tax_bps);
+  }
+});

@@ -273,10 +273,11 @@ class Bot {
   // one code check: the checked KoinCity template, or a locked zero-tax Koinos Tools launch token (read on chain now).
   // A failed read throws (the caller decides: retry later, or no trade).
   async tokenCodeOk(id) {
-    const h = await this.chain.codeHash(id);
-    if (KNOWN_CODE.includes(h)) return true;
-    if (!LAUNCH.TEMPLATE_CODE.includes(h) || typeof this.chain.launchInfo !== 'function') return false;
-    return LAUNCH.botOk(await this.chain.launchInfo(id));
+    // one metadata read (plus the settings read for launch-template code only)
+    const info = typeof this.chain.launchInfo === 'function' ? await this.chain.launchInfo(id) : { hash: await this.chain.codeHash(id) };
+    const h = String((info && info.hash) || '');
+    if (KNOWN_CODE.includes(h) || LAUNCH.verifiedCode(id, h)) return true;
+    return LAUNCH.TEMPLATE_CODE.includes(h) && LAUNCH.botOk(info);
   }
   // the code scan, at each loop scan: every token in a usable pool that is not otherwise known (listed, your own
   // pools' tokens, allowTokens) is read before it can join; a passed token is read again every CODE_RECHECK_MS.
@@ -288,10 +289,11 @@ class Bot {
   async codeTokensOk(koindx, isKnown, extraIds = []) {
     const ok = new Set();
     if ((this.cfg.loops || {}).codeTokens === false) return ok;
-    if (this.live && !this.guardOn) { this.logEvery('codeguard', 3600e3, 'code scan: KoinCity-template tokens stay out of live loops until the Bot Guard is on'); return ok; }
+    if (this.live && !this.guardOn) { this.logEvery('codeguard', 3600e3, 'code scan: code-checked tokens (KoinCity template, launch template) stay out of live loops until the Bot Guard is on'); return ok; }
     const seen = this.codeSeen = this.codeSeen || new Map(); // id -> { ok, at }
     const minUsd = (this.cfg.loops || {}).minPoolUsd ?? 0;
-    const ids = [...new Set([...(koindx || []).filter(p => !(p.usd < minUsd)).flatMap(p => [p.t0, p.t1]), ...(extraIds || [])])].filter(id => id && !isKnown(id));
+    // your own pools' tokens first, so many unknown KoinDX tokens can't push them past CODE_SCAN_MAX
+    const ids = [...new Set([...(extraIds || []), ...(koindx || []).filter(p => !(p.usd < minUsd)).flatMap(p => [p.t0, p.t1])])].filter(id => id && !isKnown(id));
     const due = ids.filter(id => { const s = seen.get(id); return !s || Date.now() - s.at >= CODE_RECHECK_MS; }).slice(0, CODE_SCAN_MAX);
     const joined = [];
     for (let i = 0; i < due.length; i += 4) {
@@ -583,12 +585,12 @@ class Bot {
       if (due) {
         this.lastLoopScan = Date.now();
         // KoinDX unreachable: no fresh peg check, so cross-peg loops stop until the next good scan (fail closed)
-        let got; try { got = await Promise.all([fetchPairs(), fetchListed()]); } catch (e) { if (this.scan) this.scan.peg = new Map(); throw e; }
+        let got; try { got = await Promise.all([(this._fetchPairs || fetchPairs)(), (this._fetchListed || fetchListed)()]); } catch (e) { if (this.scan) this.scan.peg = new Map(); throw e; }
         const [koindx, listed] = got;
         const ownT = new Set((this.cfg.ownPools && this.cfg.ownPools.pairs || []).flat().flatMap(t => (t === 'koin' || t === ADDR.KOIN ? ['koin', ADDR.KOIN] : [t])));
         // tokens of pools found on chain (pairs the owner created, launched pairs too) get the same code scan
         let found = []; try { found = (await this.ownPairs()).flat().filter(t => t !== 'koin' && t !== ADDR.KOIN); } catch (e) {}
-        const codeOk = await this.codeTokensOk(koindx, id => listed.has(id) || ownT.has(id) || (c.allowTokens || []).includes(id) || LAUNCH.ownerVerifiedIds().includes(id) || id === 'koin' || id === ADDR.KOIN, found);
+        const codeOk = await this.codeTokensOk(koindx, id => listed.has(id) || ownT.has(id) || (c.allowTokens || []).includes(id) || id === 'koin' || id === ADDR.KOIN, found);
         this.scan = { koindx, listed, peg: this.pegEquiv(koindx), codeOk };
         this.cycles = null;
       }
@@ -605,7 +607,7 @@ class Bot {
     // once the Bot Guard is on the bot's address (it blocks any contract but the router/our pool from moving funds).
     const unlistedOk = this.unlistedAllowed();
     const codeOk = this.scan.codeOk || new Set();
-    const known = id => listed.has(id) || ownTokens.has(id) || (c.allowTokens || []).includes(id) || LAUNCH.ownerVerifiedIds().includes(id) || codeOk.has(id);
+    const known = id => listed.has(id) || ownTokens.has(id) || (c.allowTokens || []).includes(id) || codeOk.has(id);
     const allow = id => unlistedOk || known(id);
     if (!this.cycles) {
       // fast: loops within 0.5% of paying by the (slightly stale) API numbers; slow: only ones that pay now
