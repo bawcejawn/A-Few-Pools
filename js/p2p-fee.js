@@ -1,16 +1,25 @@
-// A Few Pools fee for the Escrow swap and the Cross-chain swap (Carl, 2026-12-06): 0.3% of a trade that
-// succeeds, sent to the fee wallet in the SAME transaction as the take (escrow) or the claim (cross-chain), so it is
-// paid only when the trade happens. Pure functions only (no wallet, no network): the pages build the transfer.
+// A Few Pools fee for the Escrow swap and the Cross-chain swap (Carl, 2026-12-06 16:24 UTC, replacing the earlier
+// 0.3%): 0.15% charged to EACH side of a swap, at most $30 in total per swap. It is sent to the fee wallet in the
+// SAME transaction as the take (escrow) or the claim (cross-chain), so it is paid only when the trade happens.
+// Every user also pays their own network fees (Mana, or gas on other chains): A Few Pools never covers them.
+// Pure functions only (no wallet, no network): the pages read prices and build the transfers.
 //
-// Which token pays (the same six tokens as the swap aggregator fee). The Terms of Use must name these fees before
-// mainnet is switched on in js/pools-config.js (a test in tests/site/p2p-swaps.test.js enforces it):
-//  - Escrow take: 0.3% of the token the taker RECEIVES, if it is one of the six; otherwise 0.3% of the token the
-//    taker PAYS, if that is one of the six; otherwise no fee (junk for junk). The taker signs and pays it.
-//  - Cross-chain claim on Koinos: 0.3% of the KOIN the receiver claims (mainnet allows KOIN only). The receiver
-//    signs the claim, so only the receiver's own claim carries the fee; the page claims only from the receiver.
-// Amounts are in the token's smallest units (bigint); the fee rounds down, and a fee that rounds to 0 is skipped.
+// Which tokens pay (the same six tokens as the swap aggregator fee, all with 8 decimals). The Terms of Use must name
+// these fees before mainnet is switched on in js/pools-config.js (a test in tests/site/p2p-swaps.test.js enforces it):
+//  - Escrow take (Carl chose 2026-12-06 16:27 UTC: the taker's transaction carries both halves): 0.15% of the
+//    tokens the taker receives AND 0.15% of the tokens the taker pays, each if it is one of the six. When only one
+//    side is one of the six, that side carries both halves (0.3% of it). Junk for junk: no fee.
+//  - Cross-chain claim on Koinos: 0.15% of the KOIN the receiver claims, at most $15 (the Koinos side's half of the
+//    $30). The other chain's side is not charged yet (it needs a fee address on that chain).
+//  - The $30 cap: each fee is valued in dollars (vUSDT and vUSDC = $1, KOIN at the site's KOIN price, VHP at the
+//    KOIN price, vETH and UP at the price the deal itself implies against a priced side). When the total is over
+//    the cap, every part shrinks by the same ratio. A part whose dollar value can't be worked out is not charged
+//    (never more than the cap, never a refused trade because a price could not be read).
+// Amounts are in the token's smallest units (bigint); fees round down, and a fee that rounds to 0 is skipped.
 
-export const FEE_BPS = 30n; // 0.3%
+export const SIDE_BPS = 15n; // 0.15% per side
+export const CAP_USD = 30; // per swap, all fees together
+export const CLAIM_CAP_USD = 15; // cross-chain: the Koinos side's half of the cap
 export const FEE_TOKENS = Object.freeze({
   '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK': 'KOIN',
   '12Y5vW6gk8GceH53YfRkRre2Rrcsgw7Naq': 'VHP',
@@ -20,12 +29,15 @@ export const FEE_TOKENS = Object.freeze({
   '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj': 'vUSDC',
 });
 export const KOIN = '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK';
+const UNIT = 100000000n; // all six fee tokens have 8 decimals
+const MICRO = 1000000n; // dollars are counted in millionths
 const ADDRESS = /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/;
 
-export function feeOf(amount) {
+/** bps of an amount, rounded down; 0 for nothing or a negative amount. */
+export function feeOf(amount, bps = SIDE_BPS) {
   const a = BigInt(amount);
   if (a <= 0n) return 0n;
-  return (a * FEE_BPS) / 10000n;
+  return (a * BigInt(bps)) / 10000n;
 }
 
 /** The fee wallet from the site config; throws if it is missing or not an address (never send a fee nowhere). */
@@ -35,36 +47,96 @@ export function feeWallet(config = globalThis.POOLS_CONFIG) {
   return to;
 }
 
-/** Escrow take: { token, amount, from, to, side: 'receive' | 'pay' } or null (no fee). deal from readDeal(). */
-export function escrowTakeFee(deal, taker, to) {
-  if (!deal || !ADDRESS.test(String(taker || ''))) return null;
-  const pick = (token, amount, side) => {
-    const fee = feeOf(amount);
-    return fee > 0n ? { token, amount: fee, from: taker, to, side, symbol: FEE_TOKENS[token] } : null;
-  };
-  if (FEE_TOKENS[deal.giveToken]) return pick(deal.giveToken, deal.giveAmount, 'receive');
-  if (FEE_TOKENS[deal.getToken]) return pick(deal.getToken, deal.getAmount, 'pay');
-  return null;
+const toMicro = (usd) => (Number.isFinite(usd) && usd > 0 ? BigInt(Math.round(usd * 1e6)) : 0n);
+
+/**
+ * Dollars per whole token, in millionths; 0n = unknown. prices: { koinUsd, ethUsd, koinPer: { [token]: KOIN per
+ * token } } (from KoinPrice.read() and KoinPrice.koinRates(), see pricesFrom()).
+ */
+export function usdMicro(token, prices = {}) {
+  const sym = FEE_TOKENS[token];
+  const koinUsd = Number(prices.koinUsd);
+  if (sym === 'vUSDT' || sym === 'vUSDC') return MICRO;
+  if (sym === 'KOIN') return toMicro(koinUsd);
+  if (sym === 'vETH') return toMicro(Number(prices.ethUsd));
+  const per = Number(prices.koinPer?.[token]);
+  if (sym === 'UP') return toMicro(per * koinUsd);
+  if (sym === 'VHP') return toMicro((per > 0 && per < 1 ? per : 1) * koinUsd); // VHP is worth at most 1 KOIN
+  return 0n;
 }
 
 /**
- * Cross-chain claim on Koinos mainnet: { token: KOIN, amount, from, to } or null. lock from readKoinosLock();
- * claimer: the wallet that signs the claim. Throws when someone other than the receiver would claim on mainnet
- * (the fee is paid from the KOIN just received, so only the receiver can carry it).
+ * The prices the fee needs, from window.KoinPrice (js/koinprice.js): kp = KoinPrice.read(), rates =
+ * KoinPrice.koinRates(). A thin KOIN price (little money in the pools) counts as unknown, so it can't inflate a fee.
  */
-export function claimFee(lock, claimer, to, network) {
-  if (network !== 'mainnet') return null; // test networks: practice, no fee
-  if (!lock || lock.token !== KOIN) throw new Error('Only KOIN locks can be claimed here on Koinos mainnet. Nothing was sent.');
-  if (lock.receiver !== claimer) throw new Error('On A Few Pools only the receiver of a lock claims it (the 0.3% fee comes out of what it receives). Connect the receiving wallet. Nothing was sent.');
-  const fee = feeOf(lock.amount);
-  return fee > 0n ? { token: KOIN, amount: fee, from: claimer, to, symbol: 'KOIN' } : null;
+export function pricesFrom(kp, rates = {}) {
+  if (!kp || !(kp.price > 0) || kp.thin) return {};
+  const koinPer = {};
+  for (const [id, r] of Object.entries(rates || {})) if (r && r.koin > 0 && 2 * r.koinSide * kp.price >= 100) koinPer[id] = r.koin;
+  return { koinUsd: kp.price, ethUsd: kp.ethUsd > 0 ? kp.ethUsd : 0, koinPer };
 }
 
-/** Plain words for a fee, e.g. "0.3% fee: 0.03 KOIN to A Few Pools". */
-export function feeWords(fee, decimals = 8) {
-  if (!fee) return 'No A Few Pools fee on this trade.';
-  const d = BigInt(10) ** BigInt(decimals);
-  const whole = fee.amount / d;
-  const frac = (fee.amount % d).toString().padStart(Number(decimals), '0').replace(/0+$/, '');
-  return `0.3% fee: ${whole}${frac ? `.${frac}` : ''} ${fee.symbol || 'tokens'} to A Few Pools, in the same transaction (only if it goes through).`;
+// Shrinks the parts so their dollar total is at most capMicro. Parts with no known value are dropped.
+function capped(parts, capMicro) {
+  const valued = parts.filter((p) => p.amount > 0n && p.priceMicro > 0n);
+  const usd = (p) => (p.amount * p.priceMicro) / UNIT;
+  const total = valued.reduce((s, p) => s + usd(p), 0n);
+  if (total <= capMicro) return valued;
+  return valued.map((p) => ({ ...p, amount: (p.amount * capMicro) / total })).filter((p) => p.amount > 0n);
+}
+
+/**
+ * Escrow take: an array of 0 to 2 fees { token, amount, from, to, side: 'receive' | 'pay', symbol, usdMicro }, all
+ * sent by the taker in the take transaction. deal from readDeal(); prices: { koinUsd }.
+ */
+export function escrowTakeFees(deal, taker, to, prices = {}) {
+  if (!deal || !ADDRESS.test(String(taker || ''))) return [];
+  const sides = [
+    { token: deal.giveToken, amount: BigInt(deal.giveAmount), side: 'receive' },
+    { token: deal.getToken, amount: BigInt(deal.getAmount), side: 'pay' },
+  ];
+  const paying = sides.filter((s) => FEE_TOKENS[s.token] && s.amount > 0n);
+  if (!paying.length) return [];
+  // dollar prices: read ones first, then what the deal implies against the other side
+  for (const s of sides) s.priceMicro = FEE_TOKENS[s.token] ? usdMicro(s.token, prices) : 0n;
+  const [a, b] = sides;
+  if (!a.priceMicro && b.priceMicro && a.amount > 0n && FEE_TOKENS[a.token]) a.priceMicro = (b.priceMicro * b.amount) / a.amount;
+  if (!b.priceMicro && a.priceMicro && b.amount > 0n && FEE_TOKENS[b.token]) b.priceMicro = (a.priceMicro * a.amount) / b.amount;
+  const bps = paying.length === 2 ? SIDE_BPS : 2n * SIDE_BPS; // one side carries both halves
+  const parts = paying.map((s) => ({ token: s.token, amount: feeOf(s.amount, bps), side: s.side, priceMicro: s.priceMicro }));
+  return capped(parts, BigInt(CAP_USD) * MICRO).map((p) => ({
+    token: p.token, amount: p.amount, from: taker, to, side: p.side, symbol: FEE_TOKENS[p.token], usdMicro: (p.amount * p.priceMicro) / UNIT,
+  }));
+}
+
+/**
+ * Cross-chain claim on Koinos mainnet: [{ token: KOIN, amount, from, to, symbol, usdMicro }] or []. lock from
+ * readKoinosLock(); claimer: the wallet that signs the claim. Throws when someone other than the receiver would claim
+ * on mainnet (the fee is paid from the KOIN just received, so only the receiver can carry it).
+ */
+export function claimFees(lock, claimer, to, network, prices = {}) {
+  if (network !== 'mainnet') return []; // test networks: practice, no fee
+  if (!lock || lock.token !== KOIN) throw new Error('Only KOIN locks can be claimed here on Koinos mainnet. Nothing was sent.');
+  if (lock.receiver !== claimer) throw new Error('On A Few Pools only the receiver of a lock claims it (the 0.15% fee comes out of what it receives). Connect the receiving wallet. Nothing was sent.');
+  const parts = [{ token: KOIN, amount: feeOf(lock.amount), priceMicro: usdMicro(KOIN, prices) }];
+  return capped(parts, BigInt(CLAIM_CAP_USD) * MICRO).map((p) => ({
+    token: KOIN, amount: p.amount, from: claimer, to, symbol: 'KOIN', usdMicro: (p.amount * p.priceMicro) / UNIT,
+  }));
+}
+
+const amountText = (amount) => {
+  const whole = amount / UNIT;
+  const frac = (amount % UNIT).toString().padStart(8, '0').replace(/0+$/, '');
+  return `${whole}${frac ? `.${frac}` : ''}`;
+};
+
+/** Plain words for the fees, e.g. "A Few Pools fee (0.15% from each side, at most $30): 0.03 KOIN + 0.15 vUSDT ...". */
+export function feeWords(fees) {
+  const list = (Array.isArray(fees) ? fees : [fees]).filter(Boolean);
+  const network = 'You also pay your own network fee (Mana).';
+  if (!list.length) return `No A Few Pools fee on this trade. ${network}`;
+  const parts = list.map((f) => `${amountText(f.amount)} ${f.symbol || 'tokens'}`).join(' + ');
+  const usd = list.reduce((s, f) => s + (f.usdMicro || 0n), 0n);
+  const about = usd > 0n ? ` (about $${(Number(usd) / 1e6).toFixed(2)})` : '';
+  return `A Few Pools fee (0.15% from each side, at most $${CAP_USD} per swap): ${parts}${about}, in the same transaction, only if it goes through. ${network}`;
 }
