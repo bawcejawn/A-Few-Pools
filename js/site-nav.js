@@ -19,11 +19,12 @@
     ['learn.html', 'Learn', 'KOIN, VHP, mana and pools, explained simply'],
     ['roadmap.html', 'Roadmap', 'What we have built and what is coming next'],
     ['koincity.html', 'KoinCity stakes', 'Your KoinCity stakes and locks: unstake and claim'],
+    ['launch.html', 'Launch a pair', 'Open a pool for your token (checked tokens only)'],
     ['swap-box.html', 'Swap box for your site', 'Put a KOIN swap box on your own website'],
     ['terms.html', 'Terms', 'Terms of use and risks'],
   ];
   // the home page's views count as their own pages (see js/views.js)
-  const VIEW_PAGE = { rebalance: 'rebalance.html', baskets: 'baskets.html', dust: 'dust.html', owner: 'owner.html', roadmap: 'roadmap.html', koincity: 'koincity.html' };
+  const VIEW_PAGE = { rebalance: 'rebalance.html', baskets: 'baskets.html', dust: 'dust.html', owner: 'owner.html', roadmap: 'roadmap.html', koincity: 'koincity.html', launch: 'launch.html' };
   const here = VIEW_PAGE[window.AFP_VIEW] || (location.pathname.split('/').pop() || 'index.html').toLowerCase();
   const css = `
 .siteNav{position:relative;z-index:30;display:flex;align-items:center;gap:6px 18px;flex-wrap:wrap;padding:10px max(3vw,14px);background:rgba(15,17,21,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--line,#262a33)}

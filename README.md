@@ -28,6 +28,7 @@ The top of the repo looks busy because the website is served straight from it: e
 | `baskets.html` | The Baskets page's address; forwards to the home page's Baskets view (`./?view=baskets`, `js/views.js`): what Baskets are, live sponsor numbers and the browse grid; tapping a Basket opens Rebalance with it filled in. Code: `js/rebalance.js`, `js/baskets.js`, `js/to-baskets.js` |
 | `dust.html` | The Sweep dust page's address; forwards to the home page's Sweep dust view (`./?view=dust`, `js/views.js`). Code: `js/dust.js`, `js/to-dust.js` |
 | `koincity.html` | The KoinCity stakes page's address; forwards to the home page's KoinCity view (`./?view=koincity`, `js/views.js`): only the connected wallet's KoinCity stake pools and token locks, with Unstake and Claim. Code: `js/koincity.js`, `js/koincityabi.js`, `js/to-koincity.js` |
+| `launch.html` | The Launch a pair page's address; forwards to the home page's Launch view (`./?view=launch`, `js/views.js`): check a token, send the owner a request link, add the first liquidity with its required lock in one transaction. Code: `js/launch.js`, `js/launch-rules.js`, `js/to-launch.js`; lock contract `contracts/sharelock/` |
 | `rebalance.html` | The Rebalance page's address; forwards to the home page's Rebalance view (`./?view=rebalance`, `js/views.js`). Code: `js/rebalance.js`, `js/to-rebalance.js` |
 | `owner.html` | The Owner panel's address (not in search or the menu); forwards to the home page's Owner view (`./?view=owner`, `js/views.js`). The owner tools still show only for the owner's wallet. Code: `js/pools.js`, `js/to-owner.js` |
 | `swap-box.html` | Swap box for other sites: partners pick tokens and copy a one-line iframe code. Code: `js/swap-box.js` |
@@ -64,7 +65,7 @@ The top of the repo looks busy because the website is served straight from it: e
 | `PROGRESS.md` | One line per finished task |
 | `LESSONS.md` | Proposed and approved rule changes (each needs Carl's APPROVE) |
 | `NOTES.md` | Goals, rules and facts |
-| `README.md`, `LICENSE`, `package.json` | This page, the license, and the `npm run check` command |
+| `README.md`, `LICENSE`, `LICENSE-MIT`, `package.json` | This page, the license (plus the MIT text for the few parts also released under MIT), and the `npm run check` command |
 
 A test (`tests/site/repo-layout.test.js`) fails if a new file or folder appears at the top without being added to this map, so the top stays tidy.
 
@@ -100,4 +101,4 @@ Every push runs `.github/workflows/ci.yml`:
 
 ## License
 
-**Not open source. All rights reserved.** The code is public so anyone can read and audit it, but it belongs to its owner (GitHub account `bawcejawn`, operating as A Few Pools). You may not copy, modify, redistribute, host or reuse it, or deploy copies of the contracts, without written permission. See `LICENSE` for the full terms. Third-party libraries in `vendor/`, `bot/guard/` and `integration/fixtures/` keep their own licenses (listed at the end of `LICENSE`), and so do the open-source libraries compiled into our contract `.wasm` files (`contracts/pool/LICENSE-third-party`). Charts by [TradingView Lightweight Charts](https://github.com/tradingview/lightweight-charts) (licence in `vendor/`).
+**Not open source. All rights reserved.** The code is public so anyone can read and audit it, but it belongs to its owner (GitHub account `bawcejawn`, operating as A Few Pools). You may not copy, modify, redistribute, host or reuse it, or deploy copies of the contracts, without written permission. See `LICENSE` for the full terms. Exception: three parts (the Roadmap votes contract, the KoinCity stakes viewer and the liquidity positions view) are also released under the MIT License; `LICENSE` section 8 lists the exact files. Third-party libraries in `vendor/`, `bot/guard/` and `integration/fixtures/` keep their own licenses (listed at the end of `LICENSE`), and so do the open-source libraries compiled into our contract `.wasm` files (`contracts/pool/LICENSE-third-party`). Charts by [TradingView Lightweight Charts](https://github.com/tradingview/lightweight-charts) (licence in `vendor/`).

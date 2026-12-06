@@ -1,0 +1,88 @@
+syntax = "proto3";
+
+package sharelock;
+
+import "koinos/options.proto";
+
+message empty_object {}
+
+message uint64 {
+  uint64 value = 1 [jstype = JS_STRING];
+}
+
+// set once, in the upload transaction, signed by the contract key: which A Few Pools pool contract's shares it holds
+message initialize_arguments {
+  bytes pool = 1 [(koinos.btype) = ADDRESS];
+}
+
+message settings {
+  bytes pool = 1 [(koinos.btype) = ADDRESS];
+  uint64 next_id = 2 [jstype = JS_STRING];
+}
+
+// lock `shares` of the pool token_a/token_b that `from` holds; unlock_ms = 0 means a lifetime lock (never unlocks)
+message lock_arguments {
+  bytes from = 1 [(koinos.btype) = ADDRESS];
+  bytes token_a = 2 [(koinos.btype) = ADDRESS];
+  bytes token_b = 3 [(koinos.btype) = ADDRESS];
+  uint64 shares = 4 [jstype = JS_STRING];
+  uint64 unlock_ms = 5 [jstype = JS_STRING];
+}
+
+message lock_object {
+  uint64 id = 1 [jstype = JS_STRING];
+  bytes owner = 2 [(koinos.btype) = ADDRESS];
+  bytes token_a = 3 [(koinos.btype) = ADDRESS];
+  bytes token_b = 4 [(koinos.btype) = ADDRESS];
+  uint64 shares = 5 [jstype = JS_STRING];
+  uint64 start_ms = 6 [jstype = JS_STRING];
+  uint64 unlock_ms = 7 [jstype = JS_STRING];
+  bool lifetime = 8;
+  bool withdrawn = 9;
+}
+
+message id_arguments {
+  uint64 id = 1 [jstype = JS_STRING];
+}
+
+// a later unlock time (never earlier); unlock_ms = 0 makes it a lifetime lock
+message extend_arguments {
+  uint64 id = 1 [jstype = JS_STRING];
+  uint64 unlock_ms = 2 [jstype = JS_STRING];
+}
+
+message pair_arguments {
+  bytes token_a = 1 [(koinos.btype) = ADDRESS];
+  bytes token_b = 2 [(koinos.btype) = ADDRESS];
+}
+
+// shares still locked in one pool, and in how many locks; lifetime_shares is the part that never unlocks
+message pair_total {
+  uint64 shares = 1 [jstype = JS_STRING];
+  uint64 locks = 2 [jstype = JS_STRING];
+  uint64 lifetime_shares = 3 [jstype = JS_STRING];
+}
+
+message list_arguments {
+  uint64 start = 1 [jstype = JS_STRING];
+  uint32 limit = 2;
+}
+
+message lock_list {
+  repeated lock_object locks = 1;
+}
+
+// the pool contract's own messages this contract sends (same field numbers as contracts/pool/assembly/proto/pool.proto)
+message pool_transfer_shares_arguments {
+  bytes from = 1 [(koinos.btype) = ADDRESS];
+  bytes to = 2 [(koinos.btype) = ADDRESS];
+  bytes token_a = 3 [(koinos.btype) = ADDRESS];
+  bytes token_b = 4 [(koinos.btype) = ADDRESS];
+  uint64 shares = 5 [jstype = JS_STRING];
+}
+
+message pool_shares_arguments {
+  bytes token_a = 1 [(koinos.btype) = ADDRESS];
+  bytes token_b = 2 [(koinos.btype) = ADDRESS];
+  bytes account = 3 [(koinos.btype) = ADDRESS];
+}
