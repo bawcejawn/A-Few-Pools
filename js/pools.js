@@ -749,7 +749,7 @@
       if (BigInt(now.total_shares || 0) > 0n) { await refresh(); throw new Error('Someone has deposited into this pool since the page loaded, so it is no longer empty. The page has been refreshed: check the price and try again.'); }
       // launched pairs (a token not on the official list): the first deposit goes through the Launch page, which applies
       // the minimum and the required lock (js/launch.js). The owner may still seed any pool here.
-      const offIds = ((window.OFFICIAL_TOKENS || {}).koinos || []).map(t => t.id);
+      const offIds = [...((window.OFFICIAL_TOKENS || {}).koinos || []).map(t => t.id), ...CFG.tokens.map(t => t.id)];
       if (W.address !== OWNER && ![s.p.A, s.p.B].every(sym => offIds.includes(T[sym].id))) throw new Error('This is a launch pool: its first liquidity is added on the Launch a pair page (launch.html), which applies the minimum and the lock rules. Nothing was sent.');
     }
     // an empty pool can be opened by the owner with no deposit; then anyone's first deposit sets the price, and a
