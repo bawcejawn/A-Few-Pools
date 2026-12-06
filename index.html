@@ -127,11 +127,11 @@ input[type=range]{width:100%;accent-color:var(--up)}
 </head>
 <body>
 <script src="js/views.js?v=202612050129"></script>
-<script src="js/i18n-es.js?v=202612052000"></script>
+<script src="js/i18n-es.js?v=202612060658"></script>
 <script src="js/i18n.js?v=202612042217"></script>
-<script src="js/site-nav.js?v=202612050427"></script>
+<script src="js/site-nav.js?v=202612060658"></script>
 <script src="js/welcome.js?v=202612031720"></script>
-<script src="js/app.js?v=202612050129"></script>
+<script src="js/app.js?v=202612060658"></script>
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <div class="top">
 <header>
@@ -319,6 +319,12 @@ input[type=range]{width:100%;accent-color:var(--up)}
         <p class="status" style="margin:0 0 6px">Claude gives you a file made by contracts/votes/deploy.js (votes-deploy-tx.json). This button checks it, your owner wallet signs it in Kondor and pays its mana, and the page sends it.</p>
         <button class="btn wide" id="vtSend" type="button">Send prepared Roadmap votes setup</button>
         <input type="file" id="vtFile" accept=".json,application/json" hidden>
+        </div>
+        <div id="obSetup">
+          <h3 class="sub">Offer board contract (one time)</h3>
+        <p class="status" style="margin:0 0 6px">For the Escrow swap and Cross-chain swap pages. Claude gives you a file made by contracts/offers/deploy.js (offers-deploy-tx.json). This button checks it, your owner wallet signs it in Kondor and pays its mana, and the page sends it.</p>
+        <button class="btn wide" id="obSend" type="button">Send prepared offer board setup</button>
+        <input type="file" id="obFile" accept=".json,application/json" hidden>
         </div>
         <div id="vtOpen" hidden>
           <h3 class="sub">Roadmap votes: open an item</h3>
@@ -583,16 +589,17 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/abi.js?v=202611301000"></script>
 <script src="js/poolabi.js?v=202612051700"></script>
 <script src="js/loopcore.js?v=202611301000"></script>
-<script src="js/pools-config.js?v=202612040500"></script>
+<script src="js/pools-config.js?v=202612060658"></script>
 <script src="js/terms-gate.js?v=202612041905"></script>
 <script src="js/rpc-failover.js?v=202612021930"></script>
 <script src="js/pool-discovery.js?v=202612030500"></script>
-<script src="js/prepared-upload.js?v=202612052010"></script>
+<script src="js/prepared-upload.js?v=202612060703"></script>
 <script src="js/basketsabi.js?v=202612051456"></script>
 <script src="js/votesabi.js?v=202612051800"></script>
+<script src="js/offersabi.js?v=202612060703"></script>
 <script src="js/koinprice.js?v=202612051546"></script>
 <script src="js/mana-msg.js?v=202612042216"></script>
-<script src="js/pools.js?v=202612060100"></script>
+<script src="js/pools.js?v=202612060703"></script>
 <script src="js/token-safety.js?v=202612052110"></script>
 <script src="js/swap.js?v=202612051500"></script>
 <script src="js/basket-perf.js?v=202612050541"></script>

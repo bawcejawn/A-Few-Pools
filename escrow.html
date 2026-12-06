@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://api.koinos.io https://api.koinosblocks.com http://127.0.0.1:* http://localhost:*; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<link rel="icon" type="image/svg+xml" href="img/favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
+<meta name="theme-color" content="#0c0e13">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Escrow swap · A Few Pools</title>
+<meta name="description" content="Trade Koinos tokens with someone you do not know: both sides get their tokens in the same step, or the maker gets theirs back. Browse listed offers or list your own.">
+<link rel="canonical" href="https://afewpools.com/escrow.html">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="A Few Pools">
+<meta name="application-name" content="A Few Pools">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="A Few Pools">
+<meta property="og:title" content="Escrow swap · A Few Pools">
+<meta property="og:description" content="Trade Koinos tokens with someone you do not know: both sides get their tokens in the same step, or the maker gets theirs back. Browse listed offers or list your own.">
+<meta property="og:url" content="https://afewpools.com/escrow.html">
+<meta property="og:image" content="https://afewpools.com/img/social-card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Escrow swap · A Few Pools">
+<meta name="twitter:description" content="Trade Koinos tokens with someone you do not know: both sides get their tokens in the same step, or the maker gets theirs back. Browse listed offers or list your own.">
+<meta name="twitter:image" content="https://afewpools.com/img/social-card.png">
+<link rel="preload" href="css/fonts/inter-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/base.css?v=202612040554">
+<link rel="stylesheet" href="css/theme.css?v=202612050154">
+<link rel="stylesheet" href="css/app.css?v=202612050112">
+<link rel="stylesheet" href="css/p2p.css?v=202612060700">
+</head>
+<body>
+<script src="js/i18n-es.js?v=202612060658"></script>
+<script src="js/i18n.js?v=202612042217"></script>
+<script src="js/site-nav.js?v=202612060658"></script>
+<script src="js/app.js?v=202612060658"></script>
+<div class="top">
+<header>
+  <h1>Escrow swap<small>Trade Koinos tokens with someone you don't know: both sides swap in the same step, or nothing happens</small></h1>
+</header>
+</div>
+
+<main class="p2p">
+  <p class="lead">Put your tokens in and say what you want for them. When someone pays, both sides get their tokens in the same step.
+    Until then you can cancel. Nobody sends first, and nobody can run off with the tokens.</p>
+  <ol class="steps">
+    <li>Press <strong>Connect Kondor</strong> below and pick your wallet.</li>
+    <li><strong>Browse:</strong> listed offers show first. Press <strong>Take</strong> on one you like.</li>
+    <li><strong>Make a deal:</strong> type what you give and what you want, press <strong>Review</strong>, then <strong>Send</strong>.
+      Then list it on the offer board (1 vUSDT) so people can find it, or send the deal link to one person.</li>
+  </ol>
+  <p class="notice">Fees: A Few Pools takes <strong>0.3%</strong> of a trade that goes through, paid by the taker in the same
+    transaction (from the token they receive, if it is KOIN, VHP, UP, vETH, vUSDT or vUSDC; otherwise from what they pay; no
+    fee when neither is). Listing a deal on the offer board costs <strong>1 vUSDT</strong>, not returned. Everyone pays their own
+    Mana. Making, cancelling and refunding cost no fee.</p>
+  <p class="notice safe">This page never asks for a private key or seed phrase. Everything is signed in your own Kondor wallet.
+    Always check token addresses: a fake token can copy a real one's name. The escrow contract has no owner and can never
+    change: not even A Few Pools can move the tokens in it. See the <a href="terms.html">Terms</a>.</p>
+
+  <section class="app-card" aria-label="Escrow">
+    <div class="app-top">
+      <p id="where" class="where" role="status" aria-live="polite"></p>
+      <div class="row wallet-row">
+        <button type="button" id="connect">Connect Kondor</button>
+        <label class="sr-only" for="wallet">Your wallet</label>
+        <select id="wallet"><option value="">Connect Kondor first</option></select>
+        <span id="connected" class="hint"></span>
+      </div>
+      <p id="setup-status" class="result" role="status" aria-live="polite"></p>
+      <details class="advanced">
+        <summary>Advanced: network and escrow address</summary>
+        <label for="network">Network</label>
+        <select id="network">
+          <option value="mainnet">Koinos mainnet</option>
+          <option value="local">Local test chain (this computer)</option>
+          <option value="custom">Another test node…</option>
+        </select>
+        <div id="custom-row" hidden>
+          <label for="custom-url">Node address</label>
+          <input id="custom-url" type="text" placeholder="http://127.0.0.1:8280" autocomplete="off" spellcheck="false" maxlength="200">
+          <p class="hint">Test chains only: the page refuses it if the node turns out to be mainnet. No fees on test chains.</p>
+        </div>
+        <label for="escrow">Escrow address</label>
+        <div class="row">
+          <input id="escrow" type="text" placeholder="1..." autocomplete="off" spellcheck="false" maxlength="40">
+          <button type="button" id="check-escrow" class="secondary">Check</button>
+        </div>
+        <p class="hint" id="escrow-note"></p>
+      </details>
+    </div>
+
+    <div class="tablist" role="tablist" aria-label="Escrow">
+      <button type="button" role="tab" id="tab-browse" aria-controls="panel-browse" aria-selected="true">Browse offers</button>
+      <button type="button" role="tab" id="tab-make" aria-controls="panel-make" aria-selected="false">Make a deal</button>
+    </div>
+
+    <div class="panel" role="tabpanel" id="panel-browse" aria-labelledby="tab-browse">
+      <div class="deal-tools">
+        <div class="row">
+          <button type="button" id="listed-deals">Listed offers</button>
+          <button type="button" id="recent-deals" class="secondary">Newest deals</button>
+          <button type="button" id="my-deals" class="secondary">My deals</button>
+          <button type="button" id="my-listings" class="secondary">My listings</button>
+        </div>
+        <div class="row">
+          <label class="sr-only" for="deal-filter">Filter by token</label>
+          <input id="deal-filter" type="search" placeholder="Filter: a token symbol or address, e.g. KOIN" autocomplete="off" spellcheck="false" maxlength="60">
+          <label class="check-inline"><input id="only-open" type="checkbox" checked> Only open deals</label>
+        </div>
+        <div class="row">
+          <label class="sr-only" for="deal-id">Deal number</label>
+          <input id="deal-id" type="text" inputmode="numeric" placeholder="Deal number, e.g. 12" autocomplete="off" maxlength="20">
+          <button type="button" id="read-deal" class="secondary">Open deal</button>
+        </div>
+        <div class="row">
+          <label class="check-inline" for="list-days">List for</label>
+          <select id="list-days"><option value="3">3 days</option><option value="7" selected>7 days</option><option value="14">14 days</option><option value="30">30 days</option></select>
+          <span class="hint" id="board-fee"></span>
+        </div>
+      </div>
+      <p id="deal-status" class="result" role="status" aria-live="polite"></p>
+      <div id="deals" class="deal-list"></div>
+    </div>
+
+    <div class="panel" role="tabpanel" id="panel-make" aria-labelledby="tab-make" hidden>
+      <div class="swap-box">
+        <div class="swap-side">
+          <p class="swap-label">You give</p>
+          <div class="swap-row">
+            <label class="sr-only" for="give-amount">You give: amount</label>
+            <input id="give-amount" type="text" inputmode="decimal" placeholder="0.0" autocomplete="off" maxlength="30">
+            <label class="sr-only" for="give-token">You give: token address</label>
+            <input id="give-token" type="text" list="known-tokens" placeholder="Token: pick from the list or paste 1…" autocomplete="off" spellcheck="false" maxlength="60">
+          </div>
+          <p class="hint" id="give-token-note"></p>
+        </div>
+        <p class="swap-arrow" aria-hidden="true">↓</p>
+        <div class="swap-side">
+          <p class="swap-label">You get</p>
+          <div class="swap-row">
+            <label class="sr-only" for="get-amount">You get: amount</label>
+            <input id="get-amount" type="text" inputmode="decimal" placeholder="0.0" autocomplete="off" maxlength="30">
+            <label class="sr-only" for="get-token">You get: token address</label>
+            <input id="get-token" type="text" list="known-tokens" placeholder="Token: pick from the list or paste 1…" autocomplete="off" spellcheck="false" maxlength="60">
+          </div>
+          <p class="hint" id="get-token-note"></p>
+        </div>
+        <p id="price-line" class="price-line" aria-live="polite"></p>
+      </div>
+      <div class="form">
+        <label for="taker">Who can take it (their wallet address)</label>
+        <input id="taker" type="text" placeholder="1... (empty = anyone)" autocomplete="off" spellcheck="false" maxlength="40">
+        <p class="hint">Paste the other person's wallet so nobody else can take it, or leave it empty for anyone (like an open order: list it on the offer board so people find it).</p>
+        <label for="days">Open for (days)</label>
+        <input id="days" type="text" inputmode="numeric" value="7" autocomplete="off" maxlength="3">
+        <label for="note">Note (optional, everyone can read it)</label>
+        <input id="note" type="text" placeholder="OTC with Sam, order 12" autocomplete="off" maxlength="100">
+        <label><input id="unverified-ok" type="checkbox"> I understand the risk of a token that is not on the official list (needed on mainnet for such a token)</label>
+        <datalist id="known-tokens"></datalist>
+        <div id="create-review"></div>
+        <div class="row">
+          <button type="button" id="create">Review</button>
+        </div>
+      </div>
+      <p id="create-status" class="result" role="status" aria-live="polite"></p>
+      <div class="code" id="share-box" hidden><button type="button" class="copy" data-copy="share-link">Copy</button><pre id="share-link"></pre></div>
+    </div>
+  </section>
+
+  <p class="hint">Trading with someone on <strong>another chain</strong> (Ethereum, Base, BNB Chain…)? Use the
+    <a href="cross-chain.html">Cross-chain swap</a>: the same idea, across chains, with no bridge.</p>
+
+  <details>
+    <summary>How it works, for the careful</summary>
+    <p>The escrow is the Koinos Tools escrow contract (<code>koinos-tools-escrow/1</code>, MIT licence), code fingerprint
+      (SHA-256) <code id="fingerprint" class="addr"></code>. It has no owner and no fee, and its code can never change.
+      <code>create</code> pulls exactly the amount from the maker (a token that delivers less is refused); <code>take</code>
+      sends exactly the price from the taker straight to the maker and releases the deal's tokens to the taker, in one call;
+      <code>cancel</code> returns the tokens to the maker (the maker any time, anyone after the deadline). Tokens never go to
+      anyone but the deal's own maker or taker.</p>
+    <p>The A Few Pools fee is one extra token transfer in the taker's take transaction, from the taker to the A Few Pools
+      fee wallet. The offer board is a separate A Few Pools contract: a listing points to a deal and costs 1 vUSDT; the page
+      shows a listing only while its deal is open and the lister is the deal's maker. The board never holds tokens.</p>
+    <p>Practice for free on a <a href="https://bawcejawn.github.io/Koinos-Tools/local-chain/" rel="noopener">local test chain</a>
+      (no fees there). Source and tests: <a href="https://bawcejawn.github.io/Koinos-Tools/escrow/" rel="noopener">Koinos Tools escrow</a>.</p>
+  </details>
+</main>
+
+<script src="vendor/long-5.3.2.js"></script>
+<script src="vendor/koilib-10.0.0.min.js"></script>
+<script src="vendor/kondor-js-1.3.0.min.js"></script>
+<script src="js/terms-gate.js?v=202612041905"></script>
+<script src="js/pools-config.js?v=202612060658"></script>
+<script src="js/official-tokens.js?v=202612050155"></script>
+<script src="js/offersabi.js?v=202612060703"></script>
+<script type="module" src="kt/copy.js?v=202612060700"></script>
+<script type="module" src="js/escrow-page.js?v=202612060712"></script>
+</body>
+</html>

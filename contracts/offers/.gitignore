@@ -1,0 +1,13 @@
+node_modules/
+output.wasm
+output.wat
+assembly/__tests__/*.wasm
+assembly/__tests__/*.wat
+build/*
+!build/release/
+build/release/*
+!build/release/offers.wasm
+!build/offers-abi.json
+ci-*.json
+*.key
+offers-deploy-tx*.json

@@ -1,0 +1,144 @@
+// The offer board (contracts/offers) for the Escrow swap and Cross-chain swap pages: read open listings, post one
+// (the lister pays the 1 vUSDT listing fee inside the board's own post call, after an allowance of exactly the fee), cancel one. Transactions go through the
+// same checked send as the swaps (Koinos Tools signAndSend: what the wallet signs must be exactly what was built).
+// Everything read from the chain is data: pages show it with textContent only.
+
+import { Contract, utils } from '../kt/koilib-global.js';
+import { readContractState } from '../kt/tools/wallet-scanner/src/scanner.js';
+import { TOKEN_APPROVE_ABI, checkNetwork, signAndSend } from '../kt/tools/escrow/src/escrow.js';
+
+// The exact board build this site accepts (contracts/offers/build/release/offers.wasm; a test checks the match).
+export const OFFERS_WASM_SHA256 = '896fe82f775ae970bfc0c1953553eff469ce1c069ff8d79ed86e69a2c9f91393';
+export const KIND = Object.freeze({ escrow: 1, crossChain: 2, message: 3 });
+export const MAX_DAYS = 30;
+export const MAX_OPEN = 10;
+export const MAX_NOTE_BYTES = 1000;
+export const LISTING_FEE_TOKEN = '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh'; // vUSDT (8 decimals)
+export const LISTING_FEE_AMOUNT = 100000000n; // 1 vUSDT
+const ADDRESS = /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/;
+
+export function boardAddress(config = globalThis.POOLS_CONFIG) {
+  const a = String(config?.offers ?? '');
+  return ADDRESS.test(a) ? a : '';
+}
+
+const board = (address, provider) => new Contract({ id: address, abi: globalThis.OFFERS_ABI, provider });
+
+export function normalizeListing(l = {}) {
+  return {
+    id: BigInt(l.id ?? 0),
+    lister: String(l.lister ?? ''),
+    kind: Number(l.kind ?? 0),
+    refContract: String(l.ref_contract ?? ''),
+    refId: BigInt(l.ref_id ?? 0),
+    note: String(l.note ?? ''),
+    created: Number(l.created ?? 0),
+    expires: Number(l.expires ?? 0),
+    cancelled: Boolean(l.cancelled),
+  };
+}
+
+export const isOpen = (l, now) => l.id > 0n && !l.cancelled && now < l.expires;
+
+/** Checks the board is our exact build, uploaded the safe way. { ok, reason?, settings? } */
+export async function readBoard({ nodeUrl, provider, address, feeTo = globalThis.POOLS_CONFIG?.feeTo }) {
+  if (!ADDRESS.test(String(address))) return { ok: false, reason: 'The offer board is not set up yet.' };
+  const s = await readContractState(nodeUrl, address);
+  if (!s.exists) return { ok: false, reason: 'No offer board at this address on this network.' };
+  if (s.codeSha256 !== OFFERS_WASM_SHA256) return { ok: false, reason: 'This is not the A Few Pools offer board build.' };
+  if (!s.flags?.upload || !s.flags?.call || !s.flags?.transaction) return { ok: false, reason: 'The offer board was not set up the safe way.' };
+  const { result } = await board(address, provider).functions.get_settings({});
+  if (!result?.fee_token) return { ok: false, reason: 'The offer board is not initialized yet.' };
+  // the listing fee must go to the A Few Pools fee wallet, in vUSDT (set once at upload, contracts/offers/deploy.js)
+  if (String(result.fee_to) !== String(feeTo) || String(result.fee_token) !== LISTING_FEE_TOKEN) return { ok: false, reason: 'This offer board does not pay A Few Pools. It is not ours.' };
+  return { ok: true, settings: { feeToken: String(result.fee_token), feeTo: String(result.fee_to), feeAmount: BigInt(result.fee_amount ?? 0) } };
+}
+
+/** Open listings of one kind (or every kind: kind 0), newest first (reads up to `pages` pages of 50). */
+export async function openListings({ provider, address, kind, now, pages = 4 }) {
+  const out = [];
+  let start = 0n;
+  for (let p = 0; p < pages; p++) {
+    const { result } = await board(address, provider).functions.get_listings({ start: String(start), limit: 50 });
+    const list = (result?.listings ?? []).map(normalizeListing);
+    for (const l of list) if ((!kind || l.kind === kind) && isOpen(l, now)) out.push(l);
+    if (list.length < 50) break;
+    start = list[list.length - 1].id - 1n;
+    if (start <= 0n) break;
+  }
+  return out;
+}
+
+export async function myListings({ provider, address, lister }) {
+  const { result } = await board(address, provider).functions.get_open_by_lister({ lister });
+  return (result?.listings ?? []).map(normalizeListing);
+}
+
+/** The post arguments, checked. kind 1: { refContract, refId }; kind 2: { note }. Throws plain words. */
+export function postArgs({ lister, kind, refContract = '', refId = 0n, note = '', days }) {
+  const d = Number(days);
+  if (!Number.isInteger(d) || d < 1 || d > MAX_DAYS) throw new Error('List it for 1 to 30 days. Nothing was sent.');
+  const bytes = new TextEncoder().encode(String(note)).length;
+  if (bytes > MAX_NOTE_BYTES) throw new Error('The note is too long (at most 1000 bytes). Nothing was sent.');
+  if (kind === KIND.escrow) {
+    if (!ADDRESS.test(refContract) || BigInt(refId) <= 0n) throw new Error('That is not an escrow deal. Nothing was sent.');
+    return { lister, kind, ref_contract: refContract, ref_id: String(BigInt(refId)), note: String(note), days: d };
+  }
+  if (kind === KIND.crossChain) {
+    if (!bytes) throw new Error('A cross-chain listing needs its offer. Nothing was sent.');
+    return { lister, kind, ref_contract: '', ref_id: '0', note: String(note), days: d };
+  }
+  if (kind === KIND.message) {
+    if (!bytes || BigInt(refId) <= 0n) throw new Error('A message needs its text and the listing it answers. Nothing was sent.');
+    return { lister, kind, ref_contract: '', ref_id: String(BigInt(refId)), note: String(note), days: d };
+  }
+  throw new Error('Unknown listing kind. Nothing was sent.');
+}
+
+/** Sends a board action ('post' { args } | 'cancel' { id }) from the person's wallet (it signs and pays its Mana). */
+export async function sendBoardAction({ provider, signer, address, network, action, args, id, waitMs = 90_000, onStep = () => {} }) {
+  onStep('check');
+  const chainId = await checkNetwork(provider, network);
+  const me = signer.getAddress();
+  const ops = [];
+  if (action === 'post') {
+    if (args.lister !== me) throw new Error('The listing must come from the connected wallet. Nothing was sent.');
+    // a paid listing: the board pulls the fee from the lister, so a token with KCS-4 allowances (vUSDT has them) first
+    // gets an allowance of exactly the fee for the board, in the same transaction (the board uses it up at once)
+    if (Number(args.kind) !== KIND.message) {
+      const { result } = await board(address, provider).functions.get_settings({});
+      const feeToken = String(result?.fee_token ?? ''), feeAmount = BigInt(result?.fee_amount ?? 0);
+      if (!feeToken || feeAmount <= 0n) throw new Error('The offer board is not set up yet. Nothing was sent.');
+      if (await hasAllowances(provider, feeToken)) ops.push(await approveOperation(feeToken, me, address, feeAmount));
+    }
+    ops.push((await board(address, provider).functions.post(args, { onlyOperation: true })).operation);
+  } else if (action === 'cancel') {
+    ops.push((await board(address, provider).functions.cancel({ id: String(BigInt(id)) }, { onlyOperation: true })).operation);
+  } else throw new Error('Unknown action.');
+  return signAndSend({ provider, signer, chainId, network, payer: me, operations: JSON.parse(JSON.stringify(ops)), waitMs, onStep });
+}
+
+/** Does this token have KCS-4 allowances? (reads allowance(token, token); a token without it fails the read) */
+export async function hasAllowances(provider, token) {
+  const t = utils.decodeBase58(token);
+  try {
+    await provider.readContract({ contract_id: token, entry_point: 0x32f09fa1, args: utils.encodeBase64url(new Uint8Array([0x0a, 25, ...t, 0x12, 25, ...t])) });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** KCS-4 approve(owner, spender, value) as one operation (the same entry point the Escrow swap uses). */
+export async function approveOperation(token, owner, spender, value) {
+  const { operation } = await new Contract({ id: token, abi: TOKEN_APPROVE_ABI }).functions.approve({ owner, spender, value: String(value) }, { onlyOperation: true });
+  return JSON.parse(JSON.stringify(operation));
+}
+
+/** The fee as one standard token transfer operation (from the signer to the fee wallet), for the take or claim tx. */
+export async function feeOperation(fee) {
+  if (!fee) return [];
+  const token = new Contract({ id: fee.token, abi: utils.tokenAbi });
+  const { operation } = await token.functions.transfer({ from: fee.from, to: fee.to, value: String(fee.amount) }, { onlyOperation: true });
+  return [JSON.parse(JSON.stringify(operation))];
+}

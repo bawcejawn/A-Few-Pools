@@ -158,11 +158,11 @@
   // the owner's) with all three permission flags on, and initialize with the connected owner wallet. Paid by that
   // wallet. Only the exact build the page names, with the page's own ABI. want: { owner, wasmSha256, nonce, chainId,
   // rebuildId, expectedOps (async (contract, bytecodeB64) -> the two operations as the page builds them) }.
-  async function checkPreparedVotes(text, want) {
+  async function checkPreparedSetup(text, want, spec) {
     const errors = [], no = m => errors.push(m);
     let f = null; try { f = JSON.parse(text); } catch (e) {}
     const tx = f && f.transaction;
-    if (!tx || !tx.header || !Array.isArray(tx.operations) || !tx.id || f.what !== 'votes-deploy') return { ok: false, errors: ['This is not a Roadmap votes setup file from contracts/votes/deploy.js.'] };
+    if (!tx || !tx.header || !Array.isArray(tx.operations) || !tx.id || f.what !== spec.what) return { ok: false, errors: [`This is not ${spec.article} setup file from ${spec.source}.`] };
     if (!/^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(f.contract || '') || f.contract === want.owner) no('The file does not name a separate contract address.');
     if (f.owner !== want.owner || tx.header.payer !== want.owner) no('This file is for another owner, or paid by another wallet, not the connected owner wallet.');
     if (tx.header.payee && tx.header.payee !== want.owner) no('This file uses another wallet\'s transaction count.');
@@ -177,25 +177,32 @@
       if (!(u.authorizes_call_contract && u.authorizes_upload_contract && u.authorizes_transaction_application)) no('The upload does not switch all three permission flags on.');
       try { sha = await sha256Hex(fromB64url(u.bytecode)); } catch (e) { no('The code in the file can not be read.'); }
       if (sha && sha !== f.wasm_sha256) no('The code does not match the fingerprint the file names.');
-      if (!want.wasmSha256 || sha !== want.wasmSha256) no('The code is not the Roadmap votes contract this page was built for.');
+      if (!want.wasmSha256 || sha !== want.wasmSha256) no(`The code is not the ${spec.name} contract this page was built for.`);
       let same = false;
       try { same = JSON.stringify(await want.expectedOps(f.contract, u.bytecode)) === JSON.stringify(tx.operations); } catch (e) {}
-      if (!same) no('The operations are not exactly the upload (three flags on) and initialize with your wallet as owner.');
+      if (!same) no(`The operations are not exactly the upload (three flags on) and initialize ${spec.initWords}.`);
     }
     if (!errors.length) {
       if (typeof want.rebuildId !== 'function') no('This page can not check the file.');
       else { try { if ((await want.rebuildId(tx)) !== tx.id) no('The transaction id does not match the operations in the file.'); } catch (e) { no('The file\'s transaction can not be read.'); } }
     }
     const rows = [
-      ['New Roadmap votes contract', String(f.contract || '')],
+      [`New ${spec.name} contract`, String(f.contract || '')],
       ['Paid by (owner wallet)', String(tx.header.payer || '')],
-      ['Owner of the contract', String(f.owner || '')],
+      ...spec.rows(f),
       ['Code fingerprint', sha || '?'],
       ['Most mana it may use', (Number(tx.header.rc_limit || 0) / 1e8).toFixed(2) + ' KOIN'],
       ['Transaction id', String(tx.id).slice(0, 18) + '…'],
     ];
     return { ok: errors.length === 0, errors, tx, sha, rows, file: f };
   }
+  const VOTES_SETUP = { what: 'votes-deploy', name: 'Roadmap votes', article: 'a Roadmap votes', source: 'contracts/votes/deploy.js', initWords: 'with your wallet as owner', rows: f => [['Owner of the contract', String(f.owner || '')]] };
+  async function checkPreparedVotes(text, want) { return checkPreparedSetup(text, want, VOTES_SETUP); }
+  // Owner page "Send prepared offer board setup": a file made by contracts/offers/deploy.js (deploy), checked the same
+  // way as the Roadmap votes one. The board has no owner; initialize sets the listing fee (1 vUSDT to the fee wallet),
+  // which the page rebuilds itself (offersSetupOps), so the file can not change it.
+  const OFFERS_SETUP = { what: 'offers-deploy', name: 'offer board', article: 'an offer board', source: 'contracts/offers/deploy.js', initWords: 'with the 1 vUSDT listing fee to the A Few Pools fee wallet', rows: () => [['Owner of the contract', 'none (nobody can change or replace it)'], ['Listing fee', '1 vUSDT to 17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ']] };
+  async function checkPreparedOffers(text, want) { return checkPreparedSetup(text, want, OFFERS_SETUP); }
   // The two operations of the Roadmap votes set-up, written exactly as contracts/votes/deploy.js makes them with koilib
   // (deploy() needs a signer, so the upload is written out here; the test compares both).
   async function votesSetupOps(Contract, abi, contract, bytecodeB64, owner) {
@@ -205,6 +212,16 @@
       (await c.functions.initialize({ owner }, { onlyOperation: true })).operation,
     ]));
   }
-  const api = { checkPrepared, checkSigned, checkPreparedBaskets, basketsSetupOps, checkPreparedVotes, votesSetupOps };
+  // The two operations of the offer board set-up, written exactly as contracts/offers/deploy.js makes them (the fee
+  // settings are fixed here as there: 1 vUSDT, 8 decimals, to the A Few Pools fee wallet; the test compares both).
+  const OFFERS_SETTINGS = { fee_token: '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh', fee_to: '17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ', fee_amount: '100000000' };
+  async function offersSetupOps(Contract, abi, contract, bytecodeB64) {
+    const c = new Contract({ id: contract, abi: JSON.parse(JSON.stringify(abi)) });
+    return JSON.parse(JSON.stringify([
+      { upload_contract: { contract_id: contract, bytecode: String(bytecodeB64), abi: JSON.stringify(abi), authorizes_call_contract: true, authorizes_transaction_application: true, authorizes_upload_contract: true } },
+      (await c.functions.initialize({ ...OFFERS_SETTINGS }, { onlyOperation: true })).operation,
+    ]));
+  }
+  const api = { checkPrepared, checkSigned, checkPreparedBaskets, basketsSetupOps, checkPreparedVotes, votesSetupOps, checkPreparedOffers, offersSetupOps };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.AFPPrepared = api;
 })(typeof window !== 'undefined' ? window : globalThis);

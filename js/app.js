@@ -71,6 +71,8 @@
     ['learn.html', 'Learn', 'KOIN, VHP, mana and pools, explained simply', I.book],
     ['roadmap.html', 'Roadmap', 'What we have built and what is coming next', I.route],
     ['koincity.html', 'KoinCity stakes', 'Your KoinCity stakes and locks: unstake and claim', I.coin],
+    ['escrow.html', 'Escrow swap', 'Trade Koinos tokens with anyone, safely, in one step', I.trade],
+    ['cross-chain.html', 'Cross-chain swap', 'Swap KOIN for coins on other chains, with no bridge', I.trade],
     ['swap-box.html', 'Swap box for your site', 'Put a KOIN swap box on your own website', I.trade],
     ['terms.html', 'Terms', 'Terms of use and risks', I.doc],
     // shown only while the owner wallet is connected (html[data-owner], set by js/site-nav.js)

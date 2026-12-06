@@ -1,0 +1,74 @@
+syntax = "proto3";
+
+package offers;
+
+import "koinos/options.proto";
+
+message empty_object {}
+
+message uint64 {
+  uint64 value = 1 [jstype = JS_STRING];
+}
+
+// Set once, in the deploy transaction signed by the contract key; can never change.
+// fee_token: the token a listing is paid in (vUSDT on mainnet); fee_to: where it goes (the bot fee wallet);
+// fee_amount: the price of one listing in the token's smallest units (1 vUSDT = 100000000).
+message settings {
+  bytes fee_token = 1 [(koinos.btype) = ADDRESS];
+  bytes fee_to = 2 [(koinos.btype) = ADDRESS];
+  uint64 fee_amount = 3 [jstype = JS_STRING];
+}
+
+// kind 1 = an escrow deal: ref_contract = the escrow contract, ref_id = the deal number, note = optional words.
+// kind 2 = a cross-chain swap offer: ref_contract and ref_id are empty/0, note = the offer's terms (the page's format).
+// kind 3 = a free message: ref_id = the open listing or message it answers, note = the text (a swap link).
+message listing {
+  uint64 id = 1 [jstype = JS_STRING];
+  bytes lister = 2 [(koinos.btype) = ADDRESS];
+  uint32 kind = 3;
+  bytes ref_contract = 4 [(koinos.btype) = ADDRESS];
+  uint64 ref_id = 5 [jstype = JS_STRING];
+  string note = 6;
+  uint64 created = 7 [jstype = JS_STRING];
+  uint64 expires = 8 [jstype = JS_STRING];
+  bool cancelled = 9;
+}
+
+message post_arguments {
+  bytes lister = 1 [(koinos.btype) = ADDRESS];
+  uint32 kind = 2;
+  bytes ref_contract = 3 [(koinos.btype) = ADDRESS];
+  uint64 ref_id = 4 [jstype = JS_STRING];
+  string note = 5;
+  uint32 days = 6;
+}
+
+message id_arguments {
+  uint64 id = 1 [jstype = JS_STRING];
+}
+
+// start 0 = from the newest; otherwise listings with this id and older, newest first
+message list_arguments {
+  uint64 start = 1 [jstype = JS_STRING];
+  uint32 limit = 2;
+}
+
+message lister_arguments {
+  bytes lister = 1 [(koinos.btype) = ADDRESS];
+}
+
+message listings {
+  repeated listing listings = 1;
+}
+
+// a lister's open listing ids (at most 10)
+message id_list {
+  repeated uint64 ids = 1 [jstype = JS_STRING];
+}
+
+// the standard token transfer's arguments
+message token_transfer_arguments {
+  bytes from = 1 [(koinos.btype) = ADDRESS];
+  bytes to = 2 [(koinos.btype) = ADDRESS];
+  uint64 value = 3 [jstype = JS_STRING];
+}

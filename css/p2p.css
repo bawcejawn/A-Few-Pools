@@ -1,0 +1,52 @@
+/* Escrow swap and Cross-chain swap pages (escrow.html, cross-chain.html). */
+.p2p{max-width:900px;margin:0;padding:0 max(3vw,14px) 30px}
+.p2p h2{font-size:22px;margin:22px 0 8px}
+.p2p .lead{color:var(--mute);font-size:16px;max-width:72ch;margin:0 0 12px}
+.p2p .steps{margin:6px 0 14px;padding-left:22px;line-height:1.7}
+.p2p .notice{border:1px solid var(--line);border-radius:10px;padding:10px 14px;background:#12151b;color:var(--mute);font-size:15px}
+.p2p .notice.safe{border-color:#2d6b52}
+.p2p .notice.warn{border-color:#7a5a2a;color:#ffcf99}
+.app-card{border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:16px 18px;margin:14px 0}
+.app-top{border-bottom:1px solid var(--line);padding-bottom:12px;margin-bottom:12px}
+.where{margin:0 0 10px;font-size:15px}
+.where.good strong{color:#6fe3ae}
+.where.unsure strong{color:#ffcf99}
+.p2p .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+.p2p input[type=text],.p2p input[type=search],.p2p select{font:inherit;font-size:16px;padding:9px 11px;border-radius:8px;border:1px solid var(--line);background:#0f1115;color:var(--ink);min-width:0;flex:1}
+.p2p label{display:block;font-size:14.5px;color:var(--mute);margin:10px 0 4px}
+.p2p label.check-inline,.p2p label:has(input[type=checkbox]){display:flex;gap:8px;align-items:center}
+.p2p button{font:inherit;font-size:15px;font-weight:600;padding:9px 16px;border-radius:8px;border:1px solid var(--acc);background:var(--acc);color:#fff;cursor:pointer;min-height:40px}
+.p2p button.secondary{background:#232733;border-color:#333947;color:var(--ink);font-weight:500}
+.p2p button:disabled{opacity:.45;cursor:not-allowed}
+.p2p .hint{color:var(--mute);font-size:14.5px;margin:4px 0}
+.p2p .result{margin:10px 0;font-size:15px;min-height:1em;overflow-wrap:anywhere}
+.p2p .result.ok{color:#6fe3ae}
+.p2p .result.bad{color:#ff9b93}
+.p2p .advanced{margin-top:8px}
+.p2p details>summary{cursor:pointer;color:var(--mute);font-size:15px}
+.tablist{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:4px 0 12px;flex-wrap:wrap}
+.tablist [role=tab]{background:none;border:0;border-bottom:2px solid transparent;border-radius:0;color:var(--mute);font-weight:600;padding:8px 12px}
+.tablist [role=tab][aria-selected=true]{color:var(--ink);border-bottom-color:var(--acc)}
+.deal-list{display:grid;gap:10px}
+.answer{border:1px solid var(--line);border-radius:10px;padding:10px 14px;background:#12151b;overflow-wrap:anywhere}
+.answer.good{border-color:#2d6b52}
+.answer.unsure{border-color:#7a5a2a}
+.answer ul{margin:4px 0;padding-left:20px;font-size:14.5px}
+.trade{font-size:17px;font-weight:600;margin:2px 0}
+.trade .deal-no{color:var(--mute);font-weight:500}
+.trade .give{color:#ffcf99}
+.trade .get{color:#6fe3ae}
+.badge{display:inline-block;font-size:13px;border-radius:6px;padding:2px 8px;background:#1e2333;color:var(--acc);margin:0 0 6px}
+.swap-box{border:1px solid var(--line);border-radius:12px;padding:12px;background:#10131a}
+.swap-label{margin:0 0 4px;font-size:14.5px;color:var(--mute)}
+.swap-row{display:flex;gap:8px;flex-wrap:wrap}
+.swap-row input:first-of-type{max-width:180px}
+.swap-arrow{text-align:center;margin:4px 0;color:var(--mute)}
+.price-line{color:var(--mute);font-size:14.5px;margin:6px 0 0}
+.p2p .code{position:relative;border:1px solid var(--line);border-radius:8px;background:#0f1115;padding:10px 12px;margin:8px 0}
+.p2p .code pre{margin:0;white-space:pre-wrap;word-break:break-all;font-size:13.5px}
+.p2p .code .copy{position:absolute;top:6px;right:6px;min-height:28px;padding:2px 10px;font-size:13px}
+.p2p code,.p2p .addr{font-size:13.5px;word-break:break-all}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.p2p .listing{border:1px solid var(--line);border-radius:10px;padding:10px 14px;background:#12151b;margin:0 0 10px}
+@media (max-width:600px){.swap-row input:first-of-type{max-width:none}.p2p button{width:100%}.p2p .row button{width:auto;flex:1}}

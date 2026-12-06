@@ -25,6 +25,11 @@ window.AFP_I18N.es = {
     'Learn': 'Aprende',
     'Roadmap': 'Hoja de ruta',
     'What we have built and what is coming next': 'Lo que ya hemos construido y lo que viene',
+    // ---- Escrow swap and Cross-chain swap (menu entries) ----
+    'Escrow swap': 'Intercambio con depósito en garantía',
+    'Trade Koinos tokens with anyone, safely, in one step': 'Intercambia tokens de Koinos con cualquiera, de forma segura, en un solo paso',
+    'Cross-chain swap': 'Intercambio entre cadenas',
+    'Swap KOIN for coins on other chains, with no bridge': 'Cambia KOIN por monedas de otras cadenas, sin puente',
     // ---- KoinCity stakes page (index.html #koincity, js/koincity.js) ----
     'KoinCity stakes': 'Stakes en KoinCity',
     'Your KoinCity stakes and locks: unstake and claim': 'Tus stakes y bloqueos en KoinCity: retirar y reclamar',
