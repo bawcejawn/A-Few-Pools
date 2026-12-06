@@ -40,7 +40,7 @@ jobs:
             echo "### Dependency audit (known security advisories in shipped dependencies)"
             echo
             AUDIT_BAD=0
-            for d in bot contracts/pool contracts/baskets contracts/votes tests/eth integration; do
+            for d in bot contracts/pool contracts/baskets contracts/votes contracts/offers tests/eth integration; do
               if [ -f "$d/package-lock.json" ]; then
                 OUT=$(cd "$d" && npm audit --omit=dev --audit-level=high 2>&1); RC=$?
                 if [ $RC -eq 0 ]; then echo "- \`$d\`: no high/critical advisories"; else echo "- \`$d\`: **needs a look**"; AUDIT_BAD=1; echo '```'; echo "$OUT" | head -12; echo '```'; fi

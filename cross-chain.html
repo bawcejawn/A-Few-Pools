@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://api.avax-test.network https://api.avax.network https://api.koinos.io https://api.koinosblocks.com https://arb1.arbitrum.io https://bsc-rpc.publicnode.com https://bsc-testnet-rpc.publicnode.com https://ethereum-rpc.publicnode.com https://ethereum-sepolia-rpc.publicnode.com https://mainnet.base.org https://mainnet.optimism.io https://polygon-rpc.com https://rpc-amoy.polygon.technology https://sepolia-rollup.arbitrum.io https://sepolia.base.org https://sepolia.optimism.io http://127.0.0.1:* http://localhost:*; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<link rel="icon" type="image/svg+xml" href="img/favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
+<meta name="theme-color" content="#0c0e13">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Cross-chain swap · A Few Pools</title>
+<meta name="description" content="Swap KOIN for coins on Ethereum, Base, BNB Chain and more with someone you do not know, with no bridge: hash time locks on both chains, refunds if anyone stops.">
+<link rel="canonical" href="https://afewpools.com/cross-chain.html">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="A Few Pools">
+<meta name="application-name" content="A Few Pools">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="A Few Pools">
+<meta property="og:title" content="Cross-chain swap · A Few Pools">
+<meta property="og:description" content="Swap KOIN for coins on Ethereum, Base, BNB Chain and more with someone you do not know, with no bridge: hash time locks on both chains, refunds if anyone stops.">
+<meta property="og:url" content="https://afewpools.com/cross-chain.html">
+<meta property="og:image" content="https://afewpools.com/img/social-card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Cross-chain swap · A Few Pools">
+<meta name="twitter:description" content="Swap KOIN for coins on Ethereum, Base, BNB Chain and more with someone you do not know, with no bridge: hash time locks on both chains, refunds if anyone stops.">
+<meta name="twitter:image" content="https://afewpools.com/img/social-card.png">
+<link rel="preload" href="css/fonts/inter-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/base.css?v=202612040554">
+<link rel="stylesheet" href="css/theme.css?v=202612050154">
+<link rel="stylesheet" href="css/app.css?v=202612050112">
+<link rel="stylesheet" href="css/p2p.css?v=202612060700">
+</head>
+<body>
+<script src="js/i18n-es.js?v=202612060714"></script>
+<script src="js/i18n.js?v=202612042217"></script>
+<script src="js/site-nav.js?v=202612060714"></script>
+<script src="js/app.js?v=202612060714"></script>
+<div class="top">
+<header>
+  <h1>Cross-chain swap<small>Swap KOIN for coins on Ethereum, Base, BNB Chain and more, with no bridge: both get paid, or both get their coins back</small></h1>
+</header>
+</div>
+
+<main class="p2p">
+  <p class="lead">Each person locks coins on their own chain behind the same secret lock. Opening one lock shows the key to the
+    other, so either both people get paid, or both get their coins back after a deadline. Nobody sends first.</p>
+  <ol class="steps">
+    <li>Press <strong>Connect Kondor</strong> and <strong>Connect MetaMask</strong> below.</li>
+    <li><strong>Find a swap:</strong> browse the <strong>offer board</strong> and press <strong>Take</strong>, or list your own offer (1 vUSDT).</li>
+    <li><strong>Take:</strong> check the filled-in offer, press <strong>Lock and make the offer</strong>, save your <strong>swap backup</strong>,
+      press again, then send it to the lister on the board (free).</li>
+    <li><strong>Lister:</strong> open "My board", open their offer, press <strong>Lock my side</strong>, send the reply on the board.</li>
+    <li>Both: open the reply or offer again and press <strong>Claim</strong>. If the other person stops, wait for your deadline and press <strong>Refund</strong>.</li>
+  </ol>
+  <p class="notice">Fees: A Few Pools takes <strong>0.3%</strong> of the KOIN side of a swap that goes through, paid by whoever
+    receives the KOIN, inside their claim transaction (nothing if the swap is refunded). Listing an offer on the board costs
+    <strong>1 vUSDT</strong>, not returned. Board messages are free. Everyone pays their own Mana and gas. Test networks: no fees.</p>
+  <p class="notice safe">This page never asks for a private key or seed phrase. Everything is signed in your own wallets: Kondor
+    for Koinos, and MetaMask (or a similar wallet) for the other chain. Your swap secret is never kept in this browser: you save a
+    swap backup. The swap contracts have no owner and can never change. See the <a href="terms.html">Terms</a>.</p>
+
+  <div class="app-card">
+    <fieldset class="network-switch">
+      <legend>Which money?</legend>
+      <label><input type="radio" name="network" id="net-test" checked> Test networks (free test coins, practice)</label>
+      <label><input type="radio" name="network" id="net-main" disabled> Real money (mainnet)</label>
+      <label><input type="checkbox" id="mainnet-ok" disabled> I understand mainnet swaps use real money, and mistakes can't be undone</label>
+      <p id="mainnet-note" class="hint">Real-money swaps open once the swap contracts are on the chains. Until then, practice on test networks.</p>
+      <p id="network-status" class="result" role="status" aria-live="polite"></p>
+    </fieldset>
+    <ul class="hint">
+      <li><strong>Koinos side (practice):</strong> your own <a href="https://bawcejawn.github.io/Koinos-Tools/local-chain/" rel="noopener">local test chain</a>, since Koinos has no public test network.</li>
+      <li><strong>Other side (practice):</strong> a public test network in MetaMask, like Ethereum Sepolia, with free test coins from a faucet.</li>
+      <li>Both people on Koinos? The <a href="escrow.html">Escrow swap</a> is simpler: one step, no secret, no second chain.</li>
+    </ul>
+  </div>
+
+  <section class="app-card" aria-label="Wallets">
+    <h2>1. Wallets</h2>
+    <div class="row">
+      <button type="button" id="connect-kondor">Connect Kondor</button>
+      <span id="kondor-status" class="hint"></span>
+    </div>
+    <label for="koinos-wallet">Your Koinos wallet</label>
+    <select id="koinos-wallet"><option value="">Connect Kondor first</option></select>
+    <div class="row">
+      <button type="button" id="connect-evm" class="secondary">Connect MetaMask</button>
+      <span id="evm-status" class="hint"></span>
+    </div>
+    <p id="wallet-status" class="result" role="status" aria-live="polite"></p>
+  </section>
+
+  <section class="app-card" aria-label="Offer board">
+    <h2>2. Offer board</h2>
+    <p id="board-off" class="hint">The offer board opens with real-money swaps. Until then, practice on test networks with a link (sections 3 and 4).</p>
+    <div class="row">
+      <button type="button" id="board-load">Listed offers</button>
+      <button type="button" id="board-mine" class="secondary">My board</button>
+    </div>
+    <p id="board-status" class="result" role="status" aria-live="polite"></p>
+    <div id="board-list" class="deal-list"></div>
+    <details id="list-box" hidden>
+      <summary>List an offer (1 vUSDT)</summary>
+      <label for="list-give-chain">You give, on</label>
+      <select id="list-give-chain"></select>
+      <label for="list-give-token">Coin</label>
+      <select id="list-give-token"></select>
+      <label for="list-give-amount">Amount</label>
+      <input id="list-give-amount" type="text" inputmode="decimal" autocomplete="off" maxlength="40" placeholder="100">
+      <label for="list-want-chain">You want, on</label>
+      <select id="list-want-chain"></select>
+      <label for="list-want-token">Coin</label>
+      <select id="list-want-token"></select>
+      <label for="list-want-amount">Amount</label>
+      <input id="list-want-amount" type="text" inputmode="decimal" autocomplete="off" maxlength="40" placeholder="0.01">
+      <label for="list-receive">Your receiving address on the chain you want</label>
+      <input id="list-receive" type="text" autocomplete="off" spellcheck="false" maxlength="60">
+      <label for="list-days">List for</label>
+      <select id="list-days"><option value="3">3 days</option><option value="7" selected>7 days</option><option value="14">14 days</option><option value="30">30 days</option></select>
+      <p class="hint">Nothing is locked when you list. When someone takes it, they lock first; you then lock your side from "My board".</p>
+      <div class="row"><button type="button" id="list-post">List it</button></div>
+      <p id="list-status" class="result" role="status" aria-live="polite"></p>
+    </details>
+  </section>
+
+  <section class="app-card" aria-label="Make an offer">
+    <h2>3. Make an offer</h2>
+    <label for="give-chain">You give, on</label>
+    <select id="give-chain"></select>
+    <label for="give-token">Token (empty for the chain's own coin on Ethereum-style chains)</label>
+    <input id="give-token" type="text" autocomplete="off" spellcheck="false" maxlength="60" list="give-tokens">
+    <datalist id="give-tokens"></datalist>
+    <label for="give-amount">Amount</label>
+    <input id="give-amount" type="text" inputmode="decimal" autocomplete="off" maxlength="40" placeholder="10">
+    <label for="want-chain">You want, on</label>
+    <select id="want-chain"></select>
+    <label for="want-token">Token</label>
+    <input id="want-token" type="text" autocomplete="off" spellcheck="false" maxlength="60" list="want-tokens">
+    <datalist id="want-tokens"></datalist>
+    <label for="want-amount">Amount</label>
+    <input id="want-amount" type="text" inputmode="decimal" autocomplete="off" maxlength="40" placeholder="0.5">
+    <label for="maker-receive">Your receiving address on the chain you want</label>
+    <input id="maker-receive" type="text" autocomplete="off" spellcheck="false" maxlength="60">
+    <label for="taker-receive">Their receiving address on the chain you give (ask them)</label>
+    <input id="taker-receive" type="text" autocomplete="off" spellcheck="false" maxlength="60">
+    <div class="row"><button type="button" id="make">Lock and make the offer</button></div>
+    <p id="make-status" class="result" role="status" aria-live="polite"></p>
+    <div id="make-review"></div>
+    <div id="backup-box" hidden>
+      <p><strong>Save your swap backup now.</strong> You need it to claim. It is not kept in this browser. Keep it
+        private: whoever has it could finish the swap early. Lost it? Nobody can claim, and both sides get their coins
+        back after the deadlines.</p>
+      <div class="row"><a id="backup-download" class="btn" href="#" download>Download backup file</a></div>
+      <div class="code"><button type="button" class="copy" data-copy="backup">Copy</button><pre id="backup"></pre></div>
+      <label><input id="backup-saved" type="checkbox"> I saved my swap backup</label>
+    </div>
+  </section>
+
+  <section class="app-card" aria-label="Open an offer or a reply">
+    <h2>4. Open an offer or a reply</h2>
+    <label for="link">Offer or reply link</label>
+    <div class="row">
+      <input id="link" type="text" autocomplete="off" spellcheck="false" maxlength="5000">
+      <button type="button" id="open" class="secondary">Open</button>
+    </div>
+    <p id="swap-status" class="result" role="status" aria-live="polite"></p>
+    <details class="backup-load">
+      <summary>I made this offer: load my swap backup</summary>
+      <label for="backup-file">Backup file</label>
+      <input id="backup-file" type="file" accept=".txt,text/plain">
+      <label for="backup-text">Or paste the backup line</label>
+      <textarea id="backup-text" rows="2" autocomplete="off" spellcheck="false" maxlength="7000"></textarea>
+      <div class="row"><button type="button" id="load-backup" class="secondary">Load backup</button></div>
+      <p id="backup-status" class="result" role="status" aria-live="polite"></p>
+    </details>
+    <div id="my-offers"></div>
+    <div id="swap-box"></div>
+    <label id="risk-box" hidden><input id="risk-ok" type="checkbox"> I checked the token address with someone I trust and understand a fake token can be worthless or take my coins</label>
+    <label id="claim-sent-box" hidden><input id="claim-sent" type="checkbox"> My wallet already sent a claim for this swap (it failed, or is still waiting): let me claim again right away</label>
+    <div id="actions" class="row"></div>
+    <p id="action-status" class="result" role="status" aria-live="polite"></p>
+    <div id="board-send" class="row"></div>
+    <div id="share-box" hidden>
+      <p id="share-what"></p>
+      <div class="code"><button type="button" class="copy" data-copy="share-link">Copy</button><pre id="share-link"></pre></div>
+    </div>
+  </section>
+
+  <details>
+    <summary>Nodes and contracts (practice on test networks)</summary>
+    <p>On test networks, type the swap contract address for each chain (put one there from the
+      <a href="https://bawcejawn.github.io/Koinos-Tools/cross-chain-swap/" rel="noopener">Koinos Tools page</a>). The page only accepts
+      contracts that run exactly the published code, so a fake contract is refused. Real-money swaps use only the contracts listed by A Few Pools.</p>
+    <label for="koinos-rpc">Koinos test node</label>
+    <input id="koinos-rpc" type="text" autocomplete="off" spellcheck="false" maxlength="200" placeholder="http://127.0.0.1:8280">
+    <label for="koinos-contract">Koinos swap contract (test)</label>
+    <input id="koinos-contract" type="text" autocomplete="off" spellcheck="false" maxlength="60">
+    <label for="evm-rpc">EVM local test chain node</label>
+    <input id="evm-rpc" type="text" autocomplete="off" spellcheck="false" maxlength="200" placeholder="http://127.0.0.1:8545">
+    <label for="evm-contract">EVM swap contract (test, on the chain you picked)</label>
+    <input id="evm-contract" type="text" autocomplete="off" spellcheck="false" maxlength="60">
+  </details>
+
+  <details>
+    <summary>How it works, for the careful</summary>
+    <p>Each chain has a hash time lock contract (HTLC, Koinos Tools code, MIT licence): <code>lock</code> holds coins for one receiver
+      until a deadline, <code>claim</code> (before the deadline) pays the receiver when shown the 32-byte secret whose SHA-256 is the
+      hashlock, and makes the secret public; <code>refund</code> (anyone, from the deadline) pays the sender back. The maker's deadline
+      is 48 hours; the taker's is at most 24 hours (at least 8) and always at least 12 hours earlier, so the taker has time to claim
+      after the secret is public. The maker claims only with 3 hours or more left. On Ethereum-style chains, a claim whose payment a
+      token refuses (a frozen USDC address) still counts, and the payment waits for <strong>Retry</strong>. Koinos mainnet swaps use KOIN only.</p>
+    <p>The A Few Pools fee is one extra KOIN transfer in the Koinos claim transaction, from the receiver to the A Few Pools fee wallet,
+      so on A Few Pools only the receiver claims a Koinos lock. The offer board is a separate A Few Pools contract on Koinos: listings
+      cost 1 vUSDT; messages (the offer and reply links) are free. Every link is checked on both chains before anything is locked.</p>
+    <p>Source and tests: <a href="https://bawcejawn.github.io/Koinos-Tools/cross-chain-swap/" rel="noopener">Koinos Tools cross-chain swap</a>.</p>
+  </details>
+</main>
+
+<script src="vendor/long-5.3.2.js"></script>
+<script src="vendor/koilib-10.0.0.min.js"></script>
+<script src="vendor/kondor-js-1.3.0.min.js"></script>
+<script src="js/terms-gate.js?v=202612041905"></script>
+<script src="js/pools-config.js?v=202612060758"></script>
+<script src="js/offersabi.js?v=202612060714"></script>
+<script type="module" src="kt/copy.js?v=202612060700"></script>
+<script type="module" src="js/xchain-page.js?v=202612060714"></script>
+</body>
+</html>

@@ -1,0 +1,1108 @@
+// Cross-chain swap page (cross-chain.html). Adapted from Koinos Tools' cross-chain swap page
+// (github.com/bawcejawn/Koinos-Tools, site/cross-chain-swap/app.js at commit 8c86a5d, MIT licence: see kt/LICENSE).
+// A Few Pools changes: the 0.3% fee in the receiver's Koinos claim on mainnet (js/p2p-fee.js), the offer board
+// (js/p2p-board.js: list an offer for 1 vUSDT; free board messages carry the offer and reply links), no deploy
+// section (contracts are put on chains from the Koinos Tools page), and the mainnet switch and contracts from
+// js/pools-config.js. Builds each step here; the person's own wallets sign (Kondor for Koinos, MetaMask or
+// another EIP-1193 wallet for EVM chains). This file never sees a private key. Everything from a link, the chain or
+// the person is shown with textContent, never as HTML. Test networks, and mainnets only when the MAINNET switch in
+// tools/cross-chain-swap/src/chains.js is on AND the person picks "Real money" (off by default, each visit).
+// The swap secret is NEVER put in the browser's storage: it lives in this page's memory and in the swap backup the
+// maker saves (a file or a copied line) before locking, and loads again to claim.
+
+import { TimeoutProvider } from '../kt/tools/koilib-fixes/src/index.js';
+import { describeError, formatAmount } from '../kt/tools/escrow/src/escrow.js';
+import { CHAINS, DEPLOYMENTS, MAINNET, assertCanLock, chainsFor, isMainnet } from '../kt/tools/cross-chain-swap/src/chains.js';
+import {
+  NATIVE, buildEvmApprove, canReceive, buildEvmLock, buildEvmRefund, checkEvmChain, evmNow, lockIdFromReceipt, readEvmAllowance, readEvmHtlc,
+  readEvmLock, readEvmToken, sameAddress, sendEvmTx,
+} from '../kt/tools/cross-chain-swap/src/evm.js';
+import * as koinos from '../kt/tools/cross-chain-swap/src/koinos.js';
+import { claimSwap, payOutSwap } from '../kt/tools/cross-chain-swap/src/claim.js';
+import {
+  backupFileName, checkAddressFor, checkMakerLock, checkOffer, checkTokenFor, decodeBackup, decodeOffer, encodeBackup, encodeOffer, hashOf, knownToken,
+  makerDeadlineFrom, newSecret, planActions, sameTerms, secretFromTakerLock, secretMayBePublic, takerDeadline, timeLeft,
+} from '../kt/tools/cross-chain-swap/src/swap.js';
+import { claimFee, feeWallet, feeWords } from './p2p-fee.js';
+import { KIND, boardAddress, feeOperation, myListings, openListings, postArgs, readBoard, sendBoardAction } from './p2p-board.js';
+
+// Terms of Use (js/terms-gate.js, same as the Pools page): agree on every wallet connect, and before a send if this
+// browser has not agreed to the current version yet. A missing gate counts as "not agreed".
+async function termsAgreed(kind) {
+  const g = window.TermsGate;
+  if (!(g && await g[kind]())) throw new Error('You need to agree to the Terms of Use first. Nothing was sent.');
+}
+
+const { chainNow, readKoinosHtlc, readKoinosLock, readTokenMeta, sendKoinosAction } = koinos;
+const $ = (id) => document.getElementById(id);
+// backups: hashlock -> { secret, offer }, in this page's memory only (gone when the tab closes, by design).
+// claimsSent: hashlocks whose claim this page's wallet sent (or the person ticked that one was sent), in memory only.
+const state = { kondor: [], evm: '', busy: false, armed: null, swap: null, backups: new Map(), claimsSent: new Set(), network: 'test', replyTo: null, boardOk: null, expectAsk: null };
+const plain = (t, max = 40) => String(t ?? '').replace(/[^\x20-\x7e]/g, '?').slice(0, max);
+
+// What the maker made, WITHOUT the secret, so "Your offers in this browser" can list them. Never trusted for a
+// claim: the terms come from the swap backup (the taker writes reply links, and other pages on this site share
+// this storage). Whether a claim was tried is kept in memory only, for the same reason.
+const NOTE_PREFIX = 'afp:cross-chain-swap:offer:';
+const OLD_SECRET_PREFIX = 'koinos-tools:cross-chain-swap:secret:';
+function saveNote(hashlock, note) {
+  localStorage.setItem(`${NOTE_PREFIX}${hashlock}`, JSON.stringify({ offer: note.offer }));
+}
+function loadNote(hashlock) {
+  try {
+    const n = JSON.parse(localStorage.getItem(`${NOTE_PREFIX}${hashlock}`) ?? 'null');
+    return n && n.offer && typeof n.offer === 'object' ? n : null;
+  } catch {
+    return null;
+  }
+}
+// Version 1 of this page kept secrets in localStorage (test networks only). They are removed on sight.
+function forgetOldSecrets() {
+  const old = [];
+  for (let i = 0; i < localStorage.length; i += 1) if (localStorage.key(i)?.startsWith(OLD_SECRET_PREFIX)) old.push(localStorage.key(i));
+  for (const k of old) localStorage.removeItem(k);
+  return old.length;
+}
+
+function say(id, text, kind = '') {
+  const box = $(id);
+  box.className = `result${kind ? ` ${kind}` : ''}`;
+  box.textContent = text;
+}
+
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === 'class') node.className = v;
+    else if (k === 'text') node.textContent = v;
+    else node.setAttribute(k, v);
+  }
+  for (const c of children) if (c !== null && c !== undefined) node.append(c);
+  return node;
+}
+
+const BUSY_IDS = ['connect-kondor', 'connect-evm', 'make', 'open', 'koinos-wallet', 'board-load', 'board-mine', 'list-post'];
+function setBusy(b) {
+  state.busy = b;
+  for (const id of BUSY_IDS) $(id).disabled = b;
+  for (const btn of document.querySelectorAll('#actions button, #board-list button, #board-send button')) btn.disabled = b;
+}
+
+function walletError(e) {
+  const msg = String(e?.message ?? e);
+  if (e?.code === 4001 || /user (rejected|denied)|rejected the request/i.test(msg)) return 'You said no in your wallet. Nothing was sent.';
+  return msg;
+}
+
+// ---------- chains, nodes, contracts ----------
+
+function chainView(key) {
+  const c = CHAINS[key];
+  if (!c) throw new Error('Pick a chain.');
+  const custom = (id) => {
+    const text = $(id).value.trim();
+    if (!text) return '';
+    let u;
+    try {
+      u = new URL(text);
+    } catch {
+      throw new Error('A node address must look like http://127.0.0.1:8280.');
+    }
+    if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password) throw new Error('A node address must start with http:// or https://, with no name or password.');
+    return `${u.origin}${u.pathname}`.replace(/\/+$/, '');
+  };
+  if (isMainnet(c)) return { ...c };
+  if (c.kind === 'koinos') {
+    const rpc = custom('koinos-rpc') || c.rpc;
+    if (!rpc) throw new Error('Type the Koinos test node address under "Nodes and contracts".');
+    return { ...c, rpc };
+  }
+  if (c.key === 'evm-31337') return { ...c, rpc: custom('evm-rpc') || c.rpc };
+  return { ...c };
+}
+
+const kProvider = (rpc) => new TimeoutProvider([rpc]);
+
+function contractFor(key) {
+  if (DEPLOYMENTS[key]) return DEPLOYMENTS[key];
+  const c = CHAINS[key];
+  if (isMainnet(c)) throw new Error(`No swap contract is listed for ${c.label} yet.`);
+  const typed = $(c.kind === 'koinos' ? 'koinos-contract' : 'evm-contract').value.trim();
+  if (!typed) throw new Error(`No swap contract is listed for ${c.label} yet. Type its address under "Nodes and contracts".`);
+  return typed;
+}
+
+async function checkContract(chain, address) {
+  if (chain.kind === 'koinos') {
+    const r = await readKoinosHtlc({ nodeUrl: chain.rpc, provider: kProvider(chain.rpc), address });
+    if (!r.ok) throw new Error(`${chain.label}: ${r.reason}`);
+    return address;
+  }
+  await checkEvmChain(chain.rpc, chain);
+  const r = await readEvmHtlc(chain.rpc, address);
+  if (!r.ok) throw new Error(`${chain.label}: ${r.reason}`);
+  return r.address;
+}
+
+async function tokenMeta(chain, token) {
+  if (chain.kind === 'koinos') {
+    const m = await readTokenMeta(chain.rpc, kProvider(chain.rpc), token);
+    return { symbol: plain(m.symbol, 12) || '?', decimals: m.decimals };
+  }
+  const m = await readEvmToken(chain.rpc, chain, token);
+  return { symbol: plain(m.symbol, 12), decimals: m.decimals, native: m.native };
+}
+
+const nowOn = (chain) => (chain.kind === 'koinos' ? chainNow(kProvider(chain.rpc)) : evmNow(chain.rpc));
+
+async function readLock(chain, contract, id) {
+  return chain.kind === 'koinos' ? readKoinosLock({ provider: kProvider(chain.rpc), address: contract, id }) : readEvmLock(chain.rpc, contract, id);
+}
+
+// "2.5" with `decimals` -> base units (Koinos tokens: at most 2^64 - 1).
+function parseUnits(text, decimals, kind) {
+  const s = String(text ?? '').trim().replace(/[,_\s]/g, '');
+  if (!/^\d+(\.\d+)?$/.test(s)) throw new Error('Type amounts as plain numbers, like 10 or 2.5.');
+  const [whole, frac = ''] = s.split('.');
+  if (frac.length > decimals) throw new Error(`This token has ${decimals} decimals at most.`);
+  const v = BigInt(whole) * 10n ** BigInt(decimals) + BigInt(frac.padEnd(decimals, '0') || '0');
+  if (v === 0n) throw new Error('Amounts must be more than 0.');
+  if (kind === 'koinos' && v > 2n ** 64n - 1n) throw new Error('That is more than a Koinos token can hold.');
+  return v;
+}
+
+const amountText = (v, meta) => `${formatAmount(v, meta.decimals)} ${meta.symbol}`;
+
+// ---------- wallets ----------
+
+function fillKondor() {
+  for (const [id, first] of [['koinos-wallet', 'Pick your Koinos wallet']]) {
+    const sel = $(id);
+    const keep = sel.value;
+    sel.replaceChildren(el('option', { value: '', text: first }));
+    for (const a of state.kondor) sel.append(el('option', { value: a.address, text: `${a.name ? `${a.name} ` : ''}${a.address}` }));
+    if (state.kondor.some((a) => a.address === keep)) sel.value = keep;
+    else if (id === 'koinos-wallet' && state.kondor.length === 1) sel.value = state.kondor[0].address;
+  }
+}
+
+$('connect-kondor').addEventListener('click', async () => {
+  if (state.busy) return;
+  setBusy(true);
+  try {
+    if (!window.kondor) throw new Error('Kondor is not installed. Install it, reload this page and try again.');
+    await termsAgreed('connect');
+    const accounts = await window.kondor.getAccounts();
+    state.kondor = (Array.isArray(accounts) ? accounts : []).filter((a) => /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(String(a?.address)))
+      .map((a) => ({ address: String(a.address), name: plain(a.name) }));
+    if (!state.kondor.length) throw new Error('Kondor did not share an account.');
+    fillKondor();
+    $('kondor-status').textContent = `${state.kondor.length} account${state.kondor.length === 1 ? '' : 's'} shared.`;
+    say('wallet-status', '');
+  } catch (e) {
+    say('wallet-status', walletError(e), 'bad');
+  } finally {
+    setBusy(false);
+  }
+});
+
+$('connect-evm').addEventListener('click', async () => {
+  if (state.busy) return;
+  setBusy(true);
+  try {
+    if (!window.ethereum?.request) throw new Error('No Ethereum wallet found. Install MetaMask (or a similar wallet), reload this page and try again.');
+    await termsAgreed('connect');
+    const accounts = await window.ethereum.request({ method: 'eth_requestAccounts' });
+    const a = Array.isArray(accounts) ? String(accounts[0] ?? '') : '';
+    if (!/^0x[0-9a-fA-F]{40}$/.test(a)) throw new Error('The wallet did not share an account.');
+    state.evm = checkAddressFor('evm-31337', a);
+    $('evm-status').textContent = `Connected: ${state.evm}`;
+    say('wallet-status', '');
+  } catch (e) {
+    say('wallet-status', walletError(e), 'bad');
+  } finally {
+    setBusy(false);
+  }
+});
+if (window.ethereum?.on) {
+  window.ethereum.on('accountsChanged', () => { state.evm = ''; $('evm-status').textContent = 'The account changed: connect again.'; disarm(); });
+  window.ethereum.on('chainChanged', () => disarm());
+}
+
+function koinosWallet() {
+  const w = $('koinos-wallet').value;
+  if (!w || !state.kondor.some((a) => a.address === w) || !window.kondor) throw new Error('Connect Kondor and pick your Koinos wallet first (section 1).');
+  return w;
+}
+function evmWallet() {
+  if (!state.evm || !window.ethereum) throw new Error('Connect MetaMask first (section 1).');
+  return state.evm;
+}
+const walletOn = (chain) => (chain.kind === 'koinos' ? koinosWallet() : evmWallet());
+
+// Locks `amount` of `token` on `chain`. Returns the lock as read back.
+async function lockOn(chain, contract, { sender, receiver, token, amount, hashlock, deadline }, onStep) {
+  await termsAgreed('beforeSend');
+  if (chain.kind === 'koinos') {
+    const r = await sendKoinosAction({
+      provider: kProvider(chain.rpc), nodeUrl: chain.rpc, signer: window.kondor.getSigner(sender), htlc: contract, action: 'lock',
+      args: { sender, receiver, token, amount, hashlock, deadline }, chain, onStep,
+    });
+    if (!r.lock) throw new Error('Locked, but the lock could not be read back yet. Reload in a minute.');
+    return r.lock;
+  }
+  assertCanLock(chain);
+  if (!sameAddress(token, NATIVE)) {
+    const allowed = await readEvmAllowance(chain.rpc, token, sender, contract);
+    if (allowed < amount) await sendEvmTx({ wallet: window.ethereum, url: chain.rpc, chain, from: sender, tx: buildEvmApprove(token, contract, amount), onStep });
+  }
+  const r = await sendEvmTx({ wallet: window.ethereum, url: chain.rpc, chain, from: sender, tx: buildEvmLock(contract, { receiver, token, amount, hashlock, deadlineMs: deadline }), onStep });
+  return readEvmLock(chain.rpc, contract, lockIdFromReceipt(r.receipt, contract));
+}
+
+// The claim step is one function in tools/cross-chain-swap/src/claim.js (easy for another app to wrap).
+// secretPublic: the secret is already on a chain (the taker's claim, or the maker's retry). offer: the terms from
+// the maker's swap backup (a first claim must pay exactly these).
+async function claim(chain, contract, id, secret, secretPublic, onStep, offer) {
+  await termsAgreed('beforeSend');
+  if (chain.kind === 'koinos') {
+    const payer = koinosWallet();
+    // A Few Pools fee (mainnet): 0.3% of the KOIN claimed, from the receiver, in the claim transaction itself
+    const fee = isMainnet(chain) ? claimFee(await readKoinosLock({ provider: kProvider(chain.rpc), address: contract, id }), payer, feeWallet(), chain.network) : null;
+    return claimSwap({ chain, contract, id, secret, secretPublic, offer, onStep, provider: kProvider(chain.rpc), nodeUrl: chain.rpc, signer: window.kondor.getSigner(payer), koinos, extraOperations: await feeOperation(fee) });
+  }
+  return claimSwap({ chain, contract, id, secret, secretPublic, offer, onStep, url: chain.rpc, wallet: window.ethereum, from: evmWallet() });
+}
+// The maker's offer for a first claim: the backup's own terms, never the link's.
+const backupOffer = (offer) => {
+  const b = state.backups.get(offer.hashlock);
+  return b ? checkOffer({ makerLock: '1', makerDeadline: 1, ...b.offer }) : null;
+};
+
+async function refund(chain, contract, id, onStep) {
+  await termsAgreed('beforeSend');
+  if (chain.kind === 'koinos') {
+    const payer = koinosWallet();
+    await sendKoinosAction({
+      provider: kProvider(chain.rpc), nodeUrl: chain.rpc, signer: window.kondor.getSigner(payer), htlc: contract, action: 'refund', id, chain,
+      check: (l, now) => {
+        if (l.state !== 1) throw new Error('This lock is already closed. Nothing was sent.');
+        if (now < l.deadline) throw new Error('Refunds open at the deadline. Nothing was sent.');
+      },
+      onStep,
+    });
+    return;
+  }
+  const l = await readEvmLock(chain.rpc, contract, id);
+  if (l.state !== 1) throw new Error('This lock is already closed. Nothing was sent.');
+  if (await evmNow(chain.rpc) < l.deadline) throw new Error('Refunds open at the deadline. Nothing was sent.');
+  await sendEvmTx({ wallet: window.ethereum, url: chain.rpc, chain, from: evmWallet(), tx: buildEvmRefund(contract, id), onStep });
+}
+
+// Fix 3, before anything is locked: would each token pay its receiver now (a frozen USDC address can't be paid)?
+// EVM only (Koinos mainnet allows KOIN only, which can't freeze). amount 0 still meets USDC's freeze check.
+async function payableProblems(list) {
+  const p = [];
+  for (const { chain, contract, token, to, amount } of list) {
+    if (chain.kind !== 'evm') continue;
+    const r = await canReceive(chain.rpc, { contract, token, to, amount });
+    if (!r.ok) p.push(r.reason);
+  }
+  return p;
+}
+
+const STEPS = {
+  check: 'Checking the network and the contract…', estimate: 'Kondor opens for a free test run: accept it to measure the Mana…',
+  sign: 'Your wallet opens: check and accept…', switch: 'Your wallet asks to switch network…', send: 'Sending…', wait: 'Sent. Waiting for the next block…', confirm: 'Reading it back…',
+};
+const stepper = (id) => (s) => say(id, STEPS[s] ?? s);
+
+function disarm() {
+  state.armed = null;
+}
+
+// ---------- make an offer ----------
+
+function fillChains() {
+  const list = chainsFor(state.network);
+  for (const id of ['give-chain', 'want-chain']) {
+    $(id).replaceChildren(...list.map((c) => el('option', { value: c.key, text: c.label })));
+  }
+  const koinosFirst = list.find((c) => c.kind === 'koinos');
+  const evmFirst = list.find((c) => c.kind === 'evm' && c.chainId !== 31337) ?? list.find((c) => c.kind === 'evm');
+  if (koinosFirst) $('give-chain').value = koinosFirst.key;
+  if (evmFirst) $('want-chain').value = evmFirst.key;
+  fillTokens();
+}
+
+
+// The mainnet switch on the page: off by default on every visit. It can only be turned on when the switch in
+// chains.js is on and a mainnet contract is listed.
+function mainnetReady() {
+  return MAINNET.swaps === true && chainsFor('mainnet').length >= 2;
+}
+function setNetwork(network) {
+  if (network === 'mainnet' && (!mainnetReady() || !$('mainnet-ok').checked)) {
+    $('net-test').checked = true;
+    say('network-status', mainnetReady() ? 'Tick the box first: real money can be lost to mistakes.' : 'Mainnet swaps are switched off for now.', 'bad');
+    return;
+  }
+  state.network = network;
+  disarm();
+  fillChains();
+  say('network-status', network === 'mainnet' ? 'REAL MONEY: mainnet swaps are on for this visit.' : '', network === 'mainnet' ? 'bad' : '');
+}
+
+function fillTokens() {
+  for (const side of ['give', 'want']) {
+    const c = CHAINS[$(`${side}-chain`).value];
+    const list = $(`${side}-tokens`);
+    list.replaceChildren();
+    for (const [sym, addr] of Object.entries(c?.tokens ?? {})) list.append(el('option', { value: addr, text: sym }));
+  }
+}
+
+async function readMakeForm() {
+  const give = chainView($('give-chain').value);
+  const want = chainView($('want-chain').value);
+  if (give.network !== state.network || want.network !== state.network) throw new Error('Pick the chains again.');
+  if (give.key === want.key) throw new Error('Pick two different chains (for a swap on one chain, use the escrow).');
+  if (give.kind === want.kind && give.kind === 'koinos') throw new Error('One side must be on another chain.');
+  const giveToken = checkTokenFor(give.key, $('give-token').value);
+  const wantToken = checkTokenFor(want.key, $('want-token').value);
+  const [giveContract, wantContract] = [await checkContract(give, contractFor(give.key)), await checkContract(want, contractFor(want.key))];
+  const giveMeta = await tokenMeta(give, giveToken);
+  const wantMeta = await tokenMeta(want, wantToken);
+  const giveAmount = parseUnits($('give-amount').value, giveMeta.decimals, give.kind);
+  const wantAmount = parseUnits($('want-amount').value, wantMeta.decimals, want.kind);
+  const makerReceive = checkAddressFor(want.key, $('maker-receive').value, 'your receiving address');
+  const takerReceive = checkAddressFor(give.key, $('taker-receive').value, 'their receiving address');
+  const sender = walletOn(give);
+  if (give.kind === 'koinos' ? sender === takerReceive : sameAddress(sender, takerReceive)) throw new Error('Their receiving address is your own wallet.');
+  assertCanLock(give);
+  assertCanLock(want);
+  if (isMainnet(give) && (!knownToken(give.key, giveToken) || !knownToken(want.key, wantToken))) throw new Error('On mainnet only each chain\'s own coin, USDC and KOIN can be swapped.');
+  const p = await payableProblems([
+    { chain: give, contract: giveContract, token: giveToken, to: takerReceive, amount: 0n },
+    { chain: want, contract: wantContract, token: wantToken, to: makerReceive, amount: 0n },
+  ]);
+  if (p.length) throw new Error(`${p.join(' ')} Nothing was sent.`);
+  return { give, want, giveToken, wantToken, giveContract, wantContract, giveMeta, wantMeta, giveAmount, wantAmount, makerReceive, takerReceive, sender };
+}
+
+const makeKey = (f) => JSON.stringify([f.give.key, f.give.rpc, f.giveContract, f.giveToken, String(f.giveAmount), f.want.key, f.want.rpc, f.wantContract, f.wantToken, String(f.wantAmount), f.makerReceive, f.takerReceive, f.sender]);
+
+$('make').addEventListener('click', async () => {
+  if (state.busy) return;
+  setBusy(true);
+  let f;
+  try {
+    say('make-status', 'Checking…');
+    f = await readMakeForm();
+  } catch (e) {
+    say('make-status', e.message, 'bad');
+    setBusy(false);
+    return;
+  }
+  const key = makeKey(f);
+  if (state.armed?.what !== 'make' || state.armed.key !== key) {
+    $('make-review').replaceChildren(el('ul', {},
+      el('li', { text: `You lock ${amountText(f.giveAmount, f.giveMeta)} on ${f.give.label} now, for ${f.takerReceive}, for 48 hours.` }),
+      el('li', { text: `You get ${amountText(f.wantAmount, f.wantMeta)} on ${f.want.label}, at ${f.makerReceive}, once they lock it and you claim it.` }),
+      el('li', { text: 'If they never lock, you get your coins back after 48 hours (press Refund).' })));
+    // the secret and its backup, made now, so the person saves the backup BEFORE anything is locked
+    const secret = newSecret();
+    const hashlock = await hashOf(secret);
+    const terms = {
+      v: 1, give: { chain: f.give.key, contract: f.giveContract, token: f.giveToken, amount: String(f.giveAmount) },
+      want: { chain: f.want.key, contract: f.wantContract, token: f.wantToken, amount: String(f.wantAmount) },
+      makerReceive: f.makerReceive, takerReceive: f.takerReceive, hashlock,
+    };
+    const backup = await encodeBackup({ secret, offer: terms });
+    showBackup(backup, hashlock);
+    state.armed = { what: 'make', key, secret, hashlock, terms };
+    say('make-status', 'Read the summary and save your swap backup (Download or Copy), tick the box, then press "Lock and make the offer" again.');
+    setBusy(false);
+    return;
+  }
+  if (!$('backup-saved').checked) {
+    say('make-status', 'Save your swap backup first (Download or Copy) and tick "I saved my swap backup". Nothing was sent.', 'bad');
+    setBusy(false);
+    return;
+  }
+  const { secret, hashlock, terms } = state.armed;
+  disarm();
+  try {
+    state.backups.set(hashlock, { secret, offer: terms });
+    saveNote(hashlock, { offer: terms });
+    const deadline = makerDeadlineFrom(await nowOn(f.give));
+    const lock = await lockOn(f.give, f.giveContract, { sender: f.sender, receiver: f.takerReceive, token: f.giveToken, amount: f.giveAmount, hashlock, deadline }, stepper('make-status'));
+    const offer = checkOffer({ ...terms, makerLock: String(lock.id), makerDeadline: lock.deadline });
+    saveNote(hashlock, { offer });
+    // the lock number and deadline join the backup in memory, so a reply link can't point at another lock
+    state.backups.set(hashlock, { secret, offer });
+    hideBackup();
+    showMyOffers();
+    const link = linkFor(offer);
+    $('link').value = link;
+    share('Send this offer link to the other person:', link);
+    offerBoardSend(link);
+    await openSwap(link).catch(() => {});
+    say('make-status', `Done: your coins are locked (lock ${lock.id}). Send the offer link below to the other person.`, 'ok');
+  } catch (e) {
+    say('make-status', f.give.kind === 'koinos' ? describeError(e, 'sign') : walletError(e), 'bad');
+  } finally {
+    setBusy(false);
+  }
+});
+
+// The swap backup: shown as text with Copy, and as a file to download. Never written to the browser's storage.
+function showBackup(text, hashlock) {
+  $('backup').textContent = text;
+  const blob = new Blob([`${text}\n`], { type: 'text/plain' });
+  const a = $('backup-download');
+  if (a.href.startsWith('blob:')) URL.revokeObjectURL(a.href);
+  a.href = URL.createObjectURL(blob);
+  a.download = backupFileName(hashlock);
+  $('backup-saved').checked = false;
+  $('backup-box').hidden = false;
+}
+function hideBackup() {
+  $('backup').textContent = '';
+  $('backup-box').hidden = true;
+  $('backup-saved').checked = false;
+}
+
+// A changed form makes a new secret on the next press: the old backup is taken off the screen.
+const formChanged = () => { if (state.armed?.what === 'make') hideBackup(); disarm(); };
+for (const id of ['give-chain', 'want-chain']) $(id).addEventListener('change', () => { fillTokens(); formChanged(); state.replyTo = null; });
+for (const id of ['give-token', 'give-amount', 'want-token', 'want-amount', 'maker-receive', 'taker-receive', 'koinos-rpc', 'koinos-contract', 'evm-rpc', 'evm-contract', 'koinos-wallet']) {
+  $(id).addEventListener('input', formChanged);
+}
+
+// ---------- open an offer ----------
+
+function linkFor(offer, takerLock = null) {
+  const u = new URL(window.location.href);
+  u.search = '';
+  u.hash = '';
+  u.searchParams.set('offer', encodeOffer(offer));
+  if (takerLock) u.searchParams.set('taker', String(takerLock));
+  return u.toString();
+}
+
+function share(what, link) {
+  $('share-what').textContent = what;
+  $('share-link').textContent = link;
+  $('share-box').hidden = false;
+}
+
+function parseLink(text) {
+  let u;
+  try {
+    u = new URL(String(text).trim(), window.location.href);
+  } catch {
+    throw new Error('Paste the whole link.');
+  }
+  const offer = decodeOffer(u.searchParams.get('offer') ?? '');
+  const t = u.searchParams.get('taker');
+  if (t !== null && !/^\d{1,20}$/.test(t)) throw new Error('This reply link is broken.');
+  return { offer, takerLock: t ? BigInt(t) : null };
+}
+
+async function openSwap(text) {
+  const { offer, takerLock } = parseLink(text);
+  // Mainnet offers open only while the switch is on and "Real money" is picked; claims and refunds of locks made
+  // before a switch-off still work from "Get coins back" (lock numbers), which never needs the switch.
+  // A mainnet offer opens whatever the switch says, so its locks can always be claimed or refunded; only a NEW
+  // lock needs the switch (canLock below, and assertCanLock in the library).
+  const mainnet = isMainnet(CHAINS[offer.give.chain]);
+  if (mainnet && state.network !== 'mainnet') say('network-status', 'This is a MAINNET (real money) swap.', 'bad');
+  const give = chainView(offer.give.chain);
+  const want = chainView(offer.want.chain);
+  // the contracts named in a link must run the code published here, on the chains the page reaches
+  await checkContract(give, offer.give.contract);
+  await checkContract(want, offer.want.contract);
+  const makerLock = await readLock(give, offer.give.contract, offer.makerLock);
+  const takerLockRead = takerLock ? await readLock(want, offer.want.contract, takerLock) : null;
+  // the maker is whoever loaded this offer's swap backup (decodeBackup checked its secret opens the hashlock)
+  const made = state.backups.get(offer.hashlock);
+  const isMaker = Boolean(made);
+  if (isMaker && !sameTerms(made.offer, offer)) {
+    throw new Error('This link changes the offer you made (amount, token, contract or an address). Don\'t claim with it: the other '
+      + 'person may be trying to get your secret without paying. Open your own offer from "Your offers in this browser" instead.');
+  }
+  const role = isMaker ? 'maker' : isMine(give, offer.takerReceive) ? 'taker' : 'viewer';
+  state.swap = {
+    offer, give, want, makerLock, takerLock: takerLockRead, role, secret: isMaker ? made.secret : '', claimTried: isMaker && state.claimsSent.has(offer.hashlock), canLock: !mainnet || mainnetReady(),
+    giveMeta: await tokenMeta(give, offer.give.token), wantMeta: await tokenMeta(want, offer.want.token),
+    giveNow: await nowOn(give), wantNow: await nowOn(want),
+  };
+  showSwap();
+  return state.swap;
+}
+
+const STATE_WORDS = { 1: 'locked', 2: 'claimed', 3: 'refunded' };
+
+function tokenText(chain, token) {
+  if (chain.kind === 'evm' && sameAddress(token, NATIVE)) return `${chain.symbol} (the chain's own coin)`;
+  return `${token}${knownToken(chain.key, token) ? '' : ' (not a token this page knows)'}`;
+}
+
+function unknownTokens(s) {
+  const out = [];
+  if (!knownToken(s.give.key, s.offer.give.token)) out.push(`The maker's token ${s.offer.give.token}`);
+  if (!knownToken(s.want.key, s.offer.want.token)) out.push(`the taker's token ${s.offer.want.token}`);
+  return out;
+}
+
+// One of the person's connected wallets on that chain?
+function isMine(chain, address) {
+  if (chain.kind === 'koinos') return state.kondor.some((a) => a.address === address);
+  return Boolean(state.evm) && sameAddress(state.evm, address);
+}
+
+// The taker, before locking: the maker's lock matches the offer, AND it pays one of the taker's own wallets (a
+// link can be forwarded, or made to pay someone else, so the person who locks must be the one who gets paid).
+function takerProblems(s, lock = s.makerLock, now = s.giveNow) {
+  const p = checkMakerLock(s.offer, lock, now);
+  if (!isMine(s.give, s.offer.takerReceive)) {
+    p.push(`The maker's coins go to ${s.offer.takerReceive}, which is not one of your connected wallets. Connect the wallet that `
+      + `receives on ${s.give.label}, then open the link again. If it is not your address, this offer is not for you.`);
+  }
+  return p;
+}
+
+function riskAccepted() {
+  if (!$('risk-box').hidden && !$('risk-ok').checked) throw new Error('Read the warning about the token and tick the box first. Nothing was sent.');
+}
+
+function showSwap() {
+  const s = state.swap;
+  const { offer } = s;
+  const box = $('swap-box');
+  const lines = [
+    s.role === 'maker' ? 'You are the maker (you made this offer; your swap backup is loaded).'
+      : s.role === 'taker' ? 'You are the taker (someone sent you this offer).'
+        : 'You are looking at this swap (none of your connected wallets is the taker, and no swap backup is loaded).',
+    `Maker gives ${amountText(BigInt(offer.give.amount), s.giveMeta)} on ${s.give.label}, to ${offer.takerReceive}.`,
+    `Token: ${tokenText(s.give, offer.give.token)}`,
+    `Taker gives ${amountText(BigInt(offer.want.amount), s.wantMeta)} on ${s.want.label}, to ${offer.makerReceive}.`,
+    `Token: ${tokenText(s.want, offer.want.token)}`,
+    `1. Maker's lock ${offer.makerLock}: ${STATE_WORDS[s.makerLock.state] ?? 'not found'}; deadline in ${timeLeft(s.makerLock.deadline - s.giveNow)}.${waitingText(s.makerLock)}`,
+    s.takerLock
+      ? `2. Taker's lock ${s.takerLock.id}: ${STATE_WORDS[s.takerLock.state] ?? 'not found'}; deadline in ${timeLeft(s.takerLock.deadline - s.wantNow)}.${waitingText(s.takerLock)}`
+      : '2. Taker\'s lock: not made yet (or this is not the reply link).',
+  ];
+  box.replaceChildren(el('ul', {}, ...lines.map((t) => el('li', { text: t }))));
+  if (s.role === 'viewer' && !s.takerLock && s.makerLock.state === 1) {
+    box.append(el('p', { class: 'warn', text: `The maker's coins go to ${s.offer.takerReceive}, which is not one of your connected wallets. Connect the wallet `
+      + `that receives on ${s.give.label}, then open the link again. If it is not your address, this offer is not for you. If you made this offer, load your swap backup.` }));
+  }
+  const unknown = unknownTokens(s);
+  $('risk-box').hidden = !unknown.length;
+  $('risk-ok').checked = false;
+  if (unknown.length) {
+    box.append(el('p', { class: 'warn', text: `${unknown.join(' and ')} ${unknown.length > 1 ? 'are' : 'is'} not a token this page knows. Anyone can make a token `
+      + 'with any name, like USDC or KOIN, that is worth nothing, and a fake token runs its own code in your transaction. Check the token '
+      + 'address with someone you trust before you go on.' }));
+  }
+  showActions();
+}
+
+function waitingText(lock) {
+  return lock?.payout === 2 ? ' Its payment is WAITING: the token refused it (a frozen address or paused transfers). Retry it later.' : '';
+}
+
+function actionButton(label, what, run, secondary = false) {
+  const b = el('button', { type: 'button', class: secondary ? 'secondary' : '', text: label });
+  b.addEventListener('click', async () => {
+    if (state.busy) return;
+    const key = JSON.stringify([what, $('link').value, $('koinos-wallet').value, state.evm]);
+    if (state.armed?.what !== what || state.armed.key !== key) {
+      state.armed = { what, key };
+      say('action-status', `Press "${label}" again to open your wallet.`);
+      return;
+    }
+    disarm();
+    setBusy(true);
+    try {
+      const done = await run();
+      showMyOffers();
+      await openSwap($('link').value).catch(() => {});
+      say('action-status', done, 'ok');
+    } catch (e) {
+      say('action-status', walletError(e), 'bad');
+    } finally {
+      setBusy(false);
+    }
+  });
+  return b;
+}
+
+// What each button does. Which buttons show is decided by planActions (tools/cross-chain-swap/src/swap.js).
+function runAction(id) {
+  const s = state.swap;
+  const { offer } = s;
+  const step = stepper('action-status');
+  const RUN = {
+    take: async () => {
+      riskAccepted();
+      const fresh = await readLock(s.give, offer.give.contract, offer.makerLock);
+      const p = takerProblems(s, fresh, await nowOn(s.give));
+      if (p.length) throw new Error(`${p.join(' ')} Nothing was sent.`);
+      const pay = await payableProblems([
+        { chain: s.give, contract: offer.give.contract, token: offer.give.token, to: offer.takerReceive, amount: BigInt(offer.give.amount) },
+        { chain: s.want, contract: offer.want.contract, token: offer.want.token, to: offer.makerReceive, amount: 0n },
+      ]);
+      if (pay.length) throw new Error(`${pay.join(' ')} Don't lock this swap now. Nothing was sent.`);
+      const deadline = takerDeadline(fresh.deadline, await nowOn(s.want));
+      const sender = walletOn(s.want);
+      const lock = await lockOn(s.want, offer.want.contract, { sender, receiver: offer.makerReceive, token: offer.want.token, amount: BigInt(offer.want.amount), hashlock: offer.hashlock, deadline }, step);
+      const reply = linkFor(offer, lock.id);
+      $('link').value = reply;
+      share('Send this reply link back to the maker. Then come back here: once the maker claims, press Claim.', reply);
+      offerBoardSend(reply);
+      return `Done: your coins are locked (lock ${lock.id}). Send the reply link below to the maker.`;
+    },
+    'claim-want': async () => {
+      riskAccepted();
+      // the maker trusts the backup's terms: the lock must pay what the backup asks, with time to spare
+      const fresh = await readLock(s.want, offer.want.contract, s.takerLock.id);
+      const q = planActions({ ...s, takerLock: fresh, wantNow: await nowOn(s.want), takerProblems: [] });
+      if (!q.actions.some((a) => a.id === 'claim-want')) throw new Error(`${q.warnings.join(' ')} Nothing was sent.`);
+      // Once the claim has left the wallet, the secret may be public even if the claim fails: a retry is then
+      // allowed until the deadline. Marked only from the 'send' / 'wait' step on (a "no" in the wallet is no claim).
+      const retry = secretMayBePublic(s);
+      // EVM wallets sign and send in one call: once the wallet was asked, only a clear "no" means nothing was sent.
+      let sent = false;
+      let asked = false;
+      const mark = () => { sent = true; state.claimsSent.add(offer.hashlock); };
+      const marking = (x) => { if (x === 'send' || x === 'wait') mark(); if (x === 'sign' && s.want.kind === 'evm') asked = true; step(x); };
+      try {
+        const r = await claim(s.want, offer.want.contract, s.takerLock.id, s.secret, retry, marking, backupOffer(offer));
+        return r.payout === 'waiting'
+          ? 'Claimed: the swap counts, and the taker can now claim theirs. But the token refused to pay you right now (frozen or paused): press "Retry" later.'
+          : `Done: you got the coins at ${offer.makerReceive}. The taker can now claim theirs.`;
+      } catch (e) {
+        if (!sent && asked && !/You said no in your wallet/.test(walletError(e)) && !/Nothing was sent/.test(String(e?.message))) mark();
+        if (!sent) throw e;
+        throw new Error(`${walletError(e)} Your claim was sent, so your secret may be public now: press Claim again `
+          + `right away while the taker's lock is still open (${timeLeft(fresh.deadline - await nowOn(s.want))} left).`);
+      }
+    },
+    'claim-give': async () => {
+      const fresh = await readLock(s.want, offer.want.contract, s.takerLock.id);
+      const secret = await secretFromTakerLock(offer, fresh);
+      if (!secret) throw new Error('The secret is not public yet. Nothing was sent.');
+      const r = await claim(s.give, offer.give.contract, offer.makerLock, secret, true, step, null);
+      return r.payout === 'waiting'
+        ? 'Claimed: the swap is complete, but the token refused to pay right now (frozen or paused). Press "Retry" later.'
+        : `Done: the maker's coins went to ${offer.takerReceive}.`;
+    },
+    'refund-want': async () => { await refund(s.want, offer.want.contract, s.takerLock.id, step); return 'Done: the taker\'s coins went back to the taker.'; },
+    'refund-give': async () => { await refund(s.give, offer.give.contract, offer.makerLock, step); return 'Done: the maker\'s coins went back to the maker.'; },
+    'payout-want': async () => { await payOutSwap({ chain: s.want, contract: offer.want.contract, id: s.takerLock.id, url: s.want.rpc, wallet: window.ethereum, from: evmWallet(), onStep: step }); return 'Done: the waiting payment went through.'; },
+    'payout-give': async () => { await payOutSwap({ chain: s.give, contract: offer.give.contract, id: offer.makerLock, url: s.give.rpc, wallet: window.ethereum, from: evmWallet(), onStep: step }); return 'Done: the waiting payment went through.'; },
+  };
+  return RUN[id];
+}
+
+function showActions() {
+  const s = state.swap;
+  // the maker can say a claim was already sent (another browser, or before a reload): the secret may be public
+  $('claim-sent-box').hidden = !(s.role === 'maker' && s.takerLock?.state === 1);
+  $('claim-sent').checked = state.claimsSent.has(s.offer.hashlock);
+  const plan = planActions({ ...s, takerProblems: s.role === 'taker' && !s.takerLock ? takerProblems(s) : [] });
+  for (const w of plan.warnings) $('swap-box').append(el('p', { class: 'warn', text: w }));
+  const out = plan.actions.map((a) => actionButton(a.label, a.id, runAction(a.id), a.secondary));
+  $('actions').replaceChildren(...out);
+  if (!out.length) say('action-status', plan.next);
+}
+
+$('open').addEventListener('click', async () => {
+  if (state.busy) return;
+  setBusy(true);
+  say('swap-status', 'Reading both chains…');
+  try {
+    disarm();
+    // opened from "Someone took your listing": the offer must give at least what the listing asked for, want at most
+    // what it offered, and pay the listing's own receiving address (anyone can post a free reply with other terms)
+    if (state.expectAsk && state.expectAsk.link === $('link').value) checkAgainstAsk(state.expectAsk.ask, $('link').value);
+    await openSwap($('link').value);
+    say('swap-status', '');
+  } catch (e) {
+    $('swap-box').replaceChildren();
+    $('actions').replaceChildren();
+    say('swap-status', e.message, 'bad');
+  } finally {
+    setBusy(false);
+  }
+});
+$('link').addEventListener('input', () => { disarm(); state.expectAsk = null; });
+
+// The taker's offer answering my listing (ask: what I give / want / where I receive) must match it.
+function checkAgainstAsk(ask, link) {
+  const offer = decodeOffer(new URL(link).searchParams.get('offer') ?? '');
+  const sameSide = (o, a) => o.chain === a.chain && (CHAINS[o.chain].kind === 'koinos' ? o.token === a.token : sameAddress(o.token, a.token));
+  const recv = CHAINS[offer.give.chain].kind === 'koinos' ? offer.takerReceive === ask.receive : sameAddress(offer.takerReceive, ask.receive);
+  if (!sameSide(offer.give, ask.want) || !sameSide(offer.want, ask.give) || BigInt(offer.give.amount) < BigInt(ask.want.amount)
+    || BigInt(offer.want.amount) > BigInt(ask.give.amount) || !recv) {
+    throw new Error('This offer does NOT match your listing (other coins, amounts or receiving address). Do not lock anything for it.');
+  }
+}
+
+// ---------- the maker's own offers ----------
+
+function showMyOffers() {
+  const items = [];
+  for (let i = 0; i < localStorage.length; i += 1) {
+    const key = localStorage.key(i);
+    if (!key?.startsWith(NOTE_PREFIX)) continue;
+    const note = loadNote(key.slice(NOTE_PREFIX.length));
+    let offer;
+    try {
+      offer = checkOffer(note?.offer);
+    } catch {
+      continue; // saved before its lock was read back: there is no lock number to open
+    }
+    const b = el('button', { type: 'button', class: 'secondary', text: 'Open' });
+    b.addEventListener('click', () => {
+      $('link').value = linkFor(offer);
+      $('open').click();
+    });
+    items.push(el('li', {}, `${CHAINS[offer.give.chain].label} lock ${offer.makerLock} for ${CHAINS[offer.want.chain].label}, ends ${new Date(offer.makerDeadline).toLocaleString()} `, b));
+  }
+  $('my-offers').replaceChildren(...(items.length ? [el('p', { text: 'Your offers in this browser (to claim, load the swap backup too; refunds need no backup):' }), el('ul', {}, ...items)] : []));
+}
+
+// ---------- load a swap backup (maker) ----------
+
+async function loadBackup(text) {
+  const b = await decodeBackup(text);
+  state.backups.set(b.offer.hashlock.toLowerCase(), b);
+  $('backup-text').value = '';
+  $('backup-file').value = '';
+  say('backup-status', `Swap backup loaded for this visit (offer ${b.offer.hashlock.slice(0, 8)}…). It is kept in this page only, not in the browser.`, 'ok');
+  if (state.swap && state.swap.offer.hashlock === b.offer.hashlock.toLowerCase()) await openSwap($('link').value).catch(() => {});
+}
+
+$('load-backup').addEventListener('click', async () => {
+  if (state.busy) return;
+  try {
+    const file = $('backup-file').files?.[0];
+    if (file && file.size > 10_000) throw new Error('That file is too big to be a swap backup.');
+    await loadBackup(file ? await file.text() : $('backup-text').value);
+  } catch (e) {
+    say('backup-status', e.message, 'bad');
+  }
+});
+
+$('claim-sent').addEventListener('change', () => {
+  const s = state.swap;
+  if (!s) return;
+  if ($('claim-sent').checked) state.claimsSent.add(s.offer.hashlock);
+  else state.claimsSent.delete(s.offer.hashlock);
+  s.claimTried = state.claimsSent.has(s.offer.hashlock);
+  disarm();
+  showSwap();
+});
+
+for (const id of ['net-test', 'net-main']) $(id).addEventListener('change', () => setNetwork($('net-main').checked ? 'mainnet' : 'test'));
+
+// ---------- offer board (A Few Pools) ----------
+// A listing (1 vUSDT) says what the lister gives and wants, and where the lister receives. A lock names its receiver,
+// so nothing is locked when listing: whoever presses Take makes the swap backup and locks first (the "maker" above),
+// then sends the offer link to the lister as a free board message. The lister opens it from "My board", locks their
+// side, and sends the reply link back the same way. Every link is checked on both chains before anything is locked.
+
+const LINK_NOTE = /^\?offer=[A-Za-z0-9_-]{1,4000}(&taker=\d{1,20})?$/;
+
+// A listing's terms, checked (null if they are not a mainnet offer this page can take).
+function parseAsk(note) {
+  try {
+    const a = JSON.parse(note);
+    if (!a || a.v !== 1) return null;
+    const side = (x) => {
+      const c = CHAINS[x?.chain];
+      if (!c || !isMainnet(c) || !DEPLOYMENTS[c.key]) return null;
+      const token = checkTokenFor(c.key, x.token);
+      if (!knownToken(c.key, token) || !/^\d{1,40}$/.test(String(x.amount)) || BigInt(x.amount) === 0n) return null;
+      return { chain: c.key, token, amount: String(BigInt(x.amount)) };
+    };
+    const give = side(a.give);
+    const want = side(a.want);
+    if (!give || !want || give.chain === want.chain || (CHAINS[give.chain].kind === 'koinos') === (CHAINS[want.chain].kind === 'koinos')) return null;
+    return { give, want, receive: checkAddressFor(want.chain, a.receive, 'receiving address') };
+  } catch {
+    return null;
+  }
+}
+
+async function askText(ask) {
+  const g = CHAINS[ask.give.chain];
+  const w = CHAINS[ask.want.chain];
+  const gm = await tokenMeta(chainView(g.key), ask.give.token);
+  const wm = await tokenMeta(chainView(w.key), ask.want.token);
+  return { gives: `${amountText(BigInt(ask.give.amount), gm)} on ${g.label}`, wants: `${amountText(BigInt(ask.want.amount), wm)} on ${w.label}`, gm, wm };
+}
+
+async function boardReady() {
+  const address = boardAddress();
+  if (!address) throw new Error('The offer board is not live yet.');
+  if (!state.boardOk) {
+    const k = CHAINS['koinos-mainnet'];
+    const b = await readBoard({ nodeUrl: k.rpc, provider: kProvider(k.rpc), address });
+    if (!b.ok) throw new Error(b.reason);
+    state.boardOk = address;
+  }
+  return address;
+}
+
+const boardProvider = () => kProvider(CHAINS['koinos-mainnet'].rpc);
+const BOARD_STEPS = { ...STEPS, check: 'Checking the offer board…', estimate: 'Kondor opens for a free test run: accept it to measure the Mana…', sign: 'Kondor opens: check and accept…' };
+
+async function boardSend(action, args, id, statusId) {
+  await termsAgreed('beforeSend');
+  const address = await boardReady();
+  const me = koinosWallet();
+  if (args) args.lister = me;
+  return sendBoardAction({ provider: boardProvider(), signer: window.kondor.getSigner(me), address, network: 'mainnet', action, args, id, onStep: (s) => say(statusId, BOARD_STEPS[s] ?? s) });
+}
+
+// The "List an offer" form: mainnet chains that have a listed contract, and their known tokens.
+function fillListForm() {
+  const list = chainsFor('mainnet');
+  const live = Boolean(boardAddress()) && mainnetReady();
+  $('list-box').hidden = !live;
+  $('board-off').hidden = live;
+  if (!live) return;
+  for (const id of ['list-give-chain', 'list-want-chain']) $(id).replaceChildren(...list.map((c) => el('option', { value: c.key, text: c.label })));
+  const k = list.find((c) => c.kind === 'koinos');
+  const e = list.find((c) => c.kind === 'evm');
+  if (k) $('list-give-chain').value = k.key;
+  if (e) $('list-want-chain').value = e.key;
+  fillListTokens();
+}
+function fillListTokens() {
+  for (const side of ['give', 'want']) {
+    const c = CHAINS[$(`list-${side}-chain`).value];
+    $(`list-${side}-token`).replaceChildren(...Object.entries(c?.tokens ?? {}).map(([sym, addr]) => el('option', { value: addr, text: sym })));
+    if (c?.kind === 'evm') $(`list-${side}-token`).prepend(el('option', { value: NATIVE, text: c.symbol }));
+    $(`list-${side}-token`).selectedIndex = 0;
+  }
+}
+for (const id of ['list-give-chain', 'list-want-chain']) $(id).addEventListener('change', () => { fillListTokens(); disarm(); });
+
+$('list-post').addEventListener('click', async () => {
+  if (state.busy) return;
+  setBusy(true);
+  try {
+    const give = chainView($('list-give-chain').value);
+    const want = chainView($('list-want-chain').value);
+    if (give.key === want.key || (give.kind === 'koinos') === (want.kind === 'koinos')) throw new Error('One side must be Koinos and the other another chain.');
+    const giveToken = checkTokenFor(give.key, $('list-give-token').value);
+    const wantToken = checkTokenFor(want.key, $('list-want-token').value);
+    const gm = await tokenMeta(give, giveToken);
+    const wm = await tokenMeta(want, wantToken);
+    const ask = {
+      v: 1,
+      give: { chain: give.key, token: giveToken, amount: String(parseUnits($('list-give-amount').value, gm.decimals, give.kind)) },
+      want: { chain: want.key, token: wantToken, amount: String(parseUnits($('list-want-amount').value, wm.decimals, want.kind)) },
+      receive: checkAddressFor(want.key, $('list-receive').value, 'your receiving address'),
+    };
+    if (!parseAsk(JSON.stringify(ask))) throw new Error('This offer can\'t be listed (check the chains, tokens and address).');
+    const days = Number($('list-days').value);
+    const args = postArgs({ lister: koinosWallet(), kind: KIND.crossChain, note: JSON.stringify(ask), days });
+    const key = JSON.stringify(['list', args]);
+    if (state.armed?.what !== 'list' || state.armed.key !== key) {
+      const t = await askText(ask);
+      state.armed = { what: 'list', key };
+      say('list-status', `You list: you give ${t.gives}, you want ${t.wants}, paid to ${ask.receive}, for ${days} days. The listing costs 1 vUSDT (to A Few Pools, not returned). Nothing is locked now. Press "List it" again to open Kondor.`);
+      return;
+    }
+    disarm();
+    const r = await boardSend('post', args, null, 'list-status');
+    say('list-status', `Done: your offer is on the board (block ${r.blockNumber}). Check "My board" for people who take it: you then lock your side.`, 'ok');
+    $('board-load').click();
+  } catch (e) {
+    say('list-status', describeError(e, 'sign'), 'bad');
+  } finally {
+    setBusy(false);
+  }
+});
+
+// Take a listed offer: fill "Make an offer" with the listing's terms, the other way round.
+async function takeListing(l, ask) {
+  if (state.network !== 'mainnet') throw new Error('Pick "Real money (mainnet)" at the top first: listed offers use real money.');
+  $('give-chain').value = ask.want.chain;
+  $('want-chain').value = ask.give.chain;
+  fillTokens();
+  const t = await askText(ask);
+  $('give-token').value = CHAINS[ask.want.chain].kind === 'evm' && sameAddress(ask.want.token, NATIVE) ? '' : ask.want.token;
+  $('want-token').value = CHAINS[ask.give.chain].kind === 'evm' && sameAddress(ask.give.token, NATIVE) ? '' : ask.give.token;
+  $('give-amount').value = formatAmount(BigInt(ask.want.amount), t.wm.decimals);
+  $('want-amount').value = formatAmount(BigInt(ask.give.amount), t.gm.decimals);
+  $('taker-receive').value = ask.receive;
+  $('maker-receive').value = CHAINS[ask.give.chain].kind === 'evm' ? state.evm : $('koinos-wallet').value;
+  disarm();
+  state.replyTo = l.id; // set AFTER the form changes (which clear it)
+  $('make').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  say('make-status', `Filled in from listing ${l.id}: you give ${t.wants} and get ${t.gives}. Check your receiving address, then press "Lock and make the offer". After locking, send the offer to the lister on the board (free).`, 'ok');
+}
+
+async function listingCard(l, now, mine) {
+  const ask = parseAsk(l.note);
+  if (!ask) return null;
+  const t = await askText(ask);
+  const card = el('div', { class: 'answer deal good' },
+    el('p', { class: 'trade' }, el('span', { class: 'deal-no', text: `#${l.id} ` }), el('span', { class: 'give', text: `Gives ${t.gives}` }), ' → ', el('span', { class: 'get', text: `Wants ${t.wants}` })),
+    el('p', { class: 'hint', text: `Listed by ${l.lister}. On the board for ${timeLeft(l.expires - now)} more.` }));
+  const row = el('div', { class: 'row' });
+  if (mine) {
+    const b = el('button', { type: 'button', class: 'secondary', text: 'Take it off the board' });
+    b.addEventListener('click', () => boardAct(b, 'cancel', l.id, 'The listing comes off the board (the 1 vUSDT is not returned).'));
+    row.append(b);
+  } else {
+    const b = el('button', { type: 'button', text: 'Take' });
+    b.addEventListener('click', async () => { try { await takeListing(l, ask); } catch (e) { say('board-status', e.message, 'bad'); } });
+    row.append(b);
+  }
+  card.append(row);
+  return card;
+}
+
+async function boardAct(b, action, id, words) {
+  if (state.busy) return;
+  const key = JSON.stringify([action, String(id)]);
+  if (state.armed?.what !== 'board' || state.armed.key !== key) {
+    state.armed = { what: 'board', key };
+    say('board-status', `${words} Press again to open Kondor.`);
+    return;
+  }
+  disarm();
+  setBusy(true);
+  try {
+    const r = await boardSend(action, null, id, 'board-status');
+    say('board-status', `Done (block ${r.blockNumber}).`, 'ok');
+  } catch (e) {
+    say('board-status', describeError(e, 'sign'), 'bad');
+  } finally {
+    setBusy(false);
+  }
+}
+
+$('board-load').addEventListener('click', async () => {
+  if (state.busy) return;
+  setBusy(true);
+  say('board-status', 'Reading the offer board…');
+  try {
+    const address = await boardReady();
+    const now = await chainNow(boardProvider());
+    const me = $('koinos-wallet').value;
+    const cards = [];
+    for (const l of (await openListings({ provider: boardProvider(), address, kind: KIND.crossChain, now })).slice(0, 40)) {
+      const c = await listingCard(l, now, l.lister === me).catch(() => null);
+      if (c) cards.push(c);
+    }
+    $('board-list').replaceChildren(...(cards.length ? cards : [el('p', { text: 'No offers are listed right now. List yours below.' })]));
+    say('board-status', '');
+  } catch (e) {
+    say('board-status', e.message, 'bad');
+  } finally {
+    setBusy(false);
+  }
+});
+
+// My board: my listings, and the messages that answer my listings or my messages (offer and reply links).
+$('board-mine').addEventListener('click', async () => {
+  if (state.busy) return;
+  setBusy(true);
+  say('board-status', 'Reading the offer board…');
+  try {
+    const address = await boardReady();
+    const me = koinosWallet();
+    const now = await chainNow(boardProvider());
+    const mine = await myListings({ provider: boardProvider(), address, lister: me });
+    const ids = new Set(mine.map((l) => String(l.id)));
+    const inbox = (await openListings({ provider: boardProvider(), address, kind: KIND.message, now })).filter((m) => ids.has(String(m.refId)) && LINK_NOTE.test(m.note));
+    const out = [];
+    for (const l of mine.filter((x) => x.kind === KIND.crossChain)) {
+      const c = await listingCard(l, now, true).catch(() => null);
+      if (c) out.push(c);
+    }
+    for (const m of inbox) {
+      const answersListing = mine.some((l) => String(l.id) === String(m.refId) && l.kind === KIND.crossChain);
+      const b = el('button', { type: 'button', text: answersListing ? 'Open their offer' : 'Open their reply' });
+      b.addEventListener('click', () => {
+        const u = new URL(window.location.href);
+        u.search = m.note;
+        u.hash = '';
+        $('link').value = u.toString();
+        disarm();
+        state.replyTo = answersListing ? m.id : null; // the lister answers an offer with the reply link
+        const listing = answersListing ? mine.find((l) => String(l.id) === String(m.refId)) : null;
+        const ask = listing ? parseAsk(listing.note) : null;
+        state.expectAsk = ask ? { ask, link: $('link').value } : null;
+        if (listing && !ask) { say('board-status', 'Your listing could not be read, so this offer can not be checked against it. Nothing was opened.', 'bad'); return; }
+        $('open').click();
+        $('link').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
+      out.push(el('div', { class: 'answer deal unsure' },
+        el('p', {}, el('strong', { text: answersListing ? `Someone took your listing #${m.refId}` : `A reply to your message #${m.refId}` })),
+        el('p', { class: 'hint', text: `From ${m.lister}. ${answersListing ? 'Open it, check the terms, then lock your side.' : 'Open it and claim (load your swap backup first if this page was closed).'}` }),
+        el('div', { class: 'row' }, b)));
+    }
+    $('board-list').replaceChildren(...(out.length ? out : [el('p', { text: 'Nothing for you on the board right now.' })]));
+    say('board-status', '');
+  } catch (e) {
+    say('board-status', e.message, 'bad');
+  } finally {
+    setBusy(false);
+  }
+});
+
+// After locking: send the link to the other side as a free board message (when this swap came from the board).
+function offerBoardSend(link) {
+  const box = $('board-send');
+  box.replaceChildren();
+  if (!state.replyTo || !boardAddress()) return;
+  const replyTo = state.replyTo;
+  const note = new URL(link).search;
+  if (!LINK_NOTE.test(note)) return;
+  const b = el('button', { type: 'button', text: 'Send it to them on the board (free)' });
+  b.addEventListener('click', async () => {
+    if (state.busy) return;
+    setBusy(true);
+    try {
+      const args = postArgs({ lister: koinosWallet(), kind: KIND.message, refId: replyTo, note, days: 3 });
+      const r = await boardSend('post', args, null, 'action-status');
+      state.replyTo = null;
+      box.replaceChildren(el('p', { class: 'result ok', text: `Sent on the board (block ${r.blockNumber}). They see it under "My board".` }));
+    } catch (e) {
+      say('action-status', describeError(e, 'sign'), 'bad');
+    } finally {
+      setBusy(false);
+    }
+  });
+  box.append(b);
+}
+
+// ---------- start ----------
+
+if (mainnetReady()) {
+  $('net-main').disabled = false;
+  $('mainnet-ok').disabled = false;
+  $('mainnet-note').textContent = 'Mainnet swaps are on. Real money: start small.';
+}
+fillChains();
+if (forgetOldSecrets()) say('backup-status', 'Swap secrets are no longer kept in this browser: old test-network ones were removed. Those swaps can be refunded after their deadlines.');
+showMyOffers();
+const params = new URLSearchParams(window.location.search);
+// Links never set nodes: a node chosen by someone else could show a lock that does not exist.
+fillListForm();
+if (boardAddress() && mainnetReady()) $('board-load').click();
+if (params.get('offer')) {
+  $('link').value = window.location.href;
+  say('swap-status', 'Press Open to read this offer from both chains.');
+}

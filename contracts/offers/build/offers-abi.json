@@ -1,0 +1,406 @@
+{
+  "methods": {
+    "initialize": {
+      "argument": "offers.settings",
+      "return": "offers.empty_object",
+      "description": "Set the fee settings. Once, in a transaction signed by the contract key (the deploy transaction).",
+      "entry_point": 1192148610,
+      "read_only": false,
+      "entry-point": "0x470ebe82",
+      "read-only": false
+    },
+    "get_settings": {
+      "argument": "",
+      "return": "offers.settings",
+      "description": "",
+      "entry_point": 4074626303,
+      "read_only": true,
+      "entry-point": "0xf2dddcff",
+      "read-only": true
+    },
+    "post": {
+      "argument": "offers.post_arguments",
+      "return": "offers.listing",
+      "description": "List an offer for 1 to 30 days. Signed by the lister, who pays the listing fee to the fee wallet in this call. A message (kind 3) answers an open listing or message and is free.",
+      "entry_point": 1914900547,
+      "read_only": false,
+      "entry-point": "0x72231043",
+      "read-only": false
+    },
+    "cancel": {
+      "argument": "offers.id_arguments",
+      "return": "offers.listing",
+      "description": "The lister takes a listing down (the fee is not returned).",
+      "entry_point": 594860311,
+      "read_only": false,
+      "entry-point": "0x2374d917",
+      "read-only": false
+    },
+    "get_listing": {
+      "argument": "offers.id_arguments",
+      "return": "offers.listing",
+      "description": "One listing (id 0 in the answer = no such listing).",
+      "entry_point": 2349598976,
+      "read_only": true,
+      "entry-point": "0x8c0c0900",
+      "read-only": true
+    },
+    "get_listings": {
+      "argument": "offers.list_arguments",
+      "return": "offers.listings",
+      "description": "Up to 50 listings, newest first, from `start` (0 = the newest). Includes cancelled and expired ones: the page shows only open ones.",
+      "entry_point": 2647084309,
+      "read_only": true,
+      "entry-point": "0x9dc74d15",
+      "read-only": true
+    },
+    "get_open_by_lister": {
+      "argument": "offers.lister_arguments",
+      "return": "offers.listings",
+      "description": "A wallet's open listings.",
+      "entry_point": 705320285,
+      "read_only": true,
+      "entry-point": "0x2a0a555d",
+      "read-only": true
+    },
+    "authorize": {
+      "argument": "authority.authorize_arguments",
+      "return": "authority.authorize_result",
+      "description": "Nobody can act as this contract, and its code can never change.",
+      "entry_point": 1244511632,
+      "read_only": false,
+      "entry-point": "0x4a2dbd90",
+      "read-only": false
+    }
+  },
+  "types": "CuQHCgxvZmZlcnMucHJvdG8SBm9mZmVycxoUa29pbm9zL29wdGlvbnMucHJvdG8iDgoMZW1wdHlfb2JqZWN0IiIKBnVpbnQ2NBIYCgV2YWx1ZRgBIAEoBEICMAFSBXZhbHVlIm0KCHNldHRpbmdzEiEKCWZlZV90b2tlbhgBIAEoDEIEgLUYBlIIZmVlVG9rZW4SGwoGZmVlX3RvGAIgASgMQgSAtRgGUgVmZWVUbxIhCgpmZWVfYW1vdW50GAMgASgEQgIwAVIJZmVlQW1vdW50IoECCgdsaXN0aW5nEhIKAmlkGAEgASgEQgIwAVICaWQSHAoGbGlzdGVyGAIgASgMQgSAtRgGUgZsaXN0ZXISEgoEa2luZBgDIAEoDVIEa2luZBInCgxyZWZfY29udHJhY3QYBCABKAxCBIC1GAZSC3JlZkNvbnRyYWN0EhkKBnJlZl9pZBgFIAEoBEICMAFSBXJlZklkEhIKBG5vdGUYBiABKAlSBG5vdGUSHAoHY3JlYXRlZBgHIAEoBEICMAFSB2NyZWF0ZWQSHAoHZXhwaXJlcxgIIAEoBEICMAFSB2V4cGlyZXMSHAoJY2FuY2VsbGVkGAkgASgIUgljYW5jZWxsZWQirgEKDnBvc3RfYXJndW1lbnRzEhwKBmxpc3RlchgBIAEoDEIEgLUYBlIGbGlzdGVyEhIKBGtpbmQYAiABKA1SBGtpbmQSJwoMcmVmX2NvbnRyYWN0GAMgASgMQgSAtRgGUgtyZWZDb250cmFjdBIZCgZyZWZfaWQYBCABKARCAjABUgVyZWZJZBISCgRub3RlGAUgASgJUgRub3RlEhIKBGRheXMYBiABKA1SBGRheXMiIgoMaWRfYXJndW1lbnRzEhIKAmlkGAEgASgEQgIwAVICaWQiQAoObGlzdF9hcmd1bWVudHMSGAoFc3RhcnQYASABKARCAjABUgVzdGFydBIUCgVsaW1pdBgCIAEoDVIFbGltaXQiMAoQbGlzdGVyX2FyZ3VtZW50cxIcCgZsaXN0ZXIYASABKAxCBIC1GAZSBmxpc3RlciI3CghsaXN0aW5ncxIrCghsaXN0aW5ncxgBIAMoCzIPLm9mZmVycy5saXN0aW5nUghsaXN0aW5ncyIfCgdpZF9saXN0EhQKA2lkcxgBIAMoBEICMAFSA2lkcyJkChh0b2tlbl90cmFuc2Zlcl9hcmd1bWVudHMSGAoEZnJvbRgBIAEoDEIEgLUYBlIEZnJvbRIUCgJ0bxgCIAEoDEIEgLUYBlICdG8SGAoFdmFsdWUYAyABKARCAjABUgV2YWx1ZWIGcHJvdG8zCo8EChxrb2lub3MvY2hhaW4vYXV0aG9yaXR5LnByb3RvEgxrb2lub3MuY2hhaW4aFGtvaW5vcy9vcHRpb25zLnByb3RvIn8KCWNhbGxfZGF0YRIlCgtjb250cmFjdF9pZBgBIAEoDEIEgLUYBlIKY29udHJhY3RJZBIfCgtlbnRyeV9wb2ludBgCIAEoDVIKZW50cnlQb2ludBIWCgZjYWxsZXIYAyABKAxSBmNhbGxlchISCgRkYXRhGAQgASgMUgRkYXRhIoYBChNhdXRob3JpemVfYXJndW1lbnRzEjQKBHR5cGUYASABKA4yIC5rb2lub3MuY2hhaW4uYXV0aG9yaXphdGlvbl90eXBlUgR0eXBlEjAKBGNhbGwYAiABKAsyFy5rb2lub3MuY2hhaW4uY2FsbF9kYXRhSABSBGNhbGyIAQFCBwoFX2NhbGwiKAoQYXV0aG9yaXplX3Jlc3VsdBIUCgV2YWx1ZRgBIAEoCFIFdmFsdWUqWQoSYXV0aG9yaXphdGlvbl90eXBlEhEKDWNvbnRyYWN0X2NhbGwQABIbChd0cmFuc2FjdGlvbl9hcHBsaWNhdGlvbhABEhMKD2NvbnRyYWN0X3VwbG9hZBACQjRaMmdpdGh1Yi5jb20va29pbm9zL2tvaW5vcy1wcm90by1nb2xhbmcva29pbm9zL2NoYWluYgZwcm90bzM=",
+  "koilib_types": {
+    "nested": {
+      "offers": {
+        "nested": {
+          "empty_object": {
+            "fields": {}
+          },
+          "uint64": {
+            "fields": {
+              "value": {
+                "type": "uint64",
+                "id": 1,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
+              }
+            }
+          },
+          "settings": {
+            "fields": {
+              "fee_token": {
+                "type": "bytes",
+                "id": 1,
+                "options": {
+                  "(koinos.btype)": "ADDRESS"
+                }
+              },
+              "fee_to": {
+                "type": "bytes",
+                "id": 2,
+                "options": {
+                  "(koinos.btype)": "ADDRESS"
+                }
+              },
+              "fee_amount": {
+                "type": "uint64",
+                "id": 3,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
+              }
+            }
+          },
+          "listing": {
+            "fields": {
+              "id": {
+                "type": "uint64",
+                "id": 1,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
+              },
+              "lister": {
+                "type": "bytes",
+                "id": 2,
+                "options": {
+                  "(koinos.btype)": "ADDRESS"
+                }
+              },
+              "kind": {
+                "type": "uint32",
+                "id": 3
+              },
+              "ref_contract": {
+                "type": "bytes",
+                "id": 4,
+                "options": {
+                  "(koinos.btype)": "ADDRESS"
+                }
+              },
+              "ref_id": {
+                "type": "uint64",
+                "id": 5,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
+              },
+              "note": {
+                "type": "string",
+                "id": 6
+              },
+              "created": {
+                "type": "uint64",
+                "id": 7,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
+              },
+              "expires": {
+                "type": "uint64",
+                "id": 8,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
+              },
+              "cancelled": {
+                "type": "bool",
+                "id": 9
+              }
+            }
+          },
+          "post_arguments": {
+            "fields": {
+              "lister": {
+                "type": "bytes",
+                "id": 1,
+                "options": {
+                  "(koinos.btype)": "ADDRESS"
+                }
+              },
+              "kind": {
+                "type": "uint32",
+                "id": 2
+              },
+              "ref_contract": {
+                "type": "bytes",
+                "id": 3,
+                "options": {
+                  "(koinos.btype)": "ADDRESS"
+                }
+              },
+              "ref_id": {
+                "type": "uint64",
+                "id": 4,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
+              },
+              "note": {
+                "type": "string",
+                "id": 5
+              },
+              "days": {
+                "type": "uint32",
+                "id": 6
+              }
+            }
+          },
+          "id_arguments": {
+            "fields": {
+              "id": {
+                "type": "uint64",
+                "id": 1,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
+              }
+            }
+          },
+          "list_arguments": {
+            "fields": {
+              "start": {
+                "type": "uint64",
+                "id": 1,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
+              },
+              "limit": {
+                "type": "uint32",
+                "id": 2
+              }
+            }
+          },
+          "lister_arguments": {
+            "fields": {
+              "lister": {
+                "type": "bytes",
+                "id": 1,
+                "options": {
+                  "(koinos.btype)": "ADDRESS"
+                }
+              }
+            }
+          },
+          "listings": {
+            "fields": {
+              "listings": {
+                "rule": "repeated",
+                "type": "listing",
+                "id": 1
+              }
+            }
+          },
+          "id_list": {
+            "fields": {
+              "ids": {
+                "rule": "repeated",
+                "type": "uint64",
+                "id": 1,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
+              }
+            }
+          },
+          "token_transfer_arguments": {
+            "fields": {
+              "from": {
+                "type": "bytes",
+                "id": 1,
+                "options": {
+                  "(koinos.btype)": "ADDRESS"
+                }
+              },
+              "to": {
+                "type": "bytes",
+                "id": 2,
+                "options": {
+                  "(koinos.btype)": "ADDRESS"
+                }
+              },
+              "value": {
+                "type": "uint64",
+                "id": 3,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
+              }
+            }
+          }
+        }
+      },
+      "koinos": {
+        "options": {
+          "go_package": "github.com/koinos/koinos-proto-golang/koinos"
+        },
+        "nested": {
+          "bytes_type": {
+            "values": {
+              "BASE64": 0,
+              "BASE58": 1,
+              "HEX": 2,
+              "BLOCK_ID": 3,
+              "TRANSACTION_ID": 4,
+              "CONTRACT_ID": 5,
+              "ADDRESS": 6
+            }
+          },
+          "_btype": {
+            "oneof": [
+              "btype"
+            ]
+          },
+          "btype": {
+            "type": "bytes_type",
+            "id": 50000,
+            "extend": "google.protobuf.FieldOptions",
+            "options": {
+              "proto3_optional": true
+            }
+          },
+          "chain": {
+            "options": {
+              "go_package": "github.com/koinos/koinos-proto-golang/koinos/chain"
+            },
+            "nested": {
+              "authorization_type": {
+                "values": {
+                  "contract_call": 0,
+                  "transaction_application": 1,
+                  "contract_upload": 2
+                }
+              },
+              "call_data": {
+                "fields": {
+                  "contract_id": {
+                    "type": "bytes",
+                    "id": 1,
+                    "options": {
+                      "(btype)": "ADDRESS"
+                    }
+                  },
+                  "entry_point": {
+                    "type": "uint32",
+                    "id": 2
+                  },
+                  "caller": {
+                    "type": "bytes",
+                    "id": 3
+                  },
+                  "data": {
+                    "type": "bytes",
+                    "id": 4
+                  }
+                }
+              },
+              "authorize_arguments": {
+                "oneofs": {
+                  "_call": {
+                    "oneof": [
+                      "call"
+                    ]
+                  }
+                },
+                "fields": {
+                  "type": {
+                    "type": "authorization_type",
+                    "id": 1
+                  },
+                  "call": {
+                    "type": "call_data",
+                    "id": 2,
+                    "options": {
+                      "proto3_optional": true
+                    }
+                  }
+                }
+              },
+              "authorize_result": {
+                "fields": {
+                  "value": {
+                    "type": "bool",
+                    "id": 1
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "events": {
+    "offers.listing_event": {
+      "type": "offers.listing",
+      "argument": "offers.listing"
+    }
+  }
+}

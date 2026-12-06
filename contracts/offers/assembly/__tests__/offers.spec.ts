@@ -1,0 +1,273 @@
+// Offer board: listings cost a fee paid straight to the fee wallet, at most 10 open per wallet, 1 to 30 days, only the
+// lister cancels, no owner, no uploads. The test contract key and signatures below are throwaway, test only (same as
+// the votes contract's tests).
+import { Offers } from "../Offers";
+import { offers } from "../proto/offers";
+import { Base58, MockVM, Protobuf, authority, chain, protocol, system_calls } from "@koinos/sdk-as";
+
+const CONTRACT_ID = Base58.decode("1KfQ4ACh1xX2b6nRgW6rKabDakC8S1MohD");
+const ANN = Base58.decode("1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd"); // also the owner
+const BOB = Base58.decode("1FkSxrCK6D3ELi2taw8QLgxPMBUnnoxfgy");
+const CAT = Base58.decode("1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj");
+const TXID: u8[] = [18,32,46,117,80,223,111,202,209,160,97,179,166,83,132,31,41,77,4,143,83,80,129,19,153,188,156,69,227,55,198,92,64,88];
+const SIG_CONTRACT: u8[] = [31,150,133,176,195,195,183,176,244,102,168,202,101,15,29,197,126,124,62,71,192,231,112,245,35,34,243,249,16,33,118,131,189,11,85,36,91,227,234,182,131,221,68,165,141,107,64,107,71,83,219,3,225,91,126,21,66,203,177,75,28,221,114,94,111];
+const SIG_OTHER: u8[] = [32,216,198,198,43,63,96,220,86,95,140,180,249,137,144,99,130,78,35,26,177,157,228,123,4,139,119,223,239,177,57,135,57,73,97,83,202,68,0,189,129,34,214,204,185,212,115,115,7,38,138,25,54,93,40,16,31,38,165,249,66,104,230,248,73];
+const VUSDT = Base58.decode("12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh");
+const FEE_TO = Base58.decode("17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ");
+const ESCROW = Base58.decode("19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK");
+const FEE: u64 = 100000000; // 1 vUSDT (8 decimals)
+const HOUR: u64 = 3600 * 1000;
+const DAY: u64 = 24 * HOUR;
+const T0: u64 = 1000 * HOUR;
+let LONG = "";
+let B: Offers | null = null; // closures in AssemblyScript can't capture locals
+
+const bytes = (a: u8[]): Uint8Array => { const u = new Uint8Array(a.length); for (let i = 0; i < a.length; i++) u[i] = a[i]; return u; };
+function signedBy(sig: u8[]): void {
+  const tx = new protocol.transaction(bytes(TXID));
+  tx.signatures.push(bytes(sig));
+  MockVM.setTransaction(tx);
+}
+function at(ms: u64): void { MockVM.setHeadInfo(new chain.head_info(null, ms, 1)); }
+function auth(account: Uint8Array): void {
+  MockVM.setAuthorities([new MockVM.MockAuthority(authority.authorization_type.contract_call, account, true)]);
+}
+// the next token transfer calls answer these codes, in order
+function transfers(codes: i32[]): void {
+  const r: system_calls.exit_arguments[] = [];
+  for (let i = 0; i < codes.length; i++) r.push(new system_calls.exit_arguments(codes[i], codes[i] == 0 ? new chain.result(new Uint8Array(0)) : new chain.result(new Uint8Array(0), new chain.error_data("refused"))));
+  MockVM.setCallContractResults(r);
+}
+function fresh(): Offers {
+  const b = new Offers();
+  signedBy(SIG_CONTRACT);
+  b.initialize(new offers.settings(VUSDT, FEE_TO, FEE));
+  MockVM.commitTransaction();
+  MockVM.setTransaction(new protocol.transaction(bytes(TXID)));
+  return b;
+}
+function deal(lister: Uint8Array, id: u64, days: u32 = 7): offers.post_arguments {
+  return new offers.post_arguments(lister, 1, ESCROW, id, "", days);
+}
+function xchain(lister: Uint8Array, note: string, days: u32 = 7): offers.post_arguments {
+  return new offers.post_arguments(lister, 2, new Uint8Array(0), 0, note, days);
+}
+function post(b: Offers, a: offers.post_arguments): offers.listing {
+  auth(a.lister!);
+  transfers([0]);
+  const l = b.post(a);
+  MockVM.commitTransaction(); // mock-vm rolls back to the last commit when a later call reverts
+  return l;
+}
+
+describe("offer board", () => {
+  beforeEach(() => {
+    MockVM.reset();
+    MockVM.setContractId(CONTRACT_ID);
+    MockVM.setCaller(new chain.caller_data(new Uint8Array(0), chain.privilege.user_mode));
+    at(T0);
+  });
+
+  it("initialize: once, only with the contract key's signature, sane settings", () => {
+    B = new Offers();
+    signedBy(SIG_OTHER);
+    expect(() => { B!.initialize(new offers.settings(VUSDT, FEE_TO, FEE)); }).toThrow("another key");
+    signedBy(SIG_CONTRACT);
+    expect(() => { B!.initialize(new offers.settings(new Uint8Array(3), FEE_TO, FEE)); }).toThrow("bad token");
+    expect(() => { B!.initialize(new offers.settings(VUSDT, CONTRACT_ID, FEE)); }).toThrow("fee to itself");
+    expect(() => { B!.initialize(new offers.settings(VUSDT, FEE_TO, 0)); }).toThrow("zero fee");
+    B!.initialize(new offers.settings(VUSDT, FEE_TO, FEE));
+    MockVM.commitTransaction();
+    const s = B!.get_settings();
+    expect(Base58.encode(s.fee_token!)).toBe(Base58.encode(VUSDT));
+    expect(Base58.encode(s.fee_to!)).toBe(Base58.encode(FEE_TO));
+    expect(s.fee_amount).toBe(FEE);
+    expect(() => { B!.initialize(new offers.settings(VUSDT, BOB, 1)); }).toThrow("only once");
+  });
+
+  it("nothing can be posted before initialize", () => {
+    B = new Offers();
+    auth(ANN);
+    expect(() => { B!.post(deal(ANN, 1)); }).toThrow("not initialized");
+  });
+
+  it("posting pays exactly the fee from the lister to the fee wallet, in the fee token", () => {
+    const b = fresh();
+    const l = post(b, deal(ANN, 5));
+    expect(l.id).toBe(1);
+    expect(l.kind).toBe(1);
+    expect(l.ref_id).toBe(5);
+    expect(l.created).toBe(T0);
+    expect(l.expires).toBe(T0 + 7 * DAY);
+    const calls = MockVM.getCallContractArguments();
+    expect(calls.length).toBe(1);
+    expect(Base58.encode(calls[0].contract_id!)).toBe(Base58.encode(VUSDT));
+    expect(calls[0].entry_point).toBe(0x27f576ca);
+    const t = Protobuf.decode<offers.token_transfer_arguments>(calls[0].args!, offers.token_transfer_arguments.decode);
+    expect(Base58.encode(t.from!)).toBe(Base58.encode(ANN));
+    expect(Base58.encode(t.to!)).toBe(Base58.encode(FEE_TO));
+    expect(t.value).toBe(FEE);
+    const x = post(b, xchain(BOB, "give 10 KOIN on koinos, want 0.01 ETH on base"));
+    expect(x.id).toBe(2);
+    expect(x.note!).toBe("give 10 KOIN on koinos, want 0.01 ETH on base");
+  });
+
+  it("a failed fee payment refuses the listing", () => {
+    B = fresh();
+    auth(ANN);
+    transfers([1]);
+    expect(() => { B!.post(deal(ANN, 1)); }).toThrow("fee not paid");
+    expect(B!.get_listing(new offers.id_arguments(1)).id).toBe(0, "nothing stored");
+    expect(B!.get_listings(new offers.list_arguments(0, 10)).listings.length).toBe(0);
+  });
+
+  it("only the lister can post for itself, and only directly", () => {
+    B = fresh();
+    auth(BOB);
+    transfers([0]);
+    expect(() => { B!.post(deal(ANN, 1)); }).toThrow("BOB can't list as ANN");
+    MockVM.setAuthorities([]);
+    expect(() => { B!.post(deal(ANN, 1)); }).toThrow("no signature");
+    MockVM.setCaller(new chain.caller_data(ESCROW, chain.privilege.user_mode));
+    auth(ANN);
+    transfers([0]);
+    expect(() => { B!.post(deal(ANN, 1)); }).toThrow("called from a contract");
+  });
+
+  it("checks the arguments", () => {
+    B = fresh();
+    auth(ANN);
+    expect(() => { B!.post(deal(ANN, 1, 0)); }).toThrow("0 days");
+    expect(() => { B!.post(deal(ANN, 1, 31)); }).toThrow("31 days");
+    expect(() => { B!.post(deal(ANN, 0)); }).toThrow("deal 0");
+    expect(() => { B!.post(new offers.post_arguments(ANN, 1, new Uint8Array(0), 1, "", 7)); }).toThrow("no escrow");
+    expect(() => { B!.post(new offers.post_arguments(ANN, 1, CONTRACT_ID, 1, "", 7)); }).toThrow("board as escrow");
+    expect(() => { B!.post(xchain(ANN, "")); }).toThrow("empty terms");
+    expect(() => { B!.post(new offers.post_arguments(ANN, 2, ESCROW, 0, "x", 7)); }).toThrow("xchain with contract");
+    expect(() => { B!.post(new offers.post_arguments(ANN, 2, new Uint8Array(0), 3, "x", 7)); }).toThrow("xchain with id");
+    expect(() => { B!.post(new offers.post_arguments(ANN, 4, new Uint8Array(0), 0, "x", 7)); }).toThrow("kind 4");
+    expect(() => { B!.post(new offers.post_arguments(new Uint8Array(3), 2, new Uint8Array(0), 0, "x", 7)); }).toThrow("bad lister");
+    expect(() => { B!.post(new offers.post_arguments(CONTRACT_ID, 2, new Uint8Array(0), 0, "x", 7)); }).toThrow("board lists");
+    LONG = "";
+    for (let i = 0; i < 1001; i++) LONG += "a";
+    expect(() => { B!.post(xchain(ANN, LONG)); }).toThrow("note too long");
+    MockVM.commitTransaction();
+    post(B!, xchain(ANN, LONG.slice(1))); // 1000 bytes is fine
+  });
+
+  it("messages: free, answer an open listing or message, and count toward the 10", () => {
+    B = fresh();
+    post(B!, xchain(ANN, "give 1 KOIN, want 0.001 ETH"));
+    const before = MockVM.getCallContractArguments().length;
+    auth(BOB);
+    const m = B!.post(new offers.post_arguments(BOB, 3, new Uint8Array(0), 1, "offer link", 2));
+    MockVM.commitTransaction();
+    expect(m.kind).toBe(3);
+    expect(m.ref_id).toBe(1);
+    expect(MockVM.getCallContractArguments().length).toBe(before, "no fee for a message");
+    auth(ANN);
+    const r = B!.post(new offers.post_arguments(ANN, 3, new Uint8Array(0), 2, "reply link", 2)); // answers the message
+    MockVM.commitTransaction();
+    expect(r.ref_id).toBe(2);
+    auth(BOB);
+    expect(() => { B!.post(new offers.post_arguments(BOB, 3, new Uint8Array(0), 9, "x", 2)); }).toThrow("no listing 9");
+    expect(() => { B!.post(new offers.post_arguments(BOB, 3, new Uint8Array(0), 1, "", 2)); }).toThrow("empty message");
+    expect(() => { B!.post(new offers.post_arguments(BOB, 3, ESCROW, 1, "x", 2)); }).toThrow("message with contract");
+    auth(ANN);
+    B!.cancel(new offers.id_arguments(1));
+    MockVM.commitTransaction();
+    auth(BOB);
+    expect(() => { B!.post(new offers.post_arguments(BOB, 3, new Uint8Array(0), 1, "x", 2)); }).toThrow("cancelled listing");
+    at(T0 + 3 * DAY);
+    auth(ANN);
+    expect(() => { B!.post(new offers.post_arguments(ANN, 3, new Uint8Array(0), 2, "x", 2)); }).toThrow("expired message");
+    MockVM.commitTransaction();
+    for (let i: u64 = 1; i <= 10; i++) post(B!, xchain(CAT, "c"));
+    auth(CAT);
+    expect(() => { B!.post(new offers.post_arguments(CAT, 3, new Uint8Array(0), 5, "x", 2)); }).toThrow("11th open (a message)");
+  });
+
+  it("at most 10 open listings per wallet; cancelled and expired ones free a slot", () => {
+    B = fresh();
+    for (let i: u64 = 1; i <= 10; i++) post(B!, deal(ANN, i, 1));
+    auth(ANN);
+    transfers([0]);
+    expect(() => { B!.post(deal(ANN, 11)); }).toThrow("11th");
+    post(B!, deal(BOB, 11)); // others are not limited by ANN
+    auth(ANN);
+    B!.cancel(new offers.id_arguments(3));
+    MockVM.commitTransaction();
+    post(B!, deal(ANN, 12));
+    auth(ANN);
+    transfers([0]);
+    expect(() => { B!.post(deal(ANN, 13)); }).toThrow("10 open again");
+    at(T0 + DAY); // the nine one-day listings expire
+    post(B!, deal(ANN, 13));
+    expect(B!.get_open_by_lister(new offers.lister_arguments(ANN)).listings.length).toBe(2);
+  });
+
+  it("the same escrow deal can't be listed twice while open", () => {
+    B = fresh();
+    post(B!, deal(ANN, 4));
+    auth(ANN);
+    transfers([0]);
+    expect(() => { B!.post(deal(ANN, 4)); }).toThrow("twice");
+    auth(ANN);
+    B!.cancel(new offers.id_arguments(1));
+    MockVM.commitTransaction();
+    post(B!, deal(ANN, 4)); // after cancel it can be listed again
+  });
+
+  it("only the lister cancels, once, directly", () => {
+    B = fresh();
+    post(B!, deal(ANN, 1));
+    auth(BOB);
+    expect(() => { B!.cancel(new offers.id_arguments(1)); }).toThrow("BOB cancels ANN's");
+    auth(ANN);
+    expect(() => { B!.cancel(new offers.id_arguments(9)); }).toThrow("no listing 9");
+    MockVM.setCaller(new chain.caller_data(ESCROW, chain.privilege.user_mode));
+    auth(ANN);
+    expect(() => { B!.cancel(new offers.id_arguments(1)); }).toThrow("from a contract");
+    MockVM.setCaller(new chain.caller_data(new Uint8Array(0), chain.privilege.user_mode));
+    auth(ANN);
+    const l = B!.cancel(new offers.id_arguments(1));
+    MockVM.commitTransaction();
+    expect(l.cancelled).toBe(true);
+    auth(ANN);
+    expect(() => { B!.cancel(new offers.id_arguments(1)); }).toThrow("twice");
+    expect(B!.get_open_by_lister(new offers.lister_arguments(ANN)).listings.length).toBe(0);
+  });
+
+  it("cancel never moves tokens", () => {
+    B = fresh();
+    post(B!, deal(ANN, 1));
+    const before = MockVM.getCallContractArguments().length;
+    auth(ANN);
+    B!.cancel(new offers.id_arguments(1));
+    MockVM.commitTransaction();
+    expect(MockVM.getCallContractArguments().length).toBe(before, "no refund call");
+  });
+
+  it("reads newest first, in pages of at most 50", () => {
+    B = fresh();
+    for (let i: u64 = 1; i <= 7; i++) post(B!, deal((i & 1) == 0 ? ANN : CAT, i));
+    let r = B!.get_listings(new offers.list_arguments(0, 3)).listings;
+    expect(r.length).toBe(3);
+    expect(r[0].id).toBe(7);
+    expect(r[2].id).toBe(5);
+    r = B!.get_listings(new offers.list_arguments(4, 50)).listings;
+    expect(r.length).toBe(4);
+    expect(r[3].id).toBe(1);
+    r = B!.get_listings(new offers.list_arguments(99, 2)).listings;
+    expect(r[0].id).toBe(7, "a start past the end means the newest");
+    expect(() => { B!.get_listings(new offers.list_arguments(0, 51)); }).toThrow("51");
+  });
+
+  it("nobody can act as the board or upload new code", () => {
+    const b = fresh();
+    signedBy(SIG_CONTRACT);
+    expect(b.authorize(new authority.authorize_arguments(authority.authorization_type.contract_upload)).value).toBe(false);
+    expect(b.authorize(new authority.authorize_arguments(authority.authorization_type.contract_call)).value).toBe(false);
+    expect(b.authorize(new authority.authorize_arguments(authority.authorization_type.transaction_application)).value).toBe(false);
+  });
+});

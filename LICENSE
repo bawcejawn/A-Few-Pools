@@ -70,6 +70,8 @@ Third-party components (each remains under its own license, which this License d
 - kondor-js (vendor/kondor-js-*.min.js) — MIT License, see vendor/LICENSE-kondor-js
 - walletconnect-koinos-sdk-js (vendor/walletconnect-koinos-*.min.js) — MIT License (bundled @walletconnect/* parts
   Apache-2.0/MIT), see vendor/LICENSE-walletconnect-koinos-sdk-js
+- long.js (vendor/long-*.js) — Apache License 2.0, see vendor/LICENSE-long
+- Koinos Tools code copied for the Escrow and Cross-chain swap pages (kt/) — MIT License, see kt/LICENSE
 - qrcode-generator (vendor/qrcode-generator-*.js) — MIT License, see vendor/LICENSE-qrcode-generator
 - TradingView Lightweight Charts (vendor/lightweight-charts-*.min.js) — Apache License 2.0,
   see vendor/LICENSE-lightweight-charts
@@ -77,7 +79,8 @@ Third-party components (each remains under its own license, which this License d
 - Koinos Box SmartWalletAllowance contract (bot/guard/bot-guard.wasm) — MIT License, see bot/guard/LICENSE
 - Koinos Box contract copies used as test fixtures (integration/fixtures/) — MIT License, see integration/fixtures/LICENSE-koinosbox
 - Libraries compiled into our own contract files (contracts/pool/build/release/pool.wasm,
-  contracts/baskets/build/release/baskets.wasm, contracts/votes/build/release/votes.wasm, integration/fixtures/pool-v1.wasm,
+  contracts/baskets/build/release/baskets.wasm, contracts/votes/build/release/votes.wasm, contracts/offers/build/release/offers.wasm,
+  integration/fixtures/pool-v1.wasm,
   integration/fixtures/pool-v2.wasm, integration/fixtures/evil-token.wasm, integration/fixtures/freeze-token.wasm): AssemblyScript runtime and as-bignum (Apache-2.0), @koinos/sdk-as,
   @koinos/proto-as, @koinos/as-proto and koinos-precompiler-as (MIT) — see contracts/pool/LICENSE-third-party.
   The rest of those files is our own contract code and is covered by this License.

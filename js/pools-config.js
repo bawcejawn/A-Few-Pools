@@ -11,6 +11,11 @@ window.POOLS_CONFIG = {
   baskets: '175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch',
   // Roadmap votes contract (contracts/votes). Set up and confirmed 2026-12-06 (code 129ef5a9...9c2f, all three flags on)
   votes: '13MaPxYJYkmbjthL9X9JCmXfjS5Gi1yr24',
+  // Escrow swap (escrow.html) and Cross-chain swap (cross-chain.html), code from Koinos Tools (MIT, kt/LICENSE).
+  // Each address is filled in a reviewed pull request after Carl uploads that contract (docs/p2p-swaps.md). Empty = not live.
+  escrow: '', // the Koinos Tools escrow contract on mainnet (no owner, no fee, code can never change)
+  offers: '', // the offer board (contracts/offers): listings cost 1 vUSDT, paid to feeTo
+  crossChain: { mainnet: false, deployments: {} }, // e.g. { mainnet: true, deployments: { 'koinos-mainnet': '1...', 'evm-8453': '0x...' } }
   owner: '1AWBxG97KSXZmeYKRTX8LnCRY9g3R8wjSU', // owner/admin wallet; shown as the pool operator; the contract itself decides who the owner is
   explorer: 'https://koinosscan.com/tx/',
   // WalletConnect (Reown) project for phone wallets. Not a secret: it ships in every page that uses WalletConnect.

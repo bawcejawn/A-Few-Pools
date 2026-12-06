@@ -66,4 +66,5 @@ Lane tags say which chat/lane should do it: [COORD] coordinator, [SEC] security 
 - [x] (license review, done: PR for Carl) terms.html line 81 says "The Site is free, open software", which clashes with the all-rights-reserved LICENSE. Reword to "free-to-use software" (RED, needs Carl's OK).
 
 ## Done
+- [x] 2026-12-06 Escrow swap + Cross-chain swap pages with 0.3% fee and the 1 vUSDT offer board (docs/p2p-swaps.md). Waiting on Carl: merge, uploads, then a config PR + Terms section.
 - [x] [BOT] (Carl asked 2026-12-03) Emergency rescue: `bot/rescue-bot.bat <new address>` moves every token out of the bot address (KOIN as far as mana allows, `--watch` keeps going). Unit tests + local-chain check in integration/guard.js.

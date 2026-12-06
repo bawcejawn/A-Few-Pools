@@ -83,6 +83,16 @@ jobs:
           npm test
           # its code can never be replaced once uploaded, so the committed wasm must be exactly what this source builds
           git diff --exit-code -- build/release/sharelock.wasm || (echo "::error::sharelock.wasm differs from the committed build"; exit 1)
+      # the offer board contract (contracts/offers, Escrow + Cross-chain swap pages) shares this job too
+      - name: Offer board contract build and tests
+        working-directory: contracts/offers
+        run: |
+          npm ci --no-audit --no-fund
+          node scripts/fix-stdin.cjs
+          for i in 1 2 3; do npm run build < /dev/null && break; [ $i = 3 ] && exit 1; sleep 5; done
+          npm test
+          # no owner and no upgrades once uploaded, so the committed wasm must be exactly what this source builds
+          git diff --exit-code -- build/release/offers.wasm || (echo "::error::offers.wasm differs from the committed build"; exit 1)
   local-chain:
     # Full end-to-end test on a private Koinos chain in Docker: tokens, pool contract, liquidity, swaps, fees
     runs-on: ubuntu-latest
@@ -129,6 +139,11 @@ jobs:
         env: { KEEP_NODE: '1' }
       - name: Liquidity lock contract test (set up with deploy.js as on upload day, lock pool v4 shares, no early exit, unlock after the date, lifetime, frozen code)
         run: (cd ../contracts/sharelock && npm ci --ignore-scripts --no-audit --no-fund --silent) && node sharelock.js
+        working-directory: integration
+        timeout-minutes: 10
+        env: { KEEP_NODE: '1' }
+      - name: Offer board contract test (set up with deploy.js as on upload day, paid listings, free replies, limits, frozen code)
+        run: (cd ../contracts/offers && npm ci --ignore-scripts --no-audit --no-fund --silent) && node offers.js
         working-directory: integration
         timeout-minutes: 10
         env: { KEEP_NODE: '1' }

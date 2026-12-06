@@ -20,6 +20,8 @@
     ['roadmap.html', 'Roadmap', 'What we have built and what is coming next'],
     ['koincity.html', 'KoinCity stakes', 'Your KoinCity stakes and locks: unstake and claim'],
     ['launch.html', 'Launch a pair', 'Open a pool for your token (checked tokens only)'],
+    ['escrow.html', 'Escrow swap', 'Trade Koinos tokens with anyone, safely, in one step'],
+    ['cross-chain.html', 'Cross-chain swap', 'Swap KOIN for coins on other chains, with no bridge'],
     ['swap-box.html', 'Swap box for your site', 'Put a KOIN swap box on your own website'],
     ['terms.html', 'Terms', 'Terms of use and risks'],
   ];
