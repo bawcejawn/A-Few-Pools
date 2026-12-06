@@ -59,6 +59,7 @@ test('rt-sab-ledgeramp: one attacker transaction with 300 one-satoshi KOIN trans
     history: [{ seq_num: '0', trx: tx(ATT, [...Array.from({ length: N }, () => xfer(ADDR.KOIN, ATT, BOT, 1n)), POOL]) }],
   };
   chain.accountHistory = async (a, seq) => chain.history.filter(v => +v.seq_num >= (seq || 0));
+  chain.confirmedTx = async id => { const v = chain.history.find(x => x.trx && x.trx.transaction && x.trx.transaction.id === id); return v ? { state: 'ok', trx: v.trx } : { state: 'missing' }; }; // the bot's own node agrees (AB-046)
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rt-sab-ledger-'));
   const bot = new Bot(cfg({ ownPools: { contract: POOL, pairs: [], discover: false } }), { chain, dataDir: dir, notifier, signer: fakeSigner, stopFile: path.join(dir, 'STOP') });
   bot.live = true; bot.address = BOT; bot.guardOn = true;

@@ -1,7 +1,9 @@
 // Roadmap thumbs (contracts/votes, address in POOLS_CONFIG.votes): a thumb up or down on each "Coming next" item of
 // the Roadmap view (index.html #roadmap, ./?view=roadmap). One vote per wallet per item; tapping your own thumb again
 // takes the vote back. An item the owner made token-weighted (contract rule mode 1) counts each voter's balance of an
-// official token and shows token amounts; an item weighted by a token not on the official list shows no thumbs. Totals are read from the contract for everyone; a vote is shown in the review box first and
+// official token and shows token amounts (labelled advisory: balances count as of each vote until someone recounts);
+// an item weighted by a token not on the official list shows no thumbs. Only items the owner opened take votes
+// (AB-049): an item that is not open shows no thumbs (a vote you already have there can still be taken back). Totals are read from the contract for everyone; a vote is shown in the review box first and
 // signed in your wallet (it moves no tokens and costs only a little mana). Nothing shows until the contract is set.
 (() => {
   const CFG = Object.assign({}, window.POOLS_CONFIG || {}, window.POOLS_CONFIG_OVERRIDE || {});
@@ -37,7 +39,7 @@
         for (const x of t) {
           if (!ITEM.test(String(x.item || ''))) continue;
           const tok = num(x.mode) === 1 ? tokenOf(x.token) : null;
-          totals[x.item] = { up: big(x.up), down: big(x.down), mode: num(x.mode), token: tok };
+          totals[x.item] = { up: big(x.up), down: big(x.down), mode: num(x.mode), token: tok, open: x.open === true };
         }
         const mine = {};
         if (who) await Promise.all(ids.map(async id => { mine[id] = num(((await C.functions.get_vote({ voter: who, item: id })).result || {}).value); }));
@@ -53,13 +55,14 @@
     if ($('rmVoteHow')) $('rmVoteHow').hidden = false;
     const busy = !!(A() && A().W && A().W.busy);
     for (const li of items()) {
-      const id = li.dataset.item, t = S.totals[id] || { up: 0n, down: 0n, mode: 0, token: null }, m = S.who && S.who === A().wallet ? S.mine[id] || 0 : 0;
+      const id = li.dataset.item, t = S.totals[id] || { up: 0n, down: 0n, mode: 0, token: null, open: false }, m = S.who && S.who === A().wallet ? S.mine[id] || 0 : 0;
       let box = li.querySelector('.rmVote');
+      if (!t.open && !m) { if (box) box.remove(); continue; } // not open for votes (AB-049)
       if (t.mode !== 0 && !t.token) { if (box) box.remove(); continue; } // weighted by a token this page doesn't know
       if (!box) { box = document.createElement('div'); box.className = 'rmVote'; li.appendChild(box); }
       const label = n => t.token ? amt(n, t.token.dec) + ' ' + t.token.sym : n.toString() + (n === 1n ? ' vote' : ' votes');
-      const btn = (c, icon, n) => `<button type="button" data-c="${c}" aria-pressed="${m === c}" aria-label="${c === 1 ? 'Thumbs up' : 'Thumbs down'}: ${label(n)}${m === c ? ' (your vote, tap to take it back)' : ''}"${busy ? ' disabled' : ''}><span aria-hidden="true">${icon}</span>${t.token ? A().esc(label(n)) : n.toString()}</button>`;
-      box.innerHTML = btn(1, '👍', t.up) + btn(2, '👎', t.down);
+      const btn = (c, icon, n) => `<button type="button" data-c="${c}" aria-pressed="${m === c}" aria-label="${c === 1 ? 'Thumbs up' : 'Thumbs down'}: ${label(n)}${t.token ? ' (advisory)' : ''}${m === c ? ' (your vote, tap to take it back)' : ''}"${busy || (!t.open && m !== c) ? ' disabled' : ''}><span aria-hidden="true">${icon}</span>${t.token ? A().esc(label(n)) : n.toString()}</button>`;
+      box.innerHTML = btn(1, '👍', t.up) + btn(2, '👎', t.down) + (t.token ? '<small class="rmAdv">advisory</small>' : '');
     }
   }
 
@@ -70,9 +73,10 @@
     await load(true);
     const was = S.mine[id] || 0, choice = was === c ? 0 : c, tok = (S.totals[id] || {}).token;
     if ((S.totals[id] || {}).mode && !tok) return;
+    if (choice && !(S.totals[id] || {}).open) return; // only open items take votes (AB-049); taking a vote back always works
     const ok = await A().review({ title: choice ? 'Vote on the Roadmap' : 'Take your vote back',
       intro: tok
-        ? 'Each wallet votes once on this item, and the vote counts how much ' + tok.sym + ' the wallet holds when it votes (anyone can recount it later if the tokens move). You can change it or take it back any time. Stored on chain. Uses a little mana; no fee and no tokens move.'
+        ? 'Each wallet votes once on this item, and the vote counts how much ' + tok.sym + ' the wallet holds when it votes (anyone can recount it later if the tokens move), so the totals are advisory. You can change it or take it back any time. Stored on chain. Uses a little mana; no fee and no tokens move.'
         : 'One vote per wallet per item; you can change it or take it back any time. Stored on chain. Uses a little mana; no fee and no tokens move.',
       rows: [['Item', titleOf(li)], ['Your vote', NAMES[choice]], ...(was && choice ? [['Was', NAMES[was]]] : [])] });
     if (!ok) return;

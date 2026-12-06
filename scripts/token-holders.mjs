@@ -6,6 +6,8 @@
 //   STATE=holders-state OUT=stats node scripts/token-holders.mjs
 import fs from 'node:fs';
 import path from 'node:path';
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
 
 const OUT = process.env.OUT || 'stats';            // published files (holders-<token>.json, holders-index.json)
 const STATE = process.env.STATE || 'holders-state'; // progress files (kept on a branch with no history)
@@ -68,20 +70,19 @@ async function tokenList() {
   const contract = (cfg.match(/contract:\s*'([^']+)'/) || [])[1];
   const owner = (cfg.match(/owner:\s*'([^']+)'/) || [])[1];
   const ids = [...cfg.matchAll(/\{ sym: '[^']+', id: '([^']+)'/g)].map(m => m[1]);
+  // AB-057: the same reader as the pools page and pool-stats.mjs (js/pool-discovery.js: newest history first, then
+  // forward from the position kept in STATE/discover.json), so padding the owner's history can't hide later pools
   if (contract && owner) {
+    const file = path.join(STATE, 'discover.json');
+    let state = {}; try { state = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {}
+    if (!state || typeof state !== 'object' || Array.isArray(state)) state = {};
     try {
-      let seq = 0;
-      for (let page = 0; page < 20; page++) {
-        const r = await rpc('account_history.get_account_history', { address: owner, seq_num: String(seq), limit: 500, ascending: true, irreversible: false });
-        const vals = (r && r.values) || [];
-        for (const v of vals) for (const e of ((v.trx && v.trx.receipt && v.trx.receipt.events) || [])) {
-          if (e.source !== contract || e.name !== 'pool.pool_created_event') continue;
-          const f = fields(unb64(e.data));
-          for (const k of [1, 2]) if (f[k]) { const id = b58encode(f[k]); if (!ids.includes(id)) ids.push(id); }
-        }
-        if (vals.length < 500) break;
-        seq = Number(vals[vals.length - 1].seq_num || 0) + 1;
-      }
+      const { discover } = require('../js/pool-discovery.js');
+      const decode = e => { const f = fields(unb64(e.data)); return { args: { token_a: f[1] ? b58encode(f[1]) : '', token_b: f[2] ? b58encode(f[2]) : '' } }; };
+      const pairs = await discover({ call: rpc, decode, owner, contract, state });
+      for (const pr of pairs) for (const id of pr) if (/^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(id) && !ids.includes(id)) ids.push(id);
+      fs.mkdirSync(STATE, { recursive: true });
+      fs.writeFileSync(file, JSON.stringify(state) + '\n');
     } catch (e) { console.warn('pool discovery', e.message); }
   }
   for (const t of (process.env.TOKENS || '').split(',').map(s => s.trim()).filter(Boolean)) if (!ids.includes(t)) ids.push(t);

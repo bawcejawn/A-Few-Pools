@@ -40,7 +40,7 @@ jobs:
             echo "### Dependency audit (known security advisories in shipped dependencies)"
             echo
             AUDIT_BAD=0
-            for d in bot contracts/pool tests/eth integration; do
+            for d in bot contracts/pool contracts/baskets contracts/votes tests/eth integration; do
               if [ -f "$d/package-lock.json" ]; then
                 OUT=$(cd "$d" && npm audit --omit=dev --audit-level=high 2>&1); RC=$?
                 if [ $RC -eq 0 ]; then echo "- \`$d\`: no high/critical advisories"; else echo "- \`$d\`: **needs a look**"; AUDIT_BAD=1; echo '```'; echo "$OUT" | head -12; echo '```'; fi
@@ -74,7 +74,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh label create kit-watch --color 5319e7 --description "weekly health report" --force >/dev/null
-          N=$(gh issue list --label kit-watch --state open --json number --jq '.[0].number')
+          N=$(gh issue list --label kit-watch --author app/github-actions --state open --json number --jq '.[0].number')
           if [ -z "$N" ]; then
             gh issue create --title "Weekly kit watch report" --label kit-watch --assignee "${{ github.repository_owner }}" --body-file report.md
           else

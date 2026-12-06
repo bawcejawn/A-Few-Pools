@@ -12,10 +12,16 @@
 //       balance again and correct its vote (a wallet that now holds none loses its vote).
 //   The owner sets an item's rule only before its first vote (it then locks for good), so a poll's counting never
 //   changes halfway.
+// - Audit round 3 (AB-049): only items the owner opened (set_rule, mode 0 or 1) accept votes, so nobody else can
+//   vote first on an id and lock its rule. Token-weighted totals are advisory: they count balances when each wallet
+//   voted until someone recounts (the page shows weighted items only for tokens on its fixed official list).
+// - Audit round 3 (AB-041, AB-043, AB-052): owner actions must be called directly by the owner's own transaction (not
+//   from inside another contract); an upload must be paid by the owner wallet and allows ONE upload per announcement;
+//   rule, settings and upgrade-window changes are public events naming the owner.
 // - Anyone can read the totals. Item ids are short names (1 to 32 characters: a-z, 0-9, "-"); the page shows only
 //   the items it lists, so votes on other ids do nothing.
 // - New code (for other voting styles later) needs TWO keys, like the Baskets contract: an owner announcement
-//   (announce_upgrade) and then, within 24 hours, the contract key's signature on the upload. Nobody can act as this
+//   (announce_upgrade) and then, within 24 hours, an upload paid by the owner wallet and signed by the contract key. Nobody can act as this
 //   contract (authorize refuses contract calls and transactions). Deploy order and why: docs/votes-contract.md.
 // - The owner can hand the owner role to another wallet (propose_owner, then accept_owner signed by that wallet).
 
@@ -27,6 +33,7 @@ const TALLY_SPACE_ID = 1;    // item -> up and down totals, number of voters
 const RULE_SPACE_ID = 2;     // item -> how its votes count
 const SETTINGS_SPACE_ID = 3; // owner
 const UPGRADE_SPACE_ID = 4;  // when the owner last announced an upgrade
+const OPEN_SPACE_ID = 5;     // item -> when the owner opened it for votes (AB-049)
 
 const NONE: u32 = 0;
 const UP: u32 = 1;
@@ -86,7 +93,7 @@ export class Votes {
     TALLY_SPACE_ID,
     votes.tally.decode,
     votes.tally.encode,
-    () => new votes.tally("", 0, 0, 0, 0, new Uint8Array(0), false)
+    () => new votes.tally("", 0, 0, 0, 0, new Uint8Array(0), false, false)
   );
 
   rules: Storage.Map<Uint8Array, votes.rule> = new Storage.Map(
@@ -113,6 +120,14 @@ export class Votes {
     () => new votes.uint64(0)
   );
 
+  opened: Storage.Map<Uint8Array, votes.uint64> = new Storage.Map(
+    this.contractId,
+    OPEN_SPACE_ID,
+    votes.uint64.decode,
+    votes.uint64.encode,
+    () => new votes.uint64(0)
+  );
+
   _voter(a: Uint8Array | null): Uint8Array {
     if (!isAddress(a)) fail("voter must be a Koinos address");
     return a!;
@@ -132,10 +147,31 @@ export class Votes {
     return s;
   }
 
+  // AB-041: an owner action must be the owner's own direct call, not made by a contract running inside a transaction
+  // the owner signed (that contract would otherwise pass checkAuthority as the owner)
+  _requireDirect(): void {
+    const c = System.getCaller();
+    if (c.caller.length > 0) fail("owner actions must be called directly, not from another contract");
+  }
+
   _requireOwner(): votes.settings {
+    this._requireDirect();
     const s = this._settings();
     this._requireAuthority(s.owner!);
     return s;
+  }
+
+  // AB-052: owner changes are public events (impacted: the owner and the offered wallet, or a withdrawn offer's wallet)
+  _settingsEvent(s: votes.settings, also: Uint8Array = new Uint8Array(0)): void {
+    const imp: Uint8Array[] = [s.owner!];
+    if (s.pending_owner && s.pending_owner!.length > 0) imp.push(s.pending_owner!);
+    if (also.length > 0 && !(s.pending_owner && Arrays.equal(also, s.pending_owner!))) imp.push(also);
+    System.event("votes.settings_event", Protobuf.encode(s, votes.settings.encode), imp);
+  }
+
+  // AB-047/AB-052: every change of the upgrade window is an event naming this contract and the owner
+  _upgradeEvent(info: votes.upgrade_info, owner: Uint8Array): void {
+    System.event("votes.upgrade_event", Protobuf.encode(info, votes.upgrade_info.encode), [this.contractId, owner]);
   }
 
   // how much a vote by `voter` on an item with rule `r` counts right now
@@ -184,6 +220,8 @@ export class Votes {
     const voter = this._voter(args.voter);
     const item = itemBytes(args.item);
     if (args.choice > DOWN) fail("choice must be 0, 1 or 2");
+    // AB-049: only items the owner opened accept votes (taking a vote back always works)
+    if (args.choice != NONE && this.opened.get(item)!.value == 0) fail("this item is not open for votes");
     this._requireAuthority(voter);
     // the token is asked BEFORE this vote is read, so nothing the token does during the call can make it stale
     let weight: u64 = 0;
@@ -236,7 +274,7 @@ export class Votes {
     for (let i = 0; i < args.ids.length; i++) {
       const b = itemBytes(args.ids[i]);
       const t = this.totals.get(b)!, r = this.rules.get(b)!;
-      out.tallies.push(new votes.tally(args.ids[i], t.up, t.down, t.voters, r.mode, r.token, t.locked));
+      out.tallies.push(new votes.tally(args.ids[i], t.up, t.down, t.voters, r.mode, r.token, t.locked, this.opened.get(b)!.value != 0));
     }
     return out;
   }
@@ -266,21 +304,25 @@ export class Votes {
   }
 
   /**
-   * Owner: choose how an item's votes count (mode 0 = one wallet one vote, mode 1 = the voter's balance of `token`).
-   * Only while nobody has ever voted on that item (the rule locks at the first vote, even if votes are taken back).
+   * Owner: open an item for votes and choose how its votes count (mode 0 = one wallet one vote, mode 1 = the
+   * voter's balance of `token`). Only items opened this way accept votes (AB-049). The rule can change only while
+   * nobody has ever voted on that item (it locks at the first vote, even if votes are taken back).
    * @external
+   * @event votes.rule_event votes.rule
    */
   set_rule(args: votes.rule): votes.empty_object {
-    this._requireOwner();
+    const s = this._requireOwner();
     const item = itemBytes(args.item);
     if (this.totals.get(item)!.locked) fail("people already voted on this item: use a new item id");
-    if (args.mode == ONE_WALLET) {
-      this.rules.remove(item);
-      return new votes.empty_object();
+    if (args.mode == ONE_WALLET) this.rules.remove(item);
+    else {
+      if (args.mode != TOKEN_BALANCE) fail("mode must be 0 or 1");
+      if (!isAddress(args.token) || Arrays.equal(args.token, this.contractId)) fail("token must be a token contract address");
+      this.rules.put(item, new votes.rule(args.item, TOKEN_BALANCE, args.token));
     }
-    if (args.mode != TOKEN_BALANCE) fail("mode must be 0 or 1");
-    if (!isAddress(args.token) || Arrays.equal(args.token, this.contractId)) fail("token must be a token contract address");
-    this.rules.put(item, new votes.rule(args.item, TOKEN_BALANCE, args.token));
+    if (this.opened.get(item)!.value == 0) this.opened.put(item, new votes.uint64(this._now() > 0 ? this._now() : 1));
+    const r = args.mode == ONE_WALLET ? new votes.rule(args.item, ONE_WALLET, new Uint8Array(0)) : new votes.rule(args.item, TOKEN_BALANCE, args.token);
+    System.event("votes.rule_event", Protobuf.encode(r, votes.rule.encode), [s.owner!]);
     return new votes.empty_object();
   }
 
@@ -288,30 +330,41 @@ export class Votes {
    * Offer the owner role to another wallet; it becomes owner only when that wallet signs accept_owner.
    * An empty address cancels the offer.
    * @external
+   * @event votes.settings_event votes.settings
    */
   propose_owner(args: votes.address): votes.empty_object {
     const s = this._requireOwner();
+    const prev = s.pending_owner ? s.pending_owner! : new Uint8Array(0);
     if (args.value && args.value!.length > 0) {
       if (!isAddress(args.value)) fail("owner must be a Koinos address");
       if (Arrays.equal(args.value!, this.contractId)) fail("the contract can't own itself");
       s.pending_owner = args.value;
     } else s.pending_owner = new Uint8Array(0);
     this.settings.put(s);
+    this._settingsEvent(s, prev);
     return new votes.empty_object();
   }
 
   /**
-   * The offered wallet takes the owner role (signed by it). Any announced upgrade is cancelled.
+   * The offered wallet takes the owner role (signed by it, directly). Any announced upgrade is cancelled.
    * @external
+   * @event votes.settings_event votes.settings
+   * @event votes.upgrade_event votes.upgrade_info
    */
   accept_owner(): votes.empty_object {
+    this._requireDirect();
     const s = this._settings();
     if (!s.pending_owner || s.pending_owner!.length == 0) fail("no owner offer");
     this._requireAuthority(s.pending_owner!);
+    const old = s.owner!;
     s.owner = s.pending_owner;
     s.pending_owner = new Uint8Array(0);
     this.settings.put(s);
-    this.upgrade.put(new votes.uint64(0));
+    this._settingsEvent(s, old);
+    if (this.upgrade.get()!.value != 0) {
+      this.upgrade.put(new votes.uint64(0));
+      System.event("votes.upgrade_event", Protobuf.encode(new votes.upgrade_info(0, 0), votes.upgrade_info.encode), [this.contractId, old, s.owner!]);
+    }
     return new votes.empty_object();
   }
 
@@ -321,20 +374,21 @@ export class Votes {
    * @event votes.upgrade_event votes.upgrade_info
    */
   announce_upgrade(): votes.empty_object {
-    this._requireOwner();
+    const s = this._requireOwner();
     const now = this._now();
     this.upgrade.put(new votes.uint64(now));
-    const info = new votes.upgrade_info(now, now + UPGRADE_WINDOW_MS);
-    System.event("votes.upgrade_event", Protobuf.encode(info, votes.upgrade_info.encode), []);
+    this._upgradeEvent(new votes.upgrade_info(now, now + UPGRADE_WINDOW_MS), s.owner!);
     return new votes.empty_object();
   }
 
   /**
    * @external
+   * @event votes.upgrade_event votes.upgrade_info
    */
   cancel_upgrade(): votes.empty_object {
-    this._requireOwner();
+    const s = this._requireOwner();
     this.upgrade.put(new votes.uint64(0));
+    this._upgradeEvent(new votes.upgrade_info(0, 0), s.owner!);
     return new votes.empty_object();
   }
 
@@ -348,15 +402,24 @@ export class Votes {
   }
 
   /**
-   * Nobody can act as this contract. An upload needs an owner announcement less than 24 hours old AND the contract
-   * key's signature.
+   * Nobody can act as this contract. An upload needs an owner announcement less than 24 hours old, the owner wallet
+   * paying for it, AND the contract key's signature; one announcement allows one upload (AB-043).
    * @external
    */
   authorize(args: authority.authorize_arguments): authority.authorize_result {
     if (args.type == authority.authorization_type.contract_upload) {
       const a = this.upgrade.get()!.value, now = this._now();
       if (a == 0 || now < a || now > a + UPGRADE_WINDOW_MS) return new authority.authorize_result(false);
-      return new authority.authorize_result(this._signedByContractKey());
+      const s = this.settings.get()!;
+      if (!s.owner || s.owner!.length == 0) return new authority.authorize_result(false);
+      // AB-043: the owner wallet pays (and so signs) the upload; a stolen contract key alone can't choose new code
+      const payer = System.getTransactionField("header.payer");
+      if (!payer || !Arrays.equal(payer.bytes_value, s.owner!)) return new authority.authorize_result(false);
+      if (!this._signedByContractKey()) return new authority.authorize_result(false);
+      // AB-043: one announcement allows one upload; the window closes now
+      this.upgrade.put(new votes.uint64(0));
+      this._upgradeEvent(new votes.upgrade_info(0, 0), s.owner!);
+      return new authority.authorize_result(true);
     }
     return new authority.authorize_result(false);
   }
