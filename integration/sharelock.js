@@ -147,8 +147,13 @@ async function main() {
   await expectFail('new code is refused, even signed by the owner wallet and the contract key', upload, REFUSED);
 
   // after the date
-  while ((await headMs()) < soon + 1500) await sleep(1000);
-  await send(ann, [[tok(D.koin, ann).functions.transfer, { from: ann.address, to: bob.address, value: '1' }]]); // a new block after the date
+  // the local chain makes a block only when a transaction comes in, so tick it with tiny transfers until its clock
+  // passes the date (at most ~2 minutes)
+  for (let i = 0; i < 60 && (await headMs()) < soon + 1500; i++) {
+    await send(ann, [[tok(D.koin, ann).functions.transfer, { from: ann.address, to: bob.address, value: '1' }]]);
+    await sleep(2000);
+  }
+  check('the chain clock passed the unlock date', (await headMs()) >= soon + 1500);
   await expectFail('after the date a stranger still cannot unlock', () => send(bob, [[L(bob).functions.unlock, { id: 1 }]]), REFUSED);
   const before = await sharesOf(owner.address);
   await send(owner, [[L(owner).functions.unlock, { id: 1 }]]);
