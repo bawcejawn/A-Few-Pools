@@ -343,7 +343,7 @@
       const rows = sorted.map(p => ({ p, A: p.A, B: p.B, idA: T[p.A].id, idB: T[p.B].id, mine: !!p.mine,
         koin: p.A === 'KOIN' ? fromRaw(p.ra, T.KOIN.dec) : p.B === 'KOIN' ? fromRaw(p.rb, T.KOIN.dec) : kpx ? poolUsd(p) / 2 / kpx : null }));
       shaped = window.AFPPoolsList.shape(rows, { query: ($('pFind') || {}).value, showAll: LIST.all, showSmall: LIST.small, top: S5.topPools || 10, minKoin: S5.minKoin || 0,
-        official: ((window.OFFICIAL_TOKENS || {}).koinos || []).map(t => t.id), verified: ((window.AFPLaunch && window.AFPLaunch.OWNER_VERIFIED) || []).map(v => v.id) });
+        official: [...((window.OFFICIAL_TOKENS || {}).koinos || []).map(t => t.id), ...CFG.tokens.map(t => t.id)], verified: ((window.AFPLaunch && window.AFPLaunch.OWNER_VERIFIED) || []).map(v => v.id) });
       list = shaped.rows.map(r => r.p.p); shaped.rows.forEach(r => TAG.set(r.p.p, r.tag));
     }
     const tagHtml = t => (t === 'verified' ? ' <span class="feeTag" title="This token is on the Verified by A Few Pools list">Verified</span>' : t === 'launch' ? ' <span class="feeTag" title="A launched token: check it before you trade">Launch</span>' : '');
