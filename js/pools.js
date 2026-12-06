@@ -316,6 +316,7 @@
   const volOf = p => (VOL ? VOL[pairKey(T[p.A].id, T[p.B].id)] || { usd: 0, n: 0 } : null);
   // pools table order: largest liquidity first; click Liquidity / Volume / Your share (or pick on a phone) to change it
   let SORT = { key: 'liq', dir: -1 };
+  const LIST = { all: false, small: false }; // "Show all" / "Show small launch pools" (js/pools-list.js)
   const sortVal = { liq: p => poolUsd(p), vol: p => { const v = volOf(p); return v ? v.usd : 0; }, share: p => (p.total ? Number(p.mine) / Number(p.total) : 0) };
   function paintSort() {
     document.querySelectorAll('#list th[data-sort]').forEach(th => {
@@ -333,12 +334,31 @@
     }
     if (!POOLS.length) { body.innerHTML = `<tr><td colspan="8" class="empty">${LOADED ? 'No pools yet.' : 'Loading pools…'}</td></tr>`; return; }
     const by = sortVal[SORT.key];
-    const list = POOLS.slice().sort((x, y) => (by(y) - by(x)) * -SORT.dir || poolUsd(y) - poolUsd(x));
+    const sorted = POOLS.slice().sort((x, y) => (by(y) - by(x)) * -SORT.dir || poolUsd(y) - poolUsd(x));
     paintSort();
-    body.innerHTML = list.map(p => {
+    // top pools first, search, small launch pools hidden (js/pools-list.js)
+    let list = sorted, TAG = new Map(), shaped = null;
+    if (window.AFPPoolsList) {
+      const S5 = (window.AFPLaunch && window.AFPLaunch.SETTINGS) || {}, kpx = pxOf('KOIN');
+      const rows = sorted.map(p => ({ p, A: p.A, B: p.B, idA: T[p.A].id, idB: T[p.B].id, mine: !!p.mine,
+        koin: p.A === 'KOIN' ? fromRaw(p.ra, T.KOIN.dec) : p.B === 'KOIN' ? fromRaw(p.rb, T.KOIN.dec) : kpx ? poolUsd(p) / 2 / kpx : null }));
+      shaped = window.AFPPoolsList.shape(rows, { query: ($('pFind') || {}).value, showAll: LIST.all, showSmall: LIST.small, top: S5.topPools || 10, minKoin: S5.minKoin || 0,
+        official: [...((window.OFFICIAL_TOKENS || {}).koinos || []).map(t => t.id), ...CFG.tokens.map(t => t.id)], verified: ((window.AFPLaunch && window.AFPLaunch.OWNER_VERIFIED) || []).map(v => v.id) });
+      list = shaped.rows.map(r => r.p.p); shaped.rows.forEach(r => TAG.set(r.p.p, r.tag));
+    }
+    const tagHtml = t => (t === 'verified' ? ' <span class="feeTag" title="This token is on the Verified by A Few Pools list">Verified</span>' : t === 'launch' ? ' <span class="feeTag" title="A launched token: check it before you trade">Launch</span>' : '');
+    if ($('pListNote')) {
+      const bits = [];
+      if (shaped && shaped.more) bits.push(`<button type="button" class="btn small" data-list="all">Show all ${shaped.total} pools</button>`);
+      if (shaped && shaped.small) bits.push(`<button type="button" class="btn small" data-list="small">Show ${shaped.small} small launch pool${shaped.small === 1 ? '' : 's'}</button>`);
+      if (LIST.all || LIST.small) bits.push('<button type="button" class="btn small" data-list="top">Top pools only</button>');
+      $('pListNote').innerHTML = bits.join(' ');
+    }
+    if (!list.length) { body.innerHTML = '<tr><td colspan="8" class="empty">No pool matches that search.</td></tr>'; }
+    else body.innerHTML = list.map(p => {
       const share = p.total ? Number(p.mine) / Number(p.total) * 100 : 0;
       const price = p.ra ? fromRaw(p.rb, T[p.B].dec) / fromRaw(p.ra, T[p.A].dec) : 0;
-      return `<tr><td>${p.A} / ${p.B}</td><td><span class="feeTag">${p.fee / 100}%</span></td>
+      return `<tr><td>${esc(p.A)} / ${esc(p.B)}${tagHtml(TAG.get(p))}</td><td><span class="feeTag">${p.fee / 100}%</span></td>
         <td class="resCell"><span><span>${fmt(fromRaw(p.ra, T[p.A].dec), 4)} ${p.A}</span> <span>· ${fmt(fromRaw(p.rb, T[p.B].dec), 4)} ${p.B}</span></span></td>
         <td>${price && price < 0.001 ? `1 ${p.B} = ${fmt(1 / price, 4)} ${p.A}` : `1 ${p.A} = ${fmt(price, price < 1 ? 8 : 4)} ${p.B}`}</td><td>${usd(poolUsd(p))}</td>
         <td>${(v => (v == null ? '…' : !v.n ? '$0' : v.usd ? usd(v.usd) : '—'))(volOf(p))}</td>
@@ -1390,6 +1410,8 @@
       SORT = { key: k, dir: SORT.key === k ? -SORT.dir : -1 }; renderPools();
     });
     if ($('pSort')) $('pSort').onchange = () => { SORT = { key: $('pSort').value, dir: -1 }; renderPools(); };
+    if ($('pFind')) $('pFind').addEventListener('input', renderPools);
+    if ($('pListNote')) $('pListNote').onclick = e => { const b = e.target.closest('[data-list]'); if (!b) return; const k = b.dataset.list; if (k === 'top') { LIST.all = false; LIST.small = false; } else LIST[k] = true; renderPools(); };
     $('lPool').onchange = () => { LEDIT = 'a'; $('lA').value = ''; $('lB').value = ''; renderAdd(); renderRem(); };
     $('lA').oninput = () => { LEDIT = 'a'; renderAdd(); }; $('lB').oninput = () => { LEDIT = 'b'; renderAdd(); };
     $('lAMax').onclick = () => { const p = selPool(); if (p) { const sym = zapOn() ? ($('lZTok').value || p.A) : p.A; let x = W.bal[sym] || 0n; if (sym === 'KOIN') { const m = toRaw(String(Math.max(0, (Number(W.mana) || 0) - MANA_KEEP).toFixed(8))); if (m < x) x = m; } $('lA').value = rawStr(x, T[sym].dec); renderAdd(); } };
