@@ -51,6 +51,18 @@ except for the third-party components listed at the end of this file.
 7. Contact
    To ask for permission, open an issue on this repository.
 
+8. Parts also released under the MIT License
+   The copyright holder releases the files below under the MIT License as well (see LICENSE-MIT), from
+   December 6, 2026, so they can be reused, for example by Koinos Tools (github.com/bawcejawn/Koinos-Tools).
+   For these files only, you may choose the MIT License instead of this License. Every other file stays under this
+   License. The name "A Few Pools", its logo and its look and feel are not released.
+   a. Roadmap votes contract: every file under contracts/votes/ (source, tests, ABI, build and deploy script).
+   b. KoinCity stakes viewer: koincity.html and js/koincity.js. (js/koincityabi.js only copies the interfaces that
+      KoinCity's own contracts publish on chain; it is included so the viewer works, and grants nothing of KoinCity's.)
+   c. Liquidity positions ("Your positions" and how they compare with just holding): js/pools-insights.js.
+   A file in this list may still carry the line "SPDX-License-Identifier: LicenseRef-AFewPools-SourceAvailable" or
+   "UNLICENSED" in its package.json; this section overrides that for the listed files.
+
 -------------------------------------------------------------------------------------------------
 Third-party components (each remains under its own license, which this License does not change):
 
@@ -70,3 +82,4 @@ Third-party components (each remains under its own license, which this License d
   @koinos/proto-as, @koinos/as-proto and koinos-precompiler-as (MIT) — see contracts/pool/LICENSE-third-party.
   The rest of those files is our own contract code and is covered by this License.
 - npm packages installed under node_modules/ — under their own licenses
+- LICENSE-MIT: the MIT License text for the files listed in section 8 (our own code, released by us)

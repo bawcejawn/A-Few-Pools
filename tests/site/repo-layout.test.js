@@ -16,7 +16,7 @@ const ALLOWED = [
   // folders
   'js', 'css', 'img', 'vendor', 'bot', 'contracts', 'scripts', 'tests', 'integration', 'docs', '.claude', '.github',
   // project notes Claude reads by name, plus repo basics
-  'CLAUDE.md', 'STATUS.md', 'TASKS.md', 'PROGRESS.md', 'LESSONS.md', 'NOTES.md', 'README.md', 'LICENSE', 'package.json',
+  'CLAUDE.md', 'STATUS.md', 'TASKS.md', 'PROGRESS.md', 'LESSONS.md', 'NOTES.md', 'README.md', 'LICENSE', 'LICENSE-MIT', 'package.json',
   '.gitignore', '.gitattributes',
 ];
 // Only files git tracks count, so local things on a PC (.vscode, .cursor, node_modules, .kit) never fail the check.
