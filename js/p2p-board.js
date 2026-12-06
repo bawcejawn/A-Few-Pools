@@ -4,6 +4,7 @@
 // Everything read from the chain is data: pages show it with textContent only.
 
 import { Contract, utils } from '../kt/koilib-global.js';
+import { pricesFrom } from './p2p-fee.js';
 import { readContractState } from '../kt/tools/wallet-scanner/src/scanner.js';
 import { TOKEN_APPROVE_ABI, checkNetwork, signAndSend } from '../kt/tools/escrow/src/escrow.js';
 
@@ -136,9 +137,33 @@ export async function approveOperation(token, owner, spender, value) {
 }
 
 /** The fee as one standard token transfer operation (from the signer to the fee wallet), for the take or claim tx. */
-export async function feeOperation(fee) {
-  if (!fee) return [];
-  const token = new Contract({ id: fee.token, abi: utils.tokenAbi });
-  const { operation } = await token.functions.transfer({ from: fee.from, to: fee.to, value: String(fee.amount) }, { onlyOperation: true });
-  return [JSON.parse(JSON.stringify(operation))];
+export async function feeOperation(fees) {
+  const list = (Array.isArray(fees) ? fees : [fees]).filter(Boolean);
+  const ops = [];
+  for (const fee of list) {
+    const token = new Contract({ id: fee.token, abi: utils.tokenAbi });
+    const { operation } = await token.functions.transfer({ from: fee.from, to: fee.to, value: String(fee.amount) }, { onlyOperation: true });
+    ops.push(JSON.parse(JSON.stringify(operation)));
+  }
+  return ops;
+}
+
+/**
+ * Dollar prices for the fee cap (js/p2p-fee.js pricesFrom), read from the chain with window.KoinPrice
+ * (js/koinprice.js). Kept for a minute. {} when they can't be read (then a part with no known value is not charged).
+ */
+let PRICES = null;
+export async function readFeePrices(provider) {
+  if (PRICES && Date.now() - PRICES.at < 60_000) return PRICES.value;
+  const KP = globalThis.KoinPrice;
+  let value = {};
+  try {
+    if (KP) {
+      const call = (m, q) => provider.call(m, q);
+      const [kp, rates] = await Promise.all([KP.read(call, utils.encodeBase58), KP.koinRates ? KP.koinRates(call, utils.encodeBase58).catch(() => ({})) : {}]);
+      value = pricesFrom(kp, rates);
+    }
+  } catch (e) { value = {}; }
+  PRICES = { at: Date.now(), value };
+  return value;
 }

@@ -9,7 +9,7 @@ const gate = fs.readFileSync(path.join(root, 'js', 'terms-gate.js'), 'utf8');
 
 test('the Terms page and the agree dialog carry the same version', () => {
   const v = (gate.match(/const VERSION = '([\d.]+)'/) || [])[1];
-  assert.strictEqual(v, '1.7'); // 1.7 (2026-12-04): fee taken from what you receive when you pay with another token
+  assert.strictEqual(v, '1.8'); // 1.8 (2026-12-06): Escrow / Cross-chain swap fee (0.15% each side, $30 cap), listing fee, network fees are yours
   assert.match(terms, new RegExp('Version ' + v.replace('.', '\\.') + ' ·'));
 });
 test('the agree dialog no longer says the contract key can move pool tokens (v1 text)', () => {
