@@ -78,6 +78,7 @@ test('rt-thief: guard OFF, an unlisted "fee" token is never called in a bot-sign
   // attacker-paid tx: calls the KoinDX router and drops 2000 EVIL on the bot
   chain.history = [{ seq_num: '0', trx: tx(ATTACKER, [EVIL, ADDR.PERIPHERY], [ev(EVIL, ATTACKER, BOT, 2000n * E8)]) }];
   chain.accountHistory = async (a, seq) => chain.history.filter(v => +v.seq_num >= (seq || 0));
+  chain.confirmedTx = async id => { const v = chain.history.find(x => x.trx && x.trx.transaction && x.trx.transaction.id === id); return v ? { state: 'ok', trx: v.trx } : { state: 'missing' }; }; // the bot's own node agrees (AB-046)
   chain.balance = async t => (t === EVIL ? 2000n * E8 : 4900n * E8); // the evil token reports whatever it likes
   chain.token0 = async () => EVIL;
 

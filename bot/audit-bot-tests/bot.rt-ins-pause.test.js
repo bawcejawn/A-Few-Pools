@@ -63,6 +63,7 @@ function aggBot(dataDir, opts = {}) {
   const xferOp = { call_contract: { contract_id: X, entry_point: 0x27f576ca, args: transferEvent(X, USER, BOT, 2000n * E8).data } };
   chain.history = [{ seq_num: '0', trx: { transaction: { id: '0xa1', header: { payer: USER }, operations: [xferOp, { call_contract: { contract_id: ADDR.PERIPHERY } }] }, receipt: { payer: USER, events: [transferEvent(X, USER, BOT, 2000n * E8)] } } }];
   chain.accountHistory = async (a, seq) => chain.history.filter(v => +v.seq_num >= (seq || 0));
+  chain.confirmedTx = async id => { const v = chain.history.find(x => x.trx && x.trx.transaction && x.trx.transaction.id === id); return v ? { state: 'ok', trx: v.trx } : { state: 'missing' }; }; // the bot's own node agrees (AB-046)
   const bot = new Bot(cfg(opts.cfg || {}), { chain, dataDir, notifier, signer: fakeSigner, ...opts.botOpts });
   bot.address = BOT; bot.guardOn = true;
   bot._fetchPairs = async () => [{ id: 'PAIRX', t0: X, t1: 'koin', r0: 100000, r1: 10000, usd: 5000, feeBps: 25 }];

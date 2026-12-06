@@ -76,6 +76,7 @@ test('rt-sab-dustconvert: 100-unit dust "fees" every 10 minutes never make the l
   chain.history = [];
   const arm = () => { const s = chain.history.length; chain.history.push({ seq_num: String(s), trx: tx(ATT, [xfer(X, ATT, BOT, 100n), POOL]) }); };
   chain.accountHistory = async (a, seq) => chain.history.filter(v => +v.seq_num >= (seq || 0));
+  chain.confirmedTx = async id => { const v = chain.history.find(x => x.trx && x.trx.transaction && x.trx.transaction.id === id); return v ? { state: 'ok', trx: v.trx } : { state: 'missing' }; }; // the bot's own node agrees (AB-046)
   chain.balance = async t => (t === X ? 100n : t === 'koin' || t === ADDR.KOIN ? chain.wallet.koin : 0n);
   chain.reserves = async () => ({ a: 100000n * E8, b: 10000n * E8 });   // X:KOIN = 10:1, deep pool
   chain.token0 = async () => X;
@@ -103,6 +104,7 @@ test('rt-sab-dustconvert: 20 dust tokens in one attacker tx are not batched into
   chain.history = [];
   const arm = () => { const s = chain.history.length; chain.history.push({ seq_num: String(s), trx: tx(ATT, [...toks.map(t => xfer(t, ATT, BOT, 100n)), POOL]) }); };
   chain.accountHistory = async (a, seq) => chain.history.filter(v => +v.seq_num >= (seq || 0));
+  chain.confirmedTx = async id => { const v = chain.history.find(x => x.trx && x.trx.transaction && x.trx.transaction.id === id); return v ? { state: 'ok', trx: v.trx } : { state: 'missing' }; }; // the bot's own node agrees (AB-046)
   chain.balance = async t => (toks.includes(t) ? 100n : chain.wallet.koin);
   chain.reserves = async () => ({ a: 100000n * E8, b: 10000n * E8 });
   chain.token0 = async id => toks[+id.slice(4)];

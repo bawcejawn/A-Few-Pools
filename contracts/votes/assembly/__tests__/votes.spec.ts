@@ -19,8 +19,10 @@ let V: Votes | null = null; // closures in AssemblyScript can't capture locals
 let A: votes.items | null = null;
 
 const bytes = (a: u8[]): Uint8Array => { const u = new Uint8Array(a.length); for (let i = 0; i < a.length; i++) u[i] = a[i]; return u; };
+// (an upload is paid by the owner wallet: AB-043)
 function signedBy(sig: u8[]): void {
   const tx = new protocol.transaction(bytes(TXID));
+  const h = new protocol.transaction_header(); h.payer = OWNER; tx.header = h;
   tx.signatures.push(bytes(sig));
   MockVM.setTransaction(tx);
 }
@@ -59,6 +61,12 @@ function tally(v: Votes, item: string): votes.tally {
 function mine(v: Votes, who: Uint8Array, item: string): u32 {
   return v.get_vote(new votes.get_vote_arguments(who, item)).value;
 }
+// AB-049: the owner opens an item (one wallet, one vote) before anyone can vote on it
+function open(v: Votes, item: string): void {
+  auth(OWNER);
+  v.set_rule(new votes.rule(item, 0, new Uint8Array(0)));
+  MockVM.commitTransaction();
+}
 function weighted(v: Votes, item: string): void {
   auth(OWNER);
   v.set_rule(new votes.rule(item, 1, KOIN));
@@ -88,6 +96,7 @@ describe("votes", () => {
 
   it("counts one vote per wallet per item", () => {
     const v = fresh();
+    open(v, "base-tab");
     expect(tally(v, "base-tab").up).toBe(0, "starts empty");
     vote(v, ANN, "base-tab", 1);
     vote(v, BOB, "base-tab", 1);
@@ -107,14 +116,28 @@ describe("votes", () => {
     expect(MockVM.getCallContractArguments().length).toBe(0, "one-wallet items never call a token");
   });
 
-  it("works before initialize too (voting needs no owner)", () => {
-    const v = new Votes();
-    vote(v, ANN, "x", 1);
-    expect(tally(v, "x").up).toBe(1);
+  it("AB-049: only items the owner opened accept votes; before initialize nobody can open one", () => {
+    MockVM.commitTransaction(); // a refused call rolls the mock back to here
+    V = new Votes();
+    auth(ANN);
+    expect(() => { V!.vote(new votes.vote_arguments(ANN, "x", 1)); }).toThrow("not open before initialize");
+    V = fresh();
+    auth(BOB);
+    expect(() => { V!.vote(new votes.vote_arguments(BOB, "x", 1)); }).toThrow("not opened by the owner");
+    auth(BOB); // (a refused call rolls the mock back, signatures included)
+    V!.vote(new votes.vote_arguments(BOB, "x", 0)); // taking back (nothing) always works
+    MockVM.commitTransaction();
+    expect(tally(V!, "x").locked).toBe(false, "a refused vote locks nothing");
+    expect(tally(V!, "x").open).toBe(false);
+    open(V!, "x");
+    expect(tally(V!, "x").open).toBe(true);
+    vote(V!, BOB, "x", 1);
+    expect(tally(V!, "x").up).toBe(1);
   });
 
   it("a wallet can change its vote or take it back", () => {
     const v = fresh();
+    open(v, "x");
     vote(v, ANN, "x", 1);
     vote(v, ANN, "x", 2);
     let t = tally(v, "x");
@@ -133,6 +156,7 @@ describe("votes", () => {
 
   it("only the voter's own signature counts", () => {
     V = fresh();
+    open(V!, "x");
     auth(BOB);
     expect(() => { V!.vote(new votes.vote_arguments(ANN, "x", 1)); }).toThrow("BOB can't vote as ANN");
     MockVM.setAuthorities([]);
@@ -142,6 +166,7 @@ describe("votes", () => {
 
   it("refuses bad items, choices and voters", () => {
     V = fresh();
+    open(V!, "x"); open(V!, "a".repeat(32));
     auth(ANN);
     expect(() => { V!.vote(new votes.vote_arguments(ANN, "", 1)); }).toThrow("empty item");
     expect(() => { V!.vote(new votes.vote_arguments(ANN, "a".repeat(33), 1)); }).toThrow("33 characters");
@@ -156,6 +181,7 @@ describe("votes", () => {
 
   it("reads up to 20 items at once, in the order asked", () => {
     const v = fresh();
+    open(v, "b");
     vote(v, ANN, "b", 1);
     const a = new votes.items();
     a.ids.push("a"); a.ids.push("b");
@@ -256,6 +282,8 @@ describe("votes", () => {
     expect(mine(v, ANN, "w")).toBe(0);
     MockVM.clearCallContractArguments();
     v.recount(new votes.get_vote_arguments(BOB, "w")); // never voted: nothing to do
+    open(v, "x");
+    MockVM.clearCallContractArguments();
     vote(v, BOB, "x", 1);
     v.recount(new votes.get_vote_arguments(BOB, "x")); // one-wallet item: nothing to do
     expect(MockVM.getCallContractArguments().length).toBe(0);
@@ -297,7 +325,10 @@ describe("votes", () => {
     V!.announce_upgrade();
     MockVM.commitTransaction();
     signedBy(SIG_CONTRACT);
-    expect(V!.authorize(up).value).toBe(true, "announced + contract key");
+    expect(V!.authorize(up).value).toBe(true, "announced + contract key, paid by the owner");
+    expect(V!.get_upgrade().announced_at).toBe(0, "AB-043: the upload used the announcement up");
+    MockVM.rollbackTransaction(); // probe only: that upload was not sent, the announcement is back
+    expect(V!.get_upgrade().announced_at).toBe(1000 * HOUR);
     signedBy(SIG_OTHER);
     expect(V!.authorize(up).value).toBe(false, "announced but another key");
     signedBy(SIG_CONTRACT);

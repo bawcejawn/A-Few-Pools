@@ -1069,7 +1069,7 @@ class Bot {
       this.upgradeOkAt = Date.now();
     } catch (e) {
       this.logEvery('upgrade-watch', 3600e3, 'upgrade watch check failed (will retry): ' + e.message);
-      if (Date.now() - this.upgradeOkAt > 3600e3) await this.notifier.send('alert', 'upgrade-watch-broken', /^Pool:/m.test(e.message) || !/Baskets:/.test(e.message) ? 'Pool upgrade watch is NOT working' : 'Baskets upgrade watch is NOT working', `The bot could not check the pool or Baskets contract for upgrades, or could not email you about one, for over an hour (last error: ${String(e.message).slice(0, 200)}). Check the bot window and its internet connection.`, 6 * 3600e3).catch(() => {});
+      if (Date.now() - this.upgradeOkAt > 3600e3) { const which = /^Pool:/m.test(e.message) || !/Baskets:/.test(e.message) ? 'Pool' : 'Baskets'; await this.notifier.send('alert', 'upgrade-watch-broken', which + ' upgrade watch is NOT working', `The bot could not check the ${which === 'Pool' ? 'pool' : 'Baskets'} contract for upgrades, or could not email you about one, for over an hour. The error itself is only in the bot window and bot.log (never in this email: alert emails can become public, and a node error can carry the node's address or key). Check the bot window and its internet connection.`, 6 * 3600e3).catch(() => {}); }
     } finally { this.upgradeBusy = false; }
   }
   async upgradeWatch(t = this.upgradeTargets()[0]) {
@@ -1161,6 +1161,7 @@ class Bot {
     a.small = a.small || {}; // token -> when its waiting amount was first seen worth less than the conversion minimum
     a.unpriced = a.unpriced || {}; // token -> since when it has had no price (no route, or none left in the wallet)
     a.kept = a.kept || {}; // token -> fees in a kept token (aggFees.keepTokens): never sold
+    a.booked = Array.isArray(a.booked) ? a.booked : []; // ids of the last fee transactions booked (AB-046: never twice)
     return a;
   }
   saveAgg() { try { fs.writeFileSync(this.aggFile(), JSON.stringify(this._agg)); } catch (e) {} }
@@ -1257,10 +1258,33 @@ class Bot {
       const oldest = m => Object.keys(a.owed).filter(x => m[x]).sort((x, y) => m[x] - m[y])[0];
       const small = oldest(a.small) || oldest(a.unpriced);
       if (!small) { this.logEvery('agg-cap', 3600e3, `aggregator fee: ${AGG_MAX_TOKENS} different tokens already waiting; ${token} not booked`); return false; }
+      // AB-059: a pile pushed out to make room is remembered, so dust in many tokens can't make a real pile vanish:
+      // it comes back when the list has room again (aggEvictedBack), never more than the wallet holds
+      const amt = a.owed[small];
       this.aggDrop(small, 'made room for a new fee token');
+      a.evicted = a.evicted || {};
+      a.evicted[small] = (BigInt(a.evicted[small] || 0) + BigInt(amt || 0)).toString();
+      const ks = Object.keys(a.evicted); if (ks.length > 200) delete a.evicted[ks[0]];
     }
     a.owed[token] = (BigInt(a.owed[token] || 0) + value).toString();
     return true;
+  }
+  // AB-059: piles pushed out earlier come back while the list has room: only tokens that are still converted (not
+  // KOIN, VHP, kept, pool or loop tokens), and never more than the wallet holds beyond what is already booked
+  async aggEvictedBack(keep = this.aggKeep(), poolTokens = new Set()) {
+    const a = this.agg;
+    for (const token of Object.keys(a.evicted || {})) {
+      const skip = token === ADDR.KOIN || token === ADDR.VHP || keep.has(token) || poolTokens.has(token) || (this.cfg.loops.allowTokens || []).includes(token);
+      if (skip) { delete a.evicted[token]; this.saveAgg(); continue; }
+      if (!a.owed[token] && Object.keys(a.owed).length >= AGG_MAX_TOKENS) break;
+      let bal; try { bal = await this.chain.balance(token, this.address); } catch (e) { continue; }
+      const free = bal - BigInt(a.owed[token] || 0) - BigInt(a.kept[token] || 0) - this.claimedOf(token);
+      const sum = BigInt(a.evicted[token]); delete a.evicted[token];
+      const v = sum < free ? sum : free;
+      if (v > 0n) a.owed[token] = (BigInt(a.owed[token] || 0) + v).toString();
+      this.saveAgg(); // saved before the ledger line (a crash in between can't book it twice)
+      if (v > 0n) this.record({ kind: 'agg-evicted-back', token, amount: v.toString() });
+    }
   }
   aggDrop(token, why) {
     const a = this.agg;
@@ -1272,6 +1296,29 @@ class Bot {
   // vanished). One ledger line per token per page of history, however many fees: the ledger can't be flooded.
   async aggScan() {
     const a = this.agg, me = this.address, swapIds = new Set([ADDR.PERIPHERY, (this.cfg.ownPools || {}).contract].filter(Boolean));
+    // AB-046: fees are booked in chain order, so a fee from a block below the last booked one is old and is never
+    // booked again (a lying history node can't replay one). First run with this rule: the start is the newest block
+    // of the fee transactions the ledger already lists as booked (read from your own node); none: 0. A node that
+    // can't answer stops the scan (the caller logs it) and it is tried again next time.
+    if (a.bookedHeight == null) {
+      let h = 0;
+      if (typeof this.chain.confirmedTx === 'function') {
+        let lines = []; try { lines = fs.readFileSync(path.join(this.dataDir, 'ledger.jsonl'), 'utf8').split('\n'); } catch (e) {}
+        const ids = [];
+        for (let i = lines.length - 1; i >= 0 && ids.length < 40; i--) {
+          let r = null; try { r = JSON.parse(lines[i]); } catch (e) {}
+          if (r && r.kind === 'agg-fee' && r.mode === this.cfg.mode) for (const t of [r.tx, ...(r.txs || [])]) if (t && !ids.includes(t)) ids.push(t);
+        }
+        for (const id of ids) {
+          const c = await this.chain.confirmedTx(id);
+          const n = c && c.state === 'ok' ? Number(c.height) : 0;
+          if (c && c.state === 'ok' && !(Number.isSafeInteger(n) && n > 0)) throw new Error('your node gave no block height');
+          if (n > h) h = n;
+          if (!a.booked.includes(id)) a.booked.push(id);
+        }
+      }
+      a.bookedHeight = h; this.saveAgg();
+    }
     const listed = await this.aggListed();
     // tokens that one of your pools holds (besides KOIN): their fees go into the pools as they are, not into KOIN
     const poolTokens = await this.ownPoolTokens();
@@ -1296,9 +1343,49 @@ class Bot {
     for (let page = 0; page < 20; page++) {
       const vals = await this.chain.accountHistory(me, a.seq, 500);
       const got = new Map();
+      let wait = false;
       for (const v of vals) {
-        a.seq = Number(v.seq_num) + 1;
-        for (const fee of await this.aggFeesOf(v.trx, me, swapIds, listed)) {
+        const sq = Number((v && v.seq_num) ?? 0); // position 0 can come without the field (protobuf default)
+        // history positions come one after another: anything else (a jump, a step back, not a number) is not taken
+        if (!Number.isSafeInteger(sq) || sq !== a.seq) { this.logEvery('agg-seq', 3600e3, 'aggregator fees: the history node sent a bad position; will try again'); a.stuckSince = a.stuckSince || Date.now(); await this.aggStuckAlert(); wait = true; break; }
+        // AB-046: the history comes from public nodes. A transaction that looks like a fee there is read again
+        // from the bot's own node, and only what that copy shows is booked. Not there: skipped (never booked).
+        // Not final yet, or the node can't answer: the scan stops here and tries again next time.
+        let trx = v.trx;
+        if ((await this.aggFeesOf(trx, me, swapIds, listed)).length) {
+          const id = trx.transaction.id;
+          let c = null;
+          if (a.booked.includes(id)) c = { state: 'dup' };
+          else {
+            try { c = typeof this.chain.confirmedTx === 'function' ? await this.chain.confirmedTx(id) : null; } catch (e) { c = { state: 'later', err: e.message }; }
+            if (c && c.state === 'ok' && !(c.trx && c.trx.transaction && c.trx.transaction.id === id)) c = { state: 'missing' };
+            // older than the last booked fee (fees are booked in chain order): a replay, never booked again
+            if (c && c.state === 'ok' && c.height != null && Number(c.height) < a.bookedHeight) c = { state: 'dup' };
+          }
+          // the wait is timed per history position (not per transaction id), so a history node that sends a new
+          // transaction each time can't keep the clock at zero. A transaction your node lacks may only mean the
+          // node is catching up: it waits 6 hours. Anything not confirmed after 3 days is skipped (never booked).
+          const w = a.wait && a.wait.seq === sq ? a.wait : { seq: sq, since: Date.now() };
+          const age = Date.now() - w.since;
+          if (c && c.state === 'dup') { trx = null; a.wait = null; a.stuckSince = 0; }
+          else if (c && c.state === 'ok') { trx = c.trx; a.wait = null; a.stuckSince = 0; }
+          else if ((!c || c.state === 'missing') ? age > 6 * 3600e3 : age > 3 * 864e5) {
+            this.log(`aggregator fee: transaction ${id} could not be confirmed by your node, so it is not booked`);
+            this.record({ kind: 'agg-unconfirmed', tx: id });
+            trx = null; a.wait = null; a.stuckSince = 0;
+          } else {
+            a.wait = w; a.stuckSince = a.stuckSince || w.since;
+            this.logEvery('agg-wait', 3600e3, `aggregator fees: waiting for your node to confirm transaction ${id}${c && c.err ? ' (' + String(c.err).slice(0, 80) + ')' : ''}; will try again`);
+            await this.aggStuckAlert();
+            wait = true; break;
+          }
+          if (trx) {
+            a.booked.push(id); if (a.booked.length > 5000) a.booked = a.booked.slice(-5000);
+            if (c.height != null && Number(c.height) > a.bookedHeight) a.bookedHeight = Number(c.height);
+          }
+        }
+        a.seq = sq + 1;
+        for (const fee of await this.aggFeesOf(trx, me, swapIds, listed)) {
           const g = got.get(fee.token) || { amount: 0n, n: 0, txs: [] };
           g.amount += fee.value; g.n++; if (g.txs.length < 5) g.txs.push(fee.tx);
           got.set(fee.token, g);
@@ -1316,9 +1403,17 @@ class Bot {
         // VHP goes to the producer with the next sweep, like all VHP
       }
       this.saveAgg();
-      if (vals.length < 500) break;
+      if (!wait) a.stuckSince = 0;
+      if (wait || vals.length < 500) break;
     }
     await this.aggRebook(keep, poolTokens);
+    await this.aggEvictedBack(keep, poolTokens);
+  }
+  // the email counts the whole time no fee could be booked (across positions), once a day
+  async aggStuckAlert() {
+    const a = this.agg;
+    if (a.stuckSince && Date.now() - a.stuckSince > 24 * 3600e3) await this.notifier.send('alert', 'agg-wait', 'Website swap fees are not being booked',
+      'For over a day website swap fees could not be booked: your own node (the first "rpc" node in config.json) could not confirm the fee transactions, or the public history nodes sent bad data. Check that your node is running and synced; a standard Koinos node has the transaction and block store this needs. A transaction that cannot be confirmed is skipped after 6 hours (missing) or 3 days (its tokens stay in the wallet, unbooked).', 24 * 3600e3).catch(() => {});
   }
   // every token (other than KOIN) that one of your pools holds
   async ownPoolTokens() {

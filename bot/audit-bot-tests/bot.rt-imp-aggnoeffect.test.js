@@ -41,6 +41,8 @@ function transferPb(from, to, v) {
 }
 function history(events) {
   return {
+    // the bot's own node has the same transaction (AB-046)
+    async confirmedTx(id) { const [v] = await this.accountHistory(); return { state: 'ok', trx: v.trx }; },
     async accountHistory(a, seq) {
       return [{
         seq_num: '0',
