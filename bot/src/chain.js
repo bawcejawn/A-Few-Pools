@@ -21,6 +21,7 @@ const POOL_ABI = require(path.join(__dirname, '../../contracts/pool/build/pool-a
 // A copy inside the bot folder (a test keeps it equal to contracts/baskets/build/baskets-abi.json): the installed
 // update-bot.bat copies only the bot folder and three named files, so a file elsewhere would be missing on the PC
 const BASKETS_ABI = require('./baskets-abi.json');
+const LAUNCH = require('./launch-rules');
 // our own pools are addressed as "own:<poolContract>:<tokenA>:<tokenB>" (tokens as contract addresses)
 const isOwn = id => typeof id === 'string' && id.startsWith('own:');
 const ownParts = id => { const [, c, a, b] = id.split(':'); return { c, a, b }; };
@@ -224,6 +225,19 @@ function makeChain(rpcUrls, verifyUrls = []) {
       const r = await provider.invokeGetContractMetadata(contract);
       const h = String((r && r.value && r.value.hash) || '').toLowerCase().replace(/^0x/, '').replace(/^1220(?=[0-9a-f]{64}$)/, '');
       return /^[0-9a-f]{64}$/.test(h) ? h : '';
+    },
+    // ---- launched-pair tokens (read-only): code fingerprint, upload permission flag and, for the Koinos Tools
+    // launch template only, its get_token_settings (read with our own trimmed ABI, never one read from the chain) ----
+    async launchInfo(contract) {
+      const r = await provider.invokeGetContractMetadata(contract);
+      const v = (r && r.value) || {};
+      const hash = String(v.hash || '').toLowerCase().replace(/^0x/, '').replace(/^1220(?=[0-9a-f]{64}$)/, '');
+      const out = { hash: /^[0-9a-f]{64}$/.test(hash) ? hash : '', uploadFlag: v.authorizes_upload_contract === true, settings: null };
+      if (LAUNCH.TEMPLATE_CODE.includes(out.hash)) {
+        const { result } = await new Contract({ id: contract, abi: LAUNCH.READ_ABI, provider }).functions.get_token_settings({});
+        out.settings = result || null;
+      }
+      return out;
     },
     // AB-056: does this address have contract code (a token, pool or other contract, not a plain wallet)? A failed
     // read throws: the caller refuses to send.

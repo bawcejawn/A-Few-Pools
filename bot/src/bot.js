@@ -18,6 +18,9 @@ const VETH = '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG', VUSDT = '12VoHz41a4HtfiyhTWbg9
 // joins (and again every CODE_RECHECK_MS at scans), and read again right before every loop trade that uses it:
 // unreadable or changed code means it is left out (fail closed). loops.codeTokens: false turns this off.
 const RLE = '1Ee4FLRyLWEhmhGZzwiRe82yXtJmq5J7yJ';
+// Launched pairs (Carl, 2026-12-06): tokens made with the Koinos Tools launch template may join loops through the same
+// code scan, but only locked, zero-tax ones (src/launch-rules.js botOk); tokens Carl verified count as known.
+const LAUNCH = require('./launch-rules');
 // the live pool and Baskets contracts (js/pools-config.js CFG.contract and CFG.baskets; a test checks they match).
 // Used only by the read-only upgrade watch when config.json has no pool address (AB-047)
 const LIVE_POOL = '17JXKTCKbhAemkUnU7414frEXBj2X6DebR', LIVE_BASKETS = '175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch';
@@ -265,7 +268,15 @@ class Bot {
   async codeOkNow(id) {
     if ((this.cfg.loops || {}).codeTokens === false || !this.chain || typeof this.chain.codeHash !== 'function') return false;
     if (this.live && !this.guardOn) return false;
-    try { return KNOWN_CODE.includes(await this.chain.codeHash(id)); } catch (e) { return false; }
+    try { return await this.tokenCodeOk(id); } catch (e) { return false; }
+  }
+  // one code check: the checked KoinCity template, or a locked zero-tax Koinos Tools launch token (read on chain now).
+  // A failed read throws (the caller decides: retry later, or no trade).
+  async tokenCodeOk(id) {
+    const h = await this.chain.codeHash(id);
+    if (KNOWN_CODE.includes(h)) return true;
+    if (!LAUNCH.TEMPLATE_CODE.includes(h) || typeof this.chain.launchInfo !== 'function') return false;
+    return LAUNCH.botOk(await this.chain.launchInfo(id));
   }
   // the code scan, at each loop scan: every token in a usable pool that is not otherwise known (listed, your own
   // pools' tokens, allowTokens) is read before it can join; a passed token is read again every CODE_RECHECK_MS.
@@ -273,19 +284,20 @@ class Bot {
   // Live, only with the Bot Guard on: the token's own code runs inside the bot's signed transaction, and its admin could
   // upload new code between our last read and the block; the Guard stops any contract but the router and our pool
   // from moving the bot's funds (the same rule as loops.includeUnlisted).
-  async codeTokensOk(koindx, isKnown) {
+  // extraIds: tokens of your own pools found on chain (launched pairs), scanned the same way
+  async codeTokensOk(koindx, isKnown, extraIds = []) {
     const ok = new Set();
     if ((this.cfg.loops || {}).codeTokens === false) return ok;
     if (this.live && !this.guardOn) { this.logEvery('codeguard', 3600e3, 'code scan: KoinCity-template tokens stay out of live loops until the Bot Guard is on'); return ok; }
     const seen = this.codeSeen = this.codeSeen || new Map(); // id -> { ok, at }
     const minUsd = (this.cfg.loops || {}).minPoolUsd ?? 0;
-    const ids = [...new Set((koindx || []).filter(p => !(p.usd < minUsd)).flatMap(p => [p.t0, p.t1]))].filter(id => id && !isKnown(id));
+    const ids = [...new Set([...(koindx || []).filter(p => !(p.usd < minUsd)).flatMap(p => [p.t0, p.t1]), ...(extraIds || [])])].filter(id => id && !isKnown(id));
     const due = ids.filter(id => { const s = seen.get(id); return !s || Date.now() - s.at >= CODE_RECHECK_MS; }).slice(0, CODE_SCAN_MAX);
     const joined = [];
     for (let i = 0; i < due.length; i += 4) {
       await Promise.all(due.slice(i, i + 4).map(async id => {
         let good = false, read = true;
-        try { good = KNOWN_CODE.includes(await this.chain.codeHash(id)); } catch (e) { read = false; }
+        try { good = await this.tokenCodeOk(id); } catch (e) { read = false; }
         const was = seen.get(id);
         // a failed read is tried again in 5 minutes (not every scan, so a struggling node isn't flooded)
         seen.set(id, read ? { ok: good, at: Date.now() } : { ok: false, at: Date.now() - CODE_RECHECK_MS + 5 * 60e3 });
@@ -574,7 +586,9 @@ class Bot {
         let got; try { got = await Promise.all([fetchPairs(), fetchListed()]); } catch (e) { if (this.scan) this.scan.peg = new Map(); throw e; }
         const [koindx, listed] = got;
         const ownT = new Set((this.cfg.ownPools && this.cfg.ownPools.pairs || []).flat().flatMap(t => (t === 'koin' || t === ADDR.KOIN ? ['koin', ADDR.KOIN] : [t])));
-        const codeOk = await this.codeTokensOk(koindx, id => listed.has(id) || ownT.has(id) || (c.allowTokens || []).includes(id) || id === 'koin' || id === ADDR.KOIN);
+        // tokens of pools found on chain (pairs the owner created, launched pairs too) get the same code scan
+        let found = []; try { found = (await this.ownPairs()).flat().filter(t => t !== 'koin' && t !== ADDR.KOIN); } catch (e) {}
+        const codeOk = await this.codeTokensOk(koindx, id => listed.has(id) || ownT.has(id) || (c.allowTokens || []).includes(id) || LAUNCH.ownerVerifiedIds().includes(id) || id === 'koin' || id === ADDR.KOIN, found);
         this.scan = { koindx, listed, peg: this.pegEquiv(koindx), codeOk };
         this.cycles = null;
       }
@@ -591,7 +605,7 @@ class Bot {
     // once the Bot Guard is on the bot's address (it blocks any contract but the router/our pool from moving funds).
     const unlistedOk = this.unlistedAllowed();
     const codeOk = this.scan.codeOk || new Set();
-    const known = id => listed.has(id) || ownTokens.has(id) || (c.allowTokens || []).includes(id) || codeOk.has(id);
+    const known = id => listed.has(id) || ownTokens.has(id) || (c.allowTokens || []).includes(id) || LAUNCH.ownerVerifiedIds().includes(id) || codeOk.has(id);
     const allow = id => unlistedOk || known(id);
     if (!this.cycles) {
       // fast: loops within 0.5% of paying by the (slightly stale) API numbers; slow: only ones that pay now
@@ -1870,4 +1884,4 @@ async function fetchListed() {
   return listedCache.set;
 }
 
-module.exports = { KNOWN_CODE, Bot, priceBook, usdOfWith, symOf, learnSym, amt, consoleLine, useColor };
+module.exports = { KNOWN_CODE, LAUNCH, Bot, priceBook, usdOfWith, symOf, learnSym, amt, consoleLine, useColor };
