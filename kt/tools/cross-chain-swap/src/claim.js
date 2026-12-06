@@ -1,4 +1,4 @@
-// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit 8c86a5d.
+// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit 8c86a5d, with the stress-test fixes from commit 0c96ee9 (new EVM contract fingerprint, payment gas check, KOIN-only claims on mainnet).
 // The claim step of a cross-chain swap, as ONE function with a stable shape, so another app can wrap it.
 // (A Few Pools, Carl's other project, plans to show these swaps on its own page and add its fee around a claim that
 // succeeded. That fee is not built here: a wrapper calls claimSwap, and acts on its result.)
@@ -20,7 +20,7 @@
 // Nothing here sees a private key: Kondor (Koinos) or the person's EIP-1193 wallet (EVM) signs.
 
 import { CLAIM_SAFETY_MIN, checkTakerLock, secretMatches } from './swap.js';
-import { buildEvmClaim, buildEvmPayOut, canReceive, evmNow, readEvmHtlc, readEvmLock, sendEvmTx } from './evm.js';
+import { PAY_CHECK_GAS, buildEvmClaim, buildEvmPayOut, canReceive, evmNow, readEvmHtlc, readEvmLock, sendEvmTx } from './evm.js';
 
 const MINUTE = 60_000;
 
@@ -64,6 +64,12 @@ export async function claimSwap({ chain, contract, id, secret, secretPublic = fa
     if (p.length) stop(p);
     const pay = await canReceive(url, { contract, token: lock.token, to: lock.receiver, amount: lock.amount });
     if (!pay.ok && !secretPublic) stop([pay.reason, 'Don\'t claim now: your secret would become public while you can\'t be paid. Wait, and refund after your own deadline.']);
+    // the contract gives the payment a fixed PAY_GAS: a token that needs more than half of it might leave the
+    // payment waiting, so a first claim is refused (stress-test review F4)
+    if (pay.ok && !secretPublic) {
+      const fits = await canReceive(url, { contract, token: lock.token, to: lock.receiver, amount: lock.amount, gas: PAY_CHECK_GAS });
+      if (!fits.ok) stop(['This payment needs more gas than the swap contract safely gives it, so it might not be paid at once. Don\'t claim now: wait, and refund after your own deadline.']);
+    }
     const sent = await sendEvmTx({ wallet, url, chain, from, tx: buildEvmClaim(contract, id, secret, chain), onStep });
     onStep('confirm');
     const after = await readEvmLock(url, contract, id);
