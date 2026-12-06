@@ -11,6 +11,7 @@ const readline = require('readline');
 
 const ROOT = path.join(__dirname, '..');
 const FILES = ['bot.key', 'config.json'];
+const restorable = f => FILES.includes(f);
 const KDF = { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 
 function encrypt(obj, password) {
@@ -62,6 +63,8 @@ async function main() {
     console.log(`Opened. Created ${box.created}. Contains: ${Object.keys(payload).join(', ')}`);
     if (cmd === 'restore') {
       for (const [f, body] of Object.entries(payload)) {
+        // AB-059: only the files a backup holds (bot.key, config.json), never another name or path from the file
+        if (!restorable(f) || typeof body !== 'string') { console.log(`Skipped ${String(f).slice(0, 40)}: not a file a bot backup holds.`); continue; }
         const dest = path.join(ROOT, f);
         if (fs.existsSync(dest) && !force) { console.log(`Skipped ${f}: it already exists (add --force to overwrite).`); continue; }
         fs.writeFileSync(dest, body, { mode: 0o600 });
@@ -74,4 +77,4 @@ async function main() {
 }
 
 if (require.main === module) main().catch(e => { console.error(e.message); process.exit(1); });
-module.exports = { encrypt, decrypt };
+module.exports = { encrypt, decrypt, restorable };

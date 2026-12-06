@@ -9,7 +9,7 @@ const path = require('path');
 const readline = require('readline');
 const { Provider, Contract } = require('koilib');
 const { makeChain, loadSigner, ADDR } = require('./chain');
-const { checkDestination, KNOWN, RC_KOIN, MARGIN } = require('./rescue');
+const { checkDestination, checkNotContract, KNOWN, RC_KOIN, MARGIN } = require('./rescue');
 
 const RLE = '1Ee4FLRyLWEhmhGZzwiRe82yXtJmq5J7yJ';
 const LIST = [...KNOWN.map(t => ({ sym: t.sym, id: t.id })), { sym: 'RLE', id: RLE }];
@@ -56,7 +56,7 @@ async function runWithdraw({ chain, signer, tokenArg, amountArg, to, confirm, an
   if (!t) throw new Error(`"${tokenArg}" is not a token. Use KOIN, VHP, vETH, vUSDT, vUSDC, UP, RLE or a token address.`);
   if (to === bot) throw new Error('That is the bot\'s own address. Use your own wallet\'s address.');
   if (LIST.some(k => k.id === to)) throw new Error('That is a token contract, not a wallet. Tokens sent there are lost.');
-  const bad = checkDestination(to, bot);
+  const bad = checkDestination(to, bot) || await checkNotContract(chain, to);
   if (bad) throw new Error(bad);
   // another token's own code runs in a transaction the bot signs: only on purpose
   if (!LIST.some(k => k.id === t.id) && !anyToken) throw new Error(`${t.id} is not one of the bot's usual tokens (KOIN, VHP, vETH, vUSDT, vUSDC, UP, RLE). Its own code would run with the bot's signature. If you are sure, add --any-token.`);

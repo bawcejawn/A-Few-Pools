@@ -167,6 +167,36 @@ function makeChain(rpcUrls, verifyUrls = []) {
       const r = await this._hist.call('account_history.get_account_history', params);
       return (r && r.values) || [];
     },
+    // AB-046: read one transaction and its receipt from the bot's own node (the FIRST "rpc" node in config.json,
+    // with no fail-over to the other nodes), not from the public history nodes, so a lying history node can't make
+    // the bot book a fee that never arrived. The block must be final and on the main chain (the block at that
+    // height seen from the head is the same block).
+    // { state: 'ok', trx } | { state: 'missing' } (this node has no such transaction) | { state: 'later' } (not
+    // final yet, or no receipt). A failed read (node down, no transaction store) throws: the caller tries again later.
+    async confirmedTx(id) {
+      const own = this._own || (this._own = new Provider([rpcUrls[0]]));
+      const r = await own.call('transaction_store.get_transactions_by_id', { transaction_ids: [id] });
+      const t = r && Array.isArray(r.transactions) ? r.transactions.find(x => x && x.transaction && x.transaction.id === id) : null;
+      if (!t) return { state: 'missing' };
+      const blocks = t.containing_blocks || [];
+      if (!blocks.length) return { state: 'later' };
+      const [b, hi] = await Promise.all([
+        own.call('block_store.get_blocks_by_id', { block_ids: blocks, return_block: false, return_receipt: true }),
+        own.call('chain.get_head_info', {}),
+      ]);
+      const lib = BigInt((hi && hi.last_irreversible_block) || 0);
+      const headId = hi && hi.head_topology && hi.head_topology.id;
+      for (const it of (b && b.block_items) || []) {
+        const rc = it && it.receipt && (it.receipt.transaction_receipts || []).find(x => x && x.id === id);
+        if (!rc) continue;
+        if (!headId || BigInt(it.block_height || 0) > lib) return { state: 'later' };
+        const main = await own.call('block_store.get_blocks_by_height', { head_block_id: headId, ancestor_start_height: String(it.block_height), num_blocks: 1, return_block: false, return_receipt: false });
+        const m = main && main.block_items && main.block_items[0];
+        if (!m || m.block_id !== it.block_id) continue; // a block of a fork that lost
+        return { state: 'ok', height: String(it.block_height), trx: { transaction: t.transaction, receipt: rc } };
+      }
+      return { state: 'later' };
+    },
     // owner fees waiting in each of our pools
     async ownFees(contract, pairs) {
       const out = [];
@@ -194,6 +224,26 @@ function makeChain(rpcUrls, verifyUrls = []) {
       const r = await provider.invokeGetContractMetadata(contract);
       const h = String((r && r.value && r.value.hash) || '').toLowerCase().replace(/^0x/, '').replace(/^1220(?=[0-9a-f]{64}$)/, '');
       return /^[0-9a-f]{64}$/.test(h) ? h : '';
+    },
+    // AB-056: does this address have contract code (a token, pool or other contract, not a plain wallet)? A failed
+    // read throws: the caller refuses to send.
+    async isContract(addr) {
+      // mainnet nodes answer the metadata system call. Only a private local test chain (localhost) lacks it ("unknown
+      // rpc"); there, and only there, ask the node to run a read on that address: a plain wallet gives exactly
+      // {"error":"contract does not exist","code":102} with no logs. Anything else counts as a contract or throws, so a
+      // failure is never read as "wallet" (the caller then refuses and sends nothing).
+      try {
+        const r = await provider.invokeGetContractMetadata(addr);
+        return !!(r && r.value && r.value.hash && String(r.value.hash).replace(/^0x/, '').length > 0);
+      } catch (e) {
+        if (!/unknown rpc/i.test(String(e && e.message || e)) || !rpcUrls.every(u => /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/.test(u))) throw e;
+      }
+      try { await provider.call('chain.read_contract', { contract_id: addr, entry_point: 0, args: '' }); return true; } catch (e) {
+        let j = null; try { j = JSON.parse(String(e && e.message || '')); } catch (x) {}
+        if (j && j.error === 'contract does not exist' && j.code === 102 && (!j.logs || j.logs.length === 0)) return false;
+        if (j && typeof j.code === 'number' && j.code !== 102 && !/unknown rpc|deadline|internal server error/i.test(String(j.error) + String(j.data || ''))) return true;
+        throw e;
+      }
     },
     // ---- pool upgrade watch (read-only) ----
     // the announced upgrade (get_upgrade) plus the contract's code hash and permission flags

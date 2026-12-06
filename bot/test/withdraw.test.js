@@ -15,6 +15,7 @@ function fakeChain(bal, mana) {
     sent,
     async balance(t, who) { assert.strictEqual(who, BOT); return bal[t] || 0n; },
     async mana() { return mana; },
+    async isContract() { return false; }, // the destination is a plain wallet (AB-056)
     async transferOp(token, from, to, value) { return { token, from, to, value: BigInt(value) }; },
     async send(signer, ops, maxMana) { sent.push({ ops, maxMana }); return { id: '0x1' }; },
   };
@@ -96,4 +97,11 @@ test('KOIN end to end, and a 6-decimal token', async () => {
   const c6 = fakeChain({ [VETH]: 5000000n }, 50n * E8);
   await run(c6, { tokenArg: 'vETH', amountArg: '1.5', to: MINE, decimals: async () => 6 });
   assert.strictEqual(c6.sent[0].ops[0].value, 1500000n);
+});
+
+test('ab056: withdraw to a contract address (any contract, not only the listed ones) signs nothing', async () => {
+  const c = fakeChain({ koin: 10n * E8 }, 100n * E8);
+  c.isContract = async () => true;
+  await assert.rejects(run(c, { tokenArg: 'KOIN', amountArg: '1', to: MINE }), /contract/);
+  assert.strictEqual(c.sent.length, 0);
 });

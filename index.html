@@ -123,11 +123,11 @@ input[type=range]{width:100%;accent-color:var(--up)}
 </style>
 <link rel="stylesheet" href="css/theme.css?v=202612050154">
 <link rel="stylesheet" href="css/app.css?v=202612050112">
-<link rel="stylesheet" href="css/views.css?v=202612051432">
+<link rel="stylesheet" href="css/views.css?v=202612051800">
 </head>
 <body>
 <script src="js/views.js?v=202612050129"></script>
-<script src="js/i18n-es.js?v=202612051434"></script>
+<script src="js/i18n-es.js?v=202612052000"></script>
 <script src="js/i18n.js?v=202612042217"></script>
 <script src="js/site-nav.js?v=202612050427"></script>
 <script src="js/welcome.js?v=202612031720"></script>
@@ -257,7 +257,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
           <button class="btn wide" id="rExit" type="button" disabled>Withdraw the other token now</button>
         </details>
         <details id="rMoveBox" style="margin-top:10px" hidden><summary>Move these shares to another wallet</summary>
-          <p class="hint">Moves the share of this pool chosen above to another wallet of yours. Nothing is withdrawn: the liquidity stays in the pool and keeps earning, and the other wallet can remove it later. Check the address carefully: shares sent to a wrong address can't be brought back.</p>
+          <p class="hint">Moves the share of this pool chosen above to another wallet of yours. Nothing is withdrawn: the liquidity stays in the pool and keeps getting its share of trading fees, and the other wallet can remove it later. Check the address carefully: shares sent to a wrong address can't be brought back.</p>
           <div class="field"><label for="rMoveTo">Wallet to move them to</label><div class="inrow"><input id="rMoveTo" placeholder="1…" autocomplete="off" spellcheck="false"></div></div>
           <button class="btn wide" id="rMove" type="button" disabled>Move shares</button>
         </details>
@@ -319,6 +319,12 @@ input[type=range]{width:100%;accent-color:var(--up)}
         <p class="status" style="margin:0 0 6px">Claude gives you a file made by contracts/votes/deploy.js (votes-deploy-tx.json). This button checks it, your owner wallet signs it in Kondor and pays its mana, and the page sends it.</p>
         <button class="btn wide" id="vtSend" type="button">Send prepared Roadmap votes setup</button>
         <input type="file" id="vtFile" accept=".json,application/json" hidden>
+        </div>
+        <div id="vtOpen" hidden>
+          <h3 class="sub">Roadmap votes: open an item</h3>
+          <p class="status" style="margin:0 0 6px">Only items you open take votes (one wallet, one vote). Type the item id exactly as on the Roadmap (a-z, 0-9 and -), for example base-tab.</p>
+          <input id="vtItem" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="item id" aria-label="Roadmap item id">
+          <button class="btn wide" id="vtOpenBtn" type="button">Open this item for votes</button>
         </div>
         <div id="bkOwner" hidden>
           <h3 class="sub">Sponsored Basket requests</h3>
@@ -584,27 +590,27 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/pool-discovery.js?v=202612030500"></script>
 <script src="js/prepared-upload.js?v=202612052010"></script>
 <script src="js/basketsabi.js?v=202612051456"></script>
-<script src="js/votesabi.js?v=202612050000"></script>
+<script src="js/votesabi.js?v=202612051800"></script>
 <script src="js/koinprice.js?v=202612051546"></script>
 <script src="js/mana-msg.js?v=202612042216"></script>
-<script src="js/pools.js?v=202612052355"></script>
+<script src="js/pools.js?v=202612060100"></script>
 <script src="js/token-safety.js?v=202612041928"></script>
 <script src="js/swap.js?v=202612051500"></script>
 <script src="js/basket-perf.js?v=202612050541"></script>
 <script src="js/my-baskets.js?v=202612050543"></script>
 <script src="js/rebalance.js?v=202612051444"></script>
 <script src="js/baskets.js?v=202612042304"></script>
-<script src="js/roadmap-votes.js?v=202612050000"></script>
+<script src="js/roadmap-votes.js?v=202612051800"></script>
 <script src="js/dust.js?v=202612042216"></script>
 <script src="js/koincityabi.js?v=202612050129"></script>
-<script src="js/koincity.js?v=202612051434"></script>
+<script src="js/koincity.js?v=202612052000"></script>
 <script src="js/official-tokens.js?v=202612050155"></script>
 <script src="js/eth-abi.js?v=202611301800"></script>
-<script src="js/eth-swap.js?v=202612040300"></script>
+<script src="js/eth-swap.js?v=202612052030"></script>
 <script src="js/chart-view.js?v=202612041700"></script>
 <script src="js/chart-history.js?v=202612042116"></script>
 <script src="js/pools-insights.js?v=202612050613"></script>
-<script src="js/owner-income.js?v=202612050531"></script>
+<script src="js/owner-income.js?v=202612052040"></script>
 <script src="js/embed.js?v=202612051546"></script>
 <script src="js/swap-share-box.js?v=202612050423"></script>
 </body>

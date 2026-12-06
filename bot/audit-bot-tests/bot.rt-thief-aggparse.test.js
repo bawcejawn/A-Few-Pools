@@ -117,6 +117,7 @@ test('rt-thief-aggparse: a KOIN transfer the bot misreads (unknown fixed64 field
   const chain = mockChain();
   chain.history = [{ seq_num: '0', trx: tx(ATT, [xferOp(ADDR.KOIN, args), { call_contract: { contract_id: ADDR.PERIPHERY } }]) }];
   chain.accountHistory = async (a, seq) => chain.history.filter(v => +v.seq_num >= (seq || 0));
+  chain.confirmedTx = async id => { const v = chain.history.find(x => x.trx && x.trx.transaction && x.trx.transaction.id === id); return v ? { state: 'ok', trx: v.trx } : { state: 'missing' }; }; // the bot's own node agrees (AB-046)
   const bot = makeBot(chain, false);
   await bot.aggCheck();
   assert.ok(BigInt(bot.agg.koin) <= real, `THIEF: bot booked ${bot.agg.koin} KOIN satoshi of aggregator fee but received ${real}`);
@@ -130,6 +131,7 @@ test('rt-thief-aggparse: a misread listed-token transfer never makes the bot sel
   const chain = mockChain();
   chain.history = [{ seq_num: '0', trx: tx(ATT, [xferOp(X, args), { call_contract: { contract_id: ADDR.PERIPHERY } }]) }];
   chain.accountHistory = async (a, seq) => chain.history.filter(v => +v.seq_num >= (seq || 0));
+  chain.confirmedTx = async id => { const v = chain.history.find(x => x.trx && x.trx.transaction && x.trx.transaction.id === id); return v ? { state: 'ok', trx: v.trx } : { state: 'missing' }; }; // the bot's own node agrees (AB-046)
   const bot = makeBot(chain, true); // Bot Guard on: the live setting, conversions run
   await bot.aggCheck();
   const sold = chain.sent.flat().filter(o => o.kind === 'swap' && o.path && o.path[0] === X).reduce((s, o) => s + BigInt(o.amountIn), 0n);
@@ -145,6 +147,7 @@ test('rt-thief-aggparse: a 65-bit varint value (token keeps the low 64 bits) is 
   const chain = mockChain();
   chain.history = [{ seq_num: '0', trx: tx(ATT, [xferOp(ADDR.KOIN, args), { call_contract: { contract_id: ADDR.PERIPHERY } }]) }];
   chain.accountHistory = async (a, seq) => chain.history.filter(v => +v.seq_num >= (seq || 0));
+  chain.confirmedTx = async id => { const v = chain.history.find(x => x.trx && x.trx.transaction && x.trx.transaction.id === id); return v ? { state: 'ok', trx: v.trx } : { state: 'missing' }; }; // the bot's own node agrees (AB-046)
   const bot = makeBot(chain, false);
   await bot.aggCheck();
   assert.ok(BigInt(bot.agg.koin) <= real, `THIEF: bot booked ${bot.agg.koin} for a 1-satoshi transfer`);

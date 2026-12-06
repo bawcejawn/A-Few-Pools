@@ -128,6 +128,11 @@ async function main() {
   const safe = await fresh('safe');
   const chain = makeChain([D.rpc]);
   const pre = { koin: await bal(KOIN, bot.address), usdt: await bal(USDT, bot.address), mana: await chain.mana(bot.address), thief: await bal(KOIN, thief.address) };
+  // AB-056: a destination with contract code is refused on a real node (this local pool is not in rescue.js's list)
+  let toContract = false;
+  try { await runRescue({ chain, signer: bot, to: POOL, tokens: rescueTokens(null, [USDT]), koinId: KOIN, confirm: async () => true, log: () => {} }); toContract = true; } catch (e) { toContract = !/contract/.test(e.message); }
+  check('rescue: a contract address (the pool) is refused as the destination, nothing sent', !toContract && (await bal(KOIN, bot.address)) === pre.koin);
+  check('rescue: a plain wallet is not taken for a contract', (await chain.isContract(safe.address)) === false);
   const said = [];
   const r = await runRescue({ chain, signer: bot, to: safe.address, tokens: rescueTokens(null, [USDT]), koinId: KOIN, confirm: async () => true, log: s => said.push(s) });
   const post = { koin: await bal(KOIN, bot.address), usdt: await bal(USDT, bot.address), safeKoin: await bal(KOIN, safe.address), safeUsdt: await bal(USDT, safe.address) };

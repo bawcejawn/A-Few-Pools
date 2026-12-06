@@ -412,7 +412,7 @@
     const fee = Math.round(num('pfFee') * 100), os = Math.round(num('pfOwner') * 100);
     if (!(fee >= 1 && fee <= 300)) throw new Error('The pool fee must be between 0.01% and 3%.');
     if (!(os >= 0 && os <= 2000)) throw new Error('The owner cut must be between 0% and 20% of the fee.');
-    if (!(await review({ title: `Change the fees of ${a}/${b}`, intro: 'Takes effect from the next trade. You can change it again any time, within the caps.', rows: [['Pool fee', `${p.fee / 100}% → ${fee / 100}%`], ['Owner cut of the fee', `${(p.os ?? 1000) / 100}% → ${os / 100}%`], ['LPs earn', `${+(fee / 100 * (1 - os / 10000)).toFixed(4)}% of every trade`]] }))) return;
+    if (!(await review({ title: `Change the fees of ${a}/${b}`, intro: 'Takes effect from the next trade. You can change it again any time, within the caps.', rows: [['Pool fee', `${p.fee / 100}% → ${fee / 100}%`], ['Owner cut of the fee', `${(p.os ?? 1000) / 100}% → ${os / 100}%`], ['LPs get', `${+(fee / 100 * (1 - os / 10000)).toFixed(4)}% of every trade`]] }))) return;
     await send([await op(pool, 'set_pool_fees', { token_a: T[p.A].id, token_b: T[p.B].id, fee_bps: fee, owner_share_bps: os })], `Set fees ${a}/${b} to ${fee / 100}% / ${os / 100}%`);
   }
   async function doPause() {
@@ -590,7 +590,20 @@
   // wallet, signed by the new contract key): the upload with all three permission flags on plus initialize (this wallet
   // becomes owner). The page only sends the exact committed build with its own ABI (js/prepared-upload.js
   // checkPreparedVotes; a test checks the fingerprint).
-  const VOTES_WASM_SHA256 = 'c665d3ec2d9a30de4237e302a4fd7a60ca73b9ef20055c394a63b3fa466d2cbe';
+  const VOTES_WASM_SHA256 = '129ef5a9cf7d9212b48e3443548718fb303ee8de580cfd948252060bbb659c2f';
+  // AB-049: only items the owner opened accept votes. Opening = set_rule(item, mode 0: one wallet, one vote), owner
+  // only, and only while nobody has voted on the item yet (the contract refuses otherwise)
+  async function doVtOpen() {
+    if (!CFG.votes || !window.VOTES_ABI) throw new Error('This page does not know the Roadmap votes contract.');
+    const item = String(($('vtItem') || {}).value || '').trim();
+    if (!/^[a-z0-9-]{1,32}$/.test(item)) throw new Error('The item id must be 1 to 32 characters: a-z, 0-9 and -.');
+    const vc = new Contract({ id: CFG.votes, abi: JSON.parse(JSON.stringify(window.VOTES_ABI)), provider });
+    if (!W.address || ((await vc.functions.get_settings()).result || {}).owner !== W.address) throw new Error('Connect the Roadmap votes owner wallet first.');
+    const t = (((await vc.functions.get_tallies({ ids: [item] })).result || {}).tallies || [])[0] || {};
+    if (t.open) throw new Error('That item is already open for votes.');
+    if (!(await review({ title: 'Open a Roadmap item for votes', intro: 'From now on every wallet can vote once on this item (one wallet, one vote). Votes are public and advisory.', rows: [['Item', item], ['Contract', CFG.votes]] }))) return;
+    await send([await op(vc, 'set_rule', { item, mode: 0 })], 'Open Roadmap item: ' + item);
+  }
   async function doSendVotes(fileObj) {
     if (!W.address || W.address !== OWNER) throw new Error('Connect the owner wallet first.');
     if (viaKV(W.address) || viaWC(W.address)) throw new Error('Sending the Roadmap votes setup needs the Kondor browser wallet (KOIN Vault and phone wallets can not add a signature to it).');
@@ -1397,6 +1410,8 @@
     $('vtSetup').hidden = !!CFG.votes;
     $('bkSend').onclick = () => { $('bkFile').value = ''; $('bkFile').click(); };
     $('bkFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(doSendBaskets)(f); };
+    $('vtOpen').hidden = !CFG.votes;
+    $('vtOpenBtn').onclick = guarded(doVtOpen);
     $('vtSend').onclick = () => { $('vtFile').value = ''; $('vtFile').click(); };
     $('vtFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(doSendVotes)(f); };
     $('feeBody').onclick = e => { const b = e.target.closest('[data-claim]'); if (b) guarded(doClaim)(b.dataset.claim); };

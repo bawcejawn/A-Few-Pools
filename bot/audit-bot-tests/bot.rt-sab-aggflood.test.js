@@ -61,6 +61,7 @@ test('rt-sab-aggflood: many fake fee tokens do not multiply KoinDX API calls or 
     async send(s, ops) { sent.push(ops); return { id: '0x' + sent.length }; },
     async ownPools() { return []; },
     accountHistory: async (a, seq) => history.filter(v => +v.seq_num >= (seq || 0)),
+    confirmedTx: async id => { const v = history.find(x => x.trx && x.trx.transaction && x.trx.transaction.id === id); return v ? { state: 'ok', trx: v.trx } : { state: 'missing' }; },
   };
   const bot = new Bot(cfg({ ownPools: { contract: POOL, pairs: [], discover: false } }), { chain, dataDir: tmp(), notifier, signer: fakeSigner });
   bot.live = true; bot.address = BOT; bot.guardOn = false;

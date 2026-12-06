@@ -478,6 +478,11 @@ export namespace votes {
         writer.uint32(56);
         writer.bool(message.locked);
       }
+
+      if (message.open != false) {
+        writer.uint32(64);
+        writer.bool(message.open);
+      }
     }
 
     static decode(reader: Reader, length: i32): tally {
@@ -515,6 +520,10 @@ export namespace votes {
             message.locked = reader.bool();
             break;
 
+          case 8:
+            message.open = reader.bool();
+            break;
+
           default:
             reader.skipType(tag & 7);
             break;
@@ -531,6 +540,7 @@ export namespace votes {
     mode: u32;
     token: Uint8Array | null;
     locked: bool;
+    open: bool;
 
     constructor(
       item: string | null = null,
@@ -539,7 +549,8 @@ export namespace votes {
       voters: u32 = 0,
       mode: u32 = 0,
       token: Uint8Array | null = null,
-      locked: bool = false
+      locked: bool = false,
+      open: bool = false
     ) {
       this.item = item;
       this.up = up;
@@ -548,6 +559,7 @@ export namespace votes {
       this.mode = mode;
       this.token = token;
       this.locked = locked;
+      this.open = open;
     }
   }
 

@@ -15,7 +15,7 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: 20 }
-      - run: npm install --no-audit --no-fund
+      - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm test
   site:
     # the website's audit regression tests (no network, no install)
@@ -37,7 +37,7 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: 20 }
-      - run: npm install --no-audit --no-fund
+      - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm test
   pool-contract:
     runs-on: ubuntu-latest
@@ -144,7 +144,7 @@ jobs:
         env: { KEEP_NODE: '1', STRESS_SEED: '1', STRESS_STEPS: '160' }
       - name: Bot Guard attack test (a scam token tries to rob the trader)
         if: always()
-        run: (cd ../bot && npm install --no-audit --no-fund --silent) && node guard.js
+        run: (cd ../bot && npm ci --ignore-scripts --no-audit --no-fund --silent) && node guard.js
         working-directory: integration
         timeout-minutes: 10
       - name: Node logs (on failure)

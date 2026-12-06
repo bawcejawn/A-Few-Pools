@@ -93,6 +93,11 @@ async function main() {
   const tallies = async ids => ((await C(owner).functions.get_tallies({ ids })).result || {}).tallies || [];
   const mine = async (s, item) => Number(((await C(owner).functions.get_vote({ voter: s.address, item })).result || {}).value || 0);
   const vote = (s, item, choice) => send(s, [[C(s).functions.vote, { voter: s.address, item, choice }]]);
+  // AB-049: only items the owner opened accept votes
+  await expectFail('a vote on an item the owner has not opened is refused', () => vote(ann, 'base-tab', 1));
+  await expectFail('only the owner opens an item', () => send(bob, [[C(bob).functions.set_rule, { item: 'base-tab', mode: 0 }]]));
+  await send(owner, [[C(owner).functions.set_rule, { item: 'base-tab', mode: 0 }], [C(owner).functions.set_rule, { item: 'lp-share-move', mode: 0 }]]);
+  check('the owner opened the items', (await tallies(['base-tab', 'lp-share-move'])).every(x => x.open === true), await tallies(['base-tab']));
   await vote(ann, 'base-tab', 1);
   await vote(bob, 'base-tab', 2);
   await vote(ann, 'lp-share-move', 1);
@@ -143,11 +148,28 @@ async function main() {
     await r.transaction.wait('byBlock', 60000);
     if (r.receipt && r.receipt.reverted) throw new Error('reverted');
   };
+  // AB-043: the same upload paid by another wallet (signed by it and the contract key, not by the owner) is refused
+  const strangerPaid = async () => {
+    const op = (await reup.deploy({ abi: JSON.stringify(ABI), authorizesCallContract: true, authorizesTransactionApplication: true, authorizesUploadContract: true, onlyOperation: true })).operation;
+    const tx = new Transaction({ signer: bob, provider, options: { payer: bob.address, rcLimit: await rcOf(bob) } });
+    await tx.pushOperation(op);
+    await tx.prepare();
+    await key.signTransaction(tx.transaction);
+    await bob.signTransaction(tx.transaction);
+    const r = await provider.sendTransaction(tx.transaction, true);
+    await r.transaction.wait('byBlock', 60000);
+    if (r.receipt && r.receipt.reverted) throw new Error('reverted');
+  };
+  const windowOf = async () => BigInt(((await C(owner).functions.get_upgrade()).result || {}).announced_at || 0);
   await expectFail('an upload without an owner announcement is refused, even with the contract key', upload, REFUSED);
   await expectFail('only the owner announces an upgrade', () => send(bob, [[C(bob).functions.announce_upgrade, {}]]));
   await send(owner, [[C(owner).functions.announce_upgrade, {}]]);
+  await expectFail('AB-043: inside the window, an upload paid by another wallet (with the contract key) is refused', strangerPaid);
+  check('AB-043: a refused upload leaves the window open', (await windowOf()) > 0n);
   let upOk = false; try { await upload(); upOk = true; } catch (e) { console.log('  upload error: ' + String(e.message || e).slice(0, 140)); }
-  check('after the owner announces, the contract key can upload new code', upOk);
+  check('after the owner announces, the owner-paid upload signed by the contract key goes through', upOk);
+  check('AB-043: the upload used the announcement up (the write in authorize persists on a real chain)', (await windowOf()) === 0n);
+  await expectFail('AB-043: a second upload with the same announcement is refused', upload, REFUSED);
   t = await tallies(['koin-poll', 'base-tab']);
   check('votes survive an upgrade', t[0].voters === 2 && t[1].down === '1', t);
   await send(owner, [[C(owner).functions.cancel_upgrade, {}]]);

@@ -44,6 +44,8 @@ function makeBot(history, over = {}) {
     async send(s, ops) { sent.push(ops); return { id: '0xsent' + sent.length }; },
     async verify() { return { ok: true, sources: 3, bad: [] }; },
     async accountHistory(a, seq) { return history.filter(v => +v.seq_num >= (seq || 0)); },
+    // the bot's own node has the same transactions (AB-046)
+    async confirmedTx(id) { const v = history.find(x => x.trx && x.trx.transaction && x.trx.transaction.id === id); return v ? { state: 'ok', trx: v.trx } : { state: 'missing' }; },
   };
   const dir = tmp();
   const bot = new Bot({
