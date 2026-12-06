@@ -69,6 +69,8 @@ window.AFP_I18N.es = {
     'Disconnect Koinos wallet': 'Desconectar billetera Koinos',
     'Sweep dust': 'Limpiar restos',
     'Swap box for your site': 'Caja de intercambio para tu sitio',
+    'Launch a pair': 'Lanzar un par',
+    'Open a pool for your token (checked tokens only)': 'Abre un pool para tu token (solo tokens verificados)',
     'Put a KOIN swap box on your own website': 'Pon una caja de intercambio de KOIN en tu propio sitio web',
     'Sell small leftover balances into one token': 'Vende los saldos pequeños que te sobran en un solo token',
     'Baskets': 'Canastas',

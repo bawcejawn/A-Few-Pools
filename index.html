@@ -126,12 +126,12 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <link rel="stylesheet" href="css/views.css?v=202612051800">
 </head>
 <body>
-<script src="js/views.js?v=202612050129"></script>
-<script src="js/i18n-es.js?v=202612052000"></script>
+<script src="js/views.js?v=202612060608"></script>
+<script src="js/i18n-es.js?v=202612060608"></script>
 <script src="js/i18n.js?v=202612042217"></script>
-<script src="js/site-nav.js?v=202612050427"></script>
+<script src="js/site-nav.js?v=202612060608"></script>
 <script src="js/welcome.js?v=202612031720"></script>
-<script src="js/app.js?v=202612050129"></script>
+<script src="js/app.js?v=202612060608"></script>
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <div class="top">
 <header>
@@ -451,6 +451,27 @@ input[type=range]{width:100%;accent-color:var(--up)}
   </div>
 </section>
 
+<section class="sec" id="launch" data-i18n-skip>
+  <div class="secHead"><h2>Launch a pair</h2><p>Open a new pool for your token. One side is KOIN or a token on the official list. Your token must pass the check: made with the Koinos Tools launch template with its code locked, or verified by A Few Pools.</p></div>
+  <div class="panel">
+    <div class="field"><label for="lnBase">Base (the other side)</label><select id="lnBase"></select></div>
+    <div class="field"><label for="lnToken">Your token's contract address</label><input id="lnToken" autocomplete="off" spellcheck="false" placeholder="1..."></div>
+    <button class="btn wide" id="lnCheck" type="button">Check the token</button>
+    <p class="status" id="lnNote" aria-live="polite">Paste your token's address and press Check.</p>
+    <div id="lnRequest" hidden>
+      <div class="field"><label for="lnLink">Send this link to A Few Pools</label><div class="inrow"><input id="lnLink" readonly><button class="btn" id="lnCopy" type="button">Copy</button></div></div>
+    </div>
+    <div id="lnCreate" hidden><button class="btn wide primary" id="lnCreateBtn" type="button">Owner: create this pool (empty)</button></div>
+    <div id="lnDeposit" hidden>
+      <div class="inrow"><div class="field"><label for="lnAmtBase" id="lnBaseLbl">Base amount</label><input id="lnAmtBase" inputmode="decimal" autocomplete="off"></div><div class="field"><label for="lnAmtTok" id="lnTokLbl">Token amount</label><input id="lnAmtTok" inputmode="decimal" autocomplete="off"></div></div>
+      <p class="status" id="lnRule"></p>
+      <div class="field"><label for="lnLock">Lock</label><select id="lnLock"></select></div>
+      <button class="btn wide primary" id="lnGo" type="button" disabled>Add the first liquidity</button>
+    </div>
+    <p class="status small">The rules: 10,000 KOIN or more on the base side needs no lock. Less must be locked, longer the less you add: 7,500 KOIN 90 days, 5,000 KOIN 180 days, 2,500 KOIN 365 days, 1,000 KOIN for good. Under 1,000 KOIN is not accepted. Locked shares stay in the pool. Only the token's own check decides; A Few Pools does not vouch for any project.</p>
+  </div>
+</section>
+
 <section class="sec" id="roadmap" data-i18n-skip>
   <div class="secHead"><h2>Roadmap</h2><p>What A Few Pools can do today, and what we are working on next.</p></div>
 <div class="rm"><div class="panel">
@@ -599,7 +620,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/sharelockabi.js?v=202612060559"></script>
 <script src="js/koinprice.js?v=202612051546"></script>
 <script src="js/mana-msg.js?v=202612042216"></script>
-<script src="js/pools.js?v=202612060559"></script>
+<script src="js/pools.js?v=202612060614"></script>
 <script src="js/token-safety.js?v=202612052110"></script>
 <script src="js/swap.js?v=202612051500"></script>
 <script src="js/basket-perf.js?v=202612050541"></script>
@@ -610,6 +631,8 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/dust.js?v=202612042216"></script>
 <script src="js/koincityabi.js?v=202612050129"></script>
 <script src="js/koincity.js?v=202612052000"></script>
+<script src="js/launch-rules.js?v=202612060607"></script>
+<script src="js/launch.js?v=202612060614"></script>
 <script src="js/official-tokens.js?v=202612050155"></script>
 <script src="js/eth-abi.js?v=202611301800"></script>
 <script src="js/eth-swap.js?v=202612052030"></script>
