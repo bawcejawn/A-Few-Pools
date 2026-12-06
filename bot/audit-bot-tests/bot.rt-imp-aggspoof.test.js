@@ -56,6 +56,8 @@ function mockChain() {
     async transferOp(t, f, to, v) { return { kind: 'transfer', t, to, v } },
     async send(signer, ops) { sent.push(ops); return { id: '0xtest' + sent.length } },
     async verify() { return { ok: true, sources: 1, bad: [] } },
+    // the bot's own node has the same transaction (AB-046)
+    async confirmedTx(id) { const [v] = await this.accountHistory(); return { state: 'ok', trx: v.trx }; },
     async accountHistory(a, seq) {
       return [{
         seq_num: '0',

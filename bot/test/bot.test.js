@@ -566,6 +566,7 @@ test('aggregator fees: KOIN fees count as earned; other tokens are converted to 
     { seq_num: '5', trx: tx(USER, [ADDR.PERIPHERY], [ev(ADDR.KOIN, USER, BOT, 900n * E8)]) },                                        // an event with no transfer operation: not a fee
   ];
   chain.accountHistory = async (a, seq) => chain.history.filter(v => +v.seq_num >= (seq || 0));
+  chain.confirmedTx = async id => { const v = chain.history.find(x => x.trx && x.trx.transaction && x.trx.transaction.id === id); return v ? { state: 'ok', trx: v.trx } : { state: 'missing' }; }; // the bot's own node agrees (AB-046)
   chain.balance = async t => (t === X ? 5000n * E8 : t === Y ? 3n * E8 : 1000n * E8); // the bot holds more X than the fee: only the fee is sold
   chain.reserves = async () => ({ a: 100000n * E8, b: 10000n * E8 });   // X:KOIN = 10:1
   chain.token0 = async id => (id === 'PAIRY' ? Y : X);
