@@ -78,12 +78,14 @@ test('escrow take: never more than $30 in total, shrunk evenly', async () => {
 });
 function VUSDC_ID() { return '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj'; }
 
-test('escrow take: prices come from the chain or from the deal itself; an unpriced part is not charged', async () => {
+test('escrow take: prices come only from the chain; an unpriced part is not charged', async () => {
   const f = await imp('js/p2p-fee.js');
-  // vETH has no price read: the deal implies it from the vUSDT side (1 vETH = 3000 vUSDT)
-  const implied = f.escrowTakeFees({ giveToken: VETH, giveAmount: 10n * E8, getToken: VUSDT, getAmount: 30000n * E8 }, BOB, FEE_TO, {});
-  assert.ok(usd(implied) <= 30000000n, 'the implied price keeps the cap');
-  assert.strictEqual(implied.length, 2);
+  // a lopsided deal (10 vETH for 10 vUSDT) must not let the vETH part dodge the cap through a deal-implied price
+  const lopsided = f.escrowTakeFees({ giveToken: VETH, giveAmount: 10n * E8, getToken: VUSDT, getAmount: 10n * E8 }, BOB, FEE_TO, {});
+  assert.deepStrictEqual(lopsided.map((x) => x.token), [VUSDT], 'no vETH price read: only the vUSDT part');
+  const priced = f.escrowTakeFees({ giveToken: VETH, giveAmount: 10n * E8, getToken: VUSDT, getAmount: 10n * E8 }, BOB, FEE_TO, { ethUsd: 3000 });
+  assert.ok(usd(priced) <= 30000000n, 'with the real vETH price the cap holds');
+  assert.strictEqual(priced.find((x) => x.token === VETH).amount, 999666n, 'the vETH part shrinks to fit the $30 cap (1500000 * 30 / 45.015)');
   // no KOIN price (thin or unread): a KOIN-for-UP deal can't be valued, so nothing is charged rather than too much
   assert.deepStrictEqual(f.escrowTakeFees({ giveToken: KOIN, giveAmount: 1000n * E8, getToken: UP, getAmount: 5n * E8 }, BOB, FEE_TO, {}), []);
   // UP through its KOIN rate, VHP at most 1 KOIN
@@ -110,6 +112,29 @@ test('cross-chain claim fee: 0.15% of the KOIN, at most $15, mainnet only, recei
   assert.deepStrictEqual(f.claimFees(lock, ANN, FEE_TO, 'mainnet', {}), [], 'no KOIN price: not charged');
   assert.throws(() => f.claimFees(lock, BOB, FEE_TO, 'mainnet'), /only the receiver/);
   assert.throws(() => f.claimFees({ ...lock, token: VUSDT }, ANN, FEE_TO, 'mainnet'), /Only KOIN/);
+});
+
+test('feeOperation: one transfer per fee, from the signer to the fee wallet', async () => {
+  const b = await imp('js/p2p-board.js');
+  const ops = await b.feeOperation([{ token: KOIN, amount: 5n, from: BOB, to: FEE_TO }, { token: VUSDT, amount: 7n, from: BOB, to: FEE_TO }]);
+  assert.strictEqual(ops.length, 2);
+  const { Contract, utils } = await imp('kt/koilib-global.js');
+  for (const [i, [id, v]] of [[KOIN, '5'], [VUSDT, '7']].entries()) {
+    assert.strictEqual(ops[i].call_contract.contract_id, id);
+    const want = (await new Contract({ id, abi: utils.tokenAbi }).functions.transfer({ from: BOB, to: FEE_TO, value: v }, { onlyOperation: true })).operation;
+    assert.deepStrictEqual(ops[i], JSON.parse(JSON.stringify(want)));
+  }
+  assert.deepStrictEqual(await b.feeOperation([]), []);
+  assert.deepStrictEqual(await b.feeOperation(null), []);
+});
+
+test('readFeePrices: no KoinPrice or a failed read gives {} (only stablecoins get charged)', async () => {
+  const b = await imp('js/p2p-board.js');
+  const saved = globalThis.KoinPrice;
+  try {
+    globalThis.KoinPrice = { read: async () => { throw new Error('node down'); } };
+    assert.deepStrictEqual(await b.readFeePrices({ call: async () => ({}) }), {});
+  } finally { globalThis.KoinPrice = saved; }
 });
 
 test('fee words: both parts, the cap, and that network fees are the user\'s', async () => {

@@ -11,8 +11,8 @@
 //    side is one of the six, that side carries both halves (0.3% of it). Junk for junk: no fee.
 //  - Cross-chain claim on Koinos: 0.15% of the KOIN the receiver claims, at most $15 (the Koinos side's half of the
 //    $30). The other chain's side is not charged yet (it needs a fee address on that chain).
-//  - The $30 cap: each fee is valued in dollars (vUSDT and vUSDC = $1, KOIN at the site's KOIN price, VHP at the
-//    KOIN price, vETH and UP at the price the deal itself implies against a priced side). When the total is over
+//  - The $30 cap: each fee is valued in dollars (vUSDT and vUSDC = $1; KOIN and vETH at the prices KoinPrice reads
+//    from on-chain pools; UP and VHP through their KOIN pool rates, VHP never above 1 KOIN). When the total is over
 //    the cap, every part shrinks by the same ratio. A part whose dollar value can't be worked out is not charged
 //    (never more than the cap, never a refused trade because a price could not be read).
 // Amounts are in the token's smallest units (bigint); fees round down, and a fee that rounds to 0 is skipped.
@@ -97,11 +97,9 @@ export function escrowTakeFees(deal, taker, to, prices = {}) {
   ];
   const paying = sides.filter((s) => FEE_TOKENS[s.token] && s.amount > 0n);
   if (!paying.length) return [];
-  // dollar prices: read ones first, then what the deal implies against the other side
+  // dollar prices read from the chain only: a price implied by the deal could be set low by the maker and let a
+  // fee slip past the cap, so a side with no read price is not charged
   for (const s of sides) s.priceMicro = FEE_TOKENS[s.token] ? usdMicro(s.token, prices) : 0n;
-  const [a, b] = sides;
-  if (!a.priceMicro && b.priceMicro && a.amount > 0n && FEE_TOKENS[a.token]) a.priceMicro = (b.priceMicro * b.amount) / a.amount;
-  if (!b.priceMicro && a.priceMicro && b.amount > 0n && FEE_TOKENS[b.token]) b.priceMicro = (a.priceMicro * a.amount) / b.amount;
   const bps = paying.length === 2 ? SIDE_BPS : 2n * SIDE_BPS; // one side carries both halves
   const parts = paying.map((s) => ({ token: s.token, amount: feeOf(s.amount, bps), side: s.side, priceMicro: s.priceMicro }));
   return capped(parts, BigInt(CAP_USD) * MICRO).map((p) => ({
