@@ -28,6 +28,8 @@ The top of the repo looks busy because the website is served straight from it: e
 | `baskets.html` | The Baskets page's address; forwards to the home page's Baskets view (`./?view=baskets`, `js/views.js`): what Baskets are, live sponsor numbers and the browse grid; tapping a Basket opens Rebalance with it filled in. Code: `js/rebalance.js`, `js/baskets.js`, `js/to-baskets.js` |
 | `dust.html` | The Sweep dust page's address; forwards to the home page's Sweep dust view (`./?view=dust`, `js/views.js`). Code: `js/dust.js`, `js/to-dust.js` |
 | `koincity.html` | The KoinCity stakes page's address; forwards to the home page's KoinCity view (`./?view=koincity`, `js/views.js`): only the connected wallet's KoinCity stake pools and token locks, with Unstake and Claim. Code: `js/koincity.js`, `js/koincityabi.js`, `js/to-koincity.js` |
+| `escrow.html` | Escrow swap: trade Koinos tokens with anyone in one step (the maker locks tokens, the taker pays and both sides get theirs at once), a 0.3% A Few Pools fee in the same take transaction, and a board of listed deals (1 vUSDT per listing). Code: `js/escrow-page.js`, `js/p2p-fee.js`, `js/p2p-board.js`, `kt/tools/escrow/`. Off until the contracts are uploaded; see `docs/p2p-swaps.md` |
+| `cross-chain.html` | Cross-chain swap: KOIN for coins on other chains with time-locked swaps (no bridge), a 0.3% fee in the Koinos claim, and a board of listed asks. Code: `js/xchain-page.js`, `kt/tools/cross-chain-swap/`. Off until the contracts are uploaded; see `docs/p2p-swaps.md` |
 | `launch.html` | The Launch a pair page's address; forwards to the home page's Launch view (`./?view=launch`, `js/views.js`): check a token, send the owner a request link, add the first liquidity with its required lock in one transaction. Code: `js/launch.js`, `js/launch-rules.js`, `js/to-launch.js`; lock contract `contracts/sharelock/` |
 | `rebalance.html` | The Rebalance page's address; forwards to the home page's Rebalance view (`./?view=rebalance`, `js/views.js`). Code: `js/rebalance.js`, `js/to-rebalance.js` |
 | `owner.html` | The Owner panel's address (not in search or the menu); forwards to the home page's Owner view (`./?view=owner`, `js/views.js`). The owner tools still show only for the owner's wallet. Code: `js/pools.js`, `js/to-owner.js` |
@@ -49,6 +51,8 @@ The top of the repo looks busy because the website is served straight from it: e
 | `contracts/pool/` | The pool smart contract (AssemblyScript, Koinos SDK). Deployed at `17JXKTCKbhAemkUnU7414frEXBj2X6DebR` |
 | `contracts/baskets/` | The Baskets contract (saved and sponsored Baskets). Live on mainnet at `175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch` since 2026-12-04; see `docs/baskets-contract.md` |
 | `contracts/votes/` | Roadmap votes contract: a thumbs up or down per wallet per item (one wallet one vote, or token-weighted per item), owner + two-key upgrades, never holds tokens. Not uploaded yet; see `docs/votes-contract.md` |
+| `contracts/offers/` | Offer board contract for the Escrow and Cross-chain swap pages: listings (1 vUSDT each, up to 30 days, at most 10 open per wallet) and free reply messages. No owner, no upgrades, never holds tokens. Not uploaded yet; see `docs/p2p-swaps.md` |
+| `kt/` | Code copied from Koinos Tools (MIT, `kt/LICENSE`) for the Escrow and Cross-chain swap pages; each file says where it came from and what A Few Pools changed |
 | `contracts/evil-token/`, `contracts/freeze-token/` | Test-only tokens that misbehave on purpose (attack and frozen-token tests on the local chain). Never uploaded to mainnet |
 | `scripts/` + `.github/workflows/` | Scheduled jobs that publish public data (pool stats, holders, market history, bot status) to data branches, plus `scripts/check.mjs` (`npm run check`) |
 | `tests/`, `integration/` | Website tests, Ethereum calldata tests, and the local-chain contract tests |
@@ -97,7 +101,7 @@ Every push runs `.github/workflows/ci.yml`:
 | bot | `cd bot && npm install && npm test` | unit tests and the audit's regression tests (`bot/audit-bot-tests/`): trade selection, fee conversion, owner-only pause, guards |
 | eth-swap | `cd tests/eth && npm install && npm test` | Ethereum calldata is byte-identical to the official Uniswap SDKs (21 cases) |
 | pool-contract | `cd contracts/pool && npm ci && npm run build && npm test` | Contract unit tests; built wasm matches the committed one |
-| local-chain | `cd integration && npm ci && npm test`, then `page.js`, `guard.js`, `upgrade.js`, `baskets.js`, `votes.js`, `exit.js`, `handover.js`, `stress.js` and the runbook rehearsals | Deploys the contracts on a local Koinos chain (Docker) and runs the contract checks, drives the Pools page in jsdom, runs a scam-token attack against the Bot Guard, and rehearses upgrades, the emergency exit and the owner handover |
+| local-chain | `cd integration && npm ci && npm test`, then `page.js`, `guard.js`, `upgrade.js`, `baskets.js`, `votes.js`, `offers.js`, `exit.js`, `handover.js`, `stress.js` and the runbook rehearsals | Deploys the contracts on a local Koinos chain (Docker) and runs the contract checks, drives the Pools page in jsdom, runs a scam-token attack against the Bot Guard, and rehearses upgrades, the emergency exit and the owner handover |
 
 ## License
 

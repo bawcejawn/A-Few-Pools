@@ -630,7 +630,14 @@
   // this site's pool contract. The lock has no owner and its code can never change (js/prepared-upload.js
   // checkPreparedSharelock; a test checks the fingerprint).
   const SHARELOCK_WASM_SHA256 = 'd4946568456c32348557c462292559b319a50f6698a92c1c42a003eca234ceec';
+  // Offer board set-up (one time, Escrow swap + Cross-chain swap pages), the same way: contracts/offers/deploy.js; the
+  // upload with all three flags on plus initialize with the 1 vUSDT listing fee to the fee wallet. No owner. The page
+  // only sends the exact committed build (js/p2p-board.js names the same fingerprint; a test checks both).
+  const OFFERS_WASM_SHA256 = '896fe82f775ae970bfc0c1953553eff469ce1c069ff8d79ed86e69a2c9f91393';
   const FROZEN_SETUP = {
+    offers: { name: 'offer board', abi: () => window.OFFERS_ABI, sha: OFFERS_WASM_SHA256, file: 'offers-deploy-tx-signed.json',
+      check: (t, w) => window.AFPPrepared.checkPreparedOffers(t, w), ops: (abi, c, b) => window.AFPPrepared.offersSetupOps(Contract, abi, c, b),
+      title: 'Set up the offer board', intro: 'This uploads the offer board for the Escrow swap and Cross-chain swap pages. Each listing will cost 1 vUSDT, paid to the A Few Pools fee wallet. Nobody owns the board and its code can never be replaced. This wallet only pays the mana.' },
     votes: { name: 'Roadmap votes', abi: () => window.VOTES_ABI, sha: VOTES_WASM_SHA256, file: 'votes-deploy-tx-signed.json',
       check: (t, w) => window.AFPPrepared.checkPreparedVotes(t, w), ops: (abi, c, b, owner) => window.AFPPrepared.votesSetupOps(Contract, abi, c, b, owner),
       title: 'Set up the Roadmap votes contract', intro: 'This uploads the Roadmap votes contract and makes this wallet its owner. New code later needs this wallet AND the contract key.' },
@@ -639,6 +646,7 @@
       title: 'Set up the liquidity lock contract', intro: 'This uploads the liquidity lock contract for this site\'s pool contract. It has no owner and its code can never change: nobody, not even you, can take locked shares out early (as long as the pool contract itself is not upgraded). This wallet only pays the mana.' },
   };
   const doSendVotes = fileObj => doSendFrozen('votes', fileObj);
+  const doSendOffers = fileObj => doSendFrozen('offers', fileObj);
   const doSendSharelock = fileObj => doSendFrozen('sharelock', fileObj);
   async function doSendFrozen(kind, fileObj) {
     const K = FROZEN_SETUP[kind];
@@ -1459,6 +1467,9 @@
     $('vtSend').onclick = () => { $('vtFile').value = ''; $('vtFile').click(); };
     $('vtFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(doSendVotes)(f); };
     $('slSetup').hidden = !!CFG.shareLock;
+    if ($('obSetup')) $('obSetup').hidden = !!CFG.offers;
+    $('obSend').onclick = () => { $('obFile').value = ''; $('obFile').click(); };
+    $('obFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(doSendOffers)(f); };
     $('slSend').onclick = () => { $('slFile').value = ''; $('slFile').click(); };
     $('slFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(doSendSharelock)(f); };
     $('feeBody').onclick = e => { const b = e.target.closest('[data-claim]'); if (b) guarded(doClaim)(b.dataset.claim); };

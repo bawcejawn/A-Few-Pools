@@ -14,6 +14,11 @@ window.POOLS_CONFIG = {
   // Liquidity lock contract (contracts/sharelock): holds launchers' pool shares until a date or for good. No owner, code can
   // never change. Uploaded and confirmed 2026-12-06 (code d4946568...ceec, all three flags on, pool 17JXKTCK...)
   shareLock: '14iGTHgHY9eoHBbwzABs64yuBw1aAAJD4U',
+  // Escrow swap (escrow.html) and Cross-chain swap (cross-chain.html), code from Koinos Tools (MIT, kt/LICENSE).
+  // Each address is filled in a reviewed pull request after Carl uploads that contract (docs/p2p-swaps.md). Empty = not live.
+  escrow: '', // the Koinos Tools escrow contract on mainnet (no owner, no fee, code can never change)
+  offers: '', // the offer board (contracts/offers): listings cost 1 vUSDT, paid to feeTo
+  crossChain: { mainnet: false, deployments: {} }, // e.g. { mainnet: true, deployments: { 'koinos-mainnet': '1...', 'evm-8453': '0x...' } }
   owner: '1AWBxG97KSXZmeYKRTX8LnCRY9g3R8wjSU', // owner/admin wallet; shown as the pool operator; the contract itself decides who the owner is
   explorer: 'https://koinosscan.com/tx/',
   // WalletConnect (Reown) project for phone wallets. Not a secret: it ships in every page that uses WalletConnect.

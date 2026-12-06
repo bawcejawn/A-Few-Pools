@@ -163,6 +163,9 @@
   const FROZEN = {
     votes: { what: 'votes-deploy', name: 'Roadmap votes', script: 'contracts/votes/deploy.js', init: 'initialize with your wallet as owner' },
     sharelock: { what: 'sharelock-deploy', name: 'liquidity lock', script: 'contracts/sharelock/deploy.js', init: 'initialize with this site\'s pool contract' },
+    // the offer board (Escrow + Cross-chain swap pages): no owner; initialize sets the listing fee, which the page
+    // rebuilds itself (offersSetupOps), so the file can not change it
+    offers: { what: 'offers-deploy', name: 'offer board', script: 'contracts/offers/deploy.js', init: 'initialize with the 1 vUSDT listing fee to the A Few Pools fee wallet' },
   };
   async function checkPreparedFrozen(kind, text, want) {
     const K = FROZEN[kind], errors = [], no = m => errors.push(m);
@@ -196,7 +199,9 @@
     const rows = [
       [`New ${K.name} contract`, String(f.contract || '')],
       ['Paid by (owner wallet)', String(tx.header.payer || '')],
-      kind === 'sharelock' ? ['Pool contract it holds shares of', String(f.pool || '')] : ['Owner of the contract', String(f.owner || '')],
+      ...(kind === 'sharelock' ? [['Pool contract it holds shares of', String(f.pool || '')]]
+        : kind === 'offers' ? [['Owner of the contract', 'none (nobody can change or replace it)'], ['Listing fee', '1 vUSDT to 17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ']]
+          : [['Owner of the contract', String(f.owner || '')]]),
       ['Code fingerprint', sha || '?'],
       ['Most mana it may use', (Number(tx.header.rc_limit || 0) / 1e8).toFixed(2) + ' KOIN'],
       ['Transaction id', String(tx.id).slice(0, 18) + '…'],
@@ -205,6 +210,7 @@
   }
   const checkPreparedVotes = (text, want) => checkPreparedFrozen('votes', text, want);
   const checkPreparedSharelock = (text, want) => checkPreparedFrozen('sharelock', text, want);
+  const checkPreparedOffers = (text, want) => checkPreparedFrozen('offers', text, want);
   // The two operations of the Roadmap votes set-up, written exactly as contracts/votes/deploy.js makes them with koilib
   // (deploy() needs a signer, so the upload is written out here; the test compares both).
   async function votesSetupOps(Contract, abi, contract, bytecodeB64, owner) {
@@ -222,6 +228,16 @@
       (await c.functions.initialize({ pool }, { onlyOperation: true })).operation,
     ]));
   }
-  const api = { checkPrepared, checkSigned, checkPreparedBaskets, basketsSetupOps, checkPreparedVotes, votesSetupOps, checkPreparedSharelock, sharelockSetupOps };
+  // The two operations of the offer board set-up, exactly as contracts/offers/deploy.js makes them (the fee settings are
+  // fixed here as there: 1 vUSDT, 8 decimals, to the A Few Pools fee wallet; the test compares both).
+  const OFFERS_SETTINGS = { fee_token: '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh', fee_to: '17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ', fee_amount: '100000000' };
+  async function offersSetupOps(Contract, abi, contract, bytecodeB64) {
+    const c = new Contract({ id: contract, abi: JSON.parse(JSON.stringify(abi)) });
+    return JSON.parse(JSON.stringify([
+      { upload_contract: { contract_id: contract, bytecode: String(bytecodeB64), abi: JSON.stringify(abi), authorizes_call_contract: true, authorizes_transaction_application: true, authorizes_upload_contract: true } },
+      (await c.functions.initialize({ ...OFFERS_SETTINGS }, { onlyOperation: true })).operation,
+    ]));
+  }
+  const api = { checkPrepared, checkSigned, checkPreparedBaskets, basketsSetupOps, checkPreparedVotes, votesSetupOps, checkPreparedSharelock, sharelockSetupOps, checkPreparedOffers, offersSetupOps };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.AFPPrepared = api;
 })(typeof window !== 'undefined' ? window : globalThis);

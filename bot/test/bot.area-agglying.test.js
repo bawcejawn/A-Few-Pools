@@ -139,7 +139,7 @@ test('ab046: chain.confirmedTx reads the transaction, its block receipt and the 
       const { method, params, id } = JSON.parse(body); calls.push(method);
       let result = {};
       if (method === 'transaction_store.get_transactions_by_id') result = params.transaction_ids[0] === '0xgood' ? { transactions: [{ transaction: { id: '0xgood' }, containing_blocks: ['0xb1'] }] } : {};
-      if (method === 'block_store.get_blocks_by_id') result = { block_items: [{ block_id: '0xb1', block_height: '90', receipt: { transaction_receipts: [{ id: '0xother' }, { id: '0xgood', payer: USER, events: [] }] } }] };
+      if (method === 'block_store.get_blocks_by_id') result = { block_items: [{ block_id: '0xb1', block_height: '90', block: { transactions: [{ id: '0xother' }, { id: '0xgood' }] }, receipt: { transaction_receipts: [{ id: '0xother' }, { id: '0xgood', payer: USER, events: [] }] } }] };
       if (method === 'chain.get_head_info') result = { last_irreversible_block: String(lib), head_topology: { id: '0xhead', height: '120' } };
       if (method === 'block_store.get_blocks_by_height') result = { block_items: [{ block_id: mainId, block_height: params.ancestor_start_height }] };
       res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ jsonrpc: '2.0', id, result }));
@@ -148,6 +148,7 @@ test('ab046: chain.confirmedTx reads the transaction, its block receipt and the 
   await new Promise(r => srv.listen(0, '127.0.0.1', r));
   try {
     const c = makeChain(['http://127.0.0.1:' + srv.address().port]);
+    c.historyUrls = ['http://127.0.0.1:' + srv.address().port]; // no public node in tests
     const ok = await c.confirmedTx('0xgood');
     assert.strictEqual(ok.state, 'ok');
     assert.strictEqual(ok.trx.transaction.id, '0xgood');
@@ -183,6 +184,7 @@ test('ab046: the confirmation never fails over to another rpc node (a public nod
   await new Promise(r => liar.listen(0, '127.0.0.1', r));
   try {
     const c = makeChain(['http://127.0.0.1:1', 'http://127.0.0.1:' + liar.address().port]); // own node down, then a public node
+    c.historyUrls = ['http://127.0.0.1:' + liar.address().port]; // the lying node also gives the block hint
     await assert.rejects(c.confirmedTx('0xfake'));
   } finally { liar.close(); }
 });
@@ -303,4 +305,77 @@ test('ab046: after a stuck transaction is skipped, a short normal wait sends no 
   await bot.aggScan(); // a normal wait for the new one
   assert.strictEqual(sent.length, 0);
   assert.ok(bot.agg.stuckSince >= Date.now() - 60e3, 'the clock started again');
+});
+
+// Carl's node (a block producer) runs no transaction store: Koinos answers "rpc failed, context deadline exceeded"
+// and the aggregator fee check failed every 10 minutes (2026-12-06). The block comes from a public hint, the
+// transaction and receipt from your own node's block store.
+function fakeNode(handler) {
+  const calls = [];
+  const srv = http.createServer((req, res) => { let body = ''; req.on('data', d => { body += d; }); req.on('end', () => {
+    const { method, params, id } = JSON.parse(body); calls.push(method);
+    const out = handler(method, params);
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify(out && out.error ? { jsonrpc: '2.0', id, error: out.error } : { jsonrpc: '2.0', id, result: out || {} }));
+  }); });
+  return new Promise(r => srv.listen(0, '127.0.0.1', () => r({ srv, calls, url: 'http://127.0.0.1:' + srv.address().port })));
+}
+const DEADLINE = { error: { code: -32603, message: 'An internal server error has occurred', data: 'rpc failed, context deadline exceeded' } };
+const ownBlocks = (txs, rcs) => (method, params) => {
+  if (method === 'transaction_store.get_transactions_by_id') return DEADLINE;
+  if (method === 'block_store.get_blocks_by_id') return { block_items: params.block_ids.filter(b => b === '0xb1').map(() => ({ block_id: '0xb1', block_height: '90', block: { transactions: txs }, receipt: { transaction_receipts: rcs } })) };
+  if (method === 'chain.get_head_info') return { last_irreversible_block: '100', head_topology: { id: '0xhead', height: '120' } };
+  if (method === 'block_store.get_blocks_by_height') return { block_items: [{ block_id: '0xb1', block_height: params.ancestor_start_height }] };
+  return {};
+};
+
+test('ab046 no transaction store: a fee is confirmed from your own block store, the public node only says which block', async () => {
+  const own = await fakeNode(ownBlocks([{ id: '0xgood', operations: ['own copy'] }], [{ id: '0xgood', payer: USER }]));
+  const pub = await fakeNode((method, params) => method === 'transaction_store.get_transactions_by_id' && params.transaction_ids[0] === '0xgood'
+    ? { transactions: [{ transaction: { id: '0xgood', operations: ['public copy'] }, containing_blocks: ['0xb1'] }] } : {});
+  try {
+    const c = makeChain([own.url]); c.historyUrls = [pub.url];
+    const ok = await c.confirmedTx('0xgood');
+    assert.strictEqual(ok.state, 'ok');
+    assert.deepStrictEqual(ok.trx.transaction.operations, ['own copy'], 'the transaction is your node\'s copy, never the public one');
+    assert.strictEqual(ok.trx.receipt.payer, USER);
+    assert.strictEqual(ok.height, '90');
+    assert.strictEqual((await c.confirmedTx('0xnope')).state, 'missing');
+    // after one timeout your node's transaction store is not asked again for an hour (no slow retries every check)
+    assert.strictEqual(own.calls.filter(m => m === 'transaction_store.get_transactions_by_id').length, 1);
+  } finally { own.srv.close(); pub.srv.close(); }
+});
+
+test('ab046 no transaction store: a lying public hint can\'t get a fee booked', async () => {
+  // your node's block 0xb1 holds another transaction only
+  const own = await fakeNode(ownBlocks([{ id: '0xother' }], [{ id: '0xother' }]));
+  const pub = await fakeNode(() => ({ transactions: [{ transaction: { id: '0xfake' }, containing_blocks: ['0xb1', 'not-a-block', 7] }] }));
+  try {
+    const c = makeChain([own.url]); c.historyUrls = [pub.url];
+    assert.strictEqual((await c.confirmedTx('0xfake')).state, 'missing');
+  } finally { own.srv.close(); pub.srv.close(); }
+});
+
+test('ab046 no transaction store: the first fee check after the update runs through (no "aggregator fee check failed")', async () => {
+  const t0 = realFee('0x01', 1n * E8);
+  const { bot } = botWith([{ seq_num: '0', trx: t0 }], null);
+  const own = await fakeNode(ownBlocks([t0.transaction], [{ ...t0.receipt, id: '0x01' }]));
+  const pub = await fakeNode(() => ({ transactions: [{ transaction: { id: '0x01' }, containing_blocks: ['0xb1'] }] }));
+  try {
+    const c = makeChain([own.url]); c.historyUrls = [pub.url];
+    bot.chain.confirmedTx = id => c.confirmedTx(id);
+    bot.agg.bookedHeight = undefined;
+    fs.appendFileSync(path.join(bot.dataDir, 'ledger.jsonl'), JSON.stringify({ kind: 'agg-fee', mode: bot.cfg.mode, tx: '0x01' }) + '\n');
+    await bot.aggScan();
+    assert.strictEqual(bot.agg.bookedHeight, 90, 'the start comes from your node');
+  } finally { own.srv.close(); pub.srv.close(); }
+});
+
+test('ab046: a transaction your node knows but holds in no block yet waits (not skipped as missing)', async () => {
+  const own = await fakeNode(method => method === 'transaction_store.get_transactions_by_id' ? { transactions: [{ transaction: { id: '0xnew' }, containing_blocks: [] }] } : {});
+  const pub = await fakeNode(() => ({}));
+  try {
+    const c = makeChain([own.url]); c.historyUrls = [pub.url];
+    assert.strictEqual((await c.confirmedTx('0xnew')).state, 'later');
+  } finally { own.srv.close(); pub.srv.close(); }
 });

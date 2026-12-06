@@ -39,6 +39,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 // Errors that mean "this node had a bad moment", not "the chain said no".
 // "context deadline exceeded" is a Koinos node's own timeout (seen 2026-12-05 on Carl's local node): retry it, never
 // treat it as a refusal (that would park a good pool for 5 min, or a good loop or fee token for 30 min).
+const HISTORY_URLS = ['https://api.koinos.io', 'https://api.koinosblocks.com'];
 const TRANSPORT = /invalid json|unexpected token|fetch failed|failed to fetch|ECONN|ETIMEDOUT|EAI_AGAIN|socket|network|timeout|deadline exceeded|<html|\b5\d\d\b|429|too many/i;
 
 // Node failover: koilib moves to the next node on an error; we retry with backoff instead of giving up,
@@ -172,31 +173,58 @@ function makeChain(rpcUrls, verifyUrls = []) {
     // with no fail-over to the other nodes), not from the public history nodes, so a lying history node can't make
     // the bot book a fee that never arrived. The block must be final and on the main chain (the block at that
     // height seen from the head is the same block).
-    // { state: 'ok', trx } | { state: 'missing' } (this node has no such transaction) | { state: 'later' } (not
-    // final yet, or no receipt). A failed read (node down, no transaction store) throws: the caller tries again later.
+    // Which block holds the transaction: your node's transaction store if it runs one; a block-producer node often
+    // doesn't (Koinos' own setup for producers leaves it out, and the call then times out with "context deadline
+    // exceeded"), so the public history nodes are asked instead. That answer is only a hint: the transaction and its
+    // receipt are always taken from the block as YOUR node's block store holds it, so a wrong hint can only make a
+    // fee wait or be skipped, never booked.
+    // { state: 'ok', trx } | { state: 'missing' } (no such transaction) | { state: 'later' } (not final yet, or no
+    // receipt). A failed read (node down) throws: the caller tries again later.
     async confirmedTx(id) {
-      const own = this._own || (this._own = new Provider([rpcUrls[0]]));
-      const r = await own.call('transaction_store.get_transactions_by_id', { transaction_ids: [id] });
-      const t = r && Array.isArray(r.transactions) ? r.transactions.find(x => x && x.transaction && x.transaction.id === id) : null;
-      if (!t) return { state: 'missing' };
-      const blocks = t.containing_blocks || [];
-      if (!blocks.length) return { state: 'later' };
+      const own = this._own || (this._own = resilient(new Provider([rpcUrls[0]]), 3)); // retries YOUR node only
+      let blocks = null, ownHasIt = false;
+      if (!(this._noTxStoreUntil > Date.now())) {
+        try {
+          // asked once, no retries: a node without a transaction store only times out again
+          const once = this._ownOnce || (this._ownOnce = new Provider([rpcUrls[0]]));
+          const r = await once.call('transaction_store.get_transactions_by_id', { transaction_ids: [id] });
+          const t = r && Array.isArray(r.transactions) ? r.transactions.find(x => x && x.transaction && x.transaction.id === id) : null;
+          blocks = t ? (t.containing_blocks || []) : [];
+          ownHasIt = !!t;
+        } catch (e) {
+          // no transaction store on your node (or it can't answer): use the hints for the next hour
+          this._noTxStoreUntil = Date.now() + 3600e3;
+        }
+      }
+      // not on your node's transaction store (or it has none, or started after this transaction): ask for a hint
+      if (!blocks || !blocks.length) {
+        const hist = this._hintHist || (this._hintHist = resilient(new Provider(this.historyUrls || HISTORY_URLS), 2));
+        const r = await hist.call('transaction_store.get_transactions_by_id', { transaction_ids: [id] });
+        const t = r && Array.isArray(r.transactions) ? r.transactions.find(x => x && x.transaction && x.transaction.id === id) : null;
+        blocks = t ? (t.containing_blocks || []) : [];
+      }
+      blocks = blocks.filter(b => typeof b === 'string' && /^0x[0-9a-f]{1,200}$/i.test(b)).slice(0, 5);
+      if (!blocks.length) return { state: ownHasIt ? 'later' : 'missing' }; // your node has it, in no block yet: wait
       const [b, hi] = await Promise.all([
-        own.call('block_store.get_blocks_by_id', { block_ids: blocks, return_block: false, return_receipt: true }),
+        own.call('block_store.get_blocks_by_id', { block_ids: blocks, return_block: true, return_receipt: true }),
         own.call('chain.get_head_info', {}),
       ]);
       const lib = BigInt((hi && hi.last_irreversible_block) || 0);
       const headId = hi && hi.head_topology && hi.head_topology.id;
+      let seen = false;
       for (const it of (b && b.block_items) || []) {
+        const trx = it && it.block && (it.block.transactions || []).find(x => x && x.id === id);
         const rc = it && it.receipt && (it.receipt.transaction_receipts || []).find(x => x && x.id === id);
+        if (!trx) continue; // your node's copy of this block doesn't hold it (a wrong hint)
+        seen = true;
         if (!rc) continue;
         if (!headId || BigInt(it.block_height || 0) > lib) return { state: 'later' };
         const main = await own.call('block_store.get_blocks_by_height', { head_block_id: headId, ancestor_start_height: String(it.block_height), num_blocks: 1, return_block: false, return_receipt: false });
         const m = main && main.block_items && main.block_items[0];
         if (!m || m.block_id !== it.block_id) continue; // a block of a fork that lost
-        return { state: 'ok', height: String(it.block_height), trx: { transaction: t.transaction, receipt: rc } };
+        return { state: 'ok', height: String(it.block_height), trx: { transaction: trx, receipt: rc } };
       }
-      return { state: 'later' };
+      return { state: seen ? 'later' : 'missing' };
     },
     // owner fees waiting in each of our pools
     async ownFees(contract, pairs) {
