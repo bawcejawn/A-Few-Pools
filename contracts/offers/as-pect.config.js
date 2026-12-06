@@ -33,7 +33,7 @@ module.exports = {
       env: { memory, ...mockVM.getImports() },
     };
     const instance = await instantiate(binary, createImports(myImports));
-    instance.exports.memory.grow(512); // mock-vm keeps a view of memory; grow up front so it never goes stale
+    instance.exports.memory.grow(4096); // mock-vm keeps a view of memory; grow up front so it never goes stale (the random run needs room)
     mockVM.setInstance(instance);
     return instance;
   },
