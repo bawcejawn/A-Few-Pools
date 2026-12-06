@@ -1429,7 +1429,7 @@ class Bot {
   async aggStuckAlert() {
     const a = this.agg;
     if (a.stuckSince && Date.now() - a.stuckSince > 24 * 3600e3) await this.notifier.send('alert', 'agg-wait', 'Website swap fees are not being booked',
-      'For over a day website swap fees could not be booked: your own node (the first "rpc" node in config.json) could not confirm the fee transactions, or the public history nodes sent bad data. Check that your node is running and synced; a standard Koinos node has the transaction and block store this needs. A transaction that cannot be confirmed is skipped after 6 hours (missing) or 3 days (its tokens stay in the wallet, unbooked).', 24 * 3600e3).catch(() => {});
+      'For over a day website swap fees could not be booked: your own node (the first "rpc" node in config.json) could not confirm the fee transactions, or the public history nodes sent bad data. Check that your node is running and synced; the block store every Koinos node runs is all this needs. A transaction that cannot be confirmed is skipped after 6 hours (missing) or 3 days (its tokens stay in the wallet, unbooked).', 24 * 3600e3).catch(() => {});
   }
   // every token (other than KOIN) that one of your pools holds
   async ownPoolTokens() {
