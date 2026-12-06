@@ -292,3 +292,13 @@ test('no mainnet fees before the Terms of Use name them', () => {
   assert.match(terms, /Escrow swap[\s\S]*0\.15% from each side[\s\S]*\$30/, 'terms.html must describe the Escrow / Cross-chain swap fee');
   assert.match(terms, /listing[\s\S]*1 vUSDT/i, 'terms.html must describe the 1 vUSDT listing fee');
 });
+
+test('kt/ cross-chain code matches the contracts the Koinos Tools page uploads today (stress-test fixes, 0c96ee9)', () => {
+  const evm = read('kt/tools/cross-chain-swap/src/evm.js');
+  assert.match(evm, /'b8c3f4890bc626416af8974636b1381782689a798fb1798f990fb7c60a22db9f': 'koinos-tools-htlc\/2'/, 'the EVM swap contract fingerprint Koinos Tools deploys now');
+  assert.doesNotMatch(evm, /90e1c0ab52c00e47/, 'the old EVM build is no longer accepted');
+  assert.match(evm, /export const PAY_CHECK_GAS = PAY_GAS \/ 2n \+ 21_000n;/);
+  const k = read('kt/tools/cross-chain-swap/src/koinos.js');
+  assert.match(k, /assertListedLockToken\(chain, l\);\s*await check\(l/);
+  assert.match(read('kt/tools/cross-chain-swap/src/claim.js'), /gas: PAY_CHECK_GAS/);
+});
