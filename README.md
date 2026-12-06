@@ -63,7 +63,7 @@ The top of the repo looks busy because the website is served straight from it: e
 | `PROGRESS.md` | One line per finished task |
 | `LESSONS.md` | Proposed and approved rule changes (each needs Carl's APPROVE) |
 | `NOTES.md` | Goals, rules and facts |
-| `README.md`, `LICENSE`, `package.json` | This page, the license, and the `npm run check` command |
+| `README.md`, `LICENSE`, `LICENSE-MIT`, `package.json` | This page, the license (plus the MIT text for the few parts also released under MIT), and the `npm run check` command |
 
 A test (`tests/site/repo-layout.test.js`) fails if a new file or folder appears at the top without being added to this map, so the top stays tidy.
 
@@ -99,4 +99,4 @@ Every push runs `.github/workflows/ci.yml`:
 
 ## License
 
-**Not open source. All rights reserved.** The code is public so anyone can read and audit it, but it belongs to its owner (GitHub account `bawcejawn`, operating as A Few Pools). You may not copy, modify, redistribute, host or reuse it, or deploy copies of the contracts, without written permission. See `LICENSE` for the full terms. Third-party libraries in `vendor/`, `bot/guard/` and `integration/fixtures/` keep their own licenses (listed at the end of `LICENSE`), and so do the open-source libraries compiled into our contract `.wasm` files (`contracts/pool/LICENSE-third-party`). Charts by [TradingView Lightweight Charts](https://github.com/tradingview/lightweight-charts) (licence in `vendor/`).
+**Not open source. All rights reserved.** The code is public so anyone can read and audit it, but it belongs to its owner (GitHub account `bawcejawn`, operating as A Few Pools). You may not copy, modify, redistribute, host or reuse it, or deploy copies of the contracts, without written permission. See `LICENSE` for the full terms. Exception: three parts (the Roadmap votes contract, the KoinCity stakes viewer and the liquidity positions view) are also released under the MIT License; `LICENSE` section 8 lists the exact files. Third-party libraries in `vendor/`, `bot/guard/` and `integration/fixtures/` keep their own licenses (listed at the end of `LICENSE`), and so do the open-source libraries compiled into our contract `.wasm` files (`contracts/pool/LICENSE-third-party`). Charts by [TradingView Lightweight Charts](https://github.com/tradingview/lightweight-charts) (licence in `vendor/`).
