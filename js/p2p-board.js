@@ -1,5 +1,6 @@
 // The offer board (contracts/offers) for the Escrow swap and Cross-chain swap pages: read open listings, post one
-// (the lister pays the 1 vUSDT listing fee inside the board's own post call, after an allowance of exactly the fee), cancel one. Transactions go through the
+// (the lister pays the listing fee inside the board's own post call, after an allowance of exactly the fee), cancel one.
+// The fee is stackable (Carl, 2026-12-08): at least 1 vUSDT, more ranks a listing higher (rankListings). Transactions go through the
 // same checked send as the swaps (Koinos Tools signAndSend: what the wallet signs must be exactly what was built).
 // Everything read from the chain is data: pages show it with textContent only.
 
@@ -9,13 +10,14 @@ import { readContractState } from '../kt/tools/wallet-scanner/src/scanner.js';
 import { TOKEN_APPROVE_ABI, checkNetwork, signAndSend } from '../kt/tools/escrow/src/escrow.js';
 
 // The exact board build this site accepts (contracts/offers/build/release/offers.wasm; a test checks the match).
-export const OFFERS_WASM_SHA256 = '896fe82f775ae970bfc0c1953553eff469ce1c069ff8d79ed86e69a2c9f91393';
+export const OFFERS_WASM_SHA256 = '59ca5bbcfb491a27b7ccd42315f128fde12338639d9ed0a347da95ca997e2c88';
 export const KIND = Object.freeze({ escrow: 1, crossChain: 2, message: 3 });
 export const MAX_DAYS = 30;
 export const MAX_OPEN = 10;
 export const MAX_NOTE_BYTES = 1000;
 export const LISTING_FEE_TOKEN = '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh'; // vUSDT (8 decimals)
-export const LISTING_FEE_AMOUNT = 100000000n; // 1 vUSDT
+export const LISTING_FEE_AMOUNT = 100000000n; // 1 vUSDT, the least a listing pays
+export const MAX_FEE_TIMES = 1000n; // the board refuses more than 1000 times the minimum (a typo guard)
 const ADDRESS = /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/;
 
 export function boardAddress(config = globalThis.POOLS_CONFIG) {
@@ -36,10 +38,38 @@ export function normalizeListing(l = {}) {
     created: Number(l.created ?? 0),
     expires: Number(l.expires ?? 0),
     cancelled: Boolean(l.cancelled),
+    paid: BigInt(l.paid ?? 0),
   };
 }
 
 export const isOpen = (l, now) => l.id > 0n && !l.cancelled && now < l.expires;
+
+/** Board order: the highest listing fee paid first; equal ones oldest first (a new 1 vUSDT listing goes to the bottom of
+ *  the 1 vUSDT group). Returns a new array. */
+export function rankListings(list) {
+  return [...list].sort((a, b) => (a.paid === b.paid ? (a.id < b.id ? -1 : a.id > b.id ? 1 : 0) : a.paid > b.paid ? -1 : 1));
+}
+
+/** What the board shows: items { l (a listing), text (the words on its card), ... } filtered by every typed word
+ *  (a coin, a chain, an amount) and ordered: 'paid' = rankListings order, 'new' = newest first. */
+export function boardView(items, { filter = '', sort = 'paid' } = {}) {
+  const words = String(filter).toLowerCase().split(/\s+/).filter(Boolean);
+  const byId = new Map(items.map((x) => [x.l, x]));
+  const list = sort === 'new' ? [...items].sort((a, b) => (a.l.id < b.l.id ? 1 : a.l.id > b.l.id ? -1 : 0)) : rankListings(items.map((x) => x.l)).map((l) => byId.get(l));
+  return list.filter((x) => words.every((w) => String(x.text).toLowerCase().includes(w)));
+}
+
+/** The listing fee a person typed (whole or decimal vUSDT, e.g. "2" or "1.5") in smallest units; throws plain words. */
+export function parseListingFee(text, min = LISTING_FEE_AMOUNT) {
+  const t = String(text ?? '').trim();
+  if (t === '') return min;
+  if (!/^\d{1,7}(\.\d{1,8})?$/.test(t)) throw new Error('Type the listing fee as a number, like 1 or 2.5. Nothing was sent.');
+  const [w, f = ''] = t.split('.');
+  const v = BigInt(w) * 100000000n + BigInt((f + '00000000').slice(0, 8));
+  if (v < min) throw new Error(`The listing fee is at least ${Number(min) / 1e8} vUSDT. Nothing was sent.`);
+  if (v > min * MAX_FEE_TIMES) throw new Error(`The listing fee is at most ${Number(min * MAX_FEE_TIMES) / 1e8} vUSDT. Nothing was sent.`);
+  return v;
+}
 
 /** Checks the board is our exact build, uploaded the safe way. { ok, reason?, settings? } */
 export async function readBoard({ nodeUrl, provider, address, feeTo = globalThis.POOLS_CONFIG?.feeTo }) {
@@ -55,18 +85,49 @@ export async function readBoard({ nodeUrl, provider, address, feeTo = globalThis
   return { ok: true, settings: { feeToken: String(result.fee_token), feeTo: String(result.fee_to), feeAmount: BigInt(result.fee_amount ?? 0) } };
 }
 
-/** Open listings of one kind (or every kind: kind 0), newest first (reads up to `pages` pages of 50). */
-export async function openListings({ provider, address, kind, now, pages = 4 }) {
+/** Open paid listings of one kind (escrow or cross-chain; 0 = both), read newest first until a page goes back past
+ *  the longest a listing lasts (30 days) or `pages` pages of 50 were read. Messages are not here (replies). Show them
+ *  with rankListings. A post landing between two page reads shifts the pages: a listing is never listed twice. */
+// read(method, args) -> { result }: the board's read call (tests pass a stand-in)
+const reader = (address, provider) => (method, args) => board(address, provider).functions[method](args);
+
+export async function openListings({ provider, address, kind, now, pages = 20, read = reader(address, provider) }) {
   const out = [];
-  let start = 0n;
+  const seen = new Set();
+  const oldest = Number(now) - MAX_DAYS * 86_400_000;
   for (let p = 0; p < pages; p++) {
-    const { result } = await board(address, provider).functions.get_listings({ start: String(start), limit: 50 });
+    const { result } = await read('get_listings', { skip: String(p * 50), limit: 50 });
     const list = (result?.listings ?? []).map(normalizeListing);
-    for (const l of list) if ((!kind || l.kind === kind) && isOpen(l, now)) out.push(l);
-    if (list.length < 50) break;
-    start = list[list.length - 1].id - 1n;
-    if (start <= 0n) break;
+    for (const l of list) {
+      if ((!kind || l.kind === kind) && isOpen(l, now) && !seen.has(l.id)) out.push(l);
+      seen.add(l.id);
+    }
+    if (list.length < 50 || list[list.length - 1].created < oldest) break;
   }
+  return out;
+}
+
+/** The open messages that answer listing (or message) `id`, newest first (up to `pages` pages of 50). */
+export async function replies({ provider, address, id, now, pages = 4, read = reader(address, provider) }) {
+  const out = [];
+  const seen = new Set();
+  for (let p = 0; p < pages; p++) {
+    const { result } = await read('get_replies', { id: String(BigInt(id)), skip: String(p * 50), limit: 50 });
+    const list = (result?.listings ?? []).map(normalizeListing);
+    for (const l of list) {
+      if (isOpen(l, now) && !seen.has(l.id)) out.push(l);
+      seen.add(l.id);
+    }
+    if (list.length < 50) break;
+  }
+  return out;
+}
+
+/** My inbox: the open messages that answer any of my open listings or messages (`mine`, at most 10), keeping only
+ *  those `keep` accepts. */
+export async function inbox({ provider, address, mine, now, keep = () => true, read = reader(address, provider) }) {
+  const out = [];
+  for (const l of mine) for (const m of await replies({ id: l.id, now, read })) if (keep(m)) out.push(m);
   return out;
 }
 
@@ -75,25 +136,46 @@ export async function myListings({ provider, address, lister }) {
   return (result?.listings ?? []).map(normalizeListing);
 }
 
-/** The post arguments, checked. kind 1: { refContract, refId }; kind 2: { note }. Throws plain words. */
-export function postArgs({ lister, kind, refContract = '', refId = 0n, note = '', days }) {
+/** The post arguments, checked. kind 1: { refContract, refId }; kind 2: { note }; fee (kinds 1 and 2, smallest units,
+ *  default the minimum). Throws plain words. */
+export function postArgs({ lister, kind, refContract = '', refId = 0n, note = '', days, fee = LISTING_FEE_AMOUNT }) {
   const d = Number(days);
   if (!Number.isInteger(d) || d < 1 || d > MAX_DAYS) throw new Error('List it for 1 to 30 days. Nothing was sent.');
   const bytes = new TextEncoder().encode(String(note)).length;
   if (bytes > MAX_NOTE_BYTES) throw new Error('The note is too long (at most 1000 bytes). Nothing was sent.');
+  let f;
+  try { f = BigInt(fee); } catch { f = -1n; }
+  if (kind !== KIND.message && (f < LISTING_FEE_AMOUNT || f > LISTING_FEE_AMOUNT * MAX_FEE_TIMES)) throw new Error('The listing fee is 1 to 1000 vUSDT. Nothing was sent.');
   if (kind === KIND.escrow) {
     if (!ADDRESS.test(refContract) || BigInt(refId) <= 0n) throw new Error('That is not an escrow deal. Nothing was sent.');
-    return { lister, kind, ref_contract: refContract, ref_id: String(BigInt(refId)), note: String(note), days: d };
+    return { lister, kind, ref_contract: refContract, ref_id: String(BigInt(refId)), note: String(note), days: d, fee: String(f) };
   }
   if (kind === KIND.crossChain) {
     if (!bytes) throw new Error('A cross-chain listing needs its offer. Nothing was sent.');
-    return { lister, kind, ref_contract: '', ref_id: '0', note: String(note), days: d };
+    return { lister, kind, ref_contract: '', ref_id: '0', note: String(note), days: d, fee: String(f) };
   }
   if (kind === KIND.message) {
     if (!bytes || BigInt(refId) <= 0n) throw new Error('A message needs its text and the listing it answers. Nothing was sent.');
-    return { lister, kind, ref_contract: '', ref_id: String(BigInt(refId)), note: String(note), days: d };
+    return { lister, kind, ref_contract: '', ref_id: String(BigInt(refId)), note: String(note), days: d, fee: '0' };
   }
   throw new Error('Unknown listing kind. Nothing was sent.');
+}
+
+/** What a post makes the lister pay, exactly as the board's post works it out: a message pays 0 (and must send fee 0);
+ *  a listing pays its fee (0 = the board's minimum), from the board's own minimum up to 1000 times it. The approve before
+ *  the post is for exactly this amount. Throws plain words. */
+export function feeToPay(args, feeAmount) {
+  let fee;
+  try { fee = BigInt(args?.fee ?? 0); } catch { throw new Error('The listing fee is not a number. Nothing was sent.'); }
+  if (Number(args?.kind) === KIND.message) {
+    if (fee !== 0n) throw new Error('A message is free. Nothing was sent.');
+    return 0n;
+  }
+  const min = BigInt(feeAmount);
+  if (min <= 0n) throw new Error('The offer board is not set up yet. Nothing was sent.');
+  const pay = fee === 0n ? min : fee;
+  if (pay < min || pay > min * MAX_FEE_TIMES) throw new Error('The listing fee is outside what the board takes. Nothing was sent.');
+  return pay;
 }
 
 /** Sends a board action ('post' { args } | 'cancel' { id }) from the person's wallet (it signs and pays its Mana). */
@@ -110,8 +192,9 @@ export async function sendBoardAction({ provider, signer, address, network, acti
       const { result } = await board(address, provider).functions.get_settings({});
       const feeToken = String(result?.fee_token ?? ''), feeAmount = BigInt(result?.fee_amount ?? 0);
       if (!feeToken || feeAmount <= 0n) throw new Error('The offer board is not set up yet. Nothing was sent.');
-      if (await hasAllowances(provider, feeToken)) ops.push(await approveOperation(feeToken, me, address, feeAmount));
-    }
+      const pay = feeToPay(args, feeAmount);
+      if (await hasAllowances(provider, feeToken)) ops.push(await approveOperation(feeToken, me, address, pay));
+    } else feeToPay(args, 0n);
     ops.push((await board(address, provider).functions.post(args, { onlyOperation: true })).operation);
   } else if (action === 'cancel') {
     ops.push((await board(address, provider).functions.cancel({ id: String(BigInt(id)) }, { onlyOperation: true })).operation);
