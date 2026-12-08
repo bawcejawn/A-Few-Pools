@@ -190,7 +190,6 @@ window.AFP_I18N.es = {
     'You see every fee and the minimum you get before you sign.': 'Ves cada comisión y el mínimo que recibes antes de firmar.',
 
     // ---- pools table ----
-    "Each pool's fee is set by the operator and can be raised or lowered, but never above 3% (the contract enforces it). Most of every fee stays in the pool for liquidity providers; the operator's share is at most 20% of the fee (10% today).": 'La comisión de cada pool la fija el operador y puede subir o bajar, pero nunca por encima del 3% (el contrato lo impone). La mayor parte de cada comisión se queda en el pool para quienes aportan liquidez; la parte del operador es como máximo el 20% de la comisión (hoy el 10%).',
     'Sort by': 'Ordenar por',
     'Volume (24h)': 'Volumen (24 h)',
     'Your share': 'Tu parte',
@@ -227,8 +226,6 @@ window.AFP_I18N.es = {
     // ---- swap box (labels and button states; long warnings stay English in phase 1) ----
     'Swap': 'Intercambiar',
     'Network': 'Red',
-    'Best price across KoinDX and A Few Pools. Each pool charges its own trading fee; all fees are shown before you sign.': 'El mejor precio entre KoinDX y A Few Pools. Cada pool cobra su propia comisión de operación; todas las comisiones se muestran antes de firmar.',
-    'Best price across KoinDX and A Few Pools, split across routes when that pays more. Every swap pays the trading fee of each pool it uses (shown next to each pool in the route). The 0.1% aggregator fee on what you pay is waived when the route uses an A Few Pools pool and taken from what you pay otherwise. All fees are shown before you sign.': 'El mejor precio entre KoinDX y A Few Pools, repartido entre varias rutas cuando eso rinde más. Cada intercambio paga la comisión de operación de cada pool que usa (se muestra junto a cada pool en la ruta). La comisión del agregador del 0,1% sobre lo que pagas no se cobra si la ruta usa un pool de A Few Pools; si no, se descuenta de lo que pagas. Todas las comisiones se muestran antes de firmar.',
     'You pay': 'Pagas',
     'Max': 'Máx.',
     'Swap direction': 'Invertir dirección',
@@ -309,7 +306,25 @@ window.AFP_I18N.es = {
     'Last 7 days': 'Últimos 7 días',
     'Since': 'Desde',
     'Your positions': 'Tus posiciones',
-    "Your share of each pool, what it's worth now, and how that compares with simply holding the tokens you deposited (trading fees kept in the pool, plus or minus the effect of price moves).": 'Tu parte de cada pool, cuánto vale ahora y cómo se compara con simplemente conservar los tokens que depositaste (las comisiones que se quedan en el pool, más o menos el efecto de los cambios de precio).',
+    'Best price across KoinDX and A Few Pools. Each pool charges its own trading fee; all fees are shown before you sign.': 'El mejor precio entre KoinDX y A Few Pools. Cada pool cobra su propia comisión de trading; todas las comisiones se muestran antes de firmar.',
+    'Your share of each pool, what it is worth now, and how that compares with just holding the tokens.': 'Tu parte de cada pool, lo que vale ahora y cómo se compara con solo guardar los tokens.',
+    'Paste any Koinos address to see its liquidity in our pools. Read only: no wallet needed.': 'Pega cualquier dirección de Koinos para ver su liquidez en nuestros pools. Solo lectura: no necesitas billetera.',
+    'How pools work': 'Cómo funcionan los pools',
+    'What is a pool?': '¿Qué es un pool?',
+    'Two tokens held by a contract. Anyone can trade one for the other, and the price follows how much of each is in the pool.': 'Dos tokens guardados en un contrato. Cualquiera puede cambiar uno por el otro, y el precio sigue cuánto hay de cada uno en el pool.',
+    'What do liquidity providers get?': '¿Qué reciben quienes aportan liquidez?',
+    "Every trade pays the pool's fee. Most of it stays in the pool and adds to the value of every liquidity share. The operator's cut is at most 20% of the fee (10% today).": 'Cada operación paga la comisión del pool. La mayor parte se queda en el pool y suma al valor de cada participación de liquidez. La parte del operador es como máximo el 20% de la comisión (hoy el 10%).',
+    "Can a pool's fee change?": '¿Puede cambiar la comisión de un pool?',
+    "Yes. The operator can raise or lower a pool's fee at any time, but never above 3%: the contract refuses more. The fee in use is in the Pools table and is shown again before you sign.": 'Sí. El operador puede subir o bajar la comisión de un pool en cualquier momento, pero nunca por encima del 3%: el contrato rechaza más. La comisión vigente está en la tabla de Pools y se vuelve a mostrar antes de firmar.',
+    'What are the risks?': '¿Cuáles son los riesgos?',
+    'When prices move, your share ends up with more of one token and less of the other, so it can be worth less than just holding the tokens. "Your positions" shows this. Our pools are new and small, so big trades move the price a lot.': 'Cuando los precios se mueven, tu parte termina con más de un token y menos del otro, así que puede valer menos que solo guardar los tokens. "Tus posiciones" lo muestra. Nuestros pools son nuevos y pequeños, así que las operaciones grandes mueven mucho el precio.',
+    'Is my liquidity locked?': '¿Mi liquidez queda bloqueada?',
+    "No. You can remove it any time. Only the first deposit that opens a new pool on the Launch a pair page can need a lock, and it is shown before you sign. Every pool's very first deposit also leaves 1,000 tiny shares in the pool for good (a standard protection).": 'No. Puedes retirarla en cualquier momento. Solo el primer depósito que abre un pool nuevo en la página Lanzar un par puede necesitar un bloqueo, y se muestra antes de firmar. El primerísimo depósito de cada pool también deja 1.000 participaciones diminutas en el pool para siempre (una protección estándar).',
+    'What does a swap cost?': '¿Cuánto cuesta un intercambio?',
+    'The fee of each pool the route uses. There is also a 0.1% aggregator fee, waived when the route uses an A Few Pools pool. Koinos has no gas fee: each transaction uses mana from the KOIN you hold, which refills by itself.': 'La comisión de cada pool que usa la ruta. También hay una comisión de agregador del 0,1%, que no se cobra cuando la ruta usa un pool de A Few Pools. Koinos no tiene comisión de gas: cada transacción usa maná del KOIN que tienes, que se recarga solo.',
+    'What is the slippage limit?': '¿Qué es el límite de deslizamiento?',
+    'If the price moves more than this before your trade lands, the trade cancels and nothing is traded. You can change it under the swap box.': 'Si el precio se mueve más que esto antes de que tu operación se confirme, la operación se cancela y no se cambia nada. Puedes cambiarlo debajo del cuadro de intercambio.',
+    'Where can I read more?': '¿Dónde puedo leer más?',
     'You hold': 'Tienes',
     'Worth': 'Valor',
     'LP fee share': 'Parte de comisiones LP',
@@ -318,7 +333,6 @@ window.AFP_I18N.es = {
     'Loading your positions…': 'Cargando tus posiciones…',
     'No liquidity in A Few Pools from this wallet.': 'Esta billetera no tiene liquidez en A Few Pools.',
     'Check any address': 'Revisa cualquier dirección',
-    'Paste any Koinos address to see its liquidity in A Few Pools: its share of each pool, the tokens that share is worth and the dollar value. Read only: no wallet needed, nothing is signed or sent.': 'Pega cualquier dirección de Koinos para ver su liquidez en A Few Pools: su parte de cada pool, los tokens que vale esa parte y su valor en dólares. Solo lectura: no necesitas billetera, no se firma ni se envía nada.',
     'Koinos address, e.g. 1AWBx…': 'Dirección de Koinos, p. ej. 1AWBx…',
     'Koinos address to check': 'Dirección de Koinos a revisar',
     'Check': 'Revisar',
@@ -596,6 +610,18 @@ window.AFP_I18N.es = {
 
   // sentences with links or bold inside: elements marked data-i18n="key" in the page. "en" must match the page.
   html: {
+    'pools.intro': {
+      en: 'Trade at the best price, or add liquidity to a pool for a share of its trading fees. <a href="#howPools">How pools work</a>',
+      es: 'Opera al mejor precio, o aporta liquidez a un pool para recibir una parte de sus comisiones de trading. <a href="#howPools">Cómo funcionan los pools</a>',
+    },
+    'liq.how': {
+      en: 'You get a share of this pool\'s trading fee (the operator can change it, never above 3%). Adding here never locks your tokens: remove them any time. Their value moves with prices. <a href="#howPools">How pools work</a>',
+      es: 'Recibes una parte de la comisión de trading de este pool (el operador puede cambiarla, nunca por encima del 3%). Aportar aquí nunca bloquea tus tokens: retíralos cuando quieras. Su valor se mueve con los precios. <a href="#howPools">Cómo funcionan los pools</a>',
+    },
+    'faq.more': {
+      en: 'Short answers about KOIN, mana and VHP are on <a href="learn.html">Learn</a>. The full rules are in the <a href="terms.html">Terms of Use</a>.',
+      es: 'Respuestas cortas sobre KOIN, maná y VHP en <a href="learn.html">Aprende</a>. Las reglas completas están en los <a href="terms.html">Términos de uso</a>.',
+    },
     'wel.1': {
       en: '<b>Get a Koinos wallet.</b> On a computer, install <a href="https://github.com/joticajulian/kondor" target="_blank" rel="noopener">Kondor</a> (use the link on its official page; copies with similar names exist). On a phone, tap <b>Connect wallet</b> above to see the phone options.',
       es: '<b>Consigue una billetera de Koinos.</b> En una computadora, instala <a href="https://github.com/joticajulian/kondor" target="_blank" rel="noopener">Kondor</a> (usa el enlace de su página oficial; existen copias con nombres parecidos). En un teléfono, toca <b>Conectar billetera</b> arriba para ver las opciones para teléfono.',

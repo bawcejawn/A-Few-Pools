@@ -11,6 +11,8 @@
 .where{margin:0 0 10px;font-size:15px}
 .where.good strong{color:#6fe3ae}
 .where.unsure strong{color:#ffcf99}
+.who{margin:0 0 8px;font-size:15px}
+.who.bad{color:#ff9a9a}
 .p2p .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
 .p2p input[type=text],.p2p input[type=search],.p2p select{font:inherit;font-size:16px;padding:9px 11px;border-radius:8px;border:1px solid var(--line);background:#0f1115;color:var(--ink);min-width:0;flex:1}
 .p2p label{display:block;font-size:14.5px;color:var(--mute);margin:10px 0 4px}
