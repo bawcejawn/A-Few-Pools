@@ -63,6 +63,15 @@
       `Website: ${siteOk(r.site) || 'not given'}`, `Contact: ${clean(r.contact, REQ_MAX.contact) || 'not given'}`, `Note: ${clean(r.note, REQ_MAX.note) || 'none'}`, '', `Open the request: ${requestUrl(r)}`].join('\n');
     return `mailto:${to}?subject=${encodeURIComponent(`Pair request: ${baseSym}/${tokSym}`)}&body=${encodeURIComponent(body)}`;
   }
+  // what the page offers after a check: 'refuse' | 'request' (+ create for the owner) | 'deposit' | 'live'
+  function launchStep({ ok, blocked, state, wallet, owner, viewingRequest }) {
+    if (!ok && (blocked || state !== 'none')) return { step: 'refuse', create: false, form: false };
+    if (state === 'none') {
+      const isOwner = !!(wallet && owner && wallet === owner);
+      return { step: 'request', create: !!(ok && isOwner), form: !(isOwner && viewingRequest) };
+    }
+    return { step: state === 'empty' ? 'deposit' : 'live', create: false, form: false };
+  }
   const lockFromParam = v => (v === 'life' ? Infinity : v === '' || v == null ? null : Number(v));
   const lockParam = d => (d === Infinity ? 'life' : String(d));
   const requestLink = (token, base) => `https://afewpools.com/launch.html?token=${encodeURIComponent(token)}&base=${encodeURIComponent(base)}`;
@@ -115,7 +124,7 @@
     if (!info || !info.exists) return 'none';
     return BigInt(info.total_shares || 0) === 0n && BigInt(info.reserve_a || 0) === 0n && BigInt(info.reserve_b || 0) === 0n ? 'empty' : 'live';
   }
-  const core = { withTax, parseLink, requestLink, parseRequest, requestUrl, lockFromParam, lockParam, requestMail, REQ_MAX, koinWorth, lockChoices, unlockMs, firstShares, planDeposit, poolState, DAY };
+  const core = { withTax, parseLink, requestLink, parseRequest, requestUrl, lockFromParam, lockParam, requestMail, launchStep, REQ_MAX, koinWorth, lockChoices, unlockMs, firstShares, planDeposit, poolState, DAY };
   if (typeof module !== 'undefined' && module.exports) { module.exports = core; return; }
   window.AFPLaunchPage = core;
 
@@ -159,17 +168,18 @@
     const lines = [`<b>${esc(tok.sym)}</b> · ${esc(token)} · ${tok.dec} decimals`, `Check: <b>${esc(kind)}</b>`]
       .concat(res.problems.map(p => '✗ ' + esc(p)), res.notes.map(n => '• ' + esc(n)));
     paintRequestView(res, tok);
-    if (!res.ok && (r.blocked || S.state !== 'none')) { say(lines.join('<br>') + '<br>This token can not be launched here.', true); return; }
-    if (S.state === 'none') {
+    const st = launchStep({ ok: res.ok, blocked: !!r.blocked, state: S.state, wallet: A().wallet || '', owner: CFG.owner || '', viewingRequest: REQ.isRequest && REQ.token === token && REQ.base === base });
+    if (st.step === 'refuse') { say(lines.join('<br>') + '<br>This token can not be launched here.', true); return; }
+    if (st.step === 'request') {
       lines.push(res.ok
         ? 'There is no pool for this pair yet. A Few Pools opens it (empty, ' + (L().SETTINGS.launchFeeBps / 100) + '% trading fee) after a look at your request. Fill in the request below and send us the link; once the pool exists, come back here and add the first liquidity right away.'
         : 'This token does not pass the automatic check, so it can only be opened if A Few Pools checks it by hand and adds it to the verified list. You can still send a request below.');
       paintRequest();
-      $('lnRequest').hidden = false;
-      $('lnCreate').hidden = !(res.ok && A().wallet && A().wallet === (CFG.owner || ''));
+      $('lnRequest').hidden = !st.form;
+      $('lnCreate').hidden = !st.create;
       say(lines.join('<br>'), !res.ok);
       return;
-    } else if (S.state === 'empty') {
+    } else if (st.step === 'deposit') {
       lines.push('The pool exists and is empty: your first deposit sets its price.');
       $('lnDeposit').hidden = false; paintDeposit();
     } else {
@@ -226,6 +236,7 @@
       ['Token check', res.ok ? 'Passes' : 'Does not pass (needs a check by hand)'],
       ['Plans to add', `${REQ.amtBase || '?'} ${b ? b.sym : ''} + ${REQ.amtTok || '?'} ${tok.sym}`],
       ['Lock', lk === null ? 'Not given' : lockName(lk)],
+      ['Fits the rules', fitsRules(REQ, lk)],
       ['Project', REQ.name || 'Not given'],
       ['Website', REQ.site ? REQ.site + ' (not checked; type it yourself rather than trusting it)' : 'Not given'],
       ['Contact', REQ.contact || 'Not given'],
@@ -233,6 +244,18 @@
     ];
     $('lnReqRows').innerHTML = rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('');
     $('lnReqView').hidden = false;
+  }
+  // does the requested plan meet the minimum and the required lock? (a hand-made link can claim anything)
+  function fitsRules(q, lk) {
+    if (!q.amtBase) return 'Unknown: no amount given';
+    const b = baseTok(), T = A().T, koinId = (T.KOIN || {}).id;
+    const px = (sym, id) => { try { return T[sym] && T[sym].id === id ? A().pxOf(sym) : 0; } catch (e) { return 0; } };
+    const worth = b ? koinWorth(S.base === koinId, q.amtBase, px(b.sym, b.id), px('KOIN', koinId)) : null;
+    if (worth === null) return 'Unknown: no price for the base right now';
+    const need = L().requiredLock(worth, L().SETTINGS);
+    if (!need.ok) return 'No: ' + need.reason;
+    if (lk === null || lk < need.days) return `No: about ${A().fmt(worth, 2)} KOIN needs a lock of ${lockName(need.days)} or longer`;
+    return `Yes: about ${A().fmt(worth, 2)} KOIN, lock ${lockName(lk)}`;
   }
   function requestState() {
     const b = baseTok(); if (!b) return null;
@@ -259,6 +282,8 @@
     const d = requestState();
     if (!d || !d.need) throw new Error('Enter the amount you plan to add.');
     if (!d.need.ok) throw new Error(d.need.reason || 'The amount is under the minimum.');
+    const picked = lockFromParam($('lnRqLock').value);
+    if (picked === null || picked < d.need.days) { paintRequest(); throw new Error('Pick the required lock or a longer one: ' + lockName(d.need.days) + '.'); }
     if (!$('lnRqName').value.trim()) throw new Error('Enter your project name.');
     if (!$('lnRqContact').value.trim()) throw new Error('Tell us how we can reach you.');
     const r = { token: S.token, base: S.base, amtBase: $('lnRqBase').value.trim(), amtTok: $('lnRqTok').value.trim(), lock: $('lnRqLock').value, name: $('lnRqName').value, site: $('lnRqSite').value.trim(), contact: $('lnRqContact').value, note: $('lnRqNote').value };

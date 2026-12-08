@@ -152,8 +152,24 @@ test('the request form and the request view are on the Launch page, and stranger
   const html = src('index.html'), js = src('js/launch.js');
   for (const id of ['lnReqView', 'lnReqRows', 'lnRqBase', 'lnRqTok', 'lnRqLock', 'lnRqName', 'lnRqSite', 'lnRqContact', 'lnRqNote', 'lnRqMake', 'lnLinkBox', 'lnMail']) assert.ok(html.includes(`id="${id}"`), id);
   assert.match(js, /\$\('lnReqRows'\)\.innerHTML = rows\.map\(\(\[k, v\]\) => `<tr><td>\$\{esc\(k\)\}<\/td><td>\$\{esc\(v\)\}<\/td><\/tr>`\)/);
-  // the owner's Create button only shows for a token that passes the check
-  assert.match(js, /\$\('lnCreate'\)\.hidden = !\(res\.ok && A\(\)\.wallet && A\(\)\.wallet === \(CFG\.owner \|\| ''\)\)/);
-  // a copycat or scam-list token can't even be requested
-  assert.match(js, /if \(!res\.ok && \(r\.blocked \|\| S\.state !== 'none'\)\)/);
+  assert.match(js, /const st = launchStep\(\{ ok: res\.ok, blocked: !!r\.blocked, state: S\.state,/);
+  assert.match(js, /\$\('lnCreate'\)\.hidden = !st\.create;/);
+  assert.match(js, /\['Fits the rules', fitsRules\(REQ, lk\)\]/);
+  assert.match(js, /if \(picked === null \|\| picked < d\.need\.days\)/);
+});
+
+test('what the page offers after a check (launchStep)', () => {
+  const O = '1AWBxG97KSXZmeYKRTX8LnCRY9g3R8wjSU', U = '17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ';
+  const st = (o) => P.launchStep({ wallet: U, owner: O, viewingRequest: false, ...o });
+  assert.deepStrictEqual(st({ ok: false, blocked: true, state: 'none' }), { step: 'refuse', create: false, form: false });
+  assert.deepStrictEqual(st({ ok: false, blocked: false, state: 'none' }), { step: 'request', create: false, form: true });
+  assert.deepStrictEqual(st({ ok: false, blocked: false, state: 'none', wallet: O }), { step: 'request', create: false, form: true }, 'a failing token never gets Create, even for the owner');
+  assert.deepStrictEqual(st({ ok: true, blocked: false, state: 'none', wallet: O }), { step: 'request', create: true, form: true });
+  assert.deepStrictEqual(st({ ok: true, blocked: false, state: 'none', wallet: O, viewingRequest: true }), { step: 'request', create: true, form: false }, 'the owner reading a request sees no form');
+  assert.deepStrictEqual(st({ ok: true, blocked: false, state: 'none' }), { step: 'request', create: false, form: true });
+  assert.deepStrictEqual(st({ ok: true, blocked: false, state: 'none', wallet: '' , owner: '' }), { step: 'request', create: false, form: true }, 'no owner set: never Create');
+  assert.deepStrictEqual(st({ ok: false, blocked: false, state: 'empty' }), { step: 'refuse', create: false, form: false });
+  assert.deepStrictEqual(st({ ok: false, blocked: false, state: 'live' }), { step: 'refuse', create: false, form: false });
+  assert.deepStrictEqual(st({ ok: true, blocked: false, state: 'empty' }), { step: 'deposit', create: false, form: false });
+  assert.deepStrictEqual(st({ ok: true, blocked: false, state: 'live' }), { step: 'live', create: false, form: false });
 });
