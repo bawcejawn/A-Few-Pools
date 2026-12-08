@@ -10,7 +10,7 @@ import { readContractState } from '../kt/tools/wallet-scanner/src/scanner.js';
 import { TOKEN_APPROVE_ABI, checkNetwork, signAndSend } from '../kt/tools/escrow/src/escrow.js';
 
 // The exact board build this site accepts (contracts/offers/build/release/offers.wasm; a test checks the match).
-export const OFFERS_WASM_SHA256 = 'b3583ba99f6a634287f07e23c5bca9a2219425b5e8565b08f9249774bc9d3745';
+export const OFFERS_WASM_SHA256 = '59ca5bbcfb491a27b7ccd42315f128fde12338639d9ed0a347da95ca997e2c88';
 export const KIND = Object.freeze({ escrow: 1, crossChain: 2, message: 3 });
 export const MAX_DAYS = 30;
 export const MAX_OPEN = 10;
@@ -76,19 +76,49 @@ export async function readBoard({ nodeUrl, provider, address, feeTo = globalThis
   return { ok: true, settings: { feeToken: String(result.fee_token), feeTo: String(result.fee_to), feeAmount: BigInt(result.fee_amount ?? 0) } };
 }
 
-/** Open listings of one kind (or every kind: kind 0), newest first (reads up to `pages` pages of 50). Show them with
- *  rankListings. */
-export async function openListings({ provider, address, kind, now, pages = 4 }) {
+/** Open paid listings of one kind (escrow or cross-chain; 0 = both), read newest first until a page goes back past
+ *  the longest a listing lasts (30 days) or `pages` pages of 50 were read. Messages are not here (replies). Show them
+ *  with rankListings. A post landing between two page reads shifts the pages: a listing is never listed twice. */
+// read(method, args) -> { result }: the board's read call (tests pass a stand-in)
+const reader = (address, provider) => (method, args) => board(address, provider).functions[method](args);
+
+export async function openListings({ provider, address, kind, now, pages = 20, read = reader(address, provider) }) {
   const out = [];
-  let start = 0n;
+  const seen = new Set();
+  const oldest = Number(now) - MAX_DAYS * 86_400_000;
   for (let p = 0; p < pages; p++) {
-    const { result } = await board(address, provider).functions.get_listings({ start: String(start), limit: 50 });
+    const { result } = await read('get_listings', { skip: String(p * 50), limit: 50 });
     const list = (result?.listings ?? []).map(normalizeListing);
-    for (const l of list) if ((!kind || l.kind === kind) && isOpen(l, now)) out.push(l);
-    if (list.length < 50) break;
-    start = list[list.length - 1].id - 1n;
-    if (start <= 0n) break;
+    for (const l of list) {
+      if ((!kind || l.kind === kind) && isOpen(l, now) && !seen.has(l.id)) out.push(l);
+      seen.add(l.id);
+    }
+    if (list.length < 50 || list[list.length - 1].created < oldest) break;
   }
+  return out;
+}
+
+/** The open messages that answer listing (or message) `id`, newest first (up to `pages` pages of 50). */
+export async function replies({ provider, address, id, now, pages = 4, read = reader(address, provider) }) {
+  const out = [];
+  const seen = new Set();
+  for (let p = 0; p < pages; p++) {
+    const { result } = await read('get_replies', { id: String(BigInt(id)), skip: String(p * 50), limit: 50 });
+    const list = (result?.listings ?? []).map(normalizeListing);
+    for (const l of list) {
+      if (isOpen(l, now) && !seen.has(l.id)) out.push(l);
+      seen.add(l.id);
+    }
+    if (list.length < 50) break;
+  }
+  return out;
+}
+
+/** My inbox: the open messages that answer any of my open listings or messages (`mine`, at most 10), keeping only
+ *  those `keep` accepts. */
+export async function inbox({ provider, address, mine, now, keep = () => true, read = reader(address, provider) }) {
+  const out = [];
+  for (const l of mine) for (const m of await replies({ id: l.id, now, read })) if (keep(m)) out.push(m);
   return out;
 }
 

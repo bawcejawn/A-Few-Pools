@@ -7,6 +7,8 @@
 //   straight from the lister to the fee wallet: this contract never holds or moves anyone else's tokens.
 // - The fee is stackable (Carl, 2026-12-08): a lister may pay more than the minimum (up to 1000 times it) to rank
 //   higher. The amount paid is kept on the listing (paid); pages show the highest paid first, equal ones oldest first.
+// - Paid listings (kinds 1 and 2) and messages are kept in separate lists: get_listings reads only paid listings and
+//   get_replies the messages that answer one listing, so free messages can never push paid listings out of view.
 // - kind 1 points to an escrow deal (escrow contract + deal number); kind 2 holds a cross-chain offer's terms.
 //   kind 3 is a FREE message to an open listing or message (ref_id): how the two sides of a cross-chain swap hand
 //   each other their swap links (a lock names its receiver, so a cross-chain offer can't be locked "for anyone").
@@ -25,6 +27,10 @@ const SETTINGS_SPACE_ID = 0; // fee settings, set once
 const NEXT_SPACE_ID = 1;     // the next listing number
 const LISTING_SPACE_ID = 2;  // id -> listing
 const LISTER_SPACE_ID = 3;   // lister -> open listing ids (at most MAX_OPEN)
+const PAID_COUNT_SPACE_ID = 4; // how many paid listings (kinds 1 and 2) were ever posted
+const PAID_SPACE_ID = 5;     // n (0 = the first paid listing) -> listing id
+const REPLY_COUNT_SPACE_ID = 6; // listing or message id -> how many messages answer it
+const REPLY_SPACE_ID = 7;    // listing id ++ n -> message id
 
 const ESCROW_DEAL: u32 = 1;
 const CROSS_CHAIN: u32 = 2;
@@ -43,6 +49,13 @@ function fail(msg: string): void {
 
 function isAddress(a: Uint8Array | null): bool {
   return a != null && a.length == 25 && a[0] == 0;
+}
+
+function pairKey(a: u64, b: u64): Uint8Array {
+  const k = new Uint8Array(16);
+  k.set(idKey(a), 0);
+  k.set(idKey(b), 8);
+  return k;
 }
 
 function idKey(id: u64): Uint8Array {
@@ -86,6 +99,38 @@ export class Offers {
     offers.id_list.decode,
     offers.id_list.encode,
     () => new offers.id_list()
+  );
+
+  paidCount: Storage.Obj<offers.uint64> = new Storage.Obj(
+    this.contractId,
+    PAID_COUNT_SPACE_ID,
+    offers.uint64.decode,
+    offers.uint64.encode,
+    () => new offers.uint64(0)
+  );
+
+  paidIds: Storage.Map<Uint8Array, offers.uint64> = new Storage.Map(
+    this.contractId,
+    PAID_SPACE_ID,
+    offers.uint64.decode,
+    offers.uint64.encode,
+    () => new offers.uint64(0)
+  );
+
+  replyCount: Storage.Map<Uint8Array, offers.uint64> = new Storage.Map(
+    this.contractId,
+    REPLY_COUNT_SPACE_ID,
+    offers.uint64.decode,
+    offers.uint64.encode,
+    () => new offers.uint64(0)
+  );
+
+  replyIds: Storage.Map<Uint8Array, offers.uint64> = new Storage.Map(
+    this.contractId,
+    REPLY_SPACE_ID,
+    offers.uint64.decode,
+    offers.uint64.encode,
+    () => new offers.uint64(0)
   );
 
   _now(): u64 {
@@ -205,6 +250,15 @@ export class Offers {
     this.listings.put(idKey(id), l);
     mine.ids.push(id);
     this.open.put(lister, mine);
+    if (args.kind == MESSAGE) {
+      const n = this.replyCount.get(idKey(refId))!.value;
+      this.replyIds.put(pairKey(refId, n), new offers.uint64(id));
+      this.replyCount.put(idKey(refId), new offers.uint64(n + 1));
+    } else {
+      const n = this.paidCount.get()!.value;
+      this.paidIds.put(idKey(n), new offers.uint64(id));
+      this.paidCount.put(new offers.uint64(n + 1));
+    }
     System.event("offers.listing_event", Protobuf.encode(l, offers.listing.encode), [lister, s.fee_to!]);
 
     // the fee, last (the token can't call back in: post refuses calls from contracts); messages are free
@@ -245,19 +299,36 @@ export class Offers {
   }
 
   /**
-   * Up to 50 listings, newest first, from `start` (0 = the newest). Includes cancelled and expired ones: the page
-   * shows only open ones.
+   * Up to 50 paid listings (kinds 1 and 2), newest first, skipping the `skip` newest. Includes cancelled and expired
+   * ones: the page shows only open ones. Messages are not here (get_replies).
    * @external
    * @readonly
    */
   get_listings(args: offers.list_arguments): offers.listings {
     if (args.limit > MAX_READ) fail("at most 50 at a time");
     const out = new offers.listings();
-    const last = this.next.get()!.value - 1;
-    let id = args.start == 0 || args.start > last ? last : args.start;
-    while (id > 0 && u32(out.listings.length) < args.limit) {
-      out.listings.push(this.listings.get(idKey(id))!);
-      id--;
+    const count = this.paidCount.get()!.value;
+    let left: u64 = count > args.skip ? count - args.skip : 0;
+    while (left > 0 && u32(out.listings.length) < args.limit) {
+      left--;
+      out.listings.push(this.listings.get(idKey(this.paidIds.get(idKey(left))!.value))!);
+    }
+    return out;
+  }
+
+  /**
+   * Up to 50 messages that answer listing (or message) `id`, newest first, skipping the `skip` newest.
+   * @external
+   * @readonly
+   */
+  get_replies(args: offers.replies_arguments): offers.listings {
+    if (args.limit > MAX_READ) fail("at most 50 at a time");
+    const out = new offers.listings();
+    const count = this.replyCount.get(idKey(args.id))!.value;
+    let left: u64 = count > args.skip ? count - args.skip : 0;
+    while (left > 0 && u32(out.listings.length) < args.limit) {
+      left--;
+      out.listings.push(this.listings.get(idKey(this.replyIds.get(pairKey(args.id, left))!.value))!);
     }
     return out;
   }

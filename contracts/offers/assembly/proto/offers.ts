@@ -422,9 +422,9 @@ export namespace offers {
   @unmanaged
   export class list_arguments {
     static encode(message: list_arguments, writer: Writer): void {
-      if (message.start != 0) {
+      if (message.skip != 0) {
         writer.uint32(8);
-        writer.uint64(message.start);
+        writer.uint64(message.skip);
       }
 
       if (message.limit != 0) {
@@ -441,7 +441,7 @@ export namespace offers {
         const tag = reader.uint32();
         switch (tag >>> 3) {
           case 1:
-            message.start = reader.uint64();
+            message.skip = reader.uint64();
             break;
 
           case 2:
@@ -457,11 +457,69 @@ export namespace offers {
       return message;
     }
 
-    start: u64;
+    skip: u64;
     limit: u32;
 
-    constructor(start: u64 = 0, limit: u32 = 0) {
-      this.start = start;
+    constructor(skip: u64 = 0, limit: u32 = 0) {
+      this.skip = skip;
+      this.limit = limit;
+    }
+  }
+
+  @unmanaged
+  export class replies_arguments {
+    static encode(message: replies_arguments, writer: Writer): void {
+      if (message.id != 0) {
+        writer.uint32(8);
+        writer.uint64(message.id);
+      }
+
+      if (message.skip != 0) {
+        writer.uint32(16);
+        writer.uint64(message.skip);
+      }
+
+      if (message.limit != 0) {
+        writer.uint32(24);
+        writer.uint32(message.limit);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): replies_arguments {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new replies_arguments();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.id = reader.uint64();
+            break;
+
+          case 2:
+            message.skip = reader.uint64();
+            break;
+
+          case 3:
+            message.limit = reader.uint32();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    id: u64;
+    skip: u64;
+    limit: u32;
+
+    constructor(id: u64 = 0, skip: u64 = 0, limit: u32 = 0) {
+      this.id = id;
+      this.skip = skip;
       this.limit = limit;
     }
   }

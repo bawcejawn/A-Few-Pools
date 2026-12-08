@@ -210,6 +210,48 @@ test('board: the typed listing fee and the board order (highest paid first, equa
   assert.strictEqual(b.normalizeListing({}).paid, 0n);
 });
 
+test('board: reading pages stops past 30 days or on a short page, never lists twice; replies and the inbox', async () => {
+  const b = await imp('js/p2p-board.js');
+  const DAY = 86_400_000;
+  const now = 100 * DAY;
+  // paid listings 120..1, one every half day back from now, each lasting 30 days
+  const L = (id) => { const created = now - (120 - id) * DAY / 2; return { id: String(id), kind: id % 2 ? 2 : 1, created: String(created), expires: String(created + 30 * DAY) }; };
+  const calls = [];
+  const pageRead = async (method, args) => {
+    calls.push([method, args]);
+    const skip = Number(args.skip);
+    const ids = [];
+    for (let i = 120 - skip; i > 120 - skip - 50 && i > 0; i--) ids.push(i);
+    return { result: { listings: ids.map(L) } };
+  };
+  const open = await b.openListings({ now, read: pageRead });
+  assert.deepStrictEqual(calls.map((c) => c[1].skip), ['0', '50'], 'page 2 goes back past 30 days: stop');
+  assert.strictEqual(open.length, 60);
+  assert.ok(open.every((l) => b.isOpen(l, now)));
+  calls.length = 0;
+  const short = await b.openListings({ now, read: async (m, a) => { calls.push(a); return { result: { listings: [L(120), L(119)] } }; } });
+  assert.strictEqual(calls.length, 1, 'a short page is the last');
+  assert.strictEqual(short.length, 2);
+  let n = 0;
+  const shifted = await b.openListings({ now, read: async () => ({ result: { listings: (n++ === 0 ? Array.from({ length: 50 }, (_, i) => 120 - i) : Array.from({ length: 10 }, (_, i) => 71 - i)).map(L) } }) });
+  assert.strictEqual(new Set(shifted.map((l) => l.id)).size, shifted.length, 'a shifted page shows nothing twice');
+  assert.strictEqual(shifted.length, 59, '120..71, then 71 again (dropped) down to 62');
+  assert.strictEqual((await b.openListings({ now, kind: 1, read: pageRead })).every((l) => l.kind === 1), true);
+  // replies: only open ones; the inbox asks get_replies for each of my listings AND messages
+  const msgs = { 5: [{ id: '30', kind: 3, note: 'offer', expires: String(now + DAY) }, { id: '29', kind: 3, note: 'old', expires: String(now - 1) }, { id: '28', kind: 3, note: 'gone', expires: String(now + DAY), cancelled: true }],
+    9: [{ id: '31', kind: 3, note: 'reply', expires: String(now + DAY) }] };
+  const asked = [];
+  const rread = async (method, args) => { asked.push([method, args.id]); return { result: { listings: msgs[args.id] ?? [] } }; };
+  assert.deepStrictEqual((await b.replies({ id: 5n, now, read: rread })).map((m) => m.note), ['offer']);
+  asked.length = 0;
+  const mine = [{ id: 5n, kind: 2 }, { id: 9n, kind: 3 }];
+  const box = await b.inbox({ mine, now, read: rread });
+  assert.deepStrictEqual(asked, [['get_replies', '5'], ['get_replies', '9']], 'one read per listing or message of mine');
+  assert.deepStrictEqual(box.map((m) => m.note), ['offer', 'reply']);
+  assert.deepStrictEqual((await b.inbox({ mine, now, read: rread, keep: (m) => m.note === 'reply' })).map((m) => m.note), ['reply']);
+  assert.match(read('js/xchain-page.js'), /readInbox\(\{ provider: boardProvider\(\), address, mine, now, keep: \(m\) => LINK_NOTE\.test\(m\.note\) \}\)/);
+});
+
 test('board: the approve before a post is for exactly what the board will take', async () => {
   const b = await imp('js/p2p-board.js');
   const MIN = 100000000n;

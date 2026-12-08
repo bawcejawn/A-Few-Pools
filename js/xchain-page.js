@@ -24,7 +24,7 @@ import {
   makerDeadlineFrom, newSecret, planActions, sameTerms, secretFromTakerLock, secretMayBePublic, takerDeadline, timeLeft,
 } from '../kt/tools/cross-chain-swap/src/swap.js';
 import { claimFees, evmFeeWallet, evmLockFee, feeWallet, feeWords } from './p2p-fee.js';
-import { KIND, boardAddress, feeOperation, myListings, openListings, parseListingFee, postArgs, rankListings, readBoard, readFeePrices, sendBoardAction } from './p2p-board.js';
+import { KIND, boardAddress, feeOperation, inbox as readInbox, myListings, openListings, parseListingFee, postArgs, rankListings, readBoard, readFeePrices, sendBoardAction } from './p2p-board.js';
 
 // Terms of Use (js/terms-gate.js, same as the Pools page): agree on every wallet connect, and before a send if this
 // browser has not agreed to the current version yet. A missing gate counts as "not agreed".
@@ -1115,8 +1115,8 @@ $('board-mine').addEventListener('click', async () => {
     const me = koinosWallet();
     const now = await chainNow(boardProvider());
     const mine = await myListings({ provider: boardProvider(), address, lister: me });
-    const ids = new Set(mine.map((l) => String(l.id)));
-    const inbox = (await openListings({ provider: boardProvider(), address, kind: KIND.message, now })).filter((m) => ids.has(String(m.refId)) && LINK_NOTE.test(m.note));
+    // the messages that answer each of my open listings and messages (read per listing: at most 10)
+    const inbox = await readInbox({ provider: boardProvider(), address, mine, now, keep: (m) => LINK_NOTE.test(m.note) });
     const out = [];
     for (const l of mine.filter((x) => x.kind === KIND.crossChain)) {
       const c = await listingCard(l, now, true).catch(() => null);

@@ -287,19 +287,57 @@ describe("offer board", () => {
     expect(MockVM.getCallContractArguments().length).toBe(before, "no refund call");
   });
 
-  it("reads newest first, in pages of at most 50", () => {
+  it("reads paid listings newest first, skipping, in pages of at most 50", () => {
     B = fresh();
     for (let i: u64 = 1; i <= 7; i++) post(B!, deal((i & 1) == 0 ? ANN : CAT, i));
     let r = B!.get_listings(new offers.list_arguments(0, 3)).listings;
     expect(r.length).toBe(3);
     expect(r[0].id).toBe(7);
     expect(r[2].id).toBe(5);
-    r = B!.get_listings(new offers.list_arguments(4, 50)).listings;
-    expect(r.length).toBe(4);
+    r = B!.get_listings(new offers.list_arguments(3, 50)).listings;
+    expect(r.length).toBe(4, "skip 3: the 4 oldest");
+    expect(r[0].id).toBe(4);
     expect(r[3].id).toBe(1);
-    r = B!.get_listings(new offers.list_arguments(99, 2)).listings;
-    expect(r[0].id).toBe(7, "a start past the end means the newest");
+    expect(B!.get_listings(new offers.list_arguments(7, 5)).listings.length).toBe(0, "skip to the end");
+    expect(B!.get_listings(new offers.list_arguments(99, 5)).listings.length).toBe(0, "skip past the end");
+    expect(B!.get_listings(new offers.list_arguments(0, 0)).listings.length).toBe(0, "limit 0");
     expect(() => { B!.get_listings(new offers.list_arguments(0, 51)); }).toThrow("51");
+  });
+
+  it("free messages never push paid listings out of view; replies are read per listing", () => {
+    B = fresh();
+    post(B!, xchain(ANN, "paid and old"));
+    for (let i = 0; i < 60; i++) {
+      const who = i % 2 == 0 ? BOB : CAT;
+      auth(who);
+      const m = B!.post(new offers.post_arguments(who, 3, new Uint8Array(0), 1, "m" + i.toString(), 1));
+      MockVM.commitTransaction();
+      auth(who);
+      B!.cancel(new offers.id_arguments(m.id)); // keep under the 10-open limit
+      MockVM.commitTransaction();
+    }
+    const r = B!.get_listings(new offers.list_arguments(0, 50)).listings;
+    expect(r.length).toBe(1, "only the paid listing");
+    expect(r[0].id).toBe(1);
+    const rep = B!.get_replies(new offers.replies_arguments(1, 0, 50)).listings;
+    expect(rep.length).toBe(50);
+    expect(rep[0].note!).toBe("m59", "newest first");
+    const rest = B!.get_replies(new offers.replies_arguments(1, 50, 50)).listings;
+    expect(rest.length).toBe(10);
+    expect(rest[9].note!).toBe("m0");
+    expect(B!.get_replies(new offers.replies_arguments(2, 0, 50)).listings.length).toBe(0, "a message with no replies");
+    // a reply to a message (the lister answers a taker's offer link) is read from that message's own list
+    auth(BOB);
+    const offer = B!.post(new offers.post_arguments(BOB, 3, new Uint8Array(0), 1, "offer link", 2));
+    MockVM.commitTransaction();
+    auth(ANN);
+    B!.post(new offers.post_arguments(ANN, 3, new Uint8Array(0), offer.id, "reply link", 2));
+    MockVM.commitTransaction();
+    const back = B!.get_replies(new offers.replies_arguments(offer.id, 0, 50)).listings;
+    expect(back.length).toBe(1);
+    expect(back[0].note!).toBe("reply link");
+    expect(B!.get_listings(new offers.list_arguments(0, 50)).listings.length).toBe(1, "still only the paid listing");
+    expect(() => { B!.get_replies(new offers.replies_arguments(1, 0, 51)); }).toThrow("51");
   });
 
   it("nobody can act as the board or upload new code", () => {

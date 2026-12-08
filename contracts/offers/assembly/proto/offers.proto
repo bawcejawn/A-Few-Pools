@@ -53,10 +53,17 @@ message id_arguments {
   uint64 id = 1 [jstype = JS_STRING];
 }
 
-// start 0 = from the newest; otherwise listings with this id and older, newest first
+// paid listings (kinds 1 and 2) newest first, skipping the `skip` newest
 message list_arguments {
-  uint64 start = 1 [jstype = JS_STRING];
+  uint64 skip = 1 [jstype = JS_STRING];
   uint32 limit = 2;
+}
+
+// the messages that answer listing (or message) `id`, newest first, skipping the `skip` newest
+message replies_arguments {
+  uint64 id = 1 [jstype = JS_STRING];
+  uint64 skip = 2 [jstype = JS_STRING];
+  uint32 limit = 3;
 }
 
 message lister_arguments {
