@@ -25,7 +25,7 @@ function readLedger() {
 }
 
 function stats(rows) {
-  const s = { loops: 0, koin: 0, other: {}, otherKoin: {}, viaOwn: 0, refused: 0, buys: 0, koinIn: 0, vhpOut: 0, extraVhp: 0, claims: 0, claimUsd: 0, reinvests: 0, mana: 0, byEdge: {} };
+  const s = { loops: 0, koin: 0, other: {}, otherKoin: {}, viaOwn: 0, refused: 0, groupsRefused: 0, buys: 0, koinIn: 0, vhpOut: 0, extraVhp: 0, claims: 0, claimUsd: 0, reinvests: 0, mana: 0, byEdge: {} };
   for (const r of rows) {
     if (r.kind === 'loop') {
       s.loops++;
@@ -34,6 +34,7 @@ function stats(rows) {
       if ((r.venues || []).includes('own')) s.viaOwn++;
       s.mana += +r.manaUsed || 0;
     } else if (r.kind === 'loop-refused') s.refused++;
+    else if (r.kind === 'loop-batch-refused') s.groupsRefused++;
     else if (r.kind === 'vhp-buy') { const k = edgeBucket(r.edgePct); const e = s.byEdge[k] || (s.byEdge[k] = { buys: 0, koinIn: 0, extraVhp: 0 }); e.buys++; e.koinIn += +r.koinIn || 0; e.extraVhp += +r.extraVhp || 0; s.buys++; s.koinIn += +r.koinIn || 0; s.vhpOut += +r.vhpOut || 0; s.extraVhp += +r.extraVhp || 0; s.mana += +r.manaUsed || 0; }
     else if (r.kind === 'fee-claim') { s.claims++; s.claimUsd += +r.usd || 0; }
     else if (r.kind === 'compound') s.reinvests++;
@@ -54,7 +55,7 @@ function edgeLines(s) {
 
 function block(title, s) {
   const out = [`  ${title}`];
-  out.push(`    Loops done        ${s.loops}${s.viaOwn ? `  (${s.viaOwn} through your pools)` : ''}${s.refused ? `   refused: ${s.refused}` : ''}`);
+  out.push(`    Loops done        ${s.loops}${s.viaOwn ? `  (${s.viaOwn} through your pools)` : ''}${s.refused ? `   refused: ${s.refused}` : ''}${s.groupsRefused ? `   groups refused (resent one by one): ${s.groupsRefused}` : ''}`);
   out.push(`    KOIN profit       +${n(s.koin)} KOIN`);
   for (const [t, v] of Object.entries(s.other)) out.push(`    ${(name(t) + ' profit').padEnd(18)}+${n(v)} ${name(t)}${s.otherKoin[t] ? `  (≈ ${n(s.otherKoin[t], 6)} KOIN)` : ''}`);
   if (s.buys) out.push(`    VHP buys          ${s.buys}: ${n(s.koinIn, 2)} KOIN -> ${n(s.vhpOut, 2)} VHP (+${n(s.extraVhp)} VHP over 1:1 burn)`);
