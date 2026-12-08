@@ -397,5 +397,10 @@ test('kt/ fee-contract support: lock carries the fee, 1.1M claim gas, both Locke
   assert.strictEqual(e.buildEvmClaim(C, 1, 'aa'.repeat(32), { chainId: 42161 }, { fee: true }).gas, '0x7a1200', 'Arbitrum keeps its larger limit');
   assert.strictEqual(e.lockIdFromReceipt({ logs: [{ address: C, topics: [e.LOCKED_FEE_TOPIC, `0x${'7'.padStart(64, '0')}`] }] }, C), 7n);
   const claim = read('kt/tools/cross-chain-swap/src/claim.js');
-  assert.match(claim, /const net = lock\.amount - \(lock\.fee \?\? 0n\);/, 'the receiver is checked for what it really gets');
+  assert.match(claim, /const net = lock\.amount - \(lock\.fee \?\? 0n\);/, 'the receiver is checked for what it really gets');  // a fee lock on a mainnet is refused by the library too while the mainnet switch is off (review of Koinos Tools #158)
+  const asked = [];
+  const wallet = { request: async ({ method }) => { asked.push(method); throw new Error('the wallet must not be asked'); } };
+  await assert.rejects(e.sendEvmTx({ wallet, url: 'http://x', chain: { network: 'mainnet', chainId: 8453, label: 'Base', key: 'base' }, from: R, tx: t }), /switched off/);
+  assert.deepEqual(asked, []);
+  assert.ok(!fs.existsSync(path.join(ROOT, 'kt/tools/cross-chain-swap/src/evm.js.orig')), 'no stray patch leftovers in kt/');
 });

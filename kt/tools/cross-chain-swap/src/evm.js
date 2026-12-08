@@ -316,7 +316,7 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
  */
 export async function sendEvmTx({ wallet, url, chain, from, tx, waitMs = 180_000, sleep = pause, onStep = () => {} }) {
   // a new lock (and the approval before it) on a mainnet only while the mainnet switch is on
-  if ([SEL.lock, SEL.approve].includes(String(tx?.data).slice(0, 10).toLowerCase())) assertCanLock(chain);
+  if ([SEL.lock, SEL.lockFee, SEL.approve].includes(String(tx?.data).slice(0, 10).toLowerCase())) assertCanLock(chain);
   await readyWallet({ wallet, url, chain, from, onStep });
   onStep('sign');
   const hash = await wallet.request({ method: 'eth_sendTransaction', params: [{ from, to: tx.to, data: tx.data, value: tx.value, ...(tx.gas ? { gas: tx.gas } : {}), chainId: hexChain(chain) }] });
