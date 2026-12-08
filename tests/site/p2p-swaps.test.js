@@ -332,6 +332,16 @@ test('escrow page: one wallet button (the top one), connects in place, never the
   assert.match(js, /if \(w === DEPLOYMENTS\.mainnet\) throw new Error\('That is the escrow\\'s own account/);
   assert.match(js, /localStorage\.getItem\('kc-wallet'\)/);
   const nav = read('js/site-nav.js');
-  assert.match(nav, /typeof window\.AFP_CONNECT === 'function' && !homeHere && !vhpHere && \(key === 'wConnect' \|\| key === 'wAdd'\)/);
+  assert.match(nav, /typeof window\.AFP_CONNECT === 'function' && !homeHere && !vhpHere && \['wConnect', 'wAdd', 'mm', 'mmOff'\]\.includes\(key\)/);
 });
 
+
+test('cross-chain page: the top wallet button connects Kondor and MetaMask in place; no own connect buttons', () => {
+  const html = read('cross-chain.html');
+  assert.doesNotMatch(html, /id="connect-kondor"|id="connect-evm"|id="koinos-wallet"/);
+  const js = read('js/xchain-page.js');
+  assert.match(js, /window\.AFP_CONNECT = async \(kind\) =>/);
+  assert.match(js, /if \(kind === 'mm'\) await connectEvm\(\)/);
+  assert.match(js, /new CustomEvent\('afp:eth', \{ detail: \{ address: state\.evm \} \}\)/, 'the top button shows the MetaMask account');
+  assert.doesNotMatch(js, /koinos-wallet/);
+});

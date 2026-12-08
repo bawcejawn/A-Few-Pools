@@ -150,7 +150,7 @@ html[lang=es] .siteNav .links a{padding:6px 6px}
       // "Add another account" asks the wallet again (the page's Accounts button). Pages without a wallet box send you to
       // the Pools page, which restores the account you were using and asks there.
       // Pages that connect in place (window.AFP_CONNECT, e.g. the Escrow swap): Kondor and "Add another account" stay here
-      if (typeof window.AFP_CONNECT === 'function' && !homeHere && !vhpHere && (key === 'wConnect' || key === 'wAdd')) return window.AFP_CONNECT(key === 'wAdd' ? 'add' : 'kondor');
+      if (typeof window.AFP_CONNECT === 'function' && !homeHere && !vhpHere && ['wConnect', 'wAdd', 'mm', 'mmOff'].includes(key)) return window.AFP_CONNECT({ wConnect: 'kondor', wAdd: 'add', mm: 'mm', mmOff: 'mm-off' }[key]);
       if (key === 'wAdd') { const sw = (homeHere || vhpHere) && document.getElementById('wSwitch'); if (sw) return sw.click(); location.href = './?connect=add'; return; }
       if (homeHere) {
         if (key === 'mm') return window.dispatchEvent(new CustomEvent('afp:metamask'));
@@ -231,7 +231,7 @@ html[lang=es] .siteNav .links a{padding:6px 6px}
       m.querySelector('[data-k=wConnectKV]').hidden = !!KA;
       m.querySelector('[data-k=wDisconnect]').hidden = !KA;
       m.querySelector('[data-k=mm]').hidden = !!EA;
-      m.querySelector('[data-k=mmOff]').hidden = !EA || !homeHere;
+      m.querySelector('[data-k=mmOff]').hidden = !EA || !(homeHere || typeof window.AFP_CONNECT === 'function');
     }
     paintW();
   }
