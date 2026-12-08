@@ -146,6 +146,8 @@
           <label class="sr-only" for="deal-filter">Filter by token</label>
           <input id="deal-filter" type="search" placeholder="Filter: a token symbol or address, e.g. KOIN" autocomplete="off" spellcheck="false" maxlength="60">
           <label class="check-inline"><input id="only-open" type="checkbox" checked> Only open deals</label>
+          <label class="sr-only" for="board-sort">Order of listed offers</label>
+          <select id="board-sort"><option value="paid" selected>Listed offers: highest listing fee first</option><option value="new">Listed offers: newest first</option></select>
         </div>
         <div class="row">
           <label class="sr-only" for="deal-id">Deal number</label>
@@ -262,7 +264,7 @@
 <script src="js/koinprice.js?v=202612051546"></script>
 <script src="js/offersabi.js?v=202612081533"></script>
 <script type="module" src="kt/copy.js?v=202612060700"></script>
-<script type="module" src="js/escrow-page.js?v=202612081533"></script>
+<script type="module" src="js/escrow-page.js?v=202612081542"></script>
 <script type="module" src="js/escrow-evm.js?v=202612081500"></script>
 </body>
 </html>

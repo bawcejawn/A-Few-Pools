@@ -680,7 +680,8 @@ $('listed-deals').addEventListener('click', () => run(async () => {
   const net = pickNetwork();
   const escrow = escrowAddress();
   await verifiedEscrow(net, escrow);
-  const list = await loadListings(net, escrow);
+  const ranked = await loadListings(net, escrow); // highest listing fee first, equal ones oldest first
+  const list = $('board-sort').value === 'new' ? [...ranked].sort((a, b) => (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)) : ranked;
   const deals = [];
   for (const l of list.slice(0, 30)) {
     const d = await readDeal({ provider: provider(net), address: escrow, id: l.refId });
@@ -721,7 +722,8 @@ $('get-token').addEventListener('change', () => showToken('get-token', 'get-toke
 $('fingerprint').textContent = TEMPLATE_SHA256;
 $('board-fee').textContent = boardAddress() ? 'At least 1 vUSDT, paid to A Few Pools in the same step. Pay more to show higher; equal fees show oldest first.' : '';
 $('list-fee').addEventListener('input', () => { state.armed = null; });
-for (const id of ['list-row', 'listed-deals', 'my-listings']) $(id).hidden = !boardAddress(); // the offer board parts show once it is live
+for (const id of ['list-row', 'listed-deals', 'my-listings', 'board-sort']) $(id).hidden = !boardAddress();
+$('board-sort').addEventListener('change', () => { if (!state.busy && boardAddress()) $('listed-deals').click(); }); // the offer board parts show once it is live
 
 // Tabs: Browse deals | Make a deal.
 function showTab(name) {

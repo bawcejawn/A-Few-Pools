@@ -83,6 +83,12 @@
       <button type="button" id="board-load">Listed offers</button>
       <button type="button" id="board-mine" class="secondary">My board</button>
     </div>
+    <div class="row" id="board-tools" hidden>
+      <label class="sr-only" for="board-filter">Filter by coin</label>
+      <input id="board-filter" type="search" placeholder="Filter by coin, e.g. KOIN or USDC" autocomplete="off" spellcheck="false" maxlength="40">
+      <label class="sr-only" for="board-sort">Order</label>
+      <select id="board-sort"><option value="paid" selected>Highest listing fee first</option><option value="new">Newest first</option></select>
+    </div>
     <p id="board-status" class="result" role="status" aria-live="polite"></p>
     <div id="board-list" class="deal-list"></div>
     <details id="list-box" hidden>
@@ -238,6 +244,6 @@
 <script src="js/koinprice.js?v=202612051546"></script>
 <script src="js/offersabi.js?v=202612081533"></script>
 <script type="module" src="kt/copy.js?v=202612060700"></script>
-<script type="module" src="js/xchain-page.js?v=202612081537"></script>
+<script type="module" src="js/xchain-page.js?v=202612081542"></script>
 </body>
 </html>
