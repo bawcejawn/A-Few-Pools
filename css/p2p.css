@@ -52,3 +52,6 @@
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .p2p .listing{border:1px solid var(--line);border-radius:10px;padding:10px 14px;background:#12151b;margin:0 0 10px}
 @media (max-width:600px){.swap-row input:first-of-type{max-width:none}.p2p button{width:100%}.p2p .row button{width:auto;flex:1}}
+#evm-card .where,#evm-card .who,#evm-card .hint,#evm-card .result,#evm-card .deal p,#evm-card .review p{overflow-wrap:anywhere}
+.net-tabs{flex-wrap:nowrap}
+#evm-card .row{flex-wrap:wrap}
