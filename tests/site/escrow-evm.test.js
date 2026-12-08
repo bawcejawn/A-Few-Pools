@@ -59,7 +59,7 @@ test('mainnet switch: a chain is live only with a listed escrow AND its fee wall
   assert.strictEqual(escrowFor('evm-84532', { escrowEvm: {} }, ESC), ESC, 'test network: the typed one');
   assert.strictEqual(chainProblem('evm-84532', {}), '');
   const cfg = read('js/pools-config.js');
-  assert.match(cfg, /escrowEvm: \{\}/, 'no EVM escrow is live until Carl puts one on a chain and a PR lists it');
+  assert.match(cfg, /escrowEvm: \{ 'evm-8453': '0x[0-9a-fA-F]{40}' \}/, 'an EVM escrow is live only once Carl put it on a chain and a PR lists it (Base, 2026-12-08)');
 });
 
 test('token list: known tokens only (no rebasing or fee tokens), valid addresses, amounts without a 64-bit cap', async () => {
@@ -137,7 +137,7 @@ test('kt sendWalletTx: swap locks (with or without fee) need the mainnet switch;
   }
 });
 
-test('the EVM fee wallet is Carl\'s one MetaMask address on every EVM mainnet, and nothing is switched on by it', () => {
+test('the EVM fee wallet is Carl\'s one MetaMask address on every EVM mainnet, and switches nothing on by itself', () => {
   globalThis.window = globalThis;
   delete globalThis.POOLS_CONFIG;
   vm.runInThisContext(read('js/pools-config.js'));
@@ -147,5 +147,87 @@ test('the EVM fee wallet is Carl\'s one MetaMask address on every EVM mainnet, a
   for (const v of Object.values(c.crossChain.feeTo)) assert.strictEqual(v, W);
   assert.strictEqual(c.crossChain.mainnet, false);
   assert.deepStrictEqual(c.crossChain.deployments, {});
-  assert.deepStrictEqual(c.escrowEvm, {});
+  assert.deepStrictEqual(Object.keys(c.escrowEvm), ['evm-8453'], 'only Base, the chain Carl put the escrow on');
+});
+
+test('site config: the escrow is live on Base only, at the address Carl put it, paying the EVM fee wallet', () => {
+  const ctx = { window: {} };
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'js', 'pools-config.js'), 'utf8'), ctx);
+  const c = ctx.window.POOLS_CONFIG;
+  // checked 2026-12-08 on basescan: creation tx 0xf6aacdc6…f059 succeeded, runtime code starts and ends as
+  // build/EscrowFee.json (afp-escrow-fee/1), constructor argument = the fee wallet below
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(c.escrowEvm)), { 'evm-8453': '0xeE974e00E1bc9cF38bB6315c801076a9183e08a7' });
+  assert.strictEqual(c.crossChain.feeTo['evm-8453'], '0x4E898B4dBBB48360a1A9fFa3Eb9d9f167F891BfF');
+});
+
+test('the page refuses an escrow whose code or fee wallet is not ours (checkEvmEscrow with a stand-in node)', async () => {
+  const { checkEvmEscrow } = await imp('kt/tools/escrow/src/evm-escrow.js');
+  const runtime = JSON.parse(read('kt/tools/escrow/evm/EscrowFee.json')).runtime;
+  const W = '0x4E898B4dBBB48360a1A9fFa3Eb9d9f167F891BfF';
+  const node = (code, feeTo) => async (url, opts) => {
+    const b = JSON.parse(opts.body);
+    const result = b.method === 'eth_getCode' ? code : `0x${feeTo.slice(2).toLowerCase().padStart(64, '0')}`;
+    return { ok: true, json: async () => ({ jsonrpc: '2.0', id: b.id, result }) };
+  };
+  const E = '0xeE974e00E1bc9cF38bB6315c801076a9183e08a7';
+  assert.strictEqual((await checkEvmEscrow('http://x', E, { feeTo: W }, { fetchFn: node(runtime, W) })).ok, true);
+  assert.strictEqual((await checkEvmEscrow('http://x', E, { feeTo: W }, { fetchFn: node('0x', W) })).ok, false, 'no code');
+  assert.strictEqual((await checkEvmEscrow('http://x', E, { feeTo: W }, { fetchFn: node(`${runtime}00`, W) })).ok, false, 'other code');
+  assert.strictEqual((await checkEvmEscrow('http://x', E, { feeTo: W }, { fetchFn: node(runtime, '0x1111111111111111111111111111111111111111') })).ok, false, 'another fee wallet');
+});
+
+test('custom tokens: kept per chain in this browser only, checked on load, at most 20, never priced, a tick every time', async () => {
+  const { customTokens, saveCustomToken } = await imp('js/escrow-evm.js');
+  const mem = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), m }; };
+  const s = mem();
+  const PEPE = '0x6982508145454Ce325dDbE47a25d4ec3d2311933';
+  saveCustomToken('evm-1', { sym: 'PEPE', address: PEPE, decimals: 18 }, s);
+  assert.deepStrictEqual(customTokens('evm-1', s), [{ sym: 'PEPE', address: PEPE, decimals: 18 }]);
+  assert.deepStrictEqual(customTokens('evm-8453', s), [], 'per chain');
+  saveCustomToken('evm-1', { sym: 'PEPE', address: PEPE.toLowerCase(), decimals: 18 }, s);
+  assert.strictEqual(customTokens('evm-1', s).length, 1, 'the same address once');
+  for (let i = 0; i < 19; i++) saveCustomToken('evm-1', { sym: `T${i}`, address: `0x${(i + 1).toString(16).padStart(40, '0')}`, decimals: 6 }, s);
+  assert.throws(() => saveCustomToken('evm-1', { sym: 'X', address: `0x${'ab'.repeat(20)}`, decimals: 6 }, s), /At most 20/);
+  // whatever is stored is checked again on load: bad entries are dropped
+  const bad = mem();
+  bad.setItem('afp-evm-custom-tokens', JSON.stringify({ 'evm-1': [
+    { sym: 'OK', address: PEPE, decimals: 18 },
+    { sym: 'x'.repeat(13), address: PEPE, decimals: 6 },
+    { sym: 'ETH', address: '0x0000000000000000000000000000000000000000', decimals: 18 },
+    { sym: 'D', address: PEPE, decimals: 99 },
+    { sym: 'A', address: 'not an address', decimals: 6 },
+    { sym: 'Ü', address: PEPE, decimals: 6 },
+  ] }));
+  assert.deepStrictEqual(customTokens('evm-1', bad).map((t) => t.sym), ['OK']);
+  bad.setItem('afp-evm-custom-tokens', '{not json');
+  assert.deepStrictEqual(customTokens('evm-1', bad), []);
+  const src = read('js/escrow-evm.js');
+  assert.match(src, /const priced = \(t\) => \(t\.custom \? '' : t\.sym\);/, 'a custom token is never priced, even if it calls itself USDC');
+  assert.match(src, /if \(\(f\.give\.custom \|\| f\.get\.custom\) && !\$\('evm-make-custom-ok'\)\?\.checked\) throw/);
+  assert.match(src, /if \(tick && !tick\.checked\) throw new Error\('Tick the box about the custom token first/);
+  assert.match(read('escrow.html'), /id="evm-custom-addr"[\s\S]*id="evm-custom-add"/);
+  assert.match(read('escrow.html'), /fake "USDC"/);
+});
+
+test('custom tokens: never priced (a fake USDC pays no fee), never change a listed token, always shown with their address', async () => {
+  const { escrowEvmFees } = await imp('js/p2p-fee.js');
+  const { mergeTokens, customTokens } = await imp('js/escrow-evm.js');
+  const usdc = (n) => ({ amount: BigInt(n) * 1_000_000n, sym: 'USDC', decimals: 6 });
+  const fake = (n) => ({ amount: BigInt(n) * 1_000_000n, sym: '', decimals: 6 }); // how the page passes a custom side
+  const f = escrowEvmFees({ network: 'mainnet', want: fake(1000), sell: usdc(1000) }, { ethUsd: 3000 });
+  assert.strictEqual(f.payFee, 0n, 'the custom side pays nothing');
+  assert.strictEqual(f.getFee, 1_500_000n, 'the real USDC side pays 0.15%');
+  const LISTED = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
+  const merged = mergeTokens([{ sym: 'USDC', address: LISTED, decimals: 6 }], [{ sym: 'USDC', address: LISTED.toLowerCase(), decimals: 18 }, { sym: 'USDC', address: '0x' + '12'.repeat(20), decimals: 6 }]);
+  assert.deepStrictEqual(merged[0], { sym: 'USDC', address: LISTED, decimals: 6 }, 'a custom entry never changes the listed one');
+  assert.strictEqual(merged.length, 2);
+  assert.strictEqual(merged[1].custom, true);
+  const mem = new Map();
+  const store = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v) };
+  store.setItem('afp-evm-custom-tokens', JSON.stringify({ 'evm-1': [{ sym: '   ', address: '0x' + '34'.repeat(20), decimals: 6 }, { sym: 'USDC ', address: '0x' + '35'.repeat(20), decimals: 6 }, { sym: 'A B', address: '0x' + '36'.repeat(20), decimals: 6 }] }));
+  assert.deepStrictEqual(customTokens('evm-1', store).map((x) => x.sym), ['A B'], 'blank names and trailing spaces are refused');
+  const src = read('js/escrow-evm.js');
+  assert.match(src, /const label = \(t\) => \(t\.custom \? `\$\{t\.sym\} \(custom \$\{short\(t\.address\)\}\)` : t\.sym\);/);
+  assert.match(src, /const fmt = [^\n]*label\(t\)/, 'amounts on cards and reviews name a custom token with its address');
+  assert.match(src, /I checked it: add it as a custom token/, 'a deal card shows the token first, adds it only on a second press');
 });

@@ -13,6 +13,7 @@ import {
 } from '../kt/tools/escrow/src/evm-escrow.js';
 import { escrowEvmFees, evmFeeWallet } from './p2p-fee.js';
 import { readFeePrices } from './p2p-board.js';
+import { rateFromText, rateLine } from './rate.js';
 import { TimeoutProvider } from '../kt/tools/koilib-fixes/src/index.js';
 
 const $ = (id) => document.getElementById(id);
@@ -102,11 +103,59 @@ function tokensFor(key) {
       if (/^0x[0-9a-fA-F]{40}$/.test(address) && /^[A-Za-z0-9]{1,10}$/.test(sym || '') && /^\d{1,2}$/.test(dec || '')) list.push({ sym, address, decimals: Number(dec) });
     }
   }
-  return list;
+  return mergeTokens(list, customTokens(key));
+}
+
+/** The listed tokens, then the custom ones whose address is not listed (a custom entry never changes a listed one). */
+export function mergeTokens(listed, custom) {
+  const out = listed.slice();
+  for (const t of custom) if (!out.some((x) => sameAddress(x.address, t.address))) out.push({ ...t, custom: true });
+  return out;
+}
+
+// ---------- custom tokens (Carl, 2026-12-08: main tokens per chain, plus tokens people add themselves) ----------
+// Kept in this browser only (public token addresses, nothing private), at most 20 per chain. Each one is read from the
+// chain when added (symbol, decimals) and again before every deal that uses it (checkToken).
+const CUSTOM_KEY = 'afp-evm-custom-tokens';
+const MAX_CUSTOM = 20;
+export function customTokens(key, store = globalThis.localStorage) {
+  try {
+    const all = JSON.parse(store?.getItem(CUSTOM_KEY) || '{}');
+    const list = Array.isArray(all?.[key]) ? all[key] : [];
+    return list.filter((t) => /^0x[0-9a-fA-F]{40}$/.test(String(t?.address)) && !sameAddress(t.address, NATIVE) && Number.isInteger(t?.decimals) && t.decimals >= 0 && t.decimals <= 36 && /^[\x21-\x7e]([\x20-\x7e]{0,10}[\x21-\x7e])?$/.test(String(t?.sym)))
+      .slice(0, MAX_CUSTOM).map((t) => ({ sym: t.sym, address: t.address, decimals: t.decimals }));
+  } catch {
+    return [];
+  }
+}
+export function saveCustomToken(key, token, store = globalThis.localStorage) {
+  let all = {};
+  try { all = JSON.parse(store?.getItem(CUSTOM_KEY) || '{}') || {}; } catch { all = {}; }
+  if (typeof all !== 'object' || Array.isArray(all)) all = {};
+  const list = customTokens(key, store).filter((t) => !sameAddress(t.address, token.address));
+  if (list.length >= MAX_CUSTOM) throw new Error(`At most ${MAX_CUSTOM} custom tokens per chain.`);
+  list.push({ sym: token.sym, address: token.address, decimals: token.decimals });
+  all[key] = list;
+  store?.setItem(CUSTOM_KEY, JSON.stringify(all));
+}
+async function addCustomToken(text) {
+  if (!state.chain) throw new Error('Pick a chain first.');
+  const address = checkEvmAddress(String(text || '').trim(), 'token address');
+  if (sameAddress(address, NATIVE)) throw new Error('That is the chain\'s own coin: it is already in the list.');
+  const listed = tokenOf(address);
+  if (listed) return listed;
+  const m = await readEvmToken(state.chain.rpc, state.chain, address);
+  if (!String(m.symbol).trim() || m.symbol !== String(m.symbol).trim()) throw new Error('This token has a blank or odd name: it can\'t be added.');
+  saveCustomToken(state.key, { sym: m.symbol, address: m.address, decimals: m.decimals });
+  state.tokens = tokensFor(state.key);
+  fillTokenSelects();
+  return tokenOf(address);
 }
 const tokenOf = (address) => state.tokens.find((t) => sameAddress(t.address, address));
-const symOf = (address) => tokenOf(address)?.sym ?? `unlisted token ${short(address)}`;
-const fmt = (amount, address) => { const t = tokenOf(address); return t ? `${formatUnits(amount, t.decimals)} ${t.sym}` : `${amount} (smallest units) of ${short(address)}`; };
+// a custom token is always shown with its address, so a fake "USDC" never looks like the real one
+const label = (t) => (t.custom ? `${t.sym} (custom ${short(t.address)})` : t.sym);
+const symOf = (address) => { const t = tokenOf(address); return t ? label(t) : `unlisted token ${short(address)}`; };
+const fmt = (amount, address) => { const t = tokenOf(address); return t ? `${formatUnits(amount, t.decimals)} ${label(t)}` : `${amount} (smallest units) of ${short(address)}`; };
 
 async function pickChain(key) {
   state.key = key;
@@ -142,9 +191,22 @@ async function pickChain(key) {
 function fillTokenSelects() {
   for (const id of ['evm-give-token', 'evm-get-token']) {
     const sel = $(id);
-    sel.replaceChildren(...state.tokens.map((t) => Object.assign(document.createElement('option'), { value: t.address, textContent: t.sym })));
+    const keep = sel.value;
+    sel.replaceChildren(...state.tokens.map((t) => Object.assign(document.createElement('option'), { value: t.address, textContent: label(t) })));
+    if (keep && state.tokens.some((t) => sameAddress(t.address, keep))) sel.value = keep;
   }
-  if (state.tokens.length > 1) $('evm-get-token').selectedIndex = 1;
+  if (state.tokens.length > 1 && sameAddress($('evm-get-token').value, $('evm-give-token').value)) $('evm-get-token').selectedIndex = 1;
+}
+
+// a deal with a custom token needs this tick, every time
+function customTick(box, id, tokens) {
+  const wrap = document.createElement('label');
+  wrap.className = 'check-inline warn';
+  const tick = Object.assign(document.createElement('input'), { type: 'checkbox', id });
+  const names = tokens.map((t) => `${t.sym} at ${t.address}`).join(' and ');
+  wrap.append(tick, ` I checked the custom token ${names} myself. A Few Pools does not check custom tokens.`);
+  box.append(wrap);
+  return tick;
 }
 
 function setEnabled() {
@@ -244,7 +306,10 @@ async function review() {
     `Who can take it: ${f.taker ?? 'anyone'}. Ends in ${f.days} day${f.days === 1 ? '' : 's'}; after that anyone can send your tokens back to you.`,
     `You pay your own gas on ${state.chain.label}${sameAddress(f.give.address, NATIVE) ? '' : ' (two steps: allow, then put in)'}.`,
   ];
+  const custom = [f.give, f.get].filter((t) => t.custom);
+  for (const t of custom) lines.push(`Custom token: ${t.sym} at ${t.address} (not on A Few Pools' list; no fee is charged on it).`);
   for (const l of lines) box.append(Object.assign(document.createElement('p'), { textContent: l }));
+  if (custom.length) customTick(box, 'evm-make-custom-ok', custom);
   const go = Object.assign(document.createElement('button'), { type: 'button', id: 'evm-make-go', textContent: 'Put it in the escrow' });
   go.onclick = () => guard('evm-make-status', make);
   box.append(go);
@@ -256,6 +321,7 @@ async function make() {
   if (!p?.tx) throw new Error('Review the deal first.');
   sameEscrow(p.key, p.tx);
   const { f, tx } = p;
+  if ((f.give.custom || f.get.custom) && !$('evm-make-custom-ok')?.checked) throw new Error('Tick the box about the custom token first. Nothing was sent.');
   await checkToken(f.give.address);
   await checkToken(f.get.address);
   const have = await readEvmBalance(state.chain.rpc, f.give.address, wallet());
@@ -279,12 +345,35 @@ function dealCard(d, now) {
   const head = `#${d.id}: ${fmt(d.sellAmount, d.sellToken)} for ${fmt(d.wantAmount, d.wantToken)}`;
   const status = d.state === 'open' ? (expired ? 'ended, not taken: anyone can send it back to the maker' : `open until ${new Date(d.deadlineMs).toLocaleString()}`) : d.state;
   card.append(Object.assign(document.createElement('p'), { textContent: head }));
+  const st = tokenOf(d.sellToken);
+  const wt = tokenOf(d.wantToken);
+  const rate = st && wt ? rateLine(d.sellAmount, st.decimals, st.sym, d.wantAmount, wt.decimals, wt.sym) : '';
+  if (rate) card.append(Object.assign(document.createElement('p'), { className: 'hint rate', textContent: `Rate: ${rate}` }));
   const who = d.state === 'taken' ? `, taken by ${d.taker}` : d.taker ? `, only for ${d.taker}` : '';
   card.append(Object.assign(document.createElement('p'), { className: 'hint', textContent: `Maker ${d.maker}${who}. ${status}.` }));
   const me = state.account;
   const listed = tokenOf(d.sellToken) && tokenOf(d.wantToken);
   const btn = (text, fn) => { const b = Object.assign(document.createElement('button'), { type: 'button', className: 'secondary', textContent: text }); b.onclick = () => guard('evm-deal-status', fn); card.append(b); };
-  if (open && !listed) card.append(Object.assign(document.createElement('p'), { className: 'hint', textContent: 'This deal uses a token that is not on this site\'s list: it can\'t be taken here.' }));
+  if (open && !listed) {
+    card.append(Object.assign(document.createElement('p'), { className: 'hint warn', textContent: 'This deal uses a token that is not on A Few Pools\' list. Check its address yourself before you add it as a custom token.' }));
+    // first show what the chain says each unlisted token is (full address), then add only on a second, clear press
+    btn('Check its token', async () => {
+      const unknown = [['the maker gives', d.sellToken], ['the maker wants', d.wantToken]].filter(([, a]) => !tokenOf(a));
+      const read = [];
+      for (const [side, a] of unknown) read.push({ side, m: await readEvmToken(state.chain.rpc, state.chain, a) });
+      card.querySelector('.custom-check')?.remove();
+      const box = Object.assign(document.createElement('div'), { className: 'review custom-check' });
+      for (const { side, m } of read) box.append(Object.assign(document.createElement('p'), { textContent: `Not on A Few Pools' list: ${side} ${m.symbol}, token address ${m.address}, ${m.decimals} decimals. Compare this full address with the token's own site or a block explorer.` }));
+      const yes = Object.assign(document.createElement('button'), { type: 'button', className: 'secondary', textContent: 'I checked it: add it as a custom token' });
+      yes.onclick = () => guard('evm-deal-status', async () => {
+        for (const { m } of read) await addCustomToken(m.address);
+        say('evm-deal-status', `Added ${read.map(({ m }) => `${m.symbol} (${m.address})`).join(' and ')} as custom, in this browser only.`, 'ok');
+        card.replaceWith(dealCard(d, await evmNow(state.chain.rpc)));
+      });
+      box.append(yes);
+      card.append(box);
+    });
+  }
   if (open && listed && (!me || (!sameAddress(me, d.maker) && (!d.taker || sameAddress(me, d.taker))))) btn('Take this deal', () => reviewTake(d, card));
   if (d.state === 'open' && me && sameAddress(me, d.maker)) btn('Cancel and get my tokens back', () => closeDeal(d, 'cancel'));
   if (expired) btn('Send it back to the maker', () => closeDeal(d, 'return'));
@@ -331,7 +420,10 @@ async function reviewTake(deal, card) {
   const prices = isMainnet(state.chain) ? await readFeePrices(new TimeoutProvider([CHAINS['koinos-mainnet'].rpc])) : {};
   const want = tokenOf(d.wantToken);
   const sell = tokenOf(d.sellToken);
-  const fees = escrowEvmFees({ network: state.chain.network, want: { amount: d.wantAmount, sym: want.sym, decimals: want.decimals }, sell: { amount: d.sellAmount, sym: sell.sym, decimals: sell.decimals } }, prices);
+  if (!want || !sell) throw new Error('Add the deal\'s tokens first.');
+  // a custom token is never priced (its name could copy USDC): its side pays no fee
+  const priced = (t) => (t.custom ? '' : t.sym);
+  const fees = escrowEvmFees({ network: state.chain.network, want: { amount: d.wantAmount, sym: priced(want), decimals: want.decimals }, sell: { amount: d.sellAmount, sym: priced(sell), decimals: sell.decimals } }, prices);
   const tx = buildEvmTake(state.contract, d, { payFee: fees.payFee, getFee: fees.getFee, nowMs: now });
   const feeTo = isMainnet(state.chain) ? evmFeeWallet(state.key) : '(this test escrow\'s fee wallet)';
   const box = document.createElement('div');
@@ -343,9 +435,14 @@ async function reviewTake(deal, card) {
     anyFee ? `Fee: 0.15% from each side, at most $30, to ${feeTo}, only if the take goes through. You pay your own gas.` : `No A Few Pools fee on this deal${isMainnet(state.chain) ? '' : ' (test network)'}. You pay your own gas.`,
     `Tokens: ${symOf(d.sellToken)} ${sameAddress(d.sellToken, NATIVE) ? '(the chain\'s coin)' : d.sellToken}, ${symOf(d.wantToken)} ${sameAddress(d.wantToken, NATIVE) ? '(the chain\'s coin)' : d.wantToken}.`,
   ]) box.append(Object.assign(document.createElement('p'), { textContent: l }));
+  const customs = [sell, want].filter((t) => t.custom);
+  const tick = customs.length ? customTick(box, `evm-take-custom-ok-${d.id}`, customs) : null;
   const go = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Take it' });
   const key = state.key;
-  go.onclick = () => guard('evm-deal-status', () => take(d, fees, tx, key));
+  go.onclick = () => guard('evm-deal-status', () => {
+    if (tick && !tick.checked) throw new Error('Tick the box about the custom token first. Nothing was sent.');
+    return take(d, fees, tx, key);
+  });
   box.append(go);
   card.querySelector('.review')?.remove();
   card.append(box);
@@ -412,7 +509,18 @@ export function initEvmEscrow() {
   $('evm-open').onclick = () => guard('evm-deal-status', openDeal);
   $('evm-review').onclick = () => guard('evm-make-status', review);
   $('evm-deploy').onclick = () => guard('evm-deploy-status', deploy);
+  $('evm-custom-add').onclick = () => guard('evm-custom-status', async () => {
+    const t = await addCustomToken($('evm-custom-addr').value);
+    say('evm-custom-status', `Added ${t.sym} (${t.address}, ${t.decimals} decimals) to the lists for ${state.chain.label}, in this browser only.`, 'ok');
+  });
   for (const id of ['evm-give-amount', 'evm-get-amount', 'evm-give-token', 'evm-get-token', 'evm-taker', 'evm-days']) $(id).addEventListener('input', () => { state.pending = null; $('evm-make-review').replaceChildren(); });
+  // the rate from the typed amounts, both ways (no live prices)
+  const showRate = () => {
+    const sym = (id) => $(id).selectedOptions?.[0]?.textContent || '';
+    const rate = rateFromText($('evm-give-amount').value, sym('evm-give-token'), $('evm-get-amount').value, sym('evm-get-token'));
+    $('evm-price-line').textContent = rate ? `Your rate: ${rate}` : '';
+  };
+  for (const id of ['evm-give-amount', 'evm-get-amount', 'evm-give-token', 'evm-get-token']) { $(id).addEventListener('input', showRate); $(id).addEventListener('change', showRate); }
   window.ethereum?.on?.('accountsChanged', () => disconnect());
   // the top button's MetaMask items connect here (the Koinos items stay with the Koinos escrow, js/escrow-page.js)
   const base = window.AFP_CONNECT;

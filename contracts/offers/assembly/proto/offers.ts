@@ -172,6 +172,11 @@ export namespace offers {
         writer.uint32(72);
         writer.bool(message.cancelled);
       }
+
+      if (message.paid != 0) {
+        writer.uint32(80);
+        writer.uint64(message.paid);
+      }
     }
 
     static decode(reader: Reader, length: i32): listing {
@@ -217,6 +222,10 @@ export namespace offers {
             message.cancelled = reader.bool();
             break;
 
+          case 10:
+            message.paid = reader.uint64();
+            break;
+
           default:
             reader.skipType(tag & 7);
             break;
@@ -235,6 +244,7 @@ export namespace offers {
     created: u64;
     expires: u64;
     cancelled: bool;
+    paid: u64;
 
     constructor(
       id: u64 = 0,
@@ -245,7 +255,8 @@ export namespace offers {
       note: string | null = null,
       created: u64 = 0,
       expires: u64 = 0,
-      cancelled: bool = false
+      cancelled: bool = false,
+      paid: u64 = 0
     ) {
       this.id = id;
       this.lister = lister;
@@ -256,6 +267,7 @@ export namespace offers {
       this.created = created;
       this.expires = expires;
       this.cancelled = cancelled;
+      this.paid = paid;
     }
   }
 
@@ -293,6 +305,11 @@ export namespace offers {
         writer.uint32(48);
         writer.uint32(message.days);
       }
+
+      if (message.fee != 0) {
+        writer.uint32(56);
+        writer.uint64(message.fee);
+      }
     }
 
     static decode(reader: Reader, length: i32): post_arguments {
@@ -326,6 +343,10 @@ export namespace offers {
             message.days = reader.uint32();
             break;
 
+          case 7:
+            message.fee = reader.uint64();
+            break;
+
           default:
             reader.skipType(tag & 7);
             break;
@@ -341,6 +362,7 @@ export namespace offers {
     ref_id: u64;
     note: string | null;
     days: u32;
+    fee: u64;
 
     constructor(
       lister: Uint8Array | null = null,
@@ -348,7 +370,8 @@ export namespace offers {
       ref_contract: Uint8Array | null = null,
       ref_id: u64 = 0,
       note: string | null = null,
-      days: u32 = 0
+      days: u32 = 0,
+      fee: u64 = 0
     ) {
       this.lister = lister;
       this.kind = kind;
@@ -356,6 +379,7 @@ export namespace offers {
       this.ref_id = ref_id;
       this.note = note;
       this.days = days;
+      this.fee = fee;
     }
   }
 
@@ -398,9 +422,9 @@ export namespace offers {
   @unmanaged
   export class list_arguments {
     static encode(message: list_arguments, writer: Writer): void {
-      if (message.start != 0) {
+      if (message.skip != 0) {
         writer.uint32(8);
-        writer.uint64(message.start);
+        writer.uint64(message.skip);
       }
 
       if (message.limit != 0) {
@@ -417,7 +441,7 @@ export namespace offers {
         const tag = reader.uint32();
         switch (tag >>> 3) {
           case 1:
-            message.start = reader.uint64();
+            message.skip = reader.uint64();
             break;
 
           case 2:
@@ -433,11 +457,69 @@ export namespace offers {
       return message;
     }
 
-    start: u64;
+    skip: u64;
     limit: u32;
 
-    constructor(start: u64 = 0, limit: u32 = 0) {
-      this.start = start;
+    constructor(skip: u64 = 0, limit: u32 = 0) {
+      this.skip = skip;
+      this.limit = limit;
+    }
+  }
+
+  @unmanaged
+  export class replies_arguments {
+    static encode(message: replies_arguments, writer: Writer): void {
+      if (message.id != 0) {
+        writer.uint32(8);
+        writer.uint64(message.id);
+      }
+
+      if (message.skip != 0) {
+        writer.uint32(16);
+        writer.uint64(message.skip);
+      }
+
+      if (message.limit != 0) {
+        writer.uint32(24);
+        writer.uint32(message.limit);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): replies_arguments {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new replies_arguments();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.id = reader.uint64();
+            break;
+
+          case 2:
+            message.skip = reader.uint64();
+            break;
+
+          case 3:
+            message.limit = reader.uint32();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    id: u64;
+    skip: u64;
+    limit: u32;
+
+    constructor(id: u64 = 0, skip: u64 = 0, limit: u32 = 0) {
+      this.id = id;
+      this.skip = skip;
       this.limit = limit;
     }
   }

@@ -1,6 +1,6 @@
 // Escrow swap page (escrow.html). Adapted from Koinos Tools' escrow page (github.com/bawcejawn/Koinos-Tools,
 // site/escrow/app.js at commit 8c86a5d, MIT licence: see kt/LICENSE). A Few Pools changes: the 0.15%-each-side fee (at most $30) in the
-// taker's take transaction (js/p2p-fee.js), the offer board (js/p2p-board.js, 1 vUSDT a listing), the official
+// taker's take transaction (js/p2p-fee.js), the offer board (js/p2p-board.js, from 1 vUSDT a listing), the official
 // token list, no deploy section (the contract is uploaded from the Koinos Tools page).
 // Builds each action here, has the person's own Kondor wallet sign it, checks what was signed, and sends it. This
 // file never sees a private key. Everything from the chain, a file or the person is shown with textContent.
@@ -8,11 +8,12 @@
 import { TimeoutProvider } from '../kt/tools/koilib-fixes/src/index.js';
 import {
   ADDRESS, DEPLOYMENTS, ESCROW_ABI, NETWORKS, TEMPLATE_SHA256, createSummary, describeDeal, describeError, formatAmount,
-  UNVERIFIED_RISK, unitPrice, listAccountDeals, listDeals, readCreateForm, readDeal, readEscrow, readTokenMeta, sendEscrowAction,
+  UNVERIFIED_RISK, listAccountDeals, listDeals, readCreateForm, readDeal, readEscrow, readTokenMeta, sendEscrowAction,
   unverifiedTokens,
 } from '../kt/tools/escrow/src/escrow.js';
 import { escrowTakeFees, feeWallet, feeWords } from './p2p-fee.js';
-import { KIND, boardAddress, feeOperation, myListings, openListings, postArgs, readBoard, readFeePrices, sendBoardAction } from './p2p-board.js';
+import { rateFromText, rateLine } from './rate.js';
+import { KIND, boardAddress, feeOperation, myListings, openListings, parseListingFee, postArgs, rankListings, readBoard, readFeePrices, sendBoardAction } from './p2p-board.js';
 
 // Terms of Use (js/terms-gate.js, same as the Pools page): agree on every wallet connect, and before a send if this
 // browser has not agreed to the current version yet. A missing gate counts as "not agreed".
@@ -424,8 +425,8 @@ function dealHead(deal, metas) {
     el('span', { class: 'get', text: `Wants ${side(deal.getAmount, deal.getToken)}` }));
   const g = metas[deal.giveToken];
   const w = metas[deal.getToken];
-  const price = g && w ? unitPrice(deal.giveAmount, g.decimals, deal.getAmount, w.decimals) : null;
-  return price ? el('div', {}, head, el('p', { class: 'hint', text: `Price: 1 ${g.symbol} = ${price} ${w.symbol}` })) : head;
+  const rate = g && w ? rateLine(deal.giveAmount, g.decimals, g.symbol, deal.getAmount, w.decimals, w.symbol) : '';
+  return rate ? el('div', {}, head, el('p', { class: 'hint rate', text: `Rate: ${rate}` })) : head;
 }
 
 // Filter shown deals by a word (symbol, address, #number) and by "only open".
@@ -472,7 +473,7 @@ async function dealCard(deal, now, viewer, ctx) {
     row.append(actionButton('Cancel', 'cancel', deal, `The maker's tokens go back to the maker${now >= deal.deadline ? ' (the deadline has passed, so anyone can do this)' : ''}.`, ctx, risky.length ? card : null));
   }
   const listed = state.listings[`${ctx.escrow}|${deal.id}|${deal.maker}`];
-  if (listed) card.prepend(el('p', { class: 'badge', text: `On the offer board until ${new Date(listed.expires).toLocaleString()}` }));
+  if (listed) card.prepend(el('p', { class: 'badge', text: `On the offer board until ${new Date(listed.expires).toLocaleString()} (listing fee ${vusdt(listed.paid)} vUSDT)` }));
   if (isMaker && open && !listed && boardAddress() && ctx.net.network === 'mainnet') row.append(listButton(deal, ctx));
   if (isMaker && listed) row.append(unlistButton(listed, ctx));
   card.dataset.open = String(open);
@@ -613,15 +614,18 @@ async function loadListings(net, escrow) {
   const address = await verifiedBoard(net);
   const head = await provider(net).getHeadInfo().catch(() => null);
   const now = Number(head?.head_block_time ?? Date.now());
-  const list = (await openListings({ provider: provider(net), address, kind: KIND.escrow, now })).filter((l) => l.refContract === escrow);
+  // board order: the highest listing fee first, equal ones oldest first (Carl 2026-12-08)
+  const list = rankListings((await openListings({ provider: provider(net), address, kind: KIND.escrow, now })).filter((l) => l.refContract === escrow));
   state.listings = {};
   // keyed by lister too: only the deal's maker's own listing counts for a deal (anyone else listing it is ignored)
   for (const l of list) if (!state.listings[`${escrow}|${l.refId}|${l.lister}`]) state.listings[`${escrow}|${l.refId}|${l.lister}`] = l;
   return list;
 }
 
+const vusdt = (units) => (Number(units) / 1e8).toLocaleString(undefined, { maximumFractionDigits: 8 });
+
 function listButton(deal, ctx) {
-  const b = el('button', { type: 'button', class: 'secondary', text: 'List on the offer board (1 vUSDT)', 'data-label': 'List on the offer board (1 vUSDT)' });
+  const b = el('button', { type: 'button', class: 'secondary', text: 'List on the offer board', 'data-label': 'List on the offer board' });
   b.addEventListener('click', () => boardAction(b, 'post', { deal }, ctx));
   return b;
 }
@@ -637,10 +641,14 @@ async function boardAction(b, action, { deal, listing }, ctx) {
   const key = `board|${action}|${deal?.id ?? listing?.id}`;
   if (state.armed !== key) {
     state.armed = key;
+    let fee;
+    if (action === 'post') {
+      try { fee = parseListingFee($('list-fee').value); } catch (e) { state.armed = null; say('deal-status', e.message, 'bad'); return; }
+    }
     b.textContent = `${b.dataset.label}: press again to send`;
     say('deal-status', action === 'post'
-      ? `Your deal shows on the offer board for ${$('list-days').value || 7} days (change "List for" above the list). The 1 vUSDT fee goes to A Few Pools in the same step and is not returned if you cancel. Press again to open Kondor.`
-      : 'The listing comes off the board (the 1 vUSDT is not returned; your deal itself stays open). Press again to open Kondor.', 'ok');
+      ? `Your deal shows on the offer board for ${$('list-days').value || 7} days for a listing fee of ${vusdt(fee)} vUSDT (change "List for" and "Listing fee" above the list; a higher fee shows higher). The fee goes to A Few Pools in the same step and is not returned if you cancel. Press again to open Kondor.`
+      : 'The listing comes off the board (the listing fee is not returned; your deal itself stays open). Press again to open Kondor.', 'ok');
     return;
   }
   state.armed = null;
@@ -651,7 +659,7 @@ async function boardAction(b, action, { deal, listing }, ctx) {
     const me = wallet();
     if (me !== ctx.viewer) throw new Error('The wallet changed since this deal was shown. Read it again.');
     const address = await verifiedBoard(net);
-    const args = action === 'post' ? postArgs({ lister: me, kind: KIND.escrow, refContract: escrow, refId: deal.id, note: '', days: $('list-days').value || 7 }) : null;
+    const args = action === 'post' ? postArgs({ lister: me, kind: KIND.escrow, refContract: escrow, refId: deal.id, note: '', days: $('list-days').value || 7, fee: parseListingFee($('list-fee').value) }) : null;
     await termsAgreed('beforeSend');
     const r = await sendBoardAction({
       provider: provider(net), signer: kondorSigner(me), address, network: net.network, action, args, id: listing?.id,
@@ -673,7 +681,8 @@ $('listed-deals').addEventListener('click', () => run(async () => {
   const net = pickNetwork();
   const escrow = escrowAddress();
   await verifiedEscrow(net, escrow);
-  const list = await loadListings(net, escrow);
+  const ranked = await loadListings(net, escrow); // highest listing fee first, equal ones oldest first
+  const list = $('board-sort').value === 'new' ? [...ranked].sort((a, b) => (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)) : ranked;
   const deals = [];
   for (const l of list.slice(0, 30)) {
     const d = await readDeal({ provider: provider(net), address: escrow, id: l.refId });
@@ -712,8 +721,10 @@ for (const id of ['give-token', 'give-amount', 'get-token', 'get-amount', 'taker
 $('give-token').addEventListener('change', () => showToken('give-token', 'give-token-note'));
 $('get-token').addEventListener('change', () => showToken('get-token', 'get-token-note'));
 $('fingerprint').textContent = TEMPLATE_SHA256;
-$('board-fee').textContent = boardAddress() ? 'Listing costs 1 vUSDT (paid to A Few Pools in the same step).' : '';
-for (const id of ['list-row', 'listed-deals', 'my-listings']) $(id).hidden = !boardAddress(); // the offer board parts show once it is live
+$('board-fee').textContent = boardAddress() ? 'At least 1 vUSDT, paid to A Few Pools in the same step. Pay more to show higher; equal fees show oldest first.' : '';
+$('list-fee').addEventListener('input', () => { state.armed = null; });
+for (const id of ['list-row', 'listed-deals', 'my-listings', 'board-sort']) $(id).hidden = !boardAddress();
+$('board-sort').addEventListener('change', () => { if (!state.busy && boardAddress()) $('listed-deals').click(); }); // the offer board parts show once it is live
 
 // Tabs: Browse deals | Make a deal.
 function showTab(name) {
@@ -727,19 +738,14 @@ $('deal-filter').addEventListener('input', applyFilter);
 $('only-open').addEventListener('change', applyFilter);
 $('escrow').addEventListener('input', showWhere);
 
-// "1 TKN = 0.24 KOIN" under the swap box, from what is typed (for reading only; the review shows exact amounts).
+// "1 TKN = 0.24 KOIN · 1 KOIN = 4.16667 TKN" under the swap box, from what is typed (for reading only; the review shows
+// exact amounts; no live prices).
 function showPrice() {
-  const box = $('price-line');
-  const give = Number($('give-amount').value.replace(/,/g, ''));
-  const get = Number($('get-amount').value.replace(/,/g, ''));
-  if (!(give > 0) || !(get > 0) || !Number.isFinite(give) || !Number.isFinite(get)) {
-    box.textContent = '';
-    return;
-  }
   let net = null;
   try { net = pickNetwork(); } catch { /* no node yet */ }
   const sym = (id) => (net && state.metas[`${net.rpc}|${$(id).value.trim()}`]?.symbol) || (id === 'give-token' ? 'token you give' : 'token you get');
-  box.textContent = `Your price: 1 ${sym('give-token')} = ${Number((get / give).toPrecision(6))} ${sym('get-token')}`;
+  const rate = rateFromText($('give-amount').value, sym('give-token'), $('get-amount').value, sym('get-token'));
+  $('price-line').textContent = rate ? `Your rate: ${rate}` : '';
 }
 for (const id of ['give-amount', 'get-amount', 'give-token', 'get-token']) {
   $(id).addEventListener('input', showPrice);

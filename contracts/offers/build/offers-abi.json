@@ -48,10 +48,19 @@
     "get_listings": {
       "argument": "offers.list_arguments",
       "return": "offers.listings",
-      "description": "Up to 50 listings, newest first, from `start` (0 = the newest). Includes cancelled and expired ones: the page shows only open ones.",
+      "description": "Up to 50 paid listings (kinds 1 and 2), newest first, skipping the `skip` newest. Includes cancelled and expired ones: the page shows only open ones. Messages are not here (get_replies).",
       "entry_point": 2647084309,
       "read_only": true,
       "entry-point": "0x9dc74d15",
+      "read-only": true
+    },
+    "get_replies": {
+      "argument": "offers.replies_arguments",
+      "return": "offers.listings",
+      "description": "Up to 50 messages that answer listing (or message) `id`, newest first, skipping the `skip` newest.",
+      "entry_point": 3517027784,
+      "read_only": true,
+      "entry-point": "0xd1a195c8",
       "read-only": true
     },
     "get_open_by_lister": {
@@ -73,7 +82,7 @@
       "read-only": false
     }
   },
-  "types": "CuQHCgxvZmZlcnMucHJvdG8SBm9mZmVycxoUa29pbm9zL29wdGlvbnMucHJvdG8iDgoMZW1wdHlfb2JqZWN0IiIKBnVpbnQ2NBIYCgV2YWx1ZRgBIAEoBEICMAFSBXZhbHVlIm0KCHNldHRpbmdzEiEKCWZlZV90b2tlbhgBIAEoDEIEgLUYBlIIZmVlVG9rZW4SGwoGZmVlX3RvGAIgASgMQgSAtRgGUgVmZWVUbxIhCgpmZWVfYW1vdW50GAMgASgEQgIwAVIJZmVlQW1vdW50IoECCgdsaXN0aW5nEhIKAmlkGAEgASgEQgIwAVICaWQSHAoGbGlzdGVyGAIgASgMQgSAtRgGUgZsaXN0ZXISEgoEa2luZBgDIAEoDVIEa2luZBInCgxyZWZfY29udHJhY3QYBCABKAxCBIC1GAZSC3JlZkNvbnRyYWN0EhkKBnJlZl9pZBgFIAEoBEICMAFSBXJlZklkEhIKBG5vdGUYBiABKAlSBG5vdGUSHAoHY3JlYXRlZBgHIAEoBEICMAFSB2NyZWF0ZWQSHAoHZXhwaXJlcxgIIAEoBEICMAFSB2V4cGlyZXMSHAoJY2FuY2VsbGVkGAkgASgIUgljYW5jZWxsZWQirgEKDnBvc3RfYXJndW1lbnRzEhwKBmxpc3RlchgBIAEoDEIEgLUYBlIGbGlzdGVyEhIKBGtpbmQYAiABKA1SBGtpbmQSJwoMcmVmX2NvbnRyYWN0GAMgASgMQgSAtRgGUgtyZWZDb250cmFjdBIZCgZyZWZfaWQYBCABKARCAjABUgVyZWZJZBISCgRub3RlGAUgASgJUgRub3RlEhIKBGRheXMYBiABKA1SBGRheXMiIgoMaWRfYXJndW1lbnRzEhIKAmlkGAEgASgEQgIwAVICaWQiQAoObGlzdF9hcmd1bWVudHMSGAoFc3RhcnQYASABKARCAjABUgVzdGFydBIUCgVsaW1pdBgCIAEoDVIFbGltaXQiMAoQbGlzdGVyX2FyZ3VtZW50cxIcCgZsaXN0ZXIYASABKAxCBIC1GAZSBmxpc3RlciI3CghsaXN0aW5ncxIrCghsaXN0aW5ncxgBIAMoCzIPLm9mZmVycy5saXN0aW5nUghsaXN0aW5ncyIfCgdpZF9saXN0EhQKA2lkcxgBIAMoBEICMAFSA2lkcyJkChh0b2tlbl90cmFuc2Zlcl9hcmd1bWVudHMSGAoEZnJvbRgBIAEoDEIEgLUYBlIEZnJvbRIUCgJ0bxgCIAEoDEIEgLUYBlICdG8SGAoFdmFsdWUYAyABKARCAjABUgV2YWx1ZWIGcHJvdG8zCo8EChxrb2lub3MvY2hhaW4vYXV0aG9yaXR5LnByb3RvEgxrb2lub3MuY2hhaW4aFGtvaW5vcy9vcHRpb25zLnByb3RvIn8KCWNhbGxfZGF0YRIlCgtjb250cmFjdF9pZBgBIAEoDEIEgLUYBlIKY29udHJhY3RJZBIfCgtlbnRyeV9wb2ludBgCIAEoDVIKZW50cnlQb2ludBIWCgZjYWxsZXIYAyABKAxSBmNhbGxlchISCgRkYXRhGAQgASgMUgRkYXRhIoYBChNhdXRob3JpemVfYXJndW1lbnRzEjQKBHR5cGUYASABKA4yIC5rb2lub3MuY2hhaW4uYXV0aG9yaXphdGlvbl90eXBlUgR0eXBlEjAKBGNhbGwYAiABKAsyFy5rb2lub3MuY2hhaW4uY2FsbF9kYXRhSABSBGNhbGyIAQFCBwoFX2NhbGwiKAoQYXV0aG9yaXplX3Jlc3VsdBIUCgV2YWx1ZRgBIAEoCFIFdmFsdWUqWQoSYXV0aG9yaXphdGlvbl90eXBlEhEKDWNvbnRyYWN0X2NhbGwQABIbChd0cmFuc2FjdGlvbl9hcHBsaWNhdGlvbhABEhMKD2NvbnRyYWN0X3VwbG9hZBACQjRaMmdpdGh1Yi5jb20va29pbm9zL2tvaW5vcy1wcm90by1nb2xhbmcva29pbm9zL2NoYWluYgZwcm90bzM=",
+  "types": "CucICgxvZmZlcnMucHJvdG8SBm9mZmVycxoUa29pbm9zL29wdGlvbnMucHJvdG8iDgoMZW1wdHlfb2JqZWN0IiIKBnVpbnQ2NBIYCgV2YWx1ZRgBIAEoBEICMAFSBXZhbHVlIm0KCHNldHRpbmdzEiEKCWZlZV90b2tlbhgBIAEoDEIEgLUYBlIIZmVlVG9rZW4SGwoGZmVlX3RvGAIgASgMQgSAtRgGUgVmZWVUbxIhCgpmZWVfYW1vdW50GAMgASgEQgIwAVIJZmVlQW1vdW50IpkCCgdsaXN0aW5nEhIKAmlkGAEgASgEQgIwAVICaWQSHAoGbGlzdGVyGAIgASgMQgSAtRgGUgZsaXN0ZXISEgoEa2luZBgDIAEoDVIEa2luZBInCgxyZWZfY29udHJhY3QYBCABKAxCBIC1GAZSC3JlZkNvbnRyYWN0EhkKBnJlZl9pZBgFIAEoBEICMAFSBXJlZklkEhIKBG5vdGUYBiABKAlSBG5vdGUSHAoHY3JlYXRlZBgHIAEoBEICMAFSB2NyZWF0ZWQSHAoHZXhwaXJlcxgIIAEoBEICMAFSB2V4cGlyZXMSHAoJY2FuY2VsbGVkGAkgASgIUgljYW5jZWxsZWQSFgoEcGFpZBgKIAEoBEICMAFSBHBhaWQixAEKDnBvc3RfYXJndW1lbnRzEhwKBmxpc3RlchgBIAEoDEIEgLUYBlIGbGlzdGVyEhIKBGtpbmQYAiABKA1SBGtpbmQSJwoMcmVmX2NvbnRyYWN0GAMgASgMQgSAtRgGUgtyZWZDb250cmFjdBIZCgZyZWZfaWQYBCABKARCAjABUgVyZWZJZBISCgRub3RlGAUgASgJUgRub3RlEhIKBGRheXMYBiABKA1SBGRheXMSFAoDZmVlGAcgASgEQgIwAVIDZmVlIiIKDGlkX2FyZ3VtZW50cxISCgJpZBgBIAEoBEICMAFSAmlkIj4KDmxpc3RfYXJndW1lbnRzEhYKBHNraXAYASABKARCAjABUgRza2lwEhQKBWxpbWl0GAIgASgNUgVsaW1pdCJVChFyZXBsaWVzX2FyZ3VtZW50cxISCgJpZBgBIAEoBEICMAFSAmlkEhYKBHNraXAYAiABKARCAjABUgRza2lwEhQKBWxpbWl0GAMgASgNUgVsaW1pdCIwChBsaXN0ZXJfYXJndW1lbnRzEhwKBmxpc3RlchgBIAEoDEIEgLUYBlIGbGlzdGVyIjcKCGxpc3RpbmdzEisKCGxpc3RpbmdzGAEgAygLMg8ub2ZmZXJzLmxpc3RpbmdSCGxpc3RpbmdzIh8KB2lkX2xpc3QSFAoDaWRzGAEgAygEQgIwAVIDaWRzImQKGHRva2VuX3RyYW5zZmVyX2FyZ3VtZW50cxIYCgRmcm9tGAEgASgMQgSAtRgGUgRmcm9tEhQKAnRvGAIgASgMQgSAtRgGUgJ0bxIYCgV2YWx1ZRgDIAEoBEICMAFSBXZhbHVlYgZwcm90bzMKjwQKHGtvaW5vcy9jaGFpbi9hdXRob3JpdHkucHJvdG8SDGtvaW5vcy5jaGFpbhoUa29pbm9zL29wdGlvbnMucHJvdG8ifwoJY2FsbF9kYXRhEiUKC2NvbnRyYWN0X2lkGAEgASgMQgSAtRgGUgpjb250cmFjdElkEh8KC2VudHJ5X3BvaW50GAIgASgNUgplbnRyeVBvaW50EhYKBmNhbGxlchgDIAEoDFIGY2FsbGVyEhIKBGRhdGEYBCABKAxSBGRhdGEihgEKE2F1dGhvcml6ZV9hcmd1bWVudHMSNAoEdHlwZRgBIAEoDjIgLmtvaW5vcy5jaGFpbi5hdXRob3JpemF0aW9uX3R5cGVSBHR5cGUSMAoEY2FsbBgCIAEoCzIXLmtvaW5vcy5jaGFpbi5jYWxsX2RhdGFIAFIEY2FsbIgBAUIHCgVfY2FsbCIoChBhdXRob3JpemVfcmVzdWx0EhQKBXZhbHVlGAEgASgIUgV2YWx1ZSpZChJhdXRob3JpemF0aW9uX3R5cGUSEQoNY29udHJhY3RfY2FsbBAAEhsKF3RyYW5zYWN0aW9uX2FwcGxpY2F0aW9uEAESEwoPY29udHJhY3RfdXBsb2FkEAJCNFoyZ2l0aHViLmNvbS9rb2lub3Mva29pbm9zLXByb3RvLWdvbGFuZy9rb2lub3MvY2hhaW5iBnByb3RvMw==",
   "koilib_types": {
     "nested": {
       "offers": {
@@ -172,6 +181,13 @@
               "cancelled": {
                 "type": "bool",
                 "id": 9
+              },
+              "paid": {
+                "type": "uint64",
+                "id": 10,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
               }
             }
           },
@@ -209,6 +225,13 @@
               "days": {
                 "type": "uint32",
                 "id": 6
+              },
+              "fee": {
+                "type": "uint64",
+                "id": 7,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
               }
             }
           },
@@ -225,7 +248,7 @@
           },
           "list_arguments": {
             "fields": {
-              "start": {
+              "skip": {
                 "type": "uint64",
                 "id": 1,
                 "options": {
@@ -235,6 +258,28 @@
               "limit": {
                 "type": "uint32",
                 "id": 2
+              }
+            }
+          },
+          "replies_arguments": {
+            "fields": {
+              "id": {
+                "type": "uint64",
+                "id": 1,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
+              },
+              "skip": {
+                "type": "uint64",
+                "id": 2,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
+              },
+              "limit": {
+                "type": "uint32",
+                "id": 3
               }
             }
           },

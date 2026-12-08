@@ -1,7 +1,7 @@
 // Cross-chain swap page (cross-chain.html). Adapted from Koinos Tools' cross-chain swap page
 // (github.com/bawcejawn/Koinos-Tools, site/cross-chain-swap/app.js at commit 8c86a5d, MIT licence: see kt/LICENSE).
 // A Few Pools changes: the 0.15% fee (at most $15) in the receiver's Koinos claim on mainnet (js/p2p-fee.js), the offer board
-// (js/p2p-board.js: list an offer for 1 vUSDT; free board messages carry the offer and reply links), no deploy
+// (js/p2p-board.js: list an offer from 1 vUSDT, more ranks higher; free board messages carry the offer and reply links), no deploy
 // section (contracts are put on chains from the Koinos Tools page), and the mainnet switch and contracts from
 // js/pools-config.js. Builds each step here; the person's own wallets sign (Kondor for Koinos, MetaMask or
 // another EIP-1193 wallet for EVM chains). This file never sees a private key. Everything from a link, the chain or
@@ -24,7 +24,8 @@ import {
   makerDeadlineFrom, newSecret, planActions, sameTerms, secretFromTakerLock, secretMayBePublic, takerDeadline, timeLeft,
 } from '../kt/tools/cross-chain-swap/src/swap.js';
 import { claimFees, evmFeeWallet, evmLockFee, feeWallet, feeWords } from './p2p-fee.js';
-import { KIND, boardAddress, feeOperation, myListings, openListings, postArgs, readBoard, readFeePrices, sendBoardAction } from './p2p-board.js';
+import { rateFromText, rateLine } from './rate.js';
+import { KIND, boardAddress, boardView, feeOperation, inbox as readInbox, myListings, openListings, parseListingFee, postArgs, rankListings, readBoard, readFeePrices, sendBoardAction } from './p2p-board.js';
 
 // Terms of Use (js/terms-gate.js, same as the Pools page): agree on every wallet connect, and before a send if this
 // browser has not agreed to the current version yet. A missing gate counts as "not agreed".
@@ -898,7 +899,7 @@ $('claim-sent').addEventListener('change', () => {
 for (const id of ['net-test', 'net-main']) $(id).addEventListener('change', () => setNetwork($('net-main').checked ? 'mainnet' : 'test'));
 
 // ---------- offer board (A Few Pools) ----------
-// A listing (1 vUSDT) says what the lister gives and wants, and where the lister receives. A lock names its receiver,
+// A listing (from 1 vUSDT; a higher fee ranks higher) says what the lister gives and wants, and where the lister receives. A lock names its receiver,
 // so nothing is locked when listing: whoever presses Take makes the swap backup and locks first (the "maker" above),
 // then sends the offer link to the lister as a free board message. The lister opens it from "My board", locks their
 // side, and sends the reply link back the same way. Every link is checked on both chains before anything is locked.
@@ -1000,12 +1001,13 @@ $('list-post').addEventListener('click', async () => {
     };
     if (!parseAsk(JSON.stringify(ask))) throw new Error('This offer can\'t be listed (check the chains, tokens and address).');
     const days = Number($('list-days').value);
-    const args = postArgs({ lister: koinosWallet(), kind: KIND.crossChain, note: JSON.stringify(ask), days });
+    const fee = parseListingFee($('list-fee').value);
+    const args = postArgs({ lister: koinosWallet(), kind: KIND.crossChain, note: JSON.stringify(ask), days, fee });
     const key = JSON.stringify(['list', args]);
     if (state.armed?.what !== 'list' || state.armed.key !== key) {
       const t = await askText(ask);
       state.armed = { what: 'list', key };
-      say('list-status', `You list: you give ${t.gives}, you want ${t.wants}, paid to ${ask.receive}, for ${days} days. The listing costs 1 vUSDT (to A Few Pools, not returned). Nothing is locked now. Press "List it" again to open Kondor.`);
+      say('list-status', `You list: you give ${t.gives}, you want ${t.wants}, paid to ${ask.receive}, for ${days} days. The listing fee is ${vusdt(fee)} vUSDT (to A Few Pools, not returned). Nothing is locked now. Press "List it" again to open Kondor.`);
       return;
     }
     disarm();
@@ -1038,17 +1040,21 @@ async function takeListing(l, ask) {
   say('make-status', `Filled in from listing ${l.id}: you give ${t.wants} and get ${t.gives}. Check your receiving address, then press "Lock and make the offer". After locking, send the offer to the lister on the board (free).`, 'ok');
 }
 
+const vusdt = (units) => (Number(units) / 1e8).toLocaleString(undefined, { maximumFractionDigits: 8 });
+
 async function listingCard(l, now, mine) {
   const ask = parseAsk(l.note);
   if (!ask) return null;
   const t = await askText(ask);
+  const rate = rateLine(BigInt(ask.give.amount), t.gm.decimals, t.gm.symbol, BigInt(ask.want.amount), t.wm.decimals, t.wm.symbol);
   const card = el('div', { class: 'answer deal good' },
     el('p', { class: 'trade' }, el('span', { class: 'deal-no', text: `#${l.id} ` }), el('span', { class: 'give', text: `Gives ${t.gives}` }), ' → ', el('span', { class: 'get', text: `Wants ${t.wants}` })),
-    el('p', { class: 'hint', text: `Listed by ${l.lister}. On the board for ${timeLeft(l.expires - now)} more.` }));
+    el('p', { class: 'hint rate', text: rate ? `Rate: ${rate}` : '' }),
+    el('p', { class: 'hint', text: `Listed by ${l.lister}. On the board for ${timeLeft(l.expires - now)} more. Listing fee ${vusdt(l.paid)} vUSDT.` }));
   const row = el('div', { class: 'row' });
   if (mine) {
     const b = el('button', { type: 'button', class: 'secondary', text: 'Take it off the board' });
-    b.addEventListener('click', () => boardAct(b, 'cancel', l.id, 'The listing comes off the board (the 1 vUSDT is not returned).'));
+    b.addEventListener('click', () => boardAct(b, 'cancel', l.id, 'The listing comes off the board (the listing fee is not returned).'));
     row.append(b);
   } else {
     const b = el('button', { type: 'button', text: 'Take' });
@@ -1087,12 +1093,15 @@ $('board-load').addEventListener('click', async () => {
     const address = await boardReady();
     const now = await chainNow(boardProvider());
     const me = state.kWallet;
-    const cards = [];
-    for (const l of (await openListings({ provider: boardProvider(), address, kind: KIND.crossChain, now })).slice(0, 40)) {
+    const shown = [];
+    // board order: the highest listing fee first, equal ones oldest first (Carl 2026-12-08); "Newest first" re-sorts
+    for (const l of rankListings(await openListings({ provider: boardProvider(), address, kind: KIND.crossChain, now })).slice(0, 100)) {
       const c = await listingCard(l, now, l.lister === me).catch(() => null);
-      if (c) cards.push(c);
+      if (c) shown.push({ l, card: c });
     }
-    $('board-list').replaceChildren(...(cards.length ? cards : [el('p', { text: 'No offers are listed right now. List yours below.' })]));
+    state.board = shown;
+    $('board-tools').hidden = !shown.length;
+    showBoard();
     say('board-status', '');
   } catch (e) {
     say('board-status', e.message, 'bad');
@@ -1111,8 +1120,8 @@ $('board-mine').addEventListener('click', async () => {
     const me = koinosWallet();
     const now = await chainNow(boardProvider());
     const mine = await myListings({ provider: boardProvider(), address, lister: me });
-    const ids = new Set(mine.map((l) => String(l.id)));
-    const inbox = (await openListings({ provider: boardProvider(), address, kind: KIND.message, now })).filter((m) => ids.has(String(m.refId)) && LINK_NOTE.test(m.note));
+    // the messages that answer each of my open listings and messages (read per listing: at most 10)
+    const inbox = await readInbox({ provider: boardProvider(), address, mine, now, keep: (m) => LINK_NOTE.test(m.note) });
     const out = [];
     for (const l of mine.filter((x) => x.kind === KIND.crossChain)) {
       const c = await listingCard(l, now, true).catch(() => null);
@@ -1140,6 +1149,8 @@ $('board-mine').addEventListener('click', async () => {
         el('p', { class: 'hint', text: `From ${m.lister}. ${answersListing ? 'Open it, check the terms, then lock your side.' : 'Open it and claim (load your swap backup first if this page was closed).'}` }),
         el('div', { class: 'row' }, b)));
     }
+    state.board = [];
+    $('board-tools').hidden = true;
     $('board-list').replaceChildren(...(out.length ? out : [el('p', { text: 'Nothing for you on the board right now.' })]));
     say('board-status', '');
   } catch (e) {
@@ -1197,3 +1208,32 @@ if (params.get('offer')) {
 // the Koinos account the top wallet button shows (no wallet pop-up on load)
 state.kWallet = savedKoinos();
 showWallets();
+
+// The rate from the typed amounts, both ways, under the list and make forms (no live prices; reviews show exact amounts).
+function symOf(chainId, tokenText, listSelect) {
+  if (listSelect) return $(listSelect).selectedOptions?.[0]?.textContent || '';
+  const c = CHAINS[$(chainId).value];
+  const t = String($(tokenText).value || '').trim();
+  if (!t && c?.kind === 'evm') return c.symbol;
+  const hit = Object.entries(c?.tokens ?? {}).find(([, addr]) => String(addr).toLowerCase() === t.toLowerCase());
+  return hit ? hit[0] : '';
+}
+function showRates() {
+  const lr = rateFromText($('list-give-amount').value, symOf('list-give-chain', null, 'list-give-token'), $('list-want-amount').value, symOf('list-want-chain', null, 'list-want-token'));
+  $('list-rate').textContent = lr ? `Your rate: ${lr}` : '';
+  const mr = rateFromText($('give-amount').value, symOf('give-chain', 'give-token'), $('want-amount').value, symOf('want-chain', 'want-token'));
+  $('make-rate').textContent = mr ? `Your rate: ${mr}` : '';
+}
+for (const id of ['list-give-amount', 'list-want-amount', 'list-give-token', 'list-want-token', 'list-give-chain', 'list-want-chain', 'give-amount', 'want-amount', 'give-token', 'want-token', 'give-chain', 'want-chain']) {
+  $(id).addEventListener('input', showRates);
+  $(id).addEventListener('change', showRates);
+}
+// Listed offers: filter by coin (any word on the card: a coin, a chain, an amount) and order them (js/p2p-board.js).
+function showBoard() {
+  const items = (state.board ?? []).map((x) => ({ ...x, text: x.card.textContent }));
+  const view = boardView(items, { filter: $('board-filter').value, sort: $('board-sort').value });
+  const empty = items.length ? 'No listed offer matches the filter.' : 'No offers are listed right now. List yours below.';
+  $('board-list').replaceChildren(...(view.length ? view.map((x) => x.card) : [el('p', { text: empty })]));
+}
+$('board-filter').addEventListener('input', showBoard);
+$('board-sort').addEventListener('change', showBoard);

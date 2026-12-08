@@ -101,8 +101,13 @@ describe("offer board, random run", () => {
         if (kind == 3) ref = u64(below(u32(model.length) + 3));
         const note = kind == 1 ? "" : chance(5) ? "" : "offer " + step.toString();
         const feeFails = kind != 3 && chance(10);
-        ARGS = new offers.post_arguments(who(lister), kind, kind == 1 ? ESCROW : new Uint8Array(0), ref, note, days);
-        let expect_ok = signer == lister && days >= 1 && days <= 30 && openFor(lister) < 10 && !feeFails;
+        // the stackable fee: 0 (= the minimum), a random amount from the minimum to 1000x, or a bad one either side
+        const feeRoll = below(10);
+        const fee: u64 = feeRoll < 4 ? 0 : feeRoll < 8 ? FEE + u64(below(999)) * FEE + u64(below(1000)) : feeRoll == 8 ? u64(below(u32(FEE))) : 1000 * FEE + 1 + u64(below(1000));
+        const pays: u64 = kind == 3 ? 0 : fee == 0 ? FEE : fee;
+        const feeOk = kind == 3 ? fee == 0 : fee == 0 || (fee >= FEE && fee <= 1000 * FEE);
+        ARGS = new offers.post_arguments(who(lister), kind, kind == 1 ? ESCROW : new Uint8Array(0), ref, note, days, fee);
+        let expect_ok = signer == lister && days >= 1 && days <= 30 && openFor(lister) < 10 && !feeFails && feeOk;
         if (kind == 1) expect_ok = expect_ok && !dealListed(lister, ref);
         if (kind == 2) expect_ok = expect_ok && note.length > 0;
         if (kind == 3) expect_ok = expect_ok && note.length > 0 && isOpen(ref);
@@ -118,8 +123,9 @@ describe("offer board, random run", () => {
             expect(Base58.encode(calls[0].contract_id!)).toBe(Base58.encode(VUSDT));
             expect(Base58.encode(t.from!)).toBe(Base58.encode(who(lister)));
             expect(Base58.encode(t.to!)).toBe(Base58.encode(FEE_TO));
-            expect(t.value).toBe(FEE);
+            expect(t.value).toBe(pays, `step ${step}: fee paid`);
           }
+          expect(l.paid).toBe(pays, `step ${step}: paid kept`);
           MockVM.clearCallContractArguments();
           MockVM.commitTransaction();
           const m = new M();
