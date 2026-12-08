@@ -298,6 +298,7 @@ async function connectHere(add = false) {
   }
 }
 window.AFP_CONNECT = (kind) => connectHere(kind === 'add');
+window.AFP_CONNECT.kinds = ['kondor', 'add']; // MetaMask is not used here: the top button handles it as on other pages
 window.addEventListener('afp:wallet', (e) => {
   const a = e.detail?.address;
   if (a === state.wallet) return;

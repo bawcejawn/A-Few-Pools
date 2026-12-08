@@ -332,6 +332,30 @@ test('escrow page: one wallet button (the top one), connects in place, never the
   assert.match(js, /if \(w === DEPLOYMENTS\.mainnet\) throw new Error\('That is the escrow\\'s own account/);
   assert.match(js, /localStorage\.getItem\('kc-wallet'\)/);
   const nav = read('js/site-nav.js');
-  assert.match(nav, /typeof window\.AFP_CONNECT === 'function' && !homeHere && !vhpHere && \(key === 'wConnect' \|\| key === 'wAdd'\)/);
+  assert.match(nav, /if \(kind && !homeHere && !vhpHere && here_\(kind\)\) return window\.AFP_CONNECT\(kind\)/);
+  assert.match(nav, /window\.AFP_CONNECT\.kinds\.includes\(kind\)/, 'a page gets only the kinds it lists');
+  assert.match(js, /window\.AFP_CONNECT\.kinds = \['kondor', 'add'\];/, 'escrow: MetaMask is not handed to this page');
 });
 
+
+test('cross-chain page: the top wallet button connects Kondor and MetaMask in place; no own connect buttons', () => {
+  const html = read('cross-chain.html');
+  assert.doesNotMatch(html, /id="connect-kondor"|id="connect-evm"|id="koinos-wallet"/);
+  const js = read('js/xchain-page.js');
+  assert.match(js, /window\.AFP_CONNECT = async \(kind\) =>/);
+  assert.match(js, /if \(kind === 'mm'\) await connectEvm\(\)/);
+  assert.match(js, /new CustomEvent\('afp:eth', \{ detail: \{ address: state\.evm \} \}\)/, 'the top button shows the MetaMask account');
+  assert.doesNotMatch(js, /koinos-wallet/);
+});
+
+test('cross-chain page: wallet switch and safety check', () => {
+  const js = read('js/xchain-page.js');
+  assert.match(js, /window\.AFP_CONNECT\.kinds = \['kondor', 'add', 'mm', 'mm-off'\];/);
+  // the taker's "the maker's lock pays one of my wallets" check: only accounts Kondor shared in this visit
+  assert.match(js, /if \(chain\.kind === 'koinos'\) return state\.shared\.has\(address\);/);
+  assert.match(js, /for \(const a of got\) state\.shared\.add\(a\.address\);/);
+  assert.doesNotMatch(js.slice(js.indexOf('function isMine'), js.indexOf('function isMine') + 400), /knownAccounts/);
+  assert.match(js, /localStorage\.setItem\('kc-wallet', address\)/, 'a connect here is remembered for every page');
+  assert.match(js, /accountsChanged', \(\) => \{ state\.evm = ''; ethGone\(\);/, 'a MetaMask switch frees the top button');
+  assert.match(js, /state\.kWallet = a; showWallets\(\); formChanged\(\);/, 'a switch hides the old swap backup');
+});

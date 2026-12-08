@@ -150,7 +150,8 @@ html[lang=es] .siteNav .links a{padding:6px 6px}
       // "Add another account" asks the wallet again (the page's Accounts button). Pages without a wallet box send you to
       // the Pools page, which restores the account you were using and asks there.
       // Pages that connect in place (window.AFP_CONNECT, e.g. the Escrow swap): Kondor and "Add another account" stay here
-      if (typeof window.AFP_CONNECT === 'function' && !homeHere && !vhpHere && (key === 'wConnect' || key === 'wAdd')) return window.AFP_CONNECT(key === 'wAdd' ? 'add' : 'kondor');
+      const kind = { wConnect: 'kondor', wAdd: 'add', mm: 'mm', mmOff: 'mm-off' }[key];
+      if (kind && !homeHere && !vhpHere && here_(kind)) return window.AFP_CONNECT(kind);
       if (key === 'wAdd') { const sw = (homeHere || vhpHere) && document.getElementById('wSwitch'); if (sw) return sw.click(); location.href = './?connect=add'; return; }
       if (homeHere) {
         if (key === 'mm') return window.dispatchEvent(new CustomEvent('afp:metamask'));
@@ -164,6 +165,8 @@ html[lang=es] .siteNav .links a{padding:6px 6px}
     };
     document.addEventListener('click', () => open(false));
     document.addEventListener('keydown', e => { if (e.key === 'Escape') open(false); });
+    // a page that connects in place lists the kinds it handles (window.AFP_CONNECT.kinds); the rest work as on other pages
+    const here_ = kind => typeof window.AFP_CONNECT === 'function' && Array.isArray(window.AFP_CONNECT.kinds) && window.AFP_CONNECT.kinds.includes(kind);
     let KA = null, EA = null, NET = 'koinos';
     if (!homeHere) { try { KA = localStorage.getItem('kc-wallet'); } catch (e) {} } // last Koinos wallet used on this browser
     window.addEventListener('afp:eth', e => { EA = (e.detail && e.detail.address) || null; paintW(); });
@@ -231,7 +234,7 @@ html[lang=es] .siteNav .links a{padding:6px 6px}
       m.querySelector('[data-k=wConnectKV]').hidden = !!KA;
       m.querySelector('[data-k=wDisconnect]').hidden = !KA;
       m.querySelector('[data-k=mm]').hidden = !!EA;
-      m.querySelector('[data-k=mmOff]').hidden = !EA || !homeHere;
+      m.querySelector('[data-k=mmOff]').hidden = !EA || !(homeHere || here_('mm-off'));
     }
     paintW();
   }
