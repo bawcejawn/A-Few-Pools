@@ -84,6 +84,17 @@
       <input id="evm-get-amount" type="text" inputmode="decimal" placeholder="0.0" autocomplete="off" maxlength="40">
       <select id="evm-get-token" aria-label="Token you want"></select>
     </div>
+    <details id="evm-custom">
+      <summary>Use a token that is not in the list</summary>
+      <p class="hint warn">Anyone can make a token with any name, including a fake "USDC". Only add a token whose address you
+        checked yourself (on the project's own site or a block explorer). Tokens that change balances on their own or take a fee
+        when moved can make a deal fail or come up short. A Few Pools does not check or price custom tokens: no fee is
+        charged on a custom token's side.</p>
+      <label for="evm-custom-addr">Token address</label>
+      <input id="evm-custom-addr" type="text" placeholder="0x..." autocomplete="off" spellcheck="false" maxlength="42">
+      <div class="row"><button type="button" id="evm-custom-add" class="secondary">Add it to the lists</button></div>
+      <p id="evm-custom-status" class="result" role="status" aria-live="polite"></p>
+    </details>
     <label for="evm-taker">Only this wallet may take it (optional)</label>
     <input id="evm-taker" type="text" placeholder="0x... (empty = anyone)" autocomplete="off" spellcheck="false" maxlength="42">
     <label for="evm-days">Days it stays open</label>
@@ -261,6 +272,6 @@
 <script src="js/offersabi.js?v=202612060714"></script>
 <script type="module" src="kt/copy.js?v=202612060700"></script>
 <script type="module" src="js/escrow-page.js?v=202612081500"></script>
-<script type="module" src="js/escrow-evm.js?v=202612081500"></script>
+<script type="module" src="js/escrow-evm.js?v=202612081545"></script>
 </body>
 </html>

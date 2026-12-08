@@ -149,3 +149,59 @@ test('the EVM fee wallet is Carl\'s one MetaMask address on every EVM mainnet, a
   assert.deepStrictEqual(c.crossChain.deployments, {});
   assert.deepStrictEqual(c.escrowEvm, {});
 });
+
+test('custom tokens: kept per chain in this browser only, checked on load, at most 20, never priced, a tick every time', async () => {
+  const { customTokens, saveCustomToken } = await imp('js/escrow-evm.js');
+  const mem = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), m }; };
+  const s = mem();
+  const PEPE = '0x6982508145454Ce325dDbE47a25d4ec3d2311933';
+  saveCustomToken('evm-1', { sym: 'PEPE', address: PEPE, decimals: 18 }, s);
+  assert.deepStrictEqual(customTokens('evm-1', s), [{ sym: 'PEPE', address: PEPE, decimals: 18 }]);
+  assert.deepStrictEqual(customTokens('evm-8453', s), [], 'per chain');
+  saveCustomToken('evm-1', { sym: 'PEPE', address: PEPE.toLowerCase(), decimals: 18 }, s);
+  assert.strictEqual(customTokens('evm-1', s).length, 1, 'the same address once');
+  for (let i = 0; i < 19; i++) saveCustomToken('evm-1', { sym: `T${i}`, address: `0x${(i + 1).toString(16).padStart(40, '0')}`, decimals: 6 }, s);
+  assert.throws(() => saveCustomToken('evm-1', { sym: 'X', address: `0x${'ab'.repeat(20)}`, decimals: 6 }, s), /At most 20/);
+  // whatever is stored is checked again on load: bad entries are dropped
+  const bad = mem();
+  bad.setItem('afp-evm-custom-tokens', JSON.stringify({ 'evm-1': [
+    { sym: 'OK', address: PEPE, decimals: 18 },
+    { sym: 'x'.repeat(13), address: PEPE, decimals: 6 },
+    { sym: 'ETH', address: '0x0000000000000000000000000000000000000000', decimals: 18 },
+    { sym: 'D', address: PEPE, decimals: 99 },
+    { sym: 'A', address: 'not an address', decimals: 6 },
+    { sym: 'Ü', address: PEPE, decimals: 6 },
+  ] }));
+  assert.deepStrictEqual(customTokens('evm-1', bad).map((t) => t.sym), ['OK']);
+  bad.setItem('afp-evm-custom-tokens', '{not json');
+  assert.deepStrictEqual(customTokens('evm-1', bad), []);
+  const src = read('js/escrow-evm.js');
+  assert.match(src, /const priced = \(t\) => \(t\.custom \? '' : t\.sym\);/, 'a custom token is never priced, even if it calls itself USDC');
+  assert.match(src, /if \(\(f\.give\.custom \|\| f\.get\.custom\) && !\$\('evm-make-custom-ok'\)\?\.checked\) throw/);
+  assert.match(src, /if \(tick && !tick\.checked\) throw new Error\('Tick the box about the custom token first/);
+  assert.match(read('escrow.html'), /id="evm-custom-addr"[\s\S]*id="evm-custom-add"/);
+  assert.match(read('escrow.html'), /fake "USDC"/);
+});
+
+test('custom tokens: never priced (a fake USDC pays no fee), never change a listed token, always shown with their address', async () => {
+  const { escrowEvmFees } = await imp('js/p2p-fee.js');
+  const { mergeTokens, customTokens } = await imp('js/escrow-evm.js');
+  const usdc = (n) => ({ amount: BigInt(n) * 1_000_000n, sym: 'USDC', decimals: 6 });
+  const fake = (n) => ({ amount: BigInt(n) * 1_000_000n, sym: '', decimals: 6 }); // how the page passes a custom side
+  const f = escrowEvmFees({ network: 'mainnet', want: fake(1000), sell: usdc(1000) }, { ethUsd: 3000 });
+  assert.strictEqual(f.payFee, 0n, 'the custom side pays nothing');
+  assert.strictEqual(f.getFee, 1_500_000n, 'the real USDC side pays 0.15%');
+  const LISTED = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
+  const merged = mergeTokens([{ sym: 'USDC', address: LISTED, decimals: 6 }], [{ sym: 'USDC', address: LISTED.toLowerCase(), decimals: 18 }, { sym: 'USDC', address: '0x' + '12'.repeat(20), decimals: 6 }]);
+  assert.deepStrictEqual(merged[0], { sym: 'USDC', address: LISTED, decimals: 6 }, 'a custom entry never changes the listed one');
+  assert.strictEqual(merged.length, 2);
+  assert.strictEqual(merged[1].custom, true);
+  const mem = new Map();
+  const store = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v) };
+  store.setItem('afp-evm-custom-tokens', JSON.stringify({ 'evm-1': [{ sym: '   ', address: '0x' + '34'.repeat(20), decimals: 6 }, { sym: 'USDC ', address: '0x' + '35'.repeat(20), decimals: 6 }, { sym: 'A B', address: '0x' + '36'.repeat(20), decimals: 6 }] }));
+  assert.deepStrictEqual(customTokens('evm-1', store).map((x) => x.sym), ['A B'], 'blank names and trailing spaces are refused');
+  const src = read('js/escrow-evm.js');
+  assert.match(src, /const label = \(t\) => \(t\.custom \? `\$\{t\.sym\} \(custom \$\{short\(t\.address\)\}\)` : t\.sym\);/);
+  assert.match(src, /const fmt = [^\n]*label\(t\)/, 'amounts on cards and reviews name a custom token with its address');
+  assert.match(src, /I checked it: add it as a custom token/, 'a deal card shows the token first, adds it only on a second press');
+});
