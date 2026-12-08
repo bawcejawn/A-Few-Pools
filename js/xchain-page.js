@@ -24,7 +24,7 @@ import {
   makerDeadlineFrom, newSecret, planActions, sameTerms, secretFromTakerLock, secretMayBePublic, takerDeadline, timeLeft,
 } from '../kt/tools/cross-chain-swap/src/swap.js';
 import { claimFees, evmFeeWallet, evmLockFee, feeWallet, feeWords } from './p2p-fee.js';
-import { KIND, boardAddress, feeOperation, inbox as readInbox, myListings, openListings, parseListingFee, postArgs, rankListings, readBoard, readFeePrices, sendBoardAction } from './p2p-board.js';
+import { KIND, boardAddress, boardView, feeOperation, inbox as readInbox, myListings, openListings, parseListingFee, postArgs, rankListings, readBoard, readFeePrices, sendBoardAction } from './p2p-board.js';
 
 // Terms of Use (js/terms-gate.js, same as the Pools page): agree on every wallet connect, and before a send if this
 // browser has not agreed to the current version yet. A missing gate counts as "not agreed".
@@ -1090,13 +1090,15 @@ $('board-load').addEventListener('click', async () => {
     const address = await boardReady();
     const now = await chainNow(boardProvider());
     const me = state.kWallet;
-    const cards = [];
-    // board order: the highest listing fee first, equal ones oldest first (Carl 2026-12-08)
-    for (const l of rankListings(await openListings({ provider: boardProvider(), address, kind: KIND.crossChain, now })).slice(0, 40)) {
+    const shown = [];
+    // board order: the highest listing fee first, equal ones oldest first (Carl 2026-12-08); "Newest first" re-sorts
+    for (const l of rankListings(await openListings({ provider: boardProvider(), address, kind: KIND.crossChain, now })).slice(0, 100)) {
       const c = await listingCard(l, now, l.lister === me).catch(() => null);
-      if (c) cards.push(c);
+      if (c) shown.push({ l, card: c });
     }
-    $('board-list').replaceChildren(...(cards.length ? cards : [el('p', { text: 'No offers are listed right now. List yours below.' })]));
+    state.board = shown;
+    $('board-tools').hidden = !shown.length;
+    showBoard();
     say('board-status', '');
   } catch (e) {
     say('board-status', e.message, 'bad');
@@ -1144,6 +1146,8 @@ $('board-mine').addEventListener('click', async () => {
         el('p', { class: 'hint', text: `From ${m.lister}. ${answersListing ? 'Open it, check the terms, then lock your side.' : 'Open it and claim (load your swap backup first if this page was closed).'}` }),
         el('div', { class: 'row' }, b)));
     }
+    state.board = [];
+    $('board-tools').hidden = true;
     $('board-list').replaceChildren(...(out.length ? out : [el('p', { text: 'Nothing for you on the board right now.' })]));
     say('board-status', '');
   } catch (e) {
@@ -1201,3 +1205,13 @@ if (params.get('offer')) {
 // the Koinos account the top wallet button shows (no wallet pop-up on load)
 state.kWallet = savedKoinos();
 showWallets();
+
+// Listed offers: filter by coin (any word on the card: a coin, a chain, an amount) and order them (js/p2p-board.js).
+function showBoard() {
+  const items = (state.board ?? []).map((x) => ({ ...x, text: x.card.textContent }));
+  const view = boardView(items, { filter: $('board-filter').value, sort: $('board-sort').value });
+  const empty = items.length ? 'No listed offer matches the filter.' : 'No offers are listed right now. List yours below.';
+  $('board-list').replaceChildren(...(view.length ? view.map((x) => x.card) : [el('p', { text: empty })]));
+}
+$('board-filter').addEventListener('input', showBoard);
+$('board-sort').addEventListener('change', showBoard);

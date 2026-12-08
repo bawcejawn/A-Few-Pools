@@ -252,6 +252,22 @@ test('board: reading pages stops past 30 days or on a short page, never lists tw
   assert.match(read('js/xchain-page.js'), /readInbox\(\{ provider: boardProvider\(\), address, mine, now, keep: \(m\) => LINK_NOTE\.test\(m\.note\) \}\)/);
 });
 
+test('board view: filter by coin (every typed word), order by listing fee or newest', async () => {
+  const b = await imp('js/p2p-board.js');
+  const it = (id, paid, text) => ({ l: { id: BigInt(id), paid: BigInt(paid) }, text });
+  const items = [it(1, 1, 'Gives 10 KOIN on Koinos → Wants 5 USDC on Base'), it(2, 3, 'Gives 0.01 ETH on Base → Wants 30 KOIN on Koinos'), it(3, 1, 'Gives 100 VHP on Koinos → Wants 0.02 ETH on Ethereum'), it(4, 3, 'Gives 2 vUSDT → Wants 8 KOIN')];
+  const ids = (v) => v.map((x) => Number(x.l.id));
+  assert.deepStrictEqual(ids(b.boardView(items)), [2, 4, 1, 3], 'highest paid first, equal oldest first');
+  assert.deepStrictEqual(ids(b.boardView(items, { sort: 'new' })), [4, 3, 2, 1]);
+  assert.deepStrictEqual(ids(b.boardView(items, { filter: 'vhp' })), [3]);
+  assert.deepStrictEqual(ids(b.boardView(items, { filter: 'koin' })), [2, 4, 1, 3], 'a word anywhere on the card (Koinos too)');
+  assert.deepStrictEqual(ids(b.boardView(items, { filter: 'eth base' })), [2], 'every word must match');
+  assert.deepStrictEqual(ids(b.boardView(items, { filter: 'USDC', sort: 'new' })), [1]);
+  assert.deepStrictEqual(b.boardView(items, { filter: 'nothing' }), []);
+  assert.match(read('cross-chain.html'), /id="board-filter"[\s\S]*id="board-sort"/);
+  assert.match(read('escrow.html'), /id="board-sort"/);
+});
+
 test('board: the approve before a post is for exactly what the board will take', async () => {
   const b = await imp('js/p2p-board.js');
   const MIN = 100000000n;

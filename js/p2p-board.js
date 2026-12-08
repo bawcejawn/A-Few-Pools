@@ -50,6 +50,15 @@ export function rankListings(list) {
   return [...list].sort((a, b) => (a.paid === b.paid ? (a.id < b.id ? -1 : a.id > b.id ? 1 : 0) : a.paid > b.paid ? -1 : 1));
 }
 
+/** What the board shows: items { l (a listing), text (the words on its card), ... } filtered by every typed word
+ *  (a coin, a chain, an amount) and ordered: 'paid' = rankListings order, 'new' = newest first. */
+export function boardView(items, { filter = '', sort = 'paid' } = {}) {
+  const words = String(filter).toLowerCase().split(/\s+/).filter(Boolean);
+  const byId = new Map(items.map((x) => [x.l, x]));
+  const list = sort === 'new' ? [...items].sort((a, b) => (a.l.id < b.l.id ? 1 : a.l.id > b.l.id ? -1 : 0)) : rankListings(items.map((x) => x.l)).map((l) => byId.get(l));
+  return list.filter((x) => words.every((w) => String(x.text).toLowerCase().includes(w)));
+}
+
 /** The listing fee a person typed (whole or decimal vUSDT, e.g. "2" or "1.5") in smallest units; throws plain words. */
 export function parseListingFee(text, min = LISTING_FEE_AMOUNT) {
   const t = String(text ?? '').trim();
