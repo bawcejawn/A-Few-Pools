@@ -120,14 +120,19 @@ input[type=range]{width:100%;accent-color:var(--up)}
 .tokSel{font:inherit;font-size:15px;font-weight:600;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:#161a22;color:var(--ink);min-width:96px}
 .okTag{font-size:13px;font-weight:600;color:#6fe3ae;background:#16271f;border-radius:4px;padding:1px 6px;margin-left:4px}
 .addrS{font-family:ui-monospace,Menlo,monospace;font-size:13px}
+.lHow{margin:10px 0 0}
+.faq details{border-bottom:1px solid var(--line);padding:12px 2px}
+.faq details:last-child{border-bottom:0}
+.faq summary{cursor:pointer;font-weight:600}
+.faq p{margin:8px 0 0;color:var(--mute)}
 </style>
 <link rel="stylesheet" href="css/theme.css?v=202612050154">
 <link rel="stylesheet" href="css/app.css?v=202612050112">
 <link rel="stylesheet" href="css/views.css?v=202612051800">
 </head>
 <body>
-<script src="js/views.js?v=202612060608"></script>
-<script src="js/i18n-es.js?v=202612060714"></script>
+<script src="js/views.js?v=202612080704"></script>
+<script src="js/i18n-es.js?v=202612080704"></script>
 <script src="js/i18n.js?v=202612042217"></script>
 <script src="js/site-nav.js?v=202612060714"></script>
 <script src="js/welcome.js?v=202612031720"></script>
@@ -164,7 +169,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
   </div>
 </section>
 <section class="sec" id="list">
-  <div class="secHead"><h2>Pools</h2><p>Each pool's fee is set by the operator and can be raised or lowered, but never above 3% (the contract enforces it). Most of every fee stays in the pool for liquidity providers; the operator's share is at most 20% of the fee (10% today).</p>
+  <div class="secHead"><h2>Pools</h2><p data-i18n="pools.intro">Trade at the best price, or add liquidity to a pool for a share of its trading fees. <a href="#howPools">How pools work</a></p>
     <div class="inrow listTools"><input id="pFind" type="search" placeholder="Find a pool: symbol or token address" aria-label="Find a pool" autocomplete="off" spellcheck="false"></div>
     <p class="status small" id="pListNote"></p>
     <label class="sortPick phoneOnly">Sort by <select id="pSort"><option value="liq">Liquidity</option><option value="vol">Volume (24h)</option><option value="share">Your share</option></select></label></div>
@@ -197,8 +202,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
     <div class="panel swapCell">
       <div class="swapHead"><h3 style="margin:0">Swap</h3><div class="seg" id="netTabs" role="tablist" aria-label="Network"><button type="button" class="on" data-n="k">Koinos</button><button type="button" data-n="e">Ethereum</button></div></div>
       <div id="swapK">
-      <p class="status phoneOnly" style="margin:0 0 6px">Best price across KoinDX and A Few Pools. Each pool charges its own trading fee; all fees are shown before you sign.</p>
-      <p class="status deskOnly" style="margin:0 0 6px">Best price across KoinDX and A Few Pools, split across routes when that pays more. Every swap pays the trading fee of each pool it uses (shown next to each pool in the route). The 0.1% aggregator fee on what you pay is waived when the route uses an A Few Pools pool and taken from what you pay otherwise. All fees are shown before you sign.</p>
+      <p class="status" style="margin:0 0 6px">Best price across KoinDX and A Few Pools. Each pool charges its own trading fee; all fees are shown before you sign.</p>
       <div class="field"><label for="sIn">You pay</label>
         <div class="inrow"><input id="sIn" inputmode="decimal" placeholder="0.0" autocomplete="off"><button type="button" class="tokBtn" id="sFromBtn" aria-haspopup="dialog"></button></div>
         <div class="hint"><span id="sFromBal"></span><button type="button" id="sMax">Max</button></div></div>
@@ -247,6 +251,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
         <div class="field" id="lBField"><label for="lB" id="lBLbl">Amount</label><div class="inrow"><input id="lB" inputmode="decimal" placeholder="0.0"></div><div class="hint"><span id="lBBal"></span><span id="lBNote"></span></div></div>
         <div class="kv" id="lInfo"></div>
         <button class="btn primary wide" id="lGo" type="button" disabled>Enter amounts</button>
+        <p class="status small lHow" data-i18n="liq.how">You get a share of this pool's trading fee (the operator can change it, never above 3%). Adding here never locks your tokens: remove them any time. Their value moves with prices. <a href="#howPools">How pools work</a></p>
       </div>
       <div id="lRem" hidden>
         <div class="field"><label for="rPct">Remove <b id="rPctLbl">50%</b> of your shares</label><input id="rPct" type="range" min="1" max="100" value="50"></div>
@@ -571,7 +576,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
 </section>
 
 <section class="sec" id="positions">
-  <div class="secHead"><h2>Your positions</h2><p>Your share of each pool, what it's worth now, and how that compares with simply holding the tokens you deposited (trading fees kept in the pool, plus or minus the effect of price moves).</p></div>
+  <div class="secHead"><h2>Your positions</h2><p>Your share of each pool, what it is worth now, and how that compares with just holding the tokens.</p></div>
   <div class="panel scroll">
     <p class="status" id="posSum" style="margin:0 0 8px"></p>
     <table><thead><tr><th>Pool</th><th>Your share</th><th>You hold</th><th>Worth</th><th>LP fee share</th><th>vs just holding</th></tr></thead>
@@ -580,7 +585,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
 </section>
 
 <section class="sec" id="lookup">
-  <div class="secHead"><h2>Check any address</h2><p>Paste any Koinos address to see its liquidity in A Few Pools: its share of each pool, the tokens that share is worth and the dollar value. Read only: no wallet needed, nothing is signed or sent.</p></div>
+  <div class="secHead"><h2>Check any address</h2><p>Paste any Koinos address to see its liquidity in our pools. Read only: no wallet needed.</p></div>
   <div class="panel scroll">
     <form id="lkForm" class="inrow" autocomplete="off" style="margin:0 0 10px"><input id="lkAddr" placeholder="Koinos address, e.g. 1AWBx…" aria-label="Koinos address to check" spellcheck="false" style="font-size:16px"><button class="btn primary" id="lkGo" type="submit">Check</button></form>
     <p class="status" id="lkSum" style="margin:0 0 8px;overflow-wrap:anywhere"></p>
@@ -601,6 +606,19 @@ input[type=range]{width:100%;accent-color:var(--up)}
   <div class="panel scroll"><table><thead><tr><th>When</th><th>What</th><th>Status</th><th>Tx</th></tr></thead><tbody id="aBody"></tbody></table></div>
 </section>
 
+<section class="sec" id="howPools">
+  <div class="secHead"><h2>How pools work</h2></div>
+  <div class="panel faq">
+    <details><summary>What is a pool?</summary><p>Two tokens held by a contract. Anyone can trade one for the other, and the price follows how much of each is in the pool.</p></details>
+    <details><summary>What do liquidity providers get?</summary><p>Every trade pays the pool's fee. Most of it stays in the pool and adds to the value of every liquidity share. The operator's cut is at most 20% of the fee (10% today).</p></details>
+    <details><summary>Can a pool's fee change?</summary><p>Yes. The operator can raise or lower a pool's fee at any time, but never above 3%: the contract refuses more. The fee in use is in the Pools table and is shown again before you sign.</p></details>
+    <details><summary>What are the risks?</summary><p>When prices move, your share ends up with more of one token and less of the other, so it can be worth less than just holding the tokens. "Your positions" shows this. Our pools are new and small, so big trades move the price a lot.</p></details>
+    <details><summary>Is my liquidity locked?</summary><p>No. You can remove it any time. Only the first deposit that opens a new pool on the Launch a pair page can need a lock, and it is shown before you sign. Every pool's very first deposit also leaves 1,000 tiny shares in the pool for good (a standard protection).</p></details>
+    <details><summary>What does a swap cost?</summary><p>The fee of each pool the route uses. There is also a 0.1% aggregator fee, waived when the route uses an A Few Pools pool. Koinos has no gas fee: each transaction uses mana from the KOIN you hold, which refills by itself.</p></details>
+    <details><summary>What is the slippage limit?</summary><p>If the price moves more than this before your trade lands, the trade cancels and nothing is traded. You can change it under the swap box.</p></details>
+    <details><summary>Where can I read more?</summary><p data-i18n="faq.more">Short answers about KOIN, mana and VHP are on <a href="learn.html">Learn</a>. The full rules are in the <a href="terms.html">Terms of Use</a>.</p></details>
+  </div>
+</section>
 <p class="foot">Contract: <span id="fContract">not deployed</span>. The page never sees your keys: every transaction is shown to you first, then signed in Kondor. Trades carry an on-chain minimum, so a trade that would get less than you approved cancels itself. Pools are new and small; prices can move a lot with size. Not financial advice.</p>
 
 <div class="tokPick" id="tokPick" hidden role="dialog" aria-modal="true" aria-labelledby="tpTitle">
