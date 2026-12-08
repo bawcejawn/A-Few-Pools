@@ -753,7 +753,7 @@ class Bot {
   batchExtras(best, pays, w) {
     const c = this.cfg.loops;
     const max = Math.floor(Number(c.batchMax ?? 4));
-    if (!(max > 1) || !this.fastLoops() || this.batchOff || (this.batchOffUntil || 0) > Date.now() || best.l.start !== 'koin') return [];
+    if (!(max > 1) || !this.fastLoops() || (this.batchOffUntil || 0) > Date.now() || best.l.start !== 'koin') return [];
     // the node never lets one transaction reserve more than half the mana (chain.send), so count against that too
     let room = w.mana - this.vhpManaReserve(w) - fromK(this.cfg.manaReserveKoin ?? 5);
     if (w.mana / 2n < room) room = w.mana / 2n;
@@ -841,12 +841,18 @@ class Bot {
         // several loops refused together: no single loop is to blame yet, so none is parked. Sending several at
         // once stops for a while and the best loop is sent again on its own right away (the old way)
         if (group.length > 1) {
-          this.batchOffUntil = Date.now() + mins * 60e3;
-          // refused 3 times with no group going through in between: the chain (or the Bot Guard) won't take groups,
-          // so stop trying until the bot restarts instead of wasting a transaction every half hour
+          // groups never switch off for good (Carl 2026-12-08: the bot must keep going unattended, no restart): one
+          // loop per block always runs, and groups are tried again after a pause that doubles with each refusal in
+          // a row (30 min, 1 h, 2 h ... at most loops.batchMaxPauseHours, 24 by default); one group that goes
+          // through starts the count again
           this.batchRefusals = (this.batchRefusals || 0) + 1;
-          if (this.batchRefusals >= 3) this.batchOff = true;
-          this.log(`LOOP group of ${group.length} refused (${msg.slice(0, 200)}); ${this.batchOff ? 'groups are now OFF until the bot restarts (3 refusals in a row)' : `one loop per transaction for ${mins} min`}, sending the best loop alone now`);
+          // odd settings (0, negative, not a number) fall back to the defaults, so a pause always happens
+          const pos = (v, d) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : d);
+          const capMin = pos(c.batchMaxPauseHours, 24) * 60;
+          const pauseMin = Math.min(capMin, pos(mins, 30) * 2 ** Math.min(this.batchRefusals - 1, 20));
+          this.batchOffUntil = Date.now() + pauseMin * 60e3;
+          const pauseTxt = pauseMin >= 60 ? `${+(pauseMin / 60).toFixed(1)} h` : `${pauseMin} min`;
+          this.log(`LOOP group of ${group.length} refused (${msg.slice(0, 200)}); sending the best loop alone now, one loop per transaction for ${pauseTxt}, then groups are tried again by themselves`);
           this.record({ kind: 'loop-batch-refused', n: group.length, error: msg.slice(0, 300), round });
           return this.loopTrade({ best: { ...best, extra: [] }, known, c }, round);
         }

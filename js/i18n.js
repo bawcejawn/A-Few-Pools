@@ -72,7 +72,7 @@
   // Page text is translated only on the pages that have been translated (home and Learn). Everywhere else only the
   // menu, footer and phone app bar are, so an English page never gets odd single words, and the Terms stay English.
   const TERMS = /(^|\/)terms\.html$/i.test(location.pathname);
-  const CONTENT = /(^|\/)(index\.html|learn\.html)?$/i.test(location.pathname);
+  const CONTENT = /(^|\/)(index\.html|learn\.html|tokens\.html)?$/i.test(location.pathname);
   const CHROME = /(^|\s)(siteNav|siteFoot|appBar|appSheet)(\s|$)/;
   const skipped = el => {
     let chrome = false;

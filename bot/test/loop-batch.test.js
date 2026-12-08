@@ -198,8 +198,10 @@ test('group size counts the node\'s half-the-mana limit per transaction and leav
     const big = [mk(1, 1), mk(2, 950), mk(3, 1)];
     const ex = bot.batchExtras(big[0], big, { koin: 10000n * E8, mana: 1000n * E8 });
     assert.deepStrictEqual(ex.map(p => p.hops[0].pool), ['A3']);
-    bot.batchOff = true;
-    assert.strictEqual(bot.batchExtras(pays[0], pays, { koin: 10000n * E8, mana: 1000n * E8 }).length, 0, 'off after 3 refusals');
+    bot.batchOffUntil = Date.now() + 60e3;
+    assert.strictEqual(bot.batchExtras(pays[0], pays, { koin: 10000n * E8, mana: 1000n * E8 }).length, 0, 'paused after a refusal');
+    bot.batchOffUntil = Date.now() - 1;
+    assert.strictEqual(bot.batchExtras(pays[0], pays, { koin: 10000n * E8, mana: 1000n * E8 }).length, 3, 'back by itself once the pause is over');
   } finally { done(); }
 });
 
@@ -241,16 +243,45 @@ test('paused during the pass: nothing signed, nothing parked, no refusal lines',
   } finally { done(); }
 });
 
-test('three group refusals in a row turn groups off until restart; a group that goes through resets the count', async () => {
+test('groups never switch off for good: each refusal in a row doubles the pause (30 min, 1 h, 2 h ... max 24 h), single loops keep trading, and groups come back by themselves', async () => {
   const { bot, chain, done } = setup();
-  chain.fail = ops => (swapsIn(ops).length > 1 ? 'transaction reverted (min-return not met); nothing traded' : null);
+  const refuse = ops => (swapsIn(ops).length > 1 ? 'transaction reverted (min-return not met); nothing traded' : null);
+  chain.fail = refuse;
+  const pauseMin = () => Math.round((bot.batchOffUntil - Date.now()) / 60e3);
   try {
-    for (let i = 0; i < 2; i++) { bot.batchOffUntil = 0; bot.blockRes = new Map(); await bot.loopCheck(); }
-    assert.ok(!bot.batchOff);
-    chain.fail = null; bot.batchOffUntil = 0; bot.blockRes = new Map(); await bot.loopCheck();
-    assert.strictEqual(bot.batchRefusals, 0, 'a group went through');
-    chain.fail = ops => (swapsIn(ops).length > 1 ? 'transaction reverted (min-return not met); nothing traded' : null);
-    for (let i = 0; i < 3; i++) { bot.batchOffUntil = 0; bot.blockRes = new Map(); await bot.loopCheck(); }
-    assert.ok(bot.batchOff, 'off after 3 in a row');
+    const seen = [];
+    for (let i = 0; i < 8; i++) {
+      bot.batchOffUntil = 0; bot.blockRes = new Map(); chain.sent.length = 0;
+      const loopsBefore = bot.stats.loops;
+      await bot.loopCheck();
+      seen.push(pauseMin());
+      assert.strictEqual(bot.stats.loops, loopsBefore + 1, 'the best loop still traded alone right away');
+      assert.ok(!bot.badLoops || bot.badLoops.size === 0, 'nothing parked');
+    }
+    assert.deepStrictEqual(seen, [30, 60, 120, 240, 480, 960, 1440, 1440], 'doubles, capped at 24 h, never off for good');
+    // while paused: one loop per transaction, no group tried
+    bot.blockRes = new Map(); chain.sent.length = 0;
+    await bot.loopCheck();
+    assert.ok(chain.sent.length >= 1 && chain.sent.every(x => swapsIn(x.ops).length === 1), 'one loop per transaction while paused');
+    // pause over (no restart, nobody at the PC): groups are tried again, and one that goes through resets the count
+    chain.fail = null; bot.batchOffUntil = Date.now() - 1; bot.blockRes = new Map(); chain.sent.length = 0;
+    await bot.loopCheck();
+    assert.strictEqual(swapsIn(chain.sent[0].ops).length, 3, 'group again');
+    assert.strictEqual(bot.batchRefusals, 0, 'count starts again');
+    chain.fail = refuse; bot.blockRes = new Map();
+    await bot.loopCheck();
+    assert.strictEqual(pauseMin(), 30, 'next refusal is back to the short pause');
   } finally { done(); }
+});
+
+test('odd pause settings (0, negative, not a number) fall back to the defaults, so groups always pause after a refusal', async () => {
+  for (const loops of [{ failCooldownMin: 0, batchMaxPauseHours: 'x' }, { failCooldownMin: -5, batchMaxPauseHours: 0 }, { failCooldownMin: 'abc', batchMaxPauseHours: -1 }]) {
+    const { bot, chain, done } = setup({ loops });
+    chain.fail = ops => (swapsIn(ops).length > 1 ? 'transaction reverted (min-return not met); nothing traded' : null);
+    try {
+      await bot.loopCheck();
+      assert.ok(Number.isFinite(bot.batchOffUntil) && bot.batchOffUntil > Date.now() + 29 * 60e3, JSON.stringify(loops));
+      assert.strictEqual(bot.stats.loops, 1, 'best loop still traded alone');
+    } finally { done(); }
+  }
 });

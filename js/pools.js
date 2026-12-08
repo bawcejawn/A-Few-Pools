@@ -269,42 +269,22 @@
   // ---------- 24-hour volume: the contract's own swap events from the last 24 hours, valued in USD ----------
   let VOL = null; // { 'idA/idB' (sorted): { usd, n } }, or null until the first read
   const pairKey = (a, b) => [a, b].sort().join('/');
-  async function txTimes(ids) {
-    const blockOf = {}, ts = {};
-    for (let i = 0; i < ids.length; i += 50) {
-      const r = await provider.call('transaction_store.get_transactions_by_id', { transaction_ids: ids.slice(i, i + 50) });
-      (r.transactions || []).forEach((t, k) => { blockOf[(t.transaction && t.transaction.id) || ids[i + k]] = (t.containing_blocks || [])[0]; });
-    }
-    const bids = [...new Set(Object.values(blockOf).filter(Boolean))];
-    for (let i = 0; i < bids.length; i += 50) {
-      const r = await provider.call('block_store.get_blocks_by_id', { block_ids: bids.slice(i, i + 50), return_block: true, return_receipt: false });
-      for (const b of r.block_items || []) ts[b.block_id] = Number((b.block && b.block.header && b.block.header.timestamp) || 0);
-    }
-    const out = {}; for (const id of ids) out[id] = ts[blockOf[id]] || 0; return out;
-  }
+  // the scan itself is in js/pool-volume.js (few node calls; only the page that crosses the 24-hour line is timed swap by swap)
   async function loadVolume() {
-    if (!CONTRACT) return;
-    const cutoff = Date.now() - 864e5, swaps = [];
-    let seq = null;
-    for (let page = 0; page < 10; page++) { // newest first, 500 at a time, until we pass 24 hours ago
-      const params = { address: CONTRACT, limit: 500, ascending: false, irreversible: false };
-      if (seq != null) params.seq_num = String(seq);
-      const r = await provider.call('account_history.get_account_history', params);
-      const vals = (r && r.values) || [];
+    if (!CONTRACT || !window.AFPVolume) return;
+    const cutoff = Date.now() - 864e5;
+    const swapsOf = vals => {
+      const out = [];
       for (const v of vals) for (const e of ((v.trx && v.trx.receipt && v.trx.receipt.events) || [])) {
         if (e.source !== CONTRACT || e.name !== 'pool.swap_event') continue;
         const d = pb(b64(e.data));
-        if (d[2] && d[3]) swaps.push({ id: v.trx.transaction.id, a: utils.encodeBase58(d[2]), b: utils.encodeBase58(d[3]), amt: BigInt(d[4] || 0n), out: BigInt(d[5] || 0n) });
+        if (d[2] && d[3]) out.push({ id: v.trx.transaction.id, a: utils.encodeBase58(d[2]), b: utils.encodeBase58(d[3]), amt: BigInt(d[4] || 0n), out: BigInt(d[5] || 0n) });
       }
-      if (vals.length < 500) break;
-      const oldest = vals.reduce((m, v) => (+v.seq_num < +m.seq_num ? v : m), vals[0]);
-      if (oldest.trx) { const t = (await txTimes([oldest.trx.transaction.id]))[oldest.trx.transaction.id]; if (t && t < cutoff) break; }
-      seq = +oldest.seq_num - 1; if (seq < 0) break;
-    }
-    const times = swaps.length ? await txTimes([...new Set(swaps.map(x => x.id))]) : {};
+      return out;
+    };
+    const swaps = await window.AFPVolume.scan({ call: (m, p) => provider.call(m, p), contract: CONTRACT, cutoff, swapsOf });
     const vol = {};
     for (const x of swaps) {
-      if (!(times[x.id] >= cutoff)) continue;
       const ti = byId(x.a), to = byId(x.b), k = pairKey(x.a, x.b);
       const v = vol[k] = vol[k] || { usd: 0, n: 0 };
       // valued at today's price of the token going in, or of the token coming out if the first has no price
@@ -1479,7 +1459,9 @@
     $('cB').addEventListener('change', () => { $('cBxRow').hidden = $('cB').value !== '__other'; });
     const discover = () => discoverPools().then(added => { if (added) return loadMarket().then(refresh); }).catch(e => console.warn('discover', e));
     loadCache(); loadKdxCache(); renderActs(); renderAll(); loadMarket().then(renderAdd); refresh().then(renderStats).then(discover);
-    const vol = () => loadVolume().catch(e => console.warn('volume', e));
+    // a failed read (a slow or busy node) tries again after 30 seconds instead of waiting 5 minutes with no number
+    let volRetry = null;
+    const vol = () => loadVolume().catch(e => { console.warn('volume', e); if (!volRetry) volRetry = setTimeout(() => { volRetry = null; vol(); }, 30e3); });
     setTimeout(vol, 1500); setInterval(vol, 5 * 60e3);
     setInterval(renderStats, 30 * 60e3);
     setInterval(discover, 600000);

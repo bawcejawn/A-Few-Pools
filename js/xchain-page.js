@@ -37,7 +37,7 @@ const { chainNow, readKoinosHtlc, readKoinosLock, readTokenMeta, sendKoinosActio
 const $ = (id) => document.getElementById(id);
 // backups: hashlock -> { secret, offer }, in this page's memory only (gone when the tab closes, by design).
 // claimsSent: hashlocks whose claim this page's wallet sent (or the person ticked that one was sent), in memory only.
-const state = { kondor: [], evm: '', busy: false, armed: null, swap: null, backups: new Map(), claimsSent: new Set(), network: 'test', replyTo: null, boardOk: null, expectAsk: null };
+const state = { kWallet: '', shared: new Set(), connecting: false, evm: '', busy: false, armed: null, swap: null, backups: new Map(), claimsSent: new Set(), network: 'test', replyTo: null, boardOk: null, expectAsk: null };
 const plain = (t, max = 40) => String(t ?? '').replace(/[^\x20-\x7e]/g, '?').slice(0, max);
 
 // What the maker made, WITHOUT the secret, so "Your offers in this browser" can list them. Never trusted for a
@@ -81,7 +81,7 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
-const BUSY_IDS = ['connect-kondor', 'connect-evm', 'make', 'open', 'koinos-wallet', 'board-load', 'board-mine', 'list-post'];
+const BUSY_IDS = ['make', 'open', 'board-load', 'board-mine', 'list-post'];
 function setBusy(b) {
   state.busy = b;
   for (const id of BUSY_IDS) $(id).disabled = b;
@@ -175,67 +175,100 @@ const amountText = (v, meta) => `${formatAmount(v, meta.decimals)} ${meta.symbol
 
 // ---------- wallets ----------
 
-function fillKondor() {
-  for (const [id, first] of [['koinos-wallet', 'Pick your Koinos wallet']]) {
-    const sel = $(id);
-    const keep = sel.value;
-    sel.replaceChildren(el('option', { value: '', text: first }));
-    for (const a of state.kondor) sel.append(el('option', { value: a.address, text: `${a.name ? `${a.name} ` : ''}${a.address}` }));
-    if (state.kondor.some((a) => a.address === keep)) sel.value = keep;
-    else if (id === 'koinos-wallet' && state.kondor.length === 1) sel.value = state.kondor[0].address;
-  }
+// One wallet button for the whole site: the "Connect wallet" button at the top right (js/site-nav.js). Picking Kondor,
+// "Add another account" or MetaMask there connects right here (window.AFP_CONNECT). The Koinos account in use is the
+// one that button shows (kc-wallet, shared by every page); wallets still ask you to approve every transaction.
+const isKoinosAddress = (a) => /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(String(a ?? ''));
+function knownAccounts() {
+  try { return JSON.parse(localStorage.getItem('kc-accounts') || '[]').filter((a) => a && isKoinosAddress(a.address)); } catch { return []; }
+}
+function savedKoinos() {
+  try { const a = localStorage.getItem('kc-wallet') || ''; return isKoinosAddress(a) ? a : ''; } catch { return ''; }
+}
+function showWallets() {
+  const k = state.kWallet;
+  const name = knownAccounts().find((a) => a.address === k)?.name;
+  $('kondor-status').textContent = k ? `Koinos: ${name ? `${plain(name)} ` : ''}${k} (signs with Kondor)` : 'Koinos: not connected';
+  $('evm-status').textContent = state.evm ? `Other chain: ${state.evm}` : 'Other chain (MetaMask): not connected';
+}
+function setKoinos(address) {
+  try { localStorage.setItem('kc-wallet', address); } catch { /* private mode: works until reload */ }
+  if (typeof CustomEvent === 'function') window.dispatchEvent(new CustomEvent('afp:wallet', { detail: { address } }));
+  if (state.kWallet !== address) { state.kWallet = address; showWallets(); formChanged(); }
 }
 
-$('connect-kondor').addEventListener('click', async () => {
-  if (state.busy) return;
-  setBusy(true);
-  try {
-    if (!window.kondor) throw new Error('Kondor is not installed. Install it, reload this page and try again.');
-    await termsAgreed('connect');
-    const accounts = await window.kondor.getAccounts();
-    state.kondor = (Array.isArray(accounts) ? accounts : []).filter((a) => /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(String(a?.address)))
-      .map((a) => ({ address: String(a.address), name: plain(a.name) }));
-    if (!state.kondor.length) throw new Error('Kondor did not share an account.');
-    fillKondor();
-    $('kondor-status').textContent = `${state.kondor.length} account${state.kondor.length === 1 ? '' : 's'} shared.`;
-    say('wallet-status', '');
-  } catch (e) {
-    say('wallet-status', walletError(e), 'bad');
-  } finally {
-    setBusy(false);
+async function connectKondor(add) {
+  if (!window.kondor) throw new Error('Kondor is not installed. Install it, reload this page and try again.');
+  await termsAgreed('connect');
+  const shared = await window.kondor.getAccounts();
+  const got = (Array.isArray(shared) ? shared : []).filter((a) => isKoinosAddress(a?.address)).map((a) => ({ address: String(a.address), name: plain(a.name) }));
+  if (!got.length) throw new Error('Kondor did not share an account.');
+  for (const a of got) state.shared.add(a.address); // only these count as "your wallet" in the taker's safety check
+  const list = knownAccounts();
+  const before = list.length;
+  for (const a of got) if (!list.some((x) => x.address === a.address)) list.push(a);
+  let pick = got[got.length - 1].address;
+  // Kondor keeps sharing the same account once a site is allowed: to add another, paste its address from Kondor
+  if (add && list.length === before) {
+    const typed = String(window.prompt('Kondor shared the same account again.\n\nTo use another account from your Kondor wallet, paste its address here:') ?? '').trim();
+    if (!typed) return;
+    if (!isKoinosAddress(typed)) throw new Error('That is not a Koinos address.');
+    if (!list.some((x) => x.address === typed)) list.push({ address: typed, name: '' });
+    pick = typed;
   }
-});
+  try { localStorage.setItem('kc-accounts', JSON.stringify(list)); } catch { /* ignore */ }
+  setKoinos(pick);
+}
 
-$('connect-evm').addEventListener('click', async () => {
-  if (state.busy) return;
-  setBusy(true);
+async function connectEvm() {
+  if (!window.ethereum?.request) throw new Error('No Ethereum wallet found. Install MetaMask (or a similar wallet), reload this page and try again.');
+  await termsAgreed('connect');
+  const accounts = await window.ethereum.request({ method: 'eth_requestAccounts' });
+  const a = Array.isArray(accounts) ? String(accounts[0] ?? '') : '';
+  if (!/^0x[0-9a-fA-F]{40}$/.test(a)) throw new Error('The wallet did not share an account.');
+  state.evm = checkAddressFor('evm-31337', a);
+  if (typeof CustomEvent === 'function') window.dispatchEvent(new CustomEvent('afp:eth', { detail: { address: state.evm } }));
+  showWallets();
+  disarm();
+}
+
+// tells the top button the MetaMask account is gone, so its MetaMask item shows again
+function ethGone() {
+  if (typeof CustomEvent === 'function') window.dispatchEvent(new CustomEvent('afp:eth', { detail: { address: null } }));
+}
+
+window.AFP_CONNECT = async (kind) => {
+  if (state.connecting) return;
+  state.connecting = true; // its own flag: connecting must work while something is loading
+  say('wallet-status', 'Waiting for your wallet… approve the request in its pop-up.');
   try {
-    if (!window.ethereum?.request) throw new Error('No Ethereum wallet found. Install MetaMask (or a similar wallet), reload this page and try again.');
-    await termsAgreed('connect');
-    const accounts = await window.ethereum.request({ method: 'eth_requestAccounts' });
-    const a = Array.isArray(accounts) ? String(accounts[0] ?? '') : '';
-    if (!/^0x[0-9a-fA-F]{40}$/.test(a)) throw new Error('The wallet did not share an account.');
-    state.evm = checkAddressFor('evm-31337', a);
-    $('evm-status').textContent = `Connected: ${state.evm}`;
+    if (kind === 'mm') await connectEvm();
+    else if (kind === 'mm-off') { state.evm = ''; ethGone(); showWallets(); formChanged(); }
+    else await connectKondor(kind === 'add');
     say('wallet-status', '');
   } catch (e) {
     say('wallet-status', walletError(e), 'bad');
   } finally {
-    setBusy(false);
+    state.connecting = false;
   }
+};
+window.AFP_CONNECT.kinds = ['kondor', 'add', 'mm', 'mm-off']; // what the top button may hand to this page
+window.addEventListener('afp:wallet', (e) => {
+  const a = isKoinosAddress(e.detail?.address) ? e.detail.address : '';
+  if (a !== state.kWallet) { state.kWallet = a; showWallets(); formChanged(); }
 });
 if (window.ethereum?.on) {
-  window.ethereum.on('accountsChanged', () => { state.evm = ''; $('evm-status').textContent = 'The account changed: connect again.'; disarm(); });
+  window.ethereum.on('accountsChanged', () => { state.evm = ''; ethGone(); showWallets(); say('wallet-status', 'Your MetaMask account changed: connect it again with the wallet button at the top right.'); disarm(); });
   window.ethereum.on('chainChanged', () => disarm());
 }
 
 function koinosWallet() {
-  const w = $('koinos-wallet').value;
-  if (!w || !state.kondor.some((a) => a.address === w) || !window.kondor) throw new Error('Connect Kondor and pick your Koinos wallet first (section 1).');
+  const w = state.kWallet;
+  if (!w || !window.kondor) throw new Error('Connect Kondor with the Connect wallet button at the top right first.');
   return w;
 }
 function evmWallet() {
-  if (!state.evm || !window.ethereum) throw new Error('Connect MetaMask first (section 1).');
+  if (!state.evm || !window.ethereum) throw new Error('Connect MetaMask with the Connect wallet button at the top right first (pick MetaMask).');
   return state.evm;
 }
 const walletOn = (chain) => (chain.kind === 'koinos' ? koinosWallet() : evmWallet());
@@ -476,7 +509,7 @@ function hideBackup() {
 // A changed form makes a new secret on the next press: the old backup is taken off the screen.
 const formChanged = () => { if (state.armed?.what === 'make') hideBackup(); disarm(); };
 for (const id of ['give-chain', 'want-chain']) $(id).addEventListener('change', () => { fillTokens(); formChanged(); state.replyTo = null; });
-for (const id of ['give-token', 'give-amount', 'want-token', 'want-amount', 'maker-receive', 'taker-receive', 'koinos-rpc', 'koinos-contract', 'evm-rpc', 'evm-contract', 'koinos-wallet']) {
+for (const id of ['give-token', 'give-amount', 'want-token', 'want-amount', 'maker-receive', 'taker-receive', 'koinos-rpc', 'koinos-contract', 'evm-rpc', 'evm-contract']) {
   $(id).addEventListener('input', formChanged);
 }
 
@@ -558,7 +591,8 @@ function unknownTokens(s) {
 
 // One of the person's connected wallets on that chain?
 function isMine(chain, address) {
-  if (chain.kind === 'koinos') return state.kondor.some((a) => a.address === address);
+  // Koinos: only accounts Kondor itself shared with this page in this visit (never a typed or remembered address)
+  if (chain.kind === 'koinos') return state.shared.has(address);
   return Boolean(state.evm) && sameAddress(state.evm, address);
 }
 
@@ -618,7 +652,7 @@ function actionButton(label, what, run, secondary = false) {
   const b = el('button', { type: 'button', class: secondary ? 'secondary' : '', text: label });
   b.addEventListener('click', async () => {
     if (state.busy) return;
-    const key = JSON.stringify([what, $('link').value, $('koinos-wallet').value, state.evm]);
+    const key = JSON.stringify([what, $('link').value, state.kWallet, state.evm]);
     if (state.armed?.what !== what || state.armed.key !== key) {
       state.armed = { what, key };
       say('action-status', `Press "${label}" again to open your wallet.`);
@@ -944,7 +978,7 @@ async function takeListing(l, ask) {
   $('give-amount').value = formatAmount(BigInt(ask.want.amount), t.wm.decimals);
   $('want-amount').value = formatAmount(BigInt(ask.give.amount), t.gm.decimals);
   $('taker-receive').value = ask.receive;
-  $('maker-receive').value = CHAINS[ask.give.chain].kind === 'evm' ? state.evm : $('koinos-wallet').value;
+  $('maker-receive').value = CHAINS[ask.give.chain].kind === 'evm' ? state.evm : state.kWallet;
   disarm();
   state.replyTo = l.id; // set AFTER the form changes (which clear it)
   $('make').scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -999,7 +1033,7 @@ $('board-load').addEventListener('click', async () => {
   try {
     const address = await boardReady();
     const now = await chainNow(boardProvider());
-    const me = $('koinos-wallet').value;
+    const me = state.kWallet;
     const cards = [];
     for (const l of (await openListings({ provider: boardProvider(), address, kind: KIND.crossChain, now })).slice(0, 40)) {
       const c = await listingCard(l, now, l.lister === me).catch(() => null);
@@ -1106,3 +1140,7 @@ if (params.get('offer')) {
   $('link').value = window.location.href;
   say('swap-status', 'Press Open to read this offer from both chains.');
 }
+
+// the Koinos account the top wallet button shows (no wallet pop-up on load)
+state.kWallet = savedKoinos();
+showWallets();
