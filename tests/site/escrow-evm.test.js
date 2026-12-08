@@ -89,7 +89,7 @@ test('escrow.html: the Base and Ethereum card, its nodes allowed, exact approval
   assert.match(js, /buildEvmApprove\(token, state\.contract, amount\)/, 'approves exactly the amount the next step pulls');
   assert.doesNotMatch(js, /f{64}|MaxUint|2n \*\* 256n/i, 'never an unlimited approval');
   assert.match(js, /readEvmDeal\(state\.chain\.rpc, state\.contract, deal\.id\); \/\/ fresh terms/, 'take uses terms read from the chain');
-  assert.match(js, /checkEvmEscrow\(state\.chain\.rpc, state\.contract, \{ feeTo: want \}\)/, 'code and fee wallet checked');
+  assert.match(js, /checkEvmEscrow\(state\.chain\.rpc, state\.contract, \{ feeTo: want, expectChainId: state\.chain\.chainId \}\)/, 'code and fee wallet checked');
   assert.match(js, /wrapped\.kinds = \[\.\.\.\(Array\.isArray\(base\?\.kinds\) \? base\.kinds : \[\]\), 'mm', 'mm-off'\]/, 'keeps the Koinos kinds');
   assert.match(read('terms.html'), /On the Escrow swap on Base and Ethereum, the escrow contract pays the fee to the operator's fee wallet on that chain/);
 });
@@ -164,9 +164,9 @@ test('the page refuses an escrow whose code or fee wallet is not ours (checkEvmE
   const { checkEvmEscrow } = await imp('kt/tools/escrow/src/evm-escrow.js');
   const runtime = JSON.parse(read('kt/tools/escrow/evm/EscrowFee.json')).runtime;
   const W = '0x4E898B4dBBB48360a1A9fFa3Eb9d9f167F891BfF';
-  const node = (code, feeTo) => async (url, opts) => {
+  const node = (code, feeTo, chainId = '0x2105') => async (url, opts) => {
     const b = JSON.parse(opts.body);
-    const result = b.method === 'eth_getCode' ? code : `0x${feeTo.slice(2).toLowerCase().padStart(64, '0')}`;
+    const result = b.method === 'eth_chainId' ? chainId : b.method === 'eth_getCode' ? code : `0x${feeTo.slice(2).toLowerCase().padStart(64, '0')}`;
     return { ok: true, json: async () => ({ jsonrpc: '2.0', id: b.id, result }) };
   };
   const E = '0xeE974e00E1bc9cF38bB6315c801076a9183e08a7';
@@ -174,6 +174,44 @@ test('the page refuses an escrow whose code or fee wallet is not ours (checkEvmE
   assert.strictEqual((await checkEvmEscrow('http://x', E, { feeTo: W }, { fetchFn: node('0x', W) })).ok, false, 'no code');
   assert.strictEqual((await checkEvmEscrow('http://x', E, { feeTo: W }, { fetchFn: node(`${runtime}00`, W) })).ok, false, 'other code');
   assert.strictEqual((await checkEvmEscrow('http://x', E, { feeTo: W }, { fetchFn: node(runtime, '0x1111111111111111111111111111111111111111') })).ok, false, 'another fee wallet');
+  // Base is a mainnet: the same published code at any other address is refused (it could hold planted deals)
+  const copy = await checkEvmEscrow('http://x', ESC, { feeTo: W }, { fetchFn: node(runtime, W) });
+  assert.strictEqual(copy.ok, false);
+  assert.match(copy.reason, /only the escrow 0xeE974e00E1bc9cF38bB6315c801076a9183e08a7/);
+  assert.match((await checkEvmEscrow('http://x', E, { feeTo: W }, { fetchFn: node(runtime, W, '0x1') })).reason, /not on this chain yet/, 'Ethereum has no escrow yet');
+  assert.match((await checkEvmEscrow('http://x', E, { feeTo: FEE }, { fetchFn: node(runtime, FEE) })).reason, /fee wallet is not the one/);
+  assert.match((await checkEvmEscrow('http://x', E, { feeTo: W }, { fetchFn: node(runtime, W, null) })).reason, /did not say which chain/);
+  assert.strictEqual((await checkEvmEscrow('http://x', ESC, {}, { fetchFn: node(runtime, W, '0x14a34') })).ok, true, 'a test network takes any address');
+});
+
+test('EVM: the node must be on the picked chain; a fresh deploy is checked by build only and is not used until pinned', async () => {
+  const { ESCROW_DEPLOYMENTS, checkEvmEscrow, checkEvmEscrowBuild } = await imp('kt/tools/escrow/src/evm-escrow.js');
+  const runtime = JSON.parse(read('kt/tools/escrow/evm/EscrowFee.json')).runtime;
+  const W = ESCROW_DEPLOYMENTS[8453].feeTo;
+  const node = (code, feeTo, chainId) => async (url, opts) => {
+    const b = JSON.parse(opts.body);
+    const result = b.method === 'eth_chainId' ? chainId : b.method === 'eth_getCode' ? code : `0x${feeTo.slice(2).toLowerCase().padStart(64, '0')}`;
+    return { ok: true, json: async () => ({ jsonrpc: '2.0', id: b.id, result }) };
+  };
+  const E = ESCROW_DEPLOYMENTS[8453].escrow;
+  assert.match((await checkEvmEscrow('http://x', E, { feeTo: W, expectChainId: 1 }, { fetchFn: node(runtime, W, '0x2105') })).reason, /different chain than the one picked/);
+  assert.match((await checkEvmEscrow('http://x', ESC, {}, { fetchFn: node(runtime, W, '') })).reason, /did not say which chain/, 'an empty answer is not a test chain');
+  assert.strictEqual((await checkEvmEscrowBuild('http://x', ESC, { feeTo: W }, { fetchFn: node(runtime, W, '0x1') })).ok, true, 'a new escrow on Ethereum checks out by build');
+  assert.strictEqual((await checkEvmEscrow('http://x', ESC, { feeTo: W }, { fetchFn: node(runtime, W, '0x1') })).ok, false, '...but is not used for deals until pinned');
+  const js = read('js/escrow-evm.js');
+  assert.match(js, /checkEvmEscrow\(state\.chain\.rpc, state\.contract, \{ feeTo: want, expectChainId: state\.chain\.chainId \}\)/);
+  assert.match(js, /const c = await checkEvmEscrowBuild\(chain\.rpc, r\.receipt\.contractAddress, \{ feeTo \}\);/);
+  assert.strictEqual((js.match(/checkEvmEscrowBuild\(/g) || []).length, 1, 'the build-only check is used for the deploy confirmation and nowhere else');
+});
+
+test('the pinned EVM escrows match the site config exactly (address and fee wallet)', async () => {
+  const { ESCROW_DEPLOYMENTS } = await imp('kt/tools/escrow/src/evm-escrow.js');
+  const { CHAINS } = await imp('kt/tools/cross-chain-swap/src/chains.js');
+  const ctx = { window: {} };
+  vm.runInNewContext(read('js/pools-config.js'), ctx);
+  const c = ctx.window.POOLS_CONFIG;
+  const fromConfig = Object.entries(c.escrowEvm).filter(([, a]) => a).map(([key, a]) => [String(CHAINS[key].chainId), { escrow: a, feeTo: c.crossChain.feeTo[key] }]);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(ESCROW_DEPLOYMENTS)), Object.fromEntries(fromConfig));
 });
 
 test('custom tokens: kept per chain in this browser only, checked on load, at most 20, never priced, a tick every time', async () => {

@@ -390,6 +390,43 @@ test('escrow on mainnet: only the escrow in pools-config, and none yet means not
   assert.match(page, /params\.get\('escrow'\) \?\? ''\) && \$\('network'\)\.value !== 'mainnet'\)/, 'a link can not swap in another escrow on mainnet');
 });
 
+test('escrow on mainnet: only the pinned live escrow, even when pools-config names another; checked before the node is asked', async () => {
+  const PIN = '1JdWbd5SrK4rkmqNABubLr4q8JPbpq5vhJ';
+  const url = pathToFileURL(path.join(ROOT, 'kt/tools/escrow/src/escrow.js')).href;
+  const load = async (escrow, tag) => {
+    globalThis.POOLS_CONFIG = { escrow };
+    try { return await import(`${url}?${tag}`); } finally { delete globalThis.POOLS_CONFIG; }
+  };
+  const e = await load(PIN, 'pinned');
+  assert.strictEqual(e.PINNED_MAINNET_ESCROW, PIN);
+  assert.strictEqual(e.DEPLOYMENTS.mainnet, PIN);
+  assert.strictEqual((await load(BOB, 'other')).DEPLOYMENTS.mainnet, null, 'a config naming any other escrow switches mainnet off');
+  assert.strictEqual(e.escrowNotAllowed('mainnet', PIN), '');
+  assert.match(e.escrowNotAllowed('mainnet', BOB), /only the A Few Pools escrow 1JdWbd5SrK4rkmqNABubLr4q8JPbpq5vhJ/);
+  assert.strictEqual(e.escrowNotAllowed('test', BOB), '', 'test chains take any address');
+  let asked = 0;
+  const provider = { getChainId: async () => { asked++; return e.MAINNET_CHAIN_ID; }, call: async () => { asked++; return {}; } };
+  const signer = { getAddress: () => ANN };
+  const r = await e.readEscrow({ nodeUrl: 'https://api.koinos.io', provider, address: BOB, network: 'mainnet' });
+  assert.strictEqual(r.ok, false);
+  for (const action of ['create', 'take', 'cancel']) {
+    await assert.rejects(e.sendEscrowAction({ provider, nodeUrl: 'https://api.koinos.io', signer, escrow: BOB, network: 'mainnet', action, id: 1n }), /only the A Few Pools escrow.*Nothing was sent/);
+  }
+  assert.strictEqual(asked, 0, 'nothing is read from a look-alike escrow');
+  await assert.rejects(e.deployEscrow({ provider, nodeUrl: 'https://api.koinos.io', signer, bytecode: new Uint8Array([0]), network: 'mainnet' }), /does not put a new one there\. Nothing was sent/);
+  // the live config names exactly the pinned escrow, and the page passes the network to every escrow read
+  const ctx = { window: {} };
+  vm.runInNewContext(read('js/pools-config.js'), ctx);
+  assert.strictEqual(ctx.window.POOLS_CONFIG.escrow, PIN);
+  const page = read('js/escrow-page.js');
+  for (const m of page.matchAll(/readEscrow\(\{[^}]*\}/g)) assert.match(m[0], /network: net\.network/, m[0]);
+  assert.match(page, /function escrowAddress\(\) \{[\s\S]{0,200}if \(\$\('network'\)\.value === 'mainnet'\) \{\s*if \(!DEPLOYMENTS\.mainnet\) throw[^\n]*\n\s*return DEPLOYMENTS\.mainnet;/);
+  assert.match(page, /\$\('escrow'\)\.readOnly = true;/);
+  // a test pick on a node that is really mainnet (?rpc=https://api.koinos.io&escrow=<copy>): refused too
+  const onMain = { getChainId: async () => e.MAINNET_CHAIN_ID };
+  assert.match((await e.readEscrow({ nodeUrl: 'https://api.koinos.io', provider: onMain, address: BOB, network: 'test' })).reason, /This node is Koinos mainnet\. On Koinos mainnet only the A Few Pools escrow/);
+});
+
 test('board: only the maker\'s own listing counts for an escrow deal; a reply offer must match the listing', () => {
   const page = read('js/escrow-page.js');
   assert.match(page, /state\.listings\[`\$\{ctx\.escrow\}\|\$\{deal\.id\}\|\$\{deal\.maker\}`\]/);
