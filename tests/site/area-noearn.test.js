@@ -2,7 +2,7 @@
 // Area I (fixcheck 2026-12-05): owner rule "never say earn" (and no yield / passive income / guaranteed return
 // wording) on public pages and in the Spanish translation. Static read only.
 // Known failures at b8b3564: index.html:260 "keeps earning", learn.html:71 "earn KOIN rewards",
-// learn.html:80 "What you earn:", press.html:98 "fees it has earned", js/koincity.js:180 "stop earning them",
+// learn.html:80 "What you earn:", press.html:98 "fees it has earned",
 // js/i18n-es.js:268 "sigue ganando", js/i18n-es.js:382 "ganar recompensas".
 const test = require('node:test');
 const assert = require('node:assert');
@@ -32,11 +32,6 @@ test('public pages never use "earn" / yield / passive income wording', () => {
     if (m) hits.push(`${f}: ${[...new Set(m)].join(', ')}`);
   }
   assert.deepStrictEqual(hits, [], 'owner rule: never "earn"');
-});
-
-test('user-facing strings in js/koincity.js do not say "earn"', () => {
-  const strs = [...read('js/koincity.js').matchAll(/'((?:[^'\\]|\\.)*)'/g)].map(m => m[1]);
-  assert.deepStrictEqual(strs.filter(s => BAD_EN.test(s)), []);
 });
 
 test('Spanish translation has no ganar / rendimiento / ingresos pasivos wording', () => {

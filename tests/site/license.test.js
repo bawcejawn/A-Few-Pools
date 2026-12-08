@@ -83,10 +83,12 @@ test('libraries compiled into our contract wasm keep their license texts', () =>
 // Carl, 2026-12-06: three parts are ALSO released under MIT (LICENSE section 8). Only those, and the files must exist.
 test('MIT release covers only the three listed parts, and the files exist', () => {
   const sec = LICENSE.split('8. Parts also released under the MIT License')[1].split('-----')[0];
-  for (const f of ['contracts/votes/', 'koincity.html', 'js/koincity.js', 'js/pools-insights.js']) {
+  for (const f of ['contracts/votes/', 'js/pools-insights.js']) {
     assert.ok(sec.includes(f), f);
     assert.ok(fs.existsSync(path.join(ROOT, f)), f);
   }
+  // the KoinCity viewer moved to Koinos Tools on 2026-12-08: its release stays, for the versions in the history
+  assert.ok(sec.includes('koincity.html and js/koincity.js, as they were up to December 8, 2026'));
   assert.ok(!/contracts\/pool\/|bot\/|contracts\/baskets\/|js\/swap\.js/.test(sec), 'nothing else is released');
   const mit = fs.readFileSync(path.join(ROOT, 'LICENSE-MIT'), 'utf8');
   assert.match(mit, /^MIT License/);

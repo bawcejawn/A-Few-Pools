@@ -285,3 +285,20 @@ test('odd pause settings (0, negative, not a number) fall back to the defaults, 
     } finally { done(); }
   }
 });
+
+// Carl 2026-12-08: the window said "best +0.0010 KOIN, min 0.001" and nothing traded. The best was just under the
+// minimum (shown rounded to 4 decimals). A loop paying exactly the minimum IS taken; one a hair under is not; the
+// window now shows small amounts with 8 decimals so the two can't look the same.
+test('minimum profit: exactly the minimum is taken, a hair under is not, and the window shows the real best', async () => {
+  const probe = setup({ loops: { batchMax: 1, minProfitKoin: 1e6 } });
+  let best;
+  try { await probe.bot.loopFind(0); best = probe.bot.lastLoopBest; } finally { probe.done(); }
+  assert.ok(best > 0);
+  const at = setup({ loops: { batchMax: 1, minProfitKoin: best } });
+  try { await at.bot.loopCheck(); assert.strictEqual(at.bot.stats.loops, 1, 'exactly the minimum: taken'); } finally { at.done(); }
+  const under = setup({ loops: { batchMax: 1, minProfitKoin: best + 1e-6 } });
+  try { await under.bot.loopCheck(); assert.strictEqual(under.bot.stats.loops, 0, 'just under: not taken'); } finally { under.done(); }
+  const { amt } = require('../src/bot');
+  assert.strictEqual(amt(0.00096), '0.00096000', 'shown as 0.00096000, not rounded up to 0.0010');
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'src', 'bot.js'), 'utf8'), /best \+\$\{this\.lastLoopBest == null \? '\?' : amt\(this\.lastLoopBest\)\}/, 'watching line uses amt()');
+});

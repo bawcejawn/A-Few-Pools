@@ -12,7 +12,7 @@ const V = '13MaPxYJYkmbjthL9X9JCmXfjS5Gi1yr24';
 test('POOLS_CONFIG.votes is the confirmed Roadmap votes contract', () => {
   assert.match(read('js/pools-config.js'), new RegExp(`votes: '${V}'`));
 });
-test('the press page and the stats job name it as ours', () => {
+// (the stats job's "This week" names moved to Koinos Tools with that page on 2026-12-07)
+test('the press page names it as ours', () => {
   assert.ok(read('press.html').includes(V));
-  assert.match(read('scripts/pool-stats.mjs'), new RegExp(`known\\['${V}'\\] = \\{ l: 'A Few Pools Roadmap votes', src: 'ours' \\}`));
 });
