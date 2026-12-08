@@ -131,7 +131,7 @@ function showWhere() {
 async function verifiedEscrow(net, address) {
   const key = `${net.rpc}|${address}`;
   if (!state.escrows[key]) {
-    const e = await readEscrow({ nodeUrl: net.rpc, provider: provider(net), address });
+    const e = await readEscrow({ nodeUrl: net.rpc, provider: provider(net), address, network: net.network });
     if (!e.ok) throw new Error(`${e.reason} Its deals are not shown.`);
     state.escrows[key] = e;
   }
@@ -150,7 +150,7 @@ const verifiedList = () => Object.keys(state.verified);
 async function checkEscrow() {
   try {
     const net = pickNetwork();
-    const e = await readEscrow({ nodeUrl: net.rpc, provider: provider(net), address: escrowAddress() });
+    const e = await readEscrow({ nodeUrl: net.rpc, provider: provider(net), address: escrowAddress(), network: net.network });
     if (!e.ok) throw new Error(e.reason);
     say('setup-status', `This is a Koinos Tools escrow (${e.template}) nobody can change. Deals so far: ${e.info.dealCount}.`, 'ok');
     return true;
