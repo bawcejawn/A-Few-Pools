@@ -3,15 +3,15 @@
  "site": "https://afewpools.com",
  "chain": "koinos",
  "contract": "17JXKTCKbhAemkUnU7414frEXBj2X6DebR",
- "updated": "2026-12-08T02:36:34.240Z",
- "tvl_usd": 2826.2,
+ "updated": "2026-12-08T23:47:07.864Z",
+ "tvl_usd": 2798.76,
  "prices_usd": {
   "vUSDT": 1,
   "vUSDC": 1,
-  "KOIN": 0.01540985,
-  "vETH": 1725.41906926,
-  "UP": 0.0000115,
-  "RLE": 0.00000145
+  "KOIN": 0.01626663,
+  "vETH": 1501.29861529,
+  "UP": 0.00001246,
+  "RLE": 0.00000158
  },
  "pools": [
   {
@@ -19,15 +19,15 @@
    "token_a": {
     "symbol": "vETH",
     "id": "1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG",
-    "amount": "0.19617577"
+    "amount": "0.2161858"
    },
    "token_b": {
     "symbol": "KOIN",
     "id": "19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK",
-    "amount": "21965.52451002"
+    "amount": "19952.46909827"
    },
    "fee_percent": 1,
-   "usd": 676.97,
+   "usd": 649.12,
    "priced": "both"
   },
   {
@@ -35,15 +35,15 @@
    "token_a": {
     "symbol": "KOIN",
     "id": "19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK",
-    "amount": "13615.92569974"
+    "amount": "13331.67402079"
    },
    "token_b": {
     "symbol": "vUSDC",
     "id": "1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj",
-    "amount": "210.55648377"
+    "amount": "215.17164172"
    },
    "fee_percent": 3,
-   "usd": 420.38,
+   "usd": 432.03,
    "priced": "both"
   },
   {
@@ -51,15 +51,15 @@
    "token_a": {
     "symbol": "vUSDT",
     "id": "12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh",
-    "amount": "199.16010467"
+    "amount": "199.87521641"
    },
    "token_b": {
     "symbol": "vUSDC",
     "id": "1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj",
-    "amount": "200.94607491"
+    "amount": "200.24653396"
    },
    "fee_percent": 3,
-   "usd": 400.11,
+   "usd": 400.12,
    "priced": "both"
   },
   {
@@ -67,15 +67,15 @@
    "token_a": {
     "symbol": "vUSDT",
     "id": "12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh",
-    "amount": "183.46234463"
+    "amount": "189.80512813"
    },
    "token_b": {
     "symbol": "KOIN",
     "id": "19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK",
-    "amount": "11953.35989511"
+    "amount": "11564.49424816"
    },
    "fee_percent": 3,
-   "usd": 367.66,
+   "usd": 377.92,
    "priced": "both"
   },
   {
@@ -83,15 +83,15 @@
    "token_a": {
     "symbol": "vETH",
     "id": "1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG",
-    "amount": "0.09656729"
+    "amount": "0.10224555"
    },
    "token_b": {
     "symbol": "vUSDC",
     "id": "1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj",
-    "amount": "167.81166655"
+    "amount": "158.57288621"
    },
    "fee_percent": 1,
-   "usd": 334.43,
+   "usd": 312.07,
    "priced": "both"
   },
   {
@@ -99,15 +99,15 @@
    "token_a": {
     "symbol": "vETH",
     "id": "1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG",
-    "amount": "0.09298424"
+    "amount": "0.09876662"
    },
    "token_b": {
     "symbol": "vUSDT",
     "id": "12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh",
-    "amount": "163.15614208"
+    "amount": "153.68733591"
    },
    "fee_percent": 1,
-   "usd": 323.59,
+   "usd": 301.97,
    "priced": "both"
   },
   {
@@ -115,15 +115,15 @@
    "token_a": {
     "symbol": "UP",
     "id": "17t977jJZ7DYKPQsjqtStbpvmde1DditXW",
-    "amount": "9108020.59081533"
+    "amount": "8991979.43177019"
    },
    "token_b": {
     "symbol": "KOIN",
     "id": "19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK",
-    "amount": "6799.37318771"
+    "amount": "6887.92117189"
    },
    "fee_percent": 1,
-   "usd": 209.55,
+   "usd": 224.09,
    "priced": "both"
   },
   {
@@ -131,15 +131,15 @@
    "token_a": {
     "symbol": "UP",
     "id": "17t977jJZ7DYKPQsjqtStbpvmde1DditXW",
-    "amount": "3997103.38184359"
+    "amount": "4005043.92968572"
    },
    "token_b": {
     "symbol": "RLE",
     "id": "1Ee4FLRyLWEhmhGZzwiRe82yXtJmq5J7yJ",
-    "amount": "31665397.32190793"
+    "amount": "31603181.07210747"
    },
    "fee_percent": 1,
-   "usd": 91.96,
+   "usd": 99.81,
    "priced": "both"
   },
   {
@@ -155,7 +155,7 @@
     "amount": "100"
    },
    "fee_percent": 1,
-   "usd": 1.54,
+   "usd": 1.63,
    "priced": "one side"
   },
   {
@@ -173,6 +173,22 @@
    "fee_percent": 1,
    "usd": 0,
    "priced": "both"
+  },
+  {
+   "pair": "FLOUR/BUN",
+   "token_a": {
+    "symbol": "FLOUR",
+    "id": "13bm6b223bAnXrUfWHSpx6u3RR2eUs1zrb",
+    "amount": "110"
+   },
+   "token_b": {
+    "symbol": "BUN",
+    "id": "1AzD8atS6Y7kg9BNpfvzMiZ2gpRigi6Anc",
+    "amount": "110"
+   },
+   "fee_percent": 3,
+   "usd": 0,
+   "priced": "none"
   }
  ],
  "method": "Reserves read from the pool contract (get_pool) once a day. USD values use only these pools: vUSDT and vUSDC = $1, KOIN from our KOIN/vUSDT and KOIN/vUSDC pools, other tokens from their deepest pool with a priced token (sides under $5 are ignored). Estimates, not advice."
