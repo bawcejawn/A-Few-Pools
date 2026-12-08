@@ -8,10 +8,11 @@
 import { TimeoutProvider } from '../kt/tools/koilib-fixes/src/index.js';
 import {
   ADDRESS, DEPLOYMENTS, ESCROW_ABI, NETWORKS, TEMPLATE_SHA256, createSummary, describeDeal, describeError, formatAmount,
-  UNVERIFIED_RISK, unitPrice, listAccountDeals, listDeals, readCreateForm, readDeal, readEscrow, readTokenMeta, sendEscrowAction,
+  UNVERIFIED_RISK, listAccountDeals, listDeals, readCreateForm, readDeal, readEscrow, readTokenMeta, sendEscrowAction,
   unverifiedTokens,
 } from '../kt/tools/escrow/src/escrow.js';
 import { escrowTakeFees, feeWallet, feeWords } from './p2p-fee.js';
+import { rateFromText, rateLine } from './rate.js';
 import { KIND, boardAddress, feeOperation, myListings, openListings, postArgs, readBoard, readFeePrices, sendBoardAction } from './p2p-board.js';
 
 // Terms of Use (js/terms-gate.js, same as the Pools page): agree on every wallet connect, and before a send if this
@@ -424,8 +425,8 @@ function dealHead(deal, metas) {
     el('span', { class: 'get', text: `Wants ${side(deal.getAmount, deal.getToken)}` }));
   const g = metas[deal.giveToken];
   const w = metas[deal.getToken];
-  const price = g && w ? unitPrice(deal.giveAmount, g.decimals, deal.getAmount, w.decimals) : null;
-  return price ? el('div', {}, head, el('p', { class: 'hint', text: `Price: 1 ${g.symbol} = ${price} ${w.symbol}` })) : head;
+  const rate = g && w ? rateLine(deal.giveAmount, g.decimals, g.symbol, deal.getAmount, w.decimals, w.symbol) : '';
+  return rate ? el('div', {}, head, el('p', { class: 'hint rate', text: `Rate: ${rate}` })) : head;
 }
 
 // Filter shown deals by a word (symbol, address, #number) and by "only open".
@@ -727,19 +728,14 @@ $('deal-filter').addEventListener('input', applyFilter);
 $('only-open').addEventListener('change', applyFilter);
 $('escrow').addEventListener('input', showWhere);
 
-// "1 TKN = 0.24 KOIN" under the swap box, from what is typed (for reading only; the review shows exact amounts).
+// "1 TKN = 0.24 KOIN · 1 KOIN = 4.16667 TKN" under the swap box, from what is typed (for reading only; the review shows
+// exact amounts; no live prices).
 function showPrice() {
-  const box = $('price-line');
-  const give = Number($('give-amount').value.replace(/,/g, ''));
-  const get = Number($('get-amount').value.replace(/,/g, ''));
-  if (!(give > 0) || !(get > 0) || !Number.isFinite(give) || !Number.isFinite(get)) {
-    box.textContent = '';
-    return;
-  }
   let net = null;
   try { net = pickNetwork(); } catch { /* no node yet */ }
   const sym = (id) => (net && state.metas[`${net.rpc}|${$(id).value.trim()}`]?.symbol) || (id === 'give-token' ? 'token you give' : 'token you get');
-  box.textContent = `Your price: 1 ${sym('give-token')} = ${Number((get / give).toPrecision(6))} ${sym('get-token')}`;
+  const rate = rateFromText($('give-amount').value, sym('give-token'), $('get-amount').value, sym('get-token'));
+  $('price-line').textContent = rate ? `Your rate: ${rate}` : '';
 }
 for (const id of ['give-amount', 'get-amount', 'give-token', 'get-token']) {
   $(id).addEventListener('input', showPrice);

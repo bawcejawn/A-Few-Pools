@@ -13,6 +13,7 @@ import {
 } from '../kt/tools/escrow/src/evm-escrow.js';
 import { escrowEvmFees, evmFeeWallet } from './p2p-fee.js';
 import { readFeePrices } from './p2p-board.js';
+import { rateFromText, rateLine } from './rate.js';
 import { TimeoutProvider } from '../kt/tools/koilib-fixes/src/index.js';
 
 const $ = (id) => document.getElementById(id);
@@ -279,6 +280,10 @@ function dealCard(d, now) {
   const head = `#${d.id}: ${fmt(d.sellAmount, d.sellToken)} for ${fmt(d.wantAmount, d.wantToken)}`;
   const status = d.state === 'open' ? (expired ? 'ended, not taken: anyone can send it back to the maker' : `open until ${new Date(d.deadlineMs).toLocaleString()}`) : d.state;
   card.append(Object.assign(document.createElement('p'), { textContent: head }));
+  const st = tokenOf(d.sellToken);
+  const wt = tokenOf(d.wantToken);
+  const rate = st && wt ? rateLine(d.sellAmount, st.decimals, st.sym, d.wantAmount, wt.decimals, wt.sym) : '';
+  if (rate) card.append(Object.assign(document.createElement('p'), { className: 'hint rate', textContent: `Rate: ${rate}` }));
   const who = d.state === 'taken' ? `, taken by ${d.taker}` : d.taker ? `, only for ${d.taker}` : '';
   card.append(Object.assign(document.createElement('p'), { className: 'hint', textContent: `Maker ${d.maker}${who}. ${status}.` }));
   const me = state.account;
@@ -413,6 +418,13 @@ export function initEvmEscrow() {
   $('evm-review').onclick = () => guard('evm-make-status', review);
   $('evm-deploy').onclick = () => guard('evm-deploy-status', deploy);
   for (const id of ['evm-give-amount', 'evm-get-amount', 'evm-give-token', 'evm-get-token', 'evm-taker', 'evm-days']) $(id).addEventListener('input', () => { state.pending = null; $('evm-make-review').replaceChildren(); });
+  // the rate from the typed amounts, both ways (no live prices)
+  const showRate = () => {
+    const sym = (id) => $(id).selectedOptions?.[0]?.textContent || '';
+    const rate = rateFromText($('evm-give-amount').value, sym('evm-give-token'), $('evm-get-amount').value, sym('evm-get-token'));
+    $('evm-price-line').textContent = rate ? `Your rate: ${rate}` : '';
+  };
+  for (const id of ['evm-give-amount', 'evm-get-amount', 'evm-give-token', 'evm-get-token']) { $(id).addEventListener('input', showRate); $(id).addEventListener('change', showRate); }
   window.ethereum?.on?.('accountsChanged', () => disconnect());
   // the top button's MetaMask items connect here (the Koinos items stay with the Koinos escrow, js/escrow-page.js)
   const base = window.AFP_CONNECT;

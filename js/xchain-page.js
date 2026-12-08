@@ -24,6 +24,7 @@ import {
   makerDeadlineFrom, newSecret, planActions, sameTerms, secretFromTakerLock, secretMayBePublic, takerDeadline, timeLeft,
 } from '../kt/tools/cross-chain-swap/src/swap.js';
 import { claimFees, evmFeeWallet, evmLockFee, feeWallet, feeWords } from './p2p-fee.js';
+import { rateFromText, rateLine } from './rate.js';
 import { KIND, boardAddress, feeOperation, myListings, openListings, postArgs, readBoard, readFeePrices, sendBoardAction } from './p2p-board.js';
 
 // Terms of Use (js/terms-gate.js, same as the Pools page): agree on every wallet connect, and before a send if this
@@ -1042,8 +1043,10 @@ async function listingCard(l, now, mine) {
   const ask = parseAsk(l.note);
   if (!ask) return null;
   const t = await askText(ask);
+  const rate = rateLine(BigInt(ask.give.amount), t.gm.decimals, t.gm.symbol, BigInt(ask.want.amount), t.wm.decimals, t.wm.symbol);
   const card = el('div', { class: 'answer deal good' },
     el('p', { class: 'trade' }, el('span', { class: 'deal-no', text: `#${l.id} ` }), el('span', { class: 'give', text: `Gives ${t.gives}` }), ' → ', el('span', { class: 'get', text: `Wants ${t.wants}` })),
+    el('p', { class: 'hint rate', text: rate ? `Rate: ${rate}` : '' }),
     el('p', { class: 'hint', text: `Listed by ${l.lister}. On the board for ${timeLeft(l.expires - now)} more.` }));
   const row = el('div', { class: 'row' });
   if (mine) {
@@ -1197,3 +1200,23 @@ if (params.get('offer')) {
 // the Koinos account the top wallet button shows (no wallet pop-up on load)
 state.kWallet = savedKoinos();
 showWallets();
+
+// The rate from the typed amounts, both ways, under the list and make forms (no live prices; reviews show exact amounts).
+function symOf(chainId, tokenText, listSelect) {
+  if (listSelect) return $(listSelect).selectedOptions?.[0]?.textContent || '';
+  const c = CHAINS[$(chainId).value];
+  const t = String($(tokenText).value || '').trim();
+  if (!t && c?.kind === 'evm') return c.symbol;
+  const hit = Object.entries(c?.tokens ?? {}).find(([, addr]) => String(addr).toLowerCase() === t.toLowerCase());
+  return hit ? hit[0] : '';
+}
+function showRates() {
+  const lr = rateFromText($('list-give-amount').value, symOf('list-give-chain', null, 'list-give-token'), $('list-want-amount').value, symOf('list-want-chain', null, 'list-want-token'));
+  $('list-rate').textContent = lr ? `Your rate: ${lr}` : '';
+  const mr = rateFromText($('give-amount').value, symOf('give-chain', 'give-token'), $('want-amount').value, symOf('want-chain', 'want-token'));
+  $('make-rate').textContent = mr ? `Your rate: ${mr}` : '';
+}
+for (const id of ['list-give-amount', 'list-want-amount', 'list-give-token', 'list-want-token', 'list-give-chain', 'list-want-chain', 'give-amount', 'want-amount', 'give-token', 'want-token', 'give-chain', 'want-chain']) {
+  $(id).addEventListener('input', showRates);
+  $(id).addEventListener('change', showRates);
+}
