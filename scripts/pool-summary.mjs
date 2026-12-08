@@ -90,27 +90,3 @@ export function summarize({ pools, tokens, contract, at }) {
     method: 'Reserves read from the pool contract (get_pool) once a day. USD values use only these pools: vUSDT and vUSDC = $1, KOIN from our KOIN/vUSDT and KOIN/vUSDC pools, other tokens from their deepest pool with a priced token (sides under $5 are ignored). Estimates, not advice.',
   };
 }
-
-// Every token in our pools, for the Tokens page's "Also in an A Few Pools pool" line (stats/pool-tokens.json, written by
-// the daily pool-stats job since the Token holders job was retired on 2026-12-07).
-// pools: rows as stats/pools.jsonl stores them ({ a, b, ... }); known: Map id -> symbol from pools-config.js;
-// read(method, params): a read-only node call. A token we don't list gets the symbol it reads out itself (KCS-4
-// symbol(), cleaned and cut to 16 characters): the page escapes it and says the token is not checked.
-const ADDR = /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/;
-export async function poolTokens(pools, known, read) {
-  const out = [], seen = new Set();
-  for (const p of pools || []) for (const id of [p && p.a, p && p.b]) {
-    if (typeof id !== 'string' || !ADDR.test(id) || seen.has(id)) continue;
-    seen.add(id);
-    let symbol = (known && known.get(id)) || '';
-    if (!symbol) try {
-      const r = await read('chain.read_contract', { contract_id: id, entry_point: 0xb76a7ca1, args: '' });
-      const b = Buffer.from((r && r.result) || '', 'base64url');
-      // the answer is { 1: string }: tag 0x0a, a one-byte length (symbols are short), then the text
-      if (b[0] === 0x0a && b[1] < 128 && b.length >= 2 + b[1]) symbol = b.subarray(2, 2 + b[1]).toString('utf8');
-    } catch (e) { /* no symbol: shown as ? */ }
-    symbol = String(symbol).replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 16);
-    out.push({ token: id, symbol: symbol || '?' });
-  }
-  return out;
-}

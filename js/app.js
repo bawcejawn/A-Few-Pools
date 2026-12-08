@@ -63,7 +63,7 @@
     ['vhp.html', 'VHP chart', 'Buy VHP for less than burning', I.chart],
     ['baskets.html', 'Baskets', 'Ready-made mixes: find one, buy it in one go', I.basket],
     ['bot.html', 'Bot', 'Live status: is it watching, and why it is not trading', I.bot],
-    ['tokens.html', 'Official tokens', 'Check an address before you trade', I.coin],
+    ['tokens.html', 'Find a token', 'Price, pools and the real address', I.coin],
     ['./#lookup', 'Check an address', 'Any wallet\'s liquidity in our pools, no wallet needed', I.liquidity],
     ['learn.html', 'Learn', 'KOIN, VHP, mana and pools, explained simply', I.book],
     ['roadmap.html', 'Roadmap', 'What we have built and what is coming next', I.route],

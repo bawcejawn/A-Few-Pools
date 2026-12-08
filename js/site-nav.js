@@ -12,7 +12,7 @@
   const MORE = [
     ['baskets.html', 'Baskets', 'Ready-made mixes: find one, buy it in one go'],
     ['bot.html', 'Bot', 'Live status: is it watching, and why it is not trading'],
-    ['tokens.html', 'Tokens', 'Official tokens: check an address before you trade'],
+    ['tokens.html', 'Tokens', 'Find a token: price, pools and the real address'],
     ['learn.html', 'Learn', 'KOIN, VHP, mana and pools, explained simply'],
     ['roadmap.html', 'Roadmap', 'What we have built and what is coming next'],
     ['launch.html', 'Launch a pair', 'Open a pool for your token (checked tokens only)'],

@@ -189,12 +189,6 @@ if (pools) try {
 const kp = await koindxPairs();
 appendLine(path.join(DIR, 'koindx.jsonl'), { at, pairs: kp.map(p => ({ id: p.id, vol: p.vol, usd: p.usd, tx: p.tx })) }, 60);
 console.log(`snapshot: ${pools ? pools.length : 0} own pools, ${kp.length} KoinDX pairs`);
-// Every token in one of our pools, for the Tokens page's "Also in an A Few Pools pool" line (it used to come from the
-// retired Token holders job). Symbols: ours from pools-config.js, any other read from the token itself (the page
-// escapes it and says the token is not checked). A failure only skips the file, keeping yesterday's.
-if (pools && pools.length) try {
-  fs.writeFileSync(path.join(DIR, 'pool-tokens.json'), JSON.stringify(await (await import('./pool-summary.mjs')).poolTokens(pools, new Map(TOKENS.map(t => [t.id, t.sym])), rpc)) + '\n');
-} catch (e) { console.log('pool tokens skipped: ' + e.message); }
 // "This week on Koinos" moved to Koinos Tools (Carl 2026-12-07): its own site build reads the chain for it now.
 if (process.env.SCOUT === '1') {
   const body = (await scout(kp)) + '\n' + (await upPlanner(kp));

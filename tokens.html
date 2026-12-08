@@ -2,13 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https://raw.githubusercontent.com; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'; upgrade-insecure-requests">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https://raw.githubusercontent.com https://api.koindx.com https://tokens.koindx.com; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'; upgrade-insecure-requests">
 <link rel="icon" type="image/svg+xml" href="img/favicon.svg">
 <link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
 <meta name="theme-color" content="#0c0e13">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Official token addresses · A Few Pools</title>
-<meta name="description" content="The official contract addresses of KOIN, vKOIN, vETH, vUSDT, vUSDC and every token traded on A Few Pools, on Koinos and Ethereum.">
+<title>Find a token · A Few Pools</title>
+<meta name="description" content="Search any Koinos token by name, symbol or address: see if it is the real one, its price and its pools before you trade. Plus the official addresses of KOIN, vKOIN, vETH, vUSDT and vUSDC.">
 <link rel="canonical" href="https://afewpools.com/tokens.html">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
@@ -19,15 +19,15 @@
 <meta name="application-name" content="A Few Pools">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="A Few Pools">
-<meta property="og:title" content="Official token addresses · A Few Pools">
-<meta property="og:description" content="The official contract addresses of KOIN, vKOIN, vETH, vUSDT, vUSDC and every token traded on A Few Pools, on Koinos and Ethereum.">
+<meta property="og:title" content="Find a token · A Few Pools">
+<meta property="og:description" content="Search any Koinos token by name, symbol or address: see if it is the real one, its price and its pools before you trade. Plus the official addresses of KOIN, vKOIN, vETH, vUSDT and vUSDC.">
 <meta property="og:url" content="https://afewpools.com/tokens.html">
 <meta property="og:image" content="https://afewpools.com/img/social-card.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Official token addresses · A Few Pools">
-<meta name="twitter:description" content="The official contract addresses of KOIN, vKOIN, vETH, vUSDT, vUSDC and every token traded on A Few Pools, on Koinos and Ethereum.">
+<meta name="twitter:title" content="Find a token · A Few Pools">
+<meta name="twitter:description" content="Search any Koinos token by name, symbol or address: see if it is the real one, its price and its pools before you trade. Plus the official addresses of KOIN, vKOIN, vETH, vUSDT and vUSDC.">
 <meta name="twitter:image" content="https://afewpools.com/img/social-card.png">
 <link rel="preload" href="css/fonts/inter-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="css/base.css?v=202612040554">
@@ -49,22 +49,58 @@
 .warnBox{border:1px solid #4a2b2b;background:#211414;border-radius:10px;padding:10px 14px;margin:6px 0 14px;font-size:15px;color:#ffc9c9}
 .tip{border:1px solid #233a30;background:#121d18;border-radius:10px;padding:10px 14px;margin:0 0 14px;font-size:15px;color:#bfe9d4}
 @media(max-width:700px){.ttab .hideS{display:none}}
+.tq{width:100%;box-sizing:border-box;font:inherit;font-size:17px;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+.tq:focus{outline:2px solid var(--acc);outline-offset:1px}
+.fStat{font-size:14px;color:var(--mute);margin:8px 2px 10px}
+.fList{display:flex;flex-direction:column;gap:6px}
+.fRow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;width:100%;text-align:left;font:inherit;color:var(--ink);background:none;border:1px solid var(--line);border-radius:12px;padding:10px 14px;cursor:pointer}
+.fRow:hover,.fRow[aria-expanded="true"]{border-color:var(--acc)}
+.fRow .fs{font-weight:700;font-size:16px}
+.fRow .fn{font-size:14.5px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fRow .fp{font-size:16px;font-weight:600;text-align:right;font-variant-numeric:tabular-nums}
+.fRow .fd{font-size:14px;color:var(--mute);text-align:right}
+.bdg{display:inline-block;margin-left:8px;padding:1px 9px;border-radius:999px;font-size:13px;font-weight:600;vertical-align:1px}
+.b-official{background:#123326;color:#6fe3ae}.b-listed{background:#1c2433;color:#a9c4ff}.b-unlisted{background:#33280f;color:#ffd27a}.b-lookalike,.b-blocked{background:#3a1616;color:#ff9a9a}
+.fCard{border:1px solid var(--line);border-radius:12px;padding:12px 14px 14px;margin:-2px 0 6px;background:rgba(255,255,255,.02)}
+.fCard h3{margin:0 0 6px;font-size:18px}
+.fCard .fx{display:flex;flex-wrap:wrap;gap:6px 22px;margin:8px 0}
+.fCard .fx b{display:block;font-size:18px;font-variant-numeric:tabular-nums}
+.fCard .fx span{font-size:14px;color:var(--mute)}
+.fCard ul.safe{margin:8px 0;padding-left:20px;font-size:15px;line-height:1.55}
+.fCard .pl{width:100%;max-width:560px;border-collapse:collapse;font-size:15px;margin-top:4px}
+.fCard .pl td{padding:6px 4px;border-bottom:1px solid var(--line)}
+.fCard .pl td:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.fBtns{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.fBtns a,.fBtns button{font:inherit;font-size:15px;font-weight:600;padding:8px 16px;border-radius:999px;text-decoration:none;cursor:pointer;border:1px solid var(--acc);background:none;color:var(--ink)}
+.fBtns a.go{background:var(--acc);color:#fff}
+.fMore{font:inherit;font-size:15px;margin-top:8px;background:none;border:0;color:var(--acc);text-decoration:underline;cursor:pointer;padding:4px 0}
+@media(max-width:700px){.fRow{padding:10px 12px}.fCard .fx{gap:6px 16px}.fBtns a,.fBtns button{flex:1 1 auto;text-align:center}}
 </style>
 <link rel="stylesheet" href="css/theme.css?v=202612050154">
 <link rel="stylesheet" href="css/app.css?v=202612050112">
 </head>
 <body>
-<script src="js/i18n-es.js?v=202612081315"></script>
-<script src="js/i18n.js?v=202612042217"></script>
-<script src="js/site-nav.js?v=202612081315"></script>
-<script src="js/app.js?v=202612081315"></script>
+<script src="js/i18n-es.js?v=202612081345"></script>
+<script src="js/i18n.js?v=202612081345"></script>
+<script src="js/site-nav.js?v=202612081345"></script>
+<script src="js/app.js?v=202612081345"></script>
 <div class="top"><header>
-  <h1>Official token addresses<small>The real contract for every token here, on each network. Copy from here, never from a chat or a DM.</small></h1>
+  <h1>Find a token<small>Search by name, symbol or address. See if it's the real one, its price and its pools before you trade.</small></h1>
 </header></div>
 
 <section class="sec"><div class="panel">
+  <label for="tq" class="sr">Search a token</label>
+  <input id="tq" class="tq" type="search" autocomplete="off" spellcheck="false" placeholder="Search a token: name, symbol or address">
+  <div id="fStat" class="fStat" aria-live="polite">Loading prices and pools…</div>
+  <div id="fList" class="fList"></div>
+  <button type="button" id="fMore" class="fMore" hidden>Show more tokens</button>
+  <p class="note" style="margin-top:12px">Prices are estimates from each token's deepest pool on KoinDX or A Few Pools. Anyone can make a token with any name: a ✓ Official badge means it is the address A Few Pools uses.</p>
+</div></section>
+
+<section class="sec"><div class="panel">
+  <h2 style="margin-top:0">All official addresses</h2>
   <div class="tip">These are the only token addresses A Few Pools uses. On the Pools page, tokens from this list show a ✓ in the token picker; anything else is marked "not on the list".</div>
-  <h2 style="margin-top:0">Koinos</h2>
+  <h3>Koinos</h3>
   <div class="wrapT"><table class="ttab"><thead><tr><th>Token</th><th>Address</th></tr></thead><tbody id="tK"></tbody></table></div>
   <div id="tExtra"></div>
 </div></section>
@@ -86,8 +122,10 @@
   </details>
 </div></section>
 
-<script src="js/pools-config.js?v=202612080715"></script>
+<script src="js/pools-config.js?v=202612081235"></script>
 <script src="js/official-tokens.js?v=202612050155"></script>
-<script src="js/tokens-page.js?v=202612080800"></script>
+<script src="js/token-safety.js?v=202612052110"></script>
+<script src="js/token-finder.js?v=202612081235"></script>
+<script src="js/tokens-page.js?v=202612081345"></script>
 </body>
 </html>

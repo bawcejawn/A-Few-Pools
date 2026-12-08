@@ -94,20 +94,6 @@ test('every stats file the site reads still has a job that writes it', () => {
   for (const f of read) assert.ok(writers.includes(`'${f}'`), `${f} is read by the site but no script writes it`);
 });
 
-test('the Tokens page lists pool tokens from the daily pool-stats job', async () => {
-  assert.match(src('js/tokens-page.js'), /stats\/pool-tokens\.json/);
-  assert.match(src('scripts/pool-stats.mjs'), /'pool-tokens\.json'/);
-  const { poolTokens } = await import(require('url').pathToFileURL(path.join(ROOT, 'scripts', 'pool-summary.mjs')).href);
-  const KOIN = '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', NEW = '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj', MUTE = '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh';
-  const sym = s => ({ result: Buffer.from([0x0a, Buffer.byteLength(s), ...Buffer.from(s)]).toString('base64url') });
-  const calls = [];
-  const read = async (m, p) => { calls.push([m, p.contract_id]); if (p.contract_id === NEW) return sym('NEW\u0007<b>' + 'x'.repeat(30)); throw new Error('no'); };
-  const out = await poolTokens([{ a: KOIN, b: NEW }, { a: KOIN, b: MUTE }, { a: 'junk', b: NEW }], new Map([[KOIN, 'KOIN']]), read);
-  assert.deepStrictEqual(out, [{ token: KOIN, symbol: 'KOIN' }, { token: NEW, symbol: 'NEW<b>xxxxxxxxxx' }, { token: MUTE, symbol: '?' }]);
-  assert.deepStrictEqual(calls.map(c => c[0]), ['chain.read_contract', 'chain.read_contract'], 'only read calls, never for a listed token');
-  assert.match(src('js/tokens-page.js'), /esc\(x\.symbol\)/, 'the page escapes the symbol');
-});
-
 test('the bot page links straight to Wallet history, not the old Explorer', () => {
   for (const f of ['js/dashboard.js', 'bot.html']) assert.doesNotMatch(src(f), /explorer\.html|in Explorer|the Explorer/, f);
   assert.match(src('js/dashboard.js'), /Koinos-Tools\/wallet-history\/\?address=' \+ encodeURIComponent\(botAddr\)/);
