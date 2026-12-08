@@ -149,6 +149,8 @@ html[lang=es] .siteNav .links a{padding:6px 6px}
       const key = k.dataset.k;
       // "Add another account" asks the wallet again (the page's Accounts button). Pages without a wallet box send you to
       // the Pools page, which restores the account you were using and asks there.
+      // Pages that connect in place (window.AFP_CONNECT, e.g. the Escrow swap): Kondor and "Add another account" stay here
+      if (typeof window.AFP_CONNECT === 'function' && !homeHere && !vhpHere && (key === 'wConnect' || key === 'wAdd')) return window.AFP_CONNECT(key === 'wAdd' ? 'add' : 'kondor');
       if (key === 'wAdd') { const sw = (homeHere || vhpHere) && document.getElementById('wSwitch'); if (sw) return sw.click(); location.href = './?connect=add'; return; }
       if (homeHere) {
         if (key === 'mm') return window.dispatchEvent(new CustomEvent('afp:metamask'));
@@ -157,7 +159,7 @@ html[lang=es] .siteNav .links a{padding:6px 6px}
       }
       if (vhpHere && key === 'wConnect' && window.KW) return window.KW.guarded(window.KW.connect)();
       if (vhpHere && key === 'wDisconnect' && window.KW && window.KW.disconnect) return window.KW.disconnect();
-      if (key === 'wDisconnect') { try { localStorage.removeItem('kc-wallet'); } catch (err) {} KA = null; return paintW(); }
+      if (key === 'wDisconnect') { try { localStorage.removeItem('kc-wallet'); } catch (err) {} KA = null; paintW(); if (typeof CustomEvent === 'function') window.dispatchEvent(new CustomEvent('afp:wallet', { detail: { address: null } })); return; }
       if (k.dataset.go) location.href = './?connect=' + k.dataset.go;
     };
     document.addEventListener('click', () => open(false));
