@@ -20,7 +20,10 @@ window.POOLS_CONFIG = {
   offers: '', // the offer board (contracts/offers): listings cost 1 vUSDT, paid to feeTo
   // feeTo: each EVM chain's own fee wallet (Carl, 2026-12-08); the swap contract on that chain pays fees straight to it
   escrowEvm: {}, // the A Few Pools escrow (afp-escrow-fee/1) on each EVM chain, once Carl puts it there, e.g. { 'evm-8453': '0x...' }; its fee wallet is crossChain.feeTo[chain]. Empty = that chain is not live on escrow.html
-  crossChain: { mainnet: false, deployments: {}, feeTo: {} }, // e.g. { mainnet: true, deployments: { 'koinos-mainnet': '1...', 'evm-8453': '0x...' }, feeTo: { 'evm-8453': '0x...' } }
+  // EVM fee wallet: Carl's MetaMask account (one address on every EVM chain), given in chat 2026-12-08 13:28 UTC. Fees from the
+  // cross-chain swap contract and the EVM escrow go straight here. Setting it turns nothing on: a chain goes live only once its
+  // contract is listed (crossChain.deployments / escrowEvm) and its code and fee wallet check out on chain.
+  crossChain: { mainnet: false, deployments: {}, feeTo: { 'evm-1': '0x4E898B4dBBB48360a1A9fFa3Eb9d9f167F891BfF', 'evm-8453': '0x4E898B4dBBB48360a1A9fFa3Eb9d9f167F891BfF', 'evm-42161': '0x4E898B4dBBB48360a1A9fFa3Eb9d9f167F891BfF', 'evm-10': '0x4E898B4dBBB48360a1A9fFa3Eb9d9f167F891BfF', 'evm-137': '0x4E898B4dBBB48360a1A9fFa3Eb9d9f167F891BfF', 'evm-43114': '0x4E898B4dBBB48360a1A9fFa3Eb9d9f167F891BfF', 'evm-56': '0x4E898B4dBBB48360a1A9fFa3Eb9d9f167F891BfF' } }, // e.g. { mainnet: true, deployments: { 'koinos-mainnet': '1...', 'evm-8453': '0x...' }, feeTo: { 'evm-8453': '0x...' } }
   owner: '1AWBxG97KSXZmeYKRTX8LnCRY9g3R8wjSU', // owner/admin wallet; shown as the pool operator; the contract itself decides who the owner is
   explorer: 'https://koinosscan.com/tx/',
   // WalletConnect (Reown) project for phone wallets. Not a secret: it ships in every page that uses WalletConnect.

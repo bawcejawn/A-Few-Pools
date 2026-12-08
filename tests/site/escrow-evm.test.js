@@ -136,3 +136,16 @@ test('kt sendWalletTx: swap locks (with or without fee) need the mainnet switch;
     globalThis.fetch = saved;
   }
 });
+
+test('the EVM fee wallet is Carl\'s one MetaMask address on every EVM mainnet, and nothing is switched on by it', () => {
+  globalThis.window = globalThis;
+  delete globalThis.POOLS_CONFIG;
+  vm.runInThisContext(read('js/pools-config.js'));
+  const c = globalThis.POOLS_CONFIG;
+  const W = '0x4E898B4dBBB48360a1A9fFa3Eb9d9f167F891BfF';
+  assert.deepStrictEqual(Object.keys(c.crossChain.feeTo).sort(), ['evm-1', 'evm-10', 'evm-137', 'evm-42161', 'evm-43114', 'evm-56', 'evm-8453']);
+  for (const v of Object.values(c.crossChain.feeTo)) assert.strictEqual(v, W);
+  assert.strictEqual(c.crossChain.mainnet, false);
+  assert.deepStrictEqual(c.crossChain.deployments, {});
+  assert.deepStrictEqual(c.escrowEvm, {});
+});
