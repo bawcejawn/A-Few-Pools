@@ -16,7 +16,7 @@ window.POOLS_CONFIG = {
   shareLock: '14iGTHgHY9eoHBbwzABs64yuBw1aAAJD4U',
   // Escrow swap (escrow.html) and Cross-chain swap (cross-chain.html), code from Koinos Tools (MIT, kt/LICENSE).
   // Each address is filled in a reviewed pull request after Carl uploads that contract (docs/p2p-swaps.md). Empty = not live.
-  escrow: '', // the Koinos Tools escrow contract on mainnet (no owner, no fee, code can never change)
+  escrow: '1JdWbd5SrK4rkmqNABubLr4q8JPbpq5vhJ', // Koinos Tools escrow (no owner, no fee, code can never change). Uploaded by Carl 2026-12-06 from the "AFP Escrow" Kondor account; checked on chain: code 00792685...8ad3 (koinos-tools-escrow/1), all three flags on
   offers: '', // the offer board (contracts/offers): listings cost 1 vUSDT, paid to feeTo
   crossChain: { mainnet: false, deployments: {} }, // e.g. { mainnet: true, deployments: { 'koinos-mainnet': '1...', 'evm-8453': '0x...' } }
   owner: '1AWBxG97KSXZmeYKRTX8LnCRY9g3R8wjSU', // owner/admin wallet; shown as the pool operator; the contract itself decides who the owner is

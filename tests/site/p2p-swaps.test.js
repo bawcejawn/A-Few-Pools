@@ -1,4 +1,4 @@
-// Escrow swap + Cross-chain swap pages (escrow.html, cross-chain.html), their 0.3% fee, the offer board and the
+// Escrow swap + Cross-chain swap pages (escrow.html, cross-chain.html), their fee (0.15% each side, at most $30), the offer board and the
 // copied Koinos Tools code in kt/. Run: node --test tests/site/p2p-swaps.test.js
 'use strict';
 const test = require('node:test');
@@ -23,11 +23,13 @@ const JUNK = '1AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'.slice(0, 34);
 const ANN = '1NsQbH5AhQXgtSNg1ejpFqTi2hmCWz1eQS';
 const BOB = '1DQzuCcTKacbs9GGScRTU1Hc8BsyARTPqe';
 
-test('fee: 0.3% rounded down, never negative', async () => {
+test('fee: 0.15% per side rounded down, never negative, $30 cap per swap', async () => {
   const f = await imp('js/p2p-fee.js');
-  assert.strictEqual(f.FEE_BPS, 30n);
-  assert.strictEqual(f.feeOf(100000000n), 300000n);
-  assert.strictEqual(f.feeOf(333n), 0n);
+  assert.strictEqual(f.SIDE_BPS, 15n);
+  assert.strictEqual(f.CAP_USD, 30);
+  assert.strictEqual(f.CLAIM_CAP_USD, 15);
+  assert.strictEqual(f.feeOf(100000000n), 150000n);
+  assert.strictEqual(f.feeOf(666n), 0n);
   assert.strictEqual(f.feeOf(-5n), 0n);
   assert.deepStrictEqual(Object.values(f.FEE_TOKENS).sort(), ['KOIN', 'UP', 'VHP', 'vETH', 'vUSDC', 'vUSDT']);
 });
@@ -40,28 +42,137 @@ test('fee wallet comes from the site config and must be an address', async () =>
   assert.match(read('js/pools-config.js'), new RegExp(`feeTo:\\s*'${FEE_TO}'`));
 });
 
-test('escrow take fee: token received first, else token paid, else none', async () => {
+const VHP = '12Y5vW6gk8GceH53YfRkRre2Rrcsgw7Naq';
+const UP = '17t977jJZ7DYKPQsjqtStbpvmde1DditXW';
+const VETH = '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG';
+const E8 = 100000000n;
+const usd = (fees) => fees.reduce((s, x) => s + x.usdMicro, 0n);
+
+test('escrow take: the taker carries 0.15% of each side, in the same transaction', async () => {
   const f = await imp('js/p2p-fee.js');
-  const recv = f.escrowTakeFee({ giveToken: KOIN, giveAmount: 1000000000n, getToken: JUNK, getAmount: 5n }, BOB, FEE_TO);
-  assert.deepStrictEqual(recv, { token: KOIN, amount: 3000000n, from: BOB, to: FEE_TO, side: 'receive', symbol: 'KOIN' });
-  const pay = f.escrowTakeFee({ giveToken: JUNK, giveAmount: 5n, getToken: VUSDT, getAmount: 200000000n }, BOB, FEE_TO);
-  assert.strictEqual(pay.side, 'pay');
-  assert.strictEqual(pay.token, VUSDT);
-  assert.strictEqual(pay.amount, 600000n);
-  assert.strictEqual(f.escrowTakeFee({ giveToken: JUNK, giveAmount: 9n, getToken: JUNK, getAmount: 9n }, BOB, FEE_TO), null);
-  assert.strictEqual(f.escrowTakeFee({ giveToken: KOIN, giveAmount: 100n, getToken: VUSDT, getAmount: 100n }, BOB, FEE_TO), null, 'a fee that rounds to 0 is skipped');
-  assert.strictEqual(f.escrowTakeFee(null, BOB, FEE_TO), null);
+  const P = { koinUsd: 0.1 };
+  // 1000 KOIN ($100) for 100 vUSDT: 1.5 KOIN + 0.15 vUSDT
+  const both = f.escrowTakeFees({ giveToken: KOIN, giveAmount: 1000n * E8, getToken: VUSDT, getAmount: 100n * E8 }, BOB, FEE_TO, P);
+  assert.deepStrictEqual(both.map((x) => [x.token, x.amount, x.side, x.from, x.to]), [[KOIN, 150000000n, 'receive', BOB, FEE_TO], [VUSDT, 15000000n, 'pay', BOB, FEE_TO]]);
+  assert.strictEqual(usd(both), 300000n, '$0.30');
+  // only one side is a fee token: it carries both halves (0.3%)
+  const one = f.escrowTakeFees({ giveToken: JUNK, giveAmount: 5n, getToken: VUSDT, getAmount: 200n * E8 }, BOB, FEE_TO, P);
+  assert.deepStrictEqual(one.map((x) => [x.token, x.amount, x.side]), [[VUSDT, 60000000n, 'pay']]);
+  assert.deepStrictEqual(f.escrowTakeFees({ giveToken: JUNK, giveAmount: 9n, getToken: JUNK, getAmount: 9n }, BOB, FEE_TO, P), [], 'junk for junk: no fee');
+  assert.deepStrictEqual(f.escrowTakeFees({ giveToken: KOIN, giveAmount: 100n, getToken: VUSDT, getAmount: 100n }, BOB, FEE_TO, P), [], 'fees that round to 0 are skipped');
+  assert.deepStrictEqual(f.escrowTakeFees(null, BOB, FEE_TO, P), []);
+  assert.deepStrictEqual(f.escrowTakeFees({ giveToken: KOIN, giveAmount: E8, getToken: VUSDT, getAmount: E8 }, 'not-an-address', FEE_TO, P), []);
 });
 
-test('cross-chain claim fee: mainnet KOIN only, receiver only, none on test networks', async () => {
+test('escrow take: never more than $30 in total, shrunk evenly', async () => {
   const f = await imp('js/p2p-fee.js');
-  const lock = { token: KOIN, amount: 2000000000n, receiver: ANN };
-  assert.strictEqual(f.claimFee(lock, BOB, FEE_TO, 'harbinger'), null);
-  assert.deepStrictEqual(f.claimFee(lock, ANN, FEE_TO, 'mainnet'), { token: KOIN, amount: 6000000n, from: ANN, to: FEE_TO, symbol: 'KOIN' });
-  assert.throws(() => f.claimFee(lock, BOB, FEE_TO, 'mainnet'), /only the receiver/);
-  assert.throws(() => f.claimFee({ ...lock, token: VUSDT }, ANN, FEE_TO, 'mainnet'), /Only KOIN/);
-  assert.match(f.feeWords({ amount: 3000000n, symbol: 'KOIN' }), /^0\.3% fee: 0\.03 KOIN to A Few Pools/);
-  assert.match(f.feeWords(null), /No A Few Pools fee/);
+  // 100,000 vUSDT for 1,000,000 KOIN at $0.10: uncapped $150 + $150; capped to $30 ($15 + $15)
+  const big = f.escrowTakeFees({ giveToken: VUSDT, giveAmount: 100000n * E8, getToken: KOIN, getAmount: 1000000n * E8 }, BOB, FEE_TO, { koinUsd: 0.1 });
+  assert.strictEqual(big.length, 2);
+  assert.ok(usd(big) <= 30000000n && usd(big) >= 29999990n, `about $30, got ${usd(big)}`);
+  assert.strictEqual(big[0].amount, 15n * E8, '$15 of vUSDT');
+  assert.strictEqual(big[1].amount, 150n * E8, '$15 of KOIN');
+  // a single side carrying both halves is capped too
+  const single = f.escrowTakeFees({ giveToken: JUNK, giveAmount: 1n, getToken: VUSDC_ID(), getAmount: 50000n * E8 }, BOB, FEE_TO, {});
+  assert.strictEqual(single[0].amount, 30n * E8);
+});
+function VUSDC_ID() { return '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj'; }
+
+test('escrow take: prices come only from the chain; an unpriced part is not charged', async () => {
+  const f = await imp('js/p2p-fee.js');
+  // a lopsided deal (10 vETH for 10 vUSDT) must not let the vETH part dodge the cap through a deal-implied price
+  const lopsided = f.escrowTakeFees({ giveToken: VETH, giveAmount: 10n * E8, getToken: VUSDT, getAmount: 10n * E8 }, BOB, FEE_TO, {});
+  assert.deepStrictEqual(lopsided.map((x) => x.token), [VUSDT], 'no vETH price read: only the vUSDT part');
+  const priced = f.escrowTakeFees({ giveToken: VETH, giveAmount: 10n * E8, getToken: VUSDT, getAmount: 10n * E8 }, BOB, FEE_TO, { ethUsd: 3000 });
+  assert.ok(usd(priced) <= 30000000n, 'with the real vETH price the cap holds');
+  assert.strictEqual(priced.find((x) => x.token === VETH).amount, 999666n, 'the vETH part shrinks to fit the $30 cap (1500000 * 30 / 45.015)');
+  // no KOIN price (thin or unread): a KOIN-for-UP deal can't be valued, so nothing is charged rather than too much
+  assert.deepStrictEqual(f.escrowTakeFees({ giveToken: KOIN, giveAmount: 1000n * E8, getToken: UP, getAmount: 5n * E8 }, BOB, FEE_TO, {}), []);
+  // UP through its KOIN rate, VHP at most 1 KOIN
+  assert.strictEqual(f.usdMicro(UP, { koinUsd: 0.1, koinPer: { [UP]: 20 } }), 2000000n);
+  assert.strictEqual(f.usdMicro(VHP, { koinUsd: 0.1, koinPer: { [VHP]: 1.4 } }), 100000n);
+  assert.strictEqual(f.usdMicro(VHP, { koinUsd: 0.1, koinPer: { [VHP]: 0.9 } }), 90000n);
+  assert.strictEqual(f.usdMicro(VETH, { ethUsd: 3000 }), 3000000000n);
+  assert.strictEqual(f.usdMicro(JUNK, { koinUsd: 1 }), 0n);
+  // pricesFrom: a thin KOIN price counts as unknown
+  assert.deepStrictEqual(f.pricesFrom({ price: 0.1, thin: true }), {});
+  assert.deepStrictEqual(f.pricesFrom(null), {});
+  const p = f.pricesFrom({ price: 0.1, ethUsd: 3000 }, { [UP]: { koin: 20, koinSide: 1000 }, [VHP]: { koin: 1, koinSide: 1 } });
+  assert.deepStrictEqual(p, { koinUsd: 0.1, ethUsd: 3000, koinPer: { [UP]: 20 } }, 'a KOIN pool holding under $100 gives no rate');
+});
+
+test('cross-chain claim fee: 0.15% of the KOIN, at most $15, mainnet only, receiver only', async () => {
+  const f = await imp('js/p2p-fee.js');
+  const lock = { token: KOIN, amount: 20n * E8, receiver: ANN };
+  assert.deepStrictEqual(f.claimFees(lock, BOB, FEE_TO, 'harbinger'), []);
+  const small = f.claimFees(lock, ANN, FEE_TO, 'mainnet', { koinUsd: 0.1 });
+  assert.deepStrictEqual(small.map((x) => [x.token, x.amount, x.from, x.to, x.symbol]), [[KOIN, 3000000n, ANN, FEE_TO, 'KOIN']]);
+  const big = f.claimFees({ ...lock, amount: 1000000n * E8 }, ANN, FEE_TO, 'mainnet', { koinUsd: 0.1 });
+  assert.strictEqual(big[0].amount, 150n * E8, '$15 of KOIN at $0.10');
+  assert.deepStrictEqual(f.claimFees(lock, ANN, FEE_TO, 'mainnet', {}), [], 'no KOIN price: not charged');
+  assert.throws(() => f.claimFees(lock, BOB, FEE_TO, 'mainnet'), /only the receiver/);
+  assert.throws(() => f.claimFees({ ...lock, token: VUSDT }, ANN, FEE_TO, 'mainnet'), /Only KOIN/);
+});
+
+test('feeOperation: one transfer per fee, from the signer to the fee wallet', async () => {
+  const b = await imp('js/p2p-board.js');
+  const ops = await b.feeOperation([{ token: KOIN, amount: 5n, from: BOB, to: FEE_TO }, { token: VUSDT, amount: 7n, from: BOB, to: FEE_TO }]);
+  assert.strictEqual(ops.length, 2);
+  const { Contract, utils } = await imp('kt/koilib-global.js');
+  for (const [i, [id, v]] of [[KOIN, '5'], [VUSDT, '7']].entries()) {
+    assert.strictEqual(ops[i].call_contract.contract_id, id);
+    const want = (await new Contract({ id, abi: utils.tokenAbi }).functions.transfer({ from: BOB, to: FEE_TO, value: v }, { onlyOperation: true })).operation;
+    assert.deepStrictEqual(ops[i], JSON.parse(JSON.stringify(want)));
+  }
+  assert.deepStrictEqual(await b.feeOperation([]), []);
+  assert.deepStrictEqual(await b.feeOperation(null), []);
+});
+
+test('readFeePrices: no KoinPrice or a failed read gives {} (only stablecoins get charged)', async () => {
+  const b = await imp('js/p2p-board.js');
+  const saved = globalThis.KoinPrice;
+  try {
+    globalThis.KoinPrice = { read: async () => { throw new Error('node down'); } };
+    assert.deepStrictEqual(await b.readFeePrices({ call: async () => ({}) }), {});
+  } finally { globalThis.KoinPrice = saved; }
+});
+
+test('fee words: both parts, the cap, and that network fees are the user\'s', async () => {
+  const f = await imp('js/p2p-fee.js');
+  const w = f.feeWords([{ amount: 150000000n, symbol: 'KOIN', usdMicro: 150000n }, { amount: 15000000n, symbol: 'vUSDT', usdMicro: 150000n }]);
+  assert.match(w, /0\.15% from each side, at most \$30 per swap\): 1\.5 KOIN \+ 0\.15 vUSDT \(about \$0\.30\)/);
+  assert.match(w, /You also pay your own network fee/);
+  assert.match(f.feeWords([]), /No A Few Pools fee[\s\S]*own network fee/);
+});
+
+test('pages and Terms: fees named, own network fees, prices loaded', () => {
+  for (const page of ['escrow.html', 'cross-chain.html']) {
+    const html = read(page);
+    assert.match(html, /0\.15%/);
+    assert.doesNotMatch(html, /0\.3%<\/strong> of a|takes <strong>0\.3%/);
+    assert.match(html, /pays? their own network\s+fee/i);
+    assert.match(html, /src="js\/koinprice\.js\?v=\d+"/);
+    assert.ok(html.indexOf('js/koinprice.js') < html.indexOf('type="module"'), 'KoinPrice loads before the page module');
+  }
+  const terms = read('terms.html');
+  assert.match(terms, /0\.15% from each side[\s\S]*\$30 in total per swap/);
+  assert.match(terms, /Network fees are yours/);
+});
+
+test('kt escrow signing: Kondor\'s re-encoded operations pass only when the signed id is ours (Koinos Tools PR 113)', async () => {
+  const e = await imp('kt/tools/escrow/src/escrow.js');
+  const { Transaction } = await imp('kt/koilib-global.js');
+  const ESC = '1AtomicxFzn5XbFpSbsW2D1xj4Vo291vE2';
+  const operations = [{ call_contract: { contract_id: ESC, entry_point: 1, args: 'AAE' } }];
+  const built = await Transaction.prepareTransaction({ header: { chain_id: 'EiBZK_GGVP0H_fXVAM3j6EAuz3-B-l3ejxRSewi7qIBfSA==', rc_limit: '1000', nonce: 'KAE=', payer: ANN }, operations: JSON.parse(JSON.stringify(operations)) });
+  const target = { payer: ANN, operations };
+  const kondor = { ...built, operations: [{ call_contract: { args: 'AAE=', entry_point: 1, contract_id: ESC } }], signatures: ['sig'] };
+  const kept = await e.signedAsBuilt(kondor, target, { header: built.header });
+  assert.deepStrictEqual(kept.operations, operations);
+  const other = await Transaction.prepareTransaction({ header: { chain_id: built.header.chain_id, rc_limit: '1000', nonce: 'KAE=', payer: ANN }, operations: [{ call_contract: { contract_id: ESC, entry_point: 2, args: 'AAE' } }] });
+  await assert.rejects(e.signedAsBuilt({ ...other, operations: kondor.operations, signatures: ['sig'] }, target, {}), /operations were changed/);
+  assert.throws(() => e.checkWalletRc('2000', 1000n), /Mana limit/);
+  assert.match(read('kt/tools/escrow/src/escrow.js'), /if \(transaction\.transaction\.id !== wantId\) throw/);
 });
 
 test('board: post arguments are checked for every kind', async () => {
@@ -109,11 +220,13 @@ test('board: the page ABI and wasm pin match the contract build', async () => {
   assert.match(src, /authorize[\s\S]*return new authority\.authorize_result\(false\)|authorize_result\(false\)/, 'nobody can upgrade or spend as the board');
 });
 
-test('site config: everything is off until Carl uploads and a PR fills the addresses', () => {
+test('site config: each contract is on only once Carl uploaded it and a PR filled its address', () => {
   const ctx = { window: {} };
   vm.runInNewContext(read('js/pools-config.js'), ctx);
   const c = ctx.window.POOLS_CONFIG;
-  assert.strictEqual(c.escrow, '');
+  // escrow uploaded 2026-12-06, read back from mainnet: code 00792685...8ad3 (koinos-tools-escrow/1), all three flags on
+  assert.strictEqual(c.escrow, '1JdWbd5SrK4rkmqNABubLr4q8JPbpq5vhJ');
+  assert.match(read('kt/tools/escrow/src/escrow.js'), /'00792685493a145c3cf2b9362105662f1a64f1a96c417ec0de7599c1f5938ad3'/, 'the page accepts only that code');
   assert.strictEqual(c.offers, '');
   assert.strictEqual(c.crossChain.mainnet, false);
   assert.deepStrictEqual(JSON.parse(JSON.stringify(c.crossChain.deployments)), {});
@@ -135,7 +248,7 @@ test('fees ride in the same transaction (escrow take, Koinos claim)', () => {
   assert.match(read('kt/tools/escrow/src/escrow.js'), /operations = operations\.concat\(clone\(extraOperations\)\)/);
   assert.match(read('kt/tools/cross-chain-swap/src/koinos.js'), /if \(action === 'claim'\) operations = operations\.concat\(clone\(extraOperations\)\)/);
   assert.match(read('js/escrow-page.js'), /extraOperations: await feeOperation\(fee\)/);
-  assert.match(read('js/xchain-page.js'), /claimFee\(/);
+  assert.match(read('js/xchain-page.js'), /claimFees\(/);
   assert.match(read('kt/tools/cross-chain-swap/src/chains.js'), /19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK/);
 });
 
@@ -194,6 +307,55 @@ test('no mainnet fees before the Terms of Use name them', () => {
   const on = !!c.escrow || !!c.offers || c.crossChain.mainnet === true;
   if (!on) return;
   const terms = read('terms.html');
-  assert.match(terms, /Escrow swap[\s\S]*0\.3%/, 'terms.html must describe the 0.3% Escrow / Cross-chain swap fee');
+  assert.match(terms, /Escrow swap[\s\S]*0\.15% from each side[\s\S]*\$30/, 'terms.html must describe the Escrow / Cross-chain swap fee');
   assert.match(terms, /listing[\s\S]*1 vUSDT/i, 'terms.html must describe the 1 vUSDT listing fee');
+});
+
+test('kt/ cross-chain code matches the contracts the Koinos Tools page uploads today (stress-test fixes, 0c96ee9)', () => {
+  const evm = read('kt/tools/cross-chain-swap/src/evm.js');
+  assert.match(evm, /'b8c3f4890bc626416af8974636b1381782689a798fb1798f990fb7c60a22db9f': 'koinos-tools-htlc\/2'/, 'the EVM swap contract fingerprint Koinos Tools deploys now');
+  assert.doesNotMatch(evm, /90e1c0ab52c00e47/, 'the old EVM build is no longer accepted');
+  assert.match(evm, /export const PAY_CHECK_GAS = PAY_GAS \/ 2n \+ 21_000n;/);
+  const k = read('kt/tools/cross-chain-swap/src/koinos.js');
+  assert.match(k, /assertListedLockToken\(chain, l\);\s*await check\(l/);
+  assert.match(read('kt/tools/cross-chain-swap/src/claim.js'), /gas: PAY_CHECK_GAS/);
+});
+
+test('escrow page: one wallet button (the top one), connects in place, never the escrow\'s own account', () => {
+  const html = read('escrow.html');
+  assert.doesNotMatch(html, /id="connect"|id="wallet"/, 'no second Connect button or wallet list on the page');
+  assert.match(html, /id="who"/);
+  assert.match(html, /not professionally audited: start with small amounts/);
+  assert.match(html, /You pay your own network fee \(Mana\)/);
+  const js = read('js/escrow-page.js');
+  assert.match(js, /window\.AFP_CONNECT = \(kind\) => connectHere\(kind === 'add'\)/);
+  assert.match(js, /if \(w === DEPLOYMENTS\.mainnet\) throw new Error\('That is the escrow\\'s own account/);
+  assert.match(js, /localStorage\.getItem\('kc-wallet'\)/);
+  const nav = read('js/site-nav.js');
+  assert.match(nav, /if \(kind && !homeHere && !vhpHere && here_\(kind\)\) return window\.AFP_CONNECT\(kind\)/);
+  assert.match(nav, /window\.AFP_CONNECT\.kinds\.includes\(kind\)/, 'a page gets only the kinds it lists');
+  assert.match(js, /window\.AFP_CONNECT\.kinds = \['kondor', 'add'\];/, 'escrow: MetaMask is not handed to this page');
+});
+
+
+test('cross-chain page: the top wallet button connects Kondor and MetaMask in place; no own connect buttons', () => {
+  const html = read('cross-chain.html');
+  assert.doesNotMatch(html, /id="connect-kondor"|id="connect-evm"|id="koinos-wallet"/);
+  const js = read('js/xchain-page.js');
+  assert.match(js, /window\.AFP_CONNECT = async \(kind\) =>/);
+  assert.match(js, /if \(kind === 'mm'\) await connectEvm\(\)/);
+  assert.match(js, /new CustomEvent\('afp:eth', \{ detail: \{ address: state\.evm \} \}\)/, 'the top button shows the MetaMask account');
+  assert.doesNotMatch(js, /koinos-wallet/);
+});
+
+test('cross-chain page: wallet switch and safety check', () => {
+  const js = read('js/xchain-page.js');
+  assert.match(js, /window\.AFP_CONNECT\.kinds = \['kondor', 'add', 'mm', 'mm-off'\];/);
+  // the taker's "the maker's lock pays one of my wallets" check: only accounts Kondor shared in this visit
+  assert.match(js, /if \(chain\.kind === 'koinos'\) return state\.shared\.has\(address\);/);
+  assert.match(js, /for \(const a of got\) state\.shared\.add\(a\.address\);/);
+  assert.doesNotMatch(js.slice(js.indexOf('function isMine'), js.indexOf('function isMine') + 400), /knownAccounts/);
+  assert.match(js, /localStorage\.setItem\('kc-wallet', address\)/, 'a connect here is remembered for every page');
+  assert.match(js, /accountsChanged', \(\) => \{ state\.evm = ''; ethGone\(\);/, 'a MetaMask switch frees the top button');
+  assert.match(js, /state\.kWallet = a; showWallets\(\); formChanged\(\);/, 'a switch hides the old swap backup');
 });
