@@ -55,3 +55,15 @@ test('"Not these": the look-alike ETH and two USDT on Koinos are listed, are nev
   }
   assert.match(src('tokens.html'), /Look-alike tokens/);
 });
+
+test('official list: BUN and FLOUR (picture book) with their real addresses, 8 decimals, FLOUR marked as taxed', () => {
+  const window = {}; vm.runInNewContext(src('js/official-tokens.js'), { window });
+  const K = window.OFFICIAL_TOKENS.koinos;
+  const bun = K.find(t => t.sym === 'BUN'), flour = K.find(t => t.sym === 'FLOUR');
+  assert.strictEqual(bun.id, '1AzD8atS6Y7kg9BNpfvzMiZ2gpRigi6Anc');
+  assert.strictEqual(flour.id, '13bm6b223bAnXrUfWHSpx6u3RR2eUs1zrb');
+  assert.strictEqual(bun.dec, 8); assert.strictEqual(flour.dec, 8);
+  assert.strictEqual(flour.taxBps, 200);
+  assert.match(flour.note, /2% tax/);
+  assert.strictEqual(K.filter(t => t.sym === 'BUN' || t.sym === 'FLOUR').length, 2);
+});
