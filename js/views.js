@@ -31,7 +31,8 @@ html[data-view=pools] #dust{display:none!important}
 html[data-view=koincity] .sec:not(#koincity),html[data-view=koincity] #notDeployed,html[data-view=koincity] .foot{display:none!important}
 html:not([data-view=koincity]) #koincity{display:none!important}
 html[data-view=launch] .sec:not(#launch),html[data-view=launch] #notDeployed{display:none!important}
-html:not([data-view=launch]) #launch{display:none!important}`;
+html:not([data-view=launch]) #launch{display:none!important}
+html:not([data-view=pools]) #howPools{display:none!important}`;
   document.head.appendChild(st);
   window.AFP_VIEW = view;
   if (view === 'rebalance') document.title = 'Rebalance: one token into up to 10 · A Few Pools';
