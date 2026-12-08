@@ -333,7 +333,7 @@ window.AFP_I18N.es = {
     'Last 24 h': 'Últimas 24 h',
     'Lifetime': 'Desde el inicio',
     'Time span': 'Periodo',
-    'Every transaction in the Explorer': 'Todas las transacciones en el Explorador',
+    'Every transaction, in Wallet history on Koinos Tools': 'Todas las transacciones, en el historial de la billetera en Koinos Tools',
     'What': 'Qué',
     'Status': 'Estado',
     'Nothing yet.': 'Nada todavía.',

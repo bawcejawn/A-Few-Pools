@@ -20,7 +20,8 @@
   // any other token that has an A Few Pools pool (new pools appear here automatically)
   (async () => {
     try {
-      const idx = await (await fetch('https://raw.githubusercontent.com/bawcejawn/A-Few-Pools/stats/holders-index.json?t=' + Math.floor(Date.now() / 600e3))).json();
+      // stats/pool-tokens.json comes from the daily pool-stats job (scripts/pool-stats.mjs poolTokens)
+      const idx = await (await fetch('https://raw.githubusercontent.com/bawcejawn/A-Few-Pools/stats/pool-tokens.json?t=' + Math.floor(Date.now() / 600e3))).json();
       const extra = idx.filter(x => !O.isOfficial('koinos', x.token));
       if (extra.length) $('tExtra').innerHTML = `<p class="note" style="margin-top:12px">Also in an A Few Pools pool: ${extra.map(x => `<b>${esc(x.symbol)}</b> <span class="addr">${esc(x.token)}</span>`).join(', ')}. Not yet on the official list above; check the address before trading.</p>`;
     } catch (e) {}
