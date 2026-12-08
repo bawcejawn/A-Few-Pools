@@ -326,7 +326,7 @@ test('escrow page: one wallet button (the top one), connects in place, never the
   assert.doesNotMatch(html, /id="connect"|id="wallet"/, 'no second Connect button or wallet list on the page');
   assert.match(html, /id="who"/);
   assert.match(html, /not professionally audited: start with small amounts/);
-  assert.match(html, /You pay your own network fee \(Mana\)/);
+  assert.match(html, /You pay your own network fee \(Mana/);
   const js = read('js/escrow-page.js');
   assert.match(js, /window\.AFP_CONNECT = \(kind\) => connectHere\(kind === 'add'\)/);
   assert.match(js, /if \(w === DEPLOYMENTS\.mainnet\) throw new Error\('That is the escrow\\'s own account/);
@@ -334,7 +334,7 @@ test('escrow page: one wallet button (the top one), connects in place, never the
   const nav = read('js/site-nav.js');
   assert.match(nav, /if \(kind && !homeHere && !vhpHere && here_\(kind\)\) return window\.AFP_CONNECT\(kind\)/);
   assert.match(nav, /window\.AFP_CONNECT\.kinds\.includes\(kind\)/, 'a page gets only the kinds it lists');
-  assert.match(js, /window\.AFP_CONNECT\.kinds = \['kondor', 'add'\];/, 'escrow: MetaMask is not handed to this page');
+  assert.match(js, /window\.AFP_CONNECT\.kinds = \['kondor', 'add'\];/, 'the Koinos escrow takes Kondor only (js/escrow-evm.js adds MetaMask for Base and Ethereum)');
 });
 
 

@@ -19,6 +19,7 @@ window.POOLS_CONFIG = {
   escrow: '1JdWbd5SrK4rkmqNABubLr4q8JPbpq5vhJ', // Koinos Tools escrow (no owner, no fee, code can never change). Uploaded by Carl 2026-12-06 from the "AFP Escrow" Kondor account; checked on chain: code 00792685...8ad3 (koinos-tools-escrow/1), all three flags on
   offers: '', // the offer board (contracts/offers): listings cost 1 vUSDT, paid to feeTo
   // feeTo: each EVM chain's own fee wallet (Carl, 2026-12-08); the swap contract on that chain pays fees straight to it
+  escrowEvm: {}, // the A Few Pools escrow (afp-escrow-fee/1) on each EVM chain, once Carl puts it there, e.g. { 'evm-8453': '0x...' }; its fee wallet is crossChain.feeTo[chain]. Empty = that chain is not live on escrow.html
   crossChain: { mainnet: false, deployments: {}, feeTo: {} }, // e.g. { mainnet: true, deployments: { 'koinos-mainnet': '1...', 'evm-8453': '0x...' }, feeTo: { 'evm-8453': '0x...' } }
   owner: '1AWBxG97KSXZmeYKRTX8LnCRY9g3R8wjSU', // owner/admin wallet; shown as the pool operator; the contract itself decides who the owner is
   explorer: 'https://koinosscan.com/tx/',
