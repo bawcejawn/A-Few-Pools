@@ -84,6 +84,7 @@
       <input id="evm-get-amount" type="text" inputmode="decimal" placeholder="0.0" autocomplete="off" maxlength="40">
       <select id="evm-get-token" aria-label="Token you want"></select>
     </div>
+    <p id="evm-price-line" class="price-line" aria-live="polite"></p>
     <details id="evm-custom">
       <summary>Use a token that is not in the list</summary>
       <p class="hint warn">Anyone can make a token with any name, including a fake "USDC". Only add a token whose address you
@@ -157,6 +158,8 @@
           <label class="sr-only" for="deal-filter">Filter by token</label>
           <input id="deal-filter" type="search" placeholder="Filter: a token symbol or address, e.g. KOIN" autocomplete="off" spellcheck="false" maxlength="60">
           <label class="check-inline"><input id="only-open" type="checkbox" checked> Only open deals</label>
+          <label class="sr-only" for="board-sort">Order of listed offers</label>
+          <select id="board-sort"><option value="paid" selected>Listed offers: highest listing fee first</option><option value="new">Listed offers: newest first</option></select>
         </div>
         <div class="row">
           <label class="sr-only" for="deal-id">Deal number</label>
@@ -166,6 +169,8 @@
         <div class="row" id="list-row">
           <label class="check-inline" for="list-days">List for</label>
           <select id="list-days"><option value="3">3 days</option><option value="7" selected>7 days</option><option value="14">14 days</option><option value="30">30 days</option></select>
+          <label class="check-inline" for="list-fee">Listing fee (vUSDT)</label>
+          <input id="list-fee" type="text" inputmode="decimal" value="1" autocomplete="off" maxlength="12" size="6">
           <span class="hint" id="board-fee"></span>
         </div>
       </div>
@@ -227,13 +232,13 @@
       <li>Connect Kondor with the <strong>Connect wallet</strong> button at the top right.</li>
       <li><strong>Browse:</strong> open deals show first. Press <strong>Take</strong> on one you like.</li>
       <li><strong>Make a deal:</strong> type what you give and what you want, press <strong>Review</strong>, then <strong>Send</strong>.
-        Then send the deal link to the other person (or, once the offer board is open, list it there for 1 vUSDT).</li>
+        Then send the deal link to the other person (or, once the offer board is open, list it there, from 1 vUSDT).</li>
     </ol>
     <p>Fees: when a deal is taken, A Few Pools takes <strong>0.15% from each side</strong>, at most
       <strong>$30 per swap</strong>. The taker's transaction carries both halves (0.15% of what they receive and 0.15% of what they
       pay, in KOIN, VHP, UP, vETH, vUSDT or vUSDC; when only one side is one of those, 0.3% of that side), so it is only paid if the
       trade goes through. On the side you pay, keep the fee on top of the deal amount in your wallet. Listing a deal on the offer board
-      costs <strong>1 vUSDT</strong>, not returned. <strong>Everyone pays their own network fee (Mana)</strong>: A Few Pools never
+      costs <strong>at least 1 vUSDT</strong> (pay more to show higher), not returned. <strong>Everyone pays their own network fee (Mana)</strong>: A Few Pools never
       covers it. Making, cancelling and refunding cost no A Few Pools fee.</p>
     <p>On <strong>Base and Ethereum</strong> the escrow works the same way with MetaMask: connect it with the Connect wallet button
       (MetaMask), make a deal or take one. The taker's transaction carries 0.15% of what they pay (on top of the price) and 0.15% of
@@ -255,7 +260,7 @@
       <code>cancel</code> returns the tokens to the maker (the maker any time, anyone after the deadline). Tokens never go to
       anyone but the deal's own maker or taker.</p>
     <p>The A Few Pools fee is one extra token transfer in the taker's take transaction, from the taker to the A Few Pools
-      fee wallet. The offer board is a separate A Few Pools contract: a listing points to a deal and costs 1 vUSDT; the page
+      fee wallet. The offer board is a separate A Few Pools contract: a listing points to a deal and costs at least 1 vUSDT (higher fees show first); the page
       shows a listing only while its deal is open and the lister is the deal's maker. The board never holds tokens.</p>
     <p>Practice for free on a <a href="https://bawcejawn.github.io/Koinos-Tools/local-chain/" rel="noopener">local test chain</a>
       (no fees there). Source and tests: <a href="https://bawcejawn.github.io/Koinos-Tools/escrow/" rel="noopener">Koinos Tools escrow</a>.</p>
@@ -266,12 +271,12 @@
 <script src="vendor/koilib-10.0.0.min.js"></script>
 <script src="vendor/kondor-js-1.3.0.min.js"></script>
 <script src="js/terms-gate.js?v=202612081330"></script>
-<script src="js/pools-config.js?v=202612081545"></script>
+<script src="js/pools-config.js?v=202612081600"></script>
 <script src="js/official-tokens.js?v=202612050155"></script>
 <script src="js/koinprice.js?v=202612051546"></script>
-<script src="js/offersabi.js?v=202612060714"></script>
+<script src="js/offersabi.js?v=202612081533"></script>
 <script type="module" src="kt/copy.js?v=202612060700"></script>
-<script type="module" src="js/escrow-page.js?v=202612081500"></script>
-<script type="module" src="js/escrow-evm.js?v=202612081545"></script>
+<script type="module" src="js/escrow-page.js?v=202612081820"></script>
+<script type="module" src="js/escrow-evm.js?v=202612081820"></script>
 </body>
 </html>

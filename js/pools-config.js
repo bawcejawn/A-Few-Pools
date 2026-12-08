@@ -19,7 +19,8 @@ window.POOLS_CONFIG = {
   escrow: '1JdWbd5SrK4rkmqNABubLr4q8JPbpq5vhJ', // Koinos Tools escrow (no owner, no fee, code can never change). Uploaded by Carl 2026-12-06 from the "AFP Escrow" Kondor account; checked on chain: code 00792685...8ad3 (koinos-tools-escrow/1), all three flags on
   offers: '', // the offer board (contracts/offers): listings cost 1 vUSDT, paid to feeTo
   // feeTo: each EVM chain's own fee wallet (Carl, 2026-12-08); the swap contract on that chain pays fees straight to it
-  escrowEvm: {}, // the A Few Pools escrow (afp-escrow-fee/1) on each EVM chain, once Carl puts it there, e.g. { 'evm-8453': '0x...' }; its fee wallet is crossChain.feeTo[chain]. Empty = that chain is not live on escrow.html
+  // Base: put there by Carl 2026-12-08 (creation tx 0xf6aacdc6…f059); runtime code = afp-escrow-fee/1, fee wallet 0x4E89…1BfF
+  escrowEvm: { 'evm-8453': '0xeE974e00E1bc9cF38bB6315c801076a9183e08a7' }, // the A Few Pools escrow (afp-escrow-fee/1) on each EVM chain, once Carl puts it there, e.g. { 'evm-8453': '0x...' }; its fee wallet is crossChain.feeTo[chain]. Empty = that chain is not live on escrow.html
   // EVM fee wallet: Carl's MetaMask account (one address on every EVM chain), given in chat 2026-12-08 13:28 UTC. Fees from the
   // cross-chain swap contract and the EVM escrow go straight here. Setting it turns nothing on: a chain goes live only once its
   // contract is listed (crossChain.deployments / escrowEvm) and its code and fee wallet check out on chain.
