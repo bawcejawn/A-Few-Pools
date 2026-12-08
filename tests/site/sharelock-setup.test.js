@@ -114,3 +114,8 @@ test('the Owner page has the button, hides it once the contract is configured, a
   assert.ok(html.indexOf('js/sharelockabi.js') > 0 && html.indexOf('js/sharelockabi.js') < html.indexOf('js/pools.js'));
   assert.match(fs.readFileSync(path.join(root, 'js', 'pools.js'), 'utf8'), /\$\('slSetup'\)\.hidden = !!CFG\.shareLock;/);
 });
+
+test('the site names the live lock contract (uploaded and confirmed 2026-12-06), so the one-time setup button hides', () => {
+  const cfg = fs.readFileSync(path.join(root, 'js', 'pools-config.js'), 'utf8');
+  assert.match(cfg, /shareLock: '14iGTHgHY9eoHBbwzABs64yuBw1aAAJD4U',/);
+});
