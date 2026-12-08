@@ -11,6 +11,9 @@ window.POOLS_CONFIG = {
   baskets: '175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch',
   // Roadmap votes contract (contracts/votes). Set up and confirmed 2026-12-06 (code 129ef5a9...9c2f, all three flags on)
   votes: '13MaPxYJYkmbjthL9X9JCmXfjS5Gi1yr24',
+  // Liquidity lock contract (contracts/sharelock): holds launchers' pool shares until a date or for good. No owner, code can
+  // never change. Uploaded and confirmed 2026-12-06 (code d4946568...ceec, all three flags on, pool 17JXKTCK...)
+  shareLock: '14iGTHgHY9eoHBbwzABs64yuBw1aAAJD4U',
   // Escrow swap (escrow.html) and Cross-chain swap (cross-chain.html), code from Koinos Tools (MIT, kt/LICENSE).
   // Each address is filled in a reviewed pull request after Carl uploads that contract (docs/p2p-swaps.md). Empty = not live.
   escrow: '1JdWbd5SrK4rkmqNABubLr4q8JPbpq5vhJ', // Koinos Tools escrow (no owner, no fee, code can never change). Uploaded by Carl 2026-12-06 from the "AFP Escrow" Kondor account; checked on chain: code 00792685...8ad3 (koinos-tools-escrow/1), all three flags on
