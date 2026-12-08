@@ -172,7 +172,7 @@ async function confirm(file, rpc) {
   const provider = new Provider([rpc]);
   const v = await verify(f.contract, rpc);
   const c = new Contract({ id: f.contract, abi: ABI, provider });
-  let reads = false; try { await c.functions.get_listings({ start: '0', limit: 1 }); reads = true; } catch (e) {}
+  let reads = false; try { await c.functions.get_listings({ skip: '0', limit: 1 }); reads = true; } catch (e) {}
   let st = {}; try { st = (await c.functions.get_settings({})).result || {}; } catch (e) {}
   const m = v.meta || {};
   const lines = [

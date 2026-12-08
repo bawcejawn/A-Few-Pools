@@ -86,7 +86,7 @@
     <p id="board-status" class="result" role="status" aria-live="polite"></p>
     <div id="board-list" class="deal-list"></div>
     <details id="list-box" hidden>
-      <summary>List an offer (1 vUSDT)</summary>
+      <summary>List an offer (from 1 vUSDT)</summary>
       <label for="list-give-chain">You give, on</label>
       <select id="list-give-chain"></select>
       <label for="list-give-token">Coin</label>
@@ -103,6 +103,9 @@
       <input id="list-receive" type="text" autocomplete="off" spellcheck="false" maxlength="60">
       <label for="list-days">List for</label>
       <select id="list-days"><option value="3">3 days</option><option value="7" selected>7 days</option><option value="14">14 days</option><option value="30">30 days</option></select>
+      <label for="list-fee">Listing fee (vUSDT)</label>
+      <input id="list-fee" type="text" inputmode="decimal" value="1" autocomplete="off" maxlength="12">
+      <p class="hint">At least 1 vUSDT. Pay more to show higher on the board; equal fees show oldest first.</p>
       <p class="hint">Nothing is locked when you list. When someone takes it, they lock first; you then lock your side from "My board".</p>
       <div class="row"><button type="button" id="list-post">List it</button></div>
       <p id="list-status" class="result" role="status" aria-live="polite"></p>
@@ -178,7 +181,7 @@
     other, so either both people get paid, or both get their coins back after a deadline. Nobody sends first.</p>
   <ol class="steps">
     <li>Use the <strong>Connect wallet</strong> button at the top right twice: pick <strong>Kondor</strong>, then <strong>MetaMask</strong>.</li>
-    <li><strong>Find a swap:</strong> browse the <strong>offer board</strong> and press <strong>Take</strong>, or list your own offer (1 vUSDT).</li>
+    <li><strong>Find a swap:</strong> browse the <strong>offer board</strong> and press <strong>Take</strong>, or list your own offer (from 1 vUSDT).</li>
     <li><strong>Take:</strong> check the filled-in offer, press <strong>Lock and make the offer</strong>, save your <strong>swap backup</strong>,
       press again, then send it to the lister on the board (free).</li>
     <li><strong>Lister:</strong> open "My board", open their offer, press <strong>Lock my side</strong>, send the reply on the board.</li>
@@ -186,7 +189,7 @@
   </ol>
   <p >Fees: A Few Pools takes <strong>0.15%</strong> of the KOIN side of a swap that goes through (at most
     $15), paid by whoever receives the KOIN, inside their claim transaction (nothing if the swap is refunded). Listing an offer
-    on the board costs <strong>1 vUSDT</strong>, not returned. Board messages are free. <strong>Everyone pays their own network
+    on the board costs <strong>at least 1 vUSDT</strong> (pay more to show higher), not returned. Board messages are free. <strong>Everyone pays their own network
     fees (Mana and gas)</strong>: A Few Pools never covers them. Test networks: no fees.</p>
   <p >This page never asks for a private key or seed phrase. Everything is signed in your own wallets: Kondor
     for Koinos, and MetaMask (or a similar wallet) for the other chain. Your swap secret is never kept in this browser: you save a
@@ -222,7 +225,7 @@
       pays its fee (0.15%, at most $15, set in the lock and shown before you lock or claim) to the A Few Pools fee wallet on that
       chain inside the claim, out of what the receiver gets; a refund returns everything. Each chain's fee wallet is shown in the
       offer review. The offer board is a separate A Few Pools contract on Koinos: listings
-      cost 1 vUSDT; messages (the offer and reply links) are free. Every link is checked on both chains before anything is locked.</p>
+      cost at least 1 vUSDT (a higher fee shows higher); messages (the offer and reply links) are free. Every link is checked on both chains before anything is locked.</p>
     <p>Source and tests: <a href="https://bawcejawn.github.io/Koinos-Tools/cross-chain-swap/" rel="noopener">Koinos Tools cross-chain swap</a>.</p>
   </details>
 </main>
@@ -233,8 +236,8 @@
 <script src="js/terms-gate.js?v=202612081330"></script>
 <script src="js/pools-config.js?v=202612081600"></script>
 <script src="js/koinprice.js?v=202612051546"></script>
-<script src="js/offersabi.js?v=202612060714"></script>
+<script src="js/offersabi.js?v=202612081533"></script>
 <script type="module" src="kt/copy.js?v=202612060700"></script>
-<script type="module" src="js/xchain-page.js?v=202612081330"></script>
+<script type="module" src="js/xchain-page.js?v=202612081537"></script>
 </body>
 </html>
