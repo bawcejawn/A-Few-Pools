@@ -11,22 +11,20 @@
   ];
   const MORE = [
     ['baskets.html', 'Baskets', 'Ready-made mixes: find one, buy it in one go'],
-    ['market.html', 'This week', 'New contracts, Koinos Fund votes, KoinDX trading'],
     ['bot.html', 'Bot', 'Live status: is it watching, and why it is not trading'],
-    ['holders.html', 'Holders', 'Who holds each token'],
     ['tokens.html', 'Tokens', 'Official tokens: check an address before you trade'],
-    ['explorer.html', 'Explorer', 'Look up any address: balances and history'],
     ['learn.html', 'Learn', 'KOIN, VHP, mana and pools, explained simply'],
     ['roadmap.html', 'Roadmap', 'What we have built and what is coming next'],
-    ['koincity.html', 'KoinCity stakes', 'Your KoinCity stakes and locks: unstake and claim'],
     ['launch.html', 'Launch a pair', 'Open a pool for your token (checked tokens only)'],
     ['escrow.html', 'Escrow swap', 'Trade Koinos tokens with anyone, safely, in one step'],
     ['cross-chain.html', 'Cross-chain swap', 'Swap KOIN for coins on other chains, with no bridge'],
     ['swap-box.html', 'Swap box for your site', 'Put a KOIN swap box on your own website'],
+    // KoinCity stakes, Holders, Explorer and This week moved there (Carl 2026-12-07); js/to-manaworks.js holds its address
+    ['https://bawcejawn.github.io/Koinos-Tools/', 'More Koinos tools', 'Token holders, wallet history, KoinCity stakes, this week on Koinos'],
     ['terms.html', 'Terms', 'Terms of use and risks'],
   ];
   // the home page's views count as their own pages (see js/views.js)
-  const VIEW_PAGE = { rebalance: 'rebalance.html', baskets: 'baskets.html', dust: 'dust.html', owner: 'owner.html', roadmap: 'roadmap.html', koincity: 'koincity.html', launch: 'launch.html' };
+  const VIEW_PAGE = { rebalance: 'rebalance.html', baskets: 'baskets.html', dust: 'dust.html', owner: 'owner.html', roadmap: 'roadmap.html', launch: 'launch.html' };
   const here = VIEW_PAGE[window.AFP_VIEW] || (location.pathname.split('/').pop() || 'index.html').toLowerCase();
   const css = `
 .siteNav{position:relative;z-index:30;display:flex;align-items:center;gap:6px 18px;flex-wrap:wrap;padding:10px max(3vw,14px);background:rgba(15,17,21,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--line,#262a33)}

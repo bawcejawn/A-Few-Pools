@@ -243,7 +243,7 @@ async function checkOrderbook() {
     title: `Trade Koinos has usable orders in ${good.length} market${good.length === 1 ? '' : 's'}`,
     body: good.length ? [`Trade Koinos (order book ${OrderbookWatch.BOOK}) has orders within ${f(a.fairPct, 1)}% of the pool price (or better for the taker) with at least $${f(a.minUsd, 0)} left:`,
       good.map(r => `- **${r.pair}** (market ${r.id}): ${[side(r.bestAsk, 'sell order'), side(r.bestBid, 'buy order')].filter(Boolean).join('; ') || 'deeper in the book'}; usable total about $${f(r.usableUsd, 0)}. Pool price ${px(r.fair)}.`).join('\n'),
-      `Worth a look: an order below the pool price (sell order) or above it (buy order) beats the pool; one slightly the other way can still beat a pool trade once the pool fee and price impact are counted. If this lasts, swaps could route through it. Nothing is traded automatically. Details: ${SITE}market.html`].join('\n\n') : '',
+      `Worth a look: an order below the pool price (sell order) or above it (buy order) beats the pool; one slightly the other way can still beat a pool trade once the pool fee and price impact are counted. If this lasts, swaps could route through it. Nothing is traded automatically. Details: ${SITE}route.html#orderbooks`].join('\n\n') : '',
     closeNote: 'no order near the pool price with real money left',
   };
 }
