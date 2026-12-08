@@ -59,7 +59,7 @@ test('mainnet switch: a chain is live only with a listed escrow AND its fee wall
   assert.strictEqual(escrowFor('evm-84532', { escrowEvm: {} }, ESC), ESC, 'test network: the typed one');
   assert.strictEqual(chainProblem('evm-84532', {}), '');
   const cfg = read('js/pools-config.js');
-  assert.match(cfg, /escrowEvm: \{\}/, 'no EVM escrow is live until Carl puts one on a chain and a PR lists it');
+  assert.match(cfg, /escrowEvm: \{ 'evm-8453': '0x[0-9a-fA-F]{40}' \}/, 'an EVM escrow is live only once Carl put it on a chain and a PR lists it (Base, 2026-12-08)');
 });
 
 test('token list: known tokens only (no rebasing or fee tokens), valid addresses, amounts without a 64-bit cap', async () => {
@@ -137,7 +137,7 @@ test('kt sendWalletTx: swap locks (with or without fee) need the mainnet switch;
   }
 });
 
-test('the EVM fee wallet is Carl\'s one MetaMask address on every EVM mainnet, and nothing is switched on by it', () => {
+test('the EVM fee wallet is Carl\'s one MetaMask address on every EVM mainnet, and switches nothing on by itself', () => {
   globalThis.window = globalThis;
   delete globalThis.POOLS_CONFIG;
   vm.runInThisContext(read('js/pools-config.js'));
@@ -147,5 +147,31 @@ test('the EVM fee wallet is Carl\'s one MetaMask address on every EVM mainnet, a
   for (const v of Object.values(c.crossChain.feeTo)) assert.strictEqual(v, W);
   assert.strictEqual(c.crossChain.mainnet, false);
   assert.deepStrictEqual(c.crossChain.deployments, {});
-  assert.deepStrictEqual(c.escrowEvm, {});
+  assert.deepStrictEqual(Object.keys(c.escrowEvm), ['evm-8453'], 'only Base, the chain Carl put the escrow on');
+});
+
+test('site config: the escrow is live on Base only, at the address Carl put it, paying the EVM fee wallet', () => {
+  const ctx = { window: {} };
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'js', 'pools-config.js'), 'utf8'), ctx);
+  const c = ctx.window.POOLS_CONFIG;
+  // checked 2026-12-08 on basescan: creation tx 0xf6aacdc6…f059 succeeded, runtime code starts and ends as
+  // build/EscrowFee.json (afp-escrow-fee/1), constructor argument = the fee wallet below
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(c.escrowEvm)), { 'evm-8453': '0xeE974e00E1bc9cF38bB6315c801076a9183e08a7' });
+  assert.strictEqual(c.crossChain.feeTo['evm-8453'], '0x4E898B4dBBB48360a1A9fFa3Eb9d9f167F891BfF');
+});
+
+test('the page refuses an escrow whose code or fee wallet is not ours (checkEvmEscrow with a stand-in node)', async () => {
+  const { checkEvmEscrow } = await imp('kt/tools/escrow/src/evm-escrow.js');
+  const runtime = JSON.parse(read('kt/tools/escrow/evm/EscrowFee.json')).runtime;
+  const W = '0x4E898B4dBBB48360a1A9fFa3Eb9d9f167F891BfF';
+  const node = (code, feeTo) => async (url, opts) => {
+    const b = JSON.parse(opts.body);
+    const result = b.method === 'eth_getCode' ? code : `0x${feeTo.slice(2).toLowerCase().padStart(64, '0')}`;
+    return { ok: true, json: async () => ({ jsonrpc: '2.0', id: b.id, result }) };
+  };
+  const E = '0xeE974e00E1bc9cF38bB6315c801076a9183e08a7';
+  assert.strictEqual((await checkEvmEscrow('http://x', E, { feeTo: W }, { fetchFn: node(runtime, W) })).ok, true);
+  assert.strictEqual((await checkEvmEscrow('http://x', E, { feeTo: W }, { fetchFn: node('0x', W) })).ok, false, 'no code');
+  assert.strictEqual((await checkEvmEscrow('http://x', E, { feeTo: W }, { fetchFn: node(`${runtime}00`, W) })).ok, false, 'other code');
+  assert.strictEqual((await checkEvmEscrow('http://x', E, { feeTo: W }, { fetchFn: node(runtime, '0x1111111111111111111111111111111111111111') })).ok, false, 'another fee wallet');
 });
