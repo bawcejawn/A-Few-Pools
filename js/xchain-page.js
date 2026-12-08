@@ -23,7 +23,7 @@ import {
   backupFileName, checkAddressFor, checkMakerLock, checkOffer, checkTokenFor, decodeBackup, decodeOffer, encodeBackup, encodeOffer, hashOf, knownToken,
   makerDeadlineFrom, newSecret, planActions, sameTerms, secretFromTakerLock, secretMayBePublic, takerDeadline, timeLeft,
 } from '../kt/tools/cross-chain-swap/src/swap.js';
-import { claimFees, feeWallet, feeWords } from './p2p-fee.js';
+import { claimFees, evmFeeWallet, evmLockFee, feeWallet, feeWords } from './p2p-fee.js';
 import { KIND, boardAddress, feeOperation, myListings, openListings, postArgs, readBoard, readFeePrices, sendBoardAction } from './p2p-board.js';
 
 // Terms of Use (js/terms-gate.js, same as the Pools page): agree on every wallet connect, and before a send if this
@@ -141,6 +141,9 @@ async function checkContract(chain, address) {
   await checkEvmChain(chain.rpc, chain);
   const r = await readEvmHtlc(chain.rpc, address);
   if (!r.ok) throw new Error(`${chain.label}: ${r.reason}`);
+  // mainnet: only A Few Pools' fee contract, paying that chain's fee wallet from the site config (the code is the same
+  // on every deployment, so a copy with someone else's fee wallet would pass the code check alone)
+  if (isMainnet(chain) && (!r.fee || !sameAddress(r.feeTo, evmFeeWallet(chain.key)))) throw new Error(`${chain.label}: this is not the A Few Pools swap contract for this chain.`);
   return r.address;
 }
 
@@ -273,6 +276,14 @@ function evmWallet() {
 }
 const walletOn = (chain) => (chain.kind === 'koinos' ? koinosWallet() : evmWallet());
 
+// The A Few Pools fee in plain words for a swap between these chains (mainnet only; test networks: none).
+function feeLine(chains) {
+  if (!chains.some((c) => isMainnet(c))) return 'Test networks: no A Few Pools fee. You still pay each network\'s own fee.';
+  const other = chains.find((c) => c.kind === 'evm');
+  return `A Few Pools fee, only if the swap goes through: whoever claims KOIN pays 0.15% of it (at most $15), and on ${other ? other.label : 'the other chain'} `
+    + '0.15% (at most $15) of the coins claimed there goes to the A Few Pools fee wallet on that chain. Each person also pays their own network fees (Mana and gas).';
+}
+
 // Locks `amount` of `token` on `chain`. Returns the lock as read back.
 async function lockOn(chain, contract, { sender, receiver, token, amount, hashlock, deadline }, onStep) {
   await termsAgreed('beforeSend');
@@ -289,7 +300,17 @@ async function lockOn(chain, contract, { sender, receiver, token, amount, hashlo
     const allowed = await readEvmAllowance(chain.rpc, token, sender, contract);
     if (allowed < amount) await sendEvmTx({ wallet: window.ethereum, url: chain.rpc, chain, from: sender, tx: buildEvmApprove(token, contract, amount), onStep });
   }
-  const r = await sendEvmTx({ wallet: window.ethereum, url: chain.rpc, chain, from: sender, tx: buildEvmLock(contract, { receiver, token, amount, hashlock, deadlineMs: deadline }), onStep });
+  // the fee contract (afp-htlc-fee/1) takes the lock's fee as one more argument: 0.15% (at most $15) on mainnet, 0 on
+  // test chains; it comes out of what the receiver gets, only if the swap is claimed
+  const h = await readEvmHtlc(chain.rpc, contract);
+  if (!h.ok) throw new Error(`${chain.label}: ${h.reason} Nothing was sent.`);
+  if (isMainnet(chain) && (!h.fee || !sameAddress(h.feeTo, evmFeeWallet(chain.key)))) throw new Error(`${chain.label}: this is not the A Few Pools swap contract for this chain. Nothing was sent.`);
+  let fee;
+  if (h.fee) {
+    const meta = await readEvmToken(chain.rpc, chain, token);
+    fee = evmLockFee({ chain, token, amount, decimals: meta.decimals }, isMainnet(chain) ? await readFeePrices(kProvider(CHAINS['koinos-mainnet'].rpc)) : {});
+  }
+  const r = await sendEvmTx({ wallet: window.ethereum, url: chain.rpc, chain, from: sender, tx: buildEvmLock(contract, { receiver, token, amount, hashlock, deadlineMs: deadline, fee }), onStep });
   return readEvmLock(chain.rpc, contract, lockIdFromReceipt(r.receipt, contract));
 }
 
@@ -442,7 +463,8 @@ $('make').addEventListener('click', async () => {
     $('make-review').replaceChildren(el('ul', {},
       el('li', { text: `You lock ${amountText(f.giveAmount, f.giveMeta)} on ${f.give.label} now, for ${f.takerReceive}, for 48 hours.` }),
       el('li', { text: `You get ${amountText(f.wantAmount, f.wantMeta)} on ${f.want.label}, at ${f.makerReceive}, once they lock it and you claim it.` }),
-      el('li', { text: 'If they never lock, you get your coins back after 48 hours (press Refund).' })));
+      el('li', { text: 'If they never lock, you get your coins back after 48 hours (press Refund).' }),
+      el('li', { text: feeLine([f.give, f.want]) })));
     // the secret and its backup, made now, so the person saves the backup BEFORE anything is locked
     const secret = newSecret();
     const hashlock = await hashOf(secret);

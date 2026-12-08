@@ -359,3 +359,25 @@ test('cross-chain page: wallet switch and safety check', () => {
   assert.match(js, /accountsChanged', \(\) => \{ state\.evm = ''; ethGone\(\);/, 'a MetaMask switch frees the top button');
   assert.match(js, /state\.kWallet = a; showWallets\(\); formChanged\(\);/, 'a switch hides the old swap backup');
 });
+
+test('cross-chain, the other chain: 0.15% to that chain\'s fee wallet, at most $15, mainnet only, USDC/ETH priced', async () => {
+  const f = await imp('js/p2p-fee.js');
+  const base = { network: 'mainnet', symbol: 'ETH', tokens: { USDC: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' } };
+  const USDC = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
+  const N = '0x0000000000000000000000000000000000000000';
+  assert.strictEqual(f.evmLockFee({ chain: base, token: USDC, amount: 1000n * 10n ** 6n, decimals: 6 }), 1500000n, '0.15% of 1,000 USDC = 1.5 USDC');
+  assert.strictEqual(f.evmLockFee({ chain: base, token: USDC, amount: 100000n * 10n ** 6n, decimals: 6 }), 15n * 10n ** 6n, 'capped at $15');
+  assert.strictEqual(f.evmLockFee({ chain: base, token: N, amount: 10n ** 18n, decimals: 18 }, { ethUsd: 3000 }), 15n * 10n ** 14n, '0.15% of 1 ETH');
+  assert.strictEqual(f.evmLockFee({ chain: base, token: N, amount: 10n ** 20n, decimals: 18 }, { ethUsd: 3000 }), 5n * 10n ** 15n, '$15 of ETH at $3,000');
+  assert.strictEqual(f.evmLockFee({ chain: base, token: N, amount: 10n ** 18n, decimals: 18 }, {}), 0n, 'no ETH price: not charged');
+  assert.strictEqual(f.evmLockFee({ chain: { ...base, network: 'test' }, token: USDC, amount: 10n ** 9n, decimals: 6 }), 0n, 'test networks: no fee');
+  assert.strictEqual(f.evmLockFee({ chain: { ...base, symbol: 'BNB' }, token: N, amount: 10n ** 18n, decimals: 18 }, { ethUsd: 3000 }), 0n, 'a coin with no price here');
+  const maxEvm = (a) => (a * 15n) / 10000n;
+  for (const a of [1n, 666n, 667n, 10n ** 6n, 12345678901n]) assert.ok(f.evmLockFee({ chain: base, token: USDC, amount: a, decimals: 6 }) <= maxEvm(a), 'never over what the contract allows');
+  assert.throws(() => f.evmFeeWallet('evm-8453', { crossChain: { feeTo: {} } }), /fee wallet is not set/);
+  assert.strictEqual(f.evmFeeWallet('evm-8453', { crossChain: { feeTo: { 'evm-8453': '0xa7EDEaD00cA59C8Ef6c83Db9A328c5Af985B52Cb' } } }), '0xa7EDEaD00cA59C8Ef6c83Db9A328c5Af985B52Cb');
+  const js = read('js/xchain-page.js');
+  assert.match(js, /isMainnet\(chain\) && \(!r\.fee \|\| !sameAddress\(r\.feeTo, evmFeeWallet\(chain\.key\)\)\)/, 'mainnet: only our fee contract paying the configured wallet');
+  assert.match(js, /buildEvmLock\(contract, \{ receiver, token, amount, hashlock, deadlineMs: deadline, fee \}\)/);
+  assert.match(read('terms.html'), /on the other chain the swap contract pays 0\.15% of the coins claimed there, at most \$15, to the operator's fee wallet on that chain/);
+});

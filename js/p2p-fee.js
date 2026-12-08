@@ -10,7 +10,11 @@
 //    tokens the taker receives AND 0.15% of the tokens the taker pays, each if it is one of the six. When only one
 //    side is one of the six, that side carries both halves (0.3% of it). Junk for junk: no fee.
 //  - Cross-chain claim on Koinos: 0.15% of the KOIN the receiver claims, at most $15 (the Koinos side's half of the
-//    $30). The other chain's side is not charged yet (it needs a fee address on that chain).
+//    $30).
+//  - Cross-chain, the other chain's side (Carl, 2026-12-08: each chain has its own fee wallet, fees go straight to it):
+//    the swap contract there (afp-htlc-fee/1) pays the fee to that chain's fee wallet (POOLS_CONFIG.crossChain.feeTo)
+//    inside the claim, out of what the receiver gets. The locker's page sets it: 0.15% of the lock, at most $15
+//    (USDC = $1, ETH at the price KoinPrice reads; another coin has no price here, so it is not charged).
 //  - The $30 cap: each fee is valued in dollars (vUSDT and vUSDC = $1; KOIN and vETH at the prices KoinPrice reads
 //    from on-chain pools; UP and VHP through their KOIN pool rates, VHP never above 1 KOIN). When the total is over
 //    the cap, every part shrinks by the same ratio. A part whose dollar value can't be worked out is not charged
@@ -137,4 +141,33 @@ export function feeWords(fees) {
   const usd = list.reduce((s, f) => s + (f.usdMicro || 0n), 0n);
   const about = usd > 0n ? ` (about $${(Number(usd) / 1e6).toFixed(2)})` : '';
   return `A Few Pools fee (0.15% from each side, at most $${CAP_USD} per swap): ${parts}${about}, in the same transaction, only if it goes through. ${network}`;
+}
+
+// ---------- the other chain's side of a cross-chain swap ----------
+
+const EVM_HEX = /^0x[0-9a-fA-F]{40}$/;
+
+/** That chain's fee wallet from the site config (crossChain.feeTo[chainKey]); throws if it is missing or not an address. */
+export function evmFeeWallet(chainKey, config = globalThis.POOLS_CONFIG) {
+  const to = config?.crossChain?.feeTo?.[chainKey];
+  if (!EVM_HEX.test(String(to || ''))) throw new Error('This chain\'s fee wallet is not set yet. Nothing was sent.');
+  return to;
+}
+
+/**
+ * The fee a lock on another chain carries (paid by the swap contract to that chain's fee wallet only if the swap is
+ * claimed): 0.15% of the amount, at most $15. chain: { network, symbol, tokens: { SYM: address } }; token: address
+ * (0x000... = the chain's own coin); decimals: the token's. Test networks: 0. A coin with no dollar price here: 0.
+ */
+export function evmLockFee({ chain, token, amount, decimals }, prices = {}) {
+  if (chain?.network !== 'mainnet') return 0n;
+  const a = BigInt(amount);
+  if (a <= 0n) return 0n;
+  const full = feeOf(a);
+  const native = /^0x0{40}$/.test(String(token));
+  const sym = native ? chain.symbol : Object.keys(chain.tokens || {}).find((k) => String(chain.tokens[k]).toLowerCase() === String(token).toLowerCase());
+  const usd = sym === 'USDC' ? MICRO : native && sym === 'ETH' ? toMicro(Number(prices.ethUsd)) : 0n;
+  if (usd <= 0n) return 0n;
+  const cap = (BigInt(CLAIM_CAP_USD) * MICRO * 10n ** BigInt(decimals)) / usd; // $15 in the token's smallest units
+  return full < cap ? full : cap;
 }
