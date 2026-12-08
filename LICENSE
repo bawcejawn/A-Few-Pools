@@ -57,8 +57,10 @@ except for the third-party components listed at the end of this file.
    For these files only, you may choose the MIT License instead of this License. Every other file stays under this
    License. The name "A Few Pools", its logo and its look and feel are not released.
    a. Roadmap votes contract: every file under contracts/votes/ (source, tests, ABI, build and deploy script).
-   b. KoinCity stakes viewer: koincity.html and js/koincity.js. (js/koincityabi.js only copies the interfaces that
-      KoinCity's own contracts publish on chain; it is included so the viewer works, and grants nothing of KoinCity's.)
+   b. KoinCity stakes viewer: koincity.html and js/koincity.js, as they were up to December 8, 2026 (they stay in
+      this repository's history; the viewer itself moved to Koinos Tools that day). (js/koincityabi.js only copies the
+      interfaces that KoinCity's own contracts publish on chain; it is included so the viewer works, and grants nothing
+      of KoinCity's.)
    c. Liquidity positions ("Your positions" and how they compare with just holding): js/pools-insights.js.
    A file in this list may still carry the line "SPDX-License-Identifier: LicenseRef-AFewPools-SourceAvailable" or
    "UNLICENSED" in its package.json; this section overrides that for the listed files.

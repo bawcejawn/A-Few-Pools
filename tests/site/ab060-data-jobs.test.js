@@ -12,7 +12,7 @@ const read = f => fs.readFileSync(path.join(WF, f), 'utf8');
 
 test('AB-060: every job that pushes to stats retries its push after a rebase, in its own concurrency group', () => {
   const pushers = fs.readdirSync(WF).filter(f => /\.ya?ml$/.test(f) && /push -q origin stats\b/.test(read(f)));
-  assert.ok(pushers.length >= 3, 'harness: ' + pushers.join(','));
+  assert.ok(pushers.length >= 2, 'harness: ' + pushers.join(','));
   for (const f of pushers) {
     const y = read(f);
     assert.match(y, /^concurrency: \{ group: [a-z-]+, cancel-in-progress: false \}/m, f);

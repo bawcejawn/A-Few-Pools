@@ -84,6 +84,15 @@ function plan(srcRoot, installRoot) {
   return out;
 }
 
+// "npm ci" with no shell option. Node warns (DEP0190) when args go to a shell-spawned command, and on Windows npm is a
+// .cmd file that only runs through cmd.exe, so cmd.exe gets one fixed command line (nothing from outside goes in it)
+// full path, so a cmd.exe dropped in the bot folder is never run instead
+const winCmd = () => require('path').win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'cmd.exe');
+function npmCiCommand(platform = process.platform) {
+  const line = 'npm ci --ignore-scripts --no-audit --no-fund';
+  return platform === 'win32' ? [winCmd(), ['/d', '/s', '/c', line]] : ['npm', line.split(' ').slice(1)];
+}
+
 function botRunning(botDir) {
   try {
     const l = JSON.parse(fs.readFileSync(path.join(botDir, 'data', 'bot.lock'), 'utf8'));
@@ -133,11 +142,12 @@ async function main(argv) {
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 
   console.log('Installing the exact package versions (no install scripts) ...');
-  execFileSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: botDir, stdio: 'inherit', shell: process.platform === 'win32' });
+  const [cmd, args] = npmCiCommand();
+  execFileSync(cmd, args, { cwd: botDir, stdio: 'inherit' });
   fs.mkdirSync(path.join(botDir, 'data'), { recursive: true });
   fs.writeFileSync(path.join(botDir, 'data', 'installed.json'), JSON.stringify({ commit, sha256: got, at: new Date().toISOString() }, null, 2));
   console.log(`Done. Installed commit ${commit}. Start the bot again with start-bot.bat`);
 }
 
 if (require.main === module) main(process.argv.slice(2)).catch(e => { console.log('Update failed: ' + e.message); process.exitCode = 1; });
-module.exports = { verify, plan, isCommit, isSha256, sha256, onMain, notOlder, KEEP, OUTSIDE };
+module.exports = { npmCiCommand, verify, plan, isCommit, isSha256, sha256, onMain, notOlder, KEEP, OUTSIDE };

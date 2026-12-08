@@ -5,13 +5,14 @@
 // in css/views.css), Sweep dust (its own page too: dust.html forwards to ./?view=dust, so it is not
 // hidden under Rebalance) and Owner (owner.html forwards to ./?view=owner: the owner tools on their own, so the
 // Pools page stays uncluttered). All share the wallet and the pool data, so they stay one page under the hood.
-// KoinCity stakes (koincity.html forwards to ./?view=koincity) shows only #koincity: the connected wallet's KoinCity
-// stakes and locks with Unstake and Claim (js/koincity.js). Launch a pair (launch.html forwards to ./?view=launch) shows
+// KoinCity stakes moved to Koinos Tools (Carl 2026-12-07): an old ./?view=koincity link goes to koincity.html, which
+// forwards there (js/to-manaworks.js). Launch a pair (launch.html forwards to ./?view=launch) shows
 // only #launch: the token check, the request link and the first deposit with its lock (js/launch.js). The Owner view only hides other sections: the owner tools still show only for the owner's wallet (js/pools.js).
 // Runs at the top of <body>, before the sections are drawn, so the hidden view never flashes.
 (() => {
   let q; try { q = new URLSearchParams(location.search); } catch (e) { q = new URLSearchParams(''); }
-  const view = q.get('view') === 'rebalance' || q.has('rb') ? 'rebalance' : q.get('view') === 'owner' ? 'owner' : q.get('view') === 'dust' ? 'dust' : q.get('view') === 'baskets' ? 'baskets' : q.get('view') === 'roadmap' ? 'roadmap' : q.get('view') === 'koincity' ? 'koincity' : q.get('view') === 'launch' ? 'launch' : 'pools';
+  if (q.get('view') === 'koincity') { location.replace('koincity.html'); return; }
+  const view = q.get('view') === 'rebalance' || q.has('rb') ? 'rebalance' : q.get('view') === 'owner' ? 'owner' : q.get('view') === 'dust' ? 'dust' : q.get('view') === 'baskets' ? 'baskets' : q.get('view') === 'roadmap' ? 'roadmap' : q.get('view') === 'launch' ? 'launch' : 'pools';
   document.documentElement.dataset.view = view;
   const st = document.createElement('style');
   st.textContent = `
@@ -28,8 +29,6 @@ html[data-view=owner] #ownerHint{display:block}
 html[data-view=owner] #ownerBox:not([hidden])~#ownerHint,html[data-view=owner] #hoAcceptBox:not([hidden])~#ownerHint{display:none}
 html[data-view=pools] #ownerBox:not([hidden])~#ownerLinkBox{display:block}
 html[data-view=pools] #dust{display:none!important}
-html[data-view=koincity] .sec:not(#koincity),html[data-view=koincity] #notDeployed,html[data-view=koincity] .foot{display:none!important}
-html:not([data-view=koincity]) #koincity{display:none!important}
 html[data-view=launch] .sec:not(#launch),html[data-view=launch] #notDeployed{display:none!important}
 html:not([data-view=launch]) #launch{display:none!important}
 html:not([data-view=pools]) #howPools{display:none!important}`;
@@ -41,5 +40,4 @@ html:not([data-view=pools]) #howPools{display:none!important}`;
   if (view === 'dust') document.title = 'Sweep dust: sell small leftovers in one go · A Few Pools';
   if (view === 'owner') document.title = 'Owner · A Few Pools';
   if (view === 'launch') document.title = 'Launch a pair: open a pool for your token · A Few Pools';
-  if (view === 'koincity') document.title = 'KoinCity stakes: unstake and claim · A Few Pools';
 })();

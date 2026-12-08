@@ -37,11 +37,10 @@ test('buyLink: nothing for unknown, Ethereum or look-alike tokens', () => {
   assert.strictEqual(O.buyLink(undefined), '');
 });
 
-test('the three pages show the button and load the helper first', () => {
+// Explorer and Holders moved to Koinos Tools (2026-12-07); the Tokens page keeps its Buy button.
+test('the Tokens page shows the button and loads the helper first', () => {
   assert.match(src('js/tokens-page.js'), /O\.buyLink\(id\)/);
-  assert.match(src('js/explorer.js'), /OT\.buyLink\(id\)/);
-  assert.match(src('js/holders.js'), /OFFICIAL_TOKENS\.buyLink\(id\)/);
-  for (const [page, js] of [['tokens.html', 'tokens-page'], ['explorer.html', 'explorer'], ['holders.html', 'holders']]) {
+  for (const [page, js] of [['tokens.html', 'tokens-page']]) {
     const h = src(page), a = h.indexOf('js/official-tokens.js'), b = h.indexOf(`js/${js}.js`);
     assert.ok(a > 0 && b > a, `${page} must load official-tokens.js before ${js}.js`);
   }
