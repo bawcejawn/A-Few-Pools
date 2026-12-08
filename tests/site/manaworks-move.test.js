@@ -116,3 +116,8 @@ test('order books on Best route: a hostile market name from the chain stays text
   assert.match(el('obRows').innerHTML, /&lt;img src=x onerror=alert\(1\)&gt;\/KOIN/);
   assert.doesNotMatch(el('obRows').innerHTML, /<img/);
 });
+
+test('the roadmap no longer lists the move as planned (it is done)', () => {
+  assert.doesNotMatch(src('index.html'), /data-item="koinos-tools-move"/);
+  assert.match(src('index.html'), /<b>Moved to Koinos Tools:<\/b>/);
+});
