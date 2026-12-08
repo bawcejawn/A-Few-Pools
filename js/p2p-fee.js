@@ -171,3 +171,26 @@ export function evmLockFee({ chain, token, amount, decimals }, prices = {}) {
   const cap = (BigInt(CLAIM_CAP_USD) * MICRO * 10n ** BigInt(decimals)) / usd; // $15 in the token's smallest units
   return full < cap ? full : cap;
 }
+
+// ---------- the escrow on EVM chains (afp-escrow-fee/1) ----------
+
+/**
+ * EVM escrow take: { payFee, getFee } (smallest units), both carried by the taker's take transaction and paid by the
+ * escrow contract to that chain's fee wallet only if the take goes through. Each is 0.15% of its side (the contract
+ * allows no more), all together at most $30. A side is priced only when it is USDC or USDT ($1) or ETH/WETH (the ETH
+ * price read on chain); a side with no price is not charged (the contract can't put both halves on one side). Test
+ * networks: no fee (as the Terms say). sides: { amount, sym, decimals }.
+ */
+export function escrowEvmFees({ network, want, sell }, prices = {}) {
+  const sides = [want, sell].map((s) => ({ amount: BigInt(s?.amount ?? 0), sym: s?.sym, decimals: BigInt(s?.decimals ?? 0) }));
+  if (network !== 'mainnet') return { payFee: 0n, getFee: 0n, usdMicro: 0n };
+  const full = sides.map((s) => feeOf(s.amount));
+  const eth = toMicro(Number(prices.ethUsd));
+  const price = (sym) => (sym === 'USDC' || sym === 'USDT' ? MICRO : sym === 'ETH' || sym === 'WETH' ? eth : 0n);
+  const fees = sides.map((s, i) => (price(s.sym) > 0n ? full[i] : 0n));
+  const usd = sides.map((s, i) => (fees[i] * price(s.sym)) / 10n ** s.decimals); // millionths of a dollar
+  const total = usd[0] + usd[1];
+  const cap = BigInt(CAP_USD) * MICRO;
+  const scaled = total > cap ? fees.map((f) => (f * cap) / total) : fees;
+  return { payFee: scaled[0], getFee: scaled[1], usdMicro: total > cap ? cap : total };
+}
