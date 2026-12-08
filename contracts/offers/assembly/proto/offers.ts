@@ -172,6 +172,11 @@ export namespace offers {
         writer.uint32(72);
         writer.bool(message.cancelled);
       }
+
+      if (message.paid != 0) {
+        writer.uint32(80);
+        writer.uint64(message.paid);
+      }
     }
 
     static decode(reader: Reader, length: i32): listing {
@@ -217,6 +222,10 @@ export namespace offers {
             message.cancelled = reader.bool();
             break;
 
+          case 10:
+            message.paid = reader.uint64();
+            break;
+
           default:
             reader.skipType(tag & 7);
             break;
@@ -235,6 +244,7 @@ export namespace offers {
     created: u64;
     expires: u64;
     cancelled: bool;
+    paid: u64;
 
     constructor(
       id: u64 = 0,
@@ -245,7 +255,8 @@ export namespace offers {
       note: string | null = null,
       created: u64 = 0,
       expires: u64 = 0,
-      cancelled: bool = false
+      cancelled: bool = false,
+      paid: u64 = 0
     ) {
       this.id = id;
       this.lister = lister;
@@ -256,6 +267,7 @@ export namespace offers {
       this.created = created;
       this.expires = expires;
       this.cancelled = cancelled;
+      this.paid = paid;
     }
   }
 
@@ -293,6 +305,11 @@ export namespace offers {
         writer.uint32(48);
         writer.uint32(message.days);
       }
+
+      if (message.fee != 0) {
+        writer.uint32(56);
+        writer.uint64(message.fee);
+      }
     }
 
     static decode(reader: Reader, length: i32): post_arguments {
@@ -326,6 +343,10 @@ export namespace offers {
             message.days = reader.uint32();
             break;
 
+          case 7:
+            message.fee = reader.uint64();
+            break;
+
           default:
             reader.skipType(tag & 7);
             break;
@@ -341,6 +362,7 @@ export namespace offers {
     ref_id: u64;
     note: string | null;
     days: u32;
+    fee: u64;
 
     constructor(
       lister: Uint8Array | null = null,
@@ -348,7 +370,8 @@ export namespace offers {
       ref_contract: Uint8Array | null = null,
       ref_id: u64 = 0,
       note: string | null = null,
-      days: u32 = 0
+      days: u32 = 0,
+      fee: u64 = 0
     ) {
       this.lister = lister;
       this.kind = kind;
@@ -356,6 +379,7 @@ export namespace offers {
       this.ref_id = ref_id;
       this.note = note;
       this.days = days;
+      this.fee = fee;
     }
   }
 

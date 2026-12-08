@@ -179,7 +179,7 @@ test('board: post arguments are checked for every kind', async () => {
   const b = await imp('js/p2p-board.js');
   assert.deepStrictEqual(b.KIND, { escrow: 1, crossChain: 2, message: 3 });
   const e = b.postArgs({ lister: ANN, kind: 1, refContract: KOIN, refId: 7n, note: 'hi', days: 30 });
-  assert.deepStrictEqual(e, { lister: ANN, kind: 1, ref_contract: KOIN, ref_id: '7', note: 'hi', days: 30 });
+  assert.deepStrictEqual(e, { lister: ANN, kind: 1, ref_contract: KOIN, ref_id: '7', note: 'hi', days: 30, fee: '100000000' });
   assert.throws(() => b.postArgs({ lister: ANN, kind: 1, refContract: '', refId: 7n, days: 3 }), /not an escrow deal/);
   assert.throws(() => b.postArgs({ lister: ANN, kind: 1, refContract: KOIN, refId: 7n, days: 31 }), /1 to 30 days/);
   assert.throws(() => b.postArgs({ lister: ANN, kind: 1, refContract: KOIN, refId: 7n, days: 0 }), /1 to 30 days/);
@@ -189,6 +189,47 @@ test('board: post arguments are checked for every kind', async () => {
   assert.throws(() => b.postArgs({ lister: ANN, kind: 3, note: 'link', refId: 0n, days: 3 }), /listing it answers/);
   assert.strictEqual(b.postArgs({ lister: ANN, kind: 3, note: 'link', refId: 4n, days: 3 }).ref_id, '4');
   assert.throws(() => b.postArgs({ lister: ANN, kind: 9, note: 'x', days: 3 }), /Unknown/);
+  // the stackable fee (Carl 2026-12-08): 1 to 1000 vUSDT on a listing, always 0 on a message
+  assert.strictEqual(b.postArgs({ lister: ANN, kind: 2, note: 'ask', days: 3, fee: 250000000n }).fee, '250000000');
+  assert.throws(() => b.postArgs({ lister: ANN, kind: 2, note: 'ask', days: 3, fee: 99999999n }), /1 to 1000 vUSDT/);
+  assert.throws(() => b.postArgs({ lister: ANN, kind: 1, refContract: KOIN, refId: 7n, days: 3, fee: 100000000001n }), /1 to 1000 vUSDT/);
+  assert.throws(() => b.postArgs({ lister: ANN, kind: 2, note: 'ask', days: 3, fee: 'x' }), /1 to 1000 vUSDT/);
+  assert.strictEqual(b.postArgs({ lister: ANN, kind: 3, note: 'link', refId: 4n, days: 3, fee: 5n }).fee, '0', 'a message is free');
+});
+
+test('board: the typed listing fee and the board order (highest paid first, equal ones oldest first)', async () => {
+  const b = await imp('js/p2p-board.js');
+  assert.strictEqual(b.parseListingFee(''), 100000000n);
+  assert.strictEqual(b.parseListingFee('2'), 200000000n);
+  assert.strictEqual(b.parseListingFee(' 1.5 '), 150000000n);
+  assert.strictEqual(b.parseListingFee('1000'), 100000000000n);
+  for (const bad of ['0.5', '1000.00000001', '-1', '1e3', 'abc', '1.123456789']) assert.throws(() => b.parseListingFee(bad), /listing fee/, bad);
+  const L = (id, paid) => b.normalizeListing({ id: String(id), paid: String(paid) });
+  const order = b.rankListings([L(1, 1e8), L(2, 1e8), L(3, 2e8), L(4, 1e8), L(5, 3e8), L(6, 2e8)]).map((l) => Number(l.id));
+  assert.deepStrictEqual(order, [5, 3, 6, 1, 2, 4], '$3, then the $2 ones oldest first, then the $1 ones oldest first');
+  assert.strictEqual(b.normalizeListing({}).paid, 0n);
+});
+
+test('board: the approve before a post is for exactly what the board will take', async () => {
+  const b = await imp('js/p2p-board.js');
+  const MIN = 100000000n;
+  assert.strictEqual(b.feeToPay({ kind: 1, fee: '0' }, MIN), MIN, 'fee 0 = the minimum');
+  assert.strictEqual(b.feeToPay({ kind: 2, fee: '250000000' }, MIN), 250000000n, 'the chosen 2.5 vUSDT');
+  assert.strictEqual(b.feeToPay({ kind: 2, fee: String(1000n * MIN) }, MIN), 1000n * MIN);
+  assert.throws(() => b.feeToPay({ kind: 2, fee: String(MIN - 1n) }, MIN), /outside/);
+  assert.throws(() => b.feeToPay({ kind: 1, fee: String(1000n * MIN + 1n) }, MIN), /outside/);
+  assert.throws(() => b.feeToPay({ kind: 2, fee: '0' }, 0n), /not set up/);
+  assert.strictEqual(b.feeToPay({ kind: 3, fee: '0' }, MIN), 0n);
+  assert.throws(() => b.feeToPay({ kind: 3, fee: '1' }, MIN), /free/);
+  // sendBoardAction approves exactly feeToPay's amount, and checks messages the same way
+  const src = read('js/p2p-board.js');
+  assert.match(src, /const pay = feeToPay\(args, feeAmount\);\s*if \(await hasAllowances\(provider, feeToken\)\) ops\.push\(await approveOperation\(feeToken, me, address, pay\)\);/);
+  assert.match(src, /\} else feeToPay\(args, 0n\);/);
+  // the page's postArgs + feeToPay agree with the contract for every typed fee
+  for (const t of ['', '1', '2.5', '1000']) {
+    const args = b.postArgs({ lister: ANN, kind: 2, note: 'ask', days: 3, fee: b.parseListingFee(t) });
+    assert.strictEqual(b.feeToPay(args, MIN), b.parseListingFee(t), t);
+  }
 });
 
 test('board: the fee is one token transfer from the payer to the fee wallet', async () => {

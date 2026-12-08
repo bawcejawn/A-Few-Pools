@@ -1,7 +1,7 @@
 // Cross-chain swap page (cross-chain.html). Adapted from Koinos Tools' cross-chain swap page
 // (github.com/bawcejawn/Koinos-Tools, site/cross-chain-swap/app.js at commit 8c86a5d, MIT licence: see kt/LICENSE).
 // A Few Pools changes: the 0.15% fee (at most $15) in the receiver's Koinos claim on mainnet (js/p2p-fee.js), the offer board
-// (js/p2p-board.js: list an offer for 1 vUSDT; free board messages carry the offer and reply links), no deploy
+// (js/p2p-board.js: list an offer from 1 vUSDT, more ranks higher; free board messages carry the offer and reply links), no deploy
 // section (contracts are put on chains from the Koinos Tools page), and the mainnet switch and contracts from
 // js/pools-config.js. Builds each step here; the person's own wallets sign (Kondor for Koinos, MetaMask or
 // another EIP-1193 wallet for EVM chains). This file never sees a private key. Everything from a link, the chain or
@@ -24,7 +24,7 @@ import {
   makerDeadlineFrom, newSecret, planActions, sameTerms, secretFromTakerLock, secretMayBePublic, takerDeadline, timeLeft,
 } from '../kt/tools/cross-chain-swap/src/swap.js';
 import { claimFees, evmFeeWallet, evmLockFee, feeWallet, feeWords } from './p2p-fee.js';
-import { KIND, boardAddress, feeOperation, myListings, openListings, postArgs, readBoard, readFeePrices, sendBoardAction } from './p2p-board.js';
+import { KIND, boardAddress, feeOperation, myListings, openListings, parseListingFee, postArgs, rankListings, readBoard, readFeePrices, sendBoardAction } from './p2p-board.js';
 
 // Terms of Use (js/terms-gate.js, same as the Pools page): agree on every wallet connect, and before a send if this
 // browser has not agreed to the current version yet. A missing gate counts as "not agreed".
@@ -898,7 +898,7 @@ $('claim-sent').addEventListener('change', () => {
 for (const id of ['net-test', 'net-main']) $(id).addEventListener('change', () => setNetwork($('net-main').checked ? 'mainnet' : 'test'));
 
 // ---------- offer board (A Few Pools) ----------
-// A listing (1 vUSDT) says what the lister gives and wants, and where the lister receives. A lock names its receiver,
+// A listing (from 1 vUSDT; a higher fee ranks higher) says what the lister gives and wants, and where the lister receives. A lock names its receiver,
 // so nothing is locked when listing: whoever presses Take makes the swap backup and locks first (the "maker" above),
 // then sends the offer link to the lister as a free board message. The lister opens it from "My board", locks their
 // side, and sends the reply link back the same way. Every link is checked on both chains before anything is locked.
@@ -1000,12 +1000,13 @@ $('list-post').addEventListener('click', async () => {
     };
     if (!parseAsk(JSON.stringify(ask))) throw new Error('This offer can\'t be listed (check the chains, tokens and address).');
     const days = Number($('list-days').value);
-    const args = postArgs({ lister: koinosWallet(), kind: KIND.crossChain, note: JSON.stringify(ask), days });
+    const fee = parseListingFee($('list-fee').value);
+    const args = postArgs({ lister: koinosWallet(), kind: KIND.crossChain, note: JSON.stringify(ask), days, fee });
     const key = JSON.stringify(['list', args]);
     if (state.armed?.what !== 'list' || state.armed.key !== key) {
       const t = await askText(ask);
       state.armed = { what: 'list', key };
-      say('list-status', `You list: you give ${t.gives}, you want ${t.wants}, paid to ${ask.receive}, for ${days} days. The listing costs 1 vUSDT (to A Few Pools, not returned). Nothing is locked now. Press "List it" again to open Kondor.`);
+      say('list-status', `You list: you give ${t.gives}, you want ${t.wants}, paid to ${ask.receive}, for ${days} days. The listing fee is ${vusdt(fee)} vUSDT (to A Few Pools, not returned). Nothing is locked now. Press "List it" again to open Kondor.`);
       return;
     }
     disarm();
@@ -1038,17 +1039,19 @@ async function takeListing(l, ask) {
   say('make-status', `Filled in from listing ${l.id}: you give ${t.wants} and get ${t.gives}. Check your receiving address, then press "Lock and make the offer". After locking, send the offer to the lister on the board (free).`, 'ok');
 }
 
+const vusdt = (units) => (Number(units) / 1e8).toLocaleString(undefined, { maximumFractionDigits: 8 });
+
 async function listingCard(l, now, mine) {
   const ask = parseAsk(l.note);
   if (!ask) return null;
   const t = await askText(ask);
   const card = el('div', { class: 'answer deal good' },
     el('p', { class: 'trade' }, el('span', { class: 'deal-no', text: `#${l.id} ` }), el('span', { class: 'give', text: `Gives ${t.gives}` }), ' → ', el('span', { class: 'get', text: `Wants ${t.wants}` })),
-    el('p', { class: 'hint', text: `Listed by ${l.lister}. On the board for ${timeLeft(l.expires - now)} more.` }));
+    el('p', { class: 'hint', text: `Listed by ${l.lister}. On the board for ${timeLeft(l.expires - now)} more. Listing fee ${vusdt(l.paid)} vUSDT.` }));
   const row = el('div', { class: 'row' });
   if (mine) {
     const b = el('button', { type: 'button', class: 'secondary', text: 'Take it off the board' });
-    b.addEventListener('click', () => boardAct(b, 'cancel', l.id, 'The listing comes off the board (the 1 vUSDT is not returned).'));
+    b.addEventListener('click', () => boardAct(b, 'cancel', l.id, 'The listing comes off the board (the listing fee is not returned).'));
     row.append(b);
   } else {
     const b = el('button', { type: 'button', text: 'Take' });
@@ -1088,7 +1091,8 @@ $('board-load').addEventListener('click', async () => {
     const now = await chainNow(boardProvider());
     const me = state.kWallet;
     const cards = [];
-    for (const l of (await openListings({ provider: boardProvider(), address, kind: KIND.crossChain, now })).slice(0, 40)) {
+    // board order: the highest listing fee first, equal ones oldest first (Carl 2026-12-08)
+    for (const l of rankListings(await openListings({ provider: boardProvider(), address, kind: KIND.crossChain, now })).slice(0, 40)) {
       const c = await listingCard(l, now, l.lister === me).catch(() => null);
       if (c) cards.push(c);
     }

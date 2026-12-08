@@ -20,6 +20,7 @@ const HOUR: u64 = 3600 * 1000;
 const DAY: u64 = 24 * HOUR;
 const T0: u64 = 1000 * HOUR;
 let LONG = "";
+let A: offers.post_arguments | null = null;
 let B: Offers | null = null; // closures in AssemblyScript can't capture locals
 
 const bytes = (a: u8[]): Uint8Array => { const u = new Uint8Array(a.length); for (let i = 0; i < a.length; i++) u[i] = a[i]; return u; };
@@ -110,6 +111,44 @@ describe("offer board", () => {
     const x = post(b, xchain(BOB, "give 10 KOIN on koinos, want 0.01 ETH on base"));
     expect(x.id).toBe(2);
     expect(x.note!).toBe("give 10 KOIN on koinos, want 0.01 ETH on base");
+  });
+
+  // (as-pect's toThrow text is only a label: these prove a refusal; the fee amounts kept and paid are checked exactly)
+  it("stackable fee: 0 pays the minimum, more is kept as paid, below the minimum or over 1000 times is refused", () => {
+    B = fresh();
+    const a = post(B!, deal(ANN, 1));
+    expect(a.paid).toBe(FEE, "0 means the minimum");
+    const t1 = Protobuf.decode<offers.token_transfer_arguments>(MockVM.getCallContractArguments()[0].args!, offers.token_transfer_arguments.decode);
+    expect(t1.value).toBe(FEE);
+    const x = xchain(BOB, "give 1 KOIN, want 1 vUSDT");
+    x.fee = 3 * FEE;
+    const b = post(B!, x);
+    expect(b.paid).toBe(3 * FEE);
+    const calls = MockVM.getCallContractArguments();
+    const t2 = Protobuf.decode<offers.token_transfer_arguments>(calls[calls.length - 1].args!, offers.token_transfer_arguments.decode);
+    expect(t2.value).toBe(3 * FEE, "the lister pays exactly what it chose");
+    expect(Base58.encode(t2.to!)).toBe(Base58.encode(FEE_TO));
+    expect(B!.get_listing(new offers.id_arguments(2)).paid).toBe(3 * FEE, "stored");
+    const top = deal(CAT, 3);
+    top.fee = 1000 * FEE;
+    expect(post(B!, top).paid).toBe(1000 * FEE, "1000 times is the most");
+    A = deal(CAT, 4);
+    A!.fee = FEE - 1;
+    auth(CAT);
+    transfers([0]);
+    expect(() => { B!.post(A!); }).toThrow("below the minimum");
+    A!.fee = 1000 * FEE + 1;
+    auth(CAT);
+    transfers([0]);
+    expect(() => { B!.post(A!); }).toThrow("over 1000 times");
+    MockVM.commitTransaction();
+    A = new offers.post_arguments(ANN, 3, new Uint8Array(0), 2, "link", 2);
+    A!.fee = FEE;
+    auth(ANN);
+    expect(() => { B!.post(A!); }).toThrow("a paid message");
+    A!.fee = 0;
+    auth(ANN);
+    expect(B!.post(A!).paid).toBe(0, "a message pays nothing");
   });
 
   it("a failed fee payment refuses the listing", () => {

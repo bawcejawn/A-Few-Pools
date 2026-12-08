@@ -3,8 +3,10 @@
 // A Few Pools offer board {{ version }}
 //
 // A public list of open offers for the Escrow swap (escrow.html) and Cross-chain swap (cross-chain.html) pages.
-// - A lister posts a listing and pays the listing fee (Carl, 2026-12-06: 1 vUSDT) in the same call. The fee goes
+// - A lister posts a listing and pays the listing fee (Carl, 2026-12-06: 1 vUSDT minimum) in the same call. The fee goes
 //   straight from the lister to the fee wallet: this contract never holds or moves anyone else's tokens.
+// - The fee is stackable (Carl, 2026-12-08): a lister may pay more than the minimum (up to 1000 times it) to rank
+//   higher. The amount paid is kept on the listing (paid); pages show the highest paid first, equal ones oldest first.
 // - kind 1 points to an escrow deal (escrow contract + deal number); kind 2 holds a cross-chain offer's terms.
 //   kind 3 is a FREE message to an open listing or message (ref_id): how the two sides of a cross-chain swap hand
 //   each other their swap links (a lock names its receiver, so a cross-chain offer can't be locked "for anyone").
@@ -31,6 +33,7 @@ const MAX_OPEN: i32 = 10;
 const MAX_DAYS: u32 = 30;
 const MAX_NOTE_BYTES: i32 = 1000;
 const MAX_READ: u32 = 50;
+const MAX_FEE_TIMES: u64 = 1000; // the most a lister can pay for one listing, in minimums (a typo guard)
 const DAY_MS: u64 = 24 * 3600 * 1000;
 const TRANSFER_ENTRY: u32 = 0x27f576ca; // the standard token transfer
 
@@ -174,6 +177,15 @@ export class Offers {
       if (!this._isOpen(to, this._now())) fail("a message must answer an open listing or message");
       refId = args.ref_id;
     } else fail("kind must be 1 (escrow deal), 2 (cross-chain offer) or 3 (message)");
+    let fee: u64 = 0;
+    if (args.kind == MESSAGE) {
+      if (args.fee != 0) fail("a message is free: fee must be 0");
+    } else {
+      fee = args.fee == 0 ? s.fee_amount : args.fee;
+      if (fee < s.fee_amount) fail("fee must be at least the listing fee");
+      const cap: u64 = s.fee_amount > u64.MAX_VALUE / MAX_FEE_TIMES ? u64.MAX_VALUE : s.fee_amount * MAX_FEE_TIMES;
+      if (fee > cap) fail("fee must be at most 1000 times the listing fee");
+    }
     this._requireAuthority(lister);
 
     const now = this._now();
@@ -189,7 +201,7 @@ export class Offers {
     const id = this.next.get()!.value;
     if (id == u64.MAX_VALUE) fail("the board is full");
     this.next.put(new offers.uint64(id + 1));
-    const l = new offers.listing(id, lister, args.kind, ref, refId, args.note ? args.note! : "", now, now + u64(args.days) * DAY_MS, false);
+    const l = new offers.listing(id, lister, args.kind, ref, refId, args.note ? args.note! : "", now, now + u64(args.days) * DAY_MS, false, fee);
     this.listings.put(idKey(id), l);
     mine.ids.push(id);
     this.open.put(lister, mine);
@@ -197,7 +209,7 @@ export class Offers {
 
     // the fee, last (the token can't call back in: post refuses calls from contracts); messages are free
     if (args.kind == MESSAGE) return l;
-    const res = System.call(s.fee_token!, TRANSFER_ENTRY, Protobuf.encode(new offers.token_transfer_arguments(lister, s.fee_to!, s.fee_amount), offers.token_transfer_arguments.encode));
+    const res = System.call(s.fee_token!, TRANSFER_ENTRY, Protobuf.encode(new offers.token_transfer_arguments(lister, s.fee_to!, fee), offers.token_transfer_arguments.encode));
     if (res.code != 0) {
       const msg = res.res.error && res.res.error!.message ? res.res.error!.message : "unknown error";
       fail("listing fee payment failed: " + msg);

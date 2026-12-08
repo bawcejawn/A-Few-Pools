@@ -32,6 +32,9 @@ message listing {
   uint64 created = 7 [jstype = JS_STRING];
   uint64 expires = 8 [jstype = JS_STRING];
   bool cancelled = 9;
+  // the listing fee paid (fee token's smallest units; 0 for a free message). The board shows the highest paid first,
+  // and listings that paid the same oldest first. Never changes after the post.
+  uint64 paid = 10 [jstype = JS_STRING];
 }
 
 message post_arguments {
@@ -41,6 +44,9 @@ message post_arguments {
   uint64 ref_id = 4 [jstype = JS_STRING];
   string note = 5;
   uint32 days = 6;
+  // the listing fee to pay: 0 = the minimum (settings.fee_amount); more ranks the listing higher. At most 1000 times
+  // the minimum (a typo guard). Must be 0 for a free message.
+  uint64 fee = 7 [jstype = JS_STRING];
 }
 
 message id_arguments {
