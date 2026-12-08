@@ -23,11 +23,15 @@ test('the swap box says the aggregator fee is waived and the pool fee still appl
   assert.match(s, /\$\{venue\(h\.pool\.venue\)\} \$\{h\.pool\.fee \/ 100\}%/);
 });
 
+// 2026-12-08 (Carl: fewer words at the top): the swap intro is one short line about pool fees; the aggregator fee
+// detail lives in "How pools work" lower on the page, and swap.js still states it on every route before signing.
 test('the swap intro and the Terms summary mention pool fees, not just the aggregator fee', () => {
   const html = read('index.html');
-  assert.match(html, /Every swap pays the trading fee of each pool it uses/);
-  assert.match(html, /aggregator fee on what you pay is waived when the route uses an A Few Pools pool/);
-  assert.match(html, /Each pool charges its own trading fee; all fees are shown before you sign\./);
+  const intro = html.match(/<div id="swapK">[\s\S]*?<div class="field">/)[0];
+  assert.match(intro, /Each pool charges its own trading fee; all fees are shown before you sign\./);
+  const faq = html.match(/<section class="sec" id="howPools">[\s\S]*?<\/section>/)[0];
+  assert.match(faq, /The fee of each pool the route uses\./);
+  assert.match(faq, /0\.1% aggregator fee, waived when the route uses an A Few Pools pool/);
   assert.match(read('js/terms-gate.js'), /Every swap pays the trading fee of each pool it uses, including A Few Pools pools\./);
 });
 

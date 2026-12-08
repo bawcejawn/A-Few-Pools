@@ -14,7 +14,7 @@
     ['market.html', 'This week', 'New contracts, Koinos Fund votes, KoinDX trading'],
     ['bot.html', 'Bot', 'Live status: is it watching, and why it is not trading'],
     ['holders.html', 'Holders', 'Who holds each token'],
-    ['tokens.html', 'Tokens', 'Official tokens: check an address before you trade'],
+    ['tokens.html', 'Tokens', 'Find a token: price, pools and the real address'],
     ['explorer.html', 'Explorer', 'Look up any address: balances and history'],
     ['learn.html', 'Learn', 'KOIN, VHP, mana and pools, explained simply'],
     ['roadmap.html', 'Roadmap', 'What we have built and what is coming next'],

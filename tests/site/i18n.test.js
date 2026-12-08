@@ -12,7 +12,7 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
 const load = () => { const w = {}; vm.runInNewContext(read('js/i18n-es.js'), { window: w }); return w.AFP_I18N.es; };
 const ES = load();
 // pages whose own text is translated (other pages only get the menu, footer and phone app bar)
-const PAGES = ['index.html', 'learn.html'];
+const PAGES = ['index.html', 'learn.html', 'tokens.html'];
 // every page that shows the menu loads the translator
 const ALL = fs.readdirSync(root).filter(f => f.endsWith('.html') && /src="js\/site-nav\.js/.test(read(f)));
 const keep = new Set(ES.keep);
