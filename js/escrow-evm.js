@@ -177,7 +177,7 @@ async function pickChain(key) {
   $('evm-where').textContent = `Checking the escrow on ${state.chain.label}…`;
   try {
     const want = isMainnet(state.chain) ? evmFeeWallet(key) : undefined;
-    const c = await checkEvmEscrow(state.chain.rpc, state.contract, { feeTo: want, expectChainId: state.chain.chainId });
+    const c = await checkEvmEscrow(state.chain.rpc, state.contract, want === undefined ? { anyFeeWallet: true, expectChainId: state.chain.chainId } : { feeTo: want, expectChainId: state.chain.chainId }); // test networks: practice coins, any fee wallet
     if (key !== state.key) return;
     if (!c.ok) throw new Error(c.reason);
     state.ok = true;

@@ -89,7 +89,7 @@ test('escrow.html: the Base and Ethereum card, its nodes allowed, exact approval
   assert.match(js, /buildEvmApprove\(token, state\.contract, amount\)/, 'approves exactly the amount the next step pulls');
   assert.doesNotMatch(js, /f{64}|MaxUint|2n \*\* 256n/i, 'never an unlimited approval');
   assert.match(js, /readEvmDeal\(state\.chain\.rpc, state\.contract, deal\.id\); \/\/ fresh terms/, 'take uses terms read from the chain');
-  assert.match(js, /checkEvmEscrow\(state\.chain\.rpc, state\.contract, \{ feeTo: want, expectChainId: state\.chain\.chainId \}\)/, 'code and fee wallet checked');
+  assert.match(js, /const want = isMainnet\(state\.chain\) \? evmFeeWallet\(key\) : undefined;\s*const c = await checkEvmEscrow\(state\.chain\.rpc, state\.contract, want === undefined \? \{ anyFeeWallet: true, expectChainId: state\.chain\.chainId \} : \{ feeTo: want, expectChainId: state\.chain\.chainId \}\)/, 'code and fee wallet checked (any fee wallet only on test networks; the library refuses it on mainnets)');
   assert.match(js, /wrapped\.kinds = \[\.\.\.\(Array\.isArray\(base\?\.kinds\) \? base\.kinds : \[\]\), 'mm', 'mm-off'\]/, 'keeps the Koinos kinds');
   assert.match(read('terms.html'), /On the Escrow swap on Base and Ethereum, the escrow contract pays the fee to the operator's fee wallet on that chain/);
 });
@@ -181,7 +181,7 @@ test('the page refuses an escrow whose code or fee wallet is not ours (checkEvmE
   assert.match((await checkEvmEscrow('http://x', E, { feeTo: W }, { fetchFn: node(runtime, W, '0x1') })).reason, /not on this chain yet/, 'Ethereum has no escrow yet');
   assert.match((await checkEvmEscrow('http://x', E, { feeTo: FEE }, { fetchFn: node(runtime, FEE) })).reason, /fee wallet is not the one/);
   assert.match((await checkEvmEscrow('http://x', E, { feeTo: W }, { fetchFn: node(runtime, W, null) })).reason, /did not say which chain/);
-  assert.strictEqual((await checkEvmEscrow('http://x', ESC, {}, { fetchFn: node(runtime, W, '0x14a34') })).ok, true, 'a test network takes any address');
+  assert.strictEqual((await checkEvmEscrow('http://x', ESC, { anyFeeWallet: true }, { fetchFn: node(runtime, W, '0x14a34') })).ok, true, 'a test network takes any address');
 });
 
 test('EVM: the node must be on the picked chain; a fresh deploy is checked by build only and is not used until pinned', async () => {
@@ -199,7 +199,6 @@ test('EVM: the node must be on the picked chain; a fresh deploy is checked by bu
   assert.strictEqual((await checkEvmEscrowBuild('http://x', ESC, { feeTo: W }, { fetchFn: node(runtime, W, '0x1') })).ok, true, 'a new escrow on Ethereum checks out by build');
   assert.strictEqual((await checkEvmEscrow('http://x', ESC, { feeTo: W }, { fetchFn: node(runtime, W, '0x1') })).ok, false, '...but is not used for deals until pinned');
   const js = read('js/escrow-evm.js');
-  assert.match(js, /checkEvmEscrow\(state\.chain\.rpc, state\.contract, \{ feeTo: want, expectChainId: state\.chain\.chainId \}\)/);
   assert.match(js, /const c = await checkEvmEscrowBuild\(chain\.rpc, r\.receipt\.contractAddress, \{ feeTo \}\);/);
   assert.strictEqual((js.match(/checkEvmEscrowBuild\(/g) || []).length, 1, 'the build-only check is used for the deploy confirmation and nowhere else');
 });
@@ -268,4 +267,45 @@ test('custom tokens: never priced (a fake USDC pays no fee), never change a list
   assert.match(src, /const label = \(t\) => \(t\.custom \? `\$\{t\.sym\} \(custom \$\{short\(t\.address\)\}\)` : t\.sym\);/);
   assert.match(src, /const fmt = [^\n]*label\(t\)/, 'amounts on cards and reviews name a custom token with its address');
   assert.match(src, /I checked it: add it as a custom token/, 'a deal card shows the token first, adds it only on a second press');
+});
+
+test('AB-102 + AB-110 (copied Koinos Tools library): the fee wallet is always checked, node answers are read strictly', async () => {
+  const { ESCROW_SEL, checkEvmEscrow, readEvmDeal, buildEvmTake } = await imp('kt/tools/escrow/src/evm-escrow.js');
+  const { buildEvmApprove, readEvmToken, SEL } = await imp('kt/tools/cross-chain-swap/src/evm.js');
+  const { CHAINS } = await imp('kt/tools/cross-chain-swap/src/chains.js');
+  const runtime = JSON.parse(read('kt/tools/escrow/evm/EscrowFee.json')).runtime;
+  const W = (v) => BigInt(v).toString(16).padStart(64, '0');
+  const A = (a) => a.slice(2).toLowerCase().padStart(64, '0');
+  const THIEF = '0xbad0000000000000000000000000000000000bad';
+  const node = ({ chainId = '0x7a69', feeAnswer = `0x${A(FEE)}`, deal }) => async (_u, init) => {
+    const { method, params } = JSON.parse(init.body);
+    const result = method === 'eth_chainId' ? chainId : method === 'eth_getCode' ? runtime : params[0].data === ESCROW_SEL.feeTo ? feeAnswer : deal;
+    return { ok: true, json: async () => ({ jsonrpc: '2.0', id: 1, result }) };
+  };
+  // a copy paying a thief: refused when the page forgets the fee wallet; "any" only on a test network
+  assert.match((await checkEvmEscrow('http://x', ESC, {}, { fetchFn: node({ feeAnswer: `0x${A(THIEF)}` }) })).reason, /did not say which fee wallet/);
+  assert.strictEqual((await checkEvmEscrow('http://x', ESC, { anyFeeWallet: true }, { fetchFn: node({}) })).ok, true);
+  assert.strictEqual((await checkEvmEscrow('http://x', ESC, { anyFeeWallet: true }, { fetchFn: node({ chainId: '0x1' }) })).ok, false);
+  // dirty or extra words from a lying node
+  for (const feeAnswer of [`0x${'ff'.repeat(12)}${FEE.slice(2).toLowerCase()}`, `0x${A(FEE)}${A(THIEF)}`]) {
+    assert.strictEqual((await checkEvmEscrow('http://x', ESC, { feeTo: FEE }, { fetchFn: node({ feeAnswer }) })).ok, false);
+  }
+  const words = [A(FEE), A('0x0000000000000000000000000000000000000000'), A(ESC), W(1), A(ESC), W(2), W(1_800_000_000), W(1), W(0), W(1), W(0), W(0)];
+  assert.strictEqual((await readEvmDeal('http://x', ESC, 1n, { fetchFn: node({ deal: `0x${words.join('')}` }) })).state, 'open');
+  await assert.rejects(readEvmDeal('http://x', ESC, 1n, { fetchFn: node({ deal: `0x${words.join('')}${W(0)}` }) }), /No deal/);
+  await assert.rejects(readEvmDeal('http://x', ESC, 1n, { fetchFn: node({ deal: `0x${['ff'.repeat(12) + FEE.slice(2).toLowerCase(), ...words.slice(1)].join('')}` }) }), /No deal/);
+  // amounts must be BigInts; approvals never unlimited (0 still clears an old USDT allowance)
+  assert.throws(() => buildEvmTake(ESC, { id: 1n, state: 'open', deadlineMs: Date.now() + 1e7, sellToken: ESC, sellAmount: '1000', wantToken: ESC, wantAmount: '100' }, { payFee: 0n, getFee: 0n }), /not read from the chain/);
+  assert.throws(() => buildEvmApprove(ESC, ESC, 2n ** 256n - 1n), /never unlimited/);
+  assert.strictEqual(buildEvmApprove(ESC, ESC, 0n).data.slice(-64), '0'.repeat(64));
+  // token decimals and symbols from a lying node
+  const tok = (decimals, symbol) => async (_u, init) => {
+    const { method, params } = JSON.parse(init.body);
+    const result = method === 'eth_getCode' ? '0x6000' : params[0].data === SEL.decimals ? decimals : symbol;
+    return { ok: true, json: async () => ({ jsonrpc: '2.0', id: 1, result }) };
+  };
+  const str = (s) => { const h = Buffer.from(s).toString('hex'); return `0x${W(32)}${W(h.length / 2)}${h.padEnd(64, '0')}`; };
+  await assert.rejects(readEvmToken('http://x', CHAINS['evm-31337'], ESC, { fetchFn: tok('-1', str('X')) }), /strange decimals/);
+  const t = await readEvmToken('http://x', CHAINS['evm-31337'], ESC, { fetchFn: tok(`0x${W(6)}`, str('<b>"&')) });
+  assert.ok(!/[<>"'&]/.test(t.symbol), t.symbol);
 });
