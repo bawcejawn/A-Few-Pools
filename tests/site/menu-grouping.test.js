@@ -18,8 +18,9 @@ function lists() {
 test('top bar: only the money pages; everything else is in More', () => {
   const { bar, more } = lists();
   assert.deepStrictEqual(bar, ['index.html', 'rebalance.html', 'dust.html', 'route.html', 'vhp.html']);
-  assert.deepStrictEqual(more, ['baskets.html', 'market.html', 'bot.html', 'holders.html', 'tokens.html', 'explorer.html', 'learn.html', 'roadmap.html', 'koincity.html', 'launch.html', 'escrow.html', 'cross-chain.html', 'swap-box.html', 'terms.html']);
-  for (const f of [...bar, ...more]) assert.ok(fs.existsSync(path.join(ROOT, f)), f + ' exists');
+  // KoinCity stakes, Holders, Explorer and This week moved to Koinos Tools (2026-12-07): one link there instead
+  assert.deepStrictEqual(more, ['baskets.html', 'bot.html', 'tokens.html', 'learn.html', 'roadmap.html', 'launch.html', 'escrow.html', 'cross-chain.html', 'swap-box.html', 'https://bawcejawn.github.io/Koinos-Tools/', 'terms.html']);
+  for (const f of [...bar, ...more].filter(f => f.endsWith('.html'))) assert.ok(fs.existsSync(path.join(ROOT, f)), f + ' exists');
   assert.match(src('js/site-nav.js'), />More<svg/, 'the dropdown is labelled More');
 });
 
@@ -27,7 +28,7 @@ test('the phone More sheet has every page of the top menu, in the same order', (
   const { bar, more } = lists();
   const app = src('js/app.js');
   const m = app.match(/const MORE = \[([\s\S]*?)\n  \];/)[1];
-  const sheet = [...m.matchAll(/\['([^']+)', '/g)].map(x => x[1]).filter(h => h.endsWith('.html') && h !== 'owner.html');
+  const sheet = [...m.matchAll(/\['([^']+)', '/g)].map(x => x[1]).filter(h => (h.endsWith('.html') || h.startsWith('https://')) && h !== 'owner.html');
   // Pools and Best route are on the phone tab bar itself
   const want = [...bar, ...more].filter(h => h !== 'index.html' && h !== 'route.html');
   assert.deepStrictEqual(sheet, want);

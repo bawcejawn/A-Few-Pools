@@ -22,13 +22,6 @@ test('AB-059: test hooks open only on AFP_TEST === true', () => {
   assert.match(src, /window\.AFP_TEST === true\) window\.AFPLookupTest/);
 });
 
-test('AB-059: the holders table escapes data-branch values', () => {
-  const src = read('js/holders.js');
-  assert.match(src, /<tr><td>\$\{esc\(r\.rank\)\}<\/td>/);
-  assert.match(src, /\$\{esc\(amt\(Number\(r\.amt\) \|\| 0\)\)\}/);
-  assert.match(src, /\(Number\(DATA\.holderCount\) \|\| 0\)\.toLocaleString\(\)/);
-});
-
 test('AB-059: terms.html does not allow unsafe-eval', () => {
   assert.ok(!/unsafe-eval/.test(read('terms.html')));
 });
