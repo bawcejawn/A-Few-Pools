@@ -189,30 +189,7 @@ if (pools) try {
 const kp = await koindxPairs();
 appendLine(path.join(DIR, 'koindx.jsonl'), { at, pairs: kp.map(p => ({ id: p.id, vol: p.vol, usd: p.usd, tx: p.tx })) }, 60);
 console.log(`snapshot: ${pools ? pools.length : 0} own pools, ${kp.length} KoinDX pairs`);
-// "This week on Koinos" (market.html): the whole chain since the last run, plus the Koinos Fund proposals.
-// Never stops the snapshot above: any failure just leaves yesterday's file.
-try {
-  const { updateKoinosWeek, FUND } = await import('./koinos-week.mjs');
-  const file = path.join(DIR, 'koinos-week.json');
-  let prev = null; try { prev = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { /* first run */ }
-  const known = { [FUND]: { l: 'Koinos Fund', src: 'fund' } };
-  const off = fs.readFileSync('js/official-tokens.js', 'utf8');
-  // KoinDX pairs count as "known" only when both tokens are on our official list (anyone can pair a fake "KOIN");
-  // names then come from our list, never from the tokens' own symbols. Other pairs get no name from us.
-  const offSym = new Map([...off.matchAll(/\{ sym: '([^']+)', name: '[^']*', id: '([1-9A-HJ-NP-Za-km-z]{25,35})'/g)].map(m => [m[2], m[1]]).concat([['koin', 'KOIN'], ['vhp', 'VHP']]));
-  for (const p of kp) if (offSym.has(p.t0) && offSym.has(p.t1)) known[p.id] = { l: `KoinDX ${offSym.get(p.t0)}/${offSym.get(p.t1)} pool`, src: 'koindx' };
-  for (const m of off.matchAll(/\{ sym: '([^']+)', name: '[^']*', id: '([1-9A-HJ-NP-Za-km-z]{25,35})'/g)) known[m[2]] = { l: m[1], src: 'official' };
-  for (const m of off.matchAll(/\{ net: 'koinos', name: '([^']+)', id: '([^']+)'/g)) known[m[2]] = { l: m[1], src: 'official' };
-  if (CONTRACT) known[CONTRACT] = { l: 'A Few Pools pool', src: 'ours-pool' };
-  // our other contracts (Carl confirmed 2026-12-04; its upload was paid by the owner wallet in pools-config.js)
-  known['175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch'] = { l: 'A Few Pools Baskets', src: 'ours' };
-  known['13MaPxYJYkmbjthL9X9JCmXfjS5Gi1yr24'] = { l: 'A Few Pools Roadmap votes', src: 'ours' };
-  // the bot's own address carries Bot Guard (koinosbox SmartWalletAllowance, bot/src/install-guard.js)
-  const FEE_TO = (cfgText.match(/feeTo:\s*'([^']*)'/) || [])[1];
-  if (FEE_TO) known[FEE_TO] = { l: 'A Few Pools bot (Bot Guard)', src: 'ours-bot' };
-  const week = await updateKoinosWeek({ rpc, state: prev, known, log: console.log });
-  fs.writeFileSync(file, JSON.stringify(week) + '\n');
-} catch (e) { console.log('koinos week skipped: ' + e.message); }
+// "This week on Koinos" moved to Koinos Tools (Carl 2026-12-07): its own site build reads the chain for it now.
 if (process.env.SCOUT === '1') {
   const body = (await scout(kp)) + '\n' + (await upPlanner(kp));
   await postIssue(`Pair scout ${at.slice(0, 10)}`, body);

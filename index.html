@@ -131,12 +131,12 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <link rel="stylesheet" href="css/views.css?v=202612051800">
 </head>
 <body>
-<script src="js/views.js?v=202612080704"></script>
-<script src="js/i18n-es.js?v=202612081235"></script>
-<script src="js/i18n.js?v=202612081235"></script>
-<script src="js/site-nav.js?v=202612081235"></script>
+<script src="js/views.js?v=202612081345"></script>
+<script src="js/i18n-es.js?v=202612081345"></script>
+<script src="js/i18n.js?v=202612081345"></script>
+<script src="js/site-nav.js?v=202612081345"></script>
 <script src="js/welcome.js?v=202612031720"></script>
-<script src="js/app.js?v=202612081235"></script>
+<script src="js/app.js?v=202612081345"></script>
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <div class="top">
 <header>
@@ -455,15 +455,6 @@ input[type=range]{width:100%;accent-color:var(--up)}
   </div>
 </section>
 
-<section class="sec" id="koincity">
-  <div class="secHead"><h2>KoinCity stakes</h2><p>Your stake pools and token locks on KoinCity. Only what this wallet has, with Unstake and Claim.</p></div>
-  <div class="panel">
-    <p class="status" id="kcNote" aria-live="polite">Connect a wallet to see your KoinCity stakes and locks.</p>
-    <div id="kcList"></div>
-    <p class="status small">This page calls KoinCity's own contracts, and the tokens go back to your connected wallet. A lock can be claimed only by the wallet it was made for, after its end date.</p>
-  </div>
-</section>
-
 <section class="sec" id="launch" data-i18n-skip>
   <div class="secHead"><h2>Launch a pair</h2><p>Open a new pool for your token. One side is KOIN or a token on the official list. Your token must pass the check: made with the Koinos Tools launch template with its code locked, or verified by A Few Pools.</p></div>
   <div class="panel">
@@ -544,13 +535,12 @@ input[type=range]{width:100%;accent-color:var(--up)}
 
   <h3>Koinos news and lookups</h3>
   <ul class="rmDone">
-    <li><b>This week on Koinos:</b> new contracts in plain words, Koinos Fund votes and payouts, and KoinDX trading. Moving to Koinos Tools soon.</li>
-    <li><b>Holders, Tokens and Explorer:</b> who holds each token, the official token list, and any address's balances and history. Holders and Explorer are moving to Koinos Tools soon.</li>
+    <li><b>Tokens:</b> find a token before you trade: its price, its pools and the real address.</li>
+    <li><b>Moved to Koinos Tools:</b> This week on Koinos, Token holders, Wallet history (our old Explorer) and KoinCity stakes now live on the free Koinos Tools site, under More.</li>
     <li><b>Learn:</b> short, plain answers about KOIN, mana, VHP and pools.</li>
     <li><b>Bot page:</b> the live status of our trading bot, which keeps prices in line between pools.</li>
-    <li><b>KoinCity stakes:</b> see your KoinCity stakes and rewards, and claim them. Moving to Koinos Tools soon.</li>
     <li><b>Roadmap votes:</b> vote thumbs up or down on what we build next, from your wallet. Votes are a guide for us, not a binding decision.</li>
-    <li><b>Free tools for builders:</b> our voting contract, KoinCity stakes view and liquidity positions code are open for anyone to reuse under the MIT license.</li>
+    <li><b>Free tools for builders:</b> our voting contract and liquidity positions code are open for anyone to reuse under the MIT license.</li>
   </ul>
 
   <h3>Safety</h3>
@@ -671,8 +661,6 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/baskets.js?v=202612042304"></script>
 <script src="js/roadmap-votes.js?v=202612051800"></script>
 <script src="js/dust.js?v=202612042216"></script>
-<script src="js/koincityabi.js?v=202612050129"></script>
-<script src="js/koincity.js?v=202612052000"></script>
 <script src="js/launch-rules.js?v=202612060607"></script>
 <script src="js/launch.js?v=202612060614"></script>
 <script src="js/official-tokens.js?v=202612050155"></script>

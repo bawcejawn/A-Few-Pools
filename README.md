@@ -18,16 +18,16 @@ The top of the repo looks busy because the website is served straight from it: e
 | `learn.html` | Learn: plain-English answers (KOIN, mana, VHP, pools, the swap, bridged tokens), each with a link to act. No script of its own |
 | `roadmap.html` | The Roadmap page's address; forwards to the home page's Roadmap view (`./?view=roadmap`, `js/views.js`): what is built and what is coming next, with a thumbs up or down per coming item once the votes contract is live (`js/roadmap-votes.js`, `contracts/votes`). Public: never bot thresholds, gaps or private plans |
 | `install.html` | Get the app: an Install button and the steps for each phone and browser (the link to share on social media). Text only; `js/app.js` opens the right steps, styles in `css/views.css` |
-| `market.html` | This week on Koinos: weekly KoinDX volume and trades per pair from the stats branch snapshots. Code: `js/market-note.js` |
+| `market.html` | Moved to Koinos Tools (This week on Koinos); forwards there. Code: `js/to-manaworks.js` |
 | `tokens.html` | Official token and contract addresses, checked on-chain in the browser. Code: `js/official-tokens.js` |
-| `explorer.html` | Look up any Koinos address: balances and history |
-| `holders.html` | Token holders list |
+| `explorer.html` | Moved to Koinos Tools (Wallet history); forwards there, keeping `?a=` |
+| `holders.html` | Moved to Koinos Tools (Token holders); forwards there, keeping `?token=` |
 | `bot.html` | Bot status dashboard (pause controls only for the owner, after a Kondor sign-in) |
 | `terms.html` | Terms of Use; users must agree before connecting a wallet (`js/terms-gate.js`) |
 | `pools.html` | Old address; forwards to the home page so old links keep working |
 | `baskets.html` | The Baskets page's address; forwards to the home page's Baskets view (`./?view=baskets`, `js/views.js`): what Baskets are, live sponsor numbers and the browse grid; tapping a Basket opens Rebalance with it filled in. Code: `js/rebalance.js`, `js/baskets.js`, `js/to-baskets.js` |
 | `dust.html` | The Sweep dust page's address; forwards to the home page's Sweep dust view (`./?view=dust`, `js/views.js`). Code: `js/dust.js`, `js/to-dust.js` |
-| `koincity.html` | The KoinCity stakes page's address; forwards to the home page's KoinCity view (`./?view=koincity`, `js/views.js`): only the connected wallet's KoinCity stake pools and token locks, with Unstake and Claim. Code: `js/koincity.js`, `js/koincityabi.js`, `js/to-koincity.js` |
+| `koincity.html` | Moved to Koinos Tools (KoinCity stakes); forwards there |
 | `escrow.html` | Escrow swap: trade Koinos tokens with anyone in one step (the maker locks tokens, the taker pays and both sides get theirs at once), a 0.3% A Few Pools fee in the same take transaction, and a board of listed deals (1 vUSDT per listing). Code: `js/escrow-page.js`, `js/p2p-fee.js`, `js/p2p-board.js`, `kt/tools/escrow/`. Off until the contracts are uploaded; see `docs/p2p-swaps.md` |
 | `cross-chain.html` | Cross-chain swap: KOIN for coins on other chains with time-locked swaps (no bridge), a 0.3% fee in the Koinos claim, and a board of listed asks. Code: `js/xchain-page.js`, `kt/tools/cross-chain-swap/`. Off until the contracts are uploaded; see `docs/p2p-swaps.md` |
 | `launch.html` | The Launch a pair page's address; forwards to the home page's Launch view (`./?view=launch`, `js/views.js`): check a token, send the owner a request link, add the first liquidity with its required lock in one transaction. Code: `js/launch.js`, `js/launch-rules.js`, `js/to-launch.js`; lock contract `contracts/sharelock/` |

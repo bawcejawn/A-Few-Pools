@@ -1,6 +1,6 @@
 // Trade Koinos order-book watch (js/orderbook-watch.js, Carl 2026-12-05: "worth a better look and monitoring ... we
 // want to be sure we are offering our users the actual best prices"). Read only: it says whether any market holds
-// orders near the pool price with real money left, on market.html and as a GitHub alert in the existing alert run.
+// orders near the pool price with real money left, on route.html (Best route) and as a GitHub alert in the existing alert run.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -124,11 +124,14 @@ test('read only: only the two read entry points, never a send', () => {
   assert.strictEqual(W.BOOK, '1Bke72aGbpq4brDY3m1UQxRCGBB9GPTJQz');
 });
 
-test('market.html shows it; the existing alert run checks it (no new workflow runs)', () => {
-  const h = src('market.html'), s = src('js/market-note.js'), a = src('scripts/check-alerts.mjs');
-  for (const id of ['obSum', 'obRows']) assert.ok(h.includes(`id="${id}"`), id);
-  assert.ok(h.indexOf('js/koinprice.js') < h.indexOf('js/market-note.js'));
-  assert.ok(h.indexOf('js/orderbook-watch.js') < h.indexOf('js/market-note.js'));
+// The This week page moved to Koinos Tools (2026-12-07); the order books are about our swap routes, so they stayed
+// here, on the Best route page.
+test('route.html shows it; the existing alert run checks it and links there (no new workflow runs)', () => {
+  const h = src('route.html'), s = src('js/orderbook-page.js'), a = src('scripts/check-alerts.mjs');
+  for (const id of ['obSum', 'obRows', 'orderbooks']) assert.ok(h.includes(`id="${id}"`), id);
+  assert.ok(h.indexOf('js/koinprice.js') < h.indexOf('js/orderbook-page.js'));
+  assert.ok(h.indexOf('js/orderbook-watch.js') < h.indexOf('js/orderbook-page.js'));
+  assert.match(a, /Details: \$\{SITE\}route\.html#orderbooks/);
   assert.match(h, /connect-src [^;]*https:\/\/api\.koinos\.io/);
   assert.match(s, /esc\(r\.pair\)/, 'token symbols from KoinDX go through esc()');
   assert.match(a, /orderbook: checkOrderbook/);
