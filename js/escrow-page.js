@@ -22,7 +22,7 @@ async function termsAgreed(kind) {
 }
 
 const $ = (id) => document.getElementById(id);
-const state = { accounts: [], busy: false, listings: {}, metas: {}, verified: {}, escrows: {}, createReviewed: null, reviewedArgs: null, armed: null };
+const state = { wallet: '', busy: false, listings: {}, metas: {}, verified: {}, escrows: {}, createReviewed: null, reviewedArgs: null, armed: null };
 const plain = (text, max = 40) => String(text ?? '').replace(/[^\x20-\x7e]/g, '?').slice(0, max);
 
 function el(tag, props = {}, ...children) {
@@ -55,7 +55,7 @@ function fromWallet(error) {
 
 function setBusy(busy) {
   state.busy = busy;
-  for (const id of ['connect', 'create', 'read-deal', 'my-deals', 'recent-deals', 'listed-deals', 'my-listings', 'check-escrow', 'network', 'escrow', 'custom-url', 'wallet']) $(id).disabled = busy;
+  for (const id of ['create', 'read-deal', 'my-deals', 'recent-deals', 'listed-deals', 'my-listings', 'check-escrow', 'network', 'escrow', 'custom-url']) $(id).disabled = busy;
   for (const b of document.querySelectorAll('#deals button')) b.disabled = busy;
   if ($('use-local')) $('use-local').disabled = busy;
 }
@@ -215,7 +215,10 @@ function kondorSigner(address, escrow) {
         const signed = await inner.signTransaction(JSON.parse(JSON.stringify(transaction)), abis);
         return JSON.parse(JSON.stringify(signed));
       } catch (error) {
-        throw fromWallet(error);
+        const e = fromWallet(error);
+        // kc-wallet can be a KOIN Vault or WalletConnect account picked on another page: say so plainly
+        if (/not (found|shared)|unknown account|no account/i.test(e.message)) e.message = `Kondor could not sign as ${address}. This page signs with Kondor only: pick a Kondor account with the wallet button at the top right. (${e.message})`;
+        throw e;
       }
     },
     async sendTransaction() {
@@ -224,44 +227,91 @@ function kondorSigner(address, escrow) {
   };
 }
 
-function fillAccounts() {
-  for (const [id, first] of [['wallet', 'Pick your wallet']]) {
-    const select = $(id);
-    const before = select.value;
-    select.replaceChildren(el('option', { value: '', text: first }));
-    for (const a of state.accounts) select.append(el('option', { value: a.address, text: `${a.name ? `${a.name}: ` : ''}${a.address}` }));
-    if (state.accounts.some((a) => a.address === before)) select.value = before;
-    else if (id === 'wallet' && state.accounts.length === 1) select.value = state.accounts[0].address;
-  }
+// ---------- wallet: the one "Connect wallet" button at the top right of every page (js/site-nav.js) ----------
+// The account in use is the one the top button shows (kept in kc-wallet, shared by every page). Picking Kondor or
+// "Add another account" there connects right here (window.AFP_CONNECT), without leaving the page. This page signs
+// with Kondor only; Kondor still asks you to approve every transaction, so a stale address here can never sign anything.
+
+const isAddress = (a) => ADDRESS.test(String(a ?? ''));
+function savedWallet() {
+  try { return localStorage.getItem('kc-wallet') || ''; } catch { return ''; }
+}
+function loadAccounts() {
+  try { return JSON.parse(localStorage.getItem('kc-accounts') || '[]').filter((a) => a && isAddress(a.address)); } catch { return []; }
+}
+function useWallet(address) {
+  try { localStorage.setItem('kc-wallet', address); } catch { /* private mode: this page still works until reload */ }
+  // the top button and this page both follow the event (this page's listener is below)
+  if (typeof CustomEvent === 'function') window.dispatchEvent(new CustomEvent('afp:wallet', { detail: { address } }));
+  if (state.wallet !== address) { state.wallet = address; showWallet(); }
 }
 
-$('connect').addEventListener('click', async () => {
-  if (!window.kondor) {
-    say('setup-status', 'Kondor was not found. Install the Kondor extension (link above), reload this page, and try again.', 'bad');
+function showWallet() {
+  const box = $('who');
+  const w = state.wallet;
+  if (!isAddress(w)) {
+    box.replaceChildren('Connect your Kondor wallet with the ', el('strong', { text: 'Connect wallet' }), ' button at the top right.');
+    box.className = 'who';
     return;
   }
-  setBusy(true);
-  say('setup-status', 'Waiting for Kondor…');
+  const name = loadAccounts().find((a) => a.address === w)?.name;
+  const isEscrow = w === DEPLOYMENTS.mainnet;
+  box.replaceChildren('Using ', el('strong', { text: `${name ? `${plain(name)}: ` : ''}${w.slice(0, 6)}…${w.slice(-4)}` }),
+    isEscrow ? '. That is the escrow\'s own account: switch to your own wallet with the button at the top right.' : '. This page signs with Kondor; switch accounts with the wallet button at the top right.');
+  box.className = `who${isEscrow ? ' bad' : ''}`;
+}
+
+async function connectHere(add = false) {
+  if (!window.kondor) {
+    say('setup-status', 'Kondor was not found. Install the Kondor extension, reload this page, and try again.', 'bad');
+    return;
+  }
+  // a separate flag: connecting must work while deals are still loading (that load keeps its own busy state)
+  if (state.connecting) return;
+  state.connecting = true;
+  say('setup-status', 'Waiting for Kondor… approve the request in the Kondor pop-up.');
   try {
     await termsAgreed('connect');
-    const accounts = await withTimeout(window.kondor.getAccounts().catch((e) => { throw fromWallet(e); }), 120_000, 'Kondor did not answer. Install or unlock Kondor, reload this page and try again.');
-    state.accounts = (Array.isArray(accounts) ? accounts : [])
-      .filter((a) => ADDRESS.test(String(a?.address)))
+    const shared = await withTimeout(window.kondor.getAccounts().catch((e) => { throw fromWallet(e); }), 120_000, 'Kondor did not answer. Install or unlock Kondor, reload this page and try again.');
+    const got = (Array.isArray(shared) ? shared : []).filter((a) => isAddress(a?.address))
       .map((a) => ({ address: String(a.address), name: String(a.name ?? '').replace(/[^\x20-\x7e]/g, '').slice(0, 40) }));
-    if (!state.accounts.length) throw new Error('Kondor did not share an account.');
-    fillAccounts();
-    $('connected').textContent = `${state.accounts.length} account${state.accounts.length === 1 ? '' : 's'} shared.`;
-    say('setup-status', 'Connected. Pick your wallet.', 'ok');
+    if (!got.length) throw new Error('Kondor did not share an account.');
+    const list = loadAccounts();
+    const before = list.length;
+    for (const a of got) if (!list.some((x) => x.address === a.address)) list.push(a);
+    let pick = got[got.length - 1].address;
+    // Kondor keeps sharing the same account once a site is allowed: to add another, paste its address from Kondor
+    if (add && list.length === before) {
+      const typed = String(window.prompt('Kondor shared the same account again.\n\nTo use another account from your Kondor wallet, paste its address here:') ?? '').trim();
+      if (!typed) { say('setup-status', ''); return; }
+      if (!isAddress(typed)) throw new Error('That is not a Koinos address.');
+      if (!list.some((x) => x.address === typed)) list.push({ address: typed, name: '' });
+      pick = typed;
+    }
+    try { localStorage.setItem('kc-accounts', JSON.stringify(list)); } catch { /* ignore */ }
+    useWallet(pick);
+    say('setup-status', 'Connected.', 'ok');
   } catch (e) {
     say('setup-status', describeError(e, 'connect'), 'bad');
   } finally {
-    setBusy(false);
+    state.connecting = false;
   }
+}
+window.AFP_CONNECT = (kind) => connectHere(kind === 'add');
+window.addEventListener('afp:wallet', (e) => {
+  const a = e.detail?.address;
+  if (a === state.wallet) return;
+  state.wallet = isAddress(a) ? a : '';
+  showWallet();
+  unreviewCreate();
+  resetDeals();
+  showStartDeals(); // the list was for the old account ("You made this deal" etc.): show it again
 });
 
 function wallet() {
-  const w = $('wallet').value;
-  if (!w || !window.kondor || !state.accounts.some((a) => a.address === w)) throw new Error('Press Connect Kondor and pick your wallet first (at the top).');
+  const w = state.wallet;
+  if (!isAddress(w) || !window.kondor) throw new Error('Connect your Kondor wallet first: the Connect wallet button at the top right.');
+  if (w === DEPLOYMENTS.mainnet) throw new Error('That is the escrow\'s own account. Switch to your own wallet with the button at the top right.');
   return w;
 }
 
@@ -483,14 +533,15 @@ async function showDeals(deals, net = pickNetwork(), escrow = escrowAddress()) {
   state.armed = null;
   const stillPicked = () => { try { return pickNetwork().rpc === net.rpc && escrowAddress() === escrow; } catch { return false; } };
   if (!stillPicked()) return; // the network or escrow changed while reading: never show deals under the wrong label
-  const ctx = { net, escrow, viewer: $('wallet').value };
+  const ctx = { net, escrow, viewer: state.wallet };
+  const sameWallet = () => state.wallet === ctx.viewer; // a switch while reading: the cards would name the old account
   const head = await provider(net).getHeadInfo().catch(() => null);
   const now = Number(head?.head_block_time ?? Date.now());
   const cards = [];
   for (const d of deals) cards.push(await dealCard(d, now, ctx.viewer, ctx));
-  if (!stillPicked()) return;
-  $('deals').replaceChildren(...(cards.length ? cards : [el('p', { text: 'No deals found.' })]),
-    el('p', { class: 'none-shown hint', text: 'No deals match the filter. Untick "Only open deals" or clear the filter.' }));
+  if (!stillPicked() || !sameWallet()) return;
+  $('deals').replaceChildren(...(cards.length ? cards : [el('p', { text: 'No deals yet. Make the first one under "Make a deal".' })]),
+    ...(cards.length ? [el('p', { class: 'none-shown hint', text: 'No deals match the filter. Untick "Only open deals" or clear the filter.' })] : []));
   applyFilter();
 }
 
@@ -505,6 +556,7 @@ async function run(fn) {
     say('deal-status', describeError(e, 'check'), 'bad');
   } finally {
     setBusy(false);
+    if (state.reloadDeals) { state.reloadDeals = false; showStartDeals(); } // the wallet changed while reading
   }
 }
 
@@ -653,13 +705,14 @@ $('network').addEventListener('change', () => {
   unreviewCreate();
   resetDeals();
 });
-for (const id of ['escrow', 'custom-url', 'wallet']) $(id).addEventListener('input', resetDeals);
+for (const id of ['escrow', 'custom-url']) $(id).addEventListener('input', resetDeals);
 $('check-escrow').addEventListener('click', checkEscrow);
-for (const id of ['give-token', 'give-amount', 'get-token', 'get-amount', 'taker', 'days', 'note', 'wallet', 'escrow', 'custom-url', 'unverified-ok']) $(id).addEventListener('input', unreviewCreate);
+for (const id of ['give-token', 'give-amount', 'get-token', 'get-amount', 'taker', 'days', 'note', 'escrow', 'custom-url', 'unverified-ok']) $(id).addEventListener('input', unreviewCreate);
 $('give-token').addEventListener('change', () => showToken('give-token', 'give-token-note'));
 $('get-token').addEventListener('change', () => showToken('get-token', 'get-token-note'));
 $('fingerprint').textContent = TEMPLATE_SHA256;
-$('board-fee').textContent = boardAddress() ? 'Listing costs 1 vUSDT (paid to A Few Pools in the same step).' : 'The offer board is not live yet.';
+$('board-fee').textContent = boardAddress() ? 'Listing costs 1 vUSDT (paid to A Few Pools in the same step).' : '';
+for (const id of ['list-row', 'listed-deals', 'my-listings']) $(id).hidden = !boardAddress(); // the offer board parts show once it is live
 
 // Tabs: Browse deals | Make a deal.
 function showTab(name) {
@@ -700,6 +753,8 @@ if (params.get('rpc')) {
   $('custom-url').value = params.get('rpc').slice(0, 200);
 }
 $('custom-row').hidden = $('network').value !== 'custom';
+state.wallet = isAddress(savedWallet()) ? savedWallet() : '';
+showWallet();
 fillDefaultEscrow();
 if (ADDRESS.test(params.get('escrow') ?? '') && $('network').value !== 'mainnet') $('escrow').value = params.get('escrow'); // mainnet: only ours
 showWhere();
@@ -715,8 +770,12 @@ if (/^\d{1,19}$/.test(params.get('deal') ?? '') && $('escrow').value) {
   }
   if (local) $('read-deal').click();
   else say('deal-status', 'This link uses another node. Check its address under Advanced, then press Open deal.');
-} else if ($('escrow').value && $('network').value !== 'custom') {
-  // open deals show as soon as the page opens: the offer board first when it is live
+} else showStartDeals();
+
+// open deals show as soon as the page opens (and again after a wallet switch): the offer board first when it is live
+function showStartDeals() {
+  if (state.busy) { state.reloadDeals = true; return; }
+  if (!$('escrow').value || $('network').value === 'custom') return;
   if ($('network').value === 'mainnet' && boardAddress()) $('listed-deals').click();
   else $('recent-deals').click();
 }

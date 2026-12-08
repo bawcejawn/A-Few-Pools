@@ -220,11 +220,13 @@ test('board: the page ABI and wasm pin match the contract build', async () => {
   assert.match(src, /authorize[\s\S]*return new authority\.authorize_result\(false\)|authorize_result\(false\)/, 'nobody can upgrade or spend as the board');
 });
 
-test('site config: everything is off until Carl uploads and a PR fills the addresses', () => {
+test('site config: each contract is on only once Carl uploaded it and a PR filled its address', () => {
   const ctx = { window: {} };
   vm.runInNewContext(read('js/pools-config.js'), ctx);
   const c = ctx.window.POOLS_CONFIG;
-  assert.strictEqual(c.escrow, '');
+  // escrow uploaded 2026-12-06, read back from mainnet: code 00792685...8ad3 (koinos-tools-escrow/1), all three flags on
+  assert.strictEqual(c.escrow, '1JdWbd5SrK4rkmqNABubLr4q8JPbpq5vhJ');
+  assert.match(read('kt/tools/escrow/src/escrow.js'), /'00792685493a145c3cf2b9362105662f1a64f1a96c417ec0de7599c1f5938ad3'/, 'the page accepts only that code');
   assert.strictEqual(c.offers, '');
   assert.strictEqual(c.crossChain.mainnet, false);
   assert.deepStrictEqual(JSON.parse(JSON.stringify(c.crossChain.deployments)), {});
@@ -318,3 +320,18 @@ test('kt/ cross-chain code matches the contracts the Koinos Tools page uploads t
   assert.match(k, /assertListedLockToken\(chain, l\);\s*await check\(l/);
   assert.match(read('kt/tools/cross-chain-swap/src/claim.js'), /gas: PAY_CHECK_GAS/);
 });
+
+test('escrow page: one wallet button (the top one), connects in place, never the escrow\'s own account', () => {
+  const html = read('escrow.html');
+  assert.doesNotMatch(html, /id="connect"|id="wallet"/, 'no second Connect button or wallet list on the page');
+  assert.match(html, /id="who"/);
+  assert.match(html, /not professionally audited: start with small amounts/);
+  assert.match(html, /You pay your own network fee \(Mana\)/);
+  const js = read('js/escrow-page.js');
+  assert.match(js, /window\.AFP_CONNECT = \(kind\) => connectHere\(kind === 'add'\)/);
+  assert.match(js, /if \(w === DEPLOYMENTS\.mainnet\) throw new Error\('That is the escrow\\'s own account/);
+  assert.match(js, /localStorage\.getItem\('kc-wallet'\)/);
+  const nav = read('js/site-nav.js');
+  assert.match(nav, /typeof window\.AFP_CONNECT === 'function' && !homeHere && !vhpHere && \(key === 'wConnect' \|\| key === 'wAdd'\)/);
+});
+
