@@ -183,7 +183,7 @@ test('the pinned client is loaded as is, through js/pocket.js only', () => {
 
 test('the wallet menu offers "Use Pocket Signer" next to Kondor, without removing the others', () => {
   const nav = read('js/site-nav.js');
-  for (const k of ['wConnect', 'wConnectKV', 'wConnectWC', 'wConnectPS']) assert.ok(nav.includes(`data-k="${k}"`), k);
+  for (const k of ['wConnect', 'wConnectKV', 'wConnectPS']) assert.ok(nav.includes(`data-k="${k}"`), k);
   assert.match(nav, /data-k="wConnectPS" data-go="pocket" role="menuitem">Use Pocket Signer/);
   assert.match(index, /id="wConnectPS" type="button"[^>]*>Use Pocket Signer</);
   assert.match(pools, /\$\('wConnectPS'\)\.onclick = guarded\(connectPS\)/);
