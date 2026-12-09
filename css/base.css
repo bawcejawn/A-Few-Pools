@@ -129,3 +129,7 @@ body.txbusy .btn.primary{cursor:progress}
 .thr{display:flex;align-items:center;gap:8px;font-size:14.5px;color:var(--mute)}
 .thr input{width:80px;font:inherit;font-size:16px;padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:#0f1115;color:var(--ink);min-height:36px}
 .note{font-size:13.5px;color:var(--mute);margin:10px 0 0}
+/* Pocket Signer: "Waiting for Pocket Signer… [Go to Pocket Signer] [Cancel]" bar (made by vendor/pocket-link-*.js) */
+.pocket-wait{position:fixed;left:12px;right:12px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:70;display:flex;flex-wrap:wrap;align-items:center;gap:8px;background:#1d2129;border:1px solid var(--line);border-left:4px solid var(--acc);border-radius:10px;padding:10px 12px;font-size:15px;box-shadow:0 10px 24px rgba(0,0,0,.45)}
+.pocket-wait button{min-height:40px;padding:8px 14px;border-radius:10px;border:1px solid var(--acc);background:var(--acc);color:#0b0d12;font:inherit;font-weight:600;cursor:pointer}
+.pocket-wait button.secondary{background:transparent;color:inherit;border-color:var(--line)}

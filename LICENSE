@@ -74,6 +74,7 @@ Third-party components (each remains under its own license, which this License d
   Apache-2.0/MIT), see vendor/LICENSE-walletconnect-koinos-sdk-js
 - long.js (vendor/long-*.js) — Apache License 2.0, see vendor/LICENSE-long
 - Koinos Tools code copied for the Escrow and Cross-chain swap pages (kt/) — MIT License, see kt/LICENSE
+- Pocket Signer link from Koinos Tools (vendor/pocket-link-*.js) — MIT License, see vendor/LICENSE-pocket-link
 - qrcode-generator (vendor/qrcode-generator-*.js) — MIT License, see vendor/LICENSE-qrcode-generator
 - TradingView Lightweight Charts (vendor/lightweight-charts-*.min.js) — Apache License 2.0,
   see vendor/LICENSE-lightweight-charts

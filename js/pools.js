@@ -352,7 +352,7 @@
   function renderWallet() {
     const on = !!W.address;
     $('wBtns').hidden = on; $('wInfo').hidden = !on;
-    $('wVia').textContent = on && viaKV(W.address) ? 'KOIN Vault' : on && viaWC(W.address) ? 'phone wallet' : '';
+    $('wVia').textContent = on && viaKV(W.address) ? 'KOIN Vault' : on && viaWC(W.address) ? 'phone wallet' : on && viaPS(W.address) ? 'Pocket Signer' : '';
     if (on) {
       $('wAddr').textContent = short(W.address); $('wAddr').title = W.address;
       renderPick(W.address);
@@ -492,7 +492,7 @@
   async function doSendPrepared(fileObj, tgt = POOL_TARGET()) {
     if (!tgt.contract) throw new Error('This page does not know that contract.');
     if (!W.address || W.address !== OWNER || (await tgt.owner()) !== W.address) throw new Error('Connect the owner wallet first.');
-    if (viaKV(W.address) || viaWC(W.address)) throw new Error('Sending a prepared upgrade needs the Kondor browser wallet (KOIN Vault and phone wallets can not add a signature to it).');
+    if (viaKV(W.address) || viaWC(W.address) || viaPS(W.address)) throw new Error('Sending a prepared upgrade needs the Kondor browser wallet (KOIN Vault, Pocket Signer and phone wallets can not add a signature to it).');
     if (W.busy) throw new Error('Another transaction is still in progress.');
     if (fileObj.size > 2e6) throw new Error('That file is too big to be a prepared upgrade.');
     const [nonce, chainId] = await Promise.all([provider.getNextNonce(W.address), provider.getChainId()]);
@@ -547,7 +547,7 @@
     { owner: W.address, pay_token: window.OFFICIAL_TOKENS.koinos.find(t => t.sym === 'vUSDT').id, fee_to: CFG.feeTo, ...BASKETS_SETTINGS });
   async function doSendBaskets(fileObj) {
     if (!W.address || W.address !== OWNER) throw new Error('Connect the owner wallet first.');
-    if (viaKV(W.address) || viaWC(W.address)) throw new Error('Sending the Baskets setup needs the Kondor browser wallet (KOIN Vault and phone wallets can not add a signature to it).');
+    if (viaKV(W.address) || viaWC(W.address) || viaPS(W.address)) throw new Error('Sending the Baskets setup needs the Kondor browser wallet (KOIN Vault, Pocket Signer and phone wallets can not add a signature to it).');
     if (W.busy) throw new Error('Another transaction is still in progress.');
     if (!window.BASKETS_ABI || !window.OFFICIAL_TOKENS || !window.OFFICIAL_TOKENS.koinos.some(t => t.sym === 'vUSDT')) throw new Error('This page could not load the Baskets contract description or the token list. Reload and try again.');
     if (fileObj.size > 2e6) throw new Error('That file is too big to be a Baskets setup file.');
@@ -631,7 +631,7 @@
   async function doSendFrozen(kind, fileObj) {
     const K = FROZEN_SETUP[kind];
     if (!W.address || W.address !== OWNER) throw new Error('Connect the owner wallet first.');
-    if (viaKV(W.address) || viaWC(W.address)) throw new Error(`Sending the ${K.name} setup needs the Kondor browser wallet (KOIN Vault and phone wallets can not add a signature to it).`);
+    if (viaKV(W.address) || viaWC(W.address) || viaPS(W.address)) throw new Error(`Sending the ${K.name} setup needs the Kondor browser wallet (KOIN Vault, Pocket Signer and phone wallets can not add a signature to it).`);
     if (W.busy) throw new Error('Another transaction is still in progress.');
     const ABI = K.abi();
     if (!ABI) throw new Error(`This page could not load the ${K.name} contract description. Reload and try again.`);
@@ -1072,6 +1072,7 @@
       if (!list.some(x => x.address === typed)) list.push({ address: typed, name: '' });
       accounts = [{ address: typed }];
     }
+    for (const x of list) if (x.via === 'pocket' && accounts.some(a => a.address === x.address)) delete x.via;
     saveAccts(list);
     // switch to the account Kondor just shared (the newest one), so "Accounts" also works as "switch"
     await useAccount(accounts[accounts.length - 1].address);
@@ -1118,6 +1119,38 @@
     }
     return wc.getSigner(addr, provider, window.WalletConnectKoinos.ChainIds.Mainnet);
   }
+  // ---- Pocket Signer: a free web signer in its own tab (https://pocket-signer.github.io/), for phones or when Kondor
+  // is not working. The key is opened there and never comes here: this page gets only the address the person shares,
+  // and transactions they checked and signed there. js/pocket.js hands over the pinned Koinos Tools client
+  // (vendor/pocket-link-*.js), which only accepts messages from Pocket Signer's origin AND its own tab, posts only to
+  // that origin, and refuses a signed answer that is not the same transaction with exactly one more signature.
+  // Only the address and the choice "pocket" are remembered (kc-accounts, as for the other wallets).
+  const viaPS = addr => loadAccts().some(x => x.address === addr && x.via === 'pocket');
+  function connectPS() {
+    const P = window.AFPPocket;
+    if (!P) throw new Error('Pocket Signer did not load. Refresh and try again.');
+    // opened straight from the click: browsers block a tab opened any other way (after the Terms box, say)
+    if (!P.openPocket()) throw new Error('Your browser blocked the Pocket Signer tab. Allow pop-ups for this site, then press Pocket Signer again.');
+    return (async () => {
+      if (!(window.TermsGate && await window.TermsGate.connect())) return;
+      toast('In the Pocket Signer tab: open your key there, then tap "Share my address" and come back here.', 'info', 12000);
+      const accts = await P.pocketAccounts();
+      const addr = String(accts && accts[0] || '');
+      if (!/^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(addr)) throw new Error('Pocket Signer shared no address.');
+      const list = loadAccts();
+      if (!list.some(x => x.address === addr)) list.push({ address: addr, name: '', via: 'pocket' });
+      for (const x of list) if (x.address === addr) x.via = 'pocket';
+      saveAccts(list);
+      await useAccount(addr);
+      toast('Pocket Signer connected: ' + short(addr), 'ok');
+    })();
+  }
+  // Pocket Signer was disconnected there (or its key wiped): this page stops using that account for signing.
+  document.addEventListener('koinos-tools:pocket-disconnected', () => {
+    if (!W.address || !viaPS(W.address)) return;
+    W.address = null; W.bal = {}; try { localStorage.removeItem('kc-wallet'); } catch (e) {}
+    renderAll(); toast('Pocket Signer was disconnected. Connect again to sign.', 'info', 10000);
+  });
   // ---- KOIN Vault: its own pairing API (not WalletConnect). Spec: github.com/therexdev/koin-vault docs/website-integration.md
   // The site never sees a key or passkey: it asks KOIN Vault's server for a session, shows its link/QR, and each
   // transaction is a request the user reviews and approves in KOIN Vault, which builds, signs and submits it.
@@ -1277,10 +1310,20 @@
         const rc = Number(await provider.getAccountRc(W.address)); rcNow = rc / 1e8;
         if (rc < 5e7) throw new Error(window.AFPManaMsg ? AFPManaMsg.low({ mana: rcNow, need: opts.manaNeed }) : 'Not enough mana to send a transaction.');
         const tx = await Transaction.prepareTransaction({ header: { rc_limit: String(manaLimit(rc, ops, opts.rcMax)), payer: W.address }, operations: ops }, provider, W.address);
-        const wcMode = viaWC(W.address);
-        toast(wcMode ? 'Check your phone wallet to review and sign.' : 'Check the Kondor popup to review and sign.', 'info', 8000);
-        const signer = wcMode ? await wcSigner(W.address) : kondor.getSigner(W.address);
-        const res = await signer.sendTransaction(JSON.parse(JSON.stringify(tx)), { broadcast: true, abis: plainAbis });
+        const wcMode = viaWC(W.address), psMode = viaPS(W.address);
+        toast(wcMode ? 'Check your phone wallet to review and sign.' : psMode ? 'Switch to the Pocket Signer tab, check the transaction and sign it there.' : 'Check the Kondor popup to review and sign.', 'info', 8000);
+        let res;
+        if (psMode) {
+          // Pocket Signer only signs (one request: the mana limit is already set above, no dry run); the client checks
+          // the answer is this transaction with one more signature, and this page sends it to the node itself
+          if (!window.AFPPocket) throw new Error('Pocket Signer did not load. Refresh and try again. Nothing was signed.');
+          const signed = await window.AFPPocket.pocketSigner(W.address).signTransaction(JSON.parse(JSON.stringify(tx)));
+          res = await provider.sendTransaction(signed, true);
+          res = { ...res, transaction: { ...(res && res.transaction), id: signed.id } };
+        } else {
+          const signer = wcMode ? await wcSigner(W.address) : kondor.getSigner(W.address);
+          res = await signer.sendTransaction(JSON.parse(JSON.stringify(tx)), { broadcast: true, abis: plainAbis });
+        }
         id = res.transaction.id;
         if (res.receipt && res.receipt.reverted) throw new Error('The transaction reverted (the price moved past your minimum). Nothing was traded.');
       }
@@ -1320,7 +1363,7 @@
     const d = document.createElement('div'); d.className = 'toast ' + kind; d.textContent = msg;
     $('toasts').appendChild(d); setTimeout(() => d.remove(), ms);
   }
-  function review({ title, intro, rows, warn, confirm = viaKV(W.address) ? 'Continue to KOIN Vault' : viaWC(W.address) ? 'Continue to your phone wallet' : 'Confirm in Kondor' }) {
+  function review({ title, intro, rows, warn, confirm = viaKV(W.address) ? 'Continue to KOIN Vault' : viaWC(W.address) ? 'Continue to your phone wallet' : viaPS(W.address) ? 'Continue to Pocket Signer' : 'Confirm in Kondor' }) {
     return new Promise(resolve => {
       const m = $('modal');
       m.querySelector('.mTitle').textContent = title;
@@ -1383,8 +1426,9 @@
     $('wConnectWC').onclick = guarded(connectWC);
     $('wConnectWC').hidden = !CFG.walletConnectProjectId;
     $('wConnectKV').onclick = guarded(connectKV);
+    $('wConnectPS').onclick = guarded(connectPS);
     $('wDisconnect').onclick = () => { if (KVS) { kvApi('disconnect', { body: kvCreds() }).catch(() => {}); kvForget(); } if (WC) WC.disconnect().catch(() => {}); W.address = null; W.bal = {}; try { localStorage.removeItem('kc-wallet'); localStorage.removeItem('kc-accounts'); } catch (e) {} renderAll(); };
-    $('wSwitch').onclick = guarded(() => (viaKV(W.address) ? connectKV() : viaWC(W.address) ? connectWC() : connect()));
+    $('wSwitch').onclick = guarded(() => (viaKV(W.address) ? connectKV() : viaWC(W.address) ? connectWC() : viaPS(W.address) ? connectPS() : connect()));
     // a KOIN Vault session survives a page refresh in this tab only; check it is still live before using it
     try { const k = JSON.parse(sessionStorage.getItem(KV_KEY) || 'null'); if (k && k.sessionId && k.address) { KVS = k; kvApi('status', { query: kvCreds() }).then(st => { if (st.connected && st.address === k.address) kvWatch(); else kvForget(); }, e => { if (e.status === 404 || e.status === 410) kvForget(); else kvWatch(); }); } } catch (e) {}
     $('wPick').onchange = e => guarded(useAccount)(e.target.value);
