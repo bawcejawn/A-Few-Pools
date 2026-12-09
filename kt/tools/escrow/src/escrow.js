@@ -1,6 +1,7 @@
 // Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit 8c86a5d.
 // Plus Koinos Tools PR 113 (2026-12-06): signedAsBuilt / checkWalletRc / b64, so Kondor's re-encoded operations pass.
 // Plus Koinos Tools PR 193 (audit 2026-12-08): escrow version 2 accepted, checkEscrowHistory, listMyDeals, cancel_to.
+// Plus Koinos Tools PR 194 (AB-037): a decimal comma is refused, never dropped.
 // Koinos Tools escrow: read deals, put them in plain words, and build, check and send the maker's and
 // taker's actions, signed in the person's own wallet (Kondor). This file never sees a private key.
 // Works in the browser and in Node.js.
@@ -93,7 +94,9 @@ export const TOKEN_APPROVE_ABI = Object.freeze({
 
 // "1,000.5" with 8 decimals -> base units as a BigInt.
 export function parseAmount(text, decimals) {
-  const s = String(text ?? '').trim().replace(/[,_\s]/g, '');
+  const typed = String(text ?? '').trim().replace(/[_\s]/g, '');
+  if (typed.includes(',') && !/^[1-9]\d{0,2}(,\d{3})+\.\d+$/.test(typed)) throw new Error('Use a dot for decimals, like 0.5, and leave out commas (type 1500, not 1,500).');
+  const s = typed.replace(/,/g, '');
   if (!/^\d+(\.\d+)?$/.test(s)) throw new Error('type a plain number, like 1000 or 2.5');
   const [whole, frac = ''] = s.split('.');
   if (frac.length > decimals) throw new Error(`at most ${decimals} decimals`);
