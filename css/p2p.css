@@ -55,3 +55,4 @@
 #evm-card .where,#evm-card .who,#evm-card .hint,#evm-card .result,#evm-card .deal p,#evm-card .review p{overflow-wrap:anywhere}
 .net-tabs{flex-wrap:nowrap}
 #evm-card .row{flex-wrap:wrap}
+.answer.danger{border-color:#8a2f2f}

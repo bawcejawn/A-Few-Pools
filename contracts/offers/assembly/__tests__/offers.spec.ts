@@ -22,6 +22,7 @@ const T0: u64 = 1000 * HOUR;
 let LONG = "";
 let A: offers.post_arguments | null = null;
 let B: Offers | null = null; // closures in AssemblyScript can't capture locals
+let PRUNE: offers.prune_arguments | null = null;
 
 const bytes = (a: u8[]): Uint8Array => { const u = new Uint8Array(a.length); for (let i = 0; i < a.length; i++) u[i] = a[i]; return u; };
 function signedBy(sig: u8[]): void {
@@ -287,24 +288,25 @@ describe("offer board", () => {
     expect(MockVM.getCallContractArguments().length).toBe(before, "no refund call");
   });
 
-  it("reads paid listings newest first, skipping, in pages of at most 50", () => {
+  it("reads the open paid list from a place, with its total, in pages of at most 20", () => {
     B = fresh();
     for (let i: u64 = 1; i <= 7; i++) post(B!, deal((i & 1) == 0 ? ANN : CAT, i));
-    let r = B!.get_listings(new offers.list_arguments(0, 3)).listings;
-    expect(r.length).toBe(3);
-    expect(r[0].id).toBe(7);
-    expect(r[2].id).toBe(5);
-    r = B!.get_listings(new offers.list_arguments(3, 50)).listings;
-    expect(r.length).toBe(4, "skip 3: the 4 oldest");
-    expect(r[0].id).toBe(4);
-    expect(r[3].id).toBe(1);
+    let r = B!.get_listings(new offers.list_arguments(0, 3));
+    expect(r.total).toBe(7);
+    expect(r.listings.length).toBe(3);
+    expect(r.listings[0].id).toBe(1);
+    expect(r.listings[2].id).toBe(3);
+    r = B!.get_listings(new offers.list_arguments(3, 20));
+    expect(r.listings.length).toBe(4, "from place 3: the other 4");
+    expect(r.listings[3].id).toBe(7);
     expect(B!.get_listings(new offers.list_arguments(7, 5)).listings.length).toBe(0, "skip to the end");
     expect(B!.get_listings(new offers.list_arguments(99, 5)).listings.length).toBe(0, "skip past the end");
     expect(B!.get_listings(new offers.list_arguments(0, 0)).listings.length).toBe(0, "limit 0");
-    expect(() => { B!.get_listings(new offers.list_arguments(0, 51)); }).toThrow("51");
+    expect(() => { B!.get_listings(new offers.list_arguments(0, 21)); }).toThrow("21");
+    expect(() => { B!.get_replies(new offers.replies_arguments(1, 0, 21)); }).toThrow("21");
   });
 
-  it("free messages never push paid listings out of view; replies are read per listing", () => {
+  it("free messages never mix with paid listings; cancelled ones leave at once; at most 3 per wallet on one listing", () => {
     B = fresh();
     post(B!, xchain(ANN, "paid and old"));
     for (let i = 0; i < 60; i++) {
@@ -313,31 +315,115 @@ describe("offer board", () => {
       const m = B!.post(new offers.post_arguments(who, 3, new Uint8Array(0), 1, "m" + i.toString(), 1));
       MockVM.commitTransaction();
       auth(who);
-      B!.cancel(new offers.id_arguments(m.id)); // keep under the 10-open limit
+      B!.cancel(new offers.id_arguments(m.id)); // cancelled: it leaves the list at once
       MockVM.commitTransaction();
     }
-    const r = B!.get_listings(new offers.list_arguments(0, 50)).listings;
-    expect(r.length).toBe(1, "only the paid listing");
-    expect(r[0].id).toBe(1);
-    const rep = B!.get_replies(new offers.replies_arguments(1, 0, 50)).listings;
-    expect(rep.length).toBe(50);
-    expect(rep[0].note!).toBe("m59", "newest first");
-    const rest = B!.get_replies(new offers.replies_arguments(1, 50, 50)).listings;
-    expect(rest.length).toBe(10);
-    expect(rest[9].note!).toBe("m0");
-    expect(B!.get_replies(new offers.replies_arguments(2, 0, 50)).listings.length).toBe(0, "a message with no replies");
-    // a reply to a message (the lister answers a taker's offer link) is read from that message's own list
+    const r = B!.get_listings(new offers.list_arguments(0, 20));
+    expect(r.total).toBe(1, "only the paid listing");
+    expect(r.listings[0].id).toBe(1);
+    expect(B!.get_replies(new offers.replies_arguments(1, 0, 20)).total).toBe(0, "every cancelled message left");
+    for (let i = 0; i < 3; i++) {
+      auth(BOB);
+      B!.post(new offers.post_arguments(BOB, 3, new Uint8Array(0), 1, "b" + i.toString(), 1));
+      MockVM.commitTransaction();
+    }
     auth(BOB);
-    const offer = B!.post(new offers.post_arguments(BOB, 3, new Uint8Array(0), 1, "offer link", 2));
-    MockVM.commitTransaction();
+    A = new offers.post_arguments(BOB, 3, new Uint8Array(0), 1, "a fourth", 1);
+    expect(() => { B!.post(A!); }).toThrow("at most 3 open messages per wallet on one listing");
+    const rep = B!.get_replies(new offers.replies_arguments(1, 0, 20));
+    expect(rep.total).toBe(3);
+    expect(rep.listings[0].note!).toBe("b0");
+    expect(B!.get_replies(new offers.replies_arguments(2, 0, 20)).listings.length).toBe(0, "a message with no replies");
+    // a reply to a message (the lister answers a taker's offer link) is read from that message's own list
+    const offer = B!.get_replies(new offers.replies_arguments(1, 0, 20)).listings[0];
     auth(ANN);
     B!.post(new offers.post_arguments(ANN, 3, new Uint8Array(0), offer.id, "reply link", 2));
     MockVM.commitTransaction();
-    const back = B!.get_replies(new offers.replies_arguments(offer.id, 0, 50)).listings;
+    const back = B!.get_replies(new offers.replies_arguments(offer.id, 0, 20)).listings;
     expect(back.length).toBe(1);
     expect(back[0].note!).toBe("reply link");
-    expect(B!.get_listings(new offers.list_arguments(0, 50)).listings.length).toBe(1, "still only the paid listing");
-    expect(() => { B!.get_replies(new offers.replies_arguments(1, 0, 51)); }).toThrow("51");
+    expect(B!.get_listings(new offers.list_arguments(0, 20)).total).toBe(1, "still only the paid listing");
+  });
+
+  it("cancelled or expired paid spam can never push open listings out of view: cancel, sweep and prune", () => {
+    B = fresh();
+    post(B!, xchain(ANN, "the real offer", 30));
+    for (let i = 0; i < 40; i++) {
+      const who = i % 2 == 0 ? BOB : CAT;
+      const l = post(B!, xchain(who, "spam " + i.toString(), 1));
+      auth(who);
+      B!.cancel(new offers.id_arguments(l.id));
+      MockVM.commitTransaction();
+    }
+    expect(B!.get_listings(new offers.list_arguments(0, 20)).total).toBe(1, "every cancelled listing left");
+    // expired ones: 8 short listings, then a day passes
+    for (let i = 0; i < 4; i++) { post(B!, xchain(BOB, "short b" + i.toString(), 1)); post(B!, xchain(CAT, "short c" + i.toString(), 1)); }
+    expect(B!.get_listings(new offers.list_arguments(0, 20)).total).toBe(9);
+    at(T0 + 2 * DAY);
+    // a post sweeps 3 of the open paid list (and cleans the poster's own expired ones)
+    post(B!, xchain(ANN, "new"));
+    const left = B!.get_listings(new offers.list_arguments(0, 20));
+    expect(left.total < 9).toBe(true, "the sweep took expired ones out");
+    // anyone prunes the rest; open ones are left alone
+    const ids: u64[] = [];
+    for (let i = 0; i < left.listings.length; i++) ids.push(left.listings[i].id);
+    const p = new offers.prune_arguments();
+    p.ids = ids;
+    auth(CAT);
+    B!.prune(p);
+    MockVM.commitTransaction();
+    const after = B!.get_listings(new offers.list_arguments(0, 20));
+    expect(after.total).toBe(2, "only the two open listings are left");
+    expect(after.listings[0].id == 1 || after.listings[1].id == 1).toBe(true, "the real offer is still there");
+    PRUNE = new offers.prune_arguments();
+    for (let i: u64 = 0; i < 51; i++) PRUNE!.ids.push(i);
+    expect(() => { B!.prune(PRUNE!); }).toThrow("51 ids");
+  });
+
+  it("expired messages leave their listing's list as new messages come; the only entry of a list can leave and come back", () => {
+    B = fresh();
+    post(B!, xchain(ANN, "the listing", 30));
+    // 9 short messages from 3 wallets (3 each), then 2 days pass: all expired
+    for (let i = 0; i < 9; i++) {
+      const who = i % 3 == 0 ? BOB : i % 3 == 1 ? CAT : ANN;
+      auth(who);
+      B!.post(new offers.post_arguments(who, 3, new Uint8Array(0), 1, "old " + i.toString(), 1));
+      MockVM.commitTransaction();
+    }
+    expect(B!.get_replies(new offers.replies_arguments(1, 0, 20)).total).toBe(9);
+    at(T0 + 2 * DAY);
+    // each new message checks 3 earlier ones: 3 new messages take all 9 expired ones out
+    for (let i = 0; i < 3; i++) {
+      auth(BOB);
+      B!.post(new offers.post_arguments(BOB, 3, new Uint8Array(0), 1, "new " + i.toString(), 2));
+      MockVM.commitTransaction();
+    }
+    const r = B!.get_replies(new offers.replies_arguments(1, 0, 20));
+    expect(r.total).toBe(3, "only the 3 new messages are left");
+    for (let i = 0; i < 3; i++) expect(r.listings[i].note!.startsWith("new")).toBe(true);
+    // the only entry of a list leaves (cancel) and the list is empty; the next one starts at place 0 again
+    auth(CAT);
+    const m = B!.post(new offers.post_arguments(CAT, 3, new Uint8Array(0), r.listings[0].id, "only", 2));
+    MockVM.commitTransaction();
+    auth(CAT);
+    B!.cancel(new offers.id_arguments(m.id));
+    MockVM.commitTransaction();
+    expect(B!.get_replies(new offers.replies_arguments(r.listings[0].id, 0, 20)).total).toBe(0);
+    auth(CAT);
+    const m2 = B!.post(new offers.post_arguments(CAT, 3, new Uint8Array(0), r.listings[0].id, "again", 2));
+    MockVM.commitTransaction();
+    const again = B!.get_replies(new offers.replies_arguments(r.listings[0].id, 0, 20));
+    expect(again.total).toBe(1);
+    expect(again.listings[0].id).toBe(m2.id);
+    // the last entry of the paid list leaves: the list shrinks by one and keeps the rest
+    const last = post(B!, xchain(CAT, "last one"));
+    expect(B!.get_listings(new offers.list_arguments(0, 20)).total).toBe(2);
+    auth(CAT);
+    B!.cancel(new offers.id_arguments(last.id));
+    MockVM.commitTransaction();
+    const paid = B!.get_listings(new offers.list_arguments(0, 20));
+    expect(paid.total).toBe(1);
+    expect(paid.listings[0].id).toBe(1);
   });
 
   it("nobody can act as the board or upload new code", () => {

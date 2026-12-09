@@ -569,6 +569,11 @@ export namespace offers {
         listing.encode(unique_name_listings[i], writer);
         writer.ldelim();
       }
+
+      if (message.total != 0) {
+        writer.uint32(16);
+        writer.uint64(message.total);
+      }
     }
 
     static decode(reader: Reader, length: i32): listings {
@@ -582,6 +587,10 @@ export namespace offers {
             message.listings.push(listing.decode(reader, reader.uint32()));
             break;
 
+          case 2:
+            message.total = reader.uint64();
+            break;
+
           default:
             reader.skipType(tag & 7);
             break;
@@ -592,9 +601,49 @@ export namespace offers {
     }
 
     listings: Array<listing>;
+    total: u64;
 
-    constructor(listings: Array<listing> = []) {
+    constructor(listings: Array<listing> = [], total: u64 = 0) {
       this.listings = listings;
+      this.total = total;
+    }
+  }
+
+  export class prune_arguments {
+    static encode(message: prune_arguments, writer: Writer): void {
+      const unique_name_ids = message.ids;
+      if (unique_name_ids.length !== 0) {
+        for (let i = 0; i < unique_name_ids.length; ++i) {
+          writer.uint32(8);
+          writer.uint64(unique_name_ids[i]);
+        }
+      }
+    }
+
+    static decode(reader: Reader, length: i32): prune_arguments {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new prune_arguments();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.ids.push(reader.uint64());
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    ids: Array<u64>;
+
+    constructor(ids: Array<u64> = []) {
+      this.ids = ids;
     }
   }
 

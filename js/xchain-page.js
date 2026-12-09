@@ -12,7 +12,7 @@
 
 import { TimeoutProvider } from '../kt/tools/koilib-fixes/src/index.js';
 import { describeError, formatAmount } from '../kt/tools/escrow/src/escrow.js';
-import { CHAINS, DEPLOYMENTS, MAINNET, assertCanLock, chainsFor, isMainnet } from '../kt/tools/cross-chain-swap/src/chains.js';
+import { CHAINS, DEPLOYMENTS, MAINNET, assertCanLock, assertListedContract, chainsFor, isMainnet } from '../kt/tools/cross-chain-swap/src/chains.js';
 import {
   NATIVE, buildEvmApprove, canReceive, buildEvmLock, buildEvmRefund, checkEvmChain, evmNow, lockIdFromReceipt, readEvmAllowance, readEvmHtlc,
   readEvmLock, readEvmToken, sameAddress, sendEvmTx,
@@ -25,7 +25,7 @@ import {
 } from '../kt/tools/cross-chain-swap/src/swap.js';
 import { claimFees, evmFeeWallet, evmLockFee, feeWallet, feeWords } from './p2p-fee.js';
 import { rateFromText, rateLine } from './rate.js';
-import { KIND, boardAddress, boardView, feeOperation, inbox as readInbox, myListings, openListings, parseListingFee, postArgs, rankListings, readBoard, readFeePrices, sendBoardAction } from './p2p-board.js';
+import { KIND, NOT_ALL_SHOWN, boardAddress, boardView, feeOperation, inbox as readInbox, myListings, openListings, parseListingFee, postArgs, rankListings, readBoard, readFeePrices, sendBoardAction } from './p2p-board.js';
 
 // Terms of Use (js/terms-gate.js, same as the Pools page): agree on every wallet connect, and before a send if this
 // browser has not agreed to the current version yet. A missing gate counts as "not agreed".
@@ -134,6 +134,12 @@ function contractFor(key) {
 }
 
 async function checkContract(chain, address) {
+  // on a mainnet only the listed contract, never an address from a link, even with the same code (audit AFP-O01)
+  try {
+    assertListedContract(chain, address);
+  } catch (e) {
+    throw new Error(`${chain.label}: ${e.message}`);
+  }
   if (chain.kind === 'koinos') {
     const r = await readKoinosHtlc({ nodeUrl: chain.rpc, provider: kProvider(chain.rpc), address });
     if (!r.ok) throw new Error(`${chain.label}: ${r.reason}`);
@@ -298,12 +304,12 @@ async function lockOn(chain, contract, { sender, receiver, token, amount, hashlo
     if (!r.lock) throw new Error('Locked, but the lock could not be read back yet. Reload in a minute.');
     return r.lock;
   }
-  assertCanLock(chain);
+  assertCanLock(chain, { contract });
   if (!sameAddress(token, NATIVE)) {
     const allowed = await readEvmAllowance(chain.rpc, token, sender, contract);
     if (allowed < amount) await sendEvmTx({ wallet: window.ethereum, url: chain.rpc, chain, from: sender, tx: buildEvmApprove(token, contract, amount), onStep });
   }
-  // the fee contract (afp-htlc-fee/1) takes the lock's fee as one more argument: 0.15% (at most $15) on mainnet, 0 on
+  // the fee contract (afp-htlc-fee/2) takes the lock's fee as one more argument: 0.15% (at most $15) on mainnet, 0 on
   // test chains; it comes out of what the receiver gets, only if the swap is claimed
   const h = await readEvmHtlc(chain.rpc, contract);
   if (!h.ok) throw new Error(`${chain.label}: ${h.reason} Nothing was sent.`);
@@ -573,7 +579,8 @@ async function openSwap(text) {
   // Mainnet offers open only while the switch is on and "Real money" is picked; claims and refunds of locks made
   // before a switch-off still work from "Get coins back" (lock numbers), which never needs the switch.
   // A mainnet offer opens whatever the switch says, so its locks can always be claimed or refunded; only a NEW
-  // lock needs the switch (canLock below, and assertCanLock in the library).
+  // lock needs the switch (canLock below, and assertCanLock in the library). It opens only with the listed
+  // contracts, though: parseLink (checkOffer) and checkContract refuse any other address (AFP-O01).
   const mainnet = isMainnet(CHAINS[offer.give.chain]);
   if (mainnet && state.network !== 'mainnet') say('network-status', 'This is a MAINNET (real money) swap.', 'bad');
   const give = chainView(offer.give.chain);
@@ -632,7 +639,7 @@ function withFeeChecks(plan, s) {
   return { ...plan, actions: plan.actions.filter((a) => a.id !== 'claim-want'), warnings: plan.warnings.concat(`Don't claim: ${p.join(' ')} Wait, and refund after your own deadline.`) };
 }
 
-// The fee in an EVM lock (afp-htlc-fee/1) is set by whoever locked it but comes out of what the receiver gets: it
+// The fee in an EVM lock (afp-htlc-fee/2) is set by whoever locked it but comes out of what the receiver gets: it
 // must not be more than this page would have set (0.15%, at most $15), with 10% room for prices moving in between.
 function evmFeeProblems(chain, lock, meta, prices = {}) {
   const fee = lock?.fee ?? 0n;
@@ -1095,14 +1102,15 @@ $('board-load').addEventListener('click', async () => {
     const me = state.kWallet;
     const shown = [];
     // board order: the highest listing fee first, equal ones oldest first (Carl 2026-12-08); "Newest first" re-sorts
-    for (const l of rankListings(await openListings({ provider: boardProvider(), address, kind: KIND.crossChain, now })).slice(0, 100)) {
+    const read = await openListings({ provider: boardProvider(), address, kind: KIND.crossChain, now, details: true });
+    for (const l of rankListings(read.list).slice(0, 100)) {
       const c = await listingCard(l, now, l.lister === me).catch(() => null);
       if (c) shown.push({ l, card: c });
     }
     state.board = shown;
     $('board-tools').hidden = !shown.length;
     showBoard();
-    say('board-status', '');
+    say('board-status', read.complete ? '' : NOT_ALL_SHOWN);
   } catch (e) {
     say('board-status', e.message, 'bad');
   } finally {

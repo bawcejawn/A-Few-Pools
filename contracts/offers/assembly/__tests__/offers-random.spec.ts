@@ -61,6 +61,34 @@ function isOpen(id: u64): bool {
   const m = model[i32(id - 1)];
   return !m.cancelled && now < m.expires;
 }
+function msgsOn(i: i32, ref: u64): i32 {
+  let n = 0;
+  for (let k = 0; k < model.length; k++) {
+    const m = model[k];
+    if (m.lister == i && m.kind == 3 && m.ref == ref && !m.cancelled && now < m.expires) n++;
+  }
+  return n;
+}
+// reads a whole open list (the paid list when ref is 0, else the messages that answer ref) in pages of 20, checking
+// the total, that no id shows twice and nothing cancelled is there
+function readList(ref: u64, step: i32): u64[] {
+  const ids: u64[] = [];
+  let total: u64 = 0;
+  for (let skip: u64 = 0; skip == 0 || skip < total; skip += 20) {
+    const r = ref == 0 ? B!.get_listings(new offers.list_arguments(skip, 20)) : B!.get_replies(new offers.replies_arguments(ref, skip, 20));
+    total = r.total;
+    for (let i = 0; i < r.listings.length; i++) {
+      const l = r.listings[i];
+      expect(ids.includes(l.id)).toBe(false, `step ${step}: id ${l.id} twice in list ${ref}`);
+      expect(l.cancelled).toBe(false, `step ${step}: cancelled ${l.id} left list ${ref}`);
+      expect(ref == 0 ? l.kind != 3 : l.kind == 3 && l.ref_id == ref).toBe(true, `step ${step}: ${l.id} belongs in list ${ref}`);
+      ids.push(l.id);
+    }
+    if (total == 0) break;
+  }
+  expect(u64(ids.length)).toBe(total, `step ${step}: list ${ref} total`);
+  return ids;
+}
 function dealListed(i: i32, ref: u64): bool {
   for (let k = 0; k < model.length; k++) {
     const m = model[k];
@@ -110,7 +138,7 @@ describe("offer board, random run", () => {
         let expect_ok = signer == lister && days >= 1 && days <= 30 && openFor(lister) < 10 && !feeFails && feeOk;
         if (kind == 1) expect_ok = expect_ok && !dealListed(lister, ref);
         if (kind == 2) expect_ok = expect_ok && note.length > 0;
-        if (kind == 3) expect_ok = expect_ok && note.length > 0 && isOpen(ref);
+        if (kind == 3) expect_ok = expect_ok && note.length > 0 && isOpen(ref) && msgsOn(lister, ref) < 3;
         auth(who(signer));
         transfers(feeFails ? 1 : 0);
         if (expect_ok) {
@@ -156,6 +184,15 @@ describe("offer board, random run", () => {
           expect(() => { B!.cancel(new offers.id_arguments(CID)); }).toThrow(`step ${step}: cancel must be refused`);
           refused++;
         }
+      } else if (roll < 86 && model.length > 0) {
+        // anyone prunes a few random ids (open, closed or made up): open ones must stay in their lists
+        const p = new offers.prune_arguments();
+        const n: u32 = 1 + below(8);
+        for (let k: u32 = 0; k < n; k++) p.ids.push(u64(1 + below(u32(model.length) + 2)));
+        auth(who(i32(below(3))));
+        B!.prune(p);
+        MockVM.commitTransaction();
+        ok++;
       } else {
         now += chance(50) ? u64(below(48)) * HOUR : u64(below(12)) * DAY;
         MockVM.setHeadInfo(new chain.head_info(null, now, 1));
@@ -181,6 +218,19 @@ describe("offer board, random run", () => {
           expect(l.expires).toBe(model[k].expires);
         }
         expect(B!.get_listing(new offers.id_arguments(u64(model.length + 1))).id).toBe(0, "nothing past the last id");
+        // the open lists: every open entry is in its list (expired ones may wait for a sweep or prune)
+        const paid = readList(0, step);
+        for (let k = 0; k < model.length; k++) {
+          const id = u64(k + 1);
+          if (model[k].kind != 3 && isOpen(id)) expect(paid.includes(id)).toBe(true, `step ${step}: open listing ${id} is in the paid list`);
+        }
+        for (let r = 0; r < model.length; r++) {
+          const ref = u64(r + 1);
+          const replies = readList(ref, step);
+          for (let k = 0; k < model.length; k++) {
+            if (model[k].kind == 3 && model[k].ref == ref && isOpen(u64(k + 1))) expect(replies.includes(u64(k + 1))).toBe(true, `step ${step}: open message ${k + 1} is on ${ref}`);
+          }
+        }
       }
     }
     log(`random run: ${ok} went through, ${refused} refused as the model said, ${model.length} listings, ${fees} fees`);

@@ -15,6 +15,12 @@ window.OFFICIAL_TOKENS = {
     // KOINDX: added 2026-12-05 at Carl's request. Read on chain that day: symbol KOINDX, 8 decimals, supply 350,000,000;
     // its own code (not the KoinCity template), with mint and burn. On KoinDX's token list.
     { sym: 'KOINDX', name: 'Koindx Token', id: '1DdERbxQte8XCwLQT8KVDyq1NJo5EGhpdg', dec: 8, note: 'The token of the KoinDX exchange.' },
+    // BUN and FLOUR: added 2026-12-08 at Carl's request, so the Koinos Tools picture book's swap links work
+    // (docs/book-links.md). Read on chain that day: Koinos Tools reward tokens, 8 decimals, coins made only by free
+    // claims (once per wallet per gift). FLOUR takes a 2% tax on trades with our pool: a buy arrives 2% short, a sell or
+    // deposit costs 2% on top (the pool still receives exactly what it priced). Their only pool is BUN/FLOUR.
+    { sym: 'BUN', name: 'Bun Coin', id: '1AzD8atS6Y7kg9BNpfvzMiZ2gpRigi6Anc', dec: 8, note: 'Picture-book coin (Koinos Tools): free to claim, for learning.' },
+    { sym: 'FLOUR', name: 'Flour', id: '13bm6b223bAnXrUfWHSpx6u3RR2eUs1zrb', dec: 8, taxBps: 200, note: 'Picture-book coin (Koinos Tools): free to claim. 2% tax on buys and sells with A Few Pools.' },
   ],
   ethereum: [
     { sym: 'vKOIN', name: 'KOIN bridged by Vortex', id: '0xa50ad3a559A10f384a5bB2e27516f63E0B937b1A', dec: 8, twin: 'KOIN', note: 'The official KOIN on Ethereum: 1 vKOIN = 1 KOIN locked in the Vortex bridge.' },

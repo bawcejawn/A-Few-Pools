@@ -14,6 +14,13 @@
 (function () {
   const isAddr = a => /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(String(a || ''));
   const DAY = 86400000;
+  // Audit AB-065 (2026-12-09): the live liquidity lock lets a contract running inside the launcher's own transaction
+  // lock all their shares for good (lock() does not require a direct call), and it is sealed. No NEW lock goes to it;
+  // its existing locks stay and work as before. A new lock contract with a direct-call rule comes after an outside check.
+  const RETIRED_SHARELOCKS = Object.freeze(['14iGTHgHY9eoHBbwzABs64yuBw1aAAJD4U']);
+  const LOCKS_CLOSED = 'This deposit needs a lock, and the liquidity lock contract is not live yet (new locks are paused while a safer one is built). Add 10,000 KOIN worth or more for now.';
+  // the lock contract new locks may go to, or '' (none set, or retired)
+  const openShareLock = a => (isAddr(a) && !RETIRED_SHARELOCKS.includes(String(a)) ? String(a) : '');
 
   // ---------- pure parts ----------
   // the link's token and base, only if they are addresses (nothing else from the address bar is used)
@@ -108,7 +115,7 @@
       { to: 'pool', fn: 'add_liquidity', args: { from: p.wallet, token_a: p.base, token_b: p.token, amount_a: p.amtBase.toString(), amount_b: p.amtTok.toString(), min_shares: shares.toString() } },
     ];
     if (p.lockDays) {
-      if (!isAddr(p.shareLock)) throw new Error('This deposit needs a lock, and the liquidity lock contract is not live yet. Add 10,000 KOIN or more, or come back once locks are open.');
+      if (!openShareLock(p.shareLock)) throw new Error(LOCKS_CLOSED);
       if (!(p.lockDays === Infinity || (p.lockDays > 0 && p.lockDays <= 36500))) throw new Error('Pick a lock length.');
       calls.push({ to: 'lock', fn: 'lock', args: { from: p.wallet, token_a: p.base, token_b: p.token, shares: shares.toString(), unlock_ms: unlockMs(p.lockDays, p.now) } });
     }
@@ -124,7 +131,7 @@
     if (!info || !info.exists) return 'none';
     return BigInt(info.total_shares || 0) === 0n && BigInt(info.reserve_a || 0) === 0n && BigInt(info.reserve_b || 0) === 0n ? 'empty' : 'live';
   }
-  const core = { withTax, parseLink, requestLink, parseRequest, requestUrl, lockFromParam, lockParam, requestMail, launchStep, REQ_MAX, koinWorth, lockChoices, unlockMs, firstShares, planDeposit, poolState, DAY };
+  const core = { withTax, parseLink, requestLink, parseRequest, requestUrl, lockFromParam, lockParam, requestMail, launchStep, REQ_MAX, koinWorth, lockChoices, unlockMs, firstShares, planDeposit, poolState, DAY, RETIRED_SHARELOCKS, openShareLock };
   if (typeof module !== 'undefined' && module.exports) { module.exports = core; return; }
   window.AFPLaunchPage = core;
 
@@ -213,14 +220,15 @@
     const d = depositState(); if (!d) return;
     $('lnBaseLbl').textContent = d.b.sym + ' amount'; $('lnTokLbl').textContent = S.tok.sym + ' amount';
     const sel = $('lnLock'), was = sel.value;
-    const choices = d.need.ok ? lockChoices(d.need.days) : [];
+    const lockOpen = !!openShareLock(CFG.shareLock);
+    const choices = d.need.ok ? lockChoices(d.need.days).filter(x => lockOpen || x === 0) : []; // no lock offered while locks are closed
     sel.innerHTML = choices.map(x => `<option value="${x === Infinity ? 'life' : x}">${lockName(x)}</option>`).join('');
     if ([...sel.options].some(o => o.value === was)) sel.value = was;
     const w = d.worth === null ? '?' : A().fmt(d.worth, 2);
     $('lnRule').textContent = d.need.ok
-      ? `Worth about ${w} KOIN on the ${d.b.sym} side. ${d.need.days === 0 ? 'No lock needed (you may still choose one).' : 'Required lock: ' + lockName(d.need.days) + ' or longer.'}${d.need.days && !isAddr(CFG.shareLock) ? ' Locks are not open yet: add 10,000 KOIN worth or more for now.' : ''}`
+      ? `Worth about ${w} KOIN on the ${d.b.sym} side. ${d.need.days === 0 ? 'No lock needed (you may still choose one).' : 'Required lock: ' + lockName(d.need.days) + ' or longer.'}${d.need.days && !lockOpen ? ' New locks are paused while a safer lock contract is built: add 10,000 KOIN worth or more for now.' : ''}`
       : (d.need.reason || 'Not enough.');
-    $('lnGo').disabled = !d.need.ok || S.busy || !(d.amtBase > 0n && d.amtTok > 0n) || (pickedDays() > 0 && !isAddr(CFG.shareLock));
+    $('lnGo').disabled = !d.need.ok || S.busy || !(d.amtBase > 0n && d.amtTok > 0n) || ((pickedDays() > 0 || d.need.days > 0) && !lockOpen);
   }
   const pickedDays = () => { const v = $('lnLock').value; return v === 'life' ? Infinity : Number(v || 0); };
 
@@ -273,7 +281,7 @@
     sel.innerHTML = lockChoices(req).map(x => `<option value="${lockParam(x)}">${lockName(x)}</option>`).join('');
     if ([...sel.options].some(o => o.value === was)) sel.value = was;
     $('lnRqRule').textContent = !d.need ? 'Enter the ' + d.b.sym + ' amount to see the lock the rules need.'
-      : d.need.ok ? `Worth about ${A().fmt(d.worth, 2)} KOIN on the ${d.b.sym} side. ${d.need.days === 0 ? 'No lock needed (you may still choose one).' : 'Required lock: ' + lockName(d.need.days) + ' or longer.'}`
+      : d.need.ok ? `Worth about ${A().fmt(d.worth, 2)} KOIN on the ${d.b.sym} side. ${d.need.days === 0 ? 'No lock needed (you may still choose one).' : 'Required lock: ' + lockName(d.need.days) + ' or longer.'}${d.need.days && !openShareLock(CFG.shareLock) ? ' New locks are paused while a safer lock contract is built, so this deposit can only be made once locks reopen (or with 10,000 KOIN worth or more, which needs no lock). You can still send the request now.' : ''}`
       : (d.need.reason || 'Not enough.');
     $('lnRqRule').classList.toggle('bad', !!(d.need && !d.need.ok));
   }
@@ -306,7 +314,7 @@
     const r = await readAll(base, token);
     if (!r.res.ok) throw new Error('The token no longer passes the check. Nothing was sent.');
     if (r.state !== 'empty') throw new Error('Someone added liquidity to this pool first, so it is no longer empty. Nothing was sent. Check it again.');
-    const plan = planDeposit({ wallet: who, pool: A().CONTRACT, base, token, amtBase: d.amtBase, amtTok: d.amtTok, tokTaxBps: r.tax, lockDays: days, shareLock: CFG.shareLock, listingFeeKoin: L().SETTINGS.listingFeeKoin, feeTo: CFG.feeTo, koin: (A().T.KOIN || {}).id, now: Date.now() });
+    const plan = planDeposit({ wallet: who, pool: A().CONTRACT, base, token, amtBase: d.amtBase, amtTok: d.amtTok, tokTaxBps: r.tax, lockDays: days, shareLock: openShareLock(CFG.shareLock), listingFeeKoin: L().SETTINGS.listingFeeKoin, feeTo: CFG.feeTo, koin: (A().T.KOIN || {}).id, now: Date.now() });
     const rows = [['Pool', `${b.sym} / ${tok.sym}`], ['You add', `${A().fmt(A().fromRaw(d.amtBase, b.dec), 8)} ${b.sym} + ${A().fmt(A().fromRaw(d.amtTok, tok.dec), 8)} ${tok.sym}`],
       ['Starting price', `1 ${tok.sym} = ${A().fmt(A().fromRaw(d.amtBase, b.dec) / A().fromRaw(d.amtTok, tok.dec), 8)} ${b.sym}`], ['Pool shares (exact)', plan.shares.toString()], ['Lock', lockName(days)]];
     if (r.tax) rows.push([tok.sym + ' tax', `up to ${r.tax / 100}% on top (the token's own rule)`]);

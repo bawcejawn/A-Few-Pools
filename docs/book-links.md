@@ -46,7 +46,7 @@ contract itself (that would lose the tokens anyway). Nothing the book does chang
 Safety rules a link can't get around: swap links pre-fill **official tokens only** (the Tokens page list); anything
 else falls back to the default pair. A liquidity link only picks a pool that is already in the pool list. No link
 can choose the contract, a receiver or a wallet, and no link sends anything: the reader checks and signs in Kondor.
-So BUN/FLOUR **swap** links work only once BUN and FLOUR are on the official list (Carl's choice); the liquidity
+BUN and FLOUR are on the official list (2026-12-08), so their swap links work too; the liquidity
 link works as soon as the owner creates the pool.
 
 `/swap` and `/liquidity` without `.html` also work on GitHub Pages.
@@ -56,11 +56,19 @@ link works as soon as the owner creates the pool.
 Allowed on every link and harmless. Today nothing counts it: afewpools.com has no server and no tracking. Counting
 needs Carl's choice (see the thread "Link the Koinos Tools picture book to A Few Pools").
 
-## 5. BUN/FLOUR
+## 5. BUN/FLOUR (checked on chain 2026-12-08)
 
-- 2026-12-06: BUN and FLOUR are **not on mainnet**. In the book they live only in practice mode (`site/book/ledger.js`,
-  a pretend chain in the browser). Carl first launches both from the Koinos Tools token launch page (template,
-  code locked, 0% tax recommended), then creates the pair on the Owner page with the first deposit in one transaction.
-- Pair rules: both tokens pass the trusted-source check (template + code locked), but the launch rules want KOIN or an
-  official token on one side; BUN/FLOUR is an owner exception for the book.
-- The bot ignores BUN/FLOUR (not on KoinDX's list), unless "unlistedAllowed" is switched on.
+- BUN `1AzD8atS6Y7kg9BNpfvzMiZ2gpRigi6Anc` (Koinos Tools reward token, code `3083ff7b…`) and FLOUR
+  `13bm6b223bAnXrUfWHSpx6u3RR2eUs1zrb` (`koinos-tools-flour-token/1`, code `5e6b4ff0…`). 8 decimals each. Coins exist
+  only through free claims (once per wallet per gift).
+- Both are on the official list since 2026-12-08 (Carl's choice), so `swap.html?in=BUN&out=FLOUR` works.
+- The pair is inside the pool contract (the pool stores token_a = FLOUR, token_b = BUN). The owner created it on
+  2026-12-08 (tx `0x1220941346f8974d1d269dcb1ee9ce918c3919af031b5606de8b1665faba35a01b00`).
+- FLOUR's 2% tax with our pool: `get_quote` / `min_out` are what the pool sends, and a FLOUR buyer receives 2% less.
+  Selling or adding FLOUR needs 2% extra FLOUR in the wallet (approve the plain amount; the tax is taken on top, so the
+  pool's books stay right). Removing liquidity: the FLOUR part arrives 2% short.
+- Watch: FLOUR in the middle of a multi-step swap route would fail (the first step delivers 2% short, the next step
+  needs the full amount). Today no route can pass through it (its only pool is BUN/FLOUR). Before anyone creates a
+  second FLOUR pool, keep taxed tokens out of the route's middle steps (js/swap.js, RED).
+- The bot and the Launch page don't treat either as a launch-template token. As official tokens, they could be a
+  launch base, but they have no KOIN price, so the Launch page refuses them as a base.
