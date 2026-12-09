@@ -7,7 +7,7 @@
 import { Contract, utils } from '../kt/koilib-global.js';
 import { pricesFrom } from './p2p-fee.js';
 import { readContractState } from '../kt/tools/wallet-scanner/src/scanner.js';
-import { TOKEN_APPROVE_ABI, checkNetwork, signAndSend } from '../kt/tools/escrow/src/escrow.js';
+import { TOKEN_APPROVE_ABI, checkNetwork, isRetiredEscrow, signAndSend } from '../kt/tools/escrow/src/escrow.js';
 
 // The exact board build this site accepts (contracts/offers/build/release/offers.wasm; a test checks the match).
 export const OFFERS_WASM_SHA256 = '83959847db9e119451b97a11e729ce05cccd80f65ed7a075f94a17217fae1e9a';
@@ -165,6 +165,8 @@ export function postArgs({ lister, kind, refContract = '', refId = 0n, note = ''
   if (kind !== KIND.message && (f < LISTING_FEE_AMOUNT || f > LISTING_FEE_AMOUNT * MAX_FEE_TIMES)) throw new Error('The listing fee is 1 to 1000 vUSDT. Nothing was sent.');
   if (kind === KIND.escrow) {
     if (!ADDRESS.test(refContract) || BigInt(refId) <= 0n) throw new Error('That is not an escrow deal. Nothing was sent.');
+    // the retired escrow (version 1, AB-113): its makers should cancel back, never advertise
+    if (isRetiredEscrow(refContract)) throw new Error('Deals in the old escrow can not be listed: cancel it to get your tokens back. Nothing was sent.');
     return { lister, kind, ref_contract: refContract, ref_id: String(BigInt(refId)), note: String(note), days: d, fee: String(f) };
   }
   if (kind === KIND.crossChain) {

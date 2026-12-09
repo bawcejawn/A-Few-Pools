@@ -8,7 +8,7 @@
 import { TimeoutProvider } from '../kt/tools/koilib-fixes/src/index.js';
 import {
   ADDRESS, DEPLOYMENTS, ESCROW_ABI, NETWORKS, TEMPLATE_CODE, TEMPLATE_V1, createSummary, describeDeal, describeError, formatAmount,
-  UNVERIFIED_RISK, listDeals, listMyDeals, readCreateForm, readDeal, readEscrow, readTokenMeta, sendEscrowAction,
+  UNVERIFIED_RISK, isRetiredEscrow, listOpenDeals, secondNodeFor, listDeals, listMyDeals, readCreateForm, readDeal, readEscrow, readTokenMeta, sendEscrowAction,
   unverifiedTokens,
 } from '../kt/tools/escrow/src/escrow.js';
 import { escrowTakeFees, feeWallet, feeWords } from './p2p-fee.js';
@@ -59,6 +59,20 @@ function setBusy(busy) {
   for (const id of ['create', 'read-deal', 'my-deals', 'recent-deals', 'listed-deals', 'my-listings', 'check-escrow', 'network', 'escrow', 'custom-url']) $(id).disabled = busy;
   for (const b of document.querySelectorAll('#deals button')) b.disabled = busy;
   if ($('use-local')) $('use-local').disabled = busy;
+  if ($('open-deals')) $('open-deals').disabled = busy;
+  if (retiredNow()) $('create').disabled = true; // no new deals on the old escrow, ever (AB-113)
+}
+
+// The escrow picked now takes no new deals (the live version 1 on mainnet, audit AB-113).
+function retiredNow() {
+  return $('network').value === 'mainnet' && isRetiredEscrow(DEPLOYMENTS.mainnet);
+}
+
+// Shows or hides the "no new deals" notice on the Make a deal tab, and locks its Send button.
+function showRetired() {
+  const retired = retiredNow();
+  $('retired-note').hidden = !retired;
+  $('create').disabled = retired || state.busy;
 }
 
 // ---------- network and escrow ----------
@@ -118,6 +132,17 @@ function showWhere() {
     });
     box.replaceChildren(el('strong', { text: 'Koinos mainnet: ' }), 'the escrow is not live on mainnet yet. Until it is, try every step for free on a test chain on your own computer (',
       el('a', { href: 'https://bawcejawn.github.io/Koinos-Tools/local-chain/', rel: 'noopener', text: 'set one up' }), ', then paste the escrow address under Advanced). ', use);
+    box.className = 'where unsure';
+    return;
+  }
+  showRetired();
+  if (retiredNow()) {
+    const list = el('button', { type: 'button', id: 'open-deals', class: 'secondary', text: 'List every open deal' });
+    list.disabled = state.busy;
+    list.addEventListener('click', listEveryOpenDeal);
+    box.replaceChildren(el('strong', { text: 'Koinos mainnet: no new deals. ' }),
+      'A flaw found on 9 Dec 2026 could let anyone freeze every deposit in this escrow, and its code can never be fixed. '
+      + 'Made a deal here? Cancel it now to get your tokens back (My deals, then Cancel). Open deals can still be taken. ', list);
     box.className = 'where unsure';
     return;
   }
@@ -474,7 +499,8 @@ async function dealCard(deal, now, viewer, ctx) {
   }
   const listed = state.listings[`${ctx.escrow}|${deal.id}|${deal.maker}`];
   if (listed) card.prepend(el('p', { class: 'badge', text: `On the offer board until ${new Date(listed.expires).toLocaleString()} (listing fee ${vusdt(listed.paid)} vUSDT)` }));
-  if (isMaker && open && !listed && boardAddress() && ctx.net.network === 'mainnet') row.append(listButton(deal, ctx));
+  // never advertise a deal in the retired escrow: its maker should cancel it back (AB-113)
+  if (isMaker && open && !listed && boardAddress() && ctx.net.network === 'mainnet' && !isRetiredEscrow(ctx.escrow)) row.append(listButton(deal, ctx));
   if (isMaker && listed) row.append(unlistButton(listed, ctx));
   card.dataset.open = String(open);
   card.dataset.search = [deal.giveToken, deal.getToken, metas[deal.giveToken]?.symbol, metas[deal.getToken]?.symbol, deal.maker, `#${deal.id}`].filter(Boolean).join(' ').toLowerCase();
@@ -512,9 +538,12 @@ function actionButton(label, action, deal, words, ctx, riskCard) {
       // the A Few Pools fee: mainnet takes only, both sides' 0.15% (at most $30) in the same transaction as the take
       const fee = action === 'take' && net.network === 'mainnet' ? escrowTakeFees(deal, me, feeWallet(), await readFeePrices(provider(net))) : [];
       await termsAgreed('beforeSend');
-    const r = await sendEscrowAction({
+      // a take on mainnet is checked on a second, independent node too (AB-114)
+      const second = secondNodeFor(net.rpc, net.network);
+      const r = await sendEscrowAction({
         provider: provider(net), nodeUrl: net.rpc, signer: kondorSigner(me, escrow), escrow, network: net.network,
         action, id: deal.id, expect: deal, verified: verifiedList(), allowUnverified: riskOk, extraOperations: await feeOperation(fee),
+        secondProvider: second ? new TimeoutProvider([second]) : null,
         onStep: (s) => { step = s; say('deal-status', STEPS[s] ?? s); },
       });
       say('deal-status', action === 'take' ? `Done: you took deal ${deal.id} (block ${r.blockNumber}). Both sides have their tokens.` : `Done: deal ${deal.id} is cancelled and the tokens went back to the maker (block ${r.blockNumber}).`, 'ok');
@@ -552,8 +581,8 @@ async function run(fn) {
   setBusy(true);
   say('deal-status', 'Reading the chain…');
   try {
-    await fn();
-    say('deal-status', '');
+    const done = await fn(); // a reader may return a line to show: { text, kind }
+    say('deal-status', done?.text ?? '', done?.kind ?? '');
   } catch (e) {
     say('deal-status', describeError(e, 'check'), 'bad');
   } finally {
@@ -584,6 +613,22 @@ $('my-deals').addEventListener('click', () => run(async () => {
   const { own, named } = await listMyDeals({ provider: provider(net), address: escrow, account: me });
   await showDeals([...own, ...named].slice(0, 30), net, escrow);
 }));
+
+// Every open deal in the old escrow (read only, no wallet): who still has tokens in it (AB-113).
+function listEveryOpenDeal() {
+  return run(async () => {
+    const net = pickNetwork();
+    const escrow = escrowAddress();
+    await verifiedEscrow(net, escrow);
+    const { deals, complete } = await listOpenDeals({ provider: provider(net), address: escrow });
+    $('only-open').checked = true;
+    $('deal-filter').value = '';
+    await showDeals(deals, net, escrow);
+    const more = complete ? '' : ' The list stopped early: there may be more.';
+    const text = deals.length ? `${deals.length} open deal${deals.length === 1 ? '' : 's'} still hold tokens in this escrow.${more}` : `No open deals: nothing is waiting in this escrow.${more}`;
+    return { text, kind: deals.length || !complete ? 'bad' : 'ok' };
+  });
+}
 
 $('recent-deals').addEventListener('click', () => run(async () => {
   const net = pickNetwork();
