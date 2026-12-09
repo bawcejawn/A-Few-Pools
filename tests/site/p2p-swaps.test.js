@@ -458,7 +458,9 @@ test('no mainnet fees before the Terms of Use name them', () => {
 
 test('kt/ cross-chain code matches the contracts the Koinos Tools page uploads today (stress-test fixes, 0c96ee9)', () => {
   const evm = read('kt/tools/cross-chain-swap/src/evm.js');
-  assert.match(evm, /'b8c3f4890bc626416af8974636b1381782689a798fb1798f990fb7c60a22db9f': 'koinos-tools-htlc\/2'/, 'the EVM swap contract fingerprint Koinos Tools deploys now');
+  assert.match(evm, /'627e951e1e29ba0d053c860297fe8f29143de32bc8ada3626439ba57e193eb59': 'koinos-tools-htlc\/3'/, 'the EVM swap contract fingerprint Koinos Tools deploys now (PR 193, lock numbers bounded)');
+  assert.doesNotMatch(evm, /b8c3f4890bc62641|adaa370fd2464cfc/, 'the builds without the lock-number bound are no longer accepted (never deployed)');
+  assert.match(read('kt/tools/cross-chain-swap/src/koinos.js'), /'5fe30faa1173f8a8b81b2241022c1f7180d996be73072a21eeba491ff6cf444b': TEMPLATE,/, 'Koinos lock contract version 2');
   assert.doesNotMatch(evm, /90e1c0ab52c00e47/, 'the old EVM build is no longer accepted');
   assert.match(evm, /export const PAY_CHECK_GAS = PAY_GAS \/ 2n \+ 21_000n;/);
   const k = read('kt/tools/cross-chain-swap/src/koinos.js');
@@ -532,7 +534,7 @@ test('cross-chain, the other chain: 0.15% to that chain\'s fee wallet, at most $
 
 test('kt/ fee-contract support: lock carries the fee, 1.1M claim gas, both Locked events, fingerprint matches Koinos Tools', async () => {
   const e = await imp('kt/tools/cross-chain-swap/src/evm.js');
-  assert.strictEqual(e.RUNTIME_CODE['adaa370fd2464cfcc414d2b6615e8ce817b8ef16e8906c18f488b3372187d889'], 'afp-htlc-fee/1');
+  assert.strictEqual(e.RUNTIME_CODE['c3388ebc8482d4d14c0aba44190ee804ac71a088df54c156269f932d77546435'], 'afp-htlc-fee/2');
   const C = '0xdbF03B407c01E7cD3CBea99509d93f8DDDC8C6FB';
   const R = '0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359';
   const t = e.buildEvmLock(C, { receiver: R, token: e.NATIVE, amount: 10000n, hashlock: 'aa'.repeat(32), deadlineMs: 1_900_000_000_000, fee: 15n });
@@ -548,4 +550,54 @@ test('kt/ fee-contract support: lock carries the fee, 1.1M claim gas, both Locke
   await assert.rejects(e.sendEvmTx({ wallet, url: 'http://x', chain: { network: 'mainnet', chainId: 8453, label: 'Base', key: 'base' }, from: R, tx: t }), /switched off/);
   assert.deepEqual(asked, []);
   assert.ok(!fs.existsSync(path.join(ROOT, 'kt/tools/cross-chain-swap/src/evm.js.orig')), 'no stray patch leftovers in kt/');
+});
+
+test('audit AB-101 (v2 sync): the live pinned escrow is accepted on mainnet without the account-history check; a test-network escrow gets it', async () => {
+  const PIN = '1JdWbd5SrK4rkmqNABubLr4q8JPbpq5vhJ';
+  const url = pathToFileURL(path.join(ROOT, 'kt/tools/escrow/src/escrow.js')).href;
+  globalThis.POOLS_CONFIG = { escrow: PIN };
+  let e;
+  try { e = await import(`${url}?history`); } finally { delete globalThis.POOLS_CONFIG; }
+  // the node says: code 00792685…8ad3 (version 1), all three "authorizes" switches on
+  const hash = Buffer.from('00792685493a145c3cf2b9362105662f1a64f1a96c417ec0de7599c1f5938ad3', 'hex');
+  const inner = Buffer.concat([Buffer.from([0x0a, 0x22, 0x12, 0x20]), hash, Buffer.from([0x18, 1, 0x20, 1, 0x28, 1])]);
+  const value = Buffer.concat([Buffer.from([0x0a, inner.length]), inner]).toString('base64');
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { value } }), { headers: { 'content-type': 'application/json' } });
+  const methods = [];
+  const provider = {
+    getChainId: async () => e.MAINNET_CHAIN_ID,
+    call: async (method) => { methods.push(method); if (method === 'account_history.get_account_history') throw new Error('no history service'); return { result: '' }; },
+    readContract: async () => { methods.push('chain.read_contract'); return { result: '' }; },
+  };
+  try {
+    const live = await e.readEscrow({ nodeUrl: 'https://api.koinos.io', provider, address: PIN, network: 'mainnet' });
+    assert.strictEqual(live.ok, true, live.reason);
+    assert.strictEqual(live.template, 'koinos-tools-escrow/1');
+    assert.ok(!methods.includes('account_history.get_account_history'), 'the pinned escrow (checked by hand) needs no history read');
+    // the same code anywhere else (a test network) must show its history: here the node has none, so it is refused
+    const testProvider = { ...provider, getChainId: async () => 'test-chain' };
+    const copy = await e.readEscrow({ nodeUrl: 'http://127.0.0.1:8080', provider: testProvider, address: BOB, network: 'test' });
+    assert.strictEqual(copy.ok, false);
+    assert.match(copy.reason, /Could not read this escrow's history/);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  // the page shows the live (version 1) fingerprint, not the newest build's
+  assert.match(read('js/escrow-page.js'), /\$\('fingerprint'\)\.textContent = Object\.keys\(TEMPLATE_CODE\)\.find\(\(k\) => TEMPLATE_CODE\[k\] === TEMPLATE_V1\);/);
+});
+
+test('audit AB-111 (v2 sync): "My deals" puts the wallet\'s own deals first, reads further back, and lists deals that only name it after', async () => {
+  globalThis.POOLS_CONFIG = { escrow: '1JdWbd5SrK4rkmqNABubLr4q8JPbpq5vhJ' };
+  let e;
+  try { e = await import(`${pathToFileURL(path.join(ROOT, 'kt/tools/escrow/src/escrow.js')).href}?mine`); } finally { delete globalThis.POOLS_CONFIG; }
+  const deal = (id, maker, extra = {}) => ({ id: BigInt(id), maker, taker: '', takenBy: '', state: 'open', ...extra });
+  const all = [];
+  for (let id = 130; id > 10; id--) all.push(deal(id, BOB, { taker: ANN }));
+  for (let id = 10; id >= 1; id--) all.push(deal(id, ANN));
+  const list = async ({ start, limit }) => { const from = start === 0n ? 0 : all.findIndex((d) => d.id <= start); return from < 0 ? [] : all.slice(from, from + limit); };
+  const { own, named } = await e.listMyDeals({ account: ANN, want: 5, list });
+  assert.deepStrictEqual(own.map((d) => d.id), [10n, 9n, 8n, 7n, 6n]);
+  assert.strictEqual(named.length, 5);
+  assert.match(read('js/escrow-page.js'), /const \{ own, named \} = await listMyDeals\(\{ provider: provider\(net\), address: escrow, account: me \}\);\s*await showDeals\(\[\.\.\.own, \.\.\.named\]\.slice\(0, 30\), net, escrow\);/);
 });

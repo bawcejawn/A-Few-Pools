@@ -20,11 +20,14 @@ const ESC = '0x1111111111111111111111111111111111111111';
 
 test('the page accepts only the published escrow build, and the deploy file is that build', async () => {
   const sha = read('kt/tools/escrow/evm/runtime-fee.sha256').trim();
-  assert.strictEqual(sha, '4c4e8066ddc1760eae672aa0695cecd8fb676e6d8e9e1d85700f6187e1fa592d', 'Koinos Tools PR 158');
+  assert.strictEqual(sha, 'd01f65cb89fda434a213bdc899e03f6dcbd711c732e8585d44b0b7a96791324b', 'Koinos Tools PR 193 (version 2)');
   const lib = await imp('kt/tools/escrow/src/evm-escrow.js');
-  assert.deepStrictEqual(lib.ESCROW_RUNTIME, { [sha]: 'afp-escrow-fee/1' });
+  assert.deepStrictEqual(lib.ESCROW_RUNTIME, {
+    '4c4e8066ddc1760eae672aa0695cecd8fb676e6d8e9e1d85700f6187e1fa592d': 'afp-escrow-fee/1', // the live Base escrow (pinned): its deals stay usable
+    [sha]: 'afp-escrow-fee/2', // new escrows are version 2
+  });
   const build = JSON.parse(read('kt/tools/escrow/evm/EscrowFee.json'));
-  assert.strictEqual(build.template, 'afp-escrow-fee/1');
+  assert.strictEqual(build.template, 'afp-escrow-fee/2');
   assert.strictEqual(crypto.createHash('sha256').update(Buffer.from(build.runtime.slice(2), 'hex')).digest('hex'), sha);
   assert.ok(build.bytecode.includes(build.runtime.slice(2)), 'the creation code deploys exactly that runtime');
   assert.match(read('kt/tools/escrow/src/evm-escrow.js'), /Copied from Koinos Tools/);
@@ -104,7 +107,8 @@ test('a step reviewed on one chain or escrow is never sent to another (review mu
   const js = read('js/escrow-evm.js');
   assert.match(js, /state\.pending = null; \/\/ a deal reviewed on another chain/, 'a chain change drops the reviewed deal');
   assert.match(js, /if \(have > 0n && tokenOf\(token\)\?\.sym === 'USDT'\) await send\(buildEvmApprove\(token, state\.contract, 0n\)/, 'USDT: allowance to 0 first');
-  assert.match(js, /ESCROW_RUNTIME\[runtimeSha\] !== 'afp-escrow-fee\/1'/, 'deploy checks the build before any gas');
+  assert.match(js, /ESCROW_RUNTIME\[runtimeSha\] !== 'afp-escrow-fee\/2'/, 'deploy checks the build before any gas');
+  assert.match(js, /checkEvmEscrowCreation\(chain\.rpc, c\.address, r\.hash, \{ bytecode: build\.bytecode, feeTo \}\)/, 'after a deploy: the creation transaction carried exactly the published code (AB-101)');
 });
 
 test('kt sendWalletTx: swap locks (with or without fee) need the mainnet switch; a creation must create a contract', async () => {
@@ -308,4 +312,22 @@ test('AB-102 + AB-110 (copied Koinos Tools library): the fee wallet is always ch
   await assert.rejects(readEvmToken('http://x', CHAINS['evm-31337'], ESC, { fetchFn: tok('-1', str('X')) }), /strange decimals/);
   const t = await readEvmToken('http://x', CHAINS['evm-31337'], ESC, { fetchFn: tok(`0x${W(6)}`, str('<b>"&')) });
   assert.ok(!/[<>"'&]/.test(t.symbol), t.symbol);
+});
+
+test('audit AB-101 (v2 sync): the creation check after a deploy wants exactly the published creation code + fee wallet, in a transaction that made this address', async () => {
+  const lib = await imp('kt/tools/escrow/src/evm-escrow.js');
+  const build = JSON.parse(read('kt/tools/escrow/evm/EscrowFee.json'));
+  const HASH = `0x${'ab'.repeat(32)}`;
+  const want = lib.escrowDeployData(build.bytecode, FEE);
+  const nodeOf = ({ tx, receipt }) => async (_url, init) => {
+    const { method } = JSON.parse(init.body);
+    return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: method === 'eth_getTransactionByHash' ? tx : receipt }), { headers: { 'content-type': 'application/json' } });
+  };
+  const ok = { tx: { to: null, input: want }, receipt: { status: '0x1', contractAddress: ESC } };
+  const check = (o, feeTo = FEE) => lib.checkEvmEscrowCreation('http://n', ESC, HASH, { bytecode: build.bytecode, feeTo }, { fetchFn: nodeOf(o) });
+  assert.deepStrictEqual(await check(ok), { ok: true });
+  assert.match((await check({ ...ok, tx: { to: null, input: `${want}00` } })).reason, /not made with the published code/, 'anything extra in the creation input');
+  assert.match((await check(ok, '0x4E898B4dBBB48360a1A9fFa3Eb9d9f167F891BfF')).reason, /not made with the published code/, 'another fee wallet');
+  assert.match((await check({ ...ok, tx: { to: FEE, input: want } })).reason, /did not create a contract by itself/, 'made by another contract (a factory)');
+  assert.match((await check({ ...ok, receipt: { status: '0x1', contractAddress: FEE } })).reason, /did not create this address/);
 });

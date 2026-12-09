@@ -47,52 +47,56 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: 20 }
-      - run: npm ci --no-audit --no-fund
+      # AB-066: no install scripts, the build commands written here (not package.json's), and the wasm compared BEFORE
+      # the pull request's own test script runs. This is a consistency check, not the security gate: the lockfile,
+      # node_modules, koinos.config.js, asconfig.json and scripts/fix-stdin.cjs used here are the pull request's own.
+      # The gate is .github/workflows/contract-fingerprints.yml (main's toolchain and main's copy of that workflow).
+      - run: npm ci --ignore-scripts --no-audit --no-fund
       # the protoc plugins read their input in one call that can fail with EAGAIN; make them retry
       - run: node scripts/fix-stdin.cjs
-      - run: for i in 1 2 3; do npm run build < /dev/null && exit 0; sleep 5; done; exit 1
-      - run: npm test
+      - run: for i in 1 2 3; do npx --no-install koinos-precompiler-as . < /dev/null && npx --no-install asc build/index.ts --config asconfig.json --target release < /dev/null && break; [ $i = 3 ] && exit 1; sleep 5; done
       - name: Built wasm matches the committed one
-        run: git diff --exit-code -- build/release/pool.wasm || (echo "::warning::pool.wasm differs from the committed build"; exit 0)
+        run: git diff --exit-code -- build/release/pool.wasm || (echo "::error::pool.wasm differs from the committed build"; exit 1)
+      - run: npm test
       # the Baskets contract (contracts/baskets) shares this job and its toolchain: no extra workflow run
       - name: Baskets contract build and tests
         working-directory: contracts/baskets
         run: |
-          npm ci --no-audit --no-fund
+          npm ci --ignore-scripts --no-audit --no-fund
           node scripts/fix-stdin.cjs
-          for i in 1 2 3; do npm run build < /dev/null && break; [ $i = 3 ] && exit 1; sleep 5; done
+          for i in 1 2 3; do npx --no-install koinos-precompiler-as . < /dev/null && npx --no-install asc build/index.ts --config asconfig.json --target release < /dev/null && break; [ $i = 3 ] && exit 1; sleep 5; done
+          git diff --exit-code -- build/release/baskets.wasm || (echo "::error::baskets.wasm differs from the committed build"; exit 1)
           npm test
-          git diff --exit-code -- build/release/baskets.wasm || (echo "::warning::baskets.wasm differs from the committed build"; exit 0)
       # the Roadmap votes contract (contracts/votes) shares this job too
       - name: Roadmap votes contract build and tests
         working-directory: contracts/votes
         run: |
-          npm ci --no-audit --no-fund
+          npm ci --ignore-scripts --no-audit --no-fund
           node scripts/fix-stdin.cjs
-          for i in 1 2 3; do npm run build < /dev/null && break; [ $i = 3 ] && exit 1; sleep 5; done
-          npm test
+          for i in 1 2 3; do npx --no-install koinos-precompiler-as . < /dev/null && npx --no-install asc build/index.ts --config asconfig.json --target release < /dev/null && break; [ $i = 3 ] && exit 1; sleep 5; done
           # its code is frozen once uploaded, so the committed wasm must be exactly what this source builds
           git diff --exit-code -- build/release/votes.wasm || (echo "::error::votes.wasm differs from the committed build"; exit 1)
+          npm test
       # the liquidity lock contract (contracts/sharelock) shares this job too
       - name: Liquidity lock contract build and tests
         working-directory: contracts/sharelock
         run: |
-          npm ci --no-audit --no-fund
+          npm ci --ignore-scripts --no-audit --no-fund
           node scripts/fix-stdin.cjs
-          for i in 1 2 3; do npm run build < /dev/null && break; [ $i = 3 ] && exit 1; sleep 5; done
-          npm test
+          for i in 1 2 3; do npx --no-install koinos-precompiler-as . < /dev/null && npx --no-install asc build/index.ts --config asconfig.json --target release < /dev/null && break; [ $i = 3 ] && exit 1; sleep 5; done
           # its code can never be replaced once uploaded, so the committed wasm must be exactly what this source builds
           git diff --exit-code -- build/release/sharelock.wasm || (echo "::error::sharelock.wasm differs from the committed build"; exit 1)
+          npm test
       # the offer board contract (contracts/offers, Escrow + Cross-chain swap pages) shares this job too
       - name: Offer board contract build and tests
         working-directory: contracts/offers
         run: |
-          npm ci --no-audit --no-fund
+          npm ci --ignore-scripts --no-audit --no-fund
           node scripts/fix-stdin.cjs
-          for i in 1 2 3; do npm run build < /dev/null && break; [ $i = 3 ] && exit 1; sleep 5; done
-          npm test
+          for i in 1 2 3; do npx --no-install koinos-precompiler-as . < /dev/null && npx --no-install asc build/index.ts --config asconfig.json --target release < /dev/null && break; [ $i = 3 ] && exit 1; sleep 5; done
           # no owner and no upgrades once uploaded, so the committed wasm must be exactly what this source builds
           git diff --exit-code -- build/release/offers.wasm || (echo "::error::offers.wasm differs from the committed build"; exit 1)
+          npm test
   local-chain:
     # Full end-to-end test on a private Koinos chain in Docker: tokens, pool contract, liquidity, swaps, fees
     runs-on: ubuntu-latest

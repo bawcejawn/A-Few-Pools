@@ -8,7 +8,7 @@
 import { CHAINS, isMainnet } from '../kt/tools/cross-chain-swap/src/chains.js';
 import { NATIVE, checkEvmAddress, hexToBytes, sha256Hex, evmNow, readEvmAllowance, readEvmBalance, readEvmToken, sameAddress, sendWalletTx, buildEvmApprove } from '../kt/tools/cross-chain-swap/src/evm.js';
 import {
-  ESCROW_RUNTIME, buildEvmCancel, buildEvmMake, buildEvmReturn, buildEvmTake, checkEvmEscrow, checkEvmEscrowBuild, dealIdFromReceipt,
+  ESCROW_RUNTIME, buildEvmCancel, buildEvmMake, buildEvmReturn, buildEvmTake, checkEvmEscrow, checkEvmEscrowBuild, checkEvmEscrowCreation, dealIdFromReceipt,
   escrowDeployData, readEvmDeal, readEvmDealCount,
 } from '../kt/tools/escrow/src/evm-escrow.js';
 import { escrowEvmFees, evmFeeWallet } from './p2p-fee.js';
@@ -477,13 +477,16 @@ async function deploy() {
   const feeTo = isMainnet(chain) ? evmFeeWallet(state.key) : wallet();
   const build = await (await fetch('kt/tools/escrow/evm/EscrowFee.json', { cache: 'no-store' })).json();
   const runtimeSha = await sha256Hex(hexToBytes(String(build.runtime || '')));
-  if (build.template !== 'afp-escrow-fee/1' || ESCROW_RUNTIME[runtimeSha] !== 'afp-escrow-fee/1' || !String(build.bytecode || '').includes(String(build.runtime).slice(2))) throw new Error('The contract build did not load. Nothing was sent.');
+  if (build.template !== 'afp-escrow-fee/2' || ESCROW_RUNTIME[runtimeSha] !== 'afp-escrow-fee/2' || !String(build.bytecode || '').includes(String(build.runtime).slice(2))) throw new Error('The contract build did not load. Nothing was sent.');
   const r = await sendWalletTx({ wallet: window.ethereum, url: chain.rpc, chain, from: wallet(), tx: { data: escrowDeployData(build.bytecode, feeTo), value: '0x0' }, onStep: (s) => say('evm-deploy-status', s === 'sign' ? 'Confirm in your wallet…' : 'Waiting for the chain…') });
   // a brand-new escrow is not pinned yet, so only its code and fee wallet are checked here; deals and sends use
   // checkEvmEscrow, which on a mainnet accepts only the pinned address (added in a reviewed PR)
   const c = await checkEvmEscrowBuild(chain.rpc, r.receipt.contractAddress, { feeTo });
   if (!c.ok) throw new Error(`Sent, but the new escrow does not check out: ${c.reason}`);
-  say('evm-deploy-status', `The escrow is on ${chain.label} at ${c.address} (fees to ${c.feeTo}). Send this address to Claude: it is used only after it is pinned in the site's code in a reviewed pull request.`, 'ok');
+  // and the transaction that made it carried exactly the published creation code (nothing planted in its storage, AB-101)
+  const made = await checkEvmEscrowCreation(chain.rpc, c.address, r.hash, { bytecode: build.bytecode, feeTo });
+  if (!made.ok) throw new Error(`Sent, but the new escrow does not check out: ${made.reason}`);
+  say('evm-deploy-status', `The escrow is on ${chain.label} at ${c.address} (fees to ${c.feeTo}). Send this address and the transaction ${r.hash} to Claude: it is used only after it is pinned in the site's code in a reviewed pull request.`, 'ok');
   if (!isMainnet(chain)) { $('evm-escrow-addr').value = c.address; await pickChain(state.key); }
 }
 

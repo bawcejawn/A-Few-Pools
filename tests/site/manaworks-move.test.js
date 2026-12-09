@@ -79,7 +79,9 @@ test('menus and the phone app: the moved pages are gone, one "More Koinos tools"
 
 test('data jobs: the holders job is gone and no workflow was added', () => {
   const wf = fs.readdirSync(path.join(ROOT, '.github', 'workflows')).sort();
-  assert.deepStrictEqual(wf, ['bot-paper.yml', 'ci.yml', 'kit-watch.yml', 'market-history.yml', 'pool-stats.yml', 'vhp-alert.yml']);
+  // contract-fingerprints.yml is the audit AB-066 build gate (pull requests and main only, no timer); see ci-contract-builds.test.js.
+  assert.deepStrictEqual(wf, ['bot-paper.yml', 'ci.yml', 'contract-fingerprints.yml', 'kit-watch.yml', 'market-history.yml', 'pool-stats.yml', 'vhp-alert.yml']);
+  assert.doesNotMatch(src('.github/workflows/contract-fingerprints.yml'), /schedule:|cron/, 'the build gate never runs on a timer');
   assert.doesNotMatch(src('.github/workflows/kit-watch.yml'), /"Token holders"/);
 });
 

@@ -74,6 +74,17 @@ test('an answer from the wrong origin, or from another window, is ignored', asyn
   say({ type: 'hello', address: ME });
 });
 
+test('another Pocket Signer window cannot take over a live link', async () => {
+  const intruder = { closed: false, postMessage: (msg, origin) => posted.push({ msg, origin, intruder: true }), focus() {} };
+  say({ type: 'hello', address: OTHER }, { source: intruder });
+  const p = P.pocketSigner(ME).signTransaction(tx());
+  await tick();
+  const ask = lastPost('sign');
+  assert.ok(ask && !ask.intruder, 'the request still goes to the linked tab');
+  say({ type: 'refused', id: ask.msg.id, message: 'no' });
+  await assert.rejects(p, /no/);
+});
+
 test('a signed transaction that was changed is refused', async () => {
   const bad = [
     (t) => { t.operations[0].call_contract.args = 'AQ=='; },

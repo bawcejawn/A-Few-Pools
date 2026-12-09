@@ -12,7 +12,7 @@
 //  - Cross-chain claim on Koinos: 0.15% of the KOIN the receiver claims, at most $15 (the Koinos side's half of the
 //    $30).
 //  - Cross-chain, the other chain's side (Carl, 2026-12-08: each chain has its own fee wallet, fees go straight to it):
-//    the swap contract there (afp-htlc-fee/1) pays the fee to that chain's fee wallet (POOLS_CONFIG.crossChain.feeTo)
+//    the swap contract there (afp-htlc-fee/2) pays the fee to that chain's fee wallet (POOLS_CONFIG.crossChain.feeTo)
 //    inside the claim, out of what the receiver gets. The locker's page sets it: 0.15% of the lock, at most $15
 //    (USDC = $1, ETH at the price KoinPrice reads; another coin has no price here, so it is not charged).
 //  - The $30 cap: each fee is valued in dollars (vUSDT and vUSDC = $1; KOIN and vETH at the prices KoinPrice reads
