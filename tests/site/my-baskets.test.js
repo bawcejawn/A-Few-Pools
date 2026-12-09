@@ -137,12 +137,25 @@ const named = (name, at, from = KOIN) => { const b = M.make({ name, from, fromSy
   { to: UP, sym: 'UP', dec: 8, spent: String(10n * E8), before: '0', after: String(20n * E8) },
 ] }, at); return b; };
 
-test('By Basket: buying the same Basket twice shows as one Basket with two purchases, newest first', () => {
+// n tokens bought with 10 KOIN each (fake token ids, valid addresses)
+const TOK = i => '1' + 'TokenAddr' + String.fromCharCode(65 + i).repeat(24);
+const multi = (name, at, from, to) => M.make({ name, from: KOIN, fromSym: 'KOIN', fromDec: 8, koinPerFrom: 1, koinUsd: 0.05,
+  legs: Array.from({ length: to - from }, (_, k) => ({ to: TOK(from + k), sym: 'T' + (from + k), dec: 8, spent: String(10n * E8), before: '0', after: String(10n * E8) })) }, at);
+
+test('one card per Basket: buying the same Basket twice adds a purchase to its card, newest first', () => {
   const list = [named('AltKoins', 1), named('Stable', 2), named('AltKoins', 3)];
   const gs = M.groups(list);
   same(gs.map(x => [x.key, x.items.length]), [['AltKoins', 2], ['Stable', 1]]);
   assert.strictEqual(gs[0].items[0].at, 3, 'newest purchase first');
-  assert.strictEqual(gs[0].combined, false);
+  assert.strictEqual(gs[0].blended, false);
+});
+
+test('a card never holds more than 10 tokens: a same-name buy that would go past 10 gets its own card', () => {
+  const list = [multi('My mix', 1, 0, 8), multi('My mix', 2, 5, 10), multi('My mix', 3, 8, 14)];
+  const gs = M.groups(list);
+  assert.ok(gs.every(x => x.tokens <= M.MAXTOK));
+  same(gs.map(x => [x.key, x.tokens, x.items.length]), [['My mix (2)', 6, 1], ['My mix', 10, 2]]);
+  assert.strictEqual(M.MAXTOK, 10);
 });
 
 test('adding purchases up: the same token is one row, gain over all of them, sales included', () => {
@@ -154,8 +167,7 @@ test('adding purchases up: the same token is one row, gain over all of them, sal
   assert.strictEqual(c.cost, 20); assert.strictEqual(c.worth, 30); assert.strictEqual(c.sold, 5);
   assert.ok(Math.abs(c.gain - 0.75) < 1e-9, '(30 + 5) / 20 - 1');
   assert.strictEqual(c.unit.sym, 'KOIN');
-  // a missing price: no made-up total
-  assert.strictEqual(M.combine([a, b], prices({}), 'paid').gain, null);
+  assert.strictEqual(M.combine([a, b], prices({}), 'paid').gain, null, 'a missing price: no made-up total');
 });
 
 test('purchases paid with different tokens are added up in KOIN, never mixing units', () => {
@@ -168,53 +180,77 @@ test('purchases paid with different tokens are added up in KOIN, never mixing un
   assert.strictEqual(u.unit.base, 'usd'); assert.ok(Math.abs(u.cost - 1.5) < 1e-9);
 });
 
-test('Combine shows chosen Baskets under one name; Split puts them back; nothing else changes', () => {
+test('Add to another Basket blends two cards under the target name; Split undoes it; tokens untouched', () => {
   const list = [named('AltKoins', 1), named('Stable', 2), named('AltKoins', 3), named('Other', 4)];
-  const merged = M.setGroup(list, ['AltKoins', 'Stable'], '  My long-term  ');
-  const gs = M.groups(merged);
-  same(gs.map(x => [x.key, x.items.length]), [['Other', 1], ['My long-term', 3]]);
-  assert.strictEqual(gs[1].combined, true);
+  const gs = M.groups(list), alt = gs.find(x => x.key === 'AltKoins'), st = gs.find(x => x.key === 'Stable');
+  const merged = M.blend(list, st.ids, alt);
+  const g2 = M.groups(merged);
+  same(g2.map(x => [x.key, x.items.length]), [['Other', 1], ['AltKoins', 3]]);
+  assert.strictEqual(g2[1].blended, true);
   same(merged.map(b => b.legs), list.map(b => b.legs), 'tokens and amounts untouched');
-  assert.strictEqual(M.setGroup(list, ['AltKoins'], '   '), list, 'no name: nothing changes');
-  // saved and read back (the name is kept, trimmed and capped)
-  const back = M.clean(JSON.parse(JSON.stringify(merged)));
-  assert.strictEqual(back[0].group, 'My long-term');
+  // adding a third Basket to the blend
+  const g3 = M.groups(M.blend(merged, g2[0].ids, g2[1]));
+  same(g3.map(x => [x.key, x.items.length]), [['AltKoins', 4]]);
+  // saved and read back
+  assert.strictEqual(M.clean(JSON.parse(JSON.stringify(merged)))[1].group, 'AltKoins');
   assert.strictEqual(M.clean([{ ...merged[0], group: 'x'.repeat(80) }])[0].group.length, 40);
   assert.strictEqual(M.clean([{ ...merged[0], group: 5 }])[0].group, '');
-  const undone = M.split(merged, 'My long-term');
-  same(M.groups(undone).map(x => x.key), ['Other', 'AltKoins', 'Stable'], 'newest purchase first');
+  const undone = M.split(merged, g2[1].ids);
+  same(M.groups(undone).map(x => x.key), ['Other', 'AltKoins', 'Stable']);
 });
 
-test('Hide on a Basket hides all its purchases; pressing again shows them all', () => {
+test('a blend that would hold more than 10 tokens is refused', () => {
+  const list = [multi('Big', 1, 0, 7), multi('Other', 2, 4, 9), multi('Wide', 3, 6, 12)];
+  const gs = M.groups(list), big = gs.find(x => x.key === 'Big'), other = gs.find(x => x.key === 'Other'), wide = gs.find(x => x.key === 'Wide');
+  assert.strictEqual(M.blendCount(big, other), 9);
+  assert.strictEqual(M.blendCount(big, wide), 12);
+  assert.strictEqual(M.blend(list, wide.ids, big), list, '12 tokens: unchanged');
+  const ok = M.blend(list, other.ids, big);
+  assert.notStrictEqual(ok, list);
+  assert.strictEqual(M.groups(ok).find(x => x.key === 'Big').tokens, 9);
+  assert.strictEqual(M.blend(list, big.ids, big), list, 'into itself: unchanged');
+});
+
+test('Hide on a card hides all its purchases; pressing again shows them all', () => {
   const list = [named('A', 1), named('A', 2), named('B', 3)];
-  const h = M.setGroupHidden(list, 'A');
-  same(h.map(b => b.hidden), [true, true, undefined]);
+  const ids = M.groups(list).find(x => x.key === 'A').ids;
+  const h = M.setIdsHidden(list, ids);
+  same(h.map(b => !!b.hidden), [true, true, false]);
   assert.strictEqual(M.groups(h).find(x => x.key === 'A').hidden, true);
-  same(M.setGroupHidden(h, 'A').map(b => b.hidden), [false, false, undefined]);
+  same(M.setIdsHidden(h, ids).map(b => !!b.hidden), [false, false, false]);
 });
 
-test('the Baskets page has the three views and the Combine controls', () => {
-  const html = src('index.html');
-  for (const id of ['myBkView', 'myBkCombine', 'myBkPickBar', 'myBkPickName', 'myBkPickGo', 'myBkPickCancel']) assert.ok(html.includes(`id="${id}"`), id);
-  for (const v of ['all', 'basket', 'each']) assert.ok(html.includes(`data-view="${v}"`), v);
-});
-
-test('Combine refuses a name already used by a Basket that was not picked', () => {
-  const list = [named('A', 1), named('B', 2), named('C', 3)];
-  assert.strictEqual(M.nameTaken(list, ['A', 'B'], 'C'), true);
-  assert.strictEqual(M.setGroup(list, ['A', 'B'], 'C'), list, 'refused: C would be pulled in');
-  assert.strictEqual(M.nameTaken(list, ['A', 'B'], 'A'), false, 'reusing a picked name is fine');
-  same(M.groups(M.setGroup(list, ['A', 'B'], 'A')).map(x => [x.key, x.items.length]), [['C', 1], ['A', 2]]);
-});
-
-test('buying a Basket you combined again adds the new purchase to the combined one', () => {
-  const old = M.setGroup([named('AltKoins', 1), named('Stable', 2)], ['AltKoins', 'Stable'], 'Mine');
-  assert.strictEqual(M.inheritGroup(old, named('AltKoins', 5)).group, 'Mine');
-  assert.strictEqual(M.inheritGroup(old, named('Other', 5)).group, undefined);
+test('buying a Basket you blended again adds the new purchase to the blend', () => {
+  const list = [named('AltKoins', 1), named('Stable', 2)];
+  const gs = M.groups(list);
+  const old = M.blend(list, gs.find(x => x.key === 'Stable').ids, gs.find(x => x.key === 'AltKoins'));
+  assert.strictEqual(M.inheritGroup(old, named('Stable', 5)).group, 'AltKoins');
+  assert.strictEqual(M.inheritGroup(old, named('New', 5)).group, undefined);
 });
 
 test('in KOIN, a sale counts at the KOIN it was sold for', () => {
   const b = named('A', 1); b.legs[0].held = '0'; b.legs[0].soldKoin = 12; b.legs[0].soldFrom = 99; b.legs[0].soldUsd = 0.6;
   const s = M.summary(b, prices({ [UP]: 1 }), 'koin');
   assert.strictEqual(s.sold, 12); assert.strictEqual(s.cost, 10); assert.ok(Math.abs(s.gain - 0.2) < 1e-9);
+});
+
+test('the Baskets page stays simple: one list, a total line, no view tabs', () => {
+  const html = src('index.html');
+  assert.ok(html.includes('id="myBkTotal"') && html.includes('id="myBkList"'));
+  assert.ok(!html.includes('id="myBkView"') && !html.includes('id="myBkPickBar"'));
+});
+
+test('long names: the second card of a 40-character Basket keeps its "(2)" so blending into it works', () => {
+  const long = 'L'.repeat(40);
+  const list = [multi(long, 1, 0, 8), multi(long, 2, 5, 11), multi('Small', 3, 0, 1)]; // 11 tokens together: two cards
+  const gs = M.groups(list), second = gs.find(x => x.key.endsWith('(2)'));
+  assert.ok(second && second.key.length <= 40);
+  const out = M.groups(M.blend(list, gs.find(x => x.key === 'Small').ids, second));
+  assert.strictEqual(out.find(x => x.key === second.key).items.length, 2, 'Small joined the (2) card');
+});
+
+test('a saved purchase with an odd id is dropped (ids travel as a comma list in the page)', () => {
+  const b = named('A', 1);
+  assert.strictEqual(M.clean([{ ...b, id: 'a,b' }]).length, 0);
+  assert.strictEqual(M.clean([b]).length, 1);
 });
