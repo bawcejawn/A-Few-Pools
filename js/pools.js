@@ -388,7 +388,8 @@
     await send([await op(pool, 'set_fee_settings', { fee_to: a, collector: a })], 'Set auto-claim to ' + short(a));
   }
   function renderV2() {
-    $('v2Box').hidden = !V2; if (!V2) return;
+    // the v2+ tools sit in several sections of the Owner panel (Requests, Pools, Contracts, Owner role): all marked data-v2
+    document.querySelectorAll('#ownerBox [data-v2]').forEach(el => { el.hidden = !V2; }); if (!V2) return;
     const keep = $('pfPool').value;
     const html = POOLS.map(p => `<option value="${p.A}/${p.B}">${p.A}/${p.B} · now ${p.fee / 100}% fee, owner ${(p.os ?? 1000) / 100}% of it</option>`).join('');
     if ($('pfPool').dataset.h !== html) { $('pfPool').innerHTML = html; $('pfPool').dataset.h = html; if (keep) $('pfPool').value = keep; }
