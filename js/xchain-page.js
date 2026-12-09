@@ -303,7 +303,7 @@ async function lockOn(chain, contract, { sender, receiver, token, amount, hashlo
     const allowed = await readEvmAllowance(chain.rpc, token, sender, contract);
     if (allowed < amount) await sendEvmTx({ wallet: window.ethereum, url: chain.rpc, chain, from: sender, tx: buildEvmApprove(token, contract, amount), onStep });
   }
-  // the fee contract (afp-htlc-fee/1) takes the lock's fee as one more argument: 0.15% (at most $15) on mainnet, 0 on
+  // the fee contract (afp-htlc-fee/2) takes the lock's fee as one more argument: 0.15% (at most $15) on mainnet, 0 on
   // test chains; it comes out of what the receiver gets, only if the swap is claimed
   const h = await readEvmHtlc(chain.rpc, contract);
   if (!h.ok) throw new Error(`${chain.label}: ${h.reason} Nothing was sent.`);
@@ -632,7 +632,7 @@ function withFeeChecks(plan, s) {
   return { ...plan, actions: plan.actions.filter((a) => a.id !== 'claim-want'), warnings: plan.warnings.concat(`Don't claim: ${p.join(' ')} Wait, and refund after your own deadline.`) };
 }
 
-// The fee in an EVM lock (afp-htlc-fee/1) is set by whoever locked it but comes out of what the receiver gets: it
+// The fee in an EVM lock (afp-htlc-fee/2) is set by whoever locked it but comes out of what the receiver gets: it
 // must not be more than this page would have set (0.15%, at most $15), with 10% room for prices moving in between.
 function evmFeeProblems(chain, lock, meta, prices = {}) {
   const fee = lock?.fee ?? 0n;

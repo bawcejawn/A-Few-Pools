@@ -8,7 +8,7 @@
 import { TimeoutProvider } from '../kt/tools/koilib-fixes/src/index.js';
 import {
   ADDRESS, DEPLOYMENTS, ESCROW_ABI, NETWORKS, TEMPLATE_SHA256, createSummary, describeDeal, describeError, formatAmount,
-  UNVERIFIED_RISK, listAccountDeals, listDeals, readCreateForm, readDeal, readEscrow, readTokenMeta, sendEscrowAction,
+  UNVERIFIED_RISK, listDeals, listMyDeals, readCreateForm, readDeal, readEscrow, readTokenMeta, sendEscrowAction,
   unverifiedTokens,
 } from '../kt/tools/escrow/src/escrow.js';
 import { escrowTakeFees, feeWallet, feeWords } from './p2p-fee.js';
@@ -579,10 +579,10 @@ $('my-deals').addEventListener('click', () => run(async () => {
   const escrow = escrowAddress();
   const me = wallet();
   await verifiedEscrow(net, escrow);
-  const deals = await listAccountDeals({ provider: provider(net), address: escrow, account: me, limit: 50 });
-  // your own deals first: anyone can name your wallet in a deal, so those come after
-  deals.sort((a, b) => Number(b.maker === me) - Number(a.maker === me));
-  await showDeals(deals.slice(0, 20), net, escrow);
+  // your own deals (made or taken) first, read further back; open deals that only name your wallet come after:
+  // anyone can name your wallet in a deal (audit AB-111)
+  const { own, named } = await listMyDeals({ provider: provider(net), address: escrow, account: me });
+  await showDeals([...own, ...named].slice(0, 30), net, escrow);
 }));
 
 $('recent-deals').addEventListener('click', () => run(async () => {

@@ -20,11 +20,14 @@ const ESC = '0x1111111111111111111111111111111111111111';
 
 test('the page accepts only the published escrow build, and the deploy file is that build', async () => {
   const sha = read('kt/tools/escrow/evm/runtime-fee.sha256').trim();
-  assert.strictEqual(sha, '4c4e8066ddc1760eae672aa0695cecd8fb676e6d8e9e1d85700f6187e1fa592d', 'Koinos Tools PR 158');
+  assert.strictEqual(sha, 'd01f65cb89fda434a213bdc899e03f6dcbd711c732e8585d44b0b7a96791324b', 'Koinos Tools PR 193 (version 2)');
   const lib = await imp('kt/tools/escrow/src/evm-escrow.js');
-  assert.deepStrictEqual(lib.ESCROW_RUNTIME, { [sha]: 'afp-escrow-fee/1' });
+  assert.deepStrictEqual(lib.ESCROW_RUNTIME, {
+    '4c4e8066ddc1760eae672aa0695cecd8fb676e6d8e9e1d85700f6187e1fa592d': 'afp-escrow-fee/1', // the live Base escrow (pinned): its deals stay usable
+    [sha]: 'afp-escrow-fee/2', // new escrows are version 2
+  });
   const build = JSON.parse(read('kt/tools/escrow/evm/EscrowFee.json'));
-  assert.strictEqual(build.template, 'afp-escrow-fee/1');
+  assert.strictEqual(build.template, 'afp-escrow-fee/2');
   assert.strictEqual(crypto.createHash('sha256').update(Buffer.from(build.runtime.slice(2), 'hex')).digest('hex'), sha);
   assert.ok(build.bytecode.includes(build.runtime.slice(2)), 'the creation code deploys exactly that runtime');
   assert.match(read('kt/tools/escrow/src/evm-escrow.js'), /Copied from Koinos Tools/);
@@ -104,7 +107,8 @@ test('a step reviewed on one chain or escrow is never sent to another (review mu
   const js = read('js/escrow-evm.js');
   assert.match(js, /state\.pending = null; \/\/ a deal reviewed on another chain/, 'a chain change drops the reviewed deal');
   assert.match(js, /if \(have > 0n && tokenOf\(token\)\?\.sym === 'USDT'\) await send\(buildEvmApprove\(token, state\.contract, 0n\)/, 'USDT: allowance to 0 first');
-  assert.match(js, /ESCROW_RUNTIME\[runtimeSha\] !== 'afp-escrow-fee\/1'/, 'deploy checks the build before any gas');
+  assert.match(js, /ESCROW_RUNTIME\[runtimeSha\] !== 'afp-escrow-fee\/2'/, 'deploy checks the build before any gas');
+  assert.match(js, /checkEvmEscrowCreation\(chain\.rpc, c\.address, r\.hash, \{ bytecode: build\.bytecode, feeTo \}\)/, 'after a deploy: the creation transaction carried exactly the published code (AB-101)');
 });
 
 test('kt sendWalletTx: swap locks (with or without fee) need the mainnet switch; a creation must create a contract', async () => {

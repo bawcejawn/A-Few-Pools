@@ -449,7 +449,9 @@ test('no mainnet fees before the Terms of Use name them', () => {
 
 test('kt/ cross-chain code matches the contracts the Koinos Tools page uploads today (stress-test fixes, 0c96ee9)', () => {
   const evm = read('kt/tools/cross-chain-swap/src/evm.js');
-  assert.match(evm, /'b8c3f4890bc626416af8974636b1381782689a798fb1798f990fb7c60a22db9f': 'koinos-tools-htlc\/2'/, 'the EVM swap contract fingerprint Koinos Tools deploys now');
+  assert.match(evm, /'627e951e1e29ba0d053c860297fe8f29143de32bc8ada3626439ba57e193eb59': 'koinos-tools-htlc\/3'/, 'the EVM swap contract fingerprint Koinos Tools deploys now (PR 193, lock numbers bounded)');
+  assert.doesNotMatch(evm, /b8c3f4890bc62641|adaa370fd2464cfc/, 'the builds without the lock-number bound are no longer accepted (never deployed)');
+  assert.match(read('kt/tools/cross-chain-swap/src/koinos.js'), /'5fe30faa1173f8a8b81b2241022c1f7180d996be73072a21eeba491ff6cf444b': TEMPLATE,/, 'Koinos lock contract version 2');
   assert.doesNotMatch(evm, /90e1c0ab52c00e47/, 'the old EVM build is no longer accepted');
   assert.match(evm, /export const PAY_CHECK_GAS = PAY_GAS \/ 2n \+ 21_000n;/);
   const k = read('kt/tools/cross-chain-swap/src/koinos.js');
@@ -523,7 +525,7 @@ test('cross-chain, the other chain: 0.15% to that chain\'s fee wallet, at most $
 
 test('kt/ fee-contract support: lock carries the fee, 1.1M claim gas, both Locked events, fingerprint matches Koinos Tools', async () => {
   const e = await imp('kt/tools/cross-chain-swap/src/evm.js');
-  assert.strictEqual(e.RUNTIME_CODE['adaa370fd2464cfcc414d2b6615e8ce817b8ef16e8906c18f488b3372187d889'], 'afp-htlc-fee/1');
+  assert.strictEqual(e.RUNTIME_CODE['c3388ebc8482d4d14c0aba44190ee804ac71a088df54c156269f932d77546435'], 'afp-htlc-fee/2');
   const C = '0xdbF03B407c01E7cD3CBea99509d93f8DDDC8C6FB';
   const R = '0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359';
   const t = e.buildEvmLock(C, { receiver: R, token: e.NATIVE, amount: 10000n, hashlock: 'aa'.repeat(32), deadlineMs: 1_900_000_000_000, fee: 15n });
