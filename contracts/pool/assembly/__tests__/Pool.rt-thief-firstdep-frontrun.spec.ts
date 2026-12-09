@@ -75,7 +75,7 @@ describe("rt-thief first deposit front-run", () => {
     // the site builds today: floor(sqrt(1e8 * 3000e8)) - 1000 = 5477224575.
     expect(() => {
       P!.add_liquidity(new pool.add_liquidity_arguments(USER, TA, TB, 1 * E8, 3000 * E8, 5477224575));
-    }).toThrow("ATTACK WORKS: first-deposit front-run; victim's whole token A was taken at the attacker's 1e6:2 ratio with min_shares=1");
+    }).toThrow("ATTACK WORKS: first-deposit front-run; victim's whole token A was taken at the attacker's 1e6:2 ratio despite the site's first-deposit min_shares");
   });
 
   it("control: a proper first-deposit min_shares refuses the front-run deposit", () => {
