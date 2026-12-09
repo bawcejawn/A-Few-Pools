@@ -128,3 +128,93 @@ test('the page: My Baskets panel on the Baskets page, recorded by Rebalance with
   assert.doesNotMatch(my, /\.send\(|\.op\(|signTransaction|transfer/, 'read-only: it never builds or sends a transaction');
   assert.doesNotMatch(my.replace(/^\s*\/\/.*$/gm, ''), /\bAPR\b|APY|shares?\b(?! of)/i);
 });
+
+// (arrays made inside the test sandbox are compared as JSON)
+const same = (a, b, m) => assert.strictEqual(JSON.stringify(a), JSON.stringify(b), m);
+// Views (Carl 2026-12-09): All together, By Basket (every purchase of a Basket inside it), Each purchase; Combine and Split.
+const VETH = '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG';
+const named = (name, at, from = KOIN) => { const b = M.make({ name, from, fromSym: from === KOIN ? 'KOIN' : 'VHP', fromDec: 8, koinPerFrom: 1, koinUsd: 0.05, legs: [
+  { to: UP, sym: 'UP', dec: 8, spent: String(10n * E8), before: '0', after: String(20n * E8) },
+] }, at); return b; };
+
+test('By Basket: buying the same Basket twice shows as one Basket with two purchases, newest first', () => {
+  const list = [named('AltKoins', 1), named('Stable', 2), named('AltKoins', 3)];
+  const gs = M.groups(list);
+  same(gs.map(x => [x.key, x.items.length]), [['AltKoins', 2], ['Stable', 1]]);
+  assert.strictEqual(gs[0].items[0].at, 3, 'newest purchase first');
+  assert.strictEqual(gs[0].combined, false);
+});
+
+test('adding purchases up: the same token is one row, gain over all of them, sales included', () => {
+  const a = named('A', 1), b = named('B', 2); // 10 KOIN -> 20 UP each (0.5 KOIN per UP)
+  b.legs[0].held = String(10n * E8); b.legs[0].soldFrom = 5; b.legs[0].soldKoin = 5; // sold 10 UP for 5 KOIN
+  const c = M.combine([a, b], prices({ [UP]: 1 }), 'paid');
+  assert.strictEqual(c.rows.length, 1);
+  assert.strictEqual(c.rows[0].held, 30);
+  assert.strictEqual(c.cost, 20); assert.strictEqual(c.worth, 30); assert.strictEqual(c.sold, 5);
+  assert.ok(Math.abs(c.gain - 0.75) < 1e-9, '(30 + 5) / 20 - 1');
+  assert.strictEqual(c.unit.sym, 'KOIN');
+  // a missing price: no made-up total
+  assert.strictEqual(M.combine([a, b], prices({}), 'paid').gain, null);
+});
+
+test('purchases paid with different tokens are added up in KOIN, never mixing units', () => {
+  const a = named('A', 1), v = named('V', 2, VHP); v.koinPerFrom = 2; // paid 10 VHP worth 20 KOIN
+  const c = M.combine([a, v], prices({ [UP]: 1, [VHP]: 2 }), 'paid');
+  assert.strictEqual(c.unit.base, 'koin');
+  assert.strictEqual(c.cost, 30, '10 KOIN + 10 VHP x 2');
+  assert.strictEqual(c.worth, 40, '40 UP at 1 KOIN');
+  const u = M.combine([a, v], prices({ [UP]: 1, [VHP]: 2 }), 'usd');
+  assert.strictEqual(u.unit.base, 'usd'); assert.ok(Math.abs(u.cost - 1.5) < 1e-9);
+});
+
+test('Combine shows chosen Baskets under one name; Split puts them back; nothing else changes', () => {
+  const list = [named('AltKoins', 1), named('Stable', 2), named('AltKoins', 3), named('Other', 4)];
+  const merged = M.setGroup(list, ['AltKoins', 'Stable'], '  My long-term  ');
+  const gs = M.groups(merged);
+  same(gs.map(x => [x.key, x.items.length]), [['Other', 1], ['My long-term', 3]]);
+  assert.strictEqual(gs[1].combined, true);
+  same(merged.map(b => b.legs), list.map(b => b.legs), 'tokens and amounts untouched');
+  assert.strictEqual(M.setGroup(list, ['AltKoins'], '   '), list, 'no name: nothing changes');
+  // saved and read back (the name is kept, trimmed and capped)
+  const back = M.clean(JSON.parse(JSON.stringify(merged)));
+  assert.strictEqual(back[0].group, 'My long-term');
+  assert.strictEqual(M.clean([{ ...merged[0], group: 'x'.repeat(80) }])[0].group.length, 40);
+  assert.strictEqual(M.clean([{ ...merged[0], group: 5 }])[0].group, '');
+  const undone = M.split(merged, 'My long-term');
+  same(M.groups(undone).map(x => x.key), ['Other', 'AltKoins', 'Stable'], 'newest purchase first');
+});
+
+test('Hide on a Basket hides all its purchases; pressing again shows them all', () => {
+  const list = [named('A', 1), named('A', 2), named('B', 3)];
+  const h = M.setGroupHidden(list, 'A');
+  same(h.map(b => b.hidden), [true, true, undefined]);
+  assert.strictEqual(M.groups(h).find(x => x.key === 'A').hidden, true);
+  same(M.setGroupHidden(h, 'A').map(b => b.hidden), [false, false, undefined]);
+});
+
+test('the Baskets page has the three views and the Combine controls', () => {
+  const html = src('index.html');
+  for (const id of ['myBkView', 'myBkCombine', 'myBkPickBar', 'myBkPickName', 'myBkPickGo', 'myBkPickCancel']) assert.ok(html.includes(`id="${id}"`), id);
+  for (const v of ['all', 'basket', 'each']) assert.ok(html.includes(`data-view="${v}"`), v);
+});
+
+test('Combine refuses a name already used by a Basket that was not picked', () => {
+  const list = [named('A', 1), named('B', 2), named('C', 3)];
+  assert.strictEqual(M.nameTaken(list, ['A', 'B'], 'C'), true);
+  assert.strictEqual(M.setGroup(list, ['A', 'B'], 'C'), list, 'refused: C would be pulled in');
+  assert.strictEqual(M.nameTaken(list, ['A', 'B'], 'A'), false, 'reusing a picked name is fine');
+  same(M.groups(M.setGroup(list, ['A', 'B'], 'A')).map(x => [x.key, x.items.length]), [['C', 1], ['A', 2]]);
+});
+
+test('buying a Basket you combined again adds the new purchase to the combined one', () => {
+  const old = M.setGroup([named('AltKoins', 1), named('Stable', 2)], ['AltKoins', 'Stable'], 'Mine');
+  assert.strictEqual(M.inheritGroup(old, named('AltKoins', 5)).group, 'Mine');
+  assert.strictEqual(M.inheritGroup(old, named('Other', 5)).group, undefined);
+});
+
+test('in KOIN, a sale counts at the KOIN it was sold for', () => {
+  const b = named('A', 1); b.legs[0].held = '0'; b.legs[0].soldKoin = 12; b.legs[0].soldFrom = 99; b.legs[0].soldUsd = 0.6;
+  const s = M.summary(b, prices({ [UP]: 1 }), 'koin');
+  assert.strictEqual(s.sold, 12); assert.strictEqual(s.cost, 10); assert.ok(Math.abs(s.gain - 0.2) < 1e-9);
+});

@@ -120,3 +120,19 @@ html[data-view=roadmap] #roadmap{display:block}
 .myBkTop{flex-wrap:wrap}.myBkTop>b{flex:1}.myBkHide{padding:4px 10px!important;font-size:14px!important}
 .myBkTag{font-size:13px;padding:2px 8px;border-radius:999px;border:1px solid var(--line,#2c323e);color:var(--mute,#c0c5d1)}
 .myBkClosed{background:#12141a}.myBkHidden{opacity:.65}
+/* My Baskets views (Carl 2026-12-09): All together / By Basket / Each purchase, Combine */
+.myBkViews{margin-top:-2px}.myBkTop>b.myBkName,.myBkPick{flex:1 1 140px;min-width:0;overflow-wrap:anywhere}.myBkActs{display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:flex-end}
+@media(max-width:480px){.myBkBoard li{grid-template-columns:24px minmax(0,1.6fr) minmax(40px,1fr) auto;gap:8px}.myBkT{font-size:14px}.myBkT th,.myBkT td{padding:3px 2px}}.myBkBtns{display:flex;gap:6px;flex-wrap:wrap}
+.myBkPickBar{border:1px dashed #566079;border-radius:10px;padding:10px 12px;margin-bottom:10px;background:#141826}.myBkPickBar .status{margin:0 0 8px}
+.myBkPickRow{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.myBkPickRow input{flex:1 1 200px;min-width:0;font:inherit;font-size:16px;padding:7px 10px;border-radius:8px;border:1px solid var(--line,#2c323e);background:#0f1117;color:var(--ink,#e8eaee)}
+.myBkPick{display:flex;align-items:center;gap:8px;flex:1;cursor:pointer}.myBkPick input{width:20px;height:20px;accent-color:#7c8cff}.myBkPicked{border-color:#7c8cff;box-shadow:0 0 0 1px #7c8cff inset}
+.myBkMix{display:flex;height:14px;border-radius:999px;overflow:hidden;margin-top:8px;background:#0f1117}.myBkMix span{display:block;height:100%;min-width:2px}
+.myBkLegend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:14px;color:var(--mute,#c0c5d1);margin-top:4px}.myBkLegend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+.myBkBuys{margin-top:6px;font-size:15px}.myBkBuys summary{cursor:pointer;color:var(--mute,#c0c5d1)}.myBkBuys ul{list-style:none;margin:6px 0 0;padding:0}
+.myBkBuys li{display:grid;grid-template-columns:1fr auto auto;gap:10px;padding:4px 0;border-top:1px solid var(--line,#2c323e)}.myBkBuys li b.up{color:var(--up,#2fd08a)}.myBkBuys li b.down{color:var(--down,#ff5d6c)}
+.myBkAll{grid-column:1/-1;background:linear-gradient(160deg,#1a1f33,#151820 60%)}
+.myBkHero{display:flex;flex-wrap:wrap;gap:8px 28px;margin:6px 0 2px}.myBkHero>div{display:flex;flex-direction:column}.myBkHero b{font-size:30px;line-height:1.15}.myBkHero b.up{color:var(--up,#2fd08a)}.myBkHero b.down{color:var(--down,#ff5d6c)}
+.myBkSub{margin:12px 0 4px;font-size:16px;font-weight:600}
+.myBkBoard{list-style:none;margin:0;padding:0}.myBkBoard li{display:grid;grid-template-columns:28px minmax(0,1.2fr) minmax(60px,2fr) auto;gap:10px;align-items:center;padding:6px 0;border-top:1px solid var(--line,#2c323e);font-size:15px}
+.myBkRank{text-align:center;color:var(--mute,#c0c5d1)}.myBkRName{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.myBkBoard b.up{color:var(--up,#2fd08a)}.myBkBoard b.down{color:var(--down,#ff5d6c)}
+.myBkBarW{height:10px;border-radius:999px;background:#0f1117;overflow:hidden}.myBkBar{display:block;height:100%;border-radius:999px}.myBkBar.up{background:var(--up,#2fd08a)}.myBkBar.down{background:var(--down,#ff5d6c)}
