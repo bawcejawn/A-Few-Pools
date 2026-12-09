@@ -10,7 +10,7 @@ import { readContractState } from '../kt/tools/wallet-scanner/src/scanner.js';
 import { TOKEN_APPROVE_ABI, checkNetwork, signAndSend } from '../kt/tools/escrow/src/escrow.js';
 
 // The exact board build this site accepts (contracts/offers/build/release/offers.wasm; a test checks the match).
-export const OFFERS_WASM_SHA256 = '59ca5bbcfb491a27b7ccd42315f128fde12338639d9ed0a347da95ca997e2c88';
+export const OFFERS_WASM_SHA256 = 'bf95cbb0332c72d55e0ee7784be0bf9080470dedc10e958a4426c88554fadf21';
 export const KIND = Object.freeze({ escrow: 1, crossChain: 2, message: 3 });
 export const MAX_DAYS = 30;
 export const MAX_OPEN = 10;
@@ -85,42 +85,59 @@ export async function readBoard({ nodeUrl, provider, address, feeTo = globalThis
   return { ok: true, settings: { feeToken: String(result.fee_token), feeTo: String(result.fee_to), feeAmount: BigInt(result.fee_amount ?? 0) } };
 }
 
-/** Open paid listings of one kind (escrow or cross-chain; 0 = both), read newest first until a page goes back past
- *  the longest a listing lasts (30 days) or `pages` pages of 50 were read. Messages are not here (replies). Show them
- *  with rankListings. A post landing between two page reads shifts the pages: a listing is never listed twice. */
 // read(method, args) -> { result }: the board's read call (tests pass a stand-in)
 const reader = (address, provider) => (method, args) => board(address, provider).functions[method](args);
 
-export async function openListings({ provider, address, kind, now, pages = 20, read = reader(address, provider) }) {
-  const out = [];
+export const PAGE = 20;
+export const NOT_ALL_SHOWN = 'Some offers may not be shown: the board changed while it was read, or it is very long. Read it again to refresh.'; // the board answers at most 20 entries a call (notes are up to 1000 bytes each)
+
+// Reads a whole open list page by page. The board keeps only open entries there (plus expired ones not swept out yet),
+// so cancelled or expired spam can't push open ones out of view (audit RUN 2 lead, as the EVM board's AB-103/AB-104).
+// A cancel between two reads moves the last entry into the gap, which can hide one entry: entries are de-duplicated,
+// and `complete` is true only when the whole list was read and its total did not change meanwhile (pages show a
+// "refresh" line otherwise). Returns { list, complete, stale } (stale: closed ids seen; the board's own sweeps take
+// them out as new posts come, and anyone may pass them to its prune).
+async function readOpenList(read, method, args, now, pages) {
+  const list = [];
+  const stale = [];
   const seen = new Set();
-  const oldest = Number(now) - MAX_DAYS * 86_400_000;
+  let total = 0n;
+  let first = null;
+  let changed = false;
+  let got = 0n;
   for (let p = 0; p < pages; p++) {
-    const { result } = await read('get_listings', { skip: String(p * 50), limit: 50 });
-    const list = (result?.listings ?? []).map(normalizeListing);
-    for (const l of list) {
-      if ((!kind || l.kind === kind) && isOpen(l, now) && !seen.has(l.id)) out.push(l);
+    const { result } = await read(method, { ...args, skip: String(BigInt(p * PAGE)), limit: PAGE });
+    total = BigInt(result?.total ?? 0);
+    if (first === null) first = total;
+    else if (total !== first) changed = true;
+    const page = (result?.listings ?? []).map(normalizeListing);
+    for (const l of page) {
+      if (seen.has(l.id)) continue;
       seen.add(l.id);
+      if (isOpen(l, now)) list.push(l);
+      else stale.push(l.id);
     }
-    if (list.length < 50 || list[list.length - 1].created < oldest) break;
+    got += BigInt(page.length);
+    if (page.length < PAGE || BigInt((p + 1) * PAGE) >= total) break;
   }
-  return out;
+  return { list, complete: got >= total && !changed, stale };
 }
 
-/** The open messages that answer listing (or message) `id`, newest first (up to `pages` pages of 50). */
-export async function replies({ provider, address, id, now, pages = 4, read = reader(address, provider) }) {
-  const out = [];
-  const seen = new Set();
-  for (let p = 0; p < pages; p++) {
-    const { result } = await read('get_replies', { id: String(BigInt(id)), skip: String(p * 50), limit: 50 });
-    const list = (result?.listings ?? []).map(normalizeListing);
-    for (const l of list) {
-      if (isOpen(l, now) && !seen.has(l.id)) out.push(l);
-      seen.add(l.id);
-    }
-    if (list.length < 50) break;
-  }
-  return out;
+/** Open paid listings of one kind (escrow or cross-chain; 0 = both), up to `pages` pages of 20. Messages are not here
+ *  (replies). Show them with rankListings. Returns the listings; with details: true, { list, complete, stale }. */
+export async function openListings({ provider, address, kind, now, pages = 100, details = false, read = reader(address, provider) }) {
+  const r = await readOpenList(read, 'get_listings', {}, now, pages);
+  r.list = r.list.filter((l) => l.kind !== KIND.message && (!kind || l.kind === kind));
+  return details ? r : r.list;
+}
+
+/** The open messages that answer listing (or message) `id`, newest first (up to `pages` pages of 20). Messages are
+ *  free, so many wallets can flood one listing (3 each): with details: true the page learns whether it saw them all. */
+export async function replies({ provider, address, id, now, pages = 10, details = false, read = reader(address, provider) }) {
+  const want = BigInt(id);
+  const r = await readOpenList(read, 'get_replies', { id: String(want) }, now, pages);
+  r.list = r.list.filter((l) => l.kind === KIND.message && l.refId === want).sort((a, b) => (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
+  return details ? r : r.list;
 }
 
 /** My inbox: the open messages that answer any of my open listings or messages (`mine`, at most 10), keeping only

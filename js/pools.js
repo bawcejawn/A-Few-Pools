@@ -613,7 +613,7 @@
   // Offer board set-up (one time, Escrow swap + Cross-chain swap pages), the same way: contracts/offers/deploy.js; the
   // upload with all three flags on plus initialize with the 1 vUSDT listing fee to the fee wallet. No owner. The page
   // only sends the exact committed build (js/p2p-board.js names the same fingerprint; a test checks both).
-  const OFFERS_WASM_SHA256 = '59ca5bbcfb491a27b7ccd42315f128fde12338639d9ed0a347da95ca997e2c88';
+  const OFFERS_WASM_SHA256 = 'bf95cbb0332c72d55e0ee7784be0bf9080470dedc10e958a4426c88554fadf21';
   const FROZEN_SETUP = {
     offers: { name: 'offer board', abi: () => window.OFFERS_ABI, sha: OFFERS_WASM_SHA256, file: 'offers-deploy-tx-signed.json',
       check: (t, w) => window.AFPPrepared.checkPreparedOffers(t, w), ops: (abi, c, b) => window.AFPPrepared.offersSetupOps(Contract, abi, c, b),

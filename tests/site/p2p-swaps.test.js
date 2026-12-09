@@ -210,38 +210,47 @@ test('board: the typed listing fee and the board order (highest paid first, equa
   assert.strictEqual(b.normalizeListing({}).paid, 0n);
 });
 
-test('board: reading pages stops past 30 days or on a short page, never lists twice; replies and the inbox', async () => {
+test('board: reads the open list in pages of 20 up to its total, never lists twice, reports closed ones and an unread rest; replies and the inbox', async () => {
   const b = await imp('js/p2p-board.js');
   const DAY = 86_400_000;
   const now = 100 * DAY;
-  // paid listings 120..1, one every half day back from now, each lasting 30 days
-  const L = (id) => { const created = now - (120 - id) * DAY / 2; return { id: String(id), kind: id % 2 ? 2 : 1, created: String(created), expires: String(created + 30 * DAY) }; };
+  // the open paid list holds 45 entries; 40 and 41 expired (not swept yet), 42 cancelled
+  const L = (id) => ({ id: String(id), kind: id % 2 ? 2 : 1, created: String(now - DAY), expires: String(id === 40 || id === 41 ? now - 1 : now + DAY), cancelled: id === 42 });
+  const ids = Array.from({ length: 45 }, (_, i) => i + 1);
   const calls = [];
   const pageRead = async (method, args) => {
     calls.push([method, args]);
+    assert.strictEqual(args.limit, 20, 'pages of 20');
     const skip = Number(args.skip);
-    const ids = [];
-    for (let i = 120 - skip; i > 120 - skip - 50 && i > 0; i--) ids.push(i);
-    return { result: { listings: ids.map(L) } };
+    return { result: { listings: ids.slice(skip, skip + 20).map(L), total: String(ids.length) } };
   };
-  const open = await b.openListings({ now, read: pageRead });
-  assert.deepStrictEqual(calls.map((c) => c[1].skip), ['0', '50'], 'page 2 goes back past 30 days: stop');
-  assert.strictEqual(open.length, 60);
-  assert.ok(open.every((l) => b.isOpen(l, now)));
+  const r = await b.openListings({ now, read: pageRead, details: true });
+  assert.deepStrictEqual(calls.map((c) => c[1].skip), ['0', '20', '40'], 'up to the total, then stop');
+  assert.strictEqual(r.list.length, 42);
+  assert.strictEqual(r.complete, true);
+  assert.deepStrictEqual(r.stale, [40n, 41n, 42n], 'closed ones are reported for prune');
+  assert.ok(r.list.every((l) => b.isOpen(l, now)));
   calls.length = 0;
-  const short = await b.openListings({ now, read: async (m, a) => { calls.push(a); return { result: { listings: [L(120), L(119)] } }; } });
-  assert.strictEqual(calls.length, 1, 'a short page is the last');
-  assert.strictEqual(short.length, 2);
+  const part = await b.openListings({ now, read: pageRead, pages: 1, details: true });
+  assert.strictEqual(part.complete, false, 'only one page of three read');
+  assert.strictEqual(calls.length, 1);
+  // a cancel between two reads moves the last entry into the gap: shown once
   let n = 0;
-  const shifted = await b.openListings({ now, read: async () => ({ result: { listings: (n++ === 0 ? Array.from({ length: 50 }, (_, i) => 120 - i) : Array.from({ length: 10 }, (_, i) => 71 - i)).map(L) } }) });
-  assert.strictEqual(new Set(shifted.map((l) => l.id)).size, shifted.length, 'a shifted page shows nothing twice');
-  assert.strictEqual(shifted.length, 59, '120..71, then 71 again (dropped) down to 62');
+  const shifted = await b.openListings({ now, read: async () => ({ result: { listings: (n++ === 0 ? ids.slice(0, 20) : [20, ...ids.slice(21, 39)]).map(L), total: '39' } }) });
+  assert.strictEqual(new Set(shifted.map((l) => l.id)).size, shifted.length, 'nothing twice');
+  n = 0;
+  const moved = await b.openListings({ now, details: true, read: async (m, a) => ({ result: { listings: (n++ === 0 ? ids.slice(0, 20) : [20, ...ids.slice(21, 39)]).map(L), total: n === 1 ? '40' : '39' } }) });
+  assert.strictEqual(moved.complete, false, 'the total changed between pages: maybe one was missed, say so');
+  assert.match(read('js/escrow-page.js'), /if \(!state\.listingsComplete\) say\('deal-status', NOT_ALL_SHOWN\);/);
+  assert.match(read('js/xchain-page.js'), /say\('board-status', read\.complete \? '' : NOT_ALL_SHOWN\);/);
+  assert.strictEqual(shifted.length, 38);
   assert.strictEqual((await b.openListings({ now, kind: 1, read: pageRead })).every((l) => l.kind === 1), true);
+  assert.strictEqual((await b.openListings({ now, read: async () => ({ result: {} }) })).length, 0, 'an empty board');
   // replies: only open ones; the inbox asks get_replies for each of my listings AND messages
-  const msgs = { 5: [{ id: '30', kind: 3, note: 'offer', expires: String(now + DAY) }, { id: '29', kind: 3, note: 'old', expires: String(now - 1) }, { id: '28', kind: 3, note: 'gone', expires: String(now + DAY), cancelled: true }],
-    9: [{ id: '31', kind: 3, note: 'reply', expires: String(now + DAY) }] };
+  const msgs = { 5: [{ id: '30', kind: 3, ref_id: '5', note: 'offer', expires: String(now + DAY) }, { id: '29', kind: 3, ref_id: '5', note: 'old', expires: String(now - 1) }, { id: '28', kind: 3, ref_id: '5', note: 'gone', expires: String(now + DAY), cancelled: true }, { id: '27', kind: 3, ref_id: '6', note: 'not for 5', expires: String(now + DAY) }],
+    9: [{ id: '31', kind: 3, ref_id: '9', note: 'reply', expires: String(now + DAY) }] };
   const asked = [];
-  const rread = async (method, args) => { asked.push([method, args.id]); return { result: { listings: msgs[args.id] ?? [] } }; };
+  const rread = async (method, args) => { asked.push([method, args.id]); return { result: { listings: msgs[args.id] ?? [], total: String((msgs[args.id] ?? []).length) } }; };
   assert.deepStrictEqual((await b.replies({ id: 5n, now, read: rread })).map((m) => m.note), ['offer']);
   asked.length = 0;
   const mine = [{ id: 5n, kind: 2 }, { id: 9n, kind: 3 }];
