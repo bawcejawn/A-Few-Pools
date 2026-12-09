@@ -48,12 +48,13 @@
   // people (staking, locks, deposits, escrow, bridges, baskets, rewards…); 'w' a smart wallet (it guards its own account
   // with authorize and keeps nothing for others, like the bot's Bot Guard); '' a plain wallet, or code we can't read
   // (no ABI): then it's left as a holder, so nobody is dropped from the pie on a guess. The pie leaves out 'p' and 'c'.
-  const CUSTODY = /stake|lock|deposit|withdraw|claim|escrow|bridge|basket|vote|offer|order|reward|sponsor|redeem|swap|liquidity|pool|vault|vest|auction|bet|game|lottery/;
+  // whole words of a method name (get_locks, getBulkUserStakes → get_bulk_user_stakes), so "block" or "alphabet" never match
+  const CUSTODY = /(^|_)(stake|unstake|lock|unlock|deposit|withdraw|claim|escrow|deal|bridge|basket|vote|offer|order|reward|sponsor|redeem|swap|liquidity|pool|vault|vest|vesting|auction|bet|game|lottery)s?(_|$)/;
   function accountKind(meta) {
     const m = meta && meta.meta;
     if (!m || typeof m !== 'object' || typeof m.abi !== 'string' || !m.abi) return '';
     let names;
-    try { names = Object.keys((JSON.parse(m.abi) || {}).methods || {}).map(n => String(n).toLowerCase().replace(/[^a-z0-9]/g, '_')); } catch (e) { return ''; }
+    try { names = Object.keys((JSON.parse(m.abi) || {}).methods || {}).map(n => String(n).replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().replace(/[^a-z0-9]/g, '_')); } catch (e) { return ''; }
     if (!names.length) return '';
     if (names.includes('swap') && (names.includes('get_reserves') || names.includes('getreserves'))) return 'p';
     if (names.some(n => CUSTODY.test(n))) return 'c';

@@ -270,13 +270,27 @@
   // a live lookup has no marks from the job, so this browser asks the chain what its largest holders are (after the
   // first paint; answers are kept for the visit)
   const KCACHE = {};
+  const HUGE = ['19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', '12Y5vW6gk8GceH53YfRkRre2Rrcsgw7Naq']; // KOIN, VHP
+  // (a published list carries kindsChecked: how many of its largest holders the job already checked; only the rest of
+  // the top KIND_TOP are asked here, so a list the job couldn't finish checking still gets its contracts marked)
+  async function metaOnce(id) {
+    for (const url of NODES) {
+      const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 8000);
+      try {
+        const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'contract_meta_store.get_contract_meta', params: { contract_id: id } }), signal: ctl.signal });
+        const j = await r.json(); if (!j.error) return j.result;
+      } catch (e) { /* the other node */ } finally { clearTimeout(t); }
+    }
+    throw new Error('no node answered');
+  }
   async function liveKinds(run) {
-    const todo = rows.filter(r => !r.hidden && !r.k && !LABELS[r.a] && !(r.a in KCACHE)).slice(0, L.KIND_TOP).map(r => r.a);
+    const from = DATA.source === 'live' ? 0 : Math.max(0, Math.floor(Number(DATA.kindsChecked) || 0));
+    const todo = DATA.holders.slice(from, L.KIND_TOP).map(h => h.a).filter(a => L.isAddress(a) && !LABELS[a] && !(a in KCACHE) && !rows.some(r => r.a === a && r.k));
     let i = 0;
     const one = async () => {
       while (i < todo.length && run === RUN) {
         const a = todo[i++];
-        try { KCACHE[a] = L.accountKind(await rpcCall('contract_meta_store.get_contract_meta', { contract_id: a }, 8000)); } catch (e) {}
+        try { KCACHE[a] = L.accountKind(await metaOnce(a)); } catch (e) {} // one short try: a node error just leaves it unmarked
       }
     };
     await Promise.all(Array.from({ length: 8 }, one));
@@ -323,6 +337,8 @@
         if (r.ok) { const d = await r.json(); if (run !== RUN) return; if (d && Array.isArray(d.holders)) { DATA = d; return show(run); } }
       } catch (e) { /* no published list: read it live below */ }
       if (run !== RUN) return;
+      // KOIN and VHP have millions of history entries: far too many for a browser, so they wait for the job
+      if (HUGE.includes(TOKEN)) { clear("This token's holder list can't be loaded right now. It's built by a job that runs every few hours; try again in a few minutes."); return; }
     }
     if (!inIndex(TOKEN)) {
       // not in A Few Pools: read it live (once per visit; "Read further back" continues the same reading)
@@ -385,7 +401,7 @@
     };
     // show the list straight away, then again once pools are named (KoinDX's pair list takes a few seconds)
     paint();
-    await Promise.all([koindxPools(), ownPools(S, run), DATA.source === 'live' ? liveKinds(run) : null]);
+    await Promise.all([koindxPools(), ownPools(S, run), liveKinds(run)]);
     if (run === RUN) { splitOwnRows(dec, supply); paint(); }
   }
 

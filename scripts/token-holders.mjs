@@ -113,14 +113,16 @@ async function metaOnce(id) {
   }
   throw new Error('no node answered');
 }
+// Returns how many of the largest holders were checked (kindsChecked in the file): the page checks the rest itself.
 async function markKinds(list) {
   const top = list.slice(0, KIND_TOP);
-  for (let i = 0; i < top.length && Date.now() < KIND_STOP; i += 8) {
+  let i = 0;
+  for (; i < top.length && Date.now() < KIND_STOP; i += 8) {
     await Promise.all(top.slice(i, i + 8).map(async h => {
       try { const k = accountKind(await metaOnce(h.a)); if (k) h.k = k; } catch (e) {}
     }));
   }
-  return list;
+  return Math.min(i, top.length);
 }
 
 async function holders(token, budgetMs) {
@@ -200,10 +202,11 @@ async function holders(token, budgetMs) {
   const readCount = (st.top - st.hi) + st.lo;
   const rows = Object.entries(st.bal).map(([a, b]) => [a, BigInt(b)]).sort((x, y) => (y[1] > x[1] ? 1 : y[1] < x[1] ? -1 : 0));
   const sumAll = rows.reduce((s, [, b]) => s + b, 0n);
+  const listed = rows.slice(0, TOP_N).map(([a, b]) => ({ a, b: b.toString() }));
   const out = {
     token, symbol: sym, decimals: dec, totalSupply: supply.toString(), updated: new Date().toISOString(),
     holderCount: rows.length, heldTotal: sumAll.toString(), complete, historyRead: readCount, historyTotal: end, activeSince: complete ? null : (st.since || null), newEntries: fresh,
-    holders: await markKinds(rows.slice(0, TOP_N).map(([a, b]) => ({ a, b: b.toString() }))),
+    holders: listed, kindsChecked: await markKinds(listed),
   };
   fs.writeFileSync(path.join(OUT, `holders-${token}.json`), JSON.stringify(out));
   console.log(`${sym}: ${rows.length} holders, ${fresh} new entries, history ${readCount}/${end}${complete ? '' : ` (covers activity since ${st.since || '?'}; continues next run)`}, ${st.failed.length} reads to retry`);
@@ -217,7 +220,7 @@ async function holders(token, budgetMs) {
 const KS = 'https://api.koinosscan.com/v1/indexer';
 const KS_TOKENS = ['19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', '12Y5vW6gk8GceH53YfRkRre2Rrcsgw7Naq'];
 async function fromKoinosScan(token) {
-  const get = async u => { const r = await fetch(u, { headers: { accept: 'application/json', 'user-agent': 'a-few-pools-holders' } }); if (!r.ok) throw new Error(`${u} ${r.status}`); return r.json(); };
+  const get = async u => { const r = await fetch(u, { headers: { accept: 'application/json', 'user-agent': 'a-few-pools-holders' }, signal: AbortSignal.timeout(30000) }); if (!r.ok) throw new Error(`${u} ${r.status}`); return r.json(); };
   const status = await get(`${KS}/status`);
   const head = Number((await rpc('chain.get_head_info', {}))?.head_topology?.height || 0);
   if (!head || head - Number(status.last_indexed_height || 0) > 1200) throw new Error(`indexer behind: ${status.last_indexed_height} vs ${head}`);
@@ -246,10 +249,11 @@ async function viaIndexer(token) {
   const supply = (await read(token, 0xb0da3934))[1] || 0n;
   const { rows: m, total, indexed } = await fromKoinosScan(token);
   const rows = [...m.entries()].sort((x, y) => (y[1] > x[1] ? 1 : y[1] < x[1] ? -1 : 0));
+  const listed = rows.slice(0, TOP_N).map(([a, b]) => ({ a, b: b.toString() }));
   const out = {
     token, symbol: sym, decimals: dec, totalSupply: supply.toString(), updated: new Date().toISOString(),
     holderCount: rows.length, heldTotal: rows.reduce((s, [, b]) => s + b, 0n).toString(), complete: true, source: 'koinosscan', indexedHeight: indexed,
-    holders: await markKinds(rows.slice(0, TOP_N).map(([a, b]) => ({ a, b: b.toString() }))),
+    holders: listed, kindsChecked: await markKinds(listed),
   };
   fs.writeFileSync(path.join(OUT, `holders-${token}.json`), JSON.stringify(out));
   console.log(`${sym}: ${rows.length} holders from the KoinosScan indexer (of ${total}), top 25 checked on chain`);

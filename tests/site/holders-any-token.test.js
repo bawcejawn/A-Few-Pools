@@ -97,6 +97,8 @@ test('account kinds from the chain: wallet, smart wallet, pool, other contract',
   assert.strictEqual(L.accountKind(meta(['authorize', 'set_allowance', 'get_allowances', 'remove_allowance'])), 'w', 'a bigger smart wallet is still a wallet');
   assert.strictEqual(L.accountKind(meta(['get_info', 'get_deal', 'create', 'take', 'cancel'])), 'c', 'escrow-style: no authorize, keeps deals');
   assert.strictEqual(L.accountKind(meta(['name', 'symbol', 'balance_of', 'transfer', 'mint'])), 'c', 'a token contract holding another token');
+  assert.strictEqual(L.accountKind(meta(['authorize', 'get_block', 'alphabet', 'border_color', 'devote'])), 'w', 'whole words only: block, alphabet, border, devote are not custody words');
+  assert.strictEqual(L.accountKind(meta(['authorize', 'getBulkUserStakes'])), 'c', 'camelCase names are split into words');
   // code we can't read is never dropped from the pie on a guess
   assert.strictEqual(L.accountKind({ meta: { abi: '{not json' } }), '');
   assert.strictEqual(L.accountKind({ meta: { hash: 'x' } }), '');
@@ -110,7 +112,7 @@ test('the data job lists every verified Koinos token (not the Ethereum ones) and
   assert.deepStrictEqual(L.officialKoinosIds("koinos: [ { sym: 'A', name: 'a', id: '0xabc' } ], ethereum: [ { sym: 'B', name: 'b', id: '" + UP + "' } ]"), []);
   const job = src('scripts/token-holders.mjs');
   assert.match(job, /officialKoinosIds\(fs\.readFileSync\('js\/official-tokens\.js'/);
-  assert.strictEqual(job.split('holders: await markKinds(').length, 3, 'both writers (history and KoinosScan) mark kinds');
+  assert.strictEqual(job.split('holders: listed, kindsChecked: await markKinds(listed),').length, 3, 'both writers (history and KoinosScan) mark kinds and say how many they checked');
   assert.match(job, /contract_meta_store\.get_contract_meta/);
   assert.strictEqual(L.KIND_TOP, 100);
 });
@@ -120,7 +122,7 @@ async function page({ index, lists, koindx, ask = '', rpc = null, token = null, 
   const els = {};
   const el = id => (els[id] ||= {
     id, innerHTML: '', textContent: '', value: '', hidden: false, checked: false, dataset: {},
-    firstChild: { textContent: '' }, classList: { toggle() {} }, querySelectorAll: () => [], addEventListener() {}, set onclick(f) {},
+    firstChild: { textContent: '' }, classList: { toggle() {} }, querySelectorAll: () => [], on: {}, addEventListener(t, f) { this.on[t] = f; }, set onclick(f) {},
   });
   // a <select> keeps a value only if it has that option
   const tok = el('tok'); let v = '';
@@ -145,6 +147,7 @@ async function page({ index, lists, koindx, ask = '', rpc = null, token = null, 
     // koilib stand-ins: a token contract answering symbol, decimals, supply and balances
     ctx.Provider = function () {};
     ctx.utils = { tokenAbi: {} };
+    ctx.POOL_ABI = {};
     ctx.Contract = function ({ id }) { this.functions = token(id); };
   }
   vm.createContext(ctx);
@@ -218,21 +221,56 @@ test('any token read live: the browser asks the chain which big holders are cont
   assert.match(el('donutSub').textContent, /^2 holders keep 400 LIV .* 100 LIV \(10\.0%\) sits in liquidity pools and 500 LIV \(50\.0%\) in other contracts/);
 });
 
-test('a token switch mid-read never paints the old reading (contract checks and our pool rows)', () => {
-  const js = src('js/holders.js');
-  assert.match(js, /await Promise\.all\(Array\.from\(\{ length: 8 \}, one\)\);\n    if \(run !== RUN\) return;/);
-  assert.match(js, /if \(run === RUN\) OWN = found;/);
-  assert.doesNotMatch(js, /OWN\.push\(/, 'pool rows go to a per-load list first');
+test('a token switch mid-read never paints the old reading (contract checks and our pool rows)', async () => {
+  const LIVE = '1BRmrUgtSQVUggoeE9weG4f7nidyydnYfQ', HOLD = '1Fck65EpAr8za7FAHipC3wKdZswabGHHNM';
+  const POOLC = require('vm').runInNewContext(src('js/pools-config.js') + ';window.POOLS_CONFIG.contract', { window: {} });
+  let release, releaseKoin; const gate = new Promise(r => { release = r; }), gateKoin = new Promise(r => { releaseKoin = r; });
+  let poolAsked = 0;
+  const el = await page({
+    ask: '?token=' + LIVE, koindx: [],
+    index: [{ token: KOIN, symbol: 'KOIN', complete: true }],
+    // the KOIN list also holds the LIVE token's holder and our pool contract, so a mix-up would show
+    lists: { [KOIN]: { token: KOIN, symbol: 'KOIN', decimals: 0, totalSupply: '100', holderCount: 3, heldTotal: '22', kindsChecked: 3, complete: true, updated: new Date().toISOString(), holders: [{ a: A, b: '10' }, { a: POOLC, b: '7' }, { a: HOLD, b: '5' }] } },
+    token: id => id === POOLC
+      // our pool contract: the LIVE token's pools answer only after the switch, with a pool the KOIN list must not get
+      ? { get_pool: async ({ token_a }) => { poolAsked++; await (token_a === LIVE ? gate : gateKoin); return { result: { exists: true, token_a, token_b: 'x', reserve_a: '7', reserve_b: '7', fee_bps: 30 } }; } }
+      : { symbol: async () => ({ result: { value: 'LIV' } }), decimals: async () => ({ result: { value: 0 } }), totalSupply: async () => ({ result: { value: '100' } }), balanceOf: async () => ({ result: { value: '50' } }) },
+    rpc: async (method, p) => {
+      if (method === 'account_history.get_account_history') return p.seq_num == null ? { values: [{ seq_num: '1' }] } : { values: [{ trx: { receipt: { events: [{ source: LIVE, impacted: [HOLD] }] } } }] };
+      if (method === 'contract_meta_store.get_contract_meta') { await gate; return meta(['stake']); }
+      throw new Error(method);
+    },
+    until: el => /LIV/.test(el('stat').innerHTML || '') && poolAsked > 0,
+  });
+  // the visitor picks KOIN while the LIVE token's contract checks and pool reads are still waiting
+  el('tok').value = KOIN; el('tok').on.change();
+  await new Promise(r => setTimeout(r, 30));
+  release();                                     // the old token's reads finish first…
+  await new Promise(r => setTimeout(r, 30));
+  releaseKoin();                                 // …then KOIN's pool reads, and KOIN paints
+  await new Promise(r => setTimeout(r, 60));
+  el('q').on.input();                            // any later repaint uses the same rows
+  const rows = el('rows').innerHTML;
+  assert.match(rows, new RegExp(A), 'the KOIN list is shown');
+  assert.match(rows, new RegExp(HOLD), 'a KOIN holder');
+  assert.doesNotMatch(rows, /Contract</, "the old token's contract check never marks KOIN's rows");
+  assert.doesNotMatch(rows, /A Few Pools · LIV/, "the old token's pool rows never land in KOIN's list");
+  assert.match(rows, /A Few Pools · KOIN\//, "KOIN's own pool rows do");
 });
 
 test('verified tokens use their published list even if the index did not load (KOIN is never read live)', async () => {
+  const history = [];
+  const rpc = async m => { if (m === 'account_history.get_account_history') history.push(m); return {}; };
   const el = await page({
-    index: null, koindx: [],
+    index: null, koindx: [], rpc,
     lists: { [KOIN]: { token: KOIN, symbol: 'KOIN', decimals: 0, totalSupply: '100', holderCount: 1, heldTotal: '10', complete: true, updated: new Date().toISOString(), holders: [{ a: A, b: '10' }] } },
-    rpc: async () => { throw new Error('must not read the chain for KOIN'); },
   });
   assert.match(el('rows').innerHTML, new RegExp(A));
   assert.match(el('donutSub').textContent, /^1 holders keep 10 KOIN/);
+  // and with no published list at all, KOIN waits for the job instead of a live read of its millions of entries
+  const el2 = await page({ index: null, koindx: [], rpc, lists: {}, until: el => /can't be loaded right now/.test(el('stat').textContent) });
+  assert.match(el2('stat').textContent, /can't be loaded right now/);
+  assert.deepStrictEqual(history, [], 'no history reads for KOIN');
 });
 
 test('the data job stays inside its time limit: kind checks are one short try each and stop past the budget', () => {
@@ -241,4 +279,17 @@ test('the data job stays inside its time limit: kind checks are one short try ea
   assert.match(job, /i < top\.length && Date\.now\(\) < KIND_STOP/);
   assert.match(job, /signal: AbortSignal\.timeout\(10000\)/);
   assert.match(job, /signal: AbortSignal\.timeout\(30000\), body: JSON\.stringify\(\{ jsonrpc: '2\.0', id: 1, method, params \}\)/);
+});
+
+test("a published list the job couldn't finish checking gets its remaining big holders checked in the browser", async () => {
+  const X = '1GpeFzz9rGcEp9y8S9wo8nWoCimu91F8BW', asked = [];
+  const el = await page({
+    index: [{ token: KOIN, symbol: 'KOIN', complete: true }], koindx: [],
+    lists: { [KOIN]: { token: KOIN, symbol: 'KOIN', decimals: 0, totalSupply: '100', holderCount: 2, heldTotal: '30', kindsChecked: 1, complete: true, updated: new Date().toISOString(), holders: [{ a: A, b: '20' }, { a: X, b: '10' }] } },
+    rpc: async (m, p) => { asked.push(p.contract_id); return meta(['authorize', 'stake']); },
+    until: el => /Contract</.test(el('rows').innerHTML),
+  });
+  assert.deepStrictEqual(asked, [X], 'only the holder the job did not check');
+  assert.match(el('rows').innerHTML, /tag shared">Contract</);
+  assert.match(el('donutSub').textContent, /^1 holders keep 20 KOIN/);
 });
