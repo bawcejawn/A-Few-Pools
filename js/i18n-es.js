@@ -48,7 +48,6 @@ window.AFP_I18N.es = {
     'Connect wallet': 'Conectar billetera',
     'Browser extension': 'Extensión del navegador',
     'Phone wallet with passkey approval': 'Billetera de teléfono con aprobación por passkey',
-    'Koinos WalletConnect wallets, e.g. Portal': 'Billeteras Koinos con WalletConnect, p. ej. Portal',
     'Ethereum swaps through Uniswap': 'Intercambios en Ethereum a través de Uniswap',
     'Disconnect Koinos wallet': 'Desconectar billetera Koinos',
     'Sweep dust': 'Limpiar restos',
