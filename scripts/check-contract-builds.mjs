@@ -1,14 +1,15 @@
 // Audit AB-066 (2026-12-09): is every committed contract build exactly what its source builds, with a toolchain the
-// pull request can't change?  Used by the "contract-fingerprints" CI job, which runs THIS FILE FROM THE BASE BRANCH
-// (main), never the pull request's copy:
+// pull request can't change?  Used by .github/workflows/contract-fingerprints.yml (pull_request_target: the workflow
+// and THIS FILE come from main, never the pull request's copy):
 //   node base/scripts/check-contract-builds.mjs --pr <PR checkout> --base <base checkout>
 // For each contract it copies the base branch's contract folder (package.json, package-lock.json, asconfig*.json,
 // koinos.config.js, scripts/) to a temp folder, puts the PULL REQUEST's assembly/ source in it, installs with
 // --ignore-scripts and builds with the base branch's commands. The result must be byte-identical to the PR's committed
-// build/release/<name>.wasm, and that file must match the fingerprint the site pins (js/pools.js, js/p2p-board.js).
+// build/release/<name>.wasm (and build/<name>-abi.json, which the bot and site load), and the wasm must match the
+// fingerprint the site pins (js/pools.js, js/p2p-board.js). A contract build this file does not know fails too.
 // Nothing from the pull request runs here except the AssemblyScript source being compiled.
 // Exit 1 on any difference. Zero dependencies; Linux (CI) and Windows.
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
@@ -29,10 +30,18 @@ export const TOOLCHAIN = Object.freeze(['package.json', 'package-lock.json', 'as
 
 export const sha256 = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
 
-/** The fingerprint `name` (e.g. POOL_WASM_SHA256) pinned in a source file, or null. */
+/** The fingerprint `name` (e.g. POOL_WASM_SHA256) pinned in a source file: exactly one `const NAME = '<64 hex>'`
+ *  (comments and look-alike lines don't count), or null. */
 export function pinIn(text, name) {
-  const m = String(text).match(new RegExp(`\\b${name}\\s*=\\s*'([0-9a-f]{64})'`));
-  return m ? m[1] : null;
+  const all = [...String(text).matchAll(new RegExp(`^[ \\t]*(?:export[ \\t]+)?const[ \\t]+${name}[ \\t]*=[ \\t]*'([0-9a-f]{64})';`, 'gm'))];
+  return all.length === 1 ? all[0][1] : null;
+}
+
+/** Contract builds in a checkout that this file does not check (a new contract must be added here first, on main). */
+export function unknownBuilds(root) {
+  const dir = join(root, 'contracts');
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).filter((c) => !CONTRACTS.includes(c) && existsSync(join(dir, c, 'build')));
 }
 
 function args(argv) {
@@ -85,7 +94,12 @@ export function checkContract(name, prRoot, baseRoot, log = console.log) {
     if (!built) return problems.concat(`${name}: the source does not build with the base branch's toolchain`);
     const rebuilt = sha256(join(work, 'build', 'release', `${name}.wasm`));
     if (rebuilt !== got) problems.push(`${name}: the source builds ${rebuilt} with the base branch's toolchain, but the committed build/release/${name}.wasm is ${got}`);
-    else log(`${name}: OK ${got} (rebuilt from source with the base toolchain, matches ${pinFile})`);
+    // the ABI the bot and the site load must be the one this source makes
+    const abi = join('build', `${name}-abi.json`);
+    if (existsSync(join(prDir, abi)) && (!existsSync(join(work, abi)) || sha256(join(work, abi)) !== sha256(join(prDir, abi)))) {
+      problems.push(`${name}: the committed ${abi} is not the ABI this source builds`);
+    }
+    if (!problems.length) log(`${name}: OK ${got} (rebuilt from source with the base toolchain, matches ${pinFile}; ABI matches)`);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -96,7 +110,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const a = args(process.argv.slice(2));
   if (!a.pr || !a.base) { console.error('usage: node check-contract-builds.mjs --pr <dir> --base <dir> [--only <name>]'); process.exit(2); }
   const names = a.only ? [a.only] : CONTRACTS;
-  const problems = [];
+  if (!CONTRACTS.includes(names[0])) { console.error(`unknown contract ${a.only}`); process.exit(2); }
+  const problems = unknownBuilds(resolve(a.pr)).map((c) => `${c}: contracts/${c} has a build this check does not know; add it to CONTRACTS and PINS on main first`);
   for (const n of names) problems.push(...checkContract(n, resolve(a.pr), resolve(a.base)));
   for (const p of problems) console.log(`::error::${p}`);
   console.log(problems.length ? `CONTRACT BUILDS: FAIL (${problems.length})` : `CONTRACT BUILDS: PASS (${names.length})`);

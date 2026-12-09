@@ -53,16 +53,40 @@ test('AB-066: each contract is compared before the pull request\'s own test scri
   }
 });
 
-test('AB-066: the contract-fingerprints job rebuilds with the base branch\'s toolchain and its own check script from the base branch', () => {
-  const i = CI.indexOf('\n  contract-fingerprints:');
-  const j = CI.indexOf('\n  pool-contract:', i);
-  assert.ok(i > 0 && j > i, 'the job exists');
-  const job = CI.slice(i, j);
-  assert.match(job, /path: base, ref: '\$\{\{ github\.event\.pull_request\.base\.sha \|\| github\.sha \}\}'/);
-  assert.match(job, /node base\/scripts\/check-contract-builds\.mjs --pr pr --base base/);
-  assert.doesNotMatch(job, /npm (ci|install|test|run)/, 'nothing from the pull request is installed or run by the job itself');
-  assert.doesNotMatch(job, /persist-credentials: true/);
+test('AB-066: the gate runs main\'s copy of its workflow and script (pull_request_target), and nothing can let a failure pass', () => {
+  const wf = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'contract-fingerprints.yml'), 'utf8');
+  const code = wf.split('\n').map((l) => l.replace(/\s+#.*$/, '')).filter((l) => !/^\s*#/.test(l)).join('\n');
+  assert.match(code, /^on:\n  pull_request_target:\n  push:\n    branches: \[main\]/m, 'main\'s copy of this file runs, never the pull request\'s');
+  assert.doesNotMatch(code, /^\s+pull_request:/m);
+  assert.match(code, /^permissions:\n  contents: read\n/m);
+  assert.doesNotMatch(code, /write|secrets\./, 'read-only token, no secrets');
+  assert.match(code, /path: base, ref: '\$\{\{ github\.event\.pull_request\.base\.sha \|\| github\.sha \}\}'/);
+  assert.match(code, /ref: '\$\{\{ github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}'/);
+  assert.match(code, /run: node base\/scripts\/check-contract-builds\.mjs --pr pr --base base\s*$/m, 'main\'s copy of the script');
+  assert.doesNotMatch(code, /pr\/scripts|node pr\//, 'never the pull request\'s script');
+  assert.doesNotMatch(code, /\bif:|continue-on-error|\|\|\s*true|exit 0/, 'no way to skip or soften it');
+  assert.doesNotMatch(code, /npm (ci|install|test|run)/, 'the workflow itself installs and runs nothing from the pull request');
+  assert.ok((code.match(/persist-credentials: false/g) || []).length === 2, 'no credentials left in either checkout');
+  assert.doesNotMatch(CI, /\n  contract-fingerprints:/, 'not in ci.yml, which a pull request can edit');
+});
+
+test('AB-066: the script uses main\'s toolchain, compares the ABI too, knows every contract, and reads only real pins', async () => {
+  const m = await imp();
   const src = fs.readFileSync(path.join(ROOT, 'scripts', 'check-contract-builds.mjs'), 'utf8');
   assert.match(src, /'npm', \['ci', '--ignore-scripts'/);
-  assert.match(src, /const tool = existsSync\(baseDir\) \? baseDir : prDir;/, 'the base branch\'s toolchain is used whenever the contract exists there');
+  assert.match(src, /const tool = existsSync\(baseDir\) \? baseDir : prDir;/, 'main\'s toolchain whenever the contract exists there');
+  assert.match(src, /is not the ABI this source builds/);
+  assert.deepStrictEqual(m.unknownBuilds(ROOT), []);
+  // a pin in a comment, or two pins, never count
+  const real = `  const P_WASM_SHA256 = '${'a'.repeat(64)}';`;
+  assert.strictEqual(m.pinIn(real, 'P_WASM_SHA256'), 'a'.repeat(64));
+  assert.strictEqual(m.pinIn(`// const P_WASM_SHA256 = '${'b'.repeat(64)}';\n${real}`, 'P_WASM_SHA256'), 'a'.repeat(64));
+  assert.strictEqual(m.pinIn(`${real}\nconst P_WASM_SHA256 = '${'b'.repeat(64)}';`, 'P_WASM_SHA256'), null);
+  // a contract folder with a build the script does not know is reported
+  const tmp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'afp-unknown-'));
+  try {
+    fs.mkdirSync(path.join(tmp, 'contracts', 'evil', 'build', 'release'), { recursive: true });
+    fs.mkdirSync(path.join(tmp, 'contracts', 'pool', 'build'), { recursive: true });
+    assert.deepStrictEqual(m.unknownBuilds(tmp), ['evil']);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
