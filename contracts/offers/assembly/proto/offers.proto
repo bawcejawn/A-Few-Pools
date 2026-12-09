@@ -53,13 +53,13 @@ message id_arguments {
   uint64 id = 1 [jstype = JS_STRING];
 }
 
-// paid listings (kinds 1 and 2) newest first, skipping the `skip` newest
+// up to 20 entries of the open paid list (kinds 1 and 2), from place `skip`
 message list_arguments {
   uint64 skip = 1 [jstype = JS_STRING];
   uint32 limit = 2;
 }
 
-// the messages that answer listing (or message) `id`, newest first, skipping the `skip` newest
+// up to 20 of the open messages that answer listing (or message) `id`, from place `skip`
 message replies_arguments {
   uint64 id = 1 [jstype = JS_STRING];
   uint64 skip = 2 [jstype = JS_STRING];
@@ -70,8 +70,14 @@ message lister_arguments {
   bytes lister = 1 [(koinos.btype) = ADDRESS];
 }
 
+// total: how many entries the open list holds now (get_listings, get_replies)
 message listings {
   repeated listing listings = 1;
+  uint64 total = 2 [jstype = JS_STRING];
+}
+// closed listing ids to take out of the open lists (at most 50)
+message prune_arguments {
+  repeated uint64 ids = 1 [jstype = JS_STRING];
 }
 
 // a lister's open listing ids (at most 10)

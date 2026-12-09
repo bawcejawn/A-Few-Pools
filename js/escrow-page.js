@@ -13,7 +13,7 @@ import {
 } from '../kt/tools/escrow/src/escrow.js';
 import { escrowTakeFees, feeWallet, feeWords } from './p2p-fee.js';
 import { rateFromText, rateLine } from './rate.js';
-import { KIND, boardAddress, feeOperation, myListings, openListings, parseListingFee, postArgs, rankListings, readBoard, readFeePrices, sendBoardAction } from './p2p-board.js';
+import { KIND, NOT_ALL_SHOWN, boardAddress, feeOperation, myListings, openListings, parseListingFee, postArgs, rankListings, readBoard, readFeePrices, sendBoardAction } from './p2p-board.js';
 
 // Terms of Use (js/terms-gate.js, same as the Pools page): agree on every wallet connect, and before a send if this
 // browser has not agreed to the current version yet. A missing gate counts as "not agreed".
@@ -23,7 +23,7 @@ async function termsAgreed(kind) {
 }
 
 const $ = (id) => document.getElementById(id);
-const state = { wallet: '', busy: false, listings: {}, metas: {}, verified: {}, escrows: {}, createReviewed: null, reviewedArgs: null, armed: null };
+const state = { wallet: '', busy: false, listings: {}, listingsComplete: true, metas: {}, verified: {}, escrows: {}, createReviewed: null, reviewedArgs: null, armed: null };
 const plain = (text, max = 40) => String(text ?? '').replace(/[^\x20-\x7e]/g, '?').slice(0, max);
 
 function el(tag, props = {}, ...children) {
@@ -615,7 +615,9 @@ async function loadListings(net, escrow) {
   const head = await provider(net).getHeadInfo().catch(() => null);
   const now = Number(head?.head_block_time ?? Date.now());
   // board order: the highest listing fee first, equal ones oldest first (Carl 2026-12-08)
-  const list = rankListings((await openListings({ provider: provider(net), address, kind: KIND.escrow, now })).filter((l) => l.refContract === escrow));
+  const read = await openListings({ provider: provider(net), address, kind: KIND.escrow, now, details: true });
+  state.listingsComplete = read.complete;
+  const list = rankListings(read.list.filter((l) => l.refContract === escrow));
   state.listings = {};
   // keyed by lister too: only the deal's maker's own listing counts for a deal (anyone else listing it is ignored)
   for (const l of list) if (!state.listings[`${escrow}|${l.refId}|${l.lister}`]) state.listings[`${escrow}|${l.refId}|${l.lister}`] = l;
@@ -691,6 +693,7 @@ $('listed-deals').addEventListener('click', () => run(async () => {
   $('only-open').checked = true;
   await showDeals(deals, net, escrow);
   if (!deals.length) say('deal-status', 'No offers are listed right now. Press Newest deals to see every open deal, or make one and list it.');
+  if (!state.listingsComplete) say('deal-status', NOT_ALL_SHOWN);
 }));
 
 $('my-listings').addEventListener('click', () => run(async () => {

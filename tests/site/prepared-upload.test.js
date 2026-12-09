@@ -135,7 +135,7 @@ const badSigned = {
   'another network': orig => kondorLike(orig, { chain_id: 'EiAAAA==' }),
   'a payee added': orig => kondorLike(orig, { payee: OTHER }),
   'mana limit above the owner\'s mana': orig => kondorLike(orig, { rc_limit: '99000000000' }),
-  'an id that does not match': async orig => ({ ...(await kondorLike(orig)), id: orig.id.slice(0, -2) + '00' }),
+  'an id that does not match': async orig => ({ ...(await kondorLike(orig)), id: orig.id.slice(0, -2) + (orig.id.endsWith('00') ? '11' : '00') }), // never the same id by chance
   'no signature': async orig => ({ ...(await kondorLike(orig)), signatures: [] }),
 };
 for (const [name, make] of Object.entries(badSigned)) {
