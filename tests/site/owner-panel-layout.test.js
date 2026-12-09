@@ -57,3 +57,25 @@ test('owner-only and untranslated, as before', () => {
   assert.match(html, /id="ownerBox" hidden data-i18n-skip/);
   assert.ok(/data-i18n-skip/.test(html.match(/<div[^>]*id="hoAcceptBox"[^>]*>/)[0]));
 });
+
+test('Contracts: a short how-to, then Upgrades (announce = step 1, send the file = step 2), then One-time setups', () => {
+  const code = box.slice(box.indexOf('id="ownCode"'), box.indexOf('id="ownRole"'));
+  const help = code.slice(code.indexOf('class="ownHelp"'), code.indexOf('class="ownSub"'));
+  assert.match(help, /How an upgrade works/); assert.strictEqual((help.match(/<li>/g) || []).length, 3); assert.match(help, /Cancel/);
+  const up = code.indexOf('>Upgrades</h4>'), once = code.indexOf('>One-time setups</h4>');
+  assert.ok(code.indexOf('class="ownHelp"') < up && up < once);
+  for (const id of ['upAnnounce', 'bkAnnounce', 'upSend', 'bkUpSend']) { const i = code.indexOf(`id="${id}"`); assert.ok(i > up && i < once, id + ' under Upgrades'); }
+  for (const id of ['bkSetup', 'vtSetup', 'slSetup', 'obSetup']) assert.ok(code.indexOf(`id="${id}"`) > once, id + ' under One-time setups');
+  // step 1 (announce) comes before step 2 (send) on both cards; button words unchanged (runbooks and tests name them)
+  for (const [a, b] of [['upAnnounce', 'upSend'], ['bkAnnounce', 'bkUpSend']]) assert.ok(code.indexOf(`id="${a}"`) < code.indexOf(`id="${b}"`));
+  for (const t of ['>Announce upgrade<', '>Cancel upgrade<', '>Send prepared upgrade<', '>Announce Baskets upgrade<', '>Cancel Baskets upgrade<', '>Send prepared Baskets upgrade<']) assert.ok(code.includes(t), t);
+  assert.match(code, /All one-time setups are done\./);
+  assert.match(src('css/views.css'), /#ownerBox \.ownCards:not\(:has\(\.ownCard:not\(\[hidden\]\)\)\) \.ownNone\{display:block\}/);
+});
+
+test('an open upgrade window is highlighted on its card', () => {
+  const js = src('js/pools.js');
+  assert.match(js, /\$\('upNow'\)\.classList\.toggle\('open', !!a && now >= Number\(V2\.up\.allowed_from\) && now <= Number\(V2\.up\.allowed_until\)\)/);
+  assert.match(js, /el\.classList\.toggle\('open', open\);/);
+  assert.match(src('css/views.css'), /#ownerBox \.ownState\.open\{/);
+});

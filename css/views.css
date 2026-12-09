@@ -147,7 +147,23 @@ html[data-view=roadmap] #roadmap{display:block}
 #ownerBox .ownCard h3.sub~h3.sub{margin-top:16px}
 #ownerBox .ownCard>.btn:last-of-type{margin-top:4px}
 #ownerBox .ownNone{display:none;margin:0}
-#ownerBox #ownReq .ownCards:not(:has(.ownCard:not([hidden]))) .ownNone{display:block}
+#ownerBox .ownCards:not(:has(.ownCard:not([hidden]))) .ownNone{display:block}
+/* Contracts section: a short "how an upgrade works" guide, then Upgrades and One-time setups (Carl 2026-12-09) */
+#ownerBox .ownHelp{border:1px solid #3a3570;background:rgba(124,92,255,.08);border-radius:10px;padding:12px 16px;margin:0 0 6px;font-size:15.5px;line-height:1.5}
+#ownerBox .ownHelp ol{margin:6px 0 6px;padding-left:22px}
+#ownerBox .ownHelp li{margin:3px 0}
+#ownerBox .ownHelp p{margin:0;color:var(--mute,#c0c5d1)}
+#ownerBox .ownSub{margin:16px 0 8px;font-size:15px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#ffcf7a}
+#ownerBox .ownSubP{margin:-4px 0 10px}
+#ownerBox .ownState{margin:0 0 10px;padding:8px 10px;border-radius:8px;background:#1b1f27;border:1px solid #2c323e;color:var(--ink,#e8eaee)}
+#ownerBox .ownState:empty{display:none}
+#ownerBox .ownState.open{background:#3a2e17;border-color:#8a6a2e;color:#ffe2ad;font-weight:600}
+#ownerBox .ownStep{display:flex;gap:10px;align-items:flex-start;margin:0 0 10px}
+#ownerBox .ownStep>div{flex:1;min-width:0}
+#ownerBox .ownStep b{display:block;font-size:15.5px}
+#ownerBox .ownStep small{display:block;color:var(--mute,#c0c5d1);font-size:14px;margin:2px 0 6px}
+#ownerBox .ownStep b+.inrow,#ownerBox .ownStep b+.btn,#ownerBox .ownStep small+.btn{margin-top:6px}
+#ownerBox .ownSN{flex:none;display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;border:1px solid #6b5a2e;color:#ffcf7a;font-size:13.5px;font-weight:700;margin-top:1px}
 @media(max-width:760px){
   #ownerBox .ownJump{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:0 -14px 6px;padding:8px 14px}
   #ownerBox .ownJump::-webkit-scrollbar{display:none}

@@ -128,7 +128,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
 </style>
 <link rel="stylesheet" href="css/theme.css?v=202612050154">
 <link rel="stylesheet" href="css/app.css?v=202612050112">
-<link rel="stylesheet" href="css/views.css?v=202612091509">
+<link rel="stylesheet" href="css/views.css?v=202612091522">
 </head>
 <body>
 <script src="js/views.js?v=202612081345"></script>
@@ -355,48 +355,65 @@ input[type=range]{width:100%;accent-color:var(--up)}
         </div>
       </section>
       <section class="ownGrp" id="ownCode" data-v2 hidden aria-labelledby="ownCodeH">
-        <div class="ownGH"><h3 id="ownCodeH"><span class="ownN" aria-hidden="true">4</span>Contracts: upgrades and one-time setups</h3><p>Only when Claude gives you a prepared file. Each button checks the file before your wallet signs.</p></div>
+        <div class="ownGH"><h3 id="ownCodeH"><span class="ownN" aria-hidden="true">4</span>Contracts: upgrades and one-time setups</h3><p>You only need this when Claude gives you a prepared file.</p></div>
+        <div class="ownHelp">
+          <b>How an upgrade works</b>
+          <ol>
+            <li><b>Announce</b> on the contract's card. This starts the upload window (right away, or 48 hours later if the delay is on). Nothing changes yet.</li>
+            <li><b>Ask Claude for the file.</b> Claude makes it with deploy.js and tells you which one to pick.</li>
+            <li><b>Send prepared …</b> and pick that file. The page checks it first, then your owner wallet signs it in Kondor and pays its mana. If the page says the signed file was saved instead, give that file to Claude to send.</li>
+          </ol>
+          <p>Changed your mind? Press <b>Cancel</b>: the window closes and the old code stays. For Baskets, also press Cancel right after the upload (its window does not close by itself).</p>
+        </div>
+        <h4 class="ownSub">Upgrades</h4>
         <div class="ownCards">
           <div class="ownCard">
-            <h3 class="sub">Code upgrades</h3>
-            <p class="status" id="upNow" style="margin:0 0 6px"></p>
-            <div class="inrow"><button class="btn" id="upAnnounce" type="button">Announce upgrade</button><button class="btn" id="upCancel" type="button">Cancel upgrade</button></div>
-            <p class="status" style="margin:6px 0">After "Announce upgrade", Claude gives you a file made by deploy.js (for example upgrade-tx.json). This button checks it, your owner wallet signs it in Kondor and pays its mana, and the page sends it.</p>
-            <button class="btn wide" id="upSend" type="button">Send prepared upgrade</button>
+            <h3 class="sub">Pool contract</h3>
+            <p class="status ownState" id="upNow"></p>
+            <div class="ownStep"><span class="ownSN" aria-hidden="true">1</span><div><b>Open the window</b>
+              <div class="inrow"><button class="btn" id="upAnnounce" type="button">Announce upgrade</button><button class="btn" id="upCancel" type="button">Cancel upgrade</button></div></div></div>
+            <div class="ownStep"><span class="ownSN" aria-hidden="true">2</span><div><b>Send Claude's file</b><small>For example upgrade-tx.json, made by deploy.js.</small>
+              <button class="btn wide" id="upSend" type="button">Send prepared upgrade</button></div></div>
             <input type="file" id="upFile" accept=".json,application/json" hidden>
           </div>
           <div id="bkUp" class="ownCard" hidden>
-              <h3 class="sub">Baskets contract upgrades</h3>
-            <p class="status" id="bkUpNow" style="margin:0 0 6px"></p>
-            <div class="inrow"><button class="btn" id="bkAnnounce" type="button">Announce Baskets upgrade</button><button class="btn" id="bkCancel" type="button">Cancel Baskets upgrade</button></div>
-            <p class="status" style="margin:6px 0">These buttons are for the Baskets contract, not the pool. After "Announce Baskets upgrade", Claude gives you baskets-upgrade-tx.json (made by contracts/baskets/deploy.js). This button checks it, your owner wallet signs it in Kondor and pays its mana, and the page sends it.</p>
-            <button class="btn wide" id="bkUpSend" type="button">Send prepared Baskets upgrade</button>
+            <h3 class="sub">Baskets contract</h3>
+            <p class="status ownState" id="bkUpNow"></p>
+            <div class="ownStep"><span class="ownSN" aria-hidden="true">1</span><div><b>Open the window</b><small>These buttons are for the Baskets contract, not the pool.</small>
+              <div class="inrow"><button class="btn" id="bkAnnounce" type="button">Announce Baskets upgrade</button><button class="btn" id="bkCancel" type="button">Cancel Baskets upgrade</button></div></div></div>
+            <div class="ownStep"><span class="ownSN" aria-hidden="true">2</span><div><b>Send Claude's file</b><small>baskets-upgrade-tx.json, made by contracts/baskets/deploy.js.</small>
+              <button class="btn wide" id="bkUpSend" type="button">Send prepared Baskets upgrade</button></div></div>
             <input type="file" id="bkUpFile" accept=".json,application/json" hidden>
           </div>
+        </div>
+        <h4 class="ownSub">One-time setups</h4>
+        <p class="status ownSubP">Each one is done once, for a new contract. Its card goes away once the contract is live.</p>
+        <div class="ownCards">
           <div id="bkSetup" class="ownCard">
-              <h3 class="sub">Baskets contract (one time)</h3>
+            <h3 class="sub">Baskets contract (one time)</h3>
             <p class="status" style="margin:0 0 6px">Claude gives you a file made by contracts/baskets/deploy.js (baskets-deploy-tx.json). This button checks it, your owner wallet signs it in Kondor and pays its mana, and the page sends it.</p>
             <button class="btn wide" id="bkSend" type="button">Send prepared Baskets setup</button>
             <input type="file" id="bkFile" accept=".json,application/json" hidden>
           </div>
           <div id="vtSetup" class="ownCard">
-              <h3 class="sub">Roadmap votes contract (one time)</h3>
+            <h3 class="sub">Roadmap votes contract (one time)</h3>
             <p class="status" style="margin:0 0 6px">Claude gives you a file made by contracts/votes/deploy.js (votes-deploy-tx.json). This button checks it, your owner wallet signs it in Kondor and pays its mana, and the page sends it.</p>
             <button class="btn wide" id="vtSend" type="button">Send prepared Roadmap votes setup</button>
             <input type="file" id="vtFile" accept=".json,application/json" hidden>
           </div>
           <div id="slSetup" class="ownCard">
-              <h3 class="sub">Liquidity lock contract (one time, after the pool v4 upgrade)</h3>
+            <h3 class="sub">Liquidity lock contract (one time, after the pool v4 upgrade)</h3>
             <p class="status" style="margin:0 0 6px">Claude gives you a file made by contracts/sharelock/deploy.js (sharelock-deploy-tx.json). This button checks it, your owner wallet signs it in Kondor and pays its mana, and the page sends it. The lock contract has no owner and can never be changed.</p>
             <button class="btn wide" id="slSend" type="button">Send prepared liquidity lock setup</button>
             <input type="file" id="slFile" accept=".json,application/json" hidden>
           </div>
           <div id="obSetup" class="ownCard">
-              <h3 class="sub">Offer board contract (one time)</h3>
+            <h3 class="sub">Offer board contract (one time)</h3>
             <p class="status" style="margin:0 0 6px">For the Escrow swap and Cross-chain swap pages. Claude gives you a file made by contracts/offers/deploy.js (offers-deploy-tx.json). This button checks it, your owner wallet signs it in Kondor and pays its mana, and the page sends it.</p>
             <button class="btn wide" id="obSend" type="button">Send prepared offer board setup</button>
             <input type="file" id="obFile" accept=".json,application/json" hidden>
           </div>
+          <p class="status ownNone">All one-time setups are done.</p>
         </div>
       </section>
       <section class="ownGrp" id="ownRole" data-v2 hidden aria-labelledby="ownRoleH">
@@ -692,7 +709,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/mana-msg.js?v=202612042216"></script>
 <script src="js/pools-list.js?v=202612060629"></script>
 <script src="js/pool-volume.js?v=202612080718"></script>
-<script src="js/pools.js?v=202612091509"></script>
+<script src="js/pools.js?v=202612091522"></script>
 <script src="js/token-safety.js?v=202612052110"></script>
 <script src="js/swap.js?v=202612051500"></script>
 <script src="js/basket-perf.js?v=202612050541"></script>

@@ -400,6 +400,7 @@
     $('upNow').textContent = (V2.delay ? '48-hour delay: ON. ' : '48-hour delay: OFF (you can switch it on later; it is one way). ')
       + (!a ? 'No upgrade announced.' : now > Number(V2.up.allowed_until) ? 'The last announcement has expired.' : `Upgrade announced: the contract key may upload from ${t(V2.up.allowed_from)} until ${t(V2.up.allowed_until)}.`);
     $('upCancel').disabled = !a;
+    $('upNow').classList.toggle('open', !!a && now >= Number(V2.up.allowed_from) && now <= Number(V2.up.allowed_until)); // an open window stands out on the card
     $('hoBox').hidden = !(PENDING && PENDING.v3);
     if (PENDING && PENDING.v3) {
       $('hoNow').textContent = PENDING.addr ? `Proposed new owner: ${PENDING.addr}. It must connect here and press "Accept owner role".` : 'No owner change is proposed.';
@@ -468,6 +469,7 @@
       const open = !!a && Date.now() <= Number(up.allowed_until);
       el.textContent = open ? `Baskets upgrade window OPEN until ${new Date(Number(up.allowed_until)).toLocaleString()}. Press "Cancel Baskets upgrade" unless you are uploading right now.` : 'No Baskets upgrade window open.';
       $('bkCancel').disabled = !a;
+      el.classList.toggle('open', open);
     } catch (e) { el.textContent = 'Could not read the Baskets upgrade window just now.'; }
   }
   async function doCancelUp() {
