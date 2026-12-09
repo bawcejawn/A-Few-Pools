@@ -92,9 +92,15 @@ test('account kinds from the chain: wallet, smart wallet, pool, other contract',
   assert.strictEqual(L.accountKind(meta(['authorize', 'set_allowance'])), 'w', "the bot's Bot Guard is a smart wallet");
   assert.strictEqual(L.accountKind(meta(['swap', 'get_reserves', 'transfer', 'balance_of', 'mint', 'burn'])), 'p', 'a KoinDX-style pool');
   assert.strictEqual(L.accountKind(meta(['authorize', 'stake', 'unstake', 'claim', 'getStakes'])), 'c', 'a staking contract');
-  assert.strictEqual(L.accountKind(meta(['authorize', 'lock', 'unlock', 'get_lock'])), 'c', 'a lock contract (authorize plus three more)');
-  assert.strictEqual(L.accountKind({ meta: { abi: '{not json' } }), 'c', 'code with a broken ABI is still a contract');
-  assert.strictEqual(L.accountKind({ meta: { hash: 'x' } }), 'c', 'code with no ABI is still a contract');
+  assert.strictEqual(L.accountKind(meta(['authorize', 'lock', 'unlock', 'get_lock'])), 'c', 'a lock contract');
+  assert.strictEqual(L.accountKind(meta(['authorize', 'lock', 'unlock'])), 'c', 'a small lock contract is still a contract (not counted by size)');
+  assert.strictEqual(L.accountKind(meta(['authorize', 'set_allowance', 'get_allowances', 'remove_allowance'])), 'w', 'a bigger smart wallet is still a wallet');
+  assert.strictEqual(L.accountKind(meta(['get_info', 'get_deal', 'create', 'take', 'cancel'])), 'c', 'escrow-style: no authorize, keeps deals');
+  assert.strictEqual(L.accountKind(meta(['name', 'symbol', 'balance_of', 'transfer', 'mint'])), 'c', 'a token contract holding another token');
+  // code we can't read is never dropped from the pie on a guess
+  assert.strictEqual(L.accountKind({ meta: { abi: '{not json' } }), '');
+  assert.strictEqual(L.accountKind({ meta: { hash: 'x' } }), '');
+  assert.strictEqual(L.accountKind(meta([])), '');
 });
 
 test('the data job lists every verified Koinos token (not the Ethereum ones) and marks the largest holders', () => {
@@ -110,7 +116,7 @@ test('the data job lists every verified Koinos token (not the Ethereum ones) and
 });
 
 // runs js/holders.js against a fake page and fake network
-async function page({ index, lists, koindx, ask = '' }) {
+async function page({ index, lists, koindx, ask = '', rpc = null, token = null, until = null }) {
   const els = {};
   const el = id => (els[id] ||= {
     id, innerHTML: '', textContent: '', value: '', hidden: false, checked: false, dataset: {},
@@ -125,7 +131,8 @@ async function page({ index, lists, koindx, ask = '' }) {
     setTimeout, clearTimeout, setInterval: () => 0, AbortController,
     location: { href: 'https://afewpools.com/holders.html' + ask, search: ask }, history: { replaceState() {} },
     document: { getElementById: el, title: '' },
-    fetch: async u => {
+    fetch: async (u, o) => {
+      if (o && o.method === 'POST' && rpc) { const b = JSON.parse(o.body); return json({ jsonrpc: '2.0', id: 1, result: await rpc(b.method, b.params) }); }
       if (u.includes('holders-index.json')) return json(index);
       const m = u.match(/holders-([^.]+)\.json/); if (m) return lists[m[1]] ? json(lists[m[1]]) : { ok: false, status: 404 };
       if (u.includes('tokens.koindx.com')) return json({ tokens: koindx });
@@ -134,10 +141,17 @@ async function page({ index, lists, koindx, ask = '' }) {
     },
   };
   ctx.window = ctx;
+  if (token) {
+    // koilib stand-ins: a token contract answering symbol, decimals, supply and balances
+    ctx.Provider = function () {};
+    ctx.utils = { tokenAbi: {} };
+    ctx.Contract = function ({ id }) { this.functions = token(id); };
+  }
   vm.createContext(ctx);
   for (const f of ['js/pools-config.js', 'js/official-tokens.js', 'js/token-safety.js', 'js/holders-live.js', 'js/holders.js']) vm.runInContext(src(f), ctx, { filename: f });
   for (let i = 0; i < 100 && !/holders/.test(el('donutSub').textContent + el('rows').innerHTML); i++) await new Promise(r => setTimeout(r, 5));
   await new Promise(r => setTimeout(r, 30));
+  for (let i = 0; until && i < 200 && !until(el); i++) await new Promise(r => setTimeout(r, 5));
   return el;
 }
 
@@ -177,4 +191,54 @@ test('pie chart: pools and contracts are left out, people and smart wallets stay
   assert.match(rows, /tag shared">Escrow swap contract</, 'our own contracts are named from pools-config.js');
   assert.match(rows, /tag wallet">Smart wallet</);
   assert.match(el('donutTitle').textContent, /leaving out liquidity pools and other contracts/);
+});
+
+test('any token read live: the browser asks the chain which big holders are contracts, and the pie leaves them out', async () => {
+  const LIVE = '1BRmrUgtSQVUggoeE9weG4f7nidyydnYfQ', STAKE = '1Fck65EpAr8za7FAHipC3wKdZswabGHHNM', POOL = '1E8AjPZxKLJGFouXtNNkPcYxAgsTh4AUTN', ME = '1GpeFzz9rGcEp9y8S9wo8nWoCimu91F8BW';
+  const bal = { [A]: '300', [STAKE]: '500', [POOL]: '100', [ME]: '100' };
+  const asked = [];
+  const el = await page({
+    ask: '?token=' + LIVE, index: [], lists: {}, koindx: [],
+    token: () => ({
+      symbol: async () => ({ result: { value: 'LIV' } }), decimals: async () => ({ result: { value: 0 } }), totalSupply: async () => ({ result: { value: '1000' } }),
+      balanceOf: async ({ owner }) => ({ result: { value: bal[owner] || '0' } }),
+    }),
+    rpc: async (method, p) => {
+      if (method === 'account_history.get_account_history') return p.seq_num == null ? { values: [{ seq_num: '3' }] } : { values: [{ trx: { receipt: { events: [{ source: LIVE, impacted: [A, STAKE, POOL, ME] }] } } }] };
+      if (method === 'contract_meta_store.get_contract_meta') { asked.push(p.contract_id); return p.contract_id === STAKE ? meta(['authorize', 'stake', 'unstake']) : p.contract_id === POOL ? meta(['swap', 'get_reserves']) : {}; }
+      throw new Error(method);
+    },
+    until: el => /Contract</.test(el('rows').innerHTML) && /in other contracts/.test(el('donutSub').textContent),
+  });
+  assert.ok(asked.includes(STAKE) && asked.includes(POOL), 'checked on the chain: ' + asked.join(','));
+  assert.match(el('unvetted').innerHTML, /Unvetted token\./);
+  assert.match(el('tok').innerHTML, /<optgroup label="Looked up by address"><option value="1BRmrUgtSQVUggoeE9weG4f7nidyydnYfQ">LIV · unvetted/);
+  assert.match(el('rows').innerHTML, /tag shared">Contract</);
+  assert.match(el('rows').innerHTML, /tag pool">Liquidity pool</);
+  assert.match(el('donutSub').textContent, /^2 holders keep 400 LIV .* 100 LIV \(10\.0%\) sits in liquidity pools and 500 LIV \(50\.0%\) in other contracts/);
+});
+
+test('a token switch mid-read never paints the old reading (contract checks and our pool rows)', () => {
+  const js = src('js/holders.js');
+  assert.match(js, /await Promise\.all\(Array\.from\(\{ length: 8 \}, one\)\);\n    if \(run !== RUN\) return;/);
+  assert.match(js, /if \(run === RUN\) OWN = found;/);
+  assert.doesNotMatch(js, /OWN\.push\(/, 'pool rows go to a per-load list first');
+});
+
+test('verified tokens use their published list even if the index did not load (KOIN is never read live)', async () => {
+  const el = await page({
+    index: null, koindx: [],
+    lists: { [KOIN]: { token: KOIN, symbol: 'KOIN', decimals: 0, totalSupply: '100', holderCount: 1, heldTotal: '10', complete: true, updated: new Date().toISOString(), holders: [{ a: A, b: '10' }] } },
+    rpc: async () => { throw new Error('must not read the chain for KOIN'); },
+  });
+  assert.match(el('rows').innerHTML, new RegExp(A));
+  assert.match(el('donutSub').textContent, /^1 holders keep 10 KOIN/);
+});
+
+test('the data job stays inside its time limit: kind checks are one short try each and stop past the budget', () => {
+  const job = src('scripts/token-holders.mjs');
+  assert.match(job, /const KIND_STOP = started \+ BUDGET_MS \+ 6 \* 60e3;/);
+  assert.match(job, /i < top\.length && Date\.now\(\) < KIND_STOP/);
+  assert.match(job, /signal: AbortSignal\.timeout\(10000\)/);
+  assert.match(job, /signal: AbortSignal\.timeout\(30000\), body: JSON\.stringify\(\{ jsonrpc: '2\.0', id: 1, method, params \}\)/);
 });

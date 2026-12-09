@@ -23,7 +23,7 @@ async function rpc(method, params) {
   for (let attempt = 0; attempt < 4; attempt++) {
     for (const url of NODES) {
       try {
-        const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
+        const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(30000), body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
         const j = await r.json();
         if (j.error) throw new Error(j.error.message || JSON.stringify(j.error));
         return j.result;
@@ -101,11 +101,23 @@ async function historyEnd(token) {
 
 // Which of the largest holders are contracts (pools, staking, locks…) and which are people's wallets, read from the
 // chain's contract meta, so the page's pie chart can leave contracts out from the first paint. Unread = no mark.
+// Bounded so the job always finishes well inside its 25 minutes: one try per account with a 10 s limit, and no new
+// reads once the job is 6 minutes past its reading budget (unmarked holders just show without a tag).
+const KIND_STOP = started + BUDGET_MS + 6 * 60e3;
+async function metaOnce(id) {
+  for (const url of NODES) {
+    try {
+      const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(10000), body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'contract_meta_store.get_contract_meta', params: { contract_id: id } }) });
+      const j = await r.json(); if (!j.error) return j.result;
+    } catch (e) { /* the other node */ }
+  }
+  throw new Error('no node answered');
+}
 async function markKinds(list) {
   const top = list.slice(0, KIND_TOP);
-  for (let i = 0; i < top.length; i += 8) {
+  for (let i = 0; i < top.length && Date.now() < KIND_STOP; i += 8) {
     await Promise.all(top.slice(i, i + 8).map(async h => {
-      try { const k = accountKind(await rpc('contract_meta_store.get_contract_meta', { contract_id: h.a })); if (k) h.k = k; } catch (e) {}
+      try { const k = accountKind(await metaOnce(h.a)); if (k) h.k = k; } catch (e) {}
     }));
   }
   return list;

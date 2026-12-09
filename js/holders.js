@@ -57,23 +57,26 @@
   // A Few Pools keeps all its pools in one contract (like Uniswap v4 or Balancer). The contract's balance is
   // split back into one row per pool here, using each pool's own reserves, so the list reads like separate pools.
   let OWN = [];
-  async function ownPools(tokenSym) {
-    OWN = [];
+  async function ownPools(tokenSym, run) {
+    if (run === RUN) OWN = [];
+    const found = [];   // this load's pools only: a later token switch never gets them mixed in
     const C = (CFG.contract || '').trim(); if (!C || !window.Contract) return;
     LABELS[C] = { kind: 'own', text: 'A Few Pools contract' };
     try {
       const provider = new Provider([...new Set([CFG.rpc || 'https://api.koinos.io', 'https://api.koinosblocks.com'])]);
       const pool = new Contract({ id: C, abi: POOL_ABI, provider });
-      const others = INDEX.filter(t => t.token !== TOKEN);
+      const tok = TOKEN;
+      const others = [...INDEX, ...groups().verified].filter((t, i, a) => t.token !== tok && a.findIndex(x => x.token === t.token) === i);
       await Promise.all(others.map(async t => {
         try {
-          const r = (await pool.functions.get_pool({ token_a: TOKEN, token_b: t.token })).result;
+          const r = (await pool.functions.get_pool({ token_a: tok, token_b: t.token })).result;
           if (!r || !r.exists) return;
-          const mineA = r.token_a === TOKEN;
-          OWN.push({ pair: `${tokenSym}/${t.symbol}`, fee: (+r.fee_bps) / 100, reserve: big(mineA ? r.reserve_a : r.reserve_b), ownerFees: big(mineA ? r.owner_fees_a : r.owner_fees_b) });
+          const mineA = r.token_a === tok;
+          found.push({ pair: `${tokenSym}/${t.symbol}`, fee: (+r.fee_bps) / 100, reserve: big(mineA ? r.reserve_a : r.reserve_b), ownerFees: big(mineA ? r.owner_fees_a : r.owner_fees_b) });
         } catch (e) {}
       }));
-      OWN.sort((x, y) => (y.reserve > x.reserve ? 1 : -1));
+      found.sort((x, y) => (y.reserve > x.reserve ? 1 : -1));
+      if (run === RUN) OWN = found;
     } catch (e) {}
   }
   function splitOwnRows(dec, supply) {
@@ -277,6 +280,7 @@
       }
     };
     await Promise.all(Array.from({ length: 8 }, one));
+    if (run !== RUN) return; // the visitor picked another token meanwhile: its rows are not these
     for (const r of rows) if (!r.k && KCACHE[r.a]) r.k = KCACHE[r.a];
   }
   const liveData = st => L.build({ token: st.token, symbol: st.symbol, decimals: st.decimals, supply: st.supply, balances: st.bal, read: st.end - st.hi, total: st.end });
@@ -310,6 +314,16 @@
     const run = ++RUN;
     baseLabels();
     unvetted(LIVE && LIVE.token === TOKEN ? LIVE.symbol : '');
+    const verified = groups().verified.some(t => t.token === TOKEN);
+    if (!inIndex(TOKEN) && verified && !(LIVE && LIVE.token === TOKEN)) {
+      // a verified token the index doesn't name (the index didn't load, or the job hasn't listed it yet): use its
+      // published list if there is one, so a busy token like KOIN is never read live in the visitor's browser
+      try {
+        const r = await fetch(`${RAW}holders-${encodeURIComponent(TOKEN)}.json?t=${Date.now()}`);
+        if (r.ok) { const d = await r.json(); if (run !== RUN) return; if (d && Array.isArray(d.holders)) { DATA = d; return show(run); } }
+      } catch (e) { /* no published list: read it live below */ }
+      if (run !== RUN) return;
+    }
     if (!inIndex(TOKEN)) {
       // not in A Few Pools: read it live (once per visit; "Read further back" continues the same reading)
       try {
@@ -371,7 +385,7 @@
     };
     // show the list straight away, then again once pools are named (KoinDX's pair list takes a few seconds)
     paint();
-    await Promise.all([koindxPools(), ownPools(S), DATA.source === 'live' ? liveKinds(run) : null]);
+    await Promise.all([koindxPools(), ownPools(S, run), DATA.source === 'live' ? liveKinds(run) : null]);
     if (run === RUN) { splitOwnRows(dec, supply); paint(); }
   }
 

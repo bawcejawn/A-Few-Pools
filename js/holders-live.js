@@ -42,17 +42,22 @@
     const k = f(sym); if (!k) return null;
     return (trusted || []).find(t => t && String(t.id) !== String(id) && f(t.sym) === k) || null;
   }
-  // What kind of account a holder is, from the chain's contract meta (contract_meta_store.get_contract_meta result):
-  // '' a plain wallet (no contract), 'w' a smart wallet (a contract that only guards its own account: authorize plus at
-  // most two other methods, like the bot's Bot Guard), 'p' a liquidity pool (it swaps and has reserves), 'c' any other
-  // contract (staking, locks, escrow, bridges…: it holds tokens for other people). The pie chart leaves out 'p' and 'c'.
+  // What kind of account a holder is, from the chain's contract meta (contract_meta_store.get_contract_meta result).
+  // On Koinos code lives at an account's own address, so "has code" alone doesn't mean "not a person": the ABI's
+  // method names decide. 'p' a liquidity pool (it swaps and has reserves); 'c' a contract that keeps tokens for other
+  // people (staking, locks, deposits, escrow, bridges, baskets, rewards…); 'w' a smart wallet (it guards its own account
+  // with authorize and keeps nothing for others, like the bot's Bot Guard); '' a plain wallet, or code we can't read
+  // (no ABI): then it's left as a holder, so nobody is dropped from the pie on a guess. The pie leaves out 'p' and 'c'.
+  const CUSTODY = /stake|lock|deposit|withdraw|claim|escrow|bridge|basket|vote|offer|order|reward|sponsor|redeem|swap|liquidity|pool|vault|vest|auction|bet|game|lottery/;
   function accountKind(meta) {
     const m = meta && meta.meta;
-    if (!m || typeof m !== 'object' || !Object.keys(m).length) return '';
-    let names = [];
-    try { names = Object.keys((JSON.parse(m.abi || '{}') || {}).methods || {}).map(n => String(n).toLowerCase()); } catch (e) { return 'c'; }
+    if (!m || typeof m !== 'object' || typeof m.abi !== 'string' || !m.abi) return '';
+    let names;
+    try { names = Object.keys((JSON.parse(m.abi) || {}).methods || {}).map(n => String(n).toLowerCase().replace(/[^a-z0-9]/g, '_')); } catch (e) { return ''; }
+    if (!names.length) return '';
     if (names.includes('swap') && (names.includes('get_reserves') || names.includes('getreserves'))) return 'p';
-    if (names.includes('authorize') && names.length <= 3) return 'w';
+    if (names.some(n => CUSTODY.test(n))) return 'c';
+    if (names.includes('authorize')) return 'w';
     return 'c';
   }
   // the Koinos token addresses on the official list, read from the text of js/official-tokens.js (the data job uses
