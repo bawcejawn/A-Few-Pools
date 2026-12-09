@@ -25,7 +25,7 @@ import {
 } from '../kt/tools/cross-chain-swap/src/swap.js';
 import { claimFees, evmFeeWallet, evmLockFee, feeWallet, feeWords } from './p2p-fee.js';
 import { rateFromText, rateLine } from './rate.js';
-import { KIND, boardAddress, boardView, feeOperation, inbox as readInbox, myListings, openListings, parseListingFee, postArgs, rankListings, readBoard, readFeePrices, sendBoardAction } from './p2p-board.js';
+import { KIND, NOT_ALL_SHOWN, boardAddress, boardView, feeOperation, inbox as readInbox, myListings, openListings, parseListingFee, postArgs, rankListings, readBoard, readFeePrices, sendBoardAction } from './p2p-board.js';
 
 // Terms of Use (js/terms-gate.js, same as the Pools page): agree on every wallet connect, and before a send if this
 // browser has not agreed to the current version yet. A missing gate counts as "not agreed".
@@ -1102,14 +1102,15 @@ $('board-load').addEventListener('click', async () => {
     const me = state.kWallet;
     const shown = [];
     // board order: the highest listing fee first, equal ones oldest first (Carl 2026-12-08); "Newest first" re-sorts
-    for (const l of rankListings(await openListings({ provider: boardProvider(), address, kind: KIND.crossChain, now })).slice(0, 100)) {
+    const read = await openListings({ provider: boardProvider(), address, kind: KIND.crossChain, now, details: true });
+    for (const l of rankListings(read.list).slice(0, 100)) {
       const c = await listingCard(l, now, l.lister === me).catch(() => null);
       if (c) shown.push({ l, card: c });
     }
     state.board = shown;
     $('board-tools').hidden = !shown.length;
     showBoard();
-    say('board-status', '');
+    say('board-status', read.complete ? '' : NOT_ALL_SHOWN);
   } catch (e) {
     say('board-status', e.message, 'bad');
   } finally {

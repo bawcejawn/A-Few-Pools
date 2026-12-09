@@ -131,8 +131,20 @@ async function main() {
   await expectFail('an 11th open listing from one wallet is refused', async () => sendOps(ann, [await approve(ann), await post(ann, { note: 'ask 11' })]));
   const open = (((await B(ann).functions.get_open_by_lister({ lister: ann.address })).result || {}).listings || []);
   check('get_open_by_lister shows the 10 open listings', open.length === 10, open.length);
-  const newest = (((await B(ann).functions.get_listings({ start: '0', limit: 3 })).result || {}).listings || []);
-  check('get_listings starts with the newest', newest.length === 3 && BigInt(newest[0].id) > BigInt(newest[1].id), newest.map(x => x.id));
+  const page = ((await B(ann).functions.get_listings({ skip: '0', limit: 20 })).result || {});
+  check('get_listings: the open paid list only (10 open; the cancelled one left)', BigInt(page.total || 0) === 10n && (page.listings || []).length === 10 && (page.listings || []).every(x => !x.cancelled && x.id !== '1'), page.total);
+  await expectFail('get_listings reads at most 20 at a time', async () => B(ann).functions.get_listings({ skip: '0', limit: 21 }));
+  const msgs = ((await B(ann).functions.get_replies({ id: '2', skip: '0', limit: 20 })).result || {});
+  check('get_replies: no messages on a listing nobody answered', BigInt(msgs.total || 0) === 0n);
+  // a page of 20 with long notes: ann's 10 cancelled (each leaves the list), then 19 listings with 1000-byte notes
+  // (multibyte text) from bob and the owner, plus one more from ann: the node still answers the whole page
+  for (const x of open) await sendOps(ann, [await op(B(ann).functions.cancel, { id: x.id })]);
+  check('cancelled listings leave the open list at once', BigInt(((await B(ann).functions.get_listings({ skip: '0', limit: 20 })).result || {}).total || 0) === 0n);
+  if ((await bal(bob.address)) < 20n * E8) await sendOps(owner, [await op(FEE.functions.transfer, { from: owner.address, to: bob.address, value: (20n * E8).toString() })]);
+  const big = 'é'.repeat(499);
+  for (const [w, n] of [[bob, 9], [owner, 10], [ann, 1]]) for (let i = 0; i < n; i++) await sendOps(w, [await approve(w), await post(w, { note: big + 'x' + (i % 10) })]);
+  const full = ((await B(ann).functions.get_listings({ skip: '0', limit: 20 })).result || {});
+  check('a page of 20 listings with 1000-byte notes reads fine', (full.listings || []).length === 20 && BigInt(full.total || 0) === 20n && (full.listings || []).every(x => Buffer.byteLength(x.note) === 1000), (full.listings || []).length);
 
   // nobody can act as the board or replace its code, not even with its key
   const reup = async () => {
