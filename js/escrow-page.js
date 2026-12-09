@@ -7,7 +7,7 @@
 
 import { TimeoutProvider } from '../kt/tools/koilib-fixes/src/index.js';
 import {
-  ADDRESS, DEPLOYMENTS, ESCROW_ABI, NETWORKS, TEMPLATE_SHA256, createSummary, describeDeal, describeError, formatAmount,
+  ADDRESS, DEPLOYMENTS, ESCROW_ABI, NETWORKS, TEMPLATE_CODE, TEMPLATE_V1, createSummary, describeDeal, describeError, formatAmount,
   UNVERIFIED_RISK, listDeals, listMyDeals, readCreateForm, readDeal, readEscrow, readTokenMeta, sendEscrowAction,
   unverifiedTokens,
 } from '../kt/tools/escrow/src/escrow.js';
@@ -720,7 +720,8 @@ $('check-escrow').addEventListener('click', checkEscrow);
 for (const id of ['give-token', 'give-amount', 'get-token', 'get-amount', 'taker', 'days', 'note', 'escrow', 'custom-url', 'unverified-ok']) $(id).addEventListener('input', unreviewCreate);
 $('give-token').addEventListener('change', () => showToken('give-token', 'give-token-note'));
 $('get-token').addEventListener('change', () => showToken('get-token', 'get-token-note'));
-$('fingerprint').textContent = TEMPLATE_SHA256;
+// the live mainnet escrow runs version 1 (a version 2 escrow is used only once its address is pinned here)
+$('fingerprint').textContent = Object.keys(TEMPLATE_CODE).find((k) => TEMPLATE_CODE[k] === TEMPLATE_V1);
 $('board-fee').textContent = boardAddress() ? 'At least 1 vUSDT, paid to A Few Pools in the same step. Pay more to show higher; equal fees show oldest first.' : '';
 $('list-fee').addEventListener('input', () => { state.armed = null; });
 for (const id of ['list-row', 'listed-deals', 'my-listings', 'board-sort']) $(id).hidden = !boardAddress();

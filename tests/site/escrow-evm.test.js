@@ -313,3 +313,21 @@ test('AB-102 + AB-110 (copied Koinos Tools library): the fee wallet is always ch
   const t = await readEvmToken('http://x', CHAINS['evm-31337'], ESC, { fetchFn: tok(`0x${W(6)}`, str('<b>"&')) });
   assert.ok(!/[<>"'&]/.test(t.symbol), t.symbol);
 });
+
+test('audit AB-101 (v2 sync): the creation check after a deploy wants exactly the published creation code + fee wallet, in a transaction that made this address', async () => {
+  const lib = await imp('kt/tools/escrow/src/evm-escrow.js');
+  const build = JSON.parse(read('kt/tools/escrow/evm/EscrowFee.json'));
+  const HASH = `0x${'ab'.repeat(32)}`;
+  const want = lib.escrowDeployData(build.bytecode, FEE);
+  const nodeOf = ({ tx, receipt }) => async (_url, init) => {
+    const { method } = JSON.parse(init.body);
+    return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: method === 'eth_getTransactionByHash' ? tx : receipt }), { headers: { 'content-type': 'application/json' } });
+  };
+  const ok = { tx: { to: null, input: want }, receipt: { status: '0x1', contractAddress: ESC } };
+  const check = (o, feeTo = FEE) => lib.checkEvmEscrowCreation('http://n', ESC, HASH, { bytecode: build.bytecode, feeTo }, { fetchFn: nodeOf(o) });
+  assert.deepStrictEqual(await check(ok), { ok: true });
+  assert.match((await check({ ...ok, tx: { to: null, input: `${want}00` } })).reason, /not made with the published code/, 'anything extra in the creation input');
+  assert.match((await check(ok, '0x4E898B4dBBB48360a1A9fFa3Eb9d9f167F891BfF')).reason, /not made with the published code/, 'another fee wallet');
+  assert.match((await check({ ...ok, tx: { to: FEE, input: want } })).reason, /did not create a contract by itself/, 'made by another contract (a factory)');
+  assert.match((await check({ ...ok, receipt: { status: '0x1', contractAddress: FEE } })).reason, /did not create this address/);
+});

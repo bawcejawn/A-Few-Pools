@@ -542,3 +542,53 @@ test('kt/ fee-contract support: lock carries the fee, 1.1M claim gas, both Locke
   assert.deepEqual(asked, []);
   assert.ok(!fs.existsSync(path.join(ROOT, 'kt/tools/cross-chain-swap/src/evm.js.orig')), 'no stray patch leftovers in kt/');
 });
+
+test('audit AB-101 (v2 sync): the live pinned escrow is accepted on mainnet without the account-history check; a test-network escrow gets it', async () => {
+  const PIN = '1JdWbd5SrK4rkmqNABubLr4q8JPbpq5vhJ';
+  const url = pathToFileURL(path.join(ROOT, 'kt/tools/escrow/src/escrow.js')).href;
+  globalThis.POOLS_CONFIG = { escrow: PIN };
+  let e;
+  try { e = await import(`${url}?history`); } finally { delete globalThis.POOLS_CONFIG; }
+  // the node says: code 00792685…8ad3 (version 1), all three "authorizes" switches on
+  const hash = Buffer.from('00792685493a145c3cf2b9362105662f1a64f1a96c417ec0de7599c1f5938ad3', 'hex');
+  const inner = Buffer.concat([Buffer.from([0x0a, 0x22, 0x12, 0x20]), hash, Buffer.from([0x18, 1, 0x20, 1, 0x28, 1])]);
+  const value = Buffer.concat([Buffer.from([0x0a, inner.length]), inner]).toString('base64');
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { value } }), { headers: { 'content-type': 'application/json' } });
+  const methods = [];
+  const provider = {
+    getChainId: async () => e.MAINNET_CHAIN_ID,
+    call: async (method) => { methods.push(method); if (method === 'account_history.get_account_history') throw new Error('no history service'); return { result: '' }; },
+    readContract: async () => { methods.push('chain.read_contract'); return { result: '' }; },
+  };
+  try {
+    const live = await e.readEscrow({ nodeUrl: 'https://api.koinos.io', provider, address: PIN, network: 'mainnet' });
+    assert.strictEqual(live.ok, true, live.reason);
+    assert.strictEqual(live.template, 'koinos-tools-escrow/1');
+    assert.ok(!methods.includes('account_history.get_account_history'), 'the pinned escrow (checked by hand) needs no history read');
+    // the same code anywhere else (a test network) must show its history: here the node has none, so it is refused
+    const testProvider = { ...provider, getChainId: async () => 'test-chain' };
+    const copy = await e.readEscrow({ nodeUrl: 'http://127.0.0.1:8080', provider: testProvider, address: BOB, network: 'test' });
+    assert.strictEqual(copy.ok, false);
+    assert.match(copy.reason, /Could not read this escrow's history/);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  // the page shows the live (version 1) fingerprint, not the newest build's
+  assert.match(read('js/escrow-page.js'), /\$\('fingerprint'\)\.textContent = Object\.keys\(TEMPLATE_CODE\)\.find\(\(k\) => TEMPLATE_CODE\[k\] === TEMPLATE_V1\);/);
+});
+
+test('audit AB-111 (v2 sync): "My deals" puts the wallet\'s own deals first, reads further back, and lists deals that only name it after', async () => {
+  globalThis.POOLS_CONFIG = { escrow: '1JdWbd5SrK4rkmqNABubLr4q8JPbpq5vhJ' };
+  let e;
+  try { e = await import(`${pathToFileURL(path.join(ROOT, 'kt/tools/escrow/src/escrow.js')).href}?mine`); } finally { delete globalThis.POOLS_CONFIG; }
+  const deal = (id, maker, extra = {}) => ({ id: BigInt(id), maker, taker: '', takenBy: '', state: 'open', ...extra });
+  const all = [];
+  for (let id = 130; id > 10; id--) all.push(deal(id, BOB, { taker: ANN }));
+  for (let id = 10; id >= 1; id--) all.push(deal(id, ANN));
+  const list = async ({ start, limit }) => { const from = start === 0n ? 0 : all.findIndex((d) => d.id <= start); return from < 0 ? [] : all.slice(from, from + limit); };
+  const { own, named } = await e.listMyDeals({ account: ANN, want: 5, list });
+  assert.deepStrictEqual(own.map((d) => d.id), [10n, 9n, 8n, 7n, 6n]);
+  assert.strictEqual(named.length, 5);
+  assert.match(read('js/escrow-page.js'), /const \{ own, named \} = await listMyDeals\(\{ provider: provider\(net\), address: escrow, account: me \}\);\s*await showDeals\(\[\.\.\.own, \.\.\.named\]\.slice\(0, 30\), net, escrow\);/);
+});

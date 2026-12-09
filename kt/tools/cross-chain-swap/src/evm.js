@@ -1,4 +1,4 @@
-// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit 8c86a5d, with the stress-test fixes from commit 0c96ee9 (new EVM contract fingerprint, payment gas check, KOIN-only claims on mainnet). Fee-contract support (afp-htlc-fee/1) from Koinos Tools PR 155; sendWalletTx from PR 158; audit fixes (AB-101 bound, new fingerprints, AB-110 strict reads) from PRs 192 and 193.
+// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit 8c86a5d, with the stress-test fixes from commit 0c96ee9 (new EVM contract fingerprint, payment gas check, KOIN-only claims on mainnet). Fee-contract support from Koinos Tools PR 155 (now afp-htlc-fee/2); sendWalletTx from PR 158; audit fixes (AB-101 bound, new fingerprints, AB-110 strict reads) from PRs 192 and 193.
 // The EVM side of a cross-chain swap: reads (plain JSON-RPC, read methods only) and transactions the person's
 // own wallet (MetaMask or any EIP-1193 wallet) signs and sends. This file never sees a private key.
 // No dependencies: Node 22+ and the browser.
