@@ -2,6 +2,8 @@
 // Plus Koinos Tools PR 113 (2026-12-06): signedAsBuilt / checkWalletRc / b64, so Kondor's re-encoded operations pass.
 // Plus Koinos Tools PR 193 (audit 2026-12-08): escrow version 2 accepted, checkEscrowHistory, listMyDeals, cancel_to.
 // Plus Koinos Tools PR 194 (AB-037): a decimal comma is refused, never dropped.
+// Plus Koinos Tools AB-113/AB-114 (audit 2026-12-09): no new deals on version 1, the live escrow retired, open deals
+// listed read-only, and a mainnet take confirmed on a second node.
 // Koinos Tools escrow: read deals, put them in plain words, and build, check and send the maker's and
 // taker's actions, signed in the person's own wallet (Kondor). This file never sees a private key.
 // Works in the browser and in Node.js.
@@ -49,6 +51,49 @@ export const NETWORKS = Object.freeze({
 // check alone is not enough. A new escrow version goes live only by changing both in a reviewed PR.
 export const PINNED_MAINNET_ESCROW = '1JdWbd5SrK4rkmqNABubLr4q8JPbpq5vhJ'; // uploaded by Carl 2026-12-06, code 00792685...8ad3
 export const DEPLOYMENTS = Object.freeze({ mainnet: globalThis.POOLS_CONFIG?.escrow === PINNED_MAINNET_ESCROW ? PINNED_MAINNET_ESCROW : null });
+
+// Audit AB-113 (2026-12-09): version 1 keeps its "busy" flag when a call into it fails and the caller ignores the
+// failure, so one cheap transaction can freeze every deposit in it for good. Its code is sealed and can't be fixed,
+// so nothing here ever makes a NEW deal on a version 1 escrow, on any network. Its open deals can still be taken
+// and cancelled, and makers are asked to cancel theirs back while it still works.
+export const NO_NEW_DEALS = 'This escrow (version 1) takes no new deals: a flaw found on 9 Dec 2026 could let anyone freeze every deposit in it. If you made a deal there, cancel it now to get your tokens back.';
+export const takesNewDeals = (template) => template !== TEMPLATE_V1;
+// Escrows the pages offer for taking and cancelling only (never for a new deal): the live version 1 on mainnet.
+export const RETIRED_ESCROWS = Object.freeze([PINNED_MAINNET_ESCROW]);
+export const isRetiredEscrow = (address) => RETIRED_ESCROWS.includes(String(address));
+
+// Audit AB-114: a take signs only {id, taker}; the escrow then charges what is stored for that deal. A node that
+// lies about the deal could show smaller terms than the taker really pays. So on mainnet every take reads the deal
+// again from a second, independent node right before the wallet opens, and is refused on any difference.
+export const SECOND_NODES = Object.freeze({ mainnet: Object.freeze(['https://api.koinosblocks.com', 'https://api.koinos.io']) });
+
+/** The first listed node for this network run by someone else than `nodeUrl` (another origin), or null. */
+export function secondNodeFor(nodeUrl, network) {
+  let origin = '';
+  try { origin = new URL(String(nodeUrl)).origin; } catch { /* not a URL: every listed node is "another" */ }
+  return (SECOND_NODES[network] ?? []).find((u) => new URL(u).origin !== origin) ?? null;
+}
+
+const DEAL_FIELDS = ['id', 'maker', 'taker', 'giveToken', 'giveAmount', 'getToken', 'getAmount', 'deadline', 'note', 'state'];
+
+/**
+ * Reads the deal again from a second node (`provider`) and throws a plain sentence ending "Nothing was sent." if it
+ * is not on the same network or any field differs from `deal`. `read` and `check` stand in for readDeal and
+ * checkNetwork in tests.
+ */
+export async function confirmOnSecondNode({ provider, network, escrow, deal, read = readDeal, check = checkNetwork }) {
+  if (!provider) throw new Error('No second node to check this deal with. Nothing was sent.');
+  let again;
+  try {
+    await check(provider, network);
+    again = await read({ provider, address: escrow, id: deal.id });
+  } catch (e) {
+    const why = String(e?.message ?? e);
+    throw new Error(`The second node could not confirm this deal (${why.replace(/ Nothing was sent\.$/, '')}). Try again in a minute. Nothing was sent.`);
+  }
+  const differs = DEAL_FIELDS.filter((k) => String(again?.[k]) !== String(deal[k]));
+  if (differs.length) throw new Error(`Two nodes disagree about this deal (${differs.join(', ')}). Don't take it. Nothing was sent.`);
+}
 
 /** On mainnet only the pinned escrow is allowed; test networks take any address. Returns a reason, or '' when allowed. */
 export function escrowNotAllowed(network, address) {
@@ -231,6 +276,26 @@ export async function listDeals({ provider, address, start = 0n, limit = 50, des
 export async function listAccountDeals({ provider, address, account, start = 0n, limit = 50, descending = true }) {
   const { result } = await escrowContract(address, provider).functions.get_account_deals({ account, start: String(start), limit, descending });
   return (result?.deals ?? []).map(normalizeDeal);
+}
+
+/**
+ * Every open deal in an escrow, newest first, read page by page (read only): who still has tokens in it. Returns
+ * { deals, complete }; complete is false when it stopped after `maxPages` pages of 50 or the node went in circles.
+ * `list` stands in for listDeals in tests.
+ */
+export async function listOpenDeals({ provider, address, maxPages = 40, list = listDeals }) {
+  const deals = [];
+  let start = 0n;
+  for (let page = 0; page < maxPages; page++) {
+    const got = await list({ provider, address, start, limit: 50, descending: true });
+    for (const d of got) if (d.state === 'open') deals.push(d);
+    if (got.length < 50) return { deals, complete: true };
+    const last = got.at(-1).id;
+    if (typeof last !== 'bigint' || (start !== 0n && last >= start)) return { deals, complete: false };
+    if (last <= 1n) return { deals, complete: true };
+    start = last - 1n;
+  }
+  return { deals, complete: false };
 }
 
 /**
@@ -637,9 +702,11 @@ export function checkBeforeSigning({ action, me, network, verified = [], allowUn
  *   The action is refused if what would be sent differs (tokens, amounts, sides).
  * verified: verified token addresses (required on mainnet). allowUnverified: the person confirmed the risk
  *   of an unverified token (UNVERIFIED_RISK); a third party can never cancel a deal with one.
+ * secondProvider: a provider for a second, independent node (secondNodeFor). Required for a take on mainnet: the deal
+ *   is read there too and the take is refused on any difference (AB-114).
  * Returns { transactionId, blockNumber, rcUsed, deal }.
  */
-export async function sendEscrowAction({ provider, nodeUrl, signer, escrow, network, action, form = {}, id, to = '', expect = null, verified = [], allowUnverified = false, waitMs = 90_000, onStep = () => {}, extraOperations = [] }) {
+export async function sendEscrowAction({ provider, nodeUrl, signer, escrow, network, action, form = {}, id, to = '', expect = null, verified = [], allowUnverified = false, waitMs = 90_000, onStep = () => {}, extraOperations = [], secondProvider = null }) {
   if (!provider || !signer || !nodeUrl) throw new TypeError('provider, nodeUrl and signer are required');
   if (!ACTIONS[action]) throw new Error('Unknown action.');
   onStep('check');
@@ -655,6 +722,7 @@ export async function sendEscrowAction({ provider, nodeUrl, signer, escrow, netw
   let created = null;
   let deposits = [];
   if (action === 'create') {
+    if (!takesNewDeals(e.template)) throw new Error(`${NO_NEW_DEALS} Nothing was sent.`);
     const tokens = [String(form.giveToken ?? '').trim(), String(form.getToken ?? '').trim()];
     const metas = {};
     for (const t of tokens) {
@@ -675,6 +743,8 @@ export async function sendEscrowAction({ provider, nodeUrl, signer, escrow, netw
       if (!words.canTake) throw new Error(`${words.why || 'This deal can\'t be taken now.'} ${words.status} Nothing was sent.`);
       const meta = await readTokenMeta(nodeUrl, provider, deal.getToken);
       operations = await buildTakeOperations(escrow, deal, me, meta);
+      // mainnet: the same deal on a second, independent node (AB-114); test networks only when one is given
+      if (network === 'mainnet' || secondProvider) await confirmOnSecondNode({ provider: secondProvider, network, escrow, deal });
       // A Few Pools change: its fee (a token transfer the taker signs) goes in the same transaction, after the take
       operations = operations.concat(clone(extraOperations));
     } else if (action === 'cancel_to') {
