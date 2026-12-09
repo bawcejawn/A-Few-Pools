@@ -21,7 +21,7 @@ The top of the repo looks busy because the website is served straight from it: e
 | `market.html` | Moved to Koinos Tools (This week on Koinos); forwards there. Code: `js/to-manaworks.js` |
 | `tokens.html` | Official token and contract addresses, checked on-chain in the browser. Code: `js/official-tokens.js` |
 | `explorer.html` | Moved to Koinos Tools (Wallet history); forwards there, keeping `?a=` |
-| `holders.html` | Moved to Koinos Tools (Token holders); forwards there, keeping `?token=` |
+| `holders.html` | Token holders: verified tokens first, then other tokens, or any token by address (`?token=`). Lists from the 3-hourly `token-holders.yml` job (stats branch); others read live in the browser. Code: `js/holders.js`, `js/holders-live.js`, `scripts/token-holders.mjs` |
 | `bot.html` | Bot status dashboard (pause controls only for the owner, after a Kondor sign-in) |
 | `terms.html` | Terms of Use; users must agree before connecting a wallet (`js/terms-gate.js`) |
 | `pools.html` | Old address; forwards to the home page so old links keep working |

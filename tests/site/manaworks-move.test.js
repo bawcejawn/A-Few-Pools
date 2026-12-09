@@ -1,7 +1,8 @@
-// KoinCity stakes, Holders, Explorer and This week moved to Koinos Tools (soon "ManaWorks"), Carl 2026-12-07.
-// Old links keep working: each old page forwards to the same tool there (with the token or address a shared link
-// named), nothing here still loads the moved code, the menus and phone app point there once, and the 3-hourly
-// holders job is gone (fewer GitHub runs, none added).
+// KoinCity stakes, Explorer and This week moved to Koinos Tools (soon "ManaWorks"), Carl 2026-12-07.
+// Old links keep working: each old page forwards to the same tool there (with the address a shared link named),
+// nothing here still loads the moved code, and the menus and phone app point there once.
+// Holders came back on 2026-12-09 (Carl: the A Few Pools page "was excellent"), with its 3-hourly job (his choice):
+// tests/site/holders-any-token.test.js covers it.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -18,7 +19,7 @@ const WALLET = '1AWBxxL4wDKzvmbrsQYTPfvFPMymTcn1GR';
 test('each old page goes to the same tool on Koinos Tools', () => {
   assert.strictEqual(M.MANAWORKS, BASE);
   assert.strictEqual(M.target('koincity.html', ''), BASE + 'koincity-stakes/');
-  assert.strictEqual(M.target('holders.html', '?token=' + TOKEN), BASE + 'token-holders/?token=' + TOKEN);
+  assert.strictEqual(M.target('holders.html', '?token=' + TOKEN), BASE, 'holders.html no longer forwards');
   assert.strictEqual(M.target('explorer.html', '?a=' + WALLET), BASE + 'wallet-history/?address=' + WALLET);
   assert.strictEqual(M.target('market.html', '?x=1'), BASE + 'this-week/');
   assert.strictEqual(M.target('nope.html', ''), BASE);
@@ -26,14 +27,13 @@ test('each old page goes to the same tool on Koinos Tools', () => {
 
 test('only a checked Koinos address is carried over; anything else in the link is dropped', () => {
   for (const bad of ['javascript:alert(1)', '"><script>', `${TOKEN}&evil=1`, 'https://evil.example/', '0x' + 'a'.repeat(40), '']) {
-    assert.strictEqual(M.target('holders.html', '?token=' + encodeURIComponent(bad)), BASE + 'token-holders/', bad);
     assert.strictEqual(M.target('explorer.html', '?a=' + encodeURIComponent(bad)), BASE + 'wallet-history/', bad);
   }
-  assert.strictEqual(M.target('holders.html', `?token=${TOKEN}&node=https://evil.example`), BASE + 'token-holders/?token=' + TOKEN, 'a node from the link is not passed on');
+  assert.strictEqual(M.target('explorer.html', `?a=${WALLET}&node=https://evil.example`), BASE + 'wallet-history/?address=' + WALLET, 'a node from the link is not passed on');
 });
 
 test('in the browser the old page forwards at once, with or without ".html"', () => {
-  for (const [p, want] of [['/holders.html', BASE + 'token-holders/?token=' + TOKEN], ['/holders', BASE + 'token-holders/?token=' + TOKEN], ['/explorer.html', BASE + 'wallet-history/'], ['/index.html', null]]) {
+  for (const [p, want] of [['/koincity.html', BASE + 'koincity-stakes/'], ['/koincity', BASE + 'koincity-stakes/'], ['/explorer.html', BASE + 'wallet-history/'], ['/holders.html', null], ['/index.html', null]]) {
     let to = null;
     const ctx = { URL, URLSearchParams, document: {}, location: { pathname: p, search: '?token=' + TOKEN, replace: u => { to = u; } } };
     ctx.window = ctx; vm.createContext(ctx);
@@ -42,7 +42,7 @@ test('in the browser the old page forwards at once, with or without ".html"', ()
   }
 });
 
-test('the four old pages are tiny forwarding pages with a no-script fallback to the same address', () => {
+test('the three old pages are tiny forwarding pages with a no-script fallback to the same address', () => {
   for (const [page, [dir]] of Object.entries(M.MOVED)) {
     const h = src(page), url = BASE + dir;
     assert.match(h, /<script src="js\/to-manaworks\.js\?v=\d+"><\/script>/, page);
@@ -57,11 +57,11 @@ test('the four old pages are tiny forwarding pages with a no-script fallback to 
 });
 
 test('nothing here still loads or ships the moved code', () => {
-  for (const f of ['js/explorer.js', 'js/holders.js', 'js/holders-live.js', 'js/koincity.js', 'js/koincityabi.js', 'js/to-koincity.js', 'js/market-note.js', 'scripts/koinos-week.mjs', 'scripts/token-holders.mjs']) {
+  for (const f of ['js/explorer.js', 'js/koincity.js', 'js/koincityabi.js', 'js/to-koincity.js', 'js/market-note.js', 'scripts/koinos-week.mjs']) {
     assert.ok(!fs.existsSync(path.join(ROOT, f)), f + ' removed');
   }
   const html = fs.readdirSync(ROOT).filter(f => f.endsWith('.html')).map(f => [f, src(f)]);
-  for (const [f, h] of html) assert.doesNotMatch(h, /js\/(explorer|holders|holders-live|koincity|koincityabi|to-koincity|market-note)\.js/, f);
+  for (const [f, h] of html) assert.doesNotMatch(h, /js\/(explorer|koincity|koincityabi|to-koincity|market-note)\.js/, f);
   assert.doesNotMatch(src('index.html'), /id="koincity"/);
   assert.doesNotMatch(src('sw.js'), /koincity/);
   assert.doesNotMatch(src('scripts/pool-stats.mjs'), /koinos-week/);
@@ -70,17 +70,18 @@ test('nothing here still loads or ships the moved code', () => {
 test('menus and the phone app: the moved pages are gone, one "More Koinos tools" link takes their place', () => {
   for (const f of ['js/site-nav.js', 'js/app.js']) {
     const s = src(f);
-    for (const p of ['market.html', 'holders.html', 'explorer.html', 'koincity.html']) assert.ok(!s.includes(`'${p}'`), `${f}: ${p}`);
+    for (const p of ['market.html', 'explorer.html', 'koincity.html']) assert.ok(!s.includes(`'${p}'`), `${f}: ${p}`);
     assert.strictEqual(s.split(`['${BASE}', 'More Koinos tools', `).length, 2, f + ' links there once');
   }
   assert.doesNotMatch(src('js/views.js'), /'koincity' \? 'koincity'/);
   assert.match(src('js/views.js'), /q\.get\('view'\) === 'koincity'\) \{ location\.replace\('koincity\.html'\); return; \}/, 'an old ?view=koincity link still lands there');
 });
 
-test('data jobs: the holders job is gone and no workflow was added', () => {
+test('data jobs: only the holders job came back (Carl 2026-12-09); no other workflow was added', () => {
   const wf = fs.readdirSync(path.join(ROOT, '.github', 'workflows')).sort();
-  assert.deepStrictEqual(wf, ['bot-paper.yml', 'ci.yml', 'kit-watch.yml', 'market-history.yml', 'pool-stats.yml', 'vhp-alert.yml']);
-  assert.doesNotMatch(src('.github/workflows/kit-watch.yml'), /"Token holders"/);
+  assert.deepStrictEqual(wf, ['bot-paper.yml', 'ci.yml', 'kit-watch.yml', 'market-history.yml', 'pool-stats.yml', 'token-holders.yml', 'vhp-alert.yml']);
+  assert.match(src('.github/workflows/token-holders.yml'), /cron: '23 \*\/3 \* \* \*'/, 'every 3 hours, as before the move');
+  assert.match(src('.github/workflows/kit-watch.yml'), /"Token holders"/, 'the weekly watch checks it again');
 });
 
 test('every stats file the site reads still has a job that writes it', () => {

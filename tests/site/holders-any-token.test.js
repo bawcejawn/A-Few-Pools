@@ -1,0 +1,180 @@
+// Holders page: "paste any token address" reads any Koinos token's holders live from the chain (read-only),
+// and marks a token that isn't in A Few Pools as unvetted (with a copycat warning when its name copies a real one).
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const path = require('path');
+const ROOT = path.join(__dirname, '..', '..');
+const src = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
+const L = require('../../js/holders-live.js');
+const S = require('../../js/token-safety.js');
+
+const TOKEN = '1BRmrUgtSQVUggoeE9weG4f7nidyydnYfQ';
+const A = '1AWBxUwhFsVGJWyJ1c8u2Y4aV3fWj3cX9Z', B = '17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ';
+
+test('addresses: only Koinos base58 addresses are accepted', () => {
+  assert.ok(L.isAddress(TOKEN));
+  for (const bad of ['', '0x1234', 'KOIN', TOKEN + 'x'.repeat(10), '2BRmrUgtSQVUggoeE9weG4f7nidyydnYfQ', '1BRmrUgtSQVUggoeE9weG4f7nidyydnYf0', null, undefined, 42])
+    assert.ok(!L.isAddress(bad), `accepted ${bad}`);
+});
+
+test("a token's own symbol is cleaned before it is shown", () => {
+  assert.strictEqual(L.cleanSymbol('<img src=x onerror=alert(1)>'), 'img src=x onerro');
+  assert.strictEqual(L.cleanSymbol('  UP\u0000 '), 'UP');
+  assert.strictEqual(L.cleanSymbol(''), '?');
+  assert.ok(L.cleanSymbol('A'.repeat(100)).length <= 16);
+});
+
+test('history pages: newest first, cover [lo, hi) exactly once, at most 500 each', () => {
+  const p = L.pageStarts(1201, 0);
+  assert.deepStrictEqual(p, [{ seq: 1200, limit: 500 }, { seq: 700, limit: 500 }, { seq: 200, limit: 201 }]);
+  const covered = p.flatMap(x => Array.from({ length: x.limit }, (_, i) => x.seq - i)).sort((a, b) => a - b);
+  assert.deepStrictEqual(covered, Array.from({ length: 1201 }, (_, i) => i));
+  assert.deepStrictEqual(L.pageStarts(0, 0), []);
+  // a later batch continues where the last one stopped
+  const lo = 1201 - L.STEP < 0 ? 0 : 1201 - L.STEP;
+  assert.strictEqual(L.pageStarts(1201, lo).at(-1).seq - L.pageStarts(1201, lo).at(-1).limit + 1, lo);
+});
+
+test("accounts come only from the token's own events, never the token itself", () => {
+  const vals = [
+    { trx: { receipt: { events: [{ source: TOKEN, impacted: [A, TOKEN] }, { source: 'otherContract', impacted: [B] }] } } },
+    { block: { receipt: { events: [{ source: TOKEN, impacted: [B, 'not-an-address'] }] } } },
+    {}, null,
+  ];
+  assert.deepStrictEqual([...L.touched(vals, TOKEN)].sort(), [A, B].sort());
+});
+
+test('live data has the same shape as the published lists, sorted, zero balances left out', () => {
+  const d = L.build({ token: TOKEN, symbol: 'ABC', decimals: 8, supply: 1000n, balances: { [A]: '5', [B]: '700', x: '0' }, read: 400, total: 1000 });
+  assert.deepStrictEqual(d.holders, [{ a: B, b: '700' }, { a: A, b: '5' }]);
+  assert.strictEqual(d.holderCount, 2);
+  assert.strictEqual(d.heldTotal, '705');
+  assert.strictEqual(d.complete, false);
+  assert.strictEqual(d.source, 'live');
+  assert.strictEqual(L.build({ token: TOKEN, symbol: 'ABC', decimals: 8, supply: 0, balances: {}, read: 10, total: 10 }).complete, true);
+});
+
+test('copycat names of official tokens are caught (same rules as the swap box)', () => {
+  const trusted = [{ sym: 'KOIN', id: '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK' }, { sym: 'vUSDT', id: '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh' }];
+  assert.strictEqual(L.copies('K0IN', TOKEN, trusted, S.look).sym, 'KOIN');
+  assert.strictEqual(L.copies('v-usdt', TOKEN, trusted, S.look).sym, 'vUSDT');
+  assert.strictEqual(L.copies('MEME', TOKEN, trusted, S.look), null);
+  assert.strictEqual(L.copies('KOIN', '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', trusted, S.look), null, 'the real token is not its own copy');
+});
+
+test('holders page: lookup box, unvetted warning, scripts and read-only chain access', () => {
+  const html = src('holders.html'), js = src('js/holders.js');
+  assert.match(html, /id="addr"[^>]*placeholder="Or paste any Koinos token address…"/);
+  assert.match(html, /id="addrGo"/);
+  assert.match(html, /id="unvetted"[^>]*hidden/);
+  for (const f of ['token-safety', 'holders-live']) assert.ok(html.indexOf(`js/${f}.js?v=`) > 0 && html.indexOf(`js/${f}.js?v=`) < html.indexOf('js/holders.js?v='), `${f}.js must load before holders.js`);
+  // the page's chain access stays limited to the two public Koinos nodes it already used (no new hosts)
+  // (plus KoinDX's public token list for the "Other tokens" group, the same host the Tokens page reads)
+  assert.match(html, /connect-src 'self' https:\/\/api\.koinos\.io https:\/\/api\.koinosblocks\.com https:\/\/api\.koindx\.com https:\/\/tokens\.koindx\.com https:\/\/raw\.githubusercontent\.com;/);
+  assert.match(js, /Unvetted token\./);
+  // read-only: no signing, no wallet, no transactions
+  assert.ok(!/\.sign\(|signTransaction|sendTransaction|Signer|kondor|walletconnect/i.test(js + src('js/holders-live.js')), 'holders scripts must stay read-only');
+  // a looked-up symbol is escaped before it reaches innerHTML
+  assert.match(js, /<option value="\$\{esc\(t\.token\)\}">\$\{esc\(t\.symbol\)\}/);
+  assert.match(js, /grp\('Looked up by address', g\.extra, ' · unvetted'\)/);
+});
+
+// ---- 2026-12-09: the page is back (Carl): verified tokens first, contracts marked, pie of real holders ----
+const vm = require('vm');
+const KOIN = '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', UP = '17t977jJZ7DYKPQsjqtStbpvmde1DditXW';
+const meta = methods => ({ meta: { abi: JSON.stringify({ methods: Object.fromEntries(methods.map(m => [m, {}])) }) } });
+
+test('account kinds from the chain: wallet, smart wallet, pool, other contract', () => {
+  assert.strictEqual(L.accountKind({}), '', 'no contract: a plain wallet');
+  assert.strictEqual(L.accountKind(null), '');
+  assert.strictEqual(L.accountKind({ meta: {} }), '');
+  assert.strictEqual(L.accountKind(meta(['authorize', 'set_allowance'])), 'w', "the bot's Bot Guard is a smart wallet");
+  assert.strictEqual(L.accountKind(meta(['swap', 'get_reserves', 'transfer', 'balance_of', 'mint', 'burn'])), 'p', 'a KoinDX-style pool');
+  assert.strictEqual(L.accountKind(meta(['authorize', 'stake', 'unstake', 'claim', 'getStakes'])), 'c', 'a staking contract');
+  assert.strictEqual(L.accountKind(meta(['authorize', 'lock', 'unlock', 'get_lock'])), 'c', 'a lock contract (authorize plus three more)');
+  assert.strictEqual(L.accountKind({ meta: { abi: '{not json' } }), 'c', 'code with a broken ABI is still a contract');
+  assert.strictEqual(L.accountKind({ meta: { hash: 'x' } }), 'c', 'code with no ABI is still a contract');
+});
+
+test('the data job lists every verified Koinos token (not the Ethereum ones) and marks the largest holders', () => {
+  const ids = L.officialKoinosIds(src('js/official-tokens.js'));
+  for (const id of [KOIN, UP, '12Y5vW6gk8GceH53YfRkRre2Rrcsgw7Naq', '1DdERbxQte8XCwLQT8KVDyq1NJo5EGhpdg']) assert.ok(ids.includes(id), id);
+  assert.ok(ids.every(L.isAddress), 'only Koinos addresses');
+  assert.deepStrictEqual(L.officialKoinosIds("koinos: [ { sym: 'A', name: 'a', id: '0xabc' } ], ethereum: [ { sym: 'B', name: 'b', id: '" + UP + "' } ]"), []);
+  const job = src('scripts/token-holders.mjs');
+  assert.match(job, /officialKoinosIds\(fs\.readFileSync\('js\/official-tokens\.js'/);
+  assert.strictEqual(job.split('holders: await markKinds(').length, 3, 'both writers (history and KoinosScan) mark kinds');
+  assert.match(job, /contract_meta_store\.get_contract_meta/);
+  assert.strictEqual(L.KIND_TOP, 100);
+});
+
+// runs js/holders.js against a fake page and fake network
+async function page({ index, lists, koindx, ask = '' }) {
+  const els = {};
+  const el = id => (els[id] ||= {
+    id, innerHTML: '', textContent: '', value: '', hidden: false, checked: false, dataset: {},
+    firstChild: { textContent: '' }, classList: { toggle() {} }, querySelectorAll: () => [], addEventListener() {}, set onclick(f) {},
+  });
+  // a <select> keeps a value only if it has that option
+  const tok = el('tok'); let v = '';
+  Object.defineProperty(tok, 'value', { get: () => v, set: x => { v = tok.innerHTML.includes(`value="${x}"`) ? x : (tok.innerHTML.match(/value="([^"]+)"/) || [])[1] || ''; } });
+  const json = x => ({ ok: true, status: 200, json: async () => x });
+  const ctx = {
+    console: { warn() {}, log() {} }, Math, Number, String, BigInt, Date, Promise, JSON, Object, Array, Set, Map, URL, URLSearchParams, isFinite, Error,
+    setTimeout, clearTimeout, setInterval: () => 0, AbortController,
+    location: { href: 'https://afewpools.com/holders.html' + ask, search: ask }, history: { replaceState() {} },
+    document: { getElementById: el, title: '' },
+    fetch: async u => {
+      if (u.includes('holders-index.json')) return json(index);
+      const m = u.match(/holders-([^.]+)\.json/); if (m) return lists[m[1]] ? json(lists[m[1]]) : { ok: false, status: 404 };
+      if (u.includes('tokens.koindx.com')) return json({ tokens: koindx });
+      if (u.includes('api.koindx.com')) return json({ result: [] });
+      throw new Error('unexpected fetch ' + u);
+    },
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  for (const f of ['js/pools-config.js', 'js/official-tokens.js', 'js/token-safety.js', 'js/holders-live.js', 'js/holders.js']) vm.runInContext(src(f), ctx, { filename: f });
+  for (let i = 0; i < 100 && !/holders/.test(el('donutSub').textContent + el('rows').innerHTML); i++) await new Promise(r => setTimeout(r, 5));
+  await new Promise(r => setTimeout(r, 30));
+  return el;
+}
+
+test('token picker: verified tokens first (official order), then our other pool tokens, then KoinDX list', async () => {
+  const OTHER = '1BRmrUgtSQVUggoeE9weG4f7nidyydnYfQ', FAKE = '1Fck65EpAr8za7FAHipC3wKdZswabGHHNM', LISTED = '1KoxeNMCRjwYTmigXYrmmpXr7Gt3z7L4dL';
+  const el = await page({
+    index: [{ token: UP, symbol: 'UP', complete: true }, { token: KOIN, symbol: 'KOIN', complete: true }, { token: OTHER, symbol: 'POOLY', complete: false }],
+    lists: { [KOIN]: { token: KOIN, symbol: 'KOIN', decimals: 8, totalSupply: '1000', holderCount: 1, heldTotal: '10', complete: true, updated: new Date().toISOString(), holders: [{ a: B, b: '10' }] } },
+    koindx: [{ address: KOIN, symbol: 'KOIN' }, { address: FAKE, symbol: 'K0IN' }, { address: LISTED, symbol: 'ZED<b>' }, { address: 'not-an-address', symbol: 'X' }],
+  });
+  const h = el('tok').innerHTML;
+  const groups = [...h.matchAll(/<optgroup label="([^"]+)">/g)].map(m => m[1]);
+  assert.deepStrictEqual(groups, ['Verified tokens', 'Other tokens in A Few Pools', 'Other tokens on the KoinDX list']);
+  const order = [...h.matchAll(/value="([^"]+)"/g)].map(m => m[1]);
+  const off = L.officialKoinosIds(src('js/official-tokens.js'));
+  assert.deepStrictEqual(order.slice(0, off.length), off, 'every verified token first, in the official order');
+  assert.deepStrictEqual(order.slice(off.length), [OTHER, LISTED], 'then our other pool token, then the KoinDX list (no copycat, no repeat, no junk)');
+  assert.match(h, /POOLY \(partial\)/);
+  assert.match(h, /ZEDb · unvetted/, "a list token's name is cleaned");
+  assert.strictEqual(el('tok').value, KOIN, 'opens on KOIN');
+});
+
+test('pie chart: pools and contracts are left out, people and smart wallets stay in; tags name what each is', async () => {
+  const P = '1E8AjPZxKLJGFouXtNNkPcYxAgsTh4AUTN', C = '1JdWbd5SrK4rkmqNABubLr4q8JPbpq5vhJ', X = '1GpeFzz9rGcEp9y8S9wo8nWoCimu91F8BW', W = '155eDg56RnPyKi129vxJDxPJuM7DaRUJiY';
+  const holders = [{ a: P, b: '500', k: 'p' }, { a: X, b: '200', k: 'c' }, { a: C, b: '100' }, { a: A, b: '120' }, { a: W, b: '80', k: 'w' }];
+  const el = await page({
+    index: [{ token: KOIN, symbol: 'KOIN', complete: true }],
+    lists: { [KOIN]: { token: KOIN, symbol: 'KOIN', decimals: 0, totalSupply: '1000', holderCount: 5, heldTotal: '1000', complete: true, updated: new Date().toISOString(), holders } },
+    koindx: [],
+  });
+  const sub = el('donutSub').textContent;
+  assert.match(sub, /^2 holders keep 200 KOIN/, 'A and the smart wallet: ' + sub);
+  assert.match(sub, /the other 500 KOIN \(50\.0%\) sits in liquidity pools and 300 KOIN \(30\.0%\) in other contracts/);
+  const rows = el('rows').innerHTML;
+  assert.match(rows, /tag pool">Liquidity pool</);
+  assert.match(rows, /tag shared">Contract</);
+  assert.match(rows, /tag shared">Escrow swap contract</, 'our own contracts are named from pools-config.js');
+  assert.match(rows, /tag wallet">Smart wallet</);
+  assert.match(el('donutTitle').textContent, /leaving out liquidity pools and other contracts/);
+});

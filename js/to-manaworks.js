@@ -9,7 +9,6 @@
   // our old page -> [tool page there, { our link's name: its name there }]
   const MOVED = {
     'koincity.html': ['koincity-stakes/', {}],
-    'holders.html': ['token-holders/', { token: 'token' }],
     'explorer.html': ['wallet-history/', { a: 'address' }],
     'market.html': ['this-week/', {}],
   };
