@@ -29,6 +29,10 @@
 import { System, Storage, Protobuf, authority, Arrays, StringBytes, Crypto, value } from "@koinos/sdk-as";
 import { offers } from "./proto/offers";
 
+// A listing with a 1000-byte note is more than the SDK's default 1024-byte system call buffer, so every read of it
+// (and a post's own arguments) would fail with "return buffer is not large enough". 16 KB holds either many times over.
+System.setSystemBufferSize(16384);
+
 const SETTINGS_SPACE_ID = 0; // fee settings, set once
 const NEXT_SPACE_ID = 1;     // the next listing number
 const LISTING_SPACE_ID = 2;  // id -> listing

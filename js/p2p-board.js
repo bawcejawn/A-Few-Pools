@@ -10,7 +10,7 @@ import { readContractState } from '../kt/tools/wallet-scanner/src/scanner.js';
 import { TOKEN_APPROVE_ABI, checkNetwork, signAndSend } from '../kt/tools/escrow/src/escrow.js';
 
 // The exact board build this site accepts (contracts/offers/build/release/offers.wasm; a test checks the match).
-export const OFFERS_WASM_SHA256 = 'bf95cbb0332c72d55e0ee7784be0bf9080470dedc10e958a4426c88554fadf21';
+export const OFFERS_WASM_SHA256 = '83959847db9e119451b97a11e729ce05cccd80f65ed7a075f94a17217fae1e9a';
 export const KIND = Object.freeze({ escrow: 1, crossChain: 2, message: 3 });
 export const MAX_DAYS = 30;
 export const MAX_OPEN = 10;
