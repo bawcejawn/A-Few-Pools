@@ -86,3 +86,21 @@ test('AB-114: a mainnet take is refused when a second, independent node shows an
   assert.ok(confirm > sendBody.indexOf('buildTakeOperations') && confirm < sendBody.indexOf('await signAndSend('));
   assert.match(app, /const second = secondNodeFor\(net\.rpc, net\.network\);[\s\S]{0,400}secondProvider: second \? new TimeoutProvider\(\[second\]\) : null,/);
 });
+
+test('AB-114: a mainnet take with no second node is refused before any node is asked anything (behaviour)', async () => {
+  const e = await escrowLib();
+  let asked = 0;
+  const provider = { getChainId: async () => { asked++; return e.MAINNET_CHAIN_ID; }, call: async () => { asked++; return {}; }, readContract: async () => { asked++; return {}; } };
+  const signer = { getAddress: () => A };
+  await assert.rejects(e.sendEscrowAction({ provider, nodeUrl: 'https://api.koinos.io', signer, escrow: LIVE, network: 'mainnet', action: 'take', id: 1n }),
+    /No second node to check this deal with\. Nothing was sent\./);
+  assert.strictEqual(asked, 0);
+});
+
+test('AB-113: the offer board refuses a listing of a deal in the retired escrow', async () => {
+  globalThis.POOLS_CONFIG = { escrow: LIVE };
+  let b;
+  try { b = await import(`${pathToFileURL(path.join(ROOT, 'js/p2p-board.js')).href}?retired`); } finally { delete globalThis.POOLS_CONFIG; }
+  assert.throws(() => b.postArgs({ lister: A, kind: b.KIND.escrow, refContract: LIVE, refId: 1n, days: 7 }), /old escrow can not be listed.*Nothing was sent/);
+  assert.strictEqual(b.postArgs({ lister: A, kind: b.KIND.escrow, refContract: KOIN, refId: 1n, days: 7 }).ref_contract, KOIN);
+});
