@@ -117,3 +117,22 @@ test('the page: its own view, loaded after its rules and the lock ABI; re-checks
   assert.ok(src('sw.js').includes("'launch.html', 'js/to-launch.js'"));
   assert.match(src('js/app.js'), /\['launch\.html', 'Launch a pair', /);
 });
+
+// Audit AB-065 (2026-12-09): the live liquidity lock (sealed; lock() has no direct-call rule) gets no NEW locks. Its
+// existing locks stay and work as before; a deposit that needs a lock waits for the new lock contract.
+test('AB-065: no new lock ever goes to the live liquidity lock; the page offers only "No lock" while locks are closed', () => {
+  const LIVE_LOCK = '14iGTHgHY9eoHBbwzABs64yuBw1aAAJD4U';
+  assert.deepStrictEqual([...P.RETIRED_SHARELOCKS], [LIVE_LOCK]);
+  assert.strictEqual(P.openShareLock(LIVE_LOCK), '');
+  assert.strictEqual(P.openShareLock(LOCK), LOCK);
+  assert.strictEqual(P.openShareLock('nope'), '');
+  for (const lockDays of [90, 365, Infinity]) assert.throws(() => P.planDeposit({ ...base, lockDays, shareLock: LIVE_LOCK }), /new locks are paused/);
+  // a deposit with no lock still works with the live lock contract set
+  assert.deepStrictEqual(P.planDeposit({ ...base, lockDays: 0, shareLock: LIVE_LOCK }).calls.map(c => c.fn), ['approve', 'approve', 'add_liquidity']);
+  const js = src('js/launch.js');
+  assert.match(js, /lockChoices\(d\.need\.days\)\.filter\(x => lockOpen \|\| x === 0\)/);
+  assert.match(js, /\(\(pickedDays\(\) > 0 \|\| d\.need\.days > 0\) && !lockOpen\)/, 'Add is locked when a lock is needed and locks are closed');
+  assert.match(js, /shareLock: openShareLock\(CFG\.shareLock\)/);
+  // the config still names the live lock, so its existing locks can be read
+  assert.match(src('js/pools-config.js'), new RegExp(`shareLock: '${LIVE_LOCK}'`));
+});
