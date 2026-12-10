@@ -10,7 +10,7 @@ Carl's decisions (2026-12-06): A Few Pools owns both pages; the Koinos Tools pag
 | Fee rules (pure) | `js/p2p-fee.js` | RED in spirit (money) |
 | Offer board client | `js/p2p-board.js`, `js/offersabi.js` | RED in spirit (builds transactions) |
 | Offer board contract | `contracts/offers/` (`Offers.ts`, `deploy.js`) | RED |
-| Copied Koinos Tools code | `kt/` (MIT, `kt/LICENSE`, commit 8c86a5d; every file has a header and marks each "A Few Pools change") | RED (builds transactions) |
+| Copied Koinos Tools code | `kt/` (MIT, `kt/LICENSE`; the commit is in `kt/SOURCE`; written only by `scripts/kt-sync.mjs`, which lists and marks each "A Few Pools change"; CI checks it against a fresh Koinos Tools clone, audit AB-063) | RED (builds transactions) |
 | Switches and addresses | `js/pools-config.js`: `escrow`, `offers`, `crossChain.mainnet`, `crossChain.deployments` | RED |
 | Upload button | Owner page, "Send prepared offer board setup" (`js/pools.js` `doSendOffers`, `js/prepared-upload.js` `checkPreparedOffers`) | YELLOW |
 

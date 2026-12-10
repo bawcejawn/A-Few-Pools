@@ -1,4 +1,4 @@
-// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit 8c86a5d, with the stress-test fixes from commit 0c96ee9 (new EVM contract fingerprint, payment gas check, KOIN-only claims on mainnet). Fee-contract support (afp-htlc-fee/1) from Koinos Tools PR 155.
+// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit 47f77f3b23ad4e793d04fa64d4d2fcecf1d950c7 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
 // The claim step of a cross-chain swap, as ONE function with a stable shape, so another app can wrap it.
 // (A Few Pools, Carl's other project, plans to show these swaps on its own page and add its fee around a claim that
 // succeeded. That fee is not built here: a wrapper calls claimSwap, and acts on its result.)
@@ -49,7 +49,7 @@ export async function claimProblems({ lock, secret, now, secretPublic = false, o
  * signer } and koinos (this repo's src/koinos.js module, passed in so this file loads without koilib).
  * Throws in plain words, with "Nothing was sent." when the wallet never opened.
  */
-export async function claimSwap({ chain, contract, id, secret, secretPublic = false, offer, onStep = () => {}, url, wallet, from, provider, nodeUrl, signer, koinos, extraOperations = [] }) {
+export async function claimSwap({ chain, contract, id, secret, secretPublic = false, offer, onStep = () => {}, url, wallet, from, provider, nodeUrl, signer, koinos, extraOperations = [] }) { // A Few Pools change: its fee
   const stop = (p) => { throw new Error(`${p.join(' ')} Nothing was sent.`); };
   // a first claim: the chain and the contract must be the ones in the maker's own offer
   if (offer && (chain.key !== offer.want?.chain || (chain.kind === 'evm' ? String(contract).toLowerCase() !== String(offer.want?.contract).toLowerCase() : contract !== offer.want?.contract))) {

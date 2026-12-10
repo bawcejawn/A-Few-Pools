@@ -31,7 +31,11 @@ function chain(res, koin = 500n) {
 function realNotifier(dir) {
   const n = new Notifier({ github: { token: 'test-token' } }, () => {}, dir);
   n.calls = [];
-  n.fetch = async (url, o) => { const b = JSON.parse(o.body); n.calls.push({ type: b.event_type, ...b.client_payload }); return { ok: true }; };
+  // key = the bot's local key (rate limit); publicKey = what the public status repo sees
+  let local = '';
+  const send = n.send.bind(n);
+  n.send = (kind, key, ...rest) => { local = key; return send(kind, key, ...rest); };
+  n.fetch = async (url, o) => { const b = JSON.parse(o.body); n.calls.push({ type: b.event_type, ...b.client_payload, publicKey: b.client_payload.key, key: local }); return { ok: true }; };
   return n;
 }
 function mk(vhp, over, pct = 9.7, koin = 500n, dir = tmp()) {
@@ -46,9 +50,12 @@ test('a 5%+ gap the bot can\'t fill: ONE email with the top-up numbers (no separ
   await t.bot.vhpPlan(); await settle();
   assert.strictEqual(t.edge().length, 1);
   assert.strictEqual(t.all().length, 1, 'the top-up email is not sent as well');
-  assert.match(t.edge()[0].title, /^Bot needs [\d,]+ more KOIN for a VHP buy$/);
-  assert.match(t.edge()[0].body, /Topping up about \*\*[\d,]+ KOIN\*\*/);
-  assert.match(t.edge()[0].body, /afewpools\.com\/vhp\.html#buy/);
+  // the public issue is neutral (audit AB-081); the numbers and the link are in the bot window
+  assert.strictEqual(t.edge()[0].title, Bot.PUBLIC_NOTE_TITLE);
+  assert.ok(!/\d|KOIN|VHP/.test(t.edge()[0].title + t.edge()[0].body), 'no numbers, KOIN or VHP in the public note');
+  const log = fs.readFileSync(path.join(t.dir, 'bot.log'), 'utf8');
+  assert.match(log, /VHP edge alert: .*bot short by [\d.]+ KOIN/);
+  assert.match(log, /afewpools\.com\/vhp\.html#buy/);
   for (let i = 0; i < 20; i++) await t.bot.vhpPlan(); // the gap stays open for 20 more blocks
   await settle();
   assert.strictEqual(t.all().length, 1, 'one email per opening, and no top-up emails while it is open');
@@ -97,7 +104,7 @@ test('wobbling around the level is one opening; a real reopening emails again on
     await t.bot.vhpPlan(); await settle();
   } finally { Date.now = realNow; }
   assert.strictEqual(t.edge().length, 2);
-  assert.match(t.edge()[1].title, /more KOIN for a VHP buy/);
+  assert.strictEqual(t.edge()[1].title, Bot.PUBLIC_NOTE_TITLE);
 });
 
 test('a restart inside the hour does not email the same gap again', async () => {
@@ -133,9 +140,10 @@ test('no edge email for a tiny shortfall, and none right after a top-up email fo
   assert.deepStrictEqual(w.all().map(x => x.key), ['shortfall']);
 });
 
-test('the email says plainly when the bot has nothing to spend', async () => {
+test('the bot window says plainly when the bot has nothing to spend (the public note does not)', async () => {
   const t = mk({}, {}, 9.7, 100n); await t.bot.vhpPlan(); await settle(); // 100 KOIN = only the reserve
-  assert.match(t.edge()[0].body, /no KOIN to spend on it right now/);
+  assert.strictEqual(t.edge()[0].body, Bot.publicNoteBody());
+  assert.match(fs.readFileSync(path.join(t.dir, 'bot.log'), 'utf8'), /no KOIN to spend on it right now/);
 });
 
 // Alert emails become comments on a PUBLIC GitHub issue (A-Few-Pools-status). Carl 2026-12-04: never publish the
@@ -152,8 +160,9 @@ test('public VHP alerts carry no gap %, alert level, buy size or extra VHP', asy
   const small = mk({}, {}, 3); await small.bot.vhpPlan(); await settle();                   // the top-up email
   const sent = [...big.all(), ...small.all()];
   assert.deepStrictEqual(sent.map(x => x.key), ['vhp-edge', 'shortfall']);
-  for (const x of sent) { leaks(x, [/\b9\.\d/, /level/i]); assert.match(x.body, /1BotAddress/); }
-  assert.strictEqual(sent[0].title, sent[1].title.replace(/[\d,]+/, sent[0].title.match(/[\d,]+/)[0]), 'same title: the issue does not show which level was passed');
+  for (const x of sent) leaks(x, [/\b9\.\d/, /level/i, /\d/, /KOIN|VHP/]);
+  assert.strictEqual(sent[0].title, sent[1].title, 'same title: the issue does not show which level was passed');
+  assert.strictEqual(sent[0].body, sent[1].body, 'same body: nor how short the bot is (audit AB-081)');
 });
 test('public loop and low-balance alerts carry no path, profit, size, alert or refill level', async () => {
   const sent = [];
@@ -163,7 +172,24 @@ test('public loop and low-balance alerts carry no path, profit, size, alert or r
   bot.reportMissedLoop({ more: 250n * E8, need: 900n * E8, size: 1000n * E8, profit: 260n * E8, path: ['koin', '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG', 'koin'] });
   bot.lowWarned = 0; await bot.lowBalanceCheck(); await settle();
   assert.deepStrictEqual(sent.map(x => x.key), ['loop-shortfall', 'low']);
-  for (const x of sent) leaks(x, [/1Tf1QK/, /250|260|1,?000\b/, /10,?000|30,?000/, />/]);
-  assert.match(sent[0].title, /^Bot needs 900 more KOIN for a loop$/);
-  assert.match(sent[1].body, /1,?464\.\d\d KOIN\*\*, below your alert level/);
+  for (const x of sent) leaks(x, [/1Tf1QK/, /\d/, /KOIN/, />/]);
+  // one neutral note for both: watchers can't tell a missed loop from a low balance, or how much is missing (audit AB-081)
+  assert.ok(sent.every(x => x.title === Bot.PUBLIC_NOTE_TITLE && x.body === Bot.publicNoteBody()));
+});
+
+test('low mana: one neutral note, the same public key as every money note, numbers only in the bot window (audit AB-081)', async () => {
+  const dir = tmp();
+  const n = realNotifier(dir);
+  const bot = new Bot(cfg({}, { lowBalanceKoin: 10, lowManaKoin: 1e9 }), { chain: chain(pool(0), 1464n), dataDir: dir, notifier: n, signer: fakeSigner });
+  bot.manaWarned = 0; bot.lowWarned = 0;
+  await bot.lowBalanceCheck(); await settle();
+  const notes = n.calls.filter(x => x.type === 'bot-alert');
+  assert.ok(notes.length >= 1, 'a note was sent');
+  for (const x of notes) {
+    assert.strictEqual(x.title, Bot.PUBLIC_NOTE_TITLE);
+    assert.strictEqual(x.body, Bot.publicNoteBody());
+    assert.strictEqual(x.publicKey, 'note', 'the status repo cannot tell which money event it was');
+  }
+  assert.ok(notes.some(x => x.key === 'mana'));
+  assert.match(fs.readFileSync(path.join(dir, 'bot.log'), 'utf8'), /LOW MANA: [\d.]+ of [\d.]+ KOIN/);
 });

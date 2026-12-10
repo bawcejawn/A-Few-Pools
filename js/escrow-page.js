@@ -77,6 +77,11 @@ function showRetired() {
 
 // ---------- network and escrow ----------
 
+/** Whether the network picker has this choice (the live page offers mainnet only, audit AB-081). */
+function offersNetwork(v) {
+  return [...$('network').options].some((o) => o.value === v);
+}
+
 function pickNetwork() {
   const choice = $('network').value;
   if (choice === 'mainnet') return { ...NETWORKS.mainnet, key: 'mainnet' };
@@ -85,7 +90,7 @@ function pickNetwork() {
   try {
     url = new URL($('custom-url').value.trim());
   } catch {
-    throw new Error('Type the node address, like http://127.0.0.1:8280.');
+    throw new Error('Type the node address, like https://node.example.com.');
   }
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('The node address must start with http:// or https://, with no name or password in it.');
   return { label: url.origin, rpc: `${url.origin}${url.pathname}`.replace(/\/+$/, ''), network: 'test', key: 'custom' };
@@ -110,7 +115,7 @@ function fillDefaultEscrow() {
     $('escrow').readOnly = true;
     $('escrow-note').textContent = DEPLOYMENTS.mainnet
       ? 'The escrow A Few Pools uses on mainnet (Koinos Tools code: no owner, can never change).'
-      : 'The escrow is not live on mainnet yet. Try it on a local test chain for now.';
+      : 'The escrow is not live on mainnet yet. Practise on the Koinos Tools escrow page for now.';
   } else {
     $('escrow').readOnly = false;
     $('escrow-note').textContent = 'Paste the escrow address on this test chain, or put one there (see "Put the escrow on a network" below).';
@@ -122,7 +127,7 @@ function fillDefaultEscrow() {
 function showWhere() {
   const box = $('where');
   const choice = $('network').value;
-  if (choice === 'mainnet' && !DEPLOYMENTS.mainnet && !$('escrow').value.trim()) {
+  if (choice === 'mainnet' && !DEPLOYMENTS.mainnet && !$('escrow').value.trim() && offersNetwork('local')) {
     const use = el('button', { type: 'button', id: 'use-local', class: 'secondary', text: 'Try it on my local test chain' });
     use.disabled = state.busy;
     use.addEventListener('click', () => {
@@ -724,21 +729,30 @@ async function boardAction(b, action, { deal, listing }, ctx) {
   }
 }
 
+const SHOW_LISTED = 30; // listed deals shown at once
+const CHECK_LISTED = 200; // listings checked against their deal at most (one read each)
+
 $('listed-deals').addEventListener('click', () => run(async () => {
   const net = pickNetwork();
   const escrow = escrowAddress();
   await verifiedEscrow(net, escrow);
   const ranked = await loadListings(net, escrow); // highest listing fee first, equal ones oldest first
   const list = $('board-sort').value === 'new' ? [...ranked].sort((a, b) => (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)) : ranked;
+  // filter first, then cut (AB-076): listings of taken or cancelled deals, or by someone who is not the deal's maker,
+  // stay on the board and keep their rank, so they must not use up the 30 places shown
   const deals = [];
-  for (const l of list.slice(0, 30)) {
+  let checked = 0;
+  for (const l of list) {
+    if (deals.length >= SHOW_LISTED || checked >= CHECK_LISTED) break;
+    checked++;
     const d = await readDeal({ provider: provider(net), address: escrow, id: l.refId });
     if (d.maker === l.lister && d.state === 'open') deals.push(d); // only the deal's own maker can list it
   }
+  const cut = checked < list.length; // NOT_ALL_SHOWN when list.length > what was checked
   $('only-open').checked = true;
   await showDeals(deals, net, escrow);
-  if (!deals.length) say('deal-status', 'No offers are listed right now. Press Newest deals to see every open deal, or make one and list it.');
-  if (!state.listingsComplete) say('deal-status', NOT_ALL_SHOWN);
+  if (!deals.length && !cut) say('deal-status', 'No offers are listed right now. Press Newest deals to see every open deal, or make one and list it.');
+  if (!state.listingsComplete || cut) say('deal-status', NOT_ALL_SHOWN);
 }));
 
 $('my-listings').addEventListener('click', () => run(async () => {
@@ -801,10 +815,12 @@ for (const id of ['give-amount', 'get-amount', 'give-token', 'get-token']) {
   $(id).addEventListener('change', () => setTimeout(showPrice, 800));
 }
 
-// ?network=local or ?rpc=http://127.0.0.1:port; ?escrow=1...; ?deal=12 opens a deal.
+// ?escrow=1...; ?deal=12 opens a deal. The page reaches only the public Koinos nodes (its CSP has no
+// localhost, audit AB-081), so the test-chain choices are not offered here: ?network= and ?rpc= are
+// used only when the page has that choice (a copy with its own CSP).
 const params = new URLSearchParams(location.search);
-if (params.get('network') === 'local') $('network').value = 'local';
-if (params.get('rpc')) {
+if (params.get('network') === 'local' && offersNetwork('local')) $('network').value = 'local';
+if (params.get('rpc') && offersNetwork('custom')) {
   $('network').value = 'custom';
   $('custom-url').value = params.get('rpc').slice(0, 200);
 }

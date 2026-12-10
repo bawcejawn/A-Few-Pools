@@ -36,6 +36,8 @@ export const KOIN = '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK';
 const UNIT = 100000000n; // all six fee tokens have 8 decimals
 const MICRO = 1000000n; // dollars are counted in millionths
 const ADDRESS = /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/;
+const REFERENCE = Object.freeze({ vUSDT: true, vUSDC: true, KOIN: true }); // $1, or the KOIN median over several pools
+const SINGLE_POOL = Object.freeze({ UP: true, VHP: true }); // priced through one KOIN pool each (KoinPrice.koinRates)
 
 /** bps of an amount, rounded down; 0 for nothing or a negative amount. */
 export function feeOf(amount, bps = SIDE_BPS) {
@@ -104,6 +106,22 @@ export function escrowTakeFees(deal, taker, to, prices = {}) {
   // dollar prices read from the chain only: a price implied by the deal could be set low by the maker and let a
   // fee slip past the cap, so a side with no read price is not charged
   for (const s of sides) s.priceMicro = FEE_TOKENS[s.token] ? usdMicro(s.token, prices) : 0n;
+  // AB-074: UP and VHP are priced from ONE pool each, which a taker can push up just before the take; that would shrink
+  // EVERY part under the $30 cap. When the other side has a price that can't be pushed up cheaply (vUSDT or vUSDC at
+  // $1; KOIN, a median over several pools; VHP, never above that KOIN price), the deal itself is the reference: UP or
+  // VHP is valued at the lower of its pool price and the deal's price, so pumping its pool can't cut the fee.
+  // (Pricing a side below its pool price only happens when the deal gives it cheaply: the taker then gains more than
+  // the fee, and the review shows the fee in tokens before anything is signed.)
+  const ref = sides.find((s) => REFERENCE[FEE_TOKENS[s.token]] && s.priceMicro > 0n && s.amount > 0n)
+    ?? sides.find((s) => FEE_TOKENS[s.token] === 'VHP' && s.priceMicro > 0n && s.amount > 0n);
+  if (ref) {
+    for (const s of sides) {
+      if (s === ref || !SINGLE_POOL[FEE_TOKENS[s.token]] || !(s.priceMicro > 0n) || !(s.amount > 0n)) continue;
+      // $ per whole token at the deal's own rate (all six have 8 decimals); at least 1 millionth so it is still charged
+      const dealMicro = (ref.amount * ref.priceMicro) / s.amount || 1n;
+      if (dealMicro < s.priceMicro) s.priceMicro = dealMicro;
+    }
+  }
   const bps = paying.length === 2 ? SIDE_BPS : 2n * SIDE_BPS; // one side carries both halves
   const parts = paying.map((s) => ({ token: s.token, amount: feeOf(s.amount, bps), side: s.side, priceMicro: s.priceMicro }));
   return capped(parts, BigInt(CAP_USD) * MICRO).map((p) => ({

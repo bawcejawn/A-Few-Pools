@@ -56,7 +56,7 @@ test('rt-sab-aggflood: many fake fee tokens do not multiply KoinDX API calls or 
   const chain = {
     async mana() { return 4900n * E8; },
     async balance(t) { return t === 'koin' || t === ADDR.KOIN ? 4900n * E8 : t === 'vhp' ? 0n : 1n * E8; }, // fakes report a balance
-    async reserves() { return { a: 1n, b: 1n }; }, async token0() { return null; },
+    async reserves() { return { a: 1n, b: 1n }; }, async token0() { return null; }, async primaryPool(p) { return { ...(await this.reserves(p)), token0: await this.token0(p) }; }, /* AB-079 primary node: same answers */
     async approveOp() { return { kind: 'approve' }; }, async swapOp() { return { kind: 'swap' }; },
     async send(s, ops) { sent.push(ops); return { id: '0x' + sent.length }; },
     async ownPools() { return []; },
