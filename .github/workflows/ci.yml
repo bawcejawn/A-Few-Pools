@@ -33,8 +33,11 @@ jobs:
           sha=$(tr -d '\r\n ' < kt/SOURCE)
           if ! printf '%s' "$sha" | grep -Eq '^[0-9a-f]{40}$'; then echo "kt/SOURCE must hold a full commit id"; exit 1; fi
           git init -q "$RUNNER_TEMP/kt"
-          git -C "$RUNNER_TEMP/kt" fetch -q --depth 1 https://github.com/bawcejawn/Koinos-Tools.git "$sha"
-          git -C "$RUNNER_TEMP/kt" checkout -q FETCH_HEAD
+          git -C "$RUNNER_TEMP/kt" remote add origin https://github.com/bawcejawn/Koinos-Tools.git
+          git -C "$RUNNER_TEMP/kt" fetch -q --filter=blob:none origin main
+          # only a commit on Koinos Tools' own main counts (GitHub also serves commits that live only in forks)
+          if ! git -C "$RUNNER_TEMP/kt" merge-base --is-ancestor "$sha" origin/main; then echo "kt/SOURCE $sha is not on Koinos Tools main"; exit 1; fi
+          git -C "$RUNNER_TEMP/kt" checkout -q "$sha"
           node scripts/kt-sync.mjs --check "$RUNNER_TEMP/kt"
   eth-swap:
     # the Ethereum swap tab's transactions must be byte-identical to Uniswap's official SDK output

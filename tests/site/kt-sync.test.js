@@ -58,6 +58,32 @@ test('the look-alike token check is in kt/ (the AB-063 safety gap)', () => {
 
 test('CI checks kt/ against a fresh Koinos Tools clone at kt/SOURCE', () => {
   const ci = fs.readFileSync(path.join(ROOT, '.github/workflows/ci.yml'), 'utf8');
-  assert.match(ci, /fetch -q --depth 1 https:\/\/github\.com\/bawcejawn\/Koinos-Tools\.git "\$sha"/);
+  assert.match(ci, /remote add origin https:\/\/github\.com\/bawcejawn\/Koinos-Tools\.git/);
+  assert.match(ci, /merge-base --is-ancestor "\$sha" origin\/main/, 'a fork-only commit is refused');
   assert.match(ci, /node scripts\/kt-sync\.mjs --check "\$RUNNER_TEMP\/kt"/);
+});
+
+test('--check reports a changed file, a missing file and a file nobody listed (no network needed)', async () => {
+  const s = await imp();
+  const os = require('os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kt-sync-'));
+  fs.mkdirSync(path.join(dir, 'tools', 'a'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'tools', 'a', 'same.js'), 'same\r\n'); // CRLF on a Windows checkout is fine
+  fs.writeFileSync(path.join(dir, 'tools', 'a', 'edited.js'), 'edited by hand\n');
+  fs.writeFileSync(path.join(dir, 'tools', 'a', 'extra.js'), 'nobody listed me\n');
+  fs.writeFileSync(path.join(dir, 'LICENSE'), 'ours\n');
+  const want = { 'tools/a/same.js': 'same\n', 'tools/a/edited.js': 'from Koinos Tools\n', 'tools/a/gone.js': 'x\n' };
+  const p = s.differences(want, dir, SHA);
+  assert.deepStrictEqual(p.map((x) => x.split(': ')[0]).sort(), ['differs from Koinos Tools ' + SHA.slice(0, 7) + ' + the listed changes', 'missing', 'not from Koinos Tools and not listed as our own'].sort());
+  assert.ok(p.some((x) => x.endsWith('kt/tools/a/edited.js')) && p.some((x) => x.endsWith('kt/tools/a/gone.js')) && p.some((x) => x.endsWith('kt/tools/a/extra.js')));
+  assert.deepStrictEqual(s.differences({ 'tools/a/same.js': 'same\n', 'tools/a/edited.js': 'edited by hand\n', 'tools/a/extra.js': 'nobody listed me\n' }, dir, SHA), []);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('a change whose text Koinos Tools now has twice is refused, and an import above tools/ is refused', async () => {
+  const s = await imp();
+  const [file, changes] = Object.entries(s.CHANGES).find(([, c]) => typeof c[0].find === 'string');
+  const twice = `${changes[0].find}\n${changes[0].find}\n`;
+  assert.throws(() => s.transform(file, twice, SHA), /found 2 times/);
+  assert.throws(() => s.transform('tools/x/src/y.js', "export {\n  utils,\n} from 'koilib';\n", SHA), /can't rewrite/);
 });

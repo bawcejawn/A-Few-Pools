@@ -134,7 +134,8 @@ export const DEPLOYMENTS = Object.freeze({ mainnet: globalThis.POOLS_CONFIG?.esc
 const header = (sha) => `// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit ${sha} (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "${MARK}".\n`;
 
 function importsOf(text) {
-  return [...text.matchAll(/(?:import|export)\s[^;]*?from\s+'([^']+)'|import\('([^']+)'\)/g)].map((m) => m[1] || m[2]);
+  return [...text.matchAll(/(?:import|export)\s[^;]*?from\s+(['"])([^'"]+)\1|import\s*\(\s*(['"])([^'"]+)\3\s*\)|^\s*import\s+(['"])([^'"]+)\5/gm)]
+    .map((m) => m[2] || m[4] || m[6]);
 }
 
 /** Every file our pages need, from the roots, following relative imports. */
@@ -149,7 +150,10 @@ export function closure(kt) {
     for (const spec of importsOf(text)) {
       if (spec === 'koilib') continue;
       if (!spec.startsWith('.')) throw new Error(`${f} imports '${spec}': only relative imports and koilib can be copied`);
-      queue.push(path.posix.normalize(path.posix.join(path.posix.dirname(f), spec)));
+      const to = path.posix.normalize(path.posix.join(path.posix.dirname(f), spec));
+      // only files under tools/ (never above the checkout, never outside kt/ when written)
+      if (!to.startsWith('tools/') || to.split('/').includes('..')) throw new Error(`${f} imports '${spec}', outside tools/`);
+      queue.push(to);
     }
   }
   return [...seen].sort();
@@ -177,7 +181,9 @@ export function transform(file, text, sha) {
   const global = `${'../'.repeat(depth)}koilib-global.js`;
   let out = text.replace(/\r\n/g, '\n');
   out = out.replace(/^(import \{[^}]*\} from )'koilib';/gm, `$1'${global}'; // ${MARK}: relative path instead of an import map`);
-  if (/^\s*(import|export)\b[^\n]*from 'koilib'/m.test(out)) throw new Error(`${file}: an import of koilib this sync can't rewrite`);
+  // any other way of loading koilib (multi-line, double quotes, import()) is refused, not copied as it is
+  const code = out.split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n');
+  if (/^\s*(import|export)\b[^\n]*from ['"]koilib['"]|\}\s*from\s*['"]koilib['"]|import\s*\(\s*['"]koilib['"]/m.test(code)) throw new Error(`${file}: an import of koilib this sync can't rewrite`);
   for (const c of CHANGES[file] ?? []) out = applyChange(file, out, c);
   return header(sha) + out;
 }
@@ -199,6 +205,18 @@ function listKt(dir = KT_DIR, base = '') {
   });
 }
 
+/** What differs between kt/ (in `dir`) and `want`: missing, changed and unlisted files. */
+export function differences(want, dir = KT_DIR, sha = '') {
+  const problems = [];
+  for (const [f, text] of Object.entries(want)) {
+    const p = path.join(dir, f);
+    if (!fs.existsSync(p)) problems.push(`missing: kt/${f}`);
+    else if (fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n') !== text) problems.push(`differs from Koinos Tools ${sha.slice(0, 7)} + the listed changes: kt/${f}`);
+  }
+  for (const f of listKt(dir)) if (!OWN.includes(f) && !(f in want)) problems.push(`not from Koinos Tools and not listed as our own: kt/${f}`);
+  return problems;
+}
+
 function main(argv) {
   const check = argv[0] === '--check';
   const kt = path.resolve(check ? argv[1] ?? '' : argv[0] ?? '');
@@ -210,13 +228,7 @@ function main(argv) {
   const want = build(kt, sha);
   const have = listKt().filter((f) => !OWN.includes(f));
   if (check) {
-    const problems = [];
-    for (const [f, text] of Object.entries(want)) {
-      const p = path.join(KT_DIR, f);
-      if (!fs.existsSync(p)) problems.push(`missing: kt/${f}`);
-      else if (fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n') !== text) problems.push(`differs from Koinos Tools ${sha.slice(0, 7)} + the listed changes: kt/${f}`);
-    }
-    for (const f of have) if (!(f in want)) problems.push(`not from Koinos Tools and not listed as our own: kt/${f}`);
+    const problems = differences(want, KT_DIR, sha);
     if (problems.length) {
       console.error(`kt/ check FAILED (audit AB-063). Change kt/ only with scripts/kt-sync.mjs:\n  ${problems.join('\n  ')}`);
       process.exit(1);
