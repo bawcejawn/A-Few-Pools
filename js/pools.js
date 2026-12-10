@@ -497,8 +497,8 @@
   // the transaction id rebuilt offline from the header fields and the operations themselves (all fields given: no node call)
   const rebuildTx = async t => { const h = t.header; return JSON.parse(JSON.stringify(await Transaction.prepareTransaction({ header: { chain_id: h.chain_id, rc_limit: h.rc_limit, nonce: h.nonce, payer: h.payer, ...(h.payee ? { payee: h.payee } : {}) }, operations: JSON.parse(JSON.stringify(t.operations)) }))); };
   const rebuildId = async t => (await rebuildTx(t)).id;
-  // the pool code build "Send prepared upgrade" accepts: v4 with the AB-043 upload gate (contracts/pool/build/release/pool.wasm; a test checks it)
-  const POOL_WASM_SHA256 = 'a8cf1a548de1750484714fa2d55fe87eaf651f336c5766f2a7dbde0800638c7f';
+  // the pool code build "Send prepared upgrade" accepts: v5 (AB-064 amount bound, AB-067 upgrade events name pool + owner) (contracts/pool/build/release/pool.wasm; a test checks it)
+  const POOL_WASM_SHA256 = 'e4af16073678ebff0a1477d47a52e365ef77c0175a9e5a49682de41aaccfa1ba';
   // Baskets (audit round 3): the same flow for an upgrade of the Baskets contract (contracts/baskets/deploy.js upgrade)
   const bkC = () => new Contract({ id: CFG.baskets, abi: window.BASKETS_ABI, provider });
   const POOL_TARGET = () => ({ contract: CONTRACT, kinds: ['upgrade', 'reupload'], wasm: POOL_WASM_SHA256, name: 'pool', abi: JSON.stringify(window.POOL_ABI),
@@ -627,7 +627,7 @@
   // (paid by the owner wallet, signed by the new contract key): the upload with all three flags on plus initialize with
   // this site's pool contract. The lock has no owner and its code can never change (js/prepared-upload.js
   // checkPreparedSharelock; a test checks the fingerprint).
-  const SHARELOCK_WASM_SHA256 = 'd4946568456c32348557c462292559b319a50f6698a92c1c42a003eca234ceec';
+  const SHARELOCK_WASM_SHA256 = '520ed43d3baa1b7078ac2728fd87fdc95f87e536dacadd16eb7abcfafaeed98c';
   // Offer board set-up (one time, Escrow swap + Cross-chain swap pages), the same way: contracts/offers/deploy.js; the
   // upload with all three flags on plus initialize with the 1 vUSDT listing fee to the fee wallet. No owner. The page
   // only sends the exact committed build (js/p2p-board.js names the same fingerprint; a test checks both).

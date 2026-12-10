@@ -117,7 +117,7 @@
     if (p.lockDays) {
       if (!openShareLock(p.shareLock)) throw new Error(LOCKS_CLOSED);
       if (!(p.lockDays === Infinity || (p.lockDays > 0 && p.lockDays <= 36500))) throw new Error('Pick a lock length.');
-      calls.push({ to: 'lock', fn: 'lock', args: { from: p.wallet, token_a: p.base, token_b: p.token, shares: shares.toString(), unlock_ms: unlockMs(p.lockDays, p.now) } });
+      calls.push({ to: 'lock', fn: 'lock', args: { from: p.wallet, token_a: p.base, token_b: p.token, shares: shares.toString(), unlock_ms: unlockMs(p.lockDays, p.now), ...(p.lockDays === Infinity ? { confirm_lifetime: true } : {}) } });
     }
     const fee = Number(p.listingFeeKoin || 0);
     if (fee > 0) {
