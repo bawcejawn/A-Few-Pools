@@ -172,14 +172,20 @@
       const k = fromRaw(p.A === 'KOIN' ? p.ra : p.rb, T.KOIN.dec), o = fromRaw(p.A === 'KOIN' ? p.rb : p.ra, t.dec);
       if (o > 0) return KOIN_USD * k / o;
     }
-    return MARKET[sym] || 0;
+    return mkt(sym);
   };
   const usdOf = (sym, raw) => fromRaw(raw, T[sym].dec) * pxOf(sym);
   const poolUsd = p => { const a = usdOf(p.A, p.ra), b = usdOf(p.B, p.rb); return a && b ? a + b : (a || b) * 2; };
 
   // KoinDX market prices (USD) per token, from each token's deepest KoinDX pair. Used to start a new pool at
   // the market price: starting off-price would let the first arbitrage trade take value from your deposit.
-  let MARKET = {}, KDX = [], KDX_RAW = [], KDX_DONE = false;
+  let MARKET = {}, KDX = [], KDX_RAW = [], KDX_DONE = false, MARKET_KOINPX = 0;
+  // a KoinDX list price in dollars, rescaled to KOIN's on-chain median price (AB-072): the list only gives the
+  // ratio to KOIN; with no median KOIN price there is no list price (never one pool's say-so)
+  const mkt = sym => {
+    const t = T[sym]; if (t && t.usd) return t.usd;
+    return KOIN_USD > 0 && MARKET_KOINPX > 0 && MARKET[sym] > 0 ? MARKET[sym] * KOIN_USD / MARKET_KOINPX : 0;
+  };
   const useKdx = all => {
     const symOf = id => { const t = byId(id === 'koin' ? T.KOIN.id : id); return t && t.sym; };
     KDX = all.map(p => ({ id: p.id, a: symOf(p.token0.id), b: symOf(p.token1.id) })).filter(p => p.a && p.b && p.a !== p.b);
@@ -205,12 +211,29 @@
       const all = []; let more = true;
       for (const f of first) { if (!more) break; const x = await f; if (x.e) throw x.e; all.push(...x.r); if (x.r.length < 100) more = false; }
       for (let pg = 4; more && pg < 12; pg++) { const r = await page(pg); all.push(...r); if (r.length < 100) more = false; }
+      // AB-072: KoinDX's own USD figure (reserveUSD) is not used: an attacker's deep-looking pair of a junk token could
+      // set it. A token's start price comes only from its deepest pair with KOIN, and KOIN's from its deepest pair with
+      // a $1 token of the site (vUSDT, vUSDC), counting KOIN reserves, not dollars.
+      const idOf = t => (t === 'koin' ? T.KOIN.id : t);
+      const usd1 = new Set(CFG.tokens.filter(t => t.usd === 1).map(t => t.id));
+      const sides = p => [[idOf(p.token0.id), +p.reserve0], [idOf(p.token1.id), +p.reserve1]];
+      let koinPx = 0, koinDepth = 0;
+      for (const p of all) {
+        const [[a, ra], [b, rb]] = sides(p);
+        const k = a === T.KOIN.id ? [ra, b, rb] : b === T.KOIN.id ? [rb, a, ra] : null;
+        if (k && usd1.has(k[1]) && k[0] > 0 && k[2] > 0 && k[0] > koinDepth) { koinDepth = k[0]; koinPx = k[2] / k[0]; }
+      }
       const best = {};
-      for (const p of all) for (const [t, r] of [[p.token0.id, +p.reserve0], [p.token1.id, +p.reserve1]]) {
-        const u = +p.reserveUSD; const id = t === 'koin' ? T.KOIN.id : t;
-        if (r > 0 && u > ((best[id] || {}).liq || 0)) best[id] = { px: u / 2 / r, liq: u };
+      for (const id of usd1) best[id] = { px: 1, depth: Infinity };
+      if (koinPx > 0) best[T.KOIN.id] = { px: koinPx, depth: Infinity };
+      for (const p of all) {
+        const [[a, ra], [b, rb]] = sides(p);
+        const k = a === T.KOIN.id ? [ra, b, rb] : b === T.KOIN.id ? [rb, a, ra] : null;
+        if (!k || !(k[0] > 0 && k[2] > 0) || !(koinPx > 0)) continue;
+        if (k[0] > ((best[k[1]] || {}).depth || 0)) best[k[1]] = { px: koinPx * k[0] / k[2], depth: k[0] };
       }
       MARKET = Object.fromEntries(CFG.tokens.map(t => [t.sym, best[t.id] ? best[t.id].px : 0]));
+      MARKET_KOINPX = koinPx;
       // KoinDX pairs between tokens this page knows, for the best-price router
       useKdx(all);
       try { localStorage.setItem(KDX_CACHE, JSON.stringify({ at: Date.now(), pairs: all.map(p => ({ id: p.id, token0: slimTok(p.token0), token1: slimTok(p.token1), reserve0: p.reserve0, reserve1: p.reserve1, reserveUSD: p.reserveUSD })) })); } catch (e) {}
@@ -722,9 +745,10 @@
       if (LEDIT === 'b') { if (document.activeElement !== $('lA')) $('lA').value = $('lB').value ? show(s.a, s.p.A) : ''; }
       else if (document.activeElement !== $('lB')) $('lB').value = $('lA').value ? show(s.b, s.p.B) : '';
     }
-    const pa = MARKET[s.p.A], pb = MARKET[s.p.B];
+    // first deposit: the chain-read price where there is one, else the KoinDX list price (AB-072)
+    const pa = pxOf(s.p.A), pb = pxOf(s.p.B);
     if (s.first && pa && pb) {
-      // first deposit: fill the other side at the KoinDX market price
+      // first deposit: fill the other side at the market price (chain first)
       const fix = (x, d) => x.toFixed(d).replace(/\.?0+$/, '');
       if (LEDIT === 'a' && document.activeElement !== $('lB') && $('lA').value) {
         const v = fix(parseFloat($('lA').value) * pa / pb, T[s.p.B].dec);
@@ -736,7 +760,7 @@
     }
     const usdA = s.a && pa ? fromRaw(s.a, T[s.p.A].dec) * pa : 0, usdB = s.b && pb ? fromRaw(s.b, T[s.p.B].dec) * pb : 0;
     $('lBNote').textContent = s.first
-      ? (pa && pb ? `First deposit sets the price: filled at the KoinDX price (1 ${s.p.A} = ${fmt(pa / pb, 8)} ${s.p.B})` : 'First deposit sets the price')
+      ? (pa && pb ? `First deposit sets the price: filled at the market price (1 ${s.p.A} = ${fmt(pa / pb, 8)} ${s.p.B})` : 'First deposit sets the price')
       : 'Matched to the pool ratio';
     if (usdA || usdB) $('lABal').textContent += `  ·  about ${usd(usdA)} + ${usd(usdB)}`;
     $('lABal').textContent = W.address ? `Balance: ${fmt(fromRaw(W.bal[s.p.A] || 0n, T[s.p.A].dec), 6)}` : '';
@@ -765,11 +789,13 @@
     }
     // an empty pool can be opened by the owner with no deposit; then anyone's first deposit sets the price, and a
     // dust first deposit at a silly price is possible. Warn when the price you would add at is far from KoinDX's.
-    const mA = MARKET[s.p.A], mB = MARKET[s.p.B];
+    // the reference: the chain-read price (pxOf: KOIN from on-chain pools, others from their KOIN pool here) where there
+    // is one, else the KoinDX list price (AB-072)
+    const mA = pxOf(s.p.A), mB = pxOf(s.p.B);
     const at = s.first ? fromRaw(s.b, T[s.p.B].dec) / fromRaw(s.a, T[s.p.A].dec) : fromRaw(s.p.rb, T[s.p.B].dec) / fromRaw(s.p.ra, T[s.p.A].dec);
     const gap = mA && mB ? priceGapPct(at, mA / mB) : 0;
-    const warn = gap > 10 ? `This ${s.first ? 'starting' : 'pool'} price (1 ${s.p.A} = ${fmt(at, 8)} ${s.p.B}) is ${fmt(gap, 0)}% away from the KoinDX price (${fmt(mA / mB, 8)} ${s.p.B}). ` +
-      (s.first ? 'Traders would buy the cheap side from your deposit until the price matches. Use the KoinDX price unless you are sure.'
+    const warn = gap > 10 ? `This ${s.first ? 'starting' : 'pool'} price (1 ${s.p.A} = ${fmt(at, 8)} ${s.p.B}) is ${fmt(gap, 0)}% away from the market price (${fmt(mA / mB, 8)} ${s.p.B}). ` +
+      (s.first ? 'Traders would buy the cheap side from your deposit until the price matches. Use the market price unless you are sure.'
         : 'Traders would buy the cheap side from your deposit until the price matches. If the pool is tiny, a small swap first can bring its price back to the market, then add.') : '';
     const ok = await review({
       warn,
@@ -1416,7 +1442,7 @@
     $('rClaimBody').onclick = e => { const b = e.target.closest('[data-claimbal]'); if (b) guarded(doClaimBalance)(b.dataset.claimbal); };
     $('cGo').onclick = guarded(doCreate);
     // create form: show the market price and fill the second amount at it (the owner can still change it)
-    const cPrice = () => { const a = $('cA').value, b = $('cB').value; return MARKET[a] && MARKET[b] ? MARKET[a] / MARKET[b] : 0; };
+    const cPrice = () => { const a = $('cA').value, b = $('cB').value; return T[a] && T[b] && pxOf(a) && pxOf(b) ? pxOf(a) / pxOf(b) : 0; };
     const cFill = () => { const px = cPrice(); $('cPx').textContent = px ? fmt(px, 8) : '? (no market price: check it yourself)';
       const x = parseFloat($('cAmtA').value); if (px && x > 0 && document.activeElement !== $('cAmtB')) $('cAmtB').value = (x * px).toFixed(8).replace(/\.?0+$/, ''); };
     for (const id of ['cA', 'cB']) $(id).addEventListener('change', cFill);

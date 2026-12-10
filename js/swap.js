@@ -115,11 +115,32 @@
   // live KoinDX reserves (token0 order), cached 12 s. The cache holds the request itself, so a pool that several
   // routes (or the fee quote) need at the same moment is read from the chain once, not once per route.
   const liveCache = new Map();
+  // The pair's two tokens, read from the pair contract itself (get_tokens, 0x7d5b5ed7) once per page load (AB-072):
+  // KoinDX's API names the pair and its token order; the chain must agree before its reserves price a swap.
+  const PAIR_TOKENS = new Map();
+  function pairTokens(id) {
+    if (!PAIR_TOKENS.has(id)) {
+      const q = (async () => {
+        const x = A().pb(A().b64((await A().provider.call('chain.read_contract', { contract_id: id, entry_point: 0x7d5b5ed7, args: '' })).result));
+        if (!x[1] || !x[2] || typeof x[1] === 'bigint' || typeof x[2] === 'bigint') throw new Error('the pair did not name its tokens');
+        return [normId(utils.encodeBase58(x[1])), normId(utils.encodeBase58(x[2]))];
+      })();
+      PAIR_TOKENS.set(id, q);
+      q.catch(() => { if (PAIR_TOKENS.get(id) === q) PAIR_TOKENS.delete(id); });
+    }
+    return PAIR_TOKENS.get(id);
+  }
   function live(p) {
     if (p.venue !== 'koindx') return Promise.resolve(p);
     const c = liveCache.get(p.id); if (c && Date.now() - c.at < 12000) return c.q;
     const q = (async () => {
-      const d = A().pb(A().b64((await A().provider.call('chain.read_contract', { contract_id: p.id, entry_point: 0x6d0c5abf, args: '' })).result));
+      const [d, tk] = await Promise.all([
+        A().provider.call('chain.read_contract', { contract_id: p.id, entry_point: 0x6d0c5abf, args: '' }).then(r => A().pb(A().b64(r.result))),
+        pairTokens(p.id),
+      ]);
+      // a pair whose tokens on chain (get_tokens, 0x7d5b5ed7, read by pairTokens) are not the ones the API listed, or
+      // in another order, is never used
+      if (tk[0] !== p.t[0] || tk[1] !== p.t[1]) { console.warn('KoinDX pair tokens differ from the API', p.id); return { ...p, r: [0n, 0n], live: true, bad: true }; }
       return { ...p, r: [d[2] || 0n, d[3] || 0n], live: true };
     })();
     liveCache.set(p.id, { at: Date.now(), q });
