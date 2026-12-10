@@ -456,15 +456,17 @@ test('no mainnet fees before the Terms of Use name them', () => {
   assert.match(terms, /listing[\s\S]*1 vUSDT/i, 'terms.html must describe the 1 vUSDT listing fee');
 });
 
-test('kt/ cross-chain code matches the contracts the Koinos Tools page uploads today (stress-test fixes, 0c96ee9)', () => {
+test('kt/ cross-chain code matches the contracts the Koinos Tools page uploads today (AB-115 builds, kt/SOURCE)', () => {
   const evm = read('kt/tools/cross-chain-swap/src/evm.js');
-  assert.match(evm, /'627e951e1e29ba0d053c860297fe8f29143de32bc8ada3626439ba57e193eb59': 'koinos-tools-htlc\/3'/, 'the EVM swap contract fingerprint Koinos Tools deploys now (PR 193, lock numbers bounded)');
+  assert.match(evm, /'826b3c6051225694046f770e33fae6fd4b03d5d0fc1ab5ca7a9114d2171fad7d': 'koinos-tools-htlc\/3'/, 'the EVM swap contract fingerprint Koinos Tools deploys now (AB-115: refundTo, PaidShort)');
+  assert.doesNotMatch(evm, /627e951e1e29ba0d|c3388ebc8482d4d1/, 'the builds before AB-115 are no longer accepted (never deployed)');
   assert.doesNotMatch(evm, /b8c3f4890bc62641|adaa370fd2464cfc/, 'the builds without the lock-number bound are no longer accepted (never deployed)');
-  assert.match(read('kt/tools/cross-chain-swap/src/koinos.js'), /'5fe30faa1173f8a8b81b2241022c1f7180d996be73072a21eeba491ff6cf444b': TEMPLATE,/, 'Koinos lock contract version 2');
+  assert.match(read('kt/tools/cross-chain-swap/src/koinos.js'), /'4d0cd46105e7417d39886ea735d4d84e7cf0eb5deea18b962987836bc2864dc9': TEMPLATE,/, 'Koinos lock contract version 2 (AB-113 busy lock, AB-115 refund_to)');
+  assert.doesNotMatch(read('kt/tools/cross-chain-swap/src/koinos.js'), /5fe30faa1173f8a8/, 'the build before the 9 Dec fixes is no longer accepted (never deployed)');
   assert.doesNotMatch(evm, /90e1c0ab52c00e47/, 'the old EVM build is no longer accepted');
   assert.match(evm, /export const PAY_CHECK_GAS = PAY_GAS \/ 2n \+ 21_000n;/);
   const k = read('kt/tools/cross-chain-swap/src/koinos.js');
-  assert.match(k, /assertListedLockToken\(chain, l\);\s*await check\(l/);
+  assert.match(k, /assertListedLockToken\(chain, l\);(?:\s*if \(action === 'refund_to'\) \{[^}]*\})?\s*await check\(l/, 'the token is checked before anything else (refund_to only adds its own checks)');
   assert.match(read('kt/tools/cross-chain-swap/src/claim.js'), /gas: PAY_CHECK_GAS/);
 });
 
@@ -532,15 +534,15 @@ test('cross-chain, the other chain: 0.15% to that chain\'s fee wallet, at most $
   assert.match(js, /withFeeChecks\(planActions\(\{ \.\.\.s, takerLock: fresh/, 'maker: again right before claiming');
 });
 
-test('kt/ fee-contract support: lock carries the fee, 1.1M claim gas, both Locked events, fingerprint matches Koinos Tools', async () => {
+test('kt/ fee-contract support: lock carries the fee, 1.3M claim gas, both Locked events, fingerprint matches Koinos Tools', async () => {
   const e = await imp('kt/tools/cross-chain-swap/src/evm.js');
-  assert.strictEqual(e.RUNTIME_CODE['c3388ebc8482d4d14c0aba44190ee804ac71a088df54c156269f932d77546435'], 'afp-htlc-fee/2');
+  assert.strictEqual(e.RUNTIME_CODE['c8bfa90574b673ffd1414f61e46f321aa29f24b38c0a3b59763f376a7a1eab54'], 'afp-htlc-fee/2');
   const C = '0xdbF03B407c01E7cD3CBea99509d93f8DDDC8C6FB';
   const R = '0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359';
   const t = e.buildEvmLock(C, { receiver: R, token: e.NATIVE, amount: 10000n, hashlock: 'aa'.repeat(32), deadlineMs: 1_900_000_000_000, fee: 15n });
   assert.ok(t.data.startsWith(e.SEL.lockFee) && t.data.endsWith((15).toString(16).padStart(64, '0')));
   assert.throws(() => e.buildEvmLock(C, { receiver: R, token: e.NATIVE, amount: 10000n, hashlock: 'aa'.repeat(32), deadlineMs: 1_900_000_000_000, fee: 16n }), /at most 0\.15%/);
-  assert.strictEqual(BigInt(e.buildEvmClaim(C, 1, 'aa'.repeat(32), { chainId: 8453 }, { fee: true }).gas), 1_100_000n);
+  assert.strictEqual(BigInt(e.buildEvmClaim(C, 1, 'aa'.repeat(32), { chainId: 8453 }, { fee: true }).gas), 1_300_000n, 'AB-115: the payee balance reads need more gas');
   assert.strictEqual(e.buildEvmClaim(C, 1, 'aa'.repeat(32), { chainId: 42161 }, { fee: true }).gas, '0x7a1200', 'Arbitrum keeps its larger limit');
   assert.strictEqual(e.lockIdFromReceipt({ logs: [{ address: C, topics: [e.LOCKED_FEE_TOPIC, `0x${'7'.padStart(64, '0')}`] }] }, C), 7n);
   const claim = read('kt/tools/cross-chain-swap/src/claim.js');
