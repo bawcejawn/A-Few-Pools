@@ -110,7 +110,7 @@ After you've looked at the first live trades, send the rest of the KOIN to the b
 | To… | Do this |
 |---|---|
 | Stop trading now | `stop-bot.bat` (resume: `resume-bot.bat`) |
-| Pause from your phone | dashboard → **Pause or resume the bot** (edit `pause.json` on the `bot-control` branch on github.com: `"paused": true` or `false`) |
+| Pause from your phone | dashboard → **Pause or resume the bot** (edit `pause.json` on the `bot-control` branch on github.com: `"paused": true` or `false`) Only a NEWER edit by you counts: if `bot-control` is ever put back to an older edit, the bot stays paused (it remembers your newest edit in `data/remote-pause-seen.json`). To resume, make a new edit. If that ever does not work (for example a commit with a wrong clock), stop the bot, delete `data\remote-pause-seen.json`, and start it again. |
 | Take some tokens out (e.g. UP to your wallet) | close the bot, then `.\withdraw-bot.bat <token> <amount or all> <your wallet address>` (token: KOIN, VHP, vETH, vUSDT, vUSDC, UP or RLE; add `--dry` to only look). It sends only that token; you type the address's last 6 characters to confirm. An address with contract code (a token, pool or Baskets) is refused. Then start-bot.bat. KOIN can only move as fast as the bot's mana allows |
 | Emergency: bot.key may be stolen | close the bot, then `.\rescue-bot.bat <address of a NEW wallet>` (add `--dry` to only look first, `--watch` to keep sending KOIN as its mana refills). It moves every token to that address (also kept and claimed fee tokens, and RLE); an address with contract code is refused (also a smart-contract wallet: use a plain new wallet); you type the address's last 6 characters to confirm |
 | See how it's doing | https://afewpools.com/bot.html |

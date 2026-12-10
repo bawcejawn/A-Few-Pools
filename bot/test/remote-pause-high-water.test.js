@@ -48,3 +48,23 @@ test('a broken state file is ignored (the bot still reads the branch normally)',
   fs.writeFileSync(file, 'not json');
   assert.strictEqual(await rp({ current: [R2, P] }, file).check(), false);
 });
+
+test('an owner commit with no date is never remembered (it can\'t lock the pause until a restart)', async () => {
+  const nodate = { ...c('e', ''), commit: { verification: { verified: true } } };
+  BODY[nodate.sha] = '{"paused": true}';
+  const h = { current: [nodate, R1] };
+  const r = rp(h);
+  assert.strictEqual(await r.check(), true);
+  assert.strictEqual(r.seen, null);
+  h.current = [R2, nodate, R1];
+  assert.strictEqual(await r.check(), false, 'the owner can still resume');
+});
+
+test('a broken owner edit is remembered too: rolling back to an older "paused": false keeps it paused', async () => {
+  const broken = c('f', '2026-12-10T08:00:00Z'); BODY[broken.sha] = 'not json';
+  const h = { current: [broken, R2] };
+  const r = rp(h);
+  assert.strictEqual(await r.check(), true);
+  h.current = [R2];
+  assert.strictEqual(await r.check(), true);
+});
