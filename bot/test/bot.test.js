@@ -290,6 +290,7 @@ test('auto-claim: claims all pools with fees once they pass $5, then compounds n
   chain.approveOp = async (t, o, v, sp) => ({ approve: [t, v, sp] });
   chain.balance = async t => (t === ETH ? 100000n : t === USDT ? 3n * E8 : 0n);
   const bot = new Bot(cfg({ mode: 'live', ownPools: { contract: C, pairs: [] } }), { chain, dataDir: tmp(), notifier, signer: fakeSigner });
+  bot.guardOffPoolOk = async () => true; // not a Bot Guard test (AB-068 has its own)
   bot.priceNearAverage = async () => true; // not a price-reference test (AB-070 has its own)
   bot.address = fakeSigner.getAddress();
   const usd = (t, raw) => (t === USDT ? 1 : t === ADDR.KOIN ? 0.02 : t === ETH ? 3000 : 0) * Number(raw) / 1e8;
@@ -308,6 +309,7 @@ test('auto-claim waits while fees are under $5 and it has been less than a week'
   chain.feeSettings = async () => ({ collector: fakeSigner.getAddress(), fee_to: fakeSigner.getAddress() });
   chain.ownFees = async () => [{ tokenA: ADDR.KOIN, tokenB: 'x', feesA: 10n * E8, feesB: 0n, reserveA: 1n, reserveB: 1n, totalShares: 1n }];
   const bot = new Bot(cfg({ mode: 'live', ownPools: { contract: 'C', pairs: [] } }), { chain, dataDir: tmp(), notifier, signer: fakeSigner });
+  bot.guardOffPoolOk = async () => true; // not a Bot Guard test (AB-068 has its own)
   bot.priceNearAverage = async () => true; // not a price-reference test (AB-070 has its own)
   bot.address = fakeSigner.getAddress(); bot.lastClaim = Date.now();
   assert.strictEqual(await bot.feeCheck(() => 0.2), null);
@@ -343,6 +345,7 @@ test('with the Bot Guard on, trades use a one-time guard allowance instead of ap
   const chain = mockChain();
   chain.guardAllowanceOp = async (bot, token, caller, to, value) => ({ guard: { token, caller, to, value } });
   const bot = new Bot(cfg({ mode: 'live' }), { chain, dataDir: tmp(), notifier, signer: fakeSigner });
+  bot.guardOffPoolOk = async () => true; // not a Bot Guard test (AB-068 has its own)
   bot.priceNearAverage = async () => true; // not a price-reference test (AB-070 has its own)
   bot.signer = fakeSigner; bot.address = fakeSigner.getAddress(); bot.guardOn = true;
   chain.wallet = { koin: 1000n * E8, vhp: 0n, mana: 1000n * E8 };
@@ -362,6 +365,7 @@ test('reinvesting into a KOIN pool uses only earned KOIN (fees + loop profits), 
   chain.balance = async t => (t === USDT ? 3n * E8 : t === 'koin' ? 10000n * E8 : 0n);
   chain.wallet = { koin: 10000n * E8, vhp: 0n, mana: 10000n * E8 };
   const bot = new Bot(cfg({ mode: 'live', fees: { liquidityWallet: LW } }), { chain, dataDir: tmp(), notifier, signer: fakeSigner });
+  bot.guardOffPoolOk = async () => true; // not a Bot Guard test (AB-068 has its own)
   bot.priceNearAverage = async () => true; // not a price-reference test (AB-070 has its own)
   bot.address = fakeSigner.getAddress();
   bot.earned = 50n * E8; // earned so far
@@ -383,6 +387,7 @@ test('reinvesting never uses more than the claimed fees (not the bot\'s whole ba
   chain.approveOp = async (t, o, v, sp) => ({ approve: [t, v, sp] });
   chain.balance = async t => (t === ETH ? 10n * E8 : t === USDT ? 30000n * E8 : 0n); // the bot holds far more than it claimed
   const bot = new Bot(cfg({ mode: 'live' }), { chain, dataDir: tmp(), notifier, signer: fakeSigner });
+  bot.guardOffPoolOk = async () => true; // not a Bot Guard test (AB-068 has its own)
   bot.priceNearAverage = async () => true; // not a price-reference test (AB-070 has its own)
   bot.address = fakeSigner.getAddress();
   bot.addClaimed(ETH, 100000n); bot.addClaimed(USDT, 3n * E8);
@@ -408,6 +413,7 @@ test('reinvesting into a KOIN pool: a refused deposit leaves earned KOIN unchang
   chain.wallet = { koin: 10000n * E8, vhp: 0n, mana: 10000n * E8 };
   chain.send = async () => { throw new Error('transaction reverted'); };
   const bot = new Bot(cfg({ mode: 'live' }), { chain, dataDir: tmp(), notifier, signer: fakeSigner });
+  bot.guardOffPoolOk = async () => true; // not a Bot Guard test (AB-068 has its own)
   bot.priceNearAverage = async () => true; // not a price-reference test (AB-070 has its own)
   bot.address = fakeSigner.getAddress();
   bot.earned = 50n * E8; bot.addClaimed(USDT, 3n * E8);
@@ -480,6 +486,7 @@ test('a loop the chain refuses is parked, so the bot moves on instead of retryin
     let tries = 0;
     chain.send = async () => { tries++; throw new Error('{"error":"from has not authorized transfer","code":1}'); };
     const bot = new Bot(cfg({ mode: 'live', rpc: ['http://127.0.0.1:8080'], loops: { ...cfg().loops, enabled: true, starts: ['koin'], minProfitKoin: 0.001, scanEverySec: 60, minPoolUsd: 1 } }), { chain, dataDir: tmp(), notifier, signer: fakeSigner });
+    bot.guardOffToken = () => true; bot.guardOffCodeNow = async () => true; // not a Bot Guard test (AB-068 has its own)
     await bot.loopCheck();
     const first = tries;
     assert.ok(first >= 1, 'tried once');
@@ -686,6 +693,7 @@ test('loop float: while loops pay, VHP buys leave loops.floatKoin for loops (unl
 
 test('out of mana for now: the loop is not parked and no other loop is tried this block', async () => {
   const bot = new Bot(cfg({ mode: 'live', loops: { ...cfg().loops, enabled: true } }), { chain: mockChain(), dataDir: tmp(), notifier, signer: fakeSigner });
+  bot.guardOffToken = () => true; bot.guardOffCodeNow = async () => true; // not a Bot Guard test (AB-068 has its own)
   let tries = 0;
   bot.sign = async () => { tries++; throw new Error('{"error":"insufficient pending account resources","code":104}'); };
   bot.verified = async () => true;
@@ -711,6 +719,7 @@ test('a KoinDX router swap never passes the same pool twice (split into two swap
 test('only the mempool "mana busy" refusal waits; a too-low mana ceiling still parks the loop', async () => {
   const run = async (err) => {
     const bot = new Bot(cfg({ mode: 'live', loops: { ...cfg().loops, enabled: true } }), { chain: mockChain(), dataDir: tmp(), notifier, signer: fakeSigner });
+  bot.guardOffToken = () => true; bot.guardOffCodeNow = async () => true; // not a Bot Guard test (AB-068 has its own)
     bot.sign = async () => { throw new Error(err); };
     bot.verified = async () => true; bot.spendOp = async () => ({}); bot.loopCheck = async () => {};
     const l = { start: 'koin', edges: [{ p: { id: 'p1' }, to: 'x' }, { p: { id: 'p2' }, to: 'koin' }] };
