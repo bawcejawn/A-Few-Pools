@@ -53,11 +53,11 @@ const deployJs = (...args) => deployJsWith(KEYFILE, ...args);
   if (!contract) throw new Error('keygen failed');
   const key = signerOf(fs.readFileSync(KEYFILE, 'utf8').trim()); // the test's own throwaway key
   await send(owner, [[tok(D.koin, owner).functions.transfer, { from: owner.address, to: contract, value: (5000n * E8).toString() }]]);
-  const v3 = new Contract({ id: contract, abi: OLD_ABI, provider, signer: key, bytecode: OLD_WASM });
-  const upV3 = async on => (await v3.deploy({ abi: JSON.stringify(OLD_ABI), authorizesCallContract: on, authorizesTransactionApplication: on, authorizesUploadContract: on, rcLimit: await rcOf(contract) })).transaction.wait('byBlock', 60000);
-  await upV3(false);
-  await send(key, [[v3.functions.initialize, { owner: owner.address }]], '100000000');
-  await upV3(true);
+  const v4 = new Contract({ id: contract, abi: OLD_ABI, provider, signer: key, bytecode: OLD_WASM });
+  const upV4 = async on => (await v4.deploy({ abi: JSON.stringify(OLD_ABI), authorizesCallContract: on, authorizesTransactionApplication: on, authorizesUploadContract: on, rcLimit: await rcOf(contract) })).transaction.wait('byBlock', 60000);
+  await upV4(false);
+  await send(key, [[v4.functions.initialize, { owner: owner.address }]], '100000000');
+  await upV4(true);
   const P = (abi, s) => new Contract({ id: contract, abi, provider, signer: s });
   await send(owner, [[P(OLD_ABI, owner).functions.create_pool, { token_a: A, token_b: B, fee_bps: 100 }]]);
   await send(owner, [
@@ -130,6 +130,8 @@ const deployJs = (...args) => deployJsWith(KEYFILE, ...args);
   check('the owner wallet paid: the pool spent none of its own mana (AB-023)', String(await provider.getAccountRc(contract)) === contractRc);
   r = await deployJs('upgrade', contract, D.rpc, '--yes');
   check('running upgrade a second time does nothing', r.code === 0 && /already runs this build/.test(r.out));
+  // note: this upload's own window-closing event comes from v4 code, so it still names nobody; v5's events (named
+  // under the pool and the owner, AB-067) start with the first announcement after the upgrade
   check('v4 authorized the v5 upload and closed the window itself (AB-043: one announcement, one upload)', !Number(((await P(NEW_ABI, owner).functions.get_upgrade()).result || {}).announced_at || 0));
   // owner panel: Cancel upgrade (still pressed after every upload: harmless when the window is already closed)
   await send(owner, [[P(NEW_ABI, owner).functions.cancel_upgrade, {}]]);

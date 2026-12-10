@@ -11,6 +11,7 @@ import { pool } from "../proto/pool";
 
 const CONTRACT_ID = Base58.decode("1DQzuCcTKacbs9GGScRTU1Hc8BsyARTPqe");
 const OWNER = Base58.decode("1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd");
+const NEXT = Base58.decode("19dG7aZ6oTVCmTPrLWAd3tbKeyG4jk1bAC");
 
 function authorize(a: Uint8Array): void {
   const l: MockVM.MockAuthority[] = [];
@@ -61,6 +62,45 @@ describe("RC-05: pool upgrade events must name the pool and the owner", () => {
       if (ev[i].name == "pool.upgrade_event") {
         n++;
         expect(has(ev[i].impacted, CONTRACT_ID) && has(ev[i].impacted, OWNER)).toBe(true, "every pool.upgrade_event names the pool and the owner");
+      }
+    }
+    expect(n).toBe(2);
+  });
+
+  it("rc-05: switching the upgrade delay on is indexed under the pool and the owner", () => {
+    const p = new Pool();
+    authorize(CONTRACT_ID);
+    p.initialize(new pool.initialize_arguments(OWNER));
+    authorize(OWNER);
+    p.enable_upgrade_delay();
+    const ev = MockVM.getEvents();
+    let n = 0;
+    for (let i = 0; i < ev.length; i++) {
+      if (ev[i].name == "pool.upgrade_delay_event") {
+        n++;
+        expect(has(ev[i].impacted, CONTRACT_ID) && has(ev[i].impacted, OWNER)).toBe(true, "the delay event names the pool and the owner");
+      }
+    }
+    expect(n).toBe(1);
+  });
+
+  it("rc-05: an owner change that cancels an open announcement names the pool, the old owner and the new one", () => {
+    const p = new Pool();
+    authorize(CONTRACT_ID);
+    p.initialize(new pool.initialize_arguments(OWNER));
+    authorize(OWNER);
+    p.announce_upgrade();
+    authorize(OWNER);
+    p.propose_owner(new pool.propose_owner_arguments(NEXT));
+    authorize(NEXT);
+    p.accept_owner();
+    const ev = MockVM.getEvents();
+    let n = 0;
+    for (let i = 0; i < ev.length; i++) {
+      if (ev[i].name == "pool.upgrade_event") {
+        n++;
+        expect(has(ev[i].impacted, CONTRACT_ID) && has(ev[i].impacted, OWNER)).toBe(true, "names the pool and the owner");
+        if (n == 2) expect(has(ev[i].impacted, NEXT)).toBe(true, "the cancel names the new owner too");
       }
     }
     expect(n).toBe(2);

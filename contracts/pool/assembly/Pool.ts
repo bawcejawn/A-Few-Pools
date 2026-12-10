@@ -439,7 +439,8 @@ export class Pool {
     }
     if (this.upgrade.get()!.announced_at != 0) {
       this.upgrade.put(new pool.upgrade_state(0));
-      System.event("pool.upgrade_event", Protobuf.encode(new pool.upgrade_event(0, 0, 0, true), pool.upgrade_event.encode), this._upgradeImpacted());
+      // AB-067: named under the pool, the old owner (whose announcement this cancels) and the new one
+      System.event("pool.upgrade_event", Protobuf.encode(new pool.upgrade_event(0, 0, 0, true), pool.upgrade_event.encode), [this.contractId, old, n]);
     }
     return new pool.empty_object();
   }
@@ -609,7 +610,7 @@ export class Pool {
 
   /**
    * Owner only: announce a code upgrade (public, on-chain). Delay off: the contract key can upload new code within
-   * the next 24 hours. Delay on: only between 48 hours and 9 days after this. Run cancel_upgrade after the upload.
+   * the next 24 hours. Delay on: only between 48 hours and 9 days after this. One upload closes the window (AB-043).
    * @external
    * @event pool.upgrade_event pool.upgrade_event
    */

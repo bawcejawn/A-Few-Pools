@@ -100,6 +100,15 @@ describe("RT-SAB wraptrap: a swap whose quote wraps must not leave the global lo
       "RT-SAB-wraptrap: a swap with amount_in = 2^64 - reserve_in (+fee) trapped (u128 division by zero) AFTER _enter; with an attacker contract ignoring the failure the global lock stays 1 and every pool is frozen");
   });
 
+  // AB-064, second half: the quote's own sum is checked. amount_in = u64.MAX wraps reserve_in + inAfterFee to a
+  // NONZERO value here, so an unchecked sum would quietly answer a made-up quote instead of refusing.
+  it("rt-saboteur-wraptrap: a quote whose sum would wrap is refused, never answered", () => {
+    setup(100, 4611686018427387904, 300000 * E8);
+    expect(() => {
+      new Pool().get_quote(new pool.quote_arguments(VETH, VUSDT, u64.MAX_VALUE));
+    }).toThrow("a quote whose reserve + amount wraps must be refused (addChecked)");
+  });
+
   it("rt-saboteur-wraptrap 0.3% pool, 1e9 tokens (8 decimals) of reserve: lock stays 0", () => {
     const p = setup(30, 1000000000 * E8, 50000 * E8);
     const rin = reserveOf(p, VETH);
