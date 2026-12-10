@@ -231,6 +231,39 @@ describe("sharelock", () => {
     expect(L!.state.get()!.transaction!.length).toBe(0, "released after the call");
   });
 
+  it("v2: unlock and extend take the busy lock before reading the lock or asking the owner's authorize()", () => {
+    L = fresh();
+    lockAs(L!, ANN, 500, T0 + DAY);
+    at(T0 + DAY);
+    auth(ANN);
+    // as if ANN's wallet contract called back in from its authorize() during this same transaction
+    L!.state.put(new sharelock.busy_lock(bytes(TXID)));
+    pool([ok()]);
+    expect(() => { L!.unlock(new sharelock.id_arguments(1)); }).toThrow("unlock re-entry refused");
+    L!.state.put(new sharelock.busy_lock(bytes(TXID))); // the mock VM rolls back to the last commit on a revert
+    expect(() => { L!.extend(new sharelock.extend_arguments(1, T0 + 9 * DAY)); }).toThrow("extend re-entry refused");
+    expect(L!.get_lock(new sharelock.id_arguments(1)).withdrawn).toBe(false);
+    L!.state.remove();
+    MockVM.commitTransaction();
+    L!.extend(new sharelock.extend_arguments(1, T0 + 9 * DAY));
+    MockVM.commitTransaction();
+    expect(L!.state.get()!.transaction!.length).toBe(0, "extend releases the busy lock");
+  });
+
+  it("v2: the account's own wallet contract (caller == from) may lock and unlock", () => {
+    L = fresh();
+    auth(ANN);
+    MockVM.setCaller(new chain.caller_data(ANN, chain.privilege.user_mode));
+    pool([shares(0), ok(), shares(500)]);
+    expect(L!.lock(new sharelock.lock_arguments(ANN, KOIN, TOK, 500, T0 + DAY)).value).toBe(1);
+    MockVM.commitTransaction();
+    at(T0 + DAY);
+    pool([ok()]);
+    L!.unlock(new sharelock.id_arguments(1));
+    MockVM.commitTransaction();
+    expect(L!.get_lock(new sharelock.id_arguments(1)).withdrawn).toBe(true);
+  });
+
   it("authorize: no uploads, no transactions; contract calls only from its own code", () => {
     L = fresh();
     const own = new authority.call_data(CONTRACT_ID, 0, CONTRACT_ID, new Uint8Array(0));

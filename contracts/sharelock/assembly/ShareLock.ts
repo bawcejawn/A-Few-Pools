@@ -184,6 +184,7 @@ export class ShareLock {
    * @event sharelock.lock_event sharelock.lock_object
    */
   lock(args: sharelock.lock_arguments): sharelock.uint64 {
+    this._enter(); // first: an authorize() run by checkAuthority below must not be able to call back in
     const from = args.from, a = args.token_a, b = args.token_b;
     if (!isAddress(from)) fail("from must be a Koinos address");
     if (!isAddress(a) || !isAddress(b) || Arrays.equal(a!, b!)) fail("token_a and token_b must be two different token addresses");
@@ -197,7 +198,6 @@ export class ShareLock {
     this._requireDirect(from!);
     if (!System.checkAuthority(authority.authorization_type.contract_call, from!)) fail("not authorized by from");
     const pool = this._pool();
-    this._enter();
     const before = this._shares(pool, a!, b!, this.contractId);
     this._move(pool, from!, this.contractId, a!, b!, args.shares);
     const after = this._shares(pool, a!, b!, this.contractId);
@@ -228,6 +228,7 @@ export class ShareLock {
    * @event sharelock.unlock_event sharelock.lock_object
    */
   unlock(args: sharelock.id_arguments): sharelock.empty_object {
+    this._enter(); // before the lock is read and before checkAuthority (an owner's authorize() can't call back in)
     const k = idKey(args.id);
     const l = this.locks.get(k)!;
     if (l.id == 0) fail("no such lock");
@@ -237,7 +238,6 @@ export class ShareLock {
     this._requireDirect(l.owner!);
     if (!System.checkAuthority(authority.authorization_type.contract_call, l.owner!)) fail("not authorized by the lock's owner");
     const pool = this._pool();
-    this._enter();
     l.withdrawn = true;
     this.locks.put(k, l);
     const pk = this._pairKey(l.token_a!, l.token_b!);
@@ -259,6 +259,7 @@ export class ShareLock {
    * @event sharelock.extend_event sharelock.lock_object
    */
   extend(args: sharelock.extend_arguments): sharelock.empty_object {
+    this._enter(); // before the lock is read and before checkAuthority (an owner's authorize() can't call back in)
     const k = idKey(args.id);
     const l = this.locks.get(k)!;
     if (l.id == 0) fail("no such lock");
@@ -282,6 +283,7 @@ export class ShareLock {
     }
     this.locks.put(k, l);
     this._event("sharelock.extend_event", l);
+    this._exit();
     return new sharelock.empty_object();
   }
 
