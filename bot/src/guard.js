@@ -33,6 +33,12 @@ class RemotePause {
     this.staleMs = opts.staleMs ?? 30 * 60e3;
     this.paused = true; this.reason = 'pause state not read yet'; this.checkedAt = 0; this.okAt = 0;
     this.fetch = globalThis.fetch;
+    // AB-077: the newest owner decision ever seen (sha + commit time), kept on disk. A bot-control history that goes
+    // back to an older owner commit (force-push, or the branch deleted and re-created) never lifts a pause: only a
+    // NEWER owner commit counts.
+    this.stateFile = opts.stateFile || null;
+    this.seen = null;
+    if (this.stateFile) { try { const j = JSON.parse(fs.readFileSync(this.stateFile, 'utf8')); if (j && /^[0-9a-f]{40}$/.test(j.sha) && Date.parse(j.at) > 0) this.seen = { sha: j.sha, at: j.at, paused: j.paused !== false }; } catch (e) {} }
   }
   headers(raw) {
     const h = { accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json', 'user-agent': 'a-few-pools-bot' };
@@ -55,10 +61,18 @@ class RemotePause {
       && (low(c.committer) === this.owner || low(c.committer) === 'web-flow')
       && c.commit && c.commit.verification && c.commit.verification.verified === true);
     if (!mine) return { paused: true, reason: `no change to ${this.file} by ${this.owner} yet` };
+    const at = String((mine.commit.committer && mine.commit.committer.date) || (mine.commit.author && mine.commit.author.date) || '');
+    if (this.seen && mine.sha !== this.seen.sha && !(Date.parse(at) > Date.parse(this.seen.at))) {
+      return { paused: true, reason: `bot-control went back to an older change than the newest one seen (${this.seen.sha.slice(0, 7)}): staying paused until a NEWER change by ${this.owner}` };
+    }
     const f = await this.fetch(`${api}/contents/${encodeURIComponent(this.file)}?ref=${mine.sha}`, { headers: this.headers(true) });
     if (!f || !f.ok) throw new Error('GitHub ' + (f ? f.status : 'unreachable'));
     let j; try { j = JSON.parse(await f.text()); } catch (e) { return { paused: true, reason: `${this.file} is not valid JSON` }; }
     const paused = !(j && j.paused === false);
+    if (!this.seen || mine.sha !== this.seen.sha) {
+      this.seen = { sha: mine.sha, at, paused };
+      if (this.stateFile) { try { fs.writeFileSync(this.stateFile, JSON.stringify(this.seen)); } catch (e) {} }
+    }
     return { paused, reason: paused ? `${this.file} says paused (${mine.sha.slice(0, 7)})` : '' };
   }
   async check() {

@@ -238,7 +238,9 @@ function ghFake(commits, files) {
   };
 }
 // like a real edit on github.com: committed (signed) by GitHub's web-flow (AB-024 also checks the committer)
-const ghCommit = (sha, login, verified = true, committer = 'web-flow') => ({ sha, author: login ? { login } : null, committer: committer ? { login: committer } : null, commit: { verification: { verified } } });
+// each fake commit is newer than the one made before it (AB-077: only a newer owner change can follow an older one)
+let ghClock = Date.parse('2026-12-01T00:00:00Z');
+const ghCommit = (sha, login, verified = true, committer = 'web-flow') => { const date = new Date(ghClock += 60e3).toISOString(); return { sha, author: login ? { login } : null, committer: committer ? { login: committer } : null, commit: { author: { date }, committer: { date }, verification: { verified } } }; };
 
 test('remote pause: starts paused until the pause file is read; only the owner\'s verified edits count', async () => {
   const { RemotePause } = require('../src/guard');

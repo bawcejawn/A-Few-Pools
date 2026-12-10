@@ -96,7 +96,7 @@ class Bot {
     this.lowWarned = 0;
     this.notifier = opts.notifier || new Notifier(cfg, (m) => this.log(m), this.dataDir);
     this.stopFile = opts.stopFile || path.join(__dirname, '..', 'STOP');
-    this.remotePause = opts.remotePause || (cfg.remotePause === false ? null : new RemotePause((cfg.github && cfg.github.repo) || 'bawcejawn/A-Few-Pools', this.notifier.token));
+    this.remotePause = opts.remotePause || (cfg.remotePause === false ? null : new RemotePause((cfg.github && cfg.github.repo) || 'bawcejawn/A-Few-Pools', this.notifier.token, 180e3, { stateFile: path.join(this.dataDir, 'remote-pause-seen.json') }));
     this.stats = { buys: 0, koinSpent: 0n, vhpGot: 0n, loops: 0, loopProfit: 0n, skipped: 0, skipWhy: {}, errors: 0, startedAt: nowIso() };
     if (!this.live) this.loadPaperState();
   }
