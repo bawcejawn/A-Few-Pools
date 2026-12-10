@@ -48,7 +48,7 @@ function fresh(): ShareLock {
 function lockAs(l: ShareLock, who: Uint8Array, n: u64, until: u64, before: u64 = 0): u64 {
   auth(who);
   pool([shares(before), ok(), shares(before + n)]);
-  const id = l.lock(new sharelock.lock_arguments(who, KOIN, TOK, n, until)).value;
+  const id = l.lock(new sharelock.lock_arguments(who, KOIN, TOK, n, until, until == 0)).value; // v2: a lifetime lock must be confirmed
   MockVM.commitTransaction();
   return id;
 }
@@ -182,11 +182,53 @@ describe("sharelock", () => {
     at(T0 + 100 * DAY);
     expect(() => { L!.extend(new sharelock.extend_arguments(1, T0 + 70 * DAY)); }).toThrow("past date");
     expect(L!.get_lock(new sharelock.id_arguments(1)).unlock_ms).toBe(T0 + 60 * DAY);
-    L!.extend(new sharelock.extend_arguments(1, 0));
+    expect(() => { L!.extend(new sharelock.extend_arguments(1, 0)); }).toThrow("lifetime not confirmed");
+    L!.extend(new sharelock.extend_arguments(1, 0, true));
     MockVM.commitTransaction();
     expect(L!.get_lock(new sharelock.id_arguments(1)).lifetime).toBe(true);
     expect(L!.get_pair_total(new sharelock.pair_arguments(KOIN, TOK)).lifetime_shares).toBe(500);
     expect(() => { L!.extend(new sharelock.extend_arguments(1, T0 + 90 * DAY)); }).toThrow("already lifetime");
+  });
+
+  it("v2: a lifetime lock needs confirm_lifetime; a dated lock does not", () => {
+    L = fresh();
+    auth(ANN);
+    pool([shares(0), ok(), shares(500)]);
+    expect(() => { L!.lock(new sharelock.lock_arguments(ANN, KOIN, TOK, 500, 0)); }).toThrow("lifetime not confirmed");
+    expect(L!.get_settings().next_id).toBe(1, "nothing locked");
+    expect(lockAs(L!, ANN, 500, T0 + DAY)).toBe(1, "dated lock needs no confirmation");
+    expect(lockAs(L!, ANN, 200, 0, 500)).toBe(2, "confirmed lifetime lock");
+    expect(L!.get_lock(new sharelock.id_arguments(2)).lifetime).toBe(true);
+  });
+
+  it("v2: lock, unlock and extend refuse a call from another contract; the account's own wallet contract may call", () => {
+    L = fresh();
+    lockAs(L!, ANN, 500, T0 + DAY);
+    at(T0 + DAY);
+    auth(ANN);
+    MockVM.setCaller(new chain.caller_data(BOB, chain.privilege.user_mode));
+    pool([ok()]);
+    expect(() => { L!.unlock(new sharelock.id_arguments(1)); }).toThrow("unlock through another contract");
+    expect(() => { L!.extend(new sharelock.extend_arguments(1, T0 + 9 * DAY)); }).toThrow("extend through another contract");
+    pool([shares(500), ok(), shares(600)]);
+    expect(() => { L!.lock(new sharelock.lock_arguments(ANN, KOIN, TOK, 100, T0 + 9 * DAY)); }).toThrow("lock through another contract");
+    // ANN's own smart wallet (caller == ANN) is the account itself
+    MockVM.setCaller(new chain.caller_data(ANN, chain.privilege.user_mode));
+    L!.extend(new sharelock.extend_arguments(1, T0 + 9 * DAY));
+    MockVM.commitTransaction();
+    expect(L!.get_lock(new sharelock.id_arguments(1)).unlock_ms).toBe(T0 + 9 * DAY);
+  });
+
+  it("v2: the busy lock is this transaction's id: a call back in is refused, a lock left by an earlier transaction is not", () => {
+    L = fresh();
+    auth(ANN);
+    L!.state.put(new sharelock.busy_lock(bytes(TXID)));
+    pool([shares(0), ok(), shares(100)]);
+    expect(() => { L!.lock(new sharelock.lock_arguments(ANN, KOIN, TOK, 100, T0 + DAY)); }).toThrow("same transaction refused");
+    L!.state.put(new sharelock.busy_lock(bytes([1, 2, 3])));
+    MockVM.commitTransaction();
+    expect(lockAs(L!, ANN, 100, T0 + DAY)).toBe(1, "an old lock never blocks");
+    expect(L!.state.get()!.transaction!.length).toBe(0, "released after the call");
   });
 
   it("authorize: no uploads, no transactions; contract calls only from its own code", () => {
