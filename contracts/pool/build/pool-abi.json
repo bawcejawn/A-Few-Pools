@@ -129,7 +129,7 @@
     "announce_upgrade": {
       "argument": "",
       "return": "pool.empty_object",
-      "description": "Owner only: announce a code upgrade (public, on-chain). Delay off: the contract key can upload new code within the next 24 hours. Delay on: only between 48 hours and 9 days after this. Run cancel_upgrade after the upload.",
+      "description": "Owner only: announce a code upgrade (public, on-chain). Delay off: the contract key can upload new code within the next 24 hours. Delay on: only between 48 hours and 9 days after this. One upload closes the window (AB-043).",
       "entry_point": 2070732242,
       "read_only": false,
       "entry-point": "0x7b6cddd2",

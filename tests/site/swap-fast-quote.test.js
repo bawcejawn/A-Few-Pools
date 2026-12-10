@@ -13,7 +13,9 @@ const read = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
 function loadSwap(reserves) {
   const stats = { calls: 0, inFlight: 0, maxInFlight: 0, ids: [], fail: false };
   const provider = {
-    call: async (method, { contract_id }) => {
+    call: async (method, { contract_id, entry_point }) => {
+      // AB-072: each pair's own tokens (get_tokens) are read once per page load, apart from the reserve reads counted here
+      if (entry_point === 0x7d5b5ed7) { stats.tokenReads = (stats.tokenReads || 0) + 1; if (stats.fail) throw new Error('node down'); return { result: ['', ...(stats.lie && stats.lie[contract_id] || reserves[contract_id].slice(0, 2))] }; }
       stats.calls++; stats.ids.push(contract_id); stats.inFlight++; stats.maxInFlight = Math.max(stats.maxInFlight, stats.inFlight);
       await new Promise(r => setImmediate(r));
       stats.inFlight--;
@@ -31,7 +33,8 @@ function loadSwap(reserves) {
   ctx.POOLS_CONFIG = { tokens: [{ sym: 'KOIN', id: 'KOIN' }] };
   vm.createContext(ctx);
   vm.runInContext(read('js/loopcore.js'), ctx, { filename: 'loopcore.js' });
-  ctx.AFP = { T: {}, pools: [], KDX_RAW, KDX_DONE: true, provider, pb: x => [0, 0, x[2], x[3]], b64: x => x };
+  ctx.AFP = { T: {}, pools: [], KDX_RAW, KDX_DONE: true, provider, pb: x => (x.length === 3 ? x : [0, 0, x[2], x[3]]), b64: x => x };
+  ctx.utils = { encodeBase58: x => x };
   vm.runInContext(read('js/swap.js'), ctx, { filename: 'swap.js' });
   const S = ctx.AFPSwapTest;
   for (const id of ['KOIN', 'USDT', 'ETH', 'UP']) S.addTok({ id, sym: id, dec: 8, listed: true });
@@ -108,4 +111,15 @@ test('swap-fast-quote: review table keeps labels on one line and values inside t
     assert.match(c, /\.kv\.mRows b\{white-space:normal;text-align:right;overflow-wrap:anywhere;min-width:0\}/, f);
     assert.match(c, /\.mBox\{[^}]*max-height:calc\(100vh - 32px\);overflow-y:auto/, f);
   }
+});
+
+test('AB-072: a KoinDX pair whose tokens on chain are not the ones the API listed is never used', async () => {
+  const { S, stats } = loadSwap(RES);
+  stats.lie = { kU: ['USDT', 'KOIN'] }; // the API lists kU as KOIN/USDT; the pair itself says USDT/KOIN (order swapped)
+  const r = await S.best('KOIN', 'USDT', 100n * E8);
+  assert.ok(r && r.out > 0n, 'other routes still work');
+  assert.ok(r.parts.every(p => p.route.hops.every(h => h.pool.id !== 'kU')), 'the pair with other tokens on chain is left out');
+  const again = await S.best('KOIN', 'USDT', 50n * E8);
+  assert.ok(again.parts.every(p => p.route.hops.every(h => h.pool.id !== 'kU')));
+  assert.ok(stats.tokenReads <= Object.keys(RES).length, 'each pair\'s tokens are read once');
 });

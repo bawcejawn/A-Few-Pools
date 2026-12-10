@@ -50,6 +50,8 @@ test('the first deposit: approve, approve, add_liquidity with EXACT shares, then
   assert.deepStrictEqual(calls[3].args, { from: W, token_a: KOIN, token_b: TOK, shares: shares.toString(), unlock_ms: String(base.now + 180 * 86400000) });
   const life = P.planDeposit({ ...base, lockDays: Infinity }).calls[3].args;
   assert.strictEqual(life.unlock_ms, '0');
+  assert.strictEqual(life.confirm_lifetime, true, 'Share lock v2 (AB-065): a lifetime lock must be confirmed');
+  assert.strictEqual(calls[3].args.confirm_lifetime, undefined, 'a dated lock sends no confirmation');
 });
 
 test('no lock: no lock call; a lock without the lock contract is refused; a listing fee is a KOIN transfer to the fee wallet', () => {
@@ -77,8 +79,13 @@ test('a taxed launch token: the approve covers the amount plus its tax (charged 
 test('the Pools page refuses a first deposit into a launch pool (not both official) unless the owner does it', () => {
   const p = src('js/pools.js');
   const f = p.slice(p.indexOf('async function doAdd('), p.indexOf('const ok = await review({', p.indexOf('async function doAdd(')));
-  assert.match(f, /W\.address !== OWNER && !\[s\.p\.A, s\.p\.B\]\.every\(sym => offIds\.includes\(T\[sym\]\.id\)\)/);
-  assert.match(f, /Launch a pair page/);
+  assert.match(f, /launchGuard\(s\.p, s\.first\);/);
+  // AB-071: the guard counts only the site's own tokens (official + pools-config), not tokens found in launched pools,
+  // and it holds while the pool has only dust, not just for the first deposit; the one-token deposit is guarded too
+  assert.match(p, /function launchGuard\(p, first\) \{\s*if \(W\.address !== OWNER && isLaunchPair\(p\) && \(first \|\| isDust\(p\)\)\) throw new Error\('This is a launch pool: its first liquidity is added on the Launch a pair page/);
+  assert.match(p, /const siteIds = \(\) => new Set\(\[\.\.\.\(\(window\.OFFICIAL_TOKENS \|\| \{\}\)\.koinos \|\| \[\]\)\.map\(t => t\.id\), \.\.\.configTokens\(\)\.map\(t => t\.id\)\]\);/);
+  assert.match(p, /if \(!z \|\| !z\.X \|\| !z\.minOut \|\| !z\.minShares\) throw new Error\('Amount too small for a one-token deposit\.'\);\s*launchGuard\(z\.p, false\);/);
+  assert.doesNotMatch(p, /offIds = \[[^\n]*CFG\.tokens/);
 });
 
 test('one snapshot per transaction; re-check only when the wallet really changes; raw symbols for the copycat check', () => {
@@ -94,7 +101,13 @@ test('one snapshot per transaction; re-check only when the wallet really changes
 test('pool state: none / empty / live', () => {
   assert.strictEqual(P.poolState({}), 'none');
   assert.strictEqual(P.poolState({ exists: true }), 'empty');
-  assert.strictEqual(P.poolState({ exists: true, total_shares: '5', reserve_a: '1', reserve_b: '1' }), 'live');
+  assert.strictEqual(P.poolState({ exists: true, total_shares: '5', reserve_a: '1', reserve_b: '1' }), 'dust');
+  // AB-071: a speck put in from outside the site (below 1 whole base token) is 'dust', never 'live'
+  assert.strictEqual(P.poolState({ exists: true, total_shares: '1001', reserve_a: '1001', reserve_b: '1001' }), 'dust');
+  assert.strictEqual(P.poolState({ exists: true, total_shares: '99999999999', reserve_a: '99999999', reserve_b: '1' }), 'dust');
+  // a real launch with a 0-decimal token (1,000 KOIN for 1,000 units: few shares) is live
+  assert.strictEqual(P.poolState({ exists: true, total_shares: '10000000', reserve_a: '100000000000', reserve_b: '1000' }), 'live');
+  assert.deepStrictEqual(P.launchStep({ ok: true, state: 'dust' }), { step: 'dust', create: false, form: false });
 });
 
 test('the page: its own view, loaded after its rules and the lock ABI; re-checks before sending; owner-only create at the launch fee', () => {

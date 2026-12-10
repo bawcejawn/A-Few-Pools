@@ -1134,7 +1134,7 @@ $('board-mine').addEventListener('click', async () => {
     const now = await chainNow(boardProvider());
     const mine = await myListings({ provider: boardProvider(), address, lister: me });
     // the messages that answer each of my open listings and messages (read per listing: at most 10)
-    const inbox = await readInbox({ provider: boardProvider(), address, mine, now, keep: (m) => LINK_NOTE.test(m.note) });
+    const { list: inbox, complete } = await readInbox({ provider: boardProvider(), address, mine, now, keep: (m) => LINK_NOTE.test(m.note) });
     const out = [];
     for (const l of mine.filter((x) => x.kind === KIND.crossChain)) {
       const c = await listingCard(l, now, true).catch(() => null);
@@ -1164,8 +1164,8 @@ $('board-mine').addEventListener('click', async () => {
     }
     state.board = [];
     $('board-tools').hidden = true;
-    $('board-list').replaceChildren(...(out.length ? out : [el('p', { text: 'Nothing for you on the board right now.' })]));
-    say('board-status', '');
+    $('board-list').replaceChildren(...(out.length ? out : [el('p', { text: complete ? 'Nothing for you on the board right now.' : 'Nothing found yet, but not every message was read.' })]));
+    say('board-status', complete ? '' : NOT_ALL_SHOWN, complete ? undefined : 'bad'); // a flood of free messages can hide a real one (AB-076)
   } catch (e) {
     say('board-status', e.message, 'bad');
   } finally {
