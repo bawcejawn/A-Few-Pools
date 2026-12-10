@@ -108,8 +108,9 @@ test('baskets.html forwards to the Baskets view, is dark while it forwards, and 
   assert.match(html, /content="0; url=\.\/\?view=baskets"/);
   assert.match(src('js/to-baskets.js'), /location\.replace\('\.\/\?view=baskets#baskets'\)/);
   const nav = src('js/site-nav.js'), app = src('js/app.js');
-  assert.match(nav, /const MORE = \[\n    \['baskets\.html', 'Baskets', /, 'Carl 2026-12-04: first in the More menu, not the top bar');
-  assert.match(app, /\['vhp\.html', [^\n]+\n    \['baskets\.html', 'Baskets', /, 'phone More sheet: same place (after the top-bar pages)');
+  // Carl 2026-12-09 (replaces 2026-12-04 "first in More"): in the top bar right after Rebalance; a tab on the phone
+  assert.match(nav, /\['rebalance\.html', 'Rebalance'\],\n    \['baskets\.html', 'Baskets'\],/, 'top bar: right after Rebalance');
+  assert.match(app, /\['baskets', 'Baskets', I\.basket, 'baskets\.html'\]/, 'phone: its own tab');
   assert.ok(app.includes("(h === 'baskets.html' && window.AFP_VIEW === 'baskets')"), 'marked as the current page');
   assert.ok(src('sitemap.xml').includes('https://afewpools.com/baskets.html'));
   assert.ok(src('sw.js').includes("'baskets.html', 'js/to-baskets.js'"), 'opens offline too');

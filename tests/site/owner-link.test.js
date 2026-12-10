@@ -61,7 +61,8 @@ test('owner link is in both menus and hidden by CSS unless html has data-owner',
 
 test('the one-time Baskets setup hides once the live contract is in the config', () => {
   const html = read('index.html');
-  const box = html.slice(html.indexOf('<div id="bkSetup">'), html.indexOf('<div id="bkOwner"'));
+  const at = html.indexOf('<div id="bkSetup"'); assert.ok(at > 0);
+  const box = html.slice(at, html.indexOf('</div>', at));
   assert.match(box, /id="bkSend"/); assert.match(box, /id="bkFile"/); assert.match(box, /Baskets contract \(one time\)/);
   assert.match(read('js/pools.js'), /\$\('bkSetup'\)\.hidden = !!CFG\.baskets;/);
   assert.match(read('js/pools-config.js'), /baskets: '1[1-9A-HJ-NP-Za-km-z]{25,40}'/);

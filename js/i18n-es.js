@@ -64,7 +64,7 @@ window.AFP_I18N.es = {
     'Put a KOIN swap box on your own website': 'Pon una caja de intercambio de KOIN en tu propio sitio web',
     'Sell small leftover balances into one token': 'Vende los saldos pequeños que te sobran en un solo token',
     'Baskets': 'Canastas',
-    'Ready-made mixes: find one, buy it in one go': 'Mezclas listas: encuentra una y cómprala de una vez',
+    'The cheapest way to buy KOIN: every swap and bridge compared': 'La forma más barata de comprar KOIN: comparamos cada swap y puente',
     // ---- Baskets page (index.html ?view=baskets) ----
     'Sponsor this mix': 'Patrocinar esta mezcla',
     'Sponsor a Basket': 'Patrocinar una Canasta',
