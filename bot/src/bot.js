@@ -1248,20 +1248,36 @@ class Bot {
     // AB-067: and in its OWNER's history. The owner pays every upload, so an upload (and the announce before it) is
     // listed there even when the contract's own history has nothing (old pool code names nobody in its upgrade
     // events): upload B, drain, upload A again between two checks still emails. A new owner starts at their history's end.
-    let ho = { events: [], next: null }, owner = null;
+    let ho = { events: [], next: null }, hOld = { events: [] }, owner = null;
+    const ownerAlerts = [];
     if (this.chain.getOwner && t.kind !== 'sharelock') {
       owner = await this.chain.getOwner(contract, t.kind);
       if (owner && owner !== contract) {
-        ho = await this.chain.upgradeEvents(owner, s.owner === owner ? s.ownerSeq ?? null : null, undefined, { contract });
+        const fresh = s.owner !== owner || s.ownerSeq == null;
+        ho = await this.chain.upgradeEvents(owner, fresh ? null : s.ownerSeq, undefined, { contract });
+        // an owner always has history: no answer for where it ends counts as a failed check (never a silent skip)
+        if (fresh && ho.next == null) throw new Error(`could not read the ${n} contract owner's history`);
+      }
+      // a handover is itself an alert, and the OLD owner's history is read up to now in the same check, so an
+      // announce + upload paid by the old owner (or the handover event, which names the old owner) is never skipped
+      if (s.owner && owner !== s.owner) {
+        ownerAlerts.push({ key: `owner:${s.owner}>${owner}@${Date.now()}`, title: `ALERT: ${n} contract OWNER CHANGED`,
+          body: `The owner of ${n} contract \`${contract}\` changed.\n\nBefore: \`${s.owner}\`\nNow: \`${owner}\`\n\n**If you did not do this, stop using the ${n} and check it now.**` });
+        if (s.ownerSeq != null && s.owner !== contract) hOld = await this.chain.upgradeEvents(s.owner, s.ownerSeq, undefined, { contract });
       }
     }
     s.seen = Array.isArray(s.seen) ? s.seen.slice(-50) : [];
-    for (const e of [...h.events, ...ho.events]) {
+    alerts.push(...ownerAlerts);
+    for (const e of [...h.events, ...hOld.events, ...ho.events]) {
       const key = `ev:${e.tx}:${e.name}`;
       if (s.seen.includes(key)) continue;
       s.seen.push(key);
       const a = e.args || {};
       if (e.name === 'upload_contract') alerts.push({ key, title: `ALERT: new code UPLOADED to the ${n} contract`, body: `Transaction ${e.tx} uploaded new code to ${n} contract \`${contract}\`.\n\n**If you did not do this, stop using the ${n} and check it now.**` });
+      // a handover proposed or accepted (pool.owner_event; Baskets and Votes settings events that name a new or
+      // proposed owner): the next owner could pay for an upload whose history the watch has not read yet
+      else if (e.name === 'pool.owner_event' || (/^(baskets|votes)\.settings_event$/.test(e.name) && ((a.pending_owner && a.pending_owner !== owner) || (a.owner && s.owner && a.owner !== s.owner)))) alerts.push({ key, title: `ALERT: ${n} contract owner handover`, body: `Transaction ${e.tx} proposed or completed a new owner for ${n} contract \`${contract}\` (owner ${a.owner || '?'}${a.pending_owner || a.pending ? ', proposed ' + (a.pending_owner || a.pending) : ''}).\n\n**If you did not do this, check it now.**` });
+      else if (/settings_event$/.test(e.name)) continue;
       else if (e.name === 'pool.upgrade_delay_event') alerts.push({ key, title: 'Pool upgrade delay switched ON', body: `The 48-hour upgrade delay of pool contract \`${contract}\` is now on (transaction ${e.tx}).` });
       // Baskets: an upgrade event with announced_at 0 closes the window (cancel, an upload used it up, or a handover)
       else if (a.cancelled || (/^(baskets|votes)\.upgrade_event$/.test(e.name) && !Number(a.announced_at || 0))) {

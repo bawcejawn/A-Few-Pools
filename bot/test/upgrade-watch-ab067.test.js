@@ -44,18 +44,44 @@ test('an upload listed only in the OWNER\'s history alerts (the pool\'s own hist
   assert.ok(chain.asked.some(([a, c]) => a === OWNER && c === POOL), 'the owner history is read for uploads to the pool');
 });
 
-test('a new owner starts at the end of their history (no replay of old uploads), and the old owner is no longer read', async () => {
+test('an owner handover is an alert, and the OLD owner\'s history is read up to now in the same check (RB handover path)', async () => {
   const { bot, chain, mails } = makeBot();
   const t = bot.upgradeTargets()[0];
   const NEW = '1FkSxrCK6D3ELi2taw8QLgxPMBUnnoxfgy';
+  chain.hist[OWNER] = [{ name: 'noise', tx: '0x0', seq: 0, contract: '1Else', args: {} }];
   await bot.upgradeWatch(t);
+  // between two checks: the old owner proposes, the new one accepts (event names the old owner), uploads, re-uploads
+  chain.hist[OWNER].push({ name: 'pool.owner_event', tx: '0xacc', seq: 1, contract: POOL, args: { owner: NEW } });
   chain.owners[POOL] = NEW;
   chain.hist[NEW] = [{ name: 'upload_contract', tx: '0xold', seq: 0, contract: POOL, args: {} }];
   await bot.upgradeWatch(t);
-  assert.ok(!mails.some(m => /UPLOADED/.test(m.title)), 'an upload from before the watch knew this owner is not replayed');
+  const titles = mails.slice(1).map(m => m.title);
+  assert.ok(titles.includes('ALERT: pool contract OWNER CHANGED'), JSON.stringify(titles));
+  assert.ok(titles.includes('ALERT: pool contract owner handover'), 'the handover event in the old owner\'s history');
+  assert.match(mails.find(m => /OWNER CHANGED/.test(m.title)).body, new RegExp(NEW));
+  // from now on the new owner's history is read forward
   chain.hist[NEW].push({ name: 'upload_contract', tx: '0xnew', seq: 1, contract: POOL, args: {} });
   await bot.upgradeWatch(t);
-  assert.deepStrictEqual(mails.filter(m => /UPLOADED/.test(m.title)).length, 1);
+  assert.strictEqual(mails.filter(m => /UPLOADED/.test(m.title)).length, 1);
+  await bot.upgradeWatch(t);
+  assert.strictEqual(mails.filter(m => /OWNER CHANGED/.test(m.title)).length, 1, 'one handover, one email');
+});
+
+test('an owner whose history has no answer counts as a failed check', async () => {
+  const { bot, chain } = makeBot();
+  const ue = chain.upgradeEvents.bind(chain);
+  chain.upgradeEvents = async (addr, seq, urls, opts = {}) => (addr === OWNER ? { events: [], next: null } : ue(addr, seq, urls, opts));
+  await assert.rejects(bot.upgradeWatch(bot.upgradeTargets()[0]), /owner's history/);
+});
+
+test('a Baskets or Votes settings event that proposes a new owner alerts; an ordinary settings change does not', async () => {
+  const { bot, chain, mails } = makeBot();
+  const b = bot.upgradeTargets().find(t => t.kind === 'baskets');
+  await bot.upgradeWatch(b);
+  chain.hist[OWNER] = [{ name: 'baskets.settings_event', tx: '0xprice', seq: 0, contract: b.contract, args: { owner: OWNER } },
+    { name: 'baskets.settings_event', tx: '0xprop', seq: 1, contract: b.contract, args: { owner: OWNER, pending_owner: '1FkSxrCK6D3ELi2taw8QLgxPMBUnnoxfgy' } }];
+  await bot.upgradeWatch(b);
+  assert.deepStrictEqual(mails.slice(1).map(m => m.title), ['ALERT: Baskets contract owner handover']);
 });
 
 test('the same upload seen in the contract\'s and the owner\'s history is one email', async () => {
@@ -122,17 +148,25 @@ test('chain.upgradeEvents with opts.contract reads the OWNER\'s history for uplo
   assert.deepStrictEqual(v.events.map(e => [e.name, e.tx, e.args.announced_at, e.args.allowed_until]), [['votes.upgrade_event', '0xv', '1', '2']]);
 });
 
-test('the email limit starts only after a real send: a failed send never mutes the next one', async () => {
+test('the email limit starts only after a real send; a failed send waits only a short while, never the full limit', async () => {
   const n = new Notifier({ github: { token: 't' } }, () => {}, tmp());
-  let ok = false; const calls = [];
-  n.fetch = async () => { calls.push(1); if (!ok) throw new Error('network down'); return { ok: true }; };
+  const calls = [];
+  n.fetch = async () => { calls.push(1); throw new Error('network down'); };
   await assert.rejects(n.send('alert', 'k', 'NOT working', 'b', 6 * 3600e3));
+  assert.strictEqual(await n.send('alert', 'k', 'NOT working', 'b', 6 * 3600e3), false, 'a fast loop does not retry at once');
+  assert.strictEqual(calls.length, 1);
+  n.state['f:k'] -= Notifier.RETRY_MS; // 15 minutes later
   n.fetch = async () => { calls.push(1); return { ok: false, status: 502 }; };
   assert.strictEqual(await n.send('alert', 'k', 'NOT working', 'b', 6 * 3600e3), false);
-  ok = true; n.fetch = async () => { calls.push(1); return { ok: true }; };
-  assert.strictEqual(await n.send('alert', 'k', 'NOT working', 'b', 6 * 3600e3), true, 'tried again at once');
+  n.state['f:k'] -= Notifier.RETRY_MS;
+  n.fetch = async () => { calls.push(1); return { ok: true }; };
+  assert.strictEqual(await n.send('alert', 'k', 'NOT working', 'b', 6 * 3600e3), true, 'sent well before 6 hours');
   assert.strictEqual(await n.send('alert', 'k', 'NOT working', 'b', 6 * 3600e3), false, 'now rate-limited');
   assert.strictEqual(calls.length, 3);
+  // unlimited emails (the upgrade alerts) are tried every time
+  n.fetch = async () => { calls.push(1); return { ok: false, status: 502 }; };
+  await n.send('alert', 'u', 'ALERT', 'b', 0); await n.send('alert', 'u', 'ALERT', 'b', 0);
+  assert.strictEqual(calls.length, 5);
 });
 
 test('no GitHub token: nothing is sent, the limit is not stamped, and the log line is kept to once an hour', async () => {
@@ -165,7 +199,7 @@ test('the timed check logs a loud warning when the bot can\'t email, and the hea
 
 test('a live bot with no GitHub token refuses to start (it could not email an upgrade alert)', () => {
   const dir = tmp(), cfgFile = path.join(dir, 'config.json');
-  fs.writeFileSync(cfgFile, JSON.stringify({ mode: 'live', producerAddress: '1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd', github: {} }));
+  fs.writeFileSync(cfgFile, JSON.stringify({ mode: 'live', producerAddress: '1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd', rpc: ['http://127.0.0.1:1'], github: {} }));
   const env = { ...process.env }; delete env.GITHUB_TOKEN; delete env.GH_TOKEN;
   const r = spawnSync(process.execPath, [path.join(__dirname, '..', 'src', 'index.js'), '--config', cfgFile], { env, encoding: 'utf8', timeout: 20000 });
   assert.strictEqual(r.status, 1);

@@ -342,7 +342,7 @@ function makeChain(rpcUrls, verifyUrls = []) {
             if (o.upload_contract && o.upload_contract.contract_id === contract && !t.receipt.reverted) events.push({ name: 'upload_contract', tx: t.transaction.id, seq: Number(v.seq_num || 0), args: {} });
           }
           for (const e of (t.receipt.events || [])) {
-            if (e.source !== contract || !/^(pool\.(upgrade_event|upgrade_delay_event)|baskets\.upgrade_event|votes\.upgrade_event)$/.test(e.name)) continue;
+            if (e.source !== contract || !/^(pool\.(upgrade_event|upgrade_delay_event|owner_event)|(baskets|votes)\.(upgrade_event|settings_event))$/.test(e.name)) continue;
             let args = {}; try { args = (await (e.name.startsWith('baskets.') ? bc : e.name.startsWith('votes.') ? vc : pc).decodeEvent(e)).args || {}; } catch (err) {}
             events.push({ name: e.name, tx: t.transaction && t.transaction.id, seq: Number(v.seq_num || 0), args });
           }
