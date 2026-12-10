@@ -1,6 +1,6 @@
 # Baskets contract (contracts/baskets)
 
-A small Koinos contract for the Rebalance page. **Live on mainnet** at `175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch` since 2026-12-04; upgraded in place to v2 (audit round 3, code `8931872a…edeb6a`) on 2026-12-06. v3 (audit 2026-12-09, code `1b243204…d350`) is built and waits for its upgrade after the re-audit (steps below).
+A small Koinos contract for the Rebalance page. **Live on mainnet** at `175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch` since 2026-12-04; upgraded in place to v2 (audit round 3, code `8931872a…edeb6a`) on 2026-12-06. v3 (audit 2026-12-09, code `d64a9bd2…7ade`) is built and waits for its upgrade after the re-audit (steps below).
 
 ## What it does
 
