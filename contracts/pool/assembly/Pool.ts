@@ -49,6 +49,12 @@
 // - This contract's own address is refused wherever a call names who receives something (swap receiver, shares_to,
 //   claim_owner_fees `to`, claim_balance `to`, fee_to/collector, transfer_shares `to`): anything sent there would
 //   be stuck in the pool for good, because no function can pay out more than the books say.
+// v5 (audit 2026-12-09, in-place upload over v4, storage kept):
+// - AB-064: swap refuses an amount_in that can't fit beside the pool's reserve BEFORE the lock, and the quote adds
+//   with a checked sum, so a crafted amount can't wrap to 0 and trap.
+// - AB-067: every upgrade event (announce, cancel, the upload that closes the window, delay on, owner change) names
+//   [this contract, the owner] as impacted, so both accounts' histories show it to the upgrade alert.
+// - get_version: returns 5.
 
 import { System, Storage, Protobuf, authority, u128, Arrays, StringBytes, Crypto, value } from "@koinos/sdk-as";
 import { pool } from "./proto/pool";
@@ -70,7 +76,7 @@ const UPGRADE_WINDOW_MS: u64 = 7 * 24 * 3600 * 1000; // ...and must happen withi
 const NO_DELAY_WINDOW_MS: u64 = 24 * 3600 * 1000;    // delay OFF: the upload must happen within 24 hours of the announcement
 
 const MAX_FEE_BPS: u32 = 300; // 3%
-const VERSION: u64 = 4;
+const VERSION: u64 = 5;
 const OWNER_SHARE_BPS: u32 = 1000; // 10% of the fee: the owner's cut when a pool is created
 const MAX_OWNER_SHARE_BPS: u32 = 2000; // v2: the owner's cut can be changed, but never above 20% of the fee
 const BPS: u64 = 10000;
@@ -433,7 +439,7 @@ export class Pool {
     }
     if (this.upgrade.get()!.announced_at != 0) {
       this.upgrade.put(new pool.upgrade_state(0));
-      System.event("pool.upgrade_event", Protobuf.encode(new pool.upgrade_event(0, 0, 0, true), pool.upgrade_event.encode), []);
+      System.event("pool.upgrade_event", Protobuf.encode(new pool.upgrade_event(0, 0, 0, true), pool.upgrade_event.encode), this._upgradeImpacted());
     }
     return new pool.empty_object();
   }
@@ -588,7 +594,7 @@ export class Pool {
     if (this.delayOn.get()!.value) fail("the upgrade delay is already on");
     this.delayOn.put(new pool.bool_value(true));
     this.upgrade.put(new pool.upgrade_state(0));
-    System.event("pool.upgrade_delay_event", Protobuf.encode(new pool.upgrade_delay_event(true), pool.upgrade_delay_event.encode), []);
+    System.event("pool.upgrade_delay_event", Protobuf.encode(new pool.upgrade_delay_event(true), pool.upgrade_delay_event.encode), this._upgradeImpacted());
     return new pool.empty_object();
   }
 
@@ -607,11 +613,19 @@ export class Pool {
    * @external
    * @event pool.upgrade_event pool.upgrade_event
    */
+  // AB-067: every upgrade event names the pool and its owner, so both accounts' histories show it
+  _upgradeImpacted(): Uint8Array[] {
+    const list: Uint8Array[] = [this.contractId];
+    const o = this.owner.get()!;
+    if (o.value && o.value!.length > 0) list.push(o.value!);
+    return list;
+  }
+
   announce_upgrade(): pool.empty_object {
     this._requireOwner();
     const now = this._now();
     this.upgrade.put(new pool.upgrade_state(now));
-    System.event("pool.upgrade_event", Protobuf.encode(this._upgradeInfo(now), pool.upgrade_event.encode), []);
+    System.event("pool.upgrade_event", Protobuf.encode(this._upgradeInfo(now), pool.upgrade_event.encode), this._upgradeImpacted());
     return new pool.empty_object();
   }
 
@@ -623,7 +637,7 @@ export class Pool {
   cancel_upgrade(): pool.empty_object {
     this._requireOwner();
     this.upgrade.put(new pool.upgrade_state(0));
-    System.event("pool.upgrade_event", Protobuf.encode(new pool.upgrade_event(0, 0, 0, true), pool.upgrade_event.encode), []);
+    System.event("pool.upgrade_event", Protobuf.encode(new pool.upgrade_event(0, 0, 0, true), pool.upgrade_event.encode), this._upgradeImpacted());
     return new pool.empty_object();
   }
 
@@ -664,7 +678,7 @@ export class Pool {
       if (!this._signedByContractKey()) return new authority.authorize_result(false);
       // AB-043: one announcement allows one upload; the window closes now (pool.upgrade_event: cancelled)
       this.upgrade.put(new pool.upgrade_state(0));
-      System.event("pool.upgrade_event", Protobuf.encode(new pool.upgrade_event(0, 0, 0, true), pool.upgrade_event.encode), []);
+      System.event("pool.upgrade_event", Protobuf.encode(new pool.upgrade_event(0, 0, 0, true), pool.upgrade_event.encode), this._upgradeImpacted());
       return new authority.authorize_result(true);
     }
     return new authority.authorize_result(false);
@@ -939,7 +953,8 @@ export class Pool {
     const fee = mulDivUp(amountIn, p.fee_bps as u64, BPS);
     const ownerFee = mulDiv(fee, p.owner_share_bps as u64, BPS);
     const inAfterFee = amountIn - fee;
-    const out = mulDiv(inAfterFee, rout, rin + inAfterFee);
+    // AB-064: a checked sum, so a crafted amount_in refuses instead of wrapping to 0 (a trap in mulDiv)
+    const out = mulDiv(inAfterFee, rout, addChecked(rin, inAfterFee));
     return [out, fee, ownerFee];
   }
 
@@ -966,6 +981,9 @@ export class Pool {
     this._notPaused();
     this._requireAuthority(from);
     if (args.amount_in == 0) fail("amount_in must be positive"); // AB-008: every plain refusal before the lock
+    // AB-064: an amount_in that can't fit beside the reserve is refused before the lock, not deep in the quote
+    const p0 = this._getPool(tin, tout);
+    if (args.amount_in > u64.MAX_VALUE - (Arrays.equal(tin, p0.token_a!) ? p0.reserve_a : p0.reserve_b)) fail("amount_in too large");
     this._enter();
     const receiver = args.receiver && args.receiver!.length > 0 ? args.receiver! : from;
     const out = this._swapCore(from, tin, tout, args.amount_in, args.min_out, 0, receiver);
