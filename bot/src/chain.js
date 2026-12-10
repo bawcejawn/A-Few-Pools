@@ -21,10 +21,18 @@ const POOL_ABI = require(path.join(__dirname, '../../contracts/pool/build/pool-a
 // A copy inside the bot folder (a test keeps it equal to contracts/baskets/build/baskets-abi.json): the installed
 // update-bot.bat copies only the bot folder and three named files, so a file elsewhere would be missing on the PC
 const BASKETS_ABI = require('./baskets-abi.json');
+// the Roadmap votes contract's ABI, the same way (AB-067: the watch covers Votes; a test keeps it equal to the build)
+const VOTES_ABI = require('./votes-abi.json');
 const LAUNCH = require('./launch-rules');
 // our own pools are addressed as "own:<poolContract>:<tokenA>:<tokenB>" (tokens as contract addresses)
 const isOwn = id => typeof id === 'string' && id.startsWith('own:');
 const ownParts = id => { const [, c, a, b] = id.split(':'); return { c, a, b }; };
+
+// AB-070: a pool.oracle_object (uint64 fields as strings) as { cum: price_a total (BigInt, Q64.64 seconds), time: s }
+function decodeOracle(r) {
+  if (!r) throw new Error('no oracle answer');
+  return { cum: (BigInt(r.price_a_hi || 0) << 64n) | BigInt(r.price_a_lo || 0), time: Number(r.time_s || 0) };
+}
 
 // token.transfer_args {from=1, to=2, value=3} as raw protobuf bytes
 function encodeTransfer(from, to, value) {
@@ -66,6 +74,8 @@ function resilient(provider, tries = 4) {
 function makeChain(rpcUrls, verifyUrls = []) {
   const provider = resilient(new Provider(rpcUrls));
   const verifiers = verifyUrls.map(u => resilient(new Provider([u]), 2));
+  // AB-079: the first node in the list only, never failing over (the fee-conversion minimum comes from it)
+  const primary = rpcUrls.length > 1 ? resilient(new Provider([rpcUrls[0]]), 2) : provider;
   const poolC = (c, prov = provider) => new Contract({ id: c, abi: POOL_ABI, provider: prov });
   const periphery = new Contract({ id: ADDR.PERIPHERY, abi: globalThis.PERIPHERY_ABI, provider });
   const tokenC = id => new Contract({ id: contractAddr(id), abi: globalThis.TOKEN_ABI, provider });
@@ -118,6 +128,13 @@ function makeChain(rpcUrls, verifyUrls = []) {
     get node() { return provider.rpcNodes[provider.currentNodeId]; },
     // token0 / token1 raw reserves (BigInt)
     async reserves(pair) { return reservesVia(provider, pair); },
+    // AB-079: reserves and token0 read from the primary node only (no failover), for a minimum that a fallback
+    // node can't set
+    async primaryPool(pair) {
+      const r = await reservesVia(primary, pair);
+      const token0 = isOwn(pair) ? r.tokenA : utils.encodeBase58(new Uint8Array((await read(pair, 0x7d5b5ed7, primary))[1]));
+      return { a: r.a, b: r.b, token0, ...(isOwn(pair) ? { feeBps: r.feeBps } : {}) };
+    },
     async token0(pair) {
       if (isOwn(pair)) return (await reservesVia(provider, pair)).tokenA;
       const d = await read(pair, 0x7d5b5ed7); return utils.encodeBase58(new Uint8Array(d[1]));
@@ -237,6 +254,12 @@ function makeChain(rpcUrls, verifyUrls = []) {
       }
       return out;
     },
+    // AB-070: the pool's time-weighted price totals (get_oracle): token_a's price in token_b, summed over time (Q64.64
+    // per second). Two readings give the average price between them, which one trade can't fake.
+    async poolOracle(contract, tokenA, tokenB) {
+      const { result: r } = await poolC(contract).functions.get_oracle({ token_a: contractAddr(tokenA), token_b: contractAddr(tokenB) });
+      return decodeOracle(r);
+    },
     async claimOp(contract, tokenA, tokenB, to) {
       const { operation } = await poolC(contract).functions.claim_owner_fees({ token_a: tokenA, token_b: tokenB, to }, { onlyOperation: true });
       return operation;
@@ -290,10 +313,15 @@ function makeChain(rpcUrls, verifyUrls = []) {
     // ---- pool upgrade watch (read-only) ----
     // the announced upgrade (get_upgrade) plus the contract's code hash and permission flags
     // kind 'baskets': the Baskets contract (its get_upgrade has no allowed_from: an upload is allowed at once)
+    // kind 'votes': the Roadmap votes contract (same get_upgrade shape as Baskets); kind 'sharelock': the liquidity
+    // lock, which has no owner and no upgrade window at all (only its code hash and flags are watched)
     async upgradeState(contract, publicUrls = ['https://api.koinos.io', 'https://api.koinosblocks.com'], kind = 'pool') {
-      const c = kind === 'baskets' ? new Contract({ id: contract, abi: BASKETS_ABI, provider }) : poolC(contract);
-      const { result: u0 } = await c.functions.get_upgrade();
-      const u = kind === 'baskets' && u0 ? { ...u0, allowed_from: u0.announced_at } : u0;
+      let u = null;
+      if (kind !== 'sharelock') {
+        const c = kind === 'baskets' || kind === 'votes' ? new Contract({ id: contract, abi: kind === 'votes' ? VOTES_ABI : BASKETS_ABI, provider }) : poolC(contract);
+        const { result: u0 } = await c.functions.get_upgrade();
+        u = kind !== 'pool' && u0 ? { ...u0, allowed_from: u0.announced_at } : u0;
+      }
       let meta = null;
       const pub = this._pub || (this._pub = resilient(new Provider(publicUrls), 2));
       for (const prov of [provider, pub]) {
@@ -312,18 +340,21 @@ function makeChain(rpcUrls, verifyUrls = []) {
     },
     // upgrade-related events of the pool contract, from its history after `seq` (null: just return where history
     // ends now). Not irreversible on purpose: an alert should be early (a forked-out one only means a false alarm).
-    async upgradeEvents(contract, seq, historyUrls = ['https://api.koinos.io', 'https://api.koinosblocks.com']) {
-      const hist = this._uhist || (this._uhist = resilient(new Provider(historyUrls), 2));
-      const pc = poolC(contract), bc = new Contract({ id: contract, abi: BASKETS_ABI, provider });
+    // AB-067: `opts.contract` reads ANOTHER account's history (the contract's owner, who pays every upload and whose
+    // history lists it even when the contract's own history does not) for uploads to and upgrade events of `contract`
+    async upgradeEvents(account, seq, historyUrls = ['https://api.koinos.io', 'https://api.koinosblocks.com'], opts = {}) {
+      const contract = opts.contract || account;
+      const hist = this._uhist || (this._uhist = resilient(new Provider(historyUrls || ['https://api.koinos.io', 'https://api.koinosblocks.com']), 2));
+      const pc = poolC(contract), bc = new Contract({ id: contract, abi: BASKETS_ABI, provider }), vc = new Contract({ id: contract, abi: VOTES_ABI, provider });
       if (seq == null) {
-        const r = await hist.call('account_history.get_account_history', { address: contract, limit: 1, ascending: false, irreversible: false });
+        const r = await hist.call('account_history.get_account_history', { address: account, limit: 1, ascending: false, irreversible: false });
         const v = ((r && r.values) || [])[0];
         // no answer: keep 'unknown' (null) so the next check doesn't replay the whole history as new alerts
         return { events: [], next: v ? Number(v.seq_num || 0) + 1 : null };
       }
       const events = []; let next = seq;
       for (let page = 0; page < 10; page++) {
-        const r = await hist.call('account_history.get_account_history', { address: contract, seq_num: String(next), limit: 500, ascending: true, irreversible: false });
+        const r = await hist.call('account_history.get_account_history', { address: account, seq_num: String(next), limit: 500, ascending: true, irreversible: false });
         const vals = (r && r.values) || [];
         for (const v of vals) {
           const t = v.trx; if (!t || !t.receipt) continue;
@@ -332,8 +363,8 @@ function makeChain(rpcUrls, verifyUrls = []) {
             if (o.upload_contract && o.upload_contract.contract_id === contract && !t.receipt.reverted) events.push({ name: 'upload_contract', tx: t.transaction.id, seq: Number(v.seq_num || 0), args: {} });
           }
           for (const e of (t.receipt.events || [])) {
-            if (e.source !== contract || !/^(pool\.(upgrade_event|upgrade_delay_event)|baskets\.upgrade_event)$/.test(e.name)) continue;
-            let args = {}; try { args = (await (e.name.startsWith('baskets.') ? bc : pc).decodeEvent(e)).args || {}; } catch (err) {}
+            if (e.source !== contract || !/^(pool\.(upgrade_event|upgrade_delay_event|owner_event)|(baskets|votes)\.(upgrade_event|settings_event))$/.test(e.name)) continue;
+            let args = {}; try { args = (await (e.name.startsWith('baskets.') ? bc : e.name.startsWith('votes.') ? vc : pc).decodeEvent(e)).args || {}; } catch (err) {}
             events.push({ name: e.name, tx: t.transaction && t.transaction.id, seq: Number(v.seq_num || 0), args });
           }
         }
@@ -341,6 +372,15 @@ function makeChain(rpcUrls, verifyUrls = []) {
         if (vals.length < 500) break;
       }
       return { events, next };
+    },
+    // AB-067: who owns a watched contract (the pool's get_owner, Baskets' and Votes' get_settings). The share lock has
+    // no owner: null. An answer that is not an address throws (the check counts as failed, never as "no owner").
+    async getOwner(contract, kind = 'pool') {
+      if (kind === 'sharelock') return null;
+      const o = kind === 'pool' ? ((await poolC(contract).functions.get_owner()).result || {}).value
+        : ((await new Contract({ id: contract, abi: kind === 'votes' ? VOTES_ABI : BASKETS_ABI, provider }).functions.get_settings()).result || {}).owner;
+      if (!/^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(String(o || ''))) throw new Error(`could not read the ${kind} contract's owner`);
+      return String(o);
     },
     async feeSettings(contract) { return (await poolC(contract).functions.get_fee_settings()).result || {}; },
     // ---- Bot Guard (koinosbox SmartWalletAllowance on the bot's own address) ----
@@ -356,8 +396,9 @@ function makeChain(rpcUrls, verifyUrls = []) {
       return operation;
     },
     // does the bot's address carry the guard?
-    async guardActive(bot) {
-      try { const r = await provider.invokeGetContractMetadata(bot); return !!(r && r.value && r.value.authorizes_call_contract && r.value.hash); } catch (e) { return false; }
+    // strict (the 10-minute re-read): a failed read throws, so a node hiccup never looks like "Guard removed"
+    async guardActive(bot, { strict = false } = {}) {
+      try { const r = await provider.invokeGetContractMetadata(bot); return !!(r && r.value && r.value.authorizes_call_contract && r.value.hash); } catch (e) { if (strict) throw e; return false; }
     },
     async ownSwapOp(contract, from, tokenIn, tokenOut, amountIn, minOut) {
       const { operation } = await poolC(contract).functions.swap({
@@ -421,4 +462,4 @@ function loadSigner(wif) {
   return Signer.fromWif(wif.trim());
 }
 
-module.exports = { TRANSPORT, encodeTransfer, GUARD_ABI, resilient, makeChain, loadSigner, ADDR, LoopCore: globalThis.LoopCore, isOwn, ownParts, contractAddr };
+module.exports = { TRANSPORT, encodeTransfer, GUARD_ABI, resilient, makeChain, loadSigner, ADDR, LoopCore: globalThis.LoopCore, isOwn, ownParts, contractAddr, decodeOracle };
