@@ -241,7 +241,7 @@ test('board: reads the open list in pages of 20 up to its total, never lists twi
   n = 0;
   const moved = await b.openListings({ now, details: true, read: async (m, a) => ({ result: { listings: (n++ === 0 ? ids.slice(0, 20) : [20, ...ids.slice(21, 39)]).map(L), total: n === 1 ? '40' : '39' } }) });
   assert.strictEqual(moved.complete, false, 'the total changed between pages: maybe one was missed, say so');
-  assert.match(read('js/escrow-page.js'), /if \(!state\.listingsComplete\) say\('deal-status', NOT_ALL_SHOWN\);/);
+  assert.match(read('js/escrow-page.js'), /if \(!state\.listingsComplete \|\| cut\) say\('deal-status', NOT_ALL_SHOWN\);/);
   assert.match(read('js/xchain-page.js'), /say\('board-status', read\.complete \? '' : NOT_ALL_SHOWN\);/);
   assert.strictEqual(shifted.length, 38);
   assert.strictEqual((await b.openListings({ now, kind: 1, read: pageRead })).every((l) => l.kind === 1), true);
@@ -256,9 +256,19 @@ test('board: reads the open list in pages of 20 up to its total, never lists twi
   const mine = [{ id: 5n, kind: 2 }, { id: 9n, kind: 3 }];
   const box = await b.inbox({ mine, now, read: rread });
   assert.deepStrictEqual(asked, [['get_replies', '5'], ['get_replies', '9']], 'one read per listing or message of mine');
-  assert.deepStrictEqual(box.map((m) => m.note), ['offer', 'reply']);
-  assert.deepStrictEqual((await b.inbox({ mine, now, read: rread, keep: (m) => m.note === 'reply' })).map((m) => m.note), ['reply']);
-  assert.match(read('js/xchain-page.js'), /readInbox\(\{ provider: boardProvider\(\), address, mine, now, keep: \(m\) => LINK_NOTE\.test\(m\.note\) \}\)/);
+  assert.deepStrictEqual(box.list.map((m) => m.note), ['offer', 'reply']);
+  assert.strictEqual(box.complete, true);
+  assert.deepStrictEqual((await b.inbox({ mine, now, read: rread, keep: (m) => m.note === 'reply' })).list.map((m) => m.note), ['reply']);
+  assert.match(read('js/xchain-page.js'), /const \{ list: inbox, complete \} = await readInbox\(\{ provider: boardProvider\(\), address, mine, now, keep: \(m\) => LINK_NOTE\.test\(m\.note\) \}\)/);
+  // AB-076: free messages flood listing 7 past what is read: the inbox says it is incomplete and the page says so
+  const flood = [];
+  for (let i = 1; i <= 259; i++) flood.push({ id: String(i + 100), lister: `1Spam${i}`, kind: 3, ref_id: '7', note: '?offer=AAAA', expires: String(now + DAY) });
+  flood.push({ id: '1000', lister: '1RealTaker', kind: 3, ref_id: '7', note: '?offer=REAL', expires: String(now + DAY) });
+  const fread = async (method, args) => ({ result: { total: String(flood.length), listings: flood.slice(Number(args.skip), Number(args.skip) + Number(args.limit)) } });
+  const flooded = await b.inbox({ mine: [{ id: 7n, kind: 2 }], now, read: fread });
+  assert.ok(flooded.list.some((m) => m.id === 1000n) || flooded.complete === false, 'the real reply is shown, or the page is told the inbox is incomplete');
+  assert.strictEqual(flooded.complete, false);
+  assert.match(read('js/xchain-page.js'), /say\('board-status', complete \? '' : NOT_ALL_SHOWN, complete \? undefined : 'bad'\)/);
 });
 
 test('board view: filter by coin (every typed word), order by listing fee or newest', async () => {
@@ -600,4 +610,15 @@ test('audit AB-111 (v2 sync): "My deals" puts the wallet\'s own deals first, rea
   assert.deepStrictEqual(own.map((d) => d.id), [10n, 9n, 8n, 7n, 6n]);
   assert.strictEqual(named.length, 5);
   assert.match(read('js/escrow-page.js'), /const \{ own, named \} = await listMyDeals\(\{ provider: provider\(net\), address: escrow, account: me \}\);\s*await showDeals\(\[\.\.\.own, \.\.\.named\]\.slice\(0, 30\), net, escrow\);/);
+});
+
+test('AB-076: escrow.html filters listed deals (maker + open) before it cuts to 30, and says when it cut', () => {
+  const src = read('js/escrow-page.js');
+  const start = src.indexOf("$('listed-deals').addEventListener");
+  const body = src.slice(start, src.indexOf("$('my-listings')", start));
+  assert.doesNotMatch(body, /list\.slice\(0,\s*\d+\)/, 'no cut before the filter');
+  assert.match(body, /for \(const l of list\) \{\s*if \(deals\.length >= SHOW_LISTED \|\| checked >= CHECK_LISTED\) break;/);
+  assert.match(body, /if \(d\.maker === l\.lister && d\.state === 'open'\) deals\.push\(d\)/);
+  assert.match(body, /const cut = checked < list\.length;/);
+  assert.match(src, /const SHOW_LISTED = 30;/);
 });
