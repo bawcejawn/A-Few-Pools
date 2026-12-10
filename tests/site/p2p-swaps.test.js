@@ -241,7 +241,7 @@ test('board: reads the open list in pages of 20 up to its total, never lists twi
   n = 0;
   const moved = await b.openListings({ now, details: true, read: async (m, a) => ({ result: { listings: (n++ === 0 ? ids.slice(0, 20) : [20, ...ids.slice(21, 39)]).map(L), total: n === 1 ? '40' : '39' } }) });
   assert.strictEqual(moved.complete, false, 'the total changed between pages: maybe one was missed, say so');
-  assert.match(read('js/escrow-page.js'), /if \(!state\.listingsComplete\) say\('deal-status', NOT_ALL_SHOWN\);/);
+  assert.match(read('js/escrow-page.js'), /if \(!state\.listingsComplete \|\| cut\) say\('deal-status', NOT_ALL_SHOWN\);/);
   assert.match(read('js/xchain-page.js'), /say\('board-status', read\.complete \? '' : NOT_ALL_SHOWN\);/);
   assert.strictEqual(shifted.length, 38);
   assert.strictEqual((await b.openListings({ now, kind: 1, read: pageRead })).every((l) => l.kind === 1), true);
@@ -256,9 +256,19 @@ test('board: reads the open list in pages of 20 up to its total, never lists twi
   const mine = [{ id: 5n, kind: 2 }, { id: 9n, kind: 3 }];
   const box = await b.inbox({ mine, now, read: rread });
   assert.deepStrictEqual(asked, [['get_replies', '5'], ['get_replies', '9']], 'one read per listing or message of mine');
-  assert.deepStrictEqual(box.map((m) => m.note), ['offer', 'reply']);
-  assert.deepStrictEqual((await b.inbox({ mine, now, read: rread, keep: (m) => m.note === 'reply' })).map((m) => m.note), ['reply']);
-  assert.match(read('js/xchain-page.js'), /readInbox\(\{ provider: boardProvider\(\), address, mine, now, keep: \(m\) => LINK_NOTE\.test\(m\.note\) \}\)/);
+  assert.deepStrictEqual(box.list.map((m) => m.note), ['offer', 'reply']);
+  assert.strictEqual(box.complete, true);
+  assert.deepStrictEqual((await b.inbox({ mine, now, read: rread, keep: (m) => m.note === 'reply' })).list.map((m) => m.note), ['reply']);
+  assert.match(read('js/xchain-page.js'), /const \{ list: inbox, complete \} = await readInbox\(\{ provider: boardProvider\(\), address, mine, now, keep: \(m\) => LINK_NOTE\.test\(m\.note\) \}\)/);
+  // AB-076: free messages flood listing 7 past what is read: the inbox says it is incomplete and the page says so
+  const flood = [];
+  for (let i = 1; i <= 259; i++) flood.push({ id: String(i + 100), lister: `1Spam${i}`, kind: 3, ref_id: '7', note: '?offer=AAAA', expires: String(now + DAY) });
+  flood.push({ id: '1000', lister: '1RealTaker', kind: 3, ref_id: '7', note: '?offer=REAL', expires: String(now + DAY) });
+  const fread = async (method, args) => ({ result: { total: String(flood.length), listings: flood.slice(Number(args.skip), Number(args.skip) + Number(args.limit)) } });
+  const flooded = await b.inbox({ mine: [{ id: 7n, kind: 2 }], now, read: fread });
+  assert.ok(flooded.list.some((m) => m.id === 1000n) || flooded.complete === false, 'the real reply is shown, or the page is told the inbox is incomplete');
+  assert.strictEqual(flooded.complete, false);
+  assert.match(read('js/xchain-page.js'), /say\('board-status', complete \? '' : NOT_ALL_SHOWN, complete \? undefined : 'bad'\)/);
 });
 
 test('board view: filter by coin (every typed word), order by listing fee or newest', async () => {
@@ -600,4 +610,54 @@ test('audit AB-111 (v2 sync): "My deals" puts the wallet\'s own deals first, rea
   assert.deepStrictEqual(own.map((d) => d.id), [10n, 9n, 8n, 7n, 6n]);
   assert.strictEqual(named.length, 5);
   assert.match(read('js/escrow-page.js'), /const \{ own, named \} = await listMyDeals\(\{ provider: provider\(net\), address: escrow, account: me \}\);\s*await showDeals\(\[\.\.\.own, \.\.\.named\]\.slice\(0, 30\), net, escrow\);/);
+});
+
+test('AB-074: pumping the one pool that prices UP or VHP right before a take does not cut the fee', async () => {
+  const f = await imp('js/p2p-fee.js');
+  const KP = { price: 0.1, thin: false, ethUsd: 3000 };
+  const fair = { [UP]: { koin: 0.01, koinSide: 6000 } };
+  const pumped = { [UP]: { koin: 0.1, koinSide: 18974 } };
+  const real = (fees, upUsd) => fees.reduce((s, x) => s + Number(x.amount) / 1e8 * (x.token === UP ? upUsd : x.token === KOIN ? 0.1 : 1), 0);
+  // 10,000 vUSDT for 10,000,000 UP (both ~$10,000): the full $30 either way
+  const deal = { giveToken: VUSDT, giveAmount: 10000n * E8, getToken: UP, getAmount: 10000000n * E8 };
+  const a = f.escrowTakeFees(deal, BOB, FEE_TO, f.pricesFrom(KP, fair));
+  const b = f.escrowTakeFees(deal, BOB, FEE_TO, f.pricesFrom(KP, pumped));
+  assert.ok(real(a, 0.001) >= 29.9 && real(b, 0.001) >= 29.9, `fair $${real(a, 0.001)}, pumped $${real(b, 0.001)}`);
+  assert.strictEqual(b.find((x) => x.token === VUSDT).amount, a.find((x) => x.token === VUSDT).amount, 'the vUSDT half is not shrunk');
+  // the same against KOIN (a median price): 100,000 KOIN for 10,000,000 UP
+  const k = { giveToken: KOIN, giveAmount: 100000n * E8, getToken: UP, getAmount: 10000000n * E8 };
+  assert.ok(real(f.escrowTakeFees(k, BOB, FEE_TO, f.pricesFrom(KP, pumped)), 0.001) >= 29.9);
+  // the fee never goes over $30 at the prices read when the deal is fair
+  assert.ok(real(a, 0.001) <= 30.0001);
+  // a deal with UP priced at nearly nothing still charges UP (never dropped as unpriced)
+  const dust = f.escrowTakeFees({ giveToken: VUSDT, giveAmount: 1n, getToken: UP, getAmount: 10000000n * E8 }, BOB, FEE_TO, f.pricesFrom(KP, fair));
+  assert.ok(dust.some((x) => x.token === UP));
+});
+
+test('AB-074: UP against VHP uses VHP (never above KOIN) as the reference; vETH is not a reference', async () => {
+  const f = await imp('js/p2p-fee.js');
+  const KP = { price: 0.1, thin: false, ethUsd: 3000 };
+  const VHP_ID = '12Y5vW6gk8GceH53YfRkRre2Rrcsgw7Naq';
+  const VETH_ID = '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG';
+  const rates = (up) => ({ [UP]: { koin: up, koinSide: 20000 }, [VHP_ID]: { koin: 1, koinSide: 20000 } });
+  // 100,000 VHP ($10,000) for 10,000,000 UP ($10,000 fair): the pumped UP pool does not lower the fee
+  const deal = { giveToken: VHP_ID, giveAmount: 100000n * E8, getToken: UP, getAmount: 10000000n * E8 };
+  const fair = f.escrowTakeFees(deal, BOB, FEE_TO, f.pricesFrom(KP, rates(0.01)));
+  const pumped = f.escrowTakeFees(deal, BOB, FEE_TO, f.pricesFrom(KP, rates(0.1)));
+  assert.deepStrictEqual(pumped.map((x) => x.amount), fair.map((x) => x.amount));
+  // vETH for UP: vETH is not used as the reference (ethUsd comes from only our two vETH pools)
+  const e = f.escrowTakeFees({ giveToken: VETH_ID, giveAmount: E8, getToken: UP, getAmount: 3000000n * E8 }, BOB, FEE_TO, f.pricesFrom(KP, rates(0.1)));
+  assert.ok(e.find((x) => x.token === UP).usdMicro > 0n);
+  assert.match(read('terms.html'), /when the other side is vUSDT, vUSDC, KOIN or VHP, UP and VHP are valued at no more than the price the deal itself gives them/);
+});
+
+test('AB-076: escrow.html filters listed deals (maker + open) before it cuts to 30, and says when it cut', () => {
+  const src = read('js/escrow-page.js');
+  const start = src.indexOf("$('listed-deals').addEventListener");
+  const body = src.slice(start, src.indexOf("$('my-listings')", start));
+  assert.doesNotMatch(body, /list\.slice\(0,\s*\d+\)/, 'no cut before the filter');
+  assert.match(body, /for \(const l of list\) \{\s*if \(deals\.length >= SHOW_LISTED \|\| checked >= CHECK_LISTED\) break;/);
+  assert.match(body, /if \(d\.maker === l\.lister && d\.state === 'open'\) deals\.push\(d\)/);
+  assert.match(body, /const cut = checked < list\.length;/);
+  assert.match(src, /const SHOW_LISTED = 30;/);
 });

@@ -58,7 +58,10 @@
   // still reads a token's decimals from its own contract before it is used to pay or receive (sureDec below).
   async function loadTokens() {
     const own = new Set();
-    for (const t of Object.values(A().T)) { addTok({ id: t.id, sym: t.sym, name: t.name || t.sym, dec: t.dec, listed: true, decOk: true }); own.add(normId(t.id)); }
+    // the site's own tokens count as listed; a launched token found in one of our pools does NOT (AB-075): it gets the
+    // "not on KoinDX's list" label and the look-alike check unless KoinDX's list itself names it below
+    const site = A().siteIds ? A().siteIds() : null; // (a page without the Pools engine: every token it knows is its own)
+    for (const t of Object.values(A().T)) { const mine = !site || site.has(t.id); addTok({ id: t.id, sym: t.sym, name: t.name || t.sym, dec: t.dec, listed: mine, decOk: true }); if (mine) own.add(normId(t.id)); }
     const official = new Map(((globalThis.OFFICIAL_TOKENS || {}).koinos || []).map(t => [normId(t.id), t]));
     try {
       for (const t of await TOKLIST) {
