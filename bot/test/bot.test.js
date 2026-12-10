@@ -574,7 +574,7 @@ test('aggregator fees: KOIN fees count as earned; other tokens are converted to 
   bot.live = true; bot.address = BOT; bot.guardOn = true;
   bot._fetchPairs = async () => [{ id: 'PAIRX', t0: X, t1: 'koin', r0: 100000, r1: 10000, usd: 5000, feeBps: 25 }, { id: 'PAIRY', t0: Y, t1: 'koin', r0: 100000, r1: 10000, usd: 5000, feeBps: 25 }];
   bot._fetchListed = async () => new Set([X, Y]);
-  bot._priceBook = async () => new Map([[ADDR.KOIN, 0.015], [X, 0.0015]]);
+  bot._prices = async () => new Map([[ADDR.KOIN, 0.015], [X, 0.0015]]);
   await bot.aggCheck();
   assert.strictEqual(bot.agg.seq, 6);
   const fees = require('fs').readFileSync(require('path').join(bot.dataDir, 'ledger.jsonl'), 'utf8').trim().split('\n').map(JSON.parse).filter(r => r.kind === 'agg-fee');

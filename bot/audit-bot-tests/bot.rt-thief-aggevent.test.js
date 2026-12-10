@@ -63,7 +63,7 @@ function makeBot(chain) {
   bot.live = true; bot.address = BOT; bot.guardOn = false;
   bot._fetchPairs = async () => [];
   bot._fetchListed = async () => new Set();
-  bot._priceBook = async () => new Map([[ADDR.KOIN, 0.015]]);
+  bot._prices = async () => new Map([[ADDR.KOIN, 0.015]]);
   return bot;
 }
 

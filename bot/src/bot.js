@@ -21,6 +21,7 @@ const RLE = '1Ee4FLRyLWEhmhGZzwiRe82yXtJmq5J7yJ';
 // Launched pairs (Carl, 2026-12-06): tokens made with the Koinos Tools launch template may join loops through the same
 // code scan, but only locked, zero-tax ones (src/launch-rules.js botOk); tokens Carl verified count as known.
 const LAUNCH = require('./launch-rules');
+const Fair = require('./fairprice');
 // the live pool and Baskets contracts (js/pools-config.js CFG.contract and CFG.baskets; a test checks they match).
 // Used only by the read-only upgrade watch when config.json has no pool address (AB-047)
 const LIVE_POOL = '17JXKTCKbhAemkUnU7414frEXBj2X6DebR', LIVE_BASKETS = '175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch';
@@ -225,7 +226,7 @@ class Bot {
   // how much of `token` is worth `koinAmount` KOIN (KoinDX prices); used so a UP loop needs the same real profit as a KOIN loop
   async inToken(token, koinAmount) {
     try {
-      const book = await priceBook();
+      const book = await this.prices();
       const pk = book.get(ADDR.KOIN), pt = book.get(token);
       if (!pk || !pt) return koinAmount * 1000000n; // unknown price: effectively never
       return BigInt(Math.ceil(Number(koinAmount) * pk / pt));
@@ -324,32 +325,50 @@ class Bot {
     (this.cfg.loops.pegged ?? [[VUSDT, VUSDC]]).forEach((g, i) => g.forEach(t => m.set(t, i)));
     return m;
   }
-  // The 1:1 groups that hold right now: a group counts only while KoinDX's own prices for all its tokens are known
+  // The 1:1 groups that hold right now: a group counts only while the pools' prices for all its tokens are known
   // and within loops.pegBandPct (default 10%, Carl's choice 2026-12-03: loops keep closing gaps in a normal depeg and stop only when one coin falls far enough that its bridge may be broken) of each other. If one stablecoin loses its peg (or a price is missing),
   // loops must end in the token they started from, so the bot never keeps buying the weaker one as if it were equal.
-  pegEquiv(pairs) {
+  // Prices come from pool reserves on KoinDX AND our own pools (src/fairprice.js: liquidity-weighted median, pools
+  // under $100 ignored, outliers dropped), never from KoinDX's reserveUSD (Carl 2026-12-10: a drained KoinDX pool
+  // made that read 11% apart while the pools agreed). Any error = no group holds (fail closed) until the next scan.
+  pegEquiv(pairs, own = [], ownOk = true) {
     const band = Number(this.cfg.loops.pegBandPct ?? PEG_BAND_PCT) / 100;
-    const best = new Map();
-    for (const p of pairs || []) for (const [id, r] of [[p.t0, p.r0], [p.t1, p.r1]]) {
-      if (!(r > 0) || !(p.usd > 0)) continue;
-      const cur = best.get(id);
-      if (!cur || p.usd > cur.usd) best.set(id, { usd: p.usd, price: p.usd / 2 / r });
-    }
     const all = this.loopEquiv(), m = new Map(), broken = [];
+    let rate = () => null, rates = null;
+    try {
+      const pools = [...(pairs || []), ...fairOwn(pairs, own)];
+      const ku = Fair.koinUsd(pools), kp = ku ? ku.price : 0;
+      rates = Fair.koinRates(pools, kp);
+      rate = (x, y) => Fair.pairRate(x, y, rates);
+    } catch (e) { this.logEvery('peg-error', 3600e3, 'peg check could not read prices: ' + e.message); }
     const groups = new Map(); for (const [t, i] of all) groups.set(i, [...(groups.get(i) || []), t]);
     for (const [i, g] of groups) {
-      const ps = g.map(t => (best.get(t) || {}).price);
-      const ok = Number.isFinite(band) && band >= 0 && ps.every(x => x > 0) && Math.max(...ps) / Math.min(...ps) - 1 <= band;
-      if (ok) g.forEach(t => m.set(t, i)); else broken.push(g.map(symOf).join('/') + (ps.every(x => x > 0) ? ` ${((Math.max(...ps) / Math.min(...ps) - 1) * 100).toFixed(2)}% apart` : ' (no price)'));
+      // every token against the first one: how far apart the farthest two are
+      const has1 = t => Fair.id(t) === 'koin' || (rates && rates.has(Fair.id(t)));
+      const ps = g.map((t, j) => { if (j === 0) return has1(t) ? 1 : 0; try { const r = rate(t, g[0]); return r ? r.price : 0; } catch (e) { return 0; } });
+      const known = ps.every(x => x > 0 && Number.isFinite(x));
+      const apart = known ? Math.max(...ps) / Math.min(...ps) - 1 : NaN;
+      const ok = Number.isFinite(band) && band >= 0 && known && apart <= band;
+      if (ok) g.forEach(t => m.set(t, i)); else broken.push(g.map(symOf).join('/') + (known ? ` ${(apart * 100).toFixed(2)}% apart` : ' (no price)'));
     }
-    if (broken.length) this.logEvery('peg-broken', 3600e3, `peg check: ${broken.join(', ')} is outside the ${(band * 100).toFixed(2)}% band on KoinDX; those loops must end in the token they start from`);
+    if (broken.length) this.logEvery('peg-broken', 3600e3, `peg check: ${broken.join(', ')} is outside the ${(band * 100).toFixed(2)}% band in the ${ownOk ? 'KoinDX and A Few Pools pools' : 'KoinDX pools (ours could not be read this time)'}; those loops must end in the token they start from`);
     return m;
+  }
+  // our pools' live reserves ([] when no pool contract is set)
+  async ownPoolsNow() {
+    return this.cfg.ownPools && this.cfg.ownPools.contract ? this.chain.ownPools(this.cfg.ownPools.contract, await this.ownPairs()) : [];
+  }
+  // the price book with our own pools in it (an unreadable pool contract = KoinDX's pools alone)
+  async prices() {
+    if (this._prices) return this._prices();
+    // our pools from the last scan when they are under 10 minutes old (no extra node reads before a trade)
+    return priceBook(async () => (this.ownSeen && Date.now() - this.ownSeen.at < 600e3 ? this.ownSeen.pools : this.ownPoolsNow()));
   }
   static pegHolds(equiv, l) { return !l.end || l.end === l.start || (equiv && equiv.has(l.start) && equiv.get(l.start) === equiv.get(l.end)); }
   // a token amount's worth in KOIN (raw units), from the price book; 0 if unknown
   async koinValue(token, amt) {
     if (token === 'koin') return amt;
-    try { const b = await priceBook(); const pk = b.get(ADDR.KOIN), pt = b.get(token); return pk && pt ? BigInt(Math.floor(Number(amt) * pt / pk)) : 0n; } catch (e) { return 0n; }
+    try { const b = await this.prices(); const pk = b.get(ADDR.KOIN), pt = b.get(token); return pk && pt ? BigInt(Math.floor(Number(amt) * pt / pk)) : 0n; } catch (e) { return 0n; }
   }
 
   // ---- strategy 1: buy VHP below burn ----
@@ -591,7 +610,10 @@ class Bot {
         // tokens of pools found on chain (pairs the owner created, launched pairs too) get the same code scan
         let found = []; try { found = (await this.ownPairs()).flat().filter(t => t !== 'koin' && t !== ADDR.KOIN); } catch (e) {}
         const codeOk = await this.codeTokensOk(koindx, id => listed.has(id) || ownT.has(id) || (c.allowTokens || []).includes(id) || id === 'koin' || id === ADDR.KOIN, found);
-        this.scan = { koindx, listed, peg: this.pegEquiv(koindx), codeOk };
+        // our own pools count in the peg check too; unreadable = KoinDX's pools alone (both are reserves, not reserveUSD)
+        // (the pools read by the last loop pass are reused when under a minute old: no extra node reads)
+        let ownNow = null; try { ownNow = this.ownSeen && Date.now() - this.ownSeen.at < 60e3 ? this.ownSeen.pools : await this.ownPoolsNow(); this.ownSeen = this.ownSeen && this.ownSeen.pools === ownNow ? this.ownSeen : { at: Date.now(), pools: ownNow }; } catch (e) {}
+        this.scan = { koindx, listed, peg: this.pegEquiv(koindx, ownNow || [], !!ownNow), codeOk };
         this.cycles = null;
       }
     }
@@ -601,6 +623,7 @@ class Bot {
     const tok0 = id => { if (!this.token0s.has(id)) this.token0s.set(id, this.chain.token0(id).catch(e => { this.token0s.delete(id); throw e; })); return this.token0s.get(id); }; // a failed read is retried later, never kept
     const { koindx, listed } = this.scan;
     const own = this.cfg.ownPools && this.cfg.ownPools.contract ? await this.chain.ownPools(this.cfg.ownPools.contract, await this.ownPairs()) : [];
+    this.ownSeen = { at: Date.now(), pools: own }; // the next scan's peg check and the price book reuse this read
     // tokens of the pools YOU listed in config.json (not every pool found on chain) count as known
     const ownTokens = new Set((this.cfg.ownPools && this.cfg.ownPools.pairs || []).flat().flatMap(t => (t === 'koin' || t === ADDR.KOIN ? ['koin', ADDR.KOIN] : [t])));
     // Unlisted tokens run their own code inside our signed transaction. Live trading only allows them
@@ -902,9 +925,9 @@ class Bot {
     if (l.start !== 'koin') {
       const sym = l.end && l.end !== l.start ? `${symOf(l.start)}→${symOf(l.end)} (1:1)` : symOf(l.start);
       let worth = '';
-      try { const book = await priceBook(); const pk = book.get(ADDR.KOIN), pt = book.get(l.start); if (pk && pt) worth = `, ≈ ${(info.profit * pt / pk).toFixed(6)} KOIN`; } catch (e) {}
+      try { const book = await this.prices(); const pk = book.get(ADDR.KOIN), pt = book.get(l.start); if (pk && pt) worth = `, ≈ ${(info.profit * pt / pk).toFixed(6)} KOIN`; } catch (e) {}
       unit = sym + worth;
-      info.profitKoinValue = worth ? +(info.profit * (await priceBook()).get(l.start) / (await priceBook()).get(ADDR.KOIN)).toFixed(8) : undefined;
+      info.profitKoinValue = worth ? +(info.profit * (await this.prices()).get(l.start) / (await this.prices()).get(ADDR.KOIN)).toFixed(8) : undefined;
     }
     this.log(`LOOP ${pathIds.map(symOf).join('>')} [${info.venues.join('+')}]: ${amt(info.amountIn)} -> ${amt(info.amountOut)} (+${amt(info.profit)} ${unit})`, info.tx ? { tx: info.tx } : undefined);
     this.record({ kind: 'loop', ...info, round });
@@ -1036,7 +1059,7 @@ class Bot {
     setInterval(() => this.dailyCheck().catch(e => this.log('daily summary failed: ' + e.message)), 60e3);
     if (this.live) setInterval(async () => {
       if (await this.isPaused()) return;
-      try { await this.feeCheck(usdOfWith(await priceBook())); } catch (e) { this.log('fee check failed: ' + e.message); }
+      try { await this.feeCheck(usdOfWith(await this.prices())); } catch (e) { this.log('fee check failed: ' + e.message); }
       try { await this.aggCheck(); } catch (e) { this.log('aggregator fee check failed: ' + e.message); }
       try { await this.reinvestCheck(); } catch (e) { this.log('reinvest check failed: ' + e.message); }
     }, 5 * 60e3);
@@ -1914,8 +1937,6 @@ function readKey(cfg) {
   return fs.readFileSync(f, 'utf8');
 }
 
-// USD price of each token from KoinDX: its deepest pair's reserveUSD / 2 / its reserve. Cached 10 min.
-
 // protobuf fields of an event's data (base64), and base58 for address bytes
 const TRANSFER_EP = 0x27f576ca; // token.transfer
 const AGG_FEES_PER_TX = 6;       // most fee transfers (different tokens) booked from one transaction
@@ -1949,20 +1970,55 @@ async function strictToken(b64, type) {
 }
 const nodeKind = u => { try { const h = new URL(u).hostname; return /^(localhost|127\.|\[?::1\]?$|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h) ? 'local node' : 'public node'; } catch (e) { return 'node'; } };
 let priceCache = { at: 0, map: new Map() };
-async function priceBook() {
+// USD price of each token (by address), cached 10 min. ownFn() gives our own pools (may fail: KoinDX's alone then).
+async function priceBook(ownFn, fetchFn = fetchPairs) {
   if (Date.now() - priceCache.at < 600e3) return priceCache.map;
+  const pairs = await fetchFn();
+  let own = []; try { own = ownFn ? (await ownFn()) || [] : []; } catch (e) {}
+  const map = bookFrom(pairs, own);
+  priceCache = { at: Date.now(), map };
+  return map;
+}
+// The price book from pools (no network). Tokens with a KOIN pool holding $100+ (KoinDX or ours) get the fair price
+// from pool reserves (src/fairprice.js, same rules as the site's KOIN price); any other token keeps KoinDX's old
+// figure (its deepest pair's reserveUSD / 2 / its reserve), rescaled so its KOIN rate stays what KoinDX says.
+// If the fair KOIN price can't be had, the whole book is KoinDX's old figures (as before 2026-12-10).
+function bookFrom(pairs, own = []) {
   const best = new Map();
-  for (const p of await fetchPairs()) {
+  for (const p of pairs || []) {
     for (const [id, r] of [[p.t0, p.r0], [p.t1, p.r1]]) {
       if (!(r > 0) || !(p.usd > 0)) continue;
       const cur = best.get(id);
       if (!cur || p.usd > cur.usd) best.set(id, { usd: p.usd, price: p.usd / 2 / r });
     }
   }
-  const map = new Map([...best].map(([id, v]) => [id === 'koin' ? ADDR.KOIN : id === 'vhp' ? ADDR.VHP : id, v.price]));
-  priceCache = { at: Date.now(), map };
+  const addr = id => (id === 'koin' ? ADDR.KOIN : id === 'vhp' ? ADDR.VHP : id);
+  const map = new Map([...best].map(([id, v]) => [addr(id), v.price]));
+  try {
+    const pools = [...(pairs || []), ...fairOwn(pairs, own)];
+    const ku = Fair.koinUsd(pools);
+    if (!ku || !(ku.price > 0)) return map;
+    const oldK = map.get(ADDR.KOIN);
+    if (!(oldK > 0)) return map; // no KoinDX KOIN figure to rescale the others by: keep KoinDX's figures, never mixed
+    const scale = ku.price / oldK;
+    for (const [k, v] of map) map.set(k, v * scale);
+    map.set(ADDR.KOIN, ku.price);
+    for (const [t, r] of Fair.koinRates(pools, ku.price)) map.set(addr(t), r.koin * ku.price);
+    for (const [k, v] of map) if (!(v > 0)) map.delete(k);
+  } catch (e) { /* keep KoinDX's figures */ }
   return map;
 }
+// Our pools' reserves are read as 8-decimal numbers (chain.ownPools). Only pools whose tokens surely have 8 decimals
+// count for prices: the bot's built-in tokens, or tokens KoinDX lists with 8 decimals. Others are left out.
+const EIGHT_DEC = new Set(['koin', 'vhp', ADDR.KOIN, ADDR.VHP, VETH, VUSDT, VUSDC, '17t977jJZ7DYKPQsjqtStbpvmde1DditXW']);
+function fairOwn(pairs, own) {
+  const dec = new Map();
+  // only decimals KoinDX really gave (k0/k1); a missing figure is not taken as 8
+  for (const p of pairs || []) { if (p && p.t0) dec.set(p.t0, +p.k0); if (p && p.t1) dec.set(p.t1, +p.k1); }
+  const eight = t => EIGHT_DEC.has(t) || dec.get(t) === 8;
+  return (own || []).filter(p => p && eight(p.t0) && eight(p.t1));
+}
+const resetPriceCache = () => { priceCache = { at: 0, map: new Map() }; }; // tests
 const usdOfWith = book => (tokenAddr, raw) => (book.get(tokenAddr) || 0) * Number(raw) / 1e8;
 
 async function getJson(url, tries = 3) {
@@ -1982,7 +2038,7 @@ async function fetchPairs() {
     const j = await getJson(`https://api.koindx.com/v2/pairs?pageSize=100&page=${page}`);
     if (!j.result || !j.result.length) break;
     for (const p of j.result) { learnSym(p.token0 && p.token0.id, p.token0 && p.token0.symbol); learnSym(p.token1 && p.token1.id, p.token1 && p.token1.symbol); }
-    out.push(...j.result.map(p => ({ id: p.id, t0: p.token0.id, t1: p.token1.id, d0: +p.token0.decimals || 8, d1: +p.token1.decimals || 8, r0: +p.reserve0, r1: +p.reserve1, usd: +p.reserveUSD || 0 })));
+    out.push(...j.result.map(p => ({ id: p.id, t0: p.token0.id, t1: p.token1.id, d0: +p.token0.decimals || 8, d1: +p.token1.decimals || 8, k0: +p.token0.decimals, k1: +p.token1.decimals, r0: +p.reserve0, r1: +p.reserve1, usd: +p.reserveUSD || 0 })));
     if (j.result.length < 100) break;
   }
   return out;
@@ -1994,4 +2050,4 @@ async function fetchListed() {
   return listedCache.set;
 }
 
-module.exports = { KNOWN_CODE, LAUNCH, Bot, priceBook, usdOfWith, symOf, learnSym, amt, consoleLine, useColor };
+module.exports = { KNOWN_CODE, LAUNCH, Bot, priceBook, bookFrom, resetPriceCache, usdOfWith, symOf, learnSym, amt, consoleLine, useColor };
