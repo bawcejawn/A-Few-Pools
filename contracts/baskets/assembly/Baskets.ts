@@ -505,7 +505,7 @@ export class Baskets {
     const s = this._settings();
     const pay = s.price_per_week * u64(args.weeks); // can't wrap: price <= MAX_PRICE and weeks <= 4
     const fee = s.request_fee;
-    if (pay > u64.MAX_VALUE - fee || pay + fee > args.max_pay) fail("the price is higher than you agreed to");
+    if (pay > u64.MAX_VALUE - fee || pay + fee > args.max_pay) // the first test can't trigger under _checkLimits: defence in depth fail("the price is higher than you agreed to");
     this._requireAuthority(sponsor);
     const w = this.waiting.get()!;
     if (w.ids.length >= MAX_WAITING) fail("too many requests are waiting; try again later");

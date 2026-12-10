@@ -108,6 +108,13 @@ describe("Baskets v2 (audit round 3)", () => {
     expect(Arrays.equal(b.get_settings().fee_to!, FEE_TO)).toBe(true);
   });
 
+  it("settings events name fee_to once when it is the owner itself", () => {
+    const b = fresh();
+    auth(OWNER);
+    b.set_settings(new baskets.set_settings_arguments(OWNER, PRICE, 3, 0));
+    expect(lastEvent("baskets.settings_event", [OWNER])).toBe(true, "owner and fee_to are the same wallet: listed once");
+  });
+
   it("AB-043/AB-047: an accepted upload closes the window with an event naming the contract and the owner", () => {
     const b = fresh();
     auth(OWNER);
