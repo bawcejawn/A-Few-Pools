@@ -134,6 +134,14 @@ function sqrt128(x: u128): u64 {
   return z.toU64();
 }
 
+// AB-067: every upgrade event names the pool and its owner, so both accounts' histories show it.
+// A plain function, not a class method: the precompiler can't read a method that returns an array.
+function upgradeImpacted(contractId: Uint8Array, owner: Uint8Array | null): Uint8Array[] {
+  const list: Uint8Array[] = [contractId];
+  if (owner && owner.length > 0) list.push(owner);
+  return list;
+}
+
 export class Pool {
   callArgs: System.getArgumentsReturn | null;
 
@@ -595,7 +603,7 @@ export class Pool {
     if (this.delayOn.get()!.value) fail("the upgrade delay is already on");
     this.delayOn.put(new pool.bool_value(true));
     this.upgrade.put(new pool.upgrade_state(0));
-    System.event("pool.upgrade_delay_event", Protobuf.encode(new pool.upgrade_delay_event(true), pool.upgrade_delay_event.encode), this._upgradeImpacted());
+    System.event("pool.upgrade_delay_event", Protobuf.encode(new pool.upgrade_delay_event(true), pool.upgrade_delay_event.encode), upgradeImpacted(this.contractId, this.owner.get()!.value));
     return new pool.empty_object();
   }
 
@@ -614,19 +622,11 @@ export class Pool {
    * @external
    * @event pool.upgrade_event pool.upgrade_event
    */
-  // AB-067: every upgrade event names the pool and its owner, so both accounts' histories show it
-  _upgradeImpacted(): Uint8Array[] {
-    const list: Uint8Array[] = [this.contractId];
-    const o = this.owner.get()!;
-    if (o.value && o.value!.length > 0) list.push(o.value!);
-    return list;
-  }
-
   announce_upgrade(): pool.empty_object {
     this._requireOwner();
     const now = this._now();
     this.upgrade.put(new pool.upgrade_state(now));
-    System.event("pool.upgrade_event", Protobuf.encode(this._upgradeInfo(now), pool.upgrade_event.encode), this._upgradeImpacted());
+    System.event("pool.upgrade_event", Protobuf.encode(this._upgradeInfo(now), pool.upgrade_event.encode), upgradeImpacted(this.contractId, this.owner.get()!.value));
     return new pool.empty_object();
   }
 
@@ -638,7 +638,7 @@ export class Pool {
   cancel_upgrade(): pool.empty_object {
     this._requireOwner();
     this.upgrade.put(new pool.upgrade_state(0));
-    System.event("pool.upgrade_event", Protobuf.encode(new pool.upgrade_event(0, 0, 0, true), pool.upgrade_event.encode), this._upgradeImpacted());
+    System.event("pool.upgrade_event", Protobuf.encode(new pool.upgrade_event(0, 0, 0, true), pool.upgrade_event.encode), upgradeImpacted(this.contractId, this.owner.get()!.value));
     return new pool.empty_object();
   }
 
@@ -679,7 +679,7 @@ export class Pool {
       if (!this._signedByContractKey()) return new authority.authorize_result(false);
       // AB-043: one announcement allows one upload; the window closes now (pool.upgrade_event: cancelled)
       this.upgrade.put(new pool.upgrade_state(0));
-      System.event("pool.upgrade_event", Protobuf.encode(new pool.upgrade_event(0, 0, 0, true), pool.upgrade_event.encode), this._upgradeImpacted());
+      System.event("pool.upgrade_event", Protobuf.encode(new pool.upgrade_event(0, 0, 0, true), pool.upgrade_event.encode), upgradeImpacted(this.contractId, this.owner.get()!.value));
       return new authority.authorize_result(true);
     }
     return new authority.authorize_result(false);
