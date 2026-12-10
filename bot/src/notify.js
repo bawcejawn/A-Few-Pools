@@ -40,7 +40,7 @@ class Notifier {
       });
     } catch (e) { this.state['f:' + key] = Date.now(); this.save(); throw e; }
     if (!r.ok) { this.state['f:' + key] = Date.now(); this.save(); this.log(`email dispatch failed: HTTP ${r.status}`); return false; }
-    this.state['k:' + key] = Date.now(); this.save();
+    this.state['k:' + key] = Date.now(); delete this.state['f:' + key]; this.save();
     if (!quiet) this.log(`email queued: ${title}`);
     return true;
   }

@@ -1249,14 +1249,14 @@ class Bot {
     // listed there even when the contract's own history has nothing (old pool code names nobody in its upgrade
     // events): upload B, drain, upload A again between two checks still emails. A new owner starts at their history's end.
     let ho = { events: [], next: null }, hOld = { events: [] }, owner = null;
-    const ownerAlerts = [];
+    const ownerAlerts = []; let ownerHistMissing = false;
     if (this.chain.getOwner && t.kind !== 'sharelock') {
       owner = await this.chain.getOwner(contract, t.kind);
       if (owner && owner !== contract) {
         const fresh = s.owner !== owner || s.ownerSeq == null;
         ho = await this.chain.upgradeEvents(owner, fresh ? null : s.ownerSeq, undefined, { contract });
         // an owner always has history: no answer for where it ends counts as a failed check (never a silent skip)
-        if (fresh && ho.next == null) throw new Error(`could not read the ${n} contract owner's history`);
+        if (fresh && ho.next == null) ownerHistMissing = true; // failed check, thrown after the alerts are saved and sent
       }
       // a handover is itself an alert, and the OLD owner's history is read up to now in the same check, so an
       // announce + upload paid by the old owner (or the handover event, which names the old owner) is never skipped
@@ -1310,6 +1310,7 @@ class Bot {
     save();
     if (left.length) throw new Error(`${left.length} upgrade alert email(s) not sent yet; retrying every check`);
     if (!st.hash) throw new Error(`could not read the ${n} contract code hash from any node`);
+    if (ownerHistMissing) throw new Error(`could not read the ${n} contract owner's history`);
     return alerts.length;
   }
 
