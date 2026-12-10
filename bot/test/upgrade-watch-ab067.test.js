@@ -1,0 +1,173 @@
+// AB-067: the upgrade alert (the agreed safeguard while the 48h delay is off) reads the owner's history too, can't be
+// switched off, always watches the live pool, Baskets, Roadmap votes and the liquidity lock, stamps its email limit only
+// after a real send, says in the heartbeat whether it works, and a live bot refuses to start with no way to email.
+const test = require('node:test');
+const assert = require('node:assert');
+const os = require('os');
+const fs = require('fs');
+const path = require('path');
+const { spawnSync } = require('child_process');
+const { Bot } = require('../src/bot');
+const { Notifier } = require('../src/notify');
+
+const POOL = '17JXKTCKbhAemkUnU7414frEXBj2X6DebR';
+const OWNER = '1AWBxRsYQi6ymfNTe7bBx9dhAanhJvkF5a';
+const HASH = 'cbe97467aa', FLAGS = 'call_contract=true transaction_application=false upload_contract=true';
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'ab067-'));
+
+function makeBot({ notifier, cfg = {} } = {}) {
+  const mails = [];
+  const chain = {
+    hist: {}, owners: {}, asked: [],
+    async upgradeState(c, u, kind) { return { announcedAt: '0', allowedFrom: '0', allowedUntil: '0', hash: HASH, flags: FLAGS }; },
+    async getOwner(c, kind) { return kind === 'sharelock' ? null : this.owners[c] || OWNER; },
+    async upgradeEvents(addr, seq, urls, opts = {}) {
+      this.asked.push([addr, opts.contract || addr]);
+      const list = (this.hist[addr] || []).filter(e => (e.contract || addr) === (opts.contract || addr));
+      if (seq == null) return { events: [], next: (this.hist[addr] || []).length };
+      return { events: list.filter(e => e.seq >= seq), next: (this.hist[addr] || []).length };
+    },
+  };
+  const n = notifier || { token: 't', async send(kind, key, title, body, every) { mails.push({ kind, key, title, body, every }); return true; }, dailyDue() { return null; } };
+  const bot = new Bot({ mode: 'paper', rpc: [], producerAddress: '1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd', reserveKoin: 100, lowBalanceKoin: 150, pollMs: 3000, remotePause: false,
+    vhp: { enabled: false }, loops: { enabled: false }, paper: { startKoin: 1000 }, ownPools: { contract: POOL, pairs: [] }, ...cfg }, { chain, dataDir: tmp(), notifier: n });
+  return { bot, chain, mails };
+}
+
+test('an upload listed only in the OWNER\'s history alerts (the pool\'s own history shows nothing)', async () => {
+  const { bot, chain, mails } = makeBot();
+  const t = bot.upgradeTargets()[0];
+  await bot.upgradeWatch(t);
+  chain.hist[OWNER] = [{ name: 'upload_contract', tx: '0xT1', seq: 0, contract: POOL, args: {} }, { name: 'upload_contract', tx: '0xT3', seq: 1, contract: POOL, args: {} }];
+  await bot.upgradeWatch(t); await bot.upgradeWatch(t);
+  assert.deepStrictEqual(mails.slice(1).map(m => m.title), ['ALERT: new code UPLOADED to the pool contract', 'ALERT: new code UPLOADED to the pool contract']);
+  assert.ok(chain.asked.some(([a, c]) => a === OWNER && c === POOL), 'the owner history is read for uploads to the pool');
+});
+
+test('a new owner starts at the end of their history (no replay of old uploads), and the old owner is no longer read', async () => {
+  const { bot, chain, mails } = makeBot();
+  const t = bot.upgradeTargets()[0];
+  const NEW = '1FkSxrCK6D3ELi2taw8QLgxPMBUnnoxfgy';
+  await bot.upgradeWatch(t);
+  chain.owners[POOL] = NEW;
+  chain.hist[NEW] = [{ name: 'upload_contract', tx: '0xold', seq: 0, contract: POOL, args: {} }];
+  await bot.upgradeWatch(t);
+  assert.ok(!mails.some(m => /UPLOADED/.test(m.title)), 'an upload from before the watch knew this owner is not replayed');
+  chain.hist[NEW].push({ name: 'upload_contract', tx: '0xnew', seq: 1, contract: POOL, args: {} });
+  await bot.upgradeWatch(t);
+  assert.deepStrictEqual(mails.filter(m => /UPLOADED/.test(m.title)).length, 1);
+});
+
+test('the same upload seen in the contract\'s and the owner\'s history is one email', async () => {
+  const { bot, chain, mails } = makeBot();
+  const t = bot.upgradeTargets()[0];
+  await bot.upgradeWatch(t);
+  chain.hist[POOL] = [{ name: 'upload_contract', tx: '0xT', seq: 0, args: {} }];
+  chain.hist[OWNER] = [{ name: 'upload_contract', tx: '0xT', seq: 0, contract: POOL, args: {} }];
+  await bot.upgradeWatch(t);
+  assert.strictEqual(mails.filter(m => /UPLOADED/.test(m.title)).length, 1);
+});
+
+test('the owner can\'t be read: the check fails (counted, never "no owner")', async () => {
+  const { bot, chain } = makeBot();
+  chain.getOwner = async () => { throw new Error('could not read the pool contract\'s owner'); };
+  await assert.rejects(bot.upgradeWatch(bot.upgradeTargets()[0]), /owner/);
+});
+
+test('a config naming another pool still watches the live pool too', () => {
+  const { bot } = makeBot({ cfg: { ownPools: { contract: '1OtherPoo1xxxxxxxxxxxxxxxxxxxxxxxx', pairs: [] } } });
+  const t = bot.upgradeTargets();
+  assert.deepStrictEqual(t.map(x => [x.kind, x.contract]), [['pool', '1OtherPoo1xxxxxxxxxxxxxxxxxxxxxxxx'], ['pool', POOL],
+    ['baskets', '175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch'], ['votes', '13MaPxYJYkmbjthL9X9JCmXfjS5Gi1yr24'], ['sharelock', '14iGTHgHY9eoHBbwzABs64yuBw1aAAJD4U']]);
+  assert.notStrictEqual(bot.upgradeFile(t[0]), bot.upgradeFile(t[1]), 'each pool keeps its own watch file');
+  assert.strictEqual(new Set(t.map(x => bot.upgradeFile(x))).size, t.length);
+});
+
+test('the watched Votes and liquidity lock are the site\'s own (js/pools-config.js); the bot\'s Votes ABI is the build', () => {
+  const cfg = fs.readFileSync(path.join(__dirname, '..', '..', 'js', 'pools-config.js'), 'utf8');
+  const b = Object.create(Bot.prototype); b.cfg = {};
+  const byKind = Object.fromEntries(b.upgradeTargets().map(t => [t.kind, t.contract]));
+  assert.match(cfg, new RegExp(`votes: '${byKind.votes}'`));
+  assert.match(cfg, new RegExp(`shareLock: '${byKind.sharelock}'`));
+  assert.strictEqual(fs.readFileSync(path.join(__dirname, '..', 'src', 'votes-abi.json'), 'utf8'),
+    fs.readFileSync(path.join(__dirname, '..', '..', 'contracts', 'votes', 'build', 'votes-abi.json'), 'utf8'));
+});
+
+test('a Roadmap votes announcement and window close are emailed; the liquidity lock is never read for an owner', async () => {
+  const { bot, chain, mails } = makeBot();
+  const [v, sl] = bot.upgradeTargets().filter(t => t.kind === 'votes' || t.kind === 'sharelock');
+  await bot.upgradeWatch(v); await bot.upgradeWatch(sl);
+  chain.hist[OWNER] = [{ name: 'votes.upgrade_event', tx: '0xva', seq: 0, contract: v.contract, args: { announced_at: '1764720000000', allowed_until: '1764806400000' } },
+    { name: 'votes.upgrade_event', tx: '0xvc', seq: 1, contract: v.contract, args: { announced_at: '0', allowed_until: '0' } }];
+  await bot.upgradeWatch(v);
+  assert.deepStrictEqual(mails.slice(2).map(m => m.title), ['ALERT: Roadmap votes upgrade ANNOUNCED (on chain)', 'Roadmap votes upgrade window closed (on chain)']);
+  assert.ok(!chain.asked.some(([a, c]) => c === sl.contract && a !== sl.contract), 'no owner history for the sealed lock');
+});
+
+test('chain.upgradeEvents with opts.contract reads the OWNER\'s history for uploads to and events of the contract only', async () => {
+  const { makeChain } = require('../src/chain');
+  const chain = makeChain(['http://127.0.0.1:1']);
+  const VOTES = '13MaPxYJYkmbjthL9X9JCmXfjS5Gi1yr24';
+  const vals = [
+    { seq_num: '5', trx: { transaction: { id: '0xup', operations: [{ upload_contract: { contract_id: POOL } }] }, receipt: { events: [] } } },
+    { seq_num: '6', trx: { transaction: { id: '0xmine', operations: [{ upload_contract: { contract_id: OWNER } }] }, receipt: { events: [] } } },
+    { seq_num: '7', trx: { transaction: { id: '0xv', operations: [] }, receipt: { events: [{ source: VOTES, name: 'votes.upgrade_event', data: 'CAEQAg==' }] } } },
+  ];
+  const asked = [];
+  chain._uhist = { async call(m, p) { asked.push(p.address); return { values: vals.filter(v => +v.seq_num >= +p.seq_num) }; } };
+  const r = await chain.upgradeEvents(OWNER, 0, undefined, { contract: POOL });
+  assert.deepStrictEqual(r.events.map(e => [e.name, e.tx]), [['upload_contract', '0xup']]);
+  assert.deepStrictEqual(asked, [OWNER]);
+  const v = await chain.upgradeEvents(OWNER, 0, undefined, { contract: VOTES });
+  assert.deepStrictEqual(v.events.map(e => [e.name, e.tx, e.args.announced_at, e.args.allowed_until]), [['votes.upgrade_event', '0xv', '1', '2']]);
+});
+
+test('the email limit starts only after a real send: a failed send never mutes the next one', async () => {
+  const n = new Notifier({ github: { token: 't' } }, () => {}, tmp());
+  let ok = false; const calls = [];
+  n.fetch = async () => { calls.push(1); if (!ok) throw new Error('network down'); return { ok: true }; };
+  await assert.rejects(n.send('alert', 'k', 'NOT working', 'b', 6 * 3600e3));
+  n.fetch = async () => { calls.push(1); return { ok: false, status: 502 }; };
+  assert.strictEqual(await n.send('alert', 'k', 'NOT working', 'b', 6 * 3600e3), false);
+  ok = true; n.fetch = async () => { calls.push(1); return { ok: true }; };
+  assert.strictEqual(await n.send('alert', 'k', 'NOT working', 'b', 6 * 3600e3), true, 'tried again at once');
+  assert.strictEqual(await n.send('alert', 'k', 'NOT working', 'b', 6 * 3600e3), false, 'now rate-limited');
+  assert.strictEqual(calls.length, 3);
+});
+
+test('no GitHub token: nothing is sent, the limit is not stamped, and the log line is kept to once an hour', async () => {
+  const logs = [];
+  const n = new Notifier({}, m => logs.push(m), tmp());
+  n.token = ''; n.fetch = async () => { throw new Error('no network in tests'); }; // the environment may hold a token
+  assert.strictEqual(await n.send('alert', 'k', 'ALERT', 'b', 6 * 3600e3), false);
+  assert.strictEqual(await n.send('alert', 'k', 'ALERT', 'b', 6 * 3600e3), false);
+  assert.strictEqual(logs.length, 1);
+  assert.ok(!n.state['k:k'], 'never stamped as sent');
+});
+
+test('the timed check logs a loud warning when the bot can\'t email, and the heartbeat says whether the watch works', async () => {
+  const dir = tmp();
+  const n = new Notifier({}, () => {}, dir);
+  n.token = ''; n.fetch = async () => { throw new Error('no network in tests'); };
+  const { bot } = makeBot({ notifier: n });
+  bot.upgradeOkAt = Date.now();
+  await bot.upgradeTick();
+  const log = fs.readFileSync(path.join(bot.dataDir, 'bot.log'), 'utf8');
+  assert.match(log, /no GitHub token .*ALERTS CANNOT BE EMAILED/);
+  bot.chain.head = async () => null; bot.wallet = async () => null;
+  await bot.heartbeat();
+  const u = bot.lastStatus.upgradeWatch;
+  assert.strictEqual(u.emails, false);
+  assert.deepStrictEqual(u.watching, ['Pool', 'Baskets', 'Roadmap votes', 'Liquidity lock']);
+  assert.ok(u.failing.length > 0, 'unsent alerts count as failing');
+  assert.ok(!/node|http|error/i.test(JSON.stringify(u)), 'names and times only');
+});
+
+test('a live bot with no GitHub token refuses to start (it could not email an upgrade alert)', () => {
+  const dir = tmp(), cfgFile = path.join(dir, 'config.json');
+  fs.writeFileSync(cfgFile, JSON.stringify({ mode: 'live', producerAddress: '1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd', github: {} }));
+  const env = { ...process.env }; delete env.GITHUB_TOKEN; delete env.GH_TOKEN;
+  const r = spawnSync(process.execPath, [path.join(__dirname, '..', 'src', 'index.js'), '--config', cfgFile], { env, encoding: 'utf8', timeout: 20000 });
+  assert.strictEqual(r.status, 1);
+  assert.match(r.stderr, /No GitHub token .*Refusing to run live/);
+});

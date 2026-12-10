@@ -24,6 +24,8 @@ const LAUNCH = require('./launch-rules');
 // the live pool and Baskets contracts (js/pools-config.js CFG.contract and CFG.baskets; a test checks they match).
 // Used only by the read-only upgrade watch when config.json has no pool address (AB-047)
 const LIVE_POOL = '17JXKTCKbhAemkUnU7414frEXBj2X6DebR', LIVE_BASKETS = '175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch';
+// AB-067: the live Roadmap votes contract (upgradable) and the liquidity lock (sealed) are watched too
+const LIVE_VOTES = '13MaPxYJYkmbjthL9X9JCmXfjS5Gi1yr24', LIVE_SHARELOCK = '14iGTHgHY9eoHBbwzABs64yuBw1aAAJD4U';
 const KNOWN_CODE = Object.freeze(['ad3776a10baeca82b244292daef4217fc09071e1faa920838f1d979c9ea223dc']);
 const CODE_RECHECK_MS = 30 * 60e3, CODE_SCAN_MAX = 120;
 const SYMS = { [VETH]: 'vETH', [VUSDT]: 'vUSDT', [VUSDC]: 'vUSDC', '17t977jJZ7DYKPQsjqtStbpvmde1DditXW': 'UP', [RLE]: 'RLE', koin: 'KOIN', vhp: 'VHP' };
@@ -1174,12 +1176,17 @@ class Bot {
   // an upload in its history, and a new code hash or permission flags. Each change emails the owner once; a change
   // back to code seen before is a new change and emails again (AB-047: keyed by old -> new and the time it was seen).
   // The very first check of each contract emails "upgrade watch is on" with its current hash, so the owner sees it works.
-  upgradeFile(t) { return path.join(this.dataDir, t && t.kind === 'baskets' ? 'upgrade-watch-baskets.json' : 'upgrade-watch.json'); }
-  // what is watched: the pool (config, else the live pool) and the live Baskets contract. Read-only, so a default
-  // address can't move money; the watch is never silently off because config.json lacks an address (AB-047)
+  upgradeFile(t) { return path.join(this.dataDir, t && t.file ? t.file : t && t.kind !== 'pool' ? `upgrade-watch-${t.kind}.json` : 'upgrade-watch.json'); }
+  // what is watched: the pool (config, else the live pool), the live pool as well when config names another one
+  // (AB-067), and the live Baskets, Roadmap votes and liquidity lock contracts. Read-only, so a default address can't
+  // move money; the watch is never off because config.json lacks an address or names another pool (AB-047, AB-067)
   upgradeTargets() {
-    return [{ kind: 'pool', name: 'pool', Name: 'Pool', contract: (this.cfg.ownPools || {}).contract || LIVE_POOL },
-      { kind: 'baskets', name: 'Baskets', Name: 'Baskets', contract: LIVE_BASKETS }];
+    const own = (this.cfg.ownPools || {}).contract || LIVE_POOL;
+    return [{ kind: 'pool', name: 'pool', Name: 'Pool', contract: own },
+      ...(own !== LIVE_POOL ? [{ kind: 'pool', name: 'live pool', Name: 'Live pool', contract: LIVE_POOL, file: 'upgrade-watch-live-pool.json' }] : []),
+      { kind: 'baskets', name: 'Baskets', Name: 'Baskets', contract: LIVE_BASKETS },
+      { kind: 'votes', name: 'Roadmap votes', Name: 'Roadmap votes', contract: LIVE_VOTES },
+      { kind: 'sharelock', name: 'liquidity lock', Name: 'Liquidity lock', contract: LIVE_SHARELOCK }];
   }
   // one timed run: never two at once; a watch that can't check (or can't email) for an hour says so by email
   async upgradeTick() {
@@ -1188,18 +1195,28 @@ class Bot {
     if (this.upgradeOkAt == null) this.upgradeOkAt = Date.now();
     try {
       const errs = [];
-      for (const t of this.upgradeTargets()) { try { await this.upgradeWatch(t); } catch (e) { errs.push(`${t.Name}: ${e.message}`); } }
-      if (errs.length) throw new Error(errs.join('\n'));
+      // AB-067: the watch can't be switched off (it only reads); a config that tries says so in the log every day
+      if ((this.cfg.upgradeWatch || {}).enabled === false) this.logEvery('upgrade-off-ignored', 24 * 3600e3, 'upgradeWatch.enabled is false in config.json: ignored, the upgrade watch always runs (it only reads)');
+      // AB-067: no way to email = the watch is blind; say so loudly every hour (the live bot refuses to start without one)
+      if (!this.notifier.token && this.notifier instanceof Notifier) this.logEvery('upgrade-no-channel', 3600e3, 'WARNING: no GitHub token in config.json: upgrade ALERTS CANNOT BE EMAILED. Add github.token (see SETUP).');
+      const failed = [];
+      for (const t of this.upgradeTargets()) { try { await this.upgradeWatch(t); } catch (e) { errs.push(`${t.Name}: ${e.message}`); failed.push(t); } }
+      this.upgradeStatus = { okAt: failed.length ? (this.upgradeStatus || {}).okAt || null : Date.now(), failing: failed.map(t => t.Name) };
+      if (errs.length) { const err = new Error(errs.join('\n')); err.failed = failed; throw err; }
       this.upgradeOkAt = Date.now();
     } catch (e) {
       this.logEvery('upgrade-watch', 3600e3, 'upgrade watch check failed (will retry): ' + e.message);
-      if (Date.now() - this.upgradeOkAt > 3600e3) { const which = /^Pool:/m.test(e.message) || !/Baskets:/.test(e.message) ? 'Pool' : 'Baskets'; await this.notifier.send('alert', 'upgrade-watch-broken', which + ' upgrade watch is NOT working', `The bot could not check the ${which === 'Pool' ? 'pool' : 'Baskets'} contract for upgrades, or could not email you about one, for over an hour. The error itself is only in the bot window and bot.log (never in this email: alert emails can become public, and a node error can carry the node's address or key). Check the bot window and its internet connection.`, 6 * 3600e3).catch(() => {}); }
+      if (Date.now() - this.upgradeOkAt > 3600e3) {
+        const names = (e.failed && e.failed.length ? e.failed : this.upgradeTargets().slice(0, 1)).map(t => t.Name);
+        const which = names[0], list = names.join(', ');
+        await this.notifier.send('alert', 'upgrade-watch-broken', which + ' upgrade watch is NOT working', `The bot could not check ${names.length > 1 ? 'these contracts: ' + list + ',' : 'the ' + which + ' contract'} for upgrades, or could not email you about one, for over an hour. The error itself is only in the bot window and bot.log (never in this email: alert emails can become public, and a node error can carry the node's address or key). Check the bot window and its internet connection.`, 6 * 3600e3).catch(() => {});
+      }
     } finally { this.upgradeBusy = false; }
   }
   async upgradeWatch(t = this.upgradeTargets()[0]) {
     const c = this.cfg.upgradeWatch || {};
     const { contract, name: n, Name: N } = t;
-    if (c.enabled === false || !this.chain.upgradeState) return;
+    if (!this.chain.upgradeState) return;
     if (t.kind === 'pool' && !(this.cfg.ownPools || {}).contract) this.logEvery('upgrade-nocontract', 24 * 3600e3, `ownPools.contract is empty in config.json: the upgrade watch checks the live pool ${contract}`);
     let s = null; try { s = JSON.parse(fs.readFileSync(this.upgradeFile(t), 'utf8')); } catch (e) {}
     if (!s || typeof s !== 'object' || s.contract !== contract) s = { contract };
@@ -1216,9 +1233,9 @@ class Bot {
       if (st.announcedAt !== s.announcedAt) {
         if (st.announcedAt !== '0') alerts.push({ key: 'ann:' + st.announcedAt, title: `ALERT: ${n} upgrade ANNOUNCED`,
           body: `An upgrade of ${n} contract \`${contract}\` was announced at ${when(st.announcedAt)}. New code can be uploaded from ${when(st.allowedFrom)} until ${when(st.allowedUntil)}.\n\n**If you did not do this, cancel it now** in the Owner panel (${panel}) and keep the contract key offline.` });
-        else alerts.push({ key: 'cancel:' + s.announcedAt, title: t.kind === 'baskets' ? 'Baskets upgrade window closed' : 'Pool upgrade announcement cancelled',
-          body: t.kind === 'baskets' ? `The upgrade window of Baskets contract \`${contract}\` (announced ${when(s.announcedAt)}) is now closed: cancelled, used by an upload, or the owner role moved. Any upload shows as a code change.`
-            : `The upgrade announcement of pool contract \`${contract}\` (made ${when(s.announcedAt)}) is now cancelled.` });
+        else alerts.push({ key: 'cancel:' + s.announcedAt, title: t.kind !== 'pool' ? `${N} upgrade window closed` : `${N} upgrade announcement cancelled`,
+          body: t.kind !== 'pool' ? `The upgrade window of ${n} contract \`${contract}\` (announced ${when(s.announcedAt)}) is now closed: cancelled, used by an upload, or the owner role moved. Any upload shows as a code change.`
+            : `The upgrade announcement of ${n} contract \`${contract}\` (made ${when(s.announcedAt)}) is now cancelled.` });
       }
       // keyed by old -> new and the time: a change back to code seen before (A -> B -> A -> B) emails every time (AB-047)
       if (st.hash && s.hash && st.hash !== s.hash) alerts.push({ key: `hash:${s.hash}>${st.hash}@${Date.now()}`, title: `ALERT: ${n} contract CODE CHANGED`,
@@ -1228,8 +1245,18 @@ class Bot {
     }
     // events in the contract's history since the last check
     const h = await this.chain.upgradeEvents(contract, s.seq ?? null);
+    // AB-067: and in its OWNER's history. The owner pays every upload, so an upload (and the announce before it) is
+    // listed there even when the contract's own history has nothing (old pool code names nobody in its upgrade
+    // events): upload B, drain, upload A again between two checks still emails. A new owner starts at their history's end.
+    let ho = { events: [], next: null }, owner = null;
+    if (this.chain.getOwner && t.kind !== 'sharelock') {
+      owner = await this.chain.getOwner(contract, t.kind);
+      if (owner && owner !== contract) {
+        ho = await this.chain.upgradeEvents(owner, s.owner === owner ? s.ownerSeq ?? null : null, undefined, { contract });
+      }
+    }
     s.seen = Array.isArray(s.seen) ? s.seen.slice(-50) : [];
-    for (const e of h.events) {
+    for (const e of [...h.events, ...ho.events]) {
       const key = `ev:${e.tx}:${e.name}`;
       if (s.seen.includes(key)) continue;
       s.seen.push(key);
@@ -1237,11 +1264,11 @@ class Bot {
       if (e.name === 'upload_contract') alerts.push({ key, title: `ALERT: new code UPLOADED to the ${n} contract`, body: `Transaction ${e.tx} uploaded new code to ${n} contract \`${contract}\`.\n\n**If you did not do this, stop using the ${n} and check it now.**` });
       else if (e.name === 'pool.upgrade_delay_event') alerts.push({ key, title: 'Pool upgrade delay switched ON', body: `The 48-hour upgrade delay of pool contract \`${contract}\` is now on (transaction ${e.tx}).` });
       // Baskets: an upgrade event with announced_at 0 closes the window (cancel, an upload used it up, or a handover)
-      else if (a.cancelled || (e.name === 'baskets.upgrade_event' && !Number(a.announced_at || 0))) {
+      else if (a.cancelled || (/^(baskets|votes)\.upgrade_event$/.test(e.name) && !Number(a.announced_at || 0))) {
         // the same cancel seen in get_upgrade this check already has its email (one cancel = one email). The
         // contract's cancel event carries no announced_at (always 0), so it is keyed by its transaction.
         if (alerts.some(x => String(x.key).startsWith('cancel:'))) continue;
-        alerts.push({ key, title: t.kind === 'baskets' ? 'Baskets upgrade window closed (on chain)' : 'Pool upgrade announcement cancelled (on chain)', body: t.kind === 'baskets' ? `Transaction ${e.tx} closed the upgrade window of Baskets contract \`${contract}\`.` : `Transaction ${e.tx} cancelled the upgrade announcement of pool contract \`${contract}\`.` });
+        alerts.push({ key, title: t.kind !== 'pool' ? `${N} upgrade window closed (on chain)` : `${N} upgrade announcement cancelled (on chain)`, body: t.kind !== 'pool' ? `Transaction ${e.tx} closed the upgrade window of ${n} contract \`${contract}\`.` : `Transaction ${e.tx} cancelled the upgrade announcement of ${n} contract \`${contract}\`.` });
       } else alerts.push({ key: a.announced_at ? 'ann:' + String(a.announced_at) : key, title: `ALERT: ${n} upgrade ANNOUNCED (on chain)`, body: `Transaction ${e.tx} announced an upgrade of ${n} contract \`${contract}\` at ${when(a.announced_at)}; upload allowed ${when(a.allowed_from || a.announced_at)} to ${when(a.allowed_until)}.\n\n**If you did not do this, cancel it now** in the Owner panel (${panel}).` });
     }
     // every alert waits in `pending` (saved) until its email is really sent, so a GitHub hiccup never loses one;
@@ -1253,7 +1280,8 @@ class Bot {
       this.log(`UPGRADE WATCH: ${al.title}`);
       this.record({ kind: 'upgrade-watch', title: al.title, contract });
     }
-    Object.assign(s, { started: true, announcedAt: st.announcedAt, hash: st.hash || s.hash || '', flags: st.flags || s.flags || '', seq: h.next ?? s.seq ?? null, checkedAt: Date.now() });
+    const ownerSeq = owner && owner !== contract ? (ho.next ?? (s.owner === owner ? s.ownerSeq : null) ?? null) : null;
+    Object.assign(s, { started: true, announcedAt: st.announcedAt, hash: st.hash || s.hash || '', flags: st.flags || s.flags || '', seq: h.next ?? s.seq ?? null, owner, ownerSeq, checkedAt: Date.now() });
     const save = () => fs.writeFileSync(this.upgradeFile(t), JSON.stringify(s)); // a failed save is an error (never a silent resend loop)
     save();
     const left = [];
@@ -1820,6 +1848,9 @@ class Bot {
       node: head ? { height: head.height, lagSec: Math.round((Date.now() - head.time) / 1000), kind: nodeKind(head.node) } : null,
       today: this.todayTotals(), periods: this.periodTotals(), totals: this.summary(),
       version: this.installedVersion(), watch: this.watchReport(),
+      // AB-067: is the upgrade watch working, and can it email? (names and times only, never an error text)
+      upgradeWatch: { emails: !!this.notifier.token, lastGoodCheck: this.upgradeOkAt && (this.upgradeStatus || {}).okAt ? new Date(this.upgradeStatus.okAt).toISOString() : null,
+        failing: ((this.upgradeStatus || {}).failing || []).slice(), watching: this.upgradeTargets().map(t => t.Name) },
     };
     this.lastStatus = status;
     try { fs.writeFileSync(path.join(this.dataDir, 'status.json'), JSON.stringify(status, null, 2)); } catch (e) {}
