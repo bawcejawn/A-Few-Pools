@@ -1,6 +1,6 @@
 # Baskets contract (contracts/baskets)
 
-A small Koinos contract for the Rebalance page. **Live on mainnet** at `175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch` since 2026-12-04 (v1, code `5121b684…f8cc73`). v2 (audit round 3) is built and waits for its upgrade (steps below).
+A small Koinos contract for the Rebalance page. **Live on mainnet** at `175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch` since 2026-12-04; upgraded in place to v2 (audit round 3, code `8931872a…edeb6a`) on 2026-12-06. v3 (audit 2026-12-09, code `d64a9bd2…7ade`) is built and waits for its upgrade after the re-audit (steps below).
 
 ## What it does
 
@@ -25,7 +25,7 @@ A small Koinos contract for the Rebalance page. **Live on mainnet** at `175Wqv9S
 - **Limits:** at most 100 requests can wait at the same time, and each one is listed until it is decided. Every request pays the request fee, which is never refunded, so keeping the list full costs a spammer that fee for every refused request. This only works while the fee is above 0. If it is full anyway, the page says "full, try later".
 - **Reads:** `get_sponsored` and `get_waiting` return up to 25 requests per call (`offset`, `limit`), plus `total`, so a read stays small with 100 in a list. `approve_sponsor` still reads every running Basket (up to `max_active`) to count them. The upload-day check is to measure its mana with 50 running on the local chain.
 - **Stray tokens:** tokens sent straight to the contract, not through `request_sponsor`, are stuck forever. There is no sweep, on purpose.
-- **Owner role:** the owner role moves only when the new wallet signs `accept_owner`.
+- **Owner role:** the owner role moves only when the new wallet signs `accept_owner`. From v3 (AB-052) the handover also points `fee_to` at the new owner, so payments never keep going to a wallet the old owner chose; the new owner can set another `fee_to` with `set_settings` afterwards.
 - **What the page still checks:** the contract stores any 25-byte token address. The page applies its own rules when it shows a Basket:
   - official or KoinDX-listed tokens only (AB-003);
   - the safety card for anything else.
@@ -57,13 +57,13 @@ Everything goes through `contracts/baskets/deploy.js` and the Owner page, the sa
 
 `cd contracts/baskets && npm ci && node scripts/fix-stdin.cjs && npm run build && npm test`. CI runs the same steps in the `pool-contract` job. `integration/baskets.js` runs steps 2 to 4 above on a real local chain in the `local-chain` job (including a Kondor-style re-made header and a refused tampered file), then saves, sponsors, approves, refuses, withdraws and tries a refused transfer and a refused upload.
 
-## Upgrade to v2 (audit round 3; Carl, on upgrade day; Claude gives the click-by-click steps then)
+## Upgrade (v2 done 2026-12-06; v3 next, after the re-audit; Carl, on upgrade day; Claude gives the click-by-click steps then)
 
 Before: the upgrade alert must already watch Baskets (AB-047), and the owner wallet signs only owner-page actions until this is live. The Owner page's Baskets buttons need a wallet that owns both Baskets and the pool (today the same wallet); if the Baskets owner role ever moves to another wallet, use `deploy.js send` instead of the page.
 1. Owner page: press "Announce Baskets upgrade" (opens a 24-hour window).
 2. `node deploy.js upgrade 175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch https://api.koinos.io --yes` prepares `baskets-upgrade-tx.json`: one upload of this build with all three permission flags on (AB-062), paid by the owner wallet, signed by the contract key. Nothing is sent.
 3. Owner page: press "Send prepared Baskets upgrade", choose the file, compare the fingerprint, approve in Kondor (or `node deploy.js send <signed file> https://api.koinos.io` if the page saved a signed file instead).
-4. **At once:** press "Cancel Baskets upgrade" (the old code that authorized this upload leaves the window open).
+4. Press "Cancel Baskets upgrade" anyway (v2 already closes the window by itself after one upload; pressing it is harmless).
 5. `node deploy.js confirm baskets-upgrade-tx.json https://api.koinos.io`: new fingerprint, three flags on, owner unchanged, window closed. `node deploy.js status 175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch` shows the same any time.
 6. Check that the upgrade alert email arrived.
 `integration/baskets.js` rehearses this on a real local chain in CI (v1 code upgraded in place, settings kept, window still open until cancelled, then refused), plus the v2 rules: no payer other than the owner, no upload without the contract key, one upload per announcement.
