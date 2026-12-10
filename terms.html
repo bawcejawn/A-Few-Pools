@@ -55,7 +55,7 @@
 <script src="js/app.js?v=202612100031"></script>
 <div class="doc">
 <h1>Terms of Use</h1>
-<p class="meta">Version 1.9 · Effective December 8, 2026 · Applies to the A Few Pools website and every page, dashboard and tool published with it</p>
+<p class="meta">Version 1.10 · Effective December 10, 2026 · Applies to the A Few Pools website and every page, dashboard and tool published with it</p>
 
 <div class="box">
 <p><b>The short version.</b> This website is only a window onto public smart contracts on the Koinos blockchain. It never holds your
@@ -67,7 +67,7 @@ Using decentralized finance can lose you money, sometimes all of it. You use thi
 
 <nav>
 <a href="#s1">1. Agreement</a><a href="#s2">2. What this site is</a><a href="#s3">3. What it is not</a><a href="#s4">4. Eligibility</a>
-<a href="#s5">5. Your wallet and transactions</a><a href="#s6">6. The pool contracts</a><a href="#s7">7. Operator roles and activity</a><a href="#s7a">7A. Fees</a>
+<a href="#s5">5. Your wallet and transactions</a><a href="#s6">6. The pool contracts</a><a href="#s6b">6B. Baskets</a><a href="#s6c">6C. Liquidity locks</a><a href="#s6d">6D. The first Koinos escrow</a><a href="#s7">7. Operator roles and activity</a><a href="#s7a">7A. Fees</a>
 <a href="#s8">8. Risks</a><a href="#s9">9. Acceptable use</a><a href="#s10">10. No warranty</a><a href="#s11">11. Limits on liability</a>
 <a href="#s12">12. Release and indemnity</a><a href="#s13">13. Taxes</a><a href="#s14">14. Disputes</a><a href="#s15">15. Privacy</a>
 <a href="#s16">16. Intellectual property</a><a href="#s17">17. Changes and ending access</a><a href="#s18">18. General</a>
@@ -141,6 +141,27 @@ announcement in the very next block (a few seconds), and no alert reaches users 
 and this section will be updated. Until then, the safety of every deposit depends on those two keys.</li>
 <li>Other smart contracts you reach through the Site (for example KoinDX, token contracts, bridges such as Vortex, and wallet software) are run by third parties.
 We do not control them and are not responsible for them; their own terms apply.</li>
+</ul>
+
+<h2 id="s6b">6B. Baskets and sponsored Baskets</h2>
+<ul>
+<li>The Rebalance page uses a separate Baskets contract (<code>175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch</code>). Saving your own Baskets there costs no fee; only your wallet can change them.</li>
+<li><b>Sponsored Baskets.</b> Anyone can pay to have a Basket shown on the Site for a number of weeks. The weekly price and a request fee are paid in vUSDT when you ask. <b>The request fee is never refunded.</b> The weekly payment stays in the contract until the operator decides: if the operator approves, it goes to the operator's fee wallet and the Basket is shown; if the operator refuses, or you withdraw a request that is still waiting, the weekly payment comes back to you. The operator decides each request at its own discretion and may refuse any request without giving a reason. Showing a sponsored Basket is paid placement, <b>not a recommendation</b> of its tokens.</li>
+<li><b>The operator's powers over Baskets.</b> The operator can change the weekly price, the request fee, how many sponsored Baskets are shown at once and the wallet payments go to, at any time; a change never charges more than the amount you agreed to in your own request. Every change is recorded on-chain. The operator can hand the contract to another wallet, which then has these powers. The operator can replace the contract's code: that needs both the operator's owner wallet (a public on-chain announcement) and the contract key, within 24 hours of the announcement. New code could change how the contract works, including how waiting payments can leave it.</li>
+</ul>
+
+<h2 id="s6c">6C. Liquidity locks</h2>
+<ul>
+<li>Some pairs launched on the Site require the launcher to lock their first liquidity for a time, or for good, in a separate lock contract. A lock contract has no owner and no admin: nobody, including the operator and the person who locked, can cancel or shorten a lock. A lifetime lock can <b>never</b> be withdrawn. Its code is uploaded so that it can never be replaced.</li>
+<li>A lock is only as strong as the pool contract it holds shares in. The operator can replace the pool contract's code (section 6), and new pool code could change how pool shares work. A lock does not stop a token's maker from selling other tokens they hold, and it is not a promise about any token's value.</li>
+<li><b>The first lock contract</b> (<code>14iGTHgHY9eoHBbwzABs64yuBw1aAAJD4U</code>) has a flaw: a contract running inside a transaction you sign could lock all of your shares in one pool for good. No lock was ever made in it, and the Site no longer offers it (December 9, 2026). New locks open on the Site only when a fixed lock contract is published after an outside review. Never send pool shares to a lock contract directly with the pool's share transfer: shares sent that way belong to no lock and can never leave.</li>
+</ul>
+
+<h2 id="s6d">6D. The first Koinos escrow contract</h2>
+<ul>
+<li>The Escrow swap's first contract on Koinos (<code>1JdWbd5SrK4rkmqNABubLr4q8JPbpq5vhJ</code>) has a flaw found in an outside review on December 9, 2026: anyone could freeze every deposit in it for good with one transaction. Its code can never be changed. <b>The Site stopped making new deals in it on December 9, 2026</b>; when it was checked that day, no deal had ever been made in it.</li>
+<li>If you made a deal in it by calling it directly, cancel it while you still can: the Site keeps the cancel button for it. The operator cannot move, rescue or refund tokens held in it, and is not responsible for them.</li>
+<li>A replacement escrow contract will be published on the Site only after an outside review. Until then, the Escrow swap on Koinos does not take new deals.</li>
 </ul>
 
 <h2 id="s7">7. The operator's roles and activity (please read)</h2>
@@ -229,7 +250,9 @@ If this class waiver is found unenforceable for a claim, that claim (and only th
 <li>The Site has no accounts, no sign-up, no server of its own that stores your data, no advertising, and no analytics or tracking cookies.</li>
 <li>Your browser stores a few settings on your own device (for example your connected address, your activity list, and when you agreed to these Terms). You can clear them at any time.</li>
 <li>To show data, your browser contacts third parties directly, including GitHub (which hosts the Site), Koinos nodes (such as api.koinos.io and api.koinosblocks.com),
-the KoinDX data service, and CoinGecko. They can see your IP address and the requests your browser makes, under their own privacy policies.</li>
+the KoinDX data service, CoinGecko and GeckoTerminal (price data), and public nodes of other blockchains on the pages that use them: PublicNode (publicnode.com, for Ethereum and BNB Chain), Base (base.org),
+and on the Cross-chain swap page also Arbitrum (arbitrum.io), Optimism (optimism.io), Polygon (polygon-rpc.com, polygon.technology) and Avalanche (avax.network, avax-test.network). When you choose to connect a wallet that way, your browser also contacts
+WalletConnect (phone wallets) or KOIN Vault (koinvault.app). They can see your IP address and the requests your browser makes, under their own privacy policies.</li>
 <li>Blockchain transactions are public and permanent. Your address, balances, and history are visible to everyone and cannot be deleted by us.</li>
 </ul>
 

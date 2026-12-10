@@ -9,7 +9,7 @@ const gate = fs.readFileSync(path.join(root, 'js', 'terms-gate.js'), 'utf8');
 
 test('the Terms page and the agree dialog carry the same version', () => {
   const v = (gate.match(/const VERSION = '([\d.]+)'/) || [])[1];
-  assert.strictEqual(v, '1.9'); // 1.9 (2026-12-08): cross-chain, the other chain's 0.15% goes to that chain's fee wallet in the claim. 1.8 (2026-12-06): Escrow / Cross-chain swap fee (0.15% each side, $30 cap), listing fee, network fees are yours
+  assert.strictEqual(v, '1.10'); // 1.10 (2026-12-10, AB-054): Baskets (6B), liquidity locks (6C), the first Koinos escrow (6D), every outside service in 15. 1.9 (2026-12-08): cross-chain, the other chain's 0.15% goes to that chain's fee wallet in the claim. 1.8 (2026-12-06): Escrow / Cross-chain swap fee (0.15% each side, $30 cap), listing fee, network fees are yours
   assert.match(terms, new RegExp('Version ' + v.replace('.', '\\.') + ' ·'));
 });
 test('the agree dialog no longer says the contract key can move pool tokens (v1 text)', () => {
@@ -41,4 +41,26 @@ test('7A (1.7): the fee is in the token paid with only for the six tokens, other
   assert.match(terms, /0\.1% of what the swap gives you, taken right after it in the token you receive/);
   assert.match(terms, /a swap between two other tokens has no aggregator fee/);
   assert.match(terms, /keeps fees received in UP or VHP/);
+});
+
+test('AB-054: the Terms cover Baskets and the owner\'s powers, liquidity locks, the first Koinos escrow, and every outside service', () => {
+  const sec = id => ((terms.split(new RegExp('id="' + id + '"'))[1] || '').split(/<h2\b/)[0] || '').replace(/<[^>]+>/g, ' ');
+  const b = sec('s6b'), l = sec('s6c'), e = sec('s6d');
+  assert.match(b, /175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch/);
+  assert.match(b, /request fee is never refunded/); assert.match(b, /sponsor/i); assert.match(b, /not a recommendation/);
+  assert.match(b, /replace the contract's code/); assert.match(b, /wallet payments go to/);
+  assert.match(l, /no owner and no admin/); assert.match(l, /14iGTHgHY9eoHBbwzABs64yuBw1aAAJD4U/); assert.match(l, /only as strong as the pool contract/);
+  assert.match(e, /1JdWbd5SrK4rkmqNABubLr4q8JPbpq5vhJ/); assert.match(e, /stopped making new deals/); assert.match(e, /cannot move, rescue or refund/);
+  // section 15 names every outside service a page lets the browser contact (connect-src of every page)
+  const s15 = sec('s15').toLowerCase();
+  const nameOf = host => (/githubusercontent\.com$|github\.com$/.test(host) ? 'github' : host.split('.').slice(-2)[0]);
+  const missing = [];
+  for (const f of fs.readdirSync(root).filter(x => x.endsWith('.html'))) {
+    const csp = (fs.readFileSync(path.join(root, f), 'utf8').match(/connect-src([^;"]*)/) || [])[1] || '';
+    for (const m of csp.matchAll(/(?:https|wss):\/\/([a-z0-9.-]+)/gi)) {
+      const n = nameOf(m[1].toLowerCase()), alias = { 'avax-test': 'avalanche', avax: 'avalanche', 'polygon-rpc': 'polygon' }[n] || n;
+      if (!s15.includes(alias) && !missing.includes(`${n} (${f})`)) missing.push(`${n} (${f})`);
+    }
+  }
+  assert.deepStrictEqual(missing, []);
 });
