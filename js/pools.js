@@ -1283,7 +1283,8 @@
         const wcMode = viaWC(W.address);
         toast(wcMode ? 'Check your phone wallet to review and sign.' : 'Check the Kondor popup to review and sign.', 'info', 8000);
         const signer = wcMode ? await wcSigner(W.address) : kondor.getSigner(W.address);
-        const res = await signer.sendTransaction(JSON.parse(JSON.stringify(tx)), { broadcast: true, abis: plainAbis });
+        // the wallet only signs; what it signed is checked against what was built before it is sent (AB-073)
+        const res = await AFPSignedCheck.signCheckSend({ signer, provider, tx, rcAvailable: rc, abis: plainAbis });
         id = res.transaction.id;
         if (res.receipt && res.receipt.reverted) throw new Error('The transaction reverted (the price moved past your minimum). Nothing was traded.');
       }
