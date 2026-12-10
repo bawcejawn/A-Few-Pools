@@ -20,8 +20,11 @@ test('AB-060: every job that pushes to stats retries its push after a rebase, in
   }
 });
 
-test('AB-060: the weekly dependency audit covers the Baskets and Votes contracts', () => {
-  assert.match(read('kit-watch.yml'), /for d in [^;]*contracts\/baskets[^;]*contracts\/votes/);
+test('AB-060: the weekly dependency audit covers every contract folder (found, not listed: sharelock was skipped)', () => {
+  assert.match(read('kit-watch.yml'), /for d in bot contracts\/\*\/ tests\/eth integration; do\s*\n\s*d=\$\{d%\/\}/);
+  const root = path.join(__dirname, '..', '..', 'contracts');
+  const withLock = fs.readdirSync(root).filter((d) => fs.existsSync(path.join(root, d, 'package-lock.json')));
+  for (const c of ['baskets', 'votes', 'sharelock', 'pool', 'offers']) assert.ok(withLock.includes(c), c);
 });
 
 test('AB-060: CI never uses npm install (exact lockfile versions only)', () => {

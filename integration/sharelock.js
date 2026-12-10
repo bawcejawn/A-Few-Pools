@@ -111,7 +111,9 @@ async function main() {
   await expectFail('a date in the past is refused', () => send(owner, [[L(owner).functions.lock, { from: owner.address, token_a: A, token_b: B, shares: '1', unlock_ms: '1000' }]]));
   await expectFail('more shares than owned is refused', () => send(owner, [[L(owner).functions.lock, { from: owner.address, token_a: A, token_b: B, shares: (have + 1n).toString(), unlock_ms: String(soon) }]]));
   await send(owner, [[L(owner).functions.lock, { from: owner.address, token_a: A, token_b: B, shares: dated.toString(), unlock_ms: String(soon) }]]);
-  await send(owner, [[L(owner).functions.lock, { from: owner.address, token_a: B, token_b: A, shares: forever.toString(), unlock_ms: '0' }]]);
+  // v2 (AB-065): a lifetime lock must say so on purpose
+  await expectFail('a lifetime lock without confirm_lifetime is refused', () => send(owner, [[L(owner).functions.lock, { from: owner.address, token_a: B, token_b: A, shares: forever.toString(), unlock_ms: '0' }]]), /confirm_lifetime/);
+  await send(owner, [[L(owner).functions.lock, { from: owner.address, token_a: B, token_b: A, shares: forever.toString(), unlock_ms: '0', confirm_lifetime: true }]]);
   check('the locks moved exactly those shares into the lock contract', (await sharesOf(key.address)) === dated + forever && (await sharesOf(owner.address)) === have - dated - forever);
   const l1 = (await L(owner).functions.get_lock({ id: 1 })).result || {}, l2 = (await L(owner).functions.get_lock({ id: 2 })).result || {};
   check('lock 1 is dated, lock 2 is lifetime, both owned by the locker', l1.owner === owner.address && l1.unlock_ms === String(soon) && !l1.lifetime && l2.owner === owner.address && l2.lifetime === true, { l1, l2 });

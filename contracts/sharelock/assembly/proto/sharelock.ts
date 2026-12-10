@@ -172,6 +172,11 @@ export namespace sharelock {
         writer.uint32(40);
         writer.uint64(message.unlock_ms);
       }
+
+      if (message.confirm_lifetime != false) {
+        writer.uint32(48);
+        writer.bool(message.confirm_lifetime);
+      }
     }
 
     static decode(reader: Reader, length: i32): lock_arguments {
@@ -201,6 +206,10 @@ export namespace sharelock {
             message.unlock_ms = reader.uint64();
             break;
 
+          case 6:
+            message.confirm_lifetime = reader.bool();
+            break;
+
           default:
             reader.skipType(tag & 7);
             break;
@@ -215,19 +224,22 @@ export namespace sharelock {
     token_b: Uint8Array | null;
     shares: u64;
     unlock_ms: u64;
+    confirm_lifetime: bool;
 
     constructor(
       from: Uint8Array | null = null,
       token_a: Uint8Array | null = null,
       token_b: Uint8Array | null = null,
       shares: u64 = 0,
-      unlock_ms: u64 = 0
+      unlock_ms: u64 = 0,
+      confirm_lifetime: bool = false
     ) {
       this.from = from;
       this.token_a = token_a;
       this.token_b = token_b;
       this.shares = shares;
       this.unlock_ms = unlock_ms;
+      this.confirm_lifetime = confirm_lifetime;
     }
   }
 
@@ -415,6 +427,11 @@ export namespace sharelock {
         writer.uint32(16);
         writer.uint64(message.unlock_ms);
       }
+
+      if (message.confirm_lifetime != false) {
+        writer.uint32(24);
+        writer.bool(message.confirm_lifetime);
+      }
     }
 
     static decode(reader: Reader, length: i32): extend_arguments {
@@ -432,6 +449,10 @@ export namespace sharelock {
             message.unlock_ms = reader.uint64();
             break;
 
+          case 3:
+            message.confirm_lifetime = reader.bool();
+            break;
+
           default:
             reader.skipType(tag & 7);
             break;
@@ -443,10 +464,52 @@ export namespace sharelock {
 
     id: u64;
     unlock_ms: u64;
+    confirm_lifetime: bool;
 
-    constructor(id: u64 = 0, unlock_ms: u64 = 0) {
+    constructor(
+      id: u64 = 0,
+      unlock_ms: u64 = 0,
+      confirm_lifetime: bool = false
+    ) {
       this.id = id;
       this.unlock_ms = unlock_ms;
+      this.confirm_lifetime = confirm_lifetime;
+    }
+  }
+
+  export class busy_lock {
+    static encode(message: busy_lock, writer: Writer): void {
+      const unique_name_transaction = message.transaction;
+      if (unique_name_transaction !== null) {
+        writer.uint32(10);
+        writer.bytes(unique_name_transaction);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): busy_lock {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new busy_lock();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.transaction = reader.bytes();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    transaction: Uint8Array | null;
+
+    constructor(transaction: Uint8Array | null = null) {
+      this.transaction = transaction;
     }
   }
 

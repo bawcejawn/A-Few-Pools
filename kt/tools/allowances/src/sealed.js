@@ -1,4 +1,4 @@
-// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit 8c86a5d.
+// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit 47f77f3b23ad4e793d04fa64d4d2fcecf1d950c7 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
 // Allowance checks for "sealed" contracts: templates uploaded from a NEW account with every authorizes_* switch on,
 // so the account's key can no longer act for the contract. One thing survives sealing: a token allowance the
 // account's key gave BEFORE the upload. Tokens check the allowance, not the contract's authorize(), so that spender
@@ -82,9 +82,9 @@ export async function assertNoAllowances(provider, contract, tokens, { network =
  * address's history shows an approve for, and `extraTokens`. Returns { rows: [{ token: { address, symbol, decimals }, spender, value, unlimited }],
  * complete } (complete is false when part of it could not be checked).
  */
-export async function checkAccountAllowances(provider, address, { network = 'test', extraTokens = [], untilTransaction } = {}) {
+export async function checkAccountAllowances(provider, address, { network = 'test', extraTokens = [], untilTransaction, limits } = {}) {
   const knownTokens = known(network);
-  const r = await checkWallet(provider, address, { knownTokens, extraTokens, untilTransaction });
+  const r = await checkWallet(provider, address, { knownTokens, extraTokens, untilTransaction, limits });
   // A token whose history shows an approve by this address, but which can not list allowances: one may exist.
   const unreadable = r.unsupported.filter((t) => (r.history.tokens ?? []).includes(t.address));
   const complete = r.failed.length === 0 && r.incomplete.length === 0 && unreadable.length === 0 && r.history.available !== false && r.history.complete !== false && !r.skipped;

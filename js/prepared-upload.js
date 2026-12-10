@@ -149,7 +149,7 @@
   async function basketsSetupOps(Contract, abi, contract, bytecodeB64, init) {
     const c = new Contract({ id: contract, abi: JSON.parse(JSON.stringify(abi)) });
     return JSON.parse(JSON.stringify([
-      { upload_contract: { contract_id: contract, bytecode: String(bytecodeB64), abi: JSON.stringify(abi), authorizes_call_contract: true, authorizes_upload_contract: true } },
+      { upload_contract: { contract_id: contract, bytecode: String(bytecodeB64), abi: JSON.stringify(abi), authorizes_call_contract: true, authorizes_transaction_application: true, authorizes_upload_contract: true } },
       (await c.functions.initialize(init, { onlyOperation: true })).operation,
     ]));
   }
