@@ -66,6 +66,8 @@ function resilient(provider, tries = 4) {
 function makeChain(rpcUrls, verifyUrls = []) {
   const provider = resilient(new Provider(rpcUrls));
   const verifiers = verifyUrls.map(u => resilient(new Provider([u]), 2));
+  // AB-079: the first node in the list only, never failing over (the fee-conversion minimum comes from it)
+  const primary = rpcUrls.length > 1 ? resilient(new Provider([rpcUrls[0]]), 2) : provider;
   const poolC = (c, prov = provider) => new Contract({ id: c, abi: POOL_ABI, provider: prov });
   const periphery = new Contract({ id: ADDR.PERIPHERY, abi: globalThis.PERIPHERY_ABI, provider });
   const tokenC = id => new Contract({ id: contractAddr(id), abi: globalThis.TOKEN_ABI, provider });
@@ -118,6 +120,13 @@ function makeChain(rpcUrls, verifyUrls = []) {
     get node() { return provider.rpcNodes[provider.currentNodeId]; },
     // token0 / token1 raw reserves (BigInt)
     async reserves(pair) { return reservesVia(provider, pair); },
+    // AB-079: reserves and token0 read from the primary node only (no failover), for a minimum that a fallback
+    // node can't set
+    async primaryPool(pair) {
+      const r = await reservesVia(primary, pair);
+      const token0 = isOwn(pair) ? r.tokenA : utils.encodeBase58(new Uint8Array((await read(pair, 0x7d5b5ed7, primary))[1]));
+      return { a: r.a, b: r.b, token0 };
+    },
     async token0(pair) {
       if (isOwn(pair)) return (await reservesVia(provider, pair)).tokenA;
       const d = await read(pair, 0x7d5b5ed7); return utils.encodeBase58(new Uint8Array(d[1]));

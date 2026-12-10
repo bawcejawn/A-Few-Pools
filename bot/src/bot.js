@@ -1570,7 +1570,7 @@ class Bot {
       if (keep.has(token)) continue; // a kept token is never sold (moved to `kept` by the next scan)
       const have = await this.chain.balance(token, this.address);
       const amt = owed < have ? owed : have;
-      const route = amt > 0n ? await this.aggRoute(token, amt) : null;
+      let route = amt > 0n ? await this.aggRoute(token, amt) : null;
       // no price right now (API down, no route, or the wallet no longer holds it): value unknown, so it just waits;
       // only an amount actually priced under the minimum counts toward the one-day drop
       if (!route) {
@@ -1579,6 +1579,11 @@ class Bot {
         this.logEvery('agg-noroute:' + token, 3600e3, `aggregator fee: no route to KOIN for ${symOf(token)} right now; it waits`); continue;
       }
       delete a.unpriced[token];
+      // AB-079: the minimum must not come from a fallback node alone: re-price the route on the primary node,
+      // or, if it can't answer, go ahead only when a second node agrees with the reserves used
+      const sure = await this.aggPrimaryRoute(route, amt);
+      if (!sure) { this.logEvery('agg-primary:' + token, 3600e3, `aggregator fee: ${symOf(token)} waits: its price could not be confirmed on the main node or a second node`); continue; }
+      route = sure;
       const out = route.plan.amountOut;
       if (out < floor) {
         a.small[token] = a.small[token] || Date.now();
@@ -1633,6 +1638,25 @@ class Bot {
       const t1 = await trySend([it]);
       if (!t1.refused) done([it], t1);
       else { a.parked[it.token] = Date.now() + 30 * 60e3; this.saveAgg(); this.log(`aggregator fee conversion refused (nothing moved), retry in 30 min: ${it.token} ${t1.refused.slice(0, 200)}`); }
+    }
+  }
+  // AB-079: the route's pools read again on the primary node only (no failover) and priced from those reserves;
+  // if the primary node can't answer, the route stands only when another node returns the same reserves
+  async aggPrimaryRoute(route, amt) {
+    if (!this.chain.primaryPool) return null;
+    try {
+      const hops = [];
+      for (const h of route.hops) {
+        const r = await this.chain.primaryPool(h.pool);
+        const fwd = r.token0 === (h.from === 'koin' ? ADDR.KOIN : h.from === 'vhp' ? ADDR.VHP : h.from);
+        hops.push({ ...h, rin: fwd ? r.a : r.b, rout: fwd ? r.b : r.a, fwd });
+      }
+      const plan = this.planSegments(hops, amt);
+      return plan && plan.amountOut > 0n ? { plan, hops } : null;
+    } catch (e) {
+      const pools = route.hops.map(h => h.pool), reals = route.hops.map(h => h.fwd ? { a: h.rin, b: h.rout } : { a: h.rout, b: h.rin });
+      let v; try { v = await this.chain.verify(pools, reals, 2); } catch (e2) { return null; }
+      return v && v.ok && v.sources >= 2 ? route : null;
     }
   }
   // best route from `token` to KOIN on live reserves: candidate paths from the API numbers, the top few re-priced

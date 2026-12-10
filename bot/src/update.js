@@ -69,6 +69,42 @@ async function notOlder(installed, commit, get = download) {
   throw new Error(`REFUSED: commit ${commit} is older than the installed ${installed} (GitHub says "${String((j && (j.status || j.message)) || 'no answer').slice(0, 80)}"). Going back to older code is refused unless you add --downgrade at the end. Nothing was installed.`);
 }
 
+// AB-079: the oldest version this updater will ever install, even with --downgrade or with no installed.json
+// (an older updater has fewer checks, and it would run the next update). Move it forward only in a reviewed PR.
+const FLOOR_COMMIT = 'c89c4d13c08ab082c2d798865eb8ad6b90646860';
+
+// AB-079: which versions may be installed. Newer than (or the same as) the installed one, or with --downgrade any
+// version; and never older than FLOOR_COMMIT, whatever the flags or records say. Throws to refuse; returns the
+// lines to print.
+async function checkVersion(installed, commit, downgrade, get = download) {
+  const say = [];
+  if (!isCommit(installed)) say.push('No record of the installed version (data/installed.json missing or unreadable), so checking it is not older than the oldest version this updater allows.');
+  if (downgrade) say.push('--downgrade given: not checking that this is newer than what is installed.');
+  else if (isCommit(installed) && await notOlder(installed, commit, get) === 'ahead') say.push('GitHub confirms it is newer than the installed version.');
+  if (commit !== FLOOR_COMMIT) {
+    let j;
+    try { j = JSON.parse((await get(`https://api.github.com/repos/${REPO}/compare/${FLOOR_COMMIT}...${commit}`, 5, { accept: 'application/vnd.github+json' })).toString('utf8')); }
+    catch (e) { throw new Error(`could not ask GitHub whether commit ${commit} is newer than the oldest allowed version (${e.message}). Nothing was installed. Try again in a few minutes.`); }
+    if (!(j && (j.status === 'ahead' || j.status === 'identical'))) throw new Error(`REFUSED: commit ${commit} is older than ${FLOOR_COMMIT}, the oldest version this updater installs (GitHub says "${String((j && (j.status || j.message)) || 'no answer').slice(0, 80)}"). --downgrade can't go below it. Nothing was installed.`);
+  }
+  return say;
+}
+
+// AB-079: files the new release no longer has. Everything under bot/src (only release code lives there) plus every
+// file the previous update installed (data/installed.json "files"), minus what the new release installs, never
+// anything KEEP protects and never a path outside the bot folder or the three outside files.
+function staleFiles(installRoot, files, prevFiles = []) {
+  const now = new Set(files.map(([r]) => r.toLowerCase())), out = new Set(); // Windows names ignore case
+  const ok = r => typeof r === 'string' && !r.includes('..') && !path.isAbsolute(r) && !r.includes('\\') && (r.startsWith('bot/') || OUTSIDE.includes(r)) && !KEEP.test(r) && !now.has(r.toLowerCase());
+  const walk = rel => {
+    let list; try { list = fs.readdirSync(path.join(installRoot, ...rel.split('/')), { withFileTypes: true }); } catch (e) { return; }
+    for (const e of list) { const r = rel + '/' + e.name; if (e.isDirectory()) walk(r); else if (e.isFile() && ok(r)) out.add(r); }
+  };
+  walk('bot/src');
+  for (const r of Array.isArray(prevFiles) ? prevFiles : []) if (ok(r) && fs.existsSync(path.join(installRoot, ...r.split('/')))) out.add(r);
+  return [...out].sort();
+}
+
 // every file to install: [relative path in the repo, absolute destination]
 function plan(srcRoot, installRoot) {
   const out = [];
@@ -119,12 +155,11 @@ async function main(argv) {
   const where = await onMain(commit);
   console.log(`GitHub confirms the commit is on main (${where === 'identical' ? 'the newest commit' : 'an earlier commit'}).`);
 
-  let installed = null;
-  try { installed = JSON.parse(fs.readFileSync(path.join(botDir, 'data', 'installed.json'), 'utf8')).commit; } catch (e) {}
-  if (!isCommit(installed)) console.log('No record of the installed version (data/installed.json missing or unreadable), so not checking that this is newer.');
-  if (flag === '--downgrade') console.log('--downgrade given: not checking that this is newer than what is installed.');
-  else if (await notOlder(installed, commit) === 'ahead') console.log('GitHub confirms it is newer than the installed version.');
+  let installed = null, prevFiles = [];
+  try { const j = JSON.parse(fs.readFileSync(path.join(botDir, 'data', 'installed.json'), 'utf8')); installed = j.commit; prevFiles = j.files || []; } catch (e) {}
+  for (const line of await checkVersion(installed, commit, flag === '--downgrade')) console.log(line);
 
+  let installedFiles = [];
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'afp-update-'));
   try {
     const zf = path.join(tmp, 'release.zip');
@@ -138,16 +173,19 @@ async function main(argv) {
     const files = plan(top[0], installRoot);
     if (!files.some(([r]) => r === 'bot/src/bot.js')) throw new Error('the download has no bot/src/bot.js; nothing was installed');
     for (const [r, dest] of files) { fs.mkdirSync(path.dirname(dest), { recursive: true }); fs.copyFileSync(path.join(top[0], ...r.split('/')), dest); }
-    console.log(`Installed ${files.length} files. Your bot.key, config.json, data and backups were not touched.`);
+    const gone = staleFiles(installRoot, files, prevFiles);
+    for (const r of gone) fs.rmSync(path.join(installRoot, ...r.split('/')), { force: true });
+    installedFiles = files.map(([r]) => r);
+    console.log(`Installed ${files.length} files${gone.length ? ` and removed ${gone.length} the new version no longer has (${gone.join(', ').slice(0, 300)})` : ''}. Your bot.key, config.json, data and backups were not touched.`);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 
   console.log('Installing the exact package versions (no install scripts) ...');
   const [cmd, args] = npmCiCommand();
   execFileSync(cmd, args, { cwd: botDir, stdio: 'inherit' });
   fs.mkdirSync(path.join(botDir, 'data'), { recursive: true });
-  fs.writeFileSync(path.join(botDir, 'data', 'installed.json'), JSON.stringify({ commit, sha256: got, at: new Date().toISOString() }, null, 2));
+  fs.writeFileSync(path.join(botDir, 'data', 'installed.json'), JSON.stringify({ commit, sha256: got, at: new Date().toISOString(), files: installedFiles }, null, 2));
   console.log(`Done. Installed commit ${commit}. Start the bot again with start-bot.bat`);
 }
 
 if (require.main === module) main(process.argv.slice(2)).catch(e => { console.log('Update failed: ' + e.message); process.exitCode = 1; });
-module.exports = { npmCiCommand, verify, plan, isCommit, isSha256, sha256, onMain, notOlder, KEEP, OUTSIDE };
+module.exports = { npmCiCommand, verify, plan, checkVersion, staleFiles, FLOOR_COMMIT, isCommit, isSha256, sha256, onMain, notOlder, KEEP, OUTSIDE };
