@@ -167,7 +167,7 @@ test('the Owner page opens a Roadmap item with set_rule mode 0, owner checked on
   assert.match(f, /get_settings\(\)\)\.result \|\| \{\}\)\.owner !== W\.address\) throw/);
   assert.match(f, /op\(vc, 'set_rule', \{ item, mode: 0 \}\)/);
   assert.ok(f.indexOf('await review(') < f.indexOf("'set_rule'"));
-  assert.match(idx, /<div id="vtOpen" hidden>[\s\S]*id="vtItem"[\s\S]*id="vtOpenBtn"/);
+  assert.match(idx, /<div id="vtOpen" class="ownCard" hidden>[\s\S]*id="vtItem"[\s\S]*id="vtOpenBtn"/);
   assert.match(js, /\$\('vtOpen'\)\.hidden = !CFG\.votes;/);
 });
 
