@@ -71,7 +71,8 @@
     ['escrow.html', 'Escrow swap', 'Trade Koinos tokens with anyone, safely, in one step', I.trade],
     ['cross-chain.html', 'Cross-chain swap', 'Swap KOIN for coins on other chains, with no bridge', I.trade],
     ['swap-box.html', 'Swap box for your site', 'Put a KOIN swap box on your own website', I.trade],
-    ['https://bawcejawn.github.io/Koinos-Tools/', 'More Koinos tools', 'Token holders, wallet history, KoinCity stakes, this week on Koinos', I.search],
+    ['holders.html', 'Holders', 'Who holds each token', I.people],
+    ['https://bawcejawn.github.io/Koinos-Tools/', 'More Koinos tools', 'Wallet history, KoinCity stakes, this week on Koinos', I.search],
     ['terms.html', 'Terms', 'Terms of use and risks', I.doc],
     // shown only while the owner wallet is connected (html[data-owner], set by js/site-nav.js)
     ['owner.html', 'Owner', 'Your owner tools: fees, pools, Baskets requests', I.doc, 1],

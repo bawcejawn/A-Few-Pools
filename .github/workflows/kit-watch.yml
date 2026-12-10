@@ -49,7 +49,7 @@ jobs:
             echo
             echo "### Scheduled jobs: last result of each"
             echo
-            for w in "Opportunity alerts" "Market history" "Pool stats and pair scout" "CI"; do
+            for w in "Opportunity alerts" "Market history" "Pool stats and pair scout" "Token holders" "CI"; do
               R=$(gh run list --workflow "$w" --limit 1 --json conclusion,createdAt --jq '.[0] | "\(.conclusion // "running") (\(.createdAt))"' 2>/dev/null)
               echo "- $w: ${R:-unknown}"
             done
