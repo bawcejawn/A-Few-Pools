@@ -20,8 +20,10 @@
     ['escrow.html', 'Escrow swap', 'Trade Koinos tokens with anyone, safely, in one step'],
     ['cross-chain.html', 'Cross-chain swap', 'Swap KOIN for coins on other chains, with no bridge'],
     ['swap-box.html', 'Swap box for your site', 'Put a KOIN swap box on your own website'],
-    // KoinCity stakes, Holders, Explorer and This week moved there (Carl 2026-12-07); js/to-manaworks.js holds its address
-    ['https://bawcejawn.github.io/Koinos-Tools/', 'More Koinos tools', 'Token holders, wallet history, KoinCity stakes, this week on Koinos'],
+    // Holders came back here (Carl 2026-12-09: "it was excellent"): verified tokens first, then any token by address
+    ['holders.html', 'Holders', 'Who holds each token'],
+    // KoinCity stakes, Explorer and This week moved there (Carl 2026-12-07); js/to-manaworks.js holds its address
+    ['https://bawcejawn.github.io/Koinos-Tools/', 'More Koinos tools', 'Wallet history, KoinCity stakes, this week on Koinos'],
     ['terms.html', 'Terms', 'Terms of use and risks'],
   ];
   // the home page's views count as their own pages (see js/views.js)

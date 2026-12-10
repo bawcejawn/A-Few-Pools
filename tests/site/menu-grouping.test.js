@@ -20,7 +20,7 @@ test('top bar: only the money pages; everything else is in More', () => {
   // Carl (2026-12-09): Baskets sits right next to Rebalance; Best route moved into More (first item)
   assert.deepStrictEqual(bar, ['index.html', 'rebalance.html', 'baskets.html', 'dust.html', 'vhp.html']);
   // KoinCity stakes, Holders, Explorer and This week moved to Koinos Tools (2026-12-07): one link there instead
-  assert.deepStrictEqual(more, ['route.html', 'bot.html', 'tokens.html', 'learn.html', 'roadmap.html', 'launch.html', 'escrow.html', 'cross-chain.html', 'swap-box.html', 'https://bawcejawn.github.io/Koinos-Tools/', 'terms.html']);
+  assert.deepStrictEqual(more, ['route.html', 'bot.html', 'tokens.html', 'learn.html', 'roadmap.html', 'launch.html', 'escrow.html', 'cross-chain.html', 'swap-box.html', 'holders.html', 'https://bawcejawn.github.io/Koinos-Tools/', 'terms.html']);
   for (const f of [...bar, ...more].filter(f => f.endsWith('.html'))) assert.ok(fs.existsSync(path.join(ROOT, f)), f + ' exists');
   assert.match(src('js/site-nav.js'), />More<svg/, 'the dropdown is labelled More');
 });
