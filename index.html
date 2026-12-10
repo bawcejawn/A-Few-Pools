@@ -51,6 +51,9 @@
 .inrow{display:flex;gap:8px}
 .inrow input{flex:1;font:inherit;font-size:18px;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:#0f1115;color:var(--ink);min-height:46px;width:100%}
 .inrow select{font:inherit;font-size:15px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:#0f1115;color:var(--ink);min-height:46px}
+#launch .field>input,#launch .field>select,#launch .field>textarea{font:inherit;font-size:16px;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:#0f1115;color:var(--ink);min-height:46px;width:100%;box-sizing:border-box}
+#launch textarea{resize:vertical}
+.lnReqView td:first-child{color:var(--mute);white-space:nowrap;padding-right:12px}.lnReqView td{vertical-align:top;overflow-wrap:anywhere}
 .inrow input:focus-visible,.inrow select:focus-visible{outline:2px solid var(--acc)}
 .hint{font-size:13.5px;color:var(--mute);display:flex;justify-content:space-between;gap:8px}
 .hint button{background:none;border:0;color:var(--acc);font:inherit;font-size:13.5px;cursor:pointer;padding:0}
@@ -520,8 +523,23 @@ input[type=range]{width:100%;accent-color:var(--up)}
     <div class="field"><label for="lnToken">Your token's contract address</label><input id="lnToken" autocomplete="off" spellcheck="false" placeholder="1..."></div>
     <button class="btn wide" id="lnCheck" type="button">Check the token</button>
     <p class="status" id="lnNote" aria-live="polite">Paste your token's address and press Check.</p>
+    <div id="lnReqView" class="lnReqView" hidden>
+      <h3 class="sub">Pair request</h3>
+      <p class="status small">Sent by the person who shared this link. Their words are shown as plain text; nothing here has been checked except the token check above.</p>
+      <div class="scroll"><table><tbody id="lnReqRows"></tbody></table></div>
+    </div>
     <div id="lnRequest" hidden>
-      <div class="field"><label for="lnLink">Send this link to A Few Pools</label><div class="inrow"><input id="lnLink" readonly><button class="btn" id="lnCopy" type="button">Copy</button></div></div>
+      <h3 class="sub">Request this pair</h3>
+      <p class="status small">New pairs are opened by A Few Pools after a look at your request. Fill in what you plan, make your request link and send it to us. Nothing is sent from your wallet.</p>
+      <div class="inrow"><div class="field"><label for="lnRqBase" id="lnRqBaseLbl">Base amount you plan to add</label><input id="lnRqBase" inputmode="decimal" autocomplete="off"></div><div class="field"><label for="lnRqTok" id="lnRqTokLbl">Token amount you plan to add</label><input id="lnRqTok" inputmode="decimal" autocomplete="off"></div></div>
+      <p class="status" id="lnRqRule"></p>
+      <div class="field"><label for="lnRqLock">Lock for your first liquidity</label><select id="lnRqLock"></select></div>
+      <div class="field"><label for="lnRqName">Project name</label><input id="lnRqName" maxlength="60" autocomplete="off"></div>
+      <div class="field"><label for="lnRqSite">Website (optional, starts with https://)</label><input id="lnRqSite" maxlength="120" autocomplete="off" spellcheck="false" placeholder="https://"></div>
+      <div class="field"><label for="lnRqContact">How we can reach you (Telegram, X, Discord or email)</label><input id="lnRqContact" maxlength="80" autocomplete="off"></div>
+      <div class="field"><label for="lnRqNote">Anything else we should know (optional)</label><textarea id="lnRqNote" maxlength="400" rows="3"></textarea></div>
+      <button class="btn wide primary" id="lnRqMake" type="button">Make my request</button>
+      <div class="field" id="lnLinkBox" hidden><label for="lnLink">Send this link to A Few Pools</label><div class="inrow"><input id="lnLink" readonly><button class="btn" id="lnCopy" type="button">Copy</button></div><a class="btn wide" id="lnMail" hidden rel="noopener">Email my request to A Few Pools</a></div>
     </div>
     <div id="lnCreate" hidden><button class="btn wide primary" id="lnCreateBtn" type="button">Owner: create this pool (empty)</button></div>
     <div id="lnDeposit" hidden>
@@ -718,8 +736,8 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/baskets.js?v=202612042304"></script>
 <script src="js/roadmap-votes.js?v=202612051800"></script>
 <script src="js/dust.js?v=202612042216"></script>
-<script src="js/launch-rules.js?v=202612060607"></script>
-<script src="js/launch.js?v=202612091844"></script>
+<script src="js/launch-rules.js?v=202612092310"></script>
+<script src="js/launch.js?v=202612092310"></script>
 <script src="js/official-tokens.js?v=202612081951"></script>
 <script src="js/eth-abi.js?v=202611301800"></script>
 <script src="js/eth-swap.js?v=202612052030"></script>
