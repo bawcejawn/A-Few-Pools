@@ -24,8 +24,24 @@ const LAUNCH = require('./launch-rules');
 // the live pool and Baskets contracts (js/pools-config.js CFG.contract and CFG.baskets; a test checks they match).
 // Used only by the read-only upgrade watch when config.json has no pool address (AB-047)
 const LIVE_POOL = '17JXKTCKbhAemkUnU7414frEXBj2X6DebR', LIVE_BASKETS = '175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch';
+// AB-067: the live Roadmap votes contract (upgradable) and the liquidity lock (sealed) are watched too
+const LIVE_VOTES = '13MaPxYJYkmbjthL9X9JCmXfjS5Gi1yr24', LIVE_SHARELOCK = '14iGTHgHY9eoHBbwzABs64yuBw1aAAJD4U';
 const KNOWN_CODE = Object.freeze(['ad3776a10baeca82b244292daef4217fc09071e1faa920838f1d979c9ea223dc']);
 const CODE_RECHECK_MS = 30 * 60e3, CODE_SCAN_MAX = 120;
+// AB-068: with the Bot Guard OFF, a live loop may only pass through these tokens, and only while each runs exactly this
+// code (read on chain again right before signing). Any other token's code runs inside the bot's signed transaction,
+// and the bot's account has no authority contract: new code uploaded by that token's admin could move the bot's funds.
+// Read from api.koinos.io and api.koinosblocks.com on 2026-12-10 (both agree). KOIN is the system token.
+const SYSTEM_TOKENS = new Set(['koin', 'vhp', ADDR.KOIN, ADDR.VHP]);
+const GUARD_OFF_CODE = Object.freeze({
+  '17t977jJZ7DYKPQsjqtStbpvmde1DditXW': 'ad3776a10baeca82b244292daef4217fc09071e1faa920838f1d979c9ea223dc', // UP
+  [VETH]: '51a5dd3628dd1e6f37a361f9e3bb7b2c4d0aa1d588c59922c282c63bd6dc73e7',
+  [VUSDT]: 'e7015d50bdf5cf1efc1e515084c55d9d1b2d888080b55e8480afea156375657b',
+  [VUSDC]: '525de7bfde894132d20859c6ab0dbf8b6f5c9823f8f627f7624b710dce6fd14d',
+});
+// AB-070: the bot adds its fees/earned KOIN to a pool only while the pool's price is within this % of its own
+// time-weighted average since the previous check
+const REINVEST_PRICE_BAND_PCT = 3;
 const SYMS = { [VETH]: 'vETH', [VUSDT]: 'vUSDT', [VUSDC]: 'vUSDC', '17t977jJZ7DYKPQsjqtStbpvmde1DditXW': 'UP', [RLE]: 'RLE', koin: 'KOIN', vhp: 'VHP' };
 // names learned from the KoinDX token list / pairs API (only plain short symbols are kept: they go into the log)
 const LEARNED = new Map();
@@ -264,6 +280,34 @@ class Bot {
     return false;
   }
 
+  // a failed read throws (state kept); "off" is believed only after two answers in a row, so one odd node answer
+  // never switches the bot to plain approvals while the Guard is really on
+  async guardRecheck() {
+    const g = await this.chain.guardActive(this.address, { strict: true });
+    if (g === this.guardOn) { this.guardOffSeen = 0; return; }
+    if (!g && (this.guardOffSeen = (this.guardOffSeen || 0) + 1) < 2) return;
+    this.guardOffSeen = 0;
+    this.log(g ? 'Bot Guard is now ON: listed tokens can be looped again.' : 'Bot Guard is now OFF: loops, fee claims and adds only use pinned tokens until it is back on.');
+    this.guardOn = g; this.cycles = null;
+  }
+  // AB-068: may a live loop pass through this token while the Bot Guard is off? Only KOIN and the pinned core tokens.
+  guardOffToken(id) { return SYSTEM_TOKENS.has(id) || Object.prototype.hasOwnProperty.call(GUARD_OFF_CODE, id); }
+  // the same rule for a pool the bot claims fees from or adds liquidity to (the pool runs both tokens' transfer code
+  // inside the bot's signed transaction): Guard on, or both tokens pinned and running their pinned code now
+  async guardOffPoolOk(p) {
+    if (!this.live || this.guardOn) return true;
+    for (const t of [p.tokenA, p.tokenB]) if (!this.guardOffToken(t) || !(await this.guardOffCodeNow(t))) {
+      this.logEvery('guard-off-pool:' + p.tokenA + '/' + p.tokenB, 3600e3, `${symOf(p.tokenA)}/${symOf(p.tokenB)} pool: fees are not claimed or added while the Bot Guard is off (${symOf(t)} is not a pinned token, or its code changed or could not be read just now)`);
+      return false;
+    }
+    return true;
+  }
+  // ...and does it run exactly its pinned code, read on chain right now? Any error: no.
+  async guardOffCodeNow(id) {
+    if (SYSTEM_TOKENS.has(id)) return true;
+    if (!Object.prototype.hasOwnProperty.call(GUARD_OFF_CODE, id) || !this.chain || typeof this.chain.codeHash !== 'function') return false;
+    try { return (await this.chain.codeHash(id)) === GUARD_OFF_CODE[id]; } catch (e) { return false; }
+  }
   // does this token run exactly code we checked (KNOWN_CODE), read from the chain right now? Any error: no.
   async codeOkNow(id) {
     if ((this.cfg.loops || {}).codeTokens === false || !this.chain || typeof this.chain.codeHash !== 'function') return false;
@@ -344,6 +388,27 @@ class Bot {
     }
     if (broken.length) this.logEvery('peg-broken', 3600e3, `peg check: ${broken.join(', ')} is outside the ${(band * 100).toFixed(2)}% band on KoinDX; those loops must end in the token they start from`);
     return m;
+  }
+  // AB-069: the 1:1 band read ON CHAIN right now: each token's KOIN price from its deepest KoinDX KOIN pool (picked
+  // from the scan, reserves read from the chain), never from the API numbers. null = could not read (no trade).
+  async pegOnChain(a, b) {
+    const isKoin = t => t === 'koin' || t === ADDR.KOIN;
+    const priceOf = async t => {
+      const p = ((this.scan && this.scan.koindx) || []).filter(q => (q.t0 === t && isKoin(q.t1)) || (q.t1 === t && isKoin(q.t0))).sort((x, y) => (y.usd || 0) - (x.usd || 0))[0];
+      if (!p) return null;
+      // KOIN, vUSDT and vUSDC all have 8 decimals (read on chain 2026-12-10): raw reserves compare directly, and the
+      // API's decimals are never trusted. The pool must really be this coin and KOIN (token0 read on chain).
+      const [r, t0] = await Promise.all([this.chain.reserves(p.id), this.chain.token0(p.id)]);
+      if (t0 !== t && t0 !== ADDR.KOIN) return null;
+      const tRes = t0 === t ? r.a : r.b, kRes = t0 === t ? r.b : r.a;
+      if (!(tRes > 0n) || !(kRes > 0n)) return null;
+      return Number(kRes) / Number(tRes);
+    };
+    try {
+      const [pa, pb] = await Promise.all([priceOf(a), priceOf(b)]);
+      if (!(pa > 0) || !(pb > 0)) return null;
+      return Math.max(pa, pb) / Math.min(pa, pb) - 1;
+    } catch (e) { return null; }
   }
   static pegHolds(equiv, l) { return !l.end || l.end === l.start || (equiv && equiv.has(l.start) && equiv.get(l.start) === equiv.get(l.end)); }
   // a token amount's worth in KOIN (raw units), from the price book; 0 if unknown
@@ -608,7 +673,10 @@ class Bot {
     const unlistedOk = this.unlistedAllowed();
     const codeOk = this.scan.codeOk || new Set();
     const known = id => listed.has(id) || ownTokens.has(id) || (c.allowTokens || []).includes(id) || codeOk.has(id);
-    const allow = id => unlistedOk || known(id);
+    // AB-068: live with the Guard off, only KOIN and the pinned core tokens (their code is re-read before signing)
+    const guardOff = this.live && !this.guardOn;
+    if (guardOff) this.logEvery('guard-off-loops', 3600e3, 'Bot Guard is OFF: loops only go through KOIN, VHP, UP, vETH, vUSDT and vUSDC (each code checked right before signing). Run install-guard.bat to allow the other listed tokens (the bot notices within 10 minutes).');
+    const allow = id => (guardOff ? this.guardOffToken(id) : unlistedOk || known(id));
     if (!this.cycles) {
       // fast: loops within 0.5% of paying by the (slightly stale) API numbers; slow: only ones that pay now
       const found = LoopCore.findLoops([...koindx, ...own], this.loopStarts(), { equiv: this.scan.peg || new Map(), maxHops: c.maxHops ?? 5, revisit: c.revisitTokens !== false, minEdge: fast ? (c.nearEdge ?? 0.995) : (c.minCandidateEdge ?? 1.0001), minUsd: c.minPoolUsd, allowToken: allow });
@@ -796,6 +864,30 @@ class Bot {
         byCode.delete(t); if (this.codeSeen) this.codeSeen.delete(t);
         this.cycles = null;
         this.log(`loop skipped: ${symOf(t)}'s code changed or could not be read just now; it stays out of loops until it matches again`);
+        return null;
+      }
+    }
+    // AB-068: Guard off (live): every token on the path is KOIN or a pinned core token running its pinned code NOW
+    if (this.live && !this.guardOn) {
+      for (const t of new Set(pathIds)) {
+        if (!(await this.guardOffCodeNow(t))) {
+          this.cycles = null;
+          this.logEvery('guard-off-skip:' + t, 3600e3, `loop skipped: the Bot Guard is off and ${symOf(t)} is not on its list, or its code changed or could not be read just now`);
+          return null;
+        }
+      }
+    }
+    // AB-069: a loop that starts in one stablecoin and ends in the other relies on the 1:1 rule: check it on chain now
+    // (the scan's band came from the KoinDX API, up to loops.scanEverySec old). Outside the band or unreadable: no trade.
+    if (l.end && l.end !== l.start) {
+      const band = Number(c.pegBandPct ?? this.cfg.loops.pegBandPct ?? PEG_BAND_PCT) / 100;
+      const gap = await this.pegOnChain(l.start, l.end);
+      if (gap == null || !Number.isFinite(band) || gap > band) {
+        // drop the pair from this scan's 1:1 groups, so the next pass doesn't pick the same loop again and stall every
+        // other loop (a new scan puts it back once the API band holds; this check then runs again)
+        if (this.scan && this.scan.peg instanceof Map) { this.scan.peg.delete(l.start); this.scan.peg.delete(l.end); }
+        this.cycles = null;
+        this.logEvery('peg-chain:' + l.start + l.end, 3600e3, `loop skipped: ${symOf(l.start)} and ${symOf(l.end)} are ${gap == null ? 'not readable on chain just now' : (gap * 100).toFixed(2) + '% apart on chain'} (the 1:1 band is ${(band * 100).toFixed(2)}%)`);
         return null;
       }
     }
@@ -1033,6 +1125,8 @@ class Bot {
     setInterval(() => this.tick(), this.cfg.pollMs);
     setInterval(() => { this.log('summary', this.summary()); this.writeSummary(); }, 3600e3);
     if (this.live) setInterval(() => this.lowBalanceCheck().catch(() => {}), 600e3);
+    // AB-068: the Guard can be installed (or removed) while the bot runs: read it again every 10 minutes
+    if (this.live) setInterval(() => this.guardRecheck().catch(() => {}), 600e3);
     setInterval(() => this.dailyCheck().catch(e => this.log('daily summary failed: ' + e.message)), 60e3);
     if (this.live) setInterval(async () => {
       if (await this.isPaused()) return;
@@ -1102,7 +1196,12 @@ class Bot {
     const pk = p => p.tokenA + '/' + p.tokenB;
     this.feeParked = this.feeParked || {};
     const ownPairs = await this.ownPairs();
-    const readFees = async () => (await this.chain.ownFees(op.contract, ownPairs)).filter(p => (p.feesA > 0n || p.feesB > 0n) && !(this.feeParked[pk(p)] > Date.now()));
+    // AB-068: with the Guard off, only pools whose two tokens are pinned and run their pinned code now (read each time)
+    const readFees = async () => {
+      const out = [];
+      for (const p of (await this.chain.ownFees(op.contract, ownPairs)).filter(p => (p.feesA > 0n || p.feesB > 0n) && !(this.feeParked[pk(p)] > Date.now()))) if (await this.guardOffPoolOk(p)) out.push(p);
+      return out;
+    };
     let pools = await readFees();
     if (!pools.length) return null;
     let usd = pools.reduce((a, p) => a + usdOf(p.tokenA, p.feesA) + usdOf(p.tokenB, p.feesB), 0);
@@ -1174,12 +1273,17 @@ class Bot {
   // an upload in its history, and a new code hash or permission flags. Each change emails the owner once; a change
   // back to code seen before is a new change and emails again (AB-047: keyed by old -> new and the time it was seen).
   // The very first check of each contract emails "upgrade watch is on" with its current hash, so the owner sees it works.
-  upgradeFile(t) { return path.join(this.dataDir, t && t.kind === 'baskets' ? 'upgrade-watch-baskets.json' : 'upgrade-watch.json'); }
-  // what is watched: the pool (config, else the live pool) and the live Baskets contract. Read-only, so a default
-  // address can't move money; the watch is never silently off because config.json lacks an address (AB-047)
+  upgradeFile(t) { return path.join(this.dataDir, t && t.file ? t.file : t && t.kind !== 'pool' ? `upgrade-watch-${t.kind}.json` : 'upgrade-watch.json'); }
+  // what is watched: the pool (config, else the live pool), the live pool as well when config names another one
+  // (AB-067), and the live Baskets, Roadmap votes and liquidity lock contracts. Read-only, so a default address can't
+  // move money; the watch is never off because config.json lacks an address or names another pool (AB-047, AB-067)
   upgradeTargets() {
-    return [{ kind: 'pool', name: 'pool', Name: 'Pool', contract: (this.cfg.ownPools || {}).contract || LIVE_POOL },
-      { kind: 'baskets', name: 'Baskets', Name: 'Baskets', contract: LIVE_BASKETS }];
+    const own = (this.cfg.ownPools || {}).contract || LIVE_POOL;
+    return [{ kind: 'pool', name: 'pool', Name: 'Pool', contract: own },
+      ...(own !== LIVE_POOL ? [{ kind: 'pool', name: 'live pool', Name: 'Live pool', contract: LIVE_POOL, file: 'upgrade-watch-live-pool.json' }] : []),
+      { kind: 'baskets', name: 'Baskets', Name: 'Baskets', contract: LIVE_BASKETS },
+      { kind: 'votes', name: 'Roadmap votes', Name: 'Roadmap votes', contract: LIVE_VOTES },
+      { kind: 'sharelock', name: 'liquidity lock', Name: 'Liquidity lock', contract: LIVE_SHARELOCK }];
   }
   // one timed run: never two at once; a watch that can't check (or can't email) for an hour says so by email
   async upgradeTick() {
@@ -1188,18 +1292,28 @@ class Bot {
     if (this.upgradeOkAt == null) this.upgradeOkAt = Date.now();
     try {
       const errs = [];
-      for (const t of this.upgradeTargets()) { try { await this.upgradeWatch(t); } catch (e) { errs.push(`${t.Name}: ${e.message}`); } }
-      if (errs.length) throw new Error(errs.join('\n'));
+      // AB-067: the watch can't be switched off (it only reads); a config that tries says so in the log every day
+      if ((this.cfg.upgradeWatch || {}).enabled === false) this.logEvery('upgrade-off-ignored', 24 * 3600e3, 'upgradeWatch.enabled is false in config.json: ignored, the upgrade watch always runs (it only reads)');
+      // AB-067: no way to email = the watch is blind; say so loudly every hour (the live bot refuses to start without one)
+      if (!this.notifier.token && this.notifier instanceof Notifier) this.logEvery('upgrade-no-channel', 3600e3, 'WARNING: no GitHub token in config.json: upgrade ALERTS CANNOT BE EMAILED. Add github.token (see SETUP).');
+      const failed = [];
+      for (const t of this.upgradeTargets()) { try { await this.upgradeWatch(t); } catch (e) { errs.push(`${t.Name}: ${e.message}`); failed.push(t); } }
+      this.upgradeStatus = { okAt: failed.length ? (this.upgradeStatus || {}).okAt || null : Date.now(), failing: failed.map(t => t.Name) };
+      if (errs.length) { const err = new Error(errs.join('\n')); err.failed = failed; throw err; }
       this.upgradeOkAt = Date.now();
     } catch (e) {
       this.logEvery('upgrade-watch', 3600e3, 'upgrade watch check failed (will retry): ' + e.message);
-      if (Date.now() - this.upgradeOkAt > 3600e3) { const which = /^Pool:/m.test(e.message) || !/Baskets:/.test(e.message) ? 'Pool' : 'Baskets'; await this.notifier.send('alert', 'upgrade-watch-broken', which + ' upgrade watch is NOT working', `The bot could not check the ${which === 'Pool' ? 'pool' : 'Baskets'} contract for upgrades, or could not email you about one, for over an hour. The error itself is only in the bot window and bot.log (never in this email: alert emails can become public, and a node error can carry the node's address or key). Check the bot window and its internet connection.`, 6 * 3600e3).catch(() => {}); }
+      if (Date.now() - this.upgradeOkAt > 3600e3) {
+        const names = (e.failed && e.failed.length ? e.failed : this.upgradeTargets().slice(0, 1)).map(t => t.Name);
+        const which = names[0], list = names.join(', ');
+        await this.notifier.send('alert', 'upgrade-watch-broken', which + ' upgrade watch is NOT working', `The bot could not check ${names.length > 1 ? 'these contracts: ' + list + ',' : 'the ' + which + ' contract'} for upgrades, or could not email you about one, for over an hour. The error itself is only in the bot window and bot.log (never in this email: alert emails can become public, and a node error can carry the node's address or key). Check the bot window and its internet connection.`, 6 * 3600e3).catch(() => {});
+      }
     } finally { this.upgradeBusy = false; }
   }
   async upgradeWatch(t = this.upgradeTargets()[0]) {
     const c = this.cfg.upgradeWatch || {};
     const { contract, name: n, Name: N } = t;
-    if (c.enabled === false || !this.chain.upgradeState) return;
+    if (!this.chain.upgradeState) return;
     if (t.kind === 'pool' && !(this.cfg.ownPools || {}).contract) this.logEvery('upgrade-nocontract', 24 * 3600e3, `ownPools.contract is empty in config.json: the upgrade watch checks the live pool ${contract}`);
     let s = null; try { s = JSON.parse(fs.readFileSync(this.upgradeFile(t), 'utf8')); } catch (e) {}
     if (!s || typeof s !== 'object' || s.contract !== contract) s = { contract };
@@ -1216,9 +1330,9 @@ class Bot {
       if (st.announcedAt !== s.announcedAt) {
         if (st.announcedAt !== '0') alerts.push({ key: 'ann:' + st.announcedAt, title: `ALERT: ${n} upgrade ANNOUNCED`,
           body: `An upgrade of ${n} contract \`${contract}\` was announced at ${when(st.announcedAt)}. New code can be uploaded from ${when(st.allowedFrom)} until ${when(st.allowedUntil)}.\n\n**If you did not do this, cancel it now** in the Owner panel (${panel}) and keep the contract key offline.` });
-        else alerts.push({ key: 'cancel:' + s.announcedAt, title: t.kind === 'baskets' ? 'Baskets upgrade window closed' : 'Pool upgrade announcement cancelled',
-          body: t.kind === 'baskets' ? `The upgrade window of Baskets contract \`${contract}\` (announced ${when(s.announcedAt)}) is now closed: cancelled, used by an upload, or the owner role moved. Any upload shows as a code change.`
-            : `The upgrade announcement of pool contract \`${contract}\` (made ${when(s.announcedAt)}) is now cancelled.` });
+        else alerts.push({ key: 'cancel:' + s.announcedAt, title: t.kind !== 'pool' ? `${N} upgrade window closed` : `${N} upgrade announcement cancelled`,
+          body: t.kind !== 'pool' ? `The upgrade window of ${n} contract \`${contract}\` (announced ${when(s.announcedAt)}) is now closed: cancelled, used by an upload, or the owner role moved. Any upload shows as a code change.`
+            : `The upgrade announcement of ${n} contract \`${contract}\` (made ${when(s.announcedAt)}) is now cancelled.` });
       }
       // keyed by old -> new and the time: a change back to code seen before (A -> B -> A -> B) emails every time (AB-047)
       if (st.hash && s.hash && st.hash !== s.hash) alerts.push({ key: `hash:${s.hash}>${st.hash}@${Date.now()}`, title: `ALERT: ${n} contract CODE CHANGED`,
@@ -1228,20 +1342,46 @@ class Bot {
     }
     // events in the contract's history since the last check
     const h = await this.chain.upgradeEvents(contract, s.seq ?? null);
+    // AB-067: and in its OWNER's history. The owner pays every upload, so an upload (and the announce before it) is
+    // listed there even when the contract's own history has nothing (old pool code names nobody in its upgrade
+    // events): upload B, drain, upload A again between two checks still emails. A new owner starts at their history's end.
+    let ho = { events: [], next: null }, hOld = { events: [] }, owner = null;
+    const ownerAlerts = []; let ownerHistMissing = false;
+    if (this.chain.getOwner && t.kind !== 'sharelock') {
+      owner = await this.chain.getOwner(contract, t.kind);
+      if (owner && owner !== contract) {
+        const fresh = s.owner !== owner || s.ownerSeq == null;
+        ho = await this.chain.upgradeEvents(owner, fresh ? null : s.ownerSeq, undefined, { contract });
+        // an owner always has history: no answer for where it ends counts as a failed check (never a silent skip)
+        if (fresh && ho.next == null) ownerHistMissing = true; // failed check, thrown after the alerts are saved and sent
+      }
+      // a handover is itself an alert, and the OLD owner's history is read up to now in the same check, so an
+      // announce + upload paid by the old owner (or the handover event, which names the old owner) is never skipped
+      if (s.owner && owner !== s.owner) {
+        ownerAlerts.push({ key: `owner:${s.owner}>${owner}@${Date.now()}`, title: `ALERT: ${n} contract OWNER CHANGED`,
+          body: `The owner of ${n} contract \`${contract}\` changed.\n\nBefore: \`${s.owner}\`\nNow: \`${owner}\`\n\n**If you did not do this, stop using the ${n} and check it now.**` });
+        if (s.ownerSeq != null && s.owner !== contract) hOld = await this.chain.upgradeEvents(s.owner, s.ownerSeq, undefined, { contract });
+      }
+    }
     s.seen = Array.isArray(s.seen) ? s.seen.slice(-50) : [];
-    for (const e of h.events) {
+    alerts.push(...ownerAlerts);
+    for (const e of [...h.events, ...hOld.events, ...ho.events]) {
       const key = `ev:${e.tx}:${e.name}`;
       if (s.seen.includes(key)) continue;
       s.seen.push(key);
       const a = e.args || {};
       if (e.name === 'upload_contract') alerts.push({ key, title: `ALERT: new code UPLOADED to the ${n} contract`, body: `Transaction ${e.tx} uploaded new code to ${n} contract \`${contract}\`.\n\n**If you did not do this, stop using the ${n} and check it now.**` });
+      // a handover proposed or accepted (pool.owner_event; Baskets and Votes settings events that name a new or
+      // proposed owner): the next owner could pay for an upload whose history the watch has not read yet
+      else if (e.name === 'pool.owner_event' || (/^(baskets|votes)\.settings_event$/.test(e.name) && ((a.pending_owner && a.pending_owner !== owner) || (a.owner && s.owner && a.owner !== s.owner)))) alerts.push({ key, title: `ALERT: ${n} contract owner handover`, body: `Transaction ${e.tx} proposed or completed a new owner for ${n} contract \`${contract}\` (owner ${a.owner || '?'}${a.pending_owner || a.pending ? ', proposed ' + (a.pending_owner || a.pending) : ''}).\n\n**If you did not do this, check it now.**` });
+      else if (/settings_event$/.test(e.name)) continue;
       else if (e.name === 'pool.upgrade_delay_event') alerts.push({ key, title: 'Pool upgrade delay switched ON', body: `The 48-hour upgrade delay of pool contract \`${contract}\` is now on (transaction ${e.tx}).` });
       // Baskets: an upgrade event with announced_at 0 closes the window (cancel, an upload used it up, or a handover)
-      else if (a.cancelled || (e.name === 'baskets.upgrade_event' && !Number(a.announced_at || 0))) {
+      else if (a.cancelled || (/^(baskets|votes)\.upgrade_event$/.test(e.name) && !Number(a.announced_at || 0))) {
         // the same cancel seen in get_upgrade this check already has its email (one cancel = one email). The
         // contract's cancel event carries no announced_at (always 0), so it is keyed by its transaction.
         if (alerts.some(x => String(x.key).startsWith('cancel:'))) continue;
-        alerts.push({ key, title: t.kind === 'baskets' ? 'Baskets upgrade window closed (on chain)' : 'Pool upgrade announcement cancelled (on chain)', body: t.kind === 'baskets' ? `Transaction ${e.tx} closed the upgrade window of Baskets contract \`${contract}\`.` : `Transaction ${e.tx} cancelled the upgrade announcement of pool contract \`${contract}\`.` });
+        alerts.push({ key, title: t.kind !== 'pool' ? `${N} upgrade window closed (on chain)` : `${N} upgrade announcement cancelled (on chain)`, body: t.kind !== 'pool' ? `Transaction ${e.tx} closed the upgrade window of ${n} contract \`${contract}\`.` : `Transaction ${e.tx} cancelled the upgrade announcement of ${n} contract \`${contract}\`.` });
       } else alerts.push({ key: a.announced_at ? 'ann:' + String(a.announced_at) : key, title: `ALERT: ${n} upgrade ANNOUNCED (on chain)`, body: `Transaction ${e.tx} announced an upgrade of ${n} contract \`${contract}\` at ${when(a.announced_at)}; upload allowed ${when(a.allowed_from || a.announced_at)} to ${when(a.allowed_until)}.\n\n**If you did not do this, cancel it now** in the Owner panel (${panel}).` });
     }
     // every alert waits in `pending` (saved) until its email is really sent, so a GitHub hiccup never loses one;
@@ -1253,7 +1393,8 @@ class Bot {
       this.log(`UPGRADE WATCH: ${al.title}`);
       this.record({ kind: 'upgrade-watch', title: al.title, contract });
     }
-    Object.assign(s, { started: true, announcedAt: st.announcedAt, hash: st.hash || s.hash || '', flags: st.flags || s.flags || '', seq: h.next ?? s.seq ?? null, checkedAt: Date.now() });
+    const ownerSeq = owner && owner !== contract ? (ho.next ?? (s.owner === owner ? s.ownerSeq : null) ?? null) : null;
+    Object.assign(s, { started: true, announcedAt: st.announcedAt, hash: st.hash || s.hash || '', flags: st.flags || s.flags || '', seq: h.next ?? s.seq ?? null, owner, ownerSeq, checkedAt: Date.now() });
     const save = () => fs.writeFileSync(this.upgradeFile(t), JSON.stringify(s)); // a failed save is an error (never a silent resend loop)
     save();
     const left = [];
@@ -1266,6 +1407,7 @@ class Bot {
     save();
     if (left.length) throw new Error(`${left.length} upgrade alert email(s) not sent yet; retrying every check`);
     if (!st.hash) throw new Error(`could not read the ${n} contract code hash from any node`);
+    if (ownerHistMissing) throw new Error(`could not read the ${n} contract owner's history`);
     return alerts.length;
   }
 
@@ -1726,6 +1868,29 @@ class Bot {
   // - vETH/vUSDT, vETH/vUSDC: both sides come from fees.
   // - KOIN pools: the fee token is matched with earned KOIN. Unmatched leftovers wait for the next claim.
   // minKoin: skip an add worth less than this (in KOIN, valued with your own KOIN pools; unvalued = skipped)
+  // AB-070: is this pool's price now close to its own average price since the last reading (the pool's time-weighted
+  // oracle, at least 5 minutes and at most a day back)? One swap that moves the price can't move that average much, so
+  // the bot never adds liquidity at a price someone just pushed. No usable earlier reading (first run, too short, too
+  // old, unreadable): this reading is kept for next time, and the answer is no (fail closed).
+  async priceNearAverage(contract, p, maxPct = REINVEST_PRICE_BAND_PCT) {
+    const key = contract + ':' + p.tokenA + '/' + p.tokenB;
+    this.oracleSnaps = this.oracleSnaps || {};
+    let now; try { now = await this.chain.poolOracle(contract, p.tokenA, p.tokenB); } catch (e) { return false; }
+    if (!now || !(now.time > 0) || typeof now.cum !== 'bigint') return false;
+    const prev = this.oracleSnaps[key];
+    const dt = prev ? now.time - prev.time : 0;
+    if (prev && dt > 0 && dt < 300) return false; // too short to mean anything: keep the older reading, try later
+    this.oracleSnaps[key] = now;
+    // the window may be as long as two reinvest intervals (at least a day), so a long fees.reinvestEveryMin still adds
+    const maxDt = Math.max(86400, 2 * 60 * Number((this.cfg.fees || {}).reinvestEveryMin ?? 60) || 86400);
+    if (!prev || dt <= 0 || dt > maxDt) return false;
+    const avg = Number(((now.cum - prev.cum) & ((1n << 128n) - 1n)) / BigInt(dt)) / 2 ** 64; // token_a's price in token_b
+    const spot = Number(p.reserveB) / Number(p.reserveA);
+    const ok = avg > 0 && spot > 0 && Math.abs(spot / avg - 1) * 100 <= maxPct;
+    if (!ok) this.logEvery('reinvest-skew:' + key, 3600e3, `reinvest skipped for ${symOf(p.tokenA)}/${symOf(p.tokenB)}: its price now is ${avg > 0 ? ((spot / avg - 1) * 100).toFixed(1) + '% off' : 'far from'} its average since the last check`);
+    return ok;
+  }
+
   async compound(op, pools, minKoin = 0n) {
     if (await this.isPaused()) return;
     // KOIN value of an amount of a token, from your own KOIN/token pool (null when there is none)
@@ -1739,6 +1904,8 @@ class Bot {
     const sharesTo = f.liquidityWallet || undefined;
     for (const p of pools) {
       if (p.totalShares === 0n || p.reserveA === 0n || p.reserveB === 0n) continue;
+      if (!(await this.guardOffPoolOk(p))) continue; // AB-068: Guard off, a token that is not pinned or changed code
+      if (!(await this.priceNearAverage(op.contract, p))) continue; // AB-070: never add at a price one swap just pushed
       const koinSide = p.tokenA === ADDR.KOIN ? 'a' : p.tokenB === ADDR.KOIN ? 'b' : null;
       let a, b;
       if (!koinSide) {
@@ -1820,6 +1987,9 @@ class Bot {
       node: head ? { height: head.height, lagSec: Math.round((Date.now() - head.time) / 1000), kind: nodeKind(head.node) } : null,
       today: this.todayTotals(), periods: this.periodTotals(), totals: this.summary(),
       version: this.installedVersion(), watch: this.watchReport(),
+      // AB-067: is the upgrade watch working, and can it email? (names and times only, never an error text)
+      upgradeWatch: { emails: !!this.notifier.token, lastGoodCheck: this.upgradeOkAt && (this.upgradeStatus || {}).okAt ? new Date(this.upgradeStatus.okAt).toISOString() : null,
+        failing: ((this.upgradeStatus || {}).failing || []).slice(), watching: this.upgradeTargets().map(t => t.Name) },
     };
     this.lastStatus = status;
     try { fs.writeFileSync(path.join(this.dataDir, 'status.json'), JSON.stringify(status, null, 2)); } catch (e) {}

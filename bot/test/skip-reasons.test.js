@@ -93,6 +93,7 @@ function loopBot(vethHeld) {
   const bot = new Bot(cfg({ vhp: { enabled: false }, loops: { enabled: true, starts: ['koin'], alsoStart: [VETH], minProfitKoin: 0.001, keepProfitPct: 50, minPoolUsd: 1, scanEverySec: 60, everyBlock: true } }),
     { chain: c, dataDir: tmp(), notifier, signer: fakeSigner });
   bot.scan = { koindx: pairs, listed: new Set([VETH, X, 'koin', ADDR.KOIN]) };
+  bot.guardOffToken = () => true; bot.guardOffCodeNow = async () => true; // not a Bot Guard test (AB-068 has its own)
   bot.lastLoopScan = Date.now();
   return bot;
 }
