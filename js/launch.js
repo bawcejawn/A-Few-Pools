@@ -77,7 +77,7 @@
       const isOwner = !!(wallet && owner && wallet === owner);
       return { step: 'request', create: !!(ok && isOwner), form: !(isOwner && viewingRequest) };
     }
-    return { step: state === 'empty' ? 'deposit' : 'live', create: false, form: false };
+    return { step: state === 'empty' ? 'deposit' : state === 'dust' ? 'dust' : 'live', create: false, form: false };
   }
   const lockFromParam = v => (v === 'life' ? Infinity : v === '' || v == null ? null : Number(v));
   const lockParam = d => (d === Infinity ? 'life' : String(d));
@@ -127,9 +127,17 @@
     return { calls, shares };
   }
   // what the page says about the pool: none (ask the owner), empty (first deposit), live (add on the Pools page)
+  // 'dust' (AB-071): someone put a speck into the empty pool from outside the site (below 1 whole base token) to skip the
+  // launch minimum and lock, or to block the launch. The Pools page keeps refusing non-owner deposits to it, and the
+  // Launch page asks the launcher to tell the owner. (A contract rule for the first deposit is queued for the next
+  // pool version.)
+  // info is get_pool({ token_a: base, token_b: token }): reserve_a is the base side (every base has 8 decimals); less
+  // than 1 whole base token is dust (the launch minimum is far above it)
+  const LAUNCH_DUST_BASE = 100000000n;
   function poolState(info) {
     if (!info || !info.exists) return 'none';
-    return BigInt(info.total_shares || 0) === 0n && BigInt(info.reserve_a || 0) === 0n && BigInt(info.reserve_b || 0) === 0n ? 'empty' : 'live';
+    if (BigInt(info.total_shares || 0) === 0n && BigInt(info.reserve_a || 0) === 0n && BigInt(info.reserve_b || 0) === 0n) return 'empty';
+    return BigInt(info.reserve_a || 0) < LAUNCH_DUST_BASE ? 'dust' : 'live';
   }
   const core = { withTax, parseLink, requestLink, parseRequest, requestUrl, lockFromParam, lockParam, requestMail, launchStep, REQ_MAX, koinWorth, lockChoices, unlockMs, firstShares, planDeposit, poolState, DAY, RETIRED_SHARELOCKS, openShareLock };
   if (typeof module !== 'undefined' && module.exports) { module.exports = core; return; }
@@ -150,7 +158,9 @@
     const off = officialIds().includes(t.id), S2 = window.AFPSafety;
     if (off) return null;
     if (!S2 || !S2.blockReason) return 'The token safety check did not load. Reload the page.';
-    return S2.blockReason({ sym: t.sym, id: t.id, official: false, listed: false }, official().map(o => ({ sym: o.sym, id: o.id })));
+    // a copy of a token already launched here is refused too, not only a copy of an official token (AB-075)
+    const launched = Object.values((A() && A().T) || {}).filter(k => k && isAddr(k.id) && k.id !== t.id && !officialIds().includes(k.id)).map(k => ({ sym: String(k.sym).split('·')[0], id: k.id }));
+    return S2.blockReason({ sym: t.sym, id: t.id, official: false, listed: false }, [...official().map(o => ({ sym: o.sym, id: o.id })), ...launched]);
   };
   const lockName = d => (d === Infinity ? 'Lifetime (never unlocks)' : d === 0 ? 'No lock' : d + ' days');
   function say(html, bad) { const n = $('lnNote'); n.innerHTML = html; n.classList.toggle('bad', !!bad); }
@@ -189,6 +199,8 @@
     } else if (st.step === 'deposit') {
       lines.push('The pool exists and is empty: your first deposit sets its price.');
       $('lnDeposit').hidden = false; paintDeposit();
+    } else if (st.step === 'dust') {
+      lines.push('Someone put a tiny amount into this pool from outside the site, so it can not be launched the normal way. Nothing was sent. The site can not undo that: until a first-deposit rule is added to the pool contract (planned for its next version), this pair can not be launched here and the pool stays closed to other deposits on the site. Tell the A Few Pools owner.');
     } else {
       lines.push('This pool already has liquidity. Add to it on the <a href="./#trade">Pools page</a>.');
     }
