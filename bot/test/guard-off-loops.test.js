@@ -58,3 +58,50 @@ test('paper mode is not limited (nothing is signed)', async () => {
   bot.live = false;
   assert.ok(await bot.loopReady(loop(X), known, { keepProfitPct: 50 }));
 });
+
+test('Guard off: fee claims and liquidity adds only touch pools whose two tokens are pinned and run their pinned code now', async () => {
+  const { bot, reads } = mk();
+  const KOIN = '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK';
+  assert.strictEqual(await bot.guardOffPoolOk({ tokenA: KOIN, tokenB: VUSDT }), true);
+  assert.deepStrictEqual(reads, [VUSDT]);
+  assert.strictEqual(await bot.guardOffPoolOk({ tokenA: KOIN, tokenB: X }), false);
+  assert.strictEqual(await mk({ code: async () => 'ee'.repeat(32) }).bot.guardOffPoolOk({ tokenA: KOIN, tokenB: VUSDT }), false);
+  const on = mk({ guardOn: true });
+  assert.strictEqual(await on.bot.guardOffPoolOk({ tokenA: KOIN, tokenB: X }), true, 'Guard on: as before');
+  assert.deepStrictEqual(on.reads, []);
+});
+
+test('Guard off: feeCheck leaves an unpinned pool unclaimed; compound skips it', async () => {
+  const { bot } = mk();
+  const KOIN = '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', C = '17JXKTCKbhAemkUnU7414frEXBj2X6DebR';
+  const claimed = [];
+  Object.assign(bot.chain, {
+    async ownFees() { return [{ tokenA: KOIN, tokenB: X, feesA: 10n * E8, feesB: 10n * E8, reserveA: 100n * E8, reserveB: 100n * E8, totalShares: 100n * E8 }]; },
+    async feeSettings() { return { fee_to: BOT, collector: BOT }; },
+    async claimOp(c, a, b) { claimed.push(b); return {}; },
+  });
+  bot.cfg.ownPools = { contract: C, pairs: [] }; bot.cfg.fees = { claimUsd: 0 };
+  bot.ownPairs = async () => [[KOIN, X]];
+  bot.sign = async () => { throw new Error('must not sign'); };
+  bot.isPaused = async () => false;
+  await bot.feeCheck(() => 1).catch(e => { if (/must not sign/.test(e.message)) throw e; });
+  assert.deepStrictEqual(claimed, []);
+  await bot.compound({ contract: C }, await bot.chain.ownFees());
+});
+
+test('the Guard is read again on a timer: installing it opens listed tokens, removing it closes them', async () => {
+  const { bot } = mk();
+  let g = true; bot.chain.guardActive = async () => g;
+  await bot.guardRecheck();
+  assert.strictEqual(bot.guardOn, true);
+  g = false; await bot.guardRecheck();
+  assert.strictEqual(bot.guardOn, false);
+  assert.strictEqual(await bot.loopReady(loop(X), known, { keepProfitPct: 50 }), null);
+});
+
+test('VHP, a system token like KOIN, may be on a Guard-off loop path without a code read', async () => {
+  const { bot, reads } = mk();
+  assert.ok(bot.guardOffToken('vhp') && bot.guardOffToken('12Y5vW6gk8GceH53YfRkRre2Rrcsgw7Naq'));
+  assert.ok(await bot.loopReady(loop('vhp'), known, { keepProfitPct: 50 }));
+  assert.deepStrictEqual(reads, []);
+});

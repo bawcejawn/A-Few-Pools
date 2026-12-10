@@ -30,6 +30,7 @@ const CODE_RECHECK_MS = 30 * 60e3, CODE_SCAN_MAX = 120;
 // code (read on chain again right before signing). Any other token's code runs inside the bot's signed transaction,
 // and the bot's account has no authority contract: new code uploaded by that token's admin could move the bot's funds.
 // Read from api.koinos.io and api.koinosblocks.com on 2026-12-10 (both agree). KOIN is the system token.
+const SYSTEM_TOKENS = new Set(['koin', 'vhp', ADDR.KOIN, ADDR.VHP]);
 const GUARD_OFF_CODE = Object.freeze({
   '17t977jJZ7DYKPQsjqtStbpvmde1DditXW': 'ad3776a10baeca82b244292daef4217fc09071e1faa920838f1d979c9ea223dc', // UP
   [VETH]: '51a5dd3628dd1e6f37a361f9e3bb7b2c4d0aa1d588c59922c282c63bd6dc73e7',
@@ -274,11 +275,27 @@ class Bot {
     return false;
   }
 
+  async guardRecheck() {
+    const g = await this.chain.guardActive(this.address);
+    if (g === this.guardOn) return;
+    this.log(g ? 'Bot Guard is now ON: listed tokens can be looped again.' : 'Bot Guard is now OFF: loops, fee claims and adds only use pinned tokens until it is back on.');
+    this.guardOn = g; this.cycles = null;
+  }
   // AB-068: may a live loop pass through this token while the Bot Guard is off? Only KOIN and the pinned core tokens.
-  guardOffToken(id) { return id === 'koin' || id === ADDR.KOIN || Object.prototype.hasOwnProperty.call(GUARD_OFF_CODE, id); }
+  guardOffToken(id) { return SYSTEM_TOKENS.has(id) || Object.prototype.hasOwnProperty.call(GUARD_OFF_CODE, id); }
+  // the same rule for a pool the bot claims fees from or adds liquidity to (the pool runs both tokens' transfer code
+  // inside the bot's signed transaction): Guard on, or both tokens pinned and running their pinned code now
+  async guardOffPoolOk(p) {
+    if (!this.live || this.guardOn) return true;
+    for (const t of [p.tokenA, p.tokenB]) if (!this.guardOffToken(t) || !(await this.guardOffCodeNow(t))) {
+      this.logEvery('guard-off-pool:' + p.tokenA + '/' + p.tokenB, 3600e3, `${symOf(p.tokenA)}/${symOf(p.tokenB)} pool: fees are not claimed or added while the Bot Guard is off (${symOf(t)} is not a pinned token, or its code changed or could not be read just now)`);
+      return false;
+    }
+    return true;
+  }
   // ...and does it run exactly its pinned code, read on chain right now? Any error: no.
   async guardOffCodeNow(id) {
-    if (id === 'koin' || id === ADDR.KOIN) return true;
+    if (SYSTEM_TOKENS.has(id)) return true;
     if (!Object.prototype.hasOwnProperty.call(GUARD_OFF_CODE, id) || !this.chain || typeof this.chain.codeHash !== 'function') return false;
     try { return (await this.chain.codeHash(id)) === GUARD_OFF_CODE[id]; } catch (e) { return false; }
   }
@@ -628,7 +645,7 @@ class Bot {
     const known = id => listed.has(id) || ownTokens.has(id) || (c.allowTokens || []).includes(id) || codeOk.has(id);
     // AB-068: live with the Guard off, only KOIN and the pinned core tokens (their code is re-read before signing)
     const guardOff = this.live && !this.guardOn;
-    if (guardOff) this.logEvery('guard-off-loops', 3600e3, 'Bot Guard is OFF: loops only go through KOIN, UP, vETH, vUSDT and vUSDC (each code checked right before signing). Run install-guard.bat to allow the other listed tokens.');
+    if (guardOff) this.logEvery('guard-off-loops', 3600e3, 'Bot Guard is OFF: loops only go through KOIN, VHP, UP, vETH, vUSDT and vUSDC (each code checked right before signing). Run install-guard.bat to allow the other listed tokens (the bot notices within 10 minutes).');
     const allow = id => (guardOff ? this.guardOffToken(id) : unlistedOk || known(id));
     if (!this.cycles) {
       // fast: loops within 0.5% of paying by the (slightly stale) API numbers; slow: only ones that pay now
@@ -825,7 +842,7 @@ class Bot {
       for (const t of new Set(pathIds)) {
         if (!(await this.guardOffCodeNow(t))) {
           this.cycles = null;
-          this.logEvery('guard-off-skip:' + t, 3600e3, `loop skipped: the Bot Guard is off and ${symOf(t)} is not a pinned token running its pinned code right now`);
+          this.logEvery('guard-off-skip:' + t, 3600e3, `loop skipped: the Bot Guard is off and ${symOf(t)} is not on its list, or its code changed or could not be read just now`);
           return null;
         }
       }
@@ -1064,6 +1081,8 @@ class Bot {
     setInterval(() => this.tick(), this.cfg.pollMs);
     setInterval(() => { this.log('summary', this.summary()); this.writeSummary(); }, 3600e3);
     if (this.live) setInterval(() => this.lowBalanceCheck().catch(() => {}), 600e3);
+    // AB-068: the Guard can be installed (or removed) while the bot runs: read it again every 10 minutes
+    if (this.live) setInterval(() => this.guardRecheck().catch(() => {}), 600e3);
     setInterval(() => this.dailyCheck().catch(e => this.log('daily summary failed: ' + e.message)), 60e3);
     if (this.live) setInterval(async () => {
       if (await this.isPaused()) return;
@@ -1133,7 +1152,12 @@ class Bot {
     const pk = p => p.tokenA + '/' + p.tokenB;
     this.feeParked = this.feeParked || {};
     const ownPairs = await this.ownPairs();
-    const readFees = async () => (await this.chain.ownFees(op.contract, ownPairs)).filter(p => (p.feesA > 0n || p.feesB > 0n) && !(this.feeParked[pk(p)] > Date.now()));
+    // AB-068: with the Guard off, only pools whose two tokens are pinned and run their pinned code now (read each time)
+    const readFees = async () => {
+      const out = [];
+      for (const p of (await this.chain.ownFees(op.contract, ownPairs)).filter(p => (p.feesA > 0n || p.feesB > 0n) && !(this.feeParked[pk(p)] > Date.now()))) if (await this.guardOffPoolOk(p)) out.push(p);
+      return out;
+    };
     let pools = await readFees();
     if (!pools.length) return null;
     let usd = pools.reduce((a, p) => a + usdOf(p.tokenA, p.feesA) + usdOf(p.tokenB, p.feesB), 0);
@@ -1770,6 +1794,7 @@ class Bot {
     const sharesTo = f.liquidityWallet || undefined;
     for (const p of pools) {
       if (p.totalShares === 0n || p.reserveA === 0n || p.reserveB === 0n) continue;
+      if (!(await this.guardOffPoolOk(p))) continue; // AB-068: Guard off, a token that is not pinned or changed code
       const koinSide = p.tokenA === ADDR.KOIN ? 'a' : p.tokenB === ADDR.KOIN ? 'b' : null;
       let a, b;
       if (!koinSide) {
