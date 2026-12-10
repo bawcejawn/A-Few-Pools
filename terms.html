@@ -67,7 +67,7 @@ Using decentralized finance can lose you money, sometimes all of it. You use thi
 
 <nav>
 <a href="#s1">1. Agreement</a><a href="#s2">2. What this site is</a><a href="#s3">3. What it is not</a><a href="#s4">4. Eligibility</a>
-<a href="#s5">5. Your wallet and transactions</a><a href="#s6">6. The pool contracts</a><a href="#s7">7. Operator roles and activity</a><a href="#s7a">7A. Fees</a>
+<a href="#s5">5. Your wallet and transactions</a><a href="#s6">6. The pool contracts</a><a href="#s6a">6A. Launched pairs and locks</a><a href="#s7">7. Operator roles and activity</a><a href="#s7a">7A. Fees</a>
 <a href="#s8">8. Risks</a><a href="#s9">9. Acceptable use</a><a href="#s10">10. No warranty</a><a href="#s11">11. Limits on liability</a>
 <a href="#s12">12. Release and indemnity</a><a href="#s13">13. Taxes</a><a href="#s14">14. Disputes</a><a href="#s15">15. Privacy</a>
 <a href="#s16">16. Intellectual property</a><a href="#s17">17. Changes and ending access</a><a href="#s18">18. General</a>
@@ -141,6 +141,16 @@ announcement in the very next block (a few seconds), and no alert reaches users 
 and this section will be updated. Until then, the safety of every deposit depends on those two keys.</li>
 <li>Other smart contracts you reach through the Site (for example KoinDX, token contracts, bridges such as Vortex, and wallet software) are run by third parties.
 We do not control them and are not responsible for them; their own terms apply.</li>
+</ul>
+
+<h2 id="s6a">6A. Launched pairs and liquidity locks</h2>
+<ul>
+<li><b>What a launched pair is.</b> The Site's "Launch a pair" page lets a token's maker ("launcher") ask for a pool that pairs their token with KOIN or a token on the Site's official list. Only the operator can create a pool, and it may refuse or delay any request, without giving a reason. The operator may also create any pool on its own.</li>
+<li><b>The token check is not an endorsement.</b> The Site accepts a launched token only if it passes an automated check of its on-chain code and settings (for example, that it was made with a specific public token template and its code is locked), or if the operator has added it to a "Verified by A Few Pools" list after reviewing its code. "Verified" means only that the operator looked at that exact code. It is <b>not</b> an endorsement of the token, its maker, its value or its project, and it is not investment advice. Launched tokens can lose all their value. A token's maker can still hold most of its supply and sell it. A token with a tax takes that tax on every buy and sell, as its own code says.</li>
+<li><b>First liquidity and minimums.</b> The launcher's first deposit sets the pool's starting price. The Site asks for a minimum first deposit, counted in KOIN on the KOIN or official-token side, and sets that minimum and any listing fee as it sees fit. These are Site rules: the pool contract does not enforce them, and someone calling the contract directly can deposit first, at any price, in any pool.</li>
+<li><b>Liquidity locks.</b> When a first deposit is below the Site's no-lock amount, the Site sends the new pool shares to a separate lock contract, in the same transaction, until a date or for good ("lifetime"). The lock contract has no owner. Its code cannot be changed after upload. Nobody (not the launcher, not the operator) can take locked shares out before their date, and a lifetime lock never ends. Only the wallet that locked can take its shares back after the date. Locked shares stay in the pool and keep their share of the pool's trading fees on the books, but <b>if you choose a lifetime lock, you can never withdraw that liquidity</b>. The lock depends on the pool contract: a code change to the pool contract (section 6) could change pool shares, including locked ones. A lock limits only those shares. It does not stop the launcher from selling tokens they hold elsewhere, and it does not guarantee any price or any amount of liquidity.</li>
+<li><b>Which pools the Site shows.</b> The Site lists the largest pools first and may hide small launched pools until you search for them. That ordering is not a ranking of quality or safety.</li>
+<li><b>Operator trading.</b> The operator's bot (section 7) may trade in launched pools, including right after their first liquidity is added.</li>
 </ul>
 
 <h2 id="s7">7. The operator's roles and activity (please read)</h2>
