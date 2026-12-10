@@ -26,6 +26,12 @@ const LAUNCH = require('./launch-rules');
 const isOwn = id => typeof id === 'string' && id.startsWith('own:');
 const ownParts = id => { const [, c, a, b] = id.split(':'); return { c, a, b }; };
 
+// AB-070: a pool.oracle_object (uint64 fields as strings) as { cum: price_a total (BigInt, Q64.64 seconds), time: s }
+function decodeOracle(r) {
+  if (!r) throw new Error('no oracle answer');
+  return { cum: (BigInt(r.price_a_hi || 0) << 64n) | BigInt(r.price_a_lo || 0), time: Number(r.time_s || 0) };
+}
+
 // token.transfer_args {from=1, to=2, value=3} as raw protobuf bytes
 function encodeTransfer(from, to, value) {
   const out = [];
@@ -241,8 +247,7 @@ function makeChain(rpcUrls, verifyUrls = []) {
     // per second). Two readings give the average price between them, which one trade can't fake.
     async poolOracle(contract, tokenA, tokenB) {
       const { result: r } = await poolC(contract).functions.get_oracle({ token_a: contractAddr(tokenA), token_b: contractAddr(tokenB) });
-      if (!r) throw new Error('no oracle answer');
-      return { cum: (BigInt(r.price_a_hi || 0) << 64n) | BigInt(r.price_a_lo || 0), time: Number(r.time_s || 0) };
+      return decodeOracle(r);
     },
     async claimOp(contract, tokenA, tokenB, to) {
       const { operation } = await poolC(contract).functions.claim_owner_fees({ token_a: tokenA, token_b: tokenB, to }, { onlyOperation: true });
@@ -428,4 +433,4 @@ function loadSigner(wif) {
   return Signer.fromWif(wif.trim());
 }
 
-module.exports = { TRANSPORT, encodeTransfer, GUARD_ABI, resilient, makeChain, loadSigner, ADDR, LoopCore: globalThis.LoopCore, isOwn, ownParts, contractAddr };
+module.exports = { TRANSPORT, encodeTransfer, GUARD_ABI, resilient, makeChain, loadSigner, ADDR, LoopCore: globalThis.LoopCore, isOwn, ownParts, contractAddr, decodeOracle };

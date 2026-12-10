@@ -1742,7 +1742,9 @@ class Bot {
     const dt = prev ? now.time - prev.time : 0;
     if (prev && dt > 0 && dt < 300) return false; // too short to mean anything: keep the older reading, try later
     this.oracleSnaps[key] = now;
-    if (!prev || dt <= 0 || dt > 86400) return false;
+    // the window may be as long as two reinvest intervals (at least a day), so a long fees.reinvestEveryMin still adds
+    const maxDt = Math.max(86400, 2 * 60 * Number((this.cfg.fees || {}).reinvestEveryMin ?? 60) || 86400);
+    if (!prev || dt <= 0 || dt > maxDt) return false;
     const avg = Number(((now.cum - prev.cum) & ((1n << 128n) - 1n)) / BigInt(dt)) / 2 ** 64; // token_a's price in token_b
     const spot = Number(p.reserveB) / Number(p.reserveA);
     const ok = avg > 0 && spot > 0 && Math.abs(spot / avg - 1) * 100 <= maxPct;

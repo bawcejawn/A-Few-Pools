@@ -59,3 +59,18 @@ test('a one-block spike inside the window moves the average too little to let a 
   await bot.priceNearAverage('C', pool(100n, 5000n)); t += 3600;
   assert.strictEqual(await bot.priceNearAverage('C', pool(100n, 500000n)), false);
 });
+
+test('the oracle answer is decoded as price_a_hi * 2^64 + price_a_lo (strings), time_s; no answer throws', () => {
+  const { decodeOracle } = require('../src/chain');
+  assert.deepStrictEqual(decodeOracle({ price_a_hi: '3', price_a_lo: '5', price_b_hi: '9', price_b_lo: '9', time_s: '1700' }), { cum: 3n * (1n << 64n) + 5n, time: 1700 });
+  assert.deepStrictEqual(decodeOracle({}), { cum: 0n, time: 0 });
+  assert.throws(() => decodeOracle(null));
+});
+
+test('a long fees.reinvestEveryMin (2 days) still adds: the window follows it', async () => {
+  let t = 1000;
+  const bot = mk(async () => at(50, t));
+  bot.cfg.fees = { reinvestEveryMin: 2880 };
+  await bot.priceNearAverage('C', pool(100n, 5000n)); t += 2 * 86400;
+  assert.strictEqual(await bot.priceNearAverage('C', pool(100n, 5000n)), true);
+});
