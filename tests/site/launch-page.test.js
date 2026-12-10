@@ -118,6 +118,63 @@ test('the page: its own view, loaded after its rules and the lock ABI; re-checks
   assert.match(src('js/app.js'), /\['launch\.html', 'Launch a pair', /);
 });
 
+// Pair requests (Carl 2026-12-08: new pairs stay request-only; the request carries every detail, by link or email)
+test('a pair request link round-trips every detail and keeps nothing unsafe', () => {
+  const r = { token: TOK, base: KOIN, amtBase: '5000', amtTok: '1000000.5', lock: '180', name: 'My <b>Coin</b>', site: 'https://example.org/x', contact: '@me', note: 'hi‮there\nnext' };
+  const url = P.requestUrl(r);
+  assert.ok(url.startsWith('https://afewpools.com/launch.html?token=' + TOK + '&base=' + KOIN));
+  const back = P.parseRequest(url.slice(url.indexOf('?')));
+  assert.deepStrictEqual(back, { token: TOK, base: KOIN, amtBase: '5000', amtTok: '1000000.5', lock: '180', name: 'My <b>Coin</b>', site: 'https://example.org/x', contact: '@me', note: 'hi there next', isRequest: true });
+  // junk from a stranger's link is dropped, not passed on
+  const bad = P.parseRequest(`?token=${TOK}&base=${KOIN}&ab=1e9&at=-5&lock=7&site=javascript:alert(1)&name=${'x'.repeat(200)}`);
+  assert.strictEqual(bad.amtBase, ''); assert.strictEqual(bad.amtTok, ''); assert.strictEqual(bad.lock, ''); assert.strictEqual(bad.site, '');
+  assert.strictEqual(bad.name.length, P.REQ_MAX.name);
+  for (const s of ['http://example.org', 'https://user:pw@example.org', 'https://localhost', 'https://a.org/"><script>']) assert.strictEqual(P.parseRequest(`?token=${TOK}&base=${KOIN}&site=${encodeURIComponent(s)}`).site, '', s);
+  assert.strictEqual(P.parseRequest(`?token=${TOK}&base=${KOIN}`).isRequest, false, 'a plain launch link is not a request');
+  assert.strictEqual(P.parseRequest(`?token=1Evil&base=${KOIN}&name=x`).isRequest, false);
+  assert.throws(() => P.requestUrl({ token: '', base: KOIN }), /token/);
+  assert.throws(() => P.requestUrl({ ...r, amtBase: '1,000' }), /plain number/);
+  assert.throws(() => P.requestUrl({ ...r, site: 'http://x.org' }), /https/);
+  assert.strictEqual(P.lockFromParam('life'), Infinity); assert.strictEqual(P.lockFromParam(''), null); assert.strictEqual(P.lockParam(Infinity), 'life'); assert.strictEqual(P.lockParam(90), '90');
+});
+
+test('the request email goes only to a plain address, with the summary and the link', () => {
+  const r = { token: TOK, base: KOIN, amtBase: '5000', amtTok: '10', lock: 'life', name: 'X', contact: 'tg @x' };
+  const m = P.requestMail('pairs@example.org', r, 'KOIN', 'ABC');
+  assert.ok(m.startsWith('mailto:pairs@example.org?subject=Pair%20request%3A%20KOIN%2FABC&body='));
+  const body = decodeURIComponent(m.split('&body=')[1]);
+  assert.match(body, /Plans to add: 5000 KOIN \+ 10 ABC/); assert.match(body, /Lock: lifetime/); assert.match(body, /Open the request: https:\/\/afewpools\.com\/launch\.html\?token=/);
+  for (const to of ['', 'a@b.co?cc=x.com', 'x@y', 'a b@c.com', 'a@b.com&bcc=c@d.com']) assert.strictEqual(P.requestMail(to, r, 'KOIN', 'ABC'), '', to);
+  assert.strictEqual(R.SETTINGS.requestEmail, '', 'no address until Carl picks one');
+});
+
+test('the request form and the request view are on the Launch page, and stranger text is only shown escaped', () => {
+  const html = src('index.html'), js = src('js/launch.js');
+  for (const id of ['lnReqView', 'lnReqRows', 'lnRqBase', 'lnRqTok', 'lnRqLock', 'lnRqName', 'lnRqSite', 'lnRqContact', 'lnRqNote', 'lnRqMake', 'lnLinkBox', 'lnMail']) assert.ok(html.includes(`id="${id}"`), id);
+  assert.match(js, /\$\('lnReqRows'\)\.innerHTML = rows\.map\(\(\[k, v\]\) => `<tr><td>\$\{esc\(k\)\}<\/td><td>\$\{esc\(v\)\}<\/td><\/tr>`\)/);
+  assert.match(js, /const st = launchStep\(\{ ok: res\.ok, blocked: !!r\.blocked, state: S\.state,/);
+  assert.match(js, /\$\('lnCreate'\)\.hidden = !st\.create;/);
+  assert.match(js, /\['Fits the rules', fitsRules\(REQ, lk\)\]/);
+  assert.match(js, /if \(picked === null \|\| picked < d\.need\.days\)/);
+  assert.match(js, /d\.need\.days && !openShareLock\(CFG\.shareLock\) \? ' New locks are paused/, 'the request form says when locks are paused (AB-065)');
+});
+
+test('what the page offers after a check (launchStep)', () => {
+  const O = '1AWBxG97KSXZmeYKRTX8LnCRY9g3R8wjSU', U = '17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ';
+  const st = (o) => P.launchStep({ wallet: U, owner: O, viewingRequest: false, ...o });
+  assert.deepStrictEqual(st({ ok: false, blocked: true, state: 'none' }), { step: 'refuse', create: false, form: false });
+  assert.deepStrictEqual(st({ ok: false, blocked: false, state: 'none' }), { step: 'request', create: false, form: true });
+  assert.deepStrictEqual(st({ ok: false, blocked: false, state: 'none', wallet: O }), { step: 'request', create: false, form: true }, 'a failing token never gets Create, even for the owner');
+  assert.deepStrictEqual(st({ ok: true, blocked: false, state: 'none', wallet: O }), { step: 'request', create: true, form: true });
+  assert.deepStrictEqual(st({ ok: true, blocked: false, state: 'none', wallet: O, viewingRequest: true }), { step: 'request', create: true, form: false }, 'the owner reading a request sees no form');
+  assert.deepStrictEqual(st({ ok: true, blocked: false, state: 'none' }), { step: 'request', create: false, form: true });
+  assert.deepStrictEqual(st({ ok: true, blocked: false, state: 'none', wallet: '' , owner: '' }), { step: 'request', create: false, form: true }, 'no owner set: never Create');
+  assert.deepStrictEqual(st({ ok: false, blocked: false, state: 'empty' }), { step: 'refuse', create: false, form: false });
+  assert.deepStrictEqual(st({ ok: false, blocked: false, state: 'live' }), { step: 'refuse', create: false, form: false });
+  assert.deepStrictEqual(st({ ok: true, blocked: false, state: 'empty' }), { step: 'deposit', create: false, form: false });
+  assert.deepStrictEqual(st({ ok: true, blocked: false, state: 'live' }), { step: 'live', create: false, form: false });
+});
+
 // Audit AB-065 (2026-12-09): the live liquidity lock (sealed; lock() has no direct-call rule) gets no NEW locks. Its
 // existing locks stay and work as before; a deposit that needs a lock waits for the new lock contract.
 test('AB-065: no new lock ever goes to the live liquidity lock; the page offers only "No lock" while locks are closed', () => {
