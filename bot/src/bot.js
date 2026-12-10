@@ -26,6 +26,9 @@ const LAUNCH = require('./launch-rules');
 const LIVE_POOL = '17JXKTCKbhAemkUnU7414frEXBj2X6DebR', LIVE_BASKETS = '175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch';
 const KNOWN_CODE = Object.freeze(['ad3776a10baeca82b244292daef4217fc09071e1faa920838f1d979c9ea223dc']);
 const CODE_RECHECK_MS = 30 * 60e3, CODE_SCAN_MAX = 120;
+// AB-070: the bot adds its fees/earned KOIN to a pool only while the pool's price is within this % of its own
+// time-weighted average since the previous check
+const REINVEST_PRICE_BAND_PCT = 3;
 const SYMS = { [VETH]: 'vETH', [VUSDT]: 'vUSDT', [VUSDC]: 'vUSDC', '17t977jJZ7DYKPQsjqtStbpvmde1DditXW': 'UP', [RLE]: 'RLE', koin: 'KOIN', vhp: 'VHP' };
 // names learned from the KoinDX token list / pairs API (only plain short symbols are kept: they go into the log)
 const LEARNED = new Map();
@@ -1726,6 +1729,27 @@ class Bot {
   // - vETH/vUSDT, vETH/vUSDC: both sides come from fees.
   // - KOIN pools: the fee token is matched with earned KOIN. Unmatched leftovers wait for the next claim.
   // minKoin: skip an add worth less than this (in KOIN, valued with your own KOIN pools; unvalued = skipped)
+  // AB-070: is this pool's price now close to its own average price since the last reading (the pool's time-weighted
+  // oracle, at least 5 minutes and at most a day back)? One swap that moves the price can't move that average much, so
+  // the bot never adds liquidity at a price someone just pushed. No usable earlier reading (first run, too short, too
+  // old, unreadable): this reading is kept for next time, and the answer is no (fail closed).
+  async priceNearAverage(contract, p, maxPct = REINVEST_PRICE_BAND_PCT) {
+    const key = contract + ':' + p.tokenA + '/' + p.tokenB;
+    this.oracleSnaps = this.oracleSnaps || {};
+    let now; try { now = await this.chain.poolOracle(contract, p.tokenA, p.tokenB); } catch (e) { return false; }
+    if (!now || !(now.time > 0) || typeof now.cum !== 'bigint') return false;
+    const prev = this.oracleSnaps[key];
+    const dt = prev ? now.time - prev.time : 0;
+    if (prev && dt > 0 && dt < 300) return false; // too short to mean anything: keep the older reading, try later
+    this.oracleSnaps[key] = now;
+    if (!prev || dt <= 0 || dt > 86400) return false;
+    const avg = Number(((now.cum - prev.cum) & ((1n << 128n) - 1n)) / BigInt(dt)) / 2 ** 64; // token_a's price in token_b
+    const spot = Number(p.reserveB) / Number(p.reserveA);
+    const ok = avg > 0 && spot > 0 && Math.abs(spot / avg - 1) * 100 <= maxPct;
+    if (!ok) this.logEvery('reinvest-skew:' + key, 3600e3, `reinvest skipped for ${symOf(p.tokenA)}/${symOf(p.tokenB)}: its price now is ${avg > 0 ? ((spot / avg - 1) * 100).toFixed(1) + '% off' : 'far from'} its average since the last check`);
+    return ok;
+  }
+
   async compound(op, pools, minKoin = 0n) {
     if (await this.isPaused()) return;
     // KOIN value of an amount of a token, from your own KOIN/token pool (null when there is none)
@@ -1739,6 +1763,7 @@ class Bot {
     const sharesTo = f.liquidityWallet || undefined;
     for (const p of pools) {
       if (p.totalShares === 0n || p.reserveA === 0n || p.reserveB === 0n) continue;
+      if (!(await this.priceNearAverage(op.contract, p))) continue; // AB-070: never add at a price one swap just pushed
       const koinSide = p.tokenA === ADDR.KOIN ? 'a' : p.tokenB === ADDR.KOIN ? 'b' : null;
       let a, b;
       if (!koinSide) {

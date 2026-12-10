@@ -237,6 +237,13 @@ function makeChain(rpcUrls, verifyUrls = []) {
       }
       return out;
     },
+    // AB-070: the pool's time-weighted price totals (get_oracle): token_a's price in token_b, summed over time (Q64.64
+    // per second). Two readings give the average price between them, which one trade can't fake.
+    async poolOracle(contract, tokenA, tokenB) {
+      const { result: r } = await poolC(contract).functions.get_oracle({ token_a: contractAddr(tokenA), token_b: contractAddr(tokenB) });
+      if (!r) throw new Error('no oracle answer');
+      return { cum: (BigInt(r.price_a_hi || 0) << 64n) | BigInt(r.price_a_lo || 0), time: Number(r.time_s || 0) };
+    },
     async claimOp(contract, tokenA, tokenB, to) {
       const { operation } = await poolC(contract).functions.claim_owner_fees({ token_a: tokenA, token_b: tokenB, to }, { onlyOperation: true });
       return operation;
