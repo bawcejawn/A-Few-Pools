@@ -208,7 +208,7 @@ async function main() {
   check('move 7 shares (tokens in either order): only the two share counts change', (await shares(A, B, lp.address)) === lpMv - 7n && (await shares(A, B, stranger.address)) === 7n);
   await send(stranger, [[P(stranger).transfer_shares, { from: stranger.address, to: lp.address, token_a: A, token_b: B, shares: '7' }]]);
   check('and back', (await shares(A, B, lp.address)) === lpMv && (await shares(A, B, stranger.address)) === 0n);
-  check('get_version answers 4', String((await R.get_version()).result?.value) === '4');
+  check('get_version answers 5', String((await R.get_version()).result?.value) === '5');
   await checkBooks('v4 receivers and share moves');
 
   // ---------- 6. pause: swaps and deposits stop, withdrawals and claims keep working ----------
