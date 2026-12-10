@@ -87,8 +87,8 @@ else {
 
 // 6. Self-improvement integrity: every rule in CLAUDE.md "Approved rules" must be APPROVED by Carl in LESSONS.md and
 // signed with his SSH key (scripts/lesson-sig.mjs, audit AB-078). An `Approval: "..." - Carl <date>` line alone proves
-// nothing (anyone can type it): the rule passes only with lessons/<id>.sig checked by `ssh-keygen -Y verify` against
-// lessons/allowed_signers, or for L-001/L-002 with their exact approved text.
+// nothing (anyone can type it): the rule passes only with docs/lessons/<id>.sig checked by `ssh-keygen -Y verify` against
+// docs/lessons/allowed_signers, or for L-001/L-002 with their exact approved text.
 {
   const cm = join(root, 'CLAUDE.md'), ls = join(root, 'LESSONS.md');
   if (!existsSync(cm) || !existsSync(ls)) add('Approved rules have Carl\'s signature', 'SKIP', 'CLAUDE.md or LESSONS.md missing');
@@ -103,7 +103,7 @@ else {
   const changed = new Set();
   for (const a of [['diff', '--name-only', 'HEAD'], ['diff', '--name-only', 'origin/main...HEAD']])
     git(...a).stdout.split(/\r?\n/).filter(Boolean).forEach(f => changed.add(f));
-  const red = [...changed].filter(f => /^(bot\/|contracts\/|integration\/|kt\/|lessons\/|js\/(pools-config|abi|loopcore|swap|eth-swap|eth-abi|buy|wallet|pools|baskets|dust|launch|rebalance|roadmap-votes|route|escrow-page|escrow-evm|p2p-fee|p2p-board|xchain-page|signed-check|prepared-upload)\.js|scripts\/(check|kt-sync|lesson-sig)\.mjs|vendor\/|\.github\/workflows\/|\.claude\/|CLAUDE\.md|LESSONS\.md|terms\.html)/.test(f));
+  const red = [...changed].filter(f => /^(bot\/|contracts\/|integration\/|kt\/|docs\/lessons\/|js\/(pools-config|abi|loopcore|swap|eth-swap|eth-abi|buy|wallet|pools|baskets|dust|launch|rebalance|roadmap-votes|route|escrow-page|escrow-evm|p2p-fee|p2p-board|xchain-page|signed-check|prepared-upload)\.js|scripts\/(check|kt-sync|lesson-sig)\.mjs|vendor\/|\.github\/workflows\/|\.claude\/|CLAUDE\.md|LESSONS\.md|terms\.html)/.test(f));
   add('High-risk files changed (needs Carl\'s review before any push)', red.length ? 'NOTE' : 'PASS', red.slice(0, 6).join(', '));
 }
 

@@ -22,6 +22,12 @@ const WRITES = [
   'gh api repos/bawcejawn/A-Few-Pools/issues -ftitle=x -fbody=y',
   'gh api repos/bawcejawn/A-Few-Pools/actions/workflows/bot-paper.yml/dispatches -fref=main',
   'gh api graphql -f query=mutation',
+  'gh api -XDELETE repos/bawcejawn/A-Few-Pools/git/refs/heads/bot-control',
+  'gh api -XPUT repos/bawcejawn/A-Few-Pools/actions/workflows/1/disable',
+  'gh api --method=PATCH repos/bawcejawn/A-Few-Pools',
+  'git --config-env=remote.origin.push=X push origin claude/x',
+  'gh alias set m "api -XPATCH"',
+  'gh auth token',
   'git config remote.origin.push refs/heads/claude/fix:refs/heads/main',
   'git remote add evil https://example.com/x.git',
   'git push origin HEAD:main',
@@ -38,7 +44,8 @@ test('the everyday commands still work: push a claude/* branch, open a PR, read 
 });
 test('Carl\'s lesson-signing key can never be read or used by an agent', () => {
   assert.ok(matches(S.permissions.deny, 'Read', '~/.ssh/**') || S.permissions.deny.includes('Read(~/.ssh/**)'));
-  assert.ok(S.permissions.deny.includes('Edit(./lessons/**)'), 'lessons/allowed_signers changes only by Carl');
+  assert.ok(S.permissions.ask.includes('Edit(./docs/lessons/**)'), 'an agent asks Carl before touching the signing key list');
+  for (const r of ['Read(~/.config/gh/**)', 'Edit(./.git/**)', 'Edit(~/.gitconfig)']) assert.ok(S.permissions.deny.includes(r), r);
 });
 
 // every page file that signs, approves or prices a fee, found by what it does (the audit's own test)

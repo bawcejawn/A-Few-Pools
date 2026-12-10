@@ -17,7 +17,10 @@
       "Read(.env)",
       "Read(.env.*)",
       "Read(.dev.vars)",
-      "Edit(./lessons/**)",
+      "Edit(~/.config/gh/**)",
+      "Read(~/.config/gh/**)",
+      "Edit(~/.gitconfig)",
+      "Edit(./.git/**)",
       "Edit(~/.ssh/**)",
       "Read(~/.ssh/**)",
       "Edit(./bot/bot.key)",
@@ -168,7 +171,21 @@
       "PowerShell(gh api * -F*)",
       "PowerShell(git config *)",
       "PowerShell(git remote *)",
-      "PowerShell(*ssh-keygen*)"
+      "PowerShell(*ssh-keygen*)",
+      "Bash(gh api -X*)",
+      "Bash(gh api --method*)",
+      "Bash(git --config-env*)",
+      "Bash(gh alias*)",
+      "Bash(gh auth token*)",
+      "Bash(gh auth status --show-token*)",
+      "Bash(gh extension*)",
+      "PowerShell(gh api -X*)",
+      "PowerShell(gh api --method*)",
+      "PowerShell(git --config-env*)",
+      "PowerShell(gh alias*)",
+      "PowerShell(gh auth token*)",
+      "PowerShell(gh auth status --show-token*)",
+      "PowerShell(gh extension*)"
     ],
     "ask": [
       "Edit(./bot/**)",
@@ -205,7 +222,8 @@
       "Edit(./scripts/kt-sync.mjs)",
       "Edit(./scripts/check.mjs)",
       "Edit(./scripts/lesson-sig.mjs)",
-      "Edit(./LESSONS.md)"
+      "Edit(./LESSONS.md)",
+      "Edit(./docs/lessons/**)"
     ]
   }
 }
