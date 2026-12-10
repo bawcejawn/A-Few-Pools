@@ -29,6 +29,10 @@
 //   AB-043: an upload must be paid by the owner wallet (as well as signed by the contract key, inside the announced
 //           window), and one announcement allows ONE upload: the window closes as the upload is accepted.
 //   AB-047: upgrade events name this contract and the owner (impacted), so a watcher keyed on either sees them.
+// - Audit 2026-12-09 (v3 of this contract):
+//   AB-052 (rest): accept_owner also points fee_to at the new owner, so sponsor payments never keep going to a
+//           wallet chosen by the old owner; the new owner can set another fee_to afterwards.
+//   The price sums in request_sponsor are checked (the pool's AB-064 rule: no plain u64 sum in a money path).
 
 import { System, Storage, Protobuf, authority, Arrays, StringBytes, Crypto, value } from "@koinos/sdk-as";
 import { baskets } from "./proto/baskets";
@@ -197,7 +201,7 @@ export class Baskets {
   // (also: a withdrawn owner offer names the wallet it was made to)
   _settingsEvent(s: baskets.settings, also: Uint8Array = new Uint8Array(0)): void {
     const imp: Uint8Array[] = [s.owner!];
-    if (s.fee_to && s.fee_to!.length > 0) imp.push(s.fee_to!);
+    if (s.fee_to && s.fee_to!.length > 0 && !Arrays.equal(s.fee_to!, s.owner!)) imp.push(s.fee_to!);
     if (s.pending_owner && s.pending_owner!.length > 0) imp.push(s.pending_owner!);
     else if (also.length > 0) imp.push(also);
     System.event("baskets.settings_event", Protobuf.encode(s, baskets.settings.encode), imp);
@@ -353,8 +357,10 @@ export class Baskets {
     const old = s.owner!;
     s.owner = s.pending_owner;
     s.pending_owner = new Uint8Array(0);
+    // AB-052: the old owner's fee destination goes with it; payments go to the new owner until it sets another
+    s.fee_to = s.owner;
     this.settings.put(s);
-    this._settingsEvent(s);
+    this._settingsEvent(s, old);
     // the old owner's announcement must not stay usable by the new owner's contract key (AB-052)
     if (this.upgrade.get()!.value != 0) {
       this.upgrade.put(new baskets.uint64(0));
@@ -497,9 +503,10 @@ export class Baskets {
     if (args.weeks != 1 && args.weeks != 2 && args.weeks != 4) fail("weeks must be 1, 2 or 4");
     const b = this._checkBasket(args.basket);
     const s = this._settings();
-    const pay = s.price_per_week * u64(args.weeks);
+    const pay = s.price_per_week * u64(args.weeks); // can't wrap: price <= MAX_PRICE and weeks <= 4
     const fee = s.request_fee;
-    if (pay + fee > args.max_pay) fail("the price is higher than you agreed to");
+    // the first test can't trigger under _checkLimits: defence in depth
+    if (pay > u64.MAX_VALUE - fee || pay + fee > args.max_pay) fail("the price is higher than you agreed to");
     this._requireAuthority(sponsor);
     const w = this.waiting.get()!;
     if (w.ids.length >= MAX_WAITING) fail("too many requests are waiting; try again later");
