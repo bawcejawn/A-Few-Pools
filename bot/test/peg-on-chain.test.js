@@ -12,7 +12,7 @@ const VUSDT = '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh', VUSDC = '1N8iYrYEJdCVK1rhbqv
 const pairs = [
   { id: 'PT', t0: VUSDT, t1: 'koin', r0: 1000, r1: 20000, usd: 2000, d0: 8, d1: 8 },
   { id: 'PTsmall', t0: VUSDT, t1: 'koin', r0: 1, r1: 1, usd: 5, d0: 8, d1: 8 },
-  { id: 'PC', t0: 'koin', t1: VUSDC, r0: 20000, r1: 1000, usd: 2000, d0: 8, d1: 6 },
+  { id: 'PC', t0: 'koin', t1: VUSDC, r0: 20000, r1: 1000, usd: 2000, d0: 8, d1: 3 }, // API decimals are never used
 ];
 function mk(res, fail = false) {
   const reads = [];
@@ -30,8 +30,8 @@ function mk(res, fail = false) {
 }
 const cross = { l: { start: VUSDT, end: VUSDC, edges: [{ p: { id: 'PT' }, to: 'koin' }, { p: { id: 'PC' }, to: VUSDC }] }, hops: [{ pool: 'PT' }, { pool: 'PC' }], reals: [],
   plan: { segs: [{ venue: 'koindx' }], amountIn: 10n * E8, amountOut: 11n * E8, profit: E8 } };
-// vUSDC has 6 decimals in its pool: 1000 vUSDC = 1000e6 units
-const at = koinPerUsdc => ({ PT: { a: 1000n * E8, b: 20000n * E8 }, PC: { a: BigInt(Math.round(koinPerUsdc * 1000)) * E8, b: 1000n * 1000000n } });
+// PC is KOIN-first on chain (token0 = KOIN)
+const at = koinPerUsdc => ({ PT: { a: 1000n * E8, b: 20000n * E8 }, PC: { a: BigInt(Math.round(koinPerUsdc * 1000)) * E8, b: 1000n * E8 } });
 
 test('inside the band on chain (5% apart): the loop goes; the deepest pool of each coin was read', async () => {
   const { bot, reads } = mk(at(19));
@@ -57,4 +57,18 @@ test('a loop that ends where it starts needs no peg read', async () => {
   const same = { ...cross, l: { ...cross.l, end: VUSDT } };
   assert.ok(await bot.loopReady(same, () => true, bot.cfg.loops));
   assert.deepStrictEqual(reads, []);
+});
+
+test('a refusal takes the pair out of this scan\'s 1:1 groups (other loops are not stalled by the same best loop)', async () => {
+  const { bot } = mk(at(14));
+  bot.scan.peg = new Map([[VUSDT, 0], [VUSDC, 0]]);
+  assert.strictEqual(await bot.loopReady(cross, () => true, bot.cfg.loops), null);
+  assert.strictEqual(bot.scan.peg.size, 0);
+  assert.strictEqual(Bot.pegHolds(bot.scan.peg, cross.l), false, 'cross loops are filtered until the next scan');
+});
+
+test('a pool whose token0 on chain is neither the coin nor KOIN is not used for a price', async () => {
+  const { bot } = mk(at(20));
+  bot.chain.token0 = async () => '1Somethingelsexxxxxxxxxxxxxxxxxxx';
+  assert.strictEqual(await bot.pegOnChain(VUSDT, VUSDC), null);
 });

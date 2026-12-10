@@ -352,12 +352,13 @@ class Bot {
     const priceOf = async t => {
       const p = ((this.scan && this.scan.koindx) || []).filter(q => (q.t0 === t && isKoin(q.t1)) || (q.t1 === t && isKoin(q.t0))).sort((x, y) => (y.usd || 0) - (x.usd || 0))[0];
       if (!p) return null;
-      const dT = p.t0 === t ? p.d0 : p.d1, dK = p.t0 === t ? p.d1 : p.d0;
-      if (!Number.isInteger(dT) || !Number.isInteger(dK)) return null;
+      // KOIN, vUSDT and vUSDC all have 8 decimals (read on chain 2026-12-10): raw reserves compare directly, and the
+      // API's decimals are never trusted. The pool must really be this coin and KOIN (token0 read on chain).
       const [r, t0] = await Promise.all([this.chain.reserves(p.id), this.chain.token0(p.id)]);
+      if (t0 !== t && t0 !== ADDR.KOIN) return null;
       const tRes = t0 === t ? r.a : r.b, kRes = t0 === t ? r.b : r.a;
       if (!(tRes > 0n) || !(kRes > 0n)) return null;
-      return (Number(kRes) / 10 ** dK) / (Number(tRes) / 10 ** dT);
+      return Number(kRes) / Number(tRes);
     };
     try {
       const [pa, pb] = await Promise.all([priceOf(a), priceOf(b)]);
@@ -825,6 +826,9 @@ class Bot {
       const band = Number(c.pegBandPct ?? this.cfg.loops.pegBandPct ?? PEG_BAND_PCT) / 100;
       const gap = await this.pegOnChain(l.start, l.end);
       if (gap == null || !Number.isFinite(band) || gap > band) {
+        // drop the pair from this scan's 1:1 groups, so the next pass doesn't pick the same loop again and stall every
+        // other loop (a new scan puts it back once the API band holds; this check then runs again)
+        if (this.scan && this.scan.peg instanceof Map) { this.scan.peg.delete(l.start); this.scan.peg.delete(l.end); }
         this.cycles = null;
         this.logEvery('peg-chain:' + l.start + l.end, 3600e3, `loop skipped: ${symOf(l.start)} and ${symOf(l.end)} are ${gap == null ? 'not readable on chain just now' : (gap * 100).toFixed(2) + '% apart on chain'} (the 1:1 band is ${(band * 100).toFixed(2)}%)`);
         return null;
