@@ -50,6 +50,8 @@ test('the first deposit: approve, approve, add_liquidity with EXACT shares, then
   assert.deepStrictEqual(calls[3].args, { from: W, token_a: KOIN, token_b: TOK, shares: shares.toString(), unlock_ms: String(base.now + 180 * 86400000) });
   const life = P.planDeposit({ ...base, lockDays: Infinity }).calls[3].args;
   assert.strictEqual(life.unlock_ms, '0');
+  assert.strictEqual(life.confirm_lifetime, true, 'Share lock v2 (AB-065): a lifetime lock must be confirmed');
+  assert.strictEqual(calls[3].args.confirm_lifetime, undefined, 'a dated lock sends no confirmation');
 });
 
 test('no lock: no lock call; a lock without the lock contract is refused; a listing fee is a KOIN transfer to the fee wallet', () => {

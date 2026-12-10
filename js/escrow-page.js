@@ -724,21 +724,30 @@ async function boardAction(b, action, { deal, listing }, ctx) {
   }
 }
 
+const SHOW_LISTED = 30; // listed deals shown at once
+const CHECK_LISTED = 200; // listings checked against their deal at most (one read each)
+
 $('listed-deals').addEventListener('click', () => run(async () => {
   const net = pickNetwork();
   const escrow = escrowAddress();
   await verifiedEscrow(net, escrow);
   const ranked = await loadListings(net, escrow); // highest listing fee first, equal ones oldest first
   const list = $('board-sort').value === 'new' ? [...ranked].sort((a, b) => (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)) : ranked;
+  // filter first, then cut (AB-076): listings of taken or cancelled deals, or by someone who is not the deal's maker,
+  // stay on the board and keep their rank, so they must not use up the 30 places shown
   const deals = [];
-  for (const l of list.slice(0, 30)) {
+  let checked = 0;
+  for (const l of list) {
+    if (deals.length >= SHOW_LISTED || checked >= CHECK_LISTED) break;
+    checked++;
     const d = await readDeal({ provider: provider(net), address: escrow, id: l.refId });
     if (d.maker === l.lister && d.state === 'open') deals.push(d); // only the deal's own maker can list it
   }
+  const cut = checked < list.length; // NOT_ALL_SHOWN when list.length > what was checked
   $('only-open').checked = true;
   await showDeals(deals, net, escrow);
-  if (!deals.length) say('deal-status', 'No offers are listed right now. Press Newest deals to see every open deal, or make one and list it.');
-  if (!state.listingsComplete) say('deal-status', NOT_ALL_SHOWN);
+  if (!deals.length && !cut) say('deal-status', 'No offers are listed right now. Press Newest deals to see every open deal, or make one and list it.');
+  if (!state.listingsComplete || cut) say('deal-status', NOT_ALL_SHOWN);
 }));
 
 $('my-listings').addEventListener('click', () => run(async () => {
