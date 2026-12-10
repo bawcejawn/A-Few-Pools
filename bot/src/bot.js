@@ -26,6 +26,16 @@ const LAUNCH = require('./launch-rules');
 const LIVE_POOL = '17JXKTCKbhAemkUnU7414frEXBj2X6DebR', LIVE_BASKETS = '175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch';
 const KNOWN_CODE = Object.freeze(['ad3776a10baeca82b244292daef4217fc09071e1faa920838f1d979c9ea223dc']);
 const CODE_RECHECK_MS = 30 * 60e3, CODE_SCAN_MAX = 120;
+// AB-068: with the Bot Guard OFF, a live loop may only pass through these tokens, and only while each runs exactly this
+// code (read on chain again right before signing). Any other token's code runs inside the bot's signed transaction,
+// and the bot's account has no authority contract: new code uploaded by that token's admin could move the bot's funds.
+// Read from api.koinos.io and api.koinosblocks.com on 2026-12-10 (both agree). KOIN is the system token.
+const GUARD_OFF_CODE = Object.freeze({
+  '17t977jJZ7DYKPQsjqtStbpvmde1DditXW': 'ad3776a10baeca82b244292daef4217fc09071e1faa920838f1d979c9ea223dc', // UP
+  [VETH]: '51a5dd3628dd1e6f37a361f9e3bb7b2c4d0aa1d588c59922c282c63bd6dc73e7',
+  [VUSDT]: 'e7015d50bdf5cf1efc1e515084c55d9d1b2d888080b55e8480afea156375657b',
+  [VUSDC]: '525de7bfde894132d20859c6ab0dbf8b6f5c9823f8f627f7624b710dce6fd14d',
+});
 const SYMS = { [VETH]: 'vETH', [VUSDT]: 'vUSDT', [VUSDC]: 'vUSDC', '17t977jJZ7DYKPQsjqtStbpvmde1DditXW': 'UP', [RLE]: 'RLE', koin: 'KOIN', vhp: 'VHP' };
 // names learned from the KoinDX token list / pairs API (only plain short symbols are kept: they go into the log)
 const LEARNED = new Map();
@@ -264,6 +274,14 @@ class Bot {
     return false;
   }
 
+  // AB-068: may a live loop pass through this token while the Bot Guard is off? Only KOIN and the pinned core tokens.
+  guardOffToken(id) { return id === 'koin' || id === ADDR.KOIN || Object.prototype.hasOwnProperty.call(GUARD_OFF_CODE, id); }
+  // ...and does it run exactly its pinned code, read on chain right now? Any error: no.
+  async guardOffCodeNow(id) {
+    if (id === 'koin' || id === ADDR.KOIN) return true;
+    if (!Object.prototype.hasOwnProperty.call(GUARD_OFF_CODE, id) || !this.chain || typeof this.chain.codeHash !== 'function') return false;
+    try { return (await this.chain.codeHash(id)) === GUARD_OFF_CODE[id]; } catch (e) { return false; }
+  }
   // does this token run exactly code we checked (KNOWN_CODE), read from the chain right now? Any error: no.
   async codeOkNow(id) {
     if ((this.cfg.loops || {}).codeTokens === false || !this.chain || typeof this.chain.codeHash !== 'function') return false;
@@ -608,7 +626,10 @@ class Bot {
     const unlistedOk = this.unlistedAllowed();
     const codeOk = this.scan.codeOk || new Set();
     const known = id => listed.has(id) || ownTokens.has(id) || (c.allowTokens || []).includes(id) || codeOk.has(id);
-    const allow = id => unlistedOk || known(id);
+    // AB-068: live with the Guard off, only KOIN and the pinned core tokens (their code is re-read before signing)
+    const guardOff = this.live && !this.guardOn;
+    if (guardOff) this.logEvery('guard-off-loops', 3600e3, 'Bot Guard is OFF: loops only go through KOIN, UP, vETH, vUSDT and vUSDC (each code checked right before signing). Run install-guard.bat to allow the other listed tokens.');
+    const allow = id => (guardOff ? this.guardOffToken(id) : unlistedOk || known(id));
     if (!this.cycles) {
       // fast: loops within 0.5% of paying by the (slightly stale) API numbers; slow: only ones that pay now
       const found = LoopCore.findLoops([...koindx, ...own], this.loopStarts(), { equiv: this.scan.peg || new Map(), maxHops: c.maxHops ?? 5, revisit: c.revisitTokens !== false, minEdge: fast ? (c.nearEdge ?? 0.995) : (c.minCandidateEdge ?? 1.0001), minUsd: c.minPoolUsd, allowToken: allow });
@@ -797,6 +818,16 @@ class Bot {
         this.cycles = null;
         this.log(`loop skipped: ${symOf(t)}'s code changed or could not be read just now; it stays out of loops until it matches again`);
         return null;
+      }
+    }
+    // AB-068: Guard off (live): every token on the path is KOIN or a pinned core token running its pinned code NOW
+    if (this.live && !this.guardOn) {
+      for (const t of new Set(pathIds)) {
+        if (!(await this.guardOffCodeNow(t))) {
+          this.cycles = null;
+          this.logEvery('guard-off-skip:' + t, 3600e3, `loop skipped: the Bot Guard is off and ${symOf(t)} is not a pinned token running its pinned code right now`);
+          return null;
+        }
       }
     }
     if (!(await this.verified(hops.map(h => h.pool), reals, 'loop ' + pathIds.join('>')))) return null;

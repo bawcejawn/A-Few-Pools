@@ -474,6 +474,7 @@ test('a loop the chain refuses is parked, so the bot moves on instead of retryin
     let tries = 0;
     chain.send = async () => { tries++; throw new Error('{"error":"from has not authorized transfer","code":1}'); };
     const bot = new Bot(cfg({ mode: 'live', rpc: ['http://127.0.0.1:8080'], loops: { ...cfg().loops, enabled: true, starts: ['koin'], minProfitKoin: 0.001, scanEverySec: 60, minPoolUsd: 1 } }), { chain, dataDir: tmp(), notifier, signer: fakeSigner });
+    bot.guardOffToken = () => true; bot.guardOffCodeNow = async () => true; // not a Bot Guard test (AB-068 has its own)
     await bot.loopCheck();
     const first = tries;
     assert.ok(first >= 1, 'tried once');
@@ -680,6 +681,7 @@ test('loop float: while loops pay, VHP buys leave loops.floatKoin for loops (unl
 
 test('out of mana for now: the loop is not parked and no other loop is tried this block', async () => {
   const bot = new Bot(cfg({ mode: 'live', loops: { ...cfg().loops, enabled: true } }), { chain: mockChain(), dataDir: tmp(), notifier, signer: fakeSigner });
+  bot.guardOffToken = () => true; bot.guardOffCodeNow = async () => true; // not a Bot Guard test (AB-068 has its own)
   let tries = 0;
   bot.sign = async () => { tries++; throw new Error('{"error":"insufficient pending account resources","code":104}'); };
   bot.verified = async () => true;
@@ -705,6 +707,7 @@ test('a KoinDX router swap never passes the same pool twice (split into two swap
 test('only the mempool "mana busy" refusal waits; a too-low mana ceiling still parks the loop', async () => {
   const run = async (err) => {
     const bot = new Bot(cfg({ mode: 'live', loops: { ...cfg().loops, enabled: true } }), { chain: mockChain(), dataDir: tmp(), notifier, signer: fakeSigner });
+  bot.guardOffToken = () => true; bot.guardOffCodeNow = async () => true; // not a Bot Guard test (AB-068 has its own)
     bot.sign = async () => { throw new Error(err); };
     bot.verified = async () => true; bot.spendOp = async () => ({}); bot.loopCheck = async () => {};
     const l = { start: 'koin', edges: [{ p: { id: 'p1' }, to: 'x' }, { p: { id: 'p2' }, to: 'koin' }] };
