@@ -125,7 +125,7 @@ function makeChain(rpcUrls, verifyUrls = []) {
     async primaryPool(pair) {
       const r = await reservesVia(primary, pair);
       const token0 = isOwn(pair) ? r.tokenA : utils.encodeBase58(new Uint8Array((await read(pair, 0x7d5b5ed7, primary))[1]));
-      return { a: r.a, b: r.b, token0 };
+      return { a: r.a, b: r.b, token0, ...(isOwn(pair) ? { feeBps: r.feeBps } : {}) };
     },
     async token0(pair) {
       if (isOwn(pair)) return (await reservesVia(provider, pair)).tokenA;

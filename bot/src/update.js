@@ -90,18 +90,21 @@ async function checkVersion(installed, commit, downgrade, get = download) {
   return say;
 }
 
-// AB-079: files the new release no longer has. Everything under bot/src (only release code lives there) plus every
+// AB-079: files the new release no longer has. Code files under bot/src (.js .cjs .mjs .json .wasm) plus every
 // file the previous update installed (data/installed.json "files"), minus what the new release installs, never
 // anything KEEP protects and never a path outside the bot folder or the three outside files.
+const CODE = /\.(js|cjs|mjs|json|wasm)$/i;
 function staleFiles(installRoot, files, prevFiles = []) {
   const now = new Set(files.map(([r]) => r.toLowerCase())), out = new Set(); // Windows names ignore case
-  const ok = r => typeof r === 'string' && !r.includes('..') && !path.isAbsolute(r) && !r.includes('\\') && (r.startsWith('bot/') || OUTSIDE.includes(r)) && !KEEP.test(r) && !now.has(r.toLowerCase());
+  // names a Windows path could read differently (trailing dot or space, a colon) are never removed
+  const ok = r => typeof r === 'string' && !/[.\s]$|:|\/[^/]*[.\s]\//.test(r) && !r.includes('..') && !path.isAbsolute(r) && !r.includes('\\') && (r.startsWith('bot/') || OUTSIDE.includes(r)) && !KEEP.test(r) && !now.has(r.toLowerCase());
   const walk = rel => {
     let list; try { list = fs.readdirSync(path.join(installRoot, ...rel.split('/')), { withFileTypes: true }); } catch (e) { return; }
-    for (const e of list) { const r = rel + '/' + e.name; if (e.isDirectory()) walk(r); else if (e.isFile() && ok(r)) out.add(r); }
+    // in src only code files are removed, so a key file kept there under another name (keyFile setting) stays
+    for (const e of list) { const r = rel + '/' + e.name; if (e.isDirectory()) walk(r); else if (e.isFile() && CODE.test(e.name) && ok(r)) out.add(r); }
   };
   walk('bot/src');
-  for (const r of Array.isArray(prevFiles) ? prevFiles : []) if (ok(r) && fs.existsSync(path.join(installRoot, ...r.split('/')))) out.add(r);
+  for (const r of Array.isArray(prevFiles) ? prevFiles : []) if (ok(r) && (!r.startsWith('bot/src/') || CODE.test(r)) && fs.existsSync(path.join(installRoot, ...r.split('/')))) out.add(r);
   return [...out].sort();
 }
 

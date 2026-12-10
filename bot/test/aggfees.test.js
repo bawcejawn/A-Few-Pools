@@ -260,30 +260,49 @@ test('AB-079: a fallback node answering inflated reserves does not set the minim
   assert.strictEqual(sentMinOut(flipped.chain), sentMinOut(honest.chain));
 });
 
-test('AB-079: primary node down: converted only when a second node agrees with the reserves used; otherwise it waits', async () => {
+test('AB-079: primary node down: the token waits, even when a second node agrees (a fallback never sets the minimum)', async () => {
   const down = async () => { throw new Error('fetch failed'); };
-  const alone = makeBot(feeHist());
-  alone.chain.primaryPool = down;
-  alone.chain.verify = async () => ({ ok: true, sources: 1, note: 'no verify nodes configured' });
-  await alone.bot.aggCheck();
-  assert.strictEqual(alone.chain.sent.length, 0, 'one node only: waits');
-  assert.strictEqual(alone.bot.agg.owed[X], String(300n * E8), 'still owed');
-  const disagree = makeBot(feeHist());
-  disagree.chain.primaryPool = down;
-  disagree.chain.verify = async () => ({ ok: false, sources: 2, bad: [{ pair: 'PAIRX' }] });
-  await disagree.bot.aggCheck();
-  assert.strictEqual(disagree.chain.sent.length, 0, 'nodes disagree: waits');
-  let asked;
-  const agree = makeBot(feeHist());
-  agree.chain.primaryPool = down;
-  agree.chain.verify = async (pairs, reals, need) => { asked = { pairs, reals, need }; return { ok: true, sources: 2, bad: [] }; };
-  await agree.bot.aggCheck();
-  assert.strictEqual(agree.chain.sent.length, 1, 'two agreeing nodes: converted');
-  assert.deepStrictEqual(asked, { pairs: ['PAIRX'], reals: [{ a: 100000n * E8, b: 10000n * E8 }], need: 2 }, 'the reserves used, in pool order');
+  for (const verify of [async () => ({ ok: true, sources: 1 }), async () => ({ ok: true, sources: 2, bad: [] }), async () => ({ ok: false, sources: 2, bad: [{ pair: 'PAIRX' }] })]) {
+    const m = makeBot(feeHist());
+    m.chain.primaryPool = down; m.chain.verify = verify;
+    m.chain.token0 = async () => ADDR.KOIN; // and a fallback flipping the token order changes nothing
+    await m.bot.aggCheck();
+    assert.strictEqual(m.chain.sent.length, 0, 'waits');
+    assert.strictEqual(m.bot.agg.owed[X], String(300n * E8), 'still owed');
+  }
   const noPrimary = makeBot(feeHist());
   delete noPrimary.chain.primaryPool;
   await noPrimary.bot.aggCheck();
   assert.strictEqual(noPrimary.chain.sent.length, 0, 'a chain with no primary read: waits (fails closed)');
+  // the primary node back: converted with no restart
+  noPrimary.chain.primaryPool = async p => ({ ...(await noPrimary.chain.reserves(p)), token0: X });
+  noPrimary.bot.lastAgg = 0; await noPrimary.bot.aggCheck();
+  assert.strictEqual(noPrimary.chain.sent.length, 1, 'primary answers again: converted');
+});
+
+test('AB-079: our own pool fee comes from the primary node too (a fallback saying 90% fee cannot lower the minimum); over 300 bps waits', async () => {
+  // fee tokens of our own pools go into the pools, so an own pool shows up in a conversion as a hop: priced directly here
+  const OWN = 'own:1PoolPoolPoolPoolPoolPoolPoolPoolP:' + X + ':' + ADDR.KOIN;
+  const ownBot = fee => {
+    const m = makeBot(feeHist(), { ownPools: { contract: '1PoolPoolPoolPoolPoolPoolPoolPoolP' } });
+    m.bot._fetchPairs = async () => [];
+    m.bot.ownPairs = async () => [[X, 'koin']];
+    m.chain.ownPools = async () => [{ id: OWN, venue: 'own', feeBps: fee, t0: X, t1: 'koin', d0: 8, d1: 8, r0: 100000, r1: 10000, usd: 1e9 }];
+    m.chain.primaryPool = async () => ({ a: 100000n * E8, b: 10000n * E8, token0: X, feeBps: 30 });
+    return m;
+  };
+  const amt = 300n * E8;
+  const honest = ownBot(30), lied = ownBot(9000);
+  const hr = await honest.bot.aggRoute(X, amt), lr = await lied.bot.aggRoute(X, amt);
+  assert.ok(lr.plan.amountOut < hr.plan.amountOut / 5n, 'the fallback fee makes the first price low');
+  const hp = await honest.bot.aggPrimaryRoute(hr, amt), lp = await lied.bot.aggPrimaryRoute(lr, amt);
+  assert.ok(hp.plan.amountOut > 0n);
+  assert.strictEqual(lp.plan.amountOut, hp.plan.amountOut, 'the fee the primary node reports is used');
+  assert.strictEqual(lp.hops[0].feeBps, 30);
+  for (const bad of [301, -1, 2.5, undefined]) {
+    lied.chain.primaryPool = async () => ({ a: 100000n * E8, b: 10000n * E8, token0: X, feeBps: bad });
+    assert.strictEqual(await lied.bot.aggPrimaryRoute(lr, amt), null, `fee ${bad}: waits`);
+  }
 });
 
 test('AB-079 chain: primaryPool reads the first node only (never fails over); reserves() still fails over', async () => {

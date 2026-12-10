@@ -46,6 +46,10 @@ test('AB-079: files gone from the release are removed; keys, config, data, backu
   fs.renameSync(path.join(inst, 'bot', 'src', 'chain.js'), path.join(inst, 'bot', 'src', 'Chain.js'));
   assert.ok(!staleFiles(inst, files, []).includes('bot/src/Chain.js'));
   assert.deepStrictEqual(staleFiles(inst, files, 'not a list'), ['bot/src/old-module.js', 'bot/src/sub/gone.js']);
+  // a key kept in src under another name (keyFile setting) is not code, so it stays; Windows look-alike names stay too
+  for (const r of ['bot/src/wallet.txt', 'bot/config.json.', 'bot/x.js ', 'bot/a:b.js', 'bot/data./x.js']) put(inst, r.replace(/[. ]$/, '').replace(':', '_'));
+  const got = staleFiles(inst, files, ['bot/config.json.', 'bot/x.js ', 'bot/a:b.js', 'bot/data./x.js', 'bot/src/wallet.txt']);
+  assert.deepStrictEqual(got, ['bot/src/old-module.js', 'bot/src/sub/gone.js']);
 });
 
 test('AB-079: main() records the installed file list and removes stale files after copying', () => {
