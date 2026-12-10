@@ -19,6 +19,12 @@
 //   this contract move the shares it holds, and nobody else can).
 // - One setting, set once in the upload transaction with the contract key's signature: which pool contract it works
 //   with. Every lock checks that the pool really moved the shares here (its get_shares before and after).
+// v2 (audit 2026-12-09, a NEW contract: the v1 Share lock is sealed and stays only for its existing locks):
+// - AB-065: lock, extend and unlock must be called directly by the signed transaction (or by the lock owner's own
+//   smart wallet), never from inside another contract: a token or router running in a transaction the person signs
+//   could otherwise lock all of their shares for life. A lifetime lock also needs confirm_lifetime = true.
+// - The busy lock holds the id of the transaction that took it (the Koinos Tools AB-113 pattern), so a failure a
+//   caller catches and ignores can never leave the contract busy for later transactions.
 
 import { System, Storage, Protobuf, authority, Arrays, Crypto, value } from "@koinos/sdk-as";
 import { sharelock } from "./proto/sharelock";
@@ -84,25 +90,36 @@ export class ShareLock {
     () => new sharelock.pair_total(0, 0, 0)
   );
 
-  state: Storage.Obj<sharelock.uint64> = new Storage.Obj(
+  state: Storage.Obj<sharelock.busy_lock> = new Storage.Obj(
     this.contractId,
     STATE_SPACE_ID,
-    sharelock.uint64.decode,
-    sharelock.uint64.encode,
-    () => new sharelock.uint64(0)
+    sharelock.busy_lock.decode,
+    sharelock.busy_lock.encode,
+    () => new sharelock.busy_lock(new Uint8Array(0))
   );
 
   _now(): u64 {
     return System.getHeadInfo().head_block_time;
   }
 
+  // the busy lock is the current transaction's id: only a call back in during the same transaction is refused
   _enter(): void {
-    if (this.state.get()!.value != 0) fail("reentrancy");
-    this.state.put(new sharelock.uint64(1));
+    const f = System.getTransactionField("id");
+    if (f == null || f!.bytes_value.length == 0) fail("no transaction id");
+    const id = f!.bytes_value;
+    const held = this.state.get()!;
+    if (held.transaction && Arrays.equal(held.transaction!, id)) fail("reentrancy");
+    this.state.put(new sharelock.busy_lock(id));
   }
 
   _exit(): void {
-    this.state.put(new sharelock.uint64(0));
+    this.state.remove();
+  }
+
+  // AB-065: only the signed transaction itself, or the account's own smart wallet, may call this
+  _requireDirect(account: Uint8Array): void {
+    const caller = System.getCaller().caller;
+    if (caller.length != 0 && !Arrays.equal(caller, account)) fail("call this directly from your wallet, not through another contract");
   }
 
   _pool(): Uint8Array {
@@ -161,11 +178,13 @@ export class ShareLock {
 
   /**
    * Lock `shares` of the pool token_a/token_b held by `from` until unlock_ms (milliseconds since 1970, later than now),
-   * or for good when unlock_ms is 0. Signed by `from`. Returns the new lock id.
+   * or for good when unlock_ms is 0 (then confirm_lifetime must be true). Signed by `from`, called directly from
+   * from's own wallet (not through another contract). Returns the new lock id.
    * @external
    * @event sharelock.lock_event sharelock.lock_object
    */
   lock(args: sharelock.lock_arguments): sharelock.uint64 {
+    this._enter(); // first: an authorize() run by checkAuthority below must not be able to call back in
     const from = args.from, a = args.token_a, b = args.token_b;
     if (!isAddress(from)) fail("from must be a Koinos address");
     if (!isAddress(a) || !isAddress(b) || Arrays.equal(a!, b!)) fail("token_a and token_b must be two different token addresses");
@@ -175,9 +194,10 @@ export class ShareLock {
     const lifetime = args.unlock_ms == 0;
     if (!lifetime && args.unlock_ms <= now) fail("unlock time must be in the future");
     if (!lifetime && args.unlock_ms - now > MAX_LOCK_MS) fail("unlock time too far away: use a lifetime lock (unlock_ms 0)");
+    if (lifetime && !args.confirm_lifetime) fail("a lifetime lock can never be undone: confirm it (confirm_lifetime)");
+    this._requireDirect(from!);
     if (!System.checkAuthority(authority.authorization_type.contract_call, from!)) fail("not authorized by from");
     const pool = this._pool();
-    this._enter();
     const before = this._shares(pool, a!, b!, this.contractId);
     this._move(pool, from!, this.contractId, a!, b!, args.shares);
     const after = this._shares(pool, a!, b!, this.contractId);
@@ -201,21 +221,23 @@ export class ShareLock {
   }
 
   /**
-   * After its date, the lock's owner takes the shares back (to the owner's own wallet). Signed by the owner.
+   * After its date, the lock's owner takes the shares back (to the owner's own wallet). Signed by the owner,
+   * called directly from the owner's own wallet.
    * A lifetime lock never unlocks.
    * @external
    * @event sharelock.unlock_event sharelock.lock_object
    */
   unlock(args: sharelock.id_arguments): sharelock.empty_object {
+    this._enter(); // before the lock is read and before checkAuthority (an owner's authorize() can't call back in)
     const k = idKey(args.id);
     const l = this.locks.get(k)!;
     if (l.id == 0) fail("no such lock");
     if (l.withdrawn) fail("already unlocked");
     if (l.lifetime) fail("a lifetime lock never unlocks");
     if (this._now() < l.unlock_ms) fail("still locked");
+    this._requireDirect(l.owner!);
     if (!System.checkAuthority(authority.authorization_type.contract_call, l.owner!)) fail("not authorized by the lock's owner");
     const pool = this._pool();
-    this._enter();
     l.withdrawn = true;
     this.locks.put(k, l);
     const pk = this._pairKey(l.token_a!, l.token_b!);
@@ -231,16 +253,20 @@ export class ShareLock {
   }
 
   /**
-   * The lock's owner pushes the date later, or makes it a lifetime lock (unlock_ms 0). Never earlier.
+   * The lock's owner pushes the date later, or makes it a lifetime lock (unlock_ms 0, then confirm_lifetime must be
+   * true). Never earlier. Called directly from the owner's own wallet.
    * @external
    * @event sharelock.extend_event sharelock.lock_object
    */
   extend(args: sharelock.extend_arguments): sharelock.empty_object {
+    this._enter(); // before the lock is read and before checkAuthority (an owner's authorize() can't call back in)
     const k = idKey(args.id);
     const l = this.locks.get(k)!;
     if (l.id == 0) fail("no such lock");
     if (l.withdrawn) fail("already unlocked");
     if (l.lifetime) fail("already a lifetime lock");
+    if (args.unlock_ms == 0 && !args.confirm_lifetime) fail("a lifetime lock can never be undone: confirm it (confirm_lifetime)");
+    this._requireDirect(l.owner!);
     if (!System.checkAuthority(authority.authorization_type.contract_call, l.owner!)) fail("not authorized by the lock's owner");
     if (args.unlock_ms == 0) {
       l.lifetime = true;
@@ -257,6 +283,7 @@ export class ShareLock {
     }
     this.locks.put(k, l);
     this._event("sharelock.extend_event", l);
+    this._exit();
     return new sharelock.empty_object();
   }
 
