@@ -345,6 +345,26 @@ class Bot {
     if (broken.length) this.logEvery('peg-broken', 3600e3, `peg check: ${broken.join(', ')} is outside the ${(band * 100).toFixed(2)}% band on KoinDX; those loops must end in the token they start from`);
     return m;
   }
+  // AB-069: the 1:1 band read ON CHAIN right now: each token's KOIN price from its deepest KoinDX KOIN pool (picked
+  // from the scan, reserves read from the chain), never from the API numbers. null = could not read (no trade).
+  async pegOnChain(a, b) {
+    const isKoin = t => t === 'koin' || t === ADDR.KOIN;
+    const priceOf = async t => {
+      const p = ((this.scan && this.scan.koindx) || []).filter(q => (q.t0 === t && isKoin(q.t1)) || (q.t1 === t && isKoin(q.t0))).sort((x, y) => (y.usd || 0) - (x.usd || 0))[0];
+      if (!p) return null;
+      const dT = p.t0 === t ? p.d0 : p.d1, dK = p.t0 === t ? p.d1 : p.d0;
+      if (!Number.isInteger(dT) || !Number.isInteger(dK)) return null;
+      const [r, t0] = await Promise.all([this.chain.reserves(p.id), this.chain.token0(p.id)]);
+      const tRes = t0 === t ? r.a : r.b, kRes = t0 === t ? r.b : r.a;
+      if (!(tRes > 0n) || !(kRes > 0n)) return null;
+      return (Number(kRes) / 10 ** dK) / (Number(tRes) / 10 ** dT);
+    };
+    try {
+      const [pa, pb] = await Promise.all([priceOf(a), priceOf(b)]);
+      if (!(pa > 0) || !(pb > 0)) return null;
+      return Math.max(pa, pb) / Math.min(pa, pb) - 1;
+    } catch (e) { return null; }
+  }
   static pegHolds(equiv, l) { return !l.end || l.end === l.start || (equiv && equiv.has(l.start) && equiv.get(l.start) === equiv.get(l.end)); }
   // a token amount's worth in KOIN (raw units), from the price book; 0 if unknown
   async koinValue(token, amt) {
@@ -796,6 +816,17 @@ class Bot {
         byCode.delete(t); if (this.codeSeen) this.codeSeen.delete(t);
         this.cycles = null;
         this.log(`loop skipped: ${symOf(t)}'s code changed or could not be read just now; it stays out of loops until it matches again`);
+        return null;
+      }
+    }
+    // AB-069: a loop that starts in one stablecoin and ends in the other relies on the 1:1 rule: check it on chain now
+    // (the scan's band came from the KoinDX API, up to loops.scanEverySec old). Outside the band or unreadable: no trade.
+    if (l.end && l.end !== l.start) {
+      const band = Number(c.pegBandPct ?? this.cfg.loops.pegBandPct ?? PEG_BAND_PCT) / 100;
+      const gap = await this.pegOnChain(l.start, l.end);
+      if (gap == null || !Number.isFinite(band) || gap > band) {
+        this.cycles = null;
+        this.logEvery('peg-chain:' + l.start + l.end, 3600e3, `loop skipped: ${symOf(l.start)} and ${symOf(l.end)} are ${gap == null ? 'not readable on chain just now' : (gap * 100).toFixed(2) + '% apart on chain'} (the 1:1 band is ${(band * 100).toFixed(2)}%)`);
         return null;
       }
     }

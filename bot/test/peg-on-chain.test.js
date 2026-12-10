@@ -1,0 +1,60 @@
+// AB-069: a loop from one stablecoin to the other is sent only while the two are inside the 1:1 band ON CHAIN now
+// (each one's KOIN price from its deepest KoinDX KOIN pool, reserves read from the chain at signing time).
+const test = require('node:test');
+const assert = require('node:assert');
+const os = require('os');
+const fs = require('fs');
+const path = require('path');
+const { Bot } = require('../src/bot');
+
+const E8 = 100000000n;
+const VUSDT = '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh', VUSDC = '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj';
+const pairs = [
+  { id: 'PT', t0: VUSDT, t1: 'koin', r0: 1000, r1: 20000, usd: 2000, d0: 8, d1: 8 },
+  { id: 'PTsmall', t0: VUSDT, t1: 'koin', r0: 1, r1: 1, usd: 5, d0: 8, d1: 8 },
+  { id: 'PC', t0: 'koin', t1: VUSDC, r0: 20000, r1: 1000, usd: 2000, d0: 8, d1: 6 },
+];
+function mk(res, fail = false) {
+  const reads = [];
+  const chain = {
+    async reserves(id) { reads.push(id); if (fail) throw new Error('node down'); return { ...res[id] }; },
+    async token0(id) { return { PT: VUSDT, PTsmall: VUSDT, PC: '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK' }[id]; },
+  };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'peg-'));
+  const bot = new Bot({ mode: 'paper', rpc: [], producerAddress: '1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd', reserveKoin: 100, lowBalanceKoin: 150, pollMs: 3000, remotePause: false,
+    vhp: { enabled: false }, paper: { startKoin: 1000 }, loops: { enabled: true, keepProfitPct: 50, pegBandPct: 10 } },
+  { chain, dataDir: dir, notifier: { state: {}, async send() { return true; }, dailyDue() { return null; } } });
+  bot.scan = { koindx: pairs };
+  bot.verified = async () => true;
+  return { bot, reads };
+}
+const cross = { l: { start: VUSDT, end: VUSDC, edges: [{ p: { id: 'PT' }, to: 'koin' }, { p: { id: 'PC' }, to: VUSDC }] }, hops: [{ pool: 'PT' }, { pool: 'PC' }], reals: [],
+  plan: { segs: [{ venue: 'koindx' }], amountIn: 10n * E8, amountOut: 11n * E8, profit: E8 } };
+// vUSDC has 6 decimals in its pool: 1000 vUSDC = 1000e6 units
+const at = koinPerUsdc => ({ PT: { a: 1000n * E8, b: 20000n * E8 }, PC: { a: BigInt(Math.round(koinPerUsdc * 1000)) * E8, b: 1000n * 1000000n } });
+
+test('inside the band on chain (5% apart): the loop goes; the deepest pool of each coin was read', async () => {
+  const { bot, reads } = mk(at(19));
+  assert.ok(await bot.loopReady(cross, () => true, bot.cfg.loops));
+  assert.deepStrictEqual(reads.sort(), ['PC', 'PT'], 'not the tiny pool');
+});
+
+test('30% apart on chain: not sent, whatever the API said', async () => {
+  const { bot } = mk(at(14));
+  assert.strictEqual(await bot.loopReady(cross, () => true, bot.cfg.loops), null);
+});
+
+test('a reserves read that fails, an empty pool, or a coin with no KOIN pool: not sent', async () => {
+  assert.strictEqual(await mk(at(20), true).bot.loopReady(cross, () => true, { keepProfitPct: 50, pegBandPct: 10 }), null);
+  assert.strictEqual(await mk({ PT: { a: 0n, b: 1n }, PC: at(20).PC }).bot.loopReady(cross, () => true, { keepProfitPct: 50, pegBandPct: 10 }), null);
+  const { bot } = mk(at(20));
+  bot.scan.koindx = pairs.filter(p => p.id !== 'PC');
+  assert.strictEqual(await bot.loopReady(cross, () => true, { keepProfitPct: 50, pegBandPct: 10 }), null);
+});
+
+test('a loop that ends where it starts needs no peg read', async () => {
+  const { bot, reads } = mk(at(14));
+  const same = { ...cross, l: { ...cross.l, end: VUSDT } };
+  assert.ok(await bot.loopReady(same, () => true, bot.cfg.loops));
+  assert.deepStrictEqual(reads, []);
+});
