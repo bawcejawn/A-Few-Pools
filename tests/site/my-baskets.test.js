@@ -254,3 +254,11 @@ test('a saved purchase with an odd id is dropped (ids travel as a comma list in 
   assert.strictEqual(M.clean([{ ...b, id: 'a,b' }]).length, 0);
   assert.strictEqual(M.clean([b]).length, 1);
 });
+
+test('a Basket hidden and then bought again: the new purchase shows, the old ones can still be shown', () => {
+  const old = [named('A', 1)];
+  const list = M.setIdsHidden(old, M.groups(old)[0].ids).concat([named('A', 5)]);
+  assert.strictEqual(M.groups(list)[0].hidden, false, 'the card is not fully hidden');
+  assert.strictEqual(M.groups(list.filter(b => !b.hidden))[0].items.length, 1, 'only the new purchase counts by default');
+  assert.strictEqual(M.groups(list.filter(b => b.hidden)).length, 1, 'so the page still offers "Show hidden Baskets"');
+});
