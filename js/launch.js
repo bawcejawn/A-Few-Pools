@@ -29,6 +29,58 @@
     const token = q.get('token'), base = q.get('base');
     return { token: isAddr(token) ? token : '', base: isAddr(base) ? base : '' };
   }
+  // ---- pair requests (Carl 2026-12-08: new pairs stay request-only; the request carries every detail he needs) ----
+  // Everything in a request comes from a stranger's link: it is only ever shown as text (escaped), never run, and it
+  // decides nothing. The token and base are re-checked on the chain when the link is opened; the amounts and the lock
+  // are a plan, not a promise (the real deposit is checked again on this page).
+  const REQ_LOCKS = ['0', '90', '180', '365', 'life'];
+  const REQ_MAX = { name: 60, contact: 80, note: 400, site: 120 };
+  const clean = (v, max) => String(v || '').replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+  const amountOk = v => /^\d{1,15}(\.\d{1,18})?$/.test(String(v || ''));
+  function siteOk(v) {
+    const t = String(v || '').trim();
+    if (!t || t.length > REQ_MAX.site || !/^https:\/\/[^\s<>"']+$/i.test(t)) return '';
+    try { const u = new URL(t); return u.protocol === 'https:' && u.hostname.includes('.') && !u.username && !u.password ? u.href : ''; } catch (e) { return ''; }
+  }
+  function parseRequest(search) {
+    let q; try { q = new URLSearchParams(search || ''); } catch (e) { q = new URLSearchParams(''); }
+    const { token, base } = parseLink(search);
+    const amtBase = amountOk(q.get('ab')) ? q.get('ab') : '', amtTok = amountOk(q.get('at')) ? q.get('at') : '';
+    const lock = REQ_LOCKS.includes(q.get('lock')) ? q.get('lock') : '';
+    const r = { token, base, amtBase, amtTok, lock, name: clean(q.get('name'), REQ_MAX.name), site: siteOk(q.get('site')), contact: clean(q.get('contact'), REQ_MAX.contact), note: clean(q.get('note'), REQ_MAX.note) };
+    r.isRequest = !!(token && base && (amtBase || amtTok || lock || r.name || r.site || r.contact || r.note));
+    return r;
+  }
+  function requestUrl(r) {
+    if (!isAddr(r.token) || !isAddr(r.base)) throw new Error('Pick the base and paste the token address first.');
+    const q = new URLSearchParams({ token: r.token, base: r.base });
+    if (r.amtBase) { if (!amountOk(r.amtBase)) throw new Error('The base amount is not a plain number.'); q.set('ab', r.amtBase); }
+    if (r.amtTok) { if (!amountOk(r.amtTok)) throw new Error('The token amount is not a plain number.'); q.set('at', r.amtTok); }
+    if (r.lock) { if (!REQ_LOCKS.includes(String(r.lock))) throw new Error('Pick a lock.'); q.set('lock', String(r.lock)); }
+    if (r.site) { const s = siteOk(r.site); if (!s) throw new Error('The website must start with https://'); q.set('site', s); }
+    for (const k of ['name', 'contact', 'note']) { const v = clean(r[k], REQ_MAX[k]); if (v) q.set(k, v); }
+    return 'https://afewpools.com/launch.html?' + q.toString();
+  }
+  // the email for a request: a plain-text summary plus the link (mailto only; the address is the site's own setting)
+  function requestMail(to, r, baseSym, tokSym) {
+    if (!/^[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$/.test(String(to || ''))) return '';
+    const lk = lockFromParam(r.lock);
+    const body = [`Pair: ${baseSym} / ${tokSym}`, `Token: ${r.token}`, `Plans to add: ${r.amtBase || '?'} ${baseSym} + ${r.amtTok || '?'} ${tokSym}`,
+      `Lock: ${lk === null ? 'not given' : lk === Infinity ? 'lifetime' : lk === 0 ? 'no lock' : lk + ' days'}`, `Project: ${clean(r.name, REQ_MAX.name) || 'not given'}`,
+      `Website: ${siteOk(r.site) || 'not given'}`, `Contact: ${clean(r.contact, REQ_MAX.contact) || 'not given'}`, `Note: ${clean(r.note, REQ_MAX.note) || 'none'}`, '', `Open the request: ${requestUrl(r)}`].join('\n');
+    return `mailto:${to}?subject=${encodeURIComponent(`Pair request: ${baseSym}/${tokSym}`)}&body=${encodeURIComponent(body)}`;
+  }
+  // what the page offers after a check: 'refuse' | 'request' (+ create for the owner) | 'deposit' | 'live'
+  function launchStep({ ok, blocked, state, wallet, owner, viewingRequest }) {
+    if (!ok && (blocked || state !== 'none')) return { step: 'refuse', create: false, form: false };
+    if (state === 'none') {
+      const isOwner = !!(wallet && owner && wallet === owner);
+      return { step: 'request', create: !!(ok && isOwner), form: !(isOwner && viewingRequest) };
+    }
+    return { step: state === 'empty' ? 'deposit' : 'live', create: false, form: false };
+  }
+  const lockFromParam = v => (v === 'life' ? Infinity : v === '' || v == null ? null : Number(v));
+  const lockParam = d => (d === Infinity ? 'life' : String(d));
   const requestLink = (token, base) => `https://afewpools.com/launch.html?token=${encodeURIComponent(token)}&base=${encodeURIComponent(base)}`;
   // the deposit's worth in KOIN, counted on the base side only (Carl: "10,000 KOIN for one side"); baseAmount = the
   // amount actually sent, as a plain number
@@ -79,7 +131,7 @@
     if (!info || !info.exists) return 'none';
     return BigInt(info.total_shares || 0) === 0n && BigInt(info.reserve_a || 0) === 0n && BigInt(info.reserve_b || 0) === 0n ? 'empty' : 'live';
   }
-  const core = { withTax, parseLink, requestLink, koinWorth, lockChoices, unlockMs, firstShares, planDeposit, poolState, DAY, RETIRED_SHARELOCKS, openShareLock };
+  const core = { withTax, parseLink, requestLink, parseRequest, requestUrl, lockFromParam, lockParam, requestMail, launchStep, REQ_MAX, koinWorth, lockChoices, unlockMs, firstShares, planDeposit, poolState, DAY, RETIRED_SHARELOCKS, openShareLock };
   if (typeof module !== 'undefined' && module.exports) { module.exports = core; return; }
   window.AFPLaunchPage = core;
 
@@ -110,7 +162,7 @@
   async function check() {
     const my = ++S.seq;
     const base = $('lnBase').value, token = $('lnToken').value.trim();
-    $('lnDeposit').hidden = true; $('lnRequest').hidden = true; $('lnCreate').hidden = true;
+    $('lnDeposit').hidden = true; $('lnRequest').hidden = true; $('lnCreate').hidden = true; $('lnLinkBox').hidden = true; $('lnReqView').hidden = true;
     S.check = null; S.state = '';
     const pair = L().checkPair(base, token, officialIds());
     if (!pair.ok) { say(esc(pair.reason), true); return; }
@@ -122,13 +174,19 @@
     const kind = { official: 'Official token', owner: 'Verified by A Few Pools', template: 'Koinos Tools launch token, code locked' }[res.kind] || 'Not accepted';
     const lines = [`<b>${esc(tok.sym)}</b> · ${esc(token)} · ${tok.dec} decimals`, `Check: <b>${esc(kind)}</b>`]
       .concat(res.problems.map(p => '✗ ' + esc(p)), res.notes.map(n => '• ' + esc(n)));
-    if (!res.ok) { say(lines.join('<br>') + '<br>This token can not be launched here.', true); return; }
-    if (S.state === 'none') {
-      lines.push('There is no pool for this pair yet. The owner creates it (empty, ' + (L().SETTINGS.launchFeeBps / 100) + '% trading fee). Send the owner the link below; once the pool exists, come back here and add the first liquidity right away.');
-      $('lnLink').value = requestLink(token, base);
-      $('lnRequest').hidden = false;
-      $('lnCreate').hidden = !(A().wallet && A().wallet === (CFG.owner || ''));
-    } else if (S.state === 'empty') {
+    paintRequestView(res, tok);
+    const st = launchStep({ ok: res.ok, blocked: !!r.blocked, state: S.state, wallet: A().wallet || '', owner: CFG.owner || '', viewingRequest: REQ.isRequest && REQ.token === token && REQ.base === base });
+    if (st.step === 'refuse') { say(lines.join('<br>') + '<br>This token can not be launched here.', true); return; }
+    if (st.step === 'request') {
+      lines.push(res.ok
+        ? 'There is no pool for this pair yet. A Few Pools opens it (empty, ' + (L().SETTINGS.launchFeeBps / 100) + '% trading fee) after a look at your request. Fill in the request below and send us the link; once the pool exists, come back here and add the first liquidity right away.'
+        : 'This token does not pass the automatic check, so it can only be opened if A Few Pools checks it by hand and adds it to the verified list. You can still send a request below.');
+      paintRequest();
+      $('lnRequest').hidden = !st.form;
+      $('lnCreate').hidden = !st.create;
+      say(lines.join('<br>'), !res.ok);
+      return;
+    } else if (st.step === 'deposit') {
       lines.push('The pool exists and is empty: your first deposit sets its price.');
       $('lnDeposit').hidden = false; paintDeposit();
     } else {
@@ -144,7 +202,7 @@
     const blocked = blockedWhy({ ...tok, sym: raw || tok.sym }) || (setSym && setSym !== raw ? blockedWhy({ ...tok, sym: setSym }) : null) || (raw && !/^[\w.-]+$/.test(raw) ? 'Its symbol uses letters that can look like other letters. Not accepted.' : null);
     const res = L().checkToken({ ...info, official: officialIds().includes(token), blocked }, L().SETTINGS, L().OWNER_VERIFIED);
     const st = info.settings || {};
-    return { tok, res, state: poolState(pool), tax: Math.max(Number(st.buy_tax_bps || 0), Number(st.sell_tax_bps || 0)) };
+    return { tok, res, blocked, state: poolState(pool), tax: Math.max(Number(st.buy_tax_bps || 0), Number(st.sell_tax_bps || 0)) };
   }
 
   function baseTok() { return official().find(t => t.id === S.base) || null; }
@@ -173,6 +231,76 @@
     $('lnGo').disabled = !d.need.ok || S.busy || !(d.amtBase > 0n && d.amtTok > 0n) || ((pickedDays() > 0 || d.need.days > 0) && !lockOpen);
   }
   const pickedDays = () => { const v = $('lnLock').value; return v === 'life' ? Infinity : Number(v || 0); };
+
+  // ---------- pair requests ----------
+  // the request this page was opened with (from the address bar); shown as plain text only
+  let REQ = parseRequest('');
+  function paintRequestView(res, tok) {
+    const b = baseTok();
+    if (!REQ.isRequest || REQ.token !== S.token || REQ.base !== S.base) { $('lnReqView').hidden = true; return; }
+    const lk = lockFromParam(REQ.lock);
+    const rows = [
+      ['Pair', `${b ? b.sym : '?'} / ${tok.sym}`],
+      ['Token check', res.ok ? 'Passes' : 'Does not pass (needs a check by hand)'],
+      ['Plans to add', `${REQ.amtBase || '?'} ${b ? b.sym : ''} + ${REQ.amtTok || '?'} ${tok.sym}`],
+      ['Lock', lk === null ? 'Not given' : lockName(lk)],
+      ['Fits the rules', fitsRules(REQ, lk)],
+      ['Project', REQ.name || 'Not given'],
+      ['Website', REQ.site ? REQ.site + ' (not checked; type it yourself rather than trusting it)' : 'Not given'],
+      ['Contact', REQ.contact || 'Not given'],
+      ['Note', REQ.note || 'None'],
+    ];
+    $('lnReqRows').innerHTML = rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('');
+    $('lnReqView').hidden = false;
+  }
+  // does the requested plan meet the minimum and the required lock? (a hand-made link can claim anything)
+  function fitsRules(q, lk) {
+    if (!q.amtBase) return 'Unknown: no amount given';
+    const b = baseTok(), T = A().T, koinId = (T.KOIN || {}).id;
+    const px = (sym, id) => { try { return T[sym] && T[sym].id === id ? A().pxOf(sym) : 0; } catch (e) { return 0; } };
+    const worth = b ? koinWorth(S.base === koinId, q.amtBase, px(b.sym, b.id), px('KOIN', koinId)) : null;
+    if (worth === null) return 'Unknown: no price for the base right now';
+    const need = L().requiredLock(worth, L().SETTINGS);
+    if (!need.ok) return 'No: ' + need.reason;
+    if (lk === null || lk < need.days) return `No: about ${A().fmt(worth, 2)} KOIN needs a lock of ${lockName(need.days)} or longer`;
+    return `Yes: about ${A().fmt(worth, 2)} KOIN, lock ${lockName(lk)}`;
+  }
+  function requestState() {
+    const b = baseTok(); if (!b) return null;
+    const T = A().T, koinId = (T.KOIN || {}).id, v = $('lnRqBase').value.trim();
+    const px = (sym, id) => { try { return T[sym] && T[sym].id === id ? A().pxOf(sym) : 0; } catch (e) { return 0; } };
+    const worth = v ? koinWorth(S.base === koinId, v, px(b.sym, b.id), px('KOIN', koinId)) : 0;
+    const need = !v ? null : worth === null ? { ok: false, reason: 'No price for ' + b.sym + ' right now, so the KOIN worth can not be counted yet.' } : L().requiredLock(worth, L().SETTINGS);
+    return { b, worth, need };
+  }
+  function paintRequest() {
+    const d = requestState(); if (!d || !S.tok) return;
+    $('lnRqBaseLbl').textContent = d.b.sym + ' you plan to add'; $('lnRqTokLbl').textContent = S.tok.sym + ' you plan to add';
+    const sel = $('lnRqLock'), was = sel.value;
+    const req = d.need && d.need.ok ? d.need.days : 0;
+    sel.innerHTML = lockChoices(req).map(x => `<option value="${lockParam(x)}">${lockName(x)}</option>`).join('');
+    if ([...sel.options].some(o => o.value === was)) sel.value = was;
+    $('lnRqRule').textContent = !d.need ? 'Enter the ' + d.b.sym + ' amount to see the lock the rules need.'
+      : d.need.ok ? `Worth about ${A().fmt(d.worth, 2)} KOIN on the ${d.b.sym} side. ${d.need.days === 0 ? 'No lock needed (you may still choose one).' : 'Required lock: ' + lockName(d.need.days) + ' or longer.'}${d.need.days && !openShareLock(CFG.shareLock) ? ' New locks are paused while a safer lock contract is built, so this deposit can only be made once locks reopen (or with 10,000 KOIN worth or more, which needs no lock). You can still send the request now.' : ''}`
+      : (d.need.reason || 'Not enough.');
+    $('lnRqRule').classList.toggle('bad', !!(d.need && !d.need.ok));
+  }
+  function makeRequest() {
+    if (!S.tok || S.state !== 'none') throw new Error('Check the token first.');
+    const d = requestState();
+    if (!d || !d.need) throw new Error('Enter the amount you plan to add.');
+    if (!d.need.ok) throw new Error(d.need.reason || 'The amount is under the minimum.');
+    const picked = lockFromParam($('lnRqLock').value);
+    if (picked === null || picked < d.need.days) { paintRequest(); throw new Error('Pick the required lock or a longer one: ' + lockName(d.need.days) + '.'); }
+    if (!$('lnRqName').value.trim()) throw new Error('Enter your project name.');
+    if (!$('lnRqContact').value.trim()) throw new Error('Tell us how we can reach you.');
+    const r = { token: S.token, base: S.base, amtBase: $('lnRqBase').value.trim(), amtTok: $('lnRqTok').value.trim(), lock: $('lnRqLock').value, name: $('lnRqName').value, site: $('lnRqSite').value.trim(), contact: $('lnRqContact').value, note: $('lnRqNote').value };
+    $('lnLink').value = requestUrl(r);
+    const mail = requestMail(L().SETTINGS.requestEmail, r, (baseTok() || {}).sym || '?', S.tok.sym);
+    $('lnMail').hidden = !mail; if (mail) $('lnMail').href = mail;
+    $('lnLinkBox').hidden = false;
+    A().toast('Your request link is ready: copy it and send it to A Few Pools.', 'ok', 4000);
+  }
 
   async function deposit() {
     if (!A().wallet) { await A().ensureConnected(); if (!A().wallet) return; }
@@ -224,6 +352,15 @@
     const link = parseLink(location.search);
     if (link.base && officialIds().includes(link.base)) $('lnBase').value = link.base;
     if (link.token) $('lnToken').value = link.token;
+    REQ = parseRequest(location.search);
+    if (REQ.isRequest) { // fill the form with the request, so the sender can fix and re-make it
+      $('lnRqBase').value = REQ.amtBase; $('lnRqTok').value = REQ.amtTok; $('lnRqName').value = REQ.name;
+      $('lnRqSite').value = REQ.site; $('lnRqContact').value = REQ.contact; $('lnRqNote').value = REQ.note;
+      if (REQ.lock) $('lnRqLock').innerHTML = `<option value="${esc(REQ.lock)}" selected></option>`;
+    }
+    $('lnRqMake').onclick = A().guarded(async () => makeRequest());
+    $('lnRqBase').addEventListener('input', paintRequest);
+    for (const id of ['lnRqBase', 'lnRqTok', 'lnRqLock', 'lnRqName', 'lnRqSite', 'lnRqContact', 'lnRqNote']) $(id).addEventListener('input', () => { $('lnLinkBox').hidden = true; });
     $('lnCheck').onclick = A().guarded(check);
     $('lnGo').onclick = A().guarded(deposit);
     $('lnCreateBtn').onclick = A().guarded(create);
