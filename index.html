@@ -128,15 +128,15 @@ input[type=range]{width:100%;accent-color:var(--up)}
 </style>
 <link rel="stylesheet" href="css/theme.css?v=202612050154">
 <link rel="stylesheet" href="css/app.css?v=202612050112">
-<link rel="stylesheet" href="css/views.css?v=202612051800">
+<link rel="stylesheet" href="css/views.css?v=202612100031">
 </head>
 <body>
 <script src="js/views.js?v=202612081345"></script>
-<script src="js/i18n-es.js?v=202612091531"></script>
+<script src="js/i18n-es.js?v=202612100031"></script>
 <script src="js/i18n.js?v=202612091531"></script>
-<script src="js/site-nav.js?v=202612091531"></script>
+<script src="js/site-nav.js?v=202612100031"></script>
 <script src="js/welcome.js?v=202612031720"></script>
-<script src="js/app.js?v=202612091531"></script>
+<script src="js/app.js?v=202612100031"></script>
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <div class="top">
 <header>
@@ -277,98 +277,156 @@ input[type=range]{width:100%;accent-color:var(--up)}
     </div>
 
     <div class="panel owner ownerCell" id="ownerBox" hidden data-i18n-skip>
-      <h3 style="margin:0 0 4px">Owner</h3>
-      <p class="status" style="margin:0 0 8px">Only the owner's wallet sees this.</p>
-      <div class="field"><label>Create a pool</label>
-        <div class="inrow"><select id="cA"></select><select id="cB"></select><select id="cFee"><option value="300">3%</option><option value="100">1%</option><option value="30">0.3%</option></select></div>
-        <div class="inrow" id="cAxRow" hidden><input id="cAx" placeholder="First token: paste its contract address (1...)" autocomplete="off" spellcheck="false" style="font-size:15px"></div>
-        <div class="inrow" id="cBxRow" hidden><input id="cBx" placeholder="Second token: paste its contract address (1...)" autocomplete="off" spellcheck="false" style="font-size:15px"></div>
-        <div class="hint">Pick "Other token…" to pool any Koinos token by its address. The page reads its symbol and decimals from the chain and shows them before you sign.</div></div>
-      <div class="field"><label>First deposit (optional: sets the starting price)</label>
-        <div class="inrow"><input id="cAmtA" inputmode="decimal" placeholder="Amount of the first token" autocomplete="off"><input id="cAmtB" inputmode="decimal" placeholder="Amount of the second token" autocomplete="off"></div>
-        <div class="hint"><span>With amounts, the pool is created and filled in <b>one</b> transaction, so nobody can deposit in between and set a different price. Use the market price (1 first token = <span id="cPx">?</span> second token). Leave both empty to create an <b>empty</b> pool: then whoever adds liquidity first sets the price.</span></div></div>
-      <button class="btn wide" id="cGo" type="button">Create an empty pool (no deposit)</button>
-      <h3 class="sub">Auto-claim by the bot</h3>
-      <p class="status" style="margin:0 0 6px">Let the bot claim your owner share and put it back to work. The bot can only send fees to the address below, which only you can change.</p>
-      <div class="field"><label for="fsAddr">Bot address (collector and fee destination)</label><div class="inrow"><input id="fsAddr" placeholder="1..." autocomplete="off" style="font-size:15px"></div><div class="hint"><span id="fsNow"></span></div></div>
-      <button class="btn wide" id="fsGo" type="button">Save auto-claim setting</button>
-      <div id="v2Box" hidden>
-        <h3 class="sub">Pool fees</h3>
-        <p class="status" style="margin:0 0 6px">Raise or lower any pool's fee (up to 3%) and your owner cut of it (up to 20%). The contract refuses anything above the caps.</p>
-        <div class="field"><label for="pfPool">Pool</label><div class="inrow"><select id="pfPool"></select></div></div>
-        <div class="field"><label>New pool fee (%) and owner cut (% of the fee)</label><div class="inrow"><input id="pfFee" inputmode="decimal" placeholder="Pool fee, e.g. 1" autocomplete="off"><input id="pfOwner" inputmode="decimal" placeholder="Owner cut, e.g. 10" autocomplete="off"></div></div>
-        <button class="btn wide" id="pfGo" type="button">Save pool fees</button>
-        <h3 class="sub">Pause</h3>
-        <p class="status" id="pzNow" style="margin:0 0 6px"></p>
-        <button class="btn wide" id="pzGo" type="button">Pause swaps and deposits</button>
-        <h3 class="sub">Code upgrades</h3>
-        <p class="status" id="upNow" style="margin:0 0 6px"></p>
-        <div class="inrow"><button class="btn" id="upAnnounce" type="button">Announce upgrade</button><button class="btn" id="upCancel" type="button">Cancel upgrade</button></div>
-        <p class="status" style="margin:6px 0">After "Announce upgrade", Claude gives you a file made by deploy.js (for example upgrade-tx.json). This button checks it, your owner wallet signs it in Kondor and pays its mana, and the page sends it.</p>
-        <button class="btn wide" id="upSend" type="button">Send prepared upgrade</button>
-        <input type="file" id="upFile" accept=".json,application/json" hidden>
-        <div id="bkSetup">
-          <h3 class="sub">Baskets contract (one time)</h3>
-        <p class="status" style="margin:0 0 6px">Claude gives you a file made by contracts/baskets/deploy.js (baskets-deploy-tx.json). This button checks it, your owner wallet signs it in Kondor and pays its mana, and the page sends it.</p>
-        <button class="btn wide" id="bkSend" type="button">Send prepared Baskets setup</button>
-        <input type="file" id="bkFile" accept=".json,application/json" hidden>
-        </div>
-        <div id="bkUp" hidden>
-          <h3 class="sub">Baskets contract upgrades</h3>
-        <p class="status" id="bkUpNow" style="margin:0 0 6px"></p>
-        <div class="inrow"><button class="btn" id="bkAnnounce" type="button">Announce Baskets upgrade</button><button class="btn" id="bkCancel" type="button">Cancel Baskets upgrade</button></div>
-        <p class="status" style="margin:6px 0">These buttons are for the Baskets contract, not the pool. After "Announce Baskets upgrade", Claude gives you baskets-upgrade-tx.json (made by contracts/baskets/deploy.js). This button checks it, your owner wallet signs it in Kondor and pays its mana, and the page sends it.</p>
-        <button class="btn wide" id="bkUpSend" type="button">Send prepared Baskets upgrade</button>
-        <input type="file" id="bkUpFile" accept=".json,application/json" hidden>
-        </div>
-        <div id="vtSetup">
-          <h3 class="sub">Roadmap votes contract (one time)</h3>
-        <p class="status" style="margin:0 0 6px">Claude gives you a file made by contracts/votes/deploy.js (votes-deploy-tx.json). This button checks it, your owner wallet signs it in Kondor and pays its mana, and the page sends it.</p>
-        <button class="btn wide" id="vtSend" type="button">Send prepared Roadmap votes setup</button>
-        <input type="file" id="vtFile" accept=".json,application/json" hidden>
-        </div>
-        <div id="slSetup">
-          <h3 class="sub">Liquidity lock contract (one time, after the pool v4 upgrade)</h3>
-        <p class="status" style="margin:0 0 6px">Claude gives you a file made by contracts/sharelock/deploy.js (sharelock-deploy-tx.json). This button checks it, your owner wallet signs it in Kondor and pays its mana, and the page sends it. The lock contract has no owner and can never be changed.</p>
-        <button class="btn wide" id="slSend" type="button">Send prepared liquidity lock setup</button>
-        <input type="file" id="slFile" accept=".json,application/json" hidden>
-        </div>
-        <div id="obSetup">
-          <h3 class="sub">Offer board contract (one time)</h3>
-        <p class="status" style="margin:0 0 6px">For the Escrow swap and Cross-chain swap pages. Claude gives you a file made by contracts/offers/deploy.js (offers-deploy-tx.json). This button checks it, your owner wallet signs it in Kondor and pays its mana, and the page sends it.</p>
-        <button class="btn wide" id="obSend" type="button">Send prepared offer board setup</button>
-        <input type="file" id="obFile" accept=".json,application/json" hidden>
-        </div>
-        <div id="vtOpen" hidden>
-          <h3 class="sub">Roadmap votes: open an item</h3>
-          <p class="status" style="margin:0 0 6px">Only items you open take votes (one wallet, one vote). Type the item id exactly as on the Roadmap (a-z, 0-9 and -), for example base-tab.</p>
-          <input id="vtItem" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="item id" aria-label="Roadmap item id">
-          <button class="btn wide" id="vtOpenBtn" type="button">Open this item for votes</button>
-        </div>
-        <div id="bkOwner" hidden>
-          <h3 class="sub">Sponsored Basket requests</h3>
-          <p class="status" id="bkOwnerNow" style="margin:0 0 6px"></p>
-          <div class="scroll"><table><tbody id="bkWaitBody"></tbody></table></div>
-        </div>
-        <div id="hoBox" hidden>
-          <h3 class="sub">Move the owner role to another wallet</h3>
-          <p class="status" id="hoNow" style="margin:0 0 6px"></p>
-          <div class="field"><label for="hoAddr">New owner wallet</label><div class="inrow"><input id="hoAddr" placeholder="1..." autocomplete="off" spellcheck="false" style="font-size:15px"></div><div class="hint">Step 1 here. Step 2: connect the NEW wallet on this page and press "Accept owner role". Nothing changes until then.</div></div>
-          <div class="inrow"><button class="btn" id="hoPropose" type="button">Propose new owner</button><button class="btn" id="hoCancel" type="button">Cancel proposal</button></div>
-        </div>
+      <div class="ownTop">
+        <h3>Owner panel</h3>
+        <p class="status">Only the owner's wallet sees this. Every button shows you what it will do before your wallet signs.</p>
       </div>
-      <div id="incBox">
-        <h3 class="sub">Income</h3>
-        <p class="status" style="margin:0 0 6px">What came in each day: aggregator fees (to the bot wallet), your owner cut of the pool fees, and what the bot's loops made. Read from the chain; only shown here.</p>
-        <div class="inrow"><select id="incDays" aria-label="How many days"><option value="7">Last 7 days</option><option value="14">Last 14 days</option><option value="30">Last 30 days</option></select><button class="btn" id="incGo" type="button">Show income</button></div>
-        <p class="status" id="incNow" style="margin:6px 0">Press "Show income" to read it (it takes a few seconds).</p>
-        <div class="scroll"><table><thead><tr><th>Day</th><th>Fees</th><th>Owner cut</th><th>Loops</th><th>All</th></tr></thead><tbody id="incBody"></tbody></table></div>
-        <div class="status" id="incTokens" style="margin:6px 0"></div>
-        <h3 class="sub">Pool fee changes: before and after</h3>
-        <div class="scroll"><table><thead id="incFeeHead" hidden><tr><th></th><th>Volume in</th><th>Pool fee</th><th>Owner cut</th></tr></thead><tbody id="incFeeBody"></tbody></table></div>
-      </div>
-      <h3 class="sub">Owner fees waiting to be claimed</h3>
-      <div class="scroll"><table><tbody id="feeBody"></tbody></table></div>
+      <nav class="ownJump" aria-label="Owner sections"><a href="#ownMoney">Money in</a><a href="#ownReq">Requests</a><a href="#ownPools">Pools</a><a href="#ownCode">Contracts</a><a href="#ownRole">Owner role</a></nav>
+      <section class="ownGrp" id="ownMoney" aria-labelledby="ownMoneyH">
+        <div class="ownGH"><h3 id="ownMoneyH"><span class="ownN" aria-hidden="true">1</span>Money in</h3><p>Claim your fees, let the bot claim them for you, and see what came in.</p></div>
+        <div class="ownCards">
+          <div class="ownCard span2" id="ownFees">
+            <h3 class="sub">Owner fees waiting to be claimed</h3>
+            <p class="status" style="margin:0 0 6px">Your cut of each pool's fees that is not claimed yet. Claim sends it to your wallet.</p>
+            <div class="scroll"><table><tbody id="feeBody"></tbody></table></div>
+          </div>
+          <div class="ownCard">
+            <h3 class="sub">Auto-claim by the bot</h3>
+            <p class="status" style="margin:0 0 6px">Let the bot claim your owner share and put it back to work. The bot can only send fees to the address below, which only you can change.</p>
+            <div class="field"><label for="fsAddr">Bot address (collector and fee destination)</label><div class="inrow"><input id="fsAddr" placeholder="1..." autocomplete="off" style="font-size:15px"></div><div class="hint"><span id="fsNow"></span></div></div>
+            <button class="btn wide" id="fsGo" type="button">Save auto-claim setting</button>
+          </div>
+          <div id="incBox" class="ownCard wide">
+            <h3 class="sub">Income</h3>
+            <p class="status" style="margin:0 0 6px">What came in each day: aggregator fees (to the bot wallet), your owner cut of the pool fees, and what the bot's loops made. Read from the chain; only shown here.</p>
+            <div class="inrow"><select id="incDays" aria-label="How many days"><option value="7">Last 7 days</option><option value="14">Last 14 days</option><option value="30">Last 30 days</option></select><button class="btn" id="incGo" type="button">Show income</button></div>
+            <p class="status" id="incNow" style="margin:6px 0">Press "Show income" to read it (it takes a few seconds).</p>
+            <div class="scroll"><table><thead><tr><th>Day</th><th>Fees</th><th>Owner cut</th><th>Loops</th><th>All</th></tr></thead><tbody id="incBody"></tbody></table></div>
+            <div class="status" id="incTokens" style="margin:6px 0"></div>
+            <h3 class="sub">Pool fee changes: before and after</h3>
+            <div class="scroll"><table><thead id="incFeeHead" hidden><tr><th></th><th>Volume in</th><th>Pool fee</th><th>Owner cut</th></tr></thead><tbody id="incFeeBody"></tbody></table></div>
+          </div>
+        </div>
+      </section>
+      <section class="ownGrp" id="ownReq" data-v2 hidden aria-labelledby="ownReqH">
+        <div class="ownGH"><h3 id="ownReqH"><span class="ownN" aria-hidden="true">2</span>Requests</h3><p>Things other people are waiting on you for.</p></div>
+        <div class="ownCards">
+          <div id="bkOwner" class="ownCard" hidden>
+            <h3 class="sub">Sponsored Basket requests</h3>
+            <p class="status" id="bkOwnerNow" style="margin:0 0 6px"></p>
+            <div class="scroll"><table><tbody id="bkWaitBody"></tbody></table></div>
+          </div>
+          <div id="vtOpen" class="ownCard" hidden>
+            <h3 class="sub">Roadmap votes: open an item</h3>
+            <p class="status" style="margin:0 0 6px">Only items you open take votes (one wallet, one vote). Type the item id exactly as on the Roadmap (a-z, 0-9 and -), for example base-tab.</p>
+            <div class="inrow"><input id="vtItem" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="item id" aria-label="Roadmap item id"></div>
+            <button class="btn wide" id="vtOpenBtn" type="button">Open this item for votes</button>
+          </div>
+          <p class="status ownNone">Nothing is waiting for you right now.</p>
+        </div>
+      </section>
+      <section class="ownGrp" id="ownPools" aria-labelledby="ownPoolsH">
+        <div class="ownGH"><h3 id="ownPoolsH"><span class="ownN" aria-hidden="true">3</span>Pools</h3><p>Open a new pool, change a pool's fees, or stop trading in an emergency.</p></div>
+        <div class="ownCards">
+          <div class="ownCard" id="ownCreate">
+            <h3 class="sub">Create a pool</h3>
+            <div class="field"><label>Tokens and pool fee</label>
+              <div class="inrow"><select id="cA"></select><select id="cB"></select><select id="cFee"><option value="300">3%</option><option value="100">1%</option><option value="30">0.3%</option></select></div>
+              <div class="inrow" id="cAxRow" hidden><input id="cAx" placeholder="First token: paste its contract address (1...)" autocomplete="off" spellcheck="false" style="font-size:15px"></div>
+              <div class="inrow" id="cBxRow" hidden><input id="cBx" placeholder="Second token: paste its contract address (1...)" autocomplete="off" spellcheck="false" style="font-size:15px"></div>
+              <div class="hint">Pick "Other token…" to pool any Koinos token by its address. The page reads its symbol and decimals from the chain and shows them before you sign.</div></div>
+            <div class="field"><label>First deposit (optional: sets the starting price)</label>
+              <div class="inrow"><input id="cAmtA" inputmode="decimal" placeholder="Amount of the first token" autocomplete="off"><input id="cAmtB" inputmode="decimal" placeholder="Amount of the second token" autocomplete="off"></div>
+              <div class="hint"><span>With amounts, the pool is created and filled in <b>one</b> transaction, so nobody can deposit in between and set a different price. Use the market price (1 first token = <span id="cPx">?</span> second token). Leave both empty to create an <b>empty</b> pool: then whoever adds liquidity first sets the price.</span></div></div>
+            <button class="btn wide" id="cGo" type="button">Create an empty pool (no deposit)</button>
+          </div>
+          <div class="ownCard" id="v2Box" data-v2 hidden>
+            <h3 class="sub">Pool fees</h3>
+            <p class="status" style="margin:0 0 6px">Raise or lower any pool's fee (up to 3%) and your owner cut of it (up to 20%). The contract refuses anything above the caps.</p>
+            <div class="field"><label for="pfPool">Pool</label><div class="inrow"><select id="pfPool"></select></div></div>
+            <div class="field"><label>New pool fee (%) and owner cut (% of the fee)</label><div class="inrow"><input id="pfFee" inputmode="decimal" placeholder="Pool fee, e.g. 1" autocomplete="off"><input id="pfOwner" inputmode="decimal" placeholder="Owner cut, e.g. 10" autocomplete="off"></div></div>
+            <button class="btn wide" id="pfGo" type="button">Save pool fees</button>
+          </div>
+          <div class="ownCard" id="ownPause" data-v2 data-danger hidden>
+            <h3 class="sub">Pause</h3>
+            <p class="status" id="pzNow" style="margin:0 0 6px"></p>
+            <button class="btn wide" id="pzGo" type="button">Pause swaps and deposits</button>
+          </div>
+        </div>
+      </section>
+      <section class="ownGrp" id="ownCode" data-v2 hidden aria-labelledby="ownCodeH">
+        <div class="ownGH"><h3 id="ownCodeH"><span class="ownN" aria-hidden="true">4</span>Contracts: upgrades and one-time setups</h3><p>You only need this when Claude gives you a prepared file.</p></div>
+        <div class="ownHelp">
+          <b>How an upgrade works</b>
+          <ol>
+            <li><b>Announce</b> on the contract's card. This starts the upload window (right away, or 48 hours later if the delay is on). Nothing changes yet.</li>
+            <li><b>Ask Claude for the file.</b> Claude makes it with deploy.js and tells you which one to pick.</li>
+            <li><b>Send prepared …</b> and pick that file. The page checks it first, then your owner wallet signs it in Kondor and pays its mana. If the page says the signed file was saved instead, give that file to Claude to send.</li>
+          </ol>
+          <p>Changed your mind? Press <b>Cancel</b>: the window closes and the old code stays. For Baskets, also press Cancel right after the upload (its window does not close by itself).</p>
+        </div>
+        <h4 class="ownSub">Upgrades</h4>
+        <div class="ownCards">
+          <div class="ownCard">
+            <h3 class="sub">Pool contract</h3>
+            <p class="status ownState" id="upNow"></p>
+            <div class="ownStep"><span class="ownSN" aria-hidden="true">1</span><div><b>Open the window</b>
+              <div class="inrow"><button class="btn" id="upAnnounce" type="button">Announce upgrade</button><button class="btn" id="upCancel" type="button">Cancel upgrade</button></div></div></div>
+            <div class="ownStep"><span class="ownSN" aria-hidden="true">2</span><div><b>Send Claude's file</b><small>For example upgrade-tx.json, made by deploy.js.</small>
+              <button class="btn wide" id="upSend" type="button">Send prepared upgrade</button></div></div>
+            <input type="file" id="upFile" accept=".json,application/json" hidden>
+          </div>
+          <div id="bkUp" class="ownCard" hidden>
+            <h3 class="sub">Baskets contract</h3>
+            <p class="status ownState" id="bkUpNow"></p>
+            <div class="ownStep"><span class="ownSN" aria-hidden="true">1</span><div><b>Open the window</b><small>These buttons are for the Baskets contract, not the pool.</small>
+              <div class="inrow"><button class="btn" id="bkAnnounce" type="button">Announce Baskets upgrade</button><button class="btn" id="bkCancel" type="button">Cancel Baskets upgrade</button></div></div></div>
+            <div class="ownStep"><span class="ownSN" aria-hidden="true">2</span><div><b>Send Claude's file</b><small>baskets-upgrade-tx.json, made by contracts/baskets/deploy.js.</small>
+              <button class="btn wide" id="bkUpSend" type="button">Send prepared Baskets upgrade</button></div></div>
+            <input type="file" id="bkUpFile" accept=".json,application/json" hidden>
+          </div>
+        </div>
+        <h4 class="ownSub">One-time setups</h4>
+        <p class="status ownSubP">Each one is done once, for a new contract. Its card goes away once the contract is live.</p>
+        <div class="ownCards">
+          <div id="bkSetup" class="ownCard">
+            <h3 class="sub">Baskets contract (one time)</h3>
+            <p class="status" style="margin:0 0 6px">Claude gives you a file made by contracts/baskets/deploy.js (baskets-deploy-tx.json). This button checks it, your owner wallet signs it in Kondor and pays its mana, and the page sends it.</p>
+            <button class="btn wide" id="bkSend" type="button">Send prepared Baskets setup</button>
+            <input type="file" id="bkFile" accept=".json,application/json" hidden>
+          </div>
+          <div id="vtSetup" class="ownCard">
+            <h3 class="sub">Roadmap votes contract (one time)</h3>
+            <p class="status" style="margin:0 0 6px">Claude gives you a file made by contracts/votes/deploy.js (votes-deploy-tx.json). This button checks it, your owner wallet signs it in Kondor and pays its mana, and the page sends it.</p>
+            <button class="btn wide" id="vtSend" type="button">Send prepared Roadmap votes setup</button>
+            <input type="file" id="vtFile" accept=".json,application/json" hidden>
+          </div>
+          <div id="slSetup" class="ownCard">
+            <h3 class="sub">Liquidity lock contract (one time, after the pool v4 upgrade)</h3>
+            <p class="status" style="margin:0 0 6px">Claude gives you a file made by contracts/sharelock/deploy.js (sharelock-deploy-tx.json). This button checks it, your owner wallet signs it in Kondor and pays its mana, and the page sends it. The lock contract has no owner and can never be changed.</p>
+            <button class="btn wide" id="slSend" type="button">Send prepared liquidity lock setup</button>
+            <input type="file" id="slFile" accept=".json,application/json" hidden>
+          </div>
+          <div id="obSetup" class="ownCard">
+            <h3 class="sub">Offer board contract (one time)</h3>
+            <p class="status" style="margin:0 0 6px">For the Escrow swap and Cross-chain swap pages. Claude gives you a file made by contracts/offers/deploy.js (offers-deploy-tx.json). This button checks it, your owner wallet signs it in Kondor and pays its mana, and the page sends it.</p>
+            <button class="btn wide" id="obSend" type="button">Send prepared offer board setup</button>
+            <input type="file" id="obFile" accept=".json,application/json" hidden>
+          </div>
+          <p class="status ownNone">All one-time setups are done.</p>
+        </div>
+      </section>
+      <section class="ownGrp" id="ownRole" data-v2 hidden aria-labelledby="ownRoleH">
+        <div class="ownGH"><h3 id="ownRoleH"><span class="ownN" aria-hidden="true">5</span>Owner role</h3><p>Hand the owner role to another wallet. Two steps: nothing changes until the new wallet accepts.</p></div>
+        <div class="ownCards">
+          <div id="hoBox" class="ownCard" hidden>
+            <h3 class="sub">Move the owner role to another wallet</h3>
+            <p class="status" id="hoNow" style="margin:0 0 6px"></p>
+            <div class="field"><label for="hoAddr">New owner wallet</label><div class="inrow"><input id="hoAddr" placeholder="1..." autocomplete="off" spellcheck="false" style="font-size:15px"></div><div class="hint">Step 1 here. Step 2: connect the NEW wallet on this page and press "Accept owner role". Nothing changes until then.</div></div>
+            <div class="inrow"><button class="btn" id="hoPropose" type="button">Propose new owner</button><button class="btn" id="hoCancel" type="button">Cancel proposal</button></div>
+          </div>
+        </div>
+      </section>
     </div>
     <div class="panel owner ownerCell" id="hoAcceptBox" hidden data-i18n-skip>
       <h3 style="margin:0 0 4px">Owner role offered to this wallet</h3>
@@ -651,7 +709,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/mana-msg.js?v=202612042216"></script>
 <script src="js/pools-list.js?v=202612060629"></script>
 <script src="js/pool-volume.js?v=202612080718"></script>
-<script src="js/pools.js?v=202612100130"></script>
+<script src="js/pools.js?v=202612100352"></script>
 <script src="js/token-safety.js?v=202612052110"></script>
 <script src="js/swap.js?v=202612051500"></script>
 <script src="js/basket-perf.js?v=202612050541"></script>

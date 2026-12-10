@@ -5,12 +5,13 @@
   const LINKS = [
     ['index.html', 'Pools'],
     ['rebalance.html', 'Rebalance'],
+    ['baskets.html', 'Baskets'],
     ['dust.html', 'Sweep dust'],
-    ['route.html', 'Best route'],
     ['vhp.html', 'VHP chart'],
   ];
+  // Carl (2026-12-09): Baskets moved up next to Rebalance, Best route moved down into More
   const MORE = [
-    ['baskets.html', 'Baskets', 'Ready-made mixes: find one, buy it in one go'],
+    ['route.html', 'Best route', 'The cheapest way to buy KOIN: every swap and bridge compared'],
     ['bot.html', 'Bot', 'Live status: is it watching, and why it is not trading'],
     ['tokens.html', 'Tokens', 'Find a token: price, pools and the real address'],
     ['learn.html', 'Learn', 'KOIN, VHP, mana and pools, explained simply'],
