@@ -153,12 +153,8 @@
       const tx = await Transaction.prepareTransaction({ header: { rc_limit: rcLimit, payer: W.address }, operations: ops.filter(Boolean) }, provider, W.address);
       const signer = kondor.getSigner(W.address);
       toast('Check the Kondor popup to review and sign.', 'info', 8000);
-      let res;
-      try { res = await signer.sendTransaction(JSON.parse(JSON.stringify(tx)), { broadcast: true, abis: plainAbis }); }
-      catch (e) {
-        if (/clone|serializ/i.test(String(e))) res = await signer.sendTransaction(JSON.parse(JSON.stringify(tx)), { broadcast: true });
-        else throw e;
-      }
+      // the wallet only signs; what it signed is checked against what was built before it is sent (AB-073)
+      const res = await AFPSignedCheck.signCheckSend({ signer, provider, tx, rcAvailable: rc, abis: plainAbis });
       const txId = res.transaction.id;
       if (res.receipt && res.receipt.reverted) throw new Error('The transaction reverted on-chain (prices moved past your minimum). Nothing was traded; only some mana was used, and it recharges.');
       entry = { t: Date.now(), ...activity, txId, status: 'pending' };

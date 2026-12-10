@@ -1,4 +1,4 @@
-// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit 8c86a5d.
+// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit 47f77f3b23ad4e793d04fa64d4d2fcecf1d950c7 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
 // Allowance checker and revoke: finds the KCS-4 token allowances a wallet has given, and
 // builds the transaction that cancels them (approve with value 0).
 //
@@ -14,7 +14,8 @@
 //    textContent, never as HTML.
 
 import { Contract, Serializer, Transaction, utils } from '../../../koilib-global.js'; // A Few Pools change: relative path instead of an import map
-import { NodeError, estimateMana, explainError } from '../../koilib-fixes/src/index.js';
+import { NodeError, TEST_COPY_NOTE, estimateMana, explainError } from '../../koilib-fixes/src/index.js';
+import { isMainnetChainId } from '../../kit/src/chain-id.js';
 
 // A uint64 allowance of 2^64 - 1 means "no limit": the spender can take everything.
 export const UNLIMITED = 2n ** 64n - 1n;
@@ -68,6 +69,8 @@ export function parseAddressList(text, { max = LIMITS.tokens } = {}) {
 
 // At most this many allowances are cancelled in one transaction (one wallet approval).
 export const MAX_REVOKES_PER_TX = 10;
+// "Cancel many" (item 72) sends batches of MAX_REVOKES_PER_TX, one after another, up to this many in all.
+export const MAX_REVOKES_IN_ONE_GO = 100;
 
 export const LIMITS = Object.freeze({
   allowancePage: 50, // allowances read per get_allowances call
@@ -75,7 +78,23 @@ export const LIMITS = Object.freeze({
   historyPage: 100, // account history entries per call
   historyEntries: 2000, // newest entries scanned for approvals
   tokens: 100, // tokens checked per wallet
+  retryWaitsMs: [1000, 3000, 8000], // public nodes drop some reads in a burst: wait and ask again before giving up
 });
+
+const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+
+// Runs fn again after each wait when the node gives no answer (a dropped or broken read). An answer from the
+// chain itself (ChainAnswer) is never retried: it would say the same again.
+async function retried(fn, waits) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fn();
+    } catch (error) {
+      if (error instanceof ChainAnswer || attempt >= waits.length) throw error;
+      await sleep(waits[attempt]);
+    }
+  }
+}
 
 const ADDRESS_PATTERN = /^[1-9A-HJ-NP-Za-km-z]{25,35}$/;
 
@@ -334,7 +353,7 @@ export async function checkWallet(provider, owner, { knownTokens = [], extraToke
   onProgress({ step: 'history' });
   let history;
   try {
-    history = await findApprovedTokens(provider, owner, { pageSize: max.historyPage, maxEntries: max.historyEntries, untilTransaction });
+    history = await retried(() => findApprovedTokens(provider, owner, { pageSize: max.historyPage, maxEntries: max.historyEntries, untilTransaction }), max.retryWaitsMs);
   } catch (error) {
     history = { tokens: [], scanned: 0, complete: false, available: true, error: plain(error) };
   }
@@ -348,8 +367,8 @@ export async function checkWallet(provider, owner, { knownTokens = [], extraToke
   for (const [index, address] of list.entries()) {
     onProgress({ step: 'token', index, total: list.length, address });
     try {
-      const allowances = await listAllowances(provider, address, owner, { pageSize: max.allowancePage, maxPages: max.allowancePages });
-      const info = await readTokenInfo(provider, address);
+      const allowances = await retried(() => listAllowances(provider, address, owner, { pageSize: max.allowancePage, maxPages: max.allowancePages }), max.retryWaitsMs);
+      const info = await retried(() => readTokenInfo(provider, address), max.retryWaitsMs);
       if (!allowances.supported) {
         // A well-known token (KOIN, VHP) always has get_allowances: if it says no, the node failed.
         if (knownTokens.includes(address)) result.failed.push({ address, message: `the node could not list allowances (${allowances.reason})` });
@@ -383,10 +402,10 @@ export async function assertNetwork(provider, network) {
   if (network !== 'mainnet' && network !== 'test') throw new TypeError('network must be "mainnet" or "test"');
   const chainId = await provider.getChainId();
   if (typeof chainId !== 'string' || chainId === '') throw new Error('The node did not give its chain id. Nothing was sent.');
-  if (network === 'mainnet' && chainId !== MAINNET_CHAIN_ID) {
+  if (network === 'mainnet' && !isMainnetChainId(chainId)) {
     throw new Error('This node is not Koinos mainnet, but mainnet was picked. Nothing was sent.');
   }
-  if (network === 'test' && chainId === MAINNET_CHAIN_ID) {
+  if (network === 'test' && isMainnetChainId(chainId)) {
     throw new Error('This node is Koinos MAINNET, but a test chain was picked. Nothing was sent.');
   }
   return chainId;
@@ -485,6 +504,61 @@ export async function revokeAllowances({ provider, signer, owner, items, network
   };
 }
 
+/**
+ * Item 72: the allowances to cancel, split into transactions of at most MAX_REVOKES_PER_TX each, in order.
+ * Refuses an empty list, a repeated allowance and more than MAX_REVOKES_IN_ONE_GO in all.
+ */
+export function revokeBatches(owner, items, { size = MAX_REVOKES_PER_TX } = {}) {
+  assertAddress(owner, 'owner');
+  if (!Array.isArray(items) || items.length === 0) throw new TypeError('pick at least one allowance to cancel');
+  if (items.length > MAX_REVOKES_IN_ONE_GO) throw new TypeError(`at most ${MAX_REVOKES_IN_ONE_GO} allowances can be cancelled in one go`);
+  if (!Number.isInteger(size) || size < 1 || size > MAX_REVOKES_PER_TX) throw new TypeError(`a batch holds 1 to ${MAX_REVOKES_PER_TX} allowances`);
+  const seen = new Set();
+  const all = items.map((item) => {
+    const token = assertAddress(item?.token, 'token');
+    const spender = assertAddress(item?.spender, 'spender');
+    const key = `${token}/${spender}`;
+    if (seen.has(key)) throw new TypeError(`the same allowance is listed twice (${key})`);
+    seen.add(key);
+    return { token, spender };
+  });
+  const batches = [];
+  for (let i = 0; i < all.length; i += size) batches.push(all.slice(i, i + size));
+  return batches;
+}
+
+/**
+ * Item 72: cancels many allowances, one transaction per batch of MAX_REVOKES_PER_TX, one after another.
+ * Each batch is a full revokeAllowances() (same checks, its own dry run and signature in the owner's wallet).
+ * It stops at the first batch that fails or that the person says no to: batches already sent stay done.
+ * onBatch({ batch, of, items }) runs before each batch; onDone(result, { batch, of }) after each one.
+ * Returns { batches, results, confirmed }. A failure is thrown with error.batch, error.of and error.results.
+ */
+export async function revokeInBatches({ owner, items, onBatch = () => {}, onDone = () => {}, revoke = revokeAllowances, ...options }) {
+  const batches = revokeBatches(owner, items);
+  const results = [];
+  for (const [i, batch] of batches.entries()) {
+    const where = { batch: i + 1, of: batches.length };
+    onBatch({ ...where, items: batch });
+    let result;
+    try {
+      result = await revoke({ ...options, owner, items: batch });
+    } catch (error) {
+      const e = error instanceof Error ? error : new Error(String(error));
+      Object.assign(e, where, { results });
+      throw e;
+    }
+    results.push(result);
+    // A problem in the caller's own callback is not a failed cancel: this batch is already in a block.
+    try {
+      onDone(result, where);
+    } catch {
+      // ignored on purpose
+    }
+  }
+  return { batches: batches.length, results, confirmed: results.flatMap((r) => r.confirmed ?? []) };
+}
+
 // Belt and braces: the payer is the owner, and every operation is approve(owner, spender, 0)
 // on the listed token, in order. Anything else is refused before it is sent.
 const approveEntry = utils.tokenAbi.methods.approve.entry_point;
@@ -503,7 +577,7 @@ export async function verifyTransaction(tx, owner, items, expect = {}) {
   if (h.payer !== owner) refuse('another account pays for it');
   if (h.payee && h.payee !== owner) refuse('another account is its payee');
   if (expect.chainId !== undefined && h.chain_id !== expect.chainId) refuse('it is for another chain');
-  if (expect.network === 'test' && h.chain_id === MAINNET_CHAIN_ID) refuse('it is for mainnet');
+  if (expect.network === 'test' && isMainnetChainId(h.chain_id)) refuse('it is for mainnet');
   if (expect.header) {
     for (const field of ['chain_id', 'rc_limit', 'nonce', 'payer', 'payee', 'operation_merkle_root']) {
       if (String(h[field] ?? '') !== String(expect.header[field] ?? '')) refuse(`the wallet changed its ${field}`);
@@ -546,7 +620,7 @@ export function describeError(error, step) {
     return 'The cancel was sent, but the node did not confirm it in time. Click "Check allowances" again before cancelling again.';
   }
   if (error?.fromWallet && (step === 'connect' || step === 'estimate' || step === 'sign') && /\b(reject(ed)?|denied|declined|cancell?ed by (the )?user|user (closed|cancell?ed))\b/i.test(message)) {
-    return 'You said no in Kondor. Nothing was sent.';
+    return error?.afterTestRun ? `You said no in Kondor. ${TEST_COPY_NOTE}` : 'You said no in Kondor. Nothing was sent.';
   }
   return explainError(error)?.message ?? message;
 }

@@ -39,7 +39,8 @@ export const EVM_ESCROW_TOKENS = Object.freeze({
   'evm-31337': [{ sym: 'ETH', address: NATIVE, decimals: 18 }],
 });
 export const EVM_ESCROW_CHAINS = ['evm-8453', 'evm-1'];
-const TEST_CHAINS = ['evm-84532', 'evm-11155111', 'evm-31337'];
+// public test chains only: the page's CSP has no localhost (audit AB-081), so the local chain (evm-31337) can't be reached
+const TEST_CHAINS = ['evm-84532', 'evm-11155111'];
 
 const state = { key: '', chain: null, contract: '', ok: false, account: '', busy: false, tokens: [], pending: null };
 
