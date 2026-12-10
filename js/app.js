@@ -48,7 +48,7 @@
     ['trade', 'Trade', I.trade, './#trade'],
     ['liquidity', 'Liquidity', I.liquidity, './#liquidity'],
     ['pools', 'Pools', I.pools, './#pools'],
-    ['route', 'Route', I.route, 'route.html'],
+    ['baskets', 'Baskets', I.basket, 'baskets.html'],
   ];
   const bar = document.createElement('nav');
   bar.className = 'appBar'; bar.setAttribute('aria-label', 'App');
@@ -61,7 +61,7 @@
     ['rebalance.html', 'Rebalance', 'One token into a Basket of up to 10', I.rebalance],
     ['dust.html', 'Sweep dust', 'Sell small leftover balances into one token', I.dust],
     ['vhp.html', 'VHP chart', 'Buy VHP for less than burning', I.chart],
-    ['baskets.html', 'Baskets', 'Ready-made mixes: find one, buy it in one go', I.basket],
+    ['route.html', 'Best route', 'The cheapest way to buy KOIN: every swap and bridge compared', I.route],
     ['bot.html', 'Bot', 'Live status: is it watching, and why it is not trading', I.bot],
     ['tokens.html', 'Find a token', 'Price, pools and the real address', I.coin],
     ['./#lookup', 'Check an address', 'Any wallet\'s liquidity in our pools, no wallet needed', I.liquidity],
@@ -237,7 +237,7 @@
       if (location.hash !== '#' + a.dataset.tab) location.hash = a.dataset.tab; else setView(a.dataset.tab);
     });
   } else {
-    const cur = bar.querySelector(`[data-tab="${here === 'route.html' ? 'route' : 'more'}"]`);
+    const cur = bar.querySelector(`[data-tab="${here === 'baskets.html' || window.AFP_VIEW === 'baskets' ? 'baskets' : 'more'}"]`);
     if (cur && cur.tagName === 'A') cur.setAttribute('aria-current', 'page');
   }
 
