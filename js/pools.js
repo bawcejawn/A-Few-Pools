@@ -1586,7 +1586,8 @@
           res = { ...res, transaction: { ...(res && res.transaction), id: signed.id } };
         } else {
           const signer = wcMode ? await wcSigner(W.address) : kondor.getSigner(W.address);
-          res = await signer.sendTransaction(JSON.parse(JSON.stringify(tx)), { broadcast: true, abis: plainAbis });
+          // the wallet only signs; what it signed is checked against what was built before it is sent (AB-073)
+          res = await AFPSignedCheck.signCheckSend({ signer, provider, tx, rcAvailable: rc, abis: plainAbis });
         }
         id = res.transaction.id;
         if (res.receipt && res.receipt.reverted) throw new Error('The transaction reverted (the price moved past your minimum). Nothing was traded.');
