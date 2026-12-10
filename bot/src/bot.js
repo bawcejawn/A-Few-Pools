@@ -275,9 +275,13 @@ class Bot {
     return false;
   }
 
+  // a failed read throws (state kept); "off" is believed only after two answers in a row, so one odd node answer
+  // never switches the bot to plain approvals while the Guard is really on
   async guardRecheck() {
-    const g = await this.chain.guardActive(this.address);
-    if (g === this.guardOn) return;
+    const g = await this.chain.guardActive(this.address, { strict: true });
+    if (g === this.guardOn) { this.guardOffSeen = 0; return; }
+    if (!g && (this.guardOffSeen = (this.guardOffSeen || 0) + 1) < 2) return;
+    this.guardOffSeen = 0;
     this.log(g ? 'Bot Guard is now ON: listed tokens can be looped again.' : 'Bot Guard is now OFF: loops, fee claims and adds only use pinned tokens until it is back on.');
     this.guardOn = g; this.cycles = null;
   }

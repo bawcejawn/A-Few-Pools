@@ -86,7 +86,9 @@ test('Guard off: feeCheck leaves an unpinned pool unclaimed; compound skips it',
   bot.isPaused = async () => false;
   await bot.feeCheck(() => 1).catch(e => { if (/must not sign/.test(e.message)) throw e; });
   assert.deepStrictEqual(claimed, []);
+  const balReads = []; bot.chain.balance = async t => { balReads.push(t); return 10n * E8; };
   await bot.compound({ contract: C }, await bot.chain.ownFees());
+  assert.deepStrictEqual(balReads, [], 'the unpinned pool is skipped before anything is read or signed');
 });
 
 test('the Guard is read again on a timer: installing it opens listed tokens, removing it closes them', async () => {
@@ -94,8 +96,14 @@ test('the Guard is read again on a timer: installing it opens listed tokens, rem
   let g = true; bot.chain.guardActive = async () => g;
   await bot.guardRecheck();
   assert.strictEqual(bot.guardOn, true);
+  bot.chain.guardActive = async (a, o) => { assert.ok(o && o.strict, 'strict read'); throw new Error('node down'); };
+  await assert.rejects(bot.guardRecheck());
+  assert.strictEqual(bot.guardOn, true, 'a failed read keeps the Guard on');
+  bot.chain.guardActive = async () => g;
   g = false; await bot.guardRecheck();
-  assert.strictEqual(bot.guardOn, false);
+  assert.strictEqual(bot.guardOn, true, 'one "off" answer is not believed yet');
+  await bot.guardRecheck();
+  assert.strictEqual(bot.guardOn, false, 'two in a row: off');
   assert.strictEqual(await bot.loopReady(loop(X), known, { keepProfitPct: 50 }), null);
 });
 

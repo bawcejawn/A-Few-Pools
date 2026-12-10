@@ -356,8 +356,9 @@ function makeChain(rpcUrls, verifyUrls = []) {
       return operation;
     },
     // does the bot's address carry the guard?
-    async guardActive(bot) {
-      try { const r = await provider.invokeGetContractMetadata(bot); return !!(r && r.value && r.value.authorizes_call_contract && r.value.hash); } catch (e) { return false; }
+    // strict (the 10-minute re-read): a failed read throws, so a node hiccup never looks like "Guard removed"
+    async guardActive(bot, { strict = false } = {}) {
+      try { const r = await provider.invokeGetContractMetadata(bot); return !!(r && r.value && r.value.authorizes_call_contract && r.value.hash); } catch (e) { if (strict) throw e; return false; }
     },
     async ownSwapOp(contract, from, tokenIn, tokenOut, amountIn, minOut) {
       const { operation } = await poolC(contract).functions.swap({
