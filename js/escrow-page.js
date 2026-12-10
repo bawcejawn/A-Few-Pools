@@ -77,6 +77,11 @@ function showRetired() {
 
 // ---------- network and escrow ----------
 
+/** Whether the network picker has this choice (the live page offers mainnet only, audit AB-081). */
+function offersNetwork(v) {
+  return [...$('network').options].some((o) => o.value === v);
+}
+
 function pickNetwork() {
   const choice = $('network').value;
   if (choice === 'mainnet') return { ...NETWORKS.mainnet, key: 'mainnet' };
@@ -85,7 +90,7 @@ function pickNetwork() {
   try {
     url = new URL($('custom-url').value.trim());
   } catch {
-    throw new Error('Type the node address, like http://127.0.0.1:8280.');
+    throw new Error('Type the node address, like https://node.example.com.');
   }
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('The node address must start with http:// or https://, with no name or password in it.');
   return { label: url.origin, rpc: `${url.origin}${url.pathname}`.replace(/\/+$/, ''), network: 'test', key: 'custom' };
@@ -110,7 +115,7 @@ function fillDefaultEscrow() {
     $('escrow').readOnly = true;
     $('escrow-note').textContent = DEPLOYMENTS.mainnet
       ? 'The escrow A Few Pools uses on mainnet (Koinos Tools code: no owner, can never change).'
-      : 'The escrow is not live on mainnet yet. Try it on a local test chain for now.';
+      : 'The escrow is not live on mainnet yet. Practise on the Koinos Tools escrow page for now.';
   } else {
     $('escrow').readOnly = false;
     $('escrow-note').textContent = 'Paste the escrow address on this test chain, or put one there (see "Put the escrow on a network" below).';
@@ -122,7 +127,7 @@ function fillDefaultEscrow() {
 function showWhere() {
   const box = $('where');
   const choice = $('network').value;
-  if (choice === 'mainnet' && !DEPLOYMENTS.mainnet && !$('escrow').value.trim()) {
+  if (choice === 'mainnet' && !DEPLOYMENTS.mainnet && !$('escrow').value.trim() && offersNetwork('local')) {
     const use = el('button', { type: 'button', id: 'use-local', class: 'secondary', text: 'Try it on my local test chain' });
     use.disabled = state.busy;
     use.addEventListener('click', () => {
@@ -801,10 +806,12 @@ for (const id of ['give-amount', 'get-amount', 'give-token', 'get-token']) {
   $(id).addEventListener('change', () => setTimeout(showPrice, 800));
 }
 
-// ?network=local or ?rpc=http://127.0.0.1:port; ?escrow=1...; ?deal=12 opens a deal.
+// ?escrow=1...; ?deal=12 opens a deal. The page reaches only the public Koinos nodes (its CSP has no
+// localhost, audit AB-081), so the test-chain choices are not offered here: ?network= and ?rpc= are
+// used only when the page has that choice (a copy with its own CSP).
 const params = new URLSearchParams(location.search);
-if (params.get('network') === 'local') $('network').value = 'local';
-if (params.get('rpc')) {
+if (params.get('network') === 'local' && offersNetwork('local')) $('network').value = 'local';
+if (params.get('rpc') && offersNetwork('custom')) {
   $('network').value = 'custom';
   $('custom-url').value = params.get('rpc').slice(0, 200);
 }

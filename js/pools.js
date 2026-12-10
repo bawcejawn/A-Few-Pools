@@ -1127,6 +1127,10 @@
   const KV = 'https://koinvault.app', KV_MAX_OPS = 6, KV_KEY = 'afp-kv';
   let KVS = null, kvTimer = null, kvGen = 0;
   const viaKV = addr => loadAccts().some(x => x.address === addr && x.via === 'kv');
+  // KOIN Vault's dApp API reads status and request-status only as GET with sessionId and secret in the query
+  // (its docs, checked 2026-12-10; audit AB-081 asked for a POST body). Until it takes them another way, the
+  // query is the only option: the call sends no cookies or referrer, is never cached, goes only to KOIN Vault
+  // over https, and the secret is per session (sessionStorage, cleared on Disconnect).
   async function kvApi(path, { body, query } = {}) {
     const url = new URL('/api/dapp/' + path, KV);
     if (query) url.search = new URLSearchParams(query).toString();

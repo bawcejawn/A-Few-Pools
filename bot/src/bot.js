@@ -390,8 +390,7 @@ class Bot {
       const short = best.amountIn - cap;
       // the email is a public GitHub issue: no gap, buy size or extra VHP in it (Carl 2026-12-04); the window has them
       this.logEvery('vhp-topup', 2 * 3600e3, `VHP top-up email: best buy ${toK(best.amountIn).toFixed(2)} KOIN at +${edgePct.toFixed(2)}%, bot can spend ${toK(cap).toFixed(2)}, short ${toK(short).toFixed(2)} KOIN (+${toK(extra).toFixed(2)} VHP)`);
-      this.notifier.send('alert', 'shortfall', `Bot needs ${Math.ceil(toK(short)).toLocaleString('en-US')} more KOIN for a VHP buy`,
-        Bot.publicTopUpBody(this.address, 'a VHP buy', short) + `, or take it yourself: https://afewpools.com/vhp.html#buy`, 2 * 3600e3).catch(() => {});
+      this.notifier.send('alert', 'shortfall', Bot.PUBLIC_NOTE_TITLE, Bot.publicNoteBody(), 2 * 3600e3, Bot.PUBLIC_NOTE_OPTS).catch(() => {});
     }
     // Buy down to the best size: the pool's own price after the buy ends just above the 1:1 burn, so every
     // bit of extra VHP is taken. Skip only dust (gain smaller than minGainVhp).
@@ -480,12 +479,9 @@ class Bot {
     if (this.vhpAlertRecent()) return true; // too soon: the latch is not set, so a gap still open after the hour emails then
     this.vhpAlertOpen = true;
     this.vhpAlertAt = Date.now();
-    // public GitHub issue: no gap %, alert level, buy size or extra VHP (Carl 2026-12-04); the log line below has them
-    this.notifier.send('alert', 'vhp-edge', `Bot needs ${Math.ceil(toK(short)).toLocaleString('en-US')} more KOIN for a VHP buy`,
-      // same title as the smaller top-up email, so the issue doesn't tell anyone the gap passed your alert level
-      (cap > 0n ? 'The bot is taking the part it can pay for now (unless a paying loop goes first). ' : 'The bot has no KOIN to spend on it right now (reserve, loop money or mana). ')
-      + Bot.publicTopUpBody(this.address, 'the rest', short) + `, or take it yourself: https://afewpools.com/vhp.html#buy`, every).catch(() => {});
-    this.log(`VHP edge alert: +${edgePct.toFixed(2)}% (level ${level}%), bot short by ${toK(short).toFixed(2)} KOIN`);
+    // same neutral title and body as every other money note: the public issue says nothing about KOIN, gaps or buys (audit AB-081)
+    this.notifier.send('alert', 'vhp-edge', Bot.PUBLIC_NOTE_TITLE, Bot.publicNoteBody(), every, Bot.PUBLIC_NOTE_OPTS).catch(() => {});
+    this.log(`VHP edge alert: +${edgePct.toFixed(2)}% (level ${level}%), bot short by ${toK(short).toFixed(2)} KOIN; ${cap > 0n ? 'it takes the part it can pay for now (unless a paying loop goes first)' : 'it has no KOIN to spend on it right now (reserve, loop money or mana)'}. Top up ${this.address} or take it yourself: https://afewpools.com/vhp.html#buy`);
     return true;
   }
 
@@ -710,15 +706,19 @@ class Bot {
     const line = `Loop ${m.path.map(name).join('>')} would make +${toK(m.more).toFixed(2)} KOIN more with ${Math.ceil(toK(m.need)).toLocaleString('en-US')} more KOIN in the bot (best size ${toK(m.size).toFixed(0)} KOIN, +${toK(m.profit).toFixed(2)} KOIN)`;
     this.logEvery('missedloop', 300e3, 'MISSED: ' + line + '. Send KOIN to ' + this.address + ' (KOIN also brings the mana to move it).');
     // public GitHub issue: no path, profit or size (Carl 2026-12-04); the MISSED line in the window has them
-    if (this.live) this.notifier.send('alert', 'loop-shortfall', `Bot needs ${Math.ceil(toK(m.need)).toLocaleString('en-US')} more KOIN for a loop`,
-      Bot.publicTopUpBody(this.address, 'a loop', m.need) + '. Received KOIN also brings the mana needed to move it. Gaps like this close when someone trades, so it may be gone later.', 2 * 3600e3).catch(() => {});
+    if (this.live) this.notifier.send('alert', 'loop-shortfall', Bot.PUBLIC_NOTE_TITLE, Bot.publicNoteBody(), 2 * 3600e3, Bot.PUBLIC_NOTE_OPTS).catch(() => {});
   }
 
   // Body of a top-up email. Alert emails become comments on a PUBLIC GitHub issue (A-Few-Pools-status), so they
   // carry only what you need to act: how much KOIN and where to send it. Never the bot's trade levels, the gaps or
   // loop paths it sees, or trade sizes (Carl 2026-12-04: don't give away the thresholds); the bot window has those.
-  static publicTopUpBody(address, what, short) {
-    return `Topping up about **${Math.ceil(toK(short)).toLocaleString('en-US')} KOIN** would let the bot take ${what}. Send KOIN to \`${address}\``;
+  // The alert emails are issues in a PUBLIC repo. Their title and body used to say "Bot needs N more KOIN for a
+  // loop / a VHP buy": anyone watching learned when the bot was short and could take the gap first (audit AB-081).
+  // Every money note now has one neutral title and body; the numbers stay in the bot window and bot/data on the PC.
+  static PUBLIC_NOTE_TITLE = 'A Few Pools bot: a note for you';
+  static PUBLIC_NOTE_OPTS = Object.freeze({ publicKey: 'note' }); // the status repo sees one key for all of them
+  static publicNoteBody() {
+    return 'The bot has a note for you. Open the bot window on your PC for the details: they are kept off this public page on purpose.';
   }
 
   static loopKey(l) { return l.start + '>' + l.edges.map(e => e.p.id + '>' + e.to).join('|'); }
@@ -949,16 +949,14 @@ class Bot {
     if (lowMana && w.koin >= low && Date.now() - (this.manaWarned || 0) > 6 * 3600e3) {
       this.manaWarned = Date.now();
       // mana refills by itself over ~5 days; adding KOIN adds mana right away, so treat it like a top-up
-      await this.notifier.send('alert', 'mana', `Bot is low on mana: ${toK(w.mana).toFixed(0)} left`,
-        `The bot has **${toK(w.koin).toFixed(2)} KOIN** but only **${toK(w.mana).toFixed(2)}** of it is spendable mana right now, so it can't make big trades. Mana recharges on its own over about 5 days, or send KOIN to \`${this.address}\` to add mana immediately.`, 24 * 3600e3);
+      this.log(`LOW MANA: ${toK(w.mana).toFixed(2)} of ${toK(w.koin).toFixed(2)} KOIN is spendable mana. It refills over about 5 days, or send KOIN to ${this.address}.`);
+      await this.notifier.send('alert', 'mana', Bot.PUBLIC_NOTE_TITLE, Bot.publicNoteBody(), 24 * 3600e3, Bot.PUBLIC_NOTE_OPTS);
     }
     if (w.koin < low && Date.now() - this.lowWarned > 6 * 3600e3) {
       this.lowWarned = Date.now();
       this.log(`LOW BALANCE: ${toK(w.koin).toFixed(2)} KOIN (warn below ${this.cfg.lowBalanceKoin}). Top up the bot address ${this.address}.`);
       this.record({ kind: 'topup-needed', koin: toK(w.koin) });
-      await this.notifier.send('alert', 'low', `Bot needs KOIN: ${toK(w.koin).toFixed(0)} left`,
-        // public GitHub issue: the balance is on chain anyway, but not your alert or refill levels (Carl 2026-12-04)
-        `The bot has **${toK(w.koin).toFixed(2)} KOIN**, below your alert level. Top it up by sending KOIN to \`${this.address}\`.`, 24 * 3600e3);
+      await this.notifier.send('alert', 'low', Bot.PUBLIC_NOTE_TITLE, Bot.publicNoteBody(), 24 * 3600e3, Bot.PUBLIC_NOTE_OPTS);
     }
   }
 
