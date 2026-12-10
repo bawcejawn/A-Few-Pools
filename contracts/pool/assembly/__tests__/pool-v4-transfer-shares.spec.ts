@@ -204,9 +204,9 @@ describe("v4 transfer_shares", () => {
     p.swap(new pool.swap_arguments(USER, VETH, VUSDT, E8 / 100, 1, new Uint8Array(0)));
   });
 
-  it("v4-version: get_version answers 4", () => {
+  it("v4-version: get_version answers 4 or later (5 since v5, audit 2026-12-09)", () => {
     const p = setup();
-    expect(p.get_version().value).toBe(4);
+    expect(p.get_version().value).toBe(5);
   });
 });
 
