@@ -93,6 +93,21 @@ describe("Baskets v2 (audit round 3)", () => {
     expect(b.get_upgrade().announced_at).toBe(0);
   });
 
+  it("AB-052 (audit 2026-12-09): a handover points fee_to at the new owner, and the old owner is named", () => {
+    const b = fresh();
+    expect(Arrays.equal(b.get_settings().fee_to!, FEE_TO)).toBe(true, "precondition: the old owner's fee_to");
+    auth(OWNER);
+    b.propose_owner(new baskets.address(NEXT));
+    MockVM.clearEvents();
+    auth(NEXT);
+    b.accept_owner();
+    expect(Arrays.equal(b.get_settings().fee_to!, NEXT)).toBe(true, "sponsor payments no longer go to the old owner's fee_to");
+    expect(lastEvent("baskets.settings_event", [NEXT, OWNER])).toBe(true, "the handover names the new owner (also fee_to) and the old owner");
+    // the new owner can choose another fee_to afterwards
+    b.set_settings(new baskets.set_settings_arguments(FEE_TO, PRICE, 3, 0));
+    expect(Arrays.equal(b.get_settings().fee_to!, FEE_TO)).toBe(true);
+  });
+
   it("AB-043/AB-047: an accepted upload closes the window with an event naming the contract and the owner", () => {
     const b = fresh();
     auth(OWNER);
