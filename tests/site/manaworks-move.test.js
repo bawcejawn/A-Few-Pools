@@ -90,7 +90,7 @@ test('every stats file the site reads still has a job that writes it', () => {
   const read = new Set();
   for (const f of [...fs.readdirSync(path.join(ROOT, 'js')).map(f => 'js/' + f), ...fs.readdirSync(ROOT).filter(f => f.endsWith('.html'))]) {
     if (!/\.(js|html)$/.test(f)) continue;
-    for (const m of src(f).matchAll(/A-Few-Pools\/stats\/([\w.-]+?\.jsonl?)\b/g)) read.add(m[1]);
+    for (const m of src(f).matchAll(/data\.afewpools\.com\/stats\/([\w.-]+?\.jsonl?)\b/g)) read.add(m[1]);
   }
   const writers = fs.readdirSync(path.join(ROOT, 'scripts')).filter(f => f.endsWith('.mjs')).map(f => src('scripts/' + f)).join('\n');
   assert.ok(read.size >= 2, 'harness: found ' + [...read].join(','));

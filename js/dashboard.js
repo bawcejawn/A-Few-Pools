@@ -1,7 +1,7 @@
 // Bot dashboard: reads the bot's heartbeat (bot-status branch). Read-only.
 (() => {
   const REPO = 'bawcejawn/A-Few-Pools';
-  const RAW = 'https://raw.githubusercontent.com/bawcejawn/A-Few-Pools-status/bot-status/'; // the bot's status lives in its own repo
+  const RAW = 'https://data.afewpools.com/bot-status/'; // the bot's status, uploaded by the PC job runner (site-jobs, project afp)
   const $ = id => document.getElementById(id);
   const fmt = (x, d = 2) => x == null || isNaN(x) ? '—' : (+x).toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: Math.min(d, 2) });
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -38,12 +38,12 @@
   $('pauseBtn').href = `https://github.com/${REPO}/edit/bot-control/pause.json`;
 
   async function getStatus() {
-    const r = await fetch(RAW + 'status.json?t=' + Date.now());
+    const r = await fetch(RAW + 'status.json?m=' + Math.floor(Date.now() / 60e3));
     if (!r.ok) throw new Error('no status yet');
     return r.json();
   }
   async function getHistory() {
-    try { const t = await (await fetch(RAW + 'history.jsonl?t=' + Date.now())).text(); return t.trim().split('\n').filter(Boolean).map(l => JSON.parse(l)); } catch (e) { return []; }
+    try { const t = await (await fetch(RAW + 'history.jsonl?m=' + Math.floor(Date.now() / 60e3))).text(); return t.trim().split('\n').filter(Boolean).map(l => JSON.parse(l)); } catch (e) { return []; }
   }
   function renderState(s) {
     const age = Date.now() - new Date(s.at).getTime();
