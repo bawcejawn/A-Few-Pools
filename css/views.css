@@ -132,3 +132,59 @@ html[data-view=roadmap] #roadmap{display:block}
 .myBkActs{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
 .myBkAdd{flex:1 1 200px;min-width:0;font:inherit;font-size:15px;padding:6px 8px;border-radius:8px;border:1px solid var(--line,#2c323e);background:#0f1117;color:var(--ink,#e8eaee)}
 @media(max-width:480px){.myBkT{font-size:14px}.myBkT th,.myBkT td{padding:3px 2px}}
+
+/* Owner panel (home page ?view=owner, only the owner's wallet sees it). Carl (2026-12-09): make it organized and easy
+   to find the buttons. Five numbered sections, a jump list at the top that stays in view, one card per action. */
+#ownerBox .ownTop h3{margin:0 0 4px;font-size:22px;font-weight:700}
+#ownerBox .ownTop .status{margin:0 0 10px}
+#ownerBox .ownJump{position:sticky;top:0;z-index:5;display:flex;gap:6px;flex-wrap:wrap;margin:0 -16px 6px;padding:8px 16px;background:var(--panel,#171a20);border-bottom:1px solid var(--line,#262a33)}
+#ownerBox .ownJump a{color:var(--ink,#e8eaee);text-decoration:none;font-size:15px;font-weight:600;padding:7px 13px;border-radius:999px;border:1px solid #3a4150;background:#1b1f27;white-space:nowrap}
+#ownerBox .ownJump a:hover,#ownerBox .ownJump a:focus-visible{border-color:#8a6a2e;background:#272219}
+#ownerBox:has(#ownReq[hidden]) .ownJump a[href="#ownReq"],#ownerBox:has(#ownCode[hidden]) .ownJump a[href="#ownCode"],#ownerBox:has(#ownRole[hidden]) .ownJump a[href="#ownRole"],#ownerBox:has(#ownRole #hoBox[hidden]) .ownJump a[href="#ownRole"]{display:none}
+#ownerBox .ownGrp{display:block;padding:18px 0 4px;border-top:1px solid var(--line,#262a33);margin-top:14px;scroll-margin-top:70px}
+#ownerBox .ownJump+.ownGrp{border-top:0;margin-top:0}
+#ownerBox .ownGrp[hidden],#ownerBox .ownCard[hidden]{display:none!important}
+#ownerBox:has(#ownRole #hoBox[hidden]) #ownRole{display:none}
+#ownerBox .ownGH{margin:0 0 12px}
+#ownerBox .ownGH h3{display:flex;align-items:center;gap:10px;margin:0 0 4px;font-size:19px;font-weight:700;color:var(--ink,#e8eaee)}
+#ownerBox .ownN{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:50%;background:#3a2e17;color:#ffcf7a;font-size:15px;font-weight:700;flex:none}
+#ownerBox .ownGH p{margin:0;color:var(--mute,#c0c5d1);font-size:15px}
+#ownerBox .ownCards{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(min(100%,400px),1fr));align-items:start}
+#ownerBox .ownCard{border:1px solid #2c323e;border-radius:10px;background:#12151b;padding:14px 16px}
+#ownerBox .ownCard.wide{grid-column:1/-1}
+@media(min-width:1000px){#ownerBox .ownCard.span2{grid-column:span 2}}
+#ownerBox .ownCard>.inrow+.btn{margin-top:8px}
+#ownerBox .ownCard[data-danger]{border-color:#5a2a2a}
+#ownerBox .ownCard h3.sub{margin:0 0 6px;font-size:17px;font-weight:650;color:var(--ink,#e8eaee)}
+#ownerBox .ownCard h3.sub~h3.sub{margin-top:16px}
+#ownerBox .ownCard>.btn:last-of-type{margin-top:4px}
+#ownerBox .ownNone{display:none;margin:0}
+#ownerBox .ownCards:not(:has(.ownCard:not([hidden]))) .ownNone{display:block}
+/* Contracts section: a short "how an upgrade works" guide, then Upgrades and One-time setups (Carl 2026-12-09) */
+#ownerBox .ownHelp{border:1px solid #3a3570;background:rgba(124,92,255,.08);border-radius:10px;padding:12px 16px;margin:0 0 6px;font-size:15.5px;line-height:1.5}
+#ownerBox .ownHelp ol{margin:6px 0 6px;padding-left:22px}
+#ownerBox .ownHelp li{margin:3px 0}
+#ownerBox .ownHelp p{margin:0;color:var(--mute,#c0c5d1)}
+#ownerBox .ownSub{margin:16px 0 8px;font-size:15px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#ffcf7a}
+#ownerBox .ownSubP{margin:-4px 0 10px}
+#ownerBox .ownState{margin:0 0 10px;padding:8px 10px;border-radius:8px;background:#1b1f27;border:1px solid #2c323e;color:var(--ink,#e8eaee)}
+#ownerBox .ownState:empty{display:none}
+#ownerBox .ownState.open{background:#3a2e17;border-color:#8a6a2e;color:#ffe2ad;font-weight:600}
+#ownerBox .ownStep{display:flex;gap:10px;align-items:flex-start;margin:0 0 10px}
+#ownerBox .ownStep>div{flex:1;min-width:0}
+#ownerBox .ownStep b{display:block;font-size:15.5px}
+#ownerBox .ownStep small{display:block;color:var(--mute,#c0c5d1);font-size:14px;margin:2px 0 6px}
+#ownerBox .ownStep b+.inrow,#ownerBox .ownStep b+.btn,#ownerBox .ownStep small+.btn{margin-top:6px}
+#ownerBox .ownSN{flex:none;display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;border:1px solid #6b5a2e;color:#ffcf7a;font-size:13.5px;font-weight:700;margin-top:1px}
+@media(max-width:760px){
+  #ownerBox .ownJump{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:0 -14px 6px;padding:8px 14px}
+  #ownerBox .ownJump::-webkit-scrollbar{display:none}
+  #ownerBox .ownJump a{flex:none}
+  /* fees waiting: pool and Claim on one line, the amounts under them, so nothing is cut off on a phone */
+  #ownerBox #feeBody tr{display:grid;grid-template-columns:1fr auto;align-items:center;border-bottom:1px solid var(--line,#262a33)}
+  #ownerBox #feeBody td{border:0;white-space:normal;padding:6px 4px}
+  #ownerBox #feeBody td:nth-child(1){grid-row:1;grid-column:1;text-align:left;font-weight:600}
+  #ownerBox #feeBody td:nth-child(2){grid-row:2;grid-column:1/-1;text-align:left;padding-top:0}
+  #ownerBox #feeBody td:nth-child(3){grid-row:1;grid-column:2}
+  #ownerBox .ownCard{padding:12px 13px}
+}

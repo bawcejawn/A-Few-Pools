@@ -1,0 +1,54 @@
+name: Token holders
+
+# Every 3 hours: update the holder lists for holders.html, for every token in A Few Pools (new pool tokens are
+# picked up automatically). Each run reads only new history, then a short slice of older history, newest first.
+# Progress lives on the holders-state branch (one commit, overwritten each run, so it never grows);
+# the published lists go to the stats branch. Free: public repo, standard runner.
+on:
+  schedule:
+    - cron: '23 */3 * * *'
+  workflow_dispatch:
+    inputs:
+      budget: { description: 'Minutes to spend reading history', default: '12' }
+
+permissions: {}   # nothing by default; each job asks for only what it uses
+
+concurrency: { group: token-holders, cancel-in-progress: false }
+
+jobs:
+  holders:
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 20 }
+      - name: Get the stats and progress branches (read-only; the token is only attached for the push)
+        run: |
+          url="https://github.com/${GITHUB_REPOSITORY}.git"
+          if git clone -q --depth 1 --branch stats "$url" stats 2>/dev/null; then echo stats ok; else mkdir stats && cd stats && git init -q -b stats && git remote add origin "$url" && cd ..; fi
+          if git clone -q --depth 1 --branch holders-state "$url" holders-state 2>/dev/null; then echo state ok; else mkdir holders-state && cd holders-state && git init -q -b holders-state && git remote add origin "$url" && cd ..; fi
+      - name: Update holders
+        env: { OUT: stats, STATE: holders-state, BUDGET_MIN: "${{ github.event.inputs.budget || '12' }}" }
+        run: |
+          rm -f stats/holders-*.state.json
+          node scripts/token-holders.mjs
+      - name: Save progress (overwrites, no history)
+        if: always()
+        working-directory: holders-state
+        env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
+        run: |
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git config user.name "github-actions[bot]"; git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout -q --orphan fresh; git add -A; git commit -q -m "holder progress $(date -u +%FT%H)" || exit 0
+          git push -q -f origin fresh:holders-state
+      - name: Publish lists
+        working-directory: stats
+        env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
+        run: |
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git config user.name "github-actions[bot]"; git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A; git commit -q -m "holders $(date -u +%FT%H)" || exit 0
+          for i in 1 2 3; do git pull -q --rebase origin stats && git push -q origin stats && exit 0; sleep 5; done; exit 1
