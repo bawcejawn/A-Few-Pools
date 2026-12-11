@@ -46,13 +46,14 @@ test('no KOIN dollar price: pools are valued in KOIN and bridged tokens count fo
   assert.strictEqual(m.inKoin(), true);
   assert.strictEqual(m.koinOf('vUSDT'), 0, 'a depegged bridged token has no KOIN value');
   assert.strictEqual(m.koinOf('vETH'), 0);
-  assert.ok(Math.abs(m.poolVal(POOLS[0]) - 2 * 653.5199) < 1e-6, 'KOIN/vUSDT = twice its KOIN side');
+  assert.ok(Math.abs(m.poolVal(POOLS[0]) - 653.5199) < 1e-6, 'KOIN/vUSDT = only its KOIN side: the bridged side is not counted, not doubled');
   assert.strictEqual(m.poolVal(POOLS[1]), 0, 'a pool of only bridged tokens shows no value');
   assert.ok(Math.abs(m.poolVal(POOLS[2]) - 2 * 9125.2227) < 1e-3, 'KOIN/UP = twice its KOIN side');
   const up = 9125.2227 / 6837753.9922;
-  assert.ok(Math.abs(m.poolVal(POOLS[3]) - 2 * 3273098.8427 * up) < 1e-3, 'UP/RLE through the KOIN/UP pool');
-  assert.strictEqual(m.money(m.poolVal(POOLS[0])), '1,307 KOIN');
+  assert.ok(Math.abs(m.poolVal(POOLS[3]) - 3273098.8427 * up) < 1e-3, 'UP/RLE: the UP side through the KOIN/UP pool; RLE with no KOIN price is not counted');
+  assert.strictEqual(m.money(m.poolVal(POOLS[0])), '654 KOIN');
   assert.strictEqual(m.money(0), '—');
+  assert.strictEqual(m.money(0.001), '< 0.01 KOIN', 'dust is not shown as 0.00');
   assert.strictEqual(m.volVal({ usd: 5, koin: 7 }), 7);
 });
 
@@ -77,4 +78,8 @@ test('the table, totals, 24h volume and pool stats all use the unit-aware value;
 test('deposits, warnings and start prices still use pxOf (display-only change)', () => {
   assert.ok(/const pa = pxOf\(s\.p\.A\), pb = pxOf\(s\.p\.B\);/.test(s));
   assert.ok(/const mA = pxOf\(s\.p\.A\), mB = pxOf\(s\.p\.B\);/.test(s));
+});
+
+test('the small-pool filter uses the KOIN value of a pool side when there is no price (not half a pool)', () => {
+  assert.ok(/kpx \? poolUsd\(p\) \/ 2 \/ kpx : \(Math\.max\(valOf\(p\.A, p\.ra\), valOf\(p\.B, p\.rb\)\) \|\| null\)/.test(s));
 });

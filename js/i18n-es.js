@@ -180,7 +180,7 @@ window.AFP_I18N.es = {
     'Liquidity (KOIN)': 'Liquidez (KOIN)',
     'Total liquidity (KOIN)': 'Liquidez total (KOIN)',
     'Volume, 24 hours (KOIN)': 'Volumen, 24 horas (KOIN)',
-    'KOIN has no trustworthy dollar price right now: the Koinos pools of bridged dollar tokens (vUSDT, vUSDC, vETH) are nearly empty since the bridge behind them was exploited, and KOIN has no other live dollar market. Values are shown in KOIN, and bridged tokens are not counted.': 'KOIN no tiene ahora un precio en dólares fiable: los pools de Koinos con tokens de dólar puenteados (vUSDT, vUSDC, vETH) están casi vacíos desde que se explotó el puente que los respalda, y KOIN no tiene otro mercado en dólares activo. Los valores se muestran en KOIN y los tokens puenteados no se cuentan.',
+    'KOIN has no trustworthy dollar price right now: the Koinos pools of bridged dollar tokens (vUSDT, vUSDC, vETH) are nearly empty since the bridge behind them was exploited, and KOIN has no other live dollar market. Values are shown in KOIN and count only what can be valued in KOIN: bridged tokens in a pool are left out (see Reserves for them).': 'KOIN no tiene ahora un precio en dólares fiable: los pools de Koinos con tokens de dólar puenteados (vUSDT, vUSDC, vETH) están casi vacíos desde que se explotó el puente que los respalda, y KOIN no tiene otro mercado en dólares activo. Los valores se muestran en KOIN y solo cuentan lo que se puede valorar en KOIN: los tokens puenteados de un pool quedan fuera (véalos en Reservas).',
     'Actions': 'Acciones',
     'Loading pools…': 'Cargando pools…',
     'No pools yet.': 'Todavía no hay pools.',

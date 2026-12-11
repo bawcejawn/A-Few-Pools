@@ -211,9 +211,11 @@
     return MARKET_KOINPX > 0 && MARKET[sym] > 0 ? MARKET[sym] / MARKET_KOINPX : 0;
   };
   const valOf = (sym, raw) => (inKoin() ? fromRaw(raw, T[sym].dec) * koinOf(sym) : usdOf(sym, raw));
-  const poolVal = p => { const a = valOf(p.A, p.ra), b = valOf(p.B, p.rb); return a && b ? a + b : (a || b) * 2; };
-  const money = x => (!inKoin() ? usd(x) : x ? `${fmt(x, x >= 100 ? 0 : 2)} KOIN` : '—');
-  const UNIT_NOTE = 'KOIN has no trustworthy dollar price right now: the Koinos pools of bridged dollar tokens (vUSDT, vUSDC, vETH) are nearly empty since the bridge behind them was exploited, and KOIN has no other live dollar market. Values are shown in KOIN, and bridged tokens are not counted.';
+  // In KOIN only what can be valued is counted: a bridged side is left out, never assumed to be worth as much as the
+  // other side (doubling the KOIN side would count the bridged tokens at the pool's own, broken price).
+  const poolVal = p => { const a = valOf(p.A, p.ra), b = valOf(p.B, p.rb); return inKoin() ? a + b : a && b ? a + b : (a || b) * 2; };
+  const money = x => (!inKoin() ? usd(x) : !x ? '—' : x < 0.01 ? '< 0.01 KOIN' : `${fmt(x, x >= 100 ? 0 : 2)} KOIN`);
+  const UNIT_NOTE = 'KOIN has no trustworthy dollar price right now: the Koinos pools of bridged dollar tokens (vUSDT, vUSDC, vETH) are nearly empty since the bridge behind them was exploited, and KOIN has no other live dollar market. Values are shown in KOIN and count only what can be valued in KOIN: bridged tokens in a pool are left out (see Reserves for them).';
   // the column and total labels follow the unit (phone cards copy their labels from the table head)
   // (written only when the unit changes, so a translated label is left alone between renders)
   let UNIT_SHOWN = 'USD'; // what index.html starts with
@@ -399,7 +401,7 @@
     if (window.AFPPoolsList) {
       const S5 = (window.AFPLaunch && window.AFPLaunch.SETTINGS) || {}, kpx = pxOf('KOIN');
       const rows = sorted.map(p => ({ p, A: p.A, B: p.B, idA: T[p.A].id, idB: T[p.B].id, mine: !!p.mine,
-        koin: p.A === 'KOIN' ? fromRaw(p.ra, T.KOIN.dec) : p.B === 'KOIN' ? fromRaw(p.rb, T.KOIN.dec) : kpx ? poolUsd(p) / 2 / kpx : (poolVal(p) / 2 || null) }));
+        koin: p.A === 'KOIN' ? fromRaw(p.ra, T.KOIN.dec) : p.B === 'KOIN' ? fromRaw(p.rb, T.KOIN.dec) : kpx ? poolUsd(p) / 2 / kpx : (Math.max(valOf(p.A, p.ra), valOf(p.B, p.rb)) || null) }));
       shaped = window.AFPPoolsList.shape(rows, { query: ($('pFind') || {}).value, showAll: LIST.all, showSmall: LIST.small, top: S5.topPools || 10, minKoin: S5.minKoin || 0,
         official: [...siteIds()], verified: ((window.AFPLaunch && window.AFPLaunch.OWNER_VERIFIED) || []).map(v => v.id) });
       list = shaped.rows.map(r => r.p.p); shaped.rows.forEach(r => TAG.set(r.p.p, r.tag));
