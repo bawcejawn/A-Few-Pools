@@ -398,6 +398,21 @@ function makeChain(rpcUrls, verifyUrls = []) {
       const run = this._queue = (this._queue || Promise.resolve()).catch(() => {}).then(() => this._send(signer, ops, maxManaRaw));
       return run;
     },
+    // Try the transaction on the node WITHOUT broadcasting it (nothing is sent, nothing is charged) and return the
+    // mana it really used. Used by withdraw-bot.bat / rescue-bot.bat to set a ceiling from a real measurement.
+    async measureMana(signer, ops, ceilingRaw = 2000000000n) {
+      const owner = signer.getAddress();
+      const rc = await api.mana(owner);
+      const half = rc / 2n;
+      const rcLimit = (half < ceilingRaw ? half : ceilingRaw).toString();
+      const tx = await Transaction.prepareTransaction({ header: { rc_limit: rcLimit, payer: owner }, operations: ops.filter(Boolean) }, provider, owner);
+      const signed = await signer.signTransaction(tx);
+      const { receipt } = await provider.sendTransaction(signed, false);
+      if (!receipt || receipt.rpc_error) throw new Error('the node did not answer the test run');
+      if (receipt.reverted) throw new Error('the test run was refused: ' + JSON.stringify(receipt.logs || []).slice(0, 200));
+      if (!/^\d+$/.test(String(receipt.rc_used || ''))) throw new Error('the node did not say how much mana it needs');
+      return BigInt(receipt.rc_used);
+    },
     async _send(signer, ops, maxManaRaw = 2000000000n) {
       const owner = signer.getAddress();
       const rc = await api.mana(owner);

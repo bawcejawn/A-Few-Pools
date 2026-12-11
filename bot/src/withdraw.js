@@ -9,7 +9,7 @@ const path = require('path');
 const readline = require('readline');
 const { Provider, Contract } = require('koilib');
 const { makeChain, loadSigner, ADDR } = require('./chain');
-const { checkDestination, checkNotContract, KNOWN, RC_KOIN, MARGIN } = require('./rescue');
+const { checkDestination, checkNotContract, KNOWN, RC_KOIN, MARGIN, manaFor } = require('./rescue');
 
 const RLE = '1Ee4FLRyLWEhmhGZzwiRe82yXtJmq5J7yJ';
 const LIST = [...KNOWN.map(t => ({ sym: t.sym, id: t.id })), { sym: 'RLE', id: RLE }];
@@ -69,7 +69,12 @@ async function runWithdraw({ chain, signer, tokenArg, amountArg, to, confirm, an
   log(`\nSend  ${fmt(plan.value, dec)} ${t.label}\nFrom  the bot ${bot}\nTo    ${to}\n(the bot holds ${fmt(balance, dec)} ${t.label})`);
   if (dry) { log('\n(dry run: nothing was signed)'); return { sent: false, value: plan.value }; }
   if (!(await confirm(to))) { log('Cancelled. Nothing was sent.'); return { sent: false, value: plan.value }; }
-  const tx = await chain.send(signer, [await chain.transferOp(id, bot, to, plan.value)], RC_KOIN);
+  const ops = [await chain.transferOp(id, bot, to, plan.value)];
+  // the real mana this transfer needs (a test run on the node, not broadcast), with headroom
+  const need = await manaFor(chain, signer, t.id === 'koin' ? [await chain.transferOp(id, bot, to, 1n)] : ops, RC_KOIN);
+  const left = t.id === 'koin' ? mana - plan.value : mana;
+  if (need + MARGIN > left) throw new Error(`Not enough mana: this transfer needs about ${fmt(need, 8)} KOIN of mana${t.id === 'koin' ? ' left after the KOIN goes out' : ''}. Nothing was sent. Mana refills over about 5 days.`);
+  const tx = await chain.send(signer, ops, need);
   log(`SENT ${fmt(plan.value, dec)} ${t.label}  tx ${tx.id}\nYou can start the bot again now.`);
   return { sent: true, value: plan.value, tx: tx.id };
 }
