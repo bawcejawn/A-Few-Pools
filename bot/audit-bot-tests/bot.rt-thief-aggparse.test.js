@@ -105,7 +105,7 @@ function makeBot(chain, guardOn) {
   bot.live = true; bot.address = BOT; bot.guardOn = guardOn;
   bot._fetchPairs = async () => [{ id: 'PAIRX', t0: X, t1: 'koin', r0: 100000, r1: 10000, usd: 5000, feeBps: 25 }];
   bot._fetchListed = async () => new Set([X]);
-  bot._priceBook = async () => new Map([[ADDR.KOIN, 0.015], [X, 0.0015]]);
+  bot._prices = async () => new Map([[ADDR.KOIN, 0.015], [X, 0.0015]]);
   return bot;
 }
 
