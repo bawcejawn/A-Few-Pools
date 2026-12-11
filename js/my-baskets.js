@@ -8,6 +8,10 @@
 //   that holds it, in proportion, and its value at that moment is kept as "sold", so the gain still counts it.
 // - Sold out: when every token of a Basket is gone it stays as a closed record (bought, sold, realized gain or loss).
 // - Hide: any Basket can be hidden (archived); hidden ones stay hidden until you show them again.
+// - One card per Basket (Carl 2026-12-09, kept simple): the gain, what it is worth now and its mix as a bar; the
+//   tokens, each purchase and the buttons are folded under Details. Buying the same Basket again adds a purchase to its
+//   card. "Add to another Basket" blends two Baskets into one card (Split undoes it); a Basket or a blend holds at most
+//   10 tokens, so a blend that would go past 10 can't be picked. Blending only changes how they are shown, here.
 // - Your wallet: the rest of your wallet (up to your 10 biggest holdings by value, minus what your Baskets hold) shows
 //   as one more basket, with how that mix did over 7 and 30 days (js/basket-perf.js). It has no buy price, so no gain.
 // Prices: each token's deepest KOIN pool right now (KoinDX or A Few Pools); USD from the site's KOIN price.
@@ -25,12 +29,12 @@
   // ---------- storage (this browser, per wallet); an odd saved entry is dropped ----------
   function clean(list) {
     if (!Array.isArray(list)) return [];
-    return list.filter(b => b && typeof b.id === 'string' && typeof b.name === 'string' && ADDR.test(b.from) && Number.isInteger(b.fromDec)
+    return list.filter(b => b && typeof b.id === 'string' && /^[a-z0-9]{1,24}$/.test(b.id) && typeof b.name === 'string' && ADDR.test(b.from) && Number.isInteger(b.fromDec)
       && Number.isSafeInteger(b.at) && Array.isArray(b.legs) && b.legs.length >= 1 && b.legs.length <= 10
       && b.legs.every(l => l && ADDR.test(l.to) && typeof l.sym === 'string' && Number.isInteger(l.dec) && INT.test(String(l.spent)) && INT.test(String(l.got)) && INT.test(String(l.held))))
       .slice(0, MAX)
       .map(b => ({ ...b, name: b.name.slice(0, 40), koinPerFrom: fin(b.koinPerFrom), koinUsd: fin(b.koinUsd),
-        hidden: b.hidden === true, closedAt: Number.isSafeInteger(b.closedAt) ? b.closedAt : 0,
+        hidden: b.hidden === true, group: typeof b.group === 'string' && b.group.trim() ? b.group.trim().slice(0, 40) : '', closedAt: Number.isSafeInteger(b.closedAt) ? b.closedAt : 0,
         legs: b.legs.map(l => ({ ...l, sym: l.sym.slice(0, 12), soldKoin: fin(l.soldKoin), soldUsd: fin(l.soldUsd), soldFrom: fin(l.soldFrom) })) }));
   }
   const store = () => { try { return typeof localStorage !== 'undefined' ? localStorage : null; } catch (e) { return null; } };
@@ -79,16 +83,16 @@
   }
 
   // ---------- how a Basket is doing ----------
-  // base: 'paid' (the token you paid with) or 'usd'. Values are null when a price is missing (never a guess).
+  // base: 'paid' (the token you paid with), 'koin' or 'usd'. Values are null when a price is missing (never a guess).
   function summary(b, px, base) {
-    const kf = px.koin(b.from), ku = px.usd();
+    const kf = base === 'koin' ? 1 : px.koin(b.from), ku = px.usd();
     const rows = b.legs.map(l => {
       const spent = num(l.spent, b.fromDec), held = num(l.held, l.dec), k = px.koin(l.to);
       const costKoin = spent * b.koinPerFrom;
-      const cost = base === 'usd' ? (b.koinUsd > 0 ? costKoin * b.koinUsd : null) : spent;
+      const cost = base === 'usd' ? (b.koinUsd > 0 ? costKoin * b.koinUsd : null) : base === 'koin' ? (b.koinPerFrom > 0 ? costKoin : null) : spent;
       const nowK = k > 0 ? held * k : (held === 0 ? 0 : null);
       const worth = nowK == null ? null : base === 'usd' ? (ku > 0 ? nowK * ku : null) : (kf > 0 ? nowK / kf : null);
-      const sold = base === 'usd' ? l.soldUsd : l.soldFrom;
+      const sold = base === 'usd' ? l.soldUsd : base === 'koin' ? l.soldKoin : l.soldFrom;
       const gain = worth == null || !(cost > 0) ? null : (worth + sold) / cost - 1;
       return { to: l.to, sym: l.sym, held, worth, sold, cost, gain };
     });
@@ -98,6 +102,71 @@
     const sold = rows.reduce((s, r) => s + r.sold, 0);
     return { rows, cost, worth, sold, gain: known && cost > 0 ? (worth + sold) / cost - 1 : null };
   }
+
+  // ---------- one card per Basket; blending Baskets (Carl 2026-12-09) ----------
+  // A Basket holds at most 10 tokens, and so does a blend of Baskets.
+  const MAXTOK = 10;
+  const toks = items => new Set(items.flatMap(b => b.legs.map(l => l.to)));
+  // the name a purchase shows under: the blend you added it to, else the name it was bought as
+  const groupOf = b => b.group || b.name;
+  // Purchases with the same name show as one Basket, as long as together they hold 10 tokens or fewer; a purchase that
+  // would push it past 10 starts a second card ("My mix (2)"). Oldest first, so cards don't reshuffle when you buy more.
+  // Each card: { key (shown name, unique), ids, items (newest first), blended, closed, hidden, tokens }
+  function groups(list) {
+    const out = [], used = new Set();
+    for (const b of [...list].sort((x, y) => x.at - y.at)) {
+      const label = groupOf(b), bt = b.legs.map(l => l.to);
+      let c = out.find(x => x.label === label && new Set([...x.tok, ...bt]).size <= MAXTOK);
+      if (!c) {
+        let key = label, n = 2; while (used.has(key)) key = `${label.slice(0, 34)} (${n++})`; // stays within the 40-character name limit
+        used.add(key); c = { label, key, items: [], tok: new Set() }; out.push(c);
+      }
+      c.items.push(b); bt.forEach(x => c.tok.add(x));
+    }
+    return out.map(c => {
+      const items = c.items.sort((x, y) => y.at - x.at);
+      return { key: c.key, ids: items.map(x => x.id), items, tokens: c.tok.size,
+        blended: items.some(x => x.group) || new Set(items.map(x => x.name)).size > 1,
+        closed: items.every(x => x.closedAt), hidden: items.every(x => x.hidden) };
+    }).sort((x, y) => (x.closed - y.closed) || y.items[0].at - x.items[0].at);
+  }
+  // the unit several purchases can be added up in: what you paid with when they all used the same token, else KOIN
+  const unitOf = (items, base) => (base === 'usd' ? { base: 'usd' } : base === 'paid' && items.length && items.every(b => b.from === items[0].from)
+    ? { base: 'paid', from: items[0].from, sym: items[0].fromSym } : { base: 'koin', from: KOIN, sym: 'KOIN' });
+  // add up purchases: the same token in several of them is one row. Same rules as summary (null when a price is missing).
+  function combine(items, px, base) {
+    const unit = unitOf(items, base), sums = items.map(b => ({ b, s: summary(b, px, unit.base) }));
+    const by = new Map();
+    for (const { b, s } of sums) s.rows.forEach((r, i) => {
+      const id = r.to, x = by.get(id) || { to: id, sym: r.sym, dec: b.legs[i].dec, held: 0, worth: 0, sold: 0, cost: 0, okW: true, okC: true };
+      x.held += r.held; x.sold += r.sold;
+      if (r.worth == null) x.okW = false; else x.worth += r.worth;
+      if (r.cost == null) x.okC = false; else x.cost += r.cost;
+      by.set(id, x);
+    });
+    const rows = [...by.values()].map(x => ({ to: x.to, sym: x.sym, held: x.held, sold: x.sold, worth: x.okW ? x.worth : null, cost: x.okC ? x.cost : null,
+      gain: x.okW && x.okC && x.cost > 0 ? (x.worth + x.sold) / x.cost - 1 : null }));
+    rows.sort((a, b) => (b.worth || 0) - (a.worth || 0));
+    const add = k => (sums.every(x => x.s[k] != null) ? sums.reduce((t, x) => t + x.s[k], 0) : null);
+    const cost = add('cost'), worth = add('worth'), sold = sums.reduce((t, x) => t + x.s.sold, 0);
+    return { unit, rows, cost, worth, sold, n: items.length, parts: sums, gain: cost != null && worth != null && cost > 0 ? (worth + sold) / cost - 1 : null };
+  }
+  // how many tokens two cards would hold together (a blend may hold at most 10)
+  const blendCount = (a, b) => toks([...a.items, ...b.items]).size;
+  // Add one Basket (its purchases: srcIds) to another (target card): both then show under the target's name.
+  // Refused (list unchanged) when together they would hold more than 10 tokens. Display only: nothing moves.
+  function blend(list, srcIds, target) {
+    const src = new Set(srcIds), tgt = new Set(target.ids);
+    if (!src.size || [...src].some(id => tgt.has(id))) return list;
+    if (toks(list.filter(b => src.has(b.id) || tgt.has(b.id))).size > MAXTOK) return list;
+    return list.map(b => (src.has(b.id) || tgt.has(b.id) ? { ...b, group: String(target.key).slice(0, 40) } : b));
+  }
+  // Split: every purchase of a card back under the name it was bought as
+  const split = (list, ids) => { const s = new Set(ids); return list.map(b => (s.has(b.id) && b.group ? { ...b, group: '' } : b)); };
+  // hide or show every purchase of one card (hidden only when all of them are)
+  const setIdsHidden = (list, ids) => { const s = new Set(ids), all = list.filter(b => s.has(b.id)).every(b => b.hidden); return list.map(b => (s.has(b.id) ? { ...b, hidden: !all } : b)); };
+  // a new purchase of a Basket you blended joins the blend (groups() still starts a new card past 10 tokens)
+  const inheritGroup = (old, b) => { const same = old.find(x => x.name === b.name && x.group); return same ? { ...b, group: same.group } : b; };
 
   // your wallet: up to 10 biggest holdings by value, minus what your Baskets hold. bal: { id: raw }, meta(id) -> { sym, dec }
   function portfolio(list, bal, meta, px) {
@@ -146,7 +215,7 @@
 
   // hide (archive) or show again one Basket; hidden ones stay hidden (saved)
   const setHidden = (list, id) => list.map(b => (b.id === id ? { ...b, hidden: !b.hidden } : b));
-  g.AFPMyBaskets = { setHidden, KEY, clean, make, applySales, summary, portfolio, koinPrice, read, write };
+  g.AFPMyBaskets = { setHidden, setIdsHidden, MAXTOK, groupOf, groups, combine, blendCount, blend, split, inheritGroup, KEY, clean, make, applySales, summary, portfolio, koinPrice, read, write };
 
   // ---------- the browser: record buys (js/rebalance.js calls record) and draw the Baskets page panel ----------
   if (typeof document === 'undefined') return;
@@ -165,7 +234,8 @@
       const w = A() && A().wallet; if (!w) return;
       const p = px(), b = make({ ...buy, koinPerFrom: p.koin(buy.from), koinUsd: p.usd() });
       if (!b) return;
-      write(w, [b, ...read(w)]);
+      const old = read(w);
+      write(w, [inheritGroup(old, b), ...old]);
       paint();
     } catch (e) { console.warn('my baskets', e); }
   };
@@ -196,6 +266,58 @@
   }
 
   let BAL = null, SHOW_HIDDEN = false;
+  // colours for the mix bar (readable on the dark cards; up to 10 tokens)
+  const COLORS = ['#7c8cff', '#2fd08a', '#ffb547', '#ff6fa8', '#43c6e8', '#c48bff', '#f0e05a', '#ff8a5c', '#9ad0a0', '#c0c5d1'];
+  const unitSym = (u, meta) => (u.base === 'usd' ? '' : u.sym || (meta(u.from) || {}).sym || '');
+  const amt = (x, d) => fmt(x, x >= 100 ? 2 : d);
+  const LEGEND = 4; // tokens named under the bar; the rest are "+N more" (all of them are in Details)
+
+  // the mix as one coloured bar (what each token is worth now)
+  function mixBar(c) {
+    const open = c.rows.filter(r => r.worth > 0), tot = open.reduce((x, r) => x + r.worth, 0);
+    if (!(tot > 0)) return '';
+    const segs = open.map((r, i) => ({ sym: r.sym, w: r.worth / tot * 100, c: COLORS[i % COLORS.length] }));
+    const more = segs.length - LEGEND;
+    return `<div class="myBkMix" role="img" aria-label="${esc(t('Your mix'))}: ${esc(segs.map(x => `${x.sym} ${x.w.toFixed(0)}%`).join(', '))}">${segs.map(x => `<span style="width:${x.w.toFixed(2)}%;background:${x.c}"></span>`).join('')}</div>`
+      + `<div class="myBkLegend">${segs.slice(0, LEGEND).map(x => `<span><i style="background:${x.c}"></i>${esc(x.sym)} ${x.w >= 10 ? x.w.toFixed(0) : x.w.toFixed(1)}%</span>`).join('')}${more > 0 ? `<span>+${more} ${esc(t('more'))}</span>` : ''}</div>`;
+  }
+
+  // one Basket: the gain, what it is worth, the mix; everything else folded into Details
+  function card(gr, all, p, meta) {
+    const c = combine(gr.items, p, BASE), sym = unitSym(c.unit, meta), base = c.unit.base, m = x => money(x, base, sym);
+    const n = gr.items.length, ids = esc(gr.ids.join(','));
+    const bare = x => (x == null ? '–' : base === 'usd' ? '$' + fmt(x) : amt(x, 4));
+    const rows = c.rows.map(r => `<tr><td>${esc(r.sym)}</td><td>${r.held > 0 ? amt(r.held, 4) : '–'}</td><td>${bare(r.held > 0 ? r.worth : r.sold)}</td><td class="${cls(r.gain)}">${pct(r.gain)}</td></tr>`).join('');
+    const buys = gr.items.map(b => { const s = c.parts.find(x => x.b === b).s;
+      return `<li><span>${esc(day(b.at))}${gr.blended ? ` · ${esc(b.name)}` : ''}${b.closedAt ? ` · ${esc(t('sold out'))}` : ''}</span><span>${esc(t('paid'))} ${m(s.cost)}</span><b class="${cls(s.gain)}">${pct(s.gain)}</b></li>`; }).join('');
+    // Add to another Basket: only ones that stay at 10 tokens or fewer can be picked
+    const others = all.filter(x => x.key !== gr.key && !x.closed);
+    const opts = others.map(x => { const k = blendCount(gr, x), ok = k <= MAXTOK;
+      return `<option value="${esc(x.key)}"${ok ? '' : ' disabled'}>${esc(x.key)} · ${ok ? `${k} ${esc(t('tokens'))}` : `${k} ${esc(t('tokens, over the 10 limit'))}`}</option>`; }).join('');
+    const hideL = gr.hidden ? t('Show') : t('Hide');
+    return `<div class="myBkCard${gr.closed ? ' myBkClosed' : ''}${gr.hidden ? ' myBkHidden' : ''}">`
+      + `<div class="myBkTop"><b class="myBkName">${esc(gr.key)}${gr.blended ? ` <span class="myBkTag">${esc(t('Blended'))}</span>` : ''}${gr.closed ? ` <span class="myBkTag">${esc(t('Sold out'))}</span>` : ''}</b><b class="myBkGain ${cls(c.gain)}">${pct(c.gain)}</b></div>`
+      + `<div class="myBkLine">${esc(gr.closed ? t('Sold for') : t('Worth now'))} <b>${m(gr.closed ? c.sold : c.worth)}</b> · ${esc(t('paid'))} ${m(c.cost)}</div>`
+      + (gr.closed ? '' : mixBar(c))
+      + `<details class="myBkMore"><summary>${esc(t('Details'))}</summary>`
+      + `<small class="mute">${gr.tokens} ${esc(gr.tokens === 1 ? t('token') : t('tokens'))} · ${n} ${esc(n === 1 ? t('purchase') : t('purchases'))}${c.sold > 0 ? ` · ${esc(t('Sold so far'))}: ${m(c.sold)}` : ''}${c.unit.base === 'koin' && BASE === 'paid' ? ` · ${esc(t('in KOIN: paid with different tokens'))}` : ''}</small>`
+      + `<table class="myBkT"><thead><tr><th>${esc(t('Token'))}</th><th>${esc(t('Held'))}</th><th>${esc(t('Worth'))}${sym ? ` <small class="mute">${esc(sym)}</small>` : ''}</th><th>${esc(t('Gain'))}</th></tr></thead><tbody>${rows}</tbody></table>`
+      + (n > 1 ? `<p class="myBkSub">${esc(t('Purchases'))}</p><ul class="myBkBuys">${buys}</ul>` : '')
+      + `<div class="myBkActs">`
+      + (!gr.closed && others.length ? `<select class="myBkAdd" data-ids="${ids}" aria-label="${esc(t('Add to another Basket'))}"><option value="">${esc(t('Add to another Basket'))}…</option>${opts}</select>` : '')
+      + (gr.blended ? `<button type="button" class="btn small" data-split="${ids}">${esc(t('Split'))}</button>` : '')
+      + `<button type="button" class="btn small" data-hide="${ids}" aria-label="${esc(hideL)} ${esc(gr.key)}">${esc(hideL)}</button></div>`
+      + `</details></div>`;
+  }
+
+  // one line with every Basket added up
+  function totalLine(cards, p, meta) {
+    const items = cards.flatMap(x => x.items);
+    if (cards.length < 2) return '';
+    const c = combine(items, p, BASE), m = x => money(x, c.unit.base, unitSym(c.unit, meta));
+    return `<div class="myBkTotal"><span>${esc(t('All your Baskets'))}: <b>${m(c.worth)}</b></span><b class="myBkGain ${cls(c.gain)}">${pct(c.gain)}</b></div>`;
+  }
+
   function paint(bal) {
     const box = $('myBk'); if (!box || !A()) return;
     if (bal) BAL = bal;
@@ -207,25 +329,12 @@
     const pf = BAL ? portfolio(list, BAL, meta, p) : null;
     if (!list.length && !pf) { box.hidden = true; return; }
     box.hidden = false;
-    const hiddenN = list.filter(b => b.hidden).length;
+    // cards with any hidden purchase (a Basket hidden and then bought again still lets you show the old ones)
+    const hiddenN = groups(list.filter(b => b.hidden)).length;
     if (!hiddenN) SHOW_HIDDEN = false;
-    const shown = list.filter(b => SHOW_HIDDEN || !b.hidden).sort((a, b) => (!!a.closedAt - !!b.closedAt) || b.at - a.at);
-    const cards = shown.map(b => {
-      const s = summary(b, p, BASE), sym = BASE === 'usd' ? '' : b.fromSym || (meta(b.from) || {}).sym || '';
-      const closed = !!b.closedAt;
-      // open: what you hold and what it is worth; sold out: what each token was sold for
-      const rows = s.rows.map(r => `<tr><td>${esc(r.sym)}</td>${closed ? '' : `<td>${fmt(r.held, r.held >= 100 ? 2 : 4)}</td>`}<td>${money(closed ? r.sold : r.worth, BASE, sym)}</td><td class="${cls(r.gain)}">${pct(r.gain)}</td></tr>`).join('');
-      const head = closed ? `<th>${esc(t('Token'))}</th><th>${esc(t('Sold for'))}</th><th>${esc(t('Gain'))}</th>` : `<th>${esc(t('Token'))}</th><th>${esc(t('Held'))}</th><th>${esc(t('Worth'))}</th><th>${esc(t('Gain'))}</th>`;
-      const hideL = b.hidden ? t('Show') : t('Hide');
-      const gainAbs = s.cost != null && s.worth != null ? s.worth + s.sold - s.cost : null;
-      return `<div class="myBkCard${closed ? ' myBkClosed' : ''}${b.hidden ? ' myBkHidden' : ''}"><div class="myBkTop"><b>${esc(b.name)}</b>${closed ? `<span class="myBkTag">${esc(t('Sold out'))}</span>` : ''}<button type="button" class="btn small myBkHide" data-hide="${esc(b.id)}" aria-label="${esc(hideL)} ${esc(b.name)}">${esc(hideL)}</button></div>`
-        + `<small class="mute">${esc(t('Bought'))} ${esc(day(b.at))} · ${esc(t('paid'))} ${money(s.cost, BASE, sym)}${closed ? ` · ${esc(t('sold out'))} ${esc(day(b.closedAt))}` : ''}</small>`
-        + (closed
-          ? `<div class="myBkNow"><span>${esc(t('Sold for'))} <b>${money(s.sold, BASE, sym)}</b> · ${esc(gainAbs != null && gainAbs < 0 ? t('loss') : t('gain'))} <b class="${cls(s.gain)}">${money(gainAbs == null ? null : Math.abs(gainAbs), BASE, sym)}</b></span><b class="myBkGain ${cls(s.gain)}">${pct(s.gain)}</b></div>`
-          : `<div class="myBkNow"><span>${esc(t('Worth now'))} <b>${money(s.worth, BASE, sym)}</b></span><b class="myBkGain ${cls(s.gain)}">${pct(s.gain)}</b></div>`)
-        + (s.sold > 0 && !closed ? `<small class="mute">${esc(t('Sold so far'))}: ${money(s.sold, BASE, sym)}</small>` : '')
-        + `<table class="myBkT"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
-    });
+    // a hidden purchase stays out of its Basket's totals unless hidden ones are shown
+    const gl = groups(SHOW_HIDDEN ? list : list.filter(b => !b.hidden));
+    const cards = gl.map(x => card(x, gl, p, meta));
     if (pf) {
       const perf = g.AFPBasketPerf, ku = p.usd();
       const base = BASE === 'usd' ? 'USD' : KOIN;
@@ -233,8 +342,9 @@
       const total = BASE === 'usd' ? (ku > 0 ? '$' + fmt(pf.totalKoin * ku) : '–') : `${fmt(pf.totalKoin)} KOIN`;
       cards.push(`<div class="myBkCard myBkPf"><div class="myBkTop"><b>${esc(t('Your wallet'))}</b></div><small class="mute">${esc(t('Your biggest holdings outside your Baskets'))}</small>`
         + `<div class="myBkNow"><span>${esc(t('Worth now'))} <b>${total}</b></span></div>${line ? line.replace('class="bkPerf"', 'class="bkPerf myBkPerf"') : ''}`
-        + `<table class="myBkT"><thead><tr><th>${esc(t('Token'))}</th><th>${esc(t('Held'))}</th><th>%</th></tr></thead><tbody>${pf.rows.map((r, i) => `<tr><td>${esc(r.sym)}</td><td>${fmt(r.held, r.held >= 100 ? 2 : 4)}</td><td>${esc((pf.mix[i] || {}).pct || '0')}%</td></tr>`).join('')}</tbody></table></div>`);
+        + `<details class="myBkMore"><summary>${esc(t('Details'))}</summary><table class="myBkT"><thead><tr><th>${esc(t('Token'))}</th><th>${esc(t('Held'))}</th><th>%</th></tr></thead><tbody>${pf.rows.map((r, i) => `<tr><td>${esc(r.sym)}</td><td>${fmt(r.held, r.held >= 100 ? 2 : 4)}</td><td>${esc((pf.mix[i] || {}).pct || '0')}%</td></tr>`).join('')}</tbody></table></details></div>`);
     }
+    $('myBkTotal').innerHTML = totalLine(groups(list.filter(b => !b.hidden)), p, meta);
     $('myBkList').innerHTML = cards.join('') || `<p class="status small">${esc(t('All your Baskets are hidden.'))}</p>`;
     const hb = $('myBkShowHidden');
     if (hb) { hb.hidden = !hiddenN; hb.textContent = SHOW_HIDDEN ? t('Hide hidden Baskets') : `${t('Show hidden Baskets')} (${hiddenN})`; }
@@ -244,10 +354,19 @@
   function init() {
     if (!$('myBk')) return;
     if (!A() || !E() || !A().KDX_DONE) return setTimeout(init, 400);
+    const save = fn => { const w = A().wallet; if (!w) return; write(w, fn(read(w))); paint(); };
+    const idsOf = s => String(s || '').split(',').filter(Boolean);
     $('myBkBase').onclick = e => { const b = e.target.closest('button[data-base]'); if (!b) return; BASE = b.dataset.base === 'usd' ? 'usd' : 'paid'; try { store().setItem('afp.myBasketsBase', BASE); } catch (x) {} paint(); };
     $('myBkList').onclick = e => {
-      const b = e.target.closest('button[data-hide]'); if (!b || !A().wallet) return;
-      write(A().wallet, setHidden(read(A().wallet), b.dataset.hide)); paint();
+      const b = e.target.closest('button[data-hide],button[data-split]'); if (!b) return;
+      if (b.dataset.hide) save(l => setIdsHidden(l, idsOf(b.dataset.hide)));
+      else save(l => split(l, idsOf(b.dataset.split)));
+    };
+    // Add to another Basket: the target is found again from the saved list, and blend() refuses past 10 tokens
+    $('myBkList').onchange = e => {
+      const s = e.target.closest('select.myBkAdd'); if (!s || !s.value) return;
+      const key = s.value, src = idsOf(s.dataset.ids);
+      save(l => { const tgt = groups(SHOW_HIDDEN ? l : l.filter(b => !b.hidden)).find(x => x.key === key); return tgt ? blend(l, src, tgt) : l; });
     };
     if ($('myBkShowHidden')) $('myBkShowHidden').onclick = () => { SHOW_HIDDEN = !SHOW_HIDDEN; paint(); };
     if (A().onRefresh) A().onRefresh.push(() => refresh());
