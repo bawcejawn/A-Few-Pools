@@ -35,6 +35,7 @@ function makeBot(history, over = {}) {
     async mana() { return 4900n * E8; },
     async reserves() { return { a: 100000n * E8, b: 10000n * E8 }; }, // X:KOIN = 10:1
     async token0() { return X; },
+    async primaryPool(p) { return { ...(await this.reserves(p)), token0: await this.token0(p) }; }, // AB-079 primary node: same answers in this mock
     async balance(t) { return t === X ? 100000n * E8 : 4900n * E8; },
     async allowance() { return 0n; },
     async approveOp(t, o, v, sp) { return { kind: 'approve', t, v, sp }; },
@@ -234,4 +235,88 @@ test('20 unpriceable fee tokens never lock out a later real fee', async () => {
   await bot.aggScan();
   assert.strictEqual(bot.agg.owed[REAL], String(5n * E8), 'the real fee is booked');
   assert.strictEqual(Object.keys(bot.agg.owed).length, 20);
+});
+
+// AB-079: the conversion minimum never comes from a fallback node alone
+const feeHist = () => h(tx(USER, [xfer(X, pb(USER, BOT, 300n * E8)), swap], [ev(X, pb(USER, BOT, 300n * E8))])); // ~30 KOIN
+const sentMinOut = c => { const s = c.sent[0].find(o => o.kind === 'swap'); return s && s.minOut; };
+
+test('AB-079: a fallback node answering inflated reserves does not set the minimum: it comes from the primary node', async () => {
+  const honest = makeBot(feeHist());
+  await honest.bot.aggCheck();
+  const lied = makeBot(feeHist());
+  const real = lied.chain.reserves;
+  lied.chain.reserves = async () => ({ a: 100000n * E8, b: 20000n * E8 }); // what a lying fallback says: X worth twice as much
+  lied.chain.primaryPool = async p => ({ ...(await real(p)), token0: X });
+  await lied.bot.aggCheck();
+  assert.strictEqual(lied.chain.sent.length, 1);
+  assert.ok(sentMinOut(honest.chain) > 0n);
+  assert.strictEqual(sentMinOut(lied.chain), sentMinOut(honest.chain), 'the minimum is the one the primary node prices');
+  // and a fallback that flips token0 (so the reserves read backwards) changes nothing either
+  const flipped = makeBot(feeHist());
+  flipped.chain.token0 = async () => ADDR.KOIN;
+  flipped.chain.primaryPool = async p => ({ ...(await real(p)), token0: X });
+  await flipped.bot.aggCheck();
+  assert.strictEqual(sentMinOut(flipped.chain), sentMinOut(honest.chain));
+});
+
+test('AB-079: primary node down: the token waits, even when a second node agrees (a fallback never sets the minimum)', async () => {
+  const down = async () => { throw new Error('fetch failed'); };
+  for (const verify of [async () => ({ ok: true, sources: 1 }), async () => ({ ok: true, sources: 2, bad: [] }), async () => ({ ok: false, sources: 2, bad: [{ pair: 'PAIRX' }] })]) {
+    const m = makeBot(feeHist());
+    m.chain.primaryPool = down; m.chain.verify = verify;
+    m.chain.token0 = async () => ADDR.KOIN; // and a fallback flipping the token order changes nothing
+    await m.bot.aggCheck();
+    assert.strictEqual(m.chain.sent.length, 0, 'waits');
+    assert.strictEqual(m.bot.agg.owed[X], String(300n * E8), 'still owed');
+  }
+  const noPrimary = makeBot(feeHist());
+  delete noPrimary.chain.primaryPool;
+  await noPrimary.bot.aggCheck();
+  assert.strictEqual(noPrimary.chain.sent.length, 0, 'a chain with no primary read: waits (fails closed)');
+  // the primary node back: converted with no restart
+  noPrimary.chain.primaryPool = async p => ({ ...(await noPrimary.chain.reserves(p)), token0: X });
+  noPrimary.bot.lastAgg = 0; await noPrimary.bot.aggCheck();
+  assert.strictEqual(noPrimary.chain.sent.length, 1, 'primary answers again: converted');
+});
+
+test('AB-079: our own pool fee comes from the primary node too (a fallback saying 90% fee cannot lower the minimum); over 300 bps waits', async () => {
+  // fee tokens of our own pools go into the pools, so an own pool shows up in a conversion as a hop: priced directly here
+  const OWN = 'own:1PoolPoolPoolPoolPoolPoolPoolPoolP:' + X + ':' + ADDR.KOIN;
+  const ownBot = fee => {
+    const m = makeBot(feeHist(), { ownPools: { contract: '1PoolPoolPoolPoolPoolPoolPoolPoolP' } });
+    m.bot._fetchPairs = async () => [];
+    m.bot.ownPairs = async () => [[X, 'koin']];
+    m.chain.ownPools = async () => [{ id: OWN, venue: 'own', feeBps: fee, t0: X, t1: 'koin', d0: 8, d1: 8, r0: 100000, r1: 10000, usd: 1e9 }];
+    m.chain.primaryPool = async () => ({ a: 100000n * E8, b: 10000n * E8, token0: X, feeBps: 30 });
+    return m;
+  };
+  const amt = 300n * E8;
+  const honest = ownBot(30), lied = ownBot(9000);
+  const hr = await honest.bot.aggRoute(X, amt), lr = await lied.bot.aggRoute(X, amt);
+  assert.ok(lr.plan.amountOut < hr.plan.amountOut / 5n, 'the fallback fee makes the first price low');
+  const hp = await honest.bot.aggPrimaryRoute(hr, amt), lp = await lied.bot.aggPrimaryRoute(lr, amt);
+  assert.ok(hp.plan.amountOut > 0n);
+  assert.strictEqual(lp.plan.amountOut, hp.plan.amountOut, 'the fee the primary node reports is used');
+  assert.strictEqual(lp.hops[0].feeBps, 30);
+  for (const bad of [301, -1, 2.5, undefined]) {
+    lied.chain.primaryPool = async () => ({ a: 100000n * E8, b: 10000n * E8, token0: X, feeBps: bad });
+    assert.strictEqual(await lied.bot.aggPrimaryRoute(lr, amt), null, `fee ${bad}: waits`);
+  }
+});
+
+test('AB-079 chain: primaryPool reads the first node only (never fails over); reserves() still fails over', async () => {
+  const http = require('http');
+  const dead = http.createServer(); await new Promise(r => dead.listen(0, '127.0.0.1', r)); const deadPort = dead.address().port; await new Promise(r => dead.close(r));
+  const T0 = utils.encodeBase58(utils.decodeBase58(X));
+  const answer = ep => ep === 0x6d0c5abf ? Buffer.from([0x10, ...varint(7n), 0x18, ...varint(9n)]) : Buffer.from([0x0a, enc(T0).length, ...enc(T0)]);
+  const srv = http.createServer((req, res) => { let b = ''; req.on('data', c => b += c); req.on('end', () => { const j = JSON.parse(b); res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ jsonrpc: '2.0', id: j.id, result: { result: answer(j.params.entry_point).toString('base64url') } })); }); });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  const good = `http://127.0.0.1:${srv.address().port}`, bad = `http://127.0.0.1:${deadPort}`;
+  try {
+    const failing = makeChain([bad, good]);
+    assert.deepStrictEqual(await failing.reserves('1PairPairPairPairPairPairPairPair'), { a: 7n, b: 9n }, 'reserves fail over to the second node');
+    await assert.rejects(failing.primaryPool('1PairPairPairPairPairPairPairPair'), /fetch failed|ECONNREFUSED/i, 'the primary read does not');
+    assert.deepStrictEqual(await makeChain([good, bad]).primaryPool('1PairPairPairPairPairPairPairPair'), { a: 7n, b: 9n, token0: T0 });
+  } finally { srv.close(); }
 });

@@ -14,6 +14,11 @@ if (cfg.mode === 'live' && !/^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(cfg.producerAd
   console.error('producerAddress in config.json does not look like a Koinos address. Refusing to run live.');
   process.exit(1);
 }
+// AB-067: the upgrade alert emails through GitHub; a live bot with no way to email would trade on blind
+if (cfg.mode === 'live' && !((cfg.github && cfg.github.token) || process.env.GITHUB_TOKEN || process.env.GH_TOKEN)) {
+  console.error('No GitHub token in config.json (github.token): the bot could not email you an upgrade alert. Refusing to run live. Add the token, or run in paper mode.');
+  process.exit(1);
+}
 const { acquireLock } = require('./guard');
 const dataDir = path.join(__dirname, '..', 'data');
 fs.mkdirSync(dataDir, { recursive: true });
