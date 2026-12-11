@@ -1,4 +1,4 @@
-// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit 47f77f3b23ad4e793d04fa64d4d2fcecf1d950c7 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
+// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit f7ec548f461f8194d398a3f3feaba28d9e913ef9 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
 // A Few Pools' escrow on EVM chains (Base, Ethereum, ...): contract evm/EscrowFee.sol, templates afp-escrow-fee/1 (live on Base) and /2.
 // Reads (plain JSON-RPC, read methods only) and the transactions the person's own wallet (MetaMask or any EIP-1193
 // wallet) signs. This file never sees a private key. No dependencies: Node 22+ and the browser.
@@ -10,7 +10,7 @@
 //  - only offer tokens from a known list (no rebasing tokens such as stETH or AMPL: the contract can't see a balance
 //    change it did not make, and the last maker in such a token could come up short).
 //  - approve exactly what the next step pulls (sellAmount for make, wantAmount + payFee for take), never unlimited.
-import { EVM_MAINNET_IDS } from '../../cross-chain-swap/src/chains.js';
+import { isEvmTestChainId } from '../../cross-chain-swap/src/chains.js';
 import { NATIVE, checkEvmAddress, hexToBytes, rpc, sameAddress, selector, sha256Hex, strictAddressWord, strictWords, toChecksum, topic } from '../../cross-chain-swap/src/evm.js';
 
 // SHA-256 of the runtime code the pages accept -> template. Equals evm/runtime-fee.sha256 (a test checks it).
@@ -80,7 +80,8 @@ export async function checkEvmEscrow(url, address, { feeTo: want, expectChainId,
   if (chainId === null) return { ok: false, reason: 'The node did not say which chain it is.' };
   if (expectChainId !== undefined && chainId !== Number(expectChainId)) return { ok: false, reason: 'The node is on a different chain than the one picked.' };
   const pinned = ESCROW_DEPLOYMENTS[chainId];
-  const mainnet = EVM_MAINNET_IDS.includes(chainId) || !!pinned;
+  // AB-116: only known TEST chains are test networks; every other chain (even one no list names) is a mainnet
+  const mainnet = !isEvmTestChainId(chainId) || !!pinned;
   if (mainnet) {
     if (!pinned) return { ok: false, reason: 'The escrow is not on this chain yet.' };
     if (!sameAddress(a, pinned.escrow)) return { ok: false, reason: `On this chain only the escrow ${pinned.escrow} is used, never another address.` };

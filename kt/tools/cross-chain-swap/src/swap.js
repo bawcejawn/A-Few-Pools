@@ -1,4 +1,4 @@
-// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit 47f77f3b23ad4e793d04fa64d4d2fcecf1d950c7 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
+// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit f7ec548f461f8194d398a3f3feaba28d9e913ef9 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
 // A cross-chain swap, step by step, as pure functions (tested on their own). Works in Node.js and the browser.
 //
 // Two people, the MAKER and the TAKER. The maker gives coins on chain A and wants coins on chain B.
@@ -17,7 +17,7 @@
 // locking, and loads it again to claim. A claim reveals the secret even when it fails, so the maker claims only
 // with CLAIM_SAFETY_HOURS left, and anyone can refund any lock once its deadline passes.
 
-import { CHAINS, DEPLOYMENTS } from './chains.js';
+import { CHAINS, lockRulesOf } from './chains.js';
 import { NATIVE, checkEvmAddress, sameAddress } from './evm.js';
 
 export const MAKER_HOURS = 48;
@@ -93,7 +93,8 @@ function side(x, what) {
 }
 
 /** Checks and normalizes an offer (from a link: untrusted). Throws in plain words. deployments: for tests only. */
-export function checkOffer(o, { deployments = DEPLOYMENTS } = {}) {
+export function checkOffer(o, opts = {}) {
+  const { deployments } = lockRulesOf(opts);
   if (!o || typeof o !== 'object' || o.v !== 1) throw new Error('This is not a swap offer this page understands.');
   const give = side(o.give, 'give');
   const want = side(o.want, 'want');
