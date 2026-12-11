@@ -1,4 +1,4 @@
-// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit 47f77f3b23ad4e793d04fa64d4d2fcecf1d950c7 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
+// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit f7ec548f461f8194d398a3f3feaba28d9e913ef9 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
 // Known contracts list (koinos-known-contracts/1): the name, project, address and code fingerprint of
 // well-known Koinos contracts, so wallets and tools can label them and notice when their code changes.
 // Spec: standards/known-contracts/README.md. The list: site/known-contracts/mainnet.json.
@@ -11,7 +11,7 @@ import { readContractState } from '../../upgrade-transparency/src/upgrades.js';
 export const STANDARD = 'koinos-known-contracts/1';
 export const MAINNET_CHAIN_ID = 'EiBZK_GGVP0H_fXVAM3j6EAuz3-B-l3ejxRSewi7qIBfSA==';
 export const KINDS = Object.freeze(['pools', 'baskets', 'votes', 'router', 'order-book', 'staking', 'locks', 'token', 'name-service', 'other']);
-export const SITE_URL = 'https://bawcejawn.github.io/Koinos-Tools/known-contracts/mainnet.json';
+export const SITE_URL = 'https://koinos-tools.pages.dev/known-contracts/mainnet.json';
 
 const ADDRESS = /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/;
 const SHA = /^[0-9a-f]{64}$/;
