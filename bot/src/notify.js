@@ -29,6 +29,8 @@ class Notifier {
   // a failed or impossible send never mutes the next try. Without a token the log line itself is kept to once an hour.
   // publicKey: the key the (public) status repo sees, when the local one would say too much (audit AB-081)
   async send(kind, key, title, body, everyMs = 0, { quiet = false, publicKey = key } = {}) {
+    // the heartbeat (a status record every few minutes) was for the GitHub status repo; it is never an email
+    if (kind === 'heartbeat' && this.alertUrl && this.alertSecret) return false;
     const last = this.state['k:' + key] || 0;
     if (everyMs && Date.now() - last < everyMs) return false;
     // after a FAILED send, a rate-limited email waits a short while before the next try (never every scan of a fast
@@ -46,7 +48,8 @@ class Notifier {
         ? await this.fetch(this.alertUrl, {
           method: 'POST',
           headers: { authorization: `Bearer ${this.alertSecret}`, 'content-type': 'application/json', 'user-agent': 'a-few-pools-bot' },
-          body: JSON.stringify({ kind, title, body: body.slice(0, 20000), key: publicKey }),
+          // urgent: the upgrade alerts (AB-067) have their own allowance at the worker, so other emails can't crowd them out
+          body: JSON.stringify({ kind, title, body: body.slice(0, 20000), key: publicKey, urgent: /^upgrade/.test(key) }),
           signal: AbortSignal.timeout(30e3),
         })
         : await this.fetch(`https://api.github.com/repos/${this.repo}/dispatches`, {
@@ -55,7 +58,11 @@ class Notifier {
           body: JSON.stringify({ event_type: `bot-${kind}`, client_payload: { title, body: body.slice(0, 60000), key: publicKey } }),
         });
     } catch (e) { this.state['f:' + key] = Date.now(); this.save(); throw e; }
-    if (!r.ok) { this.state['f:' + key] = Date.now(); this.save(); this.log(`email failed (${this.route}): HTTP ${r.status}`); return false; }
+    if (!r.ok) {
+      this.state['f:' + key] = Date.now(); this.save();
+      this.log(`email failed (${this.route}): HTTP ${r.status}` + (r.status === 401 && this.route === 'email worker' ? ' - the alerts secret in config.json does not match the worker: run workers/alerts/setup-alerts.mjs again, then restart the bot' : ''));
+      return false;
+    }
     this.state['k:' + key] = Date.now(); delete this.state['f:' + key]; this.save();
     if (!quiet) this.log(`email queued: ${title}`);
     return true;

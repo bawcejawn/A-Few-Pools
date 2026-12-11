@@ -23,8 +23,25 @@ test('with url + secret the email is POSTed to the worker (bearer secret, JSON),
   assert.strictEqual(calls[0].url, URL_OK);
   assert.strictEqual(calls[0].opts.method, 'POST');
   assert.strictEqual(calls[0].opts.headers.authorization, 'Bearer ' + SECRET);
-  assert.deepStrictEqual(JSON.parse(calls[0].opts.body), { kind: 'alert', title: 'Upgrade announced', body: 'body text', key: 'neutral' });
+  assert.deepStrictEqual(JSON.parse(calls[0].opts.body), { kind: 'alert', title: 'Upgrade announced', body: 'body text', key: 'neutral', urgent: false });
+  await n.send('alert', 'upgrade:pool:announce:1', 'Pool upgrade announced', 'b', 0);
+  assert.strictEqual(JSON.parse(calls[1].opts.body).urgent, true, 'upgrade alerts use the urgent allowance');
   assert.ok(calls[0].opts.signal, 'a timeout, so a stuck request never holds the bot');
+});
+
+test('the heartbeat (a status record every few minutes) is never emailed on the worker route', async () => {
+  const n = new Notifier({ alerts: { url: URL_OK, secret: SECRET } }, () => {}, tmp());
+  let calls = 0; n.fetch = async () => { calls++; return { ok: true }; };
+  for (let i = 0; i < 5; i++) assert.strictEqual(await n.send('heartbeat', 'hb', 'heartbeat', '{}', 0, { quiet: true }), false);
+  assert.strictEqual(calls, 0);
+});
+
+test('a wrong secret (HTTP 401) says plainly what to do', async () => {
+  const logs = [];
+  const n = new Notifier({ alerts: { url: URL_OK, secret: SECRET } }, m => logs.push(m), tmp());
+  n.fetch = async () => ({ ok: false, status: 401 });
+  await n.send('alert', 'k', 'T', 'b', 0);
+  assert.match(logs.join('\n'), /HTTP 401 - the alerts secret in config\.json does not match the worker: run workers\/alerts\/setup-alerts\.mjs again, then restart the bot/);
 });
 
 test('a worker failure is logged with the route and retried later, like the GitHub route', async () => {

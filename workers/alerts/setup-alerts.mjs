@@ -45,15 +45,20 @@ console.log('2/4 Giving the worker your inbox and a new secret (not shown) ...')
 const secret = randomBytes(32).toString('base64url');
 for (const [name, value] of [['ALERT_TO', to], ['ALERT_SECRET', secret]]) {
   const r = wrangler('secret put ' + name, value);
-  if (!r.ok) fail(`wrangler secret put ${name} failed:\n` + r.out.replace(secret, '<secret>').slice(-1500));
+  if (!r.ok) fail(`wrangler secret put ${name} failed:\n` + r.out.replaceAll(secret, '<secret>').slice(-1500));
 }
 
 console.log('3/4 Writing "alerts" into the bot config.json (backup kept) ...');
 const backup = cfgFile + '.before-alerts-' + new Date().toISOString().replace(/[:.]/g, '-');
 fs.copyFileSync(cfgFile, backup);
 cfg.alerts = { url, secret };
-fs.writeFileSync(cfgFile + '.tmp', JSON.stringify(cfg, null, 2) + '\n');
-fs.renameSync(cfgFile + '.tmp', cfgFile);
+try {
+  fs.writeFileSync(cfgFile + '.tmp', JSON.stringify(cfg, null, 2) + '\n');
+  fs.renameSync(cfgFile + '.tmp', cfgFile);
+} catch (e) {
+  try { fs.rmSync(cfgFile + '.tmp', { force: true }); } catch (e2) {}
+  fail('config.json could not be written (is it open in an editor?): ' + e.message + '. Close it and run this again.');
+}
 console.log('    backup: ' + backup);
 
 console.log('4/4 Sending a test email ...');
@@ -63,7 +68,7 @@ for (let i = 0; i < 6; i++) {
     const r = await fetch(url, { method: 'POST', headers: { authorization: 'Bearer ' + secret, 'content-type': 'application/json' },
       body: JSON.stringify({ kind: 'setup', title: 'Alert emails are working', body: 'This is the test email from setup-alerts.mjs. The bot sends its alerts this way from now on.' }) });
     last = `HTTP ${r.status} ${(await r.text()).slice(0, 200)}`;
-    if (r.ok) { console.log('DONE. Check your inbox (and spam) for "[A Few Pools bot] Alert emails are working".'); process.exit(0); }
+    if (r.ok) { console.log('DONE. Check your inbox (and spam) for "[A Few Pools bot] Alert emails are working".\nIf the bot is running, restart it now (stop-bot.bat, close its window, start-bot.bat): it reads the new secret only at start.'); process.exit(0); }
   } catch (e) { last = e.message; }
   await new Promise(res => setTimeout(res, 10000)); // a brand-new worker can take a few seconds to answer
 }
