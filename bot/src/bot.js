@@ -54,6 +54,8 @@ const amt = v => (v !== 0 && Math.abs(v) < 0.01 ? v.toFixed(8) : v.toFixed(4));
 const LOOP_TX_MANA_KOIN = 20; // mana ceiling (rc_limit) for one loop or buy; measured use is 4-9
 const BIG_TX_MANA = 5000000000n; // 50 KOIN ceiling for fee claims / conversions / liquidity adds (loops and buys use 20)
 const MANA_SHORT = /insufficient pending account resources/i;
+// the chain's answer when our pool contract is paused (contracts/pool/assembly/Pool.ts _notPaused)
+const POOL_PAUSED = /paused: swaps and deposits are stopped/;
 const { Notifier, dailyReport, monthlyReport } = require('./notify');
 const { RemotePause } = require('./guard');
 
@@ -661,7 +663,8 @@ class Bot {
     const realRes = id => { if (!this.blockRes.has(id)) this.blockRes.set(id, this.chain.reserves(id)); return this.blockRes.get(id); };
     const tok0 = id => { if (!this.token0s.has(id)) this.token0s.set(id, this.chain.token0(id).catch(e => { this.token0s.delete(id); throw e; })); return this.token0s.get(id); }; // a failed read is retried later, never kept
     const { koindx, listed } = this.scan;
-    const own = this.cfg.ownPools && this.cfg.ownPools.contract ? await this.chain.ownPools(this.cfg.ownPools.contract, await this.ownPairs()) : [];
+    const own = await this.ownPoolsLive();
+    const ownOff = !!(this._ownPause && this._ownPause.paused);
     // tokens of the pools YOU listed in config.json (not every pool found on chain) count as known
     const ownTokens = new Set((this.cfg.ownPools && this.cfg.ownPools.pairs || []).flat().flatMap(t => (t === 'koin' || t === ADDR.KOIN ? ['koin', ADDR.KOIN] : [t])));
     // Unlisted tokens run their own code inside our signed transaction. Live trading only allows them
@@ -699,6 +702,8 @@ class Bot {
     for (const { l } of cands) {
       // a loop the chain just refused is parked for a while, so the next-best loop gets its turn
       if ((this.badLoops.get(Bot.loopKey(l)) || 0) > Date.now()) continue;
+      // our pool contract is paused: loops through our pools wait (nothing is sent, nothing parked)
+      if (ownOff && l.edges.some(e => e.p.venue === 'own')) continue;
       // a loop that ends in its pegged partner runs only while that peg holds (checked with every scan)
       if (!Bot.pegHolds(this.scan.peg, l)) continue;
       // a pool the node could not read a moment ago is skipped for a few minutes (every loop through it)
@@ -921,7 +926,7 @@ class Bot {
         const msg = String(e && e.message ? e.message : e);
         if (TRANSPORT.test(msg)) throw e;
         // paused while this pass was running: nothing was signed and nothing is wrong with the loops
-        if (/^paused:/.test(msg)) return;
+        if (/^paused: nothing was signed/.test(msg)) return;
         // a clash with another of the bot's own transactions, not a problem with the loop: try again next block
         if (/nonce/i.test(msg)) { this.log('loop waits a block (another bot transaction was still pending)'); return; }
         // a group's bigger mana ceiling did not fit next to a pending transaction: the best loop alone may still fit
@@ -929,6 +934,8 @@ class Bot {
         // out of mana for now (the node counts the mana every pending transaction of the bot may use): nothing is
         // wrong with the loop, so don't park it, and don't try every other loop this block either; retry next block
         if (MANA_SHORT.test(msg)) { this.manaShortUntil = Date.now() + 15e3; this.logEvery('manashort', 300e3, `loops wait for mana: the node says the bot's mana is busy (${msg.slice(0, 120)}). Retrying every block.`); return; }
+        // our pool contract was paused a moment ago: leave our pools out from now on, park nothing
+        if (POOL_PAUSED.test(msg) && group.some(g => g.info.venues.includes('own'))) { this.noteOwnPaused(true); return; }
         const mins = c.failCooldownMin ?? 30;
         // several loops refused together: no single loop is to blame yet, so none is parked. Sending several at
         // once stops for a while and the best loop is sent again on its own right away (the old way)
@@ -1149,6 +1156,44 @@ class Bot {
   // ---- #1 auto-claim and compound the owner's 10% ----
   // Needs set_fee_settings(fee_to = bot, collector = bot) on the pool contract (done once from the owner panel).
   // your pools: the pairs in config plus every pool the owner has created since (found on chain every 10 min)
+  // AFP's own pool contract can be paused by the owner (one switch for all its pools: swaps and deposits stop,
+  // withdrawals and owner-fee claims still work). While it is paused the bot leaves our pools out of loops, fee
+  // conversion routes and reinvesting, so it never sends what the chain would refuse (no refusals, nothing parked).
+  // Read from the bot's node at most every 10 s. A node that is down throws (the caller handles it like any other
+  // read); any other failed read counts as paused (fail closed) until a read works.
+  async ownPaused() {
+    const op = this.cfg.ownPools || {};
+    if (!op.contract || !this.chain.poolPaused) return false;
+    const o = this._ownPause;
+    if (o && o.contract === op.contract && Date.now() - o.at < 10e3) return o.paused;
+    let paused;
+    try { paused = await this.chain.poolPaused(op.contract); }
+    catch (e) {
+      const msg = String(e && e.message ? e.message : e);
+      if (TRANSPORT.test(msg)) throw e;
+      this.logEvery('own-paused-read', 3600e3, `could not read whether your pool contract is paused (${msg.slice(0, 120)}): your pools are left out of loops and reinvesting until it reads`);
+      this.noteOwnPaused(true, op.contract, true);
+      return true;
+    }
+    this.noteOwnPaused(paused, op.contract);
+    return paused;
+  }
+  // unread: the state could not be read (counted as paused; the log says only that it could not be read)
+  noteOwnPaused(paused, contract = (this.cfg.ownPools || {}).contract, unread = false) {
+    const prev = this._ownPause && this._ownPause.contract === contract ? this._ownPause : null;
+    if (!prev || prev.paused !== paused) this.cycles = null; // the loop list is built again, with or without our pools
+    let told = !!(prev && prev.told); // the PAUSED line was logged and no unpause line since
+    if (paused && !unread && !told) { told = true; this.log('your pool contract is PAUSED (swaps and deposits stopped): loops, fee swaps and reinvesting leave your pools out until it is unpaused. Owner fees are still claimed.'); }
+    if (!paused && told) { told = false; this.log('your pool contract is unpaused: loops through your pools are back on.'); }
+    this._ownPause = { contract, paused, at: Date.now(), told };
+  }
+  // our pools with their live state, or none while the pool contract is paused
+  async ownPoolsLive() {
+    const op = this.cfg.ownPools || {};
+    if (!op.contract || await this.ownPaused()) return [];
+    return this.chain.ownPools(op.contract, await this.ownPairs());
+  }
+
   async ownPairs() {
     const op = this.cfg.ownPools || {};
     const base = op.pairs || [];
@@ -1769,6 +1814,9 @@ class Bot {
     };
     const tx = await trySend(items);
     if (!tx.refused) return done(items, tx);
+    // our pool contract was paused a moment ago: the routes are found again without our pools next time, park nothing
+    const ownPausedNow = r => POOL_PAUSED.test(r) && (this.noteOwnPaused(true), true);
+    if (ownPausedNow(tx.refused)) return;
     if (items.length === 1) {
       a.parked[items[0].token] = Date.now() + 30 * 60e3; this.saveAgg();
       return this.log(`aggregator fee conversion refused (nothing moved), retry in 30 min: ${items[0].token} ${tx.refused.slice(0, 200)}`);
@@ -1776,6 +1824,7 @@ class Bot {
     for (const it of items) {
       const t1 = await trySend([it]);
       if (!t1.refused) done([it], t1);
+      else if (ownPausedNow(t1.refused)) return;
       else { a.parked[it.token] = Date.now() + 30 * 60e3; this.saveAgg(); this.log(`aggregator fee conversion refused (nothing moved), retry in 30 min: ${it.token} ${t1.refused.slice(0, 200)}`); }
     }
   }
@@ -1804,7 +1853,7 @@ class Bot {
   async aggRoute(token, amt) {
     const listed = await this.aggListed();
     if (!this.aggTrusted(token, listed)) return null;
-    const pools = [...await this.aggPairs(), ...(this.cfg.ownPools && this.cfg.ownPools.contract ? await this.chain.ownPools(this.cfg.ownPools.contract, await this.ownPairs()) : [])]
+    const pools = [...await this.aggPairs(), ...await this.ownPoolsLive()]
       .filter(p => p.r0 > 0 && p.r1 > 0 && (p.usd ?? 0) >= 5);
     const known = id => id === 'koin' || listed.has(id) || (this.cfg.loops.allowTokens || []).includes(id);
     const adj = new Map();
@@ -1916,6 +1965,8 @@ class Bot {
 
   async compound(op, pools, minKoin = 0n) {
     if (await this.isPaused()) return;
+    // deposits are stopped while our pool contract is paused: the claimed fees wait (nothing is sent)
+    if (await this.ownPaused()) return;
     // KOIN value of an amount of a token, from your own KOIN/token pool (null when there is none)
     const koinOf = (t, v) => {
       if (t === ADDR.KOIN) return v;
@@ -1967,6 +2018,8 @@ class Bot {
           await this.chain.addLiquidityOp(op.contract, this.address, p.tokenA, p.tokenB, a, b, minShares, sharesTo),
         ], BIG_TX_MANA);
       } catch (e) {
+        // our pool contract was paused a moment ago: the fees wait for the unpause, nothing is parked
+        if (POOL_PAUSED.test(String(e && e.message ? e.message : e))) { this.noteOwnPaused(true); return; }
         // on the schedule, a refused add waits 6 hours before that pool is tried again (no hourly mana burn)
         if (minKoin > 0n) { this._reinvestParked = this._reinvestParked || {}; this._reinvestParked[pk] = Date.now() + 6 * 3600e3; }
         throw e;

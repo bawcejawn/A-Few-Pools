@@ -155,6 +155,9 @@ function makeChain(rpcUrls, verifyUrls = []) {
       }
       return { ok: bad.length === 0 && answered >= need, sources: answered, bad };
     },
+    // is our pool contract paused (pool.get_paused)? One switch for every pool in the contract: swaps and deposits
+    // stop, withdrawals and owner-fee claims still work. An unset flag reads as an empty answer (= not paused).
+    async poolPaused(contract) { const d = await read(contract, 0x567d3980); return d[1] === 1n; },
     // our pools: list the configured pairs with their live state
     async ownPools(contract, pairs) {
       const out = [];
