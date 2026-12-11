@@ -397,7 +397,7 @@ class Bot {
       const ok = Number.isFinite(band) && band >= 0 && known && apart <= band;
       if (ok) g.forEach(t => m.set(t, i)); else broken.push(g.map(symOf).join('/') + (known ? ` ${(apart * 100).toFixed(2)}% apart` : ' (no price)'));
     }
-    if (broken.length) this.logEvery('peg-broken', 3600e3, `peg check: ${broken.join(', ')} is outside the ${(band * 100).toFixed(2)}% band in the ${ownOk ? 'KoinDX and A Few Pools pools' : 'KoinDX pools (ours could not be read this time)'}; those loops must end in the token they start from`);
+    if (broken.length) this.logEvery('peg-broken', 3600e3, `peg check: ${broken.join(', ')} is outside the ${(band * 100).toFixed(2)}% band in the ${ownOk && own.length ? 'KoinDX and A Few Pools pools' : ownOk ? 'KoinDX pools' : 'KoinDX pools (ours could not be read this time)'}; those loops must end in the token they start from`);
     return m;
   }
   // AB-069: the 1:1 band read ON CHAIN right now: each token's KOIN price from its deepest KoinDX KOIN pool (picked
@@ -1203,7 +1203,8 @@ class Bot {
   // unread: the state could not be read (counted as paused; the log says only that it could not be read)
   noteOwnPaused(paused, contract = (this.cfg.ownPools || {}).contract, unread = false) {
     const prev = this._ownPause && this._ownPause.contract === contract ? this._ownPause : null;
-    if (!prev || prev.paused !== paused) this.cycles = null; // the loop list is built again, with or without our pools
+    // the loop list, the last read of our pools and the price book are built again, with or without our pools
+    if (!prev || prev.paused !== paused) { this.cycles = null; this.ownSeen = null; priceCache = { at: 0, map: priceCache.map }; }
     let told = !!(prev && prev.told); // the PAUSED line was logged and no unpause line since
     if (paused && !unread && !told) { told = true; this.log('your pool contract is PAUSED (swaps and deposits stopped): loops, fee swaps and reinvesting leave your pools out until it is unpaused. Owner fees are still claimed.'); }
     if (!paused && told) { told = false; this.log('your pool contract is unpaused: loops through your pools are back on.'); }

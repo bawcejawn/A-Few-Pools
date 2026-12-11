@@ -173,3 +173,13 @@ test('paused: our pools are no price source for the peg check or the price book'
   const b = setup({ paused: false });
   assert.strictEqual((await b.bot.ownPoolsNow()).length, 1);
 });
+
+test('a pause or unpause drops the cached read of our pools and the price book, so prices follow at once', async () => {
+  const { bot } = setup({ paused: false });
+  bot.ownSeen = { at: Date.now(), pools: [{ id: OWN }] };
+  bot.noteOwnPaused(true);
+  assert.strictEqual(bot.ownSeen, null);
+  bot.ownSeen = { at: Date.now(), pools: [] };
+  bot.noteOwnPaused(true);
+  assert.ok(bot.ownSeen, 'no change: cache kept');
+});
