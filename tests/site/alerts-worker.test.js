@@ -53,16 +53,17 @@ test('no header injection: CR/LF in the title never makes a new header; the body
   await handle(req({ kind: 'a\r\nBcc: x@y.com', title: 'Hi\r\nBcc: evil@example.com', body: 'line\r\nBcc: evil@example.com' }), env, { EmailMessage: FakeMsg, limiter: () => open() });
   const head = env.sent[0].raw.split('\r\n\r\n')[0];
   assert.ok(!/^Bcc:/mi.test(head), head);
-  assert.strictEqual(head.split('\r\n').length, 8);
+  const fields = head.split('\r\n').filter(l => !l.startsWith(' ')); // folded Subject lines start with a space
+  assert.deepStrictEqual(fields.map(l => l.split(':')[0]), ['From', 'To', 'Subject', 'Date', 'Message-ID', 'MIME-Version', 'Content-Type', 'Content-Transfer-Encoding']);
 });
 
-test('a long subject is folded into encoded words of at most 75 characters, without splitting a character', async () => {
+test('a long subject is folded into encoded words of at most 66 characters, without splitting a character', async () => {
   const { buildMime } = await load();
   const title = 'Ünïcödé ' + 'é'.repeat(80) + ' 🙂 end';
   const raw = buildMime({ from: 'a@afewpools.com', to: 'b@example.com', subject: title, text: 'x' });
   const words = /Subject: ([\s\S]*?)\r\nDate:/.exec(raw)[1].split('\r\n ');
   assert.ok(words.length > 1);
-  for (const w of words) assert.ok(w.length <= 75 && /^=\?UTF-8\?B\?[A-Za-z0-9+/=]+\?=$/.test(w), w);
+  for (const w of words) assert.ok(w.length <= 66 && /^=\?UTF-8\?B\?[A-Za-z0-9+/=]+\?=$/.test(w), w);
   assert.strictEqual(subjectOf(raw), title);
 });
 

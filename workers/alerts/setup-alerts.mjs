@@ -73,5 +73,6 @@ for (let i = 0; i < 6; i++) {
   await new Promise(res => setTimeout(res, 10000)); // a brand-new worker can take a few seconds to answer
 }
 console.log('The worker and config.json are set up, but the test email did not go out: ' + last +
-  '\nMost likely the inbox is not a verified destination address in Cloudflare Email Routing yet. Verify it, then run this again.');
+  '\nMost likely the inbox is not a verified destination address in Cloudflare Email Routing yet. Verify it, then run this again.' +
+  '\nIf the bot is running, restart it after that (stop-bot.bat, close its window, start-bot.bat): the secret changed.');
 process.exit(1);

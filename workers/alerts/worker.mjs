@@ -33,11 +33,11 @@ function b64(text) {
   return btoa(bin).replace(/.{1,76}/g, '$&\r\n');
 }
 
-// RFC 2047 encoded words of at most 75 characters, never splitting a character
+// RFC 2047 encoded words of at most 66 characters (so even the first line, after "Subject: ", stays under 76), never splitting a character
 function encodeSubject(subject) {
   const words = []; let cur = '';
   const enc = t => `=?UTF-8?B?${btoa(String.fromCharCode(...new TextEncoder().encode(t)))}?=`;
-  for (const ch of subject) { if (enc(cur + ch).length > 75) { words.push(enc(cur)); cur = ch; } else cur += ch; }
+  for (const ch of subject) { if (enc(cur + ch).length > 66) { words.push(enc(cur)); cur = ch; } else cur += ch; }
   if (cur || !words.length) words.push(enc(cur));
   return words.join('\r\n ');
 }
