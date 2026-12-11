@@ -13,6 +13,8 @@ const assert = require('node:assert');
 const os = require('os');
 const fs = require('fs');
 const path = require('path');
+// these tests are about the peg protector's band, so it is ON (the default is OFF)
+const protectorOn = d => { const f = require('path').join(d, 'PEG-PROTECTOR-ON'); require('fs').writeFileSync(f, 'on'); return f; };
 const { Bot } = require('../src/bot');
 const { ADDR } = require('../src/chain');
 
@@ -38,7 +40,7 @@ test('review RB-03: the peg is re-checked on chain before a cross-peg loop is se
   const bot = new Bot({ mode: 'paper', rpc: [], producerAddress: '1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd', reserveKoin: 100, lowBalanceKoin: 150, pollMs: 3000, remotePause: false,
     vhp: { enabled: false }, paper: { startKoin: 1000 },
     loops: { enabled: true, starts: ['koin'], alsoStart: [VUSDT, VUSDC], minProfitKoin: 0.0001, keepProfitPct: 50, minPoolUsd: 1, scanEverySec: 60, everyBlock: true, includeUnlisted: false, allowTokens: [] } },
-  { chain, dataDir: dir, notifier });
+  { chain, dataDir: dir, pegProtectorFile: protectorOn(dir), notifier });
   bot.scan = { koindx: apiPairs, listed: new Set([VUSDT, VUSDC, 'koin', ADDR.KOIN]) };
   bot.scan.peg = bot.pegEquiv(apiPairs); // the API says: inside the band
   bot.lastLoopScan = Date.now();
