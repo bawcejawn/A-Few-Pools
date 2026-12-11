@@ -130,3 +130,39 @@ test('no pool contract configured: never paused, nothing read', async () => {
   assert.deepStrictEqual(await bot.ownPoolsLive(), []);
   assert.strictEqual(st.reads, 0);
 });
+
+test('an unreadable state is never announced as PAUSED; a real pause and unpause are told once each', async () => {
+  const { bot, st, logs } = setup({ paused: new Error('unexpected answer') });
+  await bot.ownPaused();
+  assert.ok(!logs.some(m => /PAUSED|unpaused/.test(m)), logs.join('\n'));
+  st.paused = true; bot._ownPause.at = 0; await bot.ownPaused();
+  st.paused = new Error('unexpected answer'); bot._ownPause.at = 0; await bot.ownPaused();
+  st.paused = true; bot._ownPause.at = 0; await bot.ownPaused();
+  st.paused = false; bot._ownPause.at = 0; await bot.ownPaused();
+  assert.strictEqual(logs.filter(m => /pool contract is PAUSED/.test(m)).length, 1);
+  assert.strictEqual(logs.filter(m => /pool contract is unpaused/.test(m)).length, 1);
+});
+
+test('paused a moment before a reinvest: nothing is parked, no error, and the fees wait', async () => {
+  const { bot, chain, logs } = setup({ paused: false, sendErr: PAUSED_MSG });
+  let adds = 0; chain.addLiquidityOp = async () => { adds++; return { kind: 'add' }; };
+  chain.balance = async () => 100000n * E8;
+  bot.address = fakeSigner.getAddress();
+  bot.priceNearAverage = async () => true; bot.guardOffPoolOk = async () => true;
+  bot.addClaimed(X, 50n * E8); bot.earned = 50n * E8;
+  const pools = [{ tokenA: ADDR.KOIN, tokenB: X, reserveA: 10000n * E8, reserveB: 10000n * E8, totalShares: 10000n * E8, feesA: 0n, feesB: 0n }];
+  await bot.compound(bot.cfg.ownPools, pools, 1n);
+  assert.strictEqual(adds, 1, 'the add was tried (the pool read as not paused)');
+  assert.strictEqual(bot._ownPause.paused, true, 'noted as paused');
+  assert.deepStrictEqual(bot._reinvestParked || {}, {}, 'no pool parked for 6 hours');
+  assert.ok(!logs.some(m => /skipped|failed|refused/i.test(m)), logs.join('\n'));
+});
+
+test('a bare "paused: swaps and deposits are stopped" refusal (no data field) is noted, not silently retried', async () => {
+  const { bot, chain, api } = setup({ paused: false, sendErr: 'paused: swaps and deposits are stopped (withdrawals still work)' });
+  let tries = 0; const send = chain.send; chain.send = async (...a) => { tries++; return send.apply(chain, a); };
+  await withApi(api, () => bot.loopCheck());
+  assert.ok(tries >= 1);
+  assert.strictEqual(bot._ownPause.paused, true);
+});
+

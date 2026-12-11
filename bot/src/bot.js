@@ -926,7 +926,7 @@ class Bot {
         const msg = String(e && e.message ? e.message : e);
         if (TRANSPORT.test(msg)) throw e;
         // paused while this pass was running: nothing was signed and nothing is wrong with the loops
-        if (/^paused:/.test(msg)) return;
+        if (/^paused: nothing was signed/.test(msg)) return;
         // a clash with another of the bot's own transactions, not a problem with the loop: try again next block
         if (/nonce/i.test(msg)) { this.log('loop waits a block (another bot transaction was still pending)'); return; }
         // a group's bigger mana ceiling did not fit next to a pending transaction: the best loop alone may still fit
@@ -1172,18 +1172,20 @@ class Bot {
       const msg = String(e && e.message ? e.message : e);
       if (TRANSPORT.test(msg)) throw e;
       this.logEvery('own-paused-read', 3600e3, `could not read whether your pool contract is paused (${msg.slice(0, 120)}): your pools are left out of loops and reinvesting until it reads`);
-      paused = true;
+      this.noteOwnPaused(true, op.contract, true);
+      return true;
     }
     this.noteOwnPaused(paused, op.contract);
     return paused;
   }
-  noteOwnPaused(paused, contract = (this.cfg.ownPools || {}).contract) {
-    const was = this._ownPause && this._ownPause.contract === contract ? this._ownPause.paused : null;
-    this._ownPause = { contract, paused, at: Date.now() };
-    if (was === paused) return;
-    this.cycles = null; // the loop list is built again, with or without our pools
-    if (paused) this.log('your pool contract is PAUSED (swaps and deposits stopped): loops, fee swaps and reinvesting leave your pools out until it is unpaused. Owner fees are still claimed.');
-    else if (was === true) this.log('your pool contract is unpaused: loops through your pools are back on.');
+  // unread: the state could not be read (counted as paused; the log says only that it could not be read)
+  noteOwnPaused(paused, contract = (this.cfg.ownPools || {}).contract, unread = false) {
+    const prev = this._ownPause && this._ownPause.contract === contract ? this._ownPause : null;
+    if (!prev || prev.paused !== paused) this.cycles = null; // the loop list is built again, with or without our pools
+    let told = !!(prev && prev.told); // the PAUSED line was logged and no unpause line since
+    if (paused && !unread && !told) { told = true; this.log('your pool contract is PAUSED (swaps and deposits stopped): loops, fee swaps and reinvesting leave your pools out until it is unpaused. Owner fees are still claimed.'); }
+    if (!paused && told) { told = false; this.log('your pool contract is unpaused: loops through your pools are back on.'); }
+    this._ownPause = { contract, paused, at: Date.now(), told };
   }
   // our pools with their live state, or none while the pool contract is paused
   async ownPoolsLive() {
@@ -2016,6 +2018,8 @@ class Bot {
           await this.chain.addLiquidityOp(op.contract, this.address, p.tokenA, p.tokenB, a, b, minShares, sharesTo),
         ], BIG_TX_MANA);
       } catch (e) {
+        // our pool contract was paused a moment ago: the fees wait for the unpause, nothing is parked
+        if (POOL_PAUSED.test(String(e && e.message ? e.message : e))) { this.noteOwnPaused(true); return; }
         // on the schedule, a refused add waits 6 hours before that pool is tried again (no hourly mana burn)
         if (minKoin > 0n) { this._reinvestParked = this._reinvestParked || {}; this._reinvestParked[pk] = Date.now() + 6 * 3600e3; }
         throw e;
