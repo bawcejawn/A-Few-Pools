@@ -6,6 +6,8 @@
 // (a collaborator, an assistant session, a forged chat message) supplies BOTH values. One pasted line then gives
 // the attacker's code the bot's hot key (bot.key is never copied but is read by the new code at start), and
 // autostart runs it at every login.
+// 2026-12-11 (adopted on purpose): the code moved to GitLab, so the download is GitLab's archive.zip and the check
+// is GitLab's merge base of main and the commit (project 90174472); the stub answers in GitLab's shapes.
 // Asserts the SAFE behaviour: before extracting anything, the updater asks GitHub whether the commit is on main
 // (any api.github.com request naming the commit, e.g. /compare/main...<id> or /commits/<id>/branches-where-head).
 // FAILS on the audited commit (only codeload is contacted). All network and the extraction step are stubbed;
@@ -38,8 +40,9 @@ test('rt-ins-forkcommit: the updater checks the commit is on main before install
       res.headers = {}; res.resume = () => {};
       const u = String(url);
       res.statusCode = 200;
-      const body = /codeload\\.github\\.com/.test(u) ? Buffer.from(${JSON.stringify(ZIP)})
-        : Buffer.from(JSON.stringify({ status: 'diverged', ahead_by: 1, behind_by: 1, name: 'main' }));
+      const body = /\\/repository\\/archive\\.zip/.test(u) ? Buffer.from(${JSON.stringify(ZIP)})
+        : /\\/repository\\/branches\\/main$/.test(u) ? Buffer.from(JSON.stringify({ name: 'main', commit: { id: '0'.repeat(40) } }))
+        : Buffer.from(JSON.stringify({ id: 'e'.repeat(40) })); // merge base: neither commit, so the fork commit is not on main
       setImmediate(() => { cb(res); res.emit('data', body); res.emit('end'); });
       const req = new EventEmitter(); req.end = () => {}; return req;
     };
@@ -53,10 +56,10 @@ test('rt-ins-forkcommit: the updater checks the commit is on main before install
   const r = spawnSync(process.execPath, ['-r', preload, path.join(BOT_DIR, 'src', 'update.js'), COMMIT, sha], { cwd: BOT_DIR, encoding: 'utf8', timeout: 30000 });
   const urls = fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '';
   fs.rmSync(tmp, { recursive: true, force: true });
-  assert.match(urls, /codeload\.github\.com/, 'setup: the updater downloaded the zip (output: ' + (r.stdout || '') + (r.stderr || '') + ')');
+  assert.match(urls, /gitlab\.com\/api\/v4\/projects\/90174472\/repository\/archive\.zip/, 'setup: the updater downloaded the zip (output: ' + (r.stdout || '') + (r.stderr || '') + ')');
   const lines = urls.split('\n');
   const firstExec = lines.findIndex(l => l.startsWith('EXEC'));
   const before = firstExec < 0 ? lines : lines.slice(0, firstExec);
-  const checked = before.some(l => /api\.github\.com/.test(l) && l.includes(COMMIT));
+  const checked = before.some(l => /gitlab\.com\/api\/v4\/projects\/90174472\/repository\/merge_base/.test(l) && l.includes(COMMIT));
   assert.ok(checked, 'rt-ins-forkcommit: the updater would install a commit without checking it is on main (a fork / unmerged PR commit is accepted). URLs seen:\n' + urls);
 });
