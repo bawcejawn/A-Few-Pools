@@ -41,6 +41,8 @@
 
   const W = { address: null, bal: {}, mana: 0, busy: false };
   let POOLS = [], OWNER = null, KOIN_USD = 0;
+  // token ids of the bridged tokens (js/koinprice.js; the same ids as js/pools-config.js)
+  const KP_IDS = window.KoinPrice || { VUSDT: '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh', VUSDC: '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj', VETH: '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG' };
   const SEEN = {}; // pools seen at least once, by sorted pair
 
   // ---------- helpers ----------
@@ -191,6 +193,41 @@
   };
   const usdOf = (sym, raw) => fromRaw(raw, T[sym].dec) * pxOf(sym);
   const poolUsd = p => { const a = usdOf(p.A, p.ra), b = usdOf(p.B, p.rb); return a && b ? a + b : (a || b) * 2; };
+  // Display only (the pools table, totals, volume, pool stats). With no trustworthy KOIN dollar price (KOIN_USD = 0,
+  // e.g. after the 10 Dec 2026 bridge exploit emptied every KOIN pool of bridged dollar tokens), counting vUSDT and
+  // vUSDC as $1 on their own gave odd totals ($2.73 for the whole site). Then every value is shown in KOIN instead,
+  // and the bridged tokens (vUSDT, vUSDC, vETH) count for nothing: their pools are dust and their KOIN price there
+  // says nothing about what they are worth. Deposits, warnings and start prices still use pxOf, unchanged.
+  const BRIDGED = new Set([KP_IDS.VUSDT, KP_IDS.VUSDC, KP_IDS.VETH]);
+  const inKoin = () => !(KOIN_USD > 0);
+  const koinOf = sym => {
+    const t = T[sym]; if (!t) return 0; if (sym === 'KOIN') return 1; if (t.usd || BRIDGED.has(t.id)) return 0;
+    const p = POOLS.find(q => (q.A === 'KOIN' && q.B === sym) || (q.B === 'KOIN' && q.A === sym));
+    if (p && p.ra && p.rb) {
+      const k = fromRaw(p.A === 'KOIN' ? p.ra : p.rb, T.KOIN.dec), o = fromRaw(p.A === 'KOIN' ? p.rb : p.ra, t.dec);
+      if (o > 0) return k / o;
+    }
+    // KoinDX's deepest KOIN pair (the market list counts KOIN reserves, never a dollar figure): KOIN per token
+    return MARKET_KOINPX > 0 && MARKET[sym] > 0 ? MARKET[sym] / MARKET_KOINPX : 0;
+  };
+  const valOf = (sym, raw) => (inKoin() ? fromRaw(raw, T[sym].dec) * koinOf(sym) : usdOf(sym, raw));
+  const poolVal = p => { const a = valOf(p.A, p.ra), b = valOf(p.B, p.rb); return a && b ? a + b : (a || b) * 2; };
+  const money = x => (!inKoin() ? usd(x) : x ? `${fmt(x, x >= 100 ? 0 : 2)} KOIN` : '—');
+  const UNIT_NOTE = 'KOIN has no trustworthy dollar price right now: the Koinos pools of bridged dollar tokens (vUSDT, vUSDC, vETH) are nearly empty since the bridge behind them was exploited, and KOIN has no other live dollar market. Values are shown in KOIN, and bridged tokens are not counted.';
+  // the column and total labels follow the unit (phone cards copy their labels from the table head)
+  // (written only when the unit changes, so a translated label is left alone between renders)
+  let UNIT_SHOWN = 'USD'; // what index.html starts with
+  function paintUnits() {
+    const k = inKoin();
+    if ((k ? 'KOIN' : 'USD') === UNIT_SHOWN) return;
+    UNIT_SHOWN = k ? 'KOIN' : 'USD';
+    const set = (el, txt) => { const n = el && [...el.childNodes].find(c => c.nodeType === 3 && c.nodeValue.trim()); if (n) n.nodeValue = txt + ' '; };
+    set($('sTvlL'), k ? 'Total liquidity (KOIN)' : 'Total liquidity (USD)');
+    set($('sVolL'), k ? 'Volume, 24 hours (KOIN)' : 'Volume, 24 hours (USD)');
+    set(document.querySelector('#list th[data-sort=liq] .thSort'), k ? 'Liquidity (KOIN)' : 'Liquidity (USD)');
+    set($('stLiqL'), k ? 'Liquidity (KOIN)' : 'Liquidity (USD)');
+    if ($('sUnitNote')) { $('sUnitNote').hidden = !k; $('sUnitNote').textContent = k ? UNIT_NOTE : ''; }
+  }
 
   // KoinDX market prices (USD) per token, from each token's deepest KoinDX pair. Used to start a new pool at
   // the market price: starting off-price would let the first arbitrage trade take value from your deposit.
@@ -305,7 +342,7 @@
   // ---------- render ----------
 
   // ---------- 24-hour volume: the contract's own swap events from the last 24 hours, valued in USD ----------
-  let VOL = null; // { 'idA/idB' (sorted): { usd, n } }, or null until the first read
+  let VOL = null; // { 'idA/idB' (sorted): { usd, koin, n } }, or null until the first read
   const pairKey = (a, b) => [a, b].sort().join('/');
   // the scan itself is in js/pool-volume.js (few node calls; only the page that crosses the 24-hour line is timed swap by swap)
   async function loadVolume() {
@@ -324,18 +361,21 @@
     const vol = {};
     for (const x of swaps) {
       const ti = byId(x.a), to = byId(x.b), k = pairKey(x.a, x.b);
-      const v = vol[k] = vol[k] || { usd: 0, n: 0 };
+      const v = vol[k] = vol[k] || { usd: 0, koin: 0, n: 0 };
       // valued at today's price of the token going in, or of the token coming out if the first has no price
       const vin = ti ? fromRaw(x.amt, ti.dec) * pxOf(ti.sym) : 0, vout = to ? fromRaw(x.out, to.dec) * pxOf(to.sym) : 0;
-      v.n++; v.usd += vin || vout;
+      // the same in KOIN, for when there is no trustworthy dollar price (bridged tokens count for nothing then)
+      const kin = ti ? fromRaw(x.amt, ti.dec) * koinOf(ti.sym) : 0, kout = to ? fromRaw(x.out, to.dec) * koinOf(to.sym) : 0;
+      v.n++; v.usd += vin || vout; v.koin += kin || kout;
     }
     VOL = vol; renderPools();
   }
-  const volOf = p => (VOL ? VOL[pairKey(T[p.A].id, T[p.B].id)] || { usd: 0, n: 0 } : null);
+  const volOf = p => (VOL ? VOL[pairKey(T[p.A].id, T[p.B].id)] || { usd: 0, koin: 0, n: 0 } : null);
+  const volVal = v => (inKoin() ? v.koin : v.usd);
   // pools table order: largest liquidity first; click Liquidity / Volume / Your share (or pick on a phone) to change it
   let SORT = { key: 'liq', dir: -1 };
   const LIST = { all: false, small: false }; // "Show all" / "Show small launch pools" (js/pools-list.js)
-  const sortVal = { liq: p => poolUsd(p), vol: p => { const v = volOf(p); return v ? v.usd : 0; }, share: p => (p.total ? Number(p.mine) / Number(p.total) : 0) };
+  const sortVal = { liq: p => poolVal(p), vol: p => { const v = volOf(p); return v ? volVal(v) : 0; }, share: p => (p.total ? Number(p.mine) / Number(p.total) : 0) };
   function paintSort() {
     document.querySelectorAll('#list th[data-sort]').forEach(th => {
       const on = th.dataset.sort === SORT.key;
@@ -352,14 +392,14 @@
     }
     if (!POOLS.length) { body.innerHTML = `<tr><td colspan="8" class="empty">${LOADED ? 'No pools yet.' : 'Loading pools…'}</td></tr>`; return; }
     const by = sortVal[SORT.key];
-    const sorted = POOLS.slice().sort((x, y) => (by(y) - by(x)) * -SORT.dir || poolUsd(y) - poolUsd(x));
+    const sorted = POOLS.slice().sort((x, y) => (by(y) - by(x)) * -SORT.dir || poolVal(y) - poolVal(x));
     paintSort();
     // top pools first, search, small launch pools hidden (js/pools-list.js)
     let list = sorted, TAG = new Map(), shaped = null;
     if (window.AFPPoolsList) {
       const S5 = (window.AFPLaunch && window.AFPLaunch.SETTINGS) || {}, kpx = pxOf('KOIN');
       const rows = sorted.map(p => ({ p, A: p.A, B: p.B, idA: T[p.A].id, idB: T[p.B].id, mine: !!p.mine,
-        koin: p.A === 'KOIN' ? fromRaw(p.ra, T.KOIN.dec) : p.B === 'KOIN' ? fromRaw(p.rb, T.KOIN.dec) : kpx ? poolUsd(p) / 2 / kpx : null }));
+        koin: p.A === 'KOIN' ? fromRaw(p.ra, T.KOIN.dec) : p.B === 'KOIN' ? fromRaw(p.rb, T.KOIN.dec) : kpx ? poolUsd(p) / 2 / kpx : (poolVal(p) / 2 || null) }));
       shaped = window.AFPPoolsList.shape(rows, { query: ($('pFind') || {}).value, showAll: LIST.all, showSmall: LIST.small, top: S5.topPools || 10, minKoin: S5.minKoin || 0,
         official: [...siteIds()], verified: ((window.AFPLaunch && window.AFPLaunch.OWNER_VERIFIED) || []).map(v => v.id) });
       list = shaped.rows.map(r => r.p.p); shaped.rows.forEach(r => TAG.set(r.p.p, r.tag));
@@ -378,14 +418,15 @@
       const price = p.ra ? fromRaw(p.rb, T[p.B].dec) / fromRaw(p.ra, T[p.A].dec) : 0;
       return `<tr><td>${esc(p.A)} / ${esc(p.B)}${tagHtml(TAG.get(p))}</td><td><span class="feeTag">${p.fee / 100}%</span></td>
         <td class="resCell"><span><span>${fmt(fromRaw(p.ra, T[p.A].dec), 4)} ${p.A}</span> <span>· ${fmt(fromRaw(p.rb, T[p.B].dec), 4)} ${p.B}</span></span></td>
-        <td>${price && price < 0.001 ? `1 ${p.B} = ${fmt(1 / price, 4)} ${p.A}` : `1 ${p.A} = ${fmt(price, price < 1 ? 8 : 4)} ${p.B}`}</td><td>${usd(poolUsd(p))}</td>
-        <td>${(v => (v == null ? '…' : !v.n ? '$0' : v.usd ? usd(v.usd) : '—'))(volOf(p))}</td>
+        <td>${price && price < 0.001 ? `1 ${p.B} = ${fmt(1 / price, 4)} ${p.A}` : `1 ${p.A} = ${fmt(price, price < 1 ? 8 : 4)} ${p.B}`}</td><td>${money(poolVal(p))}</td>
+        <td>${(v => (v == null ? '…' : !v.n ? (inKoin() ? '0 KOIN' : '$0') : volVal(v) ? money(volVal(v)) : '—'))(volOf(p))}</td>
         <td>${p.mine ? fmt(share, 2) + '%' : '—'}</td>
         <td class="actCell"><span class="poolActs"><button type="button" class="go" data-pool-act="trade" data-a="${esc(p.A)}" data-b="${esc(p.B)}">Trade</button><button type="button" data-pool-act="add" data-a="${esc(p.A)}" data-b="${esc(p.B)}">Add liquidity</button></span></td></tr>`;
     }).join('');
     $('sPools').textContent = String(POOLS.length);
-    $('sTvl').textContent = usd(POOLS.reduce((a, p) => a + poolUsd(p), 0));
-    if ($('sVol')) $('sVol').textContent = VOL ? usd(Object.values(VOL).reduce((a, v) => a + v.usd, 0)) : '—';
+    paintUnits();
+    $('sTvl').textContent = money(POOLS.reduce((a, p) => a + poolVal(p), 0));
+    if ($('sVol')) $('sVol').textContent = VOL ? money(Object.values(VOL).reduce((a, v) => a + volVal(v), 0)) : '—';
   }
   function renderWallet() {
     const on = !!W.address;
@@ -1454,9 +1495,9 @@
       const g0 = first && val(first.q.ra, first.q.rb, first.q.shares) ? now / val(first.q.ra, first.q.rb, first.q.shares) - 1 : null;
       const old = hist.filter(x => Date.now() - new Date(x.at).getTime() >= 6.5 * 864e5).pop();
       const g7 = old && val(old.q.ra, old.q.rb, old.q.shares) ? now / val(old.q.ra, old.q.rb, old.q.shares) - 1 : null;
-      const liq = poolUsd(p), kept = g0 != null && liq ? Math.max(0, g0) * liq / (1 + Math.max(0, g0)) : null;
-      return `<tr><td>${esc(p.A)} / ${esc(p.B)}</td><td><span class="feeTag">${p.fee / 100}%</span></td><td>${liq ? usd(liq) : '—'}</td>
-        <td>${g0 == null ? 'first snapshot pending' : `${pct(Math.max(0, g0))}${kept ? ` <span class="mute">(≈ ${usd(kept)})</span>` : ''}`}</td>
+      const liq = poolVal(p), kept = g0 != null && liq ? Math.max(0, g0) * liq / (1 + Math.max(0, g0)) : null;
+      return `<tr><td>${esc(p.A)} / ${esc(p.B)}</td><td><span class="feeTag">${p.fee / 100}%</span></td><td>${liq ? money(liq) : '—'}</td>
+        <td>${g0 == null ? 'first snapshot pending' : `${pct(Math.max(0, g0))}${kept ? ` <span class="mute">(≈ ${money(kept)})</span>` : ''}`}</td>
         <td>${g7 == null ? (first ? 'after 7 days' : '—') : pct(Math.max(0, g7))}</td><td>${first ? esc(first.at.slice(0, 10)) : 'today'}</td></tr>`;
     });
     $('stBody').innerHTML = rows.join('') || '<tr><td colspan="6" class="empty">No pools yet.</td></tr>';
@@ -1468,7 +1509,7 @@
     const [px, , , ] = await Promise.allSettled([koinUsd(), loadOwner(), loadPools(), loadBalances(), loadClaimables()]).then(r => { r.forEach(x => x.status === 'rejected' && console.warn(x.reason)); return r; });
     if (px.status === 'fulfilled' && px.value) KOIN_USD = px.value;
     $('sKoin').textContent = KOIN_USD ? '$' + KOIN_USD.toFixed(4) : '—';
-    $('sKoin').title = !KOIN_USD_SRC ? '' : `From ${KOIN_USD_SRC.used === 1 ? KOIN_USD_SRC.label : `the middle price of ${KOIN_USD_SRC.used} KOIN pools, weighted by the money in each`} (about $${Math.round(KOIN_USD_SRC.depthUsd).toLocaleString('en-US')}; pools holding under $${window.KoinPrice.MIN_POOL_USD} are left out)${KOIN_USD_SRC.thin ? '. Little money behind this price right now: treat it as rough.' : ''}`;
+    $('sKoin').title = !KOIN_USD_SRC ? (KOIN_USD ? '' : UNIT_NOTE) : `From ${KOIN_USD_SRC.used === 1 ? KOIN_USD_SRC.label : `the middle price of ${KOIN_USD_SRC.used} KOIN pools, weighted by the money in each`} (about $${Math.round(KOIN_USD_SRC.depthUsd).toLocaleString('en-US')}; pools holding under $${window.KoinPrice.MIN_POOL_USD} are left out)${KOIN_USD_SRC.thin ? '. Little money behind this price right now: treat it as rough.' : ''}`;
     renderAll();
   }
 

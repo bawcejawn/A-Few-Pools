@@ -177,6 +177,10 @@ window.AFP_I18N.es = {
     'Reserves': 'Reservas',
     'Price': 'Precio',
     'Liquidity (USD)': 'Liquidez (USD)',
+    'Liquidity (KOIN)': 'Liquidez (KOIN)',
+    'Total liquidity (KOIN)': 'Liquidez total (KOIN)',
+    'Volume, 24 hours (KOIN)': 'Volumen, 24 horas (KOIN)',
+    'KOIN has no trustworthy dollar price right now: the Koinos pools of bridged dollar tokens (vUSDT, vUSDC, vETH) are nearly empty since the bridge behind them was exploited, and KOIN has no other live dollar market. Values are shown in KOIN, and bridged tokens are not counted.': 'KOIN no tiene ahora un precio en dólares fiable: los pools de Koinos con tokens de dólar puenteados (vUSDT, vUSDC, vETH) están casi vacíos desde que se explotó el puente que los respalda, y KOIN no tiene otro mercado en dólares activo. Los valores se muestran en KOIN y los tokens puenteados no se cuentan.',
     'Actions': 'Acciones',
     'Loading pools…': 'Cargando pools…',
     'No pools yet.': 'Todavía no hay pools.',
@@ -280,7 +284,7 @@ window.AFP_I18N.es = {
 
     // ---- stats, positions, lookup, activity ----
     'Pool stats: fees collected': 'Estadísticas de los pools: comisiones cobradas',
-    'Live from the contract, compared with daily snapshots. "Fees accumulated to date" is how much each pool share has grown from the trading fees that stay in the pool since the first snapshot (≈ dollar value at today\'s prices). "Last 7 days" is the same measure over the most recent week. Historical figures only: not a forecast and not a promise of any future amount. Prices can move against any position.': 'En vivo desde el contrato, comparado con capturas diarias. "Comisiones acumuladas a la fecha" es cuánto ha crecido cada participación del pool por las comisiones de operación que se quedan en el pool desde la primera captura (≈ valor en dólares a precios de hoy). "Últimos 7 días" es la misma medida durante la semana más reciente. Son solo cifras históricas: no son un pronóstico ni una promesa de ninguna cantidad futura. Los precios pueden moverse en contra de cualquier posición.',
+    'Live from the contract, compared with daily snapshots. "Fees accumulated to date" is how much each pool share has grown from the trading fees that stay in the pool since the first snapshot (≈ value at today\'s prices, in dollars, or in KOIN while KOIN has no trustworthy dollar price). "Last 7 days" is the same measure over the most recent week. Historical figures only: not a forecast and not a promise of any future amount. Prices can move against any position.': 'En vivo desde el contrato, comparado con capturas diarias. "Comisiones acumuladas a la fecha" es cuánto ha crecido cada participación del pool por las comisiones de operación que se quedan en el pool desde la primera captura (≈ valor a precios de hoy, en dólares, o en KOIN mientras KOIN no tenga un precio en dólares fiable). "Últimos 7 días" es la misma medida durante la semana más reciente. Son solo cifras históricas: no son un pronóstico ni una promesa de ninguna cantidad futura. Los precios pueden moverse en contra de cualquier posición.',
     'Fees accumulated to date': 'Comisiones acumuladas a la fecha',
     'Last 7 days': 'Últimos 7 días',
     'Since': 'Desde',
