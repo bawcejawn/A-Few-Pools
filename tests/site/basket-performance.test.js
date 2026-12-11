@@ -81,13 +81,13 @@ test('the card line: 7 and 30 days with signs and colours, a 30-day line, and ne
   for (const x of [h, d]) assert.doesNotMatch(x, /\bAPR\b|APY|per year|a year|yearly/i);
 });
 
-test('the browser loads the histories only on the Baskets page, from the stats branch, and uses Spanish labels there', async () => {
+test('the browser loads the histories only on the Baskets page, from the stats data, and uses Spanish labels there', async () => {
   const asked = [];
   const fetch = async u => { asked.push(u); return { ok: true, json: async () => ({ updated: new Date().toISOString(), rows: [[1, 1, '1', '1']] }) }; };
   const p = load({ fetch });
   await p.load();
   assert.strictEqual(asked.length, new Set(Object.values(P.PAIRS).map(x => x.pair)).size);
-  for (const u of asked) assert.match(u, /^https:\/\/raw\.githubusercontent\.com\/bawcejawn\/A-Few-Pools\/stats\/market-1[1-9A-HJ-NP-Za-km-z]{25,34}\.json\?m=\d+$/);
+  for (const u of asked) assert.match(u, /^https:\/\/data\.afewpools\.com\/stats\/market-1[1-9A-HJ-NP-Za-km-z]{25,34}\.json\?m=\d+$/);
   const es = load({ AFP_t: s => ({ '7 days': '7 días', '30 days': '30 días', 'vs holding': 'frente a solo tener' }[s] || s) });
   assert.match(es.html([{ to: VHP, pct: '100' }], NOW, () => step(1, 1, 3)), /7 días .* 30 días .* frente a solo tener KOIN/);
   const ES = (() => { const w = {}; vm.runInNewContext(src('js/i18n-es.js'), { window: w }); return w.AFP_I18N.es; })();

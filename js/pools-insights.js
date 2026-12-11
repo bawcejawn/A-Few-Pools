@@ -307,7 +307,7 @@
   }
   // The market chart: the history is prepared every 30 minutes by a GitHub job (one small file), and only the
   // trades since then are read live, so it loads in a second instead of making hundreds of lookups.
-  const RAW = 'https://raw.githubusercontent.com/bawcejawn/A-Few-Pools/stats/';
+  const RAW = 'https://data.afewpools.com/stats/';
   async function loadMarket(src) {
     const c = CHS[src.id]; if (c && Date.now() - c.at < 60e3) return c.rows;
     let base = null;

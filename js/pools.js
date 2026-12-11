@@ -1394,7 +1394,7 @@
   async function loadSnaps() {
     if (Date.now() - SNAPS_AT < 30 * 60e3 && SNAPS.length) return;
     try {
-      const t = await (await fetch('https://raw.githubusercontent.com/bawcejawn/A-Few-Pools/stats/pools.jsonl?t=' + Date.now())).text();
+      const t = await (await fetch('https://data.afewpools.com/stats/pools.jsonl?m=' + Math.floor(Date.now() / 60e3))).text();
       SNAPS = t.trim().split('\n').filter(Boolean).map(l => JSON.parse(l)); SNAPS_AT = Date.now();
     } catch (e) { /* keep what we had */ }
   }
