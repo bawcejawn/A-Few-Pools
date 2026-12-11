@@ -230,3 +230,18 @@ test('the retired pocket-signer.github.io address appears nowhere in the site', 
   walk('.');
   assert.deepStrictEqual(bad, []);
 });
+
+test('?connect=pocket from another page opens the wallet menu at Pocket Signer and does not press it', () => {
+  const app = read('js/app.js');
+  const line = app.split('\n').find((l) => l.includes("cw === 'pocket'"));
+  assert.ok(line, 'app.js handles ?connect=pocket');
+  assert.match(line, /\.navW > button/);
+  assert.match(line, /\[data-k="wConnectPS"\]'\); if \(it\) it\.focus\(\)/);
+  assert.ok(!/wConnectPS'\)\.click\(\)|\[data-k="wConnectPS"\]'\)\.click\(\)/.test(line), 'never clicks the Pocket Signer item itself');
+});
+
+test('an address Kondor shares again signs with Kondor, not Pocket Signer', () => {
+  const c = pools.slice(pools.indexOf('async function connect()'), pools.indexOf('async function wcClient()'));
+  assert.match(c, /for \(const x of list\) if \(x\.via === 'pocket' && accounts\.some\(a => a\.address === x\.address\)\) delete x\.via;/);
+  assert.ok(c.indexOf("delete x.via") < c.indexOf('saveAccts(list)'), 'cleared before the list is saved');
+});
