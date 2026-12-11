@@ -432,7 +432,7 @@ test('escrow on mainnet: only the pinned live escrow, even when pools-config nam
     await assert.rejects(e.sendEscrowAction({ provider, nodeUrl: 'https://api.koinos.io', signer, escrow: BOB, network: 'mainnet', action, id: 1n }), /only the A Few Pools escrow.*Nothing was sent/);
   }
   assert.strictEqual(asked, 0, 'nothing is read from a look-alike escrow');
-  await assert.rejects(e.deployEscrow({ provider, nodeUrl: 'https://api.koinos.io', signer, bytecode: new Uint8Array([0]), network: 'mainnet' }), /does not put a new one there\. Nothing was sent/);
+  await assert.rejects(e.deployEscrow({ provider, nodeUrl: 'https://api.koinos.io', signer, bytecode: new Uint8Array([0]), network: 'mainnet' }), /only the newest escrow version \(koinos-tools-escrow\/2\) can be uploaded\. Nothing was sent/); // any other build: refused (owner upload of v2: tests/site/escrow-v2-upload.test.js)
   // the live config names exactly the pinned escrow, and the page passes the network to every escrow read
   const ctx = { window: {} };
   vm.runInNewContext(read('js/pools-config.js'), ctx);
