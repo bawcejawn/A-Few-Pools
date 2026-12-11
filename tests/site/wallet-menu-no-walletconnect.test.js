@@ -9,7 +9,7 @@ const read = (f) => fs.readFileSync(path.join(__dirname, '..', '..', f), 'utf8')
 test('the Connect wallet menu offers no WalletConnect item', () => {
   const nav = read('js/site-nav.js');
   assert.ok(!/wConnectWC|WalletConnect/.test(nav));
-  for (const k of ['wConnect', 'wConnectKV', 'mm']) assert.ok(nav.includes(`data-k="${k}"`), k);
+  for (const k of ['wConnect', 'wConnectKV', 'wConnectPS', 'mm']) assert.ok(nav.includes(`data-k="${k}"`), k);
 });
 test('?connect=wc from another page does nothing', () => {
   assert.ok(!/wc: 'wConnectWC'/.test(read('js/app.js')));

@@ -31,7 +31,7 @@
 <meta name="twitter:image" content="https://afewpools.com/img/social-card.png">
 <script type="application/ld+json">[{"@context":"https://schema.org","@type":"WebSite","name":"A Few Pools","url":"https://afewpools.com/"},{"@context":"https://schema.org","@type":"WebApplication","name":"A Few Pools","url":"https://afewpools.com/","applicationCategory":"FinanceApplication","operatingSystem":"Any (iPhone, Android, desktop browser)","description":"Swap KOIN, vETH, vUSDT and vUSDC at the best available price on Koinos, or add liquidity to low-fee pools (3% maximum). No sign-up, works on your phone.","image":"https://afewpools.com/img/icon-512.png","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}]</script>
 <link rel="preload" href="css/fonts/inter-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="css/base.css?v=202612040554">
+<link rel="stylesheet" href="css/base.css?v=202612111945">
 <script src="vendor/lightweight-charts-4.1.3.min.js"></script>
 <style>
 .pgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:12px}
@@ -130,16 +130,16 @@ input[type=range]{width:100%;accent-color:var(--up)}
 .faq p{margin:8px 0 0;color:var(--mute)}
 </style>
 <link rel="stylesheet" href="css/theme.css?v=202612050154">
-<link rel="stylesheet" href="css/app.css?v=202612100121">
+<link rel="stylesheet" href="css/app.css?v=202612111945">
 <link rel="stylesheet" href="css/views.css?v=202612100348">
 </head>
 <body>
 <script src="js/views.js?v=202612081345"></script>
-<script src="js/i18n-es.js?v=202612100348"></script>
+<script src="js/i18n-es.js?v=202612111945"></script>
 <script src="js/i18n.js?v=202612091531"></script>
-<script src="js/site-nav.js?v=202612100121"></script>
+<script src="js/site-nav.js?v=202612111945"></script>
 <script src="js/welcome.js?v=202612031720"></script>
-<script src="js/app.js?v=202612100121"></script>
+<script src="js/app.js?v=202612111945"></script>
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <div class="top">
 <header>
@@ -150,7 +150,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
   <div class="stat"><b id="sKoin">—</b><span>KOIN price (USD)</span></div>
 </header>
   <div class="wallet">
-    <div class="wBtns" id="wBtns" style="display:none"><button class="btn primary" id="wConnect" type="button">Connect Kondor wallet</button><button class="btn" id="wConnectWC" type="button" title="Koinos WalletConnect wallets, for example Portal: scan a QR code">WalletConnect</button><button class="btn" id="wConnectKV" type="button">KOIN Vault</button></div>
+    <div class="wBtns" id="wBtns" style="display:none"><button class="btn primary" id="wConnect" type="button">Connect Kondor wallet</button><button class="btn" id="wConnectWC" type="button" title="Koinos WalletConnect wallets, for example Portal: scan a QR code">WalletConnect</button><button class="btn" id="wConnectKV" type="button">KOIN Vault</button><button class="btn" id="wConnectPS" type="button" title="Free web signer in its own tab, for phones or when Kondor is not working. Your key stays in that tab.">Use Pocket Signer</button></div>
     <div id="wInfo" hidden>
       <div class="wTop"><span class="dot"></span><select id="wPick" class="wPick" aria-label="Account in use" hidden></select><span id="wAddr"></span><span class="wVia" id="wVia"></span><button class="link" id="wSwitch" type="button" title="Share more accounts from Kondor, or a different one">Accounts</button><button class="link" id="wDisconnect" type="button">Disconnect</button></div>
       <div class="wBal" id="wBal"></div>
@@ -630,7 +630,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
 
   <h3>Wallets and the app</h3>
   <ul class="rmDone">
-    <li><b>Wallets:</b> Kondor and KOIN Vault, with a quick account switcher.</li>
+    <li><b>Wallets:</b> Kondor, KOIN Vault and Pocket Signer, with a quick account switcher.</li>
     <li><b>Phone app:</b> install the site on your phone in one tap. Every page is in the app.</li>
     <li><b>Easy to read:</b> bigger, clearer text on every page.</li>
   </ul>
@@ -728,7 +728,8 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/mana-msg.js?v=202612042216"></script>
 <script src="js/pools-list.js?v=202612060629"></script>
 <script src="js/pool-volume.js?v=202612080718"></script>
-<script src="js/pools.js?v=202612100700"></script>
+<script type="module" src="js/pocket.js?v=202612111945"></script>
+<script src="js/pools.js?v=202612111945"></script>
 <script src="js/token-safety.js?v=202612052110"></script>
 <script src="js/swap.js?v=202612100700"></script>
 <script src="js/basket-perf.js?v=202612050541"></script>
