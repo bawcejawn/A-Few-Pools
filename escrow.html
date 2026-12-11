@@ -137,6 +137,13 @@
           <button type="button" id="check-escrow" class="secondary">Check</button>
         </div>
         <p class="hint" id="escrow-note"></p>
+        <h3>Site owner: upload escrow version 2</h3>
+        <p class="hint">For A Few Pools' owner, once. Pick a <strong>new</strong> Kondor account that has never sent anything
+          (about 50 KOIN in it for the Mana) with the wallet button at the top right, then press the button twice. That
+          account becomes the new escrow and can never be used for anything else. The site keeps using the old escrow until a
+          reviewed update switches it to the new address.</p>
+        <button type="button" id="upload-v2" class="secondary">Upload escrow version 2</button>
+        <p id="upload-v2-status" class="result" role="status" aria-live="polite"></p>
       </details>
     </div>
 
@@ -278,7 +285,7 @@
 <script src="js/koinprice.js?v=202612051546"></script>
 <script src="js/offersabi.js?v=202612090101"></script>
 <script type="module" src="kt/copy.js?v=202612060700"></script>
-<script type="module" src="js/escrow-page.js?v=202612100632"></script>
+<script type="module" src="js/escrow-page.js?v=202612112230"></script>
 <script type="module" src="js/escrow-evm.js?v=202612100632"></script>
 </body>
 </html>
