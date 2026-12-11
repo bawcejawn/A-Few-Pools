@@ -5,6 +5,8 @@ const assert = require('node:assert');
 const os = require('os');
 const fs = require('fs');
 const path = require('path');
+// these tests are about the peg protector's band, so it is ON (the default is OFF)
+const protectorOn = d => { const f = require('path').join(d, 'PEG-PROTECTOR-ON'); require('fs').writeFileSync(f, 'on'); return f; };
 const { Bot } = require('../src/bot');
 
 const E8 = 100000000n;
@@ -23,7 +25,7 @@ function mk(res, fail = false) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'peg-'));
   const bot = new Bot({ mode: 'paper', rpc: [], producerAddress: '1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd', reserveKoin: 100, lowBalanceKoin: 150, pollMs: 3000, remotePause: false,
     vhp: { enabled: false }, paper: { startKoin: 1000 }, loops: { enabled: true, keepProfitPct: 50, pegBandPct: 10 } },
-  { chain, dataDir: dir, notifier: { state: {}, async send() { return true; }, dailyDue() { return null; } } });
+  { chain, dataDir: dir, pegProtectorFile: protectorOn(dir), notifier: { state: {}, async send() { return true; }, dailyDue() { return null; } } });
   bot.scan = { koindx: pairs };
   bot.verified = async () => true;
   return { bot, reads };

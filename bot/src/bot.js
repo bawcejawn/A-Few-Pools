@@ -115,6 +115,9 @@ class Bot {
     this.lowWarned = 0;
     this.notifier = opts.notifier || new Notifier(cfg, (m) => this.log(m), this.dataDir);
     this.stopFile = opts.stopFile || path.join(__dirname, '..', 'STOP');
+    // Peg protector switch (Carl 2026-12-11): ON only while data/PEG-PROTECTOR-ON exists (peg-protector-on.bat makes it,
+    // peg-protector-off.bat removes it; read at every check, so no restart). Kept in data/, which updates never touch.
+    this.pegProtectorFile = opts.pegProtectorFile || path.join(this.dataDir, 'PEG-PROTECTOR-ON');
     this.remotePause = opts.remotePause || (cfg.remotePause === false ? null : new RemotePause((cfg.github && cfg.github.repo) || 'bawcejawn/A-Few-Pools', this.notifier.token, 180e3, { stateFile: path.join(this.dataDir, 'remote-pause-seen.json') }));
     this.stats = { buys: 0, koinSpent: 0n, vhpGot: 0n, loops: 0, loopProfit: 0n, skipped: 0, skipWhy: {}, errors: 0, startedAt: nowIso() };
     if (!this.live) this.loadPaperState();
@@ -377,7 +380,19 @@ class Bot {
   // Prices come from pool reserves on KoinDX AND our own pools (src/fairprice.js: liquidity-weighted median, pools
   // under $100 ignored, outliers dropped), never from KoinDX's reserveUSD (Carl 2026-12-10: a drained KoinDX pool
   // made that read 11% apart while the pools agreed). Any error = no group holds (fail closed) until the next scan.
+  // Peg protector (Carl 2026-12-11). ON: the 10% band above. OFF (the default): the pegged coins always count 1:1,
+  // however far apart, so loops keep swapping them back toward 1:1; every loop still has to pay by real reserves.
+  pegProtectorOn() {
+    let on = false; try { on = fs.existsSync(this.pegProtectorFile); } catch (e) { on = false; }
+    if (on !== this._pegMode) {
+      this._pegMode = on;
+      this.log(on ? 'peg protector: ON - vUSDT/vUSDC count 1:1 only while they are within the band (run peg-protector-off.bat to turn it off)'
+        : 'peg protector: OFF - vUSDT/vUSDC always count 1:1, however far apart (run peg-protector-on.bat to turn the band check on)');
+    }
+    return on;
+  }
   pegEquiv(pairs, own = [], ownOk = true) {
+    if (!this.pegProtectorOn()) return this.loopEquiv();
     const band = Number(this.cfg.loops.pegBandPct ?? PEG_BAND_PCT) / 100;
     const all = this.loopEquiv(), m = new Map(), broken = [];
     let rate = () => null, rates = null;
@@ -665,8 +680,9 @@ class Bot {
       if (!due && !fast) return null;
       if (due) {
         this.lastLoopScan = Date.now();
-        // KoinDX unreachable: no fresh peg check, so cross-peg loops stop until the next good scan (fail closed)
-        let got; try { got = await Promise.all([(this._fetchPairs || fetchPairs)(), (this._fetchListed || fetchListed)()]); } catch (e) { if (this.scan) this.scan.peg = new Map(); throw e; }
+        // KoinDX unreachable: no fresh peg check, so cross-peg loops stop until the next good scan (fail closed);
+        // with the peg protector OFF there is no check to miss, so the 1:1 groups stay
+        let got; try { got = await Promise.all([(this._fetchPairs || fetchPairs)(), (this._fetchListed || fetchListed)()]); } catch (e) { if (this.scan) this.scan.peg = this.pegProtectorOn() ? new Map() : this.loopEquiv(); throw e; }
         const [koindx, listed] = got;
         const ownT = new Set((this.cfg.ownPools && this.cfg.ownPools.pairs || []).flat().flatMap(t => (t === 'koin' || t === ADDR.KOIN ? ['koin', ADDR.KOIN] : [t])));
         // tokens of pools found on chain (pairs the owner created, launched pairs too) get the same code scan
@@ -906,7 +922,7 @@ class Bot {
     }
     // AB-069: a loop that starts in one stablecoin and ends in the other relies on the 1:1 rule: check it on chain now
     // (the scan's band came from the KoinDX API, up to loops.scanEverySec old). Outside the band or unreadable: no trade.
-    if (l.end && l.end !== l.start) {
+    if (l.end && l.end !== l.start && this.pegProtectorOn()) {
       const band = Number(c.pegBandPct ?? this.cfg.loops.pegBandPct ?? PEG_BAND_PCT) / 100;
       const gap = await this.pegOnChain(l.start, l.end);
       if (gap == null || !Number.isFinite(band) || gap > band) {
