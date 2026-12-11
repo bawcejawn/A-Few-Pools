@@ -1,4 +1,4 @@
-// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit 8c86a5d.
+// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit 47f77f3b23ad4e793d04fa64d4d2fcecf1d950c7 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
 // Keccak-256 (the original Keccak, as Ethereum uses it, not NIST SHA3-256). Used only for EVM function
 // selectors, event topics and address checksums, never for secrets. Checked against @noble/hashes in the tests.
 // No dependencies: Node 22+ and the browser.

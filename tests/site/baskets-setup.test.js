@@ -26,7 +26,7 @@ const init = (o = {}) => ({ owner: OWNER, pay_token: VUSDT, fee_to: FEE_TO, ...S
 const deployOps = async (initArgs = init(), flags = {}) => {
   const c = new Contract({ id: BK, abi: ABI, signer: key, bytecode: code });
   return JSON.parse(JSON.stringify([
-    (await c.deploy({ abi: JSON.stringify(ABI), authorizesCallContract: true, authorizesTransactionApplication: false, authorizesUploadContract: true, ...flags, onlyOperation: true })).operation,
+    (await c.deploy({ abi: JSON.stringify(ABI), authorizesCallContract: true, authorizesTransactionApplication: true, authorizesUploadContract: true, ...flags, onlyOperation: true })).operation,
     (await c.functions.initialize(initArgs, { onlyOperation: true })).operation,
   ]));
 };
@@ -53,7 +53,8 @@ test('the page builds the same two operations as deploy.js', async () => {
 test('deploy.js and the page use the same flags, settings and fee wallet', () => {
   const d = fs.readFileSync(path.join(root, 'contracts', 'baskets', 'deploy.js'), 'utf8');
   assert.match(d, /const SETTINGS = \{ price_per_week: String\(10 \* E8\), max_active: 50, request_fee: String\(1 \* E8\) \};/);
-  assert.match(d, /const FLAGS = \{ authorizesCallContract: true, authorizesTransactionApplication: false, authorizesUploadContract: true \};/);
+  assert.match(d, /const FLAGS = \{ authorizesCallContract: true, authorizesTransactionApplication: true, authorizesUploadContract: true \};/, 'AB-062: all three flags on at set-up, so the contract key alone can never make the contract pay');
+  assert.match(d, /v\.meta\.authorizes_call_contract && v\.meta\.authorizes_upload_contract && v\.meta\.authorizes_transaction_application\) : null, 'all three permission flags on'\]/, 'confirm checks all three flags after a set-up');
   assert.match(d, /process\.env\.PAY_TOKEN \|\| '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh'/);
   const p = fs.readFileSync(path.join(root, 'js', 'pools.js'), 'utf8');
   assert.match(p, /const BASKETS_SETTINGS = \{ price_per_week: '1000000000', max_active: 50, request_fee: '100000000' \};/);

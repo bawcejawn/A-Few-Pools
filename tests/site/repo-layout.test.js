@@ -14,7 +14,7 @@ const ALLOWED = [
   // GitHub Pages and browser files that must sit at the root
   'CNAME', '.nojekyll', 'robots.txt', 'sitemap.xml', 'sw.js', 'manifest.webmanifest', '.well-known',
   // folders
-  'js', 'css', 'img', 'vendor', 'kt', 'bot', 'contracts', 'scripts', 'tests', 'integration', 'docs', '.claude', '.github',
+  'js', 'css', 'img', 'vendor', 'kt', 'bot', 'contracts', 'scripts', 'tests', 'integration', 'docs', '.claude', '.github', '.gitlab-ci.yml',
   // project notes Claude reads by name, plus repo basics
   'CLAUDE.md', 'STATUS.md', 'TASKS.md', 'PROGRESS.md', 'LESSONS.md', 'NOTES.md', 'README.md', 'LICENSE', 'LICENSE-MIT', 'package.json',
   '.gitignore', '.gitattributes',

@@ -1,4 +1,4 @@
-// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) from PR 158 (commit 50d7705), plus PR 193 (audit 2026-12-08: version 2, cancelTo, checkEvmEscrowCreation).
+// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit 47f77f3b23ad4e793d04fa64d4d2fcecf1d950c7 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
 // A Few Pools' escrow on EVM chains (Base, Ethereum, ...): contract evm/EscrowFee.sol, templates afp-escrow-fee/1 (live on Base) and /2.
 // Reads (plain JSON-RPC, read methods only) and the transactions the person's own wallet (MetaMask or any EIP-1193
 // wallet) signs. This file never sees a private key. No dependencies: Node 22+ and the browser.
@@ -21,10 +21,10 @@ export const ESCROW_RUNTIME = Object.freeze({
   // (AB-105), cancelTo (AB-106), amounts capped (AB-107)
   'd01f65cb89fda434a213bdc899e03f6dcbd711c732e8585d44b0b7a96791324b': 'afp-escrow-fee/2',
 });
-// The live escrow on each EVM mainnet (chain id -> address and fee wallet), pinned like Koinos Tools pins it. On a
-// mainnet chain checkEvmEscrow accepts ONLY this address paying this fee wallet: a copy of the same code elsewhere
-// could hold deals planted in its storage, so the code check alone is not enough. js/pools-config.js escrowEvm and
-// crossChain.feeTo must match (a test checks it). A new escrow version goes live only by changing both in a reviewed PR.
+// The live escrow on each EVM mainnet (chain id -> address and fee wallet). On a mainnet chain checkEvmEscrow accepts
+// ONLY this address: a copy of the same code elsewhere could hold deals planted in its storage, so the code check
+// alone is not enough. A new escrow version goes live only by changing this list in a reviewed PR.
+// Base: put there by Carl 2026-12-08 (A Few Pools' js/pools-config.js escrowEvm and crossChain.feeTo).
 export const ESCROW_DEPLOYMENTS = Object.freeze({
   8453: Object.freeze({ escrow: '0xeE974e00E1bc9cF38bB6315c801076a9183e08a7', feeTo: '0x4E898B4dBBB48360a1A9fFa3Eb9d9f167F891BfF' }),
 });

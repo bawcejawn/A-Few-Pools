@@ -8,6 +8,7 @@ const path = require('path');
 const { Bot } = require('../src/bot');
 
 const POOL = '17JXKTCKbhAemkUnU7414frEXBj2X6DebR';
+const VOTES = '13MaPxYJYkmbjthL9X9JCmXfjS5Gi1yr24', SHARELOCK = '14iGTHgHY9eoHBbwzABs64yuBw1aAAJD4U';
 const HASH = 'cbe97467aa', FLAGS = 'call_contract=true transaction_application=false upload_contract=true';
 function makeBot(dir = fs.mkdtempSync(path.join(os.tmpdir(), 'upw-'))) {
   const mails = [];
@@ -76,11 +77,13 @@ test('the delay switch is reported; a restart does not repeat old alerts; anothe
 });
 
 // (without a pool contract in config it now watches the live pool: AB-047, test below)
-test('upgradeWatch can be switched off on purpose (upgradeWatch.enabled false)', async () => {
-  const { bot, mails } = makeBot();
+// AB-067 (rule changed on purpose): the watch only reads, so it can no longer be switched off; the log says so
+test('upgradeWatch.enabled false is ignored: the watch still runs and the log says so', async () => {
+  const { bot, mails, dir } = makeBot();
   bot.cfg.upgradeWatch = { enabled: false };
   await bot.upgradeWatch(); await bot.upgradeTick();
-  assert.strictEqual(mails.length, 0);
+  assert.ok(mails.some(m => m.title === 'Pool upgrade watch is ON'));
+  assert.match(fs.readFileSync(path.join(dir, 'bot.log'), 'utf8'), /upgradeWatch\.enabled is false .*ignored/);
 });
 
 test('a code upload to the pool contract (seen in its history) alerts once', async () => {
@@ -144,14 +147,15 @@ test('no pool contract in config: the watch checks the live pool anyway and says
 });
 
 // AB-047: Baskets is watched too, in its own state file, with its own emails
-test('every timed check watches the pool and the Baskets contract', async () => {
+test('every timed check watches the pool, Baskets, Roadmap votes and the liquidity lock', async () => {
   const { bot, chain, mails, dir } = makeBot();
   const BASKETS = '175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch';
-  const states = { [POOL]: { ...chain.state }, [BASKETS]: { ...chain.state, hash: 'baba' } }, asked = [];
+  const states = { [POOL]: { ...chain.state }, [BASKETS]: { ...chain.state, hash: 'baba' }, [VOTES]: { ...chain.state }, [SHARELOCK]: { ...chain.state } }, asked = [];
   chain.upgradeState = async (c, u, kind) => { asked.push([c, kind]); return { ...states[c] }; };
   await bot.upgradeTick();
-  assert.deepStrictEqual(asked, [[POOL, 'pool'], [BASKETS, 'baskets']]);
-  assert.deepStrictEqual(mails.map(m => m.title), ['Pool upgrade watch is ON', 'Baskets upgrade watch is ON']);
+  assert.deepStrictEqual(asked, [[POOL, 'pool'], [BASKETS, 'baskets'], [VOTES, 'votes'], [SHARELOCK, 'sharelock']]);
+  assert.deepStrictEqual(mails.map(m => m.title), ['Pool upgrade watch is ON', 'Baskets upgrade watch is ON', 'Roadmap votes upgrade watch is ON', 'Liquidity lock upgrade watch is ON']);
+  mails.splice(2, 2);
   assert.match(mails[1].body, /175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch/);
   assert.ok(fs.existsSync(path.join(dir, 'upgrade-watch.json')) && fs.existsSync(path.join(dir, 'upgrade-watch-baskets.json')));
   // a Baskets announcement, then the upload uses the window up (announced_at back to 0) and changes the code
@@ -241,7 +245,7 @@ test('a failing Baskets check still lets the pool be checked, counts as a failed
   chain.upgradeState = async (c, u, kind) => { asked.push(c); if (c === BK) throw new Error('node down'); return st.call(chain); };
   bot.upgradeOkAt = Date.now() - 2 * 3600e3;
   await bot.upgradeTick();
-  assert.deepStrictEqual(asked, [POOL, BK]);
+  assert.deepStrictEqual(asked, [POOL, BK, VOTES, SHARELOCK]);
   assert.ok(mails.some(m => m.title === 'Pool upgrade watch is ON'), 'the pool was still checked');
   const broken = mails.find(m => /NOT working/.test(m.title));
   assert.ok(broken && broken.title === 'Baskets upgrade watch is NOT working' && /Baskets contract/.test(broken.body) && !/node down/.test(broken.body), JSON.stringify(mails.map(m => m.title)));

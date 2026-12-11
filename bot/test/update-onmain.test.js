@@ -7,7 +7,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { spawnSync } = require('child_process');
-const { onMain, notOlder } = require('../src/update');
+const { onMain, notOlder, FLOOR_COMMIT } = require('../src/update');
 
 const C = 'a'.repeat(40);
 const answer = obj => async () => Buffer.from(JSON.stringify(obj));
@@ -29,7 +29,8 @@ test('onMain asks GitHub to compare main with exactly that commit', async () => 
 
 // runs the real update.js with the network and the unzip step stubbed; returns what it contacted and printed
 // status: GitHub's compare answer (one answer per compare URL: main check, then newer-than-installed check)
-function run(status, zipPathTag = '', { installed, args = [], older } = {}) {
+// floor: the answer for the compare with the updater's FLOOR_COMMIT (AB-079), 'ahead' unless a test says otherwise
+function run(status, zipPathTag = '', { installed, args = [], older, floor } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "upd-onmain-" + zipPathTag));
   const log = path.join(tmp, 'log');
   const ZIP = 'release bytes';
@@ -38,7 +39,7 @@ function run(status, zipPathTag = '', { installed, args = [], older } = {}) {
     const fs = require('fs'); const { EventEmitter } = require('events'); const https = require('https'); const cp = require('child_process');
     const LOG = ${JSON.stringify(log)};
     https.get = (url, opts, cb) => { fs.appendFileSync(LOG, 'GET ' + url + '\\n'); const res = new EventEmitter(); res.headers = {}; res.resume = () => {}; res.statusCode = 200;
-      const body = /codeload/.test(String(url)) ? Buffer.from(${JSON.stringify(ZIP)}) : Buffer.from(JSON.stringify({ status: String(url).includes("heads/main") ? ${JSON.stringify(status)} : ${JSON.stringify(older || 'ahead')} }));
+      const body = /codeload/.test(String(url)) ? Buffer.from(${JSON.stringify(ZIP)}) : Buffer.from(JSON.stringify({ status: String(url).includes("heads/main") ? ${JSON.stringify(status)} : String(url).includes(${JSON.stringify(FLOOR_COMMIT + '...')}) ? ${JSON.stringify(floor || 'ahead')} : ${JSON.stringify(older || 'ahead')} }));
       setImmediate(() => { cb(res); res.emit('data', body); res.emit('end'); }); const req = new EventEmitter(); return req; };
     cp.execFileSync = (cmd, args, o) => { fs.appendFileSync(LOG, 'EXEC ' + cmd + ' ' + JSON.stringify(args) + ' ENV ' + ((o && o.env && o.env.AFP_ZIP) || '') + '\\n'); throw new Error('STOP-HERE'); };
   `);
@@ -92,6 +93,17 @@ test('main(): code older than the installed version is refused (nothing unpacked
   r = run('behind', '', { installed: OLD, older: 'ahead' });
   assert.match(r.stdout, /newer than the installed version/);
   assert.ok(/EXEC/.test(r.log));
+});
+
+test('AB-079 main(): below the floor is refused before anything is unpacked, with no installed.json and even with --downgrade', () => {
+  let r = run('behind', '', { floor: 'behind' });
+  assert.match(r.stdout, /REFUSED: .* oldest version this updater installs/);
+  assert.ok(!/EXEC/.test(r.log), 'nothing unpacked');
+  r = run('behind', '', { installed: JSON.stringify({ commit: 'b'.repeat(40) }), older: 'behind', floor: 'behind', args: ['--downgrade'] });
+  assert.match(r.stdout, /--downgrade can't go below it/);
+  assert.ok(!/EXEC/.test(r.log), 'nothing unpacked');
+  r = run('behind', '', { floor: 'ahead' });
+  assert.ok(/EXEC/.test(r.log), 'above the floor with no record: unpacking started');
 });
 
 test('main(): a missing or damaged installed.json is said out loud; an unknown third argument only prints usage', () => {

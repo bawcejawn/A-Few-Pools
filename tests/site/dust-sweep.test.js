@@ -27,7 +27,7 @@ function load({ own = [], kdx = [], bal = {}, mana = 1000, onSend, confirmed = t
     fetch: async u => ({ json: async () => ({ tokens: kdxList.map(s => ({ address: s, symbol: syms[s] || s, name: s, decimals: 8 })) }) }) };
   ctx.window = ctx; ctx.globalThis = ctx;
   ctx.POOLS_CONFIG = { tokens: [{ sym: 'KOIN', id: KOIN }], feeTo: 'FEEWALLET' };
-  ctx.Contract = function (o) { this.id = o.id; }; ctx.TOKEN_ABI = {};
+  ctx.Contract = function (o) { this.id = o.id; }; ctx.TOKEN_ABI = {}; ctx.utils = { encodeBase58: x => x };
   vm.createContext(ctx);
   vm.runInContext(src('js/loopcore.js'), ctx);
   vm.runInContext(src('js/official-tokens.js'), ctx);
@@ -38,8 +38,9 @@ function load({ own = [], kdx = [], bal = {}, mana = 1000, onSend, confirmed = t
     slipBps: () => 50n, wallet: 'ME', CONTRACT: 'OWNPOOL', PERIPHERY: 'PERI', pool: { id: 'OWNPOOL' }, periphery: { id: 'PERI' },
     W: { address: 'ME', bal: {}, mana }, addAbi() {},
     // live KoinDX reserves: read from the (test-editable) pool list, as the chain would return them
-    provider: { getAccountRc: async () => String(rc != null ? rc : BigInt(mana) * E8), call: async (m, a) => { const p = ctx.AFP.KDX_RAW.find(x => x.id === a.contract_id); return { result: JSON.stringify(['0', '0', String(BigInt(Math.floor(+p.reserve0 * 1e8))), String(BigInt(Math.floor(+p.reserve1 * 1e8)))]) }; } },
-    pb: s => JSON.parse(s).map(x => BigInt(x)), b64: s => s, op: async (c, name, args) => ({ c: c.id, name, args }),
+    provider: { getAccountRc: async () => String(rc != null ? rc : BigInt(mana) * E8), call: async (m, a) => { const p = ctx.AFP.KDX_RAW.find(x => x.id === a.contract_id); if (a.entry_point === 0x7d5b5ed7) return { result: 'T' + JSON.stringify([p.token0.id, p.token1.id]) }; return { result: JSON.stringify(['0', '0', String(BigInt(Math.floor(+p.reserve0 * 1e8))), String(BigInt(Math.floor(+p.reserve1 * 1e8)))]) }; } },
+    // (the pair's own tokens, AB-072: 'T' + the token ids, as the chain names them)
+    pb: s => (s[0] === 'T' ? ['', ...JSON.parse(s.slice(1))] : JSON.parse(s).map(x => BigInt(x))), b64: s => s, op: async (c, name, args) => ({ c: c.id, name, args }),
     ensureConnected: async () => true, loadPools: async () => {}, toast() {}, guarded: f => f, onRefresh: [],
     review: async o => { reviews.push(o); return true; },
     send: async (ops, label, opts) => { sends.push({ ops, label, opts }); if (onSend) onSend(sends.length, ctx); return { id: 'tx' + sends.length, confirmed }; },
