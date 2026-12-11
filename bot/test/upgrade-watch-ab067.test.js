@@ -169,7 +169,7 @@ test('the email limit starts only after a real send; a failed send waits only a 
   assert.strictEqual(calls.length, 5);
 });
 
-test('no GitHub token: nothing is sent, the limit is not stamped, and the log line is kept to once an hour', async () => {
+test('no email route (no worker, no GitHub token): nothing is sent, the limit is not stamped, and the log line is kept to once an hour', async () => {
   const logs = [];
   const n = new Notifier({}, m => logs.push(m), tmp());
   n.token = ''; n.fetch = async () => { throw new Error('no network in tests'); }; // the environment may hold a token
@@ -187,7 +187,7 @@ test('the timed check logs a loud warning when the bot can\'t email, and the hea
   bot.upgradeOkAt = Date.now();
   await bot.upgradeTick();
   const log = fs.readFileSync(path.join(bot.dataDir, 'bot.log'), 'utf8');
-  assert.match(log, /no GitHub token .*ALERTS CANNOT BE EMAILED/);
+  assert.match(log, /no email route in config\.json: upgrade ALERTS CANNOT BE EMAILED/);
   bot.chain.head = async () => null; bot.wallet = async () => null;
   await bot.heartbeat();
   const u = bot.lastStatus.upgradeWatch;
@@ -197,11 +197,11 @@ test('the timed check logs a loud warning when the bot can\'t email, and the hea
   assert.ok(!/node|http|error/i.test(JSON.stringify(u)), 'names and times only');
 });
 
-test('a live bot with no GitHub token refuses to start (it could not email an upgrade alert)', () => {
+test('a live bot with no email route refuses to start (it could not email an upgrade alert)', () => {
   const dir = tmp(), cfgFile = path.join(dir, 'config.json');
   fs.writeFileSync(cfgFile, JSON.stringify({ mode: 'live', producerAddress: '1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd', rpc: ['http://127.0.0.1:1'], github: {} }));
   const env = { ...process.env }; delete env.GITHUB_TOKEN; delete env.GH_TOKEN;
   const r = spawnSync(process.execPath, [path.join(__dirname, '..', 'src', 'index.js'), '--config', cfgFile], { env, encoding: 'utf8', timeout: 20000 });
   assert.strictEqual(r.status, 1);
-  assert.match(r.stderr, /No GitHub token .*Refusing to run live/);
+  assert.match(r.stderr, /No email route in config\.json .*Refusing to run live/);
 });

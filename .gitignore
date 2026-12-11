@@ -22,3 +22,6 @@ Thumbs.db
 desktop.ini
 *.swp
 *~
+
+# Cloudflare worker local state (workers/*)
+.wrangler/

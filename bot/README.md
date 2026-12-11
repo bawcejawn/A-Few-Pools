@@ -55,7 +55,16 @@ It prints the **bot address** and saves its key in `bot.key`.
 - `"github"` → `"token"`: the GitHub token from step 5
 - Leave `"mode": "paper"` for now.
 
-### 5. GitHub token (so the bot can email you)
+### 5. Alert emails (so the bot can email you)
+Since 2026-12-11 the bot emails you through a small Cloudflare worker (`workers/alerts/`), not GitHub. A **live** bot
+refuses to start without a way to email (the upgrade alert, audit AB-067).
+1. Cloudflare dashboard → **afewpools.com** → **Email** → **Email Routing** → turn it on, then **Destination addresses**
+   → add your inbox and click the link in the email Cloudflare sends you.
+2. In the repo's `workers\alerts` folder: `node setup-alerts.mjs --to <your inbox> --bot C:\koin-chart\bot`. It uploads the
+   worker, gives it your inbox and a new random secret (never shown), writes `"alerts": { "url", "secret" }` into
+   `config.json` (backup kept) and sends a test email. The worker only ever emails that one inbox, at most 20 an hour.
+
+Old way (only if GitHub ever works again), a GitHub token:
 github.com → your picture → **Settings** → **Developer settings** → **Personal access tokens** → **Fine-grained tokens** → **Generate new token**:
 - Name: `a-few-pools bot`, expiration: 1 year
 - Repository access: **Only select repositories** → `A-Few-Pools-status` (only that one; **never** `A-Few-Pools`)

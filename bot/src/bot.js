@@ -1293,7 +1293,7 @@ class Bot {
       // AB-067: the watch can't be switched off (it only reads); a config that tries says so in the log every day
       if ((this.cfg.upgradeWatch || {}).enabled === false) this.logEvery('upgrade-off-ignored', 24 * 3600e3, 'upgradeWatch.enabled is false in config.json: ignored, the upgrade watch always runs (it only reads)');
       // AB-067: no way to email = the watch is blind; say so loudly every hour (the live bot refuses to start without one)
-      if (!this.notifier.token && this.notifier instanceof Notifier) this.logEvery('upgrade-no-channel', 3600e3, 'WARNING: no GitHub token in config.json: upgrade ALERTS CANNOT BE EMAILED. Add github.token (see SETUP).');
+      if (this.notifier instanceof Notifier && !this.notifier.canEmail) this.logEvery('upgrade-no-channel', 3600e3, 'WARNING: no email route in config.json: upgrade ALERTS CANNOT BE EMAILED. Set up "alerts" (see README, Alert emails).');
       const failed = [];
       for (const t of this.upgradeTargets()) { try { await this.upgradeWatch(t); } catch (e) { errs.push(`${t.Name}: ${e.message}`); failed.push(t); } }
       this.upgradeStatus = { okAt: failed.length ? (this.upgradeStatus || {}).okAt || null : Date.now(), failing: failed.map(t => t.Name) };
@@ -2011,7 +2011,7 @@ class Bot {
       today: this.todayTotals(), periods: this.periodTotals(), totals: this.summary(),
       version: this.installedVersion(), watch: this.watchReport(),
       // AB-067: is the upgrade watch working, and can it email? (names and times only, never an error text)
-      upgradeWatch: { emails: !!this.notifier.token, lastGoodCheck: this.upgradeOkAt && (this.upgradeStatus || {}).okAt ? new Date(this.upgradeStatus.okAt).toISOString() : null,
+      upgradeWatch: { emails: !!(this.notifier.canEmail ?? this.notifier.token), lastGoodCheck: this.upgradeOkAt && (this.upgradeStatus || {}).okAt ? new Date(this.upgradeStatus.okAt).toISOString() : null,
         failing: ((this.upgradeStatus || {}).failing || []).slice(), watching: this.upgradeTargets().map(t => t.Name) },
     };
     this.lastStatus = status;
