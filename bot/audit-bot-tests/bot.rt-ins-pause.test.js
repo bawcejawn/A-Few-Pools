@@ -36,6 +36,7 @@ function mockChain() {
     async head() { return { height: Date.now() }; },
     async reserves() { return { a: 100000n * E8, b: 10000n * E8 }; },
     async token0() { return X; },
+    async primaryPool(p) { return { ...(await this.reserves(p)), token0: await this.token0(p) }; }, // AB-079 primary node: same answers in this mock
     async balance(t) { return t === X ? 5000n * E8 : 1000n * E8; },
     async mana() { return this.wallet.mana; },
     async allowance() { return 0n; },

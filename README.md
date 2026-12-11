@@ -94,7 +94,7 @@ A test (`tests/site/repo-layout.test.js`) fails if a new file or folder appears 
 
 ## Tests
 
-Every push runs `.github/workflows/ci.yml`:
+The code moved from GitHub to GitLab on 2026-12-11 (gitlab.com/bawcejawn-group/a-few-pools). GitLab runs only a light gate on merge requests, `.gitlab-ci.yml` (site and bot tests, contract fingerprints, the kt/ sync check; never on a schedule), because the free plan has 400 CI minutes a month. Every suite below is run in full on a test machine before each push. The old GitHub workflow, `.github/workflows/ci.yml`, lists them:
 
 | Job | Command | What it checks |
 |---|---|---|

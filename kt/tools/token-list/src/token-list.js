@@ -1,4 +1,4 @@
-// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit 8c86a5d.
+// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit 47f77f3b23ad4e793d04fa64d4d2fcecf1d950c7 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
 // Verified token list and look-alikes: read, check and use a Koinos token list
 // (standard: standards/token-list/README.md). One ES module, no dependencies, runs in Node and in
 // the browser.
@@ -10,6 +10,9 @@
 // Provenance: look() and its look-alike letter map started from A Few Pools js/token-safety.js
 // (bawcejawn/A-Few-Pools commit d85bee9c9fb6d6d5ac883615d56756d09e369b58), released here under MIT
 // by its author, Carl (bawcejawn), and rewritten and extended for this repo.
+
+import { sameNameCheck } from './same-names.js';
+import { isMainnetChainId } from '../../kit/src/chain-id.js';
 
 export const STANDARD = 'koinos-token-list/1';
 export const MAINNET_CHAIN_ID = 'EiBZK_GGVP0H_fXVAM3j6EAuz3-B-l3ejxRSewi7qIBfSA==';
@@ -108,7 +111,7 @@ export function validateList(list) {
   if (!DATE.test(list.updated ?? '')) fail(errors, 'list', 'updated must be a YYYY-MM-DD date');
   if (typeof list.network !== 'string' || !list.network) fail(errors, 'list', 'network is missing');
   if (typeof list.chainId !== 'string' || !list.chainId) fail(errors, 'list', 'chainId is missing');
-  if (list.network === 'mainnet' && list.chainId !== MAINNET_CHAIN_ID) fail(errors, 'list', 'chainId is not the Koinos mainnet chain id');
+  if (list.network === 'mainnet' && !isMainnetChainId(list.chainId)) fail(errors, 'list', 'chainId is not the Koinos mainnet chain id');
   if (!Array.isArray(list.tokens)) return [...errors, 'list: tokens must be an array'];
   if (!Array.isArray(list.lookalikes ?? [])) return [...errors, 'list: lookalikes must be an array'];
 
@@ -217,14 +220,18 @@ export function checkToken(list, token) {
   const known = (list.lookalikes ?? []).find((l) => l.chain === 'koinos' && l.address === address);
   if (known) return { status: 'known-lookalike', lookalike: known, real: verifiedTokens.find((t) => t.address === known.looksLike), warnings };
   const shownSymbol = symbol ?? entry?.symbol;
+  // Look-alikes from the whole chain (item 63): only when the list carries the same-names file.
+  const sameName = shownSymbol !== undefined ? sameNameCheck(list, address, shownSymbol) : null;
+  const extra = sameName ? { sameName } : {};
   if (shownSymbol !== undefined) {
     if (hasHiddenLetters(shownSymbol)) warnings.push('Its symbol uses letters from other alphabets or hidden characters, a common trick to copy a name.');
+    warnings.push(...(sameName?.warnings ?? []));
     const key = look(shownSymbol);
-    const real = key ? verifiedTokens.find((t) => look(t.symbol) === key) : undefined;
-    if (real) return { status: 'lookalike', real, token: entry, warnings };
+    const real = (key ? verifiedTokens.find((t) => look(t.symbol) === key) : undefined) ?? sameName?.bridged ?? undefined;
+    if (real) return { status: 'lookalike', real, token: entry, warnings, ...extra };
   }
-  if (entry) return { status: 'listed', token: entry, warnings };
-  return { status: 'unknown', warnings };
+  if (entry) return { status: 'listed', token: entry, warnings, ...extra };
+  return { status: 'unknown', warnings, ...extra };
 }
 
 // Searches a list by what someone typed: an address, a symbol or part of a name.

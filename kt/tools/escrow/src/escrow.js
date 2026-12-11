@@ -1,9 +1,4 @@
-// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit 8c86a5d.
-// Plus Koinos Tools PR 113 (2026-12-06): signedAsBuilt / checkWalletRc / b64, so Kondor's re-encoded operations pass.
-// Plus Koinos Tools PR 193 (audit 2026-12-08): escrow version 2 accepted, checkEscrowHistory, listMyDeals, cancel_to.
-// Plus Koinos Tools PR 194 (AB-037): a decimal comma is refused, never dropped.
-// Plus Koinos Tools AB-113/AB-114 (audit 2026-12-09): no new deals on version 1, the live escrow retired, open deals
-// listed read-only, and a mainnet take confirmed on a second node.
+// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit 47f77f3b23ad4e793d04fa64d4d2fcecf1d950c7 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
 // Koinos Tools escrow: read deals, put them in plain words, and build, check and send the maker's and
 // taker's actions, signed in the person's own wallet (Kondor). This file never sees a private key.
 // Works in the browser and in Node.js.
@@ -19,21 +14,25 @@
 //   - a free dry run sizes the Mana; what the wallet signed is compared with what was built, then sent.
 
 import { Contract, Transaction, utils } from '../../../koilib-global.js'; // A Few Pools change: relative path instead of an import map
-import { estimateMana, explainError, getMana } from '../../koilib-fixes/src/index.js';
+import { TEST_COPY_NOTE, estimateMana, explainError, getMana } from '../../koilib-fixes/src/index.js';
+
+export { TEST_COPY_NOTE };
 import { readContractState, readTokenInfo } from '../../wallet-scanner/src/scanner.js';
 import { assertNoAllowances, checkSetupAccount } from '../../allowances/src/sealed.js';
 import { ENTRY, ESCROW_ABI } from './abi.js';
+import { isMainnetChainId } from '../../kit/src/chain-id.js';
 
 export const TEMPLATE = 'koinos-tools-escrow/2';
 export const TEMPLATE_V1 = 'koinos-tools-escrow/1';
 // SHA-256 of every escrow build this repo published -> template name. The newest must equal
 // contract/wasm.sha256 (a test checks it), so the page never offers code the CI did not build.
 // Version 1 is the live mainnet escrow (DEPLOYMENTS.mainnet): kept so its deals can still be taken, cancelled and
-// returned. Version 2 (audit 2026-12-08): only deal numbers 1..count (AB-101), the taker gets exactly the amount on a take
+// returned. Version 2 (audit 2026-12-08): only deal numbers it handed out (AB-101), the taker gets exactly the amount on a take
 // (AB-105), cancel_to (AB-106), a named taker no longer fills that wallet's deal list (AB-111).
+// Audit 2026-12-09: busy lock keyed by the transaction id (AB-113) and a take bound to the reviewed terms (AB-114).
 export const TEMPLATE_CODE = Object.freeze({
   '00792685493a145c3cf2b9362105662f1a64f1a96c417ec0de7599c1f5938ad3': TEMPLATE_V1,
-  '0e8c85648af1f9cb1ceea127afb15c1d15813001bc6e8b73a5bfb719e9e793e6': TEMPLATE,
+  '9e0bc1f9a226b27d3851423900bc54562953ea23240c101eca1df85c040ee717': TEMPLATE,
 });
 export const TEMPLATE_SHA256 = Object.keys(TEMPLATE_CODE).at(-1);
 
@@ -43,12 +42,13 @@ export const NETWORKS = Object.freeze({
   mainnet: Object.freeze({ label: 'Koinos mainnet', rpc: 'https://api.koinos.io', network: 'mainnet' }),
   local: Object.freeze({ label: 'Local test chain (this computer)', rpc: 'http://127.0.0.1:8280', network: 'test' }),
 });
-// The shared escrow on each network, once someone has deployed it. Mainnet: Carl deploys it himself
-// (no mainnet actions from this repo); until then the page says so and asks for an address.
+// The shared escrow on each network. Mainnet: the one Carl uploaded on 2026-12-06 (the escrow A Few Pools uses;
+// code 00792685...8ad3, all three flags on). On mainnet this is the ONLY escrow the page and this file use: a copy
+// of the same code at another address could hold deals planted in its storage before it was sealed, so passing
+// the code check is not enough. A new escrow version goes live only by changing this line in a reviewed PR.
 // A Few Pools change: the mainnet escrow comes from js/pools-config.js (POOLS_CONFIG.escrow), set in a reviewed pull
-// request after Carl uploads it, AND it must be the pinned live escrow below (Koinos Tools pins the same one): a copy
-// of the same code at another address could hold deals planted in its storage before it was sealed, so the code
-// check alone is not enough. A new escrow version goes live only by changing both in a reviewed PR.
+// request, AND it must be the pinned live escrow (Koinos Tools pins the same one). A new escrow version goes live
+// only by changing both in a reviewed PR.
 export const PINNED_MAINNET_ESCROW = '1JdWbd5SrK4rkmqNABubLr4q8JPbpq5vhJ'; // uploaded by Carl 2026-12-06, code 00792685...8ad3
 export const DEPLOYMENTS = Object.freeze({ mainnet: globalThis.POOLS_CONFIG?.escrow === PINNED_MAINNET_ESCROW ? PINNED_MAINNET_ESCROW : null });
 
@@ -59,7 +59,7 @@ export const DEPLOYMENTS = Object.freeze({ mainnet: globalThis.POOLS_CONFIG?.esc
 export const NO_NEW_DEALS = 'This escrow (version 1) takes no new deals: a flaw found on 9 Dec 2026 could let anyone freeze every deposit in it. If you made a deal there, cancel it now to get your tokens back.';
 export const takesNewDeals = (template) => template !== TEMPLATE_V1;
 // Escrows the pages offer for taking and cancelling only (never for a new deal): the live version 1 on mainnet.
-export const RETIRED_ESCROWS = Object.freeze([PINNED_MAINNET_ESCROW]);
+export const RETIRED_ESCROWS = Object.freeze(['1JdWbd5SrK4rkmqNABubLr4q8JPbpq5vhJ']);
 export const isRetiredEscrow = (address) => RETIRED_ESCROWS.includes(String(address));
 
 // Audit AB-114: a take signs only {id, taker}; the escrow then charges what is stored for that deal. A node that
@@ -98,6 +98,7 @@ export async function confirmOnSecondNode({ provider, network, escrow, deal, rea
 /** On mainnet only the pinned escrow is allowed; test networks take any address. Returns a reason, or '' when allowed. */
 export function escrowNotAllowed(network, address) {
   if (network !== 'mainnet') return '';
+  // A Few Pools change: our own name for it
   if (!DEPLOYMENTS.mainnet) return 'The A Few Pools escrow on Koinos mainnet is not live yet.';
   if (String(address) !== DEPLOYMENTS.mainnet) return `On Koinos mainnet only the A Few Pools escrow ${DEPLOYMENTS.mainnet} is used, never another address.`;
   return '';
@@ -138,6 +139,9 @@ export const TOKEN_APPROVE_ABI = Object.freeze({
 // ---------- amounts ----------
 
 // "1,000.5" with 8 decimals -> base units as a BigInt.
+// A comma only groups thousands, and only before a dot (1,000.5). "0,5", "12,50" or "1.000,5" (the comma as the
+// decimal mark, as on many phone keyboards) would read as a very different number, and "1,500" could mean 1500 or
+// 1.5: all are refused, never guessed (audit AB-037).
 export function parseAmount(text, decimals) {
   const typed = String(text ?? '').trim().replace(/[_\s]/g, '');
   if (typed.includes(',') && !/^[1-9]\d{0,2}(,\d{3})+\.\d+$/.test(typed)) throw new Error('Use a dot for decimals, like 0.5, and leave out commas (type 1500, not 1,500).');
@@ -177,7 +181,7 @@ export async function readEscrow({ nodeUrl, provider, address, network }) {
     let chainId = null;
     try { chainId = await provider.getChainId(); } catch { /* refused below */ }
     if (typeof chainId !== 'string' || !chainId) return { ok: false, reason: 'The node did not give its chain id.' };
-    const onMainnet = chainId === MAINNET_CHAIN_ID ? escrowNotAllowed('mainnet', address) : '';
+    const onMainnet = isMainnetChainId(chainId) ? escrowNotAllowed('mainnet', address) : '';
     if (onMainnet) return { ok: false, reason: `This node is Koinos mainnet. ${onMainnet}` };
   }
   const state = await readContractState(nodeUrl, address);
@@ -340,7 +344,7 @@ export async function readTokenMeta(nodeUrl, provider, token) {
   const decimals = Number(info.decimals ?? 0);
   // A token can say anything: a huge number of decimals would freeze the page in 10n ** decimals.
   if (!Number.isInteger(decimals) || decimals < 0 || decimals > MAX_DECIMALS) throw new Error(`This token says it has ${String(info.decimals).slice(0, 12)} decimals, which no real token has.`);
-  return { address: token, symbol: String(info.symbol ?? ''), name: String(info.name ?? ''), decimals, approve };
+  return { address: token, symbol: safeSymbol(info.symbol), name: plain(info.name).slice(0, 40), decimals, approve };
 }
 
 // The price of 1 "give" token in "get" tokens, for showing a deal like an order. BigInt math, cut (not
@@ -361,7 +365,15 @@ export function unitPrice(giveAmount, giveDecimals, getAmount, getDecimals) {
 // ---------- plain words ----------
 
 const plain = (s) => String(s ?? '').replace(/[^\x20-\x7e]/g, '?');
-const tokenLabel = (meta, address) => (meta ? `${plain(meta.symbol) || '?'}` : address);
+/** A token's own symbol, made safe to put in a sentence (AB-117): at most 12 characters, only A-Z a-z 0-9 . _ -
+ *  (a token can name itself anything, even a whole "this token is verified" sentence). */
+export const safeSymbol = (s) => String(s ?? '').replace(/[^A-Za-z0-9._-]/g, '').slice(0, 12) || '?';
+const tokenLabel = (meta, address) => (meta ? safeSymbol(meta.symbol) : address);
+// the symbol is only what a token calls itself: this line says which token each one really is (AB-117)
+const tokensLine = (pairs) => {
+  const named = pairs.filter(([meta]) => meta).map(([meta, address]) => `${safeSymbol(meta.symbol)} is the token at ${address}`);
+  return named.length ? `Tokens: ${named.join('; ')}. Check these addresses, not the names: anyone can make a token with any name.` : '';
+};
 const amountText = (value, meta, address) => (meta ? `${formatAmount(value, meta.decimals)} ${tokenLabel(meta, address)}` : `${value} base units of ${address}`);
 
 export function timeLeft(ms) {
@@ -383,6 +395,8 @@ export function describeDeal(deal, metas = {}, now = Date.now(), viewer = '') {
   const get = amountText(deal.getAmount, metas[deal.getToken], deal.getToken);
   const lines = [`Deal ${deal.id}: ${deal.maker} gives ${give} and wants ${get} for it.`];
   lines.push(deal.taker ? `Only ${deal.taker} can take it.` : 'Anyone can take it.');
+  const tokens = tokensLine([[metas[deal.giveToken], deal.giveToken], [metas[deal.getToken], deal.getToken]]);
+  if (tokens) lines.push(tokens);
   if (deal.note) lines.push(`Note from the maker: "${plain(deal.note)}"`);
   const expired = now >= deal.deadline;
   let status;
@@ -455,7 +469,8 @@ export function createSummary(args, metas = {}) {
     `You put ${give} into the escrow now.`,
     `${args.taker ? `Only ${args.taker}` : 'Anyone'} can take the deal by paying ${get}. You get that at the same moment they get your tokens.`,
     `Open until ${new Date(Number(args.deadline)).toISOString().replace('T', ' ').slice(0, 16)} UTC. Until it is taken you can cancel and get your tokens back at any time; after that time anyone can send them back to you.`,
-  ];
+    tokensLine([[metas[args.give_token], args.give_token], [metas[args.get_token], args.get_token]]),
+  ].filter(Boolean);
 }
 
 // ---------- building ----------
@@ -475,11 +490,14 @@ export async function buildCreateOperations(escrow, args, giveMeta) {
   return clone(ops);
 }
 
-/** [approve?, take]. */
+/** [approve?, take]. The take names the tokens and amounts the taker reviewed (AB-114): escrow version 2 refuses it
+ * unless they are the deal's terms on chain, so a lying node can't change what the taker pays or gets. (Version 1
+ * ignores the extra fields; the second-node check covers it.) */
 export async function buildTakeOperations(escrow, deal, taker, getMeta) {
   const ops = [];
   if (getMeta?.approve) ops.push(await approveOperation(deal.getToken, taker, escrow, deal.getAmount));
-  ops.push((await escrowContract(escrow).functions.take({ id: String(deal.id), taker }, { onlyOperation: true })).operation);
+  const terms = { give_token: deal.giveToken, give_amount: String(deal.giveAmount), get_token: deal.getToken, get_amount: String(deal.getAmount) };
+  ops.push((await escrowContract(escrow).functions.take({ id: String(deal.id), taker, ...terms }, { onlyOperation: true })).operation);
   return clone(ops);
 }
 
@@ -516,8 +534,8 @@ function checkHeader(h, payer, expect, refuse) {
   if (h.payer !== payer) refuse('another account pays for it');
   if (h.payee && h.payee !== payer) refuse('another account is its payee');
   if (expect.chainId !== undefined && b64(h.chain_id) !== b64(expect.chainId)) refuse('it is for another chain');
-  if (expect.network === 'test' && b64(h.chain_id) === b64(MAINNET_CHAIN_ID)) refuse('it is for mainnet');
-  if (expect.network === 'mainnet' && b64(h.chain_id) !== b64(MAINNET_CHAIN_ID)) refuse('it is not for mainnet');
+  if (expect.network === 'test' && isMainnetChainId(h.chain_id)) refuse('it is for mainnet');
+  if (expect.network === 'mainnet' && !isMainnetChainId(h.chain_id)) refuse('it is not for mainnet');
   if (expect.header) {
     for (const field of ['chain_id', 'rc_limit', 'nonce', 'payer', 'payee', 'operation_merkle_root']) {
       const norm = ['chain_id', 'nonce', 'operation_merkle_root'].includes(field) ? b64 : String;
@@ -541,8 +559,9 @@ export async function checkNetwork(provider, network) {
   if (network !== 'mainnet' && network !== 'test') throw new TypeError('network must be "mainnet" or "test"');
   const chainId = await provider.getChainId();
   if (typeof chainId !== 'string' || !chainId) throw new Error('The node did not give its chain id. Nothing was sent.');
-  if (network === 'mainnet' && chainId !== MAINNET_CHAIN_ID) throw new Error('This node is not Koinos mainnet, but mainnet was picked. Nothing was sent.');
-  if (network === 'test' && chainId === MAINNET_CHAIN_ID) throw new Error('This node is Koinos MAINNET, but a test chain was picked. Nothing was sent.');
+  // compared as bytes: another base64 spelling of the mainnet id is still mainnet (audit AB-009)
+  if (network === 'mainnet' && !isMainnetChainId(chainId)) throw new Error('This node is not Koinos mainnet, but mainnet was picked. Nothing was sent.');
+  if (network === 'test' && isMainnetChainId(chainId)) throw new Error('This node is Koinos MAINNET, but a test chain was picked. Nothing was sent.');
   return chainId;
 }
 
@@ -626,7 +645,7 @@ export async function signAndSend({ provider, signer, chainId, network, payer, o
   onStep('sign');
   const signed = await transaction.sign();
   if (signed && signed !== transaction.transaction) transaction.transaction = signed;
-  if (!transaction.transaction.signatures?.length) throw new Error('The wallet did not sign. Nothing was sent.');
+  if (!transaction.transaction.signatures?.length) throw new Error(rcLimit === undefined ? `The wallet did not sign. ${TEST_COPY_NOTE}` : 'The wallet did not sign. Nothing was sent.');
   // Kondor may put its own Mana limit in the header (so a new id). Allowed only up to the Mana the payer has; every
   // other header field must stay, and signedAsBuilt checks the signed id against our own operations.
   const signedRc = String(transaction.transaction.header?.rc_limit ?? '');
@@ -706,11 +725,10 @@ export function checkBeforeSigning({ action, me, network, verified = [], allowUn
  *   is read there too and the take is refused on any difference (AB-114).
  * Returns { transactionId, blockNumber, rcUsed, deal }.
  */
-export async function sendEscrowAction({ provider, nodeUrl, signer, escrow, network, action, form = {}, id, to = '', expect = null, verified = [], allowUnverified = false, waitMs = 90_000, onStep = () => {}, extraOperations = [], secondProvider = null }) {
+export async function sendEscrowAction({ provider, nodeUrl, signer, escrow, network, action, form = {}, id, to = '', expect = null, verified = [], allowUnverified = false, waitMs = 90_000, onStep = () => {}, extraOperations = [], secondProvider = null }) { // A Few Pools change: its fee
   if (!provider || !signer || !nodeUrl) throw new TypeError('provider, nodeUrl and signer are required');
   if (!ACTIONS[action]) throw new Error('Unknown action.');
   onStep('check');
-  // on Koinos mainnet only the pinned escrow (none = mainnet is off), checked before the node is asked anything
   const pin = escrowNotAllowed(network, escrow);
   if (pin) throw new Error(`${pin} Nothing was sent.`);
   // a take on mainnet needs the second node (AB-114): refused before any node is asked anything
@@ -818,7 +836,7 @@ export function describeError(error, step) {
     return 'It was sent, but the node did not confirm it in time. Look the deal up in a minute before trying again.';
   }
   if (error?.fromWallet && ['connect', 'estimate', 'sign'].includes(step) && /\b(reject(ed)?|denied|declined|cancell?ed by (the )?user|user (closed|cancell?ed))\b/i.test(message)) {
-    return 'You said no in Kondor. Nothing was sent.';
+    return error?.afterTestRun ? `You said no in Kondor. ${TEST_COPY_NOTE}` : 'You said no in Kondor. Nothing was sent.';
   }
   return explainError(error)?.message ?? message;
 }
