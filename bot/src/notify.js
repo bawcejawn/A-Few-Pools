@@ -1,7 +1,9 @@
-// Sends the bot's emails through GitHub: the bot fires a repository_dispatch event, and the
-// "Bot notifications" workflow posts it as an issue/comment from github-actions, which emails you.
-// The events go to the separate STATUS repo (bawcejawn/A-Few-Pools-status), never to the code repo, so the bot's
-// token only needs (and should only have) access to that one repo. Without a token it just logs what it would send.
+// Sends the bot's emails. Two routes:
+// 1. (since 2026-12-11, used when set) config.json "alerts": { "url", "secret" }: a POST to the afp-alerts Cloudflare
+//    worker (workers/alerts), which emails ONE fixed inbox. The secret lives only in config.json and the worker.
+// 2. (old) GitHub: the bot fires a repository_dispatch event to the separate STATUS repo (bawcejawn/A-Few-Pools-status)
+//    and its "Bot notifications" workflow posts it as an issue, which emails you. Dead while the GitHub account is
+//    suspended. Without either route it just logs what it would send.
 const fs = require('fs');
 const path = require('path');
 
@@ -10,37 +12,57 @@ class Notifier {
     const g = cfg.github || {};
     this.token = g.token || process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '';
     this.repo = g.statusRepo || 'bawcejawn/A-Few-Pools-status';
+    const a = cfg.alerts || {};
+    this.alertUrl = typeof a.url === 'string' && /^https:\/\/[^\s/]+\/send$/.test(a.url) ? a.url : '';
+    this.alertSecret = typeof a.secret === 'string' && a.secret.length >= 32 ? a.secret : '';
     this.log = log;
     this.stateFile = path.join(dataDir, 'notify-state.json');
     try { this.state = JSON.parse(fs.readFileSync(this.stateFile, 'utf8')); } catch (e) { this.state = {}; }
     this.fetch = globalThis.fetch;
   }
+  // is there any way to email? (the worker route, or the old GitHub one)
+  get canEmail() { return !!(this.alertUrl && this.alertSecret) || !!this.token; }
+  get route() { return this.alertUrl && this.alertSecret ? 'email worker' : this.token ? 'GitHub' : 'none'; }
   save() { try { fs.writeFileSync(this.stateFile, JSON.stringify(this.state)); } catch (e) {} }
 
   // at most once per `everyMs` for the same key. The clock starts only when an email really went out (AB-067):
   // a failed or impossible send never mutes the next try. Without a token the log line itself is kept to once an hour.
   // publicKey: the key the (public) status repo sees, when the local one would say too much (audit AB-081)
   async send(kind, key, title, body, everyMs = 0, { quiet = false, publicKey = key } = {}) {
+    // the heartbeat (a status record every few minutes) was for the GitHub status repo; it is never an email
+    if (kind === 'heartbeat' && this.alertUrl && this.alertSecret) return false;
     const last = this.state['k:' + key] || 0;
     if (everyMs && Date.now() - last < everyMs) return false;
     // after a FAILED send, a rate-limited email waits a short while before the next try (never every scan of a fast
     // loop, and a GitHub outage can't eat the API limit the upgrade alerts need); it never waits its full limit
     const failedAt = this.state['f:' + key] || 0;
     if (everyMs && Date.now() - failedAt < Math.min(everyMs, Notifier.RETRY_MS)) return false;
-    if (!this.token) {
+    if (!this.canEmail) {
       const at = this.state['nt:' + key] || 0;
-      if (!quiet && Date.now() - at >= 3600e3) { this.state['nt:' + key] = Date.now(); this.save(); this.log(`(email not sent, no GitHub token) ${title}`); }
+      if (!quiet && Date.now() - at >= 3600e3) { this.state['nt:' + key] = Date.now(); this.save(); this.log(`(email not sent, no email route in config.json) ${title}`); }
       return false;
     }
     let r;
     try {
-      r = await this.fetch(`https://api.github.com/repos/${this.repo}/dispatches`, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${this.token}`, accept: 'application/vnd.github+json', 'content-type': 'application/json', 'user-agent': 'a-few-pools-bot' },
-      body: JSON.stringify({ event_type: `bot-${kind}`, client_payload: { title, body: body.slice(0, 60000), key: publicKey } }),
-      });
+      r = this.alertUrl && this.alertSecret
+        ? await this.fetch(this.alertUrl, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${this.alertSecret}`, 'content-type': 'application/json', 'user-agent': 'a-few-pools-bot' },
+          // urgent: the upgrade alerts (AB-067) have their own allowance at the worker, so other emails can't crowd them out
+          body: JSON.stringify({ kind, title, body: body.slice(0, 20000), key: publicKey, urgent: /^upgrade/.test(key) }),
+          signal: AbortSignal.timeout(30e3),
+        })
+        : await this.fetch(`https://api.github.com/repos/${this.repo}/dispatches`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${this.token}`, accept: 'application/vnd.github+json', 'content-type': 'application/json', 'user-agent': 'a-few-pools-bot' },
+          body: JSON.stringify({ event_type: `bot-${kind}`, client_payload: { title, body: body.slice(0, 60000), key: publicKey } }),
+        });
     } catch (e) { this.state['f:' + key] = Date.now(); this.save(); throw e; }
-    if (!r.ok) { this.state['f:' + key] = Date.now(); this.save(); this.log(`email dispatch failed: HTTP ${r.status}`); return false; }
+    if (!r.ok) {
+      this.state['f:' + key] = Date.now(); this.save();
+      this.log(`email failed (${this.route}): HTTP ${r.status}` + (r.status === 401 && this.route === 'email worker' ? ' - the alerts secret in config.json does not match the worker: run workers/alerts/setup-alerts.mjs again, then restart the bot' : ''));
+      return false;
+    }
     this.state['k:' + key] = Date.now(); delete this.state['f:' + key]; this.save();
     if (!quiet) this.log(`email queued: ${title}`);
     return true;

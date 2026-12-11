@@ -48,6 +48,7 @@ The top of the repo looks busy because the website is served straight from it: e
 | `js/`, `css/`, `img/` | Website code, styles and images. The Ethereum tab is `js/eth-swap.js` + `js/eth-abi.js` (vKOIN to ETH/USDT/USDC through Uniswap with MetaMask; shown when `ethPublic: true` in `js/pools-config.js`, or with `?eth=1`) |
 | `vendor/` | Third-party browser libraries, copied from npm and pinned (`vendor/SHA256SUMS`). No CDN scripts |
 | `bot/` | Trading bot run by the owner on their own PC (Node.js). See `bot/README.md`. The bot also loads `js/abi.js`, `js/loopcore.js` and `contracts/pool/build/pool-abi.json`, so those must not move |
+| `workers/` | Cloudflare workers. `workers/alerts/`: the bot's alert emails (the bot POSTs to it; it emails one fixed inbox), set up once with `workers/alerts/setup-alerts.mjs` |
 | `contracts/pool/` | The pool smart contract (AssemblyScript, Koinos SDK). Deployed at `17JXKTCKbhAemkUnU7414frEXBj2X6DebR` |
 | `contracts/baskets/` | The Baskets contract (saved and sponsored Baskets). Live on mainnet at `175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch` since 2026-12-04; see `docs/baskets-contract.md` |
 | `contracts/votes/` | Roadmap votes contract: a thumbs up or down per wallet per item (one wallet one vote, or token-weighted per item), owner + two-key upgrades, never holds tokens. Not uploaded yet; see `docs/votes-contract.md` |
