@@ -122,11 +122,8 @@ test('a failing email never stops the VHP buy plan', async () => {
   assert.ok(plan && plan.amountIn > 0n);
 });
 
-test('the GitHub workflows are not made to run more often or on new triggers', () => {
-  const dir = path.join(__dirname, '..', '..', '.github', 'workflows');
-  const yml = fs.readFileSync(path.join(dir, 'vhp-alert.yml'), 'utf8');
-  assert.match(yml, /cron: '7,17,27,37,47,57 \* \* \* \*'/);
-  assert.ok(!/^\s*(push|pull_request|workflow_run|repository_dispatch):/m.test(yml), 'vhp-alert.yml only runs on its schedule or by hand');
+test('no GitHub workflow runs this alert (Actions are off; the PC runner owns the schedule)', () => {
+  assert.ok(!fs.existsSync(path.join(__dirname, '..', '..', '.github', 'workflows')));
 });
 
 test('no edge email for a tiny shortfall, and none right after a top-up email for the same widening gap', async () => {

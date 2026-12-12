@@ -94,7 +94,7 @@ for (const tool of ['Bash', 'PowerShell']) {
 
 // Audit AB-078/AB-082: the build and rule gates, the alert path and the scripts Carl's PC jobs runner executes are RED
 // and need an "ask" (only the files that exist are checked, so a removed file doesn't fail this).
-const INFRA = ['.gitlab-ci.yml', 'scripts/check-contract-builds.mjs', 'scripts/kt-sync.mjs',
+const INFRA = ['.gitlab-ci.yml', 'scripts/pr-check.mjs', 'tests/site/no-host-ci.test.js', 'scripts/check-contract-builds.mjs', 'scripts/kt-sync.mjs',
   'workers/alerts/worker.mjs', 'workers/alerts/setup-alerts.mjs', 'workers/alerts/wrangler.toml',
   'scripts/pool-stats.mjs', 'scripts/token-holders.mjs', 'scripts/market-history.mjs', 'scripts/pool-summary.mjs', 'scripts/xchain-gap.mjs',
   'js/pool-discovery.js', 'js/holders-live.js',
