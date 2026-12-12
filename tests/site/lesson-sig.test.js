@@ -77,3 +77,14 @@ test('the repo has an allowed_signers file and the check runs it', () => {
   assert.ok(fs.existsSync(path.join(ROOT, 'docs', 'lessons', 'allowed_signers')));
   assert.match(fs.readFileSync(path.join(ROOT, 'scripts', 'check.mjs'), 'utf8'), /unsignedRules\(root\)/);
 });
+
+// Review of AB-078: adding an id to GRANDFATHERED would approve a rule with no signature. Pin the list and its hashes
+// here (a second gate file), so a self-approval has to change both, and the PR shows it.
+test('only L-001 and L-002 are approved without a signature, with the exact text Carl approved', async () => {
+  const s = await lib();
+  assert.deepStrictEqual(s.GRANDFATHERED, {
+    'L-001': '1439072523babd54c8336c06bed2c374cd91e46c5665116586ac49180f34f5be',
+    'L-002': '9f791e30d38c5031915325c6c2447715fc6c11809eae323c57bba766eb89d034',
+  });
+  assert.strictEqual(s.ALLOWED_SIGNERS_SHA256, '3e4b32aa4796ef503b9637057eb6fa7ce51b3083e3ef6afa9670a399a4e9e867');
+});

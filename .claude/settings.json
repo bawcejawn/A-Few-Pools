@@ -201,7 +201,19 @@
       "PowerShell(glab *)",
       "PowerShell(*git credential*)",
       "PowerShell(*git-credential*)",
-      "PowerShell(gh auth *)"
+      "PowerShell(gh auth *)",
+      "Bash(gh config *)",
+      "Bash(*.git-credentials*)",
+      "PowerShell(gh config *)",
+      "PowerShell(*.git-credentials*)",
+      "Read(~/AppData/Roaming/GitHub CLI/**)",
+      "Edit(~/AppData/Roaming/GitHub CLI/**)",
+      "Read(~/.config/glab-cli/**)",
+      "Edit(~/.config/glab-cli/**)",
+      "Read(~/AppData/**/glab-cli/**)",
+      "Edit(~/AppData/**/glab-cli/**)",
+      "Read(~/.git-credentials)",
+      "Edit(~/.git-credentials)"
     ],
     "ask": [
       "Edit(./bot/**)",

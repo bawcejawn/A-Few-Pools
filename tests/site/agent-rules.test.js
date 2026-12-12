@@ -83,6 +83,10 @@ const PUSHOPT = [
   'git credential fill',
   'glab config get token --host gitlab.com',
   'gh auth status --show-token',
+  'git push -o merge_request.create origin claude/x',
+  'git push --push-option merge_request.create origin claude/x',
+  'gh config get oauth_token -h github.com',
+  'cat ~/.git-credentials',
 ];
 for (const tool of ['Bash', 'PowerShell']) {
   for (const cmd of PUSHOPT) test(`${tool}: "${cmd.slice(0, 70)}" is denied (AB-082)`, () => assert.ok(denied(tool, cmd), cmd));
@@ -100,4 +104,20 @@ test('every CI gate, alert-path and PC-runner file is RED and an "ask" (AB-078/A
   assert.ok(INFRA.length >= 12, 'setup: found the files');
   assert.deepStrictEqual(INFRA.filter((f) => !redGlobs.some((g) => globRe(g).test(f))), [], 'not RED in CLAUDE.md');
   assert.deepStrictEqual(INFRA.filter((f) => !ASK.some((g) => globRe(g).test(f))), [], 'no "ask" before editing');
+});
+
+test('the allowed everyday commands still run with no prompt (AB-082 rules do not block them)', () => {
+  for (const cmd of ['git push -u origin claude/fix', 'git push origin claude/fix', 'gh pr create --fill', 'gh pr view 5', 'gh pr checks 5'])
+    assert.ok(!denied('Bash', cmd) && matches(S.permissions.allow, 'Bash', cmd), cmd);
+});
+test('the Windows and glab credential stores are deny-listed for Read', () => {
+  for (const r of ['Read(~/AppData/Roaming/GitHub CLI/**)', 'Read(~/.config/glab-cli/**)', 'Read(~/.git-credentials)']) assert.ok(S.permissions.deny.includes(r), r);
+});
+
+// scripts/check.mjs's "High-risk files changed" note must cover every RED file named in the CLAUDE.md list above
+test('check.mjs flags a change to every RED gate, alert or runner file', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'scripts/check.mjs'), 'utf8');
+  const re = new RegExp(/filter\(f => \/(.*)\/\.test\(f\)\)/.exec(src)[1]);
+  const missing = [...INFRA, ...must].filter((f) => !re.test(f));
+  assert.deepStrictEqual(missing, []);
 });
