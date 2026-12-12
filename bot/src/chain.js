@@ -50,9 +50,26 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const HISTORY_URLS = ['https://api.koinos.io', 'https://api.koinosblocks.com'];
 const TRANSPORT = /invalid json|unexpected token|fetch failed|failed to fetch|ECONN|ETIMEDOUT|EAI_AGAIN|socket|network|timeout|deadline exceeded|<html|\b5\d\d\b|429|too many/i;
 
+// AB-084: koilib's Provider.call uses fetch with NO deadline, so a node that accepts the connection and then trickles
+// bytes keeps a read pending for good (and with it the upgrade watch). Every call of a real provider gets a deadline:
+// 60 s to send a transaction, 30 s for everything else. A timeout is a transport error ("timeout"), so resilient()
+// moves on to the next node. (The abandoned request is left to the socket; the caller is never held by it.)
+const DEADLINE = { callMs: 30e3, submitMs: 60e3 };
+function timed(provider) {
+  const raw = provider.call.bind(provider);
+  provider.call = (method, params) => {
+    let timer;
+    const ms = method === 'chain.submit_transaction' ? DEADLINE.submitMs : DEADLINE.callMs;
+    return Promise.race([raw(method, params), new Promise((_, no) => { timer = setTimeout(() => no(new Error(`node timeout: no answer to ${method} in ${ms / 1000} s`)), ms); if (timer.unref) timer.unref(); })])
+      .finally(() => clearTimeout(timer));
+  };
+  return provider;
+}
+
 // Node failover: koilib moves to the next node on an error; we retry with backoff instead of giving up,
 // so a public node's hiccup (rate limit page, 502) just rolls over to the next node.
 function resilient(provider, tries = 4) {
+  timed(provider);
   const raw = provider.call.bind(provider);
   provider.onError = () => true; // let us decide
   provider.call = async (method, params) => {
@@ -206,7 +223,7 @@ function makeChain(rpcUrls, verifyUrls = []) {
       if (!(this._noTxStoreUntil > Date.now())) {
         try {
           // asked once, no retries: a node without a transaction store only times out again
-          const once = this._ownOnce || (this._ownOnce = new Provider([rpcUrls[0]]));
+          const once = this._ownOnce || (this._ownOnce = timed(new Provider([rpcUrls[0]])));
           const r = await once.call('transaction_store.get_transactions_by_id', { transaction_ids: [id] });
           const t = r && Array.isArray(r.transactions) ? r.transactions.find(x => x && x.transaction && x.transaction.id === id) : null;
           blocks = t ? (t.containing_blocks || []) : [];
@@ -480,4 +497,4 @@ function loadSigner(wif) {
   return Signer.fromWif(wif.trim());
 }
 
-module.exports = { TRANSPORT, encodeTransfer, GUARD_ABI, resilient, makeChain, loadSigner, ADDR, LoopCore: globalThis.LoopCore, isOwn, ownParts, contractAddr, decodeOracle };
+module.exports = { TRANSPORT, DEADLINE, encodeTransfer, GUARD_ABI, timed, resilient, makeChain, loadSigner, ADDR, LoopCore: globalThis.LoopCore, isOwn, ownParts, contractAddr, decodeOracle };

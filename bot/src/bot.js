@@ -58,7 +58,7 @@ const MANA_SHORT = /insufficient pending account resources/i;
 // the chain's answer when our pool contract is paused (contracts/pool/assembly/Pool.ts _notPaused)
 const POOL_PAUSED = /paused: swaps and deposits are stopped/;
 const { Notifier, dailyReport, monthlyReport } = require('./notify');
-const { RemotePause } = require('./guard');
+const { WorkerPause, pauseUrlFrom } = require('./guard');
 
 const E8 = 100000000n;
 const toK = raw => Number(raw) / 1e8;
@@ -118,7 +118,7 @@ class Bot {
     // Peg protector switch (Carl 2026-12-11): ON only while data/PEG-PROTECTOR-ON exists (peg-protector-on.bat makes it,
     // peg-protector-off.bat removes it; read at every check, so no restart). Kept in data/, which updates never touch.
     this.pegProtectorFile = opts.pegProtectorFile || path.join(this.dataDir, 'PEG-PROTECTOR-ON');
-    this.remotePause = opts.remotePause || (cfg.remotePause === false ? null : new RemotePause((cfg.github && cfg.github.repo) || 'bawcejawn/A-Few-Pools', this.notifier.token, 180e3, { stateFile: path.join(this.dataDir, 'remote-pause-seen.json') }));
+    this.remotePause = opts.remotePause || (cfg.remotePause === false ? null : new WorkerPause(pauseUrlFrom((cfg.alerts || {}).url), (cfg.pause || {}).publicKey, 180e3, { stateFile: path.join(this.dataDir, 'remote-pause-seen.json') }));
     this.stats = { buys: 0, koinSpent: 0n, vhpGot: 0n, loops: 0, loopProfit: 0n, skipped: 0, skipWhy: {}, errors: 0, startedAt: nowIso() };
     if (!this.live) this.loadPaperState();
   }
@@ -267,7 +267,7 @@ class Bot {
   async isPaused() {
     if (this.stopped()) return true;
     if (this.remotePause && await this.remotePause.check()) {
-      this.logEvery('remote-pause:' + this.remotePause.reason, 600e3, `PAUSED remotely: ${this.remotePause.reason}. To resume, set "paused": false in pause.json on the bot-control branch (on github.com).`);
+      this.logEvery('remote-pause:' + this.remotePause.reason, 600e3, `PAUSED remotely: ${this.remotePause.reason}. To resume, run remote-pause-off.bat in the bot folder.`);
       return true;
     }
     return false;
@@ -1368,10 +1368,20 @@ class Bot {
       { kind: 'sharelock', name: 'liquidity lock', Name: 'Liquidity lock', contract: LIVE_SHARELOCK }];
   }
   // one timed run: never two at once; a watch that can't check (or can't email) for an hour says so by email
+  // AB-084: every target's check has a deadline, and a run that is still busy never silences the hourly "NOT working"
+  // email: a node that accepts the connection and then trickles bytes can't freeze the watch for good.
   async upgradeTick() {
-    if (this.upgradeBusy) return;
-    this.upgradeBusy = true;
     if (this.upgradeOkAt == null) this.upgradeOkAt = Date.now();
+    if (this.upgradeBusy) {
+      // a run is still going. If it has been stuck far past every deadline, forget it so the next tick starts fresh
+      if (Date.now() - (this.upgradeBusyAt || 0) > Bot.UPGRADE_STUCK_MS) { this.upgradeBusy = false; this.log('upgrade watch: a check was stuck for over 15 minutes; starting a new one'); }
+      else {
+        if (Date.now() - this.upgradeOkAt > 3600e3) await this.upgradeBroken(this.upgradeTargets().slice(0, 1)).catch(() => {});
+        return;
+      }
+    }
+    this.upgradeBusy = true;
+    const run = this.upgradeBusyAt = Date.now();
     try {
       const errs = [];
       // AB-067: the watch can't be switched off (it only reads); a config that tries says so in the log every day
@@ -1379,18 +1389,23 @@ class Bot {
       // AB-067: no way to email = the watch is blind; say so loudly every hour (the live bot refuses to start without one)
       if (this.notifier instanceof Notifier && !this.notifier.canEmail) this.logEvery('upgrade-no-channel', 3600e3, 'WARNING: no email route in config.json: upgrade ALERTS CANNOT BE EMAILED. Set up "alerts" (see README, Alert emails).');
       const failed = [];
-      for (const t of this.upgradeTargets()) { try { await this.upgradeWatch(t); } catch (e) { errs.push(`${t.Name}: ${e.message}`); failed.push(t); } }
+      for (const t of this.upgradeTargets()) {
+        let timer;
+        try {
+          await Promise.race([this.upgradeWatch(t), new Promise((_, no) => { timer = setTimeout(() => no(new Error('check took over ' + Bot.UPGRADE_TARGET_MS / 60e3 + ' minutes')), Bot.UPGRADE_TARGET_MS); if (timer.unref) timer.unref(); })]);
+        } catch (e) { errs.push(`${t.Name}: ${e.message}`); failed.push(t); } finally { clearTimeout(timer); }
+      }
       this.upgradeStatus = { okAt: failed.length ? (this.upgradeStatus || {}).okAt || null : Date.now(), failing: failed.map(t => t.Name) };
       if (errs.length) { const err = new Error(errs.join('\n')); err.failed = failed; throw err; }
       this.upgradeOkAt = Date.now();
     } catch (e) {
       this.logEvery('upgrade-watch', 3600e3, 'upgrade watch check failed (will retry): ' + e.message);
-      if (Date.now() - this.upgradeOkAt > 3600e3) {
-        const names = (e.failed && e.failed.length ? e.failed : this.upgradeTargets().slice(0, 1)).map(t => t.Name);
-        const which = names[0], list = names.join(', ');
-        await this.notifier.send('alert', 'upgrade-watch-broken', which + ' upgrade watch is NOT working', `The bot could not check ${names.length > 1 ? 'these contracts: ' + list + ',' : 'the ' + which + ' contract'} for upgrades, or could not email you about one, for over an hour. The error itself is only in the bot window and bot.log (never in this email: alert emails can become public, and a node error can carry the node's address or key). Check the bot window and its internet connection.`, 6 * 3600e3).catch(() => {});
-      }
-    } finally { this.upgradeBusy = false; }
+      if (Date.now() - this.upgradeOkAt > 3600e3) await this.upgradeBroken(e.failed && e.failed.length ? e.failed : this.upgradeTargets().slice(0, 1)).catch(() => {});
+    } finally { if (this.upgradeBusyAt === run) this.upgradeBusy = false; }
+  }
+  async upgradeBroken(targets) {
+    const names = targets.map(t => t.Name), which = names[0], list = names.join(', ');
+    await this.notifier.send('alert', 'upgrade-watch-broken', which + ' upgrade watch is NOT working', `The bot could not check ${names.length > 1 ? 'these contracts: ' + list + ',' : 'the ' + which + ' contract'} for upgrades, or could not email you about one, for over an hour. The error itself is only in the bot window and bot.log (never in this email: alert emails can become public, and a node error can carry the node's address or key). Check the bot window and its internet connection.`, 6 * 3600e3);
   }
   async upgradeWatch(t = this.upgradeTargets()[0]) {
     const c = this.cfg.upgradeWatch || {};
@@ -2103,7 +2118,7 @@ class Bot {
       today: this.todayTotals(), periods: this.periodTotals(), totals: this.summary(),
       version: this.installedVersion(), watch: this.watchReport(),
       // AB-067: is the upgrade watch working, and can it email? (names and times only, never an error text)
-      upgradeWatch: { emails: !!(this.notifier.canEmail ?? this.notifier.token), lastGoodCheck: this.upgradeOkAt && (this.upgradeStatus || {}).okAt ? new Date(this.upgradeStatus.okAt).toISOString() : null,
+      upgradeWatch: { emails: !!this.notifier.canEmail, lastGoodCheck: this.upgradeOkAt && (this.upgradeStatus || {}).okAt ? new Date(this.upgradeStatus.okAt).toISOString() : null,
         failing: ((this.upgradeStatus || {}).failing || []).slice(), watching: this.upgradeTargets().map(t => t.Name) },
     };
     this.lastStatus = status;
@@ -2312,4 +2327,7 @@ async function fetchListed() {
   return listedCache.set;
 }
 
+// AB-084: one target's upgrade check gives up after 5 minutes; a run still busy after 15 minutes is forgotten
+Bot.UPGRADE_TARGET_MS = 5 * 60e3;
+Bot.UPGRADE_STUCK_MS = 15 * 60e3;
 module.exports = { KNOWN_CODE, LAUNCH, Bot, priceBook, bookFrom, resetPriceCache, usdOfWith, symOf, learnSym, amt, consoleLine, useColor };

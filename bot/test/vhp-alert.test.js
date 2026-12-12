@@ -27,15 +27,15 @@ function chain(res, koin = 500n) {
     verifyResult: { ok: true, sources: 3, bad: [] }, async verify() { return this.verifyResult },
   };
 }
-// the REAL notifier (its per-key limit and its state file), with GitHub replaced by a counter
+// the REAL notifier (its per-key limit and its state file), with the alerts worker replaced by a counter
 function realNotifier(dir) {
-  const n = new Notifier({ github: { token: 'test-token' } }, () => {}, dir);
+  const n = new Notifier({ alerts: { url: 'https://afp-alerts.example.workers.dev/send', secret: 's'.repeat(43) } }, () => {}, dir);
   n.calls = [];
   // key = the bot's local key (rate limit); publicKey = what the public status repo sees
   let local = '';
   const send = n.send.bind(n);
   n.send = (kind, key, ...rest) => { local = key; return send(kind, key, ...rest); };
-  n.fetch = async (url, o) => { const b = JSON.parse(o.body); n.calls.push({ type: b.event_type, ...b.client_payload, publicKey: b.client_payload.key, key: local }); return { ok: true }; };
+  n.fetch = async (url, o) => { const b = JSON.parse(o.body); n.calls.push({ type: 'bot-' + b.kind, title: b.title, body: b.body, publicKey: b.key, key: local }); return { ok: true }; };
   return n;
 }
 function mk(vhp, over, pct = 9.7, koin = 500n, dir = tmp()) {

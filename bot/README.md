@@ -52,7 +52,6 @@ It prints the **bot address** and saves its key in `bot.key`.
 - `"verifyRpc"`: your other two nodes, e.g. `["http://127.0.0.1:8081", "http://127.0.0.1:8082"]` (every trade is cross-checked against these)
 - `"pollMs"`: `3000` (every block, it's your own node now)
 - `"fees"` → `"liquidityWallet"`: your liquidity wallet address
-- `"github"` → `"token"`: the GitHub token from step 5
 - Leave `"mode": "paper"` for now.
 
 ### 5. Alert emails (so the bot can email you)
@@ -63,13 +62,13 @@ refuses to start without a way to email (the upgrade alert, audit AB-067).
 2. In the repo's `workers\alerts` folder: `node setup-alerts.mjs --to <your inbox> --bot C:\koin-chart\bot`. It uploads the
    worker, gives it your inbox and a new random secret (never shown), writes `"alerts": { "url", "secret" }` into
    `config.json` (backup kept) and sends a test email. The worker only ever emails that one inbox, at most 20 an hour.
-
-Old way (only if GitHub ever works again), a GitHub token:
-github.com → your picture → **Settings** → **Developer settings** → **Personal access tokens** → **Fine-grained tokens** → **Generate new token**:
-- Name: `a-few-pools bot`, expiration: 1 year
-- Repository access: **Only select repositories** → `A-Few-Pools-status` (only that one; **never** `A-Few-Pools`)
-- Permissions → Repository → **Contents: Read and write** (nothing else)
-Copy the token into `config.json` → `github.token`. The bot's status and emails go to that separate repo, which has no code in it, so this token can't change the website or the bot.
+   It runs the one wrangler version pinned in `workers\alerts\package-lock.json` (never `npx`).
+   It also sets up the **remote pause**: a `pause.key` in the bot folder (back it up with your other keys), its public
+   half in `config.json` (`"pause"`) and in the worker, and a first signed "running" decision.
+3. The bot sends the worker a heartbeat every 30 minutes (never an email). The worker emails you when the bot has been
+   quiet for 2 hours or its upgrade watch has had no good check for 2 hours, and once a day a short "Daily check" email:
+   if that daily email stops coming, the worker itself is broken.
+The bot makes no automatic GitHub calls at all (emails, heartbeat and pause all go through the worker).
 
 ### 6. Fund the bot, turn on the guard, back up
 1. Send **a few hundred KOIN** to the bot address from your wallet. (New KOIN arrives with little mana; it recharges over ~5 days, so fund early.)
@@ -120,7 +119,7 @@ After you've looked at the first live trades, send the rest of the KOIN to the b
 |---|---|
 | Stop trading now | `stop-bot.bat` (resume: `resume-bot.bat`) |
 | Peg protector on / off (vUSDT/vUSDC band check) | `peg-protector-on.bat` / `peg-protector-off.bat` (OFF by default; no restart: ON stops the next cross trade at once, OFF applies at the next pool scan; the bot log says which) |
-| Pause from your phone | dashboard → **Pause or resume the bot** (edit `pause.json` on the `bot-control` branch on github.com: `"paused": true` or `false`) Only a NEWER edit by you counts: if `bot-control` is ever put back to an older edit, the bot stays paused (it remembers your newest edit in `data/remote-pause-seen.json`). To resume, make a new edit. If that ever does not work (for example a commit with a wrong clock), stop the bot, delete `data\remote-pause-seen.json`, and start it again. |
+| Pause from anywhere (remote pause) | `remote-pause-on.bat` / `remote-pause-off.bat` in the bot folder. Each signs a decision with `pause.key` and stores it on the alerts worker; the bot reads it within about 3 minutes and checks the signature against `"pause": { "publicKey" }` in `config.json`, so nobody without `pause.key` can pause or resume it. Only a NEWER decision counts (the bot remembers the newest in `data/remote-pause-seen.json`). The bot stays paused until it has read a good decision, and pauses again if it can't reach the worker for an hour. `node src\remote-pause.js status` shows the current decision. |
 | Take some tokens out (e.g. UP to your wallet) | close the bot, then `.\withdraw-bot.bat <token> <amount or all> <your wallet address>` (token: KOIN, VHP, vETH, vUSDT, vUSDC, UP or RLE; add `--dry` to only look). It sends only that token; you type the address's last 6 characters to confirm. An address with contract code (a token, pool or Baskets) is refused. Then start-bot.bat. KOIN can only move as fast as the bot's mana allows |
 | Emergency: bot.key may be stolen | close the bot, then `.\rescue-bot.bat <address of a NEW wallet>` (add `--dry` to only look first, `--watch` to keep sending KOIN as its mana refills). It moves every token to that address (also kept and claimed fee tokens, and RLE); an address with contract code is refused (also a smart-contract wallet: use a plain new wallet); you type the address's last 6 characters to confirm |
 | See how it's doing | https://afewpools.com/bot.html |
