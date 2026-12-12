@@ -221,9 +221,18 @@ export class Baskets {
     System.event("baskets.upgrade_event", Protobuf.encode(info, baskets.upgrade_info.encode), [this.contractId, owner]);
   }
 
+  // AB-094: the busy flag holds this block's time, not a bare 1: a call is refused while a call of this same block is
+  // still inside the contract (one transaction runs in one block), and a flag from an earlier block can never block
+  // the contract (no path leaves one set today; this makes sure no future one can)
+  _lockToken(): u64 {
+    const t = System.getHeadInfo().head_block_time;
+    return t == 0 ? 1 : t;
+  }
+
   _enter(): void {
-    if (this.lock.get()!.value != 0) fail("reentrancy");
-    this.lock.put(new baskets.uint64(1));
+    const me = this._lockToken();
+    if (this.lock.get()!.value == me) fail("reentrancy");
+    this.lock.put(new baskets.uint64(me));
   }
 
   _exit(): void {

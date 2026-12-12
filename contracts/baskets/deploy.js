@@ -43,6 +43,13 @@ const SETTINGS = { price_per_week: String(10 * E8), max_active: 50, request_fee:
 // refuses transaction_application, so the contract's own address can never pay for a transaction, even with its key
 const FLAGS = { authorizesCallContract: true, authorizesTransactionApplication: true, authorizesUploadContract: true };
 const UPGRADE_FLAGS = { authorizesCallContract: true, authorizesTransactionApplication: true, authorizesUploadContract: true };
+// AB-091: the only code an upgrade may replace: Baskets v2, live on mainnet since 2026-12-06 (built at commit f41c843,
+// copy in integration/fixtures/baskets-v2.wasm, which the local-chain rehearsal upgrades from). Any other live code
+// (an unexpected upload, a wrong address, a node that can't show fingerprints) stops prepare and send.
+const UPGRADE_FROM_SHA256 = '8931872a83f63bb9f8cef0e4562adbce85bc35357a1d733b861b5b6945edeb6a';
+const fromCheck = live => (live === UPGRADE_FROM_SHA256 ? null : live
+  ? `The live code (${live.slice(0, 16)}...) is not Baskets v2 (${UPGRADE_FROM_SHA256.slice(0, 16)}...), the only code this upgrade was rehearsed from. Send Claude this output.`
+  : 'This node does not show the live code fingerprint, so the code being replaced can not be checked. Use https://api.koinos.io.');
 
 const isAddr = a => /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(a || '');
 const sha256 = b => crypto.createHash('sha256').update(b).digest('hex');
@@ -157,6 +164,8 @@ async function sendSigned(file, rpc) {
     const { st, up } = await readState(provider, f.contract);
     if (st.owner !== f.owner) no('The contract\'s owner is not the wallet that pays this file.');
     if (!Number(up.announced_at || 0) || Date.now() > Number(up.allowed_until)) no('The upload window is not open: announce the upgrade on the Owner page first, then prepare a fresh file.');
+    let m = {}; try { m = await getMeta(provider, f.contract); } catch (e) {}
+    const bad = fromCheck(hashHex(m.hash)); if (bad) no(bad);
   }
   if (h.chain_id !== await retry(() => provider.getChainId(), 'the network id')) no('The file is for another network than this node.');
   if (h.nonce !== await retry(() => provider.getNextNonce(f.owner), 'the owner\'s transaction count')) no('The file is out of date (the owner wallet sent something since). Prepare it again.');
@@ -205,6 +214,7 @@ async function upgrade(contract, rpc) {
   const v = await verify(contract, rpc);
   if (!(await hasCode(provider, contract, v))) throw new Error('There is no Baskets contract at this address. Nothing was prepared.');
   if (v.live && v.live === wasm) { console.log('That contract already runs this build. Nothing to do.'); return null; }
+  { const bad = fromCheck(v.live); if (bad) throw new Error(bad + ' Nothing was prepared.'); }
   const { st, up } = await readState(provider, contract);
   const owner = st.owner, now = Date.now();
   if (!isAddr(owner)) throw new Error('Could not read the contract\'s owner. Nothing was prepared.');
@@ -305,4 +315,4 @@ async function main() {
   console.log('Usage: node deploy.js keygen | deploy <owner> <feeTo> <rpc> | upgrade <contract> <rpc> --yes | send <signed file> <rpc> | confirm <file> <rpc> | verify <contract> [rpc] | status <contract> [rpc]');
 }
 if (require.main === module) main().catch(e => { console.error(e.message || e); process.exit(1); });
-module.exports = { setupOps, upgradeOps, SETTINGS, FLAGS, UPGRADE_FLAGS };
+module.exports = { setupOps, upgradeOps, SETTINGS, FLAGS, UPGRADE_FLAGS, UPGRADE_FROM_SHA256, fromCheck };

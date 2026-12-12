@@ -73,3 +73,20 @@ describe("baskets v3 AB-090 sponsor actions need a direct call", () => {
   });
 });
 
+
+describe("baskets v3 AB-094 busy flag holds the block time", () => {
+  it("a call is refused while a call of the same block is inside; a flag from an earlier block never blocks", () => {
+    setup();
+    B!.lock.put(new baskets.uint64(B!._lockToken()));
+    sign(SPONSOR); okCalls(2);
+    expect(() => { B!.request_sponsor(new baskets.request_sponsor_arguments(SPONSOR, basket(), 1, 11 * E8)); }).toThrow();
+    expect(MockVM.getErrorMessage()).toBe("reentrancy");
+    MockVM.rollbackTransaction();
+    new Baskets().lock.put(new baskets.uint64(1700000000000 - 3000)); // left by a call one block earlier
+    MockVM.commitTransaction();
+    sign(SPONSOR); okCalls(2);
+    const b = new Baskets();
+    b.request_sponsor(new baskets.request_sponsor_arguments(SPONSOR, basket(), 1, 11 * E8));
+    expect(b.lock.get()!.value).toBe(0, "released after the call");
+  });
+});

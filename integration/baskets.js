@@ -180,28 +180,57 @@ async function main() {
   const status = await deployJs('status', key.address, D.rpc);
   check('deploy.js status reads the owner and a closed window', status.code === 0 && status.out.includes(owner.address) && /Upgrade window\s+closed/.test(status.out), status.out.slice(-300));
 
-  // the mainnet path: today's live code (fixtures/baskets-v1.wasm, sha 5121b684...) upgraded in place to this build.
-  // The OLD code authorizes that upload (contract key inside the window; it does not use the window up), so the window
-  // is still open right after it: that is why the runbook says "Cancel Baskets upgrade" at once.
-  const V1_WASM = fs.readFileSync(path.join(__dirname, 'fixtures', 'baskets-v1.wasm'));
-  const V1_ABI = require('./fixtures/baskets-v1-abi.json');
-  const key1 = Signer.fromSeed('a-few-pools-baskets-v1-' + Date.now()); key1.provider = provider;
-  await send(owner, [[tok(D.koin, owner).functions.transfer, { from: owner.address, to: key1.address, value: (5000n * E8).toString() }]]);
-  const c1 = new Contract({ id: key1.address, abi: V1_ABI, provider, signer: key1, bytecode: V1_WASM });
-  const t1 = new Transaction({ provider, signer: key1, options: { payer: owner.address, rcLimit: await rcOf(owner) } });
-  await t1.pushOperation((await c1.deploy({ abi: JSON.stringify(V1_ABI), authorizesCallContract: true, authorizesTransactionApplication: false, authorizesUploadContract: true, onlyOperation: true })).operation);
-  await t1.pushOperation((await c1.functions.initialize({ owner: owner.address, pay_token: PAY, fee_to: feeTo, price_per_week: PRICE.toString(), max_active: 50, request_fee: FEE.toString() }, { onlyOperation: true })).operation);
-  await t1.prepare(); await owner.signTransaction(t1.transaction); await key1.signTransaction(t1.transaction);
-  { const r = await provider.sendTransaction(t1.transaction, true); await r.transaction.wait('byBlock', 60000); }
-  const B1 = s => new Contract({ id: key1.address, abi: ABI, provider, signer: s });
-  await send(owner, [[B1(owner).functions.announce_upgrade, {}]]);
-  ok = false; try { await uploadTx(key1.address, key1, owner, WASM, ABI, [owner, key1]); ok = true; } catch (e) { console.log('info: v1 upgrade error', String(e.message || e).slice(0, 140)); }
-  check('mainnet path: the live v1 code is upgraded in place to this build (owner pays, contract key signs)', ok);
-  const st1 = (await B1(owner).functions.get_settings()).result || {};
-  check('mainnet path: settings survive the upgrade', st1.owner === owner.address && st1.fee_to === feeTo && st1.price_per_week === PRICE.toString(), st1);
-  check('mainnet path: right after the v1 -> new upload the window is still open (v1 does not use it up)', (await windowOf(B1(owner))) > 0n);
-  await send(owner, [[B1(owner).functions.cancel_upgrade, {}]]);
-  await expectFail('mainnet path: after "Cancel Baskets upgrade" no further upload is possible', () => uploadTx(key1.address, key1, owner, WASM, ABI, [owner, key1]));
+  // AB-091: the mainnet path. The live code is Baskets v2 (fixtures/baskets-v2.wasm, sha 8931872a..., built at f41c843),
+  // upgraded in place to this build. Saved Baskets, a held sponsor payment and the settings must survive, and
+  // deploy.js upgrade must refuse any live code other than v2 (here: the older v1 code, fixtures/baskets-v1.wasm).
+  const liveAt = async (wasmFile, abiFile, seed) => {
+    const bytes = fs.readFileSync(path.join(__dirname, 'fixtures', wasmFile)), abi = require('./fixtures/' + abiFile);
+    const k = Signer.fromSeed(seed + Date.now()); k.provider = provider;
+    await send(owner, [[tok(D.koin, owner).functions.transfer, { from: owner.address, to: k.address, value: (5000n * E8).toString() }]]);
+    const c = new Contract({ id: k.address, abi, provider, signer: k, bytecode: bytes });
+    const t = new Transaction({ provider, signer: k, options: { payer: owner.address, rcLimit: await rcOf(owner) } });
+    await t.pushOperation((await c.deploy({ abi: JSON.stringify(abi), authorizesCallContract: true, authorizesTransactionApplication: false, authorizesUploadContract: true, onlyOperation: true })).operation);
+    await t.pushOperation((await c.functions.initialize({ owner: owner.address, pay_token: PAY, fee_to: feeTo, price_per_week: PRICE.toString(), max_active: 50, request_fee: FEE.toString() }, { onlyOperation: true })).operation);
+    await t.prepare(); await owner.signTransaction(t.transaction); await k.signTransaction(t.transaction);
+    { const r = await provider.sendTransaction(t.transaction, true); await r.transaction.wait('byBlock', 60000); }
+    return k;
+  };
+  const prepareWith = async k => { fs.writeFileSync(KEYFILE, k.getPrivateKey('wif', true), { mode: 0o600 }); return deployJs('upgrade', k.address, D.rpc, '--yes'); };
+
+  const key1 = await liveAt('baskets-v1.wasm', 'baskets-v1-abi.json', 'a-few-pools-baskets-v1-');
+  const p1 = await prepareWith(key1);
+  check('AB-091: deploy.js upgrade refuses live code that is not Baskets v2', p1.code !== 0 && /is not Baskets v2/.test(p1.out) && /Nothing was prepared/.test(p1.out), p1.out.slice(-300));
+
+  const key2 = await liveAt('baskets-v2.wasm', 'baskets-v2-abi.json', 'a-few-pools-baskets-v2-');
+  const B2c = s => new Contract({ id: key2.address, abi: ABI, provider, signer: s });
+  await send(sponsor, [[B2c(sponsor).functions.save_basket, { owner: sponsor.address, slot: 1, basket: mix('Kept', A, B2) }]]);
+  const pay2 = (PRICE * 3n + FEE).toString();
+  await send(sponsor, [
+    [tok(PAY, sponsor).functions.approve, { owner: sponsor.address, spender: key2.address, value: pay2 }],
+    [B2c(sponsor).functions.request_sponsor, { sponsor: sponsor.address, basket: mix('Held', A, B2), weeks: 3, max_pay: pay2 }],
+  ]);
+  const held2 = await bal(PAY, key2.address);
+  check('mainnet path: v2 holds the sponsor payment before the upgrade', held2 === 3n * PRICE, { held2 });
+  const p0 = await prepareWith(key2);
+  check('AB-091: deploy.js upgrade refuses v2 without an announcement', p0.code !== 0 && /No upgrade is announced/.test(p0.out));
+  await send(owner, [[B2c(owner).functions.announce_upgrade, {}]]);
+  const p2 = await prepareWith(key2);
+  check('AB-091: deploy.js upgrade prepares over the live v2 code', p2.code === 0 && /Prepared \(NOT sent\)/.test(p2.out), p2.out.slice(-300));
+  ok = false; try { await uploadTx(key2.address, key2, owner, WASM, ABI, [owner, key2]); ok = true; } catch (e) { console.log('info: v2 upgrade error', String(e.message || e).slice(0, 140)); }
+  check('mainnet path: the live v2 code is upgraded in place to this build (owner pays, contract key signs)', ok);
+  const st2 = (await B2c(owner).functions.get_settings()).result || {};
+  check('mainnet path: settings survive the upgrade', st2.owner === owner.address && st2.fee_to === feeTo && st2.price_per_week === PRICE.toString(), st2);
+  const kept = ((await B2c(owner).functions.get_baskets({ value: sponsor.address })).result || {}).baskets || [];
+  check('mainnet path: saved Baskets survive the upgrade', kept.length === 1 && kept[0].basket.name === 'Kept' && kept[0].slot === 1, kept);
+  const waiting2 = ((await B2c(owner).functions.get_waiting({})).result || {}).requests || [];
+  check('mainnet path: the waiting sponsor request and its payment survive', waiting2.length === 1 && (await bal(PAY, key2.address)) === held2, waiting2);
+  check('mainnet path: v2 used the announcement up with the upload (window closed)', (await windowOf(B2c(owner))) === 0n);
+  await expectFail('mainnet path: no second upload without a new announcement', () => uploadTx(key2.address, key2, owner, WASM, ABI, [owner, key2]));
+  const s3 = await bal(PAY, sponsor.address);
+  await send(sponsor, [[B2c(sponsor).functions.withdraw_sponsor, { id: waiting2[0].id }]]);
+  check('mainnet path: after the upgrade the sponsor can still take the held payment back', (await bal(PAY, sponsor.address)) === s3 + 3n * PRICE);
+  const p3 = await prepareWith(key2);
+  check('AB-091: deploy.js upgrade says nothing to do once the new build runs', p3.code === 0 && /already runs this build/.test(p3.out));
 
   console.log(failures ? `BASKETS: ${failures} FAILED` : 'BASKETS: ALL PASS');
   process.exit(failures ? 1 : 0);
