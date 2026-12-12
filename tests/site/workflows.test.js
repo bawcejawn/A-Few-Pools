@@ -5,7 +5,8 @@ const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 const dir = path.join(__dirname, '..', '..', '.github', 'workflows');
-const files = fs.readdirSync(dir).filter(f => f.endsWith('.yml'));
+// GitHub Actions are OFF and no workflow file is kept (tests/site/no-host-ci.test.js); these rules stay for any that comes back
+const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter(f => f.endsWith('.yml')) : [];
 
 for (const f of files) {
   const s = fs.readFileSync(path.join(dir, f), 'utf8');

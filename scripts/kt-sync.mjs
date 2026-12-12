@@ -7,14 +7,16 @@
 //   node scripts/kt-sync.mjs --check <koinos-tools checkout>  fail if kt/tools/ is not exactly what the sync writes
 //
 // To move to a newer Koinos Tools commit: check it out, put its full commit id in kt/SOURCE, run the sync, run
-// `npm run check`, and review the diff. CI runs --check against a fresh clone at kt/SOURCE on every pull request.
+// `npm run check`, and review the diff. scripts/pr-check.mjs runs main's copy with --check --repo <PR> against a fresh clone at kt/SOURCE for every pull request.
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const KT_DIR = path.join(ROOT, 'kt');
+// --repo <dir>: check another checkout's kt/ with THIS copy of the script (scripts/pr-check.mjs runs main's copy
+// against a pull request, so the PR's own kt-sync.mjs never judges itself; audit AB-063/AB-066)
+let KT_DIR = path.join(ROOT, 'kt');
 const MARK = 'A Few Pools change';
 
 // What our pages import (js/escrow-page.js, js/escrow-evm.js, js/xchain-page.js, js/p2p-*.js). Everything these
@@ -251,6 +253,11 @@ export function differences(want, dir = KT_DIR, sha = '') {
 }
 
 function main(argv) {
+  const r = argv.indexOf('--repo');
+  if (r >= 0) {
+    if (!argv[r + 1] || argv[r + 1].startsWith('--')) throw new Error('--repo needs the path of an A Few Pools checkout.');
+    KT_DIR = path.join(path.resolve(argv[r + 1]), 'kt'); argv = argv.filter((_, i) => i !== r && i !== r + 1);
+  }
   const check = argv[0] === '--check';
   const kt = path.resolve(check ? argv[1] ?? '' : argv[0] ?? '');
   if (!kt || !fs.existsSync(path.join(kt, 'tools'))) throw new Error('Give the path of a Koinos Tools checkout.');

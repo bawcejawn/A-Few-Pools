@@ -56,11 +56,11 @@ test('the look-alike token check is in kt/ (the AB-063 safety gap)', () => {
   assert.match(fs.readFileSync(path.join(ROOT, 'kt/tools/token-list/src/token-list.js'), 'utf8'), /sameNameCheck/);
 });
 
-test('CI checks kt/ against a fresh Koinos Tools clone at kt/SOURCE', () => {
-  const ci = fs.readFileSync(path.join(ROOT, '.github/workflows/ci.yml'), 'utf8');
-  assert.match(ci, /remote add origin https:\/\/github\.com\/bawcejawn\/Koinos-Tools\.git/);
-  assert.match(ci, /merge-base --is-ancestor "\$sha" origin\/main/, 'a fork-only commit is refused');
-  assert.match(ci, /node scripts\/kt-sync\.mjs --check "\$RUNNER_TEMP\/kt"/);
+test('the merge gate checks kt/ against a fresh Koinos Tools clone at kt/SOURCE, with main\'s kt-sync.mjs', () => {
+  const g = fs.readFileSync(path.join(ROOT, 'scripts/pr-check.mjs'), 'utf8');
+  assert.match(g, /KT_REPO = 'https:\/\/gitlab\.com\/bawcejawn-group\/koinos-tools\.git'/);
+  assert.match(g, /\['-C', kt, 'merge-base', '--is-ancestor', sha, 'origin\/main'\]/, 'a fork-only commit is refused');
+  assert.match(g, /\[join\(main, 'scripts', 'kt-sync\.mjs'\), '--check', kt, '--repo', pr\]/, 'main\'s copy judges the pull request');
 });
 
 test('--check reports a changed file, a missing file and a file nobody listed (no network needed)', async () => {
@@ -86,4 +86,22 @@ test('a change whose text Koinos Tools now has twice is refused, and an import a
   const twice = `${changes[0].find}\n${changes[0].find}\n`;
   assert.throws(() => s.transform(file, twice, SHA), /found 2 times/);
   assert.throws(() => s.transform('tools/x/src/y.js', "export {\n  utils,\n} from 'koilib';\n", SHA), /can't rewrite/);
+});
+
+test('--check --repo <dir> judges <dir>/kt with this copy of the script; --repo needs a path', () => {
+  const os = require('os');
+  const { spawnSync, execFileSync } = require('child_process');
+  const kt = fs.mkdtempSync(path.join(os.tmpdir(), 'kt-src-'));
+  const g = (...a) => execFileSync('git', ['-C', kt, ...a], { encoding: 'utf8' }).trim();
+  g('init', '-q'); fs.mkdirSync(path.join(kt, 'tools')); fs.writeFileSync(path.join(kt, 'tools', 'x.js'), 'x\n');
+  g('add', '.'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'x');
+  const sha = g('rev-parse', 'HEAD');
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'kt-repo-'));
+  fs.mkdirSync(path.join(repo, 'kt')); fs.writeFileSync(path.join(repo, 'kt', 'SOURCE'), sha + '\n');
+  const script = path.join(ROOT, 'scripts', 'kt-sync.mjs');
+  const r = spawnSync(process.execPath, [script, '--check', kt, '--repo', repo], { encoding: 'utf8' });
+  assert.doesNotMatch(r.stderr, /kt\/SOURCE says/, 'it read <dir>/kt/SOURCE, not this repo\'s');
+  assert.notStrictEqual(r.status, 0, 'and judged <dir>/kt (which lacks the copied files)');
+  const n = spawnSync(process.execPath, [script, '--check', kt, '--repo'], { encoding: 'utf8' });
+  assert.match(n.stderr, /--repo needs the path/);
 });
