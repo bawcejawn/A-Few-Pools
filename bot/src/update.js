@@ -1,9 +1,10 @@
 // Verified bot update (AB-007, AB-022). Installs ONE specific commit of the repo, only if the downloaded zip's
-// SHA-256 matches the value you paste in AND GitLab confirms the commit is on the main branch (merged code only:
-// a commit from a fork or an unmerged merge request is refused). Never touches bot.key, config.json, any *.key file, data or backups.
-// The code moved from GitHub to GitLab on 2026-12-11 (gitlab.com/bawcejawn-group/a-few-pools). The project is named
-// by its numeric id, which stays the same even if the project is renamed or moved; a new project with the old name
-// gets a different id.
+// SHA-256 matches the value you paste in AND GitHub confirms the commit is on the main branch (merged code only:
+// a commit from a fork or an unmerged pull request is refused, even though GitHub serves it under this repo's name).
+// Never touches bot.key, config.json, any *.key file, data or backups.
+// The code was on GitHub from 2026-12-11 and came back to GitHub on 2026-12-12 (Carl). A version installed from GitHub
+// after its first merge there has a commit id GitHub doesn't know (the merges were re-written for GitHub): the first
+// update after the move needs --downgrade, and the floor check below still applies.
 //
 //   update-bot.bat <40-character commit id> <64-character sha256> [--downgrade]
 //
@@ -17,8 +18,8 @@ const crypto = require('crypto');
 const https = require('https');
 const { execFileSync } = require('child_process');
 
-const PROJECT_ID = 90174472; // gitlab.com/bawcejawn-group/a-few-pools
-const API = `https://gitlab.com/api/v4/projects/${PROJECT_ID}`;
+const REPO = 'bawcejawn/A-Few-Pools';
+const API = `https://api.github.com/repos/${REPO}`;
 const OUTSIDE = ['js/abi.js', 'js/loopcore.js', 'contracts/pool/build/pool-abi.json'];
 // never copied from the download, never overwritten, never deleted
 const KEEP = /(^|[\\/])(bot\.key|config\.json|[^\\/]*\.key|STOP|bot\.lock)$|(^|[\\/])(data|backups|node_modules)([\\/]|$)/i;
@@ -41,7 +42,7 @@ function download(url, redirects = 5, headers = {}) {
       if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && redirects > 0) {
         res.resume();
         const next = new URL(res.headers.location, url);
-        if (next.protocol !== 'https:' || next.hostname !== 'gitlab.com') return reject(new Error('refused redirect to ' + next.hostname));
+        if (next.protocol !== 'https:' || !/(^|\.)github(usercontent)?\.com$/.test(next.hostname)) return reject(new Error('refused redirect to ' + next.hostname));
         return resolve(download(next.href, redirects - 1, headers));
       }
       if (res.statusCode !== 200) { res.resume(); const e = new Error('download failed: HTTP ' + res.statusCode); e.status = res.statusCode; return reject(e); }
@@ -50,27 +51,17 @@ function download(url, redirects = 5, headers = {}) {
   });
 }
 
-// How <head> relates to <base> in the repo's history, in the words the checks below use (same as GitHub's compare):
-// "identical" (same commit), "ahead" (head is newer: base is in its history), "behind" (head is older: it is in
-// base's history), "diverged" (neither), "not found" (GitLab does not know one of them). base may be 'main'.
-// GitLab answers with the merge base of the two; only full 40-character ids are compared.
+// How <head> relates to <base> in the repo's history, GitHub's compare words: "identical" (same commit), "ahead"
+// (head is newer: base is in its history), "behind" (head is older), "diverged" (neither), "not found" (GitHub does
+// not know one of them). base may be 'main' (the branch, never a tag or another ref). Only full 40-character ids.
+const STATUSES = ['identical', 'ahead', 'behind', 'diverged'];
 async function compare(base, head, get = download) {
   if (!isCommit(head) || (base !== 'main' && !isCommit(base))) throw new Error('only full commit ids are compared');
-  const json = async url => {
-    try { return JSON.parse((await get(url, 5, { accept: 'application/json' })).toString('utf8')); }
-    catch (e) { if (e && (e.status === 404 || e.status === 400)) return null; throw e; } // 400: "Could not find ref"
-  };
-  let from = base;
-  if (base === 'main') {
-    const b = await json(`${API}/repository/branches/main`);
-    from = b && b.commit && b.commit.id;
-    if (!isCommit(from)) throw new Error('GitLab did not name the newest commit of main');
-  }
-  if (from === head) return 'identical';
-  const m = await json(`${API}/repository/merge_base?refs%5B%5D=${from}&refs%5B%5D=${head}`);
-  if (!m) return 'not found';
-  if (!isCommit(m.id)) throw new Error('GitLab gave no merge base');
-  return m.id === from ? 'ahead' : m.id === head ? 'behind' : 'diverged';
+  let j;
+  try { j = JSON.parse((await get(`${API}/compare/${base === 'main' ? 'refs/heads/main' : base}...${head}`, 5, { accept: 'application/vnd.github+json' })).toString('utf8')); }
+  catch (e) { if (e && e.status === 404) return 'not found'; throw e; }
+  if (!j || !STATUSES.includes(j.status)) throw new Error('GitHub gave no compare status');
+  return j.status;
 }
 
 // AB-022: compared with main, the commit must be "identical" (the tip of main) or "behind" (an older commit of
@@ -79,9 +70,9 @@ async function onMain(commit, get = download) {
   if (!isCommit(commit)) throw new Error('not a full commit id');
   let st;
   try { st = await compare('main', commit, get); }
-  catch (e) { throw new Error(`could not ask GitLab whether commit ${commit} is on main (${e.message}). Nothing was installed. Try again in a few minutes.`); }
+  catch (e) { throw new Error(`could not ask GitHub whether commit ${commit} is on main (${e.message}). Nothing was installed. Try again in a few minutes.`); }
   if (st === 'identical' || st === 'behind') return st;
-  throw new Error(`REFUSED: commit ${commit} is not on the main branch (GitLab says "${st}"). Only merged code is installed. Nothing was installed.`);
+  throw new Error(`REFUSED: commit ${commit} is not on the main branch (GitHub says "${st}"). Only merged code is installed. Nothing was installed.`);
 }
 
 // AB-022 follow-up: never install code OLDER than what is installed now (an old commit could bring back an
@@ -91,9 +82,10 @@ async function notOlder(installed, commit, get = download) {
   if (!isCommit(installed) || installed === commit) return 'first';
   let st;
   try { st = await compare(installed, commit, get); }
-  catch (e) { throw new Error(`could not ask GitLab whether commit ${commit} is newer than the installed ${installed} (${e.message}). Nothing was installed. Try again in a few minutes.`); }
+  catch (e) { throw new Error(`could not ask GitHub whether commit ${commit} is newer than the installed ${installed} (${e.message}). Nothing was installed. Try again in a few minutes.`); }
   if (st === 'ahead' || st === 'identical') return st;
-  throw new Error(`REFUSED: commit ${commit} is older than the installed ${installed} (GitLab says "${st}"). Going back to older code is refused unless you add --downgrade at the end. Nothing was installed.`);
+  if (st === 'not found' || st === 'diverged') throw new Error(`REFUSED: the installed ${installed} is not in the history of ${commit} on GitHub (GitHub says "${st}"; a version installed from GitLab has a different history). If ${commit} is the version you mean to install, add --downgrade at the end; the oldest-allowed check still runs. Nothing was installed.`);
+  throw new Error(`REFUSED: commit ${commit} is older than the installed ${installed} (GitHub says "${st}"). Going back to older code is refused unless you add --downgrade at the end. Nothing was installed.`);
 }
 
 // AB-079: the oldest version this updater will ever install, even with --downgrade or with no installed.json
@@ -107,12 +99,12 @@ async function checkVersion(installed, commit, downgrade, get = download) {
   const say = [];
   if (!isCommit(installed)) say.push('No record of the installed version (data/installed.json missing or unreadable), so checking it is not older than the oldest version this updater allows.');
   if (downgrade) say.push('--downgrade given: not checking that this is newer than what is installed.');
-  else if (isCommit(installed) && await notOlder(installed, commit, get) === 'ahead') say.push('GitLab confirms it is newer than the installed version.');
+  else if (isCommit(installed) && await notOlder(installed, commit, get) === 'ahead') say.push('GitHub confirms it is newer than the installed version.');
   if (commit !== FLOOR_COMMIT) {
     let st;
     try { st = await compare(FLOOR_COMMIT, commit, get); }
-    catch (e) { throw new Error(`could not ask GitLab whether commit ${commit} is newer than the oldest allowed version (${e.message}). Nothing was installed. Try again in a few minutes.`); }
-    if (!(st === 'ahead' || st === 'identical')) throw new Error(`REFUSED: commit ${commit} is older than ${FLOOR_COMMIT}, the oldest version this updater installs (GitLab says "${st}"). --downgrade can't go below it. Nothing was installed.`);
+    catch (e) { throw new Error(`could not ask GitHub whether commit ${commit} is newer than the oldest allowed version (${e.message}). Nothing was installed. Try again in a few minutes.`); }
+    if (!(st === 'ahead' || st === 'identical')) throw new Error(`REFUSED: commit ${commit} is older than ${FLOOR_COMMIT}, the oldest version this updater installs (GitHub says "${st}"). --downgrade can't go below it. Nothing was installed.`);
   }
   return say;
 }
@@ -179,11 +171,11 @@ async function main(argv) {
   if (pid) { console.log(`The bot is running (PID ${pid}). Stop it first (stop-bot.bat, then close its window). Nothing was changed.`); process.exitCode = 1; return; }
 
   console.log(`Downloading commit ${commit} ...`);
-  const zip = await download(`${API}/repository/archive.zip?sha=${commit}`);
+  const zip = await download(`https://codeload.github.com/${REPO}/zip/${commit}`);
   const got = verify(zip, expected);
   console.log(`SHA-256 matches: ${got}`);
   const where = await onMain(commit);
-  console.log(`GitLab confirms the commit is on main (${where === 'identical' ? 'the newest commit' : 'an earlier commit'}).`);
+  console.log(`GitHub confirms the commit is on main (${where === 'identical' ? 'the newest commit' : 'an earlier commit'}).`);
 
   let installed = null, prevFiles = [];
   try { const j = JSON.parse(fs.readFileSync(path.join(botDir, 'data', 'installed.json'), 'utf8')); installed = j.commit; prevFiles = j.files || []; } catch (e) {}
@@ -218,4 +210,4 @@ async function main(argv) {
 }
 
 if (require.main === module) main(process.argv.slice(2)).catch(e => { console.log('Update failed: ' + e.message); process.exitCode = 1; });
-module.exports = { npmCiCommand, verify, plan, checkVersion, staleFiles, FLOOR_COMMIT, isCommit, isSha256, sha256, onMain, notOlder, compare, PROJECT_ID, API, KEEP, OUTSIDE };
+module.exports = { npmCiCommand, verify, plan, checkVersion, staleFiles, FLOOR_COMMIT, isCommit, isSha256, sha256, onMain, notOlder, compare, REPO, API, KEEP, OUTSIDE };
