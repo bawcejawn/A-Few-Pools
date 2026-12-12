@@ -33,6 +33,8 @@
 //   AB-052 (rest): accept_owner also points fee_to at the new owner, so sponsor payments never keep going to a
 //           wallet chosen by the old owner; the new owner can set another fee_to afterwards.
 //   The price sums in request_sponsor are checked (the pool's AB-064 rule: no plain u64 sum in a money path).
+// - Audit 2026-12-11: AB-090: request_sponsor and withdraw_sponsor must be called directly (or by the sponsor's own
+//   smart wallet), never from another contract inside a transaction the sponsor signed.
 
 import { System, Storage, Protobuf, authority, Arrays, StringBytes, Crypto, value } from "@koinos/sdk-as";
 import { baskets } from "./proto/baskets";
@@ -188,6 +190,13 @@ export class Baskets {
   _requireDirect(): void {
     const c = System.getCaller();
     if (c.caller.length > 0) fail("owner actions must be called directly, not from another contract");
+  }
+
+  // AB-090: a sponsor action must come from the signed transaction itself, or from the sponsor's own smart wallet;
+  // never from another contract running inside a transaction the sponsor signed (Share lock v2's AB-065 rule)
+  _requireDirectFor(account: Uint8Array): void {
+    const caller = System.getCaller().caller;
+    if (caller.length != 0 && !Arrays.equal(caller, account)) fail("call this directly from your wallet, not through another contract");
   }
 
   _requireOwner(): baskets.settings {
@@ -507,6 +516,7 @@ export class Baskets {
     const fee = s.request_fee;
     // the first test can't trigger under _checkLimits: defence in depth
     if (pay > u64.MAX_VALUE - fee || pay + fee > args.max_pay) fail("the price is higher than you agreed to");
+    this._requireDirectFor(sponsor); // AB-090
     this._requireAuthority(sponsor);
     const w = this.waiting.get()!;
     if (w.ids.length >= MAX_WAITING) fail("too many requests are waiting; try again later");
@@ -571,6 +581,7 @@ export class Baskets {
   withdraw_sponsor(args: baskets.id_arguments): baskets.empty_object {
     const s = this._settings();
     const r = this._request(args.id);
+    this._requireDirectFor(r.sponsor!); // AB-090
     this._requireAuthority(r.sponsor!);
     this._refund(s, args.id, WITHDRAWN);
     return new baskets.empty_object();
