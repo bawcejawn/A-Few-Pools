@@ -199,23 +199,28 @@ async function main() {
 
   const key1 = await liveAt('baskets-v1.wasm', 'baskets-v1-abi.json', 'a-few-pools-baskets-v1-');
   const p1 = await prepareWith(key1);
-  check('AB-091: deploy.js upgrade refuses live code that is not Baskets v2', p1.code !== 0 && /is not Baskets v2/.test(p1.out) && /Nothing was prepared/.test(p1.out), p1.out.slice(-300));
+  // (this local chain, koinos-chain v1.0.2, cannot show code fingerprints: deploy.js then refuses too, fail-closed; on a
+  // mainnet node it names the wrong code. The mainnet answer format is checked in tests/site/baskets-upgrade-from.test.js)
+  const NOFP = /does not show the live code fingerprint/;
+  check('AB-091: deploy.js upgrade refuses live code that is not Baskets v2 (or that it can not identify)', p1.code !== 0 && (/is not Baskets v2/.test(p1.out) || NOFP.test(p1.out)) && /Nothing was prepared/.test(p1.out), p1.out.slice(-300));
 
   const key2 = await liveAt('baskets-v2.wasm', 'baskets-v2-abi.json', 'a-few-pools-baskets-v2-');
   const B2c = s => new Contract({ id: key2.address, abi: ABI, provider, signer: s });
   await send(sponsor, [[B2c(sponsor).functions.save_basket, { owner: sponsor.address, slot: 1, basket: mix('Kept', A, B2) }]]);
-  const pay2 = (PRICE * 3n + FEE).toString();
+  const pay2 = (PRICE * 4n + FEE).toString();
   await send(sponsor, [
     [tok(PAY, sponsor).functions.approve, { owner: sponsor.address, spender: key2.address, value: pay2 }],
-    [B2c(sponsor).functions.request_sponsor, { sponsor: sponsor.address, basket: mix('Held', A, B2), weeks: 3, max_pay: pay2 }],
+    [B2c(sponsor).functions.request_sponsor, { sponsor: sponsor.address, basket: mix('Held', A, B2), weeks: 4, max_pay: pay2 }],
   ]);
   const held2 = await bal(PAY, key2.address);
-  check('mainnet path: v2 holds the sponsor payment before the upgrade', held2 === 3n * PRICE, { held2 });
+  check('mainnet path: v2 holds the sponsor payment before the upgrade', held2 === 4n * PRICE, { held2 });
   const p0 = await prepareWith(key2);
-  check('AB-091: deploy.js upgrade refuses v2 without an announcement', p0.code !== 0 && /No upgrade is announced/.test(p0.out));
+  const fp = !NOFP.test(p0.out);
+  check('AB-091: deploy.js upgrade refuses v2 without an announcement (or, on a node without fingerprints, refuses outright)', p0.code !== 0 && (fp ? /No upgrade is announced/.test(p0.out) : true), p0.out.slice(-200));
   await send(owner, [[B2c(owner).functions.announce_upgrade, {}]]);
   const p2 = await prepareWith(key2);
-  check('AB-091: deploy.js upgrade prepares over the live v2 code', p2.code === 0 && /Prepared \(NOT sent\)/.test(p2.out), p2.out.slice(-300));
+  if (fp) check('AB-091: deploy.js upgrade prepares over the live v2 code', p2.code === 0 && /Prepared \(NOT sent\)/.test(p2.out), p2.out.slice(-300));
+  else check('info: this node cannot show code fingerprints, so deploy.js refuses to prepare (fail-closed); the upload below is built by the test', p2.code !== 0 && NOFP.test(p2.out));
   ok = false; try { await uploadTx(key2.address, key2, owner, WASM, ABI, [owner, key2]); ok = true; } catch (e) { console.log('info: v2 upgrade error', String(e.message || e).slice(0, 140)); }
   check('mainnet path: the live v2 code is upgraded in place to this build (owner pays, contract key signs)', ok);
   const st2 = (await B2c(owner).functions.get_settings()).result || {};
@@ -228,9 +233,9 @@ async function main() {
   await expectFail('mainnet path: no second upload without a new announcement', () => uploadTx(key2.address, key2, owner, WASM, ABI, [owner, key2]));
   const s3 = await bal(PAY, sponsor.address);
   await send(sponsor, [[B2c(sponsor).functions.withdraw_sponsor, { id: waiting2[0].id }]]);
-  check('mainnet path: after the upgrade the sponsor can still take the held payment back', (await bal(PAY, sponsor.address)) === s3 + 3n * PRICE);
+  check('mainnet path: after the upgrade the sponsor can still take the held payment back', (await bal(PAY, sponsor.address)) === s3 + 4n * PRICE);
   const p3 = await prepareWith(key2);
-  check('AB-091: deploy.js upgrade says nothing to do once the new build runs', p3.code === 0 && /already runs this build/.test(p3.out));
+  check('AB-091: deploy.js upgrade prepares nothing once the new build runs', fp ? p3.code === 0 && /already runs this build/.test(p3.out) : p3.code !== 0 && NOFP.test(p3.out));
 
   console.log(failures ? `BASKETS: ${failures} FAILED` : 'BASKETS: ALL PASS');
   process.exit(failures ? 1 : 0);

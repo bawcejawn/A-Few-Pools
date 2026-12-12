@@ -42,11 +42,12 @@ test('the Owner page refuses to send a Baskets upgrade unless the live code is B
   const f = js.slice(js.indexOf('async function doSendPrepared('), js.indexOf('kondor.getSigner(W.address).signTransaction', js.indexOf('async function doSendPrepared(')));
   assert.match(f, /if \(tgt\.from\) \{ const bad = await tgt\.from\(\); if \(bad\) throw new Error\('Not sent\. ' \+ bad\); \}/);
   assert.ok(f.indexOf('tgt.from') < f.indexOf('await review('), 'before the review and the Kondor popup');
-  // the fingerprint reader: the node's multihash (base64url, 0x1220 prefix) becomes the plain sha256 hex
+  // the fingerprint reader: the node's multihash ('0x1220' + sha256 hex, koilib invokeGetContractMetadata) becomes the plain hex
   const src = js.match(/const liveCodeSha = (async id => \{[\s\S]*?\n  \});/)[1];
   const hex = '8931872a83f63bb9f8cef0e4562adbce85bc35357a1d733b861b5b6945edeb6a';
-  const b64 = Buffer.from('1220' + hex, 'hex').toString('base64url');
-  const provider = { call: async () => ({ meta: { hash: b64 } }) };
-  const liveCodeSha = new Function('provider', 'atob', `return ${src};`)(provider, globalThis.atob);
+  const provider = { invokeGetContractMetadata: async () => ({ value: { hash: '0x1220' + hex, authorizes_upload_contract: true } }) };
+  const liveCodeSha = new Function('provider', `return ${src};`)(provider);
   assert.strictEqual(await liveCodeSha('x'), hex);
+  const none = new Function('provider', `return ${src};`)({ invokeGetContractMetadata: async () => ({}) });
+  assert.strictEqual(await none('x'), '', 'no answer: empty, which the page refuses');
 });

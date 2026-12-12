@@ -572,10 +572,10 @@
     owner: async () => OWNER, announce: 'Announce upgrade' });
   // AB-091: a Baskets upgrade replaces only the live Baskets v2 code (the code the upgrade was rehearsed from), as in deploy.js
   const BASKETS_UPGRADE_FROM = '8931872a83f63bb9f8cef0e4562adbce85bc35357a1d733b861b5b6945edeb6a';
+  // the koilib system read (get_contract_metadata) answers '0x1220<sha256>' on mainnet nodes (contract_meta_store has the ABI only)
   const liveCodeSha = async id => {
-    const m = ((await provider.call('contract_meta_store.get_contract_meta', { contract_id: id })) || {}).meta || {};
-    const h = m.hash ? String(m.hash) : '';
-    return (!h ? '' : /^0x/i.test(h) ? h.slice(2) : Array.from(atob(h.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0).toString(16).padStart(2, '0')).join('')).toLowerCase().replace(/^1220/, '');
+    const r = await provider.invokeGetContractMetadata(id);
+    return String((r && r.value && r.value.hash) || '').replace(/^0x/i, '').toLowerCase().replace(/^1220/, '');
   };
   const BASKETS_TARGET = () => ({ contract: CFG.baskets, kinds: ['baskets-upgrade'], wasm: BASKETS_WASM_SHA256, name: 'Baskets', abi: JSON.stringify(window.BASKETS_ABI),
     from: async () => { let live = ''; try { live = await liveCodeSha(CFG.baskets); } catch (e) {} return live === BASKETS_UPGRADE_FROM ? null : live ? `The live Baskets code (${live.slice(0, 16)}...) is not Baskets v2, the only code this upgrade was rehearsed from. Send Claude a screenshot.` : 'Could not read the live Baskets code fingerprint from the node. Try again in a minute.'; },
