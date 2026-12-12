@@ -192,7 +192,7 @@ describe("v4 transfer_shares", () => {
 
   it("v4-move-h: refused inside another pool call (reentrancy lock), and the lock is released after a move", () => {
     const p = setup();
-    p.lock.put(new pool.uint64(1));
+    p.lock.put(new pool.uint64(p._lockToken())); // a pool call in this same block holds the flag (AB-094)
     MockVM.commitTransaction();
     expect(() => { const p2 = new Pool(); authorize(USER); p2.transfer_shares(move(USER, NEW_WALLET, 1)); }).toThrow("locked");
     p.lock.put(new pool.uint64(0));

@@ -102,6 +102,15 @@ async function main() {
   check('initialize named the pool contract', ((await L(owner).functions.get_settings()).result || {}).pool === D.pool);
   await expectFail('initialize cannot run a second time', () => send(bob, [[L(bob).functions.initialize, { pool: bob.address }]]));
 
+  // pool v5 (AB-065): the pool lets only the Share lock its owner named move shares inside an LP's transaction (to itself)
+  const v = BigInt(((await P(owner).functions.get_version()).result || {}).value || 0);
+  if (v >= 5n) {
+    await expectFail('pool v5: before the pool names it, the lock contract cannot move shares', () => send(owner, [[L(owner).functions.lock, { from: owner.address, token_a: A, token_b: B, shares: '1', unlock_ms: String((await headMs()) + 60000) }]]));
+    await expectFail('pool v5: only the pool owner names the Share lock', () => send(bob, [[P(bob).functions.set_share_lock, { value: key.address }]]), REFUSED);
+    await send(owner, [[P(owner).functions.set_share_lock, { value: key.address }]]);
+    check('pool v5 names this Share lock', ((await P(owner).functions.get_share_lock()).result || {}).value === key.address);
+  }
+
   // lock: the owner's shares of KOIN/tUSDT
   const have = await sharesOf(owner.address);
   check('the owner has shares to lock', have > 1000n, String(have));

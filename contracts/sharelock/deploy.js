@@ -185,7 +185,7 @@ async function confirm(file, rpc) {
     [pool === f.pool, 'it holds shares of the pool contract ' + f.pool],
   ];
   for (const [ok, what] of lines) console.log(`${ok === true ? 'ok  ' : ok === null ? '??  ' : 'FAIL'}  ${what}`);
-  if (lines.every(([ok]) => ok === true)) console.log(`\nCONFIRMED  the liquidity lock contract is live at ${f.contract}. Send Claude this address. The key is not needed again: keep it offline.`);
+  if (lines.every(([ok]) => ok === true)) console.log(`\nCONFIRMED  the liquidity lock contract is live at ${f.contract}. Send Claude this address. The key is not needed again: keep it offline.\nNext (pool v5 or later): the pool owner names this lock in the pool (set_share_lock with this address; Claude gives you that step), or every lock is refused by the pool (AB-065).`);
   else if (lines.every(([ok]) => ok !== false)) { console.log('\nINCONCLUSIVE  this node cannot show the code. Run confirm again with https://api.koinos.io'); process.exitCode = 2; }
   else { console.log('\nNOT CONFIRMED  see the lines above. Send Claude this output.'); process.exitCode = 1; }
 }
