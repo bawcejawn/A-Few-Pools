@@ -2,9 +2,10 @@
 // SHA-256 matches the value you paste in AND GitHub confirms the commit is on the main branch (merged code only:
 // a commit from a fork or an unmerged pull request is refused, even though GitHub serves it under this repo's name).
 // Never touches bot.key, config.json, any *.key file, data or backups.
-// The code was on GitHub from 2026-12-11 and came back to GitHub on 2026-12-12 (Carl). A version installed from GitHub
-// after its first merge there has a commit id GitHub doesn't know (the merges were re-written for GitHub): the first
-// update after the move needs --downgrade, and the floor check below still applies.
+// The code was on GitLab from 2026-12-11 and came back to GitHub on 2026-12-12 (Carl). A version installed from GitLab
+// after its first merge there has a commit id outside GitHub main's history (those merges were re-written for GitHub):
+// the first update after the move needs --downgrade once, and the floor check below still applies.
+// It contacts GitHub ONLY when Carl runs update-bot.bat by hand: the bot never runs this file, and nothing polls.
 //
 //   update-bot.bat <40-character commit id> <64-character sha256> [--downgrade]
 //
@@ -42,7 +43,7 @@ function download(url, redirects = 5, headers = {}) {
       if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && redirects > 0) {
         res.resume();
         const next = new URL(res.headers.location, url);
-        if (next.protocol !== 'https:' || !/(^|\.)github(usercontent)?\.com$/.test(next.hostname)) return reject(new Error('refused redirect to ' + next.hostname));
+        if (next.protocol !== 'https:' || !['codeload.github.com', 'api.github.com'].includes(next.hostname)) return reject(new Error('refused redirect to ' + next.hostname));
         return resolve(download(next.href, redirects - 1, headers));
       }
       if (res.statusCode !== 200) { res.resume(); const e = new Error('download failed: HTTP ' + res.statusCode); e.status = res.statusCode; return reject(e); }
@@ -84,7 +85,7 @@ async function notOlder(installed, commit, get = download) {
   try { st = await compare(installed, commit, get); }
   catch (e) { throw new Error(`could not ask GitHub whether commit ${commit} is newer than the installed ${installed} (${e.message}). Nothing was installed. Try again in a few minutes.`); }
   if (st === 'ahead' || st === 'identical') return st;
-  if (st === 'not found' || st === 'diverged') throw new Error(`REFUSED: the installed ${installed} is not in the history of ${commit} on GitHub (GitHub says "${st}"; a version installed from GitLab has a different history). If ${commit} is the version you mean to install, add --downgrade at the end; the oldest-allowed check still runs. Nothing was installed.`);
+  if (st === 'not found' || st === 'diverged') throw new Error(`REFUSED: the installed ${installed} is not in the history of ${commit} on GitHub (GitHub says "${st}"; a version installed from GitLab has a different history). Only for the first update after the move back to GitHub (12-12), and only if ${commit} is the version you mean to install, add --downgrade at the end; the oldest-allowed check still runs. Nothing was installed.`);
   throw new Error(`REFUSED: commit ${commit} is older than the installed ${installed} (GitHub says "${st}"). Going back to older code is refused unless you add --downgrade at the end. Nothing was installed.`);
 }
 

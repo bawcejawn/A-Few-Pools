@@ -128,3 +128,22 @@ test('main(): a missing or damaged installed.json is said out loud; an unknown t
   assert.match(r.stdout, /Usage: update-bot\.bat/);
   assert.ok(!/GET/.test(r.log), 'nothing downloaded');
 });
+
+test('a redirect anywhere but codeload.github.com or api.github.com is refused (the zip and the compare answer)', async () => {
+  const https = require('https');
+  const { EventEmitter } = require('events');
+  const real = https.get;
+  const seen = [];
+  https.get = (url, opts, cb) => {
+    seen.push(String(url));
+    const res = new EventEmitter(); res.resume = () => {};
+    res.statusCode = 302; res.headers = { location: /gist/.test(url) ? 'https://api.github.com/x' : 'https://gist.githubusercontent.com/evil/compare.json' };
+    setImmediate(() => cb(res)); return new EventEmitter();
+  };
+  try {
+    delete require.cache[require.resolve('../src/update')];
+    const u = require('../src/update');
+    await assert.rejects(u.onMain(C), /refused redirect to gist\.githubusercontent\.com/);
+    assert.deepStrictEqual(seen, [`${CMP}/refs/heads/main...${C}`], 'the redirect target was never contacted');
+  } finally { https.get = real; delete require.cache[require.resolve('../src/update')]; }
+});
