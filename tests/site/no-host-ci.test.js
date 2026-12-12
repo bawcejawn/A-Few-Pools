@@ -32,8 +32,13 @@ test('the gate runs the Ethereum golden tests, the site and bot tests, the finge
 test('with --chain the gate runs the local-chain tests, the in-place upgrade test included', async () => {
   const g = await gate();
   const names = g.steps(ROOT, ROOT, { chain: true }).map(([n]) => n);
-  for (const s of ['npm test', 'upgrade.js', 'baskets.js', 'sharelock.js', 'testnet-rehearsal.js']) assert.ok(names.includes(`Local chain: ${s}`), s);
+  for (const s of ['npm test', 'upgrade.js', 'baskets.js', 'sharelock.js', 'testnet-rehearsal.js', 'guard.js', 'exit.js', 'handover.js', 'mainnet-runbook.js', 'stress.js']) assert.ok(names.includes(`Local chain: ${s}`), s);
   for (const [script] of g.CHAIN_STEPS) if (script !== 'integration') assert.ok(fs.existsSync(path.join(ROOT, 'integration', script)), script);
+  const listed = g.CHAIN_STEPS.map(([s]) => s);
+  const all = fs.readdirSync(path.join(ROOT, 'integration')).filter((f) => f.endsWith('.js') && !['run.js', 'owner-sends.js'].includes(f));
+  assert.deepStrictEqual(all.filter((f) => !listed.includes(f)), [], 'every local-chain test runs (the Bot Guard attack test included)');
+  assert.ok(names.includes('Local chain setup (Docker, RabbitMQ 3.13)'));
+  assert.deepStrictEqual(g.CHAIN_STEPS.find(([s]) => s === 'stress.js')[2], { STRESS_SEED: '1', STRESS_STEPS: '160' });
 });
 
 test('vendor hash check works without sha256sum (Windows)', async () => {

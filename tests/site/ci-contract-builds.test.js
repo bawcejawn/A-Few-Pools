@@ -41,8 +41,11 @@ test('AB-066: the fingerprints are compared before any of the pull request\'s ow
 
 test('AB-066: the gate is main\'s copy, run from a clean, up-to-date main, and never the pull request\'s scripts', () => {
   const code = GATE.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
-  assert.match(code, /if \(head !== want \|\| dirty\) \{/, 'refuses to run from anything but GitHub main');
-  assert.match(code, /'worktree', 'add', '-q', '--detach', dir, sha/, 'the pull request is checked out apart from main');
+  assert.match(code, /const problem = gateProblem\(head, want, git\(\['status', '--porcelain', '--untracked-files=no'\]\)\.out\.trim\(\)\);\n\s+if \(problem\) \{ console\.error\(problem\); process\.exit\(1\); \}/, 'refuses to run from anything but GitHub main');
+  assert.match(code, /\['clone', '-q', '--no-local', '--no-checkout', MAIN, dir\]/, 'the pull request goes into a throwaway clone with its own .git');
+  assert.match(code, /'\+refs\/heads\/main:refs\/pr-check\/main'/, 'private refs, not FETCH_HEAD');
+  assert.doesNotMatch(code, /FETCH_HEAD|'worktree'/);
+  assert.match(code, /const npmTest = \(dir\) => \(\) => \{\n\s+const i = run\('npm', \['ci', '--ignore-scripts', '--no-audit'\]/, 'no install scripts');
   assert.doesNotMatch(code, /join\(pr, 'scripts', '(check-contract-builds|kt-sync|pr-check)/, 'never the pull request\'s checker');
   assert.doesNotMatch(code, /\|\|\s*true|continue-on-error/, 'no way to soften a step');
   assert.ok(!fs.existsSync(path.join(ROOT, '.github', 'workflows')) && !fs.existsSync(path.join(ROOT, '.gitlab-ci.yml')),
@@ -68,4 +71,33 @@ test('AB-066: the script uses main\'s toolchain, compares the ABI too, knows eve
     fs.mkdirSync(path.join(tmp, 'contracts', 'pool', 'build'), { recursive: true });
     assert.deepStrictEqual(m.unknownBuilds(tmp), ['evil']);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test('the gate\'s verdict: one failed step, or no steps at all, is exit 1; main must be GitHub main, unchanged', async () => {
+  const g = await import(pathToFileURL(path.join(ROOT, 'scripts', 'pr-check.mjs')).href);
+  const sha = 'a'.repeat(40);
+  assert.deepStrictEqual(g.verdict([{ ok: true }, { ok: true }], sha, false).code, 0);
+  assert.match(g.verdict([{ ok: true }, { ok: true }], sha, false).line, /^PR-CHECK: PASS  a{40} \(local chain not run\)  merge only if the PR head is still this commit$/);
+  const bad = g.verdict([{ ok: true }, { ok: false }], sha, true);
+  assert.strictEqual(bad.code, 1); assert.match(bad.line, /^PR-CHECK: FAIL \(1\)/);
+  assert.strictEqual(g.verdict([], sha, false).code, 1, 'no steps is never a pass');
+  assert.strictEqual(g.gateProblem(sha, sha, ''), null);
+  assert.match(g.gateProblem('b'.repeat(40), sha, ''), /clean, up-to-date main/);
+  assert.match(g.gateProblem(sha, sha, ' M scripts/kt-sync.mjs'), /with changes/);
+  assert.match(g.gateProblem(sha, '', ''), /Could not read main/);
+});
+
+test('a pull request can\'t skip a contract suite or an audit by deleting it: main\'s folders count too', async () => {
+  const g = await import(pathToFileURL(path.join(ROOT, 'scripts', 'pr-check.mjs')).href);
+  const os = require('os');
+  const pr = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-pr-'));
+  fs.mkdirSync(path.join(pr, 'contracts'), { recursive: true });
+  fs.mkdirSync(path.join(pr, 'tests', 'site'), { recursive: true });
+  const st = g.steps(pr, ROOT);
+  const pool = st.find(([n]) => n === 'Contract specs (contracts/pool)');
+  assert.ok(pool, 'main\'s pool suite is still a step');
+  assert.deepStrictEqual(pool[1](), { ok: false, note: 'the pull request removed this contract\'s specs' });
+  const audit = st.find(([n]) => n.startsWith('Dependency audit'))[1]();
+  assert.strictEqual(audit.ok, false);
+  assert.match(audit.note, /bot: the pull request removed its lockfile/);
 });

@@ -12,7 +12,10 @@
 // difference fails), the kt/ check (main's kt-sync.mjs) and a dependency audit of every lockfile; then the pull
 // request's tests: site, bot, every contract's own spec suite, the Ethereum golden tests (and with --chain the local
 // chain). The pull request's own copies of the checkers never judge the pull request. Its TESTS do run its code with
-// your permissions, as CI did on GitHub's machines: read the pull request first, or let Claude run this in the cloud.
+// the permissions of whoever runs it, as CI did on GitHub's machines. So the DEFAULT is Claude running it in the cloud
+// (a throwaway machine) and pasting the result into the pull request; on Carl's PC only after reading the pull request.
+// main's kt-sync.mjs (its file list and marked changes) judges kt/: a pull request that must change that list fails
+// here until the list change is merged first, on its own.
 // Exit 0 only when every step passes. Zero dependencies; Windows and Linux.
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -28,11 +31,17 @@ export const KT_REPO = 'https://gitlab.com/bawcejawn-group/koinos-tools.git';
 export const AUDIT_DIRS = (root) => ['bot', ...contractDirs(root, false), 'tests/eth', 'integration', 'workers/alerts']
   .filter((d) => existsSync(join(root, d, 'package-lock.json')));
 // the local-chain tests (integration/), in the order the old CI ran them; each leaves the chain up for the next
+// [script, folder to install first, extra env]. Every integration/*.js except run.js (the npm test entry) and
+// owner-sends.js (a helper) is here; tests/site/no-host-ci.test.js fails when a new one is not.
 export const CHAIN_STEPS = Object.freeze([
-  ['integration', ['test']], ['page.js'], ['upgrade.js'], ['baskets.js', 'contracts/baskets'], ['votes.js', 'contracts/votes'],
+  ['integration', null], ['page.js'], ['upgrade.js'], ['baskets.js', 'contracts/baskets'], ['votes.js', 'contracts/votes'],
   ['sharelock.js', 'contracts/sharelock'], ['offers.js', 'contracts/offers'], ['testnet-rehearsal.js', 'contracts/pool'],
+  ['mainnet-runbook.js'], ['exit.js'], ['handover.js'], ['stress.js', null, { STRESS_SEED: '1', STRESS_STEPS: '160' }],
+  ['guard.js', 'bot'],
 ]);
 
+/** Folders found in main and in the pull request together: a pull request can't skip a suite by deleting it. */
+export const union = (a, b) => [...new Set([...a, ...b])].sort();
 /** contracts/<c> folders with a lockfile; with specs=true only those that have an as-pect spec folder. */
 export function contractDirs(root, specs = true) {
   const base = join(root, 'contracts');
@@ -73,6 +82,8 @@ export function vendorProblems(root) {
 /** The steps, in order. Each returns { ok, note }. `pr` is the pull request checkout, `main` the gate checkout. */
 export function steps(pr, main, { chain = false, ktDir = null } = {}) {
   const list = [];
+  const specDirs = union(contractDirs(main), contractDirs(pr));
+  const auditDirs = union(AUDIT_DIRS(main), AUDIT_DIRS(pr));
   const add = (name, fn) => list.push([name, fn]);
   const npmTest = (dir) => () => {
     const i = run('npm', ['ci', '--ignore-scripts', '--no-audit'], join(pr, dir));
@@ -106,7 +117,8 @@ export function steps(pr, main, { chain = false, ktDir = null } = {}) {
   });
   add('Dependency audit, every lockfile (npm audit, high and critical)', () => {
     const bad = []; const notes = [];
-    for (const d of AUDIT_DIRS(pr)) {
+    for (const d of auditDirs) {
+      if (!existsSync(join(pr, d, 'package-lock.json'))) { bad.push(`${d}: the pull request removed its lockfile`); continue; }
       // what the bot and the contracts ship must be clean; dev-only tools are reported, not blocking
       const prod = run('npm', ['audit', '--omit=dev', '--audit-level=high'], join(pr, d));
       if (!prod.ok) bad.push(`${d}: ${tail(prod.out, 3)}`);
@@ -121,10 +133,17 @@ export function steps(pr, main, { chain = false, ktDir = null } = {}) {
     return { ok: t.ok, note: (/# pass \d+/.exec(t.out) || [''])[0] + ' ' + (/# fail \d+/.exec(t.out) || [''])[0] + (t.ok ? '' : `\n${tail(t.out, 30)}`) };
   });
   add('Bot tests (bot/)', npmTest('bot'));
-  for (const c of contractDirs(pr)) add(`Contract specs (${c})`, npmTest(c));
+  for (const c of specDirs) add(`Contract specs (${c})`, () => existsSync(join(pr, c, 'assembly', '__tests__')) ? npmTest(c)() : { ok: false, note: 'the pull request removed this contract\'s specs' });
   add('Ethereum golden tests (tests/eth)', npmTest('tests/eth'));
   if (chain) {
-    for (const [script, needs] of CHAIN_STEPS) {
+    add('Local chain setup (Docker, RabbitMQ 3.13)', () => {
+      // never on Carl's PC: retagging rabbitmq:alpine there could touch his own Koinos node containers
+      if (process.platform !== 'linux' || !process.env.AFP_CHAIN_OK) return { ok: false, note: 'only in a throwaway Linux machine (the cloud): set AFP_CHAIN_OK=1 there' };
+      const c = run('docker', ['compose', 'version'], pr); if (!c.ok) return { ok: false, note: tail(c.out) };
+      const r = run('docker', ['pull', '-q', 'rabbitmq:3.13-alpine'], pr); if (!r.ok) return { ok: false, note: tail(r.out) };
+      const g = run('docker', ['tag', 'rabbitmq:3.13-alpine', 'rabbitmq:alpine'], pr); return { ok: g.ok, note: g.ok ? '' : tail(g.out) };
+    });
+    for (const [script, needs, env = {}] of CHAIN_STEPS) {
       add(`Local chain: ${script === 'integration' ? 'npm test' : script}`, () => {
         if (script === 'integration') {
           const i = run('npm', ['ci', '--no-audit'], join(pr, 'integration'));
@@ -133,12 +152,24 @@ export function steps(pr, main, { chain = false, ktDir = null } = {}) {
           return { ok: t.ok, note: t.ok ? '' : tail(t.out) };
         }
         if (needs) { const i = run('npm', ['ci', '--ignore-scripts', '--no-audit'], join(pr, needs)); if (!i.ok) return { ok: false, note: tail(i.out) }; }
-        const t = run(process.execPath, [script], join(pr, 'integration'), { KEEP_NODE: '1', JSONRPC_TAG: 'v1.0.0' });
+        const t = run(process.execPath, [script], join(pr, 'integration'), { KEEP_NODE: '1', JSONRPC_TAG: 'v1.0.0', ...env });
         return { ok: t.ok, note: t.ok ? '' : tail(t.out) };
       });
     }
   }
   return list;
+}
+
+/** Why main can't be the gate here, or null: it must be GitHub main, unchanged. */
+export function gateProblem(head, want, dirty) {
+  if (!/^[0-9a-f]{40}$/.test(want)) return 'Could not read main from GitHub.';
+  if (head !== want || dirty) return `Run this from a clean, up-to-date main (here: ${String(head).slice(0, 7)}${dirty ? ' with changes' : ''}; GitHub main: ${want.slice(0, 7)}). Run: git checkout main; git pull`;
+  return null;
+}
+/** The last line and the exit code for a list of step results. */
+export function verdict(results, sha, chain) {
+  const failed = results.filter((r) => !r.ok).length;
+  return { code: failed || !results.length ? 1 : 0, line: `PR-CHECK: ${failed || !results.length ? `FAIL (${failed || 'no steps'})` : 'PASS'}  ${sha}${chain ? ' (with local chain)' : ' (local chain not run)'}  merge only if the PR head is still this commit` };
 }
 
 function main(argv) {
@@ -147,31 +178,35 @@ function main(argv) {
   if (!prNo && !ref) { console.error('usage: node scripts/pr-check.mjs --pr <number> [--chain]   (run it from an up-to-date main)'); process.exit(2); }
   if (prNo && !/^\d+$/.test(prNo)) { console.error('--pr takes a pull request number'); process.exit(2); }
   // the gate must be main itself, unchanged, and up to date
-  const f = git(['fetch', '-q', REPO_URL, 'main']);
+  // fetch into private refs (another fetch can't change what is read), then judge main
+  const f = git(['fetch', '-q', REPO_URL, '+refs/heads/main:refs/pr-check/main']);
   if (!f.ok) { console.error(`Could not read main from GitHub:\n${tail(f.out)}`); process.exit(1); }
-  const head = git(['rev-parse', 'HEAD']).out.trim(); const want = git(['rev-parse', 'FETCH_HEAD']).out.trim();
-  const dirty = git(['status', '--porcelain', '--untracked-files=no']).out.trim();
-  if (head !== want || dirty) { console.error(`Run this from a clean, up-to-date main (here: ${head.slice(0, 7)}${dirty ? ' with changes' : ''}; GitHub main: ${want.slice(0, 7)}). Run: git checkout main; git pull`); process.exit(1); }
-  const p = git(['fetch', '-q', REPO_URL, prNo ? `pull/${prNo}/head` : ref]);
-  if (!p.ok) { console.error(`Could not fetch ${prNo ? `pull request ${prNo}` : ref}:\n${tail(p.out)}`); process.exit(1); }
-  const sha = git(['rev-parse', 'FETCH_HEAD']).out.trim();
+  const head = git(['rev-parse', 'HEAD']).out.trim(); const want = git(['rev-parse', 'refs/pr-check/main']).out.trim();
+  const problem = gateProblem(head, want, git(['status', '--porcelain', '--untracked-files=no']).out.trim());
+  if (problem) { console.error(problem); process.exit(1); }
+  // the pull request goes into a throwaway clone with its own .git: its tests can't plant hooks or config in main's
   const dir = mkdtempSync(join(tmpdir(), 'afp-pr-'));
-  const w = git(['worktree', 'add', '-q', '--detach', dir, sha]);
-  if (!w.ok) { console.error(tail(w.out)); process.exit(1); }
+  const steps1 = [['clone', '-q', '--no-local', '--no-checkout', MAIN, dir],
+    ['-C', dir, 'fetch', '-q', REPO_URL, prNo ? `+refs/pull/${prNo}/head:refs/pr-check/head` : `+${ref}:refs/pr-check/head`]];
+  for (const a of steps1) { const r = git(a); if (!r.ok) { console.error(tail(r.out)); rmSync(dir, { recursive: true, force: true }); process.exit(1); } }
+  const sha = git(['-C', dir, 'rev-parse', 'refs/pr-check/head']).out.trim();
+  const co = git(['-C', dir, 'checkout', '-q', '--detach', sha]);
+  if (!co.ok) { console.error(tail(co.out)); rmSync(dir, { recursive: true, force: true }); process.exit(1); }
+  const chain = argv.includes('--chain');
   console.log(`Checking ${prNo ? `pull request ${prNo}` : ref} at ${sha} with main ${want.slice(0, 7)}'s checkers\n`);
-  let failed = 0;
+  const results = [];
   try {
-    for (const [name, fn] of steps(dir, MAIN, { chain: argv.includes('--chain') })) {
+    for (const [name, fn] of steps(dir, MAIN, { chain })) {
       let r; try { r = fn(); } catch (e) { r = { ok: false, note: e.message }; }
-      if (!r.ok) failed++;
+      results.push(r);
       console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${name}${r.note && r.note.trim() ? `\n      ${r.note.trim().replace(/\n/g, '\n      ')}` : ''}`);
     }
   } finally {
-    git(['worktree', 'remove', '--force', dir]);
     rmSync(dir, { recursive: true, force: true });
   }
-  console.log(`\nPR-CHECK: ${failed ? `FAIL (${failed})` : 'PASS'}  ${sha}${argv.includes('--chain') ? ' (with local chain)' : ' (local chain not run)'}`);
-  process.exit(failed ? 1 : 0);
+  const v = verdict(results, sha, chain);
+  console.log(`\n${v.line}`);
+  process.exit(v.code);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) main(process.argv.slice(2));

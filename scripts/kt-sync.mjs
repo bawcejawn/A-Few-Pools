@@ -254,7 +254,10 @@ export function differences(want, dir = KT_DIR, sha = '') {
 
 function main(argv) {
   const r = argv.indexOf('--repo');
-  if (r >= 0) { KT_DIR = path.join(path.resolve(argv[r + 1] ?? ''), 'kt'); argv = argv.filter((_, i) => i !== r && i !== r + 1); }
+  if (r >= 0) {
+    if (!argv[r + 1] || argv[r + 1].startsWith('--')) throw new Error('--repo needs the path of an A Few Pools checkout.');
+    KT_DIR = path.join(path.resolve(argv[r + 1]), 'kt'); argv = argv.filter((_, i) => i !== r && i !== r + 1);
+  }
   const check = argv[0] === '--check';
   const kt = path.resolve(check ? argv[1] ?? '' : argv[0] ?? '');
   if (!kt || !fs.existsSync(path.join(kt, 'tools'))) throw new Error('Give the path of a Koinos Tools checkout.');

@@ -38,7 +38,7 @@ Prefer targeted reads (grep, line ranges) over whole files. Do not re-read files
 
 ## Commands
 `npm run check` (everything) | `npm run check:quick` | `cd bot && npm install && npm test` | `node --test tests/site/*.test.js` | `/start` `/retro` `/handoff` (slash commands in `.claude/commands/`).
-No code-host CI (GitHub Actions are off). The merge gate is `node scripts/pr-check.mjs --pr <n>` run from a clean, up-to-date main (contract specs, `tests/eth`, fingerprints, kt/, dependency audit; `--chain` adds the Docker local-chain tests): Claude runs it in the cloud and pastes the result into the PR.
+No code-host CI (GitHub Actions are off). The merge gate is `node scripts/pr-check.mjs --pr <n>` run from a clean, up-to-date main (contract specs, `tests/eth`, fingerprints, kt/, dependency audit; `--chain` adds the Docker local-chain tests): Claude runs it in the cloud (the default; on Carl's PC only after reading the PR, because PR tests run PR code) and pastes the result into the PR; merge only if the PR head is still the commit that result names.
 
 ## Facts that bite
 - The site has no build step; JS files are plain browser scripts loaded by `<script src="js/x.js?v=...">`.

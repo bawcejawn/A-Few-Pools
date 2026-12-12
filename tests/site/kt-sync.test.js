@@ -87,3 +87,21 @@ test('a change whose text Koinos Tools now has twice is refused, and an import a
   assert.throws(() => s.transform(file, twice, SHA), /found 2 times/);
   assert.throws(() => s.transform('tools/x/src/y.js', "export {\n  utils,\n} from 'koilib';\n", SHA), /can't rewrite/);
 });
+
+test('--check --repo <dir> judges <dir>/kt with this copy of the script; --repo needs a path', () => {
+  const os = require('os');
+  const { spawnSync, execFileSync } = require('child_process');
+  const kt = fs.mkdtempSync(path.join(os.tmpdir(), 'kt-src-'));
+  const g = (...a) => execFileSync('git', ['-C', kt, ...a], { encoding: 'utf8' }).trim();
+  g('init', '-q'); fs.mkdirSync(path.join(kt, 'tools')); fs.writeFileSync(path.join(kt, 'tools', 'x.js'), 'x\n');
+  g('add', '.'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'x');
+  const sha = g('rev-parse', 'HEAD');
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'kt-repo-'));
+  fs.mkdirSync(path.join(repo, 'kt')); fs.writeFileSync(path.join(repo, 'kt', 'SOURCE'), sha + '\n');
+  const script = path.join(ROOT, 'scripts', 'kt-sync.mjs');
+  const r = spawnSync(process.execPath, [script, '--check', kt, '--repo', repo], { encoding: 'utf8' });
+  assert.doesNotMatch(r.stderr, /kt\/SOURCE says/, 'it read <dir>/kt/SOURCE, not this repo\'s');
+  assert.notStrictEqual(r.status, 0, 'and judged <dir>/kt (which lacks the copied files)');
+  const n = spawnSync(process.execPath, [script, '--check', kt, '--repo'], { encoding: 'utf8' });
+  assert.match(n.stderr, /--repo needs the path/);
+});
