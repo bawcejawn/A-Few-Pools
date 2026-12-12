@@ -1,17 +1,13 @@
-// Sends the bot's emails. Two routes:
-// 1. (since 2026-12-11, used when set) config.json "alerts": { "url", "secret" }: a POST to the afp-alerts Cloudflare
-//    worker (workers/alerts), which emails ONE fixed inbox. The secret lives only in config.json and the worker.
-// 2. (old) GitHub: the bot fires a repository_dispatch event to the separate STATUS repo (bawcejawn/A-Few-Pools-status)
-//    and its "Bot notifications" workflow posts it as an issue, which emails you. Dead while the GitHub account is
-//    suspended. Without either route it just logs what it would send.
+// Sends the bot's emails through ONE route: config.json "alerts": { "url", "secret" }, a POST to the afp-alerts
+// Cloudflare worker (workers/alerts), which emails ONE fixed inbox. The secret lives only in config.json and the worker.
+// The heartbeat goes to the same worker's /beat (never an email): the worker's own cron emails you when it stops (AB-084).
+// Without that route it just logs what it would send. The old GitHub route (repository_dispatch to a status repo) is
+// gone (2026-12-12): the bot makes no automatic GitHub calls at all.
 const fs = require('fs');
 const path = require('path');
 
 class Notifier {
   constructor(cfg, log, dataDir) {
-    const g = cfg.github || {};
-    this.token = g.token || process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '';
-    this.repo = g.statusRepo || 'bawcejawn/A-Few-Pools-status';
     const a = cfg.alerts || {};
     this.alertUrl = typeof a.url === 'string' && /^https:\/\/[^\s/]+\/send$/.test(a.url) ? a.url : '';
     this.alertSecret = typeof a.secret === 'string' && a.secret.length >= 32 ? a.secret : '';
@@ -20,17 +16,16 @@ class Notifier {
     try { this.state = JSON.parse(fs.readFileSync(this.stateFile, 'utf8')); } catch (e) { this.state = {}; }
     this.fetch = globalThis.fetch;
   }
-  // is there any way to email? (the worker route, or the old GitHub one)
-  get canEmail() { return !!(this.alertUrl && this.alertSecret) || !!this.token; }
-  get route() { return this.alertUrl && this.alertSecret ? 'email worker' : this.token ? 'GitHub' : 'none'; }
+  // is there a way to email?
+  get canEmail() { return !!(this.alertUrl && this.alertSecret); }
+  get route() { return this.canEmail ? 'email worker' : 'none'; }
   save() { try { fs.writeFileSync(this.stateFile, JSON.stringify(this.state)); } catch (e) {} }
 
   // at most once per `everyMs` for the same key. The clock starts only when an email really went out (AB-067):
-  // a failed or impossible send never mutes the next try. Without a token the log line itself is kept to once an hour.
+  // a failed or impossible send never mutes the next try. Without a route the log line itself is kept to once an hour.
   // publicKey: the key the (public) status repo sees, when the local one would say too much (audit AB-081)
   async send(kind, key, title, body, everyMs = 0, { quiet = false, publicKey = key } = {}) {
-    // the heartbeat (a status record every few minutes) was for the GitHub status repo; it is never an email
-    if (kind === 'heartbeat' && this.alertUrl && this.alertSecret) return false;
+    if (kind === 'heartbeat') return this.beat(body);
     const last = this.state['k:' + key] || 0;
     if (everyMs && Date.now() - last < everyMs) return false;
     // after a FAILED send, a rate-limited email waits a short while before the next try (never every scan of a fast
@@ -44,19 +39,15 @@ class Notifier {
     }
     let r;
     try {
-      r = this.alertUrl && this.alertSecret
-        ? await this.fetch(this.alertUrl, {
-          method: 'POST',
-          headers: { authorization: `Bearer ${this.alertSecret}`, 'content-type': 'application/json', 'user-agent': 'a-few-pools-bot' },
-          // urgent: the upgrade alerts (AB-067) have their own allowance at the worker, so other emails can't crowd them out
-          body: JSON.stringify({ kind, title, body: body.slice(0, 20000), key: publicKey, urgent: /^upgrade/.test(key) }),
-          signal: AbortSignal.timeout(30e3),
-        })
-        : await this.fetch(`https://api.github.com/repos/${this.repo}/dispatches`, {
-          method: 'POST',
-          headers: { authorization: `Bearer ${this.token}`, accept: 'application/vnd.github+json', 'content-type': 'application/json', 'user-agent': 'a-few-pools-bot' },
-          body: JSON.stringify({ event_type: `bot-${kind}`, client_payload: { title, body: body.slice(0, 60000), key: publicKey } }),
-        });
+      // the upgrade alerts (AB-067) go as kind "upgrade" with their own allowance at the worker, so other emails can't
+      // crowd them out (AB-087)
+      const upgrade = /^upgrade/.test(key);
+      r = await this.fetch(this.alertUrl, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${this.alertSecret}`, 'content-type': 'application/json', 'user-agent': 'a-few-pools-bot' },
+        body: JSON.stringify({ kind: upgrade ? 'upgrade' : kind, title, body: body.slice(0, 20000), key: publicKey, urgent: upgrade }),
+        signal: AbortSignal.timeout(30e3),
+      });
     } catch (e) { this.state['f:' + key] = Date.now(); this.save(); throw e; }
     if (!r.ok) {
       this.state['f:' + key] = Date.now(); this.save();
@@ -66,6 +57,23 @@ class Notifier {
     this.state['k:' + key] = Date.now(); delete this.state['f:' + key]; this.save();
     if (!quiet) this.log(`email queued: ${title}`);
     return true;
+  }
+
+  // AB-084: the heartbeat to the worker's /beat. Only the few fields its cron needs (never balances or addresses).
+  async beat(statusJson) {
+    if (!this.canEmail) return false;
+    let st = {}; try { st = JSON.parse(statusJson) || {}; } catch (e) {}
+    const w = st.upgradeWatch || {};
+    const body = { at: st.at || new Date().toISOString(), watchOkAt: w.lastGoodCheck || null, failing: Array.isArray(w.failing) ? w.failing : [],
+      emails: w.emails === true, paused: st.paused === true, version: (st.version && st.version.commit) || '' };
+    try {
+      const r = await this.fetch(this.alertUrl.replace(/\/send$/, '/beat'), {
+        method: 'POST', headers: { authorization: `Bearer ${this.alertSecret}`, 'content-type': 'application/json', 'user-agent': 'a-few-pools-bot' },
+        body: JSON.stringify(body), signal: AbortSignal.timeout(30e3),
+      });
+      if (!r.ok) this.log(`heartbeat to the alerts worker failed: HTTP ${r.status}`);
+      return r.ok;
+    } catch (e) { this.log('heartbeat to the alerts worker failed: ' + e.message); return false; }
   }
 
   // true once per day when the local time in `tz` reaches `hour`

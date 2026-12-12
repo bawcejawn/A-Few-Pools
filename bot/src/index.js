@@ -17,7 +17,7 @@ if (cfg.mode === 'live' && !/^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(cfg.producerAd
 }
 // AB-067: a live bot with no way to email an upgrade alert would trade on blind
 if (cfg.mode === 'live' && !new Notifier(cfg, () => {}, path.join(__dirname, '..', 'data')).canEmail) {
-  console.error('No email route in config.json ("alerts": url + secret, made by workers/alerts/setup-alerts.mjs; or the old github.token): the bot could not email you an upgrade alert. Refusing to run live. Set it up, or run in paper mode.');
+  console.error('No email route in config.json ("alerts": url + secret, made by workers/alerts/setup-alerts.mjs): the bot could not email you an upgrade alert. Refusing to run live. Set it up, or run in paper mode.');
   process.exit(1);
 }
 const { acquireLock } = require('./guard');

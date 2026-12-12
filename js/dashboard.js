@@ -10,8 +10,8 @@
   const count = x => (typeof x === 'number' && isFinite(x) ? x.toLocaleString() : '—');
   const ago = ms => { const m = Math.round(ms / 60e3); return m < 60 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
 
-  // Pause/resume are owner tools: shown only after the owner wallet signs in with Kondor. (The real lock is on
-  // GitHub: the bot only obeys edits of pause.json on the bot-control branch made by the repo owner's account.)
+  // Owner notes: shown only after the owner wallet signs in with Kondor. (The pause itself is signed with pause.key on
+  // the owner's PC; this page can't pause or resume the bot.)
   $('ownerSignIn').onclick = async () => {
     const owner = (window.POOLS_CONFIG || {}).owner;
     try {
@@ -35,7 +35,6 @@
       catch (e) { const r = document.createRange(); r.selectNodeContents($('botAddr')); getSelection().removeAllRanges(); getSelection().addRange(r); $('copyMsg').textContent = 'Selected: press Ctrl+C (or Copy) to copy.'; }
     };
   } else $('refill').hidden = true;
-  $('pauseBtn').href = `https://github.com/${REPO}/edit/bot-control/pause.json`;
 
   async function getStatus() {
     const r = await fetch(RAW + 'status.json?m=' + Math.floor(Date.now() / 60e3));
