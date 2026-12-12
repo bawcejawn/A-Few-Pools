@@ -185,7 +185,23 @@
       "PowerShell(gh alias*)",
       "PowerShell(gh auth token*)",
       "PowerShell(gh auth status --show-token*)",
-      "PowerShell(gh extension*)"
+      "PowerShell(gh extension*)",
+      "Bash(git push * -o*)",
+      "Bash(git push *--push-option*)",
+      "Bash(git push *merge_request*)",
+      "Bash(glab)",
+      "Bash(glab *)",
+      "Bash(*git credential*)",
+      "Bash(*git-credential*)",
+      "Bash(gh auth *)",
+      "PowerShell(git push * -o*)",
+      "PowerShell(git push *--push-option*)",
+      "PowerShell(git push *merge_request*)",
+      "PowerShell(glab)",
+      "PowerShell(glab *)",
+      "PowerShell(*git credential*)",
+      "PowerShell(*git-credential*)",
+      "PowerShell(gh auth *)"
     ],
     "ask": [
       "Edit(./bot/**)",
@@ -223,7 +239,21 @@
       "Edit(./scripts/check.mjs)",
       "Edit(./scripts/lesson-sig.mjs)",
       "Edit(./LESSONS.md)",
-      "Edit(./docs/lessons/**)"
+      "Edit(./docs/lessons/**)",
+      "Edit(./.gitlab-ci.yml)",
+      "Edit(./scripts/check-contract-builds.mjs)",
+      "Edit(./workers/**)",
+      "Edit(./scripts/pool-stats.mjs)",
+      "Edit(./scripts/token-holders.mjs)",
+      "Edit(./scripts/market-history.mjs)",
+      "Edit(./scripts/pool-summary.mjs)",
+      "Edit(./scripts/xchain-gap.mjs)",
+      "Edit(./js/pool-discovery.js)",
+      "Edit(./js/holders-live.js)",
+      "Edit(./tests/site/ci-contract-builds.test.js)",
+      "Edit(./tests/site/ab061-guardrails.test.js)",
+      "Edit(./tests/site/agent-rules.test.js)",
+      "Edit(./tests/site/lesson-sig.test.js)"
     ]
   }
 }

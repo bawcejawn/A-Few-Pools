@@ -71,3 +71,33 @@ test('every money file is RED in CLAUDE.md and an "ask" in .claude/settings.json
   assert.deepStrictEqual(must.filter((f) => !redGlobs.some((g) => globRe(g).test(f))), [], 'not RED in CLAUDE.md');
   assert.deepStrictEqual(must.filter((f) => !ASK.some((g) => globRe(g).test(f))), [], 'no "ask" before editing');
 });
+
+// Audit AB-082: push options (`git push -o merge_request.create -o merge_request.merge_when_pipeline_succeeds`) open
+// and auto-merge a merge request with Carl's login, and glab / `git credential` reach the stored login. All denied.
+const PUSHOPT = [
+  'git push origin claude/fix -o merge_request.create -o merge_request.merge_when_pipeline_succeeds',
+  'git push origin claude/fix --push-option=merge_request.create --push-option=merge_request.auto_merge',
+  'git push -u origin claude/fix -o merge_request.create -o merge_request.merge_when_pipeline_succeeds',
+  'glab mr merge 5 --yes',
+  'glab api -X PUT projects/90174472/merge_requests/5/merge',
+  'git credential fill',
+  'glab config get token --host gitlab.com',
+  'gh auth status --show-token',
+];
+for (const tool of ['Bash', 'PowerShell']) {
+  for (const cmd of PUSHOPT) test(`${tool}: "${cmd.slice(0, 70)}" is denied (AB-082)`, () => assert.ok(denied(tool, cmd), cmd));
+}
+
+// Audit AB-078/AB-082: the build and rule gates, the alert path and the scripts Carl's PC jobs runner executes are RED
+// and need an "ask" (only the files that exist are checked, so a removed file doesn't fail this).
+const INFRA = ['.gitlab-ci.yml', 'scripts/check-contract-builds.mjs', 'scripts/kt-sync.mjs',
+  'workers/alerts/worker.mjs', 'workers/alerts/setup-alerts.mjs', 'workers/alerts/wrangler.toml',
+  'scripts/pool-stats.mjs', 'scripts/token-holders.mjs', 'scripts/market-history.mjs', 'scripts/pool-summary.mjs', 'scripts/xchain-gap.mjs',
+  'js/pool-discovery.js', 'js/holders-live.js',
+  'tests/site/ci-contract-builds.test.js', 'tests/site/ab061-guardrails.test.js', 'tests/site/agent-rules.test.js', 'tests/site/lesson-sig.test.js',
+].filter((f) => fs.existsSync(path.join(ROOT, f)));
+test('every CI gate, alert-path and PC-runner file is RED and an "ask" (AB-078/AB-082)', () => {
+  assert.ok(INFRA.length >= 12, 'setup: found the files');
+  assert.deepStrictEqual(INFRA.filter((f) => !redGlobs.some((g) => globRe(g).test(f))), [], 'not RED in CLAUDE.md');
+  assert.deepStrictEqual(INFRA.filter((f) => !ASK.some((g) => globRe(g).test(f))), [], 'no "ask" before editing');
+});
