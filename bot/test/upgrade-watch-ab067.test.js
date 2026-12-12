@@ -205,3 +205,23 @@ test('a live bot with no email route refuses to start (it could not email an upg
   assert.strictEqual(r.status, 1);
   assert.match(r.stderr, /No email route in config\.json .*Refusing to run live/);
 });
+
+test('pool v5 (AB-065): a Share lock change is an alert (the owner can name it without the upgrade delay)', async () => {
+  const { bot, chain, mails } = makeBot();
+  const t = bot.upgradeTargets()[0];
+  await bot.upgradeWatch(t);
+  const LOCK = '1FkSxrCK6D3ELi2taw8QLgxPMBUnnoxfgy';
+  chain.hist[OWNER] = [{ name: 'pool.share_lock_event', tx: '0xsl', seq: 0, contract: POOL, args: { value: LOCK } }];
+  await bot.upgradeWatch(t);
+  const m = mails.slice(1).find(x => x.title === 'ALERT: pool Share lock contract changed');
+  assert.ok(m, JSON.stringify(mails.map(x => x.title)));
+  assert.match(m.body, new RegExp(LOCK));
+  chain.hist[OWNER].push({ name: 'pool.share_lock_event', tx: '0xsl2', seq: 1, contract: POOL, args: {} });
+  await bot.upgradeWatch(t);
+  assert.ok(mails.some(x => /none \(switched off\)/.test(x.body)));
+});
+
+test('the chain reader passes pool.share_lock_event through to the watch', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'chain.js'), 'utf8');
+  assert.match(src, /pool\\.\(upgrade_event\|upgrade_delay_event\|owner_event\|share_lock_event\)/);
+});

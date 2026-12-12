@@ -124,5 +124,10 @@ describe("pool v5 AB-065 direct-call rule", () => {
     MockVM.commitTransaction();
     const v = new Pool().get_share_lock().value;
     expect(v ? v!.length : 0).toBe(0);
+    // switched off: the former lock is an ordinary contract again and is refused
+    sign(LP); caller(EVIL);
+    expect(() => { new Pool().transfer_shares(new pool.transfer_shares_arguments(LP, EVIL, VETH, VUSDT, 1000)); }).toThrow();
+    expect(MockVM.getErrorMessage()).toBe("call this directly from your wallet, not through another contract");
+    MockVM.rollbackTransaction();
   });
 });

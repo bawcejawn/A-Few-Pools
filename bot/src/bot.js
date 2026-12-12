@@ -1457,6 +1457,8 @@ class Bot {
       // proposed owner): the next owner could pay for an upload whose history the watch has not read yet
       else if (e.name === 'pool.owner_event' || (/^(baskets|votes)\.settings_event$/.test(e.name) && ((a.pending_owner && a.pending_owner !== owner) || (a.owner && s.owner && a.owner !== s.owner)))) alerts.push({ key, title: `ALERT: ${n} contract owner handover`, body: `Transaction ${e.tx} proposed or completed a new owner for ${n} contract \`${contract}\` (owner ${a.owner || '?'}${a.pending_owner || a.pending ? ', proposed ' + (a.pending_owner || a.pending) : ''}).\n\n**If you did not do this, check it now.**` });
       else if (/settings_event$/.test(e.name)) continue;
+      // pool v5 (AB-065): the one contract allowed to move liquidity providers' shares to itself changed (no delay)
+      else if (e.name === 'pool.share_lock_event') alerts.push({ key, title: `ALERT: ${n} Share lock contract changed`, body: `Transaction ${e.tx} set the Share lock contract of ${n} contract \`${contract}\` to ${a.value ? '`' + a.value + '`' : 'none (switched off)'}. That contract may move shares of anyone who signs a call to it.\n\n**If you did not do this, set it back (or to none) in the Owner panel (${panel}) now.**` });
       else if (e.name === 'pool.upgrade_delay_event') alerts.push({ key, title: 'Pool upgrade delay switched ON', body: `The 48-hour upgrade delay of pool contract \`${contract}\` is now on (transaction ${e.tx}).` });
       // Baskets: an upgrade event with announced_at 0 closes the window (cancel, an upload used it up, or a handover)
       else if (a.cancelled || (/^(baskets|votes)\.upgrade_event$/.test(e.name) && !Number(a.announced_at || 0))) {

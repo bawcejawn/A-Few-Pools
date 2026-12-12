@@ -119,4 +119,31 @@ describe("pool v5 AB-050 owner fees with one frozen token", () => {
     expect(OUT_A).toBe(before.owner_fees_a);
     expect(OUT_B).toBe(before.owner_fees_b);
   });
+
+  it("a hold_token of the wrong length is refused as an invalid token", () => {
+    setup();
+    authorize(OWNER); okCalls(2);
+    expect(() => { new Pool().claim_owner_fees(new pool.claim_arguments(VETH, VUSDT, OWNER, new Uint8Array(24))); }).toThrow();
+    expect(MockVM.getErrorMessage()).toBe("invalid token");
+  });
+
+  it("the fee collector can hold a side too: the other side goes to fee_to, the held side stays owed", () => {
+    const p = setup();
+    authorize(OWNER);
+    p.set_fee_settings(new pool.fee_settings(USER, STRANGER));
+    MockVM.commitTransaction();
+    const before = info(p);
+    authorize(STRANGER); okCalls(1);
+    p.claim_owner_fees(new pool.claim_arguments(VETH, VUSDT, STRANGER, VETH));
+    sentOut();
+    expect(OUT_A).toBe(0);
+    expect(OUT_B).toBe(before.owner_fees_b);
+    const l = MockVM.getCallContractArguments();
+    expect(l.length).toBe(1);
+    const t = Protobuf.decode<pool.token_transfer_arguments>(l[0].args, pool.token_transfer_arguments.decode);
+    expect(Arrays.equal(t.to!, USER)).toBe(true, "paid to fee_to, not to the collector's chosen address");
+    const after = info(p);
+    expect(after.owner_fees_a).toBe(before.owner_fees_a);
+    expect(after.owner_fees_b).toBe(0);
+  });
 });

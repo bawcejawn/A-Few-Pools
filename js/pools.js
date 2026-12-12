@@ -563,14 +563,22 @@
   // the transaction id rebuilt offline from the header fields and the operations themselves (all fields given: no node call)
   const rebuildTx = async t => { const h = t.header; return JSON.parse(JSON.stringify(await Transaction.prepareTransaction({ header: { chain_id: h.chain_id, rc_limit: h.rc_limit, nonce: h.nonce, payer: h.payer, ...(h.payee ? { payee: h.payee } : {}) }, operations: JSON.parse(JSON.stringify(t.operations)) }))); };
   const rebuildId = async t => (await rebuildTx(t)).id;
-  // the pool code build "Send prepared upgrade" accepts: v5 (AB-064 amount bound, AB-067 upgrade events name pool + owner) (contracts/pool/build/release/pool.wasm; a test checks it)
-  const POOL_WASM_SHA256 = '9a0321e0e94d4ee8bf1c2cf8396ce0e896065e1343c6ed6757a4ef5c9847bc08';
+  // the pool code build "Send prepared upgrade" accepts: v5 (AB-064 amount bound, AB-067 upgrade events name pool + owner, AB-065 direct calls + Share lock, AB-050 hold_token on owner fees, AB-094 block-time busy flag) (contracts/pool/build/release/pool.wasm; a test checks it)
+  const POOL_WASM_SHA256 = '31404cb82e6f2ac9e622ef1e0849c391a5223949c1e622458dd58d4f3e2458c3';
   // Baskets (audit round 3): the same flow for an upgrade of the Baskets contract (contracts/baskets/deploy.js upgrade)
   const bkC = () => new Contract({ id: CFG.baskets, abi: window.BASKETS_ABI, provider });
   const POOL_TARGET = () => ({ contract: CONTRACT, kinds: ['upgrade', 'reupload'], wasm: POOL_WASM_SHA256, name: 'pool', abi: JSON.stringify(window.POOL_ABI),
     window: async () => { const up = (await pool.functions.get_upgrade()).result || {}, now = Date.now(); return !!Number(up.announced_at || 0) && !up.cancelled && now >= Number(up.allowed_from) && now <= Number(up.allowed_until); },
     owner: async () => OWNER, announce: 'Announce upgrade' });
+  // AB-091: a Baskets upgrade replaces only the live Baskets v2 code (the code the upgrade was rehearsed from), as in deploy.js
+  const BASKETS_UPGRADE_FROM = '8931872a83f63bb9f8cef0e4562adbce85bc35357a1d733b861b5b6945edeb6a';
+  const liveCodeSha = async id => {
+    const m = ((await provider.call('contract_meta_store.get_contract_meta', { contract_id: id })) || {}).meta || {};
+    const h = m.hash ? String(m.hash) : '';
+    return (!h ? '' : /^0x/i.test(h) ? h.slice(2) : Array.from(atob(h.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0).toString(16).padStart(2, '0')).join('')).toLowerCase().replace(/^1220/, '');
+  };
   const BASKETS_TARGET = () => ({ contract: CFG.baskets, kinds: ['baskets-upgrade'], wasm: BASKETS_WASM_SHA256, name: 'Baskets', abi: JSON.stringify(window.BASKETS_ABI),
+    from: async () => { let live = ''; try { live = await liveCodeSha(CFG.baskets); } catch (e) {} return live === BASKETS_UPGRADE_FROM ? null : live ? `The live Baskets code (${live.slice(0, 16)}...) is not Baskets v2, the only code this upgrade was rehearsed from. Send Claude a screenshot.` : 'Could not read the live Baskets code fingerprint from the node. Try again in a minute.'; },
     window: async () => { const up = (await bkC().functions.get_upgrade()).result || {}; return !!Number(up.announced_at || 0) && Date.now() <= Number(up.allowed_until); },
     owner: async () => ((await bkC().functions.get_settings()).result || {}).owner, announce: 'Announce Baskets upgrade' });
   async function doSendPrepared(fileObj, tgt = POOL_TARGET()) {
@@ -584,6 +592,7 @@
     if (!r.ok) throw new Error('Not sent. ' + r.errors.join(' '));
     // the contract only accepts the upload inside the announced window: check before the owner signs (else mana is wasted)
     if (!(await tgt.window())) throw new Error(`Not sent. The upload window is not open: press "${tgt.announce}" first (then get a fresh file from deploy.js).`);
+    if (tgt.from) { const bad = await tgt.from(); if (bad) throw new Error('Not sent. ' + bad); }
     if (!(await review({ title: r.file.what === 'reupload' ? 'Send the prepared re-upload' : r.file.what === 'baskets-upgrade' ? 'Send the prepared Baskets upgrade' : 'Send the prepared code upgrade', intro: 'This replaces the ' + tgt.name + ' contract\'s code with the code in the file. Compare the fingerprint with the one Claude gave you in chat: every character must match.', rows: r.rows, warn: 'Only send a file Claude gave you, right after "' + tgt.announce + '". If anything looks different, press Cancel.' }))) return;
     if (!(window.TermsGate && await window.TermsGate.beforeSend())) throw new Error('You need to agree to the Terms of Use before sending a transaction.');
     W.busy = true; renderAll();

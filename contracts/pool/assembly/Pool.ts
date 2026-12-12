@@ -449,7 +449,8 @@ export class Pool {
     const v = args.value;
     if (v && v!.length > 0) this._recipient(v, "share lock");
     this.shareLock.put(new pool.address(v && v!.length > 0 ? v : new Uint8Array(0)));
-    System.event("pool.share_lock_event", Protobuf.encode(new pool.address(v && v!.length > 0 ? v : new Uint8Array(0)), pool.address.encode), [this.contractId]);
+    // impacts the contract and the owner, like the upgrade events (AB-067): the bot's upgrade watch reads both histories
+    System.event("pool.share_lock_event", Protobuf.encode(new pool.address(v && v!.length > 0 ? v : new Uint8Array(0)), pool.address.encode), [this.contractId, this.owner.get()!.value!]);
     return new pool.empty_object();
   }
 
