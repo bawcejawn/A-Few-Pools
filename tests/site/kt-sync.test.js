@@ -56,11 +56,11 @@ test('the look-alike token check is in kt/ (the AB-063 safety gap)', () => {
   assert.match(fs.readFileSync(path.join(ROOT, 'kt/tools/token-list/src/token-list.js'), 'utf8'), /sameNameCheck/);
 });
 
-test('CI checks kt/ against a fresh Koinos Tools clone at kt/SOURCE', () => {
-  const ci = fs.readFileSync(path.join(ROOT, '.github/workflows/ci.yml'), 'utf8');
-  assert.match(ci, /remote add origin https:\/\/github\.com\/bawcejawn\/Koinos-Tools\.git/);
-  assert.match(ci, /merge-base --is-ancestor "\$sha" origin\/main/, 'a fork-only commit is refused');
-  assert.match(ci, /node scripts\/kt-sync\.mjs --check "\$RUNNER_TEMP\/kt"/);
+test('the merge gate checks kt/ against a fresh Koinos Tools clone at kt/SOURCE, with main\'s kt-sync.mjs', () => {
+  const g = fs.readFileSync(path.join(ROOT, 'scripts/pr-check.mjs'), 'utf8');
+  assert.match(g, /KT_REPO = 'https:\/\/gitlab\.com\/bawcejawn-group\/koinos-tools\.git'/);
+  assert.match(g, /\['-C', kt, 'merge-base', '--is-ancestor', sha, 'origin\/main'\]/, 'a fork-only commit is refused');
+  assert.match(g, /\[join\(main, 'scripts', 'kt-sync\.mjs'\), '--check', kt, '--repo', pr\]/, 'main\'s copy judges the pull request');
 });
 
 test('--check reports a changed file, a missing file and a file nobody listed (no network needed)', async () => {

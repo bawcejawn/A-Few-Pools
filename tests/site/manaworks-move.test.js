@@ -77,13 +77,9 @@ test('menus and the phone app: the moved pages are gone, one "More Koinos tools"
   assert.match(src('js/views.js'), /q\.get\('view'\) === 'koincity'\) \{ location\.replace\('koincity\.html'\); return; \}/, 'an old ?view=koincity link still lands there');
 });
 
-test('data jobs: only the holders job came back (Carl 2026-12-09); no other workflow was added', () => {
-  const wf = fs.readdirSync(path.join(ROOT, '.github', 'workflows')).sort();
-  // contract-fingerprints.yml is the audit AB-066 build gate (pull requests and main only, no timer); see ci-contract-builds.test.js.
-  assert.deepStrictEqual(wf, ['bot-paper.yml', 'ci.yml', 'contract-fingerprints.yml', 'kit-watch.yml', 'market-history.yml', 'pool-stats.yml', 'token-holders.yml', 'vhp-alert.yml']);
-  assert.doesNotMatch(src('.github/workflows/contract-fingerprints.yml'), /schedule:|cron/, 'the build gate never runs on a timer');
-  assert.match(src('.github/workflows/token-holders.yml'), /cron: '23 \*\/3 \* \* \*'/, 'every 3 hours, as before the move');
-  assert.match(src('.github/workflows/kit-watch.yml'), /"Token holders"/, 'the weekly watch checks it again');
+test('data jobs: no code-host workflow runs them (they run on Carl\'s PC runner since 2026-12-10)', () => {
+  assert.ok(!fs.existsSync(path.join(ROOT, '.github', 'workflows')));
+  for (const f of ['pool-stats.mjs', 'token-holders.mjs', 'market-history.mjs']) assert.ok(fs.existsSync(path.join(ROOT, 'scripts', f)), f);
 });
 
 test('every stats file the site reads still has a job that writes it', () => {

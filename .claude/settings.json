@@ -265,7 +265,9 @@
       "Edit(./tests/site/ci-contract-builds.test.js)",
       "Edit(./tests/site/ab061-guardrails.test.js)",
       "Edit(./tests/site/agent-rules.test.js)",
-      "Edit(./tests/site/lesson-sig.test.js)"
+      "Edit(./tests/site/lesson-sig.test.js)",
+      "Edit(./scripts/pr-check.mjs)",
+      "Edit(./tests/site/no-host-ci.test.js)"
     ]
   }
 }

@@ -103,10 +103,7 @@ test('the 30-minute job covers every pool the page reads (same job, no new workf
   assert.strictEqual(m.PAIRS[0], '1E8AjPZxKLJGFouXtNNkPcYxAgsTh4AUTN', 'the pools chart pool stays first');
   assert.deepStrictEqual(m.trim([[100, 1], [50, 0], [200, 2]], 120), [[100, 1], [200, 2]]);
   assert.deepStrictEqual(m.trim([[300, 5], [200, 4]], 120), [[200, 4], [300, 5]]);
-  const wf = src('.github/workflows/market-history.yml');
-  assert.match(wf, /cron: '7,37 \* \* \* \*'/, 'same schedule as before');
-  assert.doesNotMatch(wf, /PAIRS/, 'the pool list lives in the script');
-  assert.doesNotMatch(fs.readdirSync(path.join(ROOT, '.github/workflows')).join(' '), /basket/i, 'no new workflow for this');
+  assert.ok(!fs.existsSync(path.join(ROOT, '.github/workflows')), 'no workflow for this: the job runs on Carl\'s PC runner');
 });
 
 test('the Baskets cards show the line (Baskets page only), and "Best last 30 days" sorts by it', () => {

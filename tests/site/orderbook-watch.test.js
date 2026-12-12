@@ -137,8 +137,6 @@ test('route.html shows it; the existing alert run checks it and links there (no 
   assert.match(a, /orderbook: checkOrderbook/);
   assert.match(a, /orderbook: 'orderbook-alert'/);
   assert.match(a, /orderbook: \{ fairPct: env\('OB_FAIR_PCT', '2'\), minUsd: env\('OB_MIN_USD', '25'\), minRefUsd: env\('OB_MIN_REF_USD', '1000'\), cooldownH: env\('OB_COOLDOWN_H', '24'\) \}/);
-  const wf = src('.github/workflows/vhp-alert.yml');
-  assert.match(wf, /cron: '7,17,27,37,47,57 \* \* \* \*'/, 'same schedule as before');
 });
 
 test('alert decision: open on usable orders; close only after a complete read (reviewer finding, 2026-12-05)', () => {

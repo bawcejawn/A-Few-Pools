@@ -17,8 +17,12 @@ const path = require('path');
 
 const ROOT = path.join(__dirname, '..', '..');
 
+// kit-watch.yml was removed with GitHub Actions (2026-12-12): no workflow writes the issue any more. The check stays for
+// the day a workflow like it comes back; tests/site/no-host-ci.test.js fails first if one does.
+const KW = path.join(ROOT, '.github', 'workflows', 'kit-watch.yml');
 test('attack: an outsider PR title must not reach the kit-watch issue the agent reads', () => {
-  const yml = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'kit-watch.yml'), 'utf8');
+  if (!fs.existsSync(KW)) return;
+  const yml = fs.readFileSync(KW, 'utf8');
   const prLines = yml.split(/\r?\n/).filter(l => /gh\s+pr\s+list/.test(l));
   assert.ok(prLines.length, 'harness: kit-watch.yml no longer lists PRs (re-check this test)');
   for (const l of prLines) {
