@@ -1,13 +1,13 @@
 // Escrow swap page (escrow.html). Adapted from Koinos Tools' escrow page (github.com/bawcejawn/Koinos-Tools,
 // site/escrow/app.js at commit 8c86a5d, MIT licence: see kt/LICENSE). A Few Pools changes: the 0.15%-each-side fee (at most $30) in the
 // taker's take transaction (js/p2p-fee.js), the offer board (js/p2p-board.js, from 1 vUSDT a listing), the official
-// token list, no deploy section (the contract is uploaded from the Koinos Tools page).
+// token list, and a one-time owner upload of escrow version 2 on mainnet (Advanced; used only once a reviewed PR pins it).
 // Builds each action here, has the person's own Kondor wallet sign it, checks what was signed, and sends it. This
 // file never sees a private key. Everything from the chain, a file or the person is shown with textContent.
 
 import { TimeoutProvider } from '../kt/tools/koilib-fixes/src/index.js';
 import {
-  ADDRESS, DEPLOYMENTS, ESCROW_ABI, NETWORKS, TEMPLATE_CODE, TEMPLATE_V1, createSummary, describeDeal, describeError, formatAmount,
+  ADDRESS, DEPLOYMENTS, ESCROW_ABI, NETWORKS, TEMPLATE, TEMPLATE_CODE, TEMPLATE_V1, createSummary, deployEscrow, describeDeal, describeError, formatAmount,
   UNVERIFIED_RISK, isRetiredEscrow, listOpenDeals, secondNodeFor, listDeals, listMyDeals, readCreateForm, readDeal, readEscrow, readTokenMeta, sendEscrowAction,
   unverifiedTokens,
 } from '../kt/tools/escrow/src/escrow.js';
@@ -56,7 +56,7 @@ function fromWallet(error) {
 
 function setBusy(busy) {
   state.busy = busy;
-  for (const id of ['create', 'read-deal', 'my-deals', 'recent-deals', 'listed-deals', 'my-listings', 'check-escrow', 'network', 'escrow', 'custom-url']) $(id).disabled = busy;
+  for (const id of ['create', 'upload-v2', 'read-deal', 'my-deals', 'recent-deals', 'listed-deals', 'my-listings', 'check-escrow', 'network', 'escrow', 'custom-url']) $(id).disabled = busy;
   for (const b of document.querySelectorAll('#deals button')) b.disabled = busy;
   if ($('use-local')) $('use-local').disabled = busy;
   if ($('open-deals')) $('open-deals').disabled = busy;
@@ -355,6 +355,43 @@ const STEPS = {
   wait: 'Sent. Waiting for the next block…',
   confirm: 'Reading the deal back from the chain…',
 };
+
+// ---------- site owner: upload escrow version 2 (once, mainnet) ----------
+// The library refuses any build but the newest version on mainnet, any account that ever sent a transaction or gave
+// an allowance, and checks the code, the three "authorizes" switches and the set-up history after the upload. The new
+// address is used only after a reviewed pull request pins it (js/pools-config.js + kt-sync PINNED_MAINNET_ESCROW).
+const V2_WASM = 'kt/tools/escrow/contract/escrow-v2.wasm';
+let uploadArmed = { account: '', at: 0 }; // the first press only explains; the second (same account, within 60 s) opens Kondor
+$('upload-v2').addEventListener('click', async () => {
+  if (state.busy) return;
+  let step = 'start';
+  setBusy(true);
+  try {
+    const net = pickNetwork();
+    if (net.network !== 'mainnet') throw new Error('Pick Koinos mainnet above first. Nothing was sent.');
+    const account = state.wallet;
+    if (!isAddress(account) || !window.kondor) throw new Error('Pick the NEW Kondor account with the wallet button at the top right first. Nothing was sent.');
+    if (account === DEPLOYMENTS.mainnet || isRetiredEscrow(account)) throw new Error('That is the old escrow\'s account. Pick a NEW Kondor account. Nothing was sent.');
+    if (uploadArmed.account !== account || Date.now() - uploadArmed.at > 60_000) {
+      uploadArmed = { account, at: Date.now() };
+      say('upload-v2-status', `Account ${account} becomes the new escrow (${TEMPLATE}) and can never be used for anything else. Its KOIN stays in it for good. Press again to open Kondor.`, 'ok');
+      return;
+    }
+    uploadArmed = { account: '', at: 0 };
+    const res = await fetch(V2_WASM, { cache: 'no-store' });
+    if (!res.ok) throw new Error(`Could not load the escrow code (${res.status}). Reload the page. Nothing was sent.`);
+    const bytecode = new Uint8Array(await res.arrayBuffer());
+    const r = await deployEscrow({
+      provider: provider(net), nodeUrl: net.rpc, signer: kondorSigner(account), bytecode, network: net.network,
+      onStep: (s) => { step = s; say('upload-v2-status', s === 'confirm' ? 'Reading the new escrow back from the chain…' : (STEPS[s] ?? s)); },
+    });
+    say('upload-v2-status', `Done: escrow version 2 is at ${r.escrow} (transaction ${r.transactionId}). Send this address to Claude: the site switches to it only after a reviewed update.`, 'ok');
+  } catch (error) {
+    say('upload-v2-status', describeError(error, step), 'bad');
+  } finally {
+    setBusy(false);
+  }
+});
 
 // ---------- make a deal ----------
 

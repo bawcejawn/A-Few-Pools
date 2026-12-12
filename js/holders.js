@@ -1,6 +1,6 @@
 // Token holders page (moved out of holders.html so the page can forbid inline scripts).
 (() => {
-  const RAW = 'https://raw.githubusercontent.com/bawcejawn/A-Few-Pools/stats/';
+  const RAW = 'https://data.afewpools.com/stats/';
   const qs = new URLSearchParams(location.search);
   const CFG = window.POOLS_CONFIG || {};
   const $ = id => document.getElementById(id);
@@ -147,7 +147,7 @@
   }
 
   async function loadIndex() {
-    try { INDEX = await (await fetch(RAW + 'holders-index.json?t=' + Date.now())).json(); } catch (e) { INDEX = []; }
+    try { INDEX = await (await fetch(RAW + 'holders-index.json?m=' + Math.floor(Date.now() / 60e3))).json(); } catch (e) { INDEX = []; }
     if (!Array.isArray(INDEX)) INDEX = []; // no published lists: every token is read live instead
     const asked = qs.get('token');
     // a shared link to any token (?token=<address>) opens that token's live lookup
@@ -333,7 +333,7 @@
       // a verified token the index doesn't name (the index didn't load, or the job hasn't listed it yet): use its
       // published list if there is one, so a busy token like KOIN is never read live in the visitor's browser
       try {
-        const r = await fetch(`${RAW}holders-${encodeURIComponent(TOKEN)}.json?t=${Date.now()}`);
+        const r = await fetch(`${RAW}holders-${encodeURIComponent(TOKEN)}.json?m=${Math.floor(Date.now() / 60e3)}`);
         if (r.ok) { const d = await r.json(); if (run !== RUN) return; if (d && Array.isArray(d.holders)) { DATA = d; return show(run); } }
       } catch (e) { /* no published list: read it live below */ }
       if (run !== RUN) return;
@@ -357,7 +357,7 @@
       return show(run);
     }
     try {
-      const r = await fetch(`${RAW}holders-${encodeURIComponent(TOKEN)}.json?t=${Date.now()}`);
+      const r = await fetch(`${RAW}holders-${encodeURIComponent(TOKEN)}.json?m=${Math.floor(Date.now() / 60e3)}`);
       if (!r.ok) throw new Error(r.status === 404 ? 'not built yet' : 'HTTP ' + r.status);
       DATA = await r.json();
     } catch (e) {

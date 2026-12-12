@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https://koinvault.app https://api.koinos.io https://api.koinosblocks.com https://api.koindx.com https://tokens.koindx.com https://raw.githubusercontent.com https://ethereum-rpc.publicnode.com wss://relay.walletconnect.org wss://relay.walletconnect.com https://rpc.walletconnect.org https://pulse.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://explorer-api.walletconnect.com https://echo.walletconnect.com; frame-src https://verify.walletconnect.org https://verify.walletconnect.com; object-src 'none'; base-uri 'self'; form-action 'none'; upgrade-insecure-requests">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https://koinvault.app https://api.koinos.io https://api.koinosblocks.com https://api.koindx.com https://tokens.koindx.com https://data.afewpools.com https://ethereum-rpc.publicnode.com wss://relay.walletconnect.org wss://relay.walletconnect.com https://rpc.walletconnect.org https://pulse.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://explorer-api.walletconnect.com https://echo.walletconnect.com; frame-src https://verify.walletconnect.org https://verify.walletconnect.com; object-src 'none'; base-uri 'self'; form-action 'none'; upgrade-insecure-requests">
 <link rel="icon" type="image/svg+xml" href="img/favicon.svg">
 <link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
 <meta name="theme-color" content="#0c0e13">
@@ -31,7 +31,7 @@
 <meta name="twitter:image" content="https://afewpools.com/img/social-card.png">
 <script type="application/ld+json">[{"@context":"https://schema.org","@type":"WebSite","name":"A Few Pools","url":"https://afewpools.com/"},{"@context":"https://schema.org","@type":"WebApplication","name":"A Few Pools","url":"https://afewpools.com/","applicationCategory":"FinanceApplication","operatingSystem":"Any (iPhone, Android, desktop browser)","description":"Swap KOIN, vETH, vUSDT and vUSDC at the best available price on Koinos, or add liquidity to low-fee pools (3% maximum). No sign-up, works on your phone.","image":"https://afewpools.com/img/icon-512.png","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}]</script>
 <link rel="preload" href="css/fonts/inter-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="css/base.css?v=202612040554">
+<link rel="stylesheet" href="css/base.css?v=202612111945">
 <script src="vendor/lightweight-charts-4.1.3.min.js"></script>
 <style>
 .pgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:12px}
@@ -130,27 +130,27 @@ input[type=range]{width:100%;accent-color:var(--up)}
 .faq p{margin:8px 0 0;color:var(--mute)}
 </style>
 <link rel="stylesheet" href="css/theme.css?v=202612050154">
-<link rel="stylesheet" href="css/app.css?v=202612050112">
-<link rel="stylesheet" href="css/views.css?v=202612100031">
+<link rel="stylesheet" href="css/app.css?v=202612111945">
+<link rel="stylesheet" href="css/views.css?v=202612100348">
 </head>
 <body>
 <script src="js/views.js?v=202612081345"></script>
-<script src="js/i18n-es.js?v=202612100031"></script>
+<script src="js/i18n-es.js?v=202612112222"></script>
 <script src="js/i18n.js?v=202612091531"></script>
-<script src="js/site-nav.js?v=202612100031"></script>
+<script src="js/site-nav.js?v=202612111945"></script>
 <script src="js/welcome.js?v=202612031720"></script>
-<script src="js/app.js?v=202612100031"></script>
+<script src="js/app.js?v=202612111945"></script>
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <div class="top">
 <header>
   <h1>A Few Pools<small>Swap and provide liquidity on Koinos</small></h1>
-  <div class="stat"><b id="sTvl">—</b><span>Total liquidity (USD)</span></div>
-  <div class="stat"><b id="sVol">—</b><span>Volume, 24 hours (USD)</span></div>
+  <div class="stat"><b id="sTvl">—</b><span id="sTvlL">Total liquidity (USD)</span></div>
+  <div class="stat"><b id="sVol">—</b><span id="sVolL">Volume, 24 hours (USD)</span></div>
   <div class="stat"><b id="sPools">—</b><span>Pools open</span></div>
   <div class="stat"><b id="sKoin">—</b><span>KOIN price (USD)</span></div>
 </header>
   <div class="wallet">
-    <div class="wBtns" id="wBtns" style="display:none"><button class="btn primary" id="wConnect" type="button">Connect Kondor wallet</button><button class="btn" id="wConnectWC" type="button" title="Koinos WalletConnect wallets, for example Portal: scan a QR code">WalletConnect</button><button class="btn" id="wConnectKV" type="button">KOIN Vault</button></div>
+    <div class="wBtns" id="wBtns" style="display:none"><button class="btn primary" id="wConnect" type="button">Connect Kondor wallet</button><button class="btn" id="wConnectWC" type="button" title="Koinos WalletConnect wallets, for example Portal: scan a QR code">WalletConnect</button><button class="btn" id="wConnectKV" type="button">KOIN Vault</button><button class="btn" id="wConnectPS" type="button" title="Free web signer in its own tab, for phones or when Kondor is not working. Your key stays in that tab.">Use Pocket Signer</button></div>
     <div id="wInfo" hidden>
       <div class="wTop"><span class="dot"></span><select id="wPick" class="wPick" aria-label="Account in use" hidden></select><span id="wAddr"></span><span class="wVia" id="wVia"></span><button class="link" id="wSwitch" type="button" title="Share more accounts from Kondor, or a different one">Accounts</button><button class="link" id="wDisconnect" type="button">Disconnect</button></div>
       <div class="wBal" id="wBal"></div>
@@ -174,6 +174,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <section class="sec" id="list">
   <div class="secHead"><h2>Pools</h2><p data-i18n="pools.intro">Trade at the best price, or add liquidity to a pool for a share of its trading fees. <a href="#howPools">How pools work</a></p>
     <div class="inrow listTools"><input id="pFind" type="search" placeholder="Find a pool: symbol or token address" aria-label="Find a pool" autocomplete="off" spellcheck="false"></div>
+    <p class="status small" id="sUnitNote" hidden></p>
     <p class="status small" id="pListNote"></p>
     <label class="sortPick phoneOnly">Sort by <select id="pSort"><option value="liq">Liquidity</option><option value="vol">Volume (24h)</option><option value="share">Your share</option></select></label></div>
   <div class="panel scroll"><table>
@@ -445,6 +446,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
   <div class="secHead bkHead"><h2>Baskets</h2><p class="bkLinks"><a href="./?view=rebalance#rebalance">Make your own mix</a><a href="./?view=rebalance#bkSponsor">Sponsor a Basket</a></p></div>
   <div class="panel myBk" id="myBk" hidden>
     <div class="myBkHead"><h3>My Baskets</h3><div class="rbTabs" id="myBkBase" role="group" aria-label="Show gains in"><button type="button" data-base="paid" aria-pressed="true">In what I paid with</button><button type="button" data-base="usd" aria-pressed="false">In US dollars</button></div><button type="button" class="btn small" id="myBkShowHidden" hidden>Show hidden Baskets</button></div>
+    <div class="myBkTotalW" id="myBkTotal"></div>
     <div class="myBkList" id="myBkList"></div>
     <p class="status small">Kept in this browser for the connected wallet. When you sell a token, it comes out of each Basket that holds it, and what it was worth then still counts in that Basket's gain.</p>
   </div>
@@ -629,7 +631,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
 
   <h3>Wallets and the app</h3>
   <ul class="rmDone">
-    <li><b>Wallets:</b> Kondor, KOIN Vault, and WalletConnect wallets such as Portal, with a quick account switcher.</li>
+    <li><b>Wallets:</b> Kondor, KOIN Vault and Pocket Signer, with a quick account switcher.</li>
     <li><b>Phone app:</b> install the site on your phone in one tap. Every page is in the app.</li>
     <li><b>Easy to read:</b> bigger, clearer text on every page.</li>
   </ul>
@@ -638,9 +640,9 @@ input[type=range]{width:100%;accent-color:var(--up)}
 
 <section class="sec" id="stats">
   <details class="panel"><summary style="cursor:pointer;font-weight:600">Pool stats: fees collected</summary>
-  <p class="status">Live from the contract, compared with daily snapshots. "Fees accumulated to date" is how much each pool share has grown from the trading fees that stay in the pool since the first snapshot (≈ dollar value at today's prices). "Last 7 days" is the same measure over the most recent week. Historical figures only: not a forecast and not a promise of any future amount. Prices can move against any position.</p>
+  <p class="status">Live from the contract, compared with daily snapshots. "Fees accumulated to date" is how much each pool share has grown from the trading fees that stay in the pool since the first snapshot (≈ value at today's prices, in dollars, or in KOIN while KOIN has no trustworthy dollar price). "Last 7 days" is the same measure over the most recent week. Historical figures only: not a forecast and not a promise of any future amount. Prices can move against any position.</p>
   <div class="scroll"><table>
-    <thead><tr><th>Pool</th><th>Fee</th><th>Liquidity (USD)</th><th>Fees accumulated to date</th><th>Last 7 days</th><th>Since</th></tr></thead>
+    <thead><tr><th>Pool</th><th>Fee</th><th id="stLiqL">Liquidity (USD)</th><th>Fees accumulated to date</th><th>Last 7 days</th><th>Since</th></tr></thead>
     <tbody id="stBody"><tr><td colspan="6" class="empty">Loading pools…</td></tr></tbody>
   </table></div></details>
 </section>
@@ -727,11 +729,12 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/mana-msg.js?v=202612042216"></script>
 <script src="js/pools-list.js?v=202612060629"></script>
 <script src="js/pool-volume.js?v=202612080718"></script>
-<script src="js/pools.js?v=202612100700"></script>
+<script type="module" src="js/pocket.js?v=202612111945"></script>
+<script src="js/pools.js?v=202612112222"></script>
 <script src="js/token-safety.js?v=202612052110"></script>
 <script src="js/swap.js?v=202612100700"></script>
 <script src="js/basket-perf.js?v=202612050541"></script>
-<script src="js/my-baskets.js?v=202612050543"></script>
+<script src="js/my-baskets.js?v=202612100348"></script>
 <script src="js/rebalance.js?v=202612051444"></script>
 <script src="js/baskets.js?v=202612042304"></script>
 <script src="js/roadmap-votes.js?v=202612051800"></script>

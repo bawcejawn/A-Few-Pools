@@ -1,4 +1,4 @@
-// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit 47f77f3b23ad4e793d04fa64d4d2fcecf1d950c7 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
+// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit f7ec548f461f8194d398a3f3feaba28d9e913ef9 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
 // Koinos Tools escrow: read deals, put them in plain words, and build, check and send the maker's and
 // taker's actions, signed in the person's own wallet (Kondor). This file never sees a private key.
 // Works in the browser and in Node.js.
@@ -805,8 +805,11 @@ export async function deployEscrow({ provider, nodeUrl, signer, bytecode, networ
   if (!provider || !signer || !nodeUrl || !bytecode) throw new TypeError('provider, nodeUrl, signer and bytecode are required');
   onStep('check');
   const chainId = await checkNetwork(provider, network);
-  // mainnet uses only the pinned escrow (DEPLOYMENTS): a new one there would never be used, so none is put there
-  if (network === 'mainnet') throw new Error('On Koinos mainnet only the shared escrow is used, so this page does not put a new one there. Nothing was sent.');
+  // A Few Pools change: on mainnet the site owner uploads the NEWEST escrow version once (escrow.html, Advanced), from a
+  // NEW account; it is used only after a reviewed pull request pins its address. Older versions are refused.
+  if (network === 'mainnet' && TEMPLATE_CODE[await sha256Hex(bytecode)] !== TEMPLATE) {
+    throw new Error(`On Koinos mainnet only the newest escrow version (${TEMPLATE}) can be uploaded. Nothing was sent.`);
+  }
   const sha = await sha256Hex(bytecode);
   if (!TEMPLATE_CODE[sha]) throw new Error(`The escrow code is not a build published by Koinos Tools (fingerprint ${sha.slice(0, 12)}…). Reload the page. Nothing was sent.`);
   const escrow = signer.getAddress();
@@ -816,9 +819,21 @@ export async function deployEscrow({ provider, nodeUrl, signer, bytecode, networ
   const operations = clone(buildDeployOperations(escrow, bytecode));
   const sent = await signAndSend({ provider, signer, chainId, network, payer: escrow, operations, waitMs, onStep });
   onStep('confirm');
-  const e = await readEscrow({ nodeUrl, provider, address: escrow });
+  // A Few Pools change: a new mainnet escrow is not pinned yet (that takes a reviewed pull request), so the pin check would
+  // refuse it: read it back without the pin (readNewMainnetEscrow).
+  const e = network === 'mainnet' ? await readNewMainnetEscrow(nodeUrl, provider, escrow) : await readEscrow({ nodeUrl, provider, address: escrow });
   if (!e.ok) throw new Error(`Sent (transaction ${sent.transactionId}), but the escrow does not read back as expected yet: ${e.reason}`);
   return { escrow, ...sent };
+}
+
+// A Few Pools change: after the owner's mainnet upload: the code must be the newest build, all three "authorizes" switches
+// on, and the account's history must show that build was the first code ever put there. Returns { ok, reason? }.
+export async function readNewMainnetEscrow(nodeUrl, provider, escrow, { readState = readContractState, history = checkEscrowHistory } = {}) {
+  const st = await readState(nodeUrl, escrow);
+  if (!st?.exists || TEMPLATE_CODE[st.codeSha256] !== TEMPLATE) return { ok: false, reason: 'its code is not the newest escrow build.' };
+  if (st.flags?.upload !== true || st.flags?.call !== true || st.flags?.transaction !== true) return { ok: false, reason: 'its three "authorizes" switches are not all on.' };
+  const h = await history(provider, escrow);
+  return h?.ok === true ? { ok: true } : { ok: false, reason: h?.reason || 'its set-up history could not be checked.' };
 }
 
 // Plain words for an error. step is the last onStep() value.

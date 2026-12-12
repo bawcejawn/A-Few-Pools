@@ -36,8 +36,10 @@ export const PLAIN = ['tools/escrow/evm/runtime-fee.sha256'];
 export const MOVED = { 'copy.js': 'site/assets/copy.js', 'koilib-global.js': 'site/assets/koilib-global.js' };
 // A Few Pools' own files in kt/ (not from Koinos Tools): left alone by the sync, allowed by the check.
 // kt/LICENSE is Koinos Tools' MIT licence; EscrowFee.json is our build of tools/escrow/evm/EscrowFee.sol (its
-// runtime is checked against runtime-fee.sha256 by tests/site/p2p-swaps.test.js).
-export const OWN = ['LICENSE', 'SOURCE', 'tools/escrow/evm/EscrowFee.json'];
+// runtime is checked against runtime-fee.sha256 by tests/site/p2p-swaps.test.js). escrow-v2.wasm is our build of
+// tools/escrow/contract at kt/SOURCE, for the one-time owner upload on escrow.html (its sha256 must be the version 2
+// fingerprint in TEMPLATE_CODE: tests/site/escrow-v2-upload.test.js).
+export const OWN = ['LICENSE', 'SOURCE', 'tools/escrow/evm/EscrowFee.json', 'tools/escrow/contract/escrow-v2.wasm'];
 
 // A Few Pools' changes. Each `find` must appear exactly once in the Koinos Tools file, and each `put` must say
 // "A Few Pools change": the sync stops otherwise, so a Koinos Tools change under one of these is never missed.
@@ -116,6 +118,37 @@ export const DEPLOYMENTS = Object.freeze({ mainnet: globalThis.POOLS_CONFIG?.esc
       put: `// ${MARK}: our own name for it
   if (!DEPLOYMENTS.mainnet) return 'The A Few Pools escrow on Koinos mainnet is not live yet.';
   if (String(address) !== DEPLOYMENTS.mainnet) return \`On Koinos mainnet only the A Few Pools escrow \${DEPLOYMENTS.mainnet} is used, never another address.\`;`,
+    },
+    {
+      find: "  // mainnet uses only the pinned escrow (DEPLOYMENTS): a new one there would never be used, so none is put there\n  if (network === 'mainnet') throw new Error('On Koinos mainnet only the shared escrow is used, so this page does not put a new one there. Nothing was sent.');\n",
+      put: `  // ${MARK}: on mainnet the site owner uploads the NEWEST escrow version once (escrow.html, Advanced), from a
+  // NEW account; it is used only after a reviewed pull request pins its address. Older versions are refused.
+  if (network === 'mainnet' && TEMPLATE_CODE[await sha256Hex(bytecode)] !== TEMPLATE) {
+    throw new Error(\`On Koinos mainnet only the newest escrow version (\${TEMPLATE}) can be uploaded. Nothing was sent.\`);
+  }
+`,
+    },
+    {
+      find: '  const e = await readEscrow({ nodeUrl, provider, address: escrow });\n',
+      put: `  // ${MARK}: a new mainnet escrow is not pinned yet (that takes a reviewed pull request), so the pin check would
+  // refuse it: read it back without the pin (readNewMainnetEscrow).
+  const e = network === 'mainnet' ? await readNewMainnetEscrow(nodeUrl, provider, escrow) : await readEscrow({ nodeUrl, provider, address: escrow });
+`,
+    },
+    {
+      find: '// Plain words for an error. step is the last onStep() value.\n',
+      put: `// ${MARK}: after the owner's mainnet upload: the code must be the newest build, all three "authorizes" switches
+// on, and the account's history must show that build was the first code ever put there. Returns { ok, reason? }.
+export async function readNewMainnetEscrow(nodeUrl, provider, escrow, { readState = readContractState, history = checkEscrowHistory } = {}) {
+  const st = await readState(nodeUrl, escrow);
+  if (!st?.exists || TEMPLATE_CODE[st.codeSha256] !== TEMPLATE) return { ok: false, reason: 'its code is not the newest escrow build.' };
+  if (st.flags?.upload !== true || st.flags?.call !== true || st.flags?.transaction !== true) return { ok: false, reason: 'its three "authorizes" switches are not all on.' };
+  const h = await history(provider, escrow);
+  return h?.ok === true ? { ok: true } : { ok: false, reason: h?.reason || 'its set-up history could not be checked.' };
+}
+
+// Plain words for an error. step is the last onStep() value.
+`,
     },
     {
       find: 'onStep = () => {}, secondProvider = null }) {',

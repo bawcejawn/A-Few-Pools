@@ -21,6 +21,7 @@ const RLE = '1Ee4FLRyLWEhmhGZzwiRe82yXtJmq5J7yJ';
 // Launched pairs (Carl, 2026-12-06): tokens made with the Koinos Tools launch template may join loops through the same
 // code scan, but only locked, zero-tax ones (src/launch-rules.js botOk); tokens Carl verified count as known.
 const LAUNCH = require('./launch-rules');
+const Fair = require('./fairprice');
 // the live pool and Baskets contracts (js/pools-config.js CFG.contract and CFG.baskets; a test checks they match).
 // Used only by the read-only upgrade watch when config.json has no pool address (AB-047)
 const LIVE_POOL = '17JXKTCKbhAemkUnU7414frEXBj2X6DebR', LIVE_BASKETS = '175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch';
@@ -54,6 +55,8 @@ const amt = v => (v !== 0 && Math.abs(v) < 0.01 ? v.toFixed(8) : v.toFixed(4));
 const LOOP_TX_MANA_KOIN = 20; // mana ceiling (rc_limit) for one loop or buy; measured use is 4-9
 const BIG_TX_MANA = 5000000000n; // 50 KOIN ceiling for fee claims / conversions / liquidity adds (loops and buys use 20)
 const MANA_SHORT = /insufficient pending account resources/i;
+// the chain's answer when our pool contract is paused (contracts/pool/assembly/Pool.ts _notPaused)
+const POOL_PAUSED = /paused: swaps and deposits are stopped/;
 const { Notifier, dailyReport, monthlyReport } = require('./notify');
 const { RemotePause } = require('./guard');
 
@@ -112,6 +115,9 @@ class Bot {
     this.lowWarned = 0;
     this.notifier = opts.notifier || new Notifier(cfg, (m) => this.log(m), this.dataDir);
     this.stopFile = opts.stopFile || path.join(__dirname, '..', 'STOP');
+    // Peg protector switch (Carl 2026-12-11): ON only while data/PEG-PROTECTOR-ON exists (peg-protector-on.bat makes it,
+    // peg-protector-off.bat removes it; read at every check, so no restart). Kept in data/, which updates never touch.
+    this.pegProtectorFile = opts.pegProtectorFile || path.join(this.dataDir, 'PEG-PROTECTOR-ON');
     this.remotePause = opts.remotePause || (cfg.remotePause === false ? null : new RemotePause((cfg.github && cfg.github.repo) || 'bawcejawn/A-Few-Pools', this.notifier.token, 180e3, { stateFile: path.join(this.dataDir, 'remote-pause-seen.json') }));
     this.stats = { buys: 0, koinSpent: 0n, vhpGot: 0n, loops: 0, loopProfit: 0n, skipped: 0, skipWhy: {}, errors: 0, startedAt: nowIso() };
     if (!this.live) this.loadPaperState();
@@ -241,7 +247,7 @@ class Bot {
   // how much of `token` is worth `koinAmount` KOIN (KoinDX prices); used so a UP loop needs the same real profit as a KOIN loop
   async inToken(token, koinAmount) {
     try {
-      const book = await priceBook();
+      const book = await this.prices();
       const pk = book.get(ADDR.KOIN), pt = book.get(token);
       if (!pk || !pt) return koinAmount * 1000000n; // unknown price: effectively never
       return BigInt(Math.ceil(Number(koinAmount) * pk / pt));
@@ -368,25 +374,45 @@ class Bot {
     (this.cfg.loops.pegged ?? [[VUSDT, VUSDC]]).forEach((g, i) => g.forEach(t => m.set(t, i)));
     return m;
   }
-  // The 1:1 groups that hold right now: a group counts only while KoinDX's own prices for all its tokens are known
+  // The 1:1 groups that hold right now: a group counts only while the pools' prices for all its tokens are known
   // and within loops.pegBandPct (default 10%, Carl's choice 2026-12-03: loops keep closing gaps in a normal depeg and stop only when one coin falls far enough that its bridge may be broken) of each other. If one stablecoin loses its peg (or a price is missing),
   // loops must end in the token they started from, so the bot never keeps buying the weaker one as if it were equal.
-  pegEquiv(pairs) {
-    const band = Number(this.cfg.loops.pegBandPct ?? PEG_BAND_PCT) / 100;
-    const best = new Map();
-    for (const p of pairs || []) for (const [id, r] of [[p.t0, p.r0], [p.t1, p.r1]]) {
-      if (!(r > 0) || !(p.usd > 0)) continue;
-      const cur = best.get(id);
-      if (!cur || p.usd > cur.usd) best.set(id, { usd: p.usd, price: p.usd / 2 / r });
+  // Prices come from pool reserves on KoinDX AND our own pools (src/fairprice.js: liquidity-weighted median, pools
+  // under $100 ignored, outliers dropped), never from KoinDX's reserveUSD (Carl 2026-12-10: a drained KoinDX pool
+  // made that read 11% apart while the pools agreed). Any error = no group holds (fail closed) until the next scan.
+  // Peg protector (Carl 2026-12-11). ON: the 10% band above. OFF (the default): the pegged coins always count 1:1,
+  // however far apart, so loops keep swapping them back toward 1:1; every loop still has to pay by real reserves.
+  pegProtectorOn() {
+    let on = false; try { on = fs.existsSync(this.pegProtectorFile); } catch (e) { on = false; }
+    if (on !== this._pegMode) {
+      this._pegMode = on;
+      this.log(on ? 'peg protector: ON - vUSDT/vUSDC count 1:1 only while they are within the band (run peg-protector-off.bat to turn it off)'
+        : 'peg protector: OFF - vUSDT/vUSDC always count 1:1, however far apart (run peg-protector-on.bat to turn the band check on)');
     }
+    return on;
+  }
+  pegEquiv(pairs, own = [], ownOk = true) {
+    if (!this.pegProtectorOn()) return this.loopEquiv();
+    const band = Number(this.cfg.loops.pegBandPct ?? PEG_BAND_PCT) / 100;
     const all = this.loopEquiv(), m = new Map(), broken = [];
+    let rate = () => null, rates = null;
+    try {
+      const pools = [...(pairs || []), ...fairOwn(pairs, own)];
+      const ku = Fair.koinUsd(pools), kp = ku ? ku.price : 0;
+      rates = Fair.koinRates(pools, kp);
+      rate = (x, y) => Fair.pairRate(x, y, rates);
+    } catch (e) { this.logEvery('peg-error', 3600e3, 'peg check could not read prices: ' + e.message); }
     const groups = new Map(); for (const [t, i] of all) groups.set(i, [...(groups.get(i) || []), t]);
     for (const [i, g] of groups) {
-      const ps = g.map(t => (best.get(t) || {}).price);
-      const ok = Number.isFinite(band) && band >= 0 && ps.every(x => x > 0) && Math.max(...ps) / Math.min(...ps) - 1 <= band;
-      if (ok) g.forEach(t => m.set(t, i)); else broken.push(g.map(symOf).join('/') + (ps.every(x => x > 0) ? ` ${((Math.max(...ps) / Math.min(...ps) - 1) * 100).toFixed(2)}% apart` : ' (no price)'));
+      // every token against the first one: how far apart the farthest two are
+      const has1 = t => Fair.id(t) === 'koin' || (rates && rates.has(Fair.id(t)));
+      const ps = g.map((t, j) => { if (j === 0) return has1(t) ? 1 : 0; try { const r = rate(t, g[0]); return r ? r.price : 0; } catch (e) { return 0; } });
+      const known = ps.every(x => x > 0 && Number.isFinite(x));
+      const apart = known ? Math.max(...ps) / Math.min(...ps) - 1 : NaN;
+      const ok = Number.isFinite(band) && band >= 0 && known && apart <= band;
+      if (ok) g.forEach(t => m.set(t, i)); else broken.push(g.map(symOf).join('/') + (known ? ` ${(apart * 100).toFixed(2)}% apart` : ' (no price)'));
     }
-    if (broken.length) this.logEvery('peg-broken', 3600e3, `peg check: ${broken.join(', ')} is outside the ${(band * 100).toFixed(2)}% band on KoinDX; those loops must end in the token they start from`);
+    if (broken.length) this.logEvery('peg-broken', 3600e3, `peg check: ${broken.join(', ')} is outside the ${(band * 100).toFixed(2)}% band in the ${ownOk && own.length ? 'KoinDX and A Few Pools pools' : ownOk ? 'KoinDX pools' : 'KoinDX pools (ours could not be read this time)'}; those loops must end in the token they start from`);
     return m;
   }
   // AB-069: the 1:1 band read ON CHAIN right now: each token's KOIN price from its deepest KoinDX KOIN pool (picked
@@ -410,11 +436,20 @@ class Bot {
       return Math.max(pa, pb) / Math.min(pa, pb) - 1;
     } catch (e) { return null; }
   }
+  // our pools' live reserves ([] when no pool contract is set, or while it is paused: a paused pool's price can't be
+  // traded back into line, so it is no price source either)
+  async ownPoolsNow() { return this.ownPoolsLive(); }
+  // the price book with our own pools in it (an unreadable pool contract = KoinDX's pools alone)
+  async prices() {
+    if (this._prices) return this._prices();
+    // our pools from the last scan when they are under 10 minutes old (no extra node reads before a trade)
+    return priceBook(async () => (this.ownSeen && Date.now() - this.ownSeen.at < 600e3 ? this.ownSeen.pools : this.ownPoolsNow()));
+  }
   static pegHolds(equiv, l) { return !l.end || l.end === l.start || (equiv && equiv.has(l.start) && equiv.get(l.start) === equiv.get(l.end)); }
   // a token amount's worth in KOIN (raw units), from the price book; 0 if unknown
   async koinValue(token, amt) {
     if (token === 'koin') return amt;
-    try { const b = await priceBook(); const pk = b.get(ADDR.KOIN), pt = b.get(token); return pk && pt ? BigInt(Math.floor(Number(amt) * pt / pk)) : 0n; } catch (e) { return 0n; }
+    try { const b = await this.prices(); const pk = b.get(ADDR.KOIN), pt = b.get(token); return pk && pt ? BigInt(Math.floor(Number(amt) * pt / pk)) : 0n; } catch (e) { return 0n; }
   }
 
   // ---- strategy 1: buy VHP below burn ----
@@ -645,14 +680,18 @@ class Bot {
       if (!due && !fast) return null;
       if (due) {
         this.lastLoopScan = Date.now();
-        // KoinDX unreachable: no fresh peg check, so cross-peg loops stop until the next good scan (fail closed)
-        let got; try { got = await Promise.all([(this._fetchPairs || fetchPairs)(), (this._fetchListed || fetchListed)()]); } catch (e) { if (this.scan) this.scan.peg = new Map(); throw e; }
+        // KoinDX unreachable: no fresh peg check, so cross-peg loops stop until the next good scan (fail closed);
+        // with the peg protector OFF there is no check to miss, so the 1:1 groups stay
+        let got; try { got = await Promise.all([(this._fetchPairs || fetchPairs)(), (this._fetchListed || fetchListed)()]); } catch (e) { if (this.scan) this.scan.peg = this.pegProtectorOn() ? new Map() : this.loopEquiv(); throw e; }
         const [koindx, listed] = got;
         const ownT = new Set((this.cfg.ownPools && this.cfg.ownPools.pairs || []).flat().flatMap(t => (t === 'koin' || t === ADDR.KOIN ? ['koin', ADDR.KOIN] : [t])));
         // tokens of pools found on chain (pairs the owner created, launched pairs too) get the same code scan
         let found = []; try { found = (await this.ownPairs()).flat().filter(t => t !== 'koin' && t !== ADDR.KOIN); } catch (e) {}
         const codeOk = await this.codeTokensOk(koindx, id => listed.has(id) || ownT.has(id) || (c.allowTokens || []).includes(id) || id === 'koin' || id === ADDR.KOIN, found);
-        this.scan = { koindx, listed, peg: this.pegEquiv(koindx), codeOk };
+        // our own pools count in the peg check too; unreadable = KoinDX's pools alone (both are reserves, not reserveUSD)
+        // (the pools read by the last loop pass are reused when under a minute old: no extra node reads)
+        let ownNow = null; try { ownNow = this.ownSeen && Date.now() - this.ownSeen.at < 60e3 ? this.ownSeen.pools : await this.ownPoolsNow(); this.ownSeen = this.ownSeen && this.ownSeen.pools === ownNow ? this.ownSeen : { at: Date.now(), pools: ownNow }; } catch (e) {}
+        this.scan = { koindx, listed, peg: this.pegEquiv(koindx, ownNow || [], !!ownNow), codeOk };
         this.cycles = null;
       }
     }
@@ -661,7 +700,9 @@ class Bot {
     const realRes = id => { if (!this.blockRes.has(id)) this.blockRes.set(id, this.chain.reserves(id)); return this.blockRes.get(id); };
     const tok0 = id => { if (!this.token0s.has(id)) this.token0s.set(id, this.chain.token0(id).catch(e => { this.token0s.delete(id); throw e; })); return this.token0s.get(id); }; // a failed read is retried later, never kept
     const { koindx, listed } = this.scan;
-    const own = this.cfg.ownPools && this.cfg.ownPools.contract ? await this.chain.ownPools(this.cfg.ownPools.contract, await this.ownPairs()) : [];
+    const own = await this.ownPoolsLive();
+    const ownOff = !!(this._ownPause && this._ownPause.paused);
+    this.ownSeen = { at: Date.now(), pools: own }; // the next scan's peg check and the price book reuse this read
     // tokens of the pools YOU listed in config.json (not every pool found on chain) count as known
     const ownTokens = new Set((this.cfg.ownPools && this.cfg.ownPools.pairs || []).flat().flatMap(t => (t === 'koin' || t === ADDR.KOIN ? ['koin', ADDR.KOIN] : [t])));
     // Unlisted tokens run their own code inside our signed transaction. Live trading only allows them
@@ -699,6 +740,8 @@ class Bot {
     for (const { l } of cands) {
       // a loop the chain just refused is parked for a while, so the next-best loop gets its turn
       if ((this.badLoops.get(Bot.loopKey(l)) || 0) > Date.now()) continue;
+      // our pool contract is paused: loops through our pools wait (nothing is sent, nothing parked)
+      if (ownOff && l.edges.some(e => e.p.venue === 'own')) continue;
       // a loop that ends in its pegged partner runs only while that peg holds (checked with every scan)
       if (!Bot.pegHolds(this.scan.peg, l)) continue;
       // a pool the node could not read a moment ago is skipped for a few minutes (every loop through it)
@@ -879,7 +922,7 @@ class Bot {
     }
     // AB-069: a loop that starts in one stablecoin and ends in the other relies on the 1:1 rule: check it on chain now
     // (the scan's band came from the KoinDX API, up to loops.scanEverySec old). Outside the band or unreadable: no trade.
-    if (l.end && l.end !== l.start) {
+    if (l.end && l.end !== l.start && this.pegProtectorOn()) {
       const band = Number(c.pegBandPct ?? this.cfg.loops.pegBandPct ?? PEG_BAND_PCT) / 100;
       const gap = await this.pegOnChain(l.start, l.end);
       if (gap == null || !Number.isFinite(band) || gap > band) {
@@ -921,7 +964,7 @@ class Bot {
         const msg = String(e && e.message ? e.message : e);
         if (TRANSPORT.test(msg)) throw e;
         // paused while this pass was running: nothing was signed and nothing is wrong with the loops
-        if (/^paused:/.test(msg)) return;
+        if (/^paused: nothing was signed/.test(msg)) return;
         // a clash with another of the bot's own transactions, not a problem with the loop: try again next block
         if (/nonce/i.test(msg)) { this.log('loop waits a block (another bot transaction was still pending)'); return; }
         // a group's bigger mana ceiling did not fit next to a pending transaction: the best loop alone may still fit
@@ -929,6 +972,8 @@ class Bot {
         // out of mana for now (the node counts the mana every pending transaction of the bot may use): nothing is
         // wrong with the loop, so don't park it, and don't try every other loop this block either; retry next block
         if (MANA_SHORT.test(msg)) { this.manaShortUntil = Date.now() + 15e3; this.logEvery('manashort', 300e3, `loops wait for mana: the node says the bot's mana is busy (${msg.slice(0, 120)}). Retrying every block.`); return; }
+        // our pool contract was paused a moment ago: leave our pools out from now on, park nothing
+        if (POOL_PAUSED.test(msg) && group.some(g => g.info.venues.includes('own'))) { this.noteOwnPaused(true); return; }
         const mins = c.failCooldownMin ?? 30;
         // several loops refused together: no single loop is to blame yet, so none is parked. Sending several at
         // once stops for a while and the best loop is sent again on its own right away (the old way)
@@ -994,9 +1039,9 @@ class Bot {
     if (l.start !== 'koin') {
       const sym = l.end && l.end !== l.start ? `${symOf(l.start)}→${symOf(l.end)} (1:1)` : symOf(l.start);
       let worth = '';
-      try { const book = await priceBook(); const pk = book.get(ADDR.KOIN), pt = book.get(l.start); if (pk && pt) worth = `, ≈ ${(info.profit * pt / pk).toFixed(6)} KOIN`; } catch (e) {}
+      try { const book = await this.prices(); const pk = book.get(ADDR.KOIN), pt = book.get(l.start); if (pk && pt) worth = `, ≈ ${(info.profit * pt / pk).toFixed(6)} KOIN`; } catch (e) {}
       unit = sym + worth;
-      info.profitKoinValue = worth ? +(info.profit * (await priceBook()).get(l.start) / (await priceBook()).get(ADDR.KOIN)).toFixed(8) : undefined;
+      info.profitKoinValue = worth ? +(info.profit * (await this.prices()).get(l.start) / (await this.prices()).get(ADDR.KOIN)).toFixed(8) : undefined;
     }
     this.log(`LOOP ${pathIds.map(symOf).join('>')} [${info.venues.join('+')}]: ${amt(info.amountIn)} -> ${amt(info.amountOut)} (+${amt(info.profit)} ${unit})`, info.tx ? { tx: info.tx } : undefined);
     this.record({ kind: 'loop', ...info, round });
@@ -1128,7 +1173,7 @@ class Bot {
     setInterval(() => this.dailyCheck().catch(e => this.log('daily summary failed: ' + e.message)), 60e3);
     if (this.live) setInterval(async () => {
       if (await this.isPaused()) return;
-      try { await this.feeCheck(usdOfWith(await priceBook())); } catch (e) { this.log('fee check failed: ' + e.message); }
+      try { await this.feeCheck(usdOfWith(await this.prices())); } catch (e) { this.log('fee check failed: ' + e.message); }
       try { await this.aggCheck(); } catch (e) { this.log('aggregator fee check failed: ' + e.message); }
       try { await this.reinvestCheck(); } catch (e) { this.log('reinvest check failed: ' + e.message); }
     }, 5 * 60e3);
@@ -1149,6 +1194,45 @@ class Bot {
   // ---- #1 auto-claim and compound the owner's 10% ----
   // Needs set_fee_settings(fee_to = bot, collector = bot) on the pool contract (done once from the owner panel).
   // your pools: the pairs in config plus every pool the owner has created since (found on chain every 10 min)
+  // AFP's own pool contract can be paused by the owner (one switch for all its pools: swaps and deposits stop,
+  // withdrawals and owner-fee claims still work). While it is paused the bot leaves our pools out of loops, fee
+  // conversion routes and reinvesting, so it never sends what the chain would refuse (no refusals, nothing parked).
+  // Read from the bot's node at most every 10 s. A node that is down throws (the caller handles it like any other
+  // read); any other failed read counts as paused (fail closed) until a read works.
+  async ownPaused() {
+    const op = this.cfg.ownPools || {};
+    if (!op.contract || !this.chain.poolPaused) return false;
+    const o = this._ownPause;
+    if (o && o.contract === op.contract && Date.now() - o.at < 10e3) return o.paused;
+    let paused;
+    try { paused = await this.chain.poolPaused(op.contract); }
+    catch (e) {
+      const msg = String(e && e.message ? e.message : e);
+      if (TRANSPORT.test(msg)) throw e;
+      this.logEvery('own-paused-read', 3600e3, `could not read whether your pool contract is paused (${msg.slice(0, 120)}): your pools are left out of loops and reinvesting until it reads`);
+      this.noteOwnPaused(true, op.contract, true);
+      return true;
+    }
+    this.noteOwnPaused(paused, op.contract);
+    return paused;
+  }
+  // unread: the state could not be read (counted as paused; the log says only that it could not be read)
+  noteOwnPaused(paused, contract = (this.cfg.ownPools || {}).contract, unread = false) {
+    const prev = this._ownPause && this._ownPause.contract === contract ? this._ownPause : null;
+    // the loop list, the last read of our pools and the price book are built again, with or without our pools
+    if (!prev || prev.paused !== paused) { this.cycles = null; this.ownSeen = null; priceCache = { at: 0, map: priceCache.map }; }
+    let told = !!(prev && prev.told); // the PAUSED line was logged and no unpause line since
+    if (paused && !unread && !told) { told = true; this.log('your pool contract is PAUSED (swaps and deposits stopped): loops, fee swaps and reinvesting leave your pools out until it is unpaused. Owner fees are still claimed.'); }
+    if (!paused && told) { told = false; this.log('your pool contract is unpaused: loops through your pools are back on.'); }
+    this._ownPause = { contract, paused, at: Date.now(), told };
+  }
+  // our pools with their live state, or none while the pool contract is paused
+  async ownPoolsLive() {
+    const op = this.cfg.ownPools || {};
+    if (!op.contract || await this.ownPaused()) return [];
+    return this.chain.ownPools(op.contract, await this.ownPairs());
+  }
+
   async ownPairs() {
     const op = this.cfg.ownPools || {};
     const base = op.pairs || [];
@@ -1293,7 +1377,7 @@ class Bot {
       // AB-067: the watch can't be switched off (it only reads); a config that tries says so in the log every day
       if ((this.cfg.upgradeWatch || {}).enabled === false) this.logEvery('upgrade-off-ignored', 24 * 3600e3, 'upgradeWatch.enabled is false in config.json: ignored, the upgrade watch always runs (it only reads)');
       // AB-067: no way to email = the watch is blind; say so loudly every hour (the live bot refuses to start without one)
-      if (!this.notifier.token && this.notifier instanceof Notifier) this.logEvery('upgrade-no-channel', 3600e3, 'WARNING: no GitHub token in config.json: upgrade ALERTS CANNOT BE EMAILED. Add github.token (see SETUP).');
+      if (this.notifier instanceof Notifier && !this.notifier.canEmail) this.logEvery('upgrade-no-channel', 3600e3, 'WARNING: no email route in config.json: upgrade ALERTS CANNOT BE EMAILED. Set up "alerts" (see README, Alert emails).');
       const failed = [];
       for (const t of this.upgradeTargets()) { try { await this.upgradeWatch(t); } catch (e) { errs.push(`${t.Name}: ${e.message}`); failed.push(t); } }
       this.upgradeStatus = { okAt: failed.length ? (this.upgradeStatus || {}).okAt || null : Date.now(), failing: failed.map(t => t.Name) };
@@ -1769,6 +1853,9 @@ class Bot {
     };
     const tx = await trySend(items);
     if (!tx.refused) return done(items, tx);
+    // our pool contract was paused a moment ago: the routes are found again without our pools next time, park nothing
+    const ownPausedNow = r => POOL_PAUSED.test(r) && (this.noteOwnPaused(true), true);
+    if (ownPausedNow(tx.refused)) return;
     if (items.length === 1) {
       a.parked[items[0].token] = Date.now() + 30 * 60e3; this.saveAgg();
       return this.log(`aggregator fee conversion refused (nothing moved), retry in 30 min: ${items[0].token} ${tx.refused.slice(0, 200)}`);
@@ -1776,6 +1863,7 @@ class Bot {
     for (const it of items) {
       const t1 = await trySend([it]);
       if (!t1.refused) done([it], t1);
+      else if (ownPausedNow(t1.refused)) return;
       else { a.parked[it.token] = Date.now() + 30 * 60e3; this.saveAgg(); this.log(`aggregator fee conversion refused (nothing moved), retry in 30 min: ${it.token} ${t1.refused.slice(0, 200)}`); }
     }
   }
@@ -1804,7 +1892,7 @@ class Bot {
   async aggRoute(token, amt) {
     const listed = await this.aggListed();
     if (!this.aggTrusted(token, listed)) return null;
-    const pools = [...await this.aggPairs(), ...(this.cfg.ownPools && this.cfg.ownPools.contract ? await this.chain.ownPools(this.cfg.ownPools.contract, await this.ownPairs()) : [])]
+    const pools = [...await this.aggPairs(), ...await this.ownPoolsLive()]
       .filter(p => p.r0 > 0 && p.r1 > 0 && (p.usd ?? 0) >= 5);
     const known = id => id === 'koin' || listed.has(id) || (this.cfg.loops.allowTokens || []).includes(id);
     const adj = new Map();
@@ -1916,6 +2004,8 @@ class Bot {
 
   async compound(op, pools, minKoin = 0n) {
     if (await this.isPaused()) return;
+    // deposits are stopped while our pool contract is paused: the claimed fees wait (nothing is sent)
+    if (await this.ownPaused()) return;
     // KOIN value of an amount of a token, from your own KOIN/token pool (null when there is none)
     const koinOf = (t, v) => {
       if (t === ADDR.KOIN) return v;
@@ -1967,6 +2057,8 @@ class Bot {
           await this.chain.addLiquidityOp(op.contract, this.address, p.tokenA, p.tokenB, a, b, minShares, sharesTo),
         ], BIG_TX_MANA);
       } catch (e) {
+        // our pool contract was paused a moment ago: the fees wait for the unpause, nothing is parked
+        if (POOL_PAUSED.test(String(e && e.message ? e.message : e))) { this.noteOwnPaused(true); return; }
         // on the schedule, a refused add waits 6 hours before that pool is tried again (no hourly mana burn)
         if (minKoin > 0n) { this._reinvestParked = this._reinvestParked || {}; this._reinvestParked[pk] = Date.now() + 6 * 3600e3; }
         throw e;
@@ -2011,7 +2103,7 @@ class Bot {
       today: this.todayTotals(), periods: this.periodTotals(), totals: this.summary(),
       version: this.installedVersion(), watch: this.watchReport(),
       // AB-067: is the upgrade watch working, and can it email? (names and times only, never an error text)
-      upgradeWatch: { emails: !!this.notifier.token, lastGoodCheck: this.upgradeOkAt && (this.upgradeStatus || {}).okAt ? new Date(this.upgradeStatus.okAt).toISOString() : null,
+      upgradeWatch: { emails: !!(this.notifier.canEmail ?? this.notifier.token), lastGoodCheck: this.upgradeOkAt && (this.upgradeStatus || {}).okAt ? new Date(this.upgradeStatus.okAt).toISOString() : null,
         failing: ((this.upgradeStatus || {}).failing || []).slice(), watching: this.upgradeTargets().map(t => t.Name) },
     };
     this.lastStatus = status;
@@ -2107,8 +2199,6 @@ function readKey(cfg) {
   return fs.readFileSync(f, 'utf8');
 }
 
-// USD price of each token from KoinDX: its deepest pair's reserveUSD / 2 / its reserve. Cached 10 min.
-
 // protobuf fields of an event's data (base64), and base58 for address bytes
 const TRANSFER_EP = 0x27f576ca; // token.transfer
 const AGG_FEES_PER_TX = 6;       // most fee transfers (different tokens) booked from one transaction
@@ -2142,20 +2232,55 @@ async function strictToken(b64, type) {
 }
 const nodeKind = u => { try { const h = new URL(u).hostname; return /^(localhost|127\.|\[?::1\]?$|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h) ? 'local node' : 'public node'; } catch (e) { return 'node'; } };
 let priceCache = { at: 0, map: new Map() };
-async function priceBook() {
+// USD price of each token (by address), cached 10 min. ownFn() gives our own pools (may fail: KoinDX's alone then).
+async function priceBook(ownFn, fetchFn = fetchPairs) {
   if (Date.now() - priceCache.at < 600e3) return priceCache.map;
+  const pairs = await fetchFn();
+  let own = []; try { own = ownFn ? (await ownFn()) || [] : []; } catch (e) {}
+  const map = bookFrom(pairs, own);
+  priceCache = { at: Date.now(), map };
+  return map;
+}
+// The price book from pools (no network). Tokens with a KOIN pool holding $100+ (KoinDX or ours) get the fair price
+// from pool reserves (src/fairprice.js, same rules as the site's KOIN price); any other token keeps KoinDX's old
+// figure (its deepest pair's reserveUSD / 2 / its reserve), rescaled so its KOIN rate stays what KoinDX says.
+// If the fair KOIN price can't be had, the whole book is KoinDX's old figures (as before 2026-12-10).
+function bookFrom(pairs, own = []) {
   const best = new Map();
-  for (const p of await fetchPairs()) {
+  for (const p of pairs || []) {
     for (const [id, r] of [[p.t0, p.r0], [p.t1, p.r1]]) {
       if (!(r > 0) || !(p.usd > 0)) continue;
       const cur = best.get(id);
       if (!cur || p.usd > cur.usd) best.set(id, { usd: p.usd, price: p.usd / 2 / r });
     }
   }
-  const map = new Map([...best].map(([id, v]) => [id === 'koin' ? ADDR.KOIN : id === 'vhp' ? ADDR.VHP : id, v.price]));
-  priceCache = { at: Date.now(), map };
+  const addr = id => (id === 'koin' ? ADDR.KOIN : id === 'vhp' ? ADDR.VHP : id);
+  const map = new Map([...best].map(([id, v]) => [addr(id), v.price]));
+  try {
+    const pools = [...(pairs || []), ...fairOwn(pairs, own)];
+    const ku = Fair.koinUsd(pools);
+    if (!ku || !(ku.price > 0)) return map;
+    const oldK = map.get(ADDR.KOIN);
+    if (!(oldK > 0)) return map; // no KoinDX KOIN figure to rescale the others by: keep KoinDX's figures, never mixed
+    const scale = ku.price / oldK;
+    for (const [k, v] of map) map.set(k, v * scale);
+    map.set(ADDR.KOIN, ku.price);
+    for (const [t, r] of Fair.koinRates(pools, ku.price)) map.set(addr(t), r.koin * ku.price);
+    for (const [k, v] of map) if (!(v > 0)) map.delete(k);
+  } catch (e) { /* keep KoinDX's figures */ }
   return map;
 }
+// Our pools' reserves are read as 8-decimal numbers (chain.ownPools). Only pools whose tokens surely have 8 decimals
+// count for prices: the bot's built-in tokens, or tokens KoinDX lists with 8 decimals. Others are left out.
+const EIGHT_DEC = new Set(['koin', 'vhp', ADDR.KOIN, ADDR.VHP, VETH, VUSDT, VUSDC, '17t977jJZ7DYKPQsjqtStbpvmde1DditXW']);
+function fairOwn(pairs, own) {
+  const dec = new Map();
+  // only decimals KoinDX really gave (k0/k1); a missing figure is not taken as 8
+  for (const p of pairs || []) { if (p && p.t0) dec.set(p.t0, +p.k0); if (p && p.t1) dec.set(p.t1, +p.k1); }
+  const eight = t => EIGHT_DEC.has(t) || dec.get(t) === 8;
+  return (own || []).filter(p => p && eight(p.t0) && eight(p.t1));
+}
+const resetPriceCache = () => { priceCache = { at: 0, map: new Map() }; }; // tests
 const usdOfWith = book => (tokenAddr, raw) => (book.get(tokenAddr) || 0) * Number(raw) / 1e8;
 
 async function getJson(url, tries = 3) {
@@ -2175,7 +2300,7 @@ async function fetchPairs() {
     const j = await getJson(`https://api.koindx.com/v2/pairs?pageSize=100&page=${page}`);
     if (!j.result || !j.result.length) break;
     for (const p of j.result) { learnSym(p.token0 && p.token0.id, p.token0 && p.token0.symbol); learnSym(p.token1 && p.token1.id, p.token1 && p.token1.symbol); }
-    out.push(...j.result.map(p => ({ id: p.id, t0: p.token0.id, t1: p.token1.id, d0: +p.token0.decimals || 8, d1: +p.token1.decimals || 8, r0: +p.reserve0, r1: +p.reserve1, usd: +p.reserveUSD || 0 })));
+    out.push(...j.result.map(p => ({ id: p.id, t0: p.token0.id, t1: p.token1.id, d0: +p.token0.decimals || 8, d1: +p.token1.decimals || 8, k0: +p.token0.decimals, k1: +p.token1.decimals, r0: +p.reserve0, r1: +p.reserve1, usd: +p.reserveUSD || 0 })));
     if (j.result.length < 100) break;
   }
   return out;
@@ -2187,4 +2312,4 @@ async function fetchListed() {
   return listedCache.set;
 }
 
-module.exports = { KNOWN_CODE, LAUNCH, Bot, priceBook, usdOfWith, symOf, learnSym, amt, consoleLine, useColor };
+module.exports = { KNOWN_CODE, LAUNCH, Bot, priceBook, bookFrom, resetPriceCache, usdOfWith, symOf, learnSym, amt, consoleLine, useColor };

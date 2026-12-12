@@ -8,12 +8,13 @@ const path = require('path');
 const { plan, staleFiles, checkVersion, FLOOR_COMMIT } = require('../src/update');
 
 const C = 'c'.repeat(40), OLD = 'a'.repeat(40);
-const answers = map => async url => { for (const [k, v] of Object.entries(map)) if (url.includes(k)) return Buffer.from(JSON.stringify(v)); throw new Error('unexpected ' + url); };
+const { fakeGitLab } = require('./fixtures/fake-gitlab');
+const answers = map => fakeGitLab(Object.fromEntries(Object.entries(map).map(([k, v]) => [k, v.status])));
 
 test('AB-079: with no installed.json an older version is refused (it used to be installed as a "first" update)', async () => {
   await assert.rejects(checkVersion(null, C, false, answers({ [`${FLOOR_COMMIT}...${C}`]: { status: 'behind' } })), /REFUSED: .* older than .*oldest version/);
   await assert.rejects(checkVersion(null, C, false, answers({ [`${FLOOR_COMMIT}...${C}`]: { status: 'diverged' } })), /REFUSED/);
-  await assert.rejects(checkVersion(null, C, false, async () => { throw new Error('offline'); }), /could not ask GitHub/);
+  await assert.rejects(checkVersion(null, C, false, async () => { throw new Error('offline'); }), /could not ask GitLab/);
   const say = await checkVersion(null, C, false, answers({ [`${FLOOR_COMMIT}...${C}`]: { status: 'ahead' } }));
   assert.match(say.join('\n'), /No record of the installed version/);
 });

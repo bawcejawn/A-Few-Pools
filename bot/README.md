@@ -55,7 +55,16 @@ It prints the **bot address** and saves its key in `bot.key`.
 - `"github"` → `"token"`: the GitHub token from step 5
 - Leave `"mode": "paper"` for now.
 
-### 5. GitHub token (so the bot can email you)
+### 5. Alert emails (so the bot can email you)
+Since 2026-12-11 the bot emails you through a small Cloudflare worker (`workers/alerts/`), not GitHub. A **live** bot
+refuses to start without a way to email (the upgrade alert, audit AB-067).
+1. Cloudflare dashboard → **afewpools.com** → **Email** → **Email Routing** → turn it on, then **Destination addresses**
+   → add your inbox and click the link in the email Cloudflare sends you.
+2. In the repo's `workers\alerts` folder: `node setup-alerts.mjs --to <your inbox> --bot C:\koin-chart\bot`. It uploads the
+   worker, gives it your inbox and a new random secret (never shown), writes `"alerts": { "url", "secret" }` into
+   `config.json` (backup kept) and sends a test email. The worker only ever emails that one inbox, at most 20 an hour.
+
+Old way (only if GitHub ever works again), a GitHub token:
 github.com → your picture → **Settings** → **Developer settings** → **Personal access tokens** → **Fine-grained tokens** → **Generate new token**:
 - Name: `a-few-pools bot`, expiration: 1 year
 - Repository access: **Only select repositories** → `A-Few-Pools-status` (only that one; **never** `A-Few-Pools`)
@@ -110,12 +119,13 @@ After you've looked at the first live trades, send the rest of the KOIN to the b
 | To… | Do this |
 |---|---|
 | Stop trading now | `stop-bot.bat` (resume: `resume-bot.bat`) |
+| Peg protector on / off (vUSDT/vUSDC band check) | `peg-protector-on.bat` / `peg-protector-off.bat` (OFF by default; no restart: ON stops the next cross trade at once, OFF applies at the next pool scan; the bot log says which) |
 | Pause from your phone | dashboard → **Pause or resume the bot** (edit `pause.json` on the `bot-control` branch on github.com: `"paused": true` or `false`) Only a NEWER edit by you counts: if `bot-control` is ever put back to an older edit, the bot stays paused (it remembers your newest edit in `data/remote-pause-seen.json`). To resume, make a new edit. If that ever does not work (for example a commit with a wrong clock), stop the bot, delete `data\remote-pause-seen.json`, and start it again. |
 | Take some tokens out (e.g. UP to your wallet) | close the bot, then `.\withdraw-bot.bat <token> <amount or all> <your wallet address>` (token: KOIN, VHP, vETH, vUSDT, vUSDC, UP or RLE; add `--dry` to only look). It sends only that token; you type the address's last 6 characters to confirm. An address with contract code (a token, pool or Baskets) is refused. Then start-bot.bat. KOIN can only move as fast as the bot's mana allows |
 | Emergency: bot.key may be stolen | close the bot, then `.\rescue-bot.bat <address of a NEW wallet>` (add `--dry` to only look first, `--watch` to keep sending KOIN as its mana refills). It moves every token to that address (also kept and claimed fee tokens, and RLE); an address with contract code is refused (also a smart-contract wallet: use a plain new wallet); you type the address's last 6 characters to confirm |
 | See how it's doing | https://afewpools.com/bot.html |
 | Restore after a PC failure | install Node + repo again, drag the `.kcbak` onto `restore-bot.bat` |
-| Update the bot | stop it, then `.\update-bot.bat <commit id> <sha256>` with the two values from the release notes. It installs only that exact commit, only if the download's SHA-256 matches and GitHub confirms the commit is on main (merged code; a fork or unmerged pull request is refused) and that it is not older than the version installed now (going back needs `--downgrade` added at the end, and nothing older than the updater's oldest allowed version is ever installed, even without `data\installed.json`); files the new version no longer has are removed from `src` (and any file an earlier update installed); `bot.key`, `config.json`, `data` and `backups` are never touched |
+| Update the bot | stop it, then `.\update-bot.bat <commit id> <sha256>` with the two values from the release notes. It installs only that exact commit, only if the download (GitLab's zip of that commit, gitlab.com/bawcejawn-group/a-few-pools, since 2026-12-11) has the SHA-256 you pasted and GitLab confirms the commit is on main (merged code; a fork or unmerged merge request is refused) and that it is not older than the version installed now (going back needs `--downgrade` added at the end, and nothing older than the updater's oldest allowed version is ever installed, even without `data\installed.json`); files the new version no longer has are removed from `src` (and any file an earlier update installed); `bot.key`, `config.json`, `data` and `backups` are never touched |
 
 ## Settings reference (`config.json`)
 
@@ -131,7 +141,7 @@ After you've looked at the first live trades, send the rest of the KOIN to the b
 | `loops.floatOverrideEdgePct` | 15 | A VHP gap this big may use the loop float too |
 | `loops.alsoStart` | vETH, vUSDT, vUSDC | Loops also start from these tokens when the bot holds them (profit stays in that token). `[]` turns it off |
 | `loops.pegged` | [[vUSDT, vUSDC]] | Tokens counted 1:1 as one: a loop from vUSDT may end in vUSDC (and back), which also trades the peg gap |
-| `loops.pegBandPct` | 10 | Loops keep closing vUSDT/vUSDC gaps through a normal depeg. Those tokens count 1:1 only while KoinDX's prices for them are within this % of each other (checked with every pool scan). Outside it, or with a price missing or KoinDX unreachable, a loop must end in the token it started from. KoinDX prices come from the Koinos pools themselves, so this limits how far apart the two pools can be when the bot treats them as equal; it does not see a depeg elsewhere that hasn't reached Koinos yet |
+| `loops.pegBandPct` | 10 | Used only while the peg protector is ON (`peg-protector-on.bat`; it is OFF by default, and then vUSDT/vUSDC always count 1:1, however far apart). Loops keep closing vUSDT/vUSDC gaps through a normal depeg. Those tokens count 1:1 only while KoinDX's prices for them are within this % of each other (checked with every pool scan). Outside it, or with a price missing or KoinDX unreachable, a loop must end in the token it started from. KoinDX prices come from the Koinos pools themselves, so this limits how far apart the two pools can be when the bot treats them as equal; it does not see a depeg elsewhere that hasn't reached Koinos yet |
 | `loops.maxHops` | 5 | Longest loop (pools per trade) |
 | `loops.revisitTokens` | true | A loop may pass a token twice (and go back out through a pool it went in through), so price gaps between two pools of the same pair are found. It still starts and ends in KOIN with an on-chain minimum |
 | `manaReserveKoin` | 5 | Mana kept back for the next transactions |
@@ -148,6 +158,7 @@ After you've looked at the first live trades, send the rest of the KOIN to the b
 | `loops.includeUnlisted` | false | Route through unlisted tokens too (live: only with the Bot Guard on) |
 | `loops.codeTokens` | true | Code scan: a token on no list may join the loops only if its code is exactly the checked KoinCity token template (the code UP, RLE and most KoinCity tokens run). Each token is scanned before it joins, re-scanned every 30 minutes, and again right before every loop trade that uses it; changed or unreadable code keeps it out. `false` turns it off. |
 | `fees.claimUsd` | 1 | Claim owner fees once they're worth this (one transaction for all pools; if the chain refuses it, the bot claims pool by pool and skips a refused pool for 24 hours, with an email) |
+| `ownPools.contract` | live pool | Your pool contract. While its owner switch is paused (swaps and deposits stopped), the bot reads that from your node (every 10 s at most) and leaves your pools out of loops, fee swaps and reinvesting: nothing is sent, refused or parked. Owner fees are still claimed. One line in the log when it pauses and when it is unpaused; no restart needed |
 | `fees.liquidityWallet` | | Where reinvested LP shares go |
 | `fees.reinvestEveryMin` | 60 | How often waiting fee tokens (claimed owner fees and website swap fees in your pools' tokens) are put into your pools, even when no owner fees are claimed |
 | `fees.reinvestMinKoin` | 20 | One liquidity add is sent only when it is worth at least this much KOIN (valued with your own KOIN pools), so small amounts never cost mana. `fees.compound: false` (or `fees.enabled: false`) switches reinvesting off. An add the chain refuses is retried after 6 hours |

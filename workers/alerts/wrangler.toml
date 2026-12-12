@@ -1,0 +1,20 @@
+# A Few Pools bot alerts by email. Deploy from this folder: npx wrangler@4 deploy
+# Secrets (never in this file): npx wrangler@4 secret put ALERT_TO   and   ALERT_SECRET (setup-alerts.mjs does both)
+name = "afp-alerts"
+main = "worker.mjs"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[vars]
+ALERT_FROM = "bot-alerts@afewpools.com"
+
+[[send_email]]
+name = "EMAIL"
+
+[[durable_objects.bindings]]
+name = "LIMITER"
+class_name = "AlertLimiter"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["AlertLimiter"]
