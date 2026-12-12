@@ -1,4 +1,4 @@
-// AB-022: the updater installs only a commit GitLab confirms is on main (moved from GitHub 2026-12-11). AB-039 (updater part): paths never go
+// AB-022: the updater installs only a commit GitHub confirms is on main (back from GitLab 2026-12-12). AB-039 (updater part): paths never go
 // inside the PowerShell command text.
 const test = require('node:test');
 const assert = require('node:assert');
@@ -8,36 +8,36 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawnSync } = require('child_process');
 const { onMain, notOlder, compare, FLOOR_COMMIT, API } = require('../src/update');
-const { fakeGitLab } = require('./fixtures/fake-gitlab');
+const CMP = `https://api.github.com/repos/bawcejawn/A-Few-Pools/compare`;
+const { fakeGitHub } = require('./fixtures/fake-github');
 
 const C = 'a'.repeat(40);
 const M = 'd'.repeat(40);
 
 test('onMain: the tip of main or an older commit of main is accepted; diverged, ahead, not found or no answer is refused', async () => {
-  assert.strictEqual(await onMain(C, fakeGitLab({}, { mainTip: C })), 'identical');
-  assert.strictEqual(await onMain(C, fakeGitLab({ [`${M}...${C}`]: 'behind' })), 'behind');
-  for (const bad of ['diverged', 'ahead', 'not found']) await assert.rejects(onMain(C, fakeGitLab({ [`${M}...${C}`]: bad })), /REFUSED/);
-  await assert.rejects(onMain(C, async () => { throw new Error('offline'); }), /could not ask GitLab/);
-  await assert.rejects(onMain(C, async () => Buffer.from('<html>')), /could not ask GitLab/);
-  await assert.rejects(onMain(C, async () => Buffer.from('{"commit":{"id":"main"}}')), /could not ask GitLab/, 'a main tip that is not a commit id');
-  await assert.rejects(onMain(C, async u => Buffer.from(/branches/.test(u) ? `{"commit":{"id":"${M}"}}` : '{"id":"short"}')), /could not ask GitLab/, 'a merge base that is not a commit id');
-  await assert.rejects(onMain('main', fakeGitLab({}, { mainTip: C })), /full commit/);
+  assert.strictEqual(await onMain(C, fakeGitHub({}, { mainTip: C })), 'identical');
+  assert.strictEqual(await onMain(C, fakeGitHub({ [`${M}...${C}`]: 'behind' })), 'behind');
+  for (const bad of ['diverged', 'ahead', 'not found']) await assert.rejects(onMain(C, fakeGitHub({ [`${M}...${C}`]: bad })), /REFUSED/);
+  await assert.rejects(onMain(C, async () => { throw new Error('offline'); }), /could not ask GitHub/);
+  await assert.rejects(onMain(C, async () => Buffer.from('<html>')), /could not ask GitHub/);
+  await assert.rejects(onMain(C, async () => Buffer.from('{"message":"Bad credentials"}')), /could not ask GitHub/, 'no compare status');
+  await assert.rejects(onMain(C, async () => Buffer.from('{"status":"IDENTICAL "}')), /could not ask GitHub/, 'an unknown status');
+  await assert.rejects(onMain('main', fakeGitHub({}, { mainTip: C })), /full commit/);
 });
 
-test('onMain asks GitLab (project 90174472) for main\'s newest commit, then the merge base of main and exactly that commit', async () => {
-  const get = fakeGitLab({ [`${M}...${C}`]: 'behind' });
+test('onMain asks GitHub to compare the main branch with exactly that commit', async () => {
+  const get = fakeGitHub({ [`${M}...${C}`]: 'behind' });
   await onMain(C, get);
-  assert.deepStrictEqual(get.urls, [`https://gitlab.com/api/v4/projects/90174472/repository/branches/main`,
-    `https://gitlab.com/api/v4/projects/90174472/repository/merge_base?refs%5B%5D=${M}&refs%5B%5D=${C}`]);
-  assert.strictEqual(API, 'https://gitlab.com/api/v4/projects/90174472');
+  assert.deepStrictEqual(get.urls, [`${CMP}/refs/heads/main...${C}`]);
+  assert.strictEqual(API, 'https://api.github.com/repos/bawcejawn/A-Few-Pools');
 });
 
 test('compare: only full commit ids go into a URL', async () => {
-  for (const [base, head] of [['main', 'main'], ['abc', C], [C, 'x'.repeat(40)], [C + '&refs[]=main', C]]) await assert.rejects(compare(base, head, fakeGitLab()), /only full commit ids/);
+  for (const [base, head] of [['main', 'main'], ['abc', C], [C, 'x'.repeat(40)], [C + '&refs[]=main', C]]) await assert.rejects(compare(base, head, fakeGitHub()), /only full commit ids/);
 });
 
 // runs the real update.js with the network and the unzip step stubbed; returns what it contacted and printed
-// status: how the commit relates to main (GitLab merge bases: main check, then newer-than-installed check)
+// status: how the commit relates to main (GitHub compare: main check, then newer-than-installed check)
 // floor: the answer for the compare with the updater's FLOOR_COMMIT (AB-079), 'ahead' unless a test says otherwise
 function run(status, zipPathTag = '', { installed, args = [], older, floor } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "upd-onmain-" + zipPathTag));
@@ -49,12 +49,11 @@ function run(status, zipPathTag = '', { installed, args = [], older, floor } = {
     const LOG = ${JSON.stringify(log)};
     https.get = (url, opts, cb) => { fs.appendFileSync(LOG, 'GET ' + url + '\\n'); const res = new EventEmitter(); res.headers = {}; res.resume = () => {}; res.statusCode = 200;
       const u = String(url), M = 'd'.repeat(40), C = 'a'.repeat(40), FLOOR = ${JSON.stringify(FLOOR_COMMIT)};
-      // GitLab: main's newest commit, then merge bases. status = C against main, older = C against installed, floor = C against FLOOR
-      const st = (from) => from === M ? ${JSON.stringify(status)} : from === FLOOR ? ${JSON.stringify(floor || 'ahead')} : ${JSON.stringify(older || 'ahead')};
-      const mb = /merge_base\\?refs%5B%5D=([0-9a-f]{40})&/.exec(u);
-      const body = /archive\\.zip/.test(u) ? Buffer.from(${JSON.stringify(ZIP)})
-        : /branches\\/main$/.test(u) ? Buffer.from(JSON.stringify({ commit: { id: ${JSON.stringify(status)} === 'identical' ? C : M } }))
-        : Buffer.from(JSON.stringify({ id: st(mb[1]) === 'ahead' ? mb[1] : st(mb[1]) === 'behind' ? C : 'e'.repeat(40) }));
+      // GitHub compare: status = C against main, older = C against installed, floor = C against FLOOR
+      const cmp = /\\/compare\\/(refs\\/heads\\/main|[0-9a-f]{40})\\.\\.\\./.exec(u);
+      const st = (from) => from === 'refs/heads/main' ? ${JSON.stringify(status)} : from === FLOOR ? ${JSON.stringify(floor || 'ahead')} : ${JSON.stringify(older || 'ahead')};
+      const body = /^https:\\/\\/codeload\\.github\\.com\\/bawcejawn\\/A-Few-Pools\\/zip\\/a{40}$/.test(u) ? Buffer.from(${JSON.stringify(ZIP)})
+        : Buffer.from(JSON.stringify({ status: st(cmp[1]) }));
       setImmediate(() => { cb(res); res.emit('data', body); res.emit('end'); }); const req = new EventEmitter(); return req; };
     cp.execFileSync = (cmd, args, o) => { fs.appendFileSync(LOG, 'EXEC ' + cmd + ' ' + JSON.stringify(args) + ' ENV ' + ((o && o.env && o.env.AFP_ZIP) || '') + '\\n'); throw new Error('STOP-HERE'); };
   `);
@@ -87,13 +86,14 @@ test('a commit on main goes on to unpacking; the zip path is passed in the envir
 
 test('notOlder: a commit older than (or beside) the installed one is refused; newer or first install is fine', async () => {
   const OLD = 'b'.repeat(40);
-  const get = fakeGitLab({ [`${OLD}...${C}`]: 'ahead' });
+  const get = fakeGitHub({ [`${OLD}...${C}`]: 'ahead' });
   assert.strictEqual(await notOlder(OLD, C, get), 'ahead');
-  assert.deepStrictEqual(get.urls, [`https://gitlab.com/api/v4/projects/90174472/repository/merge_base?refs%5B%5D=${OLD}&refs%5B%5D=${C}`]);
-  assert.strictEqual(await notOlder(null, C, fakeGitLab({ [`${OLD}...${C}`]: 'behind' })), 'first', 'nothing installed yet: nothing to compare');
-  assert.strictEqual(await notOlder(C, C, fakeGitLab()), 'first', 'reinstalling the same commit is fine');
-  for (const bad of ['behind', 'diverged', 'not found']) await assert.rejects(notOlder(OLD, C, fakeGitLab({ [`${OLD}...${C}`]: bad })), /REFUSED: .* is older/);
-  await assert.rejects(notOlder(OLD, C, async () => { throw new Error('offline'); }), /could not ask GitLab/);
+  assert.deepStrictEqual(get.urls, [`${CMP}/${OLD}...${C}`]);
+  assert.strictEqual(await notOlder(null, C, fakeGitHub({ [`${OLD}...${C}`]: 'behind' })), 'first', 'nothing installed yet: nothing to compare');
+  assert.strictEqual(await notOlder(C, C, fakeGitHub()), 'first', 'reinstalling the same commit is fine');
+  await assert.rejects(notOlder(OLD, C, fakeGitHub({ [`${OLD}...${C}`]: 'behind' })), /REFUSED: .* is older/);
+  for (const bad of ['diverged', 'not found']) await assert.rejects(notOlder(OLD, C, fakeGitHub({ [`${OLD}...${C}`]: bad })), /REFUSED: the installed b{40} is not in the history of a{40} on GitHub .*add --downgrade/, 'a GitLab-era install');
+  await assert.rejects(notOlder(OLD, C, async () => { throw new Error('offline'); }), /could not ask GitHub/);
 });
 
 test('main(): code older than the installed version is refused (nothing unpacked) unless --downgrade is given', () => {
@@ -101,7 +101,7 @@ test('main(): code older than the installed version is refused (nothing unpacked
   let r = run('behind', '', { installed: OLD, older: 'behind' });
   assert.match(r.stdout, /REFUSED: commit a{40} is older than the installed b{40}/);
   assert.ok(!/EXEC/.test(r.log), 'nothing unpacked');
-  assert.match(r.log, /merge_base\?refs%5B%5D=b{40}&refs%5B%5D=a{40}/);
+  assert.match(r.log, /compare\/b{40}\.\.\.a{40}/);
   r = run('behind', '', { installed: OLD, older: 'behind', args: ['--downgrade'] });
   assert.match(r.stdout, /--downgrade given/);
   assert.ok(/EXEC/.test(r.log), 'unpacking started with --downgrade');
@@ -127,4 +127,23 @@ test('main(): a missing or damaged installed.json is said out loud; an unknown t
   r = run('behind', '', { args: ['--force'] });
   assert.match(r.stdout, /Usage: update-bot\.bat/);
   assert.ok(!/GET/.test(r.log), 'nothing downloaded');
+});
+
+test('a redirect anywhere but codeload.github.com or api.github.com is refused (the zip and the compare answer)', async () => {
+  const https = require('https');
+  const { EventEmitter } = require('events');
+  const real = https.get;
+  const seen = [];
+  https.get = (url, opts, cb) => {
+    seen.push(String(url));
+    const res = new EventEmitter(); res.resume = () => {};
+    res.statusCode = 302; res.headers = { location: /gist/.test(url) ? 'https://api.github.com/x' : 'https://gist.githubusercontent.com/evil/compare.json' };
+    setImmediate(() => cb(res)); return new EventEmitter();
+  };
+  try {
+    delete require.cache[require.resolve('../src/update')];
+    const u = require('../src/update');
+    await assert.rejects(u.onMain(C), /refused redirect to gist\.githubusercontent\.com/);
+    assert.deepStrictEqual(seen, [`${CMP}/refs/heads/main...${C}`], 'the redirect target was never contacted');
+  } finally { https.get = real; delete require.cache[require.resolve('../src/update')]; }
 });
