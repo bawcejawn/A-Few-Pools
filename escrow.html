@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://api.koinos.io https://api.koinosblocks.com https://ethereum-rpc.publicnode.com https://ethereum-sepolia-rpc.publicnode.com https://mainnet.base.org https://sepolia.base.org http://127.0.0.1:* http://localhost:*; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://api.koinos.io https://api.koinosblocks.com https://ethereum-rpc.publicnode.com https://ethereum-sepolia-rpc.publicnode.com https://mainnet.base.org https://sepolia.base.org; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <link rel="icon" type="image/svg+xml" href="img/favicon.svg">
 <link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
 <meta name="theme-color" content="#0c0e13">
@@ -30,16 +30,16 @@
 <meta name="twitter:description" content="Trade Koinos tokens with someone you do not know: both sides get their tokens in the same step, or the maker gets theirs back. Browse listed offers or list your own.">
 <meta name="twitter:image" content="https://afewpools.com/img/social-card.png">
 <link rel="preload" href="css/fonts/inter-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="css/base.css?v=202612040554">
+<link rel="stylesheet" href="css/base.css?v=202612111945">
 <link rel="stylesheet" href="css/theme.css?v=202612050154">
-<link rel="stylesheet" href="css/app.css?v=202612050112">
+<link rel="stylesheet" href="css/app.css?v=202612111945">
 <link rel="stylesheet" href="css/p2p.css?v=202612091843">
 </head>
 <body>
-<script src="js/i18n-es.js?v=202612100031"></script>
+<script src="js/i18n-es.js?v=202612112222"></script>
 <script src="js/i18n.js?v=202612091531"></script>
-<script src="js/site-nav.js?v=202612100031"></script>
-<script src="js/app.js?v=202612100031"></script>
+<script src="js/site-nav.js?v=202612111945"></script>
+<script src="js/app.js?v=202612111945"></script>
 <div class="top">
 <header>
   <h1>Escrow swap<small>Trade tokens on Koinos, Base or Ethereum with someone you don't know: both sides swap in the same step, or nothing happens</small></h1>
@@ -124,12 +124,11 @@
         <label for="network">Network</label>
         <select id="network">
           <option value="mainnet">Koinos mainnet</option>
-          <option value="local">Local test chain (this computer)</option>
-          <option value="custom">Another test node…</option>
         </select>
+        <p class="hint">This page talks only to the public Koinos nodes. To practise on a test chain, use the <a href="https://bawcejawn.github.io/Koinos-Tools/escrow/" target="_blank" rel="noopener">Koinos Tools escrow page</a>.</p>
         <div id="custom-row" hidden>
           <label for="custom-url">Node address</label>
-          <input id="custom-url" type="text" placeholder="http://127.0.0.1:8280" autocomplete="off" spellcheck="false" maxlength="200">
+          <input id="custom-url" type="text" placeholder="https://…" autocomplete="off" spellcheck="false" maxlength="200">
           <p class="hint">Test chains only: the page refuses it if the node turns out to be mainnet. No fees on test chains.</p>
         </div>
         <label for="escrow">Escrow address</label>
@@ -138,6 +137,13 @@
           <button type="button" id="check-escrow" class="secondary">Check</button>
         </div>
         <p class="hint" id="escrow-note"></p>
+        <h3>Site owner: upload escrow version 2</h3>
+        <p class="hint">For A Few Pools' owner, once. Pick a <strong>new</strong> Kondor account that has never sent anything
+          (about 50 KOIN in it for the Mana) with the wallet button at the top right, then press the button twice. That
+          account becomes the new escrow and can never be used for anything else. The site keeps using the old escrow until a
+          reviewed update switches it to the new address.</p>
+        <button type="button" id="upload-v2" class="secondary">Upload escrow version 2</button>
+        <p id="upload-v2-status" class="result" role="status" aria-live="polite"></p>
       </details>
     </div>
 
@@ -279,7 +285,7 @@
 <script src="js/koinprice.js?v=202612051546"></script>
 <script src="js/offersabi.js?v=202612090101"></script>
 <script type="module" src="kt/copy.js?v=202612060700"></script>
-<script type="module" src="js/escrow-page.js?v=202612091843"></script>
-<script type="module" src="js/escrow-evm.js?v=202612090550"></script>
+<script type="module" src="js/escrow-page.js?v=202612112230"></script>
+<script type="module" src="js/escrow-evm.js?v=202612100632"></script>
 </body>
 </html>

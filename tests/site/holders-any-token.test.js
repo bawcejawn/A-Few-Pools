@@ -71,7 +71,7 @@ test('holders page: lookup box, unvetted warning, scripts and read-only chain ac
   for (const f of ['token-safety', 'holders-live']) assert.ok(html.indexOf(`js/${f}.js?v=`) > 0 && html.indexOf(`js/${f}.js?v=`) < html.indexOf('js/holders.js?v='), `${f}.js must load before holders.js`);
   // the page's chain access stays limited to the two public Koinos nodes it already used (no new hosts)
   // (plus KoinDX's public token list for the "Other tokens" group, the same host the Tokens page reads)
-  assert.match(html, /connect-src 'self' https:\/\/api\.koinos\.io https:\/\/api\.koinosblocks\.com https:\/\/api\.koindx\.com https:\/\/tokens\.koindx\.com https:\/\/raw\.githubusercontent\.com;/);
+  assert.match(html, /connect-src 'self' https:\/\/api\.koinos\.io https:\/\/api\.koinosblocks\.com https:\/\/api\.koindx\.com https:\/\/tokens\.koindx\.com https:\/\/data\.afewpools\.com;/);
   assert.match(js, /Unvetted token\./);
   // read-only: no signing, no wallet, no transactions
   assert.ok(!/\.sign\(|signTransaction|sendTransaction|Signer|kondor|walletconnect/i.test(js + src('js/holders-live.js')), 'holders scripts must stay read-only');

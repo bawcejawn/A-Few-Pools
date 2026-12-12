@@ -1,7 +1,7 @@
 // Bot dashboard: reads the bot's heartbeat (bot-status branch). Read-only.
 (() => {
   const REPO = 'bawcejawn/A-Few-Pools';
-  const RAW = 'https://raw.githubusercontent.com/bawcejawn/A-Few-Pools-status/bot-status/'; // the bot's status lives in its own repo
+  const RAW = 'https://data.afewpools.com/bot-status/'; // the bot's status, uploaded by the PC job runner (site-jobs, project afp)
   const $ = id => document.getElementById(id);
   const fmt = (x, d = 2) => x == null || isNaN(x) ? '—' : (+x).toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: Math.min(d, 2) });
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -38,12 +38,12 @@
   $('pauseBtn').href = `https://github.com/${REPO}/edit/bot-control/pause.json`;
 
   async function getStatus() {
-    const r = await fetch(RAW + 'status.json?t=' + Date.now());
+    const r = await fetch(RAW + 'status.json?m=' + Math.floor(Date.now() / 60e3));
     if (!r.ok) throw new Error('no status yet');
     return r.json();
   }
   async function getHistory() {
-    try { const t = await (await fetch(RAW + 'history.jsonl?t=' + Date.now())).text(); return t.trim().split('\n').filter(Boolean).map(l => JSON.parse(l)); } catch (e) { return []; }
+    try { const t = await (await fetch(RAW + 'history.jsonl?m=' + Math.floor(Date.now() / 60e3))).text(); return t.trim().split('\n').filter(Boolean).map(l => JSON.parse(l)); } catch (e) { return []; }
   }
   function renderState(s) {
     const age = Date.now() - new Date(s.at).getTime();
@@ -159,15 +159,34 @@
     const since = P.since && !isNaN(new Date(P.since)) ? new Date(P.since).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : null;
     $('resNote').textContent = (since ? `Lifetime counts from the bot's first trade on ${since}. ` : '') + 'Extra VHP and extra KOIN are added 1:1 in the total, the same way the bot compares them.';
   }
+  // KOIN moved out of the bot (e.g. Carl's ~420,000 KOIN withdrawal on 11 Dec 2026) flattened the chart under one old
+  // peak. Loops never end with less than they started with, so a fall of more than MOVE_OUT between two reports that
+  // the bot's own VHP buys (today.koinOnVhp, which starts again at 0 each day) don't explain is most likely KOIN moved
+  // out. The chart then starts after the last such drop and says so; "Show all reports" marks each drop. The Results
+  // above come from the bot's trades, so a move out is never counted there as a loss or a gain.
+  const MOVE_OUT = 0.25;
+  const sparkMoves = pts => pts.map((p, i) => { if (!i || !(pts[i - 1].koin > 0)) return -1; const a = +((pts[i - 1].today || {}).koinOnVhp) || 0, b = +((p.today || {}).koinOnVhp) || 0, vhp = b >= a ? b - a : b; return pts[i - 1].koin - p.koin - vhp > pts[i - 1].koin * MOVE_OUT ? i : -1; }).filter(i => i > 0);
+  let sparkAll = false;
   function renderSpark(h) {
-    const pts = h.filter(x => x.koin != null);
-    if (pts.length < 2) { $('spark').innerHTML = ''; $('sparkNote').textContent = 'Not enough reports yet.'; return; }
+    const all = h.filter(x => x.koin != null && isFinite(x.koin) && !isNaN(new Date(x.at)));
+    if (all.length < 2) { $('spark').innerHTML = ''; $('sparkNote').textContent = 'Not enough reports yet.'; return; }
+    const moves = sparkMoves(all), last = moves.length ? moves[moves.length - 1] : -1;
+    const since = !sparkAll && last > 0 && all.length - last >= 2;
+    const pts = since ? all.slice(last) : all;
     const xs = pts.map(p => new Date(p.at).getTime()), ys = pts.map(p => p.koin);
     const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys) || 1;
     const X = x => ((x - x0) / Math.max(1, x1 - x0)) * 596 + 2, Y = y => 116 - ((y - y0) / Math.max(1e-9, y1 - y0)) * 108;
     const d = pts.map((p, i) => `${i ? 'L' : 'M'}${X(xs[i]).toFixed(1)},${Y(ys[i]).toFixed(1)}`).join('');
-    $('spark').innerHTML = `<path d="${d}" fill="none" stroke="var(--acc)" stroke-width="2" vector-effect="non-scaling-stroke"/>`;
-    $('sparkNote').textContent = `Low ${fmt(y0)} · high ${fmt(y1)} KOIN · ${pts.length} reports`;
+    // a dashed line at each move out (only when the whole history is shown)
+    const marks = since ? '' : moves.map(i => { const x = X((new Date(all[i - 1].at).getTime() + new Date(all[i].at).getTime()) / 2).toFixed(1); return `<line x1="${x}" x2="${x}" y1="0" y2="120" stroke="var(--mute)" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/>`; }).join('');
+    $('spark').innerHTML = marks + `<path d="${d}" fill="none" stroke="var(--acc)" stroke-width="2" vector-effect="non-scaling-stroke"/>`;
+    const day = t => new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    let note = `Low ${fmt(y0)} · high ${fmt(y1)} KOIN · ${pts.length} reports`;
+    const canSince = last > 0 && all.length - last >= 2;
+    if (since) note = `Since a big drop in the bot's KOIN between ${esc(day(all[last - 1].at))} and ${esc(day(all[last].at))} (${fmt(all[last - 1].koin)} → ${fmt(all[last].koin)} KOIN), most likely KOIN moved out of the bot. The results above come from the bot's trades, so a move out is not counted there. ` + note + ' <button type="button" class="btn small" id="sparkAll">Show all reports</button>';
+    else if (moves.length) note += `. Dashed line${moves.length === 1 ? '' : 's'}: a big drop in KOIN not explained by VHP buys, most likely KOIN moved out of the bot.` + (canSince ? ' <button type="button" class="btn small" id="sparkAll">Since the last drop</button>' : '');
+    $('sparkNote').innerHTML = note;
+    const b = $('sparkAll'); if (b) b.onclick = () => { sparkAll = !sparkAll; renderSpark(h); };
   }
   // the bot's own trades from its on-chain history (js/bottrades.js), so a trade shows up here within a minute
   async function renderTrades() {

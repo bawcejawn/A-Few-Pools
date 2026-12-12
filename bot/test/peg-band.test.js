@@ -11,6 +11,8 @@ const E8 = 100000000n;
 const VUSDT = '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh', VUSDC = '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj';
 const notifier = { async send() { return true; }, dailyDue() { return null; } };
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'peg-'));
+// these tests are about the peg protector's band, so it is ON (data/PEG-PROTECTOR-ON; the default is OFF)
+const protectorOn = d => { fs.writeFileSync(path.join(d, 'PEG-PROTECTOR-ON'), 'on'); return d; };
 // KOIN at $0.05: a pool's usd = 2 x its KOIN side x 0.05, so each stablecoin's KoinDX price = its pool's KOIN rate
 const pairs = (usdcKoin) => [
   { id: 'PT', t0: VUSDT, t1: 'koin', r0: 1000, r1: 20000, usd: 2 * 20000 * 0.05, feeBps: 25, d0: 8, d1: 8 },   // vUSDT = $1.00
@@ -29,7 +31,7 @@ function loopBot(usdcKoin, over = {}) {
     mode: 'paper', rpc: [], producerAddress: '1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd', reserveKoin: 100, lowBalanceKoin: 150, pollMs: 3000, remotePause: false,
     vhp: { enabled: false }, paper: { startKoin: 1000 },
     loops: { enabled: true, starts: ['koin'], alsoStart: [VUSDT, VUSDC], minProfitKoin: 0.0001, keepProfitPct: 50, minPoolUsd: 1, scanEverySec: 60, everyBlock: true, includeUnlisted: false, allowTokens: [], ...over },
-  }, { chain: c, dataDir: tmp(), notifier });
+  }, { chain: c, dataDir: protectorOn(tmp()), notifier });
   bot.scan = { koindx: pairs(usdcKoin), listed: new Set([VUSDT, VUSDC, 'koin', ADDR.KOIN]) };
   bot.scan.peg = bot.pegEquiv(bot.scan.koindx);
   bot.lastLoopScan = Date.now();

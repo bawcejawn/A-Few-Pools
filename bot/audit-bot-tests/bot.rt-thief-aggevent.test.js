@@ -50,7 +50,7 @@ function mockChain(history) {
     async mana() { return 1000n * E8; },
     async allowance() { return 0n; },
     async reserves() { return { a: 100000n * E8, b: 10000n * E8 }; },
-    async token0() { return ADDR.KOIN; },
+    async token0() { return ADDR.KOIN; }, async primaryPool(p) { return { ...(await this.reserves(p)), token0: await this.token0(p) }; }, /* AB-079 primary node: same answers */
     async send(signer, ops) { sent.push(ops); return { id: '0xtest' + sent.length }; },
     async verify() { return { ok: true, sources: 3, bad: [] }; },
     async accountHistory(a, seq) { return history.filter(v => +v.seq_num >= (seq || 0)); },
@@ -63,7 +63,7 @@ function makeBot(chain) {
   bot.live = true; bot.address = BOT; bot.guardOn = false;
   bot._fetchPairs = async () => [];
   bot._fetchListed = async () => new Set();
-  bot._priceBook = async () => new Map([[ADDR.KOIN, 0.015]]);
+  bot._prices = async () => new Map([[ADDR.KOIN, 0.015]]);
   return bot;
 }
 

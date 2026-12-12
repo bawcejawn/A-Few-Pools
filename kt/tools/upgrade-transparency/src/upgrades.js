@@ -1,4 +1,5 @@
-// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit 8c86a5d.
+// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit f7ec548f461f8194d398a3f3feaba28d9e913ef9 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
+import { isMainnetChainId } from '../../kit/src/chain-id.js';
 // Upgrade transparency: read what code a Koinos contract runs now (its fingerprint) and who may
 // replace it (its permission flags), find the uploads in its history, compare them with what was
 // recorded or announced, and check notice and watch-list files.
@@ -330,6 +331,23 @@ export async function readTxTime(url, txId, options = {}) {
   return { height: Number(item.block_height ?? item.block?.header?.height ?? 0), time: time > 0 ? time : null };
 }
 
+// Who sent an upload: the transaction's Mana payer, the account it was sent for (payee, when set), how
+// many signatures it carried and every operation in it (an upload often comes with a set-up call).
+export async function readUploadSender(url, txId, options = {}) {
+  const t = await rpc(url, 'transaction_store.get_transactions_by_id', { transaction_ids: [txId] }, options);
+  const trx = t.transactions?.[0]?.transaction;
+  if (!trx) return null;
+  const header = trx.header ?? {};
+  const ops = (trx.operations ?? []).map((op) => {
+    if (op.upload_contract) return `upload ${op.upload_contract.contract_id}`;
+    if (op.call_contract) return `call ${op.call_contract.contract_id} entry ${op.call_contract.entry_point}`;
+    if (op.set_system_call) return 'set system call';
+    if (op.set_system_contract) return 'set system contract';
+    return Object.keys(op)[0] ?? 'unknown';
+  });
+  return { payer: header.payer ?? null, payee: header.payee ?? null, signatures: (trx.signatures ?? []).length, operations: ops };
+}
+
 // ---- plain words ----
 
 // What the flags mean for "who can change this contract", in plain words.
@@ -451,7 +469,7 @@ function checkHeader(file, standard, errors) {
   if (file.standard !== standard) errors.push(`standard must be "${standard}"`);
   if (!['mainnet', 'local'].includes(file.network)) errors.push('network must be "mainnet" or "local"');
   if (typeof file.chainId !== 'string' || !file.chainId) errors.push('chainId is required');
-  if (file.network === 'mainnet' && file.chainId !== MAINNET_CHAIN_ID) errors.push('a mainnet file must have the mainnet chainId');
+  if (file.network === 'mainnet' && !isMainnetChainId(file.chainId)) errors.push('a mainnet file must have the mainnet chainId');
   if (!DATE.test(String(file.updated))) errors.push('updated must be a date like 2026-12-05');
   return true;
 }

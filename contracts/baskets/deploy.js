@@ -39,8 +39,9 @@ const E8 = 100000000;
 const PAY_TOKEN = process.env.PAY_TOKEN || '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh';
 // Carl's settings (3 Dec 2026): 10 vUSDT a week, up to 50 sponsored Baskets at once, 1 vUSDT request fee (never refunded)
 const SETTINGS = { price_per_week: String(10 * E8), max_active: 50, request_fee: String(1 * E8) };
-const FLAGS = { authorizesCallContract: true, authorizesTransactionApplication: false, authorizesUploadContract: true };
-// an upgrade switches all three on, like the pool (AB-062): the contract's own address can then never pay a transaction
+// a set-up and an upgrade switch all three on, like the pool and every other contract here (AB-062): authorize() then
+// refuses transaction_application, so the contract's own address can never pay for a transaction, even with its key
+const FLAGS = { authorizesCallContract: true, authorizesTransactionApplication: true, authorizesUploadContract: true };
 const UPGRADE_FLAGS = { authorizesCallContract: true, authorizesTransactionApplication: true, authorizesUploadContract: true };
 
 const isAddr = a => /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(a || '');
@@ -259,7 +260,7 @@ async function confirm(file, rpc) {
   let st = {}; try { st = (await new Contract({ id: f.contract, abi: ABI, provider }).functions.get_settings()).result || {}; } catch (e) {}
   const lines = [
     [v.live ? v.live === f.wasm_sha256 && v.live === v.local : null, 'the contract runs this build'],
-    [v.live ? !!(v.meta.authorizes_call_contract && v.meta.authorizes_upload_contract) : null, 'call and upload permission flags on'],
+    [v.live ? !!(v.meta.authorizes_call_contract && v.meta.authorizes_upload_contract && v.meta.authorizes_transaction_application) : null, 'all three permission flags on'],
     [st.owner === f.owner, `owner is ${st.owner || '(none)'}`],
     [st.fee_to === f.fee_to, `payments go to ${st.fee_to || '(none)'}`],
     [st.pay_token === f.pay_token, `paid in ${st.pay_token || '(none)'}`],

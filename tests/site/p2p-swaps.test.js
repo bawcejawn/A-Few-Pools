@@ -241,7 +241,7 @@ test('board: reads the open list in pages of 20 up to its total, never lists twi
   n = 0;
   const moved = await b.openListings({ now, details: true, read: async (m, a) => ({ result: { listings: (n++ === 0 ? ids.slice(0, 20) : [20, ...ids.slice(21, 39)]).map(L), total: n === 1 ? '40' : '39' } }) });
   assert.strictEqual(moved.complete, false, 'the total changed between pages: maybe one was missed, say so');
-  assert.match(read('js/escrow-page.js'), /if \(!state\.listingsComplete\) say\('deal-status', NOT_ALL_SHOWN\);/);
+  assert.match(read('js/escrow-page.js'), /if \(!state\.listingsComplete \|\| cut\) say\('deal-status', NOT_ALL_SHOWN\);/);
   assert.match(read('js/xchain-page.js'), /say\('board-status', read\.complete \? '' : NOT_ALL_SHOWN\);/);
   assert.strictEqual(shifted.length, 38);
   assert.strictEqual((await b.openListings({ now, kind: 1, read: pageRead })).every((l) => l.kind === 1), true);
@@ -256,9 +256,19 @@ test('board: reads the open list in pages of 20 up to its total, never lists twi
   const mine = [{ id: 5n, kind: 2 }, { id: 9n, kind: 3 }];
   const box = await b.inbox({ mine, now, read: rread });
   assert.deepStrictEqual(asked, [['get_replies', '5'], ['get_replies', '9']], 'one read per listing or message of mine');
-  assert.deepStrictEqual(box.map((m) => m.note), ['offer', 'reply']);
-  assert.deepStrictEqual((await b.inbox({ mine, now, read: rread, keep: (m) => m.note === 'reply' })).map((m) => m.note), ['reply']);
-  assert.match(read('js/xchain-page.js'), /readInbox\(\{ provider: boardProvider\(\), address, mine, now, keep: \(m\) => LINK_NOTE\.test\(m\.note\) \}\)/);
+  assert.deepStrictEqual(box.list.map((m) => m.note), ['offer', 'reply']);
+  assert.strictEqual(box.complete, true);
+  assert.deepStrictEqual((await b.inbox({ mine, now, read: rread, keep: (m) => m.note === 'reply' })).list.map((m) => m.note), ['reply']);
+  assert.match(read('js/xchain-page.js'), /const \{ list: inbox, complete \} = await readInbox\(\{ provider: boardProvider\(\), address, mine, now, keep: \(m\) => LINK_NOTE\.test\(m\.note\) \}\)/);
+  // AB-076: free messages flood listing 7 past what is read: the inbox says it is incomplete and the page says so
+  const flood = [];
+  for (let i = 1; i <= 259; i++) flood.push({ id: String(i + 100), lister: `1Spam${i}`, kind: 3, ref_id: '7', note: '?offer=AAAA', expires: String(now + DAY) });
+  flood.push({ id: '1000', lister: '1RealTaker', kind: 3, ref_id: '7', note: '?offer=REAL', expires: String(now + DAY) });
+  const fread = async (method, args) => ({ result: { total: String(flood.length), listings: flood.slice(Number(args.skip), Number(args.skip) + Number(args.limit)) } });
+  const flooded = await b.inbox({ mine: [{ id: 7n, kind: 2 }], now, read: fread });
+  assert.ok(flooded.list.some((m) => m.id === 1000n) || flooded.complete === false, 'the real reply is shown, or the page is told the inbox is incomplete');
+  assert.strictEqual(flooded.complete, false);
+  assert.match(read('js/xchain-page.js'), /say\('board-status', complete \? '' : NOT_ALL_SHOWN, complete \? undefined : 'bad'\)/);
 });
 
 test('board view: filter by coin (every typed word), order by listing fee or newest', async () => {
@@ -422,7 +432,7 @@ test('escrow on mainnet: only the pinned live escrow, even when pools-config nam
     await assert.rejects(e.sendEscrowAction({ provider, nodeUrl: 'https://api.koinos.io', signer, escrow: BOB, network: 'mainnet', action, id: 1n }), /only the A Few Pools escrow.*Nothing was sent/);
   }
   assert.strictEqual(asked, 0, 'nothing is read from a look-alike escrow');
-  await assert.rejects(e.deployEscrow({ provider, nodeUrl: 'https://api.koinos.io', signer, bytecode: new Uint8Array([0]), network: 'mainnet' }), /does not put a new one there\. Nothing was sent/);
+  await assert.rejects(e.deployEscrow({ provider, nodeUrl: 'https://api.koinos.io', signer, bytecode: new Uint8Array([0]), network: 'mainnet' }), /only the newest escrow version \(koinos-tools-escrow\/2\) can be uploaded\. Nothing was sent/); // any other build: refused (owner upload of v2: tests/site/escrow-v2-upload.test.js)
   // the live config names exactly the pinned escrow, and the page passes the network to every escrow read
   const ctx = { window: {} };
   vm.runInNewContext(read('js/pools-config.js'), ctx);
@@ -456,15 +466,17 @@ test('no mainnet fees before the Terms of Use name them', () => {
   assert.match(terms, /listing[\s\S]*1 vUSDT/i, 'terms.html must describe the 1 vUSDT listing fee');
 });
 
-test('kt/ cross-chain code matches the contracts the Koinos Tools page uploads today (stress-test fixes, 0c96ee9)', () => {
+test('kt/ cross-chain code matches the contracts the Koinos Tools page uploads today (AB-115 builds, kt/SOURCE)', () => {
   const evm = read('kt/tools/cross-chain-swap/src/evm.js');
-  assert.match(evm, /'627e951e1e29ba0d053c860297fe8f29143de32bc8ada3626439ba57e193eb59': 'koinos-tools-htlc\/3'/, 'the EVM swap contract fingerprint Koinos Tools deploys now (PR 193, lock numbers bounded)');
+  assert.match(evm, /'826b3c6051225694046f770e33fae6fd4b03d5d0fc1ab5ca7a9114d2171fad7d': 'koinos-tools-htlc\/3'/, 'the EVM swap contract fingerprint Koinos Tools deploys now (AB-115: refundTo, PaidShort)');
+  assert.doesNotMatch(evm, /627e951e1e29ba0d|c3388ebc8482d4d1/, 'the builds before AB-115 are no longer accepted (never deployed)');
   assert.doesNotMatch(evm, /b8c3f4890bc62641|adaa370fd2464cfc/, 'the builds without the lock-number bound are no longer accepted (never deployed)');
-  assert.match(read('kt/tools/cross-chain-swap/src/koinos.js'), /'5fe30faa1173f8a8b81b2241022c1f7180d996be73072a21eeba491ff6cf444b': TEMPLATE,/, 'Koinos lock contract version 2');
+  assert.match(read('kt/tools/cross-chain-swap/src/koinos.js'), /'4d0cd46105e7417d39886ea735d4d84e7cf0eb5deea18b962987836bc2864dc9': TEMPLATE,/, 'Koinos lock contract version 2 (AB-113 busy lock, AB-115 refund_to)');
+  assert.doesNotMatch(read('kt/tools/cross-chain-swap/src/koinos.js'), /5fe30faa1173f8a8/, 'the build before the 9 Dec fixes is no longer accepted (never deployed)');
   assert.doesNotMatch(evm, /90e1c0ab52c00e47/, 'the old EVM build is no longer accepted');
   assert.match(evm, /export const PAY_CHECK_GAS = PAY_GAS \/ 2n \+ 21_000n;/);
   const k = read('kt/tools/cross-chain-swap/src/koinos.js');
-  assert.match(k, /assertListedLockToken\(chain, l\);\s*await check\(l/);
+  assert.match(k, /assertListedLockToken\(chain, l\);(?:\s*if \(action === 'refund_to'\) \{[^}]*\})?\s*await check\(l/, 'the token is checked before anything else (refund_to only adds its own checks)');
   assert.match(read('kt/tools/cross-chain-swap/src/claim.js'), /gas: PAY_CHECK_GAS/);
 });
 
@@ -532,15 +544,15 @@ test('cross-chain, the other chain: 0.15% to that chain\'s fee wallet, at most $
   assert.match(js, /withFeeChecks\(planActions\(\{ \.\.\.s, takerLock: fresh/, 'maker: again right before claiming');
 });
 
-test('kt/ fee-contract support: lock carries the fee, 1.1M claim gas, both Locked events, fingerprint matches Koinos Tools', async () => {
+test('kt/ fee-contract support: lock carries the fee, 1.3M claim gas, both Locked events, fingerprint matches Koinos Tools', async () => {
   const e = await imp('kt/tools/cross-chain-swap/src/evm.js');
-  assert.strictEqual(e.RUNTIME_CODE['c3388ebc8482d4d14c0aba44190ee804ac71a088df54c156269f932d77546435'], 'afp-htlc-fee/2');
+  assert.strictEqual(e.RUNTIME_CODE['c8bfa90574b673ffd1414f61e46f321aa29f24b38c0a3b59763f376a7a1eab54'], 'afp-htlc-fee/2');
   const C = '0xdbF03B407c01E7cD3CBea99509d93f8DDDC8C6FB';
   const R = '0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359';
   const t = e.buildEvmLock(C, { receiver: R, token: e.NATIVE, amount: 10000n, hashlock: 'aa'.repeat(32), deadlineMs: 1_900_000_000_000, fee: 15n });
   assert.ok(t.data.startsWith(e.SEL.lockFee) && t.data.endsWith((15).toString(16).padStart(64, '0')));
   assert.throws(() => e.buildEvmLock(C, { receiver: R, token: e.NATIVE, amount: 10000n, hashlock: 'aa'.repeat(32), deadlineMs: 1_900_000_000_000, fee: 16n }), /at most 0\.15%/);
-  assert.strictEqual(BigInt(e.buildEvmClaim(C, 1, 'aa'.repeat(32), { chainId: 8453 }, { fee: true }).gas), 1_100_000n);
+  assert.strictEqual(BigInt(e.buildEvmClaim(C, 1, 'aa'.repeat(32), { chainId: 8453 }, { fee: true }).gas), 1_300_000n, 'AB-115: the payee balance reads need more gas');
   assert.strictEqual(e.buildEvmClaim(C, 1, 'aa'.repeat(32), { chainId: 42161 }, { fee: true }).gas, '0x7a1200', 'Arbitrum keeps its larger limit');
   assert.strictEqual(e.lockIdFromReceipt({ logs: [{ address: C, topics: [e.LOCKED_FEE_TOPIC, `0x${'7'.padStart(64, '0')}`] }] }, C), 7n);
   const claim = read('kt/tools/cross-chain-swap/src/claim.js');
@@ -600,4 +612,54 @@ test('audit AB-111 (v2 sync): "My deals" puts the wallet\'s own deals first, rea
   assert.deepStrictEqual(own.map((d) => d.id), [10n, 9n, 8n, 7n, 6n]);
   assert.strictEqual(named.length, 5);
   assert.match(read('js/escrow-page.js'), /const \{ own, named \} = await listMyDeals\(\{ provider: provider\(net\), address: escrow, account: me \}\);\s*await showDeals\(\[\.\.\.own, \.\.\.named\]\.slice\(0, 30\), net, escrow\);/);
+});
+
+test('AB-074: pumping the one pool that prices UP or VHP right before a take does not cut the fee', async () => {
+  const f = await imp('js/p2p-fee.js');
+  const KP = { price: 0.1, thin: false, ethUsd: 3000 };
+  const fair = { [UP]: { koin: 0.01, koinSide: 6000 } };
+  const pumped = { [UP]: { koin: 0.1, koinSide: 18974 } };
+  const real = (fees, upUsd) => fees.reduce((s, x) => s + Number(x.amount) / 1e8 * (x.token === UP ? upUsd : x.token === KOIN ? 0.1 : 1), 0);
+  // 10,000 vUSDT for 10,000,000 UP (both ~$10,000): the full $30 either way
+  const deal = { giveToken: VUSDT, giveAmount: 10000n * E8, getToken: UP, getAmount: 10000000n * E8 };
+  const a = f.escrowTakeFees(deal, BOB, FEE_TO, f.pricesFrom(KP, fair));
+  const b = f.escrowTakeFees(deal, BOB, FEE_TO, f.pricesFrom(KP, pumped));
+  assert.ok(real(a, 0.001) >= 29.9 && real(b, 0.001) >= 29.9, `fair $${real(a, 0.001)}, pumped $${real(b, 0.001)}`);
+  assert.strictEqual(b.find((x) => x.token === VUSDT).amount, a.find((x) => x.token === VUSDT).amount, 'the vUSDT half is not shrunk');
+  // the same against KOIN (a median price): 100,000 KOIN for 10,000,000 UP
+  const k = { giveToken: KOIN, giveAmount: 100000n * E8, getToken: UP, getAmount: 10000000n * E8 };
+  assert.ok(real(f.escrowTakeFees(k, BOB, FEE_TO, f.pricesFrom(KP, pumped)), 0.001) >= 29.9);
+  // the fee never goes over $30 at the prices read when the deal is fair
+  assert.ok(real(a, 0.001) <= 30.0001);
+  // a deal with UP priced at nearly nothing still charges UP (never dropped as unpriced)
+  const dust = f.escrowTakeFees({ giveToken: VUSDT, giveAmount: 1n, getToken: UP, getAmount: 10000000n * E8 }, BOB, FEE_TO, f.pricesFrom(KP, fair));
+  assert.ok(dust.some((x) => x.token === UP));
+});
+
+test('AB-074: UP against VHP uses VHP (never above KOIN) as the reference; vETH is not a reference', async () => {
+  const f = await imp('js/p2p-fee.js');
+  const KP = { price: 0.1, thin: false, ethUsd: 3000 };
+  const VHP_ID = '12Y5vW6gk8GceH53YfRkRre2Rrcsgw7Naq';
+  const VETH_ID = '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG';
+  const rates = (up) => ({ [UP]: { koin: up, koinSide: 20000 }, [VHP_ID]: { koin: 1, koinSide: 20000 } });
+  // 100,000 VHP ($10,000) for 10,000,000 UP ($10,000 fair): the pumped UP pool does not lower the fee
+  const deal = { giveToken: VHP_ID, giveAmount: 100000n * E8, getToken: UP, getAmount: 10000000n * E8 };
+  const fair = f.escrowTakeFees(deal, BOB, FEE_TO, f.pricesFrom(KP, rates(0.01)));
+  const pumped = f.escrowTakeFees(deal, BOB, FEE_TO, f.pricesFrom(KP, rates(0.1)));
+  assert.deepStrictEqual(pumped.map((x) => x.amount), fair.map((x) => x.amount));
+  // vETH for UP: vETH is not used as the reference (ethUsd comes from only our two vETH pools)
+  const e = f.escrowTakeFees({ giveToken: VETH_ID, giveAmount: E8, getToken: UP, getAmount: 3000000n * E8 }, BOB, FEE_TO, f.pricesFrom(KP, rates(0.1)));
+  assert.ok(e.find((x) => x.token === UP).usdMicro > 0n);
+  assert.match(read('terms.html'), /when the other side is vUSDT, vUSDC, KOIN or VHP, UP and VHP are valued at no more than the price the deal itself gives them/);
+});
+
+test('AB-076: escrow.html filters listed deals (maker + open) before it cuts to 30, and says when it cut', () => {
+  const src = read('js/escrow-page.js');
+  const start = src.indexOf("$('listed-deals').addEventListener");
+  const body = src.slice(start, src.indexOf("$('my-listings')", start));
+  assert.doesNotMatch(body, /list\.slice\(0,\s*\d+\)/, 'no cut before the filter');
+  assert.match(body, /for \(const l of list\) \{\s*if \(deals\.length >= SHOW_LISTED \|\| checked >= CHECK_LISTED\) break;/);
+  assert.match(body, /if \(d\.maker === l\.lister && d\.state === 'open'\) deals\.push\(d\)/);
+  assert.match(body, /const cut = checked < list\.length;/);
+  assert.match(src, /const SHOW_LISTED = 30;/);
 });

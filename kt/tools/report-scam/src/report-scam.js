@@ -1,0 +1,162 @@
+// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit f7ec548f461f8194d398a3f3feaba28d9e913ef9 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
+// Report a scam (item 71): turns checked GitHub reports into an open file, site/report-scam/reports.json
+// (standard koinos-scam-reports/1), that the wallet scanner and the address check use to warn everyone.
+//
+// A report is a GitHub issue made with .github/ISSUE_TEMPLATE/scam-report.yml. Only issues a maintainer
+// labelled "scam-confirmed" (and not "scam-rejected") are used, and only three fields are ever published: the
+// kind, the address or site, and a reason from the form's fixed list. The person's own words are never copied.
+// No network and no dependencies: Node 22+ and browsers. Pages show everything with textContent only.
+
+export const STANDARD = 'koinos-scam-reports/1';
+export const CONFIRMED = 'scam-confirmed';
+export const REJECTED = 'scam-rejected';
+export const REPO = 'bawcejawn-group/koinos-tools'; // on GitLab since 2026-12-10
+export const KINDS = Object.freeze({ 'A token': 'token', 'A contract': 'contract', 'A wallet address': 'wallet', 'A website': 'site' });
+export const REASONS = Object.freeze({
+  'Fake copy of a real token or app': 'fake-copy',
+  'Takes coins (drainer, fake approval)': 'drainer',
+  'Fake website': 'fake-site',
+  'Fake airdrop or giveaway': 'fake-airdrop',
+  'Pretends to be a person or team': 'impersonation',
+  'Rug pull (makers took the money)': 'rug-pull',
+  'Something else': 'other',
+});
+export const REASON_WORDS = Object.freeze({
+  'fake-copy': 'a fake copy of a real token or app', drainer: 'it takes coins (a drainer or fake approval)', 'fake-site': 'a fake website',
+  'fake-airdrop': 'a fake airdrop or giveaway', impersonation: 'it pretends to be a person or team', 'rug-pull': 'a rug pull (its makers took the money)', other: 'a scam',
+});
+const ADDRESS = /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/;
+const HOST = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+
+/** "### Heading\n\nvalue" sections of a GitHub issue form's body -> { heading: value }. */
+export function formFields(body) {
+  const out = {};
+  const parts = String(body ?? '').slice(0, 20_000).split(/^###\s+/m).slice(1);
+  for (const part of parts) {
+    const [heading, ...rest] = part.split('\n');
+    out[heading.trim()] = rest.join('\n').trim();
+  }
+  return out;
+}
+
+/** The reported address or site, cleaned, or null when it is not one. */
+export function cleanTarget(kind, text) {
+  const raw = String(text ?? '').trim().split(/\s+/)[0] ?? '';
+  if (kind === 'site') {
+    try {
+      const u = new URL(/^[a-z]+:\/\//i.test(raw) ? raw : `https://${raw}`);
+      const host = u.hostname.toLowerCase().replace(/^www\./, '');
+      return ['http:', 'https:'].includes(u.protocol) && HOST.test(host) ? host : null;
+    } catch {
+      return null;
+    }
+  }
+  return ADDRESS.test(raw) ? raw : null;
+}
+
+/** One issue (GitHub REST shape) -> a report, or null when it is not a confirmed, readable report. */
+export function reportOf(issue) {
+  const labels = (issue?.labels ?? []).map((l) => (typeof l === 'string' ? l : l?.name));
+  if (!labels.includes(CONFIRMED) || labels.includes(REJECTED) || issue?.pull_request) return null;
+  const f = formFields(issue.body);
+  const kind = KINDS[f['What is it?']];
+  const reason = REASONS[f['What kind of scam?']];
+  const target = kind ? cleanTarget(kind, f['Address or link']) : null;
+  if (!kind || !reason || !target || !Number.isInteger(issue.number)) return null;
+  return { kind, target, reason, issue: issue.number, reported: String(issue.created_at ?? '').slice(0, 10) || null };
+}
+
+/** All issues -> the open file. The oldest report of a target wins; sorted by target. */
+export function buildReports(issues, { updated = null } = {}) {
+  const byTarget = new Map();
+  for (const issue of [...(issues ?? [])].sort((a, b) => a.number - b.number)) {
+    const r = reportOf(issue);
+    if (r && !byTarget.has(r.target)) byTarget.set(r.target, r);
+  }
+  return {
+    standard: STANDARD,
+    name: 'Koinos Tools scam reports',
+    network: 'mainnet',
+    updated,
+    about: `Scam tokens, contracts, wallets and websites reported at https://gitlab.com/${REPO}/-/issues and checked by hand. Only confirmed reports are listed.`,
+    reports: [...byTarget.values()].sort((a, b) => a.target.localeCompare(b.target)),
+  };
+}
+
+/** Problems with a reports file ([] when it can be trusted). */
+export function validateReports(file) {
+  const problems = [];
+  if (file?.standard !== STANDARD) problems.push('wrong standard');
+  if (!Array.isArray(file?.reports)) return [...problems, 'no reports'];
+  for (const r of file.reports) {
+    const kinds = Object.values(KINDS);
+    if (!kinds.includes(r?.kind)) problems.push('bad kind');
+    else if (cleanTarget(r.kind, r.target) !== r.target) problems.push(`bad target ${String(r?.target).slice(0, 40)}`);
+    if (!Object.values(REASONS).includes(r?.reason)) problems.push('bad reason');
+    if (!Number.isInteger(r?.issue) || r.issue < 1) problems.push('bad issue number');
+  }
+  return problems;
+}
+
+/** target -> report, for quick look-ups (addresses and site hosts). */
+export function indexReports(file) {
+  return new Map((file?.reports ?? []).map((r) => [r.target, r]));
+}
+
+/** One plain line for a report. */
+export function reportLine(r) {
+  return `Reported as a scam: ${REASON_WORDS[r.reason] ?? 'a scam'} (checked report #${r.issue}).`;
+}
+
+/**
+ * A link that opens a new GitLab issue with the report filled in. The body uses the same "### Heading" sections as the
+ * old GitHub form (and .gitlab/issue_templates/scam-report.md), so the same reader turns it into a report.
+ */
+export function reportUrl({ kind, target, reason }) {
+  const u = new URL(`https://gitlab.com/${REPO}/-/issues/new`);
+  const kindLabel = Object.keys(KINDS).find((k) => KINDS[k] === kind) ?? '';
+  const reasonLabel = Object.keys(REASONS).find((k) => REASONS[k] === reason) ?? '';
+  const t = String(target ?? '').replace(/[\r\n]+/g, ' ').slice(0, 300);
+  u.searchParams.set('issue[title]', `Scam report: ${t.slice(0, 80)}`);
+  u.searchParams.set('issue[description]', [
+    '### What is it?', kindLabel || '_No response_',
+    '### Address or link', t || '_No response_',
+    '### What kind of scam?', reasonLabel || '_No response_',
+    '### What happened?', '_Tell us what happened, with links. Never share a private key or seed words._',
+  ].join('\n\n'));
+  return u.href;
+}
+
+// ---- same code as a reported scam (item 74) ----
+
+// A code fingerprint shared by more contracts than this is a common template (a standard token, a pool): a scam
+// that used it says nothing about the others, so it is never used for a same-code warning.
+export const SAME_CODE_MAX_MEMBERS = 25;
+
+/**
+ * Code fingerprints of reported scam tokens and contracts: Map codeSha256 -> [report]. reports: indexReports(file);
+ * audit: indexAudit(code-audit file). Only code that is NOT a known, named project (confidence "known") and that at
+ * most SAME_CODE_MAX_MEMBERS contracts run is kept, so a common template never makes every copy look like a scam.
+ */
+export function scamCodeIndex(reports, audit) {
+  const out = new Map();
+  if (!reports?.size || !audit?.byAddress) return out;
+  for (const r of reports.values()) {
+    if (!['token', 'contract'].includes(r.kind)) continue;
+    const family = audit.byAddress.get(r.target);
+    if (!family || family.confidence === 'known' || !(family.members <= SAME_CODE_MAX_MEMBERS)) continue;
+    out.set(family.codeSha256, [...(out.get(family.codeSha256) ?? []), r]);
+  }
+  return out;
+}
+
+/** The report whose code an address runs (not the address's own report), or null. family: its code family. */
+export function sameCodeReport(scamCodes, family, address) {
+  const list = family ? scamCodes?.get(family.codeSha256) : null;
+  return list?.find((r) => r.target !== address) ?? null;
+}
+
+/** One plain line for a same-code warning. */
+export function sameCodeLine(r) {
+  return `It runs the same code as ${r.target}, which was reported as a scam: ${REASON_WORDS[r.reason] ?? 'a scam'} (checked report #${r.issue}). Same code does not prove the same people are behind it, but treat it with care.`;
+}

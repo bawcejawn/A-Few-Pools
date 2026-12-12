@@ -1,6 +1,6 @@
 // Baskets contract (contracts/baskets) on a REAL local Koinos chain, left running by run.js (KEEP_NODE=1).
 // Sets it up exactly the way mainnet will be: contracts/baskets/deploy.js prepares ONE owner-paid transaction (upload with
-// authorizes_call_contract + authorizes_upload_contract on, then initialize), the owner signs, deploy.js send adds the
+// all three permission flags on (AB-062), then initialize), the owner signs, deploy.js send adds the
 // contract key's signature, deploy.js confirm checks it. Checks: a wallet saves and deletes its own Baskets;
 // a sponsor pays (approve + request, like a swap): the weekly payment is held and the request fee goes to fee_to at
 // once; the owner approves (payment to fee_to, Basket shown) or refuses (weekly payment refunded, fee kept); the sponsor
@@ -95,6 +95,10 @@ async function main() {
   check('deploy.js send adds the contract key and sends it', sent.code === 0 && /Sent\./.test(sent.out), sent.out.slice(-200));
   const conf = await deployJs('confirm', signedFile, D.rpc);
   check('deploy.js confirm: settings match (code check where the node can show it)', /CONFIRMED|INCONCLUSIVE/.test(conf.out) && !/FAIL/.test(conf.out), conf.out.slice(-300));
+  // AB-062: the set-up switches all three permission flags on (where this node can show them; confirm checks them too)
+  let meta = {}; try { meta = (await provider.invokeGetContractMetadata(key.address)).value || {}; } catch (e) {}
+  if (Object.keys(meta).length) check('the fresh Baskets has all three permission flags on (AB-062)', !!(meta.authorizes_call_contract && meta.authorizes_upload_contract && meta.authorizes_transaction_application), meta);
+  else check('info: this node cannot show contract flags; deploy.js confirm lists all three', /all three permission flags on/.test(conf.out), conf.out.slice(-300));
   const st = (await C(owner).functions.get_settings()).result || {};
   check('deployed with the overrides on and initialized in the same transaction', st.owner === owner.address && st.fee_to === feeTo && st.pay_token === PAY && st.price_per_week === PRICE.toString() && st.max_active === 50 && st.request_fee === FEE.toString(), st);
   const again = await deployJs('deploy', owner.address, feeTo, D.rpc);

@@ -1,13 +1,13 @@
 // Escrow swap page (escrow.html). Adapted from Koinos Tools' escrow page (github.com/bawcejawn/Koinos-Tools,
 // site/escrow/app.js at commit 8c86a5d, MIT licence: see kt/LICENSE). A Few Pools changes: the 0.15%-each-side fee (at most $30) in the
 // taker's take transaction (js/p2p-fee.js), the offer board (js/p2p-board.js, from 1 vUSDT a listing), the official
-// token list, no deploy section (the contract is uploaded from the Koinos Tools page).
+// token list, and a one-time owner upload of escrow version 2 on mainnet (Advanced; used only once a reviewed PR pins it).
 // Builds each action here, has the person's own Kondor wallet sign it, checks what was signed, and sends it. This
 // file never sees a private key. Everything from the chain, a file or the person is shown with textContent.
 
 import { TimeoutProvider } from '../kt/tools/koilib-fixes/src/index.js';
 import {
-  ADDRESS, DEPLOYMENTS, ESCROW_ABI, NETWORKS, TEMPLATE_CODE, TEMPLATE_V1, createSummary, describeDeal, describeError, formatAmount,
+  ADDRESS, DEPLOYMENTS, ESCROW_ABI, NETWORKS, TEMPLATE, TEMPLATE_CODE, TEMPLATE_V1, createSummary, deployEscrow, describeDeal, describeError, formatAmount,
   UNVERIFIED_RISK, isRetiredEscrow, listOpenDeals, secondNodeFor, listDeals, listMyDeals, readCreateForm, readDeal, readEscrow, readTokenMeta, sendEscrowAction,
   unverifiedTokens,
 } from '../kt/tools/escrow/src/escrow.js';
@@ -56,7 +56,7 @@ function fromWallet(error) {
 
 function setBusy(busy) {
   state.busy = busy;
-  for (const id of ['create', 'read-deal', 'my-deals', 'recent-deals', 'listed-deals', 'my-listings', 'check-escrow', 'network', 'escrow', 'custom-url']) $(id).disabled = busy;
+  for (const id of ['create', 'upload-v2', 'read-deal', 'my-deals', 'recent-deals', 'listed-deals', 'my-listings', 'check-escrow', 'network', 'escrow', 'custom-url']) $(id).disabled = busy;
   for (const b of document.querySelectorAll('#deals button')) b.disabled = busy;
   if ($('use-local')) $('use-local').disabled = busy;
   if ($('open-deals')) $('open-deals').disabled = busy;
@@ -77,6 +77,11 @@ function showRetired() {
 
 // ---------- network and escrow ----------
 
+/** Whether the network picker has this choice (the live page offers mainnet only, audit AB-081). */
+function offersNetwork(v) {
+  return [...$('network').options].some((o) => o.value === v);
+}
+
 function pickNetwork() {
   const choice = $('network').value;
   if (choice === 'mainnet') return { ...NETWORKS.mainnet, key: 'mainnet' };
@@ -85,7 +90,7 @@ function pickNetwork() {
   try {
     url = new URL($('custom-url').value.trim());
   } catch {
-    throw new Error('Type the node address, like http://127.0.0.1:8280.');
+    throw new Error('Type the node address, like https://node.example.com.');
   }
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('The node address must start with http:// or https://, with no name or password in it.');
   return { label: url.origin, rpc: `${url.origin}${url.pathname}`.replace(/\/+$/, ''), network: 'test', key: 'custom' };
@@ -110,7 +115,7 @@ function fillDefaultEscrow() {
     $('escrow').readOnly = true;
     $('escrow-note').textContent = DEPLOYMENTS.mainnet
       ? 'The escrow A Few Pools uses on mainnet (Koinos Tools code: no owner, can never change).'
-      : 'The escrow is not live on mainnet yet. Try it on a local test chain for now.';
+      : 'The escrow is not live on mainnet yet. Practise on the Koinos Tools escrow page for now.';
   } else {
     $('escrow').readOnly = false;
     $('escrow-note').textContent = 'Paste the escrow address on this test chain, or put one there (see "Put the escrow on a network" below).';
@@ -122,7 +127,7 @@ function fillDefaultEscrow() {
 function showWhere() {
   const box = $('where');
   const choice = $('network').value;
-  if (choice === 'mainnet' && !DEPLOYMENTS.mainnet && !$('escrow').value.trim()) {
+  if (choice === 'mainnet' && !DEPLOYMENTS.mainnet && !$('escrow').value.trim() && offersNetwork('local')) {
     const use = el('button', { type: 'button', id: 'use-local', class: 'secondary', text: 'Try it on my local test chain' });
     use.disabled = state.busy;
     use.addEventListener('click', () => {
@@ -350,6 +355,43 @@ const STEPS = {
   wait: 'Sent. Waiting for the next block…',
   confirm: 'Reading the deal back from the chain…',
 };
+
+// ---------- site owner: upload escrow version 2 (once, mainnet) ----------
+// The library refuses any build but the newest version on mainnet, any account that ever sent a transaction or gave
+// an allowance, and checks the code, the three "authorizes" switches and the set-up history after the upload. The new
+// address is used only after a reviewed pull request pins it (js/pools-config.js + kt-sync PINNED_MAINNET_ESCROW).
+const V2_WASM = 'kt/tools/escrow/contract/escrow-v2.wasm';
+let uploadArmed = { account: '', at: 0 }; // the first press only explains; the second (same account, within 60 s) opens Kondor
+$('upload-v2').addEventListener('click', async () => {
+  if (state.busy) return;
+  let step = 'start';
+  setBusy(true);
+  try {
+    const net = pickNetwork();
+    if (net.network !== 'mainnet') throw new Error('Pick Koinos mainnet above first. Nothing was sent.');
+    const account = state.wallet;
+    if (!isAddress(account) || !window.kondor) throw new Error('Pick the NEW Kondor account with the wallet button at the top right first. Nothing was sent.');
+    if (account === DEPLOYMENTS.mainnet || isRetiredEscrow(account)) throw new Error('That is the old escrow\'s account. Pick a NEW Kondor account. Nothing was sent.');
+    if (uploadArmed.account !== account || Date.now() - uploadArmed.at > 60_000) {
+      uploadArmed = { account, at: Date.now() };
+      say('upload-v2-status', `Account ${account} becomes the new escrow (${TEMPLATE}) and can never be used for anything else. Its KOIN stays in it for good. Press again to open Kondor.`, 'ok');
+      return;
+    }
+    uploadArmed = { account: '', at: 0 };
+    const res = await fetch(V2_WASM, { cache: 'no-store' });
+    if (!res.ok) throw new Error(`Could not load the escrow code (${res.status}). Reload the page. Nothing was sent.`);
+    const bytecode = new Uint8Array(await res.arrayBuffer());
+    const r = await deployEscrow({
+      provider: provider(net), nodeUrl: net.rpc, signer: kondorSigner(account), bytecode, network: net.network,
+      onStep: (s) => { step = s; say('upload-v2-status', s === 'confirm' ? 'Reading the new escrow back from the chain…' : (STEPS[s] ?? s)); },
+    });
+    say('upload-v2-status', `Done: escrow version 2 is at ${r.escrow} (transaction ${r.transactionId}). Send this address to Claude: the site switches to it only after a reviewed update.`, 'ok');
+  } catch (error) {
+    say('upload-v2-status', describeError(error, step), 'bad');
+  } finally {
+    setBusy(false);
+  }
+});
 
 // ---------- make a deal ----------
 
@@ -724,21 +766,30 @@ async function boardAction(b, action, { deal, listing }, ctx) {
   }
 }
 
+const SHOW_LISTED = 30; // listed deals shown at once
+const CHECK_LISTED = 200; // listings checked against their deal at most (one read each)
+
 $('listed-deals').addEventListener('click', () => run(async () => {
   const net = pickNetwork();
   const escrow = escrowAddress();
   await verifiedEscrow(net, escrow);
   const ranked = await loadListings(net, escrow); // highest listing fee first, equal ones oldest first
   const list = $('board-sort').value === 'new' ? [...ranked].sort((a, b) => (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)) : ranked;
+  // filter first, then cut (AB-076): listings of taken or cancelled deals, or by someone who is not the deal's maker,
+  // stay on the board and keep their rank, so they must not use up the 30 places shown
   const deals = [];
-  for (const l of list.slice(0, 30)) {
+  let checked = 0;
+  for (const l of list) {
+    if (deals.length >= SHOW_LISTED || checked >= CHECK_LISTED) break;
+    checked++;
     const d = await readDeal({ provider: provider(net), address: escrow, id: l.refId });
     if (d.maker === l.lister && d.state === 'open') deals.push(d); // only the deal's own maker can list it
   }
+  const cut = checked < list.length; // NOT_ALL_SHOWN when list.length > what was checked
   $('only-open').checked = true;
   await showDeals(deals, net, escrow);
-  if (!deals.length) say('deal-status', 'No offers are listed right now. Press Newest deals to see every open deal, or make one and list it.');
-  if (!state.listingsComplete) say('deal-status', NOT_ALL_SHOWN);
+  if (!deals.length && !cut) say('deal-status', 'No offers are listed right now. Press Newest deals to see every open deal, or make one and list it.');
+  if (!state.listingsComplete || cut) say('deal-status', NOT_ALL_SHOWN);
 }));
 
 $('my-listings').addEventListener('click', () => run(async () => {
@@ -801,10 +852,12 @@ for (const id of ['give-amount', 'get-amount', 'give-token', 'get-token']) {
   $(id).addEventListener('change', () => setTimeout(showPrice, 800));
 }
 
-// ?network=local or ?rpc=http://127.0.0.1:port; ?escrow=1...; ?deal=12 opens a deal.
+// ?escrow=1...; ?deal=12 opens a deal. The page reaches only the public Koinos nodes (its CSP has no
+// localhost, audit AB-081), so the test-chain choices are not offered here: ?network= and ?rpc= are
+// used only when the page has that choice (a copy with its own CSP).
 const params = new URLSearchParams(location.search);
-if (params.get('network') === 'local') $('network').value = 'local';
-if (params.get('rpc')) {
+if (params.get('network') === 'local' && offersNetwork('local')) $('network').value = 'local';
+if (params.get('rpc') && offersNetwork('custom')) {
   $('network').value = 'custom';
   $('custom-url').value = params.get('rpc').slice(0, 200);
 }
