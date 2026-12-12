@@ -12,7 +12,7 @@
 //     6. sends one test email.
 // Run it again any time to make a new alerts secret (the old one stops working). The pause key and decision are kept.
 import { spawnSync } from 'node:child_process';
-import { randomBytes, generateKeyPairSync, createPrivateKey, createPublicKey, sign } from 'node:crypto';
+import { randomBytes, generateKeyPairSync, createPrivateKey, createPublicKey, sign, verify } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -94,7 +94,14 @@ if (now.status === 404) {
   const r = await call('/pause', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ seq, paused, sig }) });
   if (r.status !== 200) fail(`the worker did not take the first "running" decision (HTTP ${r.status} ${r.text.slice(0, 200)}). Run this again in a minute.`);
   console.log('    stored the first decision: running');
-} else if (now.status === 200) console.log('    a pause decision is already stored; left as it is (' + (JSON.parse(now.text).paused ? 'PAUSED' : 'running') + ')');
+} else if (now.status === 200) {
+  // say what the BOT will see: a decision signed with another (older) pause key counts as paused
+  let d = null; try { d = JSON.parse(now.text); } catch (e) {}
+  const good = d && Number.isSafeInteger(d.seq) && typeof d.paused === 'boolean' && typeof d.sig === 'string'
+    && verify(null, Buffer.from(`afp-pause:${d.seq}:${d.paused ? 1 : 0}`), createPublicKey(priv), Buffer.from(d.sig, 'base64'));
+  console.log(good ? `    a pause decision is already stored; left as it is (${d.paused ? 'PAUSED' : 'running'})`
+    : '    the stored decision was signed with an older pause key, so the bot will stay PAUSED until you run remote-pause-off.bat in the bot folder');
+}
 else fail(`could not read the pause decision from the worker (HTTP ${now.status} ${now.text.slice(0, 200)})`);
 
 console.log('5/6 Writing "alerts", "pause" and "remotePause" into the bot config.json (backup kept) ...');
@@ -111,6 +118,7 @@ try {
   fail('config.json could not be written (is it open in an editor?): ' + e.message + '. Close it and run this again.');
 }
 console.log('    backup: ' + backup);
+console.log('    the remote pause is now ON in config.json: the bot stays paused until it reads a signed decision, and pauses again if it cannot reach the worker for an hour');
 
 console.log('6/6 Sending a test email ...');
 const r = await call('/send', { method: 'POST', headers: { authorization: 'Bearer ' + secret, 'content-type': 'application/json' },

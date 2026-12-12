@@ -163,6 +163,13 @@ test('AB-087: links to foreign hosts are not mailed as links; the site\'s own an
   assert.match(text, /https:\/\/koinosscan\.com\/tx\/0x1/);
   assert.match(text, /hxxps\[:\]\/\/evil\[\.\]example\/owner-cancel/);
   assert.strictEqual(defang('bot.log and config.json stay readable'), 'bot.log and config.json stay readable');
+  // any host, any TLD, wherever it stands; IPv4; broken or other schemes (reviewer cases)
+  for (const bad of ['evil.ai/x', 'evil.store/x', '[evil.com]', '*evil.com*', 'x:evil.com/a', '1.2.3.4/x', 'https:/evil.com', 'https:\\\\evil.com', 'mailto:a@evil.com', 'HTTPS://EVIL.EXAMPLE/x', 'xn--80ak6aa92e.com', 'evil.co.uk', 'https://evil.example:8443/a']) {
+    const out = defang('see ' + bad + ' now');
+    assert.doesNotMatch(out, /(?<!\[)\.(?:ai|store|com|example|uk)\b|\d\.\d+\.\d+\.\d|https?:|mailto:/i, `${bad} -> ${out}`);
+  }
+  assert.strictEqual(defang('Error: 0.001 KOIN, v1.2.3, 12.5%'), 'Error: 0.001 KOIN, v1.2.3, 12.5%');
+  assert.strictEqual(defang('https://afewpools.com:443/x and sub.koinos.io'), 'https://afewpools.com:443/x and sub.koinos.io');
 });
 
 test('AB-084: /beat needs the secret, keeps only a few fields, never emails', async () => {

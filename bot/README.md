@@ -69,6 +69,10 @@ refuses to start without a way to email (the upgrade alert, audit AB-067).
    quiet for 2 hours or its upgrade watch has had no good check for 2 hours, and once a day a short "Daily check" email:
    if that daily email stops coming, the worker itself is broken.
 The bot makes no automatic GitHub calls at all (emails, heartbeat and pause all go through the worker).
+Limits to know: whoever has the alerts secret from `config.json` can send fake heartbeats (the daily email would still
+say all OK) or junk emails (after 20 an hour you get one "held back" email); keep `config.json` private and re-run
+setup-alerts.mjs if it ever leaks. Whoever controls your Cloudflare account could keep serving an older decision instead
+of a newer pause; `stop-bot.bat` on the PC always works.
 
 ### 6. Fund the bot, turn on the guard, back up
 1. Send **a few hundred KOIN** to the bot address from your wallet. (New KOIN arrives with little mana; it recharges over ~5 days, so fund early.)

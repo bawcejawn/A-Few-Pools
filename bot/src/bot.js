@@ -1374,7 +1374,7 @@ class Bot {
     if (this.upgradeOkAt == null) this.upgradeOkAt = Date.now();
     if (this.upgradeBusy) {
       // a run is still going. If it has been stuck far past every deadline, forget it so the next tick starts fresh
-      if (Date.now() - (this.upgradeBusyAt || 0) > Bot.UPGRADE_STUCK_MS) { this.upgradeBusy = false; this.log('upgrade watch: a check was stuck for over 15 minutes; starting a new one'); }
+      if (Date.now() - (this.upgradeBusyAt || 0) > Bot.UPGRADE_STUCK_MS) { this.upgradeBusy = false; this.log('upgrade watch: a check was stuck for over 30 minutes; starting a new one'); }
       else {
         if (Date.now() - this.upgradeOkAt > 3600e3) await this.upgradeBroken(this.upgradeTargets().slice(0, 1)).catch(() => {});
         return;
@@ -1392,7 +1392,7 @@ class Bot {
       for (const t of this.upgradeTargets()) {
         let timer;
         try {
-          await Promise.race([this.upgradeWatch(t), new Promise((_, no) => { timer = setTimeout(() => no(new Error('check took over ' + Bot.UPGRADE_TARGET_MS / 60e3 + ' minutes')), Bot.UPGRADE_TARGET_MS); if (timer.unref) timer.unref(); })]);
+          await Promise.race([this.upgradeWatch(t, run), new Promise((_, no) => { timer = setTimeout(() => no(new Error('check took over ' + Bot.UPGRADE_TARGET_MS / 60e3 + ' minutes')), Bot.UPGRADE_TARGET_MS); if (timer.unref) timer.unref(); })]);
         } catch (e) { errs.push(`${t.Name}: ${e.message}`); failed.push(t); } finally { clearTimeout(timer); }
       }
       this.upgradeStatus = { okAt: failed.length ? (this.upgradeStatus || {}).okAt || null : Date.now(), failing: failed.map(t => t.Name) };
@@ -1407,7 +1407,9 @@ class Bot {
     const names = targets.map(t => t.Name), which = names[0], list = names.join(', ');
     await this.notifier.send('alert', 'upgrade-watch-broken', which + ' upgrade watch is NOT working', `The bot could not check ${names.length > 1 ? 'these contracts: ' + list + ',' : 'the ' + which + ' contract'} for upgrades, or could not email you about one, for over an hour. The error itself is only in the bot window and bot.log (never in this email: alert emails can become public, and a node error can carry the node's address or key). Check the bot window and its internet connection.`, 6 * 3600e3);
   }
-  async upgradeWatch(t = this.upgradeTargets()[0]) {
+  // run: the upgradeTick run this check belongs to. A check that ran past its deadline finds a newer run started and
+  // never saves its older view over the newer one
+  async upgradeWatch(t = this.upgradeTargets()[0], run = null) {
     const c = this.cfg.upgradeWatch || {};
     const { contract, name: n, Name: N } = t;
     if (!this.chain.upgradeState) return;
@@ -1492,7 +1494,7 @@ class Bot {
     }
     const ownerSeq = owner && owner !== contract ? (ho.next ?? (s.owner === owner ? s.ownerSeq : null) ?? null) : null;
     Object.assign(s, { started: true, announcedAt: st.announcedAt, hash: st.hash || s.hash || '', flags: st.flags || s.flags || '', seq: h.next ?? s.seq ?? null, owner, ownerSeq, checkedAt: Date.now() });
-    const save = () => fs.writeFileSync(this.upgradeFile(t), JSON.stringify(s)); // a failed save is an error (never a silent resend loop)
+    const save = () => { if (run != null && this.upgradeBusyAt !== run) throw new Error('check ran past its deadline; a newer check owns the state'); fs.writeFileSync(this.upgradeFile(t), JSON.stringify(s)); }; // a failed save is an error (never a silent resend loop)
     save();
     const left = [];
     for (const al of s.pending) {
@@ -2327,7 +2329,8 @@ async function fetchListed() {
   return listedCache.set;
 }
 
-// AB-084: one target's upgrade check gives up after 5 minutes; a run still busy after 15 minutes is forgotten
+// AB-084: one target's upgrade check gives up after 5 minutes; a run still busy after 30 minutes (more than every
+// target's deadline together) is forgotten
 Bot.UPGRADE_TARGET_MS = 5 * 60e3;
-Bot.UPGRADE_STUCK_MS = 15 * 60e3;
+Bot.UPGRADE_STUCK_MS = 30 * 60e3;
 module.exports = { KNOWN_CODE, LAUNCH, Bot, priceBook, bookFrom, resetPriceCache, usdOfWith, symOf, learnSym, amt, consoleLine, useColor };

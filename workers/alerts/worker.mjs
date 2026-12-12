@@ -29,17 +29,23 @@ export const WATCH = { quietMs: 2 * 3600e3, staleWatchMs: 2 * 3600e3, repeatMs: 
 // turn it into a link (hxxps://evil[.]example/...), because whoever holds the secret writes the whole body
 export const LINK_HOSTS = ['afewpools.com', 'koinosscan.com', 'koinosblocks.com', 'koinos.io'];
 const hostOk = h => { h = String(h || '').toLowerCase().replace(/\.$/, ''); return LINK_HOSTS.some(a => h === a || h.endsWith('.' + a)); };
-const TLDS = 'com|net|org|io|xyz|app|dev|co|me|info|link|click|site|online|top|ru|cn|gg|finance|live|tech|biz|us|uk|de|page|cc|tk|ws|to|ly|sh|zip|mov';
+// file names the bot writes in its emails (bot.log, config.json, ...): not top-level domains, so no mail program links them
+const NOT_TLD = new Set(['log', 'json', 'bat', 'mjs', 'cjs', 'js', 'csv', 'txt', 'key', 'wasm', 'ts', 'html', 'lock', 'tmp']);
+const HOSTLIKE = /(?<![\p{L}\p{N}_-])((?:[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?\.)+(\p{L}[\p{L}\p{N}-]*)|\d{1,3}(?:\.\d{1,3}){3})(?![\p{L}\p{N}_-])/gu;
 export function defang(text) {
-  return String(text)
-    // anything with a scheme (https://, http://, ftp://, ...) or starting with www.
-    .replace(/\b([a-z][a-z0-9+.-]{1,15}):\/\/([^\s/?#<>"']+)/gi, (m, scheme, host) => {
-      const h = host.replace(/^[^@]*@/, '').replace(/:\d+$/, '');
-      return /^https?$/i.test(scheme) && !/@/.test(host) && hostOk(h) ? m : `${scheme.replace(/^http/i, 'hxxp')}[:]//${host.replace(/\./g, '[.]')}`;
+  const keep = [];
+  const hold = t => { keep.push(t); return `${keep.length - 1}`; };
+  let out = String(text).replace(/[]/g, '')
+    // anything with a scheme: only http(s):// to an allowed site stays a link; others lose their "scheme:"
+    .replace(/(?<![\p{L}\p{N}+.-])([a-z][a-z0-9+.-]{1,15}):(\/\/|\\\\|\/|\\)?([^\s<>"'`]*)/giu, (m, scheme, sep, rest) => {
+      if (!sep && !/@/.test(rest)) return m; // "Error: x", "x:evil.com" (its host is handled below)
+      const host = rest.split(/[/\\?#]/)[0];
+      if (/^https?$/i.test(scheme) && sep === '//' && !/@/.test(host) && hostOk(host.replace(/:\d+$/, ''))) return hold(m);
+      return `${scheme.replace(/^http/i, 'hxxp')}[:]${sep || ''}${rest}`;
     })
-    .replace(/\bwww\.([^\s/?#<>"']+)/gi, (m, rest) => hostOk('www.' + rest) ? m : 'www[.]' + rest.replace(/\./g, '[.]'))
-    // bare names a mail program links by itself (evil.com/x)
-    .replace(new RegExp(`(^|[\\s(<"'])((?:[a-z0-9-]+\\.)+(?:${TLDS}))(?=$|[\\s/:?#)>"',.;!])`, 'gim'), (m, pre, host) => hostOk(host) ? m : pre + host.replace(/\./g, '[.]'));
+    // every other name that looks like a host, wherever it stands, and every IPv4 address
+    .replace(HOSTLIKE, (m, host, tld) => (tld && (hostOk(m) || NOT_TLD.has(tld.toLowerCase())) ? m : m.replace(/\./g, '[.]')));
+  return out.replace(/(\d+)/g, (m, i) => keep[+i]);
 }
 
 const json = (status, obj) => new Response(JSON.stringify(obj), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });

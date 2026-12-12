@@ -23,7 +23,7 @@ function mk(upgradeState) {
   return { bot, mails };
 }
 
-test('a hung check: the next tick still emails "NOT working" after an hour; a run stuck 15 min is forgotten', async () => {
+test('a hung check: the next tick still emails "NOT working" after an hour; a run stuck 30 min is forgotten', async () => {
   let n = 0;
   const { bot, mails } = mk(() => (n++ === 0 ? new Promise(() => {}) : Promise.resolve(okState)));
   bot.upgradeOkAt = Date.now();
@@ -34,8 +34,8 @@ test('a hung check: the next tick still emails "NOT working" after an hour; a ru
   bot.upgradeOkAt = Date.now() - 2 * 3600e3;
   await bot.upgradeTick();
   assert.deepStrictEqual(mails.map(m => m.key), ['upgrade-watch-broken']);
-  // 16 minutes later the stuck run is forgotten and a fresh one runs every target
-  bot.upgradeBusyAt -= 16 * 60e3;
+  // 31 minutes later the stuck run is forgotten and a fresh one runs every target
+  bot.upgradeBusyAt -= 31 * 60e3;
   await bot.upgradeTick();
   assert.strictEqual(bot.upgradeBusy, false);
   assert.ok(Date.now() - bot.upgradeOkAt < 5000, 'a good check again');
@@ -56,6 +56,19 @@ test('each target\'s check has a deadline: a hung target fails, the others are s
   } finally { Bot.UPGRADE_TARGET_MS = old; clearInterval(keep); }
 });
 
+test('a check that ran past its deadline never saves its older view over a newer run\'s state', async () => {
+  let release;
+  const { bot } = mk(() => new Promise(r => { release = () => r(okState); }));
+  const t = bot.upgradeTargets()[0];
+  const late = bot.upgradeWatch(t, 111);
+  await new Promise(r => setImmediate(r));
+  bot.upgradeBusyAt = 222; // a newer run started meanwhile
+  release();
+  await assert.rejects(late, /ran past its deadline/);
+  assert.ok(!fs.existsSync(bot.upgradeFile(t)), 'nothing saved');
+  assert.ok(Bot.UPGRADE_STUCK_MS > bot.upgradeTargets().length * Bot.UPGRADE_TARGET_MS, 'the watchdog never drops a run that is still within its deadlines');
+});
+
 test('every real koilib provider call has a deadline (a timeout is a transport error that fails over)', async () => {
   const { DEADLINE, TRANSPORT } = require('../src/chain');
   assert.deepStrictEqual({ ...DEADLINE }, { callMs: 30e3, submitMs: 60e3 });
@@ -72,11 +85,19 @@ test('every real koilib provider call has a deadline (a timeout is a transport e
     assert.ok(Date.now() - t1 >= 50 && t1 - t0 < 50, 'sending a transaction gets the longer deadline');
     assert.ok(TRANSPORT.test('node timeout: no answer to x in 30 s'));
     // resilient() puts the deadline on and moves to the next node after it
-    let calls = 0;
-    const q = { rpcNodes: ['a', 'b'], currentNodeId: 0, call() { calls++; return calls === 1 ? new Promise(() => {}) : Promise.resolve('ok'); } };
+    // node "a" trickles forever, "b" answers: the timeout moves on to "b" (koilib itself never does for a hung request)
+    const asked = [];
+    const q = { rpcNodes: ['a', 'b'], currentNodeId: 0, call() { const n = this.rpcNodes[this.currentNodeId]; asked.push(n); return n === 'a' ? new Promise(() => {}) : Promise.resolve('ok'); } };
     resilient(q);
     assert.strictEqual(await q.call('chain.get_head_info', {}), 'ok');
-    assert.strictEqual(calls, 2);
+    assert.deepStrictEqual(asked, ['a', 'b']);
+    assert.strictEqual(q.currentNodeId, 1);
+    // a transaction send that timed out is never sent again
+    const sent = [];
+    const tx = { rpcNodes: ['a', 'b'], currentNodeId: 0, call(m) { sent.push(this.rpcNodes[this.currentNodeId]); return new Promise(() => {}); } };
+    resilient(tx);
+    await assert.rejects(tx.call('chain.submit_transaction', {}), /not sent again: it may still go through/);
+    assert.deepStrictEqual(sent, ['a']);
     // makeChain's providers all get it: a real Provider is wrapped
     const r = new koilib.Provider(['http://x']); const raw = r.call; resilient(r);
     assert.notStrictEqual(r.call, raw);

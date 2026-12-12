@@ -52,15 +52,17 @@ const TRANSPORT = /invalid json|unexpected token|fetch failed|failed to fetch|EC
 
 // AB-084: koilib's Provider.call uses fetch with NO deadline, so a node that accepts the connection and then trickles
 // bytes keeps a read pending for good (and with it the upgrade watch). Every call of a real provider gets a deadline:
-// 60 s to send a transaction, 30 s for everything else. A timeout is a transport error ("timeout"), so resilient()
-// moves on to the next node. (The abandoned request is left to the socket; the caller is never held by it.)
+// 60 s to send a transaction, 30 s for everything else. koilib only moves to the next node in its own catch, which a
+// still-pending request never reaches, so resilient() moves on itself after a timeout. A transaction send that timed
+// out is NOT sent again (it may already be in a block): the error says so. (The abandoned request is left to the
+// socket; the caller is never held by it.)
 const DEADLINE = { callMs: 30e3, submitMs: 60e3 };
 function timed(provider) {
   const raw = provider.call.bind(provider);
   provider.call = (method, params) => {
     let timer;
     const ms = method === 'chain.submit_transaction' ? DEADLINE.submitMs : DEADLINE.callMs;
-    return Promise.race([raw(method, params), new Promise((_, no) => { timer = setTimeout(() => no(new Error(`node timeout: no answer to ${method} in ${ms / 1000} s`)), ms); if (timer.unref) timer.unref(); })])
+    return Promise.race([raw(method, params), new Promise((_, no) => { timer = setTimeout(() => no(Object.assign(new Error(`node timeout: no answer to ${method} in ${ms / 1000} s`), { nodeTimeout: true })), ms); if (timer.unref) timer.unref(); })])
       .finally(() => clearTimeout(timer));
   };
   return provider;
@@ -80,6 +82,10 @@ function resilient(provider, tries = 4) {
         last = e;
         // a real chain error (e.g. not enough mana): the node was fine, stay on it
         if (!TRANSPORT.test(String(e && e.message || e))) { provider.currentNodeId = node; throw e; }
+        if (e && e.nodeTimeout) {
+          provider.currentNodeId = (node + 1) % provider.rpcNodes.length; // the hung node never got to koilib's own catch
+          if (method === 'chain.submit_transaction') throw new Error(e.message + ' (not sent again: it may still go through; check the transaction before retrying)');
+        }
         await sleep(Math.min(8000, 300 * 3 ** i));
       }
     }
