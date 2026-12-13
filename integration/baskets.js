@@ -186,7 +186,7 @@ async function main() {
   const liveAt = async (wasmFile, abiFile, seed) => {
     const bytes = fs.readFileSync(path.join(__dirname, 'fixtures', wasmFile)), abi = require('./fixtures/' + abiFile);
     const k = Signer.fromSeed(seed + Date.now()); k.provider = provider;
-    await send(owner, [[tok(D.koin, owner).functions.transfer, { from: owner.address, to: k.address, value: (5000n * E8).toString() }]]);
+    await send(owner, [[tok(D.koin, owner).functions.transfer, { from: owner.address, to: k.address, value: (100n * E8).toString() }]]);
     const c = new Contract({ id: k.address, abi, provider, signer: k, bytecode: bytes });
     const t = new Transaction({ provider, signer: k, options: { payer: owner.address, rcLimit: await rcOf(owner) } });
     await t.pushOperation((await c.deploy({ abi: JSON.stringify(abi), authorizesCallContract: true, authorizesTransactionApplication: false, authorizesUploadContract: true, onlyOperation: true })).operation);
