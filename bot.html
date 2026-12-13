@@ -99,10 +99,7 @@ svg.spark{width:100%;height:120px;display:block}
     <p class="small" id="watchNote" style="margin:4px 0 0" hidden></p>
     <div id="ownerCtl" hidden>
       <p class="small" id="versionNote" style="margin:0 0 8px"></p>
-      <div class="actions">
-        <a class="btn" id="pauseBtn" target="_blank" rel="noopener">Pause or resume the bot</a>
-      </div>
-      <p class="small" style="margin:8px 0 0">Opens <b>pause.json</b> on the <b>bot-control</b> branch on GitHub. Set <code>"paused": true</code> to pause or <code>"paused": false</code> to resume, then <b>Commit changes</b>; the bot follows within about 3 minutes. It only obeys edits made on github.com by the repo owner's account; anyone else's change is ignored. If the bot can't read the file it stays paused. On the PC, <code>stop-bot.bat</code> stops it instantly.</p>
+      <p class="small" style="margin:8px 0 0"><b>Pause or resume the bot:</b> on your PC, run <code>remote-pause-on.bat</code> or <code>remote-pause-off.bat</code> in the bot folder. Each signs the decision with your <code>pause.key</code>; the bot follows within about 3 minutes and ignores anything not signed with that key. If the bot can't read a signed decision it stays paused. <code>stop-bot.bat</code> stops it instantly.</p>
     </div>
     <p class="small" style="margin:8px 0 0"><button type="button" class="linkish" id="ownerSignIn">Owner sign-in</button> <span id="ownerMsg"></span></p>
   </div>
@@ -155,6 +152,6 @@ svg.spark{width:100%;height:120px;display:block}
 <script src="vendor/qrcode-generator-1.4.4.js"></script>
 <script src="js/terms-gate.js?v=202612081330"></script>
 <script src="js/bottrades.js?v=202612050531"></script>
-<script src="js/dashboard.js?v=202612112043"></script>
+<script src="js/dashboard.js?v=202612121700"></script>
 </body>
 </html>

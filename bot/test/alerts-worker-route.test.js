@@ -29,11 +29,29 @@ test('with url + secret the email is POSTed to the worker (bearer secret, JSON),
   assert.ok(calls[0].opts.signal, 'a timeout, so a stuck request never holds the bot');
 });
 
-test('the heartbeat (a status record every few minutes) is never emailed on the worker route', async () => {
+test('the heartbeat goes to the worker\'s /beat (never /send, so never an email), with only the fields its cron needs (AB-084)', async () => {
   const n = new Notifier({ alerts: { url: URL_OK, secret: SECRET } }, () => {}, tmp());
-  let calls = 0; n.fetch = async () => { calls++; return { ok: true }; };
-  for (let i = 0; i < 5; i++) assert.strictEqual(await n.send('heartbeat', 'hb', 'heartbeat', '{}', 0, { quiet: true }), false);
-  assert.strictEqual(calls, 0);
+  const calls = []; n.fetch = async (url, opts) => { calls.push({ url, opts }); return { ok: true }; };
+  const status = { at: '2026-12-12T10:00:00.000Z', paused: false, koin: 123456, address: '1Bot', version: { commit: 'abc1234def' },
+    upgradeWatch: { emails: true, lastGoodCheck: '2026-12-12T09:55:00.000Z', failing: ['Baskets'], watching: ['Pool'] } };
+  for (let i = 0; i < 3; i++) assert.strictEqual(await n.send('heartbeat', 'hb', 'heartbeat', JSON.stringify(status), 0, { quiet: true }), true);
+  assert.strictEqual(calls.length, 3, 'every heartbeat is sent (no per-key limit)');
+  assert.strictEqual(calls[0].url, 'https://afp-alerts.example.workers.dev/beat');
+  assert.strictEqual(calls[0].opts.headers.authorization, 'Bearer ' + SECRET);
+  assert.ok(calls[0].opts.signal);
+  assert.deepStrictEqual(JSON.parse(calls[0].opts.body), { at: status.at, watchOkAt: '2026-12-12T09:55:00.000Z', failing: ['Baskets'], emails: true, paused: false, version: 'abc1234def' });
+  // no route: nothing leaves the PC
+  const none = new Notifier({}, () => {}, tmp()); let c2 = 0; none.fetch = async () => { c2++; return { ok: true }; };
+  assert.strictEqual(await none.send('heartbeat', 'hb', 'heartbeat', '{}', 0, { quiet: true }), false);
+  assert.strictEqual(c2, 0);
+});
+
+test('upgrade alerts are sent as kind "upgrade" so the worker gives them the urgent allowance by kind (AB-087)', async () => {
+  const n = new Notifier({ alerts: { url: URL_OK, secret: SECRET } }, () => {}, tmp());
+  const bodies = []; n.fetch = async (url, opts) => { bodies.push(JSON.parse(opts.body)); return { ok: true }; };
+  await n.send('alert', 'upgrade-watch-broken', 'Pool upgrade watch is NOT working', 'b');
+  await n.send('alert', 'vhp-edge', 'VHP gap', 'b');
+  assert.deepStrictEqual(bodies.map(b => [b.kind, b.urgent]), [['upgrade', true], ['alert', false]]);
 });
 
 test('a wrong secret (HTTP 401) says plainly what to do', async () => {

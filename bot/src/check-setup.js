@@ -20,12 +20,11 @@ const todo = m => console.log('  TODO  ' + m);
 
 let c;
 try { c = JSON.parse(fs.readFileSync(CFG, 'utf8')); } catch (e) { console.log('Could not read config.json: ' + e.message); process.exit(1); }
-c.vhp = c.vhp || {}; c.loops = c.loops || {}; c.fees = c.fees || {}; c.ownPools = c.ownPools || {}; c.github = c.github || {};
+c.vhp = c.vhp || {}; c.loops = c.loops || {}; c.fees = c.fees || {}; c.ownPools = c.ownPools || {};
 
 // what we agreed: [label, current value, wanted value, setter]
 const wanted = [
   // MONEY = where money or control goes: never written by --apply (only reported), so code can't redirect it (AB-022)
-  ['GitHub repo (emails, remote pause)', c.github.repo, 'bawcejawn/A-Few-Pools', v => { c.github.repo = v; }, MONEY],
   ['Pool contract', c.ownPools.contract, '17JXKTCKbhAemkUnU7414frEXBj2X6DebR', v => { c.ownPools.contract = v; }, MONEY],
   ['Reinvested LP shares go to', c.fees.liquidityWallet, '18FJuoSUyrEXjWjmYzTcfd4ANPwY2vrxjR', v => { c.fees.liquidityWallet = v; }, MONEY],
   ['Claim owner fees from ($)', c.fees.claimUsd, 1, v => { c.fees.claimUsd = v; }],
