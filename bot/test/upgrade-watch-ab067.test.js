@@ -149,7 +149,7 @@ test('chain.upgradeEvents with opts.contract reads the OWNER\'s history for uplo
 });
 
 test('the email limit starts only after a real send; a failed send waits only a short while, never the full limit', async () => {
-  const n = new Notifier({ github: { token: 't' } }, () => {}, tmp());
+  const n = new Notifier({ alerts: { url: 'https://afp-alerts.example.workers.dev/send', secret: 's'.repeat(43) } }, () => {}, tmp());
   const calls = [];
   n.fetch = async () => { calls.push(1); throw new Error('network down'); };
   await assert.rejects(n.send('alert', 'k', 'NOT working', 'b', 6 * 3600e3));
@@ -169,10 +169,10 @@ test('the email limit starts only after a real send; a failed send waits only a 
   assert.strictEqual(calls.length, 5);
 });
 
-test('no email route (no worker, no GitHub token): nothing is sent, the limit is not stamped, and the log line is kept to once an hour', async () => {
+test('no email route (no alerts worker in config.json): nothing is sent, the limit is not stamped, and the log line is kept to once an hour', async () => {
   const logs = [];
   const n = new Notifier({}, m => logs.push(m), tmp());
-  n.token = ''; n.fetch = async () => { throw new Error('no network in tests'); }; // the environment may hold a token
+  n.fetch = async () => { throw new Error('no network in tests'); };
   assert.strictEqual(await n.send('alert', 'k', 'ALERT', 'b', 6 * 3600e3), false);
   assert.strictEqual(await n.send('alert', 'k', 'ALERT', 'b', 6 * 3600e3), false);
   assert.strictEqual(logs.length, 1);
@@ -182,7 +182,7 @@ test('no email route (no worker, no GitHub token): nothing is sent, the limit is
 test('the timed check logs a loud warning when the bot can\'t email, and the heartbeat says whether the watch works', async () => {
   const dir = tmp();
   const n = new Notifier({}, () => {}, dir);
-  n.token = ''; n.fetch = async () => { throw new Error('no network in tests'); };
+  n.fetch = async () => { throw new Error('no network in tests'); };
   const { bot } = makeBot({ notifier: n });
   bot.upgradeOkAt = Date.now();
   await bot.upgradeTick();

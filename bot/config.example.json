@@ -88,11 +88,10 @@
     "url": "",
     "secret": ""
   },
-  "github": {
-    "repo": "bawcejawn/A-Few-Pools",
-    "statusRepo": "bawcejawn/A-Few-Pools-status",
-    "token": ""
+  "pause": {
+    "publicKey": ""
   },
+  "remotePause": true,
   "paused": false,
   "fees": {
     "enabled": true,
