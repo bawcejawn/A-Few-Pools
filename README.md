@@ -58,13 +58,18 @@ The top of the repo looks busy because the website is served straight from it: e
 | `scripts/` + `.github/workflows/` | Scheduled jobs that publish public data (pool stats, holders, market history, bot status) to data branches, plus `scripts/check.mjs` (`npm run check`) |
 | `tests/`, `integration/` | Website tests, Ethereum calldata tests, and the local-chain contract tests |
 | `docs/` | Contract notes (`baskets-contract.md`, `votes-contract.md`), the liquidity plan, listing drafts and the old notes archive. `docs/optional/` holds a Dependabot config that is off by default |
-| `.claude/` | Claude Code settings, slash commands and the reviewer agent |
+| `.claude/` | Claude Code settings, slash commands, the protect-files hook, skills and the reviewer agent |
+| `.cursor/` | Cursor rules (always-on project, security, workflow) |
+| `.github/` | Pull request template. GitHub Actions workflows were removed on purpose (the merge gate is `scripts/pr-check.mjs`) |
+| `ai-engine/` | Takeover kit: handoff, finish plan, prompts and the architecture diagram. Start at `ai-engine/START-HERE.md` |
 
 **Project notes at the top (Claude reads these by name at the start of every session, so they stay at the top):**
 
 | File | What it is |
 |---|---|
 | `CLAUDE.md` | The rules Claude follows in this repo |
+| `AGENTS.md` | The short rule list every AI tool shares. `CLAUDE.md` wins if they disagree |
+| `.env.example` | Names of optional settings only. Never put a real value here |
 | `STATUS.md` | Handoff note: where the work stands right now |
 | `TASKS.md` | The to-do list |
 | `PROGRESS.md` | One line per finished task |
@@ -95,7 +100,7 @@ A test (`tests/site/repo-layout.test.js`) fails if a new file or folder appears 
 
 ## Tests
 
-The code moved from GitHub to GitLab on 2026-12-11 (gitlab.com/bawcejawn-group/a-few-pools). GitLab runs only a light gate on merge requests, `.gitlab-ci.yml` (site and bot tests, contract fingerprints, the kt/ sync check; never on a schedule), because the free plan has 400 CI minutes a month. Every suite below is run in full on a test machine before each push. The old GitHub workflow, `.github/workflows/ci.yml`, lists them:
+GitHub Actions and `.gitlab-ci.yml` are gone (removed 2026-12-12, change AB-083). Nothing on the code host runs these tests. Before Carl merges, `node scripts/pr-check.mjs --pr <number>` is run from a clean, up-to-date `main` (add `--chain` for the Docker local-chain tests). The everyday check on a branch is `npm run check`. The jobs below are what that gate still runs:
 
 | Job | Command | What it checks |
 |---|---|---|

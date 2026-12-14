@@ -14,9 +14,9 @@ const ALLOWED = [
   // GitHub Pages and browser files that must sit at the root
   'CNAME', '.nojekyll', 'robots.txt', 'sitemap.xml', 'sw.js', 'manifest.webmanifest', '.well-known',
   // folders
-  'js', 'css', 'img', 'vendor', 'kt', 'bot', 'contracts', 'scripts', 'tests', 'integration', 'docs', '.claude', 'workers',
+  'js', 'css', 'img', 'vendor', 'kt', 'bot', 'contracts', 'scripts', 'tests', 'integration', 'docs', '.claude', '.cursor', '.github', 'workers', 'ai-engine',
   // project notes Claude reads by name, plus repo basics
-  'CLAUDE.md', 'STATUS.md', 'TASKS.md', 'PROGRESS.md', 'LESSONS.md', 'NOTES.md', 'README.md', 'LICENSE', 'LICENSE-MIT', 'package.json',
+  'CLAUDE.md', 'AGENTS.md', 'STATUS.md', 'TASKS.md', 'PROGRESS.md', 'LESSONS.md', 'NOTES.md', 'README.md', 'LICENSE', 'LICENSE-MIT', 'package.json', '.env.example',
   '.gitignore', '.gitattributes',
 ];
 // Only files git tracks count, so local things on a PC (.vscode, .cursor, node_modules, .kit) never fail the check.

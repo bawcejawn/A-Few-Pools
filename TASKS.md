@@ -1,4 +1,6 @@
 # TASKS.md - roadmap for A Few Pools (tick with [x]; one task per loop)
+
+The finish plan from the 2026-12-14 takeover is `ai-engine/TASKS.md`. This file is the older lane list. Start new work from the ai-engine list. Do not delete items here until Carl says they are done.
 Lane tags say which chat/lane should do it: [COORD] coordinator, [SEC] security review, [BOT], [SITE], [CONTRACT], [OPS], [RETRO], [CARL] = only Carl can do it (Claude gives click-by-click steps).
 "Now" = work these first, top to bottom. Evidence for each task is in REPO_ASSESSMENT.md.
 

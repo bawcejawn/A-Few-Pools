@@ -8,8 +8,10 @@ contracts/pool/ci-*.json
 # Backstop for the whole repo (the bot and contract folders have their own lists too):
 # keys, wallet files and secrets must never be committed, wherever they land
 *.key
+*.pem
 .env
 .env.*
+!.env.example
 .dev.vars
 bot/config.json
 bot/data/

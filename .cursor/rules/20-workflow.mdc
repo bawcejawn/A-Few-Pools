@@ -1,0 +1,8 @@
+---
+description: Use when finishing a task, preparing a pull request or ending a session
+alwaysApply: false
+---
+- Run `npm run check`. Update `ai-engine/CHANGELOG.md`, `ai-engine/AUDIT-LOG.md`, `ai-engine/TASKS.md` and `ai-engine/HANDOFF.md`.
+- If you changed a file in `js/`, bump the `?v=` stamp on the script tags. The fact is in NOTES.md under Facts.
+- RED files (bot, contracts, fee config, transaction builders, `.claude/`, `CLAUDE.md`) need the reviewer in `.claude/agents/reviewer.md` and Carl's OK before he merges.
+- Keep the pull request small. Say the zone and list RED files in the body.

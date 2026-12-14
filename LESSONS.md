@@ -57,3 +57,11 @@ Keep entries short. Target: CLAUDE.md stays under 120 lines; retire rules that n
 - Proposed rule (one line): When a bot change touches how KOIN or mana is kept, split or spent, add a case to `bot/test/rules-interaction.test.js` that checks the new rule against the others on the same numbers.
 - Why it helps / cost: catches rule clashes before they reach the live bot; costs one test case per such change.
 - Approval:
+
+### L-004 Do not replace the settings file with a shorter starter kit
+- Status: PROPOSED
+- Found: 2026-12-14, AI engine takeover, chat/lane COORD
+- What happened: The course kit denies every `git push`. This repo's tests and L-002 require `git push -u origin claude/*` to stay allowed, and every Bash deny needs the same PowerShell deny. Replacing `.claude/settings.json` would delete the denies added in AB-078 and AB-082.
+- Proposed rule (one line): When a starter kit and this repo's settings disagree, add the missing deny and keep every existing deny and the `claude/*` push allow. Never replace `.claude/settings.json` with a shorter file.
+- Why it helps / cost: stops a cleanup from deleting the money denies; costs a few extra lines when a kit is merged in.
+- Approval:

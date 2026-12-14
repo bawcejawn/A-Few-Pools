@@ -1,0 +1,10 @@
+---
+description: Core project context for A Few Pools
+alwaysApply: true
+---
+- This repo is afewpools.com: Koinos pools, swaps, baskets, and the loop bot in `bot/`. Live site is GitHub Pages from `main`.
+- Carl Padavano is the owner. He is a beginner on Windows. Use numbered PowerShell steps and plain words.
+- Follow `AGENTS.md`. The full rulebook is `CLAUDE.md`. If they disagree, `CLAUDE.md` wins.
+- At the start of a task, read `ai-engine/HANDOFF.md` and the first unchecked item in `ai-engine/TASKS.md`.
+- Test command: `npm run check`. While iterating, `npm run check:quick` is allowed. Bot behaviour changes need a test in `bot/test/`.
+- One task, one branch, one pull request. Future branches are `claude/<short-name>`. Carl merges.

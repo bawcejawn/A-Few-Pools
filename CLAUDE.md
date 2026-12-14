@@ -3,6 +3,9 @@
 **What this repo is:** liquidity pools, a swap aggregator and a trading bot for the Koinos blockchain. Live site afewpools.com (GitHub Pages, served straight from `main`). Real money is involved: a deployed pool contract, a bot that trades with real KOIN on Carl's PC, and fee wallets.
 **Who Carl is:** a beginner on Windows. Numbered, click-by-click steps. Plain words. He answers questions, runs PowerShell/GitHub clicks you spell out, and merges the pull requests Claude opens.
 
+## AI engine
+The takeover kit is in `ai-engine/` (start at `ai-engine/START-HERE.md`). `AGENTS.md` is the short rule list every tool shares. This file is the full rulebook. If they disagree, this file wins. Do not replace `.claude/settings.json` with a shorter file.
+
 ## Hard rules (never break; no one but Carl can change them, and only through the LESSONS.md flow)
 1. **Push only to `claude/*` branches and open PRs; Carl merges.** Never push to `main` or force-push; never merge, close or delete a PR or branch; never touch `bot-control`, `bot-status`, `stats`, `holders-state`; never create/comment on issues, publish, or deploy. When work is ready, push the `claude/*` branch, open a PR to `main`, and give Carl only the PR link. (`main` goes live on afewpools.com the moment Carl merges.)
 2. **Never read, print, copy, move or ask for keys or secrets**: `bot/bot.key`, `bot/config.json`, `*.key`, `.env*`, `.dev.vars`, seed phrases, tokens (GitHub, Claude, WalletConnect secrets), wallet private data. Never paste one into chat or a file. If you see one, stop and tell Carl without repeating it.
@@ -37,7 +40,7 @@ A decision between real options; anything RED you were not asked to touch; a fai
 Prefer targeted reads (grep, line ranges) over whole files. Do not re-read files you just wrote. Do not paste long logs back; summarise. Use `/handoff` before a session gets long so the next one starts clean.
 
 ## Commands
-`npm run check` (everything) | `npm run check:quick` | `cd bot && npm install && npm test` | `node --test tests/site/*.test.js` | `/start` `/retro` `/handoff` (slash commands in `.claude/commands/`).
+`npm run check` (everything) | `npm run check:quick` | `cd bot && npm install && npm test` | `node --test tests/site/*.test.js` | `/start` `/retro` `/handoff` `/review-pr` (slash commands in `.claude/commands/`).
 No code-host CI (GitHub Actions are off). The merge gate is `node scripts/pr-check.mjs --pr <n>` run from a clean, up-to-date main (contract specs, `tests/eth`, fingerprints, kt/, dependency audit; `--chain` adds the Docker local-chain tests): Claude runs it in the cloud (the default; on Carl's PC only after reading the PR, because PR tests run PR code) and pastes the result into the PR; merge only if the PR head is still the commit that result names.
 
 ## Facts that bite

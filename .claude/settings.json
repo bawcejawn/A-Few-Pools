@@ -16,7 +16,17 @@
       "Read(*.key)",
       "Read(.env)",
       "Read(.env.*)",
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Edit(.env)",
+      "Edit(.env.*)",
+      "Edit(./.env)",
+      "Edit(./.env.*)",
       "Read(.dev.vars)",
+      "Bash(git merge)",
+      "Bash(git merge *)",
+      "PowerShell(git merge)",
+      "PowerShell(git merge *)",
       "Edit(~/.config/gh/**)",
       "Read(~/.config/gh/**)",
       "Edit(~/.gitconfig)",
@@ -268,6 +278,16 @@
       "Edit(./tests/site/lesson-sig.test.js)",
       "Edit(./scripts/pr-check.mjs)",
       "Edit(./tests/site/no-host-ci.test.js)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/protect-files.sh" }
+        ]
+      }
     ]
   }
 }
