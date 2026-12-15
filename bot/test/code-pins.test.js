@@ -22,7 +22,7 @@ function mk({ dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pins-')), code = {}, 
     async codeHash(id) { reads.push(id); const c = code[id]; if (c instanceof Error) throw c; return c === undefined ? A : c; },
   };
   const bot = new Bot({ mode: 'paper', rpc: [], producerAddress: '1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd', reserveKoin: 100, lowBalanceKoin: 150, pollMs: 3000, remotePause: false,
-    vhp: { enabled: false }, paper: { startKoin: 1000 }, loops: { enabled: true, keepProfitPct: 50, includeUnlisted: false, allowTokens: [], ...loops } },
+    vhp: { enabled: false }, paper: { startKoin: 1000 }, loops: { enabled: true, keepProfitPct: 50, includeUnlisted: false, allowTokens: [], trialLoops: 5, ...loops } }, // trials are off by default: on here to test them
   { chain, dataDir: dir, notifier: { state: {}, async send(kind, key) { alerts.push(key); return true; }, dailyDue() { return null; } }, stopFile: path.join(dir, 'STOP') });
   bot.live = true; bot.guardOn = true; bot.verified = async () => true;
   bot.records = [];
@@ -150,14 +150,14 @@ test('a damaged pins file is kept aside and every token starts again as new (tra
   assert.ok(!fs.existsSync(path.join(dir, 'code-pins.json.tmp')));
 });
 
-test('accepted new code starts a new trial; an odd trialLoops setting falls back to 5', async () => {
+test('accepted new code starts a new trial; an odd trialLoops setting falls back to the default (off)', async () => {
   const t = mk();
   assert.ok(await t.bot.loopReady(loop(X), known, C));
   t.code[X] = B; t.chain.lastHead = { height: 2 }; t.bot.cfg.loops.codePins = { [X]: B };
   assert.ok(await t.bot.loopReady(loop(X), known, C));
   assert.ok(t.bot.onTrial(X));
   t.bot.cfg.loops.trialLoops = 'abc';
-  assert.strictEqual(t.bot.trialLoops(), 5);
+  assert.strictEqual(t.bot.trialLoops(), 0);
 });
 
 test('a trial counts landed transactions only, once per transaction (a group of 5 through it counts 1)', async () => {
@@ -217,4 +217,13 @@ test('a changed or unreadable KoinDX router does not stop loops that only use ou
 test('loops.trialLoops 0: no trial cap (full size)', async () => {
   const t = mk({ loops: { trialLoops: 0 } });
   assert.strictEqual(await t.bot.trialCap(loop(DRUGS).l), null);
+});
+
+test('trials are OFF by default (Carl 2026-12-15: full size from the first loop); code pins still apply', async () => {
+  const t = mk({ loops: { trialLoops: undefined } });
+  assert.strictEqual(t.bot.trialLoops(), 0);
+  assert.strictEqual(await t.bot.trialCap(loop(DRUGS).l), null);
+  assert.ok(await t.bot.loopReady(loop(DRUGS), known, C));
+  t.code[DRUGS] = B; t.chain.lastHead = { height: 2 };
+  assert.strictEqual(await t.bot.loopReady(loop(DRUGS), known, C), null, 'a code change still stops it');
 });
