@@ -63,7 +63,7 @@
 // - v5 security switches (Carl 2026-12-15), every one OFF until the owner turns it on:
 //   * set_token_paused: pause swaps and deposits in every pool holding one token (withdrawals always work).
 //   * set_guardian: a pause-only wallet. It may pause (everything or one token) but never resume, move tokens or
-//     change a setting. Pausing stays the owner's too; resuming is the owner's only.
+//     change a setting. Pausing stays the owner's too; resuming is the owner's only. An owner handover removes it.
 //   * set_limits: an outflow limit (a swap may not leave either side of a pool more than X% below where it stood at
 //     the start of the window) and a price-move limit (not more than Y% from the window-start price). Each 0 (off) or
 //     5% to 90%; window 5 min to 24 h (default 1 h). Liquidity added or removed never counts. New spaces 12 to 15.
@@ -275,7 +275,7 @@ export class Pool {
     LIMITS_SPACE_ID,
     pool.limits.decode,
     pool.limits.encode,
-    () => new pool.limits(0, 0, 0)
+    () => new pool.limits(0, 0, 0, 0)
   );
 
   limitState: Storage.Map<Uint8Array, pool.limit_state> = new Storage.Map(
@@ -346,7 +346,8 @@ export class Pool {
     const w = l.window_s > 0 ? l.window_s : DEFAULT_WINDOW_S;
     let st = this.limitState.get(key)!;
     // a new window starts from where the pool stands before this swap
-    const fresh = st.ref_a == 0 || st.ref_b == 0 || now < st.start_s || now - st.start_s >= w;
+    // (a window that began before the owner last saved the limits is stale too: review finding 3)
+    const fresh = st.ref_a == 0 || st.ref_b == 0 || now < st.start_s || now - st.start_s >= w || st.start_s < l.set_at_s;
     if (fresh) st = new pool.limit_state(now, p.reserve_a, p.reserve_b);
     if (l.outflow_bps > 0) {
       const keep = (BPS - (l.outflow_bps as u64));
@@ -356,9 +357,12 @@ export class Pool {
         fail("limit: this swap would take more out of the pool than the owner's outflow limit allows right now");
     }
     if (l.price_bps > 0) {
-      // price as B per A: newB/newA against refB/refA, compared by cross products (no rounding)
-      const now128 = u128.mul(u128.fromU64(newB), u128.fromU64(st.ref_a));
-      const ref128 = u128.mul(u128.fromU64(st.ref_b), u128.fromU64(newA));
+      // price as B per A: newB/newA against refB/refA, compared by cross products. u128 math wraps silently, so both
+      // products are shifted right together until each is below 2^113 (then * up to 19000 < 2^15 fits); the
+      // comparison keeps 113 bits of precision (review finding 1)
+      let now128 = u128.mul(u128.fromU64(newB), u128.fromU64(st.ref_a));
+      let ref128 = u128.mul(u128.fromU64(st.ref_b), u128.fromU64(newA));
+      while (now128.hi >= (1 << 49) || ref128.hi >= (1 << 49)) { now128 = u128.shr_u(now128, 1); ref128 = u128.shr_u(ref128, 1); }
       const hi = u128.mul(ref128, u128.fromU64(BPS + (l.price_bps as u64)));
       const lo = u128.mul(ref128, u128.fromU64(BPS - (l.price_bps as u64)));
       const x = u128.mul(now128, u128.fromU64(BPS));
@@ -373,9 +377,13 @@ export class Pool {
     if (!this._limitsOn(this.limits.get()!)) return;
     const st = this.limitState.get(key)!;
     if (st.ref_a == 0 || st.ref_b == 0 || oldShares == 0) return;
-    st.ref_a = mulDiv(st.ref_a, newShares, oldShares);
-    st.ref_b = mulDiv(st.ref_b, newShares, oldShares);
-    if (st.ref_a == 0 || st.ref_b == 0) { this.limitState.remove(key); return; }
+    // never fails: a start that would not fit (or rounds to 0) is dropped, and the next swap opens a fresh window
+    const big = u128.fromU64(u64.MAX_VALUE);
+    const ra = u128.div(u128.mul(u128.fromU64(st.ref_a), u128.fromU64(newShares)), u128.fromU64(oldShares));
+    const rb = u128.div(u128.mul(u128.fromU64(st.ref_b), u128.fromU64(newShares)), u128.fromU64(oldShares));
+    if (ra > big || rb > big || ra.isZero() || rb.isZero()) { this.limitState.remove(key); return; }
+    st.ref_a = ra.toU64();
+    st.ref_b = rb.toU64();
     this.limitState.put(key, st);
   }
 
@@ -639,6 +647,12 @@ export class Pool {
       // AB-067: named under the pool, the old owner (whose announcement this cancels) and the new one
       System.event("pool.upgrade_event", Protobuf.encode(new pool.upgrade_event(0, 0, 0, true), pool.upgrade_event.encode), [this.contractId, old, n]);
     }
+    // v5: the old owner's guardian goes with it too (review finding 2): the new owner names its own
+    const g = this.guardian.get()!.value;
+    if (g && g!.length > 0) {
+      this.guardian.put(new pool.address(new Uint8Array(0)));
+      System.event("pool.guardian_event", Protobuf.encode(new pool.address(new Uint8Array(0)), pool.address.encode), [this.contractId, old, n]);
+    }
     return new pool.empty_object();
   }
 
@@ -855,8 +869,9 @@ export class Pool {
     if (args.outflow_bps != 0 && (args.outflow_bps < MIN_LIMIT_BPS || args.outflow_bps > MAX_LIMIT_BPS)) fail("outflow limit must be 0 (off) or 500 to 9000 bps");
     if (args.price_bps != 0 && (args.price_bps < MIN_LIMIT_BPS || args.price_bps > MAX_LIMIT_BPS)) fail("price limit must be 0 (off) or 500 to 9000 bps");
     if (args.window_s != 0 && (args.window_s < MIN_WINDOW_S || args.window_s > MAX_WINDOW_S)) fail("window must be 0 (one hour) or 300 to 86400 seconds");
-    this.limits.put(new pool.limits(args.outflow_bps, args.price_bps, args.window_s));
-    System.event("pool.limits_event", Protobuf.encode(new pool.limits(args.outflow_bps, args.price_bps, args.window_s), pool.limits.encode), [this.contractId, this.owner.get()!.value!]);
+    const saved = new pool.limits(args.outflow_bps, args.price_bps, args.window_s, this._now() / 1000);
+    this.limits.put(saved);
+    System.event("pool.limits_event", Protobuf.encode(saved, pool.limits.encode), [this.contractId, this.owner.get()!.value!]);
     return new pool.empty_object();
   }
 

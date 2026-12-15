@@ -54,7 +54,7 @@ test('limits: 0 = off or 5%-90%, window 0 or 5-1440 minutes, the same bounds the
 
 test('the contract ships every limit off and never limits withdrawals', () => {
   const src = fs.readFileSync(path.join(root, 'contracts', 'pool', 'assembly', 'Pool.ts'), 'utf8');
-  assert.match(src, /\(\) => new pool\.limits\(0, 0, 0\)/);
+  assert.match(src, /\(\) => new pool\.limits\(0, 0, 0, 0\)/);
   const rem = src.slice(src.indexOf('  _remove('), src.indexOf('  transfer_shares('));
   assert.doesNotMatch(rem, /_checkLimits|_notPaused/);
 });
@@ -71,4 +71,15 @@ test('Claim all: every pool with fees, one transaction, to the owner wallet, rev
 test('the delay text follows the contract: 48 hours on v4, 24 hours from v5', () => {
   assert.match(js, /const delayH = \(\) => \(V5 \? 24 : 48\);/);
   assert.doesNotMatch(fnOf('renderV2'), /'48-hour/);
+});
+
+test('the guardian gets a pause-only box: it never sends value false', () => {
+  assert.match(html, /id="gdBox" hidden data-i18n-skip>/);
+  const f = fnOf('doGuardPause');
+  assert.match(f, /op\(pool, 'set_token_paused', \{ token: T\[x\]\.id, value: true \}\)/);
+  assert.match(f, /op\(pool, 'set_paused', \{ value: true \}\)/);
+  assert.doesNotMatch(f, /value: false|value: on/);
+  assert.ok(f.indexOf('await review(') < f.indexOf("'set_"));
+  assert.match(js, /GUARD_ME = String\(\(await pool\.functions\.get_guardian\(\)\)\.result\?\.value \|\| ''\) === W\.address;/);
+  assert.match(js, /\$\('gdBox'\)\.hidden = !\(on && GUARD_ME\);/);
 });

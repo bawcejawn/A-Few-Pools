@@ -2744,6 +2744,11 @@ export namespace pool {
         writer.uint32(24);
         writer.uint64(message.window_s);
       }
+
+      if (message.set_at_s != 0) {
+        writer.uint32(32);
+        writer.uint64(message.set_at_s);
+      }
     }
 
     static decode(reader: Reader, length: i32): limits {
@@ -2765,6 +2770,10 @@ export namespace pool {
             message.window_s = reader.uint64();
             break;
 
+          case 4:
+            message.set_at_s = reader.uint64();
+            break;
+
           default:
             reader.skipType(tag & 7);
             break;
@@ -2777,11 +2786,18 @@ export namespace pool {
     outflow_bps: u32;
     price_bps: u32;
     window_s: u64;
+    set_at_s: u64;
 
-    constructor(outflow_bps: u32 = 0, price_bps: u32 = 0, window_s: u64 = 0) {
+    constructor(
+      outflow_bps: u32 = 0,
+      price_bps: u32 = 0,
+      window_s: u64 = 0,
+      set_at_s: u64 = 0
+    ) {
       this.outflow_bps = outflow_bps;
       this.price_bps = price_bps;
       this.window_s = window_s;
+      this.set_at_s = set_at_s;
     }
   }
 

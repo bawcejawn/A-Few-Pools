@@ -50,6 +50,16 @@ function swapEth(amountIn: u64): u64 {
   MockVM.commitTransaction();
   return out;
 }
+function has(list: Uint8Array[], a: Uint8Array): bool {
+  for (let i = 0; i < list.length; i++) if (Base58.encode(list[i]) == Base58.encode(a)) return true;
+  return false;
+}
+function eventImpacts(name: string, a: Uint8Array, b: Uint8Array): bool {
+  const ev = MockVM.getEvents();
+  let found = false;
+  for (let i = 0; i < ev.length; i++) if (ev[i].name == name) { found = true; if (!(has(ev[i].impacted, a) && has(ev[i].impacted, b))) return false; }
+  return found;
+}
 function refused(fn: () => void, msg: string): void {
   expect(fn).toThrow();
   expect(MockVM.getErrorMessage()).toBe(msg);

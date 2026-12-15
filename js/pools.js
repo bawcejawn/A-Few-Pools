@@ -162,13 +162,17 @@
         V5 = { guardian: String((g.result || {}).value || ''), limits: l.result || {}, tokPaused: tp };
       } catch (e) { if (V5) V5.stale = true; }
     } else V5 = null;
+    // v5: is this (non-owner) wallet the guardian? Then it gets the pause-only box
+    if (pool && W.address && W.address !== OWNER) {
+      try { GUARD_ME = String((await pool.functions.get_guardian()).result?.value || '') === W.address; } catch (e) { GUARD_ME = false; }
+    } else GUARD_ME = false;
     // v3: a proposed next owner (only a v3 contract answers; on older code the handover controls stay hidden)
     if (pool && W.address) {
       try { const v = String((await pool.functions.get_pending_owner()).result?.value || ''); PENDING = { v3: true, addr: v }; } catch (e) { if (!PENDING || !PENDING.v3) PENDING = null; }
     } else PENDING = null;
     await loadVersion();
   }
-  let V2 = null, PENDING = null, V5 = null;
+  let V2 = null, PENDING = null, V5 = null, GUARD_ME = false;
   // the one-way upgrade delay: 48 hours up to v4, 24 hours from v5 (Carl 2026-12-15)
   const delayH = () => (V5 ? 24 : 48);
   // v4: "Move shares" shows only once the contract answers get_version with 4 or more (older code has no
@@ -456,6 +460,11 @@
     }
     $('ownerBox').hidden = !(on && OWNER && OWNER === W.address);
     $('hoAcceptBox').hidden = !(on && PENDING && PENDING.addr && PENDING.addr === W.address && OWNER !== W.address);
+    $('gdBox').hidden = !(on && GUARD_ME);
+    if (on && GUARD_ME) {
+      const html = CFG.tokens.map(t => `<option value="${esc(t.sym)}">${esc(t.sym)}</option>`).join('');
+      if ($('gdTok').dataset.h !== html) { $('gdTok').innerHTML = html; $('gdTok').dataset.h = html; }
+    }
     document.body.classList.toggle('txbusy', !!W.busy);
     window.dispatchEvent(new CustomEvent('afp:wallet', { detail: { address: W.address || null } }));
   }
@@ -525,6 +534,13 @@
     const on = !((await pool.functions.get_token_paused({ token: T[x].id })).result || {}).value;
     if (!(await review({ title: on ? `Pause ${x}` : `Resume ${x}`, intro: on ? `Every pool that holds ${x} stops swaps and deposits. Other pools keep trading. Withdrawals keep working. Only you can resume.` : `Swaps and deposits start again in every pool that holds ${x}.`, rows: [['Token', `${x} (${short(T[x].id)})`]] }))) return;
     await send([await op(pool, 'set_token_paused', { token: T[x].id, value: on })], on ? `Pause ${x}` : `Resume ${x}`);
+  }
+  // v5: the guardian's own pause-only box (it can never resume; the contract refuses that anyway)
+  async function doGuardPause(oneToken) {
+    const x = oneToken ? $('gdTok').value : '';
+    if (oneToken && !(x && T[x])) throw new Error('Pick a token.');
+    if (!(await review({ title: oneToken ? `Guardian: pause ${x}` : 'Guardian: pause every pool', intro: (oneToken ? `Every pool that holds ${x} stops swaps and deposits.` : 'Every pool stops swaps and deposits.') + ' Withdrawals keep working. Only the owner can resume.', rows: [['Contract', short(CONTRACT)]] }))) return;
+    await send([oneToken ? await op(pool, 'set_token_paused', { token: T[x].id, value: true }) : await op(pool, 'set_paused', { value: true })], oneToken ? `Guardian pause ${x}` : 'Guardian pause');
   }
   // v5: name or remove the pause-only guardian
   async function doGuardian(remove) {
@@ -624,7 +640,7 @@
   const rebuildTx = async t => { const h = t.header; return JSON.parse(JSON.stringify(await Transaction.prepareTransaction({ header: { chain_id: h.chain_id, rc_limit: h.rc_limit, nonce: h.nonce, payer: h.payer, ...(h.payee ? { payee: h.payee } : {}) }, operations: JSON.parse(JSON.stringify(t.operations)) }))); };
   const rebuildId = async t => (await rebuildTx(t)).id;
   // the pool code build "Send prepared upgrade" accepts: v5 (AB-064 amount bound, AB-067 upgrade events name pool + owner, AB-065 direct calls + Share lock, AB-050 hold_token on owner fees, AB-094 block-time busy flag) (contracts/pool/build/release/pool.wasm; a test checks it)
-  const POOL_WASM_SHA256 = '98f4b8bb962f88891bfdf69c7304780c6330aaad5fb29b2416b12119b0e20678';
+  const POOL_WASM_SHA256 = 'bb7373ebc9f34b08780f2852ed9dd55b1eadb81a636c0dcb8cd4ac1b4bb82501';
   // Baskets (audit round 3): the same flow for an upgrade of the Baskets contract (contracts/baskets/deploy.js upgrade)
   const bkC = () => new Contract({ id: CFG.baskets, abi: window.BASKETS_ABI, provider });
   const POOL_TARGET = () => ({ contract: CONTRACT, kinds: ['upgrade', 'reupload'], wasm: POOL_WASM_SHA256, name: 'pool', abi: JSON.stringify(window.POOL_ABI),
@@ -1648,6 +1664,8 @@
     $('gdGo').onclick = guarded(() => doGuardian(false));
     $('gdOff').onclick = guarded(() => doGuardian(true));
     $('lmGo').onclick = guarded(doLimits);
+    $('gdPauseAll').onclick = guarded(() => doGuardPause(false));
+    $('gdPauseTok').onclick = guarded(() => doGuardPause(true));
     $('feeAll').onclick = guarded(doClaimAll);
     $('upAnnounce').onclick = guarded(doAnnounce);
     $('upCancel').onclick = guarded(doCancelUp);

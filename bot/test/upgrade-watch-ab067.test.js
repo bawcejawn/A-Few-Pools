@@ -258,3 +258,15 @@ test('the bot never sends a pause or limits change itself (alerts only)', () => 
     assert.doesNotMatch(src, /['"](set_paused|set_token_paused|set_limits|set_guardian)['"]/, f);
   }
 });
+
+test('one transaction that pauses two tokens sends two emails', async () => {
+  const { bot, chain, mails } = makeBot();
+  const t = bot.upgradeTargets()[0];
+  await bot.upgradeWatch(t);
+  chain.hist[OWNER] = [
+    { name: 'pool.token_paused_event', tx: '0xtt', seq: 0, contract: POOL, args: { token: '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh', value: true, by: OWNER } },
+    { name: 'pool.token_paused_event', tx: '0xtt', seq: 0, contract: POOL, args: { token: '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj', value: true, by: OWNER } },
+  ];
+  await bot.upgradeWatch(t);
+  assert.strictEqual(mails.filter(x => x.title === 'pool: a token was PAUSED').length, 2);
+});

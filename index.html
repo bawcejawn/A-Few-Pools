@@ -457,6 +457,12 @@ input[type=range]{width:100%;accent-color:var(--up)}
       <p class="status" style="margin:0 0 8px">The pool owner proposed this wallet as the new owner. Accepting makes it the owner at once; the old wallet loses every owner right.</p>
       <button class="btn wide" id="hoAccept" type="button">Accept owner role</button>
     </div>
+    <div class="panel owner ownerCell" id="gdBox" hidden data-i18n-skip>
+      <h3 style="margin:0 0 4px">Guardian: emergency pause</h3>
+      <p class="status" style="margin:0 0 8px">This wallet is the pool's guardian. It can pause, but only the owner can resume. Withdrawals always keep working.</p>
+      <button class="btn wide" id="gdPauseAll" type="button">Pause every pool</button>
+      <div class="field" style="margin-top:10px"><label for="gdTok">Or pause one token</label><div class="inrow"><select id="gdTok"></select><button class="btn" id="gdPauseTok" type="button">Pause token</button></div></div>
+    </div>
     <div class="panel owner" id="ownerHint"><h3 style="margin:0 0 4px">Owner</h3><p class="status" style="margin:0">These tools are for the pool owner's wallet. Connect it to see them.</p></div>
     <div class="panel owner" id="ownerLinkBox"><p class="status" style="margin:0">You are the owner. Your tools (create pools, fees, pause, upgrades) are on their own page: <a href="owner.html">Owner panel</a>.</p></div>
   </div>
@@ -734,7 +740,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="vendor/koilib-9.4.1.min.js"></script>
 <script src="vendor/kondor-js-0.4.3.min.js"></script>
 <script src="js/abi.js?v=202611301000"></script>
-<script src="js/poolabi.js?v=202612151603"></script>
+<script src="js/poolabi.js?v=202612151612"></script>
 <script src="js/loopcore.js?v=202611301000"></script>
 <script src="js/pools-config.js?v=202612081600"></script>
 <script src="js/terms-gate.js?v=202612081330"></script>
@@ -750,7 +756,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/pools-list.js?v=202612060629"></script>
 <script src="js/pool-volume.js?v=202612080718"></script>
 <script type="module" src="js/pocket.js?v=202612111945"></script>
-<script src="js/pools.js?v=202612151603"></script>
+<script src="js/pools.js?v=202612151612"></script>
 <script src="js/token-safety.js?v=202612052110"></script>
 <script src="js/swap.js?v=202612100700"></script>
 <script src="js/basket-perf.js?v=202612050541"></script>

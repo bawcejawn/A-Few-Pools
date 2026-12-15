@@ -1465,10 +1465,11 @@ class Bot {
     s.seen = Array.isArray(s.seen) ? s.seen.slice(-50) : [];
     alerts.push(...ownerAlerts);
     for (const e of [...h.events, ...hOld.events, ...ho.events]) {
-      const key = `ev:${e.tx}:${e.name}`;
+      const a = e.args || {};
+      // one transaction may pause several tokens: each gets its own key (and email)
+      const key = `ev:${e.tx}:${e.name}` + (e.name === 'pool.token_paused_event' && a.token ? ':' + a.token : '');
       if (s.seen.includes(key)) continue;
       s.seen.push(key);
-      const a = e.args || {};
       if (e.name === 'upload_contract') alerts.push({ key, title: `ALERT: new code UPLOADED to the ${n} contract`, body: `Transaction ${e.tx} uploaded new code to ${n} contract \`${contract}\`.\n\n**If you did not do this, stop using the ${n} and check it now.**` });
       // a handover proposed or accepted (pool.owner_event; Baskets and Votes settings events that name a new or
       // proposed owner): the next owner could pay for an upload whose history the watch has not read yet

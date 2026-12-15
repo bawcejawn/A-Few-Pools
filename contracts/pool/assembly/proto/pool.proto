@@ -294,10 +294,13 @@ message shares_transfer_event {
 // price_bps: a swap is refused if it moves the pool's price more than this far from its price at the window start.
 //   0 = off.
 // window_s: the window length in seconds (default 3600 when 0).
+// set_at_s: when the owner last saved the limits (set by the contract; ignored in set_limits). A window that started
+//   before it is stale and starts again, so turning limits off and on never reuses old window-start values.
 message limits {
   uint32 outflow_bps = 1;
   uint32 price_bps = 2;
   uint64 window_s = 3 [jstype = JS_STRING];
+  uint64 set_at_s = 4 [jstype = JS_STRING];
 }
 
 // per pool: where the pool stood at the start of the current limit window
