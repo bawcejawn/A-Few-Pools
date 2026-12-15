@@ -735,6 +735,38 @@ class Bot {
     return this.loopTrade(f, round);
   }
 
+  // W3: pools that moved since the last look (one read of the new blocks' receipts): their reserves in the scan's
+  // pool list are updated and the loop list is rebuilt from them, so a loop that started paying this block is watched
+  // now, not at the next minute's scan. Our own pools are read live every pass: a change there rebuilds the list too.
+  // A failed read changes nothing (the list stays as it was; the next block or scan catches up) and is logged.
+  async applyPoolMoves() {
+    const h = this.chain.lastHead; // the head the bot saw this block (chain.head() keeps it)
+    if (!this.scan || !h || typeof this.chain.poolMoves !== 'function') return;
+    if (this.movesFrom == null) this.movesFrom = h.height;
+    if (this.movesFrom > h.height) return;
+    let moves;
+    try { moves = await this.chain.poolMoves(this.movesFrom, h); } catch (e) { this.logEvery('poolmoves', 600e3, 'reading the new blocks for pool moves failed, the loop list waits for the next scan: ' + (e && e.message ? e.message : e)); return; }
+    this.movesFrom = h.height + 1;
+    if (!moves || !moves.size) return;
+    let changed = 0;
+    // a move smaller than this share of a reserve (default 0.1%) can't open a loop outside the list's band: no rebuild,
+    // so dust trades can't make the bot rebuild its list every block
+    const minMove = Number(this.cfg.loops.rebuildMovePct ?? 0.1) / 100;
+    for (const p of this.scan.koindx || []) {
+      const m = moves.get(p.id);
+      if (!m) continue;
+      // only pools whose decimals KoinDX really gave (never assume 8): the API's reserves are scaled by them
+      if (!(p.k0 > 0 && p.k1 > 0)) continue;
+      const r0 = Number(m.a) / 10 ** p.k0, r1 = Number(m.b) / 10 ** p.k1;
+      const rel = (x, y) => (y > 0 ? Math.abs(x - y) / y : x > 0 ? 1 : 0);
+      if (rel(r0, p.r0) < minMove && rel(r1, p.r1) < minMove) continue;
+      // the pool's size in dollars moves with its reserves (a pool emptied out drops below loops.minPoolUsd)
+      if (p.r0 > 0 && p.r1 > 0 && p.usd > 0) p.usd = p.usd * (r0 / p.r0 + r1 / p.r1) / 2;
+      p.r0 = r0; p.r1 = r1; changed++;
+    }
+    if (changed) { this.cycles = null; this.stats.poolMoves = (this.stats.poolMoves || 0) + changed; }
+  }
+
   // the best paying loop right now, without trading: { best, known, c } (best may be null), or null
   // compare: price loops now even between scans (for the VHP-vs-loop choice), reusing the last pool list
   async loopFind(round = 0, compare = false) {
@@ -762,7 +794,11 @@ class Bot {
         let ownNow = null; try { ownNow = this.ownSeen && Date.now() - this.ownSeen.at < 60e3 ? this.ownSeen.pools : await this.ownPoolsNow(); this.ownSeen = this.ownSeen && this.ownSeen.pools === ownNow ? this.ownSeen : { at: Date.now(), pools: ownNow }; } catch (e) {}
         this.scan = { koindx, listed, peg: this.pegEquiv(koindx, ownNow || [], !!ownNow), codeOk };
         this.cycles = null;
+        this.movesFrom = this.chain.lastHead ? this.chain.lastHead.height + 1 : null; // the list is as of now: watch moves from here
       }
+      // W3 (spec A3): between scans, a pool someone traded must not wait up to a minute to be looked at again. Every
+      // block, the pools that moved are read from the block itself and the loop list is rebuilt from their new reserves
+      if (fast && !due) await this.applyPoolMoves();
     }
     this.blockRes = new Map(); // fresh on-chain reserves for this pass (pools shared by many loops are read once)
     this.token0s = this.token0s || new Map();
@@ -770,6 +806,10 @@ class Bot {
     const tok0 = id => { if (!this.token0s.has(id)) this.token0s.set(id, this.chain.token0(id).catch(e => { this.token0s.delete(id); throw e; })); return this.token0s.get(id); }; // a failed read is retried later, never kept
     const { koindx, listed } = this.scan;
     const own = await this.ownPoolsLive();
+    // our own pools moved since the loop list was built: rebuild it from their new reserves (W3)
+    const ownSig = own.map(p => `${p.id}:${p.r0}:${p.r1}`).join('|');
+    if (this.cycles && this.ownSig !== ownSig) this.cycles = null;
+    this.ownSig = ownSig;
     const ownOff = !!(this._ownPause && this._ownPause.paused);
     this.ownSeen = { at: Date.now(), pools: own }; // the next scan's peg check and the price book reuse this read
     // tokens of the pools YOU listed in config.json (not every pool found on chain) count as known
@@ -785,7 +825,11 @@ class Bot {
     const allow = id => (guardOff ? this.guardOffToken(id) : unlistedOk || known(id));
     if (!this.cycles) {
       // fast: loops within 0.5% of paying by the (slightly stale) API numbers; slow: only ones that pay now
+      const t0 = Date.now();
       const found = LoopCore.findLoops([...koindx, ...own], this.loopStarts(), { equiv: this.scan.peg || new Map(), maxHops: c.maxHops ?? 5, revisit: c.revisitTokens !== false, minEdge: fast ? (c.nearEdge ?? 0.995) : (c.minCandidateEdge ?? 1.0001), minUsd: c.minPoolUsd, allowToken: allow });
+      // the list is now rebuilt whenever a pool moves (W3): say so if that ever gets slow enough to cost a block
+      const took = Date.now() - t0;
+      if (took > 1000) this.logEvery('findslow', 3600e3, `building the loop list took ${(took / 1000).toFixed(1)} s (${found.length} loops); loops.maxHops or loops.minPoolUsd can make it faster`);
       // the best loops for EACH starting token: KOIN loops used to fill every slot, so UP loops were never watched
       const per = fast ? (c.watchLoops ?? 60) : 12;
       const byStart = {};

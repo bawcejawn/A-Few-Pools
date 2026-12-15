@@ -139,7 +139,7 @@ function makeChain(rpcUrls, verifyUrls = []) {
         this._lastPrimaryTry = Date.now();
         const was = provider.currentNodeId;
         provider.currentNodeId = 0;
-        try { const h0 = await provider.getHeadInfo(); if (Date.now() - Number(h0.head_block_time) < 90e3) return { height: Number(h0.head_topology.height), id: h0.head_topology.id, time: Number(h0.head_block_time), node: provider.rpcNodes[0] }; } catch (e) {}
+        try { const h0 = await provider.getHeadInfo(); if (Date.now() - Number(h0.head_block_time) < 90e3) return (this.lastHead = { height: Number(h0.head_topology.height), id: h0.head_topology.id, time: Number(h0.head_block_time), node: provider.rpcNodes[0] }); } catch (e) {}
         provider.currentNodeId = was;
       }
       let h = await provider.getHeadInfo();
@@ -148,9 +148,33 @@ function makeChain(rpcUrls, verifyUrls = []) {
         provider.currentNodeId = (provider.currentNodeId + 1) % provider.rpcNodes.length;
         h = await provider.getHeadInfo();
       }
-      return { height: Number(h.head_topology.height), id: h.head_topology.id, time: Number(h.head_block_time), node: provider.rpcNodes[provider.currentNodeId] };
+      // kept as lastHead: the head of this block, for reads that go with it (W3 pool moves)
+      return (this.lastHead = { height: Number(h.head_topology.height), id: h.head_topology.id, time: Number(h.head_block_time), node: provider.rpcNodes[provider.currentNodeId] });
     },
     get node() { return provider.rpcNodes[provider.currentNodeId]; },
+    // W3: every pool whose reserves changed in blocks fromHeight..head (at most 20 blocks), read from the blocks'
+    // receipts in ONE call: KoinDX pairs say their new reserves in a core.sync_event (field 1 = reserve0, field 2 =
+    // reserve1) after every swap, add and remove, whoever sent it (the router or the pair directly). Map pool -> { a, b }
+    // (the last value in the range). Reverted transactions change nothing and are skipped. Other contracts that happen
+    // to emit an event with that name only cause an extra re-check (the bot reads every pool on chain before trading).
+    async poolMoves(fromHeight, head) {
+      const out = new Map();
+      if (!head || !head.id || !(head.height >= fromHeight)) return out;
+      const start = Math.max(fromHeight, head.height - 19);
+      const r = await provider.call('block_store.get_blocks_by_height', { head_block_id: head.id, ancestor_start_height: String(start), num_blocks: head.height - start + 1, return_block: false, return_receipt: true });
+      for (const it of (r && r.block_items) || []) {
+        for (const tr of ((it.receipt && it.receipt.transaction_receipts) || [])) {
+          if (tr.reverted) continue;
+          for (const e of tr.events || []) {
+            if (e.name !== 'core.sync_event' || typeof e.source !== 'string' || !e.data) continue;
+            const d = pb(Buffer.from(e.data, 'base64'));
+            // a reserve of 0 is left out of the bytes (protobuf): a pool drained on one side still counts
+            if (typeof d[1] === 'bigint' || typeof d[2] === 'bigint') out.set(e.source, { a: typeof d[1] === 'bigint' ? d[1] : 0n, b: typeof d[2] === 'bigint' ? d[2] : 0n });
+          }
+        }
+      }
+      return out;
+    },
     // token0 / token1 raw reserves (BigInt)
     async reserves(pair) { return reservesVia(provider, pair); },
     // AB-079: reserves and token0 read from the primary node only (no failover), for a minimum that a fallback
