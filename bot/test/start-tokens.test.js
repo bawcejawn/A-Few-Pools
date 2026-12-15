@@ -110,7 +110,7 @@ test('an other-token loop must be worth 25%+ more than the KOIN loops it would p
   }
 });
 
-test('when a VHP buy waits for KOIN loops, the KOIN loop is what goes out (not a bigger other-token loop)', async () => {
+test('own node, a KOIN loop pays 1+ KOIN: the VHP buy waits, and the loop worth the most goes first (W1: VHP not read)', async () => {
   const { bot, done } = setup({ koinGap: 10, drugsGap: 30 });
   try {
     let traded = null, bought = false;
@@ -120,7 +120,8 @@ test('when a VHP buy waits for KOIN loops, the KOIN loop is what goes out (not a
     bot.loopTrade = async f => { traded = f.best && f.best.l.start; };
     await bot.tick();
     assert.strictEqual(bought, false, 'the buy waits');
-    assert.strictEqual(traded, 'koin', 'the KOIN loop that held the buy back is traded');
+    // nothing competes for the KOIN this block, so the bigger DRUGS loop goes (the KOIN loop follows next round)
+    assert.strictEqual(traded, DRUGS);
     assert.ok(bot.lastGoodLoopAt > 0, 'a paying KOIN loop keeps the loop float, even while a DRUGS loop is the biggest');
   } finally { done(); }
 });

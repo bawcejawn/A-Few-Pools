@@ -508,6 +508,33 @@ function makeChain(rpcUrls, verifyUrls = []) {
       if (!/^\d+$/.test(String(receipt.rc_used || ''))) throw new Error('the node did not say how much mana it needs');
       return BigInt(receipt.rc_used);
     },
+    // W1: wait until a transaction is in a block, looking every waitPollMs (250 ms) instead of koilib's once a second,
+    // so the bot's next loop (which needs the pools as this one left them) starts sooner. Each new block is read once.
+    // Throws after timeoutMs (the caller treats that as "sent, not yet confirmed", as before).
+    waitPollMs: 250,
+    // sinceHeight: the last block known to be from BEFORE the send (blocks after it are searched); unknown = the head
+    // at the first look minus one. A node hiccup while waiting is retried until the time is up.
+    async waitIncluded(txId, timeoutMs = 60000, sinceHeight) {
+      const end = Date.now() + timeoutMs;
+      let seen = Number.isFinite(sinceHeight) ? sinceHeight : null;
+      while (Date.now() < end) {
+        try {
+          const hi = await provider.getHeadInfo();
+          const h = Number(hi.head_topology.height);
+          if (seen == null) seen = h - 1; // the block being built may already hold it
+          if (h > seen) {
+            const from = Math.max(seen + 1, h - 19);
+            const r = await provider.call('block_store.get_blocks_by_height', { head_block_id: hi.head_topology.id, ancestor_start_height: String(from), num_blocks: h - from + 1, return_block: true, return_receipt: false });
+            for (const it of (r && r.block_items) || []) {
+              if (((it.block && it.block.transactions) || []).some(t => t && t.id === txId)) return { blockId: it.block_id, blockNumber: Number(it.block_height) };
+            }
+            seen = h;
+          }
+        } catch (e) { if (!TRANSPORT.test(String(e && e.message || e))) throw e; }
+        await sleep(this.waitPollMs);
+      }
+      throw new Error(`transaction not in a block after ${timeoutMs} ms`);
+    },
     async _send(signer, ops, maxManaRaw = 2000000000n) {
       const owner = signer.getAddress();
       const rc = await api.mana(owner);
@@ -528,8 +555,10 @@ function makeChain(rpcUrls, verifyUrls = []) {
         throw e;
       }
       if (receipt && receipt.reverted) throw new Error('transaction reverted (min-return not met); nothing traded');
-      try { await provider.wait(signed.id, 'byBlock', 60000); } catch (e) { /* landed but not yet confirmed */ }
-      return { id: signed.id, receipt };
+      let included = true;
+      // the transaction can't be in a block the bot had already seen before it priced this loop
+      try { await this.waitIncluded(signed.id, 60000, this.lastHead && this.lastHead.height); } catch (e) { included = false; /* sent, not yet confirmed */ }
+      return { id: signed.id, receipt, included };
     },
   };
   return api;

@@ -723,6 +723,11 @@ class Bot {
   // maxRounds loops back to back, each re-reading the live (or paper-shadow) reserves.
   // Per-block mode (default when your own node is first in "rpc"): every minute the KoinDX API gives the map of
   // ~60 loops closest to paying; EVERY BLOCK those are re-priced from your node and any that pays is taken.
+  // how often tick() asks for the head (W1): own node 500 ms (loops.headPollMs, at least 200), public nodes pollMs
+  tickEveryMs() {
+    const n = Number(this.cfg.loops && this.cfg.loops.headPollMs);
+    return this.fastLoops() ? Math.max(200, Number.isFinite(n) && n > 0 ? n : 500) : this.cfg.pollMs;
+  }
   fastLoops() {
     const c = this.cfg.loops;
     if (c.everyBlock === false || c.everyBlock === 'off') return false;
@@ -800,6 +805,7 @@ class Bot {
       // block, the pools that moved are read from the block itself and the loop list is rebuilt from their new reserves
       if (fast && !due) await this.applyPoolMoves();
     }
+    this.passAt = Date.now(); // W1 timing: when this pricing pass started
     this.blockRes = new Map(); // fresh on-chain reserves for this pass (pools shared by many loops are read once)
     this.token0s = this.token0s || new Map();
     const realRes = id => { if (!this.blockRes.has(id)) this.blockRes.set(id, this.chain.reserves(id)); return this.blockRes.get(id); };
@@ -840,6 +846,16 @@ class Bot {
     this.lastLoopBest = 0; this.lastLoopCount = 0; this.lastOtherCount = 0; this.lastOtherPriced = 0;
     this.lastWatchedOther = this.cycles.filter(l => l.start !== 'koin').length;
     if (!cands.length) return null;
+    // W1: every pool the watched loops go through is read at once (in parallel, 16 at a time), not one after another
+    // as each loop is priced; the answers are shared by all loops this pass. A read that fails here is left for the
+    // loop that needs it (it skips that pool for a few minutes, as before).
+    // other start tokens' balances once per pass (in parallel), and only loops the bot can start are read
+    const heldTok = new Map();
+    await Promise.all([...new Set(this.cycles.map(l => l.start))].filter(t => t !== 'koin' && t !== 'vhp').map(t => this.tokenBalance(t).then(v => heldTok.set(t, v), () => {})));
+    const canStart = l => l.start === 'koin' || l.start === 'vhp' || (heldTok.get(l.start) || 0n) > 0n;
+    const poolIds = [...new Set(this.cycles.filter(canStart).flatMap(l => l.edges.map(e => e.p.id)))].filter(id => !((this.badPools && this.badPools.get(id)) > Date.now()));
+    // (token0 is read once per pool and kept, so it is not part of this)
+    for (let i = 0; i < poolIds.length; i += 16) await Promise.all(poolIds.slice(i, i + 16).map(id => Promise.resolve(realRes(id)).catch(() => {})));
     const w = await this.wallet();
     // while mana is held for VHP, loops don't trade, but KOIN loops are still priced so a big missed one is reported
     const held = this.manaHeld(w, 'KOIN loops');
@@ -883,7 +899,7 @@ class Bot {
       }
       // loops can start from KOIN, or from another token the bot holds (e.g. UP); profit stays in that token
       if (l.start !== 'koin' && w.mana < fromK((this.cfg.manaReserveKoin ?? 5) + LOOP_TX_MANA_KOIN)) continue;
-      const cap = held && l.start === 'koin' ? 0n : l.start === 'koin' ? this.loopSpendable(w) : l.start === 'vhp' ? w.vhp : await this.tokenBalance(l.start);
+      const cap = held && l.start === 'koin' ? 0n : l.start === 'koin' ? this.loopSpendable(w) : l.start === 'vhp' ? w.vhp : (heldTok.has(l.start) ? heldTok.get(l.start) : await this.tokenBalance(l.start));
       if (l.start === 'koin') {
         // what this loop would pay at its best size if the bot had the KOIN (and mana) for it
         const full = LoopCore.bestSize(hops, hops[0].rin);
@@ -1068,6 +1084,7 @@ class Bot {
       if (r) group.push(r); else if (it === best) return; // the best loop failed its checks: as before, nothing is sent
     }
     if (this.live) {
+      const tSend = Date.now();
       const ops = [];
       for (const { plan, minOut } of group) {
         plan.segs.forEach((sg, i) => { sg.minOut = i === plan.segs.length - 1 ? minOut : sg.minOut; });
@@ -1127,6 +1144,10 @@ class Bot {
       }
       if (group.length > 1) this.batchRefusals = 0;
       Bot.markSent(group, tx);
+      // W1 timing, on the first loop of the transaction (spec 6.2): how old the block was when the bot started
+      // sending, how long pricing took, and how long from send to the block holding it. Measured, never guessed.
+      const head = this.chain.lastHead;
+      group[0].info.lat = { blockAgeMs: head && head.time ? tSend - head.time : undefined, priceMs: this.passAt ? tSend - this.passAt : undefined, toBlockMs: Date.now() - tSend, included: tx.included !== false };
     }
     for (const g of group) await this.loopBook(g, round);
     if (round + 1 < (c.maxRounds ?? 10)) return this.loopCheck(round + 1);
@@ -1240,28 +1261,47 @@ class Bot {
   async tick() {
     if (this.busy) return;
     this.busy = true;
+    let newBlock = false;
     try {
       // paused: nothing is signed, but sends that timed out before the pause are still looked up (read-only)
       if (await this.isPaused()) { try { await this.settlePending(); } catch (e) {} return; }
+      // the 500 ms head poll is for your own node only: after a fail-over to a public node, ask it every pollMs
+      if (this.tickEveryMs() < this.cfg.pollMs && this.chain.node && this.chain.node !== (this.cfg.rpc || [])[0] && Date.now() - (this.lastHeadAsk || 0) < this.cfg.pollMs) return;
+      this.lastHeadAsk = Date.now();
       const h = await this.chain.head();
       if (h.height === this.lastHeight) return;
       this.lastHeight = h.height;
+      newBlock = true;
       // sends that timed out earlier: book any that went into a block since (W9a)
       try { await this.settlePending(); } catch (e) { this.logEvery('settle', 300e3, 'checking a timed-out send will retry: ' + (e && e.message ? e.message : e)); }
-      // any VHP in the bot goes to the producer (also retries a send that failed earlier)
-      try { await this.sweepVhp(); } catch (e) { this.logEvery('sweep', 120e3, 'VHP send to producer will retry: ' + e.message); }
+      // W1 (speed): on your own node the loops are priced FIRST each block, before the VHP pool is read or VHP is
+      // swept, and that one pricing is reused for the trade (before: VHP plan, then loops priced, then priced again).
+      // A KOIN loop paying loops.loopsFirstMinKoin+ goes out without reading the VHP side at all.
+      const firstMin = fromK(this.cfg.loops.loopsFirstMinKoin ?? 1);
+      const manaShort = (this.manaShortUntil || 0) > Date.now();
+      let early = null, priced = false;
+      if (this.fastLoops() && this.cfg.loops.enabled && !manaShort) {
+        try { early = await this.loopFind(0); priced = true; } catch (e) { this.logEvery('loopfirst', 300e3, 'loop check failed, VHP buy goes ahead: ' + (e && e.message ? e.message : e)); }
+      }
+      const earlyKoin = early && early.bestKoin ? early.bestKoin.plan.profit : 0n;
       // VHP buy and loops compete for the same KOIN. Loops give their KOIN back (and can run again), a buy turns it
       // into VHP for good, so: while the best KOIN loop pays loops.loopsFirstMinKoin+, loops go first and the buy
       // waits a few seconds for them to dry up. Below that, extra VHP vs burning and extra KOIN count 1:1.
-      const vp = (this.manaShortUntil || 0) > Date.now() ? null : await this.vhpPlan();
+      const loopsAhead = earlyKoin > 0n && earlyKoin >= firstMin && this.cfg.compareVhpAndLoops !== false;
+      const vp = manaShort || loopsAhead ? null : await this.vhpPlan();
       let loopFirst = null;
-      if (vp && this.cfg.loops.enabled && this.cfg.compareVhpAndLoops !== false) {
+      if (loopsAhead) {
+        // no VHP buy this block, so nothing competes for the KOIN: the loop worth the most goes (it may start from
+        // another token and be worth clearly more than the KOIN loops); the KOIN loops follow in the next rounds
+        loopFirst = early;
+        if (this.lastChoice !== 'loop') this.log(`loop first: +${toK(earlyKoin).toFixed(4)} KOIN loop is paying (${toK(firstMin)}+ KOIN), so VHP buys wait for loops to dry up`);
+        this.lastChoice = 'loop';
+      } else if (vp && this.cfg.loops.enabled && this.cfg.compareVhpAndLoops !== false) {
         // a failed loop check must not hold back the VHP buy: no loop found counts as no loop
-        let lf = null;
-        try { lf = await this.loopFind(0, true); } catch (e) { this.logEvery('loopcompare', 300e3, 'loop check failed, VHP buy goes ahead: ' + (e && e.message ? e.message : e)); }
+        let lf = priced ? early : null;
+        if (!priced) try { lf = await this.loopFind(0, true); } catch (e) { this.logEvery('loopcompare', 300e3, 'loop check failed, VHP buy goes ahead: ' + (e && e.message ? e.message : e)); }
         // a VHP buy only competes with KOIN loops for the bot's KOIN: compare it with the best KOIN loop
         const lg = lf && lf.bestKoin ? lf.bestKoin.plan.profit : 0n;
-        const firstMin = fromK(this.cfg.loops.loopsFirstMinKoin ?? 1);
         if (lg > 0n && (lg >= firstMin || lg > vp.gain)) {
           // the VHP buy waits for KOIN loops, so the KOIN loops are what go out now (not an other-token loop)
           loopFirst = { ...lf, best: lf.bestKoin };
@@ -1276,16 +1316,25 @@ class Bot {
           this.lastChoice = 'vhp';
         } else this.lastChoice = null;
       } else this.lastChoice = null;
-      if (vp && !loopFirst) await this.vhpBuy(vp);
+      let bought = false;
+      if (vp && !loopFirst) { await this.vhpBuy(vp); bought = true; }
+      // nothing bought: the loops priced at the start of this block are still current, so they go out as priced
+      // (after a VHP buy the KOIN and VHP pool changed: loops are priced again)
+      if (!loopFirst && priced && !bought) loopFirst = early;
       // a quiet bot is a working bot: say what it's watching every 5 minutes
       this.logEvery('watching', 300e3, `watching: block ${h.height} via ${this.chain.node || '?'} | VHP edge ${this.lastEdge == null ? '?' : this.lastEdge.toFixed(2) + '%'} (buys at ${this.cfg.vhp.minEdgePct}%+${(this.lastStop ?? +(this.cfg.vhp.stopEdgePct || 0)) > 0 ? `, down to ${this.lastStop ?? this.cfg.vhp.stopEdgePct}%` : this.lastStop != null && this.cfg.vhp.stopEdgePct > 0 ? ', down to 1:1 (flush)' : ''}) | loops worth taking: ${this.lastLoopCount ?? '…'} (best +${this.lastLoopBest == null ? '?' : amt(this.lastLoopBest)} KOIN, min ${this.cfg.loops.minProfitKoin}${this.fastLoops() ? ', every block' : ''})${this.loopStarts().some(x => x !== 'koin') ? ` | other-token loops watched ${this.lastWatchedOther ?? '…'}, paying ${this.lastOtherCount ?? '…'}${this.lastWatchedOther > 0 && this.lastOtherPriced === 0 ? ' (none priced: the bot holds none of their start tokens, mana is low, or they are parked after a refusal)' : ''}` : ''}${this.lastMissed && this.lastMissed.more >= fromK(this.cfg.loops.minProfitKoin) ? ` | missed for lack of KOIN: +${toK(this.lastMissed.more).toFixed(2)} KOIN (needs ${Math.ceil(toK(this.lastMissed.need))} more)` : ''}${this.quietLine()}${this.live ? '' : ' | paper mode'}`);
-      await this.loopCheck(0, loopFirst);
+      if (loopFirst || !priced || bought) await this.loopCheck(0, loopFirst);
       this.noteScan();
     } catch (e) {
       this.stats.errors++;
       this.watchWin().errors++;
       this.logEvery('err:' + String(e && e.message ? e.message : e).slice(0, 60), 300e3, 'error: ' + (e && e.message ? e.message : e));
-    } finally { this.busy = false; }
+    } finally {
+      // any VHP in the bot goes to the producer (also retries a send that failed earlier): after the loops, so a
+      // loop never waits behind it, and also when the loop check failed
+      if (newBlock) { try { await this.sweepVhp(); } catch (e) { this.logEvery('sweep', 120e3, 'VHP send to producer will retry: ' + e.message); } }
+      this.busy = false;
+    }
   }
 
   async run() {
@@ -1301,7 +1350,9 @@ class Bot {
       await this.lowBalanceCheck();
     }
     this.watchWin();
-    setInterval(() => this.tick(), this.cfg.pollMs);
+    // W1: on your own node the head is asked for every loops.headPollMs (default 500 ms), so a new block is seen within
+    // half a second instead of up to 3 s (pollMs). A tick that finds the same block does nothing else. Public nodes: pollMs.
+    setInterval(() => this.tick(), this.tickEveryMs());
     setInterval(() => { this.log('summary', this.summary()); this.writeSummary(); }, 3600e3);
     if (this.live) setInterval(() => this.lowBalanceCheck().catch(() => {}), 600e3);
     // AB-068: the Guard can be installed (or removed) while the bot runs: read it again every 10 minutes
