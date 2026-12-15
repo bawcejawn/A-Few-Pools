@@ -29,6 +29,11 @@ test('token names and addresses', () => {
   assert.deepStrictEqual(resolveToken('koin'), { id: 'koin', label: 'KOIN' });
   assert.deepStrictEqual(resolveToken('19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK'), { id: 'koin', label: 'KOIN' });
   assert.deepStrictEqual(resolveToken('1Ee4FLRyLWEhmhGZzwiRe82yXtJmq5J7yJ').label, 'RLE');
+  // the loop start tokens Carl funds the bot with (2026-12-15), by name or address, without --any-token
+  assert.strictEqual(resolveToken('drugs').id, '1A7ix1dr77wUVD3XtCwbthbysT5LeB1CeG');
+  assert.strictEqual(resolveToken('KOINDX').id, '1DdERbxQte8XCwLQT8KVDyq1NJo5EGhpdg');
+  assert.strictEqual(resolveToken('MK').id, '1HMmpaijocfMvTXDZ6hchQdqDfg2YoFdca');
+  assert.strictEqual(resolveToken('1HMmpaijocfMvTXDZ6hchQdqDfg2YoFdca').label, 'MK');
   assert.strictEqual(resolveToken('DOGE'), null);
 });
 
@@ -128,4 +133,15 @@ test('not enough mana after the measurement: nothing is sent', async () => {
   chain.measureMana = async () => { throw new Error('the test run was refused'); };
   await assert.rejects(run(chain, { tokenArg: 'KOIN', amountArg: '1', to: MINE }), /Could not measure.*Nothing was sent/);
   assert.strictEqual(chain.sent.length, 0);
+});
+
+test('the loop start tokens (DRUGS, KOINDX, MK) go out by name, without --any-token; never to their own contract', async () => {
+  const DRUGS = '1A7ix1dr77wUVD3XtCwbthbysT5LeB1CeG', MK = '1HMmpaijocfMvTXDZ6hchQdqDfg2YoFdca';
+  const chain = fakeChain({ [DRUGS]: 2n * E8, [MK]: 5n * E8 }, 50n * E8);
+  await run(chain, { tokenArg: 'DRUGS', amountArg: '1', to: MINE });
+  assert.deepStrictEqual(chain.sent[0].ops, [{ token: DRUGS, from: BOT, to: MINE, value: E8 }]);
+  await run(chain, { tokenArg: 'mk', amountArg: 'all', to: MINE });
+  assert.deepStrictEqual(chain.sent[1].ops, [{ token: MK, from: BOT, to: MINE, value: 5n * E8 }]);
+  await assert.rejects(run(chain, { tokenArg: 'DRUGS', amountArg: '1', to: DRUGS }));
+  assert.strictEqual(chain.sent.length, 2, 'nothing sent to a token contract');
 });
