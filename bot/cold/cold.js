@@ -1,7 +1,7 @@
 // Cold owner kit (Carl 2026-12-15): the owner key of the pool, Baskets and Votes contracts lives on USB sticks and is
 // only ever used on a "signing PC" whose network is OFF while the key stick is plugged in.
 //
-//   On the signing PC, network off:   node cold\cold.js keygen E:\            (once: makes the cold owner key)
+//   On the signing PC, network off:   node cold\cold.js keygen E:\ F:\        (once: encrypted key on E:, address on plain F:)
 //   On the normal PC:                 node cold\cold.js prepare pool pause --owner <cold address> --out E:\todo.json
 //   On the signing PC, network off:   node cold\cold.js sign E:\todo.json E:\cold-owner.key
 //   On the normal PC:                 node cold\cold.js send E:\todo.signed.json
@@ -32,6 +32,9 @@ const TOKENS = {
   vUSDC: '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj', UP: '17t977jJZ7DYKPQsjqtStbpvmde1DditXW', VHP: '12Y5vW6gk8GceH53YfRkRre2Rrcsgw7Naq',
 };
 const RPC = ['https://api.koinos.io', 'https://api.koinosblocks.com'];
+// wallets the summary names instead of warning about (anything else gets a loud warning line)
+const KNOWN = { '17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ': 'the bot wallet' };
+for (const [k, v] of Object.entries(TOKENS)) KNOWN[v] = `the ${k} token`;
 const MAX_RC = 20n * 100000000n; // never let one owner action use more than 20 KOIN of mana
 const isAddr = a => /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(a || '');
 const abiOf = name => require(path.join(__dirname, CONTRACTS[name].abi));
@@ -91,6 +94,44 @@ const ACTIONS = {
   'votes cancel-upgrade': () => ['votes', 'cancel_upgrade', {}, 'Cancel the announced Votes upgrade'],
 };
 
+// What sign accepts, rebuilt from the DECODED operation (never from words in the file). Anything else is refused.
+const pctOf = b => (Number(b || 0) ? Number(b) / 100 + '%' : 'off');
+const SIGNABLE = {
+  'pool accept_owner': () => 'Accept the owner role of the pool',
+  'pool propose_owner': a => (a.owner ? ['Offer the pool owner role to', a.owner] : 'Cancel a proposed pool owner change'),
+  'pool set_paused': a => (a.value ? 'PAUSE swaps and deposits in every pool' : 'RESUME swaps and deposits in every pool'),
+  'pool set_token_paused': a => [(a.value ? 'PAUSE' : 'RESUME') + ' every pool that holds token', a.token],
+  'pool set_guardian': a => (a.value ? ['Make this wallet the pause-only guardian:', a.value] : 'Remove the guardian'),
+  'pool set_limits': a => `Set limits: outflow ${pctOf(a.outflow_bps)}, price move ${pctOf(a.price_bps)}, window ${Number(a.window_s || 0) ? Number(a.window_s) / 60 + ' min' : '60 min'}`,
+  'pool set_fee_settings': a => (a.collector || a.fee_to ? ['Auto-claim of owner fees: collector', a.collector || '(none)', 'fees go to', a.fee_to || '(none)'] : 'Turn auto-claim of owner fees off'),
+  'pool claim_owner_fees': a => ['Claim the owner fees of the pool with tokens', a.token_a, 'and', a.token_b, 'to', a.to],
+  'pool announce_upgrade': () => 'Announce a pool code upgrade (public)',
+  'pool cancel_upgrade': () => 'Cancel the announced pool upgrade',
+  'pool enable_upgrade_delay': () => 'Switch ON the one-way pool upgrade delay (it can never be switched off)',
+  'baskets accept_owner': () => 'Accept the owner role of Baskets',
+  'baskets propose_owner': a => (a.value ? ['Offer the Baskets owner role to', a.value] : 'Cancel a proposed Baskets owner change'),
+  'baskets set_settings': a => ['Baskets settings: payments go to', a.fee_to, `price per week ${Number(a.price_per_week || 0) / 1e8}, at most ${a.max_active || 0} at once, request fee ${Number(a.request_fee || 0) / 1e8}`],
+  'baskets announce_upgrade': () => 'Announce a Baskets code upgrade (public)',
+  'baskets cancel_upgrade': () => 'Cancel the announced Baskets upgrade',
+  'votes accept_owner': () => 'Accept the owner role of Roadmap votes',
+  'votes propose_owner': a => (a.value ? ['Offer the Votes owner role to', a.value] : 'Cancel a proposed Votes owner change'),
+  'votes announce_upgrade': () => 'Announce a Votes code upgrade (public)',
+  'votes cancel_upgrade': () => 'Cancel the announced Votes upgrade',
+};
+/** Plain-words lines for a decoded call; every address gets its own line, unknown ones a warning. */
+function describe(cname, d, signer) {
+  const f = SIGNABLE[`${cname} ${d.name}`];
+  if (!f) throw new Error(`${cname}.${d.name} is not an owner action this kit signs. Refused.`);
+  const out = f(d.args || {});
+  if (typeof out === 'string') return [out];
+  const lines = [];
+  for (const part of out) {
+    if (isAddr(part)) lines.push(part === signer ? `    ${part}  (this cold wallet)` : KNOWN[part] ? `    ${part}  (${KNOWN[part]})` : `    ${part}  <-- NOT a wallet this kit knows. Only sign if YOU typed this address.`);
+    else lines.push(part);
+  }
+  return lines;
+}
+
 /** Build the unsigned transaction file for one action (online). */
 async function prepare(contractName, action, rest, { owner, provider }) {
   if (!isAddr(owner)) throw new Error('Give the cold owner address with --owner 1...');
@@ -113,13 +154,18 @@ async function prepare(contractName, action, rest, { owner, provider }) {
 function checkUnsigned(file, signerAddress) {
   if (!file || file.kind !== 'afp-cold-unsigned' || !file.transaction) throw new Error('This is not an unsigned file made by "cold.js prepare".');
   const tx = file.transaction;
+  const only = (o, keys, what) => { for (const k of Object.keys(o || {})) if (!keys.includes(k)) throw new Error(`Unexpected field "${k}" in the ${what}. Refused.`); };
+  only(tx, ['id', 'header', 'operations', 'signatures'], 'transaction');
+  only(tx.header, ['chain_id', 'rc_limit', 'nonce', 'operation_merkle_root', 'payer'], 'header (no payee allowed)');
   if (tx.signatures && tx.signatures.length) throw new Error('This file is already signed.');
+  if (!/^[1-9]\d*$/.test(String((tx.header || {}).rc_limit || ''))) throw new Error('The mana limit is not a plain positive number. Refused.');
   if (!tx.header || tx.header.chain_id !== MAINNET_CHAIN_ID) throw new Error('This transaction is not for Koinos mainnet. Refused.');
   if (tx.header.payer !== signerAddress) throw new Error(`This transaction is paid by ${tx.header.payer}, not by this key's wallet ${signerAddress}. Refused.`);
   if (BigInt(tx.header.rc_limit || 0) > MAX_RC) throw new Error('This transaction may use more than 20 KOIN of mana. Refused.');
   if (!Array.isArray(tx.operations) || tx.operations.length !== 1) throw new Error('Exactly one operation is expected. Refused.');
   const op = tx.operations[0];
-  if (!op.call_contract) throw new Error('Only contract calls are signed here (no transfers, no uploads). Refused.');
+  if (!op || typeof op !== 'object' || Object.keys(op).length !== 1 || !op.call_contract) throw new Error('Only contract calls are signed here (no transfers, no uploads). Refused.');
+  only(op.call_contract, ['contract_id', 'entry_point', 'args'], 'contract call');
   const cname = nameOfContract(op.call_contract.contract_id);
   if (!cname) throw new Error(`Contract ${op.call_contract.contract_id} is not one of ours. Refused.`);
   return { cname, op };
@@ -136,8 +182,7 @@ async function recomputeId(tx) {
 
 async function decode(cname, op) {
   const c = new Contract({ id: CONTRACTS[cname].id, abi: abiOf(cname) });
-  const d = await c.decodeOperation(op);
-  return `${cname}.${d.name}(${JSON.stringify(d.args || {})})`;
+  return c.decodeOperation(op);
 }
 
 async function sign(file, wif, confirm) {
@@ -146,11 +191,12 @@ async function sign(file, wif, confirm) {
   const { cname, op } = checkUnsigned(file, address);
   const id = await recomputeId(file.transaction);
   if (id !== file.transaction.id) throw new Error('The file was changed after it was prepared (its id does not match). Refused.');
-  const what = await decode(cname, op);
-  const ok = await confirm([`Wallet: ${address}`, `Action: ${(file.words || []).join('; ')}`, `Exactly: ${what}`, `Mana limit: ${Number(BigInt(file.transaction.header.rc_limit)) / 1e8} KOIN`]);
+  const d = await decode(cname, op);
+  const lines = describe(cname, d, address); // from the signed bytes only, never from words in the file
+  const ok = await confirm([`Signing wallet: ${address}`, `Contract: ${cname} (${CONTRACTS[cname].id})`, 'What it does:', ...lines.map(l => '  ' + l), `Mana limit: ${Number(BigInt(file.transaction.header.rc_limit)) / 1e8} KOIN`]);
   if (!ok) throw new Error('Cancelled. Nothing signed.');
   const signed = await signer.signTransaction(JSON.parse(JSON.stringify(file.transaction)));
-  return { kind: 'afp-cold-signed', words: file.words, contract: cname, transaction: signed };
+  return { kind: 'afp-cold-signed', words: lines, contract: cname, transaction: signed };
 }
 
 /** The signature must recover to the payer, and the id must still match (online, before sending). */
@@ -166,42 +212,69 @@ async function checkSigned(file) {
 }
 
 // signing must happen with the network off: any non-internal IPv4/IPv6 address other than link-local means online
-function looksOnline(ifaces = os.networkInterfaces()) {
-  for (const list of Object.values(ifaces)) for (const a of list || []) {
+function onlineAdapters(ifaces = os.networkInterfaces()) {
+  const names = [];
+  for (const [name, list] of Object.entries(ifaces)) for (const a of list || []) {
     if (a.internal) continue;
-    if (a.family === 'IPv4' || a.family === 4) { if (!a.address.startsWith('169.254.')) return true; }
-    else if (!/^fe80:/i.test(a.address)) return true;
+    const up = (a.family === 'IPv4' || a.family === 4) ? !a.address.startsWith('169.254.') : !/^fe80:/i.test(a.address);
+    if (up && !names.includes(name)) names.push(name);
   }
-  return false;
+  return names;
 }
+const looksOnline = ifaces => onlineAdapters(ifaces).length > 0;
 
-function keygen(dir) {
-  const keyFile = path.join(dir, 'cold-owner.key');
+// The key file is encrypted with a passphrase (scrypt + AES-256-GCM), so a lost or stolen stick alone is useless.
+const SCRYPT = { N: 1 << 17, r: 8, p: 1, maxmem: 512 * 1024 * 1024 };
+function encryptKey(wif, pass) {
+  const salt = crypto.randomBytes(16), iv = crypto.randomBytes(12);
+  const k = crypto.scryptSync(pass, salt, 32, SCRYPT);
+  const c = crypto.createCipheriv('aes-256-gcm', k, iv);
+  const ct = Buffer.concat([c.update(wif, 'utf8'), c.final()]);
+  return JSON.stringify({ kind: 'afp-cold-key', v: 1, salt: salt.toString('hex'), iv: iv.toString('hex'), tag: c.getAuthTag().toString('hex'), ct: ct.toString('hex') });
+}
+function decryptKey(text, pass) {
+  let j; try { j = JSON.parse(text); } catch (e) { throw new Error('This is not a cold key file made by "cold.js keygen".'); }
+  if (!j || j.kind !== 'afp-cold-key') throw new Error('This is not a cold key file made by "cold.js keygen".');
+  const k = crypto.scryptSync(pass, Buffer.from(j.salt, 'hex'), 32, SCRYPT);
+  const d = crypto.createDecipheriv('aes-256-gcm', k, Buffer.from(j.iv, 'hex'));
+  d.setAuthTag(Buffer.from(j.tag, 'hex'));
+  try { return Buffer.concat([d.update(Buffer.from(j.ct, 'hex')), d.final()]).toString('utf8'); } catch (e) { throw new Error('Wrong passphrase.'); }
+}
+function keygen(keyDir, addrDir, pass) {
+  if (!pass || pass.length < 10) throw new Error('The passphrase must be at least 10 characters.');
+  const keyFile = path.join(keyDir, 'cold-owner.key');
   if (fs.existsSync(keyFile)) throw new Error(`${keyFile} already exists. Not overwritten.`);
+  if (path.resolve(keyDir) === path.resolve(addrDir)) throw new Error('Put the address file on a different stick from the key.');
   const signer = new Signer({ privateKey: crypto.randomBytes(32).toString('hex') });
-  fs.writeFileSync(keyFile, signer.getPrivateKey('wif') + '\n', { mode: 0o600 });
-  fs.writeFileSync(path.join(dir, 'cold-owner-address.txt'), signer.getAddress() + '\n');
+  fs.writeFileSync(keyFile, encryptKey(signer.getPrivateKey('wif'), pass) + '\n', { mode: 0o600 });
+  fs.writeFileSync(path.join(addrDir, 'cold-owner-address.txt'), signer.getAddress() + '\n');
   return signer.getAddress();
 }
 
-const ask = lines => new Promise(res => {
-  console.log('\n' + lines.join('\n') + '\n');
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-  rl.question('Sign this? Type YES to sign: ', a => { rl.close(); res(a.trim() === 'YES'); });
-});
+const prompt = q => new Promise(res => { const rl = readline.createInterface({ input: process.stdin, output: process.stdout }); rl.question(q, a => { rl.close(); res(a); }); });
+const ask = async lines => { console.log('\n' + lines.join('\n') + '\n'); return (await prompt('Sign this? Type YES to sign: ')).trim() === 'YES'; };
+// keygen and sign: the network must be off. Adapters that still have an address are listed (a virtual adapter
+// such as "vEthernet" or "VirtualBox" may show even with Wi-Fi off); going on needs a typed confirmation.
+async function offlineGate() {
+  const names = onlineAdapters();
+  if (!names.length) return;
+  console.log(`These network adapters still have an address: ${names.join(', ')}.\nTurn Wi-Fi off and unplug the cable. If what is left is only a virtual adapter (vEthernet, VirtualBox, VMware), this PC is still offline.`);
+  if ((await prompt('Type OFFLINE if the Wi-Fi is off and the cable is unplugged: ')).trim() !== 'OFFLINE') throw new Error('Stopped. Turn the network off first.');
+}
 const outName = (f, tag) => f.replace(/(\.unsigned)?\.json$/i, '') + `.${tag}.json`;
 
 async function main(argv) {
   const [cmd, ...rest] = argv;
   const flag = k => { const i = rest.indexOf(k); if (i < 0) return null; const v = rest[i + 1]; rest.splice(i, 2); return v; };
-  const offlineOk = rest.includes('--network-is-off') ? (rest.splice(rest.indexOf('--network-is-off'), 1), true) : false;
-  if (cmd === 'keygen' || cmd === 'sign') {
-    if (looksOnline() && !offlineOk) throw new Error('This PC looks connected to a network. Turn Wi-Fi off and unplug the cable, then run this again. (If it really is off, add --network-is-off.)');
-  }
+  if (cmd === 'keygen' || cmd === 'sign') await offlineGate();
   if (cmd === 'keygen') {
-    const dir = rest[0]; if (!dir || !fs.existsSync(dir)) throw new Error('Give the USB folder, for example: node cold\\cold.js keygen E:\\');
-    const a = keygen(dir);
-    console.log(`Cold owner wallet made: ${a}\nKey saved on the stick as cold-owner.key; the address is in cold-owner-address.txt.\nCopy BOTH files to your second stick now, and keep it in another place.`);
+    const [dir, addrDir] = rest;
+    if (!dir || !fs.existsSync(dir) || !addrDir || !fs.existsSync(addrDir)) throw new Error('Give the key stick and a different (plain) stick, for example: node cold\\cold.js keygen E:\\ F:\\');
+    const p1 = await prompt('Choose a passphrase (10+ characters; write it on paper, keep the paper apart from the sticks): ');
+    const p2 = await prompt('Type it again: ');
+    if (p1 !== p2) throw new Error('The two passphrases differ. Nothing made.');
+    const a = keygen(dir, addrDir, p1);
+    console.log(`Cold owner wallet made: ${a}\nThe encrypted key is on the key stick as cold-owner.key. The address is on the plain stick in cold-owner-address.txt.\nCopy cold-owner.key to your second key stick now and keep it in another place. Never plug a key stick into your normal PC.`);
   } else if (cmd === 'prepare') {
     const owner = flag('--owner'), out = flag('--out');
     if (!out) throw new Error('Say where to save it: --out E:\\todo.json');
@@ -209,11 +282,12 @@ async function main(argv) {
     const provider = new Provider(RPC);
     const file = await prepare(cname, action, args, { owner, provider });
     fs.writeFileSync(out, JSON.stringify(file, null, 2));
-    console.log(`Saved ${out}\n  ${file.words.join('; ')}\nTake it to the signing PC (network off) and run: node cold\\cold.js sign ${out} <key file>`);
+    console.log(`Saved ${out}\n  ${file.words.join('; ')}\nThe signing PC shows what the file really does: check it matches. Take it to the signing PC (network off) and run: node cold\\cold.js sign ${out} <key file>`);
   } else if (cmd === 'sign') {
     const [f, keyFile] = rest;
     const file = JSON.parse(fs.readFileSync(f, 'utf8'));
-    const signed = await sign(file, fs.readFileSync(keyFile, 'utf8').trim(), ask);
+    const wif = decryptKey(fs.readFileSync(keyFile, 'utf8').trim(), await prompt('Passphrase: '));
+    const signed = await sign(file, wif, ask);
     const out = outName(f, 'signed');
     fs.writeFileSync(out, JSON.stringify(signed, null, 2));
     console.log(`Signed. Saved ${out}\nUnplug the key stick. On the normal PC run: node cold\\cold.js send ${out}`);
@@ -226,9 +300,9 @@ async function main(argv) {
     await transaction.wait('byBlock', 120000);
     console.log('Done. It is on the chain.');
   } else {
-    console.log('Commands: keygen <usb folder> | prepare <pool|baskets|votes> <action> [args] --owner <cold address> --out <file> | sign <file> <key file> | send <signed file>\nActions: ' + Object.keys(ACTIONS).join(' | '));
+    console.log('Commands: keygen <key stick> <plain stick> | prepare <pool|baskets|votes> <action> [args] --owner <cold address> --out <file> | sign <file> <key file> | send <signed file>\nActions: ' + Object.keys(ACTIONS).join(' | '));
   }
 }
 
 if (require.main === module) main(process.argv.slice(2)).catch(e => { console.error(e.message); process.exit(1); });
-module.exports = { ACTIONS, CONTRACTS, TOKENS, MAINNET_CHAIN_ID, MAX_RC, prepare, checkUnsigned, recomputeId, sign, checkSigned, looksOnline, keygen, outName };
+module.exports = { ACTIONS, SIGNABLE, CONTRACTS, TOKENS, MAINNET_CHAIN_ID, MAX_RC, prepare, checkUnsigned, recomputeId, sign, checkSigned, looksOnline, onlineAdapters, keygen, encryptKey, decryptKey, outName };
