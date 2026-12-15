@@ -28,7 +28,11 @@
   const sym = id => { const t = T.get(id); return t ? t.sym : id.slice(0, 6) + '…'; };
   const BADGE = { official: '✓ Official', listed: 'On KoinDX list', unlisted: 'Not on any list', lookalike: 'Look-alike', blocked: 'Copy of a real token' };
   const badge = t => `<span class="bdg b-${t.status}">${BADGE[t.status]}</span>`;
-  const koinUsd = () => { const k = T.get(O.koinos[0].id); return k ? k.price : 0; };
+  // KOIN | USD (the visitor's choice, js/koin-value.js). KOIN values come from pool reserves only (t.koin, pool koin).
+  const KV = window.KoinValue, inK = () => !!(KV && KV.get() === 'KOIN');
+  const kfmt = x => (x >= 100 ? Math.round(x).toLocaleString('en-US') : x >= 1 ? x.toFixed(2) : x.toPrecision(3));
+  const kDepth = x => (x >= 1 ? Math.round(x).toLocaleString('en-US') + ' KOIN' : x > 0 ? '< 1 KOIN' : '—');
+  const noRoute = KV ? ` title="${esc(KV.NO_ROUTE)}"` : '';
 
   function safety(t) {
     if (t.status === 'official') return `<ul class="safe"><li class="ok">This is the address A Few Pools uses for ${esc(t.sym)}.</li>${t.note ? `<li>${esc(t.note)}</li>` : ''}</ul>`;
@@ -45,9 +49,13 @@
   }
   function card(t) {
     const bad = t.status === 'blocked' || t.status === 'lookalike', price = bad ? 0 : t.price; // no price for a copy: it is not a reason to buy
-    const k = koinUsd(), inKoin = price && k && t.id !== O.koinos[0].id ? price / k : 0;
-    const kfmt = x => (x >= 100 ? Math.round(x).toLocaleString('en-US') : x >= 1 ? x.toFixed(2) : x.toPrecision(3));
-    const pools = t.pools.slice(0, 8).map(p => `<tr><td translate="no">${esc(t.sym)}/${esc(sym(p.other))}</td><td>${esc(p.venue)}</td><td>${F.depth(p.usd)}</td></tr>`).join('');
+    const k = inK(), each = bad ? 0 : t.koin || 0; // KOIN per token, from pool reserves
+    const rows = k ? t.pools.slice().sort((x, y) => y.koin - x.koin) : t.pools;
+    const pools = rows.slice(0, 8).map(p => `<tr><td translate="no">${esc(t.sym)}/${esc(sym(p.other))}</td><td>${esc(p.venue)}</td><td>${k ? kDepth(p.koin) : F.depth(p.usd)}</td></tr>`).join('');
+    const isKoin = t.id === O.koinos[0].id;
+    const fx = k
+      ? `<div><b${each || isKoin || bad ? '' : noRoute}>${isKoin ? '1 KOIN' : each ? kfmt(each) + ' KOIN' : '—'}</b><span>Price (KOIN)</span></div>${price ? `<div><b>${F.usd(price)}</b><span>Price (USD)</span></div>` : ''}<div><b>${t.koinLiq ? kDepth(t.koinLiq) : '—'}</b><span>Deepest pool</span></div>`
+      : `<div><b>${price ? F.usd(price) : '—'}</b><span>Price (USD)</span></div>${each && !isKoin ? `<div><b>${kfmt(each)}</b><span>KOIN each</span></div>` : ''}<div><b>${t.liq ? F.depth(t.liq) : '—'}</b><span>Deepest pool</span></div>`;
     const links = F.tradeLinks(t, O.koinos);
     const share = `tokens.html?token=${encodeURIComponent(t.id)}`;
     const btns = bad ? ''
@@ -56,13 +64,14 @@
     return `<div class="fCard" id="fc-${esc(t.id)}">
       <h3><span translate="no">${esc(t.sym)}</span> ${badge(t)}</h3>${t.name ? `<div class="nm"${t.official ? '' : ' translate="no"'}>${esc(t.name)}</div>` : ''}
       <div class="addr" style="margin-top:6px">${esc(t.id)}</div>${acts('koinos', t.id)}
-      <div class="fx"><div><b>${price ? F.usd(price) : '—'}</b><span>Price (USD)</span></div>${inKoin ? `<div><b>${kfmt(inKoin)}</b><span>KOIN each</span></div>` : ''}<div><b>${t.liq ? F.depth(t.liq) : '—'}</b><span>Deepest pool</span></div><div><b>${t.pools.length}</b><span>Pools</span></div></div>
+      <div class="fx">${fx}<div><b>${t.pools.length}</b><span>Pools</span></div></div>
       ${safety(t)}
       ${pools ? `<table class="pl"><tbody>${pools}</tbody></table>${t.pools.length > 8 ? `<p class="note">Showing the 8 deepest of ${t.pools.length} pools.</p>` : ''}` : '<p class="note">No pool trades it yet.</p>'}
       ${!links && btns ? `<p class="note">The swap pre-fills official tokens only. In the swap, tap the token button and paste this address (Copy above).</p>` : ''}
       <div class="fBtns">${btns}<button type="button" data-copy="${esc(location.origin + location.pathname.replace(/[^/]*$/, '') + share)}">Copy link to this token</button></div>
     </div>`;
   }
+  if (typeof addEventListener === 'function') addEventListener('afp:unit', () => render());
   function render() {
     const q = $('tq').value, r = F.search(T, q, S && S.look);
     let msg;
@@ -78,7 +87,7 @@
       const open = t.id === OPEN;
       return `<button type="button" class="fRow" data-id="${esc(t.id)}" aria-expanded="${open}">
         <span><span class="fs" translate="no">${esc(t.sym)}</span>${badge(t)}<span class="fn" style="display:block"${t.official ? '' : ' translate="no"'}>${esc(t.name || t.id)}</span></span>
-        <span><span class="fp" style="display:block">${t.price && t.status !== 'blocked' && t.status !== 'lookalike' ? F.usd(t.price) : '—'}</span><span class="fd" style="display:block">${t.pools.length ? `Pools: ${t.pools.length}` : 'No pools'}</span></span>
+        <span><span class="fp" style="display:block">${t.status === 'blocked' || t.status === 'lookalike' ? '—' : inK() ? (t.id === O.koinos[0].id ? '1 KOIN' : t.koin ? kfmt(t.koin) + ' KOIN' : '—') : t.price ? F.usd(t.price) : '—'}</span><span class="fd" style="display:block">${t.pools.length ? `Pools: ${t.pools.length}` : 'No pools'}</span></span>
       </button>${open ? card(t) : ''}`;
     }).join('');
     $('fMore').hidden = !!q.trim() || r.items.length <= SHOW;
