@@ -111,3 +111,10 @@ test('a pull request can\'t skip a contract suite or an audit by deleting it: ma
   assert.strictEqual(audit.ok, false);
   assert.match(audit.note, /bot: the pull request removed its lockfile/);
 });
+
+test('the success line names every pin place (no variable from the pin loop used after it)', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'scripts', 'check-contract-builds.mjs'), 'utf8');
+  const after = src.slice(src.indexOf('// 2. rebuild:'));
+  assert.doesNotMatch(after, /\bpinFile\b|\bpinName\b/, 'pinFile/pinName exist only inside the pin loop');
+  assert.match(after, /matches \$\{pinsOf\(name\)\.map/);
+});

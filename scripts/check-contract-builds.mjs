@@ -104,7 +104,7 @@ export function checkContract(name, prRoot, baseRoot, log = console.log) {
     if (existsSync(join(prDir, abi)) && (!existsSync(join(work, abi)) || sha256(join(work, abi)) !== sha256(join(prDir, abi)))) {
       problems.push(`${name}: the committed ${abi} is not the ABI this source builds`);
     }
-    if (!problems.length) log(`${name}: OK ${got} (rebuilt from source with the base toolchain, matches ${pinFile}; ABI matches)`);
+    if (!problems.length) log(`${name}: OK ${got} (rebuilt from source with the base toolchain, matches ${pinsOf(name).map(([f, n]) => `${f} ${n}`).join(' and ')}; ABI matches)`);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
