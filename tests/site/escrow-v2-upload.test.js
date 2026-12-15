@@ -138,3 +138,13 @@ test('audit AB-114 (v2 sync): a new deal and a take on mainnet are checked on a 
   }
   assert.strictEqual(asked, 0);
 });
+
+test('upload ON HOLD (Carl 2026-12-15: escrow must be upgradeable): the button refuses before anything is read or sent', () => {
+  const app = read('js/escrow-page.js');
+  const h = app.slice(app.indexOf("$('upload-v2').addEventListener"), app.indexOf('// ---------- make a deal ----------'));
+  const hold = h.indexOf('if (UPLOAD_ON_HOLD) throw new Error(UPLOAD_ON_HOLD);');
+  assert.ok(hold > 0, 'the hold is checked in the click handler');
+  for (const t of ['pickNetwork()', 'fetch(V2_WASM', 'deployEscrow(']) assert.ok(hold < h.indexOf(t), `hold before ${t}`);
+  assert.match(app, /export const UPLOAD_ON_HOLD = 'On hold: [^']+Nothing was sent\.';/);
+  assert.match(read('escrow.html'), /<strong>On hold:<\/strong> the escrow is being rebuilt/);
+});

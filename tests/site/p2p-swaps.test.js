@@ -664,3 +664,34 @@ test('AB-076: escrow.html filters listed deals (maker + open) before it cuts to 
   assert.match(body, /const cut = checked < list\.length;/);
   assert.match(src, /const SHOW_LISTED = 30;/);
 });
+
+test('cross-chain page (c716484 sync): claims and takes use a second node (AB-148), one lock per offer (AB-149), every second node is allowed by the CSP', async () => {
+  const x = read('js/xchain-page.js');
+  const { SECOND_RPC } = await imp('kt/tools/cross-chain-swap/src/second-node.js');
+  // claims: Koinos passes secondNodeUrl + secondProvider, EVM passes secondUrl; the fee stays in the Koinos claim
+  assert.match(x, /extraOperations: await feeOperation\(fee\),\s*\.\.\.\(second \? \{ secondNodeUrl: second, secondProvider: kProvider\(second\) \} : \{\}\),/);
+  assert.match(x, /from: evmWallet\(\), \.\.\.\(second \? \{ secondUrl: second \} : \{\}\) \}\);/);
+  assert.match(x, /const secondRpc = \(chain\) => SECOND_RPC\[chain\.key\] \?\? '';/);
+  // the take: second-node check of the maker's lock, then the own-lock search, both before anything is sent
+  const take = x.slice(x.indexOf('    take: async () => {'), x.indexOf("    'claim-want': async"));
+  const at = (t) => { const i = take.indexOf(t); assert.ok(i > 0, t); return i; };
+  assert.ok(at('confirmOnSecondNode(s.give') < at('takerProblems(s, fresh, giveNow)'));
+  assert.ok(at('findMyLock(s.want') < at('await lockOn('));
+  assert.ok(at('lockSentNote(offer.hashlock, s.want)') < at('await lockOn('));
+  assert.match(take, /\(hash\) => noteLockSent\(offer\.hashlock, hash\)\);/);
+  // the note is written for the lock transaction only, never for the approval
+  assert.match(x, /tx: buildEvmApprove\(token, contract, amount\), onStep \}\);/);
+  assert.match(x, /deadlineMs: deadline, fee \}\), onStep: \(x, info\) => \{ if \(x === 'wait'\) onLockSent\(info\?\.hash\); onStep\(x\); \} \}\);/);
+  assert.match(x, /const SENT_PREFIX = 'afp:cross-chain-swap:taker-sent:';/, 'our own storage name, no secret in it');
+  assert.match(x, /takerLock: takerLockFound, takerLockSent, role,/, 'a reopened offer shows the taker\'s own lock');
+  assert.doesNotMatch(x, /afp-htlc-fee\/2/);
+  const csp = read('cross-chain.html').match(/connect-src ([^;"]+)/)[1].split(/\s+/);
+  for (const u of Object.values(SECOND_RPC)) assert.ok(csp.includes(u), `${u} in connect-src`);
+  // the library refuses a mainnet claim with no second node, before any wallet is asked
+  const { claimSwap } = await imp('kt/tools/cross-chain-swap/src/claim.js');
+  const { CHAINS } = await imp('kt/tools/cross-chain-swap/src/chains.js');
+  const asked = [];
+  const wallet = { request: async ({ method }) => { asked.push(method); throw new Error('the wallet must not be asked'); } };
+  await assert.rejects(claimSwap({ chain: CHAINS['evm-8453'], contract: '0xdbF03B407c01E7cD3CBea99509d93f8DDDC8C6FB', id: 1n, secret: 'aa'.repeat(32), url: 'https://mainnet.base.org', wallet, from: '0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359', onStep: () => {} }), /second node/i);
+  assert.deepStrictEqual(asked, []);
+});

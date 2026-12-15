@@ -370,11 +370,15 @@ const STEPS = {
 // address is used only after a reviewed pull request pins it (js/pools-config.js + kt-sync PINNED_MAINNET_ESCROW).
 const V2_WASM = 'kt/tools/escrow/contract/escrow-v2.wasm';
 let uploadArmed = { account: '', at: 0 }; // the first press only explains; the second (same account, within 60 s) opens Kondor
+// ON HOLD (Carl, 2026-12-15): the escrow must be upgradeable, not sealed. This sealed version 2 is never uploaded; an
+// upgradeable version replaces it after its own review and audit.
+export const UPLOAD_ON_HOLD = 'On hold: the escrow is being rebuilt so it can be fixed later (upgradeable). This version is not uploaded. Nothing was sent.';
 $('upload-v2').addEventListener('click', async () => {
   if (state.busy) return;
   let step = 'start';
   setBusy(true);
   try {
+    if (UPLOAD_ON_HOLD) throw new Error(UPLOAD_ON_HOLD);
     const net = pickNetwork();
     if (net.network !== 'mainnet') throw new Error('Pick Koinos mainnet above first. Nothing was sent.');
     const account = state.wallet;
