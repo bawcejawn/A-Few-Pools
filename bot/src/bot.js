@@ -29,6 +29,14 @@ const LIVE_POOL = '17JXKTCKbhAemkUnU7414frEXBj2X6DebR', LIVE_BASKETS = '175Wqv9S
 const LIVE_VOTES = '13MaPxYJYkmbjthL9X9JCmXfjS5Gi1yr24', LIVE_SHARELOCK = '14iGTHgHY9eoHBbwzABs64yuBw1aAAJD4U';
 const KNOWN_CODE = Object.freeze(['ad3776a10baeca82b244292daef4217fc09071e1faa920838f1d979c9ea223dc']);
 const CODE_RECHECK_MS = 30 * 60e3, CODE_SCAN_MAX = 120;
+// Code pins (Carl 2026-12-15: his biggest fear is a loop token that turns malicious). Every token a loop passes
+// through has its contract code fingerprint recorded the first time the bot trades it (data/code-pins.json) and read
+// again before every trade; a changed fingerprint stops trading through that token and sends an alert. Nothing in
+// our pools is paused. New tokens trade small at first: loops through a token on trial are capped at
+// loops.trialMaxKoin (KOIN value) until loops.trialLoops loops through it have landed.
+const TRIAL_FIRST = new Set(['1A7ix1dr77wUVD3XtCwbthbysT5LeB1CeG', '1DdERbxQte8XCwLQT8KVDyq1NJo5EGhpdg', '1HMmpaijocfMvTXDZ6hchQdqDfg2YoFdca']); // DRUGS, KOINDX, MK
+const PIN_BASELINE_MS = 24 * 3600e3; // tokens first traded in the first day of pins were already being traded: not on trial
+const PIN_BLOCK_MS = 10 * 60e3, PIN_UNREAD_MS = 60e3;
 // AB-068: with the Bot Guard OFF, a live loop may only pass through these tokens, and only while each runs exactly this
 // code (read on chain again right before signing). Any other token's code runs inside the bot's signed transaction,
 // and the bot's account has no authority contract: new code uploaded by that token's admin could move the bot's funds.
@@ -273,9 +281,76 @@ class Bot {
     return false;
   }
   // every transaction the bot signs goes through here, so a pause stops all of them (checked again at send time)
-  async sign(ops, rcLimit) {
+  // W9a (TASKS.md): when the node does not answer a send in time, the transaction may still have gone into a block.
+  // Look it up by its id for a few blocks: in a block = it went through (booked as usual, once); reverted = refused
+  // as usual; not found yet = the error goes up as before and the id is watched for 10 more minutes (settlePending), so
+  // a late landing is still booked, by onLate (the caller's own booking) or as a 'late-landed' ledger row.
+  async sign(ops, rcLimit, onLate) {
     if (await this.isPaused()) throw new Error('paused: nothing was signed');
-    return rcLimit === undefined ? this.chain.send(this.signer, ops) : this.chain.send(this.signer, ops, rcLimit);
+    // A transaction's id is a hash of its contents (no time in it): the same loop re-sent next block with the same nonce
+    // can have the id of an earlier send that timed out. Once one send with that id went through, the watch for it ends,
+    // so it is booked once, never again by the late check.
+    const done = tx => { if (this.unsettled && tx && tx.id) this.unsettled.delete(tx.id); return tx; };
+    try { return done(await (rcLimit === undefined ? this.chain.send(this.signer, ops) : this.chain.send(this.signer, ops, rcLimit))); }
+    catch (e) {
+      if (!e || !e.maybeSent || !e.txId) throw e;
+      // looked up for about a block or three, never longer than settleBudgetMs (the node that just timed out may be hung)
+      const got = await this.settleSent(e.txId, TRANSPORT.test(String(e.message)) ? (this.cfg.settleTries ?? 4) : 1, this.settleBudgetMs ?? 10e3);
+      if (got && got.state === 'ok') {
+        this.log(`the node was slow to answer, but transaction ${e.txId} went through: booked once`);
+        this.record({ kind: 'send-late-ok', tx: e.txId });
+        return done({ id: e.txId, receipt: got.receipt, late: true });
+      }
+      if (got && got.state === 'reverted') { this.record({ kind: 'send-late-reverted', tx: e.txId }); throw new Error('transaction reverted (min-return not met); nothing traded'); }
+      (this.unsettled = this.unsettled || new Map()).set(e.txId, { at: Date.now(), onLate });
+      this.record({ kind: 'send-unknown', tx: e.txId });
+      throw e;
+    }
+  }
+  // one transaction's fate, read from the bot's own node: { state: 'ok', receipt } | { state: 'reverted' } | null (not
+  // in a block yet, or the node could not say). Tries `tries` times, one block apart.
+  // budgetMs caps the whole lookup (a hung node answers nothing; the next block's check tries again)
+  async settleSent(id, tries = 1, budgetMs = 5e3) {
+    let timer;
+    const out = new Promise(r => { timer = setTimeout(() => r(null), budgetMs); if (timer.unref) timer.unref(); });
+    const look = (async () => {
+      for (let i = 0; i < tries; i++) {
+        if (i) await new Promise(r => setTimeout(r, this.settleWaitMs ?? 3000));
+        let r = null;
+        try { r = typeof this.chain.confirmedTx === 'function' ? await this.chain.confirmedTx(id, { final: false }) : null; } catch (e) { r = null; }
+        if (r && r.state === 'ok') {
+          const rc = (r.trx && r.trx.receipt) || {};
+          return rc.reverted ? { state: 'reverted' } : { state: 'ok', receipt: rc };
+        }
+      }
+      return null;
+    })();
+    try { return await Promise.race([look, out]); } finally { clearTimeout(timer); }
+  }
+  // every block: sends that timed out and were not found yet. Found = booked now (once); still missing after
+  // 10 minutes = it never went in (logged and dropped, nothing to book).
+  async settlePending() {
+    if (!this.unsettled || !this.unsettled.size) return;
+    // at most 3 a pass, one shared time budget: a hung node never stalls the block check for long
+    const until = Date.now() + (this.settleBudgetMs ?? 10e3);
+    for (const [id, u] of [...this.unsettled].slice(0, 3)) {
+      const left = until - Date.now();
+      if (left <= 0) break;
+      const got = await this.settleSent(id, 1, left);
+      if (got && got.state === 'ok') {
+        this.unsettled.delete(id);
+        this.log(`transaction ${id} (its send timed out) went through after all: booked once`);
+        if (u.onLate) { try { await u.onLate({ id, receipt: got.receipt, late: true }); } catch (e) { this.log('booking a late transaction failed: ' + (e && e.message ? e.message : e)); } }
+        else this.record({ kind: 'late-landed', tx: id });
+      } else if (got && got.state === 'reverted') {
+        this.unsettled.delete(id);
+        this.record({ kind: 'send-late-reverted', tx: id });
+      } else if (Date.now() - u.at > (this.cfg.settleForgetMs ?? 600e3)) {
+        this.unsettled.delete(id);
+        this.log(`transaction ${id} (its send timed out) never went into a block: nothing was traded`);
+        this.record({ kind: 'send-lost', tx: id });
+      } else { this.unsettled.delete(id); this.unsettled.set(id, u); } // still missing: to the back, so every id gets its turn
+    }
   }
 
   stopped() {
@@ -313,6 +388,156 @@ class Bot {
     if (SYSTEM_TOKENS.has(id)) return true;
     if (!Object.prototype.hasOwnProperty.call(GUARD_OFF_CODE, id) || !this.chain || typeof this.chain.codeHash !== 'function') return false;
     try { return (await this.chain.codeHash(id)) === GUARD_OFF_CODE[id]; } catch (e) { return false; }
+  }
+  pinsLoad() {
+    if (this.pins) return this.pins;
+    const file = path.join(this.dataDir, 'code-pins.json');
+    let raw = null;
+    try { raw = fs.readFileSync(file, 'utf8'); } catch (e) {
+      // only "no file yet" starts fresh. Anything else (the file is locked by a backup or virus scan...) must never
+      // write over the pins: no pins this pass (loops wait, nothing is saved) and the file is read again next pass
+      if (!e || e.code !== 'ENOENT') {
+        this.logEvery('pins-read', 600e3, `code pins: data/code-pins.json could not be read just now (${String(e && (e.code || e.message) || e)}); loops wait and it is read again`);
+        return null;
+      }
+    }
+    if (raw != null) {
+      try { const j = JSON.parse(raw); if (j && j.tokens && typeof j.tokens === 'object' && Number.isFinite(j.since)) this.pins = j; } catch (e) { /* below */ }
+      if (!this.pins) {
+        // a damaged pins file is kept (code-pins.json.bad) and every contract starts again as NEW: re-pinned at the code
+        // it runs now, and every token trades small until it has traded cleanly again (never silently trusted)
+        try { fs.renameSync(file, file + '.bad'); } catch (e) { /* keep going */ }
+        this.pins = { since: 0, tokens: {}, damagedAt: new Date().toISOString() };
+        this.log('code pins: data/code-pins.json could not be read (kept as code-pins.json.bad); every token is pinned again and trades small until it has traded cleanly');
+        if (this.live && this.notifier) this.notifier.send('alert', 'token-code', Bot.PUBLIC_NOTE_TITLE, Bot.publicNoteBody(), 24 * 3600e3, Bot.PUBLIC_NOTE_OPTS).catch(() => {});
+        this.pinsSave();
+      }
+    }
+    if (!this.pins) { this.pins = { since: Date.now(), tokens: {} }; this.pinsSave(); }
+    return this.pins;
+  }
+  // written to a temp file, then renamed over the old one: a crash mid-write never leaves a half file
+  pinsSave() {
+    const file = path.join(this.dataDir, 'code-pins.json');
+    try { fs.writeFileSync(file + '.tmp', JSON.stringify(this.pins, null, 1)); fs.renameSync(file + '.tmp', file); }
+    catch (e) { this.logEvery('pins-save', 3600e3, `code pins could not be saved (${String(e && e.message || e).slice(0, 120)})`); }
+  }
+  trialLoops() { const n = Number(this.cfg.loops.trialLoops ?? 5); return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 5; }
+  pinTokens(ids) { return [...new Set(ids)].filter(t => t && !SYSTEM_TOKENS.has(t)); }
+  // is this token on trial (new: loops through it stay small)? A token without a pin is judged as it would be pinned now.
+  // A trial ends after loops.trialLoops landed transactions AND loops.trialHours (24) since it was pinned
+  onTrial(id) {
+    const need = this.trialLoops();
+    if (!need) return false;
+    const pins = this.pinsLoad();
+    if (!pins) return true;
+    const pin = pins.tokens[id];
+    if (pin) {
+      if (pin.kind === 'contract' || !pin.trial) return false;
+      const hrs = Number(this.cfg.loops.trialHours ?? 24);
+      const age = Date.now() - Date.parse(pin.at);
+      return (pin.clean || 0) < need || !(age >= (Number.isFinite(hrs) && hrs >= 0 ? hrs : 24) * 3600e3);
+    }
+    return TRIAL_FIRST.has(id) || Date.now() - pins.since > PIN_BASELINE_MS;
+  }
+  // the biggest amount (in the start token) a loop may put in while one of its tokens is on trial; null = no cap
+  async trialCap(l) {
+    const ids = this.pinTokens([l.start, ...l.edges.map(e => e.to)]);
+    if (!ids.some(t => this.onTrial(t))) return null;
+    const k = fromK(this.cfg.loops.trialMaxKoin ?? 25);
+    if (l.start === 'koin') return k;
+    try {
+      const book = await this.prices();
+      const pk = book.get(ADDR.KOIN), pt = book.get(l.start);
+      return pk && pt ? BigInt(Math.floor(Number(k) * pk / pt)) : 0n; // no price: not traded while on trial
+    } catch (e) { return 0n; }
+  }
+  // every token on the path runs the code it was pinned with (read now, once per block). Not: the loop is not sent
+  // and the token stays out of loops for a while (10 min; 1 min if the code just could not be read)
+  // contracts: the KoinDX router and pairs the loop's swaps run (their code runs inside the bot's signed transaction
+  // too); pinned the same way, never on trial. Our own pool contract is not pinned here: its upgrades are ours and
+  // are checked against the fingerprints in the repo before upload.
+  async codePinsOk(ids, contracts = []) {
+    if (!this.chain || typeof this.chain.codeHash !== 'function') return true;
+    const pins = this.pinsLoad();
+    if (!pins) return false;
+    const blocked = this.pinBlocked = this.pinBlocked || new Map();
+    const cache = this.pinCache = this.pinCache || new Map();
+    const height = this.chain.lastHead && this.chain.lastHead.height;
+    const toks = this.pinTokens(ids);
+    const isContract = new Set(this.pinTokens(contracts).filter(c => !toks.includes(c)));
+    const all = [...toks, ...isContract];
+    const read = await Promise.all(all.map(async t => {
+      const c = cache.get(t);
+      if (c && height != null && c.height === height) return c.h;
+      try {
+        const h = String((await this.chain.codeHash(t)) || '');
+        if (!h) throw new Error('no code');
+        cache.set(t, { h, height });
+        return h;
+      } catch (e) { return { err: String(e && e.message || e) }; }
+    }));
+    const bad = all.filter((t, i) => typeof read[i] !== 'string');
+    if (bad.length) {
+      for (const t of bad) blocked.set(t, Date.now() + PIN_UNREAD_MS);
+      const e = read[all.indexOf(bad[0])].err;
+      this.logEvery('pin-read:' + bad[0], 600e3, `loop skipped: the contract code of ${bad.map(symOf).join(', ')} could not be read just now (${e.slice(0, 100)}); loops through it wait a minute`);
+      return false;
+    }
+    let changed = false, added = [];
+    const accept = this.cfg.loops.codePins || {};
+    all.forEach((t, i) => {
+      const h = read[i], pin = pins.tokens[t];
+      if (!pin) {
+        pins.tokens[t] = isContract.has(t) ? { hash: h, at: new Date().toISOString(), kind: 'contract' } : { hash: h, at: new Date().toISOString(), clean: 0, trial: this.onTrial(t) };
+        added.push(t);
+        return;
+      }
+      if (pin.hash === h) { if (blocked.has(t)) { blocked.delete(t); this.log(`code pin: ${symOf(t)} runs its pinned code again; its loops are back`); } return; }
+      if (accept[t] === h) {
+        this.log(`code pin: ${symOf(t)}'s new code ${h.slice(0, 12)}… was accepted in config (loops.codePins); pinned`);
+        // new code starts a new trial (it has not traded cleanly yet)
+        pins.tokens[t] = { ...pin, hash: h, at: new Date().toISOString(), was: pin.hash, ...(pin.kind === 'contract' ? {} : { clean: 0, trial: true }) };
+        added.push(t);
+        return;
+      }
+      changed = true;
+      blocked.set(t, Date.now() + PIN_BLOCK_MS);
+      this.cycles = null;
+      this.logEvery('pin-changed:' + t, 3600e3, `CODE CHANGED: ${symOf(t)} (${t}) no longer runs the code the bot pinned (${pin.hash.slice(0, 12)}… now ${h.slice(0, 12)}…). The bot does not trade through it. If the new code is checked and safe, put "${t}": "${h}" under loops.codePins in config.json`);
+      this.record({ kind: 'token-code-changed', token: t, pinned: pin.hash, now: h });
+      if (this.live && this.notifier) this.notifier.send('alert', 'token-code', Bot.PUBLIC_NOTE_TITLE, Bot.publicNoteBody(), 24 * 3600e3, Bot.PUBLIC_NOTE_OPTS).catch(() => {});
+    });
+    if (added.length) {
+      this.pinsSave();
+      this.log(`code pin: recorded the contract code of ${added.map(symOf).join(', ')}${added.some(t => pins.tokens[t].trial) ? ' (new: loops through it stay small until it has traded cleanly)' : ''}`);
+    }
+    return !changed;
+  }
+  // a landed loop counts once for every token on its path (trial ends after loops.trialLoops of them)
+  pinClean(ids) {
+    const pins = this.pinsLoad();
+    if (!pins) return;
+    let any = false;
+    for (const t of this.pinTokens(ids)) {
+      const pin = pins.tokens[t];
+      if (!pin || pin.kind === 'contract') continue;
+      pin.clean = (pin.clean || 0) + 1; any = true;
+      if (pin.trial && pin.clean === this.trialLoops()) this.log(`code pin: ${symOf(t)} has traded cleanly ${pin.clean} times; its loops are sized normally once it has been pinned ${this.cfg.loops.trialHours ?? 24} h`);
+    }
+    if (any) this.pinsSave();
+  }
+  pinBlockedPath(l) {
+    const b = this.pinBlocked;
+    if (!b || !b.size) return false;
+    const now = Date.now();
+    const kdx = l.edges.filter(e => !(e.p && e.p.venue === 'own'));
+    return [l.start, ...l.edges.map(e => e.to), ...kdx.map(e => e.p && e.p.id), kdx.length ? ADDR.PERIPHERY : null].some(t => t && (b.get(t) || 0) > now);
+  }
+  // the contracts a loop's swaps run, besides its tokens: the KoinDX router (if any KoinDX swap) and each KoinDX pair
+  static pinContracts(hops) {
+    const k = hops.filter(h => h.venue !== 'own' && h.pool);
+    return k.length ? [ADDR.PERIPHERY, ...k.map(h => h.pool)] : [];
   }
   // does this token run exactly code we checked (KNOWN_CODE), read from the chain right now? Any error: no.
   async codeOkNow(id) {
@@ -656,6 +881,11 @@ class Bot {
   // maxRounds loops back to back, each re-reading the live (or paper-shadow) reserves.
   // Per-block mode (default when your own node is first in "rpc"): every minute the KoinDX API gives the map of
   // ~60 loops closest to paying; EVERY BLOCK those are re-priced from your node and any that pays is taken.
+  // how often tick() asks for the head (W1): own node 500 ms (loops.headPollMs, at least 200), public nodes pollMs
+  tickEveryMs() {
+    const n = Number(this.cfg.loops && this.cfg.loops.headPollMs);
+    return this.fastLoops() ? Math.max(200, Number.isFinite(n) && n > 0 ? n : 500) : this.cfg.pollMs;
+  }
   fastLoops() {
     const c = this.cfg.loops;
     if (c.everyBlock === false || c.everyBlock === 'off') return false;
@@ -666,6 +896,38 @@ class Bot {
     const f = found || await this.loopFind(round);
     if (!f) return;
     return this.loopTrade(f, round);
+  }
+
+  // W3: pools that moved since the last look (one read of the new blocks' receipts): their reserves in the scan's
+  // pool list are updated and the loop list is rebuilt from them, so a loop that started paying this block is watched
+  // now, not at the next minute's scan. Our own pools are read live every pass: a change there rebuilds the list too.
+  // A failed read changes nothing (the list stays as it was; the next block or scan catches up) and is logged.
+  async applyPoolMoves() {
+    const h = this.chain.lastHead; // the head the bot saw this block (chain.head() keeps it)
+    if (!this.scan || !h || typeof this.chain.poolMoves !== 'function') return;
+    if (this.movesFrom == null) this.movesFrom = h.height;
+    if (this.movesFrom > h.height) return;
+    let moves;
+    try { moves = await this.chain.poolMoves(this.movesFrom, h); } catch (e) { this.logEvery('poolmoves', 600e3, 'reading the new blocks for pool moves failed, the loop list waits for the next scan: ' + (e && e.message ? e.message : e)); return; }
+    this.movesFrom = h.height + 1;
+    if (!moves || !moves.size) return;
+    let changed = 0;
+    // a move smaller than this share of a reserve (default 0.1%) can't open a loop outside the list's band: no rebuild,
+    // so dust trades can't make the bot rebuild its list every block
+    const minMove = Number(this.cfg.loops.rebuildMovePct ?? 0.1) / 100;
+    for (const p of this.scan.koindx || []) {
+      const m = moves.get(p.id);
+      if (!m) continue;
+      // only pools whose decimals KoinDX really gave (never assume 8): the API's reserves are scaled by them
+      if (!(p.k0 > 0 && p.k1 > 0)) continue;
+      const r0 = Number(m.a) / 10 ** p.k0, r1 = Number(m.b) / 10 ** p.k1;
+      const rel = (x, y) => (y > 0 ? Math.abs(x - y) / y : x > 0 ? 1 : 0);
+      if (rel(r0, p.r0) < minMove && rel(r1, p.r1) < minMove) continue;
+      // the pool's size in dollars moves with its reserves (a pool emptied out drops below loops.minPoolUsd)
+      if (p.r0 > 0 && p.r1 > 0 && p.usd > 0) p.usd = p.usd * (r0 / p.r0 + r1 / p.r1) / 2;
+      p.r0 = r0; p.r1 = r1; changed++;
+    }
+    if (changed) { this.cycles = null; this.stats.poolMoves = (this.stats.poolMoves || 0) + changed; }
   }
 
   // the best paying loop right now, without trading: { best, known, c } (best may be null), or null
@@ -687,20 +949,31 @@ class Bot {
         const ownT = new Set((this.cfg.ownPools && this.cfg.ownPools.pairs || []).flat().flatMap(t => (t === 'koin' || t === ADDR.KOIN ? ['koin', ADDR.KOIN] : [t])));
         // tokens of pools found on chain (pairs the owner created, launched pairs too) get the same code scan
         let found = []; try { found = (await this.ownPairs()).flat().filter(t => t !== 'koin' && t !== ADDR.KOIN); } catch (e) {}
-        const codeOk = await this.codeTokensOk(koindx, id => listed.has(id) || ownT.has(id) || (c.allowTokens || []).includes(id) || id === 'koin' || id === ADDR.KOIN, found);
+        // start tokens (e.g. MK, Carl 2026-12-15) are scanned first too, so many unknown tokens can't crowd them out
+        const startIds = this.loopStarts().filter(t => t !== 'koin' && t !== 'vhp');
+        const codeOk = await this.codeTokensOk(koindx, id => listed.has(id) || ownT.has(id) || (c.allowTokens || []).includes(id) || id === 'koin' || id === ADDR.KOIN, [...startIds, ...found]);
         // our own pools count in the peg check too; unreadable = KoinDX's pools alone (both are reserves, not reserveUSD)
         // (the pools read by the last loop pass are reused when under a minute old: no extra node reads)
         let ownNow = null; try { ownNow = this.ownSeen && Date.now() - this.ownSeen.at < 60e3 ? this.ownSeen.pools : await this.ownPoolsNow(); this.ownSeen = this.ownSeen && this.ownSeen.pools === ownNow ? this.ownSeen : { at: Date.now(), pools: ownNow }; } catch (e) {}
         this.scan = { koindx, listed, peg: this.pegEquiv(koindx, ownNow || [], !!ownNow), codeOk };
         this.cycles = null;
+        this.movesFrom = this.chain.lastHead ? this.chain.lastHead.height + 1 : null; // the list is as of now: watch moves from here
       }
+      // W3 (spec A3): between scans, a pool someone traded must not wait up to a minute to be looked at again. Every
+      // block, the pools that moved are read from the block itself and the loop list is rebuilt from their new reserves
+      if (fast && !due) await this.applyPoolMoves();
     }
+    this.passAt = Date.now(); // W1 timing: when this pricing pass started
     this.blockRes = new Map(); // fresh on-chain reserves for this pass (pools shared by many loops are read once)
     this.token0s = this.token0s || new Map();
     const realRes = id => { if (!this.blockRes.has(id)) this.blockRes.set(id, this.chain.reserves(id)); return this.blockRes.get(id); };
     const tok0 = id => { if (!this.token0s.has(id)) this.token0s.set(id, this.chain.token0(id).catch(e => { this.token0s.delete(id); throw e; })); return this.token0s.get(id); }; // a failed read is retried later, never kept
     const { koindx, listed } = this.scan;
     const own = await this.ownPoolsLive();
+    // our own pools moved since the loop list was built: rebuild it from their new reserves (W3)
+    const ownSig = own.map(p => `${p.id}:${p.r0}:${p.r1}`).join('|');
+    if (this.cycles && this.ownSig !== ownSig) this.cycles = null;
+    this.ownSig = ownSig;
     const ownOff = !!(this._ownPause && this._ownPause.paused);
     this.ownSeen = { at: Date.now(), pools: own }; // the next scan's peg check and the price book reuse this read
     // tokens of the pools YOU listed in config.json (not every pool found on chain) count as known
@@ -716,7 +989,11 @@ class Bot {
     const allow = id => (guardOff ? this.guardOffToken(id) : unlistedOk || known(id));
     if (!this.cycles) {
       // fast: loops within 0.5% of paying by the (slightly stale) API numbers; slow: only ones that pay now
+      const t0 = Date.now();
       const found = LoopCore.findLoops([...koindx, ...own], this.loopStarts(), { equiv: this.scan.peg || new Map(), maxHops: c.maxHops ?? 5, revisit: c.revisitTokens !== false, minEdge: fast ? (c.nearEdge ?? 0.995) : (c.minCandidateEdge ?? 1.0001), minUsd: c.minPoolUsd, allowToken: allow });
+      // the list is now rebuilt whenever a pool moves (W3): say so if that ever gets slow enough to cost a block
+      const took = Date.now() - t0;
+      if (took > 1000) this.logEvery('findslow', 3600e3, `building the loop list took ${(took / 1000).toFixed(1)} s (${found.length} loops); loops.maxHops or loops.minPoolUsd can make it faster`);
       // the best loops for EACH starting token: KOIN loops used to fill every slot, so UP loops were never watched
       const per = fast ? (c.watchLoops ?? 60) : 12;
       const byStart = {};
@@ -727,13 +1004,23 @@ class Bot {
     this.lastLoopBest = 0; this.lastLoopCount = 0; this.lastOtherCount = 0; this.lastOtherPriced = 0;
     this.lastWatchedOther = this.cycles.filter(l => l.start !== 'koin').length;
     if (!cands.length) return null;
+    // W1: every pool the watched loops go through is read at once (in parallel, 16 at a time), not one after another
+    // as each loop is priced; the answers are shared by all loops this pass. A read that fails here is left for the
+    // loop that needs it (it skips that pool for a few minutes, as before).
+    // other start tokens' balances once per pass (in parallel), and only loops the bot can start are read
+    const heldTok = new Map();
+    await Promise.all([...new Set(this.cycles.map(l => l.start))].filter(t => t !== 'koin' && t !== 'vhp').map(t => this.tokenBalance(t).then(v => heldTok.set(t, v), () => {})));
+    const canStart = l => l.start === 'koin' || l.start === 'vhp' || (heldTok.get(l.start) || 0n) > 0n;
+    const poolIds = [...new Set(this.cycles.filter(canStart).flatMap(l => l.edges.map(e => e.p.id)))].filter(id => !((this.badPools && this.badPools.get(id)) > Date.now()));
+    // (token0 is read once per pool and kept, so it is not part of this)
+    for (let i = 0; i < poolIds.length; i += 16) await Promise.all(poolIds.slice(i, i + 16).map(id => Promise.resolve(realRes(id)).catch(() => {})));
     const w = await this.wallet();
     // while mana is held for VHP, loops don't trade, but KOIN loops are still priced so a big missed one is reported
     const held = this.manaHeld(w, 'KOIN loops');
     let missed = null; // the KOIN loop that would pay the most more with more KOIN/mana in the bot
     // each loop costs ~3.5-6 KOIN of mana (measured), which refills by itself; the minimum is yours (loops.minProfitKoin)
     const floorK = fromK(c.minProfitKoin);
-    let best = null;
+    let best = null, bestKoin = null; // the loop worth the most; the best KOIN loop (for the VHP-buy choice)
     const pays = []; // every loop that pays now (for sending several in one transaction)
     this.badLoops = this.badLoops || new Map();
     this.badPools = this.badPools || new Map();
@@ -746,6 +1033,8 @@ class Bot {
       if (!Bot.pegHolds(this.scan.peg, l)) continue;
       // a pool the node could not read a moment ago is skipped for a few minutes (every loop through it)
       if (l.edges.some(e => (this.badPools.get(e.p.id) || 0) > Date.now())) continue;
+      // a token whose code no longer matches its pin (or could not be read a moment ago): its loops wait
+      if (this.pinBlockedPath(l)) continue;
       const hops = [], reals = [];
       let at = null;
       try {
@@ -770,7 +1059,7 @@ class Bot {
       }
       // loops can start from KOIN, or from another token the bot holds (e.g. UP); profit stays in that token
       if (l.start !== 'koin' && w.mana < fromK((this.cfg.manaReserveKoin ?? 5) + LOOP_TX_MANA_KOIN)) continue;
-      const cap = held && l.start === 'koin' ? 0n : l.start === 'koin' ? this.loopSpendable(w) : l.start === 'vhp' ? w.vhp : await this.tokenBalance(l.start);
+      const cap = held && l.start === 'koin' ? 0n : l.start === 'koin' ? this.loopSpendable(w) : l.start === 'vhp' ? w.vhp : (heldTok.has(l.start) ? heldTok.get(l.start) : await this.tokenBalance(l.start));
       if (l.start === 'koin') {
         // what this loop would pay at its best size if the bot had the KOIN (and mana) for it
         const full = LoopCore.bestSize(hops, hops[0].rin);
@@ -780,9 +1069,12 @@ class Bot {
           if (!missed || more > missed.more) missed = { more, need: full.amountIn - cap, size: full.amountIn, profit: full.profit, path: [l.start, ...l.edges.map(e => e.to)] };
         }
       }
-      if (cap <= 0n) continue;
+      let capT = cap;
+      const trial = await this.trialCap(l);
+      if (trial != null && trial < capT) capT = trial;
+      if (capT <= 0n) continue;
       if (l.start !== 'koin') this.lastOtherPriced++; // the bot holds this start token, so the loop was really priced
-      const b = LoopCore.bestSize(hops, hops[0].rin < cap ? hops[0].rin : cap);
+      const b = LoopCore.bestSize(hops, hops[0].rin < capT ? hops[0].rin : capT);
       // per-token minimum (in KOIN value), e.g. loops.minProfitByToken[UP] = 0.00001; otherwise loops.minProfitKoin
       const perTok = l.start !== 'koin' && c.minProfitByToken && c.minProfitByToken[l.start];
       const minProfit = l.start === 'koin' ? floorK : await this.inToken(l.start, perTok ? fromK(perTok) : floorK);
@@ -792,19 +1084,33 @@ class Bot {
       if (l.start === 'koin' && plan && plan.profit > 0n && toK(plan.profit) > this.lastLoopBest) this.lastLoopBest = toK(plan.profit);
       if (!plan || plan.profit < minProfit) continue;
       this.lastLoopCount++; if (l.start !== 'koin') this.lastOtherCount++;
-      // KOIN loops first; loops from other tokens (UP, vETH, vUSDT, vUSDC) when no KOIN loop pays, the one worth the
-      // most in KOIN first (their profits are in different tokens, so compare by value, never raw amounts)
-      if (best && best.l.start === 'koin' && l.start !== 'koin') continue;
+      // the loop worth the most goes first, whatever token it starts from (Carl 2026-12-15: never miss a big gap
+      // because of small loops). Profits are in different tokens, so they are compared by KOIN value, never raw
+      // amounts; a tie goes to KOIN. (Before, any KOIN loop, however small, went ahead of every other-token loop.)
       const value = l.start === 'koin' ? plan.profit : await this.koinValue(l.start, plan.profit);
-      const it = { l, hops, reals, b, plan, value };
+      const trialToks = trial != null ? this.pinTokens([l.start, ...l.edges.map(e => e.to)]).filter(t => this.onTrial(t)) : undefined;
+      const it = { l, hops, reals, b, plan, value, minProfit, trialToks };
       pays.push(it);
-      if (!best || (l.start === 'koin' && best.l.start !== 'koin') || value > best.value) best = it;
+      if (l.start === 'koin' && (!bestKoin || plan.profit > bestKoin.plan.profit)) bestKoin = it;
+      if (!best || value > best.value || (value === best.value && l.start === 'koin' && best.l.start !== 'koin')) best = it;
     }
     await this.noteMoves();
-    if (best) best.extra = this.batchExtras(best, pays, w);
-    if (best && best.l.start === 'koin' && best.plan.profit >= fromK(c.loopsFirstMinKoin ?? 1)) this.lastGoodLoopAt = Date.now();
+    // W2: each lead loop gets the group that rides with it (any start token, pools shared or not). Each loop's KOIN value counts in full for a KOIN loop and at 80% for an other-token loop (its price is a guess
+    // from a pool). An other-token loop leads only when its group scores at least as much as the best KOIN loop's
+    // group AND it alone is worth 25%+ more than the best KOIN loop (a tie goes to KOIN), so a price taken from one
+    // thin pool can't push a KOIN group back by a hair.
+    const score = g => [g, ...(g.extra || [])].reduce((t, x) => t + x.value * (x.l.start === 'koin' ? 5n : 4n), 0n);
+    if (bestKoin) bestKoin.extra = this.batchExtras(bestKoin, pays, w);
+    if (best && best !== bestKoin) {
+      best.extra = this.batchExtras(best, pays, w);
+      if (bestKoin) {
+        const sb = score(best), sk = score(bestKoin);
+        if (sb < sk || best.value * 4n <= bestKoin.value * 5n) best = bestKoin;
+      }
+    }
+    if (bestKoin && bestKoin.plan.profit >= fromK(c.loopsFirstMinKoin ?? 1)) this.lastGoodLoopAt = Date.now();
     this.reportMissedLoop(missed);
-    return { best, known, c };
+    return { best, bestKoin, known, c };
   }
 
   // A loop the bot can only take part of (or none of) for lack of KOIN or mana: log it, and email when topping
@@ -856,35 +1162,79 @@ class Bot {
     return ` | quiet market: no watched pool has moved for ${ago}${this.lastMoveAt ? '' : ' (since the bot started)'}; nobody has traded, so no gap can open`;
   }
 
-  // Other loops that pay right now and can ride in the SAME transaction as `best`: after someone's trade, dozens of
-  // small loops often open at once (one per pool paired with the token that moved). One per transaction meant one per
-  // block, so a burst took up to an hour to close and others could take part of it. Only KOIN loops whose pools are
-  // all different from every other loop in the batch (each one's price is then exactly what was read), each with its
-  // own minimum return; only with your own node's exact reserves (every-block mode); room for each loop's mana ceiling.
+  // Other loops that pay right now and ride in the SAME transaction as `best`: after someone's trade, dozens of loops
+  // often open at once. One per transaction meant one per block, so a burst took up to an hour and others took part of
+  // it (Dec 13: the other bot sent 5 loops per transaction and made ~4x our KOIN). W2 (2026-12-15):
+  //  - loops from ANY start token ride together (each spends only the token it starts from and gets it back first);
+  //  - loops that share a pool ride too: each is priced on the pools as the loops before it in the group leave them
+  //    (LoopCore carries the reserves), and sized again on those reserves, so its minimum return is right if the
+  //    earlier loops go as planned; if anything moves first, the whole transaction cancels and the best loop is
+  //    sent alone (as before). loops.batchSharedPools false turns this part off;
+  //  - the worth-most loops are added first, up to loops.batchMax (default 5, like the other bot) and the mana room.
+  // Only with your own node's exact reserves (every-block mode).
   batchExtras(best, pays, w) {
     const c = this.cfg.loops;
-    const max = Math.floor(Number(c.batchMax ?? 4));
-    if (!(max > 1) || !this.fastLoops() || (this.batchOffUntil || 0) > Date.now() || best.l.start !== 'koin') return [];
+    const max = Math.floor(Number(c.batchMax ?? 5));
+    if (!(max > 1) || !this.fastLoops() || (this.batchOffUntil || 0) > Date.now()) return [];
     // the node never lets one transaction reserve more than half the mana (chain.send), so count against that too
     let room = w.mana - this.vhpManaReserve(w) - fromK(this.cfg.manaReserveKoin ?? 5);
     if (w.mana / 2n < room) room = w.mana / 2n;
     const ceil = fromK(LOOP_TX_MANA_KOIN);
     const fit = room > 0n ? Number(room / ceil) : 0;
     const n = Math.min(max, fit);
-    // each loop was sized holding back ONE loop's mana ceiling; a group's ceiling is bigger, so the biggest loop in
-    // it must leave room for the extra ceilings too (loops run one after another and each gets its KOIN back first)
+    // each KOIN loop was sized holding back ONE loop's mana ceiling; a group's ceiling is bigger, so the biggest KOIN
+    // loop in it must leave room for the extra ceilings too (loops run one after another and each gets its KOIN back)
     const spend = this.loopSpendable(w);
-    let maxIn = best.plan.amountIn;
-    const used = new Set(best.hops.map(h => h.pool));
+    let maxIn = best.l.start === 'koin' ? best.plan.amountIn : 0n;
+    const st = new Map(); // the pools as the group so far leaves them
+    const used = new Set(); // every pool the group so far goes through
+    const exact = hops => hops.every(h => h.pool && h.from != null && h.to != null && typeof h.rin === 'bigint' && typeof h.rout === 'bigint');
+    // carried swap by swap exactly as the transaction sends them (each swap gets what the plan hands it)
+    const gone = new Set(); // start tokens an earlier loop in the group does not give back (1:1 stablecoin loops)
+    const carry = it => {
+      it.hops.forEach(h => used.add(h.pool));
+      if (it.l.end && it.l.end !== it.l.start) gone.add(it.l.start);
+      if (!exact(it.hops)) return;
+      if (it.plan.segs) for (const sg of it.plan.segs) LoopCore.simulate(sg.hops, sg.amountIn, st);
+      else LoopCore.simulate(it.hops, it.plan.amountIn, st);
+    };
+    const trialUsed = new Set(best.trialToks || []);
+    carry(best);
+    const shared = c.batchSharedPools !== false;
     const out = [];
     for (const p of [...pays].sort((x, y) => (y.value > x.value ? 1 : y.value < x.value ? -1 : 0))) {
       if (out.length + 1 >= n) break;
-      if (p === best || p.l.start !== 'koin' || p.hops.some(h => used.has(h.pool))) continue;
-      const big = p.plan.amountIn > maxIn ? p.plan.amountIn : maxIn;
-      if (big + ceil * BigInt(out.length + 1) > spend) continue;
-      maxIn = big;
-      p.hops.forEach(h => used.add(h.pool));
-      out.push(p);
+      if (p === best) continue;
+      // a token on trial: one loop through it per transaction (its trial size is per transaction, not per loop)
+      if (p.trialToks && p.trialToks.some(t => trialUsed.has(t))) continue;
+      // its start token was already spent by a 1:1 stablecoin loop earlier in the group (it ends in the other coin):
+      // the balance this loop was sized on is no longer there
+      if (gone.has(p.l.start)) continue;
+      let it = p;
+      if (p.hops.some(h => used.has(h.pool))) {
+        // no exact reserves for a shared pool (or no exact loop to carry them): it can't be priced again, so it waits.
+        // Our own pools keep part of the fee in the pool, which the carried reserves don't follow: those wait too
+        const sharedHops = p.hops.filter(h => used.has(h.pool));
+        if (!shared || !exact(p.hops) || sharedHops.some(h => !st.has(h.pool) || h.venue === 'own')) continue;
+        // price and size it again on the pools as the earlier loops leave them; it must still pay its minimum
+        const hops = p.hops.map(h => { const r = st.get(h.pool); return r ? { ...h, rin: r[h.from], rout: r[h.to] } : h; });
+        if (hops.some(h => !(h.rin > 0n && h.rout > 0n))) continue;
+        const b = LoopCore.bestSize(hops, p.b.amountIn); // never bigger than it could afford on its own
+        if (!(b.profit >= (p.minProfit ?? 1n)) || b.amountIn <= 0n) continue;
+        const plan = this.planSegments(hops, b.amountIn);
+        if (!plan || !(plan.profit >= (p.minProfit ?? 1n))) continue;
+        // its value in KOIN, scaled from the first pricing (same token, same price)
+        const value = p.plan.profit > 0n ? p.value * plan.profit / p.plan.profit : 0n;
+        it = { ...p, hops, b, plan, value, regrouped: true };
+      }
+      if (it.l.start === 'koin') {
+        const big = it.plan.amountIn > maxIn ? it.plan.amountIn : maxIn;
+        if (big + ceil * BigInt(out.length + 1) > spend) continue;
+        maxIn = big;
+      }
+      carry(it);
+      (it.trialToks || []).forEach(t => trialUsed.add(t));
+      out.push(it);
     }
     return out;
   }
@@ -920,6 +1270,8 @@ class Bot {
         }
       }
     }
+    // code pins: every token on the path runs the code it was pinned with, read now (Guard on or off)
+    if (!(await this.codePinsOk(pathIds, Bot.pinContracts(hops)))) return null;
     // AB-069: a loop that starts in one stablecoin and ends in the other relies on the 1:1 rule: check it on chain now
     // (the scan's band came from the KoinDX API, up to loops.scanEverySec old). Outside the band or unreadable: no trade.
     if (l.end && l.end !== l.start && this.pegProtectorOn()) {
@@ -941,11 +1293,17 @@ class Bot {
   async loopTrade({ best, known, c }, round = 0) {
     if (!best) return;
     const group = [];
+    let dropped = false;
     for (const it of [best, ...(best.extra || [])]) {
+      // a loop priced on the pools as the loops before it leave them (W2) is only right if all of those go: once one
+      // is left out, later re-priced loops are left out too (their minimum return could be wrong)
+      if (dropped && it.regrouped) continue;
       const r = await this.loopReady(it, known, c);
       if (r) group.push(r); else if (it === best) return; // the best loop failed its checks: as before, nothing is sent
+      else dropped = true;
     }
     if (this.live) {
+      const tSend = Date.now();
       const ops = [];
       for (const { plan, minOut } of group) {
         plan.segs.forEach((sg, i) => { sg.minOut = i === plan.segs.length - 1 ? minOut : sg.minOut; });
@@ -959,7 +1317,9 @@ class Bot {
       }
       let tx;
       // several loops: each keeps its own mana ceiling (LOOP_TX_MANA_KOIN), so the ceiling is that many times one loop's
-      try { tx = await (group.length > 1 ? this.sign(ops, fromK(LOOP_TX_MANA_KOIN) * BigInt(group.length)) : this.sign(ops)); }
+      // a send that timed out but lands later is booked then (settlePending), with the same rows as below
+      const onLate = async late => { Bot.markSent(group, late); this.pinClean(group.flatMap(g => g.pathIds)); for (const g of group) await this.loopBook(g, round); };
+      try { tx = await (group.length > 1 ? this.sign(ops, fromK(LOOP_TX_MANA_KOIN) * BigInt(group.length), onLate) : this.sign(ops, undefined, onLate)); }
       catch (e) {
         const msg = String(e && e.message ? e.message : e);
         if (TRANSPORT.test(msg)) throw e;
@@ -1002,15 +1362,27 @@ class Bot {
         return;
       }
       if (group.length > 1) this.batchRefusals = 0;
-      group.forEach((g, i) => {
-        g.info.tx = tx.id;
-        if (group.length > 1) g.info.batch = group.length;
-        // the mana is for the whole transaction: count it once (on the first loop), so totals stay right
-        if (i === 0 && tx.receipt && tx.receipt.rc_used) g.info.manaUsed = toK(BigInt(tx.receipt.rc_used));
-      });
+      Bot.markSent(group, tx);
+      // a landed transaction counts once for each token in it (trial sizes end after loops.trialLoops of them)
+      if (tx && tx.included !== false) this.pinClean(group.flatMap(g => g.pathIds));
+      // W1 timing, on the first loop of the transaction (spec 6.2): how old the block was when the bot started
+      // sending, how long pricing took, and how long from send to the block holding it. Measured, never guessed.
+      const head = this.chain.lastHead;
+      group[0].info.lat = { blockAgeMs: head && head.time ? tSend - head.time : undefined, priceMs: this.passAt ? tSend - this.passAt : undefined, toBlockMs: Date.now() - tSend, included: tx.included !== false };
     }
     for (const g of group) await this.loopBook(g, round);
     if (round + 1 < (c.maxRounds ?? 10)) return this.loopCheck(round + 1);
+  }
+
+  // the transaction id on each loop of a sent group (and its size), and its mana once
+  static markSent(group, tx) {
+    group.forEach((g, i) => {
+      g.info.tx = tx.id;
+      if (tx.late) g.info.late = true;
+      if (group.length > 1) g.info.batch = group.length;
+      // the mana is for the whole transaction: count it once (on the first loop), so totals stay right
+      if (i === 0 && tx.receipt && tx.receipt.rc_used) g.info.manaUsed = toK(BigInt(tx.receipt.rc_used));
+    });
   }
 
   // book one loop that went through (live) or move the shadow pools (paper): stats, log line, record
@@ -1082,7 +1454,8 @@ class Bot {
   async lowBalanceCheck() {
     const w = await this.wallet();
     const low = fromK(this.cfg.lowBalanceKoin);
-    const lowMana = w.mana < fromK(this.cfg.lowManaKoin ?? 50);
+    // 300 KOIN (Carl 2026-12-15 proposal; was 50): a 5-loop group may need up to 100 KOIN of mana, so warn well before
+    const lowMana = w.mana < fromK(this.cfg.lowManaKoin ?? 300);
     if (lowMana && w.koin >= low && Date.now() - (this.manaWarned || 0) > 6 * 3600e3) {
       this.manaWarned = Date.now();
       // mana refills by itself over ~5 days; adding KOIN adds mana right away, so treat it like a top-up
@@ -1109,26 +1482,50 @@ class Bot {
   async tick() {
     if (this.busy) return;
     this.busy = true;
+    let newBlock = false;
     try {
-      if (await this.isPaused()) return;
+      // paused: nothing is signed, but sends that timed out before the pause are still looked up (read-only)
+      if (await this.isPaused()) { try { await this.settlePending(); } catch (e) {} return; }
+      // the 500 ms head poll is for your own node only: after a fail-over to a public node, ask it every pollMs
+      if (this.tickEveryMs() < this.cfg.pollMs && this.chain.node && this.chain.node !== (this.cfg.rpc || [])[0] && Date.now() - (this.lastHeadAsk || 0) < this.cfg.pollMs) return;
+      this.lastHeadAsk = Date.now();
       const h = await this.chain.head();
       if (h.height === this.lastHeight) return;
       this.lastHeight = h.height;
-      // any VHP in the bot goes to the producer (also retries a send that failed earlier)
-      try { await this.sweepVhp(); } catch (e) { this.logEvery('sweep', 120e3, 'VHP send to producer will retry: ' + e.message); }
+      newBlock = true;
+      // sends that timed out earlier: book any that went into a block since (W9a)
+      try { await this.settlePending(); } catch (e) { this.logEvery('settle', 300e3, 'checking a timed-out send will retry: ' + (e && e.message ? e.message : e)); }
+      // W1 (speed): on your own node the loops are priced FIRST each block, before the VHP pool is read or VHP is
+      // swept, and that one pricing is reused for the trade (before: VHP plan, then loops priced, then priced again).
+      // A KOIN loop paying loops.loopsFirstMinKoin+ goes out without reading the VHP side at all.
+      const firstMin = fromK(this.cfg.loops.loopsFirstMinKoin ?? 1);
+      const manaShort = (this.manaShortUntil || 0) > Date.now();
+      let early = null, priced = false;
+      if (this.fastLoops() && this.cfg.loops.enabled && !manaShort) {
+        try { early = await this.loopFind(0); priced = true; } catch (e) { this.logEvery('loopfirst', 300e3, 'loop check failed, VHP buy goes ahead: ' + (e && e.message ? e.message : e)); }
+      }
+      const earlyKoin = early && early.bestKoin ? early.bestKoin.plan.profit : 0n;
       // VHP buy and loops compete for the same KOIN. Loops give their KOIN back (and can run again), a buy turns it
       // into VHP for good, so: while the best KOIN loop pays loops.loopsFirstMinKoin+, loops go first and the buy
       // waits a few seconds for them to dry up. Below that, extra VHP vs burning and extra KOIN count 1:1.
-      const vp = (this.manaShortUntil || 0) > Date.now() ? null : await this.vhpPlan();
+      const loopsAhead = earlyKoin > 0n && earlyKoin >= firstMin && this.cfg.compareVhpAndLoops !== false;
+      const vp = manaShort || loopsAhead ? null : await this.vhpPlan();
       let loopFirst = null;
-      if (vp && this.cfg.loops.enabled && this.cfg.compareVhpAndLoops !== false) {
+      if (loopsAhead) {
+        // no VHP buy this block, so nothing competes for the KOIN: the loop worth the most goes (it may start from
+        // another token and be worth clearly more than the KOIN loops); the KOIN loops follow in the next rounds
+        loopFirst = early;
+        if (this.lastChoice !== 'loop') this.log(`loop first: +${toK(earlyKoin).toFixed(4)} KOIN loop is paying (${toK(firstMin)}+ KOIN), so VHP buys wait for loops to dry up`);
+        this.lastChoice = 'loop';
+      } else if (vp && this.cfg.loops.enabled && this.cfg.compareVhpAndLoops !== false) {
         // a failed loop check must not hold back the VHP buy: no loop found counts as no loop
-        let lf = null;
-        try { lf = await this.loopFind(0, true); } catch (e) { this.logEvery('loopcompare', 300e3, 'loop check failed, VHP buy goes ahead: ' + (e && e.message ? e.message : e)); }
-        const lg = lf && lf.best && lf.best.l.start === 'koin' ? lf.best.plan.profit : 0n;
-        const firstMin = fromK(this.cfg.loops.loopsFirstMinKoin ?? 1);
+        let lf = priced ? early : null;
+        if (!priced) try { lf = await this.loopFind(0, true); } catch (e) { this.logEvery('loopcompare', 300e3, 'loop check failed, VHP buy goes ahead: ' + (e && e.message ? e.message : e)); }
+        // a VHP buy only competes with KOIN loops for the bot's KOIN: compare it with the best KOIN loop
+        const lg = lf && lf.bestKoin ? lf.bestKoin.plan.profit : 0n;
         if (lg > 0n && (lg >= firstMin || lg > vp.gain)) {
-          loopFirst = lf;
+          // the VHP buy waits for KOIN loops, so the KOIN loops are what go out now (not an other-token loop)
+          loopFirst = { ...lf, best: lf.bestKoin };
           if (this.lastChoice !== 'loop') this.log(lg >= firstMin
             ? `loop first: +${toK(lg).toFixed(4)} KOIN loop is still paying (${toK(firstMin)}+ KOIN), so the VHP buy (+${toK(vp.gain).toFixed(4)} VHP) waits for loops to dry up`
             : `loop first: +${toK(lg).toFixed(4)} KOIN beats a VHP buy's +${toK(vp.gain).toFixed(4)} VHP (counted 1:1); the buy is re-checked next block`);
@@ -1140,16 +1537,25 @@ class Bot {
           this.lastChoice = 'vhp';
         } else this.lastChoice = null;
       } else this.lastChoice = null;
-      if (vp && !loopFirst) await this.vhpBuy(vp);
+      let bought = false;
+      if (vp && !loopFirst) { await this.vhpBuy(vp); bought = true; }
+      // nothing bought: the loops priced at the start of this block are still current, so they go out as priced
+      // (after a VHP buy the KOIN and VHP pool changed: loops are priced again)
+      if (!loopFirst && priced && !bought) loopFirst = early;
       // a quiet bot is a working bot: say what it's watching every 5 minutes
       this.logEvery('watching', 300e3, `watching: block ${h.height} via ${this.chain.node || '?'} | VHP edge ${this.lastEdge == null ? '?' : this.lastEdge.toFixed(2) + '%'} (buys at ${this.cfg.vhp.minEdgePct}%+${(this.lastStop ?? +(this.cfg.vhp.stopEdgePct || 0)) > 0 ? `, down to ${this.lastStop ?? this.cfg.vhp.stopEdgePct}%` : this.lastStop != null && this.cfg.vhp.stopEdgePct > 0 ? ', down to 1:1 (flush)' : ''}) | loops worth taking: ${this.lastLoopCount ?? '…'} (best +${this.lastLoopBest == null ? '?' : amt(this.lastLoopBest)} KOIN, min ${this.cfg.loops.minProfitKoin}${this.fastLoops() ? ', every block' : ''})${this.loopStarts().some(x => x !== 'koin') ? ` | other-token loops watched ${this.lastWatchedOther ?? '…'}, paying ${this.lastOtherCount ?? '…'}${this.lastWatchedOther > 0 && this.lastOtherPriced === 0 ? ' (none priced: the bot holds none of their start tokens, mana is low, or they are parked after a refusal)' : ''}` : ''}${this.lastMissed && this.lastMissed.more >= fromK(this.cfg.loops.minProfitKoin) ? ` | missed for lack of KOIN: +${toK(this.lastMissed.more).toFixed(2)} KOIN (needs ${Math.ceil(toK(this.lastMissed.need))} more)` : ''}${this.quietLine()}${this.live ? '' : ' | paper mode'}`);
-      await this.loopCheck(0, loopFirst);
+      if (loopFirst || !priced || bought) await this.loopCheck(0, loopFirst);
       this.noteScan();
     } catch (e) {
       this.stats.errors++;
       this.watchWin().errors++;
       this.logEvery('err:' + String(e && e.message ? e.message : e).slice(0, 60), 300e3, 'error: ' + (e && e.message ? e.message : e));
-    } finally { this.busy = false; }
+    } finally {
+      // any VHP in the bot goes to the producer (also retries a send that failed earlier): after the loops, so a
+      // loop never waits behind it, and also when the loop check failed
+      if (newBlock) { try { await this.sweepVhp(); } catch (e) { this.logEvery('sweep', 120e3, 'VHP send to producer will retry: ' + e.message); } }
+      this.busy = false;
+    }
   }
 
   async run() {
@@ -1165,7 +1571,9 @@ class Bot {
       await this.lowBalanceCheck();
     }
     this.watchWin();
-    setInterval(() => this.tick(), this.cfg.pollMs);
+    // W1: on your own node the head is asked for every loops.headPollMs (default 500 ms), so a new block is seen within
+    // half a second instead of up to 3 s (pollMs). A tick that finds the same block does nothing else. Public nodes: pollMs.
+    setInterval(() => this.tick(), this.tickEveryMs());
     setInterval(() => { this.log('summary', this.summary()); this.writeSummary(); }, 3600e3);
     if (this.live) setInterval(() => this.lowBalanceCheck().catch(() => {}), 600e3);
     // AB-068: the Guard can be installed (or removed) while the bot runs: read it again every 10 minutes
@@ -2076,12 +2484,22 @@ class Bot {
       const minShares = (sa < sb ? sa : sb) * 995n / 1000n;
       if (minShares <= 0n) continue;
       let tx;
+      // only once the chain accepted it: lower what is left to reinvest (a refused deposit keeps it all). Also run for
+      // a send that timed out and went into a block later (W9a), so the same KOIN is never reinvested twice
+      const book = t => {
+        for (const [tk, v] of [[p.tokenA, a], [p.tokenB, b]]) {
+          if (tk === ADDR.KOIN) this.earned = this.earned - v;
+          else this.setClaimed(tk, this.claimedOf(tk) - v);
+        }
+        this.record({ kind: 'compound', tokenA: p.tokenA, tokenB: p.tokenB, a: toK(a), b: toK(b), sharesTo, tx: t.id, ...(t.late ? { late: true } : {}) });
+        this.log(`REINVESTED fees into ${p.tokenA.slice(0, 6)}/${p.tokenB.slice(0, 6)} (shares to ${(sharesTo || 'the bot').slice(0, 8)}…)`, { tx: t.id });
+      };
       try {
         tx = await this.sign([
           await this.spendOp(p.tokenA, op.contract, op.contract, a),
           await this.spendOp(p.tokenB, op.contract, op.contract, b),
           await this.chain.addLiquidityOp(op.contract, this.address, p.tokenA, p.tokenB, a, b, minShares, sharesTo),
-        ], BIG_TX_MANA);
+        ], BIG_TX_MANA, book);
       } catch (e) {
         // our pool contract was paused a moment ago: the fees wait for the unpause, nothing is parked
         if (POOL_PAUSED.test(String(e && e.message ? e.message : e))) { this.noteOwnPaused(true); return; }
@@ -2089,13 +2507,7 @@ class Bot {
         if (minKoin > 0n) { this._reinvestParked = this._reinvestParked || {}; this._reinvestParked[pk] = Date.now() + 6 * 3600e3; }
         throw e;
       }
-      // only now that the chain accepted it: lower what is left to reinvest (a refused deposit keeps it all)
-      for (const [t, v] of [[p.tokenA, a], [p.tokenB, b]]) {
-        if (t === ADDR.KOIN) this.earned = this.earned - v;
-        else this.setClaimed(t, this.claimedOf(t) - v);
-      }
-      this.record({ kind: 'compound', tokenA: p.tokenA, tokenB: p.tokenB, a: toK(a), b: toK(b), sharesTo, tx: tx.id });
-      this.log(`REINVESTED fees into ${p.tokenA.slice(0, 6)}/${p.tokenB.slice(0, 6)} (shares to ${(sharesTo || 'the bot').slice(0, 8)}…)`, { tx: tx.id });
+      book(tx);
     }
   }
 

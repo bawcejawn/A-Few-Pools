@@ -1,0 +1,10 @@
+---
+description: Core project context for A Few Pools
+alwaysApply: true
+---
+- This repo is afewpools.com: Koinos pools, swaps, baskets, escrow, and the loop bot in `bot/`. The live site is on Cloudflare Pages; Carl deploys it. Merging does not change the live bot (Carl runs `update-bot.bat`).
+- The owner is Carl, a beginner on Windows. Use numbered PowerShell steps (start each with `cd` to the folder) and plain words. Never write his full name or email in the repo.
+- Follow `AGENTS.md`. The full rulebook is `CLAUDE.md`. If they disagree, `CLAUDE.md` wins.
+- At the start of a task, read `STATUS.md` and the "Now" part of `TASKS.md`.
+- Test command: `npm run check`. While iterating, `npm run check:quick`. Bot behaviour changes need a test in `bot/test/`.
+- One task, one branch, one pull request. Branches are `claude/<short-name>`. Carl merges.

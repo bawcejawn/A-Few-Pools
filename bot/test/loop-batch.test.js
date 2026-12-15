@@ -72,14 +72,14 @@ test('own node: loops that pay at once and share no pool go out in ONE transacti
   } finally { done(); }
 });
 
-test('two loops through the same pool never ride together (the second one\'s price would be wrong)', async () => {
+test('two loops through the same pool: the second is priced on the pool as the first leaves it (here its gap is gone, so it waits)', async () => {
   const { bot, chain, done } = setup({ shared: true });
   try {
     await bot.loopCheck();
     assert.ok(chain.sent.length >= 1);
     for (const s of chain.sent) {
       const used = swapsIn(s.ops).map(o => o.path[1]);
-      assert.ok(!(used.includes(TOK[0]) && used.includes(TOK[1])), 'X and Y share pool A_X: never in one transaction');
+      assert.ok(!(used.includes(TOK[0]) && used.includes(TOK[1])), 'X and Y share pool A_X: the first loop closes its gap, so the second no longer pays');
     }
     assert.strictEqual(swapsIn(chain.sent[0].ops).length, 2, 'the best of X/Y plus Z');
   } finally { done(); }

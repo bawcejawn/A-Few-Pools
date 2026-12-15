@@ -75,13 +75,15 @@ function resilient(provider, tries = 4) {
   const raw = provider.call.bind(provider);
   provider.onError = () => true; // let us decide
   provider.call = async (method, params) => {
-    let last;
+    let last, retried = false;
     for (let i = 0; i < Math.max(tries, provider.rpcNodes.length + 1); i++) {
       const node = provider.currentNodeId;
       try { return await raw(method, params); } catch (e) {
         last = e;
-        // a real chain error (e.g. not enough mana): the node was fine, stay on it
-        if (!TRANSPORT.test(String(e && e.message || e))) { provider.currentNodeId = node; throw e; }
+        // a real chain error (e.g. not enough mana): the node was fine, stay on it. W9a: after a transaction send that
+        // failed on a node's hiccup, the next node's "nonce" answer may mean the first node took it after all: say so
+        if (!TRANSPORT.test(String(e && e.message || e))) { provider.currentNodeId = node; if (retried && e && typeof e === 'object') e.retriedSubmit = true; throw e; }
+        if (method === 'chain.submit_transaction') retried = true;
         if (e && e.nodeTimeout) {
           provider.currentNodeId = (node + 1) % provider.rpcNodes.length; // the hung node never got to koilib's own catch
           if (method === 'chain.submit_transaction') throw new Error(e.message + ' (not sent again: it may still go through; check the transaction before retrying)');
@@ -137,7 +139,7 @@ function makeChain(rpcUrls, verifyUrls = []) {
         this._lastPrimaryTry = Date.now();
         const was = provider.currentNodeId;
         provider.currentNodeId = 0;
-        try { const h0 = await provider.getHeadInfo(); if (Date.now() - Number(h0.head_block_time) < 90e3) return { height: Number(h0.head_topology.height), id: h0.head_topology.id, time: Number(h0.head_block_time), node: provider.rpcNodes[0] }; } catch (e) {}
+        try { const h0 = await provider.getHeadInfo(); if (Date.now() - Number(h0.head_block_time) < 90e3) return (this.lastHead = { height: Number(h0.head_topology.height), id: h0.head_topology.id, time: Number(h0.head_block_time), node: provider.rpcNodes[0] }); } catch (e) {}
         provider.currentNodeId = was;
       }
       let h = await provider.getHeadInfo();
@@ -146,9 +148,33 @@ function makeChain(rpcUrls, verifyUrls = []) {
         provider.currentNodeId = (provider.currentNodeId + 1) % provider.rpcNodes.length;
         h = await provider.getHeadInfo();
       }
-      return { height: Number(h.head_topology.height), id: h.head_topology.id, time: Number(h.head_block_time), node: provider.rpcNodes[provider.currentNodeId] };
+      // kept as lastHead: the head of this block, for reads that go with it (W3 pool moves)
+      return (this.lastHead = { height: Number(h.head_topology.height), id: h.head_topology.id, time: Number(h.head_block_time), node: provider.rpcNodes[provider.currentNodeId] });
     },
     get node() { return provider.rpcNodes[provider.currentNodeId]; },
+    // W3: every pool whose reserves changed in blocks fromHeight..head (at most 20 blocks), read from the blocks'
+    // receipts in ONE call: KoinDX pairs say their new reserves in a core.sync_event (field 1 = reserve0, field 2 =
+    // reserve1) after every swap, add and remove, whoever sent it (the router or the pair directly). Map pool -> { a, b }
+    // (the last value in the range). Reverted transactions change nothing and are skipped. Other contracts that happen
+    // to emit an event with that name only cause an extra re-check (the bot reads every pool on chain before trading).
+    async poolMoves(fromHeight, head) {
+      const out = new Map();
+      if (!head || !head.id || !(head.height >= fromHeight)) return out;
+      const start = Math.max(fromHeight, head.height - 19);
+      const r = await provider.call('block_store.get_blocks_by_height', { head_block_id: head.id, ancestor_start_height: String(start), num_blocks: head.height - start + 1, return_block: false, return_receipt: true });
+      for (const it of (r && r.block_items) || []) {
+        for (const tr of ((it.receipt && it.receipt.transaction_receipts) || [])) {
+          if (tr.reverted) continue;
+          for (const e of tr.events || []) {
+            if (e.name !== 'core.sync_event' || typeof e.source !== 'string' || !e.data) continue;
+            const d = pb(Buffer.from(e.data, 'base64'));
+            // a reserve of 0 is left out of the bytes (protobuf): a pool drained on one side still counts
+            if (typeof d[1] === 'bigint' || typeof d[2] === 'bigint') out.set(e.source, { a: typeof d[1] === 'bigint' ? d[1] : 0n, b: typeof d[2] === 'bigint' ? d[2] : 0n });
+          }
+        }
+      }
+      return out;
+    },
     // token0 / token1 raw reserves (BigInt)
     async reserves(pair) { return reservesVia(provider, pair); },
     // AB-079: reserves and token0 read from the primary node only (no failover), for a minimum that a fallback
@@ -223,7 +249,9 @@ function makeChain(rpcUrls, verifyUrls = []) {
     // fee wait or be skipped, never booked.
     // { state: 'ok', trx } | { state: 'missing' } (no such transaction) | { state: 'later' } (not final yet, or no
     // receipt). A failed read (node down) throws: the caller tries again later.
-    async confirmedTx(id) {
+    // { final: false } (W9a, a send that timed out): a transaction in a block on the main chain counts at once, without
+    // waiting for the block to become final; the receipt then says whether it went through or reverted.
+    async confirmedTx(id, { final = true } = {}) {
       const own = this._own || (this._own = resilient(new Provider([rpcUrls[0]]), 3)); // retries YOUR node only
       let blocks = null, ownHasIt = false;
       if (!(this._noTxStoreUntil > Date.now())) {
@@ -261,7 +289,7 @@ function makeChain(rpcUrls, verifyUrls = []) {
         if (!trx) continue; // your node's copy of this block doesn't hold it (a wrong hint)
         seen = true;
         if (!rc) continue;
-        if (!headId || BigInt(it.block_height || 0) > lib) return { state: 'later' };
+        if (!headId || (final && BigInt(it.block_height || 0) > lib)) return { state: 'later' };
         const main = await own.call('block_store.get_blocks_by_height', { head_block_id: headId, ancestor_start_height: String(it.block_height), num_blocks: 1, return_block: false, return_receipt: false });
         const m = main && main.block_items && main.block_items[0];
         if (!m || m.block_id !== it.block_id) continue; // a block of a fork that lost
@@ -480,6 +508,33 @@ function makeChain(rpcUrls, verifyUrls = []) {
       if (!/^\d+$/.test(String(receipt.rc_used || ''))) throw new Error('the node did not say how much mana it needs');
       return BigInt(receipt.rc_used);
     },
+    // W1: wait until a transaction is in a block, looking every waitPollMs (250 ms) instead of koilib's once a second,
+    // so the bot's next loop (which needs the pools as this one left them) starts sooner. Each new block is read once.
+    // Throws after timeoutMs (the caller treats that as "sent, not yet confirmed", as before).
+    waitPollMs: 250,
+    // sinceHeight: the last block known to be from BEFORE the send (blocks after it are searched); unknown = the head
+    // at the first look minus one. A node hiccup while waiting is retried until the time is up.
+    async waitIncluded(txId, timeoutMs = 60000, sinceHeight) {
+      const end = Date.now() + timeoutMs;
+      let seen = Number.isFinite(sinceHeight) ? sinceHeight : null;
+      while (Date.now() < end) {
+        try {
+          const hi = await provider.getHeadInfo();
+          const h = Number(hi.head_topology.height);
+          if (seen == null) seen = h - 1; // the block being built may already hold it
+          if (h > seen) {
+            const from = Math.max(seen + 1, h - 19);
+            const r = await provider.call('block_store.get_blocks_by_height', { head_block_id: hi.head_topology.id, ancestor_start_height: String(from), num_blocks: h - from + 1, return_block: true, return_receipt: false });
+            for (const it of (r && r.block_items) || []) {
+              if (((it.block && it.block.transactions) || []).some(t => t && t.id === txId)) return { blockId: it.block_id, blockNumber: Number(it.block_height) };
+            }
+            seen = h;
+          }
+        } catch (e) { if (!TRANSPORT.test(String(e && e.message || e))) throw e; }
+        await sleep(this.waitPollMs);
+      }
+      throw new Error(`transaction not in a block after ${timeoutMs} ms`);
+    },
     async _send(signer, ops, maxManaRaw = 2000000000n) {
       const owner = signer.getAddress();
       const rc = await api.mana(owner);
@@ -489,10 +544,21 @@ function makeChain(rpcUrls, verifyUrls = []) {
       const rcLimit = (half < maxManaRaw ? half : maxManaRaw).toString();
       const tx = await Transaction.prepareTransaction({ header: { rc_limit: rcLimit, payer: owner }, operations: ops.filter(Boolean) }, provider, owner);
       const signed = await signer.signTransaction(tx);
-      const { receipt } = await provider.sendTransaction(signed, true);
+      let receipt;
+      try { ({ receipt } = await provider.sendTransaction(signed, true)); }
+      catch (e) {
+        // W9a: the node did not answer in time (or the line dropped), but the transaction may already be in a block.
+        // Say which transaction it was, so the bot can look it up and book it once instead of losing it.
+        const msg = String(e && e.message ? e.message : e);
+        // also a refusal from a second node after the first had a hiccup (it may be "nonce": the first took it)
+        if (TRANSPORT.test(msg) || (e && e.retriedSubmit)) throw Object.assign(new Error(msg), { txId: signed.id, maybeSent: true });
+        throw e;
+      }
       if (receipt && receipt.reverted) throw new Error('transaction reverted (min-return not met); nothing traded');
-      try { await provider.wait(signed.id, 'byBlock', 60000); } catch (e) { /* landed but not yet confirmed */ }
-      return { id: signed.id, receipt };
+      let included = true;
+      // the transaction can't be in a block the bot had already seen before it priced this loop
+      try { await this.waitIncluded(signed.id, 60000, this.lastHead && this.lastHead.height); } catch (e) { included = false; /* sent, not yet confirmed */ }
+      return { id: signed.id, receipt, included };
     },
   };
   return api;

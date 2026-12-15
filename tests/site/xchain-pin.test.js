@@ -16,9 +16,17 @@ const OTHER_KOINOS = '1DQzuCcTKacbs9GGScRTU1Hc8BsyARTPqe';
 const EVM_HTLC = '0xdbF03B407c01E7cD3CBea99509d93f8DDDC8C6FB';
 const OTHER_EVM = '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed';
 
+// AB-120 (Koinos Tools e1e4e9c): the test-only key file is no longer shipped in kt/ (Koinos Tools keeps it in
+// tools/cross-chain-swap/testing/, never copied to a site). These Node tests register their own frozen key the same way.
+let KEY = null;
+async function testKey() {
+  if (!KEY) KEY = (await imp('kt/tools/cross-chain-swap/src/chains.js')).registerTestKey(Object.freeze({ testOnly: 'A Few Pools tests only' }));
+  return KEY;
+}
+
 test('AFP-O01: on a mainnet only the listed swap contract, in every letter case for EVM, exact for Koinos', async () => {
   const { CHAINS, assertListedContract, assertCanLock } = await imp('kt/tools/cross-chain-swap/src/chains.js');
-  const { TEST_ONLY } = await imp('kt/tools/cross-chain-swap/src/test-overrides.js');
+  const TEST_ONLY = await testKey();
   // AB-120 (Koinos Tools 263): other listed contracts count only in tests, with the TEST_ONLY key
   const listed = { 'koinos-mainnet': KOIN_HTLC, 'evm-8453': EVM_HTLC };
   const deployments = listed, T = { testOnly: TEST_ONLY };
@@ -61,7 +69,7 @@ test('AFP-O01: every new lock and approval on a mainnet goes only to the listed 
   // behaviour: the gates in the send functions (test-only lockRules turn the switch on with listed contracts)
   const { buildEvmApprove: approveTx, buildEvmLock, sendEvmTx, sendWalletTx } = EVM_LIB;
   const { sendKoinosAction } = KOINOS_LIB;
-  const { TEST_ONLY } = await imp('kt/tools/cross-chain-swap/src/test-overrides.js');
+  const TEST_ONLY = await testKey();
   const rules = { testOnly: TEST_ONLY, swaps: true, deployments: PIN_DEPLOYMENTS };
   const touched = [];
   const wallet = { request: async ({ method }) => { touched.push(method); throw new Error('reached the wallet'); } };
@@ -92,8 +100,11 @@ test('AFP-O01: every new lock and approval on a mainnet goes only to the listed 
 test('AB-120: no A Few Pools page or script imports the test-only key', () => {
   const files = fs.readdirSync(path.join(ROOT, 'js')).filter((f) => f.endsWith('.js')).map((f) => 'js/' + f).concat(fs.readdirSync(ROOT).filter((f) => f.endsWith('.html')));
   for (const f of files) assert.ok(!/test-overrides/.test(read(f)), f);
-  // in the vendored kt/ copy only chains.js may import it (and the key's own file names itself)
+  // the vendored kt/ copy ships no test key file at all, and no kt/ file but chains.js (a comment) names it
+  // or registers a key (registerTestKey also refuses to run in a browser page)
+  assert.ok(!fs.existsSync(path.join(ROOT, 'kt/tools/cross-chain-swap/src/test-overrides.js')));
   const walk = (d) => fs.readdirSync(path.join(ROOT, d), { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(d + '/' + e.name) : [d + '/' + e.name]);
-  const ok = new Set(['kt/tools/cross-chain-swap/src/chains.js', 'kt/tools/cross-chain-swap/src/test-overrides.js']);
-  for (const f of walk('kt').filter((f) => /\.(m?js)$/.test(f) && !ok.has(f))) assert.ok(!/test-overrides/.test(read(f)), f);
+  const ok = new Set(['kt/tools/cross-chain-swap/src/chains.js']);
+  for (const f of walk('kt').filter((f) => /\.(m?js)$/.test(f) && !ok.has(f))) assert.ok(!/test-overrides|registerTestKey/.test(read(f)), f);
+  for (const f of files) assert.ok(!/registerTestKey/.test(read(f)), f);
 });

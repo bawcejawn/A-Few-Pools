@@ -1,4 +1,4 @@
-// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit f7ec548f461f8194d398a3f3feaba28d9e913ef9 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
+// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit c716484852df033bfa7f5f5a9cf29406e25fe91a (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
 // Reads a launch token's settings straight from a node (read only, plain JSON-RPC, no koilib) and says
 // in plain words what its taxes and owner can do. Used by the launch page, the token check pages and
 // the wallet safety scanner. Works in the browser and in Node.js.
@@ -34,6 +34,9 @@ export const TEMPLATE_CODE = Object.freeze({
   // Same template, audits AB-031 and AB-033: on mainnet only the A Few Pools pool contract or a KoinDX pair can be marked as a
   // pool, and a transfer checks the balance before spending an allowance, reverting (never failing) when short.
   '7d6b3210a8b7e9866781dd1c4e6b560cc95389937e86746757f6526ec5b6edea': TEMPLATE,
+  // Same template, audit AB-135: the wallet limit counts plain wallets only, so nobody can fill a shared contract
+  // (escrow, lock, gift, airdrop) up to it and block everyone's deposits.
+  'fbf0c6a1d2fdcf6cb25b0458713af7e1e2a8a142c1014d58b415a82020a68218': TEMPLATE,
 });
 export const TEMPLATE_SHA256 = Object.keys(TEMPLATE_CODE).at(-1);
 const FIRST_BUILD = Object.keys(TEMPLATE_CODE)[0];
@@ -84,6 +87,11 @@ export function parseAmount(text, decimals) {
   // refused rather than read as a very different number.
   if (typed.includes(',') && !/^[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(typed)) {
     throw new Error('Use a dot for decimals, like 1000000.5. Commas may only group thousands, like 1,000,000.');
+  }
+  // Audit AB-037: one comma group and no dot ("1,500") is read as 1.5 in much of Europe and as 1500 elsewhere:
+  // refuse it rather than guess. Two or more groups (1,000,000) or a dot after them (1,500.0) can only mean thousands.
+  if (/^[1-9]\d{0,2},\d{3}$/.test(typed)) {
+    throw new Error('"1,500" could mean 1500 or 1.5. Type 1500 (no comma), or 1.5 with a dot.');
   }
   const s = typed.replace(/,/g, '');
   if (!/^\d+(\.\d+)?$/.test(s)) throw new Error('Type a plain number, like 1000000.');

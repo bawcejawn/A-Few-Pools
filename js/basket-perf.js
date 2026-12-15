@@ -4,7 +4,7 @@
 // rebalancing): +3% vs KOIN means it ended 3% ahead of keeping the KOIN.
 // Each price is the middle of the 12 hourly prices before that moment (steadyAt), so one odd trade can't swing it.
 // Prices come from the KoinDX KOIN/<token> pool histories that the existing 30-minute "Market history" job already
-// writes to the stats branch (scripts/market-history.mjs): no extra job runs, no paid service, no wallet needed.
+// uploads to data.afewpools.com/stats/ (scripts/market-history.mjs): no extra job runs, no paid service, no wallet needed.
 // vUSDT is priced from the KOIN/vUSDC pool (vUSDT and vUSDC count 1:1, Carl 2026-12-03), because the KoinDX
 // KOIN/vUSDT pool was drained to about $78 on 2026-12-03 and a few dollars move it.
 // A Basket holding any token without a history here (or a history more than 3 days stale) shows nothing: never a

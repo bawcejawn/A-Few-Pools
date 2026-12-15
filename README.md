@@ -2,11 +2,11 @@
 
 Liquidity pools, a swap aggregator and a trading bot for the Koinos blockchain.
 
-Live site: https://afewpools.com (static, served by GitHub Pages; no backend, no server-side keys).
+Live site: https://afewpools.com (static, served by Cloudflare Pages and deployed by Carl from `main`; no backend, no server-side keys).
 
 ## Where things are
 
-The top of the repo looks busy because the website is served straight from it: every page at the top is a live afewpools.com address, so those files stay where they are. Everything else lives in a folder.
+The top of the repo looks busy because the website is deployed straight from it: every page at the top is a live afewpools.com address, so those files stay where they are. Everything else lives in a folder.
 
 **Website pages (each one is a live address, e.g. afewpools.com/vhp.html; do not move or rename):**
 
@@ -39,7 +39,7 @@ The top of the repo looks busy because the website is served straight from it: e
 | `embed.html` | The swap box itself, shown inside partner sites. Never connects a wallet; its button opens the swap here in a new tab. Code: `js/embed.js` |
 | `liquidity.html` | Liquidity links for other sites and the Koinos Tools picture book: `?pool=BUN/FLOUR&action=add&amount=5` forwards to the home page with that pool picked (`#liquidity`). Code: `js/to-liquidity.js`, `js/deep-links.js`. Link formats: `docs/book-links.md` |
 
-**Website support files (GitHub Pages and browsers look for them at the top):** `CNAME` (the afewpools.com domain), `.nojekyll`, `robots.txt`, `sitemap.xml`, `sw.js` (offline/app support), `manifest.webmanifest` (phone app install), `.well-known/` (`security.txt`).
+**Website support files (the host and browsers look for them at the top):** `CNAME` (the afewpools.com domain, left from GitHub Pages), `.nojekyll`, `robots.txt`, `sitemap.xml`, `sw.js` (offline/app support), `manifest.webmanifest` (phone app install), `.well-known/` (`security.txt`).
 
 **Folders:**
 
@@ -55,16 +55,19 @@ The top of the repo looks busy because the website is served straight from it: e
 | `contracts/offers/` | Offer board contract for the Escrow and Cross-chain swap pages: listings (1 vUSDT each, up to 30 days, at most 10 open per wallet) and free reply messages. No owner, no upgrades, never holds tokens. Not uploaded yet; see `docs/p2p-swaps.md` |
 | `kt/` | Code copied from Koinos Tools (MIT, `kt/LICENSE`) for the Escrow and Cross-chain swap pages; each file says where it came from and what A Few Pools changed |
 | `contracts/evil-token/`, `contracts/freeze-token/` | Test-only tokens that misbehave on purpose (attack and frozen-token tests on the local chain). Never uploaded to mainnet |
-| `scripts/` + `.github/workflows/` | Scheduled jobs that publish public data (pool stats, holders, market history, bot status) to data branches, plus `scripts/check.mjs` (`npm run check`) |
+| `scripts/` | Data jobs (pool stats, holders, market history) that Carl's PC jobs runner runs and uploads to Cloudflare R2, plus `scripts/check.mjs` (`npm run check`) and the merge gate `scripts/pr-check.mjs` |
 | `tests/`, `integration/` | Website tests, Ethereum calldata tests, and the local-chain contract tests |
-| `docs/` | Contract notes (`baskets-contract.md`, `votes-contract.md`), the liquidity plan, listing drafts and the old notes archive. `docs/optional/` holds a Dependabot config that is off by default |
-| `.claude/` | Claude Code settings, slash commands and the reviewer agent |
+| `docs/` | Contract notes (`baskets-contract.md`, `votes-contract.md`), the liquidity plan, listing drafts and the old notes archive. `docs/optional/` holds a Dependabot config that is off by default. `docs/ai/` is the AI working kit: prompts, the done-checklist, decisions and the architecture diagram |
+| `.claude/` | Claude Code settings, slash commands, the reviewer agent and the protect-files hook (refuses edits to key and secret files) |
+| `.cursor/` | Cursor rules (project, security, workflow); they point to `AGENTS.md` |
+| `.github/` | Pull request template only. There are no GitHub Actions workflows on purpose |
 
 **Project notes at the top (Claude reads these by name at the start of every session, so they stay at the top):**
 
 | File | What it is |
 |---|---|
 | `CLAUDE.md` | The rules Claude follows in this repo |
+| `AGENTS.md` | The short rule list every AI tool shares (Cursor, Grok). `CLAUDE.md` wins if they disagree |
 | `STATUS.md` | Handoff note: where the work stands right now |
 | `TASKS.md` | The to-do list |
 | `PROGRESS.md` | One line per finished task |
@@ -95,7 +98,7 @@ A test (`tests/site/repo-layout.test.js`) fails if a new file or folder appears 
 
 ## Tests
 
-The code moved from GitHub to GitLab on 2026-12-11 (gitlab.com/bawcejawn-group/a-few-pools). GitLab runs only a light gate on merge requests, `.gitlab-ci.yml` (site and bot tests, contract fingerprints, the kt/ sync check; never on a schedule), because the free plan has 400 CI minutes a month. Every suite below is run in full on a test machine before each push. The old GitHub workflow, `.github/workflows/ci.yml`, lists them:
+The code lives on GitHub (it was on GitLab from 2026-12-11 to 2026-12-12; that copy is retired). No code host runs anything: GitHub Actions are off and there is no CI file. The merge gate is `node scripts/pr-check.mjs --pr <n>`, run from a clean, up-to-date `main` (see CLAUDE.md, "Commands"). It runs the suites below:
 
 | Job | Command | What it checks |
 |---|---|---|

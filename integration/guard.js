@@ -110,6 +110,35 @@ async function main() {
   check('with the guard, the bot lost no KOIN', b.lostKoin === 0n, { lost: Number(b.lostKoin) / 1e8 });
   check('with the guard, only the approved 10 tUSDT left the bot', b.usdtSpent === 10n * E8, { spent: Number(b.usdtSpent) / 1e8 });
 
+  // ---- B2: a GROUP of loops in one transaction (W2, 2026-12-15), built the way the bot builds it with the Guard on:
+  // a start token that is not KOIN gets an exact-amount approve (bot.spendOp), each loop runs its own approve then
+  // swap, and the scam token tries all three thefts during EVERY swap, while later loops' approvals are still to come
+  {
+    const chain = makeChain([D.rpc]);
+    await send(evilKey, [[evilC.functions.set_target, { victim: bot.address, thief: thief.address, koin: KOIN, other: USDT, pool: POOL, pool_token: USDT }],
+      [evilC.functions.set_pool_swap_entry, { value: String(swapEntry) }]]);
+    await send(owner, [[tokenC(USDT, owner).functions.transfer, { from: owner.address, to: bot.address, value: (30n * E8).toString() }]]);
+    const before = { koin: await bal(KOIN, bot.address), usdt: await bal(USDT, bot.address), tk: await bal(KOIN, thief.address), tu: await bal(USDT, thief.address) };
+    const tried0 = (await evilC.functions.get_attempts()).result || {};
+    const amt = 5n * E8;
+    const ops = [];
+    for (let i = 0; i < 3; i++) {
+      const q = big((await pool(bot).functions.get_quote({ token_in: USDT, token_out: EVIL, amount_in: amt.toString() })).result?.value);
+      // each later swap gets a worse price (the pool moved): a low minimum so all three go through
+      ops.push(await chain.approveOp(USDT, bot.address, amt, POOL), await chain.ownSwapOp(POOL, bot.address, USDT, EVIL, amt, q / 2n));
+    }
+    let err = null;
+    try { await send(bot, ops); } catch (e) { err = String(e.message || e).slice(0, 200); }
+    const att = (await evilC.functions.get_attempts()).result || {};
+    const after = { koin: await bal(KOIN, bot.address), usdt: await bal(USDT, bot.address), tk: await bal(KOIN, thief.address), tu: await bal(USDT, thief.address) };
+    check('group of 3 loops with the guard: the transaction itself works', !err, { err });
+    check('group: the scam token tried to steal during the group', big(att.tried) - big(tried0.tried) >= 3n, { tried: String(big(att.tried) - big(tried0.tried)) });
+    check('group: every theft attempt failed', big(att.succeeded) - big(tried0.succeeded) === 0n, { succeeded: String(big(att.succeeded) - big(tried0.succeeded)) });
+    check('group: the thief got nothing', after.tk === before.tk && after.tu === before.tu);
+    check('group: the bot lost no KOIN', before.koin === after.koin);
+    check('group: exactly the three approved amounts left the bot (no approval left over)', before.usdt - after.usdt === 3n * amt, { spent: Number(before.usdt - after.usdt) / 1e8 });
+  }
+
   // the bot's own plain transfers (like sending VHP to the producer) still work
   const k0 = await bal(KOIN, thief.address);
   await send(bot, [[tokenC(KOIN, bot).functions.transfer, { from: bot.address, to: thief.address, value: E8.toString() }]]);
