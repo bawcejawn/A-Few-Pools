@@ -422,7 +422,8 @@ class Bot {
     try { fs.writeFileSync(file + '.tmp', JSON.stringify(this.pins, null, 1)); fs.renameSync(file + '.tmp', file); }
     catch (e) { this.logEvery('pins-save', 3600e3, `code pins could not be saved (${String(e && e.message || e).slice(0, 120)})`); }
   }
-  trialLoops() { const n = Number(this.cfg.loops.trialLoops ?? 5); return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 5; }
+  // OFF by default (Carl 2026-12-15 chose full size from the first loop); loops.trialLoops > 0 turns trials on
+  trialLoops() { const n = Number(this.cfg.loops.trialLoops ?? 0); return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0; }
   pinTokens(ids) { return [...new Set(ids)].filter(t => t && !SYSTEM_TOKENS.has(t)); }
   // is this token on trial (new: loops through it stay small)? A token without a pin is judged as it would be pinned now.
   // A trial ends after loops.trialLoops landed transactions AND loops.trialHours (24) since it was pinned
