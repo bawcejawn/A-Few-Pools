@@ -273,9 +273,76 @@ class Bot {
     return false;
   }
   // every transaction the bot signs goes through here, so a pause stops all of them (checked again at send time)
-  async sign(ops, rcLimit) {
+  // W9a (TASKS.md): when the node does not answer a send in time, the transaction may still have gone into a block.
+  // Look it up by its id for a few blocks: in a block = it went through (booked as usual, once); reverted = refused
+  // as usual; not found yet = the error goes up as before and the id is watched for 10 more minutes (settlePending), so
+  // a late landing is still booked, by onLate (the caller's own booking) or as a 'late-landed' ledger row.
+  async sign(ops, rcLimit, onLate) {
     if (await this.isPaused()) throw new Error('paused: nothing was signed');
-    return rcLimit === undefined ? this.chain.send(this.signer, ops) : this.chain.send(this.signer, ops, rcLimit);
+    // A transaction's id is a hash of its contents (no time in it): the same loop re-sent next block with the same nonce
+    // can have the id of an earlier send that timed out. Once one send with that id went through, the watch for it ends,
+    // so it is booked once, never again by the late check.
+    const done = tx => { if (this.unsettled && tx && tx.id) this.unsettled.delete(tx.id); return tx; };
+    try { return done(await (rcLimit === undefined ? this.chain.send(this.signer, ops) : this.chain.send(this.signer, ops, rcLimit))); }
+    catch (e) {
+      if (!e || !e.maybeSent || !e.txId) throw e;
+      // looked up for about a block or three, never longer than settleBudgetMs (the node that just timed out may be hung)
+      const got = await this.settleSent(e.txId, TRANSPORT.test(String(e.message)) ? (this.cfg.settleTries ?? 4) : 1, this.settleBudgetMs ?? 10e3);
+      if (got && got.state === 'ok') {
+        this.log(`the node was slow to answer, but transaction ${e.txId} went through: booked once`);
+        this.record({ kind: 'send-late-ok', tx: e.txId });
+        return done({ id: e.txId, receipt: got.receipt, late: true });
+      }
+      if (got && got.state === 'reverted') { this.record({ kind: 'send-late-reverted', tx: e.txId }); throw new Error('transaction reverted (min-return not met); nothing traded'); }
+      (this.unsettled = this.unsettled || new Map()).set(e.txId, { at: Date.now(), onLate });
+      this.record({ kind: 'send-unknown', tx: e.txId });
+      throw e;
+    }
+  }
+  // one transaction's fate, read from the bot's own node: { state: 'ok', receipt } | { state: 'reverted' } | null (not
+  // in a block yet, or the node could not say). Tries `tries` times, one block apart.
+  // budgetMs caps the whole lookup (a hung node answers nothing; the next block's check tries again)
+  async settleSent(id, tries = 1, budgetMs = 5e3) {
+    let timer;
+    const out = new Promise(r => { timer = setTimeout(() => r(null), budgetMs); if (timer.unref) timer.unref(); });
+    const look = (async () => {
+      for (let i = 0; i < tries; i++) {
+        if (i) await new Promise(r => setTimeout(r, this.settleWaitMs ?? 3000));
+        let r = null;
+        try { r = typeof this.chain.confirmedTx === 'function' ? await this.chain.confirmedTx(id, { final: false }) : null; } catch (e) { r = null; }
+        if (r && r.state === 'ok') {
+          const rc = (r.trx && r.trx.receipt) || {};
+          return rc.reverted ? { state: 'reverted' } : { state: 'ok', receipt: rc };
+        }
+      }
+      return null;
+    })();
+    try { return await Promise.race([look, out]); } finally { clearTimeout(timer); }
+  }
+  // every block: sends that timed out and were not found yet. Found = booked now (once); still missing after
+  // 10 minutes = it never went in (logged and dropped, nothing to book).
+  async settlePending() {
+    if (!this.unsettled || !this.unsettled.size) return;
+    // at most 3 a pass, one shared time budget: a hung node never stalls the block check for long
+    const until = Date.now() + (this.settleBudgetMs ?? 10e3);
+    for (const [id, u] of [...this.unsettled].slice(0, 3)) {
+      const left = until - Date.now();
+      if (left <= 0) break;
+      const got = await this.settleSent(id, 1, left);
+      if (got && got.state === 'ok') {
+        this.unsettled.delete(id);
+        this.log(`transaction ${id} (its send timed out) went through after all: booked once`);
+        if (u.onLate) { try { await u.onLate({ id, receipt: got.receipt, late: true }); } catch (e) { this.log('booking a late transaction failed: ' + (e && e.message ? e.message : e)); } }
+        else this.record({ kind: 'late-landed', tx: id });
+      } else if (got && got.state === 'reverted') {
+        this.unsettled.delete(id);
+        this.record({ kind: 'send-late-reverted', tx: id });
+      } else if (Date.now() - u.at > (this.cfg.settleForgetMs ?? 600e3)) {
+        this.unsettled.delete(id);
+        this.log(`transaction ${id} (its send timed out) never went into a block: nothing was traded`);
+        this.record({ kind: 'send-lost', tx: id });
+      } else { this.unsettled.delete(id); this.unsettled.set(id, u); } // still missing: to the back, so every id gets its turn
+    }
   }
 
   stopped() {
@@ -959,7 +1026,9 @@ class Bot {
       }
       let tx;
       // several loops: each keeps its own mana ceiling (LOOP_TX_MANA_KOIN), so the ceiling is that many times one loop's
-      try { tx = await (group.length > 1 ? this.sign(ops, fromK(LOOP_TX_MANA_KOIN) * BigInt(group.length)) : this.sign(ops)); }
+      // a send that timed out but lands later is booked then (settlePending), with the same rows as below
+      const onLate = async late => { Bot.markSent(group, late); for (const g of group) await this.loopBook(g, round); };
+      try { tx = await (group.length > 1 ? this.sign(ops, fromK(LOOP_TX_MANA_KOIN) * BigInt(group.length), onLate) : this.sign(ops, undefined, onLate)); }
       catch (e) {
         const msg = String(e && e.message ? e.message : e);
         if (TRANSPORT.test(msg)) throw e;
@@ -1002,15 +1071,21 @@ class Bot {
         return;
       }
       if (group.length > 1) this.batchRefusals = 0;
-      group.forEach((g, i) => {
-        g.info.tx = tx.id;
-        if (group.length > 1) g.info.batch = group.length;
-        // the mana is for the whole transaction: count it once (on the first loop), so totals stay right
-        if (i === 0 && tx.receipt && tx.receipt.rc_used) g.info.manaUsed = toK(BigInt(tx.receipt.rc_used));
-      });
+      Bot.markSent(group, tx);
     }
     for (const g of group) await this.loopBook(g, round);
     if (round + 1 < (c.maxRounds ?? 10)) return this.loopCheck(round + 1);
+  }
+
+  // the transaction id on each loop of a sent group (and its size), and its mana once
+  static markSent(group, tx) {
+    group.forEach((g, i) => {
+      g.info.tx = tx.id;
+      if (tx.late) g.info.late = true;
+      if (group.length > 1) g.info.batch = group.length;
+      // the mana is for the whole transaction: count it once (on the first loop), so totals stay right
+      if (i === 0 && tx.receipt && tx.receipt.rc_used) g.info.manaUsed = toK(BigInt(tx.receipt.rc_used));
+    });
   }
 
   // book one loop that went through (live) or move the shadow pools (paper): stats, log line, record
@@ -1110,10 +1185,13 @@ class Bot {
     if (this.busy) return;
     this.busy = true;
     try {
-      if (await this.isPaused()) return;
+      // paused: nothing is signed, but sends that timed out before the pause are still looked up (read-only)
+      if (await this.isPaused()) { try { await this.settlePending(); } catch (e) {} return; }
       const h = await this.chain.head();
       if (h.height === this.lastHeight) return;
       this.lastHeight = h.height;
+      // sends that timed out earlier: book any that went into a block since (W9a)
+      try { await this.settlePending(); } catch (e) { this.logEvery('settle', 300e3, 'checking a timed-out send will retry: ' + (e && e.message ? e.message : e)); }
       // any VHP in the bot goes to the producer (also retries a send that failed earlier)
       try { await this.sweepVhp(); } catch (e) { this.logEvery('sweep', 120e3, 'VHP send to producer will retry: ' + e.message); }
       // VHP buy and loops compete for the same KOIN. Loops give their KOIN back (and can run again), a buy turns it
@@ -2067,12 +2145,22 @@ class Bot {
       const minShares = (sa < sb ? sa : sb) * 995n / 1000n;
       if (minShares <= 0n) continue;
       let tx;
+      // only once the chain accepted it: lower what is left to reinvest (a refused deposit keeps it all). Also run for
+      // a send that timed out and went into a block later (W9a), so the same KOIN is never reinvested twice
+      const book = t => {
+        for (const [tk, v] of [[p.tokenA, a], [p.tokenB, b]]) {
+          if (tk === ADDR.KOIN) this.earned = this.earned - v;
+          else this.setClaimed(tk, this.claimedOf(tk) - v);
+        }
+        this.record({ kind: 'compound', tokenA: p.tokenA, tokenB: p.tokenB, a: toK(a), b: toK(b), sharesTo, tx: t.id, ...(t.late ? { late: true } : {}) });
+        this.log(`REINVESTED fees into ${p.tokenA.slice(0, 6)}/${p.tokenB.slice(0, 6)} (shares to ${(sharesTo || 'the bot').slice(0, 8)}…)`, { tx: t.id });
+      };
       try {
         tx = await this.sign([
           await this.spendOp(p.tokenA, op.contract, op.contract, a),
           await this.spendOp(p.tokenB, op.contract, op.contract, b),
           await this.chain.addLiquidityOp(op.contract, this.address, p.tokenA, p.tokenB, a, b, minShares, sharesTo),
-        ], BIG_TX_MANA);
+        ], BIG_TX_MANA, book);
       } catch (e) {
         // our pool contract was paused a moment ago: the fees wait for the unpause, nothing is parked
         if (POOL_PAUSED.test(String(e && e.message ? e.message : e))) { this.noteOwnPaused(true); return; }
@@ -2080,13 +2168,7 @@ class Bot {
         if (minKoin > 0n) { this._reinvestParked = this._reinvestParked || {}; this._reinvestParked[pk] = Date.now() + 6 * 3600e3; }
         throw e;
       }
-      // only now that the chain accepted it: lower what is left to reinvest (a refused deposit keeps it all)
-      for (const [t, v] of [[p.tokenA, a], [p.tokenB, b]]) {
-        if (t === ADDR.KOIN) this.earned = this.earned - v;
-        else this.setClaimed(t, this.claimedOf(t) - v);
-      }
-      this.record({ kind: 'compound', tokenA: p.tokenA, tokenB: p.tokenB, a: toK(a), b: toK(b), sharesTo, tx: tx.id });
-      this.log(`REINVESTED fees into ${p.tokenA.slice(0, 6)}/${p.tokenB.slice(0, 6)} (shares to ${(sharesTo || 'the bot').slice(0, 8)}…)`, { tx: tx.id });
+      book(tx);
     }
   }
 

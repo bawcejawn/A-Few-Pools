@@ -75,13 +75,15 @@ function resilient(provider, tries = 4) {
   const raw = provider.call.bind(provider);
   provider.onError = () => true; // let us decide
   provider.call = async (method, params) => {
-    let last;
+    let last, retried = false;
     for (let i = 0; i < Math.max(tries, provider.rpcNodes.length + 1); i++) {
       const node = provider.currentNodeId;
       try { return await raw(method, params); } catch (e) {
         last = e;
-        // a real chain error (e.g. not enough mana): the node was fine, stay on it
-        if (!TRANSPORT.test(String(e && e.message || e))) { provider.currentNodeId = node; throw e; }
+        // a real chain error (e.g. not enough mana): the node was fine, stay on it. W9a: after a transaction send that
+        // failed on a node's hiccup, the next node's "nonce" answer may mean the first node took it after all: say so
+        if (!TRANSPORT.test(String(e && e.message || e))) { provider.currentNodeId = node; if (retried && e && typeof e === 'object') e.retriedSubmit = true; throw e; }
+        if (method === 'chain.submit_transaction') retried = true;
         if (e && e.nodeTimeout) {
           provider.currentNodeId = (node + 1) % provider.rpcNodes.length; // the hung node never got to koilib's own catch
           if (method === 'chain.submit_transaction') throw new Error(e.message + ' (not sent again: it may still go through; check the transaction before retrying)');
@@ -223,7 +225,9 @@ function makeChain(rpcUrls, verifyUrls = []) {
     // fee wait or be skipped, never booked.
     // { state: 'ok', trx } | { state: 'missing' } (no such transaction) | { state: 'later' } (not final yet, or no
     // receipt). A failed read (node down) throws: the caller tries again later.
-    async confirmedTx(id) {
+    // { final: false } (W9a, a send that timed out): a transaction in a block on the main chain counts at once, without
+    // waiting for the block to become final; the receipt then says whether it went through or reverted.
+    async confirmedTx(id, { final = true } = {}) {
       const own = this._own || (this._own = resilient(new Provider([rpcUrls[0]]), 3)); // retries YOUR node only
       let blocks = null, ownHasIt = false;
       if (!(this._noTxStoreUntil > Date.now())) {
@@ -261,7 +265,7 @@ function makeChain(rpcUrls, verifyUrls = []) {
         if (!trx) continue; // your node's copy of this block doesn't hold it (a wrong hint)
         seen = true;
         if (!rc) continue;
-        if (!headId || BigInt(it.block_height || 0) > lib) return { state: 'later' };
+        if (!headId || (final && BigInt(it.block_height || 0) > lib)) return { state: 'later' };
         const main = await own.call('block_store.get_blocks_by_height', { head_block_id: headId, ancestor_start_height: String(it.block_height), num_blocks: 1, return_block: false, return_receipt: false });
         const m = main && main.block_items && main.block_items[0];
         if (!m || m.block_id !== it.block_id) continue; // a block of a fork that lost
@@ -489,7 +493,16 @@ function makeChain(rpcUrls, verifyUrls = []) {
       const rcLimit = (half < maxManaRaw ? half : maxManaRaw).toString();
       const tx = await Transaction.prepareTransaction({ header: { rc_limit: rcLimit, payer: owner }, operations: ops.filter(Boolean) }, provider, owner);
       const signed = await signer.signTransaction(tx);
-      const { receipt } = await provider.sendTransaction(signed, true);
+      let receipt;
+      try { ({ receipt } = await provider.sendTransaction(signed, true)); }
+      catch (e) {
+        // W9a: the node did not answer in time (or the line dropped), but the transaction may already be in a block.
+        // Say which transaction it was, so the bot can look it up and book it once instead of losing it.
+        const msg = String(e && e.message ? e.message : e);
+        // also a refusal from a second node after the first had a hiccup (it may be "nonce": the first took it)
+        if (TRANSPORT.test(msg) || (e && e.retriedSubmit)) throw Object.assign(new Error(msg), { txId: signed.id, maybeSent: true });
+        throw e;
+      }
       if (receipt && receipt.reverted) throw new Error('transaction reverted (min-return not met); nothing traded');
       try { await provider.wait(signed.id, 'byBlock', 60000); } catch (e) { /* landed but not yet confirmed */ }
       return { id: signed.id, receipt };
