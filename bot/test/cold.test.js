@@ -138,6 +138,15 @@ test('the screen comes from the signed bytes: lying words can not hide a fee red
   assert.doesNotMatch(shown, /Pause swaps/);
   assert.match(shown, /Auto-claim of owner fees/);
   assert.match(shown, new RegExp(ATTACKER + '  <-- NOT a wallet this kit knows'));
+  await assert.rejects(cold.sign(await mk('claim_owner_fees', { token_a: cold.TOKENS.KOIN, token_b: cold.TOKENS.UP, to: OWNER, hold_token: cold.TOKENS.KOIN }), key.getPrivateKey('wif'), yes), /would not show/);
+  await assert.rejects(cold.sign(await mk('set_limits', { outflow_bps: 2500, price_bps: 1500, window_s: '3600', set_at_s: '5' }), key.getPrivateKey('wif'), yes), /would not show/);
+  const two = await mk('set_paused', { value: true });
+  two.transaction.operations.push(two.transaction.operations[0]);
+  await assert.rejects(cold.sign(two, key.getPrivateKey('wif'), yes));
+  const extra = await mk('set_paused', { value: true });
+  extra.transaction.signatures = [];
+  extra.transaction.surprise = 1;
+  await assert.rejects(cold.sign(extra, key.getPrivateKey('wif'), yes), /Unexpected field|Refused/);
   await assert.rejects(cold.sign(await mk('remove_liquidity', { from: OWNER, token_a: cold.TOKENS.KOIN, token_b: cold.TOKENS.UP, shares: '1', min_a: '0', min_b: '0' }), key.getPrivateKey('wif'), yes), /not an owner action this kit signs/);
 });
 
@@ -151,4 +160,9 @@ test('every action prepare offers is one sign accepts', async () => {
     assert.ok(cold.SIGNABLE[`${c} ${entry}`], `${k} -> ${c} ${entry} has no sign screen`);
   }
   assert.ok(cold.SIGNABLE['baskets set_settings']);
+});
+
+test('examples never put a todo file on a key stick', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'cold', 'cold.js'), 'utf8') + fs.readFileSync(path.join(__dirname, '..', 'cold', 'README.md'), 'utf8');
+  assert.doesNotMatch(src, /--out E:|send E:|sign E:\\+todo/);
 });

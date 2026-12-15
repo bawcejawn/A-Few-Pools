@@ -73,5 +73,8 @@ After the pool handover, the contract switches auto-claim off. To turn it back o
 - anything that is not exactly one plain contract call;
 - anything paid by another wallet, or with a payee;
 - a mana limit that is not a whole number, or is over 20 KOIN;
-- a file that was changed after it was prepared;
+- a file whose parts do not match each other (but anyone can make a consistent file: always read the screen);
+- any setting the screen would not show;
 - signing while it can still see a network address, unless you confirm the network is off.
+
+The passphrase is not shown while you type it.

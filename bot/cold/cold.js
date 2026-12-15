@@ -2,13 +2,13 @@
 // only ever used on a "signing PC" whose network is OFF while the key stick is plugged in.
 //
 //   On the signing PC, network off:   node cold\cold.js keygen E:\ F:\        (once: encrypted key on E:, address on plain F:)
-//   On the normal PC:                 node cold\cold.js prepare pool pause --owner <cold address> --out E:\todo.json
-//   On the signing PC, network off:   node cold\cold.js sign E:\todo.json E:\cold-owner.key
-//   On the normal PC:                 node cold\cold.js send E:\todo.signed.json
+//   On the normal PC:                 node cold\cold.js prepare pool pause --owner <cold address> --out F:\todo.json
+//   On the signing PC, network off:   node cold\cold.js sign F:\todo.json E:\cold-owner.key
+//   On the normal PC:                 node cold\cold.js send F:\todo.signed.json
 //
 // prepare reads the chain (nonce, mana, chain id) and writes an UNSIGNED transaction plus a plain-words summary.
-// sign never touches the network: it rebuilds the transaction id from the file itself (so an edited file is
-// refused), shows what each operation does, asks for YES, and writes the signed copy. send checks the signature
+// sign never touches the network: it rebuilds the transaction id from the file itself (an inconsistent file is
+// refused), and builds the screen from the decoded operation bytes, so READING THE SCREEN is the real check; asks for YES, and writes the signed copy. send checks the signature
 // belongs to the cold owner and broadcasts it. Only our own contracts and mainnet are accepted.
 //
 // The key file is read only by `sign` and written only by `keygen`; no command prints it.
@@ -118,10 +118,22 @@ const SIGNABLE = {
   'votes announce_upgrade': () => 'Announce a Votes code upgrade (public)',
   'votes cancel_upgrade': () => 'Cancel the announced Votes upgrade',
 };
+// Fields each sign screen shows. Any other decoded field must be empty, so nothing can hide behind the screen
+// (e.g. claim_owner_fees.hold_token, set_limits.set_at_s).
+const SHOWN = {
+  'pool propose_owner': ['owner'], 'pool set_paused': ['value'], 'pool set_token_paused': ['token', 'value'],
+  'pool set_guardian': ['value'], 'pool set_limits': ['outflow_bps', 'price_bps', 'window_s'],
+  'pool set_fee_settings': ['collector', 'fee_to'], 'pool claim_owner_fees': ['token_a', 'token_b', 'to'],
+  'baskets propose_owner': ['value'], 'baskets set_settings': ['fee_to', 'price_per_week', 'max_active', 'request_fee'],
+  'votes propose_owner': ['value'],
+};
+const isEmpty = v => v === undefined || v === null || v === false || v === '' || v === 0 || v === '0' || (Array.isArray(v) && !v.length) || (typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).length);
 /** Plain-words lines for a decoded call; every address gets its own line, unknown ones a warning. */
 function describe(cname, d, signer) {
   const f = SIGNABLE[`${cname} ${d.name}`];
   if (!f) throw new Error(`${cname}.${d.name} is not an owner action this kit signs. Refused.`);
+  const shown = SHOWN[`${cname} ${d.name}`] || [];
+  for (const [k, v] of Object.entries(d.args || {})) if (!shown.includes(k) && !isEmpty(v)) throw new Error(`The file sets "${k}", which this screen would not show. Refused.`);
   const out = f(d.args || {});
   if (typeof out === 'string') return [out];
   const lines = [];
@@ -252,6 +264,12 @@ function keygen(keyDir, addrDir, pass) {
 }
 
 const prompt = q => new Promise(res => { const rl = readline.createInterface({ input: process.stdin, output: process.stdout }); rl.question(q, a => { rl.close(); res(a); }); });
+// Same, but what you type is not shown (for the passphrase).
+const secret = q => new Promise(res => {
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: true });
+  rl._writeToOutput = str => { if (str.includes(q)) rl.output.write(q); };
+  rl.question(q, a => { rl.output.write('\n'); rl.close(); res(a); });
+});
 const ask = async lines => { console.log('\n' + lines.join('\n') + '\n'); return (await prompt('Sign this? Type YES to sign: ')).trim() === 'YES'; };
 // keygen and sign: the network must be off. Adapters that still have an address are listed (a virtual adapter
 // such as "vEthernet" or "VirtualBox" may show even with Wi-Fi off); going on needs a typed confirmation.
@@ -270,14 +288,14 @@ async function main(argv) {
   if (cmd === 'keygen') {
     const [dir, addrDir] = rest;
     if (!dir || !fs.existsSync(dir) || !addrDir || !fs.existsSync(addrDir)) throw new Error('Give the key stick and a different (plain) stick, for example: node cold\\cold.js keygen E:\\ F:\\');
-    const p1 = await prompt('Choose a passphrase (10+ characters; write it on paper, keep the paper apart from the sticks): ');
-    const p2 = await prompt('Type it again: ');
+    const p1 = await secret('Choose a passphrase (10+ characters; write it on paper, keep the paper apart from the sticks): ');
+    const p2 = await secret('Type it again: ');
     if (p1 !== p2) throw new Error('The two passphrases differ. Nothing made.');
     const a = keygen(dir, addrDir, p1);
     console.log(`Cold owner wallet made: ${a}\nThe encrypted key is on the key stick as cold-owner.key. The address is on the plain stick in cold-owner-address.txt.\nCopy cold-owner.key to your second key stick now and keep it in another place. Never plug a key stick into your normal PC.`);
   } else if (cmd === 'prepare') {
     const owner = flag('--owner'), out = flag('--out');
-    if (!out) throw new Error('Say where to save it: --out E:\\todo.json');
+    if (!out) throw new Error('Say where to save it: --out F:\\todo.json (F: = the plain stick, never a key stick)');
     const [cname, action, ...args] = rest;
     const provider = new Provider(RPC);
     const file = await prepare(cname, action, args, { owner, provider });
@@ -286,7 +304,7 @@ async function main(argv) {
   } else if (cmd === 'sign') {
     const [f, keyFile] = rest;
     const file = JSON.parse(fs.readFileSync(f, 'utf8'));
-    const wif = decryptKey(fs.readFileSync(keyFile, 'utf8').trim(), await prompt('Passphrase: '));
+    const wif = decryptKey(fs.readFileSync(keyFile, 'utf8').trim(), await secret('Passphrase (not shown as you type): '));
     const signed = await sign(file, wif, ask);
     const out = outName(f, 'signed');
     fs.writeFileSync(out, JSON.stringify(signed, null, 2));
@@ -296,7 +314,7 @@ async function main(argv) {
     const tx = await checkSigned(file);
     const provider = new Provider(RPC);
     const { transaction } = await provider.sendTransaction(tx);
-    console.log(`Sent ${transaction.id}: ${(file.words || []).join('; ')}\nWaiting for the block...`);
+    console.log(`Sent ${transaction.id}.\nWaiting for the block...`);
     await transaction.wait('byBlock', 120000);
     console.log('Done. It is on the chain.');
   } else {
