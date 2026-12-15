@@ -228,3 +228,15 @@ test('trials are OFF by default (Carl 2026-12-15: full size from the first loop)
   t.code[DRUGS] = B; t.chain.lastHead = { height: 2 };
   assert.strictEqual(await t.bot.loopReady(loop(DRUGS), known, C), null, 'a code change still stops it');
 });
+
+test('the pin log line only mentions small trial loops when trials are on (off by default)', async () => {
+  const off = mk({ loops: { trialLoops: 0 } });
+  const lines = []; off.bot.log = m => lines.push(m);
+  assert.ok(await off.bot.loopReady(loop(DRUGS), known, C));
+  assert.ok(lines.some(l => /code pin: recorded/.test(l) && /checked again before every trade/.test(l)));
+  assert.ok(!lines.some(l => /stay small/.test(l)), 'no trial wording while trials are off');
+  const on = mk();
+  const l2 = []; on.bot.log = m => l2.push(m);
+  assert.ok(await on.bot.loopReady(loop(DRUGS), known, C));
+  assert.ok(l2.some(l => /stay small/.test(l)));
+});
