@@ -33,6 +33,7 @@ function setup({ koinGap = 1, drugsGap = 20, drugsBal = 1000n * E8, listed = [X,
     async balance(t) { return t === 'koin' || t === ADDR.KOIN ? 1000n * E8 : t === DRUGS ? drugsBal : 0n },
     async mana() { return 1000n * E8 },
     async approveOp(t, o, v) { return { kind: 'approve', t, v } },
+    async guardAllowanceOp(b, token, caller) { return { kind: 'guard', token, caller } },
     async swapOp(o, i, m, p) { return { kind: 'swap', amountIn: i, minOut: m, path: p } },
     async send(signer, ops) { sent.push(ops); return { id: '0xtx' + sent.length, receipt: {} } },
     async verify() { return { ok: true, sources: 1, bad: [] } },
@@ -60,6 +61,9 @@ test('a DRUGS loop worth far more goes ahead of a small KOIN loop', async () => 
     assert.ok(f.bestKoin && f.bestKoin.l.start === 'koin', 'the best KOIN loop is still known (for the VHP-buy choice)');
     await bot.loopTrade(f);
     assert.strictEqual(firstPath(chain)[0], DRUGS);
+    // W2: the KOIN loop (other pools) rides in the same transaction, after the DRUGS loop
+    const paths = chain.sent[0].filter(o => o.kind === 'swap').map(o => o.path[0]);
+    assert.deepStrictEqual(paths, [DRUGS, 'koin']);
   } finally { done(); }
 });
 
