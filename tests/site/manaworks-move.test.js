@@ -12,7 +12,7 @@ const vm = require('vm');
 const ROOT = path.join(__dirname, '..', '..');
 const src = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
 const M = require('../../js/to-manaworks.js');
-const BASE = 'https://bawcejawn.github.io/Koinos-Tools/';
+const BASE = 'https://koinos-tools.pages.dev/';
 const TOKEN = '12Y5vW6gk8GceH53YfRkRre2Rrcsgw7Naq';
 const WALLET = '1AWBxxL4wDKzvmbrsQYTPfvFPMymTcn1GR';
 
@@ -95,7 +95,7 @@ test('every stats file the site reads still has a job that writes it', () => {
 
 test('the bot page links straight to Wallet history, not the old Explorer', () => {
   for (const f of ['js/dashboard.js', 'bot.html']) assert.doesNotMatch(src(f), /explorer\.html|in Explorer|the Explorer/, f);
-  assert.match(src('js/dashboard.js'), /Koinos-Tools\/wallet-history\/\?address=' \+ encodeURIComponent\(botAddr\)/);
+  assert.match(src('js/dashboard.js'), /koinos-tools\.pages\.dev\/wallet-history\/\?address=' \+ encodeURIComponent\(botAddr\)/);
 });
 
 test('order books on Best route: a hostile market name from the chain stays text', async () => {
@@ -119,4 +119,9 @@ test('order books on Best route: a hostile market name from the chain stays text
 test('the roadmap no longer lists the move as planned (it is done)', () => {
   assert.doesNotMatch(src('index.html'), /data-item="koinos-tools-move"/);
   assert.match(src('index.html'), /<b>Moved to Koinos Tools:<\/b>/);
+});
+
+test('no page links to the old GitHub Pages address (it shows "Site not found" since 2026-12-10)', () => {
+  const files = fs.readdirSync(ROOT).filter(f => f.endsWith('.html')).concat(fs.readdirSync(path.join(ROOT, 'js')).filter(f => f.endsWith('.js')).map(f => 'js/' + f), ['sw.js', 'manifest.webmanifest']);
+  for (const f of files) assert.doesNotMatch(fs.readFileSync(path.join(ROOT, f), 'utf8'), /bawcejawn\.github\.io/, f);
 });

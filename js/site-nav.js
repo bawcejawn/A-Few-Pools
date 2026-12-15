@@ -23,7 +23,7 @@
     // Holders came back here (Carl 2026-12-09: "it was excellent"): verified tokens first, then any token by address
     ['holders.html', 'Holders', 'Who holds each token'],
     // KoinCity stakes, Explorer and This week moved there (Carl 2026-12-07); js/to-manaworks.js holds its address
-    ['https://bawcejawn.github.io/Koinos-Tools/', 'More Koinos tools', 'Wallet history, KoinCity stakes, this week on Koinos'],
+    ['https://koinos-tools.pages.dev/', 'More Koinos tools', 'Wallet history, KoinCity stakes, this week on Koinos'],
     ['terms.html', 'Terms', 'Terms of use and risks'],
   ];
   // the home page's views count as their own pages (see js/views.js)

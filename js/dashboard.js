@@ -29,7 +29,7 @@
   const botAddr = (window.POOLS_CONFIG || {}).feeTo;
   if (botAddr) {
     $('botAddr').textContent = botAddr;
-    $('viewAddr').href = 'https://bawcejawn.github.io/Koinos-Tools/wallet-history/?address=' + encodeURIComponent(botAddr); // Explorer moved to Koinos Tools
+    $('viewAddr').href = 'https://koinos-tools.pages.dev/wallet-history/?address=' + encodeURIComponent(botAddr); // Explorer moved to Koinos Tools
     try { const g = window.qrcode(0, 'M'); g.addData(botAddr); g.make(); $('botQr').innerHTML = g.createSvgTag({ cellSize: 4, margin: 2, scalable: true }); } catch (e) { $('botQr').hidden = true; }
     $('copyAddr').onclick = async () => {
       try { await navigator.clipboard.writeText(botAddr); $('copyMsg').textContent = 'Copied.'; }
@@ -209,7 +209,7 @@
         + `<span class="tAmt${d.startsWith('+') && !d.includes('-') ? ' pos' : ''}">${esc(d)}</span></div>`;
     }
     el.innerHTML = html;
-    $('tradesNote').innerHTML = `${top.length} most recent trades. Times are in your time zone. <a href="https://bawcejawn.github.io/Koinos-Tools/wallet-history/?address=${encodeURIComponent(T.BOT)}" target="_blank" rel="noopener">Every transaction, in Wallet history on Koinos Tools</a>.`;
+    $('tradesNote').innerHTML = `${top.length} most recent trades. Times are in your time zone. <a href="https://koinos-tools.pages.dev/wallet-history/?address=${encodeURIComponent(T.BOT)}" target="_blank" rel="noopener">Every transaction, in Wallet history on Koinos Tools</a>.`;
   }
   async function refresh() {
     await renderLive();

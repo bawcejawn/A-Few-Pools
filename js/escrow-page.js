@@ -136,7 +136,7 @@ function showWhere() {
       $('network').dispatchEvent(new Event('change'));
     });
     box.replaceChildren(el('strong', { text: 'Koinos mainnet: ' }), 'the escrow is not live on mainnet yet. Until it is, try every step for free on a test chain on your own computer (',
-      el('a', { href: 'https://bawcejawn.github.io/Koinos-Tools/local-chain/', rel: 'noopener', text: 'set one up' }), ', then paste the escrow address under Advanced). ', use);
+      el('a', { href: 'https://koinos-tools.pages.dev/local-chain/', rel: 'noopener', text: 'set one up' }), ', then paste the escrow address under Advanced). ', use);
     box.className = 'where unsure';
     return;
   }
