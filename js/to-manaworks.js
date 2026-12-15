@@ -4,7 +4,7 @@
 // addresses are carried; anything else in the link is dropped. If the tools site moves, change MANAWORKS only
 // (tests/site/manaworks-move.test.js checks every page and its no-script fallback use it).
 (function (root) {
-  const MANAWORKS = 'https://bawcejawn.github.io/Koinos-Tools/';
+  const MANAWORKS = 'https://koinos-tools.pages.dev/';
   const ADDR = /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/;
   // our old page -> [tool page there, { our link's name: its name there }]
   const MOVED = {
