@@ -110,7 +110,7 @@ td.what{text-align:left}
       <thead><tr><th>#</th><th style="text-align:left">Address</th><th style="text-align:left">What it is</th><th>Balance</th><th>Share of supply</th></tr></thead>
       <tbody id="rows"><tr><td colspan="5" class="mute">Loading…</td></tr></tbody>
     </table></div>
-    <p class="status" style="margin-top:10px">How this is made: Koinos has no "list every holder" call. KOIN's and VHP's complete lists come from KoinosScan's public index (their largest balances re-checked on the chain). For the other verified tokens and every token in an A Few Pools pool, every few hours a GitHub job reads each token contract's history,
+    <p class="status" style="margin-top:10px">How this is made: Koinos has no "list every holder" call. KOIN's and VHP's complete lists come from KoinosScan's public index (their largest balances re-checked on the chain). For the other verified tokens and every token in an A Few Pools pool, every few hours our data job reads each token contract's history,
       notes every account its transfers touched, and asks the chain for that account's balance. A new pool's tokens are added automatically.
       Liquidity pools and other contracts show up too, since they hold tokens: KoinDX pools are named from KoinDX's pair list, the A Few Pools contract lists the pools it holds, and the 100 largest holders of each token are checked on the chain, so any pool or contract among them is marked. The chart leaves pools and contracts out, so it shows the people who hold the token. A smart wallet is someone's own account, so it stays in.</p>
     <p class="status">Tokens on KoinDX's list and any other token: pick it above or paste its address. Your browser reads that token's history and balances straight from the chain (read-only, nothing is signed), a batch at a time, so a busy token can take a minute and may start as a partial list. A Few Pools has not checked these tokens.</p>
@@ -123,6 +123,6 @@ td.what{text-align:left}
 <script src="js/official-tokens.js?v=202612081951"></script>
 <script src="js/token-safety.js?v=202612052110"></script>
 <script src="js/holders-live.js?v=202612091544"></script>
-<script src="js/holders.js?v=202612091544"></script>
+<script src="js/holders.js?v=202612151518"></script>
 </body>
 </html>
