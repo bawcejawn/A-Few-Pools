@@ -29,6 +29,14 @@ const LIVE_POOL = '17JXKTCKbhAemkUnU7414frEXBj2X6DebR', LIVE_BASKETS = '175Wqv9S
 const LIVE_VOTES = '13MaPxYJYkmbjthL9X9JCmXfjS5Gi1yr24', LIVE_SHARELOCK = '14iGTHgHY9eoHBbwzABs64yuBw1aAAJD4U';
 const KNOWN_CODE = Object.freeze(['ad3776a10baeca82b244292daef4217fc09071e1faa920838f1d979c9ea223dc']);
 const CODE_RECHECK_MS = 30 * 60e3, CODE_SCAN_MAX = 120;
+// Code pins (Carl 2026-12-15: his biggest fear is a loop token that turns malicious). Every token a loop passes
+// through has its contract code fingerprint recorded the first time the bot trades it (data/code-pins.json) and read
+// again before every trade; a changed fingerprint stops trading through that token and sends an alert. Nothing in
+// our pools is paused. New tokens trade small at first: loops through a token on trial are capped at
+// loops.trialMaxKoin (KOIN value) until loops.trialLoops loops through it have landed.
+const TRIAL_FIRST = new Set(['1A7ix1dr77wUVD3XtCwbthbysT5LeB1CeG', '1DdERbxQte8XCwLQT8KVDyq1NJo5EGhpdg', '1HMmpaijocfMvTXDZ6hchQdqDfg2YoFdca']); // DRUGS, KOINDX, MK
+const PIN_BASELINE_MS = 24 * 3600e3; // tokens first traded in the first day of pins were already being traded: not on trial
+const PIN_BLOCK_MS = 10 * 60e3, PIN_UNREAD_MS = 60e3;
 // AB-068: with the Bot Guard OFF, a live loop may only pass through these tokens, and only while each runs exactly this
 // code (read on chain again right before signing). Any other token's code runs inside the bot's signed transaction,
 // and the bot's account has no authority contract: new code uploaded by that token's admin could move the bot's funds.
@@ -380,6 +388,156 @@ class Bot {
     if (SYSTEM_TOKENS.has(id)) return true;
     if (!Object.prototype.hasOwnProperty.call(GUARD_OFF_CODE, id) || !this.chain || typeof this.chain.codeHash !== 'function') return false;
     try { return (await this.chain.codeHash(id)) === GUARD_OFF_CODE[id]; } catch (e) { return false; }
+  }
+  pinsLoad() {
+    if (this.pins) return this.pins;
+    const file = path.join(this.dataDir, 'code-pins.json');
+    let raw = null;
+    try { raw = fs.readFileSync(file, 'utf8'); } catch (e) {
+      // only "no file yet" starts fresh. Anything else (the file is locked by a backup or virus scan...) must never
+      // write over the pins: no pins this pass (loops wait, nothing is saved) and the file is read again next pass
+      if (!e || e.code !== 'ENOENT') {
+        this.logEvery('pins-read', 600e3, `code pins: data/code-pins.json could not be read just now (${String(e && (e.code || e.message) || e)}); loops wait and it is read again`);
+        return null;
+      }
+    }
+    if (raw != null) {
+      try { const j = JSON.parse(raw); if (j && j.tokens && typeof j.tokens === 'object' && Number.isFinite(j.since)) this.pins = j; } catch (e) { /* below */ }
+      if (!this.pins) {
+        // a damaged pins file is kept (code-pins.json.bad) and every contract starts again as NEW: re-pinned at the code
+        // it runs now, and every token trades small until it has traded cleanly again (never silently trusted)
+        try { fs.renameSync(file, file + '.bad'); } catch (e) { /* keep going */ }
+        this.pins = { since: 0, tokens: {}, damagedAt: new Date().toISOString() };
+        this.log('code pins: data/code-pins.json could not be read (kept as code-pins.json.bad); every token is pinned again and trades small until it has traded cleanly');
+        if (this.live && this.notifier) this.notifier.send('alert', 'token-code', Bot.PUBLIC_NOTE_TITLE, Bot.publicNoteBody(), 24 * 3600e3, Bot.PUBLIC_NOTE_OPTS).catch(() => {});
+        this.pinsSave();
+      }
+    }
+    if (!this.pins) { this.pins = { since: Date.now(), tokens: {} }; this.pinsSave(); }
+    return this.pins;
+  }
+  // written to a temp file, then renamed over the old one: a crash mid-write never leaves a half file
+  pinsSave() {
+    const file = path.join(this.dataDir, 'code-pins.json');
+    try { fs.writeFileSync(file + '.tmp', JSON.stringify(this.pins, null, 1)); fs.renameSync(file + '.tmp', file); }
+    catch (e) { this.logEvery('pins-save', 3600e3, `code pins could not be saved (${String(e && e.message || e).slice(0, 120)})`); }
+  }
+  trialLoops() { const n = Number(this.cfg.loops.trialLoops ?? 5); return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 5; }
+  pinTokens(ids) { return [...new Set(ids)].filter(t => t && !SYSTEM_TOKENS.has(t)); }
+  // is this token on trial (new: loops through it stay small)? A token without a pin is judged as it would be pinned now.
+  // A trial ends after loops.trialLoops landed transactions AND loops.trialHours (24) since it was pinned
+  onTrial(id) {
+    const need = this.trialLoops();
+    if (!need) return false;
+    const pins = this.pinsLoad();
+    if (!pins) return true;
+    const pin = pins.tokens[id];
+    if (pin) {
+      if (pin.kind === 'contract' || !pin.trial) return false;
+      const hrs = Number(this.cfg.loops.trialHours ?? 24);
+      const age = Date.now() - Date.parse(pin.at);
+      return (pin.clean || 0) < need || !(age >= (Number.isFinite(hrs) && hrs >= 0 ? hrs : 24) * 3600e3);
+    }
+    return TRIAL_FIRST.has(id) || Date.now() - pins.since > PIN_BASELINE_MS;
+  }
+  // the biggest amount (in the start token) a loop may put in while one of its tokens is on trial; null = no cap
+  async trialCap(l) {
+    const ids = this.pinTokens([l.start, ...l.edges.map(e => e.to)]);
+    if (!ids.some(t => this.onTrial(t))) return null;
+    const k = fromK(this.cfg.loops.trialMaxKoin ?? 25);
+    if (l.start === 'koin') return k;
+    try {
+      const book = await this.prices();
+      const pk = book.get(ADDR.KOIN), pt = book.get(l.start);
+      return pk && pt ? BigInt(Math.floor(Number(k) * pk / pt)) : 0n; // no price: not traded while on trial
+    } catch (e) { return 0n; }
+  }
+  // every token on the path runs the code it was pinned with (read now, once per block). Not: the loop is not sent
+  // and the token stays out of loops for a while (10 min; 1 min if the code just could not be read)
+  // contracts: the KoinDX router and pairs the loop's swaps run (their code runs inside the bot's signed transaction
+  // too); pinned the same way, never on trial. Our own pool contract is not pinned here: its upgrades are ours and
+  // are checked against the fingerprints in the repo before upload.
+  async codePinsOk(ids, contracts = []) {
+    if (!this.chain || typeof this.chain.codeHash !== 'function') return true;
+    const pins = this.pinsLoad();
+    if (!pins) return false;
+    const blocked = this.pinBlocked = this.pinBlocked || new Map();
+    const cache = this.pinCache = this.pinCache || new Map();
+    const height = this.chain.lastHead && this.chain.lastHead.height;
+    const toks = this.pinTokens(ids);
+    const isContract = new Set(this.pinTokens(contracts).filter(c => !toks.includes(c)));
+    const all = [...toks, ...isContract];
+    const read = await Promise.all(all.map(async t => {
+      const c = cache.get(t);
+      if (c && height != null && c.height === height) return c.h;
+      try {
+        const h = String((await this.chain.codeHash(t)) || '');
+        if (!h) throw new Error('no code');
+        cache.set(t, { h, height });
+        return h;
+      } catch (e) { return { err: String(e && e.message || e) }; }
+    }));
+    const bad = all.filter((t, i) => typeof read[i] !== 'string');
+    if (bad.length) {
+      for (const t of bad) blocked.set(t, Date.now() + PIN_UNREAD_MS);
+      const e = read[all.indexOf(bad[0])].err;
+      this.logEvery('pin-read:' + bad[0], 600e3, `loop skipped: the contract code of ${bad.map(symOf).join(', ')} could not be read just now (${e.slice(0, 100)}); loops through it wait a minute`);
+      return false;
+    }
+    let changed = false, added = [];
+    const accept = this.cfg.loops.codePins || {};
+    all.forEach((t, i) => {
+      const h = read[i], pin = pins.tokens[t];
+      if (!pin) {
+        pins.tokens[t] = isContract.has(t) ? { hash: h, at: new Date().toISOString(), kind: 'contract' } : { hash: h, at: new Date().toISOString(), clean: 0, trial: this.onTrial(t) };
+        added.push(t);
+        return;
+      }
+      if (pin.hash === h) { if (blocked.has(t)) { blocked.delete(t); this.log(`code pin: ${symOf(t)} runs its pinned code again; its loops are back`); } return; }
+      if (accept[t] === h) {
+        this.log(`code pin: ${symOf(t)}'s new code ${h.slice(0, 12)}… was accepted in config (loops.codePins); pinned`);
+        // new code starts a new trial (it has not traded cleanly yet)
+        pins.tokens[t] = { ...pin, hash: h, at: new Date().toISOString(), was: pin.hash, ...(pin.kind === 'contract' ? {} : { clean: 0, trial: true }) };
+        added.push(t);
+        return;
+      }
+      changed = true;
+      blocked.set(t, Date.now() + PIN_BLOCK_MS);
+      this.cycles = null;
+      this.logEvery('pin-changed:' + t, 3600e3, `CODE CHANGED: ${symOf(t)} (${t}) no longer runs the code the bot pinned (${pin.hash.slice(0, 12)}… now ${h.slice(0, 12)}…). The bot does not trade through it. If the new code is checked and safe, put "${t}": "${h}" under loops.codePins in config.json`);
+      this.record({ kind: 'token-code-changed', token: t, pinned: pin.hash, now: h });
+      if (this.live && this.notifier) this.notifier.send('alert', 'token-code', Bot.PUBLIC_NOTE_TITLE, Bot.publicNoteBody(), 24 * 3600e3, Bot.PUBLIC_NOTE_OPTS).catch(() => {});
+    });
+    if (added.length) {
+      this.pinsSave();
+      this.log(`code pin: recorded the contract code of ${added.map(symOf).join(', ')}${added.some(t => pins.tokens[t].trial) ? ' (new: loops through it stay small until it has traded cleanly)' : ''}`);
+    }
+    return !changed;
+  }
+  // a landed loop counts once for every token on its path (trial ends after loops.trialLoops of them)
+  pinClean(ids) {
+    const pins = this.pinsLoad();
+    if (!pins) return;
+    let any = false;
+    for (const t of this.pinTokens(ids)) {
+      const pin = pins.tokens[t];
+      if (!pin || pin.kind === 'contract') continue;
+      pin.clean = (pin.clean || 0) + 1; any = true;
+      if (pin.trial && pin.clean === this.trialLoops()) this.log(`code pin: ${symOf(t)} has traded cleanly ${pin.clean} times; its loops are sized normally once it has been pinned ${this.cfg.loops.trialHours ?? 24} h`);
+    }
+    if (any) this.pinsSave();
+  }
+  pinBlockedPath(l) {
+    const b = this.pinBlocked;
+    if (!b || !b.size) return false;
+    const now = Date.now();
+    const kdx = l.edges.filter(e => !(e.p && e.p.venue === 'own'));
+    return [l.start, ...l.edges.map(e => e.to), ...kdx.map(e => e.p && e.p.id), kdx.length ? ADDR.PERIPHERY : null].some(t => t && (b.get(t) || 0) > now);
+  }
+  // the contracts a loop's swaps run, besides its tokens: the KoinDX router (if any KoinDX swap) and each KoinDX pair
+  static pinContracts(hops) {
+    const k = hops.filter(h => h.venue !== 'own' && h.pool);
+    return k.length ? [ADDR.PERIPHERY, ...k.map(h => h.pool)] : [];
   }
   // does this token run exactly code we checked (KNOWN_CODE), read from the chain right now? Any error: no.
   async codeOkNow(id) {
@@ -875,6 +1033,8 @@ class Bot {
       if (!Bot.pegHolds(this.scan.peg, l)) continue;
       // a pool the node could not read a moment ago is skipped for a few minutes (every loop through it)
       if (l.edges.some(e => (this.badPools.get(e.p.id) || 0) > Date.now())) continue;
+      // a token whose code no longer matches its pin (or could not be read a moment ago): its loops wait
+      if (this.pinBlockedPath(l)) continue;
       const hops = [], reals = [];
       let at = null;
       try {
@@ -909,9 +1069,12 @@ class Bot {
           if (!missed || more > missed.more) missed = { more, need: full.amountIn - cap, size: full.amountIn, profit: full.profit, path: [l.start, ...l.edges.map(e => e.to)] };
         }
       }
-      if (cap <= 0n) continue;
+      let capT = cap;
+      const trial = await this.trialCap(l);
+      if (trial != null && trial < capT) capT = trial;
+      if (capT <= 0n) continue;
       if (l.start !== 'koin') this.lastOtherPriced++; // the bot holds this start token, so the loop was really priced
-      const b = LoopCore.bestSize(hops, hops[0].rin < cap ? hops[0].rin : cap);
+      const b = LoopCore.bestSize(hops, hops[0].rin < capT ? hops[0].rin : capT);
       // per-token minimum (in KOIN value), e.g. loops.minProfitByToken[UP] = 0.00001; otherwise loops.minProfitKoin
       const perTok = l.start !== 'koin' && c.minProfitByToken && c.minProfitByToken[l.start];
       const minProfit = l.start === 'koin' ? floorK : await this.inToken(l.start, perTok ? fromK(perTok) : floorK);
@@ -925,7 +1088,8 @@ class Bot {
       // because of small loops). Profits are in different tokens, so they are compared by KOIN value, never raw
       // amounts; a tie goes to KOIN. (Before, any KOIN loop, however small, went ahead of every other-token loop.)
       const value = l.start === 'koin' ? plan.profit : await this.koinValue(l.start, plan.profit);
-      const it = { l, hops, reals, b, plan, value, minProfit };
+      const trialToks = trial != null ? this.pinTokens([l.start, ...l.edges.map(e => e.to)]).filter(t => this.onTrial(t)) : undefined;
+      const it = { l, hops, reals, b, plan, value, minProfit, trialToks };
       pays.push(it);
       if (l.start === 'koin' && (!bestKoin || plan.profit > bestKoin.plan.profit)) bestKoin = it;
       if (!best || value > best.value || (value === best.value && l.start === 'koin' && best.l.start !== 'koin')) best = it;
@@ -1034,12 +1198,15 @@ class Bot {
       if (it.plan.segs) for (const sg of it.plan.segs) LoopCore.simulate(sg.hops, sg.amountIn, st);
       else LoopCore.simulate(it.hops, it.plan.amountIn, st);
     };
+    const trialUsed = new Set(best.trialToks || []);
     carry(best);
     const shared = c.batchSharedPools !== false;
     const out = [];
     for (const p of [...pays].sort((x, y) => (y.value > x.value ? 1 : y.value < x.value ? -1 : 0))) {
       if (out.length + 1 >= n) break;
       if (p === best) continue;
+      // a token on trial: one loop through it per transaction (its trial size is per transaction, not per loop)
+      if (p.trialToks && p.trialToks.some(t => trialUsed.has(t))) continue;
       // its start token was already spent by a 1:1 stablecoin loop earlier in the group (it ends in the other coin):
       // the balance this loop was sized on is no longer there
       if (gone.has(p.l.start)) continue;
@@ -1066,6 +1233,7 @@ class Bot {
         maxIn = big;
       }
       carry(it);
+      (it.trialToks || []).forEach(t => trialUsed.add(t));
       out.push(it);
     }
     return out;
@@ -1102,6 +1270,8 @@ class Bot {
         }
       }
     }
+    // code pins: every token on the path runs the code it was pinned with, read now (Guard on or off)
+    if (!(await this.codePinsOk(pathIds, Bot.pinContracts(hops)))) return null;
     // AB-069: a loop that starts in one stablecoin and ends in the other relies on the 1:1 rule: check it on chain now
     // (the scan's band came from the KoinDX API, up to loops.scanEverySec old). Outside the band or unreadable: no trade.
     if (l.end && l.end !== l.start && this.pegProtectorOn()) {
@@ -1148,7 +1318,7 @@ class Bot {
       let tx;
       // several loops: each keeps its own mana ceiling (LOOP_TX_MANA_KOIN), so the ceiling is that many times one loop's
       // a send that timed out but lands later is booked then (settlePending), with the same rows as below
-      const onLate = async late => { Bot.markSent(group, late); for (const g of group) await this.loopBook(g, round); };
+      const onLate = async late => { Bot.markSent(group, late); this.pinClean(group.flatMap(g => g.pathIds)); for (const g of group) await this.loopBook(g, round); };
       try { tx = await (group.length > 1 ? this.sign(ops, fromK(LOOP_TX_MANA_KOIN) * BigInt(group.length), onLate) : this.sign(ops, undefined, onLate)); }
       catch (e) {
         const msg = String(e && e.message ? e.message : e);
@@ -1193,6 +1363,8 @@ class Bot {
       }
       if (group.length > 1) this.batchRefusals = 0;
       Bot.markSent(group, tx);
+      // a landed transaction counts once for each token in it (trial sizes end after loops.trialLoops of them)
+      if (tx && tx.included !== false) this.pinClean(group.flatMap(g => g.pathIds));
       // W1 timing, on the first loop of the transaction (spec 6.2): how old the block was when the bot started
       // sending, how long pricing took, and how long from send to the block holding it. Measured, never guessed.
       const head = this.chain.lastHead;
