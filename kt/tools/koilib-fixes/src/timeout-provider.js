@@ -1,4 +1,4 @@
-// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit f7ec548f461f8194d398a3f3feaba28d9e913ef9 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
+// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit c716484852df033bfa7f5f5a9cf29406e25fe91a (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
 // A koilib Provider whose node calls cannot hang forever.
 //
 // koilib's Provider (v10.0.0) has three gaps this class closes:
@@ -186,12 +186,14 @@ export class TimeoutProvider extends Provider {
       this.currentNodeId = 0;
       this.failedOverAt = null;
     }
-    // A dry run (submit with broadcast: false) is never shared or kept, so it is safe to retry like a read.
+    // A dry run (submit with broadcast: false) still hands the node a SIGNED transaction, and a node could
+    // broadcast it anyway. Audit AB-146: it goes to one node only, never to a second one after a failure (a failed
+    // dry run is just a failure: nothing was sent by us, so it is not a SubmitUnknownError).
     const dryRun = method === 'chain.submit_transaction' && params?.broadcast === false;
     const write = WRITE_METHODS.has(method) && !dryRun;
     const ms = this.timeoutFor(method);
     const body = JSON.stringify({ id: this.nextId++, jsonrpc: '2.0', method, params });
-    const tries = write ? 1 : this.rpcNodes.length;
+    const tries = write || dryRun ? 1 : this.rpcNodes.length;
     const failures = [];
 
     for (let attempt = 0; attempt < tries; attempt++) {

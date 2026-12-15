@@ -1,4 +1,4 @@
-// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit f7ec548f461f8194d398a3f3feaba28d9e913ef9 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
+// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit c716484852df033bfa7f5f5a9cf29406e25fe91a (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
 import { isMainnetChainId } from '../../kit/src/chain-id.js';
 // Upgrade transparency: read what code a Koinos contract runs now (its fingerprint) and who may
 // replace it (its permission flags), find the uploads in its history, compare them with what was
@@ -399,12 +399,17 @@ export function compareStates(known, now) {
 }
 
 // Where a notice stands, given the code running now (state, or null when unknown) and the time.
-// Returns { key, text } with key: planned | waiting | due | done | unexpected | cancelled | live-new.
+// Returns { key, text } with key: planned | waiting | due | done | early | unexpected | cancelled | live-new.
 export function noticeStatus(notice, state, now = Date.now()) {
   if (notice.status === 'cancelled') return { key: 'cancelled', text: 'Cancelled by the project.' };
   const to = notice.to?.codeSha256;
   const from = notice.from?.codeSha256;
-  if (state?.exists && to && state.codeSha256 === to) return { key: 'done', text: 'Done: the announced code is running now.' };
+  if (state?.exists && to && state.codeSha256 === to) {
+    // The waiting period lets holders leave first: new code live before the promised date is a broken promise (AB-131).
+    const promised = Date.parse(notice.notBefore ?? '');
+    if (Number.isFinite(promised) && promised > now) return { key: 'early', text: 'Warning: the announced code is already running, before the promised "not before" date.' };
+    return { key: 'done', text: 'Done: the announced code is running now.' };
+  }
   if (state?.exists && from && state.codeSha256 !== from) {
     return { key: 'unexpected', text: 'Warning: the code changed, but not to the announced code.' };
   }
