@@ -10,6 +10,10 @@ const DIR = path.join(__dirname, '..');
 const ROOT = path.join(DIR, '..');
 const CFG = path.join(DIR, 'config.json');
 const UP = '17t977jJZ7DYKPQsjqtStbpvmde1DditXW';
+// Carl 2026-12-15: loops also start from these (he funds the bot with them himself; the bot never buys them with KOIN).
+// DRUGS and MK run the checked KoinCity token code (read on chain 2026-12-15), KOINDX is on the KoinDX list; each still
+// passes the bot's code/list checks before every trade.
+const NEW_STARTS = [['DRUGS', '1A7ix1dr77wUVD3XtCwbthbysT5LeB1CeG'], ['KOINDX', '1DdERbxQte8XCwLQT8KVDyq1NJo5EGhpdg'], ['MK', '1HMmpaijocfMvTXDZ6hchQdqDfg2YoFdca']];
 const VTOKENS = [['vETH', '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG'], ['vUSDT', '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh'], ['vUSDC', '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj']];
 const apply = process.argv.includes('--apply');
 const MONEY = true;
@@ -50,6 +54,11 @@ const wanted = [
   // forgetting them after a day (unset = these values)
   ['Sell website fee piles once worth (KOIN)', (c.aggFees || {}).minConvertKoin ?? 1, 1, v => { c.aggFees = Object.assign(c.aggFees || {}, { minConvertKoin: v }); }],
   ['Forget small fee piles after (hours, 0 = never)', (c.aggFees || {}).dropAfterHours ?? 0, 0, v => { c.aggFees = Object.assign(c.aggFees || {}, { dropAfterHours: v }); }],
+  ['Loops also start from DRUGS, KOINDX, MK', NEW_STARTS.every(([, id]) => (c.loops.starts || []).includes(id)), true,
+    () => { c.loops.starts = [...new Set([...(c.loops.starts || ['koin']), ...NEW_STARTS.map(([, id]) => id)])]; }],
+  // the top-up warnings (bot window + alert email, at most every 6 hours): KOIN below 10,000, mana below 300 KOIN
+  ['Warn when the bot\'s KOIN is below', c.lowBalanceKoin, 10000, v => { c.lowBalanceKoin = v; }],
+  ['Warn when the bot\'s mana is below (KOIN)', c.lowManaKoin, 300, v => { c.lowManaKoin = v; }],
   ['Loops start from KOIN and UP', (c.loops.starts || []).includes('koin') && (c.loops.starts || []).includes(UP), true, () => { c.loops.starts = [...new Set([...(c.loops.starts || ['koin']), 'koin', UP])]; }],
 ];
 
