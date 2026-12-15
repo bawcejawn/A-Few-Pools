@@ -2,9 +2,9 @@
 // deploy today's mainnet contract (v1, fixtures/pool-v1.wasm, no authorize override), fill a pool, then upgrade it in
 // place to v2 with authorizes_call_contract + authorizes_upload_contract on, exactly as mainnet will be upgraded.
 // Checks: storage survives; swaps, withdrawals and fee claims (the pool paying out) still work; a transfer signed
-// with the contract key is refused; with the 48-hour delay OFF (the default) an upload needs an owner announcement
+// with the contract key is refused; with the upgrade delay OFF (the default; 24h on v5) an upload needs an owner announcement
 // and then works at once; the owner (only) can change fees within the caps; the one-way switch turns the delay on and
-// then an upload before 48 hours is refused; pause stops swaps but not withdrawals; a call with a missing token
+// then an upload before 24 hours is refused (v5: 24h, was 48h); pause stops swaps but not withdrawals; a call with a missing token
 // argument fails and the next call still works.
 const fs = require('fs');
 const path = require('path');
@@ -117,7 +117,7 @@ async function main() {
   const pv = s => P(V2_ABI, s);
   const delayOn = async () => !!((await pv(owner).functions.get_upgrade_delay()).result || {}).value;
 
-  // Carl's choice (review option B): the 48-hour delay is built in but OFF; uploads still need two keys
+  // Carl's choice (review option B): the upgrade delay (24h on v5) is built in but OFF; uploads still need two keys
   check('v2: the upgrade delay starts OFF', (await delayOn()) === false);
   await expectFail('v2 (delay off): an upload with no announcement is refused, even signed by the contract key', uploadV1);
   await send(owner, [[pv(owner).functions.announce_upgrade, {}]]);
@@ -189,14 +189,14 @@ async function main() {
   await expectFail('v2: a stranger cannot switch the delay on', () => send(stranger, [[pv(stranger).functions.enable_upgrade_delay, {}]]));
   check('v2: still off after the stranger tried', (await delayOn()) === false);
   await send(owner, [[pv(owner).functions.enable_upgrade_delay, {}]]);
-  check('v2: the owner switches the 48-hour delay on', (await delayOn()) === true);
+  check('v2: the owner switches the 24-hour delay on', (await delayOn()) === true);
   await expectFail('v2: switching it on twice is refused (it is one way)', () => send(owner, [[pv(owner).functions.enable_upgrade_delay, {}]]));
   check('v2: the delay stays on', (await delayOn()) === true);
   await expectFail('v2 (delay on): an upload with no announcement is refused', uploadV1);
   await send(owner, [[pv(owner).functions.announce_upgrade, {}]]);
   u = (await pv(owner).functions.get_upgrade()).result || {};
-  check('v2 (delay on): announce_upgrade records the 48-hour delay', BigInt(u.allowed_from || 0) - BigInt(u.announced_at || 0) === 48n * 3600000n, u);
-  await expectFail('v2 (delay on): an upload right after the announcement (before 48 hours) is refused', uploadV1);
+  check('v2 (delay on): announce_upgrade records the 24-hour delay', BigInt(u.allowed_from || 0) - BigInt(u.announced_at || 0) === 24n * 3600000n, u);
+  await expectFail('v2 (delay on): an upload right after the announcement (before 24 hours) is refused', uploadV1);
   await send(owner, [[pv(owner).functions.cancel_upgrade, {}]]);
   await setFees(owner, 200, 1500);
   check('v2 (delay on): fee changes still work within the caps', String(await feesNow()) === '200,1500', await feesNow());

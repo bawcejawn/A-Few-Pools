@@ -1886,10 +1886,11 @@ class Bot {
     s.seen = Array.isArray(s.seen) ? s.seen.slice(-50) : [];
     alerts.push(...ownerAlerts);
     for (const e of [...h.events, ...hOld.events, ...ho.events]) {
-      const key = `ev:${e.tx}:${e.name}`;
+      const a = e.args || {};
+      // one transaction may pause several tokens: each gets its own key (and email)
+      const key = `ev:${e.tx}:${e.name}` + (e.name === 'pool.token_paused_event' && a.token ? ':' + a.token : '');
       if (s.seen.includes(key)) continue;
       s.seen.push(key);
-      const a = e.args || {};
       if (e.name === 'upload_contract') alerts.push({ key, title: `ALERT: new code UPLOADED to the ${n} contract`, body: `Transaction ${e.tx} uploaded new code to ${n} contract \`${contract}\`.\n\n**If you did not do this, stop using the ${n} and check it now.**` });
       // a handover proposed or accepted (pool.owner_event; Baskets and Votes settings events that name a new or
       // proposed owner): the next owner could pay for an upload whose history the watch has not read yet
@@ -1897,7 +1898,13 @@ class Bot {
       else if (/settings_event$/.test(e.name)) continue;
       // pool v5 (AB-065): the one contract allowed to move liquidity providers' shares to itself changed (no delay)
       else if (e.name === 'pool.share_lock_event') alerts.push({ key, title: `ALERT: ${n} Share lock contract changed`, body: `Transaction ${e.tx} set the Share lock contract of ${n} contract \`${contract}\` to ${a.value ? '`' + a.value + '`' : 'none (switched off)'}. That contract may move shares of anyone who signs a call to it.\n\n**If you did not do this, set it back (or to none) in the Owner panel (${panel}) now.**` });
-      else if (e.name === 'pool.upgrade_delay_event') alerts.push({ key, title: 'Pool upgrade delay switched ON', body: `The 48-hour upgrade delay of pool contract \`${contract}\` is now on (transaction ${e.tx}).` });
+      else if (e.name === 'pool.upgrade_delay_event') alerts.push({ key, title: 'Pool upgrade delay switched ON', body: `The one-way upgrade delay of pool contract \`${contract}\` is now on (transaction ${e.tx}): 48 hours up to pool v4, 24 hours from v5.` });
+      // pool v5 safety switches (Carl 2026-12-15): every change emails, so a stolen owner or guardian key shows at once.
+      // Alerts only: the bot never pauses or resumes anything itself.
+      else if (e.name === 'pool.guardian_event') alerts.push({ key, title: `ALERT: ${n} guardian changed`, body: `Transaction ${e.tx} set the pause-only guardian of ${n} contract \`${contract}\` to ${a.value ? '`' + a.value + '`' : 'none (removed)'}.\n\n**If you did not do this, change it back in the Owner panel (${panel}) now.**` });
+      else if (e.name === 'pool.limits_event') alerts.push({ key, title: `${n} safety limits changed`, body: `Transaction ${e.tx} set the safety limits of ${n} contract \`${contract}\`: outflow ${Number(a.outflow_bps || 0) ? Number(a.outflow_bps) / 100 + '%' : 'off'}, price move ${Number(a.price_bps || 0) ? Number(a.price_bps) / 100 + '%' : 'off'}, window ${Number(a.window_s || 0) ? Number(a.window_s) / 60 + ' min' : '60 min'}.\n\nIf you did not do this, check the Owner panel (${panel}).` });
+      else if (e.name === 'pool.paused_event') alerts.push({ key, title: a.paused ? `${n} contract PAUSED` : `${n} contract resumed`, body: `Transaction ${e.tx} ${a.paused ? 'paused swaps and deposits in every pool' : 'resumed swaps and deposits'} of ${n} contract \`${contract}\`. Withdrawals always work.\n\nIf you did not do this, check the Owner panel (${panel}).` });
+      else if (e.name === 'pool.token_paused_event') alerts.push({ key, title: a.value ? `${n}: a token was PAUSED` : `${n}: a token was resumed`, body: `Transaction ${e.tx} ${a.value ? 'paused' : 'resumed'} token \`${a.token || '?'}\` in ${n} contract \`${contract}\` (by \`${a.by || '?'}\`). Withdrawals always work.\n\nIf you did not do this, check the Owner panel (${panel}).` });
       // Baskets: an upgrade event with announced_at 0 closes the window (cancel, an upload used it up, or a handover)
       else if (a.cancelled || (/^(baskets|votes)\.upgrade_event$/.test(e.name) && !Number(a.announced_at || 0))) {
         // the same cancel seen in get_upgrade this check already has its email (one cancel = one email). The

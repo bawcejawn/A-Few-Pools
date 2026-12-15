@@ -223,5 +223,50 @@ test('pool v5 (AB-065): a Share lock change is an alert (the owner can name it w
 
 test('the chain reader passes pool.share_lock_event through to the watch', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'chain.js'), 'utf8');
-  assert.match(src, /pool\\.\(upgrade_event\|upgrade_delay_event\|owner_event\|share_lock_event\)/);
+  assert.match(src, /pool\\.\(upgrade_event\|upgrade_delay_event\|owner_event\|share_lock_event\|guardian_event\|limits_event\|paused_event\|token_paused_event\)/);
+});
+
+test('pool v5 safety switches: guardian, limits, pause and token pause changes each send an email (alerts only)', async () => {
+  const { bot, chain, mails } = makeBot();
+  const t = bot.upgradeTargets()[0];
+  await bot.upgradeWatch(t);
+  const G = '19dG7aZ6oTVCmTPrLWAd3tbKeyG4jk1bAC', TOK = '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh';
+  chain.hist[OWNER] = [
+    { name: 'pool.guardian_event', tx: '0xg', seq: 0, contract: POOL, args: { value: G } },
+    { name: 'pool.limits_event', tx: '0xl', seq: 1, contract: POOL, args: { outflow_bps: 2500, price_bps: 0, window_s: '0' } },
+    { name: 'pool.paused_event', tx: '0xp', seq: 2, contract: POOL, args: { paused: true } },
+    { name: 'pool.token_paused_event', tx: '0xt', seq: 3, contract: POOL, args: { token: TOK, value: true, by: G } },
+  ];
+  await bot.upgradeWatch(t);
+  const titles = mails.map(x => x.title);
+  const g = mails.find(x => x.title === 'ALERT: pool guardian changed');
+  assert.ok(g, JSON.stringify(titles)); assert.match(g.body, new RegExp(G));
+  const l = mails.find(x => x.title === 'pool safety limits changed');
+  assert.ok(l, JSON.stringify(titles)); assert.match(l.body, /outflow 25%, price move off, window 60 min/);
+  assert.ok(mails.some(x => x.title === 'pool contract PAUSED'), JSON.stringify(titles));
+  const tp = mails.find(x => x.title === 'pool: a token was PAUSED');
+  assert.ok(tp, JSON.stringify(titles)); assert.match(tp.body, new RegExp(TOK)); assert.match(tp.body, new RegExp(G));
+  // seen once, mailed once
+  const n = mails.length;
+  await bot.upgradeWatch(t);
+  assert.strictEqual(mails.length, n);
+});
+
+test('the bot never sends a pause or limits change itself (alerts only)', () => {
+  for (const f of ['bot.js', 'chain.js']) {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8');
+    assert.doesNotMatch(src, /['"](set_paused|set_token_paused|set_limits|set_guardian)['"]/, f);
+  }
+});
+
+test('one transaction that pauses two tokens sends two emails', async () => {
+  const { bot, chain, mails } = makeBot();
+  const t = bot.upgradeTargets()[0];
+  await bot.upgradeWatch(t);
+  chain.hist[OWNER] = [
+    { name: 'pool.token_paused_event', tx: '0xtt', seq: 0, contract: POOL, args: { token: '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh', value: true, by: OWNER } },
+    { name: 'pool.token_paused_event', tx: '0xtt', seq: 0, contract: POOL, args: { token: '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj', value: true, by: OWNER } },
+  ];
+  await bot.upgradeWatch(t);
+  assert.strictEqual(mails.filter(x => x.title === 'pool: a token was PAUSED').length, 2);
 });

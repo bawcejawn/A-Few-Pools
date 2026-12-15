@@ -60,11 +60,11 @@ describe("Pool rt-ins roles", () => {
     const before = p.get_pool(new pool.pair_arguments(VETH, VUSDT));
     const lpShares = p.get_shares(new pool.shares_arguments(VETH, VUSDT, USER)).value;
     expect(lpShares > 0).toBe(true, "LP holds shares");
-    // the owner uses every power it has: fee settings to itself, claim to any address, a new pool
+    // the owner uses every power it has: fee settings to itself, a claim (v5: only to the owner or fee_to), a new pool
     authorize([OWNER]);
     p.set_fee_settings(new pool.fee_settings(OWNER, OWNER));
     okCalls(2);
-    p.claim_owner_fees(new pool.claim_arguments(VETH, VUSDT, OTHER));
+    p.claim_owner_fees(new pool.claim_arguments(VETH, VUSDT, OWNER));
     p.create_pool(new pool.create_pool_arguments(VETH, OTHER, 1));
     const after = p.get_pool(new pool.pair_arguments(VETH, VUSDT));
     expect(after.reserve_a).toBe(before.reserve_a, "owner actions must not move reserve_a");

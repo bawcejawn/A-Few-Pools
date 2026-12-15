@@ -71,7 +71,7 @@ describe("pool v2", () => {
     expect(p.authorize(new authority.authorize_arguments(authority.authorization_type.transaction_application, null)).value).toBe(false);
   });
 
-  it("AB-005: delay ON: code upload needs an announcement 48 h to 9 days old AND the contract key's signature", () => {
+  it("AB-005: delay ON: code upload needs an announcement 24 h to 8 days old (v5; was 48 h to 9 days) AND the contract key's signature", () => {
     const p = fresh();
     auth(OWNER);
     p.enable_upgrade_delay();
@@ -80,17 +80,17 @@ describe("pool v2", () => {
     auth(OWNER);
     p.announce_upgrade();
     const u = p.get_upgrade();
-    expect(u.allowed_from).toBe(u.announced_at + 48 * HOUR);
-    at(1000 * HOUR + 47 * HOUR);
-    expect(p.authorize(upload()).value).toBe(false, "47 hours later: still refused");
-    at(1000 * HOUR + 48 * HOUR);
-    expect(p.authorize(upload()).value).toBe(true, "48 hours later, signed by the contract key: allowed");
+    expect(u.allowed_from).toBe(u.announced_at + 24 * HOUR);
+    at(1000 * HOUR + 23 * HOUR);
+    expect(p.authorize(upload()).value).toBe(false, "23 hours later: still refused");
+    at(1000 * HOUR + 24 * HOUR);
+    expect(p.authorize(upload()).value).toBe(true, "24 hours later, signed by the contract key: allowed");
     signedBy(SIG_OTHER);
     expect(p.authorize(upload()).value).toBe(false, "signed by another key: refused");
     signedBy(SIG_CONTRACT);
-    at(1000 * HOUR + 48 * HOUR + 7 * 24 * HOUR + 1);
+    at(1000 * HOUR + 24 * HOUR + 7 * 24 * HOUR + 1);
     expect(p.authorize(upload()).value).toBe(false, "window over: refused");
-    at(1000 * HOUR + 50 * HOUR);
+    at(1000 * HOUR + 26 * HOUR);
     auth(OWNER);
     p.cancel_upgrade();
     expect(p.authorize(upload()).value).toBe(false, "cancelled: refused");
