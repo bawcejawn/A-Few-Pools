@@ -42,7 +42,7 @@ function setup({ koinGap = 1, drugsGap = 20, drugsBal = 1000n * E8, listed = [X,
   const bot = new Bot({
     mode: 'live', rpc: ['http://127.0.0.1:8080'], producerAddress: '1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd', reserveKoin: 100, lowBalanceKoin: 150, pollMs: 3000, remotePause: false,
     vhp: { enabled: false, minEdgePct: 1, slippagePct: 0.5, minTradeKoin: 1, sweepMinVhp: 1 },
-    loops: { enabled: true, starts: ['koin', DRUGS, MK], alsoStart: [], minProfitKoin: 0.001, keepProfitPct: 50, includeUnlisted: false, allowTokens: [], minPoolUsd: 1, scanEverySec: 60, maxRounds: 1 },
+    loops: { enabled: true, starts: ['koin', DRUGS, MK], alsoStart: [], minProfitKoin: 0.001, keepProfitPct: 50, includeUnlisted: false, allowTokens: [], minPoolUsd: 1, scanEverySec: 60, maxRounds: 1, trialLoops: 0 }, // trial sizes for new tokens: code-pins.test.js
     paper: { startKoin: 1000 },
   }, { chain, dataDir: tmp(), notifier, signer: fakeSigner });
   bot.guardOn = true;
@@ -127,5 +127,17 @@ test('own node, a KOIN loop pays 1+ KOIN: the VHP buy waits, and the loop worth 
     // nothing competes for the KOIN this block, so the bigger DRUGS loop goes (the KOIN loop follows next round)
     assert.strictEqual(traded, DRUGS);
     assert.ok(bot.lastGoodLoopAt > 0, 'a paying KOIN loop keeps the loop float, even while a DRUGS loop is the biggest');
+  } finally { done(); }
+});
+
+test('code pins: a DRUGS loop on trial is sized at most 25 KOIN worth until it has traded cleanly', async () => {
+  const { bot, done } = setup({ koinGap: 1, drugsGap: 20 });
+  bot.cfg.loops.trialLoops = 5;
+  try {
+    const f = await bot.loopFind();
+    const d = [f.best, ...(f.best.extra || [])].find(x => x.l.start === DRUGS);
+    assert.ok(d, 'the DRUGS loop is still found');
+    assert.ok(d.plan.amountIn <= 25n * E8, `DRUGS put in: ${d.plan.amountIn}`);
+    assert.deepStrictEqual(d.trialToks, [DRUGS]);
   } finally { done(); }
 });
