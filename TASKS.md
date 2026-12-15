@@ -43,6 +43,12 @@ Lane tags say which chat/lane should do it: [COORD] coordinator, [SEC] security 
 - Still open: F6 pay-me links, F3 Base tab (maybe; check depth first).
 
 ## Ideas (anything noticed mid-task goes here; not yet approved work)
+- (From the 2026-12-14 Cursor kit, checked against the code then) [SITE] `index.html` still ships a hidden "Opening soon ... isn't deployed yet" banner (`id="notDeployed"`); JavaScript hides it, but link previews and search snippets may not run JavaScript. Replace it with a line that is true with JavaScript off, and add a test that fails if the sentence comes back.
+- (Cursor kit) [COORD] NOTES.md "current state" lags the code (e.g. votes contract, the old bot email path). Make it match without adding addresses.
+- (Cursor kit) [SITE] First screen: swap box above the pools table on desktop; a short welcome link instead of the tall "New to Koinos?" box at 390 px.
+- (Cursor kit) [SITE] Point at income that already exists (the embeddable swap box, sponsored baskets) with plain notes. No checkout, no new fee address, no promised profit.
+- (Cursor kit) [SITE] "Get money onto Koinos": link-out steps only (licensed ramp, then the bridge, then a swap here), saying A Few Pools never holds dollars. Affiliate wording needs a lawyer first.
+- [OPS] `tests/site/pocket-signer.test.js` pins the vendored Pocket Signer header naming the old GitLab Koinos Tools address; refresh it with the next Pocket Signer re-pin (vendor files are hash-pinned, so not on their own).
 - Escrow and cross-chain pages: offer Pocket Signer too, and clear the 'pocket' wallet marker when Kondor connects there (today they sign with Kondor only).
 - (RED, bot) If a loop's send times out but the transaction did land, the retry gets a nonce error and the loop is never written to the ledger (same for plain timeouts). Idea: after a send timeout, look the tx up by id before moving on. Found 2026-12-05 in the overnight no-trades check.
 - (AB-045 review, 2026-12-05) Only middle tokens are code-pinned. The pay and receive tokens' own code also runs in the signed swap (approve, transfer); a listed third-party token's creator could replace it the same way. Consider pinning those too (RED, js/swap.js). Terms text for the same-block risk goes into Terms v1.8 (AB-054).

@@ -6,7 +6,7 @@ If code and these notes disagree, trust the code and fix the note.
 
 ## Current state (2026-12-05)
 
-afewpools.com is live (GitHub Pages from `main`, own domain since 2026-11-30). The site offers Koinos swaps through the
+afewpools.com is live (own domain since 2026-11-30; GitHub Pages until 2026-12-10, Cloudflare Pages deployed by Carl since then). The site offers Koinos swaps through the
 aggregator (KoinDX + A Few Pools pools), loops, liquidity, Rebalance and Baskets, cross-chain price compare, a Tokens page,
 and a public Ethereum tab (ETH/USDT/USDC <-> vKOIN via Uniswap; `ethPublic: true` in `js/pools-config.js`). The A Few Pools
 pool contract runs v3 on mainnet since 2026-12-03 (emergency exit, two-step owner handover, owner wallet pays uploads; the
