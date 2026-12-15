@@ -1,7 +1,7 @@
 // Take some tokens out of the bot (withdraw-bot.bat), e.g. UP to your own wallet. The key never leaves the bot folder.
 //   withdraw-bot.bat <token> <amount|all> <your wallet address>          e.g.  withdraw-bot.bat UP 100 1AbC...
 //   add --dry to only show what it would send
-// <token> is KOIN, VHP, vETH, vUSDT, vUSDC, UP or RLE (any other token address only with --any-token). The bot window must be closed first
+// <token> is KOIN, VHP, vETH, vUSDT, vUSDC, UP, RLE, DRUGS, KOINDX or MK (any other token address only with --any-token). The bot window must be closed first
 // (the same lock the bot uses). Unlike rescue-bot.bat it sends only this one token and does not stop the bot.
 // It asks you to type the last 6 characters of the address before it signs.
 const fs = require('fs');
@@ -12,7 +12,9 @@ const { makeChain, loadSigner, ADDR } = require('./chain');
 const { checkDestination, checkNotContract, KNOWN, RC_KOIN, MARGIN, manaFor } = require('./rescue');
 
 const RLE = '1Ee4FLRyLWEhmhGZzwiRe82yXtJmq5J7yJ';
-const LIST = [...KNOWN.map(t => ({ sym: t.sym, id: t.id })), { sym: 'RLE', id: RLE }];
+// the bot's loop start tokens (Carl 2026-12-15): Carl funds the bot with them, so he can take them out by name too
+const START_TOKENS = [{ sym: 'DRUGS', id: '1A7ix1dr77wUVD3XtCwbthbysT5LeB1CeG' }, { sym: 'KOINDX', id: '1DdERbxQte8XCwLQT8KVDyq1NJo5EGhpdg' }, { sym: 'MK', id: '1HMmpaijocfMvTXDZ6hchQdqDfg2YoFdca' }];
+const LIST = [...KNOWN.map(t => ({ sym: t.sym, id: t.id })), { sym: 'RLE', id: RLE }, ...START_TOKENS];
 const isAddr = a => typeof a === 'string' && /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(a);
 const fmt = (v, dec) => { const s = v.toString().padStart(dec + 1, '0'); const w = s.slice(0, s.length - dec), f = s.slice(s.length - dec).replace(/0+$/, ''); return BigInt(w).toLocaleString('en-US') + (f ? '.' + f : ''); };
 
@@ -53,13 +55,13 @@ function planWithdraw({ token, amountArg, balance, mana, dec }) {
 async function runWithdraw({ chain, signer, tokenArg, amountArg, to, confirm, anyToken = false, decimals = async () => 8, koinId = 'koin' /* tests: the local chain's KOIN */, log = console.log, dry = false }) {
   const bot = signer.getAddress();
   const t = resolveToken(tokenArg);
-  if (!t) throw new Error(`"${tokenArg}" is not a token. Use KOIN, VHP, vETH, vUSDT, vUSDC, UP, RLE or a token address.`);
+  if (!t) throw new Error(`"${tokenArg}" is not a token. Use KOIN, VHP, vETH, vUSDT, vUSDC, UP, RLE, DRUGS, KOINDX, MK or a token address.`);
   if (to === bot) throw new Error('That is the bot\'s own address. Use your own wallet\'s address.');
   if (LIST.some(k => k.id === to)) throw new Error('That is a token contract, not a wallet. Tokens sent there are lost.');
   const bad = checkDestination(to, bot) || await checkNotContract(chain, to);
   if (bad) throw new Error(bad);
   // another token's own code runs in a transaction the bot signs: only on purpose
-  if (!LIST.some(k => k.id === t.id) && !anyToken) throw new Error(`${t.id} is not one of the bot's usual tokens (KOIN, VHP, vETH, vUSDT, vUSDC, UP, RLE). Its own code would run with the bot's signature. If you are sure, add --any-token.`);
+  if (!LIST.some(k => k.id === t.id) && !anyToken) throw new Error(`${t.id} is not one of the bot's usual tokens (KOIN, VHP, vETH, vUSDT, vUSDC, UP, RLE, DRUGS, KOINDX, MK). Its own code would run with the bot's signature. If you are sure, add --any-token.`);
   const id = t.id === 'koin' ? koinId : t.id;
   const dec = await decimals(id);
   if (!Number.isInteger(dec) || dec < 0 || dec > 18) throw new Error('Could not read how many decimals this token has. Nothing was sent.');
