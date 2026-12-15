@@ -422,7 +422,8 @@ class Bot {
     try { fs.writeFileSync(file + '.tmp', JSON.stringify(this.pins, null, 1)); fs.renameSync(file + '.tmp', file); }
     catch (e) { this.logEvery('pins-save', 3600e3, `code pins could not be saved (${String(e && e.message || e).slice(0, 120)})`); }
   }
-  trialLoops() { const n = Number(this.cfg.loops.trialLoops ?? 5); return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 5; }
+  // OFF by default (Carl 2026-12-15 chose full size from the first loop); loops.trialLoops > 0 turns trials on
+  trialLoops() { const n = Number(this.cfg.loops.trialLoops ?? 0); return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0; }
   pinTokens(ids) { return [...new Set(ids)].filter(t => t && !SYSTEM_TOKENS.has(t)); }
   // is this token on trial (new: loops through it stay small)? A token without a pin is judged as it would be pinned now.
   // A trial ends after loops.trialLoops landed transactions AND loops.trialHours (24) since it was pinned
@@ -440,6 +441,9 @@ class Bot {
     }
     return TRIAL_FIRST.has(id) || Date.now() - pins.since > PIN_BASELINE_MS;
   }
+  // would this token count as new (start on trial) if pinned now? Recorded even while trials are off, so turning them
+  // on later still covers tokens first traded meanwhile
+  isNewToken(id) { const pins = this.pinsLoad(); return TRIAL_FIRST.has(id) || !pins || Date.now() - pins.since > PIN_BASELINE_MS; }
   // the biggest amount (in the start token) a loop may put in while one of its tokens is on trial; null = no cap
   async trialCap(l) {
     const ids = this.pinTokens([l.start, ...l.edges.map(e => e.to)]);
@@ -489,7 +493,7 @@ class Bot {
     all.forEach((t, i) => {
       const h = read[i], pin = pins.tokens[t];
       if (!pin) {
-        pins.tokens[t] = isContract.has(t) ? { hash: h, at: new Date().toISOString(), kind: 'contract' } : { hash: h, at: new Date().toISOString(), clean: 0, trial: this.onTrial(t) };
+        pins.tokens[t] = isContract.has(t) ? { hash: h, at: new Date().toISOString(), kind: 'contract' } : { hash: h, at: new Date().toISOString(), clean: 0, trial: this.isNewToken(t) };
         added.push(t);
         return;
       }
@@ -1170,11 +1174,17 @@ class Bot {
   //    (LoopCore carries the reserves), and sized again on those reserves, so its minimum return is right if the
   //    earlier loops go as planned; if anything moves first, the whole transaction cancels and the best loop is
   //    sent alone (as before). loops.batchSharedPools false turns this part off;
-  //  - the worth-most loops are added first, up to loops.batchMax (default 5, like the other bot) and the mana room.
+  //  - the worth-most loops are added first, up to loops.batchMax (default 8; was 5) and the mana room, and up to
+  //    loops.batchMaxHops swaps in all (default 30): a Koinos block holds 287.5M compute and one swap hop with its
+  //    approve measured ~3-6M, so 30 hops stay well under half a block (a transaction that big may wait for room).
+  //    Bigger groups close more of a burst in one block; they do not raise what each loop pays, and one moved pool
+  //    cancels the whole group (then the best loop goes alone at once, as before).
   // Only with your own node's exact reserves (every-block mode).
   batchExtras(best, pays, w) {
     const c = this.cfg.loops;
-    const max = Math.floor(Number(c.batchMax ?? 5));
+    const max = Math.floor(Number(c.batchMax ?? 8));
+    const maxHops = Math.floor(Number(c.batchMaxHops ?? 30));
+    let hopsUsed = best.hops.length;
     if (!(max > 1) || !this.fastLoops() || (this.batchOffUntil || 0) > Date.now()) return [];
     // the node never lets one transaction reserve more than half the mana (chain.send), so count against that too
     let room = w.mana - this.vhpManaReserve(w) - fromK(this.cfg.manaReserveKoin ?? 5);
@@ -1210,6 +1220,8 @@ class Bot {
       // its start token was already spent by a 1:1 stablecoin loop earlier in the group (it ends in the other coin):
       // the balance this loop was sized on is no longer there
       if (gone.has(p.l.start)) continue;
+      // the whole transaction must stay small enough for a block (compute), whatever the mana
+      if (Number.isFinite(maxHops) && maxHops > 0 && hopsUsed + p.hops.length > maxHops) continue;
       let it = p;
       if (p.hops.some(h => used.has(h.pool))) {
         // no exact reserves for a shared pool (or no exact loop to carry them): it can't be priced again, so it waits.
@@ -1233,6 +1245,7 @@ class Bot {
         maxIn = big;
       }
       carry(it);
+      hopsUsed += it.hops.length;
       (it.trialToks || []).forEach(t => trialUsed.add(t));
       out.push(it);
     }
