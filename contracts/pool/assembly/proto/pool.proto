@@ -105,6 +105,7 @@ message claim_arguments {
   bytes token_a = 1 [(koinos.btype) = ADDRESS];
   bytes token_b = 2 [(koinos.btype) = ADDRESS];
   bytes to = 3 [(koinos.btype) = ADDRESS];
+  bytes hold_token = 4 [(koinos.btype) = ADDRESS]; // v5 AB-050: optional; this token's fees stay owed (a frozen token)
 }
 
 // Calls to KCS-4 token contracts

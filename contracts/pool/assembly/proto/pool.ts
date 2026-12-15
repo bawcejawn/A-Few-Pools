@@ -1009,6 +1009,12 @@ export namespace pool {
         writer.uint32(26);
         writer.bytes(unique_name_to);
       }
+
+      const unique_name_hold_token = message.hold_token;
+      if (unique_name_hold_token !== null) {
+        writer.uint32(34);
+        writer.bytes(unique_name_hold_token);
+      }
     }
 
     static decode(reader: Reader, length: i32): claim_arguments {
@@ -1030,6 +1036,10 @@ export namespace pool {
             message.to = reader.bytes();
             break;
 
+          case 4:
+            message.hold_token = reader.bytes();
+            break;
+
           default:
             reader.skipType(tag & 7);
             break;
@@ -1042,15 +1052,18 @@ export namespace pool {
     token_a: Uint8Array | null;
     token_b: Uint8Array | null;
     to: Uint8Array | null;
+    hold_token: Uint8Array | null;
 
     constructor(
       token_a: Uint8Array | null = null,
       token_b: Uint8Array | null = null,
-      to: Uint8Array | null = null
+      to: Uint8Array | null = null,
+      hold_token: Uint8Array | null = null
     ) {
       this.token_a = token_a;
       this.token_b = token_b;
       this.to = to;
+      this.hold_token = hold_token;
     }
   }
 

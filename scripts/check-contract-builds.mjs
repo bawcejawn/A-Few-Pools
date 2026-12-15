@@ -17,14 +17,18 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export const CONTRACTS = Object.freeze(['pool', 'baskets', 'votes', 'sharelock', 'offers']);
-// where the site pins each build's fingerprint (the same value is what the owner's wallet uploads)
+// where the site pins each build's fingerprint (the same value is what the owner's wallet uploads). A build pinned in
+// more than one place has one entry per place: "<contract>" and "<contract>:<where>" (AB-094: the owner panel's copy)
 export const PINS = Object.freeze({
   pool: ['js/pools.js', 'POOL_WASM_SHA256'],
   baskets: ['js/pools.js', 'BASKETS_WASM_SHA256'],
   votes: ['js/pools.js', 'VOTES_WASM_SHA256'],
   sharelock: ['js/pools.js', 'SHARELOCK_WASM_SHA256'],
   offers: ['js/p2p-board.js', 'OFFERS_WASM_SHA256'],
+  'offers:owner': ['js/pools.js', 'OFFERS_WASM_SHA256'],
 });
+/** Every [file, name] place that pins `contract`'s build. */
+export const pinsOf = (contract) => Object.keys(PINS).filter((k) => k === contract || k.startsWith(contract + ':')).map((k) => PINS[k]);
 // the build inputs that come from the base branch, never the pull request
 export const TOOLCHAIN = Object.freeze(['package.json', 'package-lock.json', 'asconfig.json', 'asconfig.test.json', 'koinos.config.js', 'as-pect.config.js', 'scripts']);
 
@@ -67,9 +71,10 @@ export function checkContract(name, prRoot, baseRoot, log = console.log) {
   if (!existsSync(committed)) return [`${name}: the pull request has no build/release/${name}.wasm`];
   const got = sha256(committed);
   // 1. the committed build matches the site's pin (a changed pin shows in the diff of a RED file)
-  const [pinFile, pinName] = PINS[name];
-  const pin = pinIn(readFileSync(join(prRoot, pinFile), 'utf8'), pinName);
-  if (pin !== got) problems.push(`${name}: build/release/${name}.wasm is ${got}, but ${pinFile} pins ${pinName} = ${pin}`);
+  for (const [pinFile, pinName] of pinsOf(name)) {
+    const pin = pinIn(readFileSync(join(prRoot, pinFile), 'utf8'), pinName);
+    if (pin !== got) problems.push(`${name}: build/release/${name}.wasm is ${got}, but ${pinFile} pins ${pinName} = ${pin}`);
+  }
   if (!existsSync(baseDir)) {
     log(`::warning::${name}: no such contract on the base branch, so it is rebuilt with the pull request's own toolchain (new contract)`);
   }

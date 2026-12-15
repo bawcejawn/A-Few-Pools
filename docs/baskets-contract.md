@@ -1,6 +1,6 @@
 # Baskets contract (contracts/baskets)
 
-A small Koinos contract for the Rebalance page. **Live on mainnet** at `175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch` since 2026-12-04; upgraded in place to v2 (audit round 3, code `8931872a…edeb6a`) on 2026-12-06. v3 (audit 2026-12-09, code `d64a9bd2…7ade`) is built and waits for its upgrade after the re-audit (steps below).
+A small Koinos contract for the Rebalance page. **Live on mainnet** at `175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch` since 2026-12-04; upgraded in place to v2 (audit round 3, code `8931872a…edeb6a`) on 2026-12-06. v3 (audits 2026-12-09 and 2026-12-11: AB-052, AB-090 direct sponsor calls, AB-094 busy flag; code `1c10ef7e…b8d3`) is built and waits for its upgrade after the re-audit (steps below).
 
 ## What it does
 
@@ -18,7 +18,7 @@ A small Koinos contract for the Rebalance page. **Live on mainnet** at `175Wqv9S
 ## Safety
 
 - **Payments out:** tokens leave the contract only through its own code (a refund or an approval). The contract key alone can't move held payments (`authorize`).
-- **Code uploads:** an upload needs the owner AND the contract key. First the owner announces it (`announce_upgrade`, a public event), then, within 24 hours, an upload **paid by the owner wallet** and signed by the contract key (v2, audit round 3, AB-043: a stolen contract key alone can't upload). One announcement allows ONE upload: the upload closes the window itself. The owner still presses "Cancel Baskets upgrade" right after, because the live v1 code (until it is replaced) does not close the window on its own.
+- **Code uploads:** an upload needs the owner AND the contract key. First the owner announces it (`announce_upgrade`, a public event), then, within 24 hours, an upload **paid by the owner wallet** and signed by the contract key (v2, audit round 3, AB-043: a stolen contract key alone can't upload). One announcement allows ONE upload: the upload closes the window itself. The owner still presses "Cancel Baskets upgrade" right after, to be sure. `deploy.js upgrade` and `send` refuse unless the live code is exactly Baskets v2 (`8931872a…`, AB-091).
 - **Owner actions are direct calls only** (v2, AB-041): `set_settings`, `propose_owner`, `announce_upgrade`, `cancel_upgrade`, `approve_sponsor`, `refuse_sponsor` and `accept_owner` fail when another contract calls them, so a token's code running inside a transaction the owner signs can't act as the owner (the pool's AB-021 rule).
 - **Events** (v2, AB-052, AB-047): `baskets.settings_event` on every settings or owner change; `baskets.upgrade_event` when a window opens or closes (announce, cancel, an upload, a handover), naming this contract and the owner, so the upgrade alert sees it. `accept_owner` closes any window the old owner opened.
 - **Setup:** `initialize` works only in a transaction signed by the contract key, so the contract can be uploaded ONCE with the overrides already on.
@@ -66,4 +66,4 @@ Before: the upgrade alert must already watch Baskets (AB-047), and the owner wal
 4. Press "Cancel Baskets upgrade" anyway (v2 already closes the window by itself after one upload; pressing it is harmless).
 5. `node deploy.js confirm baskets-upgrade-tx.json https://api.koinos.io`: new fingerprint, three flags on, owner unchanged, window closed. `node deploy.js status 175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch` shows the same any time.
 6. Check that the upgrade alert email arrived.
-`integration/baskets.js` rehearses this on a real local chain in CI (v1 code upgraded in place, settings kept, window still open until cancelled, then refused), plus the v2 rules: no payer other than the owner, no upload without the contract key, one upload per announcement.
+`integration/baskets.js` rehearses this on a real local chain in CI (the live v2 code, `integration/fixtures/baskets-v2.wasm`, upgraded in place: settings, saved Baskets and a held sponsor payment kept, the window closed by the upload; deploy.js refuses older v1 code, AB-091), plus the v2 rules: no payer other than the owner, no upload without the contract key, one upload per announcement.

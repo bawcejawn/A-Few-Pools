@@ -18,10 +18,20 @@ test('AB-066: every contract with a committed build is in the base-toolchain che
   const m = await imp();
   assert.deepStrictEqual([...m.CONTRACTS].sort(), [...built].sort());
   for (const c of built) {
-    const [file, name] = m.PINS[c];
-    const pin = m.pinIn(fs.readFileSync(path.join(ROOT, file), 'utf8'), name);
-    assert.strictEqual(pin, m.sha256(path.join(ROOT, 'contracts', c, 'build', 'release', `${c}.wasm`)), `${c}: committed build matches ${file} ${name}`);
+    assert.ok(m.pinsOf(c).length >= 1, `${c}: pinned somewhere`);
+    for (const [file, name] of m.pinsOf(c)) {
+      const pin = m.pinIn(fs.readFileSync(path.join(ROOT, file), 'utf8'), name);
+      assert.strictEqual(pin, m.sha256(path.join(ROOT, 'contracts', c, 'build', 'release', `${c}.wasm`)), `${c}: committed build matches ${file} ${name}`);
+    }
   }
+  // AB-094: every *_WASM_SHA256 fingerprint in js/ is one the checker compares with the rebuilt contract
+  const covered = new Set(Object.values(m.PINS).map(([f, n]) => `${f}#${n}`)), missing = [];
+  for (const f of fs.readdirSync(path.join(ROOT, 'js')).filter((x) => x.endsWith('.js'))) {
+    for (const x of fs.readFileSync(path.join(ROOT, 'js', f), 'utf8').matchAll(/^[ \t]*(?:export[ \t]+)?const[ \t]+([A-Z0-9_]+_WASM_SHA256)[ \t]*=[ \t]*'[0-9a-f]{64}'/gm)) {
+      if (!covered.has(`js/${f}#${x[1]}`)) missing.push(`js/${f} ${x[1]}`);
+    }
+  }
+  assert.deepStrictEqual(missing, []);
   assert.strictEqual(m.pinIn("const X_WASM_SHA256 = 'abc';", 'X_WASM_SHA256'), null, 'only a full 64-hex fingerprint counts');
 });
 

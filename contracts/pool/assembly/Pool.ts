@@ -54,6 +54,12 @@
 //   with a checked sum, so a crafted amount can't wrap to 0 and trap.
 // - AB-067: every upgrade event (announce, cancel, the upload that closes the window, delay on, owner change) names
 //   [this contract, the owner] as impacted, so both accounts' histories show it to the upgrade alert.
+// - AB-065: transfer_shares and claim_balance must be called directly (or by the account's own smart wallet), never
+//   from another contract inside a transaction the account signed. One exception: the Share lock the owner names
+//   (set_share_lock, new storage space 11) may move shares to itself.
+// - AB-094: the busy flag holds the block time, so a flag left from an earlier block never blocks.
+// - AB-050: claim_owner_fees takes an optional hold_token (one of the pair, for example a frozen token): its fees stay
+//   owed for a later claim and the other token's fees are paid, so one frozen token never blocks the owner's fees.
 // - get_version: returns 5.
 
 import { System, Storage, Protobuf, authority, u128, Arrays, StringBytes, Crypto, value } from "@koinos/sdk-as";
@@ -70,6 +76,7 @@ const DELAY_ON_SPACE_ID = 7; // v2: one-way switch for the upgrade delay
 const ORACLE_SPACE_ID = 8;   // v2: price oracle totals per pool
 const CLAIMABLE_SPACE_ID = 9; // v3: per token + account amounts a withdrawal could not pay out (AB-031)
 const PENDING_OWNER_SPACE_ID = 10; // v3: the proposed next owner (two-step handover)
+const SHARE_LOCK_SPACE_ID = 11; // v5: the Share lock contract the owner named (AB-065); a new space, the others unchanged
 
 const UPGRADE_DELAY_MS: u64 = 48 * 3600 * 1000;      // delay ON: an announced upgrade can't happen sooner than this
 const UPGRADE_WINDOW_MS: u64 = 7 * 24 * 3600 * 1000; // ...and must happen within this window after the delay
@@ -158,6 +165,14 @@ export class Pool {
   pendingOwner: Storage.Obj<pool.address> = new Storage.Obj(
     this.contractId,
     PENDING_OWNER_SPACE_ID,
+    pool.address.decode,
+    pool.address.encode,
+    () => new pool.address()
+  );
+
+  shareLock: Storage.Obj<pool.address> = new Storage.Obj(
+    this.contractId,
+    SHARE_LOCK_SPACE_ID,
     pool.address.decode,
     pool.address.encode,
     () => new pool.address()
@@ -299,9 +314,20 @@ export class Pool {
     return false;
   }
 
+  // AB-094: the busy flag holds the time of the block this call runs in (never 0). A nested call in the same
+  // transaction runs in the same block, finds its own value and is refused. A flag some earlier block could have left
+  // behind (no known path does) holds another time and is simply taken over, so a left-over flag can never brick the
+  // pool; at worst it holds for the rest of its own block. (The block time, not the transaction id: it is readable in
+  // every call, including the test VM, and a stale flag still clears by itself within one block.)
+  _lockToken(): u64 {
+    const t = System.getHeadInfo().head_block_time;
+    return t == 0 ? 1 : t;
+  }
+
   _enter(): void {
-    if (this.lock.get()!.value != 0) fail("reentrancy");
-    this.lock.put(new pool.uint64(1));
+    const me = this._lockToken();
+    if (this.lock.get()!.value == me) fail("reentrancy");
+    this.lock.put(new pool.uint64(me));
   }
 
   _exit(): void {
@@ -318,6 +344,21 @@ export class Pool {
   _requireDirect(): void {
     const c = System.getCaller();
     if (c.caller.length > 0) fail("owner actions must be called directly, not from another contract");
+  }
+
+  // AB-065: a share transfer or a claim must come from the signed transaction itself, or from the account's own smart
+  // wallet; never from another contract running inside a transaction the account signed (a token hook or a router
+  // leg would otherwise move the account's shares or claimable balance to itself)
+  // One exception, for transfer_shares only: the Share lock contract the owner named (set_share_lock) may move shares
+  // to ITSELF; it only does so from its own lock(), which must itself be called directly by the account (its AB-065).
+  _requireDirectFor(account: Uint8Array, to: Uint8Array | null = null): void {
+    const caller = System.getCaller().caller;
+    if (caller.length == 0 || Arrays.equal(caller, account)) return;
+    if (to) {
+      const sl = this.shareLock.get()!.value;
+      if (sl && sl!.length > 0 && Arrays.equal(caller, sl!) && Arrays.equal(to!, sl!)) return;
+    }
+    fail("call this directly from your wallet, not through another contract");
   }
 
   _requireOwner(): void {
@@ -394,6 +435,32 @@ export class Pool {
    */
   get_owner(): pool.address {
     return this.owner.get()!;
+  }
+
+  /**
+   * v5 (AB-065): owner only. Name the Share lock contract, the one contract that may call transfer_shares inside
+   * a liquidity provider's transaction, and only to move shares to itself (its lock). The empty address turns that
+   * off. Never this contract's own address.
+   * @external
+   * @event pool.share_lock_event pool.address
+   */
+  set_share_lock(args: pool.address): pool.empty_object {
+    this._requireOwner();
+    const v = args.value;
+    if (v && v!.length > 0) this._recipient(v, "share lock");
+    this.shareLock.put(new pool.address(v && v!.length > 0 ? v : new Uint8Array(0)));
+    // impacts the contract and the owner, like the upgrade events (AB-067): the bot's upgrade watch reads both histories
+    System.event("pool.share_lock_event", Protobuf.encode(new pool.address(v && v!.length > 0 ? v : new Uint8Array(0)), pool.address.encode), [this.contractId, this.owner.get()!.value!]);
+    return new pool.empty_object();
+  }
+
+  /**
+   * v5: the Share lock contract named with set_share_lock (empty if none).
+   * @external
+   * @readonly
+   */
+  get_share_lock(): pool.address {
+    return this.shareLock.get()!;
   }
 
   /**
@@ -528,12 +595,22 @@ export class Pool {
       this._requireAuthority(fs.collector!);
       to = fs.fee_to!;
     }
+    // AB-050: which side (if any) is held back; checked before the lock (AB-008)
+    let hold = 0;
+    if (args.hold_token && args.hold_token!.length > 0) {
+      const h = this._token(args.hold_token);
+      if (Arrays.equal(h, ta) || Arrays.equal(h, tb)) hold = -1; else fail("hold_token must be one of the pair");
+    }
     this._enter();
     const key = this._key(ta, tb);
     const p = this._getPool(ta, tb);
-    const fa = p.owner_fees_a, fb = p.owner_fees_b;
-    p.owner_fees_a = 0;
-    p.owner_fees_b = 0;
+    if (hold == -1) hold = Arrays.equal(args.hold_token!, p.token_a!) ? 1 : 2;
+    // AB-050 (AFP-C-07): the held side (a token that refuses transfers, for example frozen by its admin) stays owed in
+    // the pool for a later claim; the other side is paid. One frozen token never blocks the owner's fees. (A failed
+    // token call is never caught and carried on from: the caller names the frozen token, as with exit_liquidity.)
+    const fa = hold == 1 ? 0 : p.owner_fees_a, fb = hold == 2 ? 0 : p.owner_fees_b;
+    p.owner_fees_a -= fa;
+    p.owner_fees_b -= fb;
     this.pools.put(key, p);
     this._transfer(p.token_a!, this.contractId, to, fa);
     this._transfer(p.token_b!, this.contractId, to, fb);
@@ -832,6 +909,7 @@ export class Pool {
     const ta = this._token(args.token_a), tb = this._token(args.token_b);
     if (Arrays.equal(from, this.contractId)) fail("from can not be the pool contract itself");
     if (Arrays.equal(from, to)) fail("from and to are the same wallet");
+    this._requireDirectFor(from, to); // AB-065 (the named Share lock may move shares to itself)
     this._requireAuthority(from);
     if (args.shares == 0) fail("shares must be positive"); // AB-008: before the lock
     this._enter();
@@ -875,6 +953,7 @@ export class Pool {
     const token = this._token(args.token);
     const account = this._address(args.account, "account");
     const to = this._recipient(args.to, "to");
+    this._requireDirectFor(account); // AB-065
     this._requireAuthority(account);
     const k = concat(token, account);
     const c = this.claimable.get(k)!;

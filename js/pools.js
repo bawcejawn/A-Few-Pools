@@ -563,14 +563,22 @@
   // the transaction id rebuilt offline from the header fields and the operations themselves (all fields given: no node call)
   const rebuildTx = async t => { const h = t.header; return JSON.parse(JSON.stringify(await Transaction.prepareTransaction({ header: { chain_id: h.chain_id, rc_limit: h.rc_limit, nonce: h.nonce, payer: h.payer, ...(h.payee ? { payee: h.payee } : {}) }, operations: JSON.parse(JSON.stringify(t.operations)) }))); };
   const rebuildId = async t => (await rebuildTx(t)).id;
-  // the pool code build "Send prepared upgrade" accepts: v5 (AB-064 amount bound, AB-067 upgrade events name pool + owner) (contracts/pool/build/release/pool.wasm; a test checks it)
-  const POOL_WASM_SHA256 = 'e4af16073678ebff0a1477d47a52e365ef77c0175a9e5a49682de41aaccfa1ba';
+  // the pool code build "Send prepared upgrade" accepts: v5 (AB-064 amount bound, AB-067 upgrade events name pool + owner, AB-065 direct calls + Share lock, AB-050 hold_token on owner fees, AB-094 block-time busy flag) (contracts/pool/build/release/pool.wasm; a test checks it)
+  const POOL_WASM_SHA256 = '31404cb82e6f2ac9e622ef1e0849c391a5223949c1e622458dd58d4f3e2458c3';
   // Baskets (audit round 3): the same flow for an upgrade of the Baskets contract (contracts/baskets/deploy.js upgrade)
   const bkC = () => new Contract({ id: CFG.baskets, abi: window.BASKETS_ABI, provider });
   const POOL_TARGET = () => ({ contract: CONTRACT, kinds: ['upgrade', 'reupload'], wasm: POOL_WASM_SHA256, name: 'pool', abi: JSON.stringify(window.POOL_ABI),
     window: async () => { const up = (await pool.functions.get_upgrade()).result || {}, now = Date.now(); return !!Number(up.announced_at || 0) && !up.cancelled && now >= Number(up.allowed_from) && now <= Number(up.allowed_until); },
     owner: async () => OWNER, announce: 'Announce upgrade' });
+  // AB-091: a Baskets upgrade replaces only the live Baskets v2 code (the code the upgrade was rehearsed from), as in deploy.js
+  const BASKETS_UPGRADE_FROM = '8931872a83f63bb9f8cef0e4562adbce85bc35357a1d733b861b5b6945edeb6a';
+  // the koilib system read (get_contract_metadata) answers '0x1220<sha256>' on mainnet nodes (contract_meta_store has the ABI only)
+  const liveCodeSha = async id => {
+    const r = await provider.invokeGetContractMetadata(id);
+    return String((r && r.value && r.value.hash) || '').replace(/^0x/i, '').toLowerCase().replace(/^1220/, '');
+  };
   const BASKETS_TARGET = () => ({ contract: CFG.baskets, kinds: ['baskets-upgrade'], wasm: BASKETS_WASM_SHA256, name: 'Baskets', abi: JSON.stringify(window.BASKETS_ABI),
+    from: async () => { let live = ''; try { live = await liveCodeSha(CFG.baskets); } catch (e) {} return live === BASKETS_UPGRADE_FROM ? null : live ? `The live Baskets code (${live.slice(0, 16)}...) is not Baskets v2, the only code this upgrade was rehearsed from. Send Claude a screenshot.` : 'Could not read the live Baskets code fingerprint from the node. Try again in a minute.'; },
     window: async () => { const up = (await bkC().functions.get_upgrade()).result || {}; return !!Number(up.announced_at || 0) && Date.now() <= Number(up.allowed_until); },
     owner: async () => ((await bkC().functions.get_settings()).result || {}).owner, announce: 'Announce Baskets upgrade' });
   async function doSendPrepared(fileObj, tgt = POOL_TARGET()) {
@@ -584,6 +592,7 @@
     if (!r.ok) throw new Error('Not sent. ' + r.errors.join(' '));
     // the contract only accepts the upload inside the announced window: check before the owner signs (else mana is wasted)
     if (!(await tgt.window())) throw new Error(`Not sent. The upload window is not open: press "${tgt.announce}" first (then get a fresh file from deploy.js).`);
+    if (tgt.from) { const bad = await tgt.from(); if (bad) throw new Error('Not sent. ' + bad); }
     if (!(await review({ title: r.file.what === 'reupload' ? 'Send the prepared re-upload' : r.file.what === 'baskets-upgrade' ? 'Send the prepared Baskets upgrade' : 'Send the prepared code upgrade', intro: 'This replaces the ' + tgt.name + ' contract\'s code with the code in the file. Compare the fingerprint with the one Claude gave you in chat: every character must match.', rows: r.rows, warn: 'Only send a file Claude gave you, right after "' + tgt.announce + '". If anything looks different, press Cancel.' }))) return;
     if (!(window.TermsGate && await window.TermsGate.beforeSend())) throw new Error('You need to agree to the Terms of Use before sending a transaction.');
     W.busy = true; renderAll();
@@ -626,7 +635,7 @@
   const BASKETS_SETTINGS = { price_per_week: '1000000000', max_active: 50, request_fee: '100000000' };
   // the fingerprint of contracts/baskets/build/release/baskets.wasm: initialize RUNS inside a transaction the owner wallet
   // signs, so only this exact code may be set up from here (a test checks it against the build)
-  const BASKETS_WASM_SHA256 = 'd64a9bd2c7d54f77351158a01921f46235a3c086af1af01e7b3f9e7cf7da7ade';
+  const BASKETS_WASM_SHA256 = '1c10ef7e086008aba4a7794993e58676826c38d6e44cf6461bcf1fdbfa7bb8d3';
   const basketsOps = (contract, bytecodeB64) => window.AFPPrepared.basketsSetupOps(Contract, window.BASKETS_ABI, contract, bytecodeB64,
     { owner: W.address, pay_token: window.OFFICIAL_TOKENS.koinos.find(t => t.sym === 'vUSDT').id, fee_to: CFG.feeTo, ...BASKETS_SETTINGS });
   async function doSendBaskets(fileObj) {

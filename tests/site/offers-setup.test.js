@@ -60,7 +60,10 @@ test('a good set-up file passes and shows the fingerprint', async () => {
 test('the page only uploads the committed offer board build, and checks the file before the review and Kondor', async () => {
   const built = crypto.createHash('sha256').update(fs.readFileSync(path.join(root, 'contracts', 'offers', 'build', 'release', 'offers.wasm'))).digest('hex');
   const p = fs.readFileSync(path.join(root, 'js', 'pools.js'), 'utf8');
-  assert.match(p, new RegExp(`const OFFERS_WASM_SHA256 = '${built}';`));
+  // exactly one real (non-comment) const, the same rule as main's checker (AB-094: a commented copy must not pass)
+  const pins = [...p.matchAll(/^[ \t]*(?:export[ \t]+)?const[ \t]+OFFERS_WASM_SHA256[ \t]*=[ \t]*'([0-9a-f]{64})';/gm)];
+  assert.strictEqual(pins.length, 1);
+  assert.strictEqual(pins[0][1], built);
   const good = await fileOf(await deployOps());
   assert.strictEqual((await checkPreparedOffers(good, { ...want, wasmSha256: built })).ok, false, 'other code than the build');
   assert.strictEqual((await checkPreparedOffers(good, { ...want, wasmSha256: undefined })).ok, false, 'no fingerprint given: refused');

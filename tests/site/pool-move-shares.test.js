@@ -46,7 +46,10 @@ test('the Move shares box is hidden until the contract says it runs v4', () => {
 
 test('"Send prepared upgrade" pins the pool build in the repo', () => {
   const built = crypto.createHash('sha256').update(fs.readFileSync(path.join(root, 'contracts', 'pool', 'build', 'release', 'pool.wasm'))).digest('hex');
-  assert.match(js, new RegExp(`const POOL_WASM_SHA256 = '${built}';`));
+  // exactly one real (non-comment) const, the same rule as main's checker (AB-094: a commented copy must not pass)
+  const pins = [...js.matchAll(/^[ \t]*(?:export[ \t]+)?const[ \t]+POOL_WASM_SHA256[ \t]*=[ \t]*'([0-9a-f]{64})';/gm)];
+  assert.strictEqual(pins.length, 1);
+  assert.strictEqual(pins[0][1], built);
   // (audit round 3: one send flow for the pool and the Baskets contract; the pool target names the pool build)
   assert.match(js, /AFPPrepared\.checkPrepared\(await fileObj\.text\(\), \{[^}]*wasmSha256: tgt\.wasm, abi: tgt\.abi \}\)/); // AB-053: and the build's ABI
   assert.match(js, /const POOL_TARGET = \(\) => \(\{ contract: CONTRACT, kinds: \['upgrade', 'reupload'\], wasm: POOL_WASM_SHA256,/);

@@ -158,7 +158,7 @@ describe("pool v2: fee controls", () => {
 
   it("refused while another pool call holds the lock (no change in the middle of a swap)", () => {
     const p = fresh();
-    p.lock.put(new pool.uint64(1));
+    p.lock.put(new pool.uint64(p._lockToken())); // AB-094: a call running in this same block holds the flag
     auth(OWNER); P = p;
     expect(() => { P!.set_pool_fees(fees(300, 2000)); }).toThrow("reentrancy");
   });
