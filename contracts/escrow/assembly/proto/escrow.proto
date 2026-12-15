@@ -1,0 +1,197 @@
+syntax = "proto3";
+
+package escrow;
+
+import "koinos/options.proto";
+
+message empty_object {}
+
+message address {
+  bytes value = 1 [(koinos.btype) = ADDRESS];
+}
+
+message uint64 {
+  uint64 value = 1 [jstype = JS_STRING];
+}
+
+message bool_value {
+  bool value = 1;
+}
+
+// the transaction changing a deal (no reentry inside the same transaction)
+message busy_lock {
+  bytes transaction = 1;
+}
+
+// token calls
+message balance_of_args {
+  bytes owner = 1 [(koinos.btype) = ADDRESS];
+}
+
+message transfer_args {
+  bytes from = 1 [(koinos.btype) = ADDRESS];
+  bytes to = 2 [(koinos.btype) = ADDRESS];
+  uint64 value = 3 [jstype = JS_STRING];
+  string memo = 4;
+}
+
+// ---------- settings ----------
+
+// the most a single fee (one side of one take) can be in this token, in its smallest units
+message fee_cap {
+  bytes token = 1 [(koinos.btype) = CONTRACT_ID];
+  uint64 cap = 2 [jstype = JS_STRING];
+}
+
+message fee_settings {
+  bytes fee_to = 1 [(koinos.btype) = ADDRESS]; // where fees go, straight from the take
+  uint32 fee_bps = 2;                          // per side, 0 to 15 (0.15%)
+  repeated fee_cap caps = 3;                   // at most 10; a token without a cap pays fee_bps uncapped
+}
+
+message pending_settings {
+  fee_settings settings = 1;
+  uint64 effective_at = 2 [jstype = JS_STRING]; // 0 = nothing pending
+}
+
+// the settings in force now, and any announced change with the time it takes effect
+message settings_info {
+  fee_settings current = 1;
+  fee_settings pending = 2;
+  uint64 effective_at = 3 [jstype = JS_STRING];
+}
+
+message settings_event {
+  fee_settings settings = 1;
+  uint64 effective_at = 2 [jstype = JS_STRING];
+  bool cancelled = 3;
+}
+
+message initialize_args {
+  bytes owner = 1 [(koinos.btype) = ADDRESS];
+  fee_settings settings = 2;
+}
+
+// ---------- roles, pause, upgrade ----------
+
+message owner_event {
+  bytes owner = 1 [(koinos.btype) = ADDRESS];
+  bytes pending = 2 [(koinos.btype) = ADDRESS];
+}
+
+message pause_args {
+  bool value = 1;
+}
+
+message token_pause_args {
+  bytes token = 1 [(koinos.btype) = CONTRACT_ID];
+  bool value = 2;
+}
+
+message pause_event {
+  bytes token = 1 [(koinos.btype) = CONTRACT_ID]; // empty = the whole escrow
+  bool paused = 2;
+  bytes by = 3 [(koinos.btype) = ADDRESS];
+}
+
+message upgrade_state {
+  uint64 announced_at = 1 [jstype = JS_STRING];
+}
+
+message upgrade_event {
+  uint64 announced_at = 1 [jstype = JS_STRING];
+  uint64 allowed_from = 2 [jstype = JS_STRING];
+  uint64 allowed_until = 3 [jstype = JS_STRING];
+  bool cancelled = 4;
+}
+
+// ---------- deals ----------
+
+message create_args {
+  bytes maker = 1 [(koinos.btype) = ADDRESS];
+  bytes taker = 2 [(koinos.btype) = ADDRESS];
+  bytes give_token = 3 [(koinos.btype) = CONTRACT_ID];
+  uint64 give_amount = 4 [jstype = JS_STRING];
+  bytes get_token = 5 [(koinos.btype) = CONTRACT_ID];
+  uint64 get_amount = 6 [jstype = JS_STRING];
+  uint64 deadline = 7 [jstype = JS_STRING];
+  string note = 8;
+}
+
+message deal {
+  uint64 id = 1 [jstype = JS_STRING];
+  bytes maker = 2 [(koinos.btype) = ADDRESS];
+  bytes taker = 3 [(koinos.btype) = ADDRESS];
+  bytes give_token = 4 [(koinos.btype) = CONTRACT_ID];
+  uint64 give_amount = 5 [jstype = JS_STRING];
+  bytes get_token = 6 [(koinos.btype) = CONTRACT_ID];
+  uint64 get_amount = 7 [jstype = JS_STRING];
+  uint64 deadline = 8 [jstype = JS_STRING];
+  string note = 9;
+  uint32 state = 10; // 1 open, 2 taken, 3 cancelled
+  uint64 created_at = 11 [jstype = JS_STRING];
+  uint64 closed_at = 12 [jstype = JS_STRING];
+  bytes taken_by = 13 [(koinos.btype) = ADDRESS];
+  bytes cancelled_to = 14 [(koinos.btype) = ADDRESS];
+  uint64 fee_give = 15 [jstype = JS_STRING]; // paid out of give_amount at the take (the taker got the rest)
+  uint64 fee_get = 16 [jstype = JS_STRING];  // paid by the taker on top of get_amount at the take
+  bytes fee_to = 17 [(koinos.btype) = ADDRESS];
+}
+
+// a take names the terms AND the fees the taker reviewed; it is refused unless they all match
+message take_args {
+  uint64 id = 1 [jstype = JS_STRING];
+  bytes taker = 2 [(koinos.btype) = ADDRESS];
+  bytes give_token = 3 [(koinos.btype) = CONTRACT_ID];
+  uint64 give_amount = 4 [jstype = JS_STRING];
+  bytes get_token = 5 [(koinos.btype) = CONTRACT_ID];
+  uint64 get_amount = 6 [jstype = JS_STRING];
+  bytes maker = 7 [(koinos.btype) = ADDRESS];
+  uint64 fee_give = 8 [jstype = JS_STRING];
+  uint64 fee_get = 9 [jstype = JS_STRING];
+}
+
+message take_fees_args {
+  uint64 id = 1 [jstype = JS_STRING];
+  bytes taker = 2 [(koinos.btype) = ADDRESS];
+}
+
+message take_fees {
+  uint64 fee_give = 1 [jstype = JS_STRING];
+  uint64 fee_get = 2 [jstype = JS_STRING];
+  bytes fee_to = 3 [(koinos.btype) = ADDRESS];
+}
+
+message deal_id_args {
+  uint64 id = 1 [jstype = JS_STRING];
+}
+
+message cancel_to_args {
+  uint64 id = 1 [jstype = JS_STRING];
+  bytes to = 2 [(koinos.btype) = ADDRESS];
+}
+
+message list_args {
+  uint64 start = 1 [jstype = JS_STRING];
+  uint32 limit = 2;
+  bool descending = 3;
+}
+
+message account_list_args {
+  bytes account = 1 [(koinos.btype) = ADDRESS];
+  uint64 start = 2 [jstype = JS_STRING];
+  uint32 limit = 3;
+  bool descending = 4;
+}
+
+message deals {
+  repeated deal deals = 1;
+}
+
+message info {
+  string template = 1;
+  uint64 deal_count = 2 [jstype = JS_STRING];
+  uint32 max_days = 3;
+  bytes owner = 4 [(koinos.btype) = ADDRESS];
+  bool paused = 5;
+}
