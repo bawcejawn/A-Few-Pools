@@ -14,9 +14,9 @@
 // - authorize(): the contract key can no longer move the pool's tokens. A transfer out of the pool is only accepted
 //   when this contract's own code makes it (swaps, withdrawals, fee claims). (AB-005)
 // - Code upgrades need TWO keys: an owner announcement (announce_upgrade, public: pool.upgrade_event) AND the
-//   contract key's signature on the upload. The 48-hour delay is built in but OFF at first: while it is off, the
+//   contract key's signature on the upload. The 24-hour (48 before v5) delay is built in but OFF at first: while it is off, the
 //   upload may follow the announcement at once, within 24 hours. The owner can switch the delay on once
-//   (enable_upgrade_delay) and it can never be switched off again; then the upload must wait 48 hours after the
+//   (enable_upgrade_delay) and it can never be switched off again; then the upload must wait 24 hours after the
 //   announcement and happen within the 7 days after that. (AB-005)
 // - The owner can change each pool's fee (1 to 300 bps = up to 3%) and the owner's cut of it (0 to 2000 bps of the
 //   fee = up to 20%), up or down, at any time, whether the delay is on or off. Both caps are fixed in this code; only
@@ -60,6 +60,15 @@
 // - AB-094: the busy flag holds the block time, so a flag left from an earlier block never blocks.
 // - AB-050: claim_owner_fees takes an optional hold_token (one of the pair, for example a frozen token): its fees stay
 //   owed for a later claim and the other token's fees are paid, so one frozen token never blocks the owner's fees.
+// - v5 security switches (Carl 2026-12-15), every one OFF until the owner turns it on:
+//   * set_token_paused: pause swaps and deposits in every pool holding one token (withdrawals always work).
+//   * set_guardian: a pause-only wallet. It may pause (everything or one token) but never resume, move tokens or
+//     change a setting. Pausing stays the owner's too; resuming is the owner's only.
+//   * set_limits: an outflow limit (a swap may not leave either side of a pool more than X% below where it stood at
+//     the start of the window) and a price-move limit (not more than Y% from the window-start price). Each 0 (off) or
+//     5% to 90%; window 5 min to 24 h (default 1 h). Liquidity added or removed never counts. New spaces 12 to 15.
+//   * claim_owner_fees: the owner's own claim goes only to the owner or fee_to, never a third address.
+//   * the one-way upgrade delay is 24 hours (was 48), window 7 days after it.
 // - get_version: returns 5.
 
 import { System, Storage, Protobuf, authority, u128, Arrays, StringBytes, Crypto, value } from "@koinos/sdk-as";
@@ -77,8 +86,12 @@ const ORACLE_SPACE_ID = 8;   // v2: price oracle totals per pool
 const CLAIMABLE_SPACE_ID = 9; // v3: per token + account amounts a withdrawal could not pay out (AB-031)
 const PENDING_OWNER_SPACE_ID = 10; // v3: the proposed next owner (two-step handover)
 const SHARE_LOCK_SPACE_ID = 11; // v5: the Share lock contract the owner named (AB-065); a new space, the others unchanged
+const LIMITS_SPACE_ID = 12;      // v5 switches: outflow and price-move limits (all 0 = off)
+const LIMIT_STATE_SPACE_ID = 13; // v5 switches: per pool, the reserves at the start of the limit window
+const TOKEN_PAUSE_SPACE_ID = 14; // v5 switches: tokens paused one by one
+const GUARDIAN_SPACE_ID = 15;    // v5 switches: the pause-only guardian (empty = none)
 
-const UPGRADE_DELAY_MS: u64 = 48 * 3600 * 1000;      // delay ON: an announced upgrade can't happen sooner than this
+const UPGRADE_DELAY_MS: u64 = 24 * 3600 * 1000;      // delay ON: an announced upgrade can't happen sooner than this (Carl 2026-12-15: 24 h)
 const UPGRADE_WINDOW_MS: u64 = 7 * 24 * 3600 * 1000; // ...and must happen within this window after the delay
 const NO_DELAY_WINDOW_MS: u64 = 24 * 3600 * 1000;    // delay OFF: the upload must happen within 24 hours of the announcement
 
@@ -87,6 +100,13 @@ const VERSION: u64 = 5;
 const OWNER_SHARE_BPS: u32 = 1000; // 10% of the fee: the owner's cut when a pool is created
 const MAX_OWNER_SHARE_BPS: u32 = 2000; // v2: the owner's cut can be changed, but never above 20% of the fee
 const BPS: u64 = 10000;
+// v5 switches: the owner may set each limit to 0 (off) or to a value inside these bounds, so a typo can never freeze
+// trading (too small) or make a limit meaningless (too big)
+const MIN_LIMIT_BPS: u32 = 500;   // 5%
+const MAX_LIMIT_BPS: u32 = 9000;  // 90%
+const DEFAULT_WINDOW_S: u64 = 3600;
+const MIN_WINDOW_S: u64 = 300;
+const MAX_WINDOW_S: u64 = 86400;
 const MINIMUM_SHARES: u64 = 1000; // locked forever on the first deposit (prevents share-price manipulation)
 const TRANSFER_ENTRY: u32 = 0x27f576ca;
 
@@ -250,6 +270,38 @@ export class Pool {
     () => new pool.uint64(0)
   );
 
+  limits: Storage.Obj<pool.limits> = new Storage.Obj(
+    this.contractId,
+    LIMITS_SPACE_ID,
+    pool.limits.decode,
+    pool.limits.encode,
+    () => new pool.limits(0, 0, 0)
+  );
+
+  limitState: Storage.Map<Uint8Array, pool.limit_state> = new Storage.Map(
+    this.contractId,
+    LIMIT_STATE_SPACE_ID,
+    pool.limit_state.decode,
+    pool.limit_state.encode,
+    () => new pool.limit_state(0, 0, 0)
+  );
+
+  tokenPaused: Storage.Map<Uint8Array, pool.bool_value> = new Storage.Map(
+    this.contractId,
+    TOKEN_PAUSE_SPACE_ID,
+    pool.bool_value.decode,
+    pool.bool_value.encode,
+    () => new pool.bool_value(false)
+  );
+
+  guardian: Storage.Obj<pool.address> = new Storage.Obj(
+    this.contractId,
+    GUARDIAN_SPACE_ID,
+    pool.address.decode,
+    pool.address.encode,
+    () => new pool.address(new Uint8Array(0))
+  );
+
   // ---------- helpers ----------
 
   // a token id must be a 25-byte Koinos address (checked before anything is stored or locked)
@@ -273,6 +325,76 @@ export class Pool {
 
   _notPaused(): void {
     if (this.pausedFlag.get()!.value) fail("paused: swaps and deposits are stopped (withdrawals still work)");
+  }
+
+  // v5 switches: the whole platform, then each of the two tokens
+  _notPausedPair(ta: Uint8Array, tb: Uint8Array): void {
+    this._notPaused();
+    if (this.tokenPaused.get(ta)!.value || this.tokenPaused.get(tb)!.value) fail("paused: this token is paused (withdrawals still work)");
+  }
+
+  _limitsOn(l: pool.limits): bool {
+    return l.outflow_bps > 0 || l.price_bps > 0;
+  }
+
+  // v5 switches: check the outflow and price-move limits for a swap that leaves pool p at (newA, newB).
+  // Off (both 0) = nothing read or written, so trading costs the same as before.
+  _checkLimits(key: Uint8Array, p: pool.pool_object, newA: u64, newB: u64): void {
+    const l = this.limits.get()!;
+    if (!this._limitsOn(l)) return;
+    const now = this._now() / 1000;
+    const w = l.window_s > 0 ? l.window_s : DEFAULT_WINDOW_S;
+    let st = this.limitState.get(key)!;
+    // a new window starts from where the pool stands before this swap
+    const fresh = st.ref_a == 0 || st.ref_b == 0 || now < st.start_s || now - st.start_s >= w;
+    if (fresh) st = new pool.limit_state(now, p.reserve_a, p.reserve_b);
+    if (l.outflow_bps > 0) {
+      const keep = (BPS - (l.outflow_bps as u64));
+      // newX * BPS < refX * keep  <=>  more than outflow_bps of refX has left since the window start
+      if (u128.lt(u128.mul(u128.fromU64(newA), u128.fromU64(BPS)), u128.mul(u128.fromU64(st.ref_a), u128.fromU64(keep))) ||
+          u128.lt(u128.mul(u128.fromU64(newB), u128.fromU64(BPS)), u128.mul(u128.fromU64(st.ref_b), u128.fromU64(keep))))
+        fail("limit: this swap would take more out of the pool than the owner's outflow limit allows right now");
+    }
+    if (l.price_bps > 0) {
+      // price as B per A: newB/newA against refB/refA, compared by cross products (no rounding)
+      const now128 = u128.mul(u128.fromU64(newB), u128.fromU64(st.ref_a));
+      const ref128 = u128.mul(u128.fromU64(st.ref_b), u128.fromU64(newA));
+      const hi = u128.mul(ref128, u128.fromU64(BPS + (l.price_bps as u64)));
+      const lo = u128.mul(ref128, u128.fromU64(BPS - (l.price_bps as u64)));
+      const x = u128.mul(now128, u128.fromU64(BPS));
+      if (u128.gt(x, hi) || u128.lt(x, lo)) fail("limit: this swap would move the price more than the owner's price limit allows right now");
+    }
+    if (fresh) this.limitState.put(key, st);
+  }
+
+  // v5 switches: liquidity added or removed rescales the window start by the change in total shares, so a provider
+  // leaving never counts as outflow and a deposit never opens extra room. Only while a limit is on.
+  _rescaleLimits(key: Uint8Array, oldShares: u64, newShares: u64): void {
+    if (!this._limitsOn(this.limits.get()!)) return;
+    const st = this.limitState.get(key)!;
+    if (st.ref_a == 0 || st.ref_b == 0 || oldShares == 0) return;
+    st.ref_a = mulDiv(st.ref_a, newShares, oldShares);
+    st.ref_b = mulDiv(st.ref_b, newShares, oldShares);
+    if (st.ref_a == 0 || st.ref_b == 0) { this.limitState.remove(key); return; }
+    this.limitState.put(key, st);
+  }
+
+  // v5 switches: the guardian, if one is named and has signed this transaction (called directly)
+  _isGuardian(): bool {
+    const g = this.guardian.get()!.value;
+    if (!g || g!.length == 0) return false;
+    return System.checkAuthority(authority.authorization_type.contract_call, g!);
+  }
+
+  // pausing: the owner or the guardian; resuming: the owner only
+  _requirePauser(value: bool): Uint8Array {
+    this._requireDirect();
+    const o = this.owner.get()!;
+    if (!o.value || o.value!.length == 0) fail("not initialized");
+    if (System.checkAuthority(authority.authorization_type.contract_call, o.value!)) return o.value!;
+    if (value && this._isGuardian()) return this.guardian.get()!.value!;
+    fail(value ? "only the owner or the guardian can pause" : "only the owner can resume");
+    return new Uint8Array(0);
   }
 
   _now(): u64 {
@@ -581,19 +703,22 @@ export class Pool {
    * @external
    */
   claim_owner_fees(args: pool.claim_arguments): pool.empty_object {
-    // The owner claims to any address. The collector (if set) may claim too, but the fees then
-    // always go to fee_to, which only the owner can set.
+    // The owner claims to the owner's own address or to fee_to (v5: never a third address, so a stolen owner session
+    // can't send the fees elsewhere). The collector (if set) may claim too, but the fees then always go to fee_to,
+    // which only the owner can set.
     const o = this.owner.get()!;
     if (!o.value || o.value!.length == 0) fail("not initialized");
     const ta = this._token(args.token_a), tb = this._token(args.token_b);
     let to = this._recipient(args.to, "to");
+    const fs = this.feeSettings.get()!;
     // AB-021: the owner branch needs a direct call; called from a contract, only the collector rule applies
     const direct = System.getCaller().caller.length == 0;
     if (!direct || !System.checkAuthority(authority.authorization_type.contract_call, o.value!)) {
-      const fs = this.feeSettings.get()!;
       if (!fs.collector || fs.collector!.length == 0 || !fs.fee_to || fs.fee_to!.length == 0) fail("not authorized");
       this._requireAuthority(fs.collector!);
       to = fs.fee_to!;
+    } else if (!Arrays.equal(to, o.value!) && !(fs.fee_to && fs.fee_to!.length > 0 && Arrays.equal(to, fs.fee_to!))) {
+      fail("owner fees can only go to the owner or the fee wallet");
     }
     // AB-050: which side (if any) is held back; checked before the lock (AB-008)
     let hold = 0;
@@ -650,12 +775,13 @@ export class Pool {
   // ---------- v2: pause and upgrade delay ----------
 
   /**
-   * Owner only: pause (true) or resume (false) swaps and deposits. Withdrawals always work.
+   * Pause (true) or resume (false) swaps and deposits in every pool. Withdrawals always work.
+   * v5: the owner can pause and resume; the guardian (if the owner named one) can only pause.
    * @external
    * @event pool.paused_event pool.paused_event
    */
   set_paused(args: pool.bool_value): pool.empty_object {
-    this._requireOwner();
+    this._requirePauser(args.value);
     this.pausedFlag.put(new pool.bool_value(args.value));
     System.event("pool.paused_event", Protobuf.encode(new pool.paused_event(args.value), pool.paused_event.encode), []);
     return new pool.empty_object();
@@ -670,7 +796,89 @@ export class Pool {
   }
 
   /**
-   * Owner only, ONE WAY: switch the 48-hour announced-upgrade delay on. It can never be switched off again.
+   * v5: pause (true) or resume (false) swaps and deposits in every pool that holds `token`. Withdrawals always work.
+   * The owner can pause and resume; the guardian can only pause.
+   * @external
+   * @event pool.token_paused_event pool.token_paused_event
+   */
+  set_token_paused(args: pool.token_pause_arguments): pool.empty_object {
+    const t = this._token(args.token);
+    const by = this._requirePauser(args.value);
+    this.tokenPaused.put(t, new pool.bool_value(args.value));
+    System.event("pool.token_paused_event", Protobuf.encode(new pool.token_paused_event(t, args.value, by), pool.token_paused_event.encode), [t, this.contractId]);
+    return new pool.empty_object();
+  }
+
+  /**
+   * v5: is this token paused?
+   * @external
+   * @readonly
+   */
+  get_token_paused(args: pool.token_arguments): pool.bool_value {
+    return this.tokenPaused.get(this._token(args.token))!;
+  }
+
+  /**
+   * v5, owner only: name the guardian, a wallet that can pause (everything or one token) but never resume, move
+   * tokens or change any setting. The empty address removes it. Never this contract or the owner.
+   * @external
+   * @event pool.guardian_event pool.address
+   */
+  set_guardian(args: pool.address): pool.empty_object {
+    this._requireOwner();
+    const v = args.value;
+    const g = v && v!.length > 0 ? this._recipient(v, "guardian") : new Uint8Array(0);
+    if (g.length > 0 && Arrays.equal(g, this.owner.get()!.value!)) fail("the guardian must be a different wallet from the owner");
+    this.guardian.put(new pool.address(g));
+    System.event("pool.guardian_event", Protobuf.encode(new pool.address(g), pool.address.encode), [this.contractId, this.owner.get()!.value!]);
+    return new pool.empty_object();
+  }
+
+  /**
+   * v5: the guardian (empty if none)
+   * @external
+   * @readonly
+   */
+  get_guardian(): pool.address {
+    return this.guardian.get()!;
+  }
+
+  /**
+   * v5, owner only: the outflow and price-move limits. Each is 0 (off, the default) or 5% to 90% (500 to 9000 bps).
+   * window_s: 0 (one hour) or 300 to 86400 seconds.
+   * @external
+   * @event pool.limits_event pool.limits
+   */
+  set_limits(args: pool.limits): pool.empty_object {
+    this._requireOwner();
+    if (args.outflow_bps != 0 && (args.outflow_bps < MIN_LIMIT_BPS || args.outflow_bps > MAX_LIMIT_BPS)) fail("outflow limit must be 0 (off) or 500 to 9000 bps");
+    if (args.price_bps != 0 && (args.price_bps < MIN_LIMIT_BPS || args.price_bps > MAX_LIMIT_BPS)) fail("price limit must be 0 (off) or 500 to 9000 bps");
+    if (args.window_s != 0 && (args.window_s < MIN_WINDOW_S || args.window_s > MAX_WINDOW_S)) fail("window must be 0 (one hour) or 300 to 86400 seconds");
+    this.limits.put(new pool.limits(args.outflow_bps, args.price_bps, args.window_s));
+    System.event("pool.limits_event", Protobuf.encode(new pool.limits(args.outflow_bps, args.price_bps, args.window_s), pool.limits.encode), [this.contractId, this.owner.get()!.value!]);
+    return new pool.empty_object();
+  }
+
+  /**
+   * v5: the outflow and price-move limits (0 = off)
+   * @external
+   * @readonly
+   */
+  get_limits(): pool.limits {
+    return this.limits.get()!;
+  }
+
+  /**
+   * v5: where a pool stood at the start of its current limit window (all 0 while no limit has been checked)
+   * @external
+   * @readonly
+   */
+  get_limit_state(args: pool.pair_arguments): pool.limit_state {
+    return this.limitState.get(this._key(this._token(args.token_a), this._token(args.token_b)))!;
+  }
+
+  /**
+   * Owner only, ONE WAY: switch the 24-hour announced-upgrade delay on. It can never be switched off again.
    * Any announcement made before this is cleared, so the first upload after it always needs a fresh one.
    * @external
    * @event pool.upgrade_delay_event pool.upgrade_delay_event
@@ -685,7 +893,7 @@ export class Pool {
   }
 
   /**
-   * Is the 48-hour upgrade delay on?
+   * Is the 24-hour upgrade delay on?
    * @external
    * @readonly
    */
@@ -695,7 +903,7 @@ export class Pool {
 
   /**
    * Owner only: announce a code upgrade (public, on-chain). Delay off: the contract key can upload new code within
-   * the next 24 hours. Delay on: only between 48 hours and 9 days after this. One upload closes the window (AB-043).
+   * the next 24 hours. Delay on: only between 24 hours and 8 days after this. One upload closes the window (AB-043).
    * @external
    * @event pool.upgrade_event pool.upgrade_event
    */
@@ -733,7 +941,7 @@ export class Pool {
    * - contract_call: only this contract's own code (it pays out swaps, withdrawals and fee claims). A transfer
    *   signed with the contract key, or started by any other contract, is refused.
    * - upload_contract: the contract key's signature AND an owner announcement: within 24 hours of it while the
-   *   upgrade delay is off; 48 hours to 9 days after it once the owner has switched the delay on. The owner wallet
+   *   upgrade delay is off; 24 hours to 8 days after it once the owner has switched the delay on. The owner wallet
    *   must pay for the upload, and one announcement allows one upload (AB-043).
    * - anything else: refused.
    * @external
@@ -773,7 +981,7 @@ export class Pool {
     const from = this._address(args.from, "from");
     const ta = this._token(args.token_a), tb = this._token(args.token_b);
     if (args.shares_to && args.shares_to!.length > 0) this._recipient(args.shares_to, "shares_to");
-    this._notPaused();
+    this._notPausedPair(ta, tb);
     this._requireAuthority(from);
     if (args.amount_a == 0 || args.amount_b == 0) fail("amounts must be positive"); // AB-008: before the lock
     this._enter();
@@ -808,10 +1016,12 @@ export class Pool {
     this._transfer(p.token_a!, from, this.contractId, amountA);
     this._transfer(p.token_b!, from, this.contractId, amountB);
 
+    const sharesBefore = p.total_shares;
     p.reserve_a = addChecked(p.reserve_a, amountA);
     p.reserve_b = addChecked(p.reserve_b, amountB);
     p.total_shares = addChecked(p.total_shares, minted);
     this.pools.put(key, p);
+    this._rescaleLimits(key, sharesBefore, p.total_shares);
     const holder = args.shares_to && args.shares_to!.length > 0 ? args.shares_to! : args.from!;
     const skey = concat(key, holder);
     const s = this.shares.get(skey)!;
@@ -876,10 +1086,12 @@ export class Pool {
 
     s.value -= args.shares;
     this.shares.put(skey, s);
+    const sharesBefore = p.total_shares;
     p.total_shares -= args.shares;
     p.reserve_a -= outA;
     p.reserve_b -= outB;
     this.pools.put(key, p);
+    this._rescaleLimits(key, sharesBefore, p.total_shares);
 
     const holdA = hold != null && Arrays.equal(hold!, p.token_a!);
     const holdB = hold != null && Arrays.equal(hold!, p.token_b!);
@@ -1058,7 +1270,7 @@ export class Pool {
     const from = this._address(args.from, "from");
     const tin = this._token(args.token_in), tout = this._token(args.token_out);
     if (args.receiver && args.receiver!.length > 0) this._recipient(args.receiver, "receiver");
-    this._notPaused();
+    this._notPausedPair(tin, tout);
     this._requireAuthority(from);
     if (args.amount_in == 0) fail("amount_in must be positive"); // AB-008: every plain refusal before the lock
     // AB-064: an amount_in that can't fit beside the reserve is refused before the lock, not deep in the quote
@@ -1080,7 +1292,7 @@ export class Pool {
     const from = this._address(args.from, "from");
     const tin = this._token(args.token_in), tout = this._token(args.token_out);
     if (args.receiver && args.receiver!.length > 0) this._recipient(args.receiver, "receiver");
-    this._notPaused();
+    this._notPausedPair(tin, tout);
     this._requireAuthority(from);
     if (args.amount_out == 0) fail("amount_out must be positive"); // AB-008: before the lock
     this._enter();
@@ -1136,6 +1348,9 @@ export class Pool {
     if (out == 0) fail("amount too small");
     if (out >= (inIsA ? p.reserve_b : p.reserve_a)) fail("not enough liquidity");
     if (out < minOut) fail("below min_out");
+    // v5 switches: the reserves this swap would leave, against the owner's limits (off by default)
+    if (inIsA) this._checkLimits(key, p, addChecked(p.reserve_a, amountIn - ownerFee), p.reserve_b - out);
+    else this._checkLimits(key, p, p.reserve_a - out, addChecked(p.reserve_b, amountIn - ownerFee));
 
     this._transfer(tokenIn, from, this.contractId, amountIn);
 

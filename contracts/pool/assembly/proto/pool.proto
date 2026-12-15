@@ -287,3 +287,39 @@ message shares_transfer_event {
   bytes token_b = 4 [(koinos.btype) = ADDRESS];
   uint64 shares = 5 [jstype = JS_STRING];
 }
+
+// v5 security switches (Carl 2026-12-15). Every limit ships OFF (0); the owner turns each on and sets its size.
+// outflow_bps: a swap is refused if it would leave either side of a pool more than this far below where it stood at
+//   the start of the current window (net of swaps both ways; liquidity added or removed rescales the start). 0 = off.
+// price_bps: a swap is refused if it moves the pool's price more than this far from its price at the window start.
+//   0 = off.
+// window_s: the window length in seconds (default 3600 when 0).
+message limits {
+  uint32 outflow_bps = 1;
+  uint32 price_bps = 2;
+  uint64 window_s = 3 [jstype = JS_STRING];
+}
+
+// per pool: where the pool stood at the start of the current limit window
+message limit_state {
+  uint64 start_s = 1 [jstype = JS_STRING];
+  uint64 ref_a = 2 [jstype = JS_STRING];
+  uint64 ref_b = 3 [jstype = JS_STRING];
+}
+
+// pause (true) or resume (false) every pool that holds this token
+message token_pause_arguments {
+  bytes token = 1 [(koinos.btype) = ADDRESS];
+  bool value = 2;
+}
+
+message token_arguments {
+  bytes token = 1 [(koinos.btype) = ADDRESS];
+}
+
+// by: who did it (the owner or the guardian)
+message token_paused_event {
+  bytes token = 1 [(koinos.btype) = ADDRESS];
+  bool value = 2;
+  bytes by = 3 [(koinos.btype) = ADDRESS];
+}

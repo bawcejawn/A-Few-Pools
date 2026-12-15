@@ -1,7 +1,7 @@
 // Pool v2, Carl's choices of 2026-12-02:
 // (1) fee controls: the owner can raise or lower each pool's fee (1..300 bps = up to 3%) and the owner's cut of it
 //     (0..2000 bps of the fee = up to 20%) at any time, delay on or off, never past those hard caps;
-// (2) the 48-hour upgrade delay is built in but OFF; one owner switch turns it on for good (review option B).
+// (2) the 24-hour (48 before v5) upgrade delay is built in but OFF; one owner switch turns it on for good (review option B).
 //     While it is off, an upload still needs an owner announcement (within 24 hours) AND the contract key.
 // The test contract key below is throwaway, test only (same as pool-v2.spec.ts).
 import { Pool } from "../Pool";
@@ -386,7 +386,7 @@ describe("pool v2: upgrade delay switch (built in, OFF, one way)", () => {
     expect(p.get_upgrade_delay().value).toBe(true);
   });
 
-  it("switching it on clears an earlier announcement, so the 48-hour wait starts fresh", () => {
+  it("switching it on clears an earlier announcement, so the 24-hour wait starts fresh", () => {
     const p = fresh();
     auth(OWNER);
     p.announce_upgrade();
@@ -397,24 +397,24 @@ describe("pool v2: upgrade delay switch (built in, OFF, one way)", () => {
     expect(p.authorize(upload()).value).toBe(false, "the old announcement no longer opens the gate");
   });
 
-  it("delay on: exact edges: 48 h minus 1 ms refused, 48 h allowed, 48 h + 7 days allowed, 1 ms later refused", () => {
+  it("delay on: exact edges: 24 h minus 1 ms refused, 24 h allowed, 24 h + 7 days allowed, 1 ms later refused", () => {
     const p = fresh();
     auth(OWNER);
     p.enable_upgrade_delay();
     p.announce_upgrade();
     const u = p.get_upgrade();
-    expect(u.allowed_from).toBe(T0 + 48 * HOUR);
-    expect(u.allowed_until).toBe(T0 + 48 * HOUR + 7 * 24 * HOUR);
+    expect(u.allowed_from).toBe(T0 + 24 * HOUR);
+    expect(u.allowed_until).toBe(T0 + 24 * HOUR + 7 * 24 * HOUR);
     signedBy(SIG_CONTRACT);
     MockVM.commitTransaction(); // each approved probe below is rolled back: an approved upload uses the announcement up (AB-043)
     at(T0); expect(p.authorize(upload()).value).toBe(false, "right after the announcement: refused");
-    at(T0 + 48 * HOUR - 1); expect(p.authorize(upload()).value).toBe(false, "1 ms early: refused");
-    at(T0 + 48 * HOUR); expect(p.authorize(upload()).value).toBe(true, "48 h: allowed"); MockVM.rollbackTransaction();
-    at(T0 + 48 * HOUR + 7 * 24 * HOUR); expect(p.authorize(upload()).value).toBe(true, "last moment: allowed"); MockVM.rollbackTransaction();
-    at(T0 + 48 * HOUR + 7 * 24 * HOUR + 1); expect(p.authorize(upload()).value).toBe(false, "1 ms late: refused");
+    at(T0 + 24 * HOUR - 1); expect(p.authorize(upload()).value).toBe(false, "1 ms early: refused");
+    at(T0 + 24 * HOUR); expect(p.authorize(upload()).value).toBe(true, "24 h: allowed"); MockVM.rollbackTransaction();
+    at(T0 + 24 * HOUR + 7 * 24 * HOUR); expect(p.authorize(upload()).value).toBe(true, "last moment: allowed"); MockVM.rollbackTransaction();
+    at(T0 + 24 * HOUR + 7 * 24 * HOUR + 1); expect(p.authorize(upload()).value).toBe(false, "1 ms late: refused");
   });
 
-  it("delay on: announce emits the 48-hour times in pool.upgrade_event", () => {
+  it("delay on: announce emits the 24-hour times (v5) in pool.upgrade_event", () => {
     const p = fresh();
     auth(OWNER);
     p.enable_upgrade_delay();
@@ -423,8 +423,8 @@ describe("pool v2: upgrade delay switch (built in, OFF, one way)", () => {
     const ev = MockVM.getEvents();
     expect(ev.length).toBe(1);
     const e = Protobuf.decode<pool.upgrade_event>(ev[0].data!, pool.upgrade_event.decode);
-    expect(e.allowed_from).toBe(T0 + 48 * HOUR);
-    expect(e.allowed_until).toBe(T0 + 48 * HOUR + 7 * 24 * HOUR);
+    expect(e.allowed_from).toBe(T0 + 24 * HOUR);
+    expect(e.allowed_until).toBe(T0 + 24 * HOUR + 7 * 24 * HOUR);
   });
 
   it("the contract-key lockout is the same with the delay off and on", () => {
