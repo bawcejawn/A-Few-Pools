@@ -2,7 +2,7 @@
 
 Liquidity pools, a swap aggregator and a trading bot for the Koinos blockchain.
 
-Live site: https://afewpools.com (static, served by Cloudflare Pages and deployed by Carl from `main`; no backend, no server-side keys).
+Live site: https://afewpools.com (static, served by Cloudflare Pages and deployed from `main` by the owner; no backend, no server-side keys).
 
 ## Where things are
 
@@ -21,7 +21,7 @@ The top of the repo looks busy because the website is deployed straight from it:
 | `market.html` | Moved to Koinos Tools (This week on Koinos); forwards there. Code: `js/to-manaworks.js` |
 | `tokens.html` | Official token and contract addresses, checked on-chain in the browser. Code: `js/official-tokens.js` |
 | `explorer.html` | Moved to Koinos Tools (Wallet history); forwards there, keeping `?a=` |
-| `holders.html` | Token holders: verified tokens first, then other tokens, or any token by address (`?token=`). Lists come from the 3-hourly holders job on Carl's PC jobs runner (uploaded to `data.afewpools.com/stats/`); others read live in the browser. Code: `js/holders.js`, `js/holders-live.js`, `scripts/token-holders.mjs` |
+| `holders.html` | Token holders: verified tokens first, then other tokens, or any token by address (`?token=`). Lists come from a 3-hourly data job (published at `data.afewpools.com/stats/`); others read live in the browser. Code: `js/holders.js`, `js/holders-live.js`, `scripts/token-holders.mjs` |
 | `bot.html` | Bot status dashboard (pause controls only for the owner, after a Kondor sign-in) |
 | `terms.html` | Terms of Use; users must agree before connecting a wallet (`js/terms-gate.js`) |
 | `pools.html` | Old address; forwards to the home page so old links keep working |
@@ -47,7 +47,7 @@ The top of the repo looks busy because the website is deployed straight from it:
 |---|---|
 | `js/`, `css/`, `img/` | Website code, styles and images. The Ethereum tab is `js/eth-swap.js` + `js/eth-abi.js` (vKOIN to ETH/USDT/USDC through Uniswap with MetaMask; shown when `ethPublic: true` in `js/pools-config.js`, or with `?eth=1`) |
 | `vendor/` | Third-party browser libraries, copied from npm and pinned (`vendor/SHA256SUMS`). No CDN scripts |
-| `bot/` | Trading bot run by the owner on their own PC (Node.js). See `bot/README.md`. The bot also loads `js/abi.js`, `js/loopcore.js` and `contracts/pool/build/pool-abi.json`, so those must not move |
+| `bot/` | Trading bot run by the owner (Node.js). See `bot/README.md`. The bot also loads `js/abi.js`, `js/loopcore.js` and `contracts/pool/build/pool-abi.json`, so those must not move |
 | `workers/` | Cloudflare workers. `workers/alerts/`: the bot's alert emails (the bot POSTs to it; it emails one fixed inbox), set up once with `workers/alerts/setup-alerts.mjs` |
 | `contracts/pool/` | The pool smart contract (AssemblyScript, Koinos SDK). Deployed at `17JXKTCKbhAemkUnU7414frEXBj2X6DebR` |
 | `contracts/baskets/` | The Baskets contract (saved and sponsored Baskets). Live on mainnet at `175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch` since 2026-12-04; see `docs/baskets-contract.md` |
@@ -55,7 +55,7 @@ The top of the repo looks busy because the website is deployed straight from it:
 | `contracts/offers/` | Offer board contract for the Escrow and Cross-chain swap pages: listings (1 vUSDT each, up to 30 days, at most 10 open per wallet) and free reply messages. No owner, no upgrades, never holds tokens. Not uploaded yet; see `docs/p2p-swaps.md` |
 | `kt/` | Code copied from Koinos Tools (MIT, `kt/LICENSE`) for the Escrow and Cross-chain swap pages; each file says where it came from and what A Few Pools changed |
 | `contracts/evil-token/`, `contracts/freeze-token/` | Test-only tokens that misbehave on purpose (attack and frozen-token tests on the local chain). Never uploaded to mainnet |
-| `scripts/` | Data jobs (pool stats, holders, market history) that Carl's PC jobs runner runs and uploads to Cloudflare R2, plus `scripts/check.mjs` (`npm run check`) and the merge gate `scripts/pr-check.mjs` |
+| `scripts/` | Data jobs (pool stats, holders, market history) that run on a schedule and publish to `data.afewpools.com`, plus `scripts/check.mjs` (`npm run check`) and the merge gate `scripts/pr-check.mjs` |
 | `tests/`, `integration/` | Website tests, Ethereum calldata tests, and the local-chain contract tests |
 | `docs/` | Contract notes (`baskets-contract.md`, `votes-contract.md`), the liquidity plan, listing drafts and the old notes archive. `docs/optional/` holds a Dependabot config that is off by default. `docs/ai/` is the AI working kit: prompts, the done-checklist, decisions and the architecture diagram |
 | `.claude/` | Claude Code settings, slash commands, the reviewer agent and the protect-files hook (refuses edits to key and secret files) |
@@ -71,7 +71,7 @@ The top of the repo looks busy because the website is deployed straight from it:
 | `STATUS.md` | Handoff note: where the work stands right now |
 | `TASKS.md` | The to-do list |
 | `PROGRESS.md` | One line per finished task |
-| `LESSONS.md` | Proposed and approved rule changes (each needs Carl's APPROVE) |
+| `LESSONS.md` | Proposed and approved rule changes (each needs the owner's APPROVE) |
 | `NOTES.md` | Goals, rules and facts |
 | `README.md`, `LICENSE`, `LICENSE-MIT`, `package.json` | This page, the license (plus the MIT text for the few parts also released under MIT), and the `npm run check` command |
 
@@ -86,7 +86,7 @@ A test (`tests/site/repo-layout.test.js`) fails if a new file or folder appears 
 - **Aggregator fee:** 0.1%, only on swaps where no part of the route uses an A Few Pools pool (waived when one does; Ethereum swaps always pay it). On Koinos, when you pay with KOIN, VHP, UP, vETH, vUSDT or vUSDC the fee is 0.1% of what you pay; when you pay with any other token, the whole amount is swapped and the fee is 0.1% of what you receive, if that is one of those six tokens (a swap between two other tokens has no fee). Every pool's own trading fee, A Few Pools or KoinDX, applies either way and is already in the quote. The fee is a separate, visible transfer in the same transaction (Koinos fee to the operator's wallet `17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ`; Ethereum fee in the token you pay with, to `0xa7EDEaD00cA59C8Ef6c83Db9A328c5Af985B52Cb`, so a moving fee route can never make the swap fail). Fee addresses are constants in `js/pools-config.js` and `js/swap.js`; the full rule is in the Terms, section 7A.
 - **Content Security Policy** on every page: scripts only from this site, no inline scripts, `connect-src` limited to the named Koinos/Ethereum nodes and APIs, `frame-src` limited to WalletConnect Verify, `form-action 'none'`.
 - **No outside code at runtime:** all libraries are vendored and hashed.
-- **Bot safety:** the bot's address is protected by an on-chain Bot Guard (only amounts it approves per trade can leave), trades only when the end result is more KOIN, never sells KOIN except into VHP above the burn rate, and can be paused only by the owner: the STOP file on the PC, or the remote pause (`remote-pause-on.bat` / `remote-pause-off.bat`): a decision signed with the owner's `pause.key` and kept on the alerts worker; the bot checks the signature itself, and if it can't read a signed decision it stays paused.
+- **Bot safety:** the bot's address is protected by an on-chain Bot Guard (only amounts it approves per trade can leave), trades only when the end result is more KOIN, never sells KOIN except into VHP above the burn rate, and can be paused only by the owner: the STOP file next to the bot, or the remote pause (`remote-pause-on.bat` / `remote-pause-off.bat`): a decision signed with the owner's `pause.key` and kept on the alerts worker; the bot checks the signature itself, and if it can't read a signed decision it stays paused.
 - **No personal data collected.** No accounts, sign-ups, emails, analytics, ads or tracking cookies, and no server of our own that stores visitor data. The browser keeps settings in its own storage only; the alerts worker only emails the owner about the owner's bot. Full list: Terms of Use, section 15 (Privacy).
 - Report a vulnerability: `/.well-known/security.txt` (GitHub private vulnerability reporting).
 
