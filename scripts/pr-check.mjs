@@ -26,7 +26,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const MAIN = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const REPO_URL = 'https://github.com/bawcejawn/A-Few-Pools.git';
-export const KT_REPO = 'https://gitlab.com/bawcejawn-group/koinos-tools.git';
+export const KT_REPO = 'https://github.com/bawcejawn/Koinos-Tools.git'; // back on GitHub (GitLab copy stopped at d0052fb, 12-12)
 // the lockfiles the dependency audit covers (contracts/* are found, not listed: AB-060 once skipped one)
 export const AUDIT_DIRS = (root) => ['bot', ...contractDirs(root, false), 'tests/eth', 'integration', 'workers/alerts']
   .filter((d) => existsSync(join(root, d, 'package-lock.json')));
