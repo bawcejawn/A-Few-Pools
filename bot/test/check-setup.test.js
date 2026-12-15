@@ -89,3 +89,19 @@ test('check-setup --apply sets the 1 KOIN fee-pile minimum and keeps small piles
   assert.match(unset.out, /OK {4}Sell website fee piles once worth \(KOIN\): 1/);
   fs.rmSync(root, { recursive: true, force: true });
 });
+
+test('check-setup --apply adds DRUGS, KOINDX and MK as loop starts and sets the top-up warnings (Carl 2026-12-15)', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kcbot-setup-'));
+  const bot = path.join(root, 'bot'); fs.mkdirSync(path.join(bot, 'src'), { recursive: true });
+  fs.copyFileSync(path.join(__dirname, '..', 'src', 'check-setup.js'), path.join(bot, 'src', 'check-setup.js'));
+  fs.writeFileSync(path.join(bot, 'config.json'), JSON.stringify({ lowBalanceKoin: 10000, vhp: {}, loops: { starts: ['koin', '17t977jJZ7DYKPQsjqtStbpvmde1DditXW'] } }));
+  const out = execFileSync(process.execPath, [path.join(bot, 'src', 'check-setup.js'), '--apply'], { encoding: 'utf8' });
+  const c = JSON.parse(fs.readFileSync(path.join(bot, 'config.json'), 'utf8'));
+  assert.deepStrictEqual(c.loops.starts, ['koin', '17t977jJZ7DYKPQsjqtStbpvmde1DditXW', '1A7ix1dr77wUVD3XtCwbthbysT5LeB1CeG', '1DdERbxQte8XCwLQT8KVDyq1NJo5EGhpdg', '1HMmpaijocfMvTXDZ6hchQdqDfg2YoFdca']);
+  assert.strictEqual(c.lowManaKoin, 300);
+  assert.strictEqual(c.lowBalanceKoin, 10000);
+  assert.match(out, /FIX {3}Loops also start from DRUGS, KOINDX, MK/);
+  const again = execFileSync(process.execPath, [path.join(bot, 'src', 'check-setup.js')], { encoding: 'utf8' });
+  assert.match(again, /OK {4}Loops also start from DRUGS, KOINDX, MK: true/);
+  fs.rmSync(root, { recursive: true, force: true });
+});
