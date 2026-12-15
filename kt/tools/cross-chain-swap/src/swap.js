@@ -1,4 +1,4 @@
-// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit f7ec548f461f8194d398a3f3feaba28d9e913ef9 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
+// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit c716484852df033bfa7f5f5a9cf29406e25fe91a (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
 // A cross-chain swap, step by step, as pure functions (tested on their own). Works in Node.js and the browser.
 //
 // Two people, the MAKER and the TAKER. The maker gives coins on chain A and wants coins on chain B.
@@ -17,8 +17,9 @@
 // locking, and loads it again to claim. A claim reveals the secret even when it fails, so the maker claims only
 // with CLAIM_SAFETY_HOURS left, and anyone can refund any lock once its deadline passes.
 
-import { CHAINS, lockRulesOf } from './chains.js';
+import { CHAINS, chainByKey, lockRulesOf } from './chains.js';
 import { NATIVE, checkEvmAddress, sameAddress } from './evm.js';
+import { isKoinosAddress } from '../../kit/src/address.js';
 
 export const MAKER_HOURS = 48;
 export const TAKER_HOURS = 24;
@@ -58,31 +59,33 @@ export async function secretMatches(secretHex, hashlock) {
 
 /** An address for a chain, checked (EVM: checksum form). Throws in plain words. */
 export function checkAddressFor(chainKey, text, what = 'address') {
-  const chain = CHAINS[chainKey];
+  const chain = chainByKey(chainKey);
   if (!chain) throw new Error('Unknown chain.');
   const a = String(text ?? '').trim();
   if (chain.kind === 'koinos') {
     if (!KOINOS_ADDRESS.test(a)) throw new Error(`The ${what} must be a Koinos address (it starts with 1).`);
+    if (!isKoinosAddress(a)) throw new Error(`The ${what} has a typo (its checksum does not match). Copy it again.`);
     return a;
   }
   return checkEvmAddress(a, what);
 }
 
 export function checkTokenFor(chainKey, text) {
-  const chain = CHAINS[chainKey];
+  const chain = chainByKey(chainKey);
   const t = String(text ?? '').trim();
   if (chain?.kind === 'evm' && (t === '' || /^0x0{40}$/.test(t) || t.toLowerCase() === 'native')) return NATIVE;
   return checkAddressFor(chainKey, t, 'token address');
 }
 
-const same = (chainKey, a, b) => (CHAINS[chainKey]?.kind === 'evm' ? sameAddress(a, b) : String(a) === String(b));
+const known = (key) => Boolean(chainByKey(key)); // AB-154: never a proto key such as 'constructor'
+const same = (chainKey, a, b) => (known(chainKey) && CHAINS[chainKey].kind === 'evm' ? sameAddress(a, b) : String(a) === String(b));
 
 // ---------- the offer link ----------
 
 function side(x, what) {
   if (!x || typeof x !== 'object') throw new Error(`The offer has no ${what} side.`);
   const chain = String(x.chain ?? '');
-  if (!CHAINS[chain]) throw new Error(`The offer's ${what} chain is not one this page knows.`);
+  if (!known(chain)) throw new Error(`The offer's ${what} chain is not one this page knows.`);
   if (!DIGITS.test(String(x.amount ?? '')) || BigInt(x.amount) === 0n) throw new Error(`The offer's ${what} amount is not a whole number above 0.`);
   return {
     chain,
@@ -255,7 +258,8 @@ export const backupFileName = (hashlock) => `koinos-swap-backup-${String(hashloc
  * What the page offers now, decided from the chains alone. s: { role: 'maker' (the backup is loaded) | 'taker' |
  * 'viewer', offer, makerLock, takerLock (null: none yet), giveNow, wantNow (each chain's time, ms), claimTried (this
  * page's wallet sent a claim, or the person ticked that one was sent), takerProblems (the taker's checks before
- * locking, from the page), canLock (false: no new lock, the mainnet switch is off) }.
+ * locking, from the page), canLock (false: no new lock, the mainnet switch is off), takerLockSent (true or a note:
+ * this taker already sent a lock with this hashlock, AB-149) }.
  * Returns { actions: [{ id, label, secondary? }], warnings: [text], next: text }.
  * - Anyone may refund an open lock once its deadline passed (it can only go back to its sender), so there is
  *   always a way back, even for a maker who lost the backup.
@@ -269,7 +273,9 @@ export const backupFileName = (hashlock) => `koinos-swap-backup-${String(hashloc
  * number, so the hashlock must match: another claimed lock proves nothing.
  */
 export const secretMayBePublic = (s) => s.claimTried === true
-  || (s.makerLock?.state === 2 && String(s.makerLock.hashlock).toLowerCase() === String(s.offer?.hashlock).toLowerCase());
+  || (s.makerLock?.state === 2 && String(s.makerLock.hashlock).toLowerCase() === String(s.offer?.hashlock).toLowerCase()
+    // the maker's page knows the secret: a node that only SAYS the lock was claimed can't show it (review of AB-148)
+    && (!s.secret || String(s.makerLock.secret ?? '').toLowerCase().replace(/^0x/, '') === String(s.secret).toLowerCase().replace(/^0x/, '')));
 
 export function planActions(s) {
   const actions = [];
@@ -279,7 +285,10 @@ export function planActions(s) {
   const takerOpen = t?.state === 1;
   const add = (id, label, secondary = false) => actions.push({ id, label, ...(secondary ? { secondary: true } : {}) });
   if (s.role === 'taker' && !t && makerOpen) {
-    if (s.canLock === false) warnings.push('Mainnet swaps are switched off for now: no new lock can be made. Claims and refunds still work.');
+    // AB-149: this taker's lock for this hashlock was sent before (the page found it on the chain, or kept a note
+    // when it sent one): never offer a second lock, the maker could claim both with one secret
+    if (s.takerLockSent) warnings.push(`You already sent your lock for this offer${typeof s.takerLockSent === 'string' ? ` (${s.takerLockSent})` : ''}. Don't lock again: wait a minute and open the link again to see it, then send the reply link to the maker.`);
+    else if (s.canLock === false) warnings.push('Mainnet swaps are switched off for now: no new lock can be made. Claims and refunds still work.');
     else if (s.takerProblems?.length) warnings.push(`Don't lock: ${s.takerProblems.join(' ')}`);
     else add('take', 'Lock my side');
   }
@@ -335,7 +344,7 @@ export function sameTerms(stored, linked, opts) {
 
 /** A token this page knows: the chain's own coin, or one listed for the chain (Circle's test USDC). */
 export function knownToken(chainKey, token) {
-  const chain = CHAINS[chainKey];
+  const chain = chainByKey(chainKey);
   if (!chain) return false;
   if (chain.kind === 'evm' && sameAddress(token, NATIVE)) return true;
   return Object.values(chain.tokens ?? {}).some((t) => same(chainKey, t, token));
