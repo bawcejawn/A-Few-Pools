@@ -687,7 +687,9 @@ class Bot {
         const ownT = new Set((this.cfg.ownPools && this.cfg.ownPools.pairs || []).flat().flatMap(t => (t === 'koin' || t === ADDR.KOIN ? ['koin', ADDR.KOIN] : [t])));
         // tokens of pools found on chain (pairs the owner created, launched pairs too) get the same code scan
         let found = []; try { found = (await this.ownPairs()).flat().filter(t => t !== 'koin' && t !== ADDR.KOIN); } catch (e) {}
-        const codeOk = await this.codeTokensOk(koindx, id => listed.has(id) || ownT.has(id) || (c.allowTokens || []).includes(id) || id === 'koin' || id === ADDR.KOIN, found);
+        // start tokens (e.g. MK, Carl 2026-12-15) are scanned first too, so many unknown tokens can't crowd them out
+        const startIds = this.loopStarts().filter(t => t !== 'koin' && t !== 'vhp');
+        const codeOk = await this.codeTokensOk(koindx, id => listed.has(id) || ownT.has(id) || (c.allowTokens || []).includes(id) || id === 'koin' || id === ADDR.KOIN, [...startIds, ...found]);
         // our own pools count in the peg check too; unreadable = KoinDX's pools alone (both are reserves, not reserveUSD)
         // (the pools read by the last loop pass are reused when under a minute old: no extra node reads)
         let ownNow = null; try { ownNow = this.ownSeen && Date.now() - this.ownSeen.at < 60e3 ? this.ownSeen.pools : await this.ownPoolsNow(); this.ownSeen = this.ownSeen && this.ownSeen.pools === ownNow ? this.ownSeen : { at: Date.now(), pools: ownNow }; } catch (e) {}
@@ -733,7 +735,7 @@ class Bot {
     let missed = null; // the KOIN loop that would pay the most more with more KOIN/mana in the bot
     // each loop costs ~3.5-6 KOIN of mana (measured), which refills by itself; the minimum is yours (loops.minProfitKoin)
     const floorK = fromK(c.minProfitKoin);
-    let best = null;
+    let best = null, bestKoin = null; // the loop worth the most; the best KOIN loop (for the VHP-buy choice)
     const pays = []; // every loop that pays now (for sending several in one transaction)
     this.badLoops = this.badLoops || new Map();
     this.badPools = this.badPools || new Map();
@@ -792,19 +794,28 @@ class Bot {
       if (l.start === 'koin' && plan && plan.profit > 0n && toK(plan.profit) > this.lastLoopBest) this.lastLoopBest = toK(plan.profit);
       if (!plan || plan.profit < minProfit) continue;
       this.lastLoopCount++; if (l.start !== 'koin') this.lastOtherCount++;
-      // KOIN loops first; loops from other tokens (UP, vETH, vUSDT, vUSDC) when no KOIN loop pays, the one worth the
-      // most in KOIN first (their profits are in different tokens, so compare by value, never raw amounts)
-      if (best && best.l.start === 'koin' && l.start !== 'koin') continue;
+      // the loop worth the most goes first, whatever token it starts from (Carl 2026-12-15: never miss a big gap
+      // because of small loops). Profits are in different tokens, so they are compared by KOIN value, never raw
+      // amounts; a tie goes to KOIN. (Before, any KOIN loop, however small, went ahead of every other-token loop.)
       const value = l.start === 'koin' ? plan.profit : await this.koinValue(l.start, plan.profit);
       const it = { l, hops, reals, b, plan, value };
       pays.push(it);
-      if (!best || (l.start === 'koin' && best.l.start !== 'koin') || value > best.value) best = it;
+      if (l.start === 'koin' && (!bestKoin || plan.profit > bestKoin.plan.profit)) bestKoin = it;
+      if (!best || value > best.value || (value === best.value && l.start === 'koin' && best.l.start !== 'koin')) best = it;
     }
     await this.noteMoves();
-    if (best) best.extra = this.batchExtras(best, pays, w);
-    if (best && best.l.start === 'koin' && best.plan.profit >= fromK(c.loopsFirstMinKoin ?? 1)) this.lastGoodLoopAt = Date.now();
+    if (bestKoin) bestKoin.extra = this.batchExtras(bestKoin, pays, w);
+    // an other-token loop goes ahead of the KOIN loops only when it is worth clearly more (25%+) than the whole group of
+    // KOIN loops that would go out together: one loop never pushes back a batch worth more, and a token price taken
+    // from one thin pool (moved by someone) can't make a small loop look big enough to jump the queue
+    if (best && best !== bestKoin && bestKoin) {
+      const group = (bestKoin.extra || []).reduce((t, x) => t + x.plan.profit, bestKoin.plan.profit);
+      if (best.value * 4n <= group * 5n) best = bestKoin;
+    }
+    if (best && best !== bestKoin) best.extra = [];
+    if (bestKoin && bestKoin.plan.profit >= fromK(c.loopsFirstMinKoin ?? 1)) this.lastGoodLoopAt = Date.now();
     this.reportMissedLoop(missed);
-    return { best, known, c };
+    return { best, bestKoin, known, c };
   }
 
   // A loop the bot can only take part of (or none of) for lack of KOIN or mana: log it, and email when topping
@@ -1082,7 +1093,8 @@ class Bot {
   async lowBalanceCheck() {
     const w = await this.wallet();
     const low = fromK(this.cfg.lowBalanceKoin);
-    const lowMana = w.mana < fromK(this.cfg.lowManaKoin ?? 50);
+    // 300 KOIN (Carl 2026-12-15 proposal; was 50): a 5-loop group may need up to 100 KOIN of mana, so warn well before
+    const lowMana = w.mana < fromK(this.cfg.lowManaKoin ?? 300);
     if (lowMana && w.koin >= low && Date.now() - (this.manaWarned || 0) > 6 * 3600e3) {
       this.manaWarned = Date.now();
       // mana refills by itself over ~5 days; adding KOIN adds mana right away, so treat it like a top-up
@@ -1125,10 +1137,12 @@ class Bot {
         // a failed loop check must not hold back the VHP buy: no loop found counts as no loop
         let lf = null;
         try { lf = await this.loopFind(0, true); } catch (e) { this.logEvery('loopcompare', 300e3, 'loop check failed, VHP buy goes ahead: ' + (e && e.message ? e.message : e)); }
-        const lg = lf && lf.best && lf.best.l.start === 'koin' ? lf.best.plan.profit : 0n;
+        // a VHP buy only competes with KOIN loops for the bot's KOIN: compare it with the best KOIN loop
+        const lg = lf && lf.bestKoin ? lf.bestKoin.plan.profit : 0n;
         const firstMin = fromK(this.cfg.loops.loopsFirstMinKoin ?? 1);
         if (lg > 0n && (lg >= firstMin || lg > vp.gain)) {
-          loopFirst = lf;
+          // the VHP buy waits for KOIN loops, so the KOIN loops are what go out now (not an other-token loop)
+          loopFirst = { ...lf, best: lf.bestKoin };
           if (this.lastChoice !== 'loop') this.log(lg >= firstMin
             ? `loop first: +${toK(lg).toFixed(4)} KOIN loop is still paying (${toK(firstMin)}+ KOIN), so the VHP buy (+${toK(vp.gain).toFixed(4)} VHP) waits for loops to dry up`
             : `loop first: +${toK(lg).toFixed(4)} KOIN beats a VHP buy's +${toK(vp.gain).toFixed(4)} VHP (counted 1:1); the buy is re-checked next block`);

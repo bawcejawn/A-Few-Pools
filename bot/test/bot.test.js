@@ -629,7 +629,8 @@ async function choiceRun(vhpGain, loopGain, loopStart = 'koin', loopsOver = {}) 
   const did = [];
   bot.isPaused = async () => false; bot.sweepVhp = async () => {};
   bot.vhpPlan = async () => (vhpGain == null ? null : { gain: BigInt(Math.round(vhpGain * 1e8)) });
-  bot.loopFind = async () => (loopGain == null ? null : { best: { l: { start: loopStart }, plan: { profit: BigInt(Math.round(loopGain * 1e8)) } } });
+  // loopFind's answer as the bot gives it: best (worth the most) and bestKoin (the best KOIN loop, for this choice)
+  bot.loopFind = async () => { if (loopGain == null) return null; const best = { l: { start: loopStart }, plan: { profit: BigInt(Math.round(loopGain * 1e8)) } }; return { best, bestKoin: loopStart === 'koin' ? best : null }; };
   bot.vhpBuy = async () => { did.push('vhp'); };
   bot.loopTrade = async (f) => { if (f.best) did.push('loop'); };
   await bot.tick();
