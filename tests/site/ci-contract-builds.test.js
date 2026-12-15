@@ -111,3 +111,13 @@ test('a pull request can\'t skip a contract suite or an audit by deleting it: ma
   assert.strictEqual(audit.ok, false);
   assert.match(audit.note, /bot: the pull request removed its lockfile/);
 });
+
+test('the success line of the fingerprint check names the pin files and never throws (pinFile out of scope, 2026-12-15)', async () => {
+  const m = await imp();
+  const src = fs.readFileSync(path.join(ROOT, 'scripts', 'check-contract-builds.mjs'), 'utf8');
+  assert.doesNotMatch(src, /log\(`[^`]*\$\{pinFile\}/, 'the OK line must not use the loop variable pinFile');
+  for (const c of m.CONTRACTS) {
+    const line = m.okLine(c, 'f'.repeat(64));
+    for (const [file, name] of m.pinsOf(c)) assert.ok(line.includes(`${file} ${name}`), `${c}: ${line}`);
+  }
+});

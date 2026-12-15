@@ -62,6 +62,9 @@ function same(a, b) {
   return ra.status === 0;
 }
 
+/** The success line for one contract: names every file that pins it (2026-12-15: this used a loop variable out of scope). */
+export const okLine = (name, got) => `${name}: OK ${got} (rebuilt from source with the base toolchain, matches ${pinsOf(name).map(([f, n]) => `${f} ${n}`).join(', ')}; ABI matches)`;
+
 /** Rebuilds one contract with the base toolchain and the PR's source. Returns a list of problems (empty = good). */
 export function checkContract(name, prRoot, baseRoot, log = console.log) {
   const problems = [];
@@ -104,7 +107,7 @@ export function checkContract(name, prRoot, baseRoot, log = console.log) {
     if (existsSync(join(prDir, abi)) && (!existsSync(join(work, abi)) || sha256(join(work, abi)) !== sha256(join(prDir, abi)))) {
       problems.push(`${name}: the committed ${abi} is not the ABI this source builds`);
     }
-    if (!problems.length) log(`${name}: OK ${got} (rebuilt from source with the base toolchain, matches ${pinFile}; ABI matches)`);
+    if (!problems.length) log(okLine(name, got));
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
