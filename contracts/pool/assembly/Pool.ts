@@ -783,7 +783,8 @@ export class Pool {
   set_paused(args: pool.bool_value): pool.empty_object {
     this._requirePauser(args.value);
     this.pausedFlag.put(new pool.bool_value(args.value));
-    System.event("pool.paused_event", Protobuf.encode(new pool.paused_event(args.value), pool.paused_event.encode), []);
+    // v5: impacts the contract and the owner, so the bot's watch sees every pause and resume in their histories
+    System.event("pool.paused_event", Protobuf.encode(new pool.paused_event(args.value), pool.paused_event.encode), [this.contractId, this.owner.get()!.value!]);
     return new pool.empty_object();
   }
 
@@ -805,7 +806,7 @@ export class Pool {
     const t = this._token(args.token);
     const by = this._requirePauser(args.value);
     this.tokenPaused.put(t, new pool.bool_value(args.value));
-    System.event("pool.token_paused_event", Protobuf.encode(new pool.token_paused_event(t, args.value, by), pool.token_paused_event.encode), [t, this.contractId]);
+    System.event("pool.token_paused_event", Protobuf.encode(new pool.token_paused_event(t, args.value, by), pool.token_paused_event.encode), [this.contractId, this.owner.get()!.value!, t]);
     return new pool.empty_object();
   }
 

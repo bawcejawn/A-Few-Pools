@@ -152,13 +152,25 @@
         V2 = { delay: !!(d.result || {}).value, paused: !!(pz.result || {}).value, up: u.result || {} };
       } catch (e) { if (V2) V2.stale = true; /* keep the owner controls as last seen, marked as not refreshed */ }
     } else V2 = null;
+    // v5 safety switches: only a v5 contract answers get_guardian (on older code the cards stay hidden)
+    if (pool && OWNER && W.address === OWNER) {
+      try {
+        const [g, l] = await Promise.all([pool.functions.get_guardian(), pool.functions.get_limits()]);
+        const toks = [...new Set([...CFG.tokens.map(t => t.sym), ...POOLS.flatMap(p => [p.A, p.B])])].filter(x => T[x]);
+        const tp = {};
+        await Promise.all(toks.map(async x => { tp[x] = !!((await pool.functions.get_token_paused({ token: T[x].id })).result || {}).value; }));
+        V5 = { guardian: String((g.result || {}).value || ''), limits: l.result || {}, tokPaused: tp };
+      } catch (e) { if (V5) V5.stale = true; }
+    } else V5 = null;
     // v3: a proposed next owner (only a v3 contract answers; on older code the handover controls stay hidden)
     if (pool && W.address) {
       try { const v = String((await pool.functions.get_pending_owner()).result?.value || ''); PENDING = { v3: true, addr: v }; } catch (e) { if (!PENDING || !PENDING.v3) PENDING = null; }
     } else PENDING = null;
     await loadVersion();
   }
-  let V2 = null, PENDING = null;
+  let V2 = null, PENDING = null, V5 = null;
+  // the one-way upgrade delay: 48 hours up to v4, 24 hours from v5 (Carl 2026-12-15)
+  const delayH = () => (V5 ? 24 : 48);
   // v4: "Move shares" shows only once the contract answers get_version with 4 or more (older code has no
   // transfer_shares). A failed read keeps what was last seen; a "no" is asked again after 10 minutes.
   let V4 = false, V4_NEXT = 0;
@@ -478,15 +490,63 @@
     $('pzGo').textContent = V2.paused ? 'Resume swaps and deposits' : 'Pause swaps and deposits';
     const t = x => new Date(Number(x)).toLocaleString();
     const a = Number(V2.up.announced_at || 0), now = Date.now();
-    $('upNow').textContent = (V2.delay ? '48-hour delay: ON. ' : '48-hour delay: OFF (you can switch it on later; it is one way). ')
+    $('upNow').textContent = (V2.delay ? `${delayH()}-hour delay: ON. ` : `${delayH()}-hour delay: OFF (you can switch it on later; it is one way). `)
       + (!a ? 'No upgrade announced.' : now > Number(V2.up.allowed_until) ? 'The last announcement has expired.' : `Upgrade announced: the contract key may upload from ${t(V2.up.allowed_from)} until ${t(V2.up.allowed_until)}.`);
     $('upCancel').disabled = !a;
     $('upNow').classList.toggle('open', !!a && now >= Number(V2.up.allowed_from) && now <= Number(V2.up.allowed_until)); // an open window stands out on the card
+    renderV5();
     $('hoBox').hidden = !(PENDING && PENDING.v3);
     if (PENDING && PENDING.v3) {
       $('hoNow').textContent = PENDING.addr ? `Proposed new owner: ${PENDING.addr}. It must connect here and press "Accept owner role".` : 'No owner change is proposed.';
       $('hoCancel').disabled = !PENDING.addr;
     }
+  }
+  function renderV5() {
+    document.querySelectorAll('#ownerBox [data-v5]').forEach(el => { el.hidden = !V5; }); if (!V5) return;
+    const stale = V5.stale ? ' (could not refresh just now; the buttons check the chain before they send)' : '';
+    const keep = $('tpTok').value;
+    const toks = Object.keys(V5.tokPaused);
+    const html = toks.map(x => `<option value="${esc(x)}">${esc(x)}${V5.tokPaused[x] ? ' (paused)' : ''}</option>`).join('');
+    if ($('tpTok').dataset.h !== html) { $('tpTok').innerHTML = html; $('tpTok').dataset.h = html; if (keep) $('tpTok').value = keep; }
+    const sel = $('tpTok').value, on = !!V5.tokPaused[sel];
+    const paused = toks.filter(x => V5.tokPaused[x]);
+    $('tpNow').textContent = (paused.length ? 'Paused now: ' + paused.join(', ') + '.' : 'No token is paused.') + stale;
+    $('tpGo').textContent = on ? `Resume ${sel}` : `Pause ${sel || 'this token'}`;
+    $('gdNow').textContent = (V5.guardian ? 'Now: ' + V5.guardian : 'Now: none') + stale;
+    $('gdOff').disabled = !V5.guardian;
+    const l = V5.limits, pc = b => (Number(b || 0) / 100);
+    $('lmNow').textContent = (Number(l.outflow_bps || 0) || Number(l.price_bps || 0)
+      ? `Now: outflow ${pc(l.outflow_bps) ? pc(l.outflow_bps) + '%' : 'off'}, price move ${pc(l.price_bps) ? pc(l.price_bps) + '%' : 'off'}, window ${Number(l.window_s || 0) ? Number(l.window_s) / 60 + ' min' : '60 min'}.`
+      : 'Now: both limits are off.') + stale;
+  }
+  // v5: pause or resume one token (the button reads the chain first, like the platform pause)
+  async function doTokenPause() {
+    const x = $('tpTok').value; if (!x || !T[x]) throw new Error('Pick a token.');
+    const on = !((await pool.functions.get_token_paused({ token: T[x].id })).result || {}).value;
+    if (!(await review({ title: on ? `Pause ${x}` : `Resume ${x}`, intro: on ? `Every pool that holds ${x} stops swaps and deposits. Other pools keep trading. Withdrawals keep working. Only you can resume.` : `Swaps and deposits start again in every pool that holds ${x}.`, rows: [['Token', `${x} (${short(T[x].id)})`]] }))) return;
+    await send([await op(pool, 'set_token_paused', { token: T[x].id, value: on })], on ? `Pause ${x}` : `Resume ${x}`);
+  }
+  // v5: name or remove the pause-only guardian
+  async function doGuardian(remove) {
+    const a = remove ? '' : String($('gdAddr').value || '').trim();
+    if (!remove) {
+      if (!isAddr(a)) throw new Error('Paste the guardian wallet address (it starts with 1).');
+      if (a === OWNER) throw new Error('The guardian must be a different wallet from the owner.');
+    }
+    if (!(await review({ title: remove ? 'Remove the guardian' : 'Name a guardian', intro: remove ? 'Nobody but you can pause after this.' : 'This wallet can pause everything or one token, and nothing else. It can never resume, move money or change settings. You can remove it any time.', rows: [['Guardian', remove ? 'none' : short(a)]] }))) return;
+    await send([await op(pool, 'set_guardian', { value: a })], remove ? 'Remove guardian' : 'Set guardian ' + short(a));
+  }
+  // v5: the outflow and price-move limits (0 = off, else 5%-90%; window 0 = 1 hour or 5-1440 minutes). The contract
+  // enforces the same bounds.
+  async function doLimits() {
+    const num = id => { const v = String($(id).value || '').trim().replace(',', '.'); return v === '' ? 0 : parseFloat(v); };
+    const o = Math.round(num('lmOut') * 100), px = Math.round(num('lmPx') * 100), w = Math.round(num('lmWin') * 60);
+    const ok = b => b === 0 || (b >= 500 && b <= 9000);
+    if (!(ok(o) && ok(px))) throw new Error('Each limit must be 0 (off) or between 5% and 90%.');
+    if (!(w === 0 || (w >= 300 && w <= 86400))) throw new Error('The window must be 0 (one hour) or 5 to 1440 minutes.');
+    const show = b => b ? b / 100 + '%' : 'off';
+    if (!(await review({ title: 'Save safety limits', intro: 'A swap that goes past a limit is refused. Withdrawals are never limited. Set a box to 0 to turn that limit off.', rows: [['Outflow limit', show(o)], ['Price-move limit', show(px)], ['Window', w ? w / 60 + ' min' : '60 min']] }))) return;
+    await send([await op(pool, 'set_limits', { outflow_bps: o, price_bps: px, window_s: String(w) })], 'Set limits');
   }
   // set_pool_fees: fee 0.01%-3%, owner cut 0-20% of the fee (the contract enforces the same caps)
   async function doPoolFees() {
@@ -505,7 +565,7 @@
     await send([await op(pool, 'set_paused', { value: on })], on ? 'Pause pools' : 'Resume pools');
   }
   async function doAnnounce() {
-    if (!(await review({ title: 'Announce a code upgrade', intro: V2.delay ? 'Public and on-chain. The contract key can upload new code from 48 hours after this, for 7 days.' : 'Public and on-chain. The contract key can upload new code from now, for 24 hours. Press "Cancel upgrade" after the upload.', rows: [['Contract', short(CONTRACT)]], warn: 'Only do this when you are about to upgrade (Claude gives you the steps).' }))) return;
+    if (!(await review({ title: 'Announce a code upgrade', intro: V2.delay ? `Public and on-chain. The contract key can upload new code from ${delayH()} hours after this, for 7 days.` : 'Public and on-chain. The contract key can upload new code from now, for 24 hours. Press "Cancel upgrade" after the upload.', rows: [['Contract', short(CONTRACT)]], warn: 'Only do this when you are about to upgrade (Claude gives you the steps).' }))) return;
     await send([await op(pool, 'announce_upgrade', {})], 'Announce upgrade');
   }
   // v3 owner handover, step 1 (owner): propose a new owner wallet, or cancel a proposal
@@ -564,7 +624,7 @@
   const rebuildTx = async t => { const h = t.header; return JSON.parse(JSON.stringify(await Transaction.prepareTransaction({ header: { chain_id: h.chain_id, rc_limit: h.rc_limit, nonce: h.nonce, payer: h.payer, ...(h.payee ? { payee: h.payee } : {}) }, operations: JSON.parse(JSON.stringify(t.operations)) }))); };
   const rebuildId = async t => (await rebuildTx(t)).id;
   // the pool code build "Send prepared upgrade" accepts: v5 (AB-064 amount bound, AB-067 upgrade events name pool + owner, AB-065 direct calls + Share lock, AB-050 hold_token on owner fees, AB-094 block-time busy flag) (contracts/pool/build/release/pool.wasm; a test checks it)
-  const POOL_WASM_SHA256 = '1fb3e0d26731d22f9d544502db6c0349f533b77bd5f21c681481b06c350a13de';
+  const POOL_WASM_SHA256 = '98f4b8bb962f88891bfdf69c7304780c6330aaad5fb29b2416b12119b0e20678';
   // Baskets (audit round 3): the same flow for an upgrade of the Baskets contract (contracts/baskets/deploy.js upgrade)
   const bkC = () => new Contract({ id: CFG.baskets, abi: window.BASKETS_ABI, provider });
   const POOL_TARGET = () => ({ contract: CONTRACT, kinds: ['upgrade', 'reupload'], wasm: POOL_WASM_SHA256, name: 'pool', abi: JSON.stringify(window.POOL_ABI),
@@ -772,6 +832,7 @@
     const rows = POOLS.filter(p => p.ofA || p.ofB);
     $('feeBody').innerHTML = rows.length ? rows.map(p => `<tr><td>${p.A}/${p.B}</td><td>${fmt(fromRaw(p.ofA, T[p.A].dec), 6)} ${p.A} · ${fmt(fromRaw(p.ofB, T[p.B].dec), 6)} ${p.B}</td><td><button class="btn small" data-claim="${p.A}/${p.B}">Claim</button></td></tr>`).join('')
       : '<tr><td class="empty">No fees waiting yet.</td></tr>';
+    $('feeAll').hidden = rows.length < 2;
   }
 
   // ---------- swap ----------
@@ -1120,6 +1181,15 @@
   function cLabel() {
     const empty = !$('cAmtA').value.trim() && !$('cAmtB').value.trim();
     $('cGo').textContent = empty ? 'Create an empty pool (no deposit)' : 'Create pool and add the first liquidity';
+  }
+  // every pool's owner fees in one transaction, to the owner's own wallet
+  async function doClaimAll() {
+    const rows = POOLS.filter(p => p.ofA || p.ofB);
+    if (!rows.length) throw new Error('No fees waiting.');
+    if (!(await review({ title: `Claim owner fees from ${rows.length} pools`, intro: 'One transaction. If one pool\'s token refuses to move, the whole claim is refused: then use that pool\'s own Claim buttons.', rows: [...rows.map(p => [`${p.A}/${p.B}`, `${fmt(fromRaw(p.ofA, T[p.A].dec), 8)} ${p.A} · ${fmt(fromRaw(p.ofB, T[p.B].dec), 8)} ${p.B}`]), ['To', short(W.address)]] }))) return;
+    const ops = [];
+    for (const p of rows) ops.push(await op(pool, 'claim_owner_fees', { token_a: T[p.A].id, token_b: T[p.B].id, to: W.address }));
+    await send(ops, `Claim fees from ${rows.length} pools`);
   }
   async function doClaim(key) {
     const [a, b] = key.split('/'); const p = findPool(a, b);
@@ -1573,6 +1643,12 @@
     $('pfGo').onclick = guarded(doPoolFees);
     $('pfPool').onchange = () => { const [a, b] = $('pfPool').value.split('/'); const p = findPool(a, b); if (p) { $('pfFee').value = p.fee / 100; $('pfOwner').value = (p.os ?? 1000) / 100; } };
     $('pzGo').onclick = guarded(doPause);
+    $('tpGo').onclick = guarded(doTokenPause);
+    $('tpTok').onchange = () => renderV5();
+    $('gdGo').onclick = guarded(() => doGuardian(false));
+    $('gdOff').onclick = guarded(() => doGuardian(true));
+    $('lmGo').onclick = guarded(doLimits);
+    $('feeAll').onclick = guarded(doClaimAll);
     $('upAnnounce').onclick = guarded(doAnnounce);
     $('upCancel').onclick = guarded(doCancelUp);
     $('hoPropose').onclick = guarded(() => doPropose(false));

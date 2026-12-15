@@ -293,6 +293,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
             <h3 class="sub">Owner fees waiting to be claimed</h3>
             <p class="status" style="margin:0 0 6px">Your cut of each pool's fees that is not claimed yet. Claim sends it to your wallet.</p>
             <div class="scroll"><table><tbody id="feeBody"></tbody></table></div>
+            <button class="btn wide" id="feeAll" type="button" hidden>Claim all</button>
           </div>
           <div class="ownCard">
             <h3 class="sub">Auto-claim by the bot</h3>
@@ -356,6 +357,25 @@ input[type=range]{width:100%;accent-color:var(--up)}
             <p class="status" id="pzNow" style="margin:0 0 6px"></p>
             <button class="btn wide" id="pzGo" type="button">Pause swaps and deposits</button>
           </div>
+          <div class="ownCard" id="ownTokPause" data-v5 data-danger hidden>
+            <h3 class="sub">Pause one token</h3>
+            <p class="status" style="margin:0 0 6px">Stops swaps and deposits in every pool that holds this token. Other pools keep trading, and withdrawals always work.</p>
+            <div class="field"><label for="tpTok">Token</label><div class="inrow"><select id="tpTok"></select></div><div class="hint"><span id="tpNow"></span></div></div>
+            <button class="btn wide" id="tpGo" type="button">Pause this token</button>
+          </div>
+          <div class="ownCard" id="ownGuard" data-v5 hidden>
+            <h3 class="sub">Guardian (pause-only helper)</h3>
+            <p class="status" style="margin:0 0 6px">A second wallet that can pause (everything or one token) but can never resume, move money or change a setting. Only you resume.</p>
+            <div class="field"><label for="gdAddr">Guardian wallet</label><div class="inrow"><input id="gdAddr" placeholder="1..." autocomplete="off" style="font-size:15px"></div><div class="hint"><span id="gdNow"></span></div></div>
+            <div class="inrow"><button class="btn" id="gdGo" type="button">Save guardian</button><button class="btn" id="gdOff" type="button">Remove guardian</button></div>
+          </div>
+          <div class="ownCard" id="ownLimits" data-v5 data-danger hidden>
+            <h3 class="sub">Safety limits (off until you turn them on)</h3>
+            <p class="status" style="margin:0 0 6px">Refuse a swap that takes too much out of one pool, or moves its price too far, within the time window. Withdrawals are never limited. Leave a box at 0 to keep that limit off. Each limit is 5% to 90%.</p>
+            <div class="field"><label>Outflow limit (%) and price-move limit (%)</label><div class="inrow"><input id="lmOut" inputmode="decimal" placeholder="Outflow, e.g. 25 (0 = off)" autocomplete="off"><input id="lmPx" inputmode="decimal" placeholder="Price move, e.g. 15 (0 = off)" autocomplete="off"></div></div>
+            <div class="field"><label for="lmWin">Time window (minutes, 5 to 1440; 0 = one hour)</label><div class="inrow"><input id="lmWin" inputmode="numeric" placeholder="60" autocomplete="off"></div><div class="hint"><span id="lmNow"></span></div></div>
+            <button class="btn wide" id="lmGo" type="button">Save limits</button>
+          </div>
         </div>
       </section>
       <section class="ownGrp" id="ownCode" data-v2 hidden aria-labelledby="ownCodeH">
@@ -363,7 +383,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
         <div class="ownHelp">
           <b>How an upgrade works</b>
           <ol>
-            <li><b>Announce</b> on the contract's card. This starts the upload window (right away, or 48 hours later if the delay is on). Nothing changes yet.</li>
+            <li><b>Announce</b> on the contract's card. This starts the upload window (right away, or after the delay if it is on: 48 hours on today's pool, 24 hours from pool v5). Nothing changes yet.</li>
             <li><b>Ask Claude for the file.</b> Claude makes it with deploy.js and tells you which one to pick.</li>
             <li><b>Send prepared …</b> and pick that file. The page checks it first, then your owner wallet signs it in Kondor and pays its mana. If the page says the signed file was saved instead, give that file to Claude to send.</li>
           </ol>
@@ -714,7 +734,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="vendor/koilib-9.4.1.min.js"></script>
 <script src="vendor/kondor-js-0.4.3.min.js"></script>
 <script src="js/abi.js?v=202611301000"></script>
-<script src="js/poolabi.js?v=202612122100"></script>
+<script src="js/poolabi.js?v=202612151603"></script>
 <script src="js/loopcore.js?v=202611301000"></script>
 <script src="js/pools-config.js?v=202612081600"></script>
 <script src="js/terms-gate.js?v=202612081330"></script>
@@ -730,7 +750,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/pools-list.js?v=202612060629"></script>
 <script src="js/pool-volume.js?v=202612080718"></script>
 <script type="module" src="js/pocket.js?v=202612111945"></script>
-<script src="js/pools.js?v=202612122130"></script>
+<script src="js/pools.js?v=202612151603"></script>
 <script src="js/token-safety.js?v=202612052110"></script>
 <script src="js/swap.js?v=202612100700"></script>
 <script src="js/basket-perf.js?v=202612050541"></script>
