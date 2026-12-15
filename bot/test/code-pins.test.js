@@ -224,6 +224,7 @@ test('trials are OFF by default (Carl 2026-12-15: full size from the first loop)
   assert.strictEqual(t.bot.trialLoops(), 0);
   assert.strictEqual(await t.bot.trialCap(loop(DRUGS).l), null);
   assert.ok(await t.bot.loopReady(loop(DRUGS), known, C));
+  assert.strictEqual(t.bot.pinsLoad().tokens[DRUGS].trial, true, 'still marked new, so turning trials on later covers it');
   t.code[DRUGS] = B; t.chain.lastHead = { height: 2 };
   assert.strictEqual(await t.bot.loopReady(loop(DRUGS), known, C), null, 'a code change still stops it');
 });

@@ -35,8 +35,8 @@ function loop(bot, start, mid, pa, ra, pb, rb, cap = 1000n * E8, minProfit = 100
 }
 const W = { koin: 10000n * E8, mana: 1000n * E8, vhp: 0n };
 
-test('up to 5 loops ride together by default (was 4), the worth-most first', () => {
-  const bot = mkBot();
+test('up to 5 loops ride together with loops.batchMax 5, the worth-most first', () => {
+  const bot = mkBot({ batchMax: 5 });
   const pays = [];
   for (let i = 0; i < 7; i++) pays.push(loop(bot, 'koin', 'T' + i, 'A' + i, [10000n, 10100n + 10n * BigInt(i)], 'B' + i, [10000n, 10000n]));
   const best = pays[6];
@@ -162,4 +162,16 @@ test('reserves are carried swap by swap as the transaction sends them (a cushion
   assert.ok(r && r.regrouped);
   const sAfter = 10000n * E8 + a.plan.segs[1].amountIn;
   assert.strictEqual(r.hops[1].rin, sAfter, 'S as the first loop\'s swaps really leave it');
+});
+
+test('groups take up to 8 loops by default (Carl 2026-12-15: mana is not a concern), and at most 30 swaps in all', () => {
+  const bot = mkBot();
+  const pays = [];
+  for (let i = 0; i < 12; i++) pays.push(loop(bot, 'koin', 'T' + i, 'A' + i, [10000n, 10100n + 10n * BigInt(i)], 'B' + i, [10000n, 10000n]));
+  const best = pays[11];
+  assert.strictEqual(bot.batchExtras(best, pays, W).length, 7, 'lead + 7 = 8 loops');
+  // 2 hops each: 30 hops = 15 loops, so 8 is the limit here; with loops.batchMaxHops 10, only 5 loops fit
+  assert.strictEqual(mkBot({ batchMaxHops: 10 }).batchExtras(best, pays, W).length, 4);
+  assert.strictEqual(mkBot({ batchMax: 20 }).batchExtras(best, pays, W).length, 11, '12 loops x 2 hops = 24, under 30');
+  assert.strictEqual(mkBot({ batchMax: 20, batchMaxHops: 20 }).batchExtras(best, pays, W).length, 9, '20 hops = 10 loops');
 });
