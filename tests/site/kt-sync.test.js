@@ -58,7 +58,7 @@ test('the look-alike token check is in kt/ (the AB-063 safety gap)', () => {
 
 test('the merge gate checks kt/ against a fresh Koinos Tools clone at kt/SOURCE, with main\'s kt-sync.mjs', () => {
   const g = fs.readFileSync(path.join(ROOT, 'scripts/pr-check.mjs'), 'utf8');
-  assert.match(g, /KT_REPO = 'https:\/\/gitlab\.com\/bawcejawn-group\/koinos-tools\.git'/);
+  assert.match(g, /KT_REPO = 'https:\/\/github\.com\/bawcejawn\/Koinos-Tools\.git'/, 'Koinos Tools is back on GitHub; the GitLab copy is frozen');
   assert.match(g, /\['-C', kt, 'merge-base', '--is-ancestor', sha, 'origin\/main'\]/, 'a fork-only commit is refused');
   assert.match(g, /\[join\(main, 'scripts', 'kt-sync\.mjs'\), '--check', kt, '--repo', pr\]/, 'main\'s copy judges the pull request');
 });
