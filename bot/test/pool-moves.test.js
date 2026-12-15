@@ -48,7 +48,7 @@ function setup({ moves = true, decimals = 8 } = {}) {
     paper: { startKoin: 1000 },
   }, { chain, dataDir: tmp(), notifier, signer: fakeSigner });
   bot.guardOffToken = () => true; bot.guardOffCodeNow = async () => true;
-  const next = () => { height++; bot.lastHead = { height, id: '0xh' + height }; };
+  const next = () => { height++; chain.lastHead = { height, id: '0xh' + height }; };
   // someone trades pool B hard in the next block: B becomes 12000 KOIN / 10000 X (the loop now pays ~8%)
   const trade = () => { res.B = [12000n, 10000n]; moved.set('B', { a: res.B[0] * E8, b: res.B[1] * E8 }); };
   const dust = () => { moved.set('B', { a: res.B[0] * E8 + 1000n, b: res.B[1] * E8 - 1000n }); };

@@ -673,7 +673,7 @@ class Bot {
   // now, not at the next minute's scan. Our own pools are read live every pass: a change there rebuilds the list too.
   // A failed read changes nothing (the list stays as it was; the next block or scan catches up) and is logged.
   async applyPoolMoves() {
-    const h = this.lastHead;
+    const h = this.chain.lastHead; // the head the bot saw this block (chain.head() keeps it)
     if (!this.scan || !h || typeof this.chain.poolMoves !== 'function') return;
     if (this.movesFrom == null) this.movesFrom = h.height;
     if (this.movesFrom > h.height) return;
@@ -725,7 +725,7 @@ class Bot {
         let ownNow = null; try { ownNow = this.ownSeen && Date.now() - this.ownSeen.at < 60e3 ? this.ownSeen.pools : await this.ownPoolsNow(); this.ownSeen = this.ownSeen && this.ownSeen.pools === ownNow ? this.ownSeen : { at: Date.now(), pools: ownNow }; } catch (e) {}
         this.scan = { koindx, listed, peg: this.pegEquiv(koindx, ownNow || [], !!ownNow), codeOk };
         this.cycles = null;
-        this.movesFrom = this.lastHead ? this.lastHead.height + 1 : null; // the list is as of now: watch moves from here
+        this.movesFrom = this.chain.lastHead ? this.chain.lastHead.height + 1 : null; // the list is as of now: watch moves from here
       }
       // W3 (spec A3): between scans, a pool someone traded must not wait up to a minute to be looked at again. Every
       // block, the pools that moved are read from the block itself and the loop list is rebuilt from their new reserves
@@ -1158,7 +1158,6 @@ class Bot {
       const h = await this.chain.head();
       if (h.height === this.lastHeight) return;
       this.lastHeight = h.height;
-      this.lastHead = h;
       // any VHP in the bot goes to the producer (also retries a send that failed earlier)
       try { await this.sweepVhp(); } catch (e) { this.logEvery('sweep', 120e3, 'VHP send to producer will retry: ' + e.message); }
       // VHP buy and loops compete for the same KOIN. Loops give their KOIN back (and can run again), a buy turns it

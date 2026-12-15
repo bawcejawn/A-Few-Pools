@@ -137,7 +137,7 @@ function makeChain(rpcUrls, verifyUrls = []) {
         this._lastPrimaryTry = Date.now();
         const was = provider.currentNodeId;
         provider.currentNodeId = 0;
-        try { const h0 = await provider.getHeadInfo(); if (Date.now() - Number(h0.head_block_time) < 90e3) return { height: Number(h0.head_topology.height), id: h0.head_topology.id, time: Number(h0.head_block_time), node: provider.rpcNodes[0] }; } catch (e) {}
+        try { const h0 = await provider.getHeadInfo(); if (Date.now() - Number(h0.head_block_time) < 90e3) return (this.lastHead = { height: Number(h0.head_topology.height), id: h0.head_topology.id, time: Number(h0.head_block_time), node: provider.rpcNodes[0] }); } catch (e) {}
         provider.currentNodeId = was;
       }
       let h = await provider.getHeadInfo();
@@ -146,7 +146,8 @@ function makeChain(rpcUrls, verifyUrls = []) {
         provider.currentNodeId = (provider.currentNodeId + 1) % provider.rpcNodes.length;
         h = await provider.getHeadInfo();
       }
-      return { height: Number(h.head_topology.height), id: h.head_topology.id, time: Number(h.head_block_time), node: provider.rpcNodes[provider.currentNodeId] };
+      // kept as lastHead: the head of this block, for reads that go with it (W3 pool moves)
+      return (this.lastHead = { height: Number(h.head_topology.height), id: h.head_topology.id, time: Number(h.head_block_time), node: provider.rpcNodes[provider.currentNodeId] });
     },
     get node() { return provider.rpcNodes[provider.currentNodeId]; },
     // W3: every pool whose reserves changed in blocks fromHeight..head (at most 20 blocks), read from the blocks'
