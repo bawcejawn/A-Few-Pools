@@ -18,18 +18,24 @@ const OTHER_EVM = '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed';
 
 test('AFP-O01: on a mainnet only the listed swap contract, in every letter case for EVM, exact for Koinos', async () => {
   const { CHAINS, assertListedContract, assertCanLock } = await imp('kt/tools/cross-chain-swap/src/chains.js');
-  const deployments = { 'koinos-mainnet': KOIN_HTLC, 'evm-8453': EVM_HTLC };
+  const { TEST_ONLY } = await imp('kt/tools/cross-chain-swap/src/test-overrides.js');
+  // AB-120 (Koinos Tools 263): other listed contracts count only in tests, with the TEST_ONLY key
+  const listed = { 'koinos-mainnet': KOIN_HTLC, 'evm-8453': EVM_HTLC };
+  const deployments = listed, T = { testOnly: TEST_ONLY };
   const base = CHAINS['evm-8453'];
   const koinos = CHAINS['koinos-mainnet'];
-  assert.doesNotThrow(() => assertListedContract(base, EVM_HTLC.toLowerCase(), { deployments }));
-  assert.doesNotThrow(() => assertListedContract(koinos, KOIN_HTLC, { deployments }));
-  assert.throws(() => assertListedContract(base, OTHER_EVM, { deployments }), /only the swap contract/);
-  assert.throws(() => assertListedContract(koinos, OTHER_KOINOS, { deployments }), /only the swap contract/);
+  assert.doesNotThrow(() => assertListedContract(base, EVM_HTLC.toLowerCase(), { ...T, deployments }));
+  assert.doesNotThrow(() => assertListedContract(koinos, KOIN_HTLC, { ...T, deployments }));
+  assert.throws(() => assertListedContract(base, OTHER_EVM, { ...T, deployments }), /only the swap contract/);
+  assert.throws(() => assertListedContract(koinos, OTHER_KOINOS, { ...T, deployments }), /only the swap contract/);
   // pools-config lists none today: this line changes in the reviewed PR that lists Carl's contracts
   assert.throws(() => assertListedContract(base, EVM_HTLC), /No swap contract is listed/, 'pools-config lists none today');
   for (const c of Object.values(CHAINS).filter((x) => x.network === 'test')) assert.doesNotThrow(() => assertListedContract(c, OTHER_EVM));
-  assert.throws(() => assertCanLock(base, { swaps: true, deployments, contract: OTHER_EVM }), /only the swap contract/);
-  assert.doesNotThrow(() => assertCanLock(base, { swaps: true, deployments, contract: EVM_HTLC }));
+  assert.throws(() => assertCanLock(base, { ...T, swaps: true, deployments, contract: OTHER_EVM }), /only the swap contract/);
+  assert.doesNotThrow(() => assertCanLock(base, { ...T, swaps: true, deployments, contract: EVM_HTLC }));
+  // without the key a page can't switch mainnet swaps on or list its own contract
+  assert.throws(() => assertListedContract(base, EVM_HTLC, { deployments }), /No swap contract is listed/);
+  assert.throws(() => assertCanLock(base, { swaps: true, deployments, contract: EVM_HTLC }), /switched off/);
 });
 
 test('AFP-O01: the page checks an offer\'s contracts against the listed ones first, and every new lock names its contract', () => {
@@ -55,7 +61,8 @@ test('AFP-O01: every new lock and approval on a mainnet goes only to the listed 
   // behaviour: the gates in the send functions (test-only lockRules turn the switch on with listed contracts)
   const { buildEvmApprove: approveTx, buildEvmLock, sendEvmTx, sendWalletTx } = EVM_LIB;
   const { sendKoinosAction } = KOINOS_LIB;
-  const rules = { swaps: true, deployments: PIN_DEPLOYMENTS };
+  const { TEST_ONLY } = await imp('kt/tools/cross-chain-swap/src/test-overrides.js');
+  const rules = { testOnly: TEST_ONLY, swaps: true, deployments: PIN_DEPLOYMENTS };
   const touched = [];
   const wallet = { request: async ({ method }) => { touched.push(method); throw new Error('reached the wallet'); } };
   const fetchStub = globalThis.fetch;
@@ -80,4 +87,13 @@ test('AFP-O01: every new lock and approval on a mainnet goes only to the listed 
   } finally {
     globalThis.fetch = fetchStub;
   }
+});
+
+test('AB-120: no A Few Pools page or script imports the test-only key', () => {
+  const files = fs.readdirSync(path.join(ROOT, 'js')).filter((f) => f.endsWith('.js')).map((f) => 'js/' + f).concat(fs.readdirSync(ROOT).filter((f) => f.endsWith('.html')));
+  for (const f of files) assert.ok(!/test-overrides/.test(read(f)), f);
+  // in the vendored kt/ copy only chains.js may import it (and the key's own file names itself)
+  const walk = (d) => fs.readdirSync(path.join(ROOT, d), { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(d + '/' + e.name) : [d + '/' + e.name]);
+  const ok = new Set(['kt/tools/cross-chain-swap/src/chains.js', 'kt/tools/cross-chain-swap/src/test-overrides.js']);
+  for (const f of walk('kt').filter((f) => /\.(m?js)$/.test(f) && !ok.has(f))) assert.ok(!/test-overrides/.test(read(f)), f);
 });

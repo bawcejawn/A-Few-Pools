@@ -317,14 +317,17 @@
     });
     document.querySelectorAll('.instDone').forEach(p => { p.hidden = !standalone(); });
     document.querySelectorAll('.instChrome').forEach(a => { a.hidden = !(dev.kind === 'inapp' && dev.os === 'android'); });
-    // arrived from another page's wallet menu (./?connect=kondor|vault|wc|mm|add): press that one connect button, once
+    // arrived from another page's wallet menu (./?connect=kondor|vault|pocket|mm|add): press that one connect button, once
     // ("add" is the Accounts button: share another account from the wallet). Only these five fixed values do anything; the parameter is removed from the address bar straight away.
     if (onHome) {
       const q = new URLSearchParams(location.search), cw = q.get('connect');
       if (cw) {
         q.delete('connect'); history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash);
-        const id = { kondor: 'wConnect', vault: 'wConnectKV', wc: 'wConnectWC', add: 'wSwitch' }[cw];
-        setTimeout(() => { const el = id && $(id); if (el) el.click(); else if (cw === 'mm') window.dispatchEvent(new CustomEvent('afp:metamask')); }, 800);
+        const id = { kondor: 'wConnect', vault: 'wConnectKV', add: 'wSwitch' }[cw];
+        // Pocket Signer opens its own tab, which a browser allows only from a real tap: open the wallet menu at
+        // "Use Pocket Signer" for that tap instead of pressing it
+        if (cw === 'pocket') setTimeout(() => { const nb = document.querySelector('.navW > button'), m = document.querySelector('.navW .menu'); if (nb && m && m.hidden) nb.click(); const it = document.querySelector('.navW [data-k="wConnectPS"]'); if (it) it.focus(); }, 800);
+        else setTimeout(() => { const el = id && $(id); if (el) el.click(); else if (cw === 'mm') window.dispatchEvent(new CustomEvent('afp:metamask')); }, 800);
       }
     }
   }

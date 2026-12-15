@@ -45,7 +45,7 @@ The cards show 12 at first, with a "Show more" button.
 Everything goes through `contracts/baskets/deploy.js` and the Owner page, the same way as the pool upgrades:
 1. `node deploy.js keygen` makes the new contract key (`baskets-contract.key`). It prints the contract's address. Keep the key offline afterwards, like the pool's key. Never send KOIN or tokens to that address.
 2. `node deploy.js deploy <owner> <feeTo> https://api.koinos.io` prepares ONE transaction (`baskets-deploy-tx.json`). Nothing is sent. The transaction:
-   - uploads `build/release/baskets.wasm` with `authorizes_call_contract` and `authorizes_upload_contract` ON;
+   - uploads `build/release/baskets.wasm` with all three permission flags ON (`authorizes_call_contract`, `authorizes_transaction_application`, `authorizes_upload_contract`; AB-062: the contract's own address can never pay for a transaction);
    - calls `initialize`: owner = Carl's owner wallet, pay_token = vUSDT, fee_to = the bot fee wallet `17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ` (Carl's choice, 2026-12-03), 10 vUSDT a week, 50 at once, 1 vUSDT request fee;
    - is paid by the owner wallet and signed by the contract key.
 3. On owner.html, press "Send prepared Baskets setup" and choose the file. The page rebuilds both operations itself and refuses the file unless they match exactly: the connected owner wallet, the official vUSDT, the site's `feeTo` and these settings. Compare the fingerprint, then sign in Kondor.

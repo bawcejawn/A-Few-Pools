@@ -84,11 +84,14 @@
     "hour": 8,
     "tz": "America/New_York"
   },
-  "github": {
-    "repo": "bawcejawn/A-Few-Pools",
-    "statusRepo": "bawcejawn/A-Few-Pools-status",
-    "token": ""
+  "alerts": {
+    "url": "",
+    "secret": ""
   },
+  "pause": {
+    "publicKey": ""
+  },
+  "remotePause": true,
   "paused": false,
   "fees": {
     "enabled": true,

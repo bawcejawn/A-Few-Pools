@@ -19,7 +19,7 @@ const path = require('path');
 
 const ROOT = path.join(__dirname, '..', '..');
 const WF = path.join(ROOT, '.github', 'workflows');
-const files = fs.readdirSync(WF).filter(f => /\.ya?ml$/.test(f));
+const files = fs.existsSync(WF) ? fs.readdirSync(WF).filter(f => /\.ya?ml$/.test(f)) : []; // none kept now (no-host-ci.test.js)
 
 test('attack: workflows holding a write token must not run unpinned installs or install scripts', () => {
   const bad = [];

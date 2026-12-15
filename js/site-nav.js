@@ -135,7 +135,7 @@ html[lang=es] .siteNav .links a{padding:6px 6px}
     + '<div class="menu" role="menu" hidden><div class="mAccts" role="group" aria-label="Koinos accounts" hidden></div><div class="mConn" hidden></div>'
     + '<button type="button" data-k="wConnect" data-go="kondor" role="menuitem">Kondor<small>Browser extension</small></button>'
     + '<button type="button" data-k="wConnectKV" data-go="vault" role="menuitem">KOIN Vault<small>Phone wallet with passkey approval</small></button>'
-    + '<button type="button" data-k="wConnectWC" data-go="wc" role="menuitem">WalletConnect<small>Koinos WalletConnect wallets, e.g. Portal</small></button>'
+    + '<button type="button" data-k="wConnectPS" data-go="pocket" role="menuitem">Use Pocket Signer<small>Free web signer in its own tab, for phones</small></button>'
     + '<button type="button" data-k="mm" data-go="mm" role="menuitem">MetaMask<small>Ethereum swaps through Uniswap</small></button>'
     + '<button type="button" data-k="wAdd" role="menuitem" hidden>Add another account<small>Another account from the same wallet</small></button>'
     + '<button type="button" data-k="wDisconnect" role="menuitem" hidden>Disconnect Koinos wallet</button>'
@@ -230,9 +230,8 @@ html[lang=es] .siteNav .links a{padding:6px 6px}
       paintAccts();
       m.querySelector('[data-k=wAdd]').hidden = !KA;
       m.querySelector('[data-k=wConnect]').hidden = !!KA;
-      const wc = homeHere && document.getElementById('wConnectWC');
-      m.querySelector('[data-k=wConnectWC]').hidden = !!KA || !!(wc && wc.hidden);
       m.querySelector('[data-k=wConnectKV]').hidden = !!KA;
+      m.querySelector('[data-k=wConnectPS]').hidden = !!KA;
       m.querySelector('[data-k=wDisconnect]').hidden = !KA;
       m.querySelector('[data-k=mm]').hidden = !!EA;
       m.querySelector('[data-k=mmOff]').hidden = !EA || !(homeHere || here_('mm-off'));

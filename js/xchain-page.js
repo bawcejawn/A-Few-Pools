@@ -97,9 +97,15 @@ function walletError(e) {
 
 // ---------- chains, nodes, contracts ----------
 
+// The page's CSP has no localhost (audit AB-081): chains whose node is on this computer can't be reached
+// from here, so they are not offered. Practise on a local chain with the Koinos Tools page.
+const onThisComputer = (c) => /^http:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/.test(c?.rpc ?? '');
+const pickable = (network) => chainsFor(network).filter((c) => !onThisComputer(c));
+
 function chainView(key) {
   const c = CHAINS[key];
   if (!c) throw new Error('Pick a chain.');
+  if (onThisComputer(c)) throw new Error(`${c.label} runs on your own computer, which this page can't reach. Use the Koinos Tools cross-chain page for it.`);
   const custom = (id) => {
     const text = $(id).value.trim();
     if (!text) return '';
@@ -107,7 +113,7 @@ function chainView(key) {
     try {
       u = new URL(text);
     } catch {
-      throw new Error('A node address must look like http://127.0.0.1:8280.');
+      throw new Error('A node address must look like https://node.example.com.');
     }
     if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password) throw new Error('A node address must start with http:// or https://, with no name or password.');
     return `${u.origin}${u.pathname}`.replace(/\/+$/, '');
@@ -118,7 +124,6 @@ function chainView(key) {
     if (!rpc) throw new Error('Type the Koinos test node address under "Nodes and contracts".');
     return { ...c, rpc };
   }
-  if (c.key === 'evm-31337') return { ...c, rpc: custom('evm-rpc') || c.rpc };
   return { ...c };
 }
 
@@ -387,7 +392,7 @@ function disarm() {
 // ---------- make an offer ----------
 
 function fillChains() {
-  const list = chainsFor(state.network);
+  const list = pickable(state.network);
   for (const id of ['give-chain', 'want-chain']) {
     $(id).replaceChildren(...list.map((c) => el('option', { value: c.key, text: c.label })));
   }
@@ -540,7 +545,7 @@ function hideBackup() {
 // A changed form makes a new secret on the next press: the old backup is taken off the screen.
 const formChanged = () => { if (state.armed?.what === 'make') hideBackup(); disarm(); };
 for (const id of ['give-chain', 'want-chain']) $(id).addEventListener('change', () => { fillTokens(); formChanged(); state.replyTo = null; });
-for (const id of ['give-token', 'give-amount', 'want-token', 'want-amount', 'maker-receive', 'taker-receive', 'koinos-rpc', 'koinos-contract', 'evm-rpc', 'evm-contract']) {
+for (const id of ['give-token', 'give-amount', 'want-token', 'want-amount', 'maker-receive', 'taker-receive', 'koinos-rpc', 'koinos-contract', 'evm-contract']) {
   $(id).addEventListener('input', formChanged);
 }
 
@@ -1129,7 +1134,7 @@ $('board-mine').addEventListener('click', async () => {
     const now = await chainNow(boardProvider());
     const mine = await myListings({ provider: boardProvider(), address, lister: me });
     // the messages that answer each of my open listings and messages (read per listing: at most 10)
-    const inbox = await readInbox({ provider: boardProvider(), address, mine, now, keep: (m) => LINK_NOTE.test(m.note) });
+    const { list: inbox, complete } = await readInbox({ provider: boardProvider(), address, mine, now, keep: (m) => LINK_NOTE.test(m.note) });
     const out = [];
     for (const l of mine.filter((x) => x.kind === KIND.crossChain)) {
       const c = await listingCard(l, now, true).catch(() => null);
@@ -1159,8 +1164,8 @@ $('board-mine').addEventListener('click', async () => {
     }
     state.board = [];
     $('board-tools').hidden = true;
-    $('board-list').replaceChildren(...(out.length ? out : [el('p', { text: 'Nothing for you on the board right now.' })]));
-    say('board-status', '');
+    $('board-list').replaceChildren(...(out.length ? out : [el('p', { text: complete ? 'Nothing for you on the board right now.' : 'Nothing found yet, but not every message was read.' })]));
+    say('board-status', complete ? '' : NOT_ALL_SHOWN, complete ? undefined : 'bad'); // a flood of free messages can hide a real one (AB-076)
   } catch (e) {
     say('board-status', e.message, 'bad');
   } finally {

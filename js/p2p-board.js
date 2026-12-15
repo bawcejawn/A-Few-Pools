@@ -141,11 +141,17 @@ export async function replies({ provider, address, id, now, pages = 10, details 
 }
 
 /** My inbox: the open messages that answer any of my open listings or messages (`mine`, at most 10), keeping only
- *  those `keep` accepts. */
+ *  those `keep` accepts. Returns { list, complete }: complete is false when free messages flooded a listing past what
+ *  was read (AB-076), and the page must then say that not everything is shown. */
 export async function inbox({ provider, address, mine, now, keep = () => true, read = reader(address, provider) }) {
-  const out = [];
-  for (const l of mine) for (const m of await replies({ id: l.id, now, read })) if (keep(m)) out.push(m);
-  return out;
+  const list = [];
+  let complete = true;
+  for (const l of mine) {
+    const r = await replies({ id: l.id, now, read, details: true });
+    if (!r.complete) complete = false;
+    for (const m of r.list) if (keep(m)) list.push(m);
+  }
+  return { list, complete };
 }
 
 export async function myListings({ provider, address, lister }) {

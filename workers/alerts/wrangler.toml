@@ -1,0 +1,25 @@
+# A Few Pools bot alerts by email, heartbeat check and remote pause. Deploy with: node setup-alerts.mjs (from this folder)
+# It runs the ONE wrangler version pinned in package-lock.json (npm ci --ignore-scripts, then node_modules), never npx.
+# Secrets (never in this file): ALERT_TO, ALERT_SECRET, PAUSE_PUBKEY (setup-alerts.mjs sets all three)
+name = "afp-alerts"
+main = "worker.mjs"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[vars]
+ALERT_FROM = "bot-alerts@afewpools.com"
+
+# every 30 minutes: is the bot still checking in, is its upgrade watch working; plus the daily "watch alive" email
+[triggers]
+crons = ["*/30 * * * *"]
+
+[[send_email]]
+name = "EMAIL"
+
+[[durable_objects.bindings]]
+name = "LIMITER"
+class_name = "AlertLimiter"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["AlertLimiter"]

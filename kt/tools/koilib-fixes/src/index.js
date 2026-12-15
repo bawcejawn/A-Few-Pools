@@ -1,4 +1,4 @@
-// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit 8c86a5d.
+// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit f7ec548f461f8194d398a3f3feaba28d9e913ef9 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
 // koilib fixes: a timeout on node calls, failover that never sends a transaction twice,
 // Mana limits sized from a dry run, and plain-word error messages. See README.md.
 
@@ -14,6 +14,7 @@ export {
 export {
   getMana,
   estimateMana,
+  TEST_COPY_NOTE,
   sendWithManaEstimate,
   suggestRcLimit,
   formatMana,

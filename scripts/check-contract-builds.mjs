@@ -1,5 +1,5 @@
 // Audit AB-066 (2026-12-09): is every committed contract build exactly what its source builds, with a toolchain the
-// pull request can't change?  Used by .github/workflows/contract-fingerprints.yml (pull_request_target: the workflow
+// pull request can't change?  Used by scripts/pr-check.mjs, the merge gate (run from main: the gate
 // and THIS FILE come from main, never the pull request's copy):
 //   node base/scripts/check-contract-builds.mjs --pr <PR checkout> --base <base checkout>
 // For each contract it copies the base branch's contract folder (package.json, package-lock.json, asconfig*.json,

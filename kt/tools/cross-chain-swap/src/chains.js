@@ -1,4 +1,5 @@
-// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit 8c86a5d.
+// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit f7ec548f461f8194d398a3f3feaba28d9e913ef9 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
+import { TEST_ONLY } from './test-overrides.js';
 // The chains a cross-chain swap can use: public test networks and chains on this computer, and the mainnets
 // (real money) behind the MAINNET switch below, which is OFF.
 // Each chain needs the swap contract deployed on it once: DEPLOYMENTS holds the address after Carl deploys it.
@@ -20,7 +21,7 @@ export const KOINOS = Object.freeze({
 
 // Koinos mainnet: KOIN only for now (it can't be frozen or paused; other Koinos tokens run their own code).
 export const KOINOS_MAINNET = Object.freeze({
-  'koinos-mainnet': Object.freeze({ kind: 'koinos', key: 'koinos-mainnet', label: 'Koinos', rpc: 'https://api.koinos.io', network: 'mainnet', symbol: 'KOIN', tokens: Object.freeze({ KOIN: '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK' }) /* A Few Pools change: the live KOIN contract (15DJN4... is the old one) */ }),
+  'koinos-mainnet': Object.freeze({ kind: 'koinos', key: 'koinos-mainnet', label: 'Koinos', rpc: 'https://api.koinos.io', network: 'mainnet', symbol: 'KOIN', tokens: Object.freeze({ KOIN: '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK' }) /* the live KOIN contract (read on mainnet 2026-12-06: symbol KOIN); 15DJN4... is the old system one */ }),
 });
 
 // Native coin: token address 0x0000000000000000000000000000000000000000. USDC: Circle's test USDC
@@ -34,6 +35,8 @@ export const EVM = Object.freeze({
   'evm-80002': Object.freeze({ kind: 'evm', network: 'test', key: 'evm-80002', chainId: 80002, label: 'Polygon Amoy (test)', rpc: 'https://rpc-amoy.polygon.technology', symbol: 'POL', explorer: 'https://amoy.polygonscan.com', tokens: { USDC: '0x41E94Eb019C0762f9Bfcf9Fb1E58725BfB0e7582' } }),
   'evm-43113': Object.freeze({ kind: 'evm', network: 'test', key: 'evm-43113', chainId: 43113, label: 'Avalanche Fuji (test)', rpc: 'https://api.avax-test.network/ext/bc/C/rpc', symbol: 'AVAX', explorer: 'https://testnet.snowtrace.io', tokens: { USDC: '0x5425890298aed601595a70AB815c96711a31Bc65' } }),
   'evm-31337': Object.freeze({ kind: 'evm', network: 'test', key: 'evm-31337', chainId: 31337, label: 'EVM local test chain (this computer)', rpc: 'http://127.0.0.1:8545', symbol: 'ETH', explorer: '', tokens: {} }),
+  // a second local EVM chain, to try a swap between two EVM chains (no Koinos side) on one computer
+  'evm-31338': Object.freeze({ kind: 'evm', network: 'test', key: 'evm-31338', chainId: 31338, label: 'EVM local test chain 2 (this computer)', rpc: 'http://127.0.0.1:8546', symbol: 'ETH', explorer: '', tokens: {} }),
 });
 
 // EVM mainnets (real money). USDC: Circle's own USDC (developers.circle.com/stablecoins/usdc-contract-addresses,
@@ -53,6 +56,11 @@ export const EVM_MAINNET = Object.freeze({
 // network was picked.
 export const EVM_MAINNET_IDS = Object.freeze([1, 56, 137, 8453, 42161, 10, 43114, 250, 100, 324, 59144, 534352]);
 
+// AB-116: the EVM TEST chains, by chain id (an allow-list). Every other chain id is treated as a mainnet: pinned
+// contracts only, the fee wallet always checked. A real chain missing from EVM_MAINNET_IDS is still a mainnet.
+export const EVM_TEST_IDS = Object.freeze(Object.values(EVM).map((c) => c.chainId));
+export const isEvmTestChainId = (id) => EVM_TEST_IDS.includes(Number(id));
+
 // The swap contract on each chain, once deployed: chain key -> address. Empty until Carl deploys (his step).
 // Mainnet swaps use only these addresses.
 // A Few Pools change: chain key -> address, from POOLS_CONFIG.crossChain.deployments (only well-formed addresses).
@@ -63,14 +71,22 @@ export const CHAINS = Object.freeze({ ...KOINOS, ...EVM, ...KOINOS_MAINNET, ...E
 
 export const isMainnet = (chain) => chain?.network === 'mainnet';
 
+// AB-120: the switch and the listed contracts can be changed only by tests, with TEST_ONLY from test-overrides.js.
+// Any other options are ignored, so a page passing { swaps: true } or its own deployments changes nothing.
+export function lockRulesOf(o = {}) {
+  const t = o && o.testOnly === TEST_ONLY;
+  return { swaps: t && o.swaps !== undefined ? o.swaps : MAINNET.swaps, deployments: t && o.deployments ? o.deployments : DEPLOYMENTS };
+}
+
 /**
  * On a mainnet, the swap contract must be the one listed for that chain (DEPLOYMENTS), never another address, even one
  * running the same code: a copy put there by other creation code can hold planted locks (audit AFP-O01). An offer link
  * names its contracts, so every page check and every new lock goes through this. Test networks take any address
- * whose code checks out. The deployments option is for tests only.
+ * whose code checks out. The deployments option works only for tests (TEST_ONLY, AB-120).
  */
-export function assertListedContract(chain, address, { deployments = DEPLOYMENTS } = {}) {
+export function assertListedContract(chain, address, opts = {}) {
   if (!chain || chain.network !== 'mainnet') return;
+  const { deployments } = lockRulesOf(opts);
   const listed = deployments[chain.key];
   if (!listed) throw new Error(`No swap contract is listed for ${chain.label} yet. Nothing was sent.`);
   const same = chain.kind === 'evm' ? String(address ?? '').toLowerCase() === listed.toLowerCase() : String(address ?? '') === listed;
@@ -80,17 +96,19 @@ export function assertListedContract(chain, address, { deployments = DEPLOYMENTS
 /**
  * Refuses a NEW lock on a mainnet while the switch is off, or into any contract but the listed one (contract: the
  * address the lock goes to). Claims, refunds and payOut are never refused here, so coins already locked can always
- * be finished or sent back. The swaps and deployments options are for tests only.
+ * be finished or sent back. The swaps and deployments options work only for tests (TEST_ONLY, AB-120).
  */
-export function assertCanLock(chain, { swaps = MAINNET.swaps, deployments = DEPLOYMENTS, contract } = {}) {
+export function assertCanLock(chain, opts = {}) {
+  const { swaps, deployments } = lockRulesOf(opts), { contract } = opts;
   if (!chain || (chain.network !== 'test' && chain.network !== 'mainnet')) throw new Error('Unknown network. Nothing was sent.');
   if (chain.network === 'mainnet' && !swaps) throw new Error('Mainnet swaps are switched off for now: no real money can be locked here yet. Nothing was sent.');
   if (chain.network === 'mainnet' && !deployments[chain.key]) throw new Error(`No swap contract is listed for ${chain.label} yet. Nothing was sent.`);
-  if (contract !== undefined) assertListedContract(chain, contract, { deployments });
+  if (contract !== undefined) assertListedContract(chain, contract, opts);
 }
 
 /** The chains one swap may use: all on test networks, or (switch on) all on mainnets that have a listed contract. */
-export function chainsFor(network, { swaps = MAINNET.swaps, deployments = DEPLOYMENTS } = {}) {
+export function chainsFor(network, opts = {}) {
+  const { swaps, deployments } = lockRulesOf(opts);
   if (network === 'mainnet' && !swaps) return [];
   return Object.values(CHAINS).filter((c) => c.network === network && (network === 'test' || deployments[c.key]));
 }

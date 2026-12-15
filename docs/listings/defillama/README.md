@@ -18,7 +18,7 @@
 | Audit links | None |
 | Website | https://afewpools.com |
 | Logo | https://afewpools.com/img/logo-512.png |
-| Current TVL | about $1,700 (see https://raw.githubusercontent.com/bawcejawn/A-Few-Pools/stats/summary.json) |
+| Current TVL | about $1,700 (see https://data.afewpools.com/stats/summary.json) |
 | Treasury addresses | None |
 | Chain | Koinos (new chain: added to helper/chains.json in this PR) |
 | Coingecko ID | (empty: A Few Pools has no token) |

@@ -34,6 +34,7 @@ function makeBot(history, over = {}, ledgerLines = []) {
     async mana() { return 4900n * E8; },
     async reserves() { return { a: 100000n * E8, b: 10000n * E8 }; }, // X:KOIN = 10:1 (and UP the same, if it were priced)
     async token0(p) { return p === 'PAIRUP' ? UP : X; },
+    async primaryPool(p) { return { ...(await this.reserves(p)), token0: await this.token0(p) }; }, // AB-079 primary node: same answers in this mock
     async balance(t) { return t === ADDR.KOIN ? 4900n * E8 : 100000n * E8; },
     async allowance() { return 0n; },
     async approveOp(t, o, v, sp) { return { kind: 'approve', t, v, sp }; },

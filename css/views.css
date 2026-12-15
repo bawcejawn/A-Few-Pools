@@ -120,6 +120,18 @@ html[data-view=roadmap] #roadmap{display:block}
 .myBkTop{flex-wrap:wrap}.myBkTop>b{flex:1}.myBkHide{padding:4px 10px!important;font-size:14px!important}
 .myBkTag{font-size:13px;padding:2px 8px;border-radius:999px;border:1px solid var(--line,#2c323e);color:var(--mute,#c0c5d1)}
 .myBkClosed{background:#12141a}.myBkHidden{opacity:.65}
+/* My Baskets, kept simple (Carl 2026-12-09): one card per Basket, details folded, blends up to 10 tokens */
+.myBkTop>b.myBkName{flex:1 1 140px;min-width:0;overflow-wrap:anywhere}.myBkTop>b.myBkGain{flex:none}.myBkName .myBkTag{font-weight:400;vertical-align:2px;white-space:nowrap}
+.myBkLine{font-size:16px}.myBkTotalW:empty{display:none}
+.myBkTotal{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:10px 14px;margin-bottom:10px;border-radius:10px;background:#1a1f33;font-size:16px}
+.myBkMix{display:flex;height:12px;border-radius:999px;overflow:hidden;margin-top:6px;background:#0f1117}.myBkMix span{display:block;height:100%;min-width:2px}
+.myBkLegend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:14px;color:var(--mute,#c0c5d1)}.myBkLegend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+.myBkMore{margin-top:4px}.myBkMore>summary{cursor:pointer;color:var(--mute,#c0c5d1);font-size:15px;padding:4px 0}.myBkMore[open]>summary{margin-bottom:4px}
+.myBkSub{margin:10px 0 2px;font-size:15px;font-weight:600}
+.myBkBuys{list-style:none;margin:0;padding:0;font-size:15px}.myBkBuys li{display:grid;grid-template-columns:1fr auto auto;gap:10px;padding:4px 0;border-top:1px solid var(--line,#2c323e)}.myBkBuys li b.up{color:var(--up,#2fd08a)}.myBkBuys li b.down{color:var(--down,#ff5d6c)}
+.myBkActs{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+.myBkAdd{flex:1 1 200px;min-width:0;font:inherit;font-size:15px;padding:6px 8px;border-radius:8px;border:1px solid var(--line,#2c323e);background:#0f1117;color:var(--ink,#e8eaee)}
+@media(max-width:480px){.myBkT{font-size:14px}.myBkT th,.myBkT td{padding:3px 2px}}
 
 /* Owner panel (home page ?view=owner, only the owner's wallet sees it). Carl (2026-12-09): make it organized and easy
    to find the buttons. Five numbered sections, a jump list at the top that stays in view, one card per action. */

@@ -15,6 +15,20 @@
   const provider = new Provider(NODES);
   if (window.AFPRpc) window.AFPRpc.harden(provider, NODES);
   const T = {}; for (const t of CFG.tokens) T[t.sym] = t;
+  // The site's own tokens: the official list and the tokens in js/pools-config.js. Tokens found later in pools the
+  // owner created (launched pairs, js/pool-discovery.js) are added to CFG.tokens but are NOT site tokens (AB-071).
+  // (the automated page test's override counts as the config, as everywhere else on this page)
+  const configTokens = () => ((window.POOLS_CONFIG_OVERRIDE && window.POOLS_CONFIG_OVERRIDE.tokens) || (window.POOLS_CONFIG || {}).tokens || []);
+  const siteIds = () => new Set([...((window.OFFICIAL_TOKENS || {}).koinos || []).map(t => t.id), ...configTokens().map(t => t.id)]);
+  const isLaunchPair = p => !!p && ![p.A, p.B].every(sym => T[sym] && siteIds().has(T[sym].id));
+  // a launched pool holding only dust: less than 1 whole token on its site-token side (the launch minimum is far
+  // above that), so someone put a speck in from outside the site to skip the Launch page
+  const isDust = p => {
+    if (!p) return false;
+    const ids = siteIds(), side = T[p.A] && ids.has(T[p.A].id) ? ['A', p.ra] : T[p.B] && ids.has(T[p.B].id) ? ['B', p.rb] : null;
+    if (!side) return BigInt(p.total || 0) === 0n;
+    return BigInt(side[1] || 0) < 10n ** BigInt(T[p[side[0]]].dec || 0);
+  };
   const bySym = s => T[s], byId = id => CFG.tokens.find(t => t.id === id);
   const token = sym => new Contract({ id: T[sym].id, abi: TOKEN_ABI, provider });
   const pool = CONTRACT ? new Contract({ id: CONTRACT, abi: POOL_ABI, provider }) : null;
@@ -27,6 +41,8 @@
 
   const W = { address: null, bal: {}, mana: 0, busy: false };
   let POOLS = [], OWNER = null, KOIN_USD = 0;
+  // token ids of the bridged tokens (js/koinprice.js; the same ids as js/pools-config.js)
+  const KP_IDS = window.KoinPrice || { VUSDT: '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh', VUSDC: '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj', VETH: '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG' };
   const SEEN = {}; // pools seen at least once, by sorted pair
 
   // ---------- helpers ----------
@@ -105,7 +121,8 @@
     saveCache();
   }
   // Show the last pools seen on this browser straight away, then update them from the chain.
-  const CACHE_KEY = 'kc-pools-cache:' + CONTRACT;
+  // (v2, AB-075: older caches could hold a copy's token under the plain symbol)
+  const CACHE_KEY = 'kc-pools-cache2:' + CONTRACT;
   function saveCache() {
     try {
       const extra = CFG.tokens.filter(t => !window.POOLS_CONFIG.tokens.some(k => k.id === t.id));
@@ -172,14 +189,57 @@
       const k = fromRaw(p.A === 'KOIN' ? p.ra : p.rb, T.KOIN.dec), o = fromRaw(p.A === 'KOIN' ? p.rb : p.ra, t.dec);
       if (o > 0) return KOIN_USD * k / o;
     }
-    return MARKET[sym] || 0;
+    return mkt(sym);
   };
   const usdOf = (sym, raw) => fromRaw(raw, T[sym].dec) * pxOf(sym);
   const poolUsd = p => { const a = usdOf(p.A, p.ra), b = usdOf(p.B, p.rb); return a && b ? a + b : (a || b) * 2; };
+  // Display only (the pools table, totals, volume, pool stats). With no trustworthy KOIN dollar price (KOIN_USD = 0,
+  // e.g. after the 10 Dec 2026 bridge exploit emptied every KOIN pool of bridged dollar tokens), counting vUSDT and
+  // vUSDC as $1 on their own gave odd totals ($2.73 for the whole site). Then every value is shown in KOIN instead,
+  // and the bridged tokens (vUSDT, vUSDC, vETH) count for nothing: their pools are dust and their KOIN price there
+  // says nothing about what they are worth. Deposits, warnings and start prices still use pxOf, unchanged.
+  const BRIDGED = new Set([KP_IDS.VUSDT, KP_IDS.VUSDC, KP_IDS.VETH]);
+  const inKoin = () => !(KOIN_USD > 0);
+  const koinOf = sym => {
+    const t = T[sym]; if (!t) return 0; if (sym === 'KOIN') return 1; if (t.usd || BRIDGED.has(t.id)) return 0;
+    const p = POOLS.find(q => (q.A === 'KOIN' && q.B === sym) || (q.B === 'KOIN' && q.A === sym));
+    if (p && p.ra && p.rb) {
+      const k = fromRaw(p.A === 'KOIN' ? p.ra : p.rb, T.KOIN.dec), o = fromRaw(p.A === 'KOIN' ? p.rb : p.ra, t.dec);
+      if (o > 0) return k / o;
+    }
+    // KoinDX's deepest KOIN pair (the market list counts KOIN reserves, never a dollar figure): KOIN per token
+    return MARKET_KOINPX > 0 && MARKET[sym] > 0 ? MARKET[sym] / MARKET_KOINPX : 0;
+  };
+  const valOf = (sym, raw) => (inKoin() ? fromRaw(raw, T[sym].dec) * koinOf(sym) : usdOf(sym, raw));
+  // In KOIN only what can be valued is counted: a bridged side is left out, never assumed to be worth as much as the
+  // other side (doubling the KOIN side would count the bridged tokens at the pool's own, broken price).
+  const poolVal = p => { const a = valOf(p.A, p.ra), b = valOf(p.B, p.rb); return inKoin() ? a + b : a && b ? a + b : (a || b) * 2; };
+  const money = x => (!inKoin() ? usd(x) : !x ? '—' : x < 0.01 ? '< 0.01 KOIN' : `${fmt(x, x >= 100 ? 0 : 2)} KOIN`);
+  const UNIT_NOTE = 'KOIN has no trustworthy dollar price right now: the Koinos pools of bridged dollar tokens (vUSDT, vUSDC, vETH) are nearly empty since the bridge behind them was exploited, and KOIN has no other live dollar market. Values are shown in KOIN and count only what can be valued in KOIN: bridged tokens in a pool are left out (see Reserves for them).';
+  // the column and total labels follow the unit (phone cards copy their labels from the table head)
+  // (written only when the unit changes, so a translated label is left alone between renders)
+  let UNIT_SHOWN = 'USD'; // what index.html starts with
+  function paintUnits() {
+    const k = inKoin();
+    if ((k ? 'KOIN' : 'USD') === UNIT_SHOWN) return;
+    UNIT_SHOWN = k ? 'KOIN' : 'USD';
+    const set = (el, txt) => { const n = el && [...el.childNodes].find(c => c.nodeType === 3 && c.nodeValue.trim()); if (n) n.nodeValue = txt + ' '; };
+    set($('sTvlL'), k ? 'Total liquidity (KOIN)' : 'Total liquidity (USD)');
+    set($('sVolL'), k ? 'Volume, 24 hours (KOIN)' : 'Volume, 24 hours (USD)');
+    set(document.querySelector('#list th[data-sort=liq] .thSort'), k ? 'Liquidity (KOIN)' : 'Liquidity (USD)');
+    set($('stLiqL'), k ? 'Liquidity (KOIN)' : 'Liquidity (USD)');
+    if ($('sUnitNote')) { $('sUnitNote').hidden = !k; $('sUnitNote').textContent = k ? UNIT_NOTE : ''; }
+  }
 
   // KoinDX market prices (USD) per token, from each token's deepest KoinDX pair. Used to start a new pool at
   // the market price: starting off-price would let the first arbitrage trade take value from your deposit.
-  let MARKET = {}, KDX = [], KDX_RAW = [], KDX_DONE = false;
+  let MARKET = {}, KDX = [], KDX_RAW = [], KDX_DONE = false, MARKET_KOINPX = 0;
+  // a KoinDX list price in dollars, rescaled to KOIN's on-chain median price (AB-072): the list only gives the
+  // ratio to KOIN; with no median KOIN price there is no list price (never one pool's say-so)
+  const mkt = sym => {
+    const t = T[sym]; if (t && t.usd) return t.usd;
+    return KOIN_USD > 0 && MARKET_KOINPX > 0 && MARKET[sym] > 0 ? MARKET[sym] * KOIN_USD / MARKET_KOINPX : 0;
+  };
   const useKdx = all => {
     const symOf = id => { const t = byId(id === 'koin' ? T.KOIN.id : id); return t && t.sym; };
     KDX = all.map(p => ({ id: p.id, a: symOf(p.token0.id), b: symOf(p.token1.id) })).filter(p => p.a && p.b && p.a !== p.b);
@@ -205,12 +265,29 @@
       const all = []; let more = true;
       for (const f of first) { if (!more) break; const x = await f; if (x.e) throw x.e; all.push(...x.r); if (x.r.length < 100) more = false; }
       for (let pg = 4; more && pg < 12; pg++) { const r = await page(pg); all.push(...r); if (r.length < 100) more = false; }
+      // AB-072: KoinDX's own USD figure (reserveUSD) is not used: an attacker's deep-looking pair of a junk token could
+      // set it. A token's start price comes only from its deepest pair with KOIN, and KOIN's from its deepest pair with
+      // a $1 token of the site (vUSDT, vUSDC), counting KOIN reserves, not dollars.
+      const idOf = t => (t === 'koin' ? T.KOIN.id : t);
+      const usd1 = new Set(CFG.tokens.filter(t => t.usd === 1).map(t => t.id));
+      const sides = p => [[idOf(p.token0.id), +p.reserve0], [idOf(p.token1.id), +p.reserve1]];
+      let koinPx = 0, koinDepth = 0;
+      for (const p of all) {
+        const [[a, ra], [b, rb]] = sides(p);
+        const k = a === T.KOIN.id ? [ra, b, rb] : b === T.KOIN.id ? [rb, a, ra] : null;
+        if (k && usd1.has(k[1]) && k[0] > 0 && k[2] > 0 && k[0] > koinDepth) { koinDepth = k[0]; koinPx = k[2] / k[0]; }
+      }
       const best = {};
-      for (const p of all) for (const [t, r] of [[p.token0.id, +p.reserve0], [p.token1.id, +p.reserve1]]) {
-        const u = +p.reserveUSD; const id = t === 'koin' ? T.KOIN.id : t;
-        if (r > 0 && u > ((best[id] || {}).liq || 0)) best[id] = { px: u / 2 / r, liq: u };
+      for (const id of usd1) best[id] = { px: 1, depth: Infinity };
+      if (koinPx > 0) best[T.KOIN.id] = { px: koinPx, depth: Infinity };
+      for (const p of all) {
+        const [[a, ra], [b, rb]] = sides(p);
+        const k = a === T.KOIN.id ? [ra, b, rb] : b === T.KOIN.id ? [rb, a, ra] : null;
+        if (!k || !(k[0] > 0 && k[2] > 0) || !(koinPx > 0)) continue;
+        if (k[0] > ((best[k[1]] || {}).depth || 0)) best[k[1]] = { px: koinPx * k[0] / k[2], depth: k[0] };
       }
       MARKET = Object.fromEntries(CFG.tokens.map(t => [t.sym, best[t.id] ? best[t.id].px : 0]));
+      MARKET_KOINPX = koinPx;
       // KoinDX pairs between tokens this page knows, for the best-price router
       useKdx(all);
       try { localStorage.setItem(KDX_CACHE, JSON.stringify({ at: Date.now(), pairs: all.map(p => ({ id: p.id, token0: slimTok(p.token0), token1: slimTok(p.token1), reserve0: p.reserve0, reserve1: p.reserve1, reserveUSD: p.reserveUSD })) })); } catch (e) {}
@@ -267,7 +344,7 @@
   // ---------- render ----------
 
   // ---------- 24-hour volume: the contract's own swap events from the last 24 hours, valued in USD ----------
-  let VOL = null; // { 'idA/idB' (sorted): { usd, n } }, or null until the first read
+  let VOL = null; // { 'idA/idB' (sorted): { usd, koin, n } }, or null until the first read
   const pairKey = (a, b) => [a, b].sort().join('/');
   // the scan itself is in js/pool-volume.js (few node calls; only the page that crosses the 24-hour line is timed swap by swap)
   async function loadVolume() {
@@ -286,18 +363,21 @@
     const vol = {};
     for (const x of swaps) {
       const ti = byId(x.a), to = byId(x.b), k = pairKey(x.a, x.b);
-      const v = vol[k] = vol[k] || { usd: 0, n: 0 };
+      const v = vol[k] = vol[k] || { usd: 0, koin: 0, n: 0 };
       // valued at today's price of the token going in, or of the token coming out if the first has no price
       const vin = ti ? fromRaw(x.amt, ti.dec) * pxOf(ti.sym) : 0, vout = to ? fromRaw(x.out, to.dec) * pxOf(to.sym) : 0;
-      v.n++; v.usd += vin || vout;
+      // the same in KOIN, for when there is no trustworthy dollar price (bridged tokens count for nothing then)
+      const kin = ti ? fromRaw(x.amt, ti.dec) * koinOf(ti.sym) : 0, kout = to ? fromRaw(x.out, to.dec) * koinOf(to.sym) : 0;
+      v.n++; v.usd += vin || vout; v.koin += kin || kout;
     }
     VOL = vol; renderPools();
   }
-  const volOf = p => (VOL ? VOL[pairKey(T[p.A].id, T[p.B].id)] || { usd: 0, n: 0 } : null);
+  const volOf = p => (VOL ? VOL[pairKey(T[p.A].id, T[p.B].id)] || { usd: 0, koin: 0, n: 0 } : null);
+  const volVal = v => (inKoin() ? v.koin : v.usd);
   // pools table order: largest liquidity first; click Liquidity / Volume / Your share (or pick on a phone) to change it
   let SORT = { key: 'liq', dir: -1 };
   const LIST = { all: false, small: false }; // "Show all" / "Show small launch pools" (js/pools-list.js)
-  const sortVal = { liq: p => poolUsd(p), vol: p => { const v = volOf(p); return v ? v.usd : 0; }, share: p => (p.total ? Number(p.mine) / Number(p.total) : 0) };
+  const sortVal = { liq: p => poolVal(p), vol: p => { const v = volOf(p); return v ? volVal(v) : 0; }, share: p => (p.total ? Number(p.mine) / Number(p.total) : 0) };
   function paintSort() {
     document.querySelectorAll('#list th[data-sort]').forEach(th => {
       const on = th.dataset.sort === SORT.key;
@@ -314,16 +394,16 @@
     }
     if (!POOLS.length) { body.innerHTML = `<tr><td colspan="8" class="empty">${LOADED ? 'No pools yet.' : 'Loading pools…'}</td></tr>`; return; }
     const by = sortVal[SORT.key];
-    const sorted = POOLS.slice().sort((x, y) => (by(y) - by(x)) * -SORT.dir || poolUsd(y) - poolUsd(x));
+    const sorted = POOLS.slice().sort((x, y) => (by(y) - by(x)) * -SORT.dir || poolVal(y) - poolVal(x));
     paintSort();
     // top pools first, search, small launch pools hidden (js/pools-list.js)
     let list = sorted, TAG = new Map(), shaped = null;
     if (window.AFPPoolsList) {
       const S5 = (window.AFPLaunch && window.AFPLaunch.SETTINGS) || {}, kpx = pxOf('KOIN');
       const rows = sorted.map(p => ({ p, A: p.A, B: p.B, idA: T[p.A].id, idB: T[p.B].id, mine: !!p.mine,
-        koin: p.A === 'KOIN' ? fromRaw(p.ra, T.KOIN.dec) : p.B === 'KOIN' ? fromRaw(p.rb, T.KOIN.dec) : kpx ? poolUsd(p) / 2 / kpx : null }));
+        koin: p.A === 'KOIN' ? fromRaw(p.ra, T.KOIN.dec) : p.B === 'KOIN' ? fromRaw(p.rb, T.KOIN.dec) : kpx ? poolUsd(p) / 2 / kpx : (Math.max(valOf(p.A, p.ra), valOf(p.B, p.rb)) || null) }));
       shaped = window.AFPPoolsList.shape(rows, { query: ($('pFind') || {}).value, showAll: LIST.all, showSmall: LIST.small, top: S5.topPools || 10, minKoin: S5.minKoin || 0,
-        official: [...((window.OFFICIAL_TOKENS || {}).koinos || []).map(t => t.id), ...CFG.tokens.map(t => t.id)], verified: ((window.AFPLaunch && window.AFPLaunch.OWNER_VERIFIED) || []).map(v => v.id) });
+        official: [...siteIds()], verified: ((window.AFPLaunch && window.AFPLaunch.OWNER_VERIFIED) || []).map(v => v.id) });
       list = shaped.rows.map(r => r.p.p); shaped.rows.forEach(r => TAG.set(r.p.p, r.tag));
     }
     const tagHtml = t => (t === 'verified' ? ' <span class="feeTag" title="This token is on the Verified by A Few Pools list">Verified</span>' : t === 'launch' ? ' <span class="feeTag" title="A launched token: check it before you trade">Launch</span>' : '');
@@ -340,19 +420,20 @@
       const price = p.ra ? fromRaw(p.rb, T[p.B].dec) / fromRaw(p.ra, T[p.A].dec) : 0;
       return `<tr><td>${esc(p.A)} / ${esc(p.B)}${tagHtml(TAG.get(p))}</td><td><span class="feeTag">${p.fee / 100}%</span></td>
         <td class="resCell"><span><span>${fmt(fromRaw(p.ra, T[p.A].dec), 4)} ${p.A}</span> <span>· ${fmt(fromRaw(p.rb, T[p.B].dec), 4)} ${p.B}</span></span></td>
-        <td>${price && price < 0.001 ? `1 ${p.B} = ${fmt(1 / price, 4)} ${p.A}` : `1 ${p.A} = ${fmt(price, price < 1 ? 8 : 4)} ${p.B}`}</td><td>${usd(poolUsd(p))}</td>
-        <td>${(v => (v == null ? '…' : !v.n ? '$0' : v.usd ? usd(v.usd) : '—'))(volOf(p))}</td>
+        <td>${price && price < 0.001 ? `1 ${p.B} = ${fmt(1 / price, 4)} ${p.A}` : `1 ${p.A} = ${fmt(price, price < 1 ? 8 : 4)} ${p.B}`}</td><td>${money(poolVal(p))}</td>
+        <td>${(v => (v == null ? '…' : !v.n ? (inKoin() ? '0 KOIN' : '$0') : volVal(v) ? money(volVal(v)) : '—'))(volOf(p))}</td>
         <td>${p.mine ? fmt(share, 2) + '%' : '—'}</td>
         <td class="actCell"><span class="poolActs"><button type="button" class="go" data-pool-act="trade" data-a="${esc(p.A)}" data-b="${esc(p.B)}">Trade</button><button type="button" data-pool-act="add" data-a="${esc(p.A)}" data-b="${esc(p.B)}">Add liquidity</button></span></td></tr>`;
     }).join('');
     $('sPools').textContent = String(POOLS.length);
-    $('sTvl').textContent = usd(POOLS.reduce((a, p) => a + poolUsd(p), 0));
-    if ($('sVol')) $('sVol').textContent = VOL ? usd(Object.values(VOL).reduce((a, v) => a + v.usd, 0)) : '—';
+    paintUnits();
+    $('sTvl').textContent = money(POOLS.reduce((a, p) => a + poolVal(p), 0));
+    if ($('sVol')) $('sVol').textContent = VOL ? money(Object.values(VOL).reduce((a, v) => a + volVal(v), 0)) : '—';
   }
   function renderWallet() {
     const on = !!W.address;
     $('wBtns').hidden = on; $('wInfo').hidden = !on;
-    $('wVia').textContent = on && viaKV(W.address) ? 'KOIN Vault' : on && viaWC(W.address) ? 'phone wallet' : '';
+    $('wVia').textContent = on && viaKV(W.address) ? 'KOIN Vault' : on && viaWC(W.address) ? 'phone wallet' : on && viaPS(W.address) ? 'Pocket Signer' : '';
     if (on) {
       $('wAddr').textContent = short(W.address); $('wAddr').title = W.address;
       renderPick(W.address);
@@ -482,8 +563,8 @@
   // the transaction id rebuilt offline from the header fields and the operations themselves (all fields given: no node call)
   const rebuildTx = async t => { const h = t.header; return JSON.parse(JSON.stringify(await Transaction.prepareTransaction({ header: { chain_id: h.chain_id, rc_limit: h.rc_limit, nonce: h.nonce, payer: h.payer, ...(h.payee ? { payee: h.payee } : {}) }, operations: JSON.parse(JSON.stringify(t.operations)) }))); };
   const rebuildId = async t => (await rebuildTx(t)).id;
-  // the pool code build "Send prepared upgrade" accepts: v4 with the AB-043 upload gate (contracts/pool/build/release/pool.wasm; a test checks it)
-  const POOL_WASM_SHA256 = 'a8cf1a548de1750484714fa2d55fe87eaf651f336c5766f2a7dbde0800638c7f';
+  // the pool code build "Send prepared upgrade" accepts: v5 (AB-064 amount bound, AB-067 upgrade events name pool + owner) (contracts/pool/build/release/pool.wasm; a test checks it)
+  const POOL_WASM_SHA256 = 'e4af16073678ebff0a1477d47a52e365ef77c0175a9e5a49682de41aaccfa1ba';
   // Baskets (audit round 3): the same flow for an upgrade of the Baskets contract (contracts/baskets/deploy.js upgrade)
   const bkC = () => new Contract({ id: CFG.baskets, abi: window.BASKETS_ABI, provider });
   const POOL_TARGET = () => ({ contract: CONTRACT, kinds: ['upgrade', 'reupload'], wasm: POOL_WASM_SHA256, name: 'pool', abi: JSON.stringify(window.POOL_ABI),
@@ -495,7 +576,7 @@
   async function doSendPrepared(fileObj, tgt = POOL_TARGET()) {
     if (!tgt.contract) throw new Error('This page does not know that contract.');
     if (!W.address || W.address !== OWNER || (await tgt.owner()) !== W.address) throw new Error('Connect the owner wallet first.');
-    if (viaKV(W.address) || viaWC(W.address)) throw new Error('Sending a prepared upgrade needs the Kondor browser wallet (KOIN Vault and phone wallets can not add a signature to it).');
+    if (viaKV(W.address) || viaWC(W.address) || viaPS(W.address)) throw new Error('Sending a prepared upgrade needs the Kondor browser wallet (KOIN Vault, Pocket Signer and phone wallets can not add a signature to it).');
     if (W.busy) throw new Error('Another transaction is still in progress.');
     if (fileObj.size > 2e6) throw new Error('That file is too big to be a prepared upgrade.');
     const [nonce, chainId] = await Promise.all([provider.getNextNonce(W.address), provider.getChainId()]);
@@ -550,7 +631,7 @@
     { owner: W.address, pay_token: window.OFFICIAL_TOKENS.koinos.find(t => t.sym === 'vUSDT').id, fee_to: CFG.feeTo, ...BASKETS_SETTINGS });
   async function doSendBaskets(fileObj) {
     if (!W.address || W.address !== OWNER) throw new Error('Connect the owner wallet first.');
-    if (viaKV(W.address) || viaWC(W.address)) throw new Error('Sending the Baskets setup needs the Kondor browser wallet (KOIN Vault and phone wallets can not add a signature to it).');
+    if (viaKV(W.address) || viaWC(W.address) || viaPS(W.address)) throw new Error('Sending the Baskets setup needs the Kondor browser wallet (KOIN Vault, Pocket Signer and phone wallets can not add a signature to it).');
     if (W.busy) throw new Error('Another transaction is still in progress.');
     if (!window.BASKETS_ABI || !window.OFFICIAL_TOKENS || !window.OFFICIAL_TOKENS.koinos.some(t => t.sym === 'vUSDT')) throw new Error('This page could not load the Baskets contract description or the token list. Reload and try again.');
     if (fileObj.size > 2e6) throw new Error('That file is too big to be a Baskets setup file.');
@@ -612,7 +693,7 @@
   // (paid by the owner wallet, signed by the new contract key): the upload with all three flags on plus initialize with
   // this site's pool contract. The lock has no owner and its code can never change (js/prepared-upload.js
   // checkPreparedSharelock; a test checks the fingerprint).
-  const SHARELOCK_WASM_SHA256 = 'd4946568456c32348557c462292559b319a50f6698a92c1c42a003eca234ceec';
+  const SHARELOCK_WASM_SHA256 = '520ed43d3baa1b7078ac2728fd87fdc95f87e536dacadd16eb7abcfafaeed98c';
   // Offer board set-up (one time, Escrow swap + Cross-chain swap pages), the same way: contracts/offers/deploy.js; the
   // upload with all three flags on plus initialize with the 1 vUSDT listing fee to the fee wallet. No owner. The page
   // only sends the exact committed build (js/p2p-board.js names the same fingerprint; a test checks both).
@@ -634,7 +715,7 @@
   async function doSendFrozen(kind, fileObj) {
     const K = FROZEN_SETUP[kind];
     if (!W.address || W.address !== OWNER) throw new Error('Connect the owner wallet first.');
-    if (viaKV(W.address) || viaWC(W.address)) throw new Error(`Sending the ${K.name} setup needs the Kondor browser wallet (KOIN Vault and phone wallets can not add a signature to it).`);
+    if (viaKV(W.address) || viaWC(W.address) || viaPS(W.address)) throw new Error(`Sending the ${K.name} setup needs the Kondor browser wallet (KOIN Vault, Pocket Signer and phone wallets can not add a signature to it).`);
     if (W.busy) throw new Error('Another transaction is still in progress.');
     const ABI = K.abi();
     if (!ABI) throw new Error(`This page could not load the ${K.name} contract description. Reload and try again.`);
@@ -722,9 +803,10 @@
       if (LEDIT === 'b') { if (document.activeElement !== $('lA')) $('lA').value = $('lB').value ? show(s.a, s.p.A) : ''; }
       else if (document.activeElement !== $('lB')) $('lB').value = $('lA').value ? show(s.b, s.p.B) : '';
     }
-    const pa = MARKET[s.p.A], pb = MARKET[s.p.B];
+    // first deposit: the chain-read price where there is one, else the KoinDX list price (AB-072)
+    const pa = pxOf(s.p.A), pb = pxOf(s.p.B);
     if (s.first && pa && pb) {
-      // first deposit: fill the other side at the KoinDX market price
+      // first deposit: fill the other side at the market price (chain first)
       const fix = (x, d) => x.toFixed(d).replace(/\.?0+$/, '');
       if (LEDIT === 'a' && document.activeElement !== $('lB') && $('lA').value) {
         const v = fix(parseFloat($('lA').value) * pa / pb, T[s.p.B].dec);
@@ -736,7 +818,7 @@
     }
     const usdA = s.a && pa ? fromRaw(s.a, T[s.p.A].dec) * pa : 0, usdB = s.b && pb ? fromRaw(s.b, T[s.p.B].dec) * pb : 0;
     $('lBNote').textContent = s.first
-      ? (pa && pb ? `First deposit sets the price: filled at the KoinDX price (1 ${s.p.A} = ${fmt(pa / pb, 8)} ${s.p.B})` : 'First deposit sets the price')
+      ? (pa && pb ? `First deposit sets the price: filled at the market price (1 ${s.p.A} = ${fmt(pa / pb, 8)} ${s.p.B})` : 'First deposit sets the price')
       : 'Matched to the pool ratio';
     if (usdA || usdB) $('lABal').textContent += `  ·  about ${usd(usdA)} + ${usd(usdB)}`;
     $('lABal').textContent = W.address ? `Balance: ${fmt(fromRaw(W.bal[s.p.A] || 0n, T[s.p.A].dec), 6)}` : '';
@@ -750,6 +832,13 @@
     else if (!W.address) label = 'Connect wallet';
     go.textContent = label; go.disabled = !ok || W.busy;
   }
+  // Launched pairs (a token that is not a site token): while the pool is empty or holds only dust, liquidity goes in
+  // through the Launch a pair page, which applies the minimum and the required lock (js/launch.js). Not only the
+  // first deposit: a dust first deposit made outside the site must not open the pool to unlocked liquidity (AB-071).
+  // The owner may still seed any pool here.
+  function launchGuard(p, first) {
+    if (W.address !== OWNER && isLaunchPair(p) && (first || isDust(p))) throw new Error('This is a launch pool: its first liquidity is added on the Launch a pair page (launch.html), which applies the minimum and the lock rules. Nothing was sent.');
+  }
   async function doAdd() {
     if (zapOn()) return doZap();
     if (!(await ensureConnected())) return;
@@ -758,18 +847,17 @@
       if (!s.minShares) throw new Error('First deposit too small: sqrt(amount A x amount B) must be above 1,000.');
       const now = (await pool.functions.get_pool({ token_a: T[s.p.A].id, token_b: T[s.p.B].id })).result || {};
       if (BigInt(now.total_shares || 0) > 0n) { await refresh(); throw new Error('Someone has deposited into this pool since the page loaded, so it is no longer empty. The page has been refreshed: check the price and try again.'); }
-      // launched pairs (a token not on the official list): the first deposit goes through the Launch page, which applies
-      // the minimum and the required lock (js/launch.js). The owner may still seed any pool here.
-      const offIds = [...((window.OFFICIAL_TOKENS || {}).koinos || []).map(t => t.id), ...CFG.tokens.map(t => t.id)];
-      if (W.address !== OWNER && ![s.p.A, s.p.B].every(sym => offIds.includes(T[sym].id))) throw new Error('This is a launch pool: its first liquidity is added on the Launch a pair page (launch.html), which applies the minimum and the lock rules. Nothing was sent.');
     }
+    launchGuard(s.p, s.first);
     // an empty pool can be opened by the owner with no deposit; then anyone's first deposit sets the price, and a
     // dust first deposit at a silly price is possible. Warn when the price you would add at is far from KoinDX's.
-    const mA = MARKET[s.p.A], mB = MARKET[s.p.B];
+    // the reference: the chain-read price (pxOf: KOIN from on-chain pools, others from their KOIN pool here) where there
+    // is one, else the KoinDX list price (AB-072)
+    const mA = pxOf(s.p.A), mB = pxOf(s.p.B);
     const at = s.first ? fromRaw(s.b, T[s.p.B].dec) / fromRaw(s.a, T[s.p.A].dec) : fromRaw(s.p.rb, T[s.p.B].dec) / fromRaw(s.p.ra, T[s.p.A].dec);
     const gap = mA && mB ? priceGapPct(at, mA / mB) : 0;
-    const warn = gap > 10 ? `This ${s.first ? 'starting' : 'pool'} price (1 ${s.p.A} = ${fmt(at, 8)} ${s.p.B}) is ${fmt(gap, 0)}% away from the KoinDX price (${fmt(mA / mB, 8)} ${s.p.B}). ` +
-      (s.first ? 'Traders would buy the cheap side from your deposit until the price matches. Use the KoinDX price unless you are sure.'
+    const warn = gap > 10 ? `This ${s.first ? 'starting' : 'pool'} price (1 ${s.p.A} = ${fmt(at, 8)} ${s.p.B}) is ${fmt(gap, 0)}% away from the market price (${fmt(mA / mB, 8)} ${s.p.B}). ` +
+      (s.first ? 'Traders would buy the cheap side from your deposit until the price matches. Use the market price unless you are sure.'
         : 'Traders would buy the cheap side from your deposit until the price matches. If the pool is tiny, a small swap first can bring its price back to the market, then add.') : '';
     const ok = await review({
       warn,
@@ -815,6 +903,7 @@
     await loadPools();
     const z = zapState();
     if (!z || !z.X || !z.minOut || !z.minShares) throw new Error('Amount too small for a one-token deposit.');
+    launchGuard(z.p, false);
     const ok = await review({
       title: `Add ${z.inSym} to ${z.p.A}/${z.p.B}`,
       intro: `One transaction: swap part of your ${z.inSym} for ${z.outSym} in this pool, then add both. The pool's ${z.p.fee / 100}% fee applies to the swapped part. Anything the pool can't match stays in your wallet.`,
@@ -1075,6 +1164,7 @@
       if (!list.some(x => x.address === typed)) list.push({ address: typed, name: '' });
       accounts = [{ address: typed }];
     }
+    for (const x of list) if (x.via === 'pocket' && accounts.some(a => a.address === x.address)) delete x.via;
     saveAccts(list);
     // switch to the account Kondor just shared (the newest one), so "Accounts" also works as "switch"
     await useAccount(accounts[accounts.length - 1].address);
@@ -1121,12 +1211,48 @@
     }
     return wc.getSigner(addr, provider, window.WalletConnectKoinos.ChainIds.Mainnet);
   }
+  // ---- Pocket Signer: a free web signer in its own tab (https://pocket-signer.pages.dev/), for phones or when Kondor
+  // is not working. The key is opened there and never comes here: this page gets only the address the person shares,
+  // and transactions they checked and signed there. js/pocket.js hands over the pinned Koinos Tools client
+  // (vendor/pocket-link-*.js), which only accepts messages from Pocket Signer's origin AND its own tab, posts only to
+  // that origin, and refuses a signed answer that is not the same transaction with exactly one more signature.
+  // Only the address and the choice "pocket" are remembered (kc-accounts, as for the other wallets).
+  const viaPS = addr => loadAccts().some(x => x.address === addr && x.via === 'pocket');
+  function connectPS() {
+    const P = window.AFPPocket;
+    if (!P) throw new Error('Pocket Signer did not load. Refresh and try again.');
+    // opened straight from the click: browsers block a tab opened any other way (after the Terms box, say)
+    if (!P.openPocket()) throw new Error('Your browser blocked the Pocket Signer tab. Allow pop-ups for this site, then press Pocket Signer again.');
+    return (async () => {
+      if (!(window.TermsGate && await window.TermsGate.connect())) { toast('Not connected: agree to the Terms to use Pocket Signer here. You can close the Pocket Signer tab.', 'info', 10000); return; }
+      toast('In the Pocket Signer tab: open your key there, then tap "Share my address" and come back here.', 'info', 12000);
+      const accts = await P.pocketAccounts();
+      const addr = String(accts && accts[0] || '');
+      if (!/^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(addr)) throw new Error('Pocket Signer shared no address.');
+      const list = loadAccts();
+      if (!list.some(x => x.address === addr)) list.push({ address: addr, name: '', via: 'pocket' });
+      for (const x of list) if (x.address === addr) x.via = 'pocket';
+      saveAccts(list);
+      await useAccount(addr);
+      toast('Pocket Signer connected: ' + short(addr), 'ok');
+    })();
+  }
+  // Pocket Signer was disconnected there (or its key wiped): this page stops using that account for signing.
+  document.addEventListener('koinos-tools:pocket-disconnected', () => {
+    if (!W.address || !viaPS(W.address)) return;
+    W.address = null; W.bal = {}; try { localStorage.removeItem('kc-wallet'); } catch (e) {}
+    renderAll(); toast('Pocket Signer was disconnected. Connect again to sign.', 'info', 10000);
+  });
   // ---- KOIN Vault: its own pairing API (not WalletConnect). Spec: github.com/therexdev/koin-vault docs/website-integration.md
   // The site never sees a key or passkey: it asks KOIN Vault's server for a session, shows its link/QR, and each
   // transaction is a request the user reviews and approves in KOIN Vault, which builds, signs and submits it.
   const KV = 'https://koinvault.app', KV_MAX_OPS = 6, KV_KEY = 'afp-kv';
   let KVS = null, kvTimer = null, kvGen = 0;
   const viaKV = addr => loadAccts().some(x => x.address === addr && x.via === 'kv');
+  // KOIN Vault's dApp API reads status and request-status only as GET with sessionId and secret in the query
+  // (its docs, checked 2026-12-10; audit AB-081 asked for a POST body). Until it takes them another way, the
+  // query is the only option: the call sends no cookies or referrer, is never cached, goes only to KOIN Vault
+  // over https, and the secret is per session (sessionStorage, cleared on Disconnect).
   async function kvApi(path, { body, query } = {}) {
     const url = new URL('/api/dapp/' + path, KV);
     if (query) url.search = new URLSearchParams(query).toString();
@@ -1280,10 +1406,20 @@
         const rc = Number(await provider.getAccountRc(W.address)); rcNow = rc / 1e8;
         if (rc < 5e7) throw new Error(window.AFPManaMsg ? AFPManaMsg.low({ mana: rcNow, need: opts.manaNeed }) : 'Not enough mana to send a transaction.');
         const tx = await Transaction.prepareTransaction({ header: { rc_limit: String(manaLimit(rc, ops, opts.rcMax)), payer: W.address }, operations: ops }, provider, W.address);
-        const wcMode = viaWC(W.address);
-        toast(wcMode ? 'Check your phone wallet to review and sign.' : 'Check the Kondor popup to review and sign.', 'info', 8000);
-        const signer = wcMode ? await wcSigner(W.address) : kondor.getSigner(W.address);
-        const res = await signer.sendTransaction(JSON.parse(JSON.stringify(tx)), { broadcast: true, abis: plainAbis });
+        const wcMode = viaWC(W.address), psMode = viaPS(W.address);
+        toast(wcMode ? 'Check your phone wallet to review and sign.' : psMode ? 'Switch to the Pocket Signer tab, check the transaction and sign it there.' : 'Check the Kondor popup to review and sign.', 'info', 8000);
+        let res;
+        if (psMode) {
+          // Pocket Signer only signs (one request: the mana limit is already set above, no dry run); the client checks
+          // the answer is this transaction with one more signature, and this page sends it to the node itself
+          if (!window.AFPPocket) throw new Error('Pocket Signer did not load. Refresh and try again. Nothing was signed.');
+          const signed = await window.AFPPocket.pocketSigner(W.address).signTransaction(JSON.parse(JSON.stringify(tx)));
+          res = await provider.sendTransaction(signed, true);
+          res = { ...res, transaction: { ...(res && res.transaction), id: signed.id } };
+        } else {
+          const signer = wcMode ? await wcSigner(W.address) : kondor.getSigner(W.address);
+          res = await signer.sendTransaction(JSON.parse(JSON.stringify(tx)), { broadcast: true, abis: plainAbis });
+        }
         id = res.transaction.id;
         if (res.receipt && res.receipt.reverted) throw new Error('The transaction reverted (the price moved past your minimum). Nothing was traded.');
       }
@@ -1323,7 +1459,7 @@
     const d = document.createElement('div'); d.className = 'toast ' + kind; d.textContent = msg;
     $('toasts').appendChild(d); setTimeout(() => d.remove(), ms);
   }
-  function review({ title, intro, rows, warn, confirm = viaKV(W.address) ? 'Continue to KOIN Vault' : viaWC(W.address) ? 'Continue to your phone wallet' : 'Confirm in Kondor' }) {
+  function review({ title, intro, rows, warn, confirm = viaKV(W.address) ? 'Continue to KOIN Vault' : viaWC(W.address) ? 'Continue to your phone wallet' : viaPS(W.address) ? 'Continue to Pocket Signer' : 'Confirm in Kondor' }) {
     return new Promise(resolve => {
       const m = $('modal');
       m.querySelector('.mTitle').textContent = title;
@@ -1344,7 +1480,7 @@
   async function loadSnaps() {
     if (Date.now() - SNAPS_AT < 30 * 60e3 && SNAPS.length) return;
     try {
-      const t = await (await fetch('https://raw.githubusercontent.com/bawcejawn/A-Few-Pools/stats/pools.jsonl?t=' + Date.now())).text();
+      const t = await (await fetch('https://data.afewpools.com/stats/pools.jsonl?m=' + Math.floor(Date.now() / 60e3))).text();
       SNAPS = t.trim().split('\n').filter(Boolean).map(l => JSON.parse(l)); SNAPS_AT = Date.now();
     } catch (e) { /* keep what we had */ }
   }
@@ -1361,9 +1497,9 @@
       const g0 = first && val(first.q.ra, first.q.rb, first.q.shares) ? now / val(first.q.ra, first.q.rb, first.q.shares) - 1 : null;
       const old = hist.filter(x => Date.now() - new Date(x.at).getTime() >= 6.5 * 864e5).pop();
       const g7 = old && val(old.q.ra, old.q.rb, old.q.shares) ? now / val(old.q.ra, old.q.rb, old.q.shares) - 1 : null;
-      const liq = poolUsd(p), kept = g0 != null && liq ? Math.max(0, g0) * liq / (1 + Math.max(0, g0)) : null;
-      return `<tr><td>${esc(p.A)} / ${esc(p.B)}</td><td><span class="feeTag">${p.fee / 100}%</span></td><td>${liq ? usd(liq) : '—'}</td>
-        <td>${g0 == null ? 'first snapshot pending' : `${pct(Math.max(0, g0))}${kept ? ` <span class="mute">(≈ ${usd(kept)})</span>` : ''}`}</td>
+      const liq = poolVal(p), kept = g0 != null && liq ? Math.max(0, g0) * liq / (1 + Math.max(0, g0)) : null;
+      return `<tr><td>${esc(p.A)} / ${esc(p.B)}</td><td><span class="feeTag">${p.fee / 100}%</span></td><td>${liq ? money(liq) : '—'}</td>
+        <td>${g0 == null ? 'first snapshot pending' : `${pct(Math.max(0, g0))}${kept ? ` <span class="mute">(≈ ${money(kept)})</span>` : ''}`}</td>
         <td>${g7 == null ? (first ? 'after 7 days' : '—') : pct(Math.max(0, g7))}</td><td>${first ? esc(first.at.slice(0, 10)) : 'today'}</td></tr>`;
     });
     $('stBody').innerHTML = rows.join('') || '<tr><td colspan="6" class="empty">No pools yet.</td></tr>';
@@ -1375,7 +1511,7 @@
     const [px, , , ] = await Promise.allSettled([koinUsd(), loadOwner(), loadPools(), loadBalances(), loadClaimables()]).then(r => { r.forEach(x => x.status === 'rejected' && console.warn(x.reason)); return r; });
     if (px.status === 'fulfilled' && px.value) KOIN_USD = px.value;
     $('sKoin').textContent = KOIN_USD ? '$' + KOIN_USD.toFixed(4) : '—';
-    $('sKoin').title = !KOIN_USD_SRC ? '' : `From ${KOIN_USD_SRC.used === 1 ? KOIN_USD_SRC.label : `the middle price of ${KOIN_USD_SRC.used} KOIN pools, weighted by the money in each`} (about $${Math.round(KOIN_USD_SRC.depthUsd).toLocaleString('en-US')}; pools holding under $${window.KoinPrice.MIN_POOL_USD} are left out)${KOIN_USD_SRC.thin ? '. Little money behind this price right now: treat it as rough.' : ''}`;
+    $('sKoin').title = !KOIN_USD_SRC ? (KOIN_USD ? '' : UNIT_NOTE) : `From ${KOIN_USD_SRC.used === 1 ? KOIN_USD_SRC.label : `the middle price of ${KOIN_USD_SRC.used} KOIN pools, weighted by the money in each`} (about $${Math.round(KOIN_USD_SRC.depthUsd).toLocaleString('en-US')}; pools holding under $${window.KoinPrice.MIN_POOL_USD} are left out)${KOIN_USD_SRC.thin ? '. Little money behind this price right now: treat it as rough.' : ''}`;
     renderAll();
   }
 
@@ -1386,8 +1522,9 @@
     $('wConnectWC').onclick = guarded(connectWC);
     $('wConnectWC').hidden = !CFG.walletConnectProjectId;
     $('wConnectKV').onclick = guarded(connectKV);
+    $('wConnectPS').onclick = guarded(connectPS);
     $('wDisconnect').onclick = () => { if (KVS) { kvApi('disconnect', { body: kvCreds() }).catch(() => {}); kvForget(); } if (WC) WC.disconnect().catch(() => {}); W.address = null; W.bal = {}; try { localStorage.removeItem('kc-wallet'); localStorage.removeItem('kc-accounts'); } catch (e) {} renderAll(); };
-    $('wSwitch').onclick = guarded(() => (viaKV(W.address) ? connectKV() : viaWC(W.address) ? connectWC() : connect()));
+    $('wSwitch').onclick = guarded(() => (viaKV(W.address) ? connectKV() : viaWC(W.address) ? connectWC() : viaPS(W.address) ? connectPS() : connect()));
     // a KOIN Vault session survives a page refresh in this tab only; check it is still live before using it
     try { const k = JSON.parse(sessionStorage.getItem(KV_KEY) || 'null'); if (k && k.sessionId && k.address) { KVS = k; kvApi('status', { query: kvCreds() }).then(st => { if (st.connected && st.address === k.address) kvWatch(); else kvForget(); }, e => { if (e.status === 404 || e.status === 410) kvForget(); else kvWatch(); }); } } catch (e) {}
     $('wPick').onchange = e => guarded(useAccount)(e.target.value);
@@ -1416,7 +1553,7 @@
     $('rClaimBody').onclick = e => { const b = e.target.closest('[data-claimbal]'); if (b) guarded(doClaimBalance)(b.dataset.claimbal); };
     $('cGo').onclick = guarded(doCreate);
     // create form: show the market price and fill the second amount at it (the owner can still change it)
-    const cPrice = () => { const a = $('cA').value, b = $('cB').value; return MARKET[a] && MARKET[b] ? MARKET[a] / MARKET[b] : 0; };
+    const cPrice = () => { const a = $('cA').value, b = $('cB').value; return T[a] && T[b] && pxOf(a) && pxOf(b) ? pxOf(a) / pxOf(b) : 0; };
     const cFill = () => { const px = cPrice(); $('cPx').textContent = px ? fmt(px, 8) : '? (no market price: check it yourself)';
       const x = parseFloat($('cAmtA').value); if (px && x > 0 && document.activeElement !== $('cAmtB')) $('cAmtB').value = (x * px).toFixed(8).replace(/\.?0+$/, ''); };
     for (const id of ['cA', 'cB']) $(id).addEventListener('change', cFill);
@@ -1473,7 +1610,7 @@
 
   window.KP = { quote, toRaw, fromRaw, get pools() { return POOLS; } };
   // for js/pools-insights.js (positions and charts)
-  window.AFP = { T, CONTRACT, MANA_KEEP, provider, fmt, fromRaw, toRaw, rawStr, usd, short, esc, pxOf, pb, b64, onRefresh: [], get pools() { return POOLS; }, get wallet() { return W.address; },
+  window.AFP = { T, CONTRACT, siteIds, MANA_KEEP, provider, fmt, fromRaw, toRaw, rawStr, usd, short, esc, pxOf, pb, b64, onRefresh: [], get pools() { return POOLS; }, get wallet() { return W.address; },
     get W() { return W; }, get KOIN_USD_SRC() { return KOIN_USD_SRC; }, get KDX_RAW() { return KDX_RAW; }, get KDX_DONE() { return KDX_DONE; }, pool, periphery, PERIPHERY, op, send, review, ensureConnected, guarded, slipBps, lookupToken, loadPools, toast, big,
     addAbi: (id, abi) => { if (!plainAbis[id]) plainAbis[id] = JSON.parse(JSON.stringify(abi || TOKEN_ABI)); } }; // abi: another contract's calls (KoinCity page)
 })();

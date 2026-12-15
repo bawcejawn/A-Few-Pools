@@ -47,6 +47,7 @@ function setup({ rpc = ['http://127.0.0.1:8080'], loops = {}, wallet = {}, share
     loops: { enabled: true, starts: ['koin'], minProfitKoin: 0.001, keepProfitPct: 50, includeUnlisted: false, allowTokens: [], minPoolUsd: 1, scanEverySec: 60, maxRounds: 1, ...loops },
     paper: { startKoin: 1000 },
   }, { chain, dataDir: tmp(), notifier, signer: fakeSigner });
+  bot.guardOffToken = () => true; bot.guardOffCodeNow = async () => true; // not a Bot Guard test (AB-068 has its own)
   bot.records = [];
   const rec = bot.record.bind(bot); bot.record = e => { bot.records.push(e); return rec(e); };
   return { bot, chain, done: () => { global.fetch = origFetch; } };

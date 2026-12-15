@@ -14,7 +14,10 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..', '..');
-const yml = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'bot-paper.yml'), 'utf8');
+// bot-paper.yml was removed with GitHub Actions (2026-12-12). The job checks stay for the day a paper-run workflow comes
+// back; tests/site/no-host-ci.test.js fails first if one does.
+const YML = path.join(ROOT, '.github', 'workflows', 'bot-paper.yml');
+const yml = fs.existsSync(YML) ? fs.readFileSync(YML, 'utf8') : null;
 
 // split the `jobs:` block into jobs by their 2-space-indented keys
 function jobs(text) {
@@ -30,6 +33,7 @@ function jobs(text) {
 }
 
 test('bot-paper: the job that runs npm dependencies holds no write token', () => {
+  if (yml === null) return; // no paper-run workflow exists
   const js = jobs(yml);
   assert.ok(Object.keys(js).length, 'harness: no jobs parsed from bot-paper.yml');
   const runners = Object.entries(js).filter(([, body]) => /node\s+src\/index\.js|npm\s+(ci|install|i)\b/.test(body));
@@ -51,6 +55,7 @@ test('AB-051: pool-stats.mjs reads paper-results with no shell and only run-stam
   assert.match(src, /filter\(r => \/\^\[0-9\]\{8\}T\[0-9\]\{4\}Z\$\/\.test\(r\)\)/);
 });
 test('AB-051: the save job runs no npm code and no checkout of the repo code; git hooks are off', () => {
+  if (yml === null) return; // no paper-run workflow exists
   const save = jobs(yml).save || '';
   assert.ok(save, 'a save job exists');
   assert.ok(!/npm |node |actions\/checkout|actions\/setup-node/.test(save));
@@ -58,5 +63,6 @@ test('AB-051: the save job runs no npm code and no checkout of the repo code; gi
 });
 
 test('AB-051: the next run starts only after a paper run that succeeded (cancel stops the chain)', () => {
+  if (yml === null) return; // no paper-run workflow exists
   assert.match(yml, /if: \$\{\{ needs\.paper\.result == 'success' && github\.event\.inputs\.runs != '0' \}\}/);
 });

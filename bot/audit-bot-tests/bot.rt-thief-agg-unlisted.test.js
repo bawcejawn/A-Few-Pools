@@ -45,7 +45,7 @@ function mockChain() {
     wallet: { koin: 4900n * E8, vhp: 0n, mana: 4900n * E8 },
     async head() { return { height: Date.now() }; },
     async reserves() { return { a: 100000n * E8, b: 10000n * E8 }; },
-    async token0() { return ADDR.VHP; },
+    async token0() { return ADDR.VHP; }, async primaryPool(p) { return { ...(await this.reserves(p)), token0: await this.token0(p) }; }, /* AB-079 primary node: same answers */
     async balance() { return this.wallet.koin; },
     async mana() { return this.wallet.mana; },
     async allowance() { return 0n; },

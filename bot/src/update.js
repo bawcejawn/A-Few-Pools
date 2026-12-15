@@ -1,6 +1,11 @@
 // Verified bot update (AB-007, AB-022). Installs ONE specific commit of the repo, only if the downloaded zip's
 // SHA-256 matches the value you paste in AND GitHub confirms the commit is on the main branch (merged code only:
-// a commit from a fork or an unmerged pull request is refused, even though GitHub serves it under this repo's name). Never touches bot.key, config.json, any *.key file, data or backups.
+// a commit from a fork or an unmerged pull request is refused, even though GitHub serves it under this repo's name).
+// Never touches bot.key, config.json, any *.key file, data or backups.
+// The code was on GitLab from 2026-12-11 and came back to GitHub on 2026-12-12 (Carl). A version installed from GitLab
+// after its first merge there has a commit id outside GitHub main's history (those merges were re-written for GitHub):
+// the first update after the move needs --downgrade once, and the floor check below still applies.
+// It contacts GitHub ONLY when Carl runs update-bot.bat by hand: the bot never runs this file, and nothing polls.
 //
 //   update-bot.bat <40-character commit id> <64-character sha256> [--downgrade]
 //
@@ -15,6 +20,7 @@ const https = require('https');
 const { execFileSync } = require('child_process');
 
 const REPO = 'bawcejawn/A-Few-Pools';
+const API = `https://api.github.com/repos/${REPO}`;
 const OUTSIDE = ['js/abi.js', 'js/loopcore.js', 'contracts/pool/build/pool-abi.json'];
 // never copied from the download, never overwritten, never deleted
 const KEEP = /(^|[\\/])(bot\.key|config\.json|[^\\/]*\.key|STOP|bot\.lock)$|(^|[\\/])(data|backups|node_modules)([\\/]|$)/i;
@@ -37,24 +43,37 @@ function download(url, redirects = 5, headers = {}) {
       if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && redirects > 0) {
         res.resume();
         const next = new URL(res.headers.location, url);
-        if (next.protocol !== 'https:' || !/(^|\.)github(usercontent)?\.com$/.test(next.hostname)) return reject(new Error('refused redirect to ' + next.hostname));
+        if (next.protocol !== 'https:' || !['codeload.github.com', 'api.github.com'].includes(next.hostname)) return reject(new Error('refused redirect to ' + next.hostname));
         return resolve(download(next.href, redirects - 1, headers));
       }
-      if (res.statusCode !== 200) { res.resume(); return reject(new Error('download failed: HTTP ' + res.statusCode)); }
+      if (res.statusCode !== 200) { res.resume(); const e = new Error('download failed: HTTP ' + res.statusCode); e.status = res.statusCode; return reject(e); }
       const parts = []; res.on('data', c => parts.push(c)); res.on('end', () => resolve(Buffer.concat(parts))); res.on('error', reject);
     }).on('error', reject);
   });
 }
 
-// AB-022: GitHub's compare of main...<commit> must say "identical" (the tip of main) or "behind" (an older commit
-// of main). Anything else ("diverged", "ahead", not found) is not merged code and is refused.
+// How <head> relates to <base> in the repo's history, GitHub's compare words: "identical" (same commit), "ahead"
+// (head is newer: base is in its history), "behind" (head is older), "diverged" (neither), "not found" (GitHub does
+// not know one of them). base may be 'main' (the branch, never a tag or another ref). Only full 40-character ids.
+const STATUSES = ['identical', 'ahead', 'behind', 'diverged'];
+async function compare(base, head, get = download) {
+  if (!isCommit(head) || (base !== 'main' && !isCommit(base))) throw new Error('only full commit ids are compared');
+  let j;
+  try { j = JSON.parse((await get(`${API}/compare/${base === 'main' ? 'refs/heads/main' : base}...${head}`, 5, { accept: 'application/vnd.github+json' })).toString('utf8')); }
+  catch (e) { if (e && e.status === 404) return 'not found'; throw e; }
+  if (!j || !STATUSES.includes(j.status)) throw new Error('GitHub gave no compare status');
+  return j.status;
+}
+
+// AB-022: compared with main, the commit must be "identical" (the tip of main) or "behind" (an older commit of
+// main). Anything else ("diverged", "ahead", not found) is not merged code and is refused.
 async function onMain(commit, get = download) {
   if (!isCommit(commit)) throw new Error('not a full commit id');
-  let j;
-  try { j = JSON.parse((await get(`https://api.github.com/repos/${REPO}/compare/refs/heads/main...${commit}`, 5, { accept: 'application/vnd.github+json' })).toString('utf8')); }
+  let st;
+  try { st = await compare('main', commit, get); }
   catch (e) { throw new Error(`could not ask GitHub whether commit ${commit} is on main (${e.message}). Nothing was installed. Try again in a few minutes.`); }
-  if (j && (j.status === 'identical' || j.status === 'behind')) return j.status;
-  throw new Error(`REFUSED: commit ${commit} is not on the main branch (GitHub says "${String((j && (j.status || j.message)) || 'no answer').slice(0, 80)}"). Only merged code is installed. Nothing was installed.`);
+  if (st === 'identical' || st === 'behind') return st;
+  throw new Error(`REFUSED: commit ${commit} is not on the main branch (GitHub says "${st}"). Only merged code is installed. Nothing was installed.`);
 }
 
 // AB-022 follow-up: never install code OLDER than what is installed now (an old commit could bring back an
@@ -62,11 +81,51 @@ async function onMain(commit, get = download) {
 // No record of what is installed (first update) = nothing to compare. --downgrade skips it on purpose.
 async function notOlder(installed, commit, get = download) {
   if (!isCommit(installed) || installed === commit) return 'first';
-  let j;
-  try { j = JSON.parse((await get(`https://api.github.com/repos/${REPO}/compare/${installed}...${commit}`, 5, { accept: 'application/vnd.github+json' })).toString('utf8')); }
+  let st;
+  try { st = await compare(installed, commit, get); }
   catch (e) { throw new Error(`could not ask GitHub whether commit ${commit} is newer than the installed ${installed} (${e.message}). Nothing was installed. Try again in a few minutes.`); }
-  if (j && (j.status === 'ahead' || j.status === 'identical')) return j.status;
-  throw new Error(`REFUSED: commit ${commit} is older than the installed ${installed} (GitHub says "${String((j && (j.status || j.message)) || 'no answer').slice(0, 80)}"). Going back to older code is refused unless you add --downgrade at the end. Nothing was installed.`);
+  if (st === 'ahead' || st === 'identical') return st;
+  if (st === 'not found' || st === 'diverged') throw new Error(`REFUSED: the installed ${installed} is not in the history of ${commit} on GitHub (GitHub says "${st}"; a version installed from GitLab has a different history). Only for the first update after the move back to GitHub (12-12), and only if ${commit} is the version you mean to install, add --downgrade at the end; the oldest-allowed check still runs. Nothing was installed.`);
+  throw new Error(`REFUSED: commit ${commit} is older than the installed ${installed} (GitHub says "${st}"). Going back to older code is refused unless you add --downgrade at the end. Nothing was installed.`);
+}
+
+// AB-079: the oldest version this updater will ever install, even with --downgrade or with no installed.json
+// (an older updater has fewer checks, and it would run the next update). Move it forward only in a reviewed PR.
+const FLOOR_COMMIT = 'c89c4d13c08ab082c2d798865eb8ad6b90646860';
+
+// AB-079: which versions may be installed. Newer than (or the same as) the installed one, or with --downgrade any
+// version; and never older than FLOOR_COMMIT, whatever the flags or records say. Throws to refuse; returns the
+// lines to print.
+async function checkVersion(installed, commit, downgrade, get = download) {
+  const say = [];
+  if (!isCommit(installed)) say.push('No record of the installed version (data/installed.json missing or unreadable), so checking it is not older than the oldest version this updater allows.');
+  if (downgrade) say.push('--downgrade given: not checking that this is newer than what is installed.');
+  else if (isCommit(installed) && await notOlder(installed, commit, get) === 'ahead') say.push('GitHub confirms it is newer than the installed version.');
+  if (commit !== FLOOR_COMMIT) {
+    let st;
+    try { st = await compare(FLOOR_COMMIT, commit, get); }
+    catch (e) { throw new Error(`could not ask GitHub whether commit ${commit} is newer than the oldest allowed version (${e.message}). Nothing was installed. Try again in a few minutes.`); }
+    if (!(st === 'ahead' || st === 'identical')) throw new Error(`REFUSED: commit ${commit} is older than ${FLOOR_COMMIT}, the oldest version this updater installs (GitHub says "${st}"). --downgrade can't go below it. Nothing was installed.`);
+  }
+  return say;
+}
+
+// AB-079: files the new release no longer has. Code files under bot/src (.js .cjs .mjs .json .wasm) plus every
+// file the previous update installed (data/installed.json "files"), minus what the new release installs, never
+// anything KEEP protects and never a path outside the bot folder or the three outside files.
+const CODE = /\.(js|cjs|mjs|json|wasm)$/i;
+function staleFiles(installRoot, files, prevFiles = []) {
+  const now = new Set(files.map(([r]) => r.toLowerCase())), out = new Set(); // Windows names ignore case
+  // names a Windows path could read differently (trailing dot or space, a colon) are never removed
+  const ok = r => typeof r === 'string' && !/[.\s]$|:|\/[^/]*[.\s]\//.test(r) && !r.includes('..') && !path.isAbsolute(r) && !r.includes('\\') && (r.startsWith('bot/') || OUTSIDE.includes(r)) && !KEEP.test(r) && !now.has(r.toLowerCase());
+  const walk = rel => {
+    let list; try { list = fs.readdirSync(path.join(installRoot, ...rel.split('/')), { withFileTypes: true }); } catch (e) { return; }
+    // in src only code files are removed, so a key file kept there under another name (keyFile setting) stays
+    for (const e of list) { const r = rel + '/' + e.name; if (e.isDirectory()) walk(r); else if (e.isFile() && CODE.test(e.name) && ok(r)) out.add(r); }
+  };
+  walk('bot/src');
+  for (const r of Array.isArray(prevFiles) ? prevFiles : []) if (ok(r) && (!r.startsWith('bot/src/') || CODE.test(r)) && fs.existsSync(path.join(installRoot, ...r.split('/')))) out.add(r);
+  return [...out].sort();
 }
 
 // every file to install: [relative path in the repo, absolute destination]
@@ -119,12 +178,11 @@ async function main(argv) {
   const where = await onMain(commit);
   console.log(`GitHub confirms the commit is on main (${where === 'identical' ? 'the newest commit' : 'an earlier commit'}).`);
 
-  let installed = null;
-  try { installed = JSON.parse(fs.readFileSync(path.join(botDir, 'data', 'installed.json'), 'utf8')).commit; } catch (e) {}
-  if (!isCommit(installed)) console.log('No record of the installed version (data/installed.json missing or unreadable), so not checking that this is newer.');
-  if (flag === '--downgrade') console.log('--downgrade given: not checking that this is newer than what is installed.');
-  else if (await notOlder(installed, commit) === 'ahead') console.log('GitHub confirms it is newer than the installed version.');
+  let installed = null, prevFiles = [];
+  try { const j = JSON.parse(fs.readFileSync(path.join(botDir, 'data', 'installed.json'), 'utf8')); installed = j.commit; prevFiles = j.files || []; } catch (e) {}
+  for (const line of await checkVersion(installed, commit, flag === '--downgrade')) console.log(line);
 
+  let installedFiles = [];
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'afp-update-'));
   try {
     const zf = path.join(tmp, 'release.zip');
@@ -138,16 +196,19 @@ async function main(argv) {
     const files = plan(top[0], installRoot);
     if (!files.some(([r]) => r === 'bot/src/bot.js')) throw new Error('the download has no bot/src/bot.js; nothing was installed');
     for (const [r, dest] of files) { fs.mkdirSync(path.dirname(dest), { recursive: true }); fs.copyFileSync(path.join(top[0], ...r.split('/')), dest); }
-    console.log(`Installed ${files.length} files. Your bot.key, config.json, data and backups were not touched.`);
+    const gone = staleFiles(installRoot, files, prevFiles);
+    for (const r of gone) fs.rmSync(path.join(installRoot, ...r.split('/')), { force: true });
+    installedFiles = files.map(([r]) => r);
+    console.log(`Installed ${files.length} files${gone.length ? ` and removed ${gone.length} the new version no longer has (${gone.join(', ').slice(0, 300)})` : ''}. Your bot.key, config.json, data and backups were not touched.`);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 
   console.log('Installing the exact package versions (no install scripts) ...');
   const [cmd, args] = npmCiCommand();
   execFileSync(cmd, args, { cwd: botDir, stdio: 'inherit' });
   fs.mkdirSync(path.join(botDir, 'data'), { recursive: true });
-  fs.writeFileSync(path.join(botDir, 'data', 'installed.json'), JSON.stringify({ commit, sha256: got, at: new Date().toISOString() }, null, 2));
+  fs.writeFileSync(path.join(botDir, 'data', 'installed.json'), JSON.stringify({ commit, sha256: got, at: new Date().toISOString(), files: installedFiles }, null, 2));
   console.log(`Done. Installed commit ${commit}. Start the bot again with start-bot.bat`);
 }
 
 if (require.main === module) main(process.argv.slice(2)).catch(e => { console.log('Update failed: ' + e.message); process.exitCode = 1; });
-module.exports = { npmCiCommand, verify, plan, isCommit, isSha256, sha256, onMain, notOlder, KEEP, OUTSIDE };
+module.exports = { npmCiCommand, verify, plan, checkVersion, staleFiles, FLOOR_COMMIT, isCommit, isSha256, sha256, onMain, notOlder, compare, REPO, API, KEEP, OUTSIDE };

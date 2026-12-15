@@ -28,6 +28,17 @@ const NAMES = Object.fromEntries(KNOWN.map(t => [t.id, t.sym]));
 const name = t => NAMES[t] || t;
 const RC_KOIN = 100000000n; // mana ceiling for the KOIN transfer (1 KOIN); the chain charges only what it uses
 const MARGIN = 10000000n; // 0.1 KOIN more mana left unused, in case an earlier transfer is still landing
+// The mana ceiling for a transaction: measured on the node first (a test run that is not broadcast), then
+// doubled plus 0.5 KOIN, so a block that costs a bit more still fits. With the Bot Guard on, even one transfer
+// costs several KOIN (it was ~6 KOIN in Dec 2026), so a fixed 1 KOIN ceiling failed with "insufficient rc".
+const HEADROOM = 50000000n;
+async function manaFor(chain, signer, ops, fallback /* only for test chains that cannot measure */) {
+  if (typeof chain.measureMana !== 'function') return fallback;
+  let used;
+  try { used = await chain.measureMana(signer, ops); }
+  catch (e) { throw new Error('Could not measure the mana this needs (' + (e.message || e) + '). Nothing was sent.'); }
+  return used * 2n + HEADROOM;
+}
 const WATCH_MS = 10 * 60e3;
 const isAddr = a => typeof a === 'string' && /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(a);
 const fmt = v => (Number(v) / 1e8).toLocaleString('en-US', { maximumFractionDigits: 8 });
@@ -120,7 +131,7 @@ async function runRescue({ chain, signer, to, tokens, confirm, koinId = 'koin' /
     if (!list.length) return true;
     try {
       const ops = []; for (const x of list) ops.push(await chain.transferOp(x.token, bot, to, x.amount));
-      const tx = await chain.send(signer, ops, 300000000n);
+      const tx = await chain.send(signer, ops, await manaFor(chain, signer, ops, 300000000n));
       log(`SENT ${label}  tx ${tx.id}`);
       return true;
     } catch (e) { return String(e.message || e); }
@@ -142,10 +153,15 @@ async function runRescue({ chain, signer, to, tokens, confirm, koinId = 'koin' /
   const sendKoin = async () => {
     let koin, mana;
     try { koin = await chain.balance(koinId, bot); mana = await chain.mana(bot); } catch (e) { log(`could not read the KOIN balance: ${String(e.message || e).slice(0, 160)}`); return null; }
-    const { koinNow, koinLater } = planRescue({ koin }, mana);
+    let { koinNow, koinLater } = planRescue({ koin }, mana);
     if (koinNow > 0n) {
       try {
-        const tx = await chain.send(signer, [await chain.transferOp(koinId, bot, to, koinNow)], RC_KOIN);
+        // what one KOIN transfer really costs (measured with a tiny amount), then send what that leaves room for
+        const need = await manaFor(chain, signer, [await chain.transferOp(koinId, bot, to, 1n)], RC_KOIN);
+        const room = mana > need + MARGIN ? mana - need - MARGIN : 0n;
+        if (koinNow > room) { koinLater += koinNow - room; koinNow = room; }
+        if (koinNow <= 0n) { log(`could not send KOIN yet: a transfer needs ${fmt(need)} KOIN of mana`); return koin; }
+        const tx = await chain.send(signer, [await chain.transferOp(koinId, bot, to, koinNow)], need);
         log(`SENT ${fmt(koinNow)} KOIN  tx ${tx.id}` + (koinLater > 0n ? `  (${fmt(koinLater)} KOIN still waiting for mana)` : ''));
         return koinLater;
       } catch (e) { log(`could not send KOIN yet: ${String(e.message || e).slice(0, 160)}`); return koin; }
@@ -198,4 +214,4 @@ async function main() {
 }
 
 if (require.main === module) main();
-module.exports = { planRescue, runRescue, rescueTokens, checkDestination, checkNotContract, RLE, parseArgs, KNOWN, RC_KOIN, MARGIN, POOL_CONTRACT, KOIN_USD_POOL };
+module.exports = { manaFor, HEADROOM, planRescue, runRescue, rescueTokens, checkDestination, checkNotContract, RLE, parseArgs, KNOWN, RC_KOIN, MARGIN, POOL_CONTRACT, KOIN_USD_POOL };

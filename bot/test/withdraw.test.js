@@ -105,3 +105,27 @@ test('ab056: withdraw to a contract address (any contract, not only the listed o
   await assert.rejects(run(c, { tokenArg: 'KOIN', amountArg: '1', to: MINE }), /contract/);
   assert.strictEqual(c.sent.length, 0);
 });
+
+// Dec 2026: with the Bot Guard on, one transfer costs several KOIN of mana; the old fixed 1 KOIN ceiling failed
+// with "insufficient rc". The ceiling now comes from a test run on the node (not broadcast), doubled + 0.5 KOIN.
+test('mana ceiling comes from a real measurement, with headroom', async () => {
+  const chain = fakeChain({ koin: 453000n * E8, [UP]: 5n * E8 }, 400000n * E8);
+  const measured = [];
+  chain.measureMana = async (s, ops) => { measured.push(ops); return 6n * E8; };
+  await run(chain, { tokenArg: 'KOIN', amountArg: '1000', to: MINE });
+  assert.strictEqual(chain.sent.length, 1);
+  assert.strictEqual(chain.sent[0].maxMana, 12n * E8 + E8 / 2n);
+  assert.deepStrictEqual(chain.sent[0].ops, [{ token: 'koin', from: BOT, to: MINE, value: 1000n * E8 }]);
+  assert.strictEqual(measured[0][0].value, 1n, 'KOIN cost is measured with a tiny amount');
+  await run(chain, { tokenArg: 'UP', amountArg: '5', to: MINE });
+  assert.strictEqual(measured[1][0].value, 5n * E8, 'other tokens are measured with the real transfer');
+});
+
+test('not enough mana after the measurement: nothing is sent', async () => {
+  const chain = fakeChain({ koin: 900n * E8 }, 20n * E8);
+  chain.measureMana = async () => 6n * E8; // needs 12.5 KOIN of mana
+  await assert.rejects(run(chain, { tokenArg: 'KOIN', amountArg: '8', to: MINE }), /needs about 12\.5 KOIN of mana left/);
+  chain.measureMana = async () => { throw new Error('the test run was refused'); };
+  await assert.rejects(run(chain, { tokenArg: 'KOIN', amountArg: '1', to: MINE }), /Could not measure.*Nothing was sent/);
+  assert.strictEqual(chain.sent.length, 0);
+});

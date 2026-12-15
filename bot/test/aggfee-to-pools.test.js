@@ -56,6 +56,7 @@ function makeBot(history, fees = {}) {
     ownPools: { contract: 'POOLC', discover: false, pairs: [['koin', X], [X, Y]] }, fees,
   }, { chain, dataDir: dir, notifier, signer: { getAddress: () => BOT }, stopFile: path.join(dir, 'STOP') });
   bot.live = true; bot.address = BOT; bot.guardOn = true;
+  bot.priceNearAverage = async () => true; // not a price-reference test (AB-070 has its own)
   bot._fetchPairs = async () => [];
   bot._fetchListed = async () => new Set([X, Y, W]);
   return { bot, chain };

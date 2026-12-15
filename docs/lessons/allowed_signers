@@ -1,0 +1,3 @@
+# Carl's public SSH key for signing lesson approvals (audit AB-078). One line, in this form:
+#   carl namespaces="afp-lesson" ssh-ed25519 AAAA... carl-lessons
+# Only Carl adds or changes this line, in a pull request he merges himself. Until it is here, no new rule can be approved.

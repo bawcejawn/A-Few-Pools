@@ -30,7 +30,7 @@
 <meta name="twitter:description" content="Facts, descriptions, logos, contract addresses and live data for listing A Few Pools, the liquidity pools and swap aggregator on Koinos.">
 <meta name="twitter:image" content="https://afewpools.com/img/social-card.png">
 <link rel="preload" href="css/fonts/inter-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="css/base.css?v=202612040554">
+<link rel="stylesheet" href="css/base.css?v=202612111945">
 <style>
 .pk p,.pk li,.pk td{line-height:1.6;font-size:16px}.pk ul{padding-left:22px}
 .pkFacts{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:0;margin:0}
@@ -44,13 +44,13 @@
 .pkLogos figcaption{font-size:14px;color:var(--mute);margin-top:6px}
 </style>
 <link rel="stylesheet" href="css/theme.css?v=202612050154">
-<link rel="stylesheet" href="css/app.css?v=202612050112">
+<link rel="stylesheet" href="css/app.css?v=202612111945">
 </head>
 <body>
-<script src="js/i18n-es.js?v=202612100031"></script>
+<script src="js/i18n-es.js?v=202612112222"></script>
 <script src="js/i18n.js?v=202612091531"></script>
-<script src="js/site-nav.js?v=202612100031"></script>
-<script src="js/app.js?v=202612100031"></script>
+<script src="js/site-nav.js?v=202612111945"></script>
+<script src="js/app.js?v=202612111945"></script>
 <div class="top"><header>
   <h1>For listing sites and press<small>Everything a directory, tracker or writer needs to list A Few Pools, in one place.</small></h1>
 </header></div>
@@ -59,7 +59,7 @@
   <h2>Short description</h2>
   <p class="pkText">A Few Pools: liquidity pools and a best-price swap aggregator for Koinos. Swap KOIN, VHP, vUSDT, vUSDC, vETH and more with your own wallet.</p>
   <h2>Long description</h2>
-  <p class="pkText">A Few Pools is a decentralized exchange and swap aggregator on the Koinos blockchain. It runs its own constant-product liquidity pools (KOIN, vUSDT, vUSDC, vETH and more) and, for every swap, compares them with KoinDX to find the best price, splitting a trade across up to three routes when that pays more. Users trade from their own wallet (Kondor, KOIN Vault or a phone wallet through WalletConnect); A Few Pools never holds anyone's tokens. It also offers Rebalance and ready-made Baskets, Sweep dust, a VHP buy-or-burn chart, holder lists, an explorer and a swap box other sites can embed.</p>
+  <p class="pkText">A Few Pools is a decentralized exchange and swap aggregator on the Koinos blockchain. It runs its own constant-product liquidity pools (KOIN, vUSDT, vUSDC, vETH and more) and, for every swap, compares them with KoinDX to find the best price, splitting a trade across up to three routes when that pays more. Users trade from their own wallet (Kondor, KOIN Vault or Pocket Signer); A Few Pools never holds anyone's tokens. It also offers Rebalance and ready-made Baskets, Sweep dust, a VHP buy-or-burn chart, holder lists, an explorer and a swap box other sites can embed.</p>
 </div></section>
 
 <section class="sec pk"><div class="panel">
@@ -94,7 +94,7 @@
 <section class="sec pk"><div class="panel">
   <h2>Live data for trackers</h2>
   <ul>
-    <li><b>Daily summary (JSON):</b> every pool's reserves, fee and dollar value, plus the total value locked: <a href="https://raw.githubusercontent.com/bawcejawn/A-Few-Pools/stats/summary.json" target="_blank" rel="noopener"><code>https://raw.githubusercontent.com/bawcejawn/A-Few-Pools/stats/summary.json</code></a>. Updated about once a day. Dollar values use only our own pools (vUSDT and vUSDC count as $1).</li>
+    <li><b>Daily summary (JSON):</b> every pool's reserves, fee and dollar value, plus the total value locked: <a href="https://data.afewpools.com/stats/summary.json" target="_blank" rel="noopener"><code>https://data.afewpools.com/stats/summary.json</code></a>. Updated about once a day. Dollar values use only our own pools (vUSDT and vUSDC count as $1).</li>
     <li><b>Straight from the chain:</b> call <code>get_pool</code> (entry point <code>1544779537</code>, read-only) on the pool contract with <code>token_a</code> and <code>token_b</code>. It returns both reserves and the pool's fee. No API key, no sign-in.</li>
     <li><b>Live pools page:</b> <a href="pools.html">afewpools.com/pools.html</a> shows every pool, its depth and the fees paid to it.</li>
   </ul>

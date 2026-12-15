@@ -54,7 +54,7 @@
 
   async function koinosPools() {
     const out = [];
-    const norm = id => (id === 'koin' ? KOIN : id);
+    const norm = id => (id === 'koin' ? KOIN : id === 'vhp' ? '12Y5vW6gk8GceH53YfRkRre2Rrcsgw7Naq' : id);
     for (let pg = 1; pg < 12; pg++) {
       let j; try { j = await getJson(`https://api.koindx.com/v2/pairs?pageSize=100&page=${pg}`); } catch (e) { if (pg === 1) console.warn('KoinDX', e); break; }
       for (const p of j.result || []) {
@@ -272,10 +272,17 @@
     let n = 0;
     for (const p of pools) {
       try {
-        const d = pbDec(b64d((await KPROV.call('chain.read_contract', { contract_id: p.id, entry_point: 0x6d0c5abf, args: '' })).result));
+        const read = ep => KPROV.call('chain.read_contract', { contract_id: p.id, entry_point: ep, args: '' }).then(r => pbDec(b64d(r.result)));
+        // AB-072: the pair's own tokens (get_tokens, 0x7d5b5ed7) must be the two the API listed, in that order
+        const [d, tk] = await Promise.all([read(0x6d0c5abf), read(0x7d5b5ed7)]);
+        const b58 = x => (x instanceof Uint8Array ? utils.encodeBase58(x) : '');
+        if (b58(tk[1]) !== p.a || b58(tk[2]) !== p.b) { p.ra = 0; p.rb = 0; p.live = true; p.bad = true; n++; continue; }
         const r0 = Number(d[2] || 0n) / 10 ** p.d0, r1 = Number(d[3] || 0n) / 10 ** p.d1;
         if (r0 > 0 && r1 > 0) { p.ra = r0; p.rb = r1; p.live = true; n++; }
-      } catch (e) { /* keep the listed reserves */ }
+      } catch (e) {
+        // not checked on chain: the API's reserves are not used on their own (AB-072); the route is priced again
+        p.ra = 0; p.rb = 0; p.bad = true; n++;
+      }
     }
     return n;
   }

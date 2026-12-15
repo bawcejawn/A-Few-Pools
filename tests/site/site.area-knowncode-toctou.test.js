@@ -58,19 +58,21 @@ function page(hashes, onReview) {
     addAbi() {}, slipBps: () => 50n,
     toRaw: (x, d = 8) => { const [i, f = ''] = String(x).split('.'); return BigInt(i || '0') * 10n ** BigInt(d) + BigInt((f + '0'.repeat(d)).slice(0, d) || '0'); },
     fromRaw: (x, d = 8) => Number(x) / 10 ** d, rawStr: x => String(x), fmt: x => String(x),
-    pb: () => ({ 2: R, 3: R }), b64: x => x,
+    // reserves, or (AB-072) the pair's own tokens as the chain names them
+    pb: x => { if (String(x)[0] !== 'T') return { 2: R, 3: R }; const p = ctx.AFP.KDX_RAW.find(q => q.id === String(x).slice(1)); return { 1: p.token0.id, 2: p.token1.id }; }, b64: x => x,
     ensureConnected: async () => true, loadPools: async () => {},
     op: async (c, name, args) => ({ name, id: c && c.id, args }),
     guarded: fn => async (...a) => { try { await fn(...a); } catch (e) { log.push('error: ' + (e && e.message)); } },
     review: async () => { log.push('review'); if (onReview) onReview(); return true; },
     send: async () => { log.push('send'); return { id: 'tx', confirmed: true }; },
     provider: {
-      call: async () => ({ result: 'x' }),
+      call: async (m, a) => ({ result: a && a.entry_point === 0x7d5b5ed7 ? 'T' + a.contract_id : 'x' }),
       invokeGetContractMetadata: async id => { log.push('read ' + id); return { value: { hash: hashes[id] } }; },
     },
   };
   ctx.Contract = function (o) { this.id = o.id; };
   ctx.TOKEN_ABI = {};
+  ctx.utils = { encodeBase58: x => x };
   vm.runInContext(src('js/swap.js'), ctx, { filename: 'swap.js' });
   return { ctx, $, log, ready: () => onReady && onReady() };
 }

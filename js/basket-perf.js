@@ -22,7 +22,7 @@
     '1Ee4FLRyLWEhmhGZzwiRe82yXtJmq5J7yJ': { pair: '156dxwshpLoFfcfQLchk8LRYw7WXSjLb1X', koin: 'a' }, // RLE
     '1DdERbxQte8XCwLQT8KVDyq1NJo5EGhpdg': { pair: '14U6hjB6mdDj3HtHiT2Cgjmv2TfKmcveXR', koin: 'a' }, // KOINDX
   };
-  const RAW = 'https://raw.githubusercontent.com/bawcejawn/A-Few-Pools/stats/';
+  const RAW = 'https://data.afewpools.com/stats/';
   const STALE = 3 * DAY;
   const SERIES = {}; // pair -> [[t, koinPerToken]] oldest first (null: no usable file)
   let loaded = false, loading = null;

@@ -36,6 +36,7 @@ function mockChain(wallet = { koin: 1000n * E8, vhp: 0n, mana: 1000n * E8 }) {
     async head() { return { height: Date.now() }; },
     async reserves() { return { a: 1n, b: 1n }; },
     async token0() { return ADDR.VHP; },
+    async primaryPool(p) { return { ...(await this.reserves(p)), token0: await this.token0(p) }; }, // AB-079 primary node: same answers in this mock
     async balance(t) { return t === 'koin' ? this.wallet.koin : 0n; },
     async mana() { return this.wallet.mana; },
     async allowance() { return 0n; },
@@ -73,6 +74,7 @@ test('rt-sab-claimbatch: a frozen token in one pool does not stop the owner fees
   };
   const dir = tmp();
   const bot = new Bot(cfg({ mode: 'live', ownPools: { contract: C, pairs: [] }, fees: { compound: false } }), { chain, dataDir: dir, notifier, signer: fakeSigner, stopFile: path.join(dir, 'STOP') });
+  bot.guardOffPoolOk = async () => true; // not a Bot Guard test (AB-068 has its own)
   bot.address = BOT;
   const usd = (t, raw) => (t === USDT ? 1 : t === ADDR.KOIN ? 0.02 : 0.5) * Number(raw) / 1e8;
 
@@ -101,6 +103,7 @@ test('ab050: a refused batch that did land after all is not booked twice (fees a
   chain.send = async (signer, ops) => { if (ops.length > 1) { landed = true; throw new Error('request timed out'); } chain.sent.push(ops); return { id: '0xone' }; };
   const dir = tmp();
   const bot = new Bot(cfg({ mode: 'live', ownPools: { contract: C, pairs: [] }, fees: { compound: false } }), { chain, dataDir: dir, notifier, signer: fakeSigner, stopFile: path.join(dir, 'STOP') });
+  bot.guardOffPoolOk = async () => true; // not a Bot Guard test (AB-068 has its own)
   bot.address = BOT;
   const earned0 = bot.earned;
   bot.lastFeeCheck = 0;
@@ -132,6 +135,7 @@ test('ab050: the parked pool is skipped for a day, then tried again', async () =
   const note = { async send(kind, key, title) { alerts.push(title); return true; }, dailyDue() { return null; } };
   const dir = tmp();
   const bot = new Bot(cfg({ mode: 'live', ownPools: { contract: C, pairs: [] }, fees: { compound: false } }), { chain, dataDir: dir, notifier: note, signer: fakeSigner, stopFile: path.join(dir, 'STOP') });
+  bot.guardOffPoolOk = async () => true; // not a Bot Guard test (AB-068 has its own)
   bot.address = BOT;
   bot.lastFeeCheck = 0;
   const r = await bot.feeCheck(() => 10);
@@ -165,6 +169,7 @@ function twoPools(sendImpl, extra = {}) {
   const note = { async send(kind, key, title, body) { alerts.push({ title, body }); return true; }, dailyDue() { return null; } };
   const dir = tmp();
   const bot = new Bot(cfg({ mode: 'live', ownPools: { contract: C, pairs: [] }, fees: { compound: false }, ...extra }), { chain, dataDir: dir, notifier: note, signer: fakeSigner, stopFile: path.join(dir, 'STOP') });
+  bot.guardOffPoolOk = async () => true; // not a Bot Guard test (AB-068 has its own)
   bot.address = BOT; bot.lastFeeCheck = 0;
   return { bot, chain, alerts, USDT, FRZ };
 }

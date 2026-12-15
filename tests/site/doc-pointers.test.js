@@ -8,7 +8,6 @@ const ROOT = path.join(__dirname, '..', '..');
 
 // Files that steer Claude or run on GitHub. LESSONS.md and the archive itself may quote old pointers as history.
 const files = ['CLAUDE.md', 'NOTES.md', 'STATUS.md', 'TASKS.md', 'README.md',
-  ...fs.readdirSync(path.join(ROOT, '.github', 'workflows')).map(f => path.join('.github', 'workflows', f)),
   ...fs.readdirSync(path.join(ROOT, 'scripts')).map(f => path.join('scripts', f)),
   ...(fs.existsSync(path.join(ROOT, '.claude', 'commands')) ? fs.readdirSync(path.join(ROOT, '.claude', 'commands')).map(f => path.join('.claude', 'commands', f)) : []),
 ].filter(f => fs.existsSync(path.join(ROOT, f)) && fs.statSync(path.join(ROOT, f)).isFile());

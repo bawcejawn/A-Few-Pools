@@ -19,7 +19,7 @@ CoinMarketCap** exchange pages come after GeckoTerminal; **Kondor** has no app d
 
 ## Data any tracker can use (no API key, no sign-in)
 
-- **Daily summary JSON:** `https://raw.githubusercontent.com/bawcejawn/A-Few-Pools/stats/summary.json` (written by
+- **Daily summary JSON:** `https://data.afewpools.com/stats/summary.json` (written by
   `scripts/pool-stats.mjs` + `scripts/pool-summary.mjs` in the existing daily "Pool stats" run; no new runs).
 - **On chain:** pool contract `17JXKTCKbhAemkUnU7414frEXBj2X6DebR`, read-only `get_pool` (entry point `1544779537`,
   args `token_a` = field 1, `token_b` = field 2). One contract holds every pair.

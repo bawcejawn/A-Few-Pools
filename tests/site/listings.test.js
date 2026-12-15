@@ -131,6 +131,6 @@ test('press page: listed in sitemap, linked from the footer, logos and addresses
   const cfg = src('js/pools-config.js');
   for (const k of ['contract', 'baskets']) assert.ok(p.includes(cfg.match(new RegExp(k + ":\\s*'([^']+)'"))[1]), k);
   for (const img of ['img/logo-512.png', 'img/logo-mark.svg', 'img/social-card.png']) { assert.ok(p.includes(img), img); assert.ok(fs.existsSync(path.join(ROOT, img)), img); }
-  assert.ok(p.includes('https://raw.githubusercontent.com/bawcejawn/A-Few-Pools/stats/summary.json'));
+  assert.ok(p.includes('https://data.afewpools.com/stats/summary.json'));
   assert.doesNotMatch(p, /<script(?![^>]*src=)/, 'no inline scripts (CSP)');
 });

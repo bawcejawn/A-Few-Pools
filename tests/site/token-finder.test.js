@@ -93,7 +93,7 @@ test('prices read the way people read them', () => {
 
 test('the Tokens page loads the finder and may read KoinDX', () => {
   const h = src('tokens.html');
-  assert.match(h, /connect-src 'self' https:\/\/raw\.githubusercontent\.com https:\/\/api\.koindx\.com https:\/\/tokens\.koindx\.com;/);
+  assert.match(h, /connect-src 'self' https:\/\/data\.afewpools\.com https:\/\/api\.koindx\.com https:\/\/tokens\.koindx\.com;/);
   const a = h.indexOf('js/official-tokens.js'), b = h.indexOf('js/token-safety.js'), c = h.indexOf('js/token-finder.js'), d = h.indexOf('js/tokens-page.js');
   assert.ok(a > 0 && a < b && b < c && c < d, 'load order: official list, safety, finder, page');
   assert.match(h, /id="tq"/);

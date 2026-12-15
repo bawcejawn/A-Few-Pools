@@ -48,7 +48,7 @@ function mockChain() {
     async balance(t) { return t === X ? 10n ** 15n : 4900n * E8 }, // X answers its own balanceOf with whatever it likes
     async mana() { return 4900n * E8 },
     async reserves() { return { a: 100000n * E8, b: 10000n * E8 } },
-    async token0() { return X },
+    async token0() { return X }, async primaryPool(p) { return { ...(await this.reserves(p)), token0: await this.token0(p) }; }, /* AB-079 primary node: same answers */
     async approveOp(t, o, v, sp) { return { kind: 'approve', t, v, sp } },
     async guardAllowanceOp(b, t, c) { return { kind: 'guard', t, c } },
     async swapOp(o, i, m, p) { return { kind: 'swap', amountIn: i, minOut: m, path: p } },

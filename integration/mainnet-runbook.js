@@ -1,6 +1,6 @@
-// Rehearses the MAINNET v3 -> v4 upgrade runbook command by command on the private chain left running by run.js
-// (KEEP_NODE=1): a v3 contract set up like today's mainnet one (integration/fixtures/pool-v3.wasm = the code live since
-// 3 Dec 2026, all three permission flags on, with liquidity in it), then exactly the deploy.js commands the owner will type (preflight, status, upgrade, confirm,
+// Rehearses the MAINNET v4 -> v5 upgrade runbook command by command on the private chain left running by run.js
+// (KEEP_NODE=1): a v4 contract set up like today's mainnet one (integration/fixtures/pool-v4.wasm = the code live since
+// 6 Dec 2026, all three permission flags on, with liquidity in it), then exactly the deploy.js commands the owner will type (preflight, status, upgrade, confirm,
 // verify, lockout-test, reupload), with the owner's announce, cancel and "Send prepared upgrade" done the way the pools
 // page owner panel does them. Uses its own temporary key file and folder, never pool-contract.key.
 const fs = require('fs');
@@ -14,8 +14,8 @@ const ownerSends = require('./owner-sends');
 const D = JSON.parse(fs.readFileSync(path.join(__dirname, 'deploy.json'), 'utf8'));
 const provider = new Provider([D.rpc]);
 const POOL_DIR = path.join(__dirname, '..', 'contracts', 'pool');
-const OLD_WASM = fs.readFileSync(path.join(__dirname, 'fixtures', 'pool-v3.wasm'));
-const OLD_ABI = require('./fixtures/pool-v3-abi.json');
+const OLD_WASM = fs.readFileSync(path.join(__dirname, 'fixtures', 'pool-v4.wasm'));
+const OLD_ABI = require('./fixtures/pool-v4-abi.json');
 const NEW_ABI = require('../contracts/pool/build/pool-abi.json');
 const TOKEN_ABI = require('./fixtures/kcs4-token-abi.json');
 const E8 = 100000000n;
@@ -46,18 +46,18 @@ const deployJs = (...args) => deployJsWith(KEYFILE, ...args);
   const tok = (id, s) => new Contract({ id, abi: TOKEN_ABI, provider, signer: s });
   const rcOf = async a => String(Math.floor(Number(await provider.getAccountRc(a)) * 0.9));
 
-  // today's mainnet situation: a v3 contract made with deploy.js keygen, owned by the owner wallet, all three flags on,
+  // today's mainnet situation: a v4 contract made with deploy.js keygen, owned by the owner wallet, all three flags on,
   // with a filled pool and a KOIN pool
   const kg = await deployJs('keygen');
   const contract = (kg.out.match(/Contract address: (\w+)/) || [])[1];
   if (!contract) throw new Error('keygen failed');
   const key = signerOf(fs.readFileSync(KEYFILE, 'utf8').trim()); // the test's own throwaway key
   await send(owner, [[tok(D.koin, owner).functions.transfer, { from: owner.address, to: contract, value: (5000n * E8).toString() }]]);
-  const v3 = new Contract({ id: contract, abi: OLD_ABI, provider, signer: key, bytecode: OLD_WASM });
-  const upV3 = async on => (await v3.deploy({ abi: JSON.stringify(OLD_ABI), authorizesCallContract: on, authorizesTransactionApplication: on, authorizesUploadContract: on, rcLimit: await rcOf(contract) })).transaction.wait('byBlock', 60000);
-  await upV3(false);
-  await send(key, [[v3.functions.initialize, { owner: owner.address }]], '100000000');
-  await upV3(true);
+  const v4 = new Contract({ id: contract, abi: OLD_ABI, provider, signer: key, bytecode: OLD_WASM });
+  const upV4 = async on => (await v4.deploy({ abi: JSON.stringify(OLD_ABI), authorizesCallContract: on, authorizesTransactionApplication: on, authorizesUploadContract: on, rcLimit: await rcOf(contract) })).transaction.wait('byBlock', 60000);
+  await upV4(false);
+  await send(key, [[v4.functions.initialize, { owner: owner.address }]], '100000000');
+  await upV4(true);
   const P = (abi, s) => new Contract({ id: contract, abi, provider, signer: s });
   await send(owner, [[P(OLD_ABI, owner).functions.create_pool, { token_a: A, token_b: B, fee_bps: 100 }]]);
   await send(owner, [
@@ -73,18 +73,18 @@ const deployJs = (...args) => deployJsWith(KEYFILE, ...args);
   ]);
   const poolBefore = (await P(OLD_ABI, owner).functions.get_pool({ token_a: A, token_b: B })).result;
   const sharesOf0 = BigInt((await P(OLD_ABI, owner).functions.get_shares({ token_a: A, token_b: B, account: owner.address })).result?.value || 0);
-  const isNew = async () => { try { return Number((await P(NEW_ABI, owner).functions.get_version()).result?.value || 0) >= 4; } catch (e) { return false; } };
+  const isNew = async () => { try { return Number((await P(NEW_ABI, owner).functions.get_version()).result?.value || 0) >= 5; } catch (e) { return false; } };
   const upgradeInfo = async () => (await P(NEW_ABI, owner).functions.get_upgrade()).result || {};
 
   // the runbook, in order
   let r = await deployJs('preflight', contract, D.rpc);
   check('preflight shows the owner wallet pays and its mana', r.code === 0 && /Owner wallet \(pays the upload\) mana \d/.test(r.out), r.out.slice(-400));
   r = await deployJs('status', contract, D.rpc);
-  check('status (read-only) runs on v3', r.code === 0 && /upgrade delay: OFF/.test(r.out), r.out.slice(-300));
+  check('status (read-only) runs on v4', r.code === 0 && /upgrade delay: OFF/.test(r.out), r.out.slice(-300));
   r = await deployJs('lockout-test', contract, D.rpc);
-  check('lockout-test refuses to run while v3 is live (it would really move a satoshi)', r.code !== 0 && /new code is not live/.test(r.out));
+  check('lockout-test refuses to run while v4 is live (it would really move a satoshi)', r.code !== 0 && /new code is not live/.test(r.out));
   r = await deployJs('preflight', contract, D.rpc);
-  check('preflight (read-only) says OK on a healthy v3 contract', r.code === 0 && /Live code: v3/.test(r.out) && /PREFLIGHT OK/.test(r.out), r.out.slice(-400));
+  check('preflight (read-only) says OK on a healthy v4 contract', r.code === 0 && /Live code: v4/.test(r.out) && /PREFLIGHT OK/.test(r.out), r.out.slice(-400));
   check('preflight lists the pools and their books', /pool .*fee 100 bps/.test(r.out) && /held 5300 +pools' books 300 +extra 5000\b/.test(r.out), r.out.slice(0, 900));
   r = await deployJs('upgrade', contract, D.rpc);
   check('upgrade without --yes sends nothing', r.code !== 0 && /--yes/.test(r.out));
@@ -130,18 +130,20 @@ const deployJs = (...args) => deployJsWith(KEYFILE, ...args);
   check('the owner wallet paid: the pool spent none of its own mana (AB-023)', String(await provider.getAccountRc(contract)) === contractRc);
   r = await deployJs('upgrade', contract, D.rpc, '--yes');
   check('running upgrade a second time does nothing', r.code === 0 && /already runs this build/.test(r.out));
-  check('v3 authorized the v4 upload and left the window open (it predates AB-043): "Cancel upgrade" right after is required', !!Number(((await P(NEW_ABI, owner).functions.get_upgrade()).result || {}).announced_at || 0));
-  // owner panel: Cancel upgrade (required here: the old code that approved this upload does not close the window)
+  // note: this upload's own window-closing event comes from v4 code, so it still names nobody; v5's events (named
+  // under the pool and the owner, AB-067) start with the first announcement after the upgrade
+  check('v4 authorized the v5 upload and closed the window itself (AB-043: one announcement, one upload)', !Number(((await P(NEW_ABI, owner).functions.get_upgrade()).result || {}).announced_at || 0));
+  // owner panel: Cancel upgrade (still pressed after every upload: harmless when the window is already closed)
   await send(owner, [[P(NEW_ABI, owner).functions.cancel_upgrade, {}]]);
   check('cancel closes the window', !Number((await upgradeInfo()).announced_at || 0));
   const poolAfter = (await P(NEW_ABI, owner).functions.get_pool({ token_a: A, token_b: B })).result;
   check('pool reserves and shares unchanged by the upgrade', poolAfter.reserve_a === poolBefore.reserve_a && poolAfter.reserve_b === poolBefore.reserve_b && poolAfter.total_shares === poolBefore.total_shares);
-  // v4: shares a provider got under v3 can now move to another wallet (nothing to migrate), and that wallet withdraws them
+  // shares a provider got under v4 are untouched by the upgrade, still move to another wallet, and that wallet withdraws them
   const sharesOf = async who => BigInt((await P(NEW_ABI, owner).functions.get_shares({ token_a: A, token_b: B, account: who })).result?.value || 0);
   const ownerShares = await sharesOf(owner.address), part = ownerShares / 10n;
-  check('the owner\'s v3 shares are still there after the upgrade', ownerShares === sharesOf0 && ownerShares > 0n, String(ownerShares));
+  check('the owner\'s v4 shares are still there after the upgrade', ownerShares === sharesOf0 && ownerShares > 0n, String(ownerShares));
   await send(owner, [[P(NEW_ABI, owner).functions.transfer_shares, { from: owner.address, to: trader.address, token_a: A, token_b: B, shares: part.toString() }]]);
-  check('transfer_shares moves v3-era shares to another wallet', (await sharesOf(owner.address)) === ownerShares - part && (await sharesOf(trader.address)) === part);
+  check('transfer_shares moves v4-era shares to another wallet', (await sharesOf(owner.address)) === ownerShares - part && (await sharesOf(trader.address)) === part);
   let stolen = false; try { await send(trader, [[P(NEW_ABI, trader).functions.transfer_shares, { from: owner.address, to: trader.address, token_a: A, token_b: B, shares: '1' }]]); stolen = true; } catch (e) {}
   check('another wallet can not move someone else\'s shares on the real chain', !stolen && (await sharesOf(owner.address)) === ownerShares - part);
   const bA = BigInt((await tok(A, trader).functions.balance_of({ owner: trader.address })).result?.value || 0);

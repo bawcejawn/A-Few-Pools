@@ -119,7 +119,7 @@
     done();
   })();
   (async () => {
-    try { D.ours = await (await fetch('https://raw.githubusercontent.com/bawcejawn/A-Few-Pools/stats/summary.json?t=' + Math.floor(Date.now() / 600e3))).json(); } catch (e) {}
+    try { D.ours = await (await fetch('https://data.afewpools.com/stats/summary.json?t=' + Math.floor(Date.now() / 600e3))).json(); } catch (e) {}
     done();
     // any other token that has an A Few Pools pool (new pools appear here automatically)
     const extra = [...T.values()].filter(t => !t.official && t.pools.some(p => p.venue === 'A Few Pools'));

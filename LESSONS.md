@@ -7,6 +7,21 @@
 4. Only after Carl's `APPROVE`, Claude sets `Status: APPROVED`, adds the line `Approval: "<Carl's exact words>" - Carl, <YYYY-MM-DD>`, and copies the one-line rule into CLAUDE.md under "Approved rules" (Carl is asked by the editor to confirm that edit).
 5. `npm run check` fails if CLAUDE.md lists a rule id whose entry here is not APPROVED with a valid Approval line. Rules can be retired the same way (`RETIRE L-0xx`).
 6. Never approved, never active: PROPOSED rules are suggestions only. Hard rules in CLAUDE.md change only through a lesson that Carl signs with `APPROVE L-0xx` and then merges himself.
+7. **Carl's signature (audit AB-078).** An `Approval:` line is only text that anyone could type, so it is not the proof. `npm run check` accepts a rule only with Carl's SSH signature in `docs/lessons/L-0xx.sig`, made with his own key and checked against `docs/lessons/allowed_signers`. L-001 and L-002 predate this and pass only while their text stays exactly as approved. No agent may read his key, and an agent asks Carl before every change to `docs/lessons/`. A new key also changes its fingerprint in `scripts/lesson-sig.mjs` (RED), in a PR with nothing else in it.
+
+### Signing an approval (Carl, on Windows)
+One time only: make your signing key and add its public half.
+1. Open PowerShell and run: `ssh-keygen -t ed25519 -C carl-lessons -f "$HOME\.ssh\afp-lessons"`. Press Enter twice for no passphrase, or type one you will remember. The key stays in your own `.ssh` folder, never in a repo folder.
+2. Run `Get-Content "$HOME\.ssh\afp-lessons.pub"` and copy the line it shows.
+3. Tell Claude the line you copied (it is the public half: safe to share). Claude opens a PR that adds it to `docs/lessons/allowed_signers` and updates its fingerprint in `scripts/lesson-sig.mjs`, with nothing else in that PR. Check the line is yours, then merge it.
+
+For each approval, Claude's PR adds `docs/lessons/L-0xx.txt` (the exact text you approve):
+1. On GitHub, open that file in the PR (Files changed > the file > "View file"), read it, then click the download button ("Download raw file"). Save it in Documents.
+2. In PowerShell run `cd "$HOME\Documents"`, then `ssh-keygen -Y sign -f "$HOME\.ssh\afp-lessons" -n afp-lesson L-0xx.txt`, then `Rename-Item L-0xx.txt.sig L-0xx.sig`.
+3. On GitHub, open the PR's branch, open the `docs/lessons` folder, then Add file > Upload files. Pick `L-0xx.sig` from Documents and commit to that branch.
+
+Your Windows needs OpenSSH 8.1 or newer for step 2: run `ssh -V` once to check (Windows 11 has it).
+
 Keep entries short. Target: CLAUDE.md stays under 120 lines; retire rules that no longer pay for their tokens.
 
 ## Entry template (copy for each new lesson)

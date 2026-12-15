@@ -52,6 +52,6 @@ test('the Pools page uses it: search box, buttons, top count from the launch set
   assert.match(idx, /id="pFind"/); assert.match(idx, /id="pListNote"/);
   assert.ok(idx.indexOf('js/pools-list.js') > 0 && idx.indexOf('js/pools-list.js') < idx.indexOf('js/pools.js'));
   const p = fs.readFileSync(path.join(ROOT, 'js', 'pools.js'), 'utf8');
-  assert.match(p, /CFG\.tokens\.map\(t => t\.id\)\], verified:/, "the site's own pairs count as official");
+  assert.match(p, /official: \[\.\.\.siteIds\(\)\], verified:/, "the site's own pairs count as official (not tokens found in launched pools, AB-071)");
   assert.match(p, /window\.AFPPoolsList\.shape\(rows, \{ query: \(\$\('pFind'\) \|\| \{\}\)\.value, showAll: LIST\.all, showSmall: LIST\.small, top: S5\.topPools \|\| 10, minKoin: S5\.minKoin \|\| 0/);
 });

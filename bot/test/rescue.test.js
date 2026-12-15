@@ -221,3 +221,15 @@ test('ab056: the token list includes kept fees, claimed fees and RLE', () => {
   assert.ok(list.includes(RLE), 'RLE');
   assert.ok(!list.includes('junk'));
 });
+
+// Dec 2026: with the Bot Guard on, a transfer costs several KOIN of mana; rescue measures it on the node first
+test('rescue: mana ceilings come from a real measurement; KOIN keeps room for its own transfer', async () => {
+  const bal = { vhp: E8, koin: 100n * E8 };
+  const chain = fakeChain(bal, 50n * E8);
+  chain.measureMana = async () => 6n * E8; // ceiling 12.5 KOIN
+  const r = await runRescue({ chain, signer, to: SAFE, tokens: ['vhp', 'koin'], confirm: async () => true, log: () => {} });
+  assert.ok(chain.sent.every(x => x.maxMana === 12n * E8 + E8 / 2n), JSON.stringify(chain.sent.map(x => String(x.maxMana))));
+  const koinSent = chain.sent.flatMap(x => x.ops).filter(o => o.token === 'koin').reduce((a, o) => a + o.value, 0n);
+  assert.strictEqual(koinSent, 50n * E8 - (12n * E8 + E8 / 2n) - MARGIN);
+  assert.ok(r.koinLeft > 0n);
+});

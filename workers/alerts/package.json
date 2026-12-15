@@ -1,0 +1,9 @@
+{
+  "name": "afp-alerts-worker",
+  "private": true,
+  "description": "Tools for the afp-alerts Cloudflare worker. wrangler is pinned to one exact version (audit AB-088): install with npm ci --ignore-scripts.",
+  "license": "UNLICENSED",
+  "devDependencies": {
+    "wrangler": "4.172.1"
+  }
+}

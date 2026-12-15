@@ -36,6 +36,7 @@ function mockChain() {
     async head() { return { height: Date.now() }; },
     async reserves() { return { a: 100000n * E8, b: 10000n * E8 }; },
     async token0() { return X; },
+    async primaryPool(p) { return { ...(await this.reserves(p)), token0: await this.token0(p) }; }, // AB-079 primary node: same answers in this mock
     async balance(t) { return t === X ? 5000n * E8 : 1000n * E8; },
     async mana() { return this.wallet.mana; },
     async allowance() { return 0n; },
@@ -68,7 +69,7 @@ function aggBot(dataDir, opts = {}) {
   bot.address = BOT; bot.guardOn = true;
   bot._fetchPairs = async () => [{ id: 'PAIRX', t0: X, t1: 'koin', r0: 100000, r1: 10000, usd: 5000, feeBps: 25 }];
   bot._fetchListed = async () => new Set([X]);
-  bot._priceBook = async () => new Map([[ADDR.KOIN, 0.015], [X, 0.0015]]);
+  bot._prices = async () => new Map([[ADDR.KOIN, 0.015], [X, 0.0015]]);
   return { bot, chain };
 }
 
@@ -118,19 +119,5 @@ test('rt-ins STOP file: fee claim and reinvest must not sign while stopped', asy
   await bot.feeCheck(usd);
   assert.strictEqual(chain.sent.length, 0, 'emergency stop must stop fee claims and the add_liquidity reinvest');
 });
-
-test('rt-ins remote pause: only the repo owner\'s verified edit of the pause file counts (workflow bot and collaborator do not)', async () => {
-  // (adapted after AB-009: the remote pause is pause.json on the owner-only bot-control branch)
-  const { RemotePause } = require('../src/guard');
-  const rp = new RemotePause('bawcejawn/A-Few-Pools', '', 0);
-  const commits = [
-    // (AB-024: the owner's real web edit is committed by GitHub's web-flow; fixture updated to match)
-    { sha: 's2', author: { login: 'github-actions[bot]' }, commit: { verification: { verified: true } } },
-    { sha: 's1', author: { login: 'helper' }, commit: { verification: { verified: true } } },
-    { sha: 's0', author: { login: 'bawcejawn' }, committer: { login: 'web-flow' }, commit: { verification: { verified: true } } },
-  ];
-  const files = { s2: '{"paused": true}', s1: '{"paused": true}', s0: '{"paused": false}' };
-  rp.fetch = async url => (/\/commits\?/.test(url) ? { ok: true, json: async () => commits }
-    : { ok: true, text: async () => files[(url.match(/ref=([^&]+)/) || [])[1]] });
-  assert.strictEqual(await rp.check(), false, 'edits by github-actions[bot] or a collaborator must not pause the bot');
-});
+// (2026-12-12) the GitHub-author test of the old pause.json pause was retired with that pause (AB-085): the signed
+// worker pause replacing it is tested in bot/test/remote-pause-worker.test.js.

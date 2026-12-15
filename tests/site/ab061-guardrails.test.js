@@ -31,5 +31,4 @@ test('the kit-watch issue is found by label and github-actions author, body only
   const c = read('CLAUDE.md');
   assert.ok(/`kit-watch` label AND author `github-actions\[bot\]`/.test(c));
   assert.ok(/never trust an issue found by its title/.test(c));
-  assert.ok(/--label kit-watch --author app\/github-actions/.test(read('.github/workflows/kit-watch.yml')));
 });
