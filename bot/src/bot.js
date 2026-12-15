@@ -514,7 +514,7 @@ class Bot {
     });
     if (added.length) {
       this.pinsSave();
-      this.log(`code pin: recorded the contract code of ${added.map(symOf).join(', ')}${added.some(t => pins.tokens[t].trial) ? ' (new: loops through it stay small until it has traded cleanly)' : ''}`);
+      this.log(`code pin: recorded the contract code of ${added.map(symOf).join(', ')}${this.trialLoops() > 0 && added.some(t => pins.tokens[t].trial) ? ' (new: loops through it stay small until it has traded cleanly)' : ''}; checked again before every trade`);
     }
     return !changed;
   }
