@@ -925,21 +925,25 @@ class Bot {
       // because of small loops). Profits are in different tokens, so they are compared by KOIN value, never raw
       // amounts; a tie goes to KOIN. (Before, any KOIN loop, however small, went ahead of every other-token loop.)
       const value = l.start === 'koin' ? plan.profit : await this.koinValue(l.start, plan.profit);
-      const it = { l, hops, reals, b, plan, value };
+      const it = { l, hops, reals, b, plan, value, minProfit };
       pays.push(it);
       if (l.start === 'koin' && (!bestKoin || plan.profit > bestKoin.plan.profit)) bestKoin = it;
       if (!best || value > best.value || (value === best.value && l.start === 'koin' && best.l.start !== 'koin')) best = it;
     }
     await this.noteMoves();
+    // W2: each lead loop gets the group that rides with it (any start token, pools shared or not). Each loop's KOIN value counts in full for a KOIN loop and at 80% for an other-token loop (its price is a guess
+    // from a pool). An other-token loop leads only when its group scores at least as much as the best KOIN loop's
+    // group AND it alone is worth 25%+ more than the best KOIN loop (a tie goes to KOIN), so a price taken from one
+    // thin pool can't push a KOIN group back by a hair.
+    const score = g => [g, ...(g.extra || [])].reduce((t, x) => t + x.value * (x.l.start === 'koin' ? 5n : 4n), 0n);
     if (bestKoin) bestKoin.extra = this.batchExtras(bestKoin, pays, w);
-    // an other-token loop goes ahead of the KOIN loops only when it is worth clearly more (25%+) than the whole group of
-    // KOIN loops that would go out together: one loop never pushes back a batch worth more, and a token price taken
-    // from one thin pool (moved by someone) can't make a small loop look big enough to jump the queue
-    if (best && best !== bestKoin && bestKoin) {
-      const group = (bestKoin.extra || []).reduce((t, x) => t + x.plan.profit, bestKoin.plan.profit);
-      if (best.value * 4n <= group * 5n) best = bestKoin;
+    if (best && best !== bestKoin) {
+      best.extra = this.batchExtras(best, pays, w);
+      if (bestKoin) {
+        const sb = score(best), sk = score(bestKoin);
+        if (sb < sk || best.value * 4n <= bestKoin.value * 5n) best = bestKoin;
+      }
     }
-    if (best && best !== bestKoin) best.extra = [];
     if (bestKoin && bestKoin.plan.profit >= fromK(c.loopsFirstMinKoin ?? 1)) this.lastGoodLoopAt = Date.now();
     this.reportMissedLoop(missed);
     return { best, bestKoin, known, c };
@@ -994,35 +998,75 @@ class Bot {
     return ` | quiet market: no watched pool has moved for ${ago}${this.lastMoveAt ? '' : ' (since the bot started)'}; nobody has traded, so no gap can open`;
   }
 
-  // Other loops that pay right now and can ride in the SAME transaction as `best`: after someone's trade, dozens of
-  // small loops often open at once (one per pool paired with the token that moved). One per transaction meant one per
-  // block, so a burst took up to an hour to close and others could take part of it. Only KOIN loops whose pools are
-  // all different from every other loop in the batch (each one's price is then exactly what was read), each with its
-  // own minimum return; only with your own node's exact reserves (every-block mode); room for each loop's mana ceiling.
+  // Other loops that pay right now and ride in the SAME transaction as `best`: after someone's trade, dozens of loops
+  // often open at once. One per transaction meant one per block, so a burst took up to an hour and others took part of
+  // it (Dec 13: the other bot sent 5 loops per transaction and made ~4x our KOIN). W2 (2026-12-15):
+  //  - loops from ANY start token ride together (each spends only the token it starts from and gets it back first);
+  //  - loops that share a pool ride too: each is priced on the pools as the loops before it in the group leave them
+  //    (LoopCore carries the reserves), and sized again on those reserves, so its minimum return is right if the
+  //    earlier loops go as planned; if anything moves first, the whole transaction cancels and the best loop is
+  //    sent alone (as before). loops.batchSharedPools false turns this part off;
+  //  - the worth-most loops are added first, up to loops.batchMax (default 5, like the other bot) and the mana room.
+  // Only with your own node's exact reserves (every-block mode).
   batchExtras(best, pays, w) {
     const c = this.cfg.loops;
-    const max = Math.floor(Number(c.batchMax ?? 4));
-    if (!(max > 1) || !this.fastLoops() || (this.batchOffUntil || 0) > Date.now() || best.l.start !== 'koin') return [];
+    const max = Math.floor(Number(c.batchMax ?? 5));
+    if (!(max > 1) || !this.fastLoops() || (this.batchOffUntil || 0) > Date.now()) return [];
     // the node never lets one transaction reserve more than half the mana (chain.send), so count against that too
     let room = w.mana - this.vhpManaReserve(w) - fromK(this.cfg.manaReserveKoin ?? 5);
     if (w.mana / 2n < room) room = w.mana / 2n;
     const ceil = fromK(LOOP_TX_MANA_KOIN);
     const fit = room > 0n ? Number(room / ceil) : 0;
     const n = Math.min(max, fit);
-    // each loop was sized holding back ONE loop's mana ceiling; a group's ceiling is bigger, so the biggest loop in
-    // it must leave room for the extra ceilings too (loops run one after another and each gets its KOIN back first)
+    // each KOIN loop was sized holding back ONE loop's mana ceiling; a group's ceiling is bigger, so the biggest KOIN
+    // loop in it must leave room for the extra ceilings too (loops run one after another and each gets its KOIN back)
     const spend = this.loopSpendable(w);
-    let maxIn = best.plan.amountIn;
-    const used = new Set(best.hops.map(h => h.pool));
+    let maxIn = best.l.start === 'koin' ? best.plan.amountIn : 0n;
+    const st = new Map(); // the pools as the group so far leaves them
+    const used = new Set(); // every pool the group so far goes through
+    const exact = hops => hops.every(h => h.pool && h.from != null && h.to != null && typeof h.rin === 'bigint' && typeof h.rout === 'bigint');
+    // carried swap by swap exactly as the transaction sends them (each swap gets what the plan hands it)
+    const gone = new Set(); // start tokens an earlier loop in the group does not give back (1:1 stablecoin loops)
+    const carry = it => {
+      it.hops.forEach(h => used.add(h.pool));
+      if (it.l.end && it.l.end !== it.l.start) gone.add(it.l.start);
+      if (!exact(it.hops)) return;
+      if (it.plan.segs) for (const sg of it.plan.segs) LoopCore.simulate(sg.hops, sg.amountIn, st);
+      else LoopCore.simulate(it.hops, it.plan.amountIn, st);
+    };
+    carry(best);
+    const shared = c.batchSharedPools !== false;
     const out = [];
     for (const p of [...pays].sort((x, y) => (y.value > x.value ? 1 : y.value < x.value ? -1 : 0))) {
       if (out.length + 1 >= n) break;
-      if (p === best || p.l.start !== 'koin' || p.hops.some(h => used.has(h.pool))) continue;
-      const big = p.plan.amountIn > maxIn ? p.plan.amountIn : maxIn;
-      if (big + ceil * BigInt(out.length + 1) > spend) continue;
-      maxIn = big;
-      p.hops.forEach(h => used.add(h.pool));
-      out.push(p);
+      if (p === best) continue;
+      // its start token was already spent by a 1:1 stablecoin loop earlier in the group (it ends in the other coin):
+      // the balance this loop was sized on is no longer there
+      if (gone.has(p.l.start)) continue;
+      let it = p;
+      if (p.hops.some(h => used.has(h.pool))) {
+        // no exact reserves for a shared pool (or no exact loop to carry them): it can't be priced again, so it waits.
+        // Our own pools keep part of the fee in the pool, which the carried reserves don't follow: those wait too
+        const sharedHops = p.hops.filter(h => used.has(h.pool));
+        if (!shared || !exact(p.hops) || sharedHops.some(h => !st.has(h.pool) || h.venue === 'own')) continue;
+        // price and size it again on the pools as the earlier loops leave them; it must still pay its minimum
+        const hops = p.hops.map(h => { const r = st.get(h.pool); return r ? { ...h, rin: r[h.from], rout: r[h.to] } : h; });
+        if (hops.some(h => !(h.rin > 0n && h.rout > 0n))) continue;
+        const b = LoopCore.bestSize(hops, p.b.amountIn); // never bigger than it could afford on its own
+        if (!(b.profit >= (p.minProfit ?? 1n)) || b.amountIn <= 0n) continue;
+        const plan = this.planSegments(hops, b.amountIn);
+        if (!plan || !(plan.profit >= (p.minProfit ?? 1n))) continue;
+        // its value in KOIN, scaled from the first pricing (same token, same price)
+        const value = p.plan.profit > 0n ? p.value * plan.profit / p.plan.profit : 0n;
+        it = { ...p, hops, b, plan, value, regrouped: true };
+      }
+      if (it.l.start === 'koin') {
+        const big = it.plan.amountIn > maxIn ? it.plan.amountIn : maxIn;
+        if (big + ceil * BigInt(out.length + 1) > spend) continue;
+        maxIn = big;
+      }
+      carry(it);
+      out.push(it);
     }
     return out;
   }
@@ -1079,9 +1123,14 @@ class Bot {
   async loopTrade({ best, known, c }, round = 0) {
     if (!best) return;
     const group = [];
+    let dropped = false;
     for (const it of [best, ...(best.extra || [])]) {
+      // a loop priced on the pools as the loops before it leave them (W2) is only right if all of those go: once one
+      // is left out, later re-priced loops are left out too (their minimum return could be wrong)
+      if (dropped && it.regrouped) continue;
       const r = await this.loopReady(it, known, c);
       if (r) group.push(r); else if (it === best) return; // the best loop failed its checks: as before, nothing is sent
+      else dropped = true;
     }
     if (this.live) {
       const tSend = Date.now();
