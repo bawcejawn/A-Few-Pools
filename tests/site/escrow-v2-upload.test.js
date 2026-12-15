@@ -19,7 +19,7 @@ for (const f of ['vendor/long-5.3.2.js', 'vendor/koilib-10.0.0.min.js']) vm.runI
 const LIVE = '1JdWbd5SrK4rkmqNABubLr4q8JPbpq5vhJ';
 const NEW = '1NsQbH5AhQXgtSNg1ejpFqTi2hmCWz1eQS';
 const WASM = 'kt/tools/escrow/contract/escrow-v2.wasm';
-const V2_SHA = '9e0bc1f9a226b27d3851423900bc54562953ea23240c101eca1df85c040ee717';
+const V2_SHA = '63e46048d61e2b4760acac0bc758f070706003f86477a777ea2a3d1925d56acd';
 
 async function escrowLib() {
   globalThis.POOLS_CONFIG = { escrow: LIVE };
@@ -120,4 +120,31 @@ test('escrow.html: the owner button is in Advanced, needs two presses, mainnet, 
   assert.ok(!/innerHTML/.test(h));
   assert.match(app, /const V2_WASM = 'kt\/tools\/escrow\/contract\/escrow-v2\.wasm';/);
   assert.match(app, /for \(const id of \['create', 'upload-v2',/, 'disabled while busy');
+});
+
+test('audit AB-114 (v2 sync): a new deal and a take on mainnet are checked on a second node, with the tokens as shown', async () => {
+  const js = read('js/escrow-page.js');
+  assert.strictEqual((js.match(/\.\.\.secondNode\(net\), shown: shownTokens\(/g) || []).length, 2, 'create and take both pass the second node and what was shown');
+  assert.match(js, /action: 'create'[^\n]*\n\s*\.\.\.secondNode\(net\), shown: shownTokens\(metas\),/);
+  assert.match(js, /\.\.\.secondNode\(net\), shown: shownTokens\(ctx\.metas\),/);
+  assert.match(js, /\$\{feeLine\}`, \{ \.\.\.ctx, metas \}/, 'the take button carries the metas its card showed');
+  // the library refuses a mainnet take or create without them, before any node is asked
+  const e = await import(pathToFileURL(path.join(ROOT, 'kt/tools/escrow/src/escrow.js')).href);
+  let asked = 0;
+  const provider = { getChainId: async () => { asked++; return e.MAINNET_CHAIN_ID; }, call: async () => { asked++; return {}; } };
+  const signer = { getAddress: () => '1JdWbd5SrK4rkmqNABubLr4q8JPbpq5vhJ' };
+  for (const action of ['take', 'create']) {
+    await assert.rejects(e.sendEscrowAction({ provider, nodeUrl: 'https://api.koinos.io', signer, escrow: e.DEPLOYMENTS.mainnet ?? 'x', network: 'mainnet', action, id: 1n }), /Nothing was sent/);
+  }
+  assert.strictEqual(asked, 0);
+});
+
+test('upload ON HOLD (Carl 2026-12-15: escrow must be upgradeable): the button refuses before anything is read or sent', () => {
+  const app = read('js/escrow-page.js');
+  const h = app.slice(app.indexOf("$('upload-v2').addEventListener"), app.indexOf('// ---------- make a deal ----------'));
+  const hold = h.indexOf('if (UPLOAD_ON_HOLD) throw new Error(UPLOAD_ON_HOLD);');
+  assert.ok(hold > 0, 'the hold is checked in the click handler');
+  for (const t of ['pickNetwork()', 'fetch(V2_WASM', 'deployEscrow(']) assert.ok(hold < h.indexOf(t), `hold before ${t}`);
+  assert.match(app, /export const UPLOAD_ON_HOLD = 'On hold: [^']+Nothing was sent\.';/);
+  assert.match(read('escrow.html'), /<strong>On hold:<\/strong> the escrow is being rebuilt/);
 });

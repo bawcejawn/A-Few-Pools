@@ -1,5 +1,5 @@
 // Escrow page, EVM chains (Base, Ethereum): the same deal as the Koinos escrow, on A Few Pools' EVM escrow contract
-// (kt/tools/escrow/evm, afp-escrow-fee/1). The maker puts a token in; the taker pays and gets it in one transaction.
+// (kt/tools/escrow/evm: version 3, afp-escrow-fee/3, takes deals; version 1 on Base is retired, cancel and return only). The maker puts a token in; the taker pays and gets it in one transaction.
 // The taker's transaction carries the A Few Pools fee (js/p2p-fee.js escrowEvmFees): 0.15% of each side, at most $30,
 // paid by the contract to that chain's fee wallet only if the take goes through. Everyone pays their own gas.
 // MetaMask (or any EIP-1193 wallet) signs every step; this file never sees a key.
@@ -8,7 +8,7 @@
 import { CHAINS, isMainnet } from '../kt/tools/cross-chain-swap/src/chains.js';
 import { NATIVE, checkEvmAddress, hexToBytes, sha256Hex, evmNow, readEvmAllowance, readEvmBalance, readEvmToken, sameAddress, sendWalletTx, buildEvmApprove } from '../kt/tools/cross-chain-swap/src/evm.js';
 import {
-  ESCROW_RUNTIME, buildEvmCancel, buildEvmMake, buildEvmReturn, buildEvmTake, checkEvmEscrow, checkEvmEscrowBuild, checkEvmEscrowCreation, dealIdFromReceipt,
+  ESCROW_RUNTIME, RETIRED_TEMPLATE, RETIRED_WORDS, TAKES_DEALS, buildEvmCancel, buildEvmMake, buildEvmReturn, buildEvmTake, checkEvmEscrow, checkEvmEscrowBuild, checkEvmEscrowCreation, dealIdFromReceipt,
   escrowDeployData, readEvmDeal, readEvmDealCount,
 } from '../kt/tools/escrow/src/evm-escrow.js';
 import { escrowEvmFees, evmFeeWallet } from './p2p-fee.js';
@@ -42,7 +42,7 @@ export const EVM_ESCROW_CHAINS = ['evm-8453', 'evm-1'];
 // public test chains only: the page's CSP has no localhost (audit AB-081), so the local chain (evm-31337) can't be reached
 const TEST_CHAINS = ['evm-84532', 'evm-11155111'];
 
-const state = { key: '', chain: null, contract: '', ok: false, account: '', busy: false, tokens: [], pending: null };
+const state = { key: '', chain: null, contract: '', ok: false, template: '', account: '', busy: false, tokens: [], pending: null };
 
 const short = (a) => (a ? `${a.slice(0, 6)}…${a.slice(-4)}` : '');
 function say(id, text, kind = '') {
@@ -164,6 +164,7 @@ async function pickChain(key) {
   state.tokens = tokensFor(key);
   state.contract = escrowFor(key, CFG(), $('evm-escrow-addr')?.value.trim());
   state.ok = false;
+  state.template = '';
   state.pending = null; // a deal reviewed on another chain or escrow is never sent here
   $('evm-make-review').replaceChildren();
   $('evm-deals').replaceChildren();
@@ -178,11 +179,15 @@ async function pickChain(key) {
   $('evm-where').textContent = `Checking the escrow on ${state.chain.label}…`;
   try {
     const want = isMainnet(state.chain) ? evmFeeWallet(key) : undefined;
-    const c = await checkEvmEscrow(state.chain.rpc, state.contract, want === undefined ? { anyFeeWallet: true, expectChainId: state.chain.chainId } : { feeTo: want, expectChainId: state.chain.chainId }); // test networks: practice coins, any fee wallet
-    if (key !== state.key) return;
+    const checking = state.contract;
+    const c = await checkEvmEscrow(state.chain.rpc, checking, want === undefined ? { anyFeeWallet: true, expectChainId: state.chain.chainId } : { feeTo: want, expectChainId: state.chain.chainId }); // test networks: practice coins, any fee wallet
+    if (key !== state.key || checking !== state.contract) return; // another chain or escrow was picked meanwhile
     if (!c.ok) throw new Error(c.reason);
     state.ok = true;
-    $('evm-where').textContent = `${state.chain.label}${isMainnet(state.chain) ? '' : ' (test network: practice coins)'}. Escrow ${c.address}, fees to ${c.feeTo}. Checked: the published code.`;
+    state.template = c.template;
+    // audit AB-124: version 1 (the first Base escrow) takes no new deals; its makers can still cancel, anyone can return an expired deal
+    const retired = c.template === RETIRED_TEMPLATE ? ` ${RETIRED_WORDS.replace(/ Nothing was sent\.$/, '')}` : '';
+    $('evm-where').textContent = `${state.chain.label}${isMainnet(state.chain) ? '' : ' (test network: practice coins)'}. Escrow ${c.address}, fees to ${c.feeTo}. Checked: the published code.${retired}`;
   } catch (e) {
     $('evm-where').textContent = `Can't use the escrow on ${state.chain.label}: ${e.message}`;
   }
@@ -212,7 +217,9 @@ function customTick(box, id, tokens) {
 
 function setEnabled() {
   const ready = state.ok && !state.busy;
-  for (const id of ['evm-newest', 'evm-mine', 'evm-open', 'evm-review']) if ($(id)) $(id).disabled = !ready;
+  for (const id of ['evm-newest', 'evm-mine', 'evm-open']) if ($(id)) $(id).disabled = !ready;
+  // new deals only on an escrow whose take names the terms (version 3, AB-124)
+  if ($('evm-review')) $('evm-review').disabled = !ready || state.template !== TAKES_DEALS;
   $('evm-who').textContent = state.account ? `MetaMask: ${state.account}` : 'MetaMask: not connected (top right: Connect wallet, then MetaMask)';
 }
 
@@ -297,7 +304,7 @@ function makeForm() {
 async function review() {
   const f = makeForm();
   const now = await evmNow(state.chain.rpc);
-  const tx = buildEvmMake(state.contract, { sellToken: f.give.address, sellAmount: f.sellAmount, wantToken: f.get.address, wantAmount: f.wantAmount, taker: f.taker, deadlineMs: now + f.days * 86_400_000, nowMs: now });
+  const tx = buildEvmMake(state.contract, { sellToken: f.give.address, sellAmount: f.sellAmount, wantToken: f.get.address, wantAmount: f.wantAmount, taker: f.taker, deadlineMs: now + f.days * 86_400_000, template: state.template, nowMs: now });
   state.pending = { f, tx, key: state.key, contract: state.contract };
   const box = $('evm-make-review');
   box.replaceChildren();
@@ -375,7 +382,7 @@ function dealCard(d, now) {
       card.append(box);
     });
   }
-  if (open && listed && (!me || (!sameAddress(me, d.maker) && (!d.taker || sameAddress(me, d.taker))))) btn('Take this deal', () => reviewTake(d, card));
+  if (open && listed && state.template === TAKES_DEALS && (!me || (!sameAddress(me, d.maker) && (!d.taker || sameAddress(me, d.taker))))) btn('Take this deal', () => reviewTake(d, card));
   if (d.state === 'open' && me && sameAddress(me, d.maker)) btn('Cancel and get my tokens back', () => closeDeal(d, 'cancel'));
   if (expired) btn('Send it back to the maker', () => closeDeal(d, 'return'));
   return card;
@@ -425,7 +432,7 @@ async function reviewTake(deal, card) {
   // a custom token is never priced (its name could copy USDC): its side pays no fee
   const priced = (t) => (t.custom ? '' : t.sym);
   const fees = escrowEvmFees({ network: state.chain.network, want: { amount: d.wantAmount, sym: priced(want), decimals: want.decimals }, sell: { amount: d.sellAmount, sym: priced(sell), decimals: sell.decimals } }, prices);
-  const tx = buildEvmTake(state.contract, d, { payFee: fees.payFee, getFee: fees.getFee, nowMs: now });
+  const tx = buildEvmTake(state.contract, d, { payFee: fees.payFee, getFee: fees.getFee, template: state.template, nowMs: now });
   const feeTo = isMainnet(state.chain) ? evmFeeWallet(state.key) : '(this test escrow\'s fee wallet)';
   const box = document.createElement('div');
   box.className = 'review';
@@ -478,7 +485,7 @@ async function deploy() {
   const feeTo = isMainnet(chain) ? evmFeeWallet(state.key) : wallet();
   const build = await (await fetch('kt/tools/escrow/evm/EscrowFee.json', { cache: 'no-store' })).json();
   const runtimeSha = await sha256Hex(hexToBytes(String(build.runtime || '')));
-  if (build.template !== 'afp-escrow-fee/2' || ESCROW_RUNTIME[runtimeSha] !== 'afp-escrow-fee/2' || !String(build.bytecode || '').includes(String(build.runtime).slice(2))) throw new Error('The contract build did not load. Nothing was sent.');
+  if (build.template !== TAKES_DEALS || ESCROW_RUNTIME[runtimeSha] !== TAKES_DEALS || !String(build.bytecode || '').includes(String(build.runtime).slice(2))) throw new Error('The contract build did not load. Nothing was sent.');
   const r = await sendWalletTx({ wallet: window.ethereum, url: chain.rpc, chain, from: wallet(), tx: { data: escrowDeployData(build.bytecode, feeTo), value: '0x0' }, onStep: (s) => say('evm-deploy-status', s === 'sign' ? 'Confirm in your wallet…' : 'Waiting for the chain…') });
   // a brand-new escrow is not pinned yet, so only its code and fee wallet are checked here; deals and sends use
   // checkEvmEscrow, which on a mainnet accepts only the pinned address (added in a reviewed PR)

@@ -10,4 +10,5 @@ Review the diff (`git diff main...HEAD` plus uncommitted changes) and answer, br
 2. Does every behaviour change have a test that would fail without it? Name the test, or say "missing".
 3. Did it touch a file the bot loads from outside bot/ (js/abi.js, js/loopcore.js, contracts/pool/build/pool-abi.json)? Then treat it as bot code.
 4. Does it leak or log a secret, add a CDN/outside script (not allowed: all libraries are vendored and hashed), or loosen the CSP?
-5. Verdict: APPROVE FOR CARL'S REVIEW / CHANGES NEEDED, then at most 5 numbered findings, most serious first. No praise, no padding.
+5. If the diff is docs or settings: does it paste a wallet address, a contract id, a key, a `.env` value, a personal detail (the owner is "Carl", never his full name) or an unfixed weakness? Does it delete a deny rule, or tell anyone to deploy, sign, or run the bot live?
+6. Verdict: APPROVE FOR CARL'S REVIEW / CHANGES NEEDED, then at most 5 numbered findings, most serious first. No praise, no padding.

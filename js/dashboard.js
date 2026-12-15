@@ -1,4 +1,5 @@
-// Bot dashboard: reads the bot's heartbeat (bot-status branch). Read-only.
+// Bot dashboard: reads the bot's 30-minute status from data.afewpools.com (the bot writes data\status.json; the PC job
+// runner, site-jobs project afp, uploads it every 10 minutes). Read-only.
 (() => {
   const REPO = 'bawcejawn/A-Few-Pools';
   const RAW = 'https://data.afewpools.com/bot-status/'; // the bot's status, uploaded by the PC job runner (site-jobs, project afp)
@@ -214,7 +215,7 @@
     await renderLive();
     renderTrades().catch(() => {}); // never holds up the status below (a slow node only delays this list)
     try { const s = await getStatus(); renderState(s); renderNow(s); }
-    catch (e) { $('stateLine').className = 'state warn'; $('stateLine').textContent = 'No report from the bot yet'; $('stateNote').textContent = 'The bot publishes its first report a few seconds after it starts (it needs a GitHub token in config.json on your PC; the paper test uses GitHub\'s own).'; }
+    catch (e) { $('stateLine').className = 'state warn'; $('stateLine').textContent = 'No report from the bot yet'; $('stateNote').textContent = 'The bot writes its first report a few seconds after it starts; the data job on the PC uploads it within 10 minutes.'; }
     renderSpark(await getHistory());
   }
   refresh();

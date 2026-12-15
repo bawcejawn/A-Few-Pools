@@ -305,7 +305,7 @@
     }
     for (const r of rows) r.t = r.t || tsOf[blockOf[r.id]] || 0;
   }
-  // The market chart: the history is prepared every 30 minutes by a GitHub job (one small file), and only the
+  // The market chart: the history is prepared every 30 minutes by the PC data job (data.afewpools.com) (one small file), and only the
   // trades since then are read live, so it loads in a second instead of making hundreds of lookups.
   const RAW = 'https://data.afewpools.com/stats/';
   async function loadMarket(src) {

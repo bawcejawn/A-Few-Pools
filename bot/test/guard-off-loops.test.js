@@ -6,6 +6,9 @@ const os = require('os');
 const fs = require('fs');
 const path = require('path');
 const { Bot } = require('../src/bot');
+const { ADDR } = require('../src/chain');
+// code pins (2026-12-15) also read the KoinDX router and the loop's two pairs before every trade
+const PIN_CONTRACTS = [ADDR.PERIPHERY, 'P1', 'P2'];
 
 const E8 = 100000000n;
 const BOT = '1BotAddressxxxxxxxxxxxxxxxxxxxxxx';
@@ -29,7 +32,8 @@ const known = () => true;
 test('Guard off: a loop through vUSDT running its pinned code goes, and the code was read right before', async () => {
   const { bot, reads } = mk();
   assert.ok(await bot.loopReady(loop(VUSDT), known, bot.cfg.loops));
-  assert.deepStrictEqual(reads, [VUSDT]);
+  // read for the Guard-off pin list, then for the code pin every loop token has (Guard on or off, 2026-12-15)
+  assert.deepStrictEqual(reads, [VUSDT, VUSDT, ...PIN_CONTRACTS]);
 });
 
 test('Guard off: vUSDT with new code, or a code read that fails, is not sent', async () => {
@@ -50,7 +54,7 @@ test('Guard off: any other token (even a listed one) is never on a loop path, an
 test('Guard on: listed tokens loop as before (the Guard stops any other contract from moving the bot\'s funds)', async () => {
   const { bot, reads } = mk({ guardOn: true });
   assert.ok(await bot.loopReady(loop(X), known, { keepProfitPct: 50 }));
-  assert.deepStrictEqual(reads, []);
+  assert.deepStrictEqual(reads, [X, ...PIN_CONTRACTS], 'only the code-pin reads (2026-12-15: every loop token and swap contract is pinned, Guard on or off)');
 });
 
 test('paper mode is not limited (nothing is signed)', async () => {
@@ -111,5 +115,5 @@ test('VHP, a system token like KOIN, may be on a Guard-off loop path without a c
   const { bot, reads } = mk();
   assert.ok(bot.guardOffToken('vhp') && bot.guardOffToken('12Y5vW6gk8GceH53YfRkRre2Rrcsgw7Naq'));
   assert.ok(await bot.loopReady(loop('vhp'), known, { keepProfitPct: 50 }));
-  assert.deepStrictEqual(reads, []);
+  assert.deepStrictEqual(reads, PIN_CONTRACTS, 'VHP itself is never read (only the swap contracts\' code pins)');
 });
