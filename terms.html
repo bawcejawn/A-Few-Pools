@@ -55,7 +55,7 @@
 <script src="js/app.js?v=202612111945"></script>
 <div class="doc">
 <h1>Terms of Use</h1>
-<p class="meta">Version 1.10 · Effective December 10, 2026 · Applies to the A Few Pools website and every page, dashboard and tool published with it</p>
+<p class="meta">Version 1.10 · Last updated December 15, 2026, effective when published on afewpools.com · Applies to the A Few Pools website and every page, dashboard and tool published with it</p>
 
 <div class="box">
 <p><b>The short version.</b> This website is only a window onto public smart contracts on the Koinos blockchain. It never holds your
@@ -67,7 +67,7 @@ Using decentralized finance can lose you money, sometimes all of it. You use thi
 
 <nav>
 <a href="#s1">1. Agreement</a><a href="#s2">2. What this site is</a><a href="#s3">3. What it is not</a><a href="#s4">4. Eligibility</a>
-<a href="#s5">5. Your wallet and transactions</a><a href="#s6">6. The pool contracts</a><a href="#s6a">6A. Launched pairs</a><a href="#s6b">6B. Baskets</a><a href="#s6c">6C. Liquidity locks</a><a href="#s6d">6D. The first Koinos escrow</a><a href="#s7">7. Operator roles and activity</a><a href="#s7a">7A. Fees</a>
+<a href="#s5">5. Your wallet and transactions</a><a href="#s6">6. The pool contracts</a><a href="#s6a">6A. Launched pairs</a><a href="#s6b">6B. Baskets</a><a href="#s6c">6C. Liquidity locks</a><a href="#s6d">6D. Escrow, Cross-chain swap and offer board</a><a href="#s7">7. Operator roles and activity</a><a href="#s7a">7A. Fees</a>
 <a href="#s8">8. Risks</a><a href="#s9">9. Acceptable use</a><a href="#s10">10. No warranty</a><a href="#s11">11. Limits on liability</a>
 <a href="#s12">12. Release and indemnity</a><a href="#s13">13. Taxes</a><a href="#s14">14. Disputes</a><a href="#s15">15. Privacy</a>
 <a href="#s16">16. Intellectual property</a><a href="#s17">17. Changes and ending access</a><a href="#s18">18. General</a>
@@ -75,7 +75,8 @@ Using decentralized finance can lose you money, sometimes all of it. You use thi
 
 <h2 id="s1">1. Agreement to these Terms</h2>
 <p>"A Few Pools", "we", "us" and "the operator" mean the person or persons who publish this website. "You" means anyone who visits it or
-uses it. The "Site" means this website and every page, script, dashboard and tool published with it.</p>
+uses it. The "Site" means this website (afewpools.com) and every page, script, dashboard, tool, data file (including those at data.afewpools.com) and
+installable app version published with it.</p>
 <p>By opening the Site, connecting a wallet to it, or using it to prepare any transaction, you accept these Terms. Each time you connect a
 wallet, the Site asks you to confirm that you agree. If you do not agree, do not use the Site. You can still use the Koinos blockchain
 and the smart contracts through other software.</p>
@@ -87,6 +88,9 @@ Kondor). You review that transaction in your wallet and decide whether to sign i
 <p>The Site is one optional way to reach the smart contracts. Each contract has a public address (the A Few Pools contract is
 <code>17JXKTCKbhAemkUnU7414frEXBj2X6DebR</code>) and published methods that anyone can call without this Site, for example through a
 block explorer's "interact" feature, a command-line tool, or their own code. Shutting the Site down would not stop the contracts.</p>
+<p>The Site also reaches other contracts: the operator's Baskets contract (section 6B) and Roadmap votes contract, the Escrow swap,
+Cross-chain swap and offer board contracts (section 6D), and contracts run by others, such as KoinDX, token contracts and, on the Ethereum page,
+Uniswap. Which contracts a page uses is shown on that page and in the transaction your wallet asks you to sign.</p>
 
 <h2 id="s3">3. What the Site is not</h2>
 <ul>
@@ -97,6 +101,12 @@ execute transactions for you, or hold funds for anyone. Prices come from the poo
 <li><b>Not advice.</b> Nothing on the Site (including charts, statistics, "opportunities", reports, pool returns, or holder lists) is financial,
 investment, legal, or tax advice, or a recommendation or offer to buy, sell, or hold anything. Data may be late, partial, or wrong.</li>
 <li><b>Not a guarantee.</b> We do not promise any result, return, price, or that a transaction will succeed.</li>
+<li><b>Not a party to deals between users.</b> On the Escrow swap, the Cross-chain swap and the offer board, people deal with each other directly through
+smart contracts. We do not choose, check, vouch for, or know the other person; we do not match, broker, guarantee, insure, settle, or decide disputes about
+any deal; and we cannot undo one.</li>
+<li><b>Not an investment offering.</b> There is no A Few Pools token. We do not sell any investment, do not take money from anyone to manage, pool, or trade
+for them, and do not share the bot's results or our fee income with anyone. Figures about pools, fees, or the operator's bot describe the past and are
+not a promise or a forecast.</li>
 <li><b>No fiduciary relationship.</b> Using the Site creates no partnership, agency, employment, or fiduciary duty between you and us.</li>
 </ul>
 
@@ -105,7 +115,8 @@ investment, legal, or tax advice, or a recommendation or offer to buy, sell, or 
 contract, and using it is lawful where you are. You confirm that you are not the target of sanctions by the United States, the United Nations,
 the European Union, or the United Kingdom, are not on any sanctions or restricted-party list (including OFAC's), and are not located in, or a
 resident of, a country or region under comprehensive U.S. sanctions. If you use the Site for a business, you confirm you are authorized to
-bind it. We may block access from any place or person at any time.</p>
+bind it. You will not use a VPN or other tool to get around a block or a restriction on where the Site may be used. We may block access from any place
+or person at any time.</p>
 
 <h2 id="s5">5. Your wallet and your transactions</h2>
 <ul>
@@ -127,12 +138,16 @@ pool is created; the operator can change this share at any time, but never above
 (section 7). Both limits are written in the contract code. Every change is recorded on-chain, and the minimum amount you accept in a trade protects you
 if a fee changes before your trade goes through.</li>
 <li>When you add liquidity you receive pool shares recorded in the contract. Only the account holding the shares can remove that liquidity.
-No pool function lets the operator's wallets withdraw your liquidity.</li>
+No pool function lets the operator's wallets withdraw your liquidity. From contract version 4 (live since December 2026) you can also move pool shares
+to another wallet; shares sent to a wrong address cannot be brought back.</li>
+<li><b>Pausing.</b> The operator can pause trading and deposits in all A Few Pools pools at once, at any time, for example when a token in a pool is
+attacked; withdrawals stay open while paused. The operator has no duty to pause, or to pause in time, and a pause is not a promise that any loss can be avoided.</li>
 <li><b>Emergency exit.</b> If one token of a pool stops allowing transfers (for example, its issuer freezes it), you can still
 take out your share of the pool: an emergency withdrawal sends you the other token at once and records the frozen token as owed to you
 in the contract. You (and only you) can claim that recorded amount later, to any address you choose, once the token can move again.
 Whether it ever can is up to that token's issuer, not the operator. No contract function lets the operator use or withdraw amounts recorded for you (a code change, described below, could change that).</li>
-<li>The contract's code has been tested but <b>has not been independently audited</b>. It may contain errors that cause partial or total loss.</li>
+<li>The contract's code has been tested and reviewed with automated and AI-assisted tools, but <b>has not had an independent professional security audit</b>.
+It may contain errors that cause partial or total loss.</li>
 <li><b>The operator can replace the contract's code, with an on-chain announcement but no waiting period.</b> The contract refuses any transfer of pool
 tokens that its own code did not make, so the contract key cannot move pool funds directly. New code, however, can change how the pools work, including
 how funds can leave them. A code change needs both the operator's owner wallet (a public on-chain announcement) and the contract key (the upload). A 48-hour
@@ -163,24 +178,35 @@ We do not control them and are not responsible for them; their own terms apply.<
 <ul>
 <li>Some pairs launched on the Site require the launcher to lock their first liquidity for a time, or for good, in a separate lock contract. A lock contract has no owner and no admin: nobody, including the operator and the person who locked, can cancel or shorten a lock. A lifetime lock can <b>never</b> be withdrawn. Its code is uploaded so that it can never be replaced.</li>
 <li>A lock is only as strong as the pool contract it holds shares in. The operator can replace the pool contract's code (section 6), and new pool code could change how pool shares work. A lock does not stop a token's maker from selling other tokens they hold, and it is not a promise about any token's value.</li>
-<li><b>The first lock contract</b> (<code>14iGTHgHY9eoHBbwzABs64yuBw1aAAJD4U</code>) has a flaw: a contract running inside a transaction you sign could lock all of your shares in one pool for good. No lock was ever made in it, and the Site no longer offers it (December 9, 2026). New locks open on the Site only when a fixed lock contract is published after an outside review. Never send pool shares to a lock contract directly with the pool's share transfer: shares sent that way belong to no lock and can never leave.</li>
+<li><b>The first lock contract</b> (<code>14iGTHgHY9eoHBbwzABs64yuBw1aAAJD4U</code>) has a flaw: a contract running inside a transaction you sign could lock all of your shares in one pool for good. When it was checked on December 9, 2026, no lock had been made in it, and the Site stopped offering it that day. We intend to open new locks on the Site only once a fixed lock contract is published after an outside review. Never send pool shares to a lock contract directly with the pool's share transfer: shares sent that way belong to no lock and can never leave.</li>
 </ul>
 
-<h2 id="s6d">6D. The first Koinos escrow contract</h2>
+<h2 id="s6d">6D. Escrow swap, Cross-chain swap and offer board</h2>
 <ul>
-<li>The Escrow swap's first contract on Koinos (<code>1JdWbd5SrK4rkmqNABubLr4q8JPbpq5vhJ</code>) has a flaw found in an outside review on December 9, 2026: anyone could freeze every deposit in it for good with one transaction. Its code can never be changed. <b>The Site stopped making new deals in it on December 9, 2026</b>; when it was checked that day, no deal had ever been made in it.</li>
+<li><b>Which ones take new deals today.</b> A page takes a new deal, swap or listing only on a network and contract that the page shows as live. Right now
+the Escrow swap takes no new deals on Koinos (see below) or on Base (its first Base contract, <code>0xeE974e00E1bc9cF38bB6315c801076a9183e08a7</code>,
+is retired: the Site only lets its deals be cancelled or returned), the Cross-chain swap runs on test networks only, and the offer board is not yet published.
+Sections 7A and 8 describe how they work once a network is live. We intend to publish new versions on the Site only after testing and review, and these
+Terms will be updated before any of them takes new deals.</li>
+<li><b>You deal with the other person, not with us.</b> The other side of a deal or swap is another user. Check every amount, token address, and time
+limit before you sign. On the Cross-chain swap you must claim or refund within the time limits shown, on both chains; if you miss them you can lose your coins,
+and nobody, including the operator, can extend them.</li>
+<li><b>The first Koinos escrow contract.</b> The Escrow swap's first contract on Koinos (<code>1JdWbd5SrK4rkmqNABubLr4q8JPbpq5vhJ</code>) has a flaw found in an outside review on December 9, 2026: anyone could freeze every deposit in it for good with one transaction. Its code can never be changed. <b>The Site stopped making new deals in it on December 9, 2026</b>; when it was checked that day, no deal had ever been made in it.</li>
 <li>If you made a deal in it by calling it directly, cancel it while you still can: the Site keeps the cancel button for it. The operator cannot move, rescue or refund tokens held in it, and is not responsible for them.</li>
-<li>A replacement escrow contract will be published on the Site only after an outside review. Until then, the Escrow swap on Koinos does not take new deals.</li>
+<li>We intend to publish a replacement escrow contract on the Site only after an outside review. Until then, the Escrow swap on Koinos does not take new deals.</li>
 </ul>
 
 <h2 id="s7">7. The operator's roles and activity (please read)</h2>
 <p>So that you can judge any conflict of interest, the operator discloses that it:</p>
 <ul>
 <li>is the on-chain owner of the A Few Pools contract, which lets it create new pools, change pool fees and the owner share within the limits in section 6,
-pause trading and deposits (withdrawals always stay open), announce code changes, choose who may collect the owner share of fees, and (from contract v3) hand the owner role to another wallet, which must accept it, and receives that share, plus any aggregator fee described in section 7A;</li>
+pause trading and deposits (withdrawals always stay open), announce code changes, choose who may collect the owner share of fees, and (from contract v3) hand the owner role to another wallet, which must accept it, and receives that share, plus any aggregator fee described in section 7A (today the owner share is collected automatically by the bot's wallet);</li>
+<li>owns the Baskets and Roadmap votes contracts and may change their settings within the limits of their code;</li>
 <li>provides liquidity to its own pools and may add or remove it at any time, like any other provider;</li>
 <li><b>runs automated trading software ("the bot")</b> that trades on Koinos, including in the A Few Pools pools and in other venues, to profit from price differences
-(arbitrage) and to buy VHP. The bot may trade before or after you, may move prices, and profits from those trades belong to the operator;</li>
+(arbitrage), including in launched pairs and in pools of tokens made by others, and to buy VHP. The bot reacts to prices on the blockchain, so it often
+trades right after other people's trades, including yours, and may move prices. Its profits belong to the operator. Nobody else can put money into the bot or
+share in its results, and the Bot page only reports what it did;</li>
 <li>may hold, buy, or sell tokens shown on the Site, including KOIN, VHP, UP, and others, and may change those positions at any time without notice.</li>
 </ul>
 <p>The operator does not see your transactions before they are public on the network, does not reorder them, and gives no one special access to the pools.</p>
@@ -206,6 +232,11 @@ them), keeps fees received in UP or VHP, and converts fees received in any other
 <li><b>Smart contract risk.</b> Bugs, exploits, upgrades, or unexpected behaviour in any contract, including tokens and bridges.</li>
 <li><b>Bridged tokens.</b> Tokens such as vETH, vUSDT and vUSDC represent assets held by a bridge. They can trade far from the outside asset's price,
 and may lose value or become unredeemable if the bridge fails.</li>
+<li><b>Hacks of tokens and bridges.</b> If a token or bridge is hacked, the attacker can sell large amounts into pools, including A Few Pools pools,
+and liquidity providers can be left holding the worthless side.</li>
+<li><b>Other users.</b> On the Escrow swap, Cross-chain swap and offer board the other person may act late, not at all, or in bad faith, and listings and
+messages are written by users, not by us.</li>
+<li><b>Wallet software.</b> Kondor, MetaMask, Pocket Signer, KOIN Vault, WalletConnect and other wallets are made by third parties and can fail or be compromised.</li>
 <li><b>Market risk.</b> Thin liquidity, price impact, other traders and bots acting before or after you, and sudden price moves.</li>
 <li><b>Network risk.</b> Outages, congestion, forks, rule changes, node errors, and mana limits on Koinos.</li>
 <li><b>Software and data risk.</b> The Site, its data sources, your browser, wallet, or device may be wrong, slow, unavailable, or compromised.</li>
@@ -216,6 +247,9 @@ and may lose value or become unredeemable if the bridge fails.</li>
 <p>You will not use the Site to break any law or anyone's rights; to launder money, fund terrorism, or evade sanctions; to attack, overload, probe,
 or interfere with the Site or its data sources; to introduce malicious code; to impersonate us or build look-alike sites; or to mislead other users.
 You will not present the Site, its data, or its name as your own service.</p>
+<p><b>Your listings and messages.</b> Anything you write on the offer board, in a Basket name, or in any other text you put on the blockchain is your own
+content and your responsibility. It is public and permanent and cannot be deleted by anyone. Do not post personal information (yours or anyone else's), and do not
+post anything unlawful, deceptive, or infringing. We do not review it, are not responsible for it, and may choose not to show any of it on the Site.</p>
 
 <h2 id="s10">10. No warranty</h2>
 <p class="caps">THE SITE, ITS SOFTWARE, DATA AND CONTENT, AND THE SMART CONTRACTS ARE PROVIDED "AS IS" AND "AS AVAILABLE", WITH ALL FAULTS AND WITHOUT
@@ -255,14 +289,32 @@ If this class waiver is found unenforceable for a claim, that claim (and only th
 <p><b>Time limit.</b> Any claim must be started within one year after it arose, or it is permanently barred, where the law allows.</p>
 
 <h2 id="s15">15. Privacy</h2>
+<p><b>The short version: we do not collect personal data about you.</b> There is nothing about you on a server of ours to leak, sell, or hand over.</p>
 <ul>
-<li>The Site has no accounts, no sign-up, no server of its own that stores your data, no advertising, and no analytics or tracking cookies.</li>
-<li>Your browser stores a few settings on your own device (for example your connected address, your activity list, and when you agreed to these Terms). You can clear them at any time.</li>
+<li><b>What we do not collect.</b> The Site has no accounts, no sign-up, no email or phone sign-up, no identity checks, no server of its own that stores your data,
+no advertising, no analytics or tracking cookies, and no tracking scripts. We do not ask for your name, email, keys, or seed phrase, and you should never give them to anyone claiming to be us.</li>
+<li><b>Hosting.</b> The Site's pages and data files are plain files served by Cloudflare. Like any web host, Cloudflare processes your IP address, browser
+details, and the pages you request in order to deliver them and to protect the Site from attacks, under its own privacy policy. We do not use that information to
+identify or follow visitors.</li>
+<li><b>Stored only on your own device.</b> Your browser keeps a few things in its own storage so the Site works between visits, for example: which wallet type and addresses
+you connected, your language and display settings, a list of transactions you sent from this browser, when you agreed to these Terms, tokens you added yourself,
+cached prices and pool lists, notes about Cross-chain offers you made or answered (never the swap secret), the phone-wallet connection data kept by WalletConnect,
+and, while connected to KOIN Vault, its session id and session secret (kept only for that browser tab and cleared when you disconnect or close it). The installable app also keeps copies of the Site's files for offline use. None of this is sent to us. You can delete it at any time by clearing this
+site's data in your browser.</li>
 <li>To show data, your browser contacts third parties directly, including Cloudflare (which hosts the Site and its data files at afewpools.com and data.afewpools.com), GitHub (on pages that read the code repository), Koinos nodes (such as api.koinos.io and api.koinosblocks.com),
-the KoinDX data service, CoinGecko and GeckoTerminal (price data), and public nodes of other blockchains on the pages that use them: PublicNode (publicnode.com, for Ethereum and BNB Chain), Base (base.org),
+the KoinDX data service, GeckoTerminal (price data), and public nodes of other blockchains on the pages that use them: PublicNode (publicnode.com, for Ethereum, Base, BNB Chain and other chains), Base (base.org), BNB Chain (bnbchain.org), LlamaRPC (llamarpc.com, for Ethereum),
 and on the Cross-chain swap page also Arbitrum (arbitrum.io), Optimism (optimism.io), Polygon (polygon-rpc.com, polygon.technology) and Avalanche (avax.network, avax-test.network). When you choose to connect a wallet that way, your browser also contacts
-WalletConnect (phone wallets), KOIN Vault (koinvault.app) or Pocket Signer (pocket-signer.pages.dev, which opens in its own tab; the Site and Pocket Signer pass the transaction to sign and its answer between the two tabs). They can see your IP address and the requests your browser makes, under their own privacy policies.</li>
-<li>Blockchain transactions are public and permanent. Your address, balances, and history are visible to everyone and cannot be deleted by us.</li>
+WalletConnect (phone wallets), KOIN Vault (koinvault.app) or Pocket Signer (pocket-signer.pages.dev, which opens in its own tab; the Site and Pocket Signer pass the transaction to sign and its answer between the two tabs). Token pictures in the swap box load from the web addresses listed for each token in the KoinDX token list. All of these can see your IP address and the requests your browser makes, under their own privacy policies.</li>
+<li><b>Public blockchain data.</b> Blockchain transactions are public and permanent. Your address, balances, and history are visible to everyone and cannot
+be deleted by us. The Site and its data files show public blockchain data, such as pool activity, token holder lists, and the operator's bot trades,
+read from the blockchain like any block explorer does. Offer board listings and messages, Basket names, and votes are written on the blockchain too (section 9).</li>
+<li><b>Operator alerts.</b> The operator's own alert service only emails the operator about the operator's bot and contracts. It receives no data about visitors.</li>
+<li><b>If you contact us.</b> Contact goes through GitHub (section 18), so your GitHub name and anything you write are handled by GitHub and, for public issues,
+visible to everyone. Do not include private information.</li>
+<li><b>Children.</b> The Site is not for anyone under 18.</li>
+<li><b>Your choices and rights.</b> Because we hold no personal data about you, there is nothing for us to show, correct, export, or delete, and we do not
+sell or share personal data. If you have a question about privacy, use the contact route in section 18. If we ever start collecting personal data, we will say so
+here first, in a new version of these Terms.</li>
 </ul>
 
 <h2 id="s16">16. Intellectual property</h2>
@@ -280,9 +332,11 @@ or your ability to reach them by other means.</p>
 <li>These Terms are the whole agreement between you and us about the Site and replace any earlier ones.</li>
 <li>If any part is found unenforceable, it is limited or removed only as far as needed and the rest stays in effect.</li>
 <li>Our failure to enforce a right is not a waiver of it. You may not transfer your rights under these Terms; we may transfer ours.</li>
-<li>Sections 6, 7, 8, and 10 through 18 survive after you stop using the Site.</li>
+<li>Sections 6 through 6D, 7, 7A, 8, the "Your listings and messages" part of section 9, and sections 10 through 18 survive after you stop using the Site.</li>
 <li>Nothing outside our reasonable control (including network failures, forks, attacks, or changes in law) makes us liable for delay or failure.</li>
-<li><b>Contact:</b> open an issue on the Site's public GitHub repository. Do not post keys, seed phrases, or private information there.</li>
+<li><b>Contact:</b> open an issue on the Site's public GitHub repository (github.com/bawcejawn/A-Few-Pools). Report a security problem privately through that
+repository's "Report a vulnerability" form (see afewpools.com/.well-known/security.txt). Do not post keys, seed phrases, or private information there.
+A Few Pools will never ask for your keys or seed phrase, or ask you to send tokens to "fix" anything; anyone who does is not us.</li>
 </ul>
 <p class="meta">These Terms were prepared to describe the Site plainly and are not a substitute for advice from a lawyer licensed where you live.</p>
 </div>
