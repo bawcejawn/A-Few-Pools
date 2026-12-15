@@ -1,4 +1,4 @@
-// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit f7ec548f461f8194d398a3f3feaba28d9e913ef9 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
+// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit c716484852df033bfa7f5f5a9cf29406e25fe91a (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
 // Better Mana limits for koilib transactions.
 //
 // The problem (measured on the local test chain, koinos chain v1.5.2 and mempool v1.5.0):
@@ -108,6 +108,14 @@ function forgetSignatures(transaction, signed) {
 // Said when the person backs out after the free test run (audit AB-006): the dry run hands the node a signed copy
 // with the same turn number (nonce), which the node could still send.
 export const TEST_COPY_NOTE = 'This page sent nothing. The free test run did give the node a signed test copy, which it could still send. To cancel that copy for sure, send any small transaction from the same account.';
+
+// The ways a wallet says "no" (audit AB-006): Kondor's "rejected/denied/cancelled by user", and Pocket Signer's
+// "You pressed Cancel in Pocket Signer", "Cancelled. Nothing was signed." (its tab bar) or "Pocket Signer was
+// disconnected". A "no" after the free test run must carry TEST_COPY_NOTE, whichever wallet said it.
+export const WALLET_SAID_NO = /\b(reject(ed)?|denied|declined|cancell?ed by (the )?user|user (closed|cancell?ed))\b|You pressed Cancel|^Cancell?ed\.|Pocket Signer was (disconnected|closed)/i;
+
+/** "You said no in Kondor." / "You said no in Pocket Signer." for a wallet's no. */
+export const saidNoIn = (error) => `You said no in ${/Pocket Signer|^Cancell?ed\./i.test(String(error?.message ?? error)) ? 'Pocket Signer' : 'Kondor'}.`;
 
 // After the dry run, a "no" from the wallet for the real signature carries afterTestRun, so pages can say the
 // truth above instead of "nothing was sent".

@@ -213,7 +213,15 @@
       "Read(~/AppData/**/glab-cli/**)",
       "Edit(~/AppData/**/glab-cli/**)",
       "Read(~/.git-credentials)",
-      "Edit(~/.git-credentials)"
+      "Edit(~/.git-credentials)",
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Edit(.env)",
+      "Edit(.env.*)",
+      "Edit(./.env)",
+      "Edit(./.env.*)",
+      "Read(*.pem)",
+      "Edit(*.pem)"
     ],
     "ask": [
       "Edit(./bot/**)",
@@ -268,6 +276,19 @@
       "Edit(./tests/site/lesson-sig.test.js)",
       "Edit(./scripts/pr-check.mjs)",
       "Edit(./tests/site/no-host-ci.test.js)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/protect-files.mjs\""
+          }
+        ]
+      }
     ]
   }
 }

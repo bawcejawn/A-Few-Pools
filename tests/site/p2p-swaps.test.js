@@ -443,7 +443,7 @@ test('escrow on mainnet: only the pinned live escrow, even when pools-config nam
   assert.match(page, /\$\('escrow'\)\.readOnly = true;/);
   // a test pick on a node that is really mainnet (?rpc=https://api.koinos.io&escrow=<copy>): refused too
   const onMain = { getChainId: async () => e.MAINNET_CHAIN_ID };
-  assert.match((await e.readEscrow({ nodeUrl: 'https://api.koinos.io', provider: onMain, address: BOB, network: 'test' })).reason, /This node is Koinos mainnet\. On Koinos mainnet only the A Few Pools escrow/);
+  assert.match((await e.readEscrow({ nodeUrl: 'https://api.koinos.io', provider: onMain, address: BOB, network: 'test' })).reason, /This node is Koinos mainnet, but a test network was picked\./);
 });
 
 test('board: only the maker\'s own listing counts for an escrow deal; a reply offer must match the listing', () => {
@@ -468,15 +468,16 @@ test('no mainnet fees before the Terms of Use name them', () => {
 
 test('kt/ cross-chain code matches the contracts the Koinos Tools page uploads today (AB-115 builds, kt/SOURCE)', () => {
   const evm = read('kt/tools/cross-chain-swap/src/evm.js');
-  assert.match(evm, /'826b3c6051225694046f770e33fae6fd4b03d5d0fc1ab5ca7a9114d2171fad7d': 'koinos-tools-htlc\/3'/, 'the EVM swap contract fingerprint Koinos Tools deploys now (AB-115: refundTo, PaidShort)');
+  assert.match(evm, /'5c01cd3fbf6645296c53c90d707a186708a7a385c70e05191dfe67fafa2f1fd3': 'koinos-tools-htlc\/4'/, 'the EVM swap contract fingerprint Koinos Tools deploys now (AB-149 one lock per hashlock, AB-152 PaidShort)');
+  assert.doesNotMatch(evm, /826b3c6051225694|c8bfa90574b673ff/, 'the 9 Dec builds are no longer accepted (never deployed)');
   assert.doesNotMatch(evm, /627e951e1e29ba0d|c3388ebc8482d4d1/, 'the builds before AB-115 are no longer accepted (never deployed)');
   assert.doesNotMatch(evm, /b8c3f4890bc62641|adaa370fd2464cfc/, 'the builds without the lock-number bound are no longer accepted (never deployed)');
-  assert.match(read('kt/tools/cross-chain-swap/src/koinos.js'), /'4d0cd46105e7417d39886ea735d4d84e7cf0eb5deea18b962987836bc2864dc9': TEMPLATE,/, 'Koinos lock contract version 2 (AB-113 busy lock, AB-115 refund_to)');
-  assert.doesNotMatch(read('kt/tools/cross-chain-swap/src/koinos.js'), /5fe30faa1173f8a8/, 'the build before the 9 Dec fixes is no longer accepted (never deployed)');
+  assert.match(read('kt/tools/cross-chain-swap/src/koinos.js'), /'7dbb7614a677e1cfc0512f2e876a3d5f4fbf0bbd8f93358e2cedd8ae415a2ee9': TEMPLATE,/, 'Koinos lock contract (AB-113 busy lock, AB-115 refund_to, 11 Dec audit fixes)');
+  assert.doesNotMatch(read('kt/tools/cross-chain-swap/src/koinos.js'), /5fe30faa1173f8a8|4d0cd46105e7417d/, 'the build before the 9 Dec fixes is no longer accepted (never deployed)');
   assert.doesNotMatch(evm, /90e1c0ab52c00e47/, 'the old EVM build is no longer accepted');
   assert.match(evm, /export const PAY_CHECK_GAS = PAY_GAS \/ 2n \+ 21_000n;/);
   const k = read('kt/tools/cross-chain-swap/src/koinos.js');
-  assert.match(k, /assertListedLockToken\(chain, l\);(?:\s*if \(action === 'refund_to'\) \{[^}]*\})?\s*await check\(l/, 'the token is checked before anything else (refund_to only adds its own checks)');
+  assert.match(k, /assertListedLockToken\(chain, l\);(?:\s*if \(action === '(?:refund_to|claim_to)'\) \{[^}]*\})*\s*await check\(l/, 'the token is checked before anything else (refund_to and claim_to only add their own checks)');
   assert.match(read('kt/tools/cross-chain-swap/src/claim.js'), /gas: PAY_CHECK_GAS/);
 });
 
@@ -546,7 +547,7 @@ test('cross-chain, the other chain: 0.15% to that chain\'s fee wallet, at most $
 
 test('kt/ fee-contract support: lock carries the fee, 1.3M claim gas, both Locked events, fingerprint matches Koinos Tools', async () => {
   const e = await imp('kt/tools/cross-chain-swap/src/evm.js');
-  assert.strictEqual(e.RUNTIME_CODE['c8bfa90574b673ffd1414f61e46f321aa29f24b38c0a3b59763f376a7a1eab54'], 'afp-htlc-fee/2');
+  assert.strictEqual(e.RUNTIME_CODE['1697ec78a6573cdaa758ebeff3266c69414ed3083c2903cf4ca7a4674df43072'], 'afp-htlc-fee/3');
   const C = '0xdbF03B407c01E7cD3CBea99509d93f8DDDC8C6FB';
   const R = '0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359';
   const t = e.buildEvmLock(C, { receiver: R, token: e.NATIVE, amount: 10000n, hashlock: 'aa'.repeat(32), deadlineMs: 1_900_000_000_000, fee: 15n });
@@ -662,4 +663,35 @@ test('AB-076: escrow.html filters listed deals (maker + open) before it cuts to 
   assert.match(body, /if \(d\.maker === l\.lister && d\.state === 'open'\) deals\.push\(d\)/);
   assert.match(body, /const cut = checked < list\.length;/);
   assert.match(src, /const SHOW_LISTED = 30;/);
+});
+
+test('cross-chain page (c716484 sync): claims and takes use a second node (AB-148), one lock per offer (AB-149), every second node is allowed by the CSP', async () => {
+  const x = read('js/xchain-page.js');
+  const { SECOND_RPC } = await imp('kt/tools/cross-chain-swap/src/second-node.js');
+  // claims: Koinos passes secondNodeUrl + secondProvider, EVM passes secondUrl; the fee stays in the Koinos claim
+  assert.match(x, /extraOperations: await feeOperation\(fee\),\s*\.\.\.\(second \? \{ secondNodeUrl: second, secondProvider: kProvider\(second\) \} : \{\}\),/);
+  assert.match(x, /from: evmWallet\(\), \.\.\.\(second \? \{ secondUrl: second \} : \{\}\) \}\);/);
+  assert.match(x, /const secondRpc = \(chain\) => SECOND_RPC\[chain\.key\] \?\? '';/);
+  // the take: second-node check of the maker's lock, then the own-lock search, both before anything is sent
+  const take = x.slice(x.indexOf('    take: async () => {'), x.indexOf("    'claim-want': async"));
+  const at = (t) => { const i = take.indexOf(t); assert.ok(i > 0, t); return i; };
+  assert.ok(at('confirmOnSecondNode(s.give') < at('takerProblems(s, fresh, giveNow)'));
+  assert.ok(at('findMyLock(s.want') < at('await lockOn('));
+  assert.ok(at('lockSentNote(offer.hashlock, s.want)') < at('await lockOn('));
+  assert.match(take, /\(hash\) => noteLockSent\(offer\.hashlock, hash\)\);/);
+  // the note is written for the lock transaction only, never for the approval
+  assert.match(x, /tx: buildEvmApprove\(token, contract, amount\), onStep \}\);/);
+  assert.match(x, /deadlineMs: deadline, fee \}\), onStep: \(x, info\) => \{ if \(x === 'wait'\) onLockSent\(info\?\.hash\); onStep\(x\); \} \}\);/);
+  assert.match(x, /const SENT_PREFIX = 'afp:cross-chain-swap:taker-sent:';/, 'our own storage name, no secret in it');
+  assert.match(x, /takerLock: takerLockFound, takerLockSent, role,/, 'a reopened offer shows the taker\'s own lock');
+  assert.doesNotMatch(x, /afp-htlc-fee\/2/);
+  const csp = read('cross-chain.html').match(/connect-src ([^;"]+)/)[1].split(/\s+/);
+  for (const u of Object.values(SECOND_RPC)) assert.ok(csp.includes(u), `${u} in connect-src`);
+  // the library refuses a mainnet claim with no second node, before any wallet is asked
+  const { claimSwap } = await imp('kt/tools/cross-chain-swap/src/claim.js');
+  const { CHAINS } = await imp('kt/tools/cross-chain-swap/src/chains.js');
+  const asked = [];
+  const wallet = { request: async ({ method }) => { asked.push(method); throw new Error('the wallet must not be asked'); } };
+  await assert.rejects(claimSwap({ chain: CHAINS['evm-8453'], contract: '0xdbF03B407c01E7cD3CBea99509d93f8DDDC8C6FB', id: 1n, secret: 'aa'.repeat(32), url: 'https://mainnet.base.org', wallet, from: '0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359', onStep: () => {} }), /second node/i);
+  assert.deepStrictEqual(asked, []);
 });

@@ -200,7 +200,7 @@
   }
 
   // ---- any token by address (not in A Few Pools): read live from the chain in this browser ----
-  // Koinos has no "list every holder" call, so this does what the GitHub job does for pool tokens, right here: read the
+  // Koinos has no "list every holder" call, so this does what the data job (scripts/token-holders.mjs) does for pool tokens, right here: read the
   // token's own history newest first (a batch at a time), note every account its events touched, then read each
   // account's balance. Only reads: nothing is signed or sent, and nothing is saved.
   const L = window.AFPHoldersLive;

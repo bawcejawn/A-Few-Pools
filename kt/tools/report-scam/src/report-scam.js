@@ -1,4 +1,4 @@
-// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit f7ec548f461f8194d398a3f3feaba28d9e913ef9 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
+// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit c716484852df033bfa7f5f5a9cf29406e25fe91a (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
 // Report a scam (item 71): turns checked GitHub reports into an open file, site/report-scam/reports.json
 // (standard koinos-scam-reports/1), that the wallet scanner and the address check use to warn everyone.
 //
@@ -10,7 +10,7 @@
 export const STANDARD = 'koinos-scam-reports/1';
 export const CONFIRMED = 'scam-confirmed';
 export const REJECTED = 'scam-rejected';
-export const REPO = 'bawcejawn-group/koinos-tools'; // on GitLab since 2026-12-10
+export const REPO = 'bawcejawn/Koinos-Tools'; // back on GitHub since 2026-12-12 (GitLab keeps a backup copy)
 export const KINDS = Object.freeze({ 'A token': 'token', 'A contract': 'contract', 'A wallet address': 'wallet', 'A website': 'site' });
 export const REASONS = Object.freeze({
   'Fake copy of a real token or app': 'fake-copy',
@@ -54,16 +54,43 @@ export function cleanTarget(kind, text) {
   return ADDRESS.test(raw) ? raw : null;
 }
 
-/** One issue (GitHub REST shape) -> a report, or null when it is not a confirmed, readable report. */
+/**
+ * One issue -> a report, or null when it is not a confirmed, readable report. Reads both shapes: GitLab's issues API
+ * ({ iid, description, labels: ['name'] }: where the page's "Report" link files them since the move, audit AB-143)
+ * and the old GitHub one ({ number, body, labels: [{ name }] }).
+ */
 export function reportOf(issue) {
   const labels = (issue?.labels ?? []).map((l) => (typeof l === 'string' ? l : l?.name));
   if (!labels.includes(CONFIRMED) || labels.includes(REJECTED) || issue?.pull_request) return null;
-  const f = formFields(issue.body);
+  const number = issue.iid ?? issue.number;
+  const f = formFields(issue.description ?? issue.body);
   const kind = KINDS[f['What is it?']];
   const reason = REASONS[f['What kind of scam?']];
   const target = kind ? cleanTarget(kind, f['Address or link']) : null;
-  if (!kind || !reason || !target || !Number.isInteger(issue.number)) return null;
-  return { kind, target, reason, issue: issue.number, reported: String(issue.created_at ?? '').slice(0, 10) || null };
+  if (!kind || !reason || !target || !Number.isInteger(number) || number < 1) return null;
+  return { kind, target, reason, issue: number, reported: String(issue.created_at ?? '').slice(0, 10) || null };
+}
+
+/**
+ * Every issue labelled scam-confirmed, read from GitHub's public issues API (read only, no token: 60 reads an hour is
+ * plenty for one run). At most `pages` pages of 100. Only this repo's own issues: no node, no other site. Pull
+ * requests (which the API lists as issues too) are skipped by reportOf.
+ */
+export async function fetchGithubIssues({ fetchFn = globalThis.fetch, pages = 10, timeoutMs = 20_000 } = {}) {
+  const all = [];
+  for (let page = 1; page <= pages; page += 1) {
+    const url = `https://api.github.com/repos/${REPO}/issues?labels=${CONFIRMED}&state=all&per_page=100&page=${page}`;
+    const r = await fetchFn(url, {
+      headers: { accept: 'application/vnd.github+json', 'user-agent': 'koinos-tools-scam-reports' },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!r.ok) throw new Error(`GitHub answered ${r.status} for the scam reports`);
+    const list = await r.json();
+    if (!Array.isArray(list)) throw new Error('GitHub did not send a list of issues');
+    all.push(...list);
+    if (list.length < 100) break;
+  }
+  return all;
 }
 
 /** All issues -> the open file. The oldest report of a target wins; sorted by target. */
@@ -78,7 +105,7 @@ export function buildReports(issues, { updated = null } = {}) {
     name: 'Koinos Tools scam reports',
     network: 'mainnet',
     updated,
-    about: `Scam tokens, contracts, wallets and websites reported at https://gitlab.com/${REPO}/-/issues and checked by hand. Only confirmed reports are listed.`,
+    about: `Scam tokens, contracts, wallets and websites reported at https://github.com/${REPO}/issues and checked by hand. Only confirmed reports are listed.`,
     reports: [...byTarget.values()].sort((a, b) => a.target.localeCompare(b.target)),
   };
 }
@@ -109,21 +136,19 @@ export function reportLine(r) {
 }
 
 /**
- * A link that opens a new GitLab issue with the report filled in. The body uses the same "### Heading" sections as the
- * old GitHub form (and .gitlab/issue_templates/scam-report.md), so the same reader turns it into a report.
+ * A link that opens the repo's GitHub issue form (.github/ISSUE_TEMPLATE/scam-report.yml) with the report filled in:
+ * the form's fields are filled by their ids (kind, target, reason), and its "### Heading" body is what reportOf reads.
  */
 export function reportUrl({ kind, target, reason }) {
-  const u = new URL(`https://gitlab.com/${REPO}/-/issues/new`);
-  const kindLabel = Object.keys(KINDS).find((k) => KINDS[k] === kind) ?? '';
-  const reasonLabel = Object.keys(REASONS).find((k) => REASONS[k] === reason) ?? '';
+  const u = new URL(`https://github.com/${REPO}/issues/new`);
+  const kindLabel = Object.keys(KINDS).find((k) => KINDS[k] === kind);
+  const reasonLabel = Object.keys(REASONS).find((k) => REASONS[k] === reason);
   const t = String(target ?? '').replace(/[\r\n]+/g, ' ').slice(0, 300);
-  u.searchParams.set('issue[title]', `Scam report: ${t.slice(0, 80)}`);
-  u.searchParams.set('issue[description]', [
-    '### What is it?', kindLabel || '_No response_',
-    '### Address or link', t || '_No response_',
-    '### What kind of scam?', reasonLabel || '_No response_',
-    '### What happened?', '_Tell us what happened, with links. Never share a private key or seed words._',
-  ].join('\n\n'));
+  u.searchParams.set('template', 'scam-report.yml');
+  u.searchParams.set('title', `Scam report: ${t.slice(0, 80)}`);
+  if (kindLabel) u.searchParams.set('kind', kindLabel);
+  if (t) u.searchParams.set('target', t);
+  if (reasonLabel) u.searchParams.set('reason', reasonLabel);
   return u.href;
 }
 

@@ -63,8 +63,8 @@ export const DEPLOYMENTS = Object.freeze(Object.fromEntries(Object.entries(AFP.d
   ],
   'tools/cross-chain-swap/src/claim.js': [
     {
-      find: 'provider, nodeUrl, signer, koinos }) {',
-      put: `provider, nodeUrl, signer, koinos, extraOperations = [] }) { // ${MARK}: its fee`,
+      find: 'provider, nodeUrl, signer, koinos, secondUrl, secondProvider, secondNodeUrl }) {',
+      put: `provider, nodeUrl, signer, koinos, secondUrl, secondProvider, secondNodeUrl, extraOperations = [] }) { // ${MARK}: its fee`,
     },
     {
       find: "htlc: contract, action: 'claim', id, secret, chain, onStep,\n",
@@ -153,11 +153,11 @@ export async function readNewMainnetEscrow(nodeUrl, provider, escrow, { readStat
 `,
     },
     {
-      find: 'onStep = () => {}, secondProvider = null }) {',
-      put: `onStep = () => {}, extraOperations = [], secondProvider = null }) { // ${MARK}: its fee`,
+      find: "onStep = () => {}, secondProvider = null, secondNodeUrl = '', shown = null }) {",
+      put: `onStep = () => {}, extraOperations = [], secondProvider = null, secondNodeUrl = '', shown = null }) { // ${MARK}: its fee`,
     },
     {
-      find: "await confirmOnSecondNode({ provider: secondProvider, network, escrow, deal });\n",
+      find: "      if (checkTokens) await confirmTokensOnSecondNode({ provider: secondProvider, nodeUrl: secondNodeUrl, tokens: [deal.giveToken, deal.getToken], metas: { [deal.getToken]: meta }, shown: shown ?? {} });\n",
       keep: true,
       put: `      // ${MARK}: its fee (a token transfer the taker signs) goes in the same transaction, after the take
       operations = operations.concat(clone(extraOperations));
