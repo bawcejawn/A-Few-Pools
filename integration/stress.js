@@ -139,10 +139,13 @@ async function main() {
     propose_owner: [P(stranger).propose_owner, { owner: stranger.address }],
     accept_owner: [P(stranger).accept_owner, {}],
     initialize: [P(stranger).initialize, { owner: stranger.address }],
+    set_token_paused: [P(stranger).set_token_paused, { token: A, value: true }],
+    set_guardian: [P(stranger).set_guardian, { value: stranger.address }],
+    set_limits: [P(stranger).set_limits, { outflow_bps: 2500, price_bps: 1500, window_s: 3600 }],
   };
   for (const [a, b, fee] of PAIRS) await send(owner, [[P(owner).create_pool, { token_a: a, token_b: b, fee_bps: fee }]]);
   const snapOwnerState = async () => ({ pool: await snapPool(A, B)(), owner: (await R.get_owner()).result, pending: (await R.get_pending_owner()).result, fees: (await R.get_fee_settings()).result, paused: (await R.get_paused()).result, upgrade: (await R.get_upgrade()).result, delay: (await R.get_upgrade_delay()).result });
-  const NOT_OWNER = /not authorized|already initialized|no owner change is proposed/;
+  const NOT_OWNER = /not authorized|already initialized|no owner change is proposed|only the owner or the guardian can pause/;
   for (const [name, op] of Object.entries(strangerCalls)) await refused(`stranger calls ${name}`, () => send(stranger, [op]), snapOwnerState, NOT_OWNER);
   check('owner unchanged after the stranger calls', (await R.get_owner()).result?.value === owner.address);
   check('not paused, no upgrade, no delay after the stranger calls', !(await R.get_paused()).result?.value && !(await R.get_upgrade_delay()).result?.value && !Number((await R.get_upgrade()).result?.announced_at || 0));
@@ -256,7 +259,7 @@ async function main() {
   check('handover switched the old fee collector off', !fsAfter.collector && !fsAfter.fee_to, fsAfter);
   check('handover cancelled the announced upgrade', !Number((await R.get_upgrade()).result?.announced_at || 0));
   check('no pending owner after accept', !(await R.get_pending_owner()).result?.value);
-  await refused('old owner can no longer pause', () => send(owner, [[P(owner).set_paused, { value: true }]]), snapOwnerState, /not authorized/);
+  await refused('old owner can no longer pause', () => send(owner, [[P(owner).set_paused, { value: true }]]), snapOwnerState, /not authorized|only the owner or the guardian can pause/);
   await refused('old owner can no longer claim fees', () => send(owner, [[P(owner).claim_owner_fees, { token_a: A, token_b: B, to: owner.address }]]), snapOwnerState, /not authorized/);
   await refused('accept a second time', () => send(heir, [[P(heir).accept_owner, {}]]));
   // and back again, so the random run below has the usual owner
@@ -397,8 +400,8 @@ async function main() {
   await refused('delay switched on twice', () => send(owner, [[P(owner).enable_upgrade_delay, {}]]));
   await send(owner, [[P(owner).announce_upgrade, {}]]);
   const u2 = (await R.get_upgrade()).result || {};
-  check('delay on: window opens 48 h after the announcement and lasts 7 days', BigInt(u2.allowed_from) - BigInt(u2.announced_at) === 172800000n && BigInt(u2.allowed_until) - BigInt(u2.allowed_from) === 604800000n, u2);
-  await refused('upload during the 48 h wait, even with the contract key', () => up(true), null, /authori/i);
+  check('delay on: window opens 24 h after the announcement and lasts 7 days', BigInt(u2.allowed_from) - BigInt(u2.announced_at) === 86400000n && BigInt(u2.allowed_until) - BigInt(u2.allowed_from) === 604800000n, u2);
+  await refused('upload during the 24 h wait, even with the contract key', () => up(true), null, /authori/i);
 
   console.log(`STRESS TEST: ${passes} passed, ${failures} failed`);
   console.log(failures ? 'STRESS TEST: FAILED' : 'STRESS TEST: PASS');

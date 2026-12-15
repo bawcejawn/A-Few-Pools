@@ -13,7 +13,7 @@
 //   node testnet.js announce      owner announces an upgrade (delay off: uploads open at once, for 24 hours)
 //   node testnet.js reupload      inside the open window: the owner pays, the contract key signs, v2 is uploaded again; proves future upgrades still work
 //   node testnet.js cancel        owner cancels the announcement (always do this after an upload)
-//   node testnet.js delay-on      TESTNET rehearsal of the one-way switch: turns the 48-hour delay on for good,
+//   node testnet.js delay-on      TESTNET rehearsal of the one-way switch: turns the 24-hour delay on for good,
 //                                 then proves an upload right after an announcement is refused
 //
 // Node: set HARBINGER_RPC to use a specific Harbinger node (for example the one in Kondor's settings).
@@ -342,7 +342,7 @@ const steps = {
     x = await bal(B, K.contract.address);
     await refused('a transfer of pool tokens signed with the contract key is REFUSED (AB-005 fixed)', () => send(K.contract, [[tok(B, K.contract).functions.transfer, { from: K.contract.address, to: K.trader.address, value: '1' }]]));
     check('pool tokens unchanged after that', (await bal(B, K.contract.address)) === x);
-    check('the 48-hour upgrade delay starts OFF', !((await pv(K.owner).functions.get_upgrade_delay()).result || {}).value);
+    check('the 24-hour upgrade delay starts OFF', !((await pv(K.owner).functions.get_upgrade_delay()).result || {}).value);
     await refused('an upload with no announcement is REFUSED, even signed by the contract key', async () => { await deploy(K.contract, V2_WASM, V2_ABI, { call: true, upload: true, expectRefusal: true, payer: K.owner }, 'upload'); });
     const feesNow = async () => { const r = (await pv(K.owner).functions.get_pool({ token_a: A, token_b: B })).result; return `${r.fee_bps || 0}/${r.owner_share_bps || 0}`; };
     const setFees = (s, fee_bps, owner_share_bps) => send(s, [[pv(s).functions.set_pool_fees, { token_a: A, token_b: B, fee_bps, owner_share_bps }]]);
@@ -381,13 +381,13 @@ const steps = {
   async announce() {
     await connect(); const K = keys();
     const on = !!((await P(V2_ABI, K.owner).functions.get_upgrade_delay()).result || {}).value;
-    await confirm(on ? 'The owner announces an upgrade. Uploads become possible after 48 hours, for 7 days.'
+    await confirm(on ? 'The owner announces an upgrade. Uploads become possible after 24 hours, for 7 days.'
       : 'The owner announces an upgrade. The delay is off, so the contract key may upload at once, within 24 hours.');
     await send(K.owner, [[P(V2_ABI, K.owner).functions.announce_upgrade, {}]], 'announce_upgrade');
     const u = (await P(V2_ABI, K.owner).functions.get_upgrade()).result || {};
     const when = t => new Date(Number(t)).toLocaleString();
     if (on) {
-      check('the 48-hour delay is recorded', BigInt(u.allowed_from || 0) - BigInt(u.announced_at || 0) === 48n * 3600000n);
+      check('the 24-hour delay is recorded', BigInt(u.allowed_from || 0) - BigInt(u.announced_at || 0) === 24n * 3600000n);
       await refused('an upload right after the announcement is REFUSED (delay on)', async () => { await deploy(K.contract, V2_WASM, V2_ABI, { call: true, upload: true, expectRefusal: true, payer: K.owner }, 'upload'); });
     } else {
       check('no waiting while the delay is off; the window is 24 hours', u.allowed_from === u.announced_at && BigInt(u.allowed_until || 0) - BigInt(u.announced_at || 0) === 24n * 3600000n);
@@ -425,15 +425,15 @@ const steps = {
     const on = async () => !!((await pv(K.owner).functions.get_upgrade_delay()).result || {}).value;
     if (!(await on())) {
       await refused('a stranger (the trader) cannot switch the delay on', () => send(K.trader, [[pv(K.trader).functions.enable_upgrade_delay, {}]]));
-      await confirm('TESTNET ONLY: the owner switches the 48-hour upgrade delay ON for this test contract. It can never be switched off again.\n(On mainnet you will do this later, only when you decide the pool code is finished.)');
+      await confirm('TESTNET ONLY: the owner switches the 24-hour upgrade delay ON for this test contract. It can never be switched off again.\n(On mainnet you will do this later, only when you decide the pool code is finished.)');
       await send(K.owner, [[pv(K.owner).functions.enable_upgrade_delay, {}]], 'enable_upgrade_delay');
     }
-    check('the 48-hour delay is on', await on());
+    check('the 24-hour delay is on', await on());
     await refused('switching it on a second time is REFUSED (one way)', () => send(K.owner, [[pv(K.owner).functions.enable_upgrade_delay, {}]]));
     check('it is still on', await on());
     await send(K.owner, [[pv(K.owner).functions.announce_upgrade, {}]], 'announce_upgrade');
     const u = (await pv(K.owner).functions.get_upgrade()).result || {};
-    check('the announcement now records the 48-hour wait', BigInt(u.allowed_from || 0) - BigInt(u.announced_at || 0) === 48n * 3600000n);
+    check('the announcement now records the 24-hour wait', BigInt(u.allowed_from || 0) - BigInt(u.announced_at || 0) === 24n * 3600000n);
     await refused('an upload right after the announcement is now REFUSED', async () => { await deploy(K.contract, V2_WASM, V2_ABI, { call: true, upload: true, expectRefusal: true, payer: K.owner }, 'upload'); });
     await send(K.owner, [[pv(K.owner).functions.cancel_upgrade, {}]], 'cancel_upgrade');
     const { a: A, b: B } = state().pool;
