@@ -1171,12 +1171,13 @@ class Bot {
     const book = this.gapBook(), c = this.cfg.loops;
     const closed = book.update(h.height, seen);
     const logMin = Number(c.gapLogKoin ?? 1), alertMin = Number(c.gapAlertKoin ?? 10);
-    const lost = closed.filter(g => g.lost && g.value >= logMin).sort((a, b) => b.value - a.value);
+    // one per other bot's transaction (its biggest gap): one trade closes many overlapping loops, one chance in all
+    const lost = closed.filter(g => g.lost && g.txBest && g.value >= logMin).sort((a, b) => b.value - a.value);
     if (lost.length) {
       const total = lost.reduce((t, g) => t + g.value, 0), top = lost[0];
       const who = p => (book.watch.has(p) ? `the other loop bot (${p.slice(0, 6)}…)` : p.slice(0, 6) + '…');
       const by = [...new Set(lost.map(g => g.closer.payer))].map(who).join(', ');
-      this.log(`GAP LOST: ${lost.length} loop${lost.length > 1 ? 's' : ''} worth +${amt(total)} KOIN in all taken by ${by}; biggest ${top.path.map(symOf).join('>')} +${amt(top.value)} KOIN, ${top.blocks} block${top.blocks === 1 ? '' : 's'} after it opened. Why not ours: ${GapBook.whyLost(top)}`);
+      this.log(`GAP LOST: ${lost.length} trade${lost.length > 1 ? 's' : ''} by ${by} took gaps worth about +${amt(total)} KOIN; biggest ${top.path.map(symOf).join('>')} +${amt(top.value)} KOIN, ${top.blocks} block${top.blocks === 1 ? '' : 's'} after it opened. Why not ours: ${GapBook.whyLost(top)}`);
       for (const g of lost) this.record({ kind: 'gap-lost', path: g.path, value: +g.value.toFixed(8), by: g.closer.payer, tx: g.closer.tx, blocks: g.blocks, why: g.sent || g.why || 'not-sent' });
       // the email says only that there is a note (levels and paths stay in the window: audit AB-081)
       if (this.live && top.value >= alertMin) this.notifier.send('alert', 'gap-lost', Bot.PUBLIC_NOTE_TITLE, Bot.publicNoteBody(), 2 * 3600e3, Bot.PUBLIC_NOTE_OPTS).catch(() => {});
@@ -1194,7 +1195,9 @@ class Bot {
   gapLine() {
     const s = this._gapBook && this._gapBook.stats;
     if (!s || !(s.ours + s.lost)) return '';
-    return ` | gaps since start: ours ${s.ours} (+${amt(s.oursKoin)} KOIN), lost to others ${s.lost} (+${amt(s.lostKoin)} KOIN)`;
+    // ours = loops the bot landed (their real profit is in the summary); lost = other bots' trades that took a gap
+    // we saw, each valued at the biggest loop it closed (an estimate: the KOIN value we priced it at)
+    return ` | since start: our loops ${s.ours}, gaps other bots took ${s.lost} (about +${amt(s.lostKoin)} KOIN)`;
   }
 
   // A loop the bot can only take part of (or none of) for lack of KOIN or mana: log it, and email when topping
