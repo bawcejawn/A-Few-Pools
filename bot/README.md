@@ -155,7 +155,7 @@ After you've looked at the first live trades, send the rest of the KOIN to the b
 | `vhp.richManaPct` | 70 | Mana, as % of the bot's KOIN balance, above which the bot counts as flush |
 | `vhp.richKoin` | 20000 | KOIN balance above which the bot counts as flush. A big flush buy uses mana, so the next opening may use `vhp.stopEdgePct` again: switching between the two is normal |
 | `vhp.slippagePct` | 0.5 | Price movement allowed before a buy cancels (never below burn) |
-| `loops.minProfitKoin` | 0.5 | Smallest loop worth running (in KOIN value) |
+| `loops.minProfitKoin` | 0.0005 | Smallest loop worth running (in KOIN value) |
 | `loops.keepProfitPct` | 50 | A loop cancels unless it keeps at least this share of the expected profit |
 | `loops.batchMax` | 8 | Every-block mode only (your own node first in "rpc"): up to this many loops that pay at the same moment go out in one transaction (loops from any start token the bot holds; the worth-most first), each with its own on-chain minimum, so a burst of gaps closes in a few blocks instead of one loop per block. If the chain refuses a group, nothing is parked: the best loop is sent alone at once, one loop per transaction continues, and groups are tried again by themselves after a pause that doubles with each refusal in a row (`loops.failCooldownMin`, then 2x, 4x ... at most `loops.batchMaxPauseHours`, 24). Never needs a restart. `1` = one loop per transaction (the old way). |
 | `loops.batchMaxHops` | 30 | Most swaps (hops) in all the loops of one transaction, so it stays well inside one block's compute (287.5M; one hop measured ~3-6M). |
