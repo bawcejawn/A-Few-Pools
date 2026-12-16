@@ -518,6 +518,9 @@ function makeChain(rpcUrls, verifyUrls = []) {
     // W1: wait until a transaction is in a block, looking every waitPollMs (250 ms) instead of koilib's once a second,
     // so the bot's next loop (which needs the pools as this one left them) starts sooner. Each new block is read once.
     // Throws after timeoutMs (the caller treats that as "sent, not yet confirmed", as before).
+    // AB-098: the block is read WITH its receipts, and the answer says whether the transaction reverted in that block
+    // (a trade that landed first can make a loop that passed the node's test run fail in the block). A block whose
+    // receipts don't name the transaction counts as not found yet (never as a success).
     waitPollMs: 250,
     // sinceHeight: the last block known to be from BEFORE the send (blocks after it are searched); unknown = the head
     // at the first look minus one. A node hiccup while waiting is retried until the time is up.
@@ -531,10 +534,15 @@ function makeChain(rpcUrls, verifyUrls = []) {
           if (seen == null) seen = h - 1; // the block being built may already hold it
           if (h > seen) {
             const from = Math.max(seen + 1, h - 19);
-            const r = await provider.call('block_store.get_blocks_by_height', { head_block_id: hi.head_topology.id, ancestor_start_height: String(from), num_blocks: h - from + 1, return_block: true, return_receipt: false });
+            const r = await provider.call('block_store.get_blocks_by_height', { head_block_id: hi.head_topology.id, ancestor_start_height: String(from), num_blocks: h - from + 1, return_block: true, return_receipt: true });
+            let missing = false;
             for (const it of (r && r.block_items) || []) {
-              if (((it.block && it.block.transactions) || []).some(t => t && t.id === txId)) return { blockId: it.block_id, blockNumber: Number(it.block_height) };
+              if (!((it.block && it.block.transactions) || []).some(t => t && t.id === txId)) continue;
+              const rc = ((it.receipt && it.receipt.transaction_receipts) || []).find(x => x && x.id === txId);
+              if (!rc) { missing = true; break; } // in the block but no receipt from this node: look again next poll
+              return { blockId: it.block_id, blockNumber: Number(it.block_height), reverted: rc.reverted === true, receipt: rc };
             }
+            if (missing) { await sleep(this.waitPollMs); continue; }
             seen = h;
           }
         } catch (e) { if (!TRANSPORT.test(String(e && e.message || e))) throw e; }
@@ -562,10 +570,12 @@ function makeChain(rpcUrls, verifyUrls = []) {
         throw e;
       }
       if (receipt && receipt.reverted) throw new Error('transaction reverted (min-return not met); nothing traded');
-      let included = true;
+      let included = true, inBlock = null;
       // the transaction can't be in a block the bot had already seen before it priced this loop
-      try { await this.waitIncluded(signed.id, 60000, this.lastHead && this.lastHead.height); } catch (e) { included = false; /* sent, not yet confirmed */ }
-      return { id: signed.id, receipt, included };
+      try { inBlock = await this.waitIncluded(signed.id, 60000, this.lastHead && this.lastHead.height); } catch (e) { included = false; /* sent, not yet confirmed */ }
+      // AB-098: what counts is the receipt in the block, not the node's test run at submission
+      if (inBlock && inBlock.reverted) throw Object.assign(new Error(`transaction reverted in its block ${inBlock.blockNumber} (a trade that landed first changed the pools); nothing traded, only the mana was used`), { txId: signed.id, revertedInBlock: true });
+      return { id: signed.id, receipt: inBlock && inBlock.receipt ? inBlock.receipt : receipt, included, block: inBlock ? inBlock.blockNumber : undefined };
     },
   };
   return api;

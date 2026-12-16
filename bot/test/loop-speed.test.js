@@ -123,12 +123,12 @@ test('inclusion is checked every 250 ms (not once a second), each new block read
   const t0 = Date.now();
   P.call = async function (m, p) {
     if (m === 'chain.get_head_info') { if (Date.now() - t0 > 300) height = 11; return { head_topology: { height: String(height), id: '0x' + height }, head_block_time: String(Date.now()) }; }
-    if (m === 'block_store.get_blocks_by_height') { reads.push(p.ancestor_start_height + '+' + p.num_blocks); return { block_items: [{ block_id: '0xb' + p.ancestor_start_height, block_height: p.ancestor_start_height, block: { transactions: Number(p.ancestor_start_height) === 11 ? [{ id: '0xmine' }] : [{ id: '0xother' }] } }] }; }
+    if (m === 'block_store.get_blocks_by_height') { reads.push(p.ancestor_start_height + '+' + p.num_blocks); return { block_items: [{ block_id: '0xb' + p.ancestor_start_height, block_height: p.ancestor_start_height, block: { transactions: Number(p.ancestor_start_height) === 11 ? [{ id: '0xmine' }] : [{ id: '0xother' }] }, receipt: { transaction_receipts: [{ id: Number(p.ancestor_start_height) === 11 ? '0xmine' : '0xother', reverted: false }] } }] }; }
     throw new Error('unexpected ' + m);
   };
   try {
     const r = await makeChain(['http://127.0.0.1:1']).waitIncluded('0xmine', 5000);
-    assert.deepStrictEqual(r, { blockId: '0xb11', blockNumber: 11 });
+    assert.deepStrictEqual(r, { blockId: '0xb11', blockNumber: 11, reverted: false, receipt: { id: '0xmine', reverted: false } });
     assert.ok(Date.now() - t0 < 800, 'seen within a poll of the block');
     assert.deepStrictEqual(reads, ['10+1', '11+1'], 'each block read once');
   } finally { P.call = orig; }
@@ -188,12 +188,12 @@ test('waitIncluded: starts after the block the bot priced on, rides out a node h
   P.call = async function (m, p) {
     calls++;
     if (m === 'chain.get_head_info') { if (calls === 1) throw new Error('fetch failed'); return { head_topology: { height: '12', id: '0x12' }, head_block_time: String(Date.now()) }; }
-    if (m === 'block_store.get_blocks_by_height') { reads.push(p.ancestor_start_height + '+' + p.num_blocks); return { block_items: [11, 12].filter(x => x >= +p.ancestor_start_height).map(x => ({ block_id: '0xb' + x, block_height: String(x), block: { transactions: x === 11 ? [{ id: '0xmine' }] : [] } })) }; }
+    if (m === 'block_store.get_blocks_by_height') { reads.push(p.ancestor_start_height + '+' + p.num_blocks); return { block_items: [11, 12].filter(x => x >= +p.ancestor_start_height).map(x => ({ block_id: '0xb' + x, block_height: String(x), block: { transactions: x === 11 ? [{ id: '0xmine' }] : [] }, receipt: { transaction_receipts: x === 11 ? [{ id: '0xmine', reverted: false }] : [] } })) }; }
     throw new Error('unexpected ' + m);
   };
   try {
     const ch = makeChain(['http://127.0.0.1:1']); ch.waitPollMs = 10;
-    assert.deepStrictEqual(await ch.waitIncluded('0xmine', 2000, 10), { blockId: '0xb11', blockNumber: 11 }, 'two blocks landed before the first look: both read');
+    assert.deepStrictEqual(await ch.waitIncluded('0xmine', 2000, 10), { blockId: '0xb11', blockNumber: 11, reverted: false, receipt: { id: '0xmine', reverted: false } }, 'two blocks landed before the first look: both read');
     assert.deepStrictEqual(reads, ['11+2']);
     await assert.rejects(ch.waitIncluded('0xnever', 100, 12), /not in a block/);
   } finally { P.call = orig; }
