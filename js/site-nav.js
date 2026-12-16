@@ -25,6 +25,8 @@
     // KoinCity stakes, Explorer and This week moved there (Carl 2026-12-07); js/to-manaworks.js holds its address
     ['https://koinos-tools.pages.dev/', 'More Koinos tools', 'Wallet history, KoinCity stakes, this week on Koinos'],
     ['terms.html', 'Terms', 'Terms of use and risks'],
+    ['privacy.html', 'Privacy', 'What this site keeps and what it never collects'],
+    ['licenses.html', 'Third-party licenses', 'The free libraries this site uses and their licenses'],
   ];
   // the home page's views count as their own pages (see js/views.js)
   const VIEW_PAGE = { rebalance: 'rebalance.html', baskets: 'baskets.html', dust: 'dust.html', owner: 'owner.html', roadmap: 'roadmap.html', launch: 'launch.html' };
@@ -257,7 +259,7 @@ html[lang=es] .siteNav .links a{padding:6px 6px}
 
   const foot = document.createElement('footer');
   foot.className = 'siteFoot';
-  foot.innerHTML = `<span>© ${new Date().getFullYear()} A Few Pools</span><a href="install.html">Get the phone app</a><a href="terms.html">Terms of Use</a><a href="swap-box.html">Swap box for your site</a><a href="press.html">For listing sites</a><a href="https://github.com/bawcejawn/A-Few-Pools/blob/main/LICENSE" target="_blank" rel="noopener">License</a>
+  foot.innerHTML = `<span>© ${new Date().getFullYear()} A Few Pools</span><a href="install.html">Get the phone app</a><a href="terms.html">Terms of Use</a><a href="privacy.html">Privacy</a><a href="licenses.html">Third-party licenses</a><a href="swap-box.html">Swap box for your site</a><a href="press.html">For listing sites</a><a href="https://github.com/bawcejawn/A-Few-Pools/blob/main/LICENSE" target="_blank" rel="noopener">License</a>
     <span>An access point to public smart contracts on Koinos. Not financial advice.</span>`;
   const place = () => document.body.appendChild(foot);
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', place); else place();

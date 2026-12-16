@@ -1,0 +1,90 @@
+// W4 + W6 (Carl's loop-bot spec, 2026-12-15): every loop gap the bot sees is followed until it closes, and the bot
+// learns WHO closed it from the blocks it already reads (W3 pool moves: each KoinDX pool move comes with the mana
+// payer of its transaction). So the window can say "lost: taken by the other loop bot" or "ours", and why a lost one
+// was not ours (we sent it but theirs landed first, not enough KOIN, or other loops went first).
+// It also watches the other loop bot's payer address: when the market moves but it has not traded for hours, it is
+// probably offline (more gaps for us). Read-only: nothing here signs, sends or changes a trade.
+'use strict';
+
+const MAX_GAPS = 2000; // a burst can open hundreds of tiny loops at once: the oldest are dropped past this
+
+class GapBook {
+  // self: the bot's address (its own transactions are paid by it). watch: payer addresses of other loop bots.
+  constructor({ self, watch = [], now = () => Date.now() } = {}) {
+    this.self = self;
+    this.watch = new Set((Array.isArray(watch) ? watch : []).filter(a => typeof a === 'string' && a.length > 20));
+    this.now = now;
+    this.gaps = new Map(); // loop key -> { value, path, pools, opened, why, sent }
+    this.lastMover = new Map(); // pool -> { payer, height, tx }
+    this.otherSeenAt = 0; // last time a watched payer moved a pool
+    this.readingSince = null; // first time the blocks were read (the other bot's quiet time counts from here)
+    this.stats = { seen: 0, ours: 0, lost: 0, faded: 0, lostKoin: 0, oursKoin: 0 };
+  }
+
+  // movers: [{ pool, payer, height, tx }] from the blocks just read (chain.poolMoves(...).movers)
+  noteMovers(movers, at = this.now()) {
+    if (this.readingSince == null) this.readingSince = at;
+    for (const m of movers || []) {
+      if (!m || typeof m.pool !== 'string' || typeof m.payer !== 'string') continue;
+      const old = this.lastMover.get(m.pool);
+      if (!old || !(old.height > m.height)) this.lastMover.set(m.pool, { payer: m.payer, height: m.height, tx: m.tx });
+      if (this.watch.has(m.payer)) this.otherSeenAt = at;
+    }
+  }
+
+  // the loops the bot sent (key -> 'landed' | 'refused'), so a lost gap can say whether we tried
+  markSent(keys, outcome) {
+    for (const k of keys) { const g = this.gaps.get(k); if (g) g.sent = outcome; }
+  }
+
+  // One pricing pass at `height`. seen: Map loop key -> { value (KOIN value, a number), path, pools, why }
+  // (why: 'koin' when the bot lacked the KOIN for it). Returns the gaps that closed since the last pass, each with
+  // who closed it: { ...gap, closer, ours, lost }.
+  update(height, seen) {
+    for (const [k, s] of seen) {
+      const g = this.gaps.get(k);
+      if (g) { if (s.value > g.value) g.value = s.value; g.why = s.why || null; continue; }
+      this.gaps.set(k, { key: k, value: s.value, path: s.path, pools: s.pools, opened: height, why: s.why || null, sent: null });
+      this.stats.seen++;
+      if (this.gaps.size > MAX_GAPS) this.gaps.delete(this.gaps.keys().next().value);
+    }
+    const closed = [];
+    for (const [k, g] of this.gaps) {
+      if (seen.has(k)) continue;
+      this.gaps.delete(k);
+      // the latest transaction that moved one of its pools AFTER the block it opened in closed it (a move in that
+      // block is the trade that opened it)
+      let mover = null;
+      for (const p of g.pools) { const m = this.lastMover.get(p); if (m && m.height > g.opened && (!mover || m.height > mover.height)) mover = m; }
+      const ours = g.sent === 'landed' || (!!mover && mover.payer === this.self);
+      const lost = !ours && !!mover;
+      if (ours) { this.stats.ours++; this.stats.oursKoin += g.value; }
+      else if (lost) { this.stats.lost++; this.stats.lostKoin += g.value; }
+      else this.stats.faded++; // no move seen (e.g. read between two scans): not counted either way
+      closed.push({ ...g, closer: mover, ours, lost, blocks: mover ? Math.max(0, mover.height - g.opened) : null });
+    }
+    return closed;
+  }
+
+  // why a lost gap was not ours, in plain words (for the window)
+  static whyLost(g) {
+    if (g.sent === 'refused') return 'we sent it, but the chain refused it (often another transaction got there first)';
+    if (g.sent === 'landed') return 'ours';
+    if (g.why === 'koin') return 'the bot did not have the KOIN for it';
+    if (g.why === 'held') return 'its KOIN was held back for a VHP buy';
+    return 'it was not sent in time (better loops went first, or it closed within a block)';
+  }
+
+  // the other loop bot has not traded for `hours` while the market moved (lastMoveAt) and the blocks were read the
+  // whole time: probably offline. null when not known or not quiet.
+  otherQuiet(hours, lastMoveAt, at = this.now()) {
+    if (!this.watch.size || this.readingSince == null || !(hours > 0)) return null;
+    const ms = hours * 3600e3;
+    if (at - this.readingSince < ms) return null;
+    if (!lastMoveAt || at - lastMoveAt > 30 * 60e3) return null; // a quiet market: nobody trades, not a sign
+    const since = this.otherSeenAt || this.readingSince;
+    return at - since >= ms ? { since, seen: !!this.otherSeenAt } : null;
+  }
+}
+
+module.exports = { GapBook, MAX_GAPS };
