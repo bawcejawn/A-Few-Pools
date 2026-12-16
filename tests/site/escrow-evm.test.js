@@ -64,7 +64,9 @@ test('mainnet switch: a chain is live only with a listed escrow AND its fee wall
   assert.strictEqual(escrowFor('evm-84532', { escrowEvm: {} }, ESC), ESC, 'test network: the typed one');
   assert.strictEqual(chainProblem('evm-84532', {}), '');
   const cfg = read('js/pools-config.js');
-  assert.match(cfg, /escrowEvm: \{ 'evm-8453': '0x[0-9a-fA-F]{40}' \}/, 'an EVM escrow is live only once Carl put it on a chain and a PR lists it (Base, 2026-12-08)');
+  assert.match(cfg, /escrowEvm: \{\}, /, 'no EVM escrow is listed (AB-108, 2026-12-16): the first Base escrow pays a fee wallet that is not Carl\'s');
+  assert.strictEqual(chainProblem('evm-8453'), 'The escrow is not on Base yet.', 'the page offers nothing on Base with the real site config');
+  assert.strictEqual(escrowFor('evm-8453', undefined, '0xeE974e00E1bc9cF38bB6315c801076a9183e08a7'), '', 'the old Base escrow can\'t be typed in on mainnet either');
 });
 
 test('token list: known tokens only (no rebasing or fee tokens), valid addresses, amounts without a 64-bit cap', async () => {
@@ -143,27 +145,32 @@ test('kt sendWalletTx: swap locks (with or without fee) need the mainnet switch;
   }
 });
 
-test('the EVM fee wallet is Carl\'s one MetaMask address on every EVM mainnet, and switches nothing on by itself', () => {
+// Audit AB-108 (Carl 2026-12-16): Carl could not find this address in his wallets. It must never be a fee wallet again.
+const OLD_WALLET = '0x4E898B4dBBB48360a1A9fFa3Eb9d9f167F891BfF';
+const OLD_BASE_ESCROW = '0xeE974e00E1bc9cF38bB6315c801076a9183e08a7'; // its fee wallet is OLD_WALLET, fixed for good
+
+test('AB-108: every EVM fee (Uniswap swap fee, EVM escrow, cross-chain) goes to the one Terms 7A address, on every EVM mainnet', () => {
   globalThis.window = globalThis;
   delete globalThis.POOLS_CONFIG;
   vm.runInThisContext(read('js/pools-config.js'));
   const c = globalThis.POOLS_CONFIG;
-  const W = '0x4E898B4dBBB48360a1A9fFa3Eb9d9f167F891BfF';
   assert.deepStrictEqual(Object.keys(c.crossChain.feeTo).sort(), ['evm-1', 'evm-10', 'evm-137', 'evm-42161', 'evm-43114', 'evm-56', 'evm-8453']);
-  for (const v of Object.values(c.crossChain.feeTo)) assert.strictEqual(v, W);
+  for (const v of Object.values(c.crossChain.feeTo)) assert.strictEqual(v, FEE);
+  assert.strictEqual(c.ethFeeTo, FEE, 'the Uniswap swap fee wallet is the same address');
+  assert.match(read('terms.html'), new RegExp(`<code>${FEE}</code>`), 'Terms 7A names it');
   assert.strictEqual(c.crossChain.mainnet, false);
   assert.deepStrictEqual(c.crossChain.deployments, {});
-  assert.deepStrictEqual(Object.keys(c.escrowEvm), ['evm-8453'], 'only Base, the chain Carl put the escrow on');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(c.escrowEvm)), {}, 'no EVM escrow is listed until a new one paying FEE is put on a chain');
 });
 
-test('site config: the escrow is live on Base only, at the address Carl put it, paying the EVM fee wallet', () => {
-  const ctx = { window: {} };
-  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'js', 'pools-config.js'), 'utf8'), ctx);
-  const c = ctx.window.POOLS_CONFIG;
-  // checked 2026-12-08 on basescan: creation tx 0xf6aacdc6…f059 succeeded, runtime code starts and ends as
-  // build/EscrowFee.json (afp-escrow-fee/1), constructor argument = the fee wallet below
-  assert.deepStrictEqual(JSON.parse(JSON.stringify(c.escrowEvm)), { 'evm-8453': '0xeE974e00E1bc9cF38bB6315c801076a9183e08a7' });
-  assert.strictEqual(c.crossChain.feeTo['evm-8453'], '0x4E898B4dBBB48360a1A9fFa3Eb9d9f167F891BfF');
+test('AB-108: the old wallet appears nowhere in the site, its Terms or its docs; the old Base escrow only in the Terms note', () => {
+  const html = fs.readdirSync(ROOT).filter((f) => f.endsWith('.html'));
+  const js = fs.readdirSync(path.join(ROOT, 'js')).filter((f) => f.endsWith('.js')).map((f) => `js/${f}`);
+  for (const f of html.concat(js, ['README.md', 'docs/p2p-swaps.md'])) {
+    const text = read(f).toLowerCase();
+    assert.ok(!text.includes(OLD_WALLET.toLowerCase()) && !text.includes('0x4e89'), `${f} names the old EVM fee wallet`);
+    if (f !== 'terms.html') assert.ok(!text.includes(OLD_BASE_ESCROW.toLowerCase()) && !text.includes('0xee97'), `${f} names the old Base escrow`);
+  }
 });
 
 test('the page refuses an escrow whose code or fee wallet is not ours (checkEvmEscrow with a stand-in node)', async () => {
@@ -218,7 +225,25 @@ test('the pinned EVM escrows match the site config exactly (address and fee wall
   vm.runInNewContext(read('js/pools-config.js'), ctx);
   const c = ctx.window.POOLS_CONFIG;
   const fromConfig = Object.entries(c.escrowEvm).filter(([, a]) => a).map(([key, a]) => [String(CHAINS[key].chainId), { escrow: a, feeTo: c.crossChain.feeTo[key] }]);
-  assert.deepStrictEqual(JSON.parse(JSON.stringify(ESCROW_DEPLOYMENTS)), Object.fromEntries(fromConfig));
+  const pinned = JSON.parse(JSON.stringify(ESCROW_DEPLOYMENTS));
+  // AB-108: the kt/ copy still pins the old Base escrow until Koinos Tools drops it and kt/ is synced again. The site no
+  // longer lists it (above), and even if it did, checkEvmEscrow would refuse it: its fee wallet is not crossChain.feeTo.
+  // Nothing else may differ. Once the sync lands this entry is gone and the two match exactly.
+  if (pinned[8453] && pinned[8453].escrow === OLD_BASE_ESCROW && pinned[8453].feeTo === OLD_WALLET && !c.escrowEvm['evm-8453']) delete pinned[8453];
+  assert.deepStrictEqual(pinned, Object.fromEntries(fromConfig));
+});
+
+test('AB-108: even a stale pin of the old Base escrow is refused, because its fee wallet is not the site\'s', async () => {
+  const { checkEvmEscrow } = await imp('kt/tools/escrow/src/evm-escrow.js');
+  const runtime = JSON.parse(read('kt/tools/escrow/evm/EscrowFee.json')).runtime;
+  const node = async (url, opts) => {
+    const b = JSON.parse(opts.body);
+    const result = b.method === 'eth_chainId' ? '0x2105' : b.method === 'eth_getCode' ? runtime : `0x${OLD_WALLET.slice(2).toLowerCase().padStart(64, '0')}`;
+    return { ok: true, json: async () => ({ jsonrpc: '2.0', id: b.id, result }) };
+  };
+  const r = await checkEvmEscrow('http://x', OLD_BASE_ESCROW, { feeTo: FEE, expectChainId: 8453 }, { fetchFn: node });
+  assert.strictEqual(r.ok, false);
+  assert.match(r.reason, /fee wallet is not the one/);
 });
 
 test('custom tokens: kept per chain in this browser only, checked on load, at most 20, never priced, a tick every time', async () => {
