@@ -192,7 +192,7 @@ export class Baskets {
     if (c.caller.length > 0) fail("owner actions must be called directly, not from another contract");
   }
 
-  // AB-090: a sponsor action must come from the signed transaction itself, or from the sponsor's own smart wallet;
+  // AB-090 + AB-104: a sponsor action, save_basket or delete_basket must come from the signed transaction itself, or from the sponsor's own smart wallet;
   // never from another contract running inside a transaction the sponsor signed (Share lock v2's AB-065 rule)
   _requireDirectFor(account: Uint8Array): void {
     const caller = System.getCaller().caller;
@@ -478,6 +478,7 @@ export class Baskets {
     if (args.slot >= MAX_SAVED) fail("slot must be 0 to 9");
     const b = this._checkBasket(args.basket);
     this._requireAuthority(owner);
+    this._requireDirectFor(owner); // AB-104
     this.saved.put(slotKey(owner, args.slot), b);
     return new baskets.empty_object();
   }
@@ -489,6 +490,7 @@ export class Baskets {
     const owner = this._address(args.owner, "owner");
     if (args.slot >= MAX_SAVED) fail("slot must be 0 to 9");
     this._requireAuthority(owner);
+    this._requireDirectFor(owner); // AB-104
     this.saved.remove(slotKey(owner, args.slot));
     return new baskets.empty_object();
   }

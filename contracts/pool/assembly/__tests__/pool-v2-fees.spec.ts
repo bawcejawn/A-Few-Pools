@@ -446,6 +446,9 @@ describe("pool v2: upgrade delay switch (built in, OFF, one way)", () => {
     p.enable_upgrade_delay();
     p.set_paused(new pool.bool_value(true));
     auth(USER); okCalls(2);
+    // the mock VM's head info is set again (same value as beforeEach): without it, after the AB-113 change, mock-vm fails
+    // to decode get_head_info here (protobufjs "index out of range" in System.getHeadInfo from _updateOracle). Mock only.
+    at(T0);
     const shares = p.get_shares(new pool.shares_arguments(VETH, VUSDT, USER)).value;
     const r = p.remove_liquidity(new pool.remove_liquidity_arguments(USER, VETH, VUSDT, shares, 0, 0));
     expect(r.amount_a > 0 && r.amount_b > 0).toBe(true);
