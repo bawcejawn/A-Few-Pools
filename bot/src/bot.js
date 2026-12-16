@@ -21,6 +21,9 @@ const RLE = '1Ee4FLRyLWEhmhGZzwiRe82yXtJmq5J7yJ';
 // Launched pairs (Carl, 2026-12-06): tokens made with the Koinos Tools launch template may join loops through the same
 // code scan, but only locked, zero-tax ones (src/launch-rules.js botOk); tokens Carl verified count as known.
 const LAUNCH = require('./launch-rules');
+// W6: the mana payer and the swapper of the only other loop bot on Koinos (seen on chain 12-08 and 12-13)
+const OTHER_LOOP_BOT = ['162GhJwsciDiKsgwzj2t6VoFHt3RMzGKdG', '1N55NkbDiovpuZobzVa7ww6CtaWSjfdM8T'];
+const { GapBook } = require('./gaps');
 const Fair = require('./fairprice');
 // the live pool and Baskets contracts (js/pools-config.js CFG.contract and CFG.baskets; a test checks they match).
 // Used only by the read-only upgrade watch when config.json has no pool address (AB-047)
@@ -914,6 +917,7 @@ class Bot {
     let moves;
     try { moves = await this.chain.poolMoves(this.movesFrom, h); } catch (e) { this.logEvery('poolmoves', 600e3, 'reading the new blocks for pool moves failed, the loop list waits for the next scan: ' + (e && e.message ? e.message : e)); return; }
     this.movesFrom = h.height + 1;
+    if (moves) { try { this.gapBook().noteMovers(moves.movers); } catch (e) {} } // the gap book only notes
     if (!moves || !moves.size) return;
     let changed = 0;
     // a move smaller than this share of a reserve (default 0.1%) can't open a loop outside the list's band: no rebuild,
@@ -946,6 +950,9 @@ class Bot {
       if (!due && !fast) return null;
       if (due) {
         this.lastLoopScan = Date.now();
+        // W4: who moved pools in the blocks since the last look (the list below is rebuilt, so their reserves are
+        // not needed, only the payers); a failed read only leaves those blocks out of the gap book
+        if (fast) await this.readMovers();
         // KoinDX unreachable: no fresh peg check, so cross-peg loops stop until the next good scan (fail closed);
         // with the peg protector OFF there is no check to miss, so the 1:1 groups stay
         let got; try { got = await Promise.all([(this._fetchPairs || fetchPairs)(), (this._fetchListed || fetchListed)()]); } catch (e) { if (this.scan) this.scan.peg = this.pegProtectorOn() ? new Map() : this.loopEquiv(); throw e; }
@@ -1007,7 +1014,11 @@ class Bot {
     const cands = this.cycles.map(l => ({ l, est: LoopCore.estimate(l) }));
     this.lastLoopBest = 0; this.lastLoopCount = 0; this.lastOtherCount = 0; this.lastOtherPriced = 0;
     this.lastWatchedOther = this.cycles.filter(l => l.start !== 'koin').length;
-    if (!cands.length) return null;
+    if (!cands.length) {
+      // no loop near paying: every gap the bot was following has closed (W4)
+      if (round === 0 && !compare) { try { await this.trackGaps([], new Map()); } catch (e) { this.logEvery('gaps', 3600e3, 'gap book: ' + (e && e.message ? e.message : e)); } }
+      return null;
+    }
     // W1: every pool the watched loops go through is read at once (in parallel, 16 at a time), not one after another
     // as each loop is priced; the answers are shared by all loops this pass. A read that fails here is left for the
     // loop that needs it (it skips that pool for a few minutes, as before).
@@ -1022,6 +1033,7 @@ class Bot {
     // while mana is held for VHP, loops don't trade, but KOIN loops are still priced so a big missed one is reported
     const held = this.manaHeld(w, 'KOIN loops');
     let missed = null; // the KOIN loop that would pay the most more with more KOIN/mana in the bot
+    const short = new Map(); // W4: KOIN loops the bot can't (fully) take for lack of KOIN, at their full size
     // each loop costs ~3.5-6 KOIN of mana (measured), which refills by itself; the minimum is yours (loops.minProfitKoin)
     const floorK = fromK(c.minProfitKoin);
     let best = null, bestKoin = null; // the loop worth the most; the best KOIN loop (for the VHP-buy choice)
@@ -1071,6 +1083,7 @@ class Bot {
           const now = cap > 0n ? LoopCore.bestSize(hops, cap).profit : 0n;
           const more = full.profit - (now > 0n ? now : 0n);
           if (!missed || more > missed.more) missed = { more, need: full.amountIn - cap, size: full.amountIn, profit: full.profit, path: [l.start, ...l.edges.map(e => e.to)] };
+          if (full.profit >= floorK) short.set(Bot.loopKey(l), { value: toK(full.profit), path: [l.start, ...l.edges.map(e => e.to)], pools: l.edges.map(e => e.p.id), why: held ? 'held' : 'koin' });
         }
       }
       let capT = cap;
@@ -1114,7 +1127,61 @@ class Bot {
     }
     if (bestKoin && bestKoin.plan.profit >= fromK(c.loopsFirstMinKoin ?? 1)) this.lastGoodLoopAt = Date.now();
     this.reportMissedLoop(missed);
+    if (round === 0 && !compare) { try { await this.trackGaps(pays, short); } catch (e) { this.logEvery('gaps', 3600e3, 'gap book: ' + (e && e.message ? e.message : e)); } }
     return { best, bestKoin, known, c };
+  }
+
+  // W4/W6: the gap book (made once the bot's address is known; paper mode tracks too, with nobody's payer = ours)
+  gapBook() {
+    if (!this._gapBook) this._gapBook = new GapBook({ self: this.address, watch: this.cfg.loops.watchBots ?? OTHER_LOOP_BOT });
+    return this._gapBook;
+  }
+  // the gap book only notes; it can never stop a send or a booking
+  markGaps(group, outcome) { try { this.gapBook().markSent(group.map(g => Bot.loopKey(g.l)), outcome); } catch (e) {} }
+  async readMovers() {
+    const h = this.chain.lastHead;
+    if (!h || this.movesFrom == null || this.movesFrom > h.height || typeof this.chain.poolMoves !== 'function') return;
+    try { const m = await this.chain.poolMoves(this.movesFrom, h); this.gapBook().noteMovers(m && m.movers); }
+    catch (e) { this.logEvery('poolmoves', 600e3, 'reading the new blocks for pool moves failed, the loop list waits for the next scan: ' + (e && e.message ? e.message : e)); }
+  }
+  // Every loop that pays now (and every KOIN loop it lacks the KOIN for) is a gap. Gaps that closed since the last
+  // pass are told: who took them, and why a lost one was not ours. Window only, plus one neutral email for a big loss.
+  async trackGaps(pays, short) {
+    const h = this.chain.lastHead;
+    if (!h) return;
+    const seen = new Map(short);
+    for (const it of pays) {
+      const k = Bot.loopKey(it.l), was = it.l.start === 'koin' ? seen.get(k) : null;
+      const v = it.l.start === 'koin' ? toK(it.plan.profit) : toK(it.value);
+      seen.set(k, { value: was ? Math.max(was.value, v) : v, path: [it.l.start, ...it.l.edges.map(e => e.to)], pools: it.l.edges.map(e => e.p.id), why: was ? was.why : null });
+    }
+    const book = this.gapBook(), c = this.cfg.loops;
+    const closed = book.update(h.height, seen);
+    const logMin = Number(c.gapLogKoin ?? 1), alertMin = Number(c.gapAlertKoin ?? 10);
+    const lost = closed.filter(g => g.lost && g.value >= logMin).sort((a, b) => b.value - a.value);
+    if (lost.length) {
+      const total = lost.reduce((t, g) => t + g.value, 0), top = lost[0];
+      const who = p => (book.watch.has(p) ? `the other loop bot (${p.slice(0, 6)}…)` : p.slice(0, 6) + '…');
+      const by = [...new Set(lost.map(g => g.closer.payer))].map(who).join(', ');
+      this.log(`GAP LOST: ${lost.length} loop${lost.length > 1 ? 's' : ''} worth +${amt(total)} KOIN in all taken by ${by}; biggest ${top.path.map(symOf).join('>')} +${amt(top.value)} KOIN, ${top.blocks} block${top.blocks === 1 ? '' : 's'} after it opened. Why not ours: ${GapBook.whyLost(top)}`);
+      for (const g of lost) this.record({ kind: 'gap-lost', path: g.path, value: +g.value.toFixed(8), by: g.closer.payer, tx: g.closer.tx, blocks: g.blocks, why: g.sent || g.why || 'not-sent' });
+      // the email says only that there is a note (levels and paths stay in the window: audit AB-081)
+      if (this.live && top.value >= alertMin) this.notifier.send('alert', 'gap-lost', Bot.PUBLIC_NOTE_TITLE, Bot.publicNoteBody(), 2 * 3600e3, Bot.PUBLIC_NOTE_OPTS).catch(() => {});
+    }
+    // W6: the other loop bot has not traded for hours while the pools move: probably offline
+    const q = book.otherQuiet(Number(c.otherBotQuietHours ?? 6), this.lastMoveAt);
+    if (q) {
+      const hrs = Math.floor((Date.now() - q.since) / 3600e3);
+      this.logEvery('other-quiet', 3600e3, `the other loop bot has not traded for ${hrs} h${q.seen ? '' : ' (not since the bot started)'} while the pools are moving: it is probably offline, so more gaps are ours`);
+      if (this.live && !this.otherQuietSent) { this.otherQuietSent = Date.now(); this.notifier.send('alert', 'other-bot-quiet', Bot.PUBLIC_NOTE_TITLE, Bot.publicNoteBody(), 24 * 3600e3, Bot.PUBLIC_NOTE_OPTS).catch(() => {}); }
+    } else if (this.otherQuietSent && book.otherSeenAt > this.otherQuietSent) { this.otherQuietSent = 0; this.log('the other loop bot is trading again'); }
+  }
+
+  // " | gaps since start: ours N (+X KOIN), lost M (+Y KOIN)" for the watching line (window only)
+  gapLine() {
+    const s = this._gapBook && this._gapBook.stats;
+    if (!s || !(s.ours + s.lost)) return '';
+    return ` | gaps since start: ours ${s.ours} (+${amt(s.oursKoin)} KOIN), lost to others ${s.lost} (+${amt(s.lostKoin)} KOIN)`;
   }
 
   // A loop the bot can only take part of (or none of) for lack of KOIN or mana: log it, and email when topping
@@ -1331,7 +1398,7 @@ class Bot {
       let tx;
       // several loops: each keeps its own mana ceiling (LOOP_TX_MANA_KOIN), so the ceiling is that many times one loop's
       // a send that timed out but lands later is booked then (settlePending), with the same rows as below
-      const onLate = async late => { Bot.markSent(group, late); this.pinClean(group.flatMap(g => g.pathIds)); for (const g of group) await this.loopBook(g, round); };
+      const onLate = async late => { Bot.markSent(group, late); this.markGaps(group, 'landed'); this.pinClean(group.flatMap(g => g.pathIds)); for (const g of group) await this.loopBook(g, round); };
       try { tx = await (group.length > 1 ? this.sign(ops, fromK(LOOP_TX_MANA_KOIN) * BigInt(group.length), onLate) : this.sign(ops, undefined, onLate)); }
       catch (e) {
         const msg = String(e && e.message ? e.message : e);
@@ -1350,6 +1417,7 @@ class Bot {
         const mins = c.failCooldownMin ?? 30;
         // several loops refused together: no single loop is to blame yet, so none is parked. Sending several at
         // once stops for a while and the best loop is sent again on its own right away (the old way)
+        this.markGaps(group, 'refused');
         if (group.length > 1) {
           // groups never switch off for good (Carl 2026-12-08: the bot must keep going unattended, no restart): one
           // loop per block always runs, and groups are tried again after a pause that doubles with each refusal in
@@ -1376,6 +1444,7 @@ class Bot {
       }
       if (group.length > 1) this.batchRefusals = 0;
       Bot.markSent(group, tx);
+      if (tx && tx.included !== false) this.markGaps(group, 'landed');
       // a landed transaction counts once for each token in it (trial sizes end after loops.trialLoops of them)
       if (tx && tx.included !== false) this.pinClean(group.flatMap(g => g.pathIds));
       // W1 timing, on the first loop of the transaction (spec 6.2): how old the block was when the bot started
@@ -1383,6 +1452,7 @@ class Bot {
       const head = this.chain.lastHead;
       group[0].info.lat = { blockAgeMs: head && head.time ? tSend - head.time : undefined, priceMs: this.passAt ? tSend - this.passAt : undefined, toBlockMs: Date.now() - tSend, included: tx.included !== false };
     }
+    if (!this.live) this.markGaps(group, 'landed');
     for (const g of group) await this.loopBook(g, round);
     if (round + 1 < (c.maxRounds ?? 10)) return this.loopCheck(round + 1);
   }
@@ -1556,7 +1626,7 @@ class Bot {
       // (after a VHP buy the KOIN and VHP pool changed: loops are priced again)
       if (!loopFirst && priced && !bought) loopFirst = early;
       // a quiet bot is a working bot: say what it's watching every 5 minutes
-      this.logEvery('watching', 300e3, `watching: block ${h.height} via ${this.chain.node || '?'} | VHP edge ${this.lastEdge == null ? '?' : this.lastEdge.toFixed(2) + '%'} (buys at ${this.cfg.vhp.minEdgePct}%+${(this.lastStop ?? +(this.cfg.vhp.stopEdgePct || 0)) > 0 ? `, down to ${this.lastStop ?? this.cfg.vhp.stopEdgePct}%` : this.lastStop != null && this.cfg.vhp.stopEdgePct > 0 ? ', down to 1:1 (flush)' : ''}) | loops worth taking: ${this.lastLoopCount ?? '…'} (best +${this.lastLoopBest == null ? '?' : amt(this.lastLoopBest)} KOIN, min ${this.cfg.loops.minProfitKoin}${this.fastLoops() ? ', every block' : ''})${this.loopStarts().some(x => x !== 'koin') ? ` | other-token loops watched ${this.lastWatchedOther ?? '…'}, paying ${this.lastOtherCount ?? '…'}${this.lastWatchedOther > 0 && this.lastOtherPriced === 0 ? ' (none priced: the bot holds none of their start tokens, mana is low, or they are parked after a refusal)' : ''}` : ''}${this.lastMissed && this.lastMissed.more >= fromK(this.cfg.loops.minProfitKoin) ? ` | missed for lack of KOIN: +${toK(this.lastMissed.more).toFixed(2)} KOIN (needs ${Math.ceil(toK(this.lastMissed.need))} more)` : ''}${this.quietLine()}${this.live ? '' : ' | paper mode'}`);
+      this.logEvery('watching', 300e3, `watching: block ${h.height} via ${this.chain.node || '?'} | VHP edge ${this.lastEdge == null ? '?' : this.lastEdge.toFixed(2) + '%'} (buys at ${this.cfg.vhp.minEdgePct}%+${(this.lastStop ?? +(this.cfg.vhp.stopEdgePct || 0)) > 0 ? `, down to ${this.lastStop ?? this.cfg.vhp.stopEdgePct}%` : this.lastStop != null && this.cfg.vhp.stopEdgePct > 0 ? ', down to 1:1 (flush)' : ''}) | loops worth taking: ${this.lastLoopCount ?? '…'} (best +${this.lastLoopBest == null ? '?' : amt(this.lastLoopBest)} KOIN, min ${this.cfg.loops.minProfitKoin}${this.fastLoops() ? ', every block' : ''})${this.loopStarts().some(x => x !== 'koin') ? ` | other-token loops watched ${this.lastWatchedOther ?? '…'}, paying ${this.lastOtherCount ?? '…'}${this.lastWatchedOther > 0 && this.lastOtherPriced === 0 ? ' (none priced: the bot holds none of their start tokens, mana is low, or they are parked after a refusal)' : ''}` : ''}${this.lastMissed && this.lastMissed.more >= fromK(this.cfg.loops.minProfitKoin) ? ` | missed for lack of KOIN: +${toK(this.lastMissed.more).toFixed(2)} KOIN (needs ${Math.ceil(toK(this.lastMissed.need))} more)` : ''}${this.quietLine()}${this.gapLine()}${this.live ? '' : ' | paper mode'}`);
       if (loopFirst || !priced || bought) await this.loopCheck(0, loopFirst);
       this.noteScan();
     } catch (e) {
