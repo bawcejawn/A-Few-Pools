@@ -28,7 +28,7 @@
     "starts": [
       "koin"
     ],
-    "minProfitKoin": 0.001,
+    "minProfitKoin": 0.0005,
     "keepProfitPct": 50,
     "includeUnlisted": false,
     "allowTokens": [],
