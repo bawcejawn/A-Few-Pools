@@ -19,8 +19,10 @@
   // official: OFFICIAL_TOKENS.koinos; notThese: OFFICIAL_TOKENS.notThese; list: KoinDX token list (tokens[]);
   // pairs: KoinDX pool list (reserves in whole tokens, reserveUSD); ours: stats/summary.json; safety: AFPSafety.
   // Returns a Map id -> { id, sym, name, status, official, listed, lookalike, real, blocked, pools, price, liq }.
-  function build({ official = [], notThese = [], list = [], pairs = [], ours = null, safety = null } = {}) {
-    const T = new Map();
+  // kv: js/koin-value.js (KOIN prices from pool reserves). With it every token a pool links to KOIN gets t.koin (KOIN
+  // per token) and every pool row gets koin (both sides in KOIN); without it they stay 0.
+  function build({ official = [], notThese = [], list = [], pairs = [], ours = null, safety = null, kv = root.KoinValue } = {}) {
+    const T = new Map(), links = [];
     const get = (rawId, sym, name) => {
       const id = normId(rawId); if (!isAddr(id)) return null;
       let t = T.get(id);
@@ -32,15 +34,18 @@
     for (const x of Array.isArray(list) ? list : []) if (x && typeof x.address === 'string') { const t = get(x.address, x.symbol, x.name); if (t) t.listed = true; }
     // pools: each side gets the pool; the price comes from the token's deepest pool (half its value / its reserve)
     const add = (t, other, reserve, usd, venue, fee) => {
-      t.pools.push({ venue, other: other.id, usd, fee });
+      const row = { venue, other: other.id, usd, fee, koin: 0 };
+      t.pools.push(row);
       if (usd > t.liq && reserve > 0) { t.liq = usd; t.price = usd / 2 / reserve; }
+      return row;
     };
+    const link = (a, b, ra, rb, venue, rowA, rowB) => links.push({ a: a.id, b: b.id, ra, rb, venue, rows: [rowA, rowB] });
     for (const p of Array.isArray(pairs) ? pairs : []) {
       if (!p || !p.token0 || !p.token1) continue;
       const a = get(p.token0.id, p.token0.symbol, p.token0.name), b = get(p.token1.id, p.token1.symbol, p.token1.name);
       const ra = num(p.reserve0), rb = num(p.reserve1), usd = num(p.reserveUSD);
       if (!a || !b || a === b || !ra || !rb) continue;
-      add(a, b, ra, usd, 'KoinDX', 0.25); add(b, a, rb, usd, 'KoinDX', 0.25);
+      link(a, b, ra, rb, 'KoinDX', add(a, b, ra, usd, 'KoinDX', 0.25), add(b, a, rb, usd, 'KoinDX', 0.25));
     }
     const px = (ours && ours.prices_usd) || {};
     // A Few Pools' price per token ADDRESS (summary.json names prices by symbol; its pools say which address that is)
@@ -50,11 +55,17 @@
       const a = get(p.token_a.id, p.token_a.symbol), b = get(p.token_b.id, p.token_b.symbol);
       const ra = num(p.token_a.amount), rb = num(p.token_b.amount), usd = num(p.usd);
       if (!a || !b || a === b || !ra || !rb) continue;
-      add(a, b, ra, usd, 'A Few Pools', num(p.fee_percent)); add(b, a, rb, usd, 'A Few Pools', num(p.fee_percent));
+      link(a, b, ra, rb, 'A Few Pools', add(a, b, ra, usd, 'A Few Pools', num(p.fee_percent)), add(b, a, rb, usd, 'A Few Pools', num(p.fee_percent)));
       for (const x of [p.token_a, p.token_b]) if (Object.prototype.hasOwnProperty.call(px, x.symbol) && num(px[x.symbol])) ownPx.set(normId(x.id), num(px[x.symbol]));
     }
     // A Few Pools' own price for the tokens in its pools (the site's KOIN price source, set right after the
     // KoinDX KOIN/vUSDT pool was drained on 2026-12-03) wins over a single pool's reading
+    // KOIN values from the same reserves (js/koin-value.js): t.koin = KOIN per token, t.koinLiq = its deepest pool in KOIN
+    if (kv && kv.prices) {
+      const kp = kv.prices(links, KOIN);
+      for (const l of links) { const v = kv.poolKoin(kp, l).koin || 0; l.rows.forEach(r => { r.koin = v; }); }
+      for (const t of T.values()) { const v = kp.get(t.id); t.koin = v ? v.koin : 0; t.koinLiq = t.pools.reduce((m, r) => Math.max(m, r.koin), 0); }
+    }
     for (const t of T.values()) {
       if (ownPx.has(t.id)) t.price = ownPx.get(t.id);
       t.pools.sort((x, y) => y.usd - x.usd);

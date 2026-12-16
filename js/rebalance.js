@@ -279,7 +279,8 @@
     return Math.max(0, (1 - exec / spot) * 100);
   };
   const fmtAmt = (raw, id) => A().fmt(A().fromRaw(raw, dec(id)), 6);
-  const usdOf = (id, raw) => { try { const t = tok(id), T = A().T[t.sym]; if (!T || T.id !== id) return 0; return A().fromRaw(raw, t.dec) * A().pxOf(t.sym); } catch (e) { return 0; } };
+  // display only: worth in the visitor's unit, KOIN or USD (A().val, js/koin-value.js)
+  const usdOf = (id, raw) => { try { const t = tok(id), T = A().T[t.sym]; if (!T || T.id !== id) return 0; return A().val(t.sym, A().fromRaw(raw, t.dec)); } catch (e) { return 0; } };
 
   function schedule() { clearTimeout(timer); PLAN = null; paintSafety(); paintTotal(); paintGo(); timer = setTimeout(quote, 450); }
   async function quote() {
@@ -314,7 +315,7 @@
       ['Aggregator fee', feeText(P.legs) ? `${esc(feeText(P.legs))} (0.1% of the legs that use no A Few Pools pool)` : 'Waived'],
       ['Slippage limit', `${Number(A().slipBps()) / 100}% per swap`],
     ];
-    if (priced && usdIn) lines.push(['Value in → out', `$${A().fmt(usdIn, 2)} → about $${A().fmt(usdOut, 2)}`]);
+    if (priced && usdIn) lines.push(['Value in → out', `${A().money(usdIn)} → about ${A().money(usdOut)}`]);
     $('rbSum').innerHTML = lines.map(([a, b]) => `<span>${a}</span><b>${b}</b>`).join('');
     const warn = [];
     if (have != null && mana > have) warn.push(`This wallet has about ${A().fmt(have, 1)} KOIN of mana and the plan may use ${A().fmt(mana, 1)}. Mana comes from the KOIN you hold and refills over about 5 days.`);
@@ -482,6 +483,7 @@
     $('rbAddrGo').onclick = A().guarded(addAddress);
     $('rbAddr').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('rbAddrGo').click(); } };
     $('rbShare').onclick = copyShare;
+    if (typeof addEventListener === 'function') addEventListener('afp:unit', () => { if (PLAN && PLAN.legs) { try { paintPlan(); } catch (e) {} } });
     $('rbRows').addEventListener('change', e => { const row = e.target.closest('.rbRow'); if (!row) return; const i = +row.dataset.i; if (e.target.classList.contains('rbTok')) { ROWS[i].to = e.target.value; clearBasket(); schedule(); } if (e.target.classList.contains('rbLockBox')) setLock(i, e.target.checked); });
     $('rbRows').addEventListener('input', e => { const row = e.target.closest('.rbRow'); if (!row || !e.target.classList.contains('rbPct')) return; const on = typePct(+row.dataset.i, e.target.value); const box = row.querySelector('.rbLockBox'); if (box) box.checked = on; });
     $('rbRows').addEventListener('click', e => { const row = e.target.closest('.rbRow'); if (!row || !e.target.classList.contains('rbDel')) return; ROWS.splice(+row.dataset.i, 1); clearBasket(); paintRows(); schedule(); });

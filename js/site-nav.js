@@ -89,6 +89,10 @@ html[data-owner] .siteNav .navMore .menu a[data-owner]{display:block}
 .siteNav .langPick + .navW{margin-left:0}
 html[lang=es] .siteNav{column-gap:10px}
 html[lang=es] .siteNav .links a{padding:6px 6px}
+.siteNav .unitPick{margin-left:auto;display:inline-flex;border:1px solid #3a4150;border-radius:9px;overflow:hidden;flex:none}
+.siteNav .unitPick button{font:inherit;font-size:14px;font-weight:600;padding:6px 10px;border:0;background:#1b1f27;color:var(--mute,#8a909c);cursor:pointer}
+.siteNav .unitPick button[aria-pressed=true]{background:#2a2f45;color:var(--ink,#e8eaee)}
+.siteNav .unitPick + .navW,.siteNav .langPick + .unitPick{margin-left:0}
 @media(max-width:560px){.siteNav{gap:4px}.siteNav .brand{width:auto}.siteNav .links{order:3;width:100%}}`;
   const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
 
@@ -126,6 +130,18 @@ html[lang=es] .siteNav .links a{padding:6px 6px}
     lp.innerHTML = Object.entries(window.AFP_LANGS).map(([k, t]) => `<option value="${k}" title="${t}"${k === window.AFP_LANG ? ' selected' : ''}>${k.toUpperCase()}</option>`).join('');
     lp.onchange = () => window.AFP_setLang(lp.value);
     nav.appendChild(lp);
+  }
+  // KOIN / USD values (Carl, 2026-12-15): only on pages that show values (they load js/koin-value.js). The choice is
+  // kept in this browser (js/koin-value.js) and every page that shows values follows it. The phone app has it in the
+  // More sheet (js/app.js).
+  if (window.KoinValue) {
+    const uv = document.createElement('div');
+    uv.className = 'unitPick'; uv.setAttribute('role', 'group'); uv.setAttribute('aria-label', 'Show values in'); uv.title = 'Show values in KOIN or in US dollars';
+    uv.innerHTML = ['KOIN', 'USD'].map(u => `<button type="button" data-unit="${u}" translate="no">${u}</button>`).join('');
+    const paintU = () => uv.querySelectorAll('[data-unit]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.unit === window.KoinValue.get())));
+    uv.onclick = e => { const b = e.target.closest('[data-unit]'); if (b) window.KoinValue.set(b.dataset.unit); };
+    addEventListener('afp:unit', paintU); paintU();
+    nav.appendChild(uv);
   }
   const w = document.createElement('div'); w.className = 'navW'; nav.appendChild(w);
   const homeHere = here === 'index.html' || here === '';
