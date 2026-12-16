@@ -1,5 +1,5 @@
 // Escrow swap page (escrow.html). Adapted from Koinos Tools' escrow page (github.com/bawcejawn/Koinos-Tools,
-// site/escrow/app.js at commit 8c86a5d, MIT licence: see kt/LICENSE). A Few Pools changes: the 0.15%-each-side fee (at most $30) in the
+// site/escrow/app.js at commit 8c86a5d, MIT licence: see kt/LICENSE). A Few Pools changes: the 0.15%-each-side fee (vUSDT/vUSDC at most 30) in the
 // taker's take transaction (js/p2p-fee.js), the offer board (js/p2p-board.js, from 1 vUSDT a listing), the official
 // token list, and a one-time owner upload of escrow version 2 on mainnet (Advanced; used only once a reviewed PR pins it).
 // Builds each action here, has the person's own Kondor wallet sign it, checks what was signed, and sends it. This
@@ -13,7 +13,7 @@ import {
 } from '../kt/tools/escrow/src/escrow.js';
 import { escrowTakeFees, feeWallet, feeWords } from './p2p-fee.js';
 import { rateFromText, rateLine } from './rate.js';
-import { KIND, NOT_ALL_SHOWN, boardAddress, feeOperation, myListings, openListings, parseListingFee, postArgs, rankListings, readBoard, readFeePrices, sendBoardAction } from './p2p-board.js';
+import { KIND, NOT_ALL_SHOWN, boardAddress, feeOperation, myListings, openListings, parseListingFee, postArgs, rankListings, readBoard, sendBoardAction } from './p2p-board.js';
 
 // Terms of Use (js/terms-gate.js, same as the Pools page): agree on every wallet connect, and before a send if this
 // browser has not agreed to the current version yet. A missing gate counts as "not agreed".
@@ -544,7 +544,7 @@ async function dealCard(deal, now, viewer, ctx) {
   if (w.canTake) {
     const pay = metas[deal.getToken] ? `${formatAmount(deal.getAmount, metas[deal.getToken].decimals)} ${metas[deal.getToken].symbol}` : `${deal.getAmount} base units`;
     const getBack = metas[deal.giveToken] ? `${formatAmount(deal.giveAmount, metas[deal.giveToken].decimals)} ${metas[deal.giveToken].symbol}` : `${deal.giveAmount} base units`;
-    const fees = ctx.net.network === 'mainnet' && viewer ? escrowTakeFees(deal, viewer, String(globalThis.POOLS_CONFIG?.feeTo ?? ''), await readFeePrices(provider(ctx.net))) : [];
+    const fees = ctx.net.network === 'mainnet' && viewer ? escrowTakeFees(deal, viewer, String(globalThis.POOLS_CONFIG?.feeTo ?? ''), metas) : [];
     const feeLine = ctx.net.network === 'mainnet' ? ` ${feeWords(fees)}` : '';
     row.append(actionButton('Take', 'take', deal, `You pay ${pay} to the maker and get ${getBack}, in one step.${feeLine}`, { ...ctx, metas }, risky.length ? card : null));
   }
@@ -590,8 +590,9 @@ function actionButton(label, action, deal, words, ctx, riskCard) {
       const { net, escrow } = ctx;
       const me = wallet();
       if (me !== ctx.viewer) throw new Error('The wallet changed since this deal was shown. Read it again.');
-      // the A Few Pools fee: mainnet takes only, both sides' 0.15% (at most $30) in the same transaction as the take
-      const fee = action === 'take' && net.network === 'mainnet' ? escrowTakeFees(deal, me, feeWallet(), await readFeePrices(provider(net))) : [];
+      // the A Few Pools fee: mainnet takes only, both sides' 0.15% (vUSDT and vUSDC at most 30 a side) in the same
+      // transaction as the take; the same amounts the card showed (no price is read)
+      const fee = action === 'take' && net.network === 'mainnet' ? escrowTakeFees(deal, me, feeWallet(), ctx.metas) : [];
       await termsAgreed('beforeSend');
       // a take on mainnet is checked on a second, independent node too: the deal, and the decimals and symbols this
       // card showed (AB-114)

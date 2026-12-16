@@ -48,59 +48,50 @@ const VETH = '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG';
 const E8 = 100000000n;
 const usd = (fees) => fees.reduce((s, x) => s + x.usdMicro, 0n);
 
-test('escrow take: the taker carries 0.15% of each side, in the same transaction', async () => {
+test('escrow take: the taker carries 0.15% of each side, in the same transaction, any token', async () => {
   const f = await imp('js/p2p-fee.js');
-  const P = { koinUsd: 0.1 };
-  // 1000 KOIN ($100) for 100 vUSDT: 1.5 KOIN + 0.15 vUSDT
-  const both = f.escrowTakeFees({ giveToken: KOIN, giveAmount: 1000n * E8, getToken: VUSDT, getAmount: 100n * E8 }, BOB, FEE_TO, P);
+  // 1000 KOIN for 100 vUSDT: 1.5 KOIN + 0.15 vUSDT
+  const both = f.escrowTakeFees({ giveToken: KOIN, giveAmount: 1000n * E8, getToken: VUSDT, getAmount: 100n * E8 }, BOB, FEE_TO);
   assert.deepStrictEqual(both.map((x) => [x.token, x.amount, x.side, x.from, x.to]), [[KOIN, 150000000n, 'receive', BOB, FEE_TO], [VUSDT, 15000000n, 'pay', BOB, FEE_TO]]);
-  assert.strictEqual(usd(both), 300000n, '$0.30');
-  // only one side is a fee token: it carries both halves (0.3%)
-  const one = f.escrowTakeFees({ giveToken: JUNK, giveAmount: 5n, getToken: VUSDT, getAmount: 200n * E8 }, BOB, FEE_TO, P);
-  assert.deepStrictEqual(one.map((x) => [x.token, x.amount, x.side]), [[VUSDT, 60000000n, 'pay']]);
-  assert.deepStrictEqual(f.escrowTakeFees({ giveToken: JUNK, giveAmount: 9n, getToken: JUNK, getAmount: 9n }, BOB, FEE_TO, P), [], 'junk for junk: no fee');
-  assert.deepStrictEqual(f.escrowTakeFees({ giveToken: KOIN, giveAmount: 100n, getToken: VUSDT, getAmount: 100n }, BOB, FEE_TO, P), [], 'fees that round to 0 are skipped');
-  assert.deepStrictEqual(f.escrowTakeFees(null, BOB, FEE_TO, P), []);
-  assert.deepStrictEqual(f.escrowTakeFees({ giveToken: KOIN, giveAmount: E8, getToken: VUSDT, getAmount: E8 }, 'not-an-address', FEE_TO, P), []);
+  assert.strictEqual(usd(both), 150000n, 'only the stablecoin part has a dollar value: $0.15');
+  // any token pays its own 0.15% (AB-108: no side carries the other's half, nothing depends on a price)
+  const one = f.escrowTakeFees({ giveToken: JUNK, giveAmount: 5000n * E8, getToken: VUSDT, getAmount: 200n * E8 }, BOB, FEE_TO, { [JUNK]: { symbol: 'JNK', decimals: 8 } });
+  assert.deepStrictEqual(one.map((x) => [x.token, x.amount, x.side, x.symbol]), [[JUNK, 750000000n, 'receive', 'JNK (1AAAAA…)'], [VUSDT, 30000000n, 'pay', 'vUSDT']]);
+  assert.deepStrictEqual(f.escrowTakeFees({ giveToken: JUNK, giveAmount: 10000n, getToken: JUNK, getAmount: 20000n }, BOB, FEE_TO).map((x) => x.amount), [15n, 30n], 'junk for junk pays too');
+  assert.deepStrictEqual(f.escrowTakeFees({ giveToken: KOIN, giveAmount: 100n, getToken: VUSDT, getAmount: 100n }, BOB, FEE_TO), [], 'fees that round to 0 are skipped');
+  assert.deepStrictEqual(f.escrowTakeFees(null, BOB, FEE_TO), []);
+  assert.deepStrictEqual(f.escrowTakeFees({ giveToken: KOIN, giveAmount: E8, getToken: VUSDT, getAmount: E8 }, 'not-an-address', FEE_TO), []);
 });
-
-test('escrow take: never more than $30 in total, shrunk evenly', async () => {
+test('escrow take: vUSDT and vUSDC at most 30 a side; every other token uncapped', async () => {
   const f = await imp('js/p2p-fee.js');
-  // 100,000 vUSDT for 1,000,000 KOIN at $0.10: uncapped $150 + $150; capped to $30 ($15 + $15)
-  const big = f.escrowTakeFees({ giveToken: VUSDT, giveAmount: 100000n * E8, getToken: KOIN, getAmount: 1000000n * E8 }, BOB, FEE_TO, { koinUsd: 0.1 });
+  const big = f.escrowTakeFees({ giveToken: VUSDT, giveAmount: 100000n * E8, getToken: KOIN, getAmount: 1000000n * E8 }, BOB, FEE_TO);
   assert.strictEqual(big.length, 2);
-  assert.ok(usd(big) <= 30000000n && usd(big) >= 29999990n, `about $30, got ${usd(big)}`);
-  assert.strictEqual(big[0].amount, 15n * E8, '$15 of vUSDT');
-  assert.strictEqual(big[1].amount, 150n * E8, '$15 of KOIN');
-  // a single side carrying both halves is capped too
-  const single = f.escrowTakeFees({ giveToken: JUNK, giveAmount: 1n, getToken: VUSDC_ID(), getAmount: 50000n * E8 }, BOB, FEE_TO, {});
-  assert.strictEqual(single[0].amount, 30n * E8);
-});
-function VUSDC_ID() { return '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj'; }
+  assert.strictEqual(big[0].amount, 30n * E8, '30 vUSDT (0.15% would be 150)');
+  assert.strictEqual(big[1].amount, 1500n * E8, '0.15% of the KOIN, no cap');
+  const usdc = f.escrowTakeFees({ giveToken: JUNK, giveAmount: 1n, getToken: VUSDC_ID(), getAmount: 50000n * E8 }, BOB, FEE_TO);
+  assert.deepStrictEqual(usdc.map((x) => x.amount), [30n * E8], 'vUSDC capped too (the 1-unit junk side rounds to 0)');
+  assert.strictEqual(f.CAP_UNITS, 30n);
+  assert.deepStrictEqual(Object.values(f.CAPPED).sort(), ['vUSDC', 'vUSDT']);
+});function VUSDC_ID() { return '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj'; }
 
-test('escrow take: prices come only from the chain; an unpriced part is not charged', async () => {
+test('escrow take: no price is read, so a hard-to-price side never escapes the fee', async () => {
   const f = await imp('js/p2p-fee.js');
-  // a lopsided deal (10 vETH for 10 vUSDT) must not let the vETH part dodge the cap through a deal-implied price
-  const lopsided = f.escrowTakeFees({ giveToken: VETH, giveAmount: 10n * E8, getToken: VUSDT, getAmount: 10n * E8 }, BOB, FEE_TO, {});
-  assert.deepStrictEqual(lopsided.map((x) => x.token), [VUSDT], 'no vETH price read: only the vUSDT part');
-  const priced = f.escrowTakeFees({ giveToken: VETH, giveAmount: 10n * E8, getToken: VUSDT, getAmount: 10n * E8 }, BOB, FEE_TO, { ethUsd: 3000 });
-  assert.ok(usd(priced) <= 30000000n, 'with the real vETH price the cap holds');
-  assert.strictEqual(priced.find((x) => x.token === VETH).amount, 999666n, 'the vETH part shrinks to fit the $30 cap (1500000 * 30 / 45.015)');
-  // no KOIN price (thin or unread): a KOIN-for-UP deal can't be valued, so nothing is charged rather than too much
-  assert.deepStrictEqual(f.escrowTakeFees({ giveToken: KOIN, giveAmount: 1000n * E8, getToken: UP, getAmount: 5n * E8 }, BOB, FEE_TO, {}), []);
-  // UP through its KOIN rate, VHP at most 1 KOIN
+  // vETH, UP, and KOIN with no price anywhere: each still pays its 0.15%
+  const eth = f.escrowTakeFees({ giveToken: VETH, giveAmount: 10n * E8, getToken: VUSDT, getAmount: 10n * E8 }, BOB, FEE_TO);
+  assert.deepStrictEqual(eth.map((x) => [x.token, x.amount]), [[VETH, 1500000n], [VUSDT, 1500000n]]);
+  const up = f.escrowTakeFees({ giveToken: KOIN, giveAmount: 1000n * E8, getToken: UP, getAmount: 5n * E8 }, BOB, FEE_TO);
+  assert.deepStrictEqual(up.map((x) => [x.token, x.amount]), [[KOIN, 150000000n], [UP, 750000n]]);
+  // usdMicro / pricesFrom stay for the cross-chain page
   assert.strictEqual(f.usdMicro(UP, { koinUsd: 0.1, koinPer: { [UP]: 20 } }), 2000000n);
   assert.strictEqual(f.usdMicro(VHP, { koinUsd: 0.1, koinPer: { [VHP]: 1.4 } }), 100000n);
   assert.strictEqual(f.usdMicro(VHP, { koinUsd: 0.1, koinPer: { [VHP]: 0.9 } }), 90000n);
   assert.strictEqual(f.usdMicro(VETH, { ethUsd: 3000 }), 3000000000n);
   assert.strictEqual(f.usdMicro(JUNK, { koinUsd: 1 }), 0n);
-  // pricesFrom: a thin KOIN price counts as unknown
   assert.deepStrictEqual(f.pricesFrom({ price: 0.1, thin: true }), {});
   assert.deepStrictEqual(f.pricesFrom(null), {});
   const p = f.pricesFrom({ price: 0.1, ethUsd: 3000 }, { [UP]: { koin: 20, koinSide: 1000 }, [VHP]: { koin: 1, koinSide: 1 } });
   assert.deepStrictEqual(p, { koinUsd: 0.1, ethUsd: 3000, koinPer: { [UP]: 20 } }, 'a KOIN pool holding under $100 gives no rate');
 });
-
 test('cross-chain claim fee: 0.15% of the KOIN, at most $15, mainnet only, receiver only', async () => {
   const f = await imp('js/p2p-fee.js');
   const lock = { token: KOIN, amount: 20n * E8, receiver: ANN };
@@ -139,12 +130,13 @@ test('readFeePrices: no KoinPrice or a failed read gives {} (only stablecoins ge
 
 test('fee words: both parts, the cap, and that network fees are the user\'s', async () => {
   const f = await imp('js/p2p-fee.js');
-  const w = f.feeWords([{ amount: 150000000n, symbol: 'KOIN', usdMicro: 150000n }, { amount: 15000000n, symbol: 'vUSDT', usdMicro: 150000n }]);
-  assert.match(w, /0\.15% from each side, at most \$30 per swap\): 1\.5 KOIN \+ 0\.15 vUSDT \(about \$0\.30\)/);
+  const w = f.feeWords([{ amount: 150000000n, symbol: 'KOIN', decimals: 8 }, { amount: 15000000n, symbol: 'vUSDT', decimals: 8 }]);
+  assert.match(w, /0\.15% from each side; at most 30 vUSDT or vUSDC a side, no cap on other tokens\): 1\.5 KOIN \+ 0\.15 vUSDT, in the same transaction/);
   assert.match(w, /You also pay your own network fee/);
+  assert.match(f.feeWords([{ amount: 1500n, symbol: 'ABC', decimals: 3 }]), /: 1\.5 ABC,/, 'a token\'s own decimals');
+  assert.match(f.feeWords([{ amount: 1500n, symbol: 'ABC' }]), /: 1500 smallest units of ABC,/, 'unknown decimals: never shown as if 8');
   assert.match(f.feeWords([]), /No A Few Pools fee[\s\S]*own network fee/);
 });
-
 test('pages and Terms: fees named, own network fees, prices loaded', () => {
   for (const page of ['escrow.html', 'cross-chain.html']) {
     const html = read(page);
@@ -155,7 +147,7 @@ test('pages and Terms: fees named, own network fees, prices loaded', () => {
     assert.ok(html.indexOf('js/koinprice.js') < html.indexOf('type="module"'), 'KoinPrice loads before the page module');
   }
   const terms = read('terms.html');
-  assert.match(terms, /0\.15% from each side[\s\S]*\$30 in total per swap/);
+  assert.match(terms, /0\.15% from each side[\s\S]*at most <b>30 tokens<\/b>|0\.15% from each side[\s\S]*capped at <b>30 tokens<\/b>/);
   assert.match(terms, /Network fees are yours/);
 });
 
@@ -462,7 +454,7 @@ test('no mainnet fees before the Terms of Use name them', () => {
   const on = !!c.escrow || !!c.offers || c.crossChain.mainnet === true;
   if (!on) return;
   const terms = read('terms.html');
-  assert.match(terms, /Escrow swap[\s\S]*0\.15% from each side[\s\S]*\$30/, 'terms.html must describe the Escrow / Cross-chain swap fee');
+  assert.match(terms, /Escrow swap[\s\S]*0\.15% from each side[\s\S]*30 tokens<\/b> when it is a stablecoin/, 'terms.html must describe the Escrow / Cross-chain swap fee');
   assert.match(terms, /listing[\s\S]*1 vUSDT/i, 'terms.html must describe the 1 vUSDT listing fee');
 });
 
@@ -615,45 +607,21 @@ test('audit AB-111 (v2 sync): "My deals" puts the wallet\'s own deals first, rea
   assert.match(read('js/escrow-page.js'), /const \{ own, named \} = await listMyDeals\(\{ provider: provider\(net\), address: escrow, account: me \}\);\s*await showDeals\(\[\.\.\.own, \.\.\.named\]\.slice\(0, 30\), net, escrow\);/);
 });
 
-test('AB-074: pumping the one pool that prices UP or VHP right before a take does not cut the fee', async () => {
+test('AB-074: the escrow fee no longer depends on any pool price, so pumping a pool can\'t cut it', async () => {
   const f = await imp('js/p2p-fee.js');
-  const KP = { price: 0.1, thin: false, ethUsd: 3000 };
-  const fair = { [UP]: { koin: 0.01, koinSide: 6000 } };
-  const pumped = { [UP]: { koin: 0.1, koinSide: 18974 } };
-  const real = (fees, upUsd) => fees.reduce((s, x) => s + Number(x.amount) / 1e8 * (x.token === UP ? upUsd : x.token === KOIN ? 0.1 : 1), 0);
-  // 10,000 vUSDT for 10,000,000 UP (both ~$10,000): the full $30 either way
   const deal = { giveToken: VUSDT, giveAmount: 10000n * E8, getToken: UP, getAmount: 10000000n * E8 };
-  const a = f.escrowTakeFees(deal, BOB, FEE_TO, f.pricesFrom(KP, fair));
-  const b = f.escrowTakeFees(deal, BOB, FEE_TO, f.pricesFrom(KP, pumped));
-  assert.ok(real(a, 0.001) >= 29.9 && real(b, 0.001) >= 29.9, `fair $${real(a, 0.001)}, pumped $${real(b, 0.001)}`);
-  assert.strictEqual(b.find((x) => x.token === VUSDT).amount, a.find((x) => x.token === VUSDT).amount, 'the vUSDT half is not shrunk');
-  // the same against KOIN (a median price): 100,000 KOIN for 10,000,000 UP
-  const k = { giveToken: KOIN, giveAmount: 100000n * E8, getToken: UP, getAmount: 10000000n * E8 };
-  assert.ok(real(f.escrowTakeFees(k, BOB, FEE_TO, f.pricesFrom(KP, pumped)), 0.001) >= 29.9);
-  // the fee never goes over $30 at the prices read when the deal is fair
-  assert.ok(real(a, 0.001) <= 30.0001);
-  // a deal with UP priced at nearly nothing still charges UP (never dropped as unpriced)
-  const dust = f.escrowTakeFees({ giveToken: VUSDT, giveAmount: 1n, getToken: UP, getAmount: 10000000n * E8 }, BOB, FEE_TO, f.pricesFrom(KP, fair));
-  assert.ok(dust.some((x) => x.token === UP));
+  const a = f.escrowTakeFees(deal, BOB, FEE_TO);
+  assert.deepStrictEqual(a.map((x) => [x.token, x.amount]), [[VUSDT, 15n * E8], [UP, 15000n * E8]]);
+  // the page no longer reads prices for an escrow take
+  const page = read('js/escrow-page.js');
+  assert.doesNotMatch(page, /readFeePrices/);
+  assert.match(page, /escrowTakeFees\(deal, me, feeWallet\(\), ctx\.metas\)/);
 });
-
-test('AB-074: UP against VHP uses VHP (never above KOIN) as the reference; vETH is not a reference', async () => {
-  const f = await imp('js/p2p-fee.js');
-  const KP = { price: 0.1, thin: false, ethUsd: 3000 };
-  const VHP_ID = '12Y5vW6gk8GceH53YfRkRre2Rrcsgw7Naq';
-  const VETH_ID = '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG';
-  const rates = (up) => ({ [UP]: { koin: up, koinSide: 20000 }, [VHP_ID]: { koin: 1, koinSide: 20000 } });
-  // 100,000 VHP ($10,000) for 10,000,000 UP ($10,000 fair): the pumped UP pool does not lower the fee
-  const deal = { giveToken: VHP_ID, giveAmount: 100000n * E8, getToken: UP, getAmount: 10000000n * E8 };
-  const fair = f.escrowTakeFees(deal, BOB, FEE_TO, f.pricesFrom(KP, rates(0.01)));
-  const pumped = f.escrowTakeFees(deal, BOB, FEE_TO, f.pricesFrom(KP, rates(0.1)));
-  assert.deepStrictEqual(pumped.map((x) => x.amount), fair.map((x) => x.amount));
-  // vETH for UP: vETH is not used as the reference (ethUsd comes from only our two vETH pools)
-  const e = f.escrowTakeFees({ giveToken: VETH_ID, giveAmount: E8, getToken: UP, getAmount: 3000000n * E8 }, BOB, FEE_TO, f.pricesFrom(KP, rates(0.1)));
-  assert.ok(e.find((x) => x.token === UP).usdMicro > 0n);
-  assert.match(read('terms.html'), /when the other side is vUSDT, vUSDC, KOIN or VHP, UP and VHP are valued at no more than the price the deal itself gives them/);
+test('AB-074: the Terms describe the one fee rule (no dollar cap on the escrow, no pricing of UP or VHP)', () => {
+  const terms = read('terms.html');
+  assert.doesNotMatch(terms, /UP and VHP are valued at no more than the price the deal itself gives them/);
+  assert.match(terms, /capped at <b>30 tokens<\/b> when it is a stablecoin \(vUSDT or vUSDC on Koinos; USDC or USDT on Base and Ethereum\) and <b>not capped<\/b> for every other token/);
 });
-
 test('AB-076: escrow.html filters listed deals (maker + open) before it cuts to 30, and says when it cut', () => {
   const src = read('js/escrow-page.js');
   const start = src.indexOf("$('listed-deals').addEventListener");

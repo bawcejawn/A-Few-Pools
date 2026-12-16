@@ -1,6 +1,6 @@
 # Escrow swap and Cross-chain swap (escrow.html, cross-chain.html)
 
-Carl's decisions (2026-12-06): A Few Pools owns both pages; the Koinos Tools pages link here (they may add `?ref=book`, which the pages ignore). Fee (changed 2026-12-06 16:24 UTC): 0.15% from EACH side of a trade, at most $30 per swap, only when the trade succeeds, paid in the same transaction, to the fee wallet `17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ`. A board of open offers: 1 vUSDT per listing, not refunded, up to 30 days. Users pay their own network fees (Mana, gas); A Few Pools never covers them (Carl, 2026-12-06).
+Carl's decisions (2026-12-06): A Few Pools owns both pages; the Koinos Tools pages link here (they may add `?ref=book`, which the pages ignore). Fee (changed 2026-12-06 16:24 UTC; escrow cap changed 2026-12-15, see below): 0.15% from EACH side of a trade, only when the trade succeeds, paid in the same transaction, to the fee wallet `17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ`. A board of open offers: 1 vUSDT per listing, not refunded, up to 30 days. Users pay their own network fees (Mana, gas); A Few Pools never covers them (Carl, 2026-12-06).
 
 ## What is where
 
@@ -18,7 +18,7 @@ Everything is OFF until the contracts are uploaded and a follow-up PR fills in t
 
 ## How the fee is paid
 
-- **Escrow take** (Carl chose 2026-12-06: the taker's transaction carries both halves): 0.15% of the token the taker receives AND 0.15% of the token the taker pays, each if it is KOIN, VHP, UP, vETH, vUSDT or vUSDC; if only one side is one of those, that side carries both (0.3%). At most $30 in total: dollar values from vUSDT/vUSDC = $1, `KoinPrice` (KOIN, vETH, KOIN rates for UP/VHP; a thin price counts as unknown), or the price the deal implies against a priced side; a part with no known value is not charged. Mainnet only.
+- **Escrow take** (the fee rule, Carl 2026-12-15, audit AB-108/074; same as the upgradeable escrow `afp-escrow/1`): 0.15% of the token the taker receives AND 0.15% of the token the taker pays (the taker's transaction carries both, Carl 2026-12-06), in the tokens themselves, any token. Only stablecoins are capped: at most 30 tokens a side on vUSDT and vUSDC (Koinos) and USDC and USDT (EVM escrow); every other token pays 0.15% uncapped. No price is read, so no side can dodge the fee by being hard to price. Mainnet only. Code: `js/p2p-fee.js` (`escrowTakeFees`, `escrowEvmFees`); test `tests/site/ab108-fee-rule.test.js`.
 - **Cross-chain claim**: one extra KOIN transfer in the Koinos claim transaction: 0.15% of the KOIN claimed, at most $15 (the Koinos side's half of the cap). The other chain's side pays the fee to that chain's EVM fee wallet: since 2026-12-16 (audit AB-108, Carl) every EVM fee, on every EVM chain (Uniswap swap fee, EVM escrow, cross-chain), goes to the Terms 7A address `0xa7EDEaD00cA59C8Ef6c83Db9A328c5Af985B52Cb` (`POOLS_CONFIG.crossChain.feeTo` and `ethFeeTo`). No EVM escrow is listed until a new one paying that wallet is put on a chain. Only the receiver may claim on mainnet from this page.
 - Koinos Tools' `signAndSend` refuses to sign anything other than what was built, so the fee can't be dropped by the wallet. Someone could still trade with the contracts directly without the fee; that is accepted (the contracts are Koinos Tools' public, no-owner contracts).
 
