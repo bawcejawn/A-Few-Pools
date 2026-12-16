@@ -168,13 +168,16 @@
     let sum = 0, missing = false;
     for (const [id, raw] of Object.entries(m || {})) {
       const t = tokenOf(id, A); let px = 0;
-      try { px = t.priced ? A.pxOf(t.sym) : 0; } catch (e) { px = 0; }
+      try { px = t.priced ? (A.val ? A.val(t.sym, 1) : A.pxOf(t.sym)) : 0; } catch (e) { px = 0; } // per token, in KOIN or USD (the visitor's choice)
       if (px > 0) sum += Number(raw) / 10 ** t.dec * px; else missing = true;
     }
     return { sum, missing };
   }
-  const money = (u, A) => (!u.sum ? (u.missing ? '' : '$0') : Math.abs(u.sum) < 0.01 ? '<$0.01' : (u.sum < 0 ? '-' : '') + A.usd(Math.abs(u.sum))) + (u.missing ? '*' : '');
-  // the $ value in the table; the token amounts show when you hover or long-press it, and in full under the table
+  const money = (u, A) => {
+    const k = !!(A.inKoin && A.inKoin());
+    return (!u.sum ? (u.missing ? '' : k ? '0 KOIN' : '$0') : !k && Math.abs(u.sum) < 0.01 ? '<$0.01' : (u.sum < 0 ? '-' : '') + (k ? A.money : A.usd)(Math.abs(u.sum))) + (u.missing ? '*' : '');
+  };
+  // the value in the table (KOIN or $, the visitor's choice; a new choice shows at the next Load); the token amounts show when you hover or long-press it, and in full under the table
   const cell = (m, A) => `<td title="${A.esc(fmtTokens(m, A))}">${A.esc(money(usdOf(m, A), A))}</td>`;
   const shortDay = key => new Date(key + 'T12:00:00Z').toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
   const date = t => new Date(t * 1000).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -182,7 +185,7 @@
 
   // The bot-trade reader (js/bottrades.js) is loaded only when the owner presses "Show income": the pools page
   // itself doesn't load it (Carl, 2026-12-03: no bot-trade marks on the price charts).
-  const BT_SRC = 'js/bottrades.js?v=202612050531';
+  const BT_SRC = 'js/bottrades.js?v=202612152020';
   function loadBotTrades() {
     if (window.BotTrades) return Promise.resolve(window.BotTrades);
     return new Promise((ok, no) => {
@@ -221,7 +224,7 @@
       $('incTokens').innerHTML = [['Aggregator fees', tot.agg], ['Owner cut', tot.cut], ['Bot loops', tot.loop]]
         .map(([lab, m]) => `<div><b>${lab}:</b> ${fmtTokens(m, A)}</div>`).join('');
       const short = !bh.complete ? ` The bot wallet has a lot of history: only back to ${date(Math.min(...[...agg, ...loop].map(x => x.t).filter(Boolean), now))} was read, so older days may show less.` : '';
-      $('incNow').textContent = `Fees = aggregator fees. Days run midnight to midnight on this device's clock. $ = today's Koinos prices (point at or hold a $ to see the tokens); * = also holds tokens with no price here, listed under the table. Ethereum swap fees (paid in ETH) are not included. The owner cut is counted at each swap, claimed or not.${short}`;
+      $('incNow').textContent = `Fees = aggregator fees. Days run midnight to midnight on this device's clock. ${A.inKoin && A.inKoin() ? 'Values in KOIN at today\'s pool prices (point at or hold a value to see the tokens)' : '$ = today\'s Koinos prices (point at or hold a $ to see the tokens)'}; * = also holds tokens with no price here, listed under the table. Ethereum swap fees (paid in ETH) are not included. The owner cut is counted at each swap, claimed or not.${short}`;
 
       const ba = beforeAfter(changes, swaps, now);
       const name = c => `${A.esc(tokenOf(c.a, A).sym)}/${A.esc(tokenOf(c.b, A).sym)}`;

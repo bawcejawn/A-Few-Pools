@@ -3,6 +3,7 @@
 // only move the bot's tokens with a one-time allowance the bot itself adds to each transaction.
 // Upgrades or removal need the bot's key, same as today.
 const fs = require('fs');
+const { readConfig } = require('./config-file');
 const path = require('path');
 const crypto = require('crypto');
 const readline = require('readline');
@@ -14,7 +15,7 @@ const ABI = require('../guard/bot-guard-abi.json');
 const PINNED = 'ff6e6e153ff2ef1126ba379936f538dc077623feed8a46ff1544f28ec592eb16'; // sha256 of the reviewed build
 
 (async () => {
-  const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'config.json'), 'utf8'));
+  const cfg = readConfig(path.join(__dirname, '..', 'config.json'));
   const bytes = fs.readFileSync(WASM);
   const hash = crypto.createHash('sha256').update(bytes).digest('hex');
   if (hash !== PINNED) throw new Error(`guard/bot-guard.wasm does not match the reviewed build (${hash}). Not installing.`);

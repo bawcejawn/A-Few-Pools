@@ -74,6 +74,8 @@
     ['holders.html', 'Holders', 'Who holds each token', I.people],
     ['https://koinos-tools.pages.dev/', 'More Koinos tools', 'Wallet history, KoinCity stakes, this week on Koinos', I.search],
     ['terms.html', 'Terms', 'Terms of use and risks', I.doc],
+    ['privacy.html', 'Privacy', 'What this site keeps and what it never collects', I.doc],
+    ['licenses.html', 'Third-party licenses', 'The free libraries this site uses and their licenses', I.doc],
     // shown only while the owner wallet is connected (html[data-owner], set by js/site-nav.js)
     ['owner.html', 'Owner', 'Your owner tools: fees, pools, Baskets requests', I.doc, 1],
   ];
@@ -85,6 +87,7 @@
       <button type="button" class="appInstall" hidden>${I.install}<span><b>Install the app</b><small>Free. No app store.</small></span></button>
       <div class="appMore">${MORE.map(([h, t, d, ic, own]) => `<a href="${h}"${own ? ' data-owner' : ''}${h === here || (h === 'rebalance.html' && window.AFP_VIEW === 'rebalance') || (h === 'dust.html' && window.AFP_VIEW === 'dust') || (h === 'baskets.html' && window.AFP_VIEW === 'baskets') || (h === 'roadmap.html' && window.AFP_VIEW === 'roadmap') || (h === 'owner.html' && window.AFP_VIEW === 'owner') || (h === 'launch.html' && window.AFP_VIEW === 'launch') ? ' aria-current="page"' : ''}>${ic}<span><b>${t}</b><small>${d}</small></span></a>`).join('')}</div>
       ${window.AFP_LANGS ? `<div class="appLang" translate="no" role="group" aria-label="Language / Idioma">${Object.entries(window.AFP_LANGS).map(([k, t]) => `<button type="button" data-lang="${k}"${k === window.AFP_LANG ? ' aria-pressed="true"' : ' aria-pressed="false"'}>${t}</button>`).join('')}</div>` : ''}
+      ${window.KoinValue ? `<div class="appLang appUnit" role="group" aria-label="Show values in">${[['KOIN', 'Values in KOIN'], ['USD', 'Values in USD']].map(([u, l]) => `<button type="button" data-unit="${u}" aria-pressed="${u === window.KoinValue.get()}">${l}</button>`).join('')}</div>` : ''}
       <button type="button" class="appClose" data-close>Close</button>
     </div>`;
 
@@ -97,6 +100,9 @@
   bar.querySelector('[data-tab=more]').onclick = () => openSheet(sheet.hidden);
   sheet.addEventListener('click', e => { if (e.target.closest('[data-close], .appMore a')) openSheet(false); });
   sheet.addEventListener('click', e => { const b = e.target.closest('[data-lang]'); if (b && window.AFP_setLang && b.dataset.lang !== window.AFP_LANG) window.AFP_setLang(b.dataset.lang); });
+  // KOIN / USD values (the same choice as the top bar's KOIN | USD buttons, js/site-nav.js)
+  sheet.addEventListener('click', e => { const b = e.target.closest('[data-unit]'); if (b && window.KoinValue) window.KoinValue.set(b.dataset.unit); });
+  addEventListener('afp:unit', () => sheet.querySelectorAll('[data-unit]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.unit === window.KoinValue.get()))));
   addEventListener('keydown', e => { if (e.key === 'Escape' && !sheet.hidden) openSheet(false); });
 
   // ---------- install ----------

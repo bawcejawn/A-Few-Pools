@@ -54,6 +54,13 @@
     const px = (() => { try { return A().pxOf('KOIN') || 0; } catch (e) { return 0; } })();
     return { koin, usd: px ? A().fromRaw(koin, 8) * px : null };
   }
+  // shown worth, in the visitor's unit (KOIN | USD, js/koin-value.js). With no dollar price it is shown in KOIN: what
+  // the balance would sell for in KOIN right now. Display only: the ticking limit below stays in dollars.
+  const worthText = f => {
+    const KV = window.KoinValue, k = f.koin > 0n ? A().fromRaw(f.koin, 8) : 0;
+    if (KV && k > 0 && (KV.get() === 'KOIN' || f.usd == null)) return KV.fmtKoin(k);
+    return f.usd == null ? 'no price' : '$' + A().fmt(f.usd, 2);
+  };
   // ticked for you: has a price, is worth less than the limit, and is not KOIN (selling KOIN is always your own choice)
   const autoPick = (f, limit) => !f.why && f.id !== idOf('KOIN') && f.amt > 0n && f.usd != null && f.usd > 0 && f.usd < limit;
 
@@ -94,7 +101,7 @@
         : 'You hold ' + nice(f.bal, f.id) + (f.why ? `. Can't be sold: ${f.why[0].toLowerCase() + f.why.slice(1)}` : '');
       return `<label class="dsRow dsPickRow${off ? ' off' : ''}"><input type="checkbox" class="dsPick" data-id="${esc(f.id)}" aria-label="Sell ${sym}"${PICK.has(f.id) ? ' checked' : ''}${off ? ' disabled' : ''}>
         <span class="dsL"><span class="dsName"><b>${sym}</b>${addr}</span><span class="dsSub">${esc(sub)}</span></span>
-        <span class="dsR"><b>${f.why ? 'can\'t sell' : f.usd == null ? 'no price' : '$' + A().fmt(f.usd, 2)}</b></span></label>`;
+        <span class="dsR"><b>${f.why ? 'can\'t sell' : worthText(f)}</b></span></label>`;
     }).join('')}</div>`;
   }
 
@@ -261,6 +268,7 @@
     $('dsLimit').value = String(DEFAULT_LIMIT);
     TARGET = idOf('KOIN');
     $('dsTo').onchange = e => { if (!BUSY) setTarget(e.target.value); };
+    if (typeof addEventListener === 'function') addEventListener('afp:unit', () => { if (FOUND.length && !BUSY) paintList(); });
     $('dsLimit').oninput = () => { if (BUSY || !FOUND.length) return; const lim = limitUsd(); PICK = new Set(FOUND.filter(f => autoPick(f, lim)).slice(0, MAX_PICK).map(f => f.id)); paintList(); schedule(); };
     $('dsScan').onclick = A().guarded(scan);
     $('dsList').addEventListener('change', e => {

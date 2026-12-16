@@ -25,6 +25,8 @@
     // KoinCity stakes, Explorer and This week moved there (Carl 2026-12-07); js/to-manaworks.js holds its address
     ['https://koinos-tools.pages.dev/', 'More Koinos tools', 'Wallet history, KoinCity stakes, this week on Koinos'],
     ['terms.html', 'Terms', 'Terms of use and risks'],
+    ['privacy.html', 'Privacy', 'What this site keeps and what it never collects'],
+    ['licenses.html', 'Third-party licenses', 'The free libraries this site uses and their licenses'],
   ];
   // the home page's views count as their own pages (see js/views.js)
   const VIEW_PAGE = { rebalance: 'rebalance.html', baskets: 'baskets.html', dust: 'dust.html', owner: 'owner.html', roadmap: 'roadmap.html', launch: 'launch.html' };
@@ -89,6 +91,10 @@ html[data-owner] .siteNav .navMore .menu a[data-owner]{display:block}
 .siteNav .langPick + .navW{margin-left:0}
 html[lang=es] .siteNav{column-gap:10px}
 html[lang=es] .siteNav .links a{padding:6px 6px}
+.siteNav .unitPick{margin-left:auto;display:inline-flex;border:1px solid #3a4150;border-radius:9px;overflow:hidden;flex:none}
+.siteNav .unitPick button{font:inherit;font-size:14px;font-weight:600;padding:6px 10px;border:0;background:#1b1f27;color:var(--mute,#8a909c);cursor:pointer}
+.siteNav .unitPick button[aria-pressed=true]{background:#2a2f45;color:var(--ink,#e8eaee)}
+.siteNav .unitPick + .navW,.siteNav .langPick + .unitPick{margin-left:0}
 @media(max-width:560px){.siteNav{gap:4px}.siteNav .brand{width:auto}.siteNav .links{order:3;width:100%}}`;
   const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
 
@@ -126,6 +132,18 @@ html[lang=es] .siteNav .links a{padding:6px 6px}
     lp.innerHTML = Object.entries(window.AFP_LANGS).map(([k, t]) => `<option value="${k}" title="${t}"${k === window.AFP_LANG ? ' selected' : ''}>${k.toUpperCase()}</option>`).join('');
     lp.onchange = () => window.AFP_setLang(lp.value);
     nav.appendChild(lp);
+  }
+  // KOIN / USD values (Carl, 2026-12-15): only on pages that show values (they load js/koin-value.js). The choice is
+  // kept in this browser (js/koin-value.js) and every page that shows values follows it. The phone app has it in the
+  // More sheet (js/app.js).
+  if (window.KoinValue) {
+    const uv = document.createElement('div');
+    uv.className = 'unitPick'; uv.setAttribute('role', 'group'); uv.setAttribute('aria-label', 'Show values in'); uv.title = 'Show values in KOIN or in US dollars';
+    uv.innerHTML = ['KOIN', 'USD'].map(u => `<button type="button" data-unit="${u}" translate="no">${u}</button>`).join('');
+    const paintU = () => uv.querySelectorAll('[data-unit]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.unit === window.KoinValue.get())));
+    uv.onclick = e => { const b = e.target.closest('[data-unit]'); if (b) window.KoinValue.set(b.dataset.unit); };
+    addEventListener('afp:unit', paintU); paintU();
+    nav.appendChild(uv);
   }
   const w = document.createElement('div'); w.className = 'navW'; nav.appendChild(w);
   const homeHere = here === 'index.html' || here === '';
@@ -241,7 +259,7 @@ html[lang=es] .siteNav .links a{padding:6px 6px}
 
   const foot = document.createElement('footer');
   foot.className = 'siteFoot';
-  foot.innerHTML = `<span>© ${new Date().getFullYear()} A Few Pools</span><a href="install.html">Get the phone app</a><a href="terms.html">Terms of Use</a><a href="swap-box.html">Swap box for your site</a><a href="press.html">For listing sites</a><a href="https://github.com/bawcejawn/A-Few-Pools/blob/main/LICENSE" target="_blank" rel="noopener">License</a>
+  foot.innerHTML = `<span>© ${new Date().getFullYear()} A Few Pools</span><a href="install.html">Get the phone app</a><a href="terms.html">Terms of Use</a><a href="privacy.html">Privacy</a><a href="licenses.html">Third-party licenses</a><a href="swap-box.html">Swap box for your site</a><a href="press.html">For listing sites</a><a href="https://github.com/bawcejawn/A-Few-Pools/blob/main/LICENSE" target="_blank" rel="noopener">License</a>
     <span>An access point to public smart contracts on Koinos. Not financial advice.</span>`;
   const place = () => document.body.appendChild(foot);
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', place); else place();
