@@ -141,6 +141,44 @@
     } catch (e) {}
   }
   let FEES = {};
+  // AB-099: every visitor (not only the owner) sees an announced upgrade of the pool or the Baskets contract, and this
+  // page takes no new deposits while one is announced, until its upload window has closed. Withdrawals always work.
+  const UPG = { pool: null, baskets: null };
+  const UPG_NAME = { pool: 'pool', baskets: 'Baskets' };
+  const upgOpen = (u, now = Date.now()) => !!u && Number(u.announced_at || 0) > 0 && !u.cancelled && now <= Number(u.allowed_until || 0);
+  async function readUpgrade(kind) {
+    if (kind === 'pool') return pool ? ((await pool.functions.get_upgrade()).result || {}) : null;
+    return CFG.baskets && window.BASKETS_ABI ? ((await bkC().functions.get_upgrade()).result || {}) : null;
+  }
+  async function loadUpgrades() {
+    for (const k of Object.keys(UPG)) { try { UPG[k] = await readUpgrade(k); } catch (e) { /* keep the last answer */ } }
+    paintUpgrade();
+  }
+  const upgWhen = ms => new Date(Number(ms)).toLocaleString();
+  function upgText(kind, u) {
+    const from = Number(u.allowed_from || u.announced_at || 0);
+    return `Upgrade announced for the ${UPG_NAME[kind]} contract: new code may be uploaded ${Number(u.allowed_from || 0) > Date.now() ? `from ${upgWhen(from)} ` : ''}until ${upgWhen(u.allowed_until)}.`
+      + ` New ${kind === 'pool' ? 'deposits into pools' : 'Basket sponsor payments'} are paused on this site until then; ${kind === 'pool' ? 'swaps and withdrawals still work, and you can take your liquidity out now if you prefer.' : 'a waiting request can still be withdrawn.'}`;
+  }
+  function paintUpgrade() {
+    let el = document.getElementById('upgNotice');
+    const open = Object.keys(UPG).filter(k => upgOpen(UPG[k]));
+    if (!open.length) { if (el) el.hidden = true; return; }
+    if (!el) {
+      el = document.createElement('div'); el.id = 'upgNotice'; el.className = 'notice'; el.setAttribute('role', 'alert');
+      const at = document.getElementById('notDeployed'); // the page's notice spot (index.html), shown on every view
+      if (at && at.parentNode) at.parentNode.insertBefore(el, at); else document.body.insertBefore(el, document.body.firstChild);
+    }
+    el.textContent = open.map(k => upgText(k, UPG[k])).join(' ');
+    el.hidden = false;
+  }
+  // right before a deposit: read again from the chain; a failed read stops the deposit (fail closed)
+  async function upgradeCheck(kind) {
+    let u;
+    try { u = await readUpgrade(kind); } catch (e) { throw new Error('Could not check the contract for an announced upgrade. Nothing was sent. Try again in a minute.'); }
+    UPG[kind] = u; paintUpgrade();
+    if (upgOpen(u)) throw new Error(upgText(kind, u) + ' Nothing was sent.');
+  }
   async function loadOwner() {
     // a failed read keeps the last owner and fee settings seen, so the owner area does not blink away
     try { OWNER = pool ? (await pool.functions.get_owner()).result?.value || null : null; } catch (e) {}
@@ -507,6 +545,9 @@
     $('upNow').textContent = (V2.delay ? `${delayH()}-hour delay: ON. ` : `${delayH()}-hour delay: OFF (you can switch it on later; it is one way). `)
       + (!a ? 'No upgrade announced.' : now > Number(V2.up.allowed_until) ? 'The last announcement has expired.' : `Upgrade announced: the contract key may upload from ${t(V2.up.allowed_from)} until ${t(V2.up.allowed_until)}.`);
     $('upCancel').disabled = !a;
+    // AB-100: only on pool v5 (its delay is 24 h); Carl switches it on right after the v5 upload
+    $('upDelayOn').hidden = !!V2.delay || !V5;
+    $('upDelayOn').textContent = `Switch the ${delayH()}-hour upgrade delay ON (one way)`;
     $('upNow').classList.toggle('open', !!a && now >= Number(V2.up.allowed_from) && now <= Number(V2.up.allowed_until)); // an open window stands out on the card
     renderV5();
     $('hoBox').hidden = !(PENDING && PENDING.v3);
@@ -584,6 +625,15 @@
     const on = !((await pool.functions.get_paused()).result || {}).value; // from the chain, not the last refresh
     if (!(await review({ title: on ? 'Pause swaps and deposits' : 'Resume swaps and deposits', intro: on ? 'Every pool stops swaps and deposits. Withdrawals keep working. Resume any time.' : 'Swaps and deposits start again in every pool.', rows: [['Contract', short(CONTRACT)]] }))) return;
     await send([await op(pool, 'set_paused', { value: on })], on ? 'Pause pools' : 'Resume pools');
+  }
+  // AB-100: switch the 24-hour upgrade delay ON (one way, it can never be switched off). Carl's plan: right after the
+  // pool v5 upload. From then on any new code waits 24 hours after an announcement, which every visitor sees (AB-099).
+  async function doDelayOn() {
+    if (!W.address || W.address !== OWNER) throw new Error('Connect the owner wallet first.');
+    if (!V5) throw new Error('Switch the delay on after the pool v5 upload. Nothing was sent.');
+    if (((await pool.functions.get_upgrade_delay()).result || {}).value) throw new Error('The upgrade delay is already on. Nothing was sent.');
+    if (!(await review({ title: `Switch the ${delayH()}-hour upgrade delay ON`, intro: `From now on new pool code can be uploaded only ${delayH()} hours after an announcement, and everyone sees the announcement on the site. This can never be switched off, not even by a new owner. Any open announcement is cancelled.`, rows: [['Contract', short(CONTRACT)]], warn: 'One way: there is no button to undo this.' }))) return;
+    await send([await op(pool, 'enable_upgrade_delay', {})], 'Switch the upgrade delay on');
   }
   async function doAnnounce() {
     if (!(await review({ title: 'Announce a code upgrade', intro: V2.delay ? `Public and on-chain. The contract key can upload new code from ${delayH()} hours after this, for 7 days.` : 'Public and on-chain. The contract key can upload new code from now, for 24 hours. Press "Cancel upgrade" after the upload.', rows: [['Contract', short(CONTRACT)]], warn: 'Only do this when you are about to upgrade (Claude gives you the steps).' }))) return;
@@ -783,7 +833,7 @@
   // (paid by the owner wallet, signed by the new contract key): the upload with all three flags on plus initialize with
   // this site's pool contract. The lock has no owner and its code can never change (js/prepared-upload.js
   // checkPreparedSharelock; a test checks the fingerprint).
-  const SHARELOCK_WASM_SHA256 = '520ed43d3baa1b7078ac2728fd87fdc95f87e536dacadd16eb7abcfafaeed98c';
+  const SHARELOCK_WASM_SHA256 = 'b7dcd05ce14c0bb538ebe9cd3ffad5698f926b02b7169152b8f6ebe6cd5ac445';
   // Offer board set-up (one time, Escrow swap + Cross-chain swap pages), the same way: contracts/offers/deploy.js; the
   // upload with all three flags on plus initialize with the 1 vUSDT listing fee to the fee wallet. No owner. The page
   // only sends the exact committed build (js/p2p-board.js names the same fingerprint; a test checks both).
@@ -815,6 +865,11 @@
     const expectedOps = (contract, bytecodeB64) => K.ops(ABI, contract, bytecodeB64, owner);
     const r = await K.check(await fileObj.text(), { owner, pool: CFG.contract, wasmSha256: K.sha, nonce, chainId, rebuildId, expectedOps });
     if (!r.ok) throw new Error('Not sent. ' + r.errors.join(' '));
+    // AB-105: a set-up goes only onto a brand-new address. Whoever held the contract key could have uploaded other code
+    // there first and left records in its storage; the read must answer, and any code there stops the send.
+    let liveCode;
+    try { liveCode = await liveCodeSha(r.file.contract); } catch (e) { throw new Error('Could not read that contract address from the node. Nothing was sent. Try again in a minute.'); }
+    if (liveCode) throw new Error(`There is already code at ${r.file.contract}. A ${K.name} set-up only goes onto a brand-new address. Nothing was sent. Send Claude a screenshot.`);
     if (!(await review({ title: K.title, intro: K.intro + ' Compare the fingerprint with the one Claude gave you in chat: every character must match.', rows: r.rows, warn: 'Only send a file Claude gave you. If anything looks different, press Cancel.' }))) return;
     if (!(window.TermsGate && await window.TermsGate.beforeSend())) throw new Error('You need to agree to the Terms of Use before sending a transaction.');
     W.busy = true; renderAll();
@@ -933,6 +988,7 @@
   async function doAdd() {
     if (zapOn()) return doZap();
     if (!(await ensureConnected())) return;
+    await upgradeCheck('pool'); // AB-099
     const s = addState();
     if (s.first) {
       if (!s.minShares) throw new Error('First deposit too small: sqrt(amount A x amount B) must be above 1,000.');
@@ -991,6 +1047,7 @@
   }
   async function doZap() {
     if (!(await ensureConnected())) return;
+    await upgradeCheck('pool'); // AB-099
     await loadPools();
     const z = zapState();
     if (!z || !z.X || !z.minOut || !z.minShares) throw new Error('Amount too small for a one-token deposit.');
@@ -1178,6 +1235,7 @@
       return;
     }
     if (!amtA || !amtB) throw new Error('Enter the first deposit for both tokens, or leave both empty to create an empty pool.');
+    await upgradeCheck('pool'); // AB-099
     const minShares = firstShares(amtA, amtB);
     if (!minShares) throw new Error('First deposit too small: sqrt(amount A x amount B) must be above 1,000.');
     rows.push(['First deposit', `${fmt(fromRaw(amtA, A.dec), 8)} ${A.sym} + ${fmt(fromRaw(amtB, B.dec), 8)} ${B.sym}`], ['Starting price', `1 ${A.sym} = ${fmt(fromRaw(amtB, B.dec) / fromRaw(amtA, A.dec), 8)} ${B.sym}`], ['Shares minted (exact)', minShares.toString()]);
@@ -1493,8 +1551,18 @@
     const out = Number(ops.reduce((s, o) => s + (KOIN_OUT.get(o) || 0n), 0n));
     return Math.max(Math.min(rcCap(rc, ops.length, rcMax), rc - out), Math.min(rc, rcMax > 5e8 ? Math.min(rcMax, 30e8) : 5e8));
   };
+  // AB-099: the entry points that put money in (pool add_liquidity, Baskets request_sponsor), for the last-moment check
+  const epOf = (abi, m) => Number(((abi && abi.methods && abi.methods[m]) || {}).entry_point);
+  async function upgradeCheckOps(ops) {
+    for (const o of ops) {
+      const c = (o && o.call_contract) || {};
+      if (c.contract_id === CONTRACT && Number(c.entry_point) === epOf(window.POOL_ABI, 'add_liquidity')) await upgradeCheck('pool');
+      else if (CFG.baskets && c.contract_id === CFG.baskets && Number(c.entry_point) === epOf(window.BASKETS_ABI, 'request_sponsor')) await upgradeCheck('baskets');
+    }
+  }
   async function send(ops, label, opts = {}) {
     if (W.busy) throw new Error('Another transaction is still in progress.');
+    await upgradeCheckOps(ops); // AB-099: read the chain again right before signing (the review screen may have sat open)
     if (!(window.TermsGate && await window.TermsGate.beforeSend())) throw new Error('You need to agree to the Terms of Use before sending a transaction.');
     W.busy = true; renderAll();
     let rcNow = null; // KOIN of mana read just before signing (for the plain mana messages)
@@ -1610,7 +1678,7 @@
   function renderAll() { renderWallet(); renderPools(); fillSelects(); renderAdd(); renderRem(); renderClaim(); renderFees(); try { paintStats(); } catch (e) { console.warn('stats', e); } if (window.AFP) for (const f of window.AFP.onRefresh) { try { f(); } catch (e) { console.warn(e); } } }
   async function refresh() {
     // independent: one slow or failed read (price, owner, pools, balances) must not stop the others
-    const [px, , , ] = await Promise.allSettled([koinUsd(), loadOwner(), loadPools(), loadBalances(), loadClaimables()]).then(r => { r.forEach(x => x.status === 'rejected' && console.warn(x.reason)); return r; });
+    const [px, , , ] = await Promise.allSettled([koinUsd(), loadOwner(), loadPools(), loadBalances(), loadClaimables(), loadUpgrades()]).then(r => { r.forEach(x => x.status === 'rejected' && console.warn(x.reason)); return r; });
     if (px.status === 'fulfilled' && px.value) KOIN_USD = px.value;
     $('sKoin').textContent = KOIN_USD ? '$' + KOIN_USD.toFixed(4) : '—';
     $('sKoin').title = !KOIN_USD_SRC ? (KOIN_USD ? '' : UNIT_NOTE) : `From ${KOIN_USD_SRC.used === 1 ? KOIN_USD_SRC.label : `the middle price of ${KOIN_USD_SRC.used} KOIN pools, weighted by the money in each`} (about $${Math.round(KOIN_USD_SRC.depthUsd).toLocaleString('en-US')}; pools holding under $${window.KoinPrice.MIN_POOL_USD} are left out)${KOIN_USD_SRC.thin ? '. Little money behind this price right now: treat it as rough.' : ''}`;
@@ -1668,6 +1736,7 @@
     $('pfGo').onclick = guarded(doPoolFees);
     $('pfPool').onchange = () => { const [a, b] = $('pfPool').value.split('/'); const p = findPool(a, b); if (p) { $('pfFee').value = p.fee / 100; $('pfOwner').value = (p.os ?? 1000) / 100; } };
     $('pzGo').onclick = guarded(doPause);
+    $('upDelayOn').onclick = guarded(doDelayOn);
     $('tpGo').onclick = guarded(doTokenPause);
     $('tpTok').onchange = () => renderV5();
     $('gdGo').onclick = guarded(() => doGuardian(false));
@@ -1722,7 +1791,7 @@
 
   window.KP = { quote, toRaw, fromRaw, get pools() { return POOLS; } };
   // for js/pools-insights.js (positions and charts)
-  window.AFP = { T, CONTRACT, siteIds, MANA_KEEP, provider, fmt, fromRaw, toRaw, rawStr, usd, short, esc, pxOf, pb, b64, onRefresh: [], get pools() { return POOLS; }, get wallet() { return W.address; },
+  window.AFP = { upgradeCheck, T, CONTRACT, siteIds, MANA_KEEP, provider, fmt, fromRaw, toRaw, rawStr, usd, short, esc, pxOf, pb, b64, onRefresh: [], get pools() { return POOLS; }, get wallet() { return W.address; },
     get W() { return W; }, get KOIN_USD_SRC() { return KOIN_USD_SRC; }, get KDX_RAW() { return KDX_RAW; }, get KDX_DONE() { return KDX_DONE; }, pool, periphery, PERIPHERY, op, send,
     // values in the visitor's unit (KOIN or USD, js/koin-value.js): val(sym, whole tokens) -> number, money(number) -> text
     inKoin, koinOf, money, val: (sym, x) => (T[sym] ? x * (inKoin() ? koinOf(sym) : usdPx(sym)) : 0), review, ensureConnected, guarded, slipBps, lookupToken, loadPools, toast, big,

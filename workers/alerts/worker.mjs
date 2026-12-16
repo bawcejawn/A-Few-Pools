@@ -1,24 +1,31 @@
 // A Few Pools bot alerts by email (moved off GitHub on 2026-12-11, when the GitHub account was suspended).
 // Routes (all under https://<this worker>/):
-//   POST /send   "Authorization: Bearer <ALERT_SECRET>", { kind, title, body, key, urgent }: emails ONE fixed inbox
-//                (secret ALERT_TO, a verified Email Routing destination) through Cloudflare's send_email binding.
-//   POST /beat   same secret, the bot's heartbeat (a few fields, never emailed): the cron below notices when it stops.
+//   POST /send   "Authorization: Bearer <ALERT_SECRET>", { kind, title, body, key, urgent, sentAt }: emails ONE fixed
+//                inbox (secret ALERT_TO, a verified Email Routing destination) through Cloudflare's send_email binding.
+//                An upgrade alert that also carries the bot's signature (header x-afp-sig, see botSigned) gets its own
+//                allowance, "upgrade", which nobody holding only the alerts secret can fill (AB-101).
+//   POST /beat   same secret AND the bot's signature (AB-102): the bot's heartbeat (a few fields, never emailed); the
+//                cron below notices when it stops. The secret alone can't fake a heartbeat for a dead bot.
 //   GET  /pause  the owner's newest SIGNED pause decision { seq, paused, sig } (public: the signature is the lock).
-//   POST /pause  a new signed decision. Only kept when the Ed25519 signature checks out against PAUSE_PUBKEY and its
-//                seq is higher than the one stored, so an old "running" decision can never be replayed (AB-085).
+//   POST /pause  a new signed decision. Only kept when the Ed25519 signature checks out against PAUSE_PUBKEY, its seq
+//                (the signing time) is within a minute of this worker's clock (AB-102), and its seq is higher than the
+//                one stored, so an old "running" decision can never be replayed (AB-085). A "paused" decision also
+//                replaces a stored "running" one with a higher seq: pausing always wins (AB-102).
 //   cron         every 30 min: emails when the bot has gone quiet or its upgrade watch has stopped working, and once
 //                a day a short "the watch is alive" email, so a broken worker is noticed too (AB-084).
 // Stored (Durable Object): hourly/daily email counters, the last heartbeat, the pause decision, the cron's own notes.
 //
-// Secrets (set with `wrangler secret put`, never in this repo): ALERT_SECRET, ALERT_TO, PAUSE_PUBKEY (base64 of the
-// 32-byte Ed25519 public key; the private half stays on Carl's PC). Plain variable (wrangler.toml): ALERT_FROM.
+// Secrets (set with `wrangler secret put`, never in this repo): ALERT_SECRET, ALERT_TO, PAUSE_PUBKEY and BOT_PUBKEY
+// (base64 of 32-byte Ed25519 public keys; the private halves, pause.key and alert.key, stay in the bot folder on Carl's
+// PC). Plain variable (wrangler.toml): ALERT_FROM.
 
-// allowances: "urgent" (the bot's upgrade alerts) and "normal" (everything else), so a flood of one kind never
-// blocks the other. "digest": when the urgent allowance is used up, ONE email an hour still goes out saying alerts are
-// being held back (AB-087: a leaked secret can't silence the upgrade alert by filling the urgent allowance with junk).
-// "system": the cron's own emails, which no caller can reach. Only emails that really went out count.
+// allowances: "upgrade" (upgrade alerts signed with the bot's alert.key: only the bot can use it, AB-101), "urgent"
+// (other urgent emails, and upgrade alerts without the bot's signature) and "normal" (everything else), so a flood of
+// one kind never blocks another. "digest": when the upgrade or urgent allowance is used up, ONE email an hour still
+// goes out saying alerts are being held back (AB-087). "system": the cron's own emails, which no caller can reach.
+// Only emails that really went out count.
 export const LIMITS = {
-  urgent: { perHour: 20, perDay: 100 }, normal: { perHour: 10, perDay: 50 }, digest: { perHour: 1, perDay: 24 }, system: { perHour: 6, perDay: 12 },
+  upgrade: { perHour: 30, perDay: 200 }, urgent: { perHour: 20, perDay: 100 }, normal: { perHour: 10, perDay: 50 }, digest: { perHour: 1, perDay: 24 }, system: { perHour: 6, perDay: 12 },
   title: 200, body: 20000,
 };
 const BUCKETS = Object.keys(LIMITS).filter(k => LIMITS[k].perHour);
@@ -104,8 +111,17 @@ const auth = async (request, env) => {
 async function readJson(request) {
   const len = +request.headers.get('content-length') || 0;
   if (len > 100000) return { error: json(413, { ok: false, error: 'too big' }) };
-  try { const msg = JSON.parse((await request.text()).slice(0, 100000)); if (msg && typeof msg === 'object') return { msg }; } catch (e) {}
+  try { const text = (await request.text()).slice(0, 100000); const msg = JSON.parse(text); if (msg && typeof msg === 'object') return { msg, text }; } catch (e) {}
   return { error: json(400, { ok: false, error: 'bad json' }) };
+}
+// AB-101/102: a request really from the bot. The bot signs "afp-bot:<path>:<the exact JSON body>" with alert.key (in the
+// bot folder, never in config.json) and sends the signature in the x-afp-sig header; the body's sentAt (ms) must be
+// within 5 minutes of this worker's clock, so a captured request can't be replayed later. BOT_PUBKEY not set: false.
+export const BOT_SKEW_MS = 5 * 60e3;
+export const botMessage = (route, text) => `afp-bot:${route}:${text}`;
+async function botSigned(request, env, route, msg, text) {
+  if (!Number.isSafeInteger(msg.sentAt) || Math.abs(Date.now() - msg.sentAt) > BOT_SKEW_MS) return false;
+  return verifyEd25519(env.BOT_PUBKEY, botMessage(route, text), request.headers.get('x-afp-sig'));
 }
 const setUp = env => isAddr(env.ALERT_TO) && isAddr(env.ALERT_FROM);
 
@@ -126,20 +142,24 @@ export async function handle(request, env, deps) {
   if (!(await auth(request, env))) return json(401, { ok: false, error: 'not allowed' });
   if (url.pathname === '/beat') return beatRoute(request, env, deps);
   if (!setUp(env)) return json(500, { ok: false, error: 'worker not set up (ALERT_TO / ALERT_FROM)' });
-  const { msg, error } = await readJson(request);
+  const { msg, text, error } = await readJson(request);
   if (error) return error;
   const kind = oneLine(msg.kind, 40).replace(/[^a-z0-9-]/gi, '') || 'note';
   const title = oneLine(msg.title, LIMITS.title);
   if (!title) return json(400, { ok: false, error: 'no title' });
   const body = String(msg.body ?? '').replace(/\0/g, '').slice(0, LIMITS.body);
-  const bucket = msg.urgent === true || kind === 'upgrade' ? 'urgent' : 'normal', lim = deps.limiter(env);
+  // AB-101: the bot's signed upgrade alerts have their own allowance; whoever holds only the alerts secret lands in "urgent"
+  const bucket = kind === 'upgrade' && await botSigned(request, env, 'send', msg, text) ? 'upgrade'
+    : msg.urgent === true || kind === 'upgrade' ? 'urgent' : 'normal', lim = deps.limiter(env);
   if (!(await lim.take(bucket))) {
-    // AB-087: the urgent allowance is used up. One email an hour still gets through and says so, with this alert's
-    // title: a flood of junk can delay the upgrade alert's own email, never hide that something is wrong
-    if (bucket !== 'urgent' || !(await lim.take('digest'))) return json(429, { ok: false, error: 'too many emails this hour or day' });
+    // AB-087: the upgrade or urgent allowance is used up. One email an hour still gets through and says so, with this
+    // alert's title: a flood of junk can delay the upgrade alert's own email, never hide that something is wrong
+    if (bucket === 'normal' || !(await lim.take('digest'))) return json(429, { ok: false, error: 'too many emails this hour or day' });
     const err = await mail(env, deps, lim, 'digest', `Upgrade alerts held back: ${title}`,
-      `More than ${LIMITS.urgent.perHour} urgent alerts arrived within an hour, so the rest are being held back. That is not normal: ` +
-      `the bot sends at most a few. Someone may have the alerts secret from config.json.\n\nThe alert that was held back:\n${title}\n\n${body}\n\n` +
+      `More than ${LIMITS[bucket].perHour} ${bucket} alerts arrived within an hour, so the rest are being held back. That is not normal: ` +
+      (bucket === 'upgrade' ? 'these were signed by the bot itself, so something is changing your contracts again and again (or someone has the bot folder).'
+        : 'the bot sends at most a few. Someone may have the alerts secret from config.json.') +
+      `\n\nThe alert that was held back:\n${title}\n\n${body}\n\n` +
       'Check your pool, Baskets and lock contracts yourself on https://koinosscan.com now, and look at the bot window. ' +
       'Then make a new alerts secret: run setup-alerts.mjs again and restart the bot.\n');
     if (err) return json(502, { ok: false, error: 'send failed: ' + err });
@@ -152,8 +172,10 @@ export async function handle(request, env, deps) {
 
 // AB-084: the bot's heartbeat. Only a few plain fields are kept (never balances, addresses or error texts).
 async function beatRoute(request, env, deps) {
-  const { msg, error } = await readJson(request);
+  const { msg, text, error } = await readJson(request);
   if (error) return error;
+  // AB-102: the alerts secret alone (it is in config.json) can't post a heartbeat: a dead bot must not look alive
+  if (!(await botSigned(request, env, 'beat', msg, text))) return json(401, { ok: false, error: 'heartbeat not signed with the bot\'s alert.key (run setup-alerts.mjs again, then restart the bot)' });
   const t = v => { const n = typeof v === 'number' ? v : Date.parse(v); return Number.isFinite(n) && n > 0 ? n : null; };
   const beat = {
     at: Date.now(),
@@ -171,15 +193,21 @@ async function beatRoute(request, env, deps) {
 // decision, so the bot sees it.
 export const pauseMessage = (seq, paused) => `afp-pause:${seq}:${paused ? 1 : 0}`;
 const b64bytes = s => { try { const b = atob(String(s)); return Uint8Array.from(b, c => c.charCodeAt(0)); } catch (e) { return null; } };
-export async function verifyPause(pubB64, d) {
-  if (!d || typeof d !== 'object' || !Number.isSafeInteger(d.seq) || d.seq <= 0 || typeof d.paused !== 'boolean' || typeof d.sig !== 'string') return false;
-  const pub = b64bytes(pubB64), sig = b64bytes(d.sig);
+async function verifyEd25519(pubB64, message, sigB64) {
+  const pub = b64bytes(pubB64), sig = b64bytes(sigB64);
   if (!pub || pub.length !== 32 || !sig || sig.length !== 64) return false;
   try {
     const key = await crypto.subtle.importKey('raw', pub, { name: 'Ed25519' }, false, ['verify']);
-    return await crypto.subtle.verify({ name: 'Ed25519' }, key, sig, new TextEncoder().encode(pauseMessage(d.seq, d.paused)));
+    return await crypto.subtle.verify({ name: 'Ed25519' }, key, sig, new TextEncoder().encode(message));
   } catch (e) { return false; }
 }
+export async function verifyPause(pubB64, d) {
+  if (!d || typeof d !== 'object' || !Number.isSafeInteger(d.seq) || d.seq <= 0 || typeof d.paused !== 'boolean' || typeof d.sig !== 'string') return false;
+  return verifyEd25519(pubB64, pauseMessage(d.seq, d.paused), d.sig);
+}
+// AB-102: a decision's seq is the time it was signed; one more than a minute away from this worker's clock is refused,
+// so a stolen pause.key can't store a "running" decision dated ahead that would block the owner's next pause
+export const PAUSE_SKEW_MS = 60e3;
 async function pauseRoute(request, env, deps) {
   const lim = deps.limiter(env);
   if (request.method === 'GET') {
@@ -190,8 +218,8 @@ async function pauseRoute(request, env, deps) {
   const { msg, error } = await readJson(request);
   if (error) return error;
   const d = { seq: msg.seq, paused: msg.paused, sig: msg.sig };
-  // a decision more than 10 minutes in the future is refused (a wrong PC clock would block every later decision)
-  if (!(await verifyPause(env.PAUSE_PUBKEY, d)) || d.seq > Date.now() + 600e3) return json(403, { ok: false, error: 'bad signature' });
+  if (!(await verifyPause(env.PAUSE_PUBKEY, d))) return json(403, { ok: false, error: 'bad signature' });
+  if (Math.abs(d.seq - Date.now()) > PAUSE_SKEW_MS) return json(403, { ok: false, error: 'the decision\'s time is more than a minute away from the worker clock: set your PC clock right (Windows: Settings > Time > Sync now) and try again' });
   const r = await lim.setPause(d);
   return r.ok ? json(200, { ok: true, paused: d.paused }) : json(409, { ok: false, error: 'an equal or newer decision is already stored' });
 }
@@ -236,10 +264,13 @@ export class AlertLimiter {
       if (u.pathname === '/get') return new Response(JSON.stringify((await this.ctx.storage.get(k)) ?? null));
       await this.ctx.storage.put(k, await request.json()); return new Response('ok');
     }
-    if (u.pathname === '/pause') { // only a higher seq replaces the stored decision (checked here, in one place)
+    if (u.pathname === '/pause') { // only a higher seq replaces the stored decision, or a pause a "running" one (AB-102; checked here, in one place)
       const d = await request.json(), cur = await this.ctx.storage.get('pause');
-      if (cur && !(d.seq > cur.seq)) return new Response('no', { status: 409 });
-      await this.ctx.storage.put('pause', { seq: d.seq, paused: d.paused, sig: d.sig }); return new Response('ok');
+      // floor: the highest seq ever stored. A pause stored under a later-dated "running" decision keeps that floor, so
+      // re-posting the (public) "running" decision can't undo the pause; only a newer one can
+      const floor = cur ? Math.max(cur.floor ?? cur.seq, cur.seq) : 0;
+      if (cur && !(d.seq > floor) && !(d.paused === true && cur.paused === false)) return new Response('no', { status: 409 });
+      await this.ctx.storage.put('pause', { seq: d.seq, paused: d.paused, sig: d.sig, floor: Math.max(floor, d.seq) }); return new Response('ok');
     }
     const b = u.searchParams.get('b'), bucket = BUCKETS.includes(b) ? b : 'normal', lim = LIMITS[bucket];
     const now = new Date(), hour = now.toISOString().slice(0, 13), day = hour.slice(0, 10);

@@ -18,7 +18,10 @@ class GapBook {
     this.lastMover = new Map(); // pool -> { payer, height, tx }
     this.otherSeenAt = 0; // last time a watched payer moved a pool
     this.readingSince = null; // first time the blocks were read (the other bot's quiet time counts from here)
-    this.stats = { seen: 0, ours: 0, lost: 0, faded: 0, lostKoin: 0, oursKoin: 0 };
+    // ours: loops the bot itself landed. lost: other bots' transactions that closed gaps we saw (one per transaction,
+    // valued at the biggest gap it closed: one trade closes many overlapping loops through the same pools, and they
+    // are one chance, not many). Overlapping loops our own trade closed are not counted at all.
+    this.stats = { seen: 0, ours: 0, lost: 0, faded: 0, lostKoin: 0 };
   }
 
   // movers: [{ pool, payer, height, tx }] from the blocks just read (chain.poolMoves(...).movers)
@@ -58,11 +61,18 @@ class GapBook {
       for (const p of g.pools) { const m = this.lastMover.get(p); if (m && m.height > g.opened && (!mover || m.height > mover.height)) mover = m; }
       const ours = g.sent === 'landed' || (!!mover && mover.payer === this.self);
       const lost = !ours && !!mover;
-      if (ours) { this.stats.ours++; this.stats.oursKoin += g.value; }
-      else if (lost) { this.stats.lost++; this.stats.lostKoin += g.value; }
-      else this.stats.faded++; // no move seen (e.g. read between two scans): not counted either way
+      if (g.sent === 'landed') this.stats.ours++;
+      else if (!ours && !lost) this.stats.faded++; // no move seen (e.g. read between two scans): not counted either way
       closed.push({ ...g, closer: mover, ours, lost, blocks: mover ? Math.max(0, mover.height - g.opened) : null });
     }
+    // lost gaps: one per closing transaction (its biggest gap carries txBest)
+    const byTx = new Map();
+    for (const g of closed) {
+      if (!g.lost) continue;
+      const t = g.closer.tx || g.closer.payer + '@' + g.closer.height, b = byTx.get(t);
+      if (!b || g.value > b.value) byTx.set(t, g);
+    }
+    for (const g of byTx.values()) { g.txBest = true; this.stats.lost++; this.stats.lostKoin += g.value; }
     return closed;
   }
 
