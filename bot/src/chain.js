@@ -317,8 +317,9 @@ function makeChain(rpcUrls, verifyUrls = []) {
     },
     // AB-070: the pool's time-weighted price totals (get_oracle): token_a's price in token_b, summed over time (Q64.64
     // per second). Two readings give the average price between them, which one trade can't fake.
+    // AB-093: read from the first rpc node only (no failover): a fallback node never decides a reinvest
     async poolOracle(contract, tokenA, tokenB) {
-      const { result: r } = await poolC(contract).functions.get_oracle({ token_a: contractAddr(tokenA), token_b: contractAddr(tokenB) });
+      const { result: r } = await poolC(contract, primary).functions.get_oracle({ token_a: contractAddr(tokenA), token_b: contractAddr(tokenB) });
       return decodeOracle(r);
     },
     async claimOp(contract, tokenA, tokenB, to) {
@@ -458,8 +459,9 @@ function makeChain(rpcUrls, verifyUrls = []) {
     },
     // does the bot's address carry the guard?
     // strict (the 10-minute re-read): a failed read throws, so a node hiccup never looks like "Guard removed"
+    // AB-093: from the first rpc node only (no failover): one fallback node's answer never switches the Guard
     async guardActive(bot, { strict = false } = {}) {
-      try { const r = await provider.invokeGetContractMetadata(bot); return !!(r && r.value && r.value.authorizes_call_contract && r.value.hash); } catch (e) { if (strict) throw e; return false; }
+      try { const r = await primary.invokeGetContractMetadata(bot); return !!(r && r.value && r.value.authorizes_call_contract && r.value.hash); } catch (e) { if (strict) throw e; return false; }
     },
     async ownSwapOp(contract, from, tokenIn, tokenOut, amountIn, minOut) {
       const { operation } = await poolC(contract).functions.swap({

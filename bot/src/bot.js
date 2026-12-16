@@ -370,9 +370,11 @@ class Bot {
   // a failed read throws (state kept); "off" is believed only after two answers in a row, so one odd node answer
   // never switches the bot to plain approvals while the Guard is really on
   async guardRecheck() {
+    // AB-093: read from the first rpc node only (chain.js), and a change either way is believed only after two answers
+    // in a row: a wrong "on" would let loops through unlisted tokens
     const g = await this.chain.guardActive(this.address, { strict: true });
     if (g === this.guardOn) { this.guardOffSeen = 0; return; }
-    if (!g && (this.guardOffSeen = (this.guardOffSeen || 0) + 1) < 2) return;
+    if ((this.guardOffSeen = (this.guardOffSeen || 0) + 1) < 2) return;
     this.guardOffSeen = 0;
     this.log(g ? 'Bot Guard is now ON: listed tokens can be looped again.' : 'Bot Guard is now OFF: loops, fee claims and adds only use pinned tokens until it is back on.');
     this.guardOn = g; this.cycles = null;
@@ -659,7 +661,8 @@ class Bot {
       if (!p) return null;
       // KOIN, vUSDT and vUSDC all have 8 decimals (read on chain 2026-12-10): raw reserves compare directly, and the
       // API's decimals are never trusted. The pool must really be this coin and KOIN (token0 read on chain).
-      const [r, t0] = await Promise.all([this.chain.reserves(p.id), this.chain.token0(p.id)]);
+      // AB-093: from the first rpc node only (no failover) when the chain can do that
+      const [r, t0] = this.chain.primaryPool ? await this.chain.primaryPool(p.id).then(x => [x, x.token0]) : await Promise.all([this.chain.reserves(p.id), this.chain.token0(p.id)]);
       if (t0 !== t && t0 !== ADDR.KOIN) return null;
       const tRes = t0 === t ? r.a : r.b, kRes = t0 === t ? r.b : r.a;
       if (!(tRes > 0n) || !(kRes > 0n)) return null;
@@ -1665,12 +1668,7 @@ class Bot {
     // AB-068: the Guard can be installed (or removed) while the bot runs: read it again every 10 minutes
     if (this.live) setInterval(() => this.guardRecheck().catch(() => {}), 600e3);
     setInterval(() => this.dailyCheck().catch(e => this.log('daily summary failed: ' + e.message)), 60e3);
-    if (this.live) setInterval(async () => {
-      if (await this.isPaused()) return;
-      try { await this.feeCheck(usdOfWith(await this.prices())); } catch (e) { this.log('fee check failed: ' + e.message); }
-      try { await this.aggCheck(); } catch (e) { this.log('aggregator fee check failed: ' + e.message); }
-      try { await this.reinvestCheck(); } catch (e) { this.log('reinvest check failed: ' + e.message); }
-    }, 5 * 60e3);
+    if (this.live) setInterval(() => this.feeRound(), 5 * 60e3);
     // the pool upgrade watch runs even while the bot is paused (it only reads)
     this.upgradeOkAt = Date.now();
     const uw = () => this.upgradeTick();
@@ -2029,6 +2027,7 @@ class Bot {
     a.small = a.small || {}; // token -> when its waiting amount was first seen worth less than the conversion minimum
     a.unpriced = a.unpriced || {}; // token -> since when it has had no price (no route, or none left in the wallet)
     a.kept = a.kept || {}; // token -> fees in a kept token (aggFees.keepTokens): never sold
+    a.ref = a.ref && typeof a.ref === 'object' ? a.ref : {}; // AB-089: token -> earlier main-node prices [{ at, rate }]
     a.booked = Array.isArray(a.booked) ? a.booked : []; // ids of the last fee transactions booked (AB-046: never twice)
     return a;
   }
@@ -2300,6 +2299,7 @@ class Bot {
     const listed = await this.aggListed();
     // entries booked before this check existed (or no longer listed) are dropped, never converted
     const keep = this.aggKeep();
+    for (const t of Object.keys(a.ref)) if (!Object.prototype.hasOwnProperty.call(a.owed, t)) delete a.ref[t]; // AB-089: readings only for waiting piles
     for (const token of Object.keys(a.owed)) if (!this.aggTrusted(token, listed)) { this.record({ kind: 'agg-drop', token, amount: a.owed[token] }); this.log(`aggregator fee: dropped ${token} (not a trusted token)`); delete a.owed[token]; }
     this.saveAgg();
     if (!Object.keys(a.owed).length) return;
@@ -2328,6 +2328,16 @@ class Bot {
       if (!sure) { this.logEvery('agg-primary:' + token, 3600e3, `aggregator fee: ${symOf(token)} waits: its price could not be read on the main node right now`); continue; }
       route = sure;
       const out = route.plan.amountOut;
+      // AB-089: the minimum also comes from a price that does not depend on this moment: the median of this token's
+      // earlier main-node prices (at least aggFees.refMinutes old in all, readings 5+ minutes apart). Selling waits
+      // while it has too few readings, or while the price now is more than aggFees.maxBelowRefPct below that median
+      // (someone may have pushed it down just now). Today's price joins the readings only afterwards.
+      // the price is read for a small probe amount (1% of the pile), so a growing pile's own price impact never looks
+      // like a price drop; the minimum then scales this trade's quote by reference / now
+      const probe = amt / 100n > 0n ? amt / 100n : 1n;
+      const pp = this.planSegments(route.hops, probe);
+      const ref = this.aggRef(token, pp && pp.amountOut > 0n ? Number(pp.amountOut) / Number(probe) : 0, out);
+      if (!ref.ok) { this.logEvery('agg-ref:' + token, 3600e3, `aggregator fee: ${symOf(token)} waits: ${ref.why}`); continue; }
       if (out < floor) {
         a.small[token] = a.small[token] || Date.now();
         if (Date.now() - a.small[token] >= dropMs) { this.aggDrop(token, `worth under ${toK(floor)} KOIN for ${Math.round(dropMs / 3600e3)} hours`); continue; }
@@ -2335,7 +2345,8 @@ class Bot {
         continue;
       }
       delete a.small[token];
-      const minOut = out * BigInt(10000 - Math.round((c.slippagePct ?? 1) * 100)) / 10000n;
+      let minOut = out * BigInt(10000 - Math.round((c.slippagePct ?? 1) * 100)) / 10000n;
+      if (ref.minOut > minOut) minOut = ref.minOut < out ? ref.minOut : out;
       if (minOut <= 0n) continue;
       route.plan.segs[route.plan.segs.length - 1].minOut = minOut;
       items.push({ token, amt, owed, minOut, ...route });
@@ -2386,6 +2397,30 @@ class Bot {
       else if (ownPausedNow(t1.refused)) return;
       else { a.parked[it.token] = Date.now() + 30 * 60e3; this.saveAgg(); this.log(`aggregator fee conversion refused (nothing moved), retry in 30 min: ${it.token} ${t1.refused.slice(0, 200)}`); }
     }
+  }
+  // AB-089: is this main-node price (KOIN per token unit, for a small probe amount) close enough to the token's own
+  // earlier prices? Records it. { ok, why } or { ok: true, minOut }: minOut = this trade's quote `out` scaled to the
+  // reference price, less aggFees.maxBelowRefPct (default 5%), never above `out`
+  aggRef(token, rate, out, now = Date.now()) {
+    const c = this.cfg.aggFees || {};
+    const a = this.agg;
+    const gapPct = Number(c.maxBelowRefPct ?? 5), spanMin = Number(c.refMinutes ?? 20);
+    const gap = Number.isFinite(gapPct) && gapPct >= 0 && gapPct <= 50 ? gapPct : 5;
+    const span = (Number.isFinite(spanMin) && spanMin >= 0 ? spanMin : 20) * 60e3;
+    const list = (Array.isArray(a.ref[token]) ? a.ref[token] : []).filter(r => r && Number.isFinite(r.rate) && r.rate > 0 && Number.isFinite(r.at) && now - r.at <= 864e5 && r.at <= now);
+    const add = () => {
+      if (!(rate > 0) || !Number.isFinite(rate)) return;
+      if (!list.length || now - list[list.length - 1].at >= 5 * 60e3) list.push({ at: now, rate });
+      a.ref[token] = list.slice(-12);
+    };
+    if (span === 0) { add(); return { ok: true, minOut: 0n }; } // aggFees.refMinutes 0: the owner turned this check off
+    if (list.length < 2 || now - list[0].at < span) { add(); return { ok: false, why: `learning its price first (needs readings over ${Math.round(span / 60e3)} minutes)` }; }
+    const sorted = list.map(r => r.rate).sort((x, y) => x - y);
+    const mid = sorted.length % 2 ? sorted[(sorted.length - 1) / 2] : (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2;
+    add();
+    if (!(rate > 0) || !(rate >= mid * (1 - gap / 100))) return { ok: false, why: `its price now is ${((1 - rate / mid) * 100).toFixed(1)}% below its usual price (limit ${gap}%)` };
+    const m = BigInt(Math.floor(Number(out) * (mid / rate) * (1 - gap / 100)));
+    return { ok: true, minOut: m < out ? m : out };
   }
   // AB-079: the route's pools read again on the primary node only (no failover): reserves, token order and, for our
   // own pools, the fee. If the primary node can't answer, the token waits (a fallback node never sets the minimum).
@@ -2444,14 +2479,28 @@ class Bot {
     }
     return best;
   }
+  // AB-089/093: the 5-minute fee round never overlaps itself: a round still busy (slow nodes) makes the next one skip,
+  // so the same fee is never scanned, booked or sold by two rounds at once
+  async feeRound() {
+    if (this._feeRound) { this.logEvery('fee-round-busy', 3600e3, 'fee check: the previous round is still running; this one is skipped'); return; }
+    this._feeRound = true;
+    try {
+      if (await this.isPaused()) return;
+      try { await this.feeCheck(usdOfWith(await this.prices())); } catch (e) { this.log('fee check failed: ' + e.message); }
+      try { await this.aggCheck(); } catch (e) { this.log('aggregator fee check failed: ' + e.message); }
+      try { await this.reinvestCheck(); } catch (e) { this.log('reinvest check failed: ' + e.message); }
+    } finally { this._feeRound = false; }
+  }
   async aggCheck() {
     const c = this.cfg.aggFees || {};
     if (!this.live || c.enabled === false || !this.chain.accountHistory) return;
+    if (this._aggBusy) return; // AB-089: one aggregator check at a time
     if (await this.isPaused()) return;
     if (Date.now() - (this.lastAgg || 0) < (c.checkEveryMin ?? 10) * 60e3) return;
     this.lastAgg = Date.now();
     this._aggRun = {}; // fresh token list and pair list for this check, read at most once each
-    try { await this.aggScan(); await this.aggConvert(); } finally { this._aggRun = null; }
+    this._aggBusy = true;
+    try { await this.aggScan(); await this.aggConvert(); } finally { this._aggRun = null; this._aggBusy = false; }
   }
 
   // KOIN the bot has EARNED (KOIN fees claimed + loop profits) and not yet put into the pools.
