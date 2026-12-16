@@ -51,20 +51,21 @@
   // one table row per pool held, from the shares one wallet has in each pool. Used by "Your positions" (the
   // connected wallet) and "Check any address" (any wallet, read only). held: [{ p, mine }], flows: from loadFlows.
   function positionRows(held, flows) {
-    const { T, fmt, fromRaw, usd, pxOf } = A();
+    // values in the visitor's unit, KOIN or USD (js/koin-value.js); zero shown as $0 / 0 KOIN
+    const { T, fmt, fromRaw } = A(), usd = A().money || A().usd, val = A().val || ((s, x) => x * A().pxOf(s)), zero = A().inKoin && A().inKoin() ? '0 KOIN' : '$0';
     let totNow = 0, totHold = 0, totAll = 0;
     const html = held.map(({ p, mine }) => {
       const amtA = mine * p.ra / p.total, amtB = mine * p.rb / p.total;
       const nA = fromRaw(amtA, T[p.A].dec), nB = fromRaw(amtB, T[p.B].dec);
-      const now = nA * pxOf(p.A) + nB * pxOf(p.B);
+      const now = val(p.A, nA) + val(p.B, nB);
       totAll += now;
       const f = flows[[T[p.A].id, T[p.B].id].join('/')] || flows[[T[p.B].id, T[p.A].id].join('/')];
       let vs = '—';
       if (f && !f.moved && (f.a > 0n || f.b > 0n)) {
         const sameOrder = flows[[T[p.A].id, T[p.B].id].join('/')] === f;
         const dA = fromRaw(sameOrder ? f.a : f.b, T[p.A].dec), dB = fromRaw(sameOrder ? f.b : f.a, T[p.B].dec);
-        const hold = Math.max(0, dA) * pxOf(p.A) + Math.max(0, dB) * pxOf(p.B);
-        if (hold > 0) { totNow += now; totHold += hold; const d = now - hold, pc = d / hold * 100; vs = `<span class="${d >= 0 ? 'up' : 'down'}">${d >= 0 ? '+' : ''}${usd(Math.abs(d)) === '—' ? '$0' : (d < 0 ? '-' : '') + usd(Math.abs(d))} (${d >= 0 ? '+' : ''}${fmt(pc, 2)}%)</span>`; }
+        const hold = val(p.A, Math.max(0, dA)) + val(p.B, Math.max(0, dB));
+        if (hold > 0) { totNow += now; totHold += hold; const d = now - hold, pc = d / hold * 100; vs = `<span class="${d >= 0 ? 'up' : 'down'}">${d >= 0 ? '+' : ''}${usd(Math.abs(d)) === '—' ? zero : (d < 0 ? '-' : '') + usd(Math.abs(d))} (${d >= 0 ? '+' : ''}${fmt(pc, 2)}%)</span>`; }
       }
       const share = Number(mine) / Number(p.total) * 100;
       return `<tr><td>${p.A} / ${p.B}</td><td>${fmt(share, share < 1 ? 4 : 2)}%</td><td>${fmt(nA, 6)} ${p.A}<br>${fmt(nB, 6)} ${p.B}</td><td>${usd(now)}</td><td>${+(p.fee / 100 * (1 - (p.os ?? 1000) / 10000)).toFixed(4)}%</td><td>${vs}</td></tr>`;
@@ -72,7 +73,7 @@
     return { html, totNow, totHold, totAll };
   }
   const sumLine = (r, who) => {
-    const { usd } = A(), d = r.totNow - r.totHold;
+    const usd = A().money || A().usd, d = r.totNow - r.totHold;
     return r.totHold ? `${who} <b>${usd(r.totNow)}</b> now · <b class="${d >= 0 ? 'up' : 'down'}">${d >= 0 ? '+' : '-'}${usd(Math.abs(d))}</b> compared with just holding the tokens put in` : '';
   };
   async function renderPositions() {
@@ -111,7 +112,7 @@
     if (!held.length) { box.innerHTML = (miss || '<tr><td colspan="6" class="empty">This address has no liquidity in A Few Pools.</td></tr>'); $('lkSum').innerHTML = `Address <b>${A().esc(look.addr)}</b>`; return; }
     const r = positionRows(held, look.flows || {});
     box.innerHTML = r.html + miss;
-    $('lkSum').innerHTML = `Address <b>${A().esc(look.addr)}</b> · worth <b>${A().usd(r.totAll)}</b> in ${held.length} pool${held.length > 1 ? 's' : ''}` + (r.totHold ? '<br>' + sumLine(r, 'Its deposits are worth') : '');
+    $('lkSum').innerHTML = `Address <b>${A().esc(look.addr)}</b> · worth <b>${(A().money || A().usd)(r.totAll)}</b> in ${held.length} pool${held.length > 1 ? 's' : ''}` + (r.totHold ? '<br>' + sumLine(r, 'Its deposits are worth') : '');
   }
   async function runLookup() {
     const box = $('lkBody'), btn = $('lkGo'); if (!box) return;
@@ -199,7 +200,7 @@
     btn.disabled = true; sum.textContent = '';
     box.innerHTML = '<tr><td colspan="5" class="empty">Reading this pool\'s deposits and shares from the pool contract…</td></tr>';
     try {
-      const { T, pool, fmt, fromRaw, usd, pxOf, esc } = A();
+      const { T, pool, fmt, fromRaw, esc } = A(), money = A().money || A().usd, val = A().val || ((s, x) => x * A().pxOf(s));
       const c = await loadProviderAccounts();
       const cfg = window.POOLS_CONFIG || {};
       const who = new Set(c.byPair[pairKey(T[p.A].id, T[p.B].id)] || []);
@@ -213,7 +214,7 @@
       const row = (label, s) => {
         const a = fromRaw(s * p.ra / p.total, T[p.A].dec), b = fromRaw(s * p.rb / p.total, T[p.B].dec);
         const pct = Number(s * 1000000n / p.total) / 10000;
-        return `<tr><td style="overflow-wrap:anywhere">${label}</td><td>${fmt(pct, pct < 1 ? 4 : 2)}%</td><td>${fmt(a, 6)} ${esc(p.A)}<br>${fmt(b, 6)} ${esc(p.B)}</td><td>${usd(a * pxOf(p.A) + b * pxOf(p.B))}</td><td>`;
+        return `<tr><td style="overflow-wrap:anywhere">${label}</td><td>${fmt(pct, pct < 1 ? 4 : 2)}%</td><td>${fmt(a, 6)} ${esc(p.A)}<br>${fmt(b, 6)} ${esc(p.B)}</td><td>${money(val(p.A, a) + val(p.B, b))}</td><td>`;
       };
       let html = out.rows.map(r => row(`${esc(r.addr)}${whoLabel(r.addr)}`, r.s) + `<button class="btn" type="button" data-lp-check="${esc(r.addr)}">Check</button></td></tr>`).join('');
       if (out.missing > 0n) html += row('<span style="color:var(--mute)">Shares whose wallet was not found (older history not read)</span>', out.missing) + '</td></tr>';

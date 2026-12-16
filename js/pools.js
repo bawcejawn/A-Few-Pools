@@ -209,34 +209,40 @@
   };
   const usdOf = (sym, raw) => fromRaw(raw, T[sym].dec) * pxOf(sym);
   const poolUsd = p => { const a = usdOf(p.A, p.ra), b = usdOf(p.B, p.rb); return a && b ? a + b : (a || b) * 2; };
-  // Display only (the pools table, totals, volume, pool stats). With no trustworthy KOIN dollar price (KOIN_USD = 0,
-  // e.g. after the 10 Dec 2026 bridge exploit emptied every KOIN pool of bridged dollar tokens), counting vUSDT and
-  // vUSDC as $1 on their own gave odd totals ($2.73 for the whole site). Then every value is shown in KOIN instead,
-  // and the bridged tokens (vUSDT, vUSDC, vETH) count for nothing: their pools are dust and their KOIN price there
-  // says nothing about what they are worth. Deposits, warnings and start prices still use pxOf, unchanged.
-  const BRIDGED = new Set([KP_IDS.VUSDT, KP_IDS.VUSDC, KP_IDS.VETH]);
-  const inKoin = () => !(KOIN_USD > 0);
-  const koinOf = sym => {
-    const t = T[sym]; if (!t) return 0; if (sym === 'KOIN') return 1; if (t.usd || BRIDGED.has(t.id)) return 0;
-    const p = POOLS.find(q => (q.A === 'KOIN' && q.B === sym) || (q.B === 'KOIN' && q.A === sym));
-    if (p && p.ra && p.rb) {
-      const k = fromRaw(p.A === 'KOIN' ? p.ra : p.rb, T.KOIN.dec), o = fromRaw(p.A === 'KOIN' ? p.rb : p.ra, t.dec);
-      if (o > 0) return k / o;
-    }
-    // KoinDX's deepest KOIN pair (the market list counts KOIN reserves, never a dollar figure): KOIN per token
-    return MARKET_KOINPX > 0 && MARKET[sym] > 0 ? MARKET[sym] / MARKET_KOINPX : 0;
+  // Display only (the pools table, totals, volume, pool stats, positions). Values are shown in KOIN or in US dollars,
+  // the visitor's choice (KOIN | USD in the top bar, js/koin-value.js; Carl 2026-12-15). With no trustworthy KOIN dollar
+  // price (KOIN_USD = 0, e.g. after the 10 Dec 2026 bridge exploit) they are in KOIN whatever the choice.
+  // KOIN prices come only from pool reserves (ours + KoinDX's pairs, js/koin-value.js): every token a pool links to
+  // KOIN has one, so every pool counts both of its sides (never one side doubled, never one side left out). A pool
+  // no route links to KOIN (BUN/FLOUR) has no value and says why. Deposits, warnings and start prices still use pxOf.
+  const KVAL = window.KoinValue;
+  const inKoin = () => !(KOIN_USD > 0) || !!(KVAL && KVAL.get() === 'KOIN');
+  let KPX = null, KPX_FOR = null;
+  const koinMap = () => {
+    if (!KVAL) return new Map();
+    if (KPX && KPX_FOR && KPX_FOR[0] === POOLS && KPX_FOR[1] === KDX_RAW) return KPX;
+    const idOf = t => (t === 'koin' ? T.KOIN.id : t);
+    const pairs = POOLS.filter(p => T[p.A] && T[p.B]).map(p => ({ a: T[p.A].id, b: T[p.B].id, ra: fromRaw(p.ra, T[p.A].dec), rb: fromRaw(p.rb, T[p.B].dec), venue: 'A Few Pools' }))
+      .concat((KDX_RAW || []).filter(p => p && p.token0 && p.token1).map(p => ({ a: idOf(p.token0.id), b: idOf(p.token1.id), ra: +p.reserve0, rb: +p.reserve1, venue: 'KoinDX' })));
+    KPX = KVAL.prices(pairs, T.KOIN.id); KPX_FOR = [POOLS, KDX_RAW];
+    return KPX;
   };
-  const valOf = (sym, raw) => (inKoin() ? fromRaw(raw, T[sym].dec) * koinOf(sym) : usdOf(sym, raw));
-  // In KOIN only what can be valued is counted: a bridged side is left out, never assumed to be worth as much as the
-  // other side (doubling the KOIN side would count the bridged tokens at the pool's own, broken price).
-  const poolVal = p => { const a = valOf(p.A, p.ra), b = valOf(p.B, p.rb); return inKoin() ? a + b : a && b ? a + b : (a || b) * 2; };
-  const money = x => (!inKoin() ? usd(x) : !x ? '—' : x < 0.01 ? '< 0.01 KOIN' : `${fmt(x, x >= 100 ? 0 : 2)} KOIN`);
-  const UNIT_NOTE = 'KOIN has no trustworthy dollar price right now: the Koinos pools of bridged dollar tokens (vUSDT, vUSDC, vETH) are nearly empty since the bridge behind them was exploited, and KOIN has no other live dollar market. Values are shown in KOIN and count only what can be valued in KOIN: bridged tokens in a pool are left out (see Reserves for them).';
+  const koinOf = sym => { const t = T[sym], v = t && koinMap().get(t.id); return v ? v.koin : 0; };
+  // dollars: the token's usual dollar price, or its KOIN price times KOIN's dollar price when it has none
+  const usdPx = sym => pxOf(sym) || koinOf(sym) * KOIN_USD;
+  const valOf = (sym, raw) => fromRaw(raw, T[sym].dec) * (inKoin() ? koinOf(sym) : usdPx(sym));
+  // a pool counts both sides; a side with no price only when no route links that pool to KOIN (then the pool is '—')
+  const poolVal = p => { const a = valOf(p.A, p.ra), b = valOf(p.B, p.rb); return a && b ? a + b : 0; };
+  const money = x => (!inKoin() ? usd(x) : !x ? '—' : KVAL ? KVAL.fmtKoin(x) : x < 0.01 ? '< 0.01 KOIN' : `${fmt(x, x >= 100 ? 0 : 2)} KOIN`);
+  const UNIT_NOTE = 'KOIN has no trustworthy dollar price right now: the Koinos pools of bridged dollar tokens (vUSDT, vUSDC, vETH) are nearly empty since the bridge behind them was exploited, and KOIN has no other live dollar market. Values are shown in KOIN, at what each token trades for in KOIN in the pools right now.';
+  const KOIN_NOTE = 'Values in KOIN, at what each token trades for in KOIN in the pools (ours and KoinDX) right now. A pool with no route to KOIN shows —.';
   // the column and total labels follow the unit (phone cards copy their labels from the table head)
   // (written only when the unit changes, so a translated label is left alone between renders)
-  let UNIT_SHOWN = 'USD'; // what index.html starts with
+  let UNIT_SHOWN = 'USD', NOTE_SHOWN = null; // what index.html starts with
   function paintUnits() {
     const k = inKoin();
+    // written only when it changes (a translated note is left alone between renders)
+    if ($('sUnitNote')) { const n = !(KOIN_USD > 0) ? UNIT_NOTE : k ? KOIN_NOTE : ''; $('sUnitNote').hidden = !n; if (NOTE_SHOWN !== n) { NOTE_SHOWN = n; $('sUnitNote').textContent = n; } }
     if ((k ? 'KOIN' : 'USD') === UNIT_SHOWN) return;
     UNIT_SHOWN = k ? 'KOIN' : 'USD';
     const set = (el, txt) => { const n = el && [...el.childNodes].find(c => c.nodeType === 3 && c.nodeValue.trim()); if (n) n.nodeValue = txt + ' '; };
@@ -244,7 +250,6 @@
     set($('sVolL'), k ? 'Volume, 24 hours (KOIN)' : 'Volume, 24 hours (USD)');
     set(document.querySelector('#list th[data-sort=liq] .thSort'), k ? 'Liquidity (KOIN)' : 'Liquidity (USD)');
     set($('stLiqL'), k ? 'Liquidity (KOIN)' : 'Liquidity (USD)');
-    if ($('sUnitNote')) { $('sUnitNote').hidden = !k; $('sUnitNote').textContent = k ? UNIT_NOTE : ''; }
   }
 
   // KoinDX market prices (USD) per token, from each token's deepest KoinDX pair. Used to start a new pool at
@@ -381,8 +386,8 @@
       const ti = byId(x.a), to = byId(x.b), k = pairKey(x.a, x.b);
       const v = vol[k] = vol[k] || { usd: 0, koin: 0, n: 0 };
       // valued at today's price of the token going in, or of the token coming out if the first has no price
-      const vin = ti ? fromRaw(x.amt, ti.dec) * pxOf(ti.sym) : 0, vout = to ? fromRaw(x.out, to.dec) * pxOf(to.sym) : 0;
-      // the same in KOIN, for when there is no trustworthy dollar price (bridged tokens count for nothing then)
+      const vin = ti ? fromRaw(x.amt, ti.dec) * usdPx(ti.sym) : 0, vout = to ? fromRaw(x.out, to.dec) * usdPx(to.sym) : 0;
+      // the same in KOIN (shown when KOIN is chosen, or when there is no trustworthy dollar price)
       const kin = ti ? fromRaw(x.amt, ti.dec) * koinOf(ti.sym) : 0, kout = to ? fromRaw(x.out, to.dec) * koinOf(to.sym) : 0;
       v.n++; v.usd += vin || vout; v.koin += kin || kout;
     }
@@ -417,7 +422,7 @@
     if (window.AFPPoolsList) {
       const S5 = (window.AFPLaunch && window.AFPLaunch.SETTINGS) || {}, kpx = pxOf('KOIN');
       const rows = sorted.map(p => ({ p, A: p.A, B: p.B, idA: T[p.A].id, idB: T[p.B].id, mine: !!p.mine,
-        koin: p.A === 'KOIN' ? fromRaw(p.ra, T.KOIN.dec) : p.B === 'KOIN' ? fromRaw(p.rb, T.KOIN.dec) : kpx ? poolUsd(p) / 2 / kpx : (Math.max(valOf(p.A, p.ra), valOf(p.B, p.rb)) || null) }));
+        koin: p.A === 'KOIN' ? fromRaw(p.ra, T.KOIN.dec) : p.B === 'KOIN' ? fromRaw(p.rb, T.KOIN.dec) : kpx ? poolUsd(p) / 2 / kpx : ((fromRaw(p.ra, T[p.A].dec) * koinOf(p.A) + fromRaw(p.rb, T[p.B].dec) * koinOf(p.B)) / 2 || null) }));
       shaped = window.AFPPoolsList.shape(rows, { query: ($('pFind') || {}).value, showAll: LIST.all, showSmall: LIST.small, top: S5.topPools || 10, minKoin: S5.minKoin || 0,
         official: [...siteIds()], verified: ((window.AFPLaunch && window.AFPLaunch.OWNER_VERIFIED) || []).map(v => v.id) });
       list = shaped.rows.map(r => r.p.p); shaped.rows.forEach(r => TAG.set(r.p.p, r.tag));
@@ -436,7 +441,7 @@
       const price = p.ra ? fromRaw(p.rb, T[p.B].dec) / fromRaw(p.ra, T[p.A].dec) : 0;
       return `<tr><td>${esc(p.A)} / ${esc(p.B)}${tagHtml(TAG.get(p))}</td><td><span class="feeTag">${p.fee / 100}%</span></td>
         <td class="resCell"><span><span>${fmt(fromRaw(p.ra, T[p.A].dec), 4)} ${p.A}</span> <span>· ${fmt(fromRaw(p.rb, T[p.B].dec), 4)} ${p.B}</span></span></td>
-        <td>${price && price < 0.001 ? `1 ${p.B} = ${fmt(1 / price, 4)} ${p.A}` : `1 ${p.A} = ${fmt(price, price < 1 ? 8 : 4)} ${p.B}`}</td><td>${money(poolVal(p))}</td>
+        <td>${price && price < 0.001 ? `1 ${p.B} = ${fmt(1 / price, 4)} ${p.A}` : `1 ${p.A} = ${fmt(price, price < 1 ? 8 : 4)} ${p.B}`}</td><td${poolVal(p) ? '' : ` title="${KVAL ? KVAL.NO_ROUTE : ''}"`}>${money(poolVal(p))}</td>
         <td>${(v => (v == null ? '…' : !v.n ? (inKoin() ? '0 KOIN' : '$0') : volVal(v) ? money(volVal(v)) : '—'))(volOf(p))}</td>
         <td>${p.mine ? fmt(share, 2) + '%' : '—'}</td>
         <td class="actCell"><span class="poolActs"><button type="button" class="go" data-pool-act="trade" data-a="${esc(p.A)}" data-b="${esc(p.B)}">Trade</button><button type="button" data-pool-act="add" data-a="${esc(p.A)}" data-b="${esc(p.B)}">Add liquidity</button></span></td></tr>`;
@@ -1624,6 +1629,8 @@
     try { const k = JSON.parse(sessionStorage.getItem(KV_KEY) || 'null'); if (k && k.sessionId && k.address) { KVS = k; kvApi('status', { query: kvCreds() }).then(st => { if (st.connected && st.address === k.address) kvWatch(); else kvForget(); }, e => { if (e.status === 404 || e.status === 410) kvForget(); else kvWatch(); }); } } catch (e) {}
     $('wPick').onchange = e => guarded(useAccount)(e.target.value);
     $('slip').onchange = () => { renderAdd(); renderRem(); if (window.AFP && AFP.onSlip) AFP.onSlip(); };
+    // KOIN | USD switched (top bar or phone More sheet): everything that shows a value is drawn again
+    addEventListener('afp:unit', () => { try { renderAll(); } catch (e) { console.warn('unit', e); } });
     document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
       document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x === b));
       $('lAdd').hidden = b.dataset.t !== 'add'; $('lRem').hidden = b.dataset.t !== 'remove';
@@ -1714,6 +1721,8 @@
   window.KP = { quote, toRaw, fromRaw, get pools() { return POOLS; } };
   // for js/pools-insights.js (positions and charts)
   window.AFP = { T, CONTRACT, siteIds, MANA_KEEP, provider, fmt, fromRaw, toRaw, rawStr, usd, short, esc, pxOf, pb, b64, onRefresh: [], get pools() { return POOLS; }, get wallet() { return W.address; },
-    get W() { return W; }, get KOIN_USD_SRC() { return KOIN_USD_SRC; }, get KDX_RAW() { return KDX_RAW; }, get KDX_DONE() { return KDX_DONE; }, pool, periphery, PERIPHERY, op, send, review, ensureConnected, guarded, slipBps, lookupToken, loadPools, toast, big,
+    get W() { return W; }, get KOIN_USD_SRC() { return KOIN_USD_SRC; }, get KDX_RAW() { return KDX_RAW; }, get KDX_DONE() { return KDX_DONE; }, pool, periphery, PERIPHERY, op, send,
+    // values in the visitor's unit (KOIN or USD, js/koin-value.js): val(sym, whole tokens) -> number, money(number) -> text
+    inKoin, koinOf, money, val: (sym, x) => (T[sym] ? x * (inKoin() ? koinOf(sym) : usdPx(sym)) : 0), review, ensureConnected, guarded, slipBps, lookupToken, loadPools, toast, big,
     addAbi: (id, abi) => { if (!plainAbis[id]) plainAbis[id] = JSON.parse(JSON.stringify(abi || TOKEN_ABI)); } }; // abi: another contract's calls (KoinCity page)
 })();

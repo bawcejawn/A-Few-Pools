@@ -140,8 +140,10 @@ function render(){
   let v=0;for(let i=1;i<rows.length;i++){const r=rows[i];if(r.t>now-86400&&r.kind==='Swap')v+=Math.abs(r.b-rows[i-1].b);}
   $('vol').textContent=n(v,0);
   const vhpKoin=last.b/last.a;
-  $('usd').textContent=koinUsd?`VHP $${n(vhpKoin*koinUsd,5)}`:'—';
-  $('usdLbl').textContent=koinUsd?`≈ USD · KOIN $${n(koinUsd,5)} (${koinUsdSrc?koinUsdSrc.label+(koinUsdSrc.thin?', thin: rough':''):'KoinDX'})`:'≈ USD (no deep enough KOIN pool right now)';
+  // KOIN | USD (the visitor's choice, js/koin-value.js): in KOIN, VHP's value is this pool's KOIN per VHP
+  if(window.KoinValue&&KoinValue.get()==='KOIN'){$('usd').textContent=`VHP ${n(vhpKoin,5)} KOIN`;$('usdLbl').textContent='Value in KOIN (this pool)';}
+  else{$('usd').textContent=koinUsd?`VHP $${n(vhpKoin*koinUsd,5)}`:'—';
+  $('usdLbl').textContent=koinUsd?`≈ USD · KOIN $${n(koinUsd,5)} (${koinUsdSrc?koinUsdSrc.label+(koinUsdSrc.thin?', thin: rough':''):'KoinDX'})`:'≈ USD (no deep enough KOIN pool right now)';}
 
   const tb=[];
   for(let i=rows.length-1;i>=Math.max(1,rows.length-40);i--){
@@ -165,7 +167,8 @@ const breakEven=(rin,rout)=>Math.max(0,(rout*FEE-rin)/FEE);
 let bestBuy=0;
 function arb(){
   const last=rows[rows.length-1]; if(!last||!last.a||!last.b) return;
-  const V=last.a, K=last.b, usd=v=>koinUsd?` ($${n(v*koinUsd,2)})`:'';
+  const V=last.a, K=last.b, inK=window.KoinValue&&KoinValue.get()==='KOIN';
+  const usd=v=>inK?` (≈ ${n(v*K/V,2)} KOIN)`:koinUsd?` ($${n(v*koinUsd,2)})`:''; // v VHP, in the visitor's unit
   // buy VHP with KOIN in pool
   const buyRate=FEE*V/K, bx=bestSize(K,V), bo=swapOut(K,V,bx), bg=bo-bx;
   bestBuy=bx;
@@ -220,6 +223,7 @@ group('inv',v=>{inv=v==='1';render();});
 $('more').addEventListener('click',async()=>{if(busy)return;busy=true;try{await loadOlder(5);save();}catch(e){status('Load failed: '+e.message);}busy=false;render();});
 $('reload').addEventListener('click',refresh);
 
+addEventListener('afp:unit',()=>{try{render()}catch(e){}});
 window.KC={get rows(){return rows},get koinUsd(){return koinUsd},rpc,pb,b64,refresh,hooks:[]};
 (async()=>{
   try{const s=localStorage.getItem('vhpkoin-tf');if(s){tf=+s;for(const x of $('tf').children)x.classList.toggle('on',x.dataset.v===s);}}catch(e){}
