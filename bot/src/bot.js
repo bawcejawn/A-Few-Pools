@@ -663,6 +663,10 @@ class Bot {
       if (t0 !== t && t0 !== ADDR.KOIN) return null;
       const tRes = t0 === t ? r.a : r.b, kRes = t0 === t ? r.b : r.a;
       if (!(tRes > 0n) || !(kRes > 0n)) return null;
+      // AB-103: token0 names only one side. Both sides are checked: the pair really holds at least its reserve of
+      // this coin AND of KOIN (read from the two token contracts), so a pair of KOIN and a look-alike never counts
+      const [hasT, hasK] = await Promise.all([this.chain.balance(t, p.id), this.chain.balance('koin', p.id)]);
+      if (!(typeof hasT === 'bigint' && hasT >= tRes) || !(typeof hasK === 'bigint' && hasK >= kRes)) return null;
       return Number(kRes) / Number(tRes);
     };
     try {
@@ -1779,6 +1783,10 @@ class Bot {
       return out;
     };
     let pools = await readFees();
+    // AB-103: a claim runs both tokens' transfer code inside a transaction the bot signs: only pools whose tokens still
+    // run their pinned code are claimed (a changed token's fees wait; the alert about it already went out)
+    const pinned = async list => { const ok = []; for (const p of list) if (await this.codePinsOk([p.tokenA, p.tokenB])) ok.push(p); return ok; };
+    pools = await pinned(pools);
     if (!pools.length) return null;
     let usd = pools.reduce((a, p) => a + usdOf(p.tokenA, p.feesA) + usdOf(p.tokenB, p.feesB), 0);
     // the weekly claim counts from the last claim, or from the first time the bot saw auto-claim on
@@ -1800,7 +1808,7 @@ class Bot {
       // batch did go through after all.
       this.log(`fee claim batch refused (${String(e.message).slice(0, 120)}); claiming pool by pool`);
       const done = [], ids = [], refused = [];
-      for (const p of await readFees()) {
+      for (const p of await pinned(await readFees())) {
         // the split sends extra transactions: stop when the mana kept back for VHP would be touched
         if (done.length + refused.length && this.vhpManaReserve(await this.wallet()) > 0n && this.manaHeld(await this.wallet(), 'Fee claims')) break;
         try {
@@ -2337,6 +2345,9 @@ class Bot {
       delete a.small[token];
       const minOut = out * BigInt(10000 - Math.round((c.slippagePct ?? 1) * 100)) / 10000n;
       if (minOut <= 0n) continue;
+      // AB-103: the swap runs the fee token's code, the router's and each pair's inside a transaction the bot signs:
+      // every one of them must still run the code it was pinned with (the same check as loops; a changed one waits)
+      if (!(await this.codePinsOk([route.hops[0].from, ...route.hops.map(h => h.to)], Bot.pinContracts(route.hops)))) { this.logEvery('agg-pin:' + token, 3600e3, `aggregator fee: ${symOf(token)} waits: a contract on its route no longer runs its pinned code`); continue; }
       route.plan.segs[route.plan.segs.length - 1].minOut = minOut;
       items.push({ token, amt, owed, minOut, ...route });
     }
@@ -2569,6 +2580,8 @@ class Bot {
       const sa = a * p.totalShares / p.reserveA, sb = b * p.totalShares / p.reserveB;
       const minShares = (sa < sb ? sa : sb) * 995n / 1000n;
       if (minShares <= 0n) continue;
+      // AB-103: the deposit runs both tokens' code inside a transaction the bot signs: both must run their pinned code
+      if (!(await this.codePinsOk([p.tokenA, p.tokenB]))) { this.logEvery('reinvest-pin:' + pk, 3600e3, `fee reinvest into ${p.tokenA.slice(0, 6)}/${p.tokenB.slice(0, 6)} waits: one of its tokens no longer runs its pinned code`); continue; }
       let tx;
       // only once the chain accepted it: lower what is left to reinvest (a refused deposit keeps it all). Also run for
       // a send that timed out and went into a block later (W9a), so the same KOIN is never reinvested twice
