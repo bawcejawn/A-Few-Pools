@@ -75,6 +75,14 @@ function isAddress(a: Uint8Array | null): bool {
   return a != null && a.length == 25 && a[0] == 0;
 }
 
+// AB-113: saturating totals. A total at u64 max stays there; below it, a removal larger than the total is a bug.
+function addSat(t: u64, w: u64): u64 { return t + w < t ? u64.MAX_VALUE : t + w; }
+function subSat(t: u64, w: u64): u64 {
+  if (t == u64.MAX_VALUE) return t;
+  if (t < w) fail("totals out of step");
+  return t - w;
+}
+
 export class Votes {
   callArgs: System.getArgumentsReturn | null;
 
@@ -154,6 +162,13 @@ export class Votes {
     if (c.caller.length > 0) fail("owner actions must be called directly, not from another contract");
   }
 
+  // AB-104: a vote must come from the signed transaction itself, or from the voter's own smart wallet; never from
+  // another contract running inside a transaction the voter signed (it would vote with the voter's weight)
+  _requireDirectFor(account: Uint8Array): void {
+    const caller = System.getCaller().caller;
+    if (caller.length != 0 && !Arrays.equal(caller, account)) fail("call this directly from your wallet, not through another contract");
+  }
+
   _requireOwner(): votes.settings {
     this._requireDirect();
     const s = this._settings();
@@ -189,15 +204,15 @@ export class Votes {
     if (was.value == choice && was.weight == weight) return;
     const t = this.totals.get(item)!;
     t.item = name;
-    if (was.value == UP) { if (t.up < was.weight) fail("totals out of step"); t.up -= was.weight; }
-    else if (was.value == DOWN) { if (t.down < was.weight) fail("totals out of step"); t.down -= was.weight; }
-    if (choice == UP) {
-      if (t.up + weight < t.up) fail("total too large");
-      t.up += weight;
-    } else if (choice == DOWN) {
-      if (t.down + weight < t.down) fail("total too large");
-      t.down += weight;
-    }
+    // AB-113 (AFP2-04): a side's total stops at u64 max ("more than can be counted") instead of refusing every later
+    // vote; once there it stays there (the true total is unknown), so a near-u64 vote can't block anyone else's vote.
+    // Accepted trade-off: a side that reached max reads "max" for good, even after those votes are taken back. Only
+    // reachable with a token whose balances come near u64 max (KOIN, vUSDT etc. are far below); weighted results are
+    // advisory (AB-049 part 2).
+    if (was.value == UP) t.up = subSat(t.up, was.weight);
+    else if (was.value == DOWN) t.down = subSat(t.down, was.weight);
+    if (choice == UP) t.up = addSat(t.up, weight);
+    else if (choice == DOWN) t.down = addSat(t.down, weight);
     if (was.value == NONE && choice != NONE) { t.voters += 1; t.locked = true; }
     else if (was.value != NONE && choice == NONE) { if (t.voters == 0) fail("totals out of step"); t.voters -= 1; }
     this.totals.put(item, t);
@@ -223,6 +238,7 @@ export class Votes {
     // AB-049: only items the owner opened accept votes (taking a vote back always works)
     if (args.choice != NONE && this.opened.get(item)!.value == 0) fail("this item is not open for votes");
     this._requireAuthority(voter);
+    this._requireDirectFor(voter); // AB-104
     // the token is asked BEFORE this vote is read, so nothing the token does during the call can make it stale
     let weight: u64 = 0;
     if (args.choice != NONE) {

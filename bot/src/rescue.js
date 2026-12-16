@@ -9,6 +9,7 @@
 // runs in a transaction the bot signs, so it goes after the known tokens), then KOIN last. On Koinos, KOIN
 // can only move as fast as its mana allows (it refills over about 5 days), for a thief too: --watch keeps sending.
 const fs = require('fs');
+const { readConfig } = require('./config-file');
 const path = require('path');
 const readline = require('readline');
 const { makeChain, loadSigner, ADDR } = require('./chain');
@@ -197,7 +198,7 @@ async function main() {
   fs.mkdirSync(dataDir, { recursive: true });
   const { acquireLock } = require('./guard');
   try { acquireLock(dataDir); } catch (e) { console.error(e.message + '\nClose the bot window first, then run this again.'); process.exit(3); }
-  const cfg = JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8'));
+  const cfg = readConfig(path.join(dir, 'config.json'));
   const signer = loadSigner(fs.readFileSync(path.resolve(dir, cfg.keyFile || 'bot.key'), 'utf8'));
   const confirm = async dest => {
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
