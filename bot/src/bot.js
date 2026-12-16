@@ -1412,8 +1412,14 @@ class Bot {
         }
       }
       let tx;
+      // AB-098: the bot's KOIN balance as the transaction goes out, read alongside the send (no added wait), so the
+      // KOIN profit booked can never be more than the balance really rose
+      const koinLoops = group.filter(g => g.l.start === 'koin');
+      const koinBefore = koinLoops.length ? Promise.resolve().then(() => this.chain.balance('koin', this.address)).catch(() => null) : null;
       // several loops: each keeps its own mana ceiling (LOOP_TX_MANA_KOIN), so the ceiling is that many times one loop's
-      // a send that timed out but lands later is booked then (settlePending), with the same rows as below
+      // a send that timed out but lands later is booked then (settlePending), with the same rows as below. AB-098: the
+      // late path books from the block receipt (reverted = never booked); the balance cap below needs the balance at
+      // send time, which a late landing no longer has, so it books the planned profit of a receipt that went through
       const onLate = async late => { Bot.markSent(group, late); this.markGaps(group, 'landed'); this.pinClean(group.flatMap(g => g.pathIds)); for (const g of group) await this.loopBook(g, round); };
       try { tx = await (group.length > 1 ? this.sign(ops, fromK(LOOP_TX_MANA_KOIN) * BigInt(group.length), onLate) : this.sign(ops, undefined, onLate)); }
       catch (e) {
@@ -1431,6 +1437,17 @@ class Bot {
         // our pool contract was paused a moment ago: leave our pools out from now on, park nothing
         if (POOL_PAUSED.test(msg) && group.some(g => g.info.venues.includes('own'))) { this.noteOwnPaused(true); return; }
         const mins = c.failCooldownMin ?? 30;
+        // AB-098: it went into a block and reverted there (another trade got there first): the mana is spent, nothing
+        // traded, nothing booked. Not a group refusal (no longer group pause); a single loop is parked so a contested
+        // loop doesn't keep burning mana; a group waits for the next block
+        if (e && e.revertedInBlock) {
+          this.record({ kind: 'loop-reverted-in-block', n: group.length, tx: e.txId, error: msg.slice(0, 300), round });
+          if (group.length === 1) {
+            (this.badLoops = this.badLoops || new Map()).set(Bot.loopKey(group[0].l), Date.now() + mins * 60e3);
+            this.log(`LOOP reverted in its block (mana used, nothing traded), parked ${mins} min: ${group[0].pathIds.map(symOf).join('>')}`);
+          } else this.log(`LOOP group of ${group.length} reverted in its block (mana used, nothing traded); trying again next block`);
+          return;
+        }
         // several loops refused together: no single loop is to blame yet, so none is parked. Sending several at
         // once stops for a while and the best loop is sent again on its own right away (the old way)
         this.markGaps(group, 'refused');
@@ -1459,7 +1476,16 @@ class Bot {
         return;
       }
       if (group.length > 1) this.batchRefusals = 0;
+      // AB-098: sent, but not seen in a block yet: nothing is booked now. The late check (settlePending) books it from
+      // its block receipt once it is there (onLate), or drops it when it reverted or never landed.
+      if (this.live && tx && tx.included === false && tx.id) {
+        (this.unsettled = this.unsettled || new Map()).set(tx.id, { at: Date.now(), onLate });
+        this.record({ kind: 'send-unknown', tx: tx.id });
+        this.log(`loop transaction ${tx.id} is not in a block yet: booked only once its block receipt shows it went through`);
+        return;
+      }
       Bot.markSent(group, tx);
+      if (koinBefore) await this.loopReconcile(koinLoops, await koinBefore);
       if (tx && tx.included !== false) this.markGaps(group, 'landed');
       // a landed transaction counts once for each token in it (trial sizes end after loops.trialLoops of them)
       if (tx && tx.included !== false) this.pinClean(group.flatMap(g => g.pathIds));
@@ -1485,7 +1511,7 @@ class Bot {
   }
 
   // book one loop that went through (live) or move the shadow pools (paper): stats, log line, record
-  async loopBook({ l, hops, reals, plan, pathIds, info }, round) {
+  async loopBook({ l, hops, reals, plan, pathIds, info, realProfit }, round) {
     if (!this.live) {
       // move each pool in the shadow book
       const st = new Map();
@@ -1502,9 +1528,11 @@ class Bot {
       else { this.paper.tokens[l.start] = (this.paper.tokens[l.start] || 0n) - plan.amountIn; this.paper.tokens[l.end] = (this.paper.tokens[l.end] || 0n) + plan.amountOut; }
     }
     this.stats.loops++;
-    if (l.start === 'koin') this.stats.loopProfit += plan.profit;
+    // AB-098: a KOIN loop books what its block really paid (loopReconcile), never more than planned
+    const profit = l.start === 'koin' && typeof realProfit === 'bigint' && realProfit < plan.profit ? realProfit : plan.profit;
+    if (l.start === 'koin') this.stats.loopProfit += profit;
     else { this.stats.loopProfitOther = this.stats.loopProfitOther || {}; this.stats.loopProfitOther[l.start] = toK(plan.profit) + (this.stats.loopProfitOther[l.start] || 0); }
-    if (l.start === 'koin') this.addEarned(plan.profit, 'loop');
+    if (l.start === 'koin') this.addEarned(profit, 'loop');
     // say what the numbers are in: KOIN, or the start token with its rough KOIN value
     let unit = 'KOIN';
     if (l.start !== 'koin') {
@@ -1516,6 +1544,21 @@ class Bot {
     }
     this.log(`LOOP ${pathIds.map(symOf).join('>')} [${info.venues.join('+')}]: ${amt(info.amountIn)} -> ${amt(info.amountOut)} (+${amt(info.profit)} ${unit})`, info.tx ? { tx: info.tx } : undefined);
     this.record({ kind: 'loop', ...info, round });
+  }
+
+  // AB-098: after a loop transaction landed, compare the KOIN it was meant to earn with how much the bot's KOIN balance
+  // really rose. Less (or an unreadable balance): each KOIN loop of the transaction books its share of the real rise
+  // (realProfit on the loop, 0 when unknown; info.bookedProfit in the record), and the difference is logged and recorded. Never books more than planned.
+  async loopReconcile(koinLoops, before) {
+    const planned = koinLoops.reduce((a, g) => a + g.plan.profit, 0n);
+    if (planned <= 0n) return;
+    let after = null; try { after = await this.chain.balance('koin', this.address); } catch (e) {}
+    const rose = typeof before === 'bigint' && typeof after === 'bigint' ? after - before : null;
+    if (rose != null && rose >= planned) return;
+    const real = rose == null || rose < 0n ? 0n : rose;
+    for (const g of koinLoops) { g.realProfit = g.plan.profit * real / planned; g.info.bookedProfit = toK(g.realProfit); }
+    this.log(`loop profit check: planned +${amt(toK(planned))} KOIN, the balance ${rose == null ? 'could not be read (booked 0)' : 'rose ' + amt(toK(rose < 0n ? 0n : rose)) + ' KOIN'}: booked only that`);
+    this.record({ kind: 'loop-reconciled', planned: toK(planned), rose: rose == null ? null : toK(rose), booked: toK(real) });
   }
 
   // Split a loop into one swap per venue run: consecutive KoinDX hops go through the router in one call,
