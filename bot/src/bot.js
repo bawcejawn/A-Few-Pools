@@ -132,7 +132,7 @@ class Bot {
     // Peg protector switch (Carl 2026-12-11): ON only while data/PEG-PROTECTOR-ON exists (peg-protector-on.bat makes it,
     // peg-protector-off.bat removes it; read at every check, so no restart). Kept in data/, which updates never touch.
     this.pegProtectorFile = opts.pegProtectorFile || path.join(this.dataDir, 'PEG-PROTECTOR-ON');
-    this.remotePause = opts.remotePause || (cfg.remotePause === false ? null : new WorkerPause(pauseUrlFrom((cfg.alerts || {}).url), (cfg.pause || {}).publicKey, 180e3, { stateFile: path.join(this.dataDir, 'remote-pause-seen.json') }));
+    this.remotePause = opts.remotePause || (cfg.remotePause === false ? null : new WorkerPause(pauseUrlFrom((cfg.alerts || {}).url), (cfg.pause || {}).publicKey, 180e3, { stateFile: path.join(this.dataDir, 'remote-pause-seen.json'), runningMaxMs: Bot.runningDays(cfg) * 24 * 3600e3 }));
     this.stats = { buys: 0, koinSpent: 0n, vhpGot: 0n, loops: 0, loopProfit: 0n, skipped: 0, skipWhy: {}, errors: 0, startedAt: nowIso() };
     if (!this.live) this.loadPaperState();
   }
@@ -277,12 +277,22 @@ class Bot {
     return !!(this.cfg.loops.includeUnlisted && (!this.live || this.guardOn));
   }
 
+  // AB-106: how many days a signed "running" decision lasts: config.json "pause": { "runningDays" }, 1 to 30, default 7
+  static runningDays(cfg) {
+    const d = Number(((cfg || {}).pause || {}).runningDays);
+    return Number.isFinite(d) && d > 0 ? Math.max(1, Math.min(30, d)) : 7;
+  }
   // ONE pause check for everything the bot signs: the STOP file, "paused": true in config, or the remote pause.
   async isPaused() {
     if (this.stopped()) return true;
     if (this.remotePause && await this.remotePause.check()) {
-      this.logEvery('remote-pause:' + this.remotePause.reason, 600e3, `PAUSED remotely: ${this.remotePause.reason}. To resume, run remote-pause-off.bat in the bot folder.`);
+      this.logEvery('remote-pause:' + this.remotePause.reason, 600e3, `PAUSED remotely: ${this.remotePause.reason}. ${typeof this.remotePause.resumeHint === 'function' ? this.remotePause.resumeHint() : 'To resume, run remote-pause-off.bat in the bot folder.'}`);
       return true;
+    }
+    const until = this.remotePause && typeof this.remotePause.expiresSoon === 'function' ? this.remotePause.expiresSoon() : 0;
+    if (until) { // AB-106: warn a day ahead, so the bot doesn't pause by surprise when the "running" decision runs out
+      this.logEvery('remote-pause-expiring', 6 * 3600e3, `Remote pause: your signed "running" decision runs out at ${new Date(until).toISOString()}; the bot then pauses. Run remote-pause-off.bat in the bot folder to renew it.`);
+      if (this.live && this.notifier) this.notifier.send('alert', 'pause-expiring', Bot.PUBLIC_NOTE_TITLE, Bot.publicNoteBody(), 12 * 3600e3, Bot.PUBLIC_NOTE_OPTS).catch(() => {});
     }
     return false;
   }
@@ -2018,9 +2028,13 @@ class Bot {
       // pool v5 safety switches (Carl 2026-12-15): every change emails, so a stolen owner or guardian key shows at once.
       // Alerts only: the bot never pauses or resumes anything itself.
       else if (e.name === 'pool.guardian_event') alerts.push({ key, title: `ALERT: ${n} guardian changed`, body: `Transaction ${e.tx} set the pause-only guardian of ${n} contract \`${contract}\` to ${a.value ? '`' + a.value + '`' : 'none (removed)'}.\n\n**If you did not do this, change it back in the Owner panel (${panel}) now.**` });
-      else if (e.name === 'pool.limits_event') alerts.push({ key, title: `${n} safety limits changed`, body: `Transaction ${e.tx} set the safety limits of ${n} contract \`${contract}\`: outflow ${Number(a.outflow_bps || 0) ? Number(a.outflow_bps) / 100 + '%' : 'off'}, price move ${Number(a.price_bps || 0) ? Number(a.price_bps) / 100 + '%' : 'off'}, window ${Number(a.window_s || 0) ? Number(a.window_s) / 60 + ' min' : '60 min'}.\n\nIf you did not do this, check the Owner panel (${panel}).` });
-      else if (e.name === 'pool.paused_event') alerts.push({ key, title: a.paused ? `${n} contract PAUSED` : `${n} contract resumed`, body: `Transaction ${e.tx} ${a.paused ? 'paused swaps and deposits in every pool' : 'resumed swaps and deposits'} of ${n} contract \`${contract}\`. Withdrawals always work.\n\nIf you did not do this, check the Owner panel (${panel}).` });
-      else if (e.name === 'pool.token_paused_event') alerts.push({ key, title: a.value ? `${n}: a token was PAUSED` : `${n}: a token was resumed`, body: `Transaction ${e.tx} ${a.value ? 'paused' : 'resumed'} token \`${a.token || '?'}\` in ${n} contract \`${contract}\` (by \`${a.by || '?'}\`). Withdrawals always work.\n\nIf you did not do this, check the Owner panel (${panel}).` });
+      else if (e.name === 'pool.limits_event') alerts.push({ key, low: true, title: `${n} safety limits changed`, body: `Transaction ${e.tx} set the safety limits of ${n} contract \`${contract}\`: outflow ${Number(a.outflow_bps || 0) ? Number(a.outflow_bps) / 100 + '%' : 'off'}, price move ${Number(a.price_bps || 0) ? Number(a.price_bps) / 100 + '%' : 'off'}, window ${Number(a.window_s || 0) ? Number(a.window_s) / 60 + ' min' : '60 min'}.\n\nIf you did not do this, check the Owner panel (${panel}).` });
+      // AB-101: a pause or resume that changes nothing (the same state again) is no email: a flood of no-op pauses
+      // must not crowd out a later code-change alert. The last state seen is kept per contract (and per token).
+      else if (e.name === 'pool.paused_event' && s.paused === !!a.paused) continue;
+      else if (e.name === 'pool.token_paused_event' && (s.tokenPaused || {})[a.token || '?'] === !!a.value) continue;
+      else if (e.name === 'pool.paused_event' && (s.paused = !!a.paused, true)) alerts.push({ key, low: true, title: a.paused ? `${n} contract PAUSED` : `${n} contract resumed`, body: `Transaction ${e.tx} ${a.paused ? 'paused swaps and deposits in every pool' : 'resumed swaps and deposits'} of ${n} contract \`${contract}\`. Withdrawals always work.\n\nIf you did not do this, check the Owner panel (${panel}).` });
+      else if (e.name === 'pool.token_paused_event' && ((s.tokenPaused = { ...(s.tokenPaused || {}), [a.token || '?']: !!a.value }), true)) alerts.push({ key, low: true, title: a.value ? `${n}: a token was PAUSED` : `${n}: a token was resumed`, body: `Transaction ${e.tx} ${a.value ? 'paused' : 'resumed'} token \`${a.token || '?'}\` in ${n} contract \`${contract}\` (by \`${a.by || '?'}\`). Withdrawals always work.\n\nIf you did not do this, check the Owner panel (${panel}).` });
       // Baskets: an upgrade event with announced_at 0 closes the window (cancel, an upload used it up, or a handover)
       else if (a.cancelled || (/^(baskets|votes)\.upgrade_event$/.test(e.name) && !Number(a.announced_at || 0))) {
         // the same cancel seen in get_upgrade this check already has its email (one cancel = one email). The
@@ -2038,6 +2052,10 @@ class Bot {
       this.log(`UPGRADE WATCH: ${al.title}`);
       this.record({ kind: 'upgrade-watch', title: al.title, contract });
     }
+    // AB-101: pause, resume and limits notes (low: true) go out after every other waiting alert, so they never hold
+    // back a code change, upload, announcement or owner alert (stable order otherwise)
+    const rank = al => (al.low ? 1 : 0);
+    s.pending = s.pending.map((al, i) => [al, i]).sort((x, y) => rank(x[0]) - rank(y[0]) || x[1] - y[1]).map(x => x[0]);
     const ownerSeq = owner && owner !== contract ? (ho.next ?? (s.owner === owner ? s.ownerSeq : null) ?? null) : null;
     Object.assign(s, { started: true, announcedAt: st.announcedAt, hash: st.hash || s.hash || '', flags: st.flags || s.flags || '', seq: h.next ?? s.seq ?? null, owner, ownerSeq, checkedAt: Date.now() });
     const save = () => { if (run != null && this.upgradeBusyAt !== run) throw new Error('check ran past its deadline; a newer check owns the state'); fs.writeFileSync(this.upgradeFile(t), JSON.stringify(s)); }; // a failed save is an error (never a silent resend loop)

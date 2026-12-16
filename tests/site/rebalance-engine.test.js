@@ -304,7 +304,7 @@ function loadFlow({ onSend, confirmed = true, official = [], search = '', store 
     fmt: x => String(x), fromRaw: (r, d) => Number(r) / 10 ** d, toRaw: (x, d = 8) => BigInt(Math.round(parseFloat(x) * 10 ** d)), pxOf: () => 0,
     slipBps: () => 50n, wallet: 'ME', CONTRACT: 'OWNPOOL', PERIPHERY: 'PERI', pool: { id: 'OWNPOOL' }, periphery: { id: 'PERI' },
     W: { address: 'ME', bal: { KOIN: 10000n * E8 }, mana: 9999 }, addAbi() {}, provider: CODE_READER, lookupToken: async id => ({ id, sym: id, dec: 8 }) /* the token's own contract (AB-044) */, op: async (c, name, args) => ({ c: c.id, name, args }),
-    ensureConnected: async () => true, loadPools: async () => {}, toast() {}, guarded: f => f, onRefresh: [],
+    ensureConnected: async () => true, upgradeCheck: async () => {}, loadPools: async () => {}, toast() {}, guarded: f => f, onRefresh: [],
     review: async o => { reviews.push(o); return true; },
     send: async (ops, label, opts) => { sends.push({ ops, label, opts }); if (onSend) onSend(sends.length, ctx); return { id: 'tx' + sends.length, confirmed }; },
   };
