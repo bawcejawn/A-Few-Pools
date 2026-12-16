@@ -3,7 +3,7 @@
 'use strict';
 const fs = require('fs');
 
-const parseConfig = text => JSON.parse(String(text).replace(/^﻿/, ''));
+const parseConfig = text => JSON.parse(String(text).replace(/^\uFEFF/, ''));
 const readConfig = file => parseConfig(fs.readFileSync(file, 'utf8'));
 
 module.exports = { readConfig, parseConfig };
