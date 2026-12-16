@@ -491,7 +491,7 @@ class Bot {
     if (bad.length) {
       for (const t of bad) blocked.set(t, Date.now() + PIN_UNREAD_MS);
       const e = read[all.indexOf(bad[0])].err;
-      this.logEvery('pin-read:' + bad[0], 600e3, `loop skipped: the contract code of ${bad.map(symOf).join(', ')} could not be read just now (${e.slice(0, 100)}); loops through it wait a minute`);
+      this.logEvery('pin-read:' + bad[0], 600e3, `skipped: the contract code of ${bad.map(symOf).join(', ')} could not be read just now (${e.slice(0, 100)}); trades, claims and fee swaps through it wait a minute`);
       return false;
     }
     let changed = false, added = [];
@@ -514,7 +514,7 @@ class Bot {
       changed = true;
       blocked.set(t, Date.now() + PIN_BLOCK_MS);
       this.cycles = null;
-      this.logEvery('pin-changed:' + t, 3600e3, `CODE CHANGED: ${symOf(t)} (${t}) no longer runs the code the bot pinned (${pin.hash.slice(0, 12)}… now ${h.slice(0, 12)}…). The bot does not trade through it. If the new code is checked and safe, put "${t}": "${h}" under loops.codePins in config.json`);
+      this.logEvery('pin-changed:' + t, 3600e3, `CODE CHANGED: ${symOf(t)} (${t}) no longer runs the code the bot pinned (${pin.hash.slice(0, 12)}… now ${h.slice(0, 12)}…). The bot does not trade through it (no loops, fee claims, fee swaps or reinvesting with it). If the new code is checked and safe, put "${t}": "${h}" under loops.codePins in config.json`);
       this.record({ kind: 'token-code-changed', token: t, pinned: pin.hash, now: h });
       if (this.live && this.notifier) this.notifier.send('alert', 'token-code', Bot.PUBLIC_NOTE_TITLE, Bot.publicNoteBody(), 24 * 3600e3, Bot.PUBLIC_NOTE_OPTS).catch(() => {});
     });

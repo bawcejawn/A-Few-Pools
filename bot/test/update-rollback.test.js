@@ -38,7 +38,9 @@ test('AB-103: snapshot keeps what an update replaces or removes; restore puts it
 test('AB-103: a tampered manifest can only touch the bot folder and the three outside files, never keys or data', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'afp-rollback2-')), bot = path.join(root, 'bot');
   put(root, 'bot/bot.key', 'KEY'); put(root, 'other/x.txt', 'X'); put(root, 'bot/data/earned.json', 'E');
-  put(root, 'bot/data/previous-install/manifest.json', JSON.stringify({ saved: [], absent: ['bot/bot.key', '../x', 'other/x.txt', 'bot/data/earned.json', 'bot/src/../../other/x.txt'] }));
+  put(root, 'bot/data/previous-install/manifest.json', JSON.stringify({ saved: [], absent: ['bot/bot.key', '../x', 'other/x.txt', 'bot/data/earned.json', 'bot/src/../../other/x.txt',
+    // Windows reads these as the real bot.key / config.json / data (trailing dot or space, a stream, an 8.3 name)
+    'bot/bot.key.', 'bot/config.json ', 'bot/data./earned.json', 'bot/bot.key::$DATA', 'bot/CONFIG~1.JSO'] }));
   restoreSnapshot(root, bot);
   assert.strictEqual(read(root, 'bot/bot.key'), 'KEY');
   assert.strictEqual(read(root, 'other/x.txt'), 'X');
@@ -50,8 +52,19 @@ test('AB-103: main() saves before copying, puts back on a failed copy or npm ci,
   const i = s.indexOf('snapshot(installRoot, botDir,'), j = s.indexOf('fs.copyFileSync(path.join(top[0]');
   assert.ok(i > 0 && i < j, 'the snapshot is taken before anything is copied');
   assert.match(s, /catch \(e\) \{ putBack\(e\); \} finally/);
-  assert.match(s, /try \{ execFileSync\(cmd, args, \{ cwd: botDir, stdio: 'inherit' \}\); \} catch \(e\) \{ putBack\(e\); \}/);
+  assert.match(s, /try \{ execFileSync\(cmd, args, \{ cwd: botDir, stdio: 'inherit' \}\); \} catch \(e\) \{ putBack\(e, true\); \}/);
   assert.match(s, /if \(argv\[0\] === '--rollback' && argv\.length === 1\) return rollback\(\);/);
   const bat = fs.readFileSync(path.join(__dirname, '..', 'update-bot.bat'), 'utf8');
   assert.match(bat, /"%~1"=="--rollback" \(node src\\update\.js --rollback\)/);
+});
+
+test('AB-103: a missing saved copy does not stop the rest from coming back', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'afp-rollback3-')), bot = path.join(root, 'bot');
+  put(root, 'bot/src/a.js', 'OLD a'); put(root, 'bot/src/b.js', 'OLD b');
+  snapshot(root, bot, ['bot/src/a.js', 'bot/src/b.js'], null);
+  put(root, 'bot/src/a.js', 'NEW a'); put(root, 'bot/src/b.js', 'NEW b');
+  fs.rmSync(path.join(bot, 'data', 'previous-install', 'files', 'bot', 'src', 'a.js'));
+  const log = console.log; console.log = () => {};
+  try { restoreSnapshot(root, bot); } finally { console.log = log; }
+  assert.strictEqual(read(root, 'bot/src/b.js'), 'OLD b');
 });
