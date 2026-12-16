@@ -3,6 +3,7 @@
 //   node src/report.js --watch   refresh every minute (Ctrl+C to stop)
 // Read-only: it never signs or sends anything, so it's safe to run while the bot is running.
 const fs = require('fs');
+const { readConfig } = require('./config-file');
 const path = require('path');
 
 const DIR = path.join(__dirname, '..');
@@ -67,7 +68,7 @@ function block(title, s) {
 
 async function balances() {
   try {
-    const cfg = JSON.parse(fs.readFileSync(path.join(DIR, 'config.json'), 'utf8'));
+    const cfg = readConfig(path.join(DIR, 'config.json'));
     const { makeChain, loadSigner } = require('./chain');
     const wif = fs.readFileSync(path.join(DIR, cfg.keyFile || 'bot.key'), 'utf8');
     const address = loadSigner(wif).getAddress();
