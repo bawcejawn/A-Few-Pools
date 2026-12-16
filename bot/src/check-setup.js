@@ -23,7 +23,7 @@ const fix = m => console.log('  FIX   ' + m);
 const todo = m => console.log('  TODO  ' + m);
 
 let c;
-try { c = JSON.parse(fs.readFileSync(CFG, 'utf8')); } catch (e) { console.log('Could not read config.json: ' + e.message); process.exit(1); }
+try { c = JSON.parse(fs.readFileSync(CFG, 'utf8').replace(/^\uFEFF/, '')) /* a byte-order mark (PowerShell 5.1) is allowed; this file runs on its own */; } catch (e) { console.log('Could not read config.json: ' + e.message); process.exit(1); }
 c.vhp = c.vhp || {}; c.loops = c.loops || {}; c.fees = c.fees || {}; c.ownPools = c.ownPools || {};
 
 // what we agreed: [label, current value, wanted value, setter]

@@ -4,6 +4,7 @@
 // each decision is newer than the last and an old one can never be replayed.
 //   node src/remote-pause.js on|off|status
 const fs = require('fs');
+const { readConfig } = require('./config-file');
 const path = require('path');
 const crypto = require('crypto');
 const { pauseMessage, pauseKey, verifyPause, pauseUrlFrom } = require('./guard');
@@ -12,7 +13,7 @@ async function main(argv = process.argv.slice(2), botDir = path.join(__dirname, 
   const what = argv[0];
   if (!['on', 'off', 'status'].includes(what)) { console.log('Usage: node src/remote-pause.js on|off|status'); return 2; }
   let cfg;
-  try { cfg = JSON.parse(fs.readFileSync(path.join(botDir, 'config.json'), 'utf8')); } catch (e) { console.log('config.json could not be read: ' + e.message); return 1; }
+  try { cfg = readConfig(path.join(botDir, 'config.json')); } catch (e) { console.log('config.json could not be read: ' + e.message); return 1; }
   const url = pauseUrlFrom((cfg.alerts || {}).url), pub = pauseKey((cfg.pause || {}).publicKey);
   if (!url || !pub) { console.log('The remote pause is not set up yet: run workers/alerts/setup-alerts.mjs first.'); return 1; }
   if (what === 'status') {

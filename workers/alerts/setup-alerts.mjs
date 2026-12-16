@@ -28,7 +28,7 @@ if (!to || !/^[^\s@<>",;:\\]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(to)) fail('giv
 const cfgFile = path.join(botDir, 'config.json');
 if (!fs.existsSync(cfgFile)) fail(`no config.json in ${botDir} (use --bot <bot folder>)`);
 let cfg;
-try { cfg = JSON.parse(fs.readFileSync(cfgFile, 'utf8')); } catch (e) { fail('config.json could not be read: ' + e.message); }
+try { cfg = JSON.parse(fs.readFileSync(cfgFile, 'utf8').replace(/^\uFEFF/, '')) /* a byte-order mark (PowerShell 5.1) is allowed */; } catch (e) { fail('config.json could not be read: ' + e.message); }
 
 // npm is a .cmd file on Windows, so it runs through cmd.exe (full path) with one fixed command line
 const win = process.platform === 'win32';
