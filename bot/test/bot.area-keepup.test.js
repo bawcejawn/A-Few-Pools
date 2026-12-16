@@ -84,3 +84,13 @@ test('area-keepup: an unknown keepTokens entry is ignored with one log line a da
   assert.strictEqual(logs[0].every, 24 * 3600e3, 'logged at most once a day');
   assert.ok(!logs[0].msg.includes('SECRETISH'), 'the log does not repeat the raw config value');
 });
+
+// 2026-12-15: DRUGS, KOINDX and MK got built-in names (log readability), so keepTokens now also reads those three
+// names as their addresses, like UP, vETH or RLE (before, the names were ignored with a log line)
+test('area-keepup: keepTokens reads DRUGS, KOINDX and MK by name', () => {
+  const { bot } = makeBot(['drugs', 'KOINDX', 'MK']);
+  bot.logEvery = () => assert.fail('no entry should be refused');
+  const keep = bot.aggKeep();
+  for (const id of ['1A7ix1dr77wUVD3XtCwbthbysT5LeB1CeG', '1DdERbxQte8XCwLQT8KVDyq1NJo5EGhpdg', '1HMmpaijocfMvTXDZ6hchQdqDfg2YoFdca']) assert.ok(keep.has(id), id);
+  assert.ok(keep.has(UP));
+});

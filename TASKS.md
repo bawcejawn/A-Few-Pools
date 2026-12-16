@@ -10,6 +10,8 @@ Lane tags say which chat/lane should do it: [COORD] coordinator, [SEC] security 
 - [x] T1.3 [COORD] Make NOTES.md honest: archive the 27 KB log to `docs/notes-archive-2026-11.md`, keep Goals/Rules/Facts + a "current state" paragraph; fix stale statements (Ethereum tab, README trust-assumption wording once PR #19 status is known).
 - [x] T1.4 [CARL] Turn on the free weekly wake-up: nothing to do once `kit-watch.yml` is merged except run it once by hand (Actions > Kit watch > Run workflow).
 
+- [ ] AB-108 follow-up [COORD] After Koinos Tools drops the old Base escrow pin (kt/tools/escrow/src/evm-escrow.js ESCROW_DEPLOYMENTS), re-sync kt/ and remove the one-entry exception in tests/site/escrow-evm.test.js ("the pinned EVM escrows match the site config exactly").
+
 ## Next
 - [ ] T2.1 [SEC] Read-only review of draft PR #19 (pool v2: AB-005 contract-key lockout, 48 h announced upgrades, pause). Output `docs/reviews/pool-v2-review.md` + a numbered "what Carl must do" runbook for Harbinger testnet then mainnet. Claude never uploads anything.
 - [x] T2.2 [SEC] (PR #57) Review the 13 bot PRs #36-#48 (all merged within 5 hours on 2026-12-01) for missing regression tests and rule conflicts (loops-first vs float vs mana hold). Add missing tests.
@@ -74,5 +76,6 @@ Lane tags say which chat/lane should do it: [COORD] coordinator, [SEC] security 
 - [x] (license review, done: PR for Carl) terms.html line 81 says "The Site is free, open software", which clashes with the all-rights-reserved LICENSE. Reword to "free-to-use software" (RED, needs Carl's OK).
 
 ## Done
+- [x] 2026-12-16 Your activity (Pools page): filter by type, sort, short list + Show all, Hide list (Carl asked). One shared piece js/activity-list.js; phone layout too.
 - [x] 2026-12-06 Escrow swap + Cross-chain swap pages with 0.3% fee and the 1 vUSDT offer board (docs/p2p-swaps.md). Waiting on Carl: merge, uploads, then a config PR + Terms section.
 - [x] [BOT] (Carl asked 2026-12-03) Emergency rescue: `bot/rescue-bot.bat <new address>` moves every token out of the bot address (KOIN as far as mana allows, `--watch` keeps going). Unit tests + local-chain check in integration/guard.js.

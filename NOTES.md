@@ -31,6 +31,7 @@ Carl pushes), never touch keys or secrets, never spend money, no on-chain action
 (The old rule "small, clearly-safe fixes go to `main`" is retired.)
 
 ## Facts
+- Share lock (AB-105): its `get_pair_total` is NOT trusted (storage left at the address before set-up can inflate it); a page that shows locked liquidity sums the issued locks (`get_locks`, ids 1..next_id-1). Before the lock address goes into `js/pools-config.js` (`shareLock`), check on chain that the address's first transaction ever was the page's upload + initialize set-up.
 
 - KoinDX router (periphery) `17e1q6Fh5RgnuA8K7v4KvXXH4k9qHgsT5s`, `swap_tokens_in(from, receiver, amountIn, amountOutMin, path[])`, entry 2335548678. Path uses `koin` / `vhp` names or token addresses. Approve the input token to the router first, in the same transaction.
 - Pair `get_reserves` (0x6d0c5abf): field 2 = token0 reserve, field 3 = token1 reserve. KoinDX API `token0/token1` order matches.

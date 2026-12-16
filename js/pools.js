@@ -644,8 +644,8 @@
   // the transaction id rebuilt offline from the header fields and the operations themselves (all fields given: no node call)
   const rebuildTx = async t => { const h = t.header; return JSON.parse(JSON.stringify(await Transaction.prepareTransaction({ header: { chain_id: h.chain_id, rc_limit: h.rc_limit, nonce: h.nonce, payer: h.payer, ...(h.payee ? { payee: h.payee } : {}) }, operations: JSON.parse(JSON.stringify(t.operations)) }))); };
   const rebuildId = async t => (await rebuildTx(t)).id;
-  // the pool code build "Send prepared upgrade" accepts: v5 (AB-064 amount bound, AB-067 upgrade events name pool + owner, AB-065 direct calls + Share lock, AB-050 hold_token on owner fees, AB-094 block-time busy flag) (contracts/pool/build/release/pool.wasm; a test checks it)
-  const POOL_WASM_SHA256 = 'bb7373ebc9f34b08780f2852ed9dd55b1eadb81a636c0dcb8cd4ac1b4bb82501';
+  // the pool code build "Send prepared upgrade" accepts: v5 (AB-064 amount bound, AB-067 upgrade events name pool + owner, AB-065 direct calls + Share lock, AB-050 hold_token on owner fees, AB-094 block-time busy flag, AB-095 direct calls for every user action, AB-113 handover clears Share lock + limits) (contracts/pool/build/release/pool.wasm; a test checks it)
+  const POOL_WASM_SHA256 = '153682ed8722799e36cc971b43a026452c380685c5d865f1e592bf5b86f5c431';
   // Baskets (audit round 3): the same flow for an upgrade of the Baskets contract (contracts/baskets/deploy.js upgrade)
   const bkC = () => new Contract({ id: CFG.baskets, abi: window.BASKETS_ABI, provider });
   const POOL_TARGET = () => ({ contract: CONTRACT, kinds: ['upgrade', 'reupload'], wasm: POOL_WASM_SHA256, name: 'pool', abi: JSON.stringify(window.POOL_ABI),
@@ -716,7 +716,7 @@
   const BASKETS_SETTINGS = { price_per_week: '1000000000', max_active: 50, request_fee: '100000000' };
   // the fingerprint of contracts/baskets/build/release/baskets.wasm: initialize RUNS inside a transaction the owner wallet
   // signs, so only this exact code may be set up from here (a test checks it against the build)
-  const BASKETS_WASM_SHA256 = '1c10ef7e086008aba4a7794993e58676826c38d6e44cf6461bcf1fdbfa7bb8d3';
+  const BASKETS_WASM_SHA256 = '9d8efb344db06f05f0ae9fb99b12db973c2cae9ca40bc7ee9f296218a93c9d42';
   const basketsOps = (contract, bytecodeB64) => window.AFPPrepared.basketsSetupOps(Contract, window.BASKETS_ABI, contract, bytecodeB64,
     { owner: W.address, pay_token: window.OFFICIAL_TOKENS.koinos.find(t => t.sym === 'vUSDT').id, fee_to: CFG.feeTo, ...BASKETS_SETTINGS });
   async function doSendBaskets(fileObj) {
@@ -765,7 +765,7 @@
   // wallet, signed by the new contract key): the upload with all three permission flags on plus initialize (this wallet
   // becomes owner). The page only sends the exact committed build with its own ABI (js/prepared-upload.js
   // checkPreparedVotes; a test checks the fingerprint).
-  const VOTES_WASM_SHA256 = '129ef5a9cf7d9212b48e3443548718fb303ee8de580cfd948252060bbb659c2f';
+  const VOTES_WASM_SHA256 = '6df6d9cac2f2a4b39a0f5a4357a07d39ac31b007cbec23e7e30baab5fff85ae3';
   // AB-049: only items the owner opened accept votes. Opening = set_rule(item, mode 0: one wallet, one vote), owner
   // only, and only while nobody has voted on the item yet (the contract refuses otherwise)
   async function doVtOpen() {
@@ -783,7 +783,7 @@
   // (paid by the owner wallet, signed by the new contract key): the upload with all three flags on plus initialize with
   // this site's pool contract. The lock has no owner and its code can never change (js/prepared-upload.js
   // checkPreparedSharelock; a test checks the fingerprint).
-  const SHARELOCK_WASM_SHA256 = '520ed43d3baa1b7078ac2728fd87fdc95f87e536dacadd16eb7abcfafaeed98c';
+  const SHARELOCK_WASM_SHA256 = 'b7dcd05ce14c0bb538ebe9cd3ffad5698f926b02b7169152b8f6ebe6cd5ac445';
   // Offer board set-up (one time, Escrow swap + Cross-chain swap pages), the same way: contracts/offers/deploy.js; the
   // upload with all three flags on plus initialize with the 1 vUSDT listing fee to the fee wallet. No owner. The page
   // only sends the exact committed build (js/p2p-board.js names the same fingerprint; a test checks both).
@@ -815,6 +815,11 @@
     const expectedOps = (contract, bytecodeB64) => K.ops(ABI, contract, bytecodeB64, owner);
     const r = await K.check(await fileObj.text(), { owner, pool: CFG.contract, wasmSha256: K.sha, nonce, chainId, rebuildId, expectedOps });
     if (!r.ok) throw new Error('Not sent. ' + r.errors.join(' '));
+    // AB-105: a set-up goes only onto a brand-new address. Whoever held the contract key could have uploaded other code
+    // there first and left records in its storage; the read must answer, and any code there stops the send.
+    let liveCode;
+    try { liveCode = await liveCodeSha(r.file.contract); } catch (e) { throw new Error('Could not read that contract address from the node. Nothing was sent. Try again in a minute.'); }
+    if (liveCode) throw new Error(`There is already code at ${r.file.contract}. A ${K.name} set-up only goes onto a brand-new address. Nothing was sent. Send Claude a screenshot.`);
     if (!(await review({ title: K.title, intro: K.intro + ' Compare the fingerprint with the one Claude gave you in chat: every character must match.', rows: r.rows, warn: 'Only send a file Claude gave you. If anything looks different, press Cancel.' }))) return;
     if (!(window.TermsGate && await window.TermsGate.beforeSend())) throw new Error('You need to agree to the Terms of Use before sending a transaction.');
     W.busy = true; renderAll();
@@ -1553,6 +1558,8 @@
   }
   function renderActs() {
     const l = getActs();
+    // js/activity-list.js: filter by type, sort, short/full/hidden view (display only)
+    if (window.AFPActivity) return AFPActivity.render(l, CFG.explorer);
     $('aBody').innerHTML = l.length ? l.map(a => `<tr><td>${esc(new Date(a.t).toLocaleString())}</td><td>${esc(a.label)}</td><td>${esc(a.status)}</td><td><a href="${esc(CFG.explorer + a.id)}" target="_blank" rel="noopener">${esc(String(a.id).slice(6, 14))}…</a></td></tr>`).join('') : '<tr><td colspan="4" class="empty">Nothing yet.</td></tr>';
   }
   function toast(msg, kind = 'info', ms = 6000) {
