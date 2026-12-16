@@ -18,6 +18,7 @@ function fakeChain(bal, mana) {
     async isContract() { return false; }, // the destination is a plain wallet (AB-056)
     async transferOp(token, from, to, value) { return { token, from, to, value: BigInt(value) }; },
     async send(signer, ops, maxMana) { sent.push({ ops, maxMana }); return { id: '0x1' }; },
+    async guardActive() { return true; }, // the Bot Guard is on (mainnet since 12-15); AB-107 tests turn it off
   };
 }
 const signer = { getAddress: () => BOT };
@@ -144,4 +145,56 @@ test('the loop start tokens (DRUGS, KOINDX, MK) go out by name, without --any-to
   assert.deepStrictEqual(chain.sent[1].ops, [{ token: MK, from: BOT, to: MINE, value: 5n * E8 }]);
   await assert.rejects(run(chain, { tokenArg: 'DRUGS', amountArg: '1', to: DRUGS }));
   assert.strictEqual(chain.sent.length, 2, 'nothing sent to a token contract');
+});
+
+// AB-107: with the Bot Guard off, a token is sent only while it runs the code the bot checked
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const DRUGS = '1A7ix1dr77wUVD3XtCwbthbysT5LeB1CeG';
+const UPCODE = 'ad3776a10baeca82b244292daef4217fc09071e1faa920838f1d979c9ea223dc';
+const guardOff = (chain, code) => Object.assign(chain, { async guardActive() { return false; }, async codeHash(t) { return code[t] || ''; } });
+
+test('ab107: Guard off: UP runs its listed code -> sent; changed code -> refused before signing', async () => {
+  const chain = guardOff(fakeChain({ [UP]: 5n * E8 }, 50n * E8), { [UP]: UPCODE });
+  await run(chain, { tokenArg: 'UP', amountArg: '1', to: MINE });
+  assert.strictEqual(chain.sent.length, 1);
+  const bad = guardOff(fakeChain({ [UP]: 5n * E8 }, 50n * E8), { [UP]: 'ab'.repeat(32) });
+  await assert.rejects(run(bad, { tokenArg: 'UP', amountArg: '1', to: MINE }), /no longer runs the contract code.*Nothing was sent|Nothing was sent.*no longer runs/s);
+  await assert.rejects(run(bad, { tokenArg: 'UP', amountArg: '1', to: MINE, dry: true }), /Guard/); // refused before the dry-run plan too
+  assert.strictEqual(bad.sent.length, 0);
+});
+
+test('ab107: Guard off: a start token is sent only at the bot\'s own pin (or a hash accepted in config); --any-token does not skip it', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wd107-'));
+  const h = 'cd'.repeat(32);
+  const chain = guardOff(fakeChain({ [DRUGS]: 5n * E8 }, 50n * E8), { [DRUGS]: h });
+  await assert.rejects(run(chain, { tokenArg: 'DRUGS', amountArg: '1', to: MINE, dataDir: dir, anyToken: true }), /never checked DRUGS/);
+  fs.writeFileSync(path.join(dir, 'code-pins.json'), JSON.stringify({ since: 1, tokens: { [DRUGS]: { hash: h } } }));
+  await run(chain, { tokenArg: 'DRUGS', amountArg: '1', to: MINE, dataDir: dir });
+  assert.strictEqual(chain.sent.length, 1);
+  fs.writeFileSync(path.join(dir, 'code-pins.json'), JSON.stringify({ since: 1, tokens: { [DRUGS]: { hash: 'ef'.repeat(32) } } }));
+  await assert.rejects(run(chain, { tokenArg: 'DRUGS', amountArg: '1', to: MINE, dataDir: dir }), /no longer runs/);
+  await run(chain, { tokenArg: 'DRUGS', amountArg: '1', to: MINE, dataDir: dir, accept: { [DRUGS]: h } });
+  assert.strictEqual(chain.sent.length, 2);
+});
+
+test('ab107: an unreadable code or Guard read fails closed; KOIN and VHP need no check', async () => {
+  const chain = fakeChain({ [UP]: 5n * E8, vhp: 5n * E8 }, 50n * E8);
+  chain.guardActive = async () => { throw new Error('node down'); };
+  chain.codeHash = async () => { throw new Error('node down'); };
+  await assert.rejects(run(chain, { tokenArg: 'UP', amountArg: '1', to: MINE }), /could not read UP's contract code/);
+  delete chain.codeHash;
+  await assert.rejects(run(chain, { tokenArg: 'UP', amountArg: '1', to: MINE }), /could not read/);
+  assert.strictEqual(chain.sent.length, 0);
+  await run(chain, { tokenArg: 'VHP', amountArg: '1', to: MINE });
+  assert.strictEqual(chain.sent.length, 1);
+});
+
+test('ab107: code that changes while you type the confirmation is caught before signing', async () => {
+  const UPC = 'ad3776a10baeca82b244292daef4217fc09071e1faa920838f1d979c9ea223dc';
+  const code = { [UP]: UPC };
+  const chain = guardOff(fakeChain({ [UP]: 5n * E8 }, 50n * E8), code);
+  await assert.rejects(run(chain, { tokenArg: 'UP', amountArg: '1', to: MINE, confirm: async () => { code[UP] = 'ab'.repeat(32); return true; } }), /no longer runs/);
+  assert.strictEqual(chain.sent.length, 0);
 });

@@ -40,17 +40,9 @@ const CODE_RECHECK_MS = 30 * 60e3, CODE_SCAN_MAX = 120;
 const TRIAL_FIRST = new Set(['1A7ix1dr77wUVD3XtCwbthbysT5LeB1CeG', '1DdERbxQte8XCwLQT8KVDyq1NJo5EGhpdg', '1HMmpaijocfMvTXDZ6hchQdqDfg2YoFdca']); // DRUGS, KOINDX, MK
 const PIN_BASELINE_MS = 24 * 3600e3; // tokens first traded in the first day of pins were already being traded: not on trial
 const PIN_BLOCK_MS = 10 * 60e3, PIN_UNREAD_MS = 60e3;
-// AB-068: with the Bot Guard OFF, a live loop may only pass through these tokens, and only while each runs exactly this
-// code (read on chain again right before signing). Any other token's code runs inside the bot's signed transaction,
-// and the bot's account has no authority contract: new code uploaded by that token's admin could move the bot's funds.
-// Read from api.koinos.io and api.koinosblocks.com on 2026-12-10 (both agree). KOIN is the system token.
-const SYSTEM_TOKENS = new Set(['koin', 'vhp', ADDR.KOIN, ADDR.VHP]);
-const GUARD_OFF_CODE = Object.freeze({
-  '17t977jJZ7DYKPQsjqtStbpvmde1DditXW': 'ad3776a10baeca82b244292daef4217fc09071e1faa920838f1d979c9ea223dc', // UP
-  [VETH]: '51a5dd3628dd1e6f37a361f9e3bb7b2c4d0aa1d588c59922c282c63bd6dc73e7',
-  [VUSDT]: 'e7015d50bdf5cf1efc1e515084c55d9d1b2d888080b55e8480afea156375657b',
-  [VUSDC]: '525de7bfde894132d20859c6ab0dbf8b6f5c9823f8f627f7624b710dce6fd14d',
-});
+// AB-068: with the Bot Guard OFF, a live loop may only pass through the tokens in GUARD_OFF_CODE, and only while each runs
+// exactly that code (read on chain again right before signing). The list lives in code-check.js (withdraw/rescue use it too).
+const { SYSTEM_TOKENS, GUARD_OFF_CODE } = require('./code-check');
 // AB-070: the bot adds its fees/earned KOIN to a pool only while the pool's price is within this % of its own
 // time-weighted average since the previous check
 const REINVEST_PRICE_BAND_PCT = 3;
