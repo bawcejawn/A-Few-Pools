@@ -34,7 +34,8 @@ const wanted = [
   ['Claim owner fees from ($)', c.fees.claimUsd, 1, v => { c.fees.claimUsd = v; }],
   // 100 (Carl's live value, kept 2026-12-02): 2000 held loops back for VHP buys
   ['Mana kept for VHP buys (KOIN)', c.vhpManaReserveKoin, 100, v => { c.vhpManaReserveKoin = v; }],
-  ['Loop minimum profit (KOIN)', c.loops.minProfitKoin, 0.001, v => { c.loops.minProfitKoin = v; }],
+  // Carl 2026-12-16: 0.0005 (was 0.001): more small loops; their mana refills by itself and loops in a group share one transaction
+  ['Loop minimum profit (KOIN)', c.loops.minProfitKoin, 0.0005, v => { c.loops.minProfitKoin = v; }],
   ['Loop mana kept back (KOIN)', c.loops.loopManaKoin, 0, v => { c.loops.loopManaKoin = v; }],
   ['UP loop minimum (KOIN value)', (c.loops.minProfitByToken || {})[UP], 0.001, v => { c.loops.minProfitByToken = Object.assign(c.loops.minProfitByToken || {}, { [UP]: v }); }],
   // Carl, 2026-12-02: start VHP buys at a 1% gap, buy down to 0.25%; when flush (mana over 70% and KOIN over 20,000)
