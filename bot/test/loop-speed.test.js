@@ -198,3 +198,19 @@ test('waitIncluded: starts after the block the bot priced on, rides out a node h
     await assert.rejects(ch.waitIncluded('0xnever', 100, 12), /not in a block/);
   } finally { P.call = orig; }
 });
+
+test('AB-098 waitIncluded: a block holding the transaction but no receipt for it never counts as included; it gives up after 3 looks', async () => {
+  const koilib = require('koilib');
+  const P = koilib.Provider.prototype, orig = P.call;
+  let reads = 0;
+  P.call = async function (m, p) {
+    if (m === 'chain.get_head_info') return { head_topology: { height: '11', id: '0x11' }, head_block_time: String(Date.now()) };
+    if (m === 'block_store.get_blocks_by_height') { reads++; return { block_items: [{ block_id: '0xb11', block_height: '11', block: { transactions: [{ id: '0xmine' }] }, receipt: { transaction_receipts: [] } }] }; }
+    throw new Error('unexpected ' + m);
+  };
+  try {
+    const ch = makeChain(['http://127.0.0.1:1']); ch.waitPollMs = 5;
+    await assert.rejects(ch.waitIncluded('0xmine', 5000, 10), /without receipts/);
+    assert.strictEqual(reads, 3);
+  } finally { P.call = orig; }
+});

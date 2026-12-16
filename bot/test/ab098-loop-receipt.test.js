@@ -60,6 +60,16 @@ test('a reverted-in-block loop is never booked (chain.send throws)', async () =>
     send: async () => { throw Object.assign(new Error('transaction reverted in its block 11 (a trade that landed first changed the pools); nothing traded, only the mana was used'), { txId: '0xr', revertedInBlock: true }); } };
   await bot.loopTrade({ best: loop(bot), known: () => true, c: bot.cfg.loops });
   assert.strictEqual(bot.earned, 0n);
+  assert.strictEqual(bot.badLoops.size, 1, 'the contested loop is parked');
+  assert.ok(!bot.batchRefusals, 'not counted as a group refusal');
+  // a group that reverts in its block: no group pause, no resend of the best loop at once, nothing parked
+  const b2 = mkBot(); let sends = 0;
+  b2.chain = { ...bot.chain, send: async (...a) => { sends++; return bot.chain.send(...a); } };
+  const lead = loop(b2); lead.extra = [loop(b2)];
+  await b2.loopTrade({ best: lead, known: () => true, c: b2.cfg.loops });
+  assert.strictEqual(sends, 1);
+  assert.ok(!b2.batchRefusals && !b2.batchOffUntil && !(b2.badLoops && b2.badLoops.size));
+  assert.strictEqual(b2.earned, 0n);
 });
 
 test('a landed loop books at most what the KOIN balance really rose (unreadable balance: 0)', async () => {

@@ -1404,7 +1404,9 @@ class Bot {
       const koinLoops = group.filter(g => g.l.start === 'koin');
       const koinBefore = koinLoops.length ? Promise.resolve().then(() => this.chain.balance('koin', this.address)).catch(() => null) : null;
       // several loops: each keeps its own mana ceiling (LOOP_TX_MANA_KOIN), so the ceiling is that many times one loop's
-      // a send that timed out but lands later is booked then (settlePending), with the same rows as below
+      // a send that timed out but lands later is booked then (settlePending), with the same rows as below. AB-098: the
+      // late path books from the block receipt (reverted = never booked); the balance cap below needs the balance at
+      // send time, which a late landing no longer has, so it books the planned profit of a receipt that went through
       const onLate = async late => { Bot.markSent(group, late); this.markGaps(group, 'landed'); this.pinClean(group.flatMap(g => g.pathIds)); for (const g of group) await this.loopBook(g, round); };
       try { tx = await (group.length > 1 ? this.sign(ops, fromK(LOOP_TX_MANA_KOIN) * BigInt(group.length), onLate) : this.sign(ops, undefined, onLate)); }
       catch (e) {
@@ -1422,6 +1424,17 @@ class Bot {
         // our pool contract was paused a moment ago: leave our pools out from now on, park nothing
         if (POOL_PAUSED.test(msg) && group.some(g => g.info.venues.includes('own'))) { this.noteOwnPaused(true); return; }
         const mins = c.failCooldownMin ?? 30;
+        // AB-098: it went into a block and reverted there (another trade got there first): the mana is spent, nothing
+        // traded, nothing booked. Not a group refusal (no longer group pause); a single loop is parked so a contested
+        // loop doesn't keep burning mana; a group waits for the next block
+        if (e && e.revertedInBlock) {
+          this.record({ kind: 'loop-reverted-in-block', n: group.length, tx: e.txId, error: msg.slice(0, 300), round });
+          if (group.length === 1) {
+            (this.badLoops = this.badLoops || new Map()).set(Bot.loopKey(group[0].l), Date.now() + mins * 60e3);
+            this.log(`LOOP reverted in its block (mana used, nothing traded), parked ${mins} min: ${group[0].pathIds.map(symOf).join('>')}`);
+          } else this.log(`LOOP group of ${group.length} reverted in its block (mana used, nothing traded); trying again next block`);
+          return;
+        }
         // several loops refused together: no single loop is to blame yet, so none is parked. Sending several at
         // once stops for a while and the best loop is sent again on its own right away (the old way)
         this.markGaps(group, 'refused');

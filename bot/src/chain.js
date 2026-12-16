@@ -526,7 +526,7 @@ function makeChain(rpcUrls, verifyUrls = []) {
     // at the first look minus one. A node hiccup while waiting is retried until the time is up.
     async waitIncluded(txId, timeoutMs = 60000, sinceHeight) {
       const end = Date.now() + timeoutMs;
-      let seen = Number.isFinite(sinceHeight) ? sinceHeight : null;
+      let seen = Number.isFinite(sinceHeight) ? sinceHeight : null, noReceipt = 0;
       while (Date.now() < end) {
         try {
           const hi = await provider.getHeadInfo();
@@ -542,7 +542,9 @@ function makeChain(rpcUrls, verifyUrls = []) {
               if (!rc) { missing = true; break; } // in the block but no receipt from this node: look again next poll
               return { blockId: it.block_id, blockNumber: Number(it.block_height), reverted: rc.reverted === true, receipt: rc };
             }
-            if (missing) { await sleep(this.waitPollMs); continue; }
+            // a node that keeps giving the block without its receipts: stop early, the send counts as not yet
+            // confirmed and the late check books it from the receipt (never a 60 s stall for every transaction)
+            if (missing) { if (++noReceipt >= 3) throw new Error('the node gives the block without receipts'); await sleep(this.waitPollMs); continue; }
             seen = h;
           }
         } catch (e) { if (!TRANSPORT.test(String(e && e.message || e))) throw e; }
