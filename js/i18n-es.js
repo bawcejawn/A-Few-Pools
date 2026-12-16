@@ -342,6 +342,23 @@ window.AFP_I18N.es = {
     'This address has no liquidity in A Few Pools.': 'Esta dirección no tiene liquidez en A Few Pools.',
     'Your activity': 'Tu actividad',
     'Trades made from this browser.': 'Operaciones hechas desde este navegador.',
+    // Your activity filter and sort (js/activity-list.js)
+    'Type': 'Tipo',
+    'Sort': 'Orden',
+    'All types': 'Todos los tipos',
+    'Newest first': 'Más recientes primero',
+    'Oldest first': 'Más antiguas primero',
+    'By type': 'Por tipo',
+    'By status': 'Por estado',
+    'Hide list': 'Ocultar lista',
+    'Show all': 'Mostrar todo',
+    'Show fewer': 'Mostrar menos',
+    'Show which type': 'Qué tipo mostrar',
+    'Sort order': 'Orden de la lista',
+    'Swaps': 'Intercambios',
+    'Owner and set-up': 'Dueño y configuración',
+    'Roadmap votes': 'Votos de la hoja de ruta',
+    'Other': 'Otros',
     'When': 'Cuándo',
 
     // ---- Bot page: recent trades (bot.html, js/dashboard.js) ----
@@ -583,6 +600,10 @@ window.AFP_I18N.es = {
 
   // {0}, {1}: one word each (a number, symbol or name) that stays as it is
   patterns: [
+    // Your activity (js/activity-list.js)
+    ['Show list ({0})', 'Mostrar lista ({0})'],
+    ['Show all {0}', 'Mostrar las {0}'],
+    ['{0} of {1} shown', 'Se muestran {0} de {1}'],
     // Tokens page finder (js/tokens-page.js, js/token-safety.js)
     ['{0} tokens found.', '{0} tokens encontrados.'],
     ['Pools: {0}', 'Pools: {0}'],
