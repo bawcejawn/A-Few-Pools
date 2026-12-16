@@ -8,6 +8,11 @@
 // It contacts GitHub ONLY when Carl runs update-bot.bat by hand: the bot never runs this file, and nothing polls.
 //
 //   update-bot.bat <40-character commit id> <64-character sha256> [--downgrade]
+//   update-bot.bat --rollback      puts back the version that was installed before the last update (AB-103)
+//
+// AB-103: before it copies anything, the files it will overwrite or remove are saved in data\previous-install (with
+// the old installed.json). If copying or `npm ci` fails, they are put back at once. If the new version won't start,
+// `update-bot.bat --rollback` puts the previous version back (no download needed).
 //
 // What it copies: the bot folder, plus the three files outside it that the bot loads (js/abi.js,
 // js/loopcore.js, contracts/pool/build/pool-abi.json). Then `npm ci --ignore-scripts` (exact versions from the
@@ -152,6 +157,45 @@ function npmCiCommand(platform = process.platform) {
   return platform === 'win32' ? [winCmd(), ['/d', '/s', '/c', line]] : ['npm', line.split(' ').slice(1)];
 }
 
+// AB-103: keep the files this update overwrites or removes (and which of its files did not exist yet), so a failed
+// install or a failed start can go back. Only paths plan()/staleFiles() produced (bot/** and the three OUTSIDE files).
+function snapshot(installRoot, botDir, rels, installedJson) {
+  const dir = path.join(botDir, 'data', 'previous-install');
+  fs.rmSync(dir, { recursive: true, force: true });
+  const saved = [], absent = [];
+  for (const r of [...new Set(rels)]) {
+    if (KEEP.test(r)) continue;
+    const src = path.join(installRoot, ...r.split('/'));
+    if (fs.existsSync(src) && fs.statSync(src).isFile()) {
+      const dst = path.join(dir, 'files', ...r.split('/'));
+      fs.mkdirSync(path.dirname(dst), { recursive: true }); fs.copyFileSync(src, dst); saved.push(r);
+    } else absent.push(r);
+  }
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ at: new Date().toISOString(), installed: installedJson, saved, absent }, null, 2));
+  return { saved, absent };
+}
+// put the snapshot back: saved files over the new ones, files that did not exist before removed, installed.json back
+function restoreSnapshot(installRoot, botDir) {
+  const dir = path.join(botDir, 'data', 'previous-install');
+  const m = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+  // the same Windows rules as staleFiles (no trailing dot or space anywhere, no ":" streams), and no "~" (8.3 short
+  // names such as CONFIG~1.JSO): a planted manifest can never reach a key, config.json or data
+  const ok = r => typeof r === 'string' && !r.includes('..') && !path.isAbsolute(r) && !r.includes('\\') && !/[.\s]$|:|~|\/[^/]*[.\s]\//.test(r) && (r.startsWith('bot/') || OUTSIDE.includes(r)) && !KEEP.test(r);
+  const missing = [];
+  for (const r of m.saved || []) {
+    if (!ok(r)) continue;
+    const src = path.join(dir, 'files', ...r.split('/'));
+    if (!fs.existsSync(src)) { missing.push(r); continue; } // one lost copy never stops the rest coming back
+    const dst = path.join(installRoot, ...r.split('/')); fs.mkdirSync(path.dirname(dst), { recursive: true }); fs.copyFileSync(src, dst);
+  }
+  if (missing.length) console.log(`Could not put back ${missing.length} file(s) (their saved copy is missing): ${missing.join(', ').slice(0, 300)}`);
+  for (const r of m.absent || []) { if (ok(r)) fs.rmSync(path.join(installRoot, ...r.split('/')), { force: true }); }
+  const inst = path.join(botDir, 'data', 'installed.json');
+  if (m.installed) fs.writeFileSync(inst, JSON.stringify(m.installed, null, 2)); else fs.rmSync(inst, { force: true });
+  return m;
+}
+
 function botRunning(botDir) {
   try {
     const l = JSON.parse(fs.readFileSync(path.join(botDir, 'data', 'bot.lock'), 'utf8'));
@@ -161,6 +205,7 @@ function botRunning(botDir) {
 }
 
 async function main(argv) {
+  if (argv[0] === '--rollback' && argv.length === 1) return rollback();
   const [commit, expected, flag] = argv;
   if (!isCommit(commit) || !isSha256(expected) || (flag !== undefined && flag !== '--downgrade')) {
     console.log('Usage: update-bot.bat <40-character commit id> <64-character sha256> [--downgrade]\nBoth values come from the release notes in the chat. Add --downgrade only to go back to an older version on purpose. Nothing was changed.');
@@ -182,8 +227,22 @@ async function main(argv) {
   try { const j = JSON.parse(fs.readFileSync(path.join(botDir, 'data', 'installed.json'), 'utf8')); installed = j.commit; prevFiles = j.files || []; } catch (e) {}
   for (const line of await checkVersion(installed, commit, flag === '--downgrade')) console.log(line);
 
-  let installedFiles = [];
+  let installedFiles = [], snap = false;
+  let installedJson = null; try { installedJson = JSON.parse(fs.readFileSync(path.join(botDir, 'data', 'installed.json'), 'utf8')); } catch (e) {}
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'afp-update-'));
+  // ranNpm: npm ci already ran for the new version, so node_modules must be put back too
+  const putBack = (e, ranNpm) => {
+    if (!snap) throw e;
+    console.log(`The update failed (${e.message}). Putting the previous version back ...`);
+    try { restoreSnapshot(installRoot, botDir); console.log('The previous version\'s files are back.'); }
+    catch (e2) { console.log('Putting the files back did not finish (' + e2.message + '). Run update-bot.bat --rollback, and tell Claude what it printed.'); throw e; }
+    if (ranNpm) {
+      try { const [c2, a2] = npmCiCommand(); execFileSync(c2, a2, { cwd: botDir, stdio: 'inherit' }); }
+      catch (e3) { console.log('Its packages could not be installed again (' + e3.message + '): when the internet works, run update-bot.bat --rollback.'); throw e; }
+    }
+    console.log('The previous version is back. Start the bot again with start-bot.bat.');
+    throw e;
+  };
   try {
     const zf = path.join(tmp, 'release.zip');
     fs.writeFileSync(zf, zip);
@@ -195,20 +254,36 @@ async function main(argv) {
     if (top.length !== 1) throw new Error('unexpected zip layout');
     const files = plan(top[0], installRoot);
     if (!files.some(([r]) => r === 'bot/src/bot.js')) throw new Error('the download has no bot/src/bot.js; nothing was installed');
-    for (const [r, dest] of files) { fs.mkdirSync(path.dirname(dest), { recursive: true }); fs.copyFileSync(path.join(top[0], ...r.split('/')), dest); }
     const gone = staleFiles(installRoot, files, prevFiles);
+    const kept = snapshot(installRoot, botDir, [...files.map(([r]) => r), ...gone, 'bot/package-lock.json', 'bot/package.json'], installedJson);
+    snap = true;
+    console.log(`Saved the ${kept.saved.length} files this update replaces in data\\previous-install (update-bot.bat --rollback puts them back).`);
+    for (const [r, dest] of files) { fs.mkdirSync(path.dirname(dest), { recursive: true }); fs.copyFileSync(path.join(top[0], ...r.split('/')), dest); }
     for (const r of gone) fs.rmSync(path.join(installRoot, ...r.split('/')), { force: true });
     installedFiles = files.map(([r]) => r);
     console.log(`Installed ${files.length} files${gone.length ? ` and removed ${gone.length} the new version no longer has (${gone.join(', ').slice(0, 300)})` : ''}. Your bot.key, config.json, data and backups were not touched.`);
-  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  } catch (e) { putBack(e); } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 
   console.log('Installing the exact package versions (no install scripts) ...');
   const [cmd, args] = npmCiCommand();
-  execFileSync(cmd, args, { cwd: botDir, stdio: 'inherit' });
+  try { execFileSync(cmd, args, { cwd: botDir, stdio: 'inherit' }); } catch (e) { putBack(e, true); }
   fs.mkdirSync(path.join(botDir, 'data'), { recursive: true });
   fs.writeFileSync(path.join(botDir, 'data', 'installed.json'), JSON.stringify({ commit, sha256: got, at: new Date().toISOString(), files: installedFiles }, null, 2));
   console.log(`Done. Installed commit ${commit}. Start the bot again with start-bot.bat`);
 }
 
+// update-bot.bat --rollback: the version from before the last update, from data\previous-install (no download)
+async function rollback() {
+  const botDir = path.join(__dirname, '..'), installRoot = path.join(botDir, '..');
+  const pid = botRunning(botDir);
+  if (pid) { console.log(`The bot is running (PID ${pid}). Stop it first (stop-bot.bat, then close its window). Nothing was changed.`); process.exitCode = 1; return; }
+  if (!fs.existsSync(path.join(botDir, 'data', 'previous-install', 'manifest.json'))) { console.log('There is no saved previous version (data\\previous-install). Nothing was changed.'); process.exitCode = 1; return; }
+  const m = restoreSnapshot(installRoot, botDir);
+  const [cmd, args] = npmCiCommand();
+  try { execFileSync(cmd, args, { cwd: botDir, stdio: 'inherit' }); }
+  catch (e) { console.log(`The files are back, but installing their packages failed (${e.message}). Check the internet connection and run update-bot.bat --rollback again.`); process.exitCode = 1; return; }
+  console.log(`Done. Put back ${(m.saved || []).length} files: the version installed before the last update${m.installed && m.installed.commit ? ' (' + m.installed.commit + ')' : ''}. Start the bot again with start-bot.bat`);
+}
+
 if (require.main === module) main(process.argv.slice(2)).catch(e => { console.log('Update failed: ' + e.message); process.exitCode = 1; });
-module.exports = { npmCiCommand, verify, plan, checkVersion, staleFiles, FLOOR_COMMIT, isCommit, isSha256, sha256, onMain, notOlder, compare, REPO, API, KEEP, OUTSIDE };
+module.exports = { snapshot, restoreSnapshot, npmCiCommand, verify, plan, checkVersion, staleFiles, FLOOR_COMMIT, isCommit, isSha256, sha256, onMain, notOlder, compare, REPO, API, KEEP, OUTSIDE };

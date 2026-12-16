@@ -25,6 +25,7 @@ test('check-setup --apply sets Carl\'s VHP and bankroll choices, keeps everythin
   for (const id of ['1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG', '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh', '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj'])
     assert.strictEqual(c.loops.minProfitByToken[id], 0.0005, 'v-token loop minimum');
   assert.strictEqual(c.loops.minProfitByToken['17t977jJZ7DYKPQsjqtStbpvmde1DditXW'], 0.001, 'UP minimum unchanged');
+  assert.strictEqual(c.loops.minProfitKoin, 0.0005, 'KOIN loop minimum (Carl, 2026-12-16)');
   assert.strictEqual(c.loops.alsoStart, undefined, 'alsoStart left at its default (vETH, vUSDT, vUSDC on)');
   assert.strictEqual(c.vhpManaReserveKoin, 100, 'Carl keeps 100');
   assert.match(out, /OK {4}Loops also start from vETH, vUSDT, vUSDC: true/);

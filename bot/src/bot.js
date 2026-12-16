@@ -40,17 +40,9 @@ const CODE_RECHECK_MS = 30 * 60e3, CODE_SCAN_MAX = 120;
 const TRIAL_FIRST = new Set(['1A7ix1dr77wUVD3XtCwbthbysT5LeB1CeG', '1DdERbxQte8XCwLQT8KVDyq1NJo5EGhpdg', '1HMmpaijocfMvTXDZ6hchQdqDfg2YoFdca']); // DRUGS, KOINDX, MK
 const PIN_BASELINE_MS = 24 * 3600e3; // tokens first traded in the first day of pins were already being traded: not on trial
 const PIN_BLOCK_MS = 10 * 60e3, PIN_UNREAD_MS = 60e3;
-// AB-068: with the Bot Guard OFF, a live loop may only pass through these tokens, and only while each runs exactly this
-// code (read on chain again right before signing). Any other token's code runs inside the bot's signed transaction,
-// and the bot's account has no authority contract: new code uploaded by that token's admin could move the bot's funds.
-// Read from api.koinos.io and api.koinosblocks.com on 2026-12-10 (both agree). KOIN is the system token.
-const SYSTEM_TOKENS = new Set(['koin', 'vhp', ADDR.KOIN, ADDR.VHP]);
-const GUARD_OFF_CODE = Object.freeze({
-  '17t977jJZ7DYKPQsjqtStbpvmde1DditXW': 'ad3776a10baeca82b244292daef4217fc09071e1faa920838f1d979c9ea223dc', // UP
-  [VETH]: '51a5dd3628dd1e6f37a361f9e3bb7b2c4d0aa1d588c59922c282c63bd6dc73e7',
-  [VUSDT]: 'e7015d50bdf5cf1efc1e515084c55d9d1b2d888080b55e8480afea156375657b',
-  [VUSDC]: '525de7bfde894132d20859c6ab0dbf8b6f5c9823f8f627f7624b710dce6fd14d',
-});
+// AB-068: with the Bot Guard OFF, a live loop may only pass through the tokens in GUARD_OFF_CODE, and only while each runs
+// exactly that code (read on chain again right before signing). The list lives in code-check.js (withdraw/rescue use it too).
+const { SYSTEM_TOKENS, GUARD_OFF_CODE } = require('./code-check');
 // AB-070: the bot adds its fees/earned KOIN to a pool only while the pool's price is within this % of its own
 // time-weighted average since the previous check
 const REINVEST_PRICE_BAND_PCT = 3;
@@ -129,10 +121,12 @@ class Bot {
     this.lowWarned = 0;
     this.notifier = opts.notifier || new Notifier(cfg, (m) => this.log(m), this.dataDir);
     this.stopFile = opts.stopFile || path.join(__dirname, '..', 'STOP');
-    // Peg protector switch (Carl 2026-12-11): ON only while data/PEG-PROTECTOR-ON exists (peg-protector-on.bat makes it,
-    // peg-protector-off.bat removes it; read at every check, so no restart). Kept in data/, which updates never touch.
-    this.pegProtectorFile = opts.pegProtectorFile || path.join(this.dataDir, 'PEG-PROTECTOR-ON');
-    this.remotePause = opts.remotePause || (cfg.remotePause === false ? null : new WorkerPause(pauseUrlFrom((cfg.alerts || {}).url), (cfg.pause || {}).publicKey, 180e3, { stateFile: path.join(this.dataDir, 'remote-pause-seen.json') }));
+    // Peg protector switch: ON by default (AB-069, the owner rule "1:1 unless >10% apart, checked on chain before signing").
+    // OFF only while data/PEG-PROTECTOR-OFF exists (peg-protector-off.bat makes it, peg-protector-on.bat removes it;
+    // read at every check, so no restart). Kept in data/, which updates never touch. (Before AB-069 the switch was a
+    // PEG-PROTECTOR-ON file and OFF was the default; that old file no longer matters.)
+    this.pegProtectorOffFile = opts.pegProtectorOffFile || path.join(this.dataDir, 'PEG-PROTECTOR-OFF');
+    this.remotePause = opts.remotePause || (cfg.remotePause === false ? null : new WorkerPause(pauseUrlFrom((cfg.alerts || {}).url), (cfg.pause || {}).publicKey, 180e3, { stateFile: path.join(this.dataDir, 'remote-pause-seen.json'), runningMaxMs: Bot.runningDays(cfg) * 24 * 3600e3 }));
     this.stats = { buys: 0, koinSpent: 0n, vhpGot: 0n, loops: 0, loopProfit: 0n, skipped: 0, skipWhy: {}, errors: 0, startedAt: nowIso() };
     if (!this.live) this.loadPaperState();
   }
@@ -277,12 +271,22 @@ class Bot {
     return !!(this.cfg.loops.includeUnlisted && (!this.live || this.guardOn));
   }
 
+  // AB-106: how many days a signed "running" decision lasts: config.json "pause": { "runningDays" }, 1 to 30, default 7
+  static runningDays(cfg) {
+    const d = Number(((cfg || {}).pause || {}).runningDays);
+    return Number.isFinite(d) && d > 0 ? Math.max(1, Math.min(30, d)) : 7;
+  }
   // ONE pause check for everything the bot signs: the STOP file, "paused": true in config, or the remote pause.
   async isPaused() {
     if (this.stopped()) return true;
     if (this.remotePause && await this.remotePause.check()) {
-      this.logEvery('remote-pause:' + this.remotePause.reason, 600e3, `PAUSED remotely: ${this.remotePause.reason}. To resume, run remote-pause-off.bat in the bot folder.`);
+      this.logEvery('remote-pause:' + this.remotePause.reason, 600e3, `PAUSED remotely: ${this.remotePause.reason}. ${typeof this.remotePause.resumeHint === 'function' ? this.remotePause.resumeHint() : 'To resume, run remote-pause-off.bat in the bot folder.'}`);
       return true;
+    }
+    const until = this.remotePause && typeof this.remotePause.expiresSoon === 'function' ? this.remotePause.expiresSoon() : 0;
+    if (until) { // AB-106: warn a day ahead, so the bot doesn't pause by surprise when the "running" decision runs out
+      this.logEvery('remote-pause-expiring', 6 * 3600e3, `Remote pause: your signed "running" decision runs out at ${new Date(until).toISOString()}; the bot then pauses. Run remote-pause-off.bat in the bot folder to renew it.`);
+      if (this.live && this.notifier) this.notifier.send('alert', 'pause-expiring', Bot.PUBLIC_NOTE_TITLE, Bot.publicNoteBody(), 12 * 3600e3, Bot.PUBLIC_NOTE_OPTS).catch(() => {});
     }
     return false;
   }
@@ -370,9 +374,11 @@ class Bot {
   // a failed read throws (state kept); "off" is believed only after two answers in a row, so one odd node answer
   // never switches the bot to plain approvals while the Guard is really on
   async guardRecheck() {
+    // AB-093: read from the first rpc node only (chain.js), and a change either way is believed only after two answers
+    // in a row: a wrong "on" would let loops through unlisted tokens
     const g = await this.chain.guardActive(this.address, { strict: true });
     if (g === this.guardOn) { this.guardOffSeen = 0; return; }
-    if (!g && (this.guardOffSeen = (this.guardOffSeen || 0) + 1) < 2) return;
+    if ((this.guardOffSeen = (this.guardOffSeen || 0) + 1) < 2) return;
     this.guardOffSeen = 0;
     this.log(g ? 'Bot Guard is now ON: listed tokens can be looped again.' : 'Bot Guard is now OFF: loops, fee claims and adds only use pinned tokens until it is back on.');
     this.guardOn = g; this.cycles = null;
@@ -491,7 +497,7 @@ class Bot {
     if (bad.length) {
       for (const t of bad) blocked.set(t, Date.now() + PIN_UNREAD_MS);
       const e = read[all.indexOf(bad[0])].err;
-      this.logEvery('pin-read:' + bad[0], 600e3, `loop skipped: the contract code of ${bad.map(symOf).join(', ')} could not be read just now (${e.slice(0, 100)}); loops through it wait a minute`);
+      this.logEvery('pin-read:' + bad[0], 600e3, `skipped: the contract code of ${bad.map(symOf).join(', ')} could not be read just now (${e.slice(0, 100)}); trades, claims and fee swaps through it wait a minute`);
       return false;
     }
     let changed = false, added = [];
@@ -514,7 +520,7 @@ class Bot {
       changed = true;
       blocked.set(t, Date.now() + PIN_BLOCK_MS);
       this.cycles = null;
-      this.logEvery('pin-changed:' + t, 3600e3, `CODE CHANGED: ${symOf(t)} (${t}) no longer runs the code the bot pinned (${pin.hash.slice(0, 12)}… now ${h.slice(0, 12)}…). The bot does not trade through it. If the new code is checked and safe, put "${t}": "${h}" under loops.codePins in config.json`);
+      this.logEvery('pin-changed:' + t, 3600e3, `CODE CHANGED: ${symOf(t)} (${t}) no longer runs the code the bot pinned (${pin.hash.slice(0, 12)}… now ${h.slice(0, 12)}…). The bot does not trade through it (no loops, fee claims, fee swaps or reinvesting with it). If the new code is checked and safe, put "${t}": "${h}" under loops.codePins in config.json`);
       this.record({ kind: 'token-code-changed', token: t, pinned: pin.hash, now: h });
       if (this.live && this.notifier) this.notifier.send('alert', 'token-code', Bot.PUBLIC_NOTE_TITLE, Bot.publicNoteBody(), 24 * 3600e3, Bot.PUBLIC_NOTE_OPTS).catch(() => {});
     });
@@ -615,10 +621,11 @@ class Bot {
   // Prices come from pool reserves on KoinDX AND our own pools (src/fairprice.js: liquidity-weighted median, pools
   // under $100 ignored, outliers dropped), never from KoinDX's reserveUSD (Carl 2026-12-10: a drained KoinDX pool
   // made that read 11% apart while the pools agreed). Any error = no group holds (fail closed) until the next scan.
-  // Peg protector (Carl 2026-12-11). ON: the 10% band above. OFF (the default): the pegged coins always count 1:1,
-  // however far apart, so loops keep swapping them back toward 1:1; every loop still has to pay by real reserves.
+  // Peg protector. ON (the default since AB-069): the 10% band above. OFF (peg-protector-off.bat): the pegged coins always
+  // count 1:1, however far apart, so loops keep swapping them back toward 1:1; every loop still has to pay by real reserves.
+  // existsSync answers false on any error, so a switch file that cannot be checked counts as ON (the safe side).
   pegProtectorOn() {
-    let on = false; try { on = fs.existsSync(this.pegProtectorFile); } catch (e) { on = false; }
+    const on = !fs.existsSync(this.pegProtectorOffFile);
     if (on !== this._pegMode) {
       this._pegMode = on;
       this.log(on ? 'peg protector: ON - vUSDT/vUSDC count 1:1 only while they are within the band (run peg-protector-off.bat to turn it off)'
@@ -659,10 +666,15 @@ class Bot {
       if (!p) return null;
       // KOIN, vUSDT and vUSDC all have 8 decimals (read on chain 2026-12-10): raw reserves compare directly, and the
       // API's decimals are never trusted. The pool must really be this coin and KOIN (token0 read on chain).
-      const [r, t0] = await Promise.all([this.chain.reserves(p.id), this.chain.token0(p.id)]);
+      // AB-093: from the first rpc node only (no failover) when the chain can do that
+      const [r, t0] = this.chain.primaryPool ? await this.chain.primaryPool(p.id).then(x => [x, x.token0]) : await Promise.all([this.chain.reserves(p.id), this.chain.token0(p.id)]);
       if (t0 !== t && t0 !== ADDR.KOIN) return null;
       const tRes = t0 === t ? r.a : r.b, kRes = t0 === t ? r.b : r.a;
       if (!(tRes > 0n) || !(kRes > 0n)) return null;
+      // AB-103: token0 names only one side. Both sides are checked: the pair really holds at least its reserve of
+      // this coin AND of KOIN (read from the two token contracts), so a pair of KOIN and a look-alike never counts
+      const [hasT, hasK] = await Promise.all([this.chain.balance(t, p.id), this.chain.balance('koin', p.id)]);
+      if (!(typeof hasT === 'bigint' && hasT >= tRes) || !(typeof hasK === 'bigint' && hasK >= kRes)) return null;
       return Number(kRes) / Number(tRes);
     };
     try {
@@ -1161,12 +1173,13 @@ class Bot {
     const book = this.gapBook(), c = this.cfg.loops;
     const closed = book.update(h.height, seen);
     const logMin = Number(c.gapLogKoin ?? 1), alertMin = Number(c.gapAlertKoin ?? 10);
-    const lost = closed.filter(g => g.lost && g.value >= logMin).sort((a, b) => b.value - a.value);
+    // one per other bot's transaction (its biggest gap): one trade closes many overlapping loops, one chance in all
+    const lost = closed.filter(g => g.lost && g.txBest && g.value >= logMin).sort((a, b) => b.value - a.value);
     if (lost.length) {
       const total = lost.reduce((t, g) => t + g.value, 0), top = lost[0];
       const who = p => (book.watch.has(p) ? `the other loop bot (${p.slice(0, 6)}…)` : p.slice(0, 6) + '…');
       const by = [...new Set(lost.map(g => g.closer.payer))].map(who).join(', ');
-      this.log(`GAP LOST: ${lost.length} loop${lost.length > 1 ? 's' : ''} worth +${amt(total)} KOIN in all taken by ${by}; biggest ${top.path.map(symOf).join('>')} +${amt(top.value)} KOIN, ${top.blocks} block${top.blocks === 1 ? '' : 's'} after it opened. Why not ours: ${GapBook.whyLost(top)}`);
+      this.log(`GAP LOST: ${lost.length} trade${lost.length > 1 ? 's' : ''} by ${by} took gaps worth about +${amt(total)} KOIN; biggest ${top.path.map(symOf).join('>')} +${amt(top.value)} KOIN, ${top.blocks} block${top.blocks === 1 ? '' : 's'} after it opened. Why not ours: ${GapBook.whyLost(top)}`);
       for (const g of lost) this.record({ kind: 'gap-lost', path: g.path, value: +g.value.toFixed(8), by: g.closer.payer, tx: g.closer.tx, blocks: g.blocks, why: g.sent || g.why || 'not-sent' });
       // the email says only that there is a note (levels and paths stay in the window: audit AB-081)
       if (this.live && top.value >= alertMin) this.notifier.send('alert', 'gap-lost', Bot.PUBLIC_NOTE_TITLE, Bot.publicNoteBody(), 2 * 3600e3, Bot.PUBLIC_NOTE_OPTS).catch(() => {});
@@ -1184,7 +1197,9 @@ class Bot {
   gapLine() {
     const s = this._gapBook && this._gapBook.stats;
     if (!s || !(s.ours + s.lost)) return '';
-    return ` | gaps since start: ours ${s.ours} (+${amt(s.oursKoin)} KOIN), lost to others ${s.lost} (+${amt(s.lostKoin)} KOIN)`;
+    // ours = loops the bot landed (their real profit is in the summary); lost = other bots' trades that took a gap
+    // we saw, each valued at the biggest loop it closed (an estimate: the KOIN value we priced it at)
+    return ` | since start: our loops ${s.ours}, gaps other bots took ${s.lost} (about +${amt(s.lostKoin)} KOIN)`;
   }
 
   // A loop the bot can only take part of (or none of) for lack of KOIN or mana: log it, and email when topping
@@ -1399,8 +1414,14 @@ class Bot {
         }
       }
       let tx;
+      // AB-098: the bot's KOIN balance as the transaction goes out, read alongside the send (no added wait), so the
+      // KOIN profit booked can never be more than the balance really rose
+      const koinLoops = group.filter(g => g.l.start === 'koin');
+      const koinBefore = koinLoops.length ? Promise.resolve().then(() => this.chain.balance('koin', this.address)).catch(() => null) : null;
       // several loops: each keeps its own mana ceiling (LOOP_TX_MANA_KOIN), so the ceiling is that many times one loop's
-      // a send that timed out but lands later is booked then (settlePending), with the same rows as below
+      // a send that timed out but lands later is booked then (settlePending), with the same rows as below. AB-098: the
+      // late path books from the block receipt (reverted = never booked); the balance cap below needs the balance at
+      // send time, which a late landing no longer has, so it books the planned profit of a receipt that went through
       const onLate = async late => { Bot.markSent(group, late); this.markGaps(group, 'landed'); this.pinClean(group.flatMap(g => g.pathIds)); for (const g of group) await this.loopBook(g, round); };
       try { tx = await (group.length > 1 ? this.sign(ops, fromK(LOOP_TX_MANA_KOIN) * BigInt(group.length), onLate) : this.sign(ops, undefined, onLate)); }
       catch (e) {
@@ -1418,6 +1439,17 @@ class Bot {
         // our pool contract was paused a moment ago: leave our pools out from now on, park nothing
         if (POOL_PAUSED.test(msg) && group.some(g => g.info.venues.includes('own'))) { this.noteOwnPaused(true); return; }
         const mins = c.failCooldownMin ?? 30;
+        // AB-098: it went into a block and reverted there (another trade got there first): the mana is spent, nothing
+        // traded, nothing booked. Not a group refusal (no longer group pause); a single loop is parked so a contested
+        // loop doesn't keep burning mana; a group waits for the next block
+        if (e && e.revertedInBlock) {
+          this.record({ kind: 'loop-reverted-in-block', n: group.length, tx: e.txId, error: msg.slice(0, 300), round });
+          if (group.length === 1) {
+            (this.badLoops = this.badLoops || new Map()).set(Bot.loopKey(group[0].l), Date.now() + mins * 60e3);
+            this.log(`LOOP reverted in its block (mana used, nothing traded), parked ${mins} min: ${group[0].pathIds.map(symOf).join('>')}`);
+          } else this.log(`LOOP group of ${group.length} reverted in its block (mana used, nothing traded); trying again next block`);
+          return;
+        }
         // several loops refused together: no single loop is to blame yet, so none is parked. Sending several at
         // once stops for a while and the best loop is sent again on its own right away (the old way)
         this.markGaps(group, 'refused');
@@ -1446,7 +1478,16 @@ class Bot {
         return;
       }
       if (group.length > 1) this.batchRefusals = 0;
+      // AB-098: sent, but not seen in a block yet: nothing is booked now. The late check (settlePending) books it from
+      // its block receipt once it is there (onLate), or drops it when it reverted or never landed.
+      if (this.live && tx && tx.included === false && tx.id) {
+        (this.unsettled = this.unsettled || new Map()).set(tx.id, { at: Date.now(), onLate });
+        this.record({ kind: 'send-unknown', tx: tx.id });
+        this.log(`loop transaction ${tx.id} is not in a block yet: booked only once its block receipt shows it went through`);
+        return;
+      }
       Bot.markSent(group, tx);
+      if (koinBefore) await this.loopReconcile(koinLoops, await koinBefore);
       if (tx && tx.included !== false) this.markGaps(group, 'landed');
       // a landed transaction counts once for each token in it (trial sizes end after loops.trialLoops of them)
       if (tx && tx.included !== false) this.pinClean(group.flatMap(g => g.pathIds));
@@ -1472,7 +1513,7 @@ class Bot {
   }
 
   // book one loop that went through (live) or move the shadow pools (paper): stats, log line, record
-  async loopBook({ l, hops, reals, plan, pathIds, info }, round) {
+  async loopBook({ l, hops, reals, plan, pathIds, info, realProfit }, round) {
     if (!this.live) {
       // move each pool in the shadow book
       const st = new Map();
@@ -1489,9 +1530,11 @@ class Bot {
       else { this.paper.tokens[l.start] = (this.paper.tokens[l.start] || 0n) - plan.amountIn; this.paper.tokens[l.end] = (this.paper.tokens[l.end] || 0n) + plan.amountOut; }
     }
     this.stats.loops++;
-    if (l.start === 'koin') this.stats.loopProfit += plan.profit;
+    // AB-098: a KOIN loop books what its block really paid (loopReconcile), never more than planned
+    const profit = l.start === 'koin' && typeof realProfit === 'bigint' && realProfit < plan.profit ? realProfit : plan.profit;
+    if (l.start === 'koin') this.stats.loopProfit += profit;
     else { this.stats.loopProfitOther = this.stats.loopProfitOther || {}; this.stats.loopProfitOther[l.start] = toK(plan.profit) + (this.stats.loopProfitOther[l.start] || 0); }
-    if (l.start === 'koin') this.addEarned(plan.profit, 'loop');
+    if (l.start === 'koin') this.addEarned(profit, 'loop');
     // say what the numbers are in: KOIN, or the start token with its rough KOIN value
     let unit = 'KOIN';
     if (l.start !== 'koin') {
@@ -1503,6 +1546,21 @@ class Bot {
     }
     this.log(`LOOP ${pathIds.map(symOf).join('>')} [${info.venues.join('+')}]: ${amt(info.amountIn)} -> ${amt(info.amountOut)} (+${amt(info.profit)} ${unit})`, info.tx ? { tx: info.tx } : undefined);
     this.record({ kind: 'loop', ...info, round });
+  }
+
+  // AB-098: after a loop transaction landed, compare the KOIN it was meant to earn with how much the bot's KOIN balance
+  // really rose. Less (or an unreadable balance): each KOIN loop of the transaction books its share of the real rise
+  // (realProfit on the loop, 0 when unknown; info.bookedProfit in the record), and the difference is logged and recorded. Never books more than planned.
+  async loopReconcile(koinLoops, before) {
+    const planned = koinLoops.reduce((a, g) => a + g.plan.profit, 0n);
+    if (planned <= 0n) return;
+    let after = null; try { after = await this.chain.balance('koin', this.address); } catch (e) {}
+    const rose = typeof before === 'bigint' && typeof after === 'bigint' ? after - before : null;
+    if (rose != null && rose >= planned) return;
+    const real = rose == null || rose < 0n ? 0n : rose;
+    for (const g of koinLoops) { g.realProfit = g.plan.profit * real / planned; g.info.bookedProfit = toK(g.realProfit); }
+    this.log(`loop profit check: planned +${amt(toK(planned))} KOIN, the balance ${rose == null ? 'could not be read (booked 0)' : 'rose ' + amt(toK(rose < 0n ? 0n : rose)) + ' KOIN'}: booked only that`);
+    this.record({ kind: 'loop-reconciled', planned: toK(planned), rose: rose == null ? null : toK(rose), booked: toK(real) });
   }
 
   // Split a loop into one swap per venue run: consecutive KoinDX hops go through the router in one call,
@@ -1665,12 +1723,7 @@ class Bot {
     // AB-068: the Guard can be installed (or removed) while the bot runs: read it again every 10 minutes
     if (this.live) setInterval(() => this.guardRecheck().catch(() => {}), 600e3);
     setInterval(() => this.dailyCheck().catch(e => this.log('daily summary failed: ' + e.message)), 60e3);
-    if (this.live) setInterval(async () => {
-      if (await this.isPaused()) return;
-      try { await this.feeCheck(usdOfWith(await this.prices())); } catch (e) { this.log('fee check failed: ' + e.message); }
-      try { await this.aggCheck(); } catch (e) { this.log('aggregator fee check failed: ' + e.message); }
-      try { await this.reinvestCheck(); } catch (e) { this.log('reinvest check failed: ' + e.message); }
-    }, 5 * 60e3);
+    if (this.live) setInterval(() => this.feeRound(), 5 * 60e3);
     // the pool upgrade watch runs even while the bot is paused (it only reads)
     this.upgradeOkAt = Date.now();
     const uw = () => this.upgradeTick();
@@ -1779,6 +1832,10 @@ class Bot {
       return out;
     };
     let pools = await readFees();
+    // AB-103: a claim runs both tokens' transfer code inside a transaction the bot signs: only pools whose tokens still
+    // run their pinned code are claimed (a changed token's fees wait; the alert about it already went out)
+    const pinned = async list => { const ok = []; for (const p of list) if (await this.codePinsOk([p.tokenA, p.tokenB])) ok.push(p); return ok; };
+    pools = await pinned(pools);
     if (!pools.length) return null;
     let usd = pools.reduce((a, p) => a + usdOf(p.tokenA, p.feesA) + usdOf(p.tokenB, p.feesB), 0);
     // the weekly claim counts from the last claim, or from the first time the bot saw auto-claim on
@@ -1800,7 +1857,7 @@ class Bot {
       // batch did go through after all.
       this.log(`fee claim batch refused (${String(e.message).slice(0, 120)}); claiming pool by pool`);
       const done = [], ids = [], refused = [];
-      for (const p of await readFees()) {
+      for (const p of await pinned(await readFees())) {
         // the split sends extra transactions: stop when the mana kept back for VHP would be touched
         if (done.length + refused.length && this.vhpManaReserve(await this.wallet()) > 0n && this.manaHeld(await this.wallet(), 'Fee claims')) break;
         try {
@@ -1975,9 +2032,13 @@ class Bot {
       // pool v5 safety switches (Carl 2026-12-15): every change emails, so a stolen owner or guardian key shows at once.
       // Alerts only: the bot never pauses or resumes anything itself.
       else if (e.name === 'pool.guardian_event') alerts.push({ key, title: `ALERT: ${n} guardian changed`, body: `Transaction ${e.tx} set the pause-only guardian of ${n} contract \`${contract}\` to ${a.value ? '`' + a.value + '`' : 'none (removed)'}.\n\n**If you did not do this, change it back in the Owner panel (${panel}) now.**` });
-      else if (e.name === 'pool.limits_event') alerts.push({ key, title: `${n} safety limits changed`, body: `Transaction ${e.tx} set the safety limits of ${n} contract \`${contract}\`: outflow ${Number(a.outflow_bps || 0) ? Number(a.outflow_bps) / 100 + '%' : 'off'}, price move ${Number(a.price_bps || 0) ? Number(a.price_bps) / 100 + '%' : 'off'}, window ${Number(a.window_s || 0) ? Number(a.window_s) / 60 + ' min' : '60 min'}.\n\nIf you did not do this, check the Owner panel (${panel}).` });
-      else if (e.name === 'pool.paused_event') alerts.push({ key, title: a.paused ? `${n} contract PAUSED` : `${n} contract resumed`, body: `Transaction ${e.tx} ${a.paused ? 'paused swaps and deposits in every pool' : 'resumed swaps and deposits'} of ${n} contract \`${contract}\`. Withdrawals always work.\n\nIf you did not do this, check the Owner panel (${panel}).` });
-      else if (e.name === 'pool.token_paused_event') alerts.push({ key, title: a.value ? `${n}: a token was PAUSED` : `${n}: a token was resumed`, body: `Transaction ${e.tx} ${a.value ? 'paused' : 'resumed'} token \`${a.token || '?'}\` in ${n} contract \`${contract}\` (by \`${a.by || '?'}\`). Withdrawals always work.\n\nIf you did not do this, check the Owner panel (${panel}).` });
+      else if (e.name === 'pool.limits_event') alerts.push({ key, low: true, title: `${n} safety limits changed`, body: `Transaction ${e.tx} set the safety limits of ${n} contract \`${contract}\`: outflow ${Number(a.outflow_bps || 0) ? Number(a.outflow_bps) / 100 + '%' : 'off'}, price move ${Number(a.price_bps || 0) ? Number(a.price_bps) / 100 + '%' : 'off'}, window ${Number(a.window_s || 0) ? Number(a.window_s) / 60 + ' min' : '60 min'}.\n\nIf you did not do this, check the Owner panel (${panel}).` });
+      // AB-101: a pause or resume that changes nothing (the same state again) is no email: a flood of no-op pauses
+      // must not crowd out a later code-change alert. The last state seen is kept per contract (and per token).
+      else if (e.name === 'pool.paused_event' && s.paused === !!a.paused) continue;
+      else if (e.name === 'pool.token_paused_event' && (s.tokenPaused || {})[a.token || '?'] === !!a.value) continue;
+      else if (e.name === 'pool.paused_event' && (s.paused = !!a.paused, true)) alerts.push({ key, low: true, title: a.paused ? `${n} contract PAUSED` : `${n} contract resumed`, body: `Transaction ${e.tx} ${a.paused ? 'paused swaps and deposits in every pool' : 'resumed swaps and deposits'} of ${n} contract \`${contract}\`. Withdrawals always work.\n\nIf you did not do this, check the Owner panel (${panel}).` });
+      else if (e.name === 'pool.token_paused_event' && ((s.tokenPaused = { ...(s.tokenPaused || {}), [a.token || '?']: !!a.value }), true)) alerts.push({ key, low: true, title: a.value ? `${n}: a token was PAUSED` : `${n}: a token was resumed`, body: `Transaction ${e.tx} ${a.value ? 'paused' : 'resumed'} token \`${a.token || '?'}\` in ${n} contract \`${contract}\` (by \`${a.by || '?'}\`). Withdrawals always work.\n\nIf you did not do this, check the Owner panel (${panel}).` });
       // Baskets: an upgrade event with announced_at 0 closes the window (cancel, an upload used it up, or a handover)
       else if (a.cancelled || (/^(baskets|votes)\.upgrade_event$/.test(e.name) && !Number(a.announced_at || 0))) {
         // the same cancel seen in get_upgrade this check already has its email (one cancel = one email). The
@@ -1995,6 +2056,10 @@ class Bot {
       this.log(`UPGRADE WATCH: ${al.title}`);
       this.record({ kind: 'upgrade-watch', title: al.title, contract });
     }
+    // AB-101: pause, resume and limits notes (low: true) go out after every other waiting alert, so they never hold
+    // back a code change, upload, announcement or owner alert (stable order otherwise)
+    const rank = al => (al.low ? 1 : 0);
+    s.pending = s.pending.map((al, i) => [al, i]).sort((x, y) => rank(x[0]) - rank(y[0]) || x[1] - y[1]).map(x => x[0]);
     const ownerSeq = owner && owner !== contract ? (ho.next ?? (s.owner === owner ? s.ownerSeq : null) ?? null) : null;
     Object.assign(s, { started: true, announcedAt: st.announcedAt, hash: st.hash || s.hash || '', flags: st.flags || s.flags || '', seq: h.next ?? s.seq ?? null, owner, ownerSeq, checkedAt: Date.now() });
     const save = () => { if (run != null && this.upgradeBusyAt !== run) throw new Error('check ran past its deadline; a newer check owns the state'); fs.writeFileSync(this.upgradeFile(t), JSON.stringify(s)); }; // a failed save is an error (never a silent resend loop)
@@ -2029,6 +2094,7 @@ class Bot {
     a.small = a.small || {}; // token -> when its waiting amount was first seen worth less than the conversion minimum
     a.unpriced = a.unpriced || {}; // token -> since when it has had no price (no route, or none left in the wallet)
     a.kept = a.kept || {}; // token -> fees in a kept token (aggFees.keepTokens): never sold
+    a.ref = a.ref && typeof a.ref === 'object' ? a.ref : {}; // AB-089: token -> earlier main-node prices [{ at, rate }]
     a.booked = Array.isArray(a.booked) ? a.booked : []; // ids of the last fee transactions booked (AB-046: never twice)
     return a;
   }
@@ -2300,6 +2366,7 @@ class Bot {
     const listed = await this.aggListed();
     // entries booked before this check existed (or no longer listed) are dropped, never converted
     const keep = this.aggKeep();
+    for (const t of Object.keys(a.ref)) if (!Object.prototype.hasOwnProperty.call(a.owed, t)) delete a.ref[t]; // AB-089: readings only for waiting piles
     for (const token of Object.keys(a.owed)) if (!this.aggTrusted(token, listed)) { this.record({ kind: 'agg-drop', token, amount: a.owed[token] }); this.log(`aggregator fee: dropped ${token} (not a trusted token)`); delete a.owed[token]; }
     this.saveAgg();
     if (!Object.keys(a.owed).length) return;
@@ -2328,6 +2395,16 @@ class Bot {
       if (!sure) { this.logEvery('agg-primary:' + token, 3600e3, `aggregator fee: ${symOf(token)} waits: its price could not be read on the main node right now`); continue; }
       route = sure;
       const out = route.plan.amountOut;
+      // AB-089: the minimum also comes from a price that does not depend on this moment: the median of this token's
+      // earlier main-node prices (at least aggFees.refMinutes old in all, readings 5+ minutes apart). Selling waits
+      // while it has too few readings, or while the price now is more than aggFees.maxBelowRefPct below that median
+      // (someone may have pushed it down just now). Today's price joins the readings only afterwards.
+      // the price is read for a small probe amount (1% of the pile), so a growing pile's own price impact never looks
+      // like a price drop; the minimum then scales this trade's quote by reference / now
+      const probe = amt / 100n > 0n ? amt / 100n : 1n;
+      const pp = this.planSegments(route.hops, probe);
+      const ref = this.aggRef(token, pp && pp.amountOut > 0n ? Number(pp.amountOut) / Number(probe) : 0, out);
+      if (!ref.ok) { this.logEvery('agg-ref:' + token, 3600e3, `aggregator fee: ${symOf(token)} waits: ${ref.why}`); continue; }
       if (out < floor) {
         a.small[token] = a.small[token] || Date.now();
         if (Date.now() - a.small[token] >= dropMs) { this.aggDrop(token, `worth under ${toK(floor)} KOIN for ${Math.round(dropMs / 3600e3)} hours`); continue; }
@@ -2335,8 +2412,12 @@ class Bot {
         continue;
       }
       delete a.small[token];
-      const minOut = out * BigInt(10000 - Math.round((c.slippagePct ?? 1) * 100)) / 10000n;
+      let minOut = out * BigInt(10000 - Math.round((c.slippagePct ?? 1) * 100)) / 10000n;
+      if (ref.minOut > minOut) minOut = ref.minOut < out ? ref.minOut : out;
       if (minOut <= 0n) continue;
+      // AB-103: the swap runs the fee token's code, the router's and each pair's inside a transaction the bot signs:
+      // every one of them must still run the code it was pinned with (the same check as loops; a changed one waits)
+      if (!(await this.codePinsOk([route.hops[0].from, ...route.hops.map(h => h.to)], Bot.pinContracts(route.hops)))) { this.logEvery('agg-pin:' + token, 3600e3, `aggregator fee: ${symOf(token)} waits: a contract on its route no longer runs its pinned code`); continue; }
       route.plan.segs[route.plan.segs.length - 1].minOut = minOut;
       items.push({ token, amt, owed, minOut, ...route });
     }
@@ -2386,6 +2467,30 @@ class Bot {
       else if (ownPausedNow(t1.refused)) return;
       else { a.parked[it.token] = Date.now() + 30 * 60e3; this.saveAgg(); this.log(`aggregator fee conversion refused (nothing moved), retry in 30 min: ${it.token} ${t1.refused.slice(0, 200)}`); }
     }
+  }
+  // AB-089: is this main-node price (KOIN per token unit, for a small probe amount) close enough to the token's own
+  // earlier prices? Records it. { ok, why } or { ok: true, minOut }: minOut = this trade's quote `out` scaled to the
+  // reference price, less aggFees.maxBelowRefPct (default 5%), never above `out`
+  aggRef(token, rate, out, now = Date.now()) {
+    const c = this.cfg.aggFees || {};
+    const a = this.agg;
+    const gapPct = Number(c.maxBelowRefPct ?? 5), spanMin = Number(c.refMinutes ?? 20);
+    const gap = Number.isFinite(gapPct) && gapPct >= 0 && gapPct <= 50 ? gapPct : 5;
+    const span = (Number.isFinite(spanMin) && spanMin >= 0 ? spanMin : 20) * 60e3;
+    const list = (Array.isArray(a.ref[token]) ? a.ref[token] : []).filter(r => r && Number.isFinite(r.rate) && r.rate > 0 && Number.isFinite(r.at) && now - r.at <= 864e5 && r.at <= now);
+    const add = () => {
+      if (!(rate > 0) || !Number.isFinite(rate)) return;
+      if (!list.length || now - list[list.length - 1].at >= 5 * 60e3) list.push({ at: now, rate });
+      a.ref[token] = list.slice(-12);
+    };
+    if (span === 0) { add(); return { ok: true, minOut: 0n }; } // aggFees.refMinutes 0: the owner turned this check off
+    if (list.length < 2 || now - list[0].at < span) { add(); return { ok: false, why: `learning its price first (needs readings over ${Math.round(span / 60e3)} minutes)` }; }
+    const sorted = list.map(r => r.rate).sort((x, y) => x - y);
+    const mid = sorted.length % 2 ? sorted[(sorted.length - 1) / 2] : (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2;
+    add();
+    if (!(rate > 0) || !(rate >= mid * (1 - gap / 100))) return { ok: false, why: `its price now is ${((1 - rate / mid) * 100).toFixed(1)}% below its usual price (limit ${gap}%)` };
+    const m = BigInt(Math.floor(Number(out) * (mid / rate) * (1 - gap / 100)));
+    return { ok: true, minOut: m < out ? m : out };
   }
   // AB-079: the route's pools read again on the primary node only (no failover): reserves, token order and, for our
   // own pools, the fee. If the primary node can't answer, the token waits (a fallback node never sets the minimum).
@@ -2444,14 +2549,28 @@ class Bot {
     }
     return best;
   }
+  // AB-089/093: the 5-minute fee round never overlaps itself: a round still busy (slow nodes) makes the next one skip,
+  // so the same fee is never scanned, booked or sold by two rounds at once
+  async feeRound() {
+    if (this._feeRound) { this.logEvery('fee-round-busy', 3600e3, 'fee check: the previous round is still running; this one is skipped'); return; }
+    this._feeRound = true;
+    try {
+      if (await this.isPaused()) return;
+      try { await this.feeCheck(usdOfWith(await this.prices())); } catch (e) { this.log('fee check failed: ' + e.message); }
+      try { await this.aggCheck(); } catch (e) { this.log('aggregator fee check failed: ' + e.message); }
+      try { await this.reinvestCheck(); } catch (e) { this.log('reinvest check failed: ' + e.message); }
+    } finally { this._feeRound = false; }
+  }
   async aggCheck() {
     const c = this.cfg.aggFees || {};
     if (!this.live || c.enabled === false || !this.chain.accountHistory) return;
+    if (this._aggBusy) return; // AB-089: one aggregator check at a time
     if (await this.isPaused()) return;
     if (Date.now() - (this.lastAgg || 0) < (c.checkEveryMin ?? 10) * 60e3) return;
     this.lastAgg = Date.now();
     this._aggRun = {}; // fresh token list and pair list for this check, read at most once each
-    try { await this.aggScan(); await this.aggConvert(); } finally { this._aggRun = null; }
+    this._aggBusy = true;
+    try { await this.aggScan(); await this.aggConvert(); } finally { this._aggRun = null; this._aggBusy = false; }
   }
 
   // KOIN the bot has EARNED (KOIN fees claimed + loop profits) and not yet put into the pools.
@@ -2569,6 +2688,8 @@ class Bot {
       const sa = a * p.totalShares / p.reserveA, sb = b * p.totalShares / p.reserveB;
       const minShares = (sa < sb ? sa : sb) * 995n / 1000n;
       if (minShares <= 0n) continue;
+      // AB-103: the deposit runs both tokens' code inside a transaction the bot signs: both must run their pinned code
+      if (!(await this.codePinsOk([p.tokenA, p.tokenB]))) { this.logEvery('reinvest-pin:' + pk, 3600e3, `fee reinvest into ${p.tokenA.slice(0, 6)}/${p.tokenB.slice(0, 6)} waits: one of its tokens no longer runs its pinned code`); continue; }
       let tx;
       // only once the chain accepted it: lower what is left to reinvest (a refused deposit keeps it all). Also run for
       // a send that timed out and went into a block later (W9a), so the same KOIN is never reinvested twice
