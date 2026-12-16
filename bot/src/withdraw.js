@@ -5,6 +5,7 @@
 // (the same lock the bot uses). Unlike rescue-bot.bat it sends only this one token and does not stop the bot.
 // It asks you to type the last 6 characters of the address before it signs.
 const fs = require('fs');
+const { readConfig } = require('./config-file');
 const path = require('path');
 const readline = require('readline');
 const { Provider, Contract } = require('koilib');
@@ -93,7 +94,7 @@ async function main() {
   fs.mkdirSync(dataDir, { recursive: true });
   const { acquireLock } = require('./guard');
   try { acquireLock(dataDir); } catch (e) { console.error(e.message + '\nClose the bot window first, then run this again.'); process.exit(3); }
-  const cfg = JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8'));
+  const cfg = readConfig(path.join(dir, 'config.json'));
   const signer = loadSigner(fs.readFileSync(path.resolve(dir, cfg.keyFile || 'bot.key'), 'utf8'));
   const provider = new Provider(cfg.rpc);
   const DEC_ABI = { methods: { decimals: { argument: 'd.empty', return: 'd.u32', entry_point: 0xee80fd2f, read_only: true } },
