@@ -99,7 +99,9 @@ test('the Guard is read again on a timer: installing it opens listed tokens, rem
   const { bot } = mk();
   let g = true; bot.chain.guardActive = async () => g;
   await bot.guardRecheck();
-  assert.strictEqual(bot.guardOn, true);
+  assert.strictEqual(bot.guardOn, false, 'AB-093: one "on" answer is not believed yet');
+  await bot.guardRecheck();
+  assert.strictEqual(bot.guardOn, true, 'two in a row: on');
   bot.chain.guardActive = async (a, o) => { assert.ok(o && o.strict, 'strict read'); throw new Error('node down'); };
   await assert.rejects(bot.guardRecheck());
   assert.strictEqual(bot.guardOn, true, 'a failed read keeps the Guard on');

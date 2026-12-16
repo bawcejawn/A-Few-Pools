@@ -54,6 +54,7 @@ function makeBot(history, over = {}, ledgerLines = []) {
     vhp: { enabled: false }, loops: { enabled: false, includeUnlisted: false, allowTokens: [] }, paper: { startKoin: 1000 }, ...over,
   }, { chain, dataDir: dir, notifier, signer: { getAddress: () => BOT }, stopFile: path.join(dir, 'STOP') });
   bot.live = true; bot.address = BOT; bot.guardOn = true;
+  bot.cfg.aggFees = { refMinutes: 0, ...(bot.cfg.aggFees || {}) }; // AB-089's reference-price wait is tested in ab089-agg-ref.test.js
   bot._fetchPairs = async () => [{ id: 'PAIRX', t0: X, t1: 'koin', r0: 100000, r1: 10000, usd: 50000, feeBps: 25 }, { id: 'PAIRUP', t0: UP, t1: 'koin', r0: 100000, r1: 10000, usd: 50000, feeBps: 25 }];
   bot._fetchListed = async () => new Set([X, UP]);
   const ledger = () => { try { return fs.readFileSync(path.join(dir, 'ledger.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse); } catch (e) { return []; } };

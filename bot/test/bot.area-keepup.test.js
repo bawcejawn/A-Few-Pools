@@ -43,6 +43,7 @@ function makeBot(keepTokens) {
     aggFees: { keepTokens },
   }, { chain, dataDir: dir, notifier, signer: { getAddress: () => BOT }, stopFile: path.join(dir, 'STOP') });
   bot.live = true; bot.address = BOT; bot.guardOn = true;
+  bot.cfg.aggFees = { refMinutes: 0, ...(bot.cfg.aggFees || {}) }; // AB-089's reference-price wait is tested in ab089-agg-ref.test.js
   bot._fetchPairs = async () => [{ id: 'PAIRUP', t0: UP, t1: 'koin', r0: 100000, r1: 10000, usd: 50000, feeBps: 25 }];
   bot._fetchListed = async () => new Set([UP]);
   // 100 UP of website fees waiting (worth ~10 KOIN, above the 1 KOIN floor)
