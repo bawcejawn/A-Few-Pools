@@ -1,0 +1,1051 @@
+import { Writer, Reader } from "as-proto";
+
+export namespace swaplock {
+  @unmanaged
+  export class empty_object {
+    static encode(message: empty_object, writer: Writer): void {}
+
+    static decode(reader: Reader, length: i32): empty_object {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new empty_object();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    constructor() {}
+  }
+
+  @unmanaged
+  export class uint64 {
+    static encode(message: uint64, writer: Writer): void {
+      if (message.value != 0) {
+        writer.uint32(8);
+        writer.uint64(message.value);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): uint64 {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new uint64();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.value = reader.uint64();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    value: u64;
+
+    constructor(value: u64 = 0) {
+      this.value = value;
+    }
+  }
+
+  export class busy_lock {
+    static encode(message: busy_lock, writer: Writer): void {
+      const unique_name_transaction = message.transaction;
+      if (unique_name_transaction !== null) {
+        writer.uint32(10);
+        writer.bytes(unique_name_transaction);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): busy_lock {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new busy_lock();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.transaction = reader.bytes();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    transaction: Uint8Array | null;
+
+    constructor(transaction: Uint8Array | null = null) {
+      this.transaction = transaction;
+    }
+  }
+
+  export class balance_of_args {
+    static encode(message: balance_of_args, writer: Writer): void {
+      const unique_name_owner = message.owner;
+      if (unique_name_owner !== null) {
+        writer.uint32(10);
+        writer.bytes(unique_name_owner);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): balance_of_args {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new balance_of_args();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.owner = reader.bytes();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    owner: Uint8Array | null;
+
+    constructor(owner: Uint8Array | null = null) {
+      this.owner = owner;
+    }
+  }
+
+  export class transfer_args {
+    static encode(message: transfer_args, writer: Writer): void {
+      const unique_name_from = message.from;
+      if (unique_name_from !== null) {
+        writer.uint32(10);
+        writer.bytes(unique_name_from);
+      }
+
+      const unique_name_to = message.to;
+      if (unique_name_to !== null) {
+        writer.uint32(18);
+        writer.bytes(unique_name_to);
+      }
+
+      if (message.value != 0) {
+        writer.uint32(24);
+        writer.uint64(message.value);
+      }
+
+      const unique_name_memo = message.memo;
+      if (unique_name_memo !== null) {
+        writer.uint32(34);
+        writer.string(unique_name_memo);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): transfer_args {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new transfer_args();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.from = reader.bytes();
+            break;
+
+          case 2:
+            message.to = reader.bytes();
+            break;
+
+          case 3:
+            message.value = reader.uint64();
+            break;
+
+          case 4:
+            message.memo = reader.string();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    from: Uint8Array | null;
+    to: Uint8Array | null;
+    value: u64;
+    memo: string | null;
+
+    constructor(
+      from: Uint8Array | null = null,
+      to: Uint8Array | null = null,
+      value: u64 = 0,
+      memo: string | null = null
+    ) {
+      this.from = from;
+      this.to = to;
+      this.value = value;
+      this.memo = memo;
+    }
+  }
+
+  export class fee_cap {
+    static encode(message: fee_cap, writer: Writer): void {
+      const unique_name_token = message.token;
+      if (unique_name_token !== null) {
+        writer.uint32(10);
+        writer.bytes(unique_name_token);
+      }
+
+      if (message.cap != 0) {
+        writer.uint32(16);
+        writer.uint64(message.cap);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): fee_cap {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new fee_cap();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.token = reader.bytes();
+            break;
+
+          case 2:
+            message.cap = reader.uint64();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    token: Uint8Array | null;
+    cap: u64;
+
+    constructor(token: Uint8Array | null = null, cap: u64 = 0) {
+      this.token = token;
+      this.cap = cap;
+    }
+  }
+
+  export class fee_settings {
+    static encode(message: fee_settings, writer: Writer): void {
+      const unique_name_fee_to = message.fee_to;
+      if (unique_name_fee_to !== null) {
+        writer.uint32(10);
+        writer.bytes(unique_name_fee_to);
+      }
+
+      if (message.fee_bps != 0) {
+        writer.uint32(16);
+        writer.uint32(message.fee_bps);
+      }
+
+      const unique_name_caps = message.caps;
+      for (let i = 0; i < unique_name_caps.length; ++i) {
+        writer.uint32(26);
+        writer.fork();
+        fee_cap.encode(unique_name_caps[i], writer);
+        writer.ldelim();
+      }
+    }
+
+    static decode(reader: Reader, length: i32): fee_settings {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new fee_settings();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.fee_to = reader.bytes();
+            break;
+
+          case 2:
+            message.fee_bps = reader.uint32();
+            break;
+
+          case 3:
+            message.caps.push(fee_cap.decode(reader, reader.uint32()));
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    fee_to: Uint8Array | null;
+    fee_bps: u32;
+    caps: Array<fee_cap>;
+
+    constructor(
+      fee_to: Uint8Array | null = null,
+      fee_bps: u32 = 0,
+      caps: Array<fee_cap> = []
+    ) {
+      this.fee_to = fee_to;
+      this.fee_bps = fee_bps;
+      this.caps = caps;
+    }
+  }
+
+  export class lock_args {
+    static encode(message: lock_args, writer: Writer): void {
+      const unique_name_sender = message.sender;
+      if (unique_name_sender !== null) {
+        writer.uint32(10);
+        writer.bytes(unique_name_sender);
+      }
+
+      const unique_name_receiver = message.receiver;
+      if (unique_name_receiver !== null) {
+        writer.uint32(18);
+        writer.bytes(unique_name_receiver);
+      }
+
+      const unique_name_token = message.token;
+      if (unique_name_token !== null) {
+        writer.uint32(26);
+        writer.bytes(unique_name_token);
+      }
+
+      if (message.amount != 0) {
+        writer.uint32(32);
+        writer.uint64(message.amount);
+      }
+
+      const unique_name_hashlock = message.hashlock;
+      if (unique_name_hashlock !== null) {
+        writer.uint32(42);
+        writer.bytes(unique_name_hashlock);
+      }
+
+      if (message.deadline != 0) {
+        writer.uint32(48);
+        writer.uint64(message.deadline);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): lock_args {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new lock_args();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.sender = reader.bytes();
+            break;
+
+          case 2:
+            message.receiver = reader.bytes();
+            break;
+
+          case 3:
+            message.token = reader.bytes();
+            break;
+
+          case 4:
+            message.amount = reader.uint64();
+            break;
+
+          case 5:
+            message.hashlock = reader.bytes();
+            break;
+
+          case 6:
+            message.deadline = reader.uint64();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    sender: Uint8Array | null;
+    receiver: Uint8Array | null;
+    token: Uint8Array | null;
+    amount: u64;
+    hashlock: Uint8Array | null;
+    deadline: u64;
+
+    constructor(
+      sender: Uint8Array | null = null,
+      receiver: Uint8Array | null = null,
+      token: Uint8Array | null = null,
+      amount: u64 = 0,
+      hashlock: Uint8Array | null = null,
+      deadline: u64 = 0
+    ) {
+      this.sender = sender;
+      this.receiver = receiver;
+      this.token = token;
+      this.amount = amount;
+      this.hashlock = hashlock;
+      this.deadline = deadline;
+    }
+  }
+
+  export class lock {
+    static encode(message: lock, writer: Writer): void {
+      if (message.id != 0) {
+        writer.uint32(8);
+        writer.uint64(message.id);
+      }
+
+      const unique_name_sender = message.sender;
+      if (unique_name_sender !== null) {
+        writer.uint32(18);
+        writer.bytes(unique_name_sender);
+      }
+
+      const unique_name_receiver = message.receiver;
+      if (unique_name_receiver !== null) {
+        writer.uint32(26);
+        writer.bytes(unique_name_receiver);
+      }
+
+      const unique_name_token = message.token;
+      if (unique_name_token !== null) {
+        writer.uint32(34);
+        writer.bytes(unique_name_token);
+      }
+
+      if (message.amount != 0) {
+        writer.uint32(40);
+        writer.uint64(message.amount);
+      }
+
+      const unique_name_hashlock = message.hashlock;
+      if (unique_name_hashlock !== null) {
+        writer.uint32(50);
+        writer.bytes(unique_name_hashlock);
+      }
+
+      if (message.deadline != 0) {
+        writer.uint32(56);
+        writer.uint64(message.deadline);
+      }
+
+      if (message.state != 0) {
+        writer.uint32(64);
+        writer.uint32(message.state);
+      }
+
+      if (message.created_at != 0) {
+        writer.uint32(72);
+        writer.uint64(message.created_at);
+      }
+
+      if (message.closed_at != 0) {
+        writer.uint32(80);
+        writer.uint64(message.closed_at);
+      }
+
+      const unique_name_secret = message.secret;
+      if (unique_name_secret !== null) {
+        writer.uint32(90);
+        writer.bytes(unique_name_secret);
+      }
+
+      if (message.received != 0) {
+        writer.uint32(96);
+        writer.uint64(message.received);
+      }
+
+      const unique_name_refunded_to = message.refunded_to;
+      if (unique_name_refunded_to !== null) {
+        writer.uint32(106);
+        writer.bytes(unique_name_refunded_to);
+      }
+
+      const unique_name_claimed_to = message.claimed_to;
+      if (unique_name_claimed_to !== null) {
+        writer.uint32(114);
+        writer.bytes(unique_name_claimed_to);
+      }
+
+      if (message.fee != 0) {
+        writer.uint32(120);
+        writer.uint64(message.fee);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): lock {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new lock();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.id = reader.uint64();
+            break;
+
+          case 2:
+            message.sender = reader.bytes();
+            break;
+
+          case 3:
+            message.receiver = reader.bytes();
+            break;
+
+          case 4:
+            message.token = reader.bytes();
+            break;
+
+          case 5:
+            message.amount = reader.uint64();
+            break;
+
+          case 6:
+            message.hashlock = reader.bytes();
+            break;
+
+          case 7:
+            message.deadline = reader.uint64();
+            break;
+
+          case 8:
+            message.state = reader.uint32();
+            break;
+
+          case 9:
+            message.created_at = reader.uint64();
+            break;
+
+          case 10:
+            message.closed_at = reader.uint64();
+            break;
+
+          case 11:
+            message.secret = reader.bytes();
+            break;
+
+          case 12:
+            message.received = reader.uint64();
+            break;
+
+          case 13:
+            message.refunded_to = reader.bytes();
+            break;
+
+          case 14:
+            message.claimed_to = reader.bytes();
+            break;
+
+          case 15:
+            message.fee = reader.uint64();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    id: u64;
+    sender: Uint8Array | null;
+    receiver: Uint8Array | null;
+    token: Uint8Array | null;
+    amount: u64;
+    hashlock: Uint8Array | null;
+    deadline: u64;
+    state: u32;
+    created_at: u64;
+    closed_at: u64;
+    secret: Uint8Array | null;
+    received: u64;
+    refunded_to: Uint8Array | null;
+    claimed_to: Uint8Array | null;
+    fee: u64;
+
+    constructor(
+      id: u64 = 0,
+      sender: Uint8Array | null = null,
+      receiver: Uint8Array | null = null,
+      token: Uint8Array | null = null,
+      amount: u64 = 0,
+      hashlock: Uint8Array | null = null,
+      deadline: u64 = 0,
+      state: u32 = 0,
+      created_at: u64 = 0,
+      closed_at: u64 = 0,
+      secret: Uint8Array | null = null,
+      received: u64 = 0,
+      refunded_to: Uint8Array | null = null,
+      claimed_to: Uint8Array | null = null,
+      fee: u64 = 0
+    ) {
+      this.id = id;
+      this.sender = sender;
+      this.receiver = receiver;
+      this.token = token;
+      this.amount = amount;
+      this.hashlock = hashlock;
+      this.deadline = deadline;
+      this.state = state;
+      this.created_at = created_at;
+      this.closed_at = closed_at;
+      this.secret = secret;
+      this.received = received;
+      this.refunded_to = refunded_to;
+      this.claimed_to = claimed_to;
+      this.fee = fee;
+    }
+  }
+
+  export class claim_args {
+    static encode(message: claim_args, writer: Writer): void {
+      if (message.id != 0) {
+        writer.uint32(8);
+        writer.uint64(message.id);
+      }
+
+      const unique_name_secret = message.secret;
+      if (unique_name_secret !== null) {
+        writer.uint32(18);
+        writer.bytes(unique_name_secret);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): claim_args {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new claim_args();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.id = reader.uint64();
+            break;
+
+          case 2:
+            message.secret = reader.bytes();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    id: u64;
+    secret: Uint8Array | null;
+
+    constructor(id: u64 = 0, secret: Uint8Array | null = null) {
+      this.id = id;
+      this.secret = secret;
+    }
+  }
+
+  export class claim_to_args {
+    static encode(message: claim_to_args, writer: Writer): void {
+      if (message.id != 0) {
+        writer.uint32(8);
+        writer.uint64(message.id);
+      }
+
+      const unique_name_secret = message.secret;
+      if (unique_name_secret !== null) {
+        writer.uint32(18);
+        writer.bytes(unique_name_secret);
+      }
+
+      const unique_name_to = message.to;
+      if (unique_name_to !== null) {
+        writer.uint32(26);
+        writer.bytes(unique_name_to);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): claim_to_args {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new claim_to_args();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.id = reader.uint64();
+            break;
+
+          case 2:
+            message.secret = reader.bytes();
+            break;
+
+          case 3:
+            message.to = reader.bytes();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    id: u64;
+    secret: Uint8Array | null;
+    to: Uint8Array | null;
+
+    constructor(
+      id: u64 = 0,
+      secret: Uint8Array | null = null,
+      to: Uint8Array | null = null
+    ) {
+      this.id = id;
+      this.secret = secret;
+      this.to = to;
+    }
+  }
+
+  @unmanaged
+  export class lock_id_args {
+    static encode(message: lock_id_args, writer: Writer): void {
+      if (message.id != 0) {
+        writer.uint32(8);
+        writer.uint64(message.id);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): lock_id_args {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new lock_id_args();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.id = reader.uint64();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    id: u64;
+
+    constructor(id: u64 = 0) {
+      this.id = id;
+    }
+  }
+
+  export class refund_to_args {
+    static encode(message: refund_to_args, writer: Writer): void {
+      if (message.id != 0) {
+        writer.uint32(8);
+        writer.uint64(message.id);
+      }
+
+      const unique_name_to = message.to;
+      if (unique_name_to !== null) {
+        writer.uint32(18);
+        writer.bytes(unique_name_to);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): refund_to_args {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new refund_to_args();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.id = reader.uint64();
+            break;
+
+          case 2:
+            message.to = reader.bytes();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    id: u64;
+    to: Uint8Array | null;
+
+    constructor(id: u64 = 0, to: Uint8Array | null = null) {
+      this.id = id;
+      this.to = to;
+    }
+  }
+
+  export class fee_quote_args {
+    static encode(message: fee_quote_args, writer: Writer): void {
+      const unique_name_token = message.token;
+      if (unique_name_token !== null) {
+        writer.uint32(10);
+        writer.bytes(unique_name_token);
+      }
+
+      if (message.amount != 0) {
+        writer.uint32(16);
+        writer.uint64(message.amount);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): fee_quote_args {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new fee_quote_args();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.token = reader.bytes();
+            break;
+
+          case 2:
+            message.amount = reader.uint64();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    token: Uint8Array | null;
+    amount: u64;
+
+    constructor(token: Uint8Array | null = null, amount: u64 = 0) {
+      this.token = token;
+      this.amount = amount;
+    }
+  }
+
+  export class fee_token_args {
+    static encode(message: fee_token_args, writer: Writer): void {
+      const unique_name_token = message.token;
+      if (unique_name_token !== null) {
+        writer.uint32(10);
+        writer.bytes(unique_name_token);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): fee_token_args {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new fee_token_args();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.token = reader.bytes();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    token: Uint8Array | null;
+
+    constructor(token: Uint8Array | null = null) {
+      this.token = token;
+    }
+  }
+
+  export class fees_event {
+    static encode(message: fees_event, writer: Writer): void {
+      const unique_name_token = message.token;
+      if (unique_name_token !== null) {
+        writer.uint32(10);
+        writer.bytes(unique_name_token);
+      }
+
+      const unique_name_fee_to = message.fee_to;
+      if (unique_name_fee_to !== null) {
+        writer.uint32(18);
+        writer.bytes(unique_name_fee_to);
+      }
+
+      if (message.amount != 0) {
+        writer.uint32(24);
+        writer.uint64(message.amount);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): fees_event {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new fees_event();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.token = reader.bytes();
+            break;
+
+          case 2:
+            message.fee_to = reader.bytes();
+            break;
+
+          case 3:
+            message.amount = reader.uint64();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    token: Uint8Array | null;
+    fee_to: Uint8Array | null;
+    amount: u64;
+
+    constructor(
+      token: Uint8Array | null = null,
+      fee_to: Uint8Array | null = null,
+      amount: u64 = 0
+    ) {
+      this.token = token;
+      this.fee_to = fee_to;
+      this.amount = amount;
+    }
+  }
+
+  export class info {
+    static encode(message: info, writer: Writer): void {
+      const unique_name_template = message.template;
+      if (unique_name_template !== null) {
+        writer.uint32(10);
+        writer.string(unique_name_template);
+      }
+
+      if (message.lock_count != 0) {
+        writer.uint32(16);
+        writer.uint64(message.lock_count);
+      }
+
+      if (message.max_days != 0) {
+        writer.uint32(24);
+        writer.uint32(message.max_days);
+      }
+
+      const unique_name_settings = message.settings;
+      if (unique_name_settings !== null) {
+        writer.uint32(34);
+        writer.fork();
+        fee_settings.encode(unique_name_settings, writer);
+        writer.ldelim();
+      }
+    }
+
+    static decode(reader: Reader, length: i32): info {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new info();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.template = reader.string();
+            break;
+
+          case 2:
+            message.lock_count = reader.uint64();
+            break;
+
+          case 3:
+            message.max_days = reader.uint32();
+            break;
+
+          case 4:
+            message.settings = fee_settings.decode(reader, reader.uint32());
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    template: string | null;
+    lock_count: u64;
+    max_days: u32;
+    settings: fee_settings | null;
+
+    constructor(
+      template: string | null = null,
+      lock_count: u64 = 0,
+      max_days: u32 = 0,
+      settings: fee_settings | null = null
+    ) {
+      this.template = template;
+      this.lock_count = lock_count;
+      this.max_days = max_days;
+      this.settings = settings;
+    }
+  }
+}
