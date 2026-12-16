@@ -280,7 +280,7 @@ class Bot {
   // AB-106: how many days a signed "running" decision lasts: config.json "pause": { "runningDays" }, 1 to 30, default 7
   static runningDays(cfg) {
     const d = Number(((cfg || {}).pause || {}).runningDays);
-    return Number.isFinite(d) && d >= 1 ? Math.min(30, d) : 7;
+    return Number.isFinite(d) && d > 0 ? Math.max(1, Math.min(30, d)) : 7;
   }
   // ONE pause check for everything the bot signs: the STOP file, "paused": true in config, or the remote pause.
   async isPaused() {

@@ -266,8 +266,11 @@ export class AlertLimiter {
     }
     if (u.pathname === '/pause') { // only a higher seq replaces the stored decision, or a pause a "running" one (AB-102; checked here, in one place)
       const d = await request.json(), cur = await this.ctx.storage.get('pause');
-      if (cur && !(d.seq > cur.seq) && !(d.paused === true && cur.paused === false)) return new Response('no', { status: 409 });
-      await this.ctx.storage.put('pause', { seq: d.seq, paused: d.paused, sig: d.sig }); return new Response('ok');
+      // floor: the highest seq ever stored. A pause stored under a later-dated "running" decision keeps that floor, so
+      // re-posting the (public) "running" decision can't undo the pause; only a newer one can
+      const floor = cur ? Math.max(cur.floor ?? cur.seq, cur.seq) : 0;
+      if (cur && !(d.seq > floor) && !(d.paused === true && cur.paused === false)) return new Response('no', { status: 409 });
+      await this.ctx.storage.put('pause', { seq: d.seq, paused: d.paused, sig: d.sig, floor: Math.max(floor, d.seq) }); return new Response('ok');
     }
     const b = u.searchParams.get('b'), bucket = BUCKETS.includes(b) ? b : 'normal', lim = LIMITS[bucket];
     const now = new Date(), hour = now.toISOString().slice(0, 13), day = hour.slice(0, 10);

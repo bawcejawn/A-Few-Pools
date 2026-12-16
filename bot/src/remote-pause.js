@@ -29,7 +29,19 @@ async function main(argv = process.argv.slice(2), botDir = path.join(__dirname, 
   if (!crypto.createPublicKey(priv).export({ format: 'der', type: 'spki' }).subarray(-32).equals(pub.export({ format: 'der', type: 'spki' }).subarray(-32))) {
     console.log('pause.key does not match "pause.publicKey" in config.json: run setup-alerts.mjs again. Nothing was sent.'); return 1;
   }
-  const seq = Date.now(), paused = what === 'on';
+  // AB-102: the worker takes a decision only when its time (seq) is within a minute of the worker's clock. When this
+  // PC's clock is off, sign with the worker's time instead (from its Date header), so an emergency pause never fails
+  // on a wrong clock; the bot only needs each decision to be newer than the last.
+  let seq = Date.now();
+  try {
+    const t0 = Date.now(), g = await fetchFn(url, { method: 'GET', signal: AbortSignal.timeout(30e3) });
+    const wd = g && g.headers && typeof g.headers.get === 'function' ? Date.parse(g.headers.get('date') || '') : NaN;
+    if (Number.isFinite(wd) && Math.abs(wd - t0) > 30e3) {
+      console.log(`Your PC clock is ${Math.round((t0 - wd) / 1000)} seconds off the worker's clock: using the worker's time for this decision. Fix the PC clock later (Windows: Settings > Time > Sync now).`);
+      seq = wd + (Date.now() - t0);
+    }
+  } catch (e) {}
+  const paused = what === 'on';
   const sig = crypto.sign(null, Buffer.from(pauseMessage(seq, paused)), priv).toString('base64');
   const r = await fetchFn(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ seq, paused, sig }), signal: AbortSignal.timeout(30e3) });
   if (!r.ok) { console.log(`The worker refused it: HTTP ${r.status} ${(await r.text()).slice(0, 200)}. Nothing changed.`); return 1; }

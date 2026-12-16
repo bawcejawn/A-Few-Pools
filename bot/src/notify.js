@@ -85,7 +85,7 @@ class Notifier {
       const r = await this.fetch(this.alertUrl.replace(/\/send$/, '/beat'), {
         method: 'POST', ...this.signed('beat', body), signal: AbortSignal.timeout(30e3),
       });
-      if (!r.ok) this.log(`heartbeat to the alerts worker failed: HTTP ${r.status}`);
+      if (!r.ok) { let why = ''; try { why = String((await r.json()).error || '').slice(0, 200); } catch (e) {} this.log(`heartbeat to the alerts worker failed: HTTP ${r.status}${why ? ' - ' + why : ''}${r.status === 401 ? ' (also check that this PC\'s clock is right)' : ''}`); }
       return r.ok;
     } catch (e) { this.log('heartbeat to the alerts worker failed: ' + e.message); return false; }
   }

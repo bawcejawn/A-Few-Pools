@@ -92,7 +92,8 @@ test('AB-106: config.json "pause": { "runningDays" } sets the limit (1 to 30 day
   assert.equal(Bot.runningDays({}), 7);
   assert.equal(Bot.runningDays({ pause: { runningDays: 1 } }), 1);
   assert.equal(Bot.runningDays({ pause: { runningDays: 365 } }), 30);
-  for (const bad of [0, -3, 'x', null, 0.5]) assert.equal(Bot.runningDays({ pause: { runningDays: bad } }), 7, String(bad));
+  assert.equal(Bot.runningDays({ pause: { runningDays: 0.5 } }), 1, 'below a day: one day');
+  for (const bad of [0, -3, 'x', null]) assert.equal(Bot.runningDays({ pause: { runningDays: bad } }), 7, String(bad));
   const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'src', 'bot.js'), 'utf8');
   assert.match(src, /new WorkerPause\([^\n]*runningMaxMs: Bot\.runningDays\(cfg\) \* 24 \* 3600e3/);
 });

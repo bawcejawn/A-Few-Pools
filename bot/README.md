@@ -67,6 +67,11 @@ refuses to start without a way to email (the upgrade alert, audit AB-067).
    half in `config.json` (`"pause"`) and in the worker, and a first signed "running" decision. And an `alert.key` in the
    bot folder (back it up too): the bot signs its heartbeats and upgrade alerts with it, so the worker can tell them
    from anyone who only has the alerts secret.
+   **Updating from a version without `alert.key`** (the 15 Dec audit fixes): 1. update the bot (`update-bot.bat`) to the
+   new commit and start it (until step 2 its log says once that `alert.key` is missing: expected); 2. run
+   `setup-alerts.mjs` again with the same `--bot` folder (it uploads the new worker, makes `alert.key` there and gives the
+   worker its public half; the alerts secret changes too); 3. restart the bot (stop-bot.bat, close its window,
+   start-bot.bat). Between step 2 and 3 the worker may refuse a heartbeat or two: harmless.
 3. The bot sends the worker a heartbeat every 30 minutes (never an email). The worker emails you when the bot has been
    quiet for 2 hours or its upgrade watch has had no good check for 2 hours, and once a day a short "Daily check" email:
    if that daily email stops coming, the worker itself is broken.
