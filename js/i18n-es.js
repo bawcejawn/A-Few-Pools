@@ -94,6 +94,10 @@ window.AFP_I18N.es = {
     "Any wallet's liquidity in our pools, no wallet needed": 'La liquidez de cualquier billetera en nuestros pools, sin conectar billetera',
     'Live status: is it watching, and why it is not trading': 'Estado en vivo: si está vigilando y por qué no opera',
     'Terms of use and risks': 'Términos de uso y riesgos',
+    'Privacy': 'Privacidad',
+    'What this site keeps and what it never collects': 'Qué guarda este sitio y qué nunca recoge',
+    'Third-party licenses': 'Licencias de terceros',
+    'The free libraries this site uses and their licenses': 'Las bibliotecas libres que usa este sitio y sus licencias',
     'Your owner tools: fees, pools, Baskets requests': 'Tus herramientas de dueño: comisiones, pools, solicitudes de Canastas',
     'Close': 'Cerrar',
 

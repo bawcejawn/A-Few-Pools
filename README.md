@@ -24,6 +24,8 @@ The top of the repo looks busy because the website is deployed straight from it:
 | `holders.html` | Token holders: verified tokens first, then other tokens, or any token by address (`?token=`). Lists come from a 3-hourly data job (published at `data.afewpools.com/stats/`); others read live in the browser. Code: `js/holders.js`, `js/holders-live.js`, `scripts/token-holders.mjs` |
 | `bot.html` | Bot status dashboard (pause controls only for the owner, after a Kondor sign-in) |
 | `terms.html` | Terms of Use; users must agree before connecting a wallet (`js/terms-gate.js`) |
+| `privacy.html` | Privacy policy: Terms section 15 on its own page (a test keeps it equal) |
+| `licenses.html` | Third-party licenses of the libraries, code and font the site ships |
 | `pools.html` | Old address; forwards to the home page so old links keep working |
 | `baskets.html` | The Baskets page's address; forwards to the home page's Baskets view (`./?view=baskets`, `js/views.js`): what Baskets are, live sponsor numbers and the browse grid; tapping a Basket opens Rebalance with it filled in. Code: `js/rebalance.js`, `js/baskets.js`, `js/to-baskets.js` |
 | `dust.html` | The Sweep dust page's address; forwards to the home page's Sweep dust view (`./?view=dust`, `js/views.js`). Code: `js/dust.js`, `js/to-dust.js` |
