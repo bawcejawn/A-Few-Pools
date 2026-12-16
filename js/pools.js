@@ -1553,6 +1553,8 @@
   }
   function renderActs() {
     const l = getActs();
+    // js/activity-list.js: filter by type, sort, short/full/hidden view (display only)
+    if (window.AFPActivity) return AFPActivity.render(l, CFG.explorer);
     $('aBody').innerHTML = l.length ? l.map(a => `<tr><td>${esc(new Date(a.t).toLocaleString())}</td><td>${esc(a.label)}</td><td>${esc(a.status)}</td><td><a href="${esc(CFG.explorer + a.id)}" target="_blank" rel="noopener">${esc(String(a.id).slice(6, 14))}…</a></td></tr>`).join('') : '<tr><td colspan="4" class="empty">Nothing yet.</td></tr>';
   }
   function toast(msg, kind = 'info', ms = 6000) {

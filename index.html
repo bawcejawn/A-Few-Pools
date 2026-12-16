@@ -131,11 +131,11 @@ input[type=range]{width:100%;accent-color:var(--up)}
 </style>
 <link rel="stylesheet" href="css/theme.css?v=202612050154">
 <link rel="stylesheet" href="css/app.css?v=202612152010">
-<link rel="stylesheet" href="css/views.css?v=202612100348">
+<link rel="stylesheet" href="css/views.css?v=202612161757">
 </head>
 <body>
 <script src="js/views.js?v=202612081345"></script>
-<script src="js/i18n-es.js?v=202612161900"></script>
+<script src="js/i18n-es.js?v=202612161757"></script>
 <script src="js/i18n.js?v=202612091531"></script>
 <script src="js/koin-value.js?v=202612152040"></script>
 <script src="js/site-nav.js?v=202612161900"></script>
@@ -702,7 +702,12 @@ input[type=range]{width:100%;accent-color:var(--up)}
 
 <section class="sec" id="acts">
   <div class="secHead"><h2>Your activity</h2><p>Trades made from this browser.</p></div>
-  <div class="panel scroll"><table><thead><tr><th>When</th><th>What</th><th>Status</th><th>Tx</th></tr></thead><tbody id="aBody"></tbody></table></div>
+  <div class="panel">
+    <div class="actBar"><div class="actPick" id="aBar" hidden><label>Type <select id="aType" aria-label="Show which type"><option value="">All types</option></select></label><label>Sort <select id="aSort" aria-label="Sort order"><option value="new">Newest first</option><option value="old">Oldest first</option><option value="type">By type</option><option value="status">By status</option></select></label></div><button type="button" class="btn" id="aFold" aria-controls="aWrap" aria-expanded="true" hidden>Hide list</button></div>
+    <p class="status" id="aCount" hidden></p>
+    <div class="scroll" id="aWrap"><table><thead><tr><th>When</th><th>What</th><th>Status</th><th>Tx</th></tr></thead><tbody id="aBody"></tbody></table></div>
+    <button type="button" class="btn" id="aMore" aria-controls="aWrap" hidden>Show all</button>
+  </div>
 </section>
 
 <section class="sec" id="howPools">
@@ -756,6 +761,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/mana-msg.js?v=202612042216"></script>
 <script src="js/pools-list.js?v=202612060629"></script>
 <script src="js/pool-volume.js?v=202612080718"></script>
+<script src="js/activity-list.js?v=202612161757"></script>
 <script type="module" src="js/pocket.js?v=202612111945"></script>
 <script src="js/pools.js?v=202612161830"></script>
 <script src="js/token-safety.js?v=202612052110"></script>
