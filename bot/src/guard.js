@@ -77,11 +77,18 @@ class WorkerPause {
     this.checkedAt = Date.now();
     try {
       const st = await this.read();
-      this.paused = st.paused; this.reason = st.reason; this.okAt = Date.now();
+      this.paused = st.paused; this.reason = st.reason; this.okAt = Date.now(); this.readFailed = false;
     } catch (e) {
-      if (!this.okAt || Date.now() - this.okAt > this.staleMs) { this.paused = true; this.reason = `can't read the pause decision from the worker (${e.message})`; }
+      if (!this.okAt || Date.now() - this.okAt > this.staleMs) { this.paused = true; this.reason = `can't read the pause decision from the worker (${e.message})`; this.readFailed = true; }
     }
     return this.paused;
+  }
+  // what Carl should do about the current pause: nothing when the worker just can't be reached (the bot resumes by
+  // itself once a read works again, and remote-pause-off.bat would fail the same way), otherwise sign a new decision
+  resumeHint() {
+    return this.readFailed
+      ? 'It resumes by itself when the worker is reachable again; nothing to run.'
+      : 'To resume, run remote-pause-off.bat in the bot folder.';
   }
 }
 

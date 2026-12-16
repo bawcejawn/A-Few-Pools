@@ -281,7 +281,7 @@ class Bot {
   async isPaused() {
     if (this.stopped()) return true;
     if (this.remotePause && await this.remotePause.check()) {
-      this.logEvery('remote-pause:' + this.remotePause.reason, 600e3, `PAUSED remotely: ${this.remotePause.reason}. To resume, run remote-pause-off.bat in the bot folder.`);
+      this.logEvery('remote-pause:' + this.remotePause.reason, 600e3, `PAUSED remotely: ${this.remotePause.reason}. ${typeof this.remotePause.resumeHint === 'function' ? this.remotePause.resumeHint() : 'To resume, run remote-pause-off.bat in the bot folder.'}`);
       return true;
     }
     return false;

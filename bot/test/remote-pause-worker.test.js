@@ -178,3 +178,19 @@ test('remote-pause.js on/off signs with pause.key, refuses a key that does not m
     assert.strictEqual(await remote.main(['maybe'], dir, f), 2);
   } finally { console.log = log; }
 });
+
+test('the PAUSED hint: an unreachable worker says it resumes by itself; a signed pause says run remote-pause-off.bat', async () => {
+  const p = mk();
+  p.fetch = serve(new Error('fetch failed'));
+  assert.strictEqual(await p.check(), true);
+  assert.match(p.reason, /can't read the pause decision from the worker/);
+  assert.match(p.resumeHint(), /resumes by itself when the worker is reachable/);
+  assert.doesNotMatch(p.resumeHint(), /remote-pause-off/);
+  p.fetch = serve(decide(5000, true));
+  assert.strictEqual(await p.check(), true);
+  assert.match(p.resumeHint(), /run remote-pause-off\.bat/);
+  p.fetch = serve(decide(6000, false));
+  assert.strictEqual(await p.check(), false, 'resumes by itself once a read works');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'bot.js'), 'utf8');
+  assert.match(src, /PAUSED remotely: \$\{this\.remotePause\.reason\}\. \$\{typeof this\.remotePause\.resumeHint === 'function' \? this\.remotePause\.resumeHint\(\)/);
+});
