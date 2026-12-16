@@ -833,7 +833,7 @@
   // (paid by the owner wallet, signed by the new contract key): the upload with all three flags on plus initialize with
   // this site's pool contract. The lock has no owner and its code can never change (js/prepared-upload.js
   // checkPreparedSharelock; a test checks the fingerprint).
-  const SHARELOCK_WASM_SHA256 = '520ed43d3baa1b7078ac2728fd87fdc95f87e536dacadd16eb7abcfafaeed98c';
+  const SHARELOCK_WASM_SHA256 = 'b7dcd05ce14c0bb538ebe9cd3ffad5698f926b02b7169152b8f6ebe6cd5ac445';
   // Offer board set-up (one time, Escrow swap + Cross-chain swap pages), the same way: contracts/offers/deploy.js; the
   // upload with all three flags on plus initialize with the 1 vUSDT listing fee to the fee wallet. No owner. The page
   // only sends the exact committed build (js/p2p-board.js names the same fingerprint; a test checks both).
@@ -865,6 +865,11 @@
     const expectedOps = (contract, bytecodeB64) => K.ops(ABI, contract, bytecodeB64, owner);
     const r = await K.check(await fileObj.text(), { owner, pool: CFG.contract, wasmSha256: K.sha, nonce, chainId, rebuildId, expectedOps });
     if (!r.ok) throw new Error('Not sent. ' + r.errors.join(' '));
+    // AB-105: a set-up goes only onto a brand-new address. Whoever held the contract key could have uploaded other code
+    // there first and left records in its storage; the read must answer, and any code there stops the send.
+    let liveCode;
+    try { liveCode = await liveCodeSha(r.file.contract); } catch (e) { throw new Error('Could not read that contract address from the node. Nothing was sent. Try again in a minute.'); }
+    if (liveCode) throw new Error(`There is already code at ${r.file.contract}. A ${K.name} set-up only goes onto a brand-new address. Nothing was sent. Send Claude a screenshot.`);
     if (!(await review({ title: K.title, intro: K.intro + ' Compare the fingerprint with the one Claude gave you in chat: every character must match.', rows: r.rows, warn: 'Only send a file Claude gave you. If anything looks different, press Cancel.' }))) return;
     if (!(window.TermsGate && await window.TermsGate.beforeSend())) throw new Error('You need to agree to the Terms of Use before sending a transaction.');
     W.busy = true; renderAll();

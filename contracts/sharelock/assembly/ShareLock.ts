@@ -229,9 +229,12 @@ export class ShareLock {
    */
   unlock(args: sharelock.id_arguments): sharelock.empty_object {
     this._enter(); // before the lock is read and before checkAuthority (an owner's authorize() can't call back in)
+    // AB-105: only an id this contract handed out (1 <= id < next_id) whose record carries that same id; a record
+    // written into storage before set-up (by whoever held the key) is never a lock
+    if (args.id == 0 || args.id >= this.settings.get()!.next_id) fail("no such lock");
     const k = idKey(args.id);
     const l = this.locks.get(k)!;
-    if (l.id == 0) fail("no such lock");
+    if (l.id == 0 || l.id != args.id) fail("no such lock");
     if (l.withdrawn) fail("already unlocked");
     if (l.lifetime) fail("a lifetime lock never unlocks");
     if (this._now() < l.unlock_ms) fail("still locked");
@@ -260,9 +263,12 @@ export class ShareLock {
    */
   extend(args: sharelock.extend_arguments): sharelock.empty_object {
     this._enter(); // before the lock is read and before checkAuthority (an owner's authorize() can't call back in)
+    // AB-105: only an id this contract handed out (1 <= id < next_id) whose record carries that same id; a record
+    // written into storage before set-up (by whoever held the key) is never a lock
+    if (args.id == 0 || args.id >= this.settings.get()!.next_id) fail("no such lock");
     const k = idKey(args.id);
     const l = this.locks.get(k)!;
-    if (l.id == 0) fail("no such lock");
+    if (l.id == 0 || l.id != args.id) fail("no such lock");
     if (l.withdrawn) fail("already unlocked");
     if (l.lifetime) fail("already a lifetime lock");
     if (args.unlock_ms == 0 && !args.confirm_lifetime) fail("a lifetime lock can never be undone: confirm it (confirm_lifetime)");
@@ -292,6 +298,8 @@ export class ShareLock {
    * @readonly
    */
   get_lock(args: sharelock.id_arguments): sharelock.lock_object {
+    // AB-105: an id this contract never handed out reads as no lock
+    if (args.id == 0 || args.id >= this.settings.get()!.next_id) return new sharelock.lock_object();
     return this.locks.get(idKey(args.id))!;
   }
 
