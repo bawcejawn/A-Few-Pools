@@ -35,7 +35,7 @@ async function termsAgreed(kind) {
   if (!(g && await g[kind]())) throw new Error('You need to agree to the Terms of Use first. Nothing was sent.');
 }
 
-const { chainNow, findKoinosLock, readKoinosHtlc, readKoinosLock, readTokenMeta, sendKoinosAction } = koinos;
+const { chainNow, findKoinosLock, readKoinosHtlc, readKoinosLock, readTokenMeta, sendKoinosAction, TEMPLATE: KT_HTLC_TEMPLATE } = koinos;
 const $ = (id) => document.getElementById(id);
 // backups: hashlock -> { secret, offer }, in this page's memory only (gone when the tab closes, by design).
 // claimsSent: hashlocks whose claim this page's wallet sent (or the person ticked that one was sent), in memory only.
@@ -149,6 +149,10 @@ async function checkContract(chain, address) {
   if (chain.kind === 'koinos') {
     const r = await readKoinosHtlc({ nodeUrl: chain.rpc, provider: kProvider(chain.rpc), address });
     if (!r.ok) throw new Error(`${chain.label}: ${r.reason}`);
+    // AB-114: Koinos mainnet never uses the Koinos Tools lock template (koinos-tools-htlc/3); only A Few Pools' own
+    // swap lock (afp-htlc/1, contracts/swaplock) will, once it is audited, uploaded and listed
+    // (this also covers claims and refunds; no Koinos mainnet lock contract was ever listed, so nothing is locked there)
+    if (isMainnet(chain) && r.template === KT_HTLC_TEMPLATE) throw new Error(`${chain.label}: this is the Koinos Tools lock contract, which A Few Pools does not use on mainnet. Nothing was sent.`);
     return address;
   }
   await checkEvmChain(chain.rpc, chain);
