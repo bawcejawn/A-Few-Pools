@@ -252,6 +252,28 @@ export function differences(want, dir = KT_DIR, sha = '') {
   return problems;
 }
 
+const readSource = (dir) => { try { return fs.readFileSync(path.join(dir, 'SOURCE'), 'utf8').trim(); } catch { return ''; } };
+const committedSource = () => { try { return execFileSync('git', ['-C', ROOT, 'show', 'HEAD:kt/SOURCE'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return ''; } };
+
+/**
+ * AB-063 / AB-109: '' when `sha` is `base` or newer (base is one of its ancestors in the Koinos Tools checkout `kt`),
+ * otherwise why not. No base (a first sync): ''.
+ */
+export function notOlder(kt, base, sha) {
+  if (!/^[0-9a-f]{40}$/.test(String(base || '')) || base === sha) return '';
+  try {
+    execFileSync('git', ['-C', kt, 'cat-file', '-e', `${base}^{commit}`], { stdio: 'ignore' });
+  } catch {
+    return `kt/SOURCE ${base} (the base) is not in the Koinos Tools checkout, so it can't be shown that ${sha} is not older: fetch Koinos Tools main first (AB-109).`;
+  }
+  try {
+    execFileSync('git', ['-C', kt, 'merge-base', '--is-ancestor', base, sha], { stdio: 'ignore' });
+    return '';
+  } catch {
+    return `kt/SOURCE ${sha} is not the same as or newer than main's ${base}: kt/ must never move back to older Koinos Tools code (AB-109).`;
+  }
+}
+
 function main(argv) {
   const r = argv.indexOf('--repo');
   if (r >= 0) {
@@ -265,6 +287,14 @@ function main(argv) {
   if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error('kt/SOURCE must hold a full Koinos Tools commit id.');
   const head = execFileSync('git', ['-C', kt, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   if (head !== sha) throw new Error(`The Koinos Tools checkout is at ${head}, but kt/SOURCE says ${sha}.`);
+  // AB-063 / AB-109: kt/ never moves back to an older Koinos Tools commit (that would bring back code it fixed since).
+  // With --repo (the gate), the base is this script's own repo (main); syncing in place, the base is the kt/SOURCE
+  // committed at HEAD.
+  const base = r >= 0 ? readSource(path.join(ROOT, 'kt')) : committedSource();
+  // the gate always has main's kt/SOURCE: an unreadable one there fails closed (a first local sync has none: no check)
+  if (r >= 0 && !/^[0-9a-f]{40}$/.test(base)) throw new Error('main\'s kt/SOURCE could not be read, so kt/ can\'t be checked (AB-109).');
+  const back = notOlder(kt, base, sha);
+  if (back) throw new Error(back);
   const want = build(kt, sha);
   const have = listKt().filter((f) => !OWN.includes(f));
   if (check) {
