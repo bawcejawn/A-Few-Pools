@@ -121,9 +121,11 @@ class Bot {
     this.lowWarned = 0;
     this.notifier = opts.notifier || new Notifier(cfg, (m) => this.log(m), this.dataDir);
     this.stopFile = opts.stopFile || path.join(__dirname, '..', 'STOP');
-    // Peg protector switch (Carl 2026-12-11): ON only while data/PEG-PROTECTOR-ON exists (peg-protector-on.bat makes it,
-    // peg-protector-off.bat removes it; read at every check, so no restart). Kept in data/, which updates never touch.
-    this.pegProtectorFile = opts.pegProtectorFile || path.join(this.dataDir, 'PEG-PROTECTOR-ON');
+    // Peg protector switch: ON by default (AB-069, the owner rule "1:1 unless >10% apart, checked on chain before signing").
+    // OFF only while data/PEG-PROTECTOR-OFF exists (peg-protector-off.bat makes it, peg-protector-on.bat removes it;
+    // read at every check, so no restart). Kept in data/, which updates never touch. (Before AB-069 the switch was a
+    // PEG-PROTECTOR-ON file and OFF was the default; that old file no longer matters.)
+    this.pegProtectorOffFile = opts.pegProtectorOffFile || path.join(this.dataDir, 'PEG-PROTECTOR-OFF');
     this.remotePause = opts.remotePause || (cfg.remotePause === false ? null : new WorkerPause(pauseUrlFrom((cfg.alerts || {}).url), (cfg.pause || {}).publicKey, 180e3, { stateFile: path.join(this.dataDir, 'remote-pause-seen.json'), runningMaxMs: Bot.runningDays(cfg) * 24 * 3600e3 }));
     this.stats = { buys: 0, koinSpent: 0n, vhpGot: 0n, loops: 0, loopProfit: 0n, skipped: 0, skipWhy: {}, errors: 0, startedAt: nowIso() };
     if (!this.live) this.loadPaperState();
@@ -617,10 +619,11 @@ class Bot {
   // Prices come from pool reserves on KoinDX AND our own pools (src/fairprice.js: liquidity-weighted median, pools
   // under $100 ignored, outliers dropped), never from KoinDX's reserveUSD (Carl 2026-12-10: a drained KoinDX pool
   // made that read 11% apart while the pools agreed). Any error = no group holds (fail closed) until the next scan.
-  // Peg protector (Carl 2026-12-11). ON: the 10% band above. OFF (the default): the pegged coins always count 1:1,
-  // however far apart, so loops keep swapping them back toward 1:1; every loop still has to pay by real reserves.
+  // Peg protector. ON (the default since AB-069): the 10% band above. OFF (peg-protector-off.bat): the pegged coins always
+  // count 1:1, however far apart, so loops keep swapping them back toward 1:1; every loop still has to pay by real reserves.
+  // existsSync answers false on any error, so a switch file that cannot be checked counts as ON (the safe side).
   pegProtectorOn() {
-    let on = false; try { on = fs.existsSync(this.pegProtectorFile); } catch (e) { on = false; }
+    const on = !fs.existsSync(this.pegProtectorOffFile);
     if (on !== this._pegMode) {
       this._pegMode = on;
       this.log(on ? 'peg protector: ON - vUSDT/vUSDC count 1:1 only while they are within the band (run peg-protector-off.bat to turn it off)'
