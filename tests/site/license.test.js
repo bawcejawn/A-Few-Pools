@@ -46,7 +46,9 @@ test('Terms of Use do not call the code open software', () => {
 const OUR_SPDX = 'LicenseRef-AFewPools-SourceAvailable';
 // Only the exact third-party files are skipped, so a file of ours added to bot/guard or integration/fixtures is still checked.
 const THIRD_PARTY = new Set(['contracts/pool/LICENSE-third-party', 'bot/guard/LICENSE', 'bot/guard/bot-guard-abi.json',
-  'integration/fixtures/LICENSE-koinosbox', 'integration/fixtures/bot-guard-abi.json', 'integration/fixtures/kcs4-token-abi.json']);
+  'integration/fixtures/LICENSE-koinosbox', 'integration/fixtures/bot-guard-abi.json', 'integration/fixtures/kcs4-token-abi.json',
+  // licenses.html quotes the third-party notices word for word (tests/site/legal-pages.test.js checks each against its file)
+  'licenses.html']);
 const isThirdParty = f => THIRD_PARTY.has(f) || f.startsWith('vendor/') || /(^|\/)package-lock\.json$/.test(f);
 // Every tracked file is read except binaries (wasm, images, fonts, archives).
 const BINARY = /\.(wasm|png|jpe?g|gif|ico|webp|svg|woff2?|ttf|zip|pdf)$/i;

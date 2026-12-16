@@ -44,7 +44,7 @@ try {
 // 3. Website regression tests (no install, no network)
 {
   const dir = join(root, 'tests', 'site');
-  const files = existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith('.test.js')).map(f => join('tests', 'site', f)) : [];
+  const files = existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith('.test.js') || f.endsWith('.test.mjs')).map(f => join('tests', 'site', f)) : [];
   if (!files.length) add('Site tests (tests/site)', 'SKIP', 'no test files found');
   else {
     const r = run(process.execPath, ['--test', ...files]);
