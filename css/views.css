@@ -188,3 +188,12 @@ html[data-view=roadmap] #roadmap{display:block}
   #ownerBox #feeBody td:nth-child(3){grid-row:1;grid-column:2}
   #ownerBox .ownCard{padding:12px 13px}
 }
+/* "Your activity" (index.html #acts, js/activity-list.js): type filter, sort, hide/show, show all */
+#acts .actBar{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:flex-end;justify-content:space-between;margin-bottom:10px}
+#acts .actPick{display:flex;flex-wrap:wrap;gap:10px 14px}
+#acts .actPick[hidden],#acts .status[hidden]{display:none}
+#acts .actPick label{display:flex;flex-direction:column;gap:4px;color:var(--mute);font-size:15px}
+#acts .actPick select{font:inherit;font-size:16px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:#0f1115;color:var(--ink);min-height:42px}
+#acts .status{margin:0 0 6px;font-size:15px}
+#acts #aMore{margin-top:10px}
+@media(max-width:480px){#acts .actPick,#acts .actPick label{flex:1 1 100%}#acts .actPick select{width:100%}#acts #aFold,#acts #aMore{width:100%}}
