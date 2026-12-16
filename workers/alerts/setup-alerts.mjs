@@ -7,10 +7,12 @@
 //     3. makes a new random alerts secret and gives it to the worker with the inbox (wrangler secrets; never printed),
 //     4. remote pause (AB-085): makes pause.key in the bot folder if it is not there yet (the private half never leaves
 //        your PC and is never printed), gives the worker its PUBLIC half, and, the first time only, stores a signed
-//        "running" decision so the bot starts unpaused,
+//        "running" decision so the bot starts unpaused; and makes alert.key there too (AB-101/102: the bot signs its
+//        heartbeats and upgrade alerts with it), giving the worker its PUBLIC half (BOT_PUBKEY),
 //     5. writes "alerts", "pause" and "remotePause": true into the bot's config.json (a dated backup is kept next to it),
 //     6. sends one test email.
-// Run it again any time to make a new alerts secret (the old one stops working). The pause key and decision are kept.
+// Run it again any time to make a new alerts secret (the old one stops working). The pause key, alert key and decision
+// are kept.
 import { spawnSync } from 'node:child_process';
 import { randomBytes, generateKeyPairSync, createPrivateKey, createPublicKey, sign, verify } from 'node:crypto';
 import fs from 'node:fs';
@@ -61,7 +63,7 @@ for (const [name, value] of [['ALERT_TO', to], ['ALERT_SECRET', secret]]) {
   if (!r.ok) fail(`wrangler secret put ${name} failed:\n` + r.out.replaceAll(secret, '<secret>').slice(-1500));
 }
 
-console.log('4/6 Remote pause key (pause.key in the bot folder, never shown) ...');
+console.log('4/6 Remote pause key and the bot\'s alert key (pause.key and alert.key in the bot folder, never shown) ...');
 const keyFile = path.join(botDir, 'pause.key');
 let priv;
 if (fs.existsSync(keyFile)) {
@@ -77,6 +79,23 @@ if (fs.existsSync(keyFile)) {
 const publicKey = createPublicKey(priv).export({ format: 'der', type: 'spki' }).subarray(-32).toString('base64');
 const pk = wrangler(['secret', 'put', 'PAUSE_PUBKEY'], publicKey);
 if (!pk.ok) fail('wrangler secret put PAUSE_PUBKEY failed:\n' + pk.out.slice(-1500));
+
+// AB-101/102: the bot's own signing key, separate from the alerts secret in config.json: the worker takes a heartbeat
+// only when it is signed with it, and gives the bot's signed upgrade alerts their own allowance
+const botKeyFile = path.join(botDir, 'alert.key');
+let botPriv;
+if (fs.existsSync(botKeyFile)) {
+  try { botPriv = createPrivateKey(fs.readFileSync(botKeyFile, 'utf8')); } catch (e) { fail('alert.key could not be read: ' + e.message); }
+  if (botPriv.asymmetricKeyType !== 'ed25519') fail('alert.key is not an Ed25519 key');
+  console.log('    kept the alert.key you already have');
+} else {
+  botPriv = generateKeyPairSync('ed25519').privateKey;
+  fs.writeFileSync(botKeyFile, botPriv.export({ format: 'pem', type: 'pkcs8' }), { mode: 0o600, flag: 'wx' });
+  console.log('    made alert.key for the bot (it signs the bot\'s heartbeats and upgrade alerts; never share it)');
+}
+const botPub = createPublicKey(botPriv).export({ format: 'der', type: 'spki' }).subarray(-32).toString('base64');
+const bk = wrangler(['secret', 'put', 'BOT_PUBKEY'], botPub);
+if (!bk.ok) fail('wrangler secret put BOT_PUBKEY failed:\n' + bk.out.slice(-1500));
 
 // a brand-new worker can take a few seconds to answer
 async function call(p, opts) {

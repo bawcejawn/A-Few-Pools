@@ -86,3 +86,13 @@ test('AB-106: the bot warns a day before the "running" decision runs out', async
   const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'src', 'bot.js'), 'utf8');
   assert.match(src, /expiresSoon\(\)[\s\S]{0,400}remote-pause-off\.bat in the bot folder to renew it/);
 });
+
+test('AB-106: config.json "pause": { "runningDays" } sets the limit (1 to 30 days, default 7)', () => {
+  const { Bot } = require('../src/bot.js');
+  assert.equal(Bot.runningDays({}), 7);
+  assert.equal(Bot.runningDays({ pause: { runningDays: 1 } }), 1);
+  assert.equal(Bot.runningDays({ pause: { runningDays: 365 } }), 30);
+  for (const bad of [0, -3, 'x', null, 0.5]) assert.equal(Bot.runningDays({ pause: { runningDays: bad } }), 7, String(bad));
+  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'src', 'bot.js'), 'utf8');
+  assert.match(src, /new WorkerPause\([^\n]*runningMaxMs: Bot\.runningDays\(cfg\) \* 24 \* 3600e3/);
+});

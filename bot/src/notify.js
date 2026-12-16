@@ -3,11 +3,16 @@
 // The heartbeat goes to the same worker's /beat (never an email): the worker's own cron emails you when it stops (AB-084).
 // Without that route it just logs what it would send. The old GitHub route (repository_dispatch to a status repo) is
 // gone (2026-12-12): the bot makes no automatic GitHub calls at all.
+// AB-101/102: heartbeats and upgrade alerts are also signed with alert.key (an Ed25519 key in the bot folder, made by
+// setup-alerts.mjs, never in config.json and never printed): the worker takes a heartbeat only when it is signed, and
+// gives signed upgrade alerts their own allowance, so whoever has only the alerts secret can neither fake "the bot is
+// alive" nor crowd out an upgrade alert. The key is read on every send, so a new one works without a restart.
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
 class Notifier {
-  constructor(cfg, log, dataDir) {
+  constructor(cfg, log, dataDir, opts = {}) {
     const a = cfg.alerts || {};
     this.alertUrl = typeof a.url === 'string' && /^https:\/\/[^\s/]+\/send$/.test(a.url) ? a.url : '';
     this.alertSecret = typeof a.secret === 'string' && a.secret.length >= 32 ? a.secret : '';
@@ -15,6 +20,17 @@ class Notifier {
     this.stateFile = path.join(dataDir, 'notify-state.json');
     try { this.state = JSON.parse(fs.readFileSync(this.stateFile, 'utf8')); } catch (e) { this.state = {}; }
     this.fetch = globalThis.fetch;
+    this.keyFile = opts.keyFile || path.join(__dirname, '..', 'alert.key');
+  }
+  // headers + body of a request signed for the worker's `route` ("send" or "beat"); without alert.key: unsigned
+  signed(route, obj) {
+    const text = JSON.stringify({ ...obj, sentAt: Date.now() });
+    const headers = { authorization: `Bearer ${this.alertSecret}`, 'content-type': 'application/json', 'user-agent': 'a-few-pools-bot' };
+    let priv = null;
+    try { priv = crypto.createPrivateKey(fs.readFileSync(this.keyFile, 'utf8')); } catch (e) {}
+    if (priv && priv.asymmetricKeyType === 'ed25519') headers['x-afp-sig'] = crypto.sign(null, Buffer.from(`afp-bot:${route}:${text}`), priv).toString('base64');
+    else if (!this.noKeySaid || Date.now() - this.noKeySaid > 24 * 3600e3) { this.noKeySaid = Date.now(); this.log('alert.key is missing in the bot folder: heartbeats are refused by the alerts worker and upgrade alerts share the urgent allowance. Run workers/alerts/setup-alerts.mjs again (it makes alert.key).'); }
+    return { headers, body: text };
   }
   // is there a way to email?
   get canEmail() { return !!(this.alertUrl && this.alertSecret); }
@@ -44,8 +60,7 @@ class Notifier {
       const upgrade = /^upgrade/.test(key);
       r = await this.fetch(this.alertUrl, {
         method: 'POST',
-        headers: { authorization: `Bearer ${this.alertSecret}`, 'content-type': 'application/json', 'user-agent': 'a-few-pools-bot' },
-        body: JSON.stringify({ kind: upgrade ? 'upgrade' : kind, title, body: body.slice(0, 20000), key: publicKey, urgent: upgrade }),
+        ...this.signed('send', { kind: upgrade ? 'upgrade' : kind, title, body: body.slice(0, 20000), key: publicKey, urgent: upgrade }),
         signal: AbortSignal.timeout(30e3),
       });
     } catch (e) { this.state['f:' + key] = Date.now(); this.save(); throw e; }
@@ -68,8 +83,7 @@ class Notifier {
       emails: w.emails === true, paused: st.paused === true, version: (st.version && st.version.commit) || '' };
     try {
       const r = await this.fetch(this.alertUrl.replace(/\/send$/, '/beat'), {
-        method: 'POST', headers: { authorization: `Bearer ${this.alertSecret}`, 'content-type': 'application/json', 'user-agent': 'a-few-pools-bot' },
-        body: JSON.stringify(body), signal: AbortSignal.timeout(30e3),
+        method: 'POST', ...this.signed('beat', body), signal: AbortSignal.timeout(30e3),
       });
       if (!r.ok) this.log(`heartbeat to the alerts worker failed: HTTP ${r.status}`);
       return r.ok;

@@ -64,15 +64,19 @@ refuses to start without a way to email (the upgrade alert, audit AB-067).
    `config.json` (backup kept) and sends a test email. The worker only ever emails that one inbox, at most 20 an hour.
    It runs the one wrangler version pinned in `workers\alerts\package-lock.json` (never `npx`).
    It also sets up the **remote pause**: a `pause.key` in the bot folder (back it up with your other keys), its public
-   half in `config.json` (`"pause"`) and in the worker, and a first signed "running" decision.
+   half in `config.json` (`"pause"`) and in the worker, and a first signed "running" decision. And an `alert.key` in the
+   bot folder (back it up too): the bot signs its heartbeats and upgrade alerts with it, so the worker can tell them
+   from anyone who only has the alerts secret.
 3. The bot sends the worker a heartbeat every 30 minutes (never an email). The worker emails you when the bot has been
    quiet for 2 hours or its upgrade watch has had no good check for 2 hours, and once a day a short "Daily check" email:
    if that daily email stops coming, the worker itself is broken.
 The bot makes no automatic GitHub calls at all (emails, heartbeat and pause all go through the worker).
-Limits to know: whoever has the alerts secret from `config.json` can send fake heartbeats (the daily email would still
-say all OK) or junk emails (after 20 an hour you get one "held back" email); keep `config.json` private and re-run
-setup-alerts.mjs if it ever leaks. Whoever controls your Cloudflare account could keep serving an older decision instead
-of a newer pause; `stop-bot.bat` on the PC always works.
+Limits to know: whoever has the alerts secret from `config.json` can send junk emails (after 20 an hour you get one
+"held back" email), but can't fake a heartbeat or crowd out the bot's signed upgrade alerts (they have their own
+allowance); keep `config.json` private and re-run setup-alerts.mjs if it ever leaks. A signed "running" decision lasts
+7 days: the bot warns a day ahead, then pauses until you run `remote-pause-off.bat` again, so whoever controls your
+Cloudflare account can hold back a newer pause for at most that long. `stop-bot.bat` on the PC always works. Your PC
+clock must be right to within a minute for the worker to take a pause decision (Windows: Settings > Time > Sync now).
 
 ### 6. Fund the bot, turn on the guard, back up
 1. Send **a few hundred KOIN** to the bot address from your wallet. (New KOIN arrives with little mana; it recharges over ~5 days, so fund early.)
@@ -123,7 +127,7 @@ After you've looked at the first live trades, send the rest of the KOIN to the b
 |---|---|
 | Stop trading now | `stop-bot.bat` (resume: `resume-bot.bat`) |
 | Peg protector on / off (vUSDT/vUSDC band check) | `peg-protector-on.bat` / `peg-protector-off.bat` (OFF by default; no restart: ON stops the next cross trade at once, OFF applies at the next pool scan; the bot log says which) |
-| Pause from anywhere (remote pause) | `remote-pause-on.bat` / `remote-pause-off.bat` in the bot folder. Each signs a decision with `pause.key` and stores it on the alerts worker; the bot reads it within about 3 minutes and checks the signature against `"pause": { "publicKey" }` in `config.json`, so nobody without `pause.key` can pause or resume it. Only a NEWER decision counts (the bot remembers the newest in `data/remote-pause-seen.json`). The bot stays paused until it has read a good decision, and pauses again if it can't reach the worker for an hour. `node src\remote-pause.js status` shows the current decision. |
+| Pause from anywhere (remote pause) | `remote-pause-on.bat` / `remote-pause-off.bat` in the bot folder. Each signs a decision with `pause.key` and stores it on the alerts worker; the bot reads it within about 3 minutes and checks the signature against `"pause": { "publicKey" }` in `config.json`, so nobody without `pause.key` can pause or resume it. Only a NEWER decision counts (the bot remembers the newest in `data/remote-pause-seen.json`); a pause always counts. A "running" decision lasts 7 days (`"pause": { "runningDays": 1 to 30 }` in `config.json` changes that), then the bot pauses until you run `remote-pause-off.bat` again (it warns a day ahead in the log and by email). The bot stays paused until it has read a good decision, and pauses again if it can't reach the worker for an hour. `node src\remote-pause.js status` shows the current decision. |
 | Take some tokens out (e.g. UP to your wallet) | close the bot, then `.\withdraw-bot.bat <token> <amount or all> <your wallet address>` (token: KOIN, VHP, vETH, vUSDT, vUSDC, UP or RLE; add `--dry` to only look). It sends only that token; you type the address's last 6 characters to confirm. An address with contract code (a token, pool or Baskets) is refused. Then start-bot.bat. KOIN can only move as fast as the bot's mana allows |
 | Emergency: bot.key may be stolen | close the bot, then `.\rescue-bot.bat <address of a NEW wallet>` (add `--dry` to only look first, `--watch` to keep sending KOIN as its mana refills). It moves every token to that address (also kept and claimed fee tokens, and RLE); an address with contract code is refused (also a smart-contract wallet: use a plain new wallet); you type the address's last 6 characters to confirm |
 | See how it's doing | https://afewpools.com/bot.html |

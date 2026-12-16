@@ -146,17 +146,47 @@ test('pause and worker agree on the signed message; the worker refuses a bad or 
   const deps = { EmailMessage: class {}, limiter };
   const post = d => W.handle(new Request('https://w.example/pause', { method: 'POST', body: JSON.stringify(d) }), env, deps);
   const get = () => W.handle(new Request('https://w.example/pause'), env, deps);
+  const T = Date.now();
   assert.strictEqual((await get()).status, 404, 'nothing stored yet');
-  assert.strictEqual((await post(decide(1000, false, other))).status, 403, 'wrong key');
-  assert.strictEqual((await post(decide(Date.now() + 3600e3, false))).status, 403, 'far in the future');
-  assert.strictEqual((await post(decide(2000, true))).status, 200);
-  assert.strictEqual((await post(decide(1000, false))).status, 409, 'an older decision is never stored again');
-  assert.strictEqual((await post(decide(2000, true))).status, 409, 'nor the same one');
+  assert.strictEqual((await post(decide(T, false, other))).status, 403, 'wrong key');
+  assert.strictEqual((await post(decide(T + 3600e3, false))).status, 403, 'far in the future');
+  // AB-102: the signing time must be within a minute of the worker clock (either way)
+  assert.strictEqual((await post(decide(T + 2 * 60e3, false))).status, 403, 'two minutes ahead');
+  const late = await post(decide(T - 2 * 60e3, true));
+  assert.strictEqual(late.status, 403, 'two minutes old');
+  assert.match((await late.json()).error, /PC clock/);
+  assert.strictEqual((await post(decide(T - 2000, true))).status, 200);
+  assert.strictEqual((await post(decide(T - 3000, false))).status, 409, 'an older decision is never stored again');
+  assert.strictEqual((await post(decide(T - 2000, true))).status, 409, 'nor the same one');
   const r = await (await get()).json();
-  assert.deepStrictEqual({ seq: r.seq, paused: r.paused }, { seq: 2000, paused: true });
+  assert.deepStrictEqual({ seq: r.seq, paused: r.paused }, { seq: T - 2000, paused: true });
   assert.strictEqual(verifyPause(pauseKey(owner.pub), r), true, 'what the worker serves is exactly what was signed');
   // the limiter refuses a plain put of the pause decision (only the seq-checked route can store it)
   assert.strictEqual((await lim.fetch(new Request('https://limiter/put?k=pause', { method: 'POST', body: '{}' }))).status, 400);
+});
+
+test('AB-102: a signed "paused" always replaces a stored "running" one, even one dated later (pausing wins)', async () => {
+  const W = await import(require('url').pathToFileURL(path.join(__dirname, '..', '..', 'workers', 'alerts', 'worker.mjs')).href);
+  const store = new Map();
+  const lim = new W.AlertLimiter({ storage: { get: async k => store.get(k), put: async (k, v) => { store.set(k, v); } } });
+  const limiter = () => ({
+    get: async k => (await (await lim.fetch(new Request('https://limiter/get?k=' + k))).json()),
+    setPause: async d => ({ ok: (await lim.fetch(new Request('https://limiter/pause', { method: 'POST', body: JSON.stringify(d) }))).ok }),
+  });
+  const env = { PAUSE_PUBKEY: owner.pub }, deps = { EmailMessage: class {}, limiter };
+  const post = d => W.handle(new Request('https://w.example/pause', { method: 'POST', body: JSON.stringify(d) }), env, deps);
+  const T = Date.now();
+  // a stolen pause.key stores "running" dated as far ahead as the worker allows
+  assert.strictEqual((await post(decide(T + 55e3, false))).status, 200);
+  // the owner's remote-pause-on.bat a moment later still lands
+  assert.strictEqual((await post(decide(T, true))).status, 200, 'the owner\'s pause is kept');
+  assert.strictEqual((await limiter().get('pause')).paused, true);
+  // a "running" decision never replaces a pause unless it is newer
+  assert.strictEqual((await post(decide(T - 1000, false))).status, 409);
+  assert.strictEqual((await post(decide(T + 1000, false))).status, 200, 'a newer "running" decision resumes as before');
+  // and the bot, which saw the later-dated "running" first, still takes the owner's pause (it only ever pauses)
+  const p = mk(); p.fetch = serve(decide(T + 55e3, false)); assert.strictEqual(await p.check(), false);
+  p.checkedAt = 0; p.fetch = serve(decide(T, true)); assert.strictEqual(await p.check(), true);
 });
 
 test('remote-pause.js on/off signs with pause.key, refuses a key that does not match config.json', async () => {
