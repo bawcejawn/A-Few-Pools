@@ -20,9 +20,31 @@ test('gap book: a gap closed by the other loop bot is lost, by us is ours, with 
   const closed = b.update(101, new Map());
   const by = k => closed.find(g => g.key === k);
   assert.ok(by('g1').lost && !by('g1').ours); assert.strictEqual(by('g1').closer.payer, OTHER); assert.strictEqual(by('g1').blocks, 1);
-  assert.ok(by('g2').ours && !by('g2').lost);
+  assert.ok(by('g2').ours && !by('g2').lost, 'closed by our own trade: not lost');
   assert.ok(!by('g3').ours && !by('g3').lost, 'no move seen: neither');
-  assert.deepStrictEqual({ ...b.stats }, { seen: 3, ours: 1, lost: 1, faded: 1, lostKoin: 3, oursKoin: 2 });
+  assert.deepStrictEqual({ ...b.stats }, { seen: 3, ours: 0, lost: 1, faded: 1, lostKoin: 3 }, 'g2 was closed by our trade but not sent as its own loop: not counted as ours');
+});
+
+// Carl 2026-12-16: "ours 1237 (+2.94 KOIN)" while the summary said 106 loops (+0.29 KOIN). One trade closes many
+// overlapping loops through the same pools: they were each counted. Now ours = loops the bot landed, and a lost
+// chance is one per other bot's transaction, valued at its biggest gap.
+test('gap book: overlapping loops are one chance, not many', () => {
+  const b = new GapBook({ self: ME, watch: [OTHER] });
+  const many = new Map(); for (let i = 0; i < 50; i++) many.set('o' + i, gap(0.5 + i / 100, ['A', 'P' + i]));
+  many.set('mine', gap(0.6, ['A']));
+  b.update(100, many);
+  b.markSent(['mine'], 'landed');
+  b.noteMovers([{ pool: 'A', payer: ME, height: 101, tx: '0xours' }]);
+  b.update(101, new Map());
+  assert.strictEqual(b.stats.ours, 1, 'one loop landed = 1, not 51');
+  assert.strictEqual(b.stats.lost, 0);
+  const c = new GapBook({ self: ME, watch: [OTHER] });
+  c.update(100, many);
+  c.noteMovers([{ pool: 'A', payer: OTHER, height: 101, tx: '0xtheirs' }, { pool: 'P3', payer: SOMEONE, height: 101, tx: '0xsomeone' }]);
+  const closed = c.update(101, new Map());
+  assert.strictEqual(c.stats.lost, 1, 'one transaction took them all');
+  assert.ok(Math.abs(c.stats.lostKoin - 0.99) < 1e-9, 'valued at its biggest gap, not the sum');
+  assert.strictEqual(closed.filter(g => g.txBest).length, 1);
 });
 
 test('gap book: a move from before the gap opened is not its closer; a still-open gap is not closed', () => {
@@ -145,7 +167,7 @@ test('bot: a big gap it lacked the KOIN for, taken by the other loop bot, is log
     move('B', [10000n, 10000n], OTHER); next(); await bot.loopFind(); // the other loop bot closes it
     const line = logs.find(l => l.startsWith('GAP LOST'));
     assert.ok(line, 'logged: ' + logs.join(' / '));
-    assert.match(line, /taken by the other loop bot \(162GhJ…\)/);
+    assert.match(line, /1 trade by the other loop bot \(162GhJ…\) took gaps worth about/);
     assert.match(line, /Why not ours: the bot did not have the KOIN for it/);
     assert.match(line, /1 block after it opened/);
     const r = records.find(x => x.kind === 'gap-lost');
@@ -154,7 +176,7 @@ test('bot: a big gap it lacked the KOIN for, taken by the other loop bot, is log
     assert.ok(mail, 'a big lost gap sends a note');
     assert.strictEqual(mail[2], Bot.PUBLIC_NOTE_TITLE);
     assert.ok(!/\d/.test(mail[3]), 'the email has no numbers');
-    assert.strictEqual(bot.gapLine(), ` | gaps since start: ours 0 (+0.0000 KOIN), lost to others 1 (+${r.value.toFixed(4)} KOIN)`);
+    assert.strictEqual(bot.gapLine(), ` | since start: our loops 0, gaps other bots took 1 (about +${r.value.toFixed(4)} KOIN)`);
   } finally { done(); }
 });
 
