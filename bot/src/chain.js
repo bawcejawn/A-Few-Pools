@@ -159,17 +159,24 @@ function makeChain(rpcUrls, verifyUrls = []) {
     // to emit an event with that name only cause an extra re-check (the bot reads every pool on chain before trading).
     async poolMoves(fromHeight, head) {
       const out = new Map();
+      // W4/W6: who moved each pool (the mana payer of the transaction, its block and id), oldest first, so the bot can
+      // tell which gaps it lost and to whom. Only what the receipts already hold: no extra read.
+      out.movers = [];
       if (!head || !head.id || !(head.height >= fromHeight)) return out;
       const start = Math.max(fromHeight, head.height - 19);
       const r = await provider.call('block_store.get_blocks_by_height', { head_block_id: head.id, ancestor_start_height: String(start), num_blocks: head.height - start + 1, return_block: false, return_receipt: true });
       for (const it of (r && r.block_items) || []) {
+        const height = Number(it.block_height);
         for (const tr of ((it.receipt && it.receipt.transaction_receipts) || [])) {
           if (tr.reverted) continue;
           for (const e of tr.events || []) {
             if (e.name !== 'core.sync_event' || typeof e.source !== 'string' || !e.data) continue;
             const d = pb(Buffer.from(e.data, 'base64'));
             // a reserve of 0 is left out of the bytes (protobuf): a pool drained on one side still counts
-            if (typeof d[1] === 'bigint' || typeof d[2] === 'bigint') out.set(e.source, { a: typeof d[1] === 'bigint' ? d[1] : 0n, b: typeof d[2] === 'bigint' ? d[2] : 0n });
+            if (typeof d[1] === 'bigint' || typeof d[2] === 'bigint') {
+              out.set(e.source, { a: typeof d[1] === 'bigint' ? d[1] : 0n, b: typeof d[2] === 'bigint' ? d[2] : 0n });
+              if (typeof tr.payer === 'string' && Number.isFinite(height)) out.movers.push({ pool: e.source, payer: tr.payer, height, tx: typeof tr.id === 'string' ? tr.id : undefined });
+            }
           }
         }
       }
