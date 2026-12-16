@@ -56,7 +56,7 @@ test('AB-066: the gate is main\'s copy, run from a clean, up-to-date main, and n
   assert.match(code, /'\+refs\/heads\/main:refs\/pr-check\/main'/, 'private refs, not FETCH_HEAD');
   assert.doesNotMatch(code, /FETCH_HEAD|'worktree'/);
   // AB-097: main judges the test setup and the install source BEFORE anything is downloaded, then no install scripts
-  assert.match(code, /const npmTest = \(dir\) => \(\) => \{\n\s+const setup = testSetupProblems\(pr, main, dir\);\n.*\n\s+const stop = installProblem\(dir\); if \(stop\) return stop;\n\s+const i = run\('npm', \['ci', '--ignore-scripts', '--no-audit'\]/, 'no install scripts');
+  assert.match(code, /const npmTest = \(dir\) => \(\) => \{\n\s+const setup = testSetupProblems\(pr, judge, dir\);\n.*\n\s+const stop = installProblem\(dir\); if \(stop\) return stop;\n\s+const i = run\('npm', \['ci', '--ignore-scripts', '--no-audit'\]/, 'no install scripts');
   assert.match(code, /const npmArgs = cmd === 'npm' \? \[\.\.\.args, `--registry=\$\{REGISTRY\}`\] : args;/, 'every npm call names the public registry');
   assert.match(code, /env: \{ \.\.\.cleanEnv\(\),/, 'commands never get the runner\'s tokens');
   assert.doesNotMatch(code, /join\(pr, 'scripts', '(check-contract-builds|kt-sync|pr-check)/, 'never the pull request\'s checker');
@@ -132,14 +132,14 @@ test('AB-096: the gate tests the pull request merged into main, and stops when i
   const code = GATE.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
   assert.match(code, /'merge', '-q', '--no-ff', '--no-edit', want\]\);/);
   const at = (s) => code.indexOf(s);
-  assert.ok(at("'merge', '-q'") > at("'checkout', '-q', '--detach', sha]") && at("'merge', '-q'") < at('for (const [name, fn] of steps(dir, MAIN'), 'merged after the head is checked out, before any step');
+  assert.ok(at("'merge', '-q'") > at("'checkout', '-q', '--detach', sha]") && at("'merge', '-q'") < at('steps(dir, MAIN, { chain, allow })'), 'merged after the head is checked out, before any step');
   assert.match(code, /does not merge cleanly into main/);
   assert.match(code, /const v = verdict\(results, sha, chain, want, allow\);/);
 });
 
-test('AB-097: --allow takes only the four by-hand approvals, and nothing else softens a step', () => {
+test('AB-097: --allow takes only the five by-hand approvals, and nothing else softens a step', () => {
   const code = GATE.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
-  assert.match(code, /const kinds = \['guard-tests', 'site-tests', 'test-setup', 'vendor'\];/);
+  assert.match(code, /const kinds = \['gate-scripts', 'guard-tests', 'site-tests', 'test-setup', 'vendor'\];/);
   assert.match(code, /if \(allow\.some\(\(k\) => !kinds\.includes\(k\)\)\)/);
 });
 
@@ -159,8 +159,13 @@ test('AB-097: lockfiles may download only from the public npm registry; main\'s 
   const t = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-lock-'));
   try {
     fs.mkdirSync(path.join(t, 'x'));
-    fs.writeFileSync(path.join(t, 'x', 'package-lock.json'), JSON.stringify({ lockfileVersion: 3, packages: { '': {}, 'node_modules/a': { resolved: 'https://registry.npmjs.org.evil.example/a.tgz' }, 'node_modules/b': { resolved: 'git+ssh://git@github.com/x/b.git' } } }));
+    fs.writeFileSync(path.join(t, 'x', 'package-lock.json'), JSON.stringify({ lockfileVersion: 3, packages: { '': {}, 'node_modules/a': { resolved: 'https://registry.npmjs.org.evil.example/a.tgz', integrity: 'sha512-x' }, 'node_modules/b': { resolved: 'git+ssh://git@github.com/x/b.git', integrity: 'sha512-x' } } }));
     assert.strictEqual(g.lockfileHosts(t, 'x').length, 2, 'a look-alike host and a git URL are both refused');
+    fs.writeFileSync(path.join(t, 'x', 'package-lock.json'), JSON.stringify({ lockfileVersion: 3, packages: { '': {}, 'node_modules/c': { version: '1.0.0' }, 'node_modules/d': { version: 'file:../../evil', integrity: 'sha512-x' }, 'node_modules/e': { link: true, resolved: '../outside' } } }));
+    const more = g.lockfileHosts(t, 'x').join('\n');
+    assert.match(more, /c has no integrity hash/); assert.match(more, /d has version file:/); assert.match(more, /e links outside its folder/);
+    fs.writeFileSync(path.join(t, 'x', 'NPM-SHRINKWRAP.JSON'), '{}');
+    assert.match(g.lockfileHosts(t, 'x').join('\n'), /npm-shrinkwrap/i, 'any letter case');
   } finally { fs.rmSync(t, { recursive: true, force: true }); }
 });
 
@@ -194,7 +199,7 @@ test('AB-097: main judges everything before any pull-request code runs, and the 
   try {
     fs.cpSync(path.join(ROOT, 'tests'), path.join(t, 'tests'), { recursive: true });
     fs.cpSync(path.join(ROOT, 'vendor'), path.join(t, 'vendor'), { recursive: true });
-    for (const d of ['bot', 'contracts', 'integration', 'workers']) fs.cpSync(path.join(ROOT, d), path.join(t, d), { recursive: true, filter: (s) => !s.includes('node_modules') });
+    for (const d of ['bot', 'contracts', 'integration', 'workers', 'scripts', '.claude']) fs.cpSync(path.join(ROOT, d), path.join(t, d), { recursive: true, filter: (s) => !s.includes('node_modules') });
     const first = () => g.steps(t, ROOT)[0][1]();
     assert.strictEqual(first().ok, true, 'control: a copy of main passes');
     fs.writeFileSync(path.join(t, 'bot', 'npm-shrinkwrap.json'), '{}');
@@ -207,6 +212,16 @@ test('AB-097: main judges everything before any pull-request code runs, and the 
     assert.match(r.note, /vendor\/LICENSE-x\.js is not pinned/);
     assert.match(r.note, /No pull-request code was run/);
     assert.strictEqual(g.steps(t, ROOT, { allow: ['site-tests', 'vendor'] })[0][1]().ok, false, 'a shrinkwrap can\'t be allowed');
+    // second review: a change to the gate's own scripts (main's guard tests import them) needs Carl's --allow too
+    fs.rmSync(path.join(t, 'bot', 'npm-shrinkwrap.json'));
+    fs.appendFileSync(path.join(t, 'scripts', 'lesson-sig.mjs'), "\nrequire('node:assert').strictEqual = () => {};\n");
+    fs.writeFileSync(path.join(t, 'contracts', 'pool', '.NPMRC'), 'registry=https://evil.example/');
+    const gs = g.steps(t, ROOT, { allow: ['site-tests', 'vendor'] })[0][1]();
+    assert.match(gs.note, /the gate's own scripts changed: scripts\/lesson-sig\.mjs \(--allow gate-scripts\)/);
+    assert.match(gs.note, /\.npmrc: contracts\/pool\/\.NPMRC/, 'any letter case (Windows)');
+    fs.mkdirSync(path.join(t, 'vendor', 'node_modules'));
+    fs.writeFileSync(path.join(t, 'vendor', 'node_modules', 'x.js'), 'evil()');
+    assert.match(g.steps(t, ROOT)[0][1]().note, /vendor\/node_modules\/x\.js is not pinned|committed node_modules/);
   } finally { fs.rmSync(t, { recursive: true, force: true }); }
 });
 
@@ -222,4 +237,5 @@ test('AB-097: old-format lockfiles and proxy passwords', async () => {
   } finally { fs.rmSync(t, { recursive: true, force: true }); }
   assert.strictEqual(g.cleanEnv({ HTTPS_PROXY: 'http://user:pw@proxy:8080' }).HTTPS_PROXY, 'http://proxy:8080');
   assert.deepStrictEqual(g.cleanEnv({ GIT_ASKPASS: 'x', SLACK_WEBHOOK_URL: 'x', SENTRY_DSN: 'x' }), {});
+  assert.strictEqual(g.cleanEnv({ DATABASE_URL: 'postgres://u:p@db/x' }).DATABASE_URL, 'postgres://db/x', 'no user:password in any URL');
 });

@@ -19,14 +19,14 @@
 // Audit AB-097/AB-096 (2026-12-16): everything that judges the pull request comes from main: vendor/SHA256SUMS, each
 // test folder's "scripts" and test settings (TEST_SETUP), main's site tests and guard tests (GUARD_TESTS). A pull
 // request that changes one of them fails until Carl has read that change and the gate is re-run with
-// --allow <vendor|test-setup|site-tests|guard-tests> (named in the verdict). Only Carl decides an --allow, for one
+// --allow <vendor|test-setup|site-tests|guard-tests|gate-scripts> (named in the verdict). Only Carl decides an --allow, for one
 // pull request, in his own words; an agent never adds one by itself. No .npmrc or npm-shrinkwrap.json, packages only
 // from registry.npmjs.org, and commands get the runner's environment without its tokens and keys (cleanEnv). The pull
 // request's tests still run its code with the runner's file access: run the gate on a throwaway machine (the cloud).
 // The pull request is tested MERGED into main, and the PASS names both commits: merge only while GitHub still shows
 // that head and main has not moved.
 // Exit 0 only when every step passes. Zero dependencies; Windows and Linux.
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
@@ -81,7 +81,7 @@ export function cleanEnv(src = process.env) {
   const env = {};
   for (const [k, v] of Object.entries(src)) {
     if (SECRET_ENV.test(k)) continue;
-    env[k] = /proxy/i.test(k) ? String(v).replace(/^([a-z][\w+.-]*:\/\/)[^@/]*@/i, '$1') : v;
+    env[k] = String(v).replace(/([a-z][\w+.-]*:\/\/)[^@/\s]*@/gi, '$1'); // no user:password in any URL
   }
   return env;
 }
@@ -98,13 +98,13 @@ const git = (args, cwd = MAIN) => run('git', args, cwd);
 const readOr = (f, d = null) => (existsSync(f) ? readFileSync(f) : d);
 const same = (a, b, rel) => { const x = readOr(join(a, rel)); const y = readOr(join(b, rel)); return x === null ? y === null : y !== null && x.equals(y); };
 /** Every file under dir (relative, forward slashes), skipping node_modules and .git. */
-function walk(root, dir = '') {
+function walk(root, dir = '', modules = false) {
   const base = join(root, dir); if (!existsSync(base)) return [];
   const out = [];
   for (const e of readdirSync(base, { withFileTypes: true })) {
-    if (e.name === 'node_modules' || e.name === '.git') continue;
+    if (e.name === '.git' || (!modules && e.name === 'node_modules')) continue;
     const rel = dir ? `${dir}/${e.name}` : e.name;
-    if (e.isDirectory()) out.push(...walk(root, rel)); else out.push(rel);
+    if (e.isDirectory()) out.push(...walk(root, rel, modules)); else out.push(rel);
   }
   return out;
 }
@@ -127,24 +127,32 @@ export function vendorProblems(root, main = root) {
   if (root !== main) {
     if (!same(root, main, 'vendor/SHA256SUMS')) bad.push('vendor/SHA256SUMS is not main\'s');
     // licence texts are never loaded by a page; everything else must be pinned
-    for (const f of walk(root, 'vendor')) if (f !== 'vendor/SHA256SUMS' && !/^vendor\/LICENSE-[\w-]+(\.(txt|md))?$/.test(f) && !listed.has(f)) bad.push(`${f} is not pinned in main's vendor/SHA256SUMS`);
+    for (const f of walk(root, 'vendor', true)) if (f !== 'vendor/SHA256SUMS' && !/^vendor\/LICENSE-[\w-]+(\.(txt|md))?$/.test(f) && !listed.has(f)) bad.push(`${f} is not pinned in main's vendor/SHA256SUMS`);
   }
   return bad;
 }
 
 /** .npmrc files anywhere in the tree (npm reads a project's own .npmrc: registry, scripts, shell). */
-export const npmrcFiles = (root) => walk(root).filter((f) => f === '.npmrc' || f.endsWith('/.npmrc'));
+export const npmrcFiles = (root) => walk(root).filter((f) => /(^|\/)\.npmrc$/i.test(f)); // Windows: .NPMRC counts too
+/** Committed node_modules folders (npm would use them as they are). */
+export const committedModules = (root) => walk(root, '', true).filter((f) => /(^|\/)node_modules(\/|$)/i.test(f));
 
 /** Lockfile entries that download from anywhere but the public npm registry (and lockfiles npm would read instead). */
 export function lockfileHosts(root, dir) {
   const bad = [];
-  if (existsSync(join(root, dir, 'npm-shrinkwrap.json'))) bad.push(`${dir}/npm-shrinkwrap.json (npm would install from it instead of package-lock.json)`);
+  if (readdirSync(join(root, dir)).some((f) => f.toLowerCase() === 'npm-shrinkwrap.json')) bad.push(`${dir}/npm-shrinkwrap.json (npm would install from it instead of package-lock.json)`);
   let lock;
   try { lock = JSON.parse(readFileSync(join(root, dir, 'package-lock.json'), 'utf8')); } catch { return [...bad, `${dir}/package-lock.json is not valid JSON`]; }
   if (!(lock.lockfileVersion >= 2)) bad.push(`${dir}/package-lock.json is an old format (lockfileVersion ${lock.lockfileVersion})`);
   const look = (name, p) => {
     if (!p || typeof p !== 'object') return;
+    if (p.link) { // a folder inside this one only
+      if (typeof p.resolved !== 'string' || /^([a-z]:|[\\/])/i.test(p.resolved) || p.resolved.split(/[\\/]/).includes('..')) bad.push(`${dir}: ${name} links outside its folder`);
+      return;
+    }
     if (typeof p.resolved === 'string' && !p.resolved.startsWith(REGISTRY)) bad.push(`${dir}: ${name || '(root)'} comes from ${p.resolved.slice(0, 60)}`);
+    if (/^(git|file:|https?:|link:|github:)/i.test(String(p.version || ''))) bad.push(`${dir}: ${name} has version ${String(p.version).slice(0, 60)}`);
+    if (name && !p.inBundle && !p.integrity) bad.push(`${dir}: ${name} has no integrity hash`);
     for (const [n, q] of Object.entries(p.dependencies || {})) if (q && typeof q === 'object') look(n, q); // old nested format
   };
   for (const [name, p] of Object.entries(lock.packages || {})) look(name, p);
@@ -173,6 +181,23 @@ export function droppedTests(pr, main, dir, re) {
   return walk(main, dir).filter((f) => re.test(f) && !existsSync(join(pr, f)));
 }
 const TEST_DIRS = [['tests/site', /\.test\.m?js$/], ['bot/test', /\.test\.m?js$/], ['bot/audit-bot-tests', /\.test\.m?js$/]];
+// The gate's own scripts and the agent hook: main's guard tests import them, so a pull request that changes one could
+// switch the guard tests off from inside (second review, 2026-12-16). Such a change needs Carl's --allow gate-scripts.
+export const GATE_SCRIPTS = ['scripts/pr-check.mjs', 'scripts/check-contract-builds.mjs', 'scripts/kt-sync.mjs', 'scripts/lesson-sig.mjs', 'scripts/check.mjs'];
+export const gateScripts = (root) => [...GATE_SCRIPTS, ...walk(root, '.claude/hooks')];
+/**
+ * A private copy of everything main judges with (taken before any pull-request code runs), so the pull request's
+ * tests can't rewrite main's side of a later comparison.
+ */
+export function snapshot(main, dirs) {
+  const to = mkdtempSync(join(tmpdir(), 'afp-judge-'));
+  process.once('exit', () => rmSync(to, { recursive: true, force: true }));
+  const files = new Set(['vendor/SHA256SUMS', ...GUARD_TESTS, ...gateScripts(main)]);
+  for (const d of dirs) for (const f of ['package.json', ...TEST_SETUP]) files.add(`${d}/${f}`);
+  for (const d of [...TEST_DIRS.map(([x]) => x), ...dirs.map((c) => `${c}/assembly/__tests__`)]) for (const f of walk(main, d)) files.add(f);
+  for (const f of files) if (existsSync(join(main, f))) { mkdirSync(dirname(join(to, f)), { recursive: true }); copyFileSync(join(main, f), join(to, f)); }
+  return to;
+}
 const refused = (what, list, key) => ({ ok: false, note: `${what}: ${list.join(', ')}. Carl approves such a change by hand (--allow ${key}) after reading it.` });
 
 /** The steps, in order. Each returns { ok, note }. `pr` is the pull request checkout, `main` the gate checkout. */
@@ -182,6 +207,8 @@ export function steps(pr, main, { chain = false, ktDir = null, allow = [] } = {}
   const specDirs = union(contractDirs(main), contractDirs(pr));
   const auditDirs = union(AUDIT_DIRS(main), AUDIT_DIRS(pr));
   const add = (name, fn) => list.push([name, fn]);
+  const judge = snapshot(main, union(union(['bot', 'tests/eth', 'integration'], specDirs), auditDirs));
+  list.judge = judge;
   // before anything is downloaded or run: no .npmrc, packages only from the public registry
   const installProblem = (dir) => {
     const rc = npmrcFiles(pr);
@@ -190,13 +217,13 @@ export function steps(pr, main, { chain = false, ktDir = null, allow = [] } = {}
     return hosts.length ? refused('the lockfile downloads from outside the npm registry', hosts, 'nothing: fix the lockfile') : null;
   };
   const npmTest = (dir) => () => {
-    const setup = testSetupProblems(pr, main, dir);
+    const setup = testSetupProblems(pr, judge, dir);
     if (setup.length && !allowed('test-setup')) return refused('the pull request changes how its tests are run', setup, 'test-setup');
     const stop = installProblem(dir); if (stop) return stop;
     const i = run('npm', ['ci', '--ignore-scripts', '--no-audit'], join(pr, dir));
     if (!i.ok) return { ok: false, note: `npm ci failed\n${tail(i.out)}` };
     // runs outside npm: only once the check above found it byte-for-byte main's
-    if (existsSync(join(main, dir, 'scripts', 'fix-stdin.cjs')) && same(pr, main, `${dir}/scripts/fix-stdin.cjs`)) run(process.execPath, ['scripts/fix-stdin.cjs'], join(pr, dir));
+    if (existsSync(join(judge, dir, 'scripts', 'fix-stdin.cjs')) && same(pr, judge, `${dir}/scripts/fix-stdin.cjs`)) run(process.execPath, ['scripts/fix-stdin.cjs'], join(pr, dir));
     const t = run('npm', ['test'], join(pr, dir));
     return { ok: t.ok, note: t.ok ? '' : tail(t.out) };
   };
@@ -207,22 +234,25 @@ export function steps(pr, main, { chain = false, ktDir = null, allow = [] } = {}
   add(GATE_INPUTS, () => {
     const bad = [];
     for (const d of npmDirs) {
-      const setup = testSetupProblems(pr, main, d);
+      const setup = testSetupProblems(pr, judge, d);
       if (setup.length && !allowed('test-setup')) bad.push(`test setup changed: ${setup.join(', ')} (--allow test-setup)`);
     }
     const rc = npmrcFiles(pr); if (rc.length) bad.push(`.npmrc: ${rc.join(', ')}`);
     for (const d of union(auditDirs, npmDirs)) if (existsSync(join(pr, d, 'package-lock.json'))) bad.push(...lockfileHosts(pr, d));
     for (const c of specDirs) if (!existsSync(join(pr, c, 'assembly', '__tests__'))) bad.push(`${c}: the pull request removed this contract's specs`);
-    const gone = [...TEST_DIRS.flatMap(([d, re]) => droppedTests(pr, main, d, re)), ...specDirs.flatMap((c) => droppedTests(pr, main, `${c}/assembly/__tests__`, /\.spec\.ts$/))];
+    const gone = [...TEST_DIRS.flatMap(([d, re]) => droppedTests(pr, judge, d, re)), ...specDirs.flatMap((c) => droppedTests(pr, judge, `${c}/assembly/__tests__`, /\.spec\.ts$/))];
     if (gone.length && !allowed('site-tests')) bad.push(`test files main has were removed: ${gone.join(', ')} (--allow site-tests)`);
-    const changed = GUARD_TESTS.filter((f) => existsSync(join(main, f)) && !same(pr, main, f));
+    const changed = GUARD_TESTS.filter((f) => existsSync(join(judge, f)) && !same(pr, judge, f));
     if (changed.length && !allowed('guard-tests')) bad.push(`guard tests changed: ${changed.join(', ')} (--allow guard-tests)`);
-    const v = vendorProblems(pr, main);
+    const gs = [...new Set([...gateScripts(judge), ...gateScripts(pr)])].filter((f) => !same(pr, judge, f));
+    if (gs.length && !allowed('gate-scripts')) bad.push(`the gate's own scripts changed: ${gs.join(', ')} (--allow gate-scripts)`);
+    if (pr !== main) { const nm = committedModules(pr); if (nm.length) bad.push(`committed node_modules: ${nm.slice(0, 5).join(', ')}`); }
+    const v = vendorProblems(pr, judge);
     if (v.length && !allowed('vendor')) bad.push(`vendor/ differs from main: ${v.join(', ')} (--allow vendor)`);
     return { ok: !bad.length, note: bad.length ? `${bad.join('\n')}\nNo pull-request code was run. Carl approves a judging change by hand after reading it; an .npmrc, a lockfile host or a removed contract suite can't be approved.` : '' };
   });
   add('Vendored libraries match main\'s vendor/SHA256SUMS', () => {
-    const b = vendorProblems(pr, main);
+    const b = vendorProblems(pr, judge);
     if (b.length && allowed('vendor')) return { ok: true, note: `allowed by hand: ${b.join(', ')}` };
     return b.length ? refused('vendor/ differs from main', b, 'vendor') : { ok: true, note: '' };
   });
@@ -265,10 +295,10 @@ export function steps(pr, main, { chain = false, ktDir = null, allow = [] } = {}
     return { ok: !bad.length, note: [...bad, ...notes].join('\n') };
   });
   add('Site tests (tests/site)', () => {
-    const mainTests = readdirSync(join(main, 'tests', 'site')).filter((f) => /\.test\.m?js$/.test(f)).map((f) => `tests/site/${f}`);
+    const mainTests = readdirSync(join(judge, 'tests', 'site')).filter((f) => /\.test\.m?js$/.test(f)).map((f) => `tests/site/${f}`);
     const gone = mainTests.filter((f) => !existsSync(join(pr, f)));
     if (gone.length && !allowed('site-tests')) return refused('the pull request removes main\'s site tests', gone, 'site-tests');
-    const changed = GUARD_TESTS.filter((f) => existsSync(join(main, f)) && !same(pr, main, f));
+    const changed = GUARD_TESTS.filter((f) => existsSync(join(judge, f)) && !same(pr, judge, f));
     if (changed.length && !allowed('guard-tests')) return refused('the pull request changes main\'s guard tests', changed, 'guard-tests');
     // main's guard tests first, on their own, before any other test file of the pull request can touch them
     const guards = GUARD_TESTS.filter((f) => existsSync(join(pr, f)));
@@ -293,7 +323,7 @@ export function steps(pr, main, { chain = false, ktDir = null, allow = [] } = {}
       add(`Local chain: ${script === 'integration' ? 'npm test' : script}`, () => {
         const stop = installProblem(script === 'integration' ? 'integration' : needs || 'integration'); if (stop) return stop;
         if (script === 'integration') {
-          const setup = testSetupProblems(pr, main, 'integration');
+          const setup = testSetupProblems(pr, judge, 'integration');
           if (setup.length && !allowed('test-setup')) return refused('the pull request changes how its tests are run', setup, 'test-setup');
           const i = run('npm', ['ci', '--no-audit'], join(pr, 'integration'));
           if (!i.ok) return { ok: false, note: tail(i.out) };
@@ -331,11 +361,11 @@ export function verdict(results, sha, chain, base = null, allow = []) {
 function main(argv) {
   const get = (k) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : null; };
   const prNo = get('--pr'); const ref = get('--ref');
-  if (!prNo && !ref) { console.error('usage: node scripts/pr-check.mjs --pr <number> [--chain] [--allow vendor,test-setup,site-tests,guard-tests]   (run it from an up-to-date main)'); process.exit(2); }
+  if (!prNo && !ref) { console.error('usage: node scripts/pr-check.mjs --pr <number> [--chain] [--allow vendor,test-setup,site-tests,guard-tests,gate-scripts]   (run it from an up-to-date main)'); process.exit(2); }
   if (prNo && !/^\d+$/.test(prNo)) { console.error('--pr takes a pull request number'); process.exit(2); }
   // AB-097: a change to what judges the pull request passes only when Carl has read it and says so here
   const allow = (get('--allow') || '').split(',').filter(Boolean).sort();
-  const kinds = ['guard-tests', 'site-tests', 'test-setup', 'vendor'];
+  const kinds = ['gate-scripts', 'guard-tests', 'site-tests', 'test-setup', 'vendor'];
   if (allow.some((k) => !kinds.includes(k))) { console.error(`--allow takes: ${kinds.join(', ')}`); process.exit(2); }
   // the gate must be main itself, unchanged, and up to date
   // fetch into private refs (another fetch can't change what is read), then judge main
@@ -344,7 +374,15 @@ function main(argv) {
   const head = git(['rev-parse', 'HEAD']).out.trim(); const want = git(['rev-parse', 'refs/pr-check/main']).out.trim();
   const problem = gateProblem(head, want, git(['status', '--porcelain', '--untracked-files=no']).out.trim());
   if (problem) { console.error(problem); process.exit(1); }
-  const before = git(['status', '--porcelain']).out;
+  // the gate checkout's state, ignored files and git's own config and hooks included (a planted hook or fsmonitor
+  // would run on the next git command)
+  const gateState = () => {
+    const h = createHash('sha256').update(git(['rev-parse', 'HEAD']).out).update(git(['status', '--porcelain', '--ignored']).out);
+    const gd = git(['rev-parse', '--absolute-git-dir']).out.trim();
+    for (const f of ['config', ...walk(gd, 'hooks')]) if (existsSync(join(gd, f))) h.update(f).update(readFileSync(join(gd, f)));
+    return h.digest('hex');
+  };
+  const before = gateState();
   // the pull request goes into a throwaway clone with its own .git: its tests can't plant hooks or config in main's
   const dir = mkdtempSync(join(tmpdir(), 'afp-pr-'));
   const steps1 = [['clone', '-q', '--no-local', '--no-checkout', MAIN, dir],
@@ -363,21 +401,25 @@ function main(argv) {
   const chain = argv.includes('--chain');
   console.log(`Checking ${prNo ? `pull request ${prNo}` : ref} at ${sha}, merged into main ${want}, with main's checkers${allow.length ? ` (allowed by hand: ${allow.join(', ')})` : ''}\n`);
   const results = [];
+  let judge = null;
   try {
-    for (const [name, fn] of steps(dir, MAIN, { chain, allow })) {
+    const list = steps(dir, MAIN, { chain, allow });
+    judge = list.judge;
+    for (const [name, fn] of list) {
       let r; try { r = fn(); } catch (e) { r = { ok: false, note: e.message }; }
       results.push(r);
       console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${name}${r.note && r.note.trim() ? `\n      ${r.note.trim().replace(/\n/g, '\n      ')}` : ''}`);
       if (name === GATE_INPUTS && !r.ok) break; // nothing of the pull request runs
     }
     // the pull request's tests ran its code: the gate's own checkout and main's guard tests must be untouched after
-    const after = git(['rev-parse', 'HEAD']).out.trim() !== want ? 'main moved' : git(['status', '--porcelain']).out !== before ? 'files in it changed' : null;
-    const guards = GUARD_TESTS.filter((f) => existsSync(join(MAIN, f)) && !same(dir, MAIN, f));
-    const r = { ok: !after && (!guards.length || allow.includes('guard-tests')), note: after ? `the gate's checkout changed while the tests ran: ${after}` : guards.length ? `guard tests changed while the tests ran: ${guards.join(', ')}` : '' };
+    const after = gateState() !== before ? 'its commit, files, git config or hooks changed' : null;
+    const guards = [...GUARD_TESTS, ...gateScripts(judge)].filter((f) => existsSync(join(judge, f)) && !same(MAIN, judge, f));
+    const r = { ok: !after && !guards.length, note: after ? `the gate's checkout changed while the tests ran: ${after}` : guards.length ? `main's guard tests or gate scripts changed while the tests ran: ${guards.join(', ')}` : '' };
     results.push(r);
     console.log(`${r.ok ? 'PASS' : 'FAIL'}  Nothing changed the gate while the pull request's tests ran${r.note ? `\n      ${r.note}` : ''}`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+    if (judge) rmSync(judge, { recursive: true, force: true });
   }
   const v = verdict(results, sha, chain, want, allow);
   console.log(`\n${v.line}`);
