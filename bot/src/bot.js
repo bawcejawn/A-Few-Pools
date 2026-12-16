@@ -51,7 +51,10 @@ const GUARD_OFF_CODE = Object.freeze({
 // AB-070: the bot adds its fees/earned KOIN to a pool only while the pool's price is within this % of its own
 // time-weighted average since the previous check
 const REINVEST_PRICE_BAND_PCT = 3;
-const SYMS = { [VETH]: 'vETH', [VUSDT]: 'vUSDT', [VUSDC]: 'vUSDC', '17t977jJZ7DYKPQsjqtStbpvmde1DditXW': 'UP', [RLE]: 'RLE', koin: 'KOIN', vhp: 'VHP' };
+// DRUGS, KOINDX and MK are loop start tokens since 2026-12-15 (Carl); named here so the log never shows their address
+// (DRUGS and MK are KoinCity tokens, not on the KoinDX token list the bot learns names from)
+const SYMS = { [VETH]: 'vETH', [VUSDT]: 'vUSDT', [VUSDC]: 'vUSDC', '17t977jJZ7DYKPQsjqtStbpvmde1DditXW': 'UP', [RLE]: 'RLE', koin: 'KOIN', vhp: 'VHP',
+  '1A7ix1dr77wUVD3XtCwbthbysT5LeB1CeG': 'DRUGS', '1DdERbxQte8XCwLQT8KVDyq1NJo5EGhpdg': 'KOINDX', '1HMmpaijocfMvTXDZ6hchQdqDfg2YoFdca': 'MK' };
 // names learned from the KoinDX token list / pairs API (only plain short symbols are kept: they go into the log)
 const LEARNED = new Map();
 // a different token calling itself KOIN, VHP, vUSDC... is refused, so a log line never passes it off as the real one
