@@ -172,10 +172,18 @@ test('AB-087: links to foreign hosts are not mailed as links; the site\'s own an
   assert.strictEqual(defang('https://afewpools.com:443/x and sub.koinos.io'), 'https://afewpools.com:443/x and sub.koinos.io');
 });
 
-test('AB-084: /beat needs the secret, keeps only a few fields, never emails', async () => {
+// AB-101/102: the bot's alert.key (made by setup-alerts.mjs) and a request signed with it, as bot/src/notify.js does
+const BOT = (() => { const { privateKey, publicKey } = require('crypto').generateKeyPairSync('ed25519'); return { priv: privateKey, pub: publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).toString('base64') }; })();
+const signedReq = (route, body, { key = BOT.priv, secret = SECRET, sentAt = Date.now(), tamper } = {}) => {
+  const text = JSON.stringify({ ...body, sentAt });
+  const sig = require('crypto').sign(null, Buffer.from(`afp-bot:${route}:${text}`), key).toString('base64');
+  return new Request('https://w.example/' + route, { method: 'POST', headers: { authorization: 'Bearer ' + secret, 'content-type': 'application/json', 'x-afp-sig': sig }, body: tamper ? tamper(text) : text });
+};
+
+test('AB-084/102: /beat needs the secret AND the bot\'s signature, keeps only a few fields, never emails', async () => {
   const { handle } = await load();
-  const env = ENV(), limiter = await realLimiter(), deps = { EmailMessage: FakeMsg, limiter };
-  const beat = (b, secret) => handle(req(b, { secret, url: 'https://w.example/beat' }), env, deps);
+  const env = { ...ENV(), BOT_PUBKEY: BOT.pub }, limiter = await realLimiter(), deps = { EmailMessage: FakeMsg, limiter };
+  const beat = (b, secret) => handle(signedReq('beat', b, { secret }), env, deps);
   assert.strictEqual((await beat({ watchOkAt: 1 }, 'y'.repeat(40))).status, 401);
   assert.strictEqual((await beat({ at: 'x', watchOkAt: '2026-12-12T10:00:00Z', failing: ['Pool', 'x'.repeat(99)], emails: true, paused: 'yes', version: 'abc123<script>', koin: 5, address: '1x' })).status, 200);
   const st = await limiter().get('beat');
@@ -224,4 +232,39 @@ test('AB-088: wrangler is pinned to one exact version with a lockfile and run fr
   assert.doesNotMatch(setup + toml, /\bnpx\b[^\n]*wrangler(?!\.js)|wrangler@(?!\d+\.\d+\.\d+)/, 'no npx / floating wrangler');
   assert.match(setup, /npm ci --ignore-scripts/);
   assert.match(setup, /node_modules', 'wrangler', 'bin', 'wrangler\.js'/);
+});
+
+test('AB-102: a heartbeat with only the alerts secret (unsigned, wrong key, edited, replayed or routed as /send) is refused', async () => {
+  const { handle } = await load();
+  const other = require('crypto').generateKeyPairSync('ed25519').privateKey;
+  const env = { ...ENV(), BOT_PUBKEY: BOT.pub }, limiter = await realLimiter(), deps = { EmailMessage: FakeMsg, limiter };
+  const fine = { watchOkAt: Date.now(), emails: true, paused: false, version: 'abc' };
+  assert.strictEqual((await handle(req(fine, { url: 'https://w.example/beat' }), env, deps)).status, 401, 'unsigned');
+  assert.strictEqual((await handle(signedReq('beat', fine, { key: other }), env, deps)).status, 401, 'another key');
+  assert.strictEqual((await handle(signedReq('beat', fine, { tamper: t => t.replace('"paused":false', '"paused":true') }), env, deps)).status, 401, 'edited');
+  assert.strictEqual((await handle(signedReq('beat', fine, { sentAt: Date.now() - 10 * 60e3 }), env, deps)).status, 401, 'an old capture');
+  const asSend = signedReq('send', fine); // a signature made for /send does not open /beat
+  assert.strictEqual((await handle(new Request('https://w.example/beat', { method: 'POST', headers: asSend.headers, body: await asSend.text() }), env, deps)).status, 401);
+  assert.strictEqual((await handle(signedReq('beat', fine), { ...env, BOT_PUBKEY: undefined }, deps)).status, 401, 'no BOT_PUBKEY set: refused');
+  assert.strictEqual(await limiter().get('beat'), null, 'nothing stored');
+  assert.strictEqual((await handle(signedReq('beat', fine), env, deps)).status, 200, 'the real bot');
+});
+
+test('AB-101: the bot\'s signed upgrade alerts have their own allowance: a junk flood with the alerts secret can\'t hold them back', async () => {
+  const { handle, LIMITS } = await load();
+  const env = { ...ENV(), BOT_PUBKEY: BOT.pub }, limiter = await realLimiter(), deps = { EmailMessage: FakeMsg, limiter };
+  // whoever has the alerts secret floods kind "upgrade" (unsigned): it fills "urgent" and its one digest
+  for (let i = 0; i <= LIMITS.urgent.perHour; i++) await handle(req({ kind: 'upgrade', urgent: true, title: 'junk ' + i, body: 'x' }), env, deps);
+  assert.strictEqual((await handle(req({ kind: 'upgrade', urgent: true, title: 'junk more' }), env, deps)).status, 429);
+  // the real alert from the bot still goes out, in full (not as a digest)
+  const r = await handle(signedReq('send', { kind: 'upgrade', urgent: true, title: 'ALERT: pool contract CODE CHANGED', body: 'real' }), env, deps);
+  assert.strictEqual(r.status, 200);
+  assert.deepStrictEqual(await r.json(), { ok: true });
+  assert.match(subjectOf(env.sent.at(-1).raw), /ALERT: pool contract CODE CHANGED/);
+  // a signed alert of another kind gets no upgrade allowance; the signature only counts for kind "upgrade"
+  const l = open();
+  await handle(signedReq('send', { kind: 'alert', title: 'n' }), env, { EmailMessage: FakeMsg, limiter: () => l });
+  await handle(signedReq('send', { kind: 'upgrade', title: 'u' }, { key: require('crypto').generateKeyPairSync('ed25519').privateKey }), env, { EmailMessage: FakeMsg, limiter: () => l });
+  await handle(signedReq('send', { kind: 'upgrade', title: 'u' }), env, { EmailMessage: FakeMsg, limiter: () => l });
+  assert.deepStrictEqual(l.taken, ['normal', 'urgent', 'upgrade']);
 });

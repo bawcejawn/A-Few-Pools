@@ -88,6 +88,7 @@
   // the review, and passes the same total as max_pay: if the owner changes the price meanwhile, the chain refuses it.
   async function sponsor() {
     if (!(await A().ensureConnected())) return;
+    await A().upgradeCheck('baskets'); // AB-099: no sponsor payment while a Baskets upgrade is announced
     const b = current();
     const weeks = Number($('bkWeeks').value); if (![1, 2, 4].includes(weeks)) throw new Error('Pick 1, 2 or 4 weeks.');
     await load(true);
