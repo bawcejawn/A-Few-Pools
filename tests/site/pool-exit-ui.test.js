@@ -33,7 +33,7 @@ test('claim: only to the connected wallet, reviewed first', () => {
 test('recorded amounts are escaped and refreshed with the page', () => {
   assert.match(js, /\$\('rClaimBody'\)\.innerHTML = c\.map\(\(\[x, v\]\) => `<tr><td>\$\{esc\(/);
   assert.match(js, /function renderAll\(\) \{[^\n]*renderClaim\(\)/);
-  assert.match(js, /Promise\.allSettled\(\[[^\]]*loadClaimables\(\)\]\)/);
+  assert.match(js, /Promise\.allSettled\(\[[^\]]*loadClaimables\(\)(, loadUpgrades\(\))?\]\)/);
   assert.match(js, /W\.claimFor === W\.address \? Object\.entries/);
   const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
   for (const id of ['rExit', 'rHold', 'rClaimBody', 'rClaimBox']) assert.match(html, new RegExp(`id="${id}"`));

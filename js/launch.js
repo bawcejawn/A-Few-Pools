@@ -322,6 +322,7 @@
     const base = S.base, token = S.token, tok = S.tok, b = d.b;
     const days = pickedDays();
     if (days < d.need.days) throw new Error('Pick the required lock or a longer one.');
+    await A().upgradeCheck('pool'); // AB-099: no new deposit (or lock) while a pool upgrade is announced
     // read again: still the same token check, and the pool still empty
     const r = await readAll(base, token);
     if (!r.res.ok) throw new Error('The token no longer passes the check. Nothing was sent.');
