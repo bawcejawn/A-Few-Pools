@@ -28,6 +28,6 @@ Read by Cursor, Grok and Claude Code. Claude Code also reads `CLAUDE.md`, the fu
 - Everyday check: `npm run check` (`npm run check:quick` while iterating; it skips bot tests)
 - Bot tests, paper only: `cd bot && npm install && npm test`
 - Site tests only: `node --test tests/site/*.test.js`
-- Merge gate, from a clean up-to-date `main`: `node scripts/pr-check.mjs --pr <number>`
+- Merge gate, from a clean up-to-date `main`: `node scripts/pr-check.mjs --pr <number>`. Never add `--allow` yourself: only Carl decides one, in chat, for one pull request.
 
 The site has no build step. Do not deploy. Opening a page locally is a preview only: do not connect a wallet.

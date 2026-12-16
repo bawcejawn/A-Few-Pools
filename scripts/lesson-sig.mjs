@@ -25,13 +25,16 @@ export const GRANDFATHERED = {
     };
 
 const lf = (t) => String(t).replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+// Audit AB-111: EVERY "## Approved rules..." section counts (a second one further down too), up to the next "## "
+// (any heading level or letter case)
+const rulesText = (claude) => claude.split(/^#{1,6}[ \t]*approved rules\b.*$/im).slice(1).map((part) => part.split(/^#{1,6} /m)[0]).join('\n');
 const sha = (t) => createHash('sha256').update(t).digest('hex');
 
 /** The exact text Carl signs for one rule: its LESSONS.md entry and its CLAUDE.md line ('' parts when missing). */
 export function signedText(claude, lessons, id) {
   claude = lf(claude);
   lessons = lf(lessons);
-  const section = (claude.split(/^## Approved rules\b.*$/m)[1] || '').split(/^## /m)[0];
+  const section = rulesText(claude);
   const rest = lessons.split(new RegExp(`^### ${id}\\b`, 'm'))[1];
   const block = rest === undefined ? '' : `### ${id}` + rest.split(/^### /m)[0];
   const line = (section.match(new RegExp(`^- ${id}:.*$`, 'm')) || [''])[0];
@@ -42,8 +45,13 @@ export function signedText(claude, lessons, id) {
 export function unsignedRules(root, { grandfathered = GRANDFATHERED, signersSha = ALLOWED_SIGNERS_SHA256, sshKeygen = 'ssh-keygen' } = {}) {
   const claude = lf(readFileSync(join(root, 'CLAUDE.md'), 'utf8'));
   const lessons = readFileSync(join(root, 'LESSONS.md'), 'utf8');
-  const section = (claude.split(/^## Approved rules\b.*$/m)[1] || '').split(/^## /m)[0];
+  const section = rulesText(claude);
   const ids = [...new Set(section.match(/\bL-\d{3}\b/g) || [])];
+  // a rule needs an id to need a signature: any other text in an Approved rules section is refused outright
+  const idless = section.split('\n').map((l) => l.trim()).filter((l) => l && !/^- L-\d{3}: \S/.test(l))
+    .map((l) => `rule without an L-id: "${l.slice(0, 50)}"`);
+  // an id on two lines: only the first line is what Carl signed, so a second one could say anything
+  for (const id of ids) if ((section.match(new RegExp(`^- ${id}:`, 'gm')) || []).length !== 1) idless.push(`${id} appears on more than one line`);
   const keys = join(root, DIR, 'allowed_signers');
   const keysOk = existsSync(keys) && sha(lf(readFileSync(keys, 'utf8'))) === signersSha;
   const bad = ids.filter((id) => {
@@ -59,5 +67,5 @@ export function unsignedRules(root, { grandfathered = GRANDFATHERED, signersSha 
     const r = spawnSync(sshKeygen, ['-Y', 'verify', '-f', keys, '-I', IDENTITY, '-n', NAMESPACE, '-s', sig], { input: signedBytes });
     return r.status !== 0;
   });
-  return { ids, bad };
+  return { ids, bad: [...bad, ...idless] };
 }

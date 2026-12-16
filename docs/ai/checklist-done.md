@@ -24,5 +24,5 @@
 
 ## Contract task
 - [ ] No `deploy.js`, no wasm upload.
-- [ ] `node scripts/pr-check.mjs --pr <n>` from a clean `main` passed (with `--chain` when contracts changed) and the result names the head commit.
+- [ ] `node scripts/pr-check.mjs --pr <n>` from a clean `main` passed (with `--chain` when contracts changed) and the result names the head commit and main. No `--allow` unless Carl asked for it in chat for this pull request.
 - [ ] Carl has a plain-words note of what changes before he is asked to merge.
