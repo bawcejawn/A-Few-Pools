@@ -22,7 +22,7 @@ const keys = () => {
 const owner = keys(), other = keys();
 const decide = (seq, paused, k = owner) => ({ seq, paused, sig: crypto.sign(null, Buffer.from(pauseMessage(seq, paused)), k.priv).toString('base64') });
 const serve = d => { const urls = []; const f = async (u, o) => { urls.push(String(u)); return d === 404 ? { ok: false, status: 404 } : d instanceof Error ? Promise.reject(d) : typeof d === 'number' ? { ok: false, status: d } : { ok: true, status: 200, json: async () => d }; }; f.urls = urls; return f; };
-const mk = (opts = {}) => { const p = new WorkerPause(URL_P, owner.pub, 0, opts); return p; };
+const mk = (opts = {}) => { const p = new WorkerPause(URL_P, owner.pub, 0, { runningMaxMs: Infinity, ...opts }); return p; };
 
 test('starts paused until a good decision is read; a correctly signed "running" decision runs', async () => {
   const p = mk();
@@ -119,7 +119,7 @@ test('the bot builds its remote pause from config.json: the worker next to "aler
   const bot = new Bot({ ...base, alerts: { url: 'https://afp-alerts.example.workers.dev/send', secret: 's'.repeat(43) }, pause: { publicKey: owner.pub }, github: { repo: 'x/y', token: 't' } },
     { chain: {}, dataDir: dir, notifier: n, stopFile: path.join(dir, 'STOP') });
   assert.ok(bot.remotePause instanceof WorkerPause);
-  bot.remotePause.fetch = serve(decide(1000, false));
+  bot.remotePause.fetch = serve(decide(Date.now(), false));
   assert.strictEqual(await bot.remotePause.check(), false);
   assert.deepStrictEqual(bot.remotePause.fetch.urls, [URL_P]);
   assert.strictEqual(new Bot({ ...base, remotePause: false }, { chain: {}, dataDir: tmp(), notifier: n }).remotePause, null, '"remotePause": false turns it off');

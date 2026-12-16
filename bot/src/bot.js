@@ -284,6 +284,11 @@ class Bot {
       this.logEvery('remote-pause:' + this.remotePause.reason, 600e3, `PAUSED remotely: ${this.remotePause.reason}. ${typeof this.remotePause.resumeHint === 'function' ? this.remotePause.resumeHint() : 'To resume, run remote-pause-off.bat in the bot folder.'}`);
       return true;
     }
+    const until = this.remotePause && typeof this.remotePause.expiresSoon === 'function' ? this.remotePause.expiresSoon() : 0;
+    if (until) { // AB-106: warn a day ahead, so the bot doesn't pause by surprise when the "running" decision runs out
+      this.logEvery('remote-pause-expiring', 6 * 3600e3, `Remote pause: your signed "running" decision runs out at ${new Date(until).toISOString()}; the bot then pauses. Run remote-pause-off.bat in the bot folder to renew it.`);
+      if (this.live && this.notifier) this.notifier.send('alert', 'pause-expiring', Bot.PUBLIC_NOTE_TITLE, Bot.publicNoteBody(), 12 * 3600e3, Bot.PUBLIC_NOTE_OPTS).catch(() => {});
+    }
     return false;
   }
   // every transaction the bot signs goes through here, so a pause stops all of them (checked again at send time)

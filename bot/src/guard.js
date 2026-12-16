@@ -49,6 +49,10 @@ class WorkerPause {
   constructor(url, publicKey, everyMs = 180e3, opts = {}) {
     this.url = url || ''; this.key = pauseKey(publicKey); this.everyMs = everyMs;
     this.staleMs = opts.staleMs ?? 60 * 60e3;
+    // AB-106: a signed "running" decision is good for this long after it was signed (its seq is the signing time);
+    // after that the bot pauses until Carl signs a fresh one (remote-pause-off.bat). "paused" never expires. So whoever
+    // controls what the worker serves can't keep an old "running" decision alive after Carl signed a pause.
+    this.runningMaxMs = opts.runningMaxMs ?? 7 * 24 * 3600e3;
     this.paused = true; this.reason = 'pause state not read yet'; this.checkedAt = 0; this.okAt = 0;
     this.fetch = globalThis.fetch;
     // the newest owner decision ever seen (its seq), kept on disk: an older decision never lifts a pause (AB-077)
@@ -70,6 +74,10 @@ class WorkerPause {
       if (this.stateFile) { try { const tmp = this.stateFile + '.tmp'; fs.writeFileSync(tmp, JSON.stringify({ seq: d.seq })); fs.renameSync(tmp, this.stateFile); } catch (e) {} }
     }
     const paused = d.paused !== false;
+    this.runningUntil = paused ? 0 : d.seq + this.runningMaxMs;
+    if (!paused && Date.now() - d.seq > this.runningMaxMs) {
+      return { paused: true, reason: `your signed "running" decision of ${new Date(d.seq).toISOString()} is older than ${Math.round(this.runningMaxMs / 86400e3)} days (AB-106): staying paused until you sign a fresh one (remote-pause-off.bat)` };
+    }
     return { paused, reason: paused ? `paused by your signed decision of ${new Date(d.seq).toISOString()}` : '' };
   }
   async check() {
@@ -85,6 +93,10 @@ class WorkerPause {
   }
   // what Carl should do about the current pause: nothing when the worker just can't be reached (the bot resumes by
   // itself once a read works again, and remote-pause-off.bat would fail the same way), otherwise sign a new decision
+  // AB-106: when the signed "running" decision runs out within `withinMs`, the time it runs out (else 0)
+  expiresSoon(withinMs = 24 * 3600e3) {
+    return !this.paused && this.runningUntil && this.runningUntil - Date.now() < withinMs ? this.runningUntil : 0;
+  }
   resumeHint() {
     return this.readFailed
       ? 'It resumes by itself when the worker is reachable again; nothing to run.'
