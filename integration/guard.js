@@ -63,14 +63,17 @@ async function main() {
   check('scam pool tUSDT/EVIL opened', true);
   const swapEntry = POOL_ABI.methods.swap.entry_point;
 
-  async function victimRound(victim, useGuard) {
+  // poolAttack: the scam token also calls the pool's swap for the victim from inside the trade (attack 3). Since
+  // AB-095 the pool refuses any swap called from inside another contract, and on Koinos that refusal reverts the
+  // whole transaction: the trade does not happen and nothing moves. Without it the token tries plain thefts only.
+  async function victimRound(victim, useGuard, poolAttack = true) {
     // fund the victim: KOIN for mana, tUSDT to trade
     await send(owner, [
       [tokenC(KOIN, owner).functions.transfer, { from: owner.address, to: victim.address, value: (5000n * E8).toString() }],
       [tokenC(USDT, owner).functions.transfer, { from: owner.address, to: victim.address, value: (50n * E8).toString() }],
     ]);
     await send(evilKey, [[evilC.functions.set_target, { victim: victim.address, thief: thief.address, koin: KOIN, other: USDT, pool: POOL, pool_token: USDT }],
-      [evilC.functions.set_pool_swap_entry, { value: String(swapEntry) }]]);
+      [evilC.functions.set_pool_swap_entry, { value: String(poolAttack ? swapEntry : 0) }]]);
     const before = { koin: await bal(KOIN, victim.address), usdt: await bal(USDT, victim.address), tk: await bal(KOIN, thief.address), tu: await bal(USDT, thief.address) };
     const tried0 = (await evilC.functions.get_attempts()).result || {};
     const amount = 10n * E8;
@@ -102,7 +105,13 @@ async function main() {
   const guard = new Contract({ id: bot.address, abi: GUARD_ABI, provider, signer: bot, bytecode: fs.readFileSync(path.join(__dirname, 'fixtures', 'bot-guard.wasm')) });
   await (await guard.deploy({ abi: JSON.stringify(GUARD_ABI), authorizesCallContract: true, authorizesTransactionApplication: true, authorizesUploadContract: true })).transaction.wait('byBlock', 60000);
   check('guard installed on the bot address', true);
-  const b = await victimRound(bot, true);
+  // AB-095: the pool attack (3) now reverts the whole transaction before anything moves
+  const pa = await victimRound(bot, true, true);
+  check('AB-095: a scam token that calls the pool for the bot makes the whole trade revert', /directly from your wallet/.test(pa.err || ''), { err: (pa.err || '').slice(0, 120) });
+  check('AB-095: after that revert nothing left the bot and the thief got nothing', pa.lostKoin === 0n && pa.usdtSpent === 0n && pa.thiefKoin === 0n && pa.thiefUsdt === 0n,
+    { lostKoin: String(pa.lostKoin), usdtSpent: String(pa.usdtSpent), thiefKoin: String(pa.thiefKoin), thiefUsdt: String(pa.thiefUsdt) });
+  // the Guard itself: the scam token's plain thefts (1, 2) during a trade that goes through
+  const b = await victimRound(bot, true, false);
   check('with the guard, the trade itself still works', !b.err && b.gotEvil > 0n, { err: b.err, gotEvil: Number(b.gotEvil) / 1e8 });
   check('with the guard, the scam token tried to steal', b.tried > 0n, { tried: String(b.tried) });
   check('with the guard, every theft attempt failed', b.stolenOk === 0n, { succeeded: String(b.stolenOk) });
@@ -115,8 +124,9 @@ async function main() {
   // swap, and the scam token tries all three thefts during EVERY swap, while later loops' approvals are still to come
   {
     const chain = makeChain([D.rpc]);
+    // plain thefts only (the pool attack reverts the whole transaction since AB-095: checked above)
     await send(evilKey, [[evilC.functions.set_target, { victim: bot.address, thief: thief.address, koin: KOIN, other: USDT, pool: POOL, pool_token: USDT }],
-      [evilC.functions.set_pool_swap_entry, { value: String(swapEntry) }]]);
+      [evilC.functions.set_pool_swap_entry, { value: '0' }]]);
     await send(owner, [[tokenC(USDT, owner).functions.transfer, { from: owner.address, to: bot.address, value: (30n * E8).toString() }]]);
     const before = { koin: await bal(KOIN, bot.address), usdt: await bal(USDT, bot.address), tk: await bal(KOIN, thief.address), tu: await bal(USDT, thief.address) };
     const tried0 = (await evilC.functions.get_attempts()).result || {};
