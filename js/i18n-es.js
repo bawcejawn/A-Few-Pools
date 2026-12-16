@@ -570,7 +570,7 @@ window.AFP_I18N.es = {
     'Vortex bridge (Ethereum side)': 'Puente Vortex (lado de Ethereum)',
     'Uniswap Universal Router (used by the Ethereum tab)': 'Uniswap Universal Router (lo usa la pestaña de Ethereum)',
     'Uniswap Permit2 (approvals)': 'Uniswap Permit2 (aprobaciones)',
-    'A Few Pools fee address (receives the 0.1% Ethereum swap fee)': 'Dirección de comisiones de A Few Pools (recibe la comisión de 0.1% de los intercambios en Ethereum)',
+    'A Few Pools fee address (receives every A Few Pools fee on Ethereum and the other EVM chains)': 'Dirección de comisiones de A Few Pools (recibe todas las comisiones de A Few Pools en Ethereum y en las demás cadenas EVM)',
     'from before Koinos launched; it is not vKOIN and the bridge does not use it.': 'de antes del lanzamiento de Koinos; no es vKOIN y el puente no lo usa.',
     'a copy made by another bridge (Wormhole); A Few Pools does not support Solana.': 'una copia hecha por otro puente (Wormhole); A Few Pools no admite Solana.',
     'not vETH; the Vortex bridge does not use it (likely from an older bridge).': 'no es vETH; el puente Vortex no lo usa (probablemente de un puente más antiguo).',
