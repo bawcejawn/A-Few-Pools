@@ -22,7 +22,7 @@ const keys = () => {
 const owner = keys(), other = keys();
 const decide = (seq, paused, k = owner) => ({ seq, paused, sig: crypto.sign(null, Buffer.from(pauseMessage(seq, paused)), k.priv).toString('base64') });
 const serve = d => { const urls = []; const f = async (u, o) => { urls.push(String(u)); return d === 404 ? { ok: false, status: 404 } : d instanceof Error ? Promise.reject(d) : typeof d === 'number' ? { ok: false, status: d } : { ok: true, status: 200, json: async () => d }; }; f.urls = urls; return f; };
-const mk = (opts = {}) => { const p = new WorkerPause(URL_P, owner.pub, 0, opts); return p; };
+const mk = (opts = {}) => { const p = new WorkerPause(URL_P, owner.pub, 0, { runningMaxMs: Infinity, ...opts }); return p; };
 
 test('starts paused until a good decision is read; a correctly signed "running" decision runs', async () => {
   const p = mk();
@@ -119,7 +119,7 @@ test('the bot builds its remote pause from config.json: the worker next to "aler
   const bot = new Bot({ ...base, alerts: { url: 'https://afp-alerts.example.workers.dev/send', secret: 's'.repeat(43) }, pause: { publicKey: owner.pub }, github: { repo: 'x/y', token: 't' } },
     { chain: {}, dataDir: dir, notifier: n, stopFile: path.join(dir, 'STOP') });
   assert.ok(bot.remotePause instanceof WorkerPause);
-  bot.remotePause.fetch = serve(decide(1000, false));
+  bot.remotePause.fetch = serve(decide(Date.now(), false));
   assert.strictEqual(await bot.remotePause.check(), false);
   assert.deepStrictEqual(bot.remotePause.fetch.urls, [URL_P]);
   assert.strictEqual(new Bot({ ...base, remotePause: false }, { chain: {}, dataDir: tmp(), notifier: n }).remotePause, null, '"remotePause": false turns it off');
@@ -146,17 +146,50 @@ test('pause and worker agree on the signed message; the worker refuses a bad or 
   const deps = { EmailMessage: class {}, limiter };
   const post = d => W.handle(new Request('https://w.example/pause', { method: 'POST', body: JSON.stringify(d) }), env, deps);
   const get = () => W.handle(new Request('https://w.example/pause'), env, deps);
+  const T = Date.now();
   assert.strictEqual((await get()).status, 404, 'nothing stored yet');
-  assert.strictEqual((await post(decide(1000, false, other))).status, 403, 'wrong key');
-  assert.strictEqual((await post(decide(Date.now() + 3600e3, false))).status, 403, 'far in the future');
-  assert.strictEqual((await post(decide(2000, true))).status, 200);
-  assert.strictEqual((await post(decide(1000, false))).status, 409, 'an older decision is never stored again');
-  assert.strictEqual((await post(decide(2000, true))).status, 409, 'nor the same one');
+  assert.strictEqual((await post(decide(T, false, other))).status, 403, 'wrong key');
+  assert.strictEqual((await post(decide(T + 3600e3, false))).status, 403, 'far in the future');
+  // AB-102: the signing time must be within a minute of the worker clock (either way)
+  assert.strictEqual((await post(decide(T + 2 * 60e3, false))).status, 403, 'two minutes ahead');
+  const late = await post(decide(T - 2 * 60e3, true));
+  assert.strictEqual(late.status, 403, 'two minutes old');
+  assert.match((await late.json()).error, /PC clock/);
+  assert.strictEqual((await post(decide(T - 2000, true))).status, 200);
+  assert.strictEqual((await post(decide(T - 3000, false))).status, 409, 'an older decision is never stored again');
+  assert.strictEqual((await post(decide(T - 2000, true))).status, 409, 'nor the same one');
   const r = await (await get()).json();
-  assert.deepStrictEqual({ seq: r.seq, paused: r.paused }, { seq: 2000, paused: true });
+  assert.deepStrictEqual({ seq: r.seq, paused: r.paused }, { seq: T - 2000, paused: true });
   assert.strictEqual(verifyPause(pauseKey(owner.pub), r), true, 'what the worker serves is exactly what was signed');
   // the limiter refuses a plain put of the pause decision (only the seq-checked route can store it)
   assert.strictEqual((await lim.fetch(new Request('https://limiter/put?k=pause', { method: 'POST', body: '{}' }))).status, 400);
+});
+
+test('AB-102: a signed "paused" always replaces a stored "running" one, even one dated later (pausing wins)', async () => {
+  const W = await import(require('url').pathToFileURL(path.join(__dirname, '..', '..', 'workers', 'alerts', 'worker.mjs')).href);
+  const store = new Map();
+  const lim = new W.AlertLimiter({ storage: { get: async k => store.get(k), put: async (k, v) => { store.set(k, v); } } });
+  const limiter = () => ({
+    get: async k => (await (await lim.fetch(new Request('https://limiter/get?k=' + k))).json()),
+    setPause: async d => ({ ok: (await lim.fetch(new Request('https://limiter/pause', { method: 'POST', body: JSON.stringify(d) }))).ok }),
+  });
+  const env = { PAUSE_PUBKEY: owner.pub }, deps = { EmailMessage: class {}, limiter };
+  const post = d => W.handle(new Request('https://w.example/pause', { method: 'POST', body: JSON.stringify(d) }), env, deps);
+  const T = Date.now();
+  // a stolen pause.key stores "running" dated as far ahead as the worker allows
+  assert.strictEqual((await post(decide(T + 55e3, false))).status, 200);
+  // the owner's remote-pause-on.bat a moment later still lands
+  assert.strictEqual((await post(decide(T, true))).status, 200, 'the owner\'s pause is kept');
+  assert.strictEqual((await limiter().get('pause')).paused, true);
+  // a "running" decision never replaces a pause unless it is newer
+  assert.strictEqual((await post(decide(T - 1000, false))).status, 409);
+  // the "running" decision the worker served before (public) can't be posted again to undo the pause
+  assert.strictEqual((await post(decide(T + 55e3, false))).status, 409, 'replaying the later-dated "running" decision');
+  assert.strictEqual((await limiter().get('pause')).paused, true);
+  assert.strictEqual((await post(decide(T + 56e3, false))).status, 200, 'a newer "running" decision resumes as before');
+  // and the bot, which saw the later-dated "running" first, still takes the owner's pause (it only ever pauses)
+  const p = mk(); p.fetch = serve(decide(T + 55e3, false)); assert.strictEqual(await p.check(), false);
+  p.checkedAt = 0; p.fetch = serve(decide(T, true)); assert.strictEqual(await p.check(), true);
 });
 
 test('remote-pause.js on/off signs with pause.key, refuses a key that does not match config.json', async () => {
@@ -164,7 +197,7 @@ test('remote-pause.js on/off signs with pause.key, refuses a key that does not m
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ alerts: { url: 'https://afp-alerts.example.workers.dev/send' }, pause: { publicKey: owner.pub } }));
   fs.writeFileSync(path.join(dir, 'pause.key'), owner.priv.export({ format: 'pem', type: 'pkcs8' }));
   const posts = [];
-  const f = async (u, o) => { posts.push({ u, b: JSON.parse(o.body) }); return { ok: true, text: async () => '' }; };
+  const f = async (u, o) => { if (o.method === 'GET') return { ok: true, headers: { get: () => null } }; posts.push({ u, b: JSON.parse(o.body) }); return { ok: true, text: async () => '' }; };
   const log = console.log; console.log = () => {};
   try {
     assert.strictEqual(await remote.main(['on'], dir, f), 0);
@@ -176,5 +209,38 @@ test('remote-pause.js on/off signs with pause.key, refuses a key that does not m
     assert.strictEqual(await remote.main(['on'], dir, f), 1);
     assert.strictEqual(posts.length, 2, 'nothing sent with the wrong key');
     assert.strictEqual(await remote.main(['maybe'], dir, f), 2);
+  } finally { console.log = log; }
+});
+
+test('the PAUSED hint: an unreachable worker says it resumes by itself; a signed pause says run remote-pause-off.bat', async () => {
+  const p = mk();
+  p.fetch = serve(new Error('fetch failed'));
+  assert.strictEqual(await p.check(), true);
+  assert.match(p.reason, /can't read the pause decision from the worker/);
+  assert.match(p.resumeHint(), /resumes by itself when the worker is reachable/);
+  assert.doesNotMatch(p.resumeHint(), /remote-pause-off/);
+  p.fetch = serve(decide(5000, true));
+  assert.strictEqual(await p.check(), true);
+  assert.match(p.resumeHint(), /run remote-pause-off\.bat/);
+  p.fetch = serve(decide(6000, false));
+  assert.strictEqual(await p.check(), false, 'resumes by itself once a read works');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'bot.js'), 'utf8');
+  assert.match(src, /PAUSED remotely: \$\{this\.remotePause\.reason\}\. \$\{typeof this\.remotePause\.resumeHint === 'function' \? this\.remotePause\.resumeHint\(\)/);
+});
+
+test('AB-102: remote-pause.js signs with the worker\'s time when this PC\'s clock is off by more than 30 seconds', async () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ alerts: { url: 'https://afp-alerts.example.workers.dev/send' }, pause: { publicKey: owner.pub } }));
+  fs.writeFileSync(path.join(dir, 'pause.key'), owner.priv.export({ format: 'pem', type: 'pkcs8' }));
+  const posts = [], logs = [];
+  const mkF = offset => async (u, o) => { if (o.method === 'GET') return { ok: true, headers: { get: h => (h === 'date' ? new Date(Date.now() + offset).toUTCString() : null) } }; posts.push(JSON.parse(o.body)); return { ok: true, text: async () => '' }; };
+  const log = console.log; console.log = m => logs.push(m);
+  try {
+    assert.strictEqual(await remote.main(['on'], dir, mkF(5 * 60e3)), 0);
+    assert.ok(Math.abs(posts[0].seq - (Date.now() + 5 * 60e3)) < 5000, 'signed with the worker time');
+    assert.strictEqual(verifyPause(pauseKey(owner.pub), posts[0]), true);
+    assert.ok(logs.some(l => /PC clock is -?\d+ seconds off/.test(l)));
+    assert.strictEqual(await remote.main(['off'], dir, mkF(2000)), 0);
+    assert.ok(Math.abs(posts[1].seq - Date.now()) < 5000, 'a small difference: the PC time');
   } finally { console.log = log; }
 });

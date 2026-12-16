@@ -23,7 +23,9 @@ test('with url + secret the email is POSTed to the worker (bearer secret, JSON),
   assert.strictEqual(calls[0].url, URL_OK);
   assert.strictEqual(calls[0].opts.method, 'POST');
   assert.strictEqual(calls[0].opts.headers.authorization, 'Bearer ' + SECRET);
-  assert.deepStrictEqual(JSON.parse(calls[0].opts.body), { kind: 'alert', title: 'Upgrade announced', body: 'body text', key: 'neutral', urgent: false });
+  const { sentAt, ...sent0 } = JSON.parse(calls[0].opts.body);
+  assert.deepStrictEqual(sent0, { kind: 'alert', title: 'Upgrade announced', body: 'body text', key: 'neutral', urgent: false });
+  assert.ok(Math.abs(sentAt - Date.now()) < 60e3, 'sentAt: the time it was sent (the worker refuses old replays)');
   await n.send('alert', 'upgrade:pool:announce:1', 'Pool upgrade announced', 'b', 0);
   assert.strictEqual(JSON.parse(calls[1].opts.body).urgent, true, 'upgrade alerts use the urgent allowance');
   assert.ok(calls[0].opts.signal, 'a timeout, so a stuck request never holds the bot');
@@ -39,7 +41,8 @@ test('the heartbeat goes to the worker\'s /beat (never /send, so never an email)
   assert.strictEqual(calls[0].url, 'https://afp-alerts.example.workers.dev/beat');
   assert.strictEqual(calls[0].opts.headers.authorization, 'Bearer ' + SECRET);
   assert.ok(calls[0].opts.signal);
-  assert.deepStrictEqual(JSON.parse(calls[0].opts.body), { at: status.at, watchOkAt: '2026-12-12T09:55:00.000Z', failing: ['Baskets'], emails: true, paused: false, version: 'abc1234def' });
+  const { sentAt: _s, ...beat0 } = JSON.parse(calls[0].opts.body);
+  assert.deepStrictEqual(beat0, { at: status.at, watchOkAt: '2026-12-12T09:55:00.000Z', failing: ['Baskets'], emails: true, paused: false, version: 'abc1234def' });
   // no route: nothing leaves the PC
   const none = new Notifier({}, () => {}, tmp()); let c2 = 0; none.fetch = async () => { c2++; return { ok: true }; };
   assert.strictEqual(await none.send('heartbeat', 'hb', 'heartbeat', '{}', 0, { quiet: true }), false);
@@ -88,4 +91,29 @@ test('a live bot with the worker route set passes the email check at start (it f
   const r = spawnSync(process.execPath, [path.join(__dirname, '..', 'src', 'index.js'), '--config', cfgFile], { env, encoding: 'utf8', timeout: 8000 });
   assert.ok(!/No email route/.test(r.stderr + r.stdout), r.stderr + r.stdout);
   assert.match(r.stderr, /Live mode needs the bot key/, 'it got past the email check');
+});
+
+test('AB-101/102: with alert.key in the bot folder, heartbeats and alerts carry the bot\'s signature of the exact body', async () => {
+  const crypto = require('crypto');
+  const dir = tmp(), keyFile = path.join(dir, 'alert.key');
+  const { privateKey, publicKey } = crypto.generateKeyPairSync('ed25519');
+  const logs = [];
+  const n = new Notifier({ alerts: { url: URL_OK, secret: SECRET } }, m => logs.push(m), tmp(), { keyFile });
+  const calls = []; n.fetch = async (url, opts) => { calls.push({ url, opts }); return { ok: true }; };
+  // no key yet: sent unsigned, and the log says what to do (once a day)
+  await n.send('alert', 'upgrade:x', 'Pool CODE CHANGED', 'b');
+  await n.send('heartbeat', 'hb', 'heartbeat', '{}', 0, { quiet: true });
+  assert.ok(!calls[0].opts.headers['x-afp-sig'] && !calls[1].opts.headers['x-afp-sig']);
+  assert.strictEqual(logs.filter(l => /alert\.key is missing.*setup-alerts\.mjs/.test(l)).length, 1);
+  // the key appears (setup-alerts.mjs made it): used from the next send on, no restart
+  fs.writeFileSync(keyFile, privateKey.export({ format: 'pem', type: 'pkcs8' }));
+  await n.send('alert', 'upgrade:y', 'Pool CODE CHANGED', 'b');
+  await n.send('heartbeat', 'hb', 'heartbeat', '{}', 0, { quiet: true });
+  for (const [c, route] of [[calls[2], 'send'], [calls[3], 'beat']]) {
+    const sig = Buffer.from(c.opts.headers['x-afp-sig'], 'base64');
+    assert.strictEqual(crypto.verify(null, Buffer.from(`afp-bot:${route}:${c.opts.body}`), publicKey, sig), true, route);
+    assert.strictEqual(crypto.verify(null, Buffer.from(`afp-bot:${route === 'send' ? 'beat' : 'send'}:${c.opts.body}`), publicKey, sig), false, 'bound to its route');
+    assert.ok(Number.isSafeInteger(JSON.parse(c.opts.body).sentAt));
+  }
+  assert.ok(!JSON.stringify(calls).includes('PRIVATE KEY'), 'the key itself never leaves the PC');
 });

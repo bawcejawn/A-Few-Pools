@@ -132,7 +132,7 @@ class Bot {
     // Peg protector switch (Carl 2026-12-11): ON only while data/PEG-PROTECTOR-ON exists (peg-protector-on.bat makes it,
     // peg-protector-off.bat removes it; read at every check, so no restart). Kept in data/, which updates never touch.
     this.pegProtectorFile = opts.pegProtectorFile || path.join(this.dataDir, 'PEG-PROTECTOR-ON');
-    this.remotePause = opts.remotePause || (cfg.remotePause === false ? null : new WorkerPause(pauseUrlFrom((cfg.alerts || {}).url), (cfg.pause || {}).publicKey, 180e3, { stateFile: path.join(this.dataDir, 'remote-pause-seen.json') }));
+    this.remotePause = opts.remotePause || (cfg.remotePause === false ? null : new WorkerPause(pauseUrlFrom((cfg.alerts || {}).url), (cfg.pause || {}).publicKey, 180e3, { stateFile: path.join(this.dataDir, 'remote-pause-seen.json'), runningMaxMs: Bot.runningDays(cfg) * 24 * 3600e3 }));
     this.stats = { buys: 0, koinSpent: 0n, vhpGot: 0n, loops: 0, loopProfit: 0n, skipped: 0, skipWhy: {}, errors: 0, startedAt: nowIso() };
     if (!this.live) this.loadPaperState();
   }
@@ -277,12 +277,22 @@ class Bot {
     return !!(this.cfg.loops.includeUnlisted && (!this.live || this.guardOn));
   }
 
+  // AB-106: how many days a signed "running" decision lasts: config.json "pause": { "runningDays" }, 1 to 30, default 7
+  static runningDays(cfg) {
+    const d = Number(((cfg || {}).pause || {}).runningDays);
+    return Number.isFinite(d) && d > 0 ? Math.max(1, Math.min(30, d)) : 7;
+  }
   // ONE pause check for everything the bot signs: the STOP file, "paused": true in config, or the remote pause.
   async isPaused() {
     if (this.stopped()) return true;
     if (this.remotePause && await this.remotePause.check()) {
-      this.logEvery('remote-pause:' + this.remotePause.reason, 600e3, `PAUSED remotely: ${this.remotePause.reason}. To resume, run remote-pause-off.bat in the bot folder.`);
+      this.logEvery('remote-pause:' + this.remotePause.reason, 600e3, `PAUSED remotely: ${this.remotePause.reason}. ${typeof this.remotePause.resumeHint === 'function' ? this.remotePause.resumeHint() : 'To resume, run remote-pause-off.bat in the bot folder.'}`);
       return true;
+    }
+    const until = this.remotePause && typeof this.remotePause.expiresSoon === 'function' ? this.remotePause.expiresSoon() : 0;
+    if (until) { // AB-106: warn a day ahead, so the bot doesn't pause by surprise when the "running" decision runs out
+      this.logEvery('remote-pause-expiring', 6 * 3600e3, `Remote pause: your signed "running" decision runs out at ${new Date(until).toISOString()}; the bot then pauses. Run remote-pause-off.bat in the bot folder to renew it.`);
+      if (this.live && this.notifier) this.notifier.send('alert', 'pause-expiring', Bot.PUBLIC_NOTE_TITLE, Bot.publicNoteBody(), 12 * 3600e3, Bot.PUBLIC_NOTE_OPTS).catch(() => {});
     }
     return false;
   }
@@ -1165,12 +1175,13 @@ class Bot {
     const book = this.gapBook(), c = this.cfg.loops;
     const closed = book.update(h.height, seen);
     const logMin = Number(c.gapLogKoin ?? 1), alertMin = Number(c.gapAlertKoin ?? 10);
-    const lost = closed.filter(g => g.lost && g.value >= logMin).sort((a, b) => b.value - a.value);
+    // one per other bot's transaction (its biggest gap): one trade closes many overlapping loops, one chance in all
+    const lost = closed.filter(g => g.lost && g.txBest && g.value >= logMin).sort((a, b) => b.value - a.value);
     if (lost.length) {
       const total = lost.reduce((t, g) => t + g.value, 0), top = lost[0];
       const who = p => (book.watch.has(p) ? `the other loop bot (${p.slice(0, 6)}…)` : p.slice(0, 6) + '…');
       const by = [...new Set(lost.map(g => g.closer.payer))].map(who).join(', ');
-      this.log(`GAP LOST: ${lost.length} loop${lost.length > 1 ? 's' : ''} worth +${amt(total)} KOIN in all taken by ${by}; biggest ${top.path.map(symOf).join('>')} +${amt(top.value)} KOIN, ${top.blocks} block${top.blocks === 1 ? '' : 's'} after it opened. Why not ours: ${GapBook.whyLost(top)}`);
+      this.log(`GAP LOST: ${lost.length} trade${lost.length > 1 ? 's' : ''} by ${by} took gaps worth about +${amt(total)} KOIN; biggest ${top.path.map(symOf).join('>')} +${amt(top.value)} KOIN, ${top.blocks} block${top.blocks === 1 ? '' : 's'} after it opened. Why not ours: ${GapBook.whyLost(top)}`);
       for (const g of lost) this.record({ kind: 'gap-lost', path: g.path, value: +g.value.toFixed(8), by: g.closer.payer, tx: g.closer.tx, blocks: g.blocks, why: g.sent || g.why || 'not-sent' });
       // the email says only that there is a note (levels and paths stay in the window: audit AB-081)
       if (this.live && top.value >= alertMin) this.notifier.send('alert', 'gap-lost', Bot.PUBLIC_NOTE_TITLE, Bot.publicNoteBody(), 2 * 3600e3, Bot.PUBLIC_NOTE_OPTS).catch(() => {});
@@ -1188,7 +1199,9 @@ class Bot {
   gapLine() {
     const s = this._gapBook && this._gapBook.stats;
     if (!s || !(s.ours + s.lost)) return '';
-    return ` | gaps since start: ours ${s.ours} (+${amt(s.oursKoin)} KOIN), lost to others ${s.lost} (+${amt(s.lostKoin)} KOIN)`;
+    // ours = loops the bot landed (their real profit is in the summary); lost = other bots' trades that took a gap
+    // we saw, each valued at the biggest loop it closed (an estimate: the KOIN value we priced it at)
+    return ` | since start: our loops ${s.ours}, gaps other bots took ${s.lost} (about +${amt(s.lostKoin)} KOIN)`;
   }
 
   // A loop the bot can only take part of (or none of) for lack of KOIN or mana: log it, and email when topping
@@ -1403,8 +1416,14 @@ class Bot {
         }
       }
       let tx;
+      // AB-098: the bot's KOIN balance as the transaction goes out, read alongside the send (no added wait), so the
+      // KOIN profit booked can never be more than the balance really rose
+      const koinLoops = group.filter(g => g.l.start === 'koin');
+      const koinBefore = koinLoops.length ? Promise.resolve().then(() => this.chain.balance('koin', this.address)).catch(() => null) : null;
       // several loops: each keeps its own mana ceiling (LOOP_TX_MANA_KOIN), so the ceiling is that many times one loop's
-      // a send that timed out but lands later is booked then (settlePending), with the same rows as below
+      // a send that timed out but lands later is booked then (settlePending), with the same rows as below. AB-098: the
+      // late path books from the block receipt (reverted = never booked); the balance cap below needs the balance at
+      // send time, which a late landing no longer has, so it books the planned profit of a receipt that went through
       const onLate = async late => { Bot.markSent(group, late); this.markGaps(group, 'landed'); this.pinClean(group.flatMap(g => g.pathIds)); for (const g of group) await this.loopBook(g, round); };
       try { tx = await (group.length > 1 ? this.sign(ops, fromK(LOOP_TX_MANA_KOIN) * BigInt(group.length), onLate) : this.sign(ops, undefined, onLate)); }
       catch (e) {
@@ -1422,6 +1441,17 @@ class Bot {
         // our pool contract was paused a moment ago: leave our pools out from now on, park nothing
         if (POOL_PAUSED.test(msg) && group.some(g => g.info.venues.includes('own'))) { this.noteOwnPaused(true); return; }
         const mins = c.failCooldownMin ?? 30;
+        // AB-098: it went into a block and reverted there (another trade got there first): the mana is spent, nothing
+        // traded, nothing booked. Not a group refusal (no longer group pause); a single loop is parked so a contested
+        // loop doesn't keep burning mana; a group waits for the next block
+        if (e && e.revertedInBlock) {
+          this.record({ kind: 'loop-reverted-in-block', n: group.length, tx: e.txId, error: msg.slice(0, 300), round });
+          if (group.length === 1) {
+            (this.badLoops = this.badLoops || new Map()).set(Bot.loopKey(group[0].l), Date.now() + mins * 60e3);
+            this.log(`LOOP reverted in its block (mana used, nothing traded), parked ${mins} min: ${group[0].pathIds.map(symOf).join('>')}`);
+          } else this.log(`LOOP group of ${group.length} reverted in its block (mana used, nothing traded); trying again next block`);
+          return;
+        }
         // several loops refused together: no single loop is to blame yet, so none is parked. Sending several at
         // once stops for a while and the best loop is sent again on its own right away (the old way)
         this.markGaps(group, 'refused');
@@ -1450,7 +1480,16 @@ class Bot {
         return;
       }
       if (group.length > 1) this.batchRefusals = 0;
+      // AB-098: sent, but not seen in a block yet: nothing is booked now. The late check (settlePending) books it from
+      // its block receipt once it is there (onLate), or drops it when it reverted or never landed.
+      if (this.live && tx && tx.included === false && tx.id) {
+        (this.unsettled = this.unsettled || new Map()).set(tx.id, { at: Date.now(), onLate });
+        this.record({ kind: 'send-unknown', tx: tx.id });
+        this.log(`loop transaction ${tx.id} is not in a block yet: booked only once its block receipt shows it went through`);
+        return;
+      }
       Bot.markSent(group, tx);
+      if (koinBefore) await this.loopReconcile(koinLoops, await koinBefore);
       if (tx && tx.included !== false) this.markGaps(group, 'landed');
       // a landed transaction counts once for each token in it (trial sizes end after loops.trialLoops of them)
       if (tx && tx.included !== false) this.pinClean(group.flatMap(g => g.pathIds));
@@ -1476,7 +1515,7 @@ class Bot {
   }
 
   // book one loop that went through (live) or move the shadow pools (paper): stats, log line, record
-  async loopBook({ l, hops, reals, plan, pathIds, info }, round) {
+  async loopBook({ l, hops, reals, plan, pathIds, info, realProfit }, round) {
     if (!this.live) {
       // move each pool in the shadow book
       const st = new Map();
@@ -1493,9 +1532,11 @@ class Bot {
       else { this.paper.tokens[l.start] = (this.paper.tokens[l.start] || 0n) - plan.amountIn; this.paper.tokens[l.end] = (this.paper.tokens[l.end] || 0n) + plan.amountOut; }
     }
     this.stats.loops++;
-    if (l.start === 'koin') this.stats.loopProfit += plan.profit;
+    // AB-098: a KOIN loop books what its block really paid (loopReconcile), never more than planned
+    const profit = l.start === 'koin' && typeof realProfit === 'bigint' && realProfit < plan.profit ? realProfit : plan.profit;
+    if (l.start === 'koin') this.stats.loopProfit += profit;
     else { this.stats.loopProfitOther = this.stats.loopProfitOther || {}; this.stats.loopProfitOther[l.start] = toK(plan.profit) + (this.stats.loopProfitOther[l.start] || 0); }
-    if (l.start === 'koin') this.addEarned(plan.profit, 'loop');
+    if (l.start === 'koin') this.addEarned(profit, 'loop');
     // say what the numbers are in: KOIN, or the start token with its rough KOIN value
     let unit = 'KOIN';
     if (l.start !== 'koin') {
@@ -1507,6 +1548,21 @@ class Bot {
     }
     this.log(`LOOP ${pathIds.map(symOf).join('>')} [${info.venues.join('+')}]: ${amt(info.amountIn)} -> ${amt(info.amountOut)} (+${amt(info.profit)} ${unit})`, info.tx ? { tx: info.tx } : undefined);
     this.record({ kind: 'loop', ...info, round });
+  }
+
+  // AB-098: after a loop transaction landed, compare the KOIN it was meant to earn with how much the bot's KOIN balance
+  // really rose. Less (or an unreadable balance): each KOIN loop of the transaction books its share of the real rise
+  // (realProfit on the loop, 0 when unknown; info.bookedProfit in the record), and the difference is logged and recorded. Never books more than planned.
+  async loopReconcile(koinLoops, before) {
+    const planned = koinLoops.reduce((a, g) => a + g.plan.profit, 0n);
+    if (planned <= 0n) return;
+    let after = null; try { after = await this.chain.balance('koin', this.address); } catch (e) {}
+    const rose = typeof before === 'bigint' && typeof after === 'bigint' ? after - before : null;
+    if (rose != null && rose >= planned) return;
+    const real = rose == null || rose < 0n ? 0n : rose;
+    for (const g of koinLoops) { g.realProfit = g.plan.profit * real / planned; g.info.bookedProfit = toK(g.realProfit); }
+    this.log(`loop profit check: planned +${amt(toK(planned))} KOIN, the balance ${rose == null ? 'could not be read (booked 0)' : 'rose ' + amt(toK(rose < 0n ? 0n : rose)) + ' KOIN'}: booked only that`);
+    this.record({ kind: 'loop-reconciled', planned: toK(planned), rose: rose == null ? null : toK(rose), booked: toK(real) });
   }
 
   // Split a loop into one swap per venue run: consecutive KoinDX hops go through the router in one call,
@@ -1983,9 +2039,13 @@ class Bot {
       // pool v5 safety switches (Carl 2026-12-15): every change emails, so a stolen owner or guardian key shows at once.
       // Alerts only: the bot never pauses or resumes anything itself.
       else if (e.name === 'pool.guardian_event') alerts.push({ key, title: `ALERT: ${n} guardian changed`, body: `Transaction ${e.tx} set the pause-only guardian of ${n} contract \`${contract}\` to ${a.value ? '`' + a.value + '`' : 'none (removed)'}.\n\n**If you did not do this, change it back in the Owner panel (${panel}) now.**` });
-      else if (e.name === 'pool.limits_event') alerts.push({ key, title: `${n} safety limits changed`, body: `Transaction ${e.tx} set the safety limits of ${n} contract \`${contract}\`: outflow ${Number(a.outflow_bps || 0) ? Number(a.outflow_bps) / 100 + '%' : 'off'}, price move ${Number(a.price_bps || 0) ? Number(a.price_bps) / 100 + '%' : 'off'}, window ${Number(a.window_s || 0) ? Number(a.window_s) / 60 + ' min' : '60 min'}.\n\nIf you did not do this, check the Owner panel (${panel}).` });
-      else if (e.name === 'pool.paused_event') alerts.push({ key, title: a.paused ? `${n} contract PAUSED` : `${n} contract resumed`, body: `Transaction ${e.tx} ${a.paused ? 'paused swaps and deposits in every pool' : 'resumed swaps and deposits'} of ${n} contract \`${contract}\`. Withdrawals always work.\n\nIf you did not do this, check the Owner panel (${panel}).` });
-      else if (e.name === 'pool.token_paused_event') alerts.push({ key, title: a.value ? `${n}: a token was PAUSED` : `${n}: a token was resumed`, body: `Transaction ${e.tx} ${a.value ? 'paused' : 'resumed'} token \`${a.token || '?'}\` in ${n} contract \`${contract}\` (by \`${a.by || '?'}\`). Withdrawals always work.\n\nIf you did not do this, check the Owner panel (${panel}).` });
+      else if (e.name === 'pool.limits_event') alerts.push({ key, low: true, title: `${n} safety limits changed`, body: `Transaction ${e.tx} set the safety limits of ${n} contract \`${contract}\`: outflow ${Number(a.outflow_bps || 0) ? Number(a.outflow_bps) / 100 + '%' : 'off'}, price move ${Number(a.price_bps || 0) ? Number(a.price_bps) / 100 + '%' : 'off'}, window ${Number(a.window_s || 0) ? Number(a.window_s) / 60 + ' min' : '60 min'}.\n\nIf you did not do this, check the Owner panel (${panel}).` });
+      // AB-101: a pause or resume that changes nothing (the same state again) is no email: a flood of no-op pauses
+      // must not crowd out a later code-change alert. The last state seen is kept per contract (and per token).
+      else if (e.name === 'pool.paused_event' && s.paused === !!a.paused) continue;
+      else if (e.name === 'pool.token_paused_event' && (s.tokenPaused || {})[a.token || '?'] === !!a.value) continue;
+      else if (e.name === 'pool.paused_event' && (s.paused = !!a.paused, true)) alerts.push({ key, low: true, title: a.paused ? `${n} contract PAUSED` : `${n} contract resumed`, body: `Transaction ${e.tx} ${a.paused ? 'paused swaps and deposits in every pool' : 'resumed swaps and deposits'} of ${n} contract \`${contract}\`. Withdrawals always work.\n\nIf you did not do this, check the Owner panel (${panel}).` });
+      else if (e.name === 'pool.token_paused_event' && ((s.tokenPaused = { ...(s.tokenPaused || {}), [a.token || '?']: !!a.value }), true)) alerts.push({ key, low: true, title: a.value ? `${n}: a token was PAUSED` : `${n}: a token was resumed`, body: `Transaction ${e.tx} ${a.value ? 'paused' : 'resumed'} token \`${a.token || '?'}\` in ${n} contract \`${contract}\` (by \`${a.by || '?'}\`). Withdrawals always work.\n\nIf you did not do this, check the Owner panel (${panel}).` });
       // Baskets: an upgrade event with announced_at 0 closes the window (cancel, an upload used it up, or a handover)
       else if (a.cancelled || (/^(baskets|votes)\.upgrade_event$/.test(e.name) && !Number(a.announced_at || 0))) {
         // the same cancel seen in get_upgrade this check already has its email (one cancel = one email). The
@@ -2003,6 +2063,10 @@ class Bot {
       this.log(`UPGRADE WATCH: ${al.title}`);
       this.record({ kind: 'upgrade-watch', title: al.title, contract });
     }
+    // AB-101: pause, resume and limits notes (low: true) go out after every other waiting alert, so they never hold
+    // back a code change, upload, announcement or owner alert (stable order otherwise)
+    const rank = al => (al.low ? 1 : 0);
+    s.pending = s.pending.map((al, i) => [al, i]).sort((x, y) => rank(x[0]) - rank(y[0]) || x[1] - y[1]).map(x => x[0]);
     const ownerSeq = owner && owner !== contract ? (ho.next ?? (s.owner === owner ? s.ownerSeq : null) ?? null) : null;
     Object.assign(s, { started: true, announcedAt: st.announcedAt, hash: st.hash || s.hash || '', flags: st.flags || s.flags || '', seq: h.next ?? s.seq ?? null, owner, ownerSeq, checkedAt: Date.now() });
     const save = () => { if (run != null && this.upgradeBusyAt !== run) throw new Error('check ran past its deadline; a newer check owns the state'); fs.writeFileSync(this.upgradeFile(t), JSON.stringify(s)); }; // a failed save is an error (never a silent resend loop)
