@@ -17,17 +17,24 @@
 //    wallet can never block a claim (on Koinos a refused transfer reverts the whole transaction, and a failed claim
 //    after the other side has seen the secret would cost the receiver their half). A claim to the fee wallet itself
 //    pays no fee.
-//  - The fee wallet, fee and caps are set ONCE by initialize, signed by the contract key (on upload day, in the upload
-//    transaction; the key is then put away for good), and can never change. authorize() refuses every upload and every transaction signed with the contract key: the
-//    code can never change and only this contract's own code moves the tokens it holds.
-//  - Tokens that keep a fee on transfers are refused at lock, so every lock is fully backed.
+//  - The fee wallet, fee, caps and the list of tokens lock accepts (AB-181) are set ONCE by initialize, signed by the
+//    contract key, and can never change. initialize must ride in the very transaction that uploads this code (AB-185)
+//    and refuses unless the contract's storage is empty (AB-180: no lock, fee or record can be planted at this address
+//    by earlier code). authorize() refuses every upload (the code can never change) and every transaction this
+//    contract would pay for; only this contract's own code moves the tokens it holds. (A transaction someone else pays
+//    for may still carry the key's signature: after initialize nothing here listens to it.)
+//  - Only the listed tokens can be locked (KOIN and the main stablecoins on upload day), so no unknown token code runs
+//    in a claim or refund, and a token that later refuses transfers can't strand locks of a token nobody vetted
+//    (AB-184). Tokens that keep a fee on transfers are refused at lock, so every lock is fully backed.
+//  - The contract keeps a per-token total of what it owes (open locks + kept fees): payouts can only lower it by
+//    what they pay, and a new lock is refused unless the contract then holds at least that much (AB-180).
 //  - A sender locks with a hashlock only once (AB-149): one secret can never open two locks of the same sender.
 //  - Every call that changes something must come straight from the signer's transaction, never from another contract.
 //
 // The lock logic is Koinos Tools koinos-tools-htlc/3 (audited 2026-12-08 to 12-10: AB-101, AB-113, AB-115, AB-136,
 // AB-149), built on the ideas of Koinos Atomic Swaps by fbslo (github.com/fbslo/koinos-atomic-swaps, MIT).
 
-import { System, Storage, Protobuf, Arrays, Crypto, authority, value } from "@koinos/sdk-as";
+import { System, Storage, Protobuf, Arrays, Crypto, authority, value, protocol } from "@koinos/sdk-as";
 import { swaplock } from "./proto/swaplock";
 
 export const TEMPLATE = "afp-htlc/1";
@@ -41,6 +48,8 @@ const DAY_MS: u64 = 24 * 3600 * 1000;
 const MIN_MS: u64 = 3600 * 1000; // at least this far ahead, so the other side has time to check and lock
 const MAX_FEE_BPS: u32 = 15;
 const MAX_CAPS: i32 = 10;
+const MAX_TOKENS: i32 = 10;
+const BIG_BUFFER: u32 = 2 * 1024 * 1024; // reading the upload transaction (it carries the code)
 
 const BALANCE_OF: u32 = 0x5c721497;
 const TRANSFER: u32 = 0x27f576ca;
@@ -51,6 +60,7 @@ const BUSY_SPACE_ID = 2;     // the transaction changing a lock (no reentry; see
 const USED_SPACE_ID = 3;     // sender (25 bytes) + hashlock (32 bytes) -> the lock id that used it (AB-149)
 const SETTINGS_SPACE_ID = 4; // the fee settings (set once)
 const FEES_SPACE_ID = 5;     // token (25 bytes) -> fees kept from claims, not yet sent to the fee wallet
+const OWED_SPACE_ID = 6;     // token (25 bytes) -> open locks + kept fees in that token (AB-180)
 
 function fail(msg: string): void {
   System.revert(msg);
@@ -103,6 +113,9 @@ export class SwapLock {
   fees: Storage.Map<Uint8Array, swaplock.uint64> = new Storage.Map(
     this.contractId, FEES_SPACE_ID, swaplock.uint64.decode, swaplock.uint64.encode, () => new swaplock.uint64()
   );
+  owed: Storage.Map<Uint8Array, swaplock.uint64> = new Storage.Map(
+    this.contractId, OWED_SPACE_ID, swaplock.uint64.decode, swaplock.uint64.encode, () => new swaplock.uint64()
+  );
 
   // ---------- helpers ----------
 
@@ -133,7 +146,65 @@ export class SwapLock {
   _settings(): swaplock.fee_settings {
     const s = this.settings.get();
     if (!s) fail("not initialized");
+    // AB-180: settings are only ever written by initialize, which checks them; re-check anyway
+    if (s!.fee_bps > MAX_FEE_BPS || s!.tokens.length == 0) fail("the lock's settings are not valid");
     return s!;
+  }
+
+  _allowed(token: Uint8Array): bool {
+    const t = this._settings().tokens;
+    for (let i = 0; i < t.length; i++) if (Arrays.equal(t[i], token)) return true;
+    return false;
+  }
+
+  // AB-180: what the contract owes in a token (open locks + kept fees) goes up at lock and down at every payout
+  _owedUp(token: Uint8Array, amount: u64): void {
+    const o = this.owed.get(token)!;
+    if (o.value > u64.MAX_VALUE - amount) fail("too much locked in this token");
+    o.value += amount;
+    this.owed.put(token, o);
+  }
+
+  _owedDown(token: Uint8Array, amount: u64): void {
+    const o = this.owed.get(token)!;
+    if (o.value < amount) fail("the lock's records don't match what it owes: nothing can be paid out");
+    o.value -= amount;
+    if (o.value == 0) this.owed.remove(token); else this.owed.put(token, o);
+  }
+
+  // after every lock the contract must still hold at least what it owes in that token. (Not after payouts: _payOut
+  // already demands the balance drop by exactly the amount paid, so a payout can't create a shortfall; and if a listed
+  // token ever loses balance some other way, freezing every claim and refund of that token in a sealed contract would
+  // hurt users more. New locks of a short token are refused instead.)
+  _checkBacked(token: Uint8Array): void {
+    if (this._balance(token) < this.owed.get(token)!.value) fail("the lock would hold less than it owes in this token: refused");
+  }
+
+  // The one upload of this contract's own code in the current transaction, or null (none, or more than one). Reads
+  // the whole transaction (its upload carries the code, so the system buffer must be big).
+  _ownUpload(): protocol.upload_contract_operation | null {
+    System.setSystemBufferSize(BIG_BUFFER);
+    const ops = System.getTransaction().operations;
+    let found: protocol.upload_contract_operation | null = null;
+    for (let i = 0; i < ops.length; i++) {
+      const up = ops[i].upload_contract;
+      if (up && Arrays.equal(up.contract_id, this.contractId)) {
+        if (found) return null;
+        found = up;
+      }
+    }
+    return found;
+  }
+
+  // AB-180: nothing at all stored yet (records written at this address by earlier code would otherwise be honoured)
+  _storageEmpty(): bool {
+    const none = new Uint8Array(0);
+    if (this.count.get()!.value != 0) return false;
+    if (this.locks.getNext(none) != null) return false;
+    if (this.used.getNext(none) != null) return false;
+    if (this.fees.getNext(none) != null) return false;
+    if (this.owed.getNext(none) != null) return false;
+    return true;
   }
 
   // true if the transaction carries a signature by this contract's own key (reads only the id and the signatures)
@@ -232,13 +303,18 @@ export class SwapLock {
   // ---------- setup ----------
 
   /**
-   * Once, in the upload transaction, signed by the contract key: the fee wallet, fee and caps, for good.
+   * Once, inside the transaction that uploads this lock (all three flags on), signed by the contract key, only while
+   * nothing is stored yet: the fee wallet, fee, caps and the tokens that can be locked, for good.
    * @external
    */
   initialize(args: swaplock.fee_settings): swaplock.empty_object {
     this._requireDirect();
     if (this.settings.get()) fail("already initialized: this can be done only once");
     if (!this._signedByContractKey()) fail("initialize must be signed with the lock contract's own key (in its upload transaction)");
+    const up = this._ownUpload();
+    if (!up) fail("initialize must be in the same transaction as the lock's upload");
+    if (!up!.authorizes_call_contract || !up!.authorizes_transaction_application || !up!.authorizes_upload_contract) fail("the lock must be uploaded with all three authorize flags on");
+    if (!this._storageEmpty()) fail("the lock's storage is not empty: refused (records from earlier code)");
     if (args.fee_bps > MAX_FEE_BPS) fail("the fee can be at most 15 bps (0.15%)");
     if (args.fee_to && args.fee_to!.length > 0) {
       if (!isAddress(args.fee_to)) fail("the fee wallet must be a Koinos address");
@@ -250,6 +326,12 @@ export class SwapLock {
       if (!isAddress(c.token) || Arrays.equal(c.token!, this.contractId)) fail("a fee cap must name a token");
       if (c.cap == 0) fail("a fee cap must be more than 0 (leave the token out for no cap)");
       for (let j = 0; j < i; j++) if (Arrays.equal(args.caps[j].token!, c.token!)) fail("a token can have only one fee cap");
+    }
+    if (args.tokens.length == 0 || args.tokens.length > MAX_TOKENS) fail("list 1 to 10 tokens that can be locked");
+    for (let i = 0; i < args.tokens.length; i++) {
+      const t = args.tokens[i];
+      if (!isAddress(t) || Arrays.equal(t, this.contractId)) fail("a listed token must be a token contract address");
+      for (let j = 0; j < i; j++) if (Arrays.equal(args.tokens[j], t)) fail("a token is listed twice");
     }
     this.settings.put(args);
     return new swaplock.empty_object();
@@ -298,6 +380,16 @@ export class SwapLock {
     return new swaplock.uint64(this.fees.get(args.token!)!.value);
   }
 
+  /**
+   * What the contract owes in one token: open locks plus kept fees (it always holds at least this much).
+   * @external
+   * @readonly
+   */
+  get_owed(args: swaplock.fee_token_args): swaplock.uint64 {
+    if (!isAddress(args.token)) fail("name a token");
+    return new swaplock.uint64(this.owed.get(args.token!)!.value);
+  }
+
   // ---------- actions ----------
 
   /**
@@ -313,6 +405,7 @@ export class SwapLock {
     if (Arrays.equal(sender, receiver)) fail("the receiver must be someone else");
     if (Arrays.equal(sender, this.contractId) || Arrays.equal(receiver, this.contractId)) fail("the lock contract itself can't be a side");
     if (!isAddress(args.token) || Arrays.equal(args.token!, this.contractId)) fail("token must be a token contract address");
+    if (!this._allowed(args.token!)) fail("this token can't be locked here (only the listed tokens: see get_info)");
     if (args.amount == 0) fail("the amount must be more than 0");
     if (!args.hashlock || args.hashlock!.length != 32) fail("hashlock must be 32 bytes (a SHA-256)");
     const now = this._now();
@@ -340,6 +433,8 @@ export class SwapLock {
     this.used.put(usedKey, new swaplock.uint64(id));
 
     this._pull(args.token!, sender, args.amount);
+    this._owedUp(args.token!, args.amount);
+    this._checkBacked(args.token!);
     this._exit();
     this._event("swaplock.locked_event", l);
     return l;
@@ -360,8 +455,8 @@ export class SwapLock {
     let fee = feeTo && Arrays.equal(feeTo!, to) ? 0 : this._fee(l.token!, l.amount);
     if (fee > 0) {
       const kept = this.fees.get(l.token!)!;
-      // the count can only near the top for a token that lies about balances: then keep no fee rather than count
-      // fees the contract doesn't hold
+      // can't happen while owed (which includes kept fees) stays within u64; kept as a guard: keep no fee rather than
+      // overflow the count
       if (kept.value <= u64.MAX_VALUE - fee) {
         kept.value += fee;
         this.fees.put(l.token!, kept);
@@ -372,6 +467,7 @@ export class SwapLock {
     l.closed_at = this._now();
     l.fee = fee;
     this.locks.put(idKey(l.id), l);
+    this._owedDown(l.token!, l.amount - fee); // the fee stays owed (to the fee wallet) until withdraw_fees
     l.received = this._payOut(l.token!, to, l.amount - fee);
     this.locks.put(idKey(l.id), l);
     this._exit();
@@ -422,6 +518,7 @@ export class SwapLock {
     l.state = REFUNDED;
     l.closed_at = this._now();
     this.locks.put(idKey(l.id), l); // closed before any token call
+    this._owedDown(l.token!, l.amount);
     l.received = this._payOut(l.token!, l.sender!, l.amount);
     this.locks.put(idKey(l.id), l);
     this._exit();
@@ -446,6 +543,7 @@ export class SwapLock {
     l.closed_at = this._now();
     l.refunded_to = args.to;
     this.locks.put(idKey(l.id), l); // closed before any token call
+    this._owedDown(l.token!, l.amount);
     l.received = this._payOut(l.token!, args.to!, l.amount);
     this.locks.put(idKey(l.id), l);
     this._exit();
@@ -468,6 +566,7 @@ export class SwapLock {
     const amount = kept.value;
     if (amount == 0) fail("no fees kept in this token");
     this.fees.remove(args.token!);
+    this._owedDown(args.token!, amount);
     this._payOut(args.token!, s.fee_to!, amount);
     this._exit();
     const e = new swaplock.fees_event(args.token, s.fee_to, amount);
@@ -480,7 +579,8 @@ export class SwapLock {
   /**
    * Uploaded with all three authorize flags on:
    *  - contract_call: only this contract's own code may move its tokens;
-   *  - contract_upload and transaction_application: always refused (sealed).
+   *  - contract_upload: always refused (sealed: the code can never change);
+   *  - transaction_application: always refused (this contract never pays for a transaction).
    * @external
    */
   authorize(args: authority.authorize_arguments): authority.authorize_result {

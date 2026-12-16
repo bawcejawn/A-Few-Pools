@@ -8,7 +8,7 @@ import {
   CONTRACT_ID, SENDER, RECEIVER, OTHER, OTHER2, FEE_TO, KOIN, VUSDT, VUSDC, VETH, E8, HOUR, DAY, T0, TXID, TXID2,
   SIG_CONTRACT, SIG_OTHER, bytes, at, now, tx, signer, signers, nobody, direct, viaContract, reset, secretOf, hashOf,
   okAnswer, refuseAnswer, balAnswer, flush, transfersMade, xfer, clearLedger, bal, setBal, settings, stdSettings, fresh,
-  lockArgs, queueLock, makeLock, queuePayOut, queueSend, because,
+  lockArgs, queueLock, makeLock, queuePayOut, queueSend, because, upTx,
 } from "./helpers";
 
 // closures in AssemblyScript can't capture locals: calls that must be refused go through these
@@ -32,11 +32,11 @@ describe("swap lock: setup", () => {
   it("initialize needs the contract key, once, direct", () => {
     reset();
     C = new SwapLock();
-    tx(SENDER);
+    upTx(SENDER, null);
     expect(() => { C!.initialize(stdSettings()); }).toThrow("no signature"); because("own key");
-    tx(SENDER, SIG_OTHER);
+    upTx(SENDER, SIG_OTHER);
     expect(() => { C!.initialize(stdSettings()); }).toThrow("other key"); because("own key");
-    tx(SENDER, SIG_CONTRACT);
+    upTx(SENDER, SIG_CONTRACT);
     viaContract(OTHER);
     expect(() => { C!.initialize(stdSettings()); }).toThrow("via contract"); because("another contract");
     direct();
@@ -54,7 +54,7 @@ describe("swap lock: setup", () => {
   it("initialize refuses bad settings", () => {
     reset();
     C = new SwapLock();
-    tx(SENDER, SIG_CONTRACT);
+    upTx(SENDER, SIG_CONTRACT);
     S = settings(FEE_TO, 16);
     expect(() => { C!.initialize(S!); }).toThrow("bps 16"); because("at most 15");
     S = settings(null, 15);
@@ -74,6 +74,15 @@ describe("swap lock: setup", () => {
     S = settings(FEE_TO, 15);
     for (let i = 0; i < 11; i++) { const t = new Uint8Array(25); t[1] = u8(i + 1); S!.caps.push(new swaplock.fee_cap(t, 1)); }
     expect(() => { C!.initialize(S!); }).toThrow("11 caps"); because("at most 10");
+    S = settings(FEE_TO, 15, [], [], []);
+    expect(() => { C!.initialize(S!); }).toThrow("no tokens"); because("1 to 10 tokens");
+    S = settings(FEE_TO, 15, [], [], [KOIN, KOIN]);
+    expect(() => { C!.initialize(S!); }).toThrow("dup token"); because("listed twice");
+    S = settings(FEE_TO, 15, [], [], [CONTRACT_ID]);
+    expect(() => { C!.initialize(S!); }).toThrow("self token"); because("token contract address");
+    S = settings(FEE_TO, 15);
+    for (let i = 0; i < 8; i++) { const t = new Uint8Array(25); t[1] = u8(i + 1); S!.tokens.push(t); }
+    expect(() => { C!.initialize(S!); }).toThrow("11 tokens"); because("1 to 10 tokens");
     // nothing was stored by the refusals; zero fee with no wallet is fine
     expect(C!.get_info().settings).toBeNull();
     C!.initialize(settings(null, 0));
@@ -629,5 +638,126 @@ describe("swap lock: many locks", () => {
     expect(bal(KOIN, CONTRACT_ID)).toBe(3 * E8 / 10 + 45 * E8 / 100);
     expect(c.get_kept_fees(new swaplock.fee_token_args(KOIN)).value).toBe(3 * E8 / 10 + 45 * E8 / 100);
     expect(c.get_info().lock_count).toBe(3);
+  });
+});
+
+describe("swap lock: 15 Dec audit (AB-180, AB-181, AB-185)", () => {
+  it("AB-185: initialize only in the transaction that uploads exactly this lock, once, with all three flags", () => {
+    reset();
+    C = new SwapLock();
+    tx(SENDER, SIG_CONTRACT); // signed by the key, but no upload in it
+    expect(() => { C!.initialize(stdSettings()); }).toThrow("no upload"); because("same transaction as the lock's upload");
+    upTx(SENDER, SIG_CONTRACT, true, OTHER); // uploads another contract
+    expect(() => { C!.initialize(stdSettings()); }).toThrow("other upload"); because("same transaction as the lock's upload");
+    upTx(SENDER, SIG_CONTRACT, true, CONTRACT_ID, 2); // two uploads of this lock
+    expect(() => { C!.initialize(stdSettings()); }).toThrow("two uploads"); because("same transaction as the lock's upload");
+    upTx(SENDER, SIG_CONTRACT, false); // flags off
+    expect(() => { C!.initialize(stdSettings()); }).toThrow("flags off"); because("all three authorize flags");
+    expect(C!.get_info().settings).toBeNull();
+    upTx(SENDER, SIG_CONTRACT);
+    C!.initialize(stdSettings());
+    expect(C!.get_info().settings!.tokens.length).toBe(3);
+  });
+
+  it("AB-180: initialize refuses when anything is already stored at the lock's address", () => {
+    reset();
+    C = new SwapLock();
+    C!.count.put(new swaplock.uint64(1)); // as if earlier code had written a lock count
+    upTx(SENDER, SIG_CONTRACT);
+    expect(() => { C!.initialize(stdSettings()); }).toThrow("planted count"); because("storage is not empty");
+    reset();
+    C = new SwapLock();
+    C!.fees.put(KOIN, new swaplock.uint64(5)); // planted kept fees
+    upTx(SENDER, SIG_CONTRACT);
+    expect(() => { C!.initialize(stdSettings()); }).toThrow("planted fees"); because("storage is not empty");
+    reset();
+    C = new SwapLock();
+    const k = new Uint8Array(57); k[0] = 1;
+    C!.used.put(k, new swaplock.uint64(1)); // planted hashlock record
+    upTx(SENDER, SIG_CONTRACT);
+    expect(() => { C!.initialize(stdSettings()); }).toThrow("planted used"); because("storage is not empty");
+    reset();
+    C = new SwapLock();
+    const kk = new Uint8Array(8); kk[7] = 1;
+    C!.locks.put(kk, new swaplock.lock()); // planted lock (count still 0)
+    upTx(SENDER, SIG_CONTRACT);
+    expect(() => { C!.initialize(stdSettings()); }).toThrow("planted lock"); because("storage is not empty");
+    reset();
+    C = new SwapLock();
+    C!.owed.put(KOIN, new swaplock.uint64(1)); // planted owed total
+    upTx(SENDER, SIG_CONTRACT);
+    expect(() => { C!.initialize(stdSettings()); }).toThrow("planted owed"); because("storage is not empty");
+  });
+
+  it("AB-181: only the listed tokens can be locked", () => {
+    const c = fresh();
+    C = c;
+    setBal(VETH, SENDER, 10 * E8);
+    signer(SENDER);
+    A = lockArgs(VETH, E8, secretOf(70));
+    expect(() => { C!.lock(A!); }).toThrow("vETH"); because("only the listed tokens");
+    expect(c.get_info().lock_count).toBe(0);
+  });
+
+  it("AB-180: owed per token follows locks, claims (fee stays owed), withdrawals and refunds", () => {
+    const c = fresh();
+    setBal(KOIN, SENDER, 3000 * E8);
+    const a = makeLock(c, lockArgs(KOIN, 1000 * E8, secretOf(71)));
+    const b = makeLock(c, lockArgs(KOIN, 2000 * E8, secretOf(72)));
+    expect(c.get_owed(new swaplock.fee_token_args(KOIN)).value).toBe(3000 * E8);
+    const fee: u64 = 1000 * E8 * 15 / 10000;
+    nobody();
+    queuePayOut(KOIN, RECEIVER, 1000 * E8, fee); flush();
+    c.claim(new swaplock.claim_args(a.id, secretOf(71)));
+    MockVM.commitTransaction();
+    expect(c.get_owed(new swaplock.fee_token_args(KOIN)).value).toBe(2000 * E8 + fee);
+    queueSend(KOIN, FEE_TO, fee); flush();
+    c.withdraw_fees(new swaplock.fee_token_args(KOIN));
+    MockVM.commitTransaction();
+    expect(c.get_owed(new swaplock.fee_token_args(KOIN)).value).toBe(2000 * E8);
+    at(b.deadline);
+    queuePayOut(KOIN, SENDER, 2000 * E8, 0); flush();
+    c.refund(new swaplock.lock_id_args(b.id));
+    MockVM.commitTransaction();
+    expect(c.get_owed(new swaplock.fee_token_args(KOIN)).value).toBe(0);
+    expect(bal(KOIN, CONTRACT_ID)).toBe(0);
+  });
+
+  it("AB-180: after a shortfall, claims and refunds still pay while the balance lasts; new locks are refused", () => {
+    const c = fresh();
+    setBal(KOIN, SENDER, 300 * E8);
+    const a = makeLock(c, lockArgs(KOIN, 100 * E8, secretOf(73)));
+    makeLock(c, lockArgs(KOIN, 100 * E8, secretOf(74)));
+    setBal(KOIN, CONTRACT_ID, 150 * E8); // the token "lost" 50 of the locks' KOIN (an admin burn, say)
+    at(a.deadline);
+    nobody();
+    queuePayOut(KOIN, SENDER, 100 * E8, 0); flush();
+    expect(c.refund(new swaplock.lock_id_args(a.id)).state).toBe(3);
+    MockVM.commitTransaction();
+    expect(c.get_owed(new swaplock.fee_token_args(KOIN)).value).toBe(100 * E8);
+    C = c;
+    signer(SENDER);
+    queueLock(KOIN, SENDER, 10 * E8); flush();
+    A = lockArgs(KOIN, 10 * E8, secretOf(75));
+    expect(() => { C!.lock(A!); }).toThrow("short token"); because("less than it owes");
+  });
+
+  it("AB-180: owed after claim_to and a claim to the fee wallet (no fee)", () => {
+    const c = fresh();
+    setBal(KOIN, SENDER, 3000 * E8);
+    const a = makeLock(c, lockArgs(KOIN, 1000 * E8, secretOf(76)));
+    const b = makeLock(c, lockArgs(KOIN, 1000 * E8, secretOf(77), 48, SENDER, FEE_TO));
+    const fee: u64 = 1000 * E8 * 15 / 10000;
+    signer(RECEIVER);
+    queuePayOut(KOIN, OTHER2, 1000 * E8, fee); flush();
+    c.claim_to(new swaplock.claim_to_args(a.id, secretOf(76), OTHER2));
+    MockVM.commitTransaction();
+    expect(c.get_owed(new swaplock.fee_token_args(KOIN)).value).toBe(1000 * E8 + fee);
+    nobody();
+    queuePayOut(KOIN, FEE_TO, 1000 * E8, 0); flush();
+    expect(c.claim(new swaplock.claim_args(b.id, secretOf(77))).fee).toBe(0);
+    MockVM.commitTransaction();
+    expect(c.get_owed(new swaplock.fee_token_args(KOIN)).value).toBe(fee);
+    expect(bal(KOIN, CONTRACT_ID)).toBe(fee);
   });
 });

@@ -41,6 +41,23 @@ export function tx(payer: Uint8Array | null = null, sig: u8[] | null = null, id:
   MockVM.setTransaction(t);
 }
 
+/** AB-185: a transaction that also uploads code: `count` uploads of `uploads` (default: this lock), flags on or off. */
+export function upTx(payer: Uint8Array | null, sig: u8[] | null, flags: bool = true, uploads: Uint8Array = CONTRACT_ID, count: i32 = 1): void {
+  const t = new protocol.transaction(bytes(TXID));
+  if (payer) { const h = new protocol.transaction_header(); h.payer = payer!; t.header = h; }
+  if (sig) t.signatures.push(bytes(sig!));
+  for (let i = 0; i < count; i++) {
+    const op = new protocol.operation();
+    const up = new protocol.upload_contract_operation();
+    up.contract_id = uploads;
+    up.bytecode = bytes([0, 97, 115, 109, 1, 0, 0, 0]);
+    up.authorizes_call_contract = flags; up.authorizes_transaction_application = flags; up.authorizes_upload_contract = flags;
+    op.upload_contract = up;
+    t.operations.push(op);
+  }
+  MockVM.setTransaction(t);
+}
+
 /** Who signed: these accounts pass checkAuthority, everyone else fails it. */
 export function signers(accounts: Uint8Array[]): void {
   const a: MockVM.MockAuthority[] = [];
@@ -129,8 +146,9 @@ export function move(token: Uint8Array, from: Uint8Array, to: Uint8Array, v: u64
 }
 
 // ---------- setup ----------
-export function settings(feeTo: Uint8Array | null, bps: u32, capTokens: Uint8Array[] = [], caps: u64[] = []): swaplock.fee_settings {
+export function settings(feeTo: Uint8Array | null, bps: u32, capTokens: Uint8Array[] = [], caps: u64[] = [], tokens: Uint8Array[] = [KOIN, VUSDT, VUSDC]): swaplock.fee_settings {
   const s = new swaplock.fee_settings();
+  for (let i = 0; i < tokens.length; i++) s.tokens.push(tokens[i]);
   s.fee_to = feeTo ? feeTo : new Uint8Array(0);
   s.fee_bps = bps;
   for (let i = 0; i < capTokens.length; i++) s.caps.push(new swaplock.fee_cap(capTokens[i], caps[i]));
@@ -144,7 +162,7 @@ export function fresh(s: swaplock.fee_settings = stdSettings()): SwapLock {
   reset();
   clearLedger();
   const c = new SwapLock();
-  tx(SENDER, SIG_CONTRACT);
+  upTx(SENDER, SIG_CONTRACT);
   c.initialize(s);
   MockVM.commitTransaction();
   tx();
@@ -168,6 +186,7 @@ export function queueLock(token: Uint8Array, sender: Uint8Array, amt: u64): void
   const before = bal(token, CONTRACT_ID);
   balAnswer(before); okAnswer(); balAnswer(before + amt);
   move(token, sender, CONTRACT_ID, amt);
+  balAnswer(bal(token, CONTRACT_ID)); // AB-180: still holds what it owes
 }
 
 export function makeLock(c: SwapLock, a: swaplock.lock_args): swaplock.lock {

@@ -275,6 +275,14 @@ export namespace swaplock {
         fee_cap.encode(unique_name_caps[i], writer);
         writer.ldelim();
       }
+
+      const unique_name_tokens = message.tokens;
+      if (unique_name_tokens.length !== 0) {
+        for (let i = 0; i < unique_name_tokens.length; ++i) {
+          writer.uint32(34);
+          writer.bytes(unique_name_tokens[i]);
+        }
+      }
     }
 
     static decode(reader: Reader, length: i32): fee_settings {
@@ -296,6 +304,10 @@ export namespace swaplock {
             message.caps.push(fee_cap.decode(reader, reader.uint32()));
             break;
 
+          case 4:
+            message.tokens.push(reader.bytes());
+            break;
+
           default:
             reader.skipType(tag & 7);
             break;
@@ -308,15 +320,18 @@ export namespace swaplock {
     fee_to: Uint8Array | null;
     fee_bps: u32;
     caps: Array<fee_cap>;
+    tokens: Array<Uint8Array>;
 
     constructor(
       fee_to: Uint8Array | null = null,
       fee_bps: u32 = 0,
-      caps: Array<fee_cap> = []
+      caps: Array<fee_cap> = [],
+      tokens: Array<Uint8Array> = []
     ) {
       this.fee_to = fee_to;
       this.fee_bps = fee_bps;
       this.caps = caps;
+      this.tokens = tokens;
     }
   }
 

@@ -36,6 +36,7 @@ message fee_settings {
   bytes fee_to = 1 [(koinos.btype) = ADDRESS];
   uint32 fee_bps = 2; // 0 to 15 (0.15%)
   repeated fee_cap caps = 3;
+  repeated bytes tokens = 4 [(koinos.btype) = CONTRACT_ID]; // the only tokens lock accepts (AB-181), 1 to 10
 }
 
 message lock_args {
