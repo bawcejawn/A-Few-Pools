@@ -550,6 +550,7 @@ test('aggregator fees: KOIN fees count as earned; other tokens are converted to 
   chain.token0 = async id => (id === 'PAIRY' ? Y : X);
   const bot = new Bot(cfg({ live: true }), { chain, dataDir: tmp(), notifier, signer: fakeSigner });
   bot.live = true; bot.address = BOT; bot.guardOn = true;
+  bot.cfg.aggFees = { refMinutes: 0, ...(bot.cfg.aggFees || {}) }; // AB-089's reference-price wait is tested in ab089-agg-ref.test.js
   bot._fetchPairs = async () => [{ id: 'PAIRX', t0: X, t1: 'koin', r0: 100000, r1: 10000, usd: 5000, feeBps: 25 }, { id: 'PAIRY', t0: Y, t1: 'koin', r0: 100000, r1: 10000, usd: 5000, feeBps: 25 }];
   bot._fetchListed = async () => new Set([X, Y]);
   bot._prices = async () => new Map([[ADDR.KOIN, 0.015], [X, 0.0015]]);

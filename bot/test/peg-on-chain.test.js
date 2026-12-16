@@ -5,8 +5,7 @@ const assert = require('node:assert');
 const os = require('os');
 const fs = require('fs');
 const path = require('path');
-// these tests are about the peg protector's band, so it is ON (the default is OFF)
-const protectorOn = d => { const f = require('path').join(d, 'PEG-PROTECTOR-ON'); require('fs').writeFileSync(f, 'on'); return f; };
+// these tests are about the peg protector's band, so it is ON (the default since AB-069; no switch file needed)
 const { Bot } = require('../src/bot');
 
 const E8 = 100000000n;
@@ -21,11 +20,13 @@ function mk(res, fail = false) {
   const chain = {
     async reserves(id) { reads.push(id); if (fail) throw new Error('node down'); return { ...res[id] }; },
     async token0(id) { return { PT: VUSDT, PTsmall: VUSDT, PC: '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK' }[id]; },
+    // AB-103: what each pair really holds of each token (here: plenty)
+    async balance(token, owner) { return 10n ** 30n; },
   };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'peg-'));
   const bot = new Bot({ mode: 'paper', rpc: [], producerAddress: '1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd', reserveKoin: 100, lowBalanceKoin: 150, pollMs: 3000, remotePause: false,
     vhp: { enabled: false }, paper: { startKoin: 1000 }, loops: { enabled: true, keepProfitPct: 50, pegBandPct: 10 } },
-  { chain, dataDir: dir, pegProtectorFile: protectorOn(dir), notifier: { state: {}, async send() { return true; }, dailyDue() { return null; } } });
+  { chain, dataDir: dir, notifier: { state: {}, async send() { return true; }, dailyDue() { return null; } } });
   bot.scan = { koindx: pairs };
   bot.verified = async () => true;
   return { bot, reads };
@@ -73,4 +74,14 @@ test('a pool whose token0 on chain is neither the coin nor KOIN is not used for 
   const { bot } = mk(at(20));
   bot.chain.token0 = async () => '1Somethingelsexxxxxxxxxxxxxxxxxxx';
   assert.strictEqual(await bot.pegOnChain(VUSDT, VUSDC), null);
+});
+
+test('AB-103: both sides are checked: a KOIN-first pair that does not really hold the coin (a look-alike) gives no price', async () => {
+  const { bot } = mk(at(20));
+  bot.chain.balance = async (token, owner) => (owner === 'PC' && token === VUSDC ? 0n : 10n ** 30n);
+  assert.strictEqual(await bot.pegOnChain(VUSDT, VUSDC), null);
+  bot.chain.balance = async (token, owner) => (owner === 'PT' && token === 'koin' ? 1n : 10n ** 30n);
+  assert.strictEqual(await bot.pegOnChain(VUSDT, VUSDC), null, 'the KOIN side too');
+  bot.chain.balance = async () => { throw new Error('node down'); };
+  assert.strictEqual(await bot.pegOnChain(VUSDT, VUSDC), null, 'unreadable: no price');
 });
