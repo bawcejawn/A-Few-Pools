@@ -476,7 +476,8 @@ export class Pool {
     if (c.caller.length > 0) fail("owner actions must be called directly, not from another contract");
   }
 
-  // AB-065: a share transfer or a claim must come from the signed transaction itself, or from the account's own smart
+  // AB-065 + AB-095: every user action that spends a position or tokens (swap, swap_exact_out, add_liquidity,
+  // remove_liquidity, exit_liquidity, transfer_shares, claim_balance) must come from the signed transaction itself, or from the account's own smart
   // wallet; never from another contract running inside a transaction the account signed (a token hook or a router
   // leg would otherwise move the account's shares or claimable balance to itself)
   // One exception, for transfer_shares only: the Share lock contract the owner named (set_share_lock) may move shares
@@ -618,12 +619,16 @@ export class Pool {
 
   /**
    * Step 2 of 2: the proposed address takes over as owner. Must be signed by that address and called directly.
-   * The old owner loses every owner right at once: the fee collector and fee destination it set are switched off, and
-   * any announced upgrade is cancelled (the new owner sets them again if it wants them).
+   * The old owner loses every owner right at once: the fee collector and fee destination it set are switched off, any
+   * announced upgrade is cancelled, and its guardian, named Share lock and safety limits are cleared (the new owner sets
+   * them again if it wants them). Pauses stay as they are.
    * @external
    * @event pool.owner_event pool.owner_event
    * @event pool.fee_settings_event pool.fee_settings
    * @event pool.upgrade_event pool.upgrade_event
+   * @event pool.guardian_event pool.address
+   * @event pool.share_lock_event pool.address
+   * @event pool.limits_event pool.limits
    */
   accept_owner(): pool.empty_object {
     this._requireDirect();
@@ -640,7 +645,7 @@ export class Pool {
     if ((fs.collector && fs.collector!.length > 0) || (fs.fee_to && fs.fee_to!.length > 0)) {
       const offSettings = new pool.fee_settings(new Uint8Array(0), new Uint8Array(0));
       this.feeSettings.put(offSettings);
-      System.event("pool.fee_settings_event", Protobuf.encode(offSettings, pool.fee_settings.encode), []);
+      System.event("pool.fee_settings_event", Protobuf.encode(offSettings, pool.fee_settings.encode), [this.contractId, old, n]); // AB-113: named
     }
     if (this.upgrade.get()!.announced_at != 0) {
       this.upgrade.put(new pool.upgrade_state(0));
@@ -652,6 +657,19 @@ export class Pool {
     if (g && g!.length > 0) {
       this.guardian.put(new pool.address(new Uint8Array(0)));
       System.event("pool.guardian_event", Protobuf.encode(new pool.address(new Uint8Array(0)), pool.address.encode), [this.contractId, old, n]);
+    }
+    // AB-113 (AFP-P-03): and so do the old owner's named Share lock and safety limits; the new owner names and sets its own.
+    // Pauses stay as they are (a pause only ever protects; the new owner resumes).
+    const sl = this.shareLock.get()!.value;
+    if (sl && sl!.length > 0) {
+      this.shareLock.put(new pool.address(new Uint8Array(0)));
+      System.event("pool.share_lock_event", Protobuf.encode(new pool.address(new Uint8Array(0)), pool.address.encode), [this.contractId, old, n]);
+    }
+    const lim = this.limits.get()!;
+    if (lim.outflow_bps != 0 || lim.price_bps != 0 || lim.window_s != 0) {
+      const offLimits = new pool.limits(0, 0, 0, this._now() / 1000);
+      this.limits.put(offLimits);
+      System.event("pool.limits_event", Protobuf.encode(offLimits, pool.limits.encode), [this.contractId, old, n]);
     }
     return new pool.empty_object();
   }
@@ -700,7 +718,9 @@ export class Pool {
     const off = (!args.fee_to || args.fee_to!.length == 0) && (!args.collector || args.collector!.length == 0);
     if (!off) { this._recipient(args.fee_to, "fee_to"); this._recipient(args.collector, "collector"); }
     this.feeSettings.put(args);
-    System.event("pool.fee_settings_event", Protobuf.encode(args, pool.fee_settings.encode), off ? [] : [args.fee_to!, args.collector!]);
+    // AB-113 (AFP-P-04): every fee change names the pool contract and the owner, so a watcher of either sees it
+    const owner = this.owner.get()!.value!;
+    System.event("pool.fee_settings_event", Protobuf.encode(args, pool.fee_settings.encode), off ? [this.contractId, owner] : [this.contractId, owner, args.fee_to!, args.collector!]);
     return new pool.empty_object();
   }
 
@@ -780,7 +800,7 @@ export class Pool {
     System.event(
       "pool.pool_fees_event",
       Protobuf.encode(new pool.pool_fees_event(p.token_a, p.token_b, oldFee, args.fee_bps, oldShare, args.owner_share_bps), pool.pool_fees_event.encode),
-      [p.token_a!, p.token_b!]
+      [this.contractId, this.owner.get()!.value!, p.token_a!, p.token_b!] // AB-113 (AFP-P-04): the pool and the owner too
     );
     this._exit();
     return new pool.empty_object();
@@ -998,6 +1018,7 @@ export class Pool {
     const ta = this._token(args.token_a), tb = this._token(args.token_b);
     if (args.shares_to && args.shares_to!.length > 0) this._recipient(args.shares_to, "shares_to");
     this._notPausedPair(ta, tb);
+    this._requireDirectFor(from); // AB-095
     this._requireAuthority(from);
     if (args.amount_a == 0 || args.amount_b == 0) fail("amounts must be positive"); // AB-008: before the lock
     this._enter();
@@ -1084,6 +1105,7 @@ export class Pool {
     // never paused: liquidity providers can always leave
     const from = this._address(args.from, "from");
     const ta = this._token(args.token_a), tb = this._token(args.token_b);
+    this._requireDirectFor(from); // AB-095 (remove_liquidity and exit_liquidity)
     this._requireAuthority(from);
     if (args.shares == 0) fail("not enough shares"); // AB-008: before the lock
     this._enter();
@@ -1287,6 +1309,7 @@ export class Pool {
     const tin = this._token(args.token_in), tout = this._token(args.token_out);
     if (args.receiver && args.receiver!.length > 0) this._recipient(args.receiver, "receiver");
     this._notPausedPair(tin, tout);
+    this._requireDirectFor(from); // AB-095
     this._requireAuthority(from);
     if (args.amount_in == 0) fail("amount_in must be positive"); // AB-008: every plain refusal before the lock
     // AB-064: an amount_in that can't fit beside the reserve is refused before the lock, not deep in the quote
@@ -1309,6 +1332,7 @@ export class Pool {
     const tin = this._token(args.token_in), tout = this._token(args.token_out);
     if (args.receiver && args.receiver!.length > 0) this._recipient(args.receiver, "receiver");
     this._notPausedPair(tin, tout);
+    this._requireDirectFor(from); // AB-095
     this._requireAuthority(from);
     if (args.amount_out == 0) fail("amount_out must be positive"); // AB-008: before the lock
     this._enter();
