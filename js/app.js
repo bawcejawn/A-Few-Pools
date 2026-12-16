@@ -74,6 +74,8 @@
     ['holders.html', 'Holders', 'Who holds each token', I.people],
     ['https://koinos-tools.pages.dev/', 'More Koinos tools', 'Wallet history, KoinCity stakes, this week on Koinos', I.search],
     ['terms.html', 'Terms', 'Terms of use and risks', I.doc],
+    ['privacy.html', 'Privacy', 'What this site keeps and what it never collects', I.doc],
+    ['licenses.html', 'Third-party licenses', 'The free libraries this site uses and their licenses', I.doc],
     // shown only while the owner wallet is connected (html[data-owner], set by js/site-nav.js)
     ['owner.html', 'Owner', 'Your owner tools: fees, pools, Baskets requests', I.doc, 1],
   ];
