@@ -35,10 +35,71 @@ export const b58 = (a: Uint8Array | null): string => (a && a.length > 0 ? Base58
 export function at(ms: u64): void { MockVM.setHeadInfo(new chain.head_info(null, ms, 1)); }
 
 /** The transaction: its id, an optional payer and an optional signature (the contract key's or another). */
+let curPayer: Uint8Array | null = null;
+let curSig: u8[] | null = null;
 export function tx(payer: Uint8Array | null = null, sig: u8[] | null = null, id: u8[] = TXID): void {
+  curPayer = payer; curSig = sig;
   const t = new protocol.transaction(bytes(id));
   if (payer) { const h = new protocol.transaction_header(); h.payer = payer; t.header = h; }
   if (sig) t.signatures.push(bytes(sig));
+  MockVM.setTransaction(t);
+}
+
+/** AB-169: initialize rides in the upload transaction: a transaction that also uploads `uploads` (default: this escrow). */
+export function uploadTx(payer: Uint8Array | null, sig: u8[] | null, uploads: Uint8Array = CONTRACT_ID): void {
+  const t = new protocol.transaction(bytes(TXID));
+  if (payer) { const h = new protocol.transaction_header(); h.payer = payer; t.header = h; }
+  if (sig) t.signatures.push(bytes(sig));
+  const op = new protocol.operation();
+  const up = new protocol.upload_contract_operation();
+  up.contract_id = uploads;
+  up.bytecode = bytes([0, 97, 115, 109, 1, 0, 0, 0]);
+  up.authorizes_call_contract = true; up.authorizes_transaction_application = true; up.authorizes_upload_contract = true;
+  op.upload_contract = up;
+  t.operations.push(op);
+  MockVM.setTransaction(t);
+}
+
+/** The new code an upgrade test announces and uploads (its sha256 is CODE_SHA). */
+export const NEW_CODE: u8[] = [0, 97, 115, 109, 1, 0, 0, 0, 1, 2, 3];
+export function codeSha(code: u8[]): Uint8Array {
+  const h = System.hash(0x12, bytes(code))!; // a multihash (0x12 0x20 + digest) on some VMs: keep the 32-byte digest
+  return h.length == 34 && h[0] == 0x12 && h[1] == 0x20 ? h.slice(2) : h;
+}
+export function upgradeArgs(code: u8[] = NEW_CODE): escrow.announce_upgrade_args {
+  return new escrow.announce_upgrade_args(codeSha(code), true, true, true);
+}
+/** The operation being applied: an upload of `code` for this escrow with these flags (what authorize reads). */
+export function uploadOp(code: u8[] = NEW_CODE, call: bool = true, app: bool = true, upl: bool = true, id: Uint8Array = CONTRACT_ID): void {
+  const op = new protocol.operation();
+  const up = new protocol.upload_contract_operation();
+  up.contract_id = id; up.bytecode = bytes(code);
+  up.authorizes_call_contract = call; up.authorizes_transaction_application = app; up.authorizes_upload_contract = upl;
+  op.upload_contract = up;
+  MockVM.setOperation(op);
+  // authorize reads the whole transaction (get_operation has no compute bandwidth entry on chain v1.0.2): the last
+  // tx() payer and signature, carrying this upload
+  const t = new protocol.transaction(bytes(TXID));
+  if (curPayer) { const h = new protocol.transaction_header(); h.payer = curPayer!; t.header = h; }
+  if (curSig) t.signatures.push(bytes(curSig!));
+  t.operations.push(op);
+  MockVM.setTransaction(t);
+}
+
+/** A transaction (last tx() payer and signature) with TWO uploads of this escrow: the announced code, then `other`. */
+export function twoUploads(other: u8[]): void {
+  uploadOp(NEW_CODE);
+  const t = new protocol.transaction(bytes(TXID));
+  if (curPayer) { const h = new protocol.transaction_header(); h.payer = curPayer!; t.header = h; }
+  if (curSig) t.signatures.push(bytes(curSig!));
+  for (let i = 0; i < 2; i++) {
+    const op = new protocol.operation();
+    const up = new protocol.upload_contract_operation();
+    up.contract_id = CONTRACT_ID; up.bytecode = bytes(i == 0 ? NEW_CODE : other);
+    up.authorizes_call_contract = true; up.authorizes_transaction_application = true; up.authorizes_upload_contract = true;
+    op.upload_contract = up;
+    t.operations.push(op);
+  }
   MockVM.setTransaction(t);
 }
 
@@ -127,7 +188,7 @@ export function fresh(s: escrow.fee_settings = stdSettings()): Escrow {
   reset();
   clearLedger();
   const e = new Escrow();
-  tx(OWNER, SIG_CONTRACT);
+  uploadTx(OWNER, SIG_CONTRACT);
   e.initialize(new escrow.initialize_args(OWNER, s));
   MockVM.commitTransaction();
   tx();
@@ -153,6 +214,10 @@ export function queueCreate(give: Uint8Array, maker: Uint8Array, amt: u64): void
   const before = bal(give, CONTRACT_ID);
   balAnswer(before); okAnswer(); balAnswer(before + amt);
   move(give, maker, CONTRACT_ID, amt);
+  // AB-168: 1 unit back to the maker (exact out and in), then pulled in again
+  const held = bal(give, CONTRACT_ID), mk = bal(give, maker);
+  balAnswer(held); balAnswer(mk); okAnswer(); balAnswer(held - 1); balAnswer(mk + 1);
+  balAnswer(held - 1); okAnswer(); balAnswer(held);
 }
 
 export function makeDeal(e: Escrow, a: escrow.create_args): escrow.deal {

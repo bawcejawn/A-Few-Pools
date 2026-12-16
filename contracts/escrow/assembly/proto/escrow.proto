@@ -96,6 +96,20 @@ message pause_event {
 
 message upgrade_state {
   uint64 announced_at = 1 [jstype = JS_STRING];
+  // AB-161: what the owner announced: the new code's sha256 and the three authorize flags the upload must carry
+  bytes code_sha256 = 2;
+  bool authorizes_call_contract = 3;
+  bool authorizes_transaction_application = 4;
+  bool authorizes_upload_contract = 5;
+  // AB-169: no new announcement before this time (24 hours after the last one was cancelled or ran out)
+  uint64 next_announce_at = 6 [jstype = JS_STRING];
+}
+
+message announce_upgrade_args {
+  bytes code_sha256 = 1;
+  bool authorizes_call_contract = 2;
+  bool authorizes_transaction_application = 3;
+  bool authorizes_upload_contract = 4;
 }
 
 message upgrade_event {
@@ -103,6 +117,11 @@ message upgrade_event {
   uint64 allowed_from = 2 [jstype = JS_STRING];
   uint64 allowed_until = 3 [jstype = JS_STRING];
   bool cancelled = 4;
+  bytes code_sha256 = 5;
+  bool authorizes_call_contract = 6;
+  bool authorizes_transaction_application = 7;
+  bool authorizes_upload_contract = 8;
+  uint64 next_announce_at = 9 [jstype = JS_STRING];
 }
 
 // ---------- deals ----------
@@ -194,4 +213,5 @@ message info {
   uint32 max_days = 3;
   bytes owner = 4 [(koinos.btype) = ADDRESS];
   bool paused = 5;
+  uint32 max_open_per_maker = 6;
 }

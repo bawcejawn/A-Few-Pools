@@ -822,12 +822,37 @@ export namespace escrow {
     }
   }
 
-  @unmanaged
   export class upgrade_state {
     static encode(message: upgrade_state, writer: Writer): void {
       if (message.announced_at != 0) {
         writer.uint32(8);
         writer.uint64(message.announced_at);
+      }
+
+      const unique_name_code_sha256 = message.code_sha256;
+      if (unique_name_code_sha256 !== null) {
+        writer.uint32(18);
+        writer.bytes(unique_name_code_sha256);
+      }
+
+      if (message.authorizes_call_contract != false) {
+        writer.uint32(24);
+        writer.bool(message.authorizes_call_contract);
+      }
+
+      if (message.authorizes_transaction_application != false) {
+        writer.uint32(32);
+        writer.bool(message.authorizes_transaction_application);
+      }
+
+      if (message.authorizes_upload_contract != false) {
+        writer.uint32(40);
+        writer.bool(message.authorizes_upload_contract);
+      }
+
+      if (message.next_announce_at != 0) {
+        writer.uint32(48);
+        writer.uint64(message.next_announce_at);
       }
     }
 
@@ -842,6 +867,26 @@ export namespace escrow {
             message.announced_at = reader.uint64();
             break;
 
+          case 2:
+            message.code_sha256 = reader.bytes();
+            break;
+
+          case 3:
+            message.authorizes_call_contract = reader.bool();
+            break;
+
+          case 4:
+            message.authorizes_transaction_application = reader.bool();
+            break;
+
+          case 5:
+            message.authorizes_upload_contract = reader.bool();
+            break;
+
+          case 6:
+            message.next_announce_at = reader.uint64();
+            break;
+
           default:
             reader.skipType(tag & 7);
             break;
@@ -852,13 +897,105 @@ export namespace escrow {
     }
 
     announced_at: u64;
+    code_sha256: Uint8Array | null;
+    authorizes_call_contract: bool;
+    authorizes_transaction_application: bool;
+    authorizes_upload_contract: bool;
+    next_announce_at: u64;
 
-    constructor(announced_at: u64 = 0) {
+    constructor(
+      announced_at: u64 = 0,
+      code_sha256: Uint8Array | null = null,
+      authorizes_call_contract: bool = false,
+      authorizes_transaction_application: bool = false,
+      authorizes_upload_contract: bool = false,
+      next_announce_at: u64 = 0
+    ) {
       this.announced_at = announced_at;
+      this.code_sha256 = code_sha256;
+      this.authorizes_call_contract = authorizes_call_contract;
+      this.authorizes_transaction_application =
+        authorizes_transaction_application;
+      this.authorizes_upload_contract = authorizes_upload_contract;
+      this.next_announce_at = next_announce_at;
     }
   }
 
-  @unmanaged
+  export class announce_upgrade_args {
+    static encode(message: announce_upgrade_args, writer: Writer): void {
+      const unique_name_code_sha256 = message.code_sha256;
+      if (unique_name_code_sha256 !== null) {
+        writer.uint32(10);
+        writer.bytes(unique_name_code_sha256);
+      }
+
+      if (message.authorizes_call_contract != false) {
+        writer.uint32(16);
+        writer.bool(message.authorizes_call_contract);
+      }
+
+      if (message.authorizes_transaction_application != false) {
+        writer.uint32(24);
+        writer.bool(message.authorizes_transaction_application);
+      }
+
+      if (message.authorizes_upload_contract != false) {
+        writer.uint32(32);
+        writer.bool(message.authorizes_upload_contract);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): announce_upgrade_args {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new announce_upgrade_args();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.code_sha256 = reader.bytes();
+            break;
+
+          case 2:
+            message.authorizes_call_contract = reader.bool();
+            break;
+
+          case 3:
+            message.authorizes_transaction_application = reader.bool();
+            break;
+
+          case 4:
+            message.authorizes_upload_contract = reader.bool();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    code_sha256: Uint8Array | null;
+    authorizes_call_contract: bool;
+    authorizes_transaction_application: bool;
+    authorizes_upload_contract: bool;
+
+    constructor(
+      code_sha256: Uint8Array | null = null,
+      authorizes_call_contract: bool = false,
+      authorizes_transaction_application: bool = false,
+      authorizes_upload_contract: bool = false
+    ) {
+      this.code_sha256 = code_sha256;
+      this.authorizes_call_contract = authorizes_call_contract;
+      this.authorizes_transaction_application =
+        authorizes_transaction_application;
+      this.authorizes_upload_contract = authorizes_upload_contract;
+    }
+  }
+
   export class upgrade_event {
     static encode(message: upgrade_event, writer: Writer): void {
       if (message.announced_at != 0) {
@@ -879,6 +1016,32 @@ export namespace escrow {
       if (message.cancelled != false) {
         writer.uint32(32);
         writer.bool(message.cancelled);
+      }
+
+      const unique_name_code_sha256 = message.code_sha256;
+      if (unique_name_code_sha256 !== null) {
+        writer.uint32(42);
+        writer.bytes(unique_name_code_sha256);
+      }
+
+      if (message.authorizes_call_contract != false) {
+        writer.uint32(48);
+        writer.bool(message.authorizes_call_contract);
+      }
+
+      if (message.authorizes_transaction_application != false) {
+        writer.uint32(56);
+        writer.bool(message.authorizes_transaction_application);
+      }
+
+      if (message.authorizes_upload_contract != false) {
+        writer.uint32(64);
+        writer.bool(message.authorizes_upload_contract);
+      }
+
+      if (message.next_announce_at != 0) {
+        writer.uint32(72);
+        writer.uint64(message.next_announce_at);
       }
     }
 
@@ -905,6 +1068,26 @@ export namespace escrow {
             message.cancelled = reader.bool();
             break;
 
+          case 5:
+            message.code_sha256 = reader.bytes();
+            break;
+
+          case 6:
+            message.authorizes_call_contract = reader.bool();
+            break;
+
+          case 7:
+            message.authorizes_transaction_application = reader.bool();
+            break;
+
+          case 8:
+            message.authorizes_upload_contract = reader.bool();
+            break;
+
+          case 9:
+            message.next_announce_at = reader.uint64();
+            break;
+
           default:
             reader.skipType(tag & 7);
             break;
@@ -918,17 +1101,33 @@ export namespace escrow {
     allowed_from: u64;
     allowed_until: u64;
     cancelled: bool;
+    code_sha256: Uint8Array | null;
+    authorizes_call_contract: bool;
+    authorizes_transaction_application: bool;
+    authorizes_upload_contract: bool;
+    next_announce_at: u64;
 
     constructor(
       announced_at: u64 = 0,
       allowed_from: u64 = 0,
       allowed_until: u64 = 0,
-      cancelled: bool = false
+      cancelled: bool = false,
+      code_sha256: Uint8Array | null = null,
+      authorizes_call_contract: bool = false,
+      authorizes_transaction_application: bool = false,
+      authorizes_upload_contract: bool = false,
+      next_announce_at: u64 = 0
     ) {
       this.announced_at = announced_at;
       this.allowed_from = allowed_from;
       this.allowed_until = allowed_until;
       this.cancelled = cancelled;
+      this.code_sha256 = code_sha256;
+      this.authorizes_call_contract = authorizes_call_contract;
+      this.authorizes_transaction_application =
+        authorizes_transaction_application;
+      this.authorizes_upload_contract = authorizes_upload_contract;
+      this.next_announce_at = next_announce_at;
     }
   }
 
@@ -1822,6 +2021,11 @@ export namespace escrow {
         writer.uint32(40);
         writer.bool(message.paused);
       }
+
+      if (message.max_open_per_maker != 0) {
+        writer.uint32(48);
+        writer.uint32(message.max_open_per_maker);
+      }
     }
 
     static decode(reader: Reader, length: i32): info {
@@ -1851,6 +2055,10 @@ export namespace escrow {
             message.paused = reader.bool();
             break;
 
+          case 6:
+            message.max_open_per_maker = reader.uint32();
+            break;
+
           default:
             reader.skipType(tag & 7);
             break;
@@ -1865,19 +2073,22 @@ export namespace escrow {
     max_days: u32;
     owner: Uint8Array | null;
     paused: bool;
+    max_open_per_maker: u32;
 
     constructor(
       template: string | null = null,
       deal_count: u64 = 0,
       max_days: u32 = 0,
       owner: Uint8Array | null = null,
-      paused: bool = false
+      paused: bool = false,
+      max_open_per_maker: u32 = 0
     ) {
       this.template = template;
       this.deal_count = deal_count;
       this.max_days = max_days;
       this.owner = owner;
       this.paused = paused;
+      this.max_open_per_maker = max_open_per_maker;
     }
   }
 }

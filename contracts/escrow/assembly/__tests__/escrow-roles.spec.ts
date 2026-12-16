@@ -7,6 +7,7 @@ import {
   CONTRACT_ID, OWNER, OWNER2, GUARD, MAKER, TAKER, OTHER, FEE_TO, KOIN, VUSDT, VUSDC, VETH, E8, DAY, HOUR, T0,
   SIG_CONTRACT, SIG_OTHER, at, tx, signer, signers, nobody, direct, viaContract, reset, fresh, settings, stdSettings,
   createArgs, makeDeal, queueTake, queueCancel, takeArgs, flush, transfersMade, xfer, bal, setBal, b58, because,
+  uploadTx, upgradeArgs, uploadOp, twoUploads, NEW_CODE, codeSha,
 } from "./helpers";
 
 let E: Escrow | null = null;
@@ -17,7 +18,12 @@ let TO: Uint8Array = new Uint8Array(0);
 let T: escrow.take_args | null = null;
 
 const upload = (): authority.authorize_arguments => new authority.authorize_arguments(authority.authorization_type.contract_upload, null);
-function uploadOk(e: Escrow): bool { return e.authorize(upload()).value; }
+// the upload being applied is the announced code with all three flags, and the owner signed (AB-161, AB-167), unless
+// a test says otherwise
+function uploadOk(e: Escrow, ownerSigns: bool = true): bool {
+  if (ownerSigns) signer(OWNER); else nobody();
+  return e.authorize(upload()).value;
+}
 function events(): string[] {
   const ev = MockVM.getEvents();
   const out: string[] = [];
@@ -37,7 +43,11 @@ describe("setup", () => {
     expect(() => { E!.initialize(new escrow.initialize_args(OWNER, stdSettings())); }).toThrow(); because("escrow's own key");
     tx(OWNER, null);
     expect(() => { E!.initialize(new escrow.initialize_args(OWNER, stdSettings())); }).toThrow(); because("escrow's own key");
-    tx(OWNER, SIG_CONTRACT);
+    tx(OWNER, SIG_CONTRACT); // signed by the key, but not in the upload transaction (AB-169)
+    expect(() => { E!.initialize(new escrow.initialize_args(OWNER, stdSettings())); }).toThrow(); because("same transaction as the escrow's upload");
+    uploadTx(OWNER, SIG_CONTRACT, OTHER); // a transaction uploading some other contract
+    expect(() => { E!.initialize(new escrow.initialize_args(OWNER, stdSettings())); }).toThrow(); because("same transaction as the escrow's upload");
+    uploadTx(OWNER, SIG_CONTRACT);
     expect(() => { E!.initialize(new escrow.initialize_args(new Uint8Array(0), stdSettings())); }).toThrow(); because("owner must be");
     expect(() => { E!.initialize(new escrow.initialize_args(CONTRACT_ID, stdSettings())); }).toThrow(); because("its own owner");
     expect(() => { E!.initialize(new escrow.initialize_args(OWNER, settings(FEE_TO, 16))); }).toThrow(); because("at most 15 bps");
@@ -84,7 +94,7 @@ describe("owner handover", () => {
     direct();
     E!.propose_owner(new escrow.address(OWNER2));
     E!.set_guardian(new escrow.address(GUARD));
-    E!.announce_upgrade();
+    E!.announce_upgrade(upgradeArgs());
     E!.announce_settings(settings(OTHER, 15));
     MockVM.commitTransaction();
     expect(b58(E!.get_pending_owner().value)).toBe(b58(OWNER2));
@@ -143,7 +153,7 @@ describe("guardian and pause", () => {
     expect(E!.get_token_paused(new escrow.address(KOIN)).value).toBe(true);
     expect(() => { E!.set_paused(new escrow.pause_args(false)); }).toThrow(); because("only the owner can resume");
     expect(() => { E!.set_token_paused(new escrow.token_pause_args(KOIN, false)); }).toThrow(); because("only the owner can resume");
-    expect(() => { E!.announce_upgrade(); }).toThrow(); because("not signed by the owner");
+    expect(() => { E!.announce_upgrade(upgradeArgs()); }).toThrow(); because("not signed by the owner");
     expect(() => { E!.announce_settings(stdSettings()); }).toThrow(); because("not signed by the owner");
     expect(() => { E!.set_guardian(new escrow.address(OTHER)); }).toThrow(); because("not signed by the owner");
     expect(() => { E!.propose_owner(new escrow.address(GUARD)); }).toThrow(); because("not signed by the owner");
@@ -176,7 +186,7 @@ describe("guardian and pause", () => {
     E!.set_paused(new escrow.pause_args(true));
     MockVM.commitTransaction();
     signer(MAKER);
-    expect(() => { E!.create(createArgs(KOIN, 1, VETH, 1)); }).toThrow(); because("escrow is paused");
+    expect(() => { E!.create(createArgs(KOIN, 2, VETH, 1)); }).toThrow(); because("escrow is paused");
     const f = E!.get_take_fees(new escrow.take_fees_args(d1.id, TAKER));
     signer(TAKER);
     T = takeArgs(d1, TAKER, f.fee_give, f.fee_get);
@@ -194,8 +204,8 @@ describe("guardian and pause", () => {
     E!.set_token_paused(new escrow.token_pause_args(VUSDT, true));
     MockVM.commitTransaction();
     signer(MAKER);
-    expect(() => { E!.create(createArgs(VUSDT, 1, VETH, 1)); }).toThrow(); because("tokens is paused");
-    expect(() => { E!.create(createArgs(KOIN, 1, VUSDT, 1)); }).toThrow(); because("tokens is paused");
+    expect(() => { E!.create(createArgs(VUSDT, 2, VETH, 1)); }).toThrow(); because("tokens is paused");
+    expect(() => { E!.create(createArgs(KOIN, 2, VUSDT, 1)); }).toThrow(); because("tokens is paused");
     signer(TAKER);
     T = takeArgs(d3, TAKER, f.fee_give, f.fee_get);
     expect(() => { E!.take(T!); }).toThrow(); because("tokens is paused");
@@ -271,13 +281,13 @@ describe("upgrade gate", () => {
     tx(OWNER, SIG_CONTRACT);
     expect(uploadOk(E!)).toBe(false); // nothing announced
     signer(MAKER);
-    expect(() => { E!.announce_upgrade(); }).toThrow(); because("not signed by the owner");
+    expect(() => { E!.announce_upgrade(upgradeArgs()); }).toThrow(); because("not signed by the owner");
     signer(OWNER);
     viaContract(OTHER);
-    expect(() => { E!.announce_upgrade(); }).toThrow(); because("directly");
+    expect(() => { E!.announce_upgrade(upgradeArgs()); }).toThrow(); because("directly");
     direct();
     MockVM.clearEvents();
-    E!.announce_upgrade();
+    E!.announce_upgrade(upgradeArgs());
     MockVM.commitTransaction();
     expect(events()[0]).toBe("escrow.upgrade_event: " + b58(CONTRACT_ID) + " " + b58(OWNER));
     const u = E!.get_upgrade();
@@ -288,14 +298,15 @@ describe("upgrade gate", () => {
     at(T0 + 8 * DAY + 1);
     expect(uploadOk(E!)).toBe(false);
     at(T0 + DAY);
-    tx(OTHER, SIG_CONTRACT);
+    uploadOp();
+    tx(OTHER, SIG_CONTRACT); uploadOp();
     expect(uploadOk(E!)).toBe(false); // a stranger pays
-    tx(OWNER, SIG_OTHER);
+    tx(OWNER, SIG_OTHER); uploadOp();
     expect(uploadOk(E!)).toBe(false); // no contract key
-    tx(OWNER, null);
+    tx(OWNER, null); uploadOp();
     expect(uploadOk(E!)).toBe(false);
     expect(E!.get_upgrade().announced_at).toBe(T0); // refusals change nothing
-    tx(OWNER, SIG_CONTRACT);
+    tx(OWNER, SIG_CONTRACT); uploadOp();
     MockVM.clearEvents();
     expect(uploadOk(E!)).toBe(true);
     MockVM.commitTransaction();
@@ -307,32 +318,92 @@ describe("upgrade gate", () => {
   it("8 days exactly is still allowed", () => {
     E = fresh();
     signer(OWNER);
-    E!.announce_upgrade();
+    E!.announce_upgrade(upgradeArgs());
     MockVM.commitTransaction();
     at(T0 + 8 * DAY);
-    tx(OWNER, SIG_CONTRACT);
+    tx(OWNER, SIG_CONTRACT); uploadOp();
     expect(uploadOk(E!)).toBe(true);
   });
 
-  it("cancel then re-announce restarts the full 24 hours", () => {
+  it("AB-169: no re-announcing over an open one; after a cancel, 24 hours of normal deals first; then the full 24 hours again", () => {
     E = fresh();
     signer(OWNER);
     expect(() => { E!.cancel_upgrade(); }).toThrow(); because("no upgrade");
-    E!.announce_upgrade();
+    E!.announce_upgrade(upgradeArgs());
     MockVM.commitTransaction();
+    at(T0 + 10 * HOUR);
+    signer(OWNER);
+    expect(() => { E!.announce_upgrade(upgradeArgs()); }).toThrow(); because("already announced");
     at(T0 + 23 * HOUR);
     E!.cancel_upgrade();
     MockVM.commitTransaction();
+    expect(E!.get_upgrade().next_announce_at).toBe(T0 + 23 * HOUR + DAY);
     at(T0 + DAY);
-    tx(OWNER, SIG_CONTRACT);
+    tx(OWNER, SIG_CONTRACT); uploadOp();
     expect(uploadOk(E!)).toBe(false);
     signer(OWNER);
-    E!.announce_upgrade();
+    expect(() => { E!.announce_upgrade(upgradeArgs()); }).toThrow(); because("24 hours after the last one ended");
+    setBal(KOIN, MAKER, 10 * E8);
+    makeDeal(E!, createArgs(KOIN, 2, VUSDT, 1)); // new deals work in between
+    at(T0 + 23 * HOUR + DAY);
+    signer(OWNER);
+    E!.announce_upgrade(upgradeArgs());
     MockVM.commitTransaction();
-    at(T0 + 2 * DAY - 1);
+    tx(OWNER, SIG_CONTRACT); uploadOp();
+    at(T0 + 23 * HOUR + 2 * DAY - 1);
     expect(uploadOk(E!)).toBe(false);
-    at(T0 + 2 * DAY);
+    at(T0 + 23 * HOUR + 2 * DAY);
     expect(uploadOk(E!)).toBe(true);
+  });
+
+  it("AB-169: a window that ran out unused also needs 24 hours before the next announcement", () => {
+    E = fresh();
+    signer(OWNER);
+    E!.announce_upgrade(upgradeArgs());
+    MockVM.commitTransaction();
+    at(T0 + 8 * DAY + 1);
+    signer(OWNER);
+    expect(() => { E!.announce_upgrade(upgradeArgs()); }).toThrow(); because("24 hours after the last one ended");
+    expect(E!.get_upgrade().next_announce_at).toBe(T0 + 9 * DAY);
+    at(T0 + 9 * DAY);
+    E!.announce_upgrade(upgradeArgs());
+    expect(E!.get_upgrade().announced_at).toBe(T0 + 9 * DAY);
+  });
+
+  it("AB-161: announce names the code sha256 and all three flags; only that exact upload passes", () => {
+    E = fresh();
+    signer(OWNER);
+    expect(() => { E!.announce_upgrade(new escrow.announce_upgrade_args(new Uint8Array(31), true, true, true)); }).toThrow(); because("sha256");
+    expect(() => { E!.announce_upgrade(new escrow.announce_upgrade_args(codeSha(NEW_CODE), false, true, true)); }).toThrow(); because("all three authorize flags");
+    expect(() => { E!.announce_upgrade(new escrow.announce_upgrade_args(codeSha(NEW_CODE), true, false, true)); }).toThrow(); because("all three authorize flags");
+    expect(() => { E!.announce_upgrade(new escrow.announce_upgrade_args(codeSha(NEW_CODE), true, true, false)); }).toThrow(); because("all three authorize flags");
+    E!.announce_upgrade(upgradeArgs());
+    MockVM.commitTransaction();
+    const u = E!.get_upgrade();
+    expect(b58(u.code_sha256)).toBe(b58(codeSha(NEW_CODE)));
+    expect(u.authorizes_call_contract && u.authorizes_transaction_application && u.authorizes_upload_contract).toBe(true);
+    at(T0 + DAY);
+    tx(OWNER, SIG_CONTRACT);
+    const other: u8[] = [0, 97, 115, 109, 1, 0, 0, 0, 9];
+    uploadOp(other); expect(uploadOk(E!)).toBe(false);                       // other code
+    uploadOp(NEW_CODE, false, true, true); expect(uploadOk(E!)).toBe(false); // call flag off
+    uploadOp(NEW_CODE, true, false, true); expect(uploadOk(E!)).toBe(false); // application flag off
+    uploadOp(NEW_CODE, true, true, false); expect(uploadOk(E!)).toBe(false); // upload flag off
+    uploadOp(NEW_CODE, true, true, true, OTHER); expect(uploadOk(E!)).toBe(false); // another contract's upload
+    twoUploads(other); expect(uploadOk(E!)).toBe(false);                    // the announced code plus a second upload of this escrow
+    expect(E!.get_upgrade().announced_at).toBe(T0); // refusals use nothing up
+    uploadOp(); expect(uploadOk(E!)).toBe(true);
+  });
+
+  it("AB-167: the owner must also sign the upload (paying alone is not enough)", () => {
+    E = fresh();
+    signer(OWNER);
+    E!.announce_upgrade(upgradeArgs());
+    MockVM.commitTransaction();
+    at(T0 + DAY);
+    tx(OWNER, SIG_CONTRACT); uploadOp();
+    expect(uploadOk(E!, false)).toBe(false);
+    expect(uploadOk(E!, true)).toBe(true);
   });
 
   it("no new deal while an upgrade is announced; makers can still cancel and takes still work; open again after", () => {
@@ -343,10 +414,10 @@ describe("upgrade gate", () => {
     const d2 = makeDeal(E!, createArgs(KOIN, 100 * E8, VUSDT, 10 * E8));
     at(T0 + HOUR);
     signer(OWNER);
-    E!.announce_upgrade();
+    E!.announce_upgrade(upgradeArgs());
     MockVM.commitTransaction();
     signer(MAKER);
-    expect(() => { E!.create(createArgs(KOIN, 1, VUSDT, 1)); }).toThrow(); because("upgrade of the escrow is announced");
+    expect(() => { E!.create(createArgs(KOIN, 2, VUSDT, 1)); }).toThrow(); because("upgrade of the escrow is announced");
     queueCancel(d1, MAKER); flush();
     expect(E!.cancel(new escrow.deal_id_args(d1.id)).state).toBe(3);
     MockVM.commitTransaction();
@@ -359,6 +430,27 @@ describe("upgrade gate", () => {
     at(T0 + HOUR + 8 * DAY + 1);
     makeDeal(E!, createArgs(KOIN, 1 * E8, VUSDT, 1));
     expect(E!.get_info().deal_count).toBe(3);
+  });
+
+  it("AB-160: while an upgrade is announced anyone can send an open deal back to its maker (never elsewhere)", () => {
+    E = fresh();
+    setBal(KOIN, MAKER, 1000 * E8);
+    const d = makeDeal(E!, createArgs(KOIN, 100 * E8, VUSDT, 10 * E8, null, 300)); // deadline far away
+    ID = d.id;
+    signer(OTHER);
+    expect(() => { E!.cancel(new escrow.deal_id_args(ID)); }).toThrow(); because("only the maker");
+    signer(OWNER);
+    E!.announce_upgrade(upgradeArgs());
+    MockVM.commitTransaction();
+    signer(OTHER);
+    TO = OTHER;
+    expect(() => { E!.cancel_to(new escrow.cancel_to_args(ID, TO)); }).toThrow(); because("maker");
+    queueCancel(d, MAKER); flush();
+    expect(E!.cancel(new escrow.deal_id_args(ID)).state).toBe(3);
+    MockVM.commitTransaction();
+    expect(bal(KOIN, MAKER)).toBe(1000 * E8);
+    expect(bal(KOIN, OTHER)).toBe(0);
+    expect(E!.get_open_count(new escrow.address(MAKER)).value).toBe(0);
   });
 
   it("the contract key can never sign a transfer, nor can any other contract; only the escrow's own code", () => {
@@ -385,7 +477,7 @@ describe("upgrade gate", () => {
     E!.set_token_paused(new escrow.token_pause_args(KOIN, true));
     E!.announce_settings(settings(OTHER, 15));
     E!.cancel_settings();
-    E!.announce_upgrade();
+    E!.announce_upgrade(upgradeArgs());
     E!.cancel_upgrade();
     E!.propose_owner(new escrow.address(OWNER2));
     signer(OWNER2);

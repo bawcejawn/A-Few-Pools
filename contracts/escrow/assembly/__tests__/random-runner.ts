@@ -13,7 +13,7 @@ import { escrow } from "../proto/escrow";
 import {
   CONTRACT_ID, OWNER, GUARD, MAKER, TAKER, OTHER, FEE_TO, KOIN, VUSDT, VUSDC, VETH, E8, DAY, HOUR, T0,
   at, signer, nobody, fresh, settings, queueCreate, queueTake, queueCancel, takeArgs, flush, bal, setBal, b58,
-  because, answers,
+  because, answers, upgradeArgs,
 } from "./helpers";
 
 const STEPS: i32 = 250;
@@ -34,7 +34,8 @@ let deals: MDeal[] = [];
 let now: u64 = T0;
 let paused = false;
 let tokenPaused: bool[] = [false, false, false, false];
-let upgradeAt: u64 = 0;
+let upgradeAt: u64 = 0; let nextAnnounceAt: u64 = 0;
+let openOf: i32[] = [0, 0, 0, 0];
 let curBps: u32 = 15; let curFeeTo: i32 = 3; let curCapped: bool = true;
 let pendBps: u32 = 0; let pendFeeTo: i32 = 3; let pendCapped: bool = true; let pendAt: u64 = 0;
 let feesPaid: u64[] = [0, 0, 0, 0];
@@ -51,7 +52,7 @@ function where(): string { return " (seed " + seed.toString() + " step " + step.
 function effective(): void { if (pendAt != 0 && now >= pendAt) { curBps = pendBps; curFeeTo = pendFeeTo; curCapped = pendCapped; pendAt = 0; } }
 function feeOf(tok: i32, amt: u64): u64 {
   effective();
-  let f = amt * u64(curBps) / 10000; // amounts here stay below 1e15, so this can't overflow
+  let f = (amt * u64(curBps) + 9999) / 10000; // rounded up (AB-169); amounts here stay below 1e15, so this can't overflow
   if (curCapped && (tok == 1 || tok == 2) && f > 30 * E8) f = 30 * E8;
   return f;
 }
@@ -65,6 +66,7 @@ function amount(): u64 {
   return u64(below(4000000000)) + 1;
 }
 function upgradeOpen(): bool { return upgradeAt != 0 && now <= upgradeAt + 8 * DAY; }
+function nextAnnounce(): u64 { return upgradeAt != 0 && now > upgradeAt + 8 * DAY ? upgradeAt + 9 * DAY : nextAnnounceAt; }
 
 function check(): void {
   for (let t = 0; t < 4; t++) {
@@ -95,7 +97,7 @@ function doCreate(): void {
   const wrongSigner = chance(8);
   signer(wrongSigner ? PEOPLE[(m.maker + 1) % 4] : PEOPLE[m.maker]);
   CA = a;
-  const ok = !wrongSigner && m.taker != m.maker && !paused && !tokenPaused[m.give] && !tokenPaused[m.get] && !upgradeOpen();
+  const ok = !wrongSigner && m.taker != m.maker && m.giveAmt >= 2 && openOf[m.maker] < 20 && !paused && !tokenPaused[m.give] && !tokenPaused[m.get] && !upgradeOpen();
   if (!ok) {
     expect(() => { E!.create(CA!); }).toThrow("create must be refused" + where());
     MockVM.rollbackTransaction();
@@ -107,6 +109,7 @@ function doCreate(): void {
   MockVM.commitTransaction();
   expect(d.id).toBe(u64(deals.length + 1), "new id" + where());
   deals.push(m);
+  openOf[m.maker]++;
 }
 
 function doTake(): void {
@@ -143,6 +146,7 @@ function doTake(): void {
   if (ti == 3) feeToAsSide[m.give] += m.giveAmt - fg;
   if (m.maker == 3) feeToAsSide[m.get] += m.getAmt;
   m.state = 2;
+  openOf[m.maker]--;
 }
 
 function doCancel(): void {
@@ -165,7 +169,7 @@ function doCancel(): void {
     MockVM.commitTransaction();
     if (to == 3) feeToAsSide[m.give] += m.giveAmt;
   } else {
-    const ok = m.state == 1 && (isMaker || now >= m.deadline);
+    const ok = m.state == 1 && (isMaker || now >= m.deadline || upgradeOpen()); // AB-160: anyone, while an upgrade is announced
     if (!ok) { expect(() => { E!.cancel(new escrow.deal_id_args(ID)); }).toThrow("cancel must be refused" + where()); MockVM.rollbackTransaction(); return; }
     queueCancel(E!.get_deal(new escrow.deal_id_args(ID)), PEOPLE[m.maker]); flush();
     E!.cancel(new escrow.deal_id_args(ID));
@@ -173,6 +177,7 @@ function doCancel(): void {
     if (m.maker == 3) feeToAsSide[m.give] += m.giveAmt;
   }
   m.state = 3;
+  openOf[m.maker]--;
 }
 
 function doAdmin(): void {
@@ -187,8 +192,16 @@ function doAdmin(): void {
     pendBps = bps; pendFeeTo = 3; pendCapped = capped; pendAt = now + DAY;
   }
   else if (r == 3) { signer(OWNER); effective(); if (pendAt == 0) return; E!.cancel_settings(); pendAt = 0; }
-  else if (r == 4) { signer(OWNER); E!.announce_upgrade(); upgradeAt = now; }
-  else if (r == 5) { signer(OWNER); if (upgradeAt == 0) return; E!.cancel_upgrade(); upgradeAt = 0; }
+  else if (r == 4) {
+    signer(OWNER);
+    if (upgradeOpen() || now < nextAnnounce()) { expect(() => { E!.announce_upgrade(upgradeArgs()); }).toThrow("announce must be refused" + where()); MockVM.rollbackTransaction(); return; }
+    E!.announce_upgrade(upgradeArgs()); upgradeAt = now; nextAnnounceAt = 0;
+  }
+  else if (r == 5) {
+    signer(OWNER);
+    if (!upgradeOpen()) { expect(() => { E!.cancel_upgrade(); }).toThrow("cancel_upgrade must be refused" + where()); MockVM.rollbackTransaction(); return; }
+    E!.cancel_upgrade(); upgradeAt = 0; nextAnnounceAt = now + DAY;
+  }
   else { now += u64(below(36)) * HOUR + u64(below(3600000)); at(now); }
   MockVM.commitTransaction();
 }
@@ -199,7 +212,7 @@ export function runSeed(sd: u32): void {
       E = fresh();
       // the guardian, for pause steps
       signer(OWNER); E!.set_guardian(new escrow.address(GUARD)); MockVM.commitTransaction();
-      deals = []; now = T0; at(now); paused = false; tokenPaused = [false, false, false, false]; upgradeAt = 0;
+      deals = []; now = T0; at(now); paused = false; tokenPaused = [false, false, false, false]; upgradeAt = 0; nextAnnounceAt = 0; openOf = [0, 0, 0, 0];
       curBps = 15; curFeeTo = 3; curCapped = true; pendAt = 0;
       feesPaid = [0, 0, 0, 0]; feeToAsSide = [0, 0, 0, 0];
       startFee = [0, 0, 0, 0];

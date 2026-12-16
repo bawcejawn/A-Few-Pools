@@ -36,8 +36,11 @@ describe("escrow deals", () => {
     expect(d.state).toBe(1);
     expect(bal(KOIN, CONTRACT_ID)).toBe(100 * E8);
     const t = transfersMade();
-    expect(t.length).toBe(1);
+    // the deposit, then the AB-168 probe: 1 unit back to the maker and in again (a token that can't send out is refused)
+    expect(t.length).toBe(3);
     expect(t[0]).toBe(xfer(KOIN, MAKER, CONTRACT_ID, 100 * E8));
+    expect(t[1]).toBe(xfer(KOIN, CONTRACT_ID, MAKER, 1));
+    expect(t[2]).toBe(xfer(KOIN, MAKER, CONTRACT_ID, 1));
     expect(e.get_info().deal_count).toBe(1);
     const mine = e.get_account_deals(new escrow.account_list_args(MAKER, 0, 0, false));
     expect(mine.deals.length).toBe(1);
@@ -46,38 +49,40 @@ describe("escrow deals", () => {
   it("create refuses bad input", () => {
     E = fresh();
     signer(MAKER);
-    C = createArgs(KOIN, 1, VUSDT, 1); C!.maker = new Uint8Array(3);
+    C = createArgs(KOIN, 2, VUSDT, 1); C!.maker = new Uint8Array(3);
     expect(() => { E!.create(C!); }).toThrow("bad maker"); because("maker must be");
-    C = createArgs(KOIN, 1, VUSDT, 1, MAKER);
+    C = createArgs(KOIN, 2, VUSDT, 1, MAKER);
     expect(() => { E!.create(C!); }).toThrow("taker = maker"); because("someone else");
-    C = createArgs(KOIN, 1, VUSDT, 1, CONTRACT_ID);
+    C = createArgs(KOIN, 2, VUSDT, 1, CONTRACT_ID);
     expect(() => { E!.create(C!); }).toThrow("escrow as taker"); because("escrow itself");
-    C = createArgs(KOIN, 1, KOIN, 1);
+    C = createArgs(KOIN, 2, KOIN, 1);
     expect(() => { E!.create(C!); }).toThrow("same token"); because("must be different");
-    C = createArgs(CONTRACT_ID, 1, KOIN, 1);
+    C = createArgs(CONTRACT_ID, 2, KOIN, 1);
     expect(() => { E!.create(C!); }).toThrow("escrow as token"); because("not a token");
     C = createArgs(KOIN, 0, VUSDT, 1);
     expect(() => { E!.create(C!); }).toThrow("zero give"); because("more than 0");
-    C = createArgs(KOIN, 1, VUSDT, 0);
+    C = createArgs(KOIN, 1, VUSDT, 1);
+    expect(() => { E!.create(C!); }).toThrow("give of 1"); because("at least 2 units");
+    C = createArgs(KOIN, 2, VUSDT, 0);
     expect(() => { E!.create(C!); }).toThrow("zero get"); because("more than 0");
-    C = createArgs(KOIN, 1, VUSDT, 1); C!.deadline = T0;
+    C = createArgs(KOIN, 2, VUSDT, 1); C!.deadline = T0;
     expect(() => { E!.create(C!); }).toThrow("deadline now"); because("in the future");
-    C = createArgs(KOIN, 1, VUSDT, 1); C!.deadline = T0 + 366 * DAY + 1;
+    C = createArgs(KOIN, 2, VUSDT, 1); C!.deadline = T0 + 366 * DAY + 1;
     expect(() => { E!.create(C!); }).toThrow("deadline too far"); because("366 days");
-    C = createArgs(KOIN, 1, VUSDT, 1); C!.note = "tab\there";
+    C = createArgs(KOIN, 2, VUSDT, 1); C!.note = "tab\there";
     expect(() => { E!.create(C!); }).toThrow("control char in note"); because("note:");
-    C = createArgs(KOIN, 1, VUSDT, 1); C!.note = "x".repeat(101);
+    C = createArgs(KOIN, 2, VUSDT, 1); C!.note = "x".repeat(101);
     expect(() => { E!.create(C!); }).toThrow("note too long"); because("note:");
     nobody();
-    C = createArgs(KOIN, 1, VUSDT, 1);
+    C = createArgs(KOIN, 2, VUSDT, 1);
     expect(() => { E!.create(C!); }).toThrow("not signed by the maker"); because("not signed by the maker");
     signer(MAKER);
     viaContract(OTHER);
     expect(() => { E!.create(C!); }).toThrow("through another contract"); because("through another contract");
     direct();
     // a 366-day deadline and a 100-character note are fine
-    C = createArgs(KOIN, 1, VUSDT, 1); C!.deadline = T0 + 366 * DAY; C!.note = "y".repeat(100);
-    setBal(KOIN, MAKER, 1);
+    C = createArgs(KOIN, 2, VUSDT, 1); C!.deadline = T0 + 366 * DAY; C!.note = "y".repeat(100);
+    setBal(KOIN, MAKER, 2);
     makeDeal(E!, C!);
     expect(E!.get_info().deal_count).toBe(1);
   });
@@ -91,11 +96,67 @@ describe("escrow deals", () => {
     expect(E!.get_info().deal_count).toBe(0);
   });
 
+  it("AB-168: a deposit that can't leave again is refused at create (refused out, short out, short arrival)", () => {
+    E = fresh();
+    signer(MAKER);
+    setBal(KOIN, MAKER, 1000);
+    C = createArgs(KOIN, 100, VUSDT, 1);
+    // deposit arrives exactly, then the 1-unit probe back to the maker is refused by the token
+    balAnswer(0); okAnswer(); balAnswer(100); balAnswer(100); balAnswer(900); refuseAnswer("locked"); flush();
+    expect(() => { E!.create(C!); }).toThrow("refused out"); because("locked"); // (on a real chain the token's refusal reverts the whole transaction)
+    // the probe takes 2 from the escrow for 1 sent (a sender fee)
+    balAnswer(0); okAnswer(); balAnswer(100); balAnswer(100); balAnswer(900); okAnswer(); balAnswer(98); flush();
+    expect(() => { E!.create(C!); }).toThrow("sender fee"); because("took more than the amount sent");
+    // the probe leaves exactly but the maker gets less (a tax on the way out)
+    balAnswer(0); okAnswer(); balAnswer(100); balAnswer(100); balAnswer(900); okAnswer(); balAnswer(99); balAnswer(900); flush();
+    expect(() => { E!.create(C!); }).toThrow("short arrival"); because("the maker would not receive");
+    expect(E!.get_info().deal_count).toBe(0);
+    expect(E!.get_open_count(new escrow.address(MAKER)).value).toBe(0);
+  });
+
+  it("AB-169: one maker can have at most 20 open deals; a cancel or take frees a slot", () => {
+    const e = fresh();
+    setBal(KOIN, MAKER, 1000 * E8);
+    let first: escrow.deal | null = null;
+    for (let i = 0; i < 20; i++) {
+      const d = makeDeal(e, createArgs(KOIN, E8, VUSDT, E8));
+      if (i == 0) first = d;
+    }
+    expect(e.get_open_count(new escrow.address(MAKER)).value).toBe(20);
+    expect(e.get_info().max_open_per_maker).toBe(20);
+    E = e;
+    signer(MAKER);
+    C = createArgs(KOIN, E8, VUSDT, E8);
+    expect(() => { E!.create(C!); }).toThrow("21st"); because("20 open deals");
+    signer(MAKER);
+    queueCancel(first!, MAKER); flush();
+    e.cancel(new escrow.deal_id_args(first!.id));
+    MockVM.commitTransaction();
+    expect(e.get_open_count(new escrow.address(MAKER)).value).toBe(19);
+    makeDeal(e, createArgs(KOIN, E8, VUSDT, E8));
+    expect(e.get_open_count(new escrow.address(MAKER)).value).toBe(20);
+    setBal(VUSDT, TAKER, 10 * E8);
+    take(e, e.get_deal(new escrow.deal_id_args(2)), TAKER);
+    expect(e.get_open_count(new escrow.address(MAKER)).value).toBe(19);
+    // cancel_to frees a slot too
+    const d3 = e.get_deal(new escrow.deal_id_args(3));
+    signer(MAKER);
+    queueCancel(d3, OTHER); flush();
+    e.cancel_to(new escrow.cancel_to_args(3, OTHER));
+    MockVM.commitTransaction();
+    expect(e.get_open_count(new escrow.address(MAKER)).value).toBe(18);
+    // another maker is not affected
+    setBal(KOIN, OTHER, 10 * E8);
+    const C2 = createArgs(KOIN, E8, VUSDT, E8); C2.maker = OTHER;
+    makeDeal(e, C2);
+    expect(e.get_open_count(new escrow.address(OTHER)).value).toBe(1);
+  });
+
   it("nothing works before initialize", () => {
     reset();
     E = new Escrow();
     signer(MAKER);
-    C = createArgs(KOIN, 1, VUSDT, 1);
+    C = createArgs(KOIN, 2, VUSDT, 1);
     expect(() => { E!.create(C!); }).toThrow("not initialized"); because("not initialized");
   });
 
@@ -139,20 +200,21 @@ describe("escrow deals", () => {
     expect(bal(KOIN, MAKER)).toBe(1000000 * E8);
   });
 
-  it("tiny amounts: a fee that rounds to 0 is skipped (no transfer)", () => {
+  it("tiny amounts: the fee rounds up, so splitting a deal into dust never dodges it (AB-169)", () => {
     const e = fresh();
     setBal(KOIN, MAKER, 666);
-    setBal(VUSDT, TAKER, 5);
+    setBal(VUSDT, TAKER, 6);
     const d = makeDeal(e, createArgs(KOIN, 666, VUSDT, 5));
     const f = e.get_take_fees(new escrow.take_fees_args(d.id, TAKER));
-    expect(f.fee_give).toBe(0);
-    expect(f.fee_get).toBe(0);
+    expect(f.fee_give).toBe(1);   // 0.999 -> 1
+    expect(f.fee_get).toBe(1);    // 0.0075 -> 1
     take(e, d, TAKER);
-    expect(transfersMade().length).toBe(2);
-    expect(bal(KOIN, TAKER)).toBe(666);
+    expect(transfersMade().length).toBe(4);
+    expect(bal(KOIN, TAKER)).toBe(665);
+    expect(bal(VUSDT, MAKER)).toBe(5);
   });
 
-  it("rounding: 0.15% rounds down, exact at the 10,000 boundary, no overflow on huge amounts", () => {
+  it("rounding: 0.15% rounds up, exact at the 10,000 boundary, no overflow on huge amounts", () => {
     const e = fresh();
     const big: u64 = 18000000000000000000; // close to the u64 limit
     setBal(KOIN, MAKER, big);
@@ -163,8 +225,8 @@ describe("escrow deals", () => {
     expect(f.fee_get).toBe(15);
     const d2 = makeDeal(e, createArgs(VETH, 6666, KOIN, 13333));
     const f2 = e.get_take_fees(new escrow.take_fees_args(d2.id, TAKER));
-    expect(f2.fee_give).toBe(9);   // 9.999 -> 9
-    expect(f2.fee_get).toBe(19);   // 19.9995 -> 19
+    expect(f2.fee_give).toBe(10);  // 9.999 -> 10
+    expect(f2.fee_get).toBe(20);   // 19.9995 -> 20
   });
 
   it("the fee wallet as taker pays no fee; a 0 bps setting charges nothing", () => {

@@ -6,16 +6,27 @@ version adds an owner, a 24-hour upgrade notice, a pause and an in-contract fee 
 | method | who | what |
 |---|---|---|
 | `initialize(owner, settings)` | contract key, once, in the upload transaction | owner and first fee settings |
-| `create(...)` | maker | deposit `give_amount`; refused while paused or while an upgrade is announced |
+| `create(...)` | maker | deposit `give_amount` (at least 2 units; it must arrive exactly and be able to leave again: 1 unit goes back and in); at most 20 open deals per maker; refused while paused or while an upgrade is announced |
 | `take(..., fee_give, fee_get)` | taker | maker gets exactly `get_amount`; taker pays `fee_get` on top and gets `give_amount - fee_give`; refused unless the terms and fees match |
-| `cancel(id)` | maker; anyone after the deadline | tokens back to the maker; always works |
+| `cancel(id)` | maker; anyone after the deadline or while an upgrade is announced | tokens back to the maker; always works |
 | `cancel_to(id, to)` | maker | tokens to another wallet of the maker's; always works |
 | `propose_owner`, `accept_owner` | owner, then the new owner | two-step handover; clears guardian, announced upgrade and announced fee change |
 | `set_guardian` | owner | a wallet that may pause but never resume |
 | `set_paused`, `set_token_paused` | owner or guardian (pause), owner (resume) | stops create and take only |
 | `announce_settings`, `cancel_settings` | owner | fee wallet, fee (0 to 15 bps per side), up to 10 per-token caps; effective 24 hours after the announcement |
-| `announce_upgrade`, `cancel_upgrade` | owner | the contract key may upload new code only 24 hours to 8 days later, owner paying, once |
-| `get_*` | anyone | read-only |
+| `announce_upgrade(code_sha256, flags)`, `cancel_upgrade` | owner | the contract key may upload exactly that code (sha256 and all three authorize flags) only 24 hours to 8 days later, owner paying and signing, once; the next announcement only 24 hours after one ends |
+| `get_*` | anyone | read-only (`get_upgrade` shows an announced upgrade, `get_open_count` a maker's open deals) |
+
+Fees round up to whole token units (0.15% of 666 units is 1), so splitting a deal into dust never dodges the fee.
+On tiny amounts that minimum of 1 unit is more than 0.15% (2 units given pays 1): the taker sees both fees and names
+them in `take`, so nothing is charged by surprise. For real amounts (8-decimal tokens) the difference is at most
+0.00000001 of a token.
+
+Pause: the guardian's authority is checked before the owner's, so an owner wallet whose own check fails can't block
+the guardian's pause (a guardian wallet that fails its check is fixed by the owner naming another guardian).
+
+The open-deal count per maker starts with this version: if it were ever uploaded over an escrow that already has open
+deals, those makers could open up to 20 more (closing an old deal never takes a count below 0).
 
 Every call except the reads must come straight from the signer's transaction, never from another contract.
 Upload with `authorizes_call_contract`, `authorizes_transaction_application` and `authorizes_upload_contract` on.
