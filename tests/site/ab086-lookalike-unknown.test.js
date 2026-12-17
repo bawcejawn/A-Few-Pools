@@ -26,11 +26,11 @@ test('AB-086: a letter the table does not know is never dropped: it may stand fo
 });
 
 test('AB-086 review: symbols, bars and combining letters standing in for a letter are not dropped either', () => {
-  for (const sym of ['ᛕⵔⵏN', 'Kⵔⵏᑎ', 'K○IN', 'K◯IN', 'K⭕IN', 'KO|N', 'KO!N', 'K\u0366IN', 'K\u0366\u0365N']) {
+  for (const sym of ['ĸOIN', 'ƘOIN', 'ʞOIN', 'ꞰOIN', 'KƟIN', 'KꝊIN', 'KOƗN', 'KOǀN', 'KOIƝ', 'ᛕⵔⵏN', 'Kⵔⵏᑎ', 'K○IN', 'K◯IN', 'K⭕IN', 'KO|N', 'KO!N', 'K\u0366IN', 'K\u0366\u0365N']) {
     assert.match(String(why(sym)), /not the real KOIN/, sym);
   }
   const VHP = { sym: 'VHP', id: '18tWNU7E4yuQzz7hMVpceb9ixmaWLVyQsr' };
-  for (const sym of ['ᐯ\u{10285}P', 'ᐯHᑭ', 'ᐯᕼᑭ']) {
+  for (const sym of ['ᐯ\u{10285}P', 'ᐯHᑭ', 'ᐯᕼᑭ', 'VĦP', 'VƎP', 'ꝨHP']) {
     assert.match(String(S.blockReason({ sym, id: FAKE, listed: false }, [VHP])), /not the real VHP/, sym);
   }
 });

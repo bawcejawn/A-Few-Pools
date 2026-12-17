@@ -51,7 +51,10 @@
     .map(n => [n, new RegExp(`\\p{Script=${n}}`, 'u')]);
   const LOOKALIKE = /[\p{Script=Lisu}\p{Script=Cherokee}\p{Script=Canadian_Aboriginal}\p{Script=Runic}\p{Script=Tifinagh}\p{Script=Coptic}\p{Script=Old_Italic}\p{Script=Deseret}\p{Script=Gothic}\p{Script=Osage}\p{Script=Vai}\p{Script=Bamum}\p{Script=Nko}\p{Script=Old_Permic}\p{Script=Carian}\p{Script=Lycian}\p{Script=Glagolitic}\p{Script=Ogham}\p{Script=Warang_Citi}\p{Script=Mende_Kikakui}]/u;
   const scriptOf = c => { for (const [n, r] of SCRIPTS) if (r.test(c)) return n; return 'other:' + c; };
+  // (wildOk reads the symbol with NFKC, fold with NFKD on purpose: a mark NFKC leaves on its own counts as a symbol
+  // here, which only widens the wildcard)
   function wildOk(sym) {
+    if ([...fold(sym)].some(c => !/[a-z]/.test(c) && /\p{Script=Latin}/u.test(c))) return true; // Ƙ, Ɵ, Ɨ, Ħ: Latin letters the table doesn't map
     const chars = [...String(sym || '').normalize('NFKC')].filter(c => !/[\s\p{Cf}._\-]/u.test(c));
     const letters = chars.filter(c => /[\p{L}\p{N}]/u.test(c) && !/[0-9]/.test(c));
     if (new Set(letters.map(scriptOf)).size >= 2) return true;
