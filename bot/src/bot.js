@@ -2605,12 +2605,15 @@ class Bot {
   claimedOf(token) { return BigInt(this.claimed[token] || 0); }
   setClaimed(token, v) { const c = this.claimed; if (v > 0n) c[token] = v.toString(); else delete c[token]; try { fs.writeFileSync(this.claimedFile(), JSON.stringify(c)); } catch (e) {} }
   // AB-050: claim one pool's owner fees holding back one token (v5 pools only). Returns { id, p (with the held
-  // token's fees set to 0, so only what was paid is booked), paid, hold }, 'paused', or null when nothing went through.
+  // token's fees set to 0, so only what was paid is booked), paid, hold }, 'paused' (paused, or the mana kept for VHP
+  // would be touched: the split stops), or null when nothing went through.
   async claimHolding(contract, p) {
     if (!this.chain.poolVersion || (await this.chain.poolVersion(contract)) < 5) return null;
     for (const hold of [p.tokenA, p.tokenB]) {
       const paidFees = hold === p.tokenA ? p.feesB : p.feesA;
       if (!(paidFees > 0n)) continue; // nothing to claim on the other side
+      // each try is one more transaction: stop when the mana kept back for VHP would be touched (as the split does)
+      { const w = await this.wallet(); if (this.vhpManaReserve(w) > 0n && this.manaHeld(w, 'Fee claims')) return 'paused'; }
       try {
         const t = await this.sign([await this.chain.claimOp(contract, p.tokenA, p.tokenB, this.address, hold)], BIG_TX_MANA);
         return { id: t.id, paid: hold === p.tokenA ? p.tokenB : p.tokenA, hold, p: { ...p, feesA: hold === p.tokenA ? 0n : p.feesA, feesB: hold === p.tokenB ? 0n : p.feesB } };

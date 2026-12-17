@@ -938,7 +938,7 @@
   function renderFees() {
     renderFeeSettings(); renderV2();
     const rows = POOLS.filter(p => p.ofA || p.ofB);
-    $('feeBody').innerHTML = rows.length ? rows.map(p => `<tr><td>${p.A}/${p.B}</td><td>${fmt(fromRaw(p.ofA, T[p.A].dec), 6)} ${p.A} · ${fmt(fromRaw(p.ofB, T[p.B].dec), 6)} ${p.B}</td><td><button class="btn small" data-claim="${esc(p.A)}/${esc(p.B)}">Claim</button>${V5 ? ` <button class="btn small" data-claim="${esc(p.A)}/${esc(p.B)}" data-hold="${esc(p.B)}" title="Claim ${esc(p.A)} only; the ${esc(p.B)} fees stay owed in the pool (for a token that can't move)">${esc(p.A)} only</button> <button class="btn small" data-claim="${esc(p.A)}/${esc(p.B)}" data-hold="${esc(p.A)}" title="Claim ${esc(p.B)} only; the ${esc(p.A)} fees stay owed in the pool (for a token that can't move)">${esc(p.B)} only</button>` : ''}</td></tr>`).join('')
+    $('feeBody').innerHTML = rows.length ? rows.map(p => `<tr><td>${esc(p.A)}/${esc(p.B)}</td><td>${fmt(fromRaw(p.ofA, T[p.A].dec), 6)} ${p.A} · ${fmt(fromRaw(p.ofB, T[p.B].dec), 6)} ${p.B}</td><td><button class="btn small" data-claim="${esc(p.A)}/${esc(p.B)}">Claim</button>${V5 && p.ofA && p.ofB ? ` <button class="btn small" data-claim="${esc(p.A)}/${esc(p.B)}" data-hold="${esc(p.B)}" title="Claim ${esc(p.A)} only; the ${esc(p.B)} fees stay owed in the pool (for a token that can't move)">${esc(p.A)} only</button> <button class="btn small" data-claim="${esc(p.A)}/${esc(p.B)}" data-hold="${esc(p.A)}" title="Claim ${esc(p.B)} only; the ${esc(p.A)} fees stay owed in the pool (for a token that can't move)">${esc(p.B)} only</button>` : ''}</td></tr>`).join('')
       : '<tr><td class="empty">No fees waiting yet.</td></tr>';
     $('feeAll').hidden = rows.length < 2;
   }

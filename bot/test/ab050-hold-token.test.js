@@ -102,3 +102,40 @@ test('ab050 v5: when the other token has no fees, nothing is claimed holding it 
   assert.strictEqual(r.pools, 1);
   assert.ok(!chain.sent.flat().some(o => o.hold));
 });
+
+test('ab050 v5: tokenB frozen: holding A is refused, holding B goes through', async () => {
+  const { bot, chain } = setup(5);
+  chain.ownFees = async () => [
+    { tokenA: ADDR.KOIN, tokenB: USDT, feesA: 300n * E8, feesB: 20n * E8 },
+    { tokenA: ADDR.KOIN, tokenB: FRZ, feesA: 7n * E8, feesB: 50n * E8 },
+  ];
+  chain.send = async (s, ops) => {
+    if (ops.some(o => o.claim[1] === FRZ && o.hold !== FRZ)) throw new Error('reverted: frozen');
+    chain.sent.push(ops); return { id: '0xok' + chain.sent.length };
+  };
+  const r = await bot.feeCheck(() => 10);
+  assert.strictEqual(r.pools, 2);
+  assert.deepStrictEqual(chain.sent.flat().find(o => o.hold), { claim: [ADDR.KOIN, FRZ, BOT], hold: FRZ });
+  assert.strictEqual(bot.claimedOf(FRZ), 0n);
+});
+
+test('ab050 v5: a pause, or the mana kept for VHP, stops the held claim and nothing more is sent', async () => {
+  const { bot, chain } = setup(5);
+  let n = 0;
+  chain.send = async (s, ops) => {
+    n++;
+    if (ops.some(o => o.hold)) throw new Error('paused: STOP file');
+    if (ops.some(o => o.claim[0] === FRZ)) throw new Error('reverted: frozen');
+    chain.sent.push(ops); return { id: '0xok' + chain.sent.length };
+  };
+  await bot.feeCheck(() => 10).catch(() => {});
+  assert.ok(!chain.sent.flat().some(o => o.hold));
+  const b = setup(5);
+  b.bot.vhpManaReserve = () => 1n; b.bot.manaHeld = () => true;
+  const sentBefore = [];
+  b.chain.send = async (s, ops) => { sentBefore.push(ops); if (ops.length > 1 || ops.some(o => o.claim[0] === FRZ)) throw new Error('reverted: frozen'); b.chain.sent.push(ops); return { id: '0xok' }; };
+  b.bot.claimHolding = b.bot.claimHolding.bind(b.bot);
+  const res = await b.bot.claimHolding('C', { tokenA: FRZ, tokenB: ADDR.KOIN, feesA: 50n * E8, feesB: 7n * E8 });
+  assert.strictEqual(res, 'paused', 'mana kept for VHP: no held claim is signed');
+  assert.ok(!sentBefore.some(ops => ops.some(o => o.hold)));
+});

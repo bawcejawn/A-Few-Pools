@@ -38,7 +38,7 @@ test('AB-050: a token outside the pair, or an older contract, is refused before 
   assert.strictEqual(sent.length + old.sent.length, 0);
 });
 
-test('AB-050: the "only" buttons appear only on v5 and pass the held token', () => {
-  assert.match(pools, /\$\{V5 \? ` <button class="btn small" data-claim="\$\{esc\(p\.A\)\}\/\$\{esc\(p\.B\)\}" data-hold="\$\{esc\(p\.B\)\}"/);
+test('AB-050: the "only" buttons appear only on v5, only when both sides have fees, and pass the held token', () => {
+  assert.match(pools, /\$\{V5 && p\.ofA && p\.ofB \? ` <button class="btn small" data-claim="\$\{esc\(p\.A\)\}\/\$\{esc\(p\.B\)\}" data-hold="\$\{esc\(p\.B\)\}"/);
   assert.match(pools, /guarded\(doClaim\)\(b\.dataset\.claim, b\.dataset\.hold \|\| null\)/);
 });
