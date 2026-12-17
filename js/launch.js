@@ -84,12 +84,17 @@
   const requestLink = (token, base) => `https://afewpools.com/launch.html?token=${encodeURIComponent(token)}&base=${encodeURIComponent(base)}`;
   // the deposit's worth in KOIN, counted on the base side only (Carl: "10,000 KOIN for one side"); baseAmount = the
   // amount actually sent, as a plain number
-  function koinWorth(baseIsKoin, baseAmount, pxBase, pxKoin) {
+  function koinWorth(baseIsKoin, baseAmount, pxBase, pxKoin, depthKoin) {
     const a = Number(baseAmount);
     if (!(a > 0)) return 0;
     if (baseIsKoin) return a;
     // a non-KOIN base is priced from pool prices that a swap made just before could move: count only 80% of it
-    return pxBase > 0 && pxKoin > 0 ? a * pxBase / pxKoin * 0.8 : null; // null: no price, can't tell
+    if (!(pxBase > 0 && pxKoin > 0)) return null; // null: no price, can't tell
+    const w = a * pxBase / pxKoin * 0.8;
+    // AB-112: the pool that priced the base must hold at least that much KOIN. A thin pool (10 KOIN) pushed up by a
+    // swap could otherwise claim any worth; to claim W KOIN here, W KOIN has to sit in the pricing pool.
+    if (depthKoin !== undefined && !(Number(depthKoin) >= w)) return null;
+    return w;
   }
   // the locks the launcher may pick: the required one or any longer one (0 = no lock, Infinity = lifetime)
   function lockChoices(requiredDays) {
@@ -223,9 +228,10 @@
     const T = A().T, koinId = (T.KOIN || {}).id;
     const raw = (v, dec) => { try { return A().toRaw(v, dec); } catch (e) { return 0n; } };
     const amtBase = raw($('lnAmtBase').value, b.dec), amtTok = raw($('lnAmtTok').value, S.tok.dec);
-    const px = (sym, id) => { try { return T[sym] && T[sym].id === id ? A().pxOf(sym) : 0; } catch (e) { return 0; } };
-    const worth = koinWorth(S.base === koinId, A().fromRaw(amtBase, b.dec), px(b.sym, b.id), px('KOIN', koinId));
-    const need = worth === null ? { ok: false, reason: 'No price for ' + b.sym + ' right now, so the KOIN worth can not be counted. Use KOIN as the base, or try again later.' } : L().requiredLock(worth, L().SETTINGS);
+    const px = (sym, id) => { try { return T[sym] && T[sym].id === id && A().chainKoin ? A().chainKoin(sym) : 0; } catch (e) { return 0; } }; // AB-112: KOIN per token read from the chain (pool reserves), never the KoinDX API
+    const dk = sym => { try { return A().chainKoinDepth ? A().chainKoinDepth(sym) : 0; } catch (e) { return 0; } }; // KOIN in the pool that priced it
+    const worth = koinWorth(S.base === koinId, A().fromRaw(amtBase, b.dec), px(b.sym, b.id), px('KOIN', koinId), dk(b.sym));
+    const need = worth === null ? { ok: false, reason: 'No price for ' + b.sym + ' right now from a pool deep enough to back this amount, so the KOIN worth can not be counted. Use KOIN as the base, or try again later.' } : L().requiredLock(worth, L().SETTINGS);
     return { b, amtBase, amtTok, worth, need };
   }
   function paintDeposit() {
@@ -269,8 +275,9 @@
   function fitsRules(q, lk) {
     if (!q.amtBase) return 'Unknown: no amount given';
     const b = baseTok(), T = A().T, koinId = (T.KOIN || {}).id;
-    const px = (sym, id) => { try { return T[sym] && T[sym].id === id ? A().pxOf(sym) : 0; } catch (e) { return 0; } };
-    const worth = b ? koinWorth(S.base === koinId, q.amtBase, px(b.sym, b.id), px('KOIN', koinId)) : null;
+    const px = (sym, id) => { try { return T[sym] && T[sym].id === id && A().chainKoin ? A().chainKoin(sym) : 0; } catch (e) { return 0; } }; // AB-112: KOIN per token read from the chain (pool reserves), never the KoinDX API
+    const dk = sym => { try { return A().chainKoinDepth ? A().chainKoinDepth(sym) : 0; } catch (e) { return 0; } }; // KOIN in the pool that priced it
+    const worth = b ? koinWorth(S.base === koinId, q.amtBase, px(b.sym, b.id), px('KOIN', koinId), dk(b.sym)) : null;
     if (worth === null) return 'Unknown: no price for the base right now';
     const need = L().requiredLock(worth, L().SETTINGS);
     if (!need.ok) return 'No: ' + need.reason;
@@ -280,8 +287,9 @@
   function requestState() {
     const b = baseTok(); if (!b) return null;
     const T = A().T, koinId = (T.KOIN || {}).id, v = $('lnRqBase').value.trim();
-    const px = (sym, id) => { try { return T[sym] && T[sym].id === id ? A().pxOf(sym) : 0; } catch (e) { return 0; } };
-    const worth = v ? koinWorth(S.base === koinId, v, px(b.sym, b.id), px('KOIN', koinId)) : 0;
+    const px = (sym, id) => { try { return T[sym] && T[sym].id === id && A().chainKoin ? A().chainKoin(sym) : 0; } catch (e) { return 0; } }; // AB-112: KOIN per token read from the chain (pool reserves), never the KoinDX API
+    const dk = sym => { try { return A().chainKoinDepth ? A().chainKoinDepth(sym) : 0; } catch (e) { return 0; } }; // KOIN in the pool that priced it
+    const worth = v ? koinWorth(S.base === koinId, v, px(b.sym, b.id), px('KOIN', koinId), dk(b.sym)) : 0;
     const need = !v ? null : worth === null ? { ok: false, reason: 'No price for ' + b.sym + ' right now, so the KOIN worth can not be counted yet.' } : L().requiredLock(worth, L().SETTINGS);
     return { b, worth, need };
   }

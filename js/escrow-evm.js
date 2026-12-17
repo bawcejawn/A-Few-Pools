@@ -477,13 +477,23 @@ async function closeDeal(d, how) {
 
 // ---------- put the escrow on a chain (site owner) ----------
 
+// AB-109: sha256 of the full creation code (kt/tools/escrow/evm/EscrowFee.json "bytecode", our build of
+// tools/escrow/evm/EscrowFee.sol at kt/SOURCE) that may be put on a chain. A new build needs a reviewed change here
+// (tests/site/ab109-escrow-creation-pin.test.js checks the JSON against it).
+export const ESCROW_CREATION = Object.freeze({
+  '10b0bda7b98f6eadedfe302c0f565988b01ad62935b947f3a3c318f831573aeb': 'afp-escrow-fee/3',
+});
+
 async function deploy() {
   await termsAgreed('beforeSend');
   const chain = state.chain;
   const feeTo = isMainnet(chain) ? evmFeeWallet(state.key) : wallet();
   const build = await (await fetch('kt/tools/escrow/evm/EscrowFee.json', { cache: 'no-store' })).json();
   const runtimeSha = await sha256Hex(hexToBytes(String(build.runtime || '')));
-  if (build.template !== TAKES_DEALS || ESCROW_RUNTIME[runtimeSha] !== TAKES_DEALS || !String(build.bytecode || '').includes(String(build.runtime).slice(2))) throw new Error('The contract build did not load. Nothing was sent.');
+  // AB-109: the whole creation code is pinned too, not only the runtime it returns (changed set-up code could plant a
+  // deal in storage before returning the pinned runtime, the AB-101 pattern)
+  const creationSha = await sha256Hex(hexToBytes(String(build.bytecode || '')));
+  if (build.template !== TAKES_DEALS || ESCROW_RUNTIME[runtimeSha] !== TAKES_DEALS || ESCROW_CREATION[creationSha] !== TAKES_DEALS || !String(build.bytecode || '').includes(String(build.runtime).slice(2))) throw new Error('The contract build did not load. Nothing was sent.');
   const r = await sendWalletTx({ wallet: window.ethereum, url: chain.rpc, chain, from: wallet(), tx: { data: escrowDeployData(build.bytecode, feeTo), value: '0x0' }, onStep: (s) => say('evm-deploy-status', s === 'sign' ? 'Confirm in your wallet…' : 'Waiting for the chain…') });
   // a brand-new escrow is not pinned yet, so only its code and fee wallet are checked here; deals and sends use
   // checkEvmEscrow, which on a mainnet accepts only the pinned address (added in a reviewed PR)

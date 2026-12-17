@@ -21,15 +21,15 @@
   let lang = null;
   try {
     const q = new URLSearchParams(location.search).get('lang');
-    if (q && LANGS[q]) { lang = q; store.set(q); }
+    if (q && Object.hasOwn(LANGS, q)) { lang = q; store.set(q); } // AB-092: own keys only (?lang=constructor)
   } catch (e) {}
-  if (!lang) { const s = store.get(); if (s && LANGS[s]) lang = s; }
+  if (!lang) { const s = store.get(); if (s && Object.hasOwn(LANGS, s)) lang = s; }
   if (!lang && !REVIEW) {
     const nav = (navigator.languages && navigator.languages[0]) || navigator.language || 'en';
     lang = /^es\b/i.test(nav) ? 'es' : 'en';
   }
   if (!lang) lang = 'en';
-  const table = (window.AFP_I18N || {})[lang];
+  const table = Object.hasOwn(window.AFP_I18N || {}, lang) ? window.AFP_I18N[lang] : undefined;
   if (lang !== 'en' && !table) lang = 'en';
 
   window.AFP_LANG = lang;
@@ -38,13 +38,13 @@
   if (!REVIEW || lang !== 'en') window.AFP_LANGS = LANGS;
   // drop ?lang= from the address before reloading, or the link would switch the language straight back
   window.AFP_setLang = l => {
-    if (!LANGS[l]) return; store.set(l);
+    if (!Object.hasOwn(LANGS, l)) return; store.set(l);
     try { const u = new URL(location.href); if (u.searchParams.has('lang')) { u.searchParams.delete('lang'); location.replace(u.href); return; } } catch (e) {}
     location.reload();
   };
   const norm = s => s.replace(/\s+/g, ' ').trim();
   // for site-nav.js and app.js: translate one fixed label (returns the English when there is no entry)
-  window.AFP_t = s => (lang === 'en' ? s : (table.text[norm(s)] || s));
+  window.AFP_t = s => (lang === 'en' ? s : (Object.hasOwn(table.text, norm(s)) ? table.text[norm(s)] : s));
   if (lang === 'en') return;
   document.documentElement.lang = lang;
 
