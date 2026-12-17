@@ -41,8 +41,9 @@ test('the start price of a token comes from its deepest KOIN pair, KOIN from a $
 
 test('the first-deposit fill and the far-from-market warning use the chain-read price; the list price needs the median KOIN price', () => {
   const s = src('js/pools.js');
-  assert.match(s, /const pa = pxOf\(s\.p\.A\), pb = pxOf\(s\.p\.B\);/);
-  assert.match(s, /const mA = pxOf\(s\.p\.A\), mB = pxOf\(s\.p\.B\);/);
+  // AB-112: the fill and the warning use KOIN prices read from the chain (chainRatio), never pxOf's KoinDX list fallback
+  assert.match(s, /const pa = pxOf\(s\.p\.A\), pb = pxOf\(s\.p\.B\), ref = chainRatio\(s\.p\.A, s\.p\.B\);\s*if \(s\.first && ref > 0\)/);
+  assert.match(s, /try \{ await loadChainKoin\(\); \} catch \(e\) \{[^}]*\}\s*const ref = chainRatio\(s\.p\.A, s\.p\.B\);/);
   // run mkt(): the KoinDX ratio to KOIN, rescaled to the on-chain median KOIN price; nothing without that median
   const code = s.slice(s.indexOf('  const mkt = sym => {'), s.indexOf('  };', s.indexOf('  const mkt = sym => {')) + 4);
   const run = (KOIN_USD) => new Function('T', 'MARKET', 'MARKET_KOINPX', 'KOIN_USD', code + '\nreturn mkt;')({ KOIN: {}, TKN: {}, vUSDT: { usd: 1 } }, { KOIN: 0.5, TKN: 0.05, vUSDT: 1 }, 0.5, KOIN_USD);
