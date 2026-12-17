@@ -125,7 +125,9 @@ async function readOpenList(read, method, args, now, pages, newest = false) {
     got += BigInt(page.length);
     // AB-076: newest (replies): free messages can flood a list past what is read, and new ones are added at the end.
     // Then the first page (already read) is kept, and the rest of the reads cover the END of the list, so a real reply
-    // posted after a flood is still seen. The list is then not complete (the page says so).
+    // posted after a flood is usually seen. Not always: a removal swaps the last entry into the gap (Offers.ts), so a
+    // spammer who cancels a middle message can move it into the unread middle. The list is then not complete (the page
+    // says so).
     if (newest && p === 0 && total > BigInt(pages * PAGE)) {
       base = total - BigInt((pages - 1) * PAGE) - BigInt(PAGE);
       skipped = true;
