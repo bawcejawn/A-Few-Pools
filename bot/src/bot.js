@@ -1865,6 +1865,18 @@ class Bot {
           done.push(p); ids.push(t.id);
         } catch (e1) {
           if (/^paused/.test(e1.message)) break;
+          // AB-050 (v5 pools): one token of the pool may refuse to move (frozen). Claim the other token alone; the
+          // held token's fees stay owed in the pool and the pool is parked for a day like a refused one
+          const held = await this.claimHolding(op.contract, p);
+          if (held === 'paused') break;
+          if (held) {
+            done.push(held.p); ids.push(held.id);
+            this.feeParked[pk(p)] = Date.now() + 24 * 3600e3;
+            this.log(`pool ${p.tokenA.slice(0, 6)}/${p.tokenB.slice(0, 6)}: claimed ${held.paid.slice(0, 6)} only, ${held.hold.slice(0, 6)} fees stay owed; pool skipped for 24 hours`);
+            await this.notifier.send('alert', 'fee-claim-held:' + pk(p), 'Owner fees of one pool: one token held back',
+              `The chain refused the full owner-fee claim of pool ${p.tokenA} / ${p.tokenB}, so the bot claimed ${held.paid} alone. The fees of ${held.hold} stay owed in the pool (often that token has frozen or blocked transfers) and are claimed later. The bot skips that pool for 24 hours.`, 24 * 3600e3).catch(() => {});
+            continue;
+          }
           refused.push(p);
           this.log(`fee claim refused for pool ${p.tokenA.slice(0, 6)}/${p.tokenB.slice(0, 6)} (${String(e1.message).slice(0, 120)})`);
         }
@@ -2592,6 +2604,23 @@ class Bot {
   }
   claimedOf(token) { return BigInt(this.claimed[token] || 0); }
   setClaimed(token, v) { const c = this.claimed; if (v > 0n) c[token] = v.toString(); else delete c[token]; try { fs.writeFileSync(this.claimedFile(), JSON.stringify(c)); } catch (e) {} }
+  // AB-050: claim one pool's owner fees holding back one token (v5 pools only). Returns { id, p (with the held
+  // token's fees set to 0, so only what was paid is booked), paid, hold }, 'paused', or null when nothing went through.
+  async claimHolding(contract, p) {
+    if (!this.chain.poolVersion || (await this.chain.poolVersion(contract)) < 5) return null;
+    for (const hold of [p.tokenA, p.tokenB]) {
+      const paidFees = hold === p.tokenA ? p.feesB : p.feesA;
+      if (!(paidFees > 0n)) continue; // nothing to claim on the other side
+      try {
+        const t = await this.sign([await this.chain.claimOp(contract, p.tokenA, p.tokenB, this.address, hold)], BIG_TX_MANA);
+        return { id: t.id, paid: hold === p.tokenA ? p.tokenB : p.tokenA, hold, p: { ...p, feesA: hold === p.tokenA ? 0n : p.feesA, feesB: hold === p.tokenB ? 0n : p.feesB } };
+      } catch (e) {
+        if (/^paused/.test(e.message)) return 'paused';
+        this.log(`fee claim holding ${hold.slice(0, 6)} refused for pool ${p.tokenA.slice(0, 6)}/${p.tokenB.slice(0, 6)} (${String(e.message).slice(0, 120)})`);
+      }
+    }
+    return null;
+  }
   addClaimed(token, v) { if (v > 0n) this.setClaimed(token, this.claimedOf(token) + v); }
 
   // Puts the waiting fee tokens (claimed owner fees and website swap fees in your pools' tokens) into your pools
