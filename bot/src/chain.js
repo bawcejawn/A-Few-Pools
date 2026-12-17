@@ -322,9 +322,17 @@ function makeChain(rpcUrls, verifyUrls = []) {
       const { result: r } = await poolC(contract, primary).functions.get_oracle({ token_a: contractAddr(tokenA), token_b: contractAddr(tokenB) });
       return decodeOracle(r);
     },
-    async claimOp(contract, tokenA, tokenB, to) {
-      const { operation } = await poolC(contract).functions.claim_owner_fees({ token_a: tokenA, token_b: tokenB, to }, { onlyOperation: true });
+    // holdToken (v5, AB-050): that token's fees stay owed in the pool and only the other token is paid (a frozen token)
+    async claimOp(contract, tokenA, tokenB, to, holdToken) {
+      const args = { token_a: tokenA, token_b: tokenB, to };
+      if (holdToken) args.hold_token = holdToken;
+      const { operation } = await poolC(contract).functions.claim_owner_fees(args, { onlyOperation: true });
       return operation;
+    },
+    // the pool contract's version (get_version); 0 when it can't be read. hold_token exists from v5 on: older code
+    // ignores the field, so the bot sends it only to v5 or later.
+    async poolVersion(contract) {
+      try { return Number(((await poolC(contract, primary).functions.get_version()).result || {}).value || 0); } catch (e) { return 0; }
     },
     async addLiquidityOp(contract, from, tokenA, tokenB, amountA, amountB, minShares, sharesTo) {
       const args = { from, token_a: tokenA, token_b: tokenB, amount_a: amountA.toString(), amount_b: amountB.toString(), min_shares: minShares.toString() };

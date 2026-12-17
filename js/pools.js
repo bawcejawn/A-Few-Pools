@@ -967,7 +967,7 @@
   function renderFees() {
     renderFeeSettings(); renderV2();
     const rows = POOLS.filter(p => p.ofA || p.ofB);
-    $('feeBody').innerHTML = rows.length ? rows.map(p => `<tr><td>${p.A}/${p.B}</td><td>${fmt(fromRaw(p.ofA, T[p.A].dec), 6)} ${p.A} · ${fmt(fromRaw(p.ofB, T[p.B].dec), 6)} ${p.B}</td><td><button class="btn small" data-claim="${p.A}/${p.B}">Claim</button></td></tr>`).join('')
+    $('feeBody').innerHTML = rows.length ? rows.map(p => `<tr><td>${esc(p.A)}/${esc(p.B)}</td><td>${fmt(fromRaw(p.ofA, T[p.A].dec), 6)} ${p.A} · ${fmt(fromRaw(p.ofB, T[p.B].dec), 6)} ${p.B}</td><td><button class="btn small" data-claim="${esc(p.A)}/${esc(p.B)}">Claim</button>${V5 && p.ofA && p.ofB ? ` <button class="btn small" data-claim="${esc(p.A)}/${esc(p.B)}" data-hold="${esc(p.B)}" title="Claim ${esc(p.A)} only; the ${esc(p.B)} fees stay owed in the pool (for a token that can't move)">${esc(p.A)} only</button> <button class="btn small" data-claim="${esc(p.A)}/${esc(p.B)}" data-hold="${esc(p.A)}" title="Claim ${esc(p.B)} only; the ${esc(p.A)} fees stay owed in the pool (for a token that can't move)">${esc(p.B)} only</button>` : ''}</td></tr>`).join('')
       : '<tr><td class="empty">No fees waiting yet.</td></tr>';
     $('feeAll').hidden = rows.length < 2;
   }
@@ -1332,10 +1332,15 @@
     for (const p of rows) ops.push(await op(pool, 'claim_owner_fees', { token_a: T[p.A].id, token_b: T[p.B].id, to: W.address }));
     await send(ops, `Claim fees from ${rows.length} pools`);
   }
-  async function doClaim(key) {
+  // hold (v5, AB-050): one of the pair whose fees stay owed in the pool, so a frozen token can't block the other's claim
+  async function doClaim(key, hold) {
     const [a, b] = key.split('/'); const p = findPool(a, b);
-    if (!(await review({ title: `Claim owner fees from ${a}/${b}`, rows: [[a, fmt(fromRaw(p.ofA, T[p.A].dec), 8)], [b, fmt(fromRaw(p.ofB, T[p.B].dec), 8)], ['To', short(W.address)]] }))) return;
-    await send([await op(pool, 'claim_owner_fees', { token_a: T[p.A].id, token_b: T[p.B].id, to: W.address })], `Claim fees ${a}/${b}`);
+    if (hold && hold !== p.A && hold !== p.B) throw new Error('That token is not in this pool.');
+    if (hold && !V5) throw new Error('Claiming one token alone needs pool contract v5.');
+    const paid = hold ? (hold === p.A ? p.B : p.A) : null;
+    const rows = hold ? [[paid, fmt(fromRaw(paid === p.A ? p.ofA : p.ofB, T[paid].dec), 8)], [hold, 'stays owed in the pool (claim it later)']] : [[a, fmt(fromRaw(p.ofA, T[p.A].dec), 8)], [b, fmt(fromRaw(p.ofB, T[p.B].dec), 8)]];
+    if (!(await review({ title: hold ? `Claim ${paid} owner fees from ${a}/${b}` : `Claim owner fees from ${a}/${b}`, rows: [...rows, ['To', short(W.address)]] }))) return;
+    await send([await op(pool, 'claim_owner_fees', { token_a: T[p.A].id, token_b: T[p.B].id, to: W.address, ...(hold ? { hold_token: T[hold].id } : {}) })], hold ? `Claim ${paid} fees ${a}/${b}` : `Claim fees ${a}/${b}`);
   }
 
   // ---------- wallet / transactions ----------
@@ -1839,7 +1844,7 @@
     $('obFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(doSendOffers)(f); };
     $('slSend').onclick = () => { $('slFile').value = ''; $('slFile').click(); };
     $('slFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(doSendSharelock)(f); };
-    $('feeBody').onclick = e => { const b = e.target.closest('[data-claim]'); if (b) guarded(doClaim)(b.dataset.claim); };
+    $('feeBody').onclick = e => { const b = e.target.closest('[data-claim]'); if (b) guarded(doClaim)(b.dataset.claim, b.dataset.hold || null); };
     let saved = null; try { saved = localStorage.getItem('kc-wallet'); } catch (e) {}
     if (saved) W.address = saved;
     $('cA').addEventListener('change', () => { $('cAxRow').hidden = $('cA').value !== '__other'; });
