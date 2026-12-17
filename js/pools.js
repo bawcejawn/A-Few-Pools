@@ -21,13 +21,19 @@
   const configTokens = () => ((window.POOLS_CONFIG_OVERRIDE && window.POOLS_CONFIG_OVERRIDE.tokens) || (window.POOLS_CONFIG || {}).tokens || []);
   const siteIds = () => new Set([...((window.OFFICIAL_TOKENS || {}).koinos || []).map(t => t.id), ...configTokens().map(t => t.id)]);
   const isLaunchPair = p => !!p && ![p.A, p.B].every(sym => T[sym] && siteIds().has(T[sym].id));
-  // a launched pool holding only dust: less than 1 whole token on its site-token side (the launch minimum is far
-  // above that), so someone put a speck in from outside the site to skip the Launch page
+  // a launched pool not launched properly: its site-token side is worth less than the Launch page's minimum (1,000
+  // KOIN), so someone put liquidity in from outside the site to skip the minimum and the lock (AB-071: the old
+  // "less than 1 whole token" rule let a 2 KOIN seed through). A KOIN side counts in KOIN; another site token counts at
+  // its chain-read KOIN price, and with no price the pool stays guarded (fail closed: the Launch page has no price
+  // either, so no proper launch could have been made with it).
   const isDust = p => {
     if (!p) return false;
     const ids = siteIds(), side = T[p.A] && ids.has(T[p.A].id) ? ['A', p.ra] : T[p.B] && ids.has(T[p.B].id) ? ['B', p.rb] : null;
     if (!side) return BigInt(p.total || 0) === 0n;
-    return BigInt(side[1] || 0) < 10n ** BigInt(T[p[side[0]]].dec || 0);
+    const sym = p[side[0]], dec = Number(T[sym].dec || 0), whole = Number(BigInt(side[1] || 0)) / 10 ** dec;
+    const min = Number(((window.AFPLaunch && window.AFPLaunch.SETTINGS) || {}).minKoin) || 1000;
+    const kp = T[sym].id === (T.KOIN || {}).id ? 1 : (typeof CHAIN_KOIN !== 'undefined' && CHAIN_KOIN[sym] > 0 ? CHAIN_KOIN[sym] : 0);
+    return !(kp > 0) || whole * kp < min;
   };
   const bySym = s => T[s], byId = id => CFG.tokens.find(t => t.id === id);
   const token = sym => new Contract({ id: T[sym].id, abi: TOKEN_ABI, provider });

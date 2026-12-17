@@ -138,11 +138,17 @@
   // pool version.)
   // info is get_pool({ token_a: base, token_b: token }): reserve_a is the base side (every base has 8 decimals); less
   // than 1 whole base token is dust (the launch minimum is far above it)
+  // AB-071 rest: with koinPerBase (the base token's chain KOIN price; 1 for KOIN) the rule is the Pools page's: 'dust'
+  // until the base side is worth the launch minimum (minKoin), and with no price it stays 'dust' (fail closed). Known
+  // limit: a launched pool whose base side later falls below the minimum (price drop, withdrawals) counts as 'dust' again,
+  // so outside deposits go back through the owner; funds are never at risk.
   const LAUNCH_DUST_BASE = 100000000n;
-  function poolState(info) {
+  function poolState(info, koinPerBase, minKoin = 1000) {
     if (!info || !info.exists) return 'none';
     if (BigInt(info.total_shares || 0) === 0n && BigInt(info.reserve_a || 0) === 0n && BigInt(info.reserve_b || 0) === 0n) return 'empty';
-    return BigInt(info.reserve_a || 0) < LAUNCH_DUST_BASE ? 'dust' : 'live';
+    if (koinPerBase === undefined) return BigInt(info.reserve_a || 0) < LAUNCH_DUST_BASE ? 'dust' : 'live';
+    const worth = Number(BigInt(info.reserve_a || 0)) / 1e8 * Number(koinPerBase);
+    return !(Number(koinPerBase) > 0) || worth < minKoin ? 'dust' : 'live';
   }
   const core = { withTax, parseLink, requestLink, parseRequest, requestUrl, lockFromParam, lockParam, requestMail, launchStep, REQ_MAX, koinWorth, lockChoices, unlockMs, firstShares, planDeposit, poolState, DAY, RETIRED_SHARELOCKS, openShareLock };
   if (typeof module !== 'undefined' && module.exports) { module.exports = core; return; }
@@ -205,7 +211,7 @@
       lines.push('The pool exists and is empty: your first deposit sets its price.');
       $('lnDeposit').hidden = false; paintDeposit();
     } else if (st.step === 'dust') {
-      lines.push('Someone put a tiny amount into this pool from outside the site, so it can not be launched the normal way. Nothing was sent. The site can not undo that: until a first-deposit rule is added to the pool contract (planned for its next version), this pair can not be launched here and the pool stays closed to other deposits on the site. Tell the A Few Pools owner.');
+      lines.push('Someone put less than the launch minimum into this pool from outside the site, so it can not be launched the normal way. Nothing was sent. The site can not undo that: until a first-deposit rule is added to the pool contract (planned for its next version), this pair can not be launched here and the pool stays closed to other deposits on the site. Tell the A Few Pools owner.');
     } else {
       lines.push('This pool already has liquidity. Add to it on the <a href="./#trade">Pools page</a>.');
     }
@@ -219,7 +225,9 @@
     const blocked = blockedWhy({ ...tok, sym: raw || tok.sym }) || (setSym && setSym !== raw ? blockedWhy({ ...tok, sym: setSym }) : null) || (raw && !/^[\w.-]+$/.test(raw) ? 'Its symbol uses letters that can look like other letters. Not accepted.' : null);
     const res = L().checkToken({ ...info, official: officialIds().includes(token), blocked }, L().SETTINGS, L().OWNER_VERIFIED);
     const st = info.settings || {};
-    return { tok, res, blocked, state: poolState(pool), tax: Math.max(Number(st.buy_tax_bps || 0), Number(st.sell_tax_bps || 0)) };
+    const bt = official().find(t => t.id === base), T = A().T || {};
+    const kpb = !bt ? 0 : base === (T.KOIN || {}).id ? 1 : (A().chainKoin && T[bt.sym] && T[bt.sym].id === base ? A().chainKoin(bt.sym) : 0); // same rule as the Pools page (AB-071)
+    return { tok, res, blocked, state: poolState(pool, kpb, Number(L().SETTINGS.minKoin) || 1000), tax: Math.max(Number(st.buy_tax_bps || 0), Number(st.sell_tax_bps || 0)) };
   }
 
   function baseTok() { return official().find(t => t.id === S.base) || null; }
