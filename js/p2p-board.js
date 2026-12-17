@@ -97,7 +97,7 @@ export const NOT_ALL_SHOWN = 'Some offers may not be shown: the board changed wh
 // and `complete` is true only when the whole list was read and its total did not change meanwhile (pages show a
 // "refresh" line otherwise). Returns { list, complete, stale } (stale: closed ids seen; the board's own sweeps take
 // them out as new posts come, and anyone may pass them to its prune).
-async function readOpenList(read, method, args, now, pages) {
+async function readOpenList(read, method, args, now, pages, newest = false) {
   const list = [];
   const stale = [];
   const seen = new Set();
@@ -105,22 +105,35 @@ async function readOpenList(read, method, args, now, pages) {
   let first = null;
   let changed = false;
   let got = 0n;
-  for (let p = 0; p < pages; p++) {
-    const { result } = await read(method, { ...args, skip: String(BigInt(p * PAGE)), limit: PAGE });
-    total = BigInt(result?.total ?? 0);
-    if (first === null) first = total;
-    else if (total !== first) changed = true;
-    const page = (result?.listings ?? []).map(normalizeListing);
+  let base = 0n;
+  let skipped = false;
+  const take = (page) => {
     for (const l of page) {
       if (seen.has(l.id)) continue;
       seen.add(l.id);
       if (isOpen(l, now)) list.push(l);
       else stale.push(l.id);
     }
+  };
+  for (let p = 0; p < pages; p++) {
+    const { result } = await read(method, { ...args, skip: String(base + BigInt(p * PAGE)), limit: PAGE });
+    total = BigInt(result?.total ?? 0);
+    if (first === null) first = total;
+    else if (total !== first) changed = true;
+    const page = (result?.listings ?? []).map(normalizeListing);
+    take(page);
     got += BigInt(page.length);
-    if (page.length < PAGE || BigInt((p + 1) * PAGE) >= total) break;
+    // AB-076: newest (replies): free messages can flood a list past what is read, and new ones are added at the end.
+    // Then the first page (already read) is kept, and the rest of the reads cover the END of the list, so a real reply
+    // posted after a flood is still seen. The list is then not complete (the page says so).
+    if (newest && p === 0 && total > BigInt(pages * PAGE)) {
+      base = total - BigInt((pages - 1) * PAGE) - BigInt(PAGE);
+      skipped = true;
+      continue;
+    }
+    if (page.length < PAGE || base + BigInt((p + 1) * PAGE) >= total) break;
   }
-  return { list, complete: got >= total && !changed, stale };
+  return { list, complete: !skipped && got >= total && !changed, stale };
 }
 
 /** Open paid listings of one kind (escrow or cross-chain; 0 = both), up to `pages` pages of 20. Messages are not here
@@ -132,10 +145,11 @@ export async function openListings({ provider, address, kind, now, pages = 100, 
 }
 
 /** The open messages that answer listing (or message) `id`, newest first (up to `pages` pages of 20). Messages are
- *  free, so many wallets can flood one listing (3 each): with details: true the page learns whether it saw them all. */
+ *  free, so many wallets can flood one listing (3 each): past `pages` pages the first page and the END of the list (the
+ *  newest) are read (AB-076). With details: true the page learns whether it saw them all. */
 export async function replies({ provider, address, id, now, pages = 10, details = false, read = reader(address, provider) }) {
   const want = BigInt(id);
-  const r = await readOpenList(read, 'get_replies', { id: String(want) }, now, pages);
+  const r = await readOpenList(read, 'get_replies', { id: String(want) }, now, pages, true);
   r.list = r.list.filter((l) => l.kind === KIND.message && l.refId === want).sort((a, b) => (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
   return details ? r : r.list;
 }
