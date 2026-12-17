@@ -1,6 +1,6 @@
 // Escrow page, EVM chains (Base, Ethereum): the same deal as the Koinos escrow, on A Few Pools' EVM escrow contract
 // (kt/tools/escrow/evm: version 3, afp-escrow-fee/3, takes deals; version 1 on Base is retired, cancel and return only). The maker puts a token in; the taker pays and gets it in one transaction.
-// The taker's transaction carries the A Few Pools fee (js/p2p-fee.js escrowEvmFees): 0.15% of each side, at most $30,
+// The taker's transaction carries the A Few Pools fee (js/p2p-fee.js escrowEvmFees): 0.15% of each side (USDC/USDT at most 30),
 // paid by the contract to that chain's fee wallet only if the take goes through. Everyone pays their own gas.
 // MetaMask (or any EIP-1193 wallet) signs every step; this file never sees a key.
 // Mainnet switch: a chain is live only when js/pools-config.js lists its escrow (escrowEvm[chain]) AND its fee wallet
@@ -12,7 +12,6 @@ import {
   escrowDeployData, readEvmDeal, readEvmDealCount,
 } from '../kt/tools/escrow/src/evm-escrow.js';
 import { escrowEvmFees, evmFeeWallet } from './p2p-fee.js';
-import { readFeePrices } from './p2p-board.js';
 import { rateFromText, rateLine } from './rate.js';
 import { TimeoutProvider } from '../kt/tools/koilib-fixes/src/index.js';
 
@@ -425,13 +424,12 @@ async function reviewTake(deal, card) {
   wallet();
   const now = await evmNow(state.chain.rpc);
   const d = await readEvmDeal(state.chain.rpc, state.contract, deal.id); // fresh terms from the chain, never the page
-  const prices = isMainnet(state.chain) ? await readFeePrices(new TimeoutProvider([CHAINS['koinos-mainnet'].rpc])) : {};
   const want = tokenOf(d.wantToken);
   const sell = tokenOf(d.sellToken);
   if (!want || !sell) throw new Error('Add the deal\'s tokens first.');
-  // a custom token is never priced (its name could copy USDC): its side pays no fee
+  // a custom token is never treated as USDC or USDT (its name could copy them): its side pays 0.15% uncapped
   const priced = (t) => (t.custom ? '' : t.sym);
-  const fees = escrowEvmFees({ network: state.chain.network, want: { amount: d.wantAmount, sym: priced(want), decimals: want.decimals }, sell: { amount: d.sellAmount, sym: priced(sell), decimals: sell.decimals } }, prices);
+  const fees = escrowEvmFees({ network: state.chain.network, want: { amount: d.wantAmount, sym: priced(want), decimals: want.decimals }, sell: { amount: d.sellAmount, sym: priced(sell), decimals: sell.decimals } });
   const tx = buildEvmTake(state.contract, d, { payFee: fees.payFee, getFee: fees.getFee, template: state.template, nowMs: now });
   const feeTo = isMainnet(state.chain) ? evmFeeWallet(state.key) : '(this test escrow\'s fee wallet)';
   const box = document.createElement('div');
@@ -440,7 +438,7 @@ async function reviewTake(deal, card) {
   for (const l of [
     `You pay ${fmt(d.wantAmount + fees.payFee, d.wantToken)}${fees.payFee > 0n ? ` (the price ${fmt(d.wantAmount, d.wantToken)} goes to the maker, ${fmt(fees.payFee, d.wantToken)} is the A Few Pools fee)` : ', all of it to the maker'}.`,
     `You get ${fmt(d.sellAmount - fees.getFee, d.sellToken)}${fees.getFee > 0n ? ` (${fmt(fees.getFee, d.sellToken)} of the ${fmt(d.sellAmount, d.sellToken)} is the fee)` : ''}.`,
-    anyFee ? `Fee: 0.15% from each side, at most $30, to ${feeTo}, only if the take goes through. You pay your own gas.` : `No A Few Pools fee on this deal${isMainnet(state.chain) ? '' : ' (test network)'}. You pay your own gas.`,
+    anyFee ? `Fee: 0.15% from each side (USDC and USDT at most 30 a side, no cap on other tokens), to ${feeTo}, only if the take goes through. You pay your own gas.` : `No A Few Pools fee on this deal${isMainnet(state.chain) ? '' : ' (test network)'}. You pay your own gas.`,
     `Tokens: ${symOf(d.sellToken)} ${sameAddress(d.sellToken, NATIVE) ? '(the chain\'s coin)' : d.sellToken}, ${symOf(d.wantToken)} ${sameAddress(d.wantToken, NATIVE) ? '(the chain\'s coin)' : d.wantToken}.`,
   ]) box.append(Object.assign(document.createElement('p'), { textContent: l }));
   const customs = [sell, want].filter((t) => t.custom);

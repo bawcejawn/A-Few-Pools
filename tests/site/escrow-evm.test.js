@@ -35,25 +35,30 @@ test('the page accepts only the published escrow build, and the deploy file is t
   assert.match(read('kt/tools/escrow/src/evm-escrow.js'), /Copied from Koinos Tools/);
 });
 
-test('fee: 0.15% of each priced side, at most $30 together; unpriced side free; test networks free', async () => {
+test('fee: 0.15% of each side; USDC and USDT at most 30 a side; other tokens uncapped; test networks free', async () => {
   const { escrowEvmFees } = await imp('js/p2p-fee.js');
   const usdc = (n) => ({ amount: BigInt(n) * 10n ** 6n, sym: 'USDC', decimals: 6 });
   const eth = (n) => ({ amount: BigInt(n) * 10n ** 18n, sym: 'ETH', decimals: 18 });
-  const small = escrowEvmFees({ network: 'mainnet', want: usdc(3000), sell: eth(1) }, { ethUsd: 3000 });
-  assert.deepStrictEqual([small.payFee, small.getFee], [4_500_000n, 1_500_000_000_000_000n], '$4.50 + $4.50');
-  const big = escrowEvmFees({ network: 'mainnet', want: usdc(30000), sell: eth(10) }, { ethUsd: 3000 });
-  assert.deepStrictEqual([big.payFee, big.getFee, big.usdMicro], [15_000_000n, 5_000_000_000_000_000n, 30_000_000n], 'capped at $30, both shrunk alike');
-  const noPrice = escrowEvmFees({ network: 'mainnet', want: usdc(100), sell: eth(1) }, {});
-  assert.deepStrictEqual([noPrice.payFee, noPrice.getFee], [150_000n, 0n], 'no ETH price read: ETH side not charged');
-  const odd = escrowEvmFees({ network: 'mainnet', want: { amount: 10n ** 18n, sym: 'PEPE', decimals: 18 }, sell: usdc(10) }, { ethUsd: 3000 });
-  assert.strictEqual(odd.payFee, 0n);
-  const t = escrowEvmFees({ network: 'test', want: usdc(3000), sell: eth(1) }, { ethUsd: 3000 });
+  const small = escrowEvmFees({ network: 'mainnet', want: usdc(3000), sell: eth(1) });
+  assert.deepStrictEqual([small.payFee, small.getFee, small.usdMicro], [4_500_000n, 1_500_000_000_000_000n, 4_500_000n]);
+  const big = escrowEvmFees({ network: 'mainnet', want: usdc(30000), sell: eth(10) });
+  assert.deepStrictEqual([big.payFee, big.getFee], [30_000_000n, 15_000_000_000_000_000n], 'USDC capped at 30, ETH 0.15% uncapped');
+  const usdt = escrowEvmFees({ network: 'mainnet', want: { amount: 100_000n * 10n ** 6n, sym: 'USDT', decimals: 6 }, sell: usdc(100_000) });
+  assert.deepStrictEqual([usdt.payFee, usdt.getFee], [30_000_000n, 30_000_000n], 'USDT and USDC both at most 30');
+  const odd = escrowEvmFees({ network: 'mainnet', want: { amount: 10n ** 18n, sym: 'PEPE', decimals: 18 }, sell: usdc(10) });
+  assert.deepStrictEqual([odd.payFee, odd.getFee], [1_500_000_000_000_000n, 15_000n], 'any other token pays 0.15% too');
+  const t = escrowEvmFees({ network: 'test', want: usdc(3000), sell: eth(1) });
   assert.deepStrictEqual([t.payFee, t.getFee], [0n, 0n], 'the Terms: nothing charged on test networks');
-  // never above what the contract allows (0.15% of each side)
+  // never above what the contract allows (0.15% of each side), uncapped sides included
   const lib = await imp('kt/tools/escrow/src/evm-escrow.js');
   assert.ok(small.payFee <= lib.maxEscrowFee(usdc(3000).amount) && small.getFee <= lib.maxEscrowFee(eth(1).amount));
+  assert.ok(big.payFee <= lib.maxEscrowFee(usdc(30000).amount) && big.getFee <= lib.maxEscrowFee(eth(10).amount));
+  assert.strictEqual(big.getFee, lib.maxEscrowFee(eth(10).amount), 'an uncapped side lands exactly on the contract limit');
+  assert.ok(odd.payFee <= lib.maxEscrowFee(10n ** 18n) && odd.getFee <= lib.maxEscrowFee(usdc(10).amount));
+  assert.ok(usdt.payFee <= lib.maxEscrowFee(100_000n * 10n ** 6n) && usdt.getFee <= lib.maxEscrowFee(usdc(100_000).amount));
+  assert.match(read('escrow.html'), /id="evm-custom-addr"[\s\S]*id="evm-custom-add"/);
+  assert.match(read('escrow.html'), /fake "USDC"/);
 });
-
 test('mainnet switch: a chain is live only with a listed escrow AND its fee wallet; a typed address never counts on mainnet', async () => {
   globalThis.POOLS_CONFIG = { crossChain: { feeTo: {} }, escrowEvm: {} };
   const { chainProblem, escrowFor } = await imp('js/escrow-evm.js');
@@ -98,7 +103,7 @@ test('escrow.html: the Base and Ethereum card, its nodes allowed, exact approval
   assert.match(js, /readEvmDeal\(state\.chain\.rpc, state\.contract, deal\.id\); \/\/ fresh terms/, 'take uses terms read from the chain');
   assert.match(js, /const want = isMainnet\(state\.chain\) \? evmFeeWallet\(key\) : undefined;\s*const checking = state\.contract;\s*const c = await checkEvmEscrow\(state\.chain\.rpc, checking, want === undefined \? \{ anyFeeWallet: true, expectChainId: state\.chain\.chainId \} : \{ feeTo: want, expectChainId: state\.chain\.chainId \}\)/, 'code and fee wallet checked (any fee wallet only on test networks; the library refuses it on mainnets)');
   assert.match(js, /wrapped\.kinds = \[\.\.\.\(Array\.isArray\(base\?\.kinds\) \? base\.kinds : \[\]\), 'mm', 'mm-off'\]/, 'keeps the Koinos kinds');
-  assert.match(read('terms.html'), /On the Escrow swap on Base and Ethereum, the escrow contract pays the fee to the operator's fee wallet on that chain/);
+  assert.match(read('terms.html'), /On Base and Ethereum the escrow contract pays the fee to the operator's fee wallet on that chain/);
 });
 
 test('a step reviewed on one chain or escrow is never sent to another (review must-fix)', async () => {
@@ -279,14 +284,14 @@ test('custom tokens: kept per chain in this browser only, checked on load, at mo
   assert.match(read('escrow.html'), /fake "USDC"/);
 });
 
-test('custom tokens: never priced (a fake USDC pays no fee), never change a listed token, always shown with their address', async () => {
+test('custom tokens: never treated as USDC or USDT (no cap for a fake USDC), never change a listed token, always shown with their address', async () => {
   const { escrowEvmFees } = await imp('js/p2p-fee.js');
   const { mergeTokens, customTokens } = await imp('js/escrow-evm.js');
   const usdc = (n) => ({ amount: BigInt(n) * 1_000_000n, sym: 'USDC', decimals: 6 });
   const fake = (n) => ({ amount: BigInt(n) * 1_000_000n, sym: '', decimals: 6 }); // how the page passes a custom side
-  const f = escrowEvmFees({ network: 'mainnet', want: fake(1000), sell: usdc(1000) }, { ethUsd: 3000 });
-  assert.strictEqual(f.payFee, 0n, 'the custom side pays nothing');
-  assert.strictEqual(f.getFee, 1_500_000n, 'the real USDC side pays 0.15%');
+  const f = escrowEvmFees({ network: 'mainnet', want: fake(1_000_000), sell: usdc(1_000_000) });
+  assert.strictEqual(f.payFee, 1_500_000_000n, 'the custom side is never treated as USDC: 0.15% uncapped');
+  assert.strictEqual(f.getFee, 30_000_000n, 'the real USDC side: at most 30');
   const LISTED = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
   const merged = mergeTokens([{ sym: 'USDC', address: LISTED, decimals: 6 }], [{ sym: 'USDC', address: LISTED.toLowerCase(), decimals: 18 }, { sym: 'USDC', address: '0x' + '12'.repeat(20), decimals: 6 }]);
   assert.deepStrictEqual(merged[0], { sym: 'USDC', address: LISTED, decimals: 6 }, 'a custom entry never changes the listed one');

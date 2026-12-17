@@ -38,10 +38,9 @@ export const PLAIN = ['tools/escrow/evm/runtime-fee.sha256'];
 export const MOVED = { 'copy.js': 'site/assets/copy.js', 'koilib-global.js': 'site/assets/koilib-global.js' };
 // A Few Pools' own files in kt/ (not from Koinos Tools): left alone by the sync, allowed by the check.
 // kt/LICENSE is Koinos Tools' MIT licence; EscrowFee.json is our build of tools/escrow/evm/EscrowFee.sol (its
-// runtime is checked against runtime-fee.sha256 by tests/site/p2p-swaps.test.js). escrow-v2.wasm is our build of
-// tools/escrow/contract at kt/SOURCE, for the one-time owner upload on escrow.html (its sha256 must be the version 2
-// fingerprint in TEMPLATE_CODE: tests/site/escrow-v2-upload.test.js).
-export const OWN = ['LICENSE', 'SOURCE', 'tools/escrow/evm/EscrowFee.json', 'tools/escrow/contract/escrow-v2.wasm'];
+// runtime is checked against runtime-fee.sha256 by tests/site/p2p-swaps.test.js). (AB-114: the sealed escrow
+// version 2 build and its owner upload were removed; the upgradeable escrow in contracts/escrow replaces them.)
+export const OWN = ['LICENSE', 'SOURCE', 'tools/escrow/evm/EscrowFee.json'];
 
 // A Few Pools' changes. Each `find` must appear exactly once in the Koinos Tools file, and each `put` must say
 // "A Few Pools change": the sync stops otherwise, so a Koinos Tools change under one of these is never missed.
