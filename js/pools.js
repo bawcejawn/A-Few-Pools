@@ -290,6 +290,38 @@
     set($('stLiqL'), k ? 'Liquidity (KOIN)' : 'Liquidity (USD)');
   }
 
+  // AB-112: KOIN per token read from the chain only (our pools' reserves, KoinDX's KOIN pairs through
+  // KoinPrice.koinRates, and the $1 tokens through KOIN's on-chain dollar price), for the first-deposit fill and the
+  // price warning on a deposit. Never the KoinDX API, and never in dollars, so the warning works while KOIN has no
+  // dollar price. A pool counts only with at least 10 KOIN on its KOIN side; the deepest one wins.
+  let CHAIN_KOIN = { KOIN: 1 }, CHAIN_DEPTH = { KOIN: Infinity };
+  async function loadChainKoin() {
+    const out = { KOIN: 1 }, depth = { KOIN: Infinity };
+    const put = (sym, koin, d) => { if (sym && koin > 0 && Number.isFinite(koin) && d >= 10 && !(depth[sym] >= d)) { out[sym] = koin; depth[sym] = d; } };
+    for (const p of POOLS) {
+      if (!(p.ra && p.rb) || (p.A !== 'KOIN' && p.B !== 'KOIN')) continue;
+      const kIsA = p.A === 'KOIN', o = kIsA ? p.B : p.A;
+      if (!T[o]) continue;
+      const k = fromRaw(kIsA ? p.ra : p.rb, T.KOIN.dec), q = fromRaw(kIsA ? p.rb : p.ra, T[o].dec);
+      if (q > 0) put(o, k / q, k);
+    }
+    try {
+      if (window.KoinPrice && window.KoinPrice.koinRates) {
+        const r = await window.KoinPrice.koinRates((m, q) => provider.call(m, q), utils.encodeBase58);
+        for (const [id, v] of Object.entries(r || {})) { const t = byId(id); if (t && v) put(t.sym, +v.koin, +v.koinSide); }
+      }
+    } catch (e) { /* left out: no reference for those tokens */ }
+    // a $1 token: KOIN's on-chain dollar price (KoinPrice.read, a median over several pools) gives its KOIN price
+    if (KOIN_USD > 0) {
+      const d = KOIN_USD_SRC && KOIN_USD_SRC.depthUsd > 0 ? KOIN_USD_SRC.depthUsd / KOIN_USD : 10; // KOIN behind that dollar price
+      for (const t of CFG.tokens) if (t.usd > 0 && !(t.sym in out)) { out[t.sym] = t.usd / KOIN_USD; depth[t.sym] = d; }
+    }
+    CHAIN_KOIN = out; CHAIN_DEPTH = depth;
+    return out;
+  }
+  // B per 1 A from the chain-read KOIN prices; 0 when either side has none (then nothing is filled or compared)
+  const chainRatio = (a, b) => (CHAIN_KOIN[a] > 0 && CHAIN_KOIN[b] > 0 ? CHAIN_KOIN[a] / CHAIN_KOIN[b] : 0);
+
   // KoinDX market prices (USD) per token, from each token's deepest KoinDX pair. Used to start a new pool at
   // the market price: starting off-price would let the first arbitrage trade take value from your deposit.
   let MARKET = {}, KDX = [], KDX_RAW = [], KDX_DONE = false, MARKET_KOINPX = 0;
@@ -949,22 +981,21 @@
       if (LEDIT === 'b') { if (document.activeElement !== $('lA')) $('lA').value = $('lB').value ? show(s.a, s.p.A) : ''; }
       else if (document.activeElement !== $('lB')) $('lB').value = $('lA').value ? show(s.b, s.p.B) : '';
     }
-    // first deposit: the chain-read price where there is one, else the KoinDX list price (AB-072)
-    const pa = pxOf(s.p.A), pb = pxOf(s.p.B);
-    if (s.first && pa && pb) {
-      // first deposit: fill the other side at the market price (chain first)
+    // first deposit: filled at the price read from the chain (AB-112: pool reserves in KOIN, never the KoinDX API)
+    const pa = pxOf(s.p.A), pb = pxOf(s.p.B), ref = chainRatio(s.p.A, s.p.B);
+    if (s.first && ref > 0) {
       const fix = (x, d) => x.toFixed(d).replace(/\.?0+$/, '');
       if (LEDIT === 'a' && document.activeElement !== $('lB') && $('lA').value) {
-        const v = fix(parseFloat($('lA').value) * pa / pb, T[s.p.B].dec);
+        const v = fix(parseFloat($('lA').value) * ref, T[s.p.B].dec);
         if (v !== $('lB').value) { $('lB').value = v; return renderAdd(); }
       } else if (LEDIT === 'b' && document.activeElement !== $('lA') && $('lB').value) {
-        const v = fix(parseFloat($('lB').value) * pb / pa, T[s.p.A].dec);
+        const v = fix(parseFloat($('lB').value) / ref, T[s.p.A].dec);
         if (v !== $('lA').value) { $('lA').value = v; return renderAdd(); }
       }
     }
     const usdA = s.a && pa ? fromRaw(s.a, T[s.p.A].dec) * pa : 0, usdB = s.b && pb ? fromRaw(s.b, T[s.p.B].dec) * pb : 0;
     $('lBNote').textContent = s.first
-      ? (pa && pb ? `First deposit sets the price: filled at the market price (1 ${s.p.A} = ${fmt(pa / pb, 8)} ${s.p.B})` : 'First deposit sets the price')
+      ? (ref > 0 ? `First deposit sets the price: filled at the price in the pools on chain (1 ${s.p.A} = ${fmt(ref, 8)} ${s.p.B})` : 'First deposit sets the price (no price on chain to compare with)')
       : 'Matched to the pool ratio';
     if (usdA || usdB) $('lABal').textContent += `  ·  about ${usd(usdA)} + ${usd(usdB)}`;
     $('lABal').textContent = W.address ? `Balance: ${fmt(fromRaw(W.bal[s.p.A] || 0n, T[s.p.A].dec), 6)}` : '';
@@ -997,15 +1028,17 @@
     }
     launchGuard(s.p, s.first);
     // an empty pool can be opened by the owner with no deposit; then anyone's first deposit sets the price, and a
-    // dust first deposit at a silly price is possible. Warn when the price you would add at is far from KoinDX's.
-    // the reference: the chain-read price (pxOf: KOIN from on-chain pools, others from their KOIN pool here) where there
-    // is one, else the KoinDX list price (AB-072)
-    const mA = pxOf(s.p.A), mB = pxOf(s.p.B);
+    // dust first deposit at a silly price is possible. Warn when the price you would add at is far from the market.
+    // AB-112: the reference is read from the chain right now, in KOIN (pool reserves: ours, and KoinDX's through
+    // KoinPrice), never the KoinDX API, and it works with or without a dollar price for KOIN
+    try { await loadChainKoin(); } catch (e) { /* keeps the last chain read */ }
+    const ref = chainRatio(s.p.A, s.p.B);
     const at = s.first ? fromRaw(s.b, T[s.p.B].dec) / fromRaw(s.a, T[s.p.A].dec) : fromRaw(s.p.rb, T[s.p.B].dec) / fromRaw(s.p.ra, T[s.p.A].dec);
-    const gap = mA && mB ? priceGapPct(at, mA / mB) : 0;
-    const warn = gap > 10 ? `This ${s.first ? 'starting' : 'pool'} price (1 ${s.p.A} = ${fmt(at, 8)} ${s.p.B}) is ${fmt(gap, 0)}% away from the market price (${fmt(mA / mB, 8)} ${s.p.B}). ` +
+    const gap = ref > 0 ? priceGapPct(at, ref) : 0;
+    const noRef = s.first && !(ref > 0) ? `No price for ${s.p.A} against ${s.p.B} could be read from the chain to compare with: check the starting price (1 ${s.p.A} = ${fmt(at, 8)} ${s.p.B}) yourself before you send.` : '';
+    const warn = noRef || (gap > 10 ? `This ${s.first ? 'starting' : 'pool'} price (1 ${s.p.A} = ${fmt(at, 8)} ${s.p.B}) is ${fmt(gap, 0)}% away from the market price on chain (${fmt(ref, 8)} ${s.p.B}). ` +
       (s.first ? 'Traders would buy the cheap side from your deposit until the price matches. Use the market price unless you are sure.'
-        : 'Traders would buy the cheap side from your deposit until the price matches. If the pool is tiny, a small swap first can bring its price back to the market, then add.') : '';
+        : 'Traders would buy the cheap side from your deposit until the price matches. If the pool is tiny, a small swap first can bring its price back to the market, then add.') : '');
     const ok = await review({
       warn,
       title: `Add liquidity to ${s.p.A}/${s.p.B}`, intro: s.first ? 'This is the first deposit: it sets the starting price. 1,000 tiny shares are locked forever (standard protection).' : 'Amounts follow the pool\'s current ratio.',
@@ -1683,6 +1716,9 @@
     $('sKoin').textContent = KOIN_USD ? '$' + KOIN_USD.toFixed(4) : '—';
     $('sKoin').title = !KOIN_USD_SRC ? (KOIN_USD ? '' : UNIT_NOTE) : `From ${KOIN_USD_SRC.used === 1 ? KOIN_USD_SRC.label : `the middle price of ${KOIN_USD_SRC.used} KOIN pools, weighted by the money in each`} (about $${Math.round(KOIN_USD_SRC.depthUsd).toLocaleString('en-US')}; pools holding under $${window.KoinPrice.MIN_POOL_USD} are left out)${KOIN_USD_SRC.thin ? '. Little money behind this price right now: treat it as rough.' : ''}`;
     renderAll();
+    // the chain KOIN prices (first-deposit fill, Launch worth) come after the first paint, so a slow node never holds
+    // the page; a deposit review reads them again itself before it opens
+    try { await loadChainKoin(); renderAdd(); if (window.AFP) for (const f of window.AFP.onRefresh) { try { f(); } catch (e) { console.warn(e); } } } catch (e) { console.warn('chain prices', e); }
   }
 
   document.addEventListener('DOMContentLoaded', () => {
@@ -1791,7 +1827,7 @@
 
   window.KP = { quote, toRaw, fromRaw, get pools() { return POOLS; } };
   // for js/pools-insights.js (positions and charts)
-  window.AFP = { upgradeCheck, T, CONTRACT, siteIds, MANA_KEEP, provider, fmt, fromRaw, toRaw, rawStr, usd, short, esc, pxOf, pb, b64, onRefresh: [], get pools() { return POOLS; }, get wallet() { return W.address; },
+  window.AFP = { upgradeCheck, T, CONTRACT, siteIds, MANA_KEEP, provider, fmt, fromRaw, toRaw, rawStr, usd, short, esc, pxOf, chainKoin: sym => CHAIN_KOIN[sym] || 0, chainKoinDepth: sym => CHAIN_DEPTH[sym] || 0, pb, b64, onRefresh: [], get pools() { return POOLS; }, get wallet() { return W.address; },
     get W() { return W; }, get KOIN_USD_SRC() { return KOIN_USD_SRC; }, get KDX_RAW() { return KDX_RAW; }, get KDX_DONE() { return KDX_DONE; }, pool, periphery, PERIPHERY, op, send,
     // values in the visitor's unit (KOIN or USD, js/koin-value.js): val(sym, whole tokens) -> number, money(number) -> text
     inKoin, koinOf, money, val: (sym, x) => (T[sym] ? x * (inKoin() ? koinOf(sym) : usdPx(sym)) : 0), review, ensureConnected, guarded, slipBps, lookupToken, loadPools, toast, big,
