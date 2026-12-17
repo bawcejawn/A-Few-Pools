@@ -25,6 +25,23 @@ test('AB-086: a letter the table does not know is never dropped: it may stand fo
   assert.strictEqual(S.unknownLetters('KᏫIN').length, 1);
 });
 
+test('AB-086 review: symbols, bars and combining letters standing in for a letter are not dropped either', () => {
+  for (const sym of ['ᛕⵔⵏN', 'Kⵔⵏᑎ', 'K○IN', 'K◯IN', 'K⭕IN', 'KO|N', 'KO!N', 'K\u0366IN', 'K\u0366\u0365N']) {
+    assert.match(String(why(sym)), /not the real KOIN/, sym);
+  }
+  const VHP = { sym: 'VHP', id: '18tWNU7E4yuQzz7hMVpceb9ixmaWLVyQsr' };
+  for (const sym of ['ᐯ\u{10285}P', 'ᐯHᑭ', 'ᐯᕼᑭ']) {
+    assert.match(String(S.blockReason({ sym, id: FAKE, listed: false }, [VHP])), /not the real VHP/, sym);
+  }
+});
+
+test('the holders page warns with the same copy rule (copyOf)', () => {
+  assert.strictEqual(S.copyOf('KᏫIN', FAKE, [KOIN]).sym, 'KOIN');
+  assert.strictEqual(S.copyOf('KOIN', KOIN.id, [KOIN]), null, 'the real token is not its own copy');
+  const h = require('fs').readFileSync(require('path').join(__dirname, '../../js/holders.js'), 'utf8');
+  assert.strictEqual((h.match(/S\.copyOf\(/g) || []).length, 2);
+});
+
 test('names in other alphabets that copy nothing stay usable (more than half unknown, or a different length)', () => {
   for (const sym of ['ДОГ', '代币', 'КОИНЫ', 'ΩΩΩΩ']) assert.strictEqual(why(sym), null, sym);
 });

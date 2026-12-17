@@ -33,18 +33,38 @@
     'ꓢ': 's', 'ꓣ': 'r', 'ꓦ': 'v', 'ꓧ': 'h', 'ꓪ': 'w', 'ꓫ': 'x', 'ꓬ': 'y', 'ꓮ': 'a', 'ꓰ': 'e', 'ꓲ': 'i', 'ꓳ': 'o', 'ꓴ': 'u',
     'ⲁ': 'a', 'ⲃ': 'b', 'ⲉ': 'e', 'ⲅ': 'r', 'ⲏ': 'h', 'ⲓ': 'i', 'ⲕ': 'k', 'ⲙ': 'm', 'ⲛ': 'n', 'ⲟ': 'o', 'ⲣ': 'p', 'ⲥ': 'c', 'ⲧ': 't', 'ⲩ': 'y', 'ⲭ': 'x' };
   // NFKD + dropping accent marks: 'ỌỊ' reads as 'OI' (not stripped to nothing)
-  const fold = s => String(s || '').normalize('NFKD').replace(/\p{M}/gu, '').replace(/./gu, c => CONF[c] || c).toLowerCase().replace(/./gu, c => CONF[c] || c);
+  // combining Latin small letters (U+0363..U+036F) sit on top of a letter and read as that letter ("KͦIN" = "KoIN"):
+  // turned into the letter itself before accent marks are dropped
+  const COMB = 'aeiouc' + 'dhmrtvx';
+  const fold = s => String(s || '').replace(/[\u0363-\u036F]/g, c => COMB[c.charCodeAt(0) - 0x363]).normalize('NFKD').replace(/\p{M}/gu, '').replace(/./gu, c => CONF[c] || c).toLowerCase().replace(/./gu, c => CONF[c] || c);
   const look = s => fold(s).replace(/[^a-z0-9]/g, '').replace(/0/g, 'o').replace(/[1l]/g, 'i');
-  // AB-086: look() drops letters this table does not know, so "K?IN" with a look-alike missing from the table read
-  // "kin" and passed. lookQ keeps each such letter as '?', and a '?' may stand for any one letter when comparing with a
-  // trusted symbol (as Koinos Tools' token list does). To keep other alphabets' own names (ДОГ) usable, a symbol counts
-  // as a copy this way only while at most half of its letters are unknown and the rest match.
-  const lookQ = s => fold(s).replace(/[^a-z0-9]/gu, c => (/[\p{L}\p{N}]/u.test(c) ? '?' : '')).replace(/0/g, 'o').replace(/[1l]/g, 'i');
+  // AB-086: look() drops what the table does not know, so "K?IN" with a look-alike missing from the table (another
+  // alphabet, a circle "○", a bar "|") read "kin" and passed. lookQ keeps every visible character the table does not
+  // know as '?' (only spaces, invisible format characters and the separators . - _ are dropped; | and ! read as i),
+  // and a '?' may stand for any one letter when compared with a trusted symbol, as Koinos Tools' token list does.
+  const lookQ = s => fold(s).replace(/[|!]/g, 'i').replace(/[^a-z0-9]/gu, c => (/[\s\p{Cf}._\-]/u.test(c) ? '' : '?')).replace(/0/g, 'o').replace(/[1l]/g, 'i');
   const unknownLetters = s => [...fold(s)].filter(c => !/[a-z0-9]/.test(c) && /[\p{L}\p{N}]/u.test(c));
+  // The wildcard rule must not take a word written in another language for a copy ("ДОГ" reads "?o?"). It applies when
+  // the symbol mixes writing systems (Latin with anything, or two others), or when an unknown character is a symbol
+  // or comes from an alphabet whose letters are mostly Latin look-alikes (Lisu, Cherokee, Canadian syllabics, ...).
+  const SCRIPTS = ['Latin', 'Cyrillic', 'Greek', 'Armenian', 'Georgian', 'Han', 'Hiragana', 'Katakana', 'Hangul', 'Arabic', 'Hebrew', 'Thai', 'Devanagari', 'Bengali', 'Tamil', 'Ethiopic']
+    .map(n => [n, new RegExp(`\\p{Script=${n}}`, 'u')]);
+  const LOOKALIKE = /[\p{Script=Lisu}\p{Script=Cherokee}\p{Script=Canadian_Aboriginal}\p{Script=Runic}\p{Script=Tifinagh}\p{Script=Coptic}\p{Script=Old_Italic}\p{Script=Deseret}\p{Script=Gothic}\p{Script=Osage}\p{Script=Vai}\p{Script=Bamum}\p{Script=Nko}\p{Script=Old_Permic}\p{Script=Carian}\p{Script=Lycian}\p{Script=Glagolitic}\p{Script=Ogham}\p{Script=Warang_Citi}\p{Script=Mende_Kikakui}]/u;
+  const scriptOf = c => { for (const [n, r] of SCRIPTS) if (r.test(c)) return n; return 'other:' + c; };
+  function wildOk(sym) {
+    const chars = [...String(sym || '').normalize('NFKC')].filter(c => !/[\s\p{Cf}._\-]/u.test(c));
+    const letters = chars.filter(c => /[\p{L}\p{N}]/u.test(c) && !/[0-9]/.test(c));
+    if (new Set(letters.map(scriptOf)).size >= 2) return true;
+    return chars.some(c => !/[\p{L}\p{N}]/u.test(c) || LOOKALIKE.test(c));
+  }
   function sameLook(q, k) {
-    if (!q.includes('?') || q.length !== k.length) return false;
-    const unknown = [...q].filter(c => c === '?').length;
-    return unknown * 2 <= q.length && [...q].every((c, i) => c === '?' || c === k[i]);
+    return q.includes('?') && q.length === k.length && [...q].every((c, i) => c === '?' || c === k[i]);
+  }
+  // the trusted token whose symbol this one copies, or null (used by the swap box block and the holders page warning)
+  function copyOf(sym, id, trusted) {
+    const k = look(sym), q = lookQ(sym), wild = q.includes('?') && wildOk(sym);
+    if (!k && !q) return null;
+    return (trusted || []).find(x => x && String(x.id) !== String(id || '') && ((k && look(x.sym) === k) || (q && q === look(x.sym)) || (wild && sameLook(q, look(x.sym))))) || null;
   }
   // Why a token must never be traded, or null. t = {sym, id, official, listed}; trusted = [{sym, id}] the official
   // tokens and KoinDX's token list. A token on neither list that reads like a trusted token's symbol (a fake "KOIN",
@@ -54,8 +74,7 @@
     const id = String(t.id || '');
     if (Object.prototype.hasOwnProperty.call(BLOCKED, id)) return `Blocked: ${BLOCKED[id]}`;
     if (t.official || t.listed) return null;
-    const k = look(t.sym), q = lookQ(t.sym); if (!k && !q) return null;
-    const real = (trusted || []).find(x => x && String(x.id) !== id && ((k && look(x.sym) === k) || sameLook(q, look(x.sym))));
+    const real = copyOf(t.sym, id, trusted);
     return real ? `Blocked: this is not the real ${String(real.sym)}. It copies the name of a listed token (the real one is ${String(real.id)}).` : null;
   }
   // t = {sym, id, official, listed, blocked}; pools = [{usd}] pools that hold this token. Returns null for official tokens.
@@ -74,6 +93,6 @@
     const level = !t.listed && deepest < THIN_USD ? 'danger' : 'caution';
     return { sym: String(t.sym || ''), id: String(t.id || ''), level, lines };
   }
-  const api = { card, blockReason, look, lookQ, unknownLetters, BLOCKED, THIN_USD, KNOWN_CODE, knownCode, codeHex };
+  const api = { card, blockReason, copyOf, look, lookQ, unknownLetters, BLOCKED, THIN_USD, KNOWN_CODE, knownCode, codeHex };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.AFPSafety = api;
 })(typeof window !== 'undefined' ? window : globalThis);
