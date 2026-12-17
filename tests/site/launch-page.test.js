@@ -31,6 +31,17 @@ test('KOIN worth is counted on the base side only', () => {
   assert.strictEqual(P.koinWorth(true, '', 0, 0), 0);
 });
 
+test('AB-112 review: a non-KOIN base counts only up to the KOIN in the pool that priced it', () => {
+  // a 10 KOIN pool pushed up 120x by a swap would claim ~19,200 KOIN of worth here: refused (not counted)
+  assert.strictEqual(P.koinWorth(false, '100', 240, 1, 110), null, 'a thin pool can not back a big worth');
+  assert.strictEqual(P.koinWorth(false, '100', 240, 1, 19200), 19200, 'a pool that deep can');
+  assert.strictEqual(P.koinWorth(false, '100', 1, 0.05, 1599), null, 'one KOIN short: refused');
+  assert.strictEqual(P.koinWorth(false, '100', 1, 0.05, 0), null, 'no depth known: refused');
+  assert.strictEqual(P.koinWorth(true, '50000', 0, 0, 0), 50000, 'KOIN itself needs no pool');
+  const L = require('fs').readFileSync(require('path').join(__dirname, '../../js/launch.js'), 'utf8');
+  assert.strictEqual((L.match(/px\('KOIN', koinId\), dk\(b\.sym\)\)/g) || []).length, 3, 'all three worth counts pass the depth');
+});
+
 test('lock choices: the required lock or longer, never shorter', () => {
   assert.deepStrictEqual(P.lockChoices(0), [0, 90, 180, 365, Infinity]);
   assert.deepStrictEqual(P.lockChoices(180), [180, 365, Infinity]);

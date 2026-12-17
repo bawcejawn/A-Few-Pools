@@ -95,9 +95,10 @@ test('the table, totals, 24h volume and pool stats all use the unit-aware value;
   assert.ok(/addEventListener\('afp:unit', \(\) => \{ try \{ renderAll\(\); \}/.test(s), 'switching KOIN | USD redraws the page');
 });
 
-test('deposits, warnings and start prices still use pxOf (display-only change)', () => {
-  assert.ok(/const pa = pxOf\(s\.p\.A\), pb = pxOf\(s\.p\.B\);/.test(s));
-  assert.ok(/const mA = pxOf\(s\.p\.A\), mB = pxOf\(s\.p\.B\);/.test(s));
+test('deposits: the first-deposit fill and the price warning use chain KOIN prices, so they work with no dollar price (AB-112)', () => {
+  assert.ok(/ref = chainRatio\(s\.p\.A, s\.p\.B\);\s*if \(s\.first && ref > 0\)/.test(s));
+  assert.ok(/const gap = ref > 0 \? priceGapPct\(at, ref\) : 0;/.test(s));
+  assert.doesNotMatch(s, /const mA = pxOf\(s\.p\.A\), mB = pxOf\(s\.p\.B\);/);
 });
 
 test('the small-pool filter uses the KOIN value of both sides when there is no price (not one side doubled)', () => {

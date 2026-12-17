@@ -41,5 +41,5 @@ test('adding at a price far from KoinDX warns before signing (covers a dust firs
   assert.ok(Math.abs(priceGapPct(110, 100) - 10) < 1e-9);
   assert.strictEqual(priceGapPct(50, 100), 50);
   assert.strictEqual(priceGapPct(0, 100), 0, 'unknown price: no warning');
-  assert.ok(/const warn = gap > 10 \?/.test(s) && /const ok = await review\(\{\s*warn,/.test(s), 'the add review shows the warning');
+  assert.ok(/const warn = noRef \|\| \(gap > 10 \?/.test(s) && /const ok = await review\(\{\s*warn,/.test(s), 'the add review shows the warning (AB-112: also when no chain price exists for a first deposit)');
 });
