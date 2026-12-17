@@ -184,13 +184,13 @@
     try {
       const j = await (await fetch('https://tokens.koindx.com/mainnet.json')).json();
       const off = ((window.OFFICIAL_TOKENS && window.OFFICIAL_TOKENS.koinos) || []).map(t => ({ sym: t.sym, id: t.id }));
-      const look = window.AFPSafety && window.AFPSafety.look;
+      const S = window.AFPSafety, look = S && S.look;
       const out = [];
       for (const t of (j && Array.isArray(j.tokens) ? j.tokens : [])) {
         if (!t || !L.isAddress(t.address) || out.some(x => x.token === t.address)) continue;
         const symbol = L.cleanSymbol(t.symbol);
         if (off.some(o => o.id === t.address)) continue;
-        if (L.copies(symbol, t.address, off, look)) continue;
+        if (S && S.copyOf ? S.copyOf(symbol, t.address, off) : L.copies(symbol, t.address, off, look)) continue; // AB-086: the swap box's copy rule
         if (window.AFPSafety && window.AFPSafety.blockReason && window.AFPSafety.blockReason({ sym: symbol, id: t.address, listed: true }, off)) continue;
         out.push({ token: t.address, symbol });
       }
@@ -304,7 +304,8 @@
     const official = window.OFFICIAL_TOKENS && window.OFFICIAL_TOKENS.isOfficial && window.OFFICIAL_TOKENS.isOfficial('koinos', TOKEN);
     if (inIndex(TOKEN) || official) { u.hidden = true; return; }
     const trusted = [...((window.OFFICIAL_TOKENS && window.OFFICIAL_TOKENS.koinos) || []).map(t => ({ sym: t.sym, id: t.id })), ...INDEX.map(t => ({ sym: t.symbol, id: t.token }))];
-    const real = sym ? L.copies(sym, TOKEN, trusted, window.AFPSafety && window.AFPSafety.look) : null;
+    const S = window.AFPSafety;
+    const real = !sym ? null : S && S.copyOf ? S.copyOf(sym, TOKEN, trusted) : L.copies(sym, TOKEN, trusted, S && S.look); // AB-086: same rule as the swap box
     u.innerHTML = `<b>Unvetted token.</b> <span>It isn't in A Few Pools and isn't on the official token list, so nobody here has checked it. Anyone can make a token with any name. Showing its holders is not a reason to buy it.</span>`
       + (real ? `<br><b>Warning:</b> <span>${esc(`Its name copies ${real.sym}, but it is not the real ${real.sym}. The real one is ${real.id}.`)}</span>` : '');
     u.hidden = false;
