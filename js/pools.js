@@ -132,13 +132,36 @@
   function loadCache() {
     try {
       const c = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null', (k, v) => (v && typeof v === 'object' && '$b' in v ? BigInt(v.$b) : v));
-      if (!c) return;
-      for (const t of c.extra || []) addToken(t);
-      for (const pr of c.pairs || []) if (T[pr[0]] && T[pr[1]] && !CFG.pairs.some(([x, y]) => x === pr[0] && y === pr[1])) CFG.pairs.push(pr);
-      POOLS = (c.pools || []).filter(p => T[p.A] && T[p.B]).map(p => ({ ...p, mine: 0n }));
+      if (!c || typeof c !== 'object') return;
+      // AB-092: this browser's storage is not trusted. Anything else on this origin (a browser extension, a past bug)
+      // could have written it, and its symbols and names go into the page as HTML. So only tokens shaped like real ones
+      // (the same symbol rule as lookupToken), only numbers where numbers belong, and a base58 owner are kept.
+      const arr = x => (Array.isArray(x) ? x : []);
+      for (const t of arr(c.extra).map(cacheToken).filter(Boolean)) addToken(t);
+      for (const pr of arr(c.pairs)) if (Array.isArray(pr) && own(T, pr[0]) && own(T, pr[1]) && !CFG.pairs.some(([x, y]) => x === pr[0] && y === pr[1])) CFG.pairs.push([pr[0], pr[1]]);
+      POOLS = arr(c.pools).map(cachePool).filter(Boolean);
       for (const p of POOLS) SEEN[[p.A, p.B].sort().join('/')] = p;
-      if (c.owner) OWNER = c.owner;
+      if (typeof c.owner === 'string' && B58.test(c.owner)) OWNER = c.owner;
     } catch (e) {}
+  }
+  const B58 = /^[1-9A-HJ-NP-Za-km-z]{25,40}$/;
+  const own = (o, k) => (o && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined);
+  // a token from the cache: kept only when shaped like one lookupToken would have made (addToken may add ·abcd)
+  function cacheToken(t) {
+    const id = own(t, 'id'), sym = own(t, 'sym'), dec = own(t, 'dec'), name = own(t, 'name');
+    if (typeof id !== 'string' || !B58.test(id) || typeof sym !== 'string' || !/^[\w.-]{1,12}(·[1-9A-HJ-NP-Za-km-z]{4})?$/.test(sym)) return null;
+    if (!Number.isInteger(dec) || dec < 0 || dec > 30) return null;
+    return { id, sym, dec, name: String(typeof name === 'string' ? name : sym).replace(/[<>&"'`]/g, '').slice(0, 64) };
+  }
+  // a pool from the cache: rebuilt field by field (nothing else carried over), amounts must be whole numbers
+  function cachePool(p) {
+    const A = own(p, 'A'), B = own(p, 'B');
+    if (typeof A !== 'string' || typeof B !== 'string' || !own(T, A) || !own(T, B) || A === B) return null;
+    const n = {};
+    for (const k of ['ra', 'rb', 'total', 'ofA', 'ofB']) { const v = own(p, k); if (typeof v !== 'bigint' || v < 0n) return null; n[k] = v; }
+    const fee = own(p, 'fee'), os = own(p, 'os');
+    if (!Number.isInteger(fee) || fee < 0 || fee > 10000 || !Number.isInteger(os) || os < 0 || os > 10000) return null;
+    return { A, B, ...n, fee, os, mine: 0n };
   }
   let FEES = {};
   // AB-099: every visitor (not only the owner) sees an announced upgrade of the pool or the Baskets contract, and this
