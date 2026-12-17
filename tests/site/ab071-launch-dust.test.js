@@ -30,3 +30,15 @@ test('AB-071: a non-KOIN site base counts at its chain KOIN price; with no price
   assert.strictEqual(isDustWith({ KOIN: 1, UP: 0.1 })(pool('UP', 20000)), false, '20,000 UP = 2,000 KOIN');
   assert.strictEqual(isDustWith({ KOIN: 1 })(pool('UP', 1e9)), true, 'no chain price: guarded (fail closed)');
 });
+
+test('AB-071: the Launch page uses the same rule, so the two pages never send people back and forth', () => {
+  const P = require('../../js/launch.js');
+  const d = isDustWith({ KOIN: 1, UP: 0.1 });
+  const info = (whole) => ({ exists: true, total_shares: '1000000', reserve_a: String(BigInt(whole) * E8), reserve_b: '1000000000000' });
+  for (const [sym, px, whole] of [['KOIN', 1, 2], ['KOIN', 1, 999], ['KOIN', 1, 1000], ['UP', 0.1, 5000], ['UP', 0.1, 20000]]) {
+    assert.strictEqual(P.poolState(info(whole), px, 1000) === 'dust', d(pool(sym, whole)), `${whole} ${sym}`);
+  }
+  assert.strictEqual(P.poolState(info(1e6), 0, 1000), 'dust', 'no price: dust on both pages');
+  const L = fs.readFileSync(path.join(__dirname, '../../js/launch.js'), 'utf8');
+  assert.match(L, /state: poolState\(pool, kpb, Number\(L\(\)\.SETTINGS\.minKoin\) \|\| 1000\)/);
+});
