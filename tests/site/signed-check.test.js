@@ -29,6 +29,16 @@ test('the transaction the wallet signed as built passes, with our own operations
   assert.deepStrictEqual((await C.check(built, reenc, '1000000000')).operations, built.operations);
 });
 
+test('what is sent carries the payer\'s signature over the rebuilt id (header rebuilt here, not the wallet\'s object)', async () => {
+  const built = await build([transferOp('AAA', 5)]);
+  const signed = await sign(built);
+  const out = await C.check(built, { ...signed, header: { ...signed.header, extra: 'x' } }, '1000000000');
+  assert.strictEqual(out.header.extra, undefined, 'extra fields from the wallet are not sent');
+  const [addr] = await Signer.recoverAddresses(out);
+  assert.strictEqual(addr, user.address);
+  await assert.rejects(C.signCheckSend({ signer: { signTransaction: async (t) => sign(t) }, provider: { getAccountRc: async () => 'NaN', sendTransaction: async () => { throw new Error('must not send'); } }, tx: built, rcAvailable: 'lots' }), /Nothing was sent/);
+});
+
 test('the wallet may set its own Mana limit, never above what the payer has', async () => {
   const built = await build([transferOp('AAA', 5)]);
   const rcSigned = await sign(await build([transferOp('AAA', 5)], { rc_limit: '700000000' }));

@@ -71,7 +71,7 @@
     // some phone wallets answer { transaction } rather than the transaction itself
     if (signed && !signed.header && signed.transaction && typeof signed.transaction === 'object') signed = signed.transaction;
     // Mana recharges while the person reviews: allow the wallet's limit up to the larger of the two readings
-    let rc = BigInt(rcAvailable);
+    let rc; try { rc = BigInt(String(rcAvailable)); } catch (e) { refuse('the account\'s Mana could not be read'); }
     try {
       const now = provider.getAccountRc && built.header && built.header.payer ? BigInt(await provider.getAccountRc(built.header.payer)) : 0n;
       if (now > rc) rc = now;
