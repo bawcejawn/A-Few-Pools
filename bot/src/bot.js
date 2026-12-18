@@ -1534,7 +1534,8 @@ class Bot {
     const profit = l.start === 'koin' && typeof realProfit === 'bigint' && realProfit < plan.profit ? realProfit : plan.profit;
     if (l.start === 'koin') this.stats.loopProfit += profit;
     else { this.stats.loopProfitOther = this.stats.loopProfitOther || {}; this.stats.loopProfitOther[l.start] = toK(plan.profit) + (this.stats.loopProfitOther[l.start] || 0); }
-    if (l.start === 'koin') this.addEarned(profit, 'loop');
+    // Carl 2026-12-18: only fees earned go back into the pools. Loop profit stays in the bot (he moves it out himself),
+    // so it is never booked as earned KOIN for the KOIN side of a reinvest
     // say what the numbers are in: KOIN, or the start token with its rough KOIN value
     let unit = 'KOIN';
     if (l.start !== 'koin') {
@@ -2097,7 +2098,7 @@ class Bot {
   // its waiting fees are worth at least aggFees.minConvertKoin (default 1, Carl 2026-12-04), all such tokens in one
   // transaction; if the chain refuses, it tries again later. A small pile keeps waiting for more fees (it is only let
   // go to make room in a full list, or after aggFees.dropAfterHours if the owner sets it). Fees in a token the owner
-  // keeps (aggFees.keepTokens, default UP: a loop token) are never sold: they wait in `kept` and go into your pools
+  // keeps (aggFees.keepTokens; UP, vETH, vUSDT, vUSDC always) are never sold: they wait in `kept` and go into your pools
   // once one of them holds that token. Only the fee amounts are ever converted, never the bot's own tokens (e.g. its UP).
   aggFile() { return path.join(this.dataDir, 'agg-fees.json'); }
   get agg() {
@@ -2117,15 +2118,16 @@ class Bot {
   aggTrusted(id, listed) {
     return id === ADDR.KOIN || id === ADDR.VHP || listed.has(id) || (this.cfg.loops.allowTokens || []).includes(id);
   }
-  // tokens whose fees are kept as they are, never sold. UP is ALWAYS kept (owner rule: never sell UP, AB-048), whatever
+  // tokens whose fees are kept as they are, never sold. UP, vETH, vUSDT, vUSDC are ALWAYS kept (owner rule: never sell UP, AB-048), whatever
   // keepTokens says; a known symbol (UP, vETH, RLE...) is read as its address; anything else is ignored with a log line
   aggKeep() {
-    const k = (this.cfg.aggFees || {}).keepTokens, out = new Set([ADDR_UP]);
+    // Carl 2026-12-18: KOIN, UP, vETH, vUSDT and vUSDC are always kept (KOIN fees are KOIN already)
+    const k = (this.cfg.aggFees || {}).keepTokens, out = new Set([ADDR_UP, VETH, VUSDT, VUSDC]);
     for (const x of Array.isArray(k) ? k : []) {
       const s = String(x || '').trim();
       const id = /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(s) ? s : Object.keys(SYMS).find(a => /^1/.test(a) && SYMS[a].toLowerCase() === s.toLowerCase());
       if (id) out.add(id);
-      else this.logEvery('keep-bad', 24 * 3600e3, 'aggFees.keepTokens has an entry that is not a token address or a known symbol, so it is ignored (UP is always kept)');
+      else this.logEvery('keep-bad', 24 * 3600e3, 'aggFees.keepTokens has an entry that is not a token address or a known symbol, so it is ignored (UP, vETH, vUSDT, vUSDC are always kept)');
     }
     return out;
   }
@@ -2585,14 +2587,37 @@ class Bot {
     try { await this.aggScan(); await this.aggConvert(); } finally { this._aggRun = null; this._aggBusy = false; }
   }
 
-  // KOIN the bot has EARNED (KOIN fees claimed + loop profits) and not yet put into the pools.
-  // Only this KOIN is ever added as liquidity: the KOIN you deposit for the bot is never used for that.
+  // KOIN the bot has EARNED AS FEES (KOIN owner fees claimed + KOIN website fees) and not yet put into the pools.
+  // Only this KOIN is ever added as liquidity: the KOIN you deposit for the bot and loop profits are never used for
+  // that (Carl 2026-12-18: "nothing but fees earned should be going back into the pools").
   earnedFile() { return path.join(this.dataDir, 'earned.json'); }
   get earned() {
-    if (this._earned === undefined) { try { this._earned = BigInt(JSON.parse(fs.readFileSync(this.earnedFile(), 'utf8')).koin); } catch (e) { this._earned = 0n; } }
+    if (this._earned === undefined) {
+      let j = null; try { j = JSON.parse(fs.readFileSync(this.earnedFile(), 'utf8')); } catch (e) {}
+      let v = 0n; try { v = j ? BigInt(j.koin) : 0n; } catch (e) { v = 0n; }
+      if (v < 0n) v = 0n;
+      // an earned.json from before 2026-12-18 also counted loop profits: keep only the fee part (from the ledger)
+      if (j && !j.feesOnly) { v = this.feeEarnedFromLedger(v); this.earned = v; }
+      this._earned = v;
+    }
     return this._earned;
   }
-  set earned(v) { this._earned = v < 0n ? 0n : v; try { fs.writeFileSync(this.earnedFile(), JSON.stringify({ koin: this._earned.toString(), at: new Date().toISOString() })); } catch (e) {} }
+  set earned(v) { this._earned = v < 0n ? 0n : v; try { fs.writeFileSync(this.earnedFile(), JSON.stringify({ koin: this._earned.toString(), feesOnly: true, at: new Date().toISOString() })); } catch (e) {} }
+  // KOIN fees booked in the ledger minus the KOIN every reinvest put into the pools, never more than the old total
+  // (cap) and never below 0. An unreadable ledger gives 0: loop profit is never reinvested by mistake (fail closed).
+  feeEarnedFromLedger(cap) {
+    let rows = [];
+    try { rows = fs.readFileSync(path.join(this.dataDir, 'ledger.jsonl'), 'utf8').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch (e) { return null; } }).filter(r => r && r.mode === this.cfg.mode); } catch (e) { return 0n; }
+    let fees = 0n, used = 0n;
+    for (const r of rows) {
+      try {
+        if (r.kind === 'earned' && r.why !== 'loop') fees += fromK(Number(r.koin) || 0);
+        else if (r.kind === 'compound') used += fromK(Number(r.tokenA === ADDR.KOIN ? r.a : r.tokenB === ADDR.KOIN ? r.b : 0) || 0);
+      } catch (e) {}
+    }
+    const left = fees - used;
+    return left <= 0n ? 0n : left < cap ? left : cap;
+  }
   addEarned(v, why) { if (v > 0n) { this.earned = this.earned + v; this.record({ kind: 'earned', koin: toK(v), why, total: toK(this.earned) }); } }
 
   // Fee tokens (not KOIN) claimed from the pools and not yet reinvested, per token. Only these are ever put back
@@ -2645,8 +2670,8 @@ class Bot {
 
   // Reinvest the claimed fees as liquidity. The LP shares go to fees.liquidityWallet if set (a wallet of yours,
   // so you can remove them any time from the pools page), otherwise they stay with the bot.
-  // Rules: never sell KOIN for this (KOIN is only ever sold into VHP above the burn rate), and only EARNED KOIN
-  // (fees + loop profits) goes into the KOIN pools, as much as is earned, no other cap.
+  // Rules: never sell KOIN for this (KOIN is only ever sold into VHP above the burn rate), and only KOIN EARNED AS
+  // FEES goes into the KOIN pools (never loop profits or deposits, Carl 2026-12-18), as much as is earned.
   // - vETH/vUSDT, vETH/vUSDC: both sides come from fees.
   // - KOIN pools: the fee token is matched with earned KOIN. Unmatched leftovers wait for the next claim.
   // minKoin: skip an add worth less than this (in KOIN, valued with your own KOIN pools; unvalued = skipped)

@@ -39,19 +39,20 @@ test('a loop sent but not in a block yet is not booked; it is booked once its bl
   bot.chain.send = async () => ({ id: '0xslow', receipt: { reverted: false }, included: false });
   bot.signer = fakeSigner;
   await bot.loopTrade({ best: lp, known: () => true, c: bot.cfg.loops });
-  assert.strictEqual(bot.earned, 0n, 'nothing booked while the transaction is not in a block');
+  assert.strictEqual(bot.stats.loopProfit, 0n, 'nothing booked while the transaction is not in a block');
   assert.ok(bot.unsettled && bot.unsettled.has('0xslow'), 'watched by the late check');
   // the block shows it reverted: still nothing booked
   bot.chain.confirmedTx = async () => ({ state: 'ok', trx: { receipt: { reverted: true } } });
   await bot.settlePending();
-  assert.strictEqual(bot.earned, 0n);
+  assert.strictEqual(bot.stats.loopProfit, 0n);
   assert.ok(!bot.unsettled.has('0xslow'));
   // another one that went through: booked then, once
   bot.chain.send = async () => ({ id: '0xlate', receipt: { reverted: false }, included: false });
   await bot.loopTrade({ best: loop(bot), known: () => true, c: bot.cfg.loops });
   bot.chain.confirmedTx = async () => ({ state: 'ok', trx: { receipt: { reverted: false } } });
   await bot.settlePending(); await bot.settlePending();
-  assert.strictEqual(bot.earned, lp.plan.profit, 'booked once, from the receipt');
+  assert.strictEqual(bot.stats.loopProfit, lp.plan.profit, 'booked once, from the receipt');
+  assert.strictEqual(bot.earned, 0n, 'loop profit is never earned KOIN for reinvesting (Carl 2026-12-18)');
 });
 
 test('a reverted-in-block loop is never booked (chain.send throws)', async () => {
@@ -59,7 +60,7 @@ test('a reverted-in-block loop is never booked (chain.send throws)', async () =>
   bot.chain = { swapOp: async () => ({ kind: 'swap' }), balance: async () => 1000n * E8,
     send: async () => { throw Object.assign(new Error('transaction reverted in its block 11 (a trade that landed first changed the pools); nothing traded, only the mana was used'), { txId: '0xr', revertedInBlock: true }); } };
   await bot.loopTrade({ best: loop(bot), known: () => true, c: bot.cfg.loops });
-  assert.strictEqual(bot.earned, 0n);
+  assert.strictEqual(bot.stats.loopProfit, 0n);
   assert.strictEqual(bot.badLoops.size, 1, 'the contested loop is parked');
   assert.ok(!bot.batchRefusals, 'not counted as a group refusal');
   // a group that reverts in its block: no group pause, no resend of the best loop at once, nothing parked
@@ -69,7 +70,7 @@ test('a reverted-in-block loop is never booked (chain.send throws)', async () =>
   await b2.loopTrade({ best: lead, known: () => true, c: b2.cfg.loops });
   assert.strictEqual(sends, 1);
   assert.ok(!b2.batchRefusals && !b2.batchOffUntil && !(b2.badLoops && b2.badLoops.size));
-  assert.strictEqual(b2.earned, 0n);
+  assert.strictEqual(b2.stats.loopProfit, 0n);
 });
 
 test('a landed loop books at most what the KOIN balance really rose (unreadable balance: 0)', async () => {
@@ -82,7 +83,7 @@ test('a landed loop books at most what the KOIN balance really rose (unreadable 
       send: async () => { bal += rise === 'full' ? planned + 5n : rise === 'half' ? planned / 2n : 0n; return { id: '0xok', receipt: { reverted: false }, included: true }; } };
     await bot.loopTrade({ best: lp, known: () => true, c: bot.cfg.loops });
     const exp = want === 'plan' ? planned : want === 'half' ? planned / 2n : want;
-    assert.strictEqual(bot.earned, exp, rise + (read ? '' : ' (unreadable)'));
-    assert.strictEqual(bot.stats.loopProfit, exp);
+    assert.strictEqual(bot.stats.loopProfit, exp, rise + (read ? '' : ' (unreadable)'));
+    assert.strictEqual(bot.earned, 0n, 'loop profit is never earned KOIN for reinvesting');
   }
 });
