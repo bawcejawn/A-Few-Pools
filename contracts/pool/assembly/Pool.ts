@@ -71,7 +71,7 @@
 //   * the one-way upgrade delay is 24 hours (was 48), window 7 days after it.
 // - get_version: returns 5.
 
-import { System, Storage, Protobuf, authority, u128, Arrays, StringBytes, Crypto, value } from "@koinos/sdk-as";
+import { System, Storage, Protobuf, authority, u128, Arrays, StringBytes, Crypto, value, protocol } from "@koinos/sdk-as";
 import { pool } from "./proto/pool";
 
 const OWNER_SPACE_ID = 0;
@@ -90,6 +90,7 @@ const LIMITS_SPACE_ID = 12;      // v5 switches: outflow and price-move limits (
 const LIMIT_STATE_SPACE_ID = 13; // v5 switches: per pool, the reserves at the start of the limit window
 const TOKEN_PAUSE_SPACE_ID = 14; // v5 switches: tokens paused one by one
 const GUARDIAN_SPACE_ID = 15;    // v5 switches: the pause-only guardian (empty = none)
+const PENDING_SHARE_LOCK_SPACE_ID = 16; // v5 (AB-115): a Share lock named while the delay is on, waiting 24 hours
 
 const UPGRADE_DELAY_MS: u64 = 24 * 3600 * 1000;      // delay ON: an announced upgrade can't happen sooner than this (Carl 2026-12-15: 24 h)
 const UPGRADE_WINDOW_MS: u64 = 7 * 24 * 3600 * 1000; // ...and must happen within this window after the delay
@@ -109,6 +110,23 @@ const MIN_WINDOW_S: u64 = 300;
 const MAX_WINDOW_S: u64 = 86400;
 const MINIMUM_SHARES: u64 = 1000; // locked forever on the first deposit (prevents share-price manipulation)
 const TRANSFER_ENTRY: u32 = 0x27f576ca;
+const SHARE_LOCK_LOCK_ENTRY: u32 = 0x0c030586; // the Share lock's lock() (sharelock.lock_arguments)
+const BIG_BUFFER: u32 = 512 * 1024;          // reading a transaction that carries an upload (the whole new wasm, ~140 KB)
+
+// the whole transaction, read with a system buffer big enough for an upload's wasm (set once: each set allocates a
+// new buffer)
+function bigTransaction(): protocol.transaction {
+  if (System.getSystemBufferSize() < BIG_BUFFER) System.setSystemBufferSize(BIG_BUFFER);
+  return System.getTransaction();
+}
+
+// sha256 digest of some bytes (the system call may answer a multihash 0x12 0x20 + digest: the prefix is dropped)
+function sha256(data: Uint8Array): Uint8Array {
+  const h = System.hash(Crypto.multicodec.sha2_256, data);
+  if (!h) return new Uint8Array(0);
+  if (h.length == 34 && h[0] == 0x12 && h[1] == 0x20) return h.slice(2);
+  return h;
+}
 
 function fail(msg: string): void {
   System.revert(msg);
@@ -135,7 +153,7 @@ function addChecked(a: u64, b: u64): u64 {
   return r;
 }
 
-function mulDiv(a: u64, b: u64, c: u64): u64 {
+export function mulDiv(a: u64, b: u64, c: u64): u64 { // exported for its boundary spec (AB-147)
   const r = u128.div(u128.mul(u128.fromU64(a), u128.fromU64(b)), u128.fromU64(c));
   if (r > u128.fromU64(u64.MAX_VALUE)) fail("overflow");
   return r.toU64();
@@ -302,6 +320,14 @@ export class Pool {
     () => new pool.address(new Uint8Array(0))
   );
 
+  pendingShareLock: Storage.Obj<pool.share_lock_state> = new Storage.Obj(
+    this.contractId,
+    PENDING_SHARE_LOCK_SPACE_ID,
+    pool.share_lock_state.decode,
+    pool.share_lock_state.encode,
+    () => new pool.share_lock_state(new Uint8Array(0), 0, 0)
+  );
+
   // ---------- helpers ----------
 
   // a token id must be a 25-byte Koinos address (checked before anything is stored or locked)
@@ -399,8 +425,10 @@ export class Pool {
     this._requireDirect();
     const o = this.owner.get()!;
     if (!o.value || o.value!.length == 0) fail("not initialized");
-    if (System.checkAuthority(authority.authorization_type.contract_call, o.value!)) return o.value!;
+    // AB-125 (as the escrow's AB-169): for a pause the guardian is checked FIRST, so an owner smart wallet whose own
+    // authorize fails can't block a guardian pause
     if (value && this._isGuardian()) return this.guardian.get()!.value!;
+    if (System.checkAuthority(authority.authorization_type.contract_call, o.value!)) return o.value!;
     fail(value ? "only the owner or the guardian can pause" : "only the owner can resume");
     return new Uint8Array(0);
   }
@@ -419,9 +447,41 @@ export class Pool {
   }
 
   _upgradeInfo(a: u64): pool.upgrade_event {
-    if (a == 0) return new pool.upgrade_event(0, 0, 0, false);
+    if (a == 0) return new pool.upgrade_event(0, 0, 0, false, new Uint8Array(0));
     const d = this._delayMs();
-    return new pool.upgrade_event(a, a + d, a + d + this._windowMs(), false);
+    const h = this.upgrade.get()!.code_sha256;
+    return new pool.upgrade_event(a, a + d, a + d + this._windowMs(), false, h ? h : new Uint8Array(0));
+  }
+
+  // AB-123 (as the escrow's AB-161): the one upload of this pool's own code in the current transaction, or null (none,
+  // or more than one). Reads the whole transaction: get_operation has no compute bandwidth entry on Koinos chain
+  // v1.0.2, and the upload carries the new wasm, so the system buffer is made big first.
+  _ownUpload(): protocol.upload_contract_operation | null {
+    const ops = bigTransaction().operations;
+    let found: protocol.upload_contract_operation | null = null;
+    for (let i = 0; i < ops.length; i++) {
+      const up = ops[i].upload_contract;
+      if (up && Arrays.equal(up.contract_id, this.contractId)) {
+        if (found) return null;
+        found = up;
+      }
+    }
+    return found;
+  }
+
+  // AB-115: when the named Share lock moves `shares` of the pair ta/tb from `from` to itself, the transaction must
+  // hold a top-level call of that Share lock's lock() signed for exactly that: from, this pair (either order), shares.
+  // So a Share lock can never move shares the account did not ask it to lock in this very transaction.
+  _lockCallInTx(sl: Uint8Array, from: Uint8Array, ta: Uint8Array, tb: Uint8Array, shares: u64): bool {
+    const ops = bigTransaction().operations;
+    for (let i = 0; i < ops.length; i++) {
+      const c = ops[i].call_contract;
+      if (!c || !Arrays.equal(c.contract_id, sl) || c.entry_point != SHARE_LOCK_LOCK_ENTRY) continue;
+      const a = Protobuf.decode<pool.share_lock_lock_arguments>(c.args, pool.share_lock_lock_arguments.decode);
+      if (!a.from || !Arrays.equal(a.from!, from) || a.shares != shares || !a.token_a || !a.token_b) continue;
+      if ((Arrays.equal(a.token_a!, ta) && Arrays.equal(a.token_b!, tb)) || (Arrays.equal(a.token_a!, tb) && Arrays.equal(a.token_b!, ta))) return true;
+    }
+    return false;
   }
 
   // true if the transaction carries a signature by this contract's own key.
@@ -578,11 +638,50 @@ export class Pool {
   set_share_lock(args: pool.address): pool.empty_object {
     this._requireOwner();
     const v = args.value;
-    if (v && v!.length > 0) this._recipient(v, "share lock");
-    this.shareLock.put(new pool.address(v && v!.length > 0 ? v : new Uint8Array(0)));
+    const named: bool = v != null && v!.length > 0;
+    if (named) this._recipient(v, "share lock");
+    // AB-115: while the upgrade delay is on, a new Share lock waits like an upgrade: it is announced now (public) and
+    // takes effect only when the owner accepts it 24 hours to 8 days later. Clearing it (the empty address) stays instant.
+    if (named && this.delayOn.get()!.value) {
+      const now = this._now();
+      const st = new pool.share_lock_state(v!, now + UPGRADE_DELAY_MS, now + UPGRADE_DELAY_MS + UPGRADE_WINDOW_MS);
+      this.pendingShareLock.put(st);
+      System.event("pool.share_lock_announce_event", Protobuf.encode(st, pool.share_lock_state.encode), [this.contractId, this.owner.get()!.value!]);
+      return new pool.empty_object();
+    }
+    this.pendingShareLock.put(new pool.share_lock_state(new Uint8Array(0), 0, 0));
+    this.shareLock.put(new pool.address(named ? v! : new Uint8Array(0)));
     // impacts the contract and the owner, like the upgrade events (AB-067): the bot's upgrade watch reads both histories
-    System.event("pool.share_lock_event", Protobuf.encode(new pool.address(v && v!.length > 0 ? v : new Uint8Array(0)), pool.address.encode), [this.contractId, this.owner.get()!.value!]);
+    System.event("pool.share_lock_event", Protobuf.encode(new pool.address(named ? v! : new Uint8Array(0)), pool.address.encode), [this.contractId, this.owner.get()!.value!]);
     return new pool.empty_object();
+  }
+
+  /**
+   * v5 (AB-115), owner only: the Share lock named while the upgrade delay was on takes effect now, 24 hours to 8 days
+   * after it was named.
+   * @external
+   * @event pool.share_lock_event pool.address
+   */
+  accept_share_lock(): pool.empty_object {
+    this._requireOwner();
+    const st = this.pendingShareLock.get()!;
+    if (!st.value || st.value!.length == 0) fail("no Share lock is waiting");
+    const now = this._now();
+    if (now < st.allowed_from) fail("the Share lock can take effect only 24 hours after it was named");
+    if (now > st.allowed_until) fail("the Share lock waited too long: name it again");
+    this.shareLock.put(new pool.address(st.value));
+    this.pendingShareLock.put(new pool.share_lock_state(new Uint8Array(0), 0, 0));
+    System.event("pool.share_lock_event", Protobuf.encode(new pool.address(st.value), pool.address.encode), [this.contractId, this.owner.get()!.value!]);
+    return new pool.empty_object();
+  }
+
+  /**
+   * v5 (AB-115): the Share lock waiting to take effect (empty if none)
+   * @external
+   * @readonly
+   */
+  get_pending_share_lock(): pool.share_lock_state {
+    return this.pendingShareLock.get()!;
   }
 
   /**
@@ -648,9 +747,9 @@ export class Pool {
       System.event("pool.fee_settings_event", Protobuf.encode(offSettings, pool.fee_settings.encode), [this.contractId, old, n]); // AB-113: named
     }
     if (this.upgrade.get()!.announced_at != 0) {
-      this.upgrade.put(new pool.upgrade_state(0));
+      this.upgrade.put(new pool.upgrade_state(0, new Uint8Array(0)));
       // AB-067: named under the pool, the old owner (whose announcement this cancels) and the new one
-      System.event("pool.upgrade_event", Protobuf.encode(new pool.upgrade_event(0, 0, 0, true), pool.upgrade_event.encode), [this.contractId, old, n]);
+      System.event("pool.upgrade_event", Protobuf.encode(new pool.upgrade_event(0, 0, 0, true, new Uint8Array(0)), pool.upgrade_event.encode), [this.contractId, old, n]);
     }
     // v5: the old owner's guardian goes with it too (review finding 2): the new owner names its own
     const g = this.guardian.get()!.value;
@@ -665,6 +764,8 @@ export class Pool {
       this.shareLock.put(new pool.address(new Uint8Array(0)));
       System.event("pool.share_lock_event", Protobuf.encode(new pool.address(new Uint8Array(0)), pool.address.encode), [this.contractId, old, n]);
     }
+    const psl = this.pendingShareLock.get()!.value;
+    if (psl && psl!.length > 0) this.pendingShareLock.put(new pool.share_lock_state(new Uint8Array(0), 0, 0)); // AB-115
     const lim = this.limits.get()!;
     if (lim.outflow_bps != 0 || lim.price_bps != 0 || lim.window_s != 0) {
       const offLimits = new pool.limits(0, 0, 0, this._now() / 1000);
@@ -747,10 +848,13 @@ export class Pool {
     const fs = this.feeSettings.get()!;
     // AB-021: the owner branch needs a direct call; called from a contract, only the collector rule applies
     const direct = System.getCaller().caller.length == 0;
-    if (!direct || !System.checkAuthority(authority.authorization_type.contract_call, o.value!)) {
-      if (!fs.collector || fs.collector!.length == 0 || !fs.fee_to || fs.fee_to!.length == 0) fail("not authorized");
-      this._requireAuthority(fs.collector!);
+    // AB-125: the collector is checked FIRST (its claim always goes to fee_to), so an owner smart wallet whose own
+    // authorize fails can't block the collector's claims
+    const hasCollector: bool = fs.collector != null && fs.collector!.length > 0 && fs.fee_to != null && fs.fee_to!.length > 0;
+    if (hasCollector && System.checkAuthority(authority.authorization_type.contract_call, fs.collector!)) {
       to = fs.fee_to!;
+    } else if (!direct || !System.checkAuthority(authority.authorization_type.contract_call, o.value!)) {
+      fail("not authorized");
     } else if (!Arrays.equal(to, o.value!) && !(fs.fee_to && fs.fee_to!.length > 0 && Arrays.equal(to, fs.fee_to!))) {
       fail("owner fees can only go to the owner or the fee wallet");
     }
@@ -923,7 +1027,7 @@ export class Pool {
     this._requireOwner();
     if (this.delayOn.get()!.value) fail("the upgrade delay is already on");
     this.delayOn.put(new pool.bool_value(true));
-    this.upgrade.put(new pool.upgrade_state(0));
+    this.upgrade.put(new pool.upgrade_state(0, new Uint8Array(0)));
     System.event("pool.upgrade_delay_event", Protobuf.encode(new pool.upgrade_delay_event(true), pool.upgrade_delay_event.encode), upgradeImpacted(this.contractId, this.owner.get()!.value));
     return new pool.empty_object();
   }
@@ -943,10 +1047,15 @@ export class Pool {
    * @external
    * @event pool.upgrade_event pool.upgrade_event
    */
-  announce_upgrade(): pool.empty_object {
+  announce_upgrade(args: pool.announce_upgrade_arguments): pool.empty_object {
     this._requireOwner();
+    // AB-123 (as the escrow's AB-161): name the new code and the authorize flags it will be uploaded with
+    const h = args.code_sha256;
+    if (!h || h!.length != 32) fail("name the new code's sha256 (32 bytes)");
+    if (!args.authorizes_call_contract || !args.authorizes_transaction_application || !args.authorizes_upload_contract)
+      fail("the new code must be uploaded with all three authorize flags on");
     const now = this._now();
-    this.upgrade.put(new pool.upgrade_state(now));
+    this.upgrade.put(new pool.upgrade_state(now, h));
     System.event("pool.upgrade_event", Protobuf.encode(this._upgradeInfo(now), pool.upgrade_event.encode), upgradeImpacted(this.contractId, this.owner.get()!.value));
     return new pool.empty_object();
   }
@@ -958,8 +1067,8 @@ export class Pool {
    */
   cancel_upgrade(): pool.empty_object {
     this._requireOwner();
-    this.upgrade.put(new pool.upgrade_state(0));
-    System.event("pool.upgrade_event", Protobuf.encode(new pool.upgrade_event(0, 0, 0, true), pool.upgrade_event.encode), upgradeImpacted(this.contractId, this.owner.get()!.value));
+    this.upgrade.put(new pool.upgrade_state(0, new Uint8Array(0)));
+    System.event("pool.upgrade_event", Protobuf.encode(new pool.upgrade_event(0, 0, 0, true, new Uint8Array(0)), pool.upgrade_event.encode), upgradeImpacted(this.contractId, this.owner.get()!.value));
     return new pool.empty_object();
   }
 
@@ -998,9 +1107,16 @@ export class Pool {
       const payer = System.getTransactionField("header.payer");
       if (!payer || !Arrays.equal(payer.bytes_value, o.value!)) return new authority.authorize_result(false);
       if (!this._signedByContractKey()) return new authority.authorize_result(false);
+      // AB-123: the upload must be exactly the announced code, with all three authorize flags on (one upload of this
+      // contract in the transaction)
+      const h = this.upgrade.get()!.code_sha256;
+      const up = this._ownUpload();
+      if (!up || !h || h!.length != 32) return new authority.authorize_result(false);
+      if (!up!.authorizes_call_contract || !up!.authorizes_transaction_application || !up!.authorizes_upload_contract) return new authority.authorize_result(false);
+      if (!Arrays.equal(sha256(up!.bytecode), h!)) return new authority.authorize_result(false);
       // AB-043: one announcement allows one upload; the window closes now (pool.upgrade_event: cancelled)
-      this.upgrade.put(new pool.upgrade_state(0));
-      System.event("pool.upgrade_event", Protobuf.encode(new pool.upgrade_event(0, 0, 0, true), pool.upgrade_event.encode), upgradeImpacted(this.contractId, this.owner.get()!.value));
+      this.upgrade.put(new pool.upgrade_state(0, new Uint8Array(0)));
+      System.event("pool.upgrade_event", Protobuf.encode(new pool.upgrade_event(0, 0, 0, true, new Uint8Array(0)), pool.upgrade_event.encode), upgradeImpacted(this.contractId, this.owner.get()!.value));
       return new authority.authorize_result(true);
     }
     return new authority.authorize_result(false);
@@ -1016,7 +1132,12 @@ export class Pool {
   add_liquidity(args: pool.add_liquidity_arguments): pool.add_liquidity_result {
     const from = this._address(args.from, "from");
     const ta = this._token(args.token_a), tb = this._token(args.token_b);
-    if (args.shares_to && args.shares_to!.length > 0) this._recipient(args.shares_to, "shares_to");
+    if (args.shares_to && args.shares_to!.length > 0) {
+      this._recipient(args.shares_to, "shares_to");
+      // AB-141: shares added straight to the Share lock would be lost (it credits only what its own lock() moves)
+      const sl = this.shareLock.get()!.value;
+      if (sl && sl!.length > 0 && Arrays.equal(args.shares_to!, sl!)) fail("shares_to can not be the Share lock: lock shares with its lock()");
+    }
     this._notPausedPair(ta, tb);
     this._requireDirectFor(from); // AB-095
     this._requireAuthority(from);
@@ -1162,6 +1283,15 @@ export class Pool {
     this._requireDirectFor(from, to); // AB-065 (the named Share lock may move shares to itself)
     this._requireAuthority(from);
     if (args.shares == 0) fail("shares must be positive"); // AB-008: before the lock
+    const sl = this.shareLock.get()!.value;
+    const caller = System.getCaller().caller;
+    if (sl != null && sl!.length > 0 && Arrays.equal(to, sl!)) {
+      // AB-141: shares sent straight to the Share lock are never credited to anyone (it counts only what its own
+      // lock() moves), so only the Share lock itself may move shares there
+      if (!Arrays.equal(caller, sl!)) fail("lock shares with the Share lock's lock(), never by sending them to it");
+      // AB-115: and only the shares of the lock() call the account signed in this transaction
+      if (!this._lockCallInTx(sl!, from, ta, tb, args.shares)) fail("the Share lock can move only the shares of your own lock call");
+    }
     this._enter();
     const key = this._key(ta, tb);
     const p = this._getPool(ta, tb);
@@ -1184,7 +1314,7 @@ export class Pool {
   }
 
   /**
-   * v4: which version of the pool code runs (4). Older versions don't have this read.
+   * v4: which version of the pool code runs (5 from v5). Older versions don't have this read.
    * @external
    * @readonly
    */

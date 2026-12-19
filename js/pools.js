@@ -87,6 +87,8 @@
     return o;
   }
   const b64 = s => Uint8Array.from(atob(String(s || '').replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+  // 64 hex characters (a sha256) -> base64url, how koilib takes a plain bytes field
+  const b64url = hex => btoa(String.fromCharCode(...String(hex).match(/../g).map(x => parseInt(x, 16)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   // KOIN's USD price: the liquidity-weighted median of every KOIN/stablecoin pool with enough money in it
   // (js/koinprice.js). One near-empty pool must not move the price the whole site shows, so there is no
   // single-pool fallback: no usable pool = no USD price shown.
@@ -697,8 +699,10 @@
     await send([await op(pool, 'enable_upgrade_delay', {})], 'Switch the upgrade delay on');
   }
   async function doAnnounce() {
-    if (!(await review({ title: 'Announce a code upgrade', intro: V2.delay ? `Public and on-chain. The contract key can upload new code from ${delayH()} hours after this, for 7 days.` : 'Public and on-chain. The contract key can upload new code from now, for 24 hours. Press "Cancel upgrade" after the upload.', rows: [['Contract', short(CONTRACT)]], warn: 'Only do this when you are about to upgrade (Claude gives you the steps).' }))) return;
-    await send([await op(pool, 'announce_upgrade', {})], 'Announce upgrade');
+    // AB-123: from pool v5 the announcement names the new code (the reviewed build pinned here) and the three authorize
+    // flags; only that exact upload is then accepted. (Pool v4 ignores these fields.)
+    if (!(await review({ title: 'Announce a code upgrade', intro: V2.delay ? `Public and on-chain. The contract key can upload new code from ${delayH()} hours after this, for 7 days.` : 'Public and on-chain. The contract key can upload new code from now, for 24 hours. Press "Cancel upgrade" after the upload.', rows: [['Contract', short(CONTRACT)], ['New code (sha256)', POOL_WASM_SHA256]], warn: 'Only do this when you are about to upgrade (Claude gives you the steps).' }))) return;
+    await send([await op(pool, 'announce_upgrade', { code_sha256: b64url(POOL_WASM_SHA256), authorizes_call_contract: true, authorizes_transaction_application: true, authorizes_upload_contract: true })], 'Announce upgrade');
   }
   // v3 owner handover, step 1 (owner): propose a new owner wallet, or cancel a proposal
   async function doPropose(cancel) {
@@ -756,7 +760,7 @@
   const rebuildTx = async t => { const h = t.header; return JSON.parse(JSON.stringify(await Transaction.prepareTransaction({ header: { chain_id: h.chain_id, rc_limit: h.rc_limit, nonce: h.nonce, payer: h.payer, ...(h.payee ? { payee: h.payee } : {}) }, operations: JSON.parse(JSON.stringify(t.operations)) }))); };
   const rebuildId = async t => (await rebuildTx(t)).id;
   // the pool code build "Send prepared upgrade" accepts: v5 (AB-064 amount bound, AB-067 upgrade events name pool + owner, AB-065 direct calls + Share lock, AB-050 hold_token on owner fees, AB-094 block-time busy flag, AB-095 direct calls for every user action, AB-113 handover clears Share lock + limits) (contracts/pool/build/release/pool.wasm; a test checks it)
-  const POOL_WASM_SHA256 = '153682ed8722799e36cc971b43a026452c380685c5d865f1e592bf5b86f5c431';
+  const POOL_WASM_SHA256 = 'd301c335d6ce0b40c6e0342c938190c0859aac02d5a05c6cd9e66ff4a8538995';
   // Baskets (audit round 3): the same flow for an upgrade of the Baskets contract (contracts/baskets/deploy.js upgrade)
   const bkC = () => new Contract({ id: CFG.baskets, abi: window.BASKETS_ABI, provider });
   const POOL_TARGET = () => ({ contract: CONTRACT, kinds: ['upgrade', 'reupload'], wasm: POOL_WASM_SHA256, name: 'pool', abi: JSON.stringify(window.POOL_ABI),

@@ -1,7 +1,7 @@
 // AB-065 (audit 2026-12-11): transfer_shares and claim_balance must be called directly by the signed transaction (or by
 // the account's own smart wallet). A contract running inside a transaction the LP signed (a token hook, a router leg)
 // must not move the LP's shares or claimable balance, even though the LP's signature is present.
-import { Base58, MockVM, authority, chain, system_calls, Protobuf } from "@koinos/sdk-as";
+import { Base58, MockVM, authority, chain, system_calls, Protobuf, protocol } from "@koinos/sdk-as";
 import { Pool } from "../Pool";
 import { pool } from "../proto/pool";
 
@@ -13,6 +13,7 @@ const EVIL = Base58.decode("19dG7aZ6oTVCmTPrLWAd3tbKeyG4jk1bAC");
 const OTHER = Base58.decode("1NsQbH5AhQXgtSNg1ejpFqTi2hmCWz1eQS");
 const VETH = Base58.decode("1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG");
 const VUSDT = Base58.decode("12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh");
+const KOIN_ID = Base58.decode("19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK");
 const E8: u64 = 100000000;
 const NONE = new Uint8Array(0);
 
@@ -23,6 +24,15 @@ function okCalls(n: i32): void {
   for (let i = 0; i < n; i++) list.push(new system_calls.exit_arguments(0, new chain.result(new Uint8Array(0))));
   MockVM.setCallContractResults(list);
 }
+// AB-115: the transaction the LP signed, holding a top-level call of the Share lock's lock() for these shares
+function lockTx(lock: Uint8Array, from: Uint8Array, ta: Uint8Array, tb: Uint8Array, shares: u64, entry: u32 = 0x0c030586): void {
+  const t = new protocol.transaction(new Uint8Array(34));
+  const op = new protocol.operation();
+  op.call_contract = new protocol.call_contract_operation(lock, entry, Protobuf.encode(new pool.share_lock_lock_arguments(from, ta, tb, shares, 0, true), pool.share_lock_lock_arguments.encode));
+  t.operations.push(op);
+  MockVM.setTransaction(t);
+}
+function noLockTx(): void { MockVM.setTransaction(new protocol.transaction(new Uint8Array(34))); }
 let lpShares: u64 = 0;
 function setup(): void {
   MockVM.reset();
@@ -80,6 +90,7 @@ describe("pool v5 AB-065 direct-call rule", () => {
     setup();
     // EVIL stands for the Share lock contract here
     // not named yet: refused
+    lockTx(EVIL, LP, VETH, VUSDT, 1000);
     sign(LP); caller(EVIL);
     expect(() => { new Pool().transfer_shares(new pool.transfer_shares_arguments(LP, EVIL, VETH, VUSDT, 1000)); }).toThrow();
     MockVM.rollbackTransaction();
@@ -87,12 +98,45 @@ describe("pool v5 AB-065 direct-call rule", () => {
     new Pool().set_share_lock(new pool.address(EVIL));
     MockVM.commitTransaction();
     expect(new Pool().get_share_lock().value!.length).toBe(25);
-    // named: it may move shares to itself
+    // AB-115: named, but the LP signed no lock() call for these shares: refused
+    noLockTx();
+    sign(LP); caller(EVIL);
+    expect(() => { new Pool().transfer_shares(new pool.transfer_shares_arguments(LP, EVIL, VETH, VUSDT, 1000)); }).toThrow();
+    expect(MockVM.getErrorMessage()).toBe("the Share lock can move only the shares of your own lock call");
+    MockVM.rollbackTransaction();
+    lockTx(EVIL, LP, VETH, VUSDT, 999); // another amount
+    sign(LP); caller(EVIL);
+    expect(() => { new Pool().transfer_shares(new pool.transfer_shares_arguments(LP, EVIL, VETH, VUSDT, 1000)); }).toThrow();
+    MockVM.rollbackTransaction();
+    lockTx(EVIL, LP, VETH, KOIN_ID, 1000); // another pair
+    sign(LP); caller(EVIL);
+    expect(() => { new Pool().transfer_shares(new pool.transfer_shares_arguments(LP, EVIL, VETH, VUSDT, 1000)); }).toThrow();
+    MockVM.rollbackTransaction();
+    lockTx(EVIL, OTHER, VETH, VUSDT, 1000); // another account's lock
+    sign(LP); caller(EVIL);
+    expect(() => { new Pool().transfer_shares(new pool.transfer_shares_arguments(LP, EVIL, VETH, VUSDT, 1000)); }).toThrow();
+    MockVM.rollbackTransaction();
+    lockTx(OTHER, LP, VETH, VUSDT, 1000); // a lock() call of another contract
+    sign(LP); caller(EVIL);
+    expect(() => { new Pool().transfer_shares(new pool.transfer_shares_arguments(LP, EVIL, VETH, VUSDT, 1000)); }).toThrow();
+    MockVM.rollbackTransaction();
+    lockTx(EVIL, LP, VETH, VUSDT, 1000, 0x787600eb); // another entry point of the Share lock (unlock)
+    sign(LP); caller(EVIL);
+    expect(() => { new Pool().transfer_shares(new pool.transfer_shares_arguments(LP, EVIL, VETH, VUSDT, 1000)); }).toThrow();
+    MockVM.rollbackTransaction();
+    // named, with the LP's own lock() call for exactly these shares (either token order): it may move them to itself
+    lockTx(EVIL, LP, VUSDT, VETH, 1000);
     sign(LP); caller(EVIL);
     new Pool().transfer_shares(new pool.transfer_shares_arguments(LP, EVIL, VETH, VUSDT, 1000));
     MockVM.commitTransaction();
     caller(NONE);
     expect(sharesOf(EVIL)).toBe(1000);
+    // AB-141: the LP sending shares straight to the Share lock (not through its lock()) is refused: they'd be lost
+    lockTx(EVIL, LP, VETH, VUSDT, 1000);
+    sign(LP); caller(NONE);
+    expect(() => { new Pool().transfer_shares(new pool.transfer_shares_arguments(LP, EVIL, VETH, VUSDT, 1000)); }).toThrow();
+    expect(MockVM.getErrorMessage()).toBe("lock shares with the Share lock's lock(), never by sending them to it");
+    MockVM.rollbackTransaction();
     // but never to anyone else, and never claim_balance
     sign(LP); caller(EVIL);
     expect(() => { new Pool().transfer_shares(new pool.transfer_shares_arguments(LP, OTHER, VETH, VUSDT, 1000)); }).toThrow();

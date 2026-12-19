@@ -21,7 +21,7 @@
 //                                                 same upload of this build to the same contract, paid by the owner and
 //                                                 signed by the owner wallet, adds the contract key's signature and sends
 //                                                 it to that node. Then: confirm <signed file>
-//   node deploy.js status <contractAddress> [rpc] -> READ-ONLY, after the upgrade: pause, 48-hour delay, any open upgrade
+//   node deploy.js status <contractAddress> [rpc] -> READ-ONLY, after the upgrade: pause, upgrade delay (48 h up to v4, 24 h from v5), any open upgrade
 //                                                 announcement, and per pool the fees, whether the price oracle runs and an exact-output quote
 // The key file is pool-contract.key next to this script, or the path in POOL_KEY.
 // AB-023: the pool's own address never pays mana (its mana is its KOIN, which would then be stuck until the mana
@@ -212,7 +212,7 @@ async function verify(contract, rpc) {
 }
 
 // Prepare the upload of this build to the EXISTING contract through the upgrade gate (the owner must have pressed
-// "Announce upgrade"; with the 48-hour delay off the window is open at once, for 24 hours). Paid by the owner wallet,
+// "Announce upgrade"; with the upgrade delay off the window is open at once, for 24 hours). Paid by the owner wallet,
 // signed here by the contract key (AB-023), all three permission flags on. `expect` is the code that must be live now.
 async function gatedPrepare(contract, rpc, expect, what) {
   if (!process.argv.includes('--yes')) throw new Error(`Add --yes to confirm: node deploy.js ${what} <contract> <rpc> --yes`);
@@ -341,7 +341,7 @@ async function status(contract, rpc) {
   const when = s => new Date(Number(s) * (Number(s) > 1e11 ? 1 : 1000)).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
   const announced = up.announced_at && up.announced_at !== '0' && !up.cancelled;
   const expired = announced && Number(up.allowed_until || 0) < Date.now();
-  console.log(`\nOwner ${owner}\nPaused: ${paused ? 'YES (swaps refused, withdrawals work)' : 'no'}\n48-hour upgrade delay: ${delay ? 'ON (for good)' : 'OFF'}`);
+  console.log(`\nOwner ${owner}\nPaused: ${paused ? 'YES (swaps refused, withdrawals work)' : 'no'}\nupgrade delay (48 h up to v4, 24 h from v5): ${delay ? 'ON (for good)' : 'OFF'}`);
   console.log(`Upgrade announcement: ${!announced ? 'none open' : expired ? `expired (announced ${when(up.announced_at)}, window ended ${when(up.allowed_until)}); no upload is possible. Cancel upgrade tidies it up` : `OPEN since ${when(up.announced_at)}, uploads allowed ${when(up.allowed_from)} to ${when(up.allowed_until)}  <- press Cancel upgrade unless you are upgrading right now`}`);
   const { names, pools } = await poolBooks(provider, contract, owner);
   const nm = id => names[id] || id.slice(0, 8) + '…';
