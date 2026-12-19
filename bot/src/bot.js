@@ -1861,7 +1861,8 @@ class Bot {
     let tx;
     try { tx = await this.sign(ops, BIG_TX_MANA); }
     catch (e) {
-      if (pools.length < 2 || /^paused/.test(e.message)) throw e;
+      // AB-132: a single pool goes through the split too, so a frozen token can be held back (claimHolding)
+      if (/^paused/.test(e.message)) throw e;
       // one batch refused: claim pool by pool. Fees are read again first, so nothing is booked twice if the
       // batch did go through after all.
       this.log(`fee claim batch refused (${String(e.message).slice(0, 120)}); claiming pool by pool`);
