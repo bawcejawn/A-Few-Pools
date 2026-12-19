@@ -244,3 +244,87 @@ test('AB-102: remote-pause.js signs with the worker\'s time when this PC\'s cloc
     assert.ok(Math.abs(posts[1].seq - Date.now()) < 5000, 'a small difference: the PC time');
   } finally { console.log = log; }
 });
+
+// AB-130 (audit 2026-12-18): a "running" decision dated in the future (a lying worker or Cloudflare account) is not
+// trusted, is not remembered (the owner's real decisions still land), and never extends running past now + 7 days.
+test('AB-130: a future-dated decision counts as paused and is not remembered; the expiry is based on min(seq, now)', async () => {
+  const YEAR = 365 * 86400e3, WEEK = 7 * 86400e3;
+  const p = mk({ runningMaxMs: WEEK });
+  p.fetch = serve(decide(Date.now() + YEAR, false));
+  assert.strictEqual(await p.check(), true);
+  assert.match(p.reason, /in the future/);
+  assert.strictEqual(p.seen, 0, 'not remembered');
+  // the owner's real "running" decision of now still runs
+  p.checkedAt = 0; p.fetch = serve(decide(Date.now(), false));
+  assert.strictEqual(await p.check(), false);
+  // a few minutes ahead (clock drift) is fine, and running ends at most 7 days from now
+  const q = mk({ runningMaxMs: WEEK });
+  q.fetch = serve(decide(Date.now() + 5 * 60e3, false));
+  assert.strictEqual(await q.check(), false);
+  assert.ok(q.runningUntil <= Date.now() + WEEK + 1000);
+});
+
+test('AB-130: remote-pause-off.bat refuses to sign "running" when the worker clock is far off; a pause still goes', async () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ alerts: { url: 'https://afp-alerts.example.workers.dev/send' }, pause: { publicKey: owner.pub } }));
+  fs.writeFileSync(path.join(dir, 'pause.key'), owner.priv.export({ format: 'pem', type: 'pkcs8' }));
+  const posts = [];
+  const ahead = new Date(Date.now() + 365 * 86400e3).toUTCString();
+  const f = async (u, o) => { if (o.method === 'GET') return { ok: true, headers: { get: k => (k === 'date' ? ahead : null) } }; posts.push(JSON.parse(o.body)); return { ok: true, text: async () => '' }; };
+  const log = console.log; console.log = () => {};
+  try {
+    assert.strictEqual(await remote.main(['off'], dir, f), 1);
+    assert.strictEqual(posts.length, 0, 'no "running" decision signed with a far-off time');
+    assert.strictEqual(await remote.main(['on'], dir, f), 0);
+    assert.deepStrictEqual(posts.map(p => p.paused), [true]);
+  } finally { console.log = log; }
+});
+
+test('AB-130 review: a future seq saved before the fix is clamped, so a real decision of now still counts', async () => {
+  const dir = tmp(); const f = path.join(dir, 'remote-pause-seen.json');
+  fs.writeFileSync(f, JSON.stringify({ seq: Date.now() + 365 * 86400e3 }));
+  const p = mk({ stateFile: f });
+  assert.ok(p.seen <= Date.now() + 10 * 60e3 + 1000);
+  p.fetch = serve(decide(Date.now() + 11 * 60e3 - 60e3, false));
+  assert.strictEqual(await p.check(), false);
+});
+
+// AB-146 (1) (audit 2026-12-18): the worker emails when a stored pause turns into "running" (from its system allowance)
+test('AB-146: a remote resume is emailed at once; a pause, or running again, is not', async () => {
+  const W = await import(require('url').pathToFileURL(path.join(__dirname, '..', '..', 'workers', 'alerts', 'worker.mjs')).href);
+  const store = new Map();
+  const lim = new W.AlertLimiter({ storage: { get: async k => store.get(k), put: async (k, v) => { store.set(k, v); } } });
+  const limiter = () => ({
+    get: async k => (await (await lim.fetch(new Request('https://limiter/get?k=' + k))).json()),
+    setPause: async d => ({ ok: (await lim.fetch(new Request('https://limiter/pause', { method: 'POST', body: JSON.stringify(d) }))).ok }),
+    take: async b => (await lim.fetch(new Request('https://limiter/take?b=' + b))).ok,
+    refund: async b => (await lim.fetch(new Request('https://limiter/refund?b=' + b))).ok,
+  });
+  const mails = [];
+  const env = { PAUSE_PUBKEY: owner.pub, ALERT_TO: 'owner@example.com', ALERT_FROM: 'bot@example.com', EMAIL: { send: async m => { mails.push(m); } } };
+  const deps = { EmailMessage: class { constructor(f, t, raw) { this.raw = raw; } }, limiter };
+  const post = d => W.handle(new Request('https://w.example/pause', { method: 'POST', body: JSON.stringify(d) }), env, deps);
+  const T = Date.now();
+  assert.strictEqual((await post(decide(T - 3000, true))).status, 200);
+  assert.strictEqual(mails.length, 0, 'a pause is not emailed here');
+  assert.strictEqual((await post(decide(T - 2000, false))).status, 200);
+  assert.strictEqual(mails.length, 1);
+  assert.match(Buffer.from(mails[0].raw.split('\r\n\r\n')[1].replace(/\r\n/g, ''), 'base64').toString(), /resumes trading/);
+  assert.strictEqual((await post(decide(T - 1000, false))).status, 200);
+  assert.strictEqual(mails.length, 1, 'running again: no second email');
+});
+
+test('AB-146 review: a failing email, allowance or read never stops the decision being stored', async () => {
+  const W = await import(require('url').pathToFileURL(path.join(__dirname, '..', '..', 'workers', 'alerts', 'worker.mjs')).href);
+  let stored = null;
+  const limiter = () => ({
+    get: async () => { throw new Error('storage hiccup'); },
+    setPause: async d => { stored = d; return { ok: true }; },
+    take: async () => { throw new Error('no'); }, refund: async () => true,
+  });
+  const env = { PAUSE_PUBKEY: owner.pub, ALERT_TO: 'owner@example.com', ALERT_FROM: 'bot@example.com', EMAIL: { send: async () => { throw new Error('mail down'); } } };
+  const deps = { EmailMessage: class {}, limiter };
+  const r = await W.handle(new Request('https://w.example/pause', { method: 'POST', body: JSON.stringify(decide(Date.now(), false)) }), env, deps);
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(stored && stored.paused, false);
+});

@@ -8,6 +8,7 @@ const { readConfig } = require('./config-file');
 const path = require('path');
 const crypto = require('crypto');
 const { pauseMessage, pauseKey, verifyPause, pauseUrlFrom } = require('./guard');
+const MAX_SKEW_OFF_MS = 5 * 60e3; // AB-130: the most the worker's clock may differ when signing "running"
 
 async function main(argv = process.argv.slice(2), botDir = path.join(__dirname, '..'), fetchFn = globalThis.fetch) {
   const what = argv[0];
@@ -37,6 +38,12 @@ async function main(argv = process.argv.slice(2), botDir = path.join(__dirname, 
   try {
     const t0 = Date.now(), g = await fetchFn(url, { method: 'GET', signal: AbortSignal.timeout(30e3) });
     const wd = g && g.headers && typeof g.headers.get === 'function' ? Date.parse(g.headers.get('date') || '') : NaN;
+    // AB-130: a "running" decision is never signed with a worker time far from this PC's (a wrong worker answer
+    // could get one dated a year ahead). A pause still is: the bot treats a future-dated decision as paused anyway.
+    if (Number.isFinite(wd) && Math.abs(wd - t0) > MAX_SKEW_OFF_MS && what !== 'on') {
+      console.log(`Your PC clock is ${Math.round((t0 - wd) / 1000)} seconds off the worker's clock. Fix the PC clock first (Windows: Settings > Time > Sync now), then run this again. Nothing was sent.`);
+      return 1;
+    }
     if (Number.isFinite(wd) && Math.abs(wd - t0) > 30e3) {
       console.log(`Your PC clock is ${Math.round((t0 - wd) / 1000)} seconds off the worker's clock: using the worker's time for this decision. Fix the PC clock later (Windows: Settings > Time > Sync now).`);
       seq = wd + (Date.now() - t0);
