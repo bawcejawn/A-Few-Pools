@@ -82,7 +82,9 @@ test('one rule in the docs: Terms, escrow page, p2p doc and the code header say 
   assert.match(read('docs/p2p-swaps.md'), /Only stablecoins are capped: at most 30 tokens a side on vUSDT and vUSDC \(Koinos\) and USDC and USDT \(EVM escrow\)/);
   assert.match(read('js/p2p-fee.js'), /THE FEE RULE \(Carl, 2026-12-15; audit AB-108 \/ AB-074/);
   // the Terms version moved with the fee text
-  assert.match(read('js/terms-gate.js'), /const VERSION = '1\.12';/);
+  // (1.12 carried the fee text; later versions keep it, and the checks above make sure the text is still there)
+  const ver = (read('js/terms-gate.js').match(/const VERSION = '1\.(\d+)';/) || [])[1];
+  assert.ok(Number(ver) >= 12, 'Terms version is 1.12 or later');
 });
 
 test('look-ups use own keys only; an unknown token is named with its address and odd decimals are never trusted', async () => {
