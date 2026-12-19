@@ -16,6 +16,12 @@ test('Baskets v2 / older Votes: no allowed_from means at once (the announcement 
   assert.strictEqual(upgradeView('votes', { announced_at: '5', allowed_until: '9' }).allowed_from, '5');
 });
 
+test('fixed Votes (RUN 5): allowed_from and the named code are kept', () => {
+  const u = upgradeView('votes', { announced_at: '1000', allowed_from: '86401000', allowed_until: '691201000', code_sha256: 'q83v' });
+  assert.strictEqual(u.allowed_from, '86401000');
+  assert.strictEqual(u.code_sha256, 'q83v');
+});
+
 test('the pool answer is untouched, and no answer stays no answer', () => {
   const p = { announced_at: '1', allowed_from: '2', allowed_until: '3' };
   assert.strictEqual(upgradeView('pool', p), p);

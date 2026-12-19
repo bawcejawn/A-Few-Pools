@@ -820,6 +820,7 @@
   // the code running today answers no allowed_from (open at once)
   function upWindowOpen(up, now = Date.now()) {
     const a = Number(up.announced_at || 0);
+    // (cancelled: only the pool's answer has it; Baskets and Votes clear announced_at instead)
     return !!a && !up.cancelled && now >= Number(up.allowed_from || a) && now <= Number(up.allowed_until || 0);
   }
   async function doSendPrepared(fileObj, tgt = POOL_TARGET()) {

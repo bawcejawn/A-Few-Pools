@@ -230,6 +230,25 @@ async function main() {
     await send(ann, [[N(ann).functions.vote, { voter: ann.address, item: 'live-item', choice: 0 }]]);
     const lt2 = ((await N(owner).functions.get_tallies({ ids: ['live-item'] })).result || {}).tallies || [];
     check('AB-124: a vote made under the live code can be taken back under the new code', !Number(lt2[0].up || 0) && lt2[0].voters === 1, lt2);
+    // the new rules now hold on the upgraded contract (what this upgrade exists for)
+    const nUp = async () => {
+      const tx = new Transaction({ signer: owner, provider, options: { payer: owner.address, rcLimit: await rcOf(owner) } });
+      await tx.pushOperation((await nc.deploy({ abi: JSON.stringify(ABI), authorizesCallContract: true, authorizesTransactionApplication: true, authorizesUploadContract: true, onlyOperation: true })).operation);
+      await tx.prepare(); await k.signTransaction(tx.transaction); await owner.signTransaction(tx.transaction);
+      const r = await provider.sendTransaction(tx.transaction, true); await r.transaction.wait('byBlock', 60000);
+      if (r.receipt && r.receipt.reverted) throw new Error('reverted');
+    };
+    await expectFail('AB-124 + RUN 5: after the upgrade, an upload without an announcement is refused', nUp, REFUSED);
+    await send(owner, [[N(owner).functions.announce_upgrade, announceFor(WASM)]]);
+    const u7 = (await N(owner).functions.get_upgrade()).result || {};
+    check('AB-124 + RUN 5: the upgraded contract answers the 24-hour window and the named code', BigInt(u7.allowed_from || 0) === BigInt(u7.announced_at || 0) + 24n * 3600000n && u7.code_sha256 === announceFor(WASM).code_sha256, u7);
+    await expectFail('AB-124 + RUN 5: after the upgrade, an upload right after a new announcement is refused (24-hour wait)', nUp, REFUSED);
+    await send(owner, [[N(owner).functions.cancel_upgrade, {}]]);
+    // deploy.js confirm on a votes-upgrade file (the real script path; fingerprints may be hidden on this node)
+    const upFile = path.join(TMP, 'votes-upgrade-confirm.json');
+    fs.writeFileSync(upFile, JSON.stringify({ what: 'votes-upgrade', contract: k.address, owner: owner.address, rpc: D.rpc, wasm_sha256: require('crypto').createHash('sha256').update(WASM).digest('hex') }));
+    const cu = await deployJs('confirm', upFile, D.rpc);
+    check('AB-124: deploy.js confirm reads a votes-upgrade file: owner unchanged and window closed (code and flags where the node shows them)', /owner is still/.test(cu.out) && /ok  +the upgrade window is closed/.test(cu.out) && /CONFIRMED|INCONCLUSIVE/.test(cu.out) && !/FAIL/.test(cu.out), cu.out.slice(-300));
   }
 
   console.log(failures ? `VOTES: ${failures} FAILED` : 'VOTES: ALL PASS');
