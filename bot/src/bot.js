@@ -30,6 +30,9 @@ const Fair = require('./fairprice');
 const LIVE_POOL = '17JXKTCKbhAemkUnU7414frEXBj2X6DebR', LIVE_BASKETS = '175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch';
 // AB-067: the live Roadmap votes contract (upgradable) and the liquidity lock (sealed) are watched too
 const LIVE_VOTES = '13MaPxYJYkmbjthL9X9JCmXfjS5Gi1yr24', LIVE_SHARELOCK = '14iGTHgHY9eoHBbwzABs64yuBw1aAAJD4U';
+// AB-171: the upgradeable escrow (afp-escrow/1). Empty until it is deployed: the PR that lists and pins it sets this,
+// and from then on its code, flags and owner, guardian, pause, settings and upgrade events are emailed.
+const LIVE_ESCROW = '';
 const KNOWN_CODE = Object.freeze(['ad3776a10baeca82b244292daef4217fc09071e1faa920838f1d979c9ea223dc']);
 const CODE_RECHECK_MS = 30 * 60e3, CODE_SCAN_MAX = 120;
 // Code pins (Carl 2026-12-15: his biggest fear is a loop token that turns malicious). Every token a loop passes
@@ -1939,7 +1942,8 @@ class Bot {
       ...(own !== LIVE_POOL ? [{ kind: 'pool', name: 'live pool', Name: 'Live pool', contract: LIVE_POOL, file: 'upgrade-watch-live-pool.json' }] : []),
       { kind: 'baskets', name: 'Baskets', Name: 'Baskets', contract: LIVE_BASKETS },
       { kind: 'votes', name: 'Roadmap votes', Name: 'Roadmap votes', contract: LIVE_VOTES },
-      { kind: 'sharelock', name: 'liquidity lock', Name: 'Liquidity lock', contract: LIVE_SHARELOCK }];
+      { kind: 'sharelock', name: 'liquidity lock', Name: 'Liquidity lock', contract: LIVE_SHARELOCK },
+      ...(LIVE_ESCROW ? [{ kind: 'escrow', name: 'escrow', Name: 'Escrow', contract: LIVE_ESCROW }] : [])];
   }
   // one timed run: never two at once; a watch that can't check (or can't email) for an hour says so by email
   // AB-084: every target's check has a deadline, and a run that is still busy never silences the hourly "NOT working"
@@ -2045,6 +2049,11 @@ class Bot {
       if (s.seen.includes(key)) continue;
       s.seen.push(key);
       if (e.name === 'upload_contract') alerts.push({ key, title: `ALERT: new code UPLOADED to the ${n} contract`, body: `Transaction ${e.tx} uploaded new code to ${n} contract \`${contract}\`.\n\n**If you did not do this, stop using the ${n} and check it now.**` });
+      // AB-171: escrow role, pause, settings and upgrade events (read without decoding: any of them is worth a look)
+      else if (/^escrow\./.test(e.name)) {
+        const what = { 'escrow.upgrade_event': 'an upgrade was announced, cancelled or applied', 'escrow.owner_event': 'an owner handover was proposed or completed', 'escrow.guardian_event': 'the pause-only guardian changed', 'escrow.settings_event': 'fee settings were announced or changed', 'escrow.pause_event': 'a pause or resume' }[e.name] || e.name;
+        alerts.push({ key, low: e.name === 'escrow.pause_event', title: e.name === 'escrow.pause_event' ? `${n}: paused or resumed` : `ALERT: ${n} ${e.name.slice(7).replace('_event', '')} change`, body: `Transaction ${e.tx} on ${n} contract \`${contract}\`: ${what}.\n\n**If you did not do this, check the escrow on its page and in the Owner panel (${panel}) now.** Makers can cancel their deals at any time.` });
+      }
       // a handover proposed or accepted (pool.owner_event; Baskets and Votes settings events that name a new or
       // proposed owner): the next owner could pay for an upload whose history the watch has not read yet
       else if (e.name === 'pool.owner_event' || (/^(baskets|votes)\.settings_event$/.test(e.name) && ((a.pending_owner && a.pending_owner !== owner) || (a.owner && s.owner && a.owner !== s.owner)))) alerts.push({ key, title: `ALERT: ${n} contract owner handover`, body: `Transaction ${e.tx} proposed or completed a new owner for ${n} contract \`${contract}\` (owner ${a.owner || '?'}${a.pending_owner || a.pending ? ', proposed ' + (a.pending_owner || a.pending) : ''}).\n\n**If you did not do this, check it now.**` });

@@ -396,7 +396,8 @@ function makeChain(rpcUrls, verifyUrls = []) {
     // lock, which has no owner and no upgrade window at all (only its code hash and flags are watched)
     async upgradeState(contract, publicUrls = ['https://api.koinos.io', 'https://api.koinosblocks.com'], kind = 'pool') {
       let u = null;
-      if (kind !== 'sharelock') {
+      // AB-171: the escrow is watched by its code, flags and events (its announcements arrive as escrow.upgrade_event)
+      if (kind !== 'sharelock' && kind !== 'escrow') {
         const c = kind === 'baskets' || kind === 'votes' ? new Contract({ id: contract, abi: kind === 'votes' ? VOTES_ABI : BASKETS_ABI, provider }) : poolC(contract);
         const { result: u0 } = await c.functions.get_upgrade();
         u = kind !== 'pool' && u0 ? { ...u0, allowed_from: u0.announced_at } : u0;
@@ -442,8 +443,8 @@ function makeChain(rpcUrls, verifyUrls = []) {
             if (o.upload_contract && o.upload_contract.contract_id === contract && !t.receipt.reverted) events.push({ name: 'upload_contract', tx: t.transaction.id, seq: Number(v.seq_num || 0), args: {} });
           }
           for (const e of (t.receipt.events || [])) {
-            if (e.source !== contract || !/^(pool\.(upgrade_event|upgrade_delay_event|owner_event|share_lock_event|guardian_event|limits_event|paused_event|token_paused_event|fee_settings_event|pool_fees_event)|(baskets|votes)\.(upgrade_event|settings_event))$/.test(e.name)) continue;
-            let args = {}; try { args = (await (e.name.startsWith('baskets.') ? bc : e.name.startsWith('votes.') ? vc : pc).decodeEvent(e)).args || {}; } catch (err) {}
+            if (e.source !== contract || !/^(pool\.(upgrade_event|upgrade_delay_event|owner_event|share_lock_event|guardian_event|limits_event|paused_event|token_paused_event|fee_settings_event|pool_fees_event)|(baskets|votes)\.(upgrade_event|settings_event)|escrow\.(upgrade_event|owner_event|guardian_event|settings_event|pause_event))$/.test(e.name)) continue;
+            let args = {}; if (!e.name.startsWith('escrow.')) try { args = (await (e.name.startsWith('baskets.') ? bc : e.name.startsWith('votes.') ? vc : pc).decodeEvent(e)).args || {}; } catch (err) {}
             events.push({ name: e.name, tx: t.transaction && t.transaction.id, seq: Number(v.seq_num || 0), args });
           }
         }

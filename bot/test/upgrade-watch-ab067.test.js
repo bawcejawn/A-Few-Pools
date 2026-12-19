@@ -293,3 +293,25 @@ test('AB-122: fee wallet settings and pool fee changes each send an email; a rai
   await bot.upgradeWatch(t);
   assert.strictEqual(mails.length, n, 'seen once, mailed once');
 });
+
+// AB-171 (audit 2026-12-18): the escrow's role, settings, pause and upgrade events are emailed once it is a target
+// (the PR that deploys and pins the escrow sets LIVE_ESCROW; until then there is no escrow to watch)
+test('AB-171: escrow events each send an email; the chain reader passes them through', async () => {
+  const { bot, chain, mails } = makeBot();
+  const ESC = '1EscrowEscrowEscrowEscrowEscrowEs';
+  const t = { kind: 'escrow', name: 'escrow', Name: 'Escrow', contract: ESC };
+  await bot.upgradeWatch(t);
+  chain.hist[OWNER] = [
+    { name: 'escrow.upgrade_event', tx: '0xu', seq: 0, contract: ESC, args: {} },
+    { name: 'escrow.settings_event', tx: '0xs', seq: 1, contract: ESC, args: {} },
+    { name: 'escrow.guardian_event', tx: '0xg', seq: 2, contract: ESC, args: {} },
+    { name: 'escrow.pause_event', tx: '0xp', seq: 3, contract: ESC, args: {} },
+  ];
+  await bot.upgradeWatch(t);
+  const titles = mails.map(x => x.title);
+  for (const want of ['ALERT: escrow upgrade change', 'ALERT: escrow settings change', 'ALERT: escrow guardian change', 'escrow: paused or resumed']) assert.ok(titles.includes(want), want + ' in ' + JSON.stringify(titles));
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'chain.js'), 'utf8');
+  assert.match(src, /escrow\\.\(upgrade_event\|owner_event\|guardian_event\|settings_event\|pause_event\)/);
+  const bsrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'bot.js'), 'utf8');
+  assert.match(bsrc, /\.\.\.\(LIVE_ESCROW \? \[\{ kind: 'escrow'/);
+});
