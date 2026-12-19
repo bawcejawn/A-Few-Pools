@@ -142,7 +142,8 @@ function sha256(data: Uint8Array): Uint8Array {
 }
 
 // every owner, guardian, pause, settings and upgrade event names the escrow and its owner (as the pool's AB-067), so
-// the bot's upgrade watch sees it in both accounts' histories. A plain function: the precompiler can't read a method
+// the bot's upgrade watch (bot/src/bot.js LIVE_ESCROW, set by the PR that deploys and pins this escrow: AB-171) sees
+// it in both accounts' histories. A plain function: the precompiler can't read a method
 // that returns an array.
 function roleImpacted(contractId: Uint8Array, owner: Uint8Array | null, extra: Uint8Array | null): Uint8Array[] {
   const list: Uint8Array[] = [contractId];
