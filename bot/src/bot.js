@@ -667,8 +667,11 @@ class Bot {
       // KOIN, vUSDT and vUSDC all have 8 decimals (read on chain 2026-12-10): raw reserves compare directly, and the
       // API's decimals are never trusted. The pool must really be this coin and KOIN (token0 read on chain).
       // AB-093: from the first rpc node only (no failover) when the chain can do that
-      const [r, t0] = this.chain.primaryPool ? await this.chain.primaryPool(p.id).then(x => [x, x.token0]) : await Promise.all([this.chain.reserves(p.id), this.chain.token0(p.id)]);
-      if (t0 !== t && t0 !== ADDR.KOIN) return null;
+      const [r, t0, t1] = this.chain.primaryPool ? await this.chain.primaryPool(p.id).then(x => [x, x.token0, x.token1])
+        : await Promise.all([this.chain.reserves(p.id), this.chain.token0(p.id), this.chain.token1 ? this.chain.token1(p.id) : null]);
+      // AB-134: the pair must be exactly this coin and KOIN, both tokens read on chain (a KOIN donation can't stand
+      // in for the second token)
+      if (!((t0 === t && t1 === ADDR.KOIN) || (t0 === ADDR.KOIN && t1 === t))) return null;
       const tRes = t0 === t ? r.a : r.b, kRes = t0 === t ? r.b : r.a;
       if (!(tRes > 0n) || !(kRes > 0n)) return null;
       // AB-103: token0 names only one side. Both sides are checked: the pair really holds at least its reserve of
@@ -862,6 +865,11 @@ class Bot {
     if (minOut <= amountIn) minOut = amountIn + 1n; // never accept less than burning would give
     const info = { edgePct: +edgePct.toFixed(3), koinIn: toK(amountIn), vhpOut: toK(out), extraVhp: toK(out - amountIn), minOut: toK(minOut) };
     if (!(await this.verified([ADDR.VHP_PAIR], [real], 'VHP buy'))) return;
+    // AB-131: the router and the VHP pair run inside the transaction the bot signs: pinned like a loop's (loopReady)
+    if (!(await this.codePinsOk([], [ADDR.PERIPHERY, ADDR.VHP_PAIR]))) {
+      this.logEvery('vhp-pin', 3600e3, 'VHP buy waits: the KoinDX router or the VHP pair no longer runs its pinned code (or it could not be read just now)');
+      return;
+    }
     if (this.live) {
       const ops = [];
       ops.push(await this.spendOp('koin', ADDR.PERIPHERY, ADDR.VHP_PAIR, amountIn));
