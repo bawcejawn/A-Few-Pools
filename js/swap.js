@@ -108,6 +108,7 @@
     const T = A().T;
     for (const p of A().pools) {
       if (!p.ra || !p.rb || !T[p.A] || !T[p.B]) continue;
+      if (A().guardedLaunch && A().guardedLaunch(p)) continue; // AB-117: a launch pool not properly launched (dust or not locked)
       const usd = A().pxOf ? (A().fromRaw(p.ra, T[p.A].dec) * A().pxOf(p.A) + A().fromRaw(p.rb, T[p.B].dec) * A().pxOf(p.B)) : 1e6;
       out.push({ venue: 'own', id: `own:${p.A}/${p.B}`, t: [T[p.A].id, T[p.B].id], r: [p.ra, p.rb], fee: p.fee, usd: usd || 1e6, live: true });
     }
@@ -638,6 +639,7 @@
       const kdx = (A().KDX_RAW || []).filter(p => [normId(p.token0.id), normId(p.token1.id)].includes(from));
       const own = (A().pools || []).filter(p => { const T = A().T; return [T[p.A] && T[p.A].id, T[p.B] && T[p.B].id].includes(from); });
       if (!kdx.length && !own.length) return { code: 'none', text: 'No pool trades this token, on KoinDX or A Few Pools.' };
+      if (!POOLS.some(p => p.t.includes(from)) && own.length && !kdx.length && A().guardedLaunch && own.every(p => A().guardedLaunch(p))) return { code: 'unlocked', text: 'Its only pool is a launch pool that is not properly launched (too little liquidity, or not locked as the launch rules require), so the site does not trade through it.' };
       if (!POOLS.some(p => p.t.includes(from))) return { code: 'tiny', text: `Its pools hold less than $${MIN_POOL_USD} in total, too little to trade, so they are skipped.` };
       const ps = paths(from, to);
       if (!ps.length) return paths(from, to, 3, true).length
