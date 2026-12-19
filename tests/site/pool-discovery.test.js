@@ -66,20 +66,24 @@ test('AB-075: the Launch page refuses a copy of a token already launched here; t
 test('AB-071: the Pools page launch guard, run: site pairs are free, launch pairs need the Launch page while empty or dust', () => {
   const src = fs.readFileSync(path.join(ROOT, 'js', 'pools.js'), 'utf8');
   const pick = re => { const m = src.match(re); assert.ok(m, 'found ' + re); return m[0]; };
-  const code = [pick(/const configTokens = [^\n]+/), pick(/const siteIds = [^\n]+/), pick(/const isLaunchPair = [^\n]+/), pick(/const isDust = p => \{[\s\S]*?\n  \};/), pick(/function launchGuard\(p, first\) \{[\s\S]*?\n  \}/)].join('\n');
+  const code = [pick(/const configTokens = [^\n]+/), pick(/const siteIds = [^\n]+/), pick(/const isLaunchPair = [^\n]+/), pick(/const isDust = p => \{[\s\S]*?\n  \};/), pick(/const baseWorth = p => \{[\s\S]*?\n  \};/), pick(/const lockState = p => \{[\s\S]*?\n  \};/), pick(/const notLocked = [^\n]+/), pick(/function launchGuard\(p, first\) \{[\s\S]*?\n  \}/)].join('\n');
   const KOIN = '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', VUSDT = '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh', MOON = '1Q9o3uTa6L9XMFeUM5yfZyYuyGxn1ai2gx', LOCAL = '1LocalTestTokenXXXXXXXXXXXXXXXXXX';
   const OWNER = '1AWBxG97KSXZmeYKRTX8LnCRY9g3R8wjSU';
-  const make = (who, override) => {
-    const window = { OFFICIAL_TOKENS: { koinos: [{ id: KOIN }] }, POOLS_CONFIG: { tokens: [{ id: KOIN }, { id: VUSDT }] }, POOLS_CONFIG_OVERRIDE: override };
+  const make = (who, override, LOCKS = null) => {
+    const window = { OFFICIAL_TOKENS: { koinos: [{ id: KOIN }] }, POOLS_CONFIG: { tokens: [{ id: KOIN }, { id: VUSDT }] }, POOLS_CONFIG_OVERRIDE: override, AFPLaunch: require(path.join(ROOT, 'js', 'launch-rules.js')) };
     const T = { KOIN: { id: KOIN, dec: 8 }, vUSDT: { id: VUSDT, dec: 8 }, MOON: { id: MOON, dec: 0 }, LOC: { id: LOCAL, dec: 8 } };
-    return new Function('window', 'T', 'W', 'OWNER', `${code}\nreturn launchGuard;`)(window, T, { address: who }, OWNER);
+    return new Function('window', 'T', 'W', 'OWNER', 'CHAIN_KOIN', 'LOCKS', `${code}\nreturn launchGuard;`)(window, T, { address: who }, OWNER, { KOIN: 1 }, LOCKS);
   };
   const g = make('1Someone');
   const pool = (B, ra, rb, total) => ({ A: 'KOIN', B, ra: BigInt(ra), rb: BigInt(rb), total: BigInt(total) });
   assert.doesNotThrow(() => g(pool('vUSDT', 0, 0, 0), true), 'a site pair: anyone seeds it');
   assert.throws(() => g(pool('MOON', 0, 0, 0), true), /launch pool/);
   assert.throws(() => g(pool('MOON', 1001, 1001, 1001), false), /launch pool/, 'dust put in from outside: still closed');
-  assert.doesNotThrow(() => g(pool('MOON', 100000000000, 1000, 10000000), false), 'a real launch with a 0-decimal token is open');
+  // AB-117: 1,000 KOIN of liquidity is open only with the required lock (here: lifetime) on its shares
+  assert.throws(() => g(pool('MOON', 100000000000, 1000, 10000000), false), /not locked/, 'seeded without the lock: closed');
+  const locked = make('1Someone', undefined, [{ token_a: KOIN, token_b: MOON, shares: '9999000', start_ms: '1', unlock_ms: '0', lifetime: true }]);
+  assert.doesNotThrow(() => locked(pool('MOON', 100000000000, 1000, 10000000), false), 'a real launch with a 0-decimal token, its first shares (all but the 1,000 the pool keeps) locked for good, is open');
+  assert.doesNotThrow(() => g(pool('MOON', 1000000000000, 1000, 10000000), false), '10,000 KOIN or more needs no lock');
   assert.doesNotThrow(() => make(OWNER)(pool('MOON', 0, 0, 0), true), 'the owner may seed any pool');
   // the page test's config override counts as the site's own tokens
   assert.throws(() => g(pool('LOC', 0, 0, 0), true), /launch pool/);
