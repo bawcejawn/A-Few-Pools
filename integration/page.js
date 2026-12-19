@@ -22,7 +22,8 @@ function fakeKondor(wif) {
   const signer = Signer.fromWif(wif); signer.provider = provider;
   return `window.kondor = {
     getAccounts: async () => [{ address: ${JSON.stringify(signer.address)}, name: 'test' }],
-    getSigner: () => ({ sendTransaction: (tx, opts) => window.__send(tx, opts) }),
+    // AB-073: the page signs with the wallet (no broadcast), checks the signed transaction, then sends it itself
+    getSigner: () => ({ sendTransaction: (tx, opts) => window.__send(tx, opts), signTransaction: (tx) => window.__sign(tx) }),
   };`;
 }
 
@@ -57,6 +58,7 @@ async function openPage(wif) {
         ],
       };
       // the stand-in for Kondor's signer: sign with the test key and broadcast
+      w.__sign = async (tx) => JSON.parse(JSON.stringify(await signer.signTransaction(JSON.parse(JSON.stringify(tx)))));
       w.__send = async (tx) => {
         const signed = await signer.signTransaction(JSON.parse(JSON.stringify(tx)));
         const { receipt } = await provider.sendTransaction(signed, true);

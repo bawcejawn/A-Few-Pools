@@ -26,6 +26,8 @@ const D = JSON.parse(fs.readFileSync(path.join(__dirname, 'deploy.json'), 'utf8'
 const provider = new Provider([D.rpc]);
 const WASM = fs.readFileSync(path.join(__dirname, '..', 'contracts', 'baskets', 'build', 'release', 'baskets.wasm'));
 // RUN 5 AB-123 (Baskets v3): an announcement names the new code's sha256 (base64url, koilib's plain bytes) and all three flags
+// koilib gives bytes back as base64url WITH '=' padding; Node's digest has none
+const same64 = (a, b) => String(a || '').replace(/=+$/, '') === String(b || '').replace(/=+$/, '');
 const announceFor = wasm => ({ code_sha256: require('crypto').createHash('sha256').update(wasm).digest('base64url'), authorizes_call_contract: true, authorizes_transaction_application: true, authorizes_upload_contract: true });
 const ABI = require('../contracts/baskets/build/baskets-abi.json');
 const TOKEN_ABI = require('./fixtures/kcs4-token-abi.json');
@@ -173,7 +175,7 @@ async function main() {
   // pool's chain test. The v2 -> v3 upgrade below (the mainnet path) runs the upload on chain under v2's rules.
   const u3 = (await C(owner).functions.get_upgrade()).result || {};
   check('RUN 5: the upgrade view names the announced code and opens the upload 24 hours later',
-    BigInt(u3.allowed_from || 0) === BigInt(u3.announced_at || 0) + 24n * 3600000n && u3.code_sha256 === announceFor(WASM).code_sha256, u3);
+    BigInt(u3.allowed_from || 0) === BigInt(u3.announced_at || 0) + 24n * 3600000n && same64(u3.code_sha256, announceFor(WASM).code_sha256), u3);
   await expectFail('RUN 5 AB-116: an upload inside the first 24 hours is refused, even paid by the owner and signed by the contract key', ownerPaid);
   await expectFail('AB-043: an upload paid by the contract key alone is refused', keyPaid);
   await expectFail('AB-043: an upload paid by the owner but not signed by the contract key is refused', () => uploadTx(key.address, key, owner, WASM, ABI, [owner]));

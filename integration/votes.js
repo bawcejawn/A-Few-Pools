@@ -26,6 +26,8 @@ const WASM = fs.readFileSync(path.join(__dirname, '..', 'contracts', 'votes', 'b
 const ABI = require('../contracts/votes/build/votes-abi.json');
 const TOKEN_ABI = require('./fixtures/kcs4-token-abi.json');
 // RUN 5 AB-123: an announcement names the new code's sha256 (base64url, koilib's plain bytes) and all three flags
+// koilib gives bytes back as base64url WITH '=' padding; Node's digest has none
+const same64 = (a, b) => String(a || '').replace(/=+$/, '') === String(b || '').replace(/=+$/, '');
 const announceFor = wasm => ({ code_sha256: require('crypto').createHash('sha256').update(wasm).digest('base64url'), authorizes_call_contract: true, authorizes_transaction_application: true, authorizes_upload_contract: true });
 const E8 = 100000000n;
 
@@ -169,7 +171,7 @@ async function main() {
   await send(owner, [[C(owner).functions.announce_upgrade, announceFor(WASM)]]);
   const u5 = (await C(owner).functions.get_upgrade()).result || {};
   check('RUN 5: the upgrade view names the announced code and opens the upload 24 hours later',
-    BigInt(u5.allowed_from || 0) === BigInt(u5.announced_at || 0) + 24n * 3600000n && u5.code_sha256 === announceFor(WASM).code_sha256, u5);
+    BigInt(u5.allowed_from || 0) === BigInt(u5.announced_at || 0) + 24n * 3600000n && same64(u5.code_sha256, announceFor(WASM).code_sha256), u5);
   // RUN 5 AB-116: this code always waits 24 hours, which this local chain can't reach (its clock moves only with
   // blocks); the accepted upload and the one-upload rule are covered by contracts/votes specs (votes-rs5.spec.ts) and
   // by the live-code upgrade below, which runs on chain under the live code's rules.
@@ -241,7 +243,7 @@ async function main() {
     await expectFail('AB-124 + RUN 5: after the upgrade, an upload without an announcement is refused', nUp, REFUSED);
     await send(owner, [[N(owner).functions.announce_upgrade, announceFor(WASM)]]);
     const u7 = (await N(owner).functions.get_upgrade()).result || {};
-    check('AB-124 + RUN 5: the upgraded contract answers the 24-hour window and the named code', BigInt(u7.allowed_from || 0) === BigInt(u7.announced_at || 0) + 24n * 3600000n && u7.code_sha256 === announceFor(WASM).code_sha256, u7);
+    check('AB-124 + RUN 5: the upgraded contract answers the 24-hour window and the named code', BigInt(u7.allowed_from || 0) === BigInt(u7.announced_at || 0) + 24n * 3600000n && same64(u7.code_sha256, announceFor(WASM).code_sha256), u7);
     await expectFail('AB-124 + RUN 5: after the upgrade, an upload right after a new announcement is refused (24-hour wait)', nUp, REFUSED);
     await send(owner, [[N(owner).functions.cancel_upgrade, {}]]);
     // deploy.js confirm on a votes-upgrade file (the real script path; fingerprints may be hidden on this node)

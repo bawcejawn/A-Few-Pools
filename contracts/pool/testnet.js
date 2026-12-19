@@ -49,6 +49,8 @@ const FIX = path.join(HERE, '..', '..', 'integration', 'fixtures');
 const V1_WASM = fs.readFileSync(path.join(FIX, 'pool-v1.wasm'));
 const V1_ABI = require(path.join(FIX, 'pool-v1-abi.json'));
 const V2_WASM = fs.readFileSync(path.join(HERE, 'build', 'release', 'pool.wasm'));
+// RUN 5 AB-123: from v5 an announcement names the code to upload (sha256, base64url) and the three authorize flags
+const ANNOUNCE = { code_sha256: require('crypto').createHash('sha256').update(V2_WASM).digest('base64url'), authorizes_call_contract: true, authorizes_transaction_application: true, authorizes_upload_contract: true };
 const V2_ABI = require('./build/pool-abi.json');
 const TOKEN_WASM = fs.readFileSync(path.join(FIX, 'kcs4-token.wasm'));
 const TOKEN_ABI = require(path.join(FIX, 'kcs4-token-abi.json'));
@@ -163,7 +165,7 @@ async function deploy(s, bytecode, abi, flags, label) {
   for (let i = 1; ; i++) {
     try {
       const c = new Contract({ id: s.address, abi, provider, signer: s, bytecode });
-      const d = await c.deploy({ abi: JSON.stringify(abi), authorizesCallContract: !!flags.call, authorizesTransactionApplication: false, authorizesUploadContract: !!flags.upload, rcLimit: await rcOf(s, p), ...payFor(s, p) });
+      const d = await c.deploy({ abi: JSON.stringify(abi), authorizesCallContract: !!flags.call, authorizesTransactionApplication: !!(flags.tx ?? flags.upload), authorizesUploadContract: !!flags.upload, rcLimit: await rcOf(s, p), ...payFor(s, p) });
       await d.transaction.wait('byBlock', 120000);
       const used = BigInt((d.receipt && d.receipt.rc_used) || 0), est = await uploadCost(bytecode.length);
       console.log(`  sent: ${label}  (tx ${d.transaction.id})\n        mana used ${fmt(used)} (had ${fmt(before)})${est ? ` (estimate was ${fmt(est)})` : ''}`);
@@ -365,7 +367,7 @@ const steps = {
     await refused('an exact-output swap that would cost more than max_in is REFUSED', () => send(K.trader, [[pv(K.trader).functions.swap_exact_out, { from: K.trader.address, token_in: B, token_out: A, amount_out: (want / 100n).toString(), max_in: '1' }]]));
     const o = (await pv(K.owner).functions.get_oracle({ token_a: A, token_b: B })).result || {};
     check('the price oracle is running (it has a start time)', BigInt(o.time_s || 0) > 0n);
-    await refused('a stranger (the trader) cannot announce an upgrade', () => send(K.trader, [[pv(K.trader).functions.announce_upgrade, {}]]));
+    await refused('a stranger (the trader) cannot announce an upgrade', () => send(K.trader, [[pv(K.trader).functions.announce_upgrade, ANNOUNCE]]));
     await refused('a stranger cannot pause', () => send(K.trader, [[pv(K.trader).functions.set_paused, { value: true }]]));
     await send(K.owner, [[pv(K.owner).functions.set_paused, { value: true }]]);
     await refused('while paused, a swap is refused', () => swap(K.trader));
@@ -383,7 +385,7 @@ const steps = {
     const on = !!((await P(V2_ABI, K.owner).functions.get_upgrade_delay()).result || {}).value;
     await confirm(on ? 'The owner announces an upgrade. Uploads become possible after 24 hours, for 7 days.'
       : 'The owner announces an upgrade. The delay is off, so the contract key may upload at once, within 24 hours.');
-    await send(K.owner, [[P(V2_ABI, K.owner).functions.announce_upgrade, {}]], 'announce_upgrade');
+    await send(K.owner, [[P(V2_ABI, K.owner).functions.announce_upgrade, ANNOUNCE]], 'announce_upgrade');
     const u = (await P(V2_ABI, K.owner).functions.get_upgrade()).result || {};
     const when = t => new Date(Number(t)).toLocaleString();
     if (on) {
@@ -431,7 +433,7 @@ const steps = {
     check('the 24-hour delay is on', await on());
     await refused('switching it on a second time is REFUSED (one way)', () => send(K.owner, [[pv(K.owner).functions.enable_upgrade_delay, {}]]));
     check('it is still on', await on());
-    await send(K.owner, [[pv(K.owner).functions.announce_upgrade, {}]], 'announce_upgrade');
+    await send(K.owner, [[pv(K.owner).functions.announce_upgrade, ANNOUNCE]], 'announce_upgrade');
     const u = (await pv(K.owner).functions.get_upgrade()).result || {};
     check('the announcement now records the 24-hour wait', BigInt(u.allowed_from || 0) - BigInt(u.announced_at || 0) === 24n * 3600000n);
     await refused('an upload right after the announcement is now REFUSED', async () => { await deploy(K.contract, V2_WASM, V2_ABI, { call: true, upload: true, expectRefusal: true, payer: K.owner }, 'upload'); });

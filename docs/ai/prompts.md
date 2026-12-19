@@ -31,7 +31,7 @@ When the task is done, stop and follow the Review prompt.
 ~~~text
 From the repo root: node -v, then npm run check:quick. If bot/ changed: cd bot, npm install, npm test, cd .., npm run check.
 Report the exact command, the last line (CHECK: PASS or CHECK: FAIL), and if it failed the first failing test and its assertion. If a key appears in output, name the file only.
-Do not start the bot. Docker only for node scripts/pr-check.mjs --pr <n> --chain, from a clean main.
+Do not start the bot. Docker only for AFP_GATE_THROWAWAY=1 node scripts/pr-check.mjs --pr <n> --chain, from a clean main, in the cloud (never on Carl's PC).
 ~~~
 
 ## Review (read-only, before the pull request)

@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { unsignedRules } from './lesson-sig.mjs';
+import { hardRulesProblem, unsignedRules } from './lesson-sig.mjs';
 
 const root = join(fileURLToPath(import.meta.url), '..', '..');
 const args = process.argv.slice(2);
@@ -95,6 +95,9 @@ else {
   else {
     const { ids, bad } = unsignedRules(root);
     add('Approved rules have Carl\'s signature', bad.length ? 'FAIL' : 'PASS', bad.length ? `no valid signed approval for ${bad.join(', ')} (ssh-keygen -Y verify; see LESSONS.md "Signing an approval")` : `${ids.length} approved rule(s)`);
+    // AB-138: the Hard rules are pinned to the text Carl approved
+    const hr = hardRulesProblem(root);
+    add('Hard rules are the text Carl approved', hr ? 'FAIL' : 'PASS', hr || '');
   }
 }
 
@@ -103,7 +106,7 @@ else {
   const changed = new Set();
   for (const a of [['diff', '--name-only', 'HEAD'], ['diff', '--name-only', 'origin/main...HEAD']])
     git(...a).stdout.split(/\r?\n/).filter(Boolean).forEach(f => changed.add(f));
-  const red = [...changed].filter(f => /^(bot\/|contracts\/|integration\/|kt\/|docs\/lessons\/|js\/(pools-config|abi|loopcore|swap|eth-swap|eth-abi|buy|wallet|pools|baskets|dust|launch|rebalance|roadmap-votes|route|escrow-page|escrow-evm|p2p-fee|p2p-board|xchain-page|signed-check|prepared-upload|code-pin)\.js|scripts\/(check|kt-sync|lesson-sig|pr-check|check-contract-builds|pool-stats|token-holders|market-history|pool-summary|xchain-gap)\.mjs|js\/(pool-discovery|holders-live)\.js|workers\/|\.gitlab-ci\.yml|\.github\/|tests\/site\/(no-host-ci|ci-contract-builds|ab061-guardrails|agent-rules|lesson-sig)\.test\.js|vendor\/|\.github\/workflows\/|\.claude\/|CLAUDE\.md|LESSONS\.md|terms\.html)/.test(f));
+  const red = [...changed].filter(f => /^(bot\/|contracts\/|integration\/|kt\/|docs\/lessons\/|js\/(pools-config|abi|loopcore|swap|eth-swap|eth-abi|buy|wallet|pools|baskets|dust|launch|rebalance|roadmap-votes|route|escrow-page|escrow-evm|p2p-fee|p2p-board|xchain-page|signed-check|prepared-upload|code-pin)\.js|scripts\/(check|kt-sync|lesson-sig|pr-check|check-contract-builds|pool-stats|token-holders|market-history|pool-summary|xchain-gap)\.mjs|js\/(pool-discovery|holders-live)\.js|workers\/|\.gitlab-ci\.yml|\.github\/|tests\/site\/(no-host-ci|ci-contract-builds|ab061-guardrails|agent-rules|lesson-sig)\.test\.js|vendor\/|\.github\/workflows\/|\.claude\/|CLAUDE\.md|LESSONS\.md|terms\.html|\.gitattributes)/.test(f));
   add('High-risk files changed (needs Carl\'s review before any push)', red.length ? 'NOTE' : 'PASS', red.slice(0, 6).join(', '));
 }
 
