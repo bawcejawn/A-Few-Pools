@@ -264,6 +264,7 @@ test('"Use Pocket Signer" carries the one-line terms-and-privacy link (menu and 
   assert.ok(nav.includes(line), 'wallet menu');
   assert.ok(nav.indexOf(line) > nav.indexOf('data-k="wConnectPS"') && nav.indexOf(line) < nav.indexOf('data-k="mm"'), 'right under Use Pocket Signer');
   assert.ok(index.includes(line), 'wallet box on the Pools page');
+  assert.match(nav, /\[data-k=wConnectPS\]'\)\.hidden = !!KA; m\.querySelector\('\.psNote'\)\.hidden = !!KA;/, 'the note hides with the button once connected');
   for (const f of ['terms.html', 'privacy.html']) {
     assert.match(read(f), /Pocket Signer \(pocket-signer\.pages\.dev\) is a separate, free signer whose code is public under the MIT License\. When you use it, your key stays in its tab on your device; this site gets only\s+the public address you share and the transactions you sign there\. Its own terms apply:/, f);
   }

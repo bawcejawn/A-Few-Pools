@@ -252,7 +252,7 @@ html[lang=es] .siteNav .links a{padding:6px 6px}
       m.querySelector('[data-k=wAdd]').hidden = !KA;
       m.querySelector('[data-k=wConnect]').hidden = !!KA;
       m.querySelector('[data-k=wConnectKV]').hidden = !!KA;
-      m.querySelector('[data-k=wConnectPS]').hidden = !!KA;
+      m.querySelector('[data-k=wConnectPS]').hidden = !!KA; m.querySelector('.psNote').hidden = !!KA;
       m.querySelector('[data-k=wDisconnect]').hidden = !KA;
       m.querySelector('[data-k=mm]').hidden = !!EA;
       m.querySelector('[data-k=mmOff]').hidden = !EA || !(homeHere || here_('mm-off'));
