@@ -279,3 +279,12 @@ test('AB-130: remote-pause-off.bat refuses to sign "running" when the worker clo
     assert.deepStrictEqual(posts.map(p => p.paused), [true]);
   } finally { console.log = log; }
 });
+
+test('AB-130 review: a future seq saved before the fix is clamped, so a real decision of now still counts', async () => {
+  const dir = tmp(); const f = path.join(dir, 'remote-pause-seen.json');
+  fs.writeFileSync(f, JSON.stringify({ seq: Date.now() + 365 * 86400e3 }));
+  const p = mk({ stateFile: f });
+  assert.ok(p.seen <= Date.now() + 10 * 60e3 + 1000);
+  p.fetch = serve(decide(Date.now() + 11 * 60e3 - 60e3, false));
+  assert.strictEqual(await p.check(), false);
+});

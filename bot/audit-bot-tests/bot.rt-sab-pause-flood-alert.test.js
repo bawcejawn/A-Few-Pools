@@ -78,6 +78,7 @@ test('AB-101: only a real change of the pause state is an email; ALERT: titles j
   const got = mails.slice(before);
   assert.deepStrictEqual(got.map(m => m.title), ['Pool: 4 pause or settings notes']);
   for (const want of ['pool contract PAUSED', 'pool contract resumed', 'pool: a token was PAUSED']) assert.ok(got[0].body.includes(want), want);
+  for (const tok of ['`T1`', '`T2`']) assert.ok(got[0].body.includes(tok), tok);
   // the state is remembered between checks: the same pause again later is still no email
   chain.hist[OWNER].push(ev(7, 'pool.paused_event', { paused: false }), ev(8, 'pool.token_paused_event', { token: 'T1', value: false, by: OWNER }));
   const b2 = mails.length;

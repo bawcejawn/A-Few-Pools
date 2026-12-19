@@ -456,7 +456,8 @@ function makeChain(rpcUrls, verifyUrls = []) {
     // AB-067: who owns a watched contract (the pool's get_owner, Baskets' and Votes' get_settings). The share lock has
     // no owner: null. An answer that is not an address throws (the check counts as failed, never as "no owner").
     async getOwner(contract, kind = 'pool') {
-      if (kind === 'sharelock') return null;
+      // AB-171: the escrow's events name the escrow itself, so its own history is enough (no escrow ABI in the bot)
+      if (kind === 'sharelock' || kind === 'escrow') return null;
       const o = kind === 'pool' ? ((await poolC(contract).functions.get_owner()).result || {}).value
         : ((await new Contract({ id: contract, abi: kind === 'votes' ? VOTES_ABI : BASKETS_ABI, provider }).functions.get_settings()).result || {}).owner;
       if (!/^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(String(o || ''))) throw new Error(`could not read the ${kind} contract's owner`);

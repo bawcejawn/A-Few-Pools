@@ -59,7 +59,7 @@ class WorkerPause {
     // the newest owner decision ever seen (its seq), kept on disk: an older decision never lifts a pause (AB-077)
     this.stateFile = opts.stateFile || null;
     this.seen = 0;
-    if (this.stateFile) { try { const j = JSON.parse(fs.readFileSync(this.stateFile, 'utf8')); if (j && Number.isSafeInteger(j.seq) && j.seq > 0) this.seen = j.seq; } catch (e) {} }
+    if (this.stateFile) { try { const j = JSON.parse(fs.readFileSync(this.stateFile, 'utf8')); if (j && Number.isSafeInteger(j.seq) && j.seq > 0) this.seen = Math.min(j.seq, Date.now() + FUTURE_SLACK_MS); } catch (e) {} } // AB-130: a future seq saved before the fix can't lock out real decisions
   }
   async read() {
     if (!this.url) return { paused: true, reason: 'remote pause not set up: no "alerts" worker address in config.json (run workers/alerts/setup-alerts.mjs)' };

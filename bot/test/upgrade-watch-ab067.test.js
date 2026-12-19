@@ -347,3 +347,14 @@ test('AB-121: 300 token pauses are one summary email (not an "upgrade" key); a f
   const titles = keys.slice(before + 1).map(k => k.title);
   assert.deepStrictEqual(titles, ['ALERT: pool guardian changed', 'pool contract PAUSED']);
 });
+
+test('AB-171 review: the escrow has no owner read (its own history carries its events); undecoded fee events are full alerts', async () => {
+  const { makeChain } = require('../src/chain');
+  assert.strictEqual(await makeChain(['http://127.0.0.1:9']).getOwner('1EscrowEscrowEscrowEscrowEscrowEs', 'escrow'), null);
+  const { bot, chain, mails } = makeBot();
+  const t = bot.upgradeTargets()[0];
+  await bot.upgradeWatch(t);
+  chain.hist[OWNER] = [{ name: 'pool.pool_fees_event', tx: '0xz', seq: 0, contract: POOL, args: {} }];
+  await bot.upgradeWatch(t);
+  assert.ok(mails.some(x => x.title === 'ALERT: pool swap fees RAISED'), JSON.stringify(mails.map(x => x.title)));
+});
