@@ -290,3 +290,11 @@ test('ab056/107: the token list also covers the loop start tokens and every toke
   for (const t of ['1A7ix1dr77wUVD3XtCwbthbysT5LeB1CeG', '1DdERbxQte8XCwLQT8KVDyq1NJo5EGhpdg', '1HMmpaijocfMvTXDZ6hchQdqDfg2YoFdca', ODD]) assert.ok(list.includes(t), t);
   assert.ok(!list.includes(PAIR));
 });
+
+// AB-056 (RUN 5 part): fee piles the bot evicted from its owed list (it still holds them) are rescued too
+test('AB-056: rescueTokens includes the evicted fee piles of agg-fees.json', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rescue-evicted-'));
+  const EV = '1Fck65EpAr8za7FAHipC3wKdZswabGHHNM'; // not a known token
+  fs.writeFileSync(path.join(dir, 'agg-fees.json'), JSON.stringify({ owed: {}, evicted: { [EV]: '5' } }));
+  assert.ok(rescueTokens(dir, []).includes(EV));
+});
