@@ -244,3 +244,38 @@ test('AB-102: remote-pause.js signs with the worker\'s time when this PC\'s cloc
     assert.ok(Math.abs(posts[1].seq - Date.now()) < 5000, 'a small difference: the PC time');
   } finally { console.log = log; }
 });
+
+// AB-130 (audit 2026-12-18): a "running" decision dated in the future (a lying worker or Cloudflare account) is not
+// trusted, is not remembered (the owner's real decisions still land), and never extends running past now + 7 days.
+test('AB-130: a future-dated decision counts as paused and is not remembered; the expiry is based on min(seq, now)', async () => {
+  const YEAR = 365 * 86400e3, WEEK = 7 * 86400e3;
+  const p = mk({ runningMaxMs: WEEK });
+  p.fetch = serve(decide(Date.now() + YEAR, false));
+  assert.strictEqual(await p.check(), true);
+  assert.match(p.reason, /in the future/);
+  assert.strictEqual(p.seen, 0, 'not remembered');
+  // the owner's real "running" decision of now still runs
+  p.checkedAt = 0; p.fetch = serve(decide(Date.now(), false));
+  assert.strictEqual(await p.check(), false);
+  // a few minutes ahead (clock drift) is fine, and running ends at most 7 days from now
+  const q = mk({ runningMaxMs: WEEK });
+  q.fetch = serve(decide(Date.now() + 5 * 60e3, false));
+  assert.strictEqual(await q.check(), false);
+  assert.ok(q.runningUntil <= Date.now() + WEEK + 1000);
+});
+
+test('AB-130: remote-pause-off.bat refuses to sign "running" when the worker clock is far off; a pause still goes', async () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ alerts: { url: 'https://afp-alerts.example.workers.dev/send' }, pause: { publicKey: owner.pub } }));
+  fs.writeFileSync(path.join(dir, 'pause.key'), owner.priv.export({ format: 'pem', type: 'pkcs8' }));
+  const posts = [];
+  const ahead = new Date(Date.now() + 365 * 86400e3).toUTCString();
+  const f = async (u, o) => { if (o.method === 'GET') return { ok: true, headers: { get: k => (k === 'date' ? ahead : null) } }; posts.push(JSON.parse(o.body)); return { ok: true, text: async () => '' }; };
+  const log = console.log; console.log = () => {};
+  try {
+    assert.strictEqual(await remote.main(['off'], dir, f), 1);
+    assert.strictEqual(posts.length, 0, 'no "running" decision signed with a far-off time');
+    assert.strictEqual(await remote.main(['on'], dir, f), 0);
+    assert.deepStrictEqual(posts.map(p => p.paused), [true]);
+  } finally { console.log = log; }
+});
