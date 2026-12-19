@@ -184,13 +184,13 @@
     const my = ++S.seq;
     const base = $('lnBase').value, token = $('lnToken').value.trim();
     $('lnDeposit').hidden = true; $('lnRequest').hidden = true; $('lnCreate').hidden = true; $('lnLinkBox').hidden = true; $('lnReqView').hidden = true;
-    S.check = null; S.state = '';
+    S.check = null; S.state = ''; S.lock = null;
     const pair = L().checkPair(base, token, officialIds());
     if (!pair.ok) { say(esc(pair.reason), true); return; }
     say('Checking the token on the chain…');
     const r = await readAll(base, token);
     if (my !== S.seq) return; // a newer check started meanwhile
-    S = { ...S, base, token, tok: r.tok, check: r.res, state: r.state, tax: r.tax, who: A().wallet || '' };
+    S = { ...S, base, token, tok: r.tok, check: r.res, state: r.state, lock: r.lock || null, tax: r.tax, who: A().wallet || '' };
     const res = r.res, tok = r.tok;
     const kind = { official: 'Official token', owner: 'Verified by A Few Pools', template: 'Koinos Tools launch token, code locked' }[res.kind] || 'Not accepted';
     const lines = [`<b>${esc(tok.sym)}</b> · ${esc(token)} · ${tok.dec} decimals`, `Check: <b>${esc(kind)}</b>`]
@@ -212,6 +212,9 @@
       $('lnDeposit').hidden = false; paintDeposit();
     } else if (st.step === 'dust') {
       lines.push('Someone put less than the launch minimum into this pool from outside the site, so it can not be launched the normal way. Nothing was sent. The site can not undo that: until a first-deposit rule is added to the pool contract (planned for its next version), this pair can not be launched here and the pool stays closed to other deposits on the site. Tell the A Few Pools owner.');
+    } else if (S.lock && !S.lock.covered) {
+      // AB-117: liquidity went in without the required lock (straight from a wallet, not through this page)
+      lines.push('This pool has liquidity, but it was added without the lock the launch rules require (' + esc(S.lock.reason) + ') Its launcher could take that liquidity out at any time, so the site marks it "Not locked" and does not add to it or trade through it. If you launched it, lock enough of your pool shares for long enough (or tell the A Few Pools owner).');
     } else {
       lines.push('This pool already has liquidity. Add to it on the <a href="./#trade">Pools page</a>.');
     }
@@ -227,7 +230,10 @@
     const st = info.settings || {};
     const bt = official().find(t => t.id === base), T = A().T || {};
     const kpb = !bt ? 0 : base === (T.KOIN || {}).id ? 1 : (A().chainKoin && T[bt.sym] && T[bt.sym].id === base ? A().chainKoin(bt.sym) : 0); // same rule as the Pools page (AB-071)
-    return { tok, res, blocked, state: poolState(pool, kpb, Number(L().SETTINGS.minKoin) || 1000), tax: Math.max(Number(st.buy_tax_bps || 0), Number(st.sell_tax_bps || 0)) };
+    // AB-117: a pool with liquidity counts as launched only when its locks meet the launch rule (the Pools page's check)
+    const known = (A().pools || []).find(p => T[p.A] && T[p.B] && ((T[p.A].id === base && T[p.B].id === token) || (T[p.A].id === token && T[p.B].id === base)));
+    const lock = known && A().lockState ? A().lockState(known) : null;
+    return { tok, res, blocked, lock, state: poolState(pool, kpb, Number(L().SETTINGS.minKoin) || 1000), tax: Math.max(Number(st.buy_tax_bps || 0), Number(st.sell_tax_bps || 0)) };
   }
 
   function baseTok() { return official().find(t => t.id === S.base) || null; }

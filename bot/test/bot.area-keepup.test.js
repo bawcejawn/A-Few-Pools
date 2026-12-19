@@ -80,7 +80,7 @@ test('area-keepup: an unknown keepTokens entry is ignored with one log line a da
   bot.logEvery = (key, every, msg) => logs.push({ key, every, msg });
   const keep = bot.aggKeep();
   assert.ok(keep.has(UP), 'UP is kept');
-  assert.strictEqual(keep.size, 1, 'the unknown entry is not added');
+  assert.strictEqual(keep.size, 4, 'the unknown entry is not added (UP, vETH, vUSDT, vUSDC are always kept, Carl 2026-12-18)');
   assert.strictEqual(logs.length, 1);
   assert.strictEqual(logs[0].every, 24 * 3600e3, 'logged at most once a day');
   assert.ok(!logs[0].msg.includes('SECRETISH'), 'the log does not repeat the raw config value');
