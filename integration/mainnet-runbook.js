@@ -160,6 +160,7 @@ const deployJs = (...args) => deployJsWith(KEYFILE, ...args);
   check('reupload with no announcement sends nothing', r.code !== 0 && /No upgrade is announced/.test(r.out));
   r = await deployJs('status', contract, D.rpc);
   check('status after the upgrade: not paused, delay OFF, no announcement open', r.code === 0 && /Paused: no/.test(r.out) && /upgrade delay[^:\n]*: OFF/.test(r.out) && /Upgrade announcement: none open/.test(r.out) , r.out.slice(0, 900));
+  check('AB-145: status after the upgrade reads back every v5 switch: no guardian, no Share lock, limits off, no paused token', /Guardian \(pause only\): none/.test(r.out) && /Share lock contract: none/.test(r.out) && /Safety limits: off/.test(r.out) && /Paused tokens: none/.test(r.out), r.out.slice(0, 1200));
   check('status shows the pool fees and a checked exact-output quote', /fee 1\.00%  owner cut 10% of the fee/.test(r.out) && /exact-output quote: .*\(checked/.test(r.out) && !/send Claude/.test(r.out), r.out.slice(-900));
   // owner panel: Announce upgrade (delay off: the 24-hour window opens at once)
   // AB-123: v5 announcements name the code to upload (here the same build again: deploy.js reupload)

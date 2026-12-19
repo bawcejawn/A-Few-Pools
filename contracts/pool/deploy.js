@@ -350,6 +350,24 @@ async function status(contract, rpc) {
   console.log(`Upgrade announcement: ${!announced ? 'none open' : expired ? `expired (announced ${when(up.announced_at)}, window ended ${when(up.allowed_until)}); no upload is possible. Cancel upgrade tidies it up` : `OPEN since ${when(up.announced_at)}, uploads allowed ${when(up.allowed_from)} to ${when(up.allowed_until)}  <- press Cancel upgrade unless you are upgrading right now`}`);
   const { names, pools } = await poolBooks(provider, contract, owner);
   const nm = id => names[id] || id.slice(0, 8) + '…';
+  // AB-145: right after the v4 -> v5 upload, read back every v5 switch (spaces 11-15). Live v4 never wrote there, so
+  // each must show its empty default; anything else came from earlier code at this address: stop and send Claude this.
+  let v5 = null;
+  try {
+    const guardian = (await f.get_guardian()).result?.value || '';
+    const shareLock = (await f.get_share_lock()).result?.value || '';
+    const lim = (await f.get_limits()).result || {};
+    const tokens = [...new Set(pools.flatMap(p => [p.token_a, p.token_b]))];
+    const pausedTokens = [];
+    for (const t of tokens) if ((await retry(() => f.get_token_paused({ token: t }), 'a token pause')).result?.value) pausedTokens.push(t);
+    const limitsOn = Number(lim.outflow_bps || 0) > 0 || Number(lim.price_bps || 0) > 0;
+    v5 = { guardian, shareLock, limitsOn, pausedTokens };
+    console.log(`Guardian (pause only): ${guardian || 'none'}\nShare lock contract: ${shareLock || 'none'}${shareLock ? '  <- every LP who signs a call to it lets it move their shares (AB-115)' : ''}\nSafety limits: ${limitsOn ? `ON (outflow ${Number(lim.outflow_bps || 0) / 100}%, price ${Number(lim.price_bps || 0) / 100}%)` : 'off'}\nPaused tokens: ${pausedTokens.length ? pausedTokens.map(nm).join(', ') : 'none'}`);
+    if (!announced && (guardian || shareLock || limitsOn || pausedTokens.length)) console.log('  If you did not set these yourself after the upgrade, stop and send Claude this output.');
+  } catch (e) { /* v4: none of these switches exist */ }
+  // AB-145 (a): an allowance the pool address gave while it was a plain wallet (before v2) bypasses authorize; pool v5
+  // can't revoke it. The pool key was never used as a wallet: keep it that way (never approve or trade with it).
+  console.log('Pool key: never used as a wallet (an approval made with it would bypass the contract). Keep it that way.');
   const rows = [];
   for (const p of pools) {
     const pair = `${nm(p.token_a)}/${nm(p.token_b)}`;
@@ -370,7 +388,7 @@ async function status(contract, rpc) {
     rows.push({ pair, fee_bps: Number(p.fee_bps), owner_share_bps: Number(p.owner_share_bps), oracle: !!fresh, quoteOk: okq });
   }
   console.log(`\n${pools.length} pool(s). Read-only: nothing was sent.`);
-  return { v2: true, paused, delay, open: !!announced && !expired, pools: rows };
+  return { v2: true, paused, delay, open: !!announced && !expired, pools: rows, v5 };
 }
 
 
