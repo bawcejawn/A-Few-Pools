@@ -237,9 +237,9 @@
         Then send the deal link to the other person (or, once the offer board is open, list it there, from 1 vUSDT).</li>
     </ol>
     <p>Fees: when a deal is taken, A Few Pools takes <strong>0.15% from each side</strong>, in the tokens themselves: vUSDT and
-      vUSDC at most <strong>30 a side</strong>, every other token with no cap. The taker's transaction carries both (0.15% of what they receive and 0.15% of what they
-      pay), so it is only paid if the
-      trade goes through. On the side you pay, keep the fee on top of the deal amount in your wallet. Listing a deal on the offer board
+      vUSDC at most <strong>30 a side</strong>, every other token with no cap. On Koinos the A Few Pools escrow takes both inside the take itself (0.15% of what the
+      taker receives and 0.15% of what they pay), and the deal card shows the exact amounts before you take, so it is only paid if the
+      trade goes through. The old Koinos escrow (version 1, closed to new deals) takes no fee. On the side you pay, keep the fee on top of the deal amount in your wallet. Listing a deal on the offer board
       costs <strong>at least 1 vUSDT</strong> (pay more to show higher), not returned. <strong>Everyone pays their own network fee (Mana)</strong>: A Few Pools never
       covers it. Making, cancelling and refunding cost no A Few Pools fee.</p>
     <p>On <strong>Base and Ethereum</strong> the escrow works the same way with MetaMask: connect it with the Connect wallet button
@@ -261,8 +261,8 @@
       sends exactly the price from the taker straight to the maker and releases the deal's tokens to the taker, in one call;
       <code>cancel</code> returns the tokens to the maker (the maker any time, anyone after the deadline). Tokens never go to
       anyone but the deal's own maker or taker.</p>
-    <p>The A Few Pools fee is one extra token transfer in the taker's take transaction, from the taker to the A Few Pools
-      fee wallet. The offer board is a separate A Few Pools contract: a listing points to a deal and costs at least 1 vUSDT (higher fees show first); the page
+    <p>The A Few Pools fee is taken by the A Few Pools escrow contract inside the take, to the A Few Pools fee wallet: the
+      page adds no transfer of its own. The offer board is a separate A Few Pools contract: a listing points to a deal and costs at least 1 vUSDT (higher fees show first); the page
       shows a listing only while its deal is open and the lister is the deal's maker. The board never holds tokens.</p>
     <p>Practice for free on a <a href="https://koinos-tools.pages.dev/local-chain/" rel="noopener">local test chain</a>
       (no fees there). Source and tests: <a href="https://koinos-tools.pages.dev/escrow/" rel="noopener">Koinos Tools escrow</a>.</p>
@@ -278,7 +278,7 @@
 <script src="js/koinprice.js?v=202612051546"></script>
 <script src="js/offersabi.js?v=202612090101"></script>
 <script type="module" src="kt/copy.js?v=202612060700"></script>
-<script type="module" src="js/escrow-page.js?v=202612170040"></script>
+<script type="module" src="js/escrow-page.js?v=202612192200"></script>
 <script type="module" src="js/escrow-evm.js?v=202612170105"></script>
 </body>
 </html>
