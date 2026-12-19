@@ -1685,7 +1685,11 @@
     let rcNow = null; // KOIN of mana read just before signing (for the plain mana messages)
     try {
       let id;
+      // AB-116: every own contract the transaction calls must still run checked code, read right before it is sent
+      if (!window.AFPCodePin) throw new Error('The code check did not load. Refresh the page. Nothing was sent.');
+      const pin = () => window.AFPCodePin.check(provider, ops);
       if (viaKV(W.address)) {
+        await pin(); // KOIN Vault signs and sends in one step, so the last check is just before handing it over (known gap: its approval can take minutes)
         id = await kvSend(ops, label); // KOIN Vault checks mana and builds, signs and submits the transaction itself
       } else {
         const rc = Number(await provider.getAccountRc(W.address)); rcNow = rc / 1e8;
@@ -1699,12 +1703,13 @@
           // the answer is this transaction with one more signature, and this page sends it to the node itself
           if (!window.AFPPocket) throw new Error('Pocket Signer did not load. Refresh and try again. Nothing was signed.');
           const signed = await window.AFPPocket.pocketSigner(W.address).signTransaction(JSON.parse(JSON.stringify(tx)));
+          await pin();
           res = await provider.sendTransaction(signed, true);
           res = { ...res, transaction: { ...(res && res.transaction), id: signed.id } };
         } else {
           const signer = wcMode ? await wcSigner(W.address) : kondor.getSigner(W.address);
           // the wallet only signs; what it signed is checked against what was built before it is sent (AB-073)
-          res = await AFPSignedCheck.signCheckSend({ signer, provider, tx, rcAvailable: rc, abis: plainAbis });
+          res = await AFPSignedCheck.signCheckSend({ signer, provider, tx, rcAvailable: rc, abis: plainAbis }); // (runs the code pin after the check)
         }
         id = res.transaction.id;
         if (res.receipt && res.receipt.reverted) throw new Error('The transaction reverted (the price moved past your minimum). Nothing was traded.');
