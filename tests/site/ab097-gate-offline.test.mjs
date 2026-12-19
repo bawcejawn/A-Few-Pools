@@ -33,7 +33,10 @@ const gate = await import(new URL('../../scripts/pr-check.mjs', import.meta.url)
 const MAIN = gate.MAIN;
 
 const calls = () => { const t = fs.existsSync(LOG) ? fs.readFileSync(LOG, 'utf8') : ''; fs.writeFileSync(LOG, ''); return t.split('\n').filter(Boolean).map((l) => JSON.parse(l)); };
-const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'afp-fakepr-')); fs.mkdirSync(path.join(d, 'contracts')); return d; };
+// (AB-118/AB-137: every step that runs pull-request code first checks main's guard tests are in the tree unchanged)
+const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'afp-fakepr-')); fs.mkdirSync(path.join(d, 'contracts'));
+  for (const f of gate.guardTests(MAIN)) { fs.mkdirSync(path.dirname(path.join(d, f)), { recursive: true }); fs.copyFileSync(path.join(MAIN, f), path.join(d, f)); }
+  return d; };
 const step = (pr, prefix) => {
   const s = gate.steps(pr, MAIN).find(([n]) => n.startsWith(prefix));
   assert.ok(s, `pr-check has a step "${prefix}"`);

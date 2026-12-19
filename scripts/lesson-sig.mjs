@@ -25,9 +25,31 @@ export const GRANDFATHERED = {
     };
 
 const lf = (t) => String(t).replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
-// Audit AB-111: EVERY "## Approved rules..." section counts (a second one further down too), up to the next "## "
-// (any heading level or letter case)
-const rulesText = (claude) => claude.split(/^#{1,6}[ \t]*approved rules\b.*$/im).slice(1).map((part) => part.split(/^#{1,6} /m)[0]).join('\n');
+// Audit AB-111: EVERY "## Approved rules..." section counts (a second one further down too, any letter case).
+// Audit AB-138 (2026-12-18): a section runs to the next heading of the SAME OR A HIGHER level, so a sub-heading can't
+// hide the bullets under it from the check; any heading inside it is reported (sectionHeadings) and refused.
+// a Markdown heading as GitHub shows it: up to 3 spaces, 1-6 '#', then a space, a tab or the line's end
+const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$/;
+function sections(claude, re) {
+  const out = []; let cur = null;
+  for (const line of claude.split('\n')) {
+    const h = HEADING.exec(line);
+    if (h && cur && h[1].length <= cur.level) { out.push(cur); cur = null; }
+    if (h && !cur && re.test(h[2] || '')) { cur = { level: h[1].length, lines: [], inner: [] }; continue; }
+    if (cur) { if (h) cur.inner.push(line.trim()); else cur.lines.push(line); } // inner headings are reported, never skipped as text
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+/** "Approved rules" written as an underlined (setext) heading, which the check above would not see. */
+const setextApproved = (claude) => { const l = claude.split('\n'); return l.some((x, i) => /approved rules/i.test(x) && !HEADING.test(x) && /^ {0,3}(=+|-+)[ \t]*$/.test(l[i + 1] || '')); };
+const APPROVED = /^approved rules\b/i;
+const rulesText = (claude) => sections(claude, APPROVED).map((x) => x.lines.join('\n')).join('\n');
+const sectionHeadings = (claude) => sections(claude, APPROVED).flatMap((x) => x.inner);
+// AB-138: the Hard rules are pinned too. Their text (CLAUDE.md "## Hard rules" section, LF endings) must hash to this;
+// only Carl changes them, in a pull request that also changes this pin (a gate script: --allow gate-scripts).
+export const HARD_RULES_SHA256 = 'cf576fff8af803235772d5a9c00ad12e57a976bcd6f261f55e2ba3d9d9c1a6d5';
+export const hardRulesText = (claude) => sections(lf(claude), /^hard rules\b/i).map((x) => x.lines.join('\n').trim()).join('\n');
 const sha = (t) => createHash('sha256').update(t).digest('hex');
 
 /** The exact text Carl signs for one rule: its LESSONS.md entry and its CLAUDE.md line ('' parts when missing). */
@@ -50,6 +72,9 @@ export function unsignedRules(root, { grandfathered = GRANDFATHERED, signersSha 
   // a rule needs an id to need a signature: any other text in an Approved rules section is refused outright
   const idless = section.split('\n').map((l) => l.trim()).filter((l) => l && !/^- L-\d{3}: \S/.test(l))
     .map((l) => `rule without an L-id: "${l.slice(0, 50)}"`);
+  for (const h of sectionHeadings(claude)) idless.push(`heading inside Approved rules: "${h.slice(0, 50)}"`);
+  if (!sections(claude, APPROVED).length) idless.push('CLAUDE.md has no "## Approved rules" heading');
+  if (setextApproved(claude)) idless.push('an underlined "Approved rules" heading (use ## so the check sees it)');
   // an id on two lines: only the first line is what Carl signed, so a second one could say anything
   for (const id of ids) if ((section.match(new RegExp(`^- ${id}:`, 'gm')) || []).length !== 1) idless.push(`${id} appears on more than one line`);
   const keys = join(root, DIR, 'allowed_signers');
@@ -68,4 +93,12 @@ export function unsignedRules(root, { grandfathered = GRANDFATHERED, signersSha 
     return r.status !== 0;
   });
   return { ids, bad: [...bad, ...idless] };
+}
+
+/** AB-138: why CLAUDE.md's Hard rules are not the text Carl approved, or null. */
+export function hardRulesProblem(root, pin = HARD_RULES_SHA256) {
+  const f = join(root, 'CLAUDE.md');
+  const hard = existsSync(f) ? hardRulesText(readFileSync(f, 'utf8')) : '';
+  if (!hard) return 'CLAUDE.md has no "## Hard rules" section';
+  return sha(hard) === pin ? null : 'the Hard rules in CLAUDE.md differ from the text Carl approved (scripts/lesson-sig.mjs HARD_RULES_SHA256)';
 }
