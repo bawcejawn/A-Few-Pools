@@ -20,17 +20,28 @@ function board(n, real = true) {
   return { read, asked, flood };
 }
 
-test('AB-076: the real reply posted after 260 (or 2,000) spam messages is found; the inbox still says it is incomplete', async () => {
+test('AB-076 + AB-129: the real reply posted after 260 (or 2,000) spam messages is found; a flooded list is then read in full', async () => {
   const b = await imp();
   for (const n of [260, 2000]) {
     const { read, asked } = board(n);
     const box = await b.inbox({ mine: [{ id: 7n, kind: 2 }], now, read });
     assert.ok(box.list.some((m) => m.id === 100000n), `found among ${n}`);
-    assert.strictEqual(box.complete, false, 'not everything was read: the page says so');
-    assert.ok(asked.length <= 10, 'still at most 10 reads per listing');
+    assert.strictEqual(box.complete, true, 'AB-129: the whole list was read');
     assert.strictEqual(asked[0], 0);
-    assert.strictEqual(asked[asked.length - 1], n + 1 - 20, 'the last read is the end of the list');
+    assert.ok(asked.length <= 10 + Math.ceil((n + 1) / 20), 'the quick read, then one pass over the list');
   }
+});
+
+// AB-129 (audit 2026-12-18): a spammer's cancel moves the LAST entry (the real reply) into the middle of the list,
+// where the first-page-plus-end read never looks. The inbox then reads the whole list and still finds it.
+test('AB-129: a real reply moved into the unread middle by a cancel is still found', async () => {
+  const b = await imp();
+  const { read, flood } = board(300);
+  const real = flood.pop();
+  flood.splice(50, 1, real); // _drop: the last entry fills the cancelled message's slot
+  const box = await b.inbox({ mine: [{ id: 7n, kind: 2 }], now, read });
+  assert.ok(box.list.some((m) => m.id === 100000n));
+  assert.strictEqual(box.complete, true);
 });
 
 test('AB-076: a list that fits is read from the start, whole, and is complete', async () => {
@@ -44,6 +55,6 @@ test('AB-076: a list that fits is read from the start, whole, and is complete', 
 
 test('AB-076: open listings (not replies) are still read from the start', async () => {
   const src = fs.readFileSync(path.join(__dirname, '../../js/p2p-board.js'), 'utf8');
-  assert.match(src, /readOpenList\(read, 'get_replies', \{ id: String\(want\) \}, now, pages, true\)/);
+  assert.match(src, /readOpenList\(read, 'get_replies', \{ id: String\(want\) \}, now, pages, !all\)/);
   assert.match(src, /readOpenList\(read, 'get_listings', \{\}, now, pages\)/);
 });
