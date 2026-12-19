@@ -944,7 +944,7 @@
   // (paid by the owner wallet, signed by the new contract key): the upload with all three flags on plus initialize with
   // this site's pool contract. The lock has no owner and its code can never change (js/prepared-upload.js
   // checkPreparedSharelock; a test checks the fingerprint).
-  const SHARELOCK_WASM_SHA256 = 'b7dcd05ce14c0bb538ebe9cd3ffad5698f926b02b7169152b8f6ebe6cd5ac445';
+  const SHARELOCK_WASM_SHA256 = '6909c35315e0052f9d08ce0e635ee5eaea796013b19548fd0e51ee1b21ff00b1';
   // Offer board set-up (one time, Escrow swap + Cross-chain swap pages), the same way: contracts/offers/deploy.js; the
   // upload with all three flags on plus initialize with the 1 vUSDT listing fee to the fee wallet. No owner. The page
   // only sends the exact committed build (js/p2p-board.js names the same fingerprint; a test checks both).
