@@ -3,6 +3,6 @@
 // window.AFPPocket. Pocket Signer runs in its own tab at https://pocket-signer.pages.dev/: the key is opened there and
 // never comes to this site. This site gets only the address the person shares and transactions they signed there.
 // Module scripts run before DOMContentLoaded, so js/pools.js sees window.AFPPocket when it wires its buttons.
-import { openPocket, pocketAccounts, pocketSigner, pocketOpen, POCKET_ORIGIN } from '../vendor/pocket-link-kt-bc659c5.js';
+import { openPocket, pocketAccounts, pocketSigner, pocketOpen, POCKET_ORIGIN } from '../vendor/pocket-link-kt-6c0315f.js';
 
 window.AFPPocket = Object.freeze({ openPocket, pocketAccounts, pocketSigner, pocketOpen, origin: POCKET_ORIGIN });

@@ -1495,7 +1495,7 @@
     const P = window.AFPPocket;
     if (!P) throw new Error('Pocket Signer did not load. Refresh and try again.');
     // opened straight from the click: browsers block a tab opened any other way (after the Terms box, say)
-    if (!P.openPocket()) throw new Error('Your browser blocked the Pocket Signer tab. Allow pop-ups for this site, then press Pocket Signer again.');
+    if (!P.openPocket()) throw new Error('Your browser blocked the Pocket Signer tab. Allow pop-ups for this site and tap again.');
     return (async () => {
       if (!(window.TermsGate && await window.TermsGate.connect())) { toast('Not connected: agree to the Terms to use Pocket Signer here. You can close the Pocket Signer tab.', 'info', 10000); return; }
       toast('In the Pocket Signer tab: open your key there, then tap "Share my address" and come back here.', 'info', 12000);
