@@ -86,7 +86,8 @@ test('check-setup --apply sets the 1 KOIN fee-pile minimum and keeps small piles
   assert.strictEqual(set.c.aggFees.dropAfterHours, 0);
   assert.strictEqual(set.c.aggFees.enabled, true);
   const unset = run({ mode: 'live', vhp: {}, loops: {} });
-  assert.strictEqual(unset.c.aggFees, undefined, 'unset already means 1 KOIN and never forget: nothing written');
+  // unset already means 1 KOIN and never forget: neither is written (only the DRUGS/KOINDX/MK keep list, Carl 2026-12-18)
+  assert.deepStrictEqual(unset.c.aggFees, { keepTokens: ['DRUGS', 'KOINDX', 'MK'] });
   assert.match(unset.out, /OK {4}Sell website fee piles once worth \(KOIN\): 1/);
   fs.rmSync(root, { recursive: true, force: true });
 });
