@@ -1,6 +1,6 @@
 // Escrow page, EVM chains (Base, Ethereum): the same deal as the Koinos escrow, on A Few Pools' EVM escrow contract
 // (kt/tools/escrow/evm: version 3, afp-escrow-fee/3, takes deals; version 1 on Base is retired, cancel and return only). The maker puts a token in; the taker pays and gets it in one transaction.
-// The taker's transaction carries the A Few Pools fee (js/p2p-fee.js escrowEvmFees): 0.15% of each side, at most $30,
+// The taker's transaction carries the A Few Pools fee (js/p2p-fee.js escrowEvmFees): 0.15% of each side (USDC/USDT at most 30),
 // paid by the contract to that chain's fee wallet only if the take goes through. Everyone pays their own gas.
 // MetaMask (or any EIP-1193 wallet) signs every step; this file never sees a key.
 // Mainnet switch: a chain is live only when js/pools-config.js lists its escrow (escrowEvm[chain]) AND its fee wallet
@@ -12,7 +12,6 @@ import {
   escrowDeployData, readEvmDeal, readEvmDealCount,
 } from '../kt/tools/escrow/src/evm-escrow.js';
 import { escrowEvmFees, evmFeeWallet } from './p2p-fee.js';
-import { readFeePrices } from './p2p-board.js';
 import { rateFromText, rateLine } from './rate.js';
 import { TimeoutProvider } from '../kt/tools/koilib-fixes/src/index.js';
 
@@ -425,13 +424,12 @@ async function reviewTake(deal, card) {
   wallet();
   const now = await evmNow(state.chain.rpc);
   const d = await readEvmDeal(state.chain.rpc, state.contract, deal.id); // fresh terms from the chain, never the page
-  const prices = isMainnet(state.chain) ? await readFeePrices(new TimeoutProvider([CHAINS['koinos-mainnet'].rpc])) : {};
   const want = tokenOf(d.wantToken);
   const sell = tokenOf(d.sellToken);
   if (!want || !sell) throw new Error('Add the deal\'s tokens first.');
-  // a custom token is never priced (its name could copy USDC): its side pays no fee
+  // a custom token is never treated as USDC or USDT (its name could copy them): its side pays 0.15% uncapped
   const priced = (t) => (t.custom ? '' : t.sym);
-  const fees = escrowEvmFees({ network: state.chain.network, want: { amount: d.wantAmount, sym: priced(want), decimals: want.decimals }, sell: { amount: d.sellAmount, sym: priced(sell), decimals: sell.decimals } }, prices);
+  const fees = escrowEvmFees({ network: state.chain.network, want: { amount: d.wantAmount, sym: priced(want), decimals: want.decimals }, sell: { amount: d.sellAmount, sym: priced(sell), decimals: sell.decimals } });
   const tx = buildEvmTake(state.contract, d, { payFee: fees.payFee, getFee: fees.getFee, template: state.template, nowMs: now });
   const feeTo = isMainnet(state.chain) ? evmFeeWallet(state.key) : '(this test escrow\'s fee wallet)';
   const box = document.createElement('div');
@@ -440,7 +438,7 @@ async function reviewTake(deal, card) {
   for (const l of [
     `You pay ${fmt(d.wantAmount + fees.payFee, d.wantToken)}${fees.payFee > 0n ? ` (the price ${fmt(d.wantAmount, d.wantToken)} goes to the maker, ${fmt(fees.payFee, d.wantToken)} is the A Few Pools fee)` : ', all of it to the maker'}.`,
     `You get ${fmt(d.sellAmount - fees.getFee, d.sellToken)}${fees.getFee > 0n ? ` (${fmt(fees.getFee, d.sellToken)} of the ${fmt(d.sellAmount, d.sellToken)} is the fee)` : ''}.`,
-    anyFee ? `Fee: 0.15% from each side, at most $30, to ${feeTo}, only if the take goes through. You pay your own gas.` : `No A Few Pools fee on this deal${isMainnet(state.chain) ? '' : ' (test network)'}. You pay your own gas.`,
+    anyFee ? `Fee: 0.15% from each side (USDC and USDT at most 30 a side, no cap on other tokens), to ${feeTo}, only if the take goes through. You pay your own gas.` : `No A Few Pools fee on this deal${isMainnet(state.chain) ? '' : ' (test network)'}. You pay your own gas.`,
     `Tokens: ${symOf(d.sellToken)} ${sameAddress(d.sellToken, NATIVE) ? '(the chain\'s coin)' : d.sellToken}, ${symOf(d.wantToken)} ${sameAddress(d.wantToken, NATIVE) ? '(the chain\'s coin)' : d.wantToken}.`,
   ]) box.append(Object.assign(document.createElement('p'), { textContent: l }));
   const customs = [sell, want].filter((t) => t.custom);
@@ -479,13 +477,23 @@ async function closeDeal(d, how) {
 
 // ---------- put the escrow on a chain (site owner) ----------
 
+// AB-109: sha256 of the full creation code (kt/tools/escrow/evm/EscrowFee.json "bytecode", our build of
+// tools/escrow/evm/EscrowFee.sol at kt/SOURCE) that may be put on a chain. A new build needs a reviewed change here
+// (tests/site/ab109-escrow-creation-pin.test.js checks the JSON against it).
+export const ESCROW_CREATION = Object.freeze({
+  '10b0bda7b98f6eadedfe302c0f565988b01ad62935b947f3a3c318f831573aeb': 'afp-escrow-fee/3',
+});
+
 async function deploy() {
   await termsAgreed('beforeSend');
   const chain = state.chain;
   const feeTo = isMainnet(chain) ? evmFeeWallet(state.key) : wallet();
   const build = await (await fetch('kt/tools/escrow/evm/EscrowFee.json', { cache: 'no-store' })).json();
   const runtimeSha = await sha256Hex(hexToBytes(String(build.runtime || '')));
-  if (build.template !== TAKES_DEALS || ESCROW_RUNTIME[runtimeSha] !== TAKES_DEALS || !String(build.bytecode || '').includes(String(build.runtime).slice(2))) throw new Error('The contract build did not load. Nothing was sent.');
+  // AB-109: the whole creation code is pinned too, not only the runtime it returns (changed set-up code could plant a
+  // deal in storage before returning the pinned runtime, the AB-101 pattern)
+  const creationSha = await sha256Hex(hexToBytes(String(build.bytecode || '')));
+  if (build.template !== TAKES_DEALS || ESCROW_RUNTIME[runtimeSha] !== TAKES_DEALS || ESCROW_CREATION[creationSha] !== TAKES_DEALS || !String(build.bytecode || '').includes(String(build.runtime).slice(2))) throw new Error('The contract build did not load. Nothing was sent.');
   const r = await sendWalletTx({ wallet: window.ethereum, url: chain.rpc, chain, from: wallet(), tx: { data: escrowDeployData(build.bytecode, feeTo), value: '0x0' }, onStep: (s) => say('evm-deploy-status', s === 'sign' ? 'Confirm in your wallet…' : 'Waiting for the chain…') });
   // a brand-new escrow is not pinned yet, so only its code and fee wallet are checked here; deals and sends use
   // checkEvmEscrow, which on a mainnet accepts only the pinned address (added in a reviewed PR)

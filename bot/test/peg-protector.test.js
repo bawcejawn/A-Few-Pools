@@ -1,5 +1,5 @@
-// Peg protector switch (Carl 2026-12-11): OFF by default (no data/PEG-PROTECTOR-ON file): vUSDT/vUSDC always count
-// 1:1 so loops keep pulling them back to the peg; ON = the 10% band. Switched by peg-protector-on/off.bat, no restart.
+// Peg protector switch: ON by default since AB-069 (the 10% band, checked on chain before signing). OFF only while
+// data/PEG-PROTECTOR-OFF exists: vUSDT/vUSDC always count 1:1. Switched by peg-protector-on/off.bat, no restart.
 const test = require('node:test');
 const assert = require('node:assert');
 const os = require('os');
@@ -30,14 +30,25 @@ function mk() {
   bot.logs = []; bot.log = m => bot.logs.push(String(m));
   bot.scan = { koindx: pairs };
   bot.verified = async () => true;
-  return { bot, dir, reads, on: () => fs.writeFileSync(path.join(dir, 'PEG-PROTECTOR-ON'), 'on'), off: () => fs.unlinkSync(path.join(dir, 'PEG-PROTECTOR-ON')) };
+  return { bot, dir, reads, off: () => fs.writeFileSync(path.join(dir, 'PEG-PROTECTOR-OFF'), 'off'), on: () => fs.unlinkSync(path.join(dir, 'PEG-PROTECTOR-OFF')) };
 }
 const cross = { l: { start: VUSDT, end: VUSDC, edges: [{ p: { id: 'PT' }, to: 'koin' }, { p: { id: 'PC' }, to: VUSDC }] }, hops: [{ pool: 'PT' }, { pool: 'PC' }], reals: [],
   plan: { segs: [{ venue: 'koindx' }], amountIn: 10n * E8, amountOut: 11n * E8, profit: E8 } };
 const holds = peg => Bot.pegHolds(peg, { start: VUSDT, end: VUSDC });
 
-test('OFF by default: 40% apart still counts 1:1, a cross loop is sent without the band check, and the log says OFF once', async () => {
-  const { bot, reads } = mk();
+test('AB-069: ON by default: 40% apart breaks the group and the cross loop is not sent', async () => {
+  const { bot } = mk();
+  assert.strictEqual(bot.pegProtectorOn(), true);
+  assert.ok(!holds(bot.pegEquiv(pairs, [])));
+  assert.strictEqual(await bot.loopReady(cross, () => true, bot.cfg.loops), null);
+  assert.strictEqual(bot.logs.filter(l => /peg protector: ON/.test(l)).length, 1, bot.logs.join('\n'));
+  // an old PEG-PROTECTOR-ON file (the switch before AB-069) changes nothing
+  const b2 = mk(); fs.writeFileSync(path.join(b2.dir, 'PEG-PROTECTOR-ON'), 'on'); assert.strictEqual(b2.bot.pegProtectorOn(), true);
+});
+
+test('OFF (peg-protector-off.bat): 40% apart still counts 1:1, a cross loop is sent without the band check, and the log says OFF once', async () => {
+  const { bot, reads, off } = mk();
+  off();
   assert.strictEqual(bot.pegProtectorOn(), false);
   assert.ok(holds(bot.pegEquiv(pairs, [])));
   assert.ok(holds(bot.pegEquiv([], [])), 'even with no price at all');
@@ -49,6 +60,7 @@ test('OFF by default: 40% apart still counts 1:1, a cross loop is sent without t
 
 test('switching ON and OFF works on the running bot (no restart), and each change is logged', async () => {
   const { bot, on, off } = mk();
+  off();
   bot.pegEquiv(pairs, []);
   on();
   assert.ok(!holds(bot.pegEquiv(pairs, [])), 'ON: 40% is outside the 10% band');
@@ -60,18 +72,19 @@ test('switching ON and OFF works on the running bot (no restart), and each chang
 });
 
 test('the switch lives in data/, which updates never touch; the .bat files make and remove it', () => {
-  assert.ok(KEEP.test('bot/data/PEG-PROTECTOR-ON'));
+  assert.ok(KEEP.test('bot/data/PEG-PROTECTOR-OFF'));
   const onBat = fs.readFileSync(path.join(__dirname, '..', 'peg-protector-on.bat'), 'utf8');
   const offBat = fs.readFileSync(path.join(__dirname, '..', 'peg-protector-off.bat'), 'utf8');
-  assert.match(onBat, /> data\\PEG-PROTECTOR-ON/);
-  assert.match(offBat, /del data\\PEG-PROTECTOR-ON/);
-  assert.strictEqual(new Bot({ mode: 'paper', rpc: [], producerAddress: '1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd', remotePause: false, vhp: { enabled: false }, paper: { startKoin: 1 }, loops: {} }, { dataDir: '/x/data', chain: {}, notifier: { state: {}, async send() { return true; }, dailyDue() { return null; } } }).pegProtectorFile, path.join('/x/data', 'PEG-PROTECTOR-ON'));
+  assert.match(offBat, /> data\\PEG-PROTECTOR-OFF/);
+  assert.match(onBat, /del data\\PEG-PROTECTOR-OFF/);
+  assert.doesNotMatch(onBat, /> data\\PEG/, 'ON makes no file');
+  assert.strictEqual(new Bot({ mode: 'paper', rpc: [], producerAddress: '1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd', remotePause: false, vhp: { enabled: false }, paper: { startKoin: 1 }, loops: {} }, { dataDir: '/x/data', chain: {}, notifier: { state: {}, async send() { return true; }, dailyDue() { return null; } } }).pegProtectorOffFile, path.join('/x/data', 'PEG-PROTECTOR-OFF'));
 });
 
 test('OFF and KoinDX unreachable at a scan: the 1:1 groups stay (ON: they are dropped, as before)', async () => {
   for (const isOn of [false, true]) {
-    const { bot, on } = mk();
-    if (isOn) on();
+    const { bot, off } = mk();
+    if (!isOn) off();
     bot.scan.peg = bot.loopEquiv();
     bot._fetchPairs = async () => { throw new Error('offline'); };
     bot.cfg.loops.scanEverySec = 60; bot.lastLoopScan = 0;

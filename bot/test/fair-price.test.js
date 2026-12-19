@@ -15,8 +15,8 @@ const VUSDT = '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh', VUSDC = '1N8iYrYEJdCVK1rhbqv
 const X = '1XTokenWithDeepKoinPoolxxxxxxxxxxx', THIN = '1ThinTokenxxxxxxxxxxxxxxxxxxxxxxxx';
 const notifier = { async send() { return true; }, dailyDue() { return null; } };
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'fair-'));
-// these tests are about the peg protector's band, so it is ON (data/PEG-PROTECTOR-ON; the default is OFF)
-const protectorOn = d => { fs.writeFileSync(path.join(d, 'PEG-PROTECTOR-ON'), 'on'); return d; };
+// these tests are about the peg protector's band, so it is ON (the default since AB-069; no switch file needed)
+const protectorOn = d => d; // ON is the default since AB-069: no switch file needed
 // KOIN at about $0.016 (62.5 KOIN per $1)
 const kpool = (id, stable, usdSide, koinPerUsd = 62.5, usd = 2 * usdSide) => ({ id, t0: 'koin', t1: stable, r0: usdSide * koinPerUsd, r1: usdSide, usd, feeBps: 30 });
 // what the live chain looked like on 2026-12-10, with KoinDX's drained KOIN/vUSDT pool pushed 12% after a small trade

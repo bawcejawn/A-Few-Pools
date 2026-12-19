@@ -317,13 +317,22 @@ function makeChain(rpcUrls, verifyUrls = []) {
     },
     // AB-070: the pool's time-weighted price totals (get_oracle): token_a's price in token_b, summed over time (Q64.64
     // per second). Two readings give the average price between them, which one trade can't fake.
+    // AB-093: read from the first rpc node only (no failover): a fallback node never decides a reinvest
     async poolOracle(contract, tokenA, tokenB) {
-      const { result: r } = await poolC(contract).functions.get_oracle({ token_a: contractAddr(tokenA), token_b: contractAddr(tokenB) });
+      const { result: r } = await poolC(contract, primary).functions.get_oracle({ token_a: contractAddr(tokenA), token_b: contractAddr(tokenB) });
       return decodeOracle(r);
     },
-    async claimOp(contract, tokenA, tokenB, to) {
-      const { operation } = await poolC(contract).functions.claim_owner_fees({ token_a: tokenA, token_b: tokenB, to }, { onlyOperation: true });
+    // holdToken (v5, AB-050): that token's fees stay owed in the pool and only the other token is paid (a frozen token)
+    async claimOp(contract, tokenA, tokenB, to, holdToken) {
+      const args = { token_a: tokenA, token_b: tokenB, to };
+      if (holdToken) args.hold_token = holdToken;
+      const { operation } = await poolC(contract).functions.claim_owner_fees(args, { onlyOperation: true });
       return operation;
+    },
+    // the pool contract's version (get_version); 0 when it can't be read. hold_token exists from v5 on: older code
+    // ignores the field, so the bot sends it only to v5 or later.
+    async poolVersion(contract) {
+      try { return Number(((await poolC(contract, primary).functions.get_version()).result || {}).value || 0); } catch (e) { return 0; }
     },
     async addLiquidityOp(contract, from, tokenA, tokenB, amountA, amountB, minShares, sharesTo) {
       const args = { from, token_a: tokenA, token_b: tokenB, amount_a: amountA.toString(), amount_b: amountB.toString(), min_shares: minShares.toString() };
@@ -458,8 +467,9 @@ function makeChain(rpcUrls, verifyUrls = []) {
     },
     // does the bot's address carry the guard?
     // strict (the 10-minute re-read): a failed read throws, so a node hiccup never looks like "Guard removed"
+    // AB-093: from the first rpc node only (no failover): one fallback node's answer never switches the Guard
     async guardActive(bot, { strict = false } = {}) {
-      try { const r = await provider.invokeGetContractMetadata(bot); return !!(r && r.value && r.value.authorizes_call_contract && r.value.hash); } catch (e) { if (strict) throw e; return false; }
+      try { const r = await primary.invokeGetContractMetadata(bot); return !!(r && r.value && r.value.authorizes_call_contract && r.value.hash); } catch (e) { if (strict) throw e; return false; }
     },
     async ownSwapOp(contract, from, tokenIn, tokenOut, amountIn, minOut) {
       const { operation } = await poolC(contract).functions.swap({
@@ -518,12 +528,15 @@ function makeChain(rpcUrls, verifyUrls = []) {
     // W1: wait until a transaction is in a block, looking every waitPollMs (250 ms) instead of koilib's once a second,
     // so the bot's next loop (which needs the pools as this one left them) starts sooner. Each new block is read once.
     // Throws after timeoutMs (the caller treats that as "sent, not yet confirmed", as before).
+    // AB-098: the block is read WITH its receipts, and the answer says whether the transaction reverted in that block
+    // (a trade that landed first can make a loop that passed the node's test run fail in the block). A block whose
+    // receipts don't name the transaction counts as not found yet (never as a success).
     waitPollMs: 250,
     // sinceHeight: the last block known to be from BEFORE the send (blocks after it are searched); unknown = the head
     // at the first look minus one. A node hiccup while waiting is retried until the time is up.
     async waitIncluded(txId, timeoutMs = 60000, sinceHeight) {
       const end = Date.now() + timeoutMs;
-      let seen = Number.isFinite(sinceHeight) ? sinceHeight : null;
+      let seen = Number.isFinite(sinceHeight) ? sinceHeight : null, noReceipt = 0;
       while (Date.now() < end) {
         try {
           const hi = await provider.getHeadInfo();
@@ -531,10 +544,17 @@ function makeChain(rpcUrls, verifyUrls = []) {
           if (seen == null) seen = h - 1; // the block being built may already hold it
           if (h > seen) {
             const from = Math.max(seen + 1, h - 19);
-            const r = await provider.call('block_store.get_blocks_by_height', { head_block_id: hi.head_topology.id, ancestor_start_height: String(from), num_blocks: h - from + 1, return_block: true, return_receipt: false });
+            const r = await provider.call('block_store.get_blocks_by_height', { head_block_id: hi.head_topology.id, ancestor_start_height: String(from), num_blocks: h - from + 1, return_block: true, return_receipt: true });
+            let missing = false;
             for (const it of (r && r.block_items) || []) {
-              if (((it.block && it.block.transactions) || []).some(t => t && t.id === txId)) return { blockId: it.block_id, blockNumber: Number(it.block_height) };
+              if (!((it.block && it.block.transactions) || []).some(t => t && t.id === txId)) continue;
+              const rc = ((it.receipt && it.receipt.transaction_receipts) || []).find(x => x && x.id === txId);
+              if (!rc) { missing = true; break; } // in the block but no receipt from this node: look again next poll
+              return { blockId: it.block_id, blockNumber: Number(it.block_height), reverted: rc.reverted === true, receipt: rc };
             }
+            // a node that keeps giving the block without its receipts: stop early, the send counts as not yet
+            // confirmed and the late check books it from the receipt (never a 60 s stall for every transaction)
+            if (missing) { if (++noReceipt >= 3) throw new Error('the node gives the block without receipts'); await sleep(this.waitPollMs); continue; }
             seen = h;
           }
         } catch (e) { if (!TRANSPORT.test(String(e && e.message || e))) throw e; }
@@ -562,10 +582,12 @@ function makeChain(rpcUrls, verifyUrls = []) {
         throw e;
       }
       if (receipt && receipt.reverted) throw new Error('transaction reverted (min-return not met); nothing traded');
-      let included = true;
+      let included = true, inBlock = null;
       // the transaction can't be in a block the bot had already seen before it priced this loop
-      try { await this.waitIncluded(signed.id, 60000, this.lastHead && this.lastHead.height); } catch (e) { included = false; /* sent, not yet confirmed */ }
-      return { id: signed.id, receipt, included };
+      try { inBlock = await this.waitIncluded(signed.id, 60000, this.lastHead && this.lastHead.height); } catch (e) { included = false; /* sent, not yet confirmed */ }
+      // AB-098: what counts is the receipt in the block, not the node's test run at submission
+      if (inBlock && inBlock.reverted) throw Object.assign(new Error(`transaction reverted in its block ${inBlock.blockNumber} (a trade that landed first changed the pools); nothing traded, only the mana was used`), { txId: signed.id, revertedInBlock: true });
+      return { id: signed.id, receipt: inBlock && inBlock.receipt ? inBlock.receipt : receipt, included, block: inBlock ? inBlock.blockNumber : undefined };
     },
   };
   return api;

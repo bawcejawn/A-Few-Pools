@@ -43,6 +43,7 @@ function makeBot(keepTokens) {
     aggFees: { keepTokens },
   }, { chain, dataDir: dir, notifier, signer: { getAddress: () => BOT }, stopFile: path.join(dir, 'STOP') });
   bot.live = true; bot.address = BOT; bot.guardOn = true;
+  bot.cfg.aggFees = { refMinutes: 0, ...(bot.cfg.aggFees || {}) }; // AB-089's reference-price wait is tested in ab089-agg-ref.test.js
   bot._fetchPairs = async () => [{ id: 'PAIRUP', t0: UP, t1: 'koin', r0: 100000, r1: 10000, usd: 50000, feeBps: 25 }];
   bot._fetchListed = async () => new Set([UP]);
   // 100 UP of website fees waiting (worth ~10 KOIN, above the 1 KOIN floor)
@@ -79,7 +80,7 @@ test('area-keepup: an unknown keepTokens entry is ignored with one log line a da
   bot.logEvery = (key, every, msg) => logs.push({ key, every, msg });
   const keep = bot.aggKeep();
   assert.ok(keep.has(UP), 'UP is kept');
-  assert.strictEqual(keep.size, 1, 'the unknown entry is not added');
+  assert.strictEqual(keep.size, 4, 'the unknown entry is not added (UP, vETH, vUSDT, vUSDC are always kept, Carl 2026-12-18)');
   assert.strictEqual(logs.length, 1);
   assert.strictEqual(logs[0].every, 24 * 3600e3, 'logged at most once a day');
   assert.ok(!logs[0].msg.includes('SECRETISH'), 'the log does not repeat the raw config value');

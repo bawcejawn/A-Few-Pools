@@ -45,6 +45,8 @@ Lane tags say which chat/lane should do it: [COORD] coordinator, [SEC] security 
 - Still open: F6 pay-me links, F3 Base tab (maybe; check depth first).
 
 ## Ideas (anything noticed mid-task goes here; not yet approved work)
+- (AB-109 follow-up) When an EVM escrow address is added to ESCROW_DEPLOYMENTS, also record its deploy transaction hash and have the pin step run checkEvmEscrowCreation against the bytecode pinned in ESCROW_CREATION (an escrow deployed outside escrow.html is checked today only by runtime + fee wallet).
+- [ ] AB-103 follow-up: the VHP buy (vhpBuy) swaps through the KoinDX router and the KOIN/VHP pair without a code pin check; loops, claims, reinvest and fee conversion have one. Add it (router + VHP_PAIR as pinned contracts).
 - (From the 2026-12-14 Cursor kit, checked against the code then) [SITE] `index.html` still ships a hidden "Opening soon ... isn't deployed yet" banner (`id="notDeployed"`); JavaScript hides it, but link previews and search snippets may not run JavaScript. Replace it with a line that is true with JavaScript off, and add a test that fails if the sentence comes back.
 - (Cursor kit) [COORD] NOTES.md "current state" lags the code (e.g. votes contract, the old bot email path). Make it match without adding addresses.
 - (Cursor kit) [SITE] First screen: swap box above the pools table on desktop; a short welcome link instead of the tall "New to Koinos?" box at 390 px.

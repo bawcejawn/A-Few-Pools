@@ -14,18 +14,21 @@ const path = require('path');
 const readline = require('readline');
 const { makeChain, loadSigner, ADDR } = require('./chain');
 const { utils } = require('koilib');
+const { tokenCodeCheck, readPins } = require('./code-check');
 // Hard-coded on purpose: update-bot.bat installs only bot/ plus a few shared files, not js/pools-config.js
 // (bot/test/rescue.test.js checks these still match it).
 const TOKENS = { vETH: '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG', vUSDT: '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh', vUSDC: '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj' };
 const RLE = '1Ee4FLRyLWEhmhGZzwiRe82yXtJmq5J7yJ'; // official token, not in KNOWN: its code runs in its own transaction
 const POOL_CONTRACT = '17JXKTCKbhAemkUnU7414frEXBj2X6DebR', KOIN_USD_POOL = '1E8AjPZxKLJGFouXtNNkPcYxAgsTh4AUTN';
+// the bot's loop start tokens (Carl 2026-12-15): Carl funds the bot with them (withdraw-bot.bat takes them by name)
+const START_TOKENS = [{ sym: 'DRUGS', id: '1A7ix1dr77wUVD3XtCwbthbysT5LeB1CeG' }, { sym: 'KOINDX', id: '1DdERbxQte8XCwLQT8KVDyq1NJo5EGhpdg' }, { sym: 'MK', id: '1HMmpaijocfMvTXDZ6hchQdqDfg2YoFdca' }];
 const KNOWN = [
   { sym: 'VHP', id: 'vhp' },
   ...Object.entries(TOKENS).map(([sym, id]) => ({ sym, id })),
   { sym: 'UP', id: '17t977jJZ7DYKPQsjqtStbpvmde1DditXW' },
   { sym: 'KOIN', id: 'koin' },
 ];
-const NAMES = Object.fromEntries(KNOWN.map(t => [t.id, t.sym]));
+const NAMES = Object.fromEntries([...KNOWN, { sym: 'RLE', id: RLE }, ...START_TOKENS].map(t => [t.id, t.sym]));
 const name = t => NAMES[t] || t;
 const RC_KOIN = 100000000n; // mana ceiling for the KOIN transfer (1 KOIN); the chain charges only what it uses
 const MARGIN = 10000000n; // 0.1 KOIN more mana left unused, in case an earlier transfer is still landing
@@ -69,8 +72,9 @@ async function checkNotContract(chain, to, wait = ms => new Promise(r => setTime
   return c ? 'That address is a contract (it has code), not a plain wallet. Tokens sent there can be lost. Use the address of a new wallet you control.' : null;
 }
 
-// every token to look at: the known ones, RLE, every fee token the bot has booked (data/agg-fees.json: waiting,
-// parked and kept) or claimed (data/claimed.json), and extras
+// every token to look at: the known ones, RLE, the loop start tokens, every token the loops have traded (data/code-pins.json,
+// AB-056/107), every fee token the bot has booked (data/agg-fees.json: waiting, parked and kept) or claimed
+// (data/claimed.json), and extras
 function rescueTokens(dataDir, extra = []) {
   const out = KNOWN.map(t => t.id);
   let agg = {};
@@ -80,7 +84,9 @@ function rescueTokens(dataDir, extra = []) {
   let claimed = {};
   try { if (dataDir) claimed = JSON.parse(fs.readFileSync(path.join(dataDir, 'claimed.json'), 'utf8')); } catch (e) {}
   for (const k of Object.keys((claimed && typeof claimed === 'object' && claimed) || {})) if (isAddr(k)) out.push(k);
-  out.push(RLE);
+  out.push(RLE, ...START_TOKENS.map(t => t.id));
+  // tokens (not the router/pair contracts) the loops have recorded: the bot may still hold some
+  for (const [k, v] of Object.entries(readPins(dataDir))) if (isAddr(k) && !(v && v.kind === 'contract')) out.push(k);
   for (const k of extra) if (isAddr(k)) out.push(k);
   const conv = t => (t === ADDR.KOIN ? 'koin' : t === ADDR.VHP ? 'vhp' : t);
   return [...new Set(out.map(conv))];
@@ -112,7 +118,7 @@ async function readBalances(chain, tokens, who, unreadable = [], wait = ms => ne
   return bal;
 }
 
-async function runRescue({ chain, signer, to, tokens, confirm, koinId = 'koin' /* tests: the local chain's KOIN */, log = console.log, dry = false, watch = false, onConfirmed = () => {}, sleep = ms => new Promise(r => setTimeout(r, ms)) }) {
+async function runRescue({ chain, signer, to, tokens, confirm, koinId = 'koin' /* tests: the local chain's KOIN */, log = console.log, dry = false, watch = false, onConfirmed = () => {}, sleep = ms => new Promise(r => setTimeout(r, ms)), dataDir = null, accept = {} }) {
   const bot = signer.getAddress();
   const bad = checkDestination(to, bot) || await checkNotContract(chain, to);
   if (bad) throw new Error(bad);
@@ -120,13 +126,33 @@ async function runRescue({ chain, signer, to, tokens, confirm, koinId = 'koin' /
   const bal = await readBalances(chain, koinId === 'koin' ? tokens : tokens.filter(t => t !== 'koin'), bot, unreadable, sleep);
   if (koinId !== 'koin') bal.koin = await chain.balance(koinId, bot);
   const plan = planRescue(bal, await chain.mana(bot));
+  // AB-107: a token's own code runs with the bot's signature. With the Bot Guard off, a token whose code was not checked
+  // (changed since the bot pinned it, or never pinned) could move the bot's KOIN: those go last, only once the KOIN is
+  // out, each on its own. Checked again right before sending (the code can change while you type the confirmation).
+  const pins = readPins(dataDir);
+  plan.late = [];
+  const sortOut = async () => {
+    let guardOn = false;
+    if (typeof chain.guardActive === 'function') { try { guardOn = (await chain.guardActive(bot, { strict: true })) === true; } catch (e) { guardOn = false; } }
+    for (const part of ['known', 'others']) {
+      const keep = [];
+      for (const x of plan[part]) {
+        const why = await tokenCodeCheck({ chain, bot, id: x.token, label: name(x.token), pins, accept, guardOn });
+        if (why) plan.late.push({ ...x, why }); else keep.push(x);
+      }
+      plan[part] = keep;
+    }
+  };
+  await sortOut();
   log(`\nFrom the bot ${bot}\nTo            ${to}\n`);
   for (const x of [...plan.known, ...plan.others]) log(`  ${fmt(x.amount).padStart(20)}  ${name(x.token)}`);
+  for (const x of plan.late) log(`  ${fmt(x.amount).padStart(20)}  ${name(x.token)}   (sent after the KOIN: ${x.why})`);
   log(`  ${fmt(plan.koinNow).padStart(20)}  KOIN now` + (plan.koinLater > 0n ? `   (${fmt(plan.koinLater)} KOIN must wait for mana${watch ? '; --watch keeps sending it' : '; add --watch to keep sending it'})` : ''));
   if (unreadable.length) log(`  could not read: ${unreadable.map(name).join(', ')} (check these by hand afterwards)`);
   if (dry) { log('\n(dry run: nothing was signed)'); return { done: false, plan, failed: [], unreadable }; }
   if (!(await confirm(to))) { log('Cancelled. Nothing was sent.'); return { done: false, plan, failed: [], unreadable }; }
   onConfirmed();
+  await sortOut();
   const failed = [];
   const sendSome = async (list, label) => {
     if (!list.length) return true;
@@ -175,10 +201,24 @@ async function runRescue({ chain, signer, to, tokens, confirm, koinId = 'koin' /
     await sleep(WATCH_MS);
     left = await sendKoin();
   }
-  if (failed.length || unreadable.length) log(`\nNOT moved: ${[...failed, ...unreadable].map(name).join(', ')}. Tell Claude in the project chat.`);
+  // 4. tokens whose code was not checked (Bot Guard off), each on its own, only once the KOIN is out (their code could
+  // otherwise reach it). Their code still runs with the bot's key: after this, do not use this bot address again.
+  const held = [];
+  if (plan.late.length) {
+    if (left !== null && left <= RC_KOIN) {
+      for (const x of plan.late) {
+        const r = await sendSome([x], `${fmt(x.amount)} ${name(x.token)}`);
+        if (r !== true) { failed.push(x.token); log(`could not send ${name(x.token)}: ${r.slice(0, 160)}`); }
+      }
+    } else {
+      held.push(...plan.late.map(x => x.token));
+      log(`\nNot sent yet (their code was not checked and the KOIN is still in the bot): ${held.map(name).join(', ')}. Run this again once the KOIN is out (--watch), or turn the Bot Guard on first.`);
+    }
+  }
+  if (failed.length || unreadable.length || held.length) log(`\nNOT moved: ${[...failed, ...unreadable, ...held].map(name).join(', ')}. Tell Claude in the project chat.`);
   if (left === null) log('\nCould not check the KOIN. Run this again in a few minutes.');
   else log(left > RC_KOIN ? `\n${fmt(left)} KOIN is still in the bot (needs mana). Run again with --watch.` : `\nDone: the KOIN is out${left > 0n ? ` (${fmt(left)} KOIN stays: a transfer needs that much mana, and KOIN cannot pay for its own last bit)` : ''}.`);
-  return { done: true, plan, failed, unreadable, koinLeft: left };
+  return { done: true, plan, failed, unreadable, held, koinLeft: left };
 }
 
 // the destination is the address that is not the value of --token
@@ -209,10 +249,10 @@ async function main() {
     return a === dest.slice(-6);
   };
   try {
-    await runRescue({ chain: makeChain(cfg.rpc), signer, to, tokens: rescueTokens(dataDir, extra), confirm, dry: args.includes('--dry'),
+    await runRescue({ chain: makeChain(cfg.rpc), signer, to, tokens: rescueTokens(dataDir, extra), confirm, dry: args.includes('--dry'), dataDir, accept: (cfg.loops && cfg.loops.codePins) || {},
       onConfirmed: () => { fs.writeFileSync(path.join(dir, 'STOP'), `stopped by rescue ${new Date().toISOString()}\n`); console.log('The bot is now STOPPED (STOP file): it will not trade if started again.'); }, watch: args.includes('--watch') });
   } catch (e) { console.error('Stopped: ' + (e.message || e)); process.exit(1); }
 }
 
 if (require.main === module) main();
-module.exports = { manaFor, HEADROOM, planRescue, runRescue, rescueTokens, checkDestination, checkNotContract, RLE, parseArgs, KNOWN, RC_KOIN, MARGIN, POOL_CONTRACT, KOIN_USD_POOL };
+module.exports = { START_TOKENS, manaFor, HEADROOM, planRescue, runRescue, rescueTokens, checkDestination, checkNotContract, RLE, parseArgs, KNOWN, RC_KOIN, MARGIN, POOL_CONTRACT, KOIN_USD_POOL };
