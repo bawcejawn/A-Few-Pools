@@ -188,12 +188,19 @@ function makeChain(rpcUrls, verifyUrls = []) {
     // node can't set
     async primaryPool(pair) {
       const r = await reservesVia(primary, pair);
-      const token0 = isOwn(pair) ? r.tokenA : utils.encodeBase58(new Uint8Array((await read(pair, 0x7d5b5ed7, primary))[1]));
-      return { a: r.a, b: r.b, token0, ...(isOwn(pair) ? { feeBps: r.feeBps } : {}) };
+      if (isOwn(pair)) return { a: r.a, b: r.b, token0: r.tokenA, feeBps: r.feeBps };
+      // AB-134: both of the pair's tokens (get_tokens: field 1 token0, field 2 token1), from the same read
+      const d = await read(pair, 0x7d5b5ed7, primary);
+      return { a: r.a, b: r.b, token0: utils.encodeBase58(new Uint8Array(d[1])), token1: d[2] ? utils.encodeBase58(new Uint8Array(d[2])) : null };
     },
     async token0(pair) {
       if (isOwn(pair)) return (await reservesVia(provider, pair)).tokenA;
       const d = await read(pair, 0x7d5b5ed7); return utils.encodeBase58(new Uint8Array(d[1]));
+    },
+    // AB-134: a KoinDX pair's second token (null for our own pools, which name both tokens in their address)
+    async token1(pair) {
+      if (isOwn(pair)) return null;
+      const d = await read(pair, 0x7d5b5ed7); return d[2] ? utils.encodeBase58(new Uint8Array(d[2])) : null;
     },
     // Cross-check pools against every verify node (e.g. your other local nodes).
     // ok only if every node that answers reports exactly the same reserves, and at least `need` nodes answered in total.
