@@ -1317,6 +1317,7 @@
     if (!minShares) throw new Error('First deposit too small: sqrt(amount A x amount B) must be above 1,000.');
     rows.push(['First deposit', `${fmt(fromRaw(amtA, A.dec), 8)} ${A.sym} + ${fmt(fromRaw(amtB, B.dec), 8)} ${B.sym}`], ['Starting price', `1 ${A.sym} = ${fmt(fromRaw(amtB, B.dec) / fromRaw(amtA, A.dec), 8)} ${B.sym}`], ['Shares minted (exact)', minShares.toString()]);
     // AB-143: compare the starting price with the chain (our KOIN pools' reserves), as the deposit form does
+    try { await loadChainKoin(); } catch (e) { /* keeps the last chain read */ }
     const at = fromRaw(amtB, B.dec) / fromRaw(amtA, A.dec), ref = chainRatio(A.sym, B.sym), gap = ref > 0 ? priceGapPct(at, ref) : 0;
     const priceWarn = !(ref > 0) ? `No price for ${A.sym} against ${B.sym} could be read from the chain to compare with: check the starting price (1 ${A.sym} = ${fmt(at, 8)} ${B.sym}) yourself before you send. `
       : gap > 10 ? `This starting price (1 ${A.sym} = ${fmt(at, 8)} ${B.sym}) is ${fmt(gap, 0)}% away from the market price on chain (${fmt(ref, 8)} ${B.sym}). Traders would buy the cheap side from your deposit until the price matches. Use the market price unless you are sure. ` : '';

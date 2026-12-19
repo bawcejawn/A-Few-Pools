@@ -17,7 +17,7 @@ test('AB-143: the create form fills the second amount from the chain price only'
 
 test('AB-143: create with a first deposit compares the starting price with the chain and warns', () => {
   const fn = between('async function doCreate(', '\n  }\n');
-  assert.match(fn, /ref = chainRatio\(A\.sym, B\.sym\)/);
+  assert.match(fn, /await loadChainKoin\(\);[^\n]*\n[^\n]*ref = chainRatio\(A\.sym, B\.sym\)/, 'fresh chain prices first');
   assert.match(fn, /gap > 10 \?/);
   assert.match(fn, /No price for \$\{A\.sym\} against \$\{B\.sym\} could be read from the chain/);
   assert.match(fn, /warn: priceWarn \+ warn/);

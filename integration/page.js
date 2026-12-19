@@ -122,6 +122,10 @@ async function main() {
   await waitFor(() => confirmed(t, /^Add liquidity/), 90000, 'add confirmation');
   await waitFor(() => t.w.KP.pools.find(x => x.A + '/' + x.B === t.$('lPool').value)?.mine > 0n, 30000, 'shares to show');
   check('add liquidity from the page mints shares', true);
+  // AB-146(3): the deposit ends with approve(pool, 0) for both tokens: nothing stays approved to the pool
+  const allowed = async (id) => BigInt((await new Contract({ id, abi: TOKEN_ABI, provider }).functions.allowance({ owner: t.signer.address, spender: D.pool })).result?.value || 0);
+  const leftA = await allowed(D.tokens.tETH), leftB = await allowed(D.tokens.tUSDT);
+  check('AB-146(3): no allowance to the pool left after a page deposit', leftA === 0n && leftB === 0n, { vETH: String(leftA), vUSDT: String(leftB) });
 
   t.w.document.querySelector('.tabs button[data-t="remove"]').click();
   set(t.$('rPct'), '100');
