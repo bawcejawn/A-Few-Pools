@@ -313,3 +313,18 @@ test('AB-146: a remote resume is emailed at once; a pause, or running again, is 
   assert.strictEqual((await post(decide(T - 1000, false))).status, 200);
   assert.strictEqual(mails.length, 1, 'running again: no second email');
 });
+
+test('AB-146 review: a failing email, allowance or read never stops the decision being stored', async () => {
+  const W = await import(require('url').pathToFileURL(path.join(__dirname, '..', '..', 'workers', 'alerts', 'worker.mjs')).href);
+  let stored = null;
+  const limiter = () => ({
+    get: async () => { throw new Error('storage hiccup'); },
+    setPause: async d => { stored = d; return { ok: true }; },
+    take: async () => { throw new Error('no'); }, refund: async () => true,
+  });
+  const env = { PAUSE_PUBKEY: owner.pub, ALERT_TO: 'owner@example.com', ALERT_FROM: 'bot@example.com', EMAIL: { send: async () => { throw new Error('mail down'); } } };
+  const deps = { EmailMessage: class {}, limiter };
+  const r = await W.handle(new Request('https://w.example/pause', { method: 'POST', body: JSON.stringify(decide(Date.now(), false)) }), env, deps);
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(stored && stored.paused, false);
+});
