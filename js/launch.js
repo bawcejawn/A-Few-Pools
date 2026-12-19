@@ -84,12 +84,17 @@
   const requestLink = (token, base) => `https://afewpools.com/launch.html?token=${encodeURIComponent(token)}&base=${encodeURIComponent(base)}`;
   // the deposit's worth in KOIN, counted on the base side only (Carl: "10,000 KOIN for one side"); baseAmount = the
   // amount actually sent, as a plain number
-  function koinWorth(baseIsKoin, baseAmount, pxBase, pxKoin) {
+  function koinWorth(baseIsKoin, baseAmount, pxBase, pxKoin, depthKoin) {
     const a = Number(baseAmount);
     if (!(a > 0)) return 0;
     if (baseIsKoin) return a;
     // a non-KOIN base is priced from pool prices that a swap made just before could move: count only 80% of it
-    return pxBase > 0 && pxKoin > 0 ? a * pxBase / pxKoin * 0.8 : null; // null: no price, can't tell
+    if (!(pxBase > 0 && pxKoin > 0)) return null; // null: no price, can't tell
+    const w = a * pxBase / pxKoin * 0.8;
+    // AB-112: the pool that priced the base must hold at least that much KOIN. A thin pool (10 KOIN) pushed up by a
+    // swap could otherwise claim any worth; to claim W KOIN here, W KOIN has to sit in the pricing pool.
+    if (depthKoin !== undefined && !(Number(depthKoin) >= w)) return null;
+    return w;
   }
   // the locks the launcher may pick: the required one or any longer one (0 = no lock, Infinity = lifetime)
   function lockChoices(requiredDays) {
@@ -133,11 +138,17 @@
   // pool version.)
   // info is get_pool({ token_a: base, token_b: token }): reserve_a is the base side (every base has 8 decimals); less
   // than 1 whole base token is dust (the launch minimum is far above it)
+  // AB-071 rest: with koinPerBase (the base token's chain KOIN price; 1 for KOIN) the rule is the Pools page's: 'dust'
+  // until the base side is worth the launch minimum (minKoin), and with no price it stays 'dust' (fail closed). Known
+  // limit: a launched pool whose base side later falls below the minimum (price drop, withdrawals) counts as 'dust' again,
+  // so outside deposits go back through the owner; funds are never at risk.
   const LAUNCH_DUST_BASE = 100000000n;
-  function poolState(info) {
+  function poolState(info, koinPerBase, minKoin = 1000) {
     if (!info || !info.exists) return 'none';
     if (BigInt(info.total_shares || 0) === 0n && BigInt(info.reserve_a || 0) === 0n && BigInt(info.reserve_b || 0) === 0n) return 'empty';
-    return BigInt(info.reserve_a || 0) < LAUNCH_DUST_BASE ? 'dust' : 'live';
+    if (koinPerBase === undefined) return BigInt(info.reserve_a || 0) < LAUNCH_DUST_BASE ? 'dust' : 'live';
+    const worth = Number(BigInt(info.reserve_a || 0)) / 1e8 * Number(koinPerBase);
+    return !(Number(koinPerBase) > 0) || worth < minKoin ? 'dust' : 'live';
   }
   const core = { withTax, parseLink, requestLink, parseRequest, requestUrl, lockFromParam, lockParam, requestMail, launchStep, REQ_MAX, koinWorth, lockChoices, unlockMs, firstShares, planDeposit, poolState, DAY, RETIRED_SHARELOCKS, openShareLock };
   if (typeof module !== 'undefined' && module.exports) { module.exports = core; return; }
@@ -173,13 +184,13 @@
     const my = ++S.seq;
     const base = $('lnBase').value, token = $('lnToken').value.trim();
     $('lnDeposit').hidden = true; $('lnRequest').hidden = true; $('lnCreate').hidden = true; $('lnLinkBox').hidden = true; $('lnReqView').hidden = true;
-    S.check = null; S.state = '';
+    S.check = null; S.state = ''; S.lock = null;
     const pair = L().checkPair(base, token, officialIds());
     if (!pair.ok) { say(esc(pair.reason), true); return; }
     say('Checking the token on the chain…');
     const r = await readAll(base, token);
     if (my !== S.seq) return; // a newer check started meanwhile
-    S = { ...S, base, token, tok: r.tok, check: r.res, state: r.state, tax: r.tax, who: A().wallet || '' };
+    S = { ...S, base, token, tok: r.tok, check: r.res, state: r.state, lock: r.lock || null, tax: r.tax, who: A().wallet || '' };
     const res = r.res, tok = r.tok;
     const kind = { official: 'Official token', owner: 'Verified by A Few Pools', template: 'Koinos Tools launch token, code locked' }[res.kind] || 'Not accepted';
     const lines = [`<b>${esc(tok.sym)}</b> · ${esc(token)} · ${tok.dec} decimals`, `Check: <b>${esc(kind)}</b>`]
@@ -200,7 +211,10 @@
       lines.push('The pool exists and is empty: your first deposit sets its price.');
       $('lnDeposit').hidden = false; paintDeposit();
     } else if (st.step === 'dust') {
-      lines.push('Someone put a tiny amount into this pool from outside the site, so it can not be launched the normal way. Nothing was sent. The site can not undo that: until a first-deposit rule is added to the pool contract (planned for its next version), this pair can not be launched here and the pool stays closed to other deposits on the site. Tell the A Few Pools owner.');
+      lines.push('Someone put less than the launch minimum into this pool from outside the site, so it can not be launched the normal way. Nothing was sent. The site can not undo that: until a first-deposit rule is added to the pool contract (planned for its next version), this pair can not be launched here and the pool stays closed to other deposits on the site. Tell the A Few Pools owner.');
+    } else if (S.lock && !S.lock.covered) {
+      // AB-117: liquidity went in without the required lock (straight from a wallet, not through this page)
+      lines.push('This pool has liquidity, but it was added without the lock the launch rules require (' + esc(S.lock.reason) + ') Its launcher could take that liquidity out at any time, so the site marks it "Not locked" and does not add to it or trade through it. If you launched it, lock enough of your pool shares for long enough (or tell the A Few Pools owner).');
     } else {
       lines.push('This pool already has liquidity. Add to it on the <a href="./#trade">Pools page</a>.');
     }
@@ -214,7 +228,12 @@
     const blocked = blockedWhy({ ...tok, sym: raw || tok.sym }) || (setSym && setSym !== raw ? blockedWhy({ ...tok, sym: setSym }) : null) || (raw && !/^[\w.-]+$/.test(raw) ? 'Its symbol uses letters that can look like other letters. Not accepted.' : null);
     const res = L().checkToken({ ...info, official: officialIds().includes(token), blocked }, L().SETTINGS, L().OWNER_VERIFIED);
     const st = info.settings || {};
-    return { tok, res, blocked, state: poolState(pool), tax: Math.max(Number(st.buy_tax_bps || 0), Number(st.sell_tax_bps || 0)) };
+    const bt = official().find(t => t.id === base), T = A().T || {};
+    const kpb = !bt ? 0 : base === (T.KOIN || {}).id ? 1 : (A().chainKoin && T[bt.sym] && T[bt.sym].id === base ? A().chainKoin(bt.sym) : 0); // same rule as the Pools page (AB-071)
+    // AB-117: a pool with liquidity counts as launched only when its locks meet the launch rule (the Pools page's check)
+    const known = (A().pools || []).find(p => T[p.A] && T[p.B] && ((T[p.A].id === base && T[p.B].id === token) || (T[p.A].id === token && T[p.B].id === base)));
+    const lock = known && A().lockState ? A().lockState(known) : null;
+    return { tok, res, blocked, lock, state: poolState(pool, kpb, Number(L().SETTINGS.minKoin) || 1000), tax: Math.max(Number(st.buy_tax_bps || 0), Number(st.sell_tax_bps || 0)) };
   }
 
   function baseTok() { return official().find(t => t.id === S.base) || null; }
@@ -223,9 +242,10 @@
     const T = A().T, koinId = (T.KOIN || {}).id;
     const raw = (v, dec) => { try { return A().toRaw(v, dec); } catch (e) { return 0n; } };
     const amtBase = raw($('lnAmtBase').value, b.dec), amtTok = raw($('lnAmtTok').value, S.tok.dec);
-    const px = (sym, id) => { try { return T[sym] && T[sym].id === id ? A().pxOf(sym) : 0; } catch (e) { return 0; } };
-    const worth = koinWorth(S.base === koinId, A().fromRaw(amtBase, b.dec), px(b.sym, b.id), px('KOIN', koinId));
-    const need = worth === null ? { ok: false, reason: 'No price for ' + b.sym + ' right now, so the KOIN worth can not be counted. Use KOIN as the base, or try again later.' } : L().requiredLock(worth, L().SETTINGS);
+    const px = (sym, id) => { try { return T[sym] && T[sym].id === id && A().chainKoin ? A().chainKoin(sym) : 0; } catch (e) { return 0; } }; // AB-112: KOIN per token read from the chain (pool reserves), never the KoinDX API
+    const dk = sym => { try { return A().chainKoinDepth ? A().chainKoinDepth(sym) : 0; } catch (e) { return 0; } }; // KOIN in the pool that priced it
+    const worth = koinWorth(S.base === koinId, A().fromRaw(amtBase, b.dec), px(b.sym, b.id), px('KOIN', koinId), dk(b.sym));
+    const need = worth === null ? { ok: false, reason: 'No price for ' + b.sym + ' right now from a pool deep enough to back this amount, so the KOIN worth can not be counted. Use KOIN as the base, or try again later.' } : L().requiredLock(worth, L().SETTINGS);
     return { b, amtBase, amtTok, worth, need };
   }
   function paintDeposit() {
@@ -269,8 +289,9 @@
   function fitsRules(q, lk) {
     if (!q.amtBase) return 'Unknown: no amount given';
     const b = baseTok(), T = A().T, koinId = (T.KOIN || {}).id;
-    const px = (sym, id) => { try { return T[sym] && T[sym].id === id ? A().pxOf(sym) : 0; } catch (e) { return 0; } };
-    const worth = b ? koinWorth(S.base === koinId, q.amtBase, px(b.sym, b.id), px('KOIN', koinId)) : null;
+    const px = (sym, id) => { try { return T[sym] && T[sym].id === id && A().chainKoin ? A().chainKoin(sym) : 0; } catch (e) { return 0; } }; // AB-112: KOIN per token read from the chain (pool reserves), never the KoinDX API
+    const dk = sym => { try { return A().chainKoinDepth ? A().chainKoinDepth(sym) : 0; } catch (e) { return 0; } }; // KOIN in the pool that priced it
+    const worth = b ? koinWorth(S.base === koinId, q.amtBase, px(b.sym, b.id), px('KOIN', koinId), dk(b.sym)) : null;
     if (worth === null) return 'Unknown: no price for the base right now';
     const need = L().requiredLock(worth, L().SETTINGS);
     if (!need.ok) return 'No: ' + need.reason;
@@ -280,8 +301,9 @@
   function requestState() {
     const b = baseTok(); if (!b) return null;
     const T = A().T, koinId = (T.KOIN || {}).id, v = $('lnRqBase').value.trim();
-    const px = (sym, id) => { try { return T[sym] && T[sym].id === id ? A().pxOf(sym) : 0; } catch (e) { return 0; } };
-    const worth = v ? koinWorth(S.base === koinId, v, px(b.sym, b.id), px('KOIN', koinId)) : 0;
+    const px = (sym, id) => { try { return T[sym] && T[sym].id === id && A().chainKoin ? A().chainKoin(sym) : 0; } catch (e) { return 0; } }; // AB-112: KOIN per token read from the chain (pool reserves), never the KoinDX API
+    const dk = sym => { try { return A().chainKoinDepth ? A().chainKoinDepth(sym) : 0; } catch (e) { return 0; } }; // KOIN in the pool that priced it
+    const worth = v ? koinWorth(S.base === koinId, v, px(b.sym, b.id), px('KOIN', koinId), dk(b.sym)) : 0;
     const need = !v ? null : worth === null ? { ok: false, reason: 'No price for ' + b.sym + ' right now, so the KOIN worth can not be counted yet.' } : L().requiredLock(worth, L().SETTINGS);
     return { b, worth, need };
   }
@@ -322,6 +344,7 @@
     const base = S.base, token = S.token, tok = S.tok, b = d.b;
     const days = pickedDays();
     if (days < d.need.days) throw new Error('Pick the required lock or a longer one.');
+    await A().upgradeCheck('pool'); // AB-099: no new deposit (or lock) while a pool upgrade is announced
     // read again: still the same token check, and the pool still empty
     const r = await readAll(base, token);
     if (!r.res.ok) throw new Error('The token no longer passes the check. Nothing was sent.');

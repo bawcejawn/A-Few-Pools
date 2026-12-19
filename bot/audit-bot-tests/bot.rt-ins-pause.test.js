@@ -67,6 +67,7 @@ function aggBot(dataDir, opts = {}) {
   chain.confirmedTx = async id => { const v = chain.history.find(x => x.trx && x.trx.transaction && x.trx.transaction.id === id); return v ? { state: 'ok', trx: v.trx } : { state: 'missing' }; }; // the bot's own node agrees (AB-046)
   const bot = new Bot(cfg(opts.cfg || {}), { chain, dataDir, notifier, signer: fakeSigner, ...opts.botOpts });
   bot.address = BOT; bot.guardOn = true;
+  bot.cfg.aggFees = { refMinutes: 0, ...(bot.cfg.aggFees || {}) }; // AB-089's reference-price wait is tested in ab089-agg-ref.test.js
   bot._fetchPairs = async () => [{ id: 'PAIRX', t0: X, t1: 'koin', r0: 100000, r1: 10000, usd: 5000, feeBps: 25 }];
   bot._fetchListed = async () => new Set([X]);
   bot._prices = async () => new Map([[ADDR.KOIN, 0.015], [X, 0.0015]]);

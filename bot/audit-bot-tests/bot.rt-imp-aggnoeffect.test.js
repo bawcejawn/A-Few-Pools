@@ -29,7 +29,7 @@ const { ADDR } = require('../src/chain');
 const E8 = 100000000n;
 const BOT = '1NsQbH5AhQXgtSNg1ejpFqTi2hmCWz1eQS';
 const ATTACKER = '1FkSxrCK6D3ELi2taw8QLgxPMBUnnoxfgy';
-const LISTED = '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh'; // stands for any KoinDX-listed token
+const LISTED = '1Ee4FLRyLWEhmhGZzwiRe82yXtJmq5J7yJ'; // RLE: stands for any KoinDX-listed token whose fees are sold (vUSDT is always kept since 2026-12-18)
 const EVIL = '19dG7aZ6oTVCmTPrLWAd3tbKeyG4jk1bAC';
 const fakeSigner = { getAddress: () => BOT };
 const notifier = { async send() { return true }, dailyDue() { return null } };
@@ -39,7 +39,7 @@ function transferPb(from, to, v) {
   const f = Buffer.from(utils.decodeBase58(from)), t = Buffer.from(utils.decodeBase58(to));
   return Buffer.from([0x0a, f.length, ...f, 0x12, t.length, ...t, 0x18, ...varint(v)]).toString('base64');
 }
-function history(events) {
+function history(events, token = LISTED) {
   return {
     // the bot's own node has the same transaction (AB-046)
     async confirmedTx(id) { const [v] = await this.accountHistory(); return { state: 'ok', trx: v.trx }; },
@@ -48,7 +48,7 @@ function history(events) {
         seq_num: '0',
         trx: {
           transaction: { id: '0xnoeffect', header: { payer: ATTACKER }, operations: [
-            { call_contract: { contract_id: LISTED, entry_point: 0x27f576ca, args: transferPb(ATTACKER, BOT, 1000000n * E8) } },
+            { call_contract: { contract_id: token, entry_point: 0x27f576ca, args: transferPb(ATTACKER, BOT, 1000000n * E8) } },
             { call_contract: { contract_id: ADDR.PERIPHERY, entry_point: 1, args: '' } },
             { call_contract: { contract_id: EVIL, entry_point: 1, args: '' } }, // emits an event with impacted = [bot]
           ] },
@@ -58,14 +58,14 @@ function history(events) {
     },
   };
 }
-function makeBot(chain) {
+function makeBot(chain, token = LISTED) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rtimp-noeffect-'));
   const bot = new Bot({
     mode: 'paper', rpc: [], producerAddress: '1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd', reserveKoin: 100, lowBalanceKoin: 150, pollMs: 3000, remotePause: false,
     vhp: { enabled: false }, loops: { enabled: false, includeUnlisted: false, allowTokens: [] }, paper: { startKoin: 1000 },
   }, { chain, dataDir: dir, notifier, signer: fakeSigner });
   bot.live = true; bot.address = BOT; bot.guardOn = true;
-  bot._fetchListed = async () => new Set([LISTED]);
+  bot._fetchListed = async () => new Set([token]);
   return bot;
 }
 
@@ -82,4 +82,22 @@ test('rt-imp-aggnoeffect-control: a real fee (operation AND the token\'s own tra
   const bot = makeBot(history([real]));
   await bot.aggScan();
   assert.strictEqual(bot.agg.owed[LISTED], (1000000n * E8).toString(), 'fixture: a real fee must be booked');
+});
+
+// 2026-12-18: vUSDT (like UP, vETH, vUSDC) is always kept. A forged "fee" in a kept token must not be booked either:
+// a kept pile later goes into the pools, which would put the bot's own vUSDT there
+const VUSDT = '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh';
+test('rt-imp-aggnoeffect-kept: a transfer that moved nothing in a kept token (vUSDT) is not booked as kept', async () => {
+  const evilEvent = { source: EVIL, name: 'anything', data: '', impacted: [BOT] };
+  const bot = makeBot(history([evilEvent], VUSDT), VUSDT);
+  await bot.aggScan();
+  assert.strictEqual(bot.agg.kept[VUSDT], undefined, `booked ${bot.agg.kept[VUSDT]} kept vUSDT for a transfer the token never made`);
+  assert.strictEqual(bot.agg.owed[VUSDT], undefined);
+});
+test('rt-imp-aggnoeffect-kept-control: a real vUSDT fee is booked as kept, never as owed (never sold)', async () => {
+  const real = { source: VUSDT, name: 'token.transfer_event', data: transferPb(ATTACKER, BOT, 1000000n * E8), impacted: [BOT, ATTACKER] };
+  const bot = makeBot(history([real], VUSDT), VUSDT);
+  await bot.aggScan();
+  assert.strictEqual(bot.agg.kept[VUSDT], (1000000n * E8).toString(), 'fixture: a real fee must be booked');
+  assert.strictEqual(bot.agg.owed[VUSDT], undefined, 'a kept token is never queued for sale');
 });

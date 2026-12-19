@@ -23,7 +23,8 @@ const PINNED = 'ff6e6e153ff2ef1126ba379936f538dc077623feed8a46ff1544f28ec592eb16
   const provider = new Provider(cfg.rpc);
   signer.provider = provider;
   const chain = makeChain(cfg.rpc);
-  if (await chain.guardActive(signer.address)) { console.log(`The Bot Guard is already on for ${signer.address}.`); return; }
+  // strict: a node that can't answer stops here (never offers a second upload because of a failed read)
+  if (await chain.guardActive(signer.address, { strict: true })) { console.log(`The Bot Guard is already on for ${signer.address}.`); return; }
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   const ans = await new Promise(r => rl.question(`Install the Bot Guard on ${signer.address}? Type YES to continue: `, r));
   rl.close();

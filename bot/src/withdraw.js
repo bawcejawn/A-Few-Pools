@@ -3,18 +3,19 @@
 //   add --dry to only show what it would send
 // <token> is KOIN, VHP, vETH, vUSDT, vUSDC, UP, RLE, DRUGS, KOINDX or MK (any other token address only with --any-token). The bot window must be closed first
 // (the same lock the bot uses). Unlike rescue-bot.bat it sends only this one token and does not stop the bot.
-// It asks you to type the last 6 characters of the address before it signs.
+// It asks you to type the last 6 characters of the address before it signs. With the Bot Guard off it sends a token
+// only while it runs the contract code the bot checked (AB-107, code-check.js); KOIN and VHP always.
 const fs = require('fs');
 const { readConfig } = require('./config-file');
 const path = require('path');
 const readline = require('readline');
 const { Provider, Contract } = require('koilib');
 const { makeChain, loadSigner, ADDR } = require('./chain');
-const { checkDestination, checkNotContract, KNOWN, RC_KOIN, MARGIN, manaFor } = require('./rescue');
+const { checkDestination, checkNotContract, KNOWN, START_TOKENS, RC_KOIN, MARGIN, manaFor } = require('./rescue');
+const { tokenCodeCheck, readPins } = require('./code-check');
 
 const RLE = '1Ee4FLRyLWEhmhGZzwiRe82yXtJmq5J7yJ';
-// the bot's loop start tokens (Carl 2026-12-15): Carl funds the bot with them, so he can take them out by name too
-const START_TOKENS = [{ sym: 'DRUGS', id: '1A7ix1dr77wUVD3XtCwbthbysT5LeB1CeG' }, { sym: 'KOINDX', id: '1DdERbxQte8XCwLQT8KVDyq1NJo5EGhpdg' }, { sym: 'MK', id: '1HMmpaijocfMvTXDZ6hchQdqDfg2YoFdca' }];
+// the bot's loop start tokens (DRUGS, KOINDX, MK; in rescue.js) can be taken out by name too
 const LIST = [...KNOWN.map(t => ({ sym: t.sym, id: t.id })), { sym: 'RLE', id: RLE }, ...START_TOKENS];
 const isAddr = a => typeof a === 'string' && /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(a);
 const fmt = (v, dec) => { const s = v.toString().padStart(dec + 1, '0'); const w = s.slice(0, s.length - dec), f = s.slice(s.length - dec).replace(/0+$/, ''); return BigInt(w).toLocaleString('en-US') + (f ? '.' + f : ''); };
@@ -53,7 +54,7 @@ function planWithdraw({ token, amountArg, balance, mana, dec }) {
   return { value: want };
 }
 
-async function runWithdraw({ chain, signer, tokenArg, amountArg, to, confirm, anyToken = false, decimals = async () => 8, koinId = 'koin' /* tests: the local chain's KOIN */, log = console.log, dry = false }) {
+async function runWithdraw({ chain, signer, tokenArg, amountArg, to, confirm, anyToken = false, decimals = async () => 8, koinId = 'koin' /* tests: the local chain's KOIN */, log = console.log, dry = false, dataDir = null, accept = {} }) {
   const bot = signer.getAddress();
   const t = resolveToken(tokenArg);
   if (!t) throw new Error(`"${tokenArg}" is not a token. Use KOIN, VHP, vETH, vUSDT, vUSDC, UP, RLE, DRUGS, KOINDX, MK or a token address.`);
@@ -64,6 +65,10 @@ async function runWithdraw({ chain, signer, tokenArg, amountArg, to, confirm, an
   // another token's own code runs in a transaction the bot signs: only on purpose
   if (!LIST.some(k => k.id === t.id) && !anyToken) throw new Error(`${t.id} is not one of the bot's usual tokens (KOIN, VHP, vETH, vUSDT, vUSDC, UP, RLE, DRUGS, KOINDX, MK). Its own code would run with the bot's signature. If you are sure, add --any-token.`);
   const id = t.id === 'koin' ? koinId : t.id;
+  // AB-107: the token's code runs with the bot's signature. Guard on, or the code the bot checked (as the loops do);
+  // read right before anything is signed. Even with --any-token: an unchecked token is never sent while the Guard is off.
+  const codeBad = await tokenCodeCheck({ chain, bot, id: t.id, label: t.label, pins: readPins(dataDir), accept });
+  if (codeBad) throw new Error(`Nothing was sent: ${codeBad} Turn the Bot Guard on first (install-guard.bat), or tell Claude in the project chat.`);
   const dec = await decimals(id);
   if (!Number.isInteger(dec) || dec < 0 || dec > 18) throw new Error('Could not read how many decimals this token has. Nothing was sent.');
   const balance = await chain.balance(id, bot), mana = await chain.mana(bot);
@@ -72,6 +77,9 @@ async function runWithdraw({ chain, signer, tokenArg, amountArg, to, confirm, an
   log(`\nSend  ${fmt(plan.value, dec)} ${t.label}\nFrom  the bot ${bot}\nTo    ${to}\n(the bot holds ${fmt(balance, dec)} ${t.label})`);
   if (dry) { log('\n(dry run: nothing was signed)'); return { sent: false, value: plan.value }; }
   if (!(await confirm(to))) { log('Cancelled. Nothing was sent.'); return { sent: false, value: plan.value }; }
+  // read again after the confirmation: the token's code could have changed while you typed
+  const codeNow = await tokenCodeCheck({ chain, bot, id: t.id, label: t.label, pins: readPins(dataDir), accept });
+  if (codeNow) throw new Error(`Nothing was sent: ${codeNow} Turn the Bot Guard on first (install-guard.bat), or tell Claude in the project chat.`);
   const ops = [await chain.transferOp(id, bot, to, plan.value)];
   // the real mana this transfer needs (a test run on the node, not broadcast), with headroom
   const need = await manaFor(chain, signer, t.id === 'koin' ? [await chain.transferOp(id, bot, to, 1n)] : ops, RC_KOIN);
@@ -111,7 +119,8 @@ async function main() {
     return a.trim() === dest.slice(-6);
   };
   try {
-    await runWithdraw({ chain: makeChain(cfg.rpc), signer, tokenArg, amountArg, to, confirm, decimals, dry: args.includes('--dry'), anyToken: args.includes('--any-token') });
+    await runWithdraw({ chain: makeChain(cfg.rpc), signer, tokenArg, amountArg, to, confirm, decimals, dry: args.includes('--dry'), anyToken: args.includes('--any-token'),
+      dataDir, accept: (cfg.loops && cfg.loops.codePins) || {} });
   } catch (e) { console.error('Stopped: ' + (e.message || e)); process.exit(1); }
 }
 

@@ -38,10 +38,9 @@ export const PLAIN = ['tools/escrow/evm/runtime-fee.sha256'];
 export const MOVED = { 'copy.js': 'site/assets/copy.js', 'koilib-global.js': 'site/assets/koilib-global.js' };
 // A Few Pools' own files in kt/ (not from Koinos Tools): left alone by the sync, allowed by the check.
 // kt/LICENSE is Koinos Tools' MIT licence; EscrowFee.json is our build of tools/escrow/evm/EscrowFee.sol (its
-// runtime is checked against runtime-fee.sha256 by tests/site/p2p-swaps.test.js). escrow-v2.wasm is our build of
-// tools/escrow/contract at kt/SOURCE, for the one-time owner upload on escrow.html (its sha256 must be the version 2
-// fingerprint in TEMPLATE_CODE: tests/site/escrow-v2-upload.test.js).
-export const OWN = ['LICENSE', 'SOURCE', 'tools/escrow/evm/EscrowFee.json', 'tools/escrow/contract/escrow-v2.wasm'];
+// runtime is checked against runtime-fee.sha256 by tests/site/p2p-swaps.test.js). (AB-114: the sealed escrow
+// version 2 build and its owner upload were removed; the upgradeable escrow in contracts/escrow replaces them.)
+export const OWN = ['LICENSE', 'SOURCE', 'tools/escrow/evm/EscrowFee.json'];
 
 // A Few Pools' changes. Each `find` must appear exactly once in the Koinos Tools file, and each `put` must say
 // "A Few Pools change": the sync stops otherwise, so a Koinos Tools change under one of these is never missed.
@@ -252,6 +251,28 @@ export function differences(want, dir = KT_DIR, sha = '') {
   return problems;
 }
 
+const readSource = (dir) => { try { return fs.readFileSync(path.join(dir, 'SOURCE'), 'utf8').trim(); } catch { return ''; } };
+const committedSource = () => { try { return execFileSync('git', ['-C', ROOT, 'show', 'HEAD:kt/SOURCE'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return ''; } };
+
+/**
+ * AB-063 / AB-109: '' when `sha` is `base` or newer (base is one of its ancestors in the Koinos Tools checkout `kt`),
+ * otherwise why not. No base (a first sync): ''.
+ */
+export function notOlder(kt, base, sha) {
+  if (!/^[0-9a-f]{40}$/.test(String(base || '')) || base === sha) return '';
+  try {
+    execFileSync('git', ['-C', kt, 'cat-file', '-e', `${base}^{commit}`], { stdio: 'ignore' });
+  } catch {
+    return `kt/SOURCE ${base} (the base) is not in the Koinos Tools checkout, so it can't be shown that ${sha} is not older: fetch Koinos Tools main first (AB-109).`;
+  }
+  try {
+    execFileSync('git', ['-C', kt, 'merge-base', '--is-ancestor', base, sha], { stdio: 'ignore' });
+    return '';
+  } catch {
+    return `kt/SOURCE ${sha} is not the same as or newer than main's ${base}: kt/ must never move back to older Koinos Tools code (AB-109).`;
+  }
+}
+
 function main(argv) {
   const r = argv.indexOf('--repo');
   if (r >= 0) {
@@ -265,6 +286,14 @@ function main(argv) {
   if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error('kt/SOURCE must hold a full Koinos Tools commit id.');
   const head = execFileSync('git', ['-C', kt, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   if (head !== sha) throw new Error(`The Koinos Tools checkout is at ${head}, but kt/SOURCE says ${sha}.`);
+  // AB-063 / AB-109: kt/ never moves back to an older Koinos Tools commit (that would bring back code it fixed since).
+  // With --repo (the gate), the base is this script's own repo (main); syncing in place, the base is the kt/SOURCE
+  // committed at HEAD.
+  const base = r >= 0 ? readSource(path.join(ROOT, 'kt')) : committedSource();
+  // the gate always has main's kt/SOURCE: an unreadable one there fails closed (a first local sync has none: no check)
+  if (r >= 0 && !/^[0-9a-f]{40}$/.test(base)) throw new Error('main\'s kt/SOURCE could not be read, so kt/ can\'t be checked (AB-109).');
+  const back = notOlder(kt, base, sha);
+  if (back) throw new Error(back);
   const want = build(kt, sha);
   const have = listKt().filter((f) => !OWN.includes(f));
   if (check) {
