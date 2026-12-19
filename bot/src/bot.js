@@ -2047,6 +2047,13 @@ class Bot {
       // a handover proposed or accepted (pool.owner_event; Baskets and Votes settings events that name a new or
       // proposed owner): the next owner could pay for an upload whose history the watch has not read yet
       else if (e.name === 'pool.owner_event' || (/^(baskets|votes)\.settings_event$/.test(e.name) && ((a.pending_owner && a.pending_owner !== owner) || (a.owner && s.owner && a.owner !== s.owner)))) alerts.push({ key, title: `ALERT: ${n} contract owner handover`, body: `Transaction ${e.tx} proposed or completed a new owner for ${n} contract \`${contract}\` (owner ${a.owner || '?'}${a.pending_owner || a.pending ? ', proposed ' + (a.pending_owner || a.pending) : ''}).\n\n**If you did not do this, check it now.**` });
+      // AB-122: where the fees go, and how high they are, are owner switches a stolen key would use: always emailed
+      else if (e.name === 'pool.fee_settings_event') alerts.push({ key, title: `ALERT: ${n} fee wallet settings changed`, body: `Transaction ${e.tx} set where ${n} contract \`${contract}\` sends its owner fees: fee wallet ${a.fee_to ? '`' + a.fee_to + '`' : 'none'}, collector ${a.collector ? '`' + a.collector + '`' : 'none'}${this.address ? ` (this bot is \`${this.address}\`)` : ''}.\n\n**If you did not do this, set them back in the Owner panel (${panel}) now.**` });
+      else if (e.name === 'pool.pool_fees_event') {
+        const up = Number(a.new_fee_bps || 0) > Number(a.old_fee_bps || 0) || Number(a.new_owner_share_bps || 0) > Number(a.old_owner_share_bps || 0);
+        const pct = v => (Number(v || 0) / 100) + '%';
+        alerts.push({ key, low: !up, title: up ? `ALERT: ${n} swap fees RAISED` : `${n} swap fees changed`, body: `Transaction ${e.tx} changed the fees of pool ${a.token_a || '?'} / ${a.token_b || '?'} in ${n} contract \`${contract}\`: swap fee ${pct(a.old_fee_bps)} -> ${pct(a.new_fee_bps)}, owner share ${pct(a.old_owner_share_bps)} -> ${pct(a.new_owner_share_bps)}.\n\n${up ? '**If you did not do this, set them back in the Owner panel (' + panel + ') now.**' : 'If you did not do this, check the Owner panel (' + panel + ').'}` });
+      }
       else if (/settings_event$/.test(e.name)) continue;
       // pool v5 (AB-065): the one contract allowed to move liquidity providers' shares to itself changed (no delay)
       else if (e.name === 'pool.share_lock_event') alerts.push({ key, title: `ALERT: ${n} Share lock contract changed`, body: `Transaction ${e.tx} set the Share lock contract of ${n} contract \`${contract}\` to ${a.value ? '`' + a.value + '`' : 'none (switched off)'}. That contract may move shares of anyone who signs a call to it.\n\n**If you did not do this, set it back (or to none) in the Owner panel (${panel}) now.**` });

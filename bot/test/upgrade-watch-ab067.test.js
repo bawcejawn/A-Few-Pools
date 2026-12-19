@@ -223,7 +223,7 @@ test('pool v5 (AB-065): a Share lock change is an alert (the owner can name it w
 
 test('the chain reader passes pool.share_lock_event through to the watch', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'chain.js'), 'utf8');
-  assert.match(src, /pool\\.\(upgrade_event\|upgrade_delay_event\|owner_event\|share_lock_event\|guardian_event\|limits_event\|paused_event\|token_paused_event\)/);
+  assert.match(src, /pool\\.\(upgrade_event\|upgrade_delay_event\|owner_event\|share_lock_event\|guardian_event\|limits_event\|paused_event\|token_paused_event\|fee_settings_event\|pool_fees_event\)/);
 });
 
 test('pool v5 safety switches: guardian, limits, pause and token pause changes each send an email (alerts only)', async () => {
@@ -269,4 +269,27 @@ test('one transaction that pauses two tokens sends two emails', async () => {
   ];
   await bot.upgradeWatch(t);
   assert.strictEqual(mails.filter(x => x.title === 'pool: a token was PAUSED').length, 2);
+});
+
+// AB-122 (audit 2026-12-18): a fee wallet redirect or a fee raise is emailed (a stolen owner key would use them)
+test('AB-122: fee wallet settings and pool fee changes each send an email; a raise is not a low note', async () => {
+  const { bot, chain, mails } = makeBot();
+  const t = bot.upgradeTargets()[0];
+  await bot.upgradeWatch(t);
+  const THIEF = '1KoxeNMCRjwYTmigXYrmmpXr7Gt3z7L4dL', TOK = '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh';
+  chain.hist[OWNER] = [
+    { name: 'pool.fee_settings_event', tx: '0xf', seq: 0, contract: POOL, args: { fee_to: THIEF, collector: THIEF } },
+    { name: 'pool.pool_fees_event', tx: '0xr', seq: 1, contract: POOL, args: { token_a: TOK, token_b: '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', old_fee_bps: 30, new_fee_bps: 300, old_owner_share_bps: 0, new_owner_share_bps: 2000 } },
+    { name: 'pool.pool_fees_event', tx: '0xd', seq: 2, contract: POOL, args: { token_a: TOK, token_b: '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', old_fee_bps: 300, new_fee_bps: 30, old_owner_share_bps: 2000, new_owner_share_bps: 2000 } },
+  ];
+  await bot.upgradeWatch(t);
+  const titles = mails.map(x => x.title);
+  const f = mails.find(x => x.title === 'ALERT: pool fee wallet settings changed');
+  assert.ok(f, JSON.stringify(titles)); assert.match(f.body, new RegExp(THIEF));
+  const r = mails.find(x => x.title === 'ALERT: pool swap fees RAISED');
+  assert.ok(r, JSON.stringify(titles)); assert.match(r.body, /swap fee 0\.3% -> 3%, owner share 0% -> 20%/);
+  assert.ok(mails.some(x => x.title === 'pool swap fees changed'), JSON.stringify(titles));
+  const n = mails.length;
+  await bot.upgradeWatch(t);
+  assert.strictEqual(mails.length, n, 'seen once, mailed once');
 });
