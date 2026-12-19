@@ -68,7 +68,7 @@ const ANNOUNCE_GAP_MS: u64 = 7 * DAY_MS;   // AB-169 + AB-175: after an announce
 const MAX_OPEN_PER_MAKER: u32 = 20;        // AB-169: open deals one maker can have at a time (keeps the deal list usable)
 const MIN_GIVE: u64 = 2;                   // a fee rounds UP (AB-169), so the taker always receives at least 1 unit
 // Reading an upload operation (it carries the whole new wasm) needs a bigger system-call return buffer than the
-// default; 2 MB covers the largest transaction a Koinos block takes.
+// default; 512 KB holds this escrow's upload transaction (about 116 KB of code plus the header) with room to spare.
 const BIG_BUFFER: u32 = 512 * 1024;       // AB-174: the upload transaction (code + header) fits easily; sized like the pool
 
 const BALANCE_OF: u32 = 0x5c721497;
@@ -476,6 +476,9 @@ export class Escrow {
   _closed(maker: Uint8Array): void {
     const n = this.openCount.get(maker)!.value;
     if (n <= 1) this.openCount.remove(maker); else this.openCount.put(maker, new escrow.uint64(n - 1));
+    // AB-172: every close path (take, cancel, cancel_to) comes through here once. Any code uploaded to this address
+    // later must keep space 13 equal to the number of open deals, or uploads stay blocked (never below 0: a revert
+    // here would stop a maker from getting their deposit back).
     const t = this.openTotal.get()!.value;
     this.openTotal.put(new escrow.uint64(t > 0 ? t - 1 : 0));
   }

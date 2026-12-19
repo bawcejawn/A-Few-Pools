@@ -8,7 +8,7 @@ import { Escrow } from "../Escrow";
 import { escrow } from "../proto/escrow";
 import {
   CONTRACT_ID, OWNER, MAKER, TAKER, OTHER, KOIN, VUSDT, E8, DAY, T0, SIG_CONTRACT,
-  at, tx, signer, reset, fresh, stdSettings, createArgs, makeDeal, queueCancel, takeArgs, flush, setBal, b58, because,
+  at, tx, signer, reset, fresh, stdSettings, createArgs, makeDeal, queueCancel, queueTake, takeArgs, flush, setBal, b58, because, FEE_TO,
   uploadTx, upgradeArgs, uploadOp, twoUploads, codeSha, NEW_CODE,
 } from "./helpers";
 
@@ -86,7 +86,7 @@ describe("RUN 5 AB-172 + AB-173: the upload waits for every deal to close, and i
     expect(e.announced_at).toBe(T0);
   });
 
-  it("the open total counts every maker and goes down on take and cancel", () => {
+  it("the open total counts every maker and goes down on cancel", () => {
     E = fresh();
     setBal(KOIN, MAKER, 10 * E8);
     makeDeal(E!, createArgs(KOIN, 2, VUSDT, 1));
@@ -97,6 +97,42 @@ describe("RUN 5 AB-172 + AB-173: the upload waits for every deal to close, and i
     E!.cancel(new escrow.deal_id_args(d2.id));
     MockVM.commitTransaction();
     expect(E!.get_open_total().value).toBe(1);
+  });
+});
+
+describe("RUN 5 AB-172 (review): every way a deal closes lowers the open total", () => {
+  it("take, cancel and cancel_to each lower it by one; at 0 the announced upload goes in again", () => {
+    E = fresh();
+    setBal(KOIN, MAKER, 10 * E8);
+    const d1 = makeDeal(E!, createArgs(KOIN, 2, VUSDT, 1));
+    const d2 = makeDeal(E!, createArgs(KOIN, 3, VUSDT, 1));
+    const d3 = makeDeal(E!, createArgs(KOIN, 4, VUSDT, 1));
+    expect(E!.get_open_total().value).toBe(3);
+    announceAndWait(E!);
+    tx(OWNER, SIG_CONTRACT); uploadOp();
+    expect(uploadOk(E!)).toBe(false);
+    // take
+    setBal(VUSDT, TAKER, 10 * E8);
+    const f = E!.get_take_fees(new escrow.take_fees_args(d1.id, TAKER));
+    tx(); signer(TAKER);
+    queueTake(d1, TAKER, f.fee_give, f.fee_get, FEE_TO); flush();
+    E!.take(takeArgs(d1, TAKER, f.fee_give, f.fee_get));
+    MockVM.commitTransaction();
+    expect(E!.get_open_total().value).toBe(2);
+    // cancel_to
+    signer(MAKER);
+    queueCancel(d2, OTHER); flush();
+    E!.cancel_to(new escrow.cancel_to_args(d2.id, OTHER));
+    MockVM.commitTransaction();
+    expect(E!.get_open_total().value).toBe(1);
+    // cancel
+    signer(MAKER);
+    queueCancel(d3, MAKER); flush();
+    E!.cancel(new escrow.deal_id_args(d3.id));
+    MockVM.commitTransaction();
+    expect(E!.get_open_total().value).toBe(0);
+    tx(OWNER, SIG_CONTRACT); uploadOp();
+    expect(uploadOk(E!)).toBe(true);
   });
 });
 

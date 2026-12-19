@@ -76,6 +76,9 @@ function check(): void {
     expect(bal(TOKENS[t], FEE_TO) - startFee[t]).toBe(feesPaid[t] + feeToAsSide[t], "fee wallet got exactly the fees" + where());
   }
   expect(E!.get_info().deal_count).toBe(u64(deals.length), "deal count" + where());
+  let open: u64 = 0;
+  for (let i = 0; i < deals.length; i++) if (deals[i].state == 1) open++;
+  expect(E!.get_open_total().value).toBe(open, "open total (AB-172)" + where());
   for (let i = 0; i < deals.length; i++) {
     const d = E!.get_deal(new escrow.deal_id_args(u64(i + 1)));
     expect(d.state).toBe(deals[i].state, "deal state" + where());

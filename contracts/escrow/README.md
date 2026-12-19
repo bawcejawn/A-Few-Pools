@@ -17,6 +17,8 @@ version adds an owner, a 24-hour upgrade notice, a pause and an in-contract fee 
 | `announce_upgrade(code_sha256, flags)`, `cancel_upgrade` | owner | the contract key may upload exactly that code (sha256 and all three authorize flags) only 24 hours to 8 days later, owner paying and signing, once, and only when no deal is open (`get_open_total` = 0; anyone may return an open deal to its maker during an announcement); the next announcement only 7 days after one ends. The event at the upload has `applied` = true and names the code |
 | `get_*` | anyone | read-only (`get_upgrade` shows an announced upgrade, `get_open_count` a maker's open deals) |
 
+**Known limit (AB-172, for auditors):** an upload waits until every deal is closed. A deal closes only if its give token lets the escrow send it back (take, cancel, cancel_to). If a give token later pauses or blocks the escrow, that deal stays open and this escrow can't be upgraded again. Nobody loses funds through this, and pause still stops new deals, but the escrow would then need replacing (a new address) rather than an upgrade.
+
 Fees round up to whole token units (0.15% of 666 units is 1), so splitting a deal into dust never dodges the fee.
 On tiny amounts that minimum of 1 unit is more than 0.15% (2 units given pays 1): the taker sees both fees and names
 them in `take`, so nothing is charged by surprise. For real amounts (8-decimal tokens) the difference is at most
