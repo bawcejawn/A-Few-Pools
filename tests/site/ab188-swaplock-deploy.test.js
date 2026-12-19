@@ -50,3 +50,11 @@ test('AB-188: confirm compares get_info with the file: template, fee wallet, fee
   assert.match(infoProblems({ ...info, lock_count: '2' }, good).join(), /already has locks/);
   assert.ok(infoProblems(null, good).length > 0);
 });
+
+test('AB-188 review: on mainnet the fee is 0.15% and goes to the fee wallet in js/pools-config.js, nothing else', () => {
+  const other = '1KoxeNMCRjwYTmigXYrmmpXr7Gt3z7L4dL';
+  assert.throws(() => readSettings({ ...good, fee_to: other }, { mainnet: true, contract: LOCK }), /fee wallet in js\/pools-config\.js/);
+  assert.throws(() => readSettings({ ...good, fee_bps: 0, fee_to: '' }, { mainnet: true, contract: LOCK }), /fee_bps 15/);
+  assert.throws(() => readSettings({ ...good, fee_bps: 10 }, { mainnet: true, contract: LOCK }), /fee_bps 15/);
+  assert.strictEqual(readSettings({ ...good, fee_to: other, fee_bps: 0 }, { mainnet: false, contract: LOCK }).fee_to, other, 'a test network may use any wallet');
+});

@@ -19,6 +19,9 @@ import {
 } from '../kt/tools/cross-chain-swap/src/evm.js';
 import { SECOND_RPC, confirmLockOnSecondNode } from '../kt/tools/cross-chain-swap/src/second-node.js';
 import * as koinos from '../kt/tools/cross-chain-swap/src/koinos.js';
+import { Contract } from '../kt/koilib-global.js';
+import { readContractState } from '../kt/tools/wallet-scanner/src/scanner.js';
+import { SWAPLOCK_ABI } from './swaplock-abi.js';
 import { claimSwap, payOutSwap } from '../kt/tools/cross-chain-swap/src/claim.js';
 import {
   backupFileName, checkAddressFor, checkMakerLock, checkOffer, checkTokenFor, decodeBackup, decodeOffer, encodeBackup, encodeOffer, hashOf, knownToken,
@@ -392,9 +395,33 @@ async function lockOn(chain, contract, { sender, receiver, token, amount, hashlo
 // The claim step is one function in tools/cross-chain-swap/src/claim.js (easy for another app to wrap).
 // secretPublic: the secret is already on a chain (the taker's claim, or the maker's retry). offer: the terms from
 // the maker's swap backup (a first claim must pay exactly these).
-// AB-189: lock contracts that keep the A Few Pools fee inside claim themselves; the page adds no fee claim to theirs
-export const FEE_IN_CONTRACT = Object.freeze(['afp-htlc/1']);
-export const pageFeeFor = (template) => !FEE_IN_CONTRACT.includes(String(template || ''));
+// AB-189: A Few Pools' own Koinos lock (contracts/swaplock, afp-htlc/1) takes the fee inside claim itself, so the
+// page must not add its own fee claim on top (the receiver would pay twice). The lock is known by its code
+// fingerprint (never by what it says about itself), and the page skips its fee only when that lock really pays the
+// fee to our fee wallet. Anything it can't read on a mainnet stops the claim (try again) rather than guess.
+export const AFP_HTLC_CODE = Object.freeze({
+  '5da982e105ecb79e4e36c27ce55a2bcab8e9de171e76bcdb77415095e8b212e3': 'afp-htlc/1',
+});
+// 'contract': the lock takes our fee itself, the page adds none. 'page': the page adds its fee (koinos-tools-htlc/3,
+// or a copy of afp-htlc/1 that pays its fee elsewhere). deps: readState(rpc, address) -> contract metadata,
+// readInfo(address) -> get_info result, wallet -> our Koinos fee wallet.
+export async function claimFeeMode({ rpc, contract, wallet, readState, readInfo }) {
+  const NOT_READ = 'Could not read the lock contract from the node, so the fee is not known. Nothing was sent. Try again in a minute.';
+  let state;
+  try { state = await readState(rpc, contract); } catch { throw new Error(NOT_READ); }
+  if (!state || !state.exists) throw new Error('There is no lock contract at this address. Nothing was sent.');
+  const template = AFP_HTLC_CODE[String(state.codeSha256 || '').toLowerCase().replace(/^0x/, '')];
+  if (!template) return 'page';
+  if (!state.flags || !state.flags.upload || !state.flags.call || !state.flags.transaction) {
+    throw new Error('This lock contract was not deployed the safe way: its key could still act for it. Nothing was sent.');
+  }
+  let info;
+  try { info = await readInfo(contract); } catch { throw new Error(NOT_READ); }
+  if (!info || info.template !== template) throw new Error(NOT_READ);
+  const st = info.settings || {};
+  const bps = Number(st.fee_bps || 0);
+  return st.fee_to === wallet && bps > 0 ? 'contract' : 'page';
+}
 
 // AB-148: a first claim reads the lock again on the chain's second node (required on a mainnet).
 async function claim(chain, contract, id, secret, secretPublic, onStep, offer) {
@@ -403,9 +430,10 @@ async function claim(chain, contract, id, secret, secretPublic, onStep, offer) {
   if (chain.kind === 'koinos') {
     const payer = koinosWallet();
     // A Few Pools fee (mainnet): 0.15% of the KOIN claimed (at most $15), from the receiver, in the claim transaction
-    // itself. AB-189: not when the lock contract keeps the fee itself (the sealed afp-htlc/1 lock): never twice.
-    const own = isMainnet(chain) ? await koinos.readKoinosHtlc({ nodeUrl: chain.rpc, provider: kProvider(chain.rpc), address: contract, requireListed: false }).catch(() => null) : null;
-    const fee = isMainnet(chain) && pageFeeFor(own && own.template) ? claimFees(await readKoinosLock({ provider: kProvider(chain.rpc), address: contract, id }), payer, feeWallet(), chain.network, await readFeePrices(kProvider(chain.rpc))) : [];
+    // itself. AB-189: not when the lock contract takes our fee itself (afp-htlc/1): never twice.
+    const mode = isMainnet(chain) ? await claimFeeMode({ rpc: chain.rpc, contract, wallet: feeWallet(), readState: readContractState,
+      readInfo: async (address) => (await new Contract({ id: address, abi: SWAPLOCK_ABI, provider: kProvider(chain.rpc) }).functions.get_info({})).result }) : 'none';
+    const fee = mode === 'page' ? claimFees(await readKoinosLock({ provider: kProvider(chain.rpc), address: contract, id }), payer, feeWallet(), chain.network, await readFeePrices(kProvider(chain.rpc))) : [];
     return claimSwap({ chain, contract, id, secret, secretPublic, offer, onStep, provider: kProvider(chain.rpc), nodeUrl: chain.rpc, signer: window.kondor.getSigner(payer), koinos, extraOperations: await feeOperation(fee),
       ...(second ? { secondNodeUrl: second, secondProvider: kProvider(second) } : {}),
     });

@@ -60,6 +60,15 @@ async function getMeta(provider, id) {
 }
 const hashHex = h => (!h ? '' : /^0x/i.test(String(h)) ? String(h).slice(2) : Buffer.from(String(h), 'base64').toString('hex')).toLowerCase().replace(/^1220/, '');
 
+// the fee wallet the site uses (js/pools-config.js feeTo), read without running anything else
+function configFeeTo(file = path.join(__dirname, '..', '..', 'js', 'pools-config.js')) {
+  const box = { window: {} };
+  require('vm').runInNewContext(fs.readFileSync(file, 'utf8'), box, { timeout: 1000 });
+  const to = box.window.POOLS_CONFIG && box.window.POOLS_CONFIG.feeTo;
+  if (!isAddr(String(to || ''))) throw new Error('js/pools-config.js has no Koinos fee wallet (feeTo). Nothing was prepared.');
+  return to;
+}
+
 /** The settings file, checked the way initialize checks them (and the mainnet KOIN-only rule). Throws with plain words. */
 function readSettings(s, { mainnet = false, contract = '' } = {}) {
   const no = m => { throw new Error(m + ' Nothing was prepared.'); };
@@ -72,6 +81,9 @@ function readSettings(s, { mainnet = false, contract = '' } = {}) {
   const tokens = Array.isArray(s.tokens) ? s.tokens.map(String) : [];
   if (!tokens.length || tokens.length > 10 || tokens.some(t => !isAddr(t) || t === contract) || new Set(tokens).size !== tokens.length) no('tokens must list 1 to 10 different token contracts.');
   if (mainnet && !(tokens.length === 1 && tokens[0] === MAINNET_KOIN)) no(`On mainnet only KOIN (${MAINNET_KOIN}) can be listed for now (audit AB-187).`);
+  // the lock is sealed: on mainnet a typo or a swapped settings file must not send the fee to the wrong wallet forever
+  if (mainnet && fee_bps !== 15) no('On mainnet the fee must be fee_bps 15 (0.15%), the A Few Pools fee.');
+  if (mainnet && fee_to !== configFeeTo()) no(`On mainnet fee_to must be the A Few Pools fee wallet in js/pools-config.js (${configFeeTo()}).`);
   const caps = (Array.isArray(s.caps) ? s.caps : []).map(c => ({ token: String(c && c.token || ''), cap: String(c && c.cap || '') }));
   if (caps.length > 10) no('At most 10 fee caps.');
   for (const c of caps) if (!isAddr(c.token) || !/^[1-9][0-9]*$/.test(c.cap)) no('Each fee cap needs a token and a whole number above 0.');
