@@ -73,14 +73,15 @@ async function checkNotContract(chain, to, wait = ms => new Promise(r => setTime
 }
 
 // every token to look at: the known ones, RLE, the loop start tokens, every token the loops have traded (data/code-pins.json,
-// AB-056/107), every fee token the bot has booked (data/agg-fees.json: waiting, parked and kept) or claimed
+// AB-056/107), every fee token the bot has booked (data/agg-fees.json: waiting, parked, kept and evicted) or claimed
 // (data/claimed.json), and extras
 function rescueTokens(dataDir, extra = []) {
   const out = KNOWN.map(t => t.id);
   let agg = {};
   try { if (dataDir) agg = JSON.parse(fs.readFileSync(path.join(dataDir, 'agg-fees.json'), 'utf8')); } catch (e) {}
   // fees the bot is still holding (dust it stopped tracking is left out: add it with --token if you want it)
-  for (const part of ['owed', 'parked', 'kept']) for (const k of Object.keys((agg && agg[part]) || {})) if (isAddr(k)) out.push(k);
+  // AB-056: also the evicted piles (fees pushed out of the owed list when it was full; the bot still holds them)
+  for (const part of ['owed', 'parked', 'kept', 'evicted']) for (const k of Object.keys((agg && agg[part]) || {})) if (isAddr(k)) out.push(k);
   let claimed = {};
   try { if (dataDir) claimed = JSON.parse(fs.readFileSync(path.join(dataDir, 'claimed.json'), 'utf8')); } catch (e) {}
   for (const k of Object.keys((claimed && typeof claimed === 'object' && claimed) || {})) if (isAddr(k)) out.push(k);
