@@ -112,6 +112,45 @@
     return out;
   }
 
-  const api = { TEMPLATE, OWNER_VERIFIED, SETTINGS, READ_ABI, codeHex, templateCode, verified, requiredLock, lockText, checkToken, checkPair, readLaunchInfo };
+  // Audit AB-117 (2026-12-18): the lock rule lives only on the site (the pool contract has none), so a launch pool is
+  // shown as properly launched, and opened to everyone's deposits and swaps, only when the ISSUED locks meet it. A
+  // launcher who seeds the pool straight from a wallet, with no lock, gets a pool that stays guarded ("Not locked").
+  // worth: KOIN worth of the pool's base side now; total: the pool's total shares; locks: the Share lock's lock records
+  // for THIS pair (get_locks, never get_pair_total: AB-105/AB-126). The rule: 10,000 KOIN worth or more needs no lock;
+  // otherwise some lock step must be met by locks at least that long: e.g. 2,500 KOIN worth locked for 365 days or more.
+  // A lock's length is fixed when it is made (unlock - start; lifetime = for good). Only locks still in force count:
+  // a withdrawn or ended lock no longer protects buyers. A lock's shares are real (the pool moved them to the lock).
+  // Known limit (same as the Launch page flow): the rule looks at the KOIN worth locked, not the share of the pool,
+  // so liquidity added later without a lock is not counted against it.
+  // -> { covered, step (the lock step met, or null), lockedWorth (KOIN worth of all counted locks), reason }
+  const LOCK_SLACK_DAYS = 1;
+  // the pool keeps 1,000 shares of the first deposit for good (Pool.ts MINIMUM_SHARES), so the Launch page locks a
+  // hair less than the whole deposit; and a step amount moves with the price: 1% of slack on the step amount
+  const STEP_SLACK = 0.01;
+  function lockCoverage({ worth, total, locks, now } = {}, s = SETTINGS) {
+    const w = Number(worth), t = BigInt(total || 0);
+    if (!(w >= 0) || t <= 0n) return { covered: false, step: null, lockedWorth: 0, reason: 'The pool is empty or could not be read.' };
+    if (w >= s.noLockKoin) return { covered: true, step: null, lockedWorth: 0, reason: 'Worth 10,000 KOIN or more: no lock needed.' };
+    // the Launch page sets unlock = (its clock) + days, while the contract stamps start with the block time a little
+    // later, so a proper lock is a few seconds to minutes short of `days`: one day of slack (LOCK_SLACK_DAYS)
+    const DAYMS = 86400000;
+    const len = l => (l.lifetime ? Infinity : (Number(l.unlock_ms || 0) - Number(l.start_ms || 0)) / DAYMS + LOCK_SLACK_DAYS);
+    const worthOf = l => { const sh = BigInt(l.shares || 0); return sh > 0n && sh <= t ? w * (Number(sh) / Number(t)) : 0; };
+    // only locks still holding their shares: not withdrawn, and lifetime or not yet past their unlock date (a lock that
+    // ended no longer stops the launcher pulling the liquidity, so the pool shows "Not locked" again)
+    const at = Number(now || Date.now());
+    const list = (locks || []).filter(l => l && !l.withdrawn && Number(l.start_ms || 0) <= at && (l.lifetime || Number(l.unlock_ms || 0) > at));
+    const sum = arr => Math.min(w, arr.reduce((a, l) => a + worthOf(l), 0)); // never more than the whole pool
+    const lockedWorth = sum(list);
+    for (const st of s.lockSteps) {
+      if (!(st.days > 0)) continue;
+      const have = sum(list.filter(l => len(l) >= st.days));
+      if (have >= st.from * (1 - STEP_SLACK)) return { covered: true, step: st, lockedWorth, reason: `${Math.floor(have).toLocaleString('en-US')} KOIN worth locked for ${lockText(st.days).toLowerCase()}.` };
+    }
+    return { covered: false, step: null, lockedWorth, reason: list.length ? 'Its locks are smaller or shorter than the launch rule needs.' : 'Its liquidity was added without the required lock.' };
+  }
+  // the lock records of one pair (either token order) out of a get_locks list
+  const pairLocks = (locks, a, b) => (locks || []).filter(l => l && ((l.token_a === a && l.token_b === b) || (l.token_a === b && l.token_b === a)));
+  const api = { TEMPLATE, OWNER_VERIFIED, SETTINGS, READ_ABI, codeHex, templateCode, verified, requiredLock, lockText, checkToken, checkPair, readLaunchInfo, lockCoverage, pairLocks };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.AFPLaunch = api;
 })(typeof window !== 'undefined' ? window : globalThis);
