@@ -56,7 +56,7 @@ test('AB-066: the gate is main\'s copy, run from a clean, up-to-date main, and n
   assert.match(code, /'\+refs\/heads\/main:refs\/pr-check\/main'/, 'private refs, not FETCH_HEAD');
   assert.doesNotMatch(code, /FETCH_HEAD|'worktree'/);
   // AB-097: main judges the test setup and the install source BEFORE anything is downloaded, then no install scripts
-  assert.match(code, /const npmTest = \(dir\) => \(\) => \{\n\s+const setup = testSetupProblems\(pr, judge, dir\);\n.*\n\s+const stop = installProblem\(dir\); if \(stop\) return stop;\n\s+const i = run\('npm', \['ci', '--ignore-scripts', '--no-audit'\]/, 'no install scripts');
+  assert.match(code, /const npmTest = \(dir\) => \(\) => \{\n\s+const pre = preRun\(\); if \(pre\) return pre;\n\s+const setup = testSetupProblems\(pr, judge, dir\);\n.*\n\s+const stop = installProblem\(dir\); if \(stop\) return stop;\n\s+const i = run\('npm', \['ci', '--ignore-scripts', '--no-audit'\]/, 'no install scripts');
   assert.match(code, /const npmArgs = cmd === 'npm' \? \[\.\.\.args, `--registry=\$\{REGISTRY\}`\] : args;/, 'every npm call names the public registry');
   assert.match(code, /env: \{ \.\.\.cleanEnv\(\),/, 'commands never get the runner\'s tokens');
   assert.doesNotMatch(code, /join\(pr, 'scripts', '(check-contract-builds|kt-sync|pr-check)/, 'never the pull request\'s checker');
@@ -137,9 +137,9 @@ test('AB-096: the gate tests the pull request merged into main, and stops when i
   assert.match(code, /const v = verdict\(results, sha, chain, want, allow\);/);
 });
 
-test('AB-097: --allow takes only the five by-hand approvals, and nothing else softens a step', () => {
+test('AB-097/AB-119: --allow takes only the six by-hand approvals, and nothing else softens a step', () => {
   const code = GATE.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
-  assert.match(code, /const kinds = \['gate-scripts', 'guard-tests', 'site-tests', 'test-setup', 'vendor'\];/);
+  assert.match(code, /const kinds = \['deps', 'gate-scripts', 'guard-tests', 'site-tests', 'test-setup', 'vendor'\];/);
   assert.match(code, /if \(allow\.some\(\(k\) => !kinds\.includes\(k\)\)\)/);
 });
 
@@ -177,11 +177,12 @@ test('AB-097: main\'s guard tests and test settings must reach the pull request 
   const pr = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-guard-'));
   try {
     fs.cpSync(path.join(ROOT, 'tests', 'site'), path.join(pr, 'tests', 'site'), { recursive: true });
+    fs.cpSync(path.join(ROOT, 'tests', 'eth'), path.join(pr, 'tests', 'eth'), { recursive: true, filter: (f) => !f.includes('node_modules') });
     fs.mkdirSync(path.join(pr, 'contracts'));
     fs.writeFileSync(path.join(pr, 'tests', 'site', 'no-host-ci.test.js'), "require('node:test')('ok', () => {});\n");
     const site = g.steps(pr, ROOT).find(([n]) => n === 'Site tests (tests/site)')[1]();
     assert.strictEqual(site.ok, false);
-    assert.match(site.note, /changes main's guard tests: tests\/site\/no-host-ci\.test\.js/);
+    assert.match(site.note, /changes main's guard tests: tests\/site\/no-host-ci\.test\.js\./, 'only the changed guard test is named');
     assert.match(site.note, /--allow guard-tests/);
   } finally { fs.rmSync(pr, { recursive: true, force: true }); }
 });
@@ -237,5 +238,6 @@ test('AB-097: old-format lockfiles and proxy passwords', async () => {
   } finally { fs.rmSync(t, { recursive: true, force: true }); }
   assert.strictEqual(g.cleanEnv({ HTTPS_PROXY: 'http://user:pw@proxy:8080' }).HTTPS_PROXY, 'http://proxy:8080');
   assert.deepStrictEqual(g.cleanEnv({ GIT_ASKPASS: 'x', SLACK_WEBHOOK_URL: 'x', SENTRY_DSN: 'x' }), {});
-  assert.strictEqual(g.cleanEnv({ DATABASE_URL: 'postgres://u:p@db/x' }).DATABASE_URL, 'postgres://db/x', 'no user:password in any URL');
+  assert.strictEqual(g.cleanEnv({ npm_config_proxy: 'http://u:p@proxy:3128' }).npm_config_proxy, 'http://proxy:3128', 'no user:password in any URL');
+  assert.deepStrictEqual(g.cleanEnv({ DATABASE_URL: 'postgres://u:p@db/x' }), {}, 'AB-139: names off the allowlist never pass');
 });

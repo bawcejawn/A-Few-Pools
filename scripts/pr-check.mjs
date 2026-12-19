@@ -1,25 +1,26 @@
 // The merge gate (audit AB-066, AB-083, AB-060). GitHub Actions are OFF for this repo (Carl's choice after the 12-10
-// suspension), so nothing runs on the code host. Instead, before Carl merges a pull request, this script runs on his PC
-// (and Claude runs it in the cloud and pastes the result into the PR):
+// suspension), so nothing runs on the code host. Instead, before Carl merges a pull request, Claude runs this script
+// in the cloud (a throwaway machine with no keys) and pastes the result into the PR. It never runs on Carl's PC
+// (AB-118, 2026-12-18: the pull request's tests run its code, and his PC holds bot.key and pause.key):
 //
 //   cd <a checkout of main>            this copy of the script, and the checkers it calls, come from MAIN
 //   git pull
-//   node scripts/pr-check.mjs --pr 291            check pull request 291 (its head is fetched from GitHub)
-//   node scripts/pr-check.mjs --pr 291 --chain    also the local Koinos chain tests (needs Docker; Linux)
+//   AFP_GATE_THROWAWAY=1 node scripts/pr-check.mjs --pr 291           check pull request 291 (head fetched from GitHub)
+//   AFP_GATE_THROWAWAY=1 node scripts/pr-check.mjs --pr 291 --chain   also the local Koinos chain tests (Docker; Linux)
 //
 // It puts the pull request's head in a temporary folder and runs there, first the gates that run none of the pull
 // request's code: vendored library hashes, the contract fingerprints (main's check-contract-builds.mjs: any wasm or ABI
 // difference fails), the kt/ check (main's kt-sync.mjs) and a dependency audit of every lockfile; then the pull
 // request's tests: site, bot, every contract's own spec suite, the Ethereum golden tests (and with --chain the local
 // chain). The pull request's own copies of the checkers never judge the pull request. Its TESTS do run its code with
-// the permissions of whoever runs it, as CI did on GitHub's machines. So the DEFAULT is Claude running it in the cloud
-// (a throwaway machine) and pasting the result into the pull request; on Carl's PC only after reading the pull request.
+// the permissions of whoever runs it, as CI did on GitHub's machines. So it runs ONLY in the cloud (throwawayProblem
+// refuses Windows, a missing AFP_GATE_THROWAWAY=1, and any machine with key or bot settings files near it).
 // main's kt-sync.mjs (its file list and marked changes) judges kt/: a pull request that must change that list fails
 // here until the list change is merged first, on its own.
 // Audit AB-097/AB-096 (2026-12-16): everything that judges the pull request comes from main: vendor/SHA256SUMS, each
 // test folder's "scripts" and test settings (TEST_SETUP), main's site tests and guard tests (GUARD_TESTS). A pull
 // request that changes one of them fails until Carl has read that change and the gate is re-run with
-// --allow <vendor|test-setup|site-tests|guard-tests|gate-scripts> (named in the verdict). Only Carl decides an --allow, for one
+// --allow <deps|vendor|test-setup|site-tests|guard-tests|gate-scripts> (named in the verdict). Only Carl decides an --allow, for one
 // pull request, in his own words; an agent never adds one by itself. No .npmrc or npm-shrinkwrap.json, packages only
 // from registry.npmjs.org, and commands get the runner's environment without its tokens and keys (cleanEnv). The pull
 // request's tests still run its code with the runner's file access: run the gate on a throwaway machine (the cloud).
@@ -29,7 +30,7 @@
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -71,16 +72,25 @@ const NPM = npmCli();
 // anyway, see npmrcFiles), and the pull request's code never sees the runner's tokens or keys (cleanEnv).
 export const REGISTRY = 'https://registry.npmjs.org/';
 const SECRET_ENV = /TOKEN|SECRET|PASSW|PASSPHRASE|PRIVATE|CREDENTIAL|AUTH|API_?KEY|ACCESS_?KEY|_KEY$|^KEY|COOKIE|SESSION|BEARER|WIF|SEED|MNEMONIC|ASKPASS|WEBHOOK|DSN|^(GH|GITHUB|GITLAB|AWS|AZURE|GOOGLE|GCP|CLOUDSDK|CLOUDFLARE|CF|WRANGLER|SSH|GPG|NODE_OPTIONS)(_|$)/i;
+// Audit AB-139 (2026-12-18): an ALLOWLIST of the variables a command needs (paths, temp folders, the system, the
+// proxy and its CA file, npm's own settings, this repo's AFP_* test switches); every other name is dropped, so a secret
+// under a name the denylist misses (BOT_PRIVKEY, SMTP_PASS, ...) never reaches pull-request code.
+const ENV_ALLOW = new Set(['PATH', 'PATHEXT', 'HOME', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'TEMP', 'TMP', 'TMPDIR',
+  'SYSTEMROOT', 'SYSTEMDRIVE', 'WINDIR', 'COMSPEC', 'PROGRAMFILES', 'PROGRAMFILES(X86)', 'PROGRAMDATA', 'APPDATA', 'LOCALAPPDATA',
+  'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'OS', 'LANG', 'LANGUAGE', 'TERM', 'TZ', 'NO_COLOR', 'SHELL', 'USER', 'LOGNAME',
+  'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'CURL_CA_BUNDLE', 'GIT_SSL_CAINFO',
+  'DOCKER_HOST', 'DOCKER_CONFIG', 'DOCKER_CERT_PATH', 'DOCKER_TLS_VERIFY', 'XDG_RUNTIME_DIR']);
+const envAllowed = (k) => ENV_ALLOW.has(k.toUpperCase()) || /^LC_[A-Z]+$/.test(k) || /^npm_config_[a-z_]+$/i.test(k) || /^AFP_[A-Z0-9_]+$/.test(k);
 /**
- * The environment every command here gets: the runner's, minus anything that looks like a token, key or login, and
- * proxy addresses without a user:password part. This removes the obvious secrets only: files in the runner's home
- * folder stay readable to the pull request's tests, so the real protection is running the gate on a throwaway
- * machine (the cloud), never on a PC that holds keys (Step 0, 2026-12-16).
+ * The environment every command here gets: only the allowlisted variables of the runner's (AB-139), still minus
+ * anything that looks like a token, key or login, and proxy addresses without a user:password part. Files in the
+ * runner's home folder stay readable to the pull request's tests, so the gate also refuses to run anywhere but a
+ * throwaway machine (throwawayProblem, AB-118).
  */
 export function cleanEnv(src = process.env) {
   const env = {};
   for (const [k, v] of Object.entries(src)) {
-    if (SECRET_ENV.test(k)) continue;
+    if (!envAllowed(k) || SECRET_ENV.test(k)) continue;
     env[k] = String(v).replace(/([a-z][\w+.-]*:\/\/)[^@/\s]*@/gi, '$1'); // no user:password in any URL
   }
   return env;
@@ -134,6 +144,23 @@ export function vendorProblems(root, main = root) {
 
 /** .npmrc files anywhere in the tree (npm reads a project's own .npmrc: registry, scripts, shell). */
 export const npmrcFiles = (root) => walk(root).filter((f) => /(^|\/)\.npmrc$/i.test(f)); // Windows: .NPMRC counts too
+/**
+ * Audit AB-120 (2026-12-18): .gitattributes lines that could make GitHub's zip (what update-bot.bat installs) differ
+ * from the tree the gate tested: only line-ending and diff attributes are allowed (no export-subst, export-ignore,
+ * filter, ident, working-tree-encoding).
+ */
+const ATTR_OK = /^(-?text|!text|text=auto|eol=(lf|crlf)|binary|-?diff|linguist-[\w-]+(=[\w-]+)?)$/;
+export function attributeProblems(root) {
+  const bad = [];
+  for (const f of walk(root).filter((x) => /(^|\/)\.gitattributes$/i.test(x))) {
+    for (const line of readFileSync(join(root, f), 'utf8').split(/\r?\n/)) {
+      const t = line.trim(); if (!t || t.startsWith('#')) continue;
+      if (/^\[attr\]/.test(t)) { bad.push(`${f}: macro definitions are not allowed (${t.slice(0, 60)})`); continue; }
+      for (const a of t.split(/\s+/).slice(1)) if (!ATTR_OK.test(a)) bad.push(`${f}: attribute ${a.slice(0, 40)} is not allowed`);
+    }
+  }
+  return bad;
+}
 /** Committed node_modules folders (npm would use them as they are). */
 export const committedModules = (root) => walk(root, '', true).filter((f) => /(^|\/)node_modules(\/|$)/i.test(f));
 
@@ -151,13 +178,65 @@ export function lockfileHosts(root, dir) {
       return;
     }
     if (typeof p.resolved === 'string' && !p.resolved.startsWith(REGISTRY)) bad.push(`${dir}: ${name || '(root)'} comes from ${p.resolved.slice(0, 60)}`);
-    if (/^(git|file:|https?:|link:|github:)/i.test(String(p.version || ''))) bad.push(`${dir}: ${name} has version ${String(p.version).slice(0, 60)}`);
+    if (/^(git|file:|https?:|link:|github:|npm:)/i.test(String(p.version || ''))) bad.push(`${dir}: ${name} has version ${String(p.version).slice(0, 60)}`);
     if (name && !p.inBundle && !p.integrity) bad.push(`${dir}: ${name} has no integrity hash`);
+    // Audit AB-119: the download must be the package the entry names (no other registry package under a trusted name)
+    // (an npm: alias names the real package in "name"; aliases are compared with main's by depChanges)
+    const pkg = (typeof p.name === 'string' && name && name !== '' ? p.name : '') || lockKeyName(name);
+    if (pkg && typeof p.resolved === 'string' && p.resolved.startsWith(REGISTRY) && p.resolved !== registryUrl(pkg, p.version)) bad.push(`${dir}: ${name} downloads ${p.resolved.slice(REGISTRY.length, REGISTRY.length + 80)}, not ${pkg}@${p.version}`);
     for (const [n, q] of Object.entries(p.dependencies || {})) if (q && typeof q === 'object') look(n, q); // old nested format
   };
   for (const [name, p] of Object.entries(lock.packages || {})) look(name, p);
   for (const [name, p] of Object.entries(lock.dependencies || {})) look(name, p);
   return bad;
+}
+
+/** The package a lockfile key installs: node_modules/a/node_modules/@s/b -> @s/b; a bare old-format key is the name. */
+export const lockKeyName = (key) => { const k = String(key || ''); const i = k.lastIndexOf('node_modules/'); return i < 0 ? (k && !k.includes('/') || /^@[^/]+\/[^/]+$/.test(k) ? k : '') : k.slice(i + 13); };
+/** Where the public registry serves <name>@<version>. */
+export const registryUrl = (name, version) => `${REGISTRY}${name}/-/${name.split('/').pop()}-${version}.tgz`;
+const DEP_FIELDS = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies', 'overrides'];
+
+/**
+ * Audit AB-119 (2026-12-18): every dependency of a folder compared with main's: the package.json dependency fields and
+ * every lockfile entry (version, download, hash). A pull request that changes any of them fails until Carl has read
+ * the list and re-runs the gate with --allow deps; the verdict lists each change by name and version.
+ */
+export function depChanges(pr, main, dir) {
+  const read = (root, f) => { try { return JSON.parse(readFileSync(join(root, dir, f), 'utf8')); } catch { return null; } };
+  const out = [];
+  const [pa, ma] = [read(pr, 'package.json'), read(main, 'package.json')];
+  for (const f of [...DEP_FIELDS, 'bundleDependencies', 'bundledDependencies']) {
+    const [x, y] = [(pa || {})[f] ?? null, (ma || {})[f] ?? null];
+    if (JSON.stringify(x) === JSON.stringify(y)) continue;
+    if (x && y && typeof x === 'object' && typeof y === 'object' && !Array.isArray(x)) {
+      for (const k of [...new Set([...Object.keys(x), ...Object.keys(y)])]) if (JSON.stringify(x[k]) !== JSON.stringify(y[k])) out.push(`${dir}/package.json ${f}.${k}: ${JSON.stringify(y[k] ?? null)} -> ${JSON.stringify(x[k] ?? null)}`);
+    } else out.push(`${dir}/package.json ${f}: ${JSON.stringify(y).slice(0, 80)} -> ${JSON.stringify(x).slice(0, 80)}`);
+  }
+  const entries = (lock) => {
+    const m = new Map();
+    for (const [k, p] of Object.entries((lock && lock.packages) || {})) {
+      if (!p || typeof p !== 'object') continue;
+      m.set(k, k === '' ? JSON.stringify(DEP_FIELDS.map((f) => p[f] ?? null)) : `${p.version || ''} ${p.resolved || ''} ${p.integrity || ''} ${p.link ? 'link' : ''} ${p.name || ''}`);
+    }
+    return m;
+  };
+  const [pl, ml] = [read(pr, 'package-lock.json'), read(main, 'package-lock.json')];
+  if (!pl && !ml) return out;
+  const [p, m] = [entries(pl), entries(ml)];
+  // what Carl reads: the installed name, the real package when it is an alias, the version and the download
+  const label = (k, v) => {
+    if (k === '') return '(root dependencies)';
+    const [ver, url, , , real] = String(v).split(' ');
+    const name = lockKeyName(k) || k;
+    return `${name}${real && real !== name ? ` (really ${real})` : ''}@${ver}${url && url !== registryUrl(real || name, ver) ? ` from ${url}` : ''}`;
+  };
+  for (const [k, v] of p) {
+    if (!m.has(k)) out.push(`${dir}: + ${label(k, v)}`);
+    else if (m.get(k) !== v) out.push(`${dir}: ${label(k, m.get(k))} -> ${k === '' ? 'changed' : label(k, v)}${k !== '' && label(k, v) === label(k, m.get(k)) ? ' (download or hash changed)' : ''}`);
+  }
+  for (const [k, v] of m) if (!p.has(k)) out.push(`${dir}: - ${label(k, v)}`);
+  return out;
 }
 
 // What judges a test folder: its test command and test settings come from MAIN (a pull request that changes them
@@ -172,9 +251,16 @@ export function testSetupProblems(pr, main, dir) {
   return bad;
 }
 // Main's guard tests (the rules about the gate, the agent kit and the pins) must reach the pull request unchanged.
-export const GATE_INPUTS = 'Gate inputs are main\'s (test setup, guard tests, vendor, install sources)';
+export const GATE_INPUTS = 'Gate inputs are main\'s (test setup, guard tests, vendor, install sources, dependencies)';
 export const GUARD_TESTS = ['no-host-ci', 'ci-contract-builds', 'ab061-guardrails', 'agent-rules', 'lesson-sig', 'ai-kit']
   .map((t) => `tests/site/${t}.test.js`);
+// Audit AB-137 (2026-12-18): every security regression test is a guard test too, found by name in MAIN (a pull request
+// can't edit a protection and empty the test that guards it in the same change): the audit tests (ab<nnn>-*), the CSP,
+// kt-sync and p2p-swaps pins, and the Ethereum checks (tests/eth/*.cjs). Changing one needs --allow guard-tests.
+// (also the adopted red-team tests rt-* / site.rt-* / deploy.rt-* / site.area-*, the pin and safety tests named below,
+// every file under tests/eth except its package files, and the fixtures the guard tests read)
+export const GUARD_RE = /^tests\/site\/((site\.|deploy\.)?(ab\d+[a-z]?-|rt-|area-)[\w.-]+|csp[\w.-]*|kt-sync[\w.-]*|p2p-swaps[\w.-]*|no-burned-key|token-safety|token-block|token-known-code|signed-check|xchain-pin|first-deposit|launch-rules|escrow-v1-retired|escrow-evm|site-escape|terms-gate)\.test\.m?js$|^tests\/site\/fixtures\/.+$|^tests\/eth\/(?!package(-lock)?\.json$)[^/]+$/;
+export const guardTests = (root) => [...new Set([...GUARD_TESTS, ...[...walk(root, 'tests/site'), ...walk(root, 'tests/eth')].filter((f) => GUARD_RE.test(f))])].sort();
 /** Test files main has that the pull request dropped (a suite can't be emptied by deleting its files). */
 export function droppedTests(pr, main, dir, re) {
   if (!existsSync(join(main, dir))) return [];
@@ -192,11 +278,27 @@ export const gateScripts = (root) => [...GATE_SCRIPTS, ...walk(root, '.claude/ho
 export function snapshot(main, dirs) {
   const to = mkdtempSync(join(tmpdir(), 'afp-judge-'));
   process.once('exit', () => rmSync(to, { recursive: true, force: true }));
-  const files = new Set(['vendor/SHA256SUMS', ...GUARD_TESTS, ...gateScripts(main)]);
-  for (const d of dirs) for (const f of ['package.json', ...TEST_SETUP]) files.add(`${d}/${f}`);
+  const files = new Set(['vendor/SHA256SUMS', ...guardTests(main), ...gateScripts(main)]);
+  for (const d of dirs) for (const f of ['package.json', 'package-lock.json', ...TEST_SETUP]) files.add(`${d}/${f}`);
   for (const d of [...TEST_DIRS.map(([x]) => x), ...dirs.map((c) => `${c}/assembly/__tests__`)]) for (const f of walk(main, d)) files.add(f);
-  for (const f of files) if (existsSync(join(main, f))) { mkdirSync(dirname(join(to, f)), { recursive: true }); copyFileSync(join(main, f), join(to, f)); }
+  const hashes = new Map();
+  for (const f of files) if (existsSync(join(main, f))) { mkdirSync(dirname(join(to, f)), { recursive: true }); copyFileSync(join(main, f), join(to, f)); hashes.set(f, fileSha(join(main, f))); }
+  // AB-118 (review): the list and hashes are kept in this process, out of reach of the pull request's tests, so a
+  // judge file they delete or change (and put back) is still caught
+  SNAPSHOTS.set(to, { hashes, guards: guardTests(main) });
   return to;
+}
+const SNAPSHOTS = new Map();
+const fileSha = (f) => (existsSync(f) ? createHash('sha256').update(readFileSync(f)).digest('hex') : null);
+/** Files of a judging snapshot that are missing or no longer what main had when it was taken. */
+export function judgeTampered(judge) {
+  const m = SNAPSHOTS.get(judge); if (!m) return ['(no record of this snapshot)'];
+  return [...m.hashes].filter(([f, h]) => fileSha(join(judge, f)) !== h).map(([f]) => f);
+}
+/** Main's guard tests (as recorded when the snapshot was taken) that the pull request's tree no longer matches. */
+export function guardsChanged(pr, judge) {
+  const m = SNAPSHOTS.get(judge); if (!m) return ['(no record of this snapshot)'];
+  return m.guards.filter((f) => m.hashes.has(f) && fileSha(join(pr, f)) !== m.hashes.get(f));
 }
 const refused = (what, list, key) => ({ ok: false, note: `${what}: ${list.join(', ')}. Carl approves such a change by hand (--allow ${key}) after reading it.` });
 
@@ -216,7 +318,17 @@ export function steps(pr, main, { chain = false, ktDir = null, allow = [] } = {}
     const hosts = existsSync(join(pr, dir, 'package-lock.json')) ? lockfileHosts(pr, dir) : [];
     return hosts.length ? refused('the lockfile downloads from outside the npm registry', hosts, 'nothing: fix the lockfile') : null;
   };
+  // AB-118/AB-137 (review): before EVERY step that runs pull-request code, main's guard tests must still be in the pull
+  // request unchanged and the judging snapshot untouched (an earlier step's tests could have rewritten either)
+  const preRun = () => {
+    const t = judgeTampered(judge);
+    if (t.length) return { ok: false, note: `the judging snapshot changed while the pull request's tests ran: ${t.slice(0, 5).join(', ')}` };
+    const g = guardsChanged(pr, judge);
+    if (g.length && !allowed('guard-tests')) return refused('main\'s guard tests differ in the pull request', g, 'guard-tests');
+    return null;
+  };
   const npmTest = (dir) => () => {
+    const pre = preRun(); if (pre) return pre;
     const setup = testSetupProblems(pr, judge, dir);
     if (setup.length && !allowed('test-setup')) return refused('the pull request changes how its tests are run', setup, 'test-setup');
     const stop = installProblem(dir); if (stop) return stop;
@@ -242,14 +354,21 @@ export function steps(pr, main, { chain = false, ktDir = null, allow = [] } = {}
     for (const c of specDirs) if (!existsSync(join(pr, c, 'assembly', '__tests__'))) bad.push(`${c}: the pull request removed this contract's specs`);
     const gone = [...TEST_DIRS.flatMap(([d, re]) => droppedTests(pr, judge, d, re)), ...specDirs.flatMap((c) => droppedTests(pr, judge, `${c}/assembly/__tests__`, /\.spec\.ts$/))];
     if (gone.length && !allowed('site-tests')) bad.push(`test files main has were removed: ${gone.join(', ')} (--allow site-tests)`);
-    const changed = GUARD_TESTS.filter((f) => existsSync(join(judge, f)) && !same(pr, judge, f));
+    const changed = guardsChanged(pr, judge);
     if (changed.length && !allowed('guard-tests')) bad.push(`guard tests changed: ${changed.join(', ')} (--allow guard-tests)`);
     const gs = [...new Set([...gateScripts(judge), ...gateScripts(pr)])].filter((f) => !same(pr, judge, f));
     if (gs.length && !allowed('gate-scripts')) bad.push(`the gate's own scripts changed: ${gs.join(', ')} (--allow gate-scripts)`);
     if (pr !== main) { const nm = committedModules(pr); if (nm.length) bad.push(`committed node_modules: ${nm.slice(0, 5).join(', ')}`); }
+    bad.push(...attributeProblems(pr)); // AB-120: can't be allowed by hand
     const v = vendorProblems(pr, judge);
     if (v.length && !allowed('vendor')) bad.push(`vendor/ differs from main: ${v.join(', ')} (--allow vendor)`);
-    return { ok: !bad.length, note: bad.length ? `${bad.join('\n')}\nNo pull-request code was run. Carl approves a judging change by hand after reading it; an .npmrc, a lockfile host or a removed contract suite can't be approved.` : '' };
+    // AB-119: any dependency change (package.json fields or a lockfile entry) is listed and needs --allow deps
+    const deps = union(auditDirs, npmDirs).flatMap((d) => depChanges(pr, judge, d));
+    if (deps.length && !allowed('deps')) bad.push(`dependencies differ from main's (--allow deps after reading each one):\n  ${deps.join('\n  ')}`);
+    const ok = !bad.length;
+    const note = !ok ? `${bad.join('\n')}\nNo pull-request code was run. Carl approves a judging change by hand after reading it; an .npmrc, a lockfile host or a removed contract suite can't be approved.`
+      : deps.length ? `dependency changes allowed by hand:\n  ${deps.join('\n  ')}` : '';
+    return { ok, note };
   });
   add('Vendored libraries match main\'s vendor/SHA256SUMS', () => {
     const b = vendorProblems(pr, judge);
@@ -298,10 +417,12 @@ export function steps(pr, main, { chain = false, ktDir = null, allow = [] } = {}
     const mainTests = readdirSync(join(judge, 'tests', 'site')).filter((f) => /\.test\.m?js$/.test(f)).map((f) => `tests/site/${f}`);
     const gone = mainTests.filter((f) => !existsSync(join(pr, f)));
     if (gone.length && !allowed('site-tests')) return refused('the pull request removes main\'s site tests', gone, 'site-tests');
-    const changed = GUARD_TESTS.filter((f) => existsSync(join(judge, f)) && !same(pr, judge, f));
+    const tampered = judgeTampered(judge);
+    if (tampered.length) return { ok: false, note: `the judging snapshot changed while the pull request's tests ran: ${tampered.slice(0, 5).join(', ')}` };
+    const changed = guardsChanged(pr, judge);
     if (changed.length && !allowed('guard-tests')) return refused('the pull request changes main\'s guard tests', changed, 'guard-tests');
     // main's guard tests first, on their own, before any other test file of the pull request can touch them
-    const guards = GUARD_TESTS.filter((f) => existsSync(join(pr, f)));
+    const guards = SNAPSHOTS.get(judge).guards.filter((f) => /^tests\/site\/[^/]+\.test\.m?js$/.test(f) && existsSync(join(pr, f)));
     const g = run(process.execPath, ['--test', ...guards], pr);
     if (!g.ok) return { ok: false, note: `guard tests failed\n${tail(g.out, 30)}` };
     const files = readdirSync(join(pr, 'tests', 'site')).filter((f) => /\.test\.m?js$/.test(f)).map((f) => `tests/site/${f}`).filter((f) => !guards.includes(f));
@@ -321,11 +442,12 @@ export function steps(pr, main, { chain = false, ktDir = null, allow = [] } = {}
     });
     for (const [script, needs, env = {}] of CHAIN_STEPS) {
       add(`Local chain: ${script === 'integration' ? 'npm test' : script}`, () => {
+        const pre = preRun(); if (pre) return pre;
         const stop = installProblem(script === 'integration' ? 'integration' : needs || 'integration'); if (stop) return stop;
         if (script === 'integration') {
           const setup = testSetupProblems(pr, judge, 'integration');
           if (setup.length && !allowed('test-setup')) return refused('the pull request changes how its tests are run', setup, 'test-setup');
-          const i = run('npm', ['ci', '--no-audit'], join(pr, 'integration'));
+          const i = run('npm', ['ci', '--ignore-scripts', '--no-audit'], join(pr, 'integration')); // AB-139: no install scripts anywhere
           if (!i.ok) return { ok: false, note: tail(i.out) };
           const t = run('npm', ['test'], join(pr, 'integration'), { KEEP_NODE: '1', JSONRPC_TAG: 'v1.0.0' });
           return { ok: t.ok, note: t.ok ? '' : tail(t.out) };
@@ -358,14 +480,47 @@ export function verdict(results, sha, chain, base = null, allow = []) {
   return { code: bad ? 1 : 0, line: `PR-CHECK: ${bad ? `FAIL (${why})` : 'PASS'}  ${sha}${on}${chain ? ' (with local chain)' : ' (local chain not run)'}${by}  merge only if the PR head is still this commit${base !== null ? ' and main has not moved' : ''}` };
 }
 
+// Audit AB-118 (2026-12-18): the pull request's tests run its code with the runner's file access, so the gate runs
+// ONLY on a throwaway machine that holds no keys: the cloud container, which sets AFP_GATE_THROWAWAY=1. It refuses on
+// Windows (Carl's PCs hold bot.key and pause.key) and wherever a key or bot settings file is found near it.
+export const HOME_CONFIGS = ['.gitconfig', '.npmrc', '.config/git/config', '.config/npm/npmrc', '.bashrc', '.profile', '.bash_profile',
+  '.claude/settings.json', '.claude/settings.local.json'];
+const KEY_FILE = /(^|\/)(bot\/config\.json|[^/]*\.key|\.dev\.vars|\.env(\.[\w-]+)?)$/i;
+/** Key-like files under root (depth-limited, skipping node_modules and .git). */
+export function keyFiles(root, depth = 3) {
+  const out = [];
+  const look = (dir, d) => {
+    let ents; try { ents = readdirSync(join(root, dir), { withFileTypes: true }); } catch { return; }
+    for (const e of ents) {
+      if (e.name === 'node_modules' || e.name.startsWith('.') && e.isDirectory()) continue; // tool caches (.claude, .cache), not key folders
+      const rel = dir ? `${dir}/${e.name}` : e.name;
+      if (e.isDirectory()) { if (d > 1) look(rel, d - 1); } else if (KEY_FILE.test(rel)) out.push(rel);
+    }
+  };
+  look('', depth);
+  return out;
+}
+/** Why this machine may not run pull-request code, or null. */
+const onWsl = () => { try { return /microsoft/i.test(readFileSync('/proc/version', 'utf8')) || existsSync('/mnt/c/Windows'); } catch { return existsSync('/mnt/c/Windows'); } };
+export function throwawayProblem({ platform = process.platform, env = process.env, roots = [MAIN, homedir()], wsl = onWsl } = {}) {
+  if (platform === 'linux' && wsl()) return 'The merge gate never runs in WSL or a Linux box on a Windows PC: it can reach the PC\'s files (bot.key, pause.key). Claude runs it in the cloud.';
+  if (platform === 'win32') return 'The merge gate never runs on Windows: Carl\'s PCs hold bot.key and pause.key, and a pull request\'s tests run its code. Claude runs it in the cloud and posts the result in the pull request.';
+  if (env.AFP_GATE_THROWAWAY !== '1') return 'The merge gate runs only on a throwaway machine with no keys (the cloud container): set AFP_GATE_THROWAWAY=1 there, never on a PC that holds keys.';
+  const found = roots.flatMap((r) => keyFiles(r).map((f) => join(r, f)));
+  if (found.length) return `Key or settings files are on this machine, so pull-request code must not run here: ${found.slice(0, 5).join(', ')}`;
+  return null;
+}
+
 function main(argv) {
   const get = (k) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : null; };
+  const stop = throwawayProblem();
+  if (stop) { console.error(stop); process.exit(2); }
   const prNo = get('--pr'); const ref = get('--ref');
-  if (!prNo && !ref) { console.error('usage: node scripts/pr-check.mjs --pr <number> [--chain] [--allow vendor,test-setup,site-tests,guard-tests,gate-scripts]   (run it from an up-to-date main)'); process.exit(2); }
+  if (!prNo && !ref) { console.error('usage: node scripts/pr-check.mjs --pr <number> [--chain] [--allow deps,vendor,test-setup,site-tests,guard-tests,gate-scripts]   (run it from an up-to-date main)'); process.exit(2); }
   if (prNo && !/^\d+$/.test(prNo)) { console.error('--pr takes a pull request number'); process.exit(2); }
   // AB-097: a change to what judges the pull request passes only when Carl has read it and says so here
   const allow = (get('--allow') || '').split(',').filter(Boolean).sort();
-  const kinds = ['gate-scripts', 'guard-tests', 'site-tests', 'test-setup', 'vendor'];
+  const kinds = ['deps', 'gate-scripts', 'guard-tests', 'site-tests', 'test-setup', 'vendor'];
   if (allow.some((k) => !kinds.includes(k))) { console.error(`--allow takes: ${kinds.join(', ')}`); process.exit(2); }
   // the gate must be main itself, unchanged, and up to date
   // fetch into private refs (another fetch can't change what is read), then judge main
@@ -380,6 +535,8 @@ function main(argv) {
     const h = createHash('sha256').update(git(['rev-parse', 'HEAD']).out).update(git(['status', '--porcelain', '--ignored']).out);
     const gd = git(['rev-parse', '--absolute-git-dir']).out.trim();
     for (const f of ['config', ...walk(gd, 'hooks')]) if (existsSync(join(gd, f))) h.update(f).update(readFileSync(join(gd, f)));
+    // AB-118: the runner's own git and npm settings too (a planted core.fsmonitor or node-options runs in later runs)
+    for (const f of HOME_CONFIGS) { const x = join(homedir(), f); h.update(f).update(existsSync(x) ? readFileSync(x) : '-'); }
     return h.digest('hex');
   };
   const before = gateState();
@@ -413,7 +570,9 @@ function main(argv) {
     }
     // the pull request's tests ran its code: the gate's own checkout and main's guard tests must be untouched after
     const after = gateState() !== before ? 'its commit, files, git config or hooks changed' : null;
-    const guards = [...GUARD_TESTS, ...gateScripts(judge)].filter((f) => existsSync(join(judge, f)) && !same(MAIN, judge, f));
+    // AB-118: every file of the judging snapshot, not only the guard tests (its package.json and test settings too),
+    // against the list and hashes recorded when it was taken (a deleted file counts), and main's own copies
+    const guards = [...new Set([...judgeTampered(judge), ...walk(judge).filter((f) => !same(MAIN, judge, f))])];
     const r = { ok: !after && !guards.length, note: after ? `the gate's checkout changed while the tests ran: ${after}` : guards.length ? `main's guard tests or gate scripts changed while the tests ran: ${guards.join(', ')}` : '' };
     results.push(r);
     console.log(`${r.ok ? 'PASS' : 'FAIL'}  Nothing changed the gate while the pull request's tests ran${r.note ? `\n      ${r.note}` : ''}`);

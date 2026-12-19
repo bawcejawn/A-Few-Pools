@@ -26,6 +26,9 @@ let c;
 try { c = JSON.parse(fs.readFileSync(CFG, 'utf8').replace(/^\uFEFF/, '')) /* a byte-order mark (PowerShell 5.1) is allowed; this file runs on its own */; } catch (e) { console.log('Could not read config.json: ' + e.message); process.exit(1); }
 c.vhp = c.vhp || {}; c.loops = c.loops || {}; c.fees = c.fees || {}; c.ownPools = c.ownPools || {};
 
+// is this token on the website-fee keep list (by address, or by name as the bot also reads it)?
+const keepHas = (sym, id) => (Array.isArray((c.aggFees || {}).keepTokens) ? c.aggFees.keepTokens : []).some(x => String(x || '').trim() === id || String(x || '').trim().toLowerCase() === sym.toLowerCase());
+
 // what we agreed: [label, current value, wanted value, setter]
 const wanted = [
   // MONEY = where money or control goes: never written by --apply (only reported), so code can't redirect it (AB-022)
@@ -55,6 +58,10 @@ const wanted = [
   // forgetting them after a day (unset = these values)
   ['Sell website fee piles once worth (KOIN)', (c.aggFees || {}).minConvertKoin ?? 1, 1, v => { c.aggFees = Object.assign(c.aggFees || {}, { minConvertKoin: v }); }],
   ['Forget small fee piles after (hours, 0 = never)', (c.aggFees || {}).dropAfterHours ?? 0, 0, v => { c.aggFees = Object.assign(c.aggFees || {}, { dropAfterHours: v }); }],
+  // Carl, 2026-12-18: website fees in DRUGS, KOINDX and MK are kept, never sold, while he decides what to do with them
+  // (UP, vETH, vUSDT, vUSDC are always kept by the bot itself). Entries already there are left as they are.
+  ['Website fees never sold in DRUGS, KOINDX, MK', NEW_STARTS.every(([sym, id]) => keepHas(sym, id)), true,
+    () => { c.aggFees = c.aggFees || {}; c.aggFees.keepTokens = [...(Array.isArray(c.aggFees.keepTokens) ? c.aggFees.keepTokens : []), ...NEW_STARTS.filter(([sym, id]) => !keepHas(sym, id)).map(([sym]) => sym)]; }],
   ['Loops also start from DRUGS, KOINDX, MK', NEW_STARTS.every(([, id]) => (c.loops.starts || []).includes(id)), true,
     () => { c.loops.starts = [...new Set([...(c.loops.starts || ['koin']), ...NEW_STARTS.map(([, id]) => id)])]; }],
   // the top-up warnings (bot window + alert email, at most every 6 hours): KOIN below 10,000, mana below 300 KOIN

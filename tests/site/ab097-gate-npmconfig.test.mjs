@@ -23,10 +23,10 @@ const LOG = join(work, 'npm-calls.jsonl');
 const FAKE = join(work, 'fake', 'npm-cli.js');
 mkdirSync(join(work, 'fake'), { recursive: true });
 writeFileSync(FAKE, `const fs=require('fs'),path=require('path');
-fs.appendFileSync(process.env.RTW_LOG, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), npmrc: fs.existsSync(path.join(process.cwd(), '.npmrc')) }) + '\\n');
+fs.appendFileSync(process.env.AFP_RTW_LOG, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), npmrc: fs.existsSync(path.join(process.cwd(), '.npmrc')) }) + '\\n');
 process.stdout.write('{}'); process.exit(0);\n`);
 process.env.npm_execpath = FAKE; // pr-check.mjs picks npm at import time (npmCli())
-process.env.RTW_LOG = LOG;
+process.env.AFP_RTW_LOG = LOG;
 const gate = await import(new URL('../../scripts/pr-check.mjs', import.meta.url).href);
 test.after(() => rmSync(work, { recursive: true, force: true }));
 
