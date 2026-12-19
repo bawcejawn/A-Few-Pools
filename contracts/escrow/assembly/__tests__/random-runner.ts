@@ -66,7 +66,7 @@ function amount(): u64 {
   return u64(below(4000000000)) + 1;
 }
 function upgradeOpen(): bool { return upgradeAt != 0 && now <= upgradeAt + 8 * DAY; }
-function nextAnnounce(): u64 { return upgradeAt != 0 && now > upgradeAt + 8 * DAY ? upgradeAt + 9 * DAY : nextAnnounceAt; }
+function nextAnnounce(): u64 { return upgradeAt != 0 && now > upgradeAt + 8 * DAY ? upgradeAt + 15 * DAY : nextAnnounceAt; }
 
 function check(): void {
   for (let t = 0; t < 4; t++) {
@@ -200,7 +200,7 @@ function doAdmin(): void {
   else if (r == 5) {
     signer(OWNER);
     if (!upgradeOpen()) { expect(() => { E!.cancel_upgrade(); }).toThrow("cancel_upgrade must be refused" + where()); MockVM.rollbackTransaction(); return; }
-    E!.cancel_upgrade(); upgradeAt = 0; nextAnnounceAt = now + DAY;
+    E!.cancel_upgrade(); upgradeAt = 0; nextAnnounceAt = now + 7 * DAY; // AB-175: 7 days
   }
   else { now += u64(below(36)) * HOUR + u64(below(3600000)); at(now); }
   MockVM.commitTransaction();

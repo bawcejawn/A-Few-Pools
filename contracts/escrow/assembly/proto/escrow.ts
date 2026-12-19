@@ -1043,6 +1043,11 @@ export namespace escrow {
         writer.uint32(72);
         writer.uint64(message.next_announce_at);
       }
+
+      if (message.applied != false) {
+        writer.uint32(80);
+        writer.bool(message.applied);
+      }
     }
 
     static decode(reader: Reader, length: i32): upgrade_event {
@@ -1088,6 +1093,10 @@ export namespace escrow {
             message.next_announce_at = reader.uint64();
             break;
 
+          case 10:
+            message.applied = reader.bool();
+            break;
+
           default:
             reader.skipType(tag & 7);
             break;
@@ -1106,6 +1115,7 @@ export namespace escrow {
     authorizes_transaction_application: bool;
     authorizes_upload_contract: bool;
     next_announce_at: u64;
+    applied: bool;
 
     constructor(
       announced_at: u64 = 0,
@@ -1116,7 +1126,8 @@ export namespace escrow {
       authorizes_call_contract: bool = false,
       authorizes_transaction_application: bool = false,
       authorizes_upload_contract: bool = false,
-      next_announce_at: u64 = 0
+      next_announce_at: u64 = 0,
+      applied: bool = false
     ) {
       this.announced_at = announced_at;
       this.allowed_from = allowed_from;
@@ -1128,6 +1139,7 @@ export namespace escrow {
         authorizes_transaction_application;
       this.authorizes_upload_contract = authorizes_upload_contract;
       this.next_announce_at = next_announce_at;
+      this.applied = applied;
     }
   }
 

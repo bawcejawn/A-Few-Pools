@@ -46,7 +46,7 @@ export function tx(payer: Uint8Array | null = null, sig: u8[] | null = null, id:
 }
 
 /** AB-169: initialize rides in the upload transaction: a transaction that also uploads `uploads` (default: this escrow). */
-export function uploadTx(payer: Uint8Array | null, sig: u8[] | null, uploads: Uint8Array = CONTRACT_ID): void {
+export function uploadTx(payer: Uint8Array | null, sig: u8[] | null, uploads: Uint8Array = CONTRACT_ID, call: bool = true, app: bool = true, upl: bool = true): void {
   const t = new protocol.transaction(bytes(TXID));
   if (payer) { const h = new protocol.transaction_header(); h.payer = payer; t.header = h; }
   if (sig) t.signatures.push(bytes(sig));
@@ -54,7 +54,7 @@ export function uploadTx(payer: Uint8Array | null, sig: u8[] | null, uploads: Ui
   const up = new protocol.upload_contract_operation();
   up.contract_id = uploads;
   up.bytecode = bytes([0, 97, 115, 109, 1, 0, 0, 0]);
-  up.authorizes_call_contract = true; up.authorizes_transaction_application = true; up.authorizes_upload_contract = true;
+  up.authorizes_call_contract = call; up.authorizes_transaction_application = app; up.authorizes_upload_contract = upl;
   op.upload_contract = up;
   t.operations.push(op);
   MockVM.setTransaction(t);

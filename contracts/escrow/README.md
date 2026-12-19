@@ -5,7 +5,7 @@ version adds an owner, a 24-hour upgrade notice, a pause and an in-contract fee 
 
 | method | who | what |
 |---|---|---|
-| `initialize(owner, settings)` | contract key, once, in the upload transaction | owner and first fee settings |
+| `initialize(owner, settings)` | contract key, once, in the upload transaction (all three authorize flags on, storage empty: AB-170) | owner and first fee settings |
 | `create(...)` | maker | deposit `give_amount` (at least 2 units; it must arrive exactly and be able to leave again: 1 unit goes back and in); at most 20 open deals per maker; refused while paused or while an upgrade is announced |
 | `take(..., fee_give, fee_get)` | taker | maker gets exactly `get_amount`; taker pays `fee_get` on top and gets `give_amount - fee_give`; refused unless the terms and fees match |
 | `cancel(id)` | maker; anyone after the deadline or while an upgrade is announced | tokens back to the maker; always works |
@@ -14,7 +14,7 @@ version adds an owner, a 24-hour upgrade notice, a pause and an in-contract fee 
 | `set_guardian` | owner | a wallet that may pause but never resume |
 | `set_paused`, `set_token_paused` | owner or guardian (pause), owner (resume) | stops create and take only |
 | `announce_settings`, `cancel_settings` | owner | fee wallet, fee (0 to 15 bps per side), up to 10 per-token caps; effective 24 hours after the announcement |
-| `announce_upgrade(code_sha256, flags)`, `cancel_upgrade` | owner | the contract key may upload exactly that code (sha256 and all three authorize flags) only 24 hours to 8 days later, owner paying and signing, once; the next announcement only 24 hours after one ends |
+| `announce_upgrade(code_sha256, flags)`, `cancel_upgrade` | owner | the contract key may upload exactly that code (sha256 and all three authorize flags) only 24 hours to 8 days later, owner paying and signing, once, and only when no deal is open (`get_open_total` = 0; anyone may return an open deal to its maker during an announcement); the next announcement only 7 days after one ends. The event at the upload has `applied` = true and names the code |
 | `get_*` | anyone | read-only (`get_upgrade` shows an announced upgrade, `get_open_count` a maker's open deals) |
 
 Fees round up to whole token units (0.15% of 666 units is 1), so splitting a deal into dust never dodges the fee.

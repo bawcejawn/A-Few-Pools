@@ -325,7 +325,7 @@ describe("upgrade gate", () => {
     expect(uploadOk(E!)).toBe(true);
   });
 
-  it("AB-169: no re-announcing over an open one; after a cancel, 24 hours of normal deals first; then the full 24 hours again", () => {
+  it("AB-169 + AB-175: no re-announcing over an open one; after a cancel, 7 days of normal deals first; then the full 24 hours again", () => {
     E = fresh();
     signer(OWNER);
     expect(() => { E!.cancel_upgrade(); }).toThrow(); because("no upgrade");
@@ -337,37 +337,48 @@ describe("upgrade gate", () => {
     at(T0 + 23 * HOUR);
     E!.cancel_upgrade();
     MockVM.commitTransaction();
-    expect(E!.get_upgrade().next_announce_at).toBe(T0 + 23 * HOUR + DAY);
+    expect(E!.get_upgrade().next_announce_at).toBe(T0 + 23 * HOUR + 7 * DAY);
     at(T0 + DAY);
     tx(OWNER, SIG_CONTRACT); uploadOp();
     expect(uploadOk(E!)).toBe(false);
     signer(OWNER);
-    expect(() => { E!.announce_upgrade(upgradeArgs()); }).toThrow(); because("24 hours after the last one ended");
+    at(T0 + 23 * HOUR + 7 * DAY - 1);
+    expect(() => { E!.announce_upgrade(upgradeArgs()); }).toThrow(); because("7 days after the last one ended");
     setBal(KOIN, MAKER, 10 * E8);
-    makeDeal(E!, createArgs(KOIN, 2, VUSDT, 1)); // new deals work in between
-    at(T0 + 23 * HOUR + DAY);
+    const d = makeDeal(E!, createArgs(KOIN, 2, VUSDT, 1)); // new deals work in between
+    at(T0 + 23 * HOUR + 7 * DAY);
     signer(OWNER);
     E!.announce_upgrade(upgradeArgs());
     MockVM.commitTransaction();
+    at(T0 + 23 * HOUR + 8 * DAY - 1);
     tx(OWNER, SIG_CONTRACT); uploadOp();
-    at(T0 + 23 * HOUR + 2 * DAY - 1);
     expect(uploadOk(E!)).toBe(false);
-    at(T0 + 23 * HOUR + 2 * DAY);
+    at(T0 + 23 * HOUR + 8 * DAY);
+    // AB-172: one deal is still open: the upload waits until it is closed
+    expect(E!.get_open_total().value).toBe(1);
+    tx(OWNER, SIG_CONTRACT); uploadOp();
+    expect(uploadOk(E!)).toBe(false);
+    signer(MAKER);
+    queueCancel(d, MAKER); flush();
+    expect(E!.cancel(new escrow.deal_id_args(d.id)).state).toBe(3);
+    MockVM.commitTransaction();
+    expect(E!.get_open_total().value).toBe(0);
+    tx(OWNER, SIG_CONTRACT); uploadOp();
     expect(uploadOk(E!)).toBe(true);
   });
 
-  it("AB-169: a window that ran out unused also needs 24 hours before the next announcement", () => {
+  it("AB-169 + AB-175: a window that ran out unused also needs 7 days before the next announcement", () => {
     E = fresh();
     signer(OWNER);
     E!.announce_upgrade(upgradeArgs());
     MockVM.commitTransaction();
-    at(T0 + 8 * DAY + 1);
+    at(T0 + 15 * DAY - 1);
     signer(OWNER);
-    expect(() => { E!.announce_upgrade(upgradeArgs()); }).toThrow(); because("24 hours after the last one ended");
-    expect(E!.get_upgrade().next_announce_at).toBe(T0 + 9 * DAY);
-    at(T0 + 9 * DAY);
+    expect(() => { E!.announce_upgrade(upgradeArgs()); }).toThrow(); because("7 days after the last one ended");
+    expect(E!.get_upgrade().next_announce_at).toBe(T0 + 15 * DAY);
+    at(T0 + 15 * DAY);
     E!.announce_upgrade(upgradeArgs());
-    expect(E!.get_upgrade().announced_at).toBe(T0 + 9 * DAY);
+    expect(E!.get_upgrade().announced_at).toBe(T0 + 15 * DAY);
   });
 
   it("AB-161: announce names the code sha256 and all three flags; only that exact upload passes", () => {

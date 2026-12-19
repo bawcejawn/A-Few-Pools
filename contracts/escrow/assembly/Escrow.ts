@@ -23,9 +23,11 @@
 //    (announce_upgrade) naming the new code's sha256, and only between 24 hours and 8 days later can the contract key
 //    upload exactly that code, with all three authorize flags on (AB-161), in a transaction the owner pays for AND
 //    signs (AB-167). One announcement allows one upload. While an upgrade is announced, no NEW deal can be made (so
-//    nobody deposits into code that is about to change); every maker has the full 24 hours to cancel. An open
-//    announcement must be cancelled before another, and after one ends the next can come only 24 hours later
-//    (AB-169), so new deals can't be blocked for good.
+//    nobody deposits into code that is about to change); every maker has the full 24 hours to cancel, anyone may
+//    return an open deal to its maker during an announcement, and the upload itself goes in only once NO deal is
+//    open (AB-172), so nobody's deposit ever sits under code they did not see. An open announcement must be
+//    cancelled before another, and after one ends the next can come only 7 days later (AB-169, AB-175), so new deals
+//    can't be blocked most of the time.
 //  - A pause (guardian or owner, the guardian checked first; only the owner resumes) for the whole escrow or one token. A pause stops create and
 //    take only. cancel and cancel_to always work.
 //  - A fee charged by the contract itself at a take, to the fee wallet in the same call: fee_bps (at most 0.15%, rounded up to whole units) of
@@ -42,7 +44,7 @@
 // The pages warn and need a tick for any token not on the verified list; anyone calling this contract directly must
 // check the tokens themselves (AB-108).
 
-import { System, Storage, Protobuf, Arrays, Crypto, authority, value, protocol } from "@koinos/sdk-as";
+import { System, Storage, Protobuf, Arrays, Crypto, authority, value, protocol, chain } from "@koinos/sdk-as";
 import { escrow } from "./proto/escrow";
 
 export const TEMPLATE = "afp-escrow/1";
@@ -62,12 +64,12 @@ const MAX_CAPS: i32 = 10;
 const NOTICE_MS: u64 = DAY_MS; // fee settings take effect 24 hours after they are announced
 const UPGRADE_DELAY_MS: u64 = DAY_MS;      // always on (Carl 2026-12-15: 24 hours)
 const UPGRADE_WINDOW_MS: u64 = 7 * DAY_MS; // the upload must happen within 7 days after the delay
-const ANNOUNCE_GAP_MS: u64 = DAY_MS;       // AB-169: after an announcement is cancelled or runs out, 24 hours before the next
+const ANNOUNCE_GAP_MS: u64 = 7 * DAY_MS;   // AB-169 + AB-175: after an announcement ends, 7 days before the next (new deals get that time)
 const MAX_OPEN_PER_MAKER: u32 = 20;        // AB-169: open deals one maker can have at a time (keeps the deal list usable)
 const MIN_GIVE: u64 = 2;                   // a fee rounds UP (AB-169), so the taker always receives at least 1 unit
 // Reading an upload operation (it carries the whole new wasm) needs a bigger system-call return buffer than the
 // default; 2 MB covers the largest transaction a Koinos block takes.
-const BIG_BUFFER: u32 = 2 * 1024 * 1024;
+const BIG_BUFFER: u32 = 512 * 1024;       // AB-174: the upload transaction (code + header) fits easily; sized like the pool
 
 const BALANCE_OF: u32 = 0x5c721497;
 const TRANSFER: u32 = 0x27f576ca;
@@ -85,6 +87,8 @@ const UPGRADE_SPACE_ID = 9;
 const SETTINGS_SPACE_ID = 10;
 const PENDING_SETTINGS_SPACE_ID = 11;
 const OPEN_COUNT_SPACE_ID = 12;      // maker -> number of open deals (AB-169)
+const OPEN_TOTAL_SPACE_ID = 13;      // number of open deals, all makers (AB-172: no upload while any is open)
+const LAST_SPACE_ID: u32 = 13;
 
 function fail(msg: string): void {
   System.revert(msg);
@@ -202,6 +206,9 @@ export class Escrow {
   openCount: Storage.Map<Uint8Array, escrow.uint64> = new Storage.Map(
     this.contractId, OPEN_COUNT_SPACE_ID, escrow.uint64.decode, escrow.uint64.encode, () => new escrow.uint64()
   );
+  openTotal: Storage.Obj<escrow.uint64> = new Storage.Obj(
+    this.contractId, OPEN_TOTAL_SPACE_ID, escrow.uint64.decode, escrow.uint64.encode, () => new escrow.uint64()
+  );
 
   // ---------- helpers ----------
 
@@ -305,7 +312,7 @@ export class Escrow {
     return u.next_announce_at;
   }
 
-  // an announcement ended (cancelled, handed over or used): no new one for 24 hours, so new deals get that time
+  // an announcement ended (cancelled, handed over or used): no new one for 7 days, so new deals get that time
   _endUpgrade(): void {
     this.upgrade.put(new escrow.upgrade_state(0, null, false, false, false, this._now() + ANNOUNCE_GAP_MS));
   }
@@ -314,11 +321,6 @@ export class Escrow {
   _upgradePending(): bool {
     const a = this.upgrade.get()!.announced_at;
     return a != 0 && this._now() <= a + UPGRADE_DELAY_MS + UPGRADE_WINDOW_MS;
-  }
-
-  // AB-169 / AB-185 pattern: is this transaction also uploading this contract's code? (initialize must ride in it)
-  _inUploadTx(): bool {
-    return this._ownUpload() != null;
   }
 
   // The one upload of this escrow's own code in the current transaction, or null (none, or more than one). Reads the
@@ -335,6 +337,18 @@ export class Escrow {
       }
     }
     return found;
+  }
+
+  // AB-170: nothing at all is stored at this address yet (records written by earlier code would otherwise be honoured:
+  // a planted deal, owner, guardian, setting or counter). Every storage space this contract uses, 0..LAST_SPACE_ID.
+  _storageEmpty(): bool {
+    const none = new Uint8Array(0);
+    for (let i: u32 = 0; i <= LAST_SPACE_ID; i++) {
+      const sp = new chain.object_space(false, this.contractId, i);
+      if (System.getBytes(sp, none)) return false;
+      if (System.getNextBytes(sp, none)) return false;
+    }
+    return true;
   }
 
   _validSettings(s: escrow.fee_settings | null): escrow.fee_settings {
@@ -462,6 +476,8 @@ export class Escrow {
   _closed(maker: Uint8Array): void {
     const n = this.openCount.get(maker)!.value;
     if (n <= 1) this.openCount.remove(maker); else this.openCount.put(maker, new escrow.uint64(n - 1));
+    const t = this.openTotal.get()!.value;
+    this.openTotal.put(new escrow.uint64(t > 0 ? t - 1 : 0));
   }
 
   _index(account: Uint8Array, id: u64): void {
@@ -499,7 +515,13 @@ export class Escrow {
     this._requireDirect();
     if (this._ownerOrNull()) fail("already initialized: this can be done only once");
     if (!this._signedByContractKey()) fail("initialize must be signed with the escrow's own key, in its upload transaction");
-    if (!this._inUploadTx()) fail("initialize must be in the same transaction as the escrow's upload");
+    const up = this._ownUpload();
+    if (!up) fail("initialize must be in the same transaction as the escrow's upload");
+    // AB-170: uploaded with all three authorize flags on (else the contract key alone could re-upload or move tokens),
+    // and only on empty storage
+    if (!up!.authorizes_call_contract || !up!.authorizes_transaction_application || !up!.authorizes_upload_contract)
+      fail("the escrow must be uploaded with all three authorize flags on");
+    if (!this._storageEmpty()) fail("the escrow's storage is not empty: refused (records from earlier code)");
     if (!isAddress(args.owner)) fail("the owner must be a Koinos address");
     if (Arrays.equal(args.owner!, this.contractId)) fail("the escrow can't be its own owner");
     const s = this._validSettings(args.settings);
@@ -666,7 +688,7 @@ export class Escrow {
       fail("the new code must be uploaded with all three authorize flags on");
     const u = this.upgrade.get()!;
     if (this._upgradePending()) fail("an upgrade is already announced: cancel it first");
-    if (now < this._nextAnnounce(u)) fail("a new upgrade can be announced only 24 hours after the last one ended");
+    if (now < this._nextAnnounce(u)) fail("a new upgrade can be announced only 7 days after the last one ended");
     const st = new escrow.upgrade_state(now, h, true, true, true, 0);
     this.upgrade.put(st);
     this._roleEvent("escrow.upgrade_event", Protobuf.encode(this._upgradeInfo(st), escrow.upgrade_event.encode), null);
@@ -782,6 +804,15 @@ export class Escrow {
   }
 
   /**
+   * How many deals are open now, all makers together. AB-172: new code can be uploaded only when this is 0.
+   * @external
+   * @readonly
+   */
+  get_open_total(): escrow.uint64 {
+    return this.openTotal.get()!;
+  }
+
+  /**
    * The fees a take of this deal by `taker` would pay now (pass them to take).
    * @external
    * @readonly
@@ -887,6 +918,7 @@ export class Escrow {
     const open = this.openCount.get(maker)!.value;
     if (open >= u64(MAX_OPEN_PER_MAKER)) fail("this wallet already has 20 open deals: close one first");
     this.openCount.put(maker, new escrow.uint64(open + 1));
+    this.openTotal.put(new escrow.uint64(this.openTotal.get()!.value + 1));
 
     const id = this.count.get()!.value + 1;
     this.count.put(new escrow.uint64(id));
@@ -1053,9 +1085,14 @@ export class Escrow {
       if (!up) return new authority.authorize_result(false);
       if (!up!.authorizes_call_contract || !up!.authorizes_transaction_application || !up!.authorizes_upload_contract) return new authority.authorize_result(false);
       if (!st.code_sha256 || !Arrays.equal(sha256(up!.bytecode), st.code_sha256!)) return new authority.authorize_result(false);
+      // AB-172: only once every deal is closed (anyone may return an open deal to its maker while an upgrade is
+      // announced), so no maker sits under code they never saw
+      if (this.openTotal.get()!.value > 0) return new authority.authorize_result(false);
+      // AB-173: the event says the upgrade was APPLIED and names the code that went in
+      const e = this._upgradeInfo(st);
+      e.applied = true;
       this._endUpgrade();
-      const e = this._upgradeInfo(this.upgrade.get()!);
-      e.cancelled = true;
+      e.next_announce_at = this.upgrade.get()!.next_announce_at;
       this._roleEvent("escrow.upgrade_event", Protobuf.encode(e, escrow.upgrade_event.encode), null);
       return new authority.authorize_result(true);
     }

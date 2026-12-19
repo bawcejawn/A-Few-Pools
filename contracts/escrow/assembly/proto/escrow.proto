@@ -122,6 +122,8 @@ message upgrade_event {
   bool authorizes_transaction_application = 7;
   bool authorizes_upload_contract = 8;
   uint64 next_announce_at = 9 [jstype = JS_STRING];
+  // AB-173: true only in the event sent when the announced code was uploaded (cancelled stays false then)
+  bool applied = 10;
 }
 
 // ---------- deals ----------
