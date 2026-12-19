@@ -354,9 +354,9 @@ async function status(contract, rpc) {
   // each must show its empty default; anything else came from earlier code at this address: stop and send Claude this.
   let v5 = null;
   try {
-    const guardian = (await f.get_guardian()).result?.value || '';
-    const shareLock = (await f.get_share_lock()).result?.value || '';
-    const lim = (await f.get_limits()).result || {};
+    const guardian = (await retry(() => f.get_guardian(), 'the guardian')).result?.value || '';
+    const shareLock = (await retry(() => f.get_share_lock(), 'the Share lock')).result?.value || '';
+    const lim = (await retry(() => f.get_limits(), 'the safety limits')).result || {};
     const tokens = [...new Set(pools.flatMap(p => [p.token_a, p.token_b]))];
     const pausedTokens = [];
     for (const t of tokens) if ((await retry(() => f.get_token_paused({ token: t }), 'a token pause')).result?.value) pausedTokens.push(t);
@@ -364,7 +364,10 @@ async function status(contract, rpc) {
     v5 = { guardian, shareLock, limitsOn, pausedTokens };
     console.log(`Guardian (pause only): ${guardian || 'none'}\nShare lock contract: ${shareLock || 'none'}${shareLock ? '  <- every LP who signs a call to it lets it move their shares (AB-115)' : ''}\nSafety limits: ${limitsOn ? `ON (outflow ${Number(lim.outflow_bps || 0) / 100}%, price ${Number(lim.price_bps || 0) / 100}%)` : 'off'}\nPaused tokens: ${pausedTokens.length ? pausedTokens.map(nm).join(', ') : 'none'}`);
     if (!announced && (guardian || shareLock || limitsOn || pausedTokens.length)) console.log('  If you did not set these yourself after the upgrade, stop and send Claude this output.');
-  } catch (e) { /* v4: none of these switches exist */ }
+  } catch (e) {
+    // v4 has none of these switches; any other error is said out loud (never a silent gap in the read-back)
+    if (code !== 'v2' && code !== 'v3' && code !== 'v4') console.log(`Could not read the v5 switches (guardian, Share lock, limits, token pauses): ${String(e.message || e).slice(0, 160)}. Run status again; if it repeats, send Claude this output.`);
+  }
   // AB-145 (a): an allowance the pool address gave while it was a plain wallet (before v2) bypasses authorize; pool v5
   // can't revoke it. The pool key was never used as a wallet: keep it that way (never approve or trade with it).
   console.log('Pool key: never used as a wallet (an approval made with it would bypass the contract). Keep it that way.');
