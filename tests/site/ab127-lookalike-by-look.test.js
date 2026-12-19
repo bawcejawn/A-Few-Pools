@@ -33,6 +33,7 @@ test('AB-127: small Greek letters read by look (μ as u, η as n), capitals by t
   assert.strictEqual(S.look('ΗΥΡΕ'), 'hype');
   assert.match(String(why('ΗΥΡΕ')), /not the real HYPE/);
   assert.strictEqual(S.look('vΕΤΗ'), 'veth');
+  assert.strictEqual(S.look('ϲ'), 'c', 'lunate sigma (NFKD makes it ς) reads c');
 });
 
 test('AB-127: the real symbols and plain words are unchanged', () => {
