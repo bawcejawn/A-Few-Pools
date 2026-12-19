@@ -66,7 +66,7 @@ const loadKey = (provider, contract) => {
 async function uploadCost(provider, bytes) {
   try {
     const r = (await provider.call('chain.get_resource_limits', {})).resource_limit_data;
-    return bytes * (Number(r.disk_storage_cost) + Number(r.network_bandwidth_cost)) + 2000000 * Number(r.compute_bandwidth_cost);
+    return bytes * (Number(r.disk_storage_cost) + Number(r.network_bandwidth_cost)) + 10000000 * Number(r.compute_bandwidth_cost); // RUN 5: a gated upload reads the whole transaction and hashes the code in authorize (measured 5.4M compute on the local chain); 10M leaves room
   } catch (e) { return null; }
 }
 async function getMeta(provider, id) {
