@@ -174,19 +174,29 @@
   // page takes no new deposits while one is announced, until its upload window has closed. Withdrawals always work.
   const UPG = { pool: null, baskets: null };
   const UPG_NAME = { pool: 'pool', baskets: 'Baskets' };
-  const upgOpen = (u, now = Date.now()) => !!u && Number(u.announced_at || 0) > 0 && !u.cancelled && now <= Number(u.allowed_until || 0);
+  // AB-146(2): the window is judged by the chain's clock (head block time, carried forward by the time passed since it
+  // was read), not the visitor's: a computer whose clock runs ahead would see an open window as closed and deposit
+  let HEAD = null;
+  const chainNow = () => (HEAD ? HEAD.ms + (Date.now() - HEAD.at) : Date.now());
+  async function readHead() {
+    const ms = Number(((await provider.getHeadInfo()) || {}).head_block_time);
+    if (!(ms > 0)) throw new Error('no head block time');
+    HEAD = { ms, at: Date.now() };
+  }
+  const upgOpen = (u, now = chainNow()) => !!u && Number(u.announced_at || 0) > 0 && !u.cancelled && now <= Number(u.allowed_until || 0);
   async function readUpgrade(kind) {
     if (kind === 'pool') return pool ? ((await pool.functions.get_upgrade()).result || {}) : null;
     return CFG.baskets && window.BASKETS_ABI ? ((await bkC().functions.get_upgrade()).result || {}) : null;
   }
   async function loadUpgrades() {
+    try { await readHead(); } catch (e) { /* keep the last chain time */ }
     for (const k of Object.keys(UPG)) { try { UPG[k] = await readUpgrade(k); } catch (e) { /* keep the last answer */ } }
     paintUpgrade();
   }
   const upgWhen = ms => new Date(Number(ms)).toLocaleString();
   function upgText(kind, u) {
     const from = Number(u.allowed_from || u.announced_at || 0);
-    return `Upgrade announced for the ${UPG_NAME[kind]} contract: new code may be uploaded ${Number(u.allowed_from || 0) > Date.now() ? `from ${upgWhen(from)} ` : ''}until ${upgWhen(u.allowed_until)}.`
+    return `Upgrade announced for the ${UPG_NAME[kind]} contract: new code may be uploaded ${Number(u.allowed_from || 0) > chainNow() ? `from ${upgWhen(from)} ` : ''}until ${upgWhen(u.allowed_until)}.`
       + ` New ${kind === 'pool' ? 'deposits into pools' : 'Basket sponsor payments'} are paused on this site until then; ${kind === 'pool' ? 'swaps and withdrawals still work, and you can take your liquidity out now if you prefer.' : 'a waiting request can still be withdrawn.'}`;
   }
   function paintUpgrade() {
@@ -204,7 +214,7 @@
   // right before a deposit: read again from the chain; a failed read stops the deposit (fail closed)
   async function upgradeCheck(kind) {
     let u;
-    try { u = await readUpgrade(kind); } catch (e) { throw new Error('Could not check the contract for an announced upgrade. Nothing was sent. Try again in a minute.'); }
+    try { await readHead(); u = await readUpgrade(kind); } catch (e) { throw new Error('Could not check the contract for an announced upgrade. Nothing was sent. Try again in a minute.'); }
     UPG[kind] = u; paintUpgrade();
     if (upgOpen(u)) throw new Error(upgText(kind, u) + ' Nothing was sent.');
   }
@@ -1045,6 +1055,8 @@
   function launchGuard(p, first) {
     if (W.address !== OWNER && isLaunchPair(p) && (first || isDust(p))) throw new Error('This is a launch pool: its first liquidity is added on the Launch a pair page (launch.html), which applies the minimum and the lock rules. Nothing was sent.');
   }
+  // AB-146(3): set a token's allowance to the pool back to 0 at the end of a deposit (same transaction)
+  const unapprove = sym => op(token(sym), 'approve', { owner: W.address, spender: CONTRACT, value: '0' });
   async function doAdd() {
     if (zapOn()) return doZap();
     if (!(await ensureConnected())) return;
@@ -1078,6 +1090,8 @@
       await op(token(s.p.A), 'approve', { owner: W.address, spender: CONTRACT, value: s.a.toString() }),
       await op(token(s.p.B), 'approve', { owner: W.address, spender: CONTRACT, value: s.b.toString() }),
       await op(pool, 'add_liquidity', { from: W.address, token_a: T[s.p.A].id, token_b: T[s.p.B].id, amount_a: s.a.toString(), amount_b: s.b.toString(), min_shares: s.minShares.toString() }),
+      // AB-146(3): the pool takes only the ratio amounts; no allowance to the (upgradeable) pool is left behind
+      await unapprove(s.p.A), await unapprove(s.p.B),
     ];
     await send(ops, `Add liquidity ${s.p.A}/${s.p.B}`);
   }
@@ -1125,6 +1139,7 @@
       await op(pool, 'swap', { from: W.address, token_in: T[z.inSym].id, token_out: T[z.outSym].id, amount_in: z.sIn.toString(), min_out: z.minOut.toString() }),
       await op(token(z.outSym), 'approve', { owner: W.address, spender: CONTRACT, value: z.minOut.toString() }),
       await op(pool, 'add_liquidity', { from: W.address, token_a: T[z.inSym].id, token_b: T[z.outSym].id, amount_a: z.keep.toString(), amount_b: z.minOut.toString(), min_shares: z.minShares.toString() }),
+      await unapprove(z.inSym), await unapprove(z.outSym), // AB-146(3): nothing left approved
     ];
     await send(ops, `Add ${z.inSym} to ${z.p.A}/${z.p.B}`);
   }
@@ -1290,7 +1305,7 @@
     const warn = 'The fee can be changed later, up to 3%.' + (unknown.length ? ` Check ${unknown.map(t => t.sym).join(' and ')} on koinosscan.com first: a token's own code runs on every swap and deposit, and anyone can make a token with any name.` : '');
     const amtA = toRaw($('cAmtA').value, A.dec), amtB = toRaw($('cAmtB').value, B.dec);
     if (!amtA && !amtB) { // create only: the pool stays empty until someone (anyone) makes the first deposit
-      if (!(await review({ title: `Create an empty ${A.sym}/${B.sym} pool at ${fee / 100}%`, intro: 'Only the pool is created: no tokens leave your wallet. It stays empty until someone adds liquidity on the Pools page, and that first deposit sets the starting price (the page fills in the KoinDX price for them).', rows, warn: warn + ' Someone could make a tiny first deposit at a wrong price. That costs nobody money, but the next provider would need a small swap to fix the price before adding.' }))) return;
+      if (!(await review({ title: `Create an empty ${A.sym}/${B.sym} pool at ${fee / 100}%`, intro: 'Only the pool is created: no tokens leave your wallet. It stays empty until someone adds liquidity on the Pools page, and that first deposit sets the starting price (the page compares it with the price on chain for them).', rows, warn: warn + ' Someone could make a tiny first deposit at a wrong price. That costs nobody money, but the next provider would need a small swap to fix the price before adding.' }))) return;
       await send([await op(pool, 'create_pool', { token_a: A.id, token_b: B.id, fee_bps: fee })], `Create empty pool ${A.sym}/${B.sym} ${fee / 100}%`);
       afterCreate(A, B);
       await loadMarket(); await refresh();
@@ -1301,7 +1316,11 @@
     const minShares = firstShares(amtA, amtB);
     if (!minShares) throw new Error('First deposit too small: sqrt(amount A x amount B) must be above 1,000.');
     rows.push(['First deposit', `${fmt(fromRaw(amtA, A.dec), 8)} ${A.sym} + ${fmt(fromRaw(amtB, B.dec), 8)} ${B.sym}`], ['Starting price', `1 ${A.sym} = ${fmt(fromRaw(amtB, B.dec) / fromRaw(amtA, A.dec), 8)} ${B.sym}`], ['Shares minted (exact)', minShares.toString()]);
-    if (!(await review({ title: `Create ${A.sym}/${B.sym} at ${fee / 100}% and add the first liquidity`, intro: 'One transaction: the pool is created and your deposit sets its price, so nobody can deposit first.', rows, warn }))) return;
+    // AB-143: compare the starting price with the chain (our KOIN pools' reserves), as the deposit form does
+    const at = fromRaw(amtB, B.dec) / fromRaw(amtA, A.dec), ref = chainRatio(A.sym, B.sym), gap = ref > 0 ? priceGapPct(at, ref) : 0;
+    const priceWarn = !(ref > 0) ? `No price for ${A.sym} against ${B.sym} could be read from the chain to compare with: check the starting price (1 ${A.sym} = ${fmt(at, 8)} ${B.sym}) yourself before you send. `
+      : gap > 10 ? `This starting price (1 ${A.sym} = ${fmt(at, 8)} ${B.sym}) is ${fmt(gap, 0)}% away from the market price on chain (${fmt(ref, 8)} ${B.sym}). Traders would buy the cheap side from your deposit until the price matches. Use the market price unless you are sure. ` : '';
+    if (!(await review({ title: `Create ${A.sym}/${B.sym} at ${fee / 100}% and add the first liquidity`, intro: 'One transaction: the pool is created and your deposit sets its price, so nobody can deposit first.', rows, warn: priceWarn + warn }))) return;
     for (const t of [A, B]) if (!plainAbis[t.id]) plainAbis[t.id] = JSON.parse(JSON.stringify(TOKEN_ABI)); // so the wallet can show the approves
     await send([
       await op(pool, 'create_pool', { token_a: A.id, token_b: B.id, fee_bps: fee }),
@@ -1796,8 +1815,9 @@
     $('rClaimBody').onclick = e => { const b = e.target.closest('[data-claimbal]'); if (b) guarded(doClaimBalance)(b.dataset.claimbal); };
     $('cGo').onclick = guarded(doCreate);
     // create form: show the market price and fill the second amount at it (the owner can still change it)
-    const cPrice = () => { const a = $('cA').value, b = $('cB').value; return T[a] && T[b] && pxOf(a) && pxOf(b) ? pxOf(a) / pxOf(b) : 0; };
-    const cFill = () => { const px = cPrice(); $('cPx').textContent = px ? fmt(px, 8) : '? (no market price: check it yourself)';
+    // AB-143: the price comes from the chain (our KOIN pools' reserves), never from the KoinDX API, as the deposit form does
+    const cPrice = () => { const a = $('cA').value, b = $('cB').value; return T[a] && T[b] ? chainRatio(a, b) : 0; };
+    const cFill = () => { const px = cPrice(); $('cPx').textContent = px ? fmt(px, 8) : '? (no price on chain: check it yourself)';
       const x = parseFloat($('cAmtA').value); if (px && x > 0 && document.activeElement !== $('cAmtB')) $('cAmtB').value = (x * px).toFixed(8).replace(/\.?0+$/, ''); };
     for (const id of ['cA', 'cB']) $(id).addEventListener('change', cFill);
     $('cAmtA').addEventListener('input', cFill);
