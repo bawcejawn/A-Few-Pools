@@ -1783,6 +1783,10 @@
       "type": "pool.address",
       "argument": "pool.address"
     },
+    "pool.share_lock_announce_event": {
+      "type": "pool.share_lock_state",
+      "argument": "pool.share_lock_state"
+    },
     "pool.owner_event": {
       "type": "pool.owner_event",
       "argument": "pool.owner_event"

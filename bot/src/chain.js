@@ -433,8 +433,8 @@ function makeChain(rpcUrls, verifyUrls = []) {
             if (o.upload_contract && o.upload_contract.contract_id === contract && !t.receipt.reverted) events.push({ name: 'upload_contract', tx: t.transaction.id, seq: Number(v.seq_num || 0), args: {} });
           }
           for (const e of (t.receipt.events || [])) {
-            if (e.source !== contract || !/^(pool\.(upgrade_event|upgrade_delay_event|owner_event|share_lock_event|guardian_event|limits_event|paused_event|token_paused_event)|(baskets|votes)\.(upgrade_event|settings_event))$/.test(e.name)) continue;
-            let args = {}; try { args = (await (e.name.startsWith('baskets.') ? bc : e.name.startsWith('votes.') ? vc : pc).decodeEvent(e)).args || {}; } catch (err) {}
+            if (e.source !== contract || !/^(pool\.(upgrade_event|upgrade_delay_event|owner_event|share_lock_event|share_lock_announce_event|guardian_event|limits_event|paused_event|token_paused_event)|(baskets|votes)\.(upgrade_event|settings_event))$/.test(e.name)) continue;
+            let args = {}; try { args = (await (e.name.startsWith('baskets.') ? bc : e.name.startsWith('votes.') ? vc : pc).decodeEvent(e)).args || {}; } catch (err) { args = { decodeFailed: true }; }
             events.push({ name: e.name, tx: t.transaction && t.transaction.id, seq: Number(v.seq_num || 0), args });
           }
         }

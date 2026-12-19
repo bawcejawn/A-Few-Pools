@@ -107,18 +107,22 @@ describe("pool v5 AB-065 direct-call rule", () => {
     lockTx(EVIL, LP, VETH, VUSDT, 999); // another amount
     sign(LP); caller(EVIL);
     expect(() => { new Pool().transfer_shares(new pool.transfer_shares_arguments(LP, EVIL, VETH, VUSDT, 1000)); }).toThrow();
+    expect(MockVM.getErrorMessage()).toBe("the Share lock can move only the shares of your own lock call");
     MockVM.rollbackTransaction();
     lockTx(EVIL, LP, VETH, KOIN_ID, 1000); // another pair
     sign(LP); caller(EVIL);
     expect(() => { new Pool().transfer_shares(new pool.transfer_shares_arguments(LP, EVIL, VETH, VUSDT, 1000)); }).toThrow();
+    expect(MockVM.getErrorMessage()).toBe("the Share lock can move only the shares of your own lock call");
     MockVM.rollbackTransaction();
     lockTx(EVIL, OTHER, VETH, VUSDT, 1000); // another account's lock
     sign(LP); caller(EVIL);
     expect(() => { new Pool().transfer_shares(new pool.transfer_shares_arguments(LP, EVIL, VETH, VUSDT, 1000)); }).toThrow();
+    expect(MockVM.getErrorMessage()).toBe("the Share lock can move only the shares of your own lock call");
     MockVM.rollbackTransaction();
     lockTx(OTHER, LP, VETH, VUSDT, 1000); // a lock() call of another contract
     sign(LP); caller(EVIL);
     expect(() => { new Pool().transfer_shares(new pool.transfer_shares_arguments(LP, EVIL, VETH, VUSDT, 1000)); }).toThrow();
+    expect(MockVM.getErrorMessage()).toBe("the Share lock can move only the shares of your own lock call");
     MockVM.rollbackTransaction();
     lockTx(EVIL, LP, VETH, VUSDT, 1000, 0x787600eb); // another entry point of the Share lock (unlock)
     sign(LP); caller(EVIL);
@@ -129,8 +133,29 @@ describe("pool v5 AB-065 direct-call rule", () => {
     sign(LP); caller(EVIL);
     new Pool().transfer_shares(new pool.transfer_shares_arguments(LP, EVIL, VETH, VUSDT, 1000));
     MockVM.commitTransaction();
+    // the same lock() call can't be used twice: a second move in the same transaction is refused
+    expect(() => { new Pool().transfer_shares(new pool.transfer_shares_arguments(LP, EVIL, VETH, VUSDT, 1000)); }).toThrow();
+    expect(MockVM.getErrorMessage()).toBe("the Share lock can move only the shares of your own lock call");
+    MockVM.rollbackTransaction();
     caller(NONE);
     expect(sharesOf(EVIL)).toBe(1000);
+    // two lock() calls of 500 in one transaction allow two moves of 500, and no third
+    const t2 = new protocol.transaction(new Uint8Array(34));
+    for (let i = 0; i < 2; i++) {
+      const op = new protocol.operation();
+      op.call_contract = new protocol.call_contract_operation(EVIL, 0x0c030586, Protobuf.encode(new pool.share_lock_lock_arguments(LP, VETH, VUSDT, 500, 0, true), pool.share_lock_lock_arguments.encode));
+      t2.operations.push(op);
+    }
+    t2.id![0] = 7; // another transaction id
+    MockVM.setTransaction(t2);
+    sign(LP); caller(EVIL);
+    new Pool().transfer_shares(new pool.transfer_shares_arguments(LP, EVIL, VETH, VUSDT, 500));
+    new Pool().transfer_shares(new pool.transfer_shares_arguments(LP, EVIL, VETH, VUSDT, 500));
+    MockVM.commitTransaction();
+    expect(() => { new Pool().transfer_shares(new pool.transfer_shares_arguments(LP, EVIL, VETH, VUSDT, 500)); }).toThrow();
+    MockVM.rollbackTransaction();
+    caller(NONE);
+    expect(sharesOf(EVIL)).toBe(2000);
     // AB-141: the LP sending shares straight to the Share lock (not through its lock()) is refused: they'd be lost
     lockTx(EVIL, LP, VETH, VUSDT, 1000);
     sign(LP); caller(NONE);

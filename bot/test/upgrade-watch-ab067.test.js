@@ -221,9 +221,43 @@ test('pool v5 (AB-065): a Share lock change is an alert (the owner can name it w
   assert.ok(mails.some(x => /none \(switched off\)/.test(x.body)));
 });
 
+test('pool v5 (AB-115): an announced Share lock change (delay on) is an alert, and a dropped one is reported', async () => {
+  const { bot, chain, mails } = makeBot();
+  const t = bot.upgradeTargets()[0];
+  await bot.upgradeWatch(t);
+  const LOCK = '1FkSxrCK6D3ELi2taw8QLgxPMBUnnoxfgy';
+  chain.hist[OWNER] = [{ name: 'pool.share_lock_announce_event', tx: '0xsa', seq: 0, contract: POOL, args: { value: LOCK, allowed_from: String(Date.UTC(2026, 11, 20)) } }];
+  await bot.upgradeWatch(t);
+  const m = mails.slice(1).find(x => x.title === 'ALERT: pool Share lock change announced');
+  assert.ok(m, JSON.stringify(mails.map(x => x.title)));
+  assert.match(m.body, new RegExp(LOCK));
+  assert.match(m.body, /2026-12-20T00:00:00/);
+  chain.hist[OWNER].push({ name: 'pool.share_lock_announce_event', tx: '0xsa2', seq: 1, contract: POOL, args: {} });
+  await bot.upgradeWatch(t);
+  assert.ok(mails.some(x => x.title === 'pool waiting Share lock change dropped'), JSON.stringify(mails.map(x => x.title)));
+});
+
+test('a Share lock event whose arguments cannot be read is an ALERT, never the calm "dropped" or "switched off" email', async () => {
+  const { bot, chain, mails } = makeBot();
+  const t = bot.upgradeTargets()[0];
+  await bot.upgradeWatch(t);
+  chain.hist[OWNER] = [
+    { name: 'pool.share_lock_announce_event', tx: '0xbad1', seq: 0, contract: POOL, args: { decodeFailed: true } },
+    { name: 'pool.share_lock_event', tx: '0xbad2', seq: 1, contract: POOL, args: { decodeFailed: true } }];
+  await bot.upgradeWatch(t);
+  const bad = mails.filter(x => x.title === 'ALERT: pool Share lock changed (could not read the new value)');
+  assert.strictEqual(bad.length, 2, JSON.stringify(mails.map(x => x.title)));
+  assert.ok(!mails.some(x => /dropped|switched off/.test(x.title + x.body)));
+});
+
+test('the chain reader marks an event it cannot decode (decodeFailed) instead of passing empty arguments', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'chain.js'), 'utf8');
+  assert.match(src, /catch \(err\) \{ args = \{ decodeFailed: true \}; \}/);
+});
+
 test('the chain reader passes pool.share_lock_event through to the watch', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'chain.js'), 'utf8');
-  assert.match(src, /pool\\.\(upgrade_event\|upgrade_delay_event\|owner_event\|share_lock_event\|guardian_event\|limits_event\|paused_event\|token_paused_event\)/);
+  assert.match(src, /pool\\.\(upgrade_event\|upgrade_delay_event\|owner_event\|share_lock_event\|share_lock_announce_event\|guardian_event\|limits_event\|paused_event\|token_paused_event\)/);
 });
 
 test('pool v5 safety switches: guardian, limits, pause and token pause changes each send an email (alerts only)', async () => {

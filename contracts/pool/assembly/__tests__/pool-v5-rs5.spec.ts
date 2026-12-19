@@ -138,9 +138,29 @@ describe("RUN 5 AB-115: a new Share lock waits 24 hours once the upgrade delay i
     new Pool().propose_owner(new pool.propose_owner_arguments(OTHER));
     MockVM.commitTransaction();
     sign(OTHER);
+    MockVM.clearEvents();
     new Pool().accept_owner();
     MockVM.commitTransaction();
     expect(len(new Pool().get_pending_share_lock().value)).toBe(0);
+    // the drop is in the history, named under the old and the new owner, with an empty value (the bot's "dropped" email)
+    expect(eventImpacts("pool.share_lock_announce_event", OWNER, OTHER)).toBe(true, "drop event names both owners");
+    const ev = MockVM.getEvents();
+    for (let i = 0; i < ev.length; i++) if (ev[i].name == "pool.share_lock_announce_event") {
+      const st = Protobuf.decode<pool.share_lock_state>(ev[i].data!, pool.share_lock_state.decode);
+      expect(len(st.value)).toBe(0);
+      expect(st.allowed_from).toBe(0);
+    }
+  });
+  it("a handover with no Share lock waiting emits no drop event", () => {
+    setup(); owner();
+    new Pool().propose_owner(new pool.propose_owner_arguments(OTHER));
+    MockVM.commitTransaction();
+    sign(OTHER);
+    MockVM.clearEvents();
+    new Pool().accept_owner();
+    MockVM.commitTransaction();
+    const ev = MockVM.getEvents();
+    for (let i = 0; i < ev.length; i++) expect(ev[i].name).not.toBe("pool.share_lock_announce_event");
   });
 });
 

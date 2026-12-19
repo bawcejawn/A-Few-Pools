@@ -86,3 +86,8 @@ v2 (`authorize` override, uploaded with `authorizes_call_contract` and `authoriz
 - v5 (AB-115): while the delay is on, a new Share lock named with `set_share_lock` takes effect only when the owner calls
   `accept_share_lock` 24 hours to 8 days later (clearing it stays instant), and the named Share lock may move only the
   shares of the `lock` call the account itself signed in the same transaction.
+  Only top-level `lock` operations in the transaction count (one share move per matching lock call); a `lock` reached
+  through another contract is not seen, so the Share lock's move is refused there. The bot emails when a Share lock change
+  is announced or dropped (`pool.share_lock_announce_event`).
+  Each Share lock move keeps a small permanent record (about 120 bytes, paid in mana by the account that locks) so the
+  same lock call can't be used twice; nothing deletes these records.

@@ -230,6 +230,11 @@ async function gatedPrepare(contract, rpc, expect, what) {
   const u = (await pc.functions.get_upgrade()).result || {}, now = Date.now();
   if (!Number(u.announced_at || 0) || u.cancelled) throw new Error('No upgrade is announced. In the pools page owner panel, press "Announce upgrade" first. Nothing was sent.');
   if (now < Number(u.allowed_from) || now > Number(u.allowed_until)) throw new Error(`The upload window is not open now (open ${new Date(Number(u.allowed_from)).toLocaleString()} to ${new Date(Number(u.allowed_until)).toLocaleString()}). Nothing was sent.`);
+  // AB-123: from pool v5 the announcement names the code; only that exact build can be uploaded (v4 names none)
+  if (u.code_sha256) {
+    const named = Buffer.from(String(u.code_sha256), 'base64url').toString('hex');
+    if (named !== sha256(bytecode)) throw new Error(`The announcement names code ${named.slice(0, 16)}..., not this build (${sha256(bytecode).slice(0, 16)}...). The chain would refuse the upload. Nothing was sent. Cancel the upgrade and announce this build.`);
+  }
   const owner = (await pc.functions.get_owner()).result?.value;
   console.log(`Owner ${owner}. Preparing the upload of this build (${bytecode.length} bytes) with all three permission flags on...`);
   const m = await manaCheck(provider, owner, bytecode.length);

@@ -91,6 +91,7 @@ const LIMIT_STATE_SPACE_ID = 13; // v5 switches: per pool, the reserves at the s
 const TOKEN_PAUSE_SPACE_ID = 14; // v5 switches: tokens paused one by one
 const GUARDIAN_SPACE_ID = 15;    // v5 switches: the pause-only guardian (empty = none)
 const PENDING_SHARE_LOCK_SPACE_ID = 16; // v5 (AB-115): a Share lock named while the delay is on, waiting 24 hours
+const LOCK_MOVES_SPACE_ID = 17;  // v5 (AB-115): per transaction + account + pair + amount, the Share lock moves already made
 
 const UPGRADE_DELAY_MS: u64 = 24 * 3600 * 1000;      // delay ON: an announced upgrade can't happen sooner than this (Carl 2026-12-15: 24 h)
 const UPGRADE_WINDOW_MS: u64 = 7 * 24 * 3600 * 1000; // ...and must happen within this window after the delay
@@ -320,6 +321,14 @@ export class Pool {
     () => new pool.address(new Uint8Array(0))
   );
 
+  lockMoves: Storage.Map<Uint8Array, pool.uint64> = new Storage.Map(
+    this.contractId,
+    LOCK_MOVES_SPACE_ID,
+    pool.uint64.decode,
+    pool.uint64.encode,
+    () => new pool.uint64(0)
+  );
+
   pendingShareLock: Storage.Obj<pool.share_lock_state> = new Storage.Obj(
     this.contractId,
     PENDING_SHARE_LOCK_SPACE_ID,
@@ -471,17 +480,19 @@ export class Pool {
 
   // AB-115: when the named Share lock moves `shares` of the pair ta/tb from `from` to itself, the transaction must
   // hold a top-level call of that Share lock's lock() signed for exactly that: from, this pair (either order), shares.
-  // So a Share lock can never move shares the account did not ask it to lock in this very transaction.
-  _lockCallInTx(sl: Uint8Array, from: Uint8Array, ta: Uint8Array, tb: Uint8Array, shares: u64): bool {
+  // Returns how many such calls the transaction holds; each allows ONE move (counted in lockMoves), so a Share lock can
+  // never move more than the account asked it to lock in this very transaction.
+  _lockCallsInTx(sl: Uint8Array, from: Uint8Array, ta: Uint8Array, tb: Uint8Array, shares: u64): u64 {
+    let n: u64 = 0;
     const ops = bigTransaction().operations;
     for (let i = 0; i < ops.length; i++) {
       const c = ops[i].call_contract;
       if (!c || !Arrays.equal(c.contract_id, sl) || c.entry_point != SHARE_LOCK_LOCK_ENTRY) continue;
       const a = Protobuf.decode<pool.share_lock_lock_arguments>(c.args, pool.share_lock_lock_arguments.decode);
       if (!a.from || !Arrays.equal(a.from!, from) || a.shares != shares || !a.token_a || !a.token_b) continue;
-      if ((Arrays.equal(a.token_a!, ta) && Arrays.equal(a.token_b!, tb)) || (Arrays.equal(a.token_a!, tb) && Arrays.equal(a.token_b!, ta))) return true;
+      if ((Arrays.equal(a.token_a!, ta) && Arrays.equal(a.token_b!, tb)) || (Arrays.equal(a.token_a!, tb) && Arrays.equal(a.token_b!, ta))) n++;
     }
-    return false;
+    return n;
   }
 
   // true if the transaction carries a signature by this contract's own key.
@@ -634,6 +645,7 @@ export class Pool {
    * off. Never this contract's own address.
    * @external
    * @event pool.share_lock_event pool.address
+   * @event pool.share_lock_announce_event pool.share_lock_state
    */
   set_share_lock(args: pool.address): pool.empty_object {
     this._requireOwner();
@@ -727,6 +739,7 @@ export class Pool {
    * @event pool.upgrade_event pool.upgrade_event
    * @event pool.guardian_event pool.address
    * @event pool.share_lock_event pool.address
+   * @event pool.share_lock_announce_event pool.share_lock_state
    * @event pool.limits_event pool.limits
    */
   accept_owner(): pool.empty_object {
@@ -765,7 +778,11 @@ export class Pool {
       System.event("pool.share_lock_event", Protobuf.encode(new pool.address(new Uint8Array(0)), pool.address.encode), [this.contractId, old, n]);
     }
     const psl = this.pendingShareLock.get()!.value;
-    if (psl && psl!.length > 0) this.pendingShareLock.put(new pool.share_lock_state(new Uint8Array(0), 0, 0)); // AB-115
+    if (psl && psl!.length > 0) { // AB-115: a waiting Share lock goes too, and the history says so
+      const off = new pool.share_lock_state(new Uint8Array(0), 0, 0);
+      this.pendingShareLock.put(off);
+      System.event("pool.share_lock_announce_event", Protobuf.encode(off, pool.share_lock_state.encode), [this.contractId, old, n]);
+    }
     const lim = this.limits.get()!;
     if (lim.outflow_bps != 0 || lim.price_bps != 0 || lim.window_s != 0) {
       const offLimits = new pool.limits(0, 0, 0, this._now() / 1000);
@@ -1290,7 +1307,16 @@ export class Pool {
       // lock() moves), so only the Share lock itself may move shares there
       if (!Arrays.equal(caller, sl!)) fail("lock shares with the Share lock's lock(), never by sending them to it");
       // AB-115: and only the shares of the lock() call the account signed in this transaction
-      if (!this._lockCallInTx(sl!, from, ta, tb, args.shares)) fail("the Share lock can move only the shares of your own lock call");
+      const calls = this._lockCallsInTx(sl!, from, ta, tb, args.shares);
+      const idf = System.getTransactionField("id");
+      if (calls == 0 || !idf || idf.bytes_value.length == 0) fail("the Share lock can move only the shares of your own lock call");
+      const amt = new Uint8Array(8);
+      for (let i = 0; i < 8; i++) amt[i] = <u8>((args.shares >> (<u64>(8 * i))) & 0xff);
+      const mk = concat(concat(idf!.bytes_value, from), concat(this._key(ta, tb), amt));
+      const done = this.lockMoves.get(mk)!;
+      if (done.value >= calls) fail("the Share lock can move only the shares of your own lock call");
+      done.value += 1;
+      this.lockMoves.put(mk, done);
     }
     this._enter();
     const key = this._key(ta, tb);
