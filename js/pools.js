@@ -728,8 +728,9 @@
   async function doBkAnnounce() {
     if (!CFG.baskets) throw new Error('This page does not know the Baskets contract.');
     if (!W.address || ((await bkC().functions.get_settings()).result || {}).owner !== W.address) throw new Error('Connect the Baskets owner wallet first.');
-    if (!(await review({ title: 'Announce a Baskets code upgrade', intro: 'Public and on-chain. For 24 hours, ONE upload paid by this wallet and signed by the Baskets contract key is allowed. Press "Cancel Baskets upgrade" right after the upload.', rows: [['Contract', CFG.baskets]], warn: 'This is the Baskets contract, not the pool. Only do this when you are about to upgrade it (Claude gives you the steps).' }))) return;
-    await send([await op(bkC(), 'announce_upgrade', {})], 'Announce Baskets upgrade');
+    if (!(await review({ title: 'Announce a Baskets code upgrade', intro: 'Public and on-chain. It names the new Baskets code (this site\'s build). ONE upload of exactly that code, paid by this wallet and signed by the Baskets contract key, is allowed: from 24 hours to 8 days after this (the Baskets contract running today allows it at once, within 24 hours). Press "Cancel Baskets upgrade" right after the upload.', rows: [['Contract', CFG.baskets], ['New code (sha256)', BASKETS_WASM_SHA256.slice(0, 16) + '...']], warn: 'This is the Baskets contract, not the pool. Only do this when you are about to upgrade it (Claude gives you the steps).' }))) return;
+    // RUN 5 AB-123: Baskets v3 takes the new code's sha256 and the three flags (the v2 running today ignores them)
+    await send([await op(bkC(), 'announce_upgrade', { code_sha256: b64url(BASKETS_WASM_SHA256), authorizes_call_contract: true, authorizes_transaction_application: true, authorizes_upload_contract: true })], 'Announce Baskets upgrade');
     await paintBk();
   }
   async function doBkCancel() {
@@ -744,7 +745,9 @@
     try {
       const up = (await bkC().functions.get_upgrade()).result || {}, a = Number(up.announced_at || 0);
       const open = !!a && Date.now() <= Number(up.allowed_until);
-      el.textContent = open ? `Baskets upgrade window OPEN until ${new Date(Number(up.allowed_until)).toLocaleString()}. Press "Cancel Baskets upgrade" unless you are uploading right now.` : 'No Baskets upgrade window open.';
+      // RUN 5 AB-116: from Baskets v3 the upload waits 24 hours (allowed_from); v2 has no allowed_from (at once)
+      const from = Number(up.allowed_from || a);
+      el.textContent = !open ? 'No Baskets upgrade window open.' : Date.now() < from ? `Baskets upgrade ANNOUNCED: upload allowed from ${new Date(from).toLocaleString()} to ${new Date(Number(up.allowed_until)).toLocaleString()}. Press "Cancel Baskets upgrade" if you did not do this.` : `Baskets upgrade window OPEN until ${new Date(Number(up.allowed_until)).toLocaleString()}. Press "Cancel Baskets upgrade" unless you are uploading right now.`;
       $('bkCancel').disabled = !a;
       el.classList.toggle('open', open);
     } catch (e) { el.textContent = 'Could not read the Baskets upgrade window just now.'; }
@@ -831,7 +834,7 @@
   const BASKETS_SETTINGS = { price_per_week: '1000000000', max_active: 50, request_fee: '100000000' };
   // the fingerprint of contracts/baskets/build/release/baskets.wasm: initialize RUNS inside a transaction the owner wallet
   // signs, so only this exact code may be set up from here (a test checks it against the build)
-  const BASKETS_WASM_SHA256 = '9d8efb344db06f05f0ae9fb99b12db973c2cae9ca40bc7ee9f296218a93c9d42';
+  const BASKETS_WASM_SHA256 = '461d208720091db25f825c86ec65f61104247b9289f29de4edc96c29faf659b6';
   const basketsOps = (contract, bytecodeB64) => window.AFPPrepared.basketsSetupOps(Contract, window.BASKETS_ABI, contract, bytecodeB64,
     { owner: W.address, pay_token: window.OFFICIAL_TOKENS.koinos.find(t => t.sym === 'vUSDT').id, fee_to: CFG.feeTo, ...BASKETS_SETTINGS });
   async function doSendBaskets(fileObj) {

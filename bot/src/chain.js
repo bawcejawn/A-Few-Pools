@@ -382,7 +382,7 @@ function makeChain(rpcUrls, verifyUrls = []) {
     },
     // ---- pool upgrade watch (read-only) ----
     // the announced upgrade (get_upgrade) plus the contract's code hash and permission flags
-    // kind 'baskets': the Baskets contract (its get_upgrade has no allowed_from: an upload is allowed at once)
+    // kind 'baskets': the Baskets contract (v2's get_upgrade has no allowed_from: an upload is allowed at once; v3 has one)
     // kind 'votes': the Roadmap votes contract (same get_upgrade shape as Baskets); kind 'sharelock': the liquidity
     // lock, which has no owner and no upgrade window at all (only its code hash and flags are watched)
     async upgradeState(contract, publicUrls = ['https://api.koinos.io', 'https://api.koinosblocks.com'], kind = 'pool') {
@@ -390,7 +390,8 @@ function makeChain(rpcUrls, verifyUrls = []) {
       if (kind !== 'sharelock') {
         const c = kind === 'baskets' || kind === 'votes' ? new Contract({ id: contract, abi: kind === 'votes' ? VOTES_ABI : BASKETS_ABI, provider }) : poolC(contract);
         const { result: u0 } = await c.functions.get_upgrade();
-        u = kind !== 'pool' && u0 ? { ...u0, allowed_from: u0.announced_at } : u0;
+        // Baskets v3 / Votes (RUN 5 AB-116) answer allowed_from (24 hours later); older ones have none: at once
+        u = kind !== 'pool' && u0 ? { ...u0, allowed_from: u0.allowed_from || u0.announced_at } : u0;
       }
       let meta = null;
       const pub = this._pub || (this._pub = resilient(new Provider(publicUrls), 2));
