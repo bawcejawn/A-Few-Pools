@@ -288,3 +288,28 @@ test('AB-130 review: a future seq saved before the fix is clamped, so a real dec
   p.fetch = serve(decide(Date.now() + 11 * 60e3 - 60e3, false));
   assert.strictEqual(await p.check(), false);
 });
+
+// AB-146 (1) (audit 2026-12-18): the worker emails when a stored pause turns into "running" (from its system allowance)
+test('AB-146: a remote resume is emailed at once; a pause, or running again, is not', async () => {
+  const W = await import(require('url').pathToFileURL(path.join(__dirname, '..', '..', 'workers', 'alerts', 'worker.mjs')).href);
+  const store = new Map();
+  const lim = new W.AlertLimiter({ storage: { get: async k => store.get(k), put: async (k, v) => { store.set(k, v); } } });
+  const limiter = () => ({
+    get: async k => (await (await lim.fetch(new Request('https://limiter/get?k=' + k))).json()),
+    setPause: async d => ({ ok: (await lim.fetch(new Request('https://limiter/pause', { method: 'POST', body: JSON.stringify(d) }))).ok }),
+    take: async b => (await lim.fetch(new Request('https://limiter/take?b=' + b))).ok,
+    refund: async b => (await lim.fetch(new Request('https://limiter/refund?b=' + b))).ok,
+  });
+  const mails = [];
+  const env = { PAUSE_PUBKEY: owner.pub, ALERT_TO: 'owner@example.com', ALERT_FROM: 'bot@example.com', EMAIL: { send: async m => { mails.push(m); } } };
+  const deps = { EmailMessage: class { constructor(f, t, raw) { this.raw = raw; } }, limiter };
+  const post = d => W.handle(new Request('https://w.example/pause', { method: 'POST', body: JSON.stringify(d) }), env, deps);
+  const T = Date.now();
+  assert.strictEqual((await post(decide(T - 3000, true))).status, 200);
+  assert.strictEqual(mails.length, 0, 'a pause is not emailed here');
+  assert.strictEqual((await post(decide(T - 2000, false))).status, 200);
+  assert.strictEqual(mails.length, 1);
+  assert.match(Buffer.from(mails[0].raw.split('\r\n\r\n')[1].replace(/\r\n/g, ''), 'base64').toString(), /resumes trading/);
+  assert.strictEqual((await post(decide(T - 1000, false))).status, 200);
+  assert.strictEqual(mails.length, 1, 'running again: no second email');
+});

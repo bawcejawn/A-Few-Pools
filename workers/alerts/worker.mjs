@@ -220,8 +220,17 @@ async function pauseRoute(request, env, deps) {
   const d = { seq: msg.seq, paused: msg.paused, sig: msg.sig };
   if (!(await verifyPause(env.PAUSE_PUBKEY, d))) return json(403, { ok: false, error: 'bad signature' });
   if (Math.abs(d.seq - Date.now()) > PAUSE_SKEW_MS) return json(403, { ok: false, error: 'the decision\'s time is more than a minute away from the worker clock: set your PC clock right (Windows: Settings > Time > Sync now) and try again' });
+  const before = await lim.get('pause');
   const r = await lim.setPause(d);
-  return r.ok ? json(200, { ok: true, paused: d.paused }) : json(409, { ok: false, error: 'an equal or newer decision is already stored' });
+  if (!r.ok) return json(409, { ok: false, error: 'an equal or newer decision is already stored' });
+  // AB-146 (1): a resume (paused -> running) is emailed from the system allowance, so a resume by someone holding
+  // pause.key is seen at once, not only in the next daily note. The email can't fail the stored decision.
+  if (!d.paused && (!before || before.paused !== false) && setUp(env)) {
+    try {
+      if (await lim.take('system')) await mail(env, deps, lim, 'system', 'Bot remote pause turned OFF (the bot trades again)', `A signed "running" decision dated ${new Date(d.seq).toISOString()} was stored on the worker: the bot resumes trading within a few minutes.\n\nIf you did not run remote-pause-off.bat, run remote-pause-on.bat now and make a new pause key (setup-alerts.mjs).`);
+    } catch (e) { /* never undo the decision because an email failed */ }
+  }
+  return json(200, { ok: true, paused: d.paused });
 }
 
 // AB-084: the cron check. Emails (from the "system" allowance no caller can reach) when the bot has gone quiet, when its
