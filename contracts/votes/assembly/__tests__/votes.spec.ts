@@ -3,6 +3,7 @@
 // The test contract key and signatures below are throwaway, test only (same as the pool and Baskets contracts' tests).
 import { Votes } from "../Votes";
 import { votes } from "../proto/votes";
+import { upArgs, withUpload } from "./upgrade-helpers";
 import { Base58, MockVM, Protobuf, authority, chain, kcs4, protocol, system_calls } from "@koinos/sdk-as";
 
 const CONTRACT_ID = Base58.decode("1KfQ4ACh1xX2b6nRgW6rKabDakC8S1MohD");
@@ -24,7 +25,7 @@ function signedBy(sig: u8[]): void {
   const tx = new protocol.transaction(bytes(TXID));
   const h = new protocol.transaction_header(); h.payer = OWNER; tx.header = h;
   tx.signatures.push(bytes(sig));
-  MockVM.setTransaction(tx);
+  MockVM.setTransaction(withUpload(tx)); // RUN 5 AB-123: the announced code, all three flags on
 }
 function at(ms: u64): void { MockVM.setHeadInfo(new chain.head_info(null, ms, 1)); }
 function auth(account: Uint8Array): void {
@@ -297,7 +298,7 @@ describe("votes", () => {
     auth(OWNER);
     expect(() => { V!.propose_owner(new votes.address(CONTRACT_ID)); }).toThrow("itself");
     V!.propose_owner(new votes.address(BOB));
-    V!.announce_upgrade();
+    V!.announce_upgrade(upArgs());
     MockVM.commitTransaction();
     auth(CAT);
     expect(() => { V!.accept_owner(); }).toThrow("CAT was not offered");
@@ -320,21 +321,23 @@ describe("votes", () => {
     expect(V!.authorize(txa).value).toBe(false);
     expect(V!.authorize(up).value).toBe(false, "no announcement");
     auth(BOB);
-    expect(() => { V!.announce_upgrade(); }).toThrow("only the owner announces");
+    expect(() => { V!.announce_upgrade(upArgs()); }).toThrow("only the owner announces");
     auth(OWNER);
-    V!.announce_upgrade();
+    V!.announce_upgrade(upArgs());
     MockVM.commitTransaction();
     signedBy(SIG_CONTRACT);
-    expect(V!.authorize(up).value).toBe(true, "announced + contract key, paid by the owner");
+    expect(V!.authorize(up).value).toBe(false, "RUN 5 AB-116: not in the first 24 hours");
+    at(1000 * HOUR + 24 * HOUR);
+    expect(V!.authorize(up).value).toBe(true, "announced 24 hours ago + contract key, paid by the owner");
     expect(V!.get_upgrade().announced_at).toBe(0, "AB-043: the upload used the announcement up");
     MockVM.rollbackTransaction(); // probe only: that upload was not sent, the announcement is back
     expect(V!.get_upgrade().announced_at).toBe(1000 * HOUR);
     signedBy(SIG_OTHER);
     expect(V!.authorize(up).value).toBe(false, "announced but another key");
     signedBy(SIG_CONTRACT);
+    at(1000 * HOUR + 8 * 24 * HOUR + 1);
+    expect(V!.authorize(up).value).toBe(false, "window over 8 days after the announcement");
     at(1000 * HOUR + 25 * HOUR);
-    expect(V!.authorize(up).value).toBe(false, "window over after 24 hours");
-    at(1000 * HOUR + 1 * HOUR);
     auth(OWNER);
     V!.cancel_upgrade();
     MockVM.commitTransaction();

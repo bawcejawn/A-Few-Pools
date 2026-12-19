@@ -25,6 +25,8 @@ const provider = new Provider([D.rpc]);
 const WASM = fs.readFileSync(path.join(__dirname, '..', 'contracts', 'votes', 'build', 'release', 'votes.wasm'));
 const ABI = require('../contracts/votes/build/votes-abi.json');
 const TOKEN_ABI = require('./fixtures/kcs4-token-abi.json');
+// RUN 5 AB-123: an announcement names the new code's sha256 (base64url, koilib's plain bytes) and all three flags
+const announceFor = wasm => ({ code_sha256: require('crypto').createHash('sha256').update(wasm).digest('base64url'), authorizes_call_contract: true, authorizes_transaction_application: true, authorizes_upload_contract: true });
 const E8 = 100000000n;
 
 let failures = 0;
@@ -162,21 +164,73 @@ async function main() {
   };
   const windowOf = async () => BigInt(((await C(owner).functions.get_upgrade()).result || {}).announced_at || 0);
   await expectFail('an upload without an owner announcement is refused, even with the contract key', upload, REFUSED);
-  await expectFail('only the owner announces an upgrade', () => send(bob, [[C(bob).functions.announce_upgrade, {}]]));
-  await send(owner, [[C(owner).functions.announce_upgrade, {}]]);
-  await expectFail('AB-043: inside the window, an upload paid by another wallet (with the contract key) is refused', strangerPaid);
-  check('AB-043: a refused upload leaves the window open', (await windowOf()) > 0n);
-  let upOk = false; try { await upload(); upOk = true; } catch (e) { console.log('  upload error: ' + String(e.message || e).slice(0, 140)); }
-  check('after the owner announces, the owner-paid upload signed by the contract key goes through', upOk);
-  check('AB-043: the upload used the announcement up (the write in authorize persists on a real chain)', (await windowOf()) === 0n);
-  await expectFail('AB-043: a second upload with the same announcement is refused', upload, REFUSED);
+  await expectFail('only the owner announces an upgrade', () => send(bob, [[C(bob).functions.announce_upgrade, announceFor(WASM)]]));
+  await expectFail('RUN 5 AB-123: announcing with a flag off is refused', () => send(owner, [[C(owner).functions.announce_upgrade, { ...announceFor(WASM), authorizes_call_contract: false }]]));
+  await send(owner, [[C(owner).functions.announce_upgrade, announceFor(WASM)]]);
+  const u5 = (await C(owner).functions.get_upgrade()).result || {};
+  check('RUN 5: the upgrade view names the announced code and opens the upload 24 hours later',
+    BigInt(u5.allowed_from || 0) === BigInt(u5.announced_at || 0) + 24n * 3600000n && u5.code_sha256 === announceFor(WASM).code_sha256, u5);
+  // RUN 5 AB-116: this code always waits 24 hours, which this local chain can't reach (its clock moves only with
+  // blocks); the accepted upload and the one-upload rule are covered by contracts/votes specs (votes-rs5.spec.ts) and
+  // by the live-code upgrade below, which runs on chain under the live code's rules.
+  await expectFail('RUN 5 AB-116: an upload inside the first 24 hours is refused, even paid by the owner and signed by the contract key', upload, REFUSED);
+  await expectFail('AB-043: an upload paid by another wallet (with the contract key) is refused', strangerPaid);
+  check('a refused upload leaves the announcement in place', (await windowOf()) > 0n);
   t = await tallies(['koin-poll', 'base-tab']);
-  check('votes survive an upgrade', t[0].voters === 2 && t[1].down === '1', t);
+  check('votes unchanged by the refused uploads', t[0].voters === 2 && t[1].down === '1', t);
   await send(owner, [[C(owner).functions.cancel_upgrade, {}]]);
+  check('cancel_upgrade closes the window', (await windowOf()) === 0n);
   await expectFail('after cancel_upgrade the upload is refused again', upload, REFUSED);
   await expectFail('the contract key cannot vote as the contract', () => send(key, [[C(key).functions.vote, { voter: key.address, item: 'base-tab', choice: 1 }]], '500000000'), REFUSED);
   t = await tallies(['base-tab']);
   check('totals unchanged after the refused tries', !Number(t[0].up || 0) && t[0].down === '1', t);
+
+  // RUN 5 AB-124: the mainnet path. The live Roadmap votes code (integration/fixtures/votes-live.wasm, sha 129ef5a9...,
+  // set up 2026-12-06) is upgraded in place to this build: the owner, opened items, votes and rule locks must survive,
+  // and deploy.js upgrade refuses any other live code (or, on this node without fingerprints, refuses outright).
+  {
+    const LIVE = fs.readFileSync(path.join(__dirname, 'fixtures', 'votes-live.wasm')), LIVE_ABI = require('./fixtures/votes-live-abi.json');
+    const k = Signer.fromSeed('a-few-pools-votes-live-' + Date.now()); k.provider = provider;
+    const L = s => new Contract({ id: k.address, abi: LIVE_ABI, provider, signer: s });
+    const N = s => new Contract({ id: k.address, abi: ABI, provider, signer: s });
+    const lc = new Contract({ id: k.address, abi: LIVE_ABI, provider, signer: k, bytecode: LIVE });
+    const t0 = new Transaction({ provider, signer: k, options: { payer: owner.address, rcLimit: await rcOf(owner) } });
+    await t0.pushOperation((await lc.deploy({ abi: JSON.stringify(LIVE_ABI), authorizesCallContract: true, authorizesTransactionApplication: true, authorizesUploadContract: true, onlyOperation: true })).operation);
+    await t0.pushOperation((await lc.functions.initialize({ owner: owner.address }, { onlyOperation: true })).operation);
+    await t0.prepare(); await owner.signTransaction(t0.transaction); await k.signTransaction(t0.transaction);
+    { const r = await provider.sendTransaction(t0.transaction, true); await r.transaction.wait('byBlock', 60000); }
+    await send(owner, [[L(owner).functions.set_rule, { item: 'live-item', mode: 0 }]]);
+    await send(ann, [[L(ann).functions.vote, { voter: ann.address, item: 'live-item', choice: 1 }]]);
+    await send(bob, [[L(bob).functions.vote, { voter: bob.address, item: 'live-item', choice: 2 }]]);
+    fs.writeFileSync(KEYFILE, k.getPrivateKey('wif', true), { mode: 0o600 });
+    const NOFP = /does not show the live code fingerprint/;
+    const p0 = await deployJs('upgrade', k.address, D.rpc, '--yes');
+    const fp = !NOFP.test(p0.out);
+    check('AB-124: deploy.js upgrade refuses without an announcement (or, on a node without fingerprints, refuses outright)', p0.code !== 0 && (fp ? /No upgrade is announced/.test(p0.out) : true) && /Nothing was prepared/.test(p0.out), p0.out.slice(-200));
+    await send(owner, [[N(owner).functions.announce_upgrade, announceFor(WASM)]]); // the live code ignores the arguments
+    const p1 = await deployJs('upgrade', k.address, D.rpc, '--yes');
+    if (fp) check('AB-124: deploy.js upgrade prepares over the live Votes code', p1.code === 0 && /Prepared \(NOT sent\)/.test(p1.out), p1.out.slice(-300));
+    else check('info: this node cannot show code fingerprints, so deploy.js refuses to prepare (fail-closed); the upload below is built by the test', p1.code !== 0 && NOFP.test(p1.out));
+    const nc = new Contract({ id: k.address, abi: ABI, provider, signer: k, bytecode: WASM });
+    let ok = false;
+    try {
+      const tx = new Transaction({ signer: owner, provider, options: { payer: owner.address, rcLimit: await rcOf(owner) } });
+      await tx.pushOperation((await nc.deploy({ abi: JSON.stringify(ABI), authorizesCallContract: true, authorizesTransactionApplication: true, authorizesUploadContract: true, onlyOperation: true })).operation);
+      await tx.prepare(); await k.signTransaction(tx.transaction); await owner.signTransaction(tx.transaction);
+      const r = await provider.sendTransaction(tx.transaction, true); await r.transaction.wait('byBlock', 60000);
+      ok = !(r.receipt && r.receipt.reverted);
+    } catch (e) { console.log('  live upgrade error: ' + String(e.message || e).slice(0, 140)); }
+    check('AB-124: the live Votes code is upgraded in place to this build (owner pays, contract key signs)', ok);
+    const st = (await N(owner).functions.get_settings()).result || {};
+    check('AB-124: the owner survives the upgrade', st.owner === owner.address, st);
+    const lt = ((await N(owner).functions.get_tallies({ ids: ['live-item'] })).result || {}).tallies || [];
+    check('AB-124: opened items, votes and rule locks survive the upgrade', lt.length === 1 && lt[0].up === '1' && lt[0].down === '1' && lt[0].voters === 2 && lt[0].open === true && lt[0].locked === true, lt);
+    const u6 = (await N(owner).functions.get_upgrade()).result || {};
+    check('AB-124: the upload used the announcement up', !Number(u6.announced_at || 0), u6);
+    await send(ann, [[N(ann).functions.vote, { voter: ann.address, item: 'live-item', choice: 0 }]]);
+    const lt2 = ((await N(owner).functions.get_tallies({ ids: ['live-item'] })).result || {}).tallies || [];
+    check('AB-124: a vote made under the live code can be taken back under the new code', !Number(lt2[0].up || 0) && lt2[0].voters === 1, lt2);
+  }
 
   console.log(failures ? `VOTES: ${failures} FAILED` : 'VOTES: ALL PASS');
   process.exit(failures ? 1 : 0);

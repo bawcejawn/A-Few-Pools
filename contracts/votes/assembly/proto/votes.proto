@@ -81,7 +81,26 @@ message vote_event {
   uint64 weight = 4 [jstype = JS_STRING];
 }
 
+// From the RUN 5 fix (AB-116/AB-123): the upload is allowed only from allowed_from (24 hours after the announcement)
+// to allowed_until (7 days after that), and only of the code named by code_sha256.
 message upgrade_info {
   uint64 announced_at = 1 [jstype = JS_STRING];
   uint64 allowed_until = 2 [jstype = JS_STRING];
+  uint64 allowed_from = 3 [jstype = JS_STRING];
+  bytes code_sha256 = 4;
+}
+
+// what space 4 holds (field 1 is what the live code stored there as a bare uint64, so an older announcement reads
+// back with no code named, and can never be used for an upload)
+message upgrade_state {
+  uint64 announced_at = 1 [jstype = JS_STRING];
+  bytes code_sha256 = 2;
+}
+
+// AB-123: the new code's sha256 and the authorize flags it will be uploaded with (all three must be on)
+message announce_upgrade_arguments {
+  bytes code_sha256 = 1;
+  bool authorizes_call_contract = 2;
+  bool authorizes_transaction_application = 3;
+  bool authorizes_upload_contract = 4;
 }
