@@ -58,3 +58,13 @@ test('AB-076: open listings (not replies) are still read from the start', async 
   assert.match(src, /readOpenList\(read, 'get_replies', \{ id: String\(want\) \}, now, pages, !all\)/);
   assert.match(src, /readOpenList\(read, 'get_listings', \{\}, now, pages\)/);
 });
+
+test('AB-129 review: a full read that fails part way keeps the quick result, marked incomplete', async () => {
+  const b = await imp();
+  const { read } = board(300);
+  let calls = 0;
+  const flaky = async (m, a) => { if (++calls > 12) throw new Error('rate limited'); return read(m, a); };
+  const box = await b.inbox({ mine: [{ id: 7n, kind: 2 }], now, read: flaky });
+  assert.ok(box.list.some((m) => m.id === 100000n), 'the quick read still shows the newest reply');
+  assert.strictEqual(box.complete, false);
+});

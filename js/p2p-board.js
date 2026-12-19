@@ -160,7 +160,7 @@ export async function replies({ provider, address, id, now, pages = 10, details 
 /** My inbox: the open messages that answer any of my open listings or messages (`mine`, at most 10), keeping only
  *  those `keep` accepts. Returns { list, complete }: complete is false when free messages flooded a listing past what
  *  was read (AB-076), and the page must then say that not everything is shown. */
-export const ALL_REPLY_PAGES = 500; // 10,000 messages on one listing
+export const ALL_REPLY_PAGES = 150; // 3,000 messages on one listing (more: the page says not all are shown)
 export async function inbox({ provider, address, mine, now, keep = () => true, read = reader(address, provider) }) {
   const list = [];
   let complete = true;
@@ -168,7 +168,8 @@ export async function inbox({ provider, address, mine, now, keep = () => true, r
     let r = await replies({ id: l.id, now, read, details: true });
     // AB-129: a flooded list is then read in full (a spammer's cancel can move the real reply into the middle that
     // the first-page-plus-end read skips). Reads cost nothing; at most ALL_REPLY_PAGES pages of 20.
-    if (!r.complete) r = await replies({ id: l.id, now, read, details: true, all: true, pages: ALL_REPLY_PAGES });
+    // A failed full read keeps the quick result (marked incomplete): a spammer can't turn "incomplete" into "nothing"
+    if (!r.complete) { try { r = await replies({ id: l.id, now, read, details: true, all: true, pages: ALL_REPLY_PAGES }); } catch (e) { r.complete = false; } }
     if (!r.complete) complete = false;
     for (const m of r.list) if (keep(m)) list.push(m);
   }
