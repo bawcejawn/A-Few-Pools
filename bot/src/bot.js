@@ -2104,12 +2104,27 @@ class Bot {
     const save = () => { if (run != null && this.upgradeBusyAt !== run) throw new Error('check ran past its deadline; a newer check owns the state'); fs.writeFileSync(this.upgradeFile(t), JSON.stringify(s)); }; // a failed save is an error (never a silent resend loop)
     save();
     const left = [];
-    for (const al of s.pending) {
+    // AB-121: each code, upload, announcement or owner alert is its own email (kind "upgrade"). All waiting low notes
+    // (pauses, resumes, limits, lowered fees) of this contract go out as ONE summary email outside the upgrade
+    // allowance, so a flood of token pauses can't hold back another contract's upgrade alert. After a failed send the
+    // rest waits for the next check (no resend storm).
+    let failed = false;
+    for (const al of s.pending.filter(a => !a.low)) {
       let ok = false;
-      try { ok = await this.notifier.send('alert', 'upgrade:' + al.key, al.title, al.body, 0); } catch (e) { this.log('upgrade alert email failed: ' + e.message); }
-      if (ok) s.seen.push('sent:' + al.key); else left.push(al);
+      if (!failed) { try { ok = await this.notifier.send('alert', 'upgrade:' + al.key, al.title, al.body, 0); } catch (e) { this.log('upgrade alert email failed: ' + e.message); } }
+      if (ok) s.seen.push('sent:' + al.key); else { left.push(al); failed = true; }
     }
-    s.pending = left; s.seen = s.seen.slice(-100);
+    const lows = s.pending.filter(a => a.low);
+    if (lows.length) {
+      let ok = false;
+      if (!failed) {
+        const shown = lows.slice(0, 40);
+        const body = `${lows.length} change${lows.length === 1 ? '' : 's'} to ${n} contract \`${contract}\` (pauses, resumes, limits or lowered fees):\n\n` + shown.map(a => `- ${a.title}: ${String(a.body).split('\n')[0]}`).join('\n') + (lows.length > shown.length ? `\n- ... and ${lows.length - shown.length} more (the bot log lists them all)` : '') + `\n\nIf you did not do these, check the Owner panel.`;
+        try { ok = await this.notifier.send('alert', `watch-notes:${t.kind}:${contract}:${lows[0].key}`, lows.length === 1 ? lows[0].title : `${N}: ${lows.length} pause or settings notes`, body, 0); } catch (e) { this.log('watch notes email failed: ' + e.message); }
+      }
+      if (ok) for (const a of lows) s.seen.push('sent:' + a.key); else left.push(...lows);
+    }
+    s.pending = left; s.seen = s.seen.slice(-Math.max(100, lows.length + 100));
     save();
     if (left.length) throw new Error(`${left.length} upgrade alert email(s) not sent yet; retrying every check`);
     if (!st.hash) throw new Error(`could not read the ${n} contract code hash from any node`);

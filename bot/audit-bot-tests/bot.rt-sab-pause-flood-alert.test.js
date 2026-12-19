@@ -36,7 +36,7 @@ function makeBot() {
   // the Worker's urgent allowance, as a counter the test refills once per "hour"
   const notifier = {
     quota: 1000,
-    async send(kind, key, title, body) { if (this.quota <= 0) return false; this.quota--; mails.push({ key, title }); return true; },
+    async send(kind, key, title, body) { if (this.quota <= 0) return false; this.quota--; mails.push({ key, title, body }); return true; },
     dailyDue() { return null; },
   };
   const bot = new Bot({ mode: 'paper', rpc: [], producerAddress: '1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd', reserveKoin: 100, lowBalanceKoin: 150, pollMs: 3000, remotePause: false,
@@ -74,7 +74,10 @@ test('AB-101: only a real change of the pause state is an email; ALERT: titles j
     ev(6, 'pool.token_paused_event', { token: 'T2', value: true, by: OWNER })];
   const before = mails.length;
   await bot.upgradeWatch(t);
-  assert.deepStrictEqual(mails.slice(before).map(m => m.title), ['pool contract PAUSED', 'pool contract resumed', 'pool: a token was PAUSED', 'pool: a token was PAUSED']);
+  // AB-121 (RUN 5): the four real changes go out as ONE summary email (low notes never use the upgrade allowance)
+  const got = mails.slice(before);
+  assert.deepStrictEqual(got.map(m => m.title), ['Pool: 4 pause or settings notes']);
+  for (const want of ['pool contract PAUSED', 'pool contract resumed', 'pool: a token was PAUSED']) assert.ok(got[0].body.includes(want), want);
   // the state is remembered between checks: the same pause again later is still no email
   chain.hist[OWNER].push(ev(7, 'pool.paused_event', { paused: false }), ev(8, 'pool.token_paused_event', { token: 'T1', value: false, by: OWNER }));
   const b2 = mails.length;
