@@ -103,7 +103,7 @@ function makeChain(rpcUrls, verifyUrls = []) {
   const primary = rpcUrls.length > 1 ? resilient(new Provider([rpcUrls[0]]), 2) : provider;
   const poolC = (c, prov = provider) => new Contract({ id: c, abi: POOL_ABI, provider: prov });
   const periphery = new Contract({ id: ADDR.PERIPHERY, abi: globalThis.PERIPHERY_ABI, provider });
-  const tokenC = id => new Contract({ id: contractAddr(id), abi: globalThis.TOKEN_ABI, provider });
+  const tokenC = (id, prov = provider) => new Contract({ id: contractAddr(id), abi: globalThis.TOKEN_ABI, provider: prov });
 
   // tiny protobuf varint reader for raw contract reads
   function pb(buf) {
@@ -315,7 +315,7 @@ function makeChain(rpcUrls, verifyUrls = []) {
     async ownFees(contract, pairs) {
       const out = [];
       for (const [a, b] of pairs) {
-        const { result: r } = await poolC(contract).functions.get_pool({ token_a: contractAddr(a), token_b: contractAddr(b) });
+        const { result: r } = await poolC(contract, primary).functions.get_pool({ token_a: contractAddr(a), token_b: contractAddr(b) });
         if (!r || !r.exists) continue;
         out.push({ tokenA: r.token_a, tokenB: r.token_b, feesA: BigInt(r.owner_fees_a || 0), feesB: BigInt(r.owner_fees_b || 0),
           reserveA: BigInt(r.reserve_a || 0), reserveB: BigInt(r.reserve_b || 0), totalShares: BigInt(r.total_shares || 0) });
@@ -349,20 +349,22 @@ function makeChain(rpcUrls, verifyUrls = []) {
     },
     // ---- a token's code fingerprint (read-only): sha256 of its uploaded code as lower-case hex, without the 0x and
     // multihash (1220) prefixes; '' when the node gives none. Used for CODE_TOKENS in bot.js. ----
+    // AB-133: safety reads (code pins, contract checks, owner fees, peg balances, receipts) come from the first rpc
+    // node only: a fallback node that lies could otherwise answer the pinned hash for changed code
     async codeHash(contract) {
-      const r = await provider.invokeGetContractMetadata(contract);
+      const r = await primary.invokeGetContractMetadata(contract);
       const h = String((r && r.value && r.value.hash) || '').toLowerCase().replace(/^0x/, '').replace(/^1220(?=[0-9a-f]{64}$)/, '');
       return /^[0-9a-f]{64}$/.test(h) ? h : '';
     },
     // ---- launched-pair tokens (read-only): code fingerprint, upload permission flag and, for the Koinos Tools
     // launch template only, its get_token_settings (read with our own trimmed ABI, never one read from the chain) ----
     async launchInfo(contract) {
-      const r = await provider.invokeGetContractMetadata(contract);
+      const r = await primary.invokeGetContractMetadata(contract);
       const v = (r && r.value) || {};
       const hash = String(v.hash || '').toLowerCase().replace(/^0x/, '').replace(/^1220(?=[0-9a-f]{64}$)/, '');
       const out = { hash: /^[0-9a-f]{64}$/.test(hash) ? hash : '', uploadFlag: v.authorizes_upload_contract === true, settings: null };
       if (LAUNCH.TEMPLATE_CODE.includes(out.hash)) {
-        const { result } = await new Contract({ id: contract, abi: LAUNCH.READ_ABI, provider }).functions.get_token_settings({});
+        const { result } = await new Contract({ id: contract, abi: LAUNCH.READ_ABI, provider: primary }).functions.get_token_settings({});
         out.settings = result || null;
       }
       return out;
@@ -375,12 +377,12 @@ function makeChain(rpcUrls, verifyUrls = []) {
       // {"error":"contract does not exist","code":102} with no logs. Anything else counts as a contract or throws, so a
       // failure is never read as "wallet" (the caller then refuses and sends nothing).
       try {
-        const r = await provider.invokeGetContractMetadata(addr);
+        const r = await primary.invokeGetContractMetadata(addr);
         return !!(r && r.value && r.value.hash && String(r.value.hash).replace(/^0x/, '').length > 0);
       } catch (e) {
         if (!/unknown rpc/i.test(String(e && e.message || e)) || !rpcUrls.every(u => /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/.test(u))) throw e;
       }
-      try { await provider.call('chain.read_contract', { contract_id: addr, entry_point: 0, args: '' }); return true; } catch (e) {
+      try { await primary.call('chain.read_contract', { contract_id: addr, entry_point: 0, args: '' }); return true; } catch (e) {
         let j = null; try { j = JSON.parse(String(e && e.message || '')); } catch (x) {}
         if (j && j.error === 'contract does not exist' && j.code === 102 && (!j.logs || j.logs.length === 0)) return false;
         if (j && typeof j.code === 'number' && j.code !== 102 && !/unknown rpc|deadline|internal server error/i.test(String(j.error) + String(j.data || ''))) return true;
@@ -488,6 +490,11 @@ function makeChain(rpcUrls, verifyUrls = []) {
       const { result } = await tokenC(token).functions.balanceOf({ owner });
       return BigInt((result && result.value) || 0);
     },
+    // AB-133: a balance that a safety check relies on (the peg check's "the pair really holds it"), first node only
+    async primaryBalance(token, owner) {
+      const { result } = await tokenC(token, primary).functions.balanceOf({ owner });
+      return BigInt((result && result.value) || 0);
+    },
     async mana(owner) { return BigInt(await provider.getAccountRc(owner)); },
     async allowance(token, owner, spender) {
       const { result } = await tokenC(token).functions.allowance({ owner, spender: spender || ADDR.PERIPHERY });
@@ -546,12 +553,12 @@ function makeChain(rpcUrls, verifyUrls = []) {
       let seen = Number.isFinite(sinceHeight) ? sinceHeight : null, noReceipt = 0;
       while (Date.now() < end) {
         try {
-          const hi = await provider.getHeadInfo();
+          const hi = await primary.getHeadInfo(); // AB-133: receipts (reverted or not) from the first node only
           const h = Number(hi.head_topology.height);
           if (seen == null) seen = h - 1; // the block being built may already hold it
           if (h > seen) {
             const from = Math.max(seen + 1, h - 19);
-            const r = await provider.call('block_store.get_blocks_by_height', { head_block_id: hi.head_topology.id, ancestor_start_height: String(from), num_blocks: h - from + 1, return_block: true, return_receipt: true });
+            const r = await primary.call('block_store.get_blocks_by_height', { head_block_id: hi.head_topology.id, ancestor_start_height: String(from), num_blocks: h - from + 1, return_block: true, return_receipt: true });
             let missing = false;
             for (const it of (r && r.block_items) || []) {
               if (!((it.block && it.block.transactions) || []).some(t => t && t.id === txId)) continue;

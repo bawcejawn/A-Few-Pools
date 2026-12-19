@@ -676,7 +676,8 @@ class Bot {
       if (!(tRes > 0n) || !(kRes > 0n)) return null;
       // AB-103: token0 names only one side. Both sides are checked: the pair really holds at least its reserve of
       // this coin AND of KOIN (read from the two token contracts), so a pair of KOIN and a look-alike never counts
-      const [hasT, hasK] = await Promise.all([this.chain.balance(t, p.id), this.chain.balance('koin', p.id)]);
+      const bal = (this.chain.primaryBalance || this.chain.balance).bind(this.chain); // AB-133: first node only
+      const [hasT, hasK] = await Promise.all([bal(t, p.id), bal('koin', p.id)]);
       if (!(typeof hasT === 'bigint' && hasT >= tRes) || !(typeof hasK === 'bigint' && hasK >= kRes)) return null;
       return Number(kRes) / Number(tRes);
     };
