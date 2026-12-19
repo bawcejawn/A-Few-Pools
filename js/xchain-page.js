@@ -392,14 +392,20 @@ async function lockOn(chain, contract, { sender, receiver, token, amount, hashlo
 // The claim step is one function in tools/cross-chain-swap/src/claim.js (easy for another app to wrap).
 // secretPublic: the secret is already on a chain (the taker's claim, or the maker's retry). offer: the terms from
 // the maker's swap backup (a first claim must pay exactly these).
+// AB-189: lock contracts that keep the A Few Pools fee inside claim themselves; the page adds no fee claim to theirs
+export const FEE_IN_CONTRACT = Object.freeze(['afp-htlc/1']);
+export const pageFeeFor = (template) => !FEE_IN_CONTRACT.includes(String(template || ''));
+
 // AB-148: a first claim reads the lock again on the chain's second node (required on a mainnet).
 async function claim(chain, contract, id, secret, secretPublic, onStep, offer) {
   await termsAgreed('beforeSend');
   const second = secondRpc(chain);
   if (chain.kind === 'koinos') {
     const payer = koinosWallet();
-    // A Few Pools fee (mainnet): 0.15% of the KOIN claimed (at most $15), from the receiver, in the claim transaction itself
-    const fee = isMainnet(chain) ? claimFees(await readKoinosLock({ provider: kProvider(chain.rpc), address: contract, id }), payer, feeWallet(), chain.network, await readFeePrices(kProvider(chain.rpc))) : [];
+    // A Few Pools fee (mainnet): 0.15% of the KOIN claimed (at most $15), from the receiver, in the claim transaction
+    // itself. AB-189: not when the lock contract keeps the fee itself (the sealed afp-htlc/1 lock): never twice.
+    const own = isMainnet(chain) ? await koinos.readKoinosHtlc({ nodeUrl: chain.rpc, provider: kProvider(chain.rpc), address: contract, requireListed: false }).catch(() => null) : null;
+    const fee = isMainnet(chain) && pageFeeFor(own && own.template) ? claimFees(await readKoinosLock({ provider: kProvider(chain.rpc), address: contract, id }), payer, feeWallet(), chain.network, await readFeePrices(kProvider(chain.rpc))) : [];
     return claimSwap({ chain, contract, id, secret, secretPublic, offer, onStep, provider: kProvider(chain.rpc), nodeUrl: chain.rpc, signer: window.kondor.getSigner(payer), koinos, extraOperations: await feeOperation(fee),
       ...(second ? { secondNodeUrl: second, secondProvider: kProvider(second) } : {}),
     });

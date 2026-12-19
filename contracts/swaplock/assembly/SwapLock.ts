@@ -14,9 +14,10 @@
 //    (amounts too small for one unit of fee pay none). The receiver gets the rest, in ONE transfer. A refund pays no
 //    fee (fee on success only). The fees wait in the contract, counted per token, until anyone sends them to the fee
 //    wallet (withdraw_fees). So the fee wallet never takes part in a claim: a token that refuses transfers to the fee
-//    wallet can never block a claim (on Koinos a refused transfer reverts the whole transaction, and a failed claim
-//    after the other side has seen the secret would cost the receiver their half). A claim to the fee wallet itself
-//    pays no fee.
+//    wallet can never block a claim. A claim to the fee wallet itself pays no fee. What this can NOT prevent (AB-187):
+//    a token whose issuer pauses ALL transfers makes the claim itself revert, and the secret is then already public
+//    in that failed transaction; the receiver can only claim once transfers work again, before the deadline. That is
+//    why only KOIN (which can't be paused) is listed on mainnet (contracts/swaplock/deploy.js refuses anything else).
 //  - The fee wallet, fee, caps and the list of tokens lock accepts (AB-181) are set ONCE by initialize, signed by the
 //    contract key, and can never change. initialize must ride in the very transaction that uploads this code (AB-185)
 //    and refuses unless the contract's storage is empty (AB-180: no lock, fee or record can be planted at this address
@@ -269,8 +270,8 @@ export class SwapLock {
   // Tokens out: exactly `amount` leaves the contract, to `to`; answers what `to`'s balance really went up by
   // (AB-115: a token that delivers less is recorded, not refused, because a failed claim after the secret is public
   // would cost the receiver. A token that REFUSES the transfer reverts the whole transaction on Koinos: nothing here
-  // can stop that, so the receiver's own token choice is the only thing that can block their claim; claim_to helps
-  // when only the receiver's address is refused.)
+  // can stop that (AB-187: a paused token blocks claim AND refund until it is unpaused), so only tokens that can't
+  // be paused belong on the list; claim_to helps when only the receiver's address is refused.)
   _payOut(token: Uint8Array, to: Uint8Array, amount: u64): u64 {
     const before = this._balance(token);
     const toBefore = this._balanceOf(token, to);
