@@ -25,6 +25,7 @@ test('v3: refused before allowed_from, after allowed_until, and for other code; 
   assert.match(announceProblem(up, WASM, T + 193 * H), /closed/);
   assert.match(announceProblem(up, OTHER, T + 25 * H), /names code abababab/);
   assert.strictEqual(announceProblem(up, WASM, T + 25 * H), '');
+  assert.match(announceProblem({ ...up, code_sha256: undefined }, WASM, T + 25 * H), /names no code/);
 });
 
 test('v2 (running today): no code named and no allowed_from, open at once within 24 hours; nothing announced refused', () => {

@@ -204,6 +204,7 @@ function announceProblem(up, wasm, now) {
   if (!Number(up.announced_at || 0)) return 'No upgrade is announced. On the Owner page, press "Announce Baskets upgrade" first.';
   if (now > Number(up.allowed_until)) return `The upload window closed at ${new Date(Number(up.allowed_until)).toLocaleString()}. Announce again.`;
   if (up.allowed_from && now < Number(up.allowed_from)) return `The upload window opens at ${new Date(Number(up.allowed_from)).toLocaleString()} (24 hours after the announcement). Try again then.`;
+  if (up.allowed_from && !up.code_sha256) return 'The announcement names no code (left from before v3): the chain would refuse any upload. Cancel the upgrade and announce this build.';
   if (up.code_sha256) {
     const named = Buffer.from(String(up.code_sha256), 'base64url').toString('hex');
     if (named !== wasm) return `The announcement names code ${named.slice(0, 16)}..., not this build (${wasm.slice(0, 16)}...). The chain would refuse the upload. Cancel the upgrade and announce this build.`;

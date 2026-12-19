@@ -96,6 +96,12 @@ function resilient(provider, tries = 4) {
   return provider;
 }
 
+// a contract's get_upgrade answer as the watch reads it. Baskets v3 / Votes (RUN 5 AB-116) answer allowed_from
+// (24 hours after the announcement); Baskets v2 and older Votes have none: their upload is allowed at once.
+function upgradeView(kind, u0) {
+  return kind !== 'pool' && u0 ? { ...u0, allowed_from: u0.allowed_from || u0.announced_at } : u0;
+}
+
 function makeChain(rpcUrls, verifyUrls = []) {
   const provider = resilient(new Provider(rpcUrls));
   const verifiers = verifyUrls.map(u => resilient(new Provider([u]), 2));
@@ -390,8 +396,7 @@ function makeChain(rpcUrls, verifyUrls = []) {
       if (kind !== 'sharelock') {
         const c = kind === 'baskets' || kind === 'votes' ? new Contract({ id: contract, abi: kind === 'votes' ? VOTES_ABI : BASKETS_ABI, provider }) : poolC(contract);
         const { result: u0 } = await c.functions.get_upgrade();
-        // Baskets v3 / Votes (RUN 5 AB-116) answer allowed_from (24 hours later); older ones have none: at once
-        u = kind !== 'pool' && u0 ? { ...u0, allowed_from: u0.allowed_from || u0.announced_at } : u0;
+        u = upgradeView(kind, u0);
       }
       let meta = null;
       const pub = this._pub || (this._pub = resilient(new Provider(publicUrls), 2));
@@ -406,6 +411,7 @@ function makeChain(rpcUrls, verifyUrls = []) {
       return {
         announcedAt: String((u && u.announced_at) || '0'), allowedFrom: String((u && u.allowed_from) || '0'), allowedUntil: String((u && u.allowed_until) || '0'),
         hash: meta ? hex(meta.hash) : '',
+        named: hex(u && u.code_sha256), // RUN 5 AB-123: the code an announcement names (pool v5, Baskets v3, Votes)
         flags: meta ? ['authorizes_call_contract', 'authorizes_transaction_application', 'authorizes_upload_contract'].map(k => `${k.replace('authorizes_', '')}=${!!meta[k]}`).join(' ') : '',
       };
     },
@@ -599,4 +605,4 @@ function loadSigner(wif) {
   return Signer.fromWif(wif.trim());
 }
 
-module.exports = { TRANSPORT, DEADLINE, encodeTransfer, GUARD_ABI, timed, resilient, makeChain, loadSigner, ADDR, LoopCore: globalThis.LoopCore, isOwn, ownParts, contractAddr, decodeOracle };
+module.exports = { upgradeView, TRANSPORT, DEADLINE, encodeTransfer, GUARD_ABI, timed, resilient, makeChain, loadSigner, ADDR, LoopCore: globalThis.LoopCore, isOwn, ownParts, contractAddr, decodeOracle };

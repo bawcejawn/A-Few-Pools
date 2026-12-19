@@ -1991,7 +1991,7 @@ class Bot {
     } else {
       if (st.announcedAt !== s.announcedAt) {
         if (st.announcedAt !== '0') alerts.push({ key: 'ann:' + st.announcedAt, title: `ALERT: ${n} upgrade ANNOUNCED`,
-          body: `An upgrade of ${n} contract \`${contract}\` was announced at ${when(st.announcedAt)}. New code can be uploaded from ${when(st.allowedFrom)} until ${when(st.allowedUntil)}.\n\n**If you did not do this, cancel it now** in the Owner panel (${panel}) and keep the contract key offline.` });
+          body: `An upgrade of ${n} contract \`${contract}\` was announced at ${when(st.announcedAt)}. New code can be uploaded from ${when(st.allowedFrom)} until ${when(st.allowedUntil)}.${st.named ? ` It names new code \`${st.named}\`: check that it is the build Claude gave you.` : ''}\n\n**If you did not do this, cancel it now** in the Owner panel (${panel}) and keep the contract key offline.` });
         else alerts.push({ key: 'cancel:' + s.announcedAt, title: t.kind !== 'pool' ? `${N} upgrade window closed` : `${N} upgrade announcement cancelled`,
           body: t.kind !== 'pool' ? `The upgrade window of ${n} contract \`${contract}\` (announced ${when(s.announcedAt)}) is now closed: cancelled, used by an upload, or the owner role moved. Any upload shows as a code change.`
             : `The upgrade announcement of ${n} contract \`${contract}\` (made ${when(s.announcedAt)}) is now cancelled.` });
@@ -2062,7 +2062,7 @@ class Bot {
         // contract's cancel event carries no announced_at (always 0), so it is keyed by its transaction.
         if (alerts.some(x => String(x.key).startsWith('cancel:'))) continue;
         alerts.push({ key, title: t.kind !== 'pool' ? `${N} upgrade window closed (on chain)` : `${N} upgrade announcement cancelled (on chain)`, body: t.kind !== 'pool' ? `Transaction ${e.tx} closed the upgrade window of ${n} contract \`${contract}\`.` : `Transaction ${e.tx} cancelled the upgrade announcement of ${n} contract \`${contract}\`.` });
-      } else alerts.push({ key: a.announced_at ? 'ann:' + String(a.announced_at) : key, title: `ALERT: ${n} upgrade ANNOUNCED (on chain)`, body: `Transaction ${e.tx} announced an upgrade of ${n} contract \`${contract}\` at ${when(a.announced_at)}; upload allowed ${when(a.allowed_from || a.announced_at)} to ${when(a.allowed_until)}.\n\n**If you did not do this, cancel it now** in the Owner panel (${panel}).` });
+      } else alerts.push({ key: a.announced_at ? 'ann:' + String(a.announced_at) : key, title: `ALERT: ${n} upgrade ANNOUNCED (on chain)`, body: `Transaction ${e.tx} announced an upgrade of ${n} contract \`${contract}\` at ${when(a.announced_at)}; upload allowed ${when(a.allowed_from || a.announced_at)} to ${when(a.allowed_until)}.${a.code_sha256 ? ` It names new code \`${Buffer.from(String(a.code_sha256), 'base64url').toString('hex')}\`: check that it is the build Claude gave you.` : ''}\n\n**If you did not do this, cancel it now** in the Owner panel (${panel}).` });
     }
     // every alert waits in `pending` (saved) until its email is really sent, so a GitHub hiccup never loses one;
     // the same announcement seen both ways (state and event) has one key, so it is one email
