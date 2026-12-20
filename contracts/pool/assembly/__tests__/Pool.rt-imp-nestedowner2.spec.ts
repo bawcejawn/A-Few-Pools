@@ -8,6 +8,7 @@
 // Place at: contracts/pool/assembly/__tests__/audit-bot/Pool.rt-imp-nestedowner2.spec.ts
 import { Pool } from "../Pool";
 import { pool } from "../proto/pool";
+import { upArgs, withUpload } from "./upgrade-helpers";
 import { Base58, MockVM, Protobuf, Arrays, authority, chain, system_calls } from "@koinos/sdk-as";
 
 const CONTRACT_ID = Base58.decode("1KfQ4ACh1xX2b6nRgW6rKabDakC8S1MohD");
@@ -44,7 +45,7 @@ function fresh(): Pool {
   auth(OWNER);
   p.create_pool(new pool.create_pool_arguments(VETH, VUSDT, 100));
   p.set_fee_settings(new pool.fee_settings(FEE_TO, FEE_TO));
-  p.announce_upgrade();
+  p.announce_upgrade(upArgs());
   auth(USER);
   okCalls(2);
   p.add_liquidity(new pool.add_liquidity_arguments(USER, VETH, VUSDT, 10 * E8, 30000 * E8, 0));

@@ -5,6 +5,7 @@
 // be refused. Helpers and the throwaway test key/signature copied unchanged from pool-v2-fees.spec.ts.
 import { Pool } from "../Pool";
 import { pool } from "../proto/pool";
+import { upArgs, withUpload } from "./upgrade-helpers";
 import { Base58, MockVM, authority, chain, protocol, system_calls } from "@koinos/sdk-as";
 
 const CONTRACT_ID = Base58.decode("1KfQ4ACh1xX2b6nRgW6rKabDakC8S1MohD");
@@ -34,7 +35,7 @@ function paidByOwner(tx: protocol.transaction): protocol.transaction { const h =
 function signedBy(sig: u8[]): void {
   const tx = paidByOwner(new protocol.transaction(bytes(TXID)));
   tx.signatures.push(bytes(sig));
-  MockVM.setTransaction(tx);
+  MockVM.setTransaction(withUpload(tx));
 }
 function upload(): authority.authorize_arguments {
   return new authority.authorize_arguments(authority.authorization_type.contract_upload, null);
@@ -62,7 +63,7 @@ describe("rt-ins upgrade gate (owner decision: delay off, alert on)", () => {
   it("rt-ins-upgradenow-a: delay off (the owner's choice): an upload right after the announcement is allowed", () => {
     const p = fresh();
     auth(OWNER);
-    p.announce_upgrade();
+    p.announce_upgrade(upArgs());
     expect(p.get_upgrade().announced_at).toBe(T0, "the announcement is on chain for the alert to see");
     signedBy(SIG_CONTRACT);
     expect(p.authorize(upload()).value).toBe(true, "with the delay off the upload may follow the announcement at once");
@@ -80,7 +81,7 @@ describe("rt-ins upgrade gate (owner decision: delay off, alert on)", () => {
     auth(OWNER);
     p.enable_upgrade_delay();
     auth(OWNER);
-    p.announce_upgrade();
+    p.announce_upgrade(upArgs());
     signedBy(SIG_CONTRACT);
     expect(p.authorize(upload()).value).toBe(false, "same block");
     at(T0 + 60 * 1000);

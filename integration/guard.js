@@ -176,7 +176,11 @@ async function main() {
   const r = await runRescue({ chain, signer: bot, to: safe.address, tokens: rescueTokens(null, [USDT]), koinId: KOIN, confirm: async () => true, log: s => said.push(s) });
   const post = { koin: await bal(KOIN, bot.address), usdt: await bal(USDT, bot.address), safeKoin: await bal(KOIN, safe.address), safeUsdt: await bal(USDT, safe.address) };
   info('rescue', { before: { koin: Number(pre.koin) / 1e8, mana: Number(pre.mana) / 1e8 }, sentKoin: Number(post.safeKoin) / 1e8, leftKoin: Number(post.koin) / 1e8, failed: r.failed, said: said.filter(s => /SENT|could not/.test(s)) });
-  check('rescue: every tUSDT went to the new wallet', pre.usdt > 0n && post.usdt === 0n && post.safeUsdt === pre.usdt, { moved: Number(post.safeUsdt) / 1e8 });
+  // AB-107: with the Bot Guard off, a token whose code can't be read is sent only AFTER the KOIN. This local node can't
+  // show code fingerprints, so tUSDT is unchecked here: it is listed as "sent after the KOIN" and stays when the KOIN
+  // transfer used the mana (it never goes first, never goes elsewhere).
+  check('rescue: an unchecked token (tUSDT: this node shows no code) waits until after the KOIN and is named',
+    pre.usdt > 0n && post.safeUsdt + post.usdt === pre.usdt && said.some(x => x.includes(USDT) && /sent after the KOIN/.test(x)), { moved: Number(post.safeUsdt) / 1e8 });
   check('rescue: KOIN moved, as far as mana allows', post.safeKoin > 0n && post.safeKoin === pre.koin - post.koin, { moved: Number(post.safeKoin) / 1e8 });
   check('rescue: the KOIN transfer was not refused', !said.some(s => /could not send KOIN/.test(s)), said.filter(s => /could not/.test(s)));
   check('rescue: nothing failed', r.failed.length === 0, r.failed);

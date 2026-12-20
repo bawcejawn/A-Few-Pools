@@ -13,6 +13,7 @@
 // Helpers copied from contracts/votes/assembly/__tests__/votes.spec.ts (throwaway test key + signature).
 import { Votes } from "../Votes";
 import { votes } from "../proto/votes";
+import { upArgs, withUpload } from "./upgrade-helpers";
 import { Base58, MockVM, authority, chain, protocol } from "@koinos/sdk-as";
 
 const CONTRACT_ID = Base58.decode("1KfQ4ACh1xX2b6nRgW6rKabDakC8S1MohD");
@@ -77,7 +78,7 @@ describe("rt-imp votes nested owner: a contract inside an owner-signed transacti
     V = fresh();
     calledBy(EVIL);
     auth(OWNER);
-    expect(() => { V!.announce_upgrade(); })
+    expect(() => { V!.announce_upgrade(upArgs()); })
       .toThrow("RT-IMP Votes: announce_upgrade called by another contract must revert");
   });
 

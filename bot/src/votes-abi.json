@@ -82,9 +82,9 @@
       "read-only": false
     },
     "announce_upgrade": {
-      "argument": "",
+      "argument": "votes.announce_upgrade_arguments",
       "return": "votes.empty_object",
-      "description": "Owner: open a 24-hour window in which the contract key may upload new code.",
+      "description": "Owner: announce new code (public, on-chain). The contract key may upload exactly that code, with all three authorize flags on, between 24 hours and 8 days after this. One upload closes the window.",
       "entry_point": 2070732242,
       "read_only": false,
       "entry-point": "0x7b6cddd2",
@@ -111,14 +111,14 @@
     "authorize": {
       "argument": "authority.authorize_arguments",
       "return": "authority.authorize_result",
-      "description": "Nobody can act as this contract. An upload needs an owner announcement less than 24 hours old, the owner wallet paying for it, AND the contract key's signature; one announcement allows one upload (AB-043).",
+      "description": "Nobody can act as this contract. An upload needs an owner announcement made 24 hours to 8 days earlier, the owner wallet paying for it, AND the contract key's signature, and must carry exactly the announced code with all three authorize flags on; one announcement allows one upload (AB-043).",
       "entry_point": 1244511632,
       "read_only": false,
       "entry-point": "0x4a2dbd90",
       "read-only": false
     }
   },
-  "types": "CsAICgt2b3Rlcy5wcm90bxIFdm90ZXMaFGtvaW5vcy9vcHRpb25zLnByb3RvIg4KDGVtcHR5X29iamVjdCIlCgdhZGRyZXNzEhoKBXZhbHVlGAEgASgMQgSAtRgGUgV2YWx1ZSIiCgZ1aW50NjQSGAoFdmFsdWUYASABKARCAjABUgV2YWx1ZSIyChRpbml0aWFsaXplX2FyZ3VtZW50cxIaCgVvd25lchgBIAEoDEIEgLUYBlIFb3duZXIiUQoIc2V0dGluZ3MSGgoFb3duZXIYASABKAxCBIC1GAZSBW93bmVyEikKDXBlbmRpbmdfb3duZXIYAiABKAxCBIC1GAZSDHBlbmRpbmdPd25lciJKCgRydWxlEhIKBGl0ZW0YASABKAlSBGl0ZW0SEgoEbW9kZRgCIAEoDVIEbW9kZRIaCgV0b2tlbhgDIAEoDEIEgLUYBlIFdG9rZW4iJAoOaXRlbV9hcmd1bWVudHMSEgoEaXRlbRgBIAEoCVIEaXRlbSJYCg52b3RlX2FyZ3VtZW50cxIaCgV2b3RlchgBIAEoDEIEgLUYBlIFdm90ZXISEgoEaXRlbRgCIAEoCVIEaXRlbRIWCgZjaG9pY2UYAyABKA1SBmNob2ljZSJEChJnZXRfdm90ZV9hcmd1bWVudHMSGgoFdm90ZXIYASABKAxCBIC1GAZSBXZvdGVyEhIKBGl0ZW0YAiABKAlSBGl0ZW0iOgoGY2hvaWNlEhQKBXZhbHVlGAEgASgNUgV2YWx1ZRIaCgZ3ZWlnaHQYAiABKARCAjABUgZ3ZWlnaHQiuwEKBXRhbGx5EhIKBGl0ZW0YASABKAlSBGl0ZW0SEgoCdXAYAiABKARCAjABUgJ1cBIWCgRkb3duGAMgASgEQgIwAVIEZG93bhIWCgZ2b3RlcnMYBCABKA1SBnZvdGVycxISCgRtb2RlGAUgASgNUgRtb2RlEhoKBXRva2VuGAYgASgMQgSAtRgGUgV0b2tlbhIWCgZsb2NrZWQYByABKAhSBmxvY2tlZBISCgRvcGVuGAggASgIUgRvcGVuIhkKBWl0ZW1zEhAKA2lkcxgBIAMoCVIDaWRzIjEKB3RhbGxpZXMSJgoHdGFsbGllcxgBIAMoCzIMLnZvdGVzLnRhbGx5Ugd0YWxsaWVzInAKCnZvdGVfZXZlbnQSGgoFdm90ZXIYASABKAxCBIC1GAZSBXZvdGVyEhIKBGl0ZW0YAiABKAlSBGl0ZW0SFgoGY2hvaWNlGAMgASgNUgZjaG9pY2USGgoGd2VpZ2h0GAQgASgEQgIwAVIGd2VpZ2h0Il4KDHVwZ3JhZGVfaW5mbxIlCgxhbm5vdW5jZWRfYXQYASABKARCAjABUgthbm5vdW5jZWRBdBInCg1hbGxvd2VkX3VudGlsGAIgASgEQgIwAVIMYWxsb3dlZFVudGlsYgZwcm90bzMKjwQKHGtvaW5vcy9jaGFpbi9hdXRob3JpdHkucHJvdG8SDGtvaW5vcy5jaGFpbhoUa29pbm9zL29wdGlvbnMucHJvdG8ifwoJY2FsbF9kYXRhEiUKC2NvbnRyYWN0X2lkGAEgASgMQgSAtRgGUgpjb250cmFjdElkEh8KC2VudHJ5X3BvaW50GAIgASgNUgplbnRyeVBvaW50EhYKBmNhbGxlchgDIAEoDFIGY2FsbGVyEhIKBGRhdGEYBCABKAxSBGRhdGEihgEKE2F1dGhvcml6ZV9hcmd1bWVudHMSNAoEdHlwZRgBIAEoDjIgLmtvaW5vcy5jaGFpbi5hdXRob3JpemF0aW9uX3R5cGVSBHR5cGUSMAoEY2FsbBgCIAEoCzIXLmtvaW5vcy5jaGFpbi5jYWxsX2RhdGFIAFIEY2FsbIgBAUIHCgVfY2FsbCIoChBhdXRob3JpemVfcmVzdWx0EhQKBXZhbHVlGAEgASgIUgV2YWx1ZSpZChJhdXRob3JpemF0aW9uX3R5cGUSEQoNY29udHJhY3RfY2FsbBAAEhsKF3RyYW5zYWN0aW9uX2FwcGxpY2F0aW9uEAESEwoPY29udHJhY3RfdXBsb2FkEAJCNFoyZ2l0aHViLmNvbS9rb2lub3Mva29pbm9zLXByb3RvLWdvbGFuZy9rb2lub3MvY2hhaW5iBnByb3RvMw==",
+  "types": "CugLCgt2b3Rlcy5wcm90bxIFdm90ZXMaFGtvaW5vcy9vcHRpb25zLnByb3RvIg4KDGVtcHR5X29iamVjdCIlCgdhZGRyZXNzEhoKBXZhbHVlGAEgASgMQgSAtRgGUgV2YWx1ZSIiCgZ1aW50NjQSGAoFdmFsdWUYASABKARCAjABUgV2YWx1ZSIyChRpbml0aWFsaXplX2FyZ3VtZW50cxIaCgVvd25lchgBIAEoDEIEgLUYBlIFb3duZXIiUQoIc2V0dGluZ3MSGgoFb3duZXIYASABKAxCBIC1GAZSBW93bmVyEikKDXBlbmRpbmdfb3duZXIYAiABKAxCBIC1GAZSDHBlbmRpbmdPd25lciJKCgRydWxlEhIKBGl0ZW0YASABKAlSBGl0ZW0SEgoEbW9kZRgCIAEoDVIEbW9kZRIaCgV0b2tlbhgDIAEoDEIEgLUYBlIFdG9rZW4iJAoOaXRlbV9hcmd1bWVudHMSEgoEaXRlbRgBIAEoCVIEaXRlbSJYCg52b3RlX2FyZ3VtZW50cxIaCgV2b3RlchgBIAEoDEIEgLUYBlIFdm90ZXISEgoEaXRlbRgCIAEoCVIEaXRlbRIWCgZjaG9pY2UYAyABKA1SBmNob2ljZSJEChJnZXRfdm90ZV9hcmd1bWVudHMSGgoFdm90ZXIYASABKAxCBIC1GAZSBXZvdGVyEhIKBGl0ZW0YAiABKAlSBGl0ZW0iOgoGY2hvaWNlEhQKBXZhbHVlGAEgASgNUgV2YWx1ZRIaCgZ3ZWlnaHQYAiABKARCAjABUgZ3ZWlnaHQiuwEKBXRhbGx5EhIKBGl0ZW0YASABKAlSBGl0ZW0SEgoCdXAYAiABKARCAjABUgJ1cBIWCgRkb3duGAMgASgEQgIwAVIEZG93bhIWCgZ2b3RlcnMYBCABKA1SBnZvdGVycxISCgRtb2RlGAUgASgNUgRtb2RlEhoKBXRva2VuGAYgASgMQgSAtRgGUgV0b2tlbhIWCgZsb2NrZWQYByABKAhSBmxvY2tlZBISCgRvcGVuGAggASgIUgRvcGVuIhkKBWl0ZW1zEhAKA2lkcxgBIAMoCVIDaWRzIjEKB3RhbGxpZXMSJgoHdGFsbGllcxgBIAMoCzIMLnZvdGVzLnRhbGx5Ugd0YWxsaWVzInAKCnZvdGVfZXZlbnQSGgoFdm90ZXIYASABKAxCBIC1GAZSBXZvdGVyEhIKBGl0ZW0YAiABKAlSBGl0ZW0SFgoGY2hvaWNlGAMgASgNUgZjaG9pY2USGgoGd2VpZ2h0GAQgASgEQgIwAVIGd2VpZ2h0IqYBCgx1cGdyYWRlX2luZm8SJQoMYW5ub3VuY2VkX2F0GAEgASgEQgIwAVILYW5ub3VuY2VkQXQSJwoNYWxsb3dlZF91bnRpbBgCIAEoBEICMAFSDGFsbG93ZWRVbnRpbBIlCgxhbGxvd2VkX2Zyb20YAyABKARCAjABUgthbGxvd2VkRnJvbRIfCgtjb2RlX3NoYTI1NhgEIAEoDFIKY29kZVNoYTI1NiJXCg11cGdyYWRlX3N0YXRlEiUKDGFubm91bmNlZF9hdBgBIAEoBEICMAFSC2Fubm91bmNlZEF0Eh8KC2NvZGVfc2hhMjU2GAIgASgMUgpjb2RlU2hhMjU2IoMCChphbm5vdW5jZV91cGdyYWRlX2FyZ3VtZW50cxIfCgtjb2RlX3NoYTI1NhgBIAEoDFIKY29kZVNoYTI1NhI4ChhhdXRob3JpemVzX2NhbGxfY29udHJhY3QYAiABKAhSFmF1dGhvcml6ZXNDYWxsQ29udHJhY3QSTAoiYXV0aG9yaXplc190cmFuc2FjdGlvbl9hcHBsaWNhdGlvbhgDIAEoCFIgYXV0aG9yaXplc1RyYW5zYWN0aW9uQXBwbGljYXRpb24SPAoaYXV0aG9yaXplc191cGxvYWRfY29udHJhY3QYBCABKAhSGGF1dGhvcml6ZXNVcGxvYWRDb250cmFjdGIGcHJvdG8zCo8EChxrb2lub3MvY2hhaW4vYXV0aG9yaXR5LnByb3RvEgxrb2lub3MuY2hhaW4aFGtvaW5vcy9vcHRpb25zLnByb3RvIn8KCWNhbGxfZGF0YRIlCgtjb250cmFjdF9pZBgBIAEoDEIEgLUYBlIKY29udHJhY3RJZBIfCgtlbnRyeV9wb2ludBgCIAEoDVIKZW50cnlQb2ludBIWCgZjYWxsZXIYAyABKAxSBmNhbGxlchISCgRkYXRhGAQgASgMUgRkYXRhIoYBChNhdXRob3JpemVfYXJndW1lbnRzEjQKBHR5cGUYASABKA4yIC5rb2lub3MuY2hhaW4uYXV0aG9yaXphdGlvbl90eXBlUgR0eXBlEjAKBGNhbGwYAiABKAsyFy5rb2lub3MuY2hhaW4uY2FsbF9kYXRhSABSBGNhbGyIAQFCBwoFX2NhbGwiKAoQYXV0aG9yaXplX3Jlc3VsdBIUCgV2YWx1ZRgBIAEoCFIFdmFsdWUqWQoSYXV0aG9yaXphdGlvbl90eXBlEhEKDWNvbnRyYWN0X2NhbGwQABIbChd0cmFuc2FjdGlvbl9hcHBsaWNhdGlvbhABEhMKD2NvbnRyYWN0X3VwbG9hZBACQjRaMmdpdGh1Yi5jb20va29pbm9zL2tvaW5vcy1wcm90by1nb2xhbmcva29pbm9zL2NoYWluYgZwcm90bzM=",
   "koilib_types": {
     "nested": {
       "votes": {
@@ -357,6 +357,52 @@
                 "options": {
                   "jstype": "JS_STRING"
                 }
+              },
+              "allowed_from": {
+                "type": "uint64",
+                "id": 3,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
+              },
+              "code_sha256": {
+                "type": "bytes",
+                "id": 4
+              }
+            }
+          },
+          "upgrade_state": {
+            "fields": {
+              "announced_at": {
+                "type": "uint64",
+                "id": 1,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
+              },
+              "code_sha256": {
+                "type": "bytes",
+                "id": 2
+              }
+            }
+          },
+          "announce_upgrade_arguments": {
+            "fields": {
+              "code_sha256": {
+                "type": "bytes",
+                "id": 1
+              },
+              "authorizes_call_contract": {
+                "type": "bool",
+                "id": 2
+              },
+              "authorizes_transaction_application": {
+                "type": "bool",
+                "id": 3
+              },
+              "authorizes_upload_contract": {
+                "type": "bool",
+                "id": 4
               }
             }
           }

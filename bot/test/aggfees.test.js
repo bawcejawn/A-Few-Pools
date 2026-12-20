@@ -310,7 +310,8 @@ test('AB-079 chain: primaryPool reads the first node only (never fails over); re
   const http = require('http');
   const dead = http.createServer(); await new Promise(r => dead.listen(0, '127.0.0.1', r)); const deadPort = dead.address().port; await new Promise(r => dead.close(r));
   const T0 = utils.encodeBase58(utils.decodeBase58(X));
-  const answer = ep => ep === 0x6d0c5abf ? Buffer.from([0x10, ...varint(7n), 0x18, ...varint(9n)]) : Buffer.from([0x0a, enc(T0).length, ...enc(T0)]);
+  const T1 = '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK'; // AB-134: the pair's second token (get_tokens field 2) is read too
+  const answer = ep => ep === 0x6d0c5abf ? Buffer.from([0x10, ...varint(7n), 0x18, ...varint(9n)]) : Buffer.from([0x0a, enc(T0).length, ...enc(T0), 0x12, enc(T1).length, ...enc(T1)]);
   const srv = http.createServer((req, res) => { let b = ''; req.on('data', c => b += c); req.on('end', () => { const j = JSON.parse(b); res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ jsonrpc: '2.0', id: j.id, result: { result: answer(j.params.entry_point).toString('base64url') } })); }); });
   await new Promise(r => srv.listen(0, '127.0.0.1', r));
   const good = `http://127.0.0.1:${srv.address().port}`, bad = `http://127.0.0.1:${deadPort}`;
@@ -318,6 +319,6 @@ test('AB-079 chain: primaryPool reads the first node only (never fails over); re
     const failing = makeChain([bad, good]);
     assert.deepStrictEqual(await failing.reserves('1PairPairPairPairPairPairPairPair'), { a: 7n, b: 9n }, 'reserves fail over to the second node');
     await assert.rejects(failing.primaryPool('1PairPairPairPairPairPairPairPair'), /fetch failed|ECONNREFUSED/i, 'the primary read does not');
-    assert.deepStrictEqual(await makeChain([good, bad]).primaryPool('1PairPairPairPairPairPairPairPair'), { a: 7n, b: 9n, token0: T0 });
+    assert.deepStrictEqual(await makeChain([good, bad]).primaryPool('1PairPairPairPairPairPairPairPair'), { a: 7n, b: 9n, token0: T0, token1: T1 });
   } finally { srv.close(); }
 });

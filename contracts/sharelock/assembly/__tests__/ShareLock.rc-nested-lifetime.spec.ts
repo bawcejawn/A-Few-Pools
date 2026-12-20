@@ -7,6 +7,7 @@
 // Asserts the SAFE behaviour: lock called from inside another contract is refused, even with confirm_lifetime set.
 import { ShareLock } from "../ShareLock";
 import { sharelock } from "../proto/sharelock";
+import { withUpload } from "./upload-helper";
 import { Base58, MockVM, Protobuf, authority, chain, protocol, system_calls } from "@koinos/sdk-as";
 
 const CONTRACT_ID = Base58.decode("1KfQ4ACh1xX2b6nRgW6rKabDakC8S1MohD");
@@ -37,7 +38,7 @@ describe("RC-03: ShareLock.lock must be the LP's own direct call", () => {
     const l = new ShareLock();
     const tx = new protocol.transaction(bytes(TXID));
     tx.signatures.push(bytes(SIG_CONTRACT));
-    MockVM.setTransaction(tx);
+    MockVM.setTransaction(withUpload(tx, CONTRACT_ID));
     l.initialize(new sharelock.initialize_arguments(POOL));
     MockVM.commitTransaction();
     L = l;
@@ -54,7 +55,7 @@ describe("RC-03: ShareLock.lock must be the LP's own direct call", () => {
     const l = new ShareLock();
     const tx = new protocol.transaction(bytes(TXID));
     tx.signatures.push(bytes(SIG_CONTRACT));
-    MockVM.setTransaction(tx);
+    MockVM.setTransaction(withUpload(tx, CONTRACT_ID));
     l.initialize(new sharelock.initialize_arguments(POOL));
     MockVM.commitTransaction();
     L = l;
