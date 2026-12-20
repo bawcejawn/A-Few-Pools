@@ -17,8 +17,8 @@
 //    while that many are running.
 // - This contract never routes or swaps anything. It holds only sponsor payments that are waiting for a decision.
 // - authorize(): tokens leave this contract only through its own code (a refund or an approval). New code needs
-//   TWO keys: an owner announcement (announce_upgrade) and then, within 24 hours, the contract key's signature on
-//   the upload. Deploy order and why: docs/baskets-contract.md.
+//   TWO keys: an owner announcement (announce_upgrade, naming the new code) and then, 24 hours to 8 days later, the
+//   contract key's signature on an upload of exactly that code. Deploy order and why: docs/baskets-contract.md.
 // - initialize is accepted only from a transaction signed by the contract key, so it works with the overrides on.
 // - The owner can hand the owner role to another wallet (propose_owner, then accept_owner signed by that wallet).
 // - Audit round 3 (v2 of this contract):
@@ -35,18 +35,22 @@
 //   The price sums in request_sponsor are checked (the pool's AB-064 rule: no plain u64 sum in a money path).
 // - Audit 2026-12-11: AB-090: request_sponsor and withdraw_sponsor must be called directly (or by the sponsor's own
 //   smart wallet), never from another contract inside a transaction the sponsor signed.
+// - Audit 2026-12-18 (RUN 5, still v3: not uploaded yet): AB-116 every upload waits 24 hours after the announcement
+//   (window 24 hours to 8 days; always on); AB-123 the announcement names the new code's sha256 and the upload must
+//   carry exactly that code with all three authorize flags on; AB-144 the busy flag is keyed by transaction id.
 
-import { System, Storage, Protobuf, authority, Arrays, StringBytes, Crypto, value } from "@koinos/sdk-as";
+import { System, Storage, Protobuf, authority, Arrays, StringBytes, Crypto, value, protocol } from "@koinos/sdk-as";
 import { baskets } from "./proto/baskets";
 
 const SETTINGS_SPACE_ID = 0;
 const SAVED_SPACE_ID = 1;
 const REQUESTS_SPACE_ID = 2;
 const NEXT_ID_SPACE_ID = 3;
-const LOCK_SPACE_ID = 4;
+const LOCK_SPACE_ID = 4;    // v2's busy flag (block time); not read from v3 (AB-144)
 const ACTIVE_SPACE_ID = 5;   // ids of approved requests (at most max_active still running)
 const WAITING_SPACE_ID = 6;  // ids of requests waiting for the owner (at most 100)
-const UPGRADE_SPACE_ID = 7;  // when the owner last announced an upgrade
+const UPGRADE_SPACE_ID = 7;  // when the owner last announced an upgrade (v3: and the code it names)
+const BUSY_SPACE_ID = 8;     // v3 (AB-144): the transaction inside the contract right now
 
 const MAX_SAVED: u32 = 10;        // Baskets per wallet
 const MAX_ENTRIES: i32 = 10;      // tokens per Basket
@@ -56,7 +60,9 @@ const MAX_PRICE: u64 = 100000 * 100000000; // a typo guard: 100 000 pay tokens p
 const WEEK_MS: u64 = 7 * 24 * 3600 * 1000;
 const MAX_WAITING: i32 = 100;     // requests waiting for a decision at the same time
 const PAGE: u32 = 25;             // the most requests one read returns
-const UPGRADE_WINDOW_MS: u64 = 24 * 3600 * 1000;
+const UPGRADE_DELAY_MS: u64 = 24 * 3600 * 1000;       // v3: no upload before 24 hours after the announcement
+const UPGRADE_WINDOW_MS: u64 = 7 * 24 * 3600 * 1000;  // nor after 7 days more: announce again
+const BIG_BUFFER: u32 = 512 * 1024;                   // reading a transaction that carries an upload (the whole new wasm)
 const TRANSFER_ENTRY: u32 = 0x27f576ca;
 
 const WAITING: u32 = 0;
@@ -66,6 +72,20 @@ const WITHDRAWN: u32 = 3;
 
 function fail(msg: string): void {
   System.revert(msg);
+}
+
+// the whole transaction, read with a system buffer big enough for an upload's wasm (set once: each set allocates)
+function bigTransaction(): protocol.transaction {
+  if (System.getSystemBufferSize() < BIG_BUFFER) System.setSystemBufferSize(BIG_BUFFER);
+  return System.getTransaction();
+}
+
+// sha256 digest of some bytes (the system call may answer a multihash 0x12 0x20 + digest: the prefix is dropped)
+function sha256(data: Uint8Array): Uint8Array {
+  const h = System.hash(Crypto.multicodec.sha2_256, data);
+  if (!h) return new Uint8Array(0);
+  if (h.length == 34 && h[0] == 0x12 && h[1] == 0x20) return h.slice(2);
+  return h;
 }
 
 function idKey(id: u64): Uint8Array {
@@ -134,21 +154,22 @@ export class Baskets {
     () => new baskets.id_list()
   );
 
-  upgrade: Storage.Obj<baskets.uint64> = new Storage.Obj(
+  upgrade: Storage.Obj<baskets.upgrade_state> = new Storage.Obj(
     this.contractId,
     UPGRADE_SPACE_ID,
-    baskets.uint64.decode,
-    baskets.uint64.encode,
-    () => new baskets.uint64(0)
+    baskets.upgrade_state.decode,
+    baskets.upgrade_state.encode,
+    () => new baskets.upgrade_state(0, new Uint8Array(0))
   );
 
-  lock: Storage.Obj<baskets.uint64> = new Storage.Obj(
+  busy: Storage.Obj<baskets.busy_state> = new Storage.Obj(
     this.contractId,
-    LOCK_SPACE_ID,
-    baskets.uint64.decode,
-    baskets.uint64.encode,
-    () => new baskets.uint64(0)
+    BUSY_SPACE_ID,
+    baskets.busy_state.decode,
+    baskets.busy_state.encode,
+    () => new baskets.busy_state(new Uint8Array(0))
   );
+
 
   // ---------- helpers ----------
 
@@ -221,22 +242,50 @@ export class Baskets {
     System.event("baskets.upgrade_event", Protobuf.encode(info, baskets.upgrade_info.encode), [this.contractId, owner]);
   }
 
-  // AB-094: the busy flag holds this block's time, not a bare 1: a call is refused while a call of this same block is
-  // still inside the contract (one transaction runs in one block), and a flag from an earlier block can never block
-  // the contract (no path leaves one set today; this makes sure no future one can)
-  _lockToken(): u64 {
-    const t = System.getHeadInfo().head_block_time;
-    return t == 0 ? 1 : t;
+  // AB-094 + v3 AB-144: the busy flag holds the id of the transaction inside the contract (as the escrow and the swap
+  // lock do): a call is refused while a call of this same transaction is still inside, and a flag left by another
+  // transaction can never block the contract (no path leaves one set today; this makes sure no future one can).
+  // Space 4 (v2's block-time flag) is no longer read.
+  _txId(): Uint8Array {
+    const f = System.getTransactionField("id");
+    if (!f || f.bytes_value.length == 0) fail("no transaction id");
+    return f!.bytes_value;
   }
 
   _enter(): void {
-    const me = this._lockToken();
-    if (this.lock.get()!.value == me) fail("reentrancy");
-    this.lock.put(new baskets.uint64(me));
+    const me = this._txId();
+    const b = this.busy.get()!.txid;
+    if (b && b!.length > 0 && Arrays.equal(b!, me)) fail("reentrancy");
+    this.busy.put(new baskets.busy_state(me));
   }
 
   _exit(): void {
-    this.lock.put(new baskets.uint64(0));
+    this.busy.put(new baskets.busy_state(new Uint8Array(0)));
+  }
+
+  // the upgrade view for an announcement made at `a` naming code `h` (a == 0: none)
+  _upgradeInfo(a: u64, h: Uint8Array | null): baskets.upgrade_info {
+    if (a == 0) return new baskets.upgrade_info(0, 0, 0, new Uint8Array(0));
+    return new baskets.upgrade_info(a, a + UPGRADE_DELAY_MS + UPGRADE_WINDOW_MS, a + UPGRADE_DELAY_MS, h ? h! : new Uint8Array(0));
+  }
+
+  _noUpgrade(): baskets.upgrade_info {
+    return new baskets.upgrade_info(0, 0, 0, new Uint8Array(0));
+  }
+
+  // v3 AB-123 (as the pool's and the escrow's AB-161): the one upload of this contract's own code in the current
+  // transaction, or null (none, or more than one)
+  _ownUpload(): protocol.upload_contract_operation | null {
+    const ops = bigTransaction().operations;
+    let found: protocol.upload_contract_operation | null = null;
+    for (let i = 0; i < ops.length; i++) {
+      const up = ops[i].upload_contract;
+      if (up && Arrays.equal(up.contract_id, this.contractId)) {
+        if (found) return null;
+        found = up;
+      }
+    }
+    return found;
   }
 
   _transfer(token: Uint8Array, from: Uint8Array, to: Uint8Array, v: u64): void {
@@ -380,23 +429,28 @@ export class Baskets {
     this.settings.put(s);
     this._settingsEvent(s, old);
     // the old owner's announcement must not stay usable by the new owner's contract key (AB-052)
-    if (this.upgrade.get()!.value != 0) {
-      this.upgrade.put(new baskets.uint64(0));
-      System.event("baskets.upgrade_event", Protobuf.encode(new baskets.upgrade_info(0, 0), baskets.upgrade_info.encode), [this.contractId, old, s.owner!]);
+    if (this.upgrade.get()!.announced_at != 0) {
+      this.upgrade.put(new baskets.upgrade_state(0, new Uint8Array(0)));
+      System.event("baskets.upgrade_event", Protobuf.encode(this._noUpgrade(), baskets.upgrade_info.encode), [this.contractId, old, s.owner!]);
     }
     return new baskets.empty_object();
   }
 
   /**
-   * Owner: open a 24-hour window in which the contract key may upload new code.
+   * Owner: announce new code (public, on-chain). The contract key may upload exactly that code, with all three
+   * authorize flags on, between 24 hours and 8 days after this. One upload closes the window.
    * @external
    * @event baskets.upgrade_event baskets.upgrade_info
    */
-  announce_upgrade(): baskets.empty_object {
+  announce_upgrade(args: baskets.announce_upgrade_arguments): baskets.empty_object {
     this._requireOwner();
+    const h = args.code_sha256;
+    if (!h || h!.length != 32) fail("name the new code's sha256 (32 bytes)");
+    if (!args.authorizes_call_contract || !args.authorizes_transaction_application || !args.authorizes_upload_contract)
+      fail("the new code must be uploaded with all three authorize flags on");
     const now = this._now();
-    this.upgrade.put(new baskets.uint64(now));
-    this._upgradeEvent(new baskets.upgrade_info(now, now + UPGRADE_WINDOW_MS), this._settings().owner!);
+    this.upgrade.put(new baskets.upgrade_state(now, h));
+    this._upgradeEvent(this._upgradeInfo(now, h), this._settings().owner!);
     return new baskets.empty_object();
   }
 
@@ -406,8 +460,8 @@ export class Baskets {
    */
   cancel_upgrade(): baskets.empty_object {
     const s = this._requireOwner();
-    this.upgrade.put(new baskets.uint64(0));
-    this._upgradeEvent(new baskets.upgrade_info(0, 0), s.owner!);
+    this.upgrade.put(new baskets.upgrade_state(0, new Uint8Array(0)));
+    this._upgradeEvent(this._noUpgrade(), s.owner!);
     return new baskets.empty_object();
   }
 
@@ -416,14 +470,15 @@ export class Baskets {
    * @readonly
    */
   get_upgrade(): baskets.upgrade_info {
-    const a = this.upgrade.get()!.value;
-    return new baskets.upgrade_info(a, a == 0 ? 0 : a + UPGRADE_WINDOW_MS);
+    const u = this.upgrade.get()!;
+    return this._upgradeInfo(u.announced_at, u.code_sha256);
   }
 
   /**
    * Tokens leave this contract only through its own code (refunds and approvals). An upload needs an owner
-   * announcement less than 24 hours old, the contract key's signature AND the owner wallet as the payer; the
-   * announcement is used up by that upload (one announcement, one upload).
+   * announcement made 24 hours to 8 days earlier, the contract key's signature AND the owner wallet as the payer, and
+   * must carry exactly the announced code with all three authorize flags on; the announcement is used up by that
+   * upload (one announcement, one upload).
    * @external
    * @event baskets.upgrade_event baskets.upgrade_info
    */
@@ -433,17 +488,24 @@ export class Baskets {
       return new authority.authorize_result(ok);
     }
     if (args.type == authority.authorization_type.contract_upload) {
-      const a = this.upgrade.get()!.value, now = this._now();
-      if (a == 0 || now < a || now > a + UPGRADE_WINDOW_MS) return new authority.authorize_result(false);
+      const st = this.upgrade.get()!, a = st.announced_at, now = this._now();
+      if (a == 0 || now < a + UPGRADE_DELAY_MS || now > a + UPGRADE_DELAY_MS + UPGRADE_WINDOW_MS) return new authority.authorize_result(false);
       const s = this.settings.get()!;
       if (!s.owner || s.owner!.length == 0) return new authority.authorize_result(false);
       // AB-043: the owner wallet pays (and so signs) the upload; a stolen contract key alone can't choose new code
       const payer = System.getTransactionField("header.payer");
       if (!payer || !Arrays.equal(payer.bytes_value, s.owner!)) return new authority.authorize_result(false);
       if (!this._signedByContractKey()) return new authority.authorize_result(false);
+      // v3 AB-123: the upload must be exactly the announced code, with all three authorize flags on (one upload of
+      // this contract in the transaction)
+      const h = st.code_sha256;
+      const up = this._ownUpload();
+      if (!up || !h || h!.length != 32) return new authority.authorize_result(false);
+      if (!up!.authorizes_call_contract || !up!.authorizes_transaction_application || !up!.authorizes_upload_contract) return new authority.authorize_result(false);
+      if (!Arrays.equal(sha256(up!.bytecode), h!)) return new authority.authorize_result(false);
       // AB-043: one announcement allows one upload; the window closes now
-      this.upgrade.put(new baskets.uint64(0));
-      this._upgradeEvent(new baskets.upgrade_info(0, 0), s.owner!);
+      this.upgrade.put(new baskets.upgrade_state(0, new Uint8Array(0)));
+      this._upgradeEvent(this._noUpgrade(), s.owner!);
       return new authority.authorize_result(true);
     }
     return new authority.authorize_result(false);

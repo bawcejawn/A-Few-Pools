@@ -80,7 +80,7 @@ const deployJs = (...args) => deployJsWith(KEYFILE, ...args);
   let r = await deployJs('preflight', contract, D.rpc);
   check('preflight shows the owner wallet pays and its mana', r.code === 0 && /Owner wallet \(pays the upload\) mana \d/.test(r.out), r.out.slice(-400));
   r = await deployJs('status', contract, D.rpc);
-  check('status (read-only) runs on v4', r.code === 0 && /upgrade delay: OFF/.test(r.out), r.out.slice(-300));
+  check('status (read-only) runs on v4', r.code === 0 && /upgrade delay[^:\n]*: OFF/.test(r.out), r.out.slice(-300));
   r = await deployJs('lockout-test', contract, D.rpc);
   check('lockout-test refuses to run while v4 is live (it would really move a satoshi)', r.code !== 0 && /new code is not live/.test(r.out));
   r = await deployJs('preflight', contract, D.rpc);
@@ -159,10 +159,12 @@ const deployJs = (...args) => deployJsWith(KEYFILE, ...args);
   r = await deployJs('reupload', contract, D.rpc, '--yes');
   check('reupload with no announcement sends nothing', r.code !== 0 && /No upgrade is announced/.test(r.out));
   r = await deployJs('status', contract, D.rpc);
-  check('status after the upgrade: not paused, delay OFF, no announcement open', r.code === 0 && /Paused: no/.test(r.out) && /upgrade delay: OFF/.test(r.out) && /Upgrade announcement: none open/.test(r.out) , r.out.slice(0, 900));
+  check('status after the upgrade: not paused, delay OFF, no announcement open', r.code === 0 && /Paused: no/.test(r.out) && /upgrade delay[^:\n]*: OFF/.test(r.out) && /Upgrade announcement: none open/.test(r.out) , r.out.slice(0, 900));
+  check('AB-145: status after the upgrade reads back every v5 switch: no guardian, no Share lock, limits off, no paused token', /Guardian \(pause only\): none/.test(r.out) && /Share lock contract: none/.test(r.out) && /Safety limits: off/.test(r.out) && /Paused tokens: none/.test(r.out), r.out.slice(0, 1200));
   check('status shows the pool fees and a checked exact-output quote', /fee 1\.00%  owner cut 10% of the fee/.test(r.out) && /exact-output quote: .*\(checked/.test(r.out) && !/send Claude/.test(r.out), r.out.slice(-900));
   // owner panel: Announce upgrade (delay off: the 24-hour window opens at once)
-  await send(owner, [[P(NEW_ABI, owner).functions.announce_upgrade, {}]]);
+  // AB-123: v5 announcements name the code to upload (here the same build again: deploy.js reupload)
+  await send(owner, [[P(NEW_ABI, owner).functions.announce_upgrade, { code_sha256: require('crypto').createHash('sha256').update(fs.readFileSync(path.join(POOL_DIR, 'build', 'release', 'pool.wasm'))).digest('base64url'), authorizes_call_contract: true, authorizes_transaction_application: true, authorizes_upload_contract: true }]]);
   r = await deployJs('status', contract, D.rpc);
   check('status shows the open announcement and says to cancel it', r.code === 0 && /Upgrade announcement: OPEN since/.test(r.out) && /Cancel upgrade/.test(r.out), r.out.slice(0, 600));
   const reFile = path.join(tmp, 'reupload-tx.json');

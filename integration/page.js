@@ -22,7 +22,8 @@ function fakeKondor(wif) {
   const signer = Signer.fromWif(wif); signer.provider = provider;
   return `window.kondor = {
     getAccounts: async () => [{ address: ${JSON.stringify(signer.address)}, name: 'test' }],
-    getSigner: () => ({ sendTransaction: (tx, opts) => window.__send(tx, opts) }),
+    // AB-073: the page signs with the wallet (no broadcast), checks the signed transaction, then sends it itself
+    getSigner: () => ({ sendTransaction: (tx, opts) => window.__send(tx, opts), signTransaction: (tx) => window.__sign(tx) }),
   };`;
 }
 
@@ -57,6 +58,7 @@ async function openPage(wif) {
         ],
       };
       // the stand-in for Kondor's signer: sign with the test key and broadcast
+      w.__sign = async (tx) => JSON.parse(JSON.stringify(await signer.signTransaction(JSON.parse(JSON.stringify(tx)))));
       w.__send = async (tx) => {
         const signed = await signer.signTransaction(JSON.parse(JSON.stringify(tx)));
         const { receipt } = await provider.sendTransaction(signed, true);
@@ -122,6 +124,10 @@ async function main() {
   await waitFor(() => confirmed(t, /^Add liquidity/), 90000, 'add confirmation');
   await waitFor(() => t.w.KP.pools.find(x => x.A + '/' + x.B === t.$('lPool').value)?.mine > 0n, 30000, 'shares to show');
   check('add liquidity from the page mints shares', true);
+  // AB-146(3): the deposit ends with approve(pool, 0) for both tokens: nothing stays approved to the pool
+  const allowed = async (id) => BigInt((await new Contract({ id, abi: TOKEN_ABI, provider }).functions.allowance({ owner: t.signer.address, spender: D.pool })).result?.value || 0);
+  const leftA = await allowed(D.tokens.tETH), leftB = await allowed(D.tokens.tUSDT);
+  check('AB-146(3): no allowance to the pool left after a page deposit', leftA === 0n && leftB === 0n, { vETH: String(leftA), vUSDT: String(leftB) });
 
   t.w.document.querySelector('.tabs button[data-t="remove"]').click();
   set(t.$('rPct'), '100');

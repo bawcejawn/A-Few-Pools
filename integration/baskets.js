@@ -25,6 +25,10 @@ const deployJs = (...args) => new Promise(ok => {
 const D = JSON.parse(fs.readFileSync(path.join(__dirname, 'deploy.json'), 'utf8'));
 const provider = new Provider([D.rpc]);
 const WASM = fs.readFileSync(path.join(__dirname, '..', 'contracts', 'baskets', 'build', 'release', 'baskets.wasm'));
+// RUN 5 AB-123 (Baskets v3): an announcement names the new code's sha256 (base64url, koilib's plain bytes) and all three flags
+// koilib gives bytes back as base64url WITH '=' padding; Node's digest has none
+const same64 = (a, b) => String(a || '').replace(/=+$/, '') === String(b || '').replace(/=+$/, '');
+const announceFor = wasm => ({ code_sha256: require('crypto').createHash('sha256').update(wasm).digest('base64url'), authorizes_call_contract: true, authorizes_transaction_application: true, authorizes_upload_contract: true });
 const ABI = require('../contracts/baskets/build/baskets-abi.json');
 const TOKEN_ABI = require('./fixtures/kcs4-token-abi.json');
 const E8 = 100000000n;
@@ -164,16 +168,19 @@ async function main() {
   const keyPaid = () => uploadTx(key.address, key, key, WASM, ABI, [key]);
   const windowOf = async (c = C(owner)) => BigInt(((await c.functions.get_upgrade()).result || {}).announced_at || 0);
   await expectFail('an upload without an owner announcement is refused, even paid by the owner and signed by the contract key', ownerPaid);
-  await send(owner, [[C(owner).functions.announce_upgrade, {}]]);
-  await expectFail('AB-043: inside the window, an upload paid by the contract key alone is refused', keyPaid);
-  await expectFail('AB-043: inside the window, an upload paid by the owner but not signed by the contract key is refused', () => uploadTx(key.address, key, owner, WASM, ABI, [owner]));
-  let ok = false; try { await ownerPaid(); ok = true; } catch (e) { console.log('info: upload error', String(e.message || e).slice(0, 140)); }
-  check('AB-043: the owner-paid upload signed by the contract key goes through inside the window', ok);
-  check('AB-043: the upload used the announcement up (the write in authorize persists on a real chain)', (await windowOf()) === 0n);
-  const after = ((await C(owner).functions.get_sponsored({})).result || {}).requests || [];
-  check('storage survives the re-upload', after.length === 1 && after[0].id === id1);
-  await expectFail('AB-043: a second upload with the same announcement is refused', ownerPaid);
-  await send(owner, [[C(owner).functions.announce_upgrade, {}]]);
+  await send(owner, [[C(owner).functions.announce_upgrade, announceFor(WASM)]]);
+  // RUN 5 AB-116: Baskets v3 always waits 24 hours, which this local chain can't reach (its clock moves only with
+  // blocks); so here only the refusals are shown, and the accepted upload, the used-up announcement and the one-upload
+  // rule are covered by contracts/baskets specs (baskets-rs5.spec.ts) and, on chain, by the same _ownUpload code in the
+  // pool's chain test. The v2 -> v3 upgrade below (the mainnet path) runs the upload on chain under v2's rules.
+  const u3 = (await C(owner).functions.get_upgrade()).result || {};
+  check('RUN 5: the upgrade view names the announced code and opens the upload 24 hours later',
+    BigInt(u3.allowed_from || 0) === BigInt(u3.announced_at || 0) + 24n * 3600000n && same64(u3.code_sha256, announceFor(WASM).code_sha256), u3);
+  await expectFail('RUN 5 AB-116: an upload inside the first 24 hours is refused, even paid by the owner and signed by the contract key', ownerPaid);
+  await expectFail('AB-043: an upload paid by the contract key alone is refused', keyPaid);
+  await expectFail('AB-043: an upload paid by the owner but not signed by the contract key is refused', () => uploadTx(key.address, key, owner, WASM, ABI, [owner]));
+  check('RUN 5: refused uploads leave the announcement in place', (await windowOf()) > 0n);
+  await expectFail('RUN 5 AB-123: announcing with a flag off is refused', () => send(owner, [[C(owner).functions.announce_upgrade, { ...announceFor(WASM), authorizes_upload_contract: false }]]));
   await send(owner, [[C(owner).functions.cancel_upgrade, {}]]);
   check('cancel_upgrade closes the window', (await windowOf()) === 0n);
   await expectFail('after cancel_upgrade, an upload is refused', ownerPaid);
@@ -217,7 +224,7 @@ async function main() {
   const p0 = await prepareWith(key2);
   const fp = !NOFP.test(p0.out);
   check('AB-091: deploy.js upgrade refuses v2 without an announcement (or, on a node without fingerprints, refuses outright)', p0.code !== 0 && (fp ? /No upgrade is announced/.test(p0.out) : true), p0.out.slice(-200));
-  await send(owner, [[B2c(owner).functions.announce_upgrade, {}]]);
+  await send(owner, [[B2c(owner).functions.announce_upgrade, announceFor(WASM)]]); // v2 ignores the arguments
   const p2 = await prepareWith(key2);
   if (fp) check('AB-091: deploy.js upgrade prepares over the live v2 code', p2.code === 0 && /Prepared \(NOT sent\)/.test(p2.out), p2.out.slice(-300));
   else check('info: this node cannot show code fingerprints, so deploy.js refuses to prepare (fail-closed); the upload below is built by the test', p2.code !== 0 && NOFP.test(p2.out));

@@ -21,11 +21,12 @@
 // - Anyone can read the totals. Item ids are short names (1 to 32 characters: a-z, 0-9, "-"); the page shows only
 //   the items it lists, so votes on other ids do nothing.
 // - New code (for other voting styles later) needs TWO keys, like the Baskets contract: an owner announcement
-//   (announce_upgrade) and then, within 24 hours, an upload paid by the owner wallet and signed by the contract key. Nobody can act as this
+//   (announce_upgrade, naming the new code) and then, 24 hours to 8 days later (RUN 5 AB-116/AB-123), an upload of exactly
+//   that code with all three authorize flags on, paid by the owner wallet and signed by the contract key. Nobody can act as this
 //   contract (authorize refuses contract calls and transactions). Deploy order and why: docs/votes-contract.md.
 // - The owner can hand the owner role to another wallet (propose_owner, then accept_owner signed by that wallet).
 
-import { System, Storage, Protobuf, authority, Arrays, StringBytes, Crypto, value, kcs4 } from "@koinos/sdk-as";
+import { System, Storage, Protobuf, authority, Arrays, StringBytes, Crypto, value, kcs4, protocol } from "@koinos/sdk-as";
 import { votes } from "./proto/votes";
 
 const VOTES_SPACE_ID = 0;    // (item, voter) -> choice and weight
@@ -42,8 +43,24 @@ const ONE_WALLET: u32 = 0;
 const TOKEN_BALANCE: u32 = 1;
 const MAX_ITEM_BYTES: i32 = 32;
 const MAX_READ: i32 = 20;   // items one get_tallies call returns
-const UPGRADE_WINDOW_MS: u64 = 24 * 3600 * 1000;
+const UPGRADE_DELAY_MS: u64 = 24 * 3600 * 1000;       // RUN 5 AB-116: no upload before 24 hours after the announcement
+const UPGRADE_WINDOW_MS: u64 = 7 * 24 * 3600 * 1000;  // nor after 7 days more: announce again
+const BIG_BUFFER: u32 = 512 * 1024;                   // reading a transaction that carries an upload (the whole new wasm)
 const BALANCE_OF_ENTRY: u32 = 0x5c721497; // the standard token balance_of
+
+// the whole transaction, read with a system buffer big enough for an upload's wasm (set once: each set allocates)
+function bigTransaction(): protocol.transaction {
+  if (System.getSystemBufferSize() < BIG_BUFFER) System.setSystemBufferSize(BIG_BUFFER);
+  return System.getTransaction();
+}
+
+// sha256 digest of some bytes (the system call may answer a multihash 0x12 0x20 + digest: the prefix is dropped)
+function sha256(data: Uint8Array): Uint8Array {
+  const h = System.hash(Crypto.multicodec.sha2_256, data);
+  if (!h) return new Uint8Array(0);
+  if (h.length == 34 && h[0] == 0x12 && h[1] == 0x20) return h.slice(2);
+  return h;
+}
 
 function fail(msg: string): void {
   System.revert(msg);
@@ -76,8 +93,8 @@ function isAddress(a: Uint8Array | null): bool {
 }
 
 // AB-113: saturating totals. A total at u64 max stays there; below it, a removal larger than the total is a bug.
-function addSat(t: u64, w: u64): u64 { return t + w < t ? u64.MAX_VALUE : t + w; }
-function subSat(t: u64, w: u64): u64 {
+export function addSat(t: u64, w: u64): u64 { return t + w < t ? u64.MAX_VALUE : t + w; }
+export function subSat(t: u64, w: u64): u64 {
   if (t == u64.MAX_VALUE) return t;
   if (t < w) fail("totals out of step");
   return t - w;
@@ -120,12 +137,12 @@ export class Votes {
     () => new votes.settings(new Uint8Array(0), new Uint8Array(0))
   );
 
-  upgrade: Storage.Obj<votes.uint64> = new Storage.Obj(
+  upgrade: Storage.Obj<votes.upgrade_state> = new Storage.Obj(
     this.contractId,
     UPGRADE_SPACE_ID,
-    votes.uint64.decode,
-    votes.uint64.encode,
-    () => new votes.uint64(0)
+    votes.upgrade_state.decode,
+    votes.upgrade_state.encode,
+    () => new votes.upgrade_state(0, new Uint8Array(0))
   );
 
   opened: Storage.Map<Uint8Array, votes.uint64> = new Storage.Map(
@@ -187,6 +204,31 @@ export class Votes {
   // AB-047/AB-052: every change of the upgrade window is an event naming this contract and the owner
   _upgradeEvent(info: votes.upgrade_info, owner: Uint8Array): void {
     System.event("votes.upgrade_event", Protobuf.encode(info, votes.upgrade_info.encode), [this.contractId, owner]);
+  }
+
+  // the upgrade view for an announcement made at `a` naming code `h` (a == 0: none)
+  _upgradeInfo(a: u64, h: Uint8Array | null): votes.upgrade_info {
+    if (a == 0) return this._noUpgrade();
+    return new votes.upgrade_info(a, a + UPGRADE_DELAY_MS + UPGRADE_WINDOW_MS, a + UPGRADE_DELAY_MS, h ? h! : new Uint8Array(0));
+  }
+
+  _noUpgrade(): votes.upgrade_info {
+    return new votes.upgrade_info(0, 0, 0, new Uint8Array(0));
+  }
+
+  // RUN 5 AB-123 (as the pool's and the escrow's AB-161): the one upload of this contract's own code in the current
+  // transaction, or null (none, or more than one)
+  _ownUpload(): protocol.upload_contract_operation | null {
+    const ops = bigTransaction().operations;
+    let found: protocol.upload_contract_operation | null = null;
+    for (let i = 0; i < ops.length; i++) {
+      const up = ops[i].upload_contract;
+      if (up && Arrays.equal(up.contract_id, this.contractId)) {
+        if (found) return null;
+        found = up;
+      }
+    }
+    return found;
   }
 
   // how much a vote by `voter` on an item with rule `r` counts right now
@@ -377,23 +419,28 @@ export class Votes {
     s.pending_owner = new Uint8Array(0);
     this.settings.put(s);
     this._settingsEvent(s, old);
-    if (this.upgrade.get()!.value != 0) {
-      this.upgrade.put(new votes.uint64(0));
-      System.event("votes.upgrade_event", Protobuf.encode(new votes.upgrade_info(0, 0), votes.upgrade_info.encode), [this.contractId, old, s.owner!]);
+    if (this.upgrade.get()!.announced_at != 0) {
+      this.upgrade.put(new votes.upgrade_state(0, new Uint8Array(0)));
+      System.event("votes.upgrade_event", Protobuf.encode(this._noUpgrade(), votes.upgrade_info.encode), [this.contractId, old, s.owner!]);
     }
     return new votes.empty_object();
   }
 
   /**
-   * Owner: open a 24-hour window in which the contract key may upload new code.
+   * Owner: announce new code (public, on-chain). The contract key may upload exactly that code, with all three
+   * authorize flags on, between 24 hours and 8 days after this. One upload closes the window.
    * @external
    * @event votes.upgrade_event votes.upgrade_info
    */
-  announce_upgrade(): votes.empty_object {
+  announce_upgrade(args: votes.announce_upgrade_arguments): votes.empty_object {
     const s = this._requireOwner();
+    const h = args.code_sha256;
+    if (!h || h!.length != 32) fail("name the new code's sha256 (32 bytes)");
+    if (!args.authorizes_call_contract || !args.authorizes_transaction_application || !args.authorizes_upload_contract)
+      fail("the new code must be uploaded with all three authorize flags on");
     const now = this._now();
-    this.upgrade.put(new votes.uint64(now));
-    this._upgradeEvent(new votes.upgrade_info(now, now + UPGRADE_WINDOW_MS), s.owner!);
+    this.upgrade.put(new votes.upgrade_state(now, h));
+    this._upgradeEvent(this._upgradeInfo(now, h), s.owner!);
     return new votes.empty_object();
   }
 
@@ -403,8 +450,8 @@ export class Votes {
    */
   cancel_upgrade(): votes.empty_object {
     const s = this._requireOwner();
-    this.upgrade.put(new votes.uint64(0));
-    this._upgradeEvent(new votes.upgrade_info(0, 0), s.owner!);
+    this.upgrade.put(new votes.upgrade_state(0, new Uint8Array(0)));
+    this._upgradeEvent(this._noUpgrade(), s.owner!);
     return new votes.empty_object();
   }
 
@@ -413,28 +460,36 @@ export class Votes {
    * @readonly
    */
   get_upgrade(): votes.upgrade_info {
-    const a = this.upgrade.get()!.value;
-    return new votes.upgrade_info(a, a == 0 ? 0 : a + UPGRADE_WINDOW_MS);
+    const u = this.upgrade.get()!;
+    return this._upgradeInfo(u.announced_at, u.code_sha256);
   }
 
   /**
-   * Nobody can act as this contract. An upload needs an owner announcement less than 24 hours old, the owner wallet
-   * paying for it, AND the contract key's signature; one announcement allows one upload (AB-043).
+   * Nobody can act as this contract. An upload needs an owner announcement made 24 hours to 8 days earlier, the owner
+   * wallet paying for it, AND the contract key's signature, and must carry exactly the announced code with all three
+   * authorize flags on; one announcement allows one upload (AB-043).
    * @external
    */
   authorize(args: authority.authorize_arguments): authority.authorize_result {
     if (args.type == authority.authorization_type.contract_upload) {
-      const a = this.upgrade.get()!.value, now = this._now();
-      if (a == 0 || now < a || now > a + UPGRADE_WINDOW_MS) return new authority.authorize_result(false);
+      const st = this.upgrade.get()!, a = st.announced_at, now = this._now();
+      if (a == 0 || now < a + UPGRADE_DELAY_MS || now > a + UPGRADE_DELAY_MS + UPGRADE_WINDOW_MS) return new authority.authorize_result(false);
       const s = this.settings.get()!;
       if (!s.owner || s.owner!.length == 0) return new authority.authorize_result(false);
       // AB-043: the owner wallet pays (and so signs) the upload; a stolen contract key alone can't choose new code
       const payer = System.getTransactionField("header.payer");
       if (!payer || !Arrays.equal(payer.bytes_value, s.owner!)) return new authority.authorize_result(false);
       if (!this._signedByContractKey()) return new authority.authorize_result(false);
+      // RUN 5 AB-123: the upload must be exactly the announced code, with all three authorize flags on (one upload of
+      // this contract in the transaction)
+      const h = st.code_sha256;
+      const up = this._ownUpload();
+      if (!up || !h || h!.length != 32) return new authority.authorize_result(false);
+      if (!up!.authorizes_call_contract || !up!.authorizes_transaction_application || !up!.authorizes_upload_contract) return new authority.authorize_result(false);
+      if (!Arrays.equal(sha256(up!.bytecode), h!)) return new authority.authorize_result(false);
       // AB-043: one announcement allows one upload; the window closes now
-      this.upgrade.put(new votes.uint64(0));
-      this._upgradeEvent(new votes.upgrade_info(0, 0), s.owner!);
+      this.upgrade.put(new votes.upgrade_state(0, new Uint8Array(0)));
+      this._upgradeEvent(this._noUpgrade(), s.owner!);
       return new authority.authorize_result(true);
     }
     return new authority.authorize_result(false);

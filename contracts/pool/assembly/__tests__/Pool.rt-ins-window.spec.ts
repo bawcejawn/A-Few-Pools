@@ -12,6 +12,7 @@
 // unchanged from Pool.rt-ins-upgradenow.spec.ts / pool-v2-fees.spec.ts.
 import { Pool } from "../Pool";
 import { pool } from "../proto/pool";
+import { upArgs, withUpload } from "./upgrade-helpers";
 import { Base58, MockVM, authority, chain, protocol, system_calls } from "@koinos/sdk-as";
 
 const CONTRACT_ID = Base58.decode("1KfQ4ACh1xX2b6nRgW6rKabDakC8S1MohD");
@@ -44,7 +45,7 @@ function uploadTx(payer: Uint8Array): void {
   h.payer = payer;
   tx.header = h;
   tx.signatures.push(bytes(SIG_CONTRACT));
-  MockVM.setTransaction(tx);
+  MockVM.setTransaction(withUpload(tx));
 }
 function upload(): authority.authorize_arguments {
   return new authority.authorize_arguments(authority.authorization_type.contract_upload, null);
@@ -73,7 +74,7 @@ describe("rt-ins upgrade window (delay off by owner decision)", () => {
   it("rt-ins-window-legit: the owner-paid upload right after the announcement still works (owner's decision)", () => {
     const p = fresh();
     auth(OWNER);
-    p.announce_upgrade();
+    p.announce_upgrade(upArgs());
     uploadTx(OWNER);
     expect(p.authorize(upload()).value).toBe(true, "legit use: announcement + contract key + owner pays");
   });
@@ -81,7 +82,7 @@ describe("rt-ins upgrade window (delay off by owner decision)", () => {
   it("rt-ins-window-second: after one upload, a SECOND upload in the same window without a new announcement is refused", () => {
     const p = fresh();
     auth(OWNER);
-    p.announce_upgrade();
+    p.announce_upgrade(upArgs());
     uploadTx(OWNER);
     expect(p.authorize(upload()).value).toBe(true, "first upload (legit)");
     MockVM.commitTransaction();
@@ -93,7 +94,7 @@ describe("rt-ins upgrade window (delay off by owner decision)", () => {
   it("rt-ins-window-closed: after an upload the announcement is used up (get_upgrade shows none open)", () => {
     const p = fresh();
     auth(OWNER);
-    p.announce_upgrade();
+    p.announce_upgrade(upArgs());
     uploadTx(OWNER);
     expect(p.authorize(upload()).value).toBe(true, "first upload (legit)");
     expect(p.get_upgrade().announced_at).toBe(0, "RT-INS window: the window should close by itself once the upload is authorized, not depend on a manual Cancel upgrade");
@@ -102,7 +103,7 @@ describe("rt-ins upgrade window (delay off by owner decision)", () => {
   it("rt-ins-window-payer: inside an open window, an upload signed by the contract key but NOT paid (signed) by the owner is refused", () => {
     const p = fresh();
     auth(OWNER);
-    p.announce_upgrade();
+    p.announce_upgrade(upArgs());
     uploadTx(STRANGER); // the thief of the contract key pays with its own wallet
     expect(p.authorize(upload()).value).toBe(false, "RT-INS payer: the owner's signature (as payer) should be on the exact upload, so a stolen contract key can't choose code and flags alone");
   });

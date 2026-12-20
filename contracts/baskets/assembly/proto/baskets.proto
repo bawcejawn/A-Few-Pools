@@ -107,10 +107,34 @@ message id_list {
   repeated uint64 ids = 1 [jstype = JS_STRING];
 }
 
-// an owner announcement that opens a 24-hour window for a code upload (signed by the contract key)
+// an owner announcement of a code upload (signed by the contract key). From v3 (RUN 5, AB-116/AB-123): the upload is
+// allowed only from allowed_from (24 hours after the announcement) to allowed_until (7 days after that), and only of
+// the code named by code_sha256.
 message upgrade_info {
   uint64 announced_at = 1 [jstype = JS_STRING];
   uint64 allowed_until = 2 [jstype = JS_STRING];
+  uint64 allowed_from = 3 [jstype = JS_STRING];
+  bytes code_sha256 = 4;
+}
+
+// v3: what space 7 holds (field 1 is what v2 stored there as a bare uint64, so a v2 announcement reads back with no
+// code named, and can never be used for an upload)
+message upgrade_state {
+  uint64 announced_at = 1 [jstype = JS_STRING];
+  bytes code_sha256 = 2;
+}
+
+// v3 (AB-123): the new code's sha256 and the authorize flags it will be uploaded with (all three must be on)
+message announce_upgrade_arguments {
+  bytes code_sha256 = 1;
+  bool authorizes_call_contract = 2;
+  bool authorizes_transaction_application = 3;
+  bool authorizes_upload_contract = 4;
+}
+
+// v3 (AB-144): the busy flag holds the id of the transaction that is inside the contract
+message busy_state {
+  bytes txid = 1;
 }
 
 // a page of a list: up to 25 entries from offset (limit 0 = 25)

@@ -2,6 +2,7 @@
 // announcement up and says so in pool.upgrade_event (cancelled), which the owner's upgrade alert reads.
 import { Pool } from "../Pool";
 import { pool } from "../proto/pool";
+import { upArgs, withUpload, NEW_CODE } from "./upgrade-helpers";
 import { Base58, MockVM, Protobuf, authority, chain, protocol } from "@koinos/sdk-as";
 
 const CONTRACT_ID = Base58.decode("1KfQ4ACh1xX2b6nRgW6rKabDakC8S1MohD");
@@ -21,7 +22,7 @@ function tx(payer: Uint8Array, withKey: bool): void {
   const t = new protocol.transaction(bytes(TXID));
   const h = new protocol.transaction_header(); h.payer = payer; t.header = h;
   if (withKey) t.signatures.push(bytes(SIG_CONTRACT));
-  MockVM.setTransaction(t);
+  MockVM.setTransaction(withUpload(t));
 }
 const upload = (): authority.authorize_arguments => new authority.authorize_arguments(authority.authorization_type.contract_upload, null);
 function announced(): Pool {
@@ -29,10 +30,18 @@ function announced(): Pool {
   auth(CONTRACT_ID);
   p.initialize(new pool.initialize_arguments(OWNER));
   auth(OWNER);
-  p.announce_upgrade();
+  p.announce_upgrade(upArgs());
   MockVM.commitTransaction();
   MockVM.clearEvents();
   return p;
+}
+
+// AB-123 (RUN 5): owner-paid and signed by the contract key, but not the announced upload: refused, nothing changes
+function keyTx(): protocol.transaction {
+  const t = new protocol.transaction(bytes(TXID));
+  const h = new protocol.transaction_header(); h.payer = OWNER; t.header = h;
+  t.signatures.push(bytes(SIG_CONTRACT));
+  return t;
 }
 
 describe("AB-043 upload gate", () => {
@@ -63,5 +72,24 @@ describe("AB-043 upload gate", () => {
     expect(ev.length).toBe(1);
     expect(ev[0].name).toBe("pool.upgrade_event");
     expect(Protobuf.decode<pool.upgrade_event>(ev[0].data!, pool.upgrade_event.decode).cancelled).toBe(true);
+  });
+
+  it("AB-123: other code, a flag off, two uploads or no upload are all refused", () => {
+    const p = announced();
+    MockVM.setTransaction(withUpload(keyTx(), CONTRACT_ID, [0, 97, 115, 109, 1, 0, 0, 0, 6, 6]));
+    expect(p.authorize(upload()).value).toBe(false, "code other than the announced one");
+    MockVM.setTransaction(withUpload(keyTx(), CONTRACT_ID, NEW_CODE, false, true, true));
+    expect(p.authorize(upload()).value).toBe(false, "authorizes_call_contract off");
+    MockVM.setTransaction(withUpload(keyTx(), CONTRACT_ID, NEW_CODE, true, false, true));
+    expect(p.authorize(upload()).value).toBe(false, "authorizes_transaction_application off");
+    MockVM.setTransaction(withUpload(keyTx(), CONTRACT_ID, NEW_CODE, true, true, false));
+    expect(p.authorize(upload()).value).toBe(false, "authorizes_upload_contract off");
+    MockVM.setTransaction(withUpload(withUpload(keyTx(), CONTRACT_ID), CONTRACT_ID));
+    expect(p.authorize(upload()).value).toBe(false, "two uploads of this pool in one transaction");
+    MockVM.setTransaction(withUpload(keyTx(), OWNER));
+    expect(p.authorize(upload()).value).toBe(false, "only an upload of another contract");
+    expect(p.get_upgrade().announced_at).toBe(T0, "the window is unchanged after every refusal");
+    MockVM.setTransaction(withUpload(keyTx(), CONTRACT_ID));
+    expect(p.authorize(upload()).value).toBe(true, "the announced code with all three flags: allowed");
   });
 });

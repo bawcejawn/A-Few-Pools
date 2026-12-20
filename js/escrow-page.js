@@ -8,12 +8,11 @@
 import { TimeoutProvider } from '../kt/tools/koilib-fixes/src/index.js';
 import {
   ADDRESS, DEPLOYMENTS, ESCROW_ABI, NETWORKS, TEMPLATE_CODE, TEMPLATE_V1, createSummary, describeDeal, describeError, formatAmount,
-  UNVERIFIED_RISK, isRetiredEscrow, listOpenDeals, secondNodeFor, listDeals, listMyDeals, readCreateForm, readDeal, readEscrow, readTokenMeta, sendEscrowAction,
+  UNVERIFIED_RISK, isRetiredEscrow, listOpenDeals, readTakeFees, takeFeeLines, takeFeeProblem, secondNodeFor, listDeals, listMyDeals, readCreateForm, readDeal, readEscrow, readTokenMeta, sendEscrowAction,
   unverifiedTokens,
 } from '../kt/tools/escrow/src/escrow.js';
-import { escrowTakeFees, feeWallet, feeWords } from './p2p-fee.js';
 import { rateFromText, rateLine } from './rate.js';
-import { KIND, NOT_ALL_SHOWN, boardAddress, feeOperation, myListings, openListings, parseListingFee, postArgs, rankListings, readBoard, sendBoardAction } from './p2p-board.js';
+import { KIND, NOT_ALL_SHOWN, boardAddress, myListings, openListings, parseListingFee, postArgs, rankListings, readBoard, sendBoardAction } from './p2p-board.js';
 
 // Terms of Use (js/terms-gate.js, same as the Pools page): agree on every wallet connect, and before a send if this
 // browser has not agreed to the current version yet. A missing gate counts as "not agreed".
@@ -182,7 +181,9 @@ async function checkEscrow() {
     const net = pickNetwork();
     const e = await readEscrow({ nodeUrl: net.rpc, provider: provider(net), address: escrowAddress(), network: net.network });
     if (!e.ok) throw new Error(e.reason);
-    say('setup-status', `This is a Koinos Tools escrow (${e.template}) nobody can change. Deals so far: ${e.info.dealCount}.`, 'ok');
+    say('setup-status', e.upgradeable
+      ? `This is the A Few Pools escrow (${e.template}). Its owner can upgrade it only after a 24-hour notice, and no deal is made or taken while one is announced.${e.info?.dealCount !== undefined ? ` Deals so far: ${e.info.dealCount}.` : ''}`
+      : `This is a Koinos Tools escrow (${e.template}) nobody can change. Deals so far: ${e.info.dealCount}.`, 'ok');
     return true;
   } catch (e) {
     say('setup-status', describeError(e, 'check'), 'bad');
@@ -503,9 +504,22 @@ async function dealCard(deal, now, viewer, ctx) {
   if (w.canTake) {
     const pay = metas[deal.getToken] ? `${formatAmount(deal.getAmount, metas[deal.getToken].decimals)} ${metas[deal.getToken].symbol}` : `${deal.getAmount} base units`;
     const getBack = metas[deal.giveToken] ? `${formatAmount(deal.giveAmount, metas[deal.giveToken].decimals)} ${metas[deal.giveToken].symbol}` : `${deal.giveAmount} base units`;
-    const fees = ctx.net.network === 'mainnet' && viewer ? escrowTakeFees(deal, viewer, String(globalThis.POOLS_CONFIG?.feeTo ?? ''), metas) : [];
-    const feeLine = ctx.net.network === 'mainnet' ? ` ${feeWords(fees)}` : '';
-    row.append(actionButton('Take', 'take', deal, `You pay ${pay} to the maker and get ${getBack}, in one step.${feeLine}`, { ...ctx, metas }, risky.length ? card : null));
+    // AB-163/AB-164 (Koinos Tools 6c0315f): an escrow that takes a fee (afp-escrow/1) takes it INSIDE the take, as it
+    // quotes for this taker (get_take_fees). The page shows that quote and the take must match it; the page never adds
+    // a fee of its own (the taker would pay twice). An escrow without a fee (version 1) takes none.
+    let fees = null;
+    let feeLine = '';
+    let feeBad = '';
+    if (ctx.fees && viewer) {
+      try {
+        fees = await readTakeFees({ provider: provider(ctx.net), address: ctx.escrow, id: deal.id, taker: viewer });
+      } catch { fees = null; }
+      // a quote above the limit or to another wallet than the published one is never offered (the send refuses it too)
+      feeBad = fees ? takeFeeProblem(deal, fees, ctx.feeTo) : 'Could not read this take\'s fee from the escrow, so it can\'t be taken from here now. Read the deals again in a minute.';
+      if (!feeBad) feeLine = ` ${takeFeeLines(deal, fees, metas).join(' ')}`;
+    }
+    if (feeBad) card.append(el('p', { class: 'hint', text: feeBad }));
+    else row.append(actionButton('Take', 'take', deal, `You pay ${pay} to the maker and get ${getBack}, in one step.${feeLine}`, { ...ctx, metas, takeFees: fees }, risky.length ? card : null));
   }
   // a third party gains nothing from cancelling, so with an unverified token only the maker sees Cancel
   if (w.canCancel && (isMaker || !risky.length)) {
@@ -549,15 +563,14 @@ function actionButton(label, action, deal, words, ctx, riskCard) {
       const { net, escrow } = ctx;
       const me = wallet();
       if (me !== ctx.viewer) throw new Error('The wallet changed since this deal was shown. Read it again.');
-      // the A Few Pools fee: mainnet takes only, both sides' 0.15% (vUSDT and vUSDC at most 30 a side) in the same
-      // transaction as the take; the same amounts the card showed (no price is read)
-      const fee = action === 'take' && net.network === 'mainnet' ? escrowTakeFees(deal, me, feeWallet(), ctx.metas) : [];
       await termsAgreed('beforeSend');
       // a take on mainnet is checked on a second, independent node too: the deal, and the decimals and symbols this
       // card showed (AB-114)
       const r = await sendEscrowAction({
         provider: provider(net), nodeUrl: net.rpc, signer: kondorSigner(me, escrow), escrow, network: net.network,
-        action, id: deal.id, expect: deal, verified: verifiedList(), allowUnverified: riskOk, extraOperations: await feeOperation(fee),
+        // a take on an escrow with a fee names the fees this card showed; the escrow's quote must still be the same
+        action, id: deal.id, expect: action === 'take' && ctx.takeFees ? { ...deal, feeGive: ctx.takeFees.feeGive, feeGet: ctx.takeFees.feeGet } : deal,
+        verified: verifiedList(), allowUnverified: riskOk,
         ...secondNode(net), shown: shownTokens(ctx.metas),
         onStep: (s) => { step = s; say('deal-status', STEPS[s] ?? s); },
       });
@@ -579,7 +592,11 @@ async function showDeals(deals, net = pickNetwork(), escrow = escrowAddress()) {
   state.armed = null;
   const stillPicked = () => { try { return pickNetwork().rpc === net.rpc && escrowAddress() === escrow; } catch { return false; } };
   if (!stillPicked()) return; // the network or escrow changed while reading: never show deals under the wrong label
-  const ctx = { net, escrow, viewer: state.wallet };
+  // fees: the escrow takes a fee inside each take (afp-escrow/1), read when it was checked
+  let fees = false;
+  let feeTo = '';
+  try { const e = await verifiedEscrow(net, escrow); fees = e.fees === true; feeTo = String(e.feeTo ?? ''); } catch { fees = false; }
+  const ctx = { net, escrow, viewer: state.wallet, fees, feeTo };
   const sameWallet = () => state.wallet === ctx.viewer; // a switch while reading: the cards would name the old account
   const head = await provider(net).getHeadInfo().catch(() => null);
   const now = Number(head?.head_block_time ?? Date.now());

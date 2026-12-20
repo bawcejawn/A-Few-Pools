@@ -54,12 +54,14 @@ test('AB-100: the owner card has a one-way "delay ON" button that reads the chai
 });
 
 // behaviour: run the real upgrade code from js/pools.js against stubbed chain reads
-function load({ poolUp, bkUp, poolThrows = false, bkThrows = false }) {
+function load({ poolUp, bkUp, poolThrows = false, bkThrows = false, head = () => Date.now(), localSkew = 0 }) {
   const block = pools.slice(pools.indexOf('  const UPG = {'), pools.indexOf('  async function loadOwner('));
   const ops = pools.slice(pools.indexOf('  const epOf = '), pools.indexOf('  async function send('));
   const el = { hidden: true, textContent: '', setAttribute() {} };
   const ctx = {
-    Date, Number, Object, String, Error,
+    Date: localSkew ? Object.assign(function () {}, { now: () => Date.now() + localSkew }) : Date, Number, Object, String, Error,
+    // AB-146(2): the window is judged by the chain's head block time
+    provider: { getHeadInfo: async () => { const h = head(); if (h instanceof Error) throw h; return { head_block_time: String(h) }; } },
     CONTRACT: 'POOL', CFG: { baskets: 'BK' },
     window: { BASKETS_ABI: { methods: { request_sponsor: { entry_point: 22 } } }, POOL_ABI: { methods: { add_liquidity: { entry_point: 11 } } } },
     pool: { functions: { get_upgrade: async () => { if (poolThrows) throw new Error('node'); return { result: poolUp }; } } },
@@ -96,4 +98,17 @@ test('every visitor gets the banner when a window is open', async () => {
   await x.loadUpgrades();
   assert.strictEqual(x.banner().hidden, false);
   assert.match(x.banner().textContent, /Upgrade announced for the pool contract/);
+});
+
+test('AB-146(2): the deposit check uses the chain\'s clock: a visitor whose clock runs a day ahead still sees the window open', async () => {
+  const day = 864e5;
+  await assert.rejects(load({ poolUp: OPEN, localSkew: 2 * day }).upgradeCheck('pool'), /Upgrade announced for the pool contract/);
+  // and the other way: a clock a day behind does not keep a closed window open
+  const closed = { announced_at: String(Date.now() - 9 * day), allowed_from: String(Date.now() - 8 * day), allowed_until: String(Date.now() - 1000) };
+  await load({ poolUp: closed, localSkew: -2 * day }).upgradeCheck('pool');
+});
+
+test('AB-146(2): no chain time, no deposit (fail closed)', async () => {
+  await assert.rejects(load({ poolUp: {}, head: () => new Error('node down') }).upgradeCheck('pool'), /Could not check the contract for an announced upgrade/);
+  await assert.rejects(load({ poolUp: {}, head: () => 0 }).upgradeCheck('pool'), /Could not check the contract for an announced upgrade/);
 });
