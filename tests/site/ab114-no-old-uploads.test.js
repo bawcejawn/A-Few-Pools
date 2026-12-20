@@ -57,7 +57,7 @@ test('audit AB-114 (v2 sync): a new deal and a take on mainnet are checked on a 
   assert.strictEqual((js.match(/\.\.\.secondNode\(net\), shown: shownTokens\(/g) || []).length, 2, 'create and take both pass the second node and what was shown');
   assert.match(js, /action: 'create'[^\n]*\n\s*\.\.\.secondNode\(net\), shown: shownTokens\(metas\),/);
   assert.match(js, /\.\.\.secondNode\(net\), shown: shownTokens\(ctx\.metas\),/);
-  assert.match(js, /\$\{feeLine\}`, \{ \.\.\.ctx, metas \}/, 'the take button carries the metas its card showed');
+  assert.match(js, /\$\{feeLine\}`, \{ \.\.\.ctx, metas, takeFees: fees \}/, 'the take button carries the metas (and fees) its card showed');
   // the library refuses a mainnet take or create without them, before any node is asked
   const e = await import(pathToFileURL(path.join(ROOT, 'kt/tools/escrow/src/escrow.js')).href);
   let asked = 0;

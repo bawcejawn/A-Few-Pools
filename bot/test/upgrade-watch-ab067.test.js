@@ -257,7 +257,7 @@ test('the chain reader marks an event it cannot decode (decodeFailed) instead of
 
 test('the chain reader passes pool.share_lock_event through to the watch', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'chain.js'), 'utf8');
-  assert.match(src, /pool\\.\(upgrade_event\|upgrade_delay_event\|owner_event\|share_lock_event\|share_lock_announce_event\|guardian_event\|limits_event\|paused_event\|token_paused_event\)/);
+  assert.match(src, /pool\\.\(upgrade_event\|upgrade_delay_event\|owner_event\|share_lock_event\|share_lock_announce_event\|guardian_event\|limits_event\|paused_event\|token_paused_event\|fee_settings_event\|pool_fees_event\)/);
 });
 
 test('pool v5 safety switches: guardian, limits, pause and token pause changes each send an email (alerts only)', async () => {
@@ -275,11 +275,10 @@ test('pool v5 safety switches: guardian, limits, pause and token pause changes e
   const titles = mails.map(x => x.title);
   const g = mails.find(x => x.title === 'ALERT: pool guardian changed');
   assert.ok(g, JSON.stringify(titles)); assert.match(g.body, new RegExp(G));
-  const l = mails.find(x => x.title === 'pool safety limits changed');
-  assert.ok(l, JSON.stringify(titles)); assert.match(l.body, /outflow 25%, price move off, window 60 min/);
-  assert.ok(mails.some(x => x.title === 'pool contract PAUSED'), JSON.stringify(titles));
-  const tp = mails.find(x => x.title === 'pool: a token was PAUSED');
-  assert.ok(tp, JSON.stringify(titles)); assert.match(tp.body, new RegExp(TOK)); assert.match(tp.body, new RegExp(G));
+  // AB-121: the limits, pause and token pause notes arrive as one summary email
+  const sum = mails.find(x => x.title === 'Pool: 3 pause or settings notes');
+  assert.ok(sum, JSON.stringify(titles));
+  for (const want of ['pool safety limits changed', 'outflow 25%, price move off, window 60 min', 'pool contract PAUSED', 'pool: a token was PAUSED', TOK, G]) assert.ok(sum.body.includes(want), want);
   // seen once, mailed once
   const n = mails.length;
   await bot.upgradeWatch(t);
@@ -293,7 +292,7 @@ test('the bot never sends a pause or limits change itself (alerts only)', () => 
   }
 });
 
-test('one transaction that pauses two tokens sends two emails', async () => {
+test('one transaction that pauses two tokens: both are named (one summary email, AB-121)', async () => {
   const { bot, chain, mails } = makeBot();
   const t = bot.upgradeTargets()[0];
   await bot.upgradeWatch(t);
@@ -302,5 +301,94 @@ test('one transaction that pauses two tokens sends two emails', async () => {
     { name: 'pool.token_paused_event', tx: '0xtt', seq: 0, contract: POOL, args: { token: '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj', value: true, by: OWNER } },
   ];
   await bot.upgradeWatch(t);
-  assert.strictEqual(mails.filter(x => x.title === 'pool: a token was PAUSED').length, 2);
+  // AB-121: both pauses are named, in one summary email
+  const sum = mails.find(x => x.title === 'Pool: 2 pause or settings notes');
+  assert.ok(sum); assert.ok(sum.body.includes('12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh') && sum.body.includes('1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj'));
+});
+
+// AB-122 (audit 2026-12-18): a fee wallet redirect or a fee raise is emailed (a stolen owner key would use them)
+test('AB-122: fee wallet settings and pool fee changes each send an email; a raise is not a low note', async () => {
+  const { bot, chain, mails } = makeBot();
+  const t = bot.upgradeTargets()[0];
+  await bot.upgradeWatch(t);
+  const THIEF = '1KoxeNMCRjwYTmigXYrmmpXr7Gt3z7L4dL', TOK = '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh';
+  chain.hist[OWNER] = [
+    { name: 'pool.fee_settings_event', tx: '0xf', seq: 0, contract: POOL, args: { fee_to: THIEF, collector: THIEF } },
+    { name: 'pool.pool_fees_event', tx: '0xr', seq: 1, contract: POOL, args: { token_a: TOK, token_b: '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', old_fee_bps: 30, new_fee_bps: 300, old_owner_share_bps: 0, new_owner_share_bps: 2000 } },
+    { name: 'pool.pool_fees_event', tx: '0xd', seq: 2, contract: POOL, args: { token_a: TOK, token_b: '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', old_fee_bps: 300, new_fee_bps: 30, old_owner_share_bps: 2000, new_owner_share_bps: 2000 } },
+  ];
+  await bot.upgradeWatch(t);
+  const titles = mails.map(x => x.title);
+  const f = mails.find(x => x.title === 'ALERT: pool fee wallet settings changed');
+  assert.ok(f, JSON.stringify(titles)); assert.match(f.body, new RegExp(THIEF));
+  const r = mails.find(x => x.title === 'ALERT: pool swap fees RAISED');
+  assert.ok(r, JSON.stringify(titles)); assert.match(r.body, /swap fee 0\.3% -> 3%, owner share 0% -> 20%/);
+  assert.ok(mails.some(x => x.title === 'pool swap fees changed'), JSON.stringify(titles));
+  const n = mails.length;
+  await bot.upgradeWatch(t);
+  assert.strictEqual(mails.length, n, 'seen once, mailed once');
+});
+
+// AB-171 (audit 2026-12-18): the escrow's role, settings, pause and upgrade events are emailed once it is a target
+// (the PR that deploys and pins the escrow sets LIVE_ESCROW; until then there is no escrow to watch)
+test('AB-171: escrow events each send an email; the chain reader passes them through', async () => {
+  const { bot, chain, mails } = makeBot();
+  const ESC = '1EscrowEscrowEscrowEscrowEscrowEs';
+  const t = { kind: 'escrow', name: 'escrow', Name: 'Escrow', contract: ESC };
+  await bot.upgradeWatch(t);
+  chain.hist[OWNER] = [
+    { name: 'escrow.upgrade_event', tx: '0xu', seq: 0, contract: ESC, args: {} },
+    { name: 'escrow.settings_event', tx: '0xs', seq: 1, contract: ESC, args: {} },
+    { name: 'escrow.guardian_event', tx: '0xg', seq: 2, contract: ESC, args: {} },
+    { name: 'escrow.pause_event', tx: '0xp', seq: 3, contract: ESC, args: {} },
+  ];
+  await bot.upgradeWatch(t);
+  const titles = mails.map(x => x.title);
+  for (const want of ['ALERT: escrow upgrade change', 'ALERT: escrow settings change', 'ALERT: escrow guardian change', 'escrow: paused or resumed']) assert.ok(titles.includes(want), want + ' in ' + JSON.stringify(titles));
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'chain.js'), 'utf8');
+  assert.match(src, /escrow\\.\(upgrade_event\|owner_event\|guardian_event\|settings_event\|pause_event\)/);
+  const bsrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'bot.js'), 'utf8');
+  assert.match(bsrc, /\.\.\.\(LIVE_ESCROW \? \[\{ kind: 'escrow'/);
+});
+
+// AB-121 (audit 2026-12-18): a flood of token pauses becomes ONE summary email outside the upgrade allowance, so the
+// other contracts' upgrade alerts are not held back; after a failed send the rest waits (no resend storm)
+test('AB-121: 300 token pauses are one summary email (not an "upgrade" key); a failed send stops the run', async () => {
+  const keys = [];
+  let fail = false;
+  const notifier = { token: 't', async send(kind, key, title, body) { if (fail) return false; keys.push({ key, title, body }); return true; }, dailyDue() { return null; } };
+  const { bot, chain } = makeBot({ notifier });
+  const t = bot.upgradeTargets()[0];
+  await bot.upgradeWatch(t);
+  chain.hist[OWNER] = [];
+  for (let i = 0; i < 300; i++) chain.hist[OWNER].push({ name: 'pool.token_paused_event', tx: '0xf' + i, seq: i, contract: POOL, args: { token: '1Tok' + i, value: true, by: OWNER } });
+  const before = keys.length;
+  await bot.upgradeWatch(t);
+  const sent = keys.slice(before);
+  assert.strictEqual(sent.length, 1);
+  assert.ok(!/^upgrade/.test(sent[0].key), 'outside the upgrade allowance');
+  assert.match(sent[0].title, /300 pause or settings notes/);
+  assert.match(sent[0].body, /and 260 more/);
+  // the same notes are not sent again
+  await bot.upgradeWatch(t);
+  assert.strictEqual(keys.length, before + 1);
+  // a failed send: the run stops at the first failure and keeps the rest waiting
+  chain.hist[OWNER].push({ name: 'pool.guardian_event', tx: '0xg1', seq: 300, contract: POOL, args: { value: OWNER } }, { name: 'pool.paused_event', tx: '0xp1', seq: 301, contract: POOL, args: { paused: true } });
+  fail = true;
+  await assert.rejects(bot.upgradeWatch(t), /not sent yet/);
+  fail = false;
+  await bot.upgradeWatch(t);
+  const titles = keys.slice(before + 1).map(k => k.title);
+  assert.deepStrictEqual(titles, ['ALERT: pool guardian changed', 'pool contract PAUSED']);
+});
+
+test('AB-171 review: the escrow has no owner read (its own history carries its events); undecoded fee events are full alerts', async () => {
+  const { makeChain } = require('../src/chain');
+  assert.strictEqual(await makeChain(['http://127.0.0.1:9']).getOwner('1EscrowEscrowEscrowEscrowEscrowEs', 'escrow'), null);
+  const { bot, chain, mails } = makeBot();
+  const t = bot.upgradeTargets()[0];
+  await bot.upgradeWatch(t);
+  chain.hist[OWNER] = [{ name: 'pool.pool_fees_event', tx: '0xz', seq: 0, contract: POOL, args: {} }];
+  await bot.upgradeWatch(t);
+  assert.ok(mails.some(x => x.title === 'ALERT: pool swap fees RAISED'), JSON.stringify(mails.map(x => x.title)));
 });
