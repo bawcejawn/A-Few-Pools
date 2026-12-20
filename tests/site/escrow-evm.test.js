@@ -178,77 +178,86 @@ test('AB-108: the old wallet appears nowhere in the site, its Terms or its docs;
   }
 });
 
+// The pin list is empty since Koinos Tools 6c0315f (AB-108/AB-128: the old Base escrow and its fee wallet are gone).
+// The mainnet pin rules are checked with a pin list that only tests can pass (the test-only key, AB-120).
+let TEST_KEY = null;
+async function testKey() {
+  if (!TEST_KEY) {
+    // this file sets window (koilib needs it); the key is a Node-only thing, so window is hidden for this one call
+    const { registerTestKey } = await imp('kt/tools/cross-chain-swap/src/chains.js');
+    const w = globalThis.window;
+    delete globalThis.window;
+    try { TEST_KEY = registerTestKey(Object.freeze({ testOnly: 'A Few Pools tests only' })); } finally { globalThis.window = w; }
+  }
+  return TEST_KEY;
+}
+const PIN_E = '0x2222222222222222222222222222222222222222';
+const stubNode = (code, feeTo, chainId = '0x2105') => async (url, opts) => {
+  const b = JSON.parse(opts.body);
+  const result = b.method === 'eth_chainId' ? chainId : b.method === 'eth_getCode' ? code : `0x${feeTo.slice(2).toLowerCase().padStart(64, '0')}`;
+  return { ok: true, json: async () => ({ jsonrpc: '2.0', id: b.id, result }) };
+};
+
 test('the page refuses an escrow whose code or fee wallet is not ours (checkEvmEscrow with a stand-in node)', async () => {
   const { checkEvmEscrow } = await imp('kt/tools/escrow/src/evm-escrow.js');
   const runtime = JSON.parse(read('kt/tools/escrow/evm/EscrowFee.json')).runtime;
-  const W = '0x4E898B4dBBB48360a1A9fFa3Eb9d9f167F891BfF';
-  const node = (code, feeTo, chainId = '0x2105') => async (url, opts) => {
-    const b = JSON.parse(opts.body);
-    const result = b.method === 'eth_chainId' ? chainId : b.method === 'eth_getCode' ? code : `0x${feeTo.slice(2).toLowerCase().padStart(64, '0')}`;
-    return { ok: true, json: async () => ({ jsonrpc: '2.0', id: b.id, result }) };
-  };
-  const E = '0xeE974e00E1bc9cF38bB6315c801076a9183e08a7';
-  assert.strictEqual((await checkEvmEscrow('http://x', E, { feeTo: W, expectChainId: 8453 }, { fetchFn: node(runtime, W) })).ok, true);
-  assert.strictEqual((await checkEvmEscrow('http://x', E, { feeTo: W, expectChainId: 8453 }, { fetchFn: node('0x', W) })).ok, false, 'no code');
-  assert.strictEqual((await checkEvmEscrow('http://x', E, { feeTo: W, expectChainId: 8453 }, { fetchFn: node(`${runtime}00`, W) })).ok, false, 'other code');
-  assert.strictEqual((await checkEvmEscrow('http://x', E, { feeTo: W, expectChainId: 8453 }, { fetchFn: node(runtime, '0x1111111111111111111111111111111111111111') })).ok, false, 'another fee wallet');
+  const T = { testOnly: await testKey(), deployments: { 8453: { escrow: PIN_E, feeTo: FEE } } };
+  const W = FEE;
+  const E = PIN_E;
+  assert.strictEqual((await checkEvmEscrow('http://x', E, { feeTo: W, expectChainId: 8453, ...T }, { fetchFn: stubNode(runtime, W) })).ok, true);
+  assert.strictEqual((await checkEvmEscrow('http://x', E, { feeTo: W, expectChainId: 8453, ...T }, { fetchFn: stubNode('0x', W) })).ok, false, 'no code');
+  assert.strictEqual((await checkEvmEscrow('http://x', E, { feeTo: W, expectChainId: 8453, ...T }, { fetchFn: stubNode(`${runtime}00`, W) })).ok, false, 'other code');
+  assert.strictEqual((await checkEvmEscrow('http://x', E, { feeTo: W, expectChainId: 8453, ...T }, { fetchFn: stubNode(runtime, '0x1111111111111111111111111111111111111111') })).ok, false, 'another fee wallet');
   // Base is a mainnet: the same published code at any other address is refused (it could hold planted deals)
-  const copy = await checkEvmEscrow('http://x', ESC, { feeTo: W, expectChainId: 8453 }, { fetchFn: node(runtime, W) });
+  const copy = await checkEvmEscrow('http://x', ESC, { feeTo: W, expectChainId: 8453, ...T }, { fetchFn: stubNode(runtime, W) });
   assert.strictEqual(copy.ok, false);
-  assert.match(copy.reason, /only the escrow 0xeE974e00E1bc9cF38bB6315c801076a9183e08a7/);
-  assert.match((await checkEvmEscrow('http://x', E, { feeTo: W, expectChainId: 1 }, { fetchFn: node(runtime, W, '0x1') })).reason, /not on this chain yet/, 'Ethereum has no escrow yet');
-  assert.match((await checkEvmEscrow('http://x', E, { feeTo: FEE, expectChainId: 8453 }, { fetchFn: node(runtime, FEE) })).reason, /fee wallet is not the one/);
-  assert.match((await checkEvmEscrow('http://x', E, { feeTo: W, expectChainId: 8453 }, { fetchFn: node(runtime, W, null) })).reason, /did not say which chain/);
+  assert.match(copy.reason, new RegExp(`only the escrow ${PIN_E}`));
+  assert.match((await checkEvmEscrow('http://x', E, { feeTo: W, expectChainId: 1, ...T }, { fetchFn: stubNode(runtime, W, '0x1') })).reason, /not on this chain yet/, 'Ethereum has no escrow yet');
+  assert.match((await checkEvmEscrow('http://x', E, { feeTo: OLD_WALLET, expectChainId: 8453, ...T }, { fetchFn: stubNode(runtime, OLD_WALLET) })).reason, /fee wallet is not the one/);
+  assert.match((await checkEvmEscrow('http://x', E, { feeTo: W, expectChainId: 8453, ...T }, { fetchFn: stubNode(runtime, W, null) })).reason, /did not say which chain/);
+  // a pin that does not pay EVM_FEE_WALLET is never used
+  const badPin = { testOnly: T.testOnly, deployments: { 8453: { escrow: PIN_E, feeTo: OLD_WALLET } } };
+  assert.match((await checkEvmEscrow('http://x', E, { feeTo: OLD_WALLET, expectChainId: 8453, ...badPin }, { fetchFn: stubNode(runtime, OLD_WALLET) })).reason, /does not pay this site's fee wallet/);
+  // a page passing its own pin list without the test-only key changes nothing
+  assert.match((await checkEvmEscrow('http://x', E, { feeTo: W, expectChainId: 8453, deployments: T.deployments }, { fetchFn: stubNode(runtime, W) })).reason, /not on this chain yet/);
   // AB-150: a check that does not say which chain the page is on is refused before the node is asked
   assert.match((await checkEvmEscrow('http://x', E, { feeTo: W }, { fetchFn: async () => { throw new Error('must not be asked'); } })).reason, /page did not say which chain/);
-  assert.strictEqual((await checkEvmEscrow('http://x', ESC, { anyFeeWallet: true, expectChainId: 84532 }, { fetchFn: node(runtime, W, '0x14a34') })).ok, true, 'a test network takes any address');
+  assert.strictEqual((await checkEvmEscrow('http://x', ESC, { anyFeeWallet: true, expectChainId: 84532 }, { fetchFn: stubNode(runtime, W, '0x14a34') })).ok, true, 'a test network takes any address');
 });
 
 test('EVM: the node must be on the picked chain; a fresh deploy is checked by build only and is not used until pinned', async () => {
-  const { ESCROW_DEPLOYMENTS, checkEvmEscrow, checkEvmEscrowBuild } = await imp('kt/tools/escrow/src/evm-escrow.js');
+  const { checkEvmEscrow, checkEvmEscrowBuild } = await imp('kt/tools/escrow/src/evm-escrow.js');
   const runtime = JSON.parse(read('kt/tools/escrow/evm/EscrowFee.json')).runtime;
-  const W = ESCROW_DEPLOYMENTS[8453].feeTo;
-  const node = (code, feeTo, chainId) => async (url, opts) => {
-    const b = JSON.parse(opts.body);
-    const result = b.method === 'eth_chainId' ? chainId : b.method === 'eth_getCode' ? code : `0x${feeTo.slice(2).toLowerCase().padStart(64, '0')}`;
-    return { ok: true, json: async () => ({ jsonrpc: '2.0', id: b.id, result }) };
-  };
-  const E = ESCROW_DEPLOYMENTS[8453].escrow;
-  assert.match((await checkEvmEscrow('http://x', E, { feeTo: W, expectChainId: 1 }, { fetchFn: node(runtime, W, '0x2105') })).reason, /different chain than the one picked/);
-  assert.match((await checkEvmEscrow('http://x', ESC, { expectChainId: 31337 }, { fetchFn: node(runtime, W, '') })).reason, /did not say which chain/, 'an empty answer is not a test chain');
-  assert.strictEqual((await checkEvmEscrowBuild('http://x', ESC, { feeTo: W }, { fetchFn: node(runtime, W, '0x1') })).ok, true, 'a new escrow on Ethereum checks out by build');
-  assert.strictEqual((await checkEvmEscrow('http://x', ESC, { feeTo: W }, { fetchFn: node(runtime, W, '0x1') })).ok, false, '...but is not used for deals until pinned');
+  const T = { testOnly: await testKey(), deployments: { 8453: { escrow: PIN_E, feeTo: FEE } } };
+  const W = FEE;
+  assert.match((await checkEvmEscrow('http://x', PIN_E, { feeTo: W, expectChainId: 1, ...T }, { fetchFn: stubNode(runtime, W, '0x2105') })).reason, /different chain than the one picked/);
+  assert.match((await checkEvmEscrow('http://x', ESC, { expectChainId: 31337 }, { fetchFn: stubNode(runtime, W, '') })).reason, /did not say which chain/, 'an empty answer is not a test chain');
+  assert.strictEqual((await checkEvmEscrowBuild('http://x', ESC, { feeTo: W }, { fetchFn: stubNode(runtime, W, '0x1') })).ok, true, 'a new escrow on Ethereum checks out by build');
+  assert.strictEqual((await checkEvmEscrow('http://x', ESC, { feeTo: W, expectChainId: 1 }, { fetchFn: stubNode(runtime, W, '0x1') })).ok, false, '...but is not used for deals until pinned');
   const js = read('js/escrow-evm.js');
   assert.match(js, /const c = await checkEvmEscrowBuild\(chain\.rpc, r\.receipt\.contractAddress, \{ feeTo \}\);/);
   assert.strictEqual((js.match(/checkEvmEscrowBuild\(/g) || []).length, 1, 'the build-only check is used for the deploy confirmation and nowhere else');
 });
 
 test('the pinned EVM escrows match the site config exactly (address and fee wallet)', async () => {
-  const { ESCROW_DEPLOYMENTS } = await imp('kt/tools/escrow/src/evm-escrow.js');
+  const { ESCROW_DEPLOYMENTS, EVM_FEE_WALLET } = await imp('kt/tools/escrow/src/evm-escrow.js');
   const { CHAINS } = await imp('kt/tools/cross-chain-swap/src/chains.js');
   const ctx = { window: {} };
   vm.runInNewContext(read('js/pools-config.js'), ctx);
   const c = ctx.window.POOLS_CONFIG;
   const fromConfig = Object.entries(c.escrowEvm).filter(([, a]) => a).map(([key, a]) => [String(CHAINS[key].chainId), { escrow: a, feeTo: c.crossChain.feeTo[key] }]);
-  const pinned = JSON.parse(JSON.stringify(ESCROW_DEPLOYMENTS));
-  // AB-108: the kt/ copy still pins the old Base escrow until Koinos Tools drops it and kt/ is synced again. The site no
-  // longer lists it (above), and even if it did, checkEvmEscrow would refuse it: its fee wallet is not crossChain.feeTo.
-  // Nothing else may differ. Once the sync lands this entry is gone and the two match exactly.
-  if (pinned[8453] && pinned[8453].escrow === OLD_BASE_ESCROW && pinned[8453].feeTo === OLD_WALLET && !c.escrowEvm['evm-8453']) delete pinned[8453];
-  assert.deepStrictEqual(pinned, Object.fromEntries(fromConfig));
+  // AB-108/AB-128: no exception any more (Koinos Tools 6c0315f dropped the old Base escrow)
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(ESCROW_DEPLOYMENTS)), Object.fromEntries(fromConfig));
+  assert.strictEqual(EVM_FEE_WALLET, FEE, 'the EVM fee wallet in kt/ is the site\'s (AB-108)');
 });
 
-test('AB-108: even a stale pin of the old Base escrow is refused, because its fee wallet is not the site\'s', async () => {
-  const { checkEvmEscrow } = await imp('kt/tools/escrow/src/evm-escrow.js');
+test('AB-108: the old Base escrow is refused on Base: it is not pinned, and its fee wallet is not the site\'s', async () => {
+  const { checkEvmEscrow, ESCROW_DEPLOYMENTS } = await imp('kt/tools/escrow/src/evm-escrow.js');
   const runtime = JSON.parse(read('kt/tools/escrow/evm/EscrowFee.json')).runtime;
-  const node = async (url, opts) => {
-    const b = JSON.parse(opts.body);
-    const result = b.method === 'eth_chainId' ? '0x2105' : b.method === 'eth_getCode' ? runtime : `0x${OLD_WALLET.slice(2).toLowerCase().padStart(64, '0')}`;
-    return { ok: true, json: async () => ({ jsonrpc: '2.0', id: b.id, result }) };
-  };
-  const r = await checkEvmEscrow('http://x', OLD_BASE_ESCROW, { feeTo: FEE, expectChainId: 8453 }, { fetchFn: node });
+  assert.ok(!JSON.stringify(ESCROW_DEPLOYMENTS).toLowerCase().includes(OLD_BASE_ESCROW.toLowerCase()), 'not pinned');
+  const r = await checkEvmEscrow('http://x', OLD_BASE_ESCROW, { feeTo: FEE, expectChainId: 8453 }, { fetchFn: stubNode(runtime, OLD_WALLET) });
   assert.strictEqual(r.ok, false);
-  assert.match(r.reason, /fee wallet is not the one/);
+  assert.match(r.reason, /not on this chain yet/);
 });
 
 test('custom tokens: kept per chain in this browser only, checked on load, at most 20, never priced, a tick every time', async () => {
