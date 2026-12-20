@@ -158,13 +158,42 @@ message bool_value {
 
 message upgrade_state {
   uint64 announced_at = 1 [jstype = JS_STRING]; // block time (ms) the owner announced an upgrade; 0 = none
+  bytes code_sha256 = 2;                        // v5 (AB-123): sha256 of the only code the upload may carry
+}
+
+// v5 (AB-123): the new code's sha256 and the authorize flags it will be uploaded with (all three must be on)
+message announce_upgrade_arguments {
+  bytes code_sha256 = 1;
+  bool authorizes_call_contract = 2;
+  bool authorizes_transaction_application = 3;
+  bool authorizes_upload_contract = 4;
 }
 
 message upgrade_event {
   uint64 announced_at = 1 [jstype = JS_STRING];
-  uint64 allowed_from = 2 [jstype = JS_STRING];  // no upload before this time (48 hours later)
+  uint64 allowed_from = 2 [jstype = JS_STRING];  // no upload before this time (48 hours later up to v4, 24 hours from v5)
   uint64 allowed_until = 3 [jstype = JS_STRING]; // nor after this (7 days later): announce again
   bool cancelled = 4;
+  bytes code_sha256 = 5;                         // v5 (AB-123): the announced code
+}
+
+// v5 (AB-115): a Share lock the owner named while the upgrade delay is on; it takes effect only when the owner
+// accepts it, 24 hours to 8 days after naming it
+message share_lock_state {
+  bytes value = 1 [(koinos.btype) = ADDRESS];
+  uint64 allowed_from = 2 [jstype = JS_STRING];
+  uint64 allowed_until = 3 [jstype = JS_STRING];
+}
+
+// v5 (AB-115): the Share lock's own lock() arguments (sharelock.lock_arguments), read from the transaction so the
+// named Share lock can move only the shares of the lock call the account signed
+message share_lock_lock_arguments {
+  bytes from = 1 [(koinos.btype) = ADDRESS];
+  bytes token_a = 2 [(koinos.btype) = ADDRESS];
+  bytes token_b = 3 [(koinos.btype) = ADDRESS];
+  uint64 shares = 4 [jstype = JS_STRING];
+  uint64 unlock_ms = 5 [jstype = JS_STRING];
+  bool confirm_lifetime = 6;
 }
 
 message paused_event {

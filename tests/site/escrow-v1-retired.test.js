@@ -85,7 +85,7 @@ test('AB-114: a mainnet take is refused when a second, independent node shows an
   const confirm = sendBody.indexOf("if (network === 'mainnet' || secondProvider) await confirmOnSecondNode({ provider: secondProvider, network, escrow, deal });");
   assert.ok(confirm > sendBody.indexOf('buildTakeOperations') && confirm < sendBody.indexOf('await signAndSend('));
   assert.match(app, /function secondNode\(net\) \{\s*const url = secondNodeFor\(net\.rpc, net\.network\);\s*return url \? \{ secondProvider: new TimeoutProvider\(\[url\]\), secondNodeUrl: url \} : \{\};/);
-  assert.match(app, /extraOperations: await feeOperation\(fee\),\s*\.\.\.secondNode\(net\), shown: shownTokens\(ctx\.metas\),/, 'the take passes the second node');
+  assert.match(app, /verified: verifiedList\(\), allowUnverified: riskOk,\s*\.\.\.secondNode\(net\), shown: shownTokens\(ctx\.metas\),/, 'the take passes the second node');
 });
 
 test('AB-114: a mainnet take with no second node is refused before any node is asked anything (behaviour)', async () => {

@@ -18,6 +18,8 @@ const V1_ABI = require('./fixtures/pool-v1-abi.json');
 const V2_WASM = fs.readFileSync(path.join(__dirname, '..', 'contracts', 'pool', 'build', 'release', 'pool.wasm'));
 const V2_ABI = require('../contracts/pool/build/pool-abi.json');
 const TOKEN_ABI = require('./fixtures/kcs4-token-abi.json');
+// RUN 5 AB-123: an announcement names the new code (sha256, base64url) and the three authorize flags it will be uploaded with
+const ANNOUNCE = { code_sha256: require('crypto').createHash('sha256').update(V2_WASM).digest('base64url'), authorizes_call_contract: true, authorizes_transaction_application: true, authorizes_upload_contract: true };
 async function getMeta(provider, args) {
   // the contract_meta_store service answers this; some nodes also map it under chain.
   try { return await provider.call('contract_meta_store.get_contract_meta', args); }
@@ -120,7 +122,7 @@ async function main() {
   // Carl's choice (review option B): the upgrade delay (24h on v5) is built in but OFF; uploads still need two keys
   check('v2: the upgrade delay starts OFF', (await delayOn()) === false);
   await expectFail('v2 (delay off): an upload with no announcement is refused, even signed by the contract key', uploadV1);
-  await send(owner, [[pv(owner).functions.announce_upgrade, {}]]);
+  await send(owner, [[pv(owner).functions.announce_upgrade, ANNOUNCE]]);
   let u = (await pv(owner).functions.get_upgrade()).result || {};
   check('v2 (delay off): announce_upgrade opens the gate at once, for 24 hours', u.allowed_from === u.announced_at && BigInt(u.allowed_until || 0) - BigInt(u.announced_at || 0) === 24n * 3600000n, u);
   // AB-043 (audit round 3): the upload must be paid by the owner wallet AND signed by the contract key, and one
@@ -146,7 +148,7 @@ async function main() {
   await expectFail('v2: a second upload with the same announcement is refused (AB-043)', () => reupload(owner, [owner, key]));
   await send(owner, [[pv(owner).functions.cancel_upgrade, {}]]);
   check('v2: cancel_upgrade still works after the upload', (await announcedAt()) === 0n);
-  await expectFail('v2: a stranger cannot announce an upgrade', () => send(stranger, [[pv(stranger).functions.announce_upgrade, {}]]));
+  await expectFail('v2: a stranger cannot announce an upgrade', () => send(stranger, [[pv(stranger).functions.announce_upgrade, ANNOUNCE]]));
 
   // fee controls: the owner can raise or lower fee (max 3%) and owner cut (max 20% of the fee), nobody else
   const feesNow = async () => { const r = (await pv(owner).functions.get_pool({ token_a: A, token_b: B })).result; return [Number(r.fee_bps || 0), Number(r.owner_share_bps || 0)]; };
@@ -193,7 +195,7 @@ async function main() {
   await expectFail('v2: switching it on twice is refused (it is one way)', () => send(owner, [[pv(owner).functions.enable_upgrade_delay, {}]]));
   check('v2: the delay stays on', (await delayOn()) === true);
   await expectFail('v2 (delay on): an upload with no announcement is refused', uploadV1);
-  await send(owner, [[pv(owner).functions.announce_upgrade, {}]]);
+  await send(owner, [[pv(owner).functions.announce_upgrade, ANNOUNCE]]);
   u = (await pv(owner).functions.get_upgrade()).result || {};
   check('v2 (delay on): announce_upgrade records the 24-hour delay', BigInt(u.allowed_from || 0) - BigInt(u.announced_at || 0) === 24n * 3600000n, u);
   await expectFail('v2 (delay on): an upload right after the announcement (before 24 hours) is refused', uploadV1);

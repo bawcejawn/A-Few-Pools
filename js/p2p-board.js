@@ -149,9 +149,10 @@ export async function openListings({ provider, address, kind, now, pages = 100, 
 /** The open messages that answer listing (or message) `id`, newest first (up to `pages` pages of 20). Messages are
  *  free, so many wallets can flood one listing (3 each): past `pages` pages the first page and the END of the list (the
  *  newest) are read (AB-076). With details: true the page learns whether it saw them all. */
-export async function replies({ provider, address, id, now, pages = 10, details = false, read = reader(address, provider) }) {
+// all: true reads the whole list front to back (up to `pages` pages), never the first-page-plus-end shortcut (AB-129)
+export async function replies({ provider, address, id, now, pages = 10, details = false, all = false, read = reader(address, provider) }) {
   const want = BigInt(id);
-  const r = await readOpenList(read, 'get_replies', { id: String(want) }, now, pages, true);
+  const r = await readOpenList(read, 'get_replies', { id: String(want) }, now, pages, !all);
   r.list = r.list.filter((l) => l.kind === KIND.message && l.refId === want).sort((a, b) => (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
   return details ? r : r.list;
 }
@@ -159,11 +160,16 @@ export async function replies({ provider, address, id, now, pages = 10, details 
 /** My inbox: the open messages that answer any of my open listings or messages (`mine`, at most 10), keeping only
  *  those `keep` accepts. Returns { list, complete }: complete is false when free messages flooded a listing past what
  *  was read (AB-076), and the page must then say that not everything is shown. */
+export const ALL_REPLY_PAGES = 150; // 3,000 messages on one listing (more: the page says not all are shown)
 export async function inbox({ provider, address, mine, now, keep = () => true, read = reader(address, provider) }) {
   const list = [];
   let complete = true;
   for (const l of mine) {
-    const r = await replies({ id: l.id, now, read, details: true });
+    let r = await replies({ id: l.id, now, read, details: true });
+    // AB-129: a flooded list is then read in full (a spammer's cancel can move the real reply into the middle that
+    // the first-page-plus-end read skips). Reads cost nothing; at most ALL_REPLY_PAGES pages of 20.
+    // A failed full read keeps the quick result (marked incomplete): a spammer can't turn "incomplete" into "nothing"
+    if (!r.complete) { try { r = await replies({ id: l.id, now, read, details: true, all: true, pages: ALL_REPLY_PAGES }); } catch (e) { r.complete = false; } }
     if (!r.complete) complete = false;
     for (const m of r.list) if (keep(m)) list.push(m);
   }

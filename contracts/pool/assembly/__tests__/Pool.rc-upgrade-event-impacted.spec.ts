@@ -8,6 +8,7 @@
 import { Base58, MockVM, authority, chain } from "@koinos/sdk-as";
 import { Pool } from "../Pool";
 import { pool } from "../proto/pool";
+import { upArgs, withUpload } from "./upgrade-helpers";
 
 const CONTRACT_ID = Base58.decode("1DQzuCcTKacbs9GGScRTU1Hc8BsyARTPqe");
 const OWNER = Base58.decode("1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd");
@@ -36,7 +37,7 @@ describe("RC-05: pool upgrade events must name the pool and the owner", () => {
     authorize(CONTRACT_ID);
     p.initialize(new pool.initialize_arguments(OWNER));
     authorize(OWNER);
-    p.announce_upgrade();
+    p.announce_upgrade(upArgs());
     const ev = MockVM.getEvents();
     let found = false;
     for (let i = 0; i < ev.length; i++) {
@@ -53,7 +54,7 @@ describe("RC-05: pool upgrade events must name the pool and the owner", () => {
     authorize(CONTRACT_ID);
     p.initialize(new pool.initialize_arguments(OWNER));
     authorize(OWNER);
-    p.announce_upgrade();
+    p.announce_upgrade(upArgs());
     authorize(OWNER);
     p.cancel_upgrade();
     const ev = MockVM.getEvents();
@@ -89,7 +90,7 @@ describe("RC-05: pool upgrade events must name the pool and the owner", () => {
     authorize(CONTRACT_ID);
     p.initialize(new pool.initialize_arguments(OWNER));
     authorize(OWNER);
-    p.announce_upgrade();
+    p.announce_upgrade(upArgs());
     authorize(OWNER);
     p.propose_owner(new pool.propose_owner_arguments(NEXT));
     authorize(NEXT);

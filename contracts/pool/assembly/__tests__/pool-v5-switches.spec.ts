@@ -4,6 +4,7 @@
 import { Base58, MockVM, authority, chain, system_calls } from "@koinos/sdk-as";
 import { Pool } from "../Pool";
 import { pool } from "../proto/pool";
+import { upArgs, withUpload } from "./upgrade-helpers";
 
 memory.grow(512);
 const CONTRACT_ID = Base58.decode("1DQzuCcTKacbs9GGScRTU1Hc8BsyARTPqe");
@@ -166,7 +167,7 @@ describe("pool v5 switches: guardian", () => {
     sign(GUARD); caller(NONE); okCalls(2);
     expect(() => { new Pool().claim_owner_fees(new pool.claim_arguments(VETH, VUSDT, GUARD)); }).toThrow(); MockVM.rollbackTransaction();
     sign(GUARD); caller(NONE);
-    expect(() => { new Pool().announce_upgrade(); }).toThrow(); MockVM.rollbackTransaction();
+    expect(() => { new Pool().announce_upgrade(upArgs()); }).toThrow(); MockVM.rollbackTransaction();
     expect(new Pool().get_limits().outflow_bps).toBe(0);
     expect(new Pool().get_guardian().value).toStrictEqual(GUARD);
   });
@@ -320,7 +321,7 @@ describe("pool v5 switches: owner fees and the delay", () => {
     setup();
     owner();
     new Pool().enable_upgrade_delay();
-    new Pool().announce_upgrade();
+    new Pool().announce_upgrade(upArgs());
     MockVM.commitTransaction();
     const u = new Pool().get_upgrade();
     expect(u.allowed_from).toBe(T0 + 24 * 3600 * 1000);

@@ -3,6 +3,7 @@
 // read as a lock. Only ids the contract handed out (1 <= id < next_id) whose record carries that id count.
 import { ShareLock } from "../ShareLock";
 import { sharelock } from "../proto/sharelock";
+import { withUpload } from "./upload-helper";
 import { Base58, MockVM, Protobuf, authority, chain, protocol, system_calls } from "@koinos/sdk-as";
 
 const CONTRACT_ID = Base58.decode("1KfQ4ACh1xX2b6nRgW6rKabDakC8S1MohD");
@@ -31,14 +32,15 @@ function setup(): void {
   direct();
   MockVM.setHeadInfo(new chain.head_info(null, T0, 1));
   const l = new ShareLock();
-  // 1) what earlier throwaway code at this address left behind (same storage space and encoding as the real locks)
-  l.locks.put(key8(FAKE_ID), new sharelock.lock_object(FAKE_ID, ATTACKER, KOIN, TOK, 5000, T0 - 2 * DAY, T0 - DAY, false, false));
-  MockVM.commitTransaction();
-  // 2) the real set-up: initialize, signed by the contract key
+  // 1) the real set-up: initialize, signed by the contract key, in its upload transaction
   const tx = new protocol.transaction(bytes(TXID));
   tx.signatures.push(bytes(SIG_CONTRACT));
-  MockVM.setTransaction(tx);
+  MockVM.setTransaction(withUpload(tx, CONTRACT_ID));
   l.initialize(new sharelock.initialize_arguments(POOL));
+  MockVM.commitTransaction();
+  // 2) a record the contract never issued (RUN 5 AB-126: since initialize now refuses any storage written before it,
+  // this is planted after the set-up, to keep the id-range check below as a second line of defence)
+  l.locks.put(key8(FAKE_ID), new sharelock.lock_object(FAKE_ID, ATTACKER, KOIN, TOK, 5000, T0 - 2 * DAY, T0 - DAY, false, false));
   MockVM.commitTransaction();
   MockVM.setTransaction(new protocol.transaction(bytes(TXID)));
   // 3) a real LP locks 5000 shares for a year (lock id 1)
@@ -98,7 +100,7 @@ describe("AB-105: planted settings stop the set-up", () => {
     MockVM.commitTransaction();
     const tx = new protocol.transaction(bytes(TXID));
     tx.signatures.push(bytes(SIG_CONTRACT));
-    MockVM.setTransaction(tx);
+    MockVM.setTransaction(withUpload(tx, CONTRACT_ID));
     expect(() => { new ShareLock().initialize(new sharelock.initialize_arguments(POOL)); }).toThrow();
     expect(MockVM.getErrorMessage()).toBe("already initialized");
   });

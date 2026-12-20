@@ -258,8 +258,12 @@ test('board: reads the open list in pages of 20 up to its total, never lists twi
   flood.push({ id: '1000', lister: '1RealTaker', kind: 3, ref_id: '7', note: '?offer=REAL', expires: String(now + DAY) });
   const fread = async (method, args) => ({ result: { total: String(flood.length), listings: flood.slice(Number(args.skip), Number(args.skip) + Number(args.limit)) } });
   const flooded = await b.inbox({ mine: [{ id: 7n, kind: 2 }], now, read: fread });
-  assert.ok(flooded.list.some((m) => m.id === 1000n) || flooded.complete === false, 'the real reply is shown, or the page is told the inbox is incomplete');
-  assert.strictEqual(flooded.complete, false);
+  // AB-129: a flooded list is then read in full: the real reply is shown and the inbox is complete
+  assert.ok(flooded.list.some((m) => m.id === 1000n), 'the real reply is shown');
+  assert.strictEqual(flooded.complete, true);
+  // past ALL_REPLY_PAGES pages (10,000 messages) the inbox still says it is incomplete, and the page says so
+  for (let i = 260; i <= b.ALL_REPLY_PAGES * 20 + 20; i++) flood.push({ id: String(i + 100000), lister: `1Spam${i}`, kind: 3, ref_id: '7', note: '?offer=AAAA', expires: String(now + DAY) });
+  assert.strictEqual((await b.inbox({ mine: [{ id: 7n, kind: 2 }], now, read: fread })).complete, false);
   assert.match(read('js/xchain-page.js'), /say\('board-status', complete \? '' : NOT_ALL_SHOWN, complete \? undefined : 'bad'\)/);
 });
 
@@ -354,12 +358,64 @@ test('kt/: every copied file keeps the MIT notice, and the LICENSE is there', ()
   }
 });
 
-test('fees ride in the same transaction (escrow take, Koinos claim)', () => {
-  assert.match(read('kt/tools/escrow/src/escrow.js'), /operations = operations\.concat\(clone\(extraOperations\)\)/);
-  assert.match(read('kt/tools/cross-chain-swap/src/koinos.js'), /if \(action === 'claim'\) operations = operations\.concat\(clone\(extraOperations\)\)/);
-  assert.match(read('js/escrow-page.js'), /extraOperations: await feeOperation\(fee\)/);
-  assert.match(read('js/xchain-page.js'), /claimFees\(/);
+// Koinos Tools 6c0315f (AB-163/AB-164/AB-189): the A Few Pools fee on an escrow take and on a Koinos swap claim is
+// taken INSIDE our contracts (afp-escrow/1 get_take_fees, afp-htlc/1 at the claim). Nothing adds a fee of its own on
+// top any more: that would make the taker or receiver pay twice.
+test('fees are taken by the contracts, never added by the page (escrow take, Koinos claim)', async () => {
+  for (const f of ['kt/tools/escrow/src/escrow.js', 'kt/tools/cross-chain-swap/src/koinos.js', 'kt/tools/cross-chain-swap/src/claim.js', 'js/escrow-page.js', 'js/xchain-page.js']) {
+    assert.doesNotMatch(read(f), /extraOperations/, `${f}: no extra fee operations`);
+  }
+  const esc = read('js/escrow-page.js');
+  assert.doesNotMatch(esc, /escrowTakeFees|feeOperation/);
+  assert.match(esc, /readTakeFees\(\{ provider: provider\(ctx\.net\), address: ctx\.escrow, id: deal\.id, taker: viewer \}\)/);
+  assert.match(esc, /takeFeeLines\(deal, fees, metas\)/);
+  assert.match(esc, /expect: action === 'take' && ctx\.takeFees \? \{ \.\.\.deal, feeGive: ctx\.takeFees\.feeGive, feeGet: ctx\.takeFees\.feeGet \} : deal/);
+  const xc = read('js/xchain-page.js');
+  assert.doesNotMatch(xc, /claimFees|feeOperation/);
+  assert.match(xc, /action: 'lock',\n\s*args: \{ sender, receiver, token, amount, hashlock, deadline \}, chain, fees: koinosLockFees\(\),/);
+  assert.match(xc, /const koinosLockFees = \(\) => \(\{ feeTo: feeWallet\(\), feeBps: KOINOS_LOCK_FEE_BPS \}\);/);
+  assert.match(xc, /const KOINOS_LOCK_FEE_BPS = 15;/);
+  // our swap lock is the FIRST known build; Koinos Tools' own build stays TEMPLATE_SHA256 (the last one)
+  const k = await imp('kt/tools/cross-chain-swap/src/koinos.js');
+  const shas = Object.keys(k.TEMPLATE_CODE);
+  assert.strictEqual(shas[0], '5da982e105ecb79e4e36c27ce55a2bcab8e9de171e76bcdb77415095e8b212e3');
+  assert.strictEqual(k.TEMPLATE_CODE[shas[0]], 'afp-htlc/1');
+  assert.notStrictEqual(k.TEMPLATE_SHA256, shas[0]);
+  assert.deepStrictEqual([...k.MAINNET_TEMPLATES], ['afp-htlc/1']);
   assert.match(read('kt/tools/cross-chain-swap/src/chains.js'), /19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK/);
+});
+
+// AB-110 (Koinos Tools 6c0315f): the taker locks only for a maker's lock in a final block on both nodes
+test('cross-chain taker: no lock until the maker\'s lock is final on both nodes', () => {
+  const xc = read('js/xchain-page.js');
+  const take = xc.slice(xc.indexOf('    take: async () => {'), xc.indexOf("    'claim-want': async"));
+  const fin = take.indexOf('finalityProblem(fresh, await finalOnBoth(s.give))');
+  assert.ok(fin > 0, 'the take checks finality');
+  assert.ok(fin < take.indexOf('await lockOn('), 'before anything is locked');
+  assert.match(xc, /const finalOn = \(chain\) => \(chain\.kind === 'koinos' \? koinosFinalNow\(kProvider\(chain\.rpc\)\) : evmFinalNow\(chain\.rpc\)\);/);
+  assert.match(xc, /return bothFinal\(await finalOn\(chain\), second \? await finalOn\(\{ \.\.\.chain, rpc: second \}\) : undefined\);/);
+});
+
+// Koinos Tools 6c0315f (AB-165): our upgradeable escrow is trusted only through UPGRADEABLE_ESCROWS, which kt/ fills
+// from POOLS_CONFIG.escrowUpgradeable (empty until Carl uploads it and a reviewed PR lists it)
+test('upgradeable escrows come from pools-config, only well-formed entries, empty today', async () => {
+  const url = pathToFileURL(path.join(ROOT, 'kt/tools/escrow/src/escrow.js')).href;
+  const load = async (escrowUpgradeable, tag) => {
+    globalThis.POOLS_CONFIG = { escrowUpgradeable, feeTo: ANN };
+    try { return (await import(`${url}?up-${tag}`)).UPGRADEABLE_ESCROWS; } finally { delete globalThis.POOLS_CONFIG; }
+  };
+  const ctx = { window: {} };
+  vm.runInNewContext(read('js/pools-config.js'), ctx);
+  const live = ctx.window.POOLS_CONFIG.escrowUpgradeable;
+  assert.ok(live === undefined || ((live.mainnet ?? []).length === 0 && (live.test ?? []).length === 0), 'no upgradeable escrow is listed yet');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(await load(undefined, 'none'))), { mainnet: [], test: [] });
+  const got = await load({
+    // kept: only the first (address, owner, feeTo = the site's fee wallet); no feeTo, another feeTo, no address, a bad address: dropped
+    mainnet: [{ address: BOB, owner: ANN, feeTo: ANN }, { address: BOB, owner: ANN }, { address: BOB, owner: ANN, feeTo: BOB }, { owner: ANN, feeTo: ANN }, { address: 'x', owner: ANN, feeTo: ANN }, { address: BOB, owner: ANN, feeTo: 'nope' }, null],
+    test: [{ owner: ANN }, { address: BOB, owner: 'bad' }],
+  }, 'mixed');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(got)), { mainnet: [{ address: BOB, owner: ANN, feeTo: ANN }], test: [{ owner: ANN }] });
+  assert.ok(Object.isFrozen(got) && Object.isFrozen(got.mainnet) && Object.isFrozen(got.mainnet[0]));
 });
 
 for (const page of ['escrow.html', 'cross-chain.html']) {
@@ -424,7 +480,9 @@ test('escrow on mainnet: only the pinned live escrow, even when pools-config nam
     await assert.rejects(e.sendEscrowAction({ provider, nodeUrl: 'https://api.koinos.io', signer, escrow: BOB, network: 'mainnet', action, id: 1n }), /only the A Few Pools escrow.*Nothing was sent/);
   }
   assert.strictEqual(asked, 0, 'nothing is read from a look-alike escrow');
-  await assert.rejects(e.deployEscrow({ provider, nodeUrl: 'https://api.koinos.io', signer, bytecode: new Uint8Array([0]), network: 'mainnet' }), /only the newest escrow version \(koinos-tools-escrow\/2\) can be uploaded\. Nothing was sent/); // any other build: refused (the page has no upload button any more: tests/site/ab114-no-old-uploads.test.js)
+  // AB-146(5): no mainnet escrow upload path at all (Koinos Tools refuses it; our own upload change is gone)
+  await assert.rejects(e.deployEscrow({ provider, nodeUrl: 'https://api.koinos.io', signer, bytecode: new Uint8Array([0]), network: 'mainnet' }), /On Koinos mainnet only the shared escrow is used, so this page does not put a new one there\. Nothing was sent/);
+  assert.strictEqual(e.readNewMainnetEscrow, undefined, 'the read-back for a new mainnet upload is gone too');
   // the live config names exactly the pinned escrow, and the page passes the network to every escrow read
   const ctx = { window: {} };
   vm.runInNewContext(read('js/pools-config.js'), ctx);
@@ -615,7 +673,9 @@ test('AB-074: the escrow fee no longer depends on any pool price, so pumping a p
   // the page no longer reads prices for an escrow take
   const page = read('js/escrow-page.js');
   assert.doesNotMatch(page, /readFeePrices/);
-  assert.match(page, /escrowTakeFees\(deal, me, feeWallet\(\), ctx\.metas\)/);
+  // Koinos Tools 6c0315f: the fee is the escrow's own quote for this taker (get_take_fees), never a price
+  assert.doesNotMatch(page, /escrowTakeFees/);
+  assert.match(page, /readTakeFees\(/);
 });
 test('AB-074: the Terms describe the one fee rule (no dollar cap on the escrow, no pricing of UP or VHP)', () => {
   const terms = read('terms.html');
@@ -636,8 +696,9 @@ test('AB-076: escrow.html filters listed deals (maker + open) before it cuts to 
 test('cross-chain page (c716484 sync): claims and takes use a second node (AB-148), one lock per offer (AB-149), every second node is allowed by the CSP', async () => {
   const x = read('js/xchain-page.js');
   const { SECOND_RPC } = await imp('kt/tools/cross-chain-swap/src/second-node.js');
-  // claims: Koinos passes secondNodeUrl + secondProvider, EVM passes secondUrl; the fee stays in the Koinos claim
-  assert.match(x, /extraOperations: await feeOperation\(fee\),\s*\.\.\.\(second \? \{ secondNodeUrl: second, secondProvider: kProvider\(second\) \} : \{\}\),/);
+  // claims: Koinos passes secondNodeUrl + secondProvider, EVM passes secondUrl; the Koinos fee is kept by the lock
+  // contract itself (afp-htlc/1, Koinos Tools 6c0315f), so the page adds none
+  assert.match(x, /signer: window\.kondor\.getSigner\(payer\), koinos,\s*\.\.\.\(second \? \{ secondNodeUrl: second, secondProvider: kProvider\(second\) \} : \{\}\),/);
   assert.match(x, /from: evmWallet\(\), \.\.\.\(second \? \{ secondUrl: second \} : \{\}\) \}\);/);
   assert.match(x, /const secondRpc = \(chain\) => SECOND_RPC\[chain\.key\] \?\? '';/);
   // the take: second-node check of the maker's lock, then the own-lock search, both before anything is sent

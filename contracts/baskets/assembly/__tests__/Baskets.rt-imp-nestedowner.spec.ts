@@ -14,6 +14,7 @@
 // Helpers copied unchanged from contracts/baskets/assembly/__tests__/baskets.spec.ts (throwaway test key + signature).
 import { Baskets } from "../Baskets";
 import { baskets } from "../proto/baskets";
+import { upArgs } from "./upgrade-helpers";
 import { Base58, MockVM, Arrays, authority, chain, protocol, system_calls } from "@koinos/sdk-as";
 
 const CONTRACT_ID = Base58.decode("1KfQ4ACh1xX2b6nRgW6rKabDakC8S1MohD");
@@ -110,7 +111,7 @@ describe("rt-imp baskets nested owner: a contract inside an owner-signed transac
     B = fresh();
     calledBy(EVIL);
     auth(OWNER);
-    expect(() => { B!.announce_upgrade(); })
+    expect(() => { B!.announce_upgrade(upArgs()); })
       .toThrow("RT-IMP Baskets: announce_upgrade called by another contract must revert (first upgrade key)");
   });
 
@@ -129,7 +130,7 @@ describe("rt-imp baskets nested owner: a contract inside an owner-signed transac
     const b = fresh();
     direct();
     auth(OWNER);
-    b.announce_upgrade();
+    b.announce_upgrade(upArgs());
     b.propose_owner(new baskets.address(USER));
     MockVM.commitTransaction();
     auth(USER);

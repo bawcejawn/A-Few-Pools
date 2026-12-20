@@ -86,7 +86,7 @@ test('the owner panel checks the file, then makes sure Kondor changed nothing bu
   assert.match(fn, /await tgt\.window\(\)/);
   assert.match(fn, /\(await tgt\.owner\(\)\) !== W\.address/);
   const targets = js.slice(js.indexOf('const POOL_TARGET'), js.indexOf('async function doSendPrepared'));
-  assert.strictEqual((targets.match(/get_upgrade\(\)/g) || []).length, 2, 'pool and Baskets targets both read the window');
+  assert.strictEqual((targets.match(/get_upgrade\(\)/g) || []).length, 3, 'pool, Baskets and Roadmap votes (RUN 5 AB-124) targets all read the window');
   assert.match(targets, /kinds: \['baskets-upgrade'\], wasm: BASKETS_WASM_SHA256/);
   assert.match(fn, /if \(!r\.ok\) throw/);
   assert.match(fn, /await review\(/);
