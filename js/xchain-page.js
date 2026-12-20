@@ -769,14 +769,19 @@ function withFeeChecks(plan, s) {
 
 // The fee in an EVM lock (afp-htlc-fee/3) is set by whoever locked it but comes out of what the receiver gets: it
 // must not be more than this page would have set (0.15%, at most $15), with 10% room for prices moving in between.
+// AB-142: on mainnet it must not be less either (at least 90% of what this page would set): a lock made outside the
+// page with a 0 fee would let the two traders skip the A Few Pools fee. (The contract itself can't set a minimum.)
 function evmFeeProblems(chain, lock, meta, prices = {}) {
   const fee = lock?.fee ?? 0n;
-  if (chain.kind !== 'evm' || fee === 0n) return [];
+  if (chain.kind !== 'evm') return [];
   const most = (lock.amount * 15n) / 10000n; // what the contract allows
   if (!isMainnet(chain)) return fee > most ? ['This lock\'s fee is over 0.15%.'] : [];
   const ours = evmLockFee({ chain, token: lock.token, amount: lock.amount, decimals: meta.decimals }, prices);
   if (fee > (ours * 11n) / 10n + 1n) {
     return [`This lock takes ${amountText(fee, meta)} as the A Few Pools fee, more than 0.15% at most $15 (${amountText(ours, meta)}). It may have been made outside this page.`];
+  }
+  if (fee < (ours * 9n) / 10n) {
+    return [`This lock pays ${amountText(fee, meta)} as the A Few Pools fee, less than this page sets (${amountText(ours, meta)}). It was made outside this page.`];
   }
   return [];
 }
