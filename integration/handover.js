@@ -10,6 +10,9 @@ const { LocalKoinos } = require('@roamin/local-koinos');
 const D = JSON.parse(fs.readFileSync(path.join(__dirname, 'deploy.json'), 'utf8'));
 const provider = new Provider([D.rpc]);
 const POOL_WASM = fs.readFileSync(path.join(__dirname, '..', 'contracts', 'pool', 'build', 'release', 'pool.wasm'));
+// AB-123 (pool v5): an announcement names the new code's sha256 (base64url, koilib's plain bytes) and all three flags
+const announceFor = wasm => ({ code_sha256: require('crypto').createHash('sha256').update(wasm).digest('base64url'), authorizes_call_contract: true, authorizes_transaction_application: true, authorizes_upload_contract: true });
+
 const POOL_ABI = require('../contracts/pool/build/pool-abi.json');
 const TOKEN_ABI = require('./fixtures/kcs4-token-abi.json');
 const E8 = 100000000n;
@@ -57,7 +60,7 @@ async function main() {
   check('owner cancels the proposal', (await pendingNow()) === '');
   check('a cancelled proposal can not be accepted', await refused(() => send(next, [[P(next).accept_owner, {}]])));
 
-  await send(owner, [[P(owner).announce_upgrade, {}]]);
+  await send(owner, [[P(owner).announce_upgrade, announceFor(POOL_WASM)]]);
   check('old owner announced an upgrade', Number((await P(owner).get_upgrade()).result?.announced_at || 0) > 0);
   await send(owner, [[P(owner).set_fee_settings, { collector: stranger.address, fee_to: stranger.address }]]);
   await send(owner, [[P(owner).propose_owner, { owner: next.address }]]);
@@ -68,7 +71,7 @@ async function main() {
   check('the old owner\'s announcement is gone', Number((await P(owner).get_upgrade()).result?.announced_at || 0) === 0);
 
   check('old owner can not pause', await refused(() => send(owner, [[P(owner).set_paused, { value: true }]])));
-  check('old owner can not announce an upgrade', await refused(() => send(owner, [[P(owner).announce_upgrade, {}]])));
+  check('old owner can not announce an upgrade', await refused(() => send(owner, [[P(owner).announce_upgrade, announceFor(POOL_WASM)]])));
   check('old owner can not propose itself back', await refused(() => send(owner, [[P(owner).propose_owner, { owner: owner.address }]])));
   check('old owner can not change fee settings', await refused(() => send(owner, [[P(owner).set_fee_settings, { collector: owner.address, fee_to: owner.address }]])));
 
@@ -76,7 +79,7 @@ async function main() {
   check('new owner pauses', !!(await P(owner).get_paused()).result?.value);
   await send(next, [[P(next).set_paused, { value: false }]]);
   check('new owner resumes', !(await P(owner).get_paused()).result?.value);
-  await send(next, [[P(next).announce_upgrade, {}]]);
+  await send(next, [[P(next).announce_upgrade, announceFor(POOL_WASM)]]);
   await send(next, [[P(next).cancel_upgrade, {}]]);
   check('new owner announces and cancels an upgrade', Number((await P(owner).get_upgrade()).result?.announced_at || 0) === 0);
 

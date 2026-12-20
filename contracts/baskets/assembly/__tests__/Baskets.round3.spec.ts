@@ -2,6 +2,7 @@
 // (AB-052, AB-047), and that an accepted upload names the contract and the owner. Helpers as in baskets.spec.ts.
 import { Baskets } from "../Baskets";
 import { baskets } from "../proto/baskets";
+import { upArgs, withUpload } from "./upgrade-helpers";
 import { Base58, MockVM, Arrays, authority, chain, protocol } from "@koinos/sdk-as";
 
 const CONTRACT_ID = Base58.decode("1KfQ4ACh1xX2b6nRgW6rKabDakC8S1MohD");
@@ -29,7 +30,7 @@ function tx(sig: u8[], payer: Uint8Array): void {
   const t = new protocol.transaction(bytes(TXID));
   if (payer.length > 0) { const h = new protocol.transaction_header(); h.payer = payer; t.header = h; }
   t.signatures.push(bytes(sig));
-  MockVM.setTransaction(t);
+  MockVM.setTransaction(withUpload(t)); // RUN 5 AB-123: the announced code, all three flags on
 }
 function fresh(): Baskets {
   direct();
@@ -57,7 +58,7 @@ describe("Baskets v2 (audit round 3)", () => {
     B = fresh();
     auth(OWNER);
     B!.propose_owner(new baskets.address(NEXT));
-    B!.announce_upgrade();
+    B!.announce_upgrade(upArgs());
     MockVM.commitTransaction();
     auth(NEXT);
     calledBy(EVIL);
@@ -79,13 +80,13 @@ describe("Baskets v2 (audit round 3)", () => {
     expect(lastEvent("baskets.settings_event", [OWNER, FEE_TO, NEXT])).toBe(true, "an offer names the offered wallet");
     b.propose_owner(new baskets.address(new Uint8Array(0)));
     expect(lastEvent("baskets.settings_event", [OWNER, FEE_TO, NEXT])).toBe(true, "withdrawing the offer still names that wallet");
-    b.announce_upgrade();
+    b.announce_upgrade(upArgs());
     expect(lastEvent("baskets.upgrade_event", [CONTRACT_ID, OWNER])).toBe(true, "announce names the contract and the owner");
     b.cancel_upgrade();
     expect(lastEvent("baskets.upgrade_event", [CONTRACT_ID, OWNER])).toBe(true, "cancel names the contract and the owner");
     expect(b.get_upgrade().announced_at).toBe(0);
     b.propose_owner(new baskets.address(NEXT));
-    b.announce_upgrade();
+    b.announce_upgrade(upArgs());
     MockVM.clearEvents();
     auth(NEXT);
     b.accept_owner();
@@ -118,8 +119,9 @@ describe("Baskets v2 (audit round 3)", () => {
   it("AB-043/AB-047: an accepted upload closes the window with an event naming the contract and the owner", () => {
     const b = fresh();
     auth(OWNER);
-    b.announce_upgrade();
+    b.announce_upgrade(upArgs());
     MockVM.commitTransaction();
+    MockVM.setHeadInfo(new chain.head_info(null, 1000 * HOUR + 25 * HOUR, 1)); // RUN 5 AB-116: 24 hours later
     tx(SIG_CONTRACT, OWNER);
     expect(b.authorize(new authority.authorize_arguments(authority.authorization_type.contract_upload, null)).value).toBe(true);
     expect(lastEvent("baskets.upgrade_event", [CONTRACT_ID, OWNER])).toBe(true);

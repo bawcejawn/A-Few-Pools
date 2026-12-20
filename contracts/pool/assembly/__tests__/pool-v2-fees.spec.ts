@@ -6,6 +6,7 @@
 // The test contract key below is throwaway, test only (same as pool-v2.spec.ts).
 import { Pool } from "../Pool";
 import { pool } from "../proto/pool";
+import { upArgs, upArgsBytes, withUpload } from "./upgrade-helpers";
 import { Base58, MockVM, Protobuf, authority, chain, protocol, system_calls, u128 } from "@koinos/sdk-as";
 
 const CONTRACT_ID = Base58.decode("1KfQ4ACh1xX2b6nRgW6rKabDakC8S1MohD");
@@ -42,7 +43,7 @@ function paidByOwner(tx: protocol.transaction): protocol.transaction { const h =
 function signedBy(sig: u8[]): void {
   const tx = paidByOwner(new protocol.transaction(bytes(TXID)));
   tx.signatures.push(bytes(sig));
-  MockVM.setTransaction(tx);
+  MockVM.setTransaction(withUpload(tx));
 }
 function upload(): authority.authorize_arguments {
   return new authority.authorize_arguments(authority.authorization_type.contract_upload, null);
@@ -283,7 +284,7 @@ describe("pool v2: upgrade delay switch (built in, OFF, one way)", () => {
   it("delay off: after an announcement, the contract key may upload at once and up to 24 hours later", () => {
     const p = fresh();
     auth(OWNER);
-    p.announce_upgrade();
+    p.announce_upgrade(upArgs());
     const u = p.get_upgrade();
     expect(u.announced_at).toBe(T0);
     expect(u.allowed_from).toBe(T0, "no waiting while the delay is off");
@@ -305,11 +306,13 @@ describe("pool v2: upgrade delay switch (built in, OFF, one way)", () => {
   it("a REAL upload transaction (80 KB of wasm inside) signed by the contract key passes the gate", () => {
     // regression: reading the whole transaction (System.getTransaction) overflows the system-call buffer when the
     // transaction carries the new wasm, which made every upload impossible (found on the local chain)
+    // (AB-123: the announcement names this 80 KB code, and the upload carries it with all three flags on)
     const p = fresh();
     auth(OWNER);
-    p.announce_upgrade();
+    const big = new Uint8Array(80000); for (let i = 0; i < 80000; i++) big[i] = <u8>(i % 251);
+    p.announce_upgrade(upArgsBytes(big));
     const tx = paidByOwner(new protocol.transaction(bytes(TXID)));
-    tx.operations.push(new protocol.operation(new protocol.upload_contract_operation(CONTRACT_ID, new Uint8Array(80000), "", true, false, true)));
+    tx.operations.push(new protocol.operation(new protocol.upload_contract_operation(CONTRACT_ID, big, "", true, true, true)));
     tx.signatures.push(bytes(SIG_OTHER));
     tx.signatures.push(bytes(SIG_CONTRACT));
     MockVM.setTransaction(tx);
@@ -322,7 +325,7 @@ describe("pool v2: upgrade delay switch (built in, OFF, one way)", () => {
   it("delay off: the announcement alone is not enough; the contract key must sign", () => {
     const p = fresh();
     auth(OWNER);
-    p.announce_upgrade();
+    p.announce_upgrade(upArgs());
     signedBy(SIG_OTHER);
     expect(p.authorize(upload()).value).toBe(false, "signed by another key: refused");
     MockVM.setTransaction(paidByOwner(new protocol.transaction(new Uint8Array(0))));
@@ -332,7 +335,7 @@ describe("pool v2: upgrade delay switch (built in, OFF, one way)", () => {
   it("delay off: cancel closes the window", () => {
     const p = fresh();
     auth(OWNER);
-    p.announce_upgrade();
+    p.announce_upgrade(upArgs());
     p.cancel_upgrade();
     signedBy(SIG_CONTRACT);
     expect(p.authorize(upload()).value).toBe(false);
@@ -381,7 +384,7 @@ describe("pool v2: upgrade delay switch (built in, OFF, one way)", () => {
     p.set_paused(new pool.bool_value(true));
     p.set_paused(new pool.bool_value(false));
     p.set_pool_fees(fees(1, 0));
-    p.announce_upgrade();
+    p.announce_upgrade(upArgs());
     p.cancel_upgrade();
     expect(p.get_upgrade_delay().value).toBe(true);
   });
@@ -389,7 +392,7 @@ describe("pool v2: upgrade delay switch (built in, OFF, one way)", () => {
   it("switching it on clears an earlier announcement, so the 24-hour wait starts fresh", () => {
     const p = fresh();
     auth(OWNER);
-    p.announce_upgrade();
+    p.announce_upgrade(upArgs());
     at(T0 + 72 * HOUR);
     p.enable_upgrade_delay();
     expect(p.get_upgrade().announced_at).toBe(0);
@@ -401,7 +404,7 @@ describe("pool v2: upgrade delay switch (built in, OFF, one way)", () => {
     const p = fresh();
     auth(OWNER);
     p.enable_upgrade_delay();
-    p.announce_upgrade();
+    p.announce_upgrade(upArgs());
     const u = p.get_upgrade();
     expect(u.allowed_from).toBe(T0 + 24 * HOUR);
     expect(u.allowed_until).toBe(T0 + 24 * HOUR + 7 * 24 * HOUR);
@@ -419,7 +422,7 @@ describe("pool v2: upgrade delay switch (built in, OFF, one way)", () => {
     auth(OWNER);
     p.enable_upgrade_delay();
     MockVM.clearEvents();
-    p.announce_upgrade();
+    p.announce_upgrade(upArgs());
     const ev = MockVM.getEvents();
     expect(ev.length).toBe(1);
     const e = Protobuf.decode<pool.upgrade_event>(ev[0].data!, pool.upgrade_event.decode);

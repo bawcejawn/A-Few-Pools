@@ -2,6 +2,7 @@
 // The side's total stops at u64 max instead of refusing every later vote.
 import { Votes } from "../Votes";
 import { votes } from "../proto/votes";
+import { upArgs, withUpload } from "./upgrade-helpers";
 import { Base58, MockVM, Protobuf, authority, chain, kcs4, protocol, system_calls } from "@koinos/sdk-as";
 
 const CONTRACT_ID = Base58.decode("1KfQ4ACh1xX2b6nRgW6rKabDakC8S1MohD");
@@ -24,13 +25,13 @@ function upload(payer: Uint8Array): bool {
   const t = new protocol.transaction(bytes(TXID));
   const h = new protocol.transaction_header(); h.payer = payer; t.header = h;
   t.signatures.push(bytes(SIG_CONTRACT));
-  MockVM.setTransaction(t);
+  MockVM.setTransaction(withUpload(t)); // RUN 5 AB-123: the announced code, all three flags on
   const r = V!.authorize(new authority.authorize_arguments(authority.authorization_type.contract_upload, null)).value;
   MockVM.commitTransaction();
   MockVM.setTransaction(new protocol.transaction(bytes(TXID)));
   return r;
 }
-function announce(ms: u64): void { at(ms); auth(V!.get_settings().owner!); V!.announce_upgrade(); MockVM.commitTransaction(); }
+function announce(ms: u64): void { at(ms); auth(V!.get_settings().owner!); V!.announce_upgrade(upArgs()); MockVM.commitTransaction(); }
 function callVoteBeta(): void { V!.vote(new votes.vote_arguments(A, "beta", 1)); }
 function callRuleAlpha(): void { V!.set_rule(new votes.rule("alpha", 1, TOKEN)); }
 function callInit(): void { V!.initialize(new votes.initialize_arguments(O2)); }

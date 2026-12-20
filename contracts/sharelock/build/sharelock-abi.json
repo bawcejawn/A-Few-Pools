@@ -3,7 +3,7 @@
     "initialize": {
       "argument": "sharelock.initialize_arguments",
       "return": "sharelock.empty_object",
-      "description": "Set once, in the upload transaction, signed by this contract's own key: the pool contract whose shares it holds.",
+      "description": "Set once, in the upload transaction, signed by this contract's own key: the pool contract whose shares it holds. RUN 5 AB-126: only in the same transaction as this contract's one upload, with all three authorize flags on, and only while its storage is still empty.",
       "entry_point": 1192148610,
       "read_only": false,
       "entry-point": "0x470ebe82",

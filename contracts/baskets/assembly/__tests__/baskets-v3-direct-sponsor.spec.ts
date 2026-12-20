@@ -3,7 +3,7 @@
 // withdraw the sponsor's waiting request (Share lock v2's AB-065 rule). Adapted from the audit's placed spec.
 import { Baskets } from "../Baskets";
 import { baskets } from "../proto/baskets";
-import { Base58, MockVM, authority, chain, protocol, system_calls } from "@koinos/sdk-as";
+import { Base58, MockVM, Protobuf, System, authority, chain, protocol, system_calls } from "@koinos/sdk-as";
 
 memory.grow(512);
 const CONTRACT_ID = Base58.decode("1KfQ4ACh1xX2b6nRgW6rKabDakC8S1MohD");
@@ -74,19 +74,29 @@ describe("baskets v3 AB-090 sponsor actions need a direct call", () => {
 });
 
 
-describe("baskets v3 AB-094 busy flag holds the block time", () => {
-  it("a call is refused while a call of the same block is inside; a flag from an earlier block never blocks", () => {
+describe("baskets v3 AB-094 + RUN 5 AB-144: the busy flag holds the transaction id", () => {
+  it("a call is refused while a call of the same transaction is inside; a flag left by another transaction never blocks", () => {
     setup();
-    B!.lock.put(new baskets.uint64(B!._lockToken()));
+    B!.busy.put(new baskets.busy_state(bytes(TXID)));
     sign(SPONSOR); okCalls(2);
     expect(() => { B!.request_sponsor(new baskets.request_sponsor_arguments(SPONSOR, basket(), 1, 11 * E8)); }).toThrow();
     expect(MockVM.getErrorMessage()).toBe("reentrancy");
     MockVM.rollbackTransaction();
-    new Baskets().lock.put(new baskets.uint64(1700000000000 - 3000)); // left by a call one block earlier
+    const other = bytes(TXID); other[33] = other[33] ^ 1; // left by another transaction, even in this same block
+    new Baskets().busy.put(new baskets.busy_state(other));
     MockVM.commitTransaction();
     sign(SPONSOR); okCalls(2);
     const b = new Baskets();
     b.request_sponsor(new baskets.request_sponsor_arguments(SPONSOR, basket(), 1, 11 * E8));
-    expect(b.lock.get()!.value).toBe(0, "released after the call");
+    const left = b.busy.get()!.txid;
+    expect(left ? left!.length : 0).toBe(0, "released after the call");
+  });
+  it("a v2 block-time flag left in space 4 is never read", () => {
+    setup();
+    const k = new Uint8Array(0);
+    System.putBytes(new chain.object_space(false, System.getContractId(), 4), k, Protobuf.encode(new baskets.uint64(1700000000000), baskets.uint64.encode));
+    MockVM.commitTransaction();
+    sign(SPONSOR); okCalls(2);
+    new Baskets().request_sponsor(new baskets.request_sponsor_arguments(SPONSOR, basket(), 1, 11 * E8));
   });
 });

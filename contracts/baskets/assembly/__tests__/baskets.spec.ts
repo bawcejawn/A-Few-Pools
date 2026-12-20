@@ -2,6 +2,7 @@
 // The test contract key and signatures below are throwaway, test only (same as the pool contract's tests).
 import { Baskets } from "../Baskets";
 import { baskets } from "../proto/baskets";
+import { upArgs, withUpload } from "./upgrade-helpers";
 import { Base58, MockVM, Protobuf, authority, chain, protocol, system_calls } from "@koinos/sdk-as";
 
 const CONTRACT_ID = Base58.decode("1KfQ4ACh1xX2b6nRgW6rKabDakC8S1MohD");
@@ -42,7 +43,7 @@ function paidBy(sig: u8[], payer: Uint8Array): void {
   h.payer = payer;
   tx.header = h;
   tx.signatures.push(bytes(sig));
-  MockVM.setTransaction(tx);
+  MockVM.setTransaction(withUpload(tx)); // RUN 5 AB-123: the announced code, all three flags on
 }
 function signedBy(sig: u8[]): void {
   const tx = new protocol.transaction(bytes(TXID));
@@ -351,9 +352,9 @@ describe("baskets", () => {
     expect(b.authorize(up).value).toBe(false, "no announcement: refused even with the contract key");
     B = b;
     auth(USER);
-    expect(() => { B!.announce_upgrade(); }).toThrow("only the owner announces");
+    expect(() => { B!.announce_upgrade(upArgs()); }).toThrow("only the owner announces");
     auth(OWNER);
-    b.announce_upgrade();
+    b.announce_upgrade(upArgs());
     MockVM.commitTransaction();
     paidBy(SIG_OTHER, OWNER);
     expect(b.authorize(up).value).toBe(false, "announced but another key: refused");
@@ -362,15 +363,17 @@ describe("baskets", () => {
     signedBy(SIG_CONTRACT);
     expect(b.authorize(up).value).toBe(false, "no payer in the header: refused");
     paidBy(SIG_CONTRACT, OWNER);
-    at(1000 * HOUR + 24 * HOUR + 1);
-    expect(b.authorize(up).value).toBe(false, "window over after 24 hours");
-    at(1000 * HOUR + HOUR);
-    expect(b.authorize(up).value).toBe(true, "announced + contract key + paid by the owner");
+    at(1000 * HOUR + 24 * HOUR - 1);
+    expect(b.authorize(up).value).toBe(false, "RUN 5 AB-116: not before 24 hours after the announcement");
+    at(1000 * HOUR + 8 * 24 * HOUR + 1);
+    expect(b.authorize(up).value).toBe(false, "window over 8 days after the announcement");
+    at(1000 * HOUR + 24 * HOUR);
+    expect(b.authorize(up).value).toBe(true, "announced 24 hours ago + contract key + paid by the owner");
     MockVM.commitTransaction();
     expect(b.get_upgrade().announced_at).toBe(0, "the upload used the announcement up");
     expect(b.authorize(up).value).toBe(false, "a second upload needs a new announcement");
     auth(OWNER);
-    b.announce_upgrade();
+    b.announce_upgrade(upArgs());
     b.cancel_upgrade();
     MockVM.commitTransaction();
     expect(b.authorize(up).value).toBe(false, "cancelled");

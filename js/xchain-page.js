@@ -14,7 +14,7 @@ import { TimeoutProvider } from '../kt/tools/koilib-fixes/src/index.js';
 import { describeError, formatAmount } from '../kt/tools/escrow/src/escrow.js';
 import { CHAINS, DEPLOYMENTS, MAINNET, assertCanLock, assertListedContract, chainsFor, isMainnet } from '../kt/tools/cross-chain-swap/src/chains.js';
 import {
-  NATIVE, buildEvmApprove, canReceive, buildEvmLock, buildEvmRefund, checkEvmChain, evmNow, evmReceipt, findEvmLock, lockIdFromReceipt, readEvmAllowance, readEvmHtlc,
+  NATIVE, buildEvmApprove, canReceive, buildEvmLock, buildEvmRefund, checkEvmChain, evmFinalNow, evmNow, evmReceipt, findEvmLock, lockIdFromReceipt, readEvmAllowance, readEvmHtlc,
   readEvmLock, readEvmToken, readHashlockUsed, sameAddress, sendEvmTx,
 } from '../kt/tools/cross-chain-swap/src/evm.js';
 import { SECOND_RPC, confirmLockOnSecondNode } from '../kt/tools/cross-chain-swap/src/second-node.js';
@@ -24,9 +24,9 @@ import {
   backupFileName, checkAddressFor, checkMakerLock, checkOffer, checkTokenFor, decodeBackup, decodeOffer, encodeBackup, encodeOffer, hashOf, knownToken,
   makerDeadlineFrom, newSecret, planActions, sameTerms, secretFromTakerLock, secretMayBePublic, takerDeadline, timeLeft,
 } from '../kt/tools/cross-chain-swap/src/swap.js';
-import { claimFees, evmFeeWallet, evmLockFee, feeWallet, feeWords } from './p2p-fee.js';
+import { evmFeeWallet, evmLockFee, feeWallet } from './p2p-fee.js';
 import { rateFromText, rateLine } from './rate.js';
-import { KIND, NOT_ALL_SHOWN, boardAddress, boardView, feeOperation, inbox as readInbox, myListings, openListings, parseListingFee, postArgs, rankListings, readBoard, readFeePrices, sendBoardAction } from './p2p-board.js';
+import { KIND, NOT_ALL_SHOWN, boardAddress, boardView, inbox as readInbox, myListings, openListings, parseListingFee, postArgs, rankListings, readBoard, readFeePrices, sendBoardAction } from './p2p-board.js';
 
 // Terms of Use (js/terms-gate.js, same as the Pools page): agree on every wallet connect, and before a send if this
 // browser has not agreed to the current version yet. A missing gate counts as "not agreed".
@@ -35,7 +35,7 @@ async function termsAgreed(kind) {
   if (!(g && await g[kind]())) throw new Error('You need to agree to the Terms of Use first. Nothing was sent.');
 }
 
-const { chainNow, findKoinosLock, readKoinosHtlc, readKoinosLock, readTokenMeta, sendKoinosAction, TEMPLATE: KT_HTLC_TEMPLATE } = koinos;
+const { bothFinal, chainNow, finalityProblem, findKoinosLock, koinosFinalNow, readKoinosHtlc, readKoinosLock, readTokenMeta, sendKoinosAction, TEMPLATE: KT_HTLC_TEMPLATE } = koinos;
 const $ = (id) => document.getElementById(id);
 // backups: hashlock -> { secret, offer }, in this page's memory only (gone when the tab closes, by design).
 // claimsSent: hashlocks whose claim this page's wallet sent (or the person ticked that one was sent), in memory only.
@@ -174,6 +174,13 @@ async function tokenMeta(chain, token) {
 }
 
 const nowOn = (chain) => (chain.kind === 'koinos' ? chainNow(kProvider(chain.rpc)) : evmNow(chain.rpc));
+// AB-110 (Koinos Tools 6c0315f): the time of the chain's newest final block (EVM: 'finalized'; Koinos: last
+// irreversible block); with a second node the earlier of the two, so a lock counts as final only when both say so.
+const finalOn = (chain) => (chain.kind === 'koinos' ? koinosFinalNow(kProvider(chain.rpc)) : evmFinalNow(chain.rpc));
+async function finalOnBoth(chain) {
+  const second = secondRpc(chain);
+  return bothFinal(await finalOn(chain), second ? await finalOn({ ...chain, rpc: second }) : undefined);
+}
 
 async function readLock(chain, contract, id) {
   return chain.kind === 'koinos' ? readKoinosLock({ provider: kProvider(chain.rpc), address: contract, id }) : readEvmLock(chain.rpc, contract, id);
@@ -359,8 +366,34 @@ function feeLine(chains) {
   const other = chains.find((c) => c.kind === 'evm');
   let wallet = '';
   try { wallet = other ? ` (${evmFeeWallet(other.key)})` : ''; } catch { /* not set: mainnet stays off for that chain */ }
-  return `A Few Pools fee, only if the swap goes through: whoever claims KOIN pays 0.15% of it (at most $15), and on ${other ? other.label : 'the other chain'} `
+  return `A Few Pools fee, only if the swap goes through: whoever claims KOIN pays 0.15% of it (kept by the swap contract at the claim), and on ${other ? other.label : 'the other chain'} `
     + `0.15% (at most $15) of the coins claimed there goes to the A Few Pools fee wallet on that chain${wallet}. Each person also pays their own network fees (Mana and gas).`;
+}
+
+// The fee A Few Pools publishes for its own Koinos swap lock (afp-htlc/1, contracts/swaplock): 0.15% to the site's
+// Koinos fee wallet, kept by the contract itself when the lock is claimed. A lock contract that asks any other fee
+// or pays another wallet is refused before anything is locked (Koinos Tools readKoinosHtlc, AB-186).
+const KOINOS_LOCK_FEE_BPS = 15;
+const koinosLockFees = () => ({ feeTo: feeWallet(), feeBps: KOINOS_LOCK_FEE_BPS });
+
+// The fee rate a Koinos lock contract keeps at the claim: 0 for a contract without a fee, null when it can't be read
+// (then nothing is said about it).
+async function koinosLockFeeBps(chain, contract) {
+  if (chain.kind !== 'koinos') return 0;
+  try {
+    const h = await readKoinosHtlc({ nodeUrl: chain.rpc, provider: kProvider(chain.rpc), address: contract, requireListed: false, purpose: 'claim' });
+    return h.ok ? (h.fee ? h.feeBps : 0) : null;
+  } catch { return null; }
+}
+
+// Plain words for a Koinos lock's fee: after the claim what was kept, before it the most it can be (a fee cap can
+// make it smaller, so the receiver gets "at least").
+function koinosFeeText(chain, lock, meta, bps) {
+  if (chain.kind !== 'koinos' || !lock) return '';
+  if (lock.fee > 0n) return ` ${amountText(lock.fee, meta)} was kept by the swap contract for the A Few Pools fee wallet and the receiver got ${amountText(lock.amount - lock.fee, meta)}.`;
+  if (!(bps > 0) || lock.state !== 1) return '';
+  const most = (BigInt(lock.amount) * BigInt(bps)) / 10000n;
+  return ` When claimed, at most ${amountText(most, meta)} is kept by the swap contract for the A Few Pools fee wallet and the receiver gets at least ${amountText(lock.amount - most, meta)}.`;
 }
 
 // Locks `amount` of `token` on `chain`. Returns the lock as read back.
@@ -369,7 +402,7 @@ async function lockOn(chain, contract, { sender, receiver, token, amount, hashlo
   if (chain.kind === 'koinos') {
     const r = await sendKoinosAction({
       provider: kProvider(chain.rpc), nodeUrl: chain.rpc, signer: window.kondor.getSigner(sender), htlc: contract, action: 'lock',
-      args: { sender, receiver, token, amount, hashlock, deadline }, chain, onStep: (x) => { if (x === 'wait') onLockSent(); onStep(x); },
+      args: { sender, receiver, token, amount, hashlock, deadline }, chain, fees: koinosLockFees(), onStep: (x) => { if (x === 'wait') onLockSent(); onStep(x); },
     });
     if (!r.lock) throw new Error('Locked, but the lock could not be read back yet. Reload in a minute.');
     return r.lock;
@@ -402,9 +435,9 @@ async function claim(chain, contract, id, secret, secretPublic, onStep, offer) {
   const second = secondRpc(chain);
   if (chain.kind === 'koinos') {
     const payer = koinosWallet();
-    // A Few Pools fee (mainnet): 0.15% of the KOIN claimed (at most $15), from the receiver, in the claim transaction itself
-    const fee = isMainnet(chain) ? claimFees(await readKoinosLock({ provider: kProvider(chain.rpc), address: contract, id }), payer, feeWallet(), chain.network, await readFeePrices(kProvider(chain.rpc))) : [];
-    return claimSwap({ chain, contract, id, secret, secretPublic, offer, onStep, provider: kProvider(chain.rpc), nodeUrl: chain.rpc, signer: window.kondor.getSigner(payer), koinos, extraOperations: await feeOperation(fee),
+    // The A Few Pools fee on a Koinos claim is kept by the lock contract itself (afp-htlc/1), never added here: a second
+    // fee in the claim would make the receiver pay twice (AB-163/AB-189).
+    return claimSwap({ chain, contract, id, secret, secretPublic, offer, onStep, provider: kProvider(chain.rpc), nodeUrl: chain.rpc, signer: window.kondor.getSigner(payer), koinos,
       ...(second ? { secondNodeUrl: second, secondProvider: kProvider(second) } : {}),
     });
   }
@@ -543,9 +576,17 @@ $('make').addEventListener('click', async () => {
   }
   const key = makeKey(f);
   if (state.armed?.what !== 'make' || state.armed.key !== key) {
+    // a Koinos lock contract with a fee (afp-htlc/1) keeps it from what the receiver gets: say what is left
+    const afterFee = async (chain, contract, amount, meta, who) => {
+      const bps = await koinosLockFeeBps(chain, contract);
+      if (!(bps > 0)) return '';
+      return ` ${who} at least ${amountText(amount - (amount * BigInt(bps)) / 10000n, meta)}: the swap contract keeps at most ${bps / 100}% for the A Few Pools fee wallet when it is claimed.`;
+    };
+    const giveFee = await afterFee(f.give, f.giveContract, f.giveAmount, f.giveMeta, 'They get');
+    const wantFee = await afterFee(f.want, f.wantContract, f.wantAmount, f.wantMeta, 'You get');
     $('make-review').replaceChildren(el('ul', {},
-      el('li', { text: `You lock ${amountText(f.giveAmount, f.giveMeta)} on ${f.give.label} now, for ${f.takerReceive}, for 48 hours.` }),
-      el('li', { text: `You get ${amountText(f.wantAmount, f.wantMeta)} on ${f.want.label}, at ${f.makerReceive}, once they lock it and you claim it.` }),
+      el('li', { text: `You lock ${amountText(f.giveAmount, f.giveMeta)} on ${f.give.label} now, for ${f.takerReceive}, for 48 hours.${giveFee}` }),
+      el('li', { text: `You get ${amountText(f.wantAmount, f.wantMeta)} on ${f.want.label}, at ${f.makerReceive}, once they lock it and you claim it.${wantFee}` }),
       el('li', { text: 'If they never lock, you get your coins back after 48 hours (press Refund).' }),
       el('li', { text: feeLine([f.give, f.want]) })));
     // the secret and its backup, made now, so the person saves the backup BEFORE anything is locked
@@ -688,6 +729,7 @@ async function openSwap(text) {
     offer, give, want, makerLock, takerLock: takerLockFound, takerLockSent, role, secret: isMaker ? made.secret : '', claimTried: isMaker && state.claimsSent.has(offer.hashlock), canLock: !mainnet || mainnetReady(),
     giveMeta: await tokenMeta(give, offer.give.token), wantMeta: await tokenMeta(want, offer.want.token),
     giveNow: await nowOn(give), wantNow: await nowOn(want),
+    giveFeeBps: await koinosLockFeeBps(give, offer.give.contract), wantFeeBps: await koinosLockFeeBps(want, offer.want.contract),
     // prices to check the A Few Pools fee the other person put in an EVM lock (its $15 cap)
     prices: mainnet ? await readFeePrices(kProvider(CHAINS['koinos-mainnet'].rpc)) : {},
   };
@@ -727,14 +769,19 @@ function withFeeChecks(plan, s) {
 
 // The fee in an EVM lock (afp-htlc-fee/3) is set by whoever locked it but comes out of what the receiver gets: it
 // must not be more than this page would have set (0.15%, at most $15), with 10% room for prices moving in between.
+// AB-142: on mainnet it must not be less either (at least 90% of what this page would set): a lock made outside the
+// page with a 0 fee would let the two traders skip the A Few Pools fee. (The contract itself can't set a minimum.)
 function evmFeeProblems(chain, lock, meta, prices = {}) {
   const fee = lock?.fee ?? 0n;
-  if (chain.kind !== 'evm' || fee === 0n) return [];
+  if (chain.kind !== 'evm') return [];
   const most = (lock.amount * 15n) / 10000n; // what the contract allows
   if (!isMainnet(chain)) return fee > most ? ['This lock\'s fee is over 0.15%.'] : [];
   const ours = evmLockFee({ chain, token: lock.token, amount: lock.amount, decimals: meta.decimals }, prices);
   if (fee > (ours * 11n) / 10n + 1n) {
     return [`This lock takes ${amountText(fee, meta)} as the A Few Pools fee, more than 0.15% at most $15 (${amountText(ours, meta)}). It may have been made outside this page.`];
+  }
+  if (fee < (ours * 9n) / 10n) {
+    return [`This lock pays ${amountText(fee, meta)} as the A Few Pools fee, less than this page sets (${amountText(ours, meta)}). It was made outside this page.`];
   }
   return [];
 }
@@ -770,9 +817,9 @@ function showSwap() {
     `Token: ${tokenText(s.give, offer.give.token)}`,
     `Taker gives ${amountText(BigInt(offer.want.amount), s.wantMeta)} on ${s.want.label}, to ${offer.makerReceive}.`,
     `Token: ${tokenText(s.want, offer.want.token)}`,
-    `1. Maker's lock ${offer.makerLock}: ${STATE_WORDS[s.makerLock.state] ?? 'not found'}; deadline in ${timeLeft(s.makerLock.deadline - s.giveNow)}.${waitingText(s.makerLock)}${evmFeeText(s.give, s.makerLock, s.giveMeta)}`,
+    `1. Maker's lock ${offer.makerLock}: ${STATE_WORDS[s.makerLock.state] ?? 'not found'}; deadline in ${timeLeft(s.makerLock.deadline - s.giveNow)}.${waitingText(s.makerLock)}${evmFeeText(s.give, s.makerLock, s.giveMeta)}${koinosFeeText(s.give, s.makerLock, s.giveMeta, s.giveFeeBps)}`,
     s.takerLock
-      ? `2. Taker's lock ${s.takerLock.id}: ${STATE_WORDS[s.takerLock.state] ?? 'not found'}; deadline in ${timeLeft(s.takerLock.deadline - s.wantNow)}.${waitingText(s.takerLock)}${evmFeeText(s.want, s.takerLock, s.wantMeta)}`
+      ? `2. Taker's lock ${s.takerLock.id}: ${STATE_WORDS[s.takerLock.state] ?? 'not found'}; deadline in ${timeLeft(s.takerLock.deadline - s.wantNow)}.${waitingText(s.takerLock)}${evmFeeText(s.want, s.takerLock, s.wantMeta)}${koinosFeeText(s.want, s.takerLock, s.wantMeta, s.wantFeeBps)}`
       : '2. Taker\'s lock: not made yet (or this is not the reply link).',
   ];
   box.replaceChildren(el('ul', {}, ...lines.map((t) => el('li', { text: t }))));
@@ -834,6 +881,9 @@ function runAction(id) {
       const giveNow = await confirmOnSecondNode(s.give, offer.give.contract, offer.makerLock, fresh, await nowOn(s.give));
       const p = takerProblems(s, fresh, giveNow);
       if (p.length) throw new Error(`${p.join(' ')} Nothing was sent.`);
+      // AB-110: lock only for a maker's lock in a final block (both nodes), so it can't be undone after you lock
+      const notFinal = finalityProblem(fresh, await finalOnBoth(s.give));
+      if (notFinal) throw new Error(`${notFinal} Nothing was sent.`);
       // AB-149: never a second lock for one offer (one secret would open both)
       const mine = await findMyLock(s.want, offer.want.contract, offer.hashlock);
       if (mine.lock || mine.used || await lockSentNote(offer.hashlock, s.want)) throw new Error('You already sent your lock for this offer. Don\'t lock again: open the link again in a minute to see it. Nothing was sent.');

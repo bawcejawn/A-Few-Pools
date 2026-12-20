@@ -133,6 +133,8 @@
     return o;
   }
   const b64 = s => Uint8Array.from(atob(String(s || '').replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+  // 64 hex characters (a sha256) -> base64url, how koilib takes a plain bytes field
+  const b64url = hex => btoa(String.fromCharCode(...String(hex).match(/../g).map(x => parseInt(x, 16)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   // KOIN's USD price: the liquidity-weighted median of every KOIN/stablecoin pool with enough money in it
   // (js/koinprice.js). One near-empty pool must not move the price the whole site shows, so there is no
   // single-pool fallback: no usable pool = no USD price shown.
@@ -220,19 +222,29 @@
   // page takes no new deposits while one is announced, until its upload window has closed. Withdrawals always work.
   const UPG = { pool: null, baskets: null };
   const UPG_NAME = { pool: 'pool', baskets: 'Baskets' };
-  const upgOpen = (u, now = Date.now()) => !!u && Number(u.announced_at || 0) > 0 && !u.cancelled && now <= Number(u.allowed_until || 0);
+  // AB-146(2): the window is judged by the chain's clock (head block time, carried forward by the time passed since it
+  // was read), not the visitor's: a computer whose clock runs ahead would see an open window as closed and deposit
+  let HEAD = null;
+  const chainNow = () => (HEAD ? HEAD.ms + (Date.now() - HEAD.at) : Date.now());
+  async function readHead() {
+    const ms = Number(((await provider.getHeadInfo()) || {}).head_block_time);
+    if (!(ms > 0)) throw new Error('no head block time');
+    HEAD = { ms, at: Date.now() };
+  }
+  const upgOpen = (u, now = chainNow()) => !!u && Number(u.announced_at || 0) > 0 && !u.cancelled && now <= Number(u.allowed_until || 0);
   async function readUpgrade(kind) {
     if (kind === 'pool') return pool ? ((await pool.functions.get_upgrade()).result || {}) : null;
     return CFG.baskets && window.BASKETS_ABI ? ((await bkC().functions.get_upgrade()).result || {}) : null;
   }
   async function loadUpgrades() {
+    try { await readHead(); } catch (e) { /* keep the last chain time */ }
     for (const k of Object.keys(UPG)) { try { UPG[k] = await readUpgrade(k); } catch (e) { /* keep the last answer */ } }
     paintUpgrade();
   }
   const upgWhen = ms => new Date(Number(ms)).toLocaleString();
   function upgText(kind, u) {
     const from = Number(u.allowed_from || u.announced_at || 0);
-    return `Upgrade announced for the ${UPG_NAME[kind]} contract: new code may be uploaded ${Number(u.allowed_from || 0) > Date.now() ? `from ${upgWhen(from)} ` : ''}until ${upgWhen(u.allowed_until)}.`
+    return `Upgrade announced for the ${UPG_NAME[kind]} contract: new code may be uploaded ${Number(u.allowed_from || 0) > chainNow() ? `from ${upgWhen(from)} ` : ''}until ${upgWhen(u.allowed_until)}.`
       + ` New ${kind === 'pool' ? 'deposits into pools' : 'Basket sponsor payments'} are paused on this site until then; ${kind === 'pool' ? 'swaps and withdrawals still work, and you can take your liquidity out now if you prefer.' : 'a waiting request can still be withdrawn.'}`;
   }
   function paintUpgrade() {
@@ -250,7 +262,7 @@
   // right before a deposit: read again from the chain; a failed read stops the deposit (fail closed)
   async function upgradeCheck(kind) {
     let u;
-    try { u = await readUpgrade(kind); } catch (e) { throw new Error('Could not check the contract for an announced upgrade. Nothing was sent. Try again in a minute.'); }
+    try { await readHead(); u = await readUpgrade(kind); } catch (e) { throw new Error('Could not check the contract for an announced upgrade. Nothing was sent. Try again in a minute.'); }
     UPG[kind] = u; paintUpgrade();
     if (upgOpen(u)) throw new Error(upgText(kind, u) + ' Nothing was sent.');
   }
@@ -744,8 +756,10 @@
     await send([await op(pool, 'enable_upgrade_delay', {})], 'Switch the upgrade delay on');
   }
   async function doAnnounce() {
-    if (!(await review({ title: 'Announce a code upgrade', intro: V2.delay ? `Public and on-chain. The contract key can upload new code from ${delayH()} hours after this, for 7 days.` : 'Public and on-chain. The contract key can upload new code from now, for 24 hours. Press "Cancel upgrade" after the upload.', rows: [['Contract', short(CONTRACT)]], warn: 'Only do this when you are about to upgrade (Claude gives you the steps).' }))) return;
-    await send([await op(pool, 'announce_upgrade', {})], 'Announce upgrade');
+    // AB-123: from pool v5 the announcement names the new code (the reviewed build pinned here) and the three authorize
+    // flags; only that exact upload is then accepted. (Pool v4 ignores these fields.)
+    if (!(await review({ title: 'Announce a code upgrade', intro: V2.delay ? `Public and on-chain. The contract key can upload new code from ${delayH()} hours after this, for 7 days.` : 'Public and on-chain. The contract key can upload new code from now, for 24 hours. Press "Cancel upgrade" after the upload.', rows: [['Contract', short(CONTRACT)], ['New code (sha256)', POOL_WASM_SHA256]], warn: 'Only do this when you are about to upgrade (Claude gives you the steps).' }))) return;
+    await send([await op(pool, 'announce_upgrade', { code_sha256: b64url(POOL_WASM_SHA256), authorizes_call_contract: true, authorizes_transaction_application: true, authorizes_upload_contract: true })], 'Announce upgrade');
   }
   // v3 owner handover, step 1 (owner): propose a new owner wallet, or cancel a proposal
   async function doPropose(cancel) {
@@ -771,8 +785,9 @@
   async function doBkAnnounce() {
     if (!CFG.baskets) throw new Error('This page does not know the Baskets contract.');
     if (!W.address || ((await bkC().functions.get_settings()).result || {}).owner !== W.address) throw new Error('Connect the Baskets owner wallet first.');
-    if (!(await review({ title: 'Announce a Baskets code upgrade', intro: 'Public and on-chain. For 24 hours, ONE upload paid by this wallet and signed by the Baskets contract key is allowed. Press "Cancel Baskets upgrade" right after the upload.', rows: [['Contract', CFG.baskets]], warn: 'This is the Baskets contract, not the pool. Only do this when you are about to upgrade it (Claude gives you the steps).' }))) return;
-    await send([await op(bkC(), 'announce_upgrade', {})], 'Announce Baskets upgrade');
+    if (!(await review({ title: 'Announce a Baskets code upgrade', intro: 'Public and on-chain. It names the new Baskets code (this site\'s build). ONE upload of exactly that code, paid by this wallet and signed by the Baskets contract key, is allowed: from 24 hours to 8 days after this (the Baskets contract running today allows it at once, within 24 hours). Press "Cancel Baskets upgrade" right after the upload.', rows: [['Contract', CFG.baskets], ['New code (sha256)', BASKETS_WASM_SHA256.slice(0, 16) + '...']], warn: 'This is the Baskets contract, not the pool. Only do this when you are about to upgrade it (Claude gives you the steps).' }))) return;
+    // RUN 5 AB-123: Baskets v3 takes the new code's sha256 and the three flags (the v2 running today ignores them)
+    await send([await op(bkC(), 'announce_upgrade', { code_sha256: b64url(BASKETS_WASM_SHA256), authorizes_call_contract: true, authorizes_transaction_application: true, authorizes_upload_contract: true })], 'Announce Baskets upgrade');
     await paintBk();
   }
   async function doBkCancel() {
@@ -782,12 +797,42 @@
     await send([await op(bkC(), 'cancel_upgrade', {})], 'Cancel Baskets upgrade');
     await paintBk();
   }
+  // RUN 5 AB-124: Roadmap votes upgrade window, its own buttons (as Baskets)
+  async function vtOwnerCheck() {
+    if (!CFG.votes || !window.VOTES_ABI) throw new Error('This page does not know the Roadmap votes contract.');
+    if (!W.address || ((await vtC().functions.get_settings()).result || {}).owner !== W.address) throw new Error('Connect the Roadmap votes owner wallet first.');
+  }
+  async function doVtAnnounce() {
+    await vtOwnerCheck();
+    if (!(await review({ title: 'Announce a Roadmap votes code upgrade', intro: 'Public and on-chain. It names the new Roadmap votes code (this site\'s build). ONE upload of exactly that code, paid by this wallet and signed by the Roadmap votes contract key, is allowed (the Roadmap votes contract running today allows it at once, within 24 hours; the new code waits 24 hours for later upgrades). Press "Cancel Roadmap votes upgrade" right after the upload.', rows: [['Contract', CFG.votes], ['New code (sha256)', VOTES_WASM_SHA256.slice(0, 16) + '...']], warn: 'This is the Roadmap votes contract, not the pool. Only do this when you are about to upgrade it (Claude gives you the steps).' }))) return;
+    // RUN 5 AB-123: the fixed Votes takes the new code's sha256 and the three flags (the code running today ignores them)
+    await send([await op(vtC(), 'announce_upgrade', { code_sha256: b64url(VOTES_WASM_SHA256), authorizes_call_contract: true, authorizes_transaction_application: true, authorizes_upload_contract: true })], 'Announce Roadmap votes upgrade');
+    await paintVt();
+  }
+  async function doVtCancel() {
+    await vtOwnerCheck();
+    if (!(await review({ title: 'Cancel the Roadmap votes upgrade window', intro: 'Closes the Roadmap votes upload window. No upload is possible until the next announcement.', rows: [['Contract', CFG.votes]] }))) return;
+    await send([await op(vtC(), 'cancel_upgrade', {})], 'Cancel Roadmap votes upgrade');
+    await paintVt();
+  }
+  async function paintVt() {
+    const el = $('vtUpNow'); if (!el || !CFG.votes || !window.VOTES_ABI) return;
+    try {
+      const up = (await vtC().functions.get_upgrade()).result || {}, a = Number(up.announced_at || 0);
+      const open = !!a && Date.now() <= Number(up.allowed_until), from = Number(up.allowed_from || a);
+      el.textContent = !open ? 'No Roadmap votes upgrade window open.' : Date.now() < from ? `Roadmap votes upgrade ANNOUNCED: upload allowed from ${new Date(from).toLocaleString()} to ${new Date(Number(up.allowed_until)).toLocaleString()}. Press "Cancel Roadmap votes upgrade" if you did not do this.` : `Roadmap votes upgrade window OPEN until ${new Date(Number(up.allowed_until)).toLocaleString()}. Press "Cancel Roadmap votes upgrade" unless you are uploading right now.`;
+      $('vtCancel').disabled = !a;
+      el.classList.toggle('open', open);
+    } catch (e) { el.textContent = 'Could not read the Roadmap votes upgrade window just now.'; }
+  }
   async function paintBk() {
     const el = $('bkUpNow'); if (!el || !CFG.baskets) return;
     try {
       const up = (await bkC().functions.get_upgrade()).result || {}, a = Number(up.announced_at || 0);
       const open = !!a && Date.now() <= Number(up.allowed_until);
-      el.textContent = open ? `Baskets upgrade window OPEN until ${new Date(Number(up.allowed_until)).toLocaleString()}. Press "Cancel Baskets upgrade" unless you are uploading right now.` : 'No Baskets upgrade window open.';
+      // RUN 5 AB-116: from Baskets v3 the upload waits 24 hours (allowed_from); v2 has no allowed_from (at once)
+      const from = Number(up.allowed_from || a);
+      el.textContent = !open ? 'No Baskets upgrade window open.' : Date.now() < from ? `Baskets upgrade ANNOUNCED: upload allowed from ${new Date(from).toLocaleString()} to ${new Date(Number(up.allowed_until)).toLocaleString()}. Press "Cancel Baskets upgrade" if you did not do this.` : `Baskets upgrade window OPEN until ${new Date(Number(up.allowed_until)).toLocaleString()}. Press "Cancel Baskets upgrade" unless you are uploading right now.`;
       $('bkCancel').disabled = !a;
       el.classList.toggle('open', open);
     } catch (e) { el.textContent = 'Could not read the Baskets upgrade window just now.'; }
@@ -803,7 +848,7 @@
   const rebuildTx = async t => { const h = t.header; return JSON.parse(JSON.stringify(await Transaction.prepareTransaction({ header: { chain_id: h.chain_id, rc_limit: h.rc_limit, nonce: h.nonce, payer: h.payer, ...(h.payee ? { payee: h.payee } : {}) }, operations: JSON.parse(JSON.stringify(t.operations)) }))); };
   const rebuildId = async t => (await rebuildTx(t)).id;
   // the pool code build "Send prepared upgrade" accepts: v5 (AB-064 amount bound, AB-067 upgrade events name pool + owner, AB-065 direct calls + Share lock, AB-050 hold_token on owner fees, AB-094 block-time busy flag, AB-095 direct calls for every user action, AB-113 handover clears Share lock + limits) (contracts/pool/build/release/pool.wasm; a test checks it)
-  const POOL_WASM_SHA256 = '153682ed8722799e36cc971b43a026452c380685c5d865f1e592bf5b86f5c431';
+  const POOL_WASM_SHA256 = '2ae999c5333fc3262d08d8bb7d0b2d3bd60db9732859f6ac8c8697018a9ab86b';
   // Baskets (audit round 3): the same flow for an upgrade of the Baskets contract (contracts/baskets/deploy.js upgrade)
   const bkC = () => new Contract({ id: CFG.baskets, abi: window.BASKETS_ABI, provider });
   const POOL_TARGET = () => ({ contract: CONTRACT, kinds: ['upgrade', 'reupload'], wasm: POOL_WASM_SHA256, name: 'pool', abi: JSON.stringify(window.POOL_ABI),
@@ -818,8 +863,23 @@
   };
   const BASKETS_TARGET = () => ({ contract: CFG.baskets, kinds: ['baskets-upgrade'], wasm: BASKETS_WASM_SHA256, name: 'Baskets', abi: JSON.stringify(window.BASKETS_ABI),
     from: async () => { let live = ''; try { live = await liveCodeSha(CFG.baskets); } catch (e) {} return live === BASKETS_UPGRADE_FROM ? null : live ? `The live Baskets code (${live.slice(0, 16)}...) is not Baskets v2, the only code this upgrade was rehearsed from. Send Claude a screenshot.` : 'Could not read the live Baskets code fingerprint from the node. Try again in a minute.'; },
-    window: async () => { const up = (await bkC().functions.get_upgrade()).result || {}; return !!Number(up.announced_at || 0) && Date.now() <= Number(up.allowed_until); },
+    window: async () => upWindowOpen((await bkC().functions.get_upgrade()).result || {}),
     owner: async () => ((await bkC().functions.get_settings()).result || {}).owner, announce: 'Announce Baskets upgrade' });
+  // RUN 5 AB-124: the same flow for an in-place upgrade of the live Roadmap votes contract, only over the code set up on
+  // 2026-12-06 (contracts/votes/deploy.js upgrade; rehearsed in integration/votes.js)
+  const VOTES_UPGRADE_FROM = '129ef5a9cf7d9212b48e3443548718fb303ee8de580cfd948252060bbb659c2f';
+  const vtC = () => new Contract({ id: CFG.votes, abi: window.VOTES_ABI, provider });
+  const VOTES_TARGET = () => ({ contract: CFG.votes, kinds: ['votes-upgrade'], wasm: VOTES_WASM_SHA256, name: 'Roadmap votes', abi: JSON.stringify(window.VOTES_ABI),
+    from: async () => { let live = ''; try { live = await liveCodeSha(CFG.votes); } catch (e) {} return live === VOTES_UPGRADE_FROM ? null : live ? `The live Roadmap votes code (${live.slice(0, 16)}...) is not the code set up on 2026-12-06, the only code this upgrade was rehearsed from. Send Claude a screenshot.` : 'Could not read the live Roadmap votes code fingerprint from the node. Try again in a minute.'; },
+    window: async () => upWindowOpen((await vtC().functions.get_upgrade()).result || {}),
+    owner: async () => ((await vtC().functions.get_settings()).result || {}).owner, announce: 'Announce Roadmap votes upgrade' });
+  // RUN 5 AB-116: Baskets v3 and the fixed Votes open the upload only from allowed_from (24 hours after announcing);
+  // the code running today answers no allowed_from (open at once)
+  function upWindowOpen(up, now = Date.now()) {
+    const a = Number(up.announced_at || 0);
+    // (cancelled: only the pool's answer has it; Baskets and Votes clear announced_at instead)
+    return !!a && !up.cancelled && now >= Number(up.allowed_from || a) && now <= Number(up.allowed_until || 0);
+  }
   async function doSendPrepared(fileObj, tgt = POOL_TARGET()) {
     if (!tgt.contract) throw new Error('This page does not know that contract.');
     if (!W.address || W.address !== OWNER || (await tgt.owner()) !== W.address) throw new Error('Connect the owner wallet first.');
@@ -832,7 +892,7 @@
     // the contract only accepts the upload inside the announced window: check before the owner signs (else mana is wasted)
     if (!(await tgt.window())) throw new Error(`Not sent. The upload window is not open: press "${tgt.announce}" first (then get a fresh file from deploy.js).`);
     if (tgt.from) { const bad = await tgt.from(); if (bad) throw new Error('Not sent. ' + bad); }
-    if (!(await review({ title: r.file.what === 'reupload' ? 'Send the prepared re-upload' : r.file.what === 'baskets-upgrade' ? 'Send the prepared Baskets upgrade' : 'Send the prepared code upgrade', intro: 'This replaces the ' + tgt.name + ' contract\'s code with the code in the file. Compare the fingerprint with the one Claude gave you in chat: every character must match.', rows: r.rows, warn: 'Only send a file Claude gave you, right after "' + tgt.announce + '". If anything looks different, press Cancel.' }))) return;
+    if (!(await review({ title: r.file.what === 'reupload' ? 'Send the prepared re-upload' : r.file.what === 'baskets-upgrade' ? 'Send the prepared Baskets upgrade' : r.file.what === 'votes-upgrade' ? 'Send the prepared Roadmap votes upgrade' : 'Send the prepared code upgrade', intro: 'This replaces the ' + tgt.name + ' contract\'s code with the code in the file. Compare the fingerprint with the one Claude gave you in chat: every character must match.', rows: r.rows, warn: 'Only send a file Claude gave you, right after "' + tgt.announce + '". If anything looks different, press Cancel.' }))) return;
     if (!(window.TermsGate && await window.TermsGate.beforeSend())) throw new Error('You need to agree to the Terms of Use before sending a transaction.');
     W.busy = true; renderAll();
     try {
@@ -874,7 +934,7 @@
   const BASKETS_SETTINGS = { price_per_week: '1000000000', max_active: 50, request_fee: '100000000' };
   // the fingerprint of contracts/baskets/build/release/baskets.wasm: initialize RUNS inside a transaction the owner wallet
   // signs, so only this exact code may be set up from here (a test checks it against the build)
-  const BASKETS_WASM_SHA256 = '9d8efb344db06f05f0ae9fb99b12db973c2cae9ca40bc7ee9f296218a93c9d42';
+  const BASKETS_WASM_SHA256 = '461d208720091db25f825c86ec65f61104247b9289f29de4edc96c29faf659b6';
   const basketsOps = (contract, bytecodeB64) => window.AFPPrepared.basketsSetupOps(Contract, window.BASKETS_ABI, contract, bytecodeB64,
     { owner: W.address, pay_token: window.OFFICIAL_TOKENS.koinos.find(t => t.sym === 'vUSDT').id, fee_to: CFG.feeTo, ...BASKETS_SETTINGS });
   async function doSendBaskets(fileObj) {
@@ -923,7 +983,7 @@
   // wallet, signed by the new contract key): the upload with all three permission flags on plus initialize (this wallet
   // becomes owner). The page only sends the exact committed build with its own ABI (js/prepared-upload.js
   // checkPreparedVotes; a test checks the fingerprint).
-  const VOTES_WASM_SHA256 = '6df6d9cac2f2a4b39a0f5a4357a07d39ac31b007cbec23e7e30baab5fff85ae3';
+  const VOTES_WASM_SHA256 = 'a354cf6ffa237bd82264492527168669ff984195f6815ba8c1a609433a11250e';
   // AB-049: only items the owner opened accept votes. Opening = set_rule(item, mode 0: one wallet, one vote), owner
   // only, and only while nobody has voted on the item yet (the contract refuses otherwise)
   async function doVtOpen() {
@@ -941,7 +1001,7 @@
   // (paid by the owner wallet, signed by the new contract key): the upload with all three flags on plus initialize with
   // this site's pool contract. The lock has no owner and its code can never change (js/prepared-upload.js
   // checkPreparedSharelock; a test checks the fingerprint).
-  const SHARELOCK_WASM_SHA256 = 'b7dcd05ce14c0bb538ebe9cd3ffad5698f926b02b7169152b8f6ebe6cd5ac445';
+  const SHARELOCK_WASM_SHA256 = '6909c35315e0052f9d08ce0e635ee5eaea796013b19548fd0e51ee1b21ff00b1';
   // Offer board set-up (one time, Escrow swap + Cross-chain swap pages), the same way: contracts/offers/deploy.js; the
   // upload with all three flags on plus initialize with the 1 vUSDT listing fee to the fee wallet. No owner. The page
   // only sends the exact committed build (js/p2p-board.js names the same fingerprint; a test checks both).
@@ -1093,6 +1153,8 @@
     if (W.address !== OWNER && isLaunchPair(p) && (first || isDust(p))) throw new Error('This is a launch pool: its first liquidity is added on the Launch a pair page (launch.html), which applies the minimum and the lock rules. Nothing was sent.');
     if (W.address !== OWNER && notLocked(p)) throw new Error('This launch pool is not locked: its liquidity was added without the lock the launch rules require (' + lockState(p).reason + ') Its launcher could take that liquidity out at any time, so the site does not add to it or trade through it. Nothing was sent.');
   }
+  // AB-146(3): set a token's allowance to the pool back to 0 at the end of a deposit (same transaction)
+  const unapprove = sym => op(token(sym), 'approve', { owner: W.address, spender: CONTRACT, value: '0' });
   async function doAdd() {
     if (zapOn()) return doZap();
     if (!(await ensureConnected())) return;
@@ -1126,6 +1188,8 @@
       await op(token(s.p.A), 'approve', { owner: W.address, spender: CONTRACT, value: s.a.toString() }),
       await op(token(s.p.B), 'approve', { owner: W.address, spender: CONTRACT, value: s.b.toString() }),
       await op(pool, 'add_liquidity', { from: W.address, token_a: T[s.p.A].id, token_b: T[s.p.B].id, amount_a: s.a.toString(), amount_b: s.b.toString(), min_shares: s.minShares.toString() }),
+      // AB-146(3): the pool takes only the ratio amounts; no allowance to the (upgradeable) pool is left behind
+      await unapprove(s.p.A), await unapprove(s.p.B),
     ];
     await send(ops, `Add liquidity ${s.p.A}/${s.p.B}`);
   }
@@ -1173,6 +1237,7 @@
       await op(pool, 'swap', { from: W.address, token_in: T[z.inSym].id, token_out: T[z.outSym].id, amount_in: z.sIn.toString(), min_out: z.minOut.toString() }),
       await op(token(z.outSym), 'approve', { owner: W.address, spender: CONTRACT, value: z.minOut.toString() }),
       await op(pool, 'add_liquidity', { from: W.address, token_a: T[z.inSym].id, token_b: T[z.outSym].id, amount_a: z.keep.toString(), amount_b: z.minOut.toString(), min_shares: z.minShares.toString() }),
+      await unapprove(z.inSym), await unapprove(z.outSym), // AB-146(3): nothing left approved
     ];
     await send(ops, `Add ${z.inSym} to ${z.p.A}/${z.p.B}`);
   }
@@ -1338,7 +1403,7 @@
     const warn = 'The fee can be changed later, up to 3%.' + (unknown.length ? ` Check ${unknown.map(t => t.sym).join(' and ')} on koinosscan.com first: a token's own code runs on every swap and deposit, and anyone can make a token with any name.` : '');
     const amtA = toRaw($('cAmtA').value, A.dec), amtB = toRaw($('cAmtB').value, B.dec);
     if (!amtA && !amtB) { // create only: the pool stays empty until someone (anyone) makes the first deposit
-      if (!(await review({ title: `Create an empty ${A.sym}/${B.sym} pool at ${fee / 100}%`, intro: 'Only the pool is created: no tokens leave your wallet. It stays empty until someone adds liquidity on the Pools page, and that first deposit sets the starting price (the page fills in the KoinDX price for them).', rows, warn: warn + ' Someone could make a tiny first deposit at a wrong price. That costs nobody money, but the next provider would need a small swap to fix the price before adding.' }))) return;
+      if (!(await review({ title: `Create an empty ${A.sym}/${B.sym} pool at ${fee / 100}%`, intro: 'Only the pool is created: no tokens leave your wallet. It stays empty until someone adds liquidity on the Pools page, and that first deposit sets the starting price (the page compares it with the price on chain for them).', rows, warn: warn + ' Someone could make a tiny first deposit at a wrong price. That costs nobody money, but the next provider would need a small swap to fix the price before adding.' }))) return;
       await send([await op(pool, 'create_pool', { token_a: A.id, token_b: B.id, fee_bps: fee })], `Create empty pool ${A.sym}/${B.sym} ${fee / 100}%`);
       afterCreate(A, B);
       await loadMarket(); await refresh();
@@ -1349,7 +1414,12 @@
     const minShares = firstShares(amtA, amtB);
     if (!minShares) throw new Error('First deposit too small: sqrt(amount A x amount B) must be above 1,000.');
     rows.push(['First deposit', `${fmt(fromRaw(amtA, A.dec), 8)} ${A.sym} + ${fmt(fromRaw(amtB, B.dec), 8)} ${B.sym}`], ['Starting price', `1 ${A.sym} = ${fmt(fromRaw(amtB, B.dec) / fromRaw(amtA, A.dec), 8)} ${B.sym}`], ['Shares minted (exact)', minShares.toString()]);
-    if (!(await review({ title: `Create ${A.sym}/${B.sym} at ${fee / 100}% and add the first liquidity`, intro: 'One transaction: the pool is created and your deposit sets its price, so nobody can deposit first.', rows, warn }))) return;
+    // AB-143: compare the starting price with the chain (our KOIN pools' reserves), as the deposit form does
+    try { await loadChainKoin(); } catch (e) { /* keeps the last chain read */ }
+    const at = fromRaw(amtB, B.dec) / fromRaw(amtA, A.dec), ref = chainRatio(A.sym, B.sym), gap = ref > 0 ? priceGapPct(at, ref) : 0;
+    const priceWarn = !(ref > 0) ? `No price for ${A.sym} against ${B.sym} could be read from the chain to compare with: check the starting price (1 ${A.sym} = ${fmt(at, 8)} ${B.sym}) yourself before you send. `
+      : gap > 10 ? `This starting price (1 ${A.sym} = ${fmt(at, 8)} ${B.sym}) is ${fmt(gap, 0)}% away from the market price on chain (${fmt(ref, 8)} ${B.sym}). Traders would buy the cheap side from your deposit until the price matches. Use the market price unless you are sure. ` : '';
+    if (!(await review({ title: `Create ${A.sym}/${B.sym} at ${fee / 100}% and add the first liquidity`, intro: 'One transaction: the pool is created and your deposit sets its price, so nobody can deposit first.', rows, warn: priceWarn + warn }))) return;
     for (const t of [A, B]) if (!plainAbis[t.id]) plainAbis[t.id] = JSON.parse(JSON.stringify(TOKEN_ABI)); // so the wallet can show the approves
     await send([
       await op(pool, 'create_pool', { token_a: A.id, token_b: B.id, fee_bps: fee }),
@@ -1495,7 +1565,7 @@
     const P = window.AFPPocket;
     if (!P) throw new Error('Pocket Signer did not load. Refresh and try again.');
     // opened straight from the click: browsers block a tab opened any other way (after the Terms box, say)
-    if (!P.openPocket()) throw new Error('Your browser blocked the Pocket Signer tab. Allow pop-ups for this site, then press Pocket Signer again.');
+    if (!P.openPocket()) throw new Error('Your browser blocked the Pocket Signer tab. Allow pop-ups for this site and tap again.');
     return (async () => {
       if (!(window.TermsGate && await window.TermsGate.connect())) { toast('Not connected: agree to the Terms to use Pocket Signer here. You can close the Pocket Signer tab.', 'info', 10000); return; }
       toast('In the Pocket Signer tab: open your key there, then tap "Share my address" and come back here.', 'info', 12000);
@@ -1683,7 +1753,11 @@
     let rcNow = null; // KOIN of mana read just before signing (for the plain mana messages)
     try {
       let id;
+      // AB-116: every own contract the transaction calls must still run checked code, read right before it is sent
+      if (!window.AFPCodePin) throw new Error('The code check did not load. Refresh the page. Nothing was sent.');
+      const pin = () => window.AFPCodePin.check(provider, ops);
       if (viaKV(W.address)) {
+        await pin(); // KOIN Vault signs and sends in one step, so the last check is just before handing it over (known gap: its approval can take minutes)
         id = await kvSend(ops, label); // KOIN Vault checks mana and builds, signs and submits the transaction itself
       } else {
         const rc = Number(await provider.getAccountRc(W.address)); rcNow = rc / 1e8;
@@ -1697,12 +1771,13 @@
           // the answer is this transaction with one more signature, and this page sends it to the node itself
           if (!window.AFPPocket) throw new Error('Pocket Signer did not load. Refresh and try again. Nothing was signed.');
           const signed = await window.AFPPocket.pocketSigner(W.address).signTransaction(JSON.parse(JSON.stringify(tx)));
+          await pin();
           res = await provider.sendTransaction(signed, true);
           res = { ...res, transaction: { ...(res && res.transaction), id: signed.id } };
         } else {
           const signer = wcMode ? await wcSigner(W.address) : kondor.getSigner(W.address);
           // the wallet only signs; what it signed is checked against what was built before it is sent (AB-073)
-          res = await AFPSignedCheck.signCheckSend({ signer, provider, tx, rcAvailable: rc, abis: plainAbis });
+          res = await AFPSignedCheck.signCheckSend({ signer, provider, tx, rcAvailable: rc, abis: plainAbis }); // (runs the code pin after the check)
         }
         id = res.transaction.id;
         if (res.receipt && res.receipt.reverted) throw new Error('The transaction reverted (the price moved past your minimum). Nothing was traded.');
@@ -1844,8 +1919,9 @@
     $('rClaimBody').onclick = e => { const b = e.target.closest('[data-claimbal]'); if (b) guarded(doClaimBalance)(b.dataset.claimbal); };
     $('cGo').onclick = guarded(doCreate);
     // create form: show the market price and fill the second amount at it (the owner can still change it)
-    const cPrice = () => { const a = $('cA').value, b = $('cB').value; return T[a] && T[b] && pxOf(a) && pxOf(b) ? pxOf(a) / pxOf(b) : 0; };
-    const cFill = () => { const px = cPrice(); $('cPx').textContent = px ? fmt(px, 8) : '? (no market price: check it yourself)';
+    // AB-143: the price comes from the chain (our KOIN pools' reserves), never from the KoinDX API, as the deposit form does
+    const cPrice = () => { const a = $('cA').value, b = $('cB').value; return T[a] && T[b] ? chainRatio(a, b) : 0; };
+    const cFill = () => { const px = cPrice(); $('cPx').textContent = px ? fmt(px, 8) : '? (no price on chain: check it yourself)';
       const x = parseFloat($('cAmtA').value); if (px && x > 0 && document.activeElement !== $('cAmtB')) $('cAmtB').value = (x * px).toFixed(8).replace(/\.?0+$/, ''); };
     for (const id of ['cA', 'cB']) $(id).addEventListener('change', cFill);
     $('cAmtA').addEventListener('input', cFill);
@@ -1879,6 +1955,12 @@
     $('bkUpSend').onclick = () => { $('bkUpFile').value = ''; $('bkUpFile').click(); };
     $('bkUpFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(fo => doSendPrepared(fo, BASKETS_TARGET()))(f); };
     paintBk();
+    $('vtUp').hidden = !CFG.votes;
+    $('vtAnnounce').onclick = guarded(doVtAnnounce);
+    $('vtCancel').onclick = guarded(doVtCancel);
+    $('vtUpSend').onclick = () => { $('vtUpFile').value = ''; $('vtUpFile').click(); };
+    $('vtUpFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(fo => doSendPrepared(fo, VOTES_TARGET()))(f); };
+    paintVt();
     $('vtSetup').hidden = !!CFG.votes;
     $('bkSend').onclick = () => { $('bkFile').value = ''; $('bkFile').click(); };
     $('bkFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(doSendBaskets)(f); };

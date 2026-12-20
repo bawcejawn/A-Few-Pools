@@ -271,7 +271,13 @@
       "PowerShell(*yarn wrangler*)",
       "PowerShell(*wrangler.exe*)",
       "PowerShell(*wrangler.js*)",
-      "PowerShell(*wrangler versions*)"
+      "PowerShell(*wrangler versions*)",
+      "Read(~/.wrangler/**)",
+      "Read(~/.config/.wrangler/**)",
+      "Read(~/AppData/**/.wrangler/**)",
+      "Read(~/AppData/**/wrangler/**)",
+      "Read(~/Library/Preferences/.wrangler/**)",
+      "Read(./**/.wrangler/**)"
     ],
     "ask": [
       "Edit(./bot/**)",
@@ -335,7 +341,9 @@
       "Edit(./docs/ai/**)",
       "Edit(./tests/site/ai-kit.test.js)",
       "Edit(./tests/site/ab097-gate-*.test.mjs)",
-      "Edit(./.gitignore)"
+      "Edit(./.gitignore)",
+      "Edit(./.gitattributes)",
+      "Edit(./js/**)"
     ]
   },
   "hooks": {
