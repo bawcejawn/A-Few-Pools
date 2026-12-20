@@ -160,6 +160,18 @@ test('a disconnect in Pocket Signer is noticed: open requests fail and the page 
   assert.ok(events.includes('koinos-tools:pocket-disconnected'));
 });
 
+test('a blocked pop-up is reported: openPocket() returns false and connecting says so', async () => {
+  P.resetPocketLink();
+  const realOpen = globalThis.window.open;
+  globalThis.window.open = () => null;
+  try {
+    assert.strictEqual(P.openPocket(), false);
+    await assert.rejects(P.pocketAccounts(), /blocked the Pocket Signer tab\. Allow pop-ups for this site/);
+  } finally {
+    globalThis.window.open = realOpen;
+  }
+});
+
 test('Pocket Signer is only ever posted to at its exact origin, never "*"', () => {
   assert.ok(posted.length > 5);
   for (const p of posted) assert.strictEqual(p.origin, POCKET);
@@ -172,7 +184,7 @@ const bridge = read('js/pocket.js');
 
 test('the pinned client is loaded as is, through js/pocket.js only', () => {
   const src = read('vendor/' + VENDOR[0]);
-  assert.match(src, /^\/\/ Pocket Signer link from Koinos Tools \(gitlab\.com\/bawcejawn-group\/koinos-tools\), MIT License/);
+  assert.match(src, /^\/\/ Pocket Signer link from Koinos Tools \(github\.com\/bawcejawn\/Koinos-Tools\), MIT License/);
   assert.match(src, /export const POCKET_ORIGIN = 'https:\/\/pocket-signer\.pages\.dev';/);
   assert.match(read('vendor/SHA256SUMS'), new RegExp('vendor/' + VENDOR[0].replace(/\./g, '\\.')));
   assert.ok(fs.existsSync(path.join(ROOT, 'vendor', 'LICENSE-pocket-link')));
@@ -213,22 +225,53 @@ test('a Pocket Signer disconnect stops this page from signing with that account'
   assert.match(pools, /addEventListener\('koinos-tools:pocket-disconnected', \(\) => \{\s*if \(!W\.address \|\| !viaPS\(W\.address\)\) return;\s*W\.address = null;/);
 });
 
-// Pocket Signer moved to https://pocket-signer.pages.dev on 2026-12-10. The old GitHub address could be taken over by
-// a stranger, so it must never be opened, posted to or trusted again.
-test('the retired pocket-signer.github.io address appears nowhere in the site', () => {
-  const skip = new Set(['node_modules', '.git', 'bot', 'contracts', 'integration', 'docs']);
+// Pocket Signer moved to https://pocket-signer.pages.dev on 2026-12-10. The old GitHub addresses could be taken over by
+// a stranger, so they must never be opened, posted to, trusted or linked again. Dated logs (PROGRESS.md and the
+// docs/notes-archive-*.md history) may still mention them as history; everything else, bot docs included, may not.
+const RETIRED = ['pocket-signer.github.io', 'bawcejawn.github.io'];
+test('the retired pocket-signer.github.io and bawcejawn.github.io addresses appear nowhere in the site or its docs', () => {
+  const skip = new Set(['node_modules', '.git']);
   const bad = [];
   const walk = (dir) => {
     for (const e of fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {
       const rel = path.join(dir, e.name);
       if (e.isDirectory()) { if (!skip.has(e.name)) walk(rel); continue; }
-      if (!/\.(html|js|mjs|css|json|webmanifest|txt|toml)$|^_headers$|^_redirects$/.test(e.name)) continue;
+      if (!/\.(html|js|cjs|mjs|css|json|webmanifest|txt|toml|md|bat|ps1|sh|yml|yaml)$|^_headers$|^_redirects$|^CNAME$/.test(e.name)) continue;
       if (rel === path.join('tests', 'site', 'pocket-signer.test.js')) continue;
-      if (fs.readFileSync(path.join(ROOT, rel), 'utf8').includes('pocket-signer.github.io')) bad.push(rel);
+      if (rel === 'PROGRESS.md' || /^docs[\\/]notes-archive-.*\.md$/.test(rel)) continue;
+      const text = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+      for (const old of RETIRED) if (text.includes(old)) bad.push(rel + ': ' + old);
     }
   };
   walk('.');
   assert.deepStrictEqual(bad, []);
+});
+
+test('the pinned client is the current Koinos Tools file, unedited, with its credit line and one origin', () => {
+  const v = read('vendor/' + VENDOR[0]);
+  assert.match(v.split('\n')[0], /^\/\/ Pocket Signer link from Koinos Tools \(github\.com\/bawcejawn\/Koinos-Tools\), MIT License\./);
+  assert.match(v, /export const POCKET_ORIGIN = 'https:\/\/pocket-signer\.pages\.dev';/);
+  assert.match(v, /sessionStorage/, 'random Pocket Signer tab name per site tab');
+  assert.match(v, /STALE_LINK_MS = 90_000/, 'a quiet link may be replaced only after 90 seconds');
+  assert.ok(!/koinos-pocket-signer'/.test(v), 'no fixed tab name');
+  assert.ok(!/postMessage\([^)]*'\*'\)/.test(v), 'never posts to *');
+  assert.match(read('js/pocket.js'), new RegExp("from '\\.\\./vendor/" + VENDOR[0].replace(/[.]/g, '\\.') + "'"));
+});
+
+test('"Use Pocket Signer" carries the one-line terms-and-privacy link (menu and wallet box), opening in a new tab', () => {
+  const nav = read('js/site-nav.js');
+  const line = 'Pocket Signer is a separate free tool. <a href="https://pocket-signer.pages.dev/legal.html" target="_blank" rel="noopener noreferrer">Its terms and privacy</a>.';
+  assert.ok(nav.includes(line), 'wallet menu');
+  assert.ok(nav.indexOf(line) > nav.indexOf('data-k="wConnectPS"') && nav.indexOf(line) < nav.indexOf('data-k="mm"'), 'right under Use Pocket Signer');
+  assert.ok(index.includes(line), 'wallet box on the Pools page');
+  assert.match(nav, /\[data-k=wConnectPS\]'\)\.hidden = !!KA; m\.querySelector\('\.psNote'\)\.hidden = !!KA;/, 'the note hides with the button once connected');
+  for (const f of ['terms.html', 'privacy.html']) {
+    assert.match(read(f), /Pocket Signer \(pocket-signer\.pages\.dev\) is a separate, free signer whose code is public under the MIT License\. When you use it, your key stays in its tab on your device; this site gets only\s+the public address you share and the transactions you sign there\. Its own terms apply:/, f);
+  }
+});
+
+test('a blocked Pocket Signer tab gets the plain "allow pop-ups and tap again" message', () => {
+  assert.match(pools, /if \(!P\.openPocket\(\)\) throw new Error\('Your browser blocked the Pocket Signer tab\. Allow pop-ups for this site and tap again\.'\)/);
 });
 
 test('?connect=pocket from another page opens the wallet menu at Pocket Signer and does not press it', () => {

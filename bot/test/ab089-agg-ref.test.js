@@ -9,7 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const { Provider } = require('koilib');
 const { Bot } = require('../src/bot');
-const { makeChain } = require('../src/chain');
+const { makeChain, ADDR } = require('../src/chain');
 
 const E8 = 100000000n;
 const BOT = '1BotAddressxxxxxxxxxxxxxxxxxxxxxx';
@@ -140,7 +140,7 @@ test('AB-093: the on-chain peg check reads the pools from the first rpc node onl
   const { bot } = makeBot();
   const VUSDT = '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh', VUSDC = '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj';
   bot.scan = { koindx: [{ id: 'PT', t0: VUSDT, t1: 'koin', usd: 2000 }, { id: 'PC', t0: VUSDC, t1: 'koin', usd: 2000 }] };
-  const R = { PT: { a: 1000n * E8, b: 20000n * E8, token0: VUSDT }, PC: { a: 1000n * E8, b: 12000n * E8, token0: VUSDC } };
+  const R = { PT: { a: 1000n * E8, b: 20000n * E8, token0: VUSDT, token1: ADDR.KOIN }, PC: { a: 1000n * E8, b: 12000n * E8, token0: VUSDC, token1: ADDR.KOIN } };
   bot.chain.reserves = async () => ({ a: 1000n * E8, b: 20000n * E8 }); // a fallback node saying "no gap"
   bot.chain.token0 = async id => R[id].token0;
   bot.chain.primaryPool = async id => ({ ...R[id] });

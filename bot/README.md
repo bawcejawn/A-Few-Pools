@@ -119,7 +119,7 @@ node deploy.js deploy <your owner/admin address>
 ```
 It ends with **Done. Pool contract … is owned by …**. Send me the contract address (I switch the pools page on), then move `pool-contract.key` to your USB stick and delete it from the PC.
 
-Then on https://bawcejawn.github.io/A-Few-Pools/pools.html with the **owner/admin** wallet: create the 5 pools, set auto-claim to the bot address, and from the **liquidity** wallet add the first $100 to each.
+Then on https://afewpools.com/pools.html with the **owner/admin** wallet: create the 5 pools, set auto-claim to the bot address, and from the **liquidity** wallet add the first $100 to each.
 
 ### Monday: fill to 30,000
 After you've looked at the first live trades, send the rest of the KOIN to the bot.

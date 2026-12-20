@@ -75,6 +75,8 @@ html[data-owner] .siteNav .navMore .menu a[data-owner]{display:block}
 .siteNav .navW .menu button{font:inherit;font-size:15px;text-align:left;padding:9px 11px;border-radius:7px;border:0;background:none;color:var(--ink,#e8eaee);cursor:pointer}
 .siteNav .navW .menu button:hover{background:#232733}
 .siteNav .navW .menu small{display:block;color:var(--mute,#8a909c);font-size:13.5px}
+.siteNav .navW .menu .psNote{margin:-2px 0 4px;padding:0 11px;font-size:13.5px;color:var(--mute,#8a909c)}
+.siteNav .navW .menu .psNote a{color:var(--ink,#e8eaee)}
 .siteNav .navW .mAccts{display:flex;flex-direction:column;gap:2px;padding-bottom:6px;margin-bottom:4px;border-bottom:1px solid var(--line,#262a33)}
 .siteNav .navW .mAccts[hidden]{display:none}
 .siteNav .navW .mAccts .h{font-size:13.5px;color:var(--mute,#8a909c);padding:4px 11px 2px}
@@ -154,6 +156,7 @@ html[lang=es] .siteNav .links a{padding:6px 6px}
     + '<button type="button" data-k="wConnect" data-go="kondor" role="menuitem">Kondor<small>Browser extension</small></button>'
     + '<button type="button" data-k="wConnectKV" data-go="vault" role="menuitem">KOIN Vault<small>Phone wallet with passkey approval</small></button>'
     + '<button type="button" data-k="wConnectPS" data-go="pocket" role="menuitem">Use Pocket Signer<small>Free web signer in its own tab, for phones</small></button>'
+    + '<p class="psNote">Pocket Signer is a separate free tool. <a href="https://pocket-signer.pages.dev/legal.html" target="_blank" rel="noopener noreferrer">Its terms and privacy</a>.</p>'
     + '<button type="button" data-k="mm" data-go="mm" role="menuitem">MetaMask<small>Ethereum swaps through Uniswap</small></button>'
     + '<button type="button" data-k="wAdd" role="menuitem" hidden>Add another account<small>Another account from the same wallet</small></button>'
     + '<button type="button" data-k="wDisconnect" role="menuitem" hidden>Disconnect Koinos wallet</button>'
@@ -249,7 +252,7 @@ html[lang=es] .siteNav .links a{padding:6px 6px}
       m.querySelector('[data-k=wAdd]').hidden = !KA;
       m.querySelector('[data-k=wConnect]').hidden = !!KA;
       m.querySelector('[data-k=wConnectKV]').hidden = !!KA;
-      m.querySelector('[data-k=wConnectPS]').hidden = !!KA;
+      m.querySelector('[data-k=wConnectPS]').hidden = !!KA; m.querySelector('.psNote').hidden = !!KA;
       m.querySelector('[data-k=wDisconnect]').hidden = !KA;
       m.querySelector('[data-k=mm]').hidden = !!EA;
       m.querySelector('[data-k=mmOff]').hidden = !EA || !(homeHere || here_('mm-off'));

@@ -139,3 +139,15 @@ test('ab050 v5: a pause, or the mana kept for VHP, stops the held claim and noth
   assert.strictEqual(res, 'paused', 'mana kept for VHP: no held claim is signed');
   assert.ok(!sentBefore.some(ops => ops.some(o => o.hold)));
 });
+
+// AB-132 (audit 2026-12-18): when the frozen pool is the ONLY pool owing fees, the refused claim still goes through
+// the split, so the other token is claimed with hold_token and the pool is parked (it used to be re-thrown every hour).
+test('AB-132: a single refused pool is held back and parked like a split of one', async () => {
+  const { bot, chain, alerts } = setup(5);
+  chain.ownFees = async () => [{ tokenA: FRZ, tokenB: ADDR.KOIN, feesA: 50n * E8, feesB: 7n * E8 }];
+  const r = await bot.feeCheck(() => 10);
+  assert.ok(r && r.pools === 1, 'the KOIN side was claimed');
+  assert.deepStrictEqual(chain.sent.flat().find(o => o.hold), { claim: [FRZ, ADDR.KOIN, BOT], hold: FRZ });
+  assert.ok(bot.feeParked[FRZ + '/' + ADDR.KOIN] > Date.now(), 'the pool is parked for a day');
+  assert.ok(alerts.some(a => /one token held back/.test(a.title)));
+});

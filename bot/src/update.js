@@ -29,6 +29,10 @@ const API = `https://api.github.com/repos/${REPO}`;
 const OUTSIDE = ['js/abi.js', 'js/loopcore.js', 'contracts/pool/build/pool-abi.json'];
 // never copied from the download, never overwritten, never deleted
 const KEEP = /(^|[\\/])(bot\.key|config\.json|[^\\/]*\.key|STOP|bot\.lock)$|(^|[\\/])(data|backups|node_modules)([\\/]|$)/i;
+// AB-135: one rule for every path the updater installs, removes, saves or puts back. Windows can read a name with
+// "~" (an 8.3 short name such as CONFIG~1.JSO), a trailing dot or space, or a ":" stream as ANOTHER file (config.json,
+// a key): such names are never touched, and a release that carries one is refused.
+const safeRel = r => typeof r === 'string' && r.length > 0 && !r.includes('..') && !path.isAbsolute(r) && !r.includes('\\') && !/[:~]|[.\s]$|[.\s]\//.test(r);
 
 const isCommit = s => /^[0-9a-f]{40}$/.test(String(s || ''));
 const isSha256 = s => /^[0-9a-fA-F]{64}$/.test(String(s || ''));
@@ -122,7 +126,7 @@ const CODE = /\.(js|cjs|mjs|json|wasm)$/i;
 function staleFiles(installRoot, files, prevFiles = []) {
   const now = new Set(files.map(([r]) => r.toLowerCase())), out = new Set(); // Windows names ignore case
   // names a Windows path could read differently (trailing dot or space, a colon) are never removed
-  const ok = r => typeof r === 'string' && !/[.\s]$|:|\/[^/]*[.\s]\//.test(r) && !r.includes('..') && !path.isAbsolute(r) && !r.includes('\\') && (r.startsWith('bot/') || OUTSIDE.includes(r)) && !KEEP.test(r) && !now.has(r.toLowerCase());
+  const ok = r => safeRel(r) && (r.startsWith('bot/') || OUTSIDE.includes(r)) && !KEEP.test(r) && !now.has(r.toLowerCase());
   const walk = rel => {
     let list; try { list = fs.readdirSync(path.join(installRoot, ...rel.split('/')), { withFileTypes: true }); } catch (e) { return; }
     // in src only code files are removed, so a key file kept there under another name (keyFile setting) stays
@@ -140,6 +144,7 @@ function plan(srcRoot, installRoot) {
     for (const e of fs.readdirSync(path.join(srcRoot, rel), { withFileTypes: true })) {
       const r = path.posix.join(rel, e.name);
       if (KEEP.test(r)) continue;
+      if (!safeRel(r)) throw new Error(`the download has a file name Windows could read as another file (${r}); nothing was installed`);
       if (e.isDirectory()) walk(r); else if (e.isFile()) out.push([r, path.join(installRoot, ...r.split('/'))]);
     }
   };
@@ -164,7 +169,7 @@ function snapshot(installRoot, botDir, rels, installedJson) {
   fs.rmSync(dir, { recursive: true, force: true });
   const saved = [], absent = [];
   for (const r of [...new Set(rels)]) {
-    if (KEEP.test(r)) continue;
+    if (KEEP.test(r) || !safeRel(r)) continue;
     const src = path.join(installRoot, ...r.split('/'));
     if (fs.existsSync(src) && fs.statSync(src).isFile()) {
       const dst = path.join(dir, 'files', ...r.split('/'));
@@ -181,7 +186,7 @@ function restoreSnapshot(installRoot, botDir) {
   const m = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
   // the same Windows rules as staleFiles (no trailing dot or space anywhere, no ":" streams), and no "~" (8.3 short
   // names such as CONFIG~1.JSO): a planted manifest can never reach a key, config.json or data
-  const ok = r => typeof r === 'string' && !r.includes('..') && !path.isAbsolute(r) && !r.includes('\\') && !/[.\s]$|:|~|\/[^/]*[.\s]\//.test(r) && (r.startsWith('bot/') || OUTSIDE.includes(r)) && !KEEP.test(r);
+  const ok = r => safeRel(r) && (r.startsWith('bot/') || OUTSIDE.includes(r)) && !KEEP.test(r);
   const missing = [];
   for (const r of m.saved || []) {
     if (!ok(r)) continue;
@@ -196,6 +201,17 @@ function restoreSnapshot(installRoot, botDir) {
   return m;
 }
 
+// AB-136: the updater (and --rollback) HOLDS data\bot.lock for the whole update, so a bot that start-bot.bat restarts
+// can't run in the middle of a file copy or npm ci (the bot refuses to start while a live process holds the lock)
+function holdLock(botDir) {
+  const dir = path.join(botDir, 'data');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, 'bot.lock');
+  fs.writeFileSync(file, JSON.stringify({ pid: process.pid, at: new Date().toISOString(), by: 'update-bot' }));
+  const release = () => { try { const cur = JSON.parse(fs.readFileSync(file, 'utf8')); if (cur.pid === process.pid) fs.unlinkSync(file); } catch (e) {} };
+  process.on('exit', release);
+  return release;
+}
 function botRunning(botDir) {
   try {
     const l = JSON.parse(fs.readFileSync(path.join(botDir, 'data', 'bot.lock'), 'utf8'));
@@ -215,6 +231,7 @@ async function main(argv) {
   const installRoot = path.join(botDir, '..');
   const pid = botRunning(botDir);
   if (pid) { console.log(`The bot is running (PID ${pid}). Stop it first (stop-bot.bat, then close its window). Nothing was changed.`); process.exitCode = 1; return; }
+  holdLock(botDir);
 
   console.log(`Downloading commit ${commit} ...`);
   const zip = await download(`https://codeload.github.com/${REPO}/zip/${commit}`);
@@ -278,6 +295,7 @@ async function rollback() {
   const pid = botRunning(botDir);
   if (pid) { console.log(`The bot is running (PID ${pid}). Stop it first (stop-bot.bat, then close its window). Nothing was changed.`); process.exitCode = 1; return; }
   if (!fs.existsSync(path.join(botDir, 'data', 'previous-install', 'manifest.json'))) { console.log('There is no saved previous version (data\\previous-install). Nothing was changed.'); process.exitCode = 1; return; }
+  holdLock(botDir);
   const m = restoreSnapshot(installRoot, botDir);
   const [cmd, args] = npmCiCommand();
   try { execFileSync(cmd, args, { cwd: botDir, stdio: 'inherit' }); }
@@ -286,4 +304,4 @@ async function rollback() {
 }
 
 if (require.main === module) main(process.argv.slice(2)).catch(e => { console.log('Update failed: ' + e.message); process.exitCode = 1; });
-module.exports = { snapshot, restoreSnapshot, npmCiCommand, verify, plan, checkVersion, staleFiles, FLOOR_COMMIT, isCommit, isSha256, sha256, onMain, notOlder, compare, REPO, API, KEEP, OUTSIDE };
+module.exports = { safeRel, holdLock, botRunning, snapshot, restoreSnapshot, npmCiCommand, verify, plan, checkVersion, staleFiles, FLOOR_COMMIT, isCommit, isSha256, sha256, onMain, notOlder, compare, REPO, API, KEEP, OUTSIDE };
