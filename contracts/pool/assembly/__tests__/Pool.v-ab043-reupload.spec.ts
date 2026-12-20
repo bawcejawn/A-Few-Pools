@@ -5,6 +5,7 @@
 // (from the audit of b8b3564, where it failed; kept as a regression test since the AB-043 fix)
 import { Pool } from "../Pool";
 import { pool } from "../proto/pool";
+import { upArgs, withUpload } from "./upgrade-helpers";
 import { Base58, MockVM, authority, chain, protocol } from "@koinos/sdk-as";
 
 const CONTRACT_ID = Base58.decode("1KfQ4ACh1xX2b6nRgW6rKabDakC8S1MohD");
@@ -27,7 +28,7 @@ function ownerPaidUpload(): void {
   const tx = new protocol.transaction(bytes(TXID));
   const h = new protocol.transaction_header(); h.payer = OWNER; tx.header = h;
   tx.signatures.push(bytes(SIG_CONTRACT));
-  MockVM.setTransaction(tx);
+  MockVM.setTransaction(withUpload(tx));
 }
 const upload = (): authority.authorize_arguments => new authority.authorize_arguments(authority.authorization_type.contract_upload, null);
 
@@ -44,7 +45,7 @@ describe("AB-043 verify: one announcement, many uploads", () => {
     auth(CONTRACT_ID);
     p.initialize(new pool.initialize_arguments(OWNER));
     auth(OWNER);
-    p.announce_upgrade();
+    p.announce_upgrade(upArgs());
     ownerPaidUpload();
     expect(p.authorize(upload()).value).toBe(true, "fixture: the legitimate upload is approved");
     MockVM.commitTransaction();
@@ -61,7 +62,7 @@ describe("AB-043 verify: one announcement, many uploads", () => {
     auth(OWNER);
     p.enable_upgrade_delay();
     auth(OWNER);
-    p.announce_upgrade();
+    p.announce_upgrade(upArgs());
     at(T0 + 49 * HOUR);
     ownerPaidUpload();
     expect(p.authorize(upload()).value).toBe(true, "fixture: first upload inside the delayed window");

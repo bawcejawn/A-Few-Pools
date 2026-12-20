@@ -1540,12 +1540,17 @@ export namespace pool {
     }
   }
 
-  @unmanaged
   export class upgrade_state {
     static encode(message: upgrade_state, writer: Writer): void {
       if (message.announced_at != 0) {
         writer.uint32(8);
         writer.uint64(message.announced_at);
+      }
+
+      const unique_name_code_sha256 = message.code_sha256;
+      if (unique_name_code_sha256 !== null) {
+        writer.uint32(18);
+        writer.bytes(unique_name_code_sha256);
       }
     }
 
@@ -1560,6 +1565,10 @@ export namespace pool {
             message.announced_at = reader.uint64();
             break;
 
+          case 2:
+            message.code_sha256 = reader.bytes();
+            break;
+
           default:
             reader.skipType(tag & 7);
             break;
@@ -1570,13 +1579,89 @@ export namespace pool {
     }
 
     announced_at: u64;
+    code_sha256: Uint8Array | null;
 
-    constructor(announced_at: u64 = 0) {
+    constructor(announced_at: u64 = 0, code_sha256: Uint8Array | null = null) {
       this.announced_at = announced_at;
+      this.code_sha256 = code_sha256;
     }
   }
 
-  @unmanaged
+  export class announce_upgrade_arguments {
+    static encode(message: announce_upgrade_arguments, writer: Writer): void {
+      const unique_name_code_sha256 = message.code_sha256;
+      if (unique_name_code_sha256 !== null) {
+        writer.uint32(10);
+        writer.bytes(unique_name_code_sha256);
+      }
+
+      if (message.authorizes_call_contract != false) {
+        writer.uint32(16);
+        writer.bool(message.authorizes_call_contract);
+      }
+
+      if (message.authorizes_transaction_application != false) {
+        writer.uint32(24);
+        writer.bool(message.authorizes_transaction_application);
+      }
+
+      if (message.authorizes_upload_contract != false) {
+        writer.uint32(32);
+        writer.bool(message.authorizes_upload_contract);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): announce_upgrade_arguments {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new announce_upgrade_arguments();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.code_sha256 = reader.bytes();
+            break;
+
+          case 2:
+            message.authorizes_call_contract = reader.bool();
+            break;
+
+          case 3:
+            message.authorizes_transaction_application = reader.bool();
+            break;
+
+          case 4:
+            message.authorizes_upload_contract = reader.bool();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    code_sha256: Uint8Array | null;
+    authorizes_call_contract: bool;
+    authorizes_transaction_application: bool;
+    authorizes_upload_contract: bool;
+
+    constructor(
+      code_sha256: Uint8Array | null = null,
+      authorizes_call_contract: bool = false,
+      authorizes_transaction_application: bool = false,
+      authorizes_upload_contract: bool = false
+    ) {
+      this.code_sha256 = code_sha256;
+      this.authorizes_call_contract = authorizes_call_contract;
+      this.authorizes_transaction_application =
+        authorizes_transaction_application;
+      this.authorizes_upload_contract = authorizes_upload_contract;
+    }
+  }
+
   export class upgrade_event {
     static encode(message: upgrade_event, writer: Writer): void {
       if (message.announced_at != 0) {
@@ -1597,6 +1682,12 @@ export namespace pool {
       if (message.cancelled != false) {
         writer.uint32(32);
         writer.bool(message.cancelled);
+      }
+
+      const unique_name_code_sha256 = message.code_sha256;
+      if (unique_name_code_sha256 !== null) {
+        writer.uint32(42);
+        writer.bytes(unique_name_code_sha256);
       }
     }
 
@@ -1623,6 +1714,10 @@ export namespace pool {
             message.cancelled = reader.bool();
             break;
 
+          case 5:
+            message.code_sha256 = reader.bytes();
+            break;
+
           default:
             reader.skipType(tag & 7);
             break;
@@ -1636,17 +1731,182 @@ export namespace pool {
     allowed_from: u64;
     allowed_until: u64;
     cancelled: bool;
+    code_sha256: Uint8Array | null;
 
     constructor(
       announced_at: u64 = 0,
       allowed_from: u64 = 0,
       allowed_until: u64 = 0,
-      cancelled: bool = false
+      cancelled: bool = false,
+      code_sha256: Uint8Array | null = null
     ) {
       this.announced_at = announced_at;
       this.allowed_from = allowed_from;
       this.allowed_until = allowed_until;
       this.cancelled = cancelled;
+      this.code_sha256 = code_sha256;
+    }
+  }
+
+  export class share_lock_state {
+    static encode(message: share_lock_state, writer: Writer): void {
+      const unique_name_value = message.value;
+      if (unique_name_value !== null) {
+        writer.uint32(10);
+        writer.bytes(unique_name_value);
+      }
+
+      if (message.allowed_from != 0) {
+        writer.uint32(16);
+        writer.uint64(message.allowed_from);
+      }
+
+      if (message.allowed_until != 0) {
+        writer.uint32(24);
+        writer.uint64(message.allowed_until);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): share_lock_state {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new share_lock_state();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.value = reader.bytes();
+            break;
+
+          case 2:
+            message.allowed_from = reader.uint64();
+            break;
+
+          case 3:
+            message.allowed_until = reader.uint64();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    value: Uint8Array | null;
+    allowed_from: u64;
+    allowed_until: u64;
+
+    constructor(
+      value: Uint8Array | null = null,
+      allowed_from: u64 = 0,
+      allowed_until: u64 = 0
+    ) {
+      this.value = value;
+      this.allowed_from = allowed_from;
+      this.allowed_until = allowed_until;
+    }
+  }
+
+  export class share_lock_lock_arguments {
+    static encode(message: share_lock_lock_arguments, writer: Writer): void {
+      const unique_name_from = message.from;
+      if (unique_name_from !== null) {
+        writer.uint32(10);
+        writer.bytes(unique_name_from);
+      }
+
+      const unique_name_token_a = message.token_a;
+      if (unique_name_token_a !== null) {
+        writer.uint32(18);
+        writer.bytes(unique_name_token_a);
+      }
+
+      const unique_name_token_b = message.token_b;
+      if (unique_name_token_b !== null) {
+        writer.uint32(26);
+        writer.bytes(unique_name_token_b);
+      }
+
+      if (message.shares != 0) {
+        writer.uint32(32);
+        writer.uint64(message.shares);
+      }
+
+      if (message.unlock_ms != 0) {
+        writer.uint32(40);
+        writer.uint64(message.unlock_ms);
+      }
+
+      if (message.confirm_lifetime != false) {
+        writer.uint32(48);
+        writer.bool(message.confirm_lifetime);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): share_lock_lock_arguments {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new share_lock_lock_arguments();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.from = reader.bytes();
+            break;
+
+          case 2:
+            message.token_a = reader.bytes();
+            break;
+
+          case 3:
+            message.token_b = reader.bytes();
+            break;
+
+          case 4:
+            message.shares = reader.uint64();
+            break;
+
+          case 5:
+            message.unlock_ms = reader.uint64();
+            break;
+
+          case 6:
+            message.confirm_lifetime = reader.bool();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    from: Uint8Array | null;
+    token_a: Uint8Array | null;
+    token_b: Uint8Array | null;
+    shares: u64;
+    unlock_ms: u64;
+    confirm_lifetime: bool;
+
+    constructor(
+      from: Uint8Array | null = null,
+      token_a: Uint8Array | null = null,
+      token_b: Uint8Array | null = null,
+      shares: u64 = 0,
+      unlock_ms: u64 = 0,
+      confirm_lifetime: bool = false
+    ) {
+      this.from = from;
+      this.token_a = token_a;
+      this.token_b = token_b;
+      this.shares = shares;
+      this.unlock_ms = unlock_ms;
+      this.confirm_lifetime = confirm_lifetime;
     }
   }
 

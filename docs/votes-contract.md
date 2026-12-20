@@ -1,6 +1,6 @@
 # Roadmap votes contract (contracts/votes)
 
-A small Koinos contract for the thumbs on the Roadmap page (`roadmap.html`, the home page's `?view=roadmap`). Carl asked for it on 2026-12-04 as a simple signal of whether people want the coming items, or whether to pivot. It is **not uploaded yet**. Nothing on the site uses it until its address is added to `js/pools-config.js` as `votes` (a separate PR after the upload).
+A small Koinos contract for the thumbs on the Roadmap page (`roadmap.html`, the home page's `?view=roadmap`). Carl asked for it on 2026-12-04 as a simple signal of whether people want the coming items, or whether to pivot. It is **live on mainnet** at the address in `js/pools-config.js` (`votes`), set up and confirmed 2026-12-06 with code `129ef5a9…9c2f`. The fixed code in this folder (RUN 5 audit: AB-104 nested vote, AB-113 saturating totals, AB-116 24-hour upgrade wait, AB-123 announced code) replaces it **in place** with `deploy.js upgrade` (see "Upgrade" below), so every vote, opened item, rule lock and the owner role stay.
 
 ## What it does
 
@@ -25,7 +25,7 @@ Carl (2026-12-04): one wallet one vote now, and room to weight votes by a token 
 
 - **The contract never holds or moves tokens.** Token-weighted items only read a balance.
 - **Owner** (set once by `initialize`, inside the deploy transaction signed by the contract key). Every owner action must be the owner wallet's own direct call: a contract running inside a transaction the owner signs is refused (AB-041). The owner may open items and set their rules (before an item's first vote), announce or cancel an upgrade, and hand the role on (`propose_owner`, then `accept_owner` signed by the new wallet, which also cancels any announced upgrade). The owner cannot change or remove anyone's vote.
-- **New code needs two keys**, like the Baskets contract: the owner's `announce_upgrade`, and then, within 24 hours, an upload **paid by the owner wallet** and signed by the contract key. One announcement allows **one** upload: the upload closes the window itself (AB-043). This is how other voting styles can be added later without a new address. Votes and totals stay through an upgrade. Keep the contract key offline (USB).
+- **New code needs two keys**, like the Baskets contract: the owner's `announce_upgrade`, and then an upload **paid by the owner wallet** and signed by the contract key. The live code (`129ef5a9…`) allows that upload at once, within 24 hours. The fixed code (RUN 5) makes the announcement name the new code's sha256 and the three authorize flags (AB-123) and opens the upload only 24 hours to 8 days after the announcement (AB-116, always on); the upload must carry exactly that code, once, with all three flags on. One announcement allows **one** upload: the upload closes the window itself (AB-043). This is how other voting styles can be added later without a new address. Votes and totals stay through an upgrade. Keep the contract key offline (USB).
 - **Nobody can act as the contract:** it is uploaded with all three permission flags on, and `authorize()` refuses contract calls and transaction use, and allows an upload only as above.
 - The Owner page only sends the exact committed build (`VOTES_WASM_SHA256` in `js/pools.js`, checked by a test against `build/release/votes.wasm`) with the page's own ABI, and `initialize` with the connected owner wallet.
 - **Never send KOIN or tokens to the contract address:** nothing in the code can send them back.
@@ -39,6 +39,14 @@ The same way as the Baskets contract, through `contracts/votes/deploy.js` and th
 4. `node deploy.js confirm <file> https://api.koinos.io` checks the code, the three flags, the owner and that the totals can be read.
 5. Add `votes: '<address>'` to `js/pools-config.js` in a separate PR. That turns the Owner page's "Open this item for votes" on.
 6. On the Owner page, open each Roadmap item that should take votes (its id from `index.html`). Thumbs show only on open items.
+
+## Upgrade of the live contract (RUN 5, AB-124; Carl, on upgrade day; Claude gives the click-by-click steps then)
+
+1. Owner page, "Roadmap votes contract" card: press **Announce Roadmap votes upgrade** (it names this site's build; the live code opens the window at once for 24 hours).
+2. `node deploy.js upgrade <votes address> https://api.koinos.io --yes` prepares ONE transaction (`votes-upgrade-tx.json`): this build uploaded over the live contract with all three flags on, paid by the owner wallet, signed by the contract key. It refuses unless the live code is exactly `129ef5a9…` (the code it was rehearsed from) and the window is open. Nothing is sent.
+3. Owner page: **Send prepared Roadmap votes upgrade**, choose the file, compare the fingerprint, sign in Kondor (or `node deploy.js send <signed file> https://api.koinos.io` when Kondor re-made the transaction).
+4. `node deploy.js confirm <file> https://api.koinos.io`: the new code runs with all three flags, the owner is unchanged and the window is closed.
+`integration/votes.js` rehearses this on a local chain (the live code from `integration/fixtures/votes-live.wasm`, upgraded in place; owner, opened items, votes and rule locks kept). The mock VM can't run a token's code during its `balance_of` call, so the re-read after that call in `recount` (mutation M0006) is a guard that only a chain test with such a token could exercise; it changes tallies only.
 
 ## Tests
 

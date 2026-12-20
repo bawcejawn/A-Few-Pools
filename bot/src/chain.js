@@ -96,6 +96,12 @@ function resilient(provider, tries = 4) {
   return provider;
 }
 
+// a contract's get_upgrade answer as the watch reads it. Baskets v3 / Votes (RUN 5 AB-116) answer allowed_from
+// (24 hours after the announcement); Baskets v2 and older Votes have none: their upload is allowed at once.
+function upgradeView(kind, u0) {
+  return kind !== 'pool' && u0 ? { ...u0, allowed_from: u0.allowed_from || u0.announced_at } : u0;
+}
+
 function makeChain(rpcUrls, verifyUrls = []) {
   const provider = resilient(new Provider(rpcUrls));
   const verifiers = verifyUrls.map(u => resilient(new Provider([u]), 2));
@@ -391,7 +397,7 @@ function makeChain(rpcUrls, verifyUrls = []) {
     },
     // ---- pool upgrade watch (read-only) ----
     // the announced upgrade (get_upgrade) plus the contract's code hash and permission flags
-    // kind 'baskets': the Baskets contract (its get_upgrade has no allowed_from: an upload is allowed at once)
+    // kind 'baskets': the Baskets contract (v2's get_upgrade has no allowed_from: an upload is allowed at once; v3 has one)
     // kind 'votes': the Roadmap votes contract (same get_upgrade shape as Baskets); kind 'sharelock': the liquidity
     // lock, which has no owner and no upgrade window at all (only its code hash and flags are watched)
     async upgradeState(contract, publicUrls = ['https://api.koinos.io', 'https://api.koinosblocks.com'], kind = 'pool') {
@@ -400,7 +406,7 @@ function makeChain(rpcUrls, verifyUrls = []) {
       if (kind !== 'sharelock' && kind !== 'escrow') {
         const c = kind === 'baskets' || kind === 'votes' ? new Contract({ id: contract, abi: kind === 'votes' ? VOTES_ABI : BASKETS_ABI, provider }) : poolC(contract);
         const { result: u0 } = await c.functions.get_upgrade();
-        u = kind !== 'pool' && u0 ? { ...u0, allowed_from: u0.announced_at } : u0;
+        u = upgradeView(kind, u0);
       }
       let meta = null;
       const pub = this._pub || (this._pub = resilient(new Provider(publicUrls), 2));
@@ -415,6 +421,7 @@ function makeChain(rpcUrls, verifyUrls = []) {
       return {
         announcedAt: String((u && u.announced_at) || '0'), allowedFrom: String((u && u.allowed_from) || '0'), allowedUntil: String((u && u.allowed_until) || '0'),
         hash: meta ? hex(meta.hash) : '',
+        named: hex(u && u.code_sha256), // RUN 5 AB-123: the code an announcement names (pool v5, Baskets v3, Votes)
         flags: meta ? ['authorizes_call_contract', 'authorizes_transaction_application', 'authorizes_upload_contract'].map(k => `${k.replace('authorizes_', '')}=${!!meta[k]}`).join(' ') : '',
       };
     },
@@ -443,8 +450,8 @@ function makeChain(rpcUrls, verifyUrls = []) {
             if (o.upload_contract && o.upload_contract.contract_id === contract && !t.receipt.reverted) events.push({ name: 'upload_contract', tx: t.transaction.id, seq: Number(v.seq_num || 0), args: {} });
           }
           for (const e of (t.receipt.events || [])) {
-            if (e.source !== contract || !/^(pool\.(upgrade_event|upgrade_delay_event|owner_event|share_lock_event|guardian_event|limits_event|paused_event|token_paused_event|fee_settings_event|pool_fees_event)|(baskets|votes)\.(upgrade_event|settings_event)|escrow\.(upgrade_event|owner_event|guardian_event|settings_event|pause_event))$/.test(e.name)) continue;
-            let args = {}; if (!e.name.startsWith('escrow.')) try { args = (await (e.name.startsWith('baskets.') ? bc : e.name.startsWith('votes.') ? vc : pc).decodeEvent(e)).args || {}; } catch (err) {}
+            if (e.source !== contract || !/^(pool\.(upgrade_event|upgrade_delay_event|owner_event|share_lock_event|share_lock_announce_event|guardian_event|limits_event|paused_event|token_paused_event|fee_settings_event|pool_fees_event)|(baskets|votes)\.(upgrade_event|settings_event)|escrow\.(upgrade_event|owner_event|guardian_event|settings_event|pause_event))$/.test(e.name)) continue;
+            let args = {}; if (!e.name.startsWith('escrow.')) try { args = (await (e.name.startsWith('baskets.') ? bc : e.name.startsWith('votes.') ? vc : pc).decodeEvent(e)).args || {}; } catch (err) { args = { decodeFailed: true }; }
             events.push({ name: e.name, tx: t.transaction && t.transaction.id, seq: Number(v.seq_num || 0), args });
           }
         }
@@ -614,4 +621,4 @@ function loadSigner(wif) {
   return Signer.fromWif(wif.trim());
 }
 
-module.exports = { TRANSPORT, DEADLINE, encodeTransfer, GUARD_ABI, timed, resilient, makeChain, loadSigner, ADDR, LoopCore: globalThis.LoopCore, isOwn, ownParts, contractAddr, decodeOracle };
+module.exports = { upgradeView, TRANSPORT, DEADLINE, encodeTransfer, GUARD_ABI, timed, resilient, makeChain, loadSigner, ADDR, LoopCore: globalThis.LoopCore, isOwn, ownParts, contractAddr, decodeOracle };

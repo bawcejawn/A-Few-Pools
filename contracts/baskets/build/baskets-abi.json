@@ -46,9 +46,9 @@
       "read-only": false
     },
     "announce_upgrade": {
-      "argument": "",
+      "argument": "baskets.announce_upgrade_arguments",
       "return": "baskets.empty_object",
-      "description": "Owner: open a 24-hour window in which the contract key may upload new code.",
+      "description": "Owner: announce new code (public, on-chain). The contract key may upload exactly that code, with all three authorize flags on, between 24 hours and 8 days after this. One upload closes the window.",
       "entry_point": 2070732242,
       "read_only": false,
       "entry-point": "0x7b6cddd2",
@@ -75,7 +75,7 @@
     "authorize": {
       "argument": "authority.authorize_arguments",
       "return": "authority.authorize_result",
-      "description": "Tokens leave this contract only through its own code (refunds and approvals). An upload needs an owner announcement less than 24 hours old, the contract key's signature AND the owner wallet as the payer; the announcement is used up by that upload (one announcement, one upload).",
+      "description": "Tokens leave this contract only through its own code (refunds and approvals). An upload needs an owner announcement made 24 hours to 8 days earlier, the contract key's signature AND the owner wallet as the payer, and must carry exactly the announced code with all three authorize flags on; the announcement is used up by that upload (one announcement, one upload).",
       "entry_point": 1244511632,
       "read_only": false,
       "entry-point": "0x4a2dbd90",
@@ -172,7 +172,7 @@
       "read-only": true
     }
   },
-  "types": "CtMRCg1iYXNrZXRzLnByb3RvEgdiYXNrZXRzGhRrb2lub3Mvb3B0aW9ucy5wcm90byIOCgxlbXB0eV9vYmplY3QiJQoHYWRkcmVzcxIaCgV2YWx1ZRgBIAEoDEIEgLUYBlIFdmFsdWUiIgoGdWludDY0EhgKBXZhbHVlGAEgASgEQgIwAVIFdmFsdWUiNQoFZW50cnkSGgoFdG9rZW4YASABKAxCBIC1GAZSBXRva2VuEhAKA2JwcxgCIAEoDVIDYnBzIkYKBmJhc2tldBISCgRuYW1lGAEgASgJUgRuYW1lEigKB2VudHJpZXMYAiADKAsyDi5iYXNrZXRzLmVudHJ5UgdlbnRyaWVzIuABChRpbml0aWFsaXplX2FyZ3VtZW50cxIaCgVvd25lchgBIAEoDEIEgLUYBlIFb3duZXISIQoJcGF5X3Rva2VuGAIgASgMQgSAtRgGUghwYXlUb2tlbhIbCgZmZWVfdG8YAyABKAxCBIC1GAZSBWZlZVRvEigKDnByaWNlX3Blcl93ZWVrGAQgASgEQgIwAVIMcHJpY2VQZXJXZWVrEh0KCm1heF9hY3RpdmUYBSABKA1SCW1heEFjdGl2ZRIjCgtyZXF1ZXN0X2ZlZRgGIAEoBEICMAFSCnJlcXVlc3RGZWUi/wEKCHNldHRpbmdzEhoKBW93bmVyGAEgASgMQgSAtRgGUgVvd25lchIhCglwYXlfdG9rZW4YAiABKAxCBIC1GAZSCHBheVRva2VuEhsKBmZlZV90bxgDIAEoDEIEgLUYBlIFZmVlVG8SKAoOcHJpY2VfcGVyX3dlZWsYBCABKARCAjABUgxwcmljZVBlcldlZWsSKQoNcGVuZGluZ19vd25lchgFIAEoDEIEgLUYBlIMcGVuZGluZ093bmVyEh0KCm1heF9hY3RpdmUYBiABKA1SCW1heEFjdGl2ZRIjCgtyZXF1ZXN0X2ZlZRgHIAEoBEICMAFSCnJlcXVlc3RGZWUiowEKFnNldF9zZXR0aW5nc19hcmd1bWVudHMSGwoGZmVlX3RvGAEgASgMQgSAtRgGUgVmZWVUbxIoCg5wcmljZV9wZXJfd2VlaxgCIAEoBEICMAFSDHByaWNlUGVyV2VlaxIdCgptYXhfYWN0aXZlGAMgASgNUgltYXhBY3RpdmUSIwoLcmVxdWVzdF9mZWUYBCABKARCAjABUgpyZXF1ZXN0RmVlInAKFXNhdmVfYmFza2V0X2FyZ3VtZW50cxIaCgVvd25lchgBIAEoDEIEgLUYBlIFb3duZXISEgoEc2xvdBgCIAEoDVIEc2xvdBInCgZiYXNrZXQYAyABKAsyDy5iYXNrZXRzLmJhc2tldFIGYmFza2V0IkAKDnNsb3RfYXJndW1lbnRzEhoKBW93bmVyGAEgASgMQgSAtRgGUgVvd25lchISCgRzbG90GAIgASgNUgRzbG90IksKDHNhdmVkX2Jhc2tldBISCgRzbG90GAEgASgNUgRzbG90EicKBmJhc2tldBgCIAEoCzIPLmJhc2tldHMuYmFza2V0UgZiYXNrZXQiQAoNc2F2ZWRfYmFza2V0cxIvCgdiYXNrZXRzGAEgAygLMhUuYmFza2V0cy5zYXZlZF9iYXNrZXRSB2Jhc2tldHMioQIKD3Nwb25zb3JfcmVxdWVzdBISCgJpZBgBIAEoBEICMAFSAmlkEh4KB3Nwb25zb3IYAiABKAxCBIC1GAZSB3Nwb25zb3ISJwoGYmFza2V0GAMgASgLMg8uYmFza2V0cy5iYXNrZXRSBmJhc2tldBIUCgV3ZWVrcxgEIAEoDVIFd2Vla3MSFgoEcGFpZBgFIAEoBEICMAFSBHBhaWQSFgoGc3RhdHVzGAYgASgNUgZzdGF0dXMSJQoMcmVxdWVzdGVkX2F0GAcgASgEQgIwAVILcmVxdWVzdGVkQXQSGAoFc3RhcnQYCCABKARCAjABUgVzdGFydBIUCgNlbmQYCSABKARCAjABUgNlbmQSFAoDZmVlGAogASgEQgIwAVIDZmVlIpcBChlyZXF1ZXN0X3Nwb25zb3JfYXJndW1lbnRzEh4KB3Nwb25zb3IYASABKAxCBIC1GAZSB3Nwb25zb3ISJwoGYmFza2V0GAIgASgLMg8uYmFza2V0cy5iYXNrZXRSBmJhc2tldBIUCgV3ZWVrcxgDIAEoDVIFd2Vla3MSGwoHbWF4X3BheRgEIAEoBEICMAFSBm1heFBheSIiCgxpZF9hcmd1bWVudHMSEgoCaWQYASABKARCAjABUgJpZCIfCgdpZF9saXN0EhQKA2lkcxgBIAMoBEICMAFSA2lkcyJeCgx1cGdyYWRlX2luZm8SJQoMYW5ub3VuY2VkX2F0GAEgASgEQgIwAVILYW5ub3VuY2VkQXQSJwoNYWxsb3dlZF91bnRpbBgCIAEoBEICMAFSDGFsbG93ZWRVbnRpbCI+Cg5wYWdlX2FyZ3VtZW50cxIWCgZvZmZzZXQYASABKA1SBm9mZnNldBIUCgVsaW1pdBgCIAEoDVIFbGltaXQiXgoQc3BvbnNvcl9yZXF1ZXN0cxI0CghyZXF1ZXN0cxgBIAMoCzIYLmJhc2tldHMuc3BvbnNvcl9yZXF1ZXN0UghyZXF1ZXN0cxIUCgV0b3RhbBgCIAEoDVIFdG90YWwiiQEKDXNwb25zb3JfZXZlbnQSEgoCaWQYASABKARCAjABUgJpZBIeCgdzcG9uc29yGAIgASgMQgSAtRgGUgdzcG9uc29yEhYKBnN0YXR1cxgDIAEoDVIGc3RhdHVzEhYKBHBhaWQYBCABKARCAjABUgRwYWlkEhQKA2ZlZRgFIAEoBEICMAFSA2ZlZSJkChh0b2tlbl90cmFuc2Zlcl9hcmd1bWVudHMSGAoEZnJvbRgBIAEoDEIEgLUYBlIEZnJvbRIUCgJ0bxgCIAEoDEIEgLUYBlICdG8SGAoFdmFsdWUYAyABKARCAjABUgV2YWx1ZWIGcHJvdG8zCo8EChxrb2lub3MvY2hhaW4vYXV0aG9yaXR5LnByb3RvEgxrb2lub3MuY2hhaW4aFGtvaW5vcy9vcHRpb25zLnByb3RvIn8KCWNhbGxfZGF0YRIlCgtjb250cmFjdF9pZBgBIAEoDEIEgLUYBlIKY29udHJhY3RJZBIfCgtlbnRyeV9wb2ludBgCIAEoDVIKZW50cnlQb2ludBIWCgZjYWxsZXIYAyABKAxSBmNhbGxlchISCgRkYXRhGAQgASgMUgRkYXRhIoYBChNhdXRob3JpemVfYXJndW1lbnRzEjQKBHR5cGUYASABKA4yIC5rb2lub3MuY2hhaW4uYXV0aG9yaXphdGlvbl90eXBlUgR0eXBlEjAKBGNhbGwYAiABKAsyFy5rb2lub3MuY2hhaW4uY2FsbF9kYXRhSABSBGNhbGyIAQFCBwoFX2NhbGwiKAoQYXV0aG9yaXplX3Jlc3VsdBIUCgV2YWx1ZRgBIAEoCFIFdmFsdWUqWQoSYXV0aG9yaXphdGlvbl90eXBlEhEKDWNvbnRyYWN0X2NhbGwQABIbChd0cmFuc2FjdGlvbl9hcHBsaWNhdGlvbhABEhMKD2NvbnRyYWN0X3VwbG9hZBACQjRaMmdpdGh1Yi5jb20va29pbm9zL2tvaW5vcy1wcm90by1nb2xhbmcva29pbm9zL2NoYWluYgZwcm90bzM=",
+  "types": "Cp0VCg1iYXNrZXRzLnByb3RvEgdiYXNrZXRzGhRrb2lub3Mvb3B0aW9ucy5wcm90byIOCgxlbXB0eV9vYmplY3QiJQoHYWRkcmVzcxIaCgV2YWx1ZRgBIAEoDEIEgLUYBlIFdmFsdWUiIgoGdWludDY0EhgKBXZhbHVlGAEgASgEQgIwAVIFdmFsdWUiNQoFZW50cnkSGgoFdG9rZW4YASABKAxCBIC1GAZSBXRva2VuEhAKA2JwcxgCIAEoDVIDYnBzIkYKBmJhc2tldBISCgRuYW1lGAEgASgJUgRuYW1lEigKB2VudHJpZXMYAiADKAsyDi5iYXNrZXRzLmVudHJ5UgdlbnRyaWVzIuABChRpbml0aWFsaXplX2FyZ3VtZW50cxIaCgVvd25lchgBIAEoDEIEgLUYBlIFb3duZXISIQoJcGF5X3Rva2VuGAIgASgMQgSAtRgGUghwYXlUb2tlbhIbCgZmZWVfdG8YAyABKAxCBIC1GAZSBWZlZVRvEigKDnByaWNlX3Blcl93ZWVrGAQgASgEQgIwAVIMcHJpY2VQZXJXZWVrEh0KCm1heF9hY3RpdmUYBSABKA1SCW1heEFjdGl2ZRIjCgtyZXF1ZXN0X2ZlZRgGIAEoBEICMAFSCnJlcXVlc3RGZWUi/wEKCHNldHRpbmdzEhoKBW93bmVyGAEgASgMQgSAtRgGUgVvd25lchIhCglwYXlfdG9rZW4YAiABKAxCBIC1GAZSCHBheVRva2VuEhsKBmZlZV90bxgDIAEoDEIEgLUYBlIFZmVlVG8SKAoOcHJpY2VfcGVyX3dlZWsYBCABKARCAjABUgxwcmljZVBlcldlZWsSKQoNcGVuZGluZ19vd25lchgFIAEoDEIEgLUYBlIMcGVuZGluZ093bmVyEh0KCm1heF9hY3RpdmUYBiABKA1SCW1heEFjdGl2ZRIjCgtyZXF1ZXN0X2ZlZRgHIAEoBEICMAFSCnJlcXVlc3RGZWUiowEKFnNldF9zZXR0aW5nc19hcmd1bWVudHMSGwoGZmVlX3RvGAEgASgMQgSAtRgGUgVmZWVUbxIoCg5wcmljZV9wZXJfd2VlaxgCIAEoBEICMAFSDHByaWNlUGVyV2VlaxIdCgptYXhfYWN0aXZlGAMgASgNUgltYXhBY3RpdmUSIwoLcmVxdWVzdF9mZWUYBCABKARCAjABUgpyZXF1ZXN0RmVlInAKFXNhdmVfYmFza2V0X2FyZ3VtZW50cxIaCgVvd25lchgBIAEoDEIEgLUYBlIFb3duZXISEgoEc2xvdBgCIAEoDVIEc2xvdBInCgZiYXNrZXQYAyABKAsyDy5iYXNrZXRzLmJhc2tldFIGYmFza2V0IkAKDnNsb3RfYXJndW1lbnRzEhoKBW93bmVyGAEgASgMQgSAtRgGUgVvd25lchISCgRzbG90GAIgASgNUgRzbG90IksKDHNhdmVkX2Jhc2tldBISCgRzbG90GAEgASgNUgRzbG90EicKBmJhc2tldBgCIAEoCzIPLmJhc2tldHMuYmFza2V0UgZiYXNrZXQiQAoNc2F2ZWRfYmFza2V0cxIvCgdiYXNrZXRzGAEgAygLMhUuYmFza2V0cy5zYXZlZF9iYXNrZXRSB2Jhc2tldHMioQIKD3Nwb25zb3JfcmVxdWVzdBISCgJpZBgBIAEoBEICMAFSAmlkEh4KB3Nwb25zb3IYAiABKAxCBIC1GAZSB3Nwb25zb3ISJwoGYmFza2V0GAMgASgLMg8uYmFza2V0cy5iYXNrZXRSBmJhc2tldBIUCgV3ZWVrcxgEIAEoDVIFd2Vla3MSFgoEcGFpZBgFIAEoBEICMAFSBHBhaWQSFgoGc3RhdHVzGAYgASgNUgZzdGF0dXMSJQoMcmVxdWVzdGVkX2F0GAcgASgEQgIwAVILcmVxdWVzdGVkQXQSGAoFc3RhcnQYCCABKARCAjABUgVzdGFydBIUCgNlbmQYCSABKARCAjABUgNlbmQSFAoDZmVlGAogASgEQgIwAVIDZmVlIpcBChlyZXF1ZXN0X3Nwb25zb3JfYXJndW1lbnRzEh4KB3Nwb25zb3IYASABKAxCBIC1GAZSB3Nwb25zb3ISJwoGYmFza2V0GAIgASgLMg8uYmFza2V0cy5iYXNrZXRSBmJhc2tldBIUCgV3ZWVrcxgDIAEoDVIFd2Vla3MSGwoHbWF4X3BheRgEIAEoBEICMAFSBm1heFBheSIiCgxpZF9hcmd1bWVudHMSEgoCaWQYASABKARCAjABUgJpZCIfCgdpZF9saXN0EhQKA2lkcxgBIAMoBEICMAFSA2lkcyKmAQoMdXBncmFkZV9pbmZvEiUKDGFubm91bmNlZF9hdBgBIAEoBEICMAFSC2Fubm91bmNlZEF0EicKDWFsbG93ZWRfdW50aWwYAiABKARCAjABUgxhbGxvd2VkVW50aWwSJQoMYWxsb3dlZF9mcm9tGAMgASgEQgIwAVILYWxsb3dlZEZyb20SHwoLY29kZV9zaGEyNTYYBCABKAxSCmNvZGVTaGEyNTYiVwoNdXBncmFkZV9zdGF0ZRIlCgxhbm5vdW5jZWRfYXQYASABKARCAjABUgthbm5vdW5jZWRBdBIfCgtjb2RlX3NoYTI1NhgCIAEoDFIKY29kZVNoYTI1NiKDAgoaYW5ub3VuY2VfdXBncmFkZV9hcmd1bWVudHMSHwoLY29kZV9zaGEyNTYYASABKAxSCmNvZGVTaGEyNTYSOAoYYXV0aG9yaXplc19jYWxsX2NvbnRyYWN0GAIgASgIUhZhdXRob3JpemVzQ2FsbENvbnRyYWN0EkwKImF1dGhvcml6ZXNfdHJhbnNhY3Rpb25fYXBwbGljYXRpb24YAyABKAhSIGF1dGhvcml6ZXNUcmFuc2FjdGlvbkFwcGxpY2F0aW9uEjwKGmF1dGhvcml6ZXNfdXBsb2FkX2NvbnRyYWN0GAQgASgIUhhhdXRob3JpemVzVXBsb2FkQ29udHJhY3QiIAoKYnVzeV9zdGF0ZRISCgR0eGlkGAEgASgMUgR0eGlkIj4KDnBhZ2VfYXJndW1lbnRzEhYKBm9mZnNldBgBIAEoDVIGb2Zmc2V0EhQKBWxpbWl0GAIgASgNUgVsaW1pdCJeChBzcG9uc29yX3JlcXVlc3RzEjQKCHJlcXVlc3RzGAEgAygLMhguYmFza2V0cy5zcG9uc29yX3JlcXVlc3RSCHJlcXVlc3RzEhQKBXRvdGFsGAIgASgNUgV0b3RhbCKJAQoNc3BvbnNvcl9ldmVudBISCgJpZBgBIAEoBEICMAFSAmlkEh4KB3Nwb25zb3IYAiABKAxCBIC1GAZSB3Nwb25zb3ISFgoGc3RhdHVzGAMgASgNUgZzdGF0dXMSFgoEcGFpZBgEIAEoBEICMAFSBHBhaWQSFAoDZmVlGAUgASgEQgIwAVIDZmVlImQKGHRva2VuX3RyYW5zZmVyX2FyZ3VtZW50cxIYCgRmcm9tGAEgASgMQgSAtRgGUgRmcm9tEhQKAnRvGAIgASgMQgSAtRgGUgJ0bxIYCgV2YWx1ZRgDIAEoBEICMAFSBXZhbHVlYgZwcm90bzMKjwQKHGtvaW5vcy9jaGFpbi9hdXRob3JpdHkucHJvdG8SDGtvaW5vcy5jaGFpbhoUa29pbm9zL29wdGlvbnMucHJvdG8ifwoJY2FsbF9kYXRhEiUKC2NvbnRyYWN0X2lkGAEgASgMQgSAtRgGUgpjb250cmFjdElkEh8KC2VudHJ5X3BvaW50GAIgASgNUgplbnRyeVBvaW50EhYKBmNhbGxlchgDIAEoDFIGY2FsbGVyEhIKBGRhdGEYBCABKAxSBGRhdGEihgEKE2F1dGhvcml6ZV9hcmd1bWVudHMSNAoEdHlwZRgBIAEoDjIgLmtvaW5vcy5jaGFpbi5hdXRob3JpemF0aW9uX3R5cGVSBHR5cGUSMAoEY2FsbBgCIAEoCzIXLmtvaW5vcy5jaGFpbi5jYWxsX2RhdGFIAFIEY2FsbIgBAUIHCgVfY2FsbCIoChBhdXRob3JpemVfcmVzdWx0EhQKBXZhbHVlGAEgASgIUgV2YWx1ZSpZChJhdXRob3JpemF0aW9uX3R5cGUSEQoNY29udHJhY3RfY2FsbBAAEhsKF3RyYW5zYWN0aW9uX2FwcGxpY2F0aW9uEAESEwoPY29udHJhY3RfdXBsb2FkEAJCNFoyZ2l0aHViLmNvbS9rb2lub3Mva29pbm9zLXByb3RvLWdvbGFuZy9rb2lub3MvY2hhaW5iBnByb3RvMw==",
   "koilib_types": {
     "nested": {
       "baskets": {
@@ -536,6 +536,60 @@
                 "options": {
                   "jstype": "JS_STRING"
                 }
+              },
+              "allowed_from": {
+                "type": "uint64",
+                "id": 3,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
+              },
+              "code_sha256": {
+                "type": "bytes",
+                "id": 4
+              }
+            }
+          },
+          "upgrade_state": {
+            "fields": {
+              "announced_at": {
+                "type": "uint64",
+                "id": 1,
+                "options": {
+                  "jstype": "JS_STRING"
+                }
+              },
+              "code_sha256": {
+                "type": "bytes",
+                "id": 2
+              }
+            }
+          },
+          "announce_upgrade_arguments": {
+            "fields": {
+              "code_sha256": {
+                "type": "bytes",
+                "id": 1
+              },
+              "authorizes_call_contract": {
+                "type": "bool",
+                "id": 2
+              },
+              "authorizes_transaction_application": {
+                "type": "bool",
+                "id": 3
+              },
+              "authorizes_upload_contract": {
+                "type": "bool",
+                "id": 4
+              }
+            }
+          },
+          "busy_state": {
+            "fields": {
+              "txid": {
+                "type": "bytes",
+                "id": 1
               }
             }
           },
