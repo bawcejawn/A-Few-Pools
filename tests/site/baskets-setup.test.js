@@ -121,7 +121,8 @@ test('Owner page: Baskets upgrade buttons announce, cancel and send on the Baske
   const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8'), js = fs.readFileSync(path.join(root, 'js', 'pools.js'), 'utf8');
   for (const id of ['bkUp', 'bkUpNow', 'bkAnnounce', 'bkCancel', 'bkUpSend', 'bkUpFile']) assert.ok(html.includes(`id="${id}"`), id);
   assert.match(js, /\$\('bkUp'\)\.hidden = !CFG\.baskets;/);
-  assert.match(js, /send\(\[await op\(bkC\(\), 'announce_upgrade', \{\}\)\], 'Announce Baskets upgrade'\)/);
+  // RUN 5 AB-123: the announcement names this build and the three flags (tests/site/baskets-announce-rs5.test.js)
+  assert.match(js, /send\(\[await op\(bkC\(\), 'announce_upgrade', \{ code_sha256: b64url\(BASKETS_WASM_SHA256\), [^}]*\}\)\], 'Announce Baskets upgrade'\)/);
   assert.match(js, /send\(\[await op\(bkC\(\), 'cancel_upgrade', \{\}\)\], 'Cancel Baskets upgrade'\)/);
   assert.match(js, /doSendPrepared\(fo, BASKETS_TARGET\(\)\)/);
   assert.match(js, /const bkC = \(\) => new Contract\(\{ id: CFG\.baskets, abi: window\.BASKETS_ABI, provider \}\);/);

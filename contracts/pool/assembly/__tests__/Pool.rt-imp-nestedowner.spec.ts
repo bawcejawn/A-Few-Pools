@@ -7,7 +7,7 @@
 //   claim_owner_fees(to = ATTACKER)                     -> every pool's owner fees to the attacker (Pool.ts:359-383)
 //   set_fee_settings(collector = EVIL, fee_to = EVIL)   -> all future owner fees, claimable by EVIL at will (Pool.ts:341)
 //   enable_upgrade_delay()                              -> irreversible switch flipped without the owner's intent (Pool.ts:442)
-//   announce_upgrade()                                  -> first of the two upgrade keys, silently (Pool.ts:466)
+//   announce_upgrade(upArgs())                                  -> first of the two upgrade keys, silently (Pool.ts:466)
 // _requireOwner (Pool.ts:252-256) only asks checkAuthority; it never checks that the pool was called directly
 // (System.getCaller().caller empty). MockVM models "owner has no override and signed" with setAuthorities([OWNER]).
 // Asserts the SAFE behaviour: fails if the attack works. Suggested fix: owner-only entry points require
@@ -15,6 +15,7 @@
 // Place at: contracts/pool/assembly/__tests__/audit-bot/Pool.rt-imp-nestedowner.spec.ts
 import { Pool } from "../Pool";
 import { pool } from "../proto/pool";
+import { upArgs, withUpload } from "./upgrade-helpers";
 import { Base58, MockVM, authority, chain, system_calls } from "@koinos/sdk-as";
 
 const CONTRACT_ID = Base58.decode("1KfQ4ACh1xX2b6nRgW6rKabDakC8S1MohD");
@@ -95,7 +96,7 @@ describe("rt-imp nested owner: a contract inside an owner-signed transaction", (
     P = fresh();
     calledBy(EVIL);
     auth(OWNER);
-    expect(() => { P!.announce_upgrade(); })
+    expect(() => { P!.announce_upgrade(upArgs()); })
       .toThrow("announce_upgrade called by another contract must revert (first upgrade key)");
   });
 

@@ -13,6 +13,7 @@
 // Asserts the SAFE behaviour; each it() FAILS on b8b3564. Helpers, throwaway key/signature copied from baskets.spec.ts.
 import { Baskets } from "../Baskets";
 import { baskets } from "../proto/baskets";
+import { upArgs, withUpload } from "./upgrade-helpers";
 import { Base58, MockVM, authority, chain, protocol, system_calls } from "@koinos/sdk-as";
 
 const CONTRACT_ID = Base58.decode("1KfQ4ACh1xX2b6nRgW6rKabDakC8S1MohD");
@@ -59,7 +60,7 @@ function uploadTx(payer: Uint8Array): void {
   h.payer = payer;
   tx.header = h;
   tx.signatures.push(bytes(SIG_CONTRACT));
-  MockVM.setTransaction(tx);
+  MockVM.setTransaction(withUpload(tx)); // RUN 5 AB-123: the announced code, all three flags on
 }
 function upload(): authority.authorize_arguments {
   return new authority.authorize_arguments(authority.authorization_type.contract_upload, null);
@@ -117,7 +118,7 @@ describe("rt-ins Baskets owner powers", () => {
     B = fresh();
     auth(OWNER);
     calledBy(EVIL);
-    expect(() => { B!.announce_upgrade(); })
+    expect(() => { B!.announce_upgrade(upArgs()); })
       .toThrow("RT-INS nested owner: announce_upgrade (the owner's half of the two-key upgrade) called by another contract must revert");
   });
 
@@ -132,7 +133,7 @@ describe("rt-ins Baskets owner powers", () => {
   it("rt-ins-baskets-handover-cancels: accept_owner cancels the old owner's announced upgrade", () => {
     const b = fresh();
     auth(OWNER);
-    b.announce_upgrade();
+    b.announce_upgrade(upArgs());
     auth(OWNER);
     b.propose_owner(new baskets.address(ATTACKER));
     auth(ATTACKER);
@@ -143,11 +144,12 @@ describe("rt-ins Baskets owner powers", () => {
   it("rt-ins-baskets-window-second: one announcement allows ONE upload", () => {
     const b = fresh();
     auth(OWNER);
-    b.announce_upgrade();
+    b.announce_upgrade(upArgs());
+    at(T0 + 25 * HOUR); // RUN 5 AB-116: uploads open 24 hours after the announcement
     uploadTx(OWNER);
     expect(b.authorize(upload()).value).toBe(true, "first upload (legit)");
     MockVM.commitTransaction();
-    at(T0 + 2 * HOUR);
+    at(T0 + 27 * HOUR);
     uploadTx(OWNER);
     expect(b.authorize(upload()).value).toBe(false, "RT-INS window: the contract key alone re-uploads for the rest of the 24 h");
   });
@@ -155,7 +157,8 @@ describe("rt-ins Baskets owner powers", () => {
   it("rt-ins-baskets-window-payer: an upload not paid (signed) by the owner is refused even inside the window", () => {
     const b = fresh();
     auth(OWNER);
-    b.announce_upgrade();
+    b.announce_upgrade(upArgs());
+    at(T0 + 25 * HOUR);
     uploadTx(ATTACKER);
     expect(b.authorize(upload()).value).toBe(false, "RT-INS payer: a stolen contract key alone chooses the code and flags");
   });
