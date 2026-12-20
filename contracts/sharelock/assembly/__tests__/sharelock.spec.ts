@@ -4,6 +4,7 @@
 // (the same ones the votes contract's tests use).
 import { ShareLock } from "../ShareLock";
 import { sharelock } from "../proto/sharelock";
+import { withUpload } from "./upload-helper";
 import { Base58, MockVM, Protobuf, authority, chain, protocol, system_calls } from "@koinos/sdk-as";
 
 const CONTRACT_ID = Base58.decode("1KfQ4ACh1xX2b6nRgW6rKabDakC8S1MohD");
@@ -23,7 +24,7 @@ const bytes = (a: u8[]): Uint8Array => { const u = new Uint8Array(a.length); for
 function signedBy(sig: u8[]): void {
   const tx = new protocol.transaction(bytes(TXID));
   tx.signatures.push(bytes(sig));
-  MockVM.setTransaction(tx);
+  MockVM.setTransaction(withUpload(tx, CONTRACT_ID)); // RUN 5 AB-126: initialize rides on the upload
 }
 function at(ms: u64): void { MockVM.setHeadInfo(new chain.head_info(null, ms, 1)); }
 function auth(account: Uint8Array): void {

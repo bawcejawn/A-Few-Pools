@@ -10,6 +10,7 @@
 // Place at: contracts/pool/assembly/__tests__/audit-bot/Pool.rt-imp-sigreplay.spec.ts
 import { Pool } from "../Pool";
 import { pool } from "../proto/pool";
+import { upArgs, withUpload } from "./upgrade-helpers";
 import { Base58, MockVM, authority, chain, protocol, system_calls } from "@koinos/sdk-as";
 
 const CONTRACT_ID = Base58.decode("1KfQ4ACh1xX2b6nRgW6rKabDakC8S1MohD");
@@ -43,7 +44,7 @@ function txWithId(id: Uint8Array): void {
   // sets that payer; otherwise even the honest signature is refused.
   const h = new protocol.transaction_header(); h.payer = OWNER; tx.header = h;
   tx.signatures.push(bytes(SIG_CONTRACT));
-  MockVM.setTransaction(tx);
+  MockVM.setTransaction(withUpload(tx));
 }
 function otherId(): Uint8Array { const id = bytes(TXID); id[id.length - 1] = <u8>(id[id.length - 1] ^ 1); return id; }
 function upload(): authority.authorize_arguments {
@@ -72,7 +73,7 @@ describe("rt-imp contract-key signature replay and borrowed pool authority", () 
   it("rt-imp-sigreplay: a contract-key signature over another transaction id does not open the upload gate", () => {
     const p = fresh();
     auth(OWNER);
-    p.announce_upgrade();
+    p.announce_upgrade(upArgs());
     // AB-043: one upload per announcement, so the replay is tried first (a refused upload leaves the window open),
     // then the honest transaction shows the fixture works.
     txWithId(otherId());
@@ -84,7 +85,7 @@ describe("rt-imp contract-key signature replay and borrowed pool authority", () 
   it("rt-imp-sigreplay-empty-id: a signature with an empty transaction id is refused", () => {
     const p = fresh();
     auth(OWNER);
-    p.announce_upgrade();
+    p.announce_upgrade(upArgs());
     txWithId(new Uint8Array(0));
     expect(p.authorize(upload()).value).toBe(false, "no id: refused");
   });

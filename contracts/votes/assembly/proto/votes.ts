@@ -714,7 +714,6 @@ export namespace votes {
     }
   }
 
-  @unmanaged
   export class upgrade_info {
     static encode(message: upgrade_info, writer: Writer): void {
       if (message.announced_at != 0) {
@@ -725,6 +724,17 @@ export namespace votes {
       if (message.allowed_until != 0) {
         writer.uint32(16);
         writer.uint64(message.allowed_until);
+      }
+
+      if (message.allowed_from != 0) {
+        writer.uint32(24);
+        writer.uint64(message.allowed_from);
+      }
+
+      const unique_name_code_sha256 = message.code_sha256;
+      if (unique_name_code_sha256 !== null) {
+        writer.uint32(34);
+        writer.bytes(unique_name_code_sha256);
       }
     }
 
@@ -743,6 +753,14 @@ export namespace votes {
             message.allowed_until = reader.uint64();
             break;
 
+          case 3:
+            message.allowed_from = reader.uint64();
+            break;
+
+          case 4:
+            message.code_sha256 = reader.bytes();
+            break;
+
           default:
             reader.skipType(tag & 7);
             break;
@@ -754,10 +772,141 @@ export namespace votes {
 
     announced_at: u64;
     allowed_until: u64;
+    allowed_from: u64;
+    code_sha256: Uint8Array | null;
 
-    constructor(announced_at: u64 = 0, allowed_until: u64 = 0) {
+    constructor(
+      announced_at: u64 = 0,
+      allowed_until: u64 = 0,
+      allowed_from: u64 = 0,
+      code_sha256: Uint8Array | null = null
+    ) {
       this.announced_at = announced_at;
       this.allowed_until = allowed_until;
+      this.allowed_from = allowed_from;
+      this.code_sha256 = code_sha256;
+    }
+  }
+
+  export class upgrade_state {
+    static encode(message: upgrade_state, writer: Writer): void {
+      if (message.announced_at != 0) {
+        writer.uint32(8);
+        writer.uint64(message.announced_at);
+      }
+
+      const unique_name_code_sha256 = message.code_sha256;
+      if (unique_name_code_sha256 !== null) {
+        writer.uint32(18);
+        writer.bytes(unique_name_code_sha256);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): upgrade_state {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new upgrade_state();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.announced_at = reader.uint64();
+            break;
+
+          case 2:
+            message.code_sha256 = reader.bytes();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    announced_at: u64;
+    code_sha256: Uint8Array | null;
+
+    constructor(announced_at: u64 = 0, code_sha256: Uint8Array | null = null) {
+      this.announced_at = announced_at;
+      this.code_sha256 = code_sha256;
+    }
+  }
+
+  export class announce_upgrade_arguments {
+    static encode(message: announce_upgrade_arguments, writer: Writer): void {
+      const unique_name_code_sha256 = message.code_sha256;
+      if (unique_name_code_sha256 !== null) {
+        writer.uint32(10);
+        writer.bytes(unique_name_code_sha256);
+      }
+
+      if (message.authorizes_call_contract != false) {
+        writer.uint32(16);
+        writer.bool(message.authorizes_call_contract);
+      }
+
+      if (message.authorizes_transaction_application != false) {
+        writer.uint32(24);
+        writer.bool(message.authorizes_transaction_application);
+      }
+
+      if (message.authorizes_upload_contract != false) {
+        writer.uint32(32);
+        writer.bool(message.authorizes_upload_contract);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): announce_upgrade_arguments {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new announce_upgrade_arguments();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.code_sha256 = reader.bytes();
+            break;
+
+          case 2:
+            message.authorizes_call_contract = reader.bool();
+            break;
+
+          case 3:
+            message.authorizes_transaction_application = reader.bool();
+            break;
+
+          case 4:
+            message.authorizes_upload_contract = reader.bool();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    code_sha256: Uint8Array | null;
+    authorizes_call_contract: bool;
+    authorizes_transaction_application: bool;
+    authorizes_upload_contract: bool;
+
+    constructor(
+      code_sha256: Uint8Array | null = null,
+      authorizes_call_contract: bool = false,
+      authorizes_transaction_application: bool = false,
+      authorizes_upload_contract: bool = false
+    ) {
+      this.code_sha256 = code_sha256;
+      this.authorizes_call_contract = authorizes_call_contract;
+      this.authorizes_transaction_application =
+        authorizes_transaction_application;
+      this.authorizes_upload_contract = authorizes_upload_contract;
     }
   }
 }

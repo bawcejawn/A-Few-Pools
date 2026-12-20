@@ -4,6 +4,7 @@
 import { Base58, MockVM, Arrays, authority, chain, system_calls } from "@koinos/sdk-as";
 import { Pool } from "../Pool";
 import { pool } from "../proto/pool";
+import { upArgs, withUpload } from "./upgrade-helpers";
 
 const CONTRACT_ID = Base58.decode("1DQzuCcTKacbs9GGScRTU1Hc8BsyARTPqe");
 const OWNER = Base58.decode("1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd");
@@ -65,7 +66,7 @@ describe("Pool v3 owner handover", () => {
   it("the new owner can pause and cancel an upgrade; accepting cancels an announced upgrade", () => {
     const p = setup();
     authorize([OWNER]);
-    p.announce_upgrade();
+    p.announce_upgrade(upArgs());
     expect(p.get_upgrade().announced_at > 0).toBe(true, "announced by the old owner");
     proposeNew(p);
     authorize([NEW_OWNER]);
@@ -73,7 +74,7 @@ describe("Pool v3 owner handover", () => {
     expect(p.get_upgrade().announced_at).toBe(0, "the old owner's announcement does not survive the handover");
     p.set_paused(new pool.bool_value(true));
     expect(p.get_paused().value).toBe(true, "new owner paused");
-    p.announce_upgrade();
+    p.announce_upgrade(upArgs());
     p.cancel_upgrade();
     expect(p.get_upgrade().announced_at).toBe(0, "new owner cancelled its upgrade");
     p.create_pool(new pool.create_pool_arguments(VETH, VUSDT, 30));
@@ -206,7 +207,7 @@ describe("Pool v3 owner handover", () => {
     expect(() => {
       const p2 = new Pool();
       authorize([OWNER]);
-      p2.announce_upgrade();
+      p2.announce_upgrade(upArgs());
     }).toThrow("old owner must not announce an upgrade");
   });
 

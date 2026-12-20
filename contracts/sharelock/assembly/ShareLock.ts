@@ -26,7 +26,7 @@
 // - The busy lock holds the id of the transaction that took it (the Koinos Tools AB-113 pattern), so a failure a
 //   caller catches and ignores can never leave the contract busy for later transactions.
 
-import { System, Storage, Protobuf, authority, Arrays, Crypto, value } from "@koinos/sdk-as";
+import { System, Storage, Protobuf, authority, Arrays, Crypto, value, protocol, chain } from "@koinos/sdk-as";
 import { sharelock } from "./proto/sharelock";
 
 const SETTINGS_SPACE_ID = 0; // pool contract and the next lock id
@@ -37,6 +37,7 @@ const STATE_SPACE_ID = 3;    // reentrancy flag
 const POOL_TRANSFER_SHARES: u32 = 0xc27dbe06;
 const POOL_GET_SHARES: u32 = 0xa4fdc16e;
 const MAX_LIST: u32 = 50;
+const BIG_BUFFER: u32 = 512 * 1024; // reading the upload transaction (it carries the whole wasm)
 const MAX_LOCK_MS: u64 = 100 * 365 * 24 * 3600 * 1000; // a dated lock ends within 100 years; longer = lifetime
 
 function fail(msg: string): void {
@@ -154,14 +155,47 @@ export class ShareLock {
     System.event(name, Protobuf.encode(l, sharelock.lock_object.encode), [l.owner!, this.contractId]);
   }
 
+  // RUN 5 AB-126 (as the swap lock's AB-180): the one upload of this contract's own code in the current transaction, or
+  // null (none, or more than one). Reads the whole transaction, so the system buffer is made big first (set once).
+  _ownUpload(): protocol.upload_contract_operation | null {
+    if (System.getSystemBufferSize() < BIG_BUFFER) System.setSystemBufferSize(BIG_BUFFER);
+    const ops = System.getTransaction().operations;
+    let found: protocol.upload_contract_operation | null = null;
+    for (let i = 0; i < ops.length; i++) {
+      const up = ops[i].upload_contract;
+      if (up && Arrays.equal(up.contract_id, this.contractId)) {
+        if (found) return null;
+        found = up;
+      }
+    }
+    return found;
+  }
+
+  // RUN 5 AB-126: nothing at all stored yet (settings, locks, pair totals or the busy flag written at this address by
+  // earlier code would otherwise be honoured: a planted near-u64 total blocks every lock of that pair)
+  _storageEmpty(): bool {
+    const none = new Uint8Array(0);
+    if (System.getBytes(new chain.object_space(false, this.contractId, SETTINGS_SPACE_ID), none)) return false;
+    if (System.getBytes(new chain.object_space(false, this.contractId, STATE_SPACE_ID), none)) return false;
+    if (this.locks.getNext(none) != null) return false;
+    if (this.totals.getNext(none) != null) return false;
+    return true;
+  }
+
   /**
    * Set once, in the upload transaction, signed by this contract's own key: the pool contract whose shares it holds.
+   * RUN 5 AB-126: only in the same transaction as this contract's one upload, with all three authorize flags on, and
+   * only while its storage is still empty.
    * @external
    */
   initialize(args: sharelock.initialize_arguments): sharelock.empty_object {
     const s = this.settings.get()!;
     if (s.pool && s.pool!.length > 0) fail("already initialized");
     if (!this._signedByContractKey()) fail("initialize needs the contract key's signature");
+    const up = this._ownUpload();
+    if (!up) fail("initialize must be in the same transaction as the Share lock's upload");
+    if (!up!.authorizes_call_contract || !up!.authorizes_transaction_application || !up!.authorizes_upload_contract) fail("the Share lock must be uploaded with all three authorize flags on");
+    if (!this._storageEmpty()) fail("the Share lock's storage is not empty: refused (records from earlier code)");
     if (!isAddress(args.pool)) fail("pool must be a Koinos address");
     if (Arrays.equal(args.pool!, this.contractId)) fail("pool can't be this contract");
     this.settings.put(new sharelock.settings(args.pool, 1));
@@ -279,6 +313,7 @@ export class ShareLock {
       l.unlock_ms = 0;
       const pk = this._pairKey(l.token_a!, l.token_b!);
       const t = this.totals.get(pk)!;
+      if (t.lifetime_shares + l.shares < t.lifetime_shares) fail("total too large"); // RUN 5 AB-126: no wrap
       t.lifetime_shares += l.shares;
       this.totals.put(pk, t);
     } else {

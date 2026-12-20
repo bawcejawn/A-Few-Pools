@@ -2,6 +2,7 @@
 // upload changes nothing. Throwaway test key material copied from votes.spec.ts.
 import { Votes } from "../Votes";
 import { votes } from "../proto/votes";
+import { upArgs, withUpload } from "./upgrade-helpers";
 import { Base58, MockVM, Protobuf, authority, chain, protocol } from "@koinos/sdk-as";
 
 const CONTRACT_ID = Base58.decode("1KfQ4ACh1xX2b6nRgW6rKabDakC8S1MohD");
@@ -15,7 +16,7 @@ function tx(payer: Uint8Array): void {
   const t = new protocol.transaction(bytes(TXID));
   const h = new protocol.transaction_header(); h.payer = payer; t.header = h;
   t.signatures.push(bytes(SIG_CONTRACT));
-  MockVM.setTransaction(t);
+  MockVM.setTransaction(withUpload(t)); // RUN 5 AB-123: the announced code, all three flags on
 }
 function auth(account: Uint8Array): void {
   const a: MockVM.MockAuthority[] = [];
@@ -59,7 +60,7 @@ describe("votes round 3", () => {
     let ev = MockVM.getEvents();
     expect(ev[0].name).toBe("votes.settings_event");
     expect(b58(ev[0].impacted[1])).toBe(b58(BOB), "names the offered wallet");
-    v.announce_upgrade();
+    v.announce_upgrade(upArgs());
     MockVM.commitTransaction();
     MockVM.clearEvents();
     auth(BOB);
@@ -76,7 +77,7 @@ describe("votes round 3", () => {
   it("announce and cancel emit votes.upgrade_event naming the contract and the owner", () => {
     const v = fresh();
     auth(OWNER);
-    v.announce_upgrade();
+    v.announce_upgrade(upArgs());
     v.cancel_upgrade();
     const ev = MockVM.getEvents();
     expect(ev.length).toBe(2);
@@ -89,7 +90,7 @@ describe("votes round 3", () => {
   it("a refused upload (paid by another wallet) leaves the window open; the approved one closes it", () => {
     const v = fresh();
     auth(OWNER);
-    v.announce_upgrade();
+    v.announce_upgrade(upArgs());
     MockVM.commitTransaction();
     MockVM.clearEvents();
     const up = new authority.authorize_arguments(authority.authorization_type.contract_upload);
@@ -97,6 +98,7 @@ describe("votes round 3", () => {
     expect(v.authorize(up).value).toBe(false);
     expect(v.get_upgrade().announced_at).toBe(1000 * HOUR, "unchanged after a refusal");
     expect(MockVM.getEvents().length).toBe(0);
+    MockVM.setHeadInfo(new chain.head_info(null, 1000 * HOUR + 24 * HOUR, 1)); // RUN 5 AB-116: 24 hours later
     tx(OWNER);
     expect(v.authorize(up).value).toBe(true);
     expect(v.get_upgrade().announced_at).toBe(0);
@@ -117,7 +119,7 @@ describe("votes round 3: direct calls only (AB-041)", () => {
     VV = fresh();
     auth(OWNER);
     VV!.propose_owner(new votes.address(BOB));
-    VV!.announce_upgrade();
+    VV!.announce_upgrade(upArgs());
     MockVM.commitTransaction();
     MockVM.setCaller(new chain.caller_data(EVIL, chain.privilege.user_mode));
     auth(BOB);

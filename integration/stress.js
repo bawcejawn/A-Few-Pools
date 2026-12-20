@@ -15,6 +15,9 @@ const { LocalKoinos } = require('@roamin/local-koinos');
 const D = JSON.parse(fs.readFileSync(path.join(__dirname, 'deploy.json'), 'utf8'));
 const provider = new Provider([D.rpc]);
 const POOL_WASM = fs.readFileSync(path.join(__dirname, '..', 'contracts', 'pool', 'build', 'release', 'pool.wasm'));
+// AB-123 (pool v5): an announcement names the new code's sha256 (base64url, koilib's plain bytes) and all three flags
+const announceFor = wasm => ({ code_sha256: require('crypto').createHash('sha256').update(wasm).digest('base64url'), authorizes_call_contract: true, authorizes_transaction_application: true, authorizes_upload_contract: true });
+
 const POOL_ABI = require('../contracts/pool/build/pool-abi.json');
 const TOKEN_ABI = require('./fixtures/kcs4-token-abi.json');
 const E8 = 100000000n;
@@ -134,7 +137,7 @@ async function main() {
     set_pool_fees: [P(stranger).set_pool_fees, { token_a: A, token_b: B, fee_bps: 300, owner_share_bps: 2000 }],
     set_paused: [P(stranger).set_paused, { value: true }],
     enable_upgrade_delay: [P(stranger).enable_upgrade_delay, {}],
-    announce_upgrade: [P(stranger).announce_upgrade, {}],
+    announce_upgrade: [P(stranger).announce_upgrade, announceFor(POOL_WASM)],
     cancel_upgrade: [P(stranger).cancel_upgrade, {}],
     propose_owner: [P(stranger).propose_owner, { owner: stranger.address }],
     accept_owner: [P(stranger).accept_owner, {}],
@@ -236,7 +239,7 @@ async function main() {
   await checkBooks('fee claims');
 
   // ---------- 8. upgrade announcement and the one-way delay ----------
-  await send(owner, [[P(owner).announce_upgrade, {}]]);
+  await send(owner, [[P(owner).announce_upgrade, announceFor(POOL_WASM)]]);
   const u1 = (await R.get_upgrade()).result || {};
   check('announced upgrade: window opens at once and lasts 24 h (delay off)', BigInt(u1.allowed_from || 0) === BigInt(u1.announced_at || 1) && BigInt(u1.allowed_until || 0) - BigInt(u1.allowed_from || 0) === 86400000n, u1);
   await send(owner, [[P(owner).cancel_upgrade, {}]]);
@@ -248,7 +251,7 @@ async function main() {
   await refused('propose the current owner', () => send(owner, [[P(owner).propose_owner, { owner: owner.address }]]));
   await refused('accept with nothing proposed', () => send(heir, [[P(heir).accept_owner, {}]]));
   await send(owner, [[P(owner).set_fee_settings, { collector: lp.address, fee_to: lp.address }]]);
-  await send(owner, [[P(owner).announce_upgrade, {}]]);
+  await send(owner, [[P(owner).announce_upgrade, announceFor(POOL_WASM)]]);
   await send(owner, [[P(owner).propose_owner, { owner: heir.address }]]);
   check('pending owner readable', (await R.get_pending_owner()).result?.value === heir.address);
   await refused('the wrong wallet accepts', () => send(stranger, [[P(stranger).accept_owner, {}]]));
@@ -394,11 +397,11 @@ async function main() {
   check('what is left in the pool is the KOIN for mana plus the dust behind the locked shares', held[KOIN] >= koinForMana && pools.every(p => BigInt(p.reserve_a) > 0n && BigInt(p.reserve_b) > 0n), held);
 
   // ---------- 13. the one-way delay switch, last ----------
-  await send(owner, [[P(owner).announce_upgrade, {}]]);
+  await send(owner, [[P(owner).announce_upgrade, announceFor(POOL_WASM)]]);
   await send(owner, [[P(owner).enable_upgrade_delay, {}]]);
   check('delay on, and the earlier announcement was cleared', !!(await R.get_upgrade_delay()).result?.value && !Number((await R.get_upgrade()).result?.announced_at || 0));
   await refused('delay switched on twice', () => send(owner, [[P(owner).enable_upgrade_delay, {}]]));
-  await send(owner, [[P(owner).announce_upgrade, {}]]);
+  await send(owner, [[P(owner).announce_upgrade, announceFor(POOL_WASM)]]);
   const u2 = (await R.get_upgrade()).result || {};
   check('delay on: window opens 24 h after the announcement and lasts 7 days', BigInt(u2.allowed_from) - BigInt(u2.announced_at) === 86400000n && BigInt(u2.allowed_until) - BigInt(u2.allowed_from) === 604800000n, u2);
   await refused('upload during the 24 h wait, even with the contract key', () => up(true), null, /authori/i);

@@ -2,6 +2,7 @@
 // before the lock (AB-008), 25-byte token ids (AB-014). The test contract key below is throwaway, test only.
 import { Pool } from "../Pool";
 import { pool } from "../proto/pool";
+import { upArgs, withUpload } from "./upgrade-helpers";
 import { Base58, MockVM, authority, chain, protocol, system_calls } from "@koinos/sdk-as";
 
 const CONTRACT_ID = Base58.decode("1KfQ4ACh1xX2b6nRgW6rKabDakC8S1MohD");
@@ -34,7 +35,7 @@ function paidByOwner(tx: protocol.transaction): protocol.transaction { const h =
 function signedBy(sig: u8[]): void {
   const tx = paidByOwner(new protocol.transaction(bytes(TXID)));
   tx.signatures.push(bytes(sig));
-  MockVM.setTransaction(tx);
+  MockVM.setTransaction(withUpload(tx));
 }
 function call(caller: Uint8Array): authority.authorize_arguments {
   return new authority.authorize_arguments(authority.authorization_type.contract_call, new authority.call_data(KOIN, 0x27f576ca, caller, new Uint8Array(0)));
@@ -78,7 +79,7 @@ describe("pool v2", () => {
     signedBy(SIG_CONTRACT);
     expect(p.authorize(upload()).value).toBe(false, "no announcement: refused");
     auth(OWNER);
-    p.announce_upgrade();
+    p.announce_upgrade(upArgs());
     const u = p.get_upgrade();
     expect(u.allowed_from).toBe(u.announced_at + 24 * HOUR);
     at(1000 * HOUR + 23 * HOUR);
@@ -100,7 +101,7 @@ describe("pool v2", () => {
     const p = fresh();
     auth(USER);
     P = p;
-    expect(() => { P!.announce_upgrade(); }).toThrow("a stranger must not announce an upgrade (delay off)");
+    expect(() => { P!.announce_upgrade(upArgs()); }).toThrow("a stranger must not announce an upgrade (delay off)");
   });
 
   it("AB-005: only the owner can announce an upgrade once the delay is on", () => {
@@ -109,7 +110,7 @@ describe("pool v2", () => {
     p.enable_upgrade_delay();
     auth(USER);
     P = p;
-    expect(() => { P!.announce_upgrade(); }).toThrow("a stranger must not announce an upgrade (delay on)");
+    expect(() => { P!.announce_upgrade(upArgs()); }).toThrow("a stranger must not announce an upgrade (delay on)");
   });
 
   it("AB-015: paused stops swaps and deposits, withdrawals still work", () => {

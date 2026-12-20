@@ -51,6 +51,8 @@ window.AFP_I18N.es = {
     'Phone wallet with passkey approval': 'Billetera de teléfono con aprobación por passkey',
     'Use Pocket Signer': 'Usar Pocket Signer',
     'Free web signer in its own tab, for phones': 'Firmador web gratuito en su propia pestaña, para teléfonos',
+    'Pocket Signer is a separate free tool.': 'Pocket Signer es una herramienta aparte y gratuita.',
+    'Its terms and privacy': 'Sus términos y privacidad',
     'Free web signer in its own tab, for phones or when Kondor is not working. Your key stays in that tab.': 'Firmador web gratuito en su propia pestaña, para teléfonos o cuando Kondor no funciona. Tu clave se queda en esa pestaña.',
     'Ethereum swaps through Uniswap': 'Intercambios en Ethereum a través de Uniswap',
     'Disconnect Koinos wallet': 'Desconectar billetera Koinos',
