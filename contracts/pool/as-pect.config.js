@@ -33,7 +33,10 @@ module.exports = {
       env: { memory, ...mockVM.getImports() },
     };
     const instance = await instantiate(binary, createImports(myImports));
-    instance.exports.memory.grow(512); // mock-vm keeps a view of memory; grow up front so it never goes stale
+    // mock-vm keeps a view of memory; grow up front so it never goes stale. 2048 pages (was 512): the AB-123 upload
+    // reads allocate a big system buffer, and with less room the extra garbage collection frees objects only the mock
+    // still points at (seen as random "index out of range" decode failures in later specs). Test harness only.
+    instance.exports.memory.grow(2048);
     mockVM.setInstance(instance);
     return instance;
   },

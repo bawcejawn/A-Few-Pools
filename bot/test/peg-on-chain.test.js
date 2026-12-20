@@ -20,6 +20,7 @@ function mk(res, fail = false) {
   const chain = {
     async reserves(id) { reads.push(id); if (fail) throw new Error('node down'); return { ...res[id] }; },
     async token0(id) { return { PT: VUSDT, PTsmall: VUSDT, PC: '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK' }[id]; },
+    async token1(id) { return { PT: '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', PTsmall: '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', PC: VUSDC }[id]; },
     // AB-103: what each pair really holds of each token (here: plenty)
     async balance(token, owner) { return 10n ** 30n; },
   };
@@ -84,4 +85,12 @@ test('AB-103: both sides are checked: a KOIN-first pair that does not really hol
   assert.strictEqual(await bot.pegOnChain(VUSDT, VUSDC), null, 'the KOIN side too');
   bot.chain.balance = async () => { throw new Error('node down'); };
   assert.strictEqual(await bot.pegOnChain(VUSDT, VUSDC), null, 'unreadable: no price');
+});
+
+// AB-134 (audit 2026-12-18): the pair's SECOND token is read on chain too. A pair listed as vUSDT/KOIN that really is
+// vUSDT/JUNK (KOIN only donated to it) is no price.
+test('AB-134: a pair whose second token on chain is not KOIN is not used for a price, whatever KOIN it holds', async () => {
+  const { bot } = mk(at(19));
+  bot.chain.token1 = async id => (id === 'PT' ? '1JunkTokenxxxxxxxxxxxxxxxxxxxxxxx' : VUSDC);
+  assert.strictEqual(await bot.pegOnChain(VUSDT, VUSDC), null);
 });

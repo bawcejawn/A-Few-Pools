@@ -11,6 +11,7 @@
 // Asserts the SAFE behaviour; each it() FAILS on b8b3564. Helpers, throwaway key/signature copied from votes.spec.ts.
 import { Votes } from "../Votes";
 import { votes } from "../proto/votes";
+import { upArgs, withUpload } from "./upgrade-helpers";
 import { Base58, MockVM, authority, chain, protocol } from "@koinos/sdk-as";
 
 const CONTRACT_ID = Base58.decode("1KfQ4ACh1xX2b6nRgW6rKabDakC8S1MohD");
@@ -36,7 +37,7 @@ function uploadTx(payer: Uint8Array): void {
   h.payer = payer;
   tx.header = h;
   tx.signatures.push(bytes(SIG_CONTRACT));
-  MockVM.setTransaction(tx);
+  MockVM.setTransaction(withUpload(tx)); // RUN 5 AB-123: the announced code, all three flags on
 }
 function at(ms: u64): void { MockVM.setHeadInfo(new chain.head_info(null, ms, 1)); }
 function auth(account: Uint8Array): void {
@@ -71,7 +72,7 @@ describe("rt-ins Votes two-key upgrade claim", () => {
     V = fresh();
     auth(OWNER);
     calledBy(EVIL);
-    expect(() => { V!.announce_upgrade(); })
+    expect(() => { V!.announce_upgrade(upArgs()); })
       .toThrow("RT-INS nested owner: announce_upgrade called by another contract (caller = EVIL) must revert");
   });
 
@@ -86,11 +87,12 @@ describe("rt-ins Votes two-key upgrade claim", () => {
   it("rt-ins-votes-window-second: one announcement allows ONE upload", () => {
     const v = fresh();
     auth(OWNER);
-    v.announce_upgrade();
+    v.announce_upgrade(upArgs());
+    at(T0 + 25 * HOUR); // RUN 5 AB-116: uploads open 24 hours after the announcement
     uploadTx(OWNER);
     expect(v.authorize(upload()).value).toBe(true, "first upload (legit)");
     MockVM.commitTransaction();
-    at(T0 + 2 * HOUR);
+    at(T0 + 27 * HOUR);
     uploadTx(OWNER);
     expect(v.authorize(upload()).value).toBe(false, "RT-INS window: the contract key alone re-uploads for the rest of the 24 h");
   });
@@ -98,7 +100,8 @@ describe("rt-ins Votes two-key upgrade claim", () => {
   it("rt-ins-votes-window-payer: the owner must sign the upload itself (as payer), not only announce it", () => {
     const v = fresh();
     auth(OWNER);
-    v.announce_upgrade();
+    v.announce_upgrade(upArgs());
+    at(T0 + 25 * HOUR);
     uploadTx(STRANGER);
     expect(v.authorize(upload()).value).toBe(false, "RT-INS payer: with only an announcement, the contract key alone picks the code and the flags");
   });

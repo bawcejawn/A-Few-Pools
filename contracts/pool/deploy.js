@@ -21,7 +21,7 @@
 //                                                 same upload of this build to the same contract, paid by the owner and
 //                                                 signed by the owner wallet, adds the contract key's signature and sends
 //                                                 it to that node. Then: confirm <signed file>
-//   node deploy.js status <contractAddress> [rpc] -> READ-ONLY, after the upgrade: pause, 48-hour delay, any open upgrade
+//   node deploy.js status <contractAddress> [rpc] -> READ-ONLY, after the upgrade: pause, upgrade delay (48 h up to v4, 24 h from v5), any open upgrade
 //                                                 announcement, and per pool the fees, whether the price oracle runs and an exact-output quote
 // The key file is pool-contract.key next to this script, or the path in POOL_KEY.
 // AB-023: the pool's own address never pays mana (its mana is its KOIN, which would then be stuck until the mana
@@ -59,7 +59,7 @@ const isAddr = a => /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(a || '');
 async function uploadCost(provider, bytes) {
   try {
     const r = (await provider.call('chain.get_resource_limits', {})).resource_limit_data;
-    return bytes * (Number(r.disk_storage_cost) + Number(r.network_bandwidth_cost)) + 2000000 * Number(r.compute_bandwidth_cost);
+    return bytes * (Number(r.disk_storage_cost) + Number(r.network_bandwidth_cost)) + 10000000 * Number(r.compute_bandwidth_cost); // RUN 5: a gated upload reads the whole transaction and hashes the code in authorize (measured 5.4M compute on the local chain); 10M leaves room
   } catch (e) { return null; }
 }
 const koinOf = async provider => { try { return (await provider.invokeGetContractAddress('koin')).value.address; } catch (e) { return process.env.KOIN_ID || '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK'; } };
@@ -212,7 +212,7 @@ async function verify(contract, rpc) {
 }
 
 // Prepare the upload of this build to the EXISTING contract through the upgrade gate (the owner must have pressed
-// "Announce upgrade"; with the 48-hour delay off the window is open at once, for 24 hours). Paid by the owner wallet,
+// "Announce upgrade"; with the upgrade delay off the window is open at once, for 24 hours). Paid by the owner wallet,
 // signed here by the contract key (AB-023), all three permission flags on. `expect` is the code that must be live now.
 async function gatedPrepare(contract, rpc, expect, what) {
   if (!process.argv.includes('--yes')) throw new Error(`Add --yes to confirm: node deploy.js ${what} <contract> <rpc> --yes`);
@@ -230,6 +230,11 @@ async function gatedPrepare(contract, rpc, expect, what) {
   const u = (await pc.functions.get_upgrade()).result || {}, now = Date.now();
   if (!Number(u.announced_at || 0) || u.cancelled) throw new Error('No upgrade is announced. In the pools page owner panel, press "Announce upgrade" first. Nothing was sent.');
   if (now < Number(u.allowed_from) || now > Number(u.allowed_until)) throw new Error(`The upload window is not open now (open ${new Date(Number(u.allowed_from)).toLocaleString()} to ${new Date(Number(u.allowed_until)).toLocaleString()}). Nothing was sent.`);
+  // AB-123: from pool v5 the announcement names the code; only that exact build can be uploaded (v4 names none)
+  if (u.code_sha256) {
+    const named = Buffer.from(String(u.code_sha256), 'base64url').toString('hex');
+    if (named !== sha256(bytecode)) throw new Error(`The announcement names code ${named.slice(0, 16)}..., not this build (${sha256(bytecode).slice(0, 16)}...). The chain would refuse the upload. Nothing was sent. Cancel the upgrade and announce this build.`);
+  }
   const owner = (await pc.functions.get_owner()).result?.value;
   console.log(`Owner ${owner}. Preparing the upload of this build (${bytecode.length} bytes) with all three permission flags on...`);
   const m = await manaCheck(provider, owner, bytecode.length);
@@ -341,10 +346,31 @@ async function status(contract, rpc) {
   const when = s => new Date(Number(s) * (Number(s) > 1e11 ? 1 : 1000)).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
   const announced = up.announced_at && up.announced_at !== '0' && !up.cancelled;
   const expired = announced && Number(up.allowed_until || 0) < Date.now();
-  console.log(`\nOwner ${owner}\nPaused: ${paused ? 'YES (swaps refused, withdrawals work)' : 'no'}\n48-hour upgrade delay: ${delay ? 'ON (for good)' : 'OFF'}`);
+  console.log(`\nOwner ${owner}\nPaused: ${paused ? 'YES (swaps refused, withdrawals work)' : 'no'}\nupgrade delay (48 h up to v4, 24 h from v5): ${delay ? 'ON (for good)' : 'OFF'}`);
   console.log(`Upgrade announcement: ${!announced ? 'none open' : expired ? `expired (announced ${when(up.announced_at)}, window ended ${when(up.allowed_until)}); no upload is possible. Cancel upgrade tidies it up` : `OPEN since ${when(up.announced_at)}, uploads allowed ${when(up.allowed_from)} to ${when(up.allowed_until)}  <- press Cancel upgrade unless you are upgrading right now`}`);
   const { names, pools } = await poolBooks(provider, contract, owner);
   const nm = id => names[id] || id.slice(0, 8) + '…';
+  // AB-145: right after the v4 -> v5 upload, read back every v5 switch (spaces 11-15). Live v4 never wrote there, so
+  // each must show its empty default; anything else came from earlier code at this address: stop and send Claude this.
+  let v5 = null;
+  try {
+    const guardian = (await retry(() => f.get_guardian(), 'the guardian')).result?.value || '';
+    const shareLock = (await retry(() => f.get_share_lock(), 'the Share lock')).result?.value || '';
+    const lim = (await retry(() => f.get_limits(), 'the safety limits')).result || {};
+    const tokens = [...new Set(pools.flatMap(p => [p.token_a, p.token_b]))];
+    const pausedTokens = [];
+    for (const t of tokens) if ((await retry(() => f.get_token_paused({ token: t }), 'a token pause')).result?.value) pausedTokens.push(t);
+    const limitsOn = Number(lim.outflow_bps || 0) > 0 || Number(lim.price_bps || 0) > 0;
+    v5 = { guardian, shareLock, limitsOn, pausedTokens };
+    console.log(`Guardian (pause only): ${guardian || 'none'}\nShare lock contract: ${shareLock || 'none'}${shareLock ? '  <- every LP who signs a call to it lets it move their shares (AB-115)' : ''}\nSafety limits: ${limitsOn ? `ON (outflow ${Number(lim.outflow_bps || 0) / 100}%, price ${Number(lim.price_bps || 0) / 100}%)` : 'off'}\nPaused tokens: ${pausedTokens.length ? pausedTokens.map(nm).join(', ') : 'none'}`);
+    if (!announced && (guardian || shareLock || limitsOn || pausedTokens.length)) console.log('  If you did not set these yourself after the upgrade, stop and send Claude this output.');
+  } catch (e) {
+    // v4 has none of these switches; any other error is said out loud (never a silent gap in the read-back)
+    if (code !== 'v2' && code !== 'v3' && code !== 'v4') console.log(`Could not read the v5 switches (guardian, Share lock, limits, token pauses): ${String(e.message || e).slice(0, 160)}. Run status again; if it repeats, send Claude this output.`);
+  }
+  // AB-145 (a): an allowance the pool address gave while it was a plain wallet (before v2) bypasses authorize; pool v5
+  // can't revoke it. The pool key was never used as a wallet: keep it that way (never approve or trade with it).
+  console.log('Pool key: never used as a wallet (an approval made with it would bypass the contract). Keep it that way.');
   const rows = [];
   for (const p of pools) {
     const pair = `${nm(p.token_a)}/${nm(p.token_b)}`;
@@ -365,7 +391,7 @@ async function status(contract, rpc) {
     rows.push({ pair, fee_bps: Number(p.fee_bps), owner_share_bps: Number(p.owner_share_bps), oracle: !!fresh, quoteOk: okq });
   }
   console.log(`\n${pools.length} pool(s). Read-only: nothing was sent.`);
-  return { v2: true, paused, delay, open: !!announced && !expired, pools: rows };
+  return { v2: true, paused, delay, open: !!announced && !expired, pools: rows, v5 };
 }
 
 

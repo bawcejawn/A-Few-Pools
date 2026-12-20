@@ -60,49 +60,15 @@ export const DEPLOYMENTS = Object.freeze(Object.fromEntries(Object.entries(AFP.d
   .filter(([k, v]) => typeof v === 'string' && (k.startsWith('evm-') ? /^0x[0-9a-fA-F]{40}$/.test(v) : /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(v)))));`,
     },
   ],
-  'tools/cross-chain-swap/src/claim.js': [
-    {
-      find: 'provider, nodeUrl, signer, koinos, secondUrl, secondProvider, secondNodeUrl }) {',
-      put: `provider, nodeUrl, signer, koinos, secondUrl, secondProvider, secondNodeUrl, extraOperations = [] }) { // ${MARK}: its fee`,
-    },
-    {
-      find: "htlc: contract, action: 'claim', id, secret, chain, onStep,\n",
-      put: `htlc: contract, action: 'claim', id, secret, chain, onStep, extraOperations, // ${MARK}: its fee\n`,
-    },
-  ],
   'tools/cross-chain-swap/src/koinos.js': [
     {
-      find: /^export const CLAIM_RC_MIN = .*$/m,
+      // must be the FIRST entry: TEMPLATE_SHA256 is the last one and stays Koinos Tools' own build
+      find: 'export const TEMPLATE_CODE = Object.freeze({\n',
       keep: true,
-      put: `
-// ${MARK}: a claim that also carries the fee transfer gets more room (a claim that ran out of Mana would
-// still be in a block with its secret public, and the maker would have to claim again before the deadline).
-export const CLAIM_FEE_RC_LIMIT = 60_000_000n;
-export const CLAIM_FEE_RC_MIN = 15_000_000n;`,
-    },
-    {
-      find: 'lockRules = {} }) {',
-      put: `lockRules = {}, extraOperations = [] }) { // ${MARK}: its fee`,
-    },
-    {
-      find: ': action === \'refund_to\' ? await buildKoinosRefundToOperations(htlc, id, to) : await buildKoinosRefundOperations(htlc, id);\n',
-      keep: true,
-      put: `    // ${MARK}: its fee (a KOIN transfer the receiver signs) goes in the same transaction, after the claim
-    if (action === 'claim') operations = operations.concat(clone(extraOperations));
+      put: `  // ${MARK}: our sealed swap lock (contracts/swaplock, afp-htlc/1), the only build MAINNET_TEMPLATES takes for a
+  // new mainnet lock. Its fee is taken inside claim, so nothing adds a second one.
+  '5da982e105ecb79e4e36c27ce55a2bcab8e9de171e76bcdb77415095e8b212e3': 'afp-htlc/1',
 `,
-    },
-    {
-      find: /    if \(available < CLAIM_RC_MIN\) \{\n      throw new Error\('This wallet has too little free Mana to claim \(it needs about ([0-9.]+) KOIN worth\)\. /,
-      put: (m) => `    // ${MARK}: a claim with the fee needs more Mana
-    const withFee = extraOperations.length > 0;
-    const rcMin = withFee ? CLAIM_FEE_RC_MIN : CLAIM_RC_MIN;
-    const rcMax = withFee ? CLAIM_FEE_RC_LIMIT : CLAIM_RC_LIMIT;
-    if (available < rcMin) {
-      throw new Error('This wallet has too little free Mana to claim (it needs about ' + (withFee ? '0.15' : '${m[1]}') + ' KOIN worth). `,
-    },
-    {
-      find: 'rcLimit = available < CLAIM_RC_LIMIT ? available : CLAIM_RC_LIMIT;',
-      put: `rcLimit = available < rcMax ? available : rcMax; // ${MARK}: the fee claim's limit`,
     },
   ],
   'tools/escrow/src/escrow.js': [
@@ -121,46 +87,21 @@ export const DEPLOYMENTS = Object.freeze({ mainnet: globalThis.POOLS_CONFIG?.esc
   if (String(address) !== DEPLOYMENTS.mainnet) return \`On Koinos mainnet only the A Few Pools escrow \${DEPLOYMENTS.mainnet} is used, never another address.\`;`,
     },
     {
-      find: "  // mainnet uses only the pinned escrow (DEPLOYMENTS): a new one there would never be used, so none is put there\n  if (network === 'mainnet') throw new Error('On Koinos mainnet only the shared escrow is used, so this page does not put a new one there. Nothing was sent.');\n",
-      put: `  // ${MARK}: on mainnet the site owner uploads the NEWEST escrow version once (escrow.html, Advanced), from a
-  // NEW account; it is used only after a reviewed pull request pins its address. Older versions are refused.
-  if (network === 'mainnet' && TEMPLATE_CODE[await sha256Hex(bytecode)] !== TEMPLATE) {
-    throw new Error(\`On Koinos mainnet only the newest escrow version (\${TEMPLATE}) can be uploaded. Nothing was sent.\`);
-  }
-`,
-    },
-    {
-      find: '  const e = await readEscrow({ nodeUrl, provider, address: escrow });\n',
-      put: `  // ${MARK}: a new mainnet escrow is not pinned yet (that takes a reviewed pull request), so the pin check would
-  // refuse it: read it back without the pin (readNewMainnetEscrow).
-  const e = network === 'mainnet' ? await readNewMainnetEscrow(nodeUrl, provider, escrow) : await readEscrow({ nodeUrl, provider, address: escrow });
-`,
-    },
-    {
-      find: '// Plain words for an error. step is the last onStep() value.\n',
-      put: `// ${MARK}: after the owner's mainnet upload: the code must be the newest build, all three "authorizes" switches
-// on, and the account's history must show that build was the first code ever put there. Returns { ok, reason? }.
-export async function readNewMainnetEscrow(nodeUrl, provider, escrow, { readState = readContractState, history = checkEscrowHistory } = {}) {
-  const st = await readState(nodeUrl, escrow);
-  if (!st?.exists || TEMPLATE_CODE[st.codeSha256] !== TEMPLATE) return { ok: false, reason: 'its code is not the newest escrow build.' };
-  if (st.flags?.upload !== true || st.flags?.call !== true || st.flags?.transaction !== true) return { ok: false, reason: 'its three "authorizes" switches are not all on.' };
-  const h = await history(provider, escrow);
-  return h?.ok === true ? { ok: true } : { ok: false, reason: h?.reason || 'its set-up history could not be checked.' };
-}
-
-// Plain words for an error. step is the last onStep() value.
-`,
-    },
-    {
-      find: "onStep = () => {}, secondProvider = null, secondNodeUrl = '', shown = null }) {",
-      put: `onStep = () => {}, extraOperations = [], secondProvider = null, secondNodeUrl = '', shown = null }) { // ${MARK}: its fee`,
-    },
-    {
-      find: "      if (checkTokens) await confirmTokensOnSecondNode({ provider: secondProvider, nodeUrl: secondNodeUrl, tokens: [deal.giveToken, deal.getToken], metas: { [deal.getToken]: meta }, shown: shown ?? {} });\n",
-      keep: true,
-      put: `      // ${MARK}: its fee (a token transfer the taker signs) goes in the same transaction, after the take
-      operations = operations.concat(clone(extraOperations));
-`,
+      find: 'export const UPGRADEABLE_ESCROWS = Object.freeze({ mainnet: Object.freeze([]), test: Object.freeze([]) });',
+      put: `// ${MARK}: our upgradeable escrow (afp-escrow/1) comes from js/pools-config.js
+// (POOLS_CONFIG.escrowUpgradeable = { mainnet: [{ address, owner, feeTo }], test: [{ address?, owner, feeTo? }] }), set
+// only in a reviewed pull request after Carl uploaded it. Only well-formed entries count: a mainnet entry needs an
+// address, an owner and feeTo = the site's Koinos fee wallet (POOLS_CONFIG.feeTo: with no feeTo the escrow's own
+// fee quote could name any wallet); on a test network feeTo, when given, must be an address. Missing = none listed.
+const AFP_UP = globalThis.POOLS_CONFIG?.escrowUpgradeable || {};
+const afpAddr = (v) => typeof v === 'string' && /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(v);
+const afpFee = globalThis.POOLS_CONFIG?.feeTo;
+const afpUp = (list, mainnet) => Object.freeze((Array.isArray(list) ? list : [])
+  .filter((u) => u && afpAddr(u.owner) && (mainnet
+    ? afpAddr(u.address) && afpAddr(afpFee) && u.feeTo === afpFee
+    : (u.address === undefined || afpAddr(u.address)) && (u.feeTo === undefined || afpAddr(u.feeTo))))
+  .map((u) => Object.freeze({ ...(u.address ? { address: u.address } : {}), owner: u.owner, ...(u.feeTo ? { feeTo: u.feeTo } : {}) })));
+export const UPGRADEABLE_ESCROWS = Object.freeze({ mainnet: afpUp(AFP_UP.mainnet, true), test: afpUp(AFP_UP.test, false) });`,
     },
   ],
 };

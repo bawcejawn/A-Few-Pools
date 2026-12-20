@@ -66,7 +66,7 @@ const loadKey = (provider, contract) => {
 async function uploadCost(provider, bytes) {
   try {
     const r = (await provider.call('chain.get_resource_limits', {})).resource_limit_data;
-    return bytes * (Number(r.disk_storage_cost) + Number(r.network_bandwidth_cost)) + 2000000 * Number(r.compute_bandwidth_cost);
+    return bytes * (Number(r.disk_storage_cost) + Number(r.network_bandwidth_cost)) + 10000000 * Number(r.compute_bandwidth_cost); // RUN 5: a gated upload reads the whole transaction and hashes the code in authorize (measured 5.4M compute on the local chain); 10M leaves room
   } catch (e) { return null; }
 }
 async function getMeta(provider, id) {
@@ -163,7 +163,7 @@ async function sendSigned(file, rpc) {
   if (isUp) {
     const { st, up } = await readState(provider, f.contract);
     if (st.owner !== f.owner) no('The contract\'s owner is not the wallet that pays this file.');
-    if (!Number(up.announced_at || 0) || Date.now() > Number(up.allowed_until)) no('The upload window is not open: announce the upgrade on the Owner page first, then prepare a fresh file.');
+    { const why = announceProblem(up, local, Date.now()); if (why) no(why); }
     let m = {}; try { m = await getMeta(provider, f.contract); } catch (e) {}
     const bad = fromCheck(hashHex(m.hash)); if (bad) no(bad);
   }
@@ -197,6 +197,20 @@ async function upgradeOps(provider, signer) {
   const c = new Contract({ id: signer.address, abi: ABI, provider, signer, bytecode: fs.readFileSync(WASM) });
   return [(await c.deploy({ abi: JSON.stringify(ABI), ...UPGRADE_FLAGS, onlyOperation: true })).operation];
 }
+// RUN 5 (AB-116/AB-123): from Baskets v3 an announcement names the code (code_sha256, base64url) and opens the upload
+// only from allowed_from (24 hours later). The running v2 names no code and has no allowed_from (open at once).
+// Returns why this build can't be uploaded now, or '' when it can.
+function announceProblem(up, wasm, now) {
+  if (!Number(up.announced_at || 0)) return 'No upgrade is announced. On the Owner page, press "Announce Baskets upgrade" first.';
+  if (now > Number(up.allowed_until)) return `The upload window closed at ${new Date(Number(up.allowed_until)).toLocaleString()}. Announce again.`;
+  if (up.allowed_from && now < Number(up.allowed_from)) return `The upload window opens at ${new Date(Number(up.allowed_from)).toLocaleString()} (24 hours after the announcement). Try again then.`;
+  if (up.allowed_from && !up.code_sha256) return 'The announcement names no code (left from before v3): the chain would refuse any upload. Cancel the upgrade and announce this build.';
+  if (up.code_sha256) {
+    const named = Buffer.from(String(up.code_sha256), 'base64url').toString('hex');
+    if (named !== wasm) return `The announcement names code ${named.slice(0, 16)}..., not this build (${wasm.slice(0, 16)}...). The chain would refuse the upload. Cancel the upgrade and announce this build.`;
+  }
+  return '';
+}
 async function readState(provider, contract) {
   const c = new Contract({ id: contract, abi: ABI, provider });
   const st = (await retry(() => c.functions.get_settings(), 'the settings')).result || {};
@@ -218,8 +232,7 @@ async function upgrade(contract, rpc) {
   const { st, up } = await readState(provider, contract);
   const owner = st.owner, now = Date.now();
   if (!isAddr(owner)) throw new Error('Could not read the contract\'s owner. Nothing was prepared.');
-  if (!Number(up.announced_at || 0)) throw new Error('No upgrade is announced. On the Owner page, press "Announce Baskets upgrade" first. Nothing was prepared.');
-  if (now > Number(up.allowed_until)) throw new Error(`The upload window closed at ${new Date(Number(up.allowed_until)).toLocaleString()}. Announce again. Nothing was prepared.`);
+  { const why = announceProblem(up, wasm, now); if (why) throw new Error(why + ' Nothing was prepared.'); }
   const rc = Number(await retry(() => provider.getAccountRc(owner), 'the owner\'s mana')), need = await uploadCost(provider, bytecode.length);
   console.log(`Baskets contract  ${contract}\nNew code          ${wasm}\nOwner (pays)      ${owner}\nOwner mana        ${(rc / E8).toFixed(2)} KOIN${need ? `   this needs about ${(need / E8).toFixed(2)}` : ''}`);
   if (need && rc < need * 1.25) throw new Error(`Not enough mana on the owner wallet (has ${(rc / E8).toFixed(2)}, needs about ${(need * 1.25 / E8).toFixed(2)} with a margin). Nothing was prepared.`);
@@ -253,7 +266,8 @@ async function status(contract, rpc) {
   const open = Number(up.announced_at || 0) > 0 && Date.now() <= Number(up.allowed_until || 0);
   console.log(`Owner               ${st.owner || '(none)'}${st.pending_owner ? `   (offered to ${st.pending_owner})` : ''}`);
   console.log(`Payments go to      ${st.fee_to || '(none)'}`);
-  console.log(`Upgrade window      ${open ? `OPEN until ${new Date(Number(up.allowed_until)).toLocaleString()}  <- press "Cancel Baskets upgrade" unless you are uploading now` : 'closed'}`);
+  const from = Number(up.allowed_from || up.announced_at || 0); // RUN 5: v3 opens the upload 24 hours after announcing
+  console.log(`Upgrade window      ${!open ? 'closed' : Date.now() < from ? `ANNOUNCED, opens ${new Date(from).toLocaleString()} until ${new Date(Number(up.allowed_until)).toLocaleString()}  <- press "Cancel Baskets upgrade" if you did not do this` : `OPEN until ${new Date(Number(up.allowed_until)).toLocaleString()}  <- press "Cancel Baskets upgrade" unless you are uploading now`}`);
   return { ...v, settings: st, upgrade: up, open };
 }
 
@@ -315,4 +329,4 @@ async function main() {
   console.log('Usage: node deploy.js keygen | deploy <owner> <feeTo> <rpc> | upgrade <contract> <rpc> --yes | send <signed file> <rpc> | confirm <file> <rpc> | verify <contract> [rpc] | status <contract> [rpc]');
 }
 if (require.main === module) main().catch(e => { console.error(e.message || e); process.exit(1); });
-module.exports = { setupOps, upgradeOps, SETTINGS, FLAGS, UPGRADE_FLAGS, UPGRADE_FROM_SHA256, fromCheck };
+module.exports = { setupOps, upgradeOps, SETTINGS, FLAGS, UPGRADE_FLAGS, UPGRADE_FROM_SHA256, fromCheck, announceProblem };

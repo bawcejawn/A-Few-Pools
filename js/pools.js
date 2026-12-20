@@ -133,6 +133,8 @@
     return o;
   }
   const b64 = s => Uint8Array.from(atob(String(s || '').replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+  // 64 hex characters (a sha256) -> base64url, how koilib takes a plain bytes field
+  const b64url = hex => btoa(String.fromCharCode(...String(hex).match(/../g).map(x => parseInt(x, 16)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   // KOIN's USD price: the liquidity-weighted median of every KOIN/stablecoin pool with enough money in it
   // (js/koinprice.js). One near-empty pool must not move the price the whole site shows, so there is no
   // single-pool fallback: no usable pool = no USD price shown.
@@ -754,8 +756,10 @@
     await send([await op(pool, 'enable_upgrade_delay', {})], 'Switch the upgrade delay on');
   }
   async function doAnnounce() {
-    if (!(await review({ title: 'Announce a code upgrade', intro: V2.delay ? `Public and on-chain. The contract key can upload new code from ${delayH()} hours after this, for 7 days.` : 'Public and on-chain. The contract key can upload new code from now, for 24 hours. Press "Cancel upgrade" after the upload.', rows: [['Contract', short(CONTRACT)]], warn: 'Only do this when you are about to upgrade (Claude gives you the steps).' }))) return;
-    await send([await op(pool, 'announce_upgrade', {})], 'Announce upgrade');
+    // AB-123: from pool v5 the announcement names the new code (the reviewed build pinned here) and the three authorize
+    // flags; only that exact upload is then accepted. (Pool v4 ignores these fields.)
+    if (!(await review({ title: 'Announce a code upgrade', intro: V2.delay ? `Public and on-chain. The contract key can upload new code from ${delayH()} hours after this, for 7 days.` : 'Public and on-chain. The contract key can upload new code from now, for 24 hours. Press "Cancel upgrade" after the upload.', rows: [['Contract', short(CONTRACT)], ['New code (sha256)', POOL_WASM_SHA256]], warn: 'Only do this when you are about to upgrade (Claude gives you the steps).' }))) return;
+    await send([await op(pool, 'announce_upgrade', { code_sha256: b64url(POOL_WASM_SHA256), authorizes_call_contract: true, authorizes_transaction_application: true, authorizes_upload_contract: true })], 'Announce upgrade');
   }
   // v3 owner handover, step 1 (owner): propose a new owner wallet, or cancel a proposal
   async function doPropose(cancel) {
@@ -781,8 +785,9 @@
   async function doBkAnnounce() {
     if (!CFG.baskets) throw new Error('This page does not know the Baskets contract.');
     if (!W.address || ((await bkC().functions.get_settings()).result || {}).owner !== W.address) throw new Error('Connect the Baskets owner wallet first.');
-    if (!(await review({ title: 'Announce a Baskets code upgrade', intro: 'Public and on-chain. For 24 hours, ONE upload paid by this wallet and signed by the Baskets contract key is allowed. Press "Cancel Baskets upgrade" right after the upload.', rows: [['Contract', CFG.baskets]], warn: 'This is the Baskets contract, not the pool. Only do this when you are about to upgrade it (Claude gives you the steps).' }))) return;
-    await send([await op(bkC(), 'announce_upgrade', {})], 'Announce Baskets upgrade');
+    if (!(await review({ title: 'Announce a Baskets code upgrade', intro: 'Public and on-chain. It names the new Baskets code (this site\'s build). ONE upload of exactly that code, paid by this wallet and signed by the Baskets contract key, is allowed: from 24 hours to 8 days after this (the Baskets contract running today allows it at once, within 24 hours). Press "Cancel Baskets upgrade" right after the upload.', rows: [['Contract', CFG.baskets], ['New code (sha256)', BASKETS_WASM_SHA256.slice(0, 16) + '...']], warn: 'This is the Baskets contract, not the pool. Only do this when you are about to upgrade it (Claude gives you the steps).' }))) return;
+    // RUN 5 AB-123: Baskets v3 takes the new code's sha256 and the three flags (the v2 running today ignores them)
+    await send([await op(bkC(), 'announce_upgrade', { code_sha256: b64url(BASKETS_WASM_SHA256), authorizes_call_contract: true, authorizes_transaction_application: true, authorizes_upload_contract: true })], 'Announce Baskets upgrade');
     await paintBk();
   }
   async function doBkCancel() {
@@ -792,12 +797,42 @@
     await send([await op(bkC(), 'cancel_upgrade', {})], 'Cancel Baskets upgrade');
     await paintBk();
   }
+  // RUN 5 AB-124: Roadmap votes upgrade window, its own buttons (as Baskets)
+  async function vtOwnerCheck() {
+    if (!CFG.votes || !window.VOTES_ABI) throw new Error('This page does not know the Roadmap votes contract.');
+    if (!W.address || ((await vtC().functions.get_settings()).result || {}).owner !== W.address) throw new Error('Connect the Roadmap votes owner wallet first.');
+  }
+  async function doVtAnnounce() {
+    await vtOwnerCheck();
+    if (!(await review({ title: 'Announce a Roadmap votes code upgrade', intro: 'Public and on-chain. It names the new Roadmap votes code (this site\'s build). ONE upload of exactly that code, paid by this wallet and signed by the Roadmap votes contract key, is allowed (the Roadmap votes contract running today allows it at once, within 24 hours; the new code waits 24 hours for later upgrades). Press "Cancel Roadmap votes upgrade" right after the upload.', rows: [['Contract', CFG.votes], ['New code (sha256)', VOTES_WASM_SHA256.slice(0, 16) + '...']], warn: 'This is the Roadmap votes contract, not the pool. Only do this when you are about to upgrade it (Claude gives you the steps).' }))) return;
+    // RUN 5 AB-123: the fixed Votes takes the new code's sha256 and the three flags (the code running today ignores them)
+    await send([await op(vtC(), 'announce_upgrade', { code_sha256: b64url(VOTES_WASM_SHA256), authorizes_call_contract: true, authorizes_transaction_application: true, authorizes_upload_contract: true })], 'Announce Roadmap votes upgrade');
+    await paintVt();
+  }
+  async function doVtCancel() {
+    await vtOwnerCheck();
+    if (!(await review({ title: 'Cancel the Roadmap votes upgrade window', intro: 'Closes the Roadmap votes upload window. No upload is possible until the next announcement.', rows: [['Contract', CFG.votes]] }))) return;
+    await send([await op(vtC(), 'cancel_upgrade', {})], 'Cancel Roadmap votes upgrade');
+    await paintVt();
+  }
+  async function paintVt() {
+    const el = $('vtUpNow'); if (!el || !CFG.votes || !window.VOTES_ABI) return;
+    try {
+      const up = (await vtC().functions.get_upgrade()).result || {}, a = Number(up.announced_at || 0);
+      const open = !!a && Date.now() <= Number(up.allowed_until), from = Number(up.allowed_from || a);
+      el.textContent = !open ? 'No Roadmap votes upgrade window open.' : Date.now() < from ? `Roadmap votes upgrade ANNOUNCED: upload allowed from ${new Date(from).toLocaleString()} to ${new Date(Number(up.allowed_until)).toLocaleString()}. Press "Cancel Roadmap votes upgrade" if you did not do this.` : `Roadmap votes upgrade window OPEN until ${new Date(Number(up.allowed_until)).toLocaleString()}. Press "Cancel Roadmap votes upgrade" unless you are uploading right now.`;
+      $('vtCancel').disabled = !a;
+      el.classList.toggle('open', open);
+    } catch (e) { el.textContent = 'Could not read the Roadmap votes upgrade window just now.'; }
+  }
   async function paintBk() {
     const el = $('bkUpNow'); if (!el || !CFG.baskets) return;
     try {
       const up = (await bkC().functions.get_upgrade()).result || {}, a = Number(up.announced_at || 0);
       const open = !!a && Date.now() <= Number(up.allowed_until);
-      el.textContent = open ? `Baskets upgrade window OPEN until ${new Date(Number(up.allowed_until)).toLocaleString()}. Press "Cancel Baskets upgrade" unless you are uploading right now.` : 'No Baskets upgrade window open.';
+      // RUN 5 AB-116: from Baskets v3 the upload waits 24 hours (allowed_from); v2 has no allowed_from (at once)
+      const from = Number(up.allowed_from || a);
+      el.textContent = !open ? 'No Baskets upgrade window open.' : Date.now() < from ? `Baskets upgrade ANNOUNCED: upload allowed from ${new Date(from).toLocaleString()} to ${new Date(Number(up.allowed_until)).toLocaleString()}. Press "Cancel Baskets upgrade" if you did not do this.` : `Baskets upgrade window OPEN until ${new Date(Number(up.allowed_until)).toLocaleString()}. Press "Cancel Baskets upgrade" unless you are uploading right now.`;
       $('bkCancel').disabled = !a;
       el.classList.toggle('open', open);
     } catch (e) { el.textContent = 'Could not read the Baskets upgrade window just now.'; }
@@ -813,7 +848,7 @@
   const rebuildTx = async t => { const h = t.header; return JSON.parse(JSON.stringify(await Transaction.prepareTransaction({ header: { chain_id: h.chain_id, rc_limit: h.rc_limit, nonce: h.nonce, payer: h.payer, ...(h.payee ? { payee: h.payee } : {}) }, operations: JSON.parse(JSON.stringify(t.operations)) }))); };
   const rebuildId = async t => (await rebuildTx(t)).id;
   // the pool code build "Send prepared upgrade" accepts: v5 (AB-064 amount bound, AB-067 upgrade events name pool + owner, AB-065 direct calls + Share lock, AB-050 hold_token on owner fees, AB-094 block-time busy flag, AB-095 direct calls for every user action, AB-113 handover clears Share lock + limits) (contracts/pool/build/release/pool.wasm; a test checks it)
-  const POOL_WASM_SHA256 = '153682ed8722799e36cc971b43a026452c380685c5d865f1e592bf5b86f5c431';
+  const POOL_WASM_SHA256 = '2ae999c5333fc3262d08d8bb7d0b2d3bd60db9732859f6ac8c8697018a9ab86b';
   // Baskets (audit round 3): the same flow for an upgrade of the Baskets contract (contracts/baskets/deploy.js upgrade)
   const bkC = () => new Contract({ id: CFG.baskets, abi: window.BASKETS_ABI, provider });
   const POOL_TARGET = () => ({ contract: CONTRACT, kinds: ['upgrade', 'reupload'], wasm: POOL_WASM_SHA256, name: 'pool', abi: JSON.stringify(window.POOL_ABI),
@@ -828,8 +863,23 @@
   };
   const BASKETS_TARGET = () => ({ contract: CFG.baskets, kinds: ['baskets-upgrade'], wasm: BASKETS_WASM_SHA256, name: 'Baskets', abi: JSON.stringify(window.BASKETS_ABI),
     from: async () => { let live = ''; try { live = await liveCodeSha(CFG.baskets); } catch (e) {} return live === BASKETS_UPGRADE_FROM ? null : live ? `The live Baskets code (${live.slice(0, 16)}...) is not Baskets v2, the only code this upgrade was rehearsed from. Send Claude a screenshot.` : 'Could not read the live Baskets code fingerprint from the node. Try again in a minute.'; },
-    window: async () => { const up = (await bkC().functions.get_upgrade()).result || {}; return !!Number(up.announced_at || 0) && Date.now() <= Number(up.allowed_until); },
+    window: async () => upWindowOpen((await bkC().functions.get_upgrade()).result || {}),
     owner: async () => ((await bkC().functions.get_settings()).result || {}).owner, announce: 'Announce Baskets upgrade' });
+  // RUN 5 AB-124: the same flow for an in-place upgrade of the live Roadmap votes contract, only over the code set up on
+  // 2026-12-06 (contracts/votes/deploy.js upgrade; rehearsed in integration/votes.js)
+  const VOTES_UPGRADE_FROM = '129ef5a9cf7d9212b48e3443548718fb303ee8de580cfd948252060bbb659c2f';
+  const vtC = () => new Contract({ id: CFG.votes, abi: window.VOTES_ABI, provider });
+  const VOTES_TARGET = () => ({ contract: CFG.votes, kinds: ['votes-upgrade'], wasm: VOTES_WASM_SHA256, name: 'Roadmap votes', abi: JSON.stringify(window.VOTES_ABI),
+    from: async () => { let live = ''; try { live = await liveCodeSha(CFG.votes); } catch (e) {} return live === VOTES_UPGRADE_FROM ? null : live ? `The live Roadmap votes code (${live.slice(0, 16)}...) is not the code set up on 2026-12-06, the only code this upgrade was rehearsed from. Send Claude a screenshot.` : 'Could not read the live Roadmap votes code fingerprint from the node. Try again in a minute.'; },
+    window: async () => upWindowOpen((await vtC().functions.get_upgrade()).result || {}),
+    owner: async () => ((await vtC().functions.get_settings()).result || {}).owner, announce: 'Announce Roadmap votes upgrade' });
+  // RUN 5 AB-116: Baskets v3 and the fixed Votes open the upload only from allowed_from (24 hours after announcing);
+  // the code running today answers no allowed_from (open at once)
+  function upWindowOpen(up, now = Date.now()) {
+    const a = Number(up.announced_at || 0);
+    // (cancelled: only the pool's answer has it; Baskets and Votes clear announced_at instead)
+    return !!a && !up.cancelled && now >= Number(up.allowed_from || a) && now <= Number(up.allowed_until || 0);
+  }
   async function doSendPrepared(fileObj, tgt = POOL_TARGET()) {
     if (!tgt.contract) throw new Error('This page does not know that contract.');
     if (!W.address || W.address !== OWNER || (await tgt.owner()) !== W.address) throw new Error('Connect the owner wallet first.');
@@ -842,7 +892,7 @@
     // the contract only accepts the upload inside the announced window: check before the owner signs (else mana is wasted)
     if (!(await tgt.window())) throw new Error(`Not sent. The upload window is not open: press "${tgt.announce}" first (then get a fresh file from deploy.js).`);
     if (tgt.from) { const bad = await tgt.from(); if (bad) throw new Error('Not sent. ' + bad); }
-    if (!(await review({ title: r.file.what === 'reupload' ? 'Send the prepared re-upload' : r.file.what === 'baskets-upgrade' ? 'Send the prepared Baskets upgrade' : 'Send the prepared code upgrade', intro: 'This replaces the ' + tgt.name + ' contract\'s code with the code in the file. Compare the fingerprint with the one Claude gave you in chat: every character must match.', rows: r.rows, warn: 'Only send a file Claude gave you, right after "' + tgt.announce + '". If anything looks different, press Cancel.' }))) return;
+    if (!(await review({ title: r.file.what === 'reupload' ? 'Send the prepared re-upload' : r.file.what === 'baskets-upgrade' ? 'Send the prepared Baskets upgrade' : r.file.what === 'votes-upgrade' ? 'Send the prepared Roadmap votes upgrade' : 'Send the prepared code upgrade', intro: 'This replaces the ' + tgt.name + ' contract\'s code with the code in the file. Compare the fingerprint with the one Claude gave you in chat: every character must match.', rows: r.rows, warn: 'Only send a file Claude gave you, right after "' + tgt.announce + '". If anything looks different, press Cancel.' }))) return;
     if (!(window.TermsGate && await window.TermsGate.beforeSend())) throw new Error('You need to agree to the Terms of Use before sending a transaction.');
     W.busy = true; renderAll();
     try {
@@ -884,7 +934,7 @@
   const BASKETS_SETTINGS = { price_per_week: '1000000000', max_active: 50, request_fee: '100000000' };
   // the fingerprint of contracts/baskets/build/release/baskets.wasm: initialize RUNS inside a transaction the owner wallet
   // signs, so only this exact code may be set up from here (a test checks it against the build)
-  const BASKETS_WASM_SHA256 = '9d8efb344db06f05f0ae9fb99b12db973c2cae9ca40bc7ee9f296218a93c9d42';
+  const BASKETS_WASM_SHA256 = '461d208720091db25f825c86ec65f61104247b9289f29de4edc96c29faf659b6';
   const basketsOps = (contract, bytecodeB64) => window.AFPPrepared.basketsSetupOps(Contract, window.BASKETS_ABI, contract, bytecodeB64,
     { owner: W.address, pay_token: window.OFFICIAL_TOKENS.koinos.find(t => t.sym === 'vUSDT').id, fee_to: CFG.feeTo, ...BASKETS_SETTINGS });
   async function doSendBaskets(fileObj) {
@@ -933,7 +983,7 @@
   // wallet, signed by the new contract key): the upload with all three permission flags on plus initialize (this wallet
   // becomes owner). The page only sends the exact committed build with its own ABI (js/prepared-upload.js
   // checkPreparedVotes; a test checks the fingerprint).
-  const VOTES_WASM_SHA256 = '6df6d9cac2f2a4b39a0f5a4357a07d39ac31b007cbec23e7e30baab5fff85ae3';
+  const VOTES_WASM_SHA256 = 'a354cf6ffa237bd82264492527168669ff984195f6815ba8c1a609433a11250e';
   // AB-049: only items the owner opened accept votes. Opening = set_rule(item, mode 0: one wallet, one vote), owner
   // only, and only while nobody has voted on the item yet (the contract refuses otherwise)
   async function doVtOpen() {
@@ -951,7 +1001,7 @@
   // (paid by the owner wallet, signed by the new contract key): the upload with all three flags on plus initialize with
   // this site's pool contract. The lock has no owner and its code can never change (js/prepared-upload.js
   // checkPreparedSharelock; a test checks the fingerprint).
-  const SHARELOCK_WASM_SHA256 = 'b7dcd05ce14c0bb538ebe9cd3ffad5698f926b02b7169152b8f6ebe6cd5ac445';
+  const SHARELOCK_WASM_SHA256 = '6909c35315e0052f9d08ce0e635ee5eaea796013b19548fd0e51ee1b21ff00b1';
   // Offer board set-up (one time, Escrow swap + Cross-chain swap pages), the same way: contracts/offers/deploy.js; the
   // upload with all three flags on plus initialize with the 1 vUSDT listing fee to the fee wallet. No owner. The page
   // only sends the exact committed build (js/p2p-board.js names the same fingerprint; a test checks both).
@@ -1515,7 +1565,7 @@
     const P = window.AFPPocket;
     if (!P) throw new Error('Pocket Signer did not load. Refresh and try again.');
     // opened straight from the click: browsers block a tab opened any other way (after the Terms box, say)
-    if (!P.openPocket()) throw new Error('Your browser blocked the Pocket Signer tab. Allow pop-ups for this site, then press Pocket Signer again.');
+    if (!P.openPocket()) throw new Error('Your browser blocked the Pocket Signer tab. Allow pop-ups for this site and tap again.');
     return (async () => {
       if (!(window.TermsGate && await window.TermsGate.connect())) { toast('Not connected: agree to the Terms to use Pocket Signer here. You can close the Pocket Signer tab.', 'info', 10000); return; }
       toast('In the Pocket Signer tab: open your key there, then tap "Share my address" and come back here.', 'info', 12000);
@@ -1703,7 +1753,11 @@
     let rcNow = null; // KOIN of mana read just before signing (for the plain mana messages)
     try {
       let id;
+      // AB-116: every own contract the transaction calls must still run checked code, read right before it is sent
+      if (!window.AFPCodePin) throw new Error('The code check did not load. Refresh the page. Nothing was sent.');
+      const pin = () => window.AFPCodePin.check(provider, ops);
       if (viaKV(W.address)) {
+        await pin(); // KOIN Vault signs and sends in one step, so the last check is just before handing it over (known gap: its approval can take minutes)
         id = await kvSend(ops, label); // KOIN Vault checks mana and builds, signs and submits the transaction itself
       } else {
         const rc = Number(await provider.getAccountRc(W.address)); rcNow = rc / 1e8;
@@ -1717,12 +1771,13 @@
           // the answer is this transaction with one more signature, and this page sends it to the node itself
           if (!window.AFPPocket) throw new Error('Pocket Signer did not load. Refresh and try again. Nothing was signed.');
           const signed = await window.AFPPocket.pocketSigner(W.address).signTransaction(JSON.parse(JSON.stringify(tx)));
+          await pin();
           res = await provider.sendTransaction(signed, true);
           res = { ...res, transaction: { ...(res && res.transaction), id: signed.id } };
         } else {
           const signer = wcMode ? await wcSigner(W.address) : kondor.getSigner(W.address);
           // the wallet only signs; what it signed is checked against what was built before it is sent (AB-073)
-          res = await AFPSignedCheck.signCheckSend({ signer, provider, tx, rcAvailable: rc, abis: plainAbis });
+          res = await AFPSignedCheck.signCheckSend({ signer, provider, tx, rcAvailable: rc, abis: plainAbis }); // (runs the code pin after the check)
         }
         id = res.transaction.id;
         if (res.receipt && res.receipt.reverted) throw new Error('The transaction reverted (the price moved past your minimum). Nothing was traded.');
@@ -1900,6 +1955,12 @@
     $('bkUpSend').onclick = () => { $('bkUpFile').value = ''; $('bkUpFile').click(); };
     $('bkUpFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(fo => doSendPrepared(fo, BASKETS_TARGET()))(f); };
     paintBk();
+    $('vtUp').hidden = !CFG.votes;
+    $('vtAnnounce').onclick = guarded(doVtAnnounce);
+    $('vtCancel').onclick = guarded(doVtCancel);
+    $('vtUpSend').onclick = () => { $('vtUpFile').value = ''; $('vtUpFile').click(); };
+    $('vtUpFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(fo => doSendPrepared(fo, VOTES_TARGET()))(f); };
+    paintVt();
     $('vtSetup').hidden = !!CFG.votes;
     $('bkSend').onclick = () => { $('bkFile').value = ''; $('bkFile').click(); };
     $('bkFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(doSendBaskets)(f); };

@@ -18,7 +18,7 @@ Owner-created constant-product (x·y=k) pools with a per-pool fee the owner can 
 | `set_pool_fees(token_a, token_b, fee_bps, owner_share_bps)` | owner | v2: change fee (1–300) and owner share (0–2000 bps of the fee) |
 | `set_paused(value)` | owner | v2: stop/resume swaps and deposits; withdrawals always work |
 | `announce_upgrade`, `cancel_upgrade` | owner | v2: open/close the code-upload window (see below) |
-| `enable_upgrade_delay` | owner, once | v2: switch the 48-hour upgrade delay on, for good |
+| `enable_upgrade_delay` | owner, once | v2: switch the upgrade delay on, for good (48 hours up to v4, 24 hours from v5) |
 | `set_fee_settings(fee_to, collector)` | owner | who besides the owner may collect owner fees, and where that collector's claims are paid (the owner can still claim to any address) |
 | `add_liquidity(from, token_a, token_b, amount_a, amount_b, min_shares)` | anyone | first deposit sets the price; later ones use the pool ratio |
 | `remove_liquidity(from, token_a, token_b, shares, min_a, min_b)` | share holder | burn shares, get both tokens (fees included) |
@@ -79,6 +79,15 @@ v2 (`authorize` override, uploaded with `authorizes_call_contract` and `authoriz
 - Tokens leave the pool only when the pool's own code sends them. A transfer signed with the contract key is refused.
 - A code upload needs **two keys**: the owner's public `announce_upgrade`, then the contract key's signature on the upload
   (from v4 also: paid by the owner wallet, one upload per announcement; see v4 above).
-- The 48-hour delay is **built in but off**: while off, the upload may follow the announcement at once (within 24 hours).
-  `enable_upgrade_delay` (owner, one way, can never be undone) switches it on: then uploads are allowed only 48 hours to
-  9 days after an announcement. Run `cancel_upgrade` after every upload.
+- The upgrade delay (48 hours up to v4, 24 hours from v5) is **built in but off**: while off, the upload may follow the announcement at once (within 24 hours).
+  `enable_upgrade_delay` (owner, one way, can never be undone) switches it on: then uploads are allowed only 24 hours to
+  8 days after an announcement (48 hours to 9 days up to v4). From v5 the announcement names the new code's sha256 and
+  the upload must carry exactly that code with all three authorize flags on (AB-123); one upload uses it up.
+- v5 (AB-115): while the delay is on, a new Share lock named with `set_share_lock` takes effect only when the owner calls
+  `accept_share_lock` 24 hours to 8 days later (clearing it stays instant), and the named Share lock may move only the
+  shares of the `lock` call the account itself signed in the same transaction.
+  Only top-level `lock` operations in the transaction count (one share move per matching lock call); a `lock` reached
+  through another contract is not seen, so the Share lock's move is refused there. The bot emails when a Share lock change
+  is announced or dropped (`pool.share_lock_announce_event`).
+  Each Share lock move keeps a small permanent record (about 120 bytes, paid in mana by the account that locks) so the
+  same lock call can't be used twice; nothing deletes these records.

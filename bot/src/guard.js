@@ -27,6 +27,7 @@ function alive(pid) { try { process.kill(pid, 0); return true; } catch (e) { ret
 // pauses again. Anything other than a correctly signed "paused": false means paused.
 // It never contacts GitHub. Without a worker address or public key in config.json it stays paused and says why.
 const crypto = require('crypto');
+const FUTURE_SLACK_MS = 10 * 60e3; // AB-130: how far ahead of this PC's clock a signed decision may be
 const SPKI_ED25519 = Buffer.from('302a300506032b6570032100', 'hex');
 const pauseMessage = (seq, paused) => `afp-pause:${seq}:${paused ? 1 : 0}`;
 function pauseKey(b64) {
@@ -58,7 +59,7 @@ class WorkerPause {
     // the newest owner decision ever seen (its seq), kept on disk: an older decision never lifts a pause (AB-077)
     this.stateFile = opts.stateFile || null;
     this.seen = 0;
-    if (this.stateFile) { try { const j = JSON.parse(fs.readFileSync(this.stateFile, 'utf8')); if (j && Number.isSafeInteger(j.seq) && j.seq > 0) this.seen = j.seq; } catch (e) {} }
+    if (this.stateFile) { try { const j = JSON.parse(fs.readFileSync(this.stateFile, 'utf8')); if (j && Number.isSafeInteger(j.seq) && j.seq > 0) this.seen = Math.min(j.seq, Date.now() + FUTURE_SLACK_MS); } catch (e) {} } // AB-130: a future seq saved before the fix can't lock out real decisions
   }
   async read() {
     if (!this.url) return { paused: true, reason: 'remote pause not set up: no "alerts" worker address in config.json (run workers/alerts/setup-alerts.mjs)' };
@@ -68,13 +69,16 @@ class WorkerPause {
     const d = await r.json();
     if (!this.key) return { paused: true, reason: 'remote pause not set up: no "pause": { "publicKey" } in config.json (run workers/alerts/setup-alerts.mjs)' };
     if (!verifyPause(this.key, d)) return { paused: true, reason: 'the pause decision on the worker is NOT signed with your pause key: ignored, staying paused' };
+    // AB-130: a decision dated in the future is not trusted (whoever serves the worker could keep a "running" one for
+    // a year): it counts as paused and is not remembered, so the owner's real decisions still go through
+    if (d.seq > Date.now() + FUTURE_SLACK_MS) return { paused: true, reason: `the pause decision on the worker is dated ${new Date(d.seq).toISOString()}, in the future (this PC's clock or the worker is wrong): ignored, staying paused. Check the PC clock, then sign a fresh decision (remote-pause-off.bat)` };
     if (d.seq < this.seen) return { paused: true, reason: 'the worker gave an older pause decision than the newest one seen: staying paused until a NEWER decision (remote-pause-off.bat)' };
     if (d.seq > this.seen) {
       this.seen = d.seq;
       if (this.stateFile) { try { const tmp = this.stateFile + '.tmp'; fs.writeFileSync(tmp, JSON.stringify({ seq: d.seq })); fs.renameSync(tmp, this.stateFile); } catch (e) {} }
     }
     const paused = d.paused !== false;
-    this.runningUntil = paused ? 0 : d.seq + this.runningMaxMs;
+    this.runningUntil = paused ? 0 : Math.min(d.seq, Date.now()) + this.runningMaxMs; // AB-130
     if (!paused && Date.now() - d.seq > this.runningMaxMs) {
       return { paused: true, reason: `your signed "running" decision of ${new Date(d.seq).toISOString()} is older than ${Math.round(this.runningMaxMs / 86400e3)} days (AB-106): staying paused until you sign a fresh one (remote-pause-off.bat)` };
     }
