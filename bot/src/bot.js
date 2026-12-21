@@ -1211,7 +1211,7 @@ class Bot {
       const gains = book.gainsOf(g.closer && g.closer.tx);
       if (!gains || !gains.length) continue;
       let k = 0n; for (const x of gains) { try { k += await this.koinValue(x.token === ADDR.KOIN ? 'koin' : x.token, BigInt(x.raw)); } catch (e) {} }
-      g.priced = g.value; g.netted = toK(k);
+      if (k > 0n) { g.priced = g.value; g.netted = toK(k); } // a take in tokens with no price: the bot's own price stays
     }
     const shown = g => (g.netted != null ? g.netted : g.value);
     const lost = lost0.filter(g => shown(g) >= logMin).sort((a, b) => shown(b) - shown(a));
@@ -1504,9 +1504,11 @@ class Bot {
             // same loop in a row (within 10 min) park it: 2 min, then loops.failCooldownMin (a loop the chain keeps
             // refusing must not keep burning mana). A loop that lands starts the count again.
             const key = Bot.loopKey(group[0].l), runs = this.revertRuns = this.revertRuns || new Map();
-            const was = runs.get(key), n = was && Date.now() - was.at < 10 * 60e3 ? was.n + 1 : 1;
+            // the count is kept past the long park, so a loop that keeps reverting stays parked the long way
+            const keepMs = Math.max(10, (Number(mins) || 30) + 10) * 60e3;
+            const was = runs.get(key), n = was && Date.now() - was.at < keepMs ? was.n + 1 : 1;
             runs.set(key, { n, at: Date.now() });
-            if (runs.size > 500) for (const [k, v] of runs) if (Date.now() - v.at >= 10 * 60e3) runs.delete(k);
+            if (runs.size > 500) for (const [k, v] of runs) if (Date.now() - v.at >= keepMs) runs.delete(k);
             const waitMin = n === 1 ? 0 : n === 2 ? 2 : mins;
             if (waitMin) (this.badLoops = this.badLoops || new Map()).set(key, Date.now() + waitMin * 60e3);
             const path = group[0].pathIds.map(symOf).join('>');
@@ -1545,11 +1547,12 @@ class Bot {
         (this.badLoops = this.badLoops || new Map()).set(Bot.loopKey(l), Date.now() + mins * 60e3);
         this.log(`LOOP refused, parked ${mins} min: ${pathIds.map(symOf).join('>')} [${info.venues.join('+')}] pools ${hops.map(h => h.pool).join(',')}: ${msg.slice(0, 300)}`);
         this.record({ kind: 'loop-refused', ...info, pools: hops.map(h => h.pool), error: msg.slice(0, 300), round });
-        if (round + 1 < (c.maxRounds ?? 10)) return this.loopCheck(round + 1);
+        // AB-098 (RUN 6): a refusal ends this pass; the next block prices every loop again from fresh pools (no burst
+        // of up to maxRounds more sends after a refusal)
         return;
       }
       if (group.length > 1) this.batchRefusals = 0;
-      if (this.revertRuns) for (const g of group) this.revertRuns.delete(Bot.loopKey(g.l)); // landed: its revert count starts again
+      if (this.revertRuns && tx && tx.included !== false) for (const g of group) this.revertRuns.delete(Bot.loopKey(g.l)); // landed: its revert count starts again
       // AB-098: sent, but not seen in a block yet: nothing is booked now. The late check (settlePending) books it from
       // its block receipt once it is there (onLate), or drops it when it reverted or never landed.
       if (this.live && tx && tx.included === false && tx.id) {

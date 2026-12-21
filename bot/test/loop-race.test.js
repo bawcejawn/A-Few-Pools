@@ -64,11 +64,11 @@ test('reverts of the same loop in a row park it: 2 min, then failCooldownMin; a 
   await go(); assert.ok(parkedFor(bot, a) <= 0, 'after a landing, a revert counts as the first again');
 });
 
-test('a revert long after the last one counts as the first again', async () => {
+test('a revert long after the last one (past the long park) counts as the first again', async () => {
   const { bot } = racer(['revert', 'revert']);
   const a = loop(bot, 'X');
   await bot.loopTrade({ best: { ...a, extra: [] }, known: () => true, c: bot.cfg.loops });
-  bot.revertRuns.get(Bot.loopKey(a.l)).at -= 11 * 60e3;
+  bot.revertRuns.get(Bot.loopKey(a.l)).at -= 41 * 60e3; // past failCooldownMin (30) + 10 min
   await bot.loopTrade({ best: { ...a, extra: [] }, known: () => true, c: bot.cfg.loops });
   assert.ok(parkedFor(bot, a) <= 0);
 });
@@ -121,4 +121,37 @@ test('txGains: a plain swap (paid one token, got another) has no gainer; a contr
   assert.strictEqual(txGains([tr(KOIN, SW, P1, 100), tr(UP, P1, SW, 50), sync(P1)]), null);
   assert.strictEqual(txGains([tr(KOIN, SW, P1, 100), tr(KOIN, P1, P2, 120), sync(P1), sync(P2)]), null, 'P2 emitted an event');
   assert.strictEqual(txGains([]), null);
+});
+
+test('a revert just after the long park still counts as in a row: the loop is parked the long way again', async () => {
+  const { bot } = racer(['revert', 'revert', 'revert', 'revert']);
+  const a = loop(bot, 'X');
+  const go = async () => { bot.badLoops && bot.badLoops.delete(Bot.loopKey(a.l)); await bot.loopTrade({ best: { ...a, extra: [] }, known: () => true, c: bot.cfg.loops }); };
+  await go(); await go(); await go();
+  bot.revertRuns.get(Bot.loopKey(a.l)).at -= 31 * 60e3; // the 30 min park just ended
+  await go(); assert.ok(parkedFor(bot, a) > 29 * 60e3);
+});
+
+test('a send not yet seen in a block does not reset the revert count', async () => {
+  const { bot } = racer(['revert']);
+  const a = loop(bot, 'X');
+  await bot.loopTrade({ best: { ...a, extra: [] }, known: () => true, c: bot.cfg.loops });
+  bot.sign = async () => ({ id: '0xlate', included: false });
+  bot.loopTrade = bot.loopTrade.bind(bot);
+  await bot.loopTrade({ best: { ...a, extra: [] }, known: () => true, c: bot.cfg.loops });
+  assert.strictEqual(bot.revertRuns.get(Bot.loopKey(a.l)).n, 1);
+});
+
+test('AB-098: a plain refusal parks the loop and ends the pass (no burst of more sends this block)', async () => {
+  const bot = mkBot({ maxRounds: 10 });
+  bot.live = true; bot.address = fakeSigner.getAddress();
+  bot.loopReady = async it => ({ ...it, minOut: it.plan.amountOut, pathIds: ['koin', 'X', 'koin'], info: { venues: ['koindx'] } });
+  bot.spendOp = async () => ({}); bot.chain = { swapOp: async () => ({}), balance: async () => 0n };
+  bot.sign = async () => { throw new Error('transaction reverted (min-return not met); nothing traded'); };
+  bot.log = () => {}; bot.record = () => {};
+  let checks = 0; bot.loopCheck = async () => { checks++; };
+  const a = loop(bot, 'X');
+  await bot.loopTrade({ best: { ...a, extra: [] }, known: () => true, c: bot.cfg.loops }, 0);
+  assert.strictEqual(checks, 0, 'no further pricing round after a refusal');
+  assert.ok(parkedFor(bot, a) > 29 * 60e3, 'the refused loop is parked');
 });
