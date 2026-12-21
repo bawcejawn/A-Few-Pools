@@ -26,6 +26,12 @@
     'α': 'a', 'β': 'b', 'ε': 'e', 'ζ': 'z', 'η': 'n', 'ι': 'i', 'κ': 'k', 'μ': 'u', 'ν': 'v', 'ο': 'o', 'ρ': 'p', 'τ': 't', 'υ': 'u', 'χ': 'x', 'ı': 'i', 'ς': 'c', 'ϳ': 'j',
     'Α': 'a', 'Β': 'b', 'Ε': 'e', 'Ζ': 'z', 'Η': 'h', 'Ι': 'i', 'Κ': 'k', 'Μ': 'm', 'Ν': 'n', 'Ο': 'o', 'Ρ': 'p', 'Τ': 't', 'Υ': 'y', 'Χ': 'x',
     'Ѵ': 'v', 'ѵ': 'v',
+    // AB-215: the other Cyrillic letters that look like a Latin one: shha (h), komi de (d), qa (q), we and omega (w),
+    // palochka (l, read as i like every l here), straight u (y), es with descender (c), en with tail and hook (h),
+    // ge (r), pe (n), ghe with stroke (f), komi sje (g), soft sign (b)
+    'һ': 'h', 'Һ': 'h', 'ԁ': 'd', 'Ԁ': 'd', 'ԛ': 'q', 'Ԛ': 'q', 'ԝ': 'w', 'Ԝ': 'w', 'ѡ': 'w', 'Ѡ': 'w', 'ӏ': 'l', 'Ӏ': 'l', 'ү': 'y', 'Ү': 'y',
+    'ұ': 'y', 'Ұ': 'y', 'ҫ': 'c', 'Ҫ': 'c', 'ӊ': 'h', 'Ӊ': 'h', 'ң': 'h', 'Ң': 'h', 'ӈ': 'h', 'Ӈ': 'h', 'г': 'r', 'п': 'n', 'Ғ': 'f', 'ғ': 'f', 'Ԍ': 'g', 'ԍ': 'g',
+    'ь': 'b', 'Ь': 'b',
     // AB-059: Latin small capitals, Cherokee capitals (read before lower-casing) and Armenian letters that look Latin
     'ᴀ': 'a', 'ʙ': 'b', 'ᴄ': 'c', 'ᴅ': 'd', 'ᴇ': 'e', 'ꜰ': 'f', 'ɢ': 'g', 'ʜ': 'h', 'ɪ': 'i', 'ᴊ': 'j', 'ᴋ': 'k', 'ʟ': 'l', 'ᴍ': 'm', 'ɴ': 'n', 'ᴏ': 'o', 'ᴘ': 'p', 'ʀ': 'r', 'ꜱ': 's', 'ᴛ': 't', 'ᴜ': 'u', 'ᴠ': 'v', 'ᴡ': 'w', 'ʏ': 'y', 'ᴢ': 'z',
     'Ꭺ': 'a', 'Ᏼ': 'b', 'Ꮯ': 'c', 'Ꭰ': 'd', 'Ꭼ': 'e', 'Ꮐ': 'g', 'Ꮋ': 'h', 'Ꭵ': 'i', 'Ꭻ': 'j', 'Ꮶ': 'k', 'Ꮮ': 'l', 'Ꮇ': 'm', 'Ꮲ': 'p', 'Ꮪ': 's', 'Ꭲ': 't', 'Ꮩ': 'v', 'Ꮃ': 'w', 'Ꮓ': 'z', 'Ꭴ': 'u', 'Ꮢ': 'r',
@@ -63,6 +69,12 @@
     const chars = [...String(sym || '').normalize('NFKC')].filter(c => !/[\s\p{Cf}._\-]/u.test(c));
     const letters = chars.filter(c => /[\p{L}\p{N}]/u.test(c) && !/[0-9]/.test(c));
     if (new Set(letters.map(scriptOf)).size >= 2) return true;
+    // AB-215: a symbol all in Cyrillic or Greek that reads as Latin letters for the most part ("ѴЕТ" + one letter the
+    // table does not know) is a copy with a gap, not a word; "ДОГ" (one letter of three reads Latin) stays a word
+    if (letters.length && /[\p{Script=Cyrillic}\p{Script=Greek}]/u.test(letters[0])) {
+      const read = [...fold(sym)].filter(c => /[\p{L}\p{N}]/u.test(c)), known = read.filter(c => /[a-z0-9]/.test(c)).length;
+      if (known > read.length - known) return true;
+    }
     return chars.some(c => !/[\p{L}\p{N}]/u.test(c) || LOOKALIKE.test(c));
   }
   function sameLook(q, k) {
