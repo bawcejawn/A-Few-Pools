@@ -7,6 +7,7 @@ const S = require('../../js/token-safety.js');
 
 const T = [
   { sym: 'KOIN', id: '15DJN4a8SgrbGhhGksSBASiSYjGnMU8dGL' }, { sym: 'vUSDT', id: '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh' },
+  { sym: 'RLE', id: '1Ee4FLRyLWEhmhGZzwiRe82yXtJmq5J7yJ' }, { sym: 'VHP', id: '12Y5vW6gk8GceH53YfRkRre2Rrcsgw7Naq' },
   { sym: 'vETH', id: '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG' }, { sym: 'WOLF', id: '1WoLfWoLfWoLfWoLfWoLfWoLfWoLfWoLf1' },
 ];
 const FAKE = '1FakeFakeFakeFakeFakeFakeFakeFake1';
@@ -24,10 +25,12 @@ test('AB-215: the other Cyrillic letters that look Latin are read as such', () =
 
 test('AB-215: an all-Cyrillic or all-Greek copy with one letter the table does not know is still blocked', () => {
   assert.match(String(why('ѴЕТ\u0429')), /not the real vETH/); // Щ is not in the table
+  assert.match(String(why('ѴЄТЋ')), /not the real vETH/); // Є and Ћ are in the table
+  assert.match(String(why('ҚОІИ')), /not the real KOIN/);
   assert.match(String(why('ΚΟΙ\u03A9')), /not the real KOIN/);
 });
 
 test('AB-215: words in Cyrillic or Greek that copy nothing stay usable', () => {
-  for (const sym of ['ДОГ', 'ЛУНА', 'ДЕНЬГИ', 'РУБЛЬ', 'ΩΩΩΩ', 'ΔΡΑΧΜΗ', 'ЖИЗА']) assert.strictEqual(why(sym), null, sym);
+  for (const sym of ['ДОГ', 'ГДЕ', 'ДНР', 'КОИН', 'ЛУНА', 'ДЕНЬГИ', 'РУБЛЬ', 'ΩΩΩΩ', 'ΔΡΑΧΜΗ', 'ЖИЗА']) assert.strictEqual(why(sym), null, sym);
   for (const t of T) assert.strictEqual(S.blockReason({ sym: t.sym, id: t.id }, T), null);
 });

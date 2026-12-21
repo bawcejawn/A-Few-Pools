@@ -28,9 +28,11 @@
     'Ѵ': 'v', 'ѵ': 'v',
     // AB-215: the other Cyrillic letters that look like a Latin one: shha (h), komi de (d), qa (q), we and omega (w),
     // palochka (l, read as i like every l here), straight u (y), es with descender (c), en with tail and hook (h),
-    // ge (r), pe (n), ghe with stroke (f), komi sje (g), soft sign (b)
+    // ghe with stroke (f), komi sje (g), soft sign (b), ukrainian ie (e), tshe and dje (h), ka with tails (k), dzhe (u),
+    // capital I (И, a mirrored N; small и looks like u)
+    'Є': 'e', 'є': 'e', 'Ћ': 'h', 'ћ': 'h', 'Ђ': 'h', 'ђ': 'h', 'Қ': 'k', 'қ': 'k', 'Ҡ': 'k', 'ҡ': 'k', 'Ӄ': 'k', 'ӄ': 'k', 'Џ': 'u', 'џ': 'u', 'И': 'n', 'и': 'u',
     'һ': 'h', 'Һ': 'h', 'ԁ': 'd', 'Ԁ': 'd', 'ԛ': 'q', 'Ԛ': 'q', 'ԝ': 'w', 'Ԝ': 'w', 'ѡ': 'w', 'Ѡ': 'w', 'ӏ': 'l', 'Ӏ': 'l', 'ү': 'y', 'Ү': 'y',
-    'ұ': 'y', 'Ұ': 'y', 'ҫ': 'c', 'Ҫ': 'c', 'ӊ': 'h', 'Ӊ': 'h', 'ң': 'h', 'Ң': 'h', 'ӈ': 'h', 'Ӈ': 'h', 'г': 'r', 'п': 'n', 'Ғ': 'f', 'ғ': 'f', 'Ԍ': 'g', 'ԍ': 'g',
+    'ұ': 'y', 'Ұ': 'y', 'ҫ': 'c', 'Ҫ': 'c', 'ӊ': 'h', 'Ӊ': 'h', 'ң': 'h', 'Ң': 'h', 'ӈ': 'h', 'Ӈ': 'h', 'Ғ': 'f', 'ғ': 'f', 'Ԍ': 'g', 'ԍ': 'g',
     'ь': 'b', 'Ь': 'b',
     // AB-059: Latin small capitals, Cherokee capitals (read before lower-casing) and Armenian letters that look Latin
     'ᴀ': 'a', 'ʙ': 'b', 'ᴄ': 'c', 'ᴅ': 'd', 'ᴇ': 'e', 'ꜰ': 'f', 'ɢ': 'g', 'ʜ': 'h', 'ɪ': 'i', 'ᴊ': 'j', 'ᴋ': 'k', 'ʟ': 'l', 'ᴍ': 'm', 'ɴ': 'n', 'ᴏ': 'o', 'ᴘ': 'p', 'ʀ': 'r', 'ꜱ': 's', 'ᴛ': 't', 'ᴜ': 'u', 'ᴠ': 'v', 'ᴡ': 'w', 'ʏ': 'y', 'ᴢ': 'z',
@@ -47,7 +49,9 @@
   // combining Latin small letters (U+0363..U+036F) sit on top of a letter and read as that letter ("KͦIN" = "KoIN"):
   // turned into the letter itself before accent marks are dropped
   const COMB = 'aeiouc' + 'dhmrtvx';
-  const fold = s => String(s || '').replace(/[\u0363-\u036F]/g, c => COMB[c.charCodeAt(0) - 0x363]).normalize('NFKD').replace(/\p{M}/gu, '').replace(/./gu, c => CONF[c] || c).toLowerCase().replace(/./gu, c => CONF[c] || c);
+  // small letters whose capital looks different (г like r but Г not, п like n but П not): read only when written small
+  const SMALL = { 'г': 'r', 'п': 'n' };
+  const fold = s => String(s || '').replace(/[\u0363-\u036F]/g, c => COMB[c.charCodeAt(0) - 0x363]).normalize('NFKD').replace(/\p{M}/gu, '').replace(/./gu, c => CONF[c] || SMALL[c] || c).toLowerCase().replace(/./gu, c => CONF[c] || c);
   const look = s => fold(s).replace(/[^a-z0-9]/g, '').replace(/0/g, 'o').replace(/[1l]/g, 'i');
   // AB-086: look() drops what the table does not know, so "K?IN" with a look-alike missing from the table (another
   // alphabet, a circle "○", a bar "|") read "kin" and passed. lookQ keeps every visible character the table does not
@@ -70,10 +74,11 @@
     const letters = chars.filter(c => /[\p{L}\p{N}]/u.test(c) && !/[0-9]/.test(c));
     if (new Set(letters.map(scriptOf)).size >= 2) return true;
     // AB-215: a symbol all in Cyrillic or Greek that reads as Latin letters for the most part ("ѴЕТ" + one letter the
-    // table does not know) is a copy with a gap, not a word; "ДОГ" (one letter of three reads Latin) stays a word
+    // table does not know) is a copy with a gap, not a word. At least 3 letters must read as Latin, so short words
+    // ("ДОГ", "ДНР", "ГДЕ") stay words
     if (letters.length && /[\p{Script=Cyrillic}\p{Script=Greek}]/u.test(letters[0])) {
       const read = [...fold(sym)].filter(c => /[\p{L}\p{N}]/u.test(c)), known = read.filter(c => /[a-z0-9]/.test(c)).length;
-      if (known > read.length - known) return true;
+      if (known >= 3 && known > read.length - known) return true;
     }
     return chars.some(c => !/[\p{L}\p{N}]/u.test(c) || LOOKALIKE.test(c));
   }
