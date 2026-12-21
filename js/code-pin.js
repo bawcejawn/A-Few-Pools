@@ -26,7 +26,7 @@
     ]),
     votes: Object.freeze([
       '129ef5a9cf7d9212b48e3443548718fb303ee8de580cfd948252060bbb659c2f', // live on 13MaPx (read 2026-12-19)
-      'a354cf6ffa237bd82264492527168669ff984195f6815ba8c1a609433a11250e', // the Votes fix (24 h upgrade wait)
+      '8af19e6844b91bb96f3c9a4b92b371c085fdf3d9e950238c4e44e05201237a4e', // the Votes fix (24 h upgrade wait, AB-200 fixed rules)
     ]),
     shareLock: Object.freeze([
       '6909c35315e0052f9d08ce0e635ee5eaea796013b19548fd0e51ee1b21ff00b1', // Share lock v2 (the retired v1 is never sent to)

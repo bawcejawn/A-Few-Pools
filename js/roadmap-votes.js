@@ -66,20 +66,36 @@
     }
   }
 
+  // AB-200: the item's rule read from the contract right now (never the page's copy). A vote on a token item runs that
+  // token's code inside your own transaction, so the token must be official and the one the review screen named.
+  // Throws when the node does not answer: a vote is never sent on a rule that could not be read.
+  async function readRule(id) {
+    let x = null;
+    try { x = (((await C.functions.get_tallies({ ids: [id] })).result || {}).tallies || []).find(t => t.item === id); } catch (e) { x = null; }
+    if (!x) throw new Error('The rule of this item could not be read from the chain. Nothing was sent. Try again in a minute.');
+    const mode = num(x.mode);
+    return { mode, open: x.open === true, tokenId: mode ? String(x.token || '') : '', token: mode === 1 ? tokenOf(x.token) : null };
+  }
+
   async function vote(li, c) {
     if (!(await A().ensureConnected())) return;
     const id = li.dataset.item;
     if (!ITEM.test(id)) return;
     await load(true);
-    const was = S.mine[id] || 0, choice = was === c ? 0 : c, tok = (S.totals[id] || {}).token;
-    if ((S.totals[id] || {}).mode && !tok) return;
-    if (choice && !(S.totals[id] || {}).open) return; // only open items take votes (AB-049); taking a vote back always works
+    const rule = await readRule(id);
+    const was = S.mine[id] || 0, choice = was === c ? 0 : c, tok = rule.token;
+    if (rule.mode && !tok) return; // weighted by a token this page doesn't know: never voted on from here
+    if (choice && !rule.open) return; // only open items take votes (AB-049); taking a vote back always works
     const ok = await A().review({ title: choice ? 'Vote on the Roadmap' : 'Take your vote back',
       intro: tok
         ? 'Each wallet votes once on this item, and the vote counts how much ' + tok.sym + ' the wallet holds when it votes (anyone can recount it later if the tokens move), so the totals are advisory. You can change it or take it back any time. Stored on chain. Uses a little mana; no fee and no tokens move.'
         : 'One vote per wallet per item; you can change it or take it back any time. Stored on chain. Uses a little mana; no fee and no tokens move.',
       rows: [['Item', titleOf(li)], ['Your vote', NAMES[choice]], ...(was && choice ? [['Was', NAMES[was]]] : [])] });
     if (!ok) return;
+    if (choice) { // AB-200: read again right before signing (taking a vote back calls no token)
+      const now = await readRule(id);
+      if (!now.open || now.mode !== rule.mode || now.tokenId !== rule.tokenId) { await load(true); throw new Error('How votes count on this item changed since you opened this screen. Nothing was sent. Check the item again before you vote.'); }
+    }
     await A().send([await A().op(C, 'vote', { voter: A().wallet, item: id, choice })], choice ? 'Roadmap vote: ' + titleOf(li) : 'Roadmap vote taken back');
     await load(true);
   }
