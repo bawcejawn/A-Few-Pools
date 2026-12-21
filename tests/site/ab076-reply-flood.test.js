@@ -44,19 +44,26 @@ test('AB-129: a real reply moved into the unread middle by a cancel is still fou
   assert.strictEqual(box.complete, true);
 });
 
-test('AB-076: a list that fits is read from the start, whole, and is complete', async () => {
+test('AB-076 / AB-217: a list that fits is read whole, last page first (the first page before and after), and is complete', async () => {
   const b = await imp();
   const { read, asked } = board(150);
   const box = await b.inbox({ mine: [{ id: 7n, kind: 2 }], now, read });
   assert.strictEqual(box.list.length, 151);
   assert.strictEqual(box.complete, true);
-  assert.deepStrictEqual(asked, [0, 20, 40, 60, 80, 100, 120, 140]);
+  assert.deepStrictEqual(asked, [0, 140, 120, 100, 80, 60, 40, 20, 0]);
 });
 
-test('AB-076: open listings (not replies) are still read from the start', async () => {
-  const src = fs.readFileSync(path.join(__dirname, '../../js/p2p-board.js'), 'utf8');
-  assert.match(src, /readOpenList\(read, 'get_replies', \{ id: String\(want\) \}, now, pages, !all\)/);
-  assert.match(src, /readOpenList\(read, 'get_listings', \{\}, now, pages\)/);
+test('AB-076: past the page limit, open listings keep the start of the list and replies keep its end', async () => {
+  const b = await imp();
+  const at = [];
+  const read = async (method, args) => { at.push(Number(args.skip)); return { result: { total: '1000', listings: Array.from({ length: 20 }, (_, i) => ({ id: String(Number(args.skip) + i + 1), kind: method === 'get_replies' ? 3 : 2, ref_id: '7', note: 'x', expires: String(now + DAY) })) } }; };
+  const l = await b.openListings({ now, read, pages: 3, details: true });
+  assert.deepStrictEqual(at, [0, 40, 20, 0]);
+  assert.strictEqual(l.complete, false);
+  at.length = 0;
+  const r = await b.replies({ id: 7n, now, read, pages: 3, details: true });
+  assert.deepStrictEqual(at, [0, 980, 960, 940]);
+  assert.strictEqual(r.complete, false);
 });
 
 test('AB-129 review: a full read that fails part way keeps the quick result, marked incomplete', async () => {

@@ -217,10 +217,10 @@ test('board: reads the open list in pages of 20 up to its total, never lists twi
     return { result: { listings: ids.slice(skip, skip + 20).map(L), total: String(ids.length) } };
   };
   const r = await b.openListings({ now, read: pageRead, details: true });
-  assert.deepStrictEqual(calls.map((c) => c[1].skip), ['0', '20', '40'], 'up to the total, then stop');
+  assert.deepStrictEqual(calls.map((c) => c[1].skip), ['0', '40', '20', '0'], 'the first page, then the last page down to the first again (AB-217)');
   assert.strictEqual(r.list.length, 42);
   assert.strictEqual(r.complete, true);
-  assert.deepStrictEqual(r.stale, [40n, 41n, 42n], 'closed ones are reported for prune');
+  assert.deepStrictEqual([...r.stale].sort(), [40n, 41n, 42n], 'closed ones are reported for prune');
   assert.ok(r.list.every((l) => b.isOpen(l, now)));
   calls.length = 0;
   const part = await b.openListings({ now, read: pageRead, pages: 1, details: true });
