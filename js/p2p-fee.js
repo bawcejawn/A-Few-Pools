@@ -14,10 +14,12 @@
 //  The Terms of Use must name these fees before mainnet is switched on in js/pools-config.js (a test in
 //  tests/site/p2p-swaps.test.js enforces it).
 //
-// Cross-chain (mainnet off; reworked with A Few Pools' own swap lock afp-htlc/1, audit AB-182/183/186): the claim on
-// Koinos pays 0.15% of the KOIN claimed, at most $15; the other chain's swap contract (afp-htlc-fee) pays 0.15% of the
-// lock, at most $15 (USDC = $1, ETH at the price KoinPrice reads; another coin has no price here, so it is not
-// charged), to that chain's fee wallet (POOLS_CONFIG.crossChain.feeTo).
+// Cross-chain (mainnet off; A Few Pools' own sealed swap lock afp-htlc/1, audit AB-182/183/186/281/283): the Koinos lock
+// contract itself keeps 0.15% of the KOIN claimed, at most the cap fixed in it at upload (POOLS_CONFIG.koinosSwapLock:
+// 1,000 KOIN, an amount of KOIN, never of dollars); nothing here adds a fee to a Koinos claim. The other chain's swap
+// contract (afp-htlc-fee/3) pays 0.15% of a USDC or ETH lock, at most $15 (USDC = $1, ETH at the price KoinPrice reads),
+// to that chain's fee wallet (POOLS_CONFIG.crossChain.feeTo). Every other coin there (BNB, POL, AVAX, other tokens) is
+// NOT charged on that side.
 // Amounts are in the token's smallest units (bigint).
 
 export const SIDE_BPS = 15n; // 0.15% per side
@@ -29,7 +31,7 @@ export const CAPPED = Object.freeze({
   '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj': 'vUSDC',
 });
 const EVM_CAPPED = Object.freeze({ USDC: true, USDT: true });
-export const CLAIM_CAP_USD = 15; // cross-chain: the Koinos side's half of the cap
+export const CLAIM_CAP_USD = 15; // cross-chain: the most a USDC or ETH lock on the other chain pays
 // The six tokens the site knows by name (the swap aggregator's fee tokens), used for the cross-chain prices and for
 // names in the fee words; any token pays the escrow fee.
 export const FEE_TOKENS = Object.freeze({
@@ -88,15 +90,6 @@ export function pricesFrom(kp, rates = {}) {
   return { koinUsd: kp.price, ethUsd: kp.ethUsd > 0 ? kp.ethUsd : 0, koinPer };
 }
 
-// Shrinks the parts so their dollar total is at most capMicro. Parts with no known value are dropped.
-function capped(parts, capMicro) {
-  const valued = parts.filter((p) => p.amount > 0n && p.priceMicro > 0n);
-  const usd = (p) => (p.amount * p.priceMicro) / UNIT;
-  const total = valued.reduce((s, p) => s + usd(p), 0n);
-  if (total <= capMicro) return valued;
-  return valued.map((p) => ({ ...p, amount: (p.amount * capMicro) / total })).filter((p) => p.amount > 0n);
-}
-
 /** 0.15% of a side, capped at 30 whole tokens when the token is a stablecoin (decimals: the token's). */
 export function sideFee(amount, capped, decimals = 8) {
   const f = feeOf(amount);
@@ -136,18 +129,33 @@ export function escrowTakeFees(deal, taker, to, metas = {}) {
 }
 
 /**
- * Cross-chain claim on Koinos mainnet: [{ token: KOIN, amount, from, to, symbol, usdMicro }] or []. lock from
- * readKoinosLock(); claimer: the wallet that signs the claim. Throws when someone other than the receiver would claim
- * on mainnet (the fee is paid from the KOIN just received, so only the receiver can carry it).
+ * The settings A Few Pools publishes for its Koinos swap lock (POOLS_CONFIG.koinosSwapLock and feeTo), as Koinos Tools'
+ * readKoinosHtlc takes them: { feeTo, feeBps, caps, tokens }. A test chain's tokens have other addresses, so there only
+ * the fee and its wallet are given. Throws when they are missing or malformed (never check a lock against nothing).
  */
-export function claimFees(lock, claimer, to, network, prices = {}) {
-  if (network !== 'mainnet') return []; // test networks: practice, no fee
-  if (!lock || lock.token !== KOIN) throw new Error('Only KOIN locks can be claimed here on Koinos mainnet. Nothing was sent.');
-  if (lock.receiver !== claimer) throw new Error('On A Few Pools only the receiver of a lock claims it (the 0.15% fee comes out of what it receives). Connect the receiving wallet. Nothing was sent.');
-  const parts = [{ token: KOIN, amount: feeOf(lock.amount), priceMicro: usdMicro(KOIN, prices) }];
-  return capped(parts, BigInt(CLAIM_CAP_USD) * MICRO).map((p) => ({
-    token: KOIN, amount: p.amount, from: claimer, to, symbol: 'KOIN', decimals: 8, usdMicro: (p.amount * p.priceMicro) / UNIT,
-  }));
+export function koinosLockSettings({ mainnet = true } = {}, config = globalThis.POOLS_CONFIG) {
+  const l = config && config.koinosSwapLock;
+  const ok = l && Number.isInteger(l.feeBps) && l.feeBps > 0 && l.feeBps <= 15
+    && Array.isArray(l.caps) && l.caps.some((c) => c && c.token === KOIN) && l.caps.every((c) => c && ADDRESS.test(String(c.token || '')) && /^[1-9][0-9]*$/.test(String(c.cap || '')))
+    && Array.isArray(l.tokens) && l.tokens.length > 0 && l.tokens.every((t) => ADDRESS.test(String(t)));
+  if (!ok) throw new Error('The swap lock\'s settings are not published. Nothing was sent.');
+  const base = { feeTo: feeWallet(config), feeBps: l.feeBps };
+  return mainnet ? { ...base, caps: l.caps.map((c) => ({ token: c.token, cap: String(c.cap) })), tokens: [...l.tokens] } : base;
+}
+
+/** What the Koinos lock keeps when `amount` of `token` is claimed: bps rounded down, at most the token's cap. */
+export function koinosClaimFee(amount, token, { feeBps = 0, caps = [] } = {}) {
+  let f = feeOf(amount, feeBps);
+  for (const c of caps) if (c.token === token && f > BigInt(c.cap)) f = BigInt(c.cap);
+  return f;
+}
+
+/** The published KOIN cap in plain words, e.g. "1,000 KOIN" ('' when none is published). */
+export function koinCapText(config = globalThis.POOLS_CONFIG) {
+  const c = ((config && config.koinosSwapLock && config.koinosSwapLock.caps) || []).find((x) => x && x.token === KOIN);
+  if (!c) return '';
+  const [whole, frac] = amountText(BigInt(c.cap)).split('.');
+  return `${whole.replace(/\B(?=(\d{3})+$)/g, ',')}${frac ? `.${frac}` : ''} KOIN`;
 }
 
 const amountText = (amount, decimals = 8) => {
@@ -179,10 +187,15 @@ export function evmFeeWallet(chainKey, config = globalThis.POOLS_CONFIG) {
   return to;
 }
 
+// With no ETH price the $15 cap can't be worked out. Up to 1 ETH it is not needed: 0.15% of 1 ETH is $15 only at $10,000.
+const ETH_NO_PRICE_MAX = 1n;
+
 /**
  * The fee a lock on another chain carries (paid by the swap contract to that chain's fee wallet only if the swap is
- * claimed): 0.15% of the amount, at most $15. chain: { network, symbol, tokens: { SYM: address } }; token: address
- * (0x000... = the chain's own coin); decimals: the token's. Test networks: 0. A coin with no dollar price here: 0.
+ * claimed): 0.15% of the amount, at most $15, on USDC and on ETH (the chain's own coin). chain: { network, symbol,
+ * tokens: { SYM: address } }; token: address (0x000... = the chain's own coin); decimals: the token's.
+ * 0n: this coin is not charged (any other coin, and test networks). null: it is charged, but the ETH price is unknown
+ * and the amount is over 1 ETH, so the fee can't be worked out (AB-282: never read an unknown price as "no fee").
  */
 export function evmLockFee({ chain, token, amount, decimals }, prices = {}) {
   if (chain?.network !== 'mainnet') return 0n;
@@ -191,9 +204,12 @@ export function evmLockFee({ chain, token, amount, decimals }, prices = {}) {
   const full = feeOf(a);
   const native = /^0x0{40}$/.test(String(token));
   const sym = native ? chain.symbol : Object.keys(chain.tokens || {}).find((k) => String(chain.tokens[k]).toLowerCase() === String(token).toLowerCase());
-  const usd = sym === 'USDC' ? MICRO : native && sym === 'ETH' ? toMicro(Number(prices.ethUsd)) : 0n;
-  if (usd <= 0n) return 0n;
-  const cap = (BigInt(CLAIM_CAP_USD) * MICRO * 10n ** BigInt(decimals)) / usd; // $15 in the token's smallest units
+  const isEth = native && sym === 'ETH';
+  if (sym !== 'USDC' && !isEth) return 0n;
+  const unit = 10n ** BigInt(decimals);
+  const usd = isEth ? toMicro(Number(prices.ethUsd)) : MICRO;
+  if (usd <= 0n) return a <= ETH_NO_PRICE_MAX * unit ? full : null;
+  const cap = (BigInt(CLAIM_CAP_USD) * MICRO * unit) / usd; // $15 in the token's smallest units
   return full < cap ? full : cap;
 }
 
