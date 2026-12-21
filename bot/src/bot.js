@@ -374,12 +374,22 @@ class Bot {
     return false;
   }
 
-  // a failed read throws (state kept); "off" is believed only after two answers in a row, so one odd node answer
-  // never switches the bot to plain approvals while the Guard is really on
+  // a failed read throws (state kept); once the Guard's state is known, a change is believed only after two answers
+  // in a row, so one odd node answer never switches it. Not known yet (the read at start failed): the first answer is
+  // taken, exactly as a read at start would be (2026-12-21)
   async guardRecheck() {
     // AB-093: read from the first rpc node only (chain.js), and a change either way is believed only after two answers
     // in a row: a wrong "on" would let loops through unlisted tokens
-    const g = await this.chain.guardActive(this.address, { strict: true });
+    this.guardReadAt = Date.now();
+    const g = await this.chain.guardActive(this.address, { strict: true }) === true;
+    // never read before (the read at start failed): the first answer is taken, as a read at start would be
+    if (this.guardKnown === false) {
+      this.guardKnown = true; this.guardOffSeen = 0;
+      if (g !== this.guardOn) { this.guardOn = g; this.cycles = null; }
+      this.log(g ? 'Bot Guard is ON (read now): only the exact amounts the bot approves per trade can leave this address.'
+        : 'Bot Guard is OFF (read now): trading listed tokens only. Run install-guard.bat to turn it on.');
+      return;
+    }
     if (g === this.guardOn) { this.guardOffSeen = 0; return; }
     if ((this.guardOffSeen = (this.guardOffSeen || 0) + 1) < 2) return;
     this.guardOffSeen = 0;
@@ -1722,10 +1732,15 @@ class Bot {
     if (richAt != null && richAt !== '' && +richAt >= this.cfg.vhp.minEdgePct) this.log(`WARNING: vhp.richStopEdgePct (${richAt}%) is not below vhp.minEdgePct (${this.cfg.vhp.minEdgePct}%): while the bot is flush it only buys above ${richAt}%. Set it lower than minEdgePct.`);
     if (stopAt > 0 && stopAt >= this.cfg.vhp.minEdgePct) this.log(`WARNING: vhp.stopEdgePct (${stopAt}%) is not below vhp.minEdgePct (${this.cfg.vhp.minEdgePct}%): VHP buys only happen above ${stopAt}%. Set stopEdgePct lower than minEdgePct.`);
     if (this.live) {
-      this.guardOn = await this.chain.guardActive(this.address);
-      this.log(this.guardOn ? 'Bot Guard is ON: only the exact amounts the bot approves per trade can leave this address.'
-        : 'Bot Guard is OFF: trading listed tokens only. Run install-guard.bat to turn it on.');
-      await this.lowBalanceCheck();
+      // 2026-12-21: right after a PC restart the node (or the network) may not answer yet. A failed read is NOT "off":
+      // the bot trades as if it were off (fail closed) and reads it again every 30 s until it gets an answer
+      this.guardOn = false; this.guardKnown = false;
+      try { this.guardOn = await this.chain.guardActive(this.address, { strict: true }) === true; this.guardKnown = true; } catch (e) {}
+      this.guardReadAt = Date.now();
+      this.log(!this.guardKnown ? 'Bot Guard: could not be read yet (the node may still be starting). Until it can be read, the bot trades as if it were off; it asks again every 30 seconds.'
+        : this.guardOn ? 'Bot Guard is ON: only the exact amounts the bot approves per trade can leave this address.'
+          : 'Bot Guard is OFF: trading listed tokens only. Run install-guard.bat to turn it on.');
+      try { await this.lowBalanceCheck(); } catch (e) { this.log('balance check will retry in 10 minutes: ' + (e && e.message ? e.message : e)); }
     }
     this.watchWin();
     // W1: on your own node the head is asked for every loops.headPollMs (default 500 ms), so a new block is seen within
@@ -1733,8 +1748,15 @@ class Bot {
     setInterval(() => this.tick(), this.tickEveryMs());
     setInterval(() => { this.log('summary', this.summary()); this.writeSummary(); }, 3600e3);
     if (this.live) setInterval(() => this.lowBalanceCheck().catch(() => {}), 600e3);
-    // AB-068: the Guard can be installed (or removed) while the bot runs: read it again every 10 minutes
-    if (this.live) setInterval(() => this.guardRecheck().catch(() => {}), 600e3);
+    // AB-068: the Guard can be installed (or removed) while the bot runs: read it again every 10 minutes, and every
+    // 30 seconds while it has not been read yet (2026-12-21: a read that failed at start left it off for 20+ minutes)
+    // one read at a time (a node that hangs can't pile them up); while unknown, a failing read is logged once an hour
+    if (this.live) setInterval(() => {
+      if (this._guardReading || (this.guardKnown && Date.now() - (this.guardReadAt || 0) < 600e3)) return;
+      this._guardReading = true;
+      this.guardRecheck().catch(e => { if (!this.guardKnown) this.logEvery('guard-unread', 3600e3, 'Bot Guard still could not be read (trading as if it were off): ' + (e && e.message ? e.message : e)); })
+        .finally(() => { this._guardReading = false; });
+    }, 30e3);
     setInterval(() => this.dailyCheck().catch(e => this.log('daily summary failed: ' + e.message)), 60e3);
     if (this.live) setInterval(() => this.feeRound(), 5 * 60e3);
     // the pool upgrade watch runs even while the bot is paused (it only reads)
