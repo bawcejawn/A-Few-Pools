@@ -72,15 +72,42 @@ test('a base token other than KOIN is worth at most the KOIN in the pool that pr
   assert.strictEqual(pageFns(up, { px: { KOIN: 1, UP: 0.2 }, depth: {} }).guardedLaunch(p), true, 'depth unknown: guarded');
 });
 test('a deposit that would bring the locked share under the rule is refused; a small one, a site pair and the owner are not', () => {
-  const extra = [/function lockRoomGuard\(p, added\) \{[\s\S]*?\n  \}/];
-  const f = pageFns([lock(1000000, 90)], { extra }).lockRoomGuard, p = pool('KOIN', 7600);
+  const extra = [/function lockRoomGuard\(p, added, ra, rb\) \{[\s\S]*?\n  \}/];
+  const both = g => (p, n) => g(p, n, p.ra + p.ra * n / p.total, p.rb + p.rb * n / p.total); // a normal two-token deposit
+  const f = both(pageFns([lock(1000000, 90)], { extra }).lockRoomGuard), p = pool('KOIN', 7600);
   assert.doesNotThrow(() => f(p, 200000n), '1,000,000 of 1,200,000 = 83% locked');
   assert.throws(() => f(p, 260000n), /too big for this launch pool[\s\S]*Only 79\.3% [\s\S]*Nothing was sent/);
   assert.doesNotThrow(() => f(p, 400000n), 'the pool reaches 10,000 KOIN: no lock needed');
-  assert.doesNotThrow(() => pageFns([lock(1000000, 90)], { extra, who: '1Owner' }).lockRoomGuard(p, 260000n));
+  assert.doesNotThrow(() => both(pageFns([lock(1000000, 90)], { extra, who: '1Owner' }).lockRoomGuard)(p, 260000n));
   assert.doesNotThrow(() => f({ A: 'KOIN', B: 'UP', ra: 1n, rb: 1n, total: 1n }, 100n), 'a site pair has no launch rule');
-  assert.match(src, /launchGuard\(s\.p, s\.first\);\s*if \(!s\.first\) lockRoomGuard\(s\.p, s\.minted\);/);
-  assert.match(src, /launchGuard\(z\.p, false\);\s*lockRoomGuard\(z\.p, z\.shares\);/);
+  assert.match(src, /launchGuard\(s\.p, s\.first\);\s*if \(!s\.first\) lockRoomGuard\(s\.p, s\.minted, s\.p\.ra \+ s\.a, s\.p\.rb \+ s\.b\);/);
+});
+test('one-token deposits: the guard judges the pool as it really is afterwards, whichever token goes in', () => {
+  const call = pick(/lockRoomGuard\(z\.p, z\.shares, [^\n]+;/); // the page's own call, on the page's own numbers
+  assert.match(src, /launchGuard\(z\.p, false\);\s*lockRoomGuard\(z\.p, z\.shares, /);
+  let refused = 0, sent = 0;
+  for (const [koin, days] of [[8000, 90], [5000, 180], [2500, 365]]) for (const inSym of ['KOIN', 'NEW']) for (const pct of [1, 5, 20, 40, 60, 90]) {
+    const total = 10n ** 12n, LOCKS = [lock(total - 1000n, days)];
+    const p = { A: 'KOIN', B: 'NEW', ra: BigInt(koin) * 100000000n, rb: 10000n * 100000000n, total, fee: 100, os: 1000 };
+    const amount = String((inSym === 'KOIN' ? koin : 10000) * pct / 100);
+    const code = [...FNS, /function lockRoomGuard\([\s\S]*?\n  \}/, /function quote\([\s\S]*?\n  \}/, /const toRaw = [^\n]+/, /function zapState\(\) \{[\s\S]*?\n  \}/].map(pick).join('\n');
+    const r = new Function('window', 'T', 'CHAIN_KOIN', 'CHAIN_DEPTH', 'LOCKS', 'W', 'OWNER', 'selPool', '$', 'slipBps', `${code}
+      const z = zapState(); let ok = true; try { ${call} } catch (e) { ok = false; }
+      // what the contract does: the input side keeps all but the owner's fee share, the output side gives q.out and gets it back up to the ratio
+      return { ok, open: !guardedLaunch(z.p), after: !guardedLaunch({ ...z.p, total: z.p.total + z.shares, ra: z.inSym === 'KOIN' ? z.rin2 + z.keep : z.rout2 + z.minOut, rb: z.inSym === 'KOIN' ? z.rout2 + z.minOut : z.rin2 + z.keep }) };`)(
+      { POOLS_CONFIG: { tokens: [T.KOIN, T.UP] }, AFPLaunch: L }, T, { KOIN: 1 }, { KOIN: Infinity }, LOCKS, { address: '1Someone' }, '1Owner', () => p, k => ({ value: k === 'lA' ? amount : inSym }), () => 50n);
+    assert.strictEqual(r.open, true, 'open before');
+    assert.strictEqual(r.ok, r.after, `${koin} KOIN pool, ${amount} ${inSym}: allowed exactly when the pool stays open`);
+    if (r.ok) sent++; else refused++;
+  }
+  assert.ok(refused > 3 && sent > 3, `both outcomes seen (${sent} allowed, ${refused} refused)`);
+  // the case the review found: 5,000 NEW into a fully locked 8,000 KOIN pool leaves about 79% locked
+});
+test('dust uses the same depth cap, and the Launch page prices a base only from a pool with the launch minimum in it', () => {
+  const isDust = new Function('window', 'T', 'CHAIN_KOIN', 'CHAIN_DEPTH', `${FNS.slice(0, 5).map(pick).join('\n')}\nreturn isDust;`);
+  const w = { POOLS_CONFIG: { tokens: [T.KOIN, T.UP] }, AFPLaunch: L }, p = pool('UP', 100000);
+  assert.strictEqual(isDust(w, T, { UP: 0.2 }, { UP: 999 })(p), true); assert.strictEqual(isDust(w, T, { UP: 0.2 }, { UP: 1000 })(p), false);
+  assert.match(read('js/launch.js'), /A\(\)\.chainKoinDepth\(bt\.sym\) >= \(Number\(L\(\)\.SETTINGS\.minKoin\) \|\| 1000\)\);\s*const kpb = [^\n]*\(priced \? /);
 });
 
 // ---- AB-214: loadLocks against a fake Share lock contract
@@ -115,7 +142,7 @@ test('AB-214: later refreshes read only the newest pages and see new locks', asy
   await p.loadLocks(); assert.strictEqual(p.calls.length, 0, 'nothing within 5 minutes');
   p.clock.t += 301000; chain.next = chain.real = 12401;
   await p.loadLocks();
-  assert.ok(p.calls.length <= 4, 'only the newest pages: ' + p.calls);
+  assert.ok(p.calls.length <= 5, 'only the newest pages: ' + p.calls);
   assert.strictEqual(p.get().length, 12400);
 });
 test('AB-214: a read that fails part way goes on from there; a short answer is never taken as the end', async () => {
@@ -127,4 +154,17 @@ test('AB-214: a read that fails part way goes on from there; a short answer is n
   await assert.rejects(lag.loadLocks(), /came back short/); assert.strictEqual(lag.get(), null);
   const huge = lockPage({ next: 1e15, real: 10 });
   await assert.rejects(huge.loadLocks(), /came back short/); assert.ok(huge.calls.length <= 6, 'a nonsense next_id does not run on');
+});
+test('AB-214: a page read near the newest lock is read again, and a list that got shorter drops the locks that never happened', async () => {
+  const chain = { next: 240, real: 240 }, p = lockPage(chain);
+  await p.loadLocks(); p.calls.length = 0;
+  p.clock.t += 301000; chain.next = chain.real = 1000; await p.loadLocks();
+  assert.ok([151, 201].every(x => p.calls.includes(x)), 'read near the tip last time: read again'); assert.ok(!p.calls.includes(1) && !p.calls.includes(101), 'old pages kept');
+  p.clock.t += 301000; chain.next = chain.real = 940; await p.loadLocks();
+  assert.deepStrictEqual(ids(p), Array.from({ length: 939 }, (_, i) => i + 1));
+});
+test('AB-214: a refresh during a long read joins it', async () => {
+  const p = lockPage({ next: 1000, real: 1000 });
+  await Promise.all([p.loadLocks(), p.loadLocks(), p.loadLocks()]);
+  assert.strictEqual(p.calls.length, 20);
 });

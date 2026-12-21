@@ -128,7 +128,7 @@
   // now, so nobody buys into a pool whose lock is about to end). Its length (unlock - start; lifetime = for good) decides
   // which step it can meet: the time left alone can't, or every dated lock would stop counting the day after it is made.
   // Liquidity others add without a lock lowers the locked share, so the Pools page refuses a deposit that would bring it
-  // under the rule (js/pools.js launchGuard).
+  // under the rule (js/pools.js lockRoomGuard).
   // -> { covered, step (the lock step met, or null), lockedWorth (KOIN worth of all counted locks), reason }
   const LOCK_SLACK_DAYS = 1;
   // the pool keeps 1,000 shares of the first deposit for good (Pool.ts MINIMUM_SHARES), so the Launch page locks a
