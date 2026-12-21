@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
-import { TARGETS, RPCS, ENTRY, CHAIN, look, base58, unbase58, fields } from '../../workers/alerts/chain-watch.mjs';
+import { TARGETS, RPCS, ENTRY, CHAIN, changes, look, base58, unbase58, fields } from '../../workers/alerts/chain-watch.mjs';
 import * as worker from '../../workers/alerts/worker.mjs';
 
 const root = new URL('../../', import.meta.url);
@@ -145,7 +145,8 @@ test('a first run that could not read an owner does not report old uploads later
   const st = s.chain.state; s.chain.state = {}; await s.run(); s.chain.state = st; await s.run();
   assert.ok(!s.sent.some(r => /ALERT/.test(subject(r))));
   s.chain.upload(OWNER, POOL); await s.run(); const n = s.sent.length; assert.match(subject(s.sent.at(-1)), /UPLOADED/);
-  const h = s.chain.hist[OWNER]; s.chain.hist[OWNER] = h.slice(0, -30); await s.run(); s.chain.hist[OWNER] = h; await s.run();
+  const h = s.chain.hist[OWNER]; s.chain.hist[OWNER] = h.slice(0, -30); await s.run();
+  assert.deepEqual((await s.lim.get('contracts')).failing, ['owner history'], 'an index that is behind is not a good check'); s.chain.hist[OWNER] = h; await s.run();
   assert.equal(s.sent.length, n);
 });
 
@@ -232,4 +233,38 @@ test('a node that fails on one contract is replaced by a node that answers for a
   s.deps.fetch = async (u, o) => { if (u === RPCS[0] && o.body.includes(BASKETS)) throw new Error('down'); return real(u, o); };
   s.chain.state[BASKETS].announced = T0; await s.run();
   assert.match(subject(s.sent[1]), /Baskets upgrade ANNOUNCED/); assert.deepEqual((await s.lim.get('contracts')).failing, []);
+});
+
+test('review 2: a history index that stays shorter than before (renumbered) is picked up again after 2 hours, telling only new things', async () => {
+  const s = setup(); await s.run();
+  s.chain.hist[OWNER] = s.chain.hist[OWNER].slice(0, 30).map((h, i) => ({ ...h, seq_num: String(i) }));
+  const t = (await s.lim.get('contracts')).okAt; await s.run(t + 5 * MIN); await s.run(t + 10 * MIN); assert.equal(s.sent.length, 1);
+  s.chain.upload(OWNER, POOL); await s.run(t + CHAIN.staleMs + 10 * MIN); await s.run(t + CHAIN.staleMs + 15 * MIN);
+  assert.equal(s.sent.length, 2); assert.match(subject(s.sent[1]), /UPLOADED to Pool/);
+  assert.deepEqual((await s.lim.get('contracts')).failing, []);
+});
+
+test('review 2: the new owner\'s upload is told even when its history could not be read in the handover run', async () => {
+  const s = setup(); await s.run(); const real = s.deps.fetch;
+  s.chain.hist[THIEF] = []; s.chain.upload(THIEF, POOL); s.chain.state[POOL].owner = THIEF;
+  s.deps.fetch = async (u, o) => { if (/account_history/.test(o.body) && o.body.includes(THIEF)) throw new Error('down'); return real(u, o); };
+  await s.run(); assert.match(subject(s.sent[1]), /OWNER CHANGED/); await s.run(); assert.equal(s.sent.length, 2);
+  s.deps.fetch = real; await s.run(); assert.match(subject(s.sent[2]), /UPLOADED to Pool/); await s.run(); assert.equal(s.sent.length, 3);
+});
+
+test('review 2: one contract unreadable for hours never lets an older view of the chain in', async () => {
+  const s = setup(); await s.run(); const t = (await s.lim.get('contracts')).okAt;
+  s.chain.state[BASKETS] = null; s.chain.state[POOL].announced = T0;
+  for (let m = 5; m <= 180; m += 25) await s.run(t + m * MIN);
+  assert.equal(s.sent.length, 2);
+  s.chain.old = new Set(RPCS); s.chain.state[POOL].announced = 0; await s.run(t + 185 * MIN); assert.equal(s.sent.length, 2, 'both nodes are behind: no false "closed"');
+});
+
+test('the "bot QUIET" email says when this watch last checked, and an announcement names its code', async () => {
+  const s = setup(); await s.run(); const at = (await s.lim.get('contracts')).okAt;
+  await s.lim.put('beat', { at: at - 3 * 3600e3, failing: [], version: '' }); await worker.cronCheck(s.env, s.deps, at + 5 * MIN);
+  const quiet = s.sent.find(r => /QUIET/.test(subject(r)));
+  assert.match(body(quiet), /This worker checks them too, every 5 minutes: last good check 5 minutes ago/);
+  const a = { code: 'a', flags: '111', owner: OWNER, pending: '', announced: '0' }, b = { ...a, announced: String(T0), window: [String(T0), String(T0), 'ab'.repeat(32)] };
+  assert.ok(changes(TARGETS[0], a, b)[0].text.includes('ab'.repeat(32)));
 });

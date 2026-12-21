@@ -9,6 +9,8 @@
 // changes of one run go out as ONE email. What was seen is saved only after that email really went out, so a refused
 // email is tried again next run. A whole run reads ONE node, and only one whose newest block is recent and not older
 // than what was already seen: a frozen node counts as no answer, never as "nothing changed".
+// Known limit: a node whose history index (apart from its blocks) froze exactly where the last run ended can't be told from
+// a quiet account; the direct reads above still see every change that is still there.
 export const TARGETS = [
   { id: 'pool', name: 'Pool', contract: '17JXKTCKbhAemkUnU7414frEXBj2X6DebR', owner: 'pool' },
   { id: 'baskets', name: 'Baskets', contract: '175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch', owner: 'settings', pendingField: 5 },
@@ -139,14 +141,20 @@ export function notesIn(v) {
 // the history of an account (an owner wallet, or a contract itself) since `h.next`. The last few entries are read again every time: a block that was replaced can
 // put another transaction under a number already read. h: { next, seen } or null for a wallet not read before; quietStart:
 // such a wallet's older entries are only remembered, not reported (they are reported for a wallet that just became owner).
-export async function accountNotes(rpc, account, h, quietStart, mayBeEmpty) {
+export async function accountNotes(rpc, account, h, quietStart, mayBeEmpty, now) {
   const newest = await history(rpc, account, { limit: 1, ascending: false });
   if (!newest.length) { // an owner always has history, and history never gets shorter: never a silent skip
     if (mayBeEmpty && !(h && h.next)) return { notes: [], h: { next: 0, seen: [] } };
     throw new Error('history: empty answer');
   }
   const top = seqOf(newest[0]) + 1;
-  const from = Math.max(0, (h ? h.next : top) - CHAIN.overlap), found = [];
+  if (h && top < h.next) {
+    // history never gets shorter: this node's index is behind (try the other node). Still so after 2 hours: it was
+    // renumbered, so go on from its newest entries instead of staying blind (what was told before is in `seen`)
+    if (!(h.behindSince && now - h.behindSince > CHAIN.staleMs)) throw Object.assign(new Error('history: behind what was already read'), { behind: true });
+    h = { ...h, next: top };
+  }
+  const from = Math.max(0, (h ? h.next ?? top : top) - CHAIN.overlap), found = [];
   let next = from;
   for (let p = 0; p < CHAIN.pages && next < top; p++) {
     const vals = await history(rpc, account, { seq_num: String(next), limit: 50, ascending: true });
@@ -209,8 +217,12 @@ async function lookAll(rpc, old, now) {
   const own = TARGETS.map(t => t.contract), notes = [];
   for (const a of new Set([...owners, ...own])) {
     const isOwn = own.includes(a), h = histories[a] || null;
-    try { const r = await accountNotes(rpc, a, h, !becameOwner(a), isOwn); notes.push(...r.notes); st.histories[a] = r.h; }
-    catch (e) { if (h) st.histories[a] = { ...h, retry: !isOwn }; fail(isOwn ? 'contract history' : 'owner history', e); }
+    try { const r = await accountNotes(rpc, a, h, !becameOwner(a), isOwn, now); notes.push(...r.notes); st.histories[a] = r.h; }
+    catch (e) {
+      // next: null = a new owner's wallet not read yet: its newest entries are still to be told, not just remembered
+      if (h || becameOwner(a)) st.histories[a] = { ...(h || { next: null, seen: [] }), retry: !isOwn, ...(e.behind ? { behindSince: (h && h.behindSince) || now } : {}) };
+      fail(isOwn ? 'contract history' : 'owner history', e);
+    }
   }
   // the same transaction is often listed under the owner and under the contract: told once
   const told = new Set(Object.values(histories).flatMap(h => h.seen));
@@ -220,18 +232,18 @@ async function lookAll(rpc, old, now) {
 
 // store: { get(name), put(name, value) }; mail(title, text) -> true when the email really went out.
 // Saved under 'contracts' ('chain' is the email allowance's own counter):
-// { since, okAt, height, failing, targets: { id: look }, histories: { account: { next, seen, retry } } }
+// { since, okAt, height, heightAt, failing, targets: { id: look }, histories: { account: { next, seen, retry, behindSince } } }
 export async function chainWatch({ fetch: fetchFn, store, mail, now = Date.now() }) {
   const old = await store.get('contracts');
-  // never go back to an older view of the chain; after 2 hours without a good check only the block's age counts (so one
+  // never go back to an older view of the chain; after 2 hours without an accepted node only the block's age counts (so one
   // wrong height can't stop the watch for good)
-  const min = old && old.okAt && now - old.okAt < CHAIN.staleMs ? old.height || 0 : 0;
+  const min = old && old.heightAt && now - old.heightAt < CHAIN.staleMs ? old.height || 0 : 0;
   let best = null;
   for (const url of RPCS) {
     let height;
     try { height = await freshHeight(fetchFn, url, now, min); } catch (e) { console.log(`contract watch: node ${RPCS.indexOf(url) + 1}: ${e.message}`); continue; }
     const r = await lookAll((method, params) => call(fetchFn, url, method, params), old, now);
-    r.st.height = height;
+    r.st.height = height; r.st.heightAt = now;
     if (!best || r.st.failing.length < best.st.failing.length) best = r;
     if (!best.st.failing.length) break;
   }
