@@ -681,7 +681,7 @@ test('AB-074: the Terms describe the one fee rule (no dollar cap on the escrow, 
   const terms = read('terms.html');
   assert.doesNotMatch(terms, /UP and VHP are valued at no more than the price the deal itself gives them/);
   assert.match(terms, /at most <b>30 tokens<\/b> a side in USDC or USDT and <b>not capped<\/b> in every other token/);
-  assert.match(terms, /a setting of that contract, token by token, not a promise of the Site/); // AB-216: Koinos caps
+  assert.match(terms, /a setting of that contract, token by token/); // AB-216: Koinos caps
 });
 test('AB-076: escrow.html filters listed deals (maker + open) before it cuts to 30, and says when it cut', () => {
   const src = read('js/escrow-page.js');

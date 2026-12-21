@@ -19,8 +19,9 @@ test('AB-216: the Terms say the Koinos escrow contract takes the fee, and the pa
   assert.match(read('js/escrow-page.js'), /readTakeFees\(/, 'the exact fee is read from the contract to show it');
 });
 
-test('AB-216: no fixed stablecoin cap is promised for the Koinos escrow (the page only checks 0.15%)', () => {
-  assert.doesNotMatch(fee, /vUSD[TC][^.;]*30|30 tokens<\/b>[^.;]*vUSD[TC]/);
+test('AB-216: the Koinos stablecoin cap is named as a contract setting that can change, never as a promise (the page only checks 0.15%)', () => {
+  assert.doesNotMatch(fee, /capped at <b>30 tokens<\/b>/);
+  assert.match(fee, /cap of 30 tokens a side in vUSDT and in vUSDC and no cap in any other token; the operator can change the contract's caps with 24 hours' public notice[^.]*what applies to your trade is the exact fee the contract quotes, which is shown before you sign/);
   const page = read('escrow.html');
   assert.doesNotMatch(page, /stablecoins at most 30|vUSDC at most/);
   assert.match(page, /The deal card shows the exact amounts before you take/);
@@ -42,5 +43,5 @@ test('AB-140 / AB-054 / AB-037: no page or guide says a flat 48 hours for the up
 test('AB-037: the agree dialog states the aggregator fee as section 7A does', () => {
   const gate = read('js/terms-gate.js');
   assert.doesNotMatch(gate, /0\.1% aggregator fee \(0\.1% of what you pay\)/);
-  assert.match(gate, /0\.1% aggregator fee \(of what you pay, or of what you receive; Terms section 7A says which\)/);
+  assert.match(gate, /0\.1% aggregator fee \(of what you pay, or of what you receive; Terms section 7A says which\); all Ethereum swaps pay it/);
 });
