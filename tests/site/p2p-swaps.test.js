@@ -261,7 +261,7 @@ test('board: reads the open list in pages of 20 up to its total, never lists twi
   // AB-129: a flooded list is then read in full: the real reply is shown and the inbox is complete
   assert.ok(flooded.list.some((m) => m.id === 1000n), 'the real reply is shown');
   assert.strictEqual(flooded.complete, true);
-  // past ALL_REPLY_PAGES pages (10,000 messages) the inbox still says it is incomplete, and the page says so
+  // past ALL_REPLY_PAGES pages (3,000 messages) the inbox still says it is incomplete, and the page says so
   for (let i = 260; i <= b.ALL_REPLY_PAGES * 20 + 20; i++) flood.push({ id: String(i + 100000), lister: `1Spam${i}`, kind: 3, ref_id: '7', note: '?offer=AAAA', expires: String(now + DAY) });
   assert.strictEqual((await b.inbox({ mine: [{ id: 7n, kind: 2 }], now, read: fread })).complete, false);
   assert.match(read('js/xchain-page.js'), /say\('board-status', complete \? '' : NOT_ALL_SHOWN, complete \? undefined : 'bad'\)/);

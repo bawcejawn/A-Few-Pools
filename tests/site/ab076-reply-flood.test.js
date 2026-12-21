@@ -28,7 +28,7 @@ test('AB-076 + AB-129: the real reply posted after 260 (or 2,000) spam messages 
     assert.ok(box.list.some((m) => m.id === 100000n), `found among ${n}`);
     assert.strictEqual(box.complete, true, 'AB-129: the whole list was read');
     assert.strictEqual(asked[0], 0);
-    assert.ok(asked.length <= 10 + Math.ceil((n + 1) / 20), 'the quick read, then one pass over the list');
+    assert.ok(asked.length <= 10 + Math.ceil((n + 1) / 20), 'one pass over the list');
   }
 });
 
@@ -66,12 +66,12 @@ test('AB-076: past the page limit, open listings keep the start of the list and 
   assert.strictEqual(r.complete, false);
 });
 
-test('AB-129 review: a full read that fails part way keeps the quick result, marked incomplete', async () => {
+test('AB-129 review: a full read that fails part way keeps the newest replies, marked incomplete', async () => {
   const b = await imp();
   const { read } = board(300);
   let calls = 0;
   const flaky = async (m, a) => { if (++calls > 12) throw new Error('rate limited'); return read(m, a); };
   const box = await b.inbox({ mine: [{ id: 7n, kind: 2 }], now, read: flaky });
-  assert.ok(box.list.some((m) => m.id === 100000n), 'the quick read still shows the newest reply');
+  assert.ok(box.list.some((m) => m.id === 100000n), 'the newest replies are kept');
   assert.strictEqual(box.complete, false);
 });

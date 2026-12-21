@@ -97,8 +97,9 @@ export const NOT_ALL_SHOWN = 'Some offers may not be shown: the board changed wh
 // (Offers.ts _drop) and nothing ever moves up, so an entry that was there when the read began is either already read or
 // still ahead of the read: a cancel (even with a new post in the same transaction, which leaves the total as it was)
 // can't hide it. The first page is read first (it says how long the list is) and again at the end.
-// `complete` is true only when every page down to the start was read in full and the total did not change meanwhile
-// (pages show a "refresh" line otherwise). At most `pages` pages: newest = the last ones of the list (replies: free
+// `complete` is about the entries that were there when the read began (a later post shows on the next read). It is true
+// only when every page down to the start was read in full and the total did not change meanwhile (pages show a
+// "refresh" line otherwise). At most `pages` pages: newest = the last ones of the list (replies: free
 // messages can flood a list and new ones are added at the end, AB-076), otherwise the first ones.
 // partial: a failed read after the first page keeps what was read, marked incomplete (AB-129).
 // Returns { list, complete, stale } (stale: closed ids seen; the board's own sweeps take them out as new posts come,
