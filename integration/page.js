@@ -3,7 +3,7 @@
 // builds, signs and sends a real transaction exactly as the page does in a browser.
 const fs = require('fs');
 const path = require('path');
-const { JSDOM, ResourceLoader, VirtualConsole } = require('jsdom');
+const { JSDOM, VirtualConsole, requestInterceptor } = require('jsdom');
 const { Provider, Signer, Contract } = require('koilib');
 const { LocalKoinos } = require('@roamin/local-koinos');
 
@@ -47,21 +47,20 @@ async function openPage(wif) {
   const signer = Signer.fromWif(wif); signer.provider = provider;
   const errors = [];
   const vc = new VirtualConsole();
-  vc.on('jsdomError', e => errors.push(String(e.detail?.stack || e.message)));
+  vc.on('jsdomError', e => errors.push(String(e.cause?.stack || e.detail?.stack || e.message)));
   vc.on('error', (...a) => errors.push(a.map(String).join(' ')));
   vc.on('warn', (...a) => console.log('  [page warn]', a.map(String).join(' ').slice(0, 300)));
   vc.on('log', (...a) => console.log('  [page log]', a.map(String).join(' ').slice(0, 300)));
-  class Loader extends ResourceLoader {
-    fetch(url) {
-      if (url.includes('kondor-js')) return Promise.resolve(Buffer.from(fakeKondor(wif)));
-      if (url.includes('lightweight-charts')) return Promise.resolve(Buffer.from('')); // charts need a canvas; jsdom has none
-      if (url.startsWith('file://')) return Promise.resolve(fs.readFileSync(decodeURIComponent(url.replace('file://', '').split('?')[0])));
-      return Promise.resolve(Buffer.from(''));
-    }
-  }
-  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  // jsdom 31 has no ResourceLoader, and its request interceptors see only http(s) loads, not file:// ones. So the page's
+  // own files load from disk; the wallet script tag becomes the stand-in and the charts tag an empty script (charts
+  // need a canvas, jsdom has none), both in the HTML before parsing; every network subresource (script, style, image) loads empty.
+  const loader = requestInterceptor(() => new Response('', { headers: { 'Content-Type': 'application/javascript' } }));
+  const swapTag = (h, re, body) => { const n = (h.match(re) || []).length; if (n !== 1) throw new Error(`index.html: expected one ${re} script tag, found ${n}`); return h.replace(re, () => `<script>${body}</script>`); };
+  let html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  html = swapTag(html, /<script src="vendor\/kondor-js-[^"]+"><\/script>/g, fakeKondor(wif));
+  html = swapTag(html, /<script src="vendor\/lightweight-charts-[^"]+"><\/script>/g, '');
   const dom = new JSDOM(html, {
-    url: 'file://' + path.join(ROOT, 'index.html'), runScripts: 'dangerously', resources: new Loader(), virtualConsole: vc, pretendToBeVisual: true,
+    url: 'file://' + path.join(ROOT, 'index.html'), runScripts: 'dangerously', resources: { interceptors: [loader] }, virtualConsole: vc, pretendToBeVisual: true,
     beforeParse(w) {
       w.TextDecoder = require('util').TextDecoder; w.TextEncoder = require('util').TextEncoder; w.crypto = require('crypto').webcrypto;
       // keep the test on the local chain: no KoinDX market data or token list from mainnet
@@ -84,6 +83,8 @@ async function openPage(wif) {
     },
   });
   const w = dom.window;
+  // jsdom 31 returns while blocking scripts still load: wait for the whole document before using its elements
+  if (w.document.readyState === 'loading') await new Promise(r => w.document.addEventListener('DOMContentLoaded', r, { once: true }));
   const toastLog = [];
   new w.MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => { if (n.textContent) { toastLog.push(n.textContent); console.log('  [toast]', n.textContent.slice(0, 200)); } })))
     .observe(w.document.getElementById('toasts'), { childList: true });
