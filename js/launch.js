@@ -229,7 +229,9 @@
     const res = L().checkToken({ ...info, official: officialIds().includes(token), blocked }, L().SETTINGS, L().OWNER_VERIFIED);
     const st = info.settings || {};
     const bt = official().find(t => t.id === base), T = A().T || {};
-    const kpb = !bt ? 0 : base === (T.KOIN || {}).id ? 1 : (A().chainKoin && T[bt.sym] && T[bt.sym].id === base ? A().chainKoin(bt.sym) : 0); // same rule as the Pools page (AB-071)
+    // same rule as the Pools page (AB-071); AB-220: a price counts only from a pool holding at least the launch minimum in KOIN
+    const priced = bt && A().chainKoin && T[bt.sym] && T[bt.sym].id === base && (!A().chainKoinDepth || A().chainKoinDepth(bt.sym) >= (Number(L().SETTINGS.minKoin) || 1000));
+    const kpb = !bt ? 0 : base === (T.KOIN || {}).id ? 1 : (priced ? A().chainKoin(bt.sym) : 0);
     // AB-117: a pool with liquidity counts as launched only when its locks meet the launch rule (the Pools page's check)
     const known = (A().pools || []).find(p => T[p.A] && T[p.B] && ((T[p.A].id === base && T[p.B].id === token) || (T[p.A].id === token && T[p.B].id === base)));
     const lock = known && A().lockState ? A().lockState(known) : null;

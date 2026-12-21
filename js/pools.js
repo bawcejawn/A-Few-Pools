@@ -26,13 +26,15 @@
   // "less than 1 whole token" rule let a 2 KOIN seed through). A KOIN side counts in KOIN; another site token counts at
   // its chain-read KOIN price, and with no price the pool stays guarded (fail closed: the Launch page has no price
   // either, so no proper launch could have been made with it).
+  // AB-220: a site token other than KOIN counts for at most the KOIN in the pool that priced it (CHAIN_DEPTH), as on the
+  // Launch page (js/launch.js koinWorth): a thin pool pushed up by its own launcher can't make a small deposit look big.
   // KOIN worth of a pool's site-token side, the same count as isDust below (null: no site-token side, 0: no chain price)
   const baseWorth = p => {
     const ids = siteIds(), side = T[p.A] && ids.has(T[p.A].id) ? ['A', p.ra] : T[p.B] && ids.has(T[p.B].id) ? ['B', p.rb] : null;
     if (!side) return null;
     const sym = p[side[0]], dec = Number(T[sym].dec || 0), whole = Number(BigInt(side[1] || 0)) / 10 ** dec;
     const kp = T[sym].id === (T.KOIN || {}).id ? 1 : (typeof CHAIN_KOIN !== 'undefined' && CHAIN_KOIN[sym] > 0 ? CHAIN_KOIN[sym] : 0);
-    return kp > 0 ? whole * kp : 0;
+    return kp > 0 ? Math.min(whole * kp, typeof CHAIN_DEPTH !== 'undefined' ? CHAIN_DEPTH[sym] || 0 : Infinity) : 0;
   };
   const isDust = p => {
     if (!p) return false;
@@ -41,7 +43,7 @@
     const sym = p[side[0]], dec = Number(T[sym].dec || 0), whole = Number(BigInt(side[1] || 0)) / 10 ** dec;
     const min = Number(((window.AFPLaunch && window.AFPLaunch.SETTINGS) || {}).minKoin) || 1000;
     const kp = T[sym].id === (T.KOIN || {}).id ? 1 : (typeof CHAIN_KOIN !== 'undefined' && CHAIN_KOIN[sym] > 0 ? CHAIN_KOIN[sym] : 0);
-    return !(kp > 0) || whole * kp < min;
+    return !(kp > 0) || Math.min(whole * kp, typeof CHAIN_DEPTH !== 'undefined' ? CHAIN_DEPTH[sym] || 0 : Infinity) < min;
   };
   // AB-117: the lock rule lives only on the site (the pool contract has none), so a launch pool worth less than the
   // no-lock amount (10,000 KOIN) counts as launched only when the Share lock's ISSUED locks for that pair meet the rule
@@ -50,6 +52,12 @@
   // when the lock contract is closed (retired) or could not be read: then no launch pool under 10,000 KOIN counts as
   // locked (fail closed).
   let LOCKS = null, LOCKS_AT = 0;
+  // AB-214: every lock id up to the contract's next_id is read, however many there are (a fixed limit let anyone hide
+  // later launch locks behind thousands of 1-share locks). A full page of 50 never needs reading again: a lock's pair,
+  // shares and start are fixed, and it can't be withdrawn before its end or end earlier (an extended lock only counts
+  // for more, after a page reload). So after the first load only the newest pages are read. A read that fails part way
+  // keeps the pages it has and goes on from there next time; until then those later locks don't count (fail closed).
+  const LOCK_PAGES = new Map(), LOCK_PAGE = 50, LOCK_READS = 6; // page start -> its locks; reads at the same time
   const lockContract = () => { const f = window.AFPLaunchPage && window.AFPLaunchPage.openShareLock; return f && CFG.shareLock ? f(CFG.shareLock) : ''; };
   async function loadLocks() {
     const id = lockContract();
@@ -59,13 +67,22 @@
     const c = new Contract({ id, abi: window.SHARELOCK_ABI, provider });
     const st = (await c.functions.get_settings({})).result || {};
     if (st.pool !== CONTRACT) { LOCKS = null; console.warn('Share lock holds shares of another pool contract: locks not counted'); return; }
-    const next = Number(st.next_id || 1), out = [];
-    for (let start = 1; start < next && start < 5000; start += 50) {
+    const next = Number(st.next_id || 1);
+    const page = async start => {
       const got = ((await c.functions.get_locks({ start: String(start), limit: 50 })).result || {}).locks || [];
-      out.push(...got);
-      if (got.length < 50) break;
+      if (got.length < Math.min(LOCK_PAGE, next - start)) throw new Error('the Share lock list came back short');
+      LOCK_PAGES.set(start, got);
+    };
+    for (let start = 1; start < next; start += LOCK_PAGE * LOCK_READS) {
+      const todo = [];
+      for (let i = 0; i < LOCK_READS; i++) {
+        const at = start + i * LOCK_PAGE, have = LOCK_PAGES.get(at);
+        // the last two pages are always read again (new locks, and a block that was replaced at the tip)
+        if (at < next && !(have && have.length === LOCK_PAGE && at + 2 * LOCK_PAGE < next)) todo.push(page(at));
+      }
+      await Promise.all(todo);
     }
-    LOCKS = out; LOCKS_AT = Date.now();
+    LOCKS = [...LOCK_PAGES.values()].flat(); LOCKS_AT = Date.now();
   }
   // -> null when the pool needs no lock check, else AFPLaunch.lockCoverage's answer
   const lockState = p => {
@@ -1153,6 +1170,14 @@
     if (W.address !== OWNER && isLaunchPair(p) && (first || isDust(p))) throw new Error('This is a launch pool: its first liquidity is added on the Launch a pair page (launch.html), which applies the minimum and the lock rules. Nothing was sent.');
     if (W.address !== OWNER && notLocked(p)) throw new Error('This launch pool is not locked: its liquidity was added without the lock the launch rules require (' + lockState(p).reason + ') Its launcher could take that liquidity out at any time, so the site does not add to it or trade through it. Nothing was sent.');
   }
+  // AB-220: shares added on this page are not locked, so a big deposit could bring a launch pool under the locked share the
+  // rule asks for, and close it for everyone (its buyers included). added: the shares this deposit gets.
+  function lockRoomGuard(p, added) {
+    if (W.address === OWNER || !(added > 0n) || !(p.total > 0n)) return;
+    const grow = x => x + x * added / p.total; // the pool as it will be after the deposit
+    const c = lockState({ ...p, ra: grow(p.ra), rb: grow(p.rb), total: p.total + added });
+    if (c && !c.covered) throw new Error('This deposit is too big for this launch pool right now: it would leave too little of the pool locked (' + c.reason + '), and the site would then stop trading through it. Add a smaller amount. Nothing was sent.');
+  }
   // AB-146(3): set a token's allowance to the pool back to 0 at the end of a deposit (same transaction)
   const unapprove = sym => op(token(sym), 'approve', { owner: W.address, spender: CONTRACT, value: '0' });
   async function doAdd() {
@@ -1166,6 +1191,7 @@
       if (BigInt(now.total_shares || 0) > 0n) { await refresh(); throw new Error('Someone has deposited into this pool since the page loaded, so it is no longer empty. The page has been refreshed: check the price and try again.'); }
     }
     launchGuard(s.p, s.first);
+    if (!s.first) lockRoomGuard(s.p, s.minted);
     // an empty pool can be opened by the owner with no deposit; then anyone's first deposit sets the price, and a
     // dust first deposit at a silly price is possible. Warn when the price you would add at is far from the market.
     // AB-112: the reference is read from the chain right now, in KOIN (pool reserves: ours, and KoinDX's through
@@ -1226,6 +1252,7 @@
     const z = zapState();
     if (!z || !z.X || !z.minOut || !z.minShares) throw new Error('Amount too small for a one-token deposit.');
     launchGuard(z.p, false);
+    lockRoomGuard(z.p, z.shares);
     const ok = await review({
       title: `Add ${z.inSym} to ${z.p.A}/${z.p.B}`,
       intro: `One transaction: swap part of your ${z.inSym} for ${z.outSym} in this pool, then add both. The pool's ${z.p.fee / 100}% fee applies to the swapped part. Anything the pool can't match stays in your wallet.`,
