@@ -27,6 +27,7 @@ function alive(pid) { try { process.kill(pid, 0); return true; } catch (e) { ret
 // pauses again. Anything other than a correctly signed "paused": false means paused.
 // It never contacts GitHub. Without a worker address or public key in config.json it stays paused and says why.
 const crypto = require('crypto');
+const { performance } = require('perf_hooks');
 const FUTURE_SLACK_MS = 10 * 60e3; // AB-130: how far ahead of this PC's clock a signed decision may be
 const SPKI_ED25519 = Buffer.from('302a300506032b6570032100', 'hex');
 const pauseMessage = (seq, paused) => `afp-pause:${seq}:${paused ? 1 : 0}`;
@@ -59,7 +60,18 @@ class WorkerPause {
     // the newest owner decision ever seen (its seq), kept on disk: an older decision never lifts a pause (AB-077)
     this.stateFile = opts.stateFile || null;
     this.seen = 0;
-    if (this.stateFile) { try { const j = JSON.parse(fs.readFileSync(this.stateFile, 'utf8')); if (j && Number.isSafeInteger(j.seq) && j.seq > 0) this.seen = Math.min(j.seq, Date.now() + FUTURE_SLACK_MS); } catch (e) {} } // AB-130: a future seq saved before the fix can't lock out real decisions
+    // AB-206: the saved number is kept exactly as it was read; floor() decides how much of it counts (AB-130)
+    this.savedSeq = 0;
+    this.startedMono = performance.now();
+    if (this.stateFile) { try { const j = JSON.parse(fs.readFileSync(this.stateFile, 'utf8')); if (j && Number.isSafeInteger(j.seq) && j.seq > 0) this.savedSeq = j.seq; } catch (e) {} }
+  }
+  // The oldest decision that may count now. A saved number dated in the future (AB-130) counts only up to the time this
+  // bot started plus the slack, so it can't lock out the owner's next real decision. That start time is worked out
+  // again at every read from the clock as it is NOW minus how long the bot has run (a steady timer the clock can't
+  // move): a PC that started with its clock behind gets the whole saved number back once the clock is right (AB-206).
+  floor() {
+    const started = Math.floor(Date.now() - (performance.now() - this.startedMono));
+    return Math.max(this.seen, Math.min(this.savedSeq, started + FUTURE_SLACK_MS));
   }
   async read() {
     if (!this.url) return { paused: true, reason: 'remote pause not set up: no "alerts" worker address in config.json (run workers/alerts/setup-alerts.mjs)' };
@@ -72,10 +84,14 @@ class WorkerPause {
     // AB-130: a decision dated in the future is not trusted (whoever serves the worker could keep a "running" one for
     // a year): it counts as paused and is not remembered, so the owner's real decisions still go through
     if (d.seq > Date.now() + FUTURE_SLACK_MS) return { paused: true, reason: `the pause decision on the worker is dated ${new Date(d.seq).toISOString()}, in the future (this PC's clock or the worker is wrong): ignored, staying paused. Check the PC clock, then sign a fresh decision (remote-pause-off.bat)` };
-    if (d.seq < this.seen) return { paused: true, reason: 'the worker gave an older pause decision than the newest one seen: staying paused until a NEWER decision (remote-pause-off.bat)' };
+    if (d.seq < this.floor()) return { paused: true, reason: 'the worker gave an older pause decision than the newest one seen: staying paused until a NEWER decision (remote-pause-off.bat)' };
     if (d.seq > this.seen) {
       this.seen = d.seq;
-      if (this.stateFile) { try { const tmp = this.stateFile + '.tmp'; fs.writeFileSync(tmp, JSON.stringify({ seq: d.seq })); fs.renameSync(tmp, this.stateFile); } catch (e) {} }
+      // AB-206: the saved number never goes down
+      if (this.stateFile && d.seq > this.savedSeq) {
+        this.savedSeq = d.seq;
+        try { const tmp = this.stateFile + '.tmp'; fs.writeFileSync(tmp, JSON.stringify({ seq: d.seq })); fs.renameSync(tmp, this.stateFile); } catch (e) {}
+      }
     }
     const paused = d.paused !== false;
     this.runningUntil = paused ? 0 : Math.min(d.seq, Date.now()) + this.runningMaxMs; // AB-130
