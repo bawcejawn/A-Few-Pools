@@ -77,9 +77,10 @@
       if (now > rc) rc = now;
     } catch (e) { /* keep the first reading */ }
     const checked = await check(built, signed, rc.toString());
-    // AB-116: the code of the site's own contracts is read again right before sending (js/code-pin.js, on every page
-    // that loads it; the Pools engine refuses to send without it)
-    if (g.AFPCodePin) await g.AFPCodePin.check(provider, checked.operations);
+    // AB-116: the code of the site's own contracts is read again right before sending (js/code-pin.js).
+    // AB-218: without that check nothing is sent, so a page that forgot to load it fails closed
+    if (!g.AFPCodePin || typeof g.AFPCodePin.check !== 'function') throw new Error('The code check did not load. Refresh the page. Nothing was sent.');
+    await g.AFPCodePin.check(provider, checked.operations);
     const res = await provider.sendTransaction(checked, true);
     return { transaction: checked, receipt: res && res.receipt };
   }
