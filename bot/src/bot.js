@@ -1356,6 +1356,14 @@ class Bot {
       (it.trialToks || []).forEach(t => trialUsed.add(t));
       out.push(it);
     }
+    // 2026-12-21: a loop worth most of the group goes ALONE. One transaction is all-or-nothing, so a small extra loop
+    // whose pool someone moved a block earlier sank a +95 KOIN loop twice (the other bot took it). When the extras add
+    // under loops.soloSharePct (default 80: the best loop is 80%+ of the group's value) they wait for the next round.
+    const soloPct = Number(c.soloSharePct ?? 80);
+    if (out.length && Number.isFinite(soloPct) && soloPct > 0 && soloPct <= 100 && typeof best.value === 'bigint' && best.value > 0n) {
+      const total = out.reduce((s, x) => s + (typeof x.value === 'bigint' && x.value > 0n ? x.value : 0n), best.value);
+      if (best.value * 10000n >= BigInt(Math.round(soloPct * 100)) * total) return [];
+    }
     return out;
   }
 
@@ -1414,7 +1422,10 @@ class Bot {
     if (!best) return;
     const group = [];
     let dropped = false;
-    for (const it of [best, ...(best.extra || [])]) {
+    // the last group reverted in its block: the next transaction sent carries the best loop alone (2026-12-21). Read
+    // here, where loops are really sent, so pricing passes that send nothing (VHP compare, a failed check) don't use it up
+    const soloNow = !!this.soloNext;
+    for (const it of soloNow ? [best] : [best, ...(best.extra || [])]) {
       // a loop priced on the pools as the loops before it leave them (W2) is only right if all of those go: once one
       // is left out, later re-priced loops are left out too (their minimum return could be wrong)
       if (dropped && it.regrouped) continue;
@@ -1445,6 +1456,7 @@ class Bot {
       // late path books from the block receipt (reverted = never booked); the balance cap below needs the balance at
       // send time, which a late landing no longer has, so it books the planned profit of a receipt that went through
       const onLate = async late => { Bot.markSent(group, late); this.markGaps(group, 'landed'); this.pinClean(group.flatMap(g => g.pathIds)); for (const g of group) await this.loopBook(g, round); };
+      if (soloNow) this.soloNext = false; // used up by this send, whatever its outcome
       try { tx = await (group.length > 1 ? this.sign(ops, fromK(LOOP_TX_MANA_KOIN) * BigInt(group.length), onLate) : this.sign(ops, undefined, onLate)); }
       catch (e) {
         const msg = String(e && e.message ? e.message : e);
@@ -1469,7 +1481,12 @@ class Bot {
           if (group.length === 1) {
             (this.badLoops = this.badLoops || new Map()).set(Bot.loopKey(group[0].l), Date.now() + mins * 60e3);
             this.log(`LOOP reverted in its block (mana used, nothing traded), parked ${mins} min: ${group[0].pathIds.map(symOf).join('>')}`);
-          } else this.log(`LOOP group of ${group.length} reverted in its block (mana used, nothing traded); trying again next block`);
+          } else {
+            // 2026-12-21: the next send is the best loop ALONE (priced again): one moved pool in a small extra loop
+            // must not sink the big one a second time
+            this.soloNext = true;
+            this.log(`LOOP group of ${group.length} reverted in its block (mana used, nothing traded); next block the best loop goes alone`);
+          }
           return;
         }
         // several loops refused together: no single loop is to blame yet, so none is parked. Sending several at
