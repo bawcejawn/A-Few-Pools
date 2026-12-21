@@ -102,8 +102,51 @@ function upgradeView(kind, u0) {
   return kind !== 'pool' && u0 ? { ...u0, allowed_from: u0.allowed_from || u0.announced_at } : u0;
 }
 
-function makeChain(rpcUrls, verifyUrls = []) {
+// tiny protobuf varint reader (raw contract reads and event data)
+function pbRead(buf) {
+  const o = {}; let i = 0;
+  const vr = () => { let r = 0n, s = 0n, b; do { b = buf[i++]; r |= BigInt(b & 127) << s; s += 7n; } while (b & 128); return r; };
+  while (i < buf.length) {
+    const k = Number(vr()), f = k >> 3, t = k & 7;
+    if (t === 0) o[f] = vr(); else if (t === 2) { const l = Number(vr()); o[f] = buf.slice(i, i + l); i += l; } else break;
+  }
+  return o;
+}
+
+// a transaction's net token moves: the addresses that only gained (see poolMoves). null when there are none
+function txGains(events) {
+  const net = new Map(), sources = new Set();
+  for (const e of events || []) {
+    if (!e || typeof e.source !== 'string') continue;
+    if (e.name !== 'token.transfer_event') { sources.add(e.source); continue; }
+    if (!e.data) continue;
+    let d; try { d = pbRead(Buffer.from(e.data, 'base64')); } catch (x) { continue; }
+    const v = typeof d[3] === 'bigint' ? d[3] : 0n;
+    if (!v) continue;
+    const add = (raw, sign) => {
+      if (!raw || !raw.length) return;
+      const a = utils.encodeBase58(new Uint8Array(raw));
+      const m = net.get(a) || new Map(); m.set(e.source, (m.get(e.source) || 0n) + sign * v); net.set(a, m);
+    };
+    add(d[1], -1n); add(d[2], 1n);
+  }
+  const out = {};
+  for (const [a, m] of net) {
+    if (sources.has(a)) continue;
+    const vals = [...m.values()];
+    if (vals.some(v => v < 0n) || !vals.some(v => v > 0n)) continue;
+    out[a] = {}; for (const [t, v] of m) if (v > 0n) out[a][t] = v;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+function makeChain(rpcUrls, verifyUrls = [], { spreadUrls = [] } = {}) {
   const provider = resilient(new Provider(rpcUrls));
+  // 2026-12-21: after the first node took a transaction, the same signed transaction also goes to these nodes, so it
+  // reaches more block producers sooner (chain data: each producer puts first the copy it heard of first). Never
+  // before the first node took it (a copy refused there is never spread), never retried, and any answer is ignored:
+  // the copies are the same transaction, so at most one can ever land.
+  const spreaders = [...new Set((Array.isArray(spreadUrls) ? spreadUrls : []).filter(u => typeof u === 'string' && /^https?:\/\//.test(u) && u !== rpcUrls[0]))].map(u => ({ url: u, p: timed(new Provider([u])) }));
   const verifiers = verifyUrls.map(u => resilient(new Provider([u]), 2));
   // AB-079: the first node in the list only, never failing over (the fee-conversion minimum comes from it)
   const primary = rpcUrls.length > 1 ? resilient(new Provider([rpcUrls[0]]), 2) : provider;
@@ -111,16 +154,7 @@ function makeChain(rpcUrls, verifyUrls = []) {
   const periphery = new Contract({ id: ADDR.PERIPHERY, abi: globalThis.PERIPHERY_ABI, provider });
   const tokenC = (id, prov = provider) => new Contract({ id: contractAddr(id), abi: globalThis.TOKEN_ABI, provider: prov });
 
-  // tiny protobuf varint reader for raw contract reads
-  function pb(buf) {
-    const o = {}; let i = 0;
-    const vr = () => { let r = 0n, s = 0n, b; do { b = buf[i++]; r |= BigInt(b & 127) << s; s += 7n; } while (b & 128); return r; };
-    while (i < buf.length) {
-      const k = Number(vr()), f = k >> 3, t = k & 7;
-      if (t === 0) o[f] = vr(); else if (t === 2) { const l = Number(vr()); o[f] = buf.slice(i, i + l); i += l; } else break;
-    }
-    return o;
-  }
+  const pb = pbRead; // tiny protobuf varint reader for raw contract reads
   const read = async (contract_id, entry_point, prov = provider) => {
     const r = await prov.call('chain.read_contract', { contract_id, entry_point, args: '' });
     return pb(Buffer.from((r && r.result) || '', 'base64url'));
@@ -168,6 +202,10 @@ function makeChain(rpcUrls, verifyUrls = []) {
       // W4/W6: who moved each pool (the mana payer of the transaction, its block and id), oldest first, so the bot can
       // tell which gaps it lost and to whom. Only what the receipts already hold: no extra read.
       out.movers = [];
+      // 2026-12-21: what each pool-moving transaction really netted, from its token transfers: per address that only
+      // gained (never lost a token, and is not itself a contract that emitted an event, like a pool), token -> raw
+      // amount. So "the other bot took X" is what it got, not what the bot had priced the gap at.
+      out.gains = new Map(); // tx id -> { address: { token: bigint } }
       if (!head || !head.id || !(head.height >= fromHeight)) return out;
       const start = Math.max(fromHeight, head.height - 19);
       const r = await provider.call('block_store.get_blocks_by_height', { head_block_id: head.id, ancestor_start_height: String(start), num_blocks: head.height - start + 1, return_block: false, return_receipt: true });
@@ -175,6 +213,7 @@ function makeChain(rpcUrls, verifyUrls = []) {
         const height = Number(it.block_height);
         for (const tr of ((it.receipt && it.receipt.transaction_receipts) || [])) {
           if (tr.reverted) continue;
+          if (typeof tr.id === 'string' && (tr.events || []).some(e => e && e.name === 'core.sync_event')) { const g = txGains(tr.events); if (g) out.gains.set(tr.id, g); }
           for (const e of tr.events || []) {
             if (e.name !== 'core.sync_event' || typeof e.source !== 'string' || !e.data) continue;
             const d = pb(Buffer.from(e.data, 'base64'));
@@ -585,6 +624,16 @@ function makeChain(rpcUrls, verifyUrls = []) {
       }
       throw new Error(`transaction not in a block after ${timeoutMs} ms`);
     },
+    // the extra nodes a taken transaction is also handed to, and how many took / refused a copy (for the window)
+    spreadNodes: spreaders.map(x => x.url),
+    spreadStats: { sent: 0, ok: 0, failed: 0 },
+    spread(signed) {
+      for (const { p } of spreaders) {
+        this.spreadStats.sent++;
+        Promise.resolve().then(() => p.call('chain.submit_transaction', { transaction: signed, broadcast: true }))
+          .then(() => { this.spreadStats.ok++; }, () => { this.spreadStats.failed++; });
+      }
+    },
     async _send(signer, ops, maxManaRaw = 2000000000n) {
       const owner = signer.getAddress();
       const rc = await api.mana(owner);
@@ -605,6 +654,7 @@ function makeChain(rpcUrls, verifyUrls = []) {
         throw e;
       }
       if (receipt && receipt.reverted) throw new Error('transaction reverted (min-return not met); nothing traded');
+      this.spread(signed);
       let included = true, inBlock = null;
       // the transaction can't be in a block the bot had already seen before it priced this loop
       try { inBlock = await this.waitIncluded(signed.id, 60000, this.lastHead && this.lastHead.height); } catch (e) { included = false; /* sent, not yet confirmed */ }
@@ -621,4 +671,4 @@ function loadSigner(wif) {
   return Signer.fromWif(wif.trim());
 }
 
-module.exports = { upgradeView, TRANSPORT, DEADLINE, encodeTransfer, GUARD_ABI, timed, resilient, makeChain, loadSigner, ADDR, LoopCore: globalThis.LoopCore, isOwn, ownParts, contractAddr, decodeOracle };
+module.exports = { txGains, upgradeView, TRANSPORT, DEADLINE, encodeTransfer, GUARD_ABI, timed, resilient, makeChain, loadSigner, ADDR, LoopCore: globalThis.LoopCore, isOwn, ownParts, contractAddr, decodeOracle };
