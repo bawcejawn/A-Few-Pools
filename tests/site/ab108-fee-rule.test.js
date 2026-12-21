@@ -73,10 +73,12 @@ test('never more than 0.15% of a side, and the cap is 30 tokens on the stablecoi
 test('one rule in the docs: Terms, escrow page, p2p doc and the code header say the same', () => {
   const terms = read('terms.html');
   assert.match(terms, /<b>Escrow swap:<\/b> every token pays, in the token itself \(no price is read\)/);
-  assert.match(terms, /capped at <b>30 tokens<\/b> when it is a stablecoin \(vUSDT or vUSDC on Koinos; USDC or USDT on Base and Ethereum\) and <b>not capped<\/b> for every other token/);
+  // AB-216: on Koinos the escrow contract sets its own caps, so the Terms promise a number only where the page sets it
+  assert.match(terms, /at most <b>30 tokens<\/b> a side in USDC or USDT and <b>not capped<\/b> in every other token/);
+  assert.match(terms, /a token with no cap pays the full 0\.15%, whatever the amount/);
   assert.doesNotMatch(terms, /\$30 in total per swap/);
   const page = read('escrow.html');
-  assert.match(page, /vUSDC at most <strong>30 a side<\/strong>, every other token with no cap/);
+  assert.match(page, /a token with no limit there pays the full 0\.15%/);
   assert.match(page, /USDC and USDT at most 30 a side and other tokens with no cap/);
   assert.doesNotMatch(page, /\$30/);
   assert.match(read('docs/p2p-swaps.md'), /Only stablecoins are capped: at most 30 tokens a side on vUSDT and vUSDC \(Koinos\) and USDC and USDT \(EVM escrow\)/);

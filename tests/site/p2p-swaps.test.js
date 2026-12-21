@@ -512,7 +512,7 @@ test('no mainnet fees before the Terms of Use name them', () => {
   const on = !!c.escrow || !!c.offers || c.crossChain.mainnet === true;
   if (!on) return;
   const terms = read('terms.html');
-  assert.match(terms, /Escrow swap[\s\S]*0\.15% from each side[\s\S]*30 tokens<\/b> when it is a stablecoin/, 'terms.html must describe the Escrow / Cross-chain swap fee');
+  assert.match(terms, /Escrow swap[\s\S]*0\.15% from each side[\s\S]*30 tokens<\/b> a side in USDC or USDT/, 'terms.html must describe the Escrow / Cross-chain swap fee');
   assert.match(terms, /listing[\s\S]*1 vUSDT/i, 'terms.html must describe the 1 vUSDT listing fee');
 });
 
@@ -680,7 +680,8 @@ test('AB-074: the escrow fee no longer depends on any pool price, so pumping a p
 test('AB-074: the Terms describe the one fee rule (no dollar cap on the escrow, no pricing of UP or VHP)', () => {
   const terms = read('terms.html');
   assert.doesNotMatch(terms, /UP and VHP are valued at no more than the price the deal itself gives them/);
-  assert.match(terms, /capped at <b>30 tokens<\/b> when it is a stablecoin \(vUSDT or vUSDC on Koinos; USDC or USDT on Base and Ethereum\) and <b>not capped<\/b> for every other token/);
+  assert.match(terms, /at most <b>30 tokens<\/b> a side in USDC or USDT and <b>not capped<\/b> in every other token/);
+  assert.match(terms, /a setting of that contract, token by token, not a promise of the Site/); // AB-216: Koinos caps
 });
 test('AB-076: escrow.html filters listed deals (maker + open) before it cuts to 30, and says when it cut', () => {
   const src = read('js/escrow-page.js');

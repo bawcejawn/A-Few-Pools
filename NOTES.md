@@ -9,9 +9,9 @@ If code and these notes disagree, trust the code and fix the note.
 afewpools.com is live (own domain since 2026-11-30; GitHub Pages until 2026-12-10, Cloudflare Pages deployed by Carl since then). The site offers Koinos swaps through the
 aggregator (KoinDX + A Few Pools pools), loops, liquidity, Rebalance and Baskets, cross-chain price compare, a Tokens page,
 and a public Ethereum tab (ETH/USDT/USDC <-> vKOIN via Uniswap; `ethPublic: true` in `js/pools-config.js`). The A Few Pools
-pool contract runs v3 on mainnet since 2026-12-03 (emergency exit, two-step owner handover, owner wallet pays uploads; the
-48 h upgrade delay is built in but OFF). The Baskets contract is live since 2026-12-04 (`baskets` in `js/pools-config.js`);
-the Roadmap votes contract is not uploaded yet. The trading bot runs live on Carl's PC (loops from KOIN, UP and the
+pool contract runs v4 on mainnet (emergency exit, two-step owner handover, owner wallet pays uploads, share transfers; its
+48 h upgrade delay is built in but OFF; v5, not uploaded yet, has a 24 h one). The Baskets contract is live since 2026-12-04
+and the Roadmap votes contract is live too (`baskets` and `votes` in `js/pools-config.js`). The trading bot runs live on Carl's PC (loops from KOIN, UP and the
 v-tokens, VHP buys below the burn rate). Its settings live only in Carl's `bot/config.json`, never in this repo or any
 public place. It only changes when Carl runs `update-bot.bat`. Branches `bot-control`, `bot-status`, `stats` and
 `holders-state` are in live use by the bot/workflows: do not touch them. Scheduled workflows really fire every several
