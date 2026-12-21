@@ -484,7 +484,7 @@ function makeChain(rpcUrls, verifyUrls = []) {
       return operation;
     },
     // does the bot's address carry the guard?
-    // strict (the 10-minute re-read): a failed read throws, so a node hiccup never looks like "Guard removed"
+    // strict (the bot's read at start and its re-reads): a failed read throws, so a node hiccup never looks like "Guard removed"
     // AB-093: from the first rpc node only (no failover): one fallback node's answer never switches the Guard
     async guardActive(bot, { strict = false } = {}) {
       try { const r = await primary.invokeGetContractMetadata(bot); return !!(r && r.value && r.value.authorizes_call_contract && r.value.hash); } catch (e) { if (strict) throw e; return false; }
