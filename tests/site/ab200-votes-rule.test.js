@@ -52,6 +52,12 @@ test('a node that stops answering: nothing is sent on an old copy of the rule', 
   await assert.rejects(p.vote(1), /could not be read from the chain\. Nothing was sent/);
   assert.strictEqual(p.sent.length, 0);
 });
+test('the page list could not be refreshed: the rule read for this vote decides, not the old list', async () => {
+  let n = 0;
+  const p = page(() => { n++; return n === 1 ? one : n === 2 ? null : other; }); // loaded once, then the refresh fails, then the rule reads other
+  await new Promise(r => setImmediate(r)); await p.vote(1);
+  assert.strictEqual(p.reviews.length, 0); assert.strictEqual(p.sent.length, 0);
+});
 test('taking a vote back still works (it calls no token), also after the item closed', async () => {
   const p = page(() => ({ mode: 0, open: false }), 1); await p.vote(1);
   assert.strictEqual(p.sent.length, 1); assert.strictEqual(p.sent[0][0].args.choice, 0);

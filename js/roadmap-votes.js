@@ -92,7 +92,8 @@
         : 'One vote per wallet per item; you can change it or take it back any time. Stored on chain. Uses a little mana; no fee and no tokens move.',
       rows: [['Item', titleOf(li)], ['Your vote', NAMES[choice]], ...(was && choice ? [['Was', NAMES[was]]] : [])] });
     if (!ok) return;
-    if (choice) { // AB-200: read again right before signing (taking a vote back calls no token)
+    if (choice) { // AB-200: read again just before the wallet opens (taking a vote back calls no token). The wallet can stay open for
+      // minutes: what closes that gap is the contract, where an open item's rule can't change
       const now = await readRule(id);
       if (!now.open || now.mode !== rule.mode || now.tokenId !== rule.tokenId) { await load(true); throw new Error('How votes count on this item changed since you opened this screen. Nothing was sent. Check the item again before you vote.'); }
     }

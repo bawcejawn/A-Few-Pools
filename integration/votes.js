@@ -206,7 +206,7 @@ async function main() {
     await t0.pushOperation((await lc.functions.initialize({ owner: owner.address }, { onlyOperation: true })).operation);
     await t0.prepare(); await owner.signTransaction(t0.transaction); await k.signTransaction(t0.transaction);
     { const r = await provider.sendTransaction(t0.transaction, true); await r.transaction.wait('byBlock', 60000); }
-    await send(owner, [[L(owner).functions.set_rule, { item: 'live-item', mode: 0 }], [L(owner).functions.set_rule, { item: 'live-unvoted', mode: 0 }]]);
+    await send(owner, [[L(owner).functions.set_rule, { item: 'live-item', mode: 0 }], [L(owner).functions.set_rule, { item: 'live-unvoted', mode: 0 }], [L(owner).functions.set_rule, { item: 'live-koin', mode: 1, token: D.koin }]]);
     await send(ann, [[L(ann).functions.vote, { voter: ann.address, item: 'live-item', choice: 1 }]]);
     await send(bob, [[L(bob).functions.vote, { voter: bob.address, item: 'live-item', choice: 2 }]]);
     fs.writeFileSync(KEYFILE, k.getPrivateKey('wif', true), { mode: 0o600 });
@@ -239,6 +239,9 @@ async function main() {
     check('AB-124: a vote made under the live code can be taken back under the new code', !Number(lt2[0].up || 0) && lt2[0].voters === 1, lt2);
     // the new rules now hold on the upgraded contract (what this upgrade exists for)
     await expectFail('AB-200: an item opened under the live code, with no votes yet, can not get another rule after the upgrade', () => send(owner, [[N(owner).functions.set_rule, { item: 'live-unvoted', mode: 1, token: D.koin }]]));
+    await expectFail('AB-200: the same for a KOIN item opened under the live code', () => send(owner, [[N(owner).functions.set_rule, { item: 'live-koin', mode: 1, token: bob.address }]]));
+    const lk = (((await N(owner).functions.get_tallies({ ids: ['live-koin'] })).result || {}).tallies || [])[0] || {};
+    check('AB-200: its token rule survived the upgrade', Number(lk.mode) === 1 && lk.token === D.koin && lk.open === true, lk);
     await send(bob, [[N(bob).functions.vote, { voter: bob.address, item: 'live-unvoted', choice: 1 }]]);
     check('AB-200: that item still takes votes under its own rule', ((((await N(owner).functions.get_tallies({ ids: ['live-unvoted'] })).result || {}).tallies || [])[0] || {}).up === '1');
     const nUp = async () => {
