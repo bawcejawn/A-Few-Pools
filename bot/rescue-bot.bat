@@ -1,4 +1,5 @@
 @echo off
+setlocal & set "NoDefaultCurrentDirectoryInExePath=1"
 rem EMERGENCY ONLY: moves everything from the bot to a NEW wallet address you control (if bot.key may be stolen).
 rem   rescue-bot.bat <new address>           move everything now
 rem   rescue-bot.bat <new address> --watch   then keep sending KOIN as mana comes back (Ctrl+C stops)

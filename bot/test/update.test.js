@@ -30,11 +30,11 @@ test('updater: installs the bot and its three outside files, never keys, config,
   assert.deepStrictEqual(files, ['bot/guard/bot-guard.wasm', 'bot/package.json', 'bot/src/bot.js', 'contracts/pool/build/pool-abi.json', 'js/abi.js', 'js/loopcore.js']);
 });
 
-test('npm ci runs without shell: true (no DEP0190 warning); on Windows through cmd.exe with one fixed line', () => {
+test('npm ci runs without shell: true (no DEP0190 warning); on Windows this same node.exe runs npm-cli.js by full path', () => {
   const { npmCiCommand } = require('../src/update');
-  const [c, a] = npmCiCommand('win32');
-  assert.match(c, /^[A-Za-z]:\\.*\\System32\\cmd\.exe$/i, 'full path to cmd.exe, never a bare name looked up in the bot folder');
-  assert.deepStrictEqual(a, ['/d', '/s', '/c', 'npm ci --ignore-scripts --no-audit --no-fund']);
+  const [c, a] = npmCiCommand('win32', 'C:\\Program Files\\nodejs\\node.exe');
+  assert.strictEqual(c, 'C:\\Program Files\\nodejs\\node.exe', 'full path, never a bare name looked up in the bot folder');
+  assert.deepStrictEqual(a, ['C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npm-cli.js', 'ci', '--ignore-scripts', '--no-audit', '--no-fund']);
   assert.deepStrictEqual(npmCiCommand('linux'), ['npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund']]);
   const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'update.js'), 'utf8');
   assert.doesNotMatch(src, /shell:\s*(true|process\.platform)/, 'no shell option anywhere in the updater');
