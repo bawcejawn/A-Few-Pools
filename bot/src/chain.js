@@ -102,7 +102,12 @@ function upgradeView(kind, u0) {
   return kind !== 'pool' && u0 ? { ...u0, allowed_from: u0.allowed_from || u0.announced_at } : u0;
 }
 
-function makeChain(rpcUrls, verifyUrls = []) {
+// AB-133: every transaction names Koinos mainnet itself. koilib would otherwise ask the node which chain it is on, so
+// a node could have the bot sign for a chain of its own choosing. (opts.chainId: only the local test chain sets it.)
+const MAINNET_ID = 'EiBZK_GGVP0H_fXVAM3j6EAuz3-B-l3ejxRSewi7qIBfSA==';
+
+function makeChain(rpcUrls, verifyUrls = [], opts = {}) {
+  const chainId = opts.chainId || MAINNET_ID;
   const provider = resilient(new Provider(rpcUrls));
   const verifiers = verifyUrls.map(u => resilient(new Provider([u]), 2));
   // AB-079: the first node in the list only, never failing over (the fee-conversion minimum comes from it)
@@ -226,7 +231,7 @@ function makeChain(rpcUrls, verifyUrls = []) {
     },
     // is our pool contract paused (pool.get_paused)? One switch for every pool in the contract: swaps and deposits
     // stop, withdrawals and owner-fee claims still work. An unset flag reads as an empty answer (= not paused).
-    async poolPaused(contract) { const d = await read(contract, 0x567d3980); return d[1] === 1n; },
+    async poolPaused(contract) { const d = await read(contract, 0x567d3980, primary); return d[1] === 1n; },
     // our pools: list the configured pairs with their live state
     async ownPools(contract, pairs) {
       const out = [];
@@ -400,23 +405,22 @@ function makeChain(rpcUrls, verifyUrls = []) {
     // kind 'baskets': the Baskets contract (v2's get_upgrade has no allowed_from: an upload is allowed at once; v3 has one)
     // kind 'votes': the Roadmap votes contract (same get_upgrade shape as Baskets); kind 'sharelock': the liquidity
     // lock, which has no owner and no upgrade window at all (only its code hash and flags are watched)
-    async upgradeState(contract, publicUrls = ['https://api.koinos.io', 'https://api.koinosblocks.com'], kind = 'pool') {
+    async upgradeState(contract, _unused, kind = 'pool') {
       let u = null;
       // AB-171: the escrow is watched by its code, flags and events (its announcements arrive as escrow.upgrade_event)
       if (kind !== 'sharelock' && kind !== 'escrow') {
-        const c = kind === 'baskets' || kind === 'votes' ? new Contract({ id: contract, abi: kind === 'votes' ? VOTES_ABI : BASKETS_ABI, provider }) : poolC(contract);
+        const c = kind === 'baskets' || kind === 'votes' ? new Contract({ id: contract, abi: kind === 'votes' ? VOTES_ABI : BASKETS_ABI, provider: primary }) : poolC(contract, primary);
         const { result: u0 } = await c.functions.get_upgrade();
         u = upgradeView(kind, u0);
       }
       let meta = null;
-      const pub = this._pub || (this._pub = resilient(new Provider(publicUrls), 2));
-      for (const prov of [provider, pub]) {
-        try { const r = await prov.invokeGetContractMetadata(contract); if (r && r.value) { meta = r.value; break; } } catch (e) {}
-        for (const m of ['contract_meta_store.get_contract_meta', 'chain.get_contract_meta']) {
-          try { const r = await prov.call(m, { contract_id: contract }); if (r && r.meta) { meta = r.meta; break; } } catch (e) {}
-        }
-        if (meta) break;
+      // AB-133: the first node only. A failed read is a failed check (the watch says so), never "no change"
+      let last = null;
+      try { const r = await primary.invokeGetContractMetadata(contract); if (r && r.value) meta = r.value; } catch (e) { last = e; }
+      for (const m of meta ? [] : ['contract_meta_store.get_contract_meta', 'chain.get_contract_meta']) {
+        try { const r = await primary.call(m, { contract_id: contract }); if (r && r.meta) { meta = r.meta; break; } } catch (e) { last = last || e; }
       }
+      if (!meta && last) throw last;
       const hex = h => (!h ? '' : /^0x/i.test(String(h)) ? String(h).slice(2) : /^(1220)?[0-9a-f]{64}$/i.test(String(h)) ? String(h) : Buffer.from(String(h).replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('hex')).toLowerCase().replace(/^1220/, '');
       return {
         announcedAt: String((u && u.announced_at) || '0'), allowedFrom: String((u && u.allowed_from) || '0'), allowedUntil: String((u && u.allowed_until) || '0'),
@@ -465,12 +469,12 @@ function makeChain(rpcUrls, verifyUrls = []) {
     async getOwner(contract, kind = 'pool') {
       // AB-171: the escrow's events name the escrow itself, so its own history is enough (no escrow ABI in the bot)
       if (kind === 'sharelock' || kind === 'escrow') return null;
-      const o = kind === 'pool' ? ((await poolC(contract).functions.get_owner()).result || {}).value
-        : ((await new Contract({ id: contract, abi: kind === 'votes' ? VOTES_ABI : BASKETS_ABI, provider }).functions.get_settings()).result || {}).owner;
+      const o = kind === 'pool' ? ((await poolC(contract, primary).functions.get_owner()).result || {}).value
+        : ((await new Contract({ id: contract, abi: kind === 'votes' ? VOTES_ABI : BASKETS_ABI, provider: primary }).functions.get_settings()).result || {}).owner;
       if (!/^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(String(o || ''))) throw new Error(`could not read the ${kind} contract's owner`);
       return String(o);
     },
-    async feeSettings(contract) { return (await poolC(contract).functions.get_fee_settings()).result || {}; },
+    async feeSettings(contract) { return (await poolC(contract, primary).functions.get_fee_settings()).result || {}; },
     // ---- Bot Guard (koinosbox SmartWalletAllowance on the bot's own address) ----
     // One allowance per spend in THIS transaction: exactly this token, only its transfer, only when called by
     // `caller` (KoinDX router or our pool), and used up by the first such call. The router/pool makes that call
@@ -540,7 +544,7 @@ function makeChain(rpcUrls, verifyUrls = []) {
       const rc = await api.mana(owner);
       const half = rc / 2n;
       const rcLimit = (half < ceilingRaw ? half : ceilingRaw).toString();
-      const tx = await Transaction.prepareTransaction({ header: { rc_limit: rcLimit, payer: owner }, operations: ops.filter(Boolean) }, provider, owner);
+      const tx = await Transaction.prepareTransaction({ header: { chain_id: chainId, rc_limit: rcLimit, payer: owner }, operations: ops.filter(Boolean) }, provider, owner);
       const signed = await signer.signTransaction(tx);
       const { receipt } = await provider.sendTransaction(signed, false);
       if (!receipt || receipt.rpc_error) throw new Error('the node did not answer the test run');
@@ -592,7 +596,7 @@ function makeChain(rpcUrls, verifyUrls = []) {
       // producer right after a buy) still fits while the first is pending
       const half = rc / 2n;
       const rcLimit = (half < maxManaRaw ? half : maxManaRaw).toString();
-      const tx = await Transaction.prepareTransaction({ header: { rc_limit: rcLimit, payer: owner }, operations: ops.filter(Boolean) }, provider, owner);
+      const tx = await Transaction.prepareTransaction({ header: { chain_id: chainId, rc_limit: rcLimit, payer: owner }, operations: ops.filter(Boolean) }, provider, owner);
       const signed = await signer.signTransaction(tx);
       let receipt;
       try { ({ receipt } = await provider.sendTransaction(signed, true)); }
@@ -621,4 +625,4 @@ function loadSigner(wif) {
   return Signer.fromWif(wif.trim());
 }
 
-module.exports = { upgradeView, TRANSPORT, DEADLINE, encodeTransfer, GUARD_ABI, timed, resilient, makeChain, loadSigner, ADDR, LoopCore: globalThis.LoopCore, isOwn, ownParts, contractAddr, decodeOracle };
+module.exports = { MAINNET_ID, upgradeView, TRANSPORT, DEADLINE, encodeTransfer, GUARD_ABI, timed, resilient, makeChain, loadSigner, ADDR, LoopCore: globalThis.LoopCore, isOwn, ownParts, contractAddr, decodeOracle };

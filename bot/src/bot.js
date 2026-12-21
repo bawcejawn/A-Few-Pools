@@ -45,7 +45,7 @@ const PIN_BASELINE_MS = 24 * 3600e3; // tokens first traded in the first day of 
 const PIN_BLOCK_MS = 10 * 60e3, PIN_UNREAD_MS = 60e3;
 // AB-068: with the Bot Guard OFF, a live loop may only pass through the tokens in GUARD_OFF_CODE, and only while each runs
 // exactly that code (read on chain again right before signing). The list lives in code-check.js (withdraw/rescue use it too).
-const { SYSTEM_TOKENS, GUARD_OFF_CODE } = require('./code-check');
+const { SYSTEM_TOKENS, GUARD_OFF_CODE, ROUTER_CODE, PAIR_CODE, POOL_BUILDS } = require('./code-check');
 // AB-070: the bot adds its fees/earned KOIN to a pool only while the pool's price is within this % of its own
 // time-weighted average since the previous check
 const REINVEST_PRICE_BAND_PCT = 3;
@@ -484,27 +484,36 @@ class Bot {
   // every token on the path runs the code it was pinned with (read now, once per block). Not: the loop is not sent
   // and the token stays out of loops for a while (10 min; 1 min if the code just could not be read)
   // contracts: the KoinDX router and pairs the loop's swaps run (their code runs inside the bot's signed transaction
-  // too); pinned the same way, never on trial. Our own pool contract is not pinned here: its upgrades are ours and
-  // are checked against the fingerprints in the repo before upload.
+  // too); pinned the same way, never on trial. AB-205/133: the KoinDX router, the VHP pair and our own pool contract
+  // must run code fixed in code-check.js (fixedCode): never trusted on first use, and a pins file can't change it.
+  fixedCode(id) {
+    if (id === ADDR.PERIPHERY) return [ROUTER_CODE];
+    if (id === ADDR.VHP_PAIR) return [PAIR_CODE];
+    if (id === (this.cfg.ownPools || {}).contract) return POOL_BUILDS;
+    return null;
+  }
+  // a contract's code fingerprint now (one read per contract and block); throws when it can't be read
+  async codeNow(id) {
+    const cache = this.pinCache = this.pinCache || new Map();
+    const height = this.chain.lastHead && this.chain.lastHead.height;
+    const c = cache.get(id);
+    if (c && height != null && c.height === height) return c.h;
+    const h = String((await this.chain.codeHash(id)) || '');
+    if (!h) throw new Error('no code');
+    cache.set(id, { h, height });
+    return h;
+  }
   async codePinsOk(ids, contracts = []) {
     if (!this.chain || typeof this.chain.codeHash !== 'function') return true;
     const pins = this.pinsLoad();
     if (!pins) return false;
     const blocked = this.pinBlocked = this.pinBlocked || new Map();
-    const cache = this.pinCache = this.pinCache || new Map();
-    const height = this.chain.lastHead && this.chain.lastHead.height;
     const toks = this.pinTokens(ids);
     const isContract = new Set(this.pinTokens(contracts).filter(c => !toks.includes(c)));
     const all = [...toks, ...isContract];
     const read = await Promise.all(all.map(async t => {
-      const c = cache.get(t);
-      if (c && height != null && c.height === height) return c.h;
-      try {
-        const h = String((await this.chain.codeHash(t)) || '');
-        if (!h) throw new Error('no code');
-        cache.set(t, { h, height });
-        return h;
-      } catch (e) { return { err: String(e && e.message || e) }; }
+      try { return await this.codeNow(t); }
+      catch (e) { return { err: String(e && e.message || e) }; }
     }));
     const bad = all.filter((t, i) => typeof read[i] !== 'string');
     if (bad.length) {
@@ -516,7 +525,17 @@ class Bot {
     let changed = false, added = [];
     const accept = this.cfg.loops.codePins || {};
     all.forEach((t, i) => {
-      const h = read[i], pin = pins.tokens[t];
+      const h = read[i], pin = pins.tokens[t], fixed = this.fixedCode(t);
+      if (fixed) {
+        if (fixed.includes(h) || accept[t] === h) { if (blocked.has(t)) { blocked.delete(t); this.log(`code pin: ${Bot.contractName(t, this.cfg)} runs checked code again; it is used again`); } return; }
+        changed = true;
+        blocked.set(t, Date.now() + PIN_BLOCK_MS);
+        this.cycles = null;
+        this.logEvery('pin-changed:' + t, 3600e3, `CODE CHANGED: ${Bot.contractName(t, this.cfg)} (${t}) runs code ${h.slice(0, 12)}…, which this version of the bot does not know. The bot sends nothing into it (no swaps, fee claims or deposits). If this is an upgrade you made yourself, update the bot; if not, treat it as an attack`);
+        this.record({ kind: 'token-code-changed', token: t, pinned: fixed.join(','), now: h });
+        if (this.live && this.notifier) this.notifier.send('alert', 'token-code', Bot.PUBLIC_NOTE_TITLE, Bot.publicNoteBody(), 24 * 3600e3, Bot.PUBLIC_NOTE_OPTS).catch(() => {});
+        return;
+      }
       if (!pin) {
         pins.tokens[t] = isContract.has(t) ? { hash: h, at: new Date().toISOString(), kind: 'contract' } : { hash: h, at: new Date().toISOString(), clean: 0, trial: this.isNewToken(t) };
         added.push(t);
@@ -560,14 +579,17 @@ class Bot {
     const b = this.pinBlocked;
     if (!b || !b.size) return false;
     const now = Date.now();
-    const kdx = l.edges.filter(e => !(e.p && e.p.venue === 'own'));
-    return [l.start, ...l.edges.map(e => e.to), ...kdx.map(e => e.p && e.p.id), kdx.length ? ADDR.PERIPHERY : null].some(t => t && (b.get(t) || 0) > now);
+    const run = Bot.pinContracts(l.edges.map(e => ({ venue: e.p && e.p.venue, pool: (e.p && e.p.id) || '-' })));
+    return [l.start, ...l.edges.map(e => e.to), ...run].some(t => t && (b.get(t) || 0) > now);
   }
-  // the contracts a loop's swaps run, besides its tokens: the KoinDX router (if any KoinDX swap) and each KoinDX pair
+  // the contracts a loop's swaps run, besides its tokens: the KoinDX router (if any KoinDX swap), each KoinDX pair, and
+  // our own pool contract (if any swap in our pools; AB-205)
   static pinContracts(hops) {
     const k = hops.filter(h => h.venue !== 'own' && h.pool);
-    return k.length ? [ADDR.PERIPHERY, ...k.map(h => h.pool)] : [];
+    const own = [...new Set(hops.filter(h => h.venue === 'own' && isOwn(h.pool)).map(h => ownParts(h.pool).c))];
+    return [...(k.length ? [ADDR.PERIPHERY, ...k.map(h => h.pool)] : []), ...own];
   }
+  static contractName(id, cfg = {}) { return id === ADDR.PERIPHERY ? 'the KoinDX router' : id === ADDR.VHP_PAIR ? 'the KoinDX KOIN/VHP pair' : id === (cfg.ownPools || {}).contract ? 'our own pool contract' : symOf(id); }
   // does this token run exactly code we checked (KNOWN_CODE), read from the chain right now? Any error: no.
   async codeOkNow(id) {
     if ((this.cfg.loops || {}).codeTokens === false || !this.chain || typeof this.chain.codeHash !== 'function') return false;
@@ -677,6 +699,8 @@ class Bot {
     const priceOf = async t => {
       const p = ((this.scan && this.scan.koindx) || []).filter(q => (q.t0 === t && isKoin(q.t1)) || (q.t1 === t && isKoin(q.t0))).sort((x, y) => (y.usd || 0) - (x.usd || 0))[0];
       if (!p) return null;
+      // AB-133: a pair's word counts only when it runs the KoinDX pair code (its own code could answer anything)
+      if (typeof this.chain.codeHash === 'function' && (await this.codeNow(p.id)) !== PAIR_CODE) return null;
       // KOIN, vUSDT and vUSDC all have 8 decimals (read on chain 2026-12-10): raw reserves compare directly, and the
       // API's decimals are never trusted. The pool must really be this coin and KOIN (token0 read on chain).
       // AB-093: from the first rpc node only (no failover) when the chain can do that
@@ -691,7 +715,10 @@ class Bot {
       // this coin AND of KOIN (read from the two token contracts), so a pair of KOIN and a look-alike never counts
       const bal = (this.chain.primaryBalance || this.chain.balance).bind(this.chain); // AB-133: first node only
       const [hasT, hasK] = await Promise.all([bal(t, p.id), bal('koin', p.id)]);
-      if (!(typeof hasT === 'bigint' && hasT >= tRes) || !(typeof hasK === 'bigint' && hasK >= kRes)) return null;
+      // AB-134: exactly its reserves (a KoinDX pair's reserves are its balances after every trade). 0.1% more is let
+      // through, so a few coins sent to the pair by a stranger can't switch the check off
+      const same = (has, res) => typeof has === 'bigint' && has >= res && has - res <= res / 1000n;
+      if (!same(hasT, tRes) || !same(hasK, kRes)) return null;
       return Number(kRes) / Number(tRes);
     };
     try {
@@ -1867,9 +1894,9 @@ class Bot {
       return out;
     };
     let pools = await readFees();
-    // AB-103: a claim runs both tokens' transfer code inside a transaction the bot signs: only pools whose tokens still
-    // run their pinned code are claimed (a changed token's fees wait; the alert about it already went out)
-    const pinned = async list => { const ok = []; for (const p of list) if (await this.codePinsOk([p.tokenA, p.tokenB])) ok.push(p); return ok; };
+    // AB-103/205: a claim runs our pool contract's code and both tokens' transfer code inside a transaction the bot
+    // signs: only while the pool contract runs a reviewed build, and only pools whose tokens still run their pinned code (a changed token's fees wait; the alert about it already went out)
+    const pinned = async list => { const ok = []; for (const p of list) if (await this.codePinsOk([p.tokenA, p.tokenB], [op.contract])) ok.push(p); return ok; };
     pools = await pinned(pools);
     if (!pools.length) return null;
     let usd = pools.reduce((a, p) => a + usdOf(p.tokenA, p.feesA) + usdOf(p.tokenB, p.feesB), 0);
@@ -2815,7 +2842,7 @@ class Bot {
       const minShares = (sa < sb ? sa : sb) * 995n / 1000n;
       if (minShares <= 0n) continue;
       // AB-103: the deposit runs both tokens' code inside a transaction the bot signs: both must run their pinned code
-      if (!(await this.codePinsOk([p.tokenA, p.tokenB]))) { this.logEvery('reinvest-pin:' + pk, 3600e3, `fee reinvest into ${p.tokenA.slice(0, 6)}/${p.tokenB.slice(0, 6)} waits: one of its tokens no longer runs its pinned code`); continue; }
+      if (!(await this.codePinsOk([p.tokenA, p.tokenB], [op.contract]))) { this.logEvery('reinvest-pin:' + pk, 3600e3, `fee reinvest into ${p.tokenA.slice(0, 6)}/${p.tokenB.slice(0, 6)} waits: our pool contract or one of its tokens does not run its pinned code`); continue; }
       let tx;
       // only once the chain accepted it: lower what is left to reinvest (a refused deposit keeps it all). Also run for
       // a send that timed out and went into a block later (W9a), so the same KOIN is never reinvested twice
