@@ -182,3 +182,22 @@ test('AB-133: a transaction always names Koinos mainnet, whatever chain id the n
     }
   } finally { Object.assign(p, keep); }
 });
+
+test('code reads: checks at the same time share one read; a read from before a claim cleared the cache is never kept; a failed read is asked again', async () => {
+  const { bot, chain } = mk();
+  const waiting = []; let n = 0;
+  chain.codeHash = () => { n++; return new Promise((yes, no) => waiting.push({ yes, no })); };
+  const both = Promise.all([bot.codeNow(X), bot.codeNow(X)]);
+  assert.strictEqual(n, 1, 'one read for two checks');
+  bot.pinCache.clear();               // as before every claim
+  const fresh = bot.codeNow(X);
+  assert.strictEqual(n, 2, 'asked again after the clear');
+  waiting[1].yes('b'.repeat(64)); assert.strictEqual(await fresh, 'b'.repeat(64));
+  waiting[0].yes('a'.repeat(64)); await both;
+  assert.strictEqual(await bot.codeNow(X), 'b'.repeat(64), 'the older answer that came in late does not win');
+  bot.pinCache.clear();
+  const failed = bot.codeNow(X); waiting[2].no(new Error('no answer'));
+  await assert.rejects(failed, /no answer/);
+  const again = bot.codeNow(X); assert.strictEqual(n, 4, 'a failed read is not kept'); waiting[3].yes('c'.repeat(64));
+  assert.strictEqual(await again, 'c'.repeat(64));
+});
