@@ -24,6 +24,8 @@ function parkArgs(ids: u64[]): escrow.park_args {
   return a;
 }
 function park(e: Escrow, ids: u64[], who: Uint8Array = OWNER): void { signer(who); e.park(parkArgs(ids)); MockVM.commitTransaction(); }
+// new code waits 24 hours after the last park
+function uploadNextDay(e: Escrow, parkedAt: u64): bool { at(parkedAt + DAY - 1); expect(uploadOk(e)).toBe(false); at(parkedAt + DAY); return uploadOk(e); }
 function announce(e: Escrow): void { signer(OWNER); e.announce_upgrade(upgradeArgs()); MockVM.commitTransaction(); }
 function pauseToken(e: Escrow, t: Uint8Array, on: bool = true): void { signer(OWNER); e.set_token_paused(new escrow.token_pause_args(t, on)); MockVM.commitTransaction(); }
 // VETH stands for the attacker's own token; the maker makes one deal of the minimum size in it, as in the audit's attack
@@ -50,7 +52,7 @@ describe("AB-260: a deal in a token that refuses to pay out can't veto upgrades"
     expect(ev[0].name).toBe("escrow.parked_event");
     const p = Protobuf.decode<escrow.parked_event>(ev[0].data!, escrow.parked_event.decode);
     expect(p.deals.length).toBe(1); expect(p.deals[0].id).toBe(D!.id);
-    expect(p.announced_at).toBe(T0); expect(b58(p.by)).toBe(b58(OWNER));
+    expect(p.announced_at).toBe(T0); expect(p.upload_from).toBe(T0 + 2 * DAY); expect(b58(p.by)).toBe(b58(OWNER));
     expect(ev[0].impacted.length).toBe(3);
     expect(b58(ev[0].impacted[0])).toBe(b58(CONTRACT_ID)); expect(b58(ev[0].impacted[1])).toBe(b58(OWNER)); expect(b58(ev[0].impacted[2])).toBe(b58(MAKER));
     expect(E!.get_open_total().value).toBe(0);
@@ -59,7 +61,7 @@ describe("AB-260: a deal in a token that refuses to pay out can't veto upgrades"
     // the record is untouched and still counts for its maker
     expect(Arrays.equal(Protobuf.encode(E!.get_deal(new escrow.deal_id_args(D!.id)), escrow.deal.encode), Protobuf.encode(D!, escrow.deal.encode))).toBe(true);
     expect(E!.get_open_count(new escrow.address(MAKER)).value).toBe(1);
-    expect(uploadOk(E!)).toBe(true);
+    expect(uploadNextDay(E!, T0 + DAY)).toBe(true);
     MockVM.commitTransaction();
     // parking lapsed with the announcement: the deal is open and counted, and its maker gets the tokens once it can pay
     expect(E!.get_parked_total().value).toBe(0);
@@ -85,10 +87,10 @@ describe("AB-260: a deal in a token that refuses to pay out can't veto upgrades"
     direct();
     expect(uploadOk(E!)).toBe(false);
     park(E!, [D!.id], GUARD);
-    expect(uploadOk(E!)).toBe(true);
+    expect(uploadNextDay(E!, T0 + DAY)).toBe(true);
   });
 
-  it("only from 24 hours to 8 days after an announcement (both edges), and never without one", () => {
+  it("only from 24 hours to 7 days after an announcement (both edges: the upload still has to wait a day), and never without one", () => {
     E = fresh();
     D = stuck(E!);
     pauseToken(E!, VETH);
@@ -99,9 +101,11 @@ describe("AB-260: a deal in a token that refuses to pay out can't veto upgrades"
     expect(() => { E!.park(parkArgs([D!.id])); }).toThrow(); because("24-hour notice");
     at(T0 + 8 * DAY + 1);
     expect(() => { E!.park(parkArgs([D!.id])); }).toThrow(); because("no upgrade is announced");
-    at(T0 + 8 * DAY);
+    at(T0 + 7 * DAY + 1);
+    expect(() => { E!.park(parkArgs([D!.id])); }).toThrow(); because("too late to park");
+    at(T0 + 7 * DAY);
     park(E!, [D!.id]);
-    expect(uploadOk(E!)).toBe(true);
+    expect(uploadNextDay(E!, T0 + 7 * DAY)).toBe(true); // the last moment of the window
   });
 
   it("a deal whose GIVE token is not paused can't be parked, also inside a list; a paused get token is not enough", () => {
@@ -119,7 +123,7 @@ describe("AB-260: a deal in a token that refuses to pay out can't veto upgrades"
     expect(uploadOk(E!)).toBe(false); // the healthy deal still holds the upload up
     signer(OTHER); queueCancel(D2!, MAKER); flush();
     E!.cancel(new escrow.deal_id_args(D2!.id)); MockVM.commitTransaction();
-    expect(uploadOk(E!)).toBe(true);
+    expect(uploadNextDay(E!, T0 + DAY)).toBe(true);
   });
 
   it("1 to 50 deals; repeated, closed and already parked ones count once or not at all; unknown numbers are refused", () => {
@@ -174,7 +178,7 @@ describe("AB-260: a deal in a token that refuses to pay out can't veto upgrades"
     expect(uploadOk(E!)).toBe(false); // the healthy deal is not hidden by the closed parked ones
     signer(OTHER); queueCancel(healthy, MAKER); flush();
     E!.cancel(new escrow.deal_id_args(healthy.id)); MockVM.commitTransaction();
-    expect(uploadOk(E!)).toBe(true);
+    expect(uploadOk(E!)).toBe(true); // no parked deal is left: nothing to wait for
   });
 
   it("parking lapses when the announcement is cancelled or runs out: the next upgrade waits for the deal again", () => {
@@ -197,7 +201,38 @@ describe("AB-260: a deal in a token that refuses to pay out can't veto upgrades"
     expect(E!.get_open_total().value).toBe(1);
     expect(uploadOk(E!)).toBe(false);
     park(E!, [D!.id]);
-    expect(uploadOk(E!)).toBe(true);
+    expect(uploadNextDay(E!, third + DAY)).toBe(true);
+  });
+
+  it("pause, park and upload can't come in one go: every park restarts the 24 hours, closing the parked deals ends the wait", () => {
+    E = fresh();
+    setBal(KOIN, MAKER, 10 * E8);
+    D = makeDeal(E!, createArgs(KOIN, 5, VUSDT, 1)); // KOIN works fine: parking it is the owner's misjudgement (or worse)
+    D2 = makeDeal(E!, createArgs(KOIN, 6, VUSDT, 1));
+    announce(E!); at(T0 + DAY);
+    pauseToken(E!, KOIN);
+    park(E!, [D!.id, D2!.id]);
+    expect(uploadOk(E!)).toBe(false);
+    // the maker, or anyone for them, still gets the deposit out during that day
+    at(T0 + DAY + 23 * HOUR);
+    signer(OTHER); queueCancel(D!, MAKER); flush();
+    E!.cancel(new escrow.deal_id_args(D!.id)); MockVM.commitTransaction();
+    expect(uploadOk(E!)).toBe(false); // closing one deal does not shorten the wait for the other
+    signer(OTHER); queueCancel(D2!, MAKER); flush();
+    E!.cancel(new escrow.deal_id_args(D2!.id)); MockVM.commitTransaction();
+    expect(uploadOk(E!)).toBe(true); // nobody is left under the new code: nothing to wait for
+  });
+
+  it("a second park restarts the 24 hours", () => {
+    E = fresh();
+    D = stuck(E!); D2 = stuck(E!);
+    announce(E!); pauseToken(E!, VETH); at(T0 + DAY);
+    park(E!, [D!.id]);
+    at(T0 + DAY + 20 * HOUR);
+    park(E!, [D2!.id]);
+    at(T0 + 2 * DAY);
+    expect(uploadOk(E!)).toBe(false);
+    expect(uploadNextDay(E!, T0 + DAY + 20 * HOUR)).toBe(true);
   });
 });
 

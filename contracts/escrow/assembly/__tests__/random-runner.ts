@@ -218,7 +218,7 @@ function doPark(): void {
   const i = i32(below(u32(deals.length))), j = i32(below(u32(deals.length)));
   const who = below(3);
   signer(who == 0 ? OWNER : who == 1 ? GUARD : OWNER2);
-  let ok = who < 2 && upgradeOpen() && now >= upgradeAt + DAY;
+  let ok = who < 2 && upgradeOpen() && now >= upgradeAt + DAY && now <= upgradeAt + 7 * DAY;
   const freeI = deals[i].state == 1 && !isParked(deals[i]), freeJ = deals[j].state == 1 && !isParked(deals[j]);
   if ((freeI && !tokenPaused[deals[i].give]) || (freeJ && !tokenPaused[deals[j].give]) || (!freeI && !freeJ)) ok = false;
   PA = new escrow.park_args([new escrow.deal_id_args(u64(i + 1)), new escrow.deal_id_args(u64(j + 1))]);
@@ -256,7 +256,11 @@ export function runSeed(sd: u32): void {
       if (paused) { E!.set_paused(new escrow.pause_args(false)); paused = false; MockVM.commitTransaction(); }
       if (now < nextAnnounce() || upgradeOpen()) { now = (upgradeOpen() ? upgradeAt + 24 * DAY : nextAnnounce()); at(now); }
       if (tokenPaused[0]) { E!.set_token_paused(new escrow.token_pause_args(TOKENS[0], false)); tokenPaused[0] = false; MockVM.commitTransaction(); }
-      if (openOf[0] >= 20) return;
+      for (let i = 0; openOf[0] >= 20 && i < deals.length; i++) if (deals[i].state == 1 && deals[i].maker == 0) { // room for one more deal
+        signer(PEOPLE[0]); queueCancel(E!.get_deal(new escrow.deal_id_args(u64(i + 1))), PEOPLE[0]); flush();
+        E!.cancel(new escrow.deal_id_args(u64(i + 1))); MockVM.commitTransaction(); deals[i].state = 3; openOf[0]--;
+      }
+      signer(OWNER);
       const m = new MDeal(); m.give = 0; m.get = 1; m.giveAmt = 7; m.getAmt = 9; m.deadline = now + 100 * DAY;
       if (tokenPaused[1]) { E!.set_token_paused(new escrow.token_pause_args(TOKENS[1], false)); tokenPaused[1] = false; MockVM.commitTransaction(); }
       signer(PEOPLE[0]); setBal(TOKENS[0], PEOPLE[0], bal(TOKENS[0], PEOPLE[0]) + 7);
@@ -267,6 +271,7 @@ export function runSeed(sd: u32): void {
       E!.set_token_paused(new escrow.token_pause_args(TOKENS[0], true)); tokenPaused[0] = true; MockVM.commitTransaction();
       now += DAY; at(now);
       E!.park(new escrow.park_args([new escrow.deal_id_args(d.id)])); MockVM.commitTransaction(); m.parkedFor = upgradeAt;
+      expect(E!.get_parked_total().value).toBeGreaterThan(0, "the tail parked a deal" + where());
       check();
       // 60 more random steps with a deal parked
       for (; step < STEPS + 60; step++) { if (chance(50)) doCancel(); else if (chance(50)) doPark(); else doTake(); check(); }

@@ -1193,6 +1193,11 @@ export namespace escrow {
         writer.uint32(16);
         writer.uint64(message.count);
       }
+
+      if (message.last_at != 0) {
+        writer.uint32(24);
+        writer.uint64(message.last_at);
+      }
     }
 
     static decode(reader: Reader, length: i32): parked_state {
@@ -1210,6 +1215,10 @@ export namespace escrow {
             message.count = reader.uint64();
             break;
 
+          case 3:
+            message.last_at = reader.uint64();
+            break;
+
           default:
             reader.skipType(tag & 7);
             break;
@@ -1221,10 +1230,12 @@ export namespace escrow {
 
     announced_at: u64;
     count: u64;
+    last_at: u64;
 
-    constructor(announced_at: u64 = 0, count: u64 = 0) {
+    constructor(announced_at: u64 = 0, count: u64 = 0, last_at: u64 = 0) {
       this.announced_at = announced_at;
       this.count = count;
+      this.last_at = last_at;
     }
   }
 
@@ -1248,6 +1259,11 @@ export namespace escrow {
         writer.uint32(24);
         writer.uint64(message.announced_at);
       }
+
+      if (message.upload_from != 0) {
+        writer.uint32(32);
+        writer.uint64(message.upload_from);
+      }
     }
 
     static decode(reader: Reader, length: i32): parked_event {
@@ -1269,6 +1285,10 @@ export namespace escrow {
             message.announced_at = reader.uint64();
             break;
 
+          case 4:
+            message.upload_from = reader.uint64();
+            break;
+
           default:
             reader.skipType(tag & 7);
             break;
@@ -1281,15 +1301,18 @@ export namespace escrow {
     deals: Array<deal_id_args>;
     by: Uint8Array | null;
     announced_at: u64;
+    upload_from: u64;
 
     constructor(
       deals: Array<deal_id_args> = [],
       by: Uint8Array | null = null,
-      announced_at: u64 = 0
+      announced_at: u64 = 0,
+      upload_from: u64 = 0
     ) {
       this.deals = deals;
       this.by = by;
       this.announced_at = announced_at;
+      this.upload_from = upload_from;
     }
   }
 

@@ -68,13 +68,14 @@ const TOKENS = [ // the coins people will mostly deposit; the key may have no al
   { sym: 'vUSDC', id: '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj', list: false },
   { sym: 'vETH', id: '1Tf1QKv3gVYLjq34yURSHw5ErTYbFjqTG', list: false },
 ];
-const SPENDERS = [ // who a site user normally approves, plus our own wallets
+const SPENDERS = [ // contracts a site user normally approves, plus our own wallets
   '17JXKTCKbhAemkUnU7414frEXBj2X6DebR', // the pool
   '1JdWbd5SrK4rkmqNABubLr4q8JPbpq5vhJ', // the old escrow
   '175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch', // Baskets
   '1AWBxG97KSXZmeYKRTX8LnCRY9g3R8wjSU', // owner wallet
   '17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ', // fee wallet
 ];
+const USED_WALLET = '1AWBxG97KSXZmeYKRTX8LnCRY9g3R8wjSU'; // the owner wallet: has a history on every node that keeps them
 const SETTINGS = {
   fee_to: '17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ', // the site's fee wallet (js/pools-config.js feeTo; a test keeps them the same)
   fee_bps: 15,                                  // 0.15% of each side
@@ -110,8 +111,12 @@ async function freshProblems(provider, id, rpc, { tokens = TOKENS, except = [] }
     if (Number.isNaN(nonce)) bad.push(`could not read from ${name} how many transactions the key sent`);
     else if (nonce !== 0) bad.push(`the key already sent ${nonce} transaction(s) (${name})`);
     try {
-      const r = await retry(() => p.call('account_history.get_account_history', { address: id, limit: 10, ascending: true }), 'the address history');
+      // irreversible: false = the newest blocks count too
+      const ask = (address) => p.call('account_history.get_account_history', { address, seq_num: '0', limit: 10, ascending: true, irreversible: false });
+      const r = await (mainnet ? retry(() => ask(id), 'the address history') : ask(id)); // test nodes often keep none
       if (!r || typeof r !== 'object') throw new Error('no answer');
+      // an empty answer means "never used" only from a node that does keep histories: ask it about a wallet that has one
+      if (mainnet && !((await retry(() => ask(USED_WALLET), 'a known history') || {}).values || []).length) throw new Error('no histories here');
       const ids = (r.values || []).map((v) => (v.trx && v.trx.transaction && v.trx.transaction.id) || 'a block');
       const others = ids.filter((x) => !except.includes(x));
       if (others.length) bad.push(`the address was already used: ${others.slice(0, 3).join(', ')}${others.length > 3 ? '…' : ''} (${name})`);
@@ -186,7 +191,7 @@ async function deploy(owner, rpc, { tokens } = {}) {
   const provider = new Provider([rpc]);
   const signer = loadKey(provider);
   if (owner === signer.address) throw new Error('The owner must be a wallet, never the contract itself. Nothing was prepared.');
-  if (owner === SETTINGS.fee_to) throw new Error('The owner must not be the fee wallet (the bot on your PC holds that key). Nothing was prepared.');
+  if (owner === SETTINGS.fee_to) throw new Error('The owner must not be the fee wallet. Nothing was prepared.');
   const bytecode = fs.readFileSync(WASM), wasm = sha256(bytecode);
   console.log(['', `Escrow contract   ${signer.address}`, `Code fingerprint  ${wasm}`, `Owner (pays)      ${owner}`, ...settingLines(SETTINGS), ''].join('\n'));
   // only onto an empty address
@@ -291,7 +296,8 @@ async function confirm(file, rpc, { tokens } = {}) {
     [!!cur && plainSettings(cur) === plainSettings(SETTINGS), 'the fee wallet, fee and caps are exactly the published ones'],
     [!!settings && !Number(settings.effective_at || 0), 'no fee change is waiting'],
     [!!up && !Number(up.announced_at || 0), 'no upgrade is announced'],
-    [!fresh.length, fresh.length ? `the key did nothing else: ${fresh.join('; ')}` : 'the key did nothing else, and no allowance is open'],
+    [!fresh.length, fresh.length ? `nothing else ever touched this address: ${fresh.join('; ')}. A deal or a transfer made by somebody else right after the set-up shows here too and can be harmless: Claude reads each transaction first`
+      : 'nothing else ever touched this address, and no allowance is open'],
   ];
   for (const [ok, what] of lines) console.log(`${ok === true ? 'ok  ' : ok === null ? '??  ' : 'FAIL'}  ${what}`);
   if (lines.every(([ok]) => ok === true)) console.log(`\nCONFIRMED  the escrow is live at ${f.contract}. Send Claude this output. The site uses it only after a pull request names this address. Keep the key offline (USB stick): a later upgrade needs it.`);
@@ -316,4 +322,4 @@ async function main() {
   console.log('Usage: node deploy.js keygen | deploy <ownerWallet> <rpc> | send <signed file> <rpc> | confirm <file> <rpc> | verify <contract> [rpc]');
 }
 if (require.main === module) main().catch(e => { console.error(e.message || e); process.exit(1); });
-module.exports = { setupOps, freshProblems, deploy, sendSigned, confirm, settingLines, FLAGS, SETTINGS, TOKENS };
+module.exports = { setupOps, freshProblems, deploy, sendSigned, confirm, settingLines, FLAGS, SETTINGS, SPENDERS, TOKENS };

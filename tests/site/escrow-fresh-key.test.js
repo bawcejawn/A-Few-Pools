@@ -13,13 +13,13 @@ const { utils, Serializer } = globalThis;
 const MAINNET = 'EiBZK_GGVP0H_fXVAM3j6EAuz3-B-l3ejxRSewi7qIBfSA==';
 const KEY = '1BoatSLRHtKNngkdXEeobR76b53LETtpyT', SPENDER = '1AWBxG97KSXZmeYKRTX8LnCRY9g3R8wjSU';
 const KOIN = '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', VUSDT = '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh';
-const RPC = 'https://api.koinos.io';
+const RPC = 'https://api.koinos.io', USED = '1AWBxG97KSXZmeYKRTX8LnCRY9g3R8wjSU'; // USED: a wallet every node has a history for
 const ser = new Serializer(utils.tokenAbi.koilib_types);
 const M = utils.tokenAbi.methods;
 const out = async (v, type) => ({ result: utils.encodeBase64url(await ser.serialize(v, type)) });
 
 // a pretend node, asked over fetch (deploy.js makes its own Provider for the second one)
-function node({ nonce = {}, history = {}, listed = {}, single = {}, down = [], chain = MAINNET } = {}) {
+function node({ nonce = {}, history = {}, listed = {}, single = {}, down = [], blind = [], chain = MAINNET } = {}) {
   return async (url, init) => {
     const { method, params, id } = JSON.parse(init.body);
     const host = new URL(url).origin;
@@ -28,6 +28,7 @@ function node({ nonce = {}, history = {}, listed = {}, single = {}, down = [], c
     if (down.includes(method) || down.includes(`${host} ${method}`)) return fail();
     if (method === 'chain.get_chain_id') return answer({ chain_id: chain });
     if (method === 'chain.get_account_nonce') return answer(nonce[host] ? { nonce: await utils.encodeBase64url(Uint8Array.from([0x28, nonce[host]])) } : { nonce: 'KAA=' });
+    if (method === 'account_history.get_account_history' && params.address === USED) return answer(blind.includes(host) ? {} : { values: [{ trx: { transaction: { id: '0xold' } } }] });
     if (method === 'account_history.get_account_history') return answer(history[host] ? { values: history[host].map((x) => ({ trx: { transaction: { id: x } } })) } : {});
     if (method === 'chain.read_contract') {
       const e = Number(params.entry_point);
@@ -58,6 +59,9 @@ test('a read that fails is a refusal, never a pass', async () => {
   for (const m of ['chain.get_account_nonce', 'account_history.get_account_history', 'chain.read_contract', 'https://api.koinosblocks.com account_history.get_account_history']) {
     assert.notDeepStrictEqual(await fresh({ down: [m] }), [], m);
   }
+});
+test('an empty history from a node that keeps none (not even the owner wallet\'s) is a refusal', async () => {
+  for (const h of [RPC, 'https://api.koinosblocks.com']) assert.match((await fresh({ blind: [h] })).join(), new RegExp(`could not read the address history from ${h}`));
 });
 test('after the upload only the set-up transaction itself may be in the history', async () => {
   const h = { [RPC]: ['0xsetup'], 'https://api.koinosblocks.com': ['0xsetup'] };

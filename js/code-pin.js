@@ -33,7 +33,7 @@
     ]),
     // the upgradeable escrow (AB-262). js/escrow-page.js names the escrow it is about to send to; not in POOLS_CONFIG
     escrowUpgradeable: Object.freeze([
-      '18588e866d5c564730281571954f506c08a45e3545b578d80cbc9a43850f048f', // afp-escrow/1 (contracts/escrow/build/release)
+      'a845ef917135bfa4c52c706b09de534bd5677c04271c04c796e894c263844148', // afp-escrow/1 (contracts/escrow/build/release)
     ]),
   });
   const CHANGED = 'The contract code changed since this page was made';

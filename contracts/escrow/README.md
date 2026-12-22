@@ -15,7 +15,7 @@ version adds an owner, a 24-hour upgrade notice, a pause and an in-contract fee 
 | `set_paused`, `set_token_paused` | owner or guardian (pause), owner (resume) | stops create and take only |
 | `announce_settings`, `cancel_settings` | owner | fee wallet, fee (0 to 15 bps per side), up to 10 per-token caps; effective 24 hours after the announcement |
 | `announce_upgrade(code_sha256, flags)`, `cancel_upgrade` | owner | the contract key may upload exactly that code (sha256 and all three authorize flags) only 24 hours to 8 days later, owner paying and signing, once, and only when no deal is open (`get_open_total` = 0; anyone may return an open deal to its maker during an announcement, and a deal whose token no longer pays out can be parked, below); after an announcement ends the next must wait 7 days, or twice as long as it was open if that is more (so announcements can block new deals at most a third of the time). The event at the upload has `applied` = true and names the code |
-| `park(deals)` | owner or guardian, only 24 hours to 8 days after an announcement | set aside up to 50 open deals whose give token is paused here, so they stop holding up that one upload (see "Parking") |
+| `park(deals)` | owner or guardian, only 24 hours to 7 days after an announcement | set aside up to 50 open deals whose give token is paused here, so they stop holding up that one upload, which then waits 24 hours more (see "Parking") |
 | `get_*` | anyone | read-only (`get_upgrade` shows an announced upgrade, `get_open_count` a maker's open deals) |
 
 ## Parking: a frozen token can't block upgrades (AB-260)
@@ -31,10 +31,14 @@ A parked deal keeps its tokens, its record and its maker's rights: `cancel` and 
 token lets them. It only leaves `get_open_total` (and shows in `get_parked_total`) for this one announcement. When the
 announcement ends (used, cancelled or run out) parking lapses and the deal counts as open again.
 
+**The upload then waits 24 hours more, counted from the last park.** So pausing, parking and uploading can never come in one
+go: for a whole day everybody sees which deals are parked, and the maker (or anyone, for them) can still return a deal
+whose token works after all. The wait ends early only when no parked deal is left.
+
 What this means, plainly: the contract can't check whether a token really refuses (on Koinos a refusal reverts the whole
-transaction), so parking is the owner's or guardian's judgement. A maker whose deal is parked may end up under new code
-without having cancelled. What protects them: the public 24-hour notice in which they (or anyone, for them) can take the
-deposit out, the public pause and parked events, and the exact code fingerprint named in the announcement.
+transaction), so parking is the owner's or guardian's judgement. A maker who does nothing for those two days may end up
+under new code without having cancelled. What protects them: the 24-hour notice, the 24 hours after a park, the public
+events (upgrade, pause, parked) and the exact code fingerprint named in the announcement.
 
 **Rule for every new version of this contract: it must keep honouring every open deal, parked ones included.** Storage
 spaces 0 to 3, 12 and 13 keep their meaning, and `cancel` and `cancel_to` must keep paying the maker back.

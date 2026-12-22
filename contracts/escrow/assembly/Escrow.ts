@@ -31,7 +31,8 @@
 //  - Parking (AB-260, Carl 2026-12-21): a token that stops paying out makes its deals impossible to close, and one such
 //    deal would block every upgrade for good. So once the 24 hours have passed, the owner or the guardian can park
 //    (park) a deal whose give token is paused here (set_token_paused). The contract can't tell whether a token really
-//    refuses (a refusal reverts the whole transaction), so this is their judgement, public in two events. A parked
+//    refuses (a refusal reverts the whole transaction), so this is their judgement, public in two events, and the
+//    upload then waits 24 hours after the last park, so a deal parked by mistake can still be returned. A parked
 //    deal keeps its tokens, its record and all its rights (cancel, cancel_to, take once resumed); it only stops
 //    holding up THIS announcement's upload. Parking lapses when the announcement ends. NEW CODE MUST KEEP HONOURING
 //    EVERY OPEN DEAL (spaces 0 to 3, 12 and 13 as they are here), parked ones included.
@@ -533,7 +534,7 @@ export class Escrow {
     // AB-260: a parked deal that closes after all is no longer counted as parked (or it would hide another open deal)
     if (this._isParked(d.id)) {
       const c = this._parkedCount();
-      this.parkedTotal.put(new escrow.parked_state(this._announcedNow(), c > 0 ? c - 1 : 0));
+      this.parkedTotal.put(new escrow.parked_state(this._announcedNow(), c > 0 ? c - 1 : 0, this.parkedTotal.get()!.last_at));
       this.parked.remove(idKey(d.id));
     }
     const n = this.openCount.get(maker)!.value;
@@ -774,10 +775,10 @@ export class Escrow {
   }
 
   /**
-   * AB-260: owner or guardian, only inside an announced upgrade's upload window (24 hours to 8 days after it): park
+   * AB-260: owner or guardian, only from 24 hours to 7 days after an announcement: park
    * open deals (1 to 50 numbers) whose give token is paused here, because the token no longer pays out and the deals
    * can't be closed. A parked deal keeps its tokens, its record and its maker's right to cancel; it only stops holding
-   * up this one announcement's upload. Deals closed or parked meanwhile are skipped.
+   * up this one announcement's upload, which then waits 24 hours more after the last park. Deals closed or parked meanwhile are skipped.
    * @external
    * @event escrow.parked_event escrow.parked_event
    */
@@ -787,8 +788,10 @@ export class Escrow {
     const a = this._announcedNow();
     if (a == 0) fail("no upgrade is announced: deals can be parked only for an announced upgrade");
     if (this._now() < a + UPGRADE_DELAY_MS) fail("the 24-hour notice is not over yet: makers can still cancel, park later");
+    // new code waits 24 hours after a park: later than this it could not go in for this announcement any more
+    if (this._now() > a + UPGRADE_WINDOW_MS) fail("too late to park for this announcement: the upload must wait 24 hours after a park");
     if (args.deals.length == 0 || args.deals.length > MAX_PARK) fail("name 1 to 50 deals");
-    const done = new escrow.parked_event([], by, a);
+    const done = new escrow.parked_event([], by, a, this._now() + UPGRADE_DELAY_MS);
     const impacted = roleImpacted(this.contractId, this._ownerOrNull(), by);
     for (let i = 0; i < args.deals.length; i++) {
       const d = this._get(args.deals[i].id);
@@ -801,7 +804,7 @@ export class Escrow {
       if (!seen) impacted.push(d.maker!);
     }
     if (done.deals.length == 0) fail("none of these deals is open and not parked yet");
-    this.parkedTotal.put(new escrow.parked_state(a, this._parkedCount() + u64(done.deals.length)));
+    this.parkedTotal.put(new escrow.parked_state(a, this._parkedCount() + u64(done.deals.length), this._now()));
     this._exit();
     System.event("escrow.parked_event", Protobuf.encode(done, escrow.parked_event.encode), impacted);
     return new escrow.empty_object();
@@ -1205,6 +1208,9 @@ export class Escrow {
       // announced), so no maker sits under code they never saw. AB-260: a deal parked for this announcement (its token
       // no longer pays out) does not hold the upload up; the new code must keep honouring it.
       if (this._openUnparked() > 0) return new authority.authorize_result(false);
+      // ...and 24 hours after the last park: pause, park and upload can never come in one go, so a maker (or anyone, for
+      // them) still has a day to return a deal that was parked although its token works
+      if (this._parkedCount() > 0 && now < this.parkedTotal.get()!.last_at + UPGRADE_DELAY_MS) return new authority.authorize_result(false);
       // AB-173: the event says the upgrade was APPLIED and names the code that went in
       const e = this._endUpgrade();
       e.applied = true;

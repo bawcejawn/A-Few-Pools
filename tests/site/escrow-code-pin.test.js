@@ -20,9 +20,9 @@ const net = { rpc: 'https://node.test', network: 'mainnet' };
 const TX = { id: '0x1', operations: [{ call_contract: { contract_id: '1Tok', entry_point: 1, args: '' } }, { call_contract: { contract_id: ESC, entry_point: 2, args: '' } }] };
 
 // e: what the escrow library says about the escrow; live: the code the node reports while Kondor is open
-function page({ e, live, pin = PIN }) {
+function page({ e, live, pin = PIN, listed }) {
   const log = [];
-  const window = { AFPCodePin: pin, kondor: { getSigner: () => ({ signTransaction: async (t) => { log.push('signed'); return { ...t, signatures: ['s'] }; } }) } };
+  const window = { AFPCodePin: pin, POOLS_CONFIG: { escrowUpgradeable: { mainnet: listed ? [{ address: listed }] : [], test: [] } }, kondor: { getSigner: () => ({ signTransaction: async (t) => { log.push('signed'); return { ...t, signatures: ['s'] }; } }) } };
   const provider = () => ({ invokeGetContractMetadata: async (id) => { log.push(`code of ${id}`); if (live instanceof Error) throw live; return { value: { hash: `0x1220${live}` } }; } });
   const body = `const state = { escrows: {} };
 ${cut('const ESCROW_WASM_SHA256', 'const state =')}
@@ -58,6 +58,13 @@ test('a sealed escrow (its code can never change) works as before', async () => 
   const p = page({ e: { ok: true, template: 'koinos-tools-escrow/1', codeSha256: 'ee'.repeat(32) }, live: 'ee'.repeat(32) });
   await p.kondorSigner(ME, ESC, net).signTransaction(TX);
   assert.deepStrictEqual(p.log, ['signed']);
+});
+test('an address A Few Pools lists as upgradeable is checked even when the library does not call it upgradeable', async () => {
+  const plain = { ok: true, template: 'koinos-tools-escrow/1', codeSha256: 'ee'.repeat(32) };
+  await assert.rejects(page({ e: plain, live: SHA, listed: ESC }).verifiedEscrow(net, ESC), /code this page has not checked/);
+  const p = page({ e: { ...plain, codeSha256: SHA }, live: 'cd'.repeat(32), listed: ESC });
+  await assert.rejects(p.kondorSigner(ME, ESC, net).signTransaction(TX), /contract code changed/i);
+  await assert.doesNotReject(page({ e: plain, live: SHA, listed: '1Other' }).verifiedEscrow(net, ESC));
 });
 test('both escrow sends (make a deal; take or cancel) hand the network to the signer; the page loads the check and shows the fingerprint', () => {
   assert.strictEqual((app.match(/await sendEscrowAction\(\{/g) || []).length, 2);

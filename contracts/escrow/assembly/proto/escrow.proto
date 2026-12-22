@@ -135,12 +135,14 @@ message park_args {
 message parked_state {
   uint64 announced_at = 1 [jstype = JS_STRING]; // the announcement these deals are parked for
   uint64 count = 2 [jstype = JS_STRING];
+  uint64 last_at = 3 [jstype = JS_STRING]; // when a deal was last parked: the upload waits 24 hours from here
 }
 
 message parked_event {
   repeated deal_id_args deals = 1;
   bytes by = 2 [(koinos.btype) = ADDRESS];
   uint64 announced_at = 3 [jstype = JS_STRING];
+  uint64 upload_from = 4 [jstype = JS_STRING]; // no upload before this time while any deal is parked
 }
 
 // ---------- deals ----------

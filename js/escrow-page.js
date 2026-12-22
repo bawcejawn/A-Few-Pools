@@ -25,9 +25,11 @@ const $ = (id) => document.getElementById(id);
 // The one reviewed build of our upgradeable escrow (contracts/escrow, afp-escrow/1; audit AB-262). Its owner can upload
 // new code after a public notice, so other code gets nothing from this page: no list, no deal, no take, no cancel.
 // js/code-pin.js holds the same fingerprint (a test keeps them the same).
-const ESCROW_WASM_SHA256 = '18588e866d5c564730281571954f506c08a45e3545b578d80cbc9a43850f048f';
+const ESCROW_WASM_SHA256 = 'a845ef917135bfa4c52c706b09de534bd5677c04271c04c796e894c263844148';
 // During an upgrade js/code-pin.js lists the old and the new build, and both are fine.
-const codeProblem = (e) => (e?.upgradeable && ![ESCROW_WASM_SHA256, ...(window.AFPCodePin?.PINS.escrowUpgradeable ?? [])].includes(e.codeSha256)
+// Also for an address A Few Pools lists as its upgradeable escrow, whatever the library answered about it.
+const canChange = (e, network, address) => e?.upgradeable === true || (window.POOLS_CONFIG?.escrowUpgradeable?.[network] ?? []).some((u) => u.address && u.address === address);
+const codeProblem = (e, network, address) => (canChange(e, network, address) && ![ESCROW_WASM_SHA256, ...(window.AFPCodePin?.PINS.escrowUpgradeable ?? [])].includes(e.codeSha256)
   ? `This escrow runs code this page has not checked (fingerprint ${String(e.codeSha256 || 'not readable').slice(0, 16)}…). Reload the page; if this stays, wait for A Few Pools to confirm the new code.` : '');
 const state = { wallet: '', busy: false, listings: {}, listingsComplete: true, metas: {}, verified: {}, escrows: {}, createReviewed: null, reviewedArgs: null, armed: null };
 const plain = (text, max = 40) => String(text ?? '').replace(/[^\x20-\x7e]/g, '?').slice(0, max);
@@ -169,7 +171,8 @@ async function verifiedEscrow(net, address) {
   if (!state.escrows[key]) {
     const e = await readEscrow({ nodeUrl: net.rpc, provider: provider(net), address, network: net.network });
     if (!e.ok) throw new Error(`${e.reason} Its deals are not shown.`);
-    if (codeProblem(e)) throw new Error(`${codeProblem(e)} Its deals are not shown.`);
+    const odd = codeProblem(e, net.network, address);
+    if (odd) throw new Error(`${odd} Its deals are not shown.`);
     state.escrows[key] = e;
   }
   return state.escrows[key];
@@ -189,7 +192,8 @@ async function checkEscrow() {
     const net = pickNetwork();
     const e = await readEscrow({ nodeUrl: net.rpc, provider: provider(net), address: escrowAddress(), network: net.network });
     if (!e.ok) throw new Error(e.reason);
-    if (codeProblem(e)) throw new Error(codeProblem(e));
+    const odd = codeProblem(e, net.network, escrowAddress());
+    if (odd) throw new Error(odd);
     say('setup-status', e.upgradeable
       ? `This is the A Few Pools escrow (${e.template}). Its owner can upgrade it only after a 24-hour notice, and no deal is made or taken while one is announced. Code fingerprint (sha256): ${e.codeSha256}, the build this page was checked with.${e.info?.dealCount !== undefined ? ` Deals so far: ${e.info.dealCount}.` : ''}`
       : `This is a Koinos Tools escrow (${e.template}) nobody can change. Deals so far: ${e.info.dealCount}.`, 'ok');
@@ -258,7 +262,7 @@ async function showToken(inputId, noteId) {
 // (AB-262: new code could go in while Kondor is open). A failed read stops the send too.
 async function sameCodeNow(transaction, net, escrow) {
   const e = await verifiedEscrow(net, escrow);
-  if (!e.upgradeable) return; // a sealed escrow's code can never change
+  if (!canChange(e, net.network, escrow)) return; // a sealed escrow's code can never change
   if (!window.AFPCodePin) throw new Error('This page could not load its code check (js/code-pin.js). Nothing was sent. Reload the page.');
   await window.AFPCodePin.check(provider(net), transaction.operations, { escrowUpgradeable: escrow });
 }

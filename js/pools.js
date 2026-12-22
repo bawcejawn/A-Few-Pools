@@ -1009,7 +1009,7 @@
   // Escrow set-up (one time, Escrow swap page), the same way: contracts/escrow/deploy.js; the upload with all three flags
   // on plus initialize with the connected owner wallet and the published fee settings (AB-263). The script also refuses
   // a key that was ever used (AB-264) and reads everything back afterwards. js/escrow-page.js names the same fingerprint.
-  const ESCROW_WASM_SHA256 = '18588e866d5c564730281571954f506c08a45e3545b578d80cbc9a43850f048f';
+  const ESCROW_WASM_SHA256 = 'a845ef917135bfa4c52c706b09de534bd5677c04271c04c796e894c263844148';
   const FROZEN_SETUP = {
     escrow: { name: 'escrow', abi: () => window.ESCROW_ABI, sha: ESCROW_WASM_SHA256, file: 'escrow-deploy-tx-signed.json',
       check: (t, w) => window.AFPPrepared.checkPreparedEscrow(t, w), ops: (abi, c, b, owner) => window.AFPPrepared.escrowSetupOps(Contract, abi, c, b, owner),
