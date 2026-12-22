@@ -165,7 +165,7 @@ async function setupOps(provider, signer, settings, bytecode = fs.readFileSync(W
 async function verify(contract, rpc) {
   if (!isAddr(contract)) throw new Error('Give the contract address: node deploy.js verify <contractAddress> [rpc]');
   const provider = new (K().Provider)([rpc]);
-  let m = {}; try { m = await getMeta(provider, contract); } catch (e) { console.log('note: this node cannot show code fingerprints or flags'); }
+  let m = {}, read = true; try { m = await getMeta(provider, contract); } catch (e) { read = false; console.log('note: this node cannot show code fingerprints or flags'); }
   const local = fs.existsSync(WASM) ? sha256(fs.readFileSync(WASM)) : '(not built)', live = hashHex(m.hash);
   console.log(`Contract            ${contract}  (${rpc})`);
   console.log(`Live code sha256    ${live || '(none)'}`);
@@ -173,11 +173,18 @@ async function verify(contract, rpc) {
   console.log(`authorizes_call_contract           ${!!m.authorizes_call_contract}`);
   console.log(`authorizes_upload_contract         ${!!m.authorizes_upload_contract}`);
   console.log(`authorizes_transaction_application ${!!m.authorizes_transaction_application}`);
-  return { live, local, meta: m };
+  return { live, local, meta: m, read };
 }
+// Is there already a contract at this address? A read that failed is not "no": then nothing goes on.
 async function hasCode(provider, id, v) {
   if (v && v.live) return true;
-  try { await new (K().Contract)({ id, abi: abi(), provider }).functions.get_info(); return true; } catch (e) { return false; }
+  const c = new (K().Contract)({ id, abi: abi(), provider });
+  return retry(async () => {
+    try { await c.functions.get_info(); return true; } catch (e) {
+      if ((v && v.read) || /does not exist|not found|no contract/i.test(String(e && e.message))) return false;
+      throw e;
+    }
+  }, 'whether this address already has a contract');
 }
 
 async function deploy(owner, settingsFile, rpc) {
@@ -232,12 +239,12 @@ async function sendSigned(file, rpc) {
   if (h.payer !== f.owner || (h.payee && h.payee !== f.owner)) no('The file is not paid by the owner wallet.');
   const ops = JSON.parse(JSON.stringify(await setupOps(provider, signer, settings, bytecode)));
   if (JSON.stringify(t.operations) !== JSON.stringify(ops)) no('The file\'s operations are not exactly the upload of this build with the three flags on plus initialize with these settings.');
+  if (await hasCode(provider, f.contract, await verify(f.contract, rpc))) no(`There is already code at this address. If you sent this file before, it may have worked: run node deploy.js confirm "${p}" ${rpc}`);
   if (h.nonce !== await retry(() => provider.getNextNonce(f.owner), 'the owner\'s transaction count')) no('The file is out of date (the owner wallet sent something since). Prepare it again.');
   const rc = Number(h.rc_limit || 0), have = Number(await retry(() => provider.getAccountRc(f.owner), 'the owner\'s mana'));
   if (!(rc > 0) || rc > have) no(`The mana limit (${(rc / E8).toFixed(2)} KOIN) is not within the owner wallet's mana (${(have / E8).toFixed(2)} KOIN).`);
   const need = await uploadCost(provider, bytecode.length);
   if (need && rc < need / 2) no(`The mana limit (${(rc / E8).toFixed(2)} KOIN) is too low for this upload.`);
-  if (await hasCode(provider, f.contract, await verify(f.contract, rpc))) no('There is already code at this address.');
   const rebuilt = await K().Transaction.prepareTransaction({ header: { chain_id: chainIdText(h.chain_id), rc_limit: h.rc_limit, nonce: h.nonce, payer: h.payer, ...(h.payee ? { payee: h.payee } : {}) }, operations: ops });
   if (rebuilt.id !== t.id) no('The transaction id does not match its contents.');
   const ownerSigs = [];
@@ -249,7 +256,10 @@ async function sendSigned(file, rpc) {
   const tx = { ...rebuilt, signatures: [ownerSigs[0]] };
   await signer.signTransaction(tx);
   console.log(`Sending to ${networkName(mainnet)} (checked): swap lock upload of ${f.contract}, paid by ${f.owner}, mana limit ${(rc / E8).toFixed(2)} KOIN, id ${tx.id}`);
-  const { transaction, receipt } = await provider.sendTransaction(tx, true);
+  let transaction, receipt;
+  try { ({ transaction, receipt } = await provider.sendTransaction(tx, true)); } catch (e) {
+    throw new Error(`The node gave an error while sending (${String(e.message || e).slice(0, 120)}). It may or may not have been sent. Do not prepare another one: wait 5 minutes, then run node deploy.js confirm "${p}" ${rpc}`);
+  }
   fs.writeFileSync(p, JSON.stringify({ ...f, sent: new Date().toISOString(), transaction: tx }));
   try { await transaction.wait('byBlock', 120000); } catch (e) { console.log('note: no block seen yet; confirm will tell'); }
   if (receipt && receipt.reverted) { console.log('FAIL  the chain refused it (reverted). Send Claude this output.'); process.exitCode = 1; return; }
@@ -280,8 +290,9 @@ async function confirm(file, rpc) {
   if (f.what !== 'swaplock-deploy' || !isAddr(f.contract)) throw new Error(`${file} is not a swap lock set-up file from this script.`);
   const provider = new (K().Provider)([rpc]);
   const v = await verify(f.contract, rpc);
-  let info = null; try { info = (await new (K().Contract)({ id: f.contract, abi: abi(), provider }).functions.get_info()).result || null; } catch (e) {}
-  const m = v.meta || {}, bad = infoProblems(info, f.settings);
+  const lock = new (K().Contract)({ id: f.contract, abi: abi(), provider });
+  let info = null; try { info = (await retry(() => lock.functions.get_info(), 'the lock\'s settings')).result || null; } catch (e) { console.log(`note: the lock's settings could not be read (${String(e.message || e).slice(0, 80)})`); }
+  const m = v.meta || {}, bad = info ? infoProblems(info, f.settings) : [];
   // the file itself may be edited: on mainnet its settings must be the published ones too
   let mainnet = null; try { mainnet = isMainnetId(await retry(() => provider.getChainId(), 'the network id')); } catch (e) {}
   if (mainnet !== null) { try { readSettings(f.settings, { mainnet, contract: f.contract }); } catch (e) { bad.push(String(e.message).replace(' Nothing was prepared.', '')); } }
@@ -289,11 +300,11 @@ async function confirm(file, rpc) {
     [mainnet === null ? null : true, `network: ${mainnet === null ? 'this node did not say' : networkName(mainnet)}`],
     [v.live ? v.live === SWAPLOCK_WASM_SHA256 : null, 'the contract runs the audited build ' + SWAPLOCK_WASM_SHA256.slice(0, 16) + '...'],
     [v.live ? !!(m.authorizes_call_contract && m.authorizes_transaction_application && m.authorizes_upload_contract) : null, 'all three permission flags on (the code can never be replaced)'],
-    [!!info && !bad.length, 'get_info shows the settings of the file, and on mainnet they are the published ones' + (bad.length ? ` (${bad.join('; ')})` : '')],
+    [bad.length ? false : info ? true : null, 'get_info shows the settings of the file, and on mainnet they are the published ones' + (bad.length ? ` (${bad.join('; ')})` : '')],
   ];
   for (const [ok, what] of lines) console.log(`${ok === true ? 'ok  ' : ok === null ? '??  ' : 'FAIL'}  ${what}`);
   if (lines.every(([ok]) => ok === true)) console.log(`\nCONFIRMED  the swap lock is live on ${networkName(mainnet)} at ${f.contract}. Send Claude this address. Keep the key offline: it is not needed again.`);
-  else if (lines.every(([ok]) => ok !== false)) { console.log('\nINCONCLUSIVE  this node cannot show everything. Run confirm again with https://api.koinos.io'); process.exitCode = 2; }
+  else if (lines.every(([ok]) => ok !== false)) { console.log('\nINCONCLUSIVE  this node could not show everything (or the upload is not in a block yet). Run confirm again in a few minutes with https://api.koinos.io'); process.exitCode = 2; }
   else { console.log('\nNOT CONFIRMED  see the lines above. Send Claude this output.'); process.exitCode = 1; }
 }
 

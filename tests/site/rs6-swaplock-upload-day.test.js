@@ -10,7 +10,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const ROOT = path.join(__dirname, '..', '..');
-const { SWAPLOCK_WASM_SHA256, AUDITED_ABI_SHA256, MAINNET_CHAIN_ID, MAINNET_KOIN, MAINNET_SETTINGS } = require('../../contracts/swaplock/deploy.js');
+const { SWAPLOCK_WASM_SHA256, AUDITED_ABI_SHA256, MAINNET_CHAIN_ID, MAINNET_KOIN, MAINNET_SETTINGS, checkInitialize } = require('../../contracts/swaplock/deploy.js');
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
 const idBytes = Buffer.from(MAINNET_CHAIN_ID, 'base64');
 const TEST_ID = (() => { const b = Buffer.from(idBytes); b[5] ^= 1; return b.toString('base64url'); })();
@@ -30,8 +30,15 @@ function abiOf({ caps = true } = {}) {
 }
 
 // one throwaway copy of the script's folder, with its own pretend chain
+// waits between retries are skipped
+const realTimeout = globalThis.setTimeout;
+test.before(() => { globalThis.setTimeout = (fn, ms, ...a) => realTimeout(fn, ms > 1000 ? 0 : ms, ...a); });
+const made = [];
+test.after(() => { globalThis.setTimeout = realTimeout; for (const d of made) fs.rmSync(d, { recursive: true, force: true }); });
+
 function world({ chainId = MAINNET_CHAIN_ID, config = (s) => s, abi = abiOf(), pinAbi = abiOf() } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'afp-lock-'));
+  made.push(dir);
   const at = (...p) => path.join(dir, ...p);
   const wasm = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]);
   for (const d of ['js', 'contracts/swaplock/build/release', 'node_modules/koilib']) fs.mkdirSync(at(d), { recursive: true });
@@ -42,7 +49,7 @@ function world({ chainId = MAINNET_CHAIN_ID, config = (s) => s, abi = abiOf(), p
     .replace(SWAPLOCK_WASM_SHA256, sha(wasm)).replace(AUDITED_ABI_SHA256, sha(JSON.stringify(pinAbi)))
     .replace(/module\.exports = \{/, 'module.exports = { deploy, sendSigned, confirm,');
   fs.writeFileSync(at('contracts/swaplock/deploy.js'), src);
-  const chain = { chainId, live: null, sent: [], infoSettings: null };
+  const chain = { chainId, live: null, sent: [], infoSettings: null, busy: false, dropReply: false, nonce: 'OAE=' };
   globalThis.window = globalThis; globalThis.self = globalThis;
   if (!globalThis.Koilib6) {
     for (const f of ['vendor/long-5.3.2.js', 'vendor/koilib-10.0.0.min.js']) require('node:vm').runInThisContext(fs.readFileSync(path.join(ROOT, f), 'utf8'));
@@ -51,16 +58,17 @@ function world({ chainId = MAINNET_CHAIN_ID, config = (s) => s, abi = abiOf(), p
   const K = globalThis.Koilib6;
   class Provider {
     async getChainId() { if (chain.chainId instanceof Error) throw chain.chainId; return chain.chainId; }
-    async getNextNonce() { return 'OAE='; }
+    async getNextNonce() { return chain.nonce; }
     async getAccountRc() { return '100000000000'; }
     async call(m) { if (m === 'chain.get_resource_limits') return { resource_limit_data: { disk_storage_cost: '10', network_bandwidth_cost: '10', compute_bandwidth_cost: '10' } }; throw new Error('no such call'); }
-    async invokeGetContractMetadata() { return { value: chain.live ? { hash: `0x1220${sha(wasm)}`, authorizes_call_contract: true, authorizes_transaction_application: true, authorizes_upload_contract: true } : {} }; }
+    async invokeGetContractMetadata() { if (chain.busy) throw new Error('429'); return { value: chain.live ? { hash: `0x1220${sha(wasm)}`, authorizes_call_contract: true, authorizes_transaction_application: true, authorizes_upload_contract: true } : {} }; }
     async readContract() {
+      if (chain.busy) throw new Error('429 Too Many Requests');
       if (!chain.live) throw new Error('contract does not exist');
       const c = new K.Contract({ id: MAINNET_KOIN, abi: abiOf() });
       return { result: K.utils.encodeBase64url(await c.serializer.serialize({ template: 'afp-htlc/1', settings: chain.infoSettings }, 'swaplock.info')) };
     }
-    async sendTransaction(t) { chain.sent.push(t); chain.live = true; return { transaction: { ...t, wait: async () => {} }, receipt: { reverted: false } }; }
+    async sendTransaction(t) { chain.sent.push(t); chain.live = true; if (chain.dropReply) throw new Error('fetch failed'); return { transaction: { ...t, wait: async () => {} }, receipt: { reverted: false } }; }
   }
   globalThis.Koilib6Provider = Provider;
   fs.writeFileSync(at('node_modules/koilib/index.js'), 'module.exports = { ...globalThis.Koilib6, Provider: globalThis.Koilib6Provider };');
@@ -106,6 +114,10 @@ test('upload day, all correct: the published settings go in, are sent once and c
     await w.send();
     assert.strictEqual(w.chain.sent.length, 1, chainId);
     assert.strictEqual(w.chain.sent[0].signatures.length, 2);
+    const [up, init, ...rest] = w.chain.sent[0].operations;
+    assert.strictEqual(rest.length, 0);
+    assert.deepStrictEqual([up.upload_contract.authorizes_call_contract, up.upload_contract.authorizes_transaction_application, up.upload_contract.authorizes_upload_contract], [true, true, true]);
+    checkInitialize(init, w.lock.address, MAINNET_SETTINGS);
     w.chain.infoSettings = MAINNET_SETTINGS;
     await w.confirm();
     assert.match(w.out.join('\n'), /\nCONFIRMED  the swap lock is live on Koinos MAINNET/);
@@ -167,4 +179,48 @@ test('confirm: a wrong cap on chain is NOT CONFIRMED even when the file was edit
   w.out.length = 0; await w.confirm();
   assert.match(w.out.join('\n'), /INCONCLUSIVE/);
   assert.doesNotMatch(w.out.join('\n'), /NOT CONFIRMED/);
+});
+
+test('confirm: a busy node is INCONCLUSIVE, never "the settings differ"', async () => {
+  const w = world();
+  await w.deploy(); await w.sign(); await w.send();
+  w.chain.infoSettings = MAINNET_SETTINGS;
+  w.chain.busy = true;
+  w.out.length = 0; await w.confirm();
+  assert.match(w.out.join('\n'), /INCONCLUSIVE/);
+  assert.doesNotMatch(w.out.join('\n'), /FAIL|differ/);
+});
+
+test('send: when the reply is lost, or the address can not be read, it never says "prepare it again"', async () => {
+  const w = world();
+  await w.deploy(); await w.sign();
+  w.chain.busy = true;
+  await assert.rejects(w.send(), /kept failing on whether this address already has a contract[^]*Nothing was sent/);
+  assert.strictEqual(w.chain.sent.length, 0);
+  w.chain.busy = false; w.chain.dropReply = true;
+  await assert.rejects(w.send(), /may or may not have been sent[^]*confirm/);
+  w.chain.nonce = 'OAI=';
+  await assert.rejects(w.send(), /already code at this address[^]*confirm/);
+  assert.strictEqual(w.chain.sent.length, 1);
+});
+
+test('send: refuses another build, payer, id, an old file and a missing owner signature', async () => {
+  const cases = [
+    [(f) => { f.wasm_sha256 = '0'.repeat(64); }, /other code than the audited build/],
+    [(f) => { f.transaction.header.payer = f.contract; }, /not paid by the owner wallet/],
+    [(f) => { f.transaction.id = `0x1220${'0'.repeat(64)}`; }, /id does not match/],
+    [(f) => { f.transaction.header.nonce = 'OAk='; }, /out of date/],
+    [(f) => { f.transaction.signatures = []; }, /no valid signature from the owner/],
+  ];
+  const w = world();
+  await w.deploy(); await w.sign();
+  const good = fs.readFileSync(w.file, 'utf8');
+  for (const [edit, why] of cases) {
+    const f = JSON.parse(good); edit(f); fs.writeFileSync(w.file, JSON.stringify(f));
+    await assert.rejects(w.send(), why);
+  }
+  fs.writeFileSync(w.file, good);
+  fs.writeFileSync(path.join(path.dirname(w.file), 'build', 'release', 'swaplock.wasm'), Buffer.from([0, 97, 115, 109, 1, 0, 0, 1]));
+  await assert.rejects(w.send(), /not the audited one/);
+  assert.strictEqual(w.chain.sent.length, 0);
 });
