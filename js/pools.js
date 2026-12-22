@@ -495,7 +495,9 @@
     const get = f => c.functions[f]().then(r => r.result && r.result.value).catch(() => undefined);
     const [sym, dec, name] = await Promise.all([get('symbol'), get('decimals'), get('name')]);
     if (!sym || dec === undefined || dec === null) throw new Error(`${short(id)} doesn't answer like a token (no symbol or decimals). Check the address.`);
-    return (TOKEN_CACHE[id] = { id, sym: String(sym).replace(/[^\w.-]/g, '').slice(0, 12) || 'TOKEN', dec: Number(dec), name: String(name || sym) });
+    // raw: the symbol exactly as the chain gives it, only for the copycat check (sym drops every character outside plain
+    // letters, so a look-alike would be gone from it). Never put raw on a page.
+    return (TOKEN_CACHE[id] = { id, raw: String(sym).slice(0, 64), sym: String(sym).replace(/[^\w.-]/g, '').slice(0, 12) || 'TOKEN', dec: Number(dec), name: String(name || sym) });
   }
   // pools the owner created (js/pool-discovery.js: newest history first, then forward from where the last visit
   // got to; that position is a per-browser convenience in localStorage and the page works the same without it)

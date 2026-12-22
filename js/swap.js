@@ -28,7 +28,7 @@
   const KDX_LIST = new Set(); // addresses on KoinDX's own token list (the dust sweep sells only these and official tokens)
   const addTok = t => { const id = normId(t.id); const cur = TOK.get(id); TOK.set(id, Object.assign({ listed: false }, cur || {}, t, { id })); return TOK.get(id); };
   // tokens pasted by address, remembered in this browser: only well-formed entries (a real address, sane decimals)
-  const custom = () => { let l = []; try { l = JSON.parse(localStorage.getItem('afp-custom-tokens') || '[]'); } catch (e) {} return (Array.isArray(l) ? l : []).filter(t => t && typeof t.id === 'string' && /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(t.id) && Number.isInteger(+t.dec) && +t.dec >= 0 && +t.dec <= 18).map(t => ({ id: t.id, sym: String(t.sym || 'TOKEN').replace(/[^\w.-]/g, '').slice(0, 12) || 'TOKEN', name: String(t.name || '').slice(0, 40), dec: +t.dec })); };
+  const custom = () => { let l = []; try { l = JSON.parse(localStorage.getItem('afp-custom-tokens') || '[]'); } catch (e) {} return (Array.isArray(l) ? l : []).filter(t => t && typeof t.id === 'string' && /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(t.id) && Number.isInteger(+t.dec) && +t.dec >= 0 && +t.dec <= 18).map(t => ({ id: t.id, sym: String(t.sym || 'TOKEN').replace(/[^\w.-]/g, '').slice(0, 12) || 'TOKEN', name: String(t.name || '').slice(0, 40), dec: +t.dec, unread: true })); };
   // copycat / known-scam block (js/token-safety.js blockReason): the reason a token must never be traded, or null.
   // Trusted names = official tokens and KoinDX's token list. Never blocked by name: those, plus the site's own pool
   // tokens (listed: the owner created those pools). Pastes and tokens only seen in someone's KoinDX pool are checked.
@@ -39,16 +39,22 @@
     if (!TRUSTED || TRUSTED_N !== KDX_LIST.size) { TRUSTED_N = KDX_LIST.size; TRUSTED = [...((window.OFFICIAL_TOKENS || {}).koinos || []).map(t => ({ sym: t.sym, id: normId(t.id) })), ...[...KDX_LIST].map(id => TOK.get(id)).filter(Boolean)]; }
     return TRUSTED;
   };
+  // the name check reads the symbol the chain gave (raw) and the one the page shows (sym): the shown one has lost its
+  // odd characters, so a look-alike is only visible in raw, and a harmless-looking raw may be shown as a trusted name
+  const nameWhy = (t, id, listed) => {
+    const S = window.AFPSafety, x = { id, official: isOff(id), listed: listed || isOff(id) };
+    return (t.raw ? S.blockReason({ ...x, sym: t.raw }, trusted()) : null) || S.blockReason({ ...x, sym: t.sym }, trusted());
+  };
   function blockedWhy(id) {
     const S = window.AFPSafety, t = TOK.get(id) || { id, sym: '', listed: false };
     // a listed token can only be blocked by the address list: no need for the name comparison
     if (S && S.blockReason && (t.listed || isOff(id))) return S.blockReason({ sym: t.sym, id, official: isOff(id), listed: true }, []);
     // no safety script means no block check: then nothing may be traded that is not on a list
     if (!S || !S.blockReason) return t.listed || isOff(id) ? null : 'Blocked: the token safety check did not load. Reload the page.';
-    return S.blockReason({ sym: t.sym, id, official: isOff(id), listed: !!t.listed || isOff(id) }, trusted());
+    return nameWhy(t, id, !!t.listed);
   }
   // the same check for a token looked up by address that is not in the list yet (a paste)
-  const blockFor = t => { const S = window.AFPSafety, id = normId(t.id); if (TOK.has(id)) return blockedWhy(id); if (!S || !S.blockReason) return isOff(id) ? null : 'Blocked: the token safety check did not load. Reload the page.'; return S.blockReason({ sym: t.sym, id, official: isOff(id), listed: isOff(id) }, trusted()); };
+  const blockFor = t => { const S = window.AFPSafety, id = normId(t.id); if (TOK.has(id)) return blockedWhy(id); if (!S || !S.blockReason) return isOff(id) ? null : 'Blocked: the token safety check did not load. Reload the page.'; return nameWhy(t, id, false); };
   // KoinDX's token list is requested as soon as this script loads, alongside KoinDX's pool list (not after it)
   const TOKLIST = (async () => (await (await fetch('https://tokens.koindx.com/mainnet.json')).json()).tokens || [])();
   TOKLIST.catch(() => {});
@@ -86,6 +92,9 @@
     if (t.decFail && Date.now() - t.decFail < 60e3) throw new Error(`${t.sym} (${id}): its decimals could not be read from its contract. Try again in a minute.`);
     if (isOff(id)) { const off = ((window.OFFICIAL_TOKENS || {}).koinos || []).find(x => normId(x.id) === id); if (off) { t.dec = off.dec; t.decOk = true; return; } }
     let c; try { c = await A().lookupToken(id); } catch (e) { t.decFail = Date.now(); throw e; }
+    // a paste remembered from an earlier visit has only its cleaned name: check the chain's own before it is used
+    if (c && c.raw) t.raw = c.raw;
+    { const why = blockedWhy(id); if (why) throw new Error(`${t.sym} (${id}): ${why}`); }
     const d = Number(c && c.dec);
     if (!Number.isInteger(d) || d < 0 || d > 18) throw new Error(`${t.sym} (${id}) reports ${c && c.dec} decimals on chain, which no real token uses. Nothing was sent.`);
     if (d !== t.dec) console.warn('decimals from chain differ from the list for', id, t.dec, '->', d);
@@ -488,6 +497,11 @@
     const ids = [...(r.fee ? [r.fee.token] : []), ...r.parts.flatMap(p => p.route.hops.flatMap(h => [h.from, h.to]))];
     for (const id of new Set(ids)) { const why = blockedWhy(id); if (why) throw new Error(`${tok(id).sym} (${id}): ${why}`); }
   }
+  // a token pasted on an earlier visit: its real name is read from the chain before anything is built with it
+  async function readNames(r) {
+    const ids = new Set(r.parts.flatMap(p => p.route.hops.flatMap(h => [h.from, h.to])));
+    for (const id of ids) { const t = TOK.get(id); if (t && t.unread && !t.raw && !t.listed) await sureDec(id); }
+  }
   // Every middle step's code is pinned (audit round 3, AB-045): a token's creator can replace its code at any time, and
   // a middle token's code runs inside the user's signed transaction. The first code hash read for a middle token on
   // this page is its pin. recheckMiddles reads every middle again (listed and official ones too) when the transaction
@@ -523,6 +537,7 @@
   async function checkMiddlesAfterReview(routes) { for (const r of routes) if (r) await recheckMiddles(r); }
   async function legOps(r, base, { fee = true, floor = 0n } = {}) {
     assertNotBlocked(r);
+    await readNames(r);
     await recheckMiddles(r);
     const ops = [], leftovers = [];
     if (fee && r.fee && !r.fee.after) {
@@ -625,7 +640,7 @@
       const t = await A().lookupToken(id);
       if (!Number.isInteger(+t.dec) || +t.dec < 0 || +t.dec > 18) throw new Error(`${t.sym} reports ${t.dec} decimals, which no real token uses. It was not added.`);
       { const why = blockFor(t); if (why) throw new Error(`${t.sym} was not added. ${why}`); }
-      addTok({ id: t.id, sym: t.sym, name: t.name, dec: t.dec, listed: false, decOk: true }); // read on chain just now
+      addTok({ id: t.id, sym: t.sym, raw: t.raw, name: t.name, dec: t.dec, listed: false, decOk: true }); // read on chain just now
       try { const c = custom().filter(x => x.id !== t.id); c.push({ id: t.id, sym: t.sym, name: t.name, dec: t.dec }); localStorage.setItem('afp-custom-tokens', JSON.stringify(c.slice(-30))); } catch (e) {}
       buildPools();
       return tok(t.id);
@@ -776,7 +791,7 @@
         A().guarded(async () => {
           const t = await A().lookupToken(b.dataset.paste);
           { const why = blockFor(t); if (why) throw new Error(`${t.sym} was not added. ${why}`); }
-          addTok({ id: t.id, sym: t.sym, name: t.name, dec: t.dec, listed: false, decOk: true }); // read on chain just now
+          addTok({ id: t.id, sym: t.sym, raw: t.raw, name: t.name, dec: t.dec, listed: false, decOk: true }); // read on chain just now
           try { const c = custom().filter(x => x.id !== t.id); c.push({ id: t.id, sym: t.sym, name: t.name, dec: t.dec }); localStorage.setItem('afp-custom-tokens', JSON.stringify(c.slice(-30))); } catch (e) {}
           pick(t.id);
         })();
