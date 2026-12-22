@@ -101,6 +101,14 @@ message fee_settings {
   bytes collector = 2 [(koinos.btype) = ADDRESS];
 }
 
+// v5 (AB-211): fee settings the owner named; they take effect only when the owner accepts them, 24 hours to 8 days later
+message fee_settings_state {
+  bytes fee_to = 1 [(koinos.btype) = ADDRESS];
+  bytes collector = 2 [(koinos.btype) = ADDRESS];
+  uint64 allowed_from = 3 [jstype = JS_STRING];
+  uint64 allowed_until = 4 [jstype = JS_STRING];
+}
+
 message claim_arguments {
   bytes token_a = 1 [(koinos.btype) = ADDRESS];
   bytes token_b = 2 [(koinos.btype) = ADDRESS];

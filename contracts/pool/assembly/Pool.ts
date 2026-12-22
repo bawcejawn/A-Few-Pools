@@ -57,7 +57,8 @@
 // - AB-065: transfer_shares and claim_balance must be called directly (or by the account's own smart wallet), never
 //   from another contract inside a transaction the account signed. One exception: the Share lock the owner names
 //   (set_share_lock, new storage space 11) may move shares to itself.
-// - AB-094: the busy flag holds the block time, so a flag left from an earlier block never blocks.
+// - AB-094 + AB-219: the busy flag names the transaction that holds it, so only a call back in during the same
+//   transaction is refused; a flag some earlier transaction could have left never blocks.
 // - AB-050: claim_owner_fees takes an optional hold_token (one of the pair, for example a frozen token): its fees stay
 //   owed for a later claim and the other token's fees are paid, so one frozen token never blocks the owner's fees.
 // - v5 security switches (Carl 2026-12-15), every one OFF until the owner turns it on:
@@ -67,7 +68,14 @@
 //   * set_limits: an outflow limit (a swap may not leave either side of a pool more than X% below where it stood at
 //     the start of the window) and a price-move limit (not more than Y% from the window-start price). Each 0 (off) or
 //     5% to 90%; window 5 min to 24 h (default 1 h). Liquidity added or removed never counts. New spaces 12 to 15.
-//   * claim_owner_fees: the owner's own claim goes only to the owner or fee_to, never a third address.
+//   * claim_owner_fees: the owner's own claim goes only to the owner or fee_to. A new fee_to or collector waits
+//     24 hours (set_fee_settings announces it, accept_fee_settings switches it on), whether the upgrade delay is on or
+//     off, so a wrong or hostile fee wallet shows on chain a day before any fee can go there. Switching it off is
+//     instant. (AB-211) This does not protect against a stolen owner key: that key can always claim to the owner wallet
+//     itself and send the tokens on from there.
+//   * every Share lock ever named, waiting, switched off or replaced stays on a list that is never cleared: the pool
+//     refuses to send it shares, tokens or fees, because it could never give them back. (AB-213)
+//   * pausing what is already paused (or resuming what runs) changes nothing and emits no event. (AB-101)
 //   * the one-way upgrade delay is 24 hours (was 48), window 7 days after it.
 // - get_version: returns 5.
 
@@ -91,6 +99,8 @@ const LIMIT_STATE_SPACE_ID = 13; // v5 switches: per pool, the reserves at the s
 const TOKEN_PAUSE_SPACE_ID = 14; // v5 switches: tokens paused one by one
 const GUARDIAN_SPACE_ID = 15;    // v5 switches: the pause-only guardian (empty = none)
 const PENDING_SHARE_LOCK_SPACE_ID = 16; // v5 (AB-115): a Share lock named while the delay is on, waiting 24 hours
+const PENDING_FEES_SPACE_ID = 18; // v5 (AB-211): fee settings waiting 24 hours
+const SHARE_LOCKS_SPACE_ID = 19;  // v5 (AB-213): every Share lock ever named or waiting (never cleared)
 const LOCK_MOVES_SPACE_ID = 17;  // v5 (AB-115): per transaction + account + pair + amount, the Share lock moves already made
 
 const UPGRADE_DELAY_MS: u64 = 24 * 3600 * 1000;      // delay ON: an announced upgrade can't happen sooner than this (Carl 2026-12-15: 24 h)
@@ -249,6 +259,22 @@ export class Pool {
     () => new pool.fee_settings()
   );
 
+  pendingFees: Storage.Obj<pool.fee_settings_state> = new Storage.Obj(
+    this.contractId,
+    PENDING_FEES_SPACE_ID,
+    pool.fee_settings_state.decode,
+    pool.fee_settings_state.encode,
+    () => new pool.fee_settings_state(new Uint8Array(0), new Uint8Array(0), 0, 0)
+  );
+
+  shareLocks: Storage.Map<Uint8Array, pool.bool_value> = new Storage.Map(
+    this.contractId,
+    SHARE_LOCKS_SPACE_ID,
+    pool.bool_value.decode,
+    pool.bool_value.encode,
+    () => new pool.bool_value(false)
+  );
+
   pausedFlag: Storage.Obj<pool.bool_value> = new Storage.Obj(
     this.contractId,
     PAUSE_SPACE_ID,
@@ -356,6 +382,12 @@ export class Pool {
     const r = this._address(a, what);
     if (Arrays.equal(r, this.contractId)) fail(what + " can not be the pool contract itself");
     return r;
+  }
+
+  // AB-213: anything sent to a Share lock outside its own lock() is lost (it has no record of it), and that stays true
+  // after the owner names another one. So every address ever named, or waiting, is refused as somebody's destination.
+  _notShareLock(a: Uint8Array, what: string): void {
+    if (this.shareLocks.get(a)!.value) fail(what + " can not be a Share lock (now or earlier): it could never give this back");
   }
 
   _notPaused(): void {
@@ -515,13 +547,19 @@ export class Pool {
     return false;
   }
 
-  // AB-094: the busy flag holds the time of the block this call runs in (never 0). A nested call in the same
-  // transaction runs in the same block, finds its own value and is refused. A flag some earlier block could have left
-  // behind (no known path does) holds another time and is simply taken over, so a left-over flag can never brick the
-  // pool; at worst it holds for the rest of its own block. (The block time, not the transaction id: it is readable in
-  // every call, including the test VM, and a stale flag still clears by itself within one block.)
+  // AB-094 + AB-219: the busy flag names the transaction this call runs in: the first 8 bytes of its id (a sha256; never
+  // 0). A nested call in the same transaction finds its own value and is refused. A flag another transaction could have
+  // left behind (no known path does; v4's flag was 1) is simply taken over, so a left-over flag can never brick the pool,
+  // not even for the rest of its block. The stored type stays a number, as in v2 to v4. The chain gives every
+  // transaction's calls an id (an empty one, never seen, would fall back to the block time).
   _lockToken(): u64 {
-    const t = System.getHeadInfo().head_block_time;
+    const f = System.getTransactionField("id");
+    let t: u64 = 0;
+    if (f != null) {
+      const id = f!.bytes_value;
+      for (let i = id.length == 34 ? 2 : 0, n = 0; i < id.length && n < 8; i++, n++) t = (t << 8) | <u64>id[i];
+    }
+    if (t == 0) t = System.getHeadInfo().head_block_time;
     return t == 0 ? 1 : t;
   }
 
@@ -642,7 +680,8 @@ export class Pool {
   /**
    * v5 (AB-065): owner only. Name the Share lock contract, the one contract that may call transfer_shares inside
    * a liquidity provider's transaction, and only to move shares to itself (its lock). The empty address turns that
-   * off. Never this contract's own address.
+   * off. Never this contract's own address. Every address named here is refused as a destination of shares, tokens and
+   * fees from then on, also after it is replaced (AB-213), so check it twice: only a Share lock contract belongs here.
    * @external
    * @event pool.share_lock_event pool.address
    * @event pool.share_lock_announce_event pool.share_lock_state
@@ -651,7 +690,13 @@ export class Pool {
     this._requireOwner();
     const v = args.value;
     const named: bool = v != null && v!.length > 0;
-    if (named) this._recipient(v, "share lock");
+    if (named) {
+      this._recipient(v, "share lock");
+      // a slip here would be for good (AB-213), so the two wallets the pool itself pays are refused
+      const fees = this.feeSettings.get()!.fee_to;
+      if (Arrays.equal(v!, this.owner.get()!.value!) || (fees && Arrays.equal(v!, fees!))) fail("the Share lock can not be the owner or the fee wallet");
+      this.shareLocks.put(v!, new pool.bool_value(true)); // AB-213: from now on, for good
+    }
     // AB-115: while the upgrade delay is on, a new Share lock waits like an upgrade: it is announced now (public) and
     // takes effect only when the owner accepts it 24 hours to 8 days later. Clearing it (the empty address) stays instant.
     if (named && this.delayOn.get()!.value) {
@@ -730,12 +775,13 @@ export class Pool {
 
   /**
    * Step 2 of 2: the proposed address takes over as owner. Must be signed by that address and called directly.
-   * The old owner loses every owner right at once: the fee collector and fee destination it set are switched off, any
+   * The old owner loses every owner right at once: the fee collector and fee destination it set (or that wait) are switched off, any
    * announced upgrade is cancelled, and its guardian, named Share lock and safety limits are cleared (the new owner sets
    * them again if it wants them). Pauses stay as they are.
    * @external
    * @event pool.owner_event pool.owner_event
    * @event pool.fee_settings_event pool.fee_settings
+   * @event pool.fee_settings_announce_event pool.fee_settings_state
    * @event pool.upgrade_event pool.upgrade_event
    * @event pool.guardian_event pool.address
    * @event pool.share_lock_event pool.address
@@ -759,6 +805,7 @@ export class Pool {
       this.feeSettings.put(offSettings);
       System.event("pool.fee_settings_event", Protobuf.encode(offSettings, pool.fee_settings.encode), [this.contractId, old, n]); // AB-113: named
     }
+    this._dropPendingFees([this.contractId, old, n]); // AB-211: and fee settings the old owner left waiting
     if (this.upgrade.get()!.announced_at != 0) {
       this.upgrade.put(new pool.upgrade_state(0, new Uint8Array(0)));
       // AB-067: named under the pool, the old owner (whose announcement this cancels) and the new one
@@ -825,21 +872,78 @@ export class Pool {
     return new pool.empty_object();
   }
 
+  // AB-211: forget fee settings that wait, and say so (an announce event with empty addresses)
+  _dropPendingFees(impacted: Uint8Array[]): void {
+    const w = this.pendingFees.get()!;
+    if (w.allowed_from == 0) return;
+    const none = new pool.fee_settings_state(new Uint8Array(0), new Uint8Array(0), 0, 0);
+    this.pendingFees.put(none);
+    System.event("pool.fee_settings_announce_event", Protobuf.encode(none, pool.fee_settings_state.encode), impacted);
+  }
+
   /**
    * Owner only: who besides the owner may collect fees (collector), and where collected fees go (fee_to).
    * Both must be real addresses (25 bytes), or both empty to switch the collector off. Every change is an event.
+   * v5 (AB-211): new settings are only announced here; the settings in use keep working until the owner calls
+   * accept_fee_settings 24 hours to 8 days later. Switching off is instant and also drops settings that wait. Naming the
+   * settings already in use drops the ones that wait and changes nothing else.
    * @external
    * @event pool.fee_settings_event pool.fee_settings
+   * @event pool.fee_settings_announce_event pool.fee_settings_state
    */
   set_fee_settings(args: pool.fee_settings): pool.empty_object {
     this._requireOwner();
-    const off = (!args.fee_to || args.fee_to!.length == 0) && (!args.collector || args.collector!.length == 0);
-    if (!off) { this._recipient(args.fee_to, "fee_to"); this._recipient(args.collector, "collector"); }
-    this.feeSettings.put(args);
-    // AB-113 (AFP-P-04): every fee change names the pool contract and the owner, so a watcher of either sees it
     const owner = this.owner.get()!.value!;
-    System.event("pool.fee_settings_event", Protobuf.encode(args, pool.fee_settings.encode), off ? [this.contractId, owner] : [this.contractId, owner, args.fee_to!, args.collector!]);
+    const off = (!args.fee_to || args.fee_to!.length == 0) && (!args.collector || args.collector!.length == 0);
+    if (off) {
+      this._dropPendingFees([this.contractId, owner]);
+      this.feeSettings.put(args);
+      // AB-113 (AFP-P-04): every fee change names the pool contract and the owner, so a watcher of either sees it
+      System.event("pool.fee_settings_event", Protobuf.encode(args, pool.fee_settings.encode), [this.contractId, owner]);
+      return new pool.empty_object();
+    }
+    const to = this._recipient(args.fee_to, "fee_to"), collector = this._recipient(args.collector, "collector");
+    const now = this.feeSettings.get()!;
+    if (now.fee_to && now.collector && Arrays.equal(now.fee_to!, to) && Arrays.equal(now.collector!, collector)) {
+      this._dropPendingFees([this.contractId, owner]);
+      return new pool.empty_object();
+    }
+    this._notShareLock(to, "fee_to");
+    const t = this._now();
+    const st = new pool.fee_settings_state(to, collector, t + UPGRADE_DELAY_MS, t + UPGRADE_DELAY_MS + UPGRADE_WINDOW_MS);
+    this.pendingFees.put(st);
+    System.event("pool.fee_settings_announce_event", Protobuf.encode(st, pool.fee_settings_state.encode), [this.contractId, owner, to, collector]);
     return new pool.empty_object();
+  }
+
+  /**
+   * v5 (AB-211), owner only: the fee settings named with set_fee_settings take effect now, 24 hours to 8 days after
+   * they were named.
+   * @external
+   * @event pool.fee_settings_event pool.fee_settings
+   */
+  accept_fee_settings(): pool.empty_object {
+    this._requireOwner();
+    const st = this.pendingFees.get()!;
+    if (st.allowed_from == 0) fail("no fee settings are waiting");
+    const now = this._now();
+    if (now < st.allowed_from) fail("the fee settings can take effect only 24 hours after they were named");
+    if (now > st.allowed_until) fail("the fee settings waited too long: name them again");
+    this._notShareLock(st.fee_to!, "fee_to"); // named as a Share lock while it waited
+    const fs = new pool.fee_settings(st.fee_to, st.collector);
+    this.feeSettings.put(fs);
+    this.pendingFees.put(new pool.fee_settings_state(new Uint8Array(0), new Uint8Array(0), 0, 0));
+    System.event("pool.fee_settings_event", Protobuf.encode(fs, pool.fee_settings.encode), [this.contractId, this.owner.get()!.value!, st.fee_to!, st.collector!]);
+    return new pool.empty_object();
+  }
+
+  /**
+   * v5 (AB-211): the fee settings waiting to take effect (allowed_from 0 if none)
+   * @external
+   * @readonly
+   */
+  get_pending_fee_settings(): pool.fee_settings_state {
+    return this.pendingFees.get()!;
   }
 
   /**
@@ -855,9 +959,8 @@ export class Pool {
    * @external
    */
   claim_owner_fees(args: pool.claim_arguments): pool.empty_object {
-    // The owner claims to the owner's own address or to fee_to (v5: never a third address, so a stolen owner session
-    // can't send the fees elsewhere). The collector (if set) may claim too, but the fees then always go to fee_to,
-    // which only the owner can set.
+    // The owner claims to the owner's own address or to fee_to (v5: never a third address; a new fee_to waits 24 hours,
+    // AB-211). The collector (if set) may claim too, but the fees then always go to fee_to, which only the owner can set.
     const o = this.owner.get()!;
     if (!o.value || o.value!.length == 0) fail("not initialized");
     const ta = this._token(args.token_a), tb = this._token(args.token_b);
@@ -937,6 +1040,7 @@ export class Pool {
    */
   set_paused(args: pool.bool_value): pool.empty_object {
     this._requirePauser(args.value);
+    if (this.pausedFlag.get()!.value == args.value) return new pool.empty_object(); // AB-101: nothing changes, no event
     this.pausedFlag.put(new pool.bool_value(args.value));
     // v5: impacts the contract and the owner, so the bot's watch sees every pause and resume in their histories
     System.event("pool.paused_event", Protobuf.encode(new pool.paused_event(args.value), pool.paused_event.encode), [this.contractId, this.owner.get()!.value!]);
@@ -960,6 +1064,7 @@ export class Pool {
   set_token_paused(args: pool.token_pause_arguments): pool.empty_object {
     const t = this._token(args.token);
     const by = this._requirePauser(args.value);
+    if (this.tokenPaused.get(t)!.value == args.value) return new pool.empty_object(); // AB-101: nothing changes, no event
     this.tokenPaused.put(t, new pool.bool_value(args.value));
     System.event("pool.token_paused_event", Protobuf.encode(new pool.token_paused_event(t, args.value, by), pool.token_paused_event.encode), [this.contractId, this.owner.get()!.value!, t]);
     return new pool.empty_object();
@@ -1154,6 +1259,7 @@ export class Pool {
       // AB-141: shares added straight to the Share lock would be lost (it credits only what its own lock() moves)
       const sl = this.shareLock.get()!.value;
       if (sl && sl!.length > 0 && Arrays.equal(args.shares_to!, sl!)) fail("shares_to can not be the Share lock: lock shares with its lock()");
+      if (!Arrays.equal(args.shares_to!, from)) this._notShareLock(args.shares_to!, "shares_to"); // AB-213
     }
     this._notPausedPair(ta, tb);
     this._requireDirectFor(from); // AB-095
@@ -1302,7 +1408,10 @@ export class Pool {
     if (args.shares == 0) fail("shares must be positive"); // AB-008: before the lock
     const sl = this.shareLock.get()!.value;
     const caller = System.getCaller().caller;
-    if (sl != null && sl!.length > 0 && Arrays.equal(to, sl!)) {
+    // AB-213: a Share lock contract (now or earlier) moving its own shares is unlock(): it must always be able to give
+    // locked shares back, also to a wallet that was named as Share lock by mistake or by a stolen owner key
+    const givesBack: bool = Arrays.equal(caller, from) && this.shareLocks.get(from)!.value;
+    if (!givesBack && sl != null && sl!.length > 0 && Arrays.equal(to, sl!)) {
       // AB-141: shares sent straight to the Share lock are never credited to anyone (it counts only what its own
       // lock() moves), so only the Share lock itself may move shares there
       if (!Arrays.equal(caller, sl!)) fail("lock shares with the Share lock's lock(), never by sending them to it");
@@ -1317,7 +1426,7 @@ export class Pool {
       if (done.value >= calls) fail("the Share lock can move only the shares of your own lock call");
       done.value += 1;
       this.lockMoves.put(mk, done);
-    }
+    } else if (!givesBack) this._notShareLock(to, "to"); // AB-213: a Share lock that waits, or was replaced or switched off
     this._enter();
     const key = this._key(ta, tb);
     const p = this._getPool(ta, tb);
@@ -1361,6 +1470,7 @@ export class Pool {
     const to = this._recipient(args.to, "to");
     this._requireDirectFor(account); // AB-065
     this._requireAuthority(account);
+    if (!Arrays.equal(to, account)) this._notShareLock(to, "to"); // AB-213
     const k = concat(token, account);
     const c = this.claimable.get(k)!;
     if (c.value == 0) fail("nothing to claim");
@@ -1467,6 +1577,7 @@ export class Pool {
     this._notPausedPair(tin, tout);
     this._requireDirectFor(from); // AB-095
     this._requireAuthority(from);
+    if (args.receiver && args.receiver!.length > 0 && !Arrays.equal(args.receiver!, from)) this._notShareLock(args.receiver!, "receiver"); // AB-213
     if (args.amount_in == 0) fail("amount_in must be positive"); // AB-008: every plain refusal before the lock
     // AB-064: an amount_in that can't fit beside the reserve is refused before the lock, not deep in the quote
     const p0 = this._getPool(tin, tout);
@@ -1490,6 +1601,7 @@ export class Pool {
     this._notPausedPair(tin, tout);
     this._requireDirectFor(from); // AB-095
     this._requireAuthority(from);
+    if (args.receiver && args.receiver!.length > 0 && !Arrays.equal(args.receiver!, from)) this._notShareLock(args.receiver!, "receiver"); // AB-213
     if (args.amount_out == 0) fail("amount_out must be positive"); // AB-008: before the lock
     this._enter();
     const p = this._getPool(tin, tout);
