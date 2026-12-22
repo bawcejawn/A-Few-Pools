@@ -46,7 +46,8 @@ module.exports = {
     // - balance_of(this pool) counts every transfer to and from the pool that was answered "ok", in full. A spec that wants
     //   a token that moves something else queues that transfer's answer with the amount that really reached or left the
     //   pool as 8 bytes (little-endian). Kept in the mock's own database, so reset and rollback undo it with the rest.
-    //   A token starts at 1e18, for specs that write a pool's reserves straight into storage.
+    //   A spec that writes reserves straight into storage writes these balances too ("held by the pool: " + the token's
+    //   address in hex, as decimal text). A balance written as "broken" makes any balance_of of that token fail.
     // - a Share lock's get_settings() names this pool, unless the spec queued an answer of its own (an error or bytes).
     // No spec sees these two in the list of calls made. The real answers are tested on the local chain (integration/).
     // Test harness only.
@@ -57,7 +58,8 @@ module.exports = {
     const uint = b => { let v = 0n, i = 1, s = 0n; if (!b.length) return 0n; do { v |= BigInt(b[i] & 127) << s; s += 7n; } while (b[i++] & 128); return v; }; // field 1, varint
     const varint = n => { const o = [8]; do { o.push(Number(n & 127n) | (n > 127n ? 128 : 0)); n >>= 7n; } while (n); return Buffer.from(o); };
     const heldKey = token => Buffer.from("held by the pool: " + token);
-    const held = token => { const o = mockVM.db.getObject(META, heldKey(token)); return o ? BigInt(Buffer.from(o.value).toString()) : 10n ** 18n; };
+    const held = token => { const o = mockVM.db.getObject(META, heldKey(token)); return o ? BigInt(Buffer.from(o.value).toString()) : 0n; };
+    const broken = token => { const o = mockVM.db.getObject(META, heldKey(token)); return !!o && Buffer.from(o.value).toString() === "broken"; };
     const invoke = myImports.env.invoke_system_call;
     myImports.env.invoke_system_call = (sid, retPtr, retLen, argPtr, argLen, retBytes) => {
       if (sid !== CALL) return invoke(sid, retPtr, retLen, argPtr, argLen, retBytes);
@@ -68,6 +70,7 @@ module.exports = {
       let answer = null;
       if (c.entry_point === 0x5c721497) {
         if (!Buffer.from(c.args).equals(Buffer.concat([Buffer.from([10, self.length]), self]))) throw new Error("a spec's contract asked for the balance of another account than itself");
+        if (broken(token)) throw new Error("balance_of of a broken token was called");
         if (held(token) < 0n) throw new Error("a spec's pool paid out more than it held");
         answer = held(token) ? varint(held(token)) : Buffer.alloc(0); // nothing: no bytes, as a real token answers
       }
@@ -82,7 +85,7 @@ module.exports = {
       const r = invoke(sid, retPtr, retLen, argPtr, argLen, retBytes);
       const a = Buffer.from(c.args), at = 27 + 2; // transfer(from = field 1, to = field 2, value = field 3): two 25-byte addresses
       const into = a.subarray(at, at + 25).equals(self), out = a.subarray(2, 27).equals(self);
-      if (c.entry_point === 0x27f576ca && next && !next.code && into !== out) {
+      if (c.entry_point === 0x27f576ca && next && !next.code && into !== out && !broken(token)) {
         const moved = own ? Buffer.from(next.res.object).readBigUInt64LE() : uint(a.subarray(at + 25));
         mockVM.db.putObject(META, heldKey(token), Buffer.from(String(held(token) + (into ? moved : -moved))));
       }

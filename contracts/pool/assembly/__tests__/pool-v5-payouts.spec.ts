@@ -1,6 +1,6 @@
 // Every payout must take exactly the booked amount out of the pool, on each of the payout paths; a provider can always
 // leave with the other token. (The harness answers balance_of from the transfers, as-pect.config.js.)
-import { Base58, MockVM, authority, chain, system_calls } from "@koinos/sdk-as";
+import { Base58, MockVM, StringBytes, System, authority, chain, system_calls } from "@koinos/sdk-as";
 import { Pool } from "../Pool";
 import { pool } from "../proto/pool";
 
@@ -51,6 +51,14 @@ function swap(): u64 { return new Pool().swap(new pool.swap_arguments(LP, VUSDT,
 function leave(): pool.remove_liquidity_result { return new Pool().remove_liquidity(new pool.remove_liquidity_arguments(LP, VETH, VUSDT, lpShares / 2, 0, 0)); }
 function exit(hold: Uint8Array): pool.remove_liquidity_result { return new Pool().exit_liquidity(new pool.exit_liquidity_arguments(LP, VETH, VUSDT, lpShares / 2, 0, 0, hold)); }
 
+// from here on, any balance_of of this token fails
+function breaks(token: Uint8Array): void {
+  let hex = "";
+  for (let i = 0; i < token.length; i++) hex += (token[i] < 16 ? "0" : "") + token[i].toString(16);
+  System.putBytes(MockVM.METADATA_SPACE, "held by the pool: " + hex, StringBytes.stringToBytes("broken"));
+  MockVM.commitTransaction();
+}
+
 let good: u64 = 0;
 describe("a payout moves exactly the booked amount", () => {
   it("swap: one unit more, one unit less, or nothing leaving is refused; the exact amount goes through", () => {
@@ -93,6 +101,20 @@ describe("a payout moves exactly the booked amount", () => {
       expect(e.amount_b).toBe(out.amount_b);
       expect(MockVM.getCallContractArguments().length).toBe(1);
       expect(new Pool().get_claimable(new pool.claimable_arguments(k < 2 ? VETH : VUSDT, LP)).value).toBe(out.amount_a);
+    }
+  });
+
+  it("a token whose balance can't even be read: no plain withdrawal, but holding it back never touches it", () => {
+    for (let k = 0; k < 2; k++) {
+      setup();
+      const bad = k == 0 ? VETH : VUSDT;
+      breaks(bad);
+      sign(LP); moves([FULL, FULL]); MockVM.commitTransaction();
+      expect(() => { leave(); }).toThrow(); MockVM.rollbackTransaction();
+      sign(LP); moves([FULL]); MockVM.commitTransaction();
+      const e = exit(bad);
+      expect(e.amount_a > 0 && e.amount_b > 0).toBe(true);
+      expect(new Pool().get_claimable(new pool.claimable_arguments(bad, LP)).value > 0).toBe(true);
     }
   });
 
