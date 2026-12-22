@@ -13,7 +13,7 @@
 // repo's own contracts/baskets/assembly/__tests__/baskets.spec.ts.
 import { Baskets } from "../Baskets";
 import { baskets } from "../proto/baskets";
-import { payCalls, transfers } from "./pay-calls";
+import { payCalls, payOutCalls, transfers } from "./pay-calls";
 import { Arrays, Base58, MockVM, Protobuf, authority, chain, protocol, system_calls } from "@koinos/sdk-as";
 
 const CONTRACT_ID = Base58.decode("1KfQ4ACh1xX2b6nRgW6rKabDakC8S1MohD");
@@ -32,12 +32,6 @@ const TXID: u8[] = [18,32,46,117,80,223,111,202,209,160,97,179,166,83,132,31,41,
 const SIG_CONTRACT: u8[] = [31,150,133,176,195,195,183,176,244,102,168,202,101,15,29,197,126,124,62,71,192,231,112,245,35,34,243,249,16,33,118,131,189,11,85,36,91,227,234,182,131,221,68,165,141,107,64,107,71,83,219,3,225,91,126,21,66,203,177,75,28,221,114,94,111];
 const bytes = (a: u8[]): Uint8Array => { const u = new Uint8Array(a.length); for (let i = 0; i < a.length; i++) u[i] = a[i]; return u; };
 
-function okCalls(n: i32): void {
-  const list: system_calls.exit_arguments[] = [];
-  for (let i = 0; i < n; i++) list.push(new system_calls.exit_arguments(0, new chain.result(new Uint8Array(0))));
-  MockVM.setCallContractResults(list);
-  MockVM.clearCallContractArguments();
-}
 function auth(account: Uint8Array): void {
   const a: MockVM.MockAuthority[] = [];
   a.push(new MockVM.MockAuthority(authority.authorization_type.contract_call, account, true));
@@ -113,7 +107,7 @@ describe("rt-thief Baskets sponsor money", () => {
   it("rt-thief-baskets-a: another sponsor can't withdraw my waiting request", () => {
     fresh();
     expect(() => {
-      const b2 = new Baskets(); auth(OTHER); okCalls(1);
+      const b2 = new Baskets(); auth(OTHER); payOutCalls(2 * PRICE);
       b2.withdraw_sponsor(new baskets.id_arguments(ID_USER));
     }).toThrow("rt-thief-baskets-a: OTHER withdrew USER's request");
   });
@@ -121,7 +115,7 @@ describe("rt-thief Baskets sponsor money", () => {
   it("rt-thief-baskets-b: the owner can't use withdraw_sponsor on a sponsor's request", () => {
     fresh();
     expect(() => {
-      const b2 = new Baskets(); auth(OWNER); okCalls(1);
+      const b2 = new Baskets(); auth(OWNER); payOutCalls(2 * PRICE);
       b2.withdraw_sponsor(new baskets.id_arguments(ID_USER));
     }).toThrow("rt-thief-baskets-b: owner withdrew USER's request");
   });
@@ -129,7 +123,7 @@ describe("rt-thief Baskets sponsor money", () => {
   it("rt-thief-baskets-c: a withdrawal refunds the sponsor only, once", () => {
     const b = fresh();
     auth(USER);
-    okCalls(1);
+    payOutCalls(2 * PRICE);
     b.withdraw_sponsor(new baskets.id_arguments(ID_USER));
     book();
     expect(TO_USER).toBe((2 * PRICE) as i64, "rt-thief-baskets-c: refund != weekly payment");
@@ -137,7 +131,7 @@ describe("rt-thief Baskets sponsor money", () => {
     expect(HELD).toBe(waitingPaid(b), "rt-thief-baskets-c: held != sum of waiting payments");
     MockVM.commitTransaction();
     expect(() => {
-      const b2 = new Baskets(); auth(USER); okCalls(1);
+      const b2 = new Baskets(); auth(USER); payOutCalls(2 * PRICE);
       b2.withdraw_sponsor(new baskets.id_arguments(ID_USER));
     }).toThrow("rt-thief-baskets-c: refunded twice");
   });
@@ -145,11 +139,11 @@ describe("rt-thief Baskets sponsor money", () => {
   it("rt-thief-baskets-d: a withdrawn request can't be approved (its money was already refunded)", () => {
     const b = fresh();
     auth(USER);
-    okCalls(1);
+    payOutCalls(2 * PRICE);
     b.withdraw_sponsor(new baskets.id_arguments(ID_USER));
     MockVM.commitTransaction();
     expect(() => {
-      const b2 = new Baskets(); auth(OWNER); okCalls(1);
+      const b2 = new Baskets(); auth(OWNER); payOutCalls(2 * PRICE);
       b2.approve_sponsor(new baskets.id_arguments(ID_USER));
     }).toThrow("rt-thief-baskets-d: approved after refund (paid fee_to from OTHER's money)");
   });
@@ -157,11 +151,11 @@ describe("rt-thief Baskets sponsor money", () => {
   it("rt-thief-baskets-e: an approved request can't be withdrawn (its money already went to fee_to)", () => {
     const b = fresh();
     auth(OWNER);
-    okCalls(1);
+    payOutCalls(2 * PRICE);
     b.approve_sponsor(new baskets.id_arguments(ID_USER));
     MockVM.commitTransaction();
     expect(() => {
-      const b2 = new Baskets(); auth(USER); okCalls(1);
+      const b2 = new Baskets(); auth(USER); payOutCalls(2 * PRICE);
       b2.withdraw_sponsor(new baskets.id_arguments(ID_USER));
     }).toThrow("rt-thief-baskets-e: refunded after payout");
   });
@@ -169,11 +163,11 @@ describe("rt-thief Baskets sponsor money", () => {
   it("rt-thief-baskets-f: an approved request can't be refused (no refund after payout)", () => {
     const b = fresh();
     auth(OWNER);
-    okCalls(1);
+    payOutCalls(2 * PRICE);
     b.approve_sponsor(new baskets.id_arguments(ID_USER));
     MockVM.commitTransaction();
     expect(() => {
-      const b2 = new Baskets(); auth(OWNER); okCalls(1);
+      const b2 = new Baskets(); auth(OWNER); payOutCalls(2 * PRICE);
       b2.refuse_sponsor(new baskets.id_arguments(ID_USER));
     }).toThrow("rt-thief-baskets-f: refunded after payout");
   });
@@ -181,11 +175,11 @@ describe("rt-thief Baskets sponsor money", () => {
   it("rt-thief-baskets-g: approve twice is refused (no double payout)", () => {
     const b = fresh();
     auth(OWNER);
-    okCalls(1);
+    payOutCalls(2 * PRICE);
     b.approve_sponsor(new baskets.id_arguments(ID_USER));
     MockVM.commitTransaction();
     expect(() => {
-      const b2 = new Baskets(); auth(OWNER); okCalls(1);
+      const b2 = new Baskets(); auth(OWNER); payOutCalls(2 * PRICE);
       b2.approve_sponsor(new baskets.id_arguments(ID_USER));
     }).toThrow("rt-thief-baskets-g: approved twice");
   });
@@ -199,16 +193,16 @@ describe("rt-thief Baskets sponsor money", () => {
     const third = b.request_sponsor(new baskets.request_sponsor_arguments(USER, mix("Third"), 1, PRICE + RFEE)).value;
     book();
     auth(OWNER);
-    okCalls(1);
+    payOutCalls(4 * PRICE);
     b.approve_sponsor(new baskets.id_arguments(ID_OTHER));
     book();
     auth(OWNER);
-    okCalls(1);
+    payOutCalls(PRICE);
     b.refuse_sponsor(new baskets.id_arguments(third));
     book();
     expect(HELD).toBe(waitingPaid(b), "rt-thief-baskets-h: held != waiting payments (mid)");
     auth(USER);
-    okCalls(1);
+    payOutCalls(2 * PRICE);
     b.withdraw_sponsor(new baskets.id_arguments(ID_USER));
     book();
     expect(HELD).toBe(0, "rt-thief-baskets-h: money stranded in the contract");

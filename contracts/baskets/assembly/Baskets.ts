@@ -316,6 +316,16 @@ export class Baskets {
     if (after < before || after - before != v) fail("the pay token did not deliver the full payment");
   }
 
+  // a payment out of this contract (approve, refuse, withdraw): exactly `v` must leave, the same rule as the escrow.
+  // Otherwise nothing happens: the request stays waiting, with its payment still held, and can be tried again.
+  _push(token: Uint8Array, to: Uint8Array, v: u64): void {
+    if (v == 0) return;
+    const before = this._balance(token);
+    this._transfer(token, this.contractId, to, v);
+    const after = this._balance(token);
+    if (before < after || before - after != v) fail("the pay token took more or less than the amount sent");
+  }
+
   // a Basket is well-formed: a name of 1 to 40 bytes, 1 to 10 different 25-byte tokens, each share > 0, total 10000
   _checkBasket(b: baskets.basket | null): baskets.basket {
     if (!b) fail("missing basket");
@@ -647,7 +657,7 @@ export class Baskets {
     r.start = now;
     r.end = now + u64(r.weeks) * WEEK_MS;
     this.requests.put(idKey(r.id), r);
-    this._transfer(s.pay_token!, this.contractId, s.fee_to!, r.paid);
+    this._push(s.pay_token!, s.fee_to!, r.paid);
     this._exit();
     this._event("baskets.sponsor_event", r);
     return new baskets.empty_object();
@@ -685,7 +695,7 @@ export class Baskets {
     r.status = status;
     this.requests.put(idKey(r.id), r);
     this._without(this.waiting, r.id);
-    this._transfer(s.pay_token!, this.contractId, r.sponsor!, r.paid);
+    this._push(s.pay_token!, r.sponsor!, r.paid);
     this._exit();
     this._event("baskets.sponsor_event", r);
   }

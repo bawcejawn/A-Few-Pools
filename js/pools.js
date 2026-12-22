@@ -1002,7 +1002,7 @@
   const BASKETS_SETTINGS = { price_per_week: '1000000000', max_active: 50, request_fee: '100000000' };
   // the fingerprint of contracts/baskets/build/release/baskets.wasm: initialize RUNS inside a transaction the owner wallet
   // signs, so only this exact code may be set up from here (a test checks it against the build)
-  const BASKETS_WASM_SHA256 = '5aeb659bc64232206a018dab3a0215abf2a2d1be1bd857e0e2587a820d26841e';
+  const BASKETS_WASM_SHA256 = '2e0d6e35623cac968435865cf5cb1f80da80eedaef28beb5fddf2416636e281d';
   const basketsOps = (contract, bytecodeB64) => window.AFPPrepared.basketsSetupOps(Contract, window.BASKETS_ABI, contract, bytecodeB64,
     { owner: W.address, pay_token: window.OFFICIAL_TOKENS.koinos.find(t => t.sym === 'vUSDT').id, fee_to: CFG.feeTo, ...BASKETS_SETTINGS });
   async function doSendBaskets(fileObj) {

@@ -8,7 +8,7 @@
 //  - at most max_active approved requests are running at any time; at most 100 waiting
 import { Baskets } from "../Baskets";
 import { baskets } from "../proto/baskets";
-import { payCalls, transfers, strangeCalls } from "./pay-calls";
+import { payCalls, payOutCalls, transfers, strangeCalls } from "./pay-calls";
 import { Arrays, Base58, MockVM, Protobuf, authority, chain, protocol, system_calls } from "@koinos/sdk-as";
 
 memory.grow(512);
@@ -142,7 +142,7 @@ function doApprove(): void {
   aId = randomId();
   const stranger = pick(6) == 0;
   auth(stranger ? S1 : OWNER);
-  okCalls(1); MockVM.clearCallContractArguments();
+  payOutCalls(known(aId) ? paidOf[idx(aId)] : E8); MockVM.clearCallContractArguments();
   const running = B!.get_sponsored(new baskets.page_arguments(0, 1)).total;
   const ok = !stranger && known(aId) && statusOf[idx(aId)] == 0 && running < maxActive;
   if (!ok) { refused(() => { B!.approve_sponsor(new baskets.id_arguments(aId)); }); MockVM.clearCallContractArguments(); return; }
@@ -169,7 +169,7 @@ function doRefuse(withdraw: bool): void {
     signer = stranger ? S2 : OWNER; owner_ok = !stranger;
   }
   auth(signer);
-  okCalls(1); MockVM.clearCallContractArguments();
+  payOutCalls(known(aId) ? paidOf[idx(aId)] : E8); MockVM.clearCallContractArguments();
   const ok = owner_ok && known(aId) && statusOf[idx(aId)] == 0;
   if (!ok) {
     if (withdraw) refused(() => { B!.withdraw_sponsor(new baskets.id_arguments(aId)); });

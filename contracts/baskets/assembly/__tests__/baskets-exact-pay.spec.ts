@@ -1,5 +1,5 @@
 // Red team 2026-12-22: a sponsor's payment is held only if all of it arrived, so the contract can always pay back every
-// waiting request.
+// waiting request. The same the other way: exactly the payment may leave.
 import { Baskets } from "../Baskets";
 import { baskets } from "../proto/baskets";
 import { HELD_BEFORE, balance, ok, refusal, transfers } from "./pay-calls";
@@ -73,5 +73,69 @@ describe("Baskets: a sponsor's payment must arrive in full", () => {
       expect(Arrays.equal(Protobuf.decode<baskets.address>(calls[i].args, baskets.address.decode).value, CONTRACT_ID)).toBe(true);
     }
     expect(transfers().length).toBe(2);
+  });
+});
+
+let ID: u64 = 0;
+const OUT = "the pay token took more or less than the amount sent";
+function sign(a: Uint8Array): void { MockVM.setAuthorities([new MockVM.MockAuthority(authority.authorization_type.contract_call, a, true)]); }
+function step(which: i32): void {
+  const id = new baskets.id_arguments(ID);
+  if (which == 0) B!.approve_sponsor(id); else if (which == 1) B!.refuse_sponsor(id); else B!.withdraw_sponsor(id);
+}
+let WHICH: i32 = 0;
+// one waiting request of 2 x PRICE, then a payout with these token answers
+function held(which: i32, answers: system_calls.exit_arguments[]): void {
+  setup();
+  MockVM.setCallContractResults([balance(HELD_BEFORE), ok(), balance(HELD_BEFORE + 2 * PRICE), ok()]);
+  ID = ask(); MockVM.commitTransaction();
+  sign(which == 2 ? SPONSOR : OWNER);
+  MockVM.clearCallContractArguments();
+  MockVM.setCallContractResults(answers);
+  WHICH = which;
+}
+function noPayout(answers: system_calls.exit_arguments[], why: string): void {
+  for (let i = 0; i < 3; i++) {
+    held(i, answers);
+    expect(() => { step(WHICH); }).toThrow(why);
+    expect(MockVM.getErrorMessage()).toBe(why);
+    MockVM.rollbackTransaction();
+    expect(B!.get_request(new baskets.id_arguments(ID)).status).toBe(0, "still waiting");
+    expect(B!.get_waiting(new baskets.page_arguments(0, 1)).total).toBe(1, "still listed");
+    expect(B!.get_sponsored(new baskets.page_arguments(0, 1)).total).toBe(0, "not shown");
+  }
+}
+
+describe("Baskets: exactly the payment leaves (approve, refuse, withdraw)", () => {
+  it("refused: any other amount leaves, or the balance grew", () => {
+    const b = HELD_BEFORE + 4 * PRICE; // others' payments are held too
+    noPayout([balance(b), ok(), balance(b - 2 * PRICE - 1)], OUT);
+    noPayout([balance(b), ok(), balance(b - 2 * PRICE / 100 * 105)], OUT);
+    noPayout([balance(b), ok(), balance(b - 2 * PRICE + 1)], OUT);
+    noPayout([balance(b), ok(), balance(b)], OUT);
+    noPayout([balance(b), ok(), balance(b + 2 * PRICE)], OUT);
+  });
+  it("refused: the token does not answer its balance", () => {
+    noPayout([refusal(), ok(), balance(0)], "could not read the pay token's balance");
+    noPayout([balance(2 * PRICE), ok(), refusal()], "could not read the pay token's balance");
+  });
+  it("paid when exactly the payment leaves, also the last one held; the same request works after a refused try", () => {
+    for (let i = 0; i < 3; i++) {
+      held(i, [balance(2 * PRICE), ok(), balance(0)]);
+      step(i);
+      const calls = MockVM.getCallContractArguments();
+      expect(calls.length).toBe(3, "balance, transfer, balance");
+      for (let j = 0; j < 3; j += 2) expect(Arrays.equal(Protobuf.decode<baskets.address>(calls[j].args, baskets.address.decode).value, CONTRACT_ID)).toBe(true);
+      const t = Protobuf.decode<baskets.token_transfer_arguments>(calls[1].args, baskets.token_transfer_arguments.decode);
+      expect(Arrays.equal(t.from, CONTRACT_ID)).toBe(true);
+      expect(Arrays.equal(t.to, i == 0 ? FEE_TO : SPONSOR)).toBe(true);
+      expect(t.value).toBe(2 * PRICE);
+    }
+    held(2, [balance(4 * PRICE), ok(), balance(2 * PRICE - 1)]);
+    expect(() => { step(2); }).toThrow(OUT);
+    MockVM.rollbackTransaction();
+    MockVM.setCallContractResults([balance(4 * PRICE), ok(), balance(2 * PRICE)]);
+    step(2);
+    expect(B!.get_request(new baskets.id_arguments(ID)).status).toBe(3);
   });
 });

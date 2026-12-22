@@ -3,7 +3,7 @@
 // withdraw the sponsor's waiting request (Share lock v2's AB-065 rule). Adapted from the audit's placed spec.
 import { Baskets } from "../Baskets";
 import { baskets } from "../proto/baskets";
-import { payCalls } from "./pay-calls";
+import { payCalls, payOutCalls } from "./pay-calls";
 import { Base58, MockVM, Protobuf, System, authority, chain, protocol, system_calls } from "@koinos/sdk-as";
 
 memory.grow(512);
@@ -22,11 +22,6 @@ let B: Baskets | null = null;
 let reqId: u64 = 0;
 
 function sign(a: Uint8Array): void { MockVM.setAuthorities([new MockVM.MockAuthority(authority.authorization_type.contract_call, a, true)]); }
-function okCalls(n: i32): void {
-  const list: system_calls.exit_arguments[] = [];
-  for (let i = 0; i < n; i++) list.push(new system_calls.exit_arguments(0, new chain.result(new Uint8Array(0))));
-  MockVM.setCallContractResults(list);
-}
 function basket(): baskets.basket { const k = new baskets.basket("Evil pick"); k.entries.push(new baskets.entry(KOIN, 10000)); return k; }
 function setup(): void {
   MockVM.reset();
@@ -55,7 +50,7 @@ describe("baskets v3 AB-090 sponsor actions need a direct call", () => {
     sign(SPONSOR); payCalls(10 * E8);
     reqId = B!.request_sponsor(new baskets.request_sponsor_arguments(SPONSOR, basket(), 1, 11 * E8)).value;
     MockVM.commitTransaction();
-    sign(SPONSOR); okCalls(1);
+    sign(SPONSOR); payOutCalls(10 * E8);
     MockVM.setCaller(new chain.caller_data(EVIL, chain.privilege.user_mode));
     expect(() => { B!.withdraw_sponsor(new baskets.id_arguments(reqId)); }).toThrow();
     expect(MockVM.getErrorMessage()).toBe("call this directly from your wallet, not through another contract");
@@ -66,7 +61,7 @@ describe("baskets v3 AB-090 sponsor actions need a direct call", () => {
     sign(SPONSOR); payCalls(10 * E8);
     reqId = B!.request_sponsor(new baskets.request_sponsor_arguments(SPONSOR, basket(), 1, 11 * E8)).value;
     MockVM.commitTransaction();
-    sign(SPONSOR); okCalls(1);
+    sign(SPONSOR); payOutCalls(10 * E8);
     MockVM.setCaller(new chain.caller_data(SPONSOR, chain.privilege.user_mode));
     B!.withdraw_sponsor(new baskets.id_arguments(reqId));
     MockVM.commitTransaction();

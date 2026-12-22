@@ -16,6 +16,10 @@ export function payCalls(pay: u64, hasFee: bool = true): void {
   if (hasFee) list.push(ok());
   MockVM.setCallContractResults(list);
 }
+// the same for a payout (approve, refuse, withdraw): balance, transfer, balance, and exactly `pay` leaves
+export function payOutCalls(pay: u64): void {
+  MockVM.setCallContractResults([balance(HELD_BEFORE + pay), ok(), balance(HELD_BEFORE)]);
+}
 // the transfers among the token calls made so far (balance reads left out)
 export function transfers(): system_calls.call_arguments[] {
   const all = MockVM.getCallContractArguments(), out: system_calls.call_arguments[] = [];
