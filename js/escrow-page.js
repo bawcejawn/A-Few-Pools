@@ -22,6 +22,13 @@ async function termsAgreed(kind) {
 }
 
 const $ = (id) => document.getElementById(id);
+// The one reviewed build of our upgradeable escrow (contracts/escrow, afp-escrow/1; audit AB-262). Its owner can upload
+// new code after a public notice, so other code gets nothing from this page: no list, no deal, no take, no cancel.
+// js/code-pin.js holds the same fingerprint (a test keeps them the same).
+const ESCROW_WASM_SHA256 = '18588e866d5c564730281571954f506c08a45e3545b578d80cbc9a43850f048f';
+// During an upgrade js/code-pin.js lists the old and the new build, and both are fine.
+const codeProblem = (e) => (e?.upgradeable && ![ESCROW_WASM_SHA256, ...(window.AFPCodePin?.PINS.escrowUpgradeable ?? [])].includes(e.codeSha256)
+  ? `This escrow runs code this page has not checked (fingerprint ${String(e.codeSha256 || 'not readable').slice(0, 16)}…). Reload the page; if this stays, wait for A Few Pools to confirm the new code.` : '');
 const state = { wallet: '', busy: false, listings: {}, listingsComplete: true, metas: {}, verified: {}, escrows: {}, createReviewed: null, reviewedArgs: null, armed: null };
 const plain = (text, max = 40) => String(text ?? '').replace(/[^\x20-\x7e]/g, '?').slice(0, max);
 
@@ -162,6 +169,7 @@ async function verifiedEscrow(net, address) {
   if (!state.escrows[key]) {
     const e = await readEscrow({ nodeUrl: net.rpc, provider: provider(net), address, network: net.network });
     if (!e.ok) throw new Error(`${e.reason} Its deals are not shown.`);
+    if (codeProblem(e)) throw new Error(`${codeProblem(e)} Its deals are not shown.`);
     state.escrows[key] = e;
   }
   return state.escrows[key];
@@ -181,8 +189,9 @@ async function checkEscrow() {
     const net = pickNetwork();
     const e = await readEscrow({ nodeUrl: net.rpc, provider: provider(net), address: escrowAddress(), network: net.network });
     if (!e.ok) throw new Error(e.reason);
+    if (codeProblem(e)) throw new Error(codeProblem(e));
     say('setup-status', e.upgradeable
-      ? `This is the A Few Pools escrow (${e.template}). Its owner can upgrade it only after a 24-hour notice, and no deal is made or taken while one is announced.${e.info?.dealCount !== undefined ? ` Deals so far: ${e.info.dealCount}.` : ''}`
+      ? `This is the A Few Pools escrow (${e.template}). Its owner can upgrade it only after a 24-hour notice, and no deal is made or taken while one is announced. Code fingerprint (sha256): ${e.codeSha256}, the build this page was checked with.${e.info?.dealCount !== undefined ? ` Deals so far: ${e.info.dealCount}.` : ''}`
       : `This is a Koinos Tools escrow (${e.template}) nobody can change. Deals so far: ${e.info.dealCount}.`, 'ok');
     return true;
   } catch (e) {
@@ -245,21 +254,32 @@ async function showToken(inputId, noteId) {
 
 // ---------- Kondor ----------
 
-function kondorSigner(address, escrow) {
+// net: with it, the code of an upgradeable escrow is read again after the wallet signed and before anything is sent
+// (AB-262: new code could go in while Kondor is open). A failed read stops the send too.
+async function sameCodeNow(transaction, net, escrow) {
+  const e = await verifiedEscrow(net, escrow);
+  if (!e.upgradeable) return; // a sealed escrow's code can never change
+  if (!window.AFPCodePin) throw new Error('This page could not load its code check (js/code-pin.js). Nothing was sent. Reload the page.');
+  await window.AFPCodePin.check(provider(net), transaction.operations, { escrowUpgradeable: escrow });
+}
+
+function kondorSigner(address, escrow, net) {
   const inner = window.kondor.getSigner(address);
   const abis = escrow ? { [escrow]: JSON.parse(JSON.stringify(ESCROW_ABI)) } : {};
   return {
     getAddress: () => address,
     async signTransaction(transaction) {
+      let signed;
       try {
-        const signed = await inner.signTransaction(JSON.parse(JSON.stringify(transaction)), abis);
-        return JSON.parse(JSON.stringify(signed));
+        signed = JSON.parse(JSON.stringify(await inner.signTransaction(JSON.parse(JSON.stringify(transaction)), abis)));
       } catch (error) {
         const e = fromWallet(error);
         // kc-wallet can be a KOIN Vault or WalletConnect account picked on another page: say so plainly
         if (/not (found|shared)|unknown account|no account/i.test(e.message)) e.message = `Kondor could not sign as ${address}. This page signs with Kondor only: pick a Kondor account with the wallet button at the top right. (${e.message})`;
         throw e;
       }
+      if (net) await sameCodeNow(transaction, net, escrow);
+      return signed;
     },
     async sendTransaction() {
       throw new Error('not used: the page sends the signed transaction itself');
@@ -428,7 +448,7 @@ $('create').addEventListener('click', async () => {
     }
     await termsAgreed('beforeSend');
     const r = await sendEscrowAction({
-      provider: provider(net), nodeUrl: net.rpc, signer: kondorSigner(maker, escrow), escrow, network: net.network,
+      provider: provider(net), nodeUrl: net.rpc, signer: kondorSigner(maker, escrow, net), escrow, network: net.network,
       action: 'create', form, expect: state.reviewedArgs, verified: verifiedList(), allowUnverified: $('unverified-ok').checked,
       ...secondNode(net), shown: shownTokens(metas),
       onStep: (s) => { step = s; say('create-status', STEPS[s] ?? s); },
@@ -567,7 +587,7 @@ function actionButton(label, action, deal, words, ctx, riskCard) {
       // a take on mainnet is checked on a second, independent node too: the deal, and the decimals and symbols this
       // card showed (AB-114)
       const r = await sendEscrowAction({
-        provider: provider(net), nodeUrl: net.rpc, signer: kondorSigner(me, escrow), escrow, network: net.network,
+        provider: provider(net), nodeUrl: net.rpc, signer: kondorSigner(me, escrow, net), escrow, network: net.network,
         // a take on an escrow with a fee names the fees this card showed; the escrow's quote must still be the same
         action, id: deal.id, expect: action === 'take' && ctx.takeFees ? { ...deal, feeGive: ctx.takeFees.feeGive, feeGet: ctx.takeFees.feeGet } : deal,
         verified: verifiedList(), allowUnverified: riskOk,

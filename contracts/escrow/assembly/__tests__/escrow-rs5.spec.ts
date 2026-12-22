@@ -46,7 +46,7 @@ describe("RUN 5 AB-170: initialize needs the three authorize flags and empty sto
   });
 
   it("refused when anything is stored at the address already, in any of its storage spaces (planted deals, counters, roles)", () => {
-    for (let space: u32 = 0; space <= 13; space++) {
+    for (let space: u32 = 0; space <= 15; space++) {
       reset(); E = new Escrow();
       // a single-value space uses the empty key, a map a real key: plant both kinds
       plant(space, space % 2 == 0 ? new Uint8Array(0) : new Uint8Array(8));

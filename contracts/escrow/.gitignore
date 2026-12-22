@@ -3,7 +3,11 @@ output.wasm
 output.wat
 assembly/__tests__/*.wasm
 assembly/__tests__/*.wat
-# no committed build until a main PR adds "escrow" to scripts/check-contract-builds.mjs and pins its fingerprint
-build/
+build/*
+!build/release/
+build/release/*
+!build/release/escrow.wasm
+!build/escrow-abi.json
 *.key
 *-tx.json
+escrow-deploy-tx*.json

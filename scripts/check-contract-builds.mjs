@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-export const CONTRACTS = Object.freeze(['pool', 'baskets', 'votes', 'sharelock', 'offers']);
+export const CONTRACTS = Object.freeze(['pool', 'baskets', 'votes', 'sharelock', 'offers', 'escrow']);
 // where the site pins each build's fingerprint (the same value is what the owner's wallet uploads). A build pinned in
 // more than one place has one entry per place: "<contract>" and "<contract>:<where>" (AB-094: the owner panel's copy)
 export const PINS = Object.freeze({
@@ -26,6 +26,8 @@ export const PINS = Object.freeze({
   sharelock: ['js/pools.js', 'SHARELOCK_WASM_SHA256'],
   offers: ['js/p2p-board.js', 'OFFERS_WASM_SHA256'],
   'offers:owner': ['js/pools.js', 'OFFERS_WASM_SHA256'],
+  escrow: ['js/escrow-page.js', 'ESCROW_WASM_SHA256'],
+  'escrow:owner': ['js/pools.js', 'ESCROW_WASM_SHA256'],
 });
 /** Every [file, name] place that pins `contract`'s build. */
 export const pinsOf = (contract) => Object.keys(PINS).filter((k) => k === contract || k.startsWith(contract + ':')).map((k) => PINS[k]);

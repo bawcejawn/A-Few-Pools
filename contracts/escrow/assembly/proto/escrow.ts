@@ -1143,6 +1143,156 @@ export namespace escrow {
     }
   }
 
+  export class park_args {
+    static encode(message: park_args, writer: Writer): void {
+      const unique_name_deals = message.deals;
+      for (let i = 0; i < unique_name_deals.length; ++i) {
+        writer.uint32(10);
+        writer.fork();
+        deal_id_args.encode(unique_name_deals[i], writer);
+        writer.ldelim();
+      }
+    }
+
+    static decode(reader: Reader, length: i32): park_args {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new park_args();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.deals.push(deal_id_args.decode(reader, reader.uint32()));
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    deals: Array<deal_id_args>;
+
+    constructor(deals: Array<deal_id_args> = []) {
+      this.deals = deals;
+    }
+  }
+
+  @unmanaged
+  export class parked_state {
+    static encode(message: parked_state, writer: Writer): void {
+      if (message.announced_at != 0) {
+        writer.uint32(8);
+        writer.uint64(message.announced_at);
+      }
+
+      if (message.count != 0) {
+        writer.uint32(16);
+        writer.uint64(message.count);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): parked_state {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new parked_state();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.announced_at = reader.uint64();
+            break;
+
+          case 2:
+            message.count = reader.uint64();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    announced_at: u64;
+    count: u64;
+
+    constructor(announced_at: u64 = 0, count: u64 = 0) {
+      this.announced_at = announced_at;
+      this.count = count;
+    }
+  }
+
+  export class parked_event {
+    static encode(message: parked_event, writer: Writer): void {
+      const unique_name_deals = message.deals;
+      for (let i = 0; i < unique_name_deals.length; ++i) {
+        writer.uint32(10);
+        writer.fork();
+        deal_id_args.encode(unique_name_deals[i], writer);
+        writer.ldelim();
+      }
+
+      const unique_name_by = message.by;
+      if (unique_name_by !== null) {
+        writer.uint32(18);
+        writer.bytes(unique_name_by);
+      }
+
+      if (message.announced_at != 0) {
+        writer.uint32(24);
+        writer.uint64(message.announced_at);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): parked_event {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new parked_event();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.deals.push(deal_id_args.decode(reader, reader.uint32()));
+            break;
+
+          case 2:
+            message.by = reader.bytes();
+            break;
+
+          case 3:
+            message.announced_at = reader.uint64();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    deals: Array<deal_id_args>;
+    by: Uint8Array | null;
+    announced_at: u64;
+
+    constructor(
+      deals: Array<deal_id_args> = [],
+      by: Uint8Array | null = null,
+      announced_at: u64 = 0
+    ) {
+      this.deals = deals;
+      this.by = by;
+      this.announced_at = announced_at;
+    }
+  }
+
   export class create_args {
     static encode(message: create_args, writer: Writer): void {
       const unique_name_maker = message.maker;

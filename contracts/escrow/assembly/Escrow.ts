@@ -25,9 +25,16 @@
 //    signs (AB-167). One announcement allows one upload. While an upgrade is announced, no NEW deal can be made (so
 //    nobody deposits into code that is about to change); every maker has the full 24 hours to cancel, anyone may
 //    return an open deal to its maker during an announcement, and the upload itself goes in only once NO deal is
-//    open (AB-172), so nobody's deposit ever sits under code they did not see. An open announcement must be
-//    cancelled before another, and after one ends the next can come only 7 days later (AB-169, AB-175), so new deals
-//    can't be blocked most of the time.
+//    open (AB-172), except deals that were parked (next point). An open announcement must be cancelled before another,
+//    and after one ends the next must wait 7 days or twice as long as it was open, whichever is longer (AB-169,
+//    AB-175): announcements can block new deals for at most a third of the time.
+//  - Parking (AB-260, Carl 2026-12-21): a token that stops paying out makes its deals impossible to close, and one such
+//    deal would block every upgrade for good. So once the 24 hours have passed, the owner or the guardian can park
+//    (park) a deal whose give token is paused here (set_token_paused). The contract can't tell whether a token really
+//    refuses (a refusal reverts the whole transaction), so this is their judgement, public in two events. A parked
+//    deal keeps its tokens, its record and all its rights (cancel, cancel_to, take once resumed); it only stops
+//    holding up THIS announcement's upload. Parking lapses when the announcement ends. NEW CODE MUST KEEP HONOURING
+//    EVERY OPEN DEAL (spaces 0 to 3, 12 and 13 as they are here), parked ones included.
 //  - A pause (guardian or owner, the guardian checked first; only the owner resumes) for the whole escrow or one token. A pause stops create and
 //    take only. cancel and cancel_to always work.
 //  - A fee charged by the contract itself at a take, to the fee wallet in the same call: fee_bps (at most 0.15%, rounded up to whole units) of
@@ -64,7 +71,9 @@ const MAX_CAPS: i32 = 10;
 const NOTICE_MS: u64 = DAY_MS; // fee settings take effect 24 hours after they are announced
 const UPGRADE_DELAY_MS: u64 = DAY_MS;      // always on (Carl 2026-12-15: 24 hours)
 const UPGRADE_WINDOW_MS: u64 = 7 * DAY_MS; // the upload must happen within 7 days after the delay
-const ANNOUNCE_GAP_MS: u64 = 7 * DAY_MS;   // AB-169 + AB-175: after an announcement ends, 7 days before the next (new deals get that time)
+const ANNOUNCE_GAP_MS: u64 = 7 * DAY_MS;   // AB-169 + AB-175: after an announcement ends, at least 7 days before the next (new deals get that time)
+const ANNOUNCE_GAP_TIMES: u64 = 2;         // AB-175: and at least twice as long as the announcement was open
+const MAX_PARK: i32 = 50;                  // AB-260: deals parked in one call
 const MAX_OPEN_PER_MAKER: u32 = 20;        // AB-169: open deals one maker can have at a time (keeps the deal list usable)
 const MIN_GIVE: u64 = 2;                   // a fee rounds UP (AB-169), so the taker always receives at least 1 unit
 // Reading an upload operation (it carries the whole new wasm) needs a bigger system-call return buffer than the
@@ -88,7 +97,9 @@ const SETTINGS_SPACE_ID = 10;
 const PENDING_SETTINGS_SPACE_ID = 11;
 const OPEN_COUNT_SPACE_ID = 12;      // maker -> number of open deals (AB-169)
 const OPEN_TOTAL_SPACE_ID = 13;      // number of open deals, all makers (AB-172: no upload while any is open)
-const LAST_SPACE_ID: u32 = 13;
+const PARKED_SPACE_ID = 14;          // deal id -> the announcement (its announced_at) the deal is parked for (AB-260)
+const PARKED_TOTAL_SPACE_ID = 15;    // the announcement and how many open deals are parked for it (AB-260)
+const LAST_SPACE_ID: u32 = 15;
 
 function fail(msg: string): void {
   System.revert(msg);
@@ -210,6 +221,12 @@ export class Escrow {
   openTotal: Storage.Obj<escrow.uint64> = new Storage.Obj(
     this.contractId, OPEN_TOTAL_SPACE_ID, escrow.uint64.decode, escrow.uint64.encode, () => new escrow.uint64()
   );
+  parked: Storage.Map<Uint8Array, escrow.uint64> = new Storage.Map(
+    this.contractId, PARKED_SPACE_ID, escrow.uint64.decode, escrow.uint64.encode, () => new escrow.uint64()
+  );
+  parkedTotal: Storage.Obj<escrow.parked_state> = new Storage.Obj(
+    this.contractId, PARKED_TOTAL_SPACE_ID, escrow.parked_state.decode, escrow.parked_state.encode, () => new escrow.parked_state()
+  );
 
   // ---------- helpers ----------
 
@@ -308,14 +325,51 @@ export class Escrow {
     const a = u.announced_at;
     if (a != 0) {
       const until = a + UPGRADE_DELAY_MS + UPGRADE_WINDOW_MS;
-      if (this._now() > until) return until + ANNOUNCE_GAP_MS;
+      if (this._now() > until) return until + this._gap(until - a);
     }
     return u.next_announce_at;
   }
 
-  // an announcement ended (cancelled, handed over or used): no new one for 7 days, so new deals get that time
-  _endUpgrade(): void {
-    this.upgrade.put(new escrow.upgrade_state(0, null, false, false, false, this._now() + ANNOUNCE_GAP_MS));
+  // the wait after an announcement that was open for `open` ms (AB-175)
+  _gap(open: u64): u64 {
+    const g = open * ANNOUNCE_GAP_TIMES;
+    return g > ANNOUNCE_GAP_MS ? g : ANNOUNCE_GAP_MS;
+  }
+
+  // An announcement ended (cancelled, handed over or used): no new one for a while, so new deals get that time.
+  // Returns what was announced, with the next possible time, for the event (AB-265: a cancel names what it cancels).
+  _endUpgrade(): escrow.upgrade_event {
+    const st = this.upgrade.get()!;
+    const e = this._upgradeInfo(st);
+    const now = this._now();
+    // one whose window already ran out (a handover long after) ended then, not now
+    const next = this._upgradePending() ? now + this._gap(now - st.announced_at) : this._nextAnnounce(st);
+    this.upgrade.put(new escrow.upgrade_state(0, null, false, false, false, next));
+    e.next_announce_at = next;
+    return e;
+  }
+
+  // when the announcement open now was made, or 0 (none, or its window ran out)
+  _announcedNow(): u64 {
+    return this._upgradePending() ? this.upgrade.get()!.announced_at : 0;
+  }
+
+  // AB-260: how many open deals are parked for the announcement open now (parking for an earlier one has lapsed)
+  _parkedCount(): u64 {
+    const a = this._announcedNow();
+    const p = this.parkedTotal.get()!;
+    return a != 0 && p.announced_at == a ? p.count : 0;
+  }
+
+  _isParked(id: u64): bool {
+    const a = this._announcedNow();
+    return a != 0 && this.parked.get(idKey(id))!.value == a;
+  }
+
+  // the open deals an upload still waits for: all of them except the parked ones
+  _openUnparked(): u64 {
+    const t = this.openTotal.get()!.value, p = this._parkedCount();
+    return t > p ? t - p : 0;
   }
 
   // an upgrade is announced and its window has not run out
@@ -474,7 +528,14 @@ export class Escrow {
     return d;
   }
 
-  _closed(maker: Uint8Array): void {
+  _closed(d: escrow.deal): void {
+    const maker = d.maker!;
+    // AB-260: a parked deal that closes after all is no longer counted as parked (or it would hide another open deal)
+    if (this._isParked(d.id)) {
+      const c = this._parkedCount();
+      this.parkedTotal.put(new escrow.parked_state(this._announcedNow(), c > 0 ? c - 1 : 0));
+      this.parked.remove(idKey(d.id));
+    }
     const n = this.openCount.get(maker)!.value;
     if (n <= 1) this.openCount.remove(maker); else this.openCount.put(maker, new escrow.uint64(n - 1));
     // AB-172: every close path (take, cancel, cancel_to) comes through here once. Any code uploaded to this address
@@ -572,8 +633,7 @@ export class Escrow {
     this.pendingOwner.remove();
     System.event("escrow.owner_event", Protobuf.encode(new escrow.owner_event(n, new Uint8Array(0)), escrow.owner_event.encode), [this.contractId, old, n]);
     if (this.upgrade.get()!.announced_at != 0) {
-      this._endUpgrade();
-      const e = this._upgradeInfo(this.upgrade.get()!);
+      const e = this._endUpgrade();
       e.cancelled = true;
       System.event("escrow.upgrade_event", Protobuf.encode(e, escrow.upgrade_event.encode), [this.contractId, old, n]);
     }
@@ -678,8 +738,8 @@ export class Escrow {
    * uploaded with (all three must be on). The contract key can upload exactly that code with exactly those flags only
    * between 24 hours and 8 days after this, in a transaction the owner pays for AND signs; one upload uses the
    * announcement up. No new deal can be made while an announcement is open, and anyone may send an open deal back to
-   * its own maker (AB-160). An open announcement must be cancelled before another; after one is cancelled or runs
-   * out, the next can come only 24 hours later (AB-169).
+   * its own maker (AB-160). An open announcement must be cancelled before another; after one ends (cancelled, used
+   * or run out), the next can come only 7 days later, or twice as long as it was open if that is more (AB-169, AB-175).
    * @external
    * @event escrow.upgrade_event escrow.upgrade_event
    */
@@ -692,7 +752,7 @@ export class Escrow {
       fail("the new code must be uploaded with all three authorize flags on");
     const u = this.upgrade.get()!;
     if (this._upgradePending()) fail("an upgrade is already announced: cancel it first");
-    if (now < this._nextAnnounce(u)) fail("a new upgrade can be announced only 7 days after the last one ended");
+    if (now < this._nextAnnounce(u)) fail("too soon: a new upgrade can be announced only 7 days after the last one ended (or twice as long as it was open)");
     const st = new escrow.upgrade_state(now, h, true, true, true, 0);
     this.upgrade.put(st);
     this._roleEvent("escrow.upgrade_event", Protobuf.encode(this._upgradeInfo(st), escrow.upgrade_event.encode), null);
@@ -700,17 +760,50 @@ export class Escrow {
   }
 
   /**
-   * Owner only: cancel an announced upgrade. A new announcement starts the full 24 hours again.
+   * Owner only: cancel an announced upgrade (parked deals count again). A new one starts the full 24 hours again.
    * @external
    * @event escrow.upgrade_event escrow.upgrade_event
    */
   cancel_upgrade(): escrow.empty_object {
     this._requireOwner();
     if (!this._upgradePending()) fail("no upgrade is announced");
-    this._endUpgrade();
-    const e = this._upgradeInfo(this.upgrade.get()!);
+    const e = this._endUpgrade();
     e.cancelled = true;
     this._roleEvent("escrow.upgrade_event", Protobuf.encode(e, escrow.upgrade_event.encode), null);
+    return new escrow.empty_object();
+  }
+
+  /**
+   * AB-260: owner or guardian, only inside an announced upgrade's upload window (24 hours to 8 days after it): park
+   * open deals (1 to 50 numbers) whose give token is paused here, because the token no longer pays out and the deals
+   * can't be closed. A parked deal keeps its tokens, its record and its maker's right to cancel; it only stops holding
+   * up this one announcement's upload. Deals closed or parked meanwhile are skipped.
+   * @external
+   * @event escrow.parked_event escrow.parked_event
+   */
+  park(args: escrow.park_args): escrow.empty_object {
+    this._enter();
+    const by = this._requirePauser(true);
+    const a = this._announcedNow();
+    if (a == 0) fail("no upgrade is announced: deals can be parked only for an announced upgrade");
+    if (this._now() < a + UPGRADE_DELAY_MS) fail("the 24-hour notice is not over yet: makers can still cancel, park later");
+    if (args.deals.length == 0 || args.deals.length > MAX_PARK) fail("name 1 to 50 deals");
+    const done = new escrow.parked_event([], by, a);
+    const impacted = roleImpacted(this.contractId, this._ownerOrNull(), by);
+    for (let i = 0; i < args.deals.length; i++) {
+      const d = this._get(args.deals[i].id);
+      if (d.state != OPEN || this._isParked(d.id)) continue;
+      if (!this._isPaused(d.give_token!)) fail("pause the deal's give token first: only a deal whose give token is paused can be parked");
+      this.parked.put(idKey(d.id), new escrow.uint64(a));
+      done.deals.push(new escrow.deal_id_args(d.id));
+      let seen = false;
+      for (let j = 0; j < impacted.length; j++) if (Arrays.equal(impacted[j], d.maker!)) seen = true;
+      if (!seen) impacted.push(d.maker!);
+    }
+    if (done.deals.length == 0) fail("none of these deals is open and not parked yet");
+    this.parkedTotal.put(new escrow.parked_state(a, this._parkedCount() + u64(done.deals.length)));
+    this._exit();
+    System.event("escrow.parked_event", Protobuf.encode(done, escrow.parked_event.encode), impacted);
     return new escrow.empty_object();
   }
 
@@ -808,12 +901,31 @@ export class Escrow {
   }
 
   /**
-   * How many deals are open now, all makers together. AB-172: new code can be uploaded only when this is 0.
+   * How many open deals an upload still has to wait for, all makers together: every open deal except those parked for
+   * the upgrade announced now (get_parked_total). AB-172: new code can be uploaded only when this is 0.
    * @external
    * @readonly
    */
   get_open_total(): escrow.uint64 {
-    return this.openTotal.get()!;
+    return new escrow.uint64(this._openUnparked());
+  }
+
+  /**
+   * How many open deals are parked for the upgrade announced now (AB-260). 0 when none is announced.
+   * @external
+   * @readonly
+   */
+  get_parked_total(): escrow.uint64 {
+    return new escrow.uint64(this._parkedCount());
+  }
+
+  /**
+   * Is this deal parked for the upgrade announced now (AB-260)?
+   * @external
+   * @readonly
+   */
+  get_parked(args: escrow.deal_id_args): escrow.bool_value {
+    return new escrow.bool_value(this._isParked(this._get(args.id).id));
   }
 
   /**
@@ -979,7 +1091,7 @@ export class Escrow {
     d.fee_get = fees.fee_get;
     d.fee_to = fees.fee_give > 0 || fees.fee_get > 0 ? fees.fee_to : new Uint8Array(0);
     this.deals.put(idKey(d.id), d);
-    this._closed(d.maker!);
+    this._closed(d);
     this._index(taker, d.id);
 
     // the taker pays the maker directly (the maker must receive the full amount) and the fee wallet its fee; the
@@ -1019,7 +1131,7 @@ export class Escrow {
     d.closed_at = this._now();
     d.cancelled_to = d.maker;
     this.deals.put(idKey(d.id), d);
-    this._closed(d.maker!);
+    this._closed(d);
     this._push(d.give_token!, d.maker!, d.give_amount, false);
     this._exit();
     this._dealEvent("escrow.cancelled_event", d);
@@ -1044,7 +1156,7 @@ export class Escrow {
     d.closed_at = this._now();
     d.cancelled_to = args.to;
     this.deals.put(idKey(d.id), d);
-    this._closed(d.maker!);
+    this._closed(d);
     this._push(d.give_token!, args.to!, d.give_amount, false);
     this._exit();
     this._dealEvent("escrow.cancelled_event", d);
@@ -1090,13 +1202,12 @@ export class Escrow {
       if (!up!.authorizes_call_contract || !up!.authorizes_transaction_application || !up!.authorizes_upload_contract) return new authority.authorize_result(false);
       if (!st.code_sha256 || !Arrays.equal(sha256(up!.bytecode), st.code_sha256!)) return new authority.authorize_result(false);
       // AB-172: only once every deal is closed (anyone may return an open deal to its maker while an upgrade is
-      // announced), so no maker sits under code they never saw
-      if (this.openTotal.get()!.value > 0) return new authority.authorize_result(false);
+      // announced), so no maker sits under code they never saw. AB-260: a deal parked for this announcement (its token
+      // no longer pays out) does not hold the upload up; the new code must keep honouring it.
+      if (this._openUnparked() > 0) return new authority.authorize_result(false);
       // AB-173: the event says the upgrade was APPLIED and names the code that went in
-      const e = this._upgradeInfo(st);
+      const e = this._endUpgrade();
       e.applied = true;
-      this._endUpgrade();
-      e.next_announce_at = this.upgrade.get()!.next_announce_at;
       this._roleEvent("escrow.upgrade_event", Protobuf.encode(e, escrow.upgrade_event.encode), null);
       return new authority.authorize_result(true);
     }

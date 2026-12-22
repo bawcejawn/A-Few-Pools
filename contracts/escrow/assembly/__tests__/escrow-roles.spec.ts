@@ -367,18 +367,18 @@ describe("upgrade gate", () => {
     expect(uploadOk(E!)).toBe(true);
   });
 
-  it("AB-169 + AB-175: a window that ran out unused also needs 7 days before the next announcement", () => {
+  it("AB-169 + AB-175: a window that ran out unused (8 days open) needs 16 days before the next announcement", () => {
     E = fresh();
     signer(OWNER);
     E!.announce_upgrade(upgradeArgs());
     MockVM.commitTransaction();
-    at(T0 + 15 * DAY - 1);
+    at(T0 + 24 * DAY - 1);
     signer(OWNER);
     expect(() => { E!.announce_upgrade(upgradeArgs()); }).toThrow(); because("7 days after the last one ended");
-    expect(E!.get_upgrade().next_announce_at).toBe(T0 + 15 * DAY);
-    at(T0 + 15 * DAY);
+    expect(E!.get_upgrade().next_announce_at).toBe(T0 + 24 * DAY);
+    at(T0 + 24 * DAY);
     E!.announce_upgrade(upgradeArgs());
-    expect(E!.get_upgrade().announced_at).toBe(T0 + 15 * DAY);
+    expect(E!.get_upgrade().announced_at).toBe(T0 + 24 * DAY);
   });
 
   it("AB-161: announce names the code sha256 and all three flags; only that exact upload passes", () => {

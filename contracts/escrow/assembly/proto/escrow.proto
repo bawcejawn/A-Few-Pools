@@ -101,7 +101,7 @@ message upgrade_state {
   bool authorizes_call_contract = 3;
   bool authorizes_transaction_application = 4;
   bool authorizes_upload_contract = 5;
-  // AB-169: no new announcement before this time (24 hours after the last one was cancelled or ran out)
+  // AB-169, AB-175: no new announcement before this time (7 days after the last one ended, or twice as long as it was open)
   uint64 next_announce_at = 6 [jstype = JS_STRING];
 }
 
@@ -124,6 +124,23 @@ message upgrade_event {
   uint64 next_announce_at = 9 [jstype = JS_STRING];
   // AB-173: true only in the event sent when the announced code was uploaded (cancelled stays false then)
   bool applied = 10;
+}
+
+// AB-260: deals set aside for one announced upgrade, because their give token no longer pays out
+// (deal numbers are wrapped in messages: wallets send a plain repeated uint64 packed, which this compiler can't read)
+message park_args {
+  repeated deal_id_args deals = 1;
+}
+
+message parked_state {
+  uint64 announced_at = 1 [jstype = JS_STRING]; // the announcement these deals are parked for
+  uint64 count = 2 [jstype = JS_STRING];
+}
+
+message parked_event {
+  repeated deal_id_args deals = 1;
+  bytes by = 2 [(koinos.btype) = ADDRESS];
+  uint64 announced_at = 3 [jstype = JS_STRING];
 }
 
 // ---------- deals ----------

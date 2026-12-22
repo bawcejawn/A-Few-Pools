@@ -449,6 +449,12 @@ input[type=range]{width:100%;accent-color:var(--up)}
             <button class="btn wide" id="obSend" type="button">Send prepared offer board setup</button>
             <input type="file" id="obFile" accept=".json,application/json" hidden>
           </div>
+          <div id="esSetup" class="ownCard">
+            <h3 class="sub">Escrow contract (one time)</h3>
+            <p class="status" style="margin:0 0 6px">For the Escrow swap page. contracts/escrow/deploy.js makes a file on your PC (escrow-deploy-tx.json). This button checks it, your owner wallet signs it in Kondor and pays its mana, and the page sends or saves it. This wallet becomes the escrow's owner.</p>
+            <button class="btn wide" id="esSend" type="button">Send prepared escrow setup</button>
+            <input type="file" id="esFile" accept=".json,application/json" hidden>
+          </div>
           <p class="status ownNone">All one-time setups are done.</p>
         </div>
       </section>
@@ -763,20 +769,21 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/terms-gate.js?v=202612191939"></script>
 <script src="js/rpc-failover.js?v=202612021930"></script>
 <script src="js/pool-discovery.js?v=202612100640"></script>
-<script src="js/prepared-upload.js?v=202612100648"></script>
+<script src="js/prepared-upload.js?v=202612220010"></script>
 <script src="js/basketsabi.js?v=202612192130"></script>
 <script src="js/votesabi.js?v=202612192130"></script>
 <script src="js/sharelockabi.js?v=202612192300"></script>
 <script src="js/offersabi.js?v=202612090101"></script>
+<script src="js/escrowabi.js?v=202612220010"></script>
 <script src="js/koinprice.js?v=202612051546"></script>
 <script src="js/mana-msg.js?v=202612042216"></script>
 <script src="js/pools-list.js?v=202612060629"></script>
 <script src="js/pool-volume.js?v=202612080718"></script>
 <script src="js/activity-list.js?v=202612161757"></script>
 <script src="js/signed-check.js?v=202612191700"></script>
-<script src="js/code-pin.js?v=202612191700"></script>
+<script src="js/code-pin.js?v=202612220010"></script>
 <script type="module" src="js/pocket.js?v=202612191939"></script>
-<script src="js/pools.js?v=202612200010"></script>
+<script src="js/pools.js?v=202612220010"></script>
 <script src="js/token-safety.js?v=202612200000"></script>
 <script src="js/swap.js?v=202612191600"></script>
 <script src="js/basket-perf.js?v=202612151518"></script>

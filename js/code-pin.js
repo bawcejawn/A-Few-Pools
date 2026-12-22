@@ -12,7 +12,7 @@
 // Each list holds the live build and, during a migration, the one reviewed build that replaces it. When a new build is
 // uploaded, a pull request adds its fingerprint here (and later drops the old one). A test keeps the new builds the
 // same as the pins on the Owner page (js/pools.js POOL_WASM_SHA256, BASKETS_WASM_SHA256, VOTES_WASM_SHA256,
-// SHARELOCK_WASM_SHA256).
+// SHARELOCK_WASM_SHA256, ESCROW_WASM_SHA256).
 (function (g) {
   'use strict';
   const PINS = Object.freeze({
@@ -30,6 +30,10 @@
     ]),
     shareLock: Object.freeze([
       '6909c35315e0052f9d08ce0e635ee5eaea796013b19548fd0e51ee1b21ff00b1', // Share lock v2 (the retired v1 is never sent to)
+    ]),
+    // the upgradeable escrow (AB-262). js/escrow-page.js names the escrow it is about to send to; not in POOLS_CONFIG
+    escrowUpgradeable: Object.freeze([
+      '18588e866d5c564730281571954f506c08a45e3545b578d80cbc9a43850f048f', // afp-escrow/1 (contracts/escrow/build/release)
     ]),
   });
   const CHANGED = 'The contract code changed since this page was made';

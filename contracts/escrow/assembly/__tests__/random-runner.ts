@@ -13,7 +13,7 @@ import { escrow } from "../proto/escrow";
 import {
   CONTRACT_ID, OWNER, GUARD, MAKER, TAKER, OTHER, FEE_TO, KOIN, VUSDT, VUSDC, VETH, E8, DAY, HOUR, T0,
   at, signer, nobody, fresh, settings, queueCreate, queueTake, queueCancel, takeArgs, flush, bal, setBal, b58,
-  because, answers, upgradeArgs,
+  because, answers, upgradeArgs, OWNER2,
 } from "./helpers";
 
 const STEPS: i32 = 250;
@@ -29,6 +29,7 @@ const PEOPLE: Uint8Array[] = [MAKER, TAKER, OTHER, FEE_TO];
 class MDeal {
   maker: i32 = 0; taker: i32 = -1; give: i32 = 0; get: i32 = 1;
   giveAmt: u64 = 0; getAmt: u64 = 0; deadline: u64 = 0; state: u32 = 1;
+  parkedFor: u64 = 0; // the announcement it is parked for (AB-260)
 }
 let deals: MDeal[] = [];
 let now: u64 = T0;
@@ -66,7 +67,8 @@ function amount(): u64 {
   return u64(below(4000000000)) + 1;
 }
 function upgradeOpen(): bool { return upgradeAt != 0 && now <= upgradeAt + 8 * DAY; }
-function nextAnnounce(): u64 { return upgradeAt != 0 && now > upgradeAt + 8 * DAY ? upgradeAt + 15 * DAY : nextAnnounceAt; }
+function nextAnnounce(): u64 { return upgradeAt != 0 && now > upgradeAt + 8 * DAY ? upgradeAt + 24 * DAY : nextAnnounceAt; } // open for 8 days: 16 days' wait (AB-175)
+function isParked(m: MDeal): bool { return upgradeOpen() && m.parkedFor == upgradeAt; }
 
 function check(): void {
   for (let t = 0; t < 4; t++) {
@@ -76,9 +78,10 @@ function check(): void {
     expect(bal(TOKENS[t], FEE_TO) - startFee[t]).toBe(feesPaid[t] + feeToAsSide[t], "fee wallet got exactly the fees" + where());
   }
   expect(E!.get_info().deal_count).toBe(u64(deals.length), "deal count" + where());
-  let open: u64 = 0;
-  for (let i = 0; i < deals.length; i++) if (deals[i].state == 1) open++;
-  expect(E!.get_open_total().value).toBe(open, "open total (AB-172)" + where());
+  let open: u64 = 0, parked: u64 = 0;
+  for (let i = 0; i < deals.length; i++) if (deals[i].state == 1) { if (isParked(deals[i])) parked++; else open++; }
+  expect(E!.get_open_total().value).toBe(open, "open total without the parked deals (AB-172, AB-260)" + where());
+  expect(E!.get_parked_total().value).toBe(parked, "parked total (AB-260)" + where());
   for (let i = 0; i < deals.length; i++) {
     const d = E!.get_deal(new escrow.deal_id_args(u64(i + 1)));
     expect(d.state).toBe(deals[i].state, "deal state" + where());
@@ -203,11 +206,31 @@ function doAdmin(): void {
   else if (r == 5) {
     signer(OWNER);
     if (!upgradeOpen()) { expect(() => { E!.cancel_upgrade(); }).toThrow("cancel_upgrade must be refused" + where()); MockVM.rollbackTransaction(); return; }
-    E!.cancel_upgrade(); upgradeAt = 0; nextAnnounceAt = now + 7 * DAY; // AB-175: 7 days
+    E!.cancel_upgrade(); const waited = 2 * (now - upgradeAt); upgradeAt = 0; nextAnnounceAt = now + (waited > 7 * DAY ? waited : 7 * DAY); // AB-175
   }
   else { now += u64(below(36)) * HOUR + u64(below(3600000)); at(now); }
   MockVM.commitTransaction();
 }
+
+// AB-260: park two random deals (the owner, the guardian or a stranger)
+function doPark(): void {
+  if (deals.length == 0) return;
+  const i = i32(below(u32(deals.length))), j = i32(below(u32(deals.length)));
+  const who = below(3);
+  signer(who == 0 ? OWNER : who == 1 ? GUARD : OWNER2);
+  let ok = who < 2 && upgradeOpen() && now >= upgradeAt + DAY;
+  const freeI = deals[i].state == 1 && !isParked(deals[i]), freeJ = deals[j].state == 1 && !isParked(deals[j]);
+  if ((freeI && !tokenPaused[deals[i].give]) || (freeJ && !tokenPaused[deals[j].give]) || (!freeI && !freeJ)) ok = false;
+  PA = new escrow.park_args([new escrow.deal_id_args(u64(i + 1)), new escrow.deal_id_args(u64(j + 1))]);
+  if (!ok) { expect(() => { E!.park(PA!); }).toThrow("park must be refused" + where()); MockVM.rollbackTransaction(); return; }
+  E!.park(PA!);
+  MockVM.commitTransaction();
+  if (freeI) deals[i].parkedFor = upgradeAt;
+  if (freeJ) deals[j].parkedFor = upgradeAt;
+  parks++;
+}
+let PA: escrow.park_args | null = null;
+let parks: i32 = 0;
 
 export function runSeed(sd: u32): void {
     {
@@ -223,9 +246,29 @@ export function runSeed(sd: u32): void {
         const r = below(100);
         if (r < 35) doCreate();
         else if (r < 60) doTake();
-        else if (r < 80) doCancel();
+        else if (r < 76) doCancel();
+        else if (r < 82) doPark();
         else doAdmin();
         check();
       }
+      // a tail that always parks: every step above is random, so some seeds may never reach a legal park
+      signer(OWNER);
+      if (paused) { E!.set_paused(new escrow.pause_args(false)); paused = false; MockVM.commitTransaction(); }
+      if (now < nextAnnounce() || upgradeOpen()) { now = (upgradeOpen() ? upgradeAt + 24 * DAY : nextAnnounce()); at(now); }
+      if (tokenPaused[0]) { E!.set_token_paused(new escrow.token_pause_args(TOKENS[0], false)); tokenPaused[0] = false; MockVM.commitTransaction(); }
+      if (openOf[0] >= 20) return;
+      const m = new MDeal(); m.give = 0; m.get = 1; m.giveAmt = 7; m.getAmt = 9; m.deadline = now + 100 * DAY;
+      if (tokenPaused[1]) { E!.set_token_paused(new escrow.token_pause_args(TOKENS[1], false)); tokenPaused[1] = false; MockVM.commitTransaction(); }
+      signer(PEOPLE[0]); setBal(TOKENS[0], PEOPLE[0], bal(TOKENS[0], PEOPLE[0]) + 7);
+      queueCreate(TOKENS[0], PEOPLE[0], 7); flush();
+      const d = E!.create(new escrow.create_args(PEOPLE[0], new Uint8Array(0), TOKENS[0], 7, TOKENS[1], 9, m.deadline, ""));
+      MockVM.commitTransaction(); deals.push(m); openOf[0]++;
+      signer(OWNER); E!.announce_upgrade(upgradeArgs()); upgradeAt = now; nextAnnounceAt = 0;
+      E!.set_token_paused(new escrow.token_pause_args(TOKENS[0], true)); tokenPaused[0] = true; MockVM.commitTransaction();
+      now += DAY; at(now);
+      E!.park(new escrow.park_args([new escrow.deal_id_args(d.id)])); MockVM.commitTransaction(); m.parkedFor = upgradeAt;
+      check();
+      // 60 more random steps with a deal parked
+      for (; step < STEPS + 60; step++) { if (chance(50)) doCancel(); else if (chance(50)) doPark(); else doTake(); check(); }
     }
 }
