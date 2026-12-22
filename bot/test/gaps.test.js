@@ -180,6 +180,36 @@ test('bot: a big gap it lacked the KOIN for, taken by the other loop bot, is log
   } finally { done(); }
 });
 
+test('bot: a lost gap is told and counted at what the closing trade really netted (from its transfers), with the price we had put on it', async () => {
+  const { bot, next, move, logs, records, done } = setup();
+  const SWAPPER = '1N55NkbDiovpuZobzVa7ww6CtaWSjfdM8T';
+  try {
+    next(); await bot.loopFind();
+    move('B', [12000n, 10000n], SOMEONE); next(); await bot.loopFind();
+    move('B', [10000n, 10000n], OTHER);
+    // the other bot's trade netted 2 KOIN for its swapper; the bot's own address (fees) is never counted
+    bot.chain.poolMoves = (orig => async (...a) => { const m = await orig(...a); m.gains = new Map([['0x' + OTHER.slice(0, 4), { [SWAPPER]: { [ADDR.KOIN]: 200000000n }, [ME]: { [ADDR.KOIN]: 500000000n } }]]); return m; })(bot.chain.poolMoves);
+    next(); await bot.loopFind();
+    const line = logs.find(l => l.startsWith('GAP LOST'));
+    assert.ok(line, logs.join(' / '));
+    assert.match(line, /took gaps worth about \+2\.0000 KOIN/);
+    assert.match(line, /it netted that; we had priced the gap at up to \+\d/);
+    const r = records.find(x => x.kind === 'gap-lost');
+    assert.strictEqual(r.value, 2); assert.strictEqual(r.netted, true); assert.ok(r.priced > 2);
+    assert.match(bot.gapLine(), /gaps other bots took 1 \(about \+2\.0000 KOIN\)/);
+  } finally { done(); }
+});
+
+test('GapBook.gainsOf: every gaining address but the bot itself; unknown tx = null; only the newest 500 are kept', () => {
+  const b = new GapBook({ self: ME });
+  b.noteGains(new Map([['0xa', { X1: { T: 5n }, [ME]: { T: 9n } }]]));
+  assert.deepStrictEqual(b.gainsOf('0xa'), [{ token: 'T', raw: 5n }]);
+  assert.strictEqual(b.gainsOf('0xnone'), null);
+  b.noteGains(new Map(Array.from({ length: 600 }, (_, i) => ['0x' + i, { X: { T: 1n } }])));
+  assert.strictEqual(b.txGains.size, 500);
+  assert.strictEqual(b.gainsOf('0xa'), null, 'the oldest is dropped');
+});
+
 test('bot: a gap closed by someone not on the watch list is lost to them; a small lost gap is counted but not logged or emailed', async () => {
   const { bot, next, move, emails, logs, done } = setup();
   bot.cfg.loops.gapLogKoin = 1e9;
