@@ -41,6 +41,48 @@ module.exports = {
       wasi_snapshot_preview1: { fd_write: () => {}, proc_exit: () => {} },
       env: { memory, ...mockVM.getImports() },
     };
+    // The mock answers calls to other contracts from a list the spec queues, one per call. Two reads the pool makes around
+    // them are answered here instead, so a spec queues only transfers:
+    // - balance_of(this pool) counts every transfer to the pool that was answered "ok", in full. A spec that wants a token
+    //   that delivers something else queues that transfer's answer with the delivered amount as 8 bytes (little-endian).
+    // - a Share lock's get_settings() names this pool, unless the spec queued an answer of its own (an error or bytes).
+    // No spec sees these two in the list of calls made. The real answers are tested on the local chain (integration/).
+    // Test harness only.
+    const K = require("@koinos/mock-vm/src/constants");
+    const { chain } = koinos, META = METADATA_SPACE, CALL = chain.system_call_id.call;
+    const listOf = key => { const o = mockVM.db.getObject(META, key); return o ? chain.list_type.decode(o.value).values : null; };
+    const putList = (key, values) => mockVM.db.putObject(META, key, chain.list_type.encode({ values }).finish());
+    const uint = b => { let v = 0n, i = 1, s = 0n; if (!b.length) return 0n; do { v |= BigInt(b[i] & 127) << s; s += 7n; } while (b[i++] & 128); return v; }; // field 1, varint
+    const varint = n => { const o = [8]; do { o.push(Number(n & 127n) | (n > 127n ? 128 : 0)); n >>= 7n; } while (n); return Buffer.from(o); };
+    const held = new Map(); // token -> what arrived at the pool
+    const invoke = myImports.env.invoke_system_call;
+    myImports.env.invoke_system_call = (sid, retPtr, retLen, argPtr, argLen, retBytes) => {
+      if (sid !== CALL) return invoke(sid, retPtr, retLen, argPtr, argLen, retBytes);
+      const c = chain.call_arguments.decode(Buffer.from(new Uint8Array(mockVM.memory.buffer, argPtr, argLen)));
+      const self = Buffer.from((mockVM.db.getObject(META, K.CONTRACT_ID_KEY) || { value: [] }).value), token = Buffer.from(c.contract_id).toString("hex");
+      const queue = listOf(K.CALL_CONTRACT_RESULTS_KEY), next = queue && queue.length ? chain.exit_arguments.decode(queue[0].bytes_value) : null;
+      const own = next && (next.code || (next.res && next.res.object && next.res.object.length));
+      let answer = null;
+      if (c.entry_point === 0x5c721497) {
+        if (!Buffer.from(c.args).equals(Buffer.concat([Buffer.from([10, self.length]), self]))) throw new Error("a spec's contract asked for the balance of another account than itself");
+        answer = held.get(token) ? varint(held.get(token)) : Buffer.alloc(0); // nothing: no bytes, as a real token answers
+      }
+      else if (c.entry_point === 0xf2dddcff && !own) answer = Buffer.concat([Buffer.from([10, self.length]), self]);
+      if (answer) {
+        const calls = listOf(K.CALL_CONTRACT_ARGUMENTS_KEY);
+        putList(K.CALL_CONTRACT_RESULTS_KEY, [{ bytes_value: chain.exit_arguments.encode({ code: 0, res: { object: answer } }).finish() }, ...(queue || [])]);
+        const r = invoke(sid, retPtr, retLen, argPtr, argLen, retBytes);
+        putList(K.CALL_CONTRACT_ARGUMENTS_KEY, calls || []);
+        return r;
+      }
+      const r = invoke(sid, retPtr, retLen, argPtr, argLen, retBytes);
+      const a = Buffer.from(c.args), at = 27 + 2; // transfer(from = field 1, to = field 2, value = field 3): two 25-byte addresses
+      if (c.entry_point === 0x27f576ca && next && !next.code && a.subarray(at, at + 25).equals(self)) {
+        const said = uint(a.subarray(at + 25)), got = own ? Buffer.from(next.res.object).readBigUInt64LE() : said;
+        held.set(token, (held.get(token) || 0n) + got);
+      }
+      return r;
+    };
     const instance = await instantiate(binary, createImports(myImports));
     // mock-vm keeps a view of memory; grow up front so it never goes stale. 2048 pages (was 512): the AB-123 upload
     // reads allocate a big system buffer, and with less room the extra garbage collection frees objects only the mock

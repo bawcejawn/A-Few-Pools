@@ -1,4 +1,5 @@
 @echo off
+setlocal & set "NoDefaultCurrentDirectoryInExePath=1"
 rem Take some tokens out of the bot to your own wallet (the key never leaves this folder).
 rem   withdraw-bot.bat <token> <amount|all> <your wallet address>      e.g.  withdraw-bot.bat UP 100 1AbC...
 rem   add --dry at the end to only show what it would send
