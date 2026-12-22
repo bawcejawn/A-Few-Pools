@@ -7,9 +7,10 @@ require('../../js/code-pin.js');
 const P = globalThis.AFPCodePin;
 const root = path.join(__dirname, '..', '..');
 const read = f => fs.readFileSync(path.join(root, f), 'utf8');
+const ON = { authorizes_call_contract: true, authorizes_transaction_application: true, authorizes_upload_contract: true };
 const cfg = { contract: '1Pool', baskets: '1Bask', votes: '1Vote', shareLock: '1Lock', tokens: [] };
 const call = id => ({ call_contract: { contract_id: id, entry_point: 1, args: '' } });
-const node = codes => ({ calls: [], async invokeGetContractMetadata(id) { this.calls.push(id); if (codes[id] instanceof Error) throw codes[id]; return codes[id] === undefined ? {} : { value: { hash: codes[id] } }; } });
+const node = codes => ({ calls: [], async invokeGetContractMetadata(id) { this.calls.push(id); if (codes[id] instanceof Error) throw codes[id]; return codes[id] === undefined ? {} : { value: { ...ON, hash: codes[id] } }; } });
 const V4 = P.PINS.contract[0], V5 = P.PINS.contract[1];
 
 test('pinned code passes, any other code stops the send', async () => {
@@ -48,8 +49,10 @@ test('wired into every send of the Pools engine, after signing and before the no
   assert.match(p, /await pin\(\); \/\/ KOIN Vault/);
   assert.match(p, /await pin\(\);\s*res = await provider\.sendTransaction\(signed, true\);/);
   assert.match(p, /signCheckSend\(\{ signer, provider, tx, rcAvailable: rc, abis: plainAbis \}\); \/\/ \(runs the code pin/);
-  assert.match(s, /const checked = await check\(built, signed, rc\.toString\(\)\);[\s\S]{0,250}if \(g\.AFPCodePin\) await g\.AFPCodePin\.check\(provider, checked\.operations\);\s*const res = await provider\.sendTransaction/);
+  assert.match(s, /const checked = await check\(built, signed, rc\.toString\(\)\);[\s\S]{0,250}if \(!g\.AFPCodePin \|\| typeof g\.AFPCodePin\.check !== 'function'\) throw new Error\([^\n]*\n\s*await g\.AFPCodePin\.check\(provider, checked\.operations\);\s*const res = await provider\.sendTransaction/);
   assert.ok(html.indexOf('js/code-pin.js?v=') > 0 && html.indexOf('js/code-pin.js?v=') < html.indexOf('js/pools.js?v='));
+  // every page that signs through signed-check.js loads the code pin (AB-218: without it nothing is sent)
+  for (const f of fs.readdirSync(root).filter(x => x.endsWith('.html'))) { const h = read(f); if (h.includes('js/signed-check.js?v=')) assert.ok(h.includes('js/code-pin.js?v='), f); }
 });
 test('signCheckSend runs the code pin after the check and sends nothing when it fails', async () => {
   require('../../js/signed-check.js');
@@ -61,7 +64,7 @@ test('signCheckSend runs the code pin after the check and sends nothing when it 
     const tx = { header: { chain_id: 'c', nonce: 'n', payer: '1P', rc_limit: '10' }, operations: [call('1Pool')] };
     const signer = { signTransaction: async t => ({ ...t, id: 'x', header: { ...t.header, operation_merkle_root: 'm' }, signatures: ['sig'] }) };
     let sent = 0;
-    const provider = code => ({ sendTransaction: async () => { sent++; return { receipt: {} }; }, invokeGetContractMetadata: async () => ({ value: { hash: code } }) });
+    const provider = code => ({ sendTransaction: async () => { sent++; return { receipt: {} }; }, invokeGetContractMetadata: async () => ({ value: { ...ON, hash: code } }) });
     await assert.rejects(S.signCheckSend({ signer, provider: provider('ee'.repeat(32)), tx, rcAvailable: '10' }), /contract code changed/i);
     assert.strictEqual(sent, 0, 'nothing sent');
     await S.signCheckSend({ signer, provider: provider(V4), tx, rcAvailable: '10' });
