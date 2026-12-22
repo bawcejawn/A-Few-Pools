@@ -2034,9 +2034,9 @@ class Bot {
             : `The upgrade announcement of ${n} contract \`${contract}\` (made ${when(s.announcedAt)}) is now cancelled.` });
       }
       // keyed by old -> new and the time: a change back to code seen before (A -> B -> A -> B) emails every time (AB-047)
-      if (st.hash && s.hash && st.hash !== s.hash) alerts.push({ key: `hash:${s.hash}>${st.hash}@${Date.now()}`, title: `ALERT: ${n} contract CODE CHANGED`,
+      if (st.hash && s.hash && st.hash !== s.hash) alerts.push({ key: `hash:${s.hash}>${st.hash}@${Date.now()}.${s.changes = (s.changes || 0) + 1}`, title: `ALERT: ${n} contract CODE CHANGED`,
         body: `The code of ${n} contract \`${contract}\` changed.\n\nOld hash: \`${s.hash}\`\nNew hash: \`${st.hash}\`\nPermissions: ${st.flags}\n\n**If you did not upload this, stop using the ${n} and check it now.**` });
-      else if (st.flags && s.flags && st.flags !== s.flags) alerts.push({ key: `flags:${s.flags}>${st.flags}@${Date.now()}`, title: `ALERT: ${n} contract permissions changed`,
+      else if (st.flags && s.flags && st.flags !== s.flags) alerts.push({ key: `flags:${s.flags}>${st.flags}@${Date.now()}.${s.changes = (s.changes || 0) + 1}`, title: `ALERT: ${n} contract permissions changed`,
         body: `The permission flags of ${n} contract \`${contract}\` changed.\n\nBefore: ${s.flags}\nNow: ${st.flags}` });
     }
     // events in the contract's history since the last check
@@ -2057,7 +2057,7 @@ class Bot {
       // a handover is itself an alert, and the OLD owner's history is read up to now in the same check, so an
       // announce + upload paid by the old owner (or the handover event, which names the old owner) is never skipped
       if (s.owner && owner !== s.owner) {
-        ownerAlerts.push({ key: `owner:${s.owner}>${owner}@${Date.now()}`, title: `ALERT: ${n} contract OWNER CHANGED`,
+        ownerAlerts.push({ key: `owner:${s.owner}>${owner}@${Date.now()}.${s.changes = (s.changes || 0) + 1}`, title: `ALERT: ${n} contract OWNER CHANGED`,
           body: `The owner of ${n} contract \`${contract}\` changed.\n\nBefore: \`${s.owner}\`\nNow: \`${owner}\`\n\n**If you did not do this, stop using the ${n} and check it now.**` });
         if (s.ownerSeq != null && s.owner !== contract) hOld = await this.chain.upgradeEvents(s.owner, s.ownerSeq, undefined, { contract });
       }
