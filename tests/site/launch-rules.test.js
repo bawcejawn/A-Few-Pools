@@ -57,7 +57,7 @@ test('blocked copycats lose even with the right code; official and owner-verifie
   const off = L.checkToken({ id: KOIN, official: true });
   assert.deepStrictEqual([off.ok, off.kind, off.botOk], [true, 'official', true]);
   const CODE = 'ad3776a10baeca82b244292daef4217fc09071e1faa920838f1d979c9ea223dc';
-  const list = [{ sym: 'RLE', id: ID, dec: 8, code: CODE, checked: '2026-12-06' }];
+  const list = [{ sym: 'RLE', id: ID, dec: 8, taxBps: 0, code: CODE, checked: '2026-12-06' }];
   const v = L.checkToken({ id: ID, hash: '0x1220' + CODE }, L.SETTINGS, list);
   assert.deepStrictEqual([v.ok, v.kind, v.botOk], [true, 'owner', true]);
   assert.match(v.notes[0], /Verified by A Few Pools \(2026-12-06\)/);
@@ -73,6 +73,7 @@ test('the owner-verified list starts empty, and every entry is well formed', () 
   for (const t of L.OWNER_VERIFIED) {
     assert.match(t.id, /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/);
     assert.ok(t.sym && Number.isInteger(t.dec) && /^\d{4}-\d{2}-\d{2}$/.test(t.checked), JSON.stringify(t));
+    assert.strictEqual(t.taxBps, 0, 'each entry states that it has no tax');
     assert.match(t.code, /^[0-9a-f]{64}$/, 'each entry pins the code Carl checked');
   }
 });

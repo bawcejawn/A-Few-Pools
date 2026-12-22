@@ -38,12 +38,13 @@ test('a token of the official list with a known tax is refused as the new token'
 });
 
 test('official and verified tokens are held to the same rule by what they report themselves', () => {
-  const code = L.TEMPLATE.code[0], list = [{ id: ID, sym: 'X', code }], taxedList = [{ id: ID, sym: 'X', code, taxBps: 100 }];
+  const code = L.TEMPLATE.code[0], list = [{ id: ID, sym: 'X', code, taxBps: 0 }], taxedList = [{ id: ID, sym: 'X', code, taxBps: 100 }];
   for (const settings of [{ sell_tax_bps: 1 }, { buy_tax_bps: 1 }]) {
     assert.strictEqual(L.checkToken({ id: ID, official: true, settings }).ok, false);
     assert.strictEqual(L.checkToken({ id: ID, hash: code, settings }, L.SETTINGS, list).ok, false);
   }
   assert.strictEqual(L.checkToken({ id: ID, hash: code }, L.SETTINGS, taxedList).ok, false);
+  assert.strictEqual(L.checkToken({ id: ID, hash: code }, L.SETTINGS, [{ id: ID, sym: 'X', code }]).ok, false, 'an entry that says nothing about tax');
   assert.strictEqual(L.checkToken({ id: ID, hash: code }, L.SETTINGS, list).ok, true);
 });
 

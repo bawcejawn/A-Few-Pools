@@ -10,7 +10,7 @@
   // actions pass for app contracts the owner signed for, so it is left out on purpose.
   const TEMPLATE = Object.freeze({ name: 'koinos-tools-launch-token/1', code: Object.freeze(['f1e6c0ef417fec6c44ff50baf82dc7e466b1d73f4bf4760cb63570302bd33fc4']) });
   // Tokens Carl checked himself (Carl, 2026-12-06: "I can verify some tokens myself"). Each entry:
-  // { sym, id, dec, taxBps (0: a token with a buy or sell tax is refused), code: '<64 hex: the code fingerprint Carl checked>', checked: 'YYYY-MM-DD', note }. They pass the
+  // { sym, id, dec, taxBps: 0 (required: Carl checked that it has no buy or sell tax), code: '<64 hex: the code fingerprint Carl checked>', checked: 'YYYY-MM-DD', note }. They pass the
   // launch check, show "Verified by A Few Pools" and may be used in bot loops, but only while the token still runs
   // exactly that code (a token whose code changes after Carl checked it loses the label and leaves the loops). Add one in a pull request Carl merges. The owner can create any pair from the Owner page
   // anyway; this list is only about what the public pages and the bot trust.
@@ -62,7 +62,7 @@
     if (!isAddr(i.id)) return { ok: false, kind: null, problems: ['That is not a Koinos token address.'], notes, botOk: false };
     if (i.blocked) return { ok: false, kind: null, problems: [String(i.blocked)], notes, botOk: false };
     // the no-tax rule holds for every kind of token: the list's own tax note, and what the token itself reports
-    const taxed = [i.taxBps, (i.settings || {}).buy_tax_bps, (i.settings || {}).sell_tax_bps, (verified(i.id, list) || {}).taxBps].some(x => !(Number(x || 0) <= s.maxTaxBps));
+    const taxed = [i.taxBps, (i.settings || {}).buy_tax_bps, (i.settings || {}).sell_tax_bps, verified(i.id, list) ? verified(i.id, list).taxBps ?? NaN : 0].some(x => !(Number(x ?? 0) <= s.maxTaxBps));
     if (taxed && (i.official || verified(i.id, list))) return { ok: false, kind: null, problems: ['It takes a tax on trades. A new pair needs a token with no buy tax and no sell tax.'], notes, botOk: false, taxed: true };
     if (i.official) return { ok: true, kind: 'official', problems, notes: ['On the official A Few Pools token list.'], botOk: true };
     const v = verified(i.id, list);

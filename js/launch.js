@@ -203,7 +203,7 @@
     if (st.step === 'request') {
       lines.push(res.ok
         ? 'There is no pool for this pair yet. A Few Pools opens it (empty, ' + (L().SETTINGS.launchFeeBps / 100) + '% trading fee) after a look at your request. Fill in the request below and send us the link; once the pool exists, come back here and add the first liquidity right away.'
-        : 'This token does not pass the automatic check, so it can only be opened if A Few Pools checks it by hand and adds it to the verified list. You can still send a request below.');
+        : 'This token does not pass the automatic check, so it can only be opened if A Few Pools checks it by hand and adds it to the verified list. A token with a buy tax or a sell tax is not accepted. You can still send a request below.');
       paintRequest();
       $('lnRequest').hidden = !st.form;
       $('lnCreate').hidden = !st.create;
