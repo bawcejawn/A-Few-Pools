@@ -847,11 +847,15 @@
   // the transaction id rebuilt offline from the header fields and the operations themselves (all fields given: no node call)
   const rebuildTx = async t => { const h = t.header; return JSON.parse(JSON.stringify(await Transaction.prepareTransaction({ header: { chain_id: h.chain_id, rc_limit: h.rc_limit, nonce: h.nonce, payer: h.payer, ...(h.payee ? { payee: h.payee } : {}) }, operations: JSON.parse(JSON.stringify(t.operations)) }))); };
   const rebuildId = async t => (await rebuildTx(t)).id;
+  // the pool code an upgrade may replace
+  const POOL_UPGRADE_FROM = 'a8cf1a548de1750484714fa2d55fe87eaf651f336c5766f2a7dbde0800638c7f'; // v4, live on 17JXKT
   // the pool code build "Send prepared upgrade" accepts: v5 (AB-064 amount bound, AB-067 upgrade events name pool + owner, AB-065 direct calls + Share lock, AB-050 hold_token on owner fees, AB-094 block-time busy flag, AB-095 direct calls for every user action, AB-113 handover clears Share lock + limits) (contracts/pool/build/release/pool.wasm; a test checks it)
   const POOL_WASM_SHA256 = '2ae999c5333fc3262d08d8bb7d0b2d3bd60db9732859f6ac8c8697018a9ab86b';
   // Baskets (audit round 3): the same flow for an upgrade of the Baskets contract (contracts/baskets/deploy.js upgrade)
   const bkC = () => new Contract({ id: CFG.baskets, abi: window.BASKETS_ABI, provider });
   const POOL_TARGET = () => ({ contract: CONTRACT, kinds: ['upgrade', 'reupload'], wasm: POOL_WASM_SHA256, name: 'pool', abi: JSON.stringify(window.POOL_ABI),
+    // AB-218: as contracts/pool/deploy.js: an upgrade replaces only pool v4, a re-upload only this same build
+    from: async what => { const want = what === 'reupload' ? POOL_WASM_SHA256 : POOL_UPGRADE_FROM; let live = ''; try { live = await liveCodeSha(CONTRACT); } catch (e) {} return live === want ? null : live ? `The live pool code (${live.slice(0, 16)}...) is not ${what === 'reupload' ? 'this build' : 'pool v4, the only code this upgrade was rehearsed from'}. Send Claude a screenshot.` : 'Could not read the live pool code fingerprint from the node. Try again in a minute.'; },
     window: async () => { const up = (await pool.functions.get_upgrade()).result || {}, now = Date.now(); return !!Number(up.announced_at || 0) && !up.cancelled && now >= Number(up.allowed_from) && now <= Number(up.allowed_until); },
     owner: async () => OWNER, announce: 'Announce upgrade' });
   // AB-091: a Baskets upgrade replaces only the live Baskets v2 code (the code the upgrade was rehearsed from), as in deploy.js
@@ -859,7 +863,10 @@
   // the koilib system read (get_contract_metadata) answers '0x1220<sha256>' on mainnet nodes (contract_meta_store has the ABI only)
   const liveCodeSha = async id => {
     const r = await provider.invokeGetContractMetadata(id);
-    return String((r && r.value && r.value.hash) || '').replace(/^0x/i, '').toLowerCase().replace(/^1220/, '');
+    const v = (r && r.value) || {}, h = String(v.hash || '').replace(/^0x/i, '').toLowerCase().replace(/^1220(?=[0-9a-f]{64}$)/, '');
+    // a record without a readable fingerprint is an unread answer, never "no code here"
+    if (Object.keys(v).length && !/^[0-9a-f]{64}$/.test(h)) throw new Error('The node gave no readable code fingerprint.');
+    return h;
   };
   const BASKETS_TARGET = () => ({ contract: CFG.baskets, kinds: ['baskets-upgrade'], wasm: BASKETS_WASM_SHA256, name: 'Baskets', abi: JSON.stringify(window.BASKETS_ABI),
     from: async () => { let live = ''; try { live = await liveCodeSha(CFG.baskets); } catch (e) {} return live === BASKETS_UPGRADE_FROM ? null : live ? `The live Baskets code (${live.slice(0, 16)}...) is not Baskets v2, the only code this upgrade was rehearsed from. Send Claude a screenshot.` : 'Could not read the live Baskets code fingerprint from the node. Try again in a minute.'; },
@@ -880,6 +887,14 @@
     // (cancelled: only the pool's answer has it; Baskets and Votes clear announced_at instead)
     return !!a && !up.cancelled && now >= Number(up.allowed_from || a) && now <= Number(up.allowed_until || 0);
   }
+  // AB-218: the live code is checked right before an owner upload too, before Kondor opens and again before sending
+  const pinOps = ops => { if (!window.AFPCodePin) throw new Error('The code check did not load. Refresh the page. Nothing was sent.'); return window.AFPCodePin.check(provider, ops); };
+  // AB-105 + AB-218: a set-up goes only onto a brand-new address; also read again after the wallet popup
+  async function mustBeEmpty(id, name) {
+    let live;
+    try { live = await liveCodeSha(id); } catch (e) { throw new Error('Could not read that contract address from the node. Nothing was sent. Try again in a minute.'); }
+    if (live) throw new Error(`There is already code at ${id}. A ${name} set-up only goes onto a brand-new address. Nothing was sent. Send Claude a screenshot.`);
+  }
   async function doSendPrepared(fileObj, tgt = POOL_TARGET()) {
     if (!tgt.contract) throw new Error('This page does not know that contract.');
     if (!W.address || W.address !== OWNER || (await tgt.owner()) !== W.address) throw new Error('Connect the owner wallet first.');
@@ -891,7 +906,8 @@
     if (!r.ok) throw new Error('Not sent. ' + r.errors.join(' '));
     // the contract only accepts the upload inside the announced window: check before the owner signs (else mana is wasted)
     if (!(await tgt.window())) throw new Error(`Not sent. The upload window is not open: press "${tgt.announce}" first (then get a fresh file from deploy.js).`);
-    if (tgt.from) { const bad = await tgt.from(); if (bad) throw new Error('Not sent. ' + bad); }
+    if (tgt.from) { const bad = await tgt.from(r.file.what); if (bad) throw new Error('Not sent. ' + bad); }
+    await pinOps(r.tx.operations);
     if (!(await review({ title: r.file.what === 'reupload' ? 'Send the prepared re-upload' : r.file.what === 'baskets-upgrade' ? 'Send the prepared Baskets upgrade' : r.file.what === 'votes-upgrade' ? 'Send the prepared Roadmap votes upgrade' : 'Send the prepared code upgrade', intro: 'This replaces the ' + tgt.name + ' contract\'s code with the code in the file. Compare the fingerprint with the one Claude gave you in chat: every character must match.', rows: r.rows, warn: 'Only send a file Claude gave you, right after "' + tgt.announce + '". If anything looks different, press Cancel.' }))) return;
     if (!(window.TermsGate && await window.TermsGate.beforeSend())) throw new Error('You need to agree to the Terms of Use before sending a transaction.');
     W.busy = true; renderAll();
@@ -915,6 +931,8 @@
         toast(`Signed and saved as ${name} in your Downloads (NOT sent yet). Now run the deploy.js send command Claude gave you.`, 'ok', 30000);
         return;
       }
+      await pinOps(c.tx.operations);
+      if (tgt.from) { const bad = await tgt.from(r.file.what); if (bad) throw new Error('Not sent. ' + bad); }
       const { receipt } = await provider.sendTransaction(c.tx, true);
       logAct({ t: Date.now(), label: 'Send prepared ' + r.file.what, id, status: 'sent' });
       if (receipt && receipt.reverted) { logAct({ id, status: 'reverted' }); throw new Error('The chain refused the upload (reverted). The contract did not change. Send Claude this message.'); }
@@ -946,6 +964,7 @@
     const [nonce, chainId] = await Promise.all([provider.getNextNonce(W.address), provider.getChainId()]);
     const r = await window.AFPPrepared.checkPreparedBaskets(await fileObj.text(), { owner: W.address, feeTo: CFG.feeTo, payToken: window.OFFICIAL_TOKENS.koinos.find(t => t.sym === 'vUSDT').id, settings: BASKETS_SETTINGS, wasmSha256: BASKETS_WASM_SHA256, nonce, chainId, rebuildId, expectedOps: basketsOps });
     if (!r.ok) throw new Error('Not sent. ' + r.errors.join(' '));
+    await mustBeEmpty(r.file.contract, 'Baskets'); // AB-218, as doSendFrozen (AB-105)
     if (!(await review({ title: 'Set up the Baskets contract', intro: 'This uploads the Baskets contract and sets it up in one transaction. Compare the fingerprint with the one Claude gave you in chat: every character must match.', rows: r.rows, warn: 'Only send a file Claude gave you. If anything looks different, press Cancel.' }))) return;
     if (!(window.TermsGate && await window.TermsGate.beforeSend())) throw new Error('You need to agree to the Terms of Use before sending a transaction.');
     W.busy = true; renderAll();
@@ -968,6 +987,7 @@
         toast(`Signed and saved as ${name} in your Downloads (NOT sent yet). Now run the deploy.js send command Claude gave you.`, 'ok', 30000);
         return;
       }
+      await mustBeEmpty(r.file.contract, 'Baskets'); // still empty after the wallet popup
       const { receipt } = await provider.sendTransaction(c.tx, true);
       logAct({ t: Date.now(), label: 'Send Baskets setup', id, status: 'sent' });
       if (receipt && receipt.reverted) { logAct({ id, status: 'reverted' }); throw new Error('The chain refused it (reverted). Nothing was set up. Send Claude this message.'); }
@@ -1060,6 +1080,7 @@
         toast(`Signed and saved as ${name} in your Downloads (NOT sent yet). Now run the deploy.js send command Claude gave you.`, 'ok', 30000);
         return;
       }
+      await mustBeEmpty(r.file.contract, K.name); // still empty after the wallet popup
       const { receipt } = await provider.sendTransaction(c.tx, true);
       logAct({ t: Date.now(), label: `Send ${K.name} setup`, id, status: 'sent' });
       if (receipt && receipt.reverted) { logAct({ id, status: 'reverted' }); throw new Error('The chain refused it (reverted). Nothing was set up. Send Claude this message.'); }
