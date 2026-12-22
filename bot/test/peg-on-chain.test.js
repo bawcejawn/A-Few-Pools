@@ -21,8 +21,8 @@ function mk(res, fail = false) {
     async reserves(id) { reads.push(id); if (fail) throw new Error('node down'); return { ...res[id] }; },
     async token0(id) { return { PT: VUSDT, PTsmall: VUSDT, PC: '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK' }[id]; },
     async token1(id) { return { PT: '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', PTsmall: '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', PC: VUSDC }[id]; },
-    // AB-103: what each pair really holds of each token (here: plenty)
-    async balance(token, owner) { return 10n ** 30n; },
+    // AB-103/134: what each pair really holds of each token (exactly its reserves)
+    async balance(token, owner) { const zero = await chain.token0(owner); return res[owner][(token === 'koin' ? '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK' : token) === zero ? 'a' : 'b']; },
   };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'peg-'));
   const bot = new Bot({ mode: 'paper', rpc: [], producerAddress: '1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd', reserveKoin: 100, lowBalanceKoin: 150, pollMs: 3000, remotePause: false,
@@ -79,9 +79,11 @@ test('a pool whose token0 on chain is neither the coin nor KOIN is not used for 
 
 test('AB-103: both sides are checked: a KOIN-first pair that does not really hold the coin (a look-alike) gives no price', async () => {
   const { bot } = mk(at(20));
-  bot.chain.balance = async (token, owner) => (owner === 'PC' && token === VUSDC ? 0n : 10n ** 30n);
+  const real = bot.chain.balance;
+  assert.ok((await bot.pegOnChain(VUSDT, VUSDC)) !== null, 'with its real balances it is a price');
+  bot.chain.balance = async (token, owner) => (owner === 'PC' && token === VUSDC ? 0n : real(token, owner));
   assert.strictEqual(await bot.pegOnChain(VUSDT, VUSDC), null);
-  bot.chain.balance = async (token, owner) => (owner === 'PT' && token === 'koin' ? 1n : 10n ** 30n);
+  bot.chain.balance = async (token, owner) => (owner === 'PT' && token === 'koin' ? 1n : real(token, owner));
   assert.strictEqual(await bot.pegOnChain(VUSDT, VUSDC), null, 'the KOIN side too');
   bot.chain.balance = async () => { throw new Error('node down'); };
   assert.strictEqual(await bot.pegOnChain(VUSDT, VUSDC), null, 'unreadable: no price');
