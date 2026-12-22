@@ -3189,6 +3189,11 @@ export namespace pool {
         writer.uint32(24);
         writer.uint64(message.ref_b);
       }
+
+      if (message.ref_shares != 0) {
+        writer.uint32(32);
+        writer.uint64(message.ref_shares);
+      }
     }
 
     static decode(reader: Reader, length: i32): limit_state {
@@ -3210,6 +3215,10 @@ export namespace pool {
             message.ref_b = reader.uint64();
             break;
 
+          case 4:
+            message.ref_shares = reader.uint64();
+            break;
+
           default:
             reader.skipType(tag & 7);
             break;
@@ -3222,11 +3231,18 @@ export namespace pool {
     start_s: u64;
     ref_a: u64;
     ref_b: u64;
+    ref_shares: u64;
 
-    constructor(start_s: u64 = 0, ref_a: u64 = 0, ref_b: u64 = 0) {
+    constructor(
+      start_s: u64 = 0,
+      ref_a: u64 = 0,
+      ref_b: u64 = 0,
+      ref_shares: u64 = 0
+    ) {
       this.start_s = start_s;
       this.ref_a = ref_a;
       this.ref_b = ref_b;
+      this.ref_shares = ref_shares;
     }
   }
 

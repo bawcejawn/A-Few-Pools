@@ -99,7 +99,7 @@ const CLAIMABLE_SPACE_ID = 9; // v3: per token + account amounts a withdrawal co
 const PENDING_OWNER_SPACE_ID = 10; // v3: the proposed next owner (two-step handover)
 const SHARE_LOCK_SPACE_ID = 11; // v5: the Share lock contract the owner named (AB-065); a new space, the others unchanged
 const LIMITS_SPACE_ID = 12;      // v5 switches: outflow and price-move limits (all 0 = off)
-const LIMIT_STATE_SPACE_ID = 13; // v5 switches: per pool, the reserves at the start of the limit window
+const LIMIT_STATE_SPACE_ID = 13; // v5 switches: per pool, the reserves and total shares at the start of the limit window
 const TOKEN_PAUSE_SPACE_ID = 14; // v5 switches: tokens paused one by one
 const GUARDIAN_SPACE_ID = 15;    // v5 switches: the pause-only guardian (empty = none)
 const PENDING_SHARE_LOCK_SPACE_ID = 16; // v5 (AB-115): a Share lock named while the delay is on, waiting 24 hours
@@ -334,7 +334,7 @@ export class Pool {
     LIMIT_STATE_SPACE_ID,
     pool.limit_state.decode,
     pool.limit_state.encode,
-    () => new pool.limit_state(0, 0, 0)
+    () => new pool.limit_state(0, 0, 0, 0)
   );
 
   tokenPaused: Storage.Map<Uint8Array, pool.bool_value> = new Storage.Map(
@@ -430,17 +430,18 @@ export class Pool {
     let st = this.limitState.get(key)!;
     // a new window starts from where the pool stands before this swap
     // (a window that began before the owner last saved the limits is stale too: review finding 3)
-    const fresh = st.ref_a == 0 || st.ref_b == 0 || now < st.start_s || now - st.start_s >= w || st.start_s < l.set_at_s;
-    if (fresh) st = new pool.limit_state(now, p.reserve_a, p.reserve_b);
+    const fresh = st.ref_a == 0 || st.ref_b == 0 || st.ref_shares == 0 || now < st.start_s || now - st.start_s >= w || st.start_s < l.set_at_s;
+    if (fresh) st = new pool.limit_state(now, p.reserve_a, p.reserve_b, p.total_shares);
     if (l.outflow_bps > 0) {
       const keep = (BPS - (l.outflow_bps as u64));
-      // newX * BPS < refX * keep  <=>  more than outflow_bps of refX has left since the window start
-      if (u128.lt(u128.mul(u128.fromU64(newA), u128.fromU64(BPS)), u128.mul(u128.fromU64(st.ref_a), u128.fromU64(keep))) ||
-          u128.lt(u128.mul(u128.fromU64(newB), u128.fromU64(BPS)), u128.mul(u128.fromU64(st.ref_b), u128.fromU64(keep))))
+      // newX * BPS < startX * keep  <=>  more than outflow_bps of startX has left since the window start
+      if (u128.lt(u128.mul(u128.fromU64(newA), u128.fromU64(BPS)), u128.mul(this._start(st.ref_a, p, st), u128.fromU64(keep))) ||
+          u128.lt(u128.mul(u128.fromU64(newB), u128.fromU64(BPS)), u128.mul(this._start(st.ref_b, p, st), u128.fromU64(keep))))
         fail("limit: this swap would take more out of the pool than the owner's outflow limit allows right now");
     }
     if (l.price_bps > 0) {
-      // price as B per A: newB/newA against refB/refA, compared by cross products. u128 math wraps silently, so both
+      // price as B per A: newB/newA against refB/refA, compared by cross products (shares coming or going scale both
+      // sides of the start alike, so they cancel out here). u128 math wraps silently, so both
       // products are shifted right together until each is below 2^113 (then * up to 19000 < 2^15 fits); the
       // comparison keeps 113 bits of precision (review finding 1)
       let now128 = u128.mul(u128.fromU64(newB), u128.fromU64(st.ref_a));
@@ -454,20 +455,15 @@ export class Pool {
     if (fresh) this.limitState.put(key, st);
   }
 
-  // v5 switches: liquidity added or removed rescales the window start by the change in total shares, so a provider
-  // leaving never counts as outflow and a deposit never opens extra room. Only while a limit is on.
-  _rescaleLimits(key: Uint8Array, oldShares: u64, newShares: u64): void {
-    if (!this._limitsOn(this.limits.get()!)) return;
-    const st = this.limitState.get(key)!;
-    if (st.ref_a == 0 || st.ref_b == 0 || oldShares == 0) return;
-    // never fails: a start that would not fit (or rounds to 0) is dropped, and the next swap opens a fresh window
-    const big = u128.fromU64(u64.MAX_VALUE);
-    const ra = udiv(u128.mul(u128.fromU64(st.ref_a), u128.fromU64(newShares)), u128.fromU64(oldShares));
-    const rb = udiv(u128.mul(u128.fromU64(st.ref_b), u128.fromU64(newShares)), u128.fromU64(oldShares));
-    if (ra > big || rb > big || ra.isZero() || rb.isZero()) { this.limitState.remove(key); return; }
-    st.ref_a = ra.toU64();
-    st.ref_b = rb.toU64();
-    this.limitState.put(key, st);
+  // v5 switches: one side of the window start, for the pool's size now. Liquidity added or removed scales it by the
+  // change in total shares, so a provider leaving never counts as outflow and a deposit never opens extra room. Worked
+  // out new for every check from the stored start, which nothing rewrites until the next window: a saved rounded value
+  // would drift with every tiny withdrawal. Rounded up, never in the swap's favour. Kept as u128: it can pass 64 bits.
+  // Both products with it fit: shares coming or going never lower a side's units per share, and every swap leaves at
+  // least a tenth of the start (MAX_LIMIT_BPS), so the start stays below about 10 x 2^64.
+  _start(ref: u64, p: pool.pool_object, st: pool.limit_state): u128 {
+    const n = u128.mul(u128.fromU64(ref), u128.fromU64(p.total_shares));
+    return udiv(u128.add(n, u128.fromU64(st.ref_shares - 1)), u128.fromU64(st.ref_shares));
   }
 
   // v5 switches: the guardian, if one is named and has signed this transaction (called directly)
@@ -1166,7 +1162,7 @@ export class Pool {
   }
 
   /**
-   * v5: where a pool stood at the start of its current limit window (all 0 while no limit has been checked)
+   * v5: where a pool stood at the start of its current limit window, with its total shares then (all 0 while no limit has been checked)
    * @external
    * @readonly
    */
@@ -1332,12 +1328,10 @@ export class Pool {
     this._pull(p.token_a!, from, amountA);
     this._pull(p.token_b!, from, amountB);
 
-    const sharesBefore = p.total_shares;
     p.reserve_a = addChecked(p.reserve_a, amountA);
     p.reserve_b = addChecked(p.reserve_b, amountB);
     p.total_shares = addChecked(p.total_shares, minted);
     this.pools.put(key, p);
-    this._rescaleLimits(key, sharesBefore, p.total_shares);
     const holder = args.shares_to && args.shares_to!.length > 0 ? args.shares_to! : args.from!;
     const skey = concat(key, holder);
     const s = this.shares.get(skey)!;
@@ -1403,12 +1397,10 @@ export class Pool {
 
     s.value -= args.shares;
     this.shares.put(skey, s);
-    const sharesBefore = p.total_shares;
     p.total_shares -= args.shares;
     p.reserve_a -= outA;
     p.reserve_b -= outB;
     this.pools.put(key, p);
-    this._rescaleLimits(key, sharesBefore, p.total_shares);
 
     const holdA = hold != null && Arrays.equal(hold!, p.token_a!);
     const holdB = hold != null && Arrays.equal(hold!, p.token_b!);
