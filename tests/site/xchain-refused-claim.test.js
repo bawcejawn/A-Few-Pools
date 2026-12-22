@@ -48,14 +48,14 @@ const viaKt = (answer) => async (marking) => {
 };
 const fails = (m) => async () => { throw new Error(m); };
 
-async function press({ tried = false, claim, lock = {}, nodeDown = false, risk = '', now = 1000 } = {}) {
+async function press({ tried = false, claim, lock = {}, nodeDown = false, risk = '', now = 1000, makerLockClaimed = false } = {}) {
   const offer = { hashlock: 'ab', makerReceive: '1Me', want: { contract: HTLC } };
   const s = { offer, want: { kind: 'koinos' }, takerLock: { id: 1, state: 1, deadline: 9_000_000 }, claimTried: tried, secret: 'x' };
   const box = { checked: tried }, down = () => { throw new Error('Failed to fetch'); };
   const env = {
     s, offer, state: { claimsSent: new Set() }, step() {}, $: () => box, riskAccepted() { if (risk) throw new Error(risk); },
     readLock: async () => (nodeDown ? down() : { ...s.takerLock, ...lock }), nowOn: async () => (nodeDown ? down() : now),
-    planActions: () => ({ actions: [{ id: 'claim-want' }], warnings: [] }), withFeeChecks: (p) => p, secretMayBePublic: (x) => x.claimTried, backupOffer: () => null,
+    planActions: () => ({ actions: [{ id: 'claim-want' }], warnings: [] }), withFeeChecks: (p) => p, secretMayBePublic: (x) => x.claimTried || makerLockClaimed, backupOffer: () => null,
     claim: (c, k, i, x, r, marking) => claim(marking), timeLeft: () => '2 h',
   };
   const run = new Function(...Object.keys(env), `${cut('function walletError(e)', '// ---------- chains')}\nreturn ({ ${cut("    'claim-want': async () => {", "    'claim-give': async")} })['claim-want'];`)(...Object.values(env));
@@ -90,7 +90,35 @@ test('a claim that landed after all says Done; a closed lock never says "press C
   }
 });
 
-test('the taker\'s "lock already sent" note: kept when nobody answered, dropped when the block refused the lock', () => {
-  assert.match(cut('async function lockOn(', 'readEvmLock(chain.rpc, contract, lockIdFromReceipt'), /if \(e\?\.unconfirmed\) onLockSent\(\); throw e;/);
-  assert.match(cut('    take: async () => {', "    'claim-want': async"), /if \(e\?\.revertedInBlock\) forgetLockSent\(offer\.hashlock\); throw e;/);
+test('the taker\'s "lock already sent" note: kept when nobody answered, dropped when the block refused the lock', async () => {
+  // the page's own lock step and note, run with a send that fails each way
+  const step = cut('      let lock;\n      try {\n        lock = await lockOn(', '      const reply = linkFor(offer, lock.id);');
+  const lockOn = cut('async function lockOn(', "  assertCanLock(chain, { contract });") + '}\n';
+  for (const [flag, at, kept] of [['revertedInBlock', ['sign', 'send', 'wait'], false], ['unconfirmed', ['sign', 'send'], true], ['none', ['sign'], false]]) {
+    const store = new Map();
+    const env = {
+      localStorage: { setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) }, termsAgreed: async () => {}, kProvider: () => ({}), koinosLockFees: () => null,
+      window: { kondor: { getSigner: () => ({}) } }, step() {}, sender: 'a', deadline: 1, s: { want: { kind: 'koinos', rpc: '' } },
+      offer: { hashlock: 'ab', makerReceive: '1Me', want: { contract: HTLC, token: 't', amount: '1' } },
+      sendKoinosAction: async ({ onStep }) => { at.forEach(onStep); throw Object.assign(new Error('x'), { [flag]: true }); },
+    };
+    const note = cut('const SENT_PREFIX = ', 'async function lockSentNote(').replace(/\/\*\*[\s\S]*$|\/\/[^\n]*\n(?=\s*$)/, '');
+    const run = new Function(...Object.keys(env), `${note}\n${lockOn}\nreturn (async () => { ${step} })();`);
+    await assert.rejects(run(...Object.values(env)), /x/);
+    assert.strictEqual(store.size === 1, kept, flag);
+  }
+});
+
+test('the maker\'s own lock landed but could not be read back: "it was sent", never "nothing was sent, try again"', async () => {
+  const { describeError } = await imp('kt/tools/escrow/src/escrow.js');
+  const make = cut("  let at = 'sign';", '// The swap backup: shown as text');
+  assert.match(make, /deadline \}, \(x\) => \{ at = x; show\(x\); \}\);/); assert.match(make, /describeError\(e, at\)/);
+  const e = Object.assign(new Error('The node did not answer in time.'), { name: 'NodeError', kind: 'timeout' });
+  assert.match(describeError(e, 'confirm'), /^It was sent/);
+});
+
+test('the maker\'s own lock was already claimed: the secret is public, so a failed press says to hurry too', async () => {
+  const r = await press({ makerLockClaimed: true, nodeDown: true });
+  assert.match(r.error, /Your own lock was already claimed, so your secret may be public now: press Claim again right away/);
+  assert.match(app, /what === 'claim-want' && state\.swap && secretMayBePublic\(state\.swap\) \? ' Do it right away/);
 });
