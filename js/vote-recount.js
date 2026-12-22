@@ -15,7 +15,7 @@
     for (let i = 0; i < list.length; i += AT_ONCE) out.push(...await Promise.all(list.slice(i, i + AT_ONCE).map(f)));
     return out;
   }
-  // everyone who ever voted on the item. A node gives fewer entries a page than asked, so only an empty page is the end.
+  // everyone who ever voted on the item. A node may give fewer entries a page than asked, so only an empty page is the end.
   async function voters({ call, decode, id, item }) {
     const out = new Set();
     let seq = 0;

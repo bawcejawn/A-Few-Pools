@@ -8,7 +8,7 @@ const src = f => fs.readFileSync(path.join(__dirname, '../..', f), 'utf8');
 const R = require('../../js/vote-recount.js');
 const KOIN = '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', ID = 'VOTES', ITEM = 'new-thing';
 
-// a small Votes contract + chain history: at most 50 history entries a page, whatever is asked (as api.koinos.io)
+// a small Votes contract + chain history: at most 50 history entries a page, whatever is asked
 function chain({ mode = 1 } = {}) {
   const h = [], vote = {}, bal = {}, reads = [], asked = [], s = { used: {}, asked, hide: new Set(), h, vote, bal, reads, skipTally: 0 };
   const put = (name, args, source = ID) => h.push({ seq_num: String(h.length), trx: { receipt: { events: [{ source, name, data: args }] } } });
