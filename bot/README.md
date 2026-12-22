@@ -30,7 +30,7 @@ Look for a line with **jsonrpc** and a port like `0.0.0.0:8080->8080` (or `127.0
 2. Download this repo (green **Code** button → **Download ZIP**) and unzip it somewhere permanent, e.g. `C:\koin-chart`.
 3. In `C:\koin-chart\bot`, open Command Prompt and run:
    ```
-   npm install
+   npm ci --workspaces=false
    copy config.example.json config.json
    ```
 
@@ -110,7 +110,7 @@ From now on the bot starts when you log in to Windows (after a restart too). `re
 
 ### 9. Deploy the pool contract (in `C:\koin-chart\contracts\pool`)
 ```
-npm install
+npm ci --workspaces=false
 node deploy.js keygen
 ```
 Send ~100 KOIN to the contract address it prints (for mana). Wait a few minutes, then:

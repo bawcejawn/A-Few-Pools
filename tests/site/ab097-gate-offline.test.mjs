@@ -16,6 +16,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 
 const STUB_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'afp-npmstub-'));
 const LOG = path.join(STUB_DIR, 'calls.jsonl');
@@ -37,8 +38,17 @@ const calls = () => { const t = fs.existsSync(LOG) ? fs.readFileSync(LOG, 'utf8'
 const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'afp-fakepr-')); fs.mkdirSync(path.join(d, 'contracts'));
   for (const f of gate.guardTests(MAIN)) { fs.mkdirSync(path.dirname(path.join(d, f)), { recursive: true }); fs.copyFileSync(path.join(MAIN, f), path.join(d, f)); }
   return d; };
+// The npm stub writes its log outside the pull request's folder, which the gate's closed box (AB-118) rightly forbids:
+// here the stub runs beside the test, with the environment the gate would give it. The box has its own test.
+const noBox = (tree, cmd, args, cwd, { env = {}, each } = {}) => {
+  // the bot's test files run one by one: one stub call stands in for them, with the summary each file must end with
+  if (each && path.basename(cwd) === 'bot') { const r = noBox(tree, 'npm', ['test'], cwd, { env }); return each.map(() => ({ ...r, out: `${r.out}\n# pass 1\n# fail 0\n` })); }
+  if (each) return each.map((f) => noBox(tree, cmd, [...args, f], cwd, { env }));
+  const r = spawnSync(process.execPath, cmd === 'npm' ? [process.env.npm_execpath, ...args] : args, { cwd, encoding: 'utf8', env: { ...gate.cleanEnv(), ...env } });
+  return { ok: r.status === 0, out: `${r.stdout}${r.stderr}`, taken: {} };
+};
 const step = (pr, prefix) => {
-  const s = gate.steps(pr, MAIN).find(([n]) => n.startsWith(prefix));
+  const s = gate.steps(pr, MAIN, { box: noBox }).find(([n]) => n.startsWith(prefix));
   assert.ok(s, `pr-check has a step "${prefix}"`);
   return s[1]();
 };

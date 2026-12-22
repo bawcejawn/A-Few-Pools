@@ -53,9 +53,9 @@ try {
   }
 }
 
-// 4. Bot unit tests (need `npm install` inside bot/ once)
+// 4. Bot unit tests (need `npm ci --workspaces=false` inside bot/ once)
 if (quick) add('Bot tests (bot/)', 'SKIP', '--quick');
-else if (!existsSync(join(root, 'bot', 'node_modules'))) add('Bot tests (bot/)', 'SKIP', 'run "npm install" inside the bot folder once, then re-run');
+else if (!existsSync(join(root, 'bot', 'node_modules'))) add('Bot tests (bot/)', 'SKIP', 'run "npm ci --workspaces=false" inside the bot folder once, then re-run');
 else {
   const r = run('npm', ['test', '--silent'], join(root, 'bot'));
   const tail = (r.stdout || '').split(/\r?\n/).filter(l => /^ℹ (pass|fail)/.test(l)).join(' ');
@@ -106,7 +106,7 @@ else {
   const changed = new Set();
   for (const a of [['diff', '--name-only', 'HEAD'], ['diff', '--name-only', 'origin/main...HEAD']])
     git(...a).stdout.split(/\r?\n/).filter(Boolean).forEach(f => changed.add(f));
-  const red = [...changed].filter(f => /^(bot\/|contracts\/|integration\/|kt\/|docs\/lessons\/|js\/(pools-config|abi|loopcore|swap|eth-swap|eth-abi|buy|wallet|pools|baskets|dust|launch|rebalance|roadmap-votes|route|escrow-page|escrow-evm|p2p-fee|p2p-board|xchain-page|signed-check|prepared-upload|code-pin)\.js|scripts\/(check|kt-sync|lesson-sig|pr-check|check-contract-builds|pool-stats|token-holders|market-history|pool-summary|xchain-gap)\.mjs|js\/(pool-discovery|holders-live)\.js|workers\/|\.gitlab-ci\.yml|\.github\/|tests\/site\/(no-host-ci|ci-contract-builds|ab061-guardrails|agent-rules|lesson-sig)\.test\.js|vendor\/|\.github\/workflows\/|\.claude\/|CLAUDE\.md|LESSONS\.md|terms\.html|\.gitattributes)/.test(f));
+  const red = [...changed].filter(f => /^(bot\/|contracts\/|integration\/|kt\/|docs\/lessons\/|js\/(pools-config|abi|loopcore|swap|eth-swap|eth-abi|buy|wallet|pools|baskets|dust|launch|rebalance|roadmap-votes|route|escrow-page|escrow-evm|p2p-fee|p2p-board|xchain-page|signed-check|prepared-upload|code-pin)\.js|scripts\/(check|kt-sync|lesson-sig|pr-check|gate-sandbox|check-contract-builds|pool-stats|token-holders|market-history|pool-summary|xchain-gap)\.mjs|js\/(pool-discovery|holders-live)\.js|workers\/|\.gitlab-ci\.yml|\.github\/|tests\/site\/(no-host-ci|ci-contract-builds|ab061-guardrails|agent-rules|lesson-sig)\.test\.js|vendor\/|\.github\/workflows\/|\.claude\/|CLAUDE\.md|LESSONS\.md|terms\.html|\.gitattributes)/.test(f));
   add('High-risk files changed (needs Carl\'s review before any push)', red.length ? 'NOTE' : 'PASS', red.slice(0, 6).join(', '));
 }
 
