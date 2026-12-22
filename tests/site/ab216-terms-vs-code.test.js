@@ -62,3 +62,8 @@ test('AB-220: the Terms state the launch lock rule (80% of the first deposit, 12
   assert.match(terms, /must lock 80% of the pool shares from it for at least 12 months in a separate lock contract/);
   assert.doesNotMatch(terms, /no-lock amount/);
 });
+
+test('AB-113: the Terms say that the pool fee is rounded up, as the contract does', () => {
+  assert.match(terms, /rounds the fee up to the token's smallest unit, so on an extremely small swap it can be a larger part of the amount/);
+  assert.match(read('contracts/pool/assembly/Pool.ts'), /fee rounded up so the pool never loses to rounding/);
+});
