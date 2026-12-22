@@ -1,0 +1,167 @@
+// AB-207/121/122 (audit 2026-12-20): a pause or resume of the whole pool contract and every Baskets or Votes settings
+// change is a full alert of its own; they can't be hidden in, or held back by, a flood of small notes. AB-265: escrow
+// upgrade events name the code; deals set aside for an upgrade are an alert with their numbers.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { utils } = require('koilib');
+const { Bot } = require('../src/bot');
+const { makeChain } = require('../src/chain');
+const { Notifier } = require('../src/notify');
+const { decodeEscrowEvent } = require('../src/escrow-events');
+
+const POOL = '17JXKTCKbhAemkUnU7414frEXBj2X6DebR', OWNER = '1AWBxRsYQi6ymfNTe7bBx9dhAanhJvkF5a', A2 = '1FkSxrCK6D3ELi2taw8QLgxPMBUnnoxfgy', TOK = '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh';
+function mk(kind = 'pool') {
+  const st = { events: [], ownerEvents: [], mails: [], seq: 0, quota: Infinity, paused: undefined };
+  const chain = {
+    async upgradeState() { return { announcedAt: '0', allowedFrom: '0', allowedUntil: '0', hash: 'h', flags: 'f' }; },
+    async getOwner(c, k) { return k === 'escrow' ? null : OWNER; },
+    async poolPaused() { if (st.paused === undefined) throw new Error('down'); return st.paused; },
+    async upgradeEvents(addr, seq) { const l = addr === OWNER ? st.ownerEvents : st.events; return { events: seq == null ? [] : l.slice(seq), next: l.length }; },
+  };
+  const notifier = { async send(kind_, key, title, body) { if (st.mails.length >= st.quota) return false; st.mails.push({ kind: kind_, key, title, body }); return true; }, dailyDue() { return null; } };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ab207-'));
+  const bot = new Bot({ mode: 'paper', rpc: [], producerAddress: '1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd', reserveKoin: 100, lowBalanceKoin: 150, pollMs: 3000, remotePause: false,
+    vhp: { enabled: false }, loops: { enabled: false, allowTokens: [] }, paper: { startKoin: 1000 }, ownPools: { contract: POOL, pairs: [] } }, { chain, dataDir: dir, notifier, stopFile: path.join(dir, 'STOP') });
+  bot.log = () => {};
+  const NAMES = { pool: 'pool', baskets: 'Baskets', votes: 'Roadmap votes', escrow: 'escrow' };
+  const t = { kind, name: NAMES[kind], Name: NAMES[kind], contract: kind === 'pool' ? POOL : '1C' + kind };
+  const check = async (...ev) => { st.events.push(...ev); st.mails.length = 0; await bot.upgradeWatch(t); return st.mails; };
+  return { bot, st, t, check };
+}
+const pause = (tx, paused) => ({ name: 'pool.paused_event', tx, args: { paused } });
+const tpause = (tx, token, value = true) => ({ name: 'pool.token_paused_event', tx, args: { token, value, by: OWNER } });
+
+test('AB-207: a pool resume behind 45 token pauses in one transaction is its own alert, sent first', async () => {
+  const { check } = mk();
+  await check();
+  assert.deepStrictEqual((await check(pause('0x1', true))).map(m => m.title), ['ALERT: pool contract PAUSED']);
+  const m = await check(...Array.from({ length: 45 }, (_, i) => tpause('0x2', '1Made' + i)), pause('0x2', false));
+  assert.deepStrictEqual(m.map(x => x.title), ['ALERT: pool contract resumed', 'pool: 45 pause or settings notes']);
+  assert.match(m[0].key, /^upgrade/); assert.strictEqual(m[0].kind, 'alert');
+  assert.strictEqual(m[1].kind, 'notes');
+});
+
+test('AB-207: pause and resume in ONE transaction both count; the email says the state now, once, with the number of switches', async () => {
+  const { check, st } = mk();
+  await check();
+  let m = await check(pause('0x1', true), pause('0x1', false), pause('0x1', true), pause('0x1', false));
+  assert.deepStrictEqual(m.map(x => x.title), ['ALERT: pool contract resumed']);
+  assert.match(m[0].body, /switched 4 times/);
+  st.paused = true; // the contract itself says paused now: that is what the email says
+  m = await check(pause('0x2', true), pause('0x2', false));
+  assert.deepStrictEqual(m.map(x => x.title), ['ALERT: pool contract PAUSED']);
+  // the same event in the contract's and the owner's history is one
+  st.paused = undefined;
+  st.ownerEvents.push(pause('0x3', false)); m = await check(pause('0x3', false));
+  assert.deepStrictEqual(m.map(x => x.title), ['ALERT: pool contract resumed']);
+  assert.doesNotMatch(m[0].body, /switched/);
+  // an event that can't be read is never taken for "nothing new"
+  m = await check({ name: 'pool.paused_event', tx: '0x4', args: { decodeFailed: true } });
+  assert.deepStrictEqual(m.map(x => x.title), ['ALERT: pool contract paused or resumed']);
+});
+
+test('AB-207: a burst of other owner switches can\'t use up the allowance before the resume is told; an unsent one is kept', async () => {
+  const { bot, st, t, check } = mk();
+  await check(); await check(pause('0x1', true));
+  st.mails.length = 0; st.quota = 1;
+  st.events.push(...Array.from({ length: 40 }, (_, i) => ({ name: 'pool.guardian_event', tx: '0xg' + i, args: { value: A2 } })), pause('0xr', false));
+  await assert.rejects(bot.upgradeWatch(t), /not sent yet/);
+  assert.deepStrictEqual(st.mails.map(m => m.title), ['ALERT: pool contract resumed']);
+  st.quota = Infinity;
+  await bot.upgradeWatch(t);
+  assert.strictEqual(st.mails.filter(m => /guardian/.test(m.title)).length, 40);
+});
+
+const basket = o => ({ owner: OWNER, fee_to: OWNER, pay_token: TOK, price_per_week: '1000000000', request_fee: '100000000', max_active: 50, ...o });
+test('AB-207/122: a Baskets settings change without a new owner is emailed with where payments go and the prices', async () => {
+  const { check } = mk('baskets');
+  await check();
+  let m = await check({ name: 'baskets.settings_event', tx: '0x1', args: basket({ fee_to: A2 }) }, { name: 'baskets.settings_event', tx: '0x2', args: basket({ fee_to: A2, price_per_week: '5' }) });
+  assert.deepStrictEqual(m.map(x => x.title), ['ALERT: Baskets settings changed']);
+  for (const want of [A2, TOK, '0x1', '0x2', '(5 units)', 'Request fee: 1 (100000000 units)']) assert.ok(m[0].body.includes(want), want + '\n' + m[0].body);
+  // a handover event that also moves the payments: both are told
+  m = await check({ name: 'baskets.settings_event', tx: '0x3', args: basket({ fee_to: TOK, price_per_week: '5', pending_owner: A2 }) });
+  assert.deepStrictEqual(m.map(x => x.title).sort(), ['ALERT: Baskets contract owner handover', 'ALERT: Baskets settings changed']);
+  // a handover event that changes nothing else: the handover alone
+  m = await check({ name: 'baskets.settings_event', tx: '0x4', args: basket({ fee_to: TOK, price_per_week: '5', pending_owner: OWNER.replace('1A', '1B') }) });
+  assert.deepStrictEqual(m.map(x => x.title), ['ALERT: Baskets contract owner handover']);
+  m = await check({ name: 'baskets.settings_event', tx: '0x5', args: { decodeFailed: true } });
+  assert.deepStrictEqual(m.map(x => x.title), ['ALERT: Baskets settings changed']);
+  assert.match(m[0].body, /could not be read/);
+});
+
+test('AB-207: Votes settings and voting rule changes are emailed', async () => {
+  const { check } = mk('votes');
+  await check();
+  const m = await check({ name: 'votes.settings_event', tx: '0x1', args: { owner: OWNER } }, { name: 'votes.rule_event', tx: '0x2', args: { item: 'roadmap-7', mode: 1, token: TOK } }, { name: 'votes.rule_event', tx: '0x3', args: { item: 'roadmap-8' } });
+  assert.deepStrictEqual(m.map(x => x.title), ['ALERT: Roadmap votes settings changed', 'ALERT: Roadmap votes voting rules changed']);
+  assert.ok(m[1].body.includes('"roadmap-7": a vote counts the wallet\'s balance of token `' + TOK) && m[1].body.includes('"roadmap-8": one wallet, one vote'));
+});
+
+test('AB-207: the notes summary leaves the bot signed, as kind "notes"', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ab207n-')), crypto = require('crypto');
+  const { privateKey, publicKey } = crypto.generateKeyPairSync('ed25519');
+  const keyFile = path.join(dir, 'test-only-signing.pem'); fs.writeFileSync(keyFile, privateKey.export({ format: 'pem', type: 'pkcs8' }));
+  const n = new Notifier({ alerts: { url: 'https://w.example/send', secret: 'x'.repeat(40) } }, () => {}, dir, { keyFile });
+  let got; n.fetch = async (u, o) => { got = o; return { ok: true }; };
+  assert.ok(await n.send('notes', 'watch-notes:pool:x', 'Pool: 2 notes', 'b'));
+  assert.strictEqual(JSON.parse(got.body).kind, 'notes');
+  assert.ok(crypto.verify(null, Buffer.from('afp-bot:send:' + got.body), publicKey, Buffer.from(got.headers['x-afp-sig'], 'base64')));
+});
+
+// ---- AB-265: escrow events ----
+const v = (f, n) => { const out = []; for (let x of [BigInt(f << 3), BigInt(n)]) { while (x >= 128n) { out.push(Number(x & 127n) | 128); x >>= 7n; } out.push(Number(x)); } return Buffer.from(out); };
+const b = (f, buf) => Buffer.concat([Buffer.from([(f << 3) | 2, buf.length]), buf]);
+const addr = a => Buffer.from(utils.decodeBase58(a));
+const CODE = 'ab'.repeat(32), T0 = 1766275200000;
+const up = (...more) => Buffer.concat([v(1, T0), v(2, T0 + 864e5), v(3, T0 + 2 * 864e5), b(5, Buffer.from(CODE, 'hex')), v(6, 1), v(8, 1), ...more]).toString('base64url');
+
+test('AB-265: an escrow upgrade event is told as announced, cancelled or applied, with the code it names', async () => {
+  for (const [data, title, word] of [[up(), 'ALERT: escrow upgrade ANNOUNCED', /was announced at/], [up(v(4, 1)), 'escrow upgrade announcement cancelled', /was cancelled/], [up(v(10, 1)), 'ALERT: escrow upgrade APPLIED', /was applied/]]) {
+    const { check } = mk('escrow');
+    await check();
+    const m = await check({ name: 'escrow.upgrade_event', tx: '0xu', args: decodeEscrowEvent('escrow.upgrade_event', data) });
+    assert.deepStrictEqual(m.map(x => x.title), [title]);
+    assert.match(m[0].body, word);
+    assert.ok(m[0].body.includes(CODE) && m[0].body.includes('call_contract=true transaction_application=false upload_contract=true'));
+    assert.match(m[0].key, /^upgrade/);
+  }
+});
+
+test('AB-265: deals set aside for an upgrade are a full alert with their numbers', async () => {
+  const data = Buffer.concat([b(1, v(1, 7)), b(1, v(1, 300)), b(2, addr(A2)), v(3, T0)]).toString('base64url');
+  const { check } = mk('escrow');
+  await check();
+  const m = await check({ name: 'escrow.parked_event', tx: '0xk', args: decodeEscrowEvent('escrow.parked_event', data) });
+  assert.deepStrictEqual(m.map(x => x.title), ['ALERT: escrow deals set aside for an upgrade']);
+  assert.match(m[0].body, /Deal numbers: 7, 300/);
+  assert.ok(m[0].body.includes(A2));
+});
+
+test('AB-265: escrow events that can\'t be read still send the plain alert; a pause of the whole escrow is a full alert', async () => {
+  for (const bad of ['_w', up().slice(0, 20), Buffer.concat([v(1, 1), b(5, Buffer.from('ab', 'hex'))]).toString('base64url')]) assert.deepStrictEqual(decodeEscrowEvent('escrow.upgrade_event', bad), { decodeFailed: true });
+  const { check } = mk('escrow');
+  await check();
+  const bad = { decodeFailed: true };
+  let m = await check(...['upgrade', 'parked', 'pause'].map(k => ({ name: `escrow.${k}_event`, tx: '0x' + k, args: bad })));
+  assert.deepStrictEqual(m.map(x => x.title), ['ALERT: escrow upgrade change', 'ALERT: escrow parked change', 'ALERT: escrow: paused or resumed']);
+  const p = (...parts) => ({ name: 'escrow.pause_event', tx: '0xp' + parts.length, args: decodeEscrowEvent('escrow.pause_event', Buffer.concat([Buffer.alloc(0), ...parts]).toString('base64url')) });
+  m = await check(p(v(2, 1), b(3, addr(OWNER))), p(b(1, addr(TOK)), v(2, 1), b(3, addr(OWNER))));
+  assert.deepStrictEqual(m.map(x => x.title), ['ALERT: escrow contract PAUSED', 'escrow: a token was PAUSED']);
+  m = await check(p());
+  assert.deepStrictEqual(m.map(x => x.title), ['ALERT: escrow contract resumed']);
+});
+
+test('AB-207/265: the chain reader passes the new events on, decoded', async () => {
+  const chain = makeChain(['http://127.0.0.1:1']), C = POOL;
+  const ev = (name, data) => ({ source: C, name, data });
+  chain._uhist = { async call() { return { values: [{ seq_num: '3', trx: { transaction: { id: '0xt', operations: [] }, receipt: { events: [ev('votes.rule_event', b(1, Buffer.from('item-1')).toString('base64url')), ev('escrow.parked_event', b(1, v(1, 9)).toString('base64url')), ev('escrow.upgrade_event', up()), ev('escrow.taken_event', '')] } } }] }; } };
+  const r = await chain.upgradeEvents(C, 0);
+  assert.deepStrictEqual(r.events.map(e => e.name), ['votes.rule_event', 'escrow.parked_event', 'escrow.upgrade_event']);
+  assert.strictEqual(r.events[0].args.item, 'item-1');
+  assert.deepStrictEqual(r.events[1].args.deals, ['9']);
+  assert.strictEqual(r.events[2].args.code, CODE);
+});

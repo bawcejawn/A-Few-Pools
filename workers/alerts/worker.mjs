@@ -22,15 +22,20 @@
 // allowances: "upgrade" (upgrade alerts signed with the bot's alert.key: only the bot can use it, AB-101), "urgent"
 // (other urgent emails, and upgrade alerts without the bot's signature) and "normal" (everything else), so a flood of
 // one kind never blocks another. "digest": when the upgrade or urgent allowance is used up, ONE email an hour still
-// goes out saying alerts are being held back (AB-087). "system": the cron's own emails, which no caller can reach.
+// goes out saying alerts are being held back (AB-087). "notes": the bot's signed summaries of small changes (AB-207).
+// "resume": the resume emails of the /pause route (AB-210). "system": the cron's own emails, which no route can reach.
 // Only emails that really went out count.
 export const LIMITS = {
-  upgrade: { perHour: 30, perDay: 200 }, urgent: { perHour: 20, perDay: 100 }, normal: { perHour: 10, perDay: 50 }, digest: { perHour: 1, perDay: 24 }, system: { perHour: 6, perDay: 12 },
+  upgrade: { perHour: 30, perDay: 200 }, urgent: { perHour: 20, perDay: 100 }, normal: { perHour: 10, perDay: 50 }, digest: { perHour: 1, perDay: 24 },
+  notes: { perHour: 10, perDay: 60 }, resume: { perHour: 4, perDay: 24 }, system: { perHour: 6, perDay: 12 },
   title: 200, body: 20000,
 };
+// (a counter is stored under its allowance's name, so no allowance may be called like a STORED value: 'beat', 'pause'...)
 const BUCKETS = Object.keys(LIMITS).filter(k => LIMITS[k].perHour);
 // cron thresholds
 export const WATCH = { quietMs: 2 * 3600e3, staleWatchMs: 2 * 3600e3, repeatMs: 6 * 3600e3, aliveHourUtc: 13 };
+// AB-210: at most one resume email in this time; the ones in between are counted and told in the next email
+export const RESUME_EVERY_MS = 15 * 60e3;
 
 // AB-087: links only to these sites stay clickable in an email; any other address is written so a mail program can't
 // turn it into a link (hxxps://evil[.]example/...), because whoever holds the secret writes the whole body
@@ -149,12 +154,13 @@ export async function handle(request, env, deps) {
   if (!title) return json(400, { ok: false, error: 'no title' });
   const body = String(msg.body ?? '').replace(/\0/g, '').slice(0, LIMITS.body);
   // AB-101: the bot's signed upgrade alerts have their own allowance; whoever holds only the alerts secret lands in "urgent"
-  const bucket = kind === 'upgrade' && await botSigned(request, env, 'send', msg, text) ? 'upgrade'
+  // (the same for the bot's signed "notes", AB-207)
+  const bucket = (kind === 'upgrade' || kind === 'notes') && await botSigned(request, env, 'send', msg, text) ? kind
     : msg.urgent === true || kind === 'upgrade' ? 'urgent' : 'normal', lim = deps.limiter(env);
   if (!(await lim.take(bucket))) {
     // AB-087: the upgrade or urgent allowance is used up. One email an hour still gets through and says so, with this
     // alert's title: a flood of junk can delay the upgrade alert's own email, never hide that something is wrong
-    if (bucket === 'normal' || !(await lim.take('digest'))) return json(429, { ok: false, error: 'too many emails this hour or day' });
+    if (bucket === 'normal' || bucket === 'notes' || !(await lim.take('digest'))) return json(429, { ok: false, error: 'too many emails this hour or day' });
     const err = await mail(env, deps, lim, 'digest', `Upgrade alerts held back: ${title}`,
       `More than ${LIMITS[bucket].perHour} ${bucket} alerts arrived within an hour, so the rest are being held back. That is not normal: ` +
       (bucket === 'upgrade' ? 'these were signed by the bot itself, so something is changing your contracts again and again (or someone has the bot folder).'
@@ -223,17 +229,35 @@ async function pauseRoute(request, env, deps) {
   let before = null; try { before = await lim.get('pause'); } catch (e) { /* the email is extra: never stop storing */ }
   const r = await lim.setPause(d);
   if (!r.ok) return json(409, { ok: false, error: 'an equal or newer decision is already stored' });
-  // AB-146 (1): a resume (paused -> running) is emailed from the system allowance, so a resume by someone holding
-  // pause.key is seen at once, not only in the next daily note. The email can't fail the stored decision.
+  // AB-146 (1): a resume (paused -> running) is emailed, so a resume by someone holding pause.key is seen at once, not
+  // only in the next daily note. The email can't fail the stored decision.
   if (!d.paused && (!before || before.paused !== false) && setUp(env)) {
-    try {
-      if (await lim.take('system')) await mail(env, deps, lim, 'system', 'Bot remote pause turned OFF (the bot trades again)', `A signed "running" decision dated ${new Date(d.seq).toISOString()} was stored on the worker: the bot resumes trading within a few minutes.\n\nIf you did not run remote-pause-off.bat, run remote-pause-on.bat now and make a new pause key (setup-alerts.mjs).`);
-    } catch (e) { /* never undo the decision because an email failed */ }
+    try { await resumeMail(env, deps, lim, { seq: d.seq }); } catch (e) { /* never undo the decision because an email failed */ }
   }
   return json(200, { ok: true, paused: d.paused });
 }
 
-// AB-084: the cron check. Emails (from the "system" allowance no caller can reach) when the bot has gone quiet, when its
+// AB-210: the resume email, from its own "resume" allowance (never the cron's), at most one per RESUME_EVERY_MS. A resume
+// that comes sooner, or that finds the allowance used up or the send failing, is counted in `pausemail`; the next resume
+// or the next cron run sends one email that says how many there were and what the state is now, so none stays silent.
+async function resumeMail(env, deps, lim, { seq = null, now = Date.now() } = {}) {
+  const st = (await lim.get('pausemail')) || {}, waiting = (st.waiting || 0) + (seq ? 1 : 0), last = seq || st.seq || null;
+  if (!waiting) return false;
+  const hold = async () => { await lim.put('pausemail', { ...st, waiting, seq: last }); return false; };
+  if (st.at && now - st.at < RESUME_EVERY_MS && now >= st.at) return hold();
+  if (!(await lim.take('resume'))) return hold();
+  const cur = await lim.get('pause'), running = !!(cur && cur.paused === false);
+  const err = await mail(env, deps, lim, 'resume', running ? 'Bot remote pause turned OFF (the bot trades again)' : 'Bot remote pause was turned OFF for a moment (it is paused again now)',
+    `A signed "running" decision dated ${last ? new Date(last).toISOString() : 'unknown'} was stored on the worker. ` +
+    (waiting > 1 ? `There were ${waiting} such resumes since the last email about it. ` : '') +
+    (running ? 'The bot resumes trading within a few minutes.' : 'The newest decision is "paused", so the bot stays stopped.') +
+    '\n\nIf you did not run remote-pause-off.bat, run remote-pause-on.bat now and make a new pause key (setup-alerts.mjs).');
+  if (err) return hold();
+  await lim.put('pausemail', { at: now, waiting: 0 });
+  return true;
+}
+
+// AB-084: the cron check. Emails (from the "system" allowance no route can reach) when the bot has gone quiet, when its
 // upgrade watch has not had a good check for 2 hours, and once a day a short "watch alive" note. If that daily email
 // stops coming, the worker itself is broken.
 export async function cronCheck(env, deps, now = Date.now()) {
@@ -250,6 +274,8 @@ export async function cronCheck(env, deps, now = Date.now()) {
   if (beat && quiet) await say('quiet', 'Bot has gone QUIET', `The bot has not checked in since ${new Date(beat.at).toISOString()} (${ago(beat.at)}). While it is quiet, nothing watches your contracts for upgrades. Is the PC on and the bot window open?`);
   else if (beat && !(beat.watchOkAt && now - beat.watchOkAt < WATCH.staleWatchMs))
     await say('stale', 'Upgrade watch is NOT working', `The bot is running, but its upgrade watch last had a good check ${ago(beat.watchOkAt)}` + (beat.failing.length ? ` (failing: ${beat.failing.join(', ')})` : '') + '. Look at the bot window and bot.log.');
+  // AB-210: resumes that got no email of their own yet
+  try { if (await resumeMail(env, deps, lim, { now })) sent.push('resumes'); } catch (e) { /* tried again next run */ }
   const day = new Date(now).toISOString().slice(0, 10);
   if (new Date(now).getUTCHours() >= WATCH.aliveHourUtc && st.aliveDay !== day) {
     await say('alive', `Daily check: ${!beat ? 'no heartbeat yet' : quiet ? 'bot QUIET' : beat.watchOkAt && now - beat.watchOkAt < WATCH.staleWatchMs ? 'all OK' : 'watch NOT OK'}`,
@@ -262,7 +288,7 @@ export async function cronCheck(env, deps, now = Date.now()) {
 
 // one counter object for the whole worker: hour and day buckets in UTC, per allowance; plus the heartbeat, the pause
 // decision and the cron's notes
-const STORED = new Set(['beat', 'cron', 'pause']);
+export const STORED = new Set(['beat', 'cron', 'pause', 'pausemail']);
 export class AlertLimiter {
   constructor(ctx) { this.ctx = ctx; }
   async fetch(request) {

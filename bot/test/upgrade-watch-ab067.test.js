@@ -74,14 +74,14 @@ test('an owner whose history has no answer counts as a failed check', async () =
   await assert.rejects(bot.upgradeWatch(bot.upgradeTargets()[0]), /owner's history/);
 });
 
-test('a Baskets or Votes settings event that proposes a new owner alerts; an ordinary settings change does not', async () => {
+test('a Baskets or Votes settings event that proposes a new owner alerts, and so does an ordinary settings change (AB-207)', async () => {
   const { bot, chain, mails } = makeBot();
   const b = bot.upgradeTargets().find(t => t.kind === 'baskets');
   await bot.upgradeWatch(b);
   chain.hist[OWNER] = [{ name: 'baskets.settings_event', tx: '0xprice', seq: 0, contract: b.contract, args: { owner: OWNER } },
     { name: 'baskets.settings_event', tx: '0xprop', seq: 1, contract: b.contract, args: { owner: OWNER, pending_owner: '1FkSxrCK6D3ELi2taw8QLgxPMBUnnoxfgy' } }];
   await bot.upgradeWatch(b);
-  assert.deepStrictEqual(mails.slice(1).map(m => m.title), ['ALERT: Baskets contract owner handover']);
+  assert.deepStrictEqual(mails.slice(1).map(m => m.title).sort(), ['ALERT: Baskets contract owner handover', 'ALERT: Baskets settings changed']);
 });
 
 test('the same upload seen in the contract\'s and the owner\'s history is one email', async () => {
@@ -275,10 +275,12 @@ test('pool v5 safety switches: guardian, limits, pause and token pause changes e
   const titles = mails.map(x => x.title);
   const g = mails.find(x => x.title === 'ALERT: pool guardian changed');
   assert.ok(g, JSON.stringify(titles)); assert.match(g.body, new RegExp(G));
-  // AB-121: the limits, pause and token pause notes arrive as one summary email
-  const sum = mails.find(x => x.title === 'Pool: 3 pause or settings notes');
+  // AB-207: the pause of the whole pool contract is an alert of its own
+  assert.ok(mails.some(x => x.title === 'ALERT: pool contract PAUSED'), JSON.stringify(titles));
+  // AB-121: the limits and token pause notes arrive as one summary email
+  const sum = mails.find(x => x.title === 'Pool: 2 pause or settings notes');
   assert.ok(sum, JSON.stringify(titles));
-  for (const want of ['pool safety limits changed', 'outflow 25%, price move off, window 60 min', 'pool contract PAUSED', 'pool: a token was PAUSED', TOK, G]) assert.ok(sum.body.includes(want), want);
+  for (const want of ['pool safety limits changed', 'outflow 25%, price move off, window 60 min', 'pool: a token was PAUSED', TOK, G]) assert.ok(sum.body.includes(want), want);
   // seen once, mailed once
   const n = mails.length;
   await bot.upgradeWatch(t);
@@ -344,7 +346,7 @@ test('AB-171: escrow events each send an email; the chain reader passes them thr
   ];
   await bot.upgradeWatch(t);
   const titles = mails.map(x => x.title);
-  for (const want of ['ALERT: escrow upgrade change', 'ALERT: escrow settings change', 'ALERT: escrow guardian change', 'escrow: paused or resumed']) assert.ok(titles.includes(want), want + ' in ' + JSON.stringify(titles));
+  for (const want of ['ALERT: escrow upgrade change', 'ALERT: escrow settings change', 'ALERT: escrow guardian change', 'ALERT: escrow: paused or resumed']) assert.ok(titles.includes(want), want + ' in ' + JSON.stringify(titles));
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'chain.js'), 'utf8');
   assert.match(src, /escrow\\.\(upgrade_event\|owner_event\|guardian_event\|settings_event\|pause_event\)/);
   const bsrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'bot.js'), 'utf8');
@@ -379,7 +381,7 @@ test('AB-121: 300 token pauses are one summary email (not an "upgrade" key); a f
   fail = false;
   await bot.upgradeWatch(t);
   const titles = keys.slice(before + 1).map(k => k.title);
-  assert.deepStrictEqual(titles, ['ALERT: pool guardian changed', 'pool contract PAUSED']);
+  assert.deepStrictEqual(titles, ['ALERT: pool contract PAUSED', 'ALERT: pool guardian changed']);
 });
 
 test('AB-171 review: the escrow has no owner read (its own history carries its events); undecoded fee events are full alerts', async () => {

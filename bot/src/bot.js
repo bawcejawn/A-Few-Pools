@@ -2064,21 +2064,52 @@ class Bot {
     }
     s.seen = Array.isArray(s.seen) ? s.seen.slice(-50) : [];
     alerts.push(...ownerAlerts);
-    for (const e of [...h.events, ...hOld.events, ...ho.events]) {
+    // AB-207: one transaction can hold the same event more than once (pause, then resume): each one counts. The same
+    // event listed in both histories has the same place in its transaction, so it is still one.
+    const nth = list => { const c = new Map(); return list.map(e => { const k = e.tx + ':' + e.name + ':' + ((e.args || {}).token || ''), n = c.get(k) || 0; c.set(k, n + 1); return { ...e, nth: n }; }); };
+    // AB-207: a pause or resume of the whole contract, and settings changes, are gathered over this check and sent as
+    // ONE full alert each with the state they ended in: always emailed, and flipping them can't use up the allowance
+    const flips = [], settings = [], rules = [];
+    // the money fields of a Baskets settings event (Votes has none), compared with the last ones seen
+    const money = a => ['fee_to', 'pay_token', 'price_per_week', 'request_fee', 'max_active'].map(k => a[k] || '').join('|');
+    const noteSettings = (e, handover = false) => {
+      const a = e.args || {}, now = a.decodeFailed ? null : money(a);
+      if (!handover || (s.settings != null && now != null && now !== s.settings)) settings.push({ e, before: s.settings });
+      if (now != null) s.settings = now;
+    };
+    for (const e of [...nth(h.events), ...nth(hOld.events), ...nth(ho.events)]) {
       const a = e.args || {};
       // one transaction may pause several tokens: each gets its own key (and email)
-      const key = `ev:${e.tx}:${e.name}` + (e.name === 'pool.token_paused_event' && a.token ? ':' + a.token : '');
+      const key = `ev:${e.tx}:${e.name}` + (e.name === 'pool.token_paused_event' && a.token ? ':' + a.token : '') + (e.nth ? '#' + e.nth : '');
       if (s.seen.includes(key)) continue;
       s.seen.push(key);
       if (e.name === 'upload_contract') alerts.push({ key, title: `ALERT: new code UPLOADED to the ${n} contract`, body: `Transaction ${e.tx} uploaded new code to ${n} contract \`${contract}\`.\n\n**If you did not do this, stop using the ${n} and check it now.**` });
-      // AB-171: escrow role, pause, settings and upgrade events (read without decoding: any of them is worth a look)
+      // AB-171: escrow role, pause, settings and upgrade events (any of them is worth a look)
+      else if (e.name === 'escrow.pause_event' && !a.decodeFailed && a.token) alerts.push({ key, low: true, title: a.paused ? `${n}: a token was PAUSED` : `${n}: a token was resumed`, body: `Transaction ${e.tx} ${a.paused ? 'paused' : 'resumed'} token \`${a.token}\` in ${n} contract \`${contract}\` (by \`${a.by || '?'}\`).\n\nIf you did not do this, check the Owner panel (${panel}).` });
+      else if (e.name === 'escrow.pause_event' && typeof a.paused === 'boolean') { flips.push({ e, key, paused: a.paused }); s.paused = a.paused; }
+      // AB-265: an upgrade announcement names the code it is for; a decode that failed still sends the plain alert below
+      else if (e.name === 'escrow.upgrade_event' && (a.applied || a.cancelled || Number(a.announced_at || 0) > 0)) {
+        const did = a.applied ? 'APPLIED' : a.cancelled ? 'cancelled' : 'ANNOUNCED';
+        const code = a.code ? `\n\nCode sha256: \`${a.code}\`\nPermissions: ${a.flags}` : '';
+        alerts.push({ key, title: a.cancelled && !a.applied ? `${N} upgrade announcement cancelled` : `ALERT: ${n} upgrade ${did}`, body: `Transaction ${e.tx} on ${n} contract \`${contract}\`: ` +
+          (a.applied ? 'the announced upgrade was applied (its new code is in place).' : a.cancelled ? `the upgrade announcement${Number(a.announced_at) ? ' of ' + when(a.announced_at) : ''} was cancelled.` : `an upgrade was announced at ${when(a.announced_at)}; new code can be uploaded from ${when(a.allowed_from)} until ${when(a.allowed_until)}.`) +
+          code + `\n\n**If you did not do this, ${a.cancelled && !a.applied ? 'check the Owner panel' : a.applied ? 'stop using the escrow and check it' : 'cancel it in the Owner panel'} (${panel}) now.**${a.code ? ' Check that the code is the build Claude gave you.' : ''}` });
+      }
+      else if (e.name === 'escrow.parked_event' && !a.decodeFailed) {
+        const shown = a.deals.slice(0, 50);
+        alerts.push({ key, title: `ALERT: ${n} deals set aside for an upgrade`, body: `Transaction ${e.tx} set aside ${a.deals.length} deal${a.deals.length === 1 ? '' : 's'} in ${n} contract \`${contract}\`, because their token is frozen, so that the upgrade announced at ${when(a.announced_at)} can go in (by \`${a.by || '?'}\`).\n\nDeal numbers: ${shown.join(', ') || 'none'}${a.deals.length > shown.length ? ` ... and ${a.deals.length - shown.length} more` : ''}\n\n**If you did not do this, check the escrow and cancel the upgrade in the Owner panel (${panel}) now.**` });
+      }
       else if (/^escrow\./.test(e.name)) {
-        const what = { 'escrow.upgrade_event': 'an upgrade was announced, cancelled or applied', 'escrow.owner_event': 'an owner handover was proposed or completed', 'escrow.guardian_event': 'the pause-only guardian changed', 'escrow.settings_event': 'fee settings were announced or changed', 'escrow.pause_event': 'a pause or resume' }[e.name] || e.name;
-        alerts.push({ key, low: e.name === 'escrow.pause_event', title: e.name === 'escrow.pause_event' ? `${n}: paused or resumed` : `ALERT: ${n} ${e.name.slice(7).replace('_event', '')} change`, body: `Transaction ${e.tx} on ${n} contract \`${contract}\`: ${what}.\n\n**If you did not do this, check the escrow on its page and in the Owner panel (${panel}) now.** Makers can cancel their deals at any time.` });
+        const what = { 'escrow.upgrade_event': 'an upgrade was announced, cancelled or applied', 'escrow.owner_event': 'an owner handover was proposed or completed', 'escrow.guardian_event': 'the pause-only guardian changed', 'escrow.settings_event': 'fee settings were announced or changed', 'escrow.pause_event': 'a pause or resume', 'escrow.parked_event': 'deals in a frozen token were set aside so an upgrade can go in' }[e.name] || e.name;
+        alerts.push({ key, title: e.name === 'escrow.pause_event' ? `ALERT: ${n}: paused or resumed` : `ALERT: ${n} ${e.name.slice(7).replace('_event', '')} change`, body: `Transaction ${e.tx} on ${n} contract \`${contract}\`: ${what}.\n\n**If you did not do this, check the escrow on its page and in the Owner panel (${panel}) now.** Makers can cancel their deals at any time.` });
       }
       // a handover proposed or accepted (pool.owner_event; Baskets and Votes settings events that name a new or
       // proposed owner): the next owner could pay for an upload whose history the watch has not read yet
-      else if (e.name === 'pool.owner_event' || (/^(baskets|votes)\.settings_event$/.test(e.name) && ((a.pending_owner && a.pending_owner !== owner) || (a.owner && s.owner && a.owner !== s.owner)))) alerts.push({ key, title: `ALERT: ${n} contract owner handover`, body: `Transaction ${e.tx} proposed or completed a new owner for ${n} contract \`${contract}\` (owner ${a.owner || '?'}${a.pending_owner || a.pending ? ', proposed ' + (a.pending_owner || a.pending) : ''}).\n\n**If you did not do this, check it now.**` });
+      // (AB-207: a handover that also changes where payments go, or a price, is a settings alert too)
+      else if (e.name === 'pool.owner_event' || (/^(baskets|votes)\.settings_event$/.test(e.name) && ((a.pending_owner && a.pending_owner !== owner) || (a.owner && s.owner && a.owner !== s.owner)))) {
+        if (e.name !== 'pool.owner_event') noteSettings(e, true);
+        alerts.push({ key, title: `ALERT: ${n} contract owner handover`, body: `Transaction ${e.tx} proposed or completed a new owner for ${n} contract \`${contract}\` (owner ${a.owner || '?'}${a.pending_owner || a.pending ? ', proposed ' + (a.pending_owner || a.pending) : ''}).\n\n**If you did not do this, check it now.**` });
+      }
       // AB-122: where the fees go, and how high they are, are owner switches a stolen key would use: always emailed
       else if (e.name === 'pool.fee_settings_event') alerts.push({ key, title: `ALERT: ${n} fee wallet settings changed`, body: `Transaction ${e.tx} set where ${n} contract \`${contract}\` sends its owner fees: fee wallet ${a.fee_to ? '`' + a.fee_to + '`' : 'none'}, collector ${a.collector ? '`' + a.collector + '`' : 'none'}${this.address ? ` (this bot is \`${this.address}\`)` : ''}.\n\n**If you did not do this, set them back in the Owner panel (${panel}) now.**` });
       else if (e.name === 'pool.pool_fees_event') {
@@ -2087,7 +2118,8 @@ class Bot {
         const pct = v => (Number(v || 0) / 100) + '%';
         alerts.push({ key, low: !up, title: up ? `ALERT: ${n} swap fees RAISED` : `${n} swap fees changed`, body: `Transaction ${e.tx} changed the fees of pool ${a.token_a || '?'} / ${a.token_b || '?'} in ${n} contract \`${contract}\`: swap fee ${pct(a.old_fee_bps)} -> ${pct(a.new_fee_bps)}, owner share ${pct(a.old_owner_share_bps)} -> ${pct(a.new_owner_share_bps)}.\n\n${up ? '**If you did not do this, set them back in the Owner panel (' + panel + ') now.**' : 'If you did not do this, check the Owner panel (' + panel + ').'}` });
       }
-      else if (/settings_event$/.test(e.name)) continue;
+      else if (/settings_event$/.test(e.name)) noteSettings(e);
+      else if (e.name === 'votes.rule_event') rules.push(e);
       // a Share lock event whose arguments could not be read is never reported as calm (it may name a hostile contract)
       else if (/^pool\.share_lock(_announce)?_event$/.test(e.name) && a.decodeFailed) alerts.push({ key, title: `ALERT: ${n} Share lock changed (could not read the new value)`, body: `Transaction ${e.tx} changed or announced the Share lock contract of ${n} contract \`${contract}\`, but I could not read which contract it names. Check the Owner panel (${panel}) now.\n\n**If you did not do this, set the Share lock to none there.**` });
       // pool v5 (AB-065): the one contract allowed to move liquidity providers' shares to itself changed (no delay)
@@ -2102,9 +2134,9 @@ class Bot {
       else if (e.name === 'pool.limits_event') alerts.push({ key, low: true, title: `${n} safety limits changed`, body: `Transaction ${e.tx} set the safety limits of ${n} contract \`${contract}\`: outflow ${Number(a.outflow_bps || 0) ? Number(a.outflow_bps) / 100 + '%' : 'off'}, price move ${Number(a.price_bps || 0) ? Number(a.price_bps) / 100 + '%' : 'off'}, window ${Number(a.window_s || 0) ? Number(a.window_s) / 60 + ' min' : '60 min'}.\n\nIf you did not do this, check the Owner panel (${panel}).` });
       // AB-101: a pause or resume that changes nothing (the same state again) is no email: a flood of no-op pauses
       // must not crowd out a later code-change alert. The last state seen is kept per contract (and per token).
-      else if (e.name === 'pool.paused_event' && s.paused === !!a.paused) continue;
+      else if (e.name === 'pool.paused_event' && !a.decodeFailed && s.paused === !!a.paused) continue;
       else if (e.name === 'pool.token_paused_event' && (s.tokenPaused || {})[a.token || '?'] === !!a.value) continue;
-      else if (e.name === 'pool.paused_event' && (s.paused = !!a.paused, true)) alerts.push({ key, low: true, title: a.paused ? `${n} contract PAUSED` : `${n} contract resumed`, body: `Transaction ${e.tx} ${a.paused ? 'paused swaps and deposits in every pool' : 'resumed swaps and deposits'} of ${n} contract \`${contract}\`. Withdrawals always work.\n\nIf you did not do this, check the Owner panel (${panel}).` });
+      else if (e.name === 'pool.paused_event') { s.paused = a.decodeFailed ? null : !!a.paused; flips.push({ e, key, paused: s.paused }); }
       else if (e.name === 'pool.token_paused_event' && ((s.tokenPaused = { ...(s.tokenPaused || {}), [a.token || '?']: !!a.value }), true)) alerts.push({ key, low: true, title: a.value ? `${n}: a token was PAUSED` : `${n}: a token was resumed`, body: `Transaction ${e.tx} ${a.value ? 'paused' : 'resumed'} token \`${a.token || '?'}\` in ${n} contract \`${contract}\` (by \`${a.by || '?'}\`). Withdrawals always work.\n\nIf you did not do this, check the Owner panel (${panel}).` });
       // Baskets: an upgrade event with announced_at 0 closes the window (cancel, an upload used it up, or a handover)
       else if (a.cancelled || (/^(baskets|votes)\.upgrade_event$/.test(e.name) && !Number(a.announced_at || 0))) {
@@ -2114,9 +2146,35 @@ class Bot {
         alerts.push({ key, title: t.kind !== 'pool' ? `${N} upgrade window closed (on chain)` : `${N} upgrade announcement cancelled (on chain)`, body: t.kind !== 'pool' ? `Transaction ${e.tx} closed the upgrade window of ${n} contract \`${contract}\`.` : `Transaction ${e.tx} cancelled the upgrade announcement of ${n} contract \`${contract}\`.` });
       } else alerts.push({ key: a.announced_at ? 'ann:' + String(a.announced_at) : key, title: `ALERT: ${n} upgrade ANNOUNCED (on chain)`, body: `Transaction ${e.tx} announced an upgrade of ${n} contract \`${contract}\` at ${when(a.announced_at)}; upload allowed ${when(a.allowed_from || a.announced_at)} to ${when(a.allowed_until)}.${a.code_sha256 ? ` It names new code \`${Buffer.from(String(a.code_sha256), 'base64url').toString('hex')}\`: check that it is the build Claude gave you.` : ''}\n\n**If you did not do this, cancel it now** in the Owner panel (${panel}).` });
     }
+    const tail = `\n\n**If you did not do this, check the Owner panel (${panel}) now.**`;
+    const txs = list => { const t = [...new Set(list.map(x => x.e.tx))]; return `Transaction${t.length === 1 ? '' : 's'} ${t.slice(-5).join(', ')}${t.length > 5 ? ` (the last 5 of ${t.length})` : ''}`; };
+    if (flips.length) {
+      // what it is NOW comes from the contract itself when it can be read, else from the last event
+      let now = flips[flips.length - 1].paused;
+      if (t.kind === 'pool' && this.chain.poolPaused) try { now = await this.chain.poolPaused(contract); s.paused = now; } catch (e) { /* the event's word */ }
+      const times = flips.length > 1 ? ` It was switched ${flips.length} times since the last check.` : '';
+      alerts.push({ key: 'pause:' + flips[flips.length - 1].key, pause: true, title: now == null ? `ALERT: ${n} contract paused or resumed` : now ? `ALERT: ${n} contract PAUSED` : `ALERT: ${n} contract resumed`,
+        body: `${txs(flips)} ${now == null ? 'paused or resumed (the event could not be read)' : now ? 'paused' : 'resumed'} ${t.kind === 'pool' ? 'swaps and deposits in every pool' : 'new deals'} of ${n} contract \`${contract}\`.${times} Withdrawals${t.kind === 'pool' ? '' : ' and cancels'} always work.${tail}` });
+    }
+    if (settings.length) {
+      const { e, before } = settings[settings.length - 1], a = e.args || {};
+      const num = v => `${Number(v || 0) / 1e8} (${v || 0} units)`;
+      const lines = a.decodeFailed ? ['The new values could not be read.'] : t.kind === 'baskets'
+        ? [`Payments go to: ${a.fee_to ? '`' + a.fee_to + '`' : 'nobody'}${a.fee_to && a.fee_to === this.address ? ' (this bot)' : ''}`, `Paid in token: ${a.pay_token ? '`' + a.pay_token + '`' : 'none'}`, `Price per week: ${num(a.price_per_week)}`, `Request fee: ${num(a.request_fee)}`, `Most baskets at once: ${a.max_active || 0}`]
+        : [`Owner: ${a.owner || '?'}`, `Next owner waiting: ${a.pending_owner || 'none'}`];
+      if (before == null && !a.decodeFailed) lines.push('(The bot had not seen the values before this change.)');
+      else if (!a.decodeFailed && t.kind === 'baskets' && before === money(a)) lines.push('(The same payment values as before.)');
+      alerts.push({ key: `settings:${e.tx}:${e.nth}`, title: `ALERT: ${n} settings changed`, body: `${txs(settings)} changed the settings of ${n} contract \`${contract}\`. They are now:\n\n${lines.map(l => '- ' + l).join('\n')}${tail}` });
+    }
+    if (rules.length) {
+      const shown = rules.slice(-40).map(e => { const a = e.args || {}; return a.decodeFailed ? `- (could not be read, transaction ${e.tx})` : `- ${JSON.stringify(String(a.item || '').slice(0, 80))}: ${Number(a.mode || 0) === 1 ? `a vote counts the wallet's balance of token \`${a.token || '?'}\`` : 'one wallet, one vote'}`; });
+      alerts.push({ key: `rules:${rules[rules.length - 1].tx}:${rules[rules.length - 1].nth}`, title: `ALERT: ${n} voting rules changed`, body: `${txs(rules.map(e => ({ e })))} opened items for votes or changed how their votes count in ${n} contract \`${contract}\`:\n\n${shown.join('\n')}${rules.length > shown.length ? `\n- ... and ${rules.length - shown.length} earlier ones` : ''}${tail}` });
+    }
     // every alert waits in `pending` (saved) until its email is really sent, so a GitHub hiccup never loses one;
     // the same announcement seen both ways (state and event) has one key, so it is one email
     s.pending = Array.isArray(s.pending) ? s.pending : [];
+    // a pause alert that is still waiting is replaced by the newer one: only the state it is in now matters
+    if (alerts.some(al => al.pause)) s.pending = s.pending.filter(p => !p.pause);
     for (const al of alerts) {
       if (s.pending.some(p => p.key === al.key) || s.seen.includes('sent:' + al.key)) continue;
       s.pending.push(al);
@@ -2124,8 +2182,10 @@ class Bot {
       this.record({ kind: 'upgrade-watch', title: al.title, contract });
     }
     // AB-101: pause, resume and limits notes (low: true) go out after every other waiting alert, so they never hold
-    // back a code change, upload, announcement or owner alert (stable order otherwise)
-    const rank = al => (al.low ? 1 : 0);
+    // back a code change, upload, announcement or owner alert (stable order otherwise). AB-207: what the contract
+    // itself shows (code, owner, announcement) and uploads first, then the one-per-check alerts (paused or resumed,
+    // settings, voting rules), then single events, so a burst of other owner switches can't hold those back either
+    const rank = al => (al.low ? 3 : /^(pause|settings|rules):/.test(al.key) ? 1 : /^ev:/.test(al.key) && !/:upload_contract/.test(al.key) ? 2 : 0);
     s.pending = s.pending.map((al, i) => [al, i]).sort((x, y) => rank(x[0]) - rank(y[0]) || x[1] - y[1]).map(x => x[0]);
     const ownerSeq = owner && owner !== contract ? (ho.next ?? (s.owner === owner ? s.ownerSeq : null) ?? null) : null;
     Object.assign(s, { started: true, announcedAt: st.announcedAt, hash: st.hash || s.hash || '', flags: st.flags || s.flags || '', seq: h.next ?? s.seq ?? null, owner, ownerSeq, checkedAt: Date.now() });
@@ -2133,9 +2193,10 @@ class Bot {
     save();
     const left = [];
     // AB-121: each code, upload, announcement or owner alert is its own email (kind "upgrade"). All waiting low notes
-    // (pauses, resumes, limits, lowered fees) of this contract go out as ONE summary email outside the upgrade
-    // allowance, so a flood of token pauses can't hold back another contract's upgrade alert. After a failed send the
-    // rest waits for the next check (no resend storm).
+    // (token pauses and resumes, limits, lowered fees) of this contract go out as ONE summary email of the signed kind
+    // "notes" with an allowance of its own at the worker (AB-207), so whoever has only the alerts secret
+    // can't use it up, and a flood of token pauses can't hold back another contract's upgrade alert. After a failed
+    // send the rest waits for the next check (no resend storm).
     let failed = false;
     for (const al of s.pending.filter(a => !a.low)) {
       let ok = false;
@@ -2148,7 +2209,7 @@ class Bot {
       if (!failed) {
         const shown = lows.slice(0, 40);
         const body = `${lows.length} change${lows.length === 1 ? '' : 's'} to ${n} contract \`${contract}\` (pauses, resumes, limits or lowered fees):\n\n` + shown.map(a => `- ${a.title}: ${String(a.body).split('\n')[0]}`).join('\n') + (lows.length > shown.length ? `\n- ... and ${lows.length - shown.length} more (the bot log lists them all)` : '') + `\n\nIf you did not do these, check the Owner panel.`;
-        try { ok = await this.notifier.send('alert', `watch-notes:${t.kind}:${contract}:${lows[0].key}`, lows.length === 1 ? lows[0].title : `${N}: ${lows.length} pause or settings notes`, body, 0); } catch (e) { this.log('watch notes email failed: ' + e.message); }
+        try { ok = await this.notifier.send('notes', `watch-notes:${t.kind}:${contract}:${lows[0].key}`, lows.length === 1 ? lows[0].title : `${N}: ${lows.length} pause or settings notes`, body, 0); } catch (e) { this.log('watch notes email failed: ' + e.message); }
       }
       if (ok) for (const a of lows) s.seen.push('sent:' + a.key); else left.push(...lows);
     }
