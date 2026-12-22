@@ -35,7 +35,8 @@
     shareLock: Object.freeze([
       '6909c35315e0052f9d08ce0e635ee5eaea796013b19548fd0e51ee1b21ff00b1', // Share lock v2 (the retired v1 is never sent to)
     ]),
-    // the upgradeable escrow (AB-262). js/escrow-page.js names the escrow it is about to send to; not in POOLS_CONFIG
+    // the upgradeable escrow (AB-262). js/escrow-page.js names the escrow it is about to send to.
+    // Its address comes with its upload: ADDRESSES below and POOLS_CONFIG.escrowUpgradeable, in one pull request
     escrowUpgradeable: Object.freeze([
       'a845ef917135bfa4c52c706b09de534bd5677c04271c04c796e894c263844148', // afp-escrow/1 (contracts/escrow/build/release)
     ]),

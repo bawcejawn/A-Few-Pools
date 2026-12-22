@@ -94,7 +94,7 @@ test('the page only uploads the committed escrow build, and checks the file befo
   assert.strictEqual((await checkPreparedEscrow(good, { ...want, wasmSha256: built })).ok, false, 'other code than the build');
   assert.strictEqual((await checkPreparedEscrow(good, { ...want, wasmSha256: undefined })).ok, false, 'no fingerprint given: refused');
   const f = p.slice(p.indexOf('async function doSendFrozen('), p.indexOf('function renderFees()'));
-  assert.match(p, /escrow: \{ name: 'escrow', abi: \(\) => window\.ESCROW_ABI, sha: ESCROW_WASM_SHA256[\s\S]*?checkPreparedEscrow[\s\S]*?escrowSetupOps/);
+  assert.match(p, /escrow: \{ name: 'escrow', abi: \(\) => window\.ESCROW_ABI, (?:sha: |get sha\(\) \{ return )ESCROW_WASM_SHA256[\s\S]*?checkPreparedEscrow[\s\S]*?escrowSetupOps/);
   assert.match(p, /const doSendEscrow = fileObj => doSendFrozen\('escrow', fileObj\);/);
   assert.ok(f.indexOf('K.check(') > 0 && f.indexOf('K.check(') < f.indexOf('await review(') && f.indexOf('await review(') < f.indexOf('signTransaction'));
   assert.match(f, /checkSigned\(signed, r\.tx/);

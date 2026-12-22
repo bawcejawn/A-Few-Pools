@@ -1081,7 +1081,7 @@
   // a key that was ever used (AB-264) and reads everything back afterwards. js/escrow-page.js names the same fingerprint.
   const ESCROW_WASM_SHA256 = 'a845ef917135bfa4c52c706b09de534bd5677c04271c04c796e894c263844148';
   const FROZEN_SETUP = {
-    escrow: { name: 'escrow', abi: () => window.ESCROW_ABI, sha: ESCROW_WASM_SHA256, file: 'escrow-deploy-tx-signed.json',
+    escrow: { name: 'escrow', abi: () => window.ESCROW_ABI, get sha() { return ESCROW_WASM_SHA256; }, file: 'escrow-deploy-tx-signed.json',
       check: (t, w) => window.AFPPrepared.checkPreparedEscrow(t, w), ops: (abi, c, b, owner) => window.AFPPrepared.escrowSetupOps(Contract, abi, c, b, owner),
       title: 'Set up the escrow', intro: 'This uploads the escrow contract for the Escrow swap page and makes this wallet its owner. New code later needs this wallet, a public 24-hour notice AND the contract key.' },
     offers: { name: 'offer board', abi: () => window.OFFERS_ABI, sha: OFFERS_WASM_SHA256, file: 'offers-deploy-tx-signed.json',

@@ -11,7 +11,9 @@ const path = require('node:path');
 const ROOT = path.join(__dirname, '..', '..');
 const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 require('../../js/code-pin.js');
-const PIN = globalThis.AFPCodePin;
+const REAL = globalThis.AFPCodePin;
+// as on upload day: the same pull request that lists the escrow for the page also names its address in js/code-pin.js
+const PIN = { ...REAL, check: (provider, ops, cfg) => REAL.check(provider, ops, cfg, REAL.PINS, { ...REAL.ADDRESSES, escrowUpgradeable: [ESC] }) };
 const app = read('js/escrow-page.js');
 const cut = (from, to) => { const i = app.indexOf(from), j = app.indexOf(to, i); assert.ok(i >= 0 && j > i, from); return app.slice(i, j); };
 const SHA = app.match(/^const ESCROW_WASM_SHA256 = '([0-9a-f]{64})';$/m)[1];
@@ -23,7 +25,7 @@ const TX = { id: '0x1', operations: [{ call_contract: { contract_id: '1Tok', ent
 function page({ e, live, pin = PIN, listed }) {
   const log = [];
   const window = { AFPCodePin: pin, POOLS_CONFIG: { escrowUpgradeable: { mainnet: listed ? [{ address: listed }] : [], test: [] } }, kondor: { getSigner: () => ({ signTransaction: async (t) => { log.push('signed'); return { ...t, signatures: ['s'] }; } }) } };
-  const provider = () => ({ invokeGetContractMetadata: async (id) => { log.push(`code of ${id}`); if (live instanceof Error) throw live; return { value: { hash: `0x1220${live}` } }; } });
+  const provider = () => ({ invokeGetContractMetadata: async (id) => { log.push(`code of ${id}`); if (live instanceof Error) throw live; return { value: { hash: `0x1220${live}`, authorizes_call_contract: true, authorizes_transaction_application: true, authorizes_upload_contract: true } }; } });
   const body = `const state = { escrows: {} };
 ${cut('const ESCROW_WASM_SHA256', 'const state =')}
 ${cut('async function verifiedEscrow(', '// Everything shown or armed')}
@@ -54,6 +56,10 @@ test('the code is read again after Kondor signed; other code, no answer or a mis
   await assert.rejects(page({ e: good, live: 'cd'.repeat(32) }).kondorSigner(ME, ESC, net).signTransaction(TX), /contract code changed[\s\S]*Nothing was sent/i);
   await assert.rejects(page({ e: good, live: new Error('timeout') }).kondorSigner(ME, ESC, net).signTransaction(TX), /Could not read the code fingerprint[\s\S]*not sent/);
   await assert.rejects(page({ e: good, live: SHA, pin: null }).kondorSigner(ME, ESC, net).signTransaction(TX), /could not load its code check/);
+});
+test('an escrow whose address js/code-pin.js does not name yet gets nothing, also with the reviewed code', async () => {
+  assert.deepStrictEqual([...REAL.ADDRESSES.escrowUpgradeable], [], 'filled in by the pull request of the upload');
+  await assert.rejects(page({ e: good, live: SHA, pin: REAL }).kondorSigner(ME, ESC, net).signTransaction(TX), /not the address A Few Pools has checked[\s\S]*Nothing was sent/);
 });
 test('a sealed escrow (its code can never change) works as before', async () => {
   const p = page({ e: { ok: true, template: 'koinos-tools-escrow/1', codeSha256: 'ee'.repeat(32) }, live: 'ee'.repeat(32) });

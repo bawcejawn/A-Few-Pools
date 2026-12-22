@@ -76,7 +76,9 @@ can get in between. Its settings are fixed in the file and reviewed: 0.15% a sid
 5. `node deploy.js confirm <that file> https://api.koinos.io` reads everything back: code, flags, owner, no guardian, fees,
    caps, no allowance, and that nothing but this upload ever touched the address (somebody else's deal or transfer right
    after it shows here too; Claude reads each one). All lines must say `ok`.
-6. A pull request then names the address and owner in `js/pools-config.js` (`escrowUpgradeable`). Until then no page uses it.
+6. One pull request then names the address and owner in `js/pools-config.js` (`escrowUpgradeable`) AND the address in
+   `js/code-pin.js` (`ADDRESSES.escrowUpgradeable`; a test compares them). Until then no page uses it, and the page refuses to
+   send to it, also on a test chain.
 7. Move the key to the USB stick. A later upgrade needs it, together with the owner's 24-hour announcement.
 
 The pages use only the reviewed build: its fingerprint is in `js/code-pin.js`, `js/escrow-page.js`, `js/pools.js` and Koinos
