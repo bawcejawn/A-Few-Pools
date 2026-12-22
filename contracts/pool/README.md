@@ -7,7 +7,7 @@ Owner-created constant-product (x·y=k) pools with a per-pool fee the owner can 
 - **Owner share starts at 10% of each fee** (a 1% pool pays the owner 0.1% of every trade); the rest stays in the pool for liquidity providers. From v2 the owner can change it between 0% and 20% of the fee. Both caps are in the code; only a code upgrade could change them. Each change emits `pool.pool_fees_event`, and traders are protected by `min_out`.
 - Fees are rounded up, so the pool never loses to rounding. 1,000 shares are locked on the first deposit (stops share-price manipulation).
 - Trades and deposits pull tokens with `transfer(from → pool)`, so the trader approves the pool for the exact amount in the same transaction (same pattern as KoinDX).
-- Reentrancy lock on every state-changing call.
+- Reentrancy lock on every state-changing call. From v5 it holds the id of the transaction that took it, so a call back into the pool in the same transaction is refused and a lock left behind can never block a later one.
 
 ## Entry points
 | method | who | what |
@@ -19,7 +19,10 @@ Owner-created constant-product (x·y=k) pools with a per-pool fee the owner can 
 | `set_paused(value)` | owner | v2: stop/resume swaps and deposits; withdrawals always work |
 | `announce_upgrade`, `cancel_upgrade` | owner | v2: open/close the code-upload window (see below) |
 | `enable_upgrade_delay` | owner, once | v2: switch the upgrade delay on, for good (48 hours up to v4, 24 hours from v5) |
-| `set_fee_settings(fee_to, collector)` | owner | who besides the owner may collect owner fees, and where that collector's claims are paid (the owner can still claim to any address) |
+| `set_fee_settings(fee_to, collector)` | owner | who besides the owner may collect owner fees, and where that collector's claims are paid. From v5 a new setting waits 24 hours (see below) and claims go only to the owner or `fee_to` |
+| `accept_fee_settings` | owner | v5: switch on the fee settings that waited, 24 hours to 8 days after they were named |
+| `set_share_lock(value)`, `accept_share_lock` | owner | v5: name the Share lock contract; while the upgrade delay is on it waits 24 hours for `accept_share_lock` (empty = none, instant) |
+| `set_guardian(value)`, `set_token_paused(token, value)`, `set_limits(...)` | owner (the guardian may only pause) | v5 safety switches |
 | `add_liquidity(from, token_a, token_b, amount_a, amount_b, min_shares)` | anyone | first deposit sets the price; later ones use the pool ratio |
 | `remove_liquidity(from, token_a, token_b, shares, min_a, min_b)` | share holder | burn shares, get both tokens (fees included) |
 | `exit_liquidity(from, token_a, token_b, shares, min_a, min_b, hold_token)` | share holder | v3 emergency exit: like `remove_liquidity`, but `hold_token` is not sent now (for a token that refuses transfers); it is kept for `from` to collect later |
@@ -28,9 +31,35 @@ Owner-created constant-product (x·y=k) pools with a per-pool fee the owner can 
 | `swap(from, token_in, token_out, amount_in, min_out, receiver)` | anyone | exact-in swap |
 | `swap_exact_out(from, token_in, token_out, amount_out, max_in, receiver)` | anyone | v2: get exactly `amount_out`, pay at most `max_in` (quote: `get_quote_in`) |
 | `claim_owner_fees(token_a, token_b, to)` | owner or collector | sends the owner's share |
-| `get_quote`, `get_quote_in`, `get_oracle`, `get_pool`, `get_shares`, `get_version` (v4), `get_owner`, `get_pending_owner`, `get_claimable`, `get_paused`, `get_upgrade`, `get_upgrade_delay`, `get_fee_settings` | read-only | |
+| `get_quote`, `get_quote_in`, `get_oracle`, `get_pool`, `get_shares`, `get_version` (v4), `get_owner`, `get_pending_owner`, `get_claimable`, `get_paused`, `get_upgrade`, `get_upgrade_delay`, `get_fee_settings`, `get_pending_fee_settings`, `get_share_lock`, `get_pending_share_lock`, `get_guardian`, `get_limits`, `get_token_paused` (v5) | read-only | |
 
-## v4 (next upgrade, not live yet)
+## v5 (next upgrade, not live yet)
+Upload steps: [docs/pool-v5-upload.md](../../docs/pool-v5-upload.md).
+- **Fee settings wait 24 hours** (AB-211), whether or not the upgrade delay is on. `set_fee_settings` only announces
+  (`pool.fee_settings_announce_event`, the bot emails it); the owner switches it on with `accept_fee_settings` 24 hours to
+  8 days later. Turning it off (both empty) is instant. Naming the settings in use again drops the waiting ones, and so does
+  an owner handover. What this does not stop: whoever holds a stolen owner key can still claim owner fees to that owner
+  wallet at once.
+- **Use a normal wallet as guardian and as collector.** Don't name a smart-contract wallet: whether its calls are accepted
+  depends on that wallet's own code, and that is not tested here.
+- **Share lock list** (AB-213): every contract ever named as the Share lock is remembered for good and refused as a receiver of shares,
+  tokens or fees, so nothing can be sent to it by mistake. Shares a Share lock gives back (`unlock`) are never refused.
+  Only contracts named on v5 are on the list. The retired first Share lock (`14iGTHgH…AJD4U`) never was: it held no lock
+  when read on 2026-12-22, and v5 refuses new locks through it. The owner and the fee wallet can't be named as Share lock.
+  Only a Share lock contract made for this pool can be named: `set_share_lock` asks the named address for its
+  `get_settings` and refuses unless it answers with this pool's address. A wallet has no code to answer with, so no
+  provider's wallet can end up on the list, by a slip or with a stolen owner key.
+  The named contract's code runs inside the owner's transaction, so name only a Share lock whose code was checked first.
+- **Tokens must arrive in full**: a deposit or swap reads the pool's token balance before and after the transfer and is
+  refused unless exactly the credited amount arrived. So a token that keeps a part of every transfer can't be traded or
+  deposited (it would leave the pool owing more than it holds). A fee the sender pays on top is fine. Withdrawals and
+  payouts never wait for this check.
+- **Division** (`assembly/udiv.ts`): the big-number library divides wrongly, or never ends, for a few numbers around 2^63.
+  Every division goes through one helper that works those out itself.
+- **Smart-contract wallets and the Share lock**: the pool lets the Share lock move shares only for a `lock` call that is a
+  top-level operation in the transaction. A wallet that makes its calls from inside its own code can't lock shares.
+
+## v4 (live since 2026-12-06)
 - `transfer_shares` lets a liquidity provider move pool shares to another wallet (for example a new wallet, or one
   kept offline) without taking the liquidity out first. Only the shares' owner can sign it. Reserves, total shares and
   the value of every share stay exactly the same; `pool.shares_transfer_event` names both wallets.

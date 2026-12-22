@@ -49,6 +49,9 @@ const { SYSTEM_TOKENS, GUARD_OFF_CODE } = require('./code-check');
 // AB-070: the bot adds its fees/earned KOIN to a pool only while the pool's price is within this % of its own
 // time-weighted average since the previous check
 const REINVEST_PRICE_BAND_PCT = 3;
+// AB-204: a fee token's own price history (aggRef): over this many minutes at least, one reading per 15 minutes, a day of
+// them (96), and never more than 10% under the oldest ones
+const AGG_REF = Object.freeze({ minutes: 240, apartMs: 15 * 60e3, keep: 96, dayFall: 0.9 });
 // DRUGS, KOINDX and MK are loop start tokens since 2026-12-15 (Carl); named here so the log never shows their address
 // (DRUGS and MK are KoinCity tokens, not on the KoinDX token list the bot learns names from)
 const SYMS = { [VETH]: 'vETH', [VUSDT]: 'vUSDT', [VUSDC]: 'vUSDC', '17t977jJZ7DYKPQsjqtStbpvmde1DditXW': 'UP', [RLE]: 'RLE', koin: 'KOIN', vhp: 'VHP',
@@ -110,7 +113,7 @@ const useColor = () => !!(process.stdout && process.stdout.isTTY) && !process.en
 class Bot {
   constructor(cfg, opts = {}) {
     this.cfg = cfg;
-    this.chain = opts.chain || makeChain(cfg.rpc, cfg.verifyRpc || []);
+    this.chain = opts.chain || makeChain(cfg.rpc, cfg.verifyRpc || [], { spreadUrls: Bot.spreadUrls(cfg) });
     this.live = cfg.mode === 'live';
     this.dataDir = opts.dataDir || path.join(__dirname, '..', 'data');
     fs.mkdirSync(this.dataDir, { recursive: true });
@@ -298,13 +301,13 @@ class Bot {
   // Look it up by its id for a few blocks: in a block = it went through (booked as usual, once); reverted = refused
   // as usual; not found yet = the error goes up as before and the id is watched for 10 more minutes (settlePending), so
   // a late landing is still booked, by onLate (the caller's own booking) or as a 'late-landed' ledger row.
-  async sign(ops, rcLimit, onLate) {
+  async sign(ops, rcLimit, onLate, opts) {
     if (await this.isPaused()) throw new Error('paused: nothing was signed');
     // A transaction's id is a hash of its contents (no time in it): the same loop re-sent next block with the same nonce
     // can have the id of an earlier send that timed out. Once one send with that id went through, the watch for it ends,
     // so it is booked once, never again by the late check.
     const done = tx => { if (this.unsettled && tx && tx.id) this.unsettled.delete(tx.id); return tx; };
-    try { return done(await (rcLimit === undefined ? this.chain.send(this.signer, ops) : this.chain.send(this.signer, ops, rcLimit))); }
+    try { return done(await (opts ? this.chain.send(this.signer, ops, rcLimit, opts) : rcLimit === undefined ? this.chain.send(this.signer, ops) : this.chain.send(this.signer, ops, rcLimit))); }
     catch (e) {
       if (!e || !e.maybeSent || !e.txId) throw e;
       // looked up for about a block or three, never longer than settleBudgetMs (the node that just timed out may be hung)
@@ -498,13 +501,20 @@ class Bot {
     const all = [...toks, ...isContract];
     const read = await Promise.all(all.map(async t => {
       const c = cache.get(t);
-      if (c && height != null && c.height === height) return c.h;
-      try {
-        const h = String((await this.chain.codeHash(t)) || '');
-        if (!h) throw new Error('no code');
-        cache.set(t, { h, height });
-        return h;
-      } catch (e) { return { err: String(e && e.message || e) }; }
+      if (c && height != null && c.height === height) return c.h != null ? c.h : c.p;
+      // one read per contract per block, also when several loops are checked at the same time (2026-12-22): the
+      // others wait for the read already under way
+      const p = (async () => {
+        try {
+          const h = String((await this.chain.codeHash(t)) || '');
+          if (!h) throw new Error('no code');
+          return h;
+        } catch (e) { return { err: String(e && e.message || e) }; }
+      })();
+      if (height != null) cache.set(t, { p, height });
+      const h = await p;
+      if (typeof h === 'string') { if (height != null) cache.set(t, { h, height }); } else if (cache.get(t) && cache.get(t).p === p) cache.delete(t);
+      return h;
     }));
     const bad = all.filter((t, i) => typeof read[i] !== 'string');
     if (bad.length) {
@@ -708,6 +718,13 @@ class Bot {
     if (this._prices) return this._prices();
     // our pools from the last scan when they are under 10 minutes old (no extra node reads before a trade)
     return priceBook(async () => (this.ownSeen && Date.now() - this.ownSeen.at < 600e3 ? this.ownSeen.pools : this.ownPoolsNow()));
+  }
+  // 2026-12-21: the nodes a taken transaction is also handed to (loops.spreadRpc; [] = off). Default: the other nodes
+  // in rpc and verifyRpc plus the two public nodes, so it reaches more block producers sooner
+  static spreadUrls(cfg) {
+    const s = cfg && cfg.loops && cfg.loops.spreadRpc;
+    if (Array.isArray(s)) return s;
+    return [...((cfg && cfg.rpc) || []).slice(1), ...((cfg && cfg.verifyRpc) || []), 'https://api.koinos.io', 'https://api.koinosblocks.com'];
   }
   static pegHolds(equiv, l) { return !l.end || l.end === l.start || (equiv && equiv.has(l.start) && equiv.get(l.start) === equiv.get(l.end)); }
   // a token amount's worth in KOIN (raw units), from the price book; 0 if unknown
@@ -954,7 +971,7 @@ class Bot {
     let moves;
     try { moves = await this.chain.poolMoves(this.movesFrom, h); } catch (e) { this.logEvery('poolmoves', 600e3, 'reading the new blocks for pool moves failed, the loop list waits for the next scan: ' + (e && e.message ? e.message : e)); return; }
     this.movesFrom = h.height + 1;
-    if (moves) { try { this.gapBook().noteMovers(moves.movers); } catch (e) {} } // the gap book only notes
+    if (moves) { try { this.gapBook().noteMovers(moves.movers); this.gapBook().noteGains(moves.gains); } catch (e) {} } // the gap book only notes
     if (!moves || !moves.size) return;
     let changed = 0;
     // a move smaller than this share of a reserve (default 0.1%) can't open a loop outside the list's band: no rebuild,
@@ -1178,7 +1195,7 @@ class Bot {
   async readMovers() {
     const h = this.chain.lastHead;
     if (!h || this.movesFrom == null || this.movesFrom > h.height || typeof this.chain.poolMoves !== 'function') return;
-    try { const m = await this.chain.poolMoves(this.movesFrom, h); this.gapBook().noteMovers(m && m.movers); }
+    try { const m = await this.chain.poolMoves(this.movesFrom, h); this.gapBook().noteMovers(m && m.movers); this.gapBook().noteGains(m && m.gains); }
     catch (e) { this.logEvery('poolmoves', 600e3, 'reading the new blocks for pool moves failed, the loop list waits for the next scan: ' + (e && e.message ? e.message : e)); }
   }
   // Every loop that pays now (and every KOIN loop it lacks the KOIN for) is a gap. Gaps that closed since the last
@@ -1196,15 +1213,28 @@ class Bot {
     const closed = book.update(h.height, seen);
     const logMin = Number(c.gapLogKoin ?? 1), alertMin = Number(c.gapAlertKoin ?? 10);
     // one per other bot's transaction (its biggest gap): one trade closes many overlapping loops, one chance in all
-    const lost = closed.filter(g => g.lost && g.txBest && g.value >= logMin).sort((a, b) => b.value - a.value);
+    const lost0 = closed.filter(g => g.lost && g.txBest);
+    // 2026-12-21: what the closing trade really netted (its token transfers, valued in KOIN by the price book). The
+    // gap's own value is what the bot had priced it at (at its best size, its peak), which can be many times more
+    // than what was taken. The netted amount is what is told and counted when it is known.
+    for (const g of lost0) {
+      const gains = book.gainsOf(g.closer && g.closer.tx);
+      if (!gains || !gains.length) continue;
+      let k = 0n; for (const x of gains) { try { k += await this.koinValue(x.token === ADDR.KOIN ? 'koin' : x.token, BigInt(x.raw)); } catch (e) {} }
+      if (k > 0n) { g.priced = g.value; g.netted = toK(k); } // a take in tokens with no price: the bot's own price stays
+    }
+    const shown = g => (g.netted != null ? g.netted : g.value);
+    const lost = lost0.filter(g => shown(g) >= logMin).sort((a, b) => shown(b) - shown(a));
+    for (const g of lost0) if (g.netted != null) book.stats.lostKoin += g.netted - g.value; // the running total counts what was netted
     if (lost.length) {
-      const total = lost.reduce((t, g) => t + g.value, 0), top = lost[0];
+      const total = lost.reduce((t, g) => t + shown(g), 0), top = lost[0];
       const who = p => (book.watch.has(p) ? `the other loop bot (${p.slice(0, 6)}…)` : p.slice(0, 6) + '…');
       const by = [...new Set(lost.map(g => g.closer.payer))].map(who).join(', ');
-      this.log(`GAP LOST: ${lost.length} trade${lost.length > 1 ? 's' : ''} by ${by} took gaps worth about +${amt(total)} KOIN; biggest ${top.path.map(symOf).join('>')} +${amt(top.value)} KOIN, ${top.blocks} block${top.blocks === 1 ? '' : 's'} after it opened. Why not ours: ${GapBook.whyLost(top)}`);
-      for (const g of lost) this.record({ kind: 'gap-lost', path: g.path, value: +g.value.toFixed(8), by: g.closer.payer, tx: g.closer.tx, blocks: g.blocks, why: g.sent || g.why || 'not-sent' });
+      const how = top.netted != null ? ` (it netted that; we had priced the gap at up to +${amt(top.priced)} KOIN)` : ' (as we priced it; its real take was not readable)';
+      this.log(`GAP LOST: ${lost.length} trade${lost.length > 1 ? 's' : ''} by ${by} took gaps worth about +${amt(total)} KOIN; biggest ${top.path.map(symOf).join('>')} +${amt(shown(top))} KOIN${how}, ${top.blocks} block${top.blocks === 1 ? '' : 's'} after it opened. Why not ours: ${GapBook.whyLost(top)}`);
+      for (const g of lost) this.record({ kind: 'gap-lost', path: g.path, value: +shown(g).toFixed(8), priced: +g.value.toFixed(8), netted: g.netted != null, by: g.closer.payer, tx: g.closer.tx, blocks: g.blocks, why: g.sent || g.why || 'not-sent' });
       // the email says only that there is a note (levels and paths stay in the window: audit AB-081)
-      if (this.live && top.value >= alertMin) this.notifier.send('alert', 'gap-lost', Bot.PUBLIC_NOTE_TITLE, Bot.publicNoteBody(), 2 * 3600e3, Bot.PUBLIC_NOTE_OPTS).catch(() => {});
+      if (this.live && shown(top) >= alertMin) this.notifier.send('alert', 'gap-lost', Bot.PUBLIC_NOTE_TITLE, Bot.publicNoteBody(), 2 * 3600e3, Bot.PUBLIC_NOTE_OPTS).catch(() => {});
     }
     // W6: the other loop bot has not traded for hours while the pools move: probably offline
     const q = book.otherQuiet(Number(c.otherBotQuietHours ?? 6), this.lastMoveAt);
@@ -1317,6 +1347,13 @@ class Bot {
     };
     const trialUsed = new Set(best.trialToks || []);
     carry(best);
+    // 2026-12-22: with the second transaction on (chainOn), the extras go in their own transaction, which the node
+    // test-runs on the pools of its last block, WITHOUT the best loop's transaction still waiting for its block. An
+    // extra through a pool the best loop moves would be priced on pools the node doesn't see yet and refused (Carl's
+    // first log: 5 extras refused, "KOINDX: INSUFFICIENT_OUTPUT_AMOUNT"). So none of the best loop's pools go in it;
+    // the next round prices those loops on the pools as the best loop left them.
+    const chained = this.chainOn(c);
+    const bestPools = new Set(best.hops.map(h => h.pool));
     const shared = c.batchSharedPools !== false;
     const out = [];
     for (const p of [...pays].sort((x, y) => (y.value > x.value ? 1 : y.value < x.value ? -1 : 0))) {
@@ -1329,6 +1366,7 @@ class Bot {
       if (gone.has(p.l.start)) continue;
       // the whole transaction must stay small enough for a block (compute), whatever the mana
       if (Number.isFinite(maxHops) && maxHops > 0 && hopsUsed + p.hops.length > maxHops) continue;
+      if (chained && p.hops.some(h => bestPools.has(h.pool))) continue;
       let it = p;
       if (p.hops.some(h => used.has(h.pool))) {
         // no exact reserves for a shared pool (or no exact loop to carry them): it can't be priced again, so it waits.
@@ -1355,6 +1393,15 @@ class Bot {
       hopsUsed += it.hops.length;
       (it.trialToks || []).forEach(t => trialUsed.add(t));
       out.push(it);
+    }
+    // 2026-12-21: a loop worth most of the group goes ALONE. One transaction is all-or-nothing, so a small extra loop
+    // whose pool someone moved a block earlier sank a +95 KOIN loop twice (the other bot took it). When the extras add
+    // under loops.soloSharePct (default 80: the best loop is 80%+ of the group's value) they wait for the next round.
+    // (when the extras go as their own transaction right behind the best loop, chainOn, the best loop is alone anyway)
+    const soloPct = Number(c.soloSharePct ?? 80);
+    if (out.length && !this.chainOn(c) && Number.isFinite(soloPct) && soloPct > 0 && soloPct <= 100 && typeof best.value === 'bigint' && best.value > 0n) {
+      const total = out.reduce((s, x) => s + (typeof x.value === 'bigint' && x.value > 0n ? x.value : 0n), best.value);
+      if (best.value * 10000n >= BigInt(Math.round(soloPct * 100)) * total) return [];
     }
     return out;
   }
@@ -1410,18 +1457,63 @@ class Bot {
     return { ...it, pathIds, minOut, info };
   }
 
-  async loopTrade({ best, known, c }, round = 0) {
+  // 2026-12-22: several loops ready at once go as TWO transactions: the best loop alone, and the rest right behind it
+  // with the next nonce, sent without waiting for the first one's block. The best loop is never sunk by a small loop
+  // whose pool moved, and the small ones lose no block. On with loops.chainExtras: true (off by default until it has
+  // been seen working on mainnet); a node that refuses the second one (an older node that only counts nonces in
+  // blocks) turns it off for 6 hours (the loops then ride together in one transaction, as before).
+  chainOn(c) { return !!(this.live && (c || {}).chainExtras === true && !(this.chainOffUntil > Date.now())); }
+  async loopTradeChained(group, { best, known, c }, round) {
+    let release;
+    const sub = new Promise(r => { release = r; });
+    // AB-098 with two transactions in flight: one KOIN balance before both and one after both, so a shortfall in one
+    // can't hide behind the other's gain; the loops that landed are booked together after that check
+    const landed = [];
+    const before = group.some(g => g.l.start === 'koin') ? Promise.resolve().then(() => this.chain.balance('koin', this.address)).catch(() => null) : null;
+    const p1 = this.loopTrade({ best, known, c, ready: [group[0]], ch: { onSubmitted: s => release(s), noContinue: true, landed } }, round)
+      .then(v => { release(null); return v; }, e => { release(null); throw e; });
+    const first = await sub; // the node took the best loop's transaction (or it ended without being taken)
+    const p2 = first ? this.loopTrade({ best, known, c, ready: group.slice(1), ch: { after: first, noContinue: true, landed } }, round) : Promise.resolve(null);
+    const [r1, r2] = await Promise.allSettled([p1, p2]);
+    const koinLanded = landed.filter(g => g.l.start === 'koin');
+    if (koinLanded.length && before) await this.loopReconcile(koinLanded, await before);
+    for (const g of landed) await this.loopBook(g, round);
+    // the best loop landed but the second transaction was not in a block within the wait: it may be stuck between
+    // nodes (a producer that heard of it before the first refuses its nonce). Back to one transaction for 6 hours
+    if (r1.status === 'fulfilled' && r1.value === 'landed' && r2.status === 'fulfilled' && r2.value === 'sent') {
+      this.chainOffUntil = Date.now() + 6 * 3600e3;
+      this.log('the second transaction (sent right behind the best loop) was not in a block in time; for 6 h the extra loops ride in one transaction with the best loop again');
+    }
+    for (const r of [r1, r2]) if (r.status === 'rejected') throw r.reason;
+    if ((r1.value === 'landed' || r2.value === 'landed') && round + 1 < (c.maxRounds ?? 10)) return this.loopCheck(round + 1);
+  }
+
+  async loopTrade({ best, known, c, ready, ch }, round = 0) {
     if (!best) return;
     const group = [];
     let dropped = false;
-    for (const it of [best, ...(best.extra || [])]) {
-      // a loop priced on the pools as the loops before it leave them (W2) is only right if all of those go: once one
-      // is left out, later re-priced loops are left out too (their minimum return could be wrong)
-      if (dropped && it.regrouped) continue;
-      const r = await this.loopReady(it, known, c);
-      if (r) group.push(r); else if (it === best) return; // the best loop failed its checks: as before, nothing is sent
-      else dropped = true;
+    // the last group reverted in its block: the next transaction sent carries the best loop alone (2026-12-21). Read
+    // here, where loops are really sent, so pricing passes that send nothing (VHP compare, a failed check) don't use it up
+    const soloNow = !ch && !!this.soloNext;
+    if (ready) group.push(...ready); // two transactions (loopTradeChained): the loops were checked already
+    else {
+      // 2026-12-22 (speed): every loop's checks (code pins, Guard list, nodes agreeing on the reserves) run at the same
+      // time instead of one loop after another: each is node reads, so a group of 8 waited 8 round trips. Every loop
+      // that goes still passed all of its own checks; the rules below are applied in the same order as before.
+      const items = soloNow ? [best] : [best, ...(best.extra || [])];
+      const FAILED = Symbol('failed');
+      const checked = await Promise.all(items.map(it => Promise.resolve().then(() => this.loopReady(it, known, c)).catch(e => ({ [FAILED]: e }))));
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i], r = checked[i];
+        // a loop priced on the pools as the loops before it leave them (W2) is only right if all of those go: once one
+        // is left out, later re-priced loops are left out too (their minimum return could be wrong)
+        if (dropped && it.regrouped) continue;
+        if (r && r[FAILED]) throw r[FAILED]; // as before: a check that threw stops the pass (reached in loop order)
+        if (r) group.push(r); else if (it === best) return; // the best loop failed its checks: as before, nothing is sent
+        else dropped = true;
+      }
     }
+    if (!ch && group.length > 1 && this.chainOn(c)) return this.loopTradeChained(group, { best, known, c }, round);
     if (this.live) {
       const tSend = Date.now();
       const ops = [];
@@ -1439,21 +1531,32 @@ class Bot {
       // AB-098: the bot's KOIN balance as the transaction goes out, read alongside the send (no added wait), so the
       // KOIN profit booked can never be more than the balance really rose
       const koinLoops = group.filter(g => g.l.start === 'koin');
-      const koinBefore = koinLoops.length ? Promise.resolve().then(() => this.chain.balance('koin', this.address)).catch(() => null) : null;
+      const koinBefore = koinLoops.length && !(ch && ch.landed) ? Promise.resolve().then(() => this.chain.balance('koin', this.address)).catch(() => null) : null;
       // several loops: each keeps its own mana ceiling (LOOP_TX_MANA_KOIN), so the ceiling is that many times one loop's
       // a send that timed out but lands later is booked then (settlePending), with the same rows as below. AB-098: the
       // late path books from the block receipt (reverted = never booked); the balance cap below needs the balance at
       // send time, which a late landing no longer has, so it books the planned profit of a receipt that went through
       const onLate = async late => { Bot.markSent(group, late); this.markGaps(group, 'landed'); this.pinClean(group.flatMap(g => g.pathIds)); for (const g of group) await this.loopBook(g, round); };
-      try { tx = await (group.length > 1 ? this.sign(ops, fromK(LOOP_TX_MANA_KOIN) * BigInt(group.length), onLate) : this.sign(ops, undefined, onLate)); }
+      if (soloNow) this.soloNext = false; // used up by this send, whatever its outcome
+      const sendOpts = ch ? { after: ch.after, onSubmitted: ch.onSubmitted } : undefined;
+      try { tx = await (group.length > 1 ? this.sign(ops, fromK(LOOP_TX_MANA_KOIN) * BigInt(group.length), onLate, sendOpts) : this.sign(ops, undefined, onLate, sendOpts)); }
       catch (e) {
         const msg = String(e && e.message ? e.message : e);
         if (TRANSPORT.test(msg)) throw e;
         // paused while this pass was running: nothing was signed and nothing is wrong with the loops
         if (/^paused: nothing was signed/.test(msg)) return;
+        // the second of two transactions refused for its nonce: this node only counts nonces of transactions already in
+        // a block. Nothing was sent and nothing is wrong with the loops: they ride together again for 6 hours
+        if (ch && ch.after && /nonce/i.test(msg)) {
+          this.chainOffUntil = Date.now() + 6 * 3600e3;
+          this.log(`the node did not take a second transaction before the first one's block (${msg.slice(0, 120)}); for 6 h the extra loops ride in one transaction with the best loop again`);
+          return 'stop';
+        }
         // a clash with another of the bot's own transactions, not a problem with the loop: try again next block
         if (/nonce/i.test(msg)) { this.log('loop waits a block (another bot transaction was still pending)'); return; }
         // a group's bigger mana ceiling did not fit next to a pending transaction: the best loop alone may still fit
+        // (the extras of two transactions just wait: the best loop has its own transaction already)
+        if (MANA_SHORT.test(msg) && group.length > 1 && ch) { this.logEvery('manashort2', 300e3, `the extra loops wait for mana (the best loop's transaction holds it): ${msg.slice(0, 120)}`); return 'stop'; }
         if (MANA_SHORT.test(msg) && group.length > 1) return this.loopTrade({ best: { ...best, extra: [] }, known, c }, round);
         // out of mana for now (the node counts the mana every pending transaction of the bot may use): nothing is
         // wrong with the loop, so don't park it, and don't try every other loop this block either; retry next block
@@ -1465,11 +1568,33 @@ class Bot {
         // traded, nothing booked. Not a group refusal (no longer group pause); a single loop is parked so a contested
         // loop doesn't keep burning mana; a group waits for the next block
         if (e && e.revertedInBlock) {
-          this.record({ kind: 'loop-reverted-in-block', n: group.length, tx: e.txId, error: msg.slice(0, 300), round });
+          const lat = this.speedNote(group, e.timing, tSend, 'reverted', e.block);
+          this.record({ kind: 'loop-reverted-in-block', n: group.length, tx: e.txId, error: msg.slice(0, 300), round, lat });
           if (group.length === 1) {
-            (this.badLoops = this.badLoops || new Map()).set(Bot.loopKey(group[0].l), Date.now() + mins * 60e3);
-            this.log(`LOOP reverted in its block (mana used, nothing traded), parked ${mins} min: ${group[0].pathIds.map(symOf).join('>')}`);
-          } else this.log(`LOOP group of ${group.length} reverted in its block (mana used, nothing traded); trying again next block`);
+            // 2026-12-21: a lost race is not a broken loop. The first revert parks nothing: the loop is priced again
+            // from the pools as the winning trade left them, and goes again only if it still pays. Reverts of the
+            // same loop in a row (within 10 min) park it: 2 min, then loops.failCooldownMin (a loop the chain keeps
+            // refusing must not keep burning mana). A loop that lands starts the count again.
+            const key = Bot.loopKey(group[0].l), runs = this.revertRuns = this.revertRuns || new Map();
+            // the count is kept past the long park, so a loop that keeps reverting stays parked the long way
+            const keepMs = Math.max(10, (Number(mins) || 30) + 10) * 60e3;
+            const was = runs.get(key), n = was && Date.now() - was.at < keepMs ? was.n + 1 : 1;
+            runs.set(key, { n, at: Date.now() });
+            if (runs.size > 500) for (const [k, v] of runs) if (Date.now() - v.at >= keepMs) runs.delete(k);
+            const waitMin = n === 1 ? 0 : n === 2 ? 2 : mins;
+            if (waitMin) (this.badLoops = this.badLoops || new Map()).set(key, Date.now() + waitMin * 60e3);
+            const path = group[0].pathIds.map(symOf).join('>');
+            this.log(n === 1
+              ? `LOOP reverted in its block (another trade got there first; mana used, nothing traded): priced again from the new pools next block: ${path}`
+              : `LOOP reverted in its block ${n} times in a row (mana used, nothing traded), parked ${waitMin} min: ${path}`);
+          } else if (ch) {
+            this.log(`LOOP extra loops (${group.length}, sent right behind the best loop) reverted in their block (mana used, nothing traded)`);
+          } else {
+            // 2026-12-21: the next send is the best loop ALONE (priced again): one moved pool in a small extra loop
+            // must not sink the big one a second time
+            this.soloNext = true;
+            this.log(`LOOP group of ${group.length} reverted in its block (mana used, nothing traded); next block the best loop goes alone`);
+          }
           return;
         }
         // several loops refused together: no single loop is to blame yet, so none is parked. Sending several at
@@ -1478,35 +1603,51 @@ class Bot {
         if (group.length > 1) {
           // groups never switch off for good (Carl 2026-12-08: the bot must keep going unattended, no restart): one
           // loop per block always runs, and groups are tried again after a pause that doubles with each refusal in
-          // a row (30 min, 1 h, 2 h ... at most loops.batchMaxPauseHours, 24 by default); one group that goes
-          // through starts the count again
+          // a row (loops.groupPauseMin, else loops.failCooldownMin, 30 by default; then twice that, 4x ... at most
+          // loops.batchMaxPauseHours, 24 by default); one group that goes through starts the count again.
+          // (2026-12-22: loops.groupPauseMin; a refused second transaction waits 1 min when it is not set. A refusal
+          // costs no mana, while every minute without groups made each loop wait ~10 s for the one before it.)
           this.batchRefusals = (this.batchRefusals || 0) + 1;
           // odd settings (0, negative, not a number) fall back to the defaults, so a pause always happens
           const pos = (v, d) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : d);
           const capMin = pos(c.batchMaxPauseHours, 24) * 60;
-          const pauseMin = Math.min(capMin, pos(mins, 30) * 2 ** Math.min(this.batchRefusals - 1, 20));
+          const pauseMin = Math.min(capMin, pos(c.groupPauseMin, ch ? 1 : pos(mins, 30)) * 2 ** Math.min(this.batchRefusals - 1, 20));
           this.batchOffUntil = Date.now() + pauseMin * 60e3;
-          const pauseTxt = pauseMin >= 60 ? `${+(pauseMin / 60).toFixed(1)} h` : `${pauseMin} min`;
+          const pauseTxt = pauseMin >= 60 ? `${+(pauseMin / 60).toFixed(1)} h` : `${+pauseMin.toFixed(2)} min`;
+          this.record({ kind: 'loop-batch-refused', n: group.length, error: msg.slice(0, 300), round, second: !!ch });
+          if (ch) {
+            // the extras of two transactions: the best loop went in its own transaction already
+            this.log(`LOOP second transaction (${group.length} extra loops) refused (${msg.slice(0, 200)}); the best loop went alone in its own transaction; groups again in ${pauseTxt}`);
+            return 'stop';
+          }
           this.log(`LOOP group of ${group.length} refused (${msg.slice(0, 200)}); sending the best loop alone now, one loop per transaction for ${pauseTxt}, then groups are tried again by themselves`);
-          this.record({ kind: 'loop-batch-refused', n: group.length, error: msg.slice(0, 300), round });
           return this.loopTrade({ best: { ...best, extra: [] }, known, c }, round);
+        }
+        // the second transaction with one extra loop in it: refused on the pools before the best loop's trade, not
+        // shown to be broken, so nothing is parked; the next round prices it again
+        if (ch && ch.after) {
+          this.log(`LOOP second transaction (1 extra loop) refused (${msg.slice(0, 200)}); the best loop went alone in its own transaction; the extra is priced again next round`);
+          this.record({ kind: 'loop-batch-refused', n: 1, error: msg.slice(0, 300), round, second: true });
+          return 'stop';
         }
         // the chain refused it (nothing was sent, no mana used): park this loop and try the next one
         const { l, hops, pathIds, info } = group[0];
         (this.badLoops = this.badLoops || new Map()).set(Bot.loopKey(l), Date.now() + mins * 60e3);
         this.log(`LOOP refused, parked ${mins} min: ${pathIds.map(symOf).join('>')} [${info.venues.join('+')}] pools ${hops.map(h => h.pool).join(',')}: ${msg.slice(0, 300)}`);
         this.record({ kind: 'loop-refused', ...info, pools: hops.map(h => h.pool), error: msg.slice(0, 300), round });
-        if (round + 1 < (c.maxRounds ?? 10)) return this.loopCheck(round + 1);
+        // AB-098 (RUN 6): a refusal ends this pass; the next block prices every loop again from fresh pools (no burst
+        // of up to maxRounds more sends after a refusal)
         return;
       }
       if (group.length > 1) this.batchRefusals = 0;
+      if (this.revertRuns && tx && tx.included !== false) for (const g of group) this.revertRuns.delete(Bot.loopKey(g.l)); // landed: its revert count starts again
       // AB-098: sent, but not seen in a block yet: nothing is booked now. The late check (settlePending) books it from
       // its block receipt once it is there (onLate), or drops it when it reverted or never landed.
       if (this.live && tx && tx.included === false && tx.id) {
         (this.unsettled = this.unsettled || new Map()).set(tx.id, { at: Date.now(), onLate });
         this.record({ kind: 'send-unknown', tx: tx.id });
         this.log(`loop transaction ${tx.id} is not in a block yet: booked only once its block receipt shows it went through`);
-        return;
+        return 'sent';
       }
       Bot.markSent(group, tx);
       if (koinBefore) await this.loopReconcile(koinLoops, await koinBefore);
@@ -1516,11 +1657,35 @@ class Bot {
       // W1 timing, on the first loop of the transaction (spec 6.2): how old the block was when the bot started
       // sending, how long pricing took, and how long from send to the block holding it. Measured, never guessed.
       const head = this.chain.lastHead;
-      group[0].info.lat = { blockAgeMs: head && head.time ? tSend - head.time : undefined, priceMs: this.passAt ? tSend - this.passAt : undefined, toBlockMs: Date.now() - tSend, included: tx.included !== false };
+      group[0].info.lat = { blockAgeMs: head && head.time ? tSend - head.time : undefined, priceMs: this.passAt ? tSend - this.passAt : undefined, toBlockMs: Date.now() - tSend, included: tx.included !== false,
+        ...this.speedNote(group, tx.timing, tSend, tx.included !== false ? 'landed' : 'sent', tx.block) };
     }
     if (!this.live) this.markGaps(group, 'landed');
+    // one of two transactions: checked against the balance and booked by loopTradeChained, once both are done
+    if (ch && ch.landed) { ch.landed.push(...group); return 'landed'; }
     for (const g of group) await this.loopBook(g, round);
+    if (ch && ch.noContinue) return 'landed'; // one of two transactions: loopTradeChained goes on once both are done
     if (round + 1 < (c.maxRounds ?? 10)) return this.loopCheck(round + 1);
+  }
+
+  // 2026-12-22 speed log: where the time went between the bot seeing a block and its loop transaction landing (or
+  // reverting), for a loop worth loops.gapLogKoin+ (window), and on every send in the ledger (lat). Measured on the
+  // bot's own clock only (block timestamps come from the producers' clocks and can be seconds off).
+  speedNote(group, timing, tSend, outcome, block) {
+    const seen = this.sawHead, t = timing || {};
+    const lat = {
+      sinceSeenMs: seen && seen.at ? tSend - seen.at : undefined, seenHeight: seen ? seen.height : undefined,
+      priceMs: this.passAt ? tSend - this.passAt : undefined, queueMs: t.queueMs, submitMs: t.submitMs, nodeToBlockMs: t.toBlockMs,
+    };
+    try {
+      const worth = group.reduce((s, g) => s + (typeof g.value === 'bigint' ? toK(g.value) : g.l && g.l.start === 'koin' && g.plan ? toK(g.plan.profit) : 0), 0);
+      const min = Number((this.cfg.loops || {}).gapLogKoin ?? 1);
+      if (worth >= min) {
+        const ms = v => (Number.isFinite(v) ? `${Math.round(v)} ms` : '?');
+        this.log(`speed: ${group.length > 1 ? group.length + ' loops' : 'loop'} worth ~+${amt(worth)} KOIN ${outcome}${block ? ' in block ' + block : ''}: sent ${ms(lat.sinceSeenMs)} after the bot saw block ${lat.seenHeight ?? '?'} (pricing and checks ${ms(lat.priceMs)}, waiting behind an earlier send ${ms(lat.queueMs)}), node took it in ${ms(lat.submitMs)}, then ${ms(lat.nodeToBlockMs)} to its block`);
+      }
+    } catch (e) { /* a log line never stops a trade */ }
+    return lat;
   }
 
   // the transaction id on each loop of a sent group (and its size), and its mana once
@@ -1659,6 +1824,7 @@ class Bot {
       const h = await this.chain.head();
       if (h.height === this.lastHeight) return;
       this.lastHeight = h.height;
+      this.sawHead = { height: h.height, at: Date.now() }; // speed log: when the bot first saw this block
       newBlock = true;
       // sends that timed out earlier: book any that went into a block since (W9a)
       try { await this.settlePending(); } catch (e) { this.logEvery('settle', 300e3, 'checking a timed-out send will retry: ' + (e && e.message ? e.message : e)); }
@@ -2016,8 +2182,13 @@ class Bot {
     if (t.kind === 'pool' && !(this.cfg.ownPools || {}).contract) this.logEvery('upgrade-nocontract', 24 * 3600e3, `ownPools.contract is empty in config.json: the upgrade watch checks the live pool ${contract}`);
     let s = null; try { s = JSON.parse(fs.readFileSync(this.upgradeFile(t), 'utf8')); } catch (e) {}
     if (!s || typeof s !== 'object' || s.contract !== contract) s = { contract };
-    const when = ms => { const n = Number(ms); return n > 0 ? new Date(n).toLocaleString('en-US', { timeZone: c.timeZone || 'America/New_York', dateStyle: 'medium', timeStyle: 'short' }) + ` (${new Date(n).toISOString()})` : '-'; };
-    const st = await this.chain.upgradeState(contract, undefined, t.kind);
+// a time anyone can write into an event: one no clock can show must not stop the whole check
+    const when = ms => { const n = Number(ms); return !(n > 0) ? '-' : n > 8.64e15 ? `an impossible time (${String(ms).slice(0, 30)})` : new Date(n).toLocaleString('en-US', { timeZone: c.timeZone || 'America/New_York', dateStyle: 'medium', timeStyle: 'short' }) + ` (${new Date(n).toISOString()})`; };
+    // when the contract's state (or owner) can't be read, its history still is: an upload or a pause is told all the same,
+    // and the failed read is reported at the end
+    let st, readErr = null;
+    try { st = await this.chain.upgradeState(contract, undefined, t.kind); }
+    catch (e) { if (!s.started) throw e; readErr = e; st = { announcedAt: s.announcedAt, allowedFrom: '0', allowedUntil: '0', hash: s.hash, flags: s.flags }; }
     const alerts = [];
     const panel = 'https://afewpools.com/#pools';
     if (!s.started) {
@@ -2034,9 +2205,9 @@ class Bot {
             : `The upgrade announcement of ${n} contract \`${contract}\` (made ${when(s.announcedAt)}) is now cancelled.` });
       }
       // keyed by old -> new and the time: a change back to code seen before (A -> B -> A -> B) emails every time (AB-047)
-      if (st.hash && s.hash && st.hash !== s.hash) alerts.push({ key: `hash:${s.hash}>${st.hash}@${Date.now()}`, title: `ALERT: ${n} contract CODE CHANGED`,
+      if (st.hash && s.hash && st.hash !== s.hash) alerts.push({ key: `hash:${s.hash}>${st.hash}@${Date.now()}.${s.changes = (s.changes || 0) + 1}`, title: `ALERT: ${n} contract CODE CHANGED`,
         body: `The code of ${n} contract \`${contract}\` changed.\n\nOld hash: \`${s.hash}\`\nNew hash: \`${st.hash}\`\nPermissions: ${st.flags}\n\n**If you did not upload this, stop using the ${n} and check it now.**` });
-      else if (st.flags && s.flags && st.flags !== s.flags) alerts.push({ key: `flags:${s.flags}>${st.flags}@${Date.now()}`, title: `ALERT: ${n} contract permissions changed`,
+      else if (st.flags && s.flags && st.flags !== s.flags) alerts.push({ key: `flags:${s.flags}>${st.flags}@${Date.now()}.${s.changes = (s.changes || 0) + 1}`, title: `ALERT: ${n} contract permissions changed`,
         body: `The permission flags of ${n} contract \`${contract}\` changed.\n\nBefore: ${s.flags}\nNow: ${st.flags}` });
     }
     // events in the contract's history since the last check
@@ -2047,7 +2218,7 @@ class Bot {
     let ho = { events: [], next: null }, hOld = { events: [] }, owner = null;
     const ownerAlerts = []; let ownerHistMissing = false;
     if (this.chain.getOwner && t.kind !== 'sharelock') {
-      owner = await this.chain.getOwner(contract, t.kind);
+      try { owner = await this.chain.getOwner(contract, t.kind); } catch (e) { if (!s.owner) throw e; readErr = readErr || e; owner = s.owner; }
       if (owner && owner !== contract) {
         const fresh = s.owner !== owner || s.ownerSeq == null;
         ho = await this.chain.upgradeEvents(owner, fresh ? null : s.ownerSeq, undefined, { contract });
@@ -2057,29 +2228,68 @@ class Bot {
       // a handover is itself an alert, and the OLD owner's history is read up to now in the same check, so an
       // announce + upload paid by the old owner (or the handover event, which names the old owner) is never skipped
       if (s.owner && owner !== s.owner) {
-        ownerAlerts.push({ key: `owner:${s.owner}>${owner}@${Date.now()}`, title: `ALERT: ${n} contract OWNER CHANGED`,
+        ownerAlerts.push({ key: `owner:${s.owner}>${owner}@${Date.now()}.${s.changes = (s.changes || 0) + 1}`, title: `ALERT: ${n} contract OWNER CHANGED`,
           body: `The owner of ${n} contract \`${contract}\` changed.\n\nBefore: \`${s.owner}\`\nNow: \`${owner}\`\n\n**If you did not do this, stop using the ${n} and check it now.**` });
         if (s.ownerSeq != null && s.owner !== contract) hOld = await this.chain.upgradeEvents(s.owner, s.ownerSeq, undefined, { contract });
       }
     }
-    s.seen = Array.isArray(s.seen) ? s.seen.slice(-50) : [];
+    s.seen = Array.isArray(s.seen) ? s.seen.slice(-1000) : [];
     alerts.push(...ownerAlerts);
-    for (const e of [...h.events, ...hOld.events, ...ho.events]) {
+    // AB-207: one transaction can hold the same event more than once (pause, then resume): each one counts. The same
+    // event listed in both histories has the same place in its transaction, so it is still one.
+    // one transaction may pause several tokens: each gets its own key (and note)
+    const evKey = e => `ev:${e.tx}:${e.name}` + (e.name === 'pool.token_paused_event' && (e.args || {}).token ? ':' + e.args.token : '');
+    const nth = list => { const c = new Map(); return list.map(e => { const k = evKey(e), n = c.get(k) || 0; c.set(k, n + 1); return { ...e, nth: n }; }); };
+    // AB-207: a pause or resume of the whole contract, and settings changes, are gathered over this check and sent as
+    // ONE full alert each with the state they ended in: always emailed, and a burst of them in one check costs one email
+    const flips = [], settings = [], rules = [];
+    // the money fields of a Baskets settings event (Votes has none), compared with the last ones seen
+    const money = a => ['fee_to', 'pay_token', 'price_per_week', 'request_fee', 'max_active'].map(k => a[k] || '').join('|');
+    const noteSettings = (e, handover = false) => {
+      const a = e.args || {}, now = a.decodeFailed ? null : money(a);
+      // (a handover event is a settings alert too when the payment values changed, or were never seen before)
+      if (!handover || (t.kind === 'baskets' && now != null && now !== s.settings)) settings.push({ e, before: s.settings });
+      if (now != null) s.settings = now;
+    };
+    for (const e of [...nth(h.events), ...nth(hOld.events), ...nth(ho.events)]) {
       const a = e.args || {};
-      // one transaction may pause several tokens: each gets its own key (and email)
-      const key = `ev:${e.tx}:${e.name}` + (e.name === 'pool.token_paused_event' && a.token ? ':' + a.token : '');
+      const key = evKey(e) + (e.nth ? '#' + e.nth : '');
       if (s.seen.includes(key)) continue;
       s.seen.push(key);
       if (e.name === 'upload_contract') alerts.push({ key, title: `ALERT: new code UPLOADED to the ${n} contract`, body: `Transaction ${e.tx} uploaded new code to ${n} contract \`${contract}\`.\n\n**If you did not do this, stop using the ${n} and check it now.**` });
-      // AB-171: escrow role, pause, settings and upgrade events (read without decoding: any of them is worth a look)
+      // AB-171: escrow role, pause, settings and upgrade events (any of them is worth a look)
+      else if (e.name === 'escrow.pause_event' && !a.decodeFailed && a.token) alerts.push({ key, low: true, title: a.paused ? `${n}: a token was PAUSED` : `${n}: a token was resumed`, body: `Transaction ${e.tx} ${a.paused ? 'paused' : 'resumed'} token \`${a.token}\` in ${n} contract \`${contract}\` (by \`${a.by || '?'}\`).\n\nIf you did not do this, check the Owner panel (${panel}).` });
+      else if (e.name === 'escrow.pause_event' && typeof a.paused === 'boolean') { flips.push({ e, key, paused: a.paused }); s.paused = a.paused; }
+      // AB-265: an upgrade announcement names the code it is for; a decode that failed still sends the plain alert below
+      else if (e.name === 'escrow.upgrade_event' && (a.applied || a.cancelled || Number(a.announced_at || 0) > 0)) {
+        const did = a.applied ? 'APPLIED' : a.cancelled ? 'cancelled' : 'ANNOUNCED';
+        const code = a.code ? `\n\nCode sha256: \`${a.code}\`\nPermissions: ${a.flags}` : '';
+        alerts.push({ key, title: a.cancelled && !a.applied ? `${N} upgrade announcement cancelled` : `ALERT: ${n} upgrade ${did}`, body: `Transaction ${e.tx} on ${n} contract \`${contract}\`: ` +
+          (a.applied ? 'the announced upgrade was applied (its new code is in place).' : a.cancelled ? `the upgrade announcement${Number(a.announced_at) ? ' of ' + when(a.announced_at) : ''} was cancelled.` : `an upgrade was announced at ${when(a.announced_at)}; new code can be uploaded from ${when(a.allowed_from)} until ${when(a.allowed_until)}.`) +
+          code + `\n\n**If you did not do this, ${a.cancelled && !a.applied ? 'check the Owner panel' : a.applied ? 'stop using the escrow and check it' : 'cancel it in the Owner panel'} (${panel}) now.**${a.code ? ' Check that the code is the build Claude gave you.' : ''}` });
+      }
+      else if (e.name === 'escrow.parked_event' && !a.decodeFailed) {
+        const shown = a.deals.slice(0, 50);
+        alerts.push({ key, title: `ALERT: ${n} deals set aside for an upgrade`, body: `Transaction ${e.tx} set aside ${a.deals.length} deal${a.deals.length === 1 ? '' : 's'} in ${n} contract \`${contract}\`, because their token is frozen, so that the upgrade announced at ${when(a.announced_at)} can go in (by \`${a.by || '?'}\`).\n\nDeal numbers: ${shown.join(', ') || 'none'}${a.deals.length > shown.length ? ` ... and ${a.deals.length - shown.length} more` : ''}\n\n**If you did not do this, check the escrow and cancel the upgrade in the Owner panel (${panel}) now.**` });
+      }
       else if (/^escrow\./.test(e.name)) {
-        const what = { 'escrow.upgrade_event': 'an upgrade was announced, cancelled or applied', 'escrow.owner_event': 'an owner handover was proposed or completed', 'escrow.guardian_event': 'the pause-only guardian changed', 'escrow.settings_event': 'fee settings were announced or changed', 'escrow.pause_event': 'a pause or resume' }[e.name] || e.name;
-        alerts.push({ key, low: e.name === 'escrow.pause_event', title: e.name === 'escrow.pause_event' ? `${n}: paused or resumed` : `ALERT: ${n} ${e.name.slice(7).replace('_event', '')} change`, body: `Transaction ${e.tx} on ${n} contract \`${contract}\`: ${what}.\n\n**If you did not do this, check the escrow on its page and in the Owner panel (${panel}) now.** Makers can cancel their deals at any time.` });
+        const what = { 'escrow.upgrade_event': 'an upgrade was announced, cancelled or applied', 'escrow.owner_event': 'an owner handover was proposed or completed', 'escrow.guardian_event': 'the pause-only guardian changed', 'escrow.settings_event': 'fee settings were announced or changed', 'escrow.pause_event': 'a pause or resume', 'escrow.parked_event': 'deals in a frozen token were set aside so an upgrade can go in' }[e.name] || e.name;
+        alerts.push({ key, title: e.name === 'escrow.pause_event' ? `ALERT: ${n}: paused or resumed` : `ALERT: ${n} ${e.name.slice(7).replace('_event', '')} change`, body: `Transaction ${e.tx} on ${n} contract \`${contract}\`: ${what}.\n\n**If you did not do this, check the escrow on its page and in the Owner panel (${panel}) now.** Makers can cancel their deals at any time.` });
       }
       // a handover proposed or accepted (pool.owner_event; Baskets and Votes settings events that name a new or
       // proposed owner): the next owner could pay for an upload whose history the watch has not read yet
-      else if (e.name === 'pool.owner_event' || (/^(baskets|votes)\.settings_event$/.test(e.name) && ((a.pending_owner && a.pending_owner !== owner) || (a.owner && s.owner && a.owner !== s.owner)))) alerts.push({ key, title: `ALERT: ${n} contract owner handover`, body: `Transaction ${e.tx} proposed or completed a new owner for ${n} contract \`${contract}\` (owner ${a.owner || '?'}${a.pending_owner || a.pending ? ', proposed ' + (a.pending_owner || a.pending) : ''}).\n\n**If you did not do this, check it now.**` });
+      // (AB-207: a handover that also changes where payments go, or a price, is a settings alert too)
+      else if (e.name === 'pool.owner_event' || (/^(baskets|votes)\.settings_event$/.test(e.name) && ((a.pending_owner && a.pending_owner !== owner) || (a.owner && s.owner && a.owner !== s.owner)))) {
+        if (e.name !== 'pool.owner_event') noteSettings(e, true);
+        alerts.push({ key, title: `ALERT: ${n} contract owner handover`, body: `Transaction ${e.tx} proposed or completed a new owner for ${n} contract \`${contract}\` (owner ${a.owner || '?'}${a.pending_owner || a.pending ? ', proposed ' + (a.pending_owner || a.pending) : ''}).\n\n**If you did not do this, check it now.**` });
+      }
       // AB-122: where the fees go, and how high they are, are owner switches a stolen key would use: always emailed
+      // pool v5 (AB-211): a new fee wallet is only announced; the owner can switch it on 24 h later. Empty = the waiting
+      // one was dropped. Arguments that could not be read are never reported as calm.
+      else if (e.name === 'pool.fee_settings_announce_event') {
+        const calm = !a.decodeFailed && !a.fee_to && !a.collector;
+        alerts.push({ key, low: calm, title: calm ? `${n} waiting fee wallet change dropped` : `ALERT: ${n} fee wallet change announced`, body: calm ? `Transaction ${e.tx} dropped the waiting fee wallet change of ${n} contract \`${contract}\`. The fee wallet in use stays.` : `Transaction ${e.tx} named the next fee settings of ${n} contract \`${contract}\`: ${a.decodeFailed ? 'I could not read which wallets it names' : `fee wallet ${a.fee_to ? '`' + a.fee_to + '`' : 'none'}, collector ${a.collector ? '`' + a.collector + '`' : 'none'}`}${this.address ? ` (this bot is \`${this.address}\`)` : ''}. The owner can switch it on after ${a.allowed_from ? when(a.allowed_from) : 'the 24 h wait'}.\n\n**If you did not do this, cancel it in the Owner panel (${panel}) now, and treat the owner key as stolen.**` });
+      }
       else if (e.name === 'pool.fee_settings_event') alerts.push({ key, title: `ALERT: ${n} fee wallet settings changed`, body: `Transaction ${e.tx} set where ${n} contract \`${contract}\` sends its owner fees: fee wallet ${a.fee_to ? '`' + a.fee_to + '`' : 'none'}, collector ${a.collector ? '`' + a.collector + '`' : 'none'}${this.address ? ` (this bot is \`${this.address}\`)` : ''}.\n\n**If you did not do this, set them back in the Owner panel (${panel}) now.**` });
       else if (e.name === 'pool.pool_fees_event') {
         // an event that could not be read counts as a raise (full alert), never as a quiet note
@@ -2087,14 +2297,15 @@ class Bot {
         const pct = v => (Number(v || 0) / 100) + '%';
         alerts.push({ key, low: !up, title: up ? `ALERT: ${n} swap fees RAISED` : `${n} swap fees changed`, body: `Transaction ${e.tx} changed the fees of pool ${a.token_a || '?'} / ${a.token_b || '?'} in ${n} contract \`${contract}\`: swap fee ${pct(a.old_fee_bps)} -> ${pct(a.new_fee_bps)}, owner share ${pct(a.old_owner_share_bps)} -> ${pct(a.new_owner_share_bps)}.\n\n${up ? '**If you did not do this, set them back in the Owner panel (' + panel + ') now.**' : 'If you did not do this, check the Owner panel (' + panel + ').'}` });
       }
-      else if (/settings_event$/.test(e.name)) continue;
+      else if (/settings_event$/.test(e.name)) noteSettings(e);
+      else if (e.name === 'votes.rule_event') rules.push(e);
       // a Share lock event whose arguments could not be read is never reported as calm (it may name a hostile contract)
       else if (/^pool\.share_lock(_announce)?_event$/.test(e.name) && a.decodeFailed) alerts.push({ key, title: `ALERT: ${n} Share lock changed (could not read the new value)`, body: `Transaction ${e.tx} changed or announced the Share lock contract of ${n} contract \`${contract}\`, but I could not read which contract it names. Check the Owner panel (${panel}) now.\n\n**If you did not do this, set the Share lock to none there.**` });
       // pool v5 (AB-065): the one contract allowed to move liquidity providers' shares to itself changed (no delay)
       else if (e.name === 'pool.share_lock_event') alerts.push({ key, title: `ALERT: ${n} Share lock contract changed`, body: `Transaction ${e.tx} set the Share lock contract of ${n} contract \`${contract}\` to ${a.value ? '`' + a.value + '`' : 'none (switched off)'}. That contract may move shares of anyone who signs a call to it.\n\n**If you did not do this, set it back (or to none) in the Owner panel (${panel}) now.**` });
       // pool v5 (AB-115): with the upgrade delay on, a new Share lock is only announced; it can be accepted 24 h later.
       // An empty value means a waiting Share lock was dropped by an owner handover.
-      else if (e.name === 'pool.share_lock_announce_event') alerts.push({ key, title: a.value ? `ALERT: ${n} Share lock change announced` : `${n} waiting Share lock change dropped`, body: a.value ? `Transaction ${e.tx} announced \`${a.value}\` as the next Share lock contract of ${n} contract \`${contract}\`. It can be switched on after ${a.allowed_from ? new Date(Number(a.allowed_from)).toISOString() : 'the 24 h wait'}. That contract could then move shares of anyone who signs a call to it.\n\n**If you did not do this, announce none (or the old one) in the Owner panel (${panel}) now; liquidity providers can take their shares out before it takes effect.**` : `Transaction ${e.tx} dropped the waiting Share lock change of ${n} contract \`${contract}\`. Nothing moves.` });
+      else if (e.name === 'pool.share_lock_announce_event') alerts.push({ key, title: a.value ? `ALERT: ${n} Share lock change announced` : `${n} waiting Share lock change dropped`, body: a.value ? `Transaction ${e.tx} announced \`${a.value}\` as the next Share lock contract of ${n} contract \`${contract}\`. It can be switched on after ${a.allowed_from ? when(a.allowed_from) : 'the 24 h wait'}. That contract could then move shares of anyone who signs a call to it.\n\n**If you did not do this, announce none (or the old one) in the Owner panel (${panel}) now; liquidity providers can take their shares out before it takes effect.**` : `Transaction ${e.tx} dropped the waiting Share lock change of ${n} contract \`${contract}\`. Nothing moves.` });
       else if (e.name === 'pool.upgrade_delay_event') alerts.push({ key, title: 'Pool upgrade delay switched ON', body: `The one-way upgrade delay of pool contract \`${contract}\` is now on (transaction ${e.tx}): 48 hours up to pool v4, 24 hours from v5.` });
       // pool v5 safety switches (Carl 2026-12-15): every change emails, so a stolen owner or guardian key shows at once.
       // Alerts only: the bot never pauses or resumes anything itself.
@@ -2102,9 +2313,10 @@ class Bot {
       else if (e.name === 'pool.limits_event') alerts.push({ key, low: true, title: `${n} safety limits changed`, body: `Transaction ${e.tx} set the safety limits of ${n} contract \`${contract}\`: outflow ${Number(a.outflow_bps || 0) ? Number(a.outflow_bps) / 100 + '%' : 'off'}, price move ${Number(a.price_bps || 0) ? Number(a.price_bps) / 100 + '%' : 'off'}, window ${Number(a.window_s || 0) ? Number(a.window_s) / 60 + ' min' : '60 min'}.\n\nIf you did not do this, check the Owner panel (${panel}).` });
       // AB-101: a pause or resume that changes nothing (the same state again) is no email: a flood of no-op pauses
       // must not crowd out a later code-change alert. The last state seen is kept per contract (and per token).
-      else if (e.name === 'pool.paused_event' && s.paused === !!a.paused) continue;
+      else if (e.name === 'pool.paused_event' && !a.decodeFailed && s.paused === !!a.paused) continue;
+      else if (e.name === 'pool.token_paused_event' && a.decodeFailed) alerts.push({ key, title: `ALERT: ${n}: a token was paused or resumed (could not read which)`, body: `Transaction ${e.tx} paused or resumed a token in ${n} contract \`${contract}\`, but the event could not be read.\n\n**If you did not do this, check the Owner panel (${panel}) now.**` });
       else if (e.name === 'pool.token_paused_event' && (s.tokenPaused || {})[a.token || '?'] === !!a.value) continue;
-      else if (e.name === 'pool.paused_event' && (s.paused = !!a.paused, true)) alerts.push({ key, low: true, title: a.paused ? `${n} contract PAUSED` : `${n} contract resumed`, body: `Transaction ${e.tx} ${a.paused ? 'paused swaps and deposits in every pool' : 'resumed swaps and deposits'} of ${n} contract \`${contract}\`. Withdrawals always work.\n\nIf you did not do this, check the Owner panel (${panel}).` });
+      else if (e.name === 'pool.paused_event') { s.paused = a.decodeFailed ? null : !!a.paused; flips.push({ e, key, paused: s.paused }); }
       else if (e.name === 'pool.token_paused_event' && ((s.tokenPaused = { ...(s.tokenPaused || {}), [a.token || '?']: !!a.value }), true)) alerts.push({ key, low: true, title: a.value ? `${n}: a token was PAUSED` : `${n}: a token was resumed`, body: `Transaction ${e.tx} ${a.value ? 'paused' : 'resumed'} token \`${a.token || '?'}\` in ${n} contract \`${contract}\` (by \`${a.by || '?'}\`). Withdrawals always work.\n\nIf you did not do this, check the Owner panel (${panel}).` });
       // Baskets: an upgrade event with announced_at 0 closes the window (cancel, an upload used it up, or a handover)
       else if (a.cancelled || (/^(baskets|votes)\.upgrade_event$/.test(e.name) && !Number(a.announced_at || 0))) {
@@ -2114,9 +2326,41 @@ class Bot {
         alerts.push({ key, title: t.kind !== 'pool' ? `${N} upgrade window closed (on chain)` : `${N} upgrade announcement cancelled (on chain)`, body: t.kind !== 'pool' ? `Transaction ${e.tx} closed the upgrade window of ${n} contract \`${contract}\`.` : `Transaction ${e.tx} cancelled the upgrade announcement of ${n} contract \`${contract}\`.` });
       } else alerts.push({ key: a.announced_at ? 'ann:' + String(a.announced_at) : key, title: `ALERT: ${n} upgrade ANNOUNCED (on chain)`, body: `Transaction ${e.tx} announced an upgrade of ${n} contract \`${contract}\` at ${when(a.announced_at)}; upload allowed ${when(a.allowed_from || a.announced_at)} to ${when(a.allowed_until)}.${a.code_sha256 ? ` It names new code \`${Buffer.from(String(a.code_sha256), 'base64url').toString('hex')}\`: check that it is the build Claude gave you.` : ''}\n\n**If you did not do this, cancel it now** in the Owner panel (${panel}).` });
     }
+    s.pending = Array.isArray(s.pending) ? s.pending : [];
+    const tail = `\n\n**If you did not do this, check the Owner panel (${panel}) now.**`;
+    const txs = list => { const t = [...new Set(list.map(x => x.e.tx))]; return `Transaction${t.length === 1 ? '' : 's'} ${t.slice(-5).join(', ')}${t.length > 5 ? ` (the last 5 of ${t.length})` : ''}`; };
+    if (flips.length) {
+      // the last event says how it ended. The contract is asked too: a node can answer from a block earlier or later than
+      // the history it gave, so when the two differ the email says so and claims neither. The event's word is what is
+      // remembered, so the next event is compared with the right state
+      const last = flips[flips.length - 1].paused;
+      let live = null; if (t.kind === 'pool' && this.chain.poolPaused) try { live = !!(await this.chain.poolPaused(contract)); } catch (e) { /* the event's word */ }
+      const now = last == null ? live : live == null || live === last ? last : null;
+      const odd = now == null && last != null ? ` The last switch ${last ? 'PAUSED' : 'resumed'} it, but the contract answered that it is ${live ? 'PAUSED' : 'running'} right now: look at the Owner panel to see which it is.` : '';
+      // an alert about earlier switches that is still waiting is replaced by this one, which counts them too
+      const count = flips.length + s.pending.filter(p => p.pause).reduce((x, p) => x + (p.count || 1), 0);
+      const times = count > 1 ? ` It was switched ${count} times since the last email about it.` : '';
+      alerts.push({ key: 'pause:' + flips[flips.length - 1].key, pause: true, count, title: now == null ? `ALERT: ${n} contract paused or resumed` : now ? `ALERT: ${n} contract PAUSED` : `ALERT: ${n} contract resumed`,
+        body: `${txs(flips)} ${now == null ? 'paused or resumed' + (odd ? '' : ' (the event could not be read)') : now ? 'paused' : 'resumed'} ${t.kind === 'pool' ? 'swaps and deposits in every pool' : 'new deals'} of ${n} contract \`${contract}\`.${times}${odd} Withdrawals${t.kind === 'pool' ? '' : ' and cancels'} always work.${tail}` });
+    }
+    if (settings.length) {
+      const before = settings[0].before, e = settings[settings.length - 1].e, a = e.args || {};
+      const num = v => `${Number(v || 0) / 1e8} (${v || 0} units)`;
+      const lines = a.decodeFailed ? ['The new values could not be read.'] : t.kind === 'baskets'
+        ? [`Payments go to: ${a.fee_to ? '`' + a.fee_to + '`' : 'nobody'}${a.fee_to && a.fee_to === this.address ? ' (this bot)' : ''}`, `Paid in token: ${a.pay_token ? '`' + a.pay_token + '`' : 'none'}`, `Price per week: ${num(a.price_per_week)}`, `Request fee: ${num(a.request_fee)}`, `Most baskets at once: ${a.max_active || 0}`]
+        : [`Owner: ${a.owner || '?'}`, `Next owner waiting: ${a.pending_owner || 'none'}`];
+      if (before == null && !a.decodeFailed) lines.push('(The bot had not seen the values before this change.)');
+      else if (!a.decodeFailed && t.kind === 'baskets' && before === money(a)) lines.push('(The same payment values as before.)');
+      alerts.push({ key: `settings:${e.tx}:${e.nth}`, title: `ALERT: ${n} settings changed`, body: `${txs(settings)} changed the settings of ${n} contract \`${contract}\`. They are now:\n\n${lines.map(l => '- ' + l).join('\n')}${tail}` });
+    }
+    if (rules.length) {
+      const shown = rules.slice(-40).map(e => { const a = e.args || {}; return a.decodeFailed ? `- (could not be read, transaction ${e.tx})` : `- ${JSON.stringify(String(a.item || '').slice(0, 80))}: ${Number(a.mode || 0) === 1 ? `a vote counts the wallet's balance of token \`${a.token || '?'}\`` : 'one wallet, one vote'}`; });
+      alerts.push({ key: `rules:${rules[rules.length - 1].tx}:${rules[rules.length - 1].nth}`, title: `ALERT: ${n} voting rules changed`, body: `${txs(rules.map(e => ({ e })))} opened items for votes or changed how their votes count in ${n} contract \`${contract}\`:\n\n${shown.join('\n')}${rules.length > shown.length ? `\n- ... and ${rules.length - shown.length} earlier ones` : ''}${tail}` });
+    }
     // every alert waits in `pending` (saved) until its email is really sent, so a GitHub hiccup never loses one;
     // the same announcement seen both ways (state and event) has one key, so it is one email
-    s.pending = Array.isArray(s.pending) ? s.pending : [];
+    // a pause alert that is still waiting is replaced by the newer one: only the state it is in now matters
+    if (alerts.some(al => al.pause)) s.pending = s.pending.filter(p => !p.pause);
     for (const al of alerts) {
       if (s.pending.some(p => p.key === al.key) || s.seen.includes('sent:' + al.key)) continue;
       s.pending.push(al);
@@ -2124,37 +2368,76 @@ class Bot {
       this.record({ kind: 'upgrade-watch', title: al.title, contract });
     }
     // AB-101: pause, resume and limits notes (low: true) go out after every other waiting alert, so they never hold
-    // back a code change, upload, announcement or owner alert (stable order otherwise)
-    const rank = al => (al.low ? 1 : 0);
+    // back a code change, upload, announcement or owner alert (stable order otherwise). AB-207: what the
+    // contract itself shows (code, permissions, owner) and uploads first, then paused or resumed, then the announcement
+    // that stands now, then settings and voting rules, then everything else: a burst of announcements (they cost the
+    // owner key nothing) or of other owner switches can't hold those back
+    const rank = al => (al.low ? 5 : /^(start|hash:|flags:|owner:|cancel:)/.test(al.key) || /:upload_contract/.test(al.key) ? 0 : al.pause ? 1
+      : st.announcedAt !== '0' && al.key === 'ann:' + st.announcedAt ? 2 : /^(settings|rules):/.test(al.key) ? 3 : 4);
     s.pending = s.pending.map((al, i) => [al, i]).sort((x, y) => rank(x[0]) - rank(y[0]) || x[1] - y[1]).map(x => x[0]);
     const ownerSeq = owner && owner !== contract ? (ho.next ?? (s.owner === owner ? s.ownerSeq : null) ?? null) : null;
     Object.assign(s, { started: true, announcedAt: st.announcedAt, hash: st.hash || s.hash || '', flags: st.flags || s.flags || '', seq: h.next ?? s.seq ?? null, owner, ownerSeq, checkedAt: Date.now() });
     const save = () => { if (run != null && this.upgradeBusyAt !== run) throw new Error('check ran past its deadline; a newer check owns the state'); fs.writeFileSync(this.upgradeFile(t), JSON.stringify(s)); }; // a failed save is an error (never a silent resend loop)
     save();
     const left = [];
-    // AB-121: each code, upload, announcement or owner alert is its own email (kind "upgrade"). All waiting low notes
-    // (pauses, resumes, limits, lowered fees) of this contract go out as ONE summary email outside the upgrade
-    // allowance, so a flood of token pauses can't hold back another contract's upgrade alert. After a failed send the
-    // rest waits for the next check (no resend storm).
-    let failed = false;
-    for (const al of s.pending.filter(a => !a.low)) {
+    // AB-121: each code, permission, owner or upload alert is its own email (kind "upgrade"), sent at once. Everything an
+    // owner or guardian key can do again and again for almost nothing (announce, switch, set) is limited per contract,
+    // so a flood of it on one contract can't use up the worker's allowance (30 an hour, 300 a day) and hold back a code
+    // change on another: pauses have 6 emails, then one per half hour, and so do all the others together. When more
+    // wait than may go out now, they go out as ONE email that lists them (the announcement that stands now on its own while there is room for
+    // both, else first in the list); when none may go out, they wait (at most half an hour; one that waits longer than
+    // an hour counts as a failed check). All waiting low notes (token pauses and resumes, limits, lowered fees) of this contract go out as ONE
+    // summary email of the signed kind "notes" with an allowance of its own at the worker (AB-207), so whoever has only
+    // the alerts secret can't use it up. After a failed send the rest waits for the next check (no resend storm).
+    let failed = false, held = 0;
+    const slots = k => { const b = s.budget = s.budget && typeof s.budget === 'object' ? s.budget : {}, now = Date.now(), c = b[k]; const left_ = c && Number.isFinite(c.n) && c.at <= now ? Math.min(6, c.n + (now - c.at) / 18e5) : 6; b[k] = { n: left_, at: now }; return Math.floor(left_); };
+    const post = async al => {
       let ok = false;
       if (!failed) { try { ok = await this.notifier.send('alert', 'upgrade:' + al.key, al.title, al.body, 0); } catch (e) { this.log('upgrade alert email failed: ' + e.message); } }
       if (ok) s.seen.push('sent:' + al.key); else { left.push(al); failed = true; }
+      return ok;
+    };
+    const full = s.pending.filter(a => !a.low), must = full.filter(a => /^(start|hash:|flags:|owner:)/.test(a.key) || /:upload_contract/.test(a.key));
+    const standing = full.filter(a => st.announcedAt !== '0' && a.key === 'ann:' + st.announcedAt);
+    let rest = full.filter(a => !must.includes(a) && !a.pause && !standing.includes(a));
+    const line = al => al.lines || [{ title: al.title, text: String(al.body).replace(/\*\*[\s\S]*?\*\*/g, '').replace(/\s+/g, ' ').trim().slice(0, 350) }];
+    // at most 40 lines: the newest of every kind of change always, then the newest ones that move money or rights, then
+    // the newest others. The rest is written to the bot log, so nothing is only a number
+    const merge = list => {
+      const all = list.flatMap(line), count = list.reduce((x, al) => x + (al.lines ? al.count : 1), 0), newest = [...all.keys()].reverse(), pick = new Set(), kinds = new Set();
+      for (const i of newest) if (!kinds.has(all[i].title)) { kinds.add(all[i].title); pick.add(i); }
+      for (const i of [...newest.filter(i => /settings|fee|Share lock|handover|rules/i.test(all[i].title)), ...newest]) if (pick.size < 40) pick.add(i);
+      const shown = all.filter((x, i) => pick.has(i));
+      all.forEach((x, i) => { if (!pick.has(i)) this.log(`UPGRADE WATCH (not listed in the email): ${x.title}: ${x.text}`); });
+      return { key: 'many:' + list[list.length - 1].key.replace(/^many:/, ''), count, lines: shown, heldAt: Math.min(...list.map(al => al.heldAt || Infinity), Date.now()), title: `ALERT: ${count} owner changes to the ${n} contract`,
+        body: `${count} changes to ${n} contract \`${contract}\` came close together, so they are in one email${count > shown.length ? ` (${shown.length} are listed, the bot log has the others)` : ''}:\n\n${shown.map(x => `- ${x.title}: ${x.text}`).join('\n')}${tail}` };
+    };
+    const free = slots('rest'), alone = free >= standing.length + (rest.length ? 1 : 0);
+    if (!alone) { rest = [...standing, ...rest]; standing.length = 0; }
+    const many = rest.length > Math.max(1, free - standing.length);
+    if (many) rest = [merge(rest)];
+    // `full` is already in order of importance; a merged email goes last
+    const queue = many ? [...full.filter(a => must.includes(a) || a.pause || standing.includes(a)), ...rest] : full;
+    for (const al of queue) {
+      const k = must.includes(al) ? null : al.pause ? 'pause' : 'rest';
+      if (k && slots(k) < 1) { al.heldAt = Math.min(al.heldAt || Infinity, Date.now()); left.push(al); if (Date.now() - al.heldAt < 3600e3) held++; continue; }
+      if (await post(al) && k) s.budget[k].n -= 1;
     }
+    if (held) this.logEvery('upgrade-held:' + contract, 1800e3, `UPGRADE WATCH: ${held} alert email(s) about the ${n} contract wait up to half an hour (many changes close together)`);
     const lows = s.pending.filter(a => a.low);
     if (lows.length) {
       let ok = false;
       if (!failed) {
         const shown = lows.slice(0, 40);
         const body = `${lows.length} change${lows.length === 1 ? '' : 's'} to ${n} contract \`${contract}\` (pauses, resumes, limits or lowered fees):\n\n` + shown.map(a => `- ${a.title}: ${String(a.body).split('\n')[0]}`).join('\n') + (lows.length > shown.length ? `\n- ... and ${lows.length - shown.length} more (the bot log lists them all)` : '') + `\n\nIf you did not do these, check the Owner panel.`;
-        try { ok = await this.notifier.send('alert', `watch-notes:${t.kind}:${contract}:${lows[0].key}`, lows.length === 1 ? lows[0].title : `${N}: ${lows.length} pause or settings notes`, body, 0); } catch (e) { this.log('watch notes email failed: ' + e.message); }
+        try { ok = await this.notifier.send('notes', `watch-notes:${t.kind}:${contract}:${lows[0].key}`, lows.length === 1 ? lows[0].title : `${N}: ${lows.length} pause or settings notes`, body, 0); } catch (e) { this.log('watch notes email failed: ' + e.message); }
       }
       if (ok) for (const a of lows) s.seen.push('sent:' + a.key); else left.push(...lows);
     }
-    s.pending = left; s.seen = s.seen.slice(-Math.max(100, lows.length + 100));
+    s.pending = left; s.seen = s.seen.slice(-1000);
     save();
-    if (left.length) throw new Error(`${left.length} upgrade alert email(s) not sent yet; retrying every check`);
+    if (left.length > held) throw new Error(`${left.length - held} upgrade alert email(s) not sent yet; retrying every check`);
+    if (readErr) throw readErr;
     if (!st.hash) throw new Error(`could not read the ${n} contract code hash from any node`);
     if (ownerHistMissing) throw new Error(`could not read the ${n} contract owner's history`);
     return alerts.length;
@@ -2176,7 +2459,9 @@ class Bot {
     a.small = a.small || {}; // token -> when its waiting amount was first seen worth less than the conversion minimum
     a.unpriced = a.unpriced || {}; // token -> since when it has had no price (no route, or none left in the wallet)
     a.kept = a.kept || {}; // token -> fees in a kept token (aggFees.keepTokens): never sold
-    a.ref = a.ref && typeof a.ref === 'object' ? a.ref : {}; // AB-089: token -> earlier main-node prices [{ at, rate }]
+    // AB-089: token -> earlier main-node prices [{ at, rate }]. AB-204: readings saved before refV 2 can hold prices the
+    // bot had refused, so they are dropped once
+    a.ref = a.refV === 2 && a.ref && typeof a.ref === 'object' ? a.ref : {}; a.refV = 2;
     a.booked = Array.isArray(a.booked) ? a.booked : []; // ids of the last fee transactions booked (AB-046: never twice)
     return a;
   }
@@ -2449,7 +2734,9 @@ class Bot {
     const listed = await this.aggListed();
     // entries booked before this check existed (or no longer listed) are dropped, never converted
     const keep = this.aggKeep();
-    for (const t of Object.keys(a.ref)) if (!Object.prototype.hasOwnProperty.call(a.owed, t)) delete a.ref[t]; // AB-089: readings only for waiting piles
+    // AB-204: a sold token's readings stay until they are a day old, so nobody can make the bot learn the price afresh
+    // (from his own pushed price) right after a sale
+    for (const t of Object.keys(a.ref)) if (!Object.prototype.hasOwnProperty.call(a.owed, t) && !(Array.isArray(a.ref[t]) && a.ref[t].some(r => r && Date.now() - r.at <= 864e5))) delete a.ref[t];
     for (const token of Object.keys(a.owed)) if (!this.aggTrusted(token, listed)) { this.record({ kind: 'agg-drop', token, amount: a.owed[token] }); this.log(`aggregator fee: dropped ${token} (not a trusted token)`); delete a.owed[token]; }
     this.saveAgg();
     if (!Object.keys(a.owed).length) return;
@@ -2479,18 +2766,20 @@ class Bot {
       route = sure;
       const out = route.plan.amountOut;
       // AB-089: the minimum also comes from a price that does not depend on this moment: the median of this token's
-      // earlier main-node prices (at least aggFees.refMinutes old in all, readings 5+ minutes apart). Selling waits
+      // earlier main-node prices (over at least aggFees.refMinutes, readings 15+ minutes apart). Selling waits
       // while it has too few readings, or while the price now is more than aggFees.maxBelowRefPct below that median
-      // (someone may have pushed it down just now). Today's price joins the readings only afterwards.
+      // (someone may have pushed it down just now). This price joins the readings only when it is not refused (AB-204).
       // the price is read for a small probe amount (1% of the pile), so a growing pile's own price impact never looks
       // like a price drop; the minimum then scales this trade's quote by reference / now
-      const probe = amt / 100n > 0n ? amt / 100n : 1n;
-      const pp = this.planSegments(route.hops, probe);
-      const ref = this.aggRef(token, pp && pp.amountOut > 0n ? Number(pp.amountOut) / Number(probe) : 0, out);
+      // (AB-204: a probe that fetches under 10,000 units is too coarse to be a price, rounding alone could halve it: then
+      // the whole pile is the probe, and dust too small even for that teaches the bot nothing)
+      let probe = amt / 100n > 0n ? amt / 100n : 1n, pp = this.planSegments(route.hops, probe);
+      if (!pp || pp.amountOut < 10000n) { probe = amt; pp = this.planSegments(route.hops, probe); }
+      if (!pp || pp.amountOut < 10000n) { this.logEvery('agg-dust:' + token, 3600e3, `aggregator fee: ${symOf(token)} waits: too little of it yet to read its price`); if (!(a.ref[token] || []).length) this.aggSmall(token, floor, dropMs); continue; }
+      const ref = this.aggRef(token, pp.amountOut > 0n ? Number(pp.amountOut) / Number(probe) : 0, out);
       if (!ref.ok) { this.logEvery('agg-ref:' + token, 3600e3, `aggregator fee: ${symOf(token)} waits: ${ref.why}`); continue; }
       if (out < floor) {
-        a.small[token] = a.small[token] || Date.now();
-        if (Date.now() - a.small[token] >= dropMs) { this.aggDrop(token, `worth under ${toK(floor)} KOIN for ${Math.round(dropMs / 3600e3)} hours`); continue; }
+        if (this.aggSmall(token, floor, dropMs)) continue;
         this.logEvery('agg-small:' + token, 3600e3, `aggregator fee: ${symOf(token)} waits until it is worth ${toK(floor)} KOIN (now ~${toK(out).toFixed(6)})`);
         continue;
       }
@@ -2551,28 +2840,47 @@ class Bot {
       else { a.parked[it.token] = Date.now() + 30 * 60e3; this.saveAgg(); this.log(`aggregator fee conversion refused (nothing moved), retry in 30 min: ${it.token} ${t1.refused.slice(0, 200)}`); }
     }
   }
-  // AB-089: is this main-node price (KOIN per token unit, for a small probe amount) close enough to the token's own
-  // earlier prices? Records it. { ok, why } or { ok: true, minOut }: minOut = this trade's quote `out` scaled to the
-  // reference price, less aggFees.maxBelowRefPct (default 5%), never above `out`
+  // a pile worth less than the minimum: remembers since when, and lets it go after aggFees.dropAfterHours (true = let go)
+  aggSmall(token, floor, dropMs) {
+    const a = this.agg;
+    a.small[token] = a.small[token] || Date.now();
+    if (Date.now() - a.small[token] < dropMs) return false;
+    this.aggDrop(token, `worth under ${toK(floor)} KOIN for ${Math.round(dropMs / 3600e3)} hours`);
+    return true;
+  }
+  // AB-089/204: is this main-node price (KOIN per token unit, for a small probe amount) close enough to the token's own
+  // earlier prices? Records it when it is. { ok, why } or { ok: true, minOut }: minOut = this trade's quote `out` scaled
+  // to the reference price, less aggFees.maxBelowRefPct (default 5%), never above `out`.
+  // AB-204: a price that is refused is NEVER recorded, so someone who pushes the price down and holds it there can't
+  // turn his price into the reference. The reference needs readings over hours (aggFees.refMinutes, default 240), also
+  // again after a pause that let the old readings (24 h) run out, and it can't sit more than 10% under the oldest
+  // readings of the day (the median of the first five, so one pushed-up reading can't hold sales back), so small steps
+  // down can't walk it away either. A token whose price really fell waits up to a day, then its price is learned again.
   aggRef(token, rate, out, now = Date.now()) {
     const c = this.cfg.aggFees || {};
     const a = this.agg;
-    const gapPct = Number(c.maxBelowRefPct ?? 5), spanMin = Number(c.refMinutes ?? 20);
+    const gapPct = Number(c.maxBelowRefPct ?? 5), spanMin = Number(c.refMinutes ?? AGG_REF.minutes);
     const gap = Number.isFinite(gapPct) && gapPct >= 0 && gapPct <= 50 ? gapPct : 5;
-    const span = (Number.isFinite(spanMin) && spanMin >= 0 ? spanMin : 20) * 60e3;
-    const list = (Array.isArray(a.ref[token]) ? a.ref[token] : []).filter(r => r && Number.isFinite(r.rate) && r.rate > 0 && Number.isFinite(r.at) && now - r.at <= 864e5 && r.at <= now);
-    const add = () => {
-      if (!(rate > 0) || !Number.isFinite(rate)) return;
-      if (!list.length || now - list[list.length - 1].at >= 5 * 60e3) list.push({ at: now, rate });
-      a.ref[token] = list.slice(-12);
-    };
-    if (span === 0) { add(); return { ok: true, minOut: 0n }; } // aggFees.refMinutes 0: the owner turned this check off
-    if (list.length < 2 || now - list[0].at < span) { add(); return { ok: false, why: `learning its price first (needs readings over ${Math.round(span / 60e3)} minutes)` }; }
-    const sorted = list.map(r => r.rate).sort((x, y) => x - y);
-    const mid = sorted.length % 2 ? sorted[(sorted.length - 1) / 2] : (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2;
-    add();
-    if (!(rate > 0) || !(rate >= mid * (1 - gap / 100))) return { ok: false, why: `its price now is ${((1 - rate / mid) * 100).toFixed(1)}% below its usual price (limit ${gap}%)` };
-    const m = BigInt(Math.floor(Number(out) * (mid / rate) * (1 - gap / 100)));
+    // an owner who checks rarely (aggFees.checkEveryMin) gets fewer readings a day: fewer are asked for, kept longer
+    const every = Math.max(1, Number(c.checkEveryMin) || 1), life = Math.max(864e5, 3 * every * 60e3);
+    // and never over more time than readings live (20 hours, less with rare checks), or it could never be collected
+    const span = Math.min(1200, life / 60e3 - 2 * every, Number.isFinite(spanMin) && spanMin >= 0 ? spanMin : AGG_REF.minutes) * 60e3;
+    const list = (Array.isArray(a.ref[token]) ? a.ref[token] : []).filter(r => r && Number.isFinite(r.rate) && r.rate > 0 && Number.isFinite(r.at) && now - r.at <= life && r.at <= now);
+    const need = Math.max(2, Math.min(8, Math.floor(span / 30 / 60e3), Math.floor(1080 / every)));
+    const median = l => { const x = l.map(r => r.rate).sort((p, q) => p - q), m = x.length >> 1; return !x.length ? 0 : x.length % 2 ? x[m] : (x[m - 1] + x[m]) / 2; };
+    // the readings older than that time have a say of their own: one or two honest ones left from yesterday can't lend
+    // their age to a price that was pushed down only an hour ago
+    const ref = Math.max(median(list), AGG_REF.dayFall * Math.max(median(list.slice(0, 5)), median(list.filter(r => now - r.at >= span))));
+    const bad = !(rate > 0) || !Number.isFinite(rate);
+    const low = bad || rate < ref * (1 - gap / 100);
+    // while there are too few readings to judge by, every readable price is taken (a first reading that was pushed up
+    // would otherwise refuse all the real ones after it)
+    const take = !bad && (!low || list.length < need) && (!list.length || now - list[list.length - 1].at >= AGG_REF.apartMs);
+    a.ref[token] = take ? [...list, { at: now, rate }].slice(-AGG_REF.keep) : list;
+    if (span === 0) return { ok: true, minOut: 0n }; // aggFees.refMinutes 0: the owner turned this check off
+    if (list.length < need || now - list[0].at < span) return { ok: false, why: `learning its price first (needs ${need}+ readings over ${Math.round(span / 60e3)} minutes)` };
+    if (low) return { ok: false, why: `its price now is ${((1 - rate / ref) * 100).toFixed(1)}% below its usual price (limit ${gap}%)` };
+    const m = BigInt(Math.floor(Number(out) * (ref / rate) * (1 - gap / 100)));
     return { ok: true, minOut: m < out ? m : out };
   }
   // AB-079: the route's pools read again on the primary node only (no failover): reserves, token order and, for our

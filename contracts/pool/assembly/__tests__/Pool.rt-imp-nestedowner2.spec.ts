@@ -8,6 +8,7 @@
 // Place at: contracts/pool/assembly/__tests__/audit-bot/Pool.rt-imp-nestedowner2.spec.ts
 import { Pool } from "../Pool";
 import { pool } from "../proto/pool";
+import { feesOn } from "./fee-helpers";
 import { upArgs, withUpload } from "./upgrade-helpers";
 import { Base58, MockVM, Protobuf, Arrays, authority, chain, system_calls } from "@koinos/sdk-as";
 
@@ -44,7 +45,7 @@ function fresh(): Pool {
   p.initialize(new pool.initialize_arguments(OWNER));
   auth(OWNER);
   p.create_pool(new pool.create_pool_arguments(VETH, VUSDT, 100));
-  p.set_fee_settings(new pool.fee_settings(FEE_TO, FEE_TO));
+  feesOn(p, new pool.fee_settings(FEE_TO, FEE_TO));
   p.announce_upgrade(upArgs());
   auth(USER);
   okCalls(2);
