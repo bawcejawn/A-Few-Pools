@@ -599,7 +599,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
       <div class="field"><label for="lnLock">Lock</label><select id="lnLock"></select></div>
       <button class="btn wide primary" id="lnGo" type="button" disabled>Add the first liquidity</button>
     </div>
-    <p class="status small">The rules: 10,000 KOIN or more on the base side needs no lock. Less must be locked, longer the less you add: 7,500 KOIN 90 days, 5,000 KOIN 180 days, 2,500 KOIN 365 days, 1,000 KOIN for good. Under 1,000 KOIN is not accepted. Locked shares stay in the pool. Only the token's own check decides; A Few Pools does not vouch for any project.</p>
+    <p class="status small">The rules: the first deposit must be worth at least 5,000 KOIN on the base side plus the other token, and 80% of it is locked for at least 12 months. Only that first deposit is locked: after it, anyone can add and withdraw freely. The pools list shows how much of a launched pool is locked right now, and until when. A lock does not stop a launcher from selling their own tokens. Only the token's own check decides; A Few Pools does not vouch for any project.</p>
   </div>
 </section>
 
@@ -639,7 +639,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
   <ul class="rmDone">
     <li><b>Our own pool contract</b>, now on version 4. The pool's own key can no longer move the tokens in it.</li>
     <li><b>Move your pool shares to another wallet</b> without taking your liquidity out first.</li>
-    <li><b>Launch a pair:</b> start a new pool for a checked token against KOIN or an official token. Smaller first deposits must be locked for a set time, and big ones need no lock.</li>
+    <li><b>Launch a pair:</b> start a new pool for a checked token against KOIN or an official token. Most of the first deposit is locked for at least 12 months.</li>
     <li><b>Liquidity locks:</b> lock pool shares in a lock contract that has no owner, so nobody can change it or open a lock early. Anyone can see how long a lock lasts.</li>
     <li><b>Add liquidity</b> with both tokens, from either side, or with just one token.</li>
     <li><b>Take liquidity out into one token</b> in a single step.</li>
@@ -781,23 +781,23 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/offersabi.js?v=202612090101"></script>
 <script src="js/koinprice.js?v=202612051546"></script>
 <script src="js/mana-msg.js?v=202612042216"></script>
-<script src="js/pools-list.js?v=202612060629"></script>
+<script src="js/pools-list.js?v=202612221533"></script>
 <script src="js/pool-volume.js?v=202612080718"></script>
 <script src="js/activity-list.js?v=202612161757"></script>
 <script src="js/signed-check.js?v=202612212348"></script>
 <script src="js/code-pin.js?v=202612221319"></script>
 <script type="module" src="js/pocket.js?v=202612191939"></script>
-<script src="js/pools.js?v=202612221319"></script>
+<script src="js/pools.js?v=202612221533"></script>
 <script src="js/token-safety.js?v=202612200000"></script>
-<script src="js/swap.js?v=202612191600"></script>
+<script src="js/swap.js?v=202612221533"></script>
 <script src="js/basket-perf.js?v=202612151518"></script>
 <script src="js/my-baskets.js?v=202612100348"></script>
 <script src="js/rebalance.js?v=202612152010"></script>
 <script src="js/baskets.js?v=202612161930"></script>
 <script src="js/roadmap-votes.js?v=202612220555"></script>
 <script src="js/dust.js?v=202612152040"></script>
-<script src="js/launch-rules.js?v=202612221545"></script>
-<script src="js/launch.js?v=202612221545"></script>
+<script src="js/launch-rules.js?v=202612221615"></script>
+<script src="js/launch.js?v=202612221615"></script>
 <script src="js/official-tokens.js?v=202612161541"></script>
 <script src="js/eth-abi.js?v=202611301800"></script>
 <script src="js/eth-swap.js?v=202612052030"></script>
