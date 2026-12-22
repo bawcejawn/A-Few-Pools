@@ -88,7 +88,7 @@
       }
       await Promise.all(todo);
     }
-    LOCKS = [...LOCK_PAGES].filter(([start]) => start < next).flatMap(([, x]) => x.got); LOCKS_AT = Date.now();
+    LOCKS = Object.freeze([...LOCK_PAGES].filter(([start]) => start < next).flatMap(([, x]) => x.got)); LOCKS_AT = Date.now();
   }
   // -> null when the pool needs no lock check, else AFPLaunch.lockCoverage's answer
   const lockState = p => {

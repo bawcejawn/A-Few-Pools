@@ -132,7 +132,17 @@
   // the KOIN worth a launched pool's base side may fall to before the site guards it (every sale of the token takes base
   // out, so a pool launched with exactly the minimum is under it after the first one). First deposits need the full minimum.
   const openFloor = (s = SETTINGS) => (s.minKoin > 0 ? s.minKoin * (1 - PRICE_ROOM) : Infinity);
-  function lockCoverage({ worth, total, locks, now, ownerOpened } = {}, s = SETTINGS) {
+  // A frozen list (pairLocks makes them) can't change, so its answer is remembered for up to 10 seconds: a redraw asks many
+  // times per pool, and thousands of locks on one pair must not slow each of them.
+  const ANSWERS = new WeakMap();
+  function lockCoverage(q = {}, s = SETTINGS) {
+    if (!q.locks || !Object.isFrozen(q.locks)) return coverage(q, s);
+    const key = [q.worth, q.total, q.ownerOpened === true, Math.floor(Number(q.now || Date.now()) / 10000), s.minKoin, s.lockBps, s.lockDays].join('|');
+    let c = ANSWERS.get(q.locks);
+    if (!c || c.key !== key) ANSWERS.set(q.locks, c = { key, out: coverage(q, s) });
+    return { ...c.out };
+  }
+  function coverage({ worth, total, locks, now, ownerOpened }, s) {
     const w = Number(worth), t = BigInt(total || 0), none = { ownerOpened: false, lockedWorth: 0, pct: 0, any: false, until: null };
     if (!(w >= 0) || t <= 0n) return { covered: false, ...none, reason: 'The pool is empty or could not be read.' };
     // the Launch page adds two days to a lock of a year or more (js/launch.js unlockMs), so a proper one is never short of `days`
@@ -177,8 +187,21 @@
     return c.pct >= 50 ? `The lock on the ${sym} pool ends soon: ${c.pct}% of its liquidity is locked, ${when}. After that it can be taken out, and ${sym} may be hard to sell.`
       : `Only ${lockPct(c)} of the ${sym} pool's liquidity is locked (${when}). The rest can be taken out at any time, and then ${sym} may be hard or impossible to sell.`.replace('Only less', 'Less');
   }
-  // the lock records of one pair (either token order) out of a get_locks list
-  const pairLocks = (locks, a, b) => (locks || []).filter(l => l && ((l.token_a === a && l.token_b === b) || (l.token_a === b && l.token_b === a)));
+  // the lock records of one pair (either token order) out of a get_locks list. Each list is sorted by pair once and
+  // remembered, so thousands of locks on other pairs cost nothing on every redraw. js/pools.js freezes the list it read and
+  // makes a new one each time, so what is remembered never gets old.
+  const BY_PAIR = new WeakMap(), pairKey = (a, b) => (a < b ? a + '|' + b : b + '|' + a);
+  function pairLocks(locks, a, b) {
+    if (!locks) return [];
+    let m = BY_PAIR.get(locks);
+    if (!m) {
+      m = new Map();
+      for (const l of locks) if (l) { const k = pairKey(l.token_a, l.token_b); if (m.has(k)) m.get(k).push(l); else m.set(k, [l]); }
+      for (const x of m.values()) Object.freeze(x);
+      if (Object.isFrozen(locks)) BY_PAIR.set(locks, m); // a list that can still change is never remembered
+    }
+    return m.get(pairKey(a, b)) || [];
+  }
   const api = { TEMPLATE, OWNER_VERIFIED, OWNER_OPENED, openedByOwner, SETTINGS, READ_ABI, codeHex, templateCode, verified, requiredLock, openFloor, lockText, checkToken, checkPair, readLaunchInfo, lockCoverage, lockPct, lockUntil, lockWarning, pairLocks };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.AFPLaunch = api;
 })(typeof window !== 'undefined' ? window : globalThis);

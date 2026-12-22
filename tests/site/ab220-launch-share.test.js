@@ -148,7 +148,7 @@ function lockPage(chain) {
       calls.push(Number(start));
       if (chain.fail && chain.fail(Number(start))) throw new Error('node down');
       const n = Math.max(0, Math.min(limit, chain.real - Number(start))); // real: the ids this node knows
-      return { result: { locks: Array.from({ length: n }, (_, i) => ({ id: String(Number(start) + i) })) } };
+      return { result: { locks: Array.from({ length: n }, (_, i) => ((chain.records || [])[Number(start) + i - 1] || { id: String(Number(start) + i) })) } };
     } }; } }
   const clock = { t: 1e12 };
   const a = src.indexOf('  let LOCKS = null, LOCKS_AT = 0;'), b = src.indexOf("  // -> null when the pool needs no lock check");
@@ -196,4 +196,43 @@ test('AB-214: a refresh during a long read joins it', async () => {
   const p = lockPage({ next: 1000, real: 1000 });
   await Promise.all([p.loadLocks(), p.loadLocks(), p.loadLocks()]);
   assert.strictEqual(p.calls.length, 20);
+});
+test('AB-214: a launch lock past id 5,000 counts', async () => {
+  const N = 5200, now = 1e12, T0 = 'TKN', K = 'KOIN';
+  const small = id => ({ id: String(id), owner: 'X', token_a: K, token_b: T0, shares: '1', start_ms: String(now - 1000), unlock_ms: String(now + 60000) });
+  const real = { id: String(N + 1), owner: 'L', token_a: K, token_b: T0, shares: '800000', start_ms: String(now - 1000), unlock_ms: '0', lifetime: true };
+  const all = [...Array.from({ length: N }, (_, i) => small(i + 1)), real];
+  const p = lockPage({ next: N + 2, real: N + 2, records: all });
+  await p.loadLocks();
+  const L = require('../../js/launch-rules.js');
+  const seen = L.pairLocks(p.get(), T0, K);
+  assert.strictEqual(seen.length, N + 1);
+  // only the lock can open the pool
+  const c = L.lockCoverage({ worth: 10000, total: '1000000', locks: seen, ownerOpened: false, now }, L.SETTINGS);
+  assert.strictEqual(c.covered, true, c.reason); assert.strictEqual(c.pct, 80);
+});
+test('AB-214: a long lock list is gone through once, not again for every pool on every redraw', () => {
+  let reads = 0;
+  const other = Array.from({ length: 6000 }, () => ({ get token_a() { reads++; return 'A'; }, token_b: 'B' }));
+  const list = Object.freeze([...other, { id: '1', token_a: 'N', token_b: 'K' }, null, { id: '2', token_a: 'K', token_b: 'N' }]);
+  assert.deepStrictEqual(L.pairLocks(list, 'K', 'N').map(l => l.id), ['1', '2'], 'either token order');
+  const once = reads;
+  for (let i = 0; i < 20; i++) assert.strictEqual(L.pairLocks(list, 'N', 'K').length, 2);
+  assert.strictEqual(reads, once);
+  assert.deepStrictEqual(L.pairLocks(list, 'A', 'K'), []); assert.deepStrictEqual(L.pairLocks(null, 'A', 'B'), []);
+});
+test('AB-214: many locks on one pair are added up once per answer, and a changed pool or a passed date is seen', () => {
+  let reads = 0;
+  const end = NOW + 60000, many = Array.from({ length: 3000 }, () => ({ token_a: 'K', token_b: 'N', get shares() { reads++; return '1'; }, start_ms: '1', unlock_ms: String(end) }));
+  const list = Object.freeze([...many, { token_a: 'K', token_b: 'N', shares: '800000', start_ms: String(NOW - 1000), unlock_ms: String(NOW + 365 * DAY) }]);
+  const ask = (o = {}) => L.lockCoverage({ worth: 10000, total: '1000000', locks: L.pairLocks(list, 'K', 'N'), now: NOW, ...o });
+  assert.strictEqual(ask().covered, true); const once = reads;
+  for (let i = 0; i < 20; i++) assert.strictEqual(ask().pct, 80);
+  assert.strictEqual(reads, once, 'not added up again');
+  assert.strictEqual(ask({ total: '8000000' }).pct, 10, 'the pool grew');
+  assert.strictEqual(ask({ worth: 100 }).covered, false, 'worth less than the rule asks');
+  assert.strictEqual(ask({ now: NOW + 366 * DAY }).any, false, 'the lock ran out');
+  const open = [{ token_a: 'K', token_b: 'N', shares: '800000', start_ms: '1', lifetime: true }];
+  assert.strictEqual(L.pairLocks(open, 'K', 'N').length, 1); open.pop();
+  assert.strictEqual(L.pairLocks(open, 'K', 'N').length, 0, 'a list that can still change is never remembered');
 });
