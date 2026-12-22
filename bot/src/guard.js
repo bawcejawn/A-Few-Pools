@@ -64,17 +64,20 @@ class WorkerPause {
     this.seen = 0;
     // AB-206: the saved number is kept exactly as it was read; floor() decides how much of it counts (AB-130)
     this.savedSeq = 0; this.savedReal = 0;
+    this.savedAt = 0; // when the file was last written, by this PC's own clock then: a clock that now shows less is behind
     this.startedMono = performance.now();
-    if (this.stateFile) { try { const j = JSON.parse(fs.readFileSync(this.stateFile, 'utf8')); if (j && Number.isSafeInteger(j.seq) && j.seq > 0) this.savedSeq = j.seq; if (j && Number.isSafeInteger(j.real) && j.real > 0) this.savedReal = j.real; } catch (e) {} }
+    if (this.stateFile) { try { const j = JSON.parse(fs.readFileSync(this.stateFile, 'utf8')); if (j && Number.isSafeInteger(j.seq) && j.seq > 0) this.savedSeq = j.seq; if (j && Number.isSafeInteger(j.real) && j.real > 0) this.savedReal = j.real; this.savedAt = fs.statSync(this.stateFile).mtimeMs; } catch (e) {} }
   }
   // The oldest decision that may count now (AB-206). Normally the saved number, also when it lies some days in the future:
   // then this PC's clock is behind, and only waiting for the right time is safe (an old "running" would look fresh).
-  // A number more than 30 days ahead is wrong (AB-130) and must not lock the owner out: until a real decision has been
+  // A number more than 30 days ahead, while the clock is NOT behind the time the file was written, is wrong (AB-130) and
+  // must not lock the owner out: until a real decision has been
   // accepted, one signed after this bot started counts; from then on that decision (kept as "real" next to the saved
   // number, which itself never goes down) is the oldest, also after a restart.
   floor() {
     const now = Date.now();
-    if (this.savedSeq <= now + FUTURE_SLACK_MS) return Math.max(this.seen, this.savedSeq);
+    if (this.savedSeq <= now + FUTURE_SLACK_MS) { this.savedReal = 0; return Math.max(this.seen, this.savedSeq); }
+    if (now + FUTURE_SLACK_MS < this.savedAt) return Math.max(this.seen, this.savedSeq);
     if (this.savedReal) return Math.max(this.seen, this.savedReal);
     if (this.savedSeq <= now + WRONG_SEQ_MS) return Math.max(this.seen, this.savedSeq);
     return Math.max(this.seen, Math.floor(now - (performance.now() - this.startedMono)) + FUTURE_SLACK_MS);
@@ -84,6 +87,7 @@ class WorkerPause {
     if (seq > this.savedSeq) { this.savedSeq = seq; this.savedReal = 0; } // the saved number never goes down
     else if (seq < this.savedSeq && seq > this.savedReal) this.savedReal = seq;
     else return;
+    this.savedAt = Math.max(this.savedAt, Date.now());
     try { const tmp = this.stateFile + '.tmp'; fs.writeFileSync(tmp, JSON.stringify({ seq: this.savedSeq, ...(this.savedReal ? { real: this.savedReal } : {}) })); fs.renameSync(tmp, this.stateFile); } catch (e) {}
   }
   async read() {

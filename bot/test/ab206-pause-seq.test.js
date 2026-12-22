@@ -56,6 +56,20 @@ test('AB-206: hours of running with the clock behind change nothing: an older "r
   assert.strictEqual(saved(), T - 2 * DAY);
 });
 
+test('AB-206: a clock 40 days (or a year) behind is seen by the time the number was saved, so nothing older counts, however long the bot runs', async () => {
+  for (const days of [40, 400]) {
+    const T = realNow() - 3600e3;
+    const { w, saved } = mk(T, -days * DAY);
+    w.startedMono -= 48 * 3600e3;
+    w.serve(decide(realNow() - days * DAY - 3600e3, false));
+    assert.strictEqual(await readAt(w, -days * DAY), true, days + ' days');
+    assert.strictEqual(saved(), T);
+    assert.strictEqual(w.savedReal, 0);
+    w.serve(decide(T, false));
+    assert.strictEqual(await w.check(), false, 'clock right again: the newest decision counts');
+  }
+});
+
 test('AB-130 still holds: a saved number a year ahead does not lock the owner out, and is never written lower', async () => {
   const ahead = realNow() + 365 * DAY;
   const { w, saved } = mk(ahead);
