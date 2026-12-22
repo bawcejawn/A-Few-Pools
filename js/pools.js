@@ -1023,8 +1023,10 @@
       const { receipt } = await provider.sendTransaction(c.tx, true);
       logAct({ t: Date.now(), label: 'Send prepared ' + r.file.what, id, status: 'sent' });
       if (receipt && receipt.reverted) { logAct({ id, status: 'reverted' }); throw new Error('The chain refused the upload (reverted). The contract did not change. Send Claude this message.'); }
-      try { await provider.wait(id, 'byBlock', 60000); logAct({ id, status: 'confirmed' }); toast('Upload confirmed. Now run the deploy.js confirm command Claude gave you.', 'ok', 15000); }
-      catch (e) { logAct({ id, status: 'sent (not yet confirmed)' }); toast('Sent. Run the deploy.js confirm command in a minute.', 'info', 15000); }
+      const got = window.AFPSignedCheck ? await window.AFPSignedCheck.landed(provider, id) : { state: 'unknown' };
+      if (got.state === 'reverted') { logAct({ id, status: 'reverted' }); throw new Error('The chain refused the upload (reverted). The contract did not change. Send Claude this message.'); }
+      if (got.state === 'kept') { logAct({ id, status: 'confirmed' }); toast('Upload confirmed. Now run the deploy.js confirm command Claude gave you.', 'ok', 15000); }
+      else { logAct({ id, status: 'sent (not yet confirmed)' }); toast('Sent, but not confirmed yet. Run the deploy.js confirm command in a minute, and do not send it again before that.', 'info', 15000); }
       await refresh();
     } catch (e) {
       const msg = String(e && e.message || e);
@@ -1078,8 +1080,10 @@
       const { receipt } = await provider.sendTransaction(c.tx, true);
       logAct({ t: Date.now(), label: 'Send Baskets setup', id, status: 'sent' });
       if (receipt && receipt.reverted) { logAct({ id, status: 'reverted' }); throw new Error('The chain refused it (reverted). Nothing was set up. Send Claude this message.'); }
-      try { await provider.wait(id, 'byBlock', 60000); logAct({ id, status: 'confirmed' }); toast('Sent. Now run the deploy.js confirm command Claude gave you.', 'ok', 15000); }
-      catch (e) { logAct({ id, status: 'sent (not yet confirmed)' }); toast('Sent. Run the deploy.js confirm command in a minute.', 'info', 15000); }
+      const got = window.AFPSignedCheck ? await window.AFPSignedCheck.landed(provider, id) : { state: 'unknown' };
+      if (got.state === 'reverted') { logAct({ id, status: 'reverted' }); throw new Error('The chain refused it (reverted). Nothing was set up. Send Claude this message.'); }
+      if (got.state === 'kept') { logAct({ id, status: 'confirmed' }); toast('Sent. Now run the deploy.js confirm command Claude gave you.', 'ok', 15000); }
+      else { logAct({ id, status: 'sent (not yet confirmed)' }); toast('Sent, but not confirmed yet. Run the deploy.js confirm command in a minute, and do not send it again before that.', 'info', 15000); }
     } catch (e) {
       const msg = String(e && e.message || e);
       if (/reject|denied|cancel/i.test(msg)) throw new Error('You rejected the transaction in Kondor. Nothing was sent.');
@@ -1179,8 +1183,10 @@
       const { receipt } = await provider.sendTransaction(c.tx, true);
       logAct({ t: Date.now(), label: `Send ${K.name} setup`, id, status: 'sent' });
       if (receipt && receipt.reverted) { logAct({ id, status: 'reverted' }); throw new Error('The chain refused it (reverted). Nothing was set up. Send Claude this message.'); }
-      try { await provider.wait(id, 'byBlock', 60000); logAct({ id, status: 'confirmed' }); toast('Sent. Now run the deploy.js confirm command Claude gave you.', 'ok', 15000); }
-      catch (e) { logAct({ id, status: 'sent (not yet confirmed)' }); toast('Sent. Run the deploy.js confirm command in a minute.', 'info', 15000); }
+      const got = window.AFPSignedCheck ? await window.AFPSignedCheck.landed(provider, id) : { state: 'unknown' };
+      if (got.state === 'reverted') { logAct({ id, status: 'reverted' }); throw new Error('The chain refused it (reverted). Nothing was set up. Send Claude this message.'); }
+      if (got.state === 'kept') { logAct({ id, status: 'confirmed' }); toast('Sent. Now run the deploy.js confirm command Claude gave you.', 'ok', 15000); }
+      else { logAct({ id, status: 'sent (not yet confirmed)' }); toast('Sent, but not confirmed yet. Run the deploy.js confirm command in a minute, and do not send it again before that.', 'info', 15000); }
     } catch (e) {
       const msg = String(e && e.message || e);
       if (/reject|denied|cancel/i.test(msg)) throw new Error('You rejected the transaction in Kondor. Nothing was sent.');
@@ -1906,6 +1912,32 @@
       else if (CFG.baskets && c.contract_id === CFG.baskets && Number(c.entry_point) === epOf(window.BASKETS_ABI, 'request_sponsor')) await upgradeCheck('baskets');
     }
   }
+  // AB-116: KOIN Vault sends when the person approves it there, up to 10 minutes after this page's last look at the code.
+  // So while an announced upload window is open, or opens in that time, nothing is handed over that calls the contract.
+  // Leaving (withdraw, claim, unlock) and stopping an upgrade (cancel, pause) are let through here on purpose: nobody may
+  // be locked in for a whole window, though such a request could then reach the new code. The code pin still runs after this.
+  // Known limit: a contract without an upgrade delay (pool v4 and v5 until the owner switches it on, Baskets v2, the old
+  // Votes) can be announced and uploaded while a request waits, and no check on this page can see that coming.
+  const KV_WAIT_MS = 15 * 60e3;
+  async function vaultWindowCheck(ops) {
+    const free = [[CONTRACT, window.POOL_ABI, ['remove_liquidity', 'exit_liquidity', 'claim_balance', 'cancel_upgrade', 'set_paused', 'set_token_paused']],
+      [CFG.baskets, window.BASKETS_ABI, ['withdraw_sponsor', 'cancel_upgrade']], [CFG.votes, window.VOTES_ABI, ['cancel_upgrade']], [CFG.shareLock, window.SHARELOCK_ABI, ['unlock']]];
+    const isFree = c => free.some(([id, abi, names]) => id && c.contract_id === id && names.some(m => epOf(abi, m) === Number(c.entry_point)));
+    const known = { [CONTRACT]: ['pool', window.POOL_ABI], [CFG.baskets]: ['Baskets', window.BASKETS_ABI], [CFG.votes]: ['Roadmap votes', window.VOTES_ABI] };
+    for (const id of window.AFPCodePin.called(ops.filter(o => !(o && o.call_contract && isFree(o.call_contract))))) {
+      if (!known[id]) continue; // the Share lock's code can never change (the pool it calls is in the list too)
+      const [name, abi] = known[id];
+      // every node by itself, each judged by its own clock: one that hides the window is contradicted by the others
+      const seen = await window.AFPCodePin.everyNode(provider, async p => {
+        const now = Number(((await p.getHeadInfo()) || {}).head_block_time);
+        if (!(now > 0)) throw new Error('no head block time');
+        return { now, u: (await new Contract({ id, abi, provider: p }).functions.get_upgrade()).result || {} };
+      });
+      if (!seen.length) throw new Error(`Could not check the ${name} contract for an announced upgrade. Nothing was sent. Try again in a minute.`);
+      const open = seen.find(({ now, u }) => { const at = Number(u.announced_at || 0); return at > 0 && !u.cancelled && now + KV_WAIT_MS >= Number(u.allowed_from || at) && now <= Number(u.allowed_until || 0); });
+      if (open) throw new Error(`New code may be uploaded to the ${name} contract until ${upgWhen(open.u.allowed_until)}, and KOIN Vault could send this after that happens. Nothing was sent. Use another wallet, or wait until the upgrade is done.${id === CONTRACT ? ' You can still withdraw liquidity as both tokens.' : ''}`);
+    }
+  }
   async function send(ops, label, opts = {}) {
     if (W.busy) throw new Error('Another transaction is still in progress.');
     await upgradeCheckOps(ops); // AB-099: read the chain again right before signing (the review screen may have sat open)
@@ -1918,7 +1950,8 @@
       if (!window.AFPCodePin) throw new Error('The code check did not load. Refresh the page. Nothing was sent.');
       const pin = () => window.AFPCodePin.check(provider, ops);
       if (viaKV(W.address)) {
-        await pin(); // KOIN Vault signs and sends in one step, so the last check is just before handing it over (known gap: its approval can take minutes)
+        await vaultWindowCheck(ops); // its approval can take minutes: no upload window may be open or about to open
+        await pin(); // KOIN Vault signs and sends in one step, so the last check is just before handing it over
         id = await kvSend(ops, label); // KOIN Vault checks mana and builds, signs and submits the transaction itself
       } else {
         const rc = Number(await provider.getAccountRc(W.address)); rcNow = rc / 1e8;
@@ -1944,17 +1977,16 @@
         if (res.receipt && res.receipt.reverted) throw new Error('The transaction reverted (the price moved past your minimum). Nothing was traded.');
       }
       logAct({ t: Date.now(), label, id, status: 'sent' });
-      let confirmed = false;
-      try {
-        const w = await provider.wait(id, 'byBlock', 60000);
-        if (w && w.receipt && w.receipt.reverted) { logAct({ id, status: 'reverted' }); throw new Error('The transaction reverted (the price moved past your minimum). Nothing was traded.'); }
-        logAct({ id, status: 'confirmed' }); toast(label + ': confirmed', 'ok'); confirmed = true;
-      }
-      catch (e) { if (/reverted/.test(String(e && e.message))) throw e; logAct({ id, status: 'sent (not yet confirmed)' }); }
+      // the block's own receipt decides: a block can hold a transaction and still have reverted it
+      const got = await window.AFPSignedCheck.landed(provider, id), confirmed = got.state === 'kept';
+      if (got.state === 'reverted') { logAct({ id, status: 'reverted' }); throw window.AFPSignedCheck.revertedError(got.logs); }
+      if (confirmed) { logAct({ id, status: 'confirmed' }); toast(label + ': confirmed', 'ok'); }
+      else { logAct({ id, status: 'sent (not yet confirmed)' }); toast(label + ': sent, but not confirmed yet. Check "Your activity" and your balances before you try again.', 'info', 15000); }
       $('lA').value = ''; $('lB').value = ''; if (window.AFP && AFP.afterSend) AFP.afterSend();
       await refresh();
       return { id, confirmed };
     } catch (e) {
+      if (e && e.revertedInBlock) throw e; // it was sent: never reworded into "nothing was sent"
       const msg = String(e && e.message || e);
       if (/reject|denied|cancel/i.test(msg) && !chainRefused(msg)) throw new Error('You rejected the transaction in your wallet. Nothing was sent.'); // a token can say "denied" too
       // node mana errors (busy for ~5 minutes after a send, too little mana, KOIN locked as mana) in plain words.

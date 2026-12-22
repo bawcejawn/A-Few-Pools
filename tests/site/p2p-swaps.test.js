@@ -209,10 +209,10 @@ test('board: reads the open list in pages of 20 up to its total, never lists twi
     return { result: { listings: ids.slice(skip, skip + 20).map(L), total: String(ids.length) } };
   };
   const r = await b.openListings({ now, read: pageRead, details: true });
-  assert.deepStrictEqual(calls.map((c) => c[1].skip), ['0', '20', '40'], 'up to the total, then stop');
+  assert.deepStrictEqual(calls.map((c) => c[1].skip), ['0', '40', '20', '0'], 'the first page, then the last page down to the first again (AB-217)');
   assert.strictEqual(r.list.length, 42);
   assert.strictEqual(r.complete, true);
-  assert.deepStrictEqual(r.stale, [40n, 41n, 42n], 'closed ones are reported for prune');
+  assert.deepStrictEqual([...r.stale].sort(), [40n, 41n, 42n], 'closed ones are reported for prune');
   assert.ok(r.list.every((l) => b.isOpen(l, now)));
   calls.length = 0;
   const part = await b.openListings({ now, read: pageRead, pages: 1, details: true });
@@ -253,7 +253,7 @@ test('board: reads the open list in pages of 20 up to its total, never lists twi
   // AB-129: a flooded list is then read in full: the real reply is shown and the inbox is complete
   assert.ok(flooded.list.some((m) => m.id === 1000n), 'the real reply is shown');
   assert.strictEqual(flooded.complete, true);
-  // past ALL_REPLY_PAGES pages (10,000 messages) the inbox still says it is incomplete, and the page says so
+  // past ALL_REPLY_PAGES pages (3,000 messages) the inbox still says it is incomplete, and the page says so
   for (let i = 260; i <= b.ALL_REPLY_PAGES * 20 + 20; i++) flood.push({ id: String(i + 100000), lister: `1Spam${i}`, kind: 3, ref_id: '7', note: '?offer=AAAA', expires: String(now + DAY) });
   assert.strictEqual((await b.inbox({ mine: [{ id: 7n, kind: 2 }], now, read: fread })).complete, false);
   assert.match(read('js/xchain-page.js'), /say\('board-status', complete \? '' : NOT_ALL_SHOWN, complete \? undefined : 'bad'\)/);
