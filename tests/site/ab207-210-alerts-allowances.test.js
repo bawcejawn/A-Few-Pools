@@ -18,6 +18,7 @@ const subjectOf = raw => /Subject: ((?:=\?UTF-8\?B\?[^?]+\?=(?:\r\n )?)+)/.exec(
 
 async function setup() {
   const W = await load(), store = new Map(), sent = [];
+  W.WATCH.aliveHourUtc = 24; // no daily "watch alive" email here: it goes out from 13:00 UTC on, and these tests count emails
   const st = { down: false, store };
   const lim = new W.AlertLimiter({ storage: { get: async k => store.get(k), put: async (k, v) => { store.set(k, v); } } });
   const f = async (p, body) => lim.fetch(new Request('https://limiter' + p, body === undefined ? undefined : { method: 'POST', body: JSON.stringify(body) }));
