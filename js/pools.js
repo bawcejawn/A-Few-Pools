@@ -1023,8 +1023,10 @@
       const { receipt } = await provider.sendTransaction(c.tx, true);
       logAct({ t: Date.now(), label: 'Send prepared ' + r.file.what, id, status: 'sent' });
       if (receipt && receipt.reverted) { logAct({ id, status: 'reverted' }); throw new Error('The chain refused the upload (reverted). The contract did not change. Send Claude this message.'); }
-      try { await provider.wait(id, 'byBlock', 60000); logAct({ id, status: 'confirmed' }); toast('Upload confirmed. Now run the deploy.js confirm command Claude gave you.', 'ok', 15000); }
-      catch (e) { logAct({ id, status: 'sent (not yet confirmed)' }); toast('Sent. Run the deploy.js confirm command in a minute.', 'info', 15000); }
+      const got = window.AFPSignedCheck ? await window.AFPSignedCheck.landed(provider, id) : { state: 'unknown' };
+      if (got.state === 'reverted') { logAct({ id, status: 'reverted' }); throw new Error('The chain refused the upload (reverted). The contract did not change. Send Claude this message.'); }
+      if (got.state === 'kept') { logAct({ id, status: 'confirmed' }); toast('Upload confirmed. Now run the deploy.js confirm command Claude gave you.', 'ok', 15000); }
+      else { logAct({ id, status: 'sent (not yet confirmed)' }); toast('Sent, but not confirmed yet. Run the deploy.js confirm command in a minute, and do not send it again before that.', 'info', 15000); }
       await refresh();
     } catch (e) {
       const msg = String(e && e.message || e);
@@ -1078,8 +1080,10 @@
       const { receipt } = await provider.sendTransaction(c.tx, true);
       logAct({ t: Date.now(), label: 'Send Baskets setup', id, status: 'sent' });
       if (receipt && receipt.reverted) { logAct({ id, status: 'reverted' }); throw new Error('The chain refused it (reverted). Nothing was set up. Send Claude this message.'); }
-      try { await provider.wait(id, 'byBlock', 60000); logAct({ id, status: 'confirmed' }); toast('Sent. Now run the deploy.js confirm command Claude gave you.', 'ok', 15000); }
-      catch (e) { logAct({ id, status: 'sent (not yet confirmed)' }); toast('Sent. Run the deploy.js confirm command in a minute.', 'info', 15000); }
+      const got = window.AFPSignedCheck ? await window.AFPSignedCheck.landed(provider, id) : { state: 'unknown' };
+      if (got.state === 'reverted') { logAct({ id, status: 'reverted' }); throw new Error('The chain refused it (reverted). Nothing was set up. Send Claude this message.'); }
+      if (got.state === 'kept') { logAct({ id, status: 'confirmed' }); toast('Sent. Now run the deploy.js confirm command Claude gave you.', 'ok', 15000); }
+      else { logAct({ id, status: 'sent (not yet confirmed)' }); toast('Sent, but not confirmed yet. Run the deploy.js confirm command in a minute, and do not send it again before that.', 'info', 15000); }
     } catch (e) {
       const msg = String(e && e.message || e);
       if (/reject|denied|cancel/i.test(msg)) throw new Error('You rejected the transaction in Kondor. Nothing was sent.');
@@ -1171,8 +1175,10 @@
       const { receipt } = await provider.sendTransaction(c.tx, true);
       logAct({ t: Date.now(), label: `Send ${K.name} setup`, id, status: 'sent' });
       if (receipt && receipt.reverted) { logAct({ id, status: 'reverted' }); throw new Error('The chain refused it (reverted). Nothing was set up. Send Claude this message.'); }
-      try { await provider.wait(id, 'byBlock', 60000); logAct({ id, status: 'confirmed' }); toast('Sent. Now run the deploy.js confirm command Claude gave you.', 'ok', 15000); }
-      catch (e) { logAct({ id, status: 'sent (not yet confirmed)' }); toast('Sent. Run the deploy.js confirm command in a minute.', 'info', 15000); }
+      const got = window.AFPSignedCheck ? await window.AFPSignedCheck.landed(provider, id) : { state: 'unknown' };
+      if (got.state === 'reverted') { logAct({ id, status: 'reverted' }); throw new Error('The chain refused it (reverted). Nothing was set up. Send Claude this message.'); }
+      if (got.state === 'kept') { logAct({ id, status: 'confirmed' }); toast('Sent. Now run the deploy.js confirm command Claude gave you.', 'ok', 15000); }
+      else { logAct({ id, status: 'sent (not yet confirmed)' }); toast('Sent, but not confirmed yet. Run the deploy.js confirm command in a minute, and do not send it again before that.', 'info', 15000); }
     } catch (e) {
       const msg = String(e && e.message || e);
       if (/reject|denied|cancel/i.test(msg)) throw new Error('You rejected the transaction in Kondor. Nothing was sent.');
@@ -1963,17 +1969,16 @@
         if (res.receipt && res.receipt.reverted) throw new Error('The transaction reverted (the price moved past your minimum). Nothing was traded.');
       }
       logAct({ t: Date.now(), label, id, status: 'sent' });
-      let confirmed = false;
-      try {
-        const w = await provider.wait(id, 'byBlock', 60000);
-        if (w && w.receipt && w.receipt.reverted) { logAct({ id, status: 'reverted' }); throw new Error('The transaction reverted (the price moved past your minimum). Nothing was traded.'); }
-        logAct({ id, status: 'confirmed' }); toast(label + ': confirmed', 'ok'); confirmed = true;
-      }
-      catch (e) { if (/reverted/.test(String(e && e.message))) throw e; logAct({ id, status: 'sent (not yet confirmed)' }); }
+      // the block's own receipt decides: a block can hold a transaction and still have reverted it
+      const got = await window.AFPSignedCheck.landed(provider, id), confirmed = got.state === 'kept';
+      if (got.state === 'reverted') { logAct({ id, status: 'reverted' }); throw window.AFPSignedCheck.revertedError(got.logs); }
+      if (confirmed) { logAct({ id, status: 'confirmed' }); toast(label + ': confirmed', 'ok'); }
+      else { logAct({ id, status: 'sent (not yet confirmed)' }); toast(label + ': sent, but not confirmed yet. Check "Your activity" and your balances before you try again.', 'info', 15000); }
       $('lA').value = ''; $('lB').value = ''; if (window.AFP && AFP.afterSend) AFP.afterSend();
       await refresh();
       return { id, confirmed };
     } catch (e) {
+      if (e && e.revertedInBlock) throw e; // it was sent: never reworded into "nothing was sent"
       const msg = String(e && e.message || e);
       if (/reject|denied|cancel/i.test(msg) && !chainRefused(msg)) throw new Error('You rejected the transaction in your wallet. Nothing was sent.'); // a token can say "denied" too
       // node mana errors (busy for ~5 minutes after a send, too little mana, KOIN locked as mana) in plain words.
