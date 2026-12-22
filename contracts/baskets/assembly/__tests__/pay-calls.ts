@@ -1,0 +1,24 @@
+// The token answers one request_sponsor call reads (red team 2026-12-22): this contract's balance, the payment, the
+// balance again, and the request fee if there is one. Shared by the specs.
+import { MockVM, Protobuf, chain, system_calls } from "@koinos/sdk-as";
+import { baskets } from "../proto/baskets";
+
+export const HELD_BEFORE: u64 = 7; // not 0: the contract may hold other sponsors' payments
+
+export function ok(): system_calls.exit_arguments { return new system_calls.exit_arguments(0, new chain.result(new Uint8Array(0))); }
+export function refusal(): system_calls.exit_arguments { return new system_calls.exit_arguments(1, new chain.result(new Uint8Array(0), new chain.error_data("refused"))); }
+export function balance(v: u64): system_calls.exit_arguments {
+  return new system_calls.exit_arguments(0, new chain.result(Protobuf.encode(new baskets.uint64(v), baskets.uint64.encode)));
+}
+// a token that delivers `pay` in full; hasFee: a request fee is paid too
+export function payCalls(pay: u64, hasFee: bool = true): void {
+  const list = [balance(HELD_BEFORE), ok(), balance(HELD_BEFORE + pay)];
+  if (hasFee) list.push(ok());
+  MockVM.setCallContractResults(list);
+}
+// the transfers among the token calls made so far (balance reads left out)
+export function transfers(): system_calls.call_arguments[] {
+  const all = MockVM.getCallContractArguments(), out: system_calls.call_arguments[] = [];
+  for (let i = 0; i < all.length; i++) if (all[i].entry_point == 0x27f576ca) out.push(all[i]);
+  return out;
+}

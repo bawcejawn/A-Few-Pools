@@ -14,6 +14,7 @@
 // Helpers copied unchanged from contracts/baskets/assembly/__tests__/baskets.spec.ts (throwaway test key + signature).
 import { Baskets } from "../Baskets";
 import { baskets } from "../proto/baskets";
+import { payCalls } from "./pay-calls";
 import { upArgs } from "./upgrade-helpers";
 import { Base58, MockVM, Arrays, authority, chain, protocol, system_calls } from "@koinos/sdk-as";
 
@@ -68,7 +69,7 @@ function fresh(): Baskets {
   b.initialize(new baskets.initialize_arguments(OWNER, VUSDT, FEE_TO, PRICE, SLOTS, 0));
   MockVM.commitTransaction();
   auth(USER);
-  okCalls(1);
+  payCalls(PRICE, false);
   ID = b.request_sponsor(new baskets.request_sponsor_arguments(USER, mix("Alt"), 1, PRICE)).value;
   MockVM.commitTransaction();
   return b;

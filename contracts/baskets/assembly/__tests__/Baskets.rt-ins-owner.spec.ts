@@ -13,6 +13,7 @@
 // Asserts the SAFE behaviour; each it() FAILS on b8b3564. Helpers, throwaway key/signature copied from baskets.spec.ts.
 import { Baskets } from "../Baskets";
 import { baskets } from "../proto/baskets";
+import { payCalls } from "./pay-calls";
 import { upArgs, withUpload } from "./upgrade-helpers";
 import { Base58, MockVM, authority, chain, protocol, system_calls } from "@koinos/sdk-as";
 
@@ -82,7 +83,7 @@ function fresh(): Baskets {
 function request(b: Baskets): u64 {
   direct();
   auth(USER);
-  okCalls(1);
+  payCalls(PRICE, false);
   const id = b.request_sponsor(new baskets.request_sponsor_arguments(USER, mix(), 1, PRICE)).value;
   MockVM.commitTransaction();
   return id;

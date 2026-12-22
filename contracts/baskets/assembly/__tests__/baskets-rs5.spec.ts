@@ -5,6 +5,7 @@
 //   AB-147: test gaps from mutation testing (0 request fee makes no token call; slot 10 refused; fee = MAX_PRICE).
 import { Baskets } from "../Baskets";
 import { baskets } from "../proto/baskets";
+import { payCalls, transfers } from "./pay-calls";
 import { upArgs, withUpload, codeSha, NEW_CODE } from "./upgrade-helpers";
 import { Base58, MockVM, Arrays, authority, chain, protocol, system_calls } from "@koinos/sdk-as";
 
@@ -27,11 +28,6 @@ let B: Baskets | null = null;
 
 function sign(a: Uint8Array): void { MockVM.setAuthorities([new MockVM.MockAuthority(authority.authorization_type.contract_call, a, true)]); }
 function at(ms: u64): void { MockVM.setHeadInfo(new chain.head_info(null, ms, 1)); }
-function okCalls(n: i32): void {
-  const list: system_calls.exit_arguments[] = [];
-  for (let i = 0; i < n; i++) list.push(new system_calls.exit_arguments(0, new chain.result(new Uint8Array(0))));
-  MockVM.setCallContractResults(list);
-}
 function basket(): baskets.basket { const k = new baskets.basket("Pick"); k.entries.push(new baskets.entry(KOIN, 10000)); return k; }
 function len(v: Uint8Array | null): i32 { return v ? v.length : 0; }
 function keyTx(payer: Uint8Array): protocol.transaction {
@@ -157,12 +153,12 @@ describe("RUN 5 AB-116: every upload waits 24 hours (Baskets has no switch: alwa
 });
 
 describe("RUN 5 AB-147: Baskets test gaps from mutation testing", () => {
-  it("a request with a 0 request fee makes exactly one token call (the payment), none for the fee", () => {
+  it("a request with a 0 request fee makes exactly one transfer (the payment), none for the fee", () => {
     setup(0);
-    sign(SPONSOR); okCalls(2);
-    const before = MockVM.getCallContractArguments().length;
+    sign(SPONSOR); payCalls(10 * E8, false);
+    const before = transfers().length;
     B!.request_sponsor(new baskets.request_sponsor_arguments(SPONSOR, basket(), 1, 10 * E8));
-    const calls = MockVM.getCallContractArguments();
+    const calls = transfers();
     expect(calls.length - before).toBe(1);
     expect(Arrays.equal(calls[calls.length - 1].contract_id, VUSDT)).toBe(true);
   });

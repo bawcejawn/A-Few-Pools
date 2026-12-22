@@ -13,6 +13,7 @@
 // repo's own contracts/baskets/assembly/__tests__/baskets.spec.ts.
 import { Baskets } from "../Baskets";
 import { baskets } from "../proto/baskets";
+import { payCalls, transfers } from "./pay-calls";
 import { Arrays, Base58, MockVM, Protobuf, authority, chain, protocol, system_calls } from "@koinos/sdk-as";
 
 const CONTRACT_ID = Base58.decode("1KfQ4ACh1xX2b6nRgW6rKabDakC8S1MohD");
@@ -61,7 +62,7 @@ let TO_FEE: i64 = 0;    // vUSDT received by fee_to
 let TO_USER: i64 = 0;   // vUSDT paid back to USER
 let TO_OTHER: i64 = 0;  // vUSDT paid back to OTHER
 function book(): void {
-  const l = MockVM.getCallContractArguments();
+  const l = transfers();
   for (let i = 0; i < l.length; i++) {
     if (!Arrays.equal(l[i].contract_id, VUSDT)) continue;
     const t = Protobuf.decode<baskets.token_transfer_arguments>(l[i].args, baskets.token_transfer_arguments.decode);
@@ -84,11 +85,11 @@ function fresh(): Baskets {
   signedBy(SIG_CONTRACT);
   b.initialize(new baskets.initialize_arguments(OWNER, VUSDT, FEE_TO, PRICE, 3, RFEE));
   auth(USER);
-  okCalls(2);
+  payCalls(2 * PRICE);
   ID_USER = b.request_sponsor(new baskets.request_sponsor_arguments(USER, mix("Mine"), 2, 2 * PRICE + RFEE)).value;
   book();
   auth(OTHER);
-  okCalls(2);
+  payCalls(4 * PRICE);
   ID_OTHER = b.request_sponsor(new baskets.request_sponsor_arguments(OTHER, mix("Theirs"), 4, 4 * PRICE + RFEE)).value;
   book();
   MockVM.commitTransaction(); // mock-vm rolls back to the last commit when a later call reverts
@@ -194,7 +195,7 @@ describe("rt-thief Baskets sponsor money", () => {
     expect(HELD).toBe(((2 + 4) * PRICE) as i64, "rt-thief-baskets-h: held after two requests");
     expect(TO_FEE).toBe((2 * RFEE) as i64, "rt-thief-baskets-h: request fees");
     auth(USER);
-    okCalls(2);
+    payCalls(PRICE);
     const third = b.request_sponsor(new baskets.request_sponsor_arguments(USER, mix("Third"), 1, PRICE + RFEE)).value;
     book();
     auth(OWNER);

@@ -6,6 +6,7 @@
 // Place at: contracts/baskets/assembly/__tests__/audit-bot/Baskets.v-ab041-nested-owner.spec.ts
 import { Baskets } from "../Baskets";
 import { baskets } from "../proto/baskets";
+import { payCalls } from "./pay-calls";
 import { Base58, MockVM, Protobuf, authority, chain, protocol, system_calls } from "@koinos/sdk-as";
 
 const CONTRACT_ID = Base58.decode("1KfQ4ACh1xX2b6nRgW6rKabDakC8S1MohD");
@@ -52,7 +53,7 @@ function fresh(): Baskets {
 function request(b: Baskets): u64 {
   direct();
   auth(USER);
-  okCalls(1);
+  payCalls(PRICE * 4, false);
   const k = new baskets.basket("Alt");
   k.entries.push(new baskets.entry(KOIN, 6000));
   k.entries.push(new baskets.entry(VETH, 4000));
