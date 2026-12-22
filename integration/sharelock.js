@@ -108,8 +108,8 @@ async function main() {
     await expectFail('pool v5: before the pool names it, the lock contract cannot move shares', async () => send(owner, [[L(owner).functions.lock, { from: owner.address, token_a: A, token_b: B, shares: '1', unlock_ms: String((await headMs()) + 60000) }]]));
     await expectFail('pool v5: only the pool owner names the Share lock', () => send(bob, [[P(bob).functions.set_share_lock, { value: key.address }]]), REFUSED);
     // only a Share lock contract made for this pool: a wallet has no code to answer, a token has another kind of answer
-    await expectFail('pool v5: a wallet can not be named as the Share lock', () => send(owner, [[P(owner).functions.set_share_lock, { value: ann.address }]]));
-    await expectFail('pool v5: another contract can not be named as the Share lock', () => send(owner, [[P(owner).functions.set_share_lock, { value: B }]]));
+    await expectFail('pool v5: a wallet can not be named as the Share lock', () => send(owner, [[P(owner).functions.set_share_lock, { value: ann.address }]]), /contract does not exist/);
+    await expectFail('pool v5: another contract can not be named as the Share lock', () => send(owner, [[P(owner).functions.set_share_lock, { value: B }]]), /exit error|only a Share lock contract/);
     check('pool v5: still no Share lock after the refused names', !((await P(owner).functions.get_share_lock()).result || {}).value);
     await send(owner, [[P(owner).functions.set_share_lock, { value: key.address }]]);
     check('pool v5 names this Share lock', ((await P(owner).functions.get_share_lock()).result || {}).value === key.address);
