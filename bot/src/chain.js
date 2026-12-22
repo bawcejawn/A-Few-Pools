@@ -174,7 +174,9 @@ function makeChain(rpcUrls, verifyUrls = [], { spreadUrls = [] } = {}) {
       const { c, a, b } = ownParts(pair);
       const { result } = await poolC(c, prov).functions.get_pool({ token_a: a, token_b: b });
       if (!result || !result.exists) return { a: 0n, b: 0n, feeBps: 0, tokenA: null };
-      return { a: BigInt(result.reserve_a || 0), b: BigInt(result.reserve_b || 0), feeBps: result.fee_bps, tokenA: result.token_a };
+      // ownerShareBps (2026-12-22): the part of the fee our pool sets aside for the owner (the rest stays in the
+      // reserves), so the bot can carry the pool exactly as a swap leaves it (protobuf leaves out a 0)
+      return { a: BigInt(result.reserve_a || 0), b: BigInt(result.reserve_b || 0), feeBps: result.fee_bps, ownerShareBps: Number(result.owner_share_bps || 0), tokenA: result.token_a };
     }
     const d = await read(pair, 0x6d0c5abf, prov);
     return { a: BigInt(d[2] || 0n), b: BigInt(d[3] || 0n) };
