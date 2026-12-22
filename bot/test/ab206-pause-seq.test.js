@@ -46,6 +46,16 @@ test('AB-206: while the clock is still behind, an older "running" is refused too
   assert.strictEqual(saved(), T);
 });
 
+test('AB-206: hours of running with the clock behind change nothing: an older "running" signed after the bot started (by its slow clock) is refused', async () => {
+  const T = realNow();
+  const { w, saved } = mk(T - 2 * DAY, -3 * DAY); // the pause was saved two days ago, the clock says three days ago
+  w.startedMono -= 5 * 3600e3;
+  w.serve(decide(T - 3 * DAY + 5 * 3600e3 - 3 * 3600e3, false));
+  assert.strictEqual(await readAt(w, -3 * DAY + 5 * 3600e3), true);
+  assert.match(w.reason, /Set the PC clock right/);
+  assert.strictEqual(saved(), T - 2 * DAY);
+});
+
 test('AB-130 still holds: a saved number a year ahead does not lock the owner out, and is never written lower', async () => {
   const ahead = realNow() + 365 * DAY;
   const { w, saved } = mk(ahead);
@@ -59,6 +69,13 @@ test('AB-130 still holds: a saved number a year ahead does not lock the owner ou
   assert.strictEqual(await w.check(), false);
   w.startedMono -= 3600e3;
   assert.strictEqual(await w.check(), false);
+  assert.strictEqual(saved(), ahead);
+  // a restart two hours later keeps that decision (no new signature needed), and still refuses an older one
+  const again = new WorkerPause('https://w.example/pause', pub, 0, { runningMaxMs: 7 * DAY, stateFile: w.stateFile });
+  again.fetch = w.fetch;
+  assert.strictEqual(await again.check(), false);
+  again.fetch = async () => ({ status: 200, ok: true, json: async () => decide(d.seq - 5000, false) });
+  assert.strictEqual(await again.check(), true);
   assert.strictEqual(saved(), ahead);
 });
 
