@@ -147,7 +147,7 @@ test('AB-093: the on-chain peg check reads the pools from the first rpc node onl
   bot.chain.token0 = async id => R[id].token0;
   bot.chain.primaryPool = async id => ({ ...R[id] });
   // AB-103 (merged later): both sides' token balances are read too; the pairs really hold their reserves
-  bot.chain.balance = async (t, id) => R[id].a + R[id].b;
+  bot.chain.balance = async (t, id) => (t === R[id].token0 ? R[id].a : R[id].b);
   const gap = await bot.pegOnChain(VUSDT, VUSDC);
   assert.ok(gap > 0.6, `the primary node's 40% gap is what counts (got ${gap})`);
 });

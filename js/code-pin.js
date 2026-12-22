@@ -22,7 +22,7 @@
   const PINS = Object.freeze({
     contract: Object.freeze([ // the pool
       'a8cf1a548de1750484714fa2d55fe87eaf651f336c5766f2a7dbde0800638c7f', // v4, live on 17JXKT (read 2026-12-21, all three flags on)
-      '1ffc3bbffdfe8cc2ac2d86264691a1a9b15638e5335703aeea53f47be14cad73', // v5 (contracts/pool/build/release)
+      '42225548c29413c133120663e3281da04f4d2c5c216f3ff45d54c92e90294d33', // v5 (contracts/pool/build/release)
     ]),
     baskets: Object.freeze([
       '8931872a83f63bb9f8cef0e4562adbce85bc35357a1d733b861b5b6945edeb6a', // v2, live on 175Wqv (read 2026-12-21, all three flags on)
