@@ -50,8 +50,15 @@ test('AB-207: pause and resume in ONE transaction both count; the email says the
   let m = await check(pause('0x1', true), pause('0x1', false), pause('0x1', true), pause('0x1', false));
   assert.deepStrictEqual(m.map(x => x.title), ['ALERT: pool contract resumed']);
   assert.match(m[0].body, /switched 4 times/);
-  st.paused = true; // the contract itself says paused now: that is what the email says
+  // the contract answers something else than the last event (a node one block behind or ahead): the email says both,
+  // and the state remembered is the event's, so the same state again is no email and the next real switch is one
+  st.paused = true;
   m = await check(pause('0x2', true), pause('0x2', false));
+  assert.deepStrictEqual(m.map(x => x.title), ['ALERT: pool contract paused or resumed']);
+  assert.match(m[0].body, /last switch resumed it, but the contract answered that it is PAUSED right now/);
+  st.paused = undefined;
+  assert.deepStrictEqual(await check(pause('0x2b', false)), []);
+  m = await check(pause('0x2c', true));
   assert.deepStrictEqual(m.map(x => x.title), ['ALERT: pool contract PAUSED']);
   // the same event in the contract's and the owner's history is one
   st.paused = undefined;
@@ -91,6 +98,49 @@ test('AB-207/122: a Baskets settings change without a new owner is emailed with 
   m = await check({ name: 'baskets.settings_event', tx: '0x5', args: { decodeFailed: true } });
   assert.deepStrictEqual(m.map(x => x.title), ['ALERT: Baskets settings changed']);
   assert.match(m[0].body, /could not be read/);
+});
+
+test('AB-207: settings changed and moved again in one check are compared with what they were before the check; values never seen are told', async () => {
+  const { check, bot, t } = mk('baskets');
+  await check(); await check({ name: 'baskets.settings_event', tx: '0x0', args: basket() });
+  let m = await check({ name: 'baskets.settings_event', tx: '0x1', args: basket({ fee_to: A2 }) }, { name: 'baskets.settings_event', tx: '0x2', args: basket({ fee_to: A2 }) });
+  assert.strictEqual(m.length, 1);
+  assert.doesNotMatch(m[0].body, /same payment values/);
+  m = await check({ name: 'baskets.settings_event', tx: '0x3', args: basket({ fee_to: A2 }) });
+  assert.match(m[0].body, /same payment values/);
+  // a state file from before this version has no settings: a handover that may also move the payments tells both
+  const f = bot.upgradeFile(t), s = JSON.parse(fs.readFileSync(f, 'utf8')); delete s.settings; delete s.paused; fs.writeFileSync(f, JSON.stringify(s));
+  m = await check({ name: 'baskets.settings_event', tx: '0x4', args: basket({ fee_to: TOK, pending_owner: A2 }) });
+  assert.deepStrictEqual(m.map(x => x.title).sort(), ['ALERT: Baskets contract owner handover', 'ALERT: Baskets settings changed']);
+  assert.match(m.find(x => /settings/.test(x.title)).body, /had not seen the values before/);
+});
+
+test('AB-207: several voting rules, or several escrow token pauses, in ONE transaction are all told', async () => {
+  const v1 = mk('votes'); await v1.check();
+  const m = await v1.check(...['a', 'b', 'c'].map(x => ({ name: 'votes.rule_event', tx: '0x1', args: { item: 'item-' + x, mode: 1, token: '1Tok' + x } })));
+  assert.strictEqual(m.length, 1);
+  for (const x of ['a', 'b', 'c']) assert.ok(m[0].body.includes('item-' + x), m[0].body);
+  const e1 = mk('escrow'); await e1.check();
+  const p = await e1.check(...['1TokA', '1TokB'].map(token => ({ name: 'escrow.pause_event', tx: '0x1', args: { token, paused: true, by: OWNER } })));
+  assert.match(p[0].title, /2 pause or settings notes/);
+});
+
+test('AB-207: a flood of announcements can\'t hold back a pause; code changes and uploads still come first', async () => {
+  const { bot, st, t, check } = mk();
+  await check();
+  st.quota = 3; st.mails.length = 0;
+  st.events.push(...Array.from({ length: 60 }, (_, i) => ({ name: 'pool.upgrade_event', tx: '0xa' + i, args: { announced_at: String(1766275200000 + i), allowed_until: '1766275300000' } })), pause('0xp', true), { name: 'upload_contract', tx: '0xu', args: {} });
+  bot.chain.upgradeState = async () => ({ announcedAt: '1766275200059', allowedFrom: '1766275200059', allowedUntil: '1766275300000', hash: 'h', flags: 'f' });
+  await assert.rejects(bot.upgradeWatch(t), /not sent yet/);
+  assert.deepStrictEqual(st.mails.map(m => m.title), ['ALERT: new code UPLOADED to the pool contract', 'ALERT: pool contract PAUSED', 'ALERT: pool upgrade ANNOUNCED']);
+});
+
+test('AB-207: an event with an impossible time is still told and never stops the check', async () => {
+  for (const [kind, name] of [['pool', 'pool.upgrade_event'], ['pool', 'pool.share_lock_announce_event'], ['escrow', 'escrow.upgrade_event'], ['escrow', 'escrow.parked_event']]) {
+    const { check } = mk(kind); await check();
+    const m = await check({ name, tx: '0x1', args: { announced_at: '18446744073709551615', allowed_from: '18446744073709551615', allowed_until: '18446744073709551615', value: A2, deals: ['1'] } });
+    assert.strictEqual(m.length, 1); assert.match(m[0].body, /impossible time/);
+  }
 });
 
 test('AB-207: Votes settings and voting rule changes are emailed', async () => {

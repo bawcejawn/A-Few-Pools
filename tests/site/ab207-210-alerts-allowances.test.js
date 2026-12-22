@@ -76,6 +76,18 @@ test('AB-210: a resume email that can\'t be sent, or that is over by the time it
   assert.match(m.body, /newest decision is "paused"/);
 });
 
+test('AB-210: resumes that arrive while an email is going out are counted, not lost', async () => {
+  const { W, sent, env, deps, decide, store } = await setup();
+  await decide(true); await decide(false);
+  const real = env.EMAIL.send;
+  let once = true;
+  await decide(true); await decide(false);
+  env.EMAIL.send = async m => { if (once) { once = false; await decide(true); await decide(false); } return real(m); };
+  await W.cronCheck(env, deps, Date.now() + 16 * 60e3);
+  assert.match(sent.at(-1).body, /remote|resumes trading/);
+  assert.strictEqual(store.get('pausemail').waiting, 1, 'the one that came during the send is told next time');
+});
+
 test('AB-210: counting emails never touches the stored pause decision, heartbeat or notes', async () => {
   const { W, store, decide, limiter } = await setup();
   const seq = await decide(false);

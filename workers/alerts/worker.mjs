@@ -27,7 +27,7 @@
 // Only emails that really went out count.
 export const LIMITS = {
   upgrade: { perHour: 30, perDay: 200 }, urgent: { perHour: 20, perDay: 100 }, normal: { perHour: 10, perDay: 50 }, digest: { perHour: 1, perDay: 24 },
-  notes: { perHour: 10, perDay: 60 }, resume: { perHour: 4, perDay: 24 }, system: { perHour: 6, perDay: 12 },
+  notes: { perHour: 10, perDay: 60 }, resume: { perHour: 4, perDay: 96 }, system: { perHour: 6, perDay: 12 },
   title: 200, body: 20000,
 };
 // (a counter is stored under its allowance's name, so no allowance may be called like a STORED value: 'beat', 'pause'...)
@@ -241,19 +241,20 @@ async function pauseRoute(request, env, deps) {
 // that comes sooner, or that finds the allowance used up or the send failing, is counted in `pausemail`; the next resume
 // or the next cron run sends one email that says how many there were and what the state is now, so none stays silent.
 async function resumeMail(env, deps, lim, { seq = null, now = Date.now() } = {}) {
-  const st = (await lim.get('pausemail')) || {}, waiting = (st.waiting || 0) + (seq ? 1 : 0), last = seq || st.seq || null;
+  // counted first, in one step, so none is ever lost (and the email still goes out when the counting fails)
+  if (seq) try { await lim.put('pausemail', { add: 1, seq }); } catch (e) {}
+  const st = (await lim.get('pausemail')) || {}, waiting = Math.max(st.waiting || 0, seq ? 1 : 0), last = st.seq || seq;
   if (!waiting) return false;
-  const hold = async () => { await lim.put('pausemail', { ...st, waiting, seq: last }); return false; };
-  if (st.at && now - st.at < RESUME_EVERY_MS && now >= st.at) return hold();
-  if (!(await lim.take('resume'))) return hold();
+  if (st.at && now - st.at < RESUME_EVERY_MS && now >= st.at) return false;
+  if (!(await lim.take('resume'))) return false;
   const cur = await lim.get('pause'), running = !!(cur && cur.paused === false);
   const err = await mail(env, deps, lim, 'resume', running ? 'Bot remote pause turned OFF (the bot trades again)' : 'Bot remote pause was turned OFF for a moment (it is paused again now)',
     `A signed "running" decision dated ${last ? new Date(last).toISOString() : 'unknown'} was stored on the worker. ` +
     (waiting > 1 ? `There were ${waiting} such resumes since the last email about it. ` : '') +
     (running ? 'The bot resumes trading within a few minutes.' : 'The newest decision is "paused", so the bot stays stopped.') +
     '\n\nIf you did not run remote-pause-off.bat, run remote-pause-on.bat now and make a new pause key (setup-alerts.mjs).');
-  if (err) return hold();
-  await lim.put('pausemail', { at: now, waiting: 0 });
+  if (err) return false;
+  await lim.put('pausemail', { sent: waiting, at: now });
   return true;
 }
 
@@ -297,7 +298,11 @@ export class AlertLimiter {
       const k = u.searchParams.get('k');
       if (!STORED.has(k) || k === 'pause' && u.pathname === '/put') return new Response('no', { status: 400 });
       if (u.pathname === '/get') return new Response(JSON.stringify((await this.ctx.storage.get(k)) ?? null));
-      await this.ctx.storage.put(k, await request.json()); return new Response('ok');
+      let v = await request.json();
+      // the resume counter only ever changes by { add, seq } or { sent, at }, here in one place, so two requests at the
+      // same moment can't lose a resume
+      if (k === 'pausemail') { const c = (await this.ctx.storage.get(k)) || {}; v = { at: v.at ?? c.at ?? 0, seq: Math.max(c.seq || 0, v.seq || 0), waiting: Math.max(0, (c.waiting || 0) + (v.add || 0) - (v.sent || 0)) }; }
+      await this.ctx.storage.put(k, v); return new Response('ok');
     }
     if (u.pathname === '/pause') { // only a higher seq replaces the stored decision, or a pause a "running" one (AB-102; checked here, in one place)
       const d = await request.json(), cur = await this.ctx.storage.get('pause');
