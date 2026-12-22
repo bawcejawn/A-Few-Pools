@@ -52,7 +52,7 @@ test('the after-swap panel opens only for this swap, once it went through', () =
   const armed = { t, from: 'KOIN', to: 'vUSDT' };
   const act = (o) => Object.assign({ t: t + 2000, label: 'Swap 10 KOIN → vUSDT', id: '0x1', status: 'confirmed' }, o);
   assert.equal(S.swapResult([act()], armed, t + 5000), 'done');
-  assert.equal(S.swapResult([act({ status: 'sent (not yet confirmed)' })], armed, t + 5000), 'done');
+  assert.equal(S.swapResult([act({ status: 'sent (not yet confirmed)' })], armed, t + 5000), 'failed', 'the result is unknown: not announced as done');
   assert.equal(S.swapResult([act({ status: 'sent' })], armed, t + 5000), null, 'still waiting for the block');
   assert.equal(S.swapResult([act({ status: 'reverted' })], armed, t + 5000), 'failed');
   assert.equal(S.swapResult([act({ t: t - 60000 })], armed, t + 5000), null, 'an older swap does not count');

@@ -160,13 +160,16 @@
       entry = { t: Date.now(), ...activity, txId, status: 'pending' };
       logActivity(entry);
       toast('Sent. Waiting for it to be included in a block…', 'info', 8000);
-      try { await provider.wait(txId, 'byBlock', 60000); entry.status = 'confirmed'; }
-      catch (e) { entry.status = 'sent (not yet confirmed)'; }
+      // the block's own receipt decides: a block can hold a transaction and still have reverted it
+      const got = await AFPSignedCheck.landed(provider, txId);
+      if (got.state === 'reverted') { entry.status = 'reverted'; logActivity(entry, true); throw AFPSignedCheck.revertedError(got.logs); }
+      entry.status = got.state === 'kept' ? 'confirmed' : 'sent (not yet confirmed)';
       await refreshBalances();
       entry.delta = { koin: W.koin - before.koin, vhp: W.vhp - before.vhp, lp: W.lp - before.lp };
       logActivity(entry, true);
       return entry;
     } catch (e) {
+      if (e && e.revertedInBlock) throw e; // it was sent: never reworded into "nothing was sent"
       const msg = String(e && e.message || e);
       if (/reject|denied|cancel/i.test(msg)) throw new Error('You rejected the transaction in Kondor. Nothing was sent.');
       // node mana errors (busy for ~5 minutes after a send, too little mana, KOIN locked as mana) in plain words
