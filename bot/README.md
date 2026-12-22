@@ -75,6 +75,12 @@ refuses to start without a way to email (the upgrade alert, audit AB-067).
 3. The bot sends the worker a heartbeat every 30 minutes (never an email). The worker emails you when the bot has been
    quiet for 2 hours or its upgrade watch has had no good check for 2 hours, and once a day a short "Daily check" email:
    if that daily email stops coming, the worker itself is broken.
+   The worker also checks the pool, Baskets, Roadmap votes and liquidity lock contracts itself every 5 minutes
+   (`workers/alerts/chain-watch.mjs`, read-only), so an upgrade announcement, a code upload or an owner change is emailed
+   even while the bot is off. It warns, it can't stop anything: with a contract's upgrade delay off, new code can land in
+   the same transaction as its announcement, and the email comes after it.
+   To update only the worker's code, from an up-to-date copy of merged `main` (keys, secrets and the bot stay as they are, no restart): in `workers\alerts`, run
+   `npm ci --ignore-scripts` and then `node node_modules\wrangler\bin\wrangler.js deploy`.
 The bot makes no automatic GitHub calls at all (emails, heartbeat and pause all go through the worker).
 Limits to know: whoever has the alerts secret from `config.json` can send junk emails (after 20 an hour you get one
 "held back" email), but can't fake a heartbeat or crowd out the bot's signed upgrade alerts (they have their own
