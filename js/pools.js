@@ -284,9 +284,14 @@
         const toks = [...new Set([...CFG.tokens.map(t => t.sym), ...POOLS.flatMap(p => [p.A, p.B])])].filter(x => T[x]);
         const tp = {};
         await Promise.all(toks.map(async x => { tp[x] = !!((await pool.functions.get_token_paused({ token: T[x].id })).result || {}).value; }));
-        V5 = { guardian: String((g.result || {}).value || ''), limits: l.result || {}, tokPaused: tp };
+        // RUN 6 (AB-211, AB-212): what waits to take effect, and the Share lock now
+        const [wf, wl, sl] = await Promise.all([pool.functions.get_pending_fee_settings(), pool.functions.get_pending_share_lock(), pool.functions.get_share_lock()]);
+        V5 = { guardian: String((g.result || {}).value || ''), limits: l.result || {}, tokPaused: tp, waitFees: wf.result || {}, waitLock: wl.result || {}, lock: String((sl.result || {}).value || '') };
       } catch (e) { if (V5) V5.stale = true; }
-    } else V5 = null;
+      // a v5 pool whose settings could not be read must say so: a hidden card would hide a fee wallet that waits
+      V5_UNREAD = false;
+      if (!V5) { try { V5_UNREAD = Number((await pool.functions.get_version()).result?.value || 0) >= 5; } catch (e) { V5_UNREAD = true; } }
+    } else { V5 = null; V5_UNREAD = false; }
     // v5: is this (non-owner) wallet the guardian? Then it gets the pause-only box
     if (pool && W.address && W.address !== OWNER) {
       try { GUARD_ME = String((await pool.functions.get_guardian()).result?.value || '') === W.address; } catch (e) { GUARD_ME = false; }
@@ -297,7 +302,7 @@
     } else PENDING = null;
     await loadVersion();
   }
-  let V2 = null, PENDING = null, V5 = null, GUARD_ME = false;
+  let V2 = null, PENDING = null, V5 = null, V5_UNREAD = false, GUARD_ME = false;
   // the one-way upgrade delay: 48 hours up to v4, 24 hours from v5 (Carl 2026-12-15)
   const delayH = () => (V5 ? 24 : 48);
   // v4: "Move shares" shows only once the contract answers get_version with 4 or more (older code has no
@@ -643,14 +648,45 @@
     $('cB').innerHTML = opt(syms, cb) + other(cb);
     $('cAxRow').hidden = $('cA').value !== '__other'; $('cBxRow').hidden = $('cB').value !== '__other';
   }
+  const UNREAD = ' Could not read the pool\'s newer safety settings (a waiting fee wallet, Share lock, guardian, limits). Reload the page before you change anything.';
   function renderFeeSettings() {
     $('fsNow').textContent = FEES.collector ? `Now: bot ${short(FEES.collector)} claims into ${short(FEES.fee_to)}` : 'Now: off (only you can claim)';
+    if (V5_UNREAD) $('fsNow').textContent += '.' + UNREAD;
   }
+  const waiting = x => Number((x || {}).allowed_from || 0) > 0;
+  const waitText = x => { const t = v => new Date(Number(v)).toLocaleString(), now = Date.now();
+    return now > Number(x.allowed_until) ? `expired ${t(x.allowed_until)}: name it again` : now >= Number(x.allowed_from) ? `can be switched on now, until ${t(x.allowed_until)}` : `can be switched on from ${t(x.allowed_from)} until ${t(x.allowed_until)}`; };
   async function doFeeSettings() {
     const a = $('fsAddr').value.trim();
     if (!/^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(a)) throw new Error('That does not look like a Koinos address.');
-    if (!(await review({ title: 'Let the bot auto-claim fees', intro: 'The bot will claim the owner fees and can only send them to this same address. You can change or turn this off any time.', rows: [['Collector', short(a)], ['Fees go to', short(a)]] }))) return;
-    await send([await op(pool, 'set_fee_settings', { fee_to: a, collector: a })], 'Set auto-claim to ' + short(a));
+    if (V5 && a === FEES.fee_to && a === FEES.collector) throw new Error('That address is already set. Nothing was sent.');
+    if (V5_UNREAD) throw new Error('Nothing was sent.' + UNREAD);
+    // AB-211: from pool v5 a new fee wallet waits 24 hours
+    if (!(await review({ title: 'Let the bot auto-claim fees', intro: V5 ? 'Public and on-chain. This is the first of two steps: 24 hours to 8 days from now, come back and press "Switch the waiting setting on". Until then nothing changes.' : 'The bot will claim the owner fees and can only send them to this same address. You can change or turn this off any time.', rows: V5 ? [['Collector', a], ['Fees go to', a]] : [['Collector', short(a)], ['Fees go to', short(a)]] }))) return;
+    await send([await op(pool, 'set_fee_settings', { fee_to: a, collector: a })], (V5 ? 'Name auto-claim address ' : 'Set auto-claim to ') + short(a));
+  }
+  // AB-211, step 2: switch on what waited (read from the chain, not the last refresh, and shown in full)
+  async function doFeeAccept() {
+    const w = (await pool.functions.get_pending_fee_settings()).result || {};
+    if (!waiting(w)) throw new Error('No fee setting is waiting. Nothing was sent.');
+    const now = Date.now();
+    if (now < Number(w.allowed_from) || now > Number(w.allowed_until)) throw new Error(`The waiting setting ${waitText(w)}. Nothing was sent.`);
+    if (!(await review({ title: 'Switch the waiting fee setting on', intro: 'From now on the collector can claim the owner fees, and they can only go to this wallet. Check every character: it must be the address you named.', rows: [['Collector', String(w.collector || '')], ['Fees go to', String(w.fee_to || '')]] }))) return;
+    await send([await op(pool, 'accept_fee_settings', {})], 'Switch the waiting fee setting on');
+  }
+  // cancel: name what is set now (or "off") again; the contract then drops what waits. Off: at once, no wait.
+  async function doFeeCancel(off) {
+    const now = off ? {} : (await pool.functions.get_fee_settings()).result || {};
+    if (!off && !waiting((await pool.functions.get_pending_fee_settings()).result)) throw new Error('No fee setting is waiting. Nothing was sent.');
+    const to = String(now.fee_to || ''), collector = String(now.collector || '');
+    if (!(await review({ title: off ? 'Turn auto-claim off' : 'Cancel the waiting fee setting', intro: off ? 'At once: only you can claim the owner fees after this. A waiting setting is dropped too.' : 'What is set now stays, and the waiting setting is dropped.', rows: [['Collector', collector || 'none'], ['Fees go to', to || 'none']] }))) return;
+    await send([await op(pool, 'set_fee_settings', { fee_to: to, collector })], off ? 'Turn auto-claim off' : 'Cancel the waiting fee setting');
+  }
+  // the Share lock may move the shares of whoever signs a call to it; none = nobody. Clearing is instant and also drops
+  // a waiting one (the contract keeps no way to drop only the waiting one).
+  async function doLockOff() {
+    if (!(await review({ title: 'Set the Share lock to none', intro: 'At once: no contract can move liquidity providers\' shares after this, and a waiting Share lock is dropped. Shares already locked stay locked until their own date. Naming one again is a separate step.', rows: [['Contract', short(CONTRACT)]] }))) return;
+    await send([await op(pool, 'set_share_lock', { value: '' })], 'Set the Share lock to none');
   }
   function renderV2() {
     // the v2+ tools sit in several sections of the Owner panel (Requests, Pools, Contracts, Owner role): all marked data-v2
@@ -663,7 +699,8 @@
     const t = x => new Date(Number(x)).toLocaleString();
     const a = Number(V2.up.announced_at || 0), now = Date.now();
     $('upNow').textContent = (V2.delay ? `${delayH()}-hour delay: ON. ` : `${delayH()}-hour delay: OFF (you can switch it on later; it is one way). `)
-      + (!a ? 'No upgrade announced.' : now > Number(V2.up.allowed_until) ? 'The last announcement has expired.' : `Upgrade announced: the contract key may upload from ${t(V2.up.allowed_from)} until ${t(V2.up.allowed_until)}.`);
+      + (!a ? 'No upgrade announced.' : now > Number(V2.up.allowed_until) ? 'The last announcement has expired.' : `Upgrade announced: the contract key may upload from ${t(V2.up.allowed_from)} until ${t(V2.up.allowed_until)}.${codeNamed(V2.up)}`)
+      + (V5_UNREAD ? UNREAD : '');
     $('upCancel').disabled = !a;
     // AB-100: only on pool v5 (its delay is 24 h); Carl switches it on right after the v5 upload
     $('upDelayOn').hidden = !!V2.delay || !V5;
@@ -675,6 +712,12 @@
       $('hoNow').textContent = PENDING.addr ? `Proposed new owner: ${PENDING.addr}. It must connect here and press "Accept owner role".` : 'No owner change is proposed.';
       $('hoCancel').disabled = !PENDING.addr;
     }
+  }
+  // AB-212: does the open announcement name the build this page pins? (pool v4 names no code)
+  function codeNamed(up) {
+    const c = String(up.code_sha256 || '').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    if (!c) return '';
+    return c === b64url(POOL_WASM_SHA256) ? ' It names the new code this page knows.' : ' WARNING: it names code this page does NOT know. If Claude did not just give you a new build, press "Cancel upgrade" now.';
   }
   function renderV5() {
     document.querySelectorAll('#ownerBox [data-v5]').forEach(el => { el.hidden = !V5; }); if (!V5) return;
@@ -689,6 +732,13 @@
     $('tpGo').textContent = on ? `Resume ${sel}` : `Pause ${sel || 'this token'}`;
     $('gdNow').textContent = (V5.guardian ? 'Now: ' + V5.guardian : 'Now: none') + stale;
     $('gdOff').disabled = !V5.guardian;
+    // what waits (AB-211, AB-212)
+    const wf = V5.waitFees, wl = V5.waitLock;
+    $('fsWaitNow').textContent = (waiting(wf) ? `Waiting: collector ${wf.collector}, fees go to ${wf.fee_to}; it ${waitText(wf)}. If you did not name this, cancel it now.` : 'Nothing is waiting. A new address waits 24 hours before you can switch it on; turning auto-claim off is instant.') + stale;
+    $('fsAccept').disabled = $('fsCancel').disabled = !waiting(wf);
+    $('fsOff').disabled = !(FEES.collector || FEES.fee_to || waiting(wf));
+    $('slkNow').textContent = `Now: ${V5.lock || 'none'}. ` + (waiting(wl) ? `Waiting: ${wl.value}; it ${waitText(wl)}. If you did not name this, press the button now.` : 'Nothing is waiting.') + stale;
+    $('slkOff').disabled = !(V5.lock || waiting(wl));
     const l = V5.limits, pc = b => (Number(b || 0) / 100);
     $('lmNow').textContent = (Number(l.outflow_bps || 0) || Number(l.price_bps || 0)
       ? `Now: outflow ${pc(l.outflow_bps) ? pc(l.outflow_bps) + '%' : 'off'}, price move ${pc(l.price_bps) ? pc(l.price_bps) + '%' : 'off'}, window ${Number(l.window_s || 0) ? Number(l.window_s) / 60 + ' min' : '60 min'}.`
@@ -771,14 +821,14 @@
     }
     if (!(await review(cancel
       ? { title: 'Cancel the owner proposal', intro: 'The proposed wallet can no longer accept. You stay the owner.', rows: [['Contract', short(CONTRACT)]] }
-      : { title: 'Propose a new owner', intro: 'Nothing changes yet. The new wallet must connect here and press "Accept owner role". Then it is the owner and this wallet is not; the auto-claim setting is switched off and the new owner sets it again.', rows: [['Contract', short(CONTRACT)], ['New owner', to]], warn: 'Check every character of the address. Only that wallet can accept. Use a normal wallet, never a contract address. If it is not accepted soon, press "Cancel proposal".' }))) return;
+      : { title: 'Propose a new owner', intro: 'Nothing changes yet. The new wallet must connect here and press "Accept owner role". Then it is the owner and this wallet is not; the auto-claim setting is switched off and the new owner sets it again' + (V5 ? ' (a new setting waits 24 hours).' : '.'), rows: [['Contract', short(CONTRACT)], ['New owner', to]], warn: 'Check every character of the address. Only that wallet can accept. Use a normal wallet, never a contract address. If it is not accepted soon, press "Cancel proposal".' }))) return;
     await send([await op(pool, 'propose_owner', { owner: to })], cancel ? 'Cancel owner proposal' : 'Propose new owner');
   }
   // step 2 (the proposed wallet): take over the owner role
   async function doAcceptOwner() {
     const v = (await pool.functions.get_pending_owner()).result?.value || ''; // from the chain, not the last refresh
     if (v !== W.address) throw new Error('This wallet is not the proposed owner (any more).');
-    if (!(await review({ title: 'Accept the owner role', intro: 'This wallet becomes the pool owner at once. The old owner wallet loses every owner right: its auto-claim setting is switched off and any announced upgrade is cancelled. Set auto-claim again in the owner panel if you want it.', rows: [['Contract', short(CONTRACT)], ['New owner', W.address]] }))) return;
+    if (!(await review({ title: 'Accept the owner role', intro: 'This wallet becomes the pool owner at once. The old owner wallet loses every owner right: its auto-claim setting is switched off and any announced upgrade is cancelled. Set auto-claim again in the owner panel if you want it (from pool v5 a new setting waits 24 hours).', rows: [['Contract', short(CONTRACT)], ['New owner', W.address]] }))) return;
     await send([await op(pool, 'accept_owner', {})], 'Accept owner role');
   }
   // Baskets contract upgrade window (audit round 3): its own buttons, so the pool's are never pressed by mistake
@@ -850,7 +900,7 @@
   // the pool code an upgrade may replace
   const POOL_UPGRADE_FROM = 'a8cf1a548de1750484714fa2d55fe87eaf651f336c5766f2a7dbde0800638c7f'; // v4, live on 17JXKT
   // the pool code build "Send prepared upgrade" accepts: v5 (AB-064 amount bound, AB-067 upgrade events name pool + owner, AB-065 direct calls + Share lock, AB-050 hold_token on owner fees, AB-094 block-time busy flag, AB-095 direct calls for every user action, AB-113 handover clears Share lock + limits) (contracts/pool/build/release/pool.wasm; a test checks it)
-  const POOL_WASM_SHA256 = '2ae999c5333fc3262d08d8bb7d0b2d3bd60db9732859f6ac8c8697018a9ab86b';
+  const POOL_WASM_SHA256 = '65ceffdff8e4e98310049ded03d33bbebd326d27ed1ec51c4f4a4996e68d71eb';
   // Baskets (audit round 3): the same flow for an upgrade of the Baskets contract (contracts/baskets/deploy.js upgrade)
   const bkC = () => new Contract({ id: CFG.baskets, abi: window.BASKETS_ABI, provider });
   const POOL_TARGET = () => ({ contract: CONTRACT, kinds: ['upgrade', 'reupload'], wasm: POOL_WASM_SHA256, name: 'pool', abi: JSON.stringify(window.POOL_ABI),
@@ -1949,6 +1999,10 @@
     for (const id of ['cAmtA', 'cAmtB']) $(id).addEventListener('input', cLabel);
     cLabel();
     $('fsGo').onclick = guarded(doFeeSettings);
+    $('fsAccept').onclick = guarded(doFeeAccept);
+    $('fsCancel').onclick = guarded(() => doFeeCancel(false));
+    $('fsOff').onclick = guarded(() => doFeeCancel(true));
+    $('slkOff').onclick = guarded(doLockOff);
     $('pfGo').onclick = guarded(doPoolFees);
     $('pfPool').onchange = () => { const [a, b] = $('pfPool').value.split('/'); const p = findPool(a, b); if (p) { $('pfFee').value = p.fee / 100; $('pfOwner').value = (p.os ?? 1000) / 100; } };
     $('pzGo').onclick = guarded(doPause);
