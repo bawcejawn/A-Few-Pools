@@ -1440,29 +1440,34 @@
   // slippage limit, 'unknown' = the chain refused it without saying why, null = any other error (shown as it is: a wallet
   // "no", missing mana, a failed check before sending).
   const HELP = {
-    token: 'One of this pool\'s tokens can\'t be paid out right now, so the withdrawal was refused. Nothing left the pool and you still have your shares. The emergency exit is open below: it pays you the other token now and keeps the blocked one recorded as yours. Not sure which one is blocked? Try one: if it is refused, nothing changes, and you can choose the other.',
+    token: 'One of this pool\'s tokens can\'t be paid out right now, so the withdrawal was refused. Nothing left the pool and you still have your shares. This exit pays you the other token now and keeps the blocked one recorded as yours. Not sure which one is blocked? Try one: if it is refused, nothing leaves the pool and you can choose the other.',
+    unknown: 'The withdrawal was refused. Nothing left the pool and you still have your shares. If the price just moved, try the normal withdrawal again. If it is refused again, one of the pool\'s tokens may not be payable: this exit then pays you the other one.',
     price: 'The pool\'s price moved past your slippage limit, so the withdrawal was refused. Nothing left the pool and you still have your shares. Try again.',
-    unknown: 'The withdrawal was refused. Nothing left the pool and you still have your shares. If the price just moved, try again. If it is refused again, one of the pool\'s tokens may not be payable: use the emergency exit, open below.',
-    exit: 'The emergency exit was refused too, so nothing changed. The token you tried to take out may be the blocked one: choose the other token in the list, then try again.',
+    one: 'Taking everything out as one token was refused. Nothing left the pool and you still have your shares. Choose "Both tokens" under "You receive" and try again.',
+    exit: 'The emergency exit was refused too, so nothing left the pool. The token you tried to take out may be the blocked one: choose the other token in the list, then try again.',
+    toast: 'The withdrawal was refused. Nothing left the pool. Read the note at the emergency exit.',
   };
+  // the chain ran the transaction and refused it (its answer then carries the contract's own words)
+  const chainRefused = m => /\breverted\b|token transfer failed|"logs":\[/i.test(m);
   function refusedKind(e) {
     const m = String((e && e.message) || e || '');
-    if (/below minimum amounts/i.test(m)) return 'price';
     // failed inside its block because the mana ran out: that error already says so
     if (e && e.revertedInBlock && /\b(mana|rc|resource)/i.test(m.split('Reason:')[1] || '')) return null;
+    if (/below minimum amounts|below min_out/i.test(m)) return 'price';
     if (/did not move exactly|token transfer failed|could not read the token balance/i.test(m)) return 'token';
-    return (e && e.revertedInBlock) || /\breverted\b/i.test(m) ? 'unknown' : null;
+    return (e && e.revertedInBlock) || chainRefused(m) ? 'unknown' : null;
   }
   // a withdrawal that the chain refuses must never leave someone stuck: the emergency exit is opened right there
   async function removeOrShowExit() {
-    $('rExitWhy').hidden = true;
+    const why = $('rExitWhy'), one = !!$('rTo').value; // one = "Only X": it also swaps, so both tokens come first, then the exit
+    why.hidden = true;
     try { await doRemove(); } catch (e) {
       const kind = refusedKind(e); if (!kind) throw e;
-      if (kind !== 'price') {
-        $('rExitWhy').textContent = HELP[kind]; $('rExitWhy').hidden = false;
-        $('rExitBox').open = true; $('rExitBox').scrollIntoView({ block: 'center' });
-      }
-      console.error(e); throw new Error(HELP[kind]);
+      console.error(e);
+      if (kind === 'price' || one) throw new Error(kind === 'price' ? HELP.price : HELP.one);
+      why.textContent = HELP[kind]; why.hidden = false; $('rExitBox').open = true;
+      why.scrollIntoView({ block: 'center' });
+      throw new Error(HELP.toast);
     }
   }
   async function exitOrExplain() {
@@ -1902,7 +1907,7 @@
       return { id, confirmed };
     } catch (e) {
       const msg = String(e && e.message || e);
-      if (/reject|denied|cancel/i.test(msg)) throw new Error('You rejected the transaction in your wallet. Nothing was sent.');
+      if (/reject|denied|cancel/i.test(msg) && !chainRefused(msg)) throw new Error('You rejected the transaction in your wallet. Nothing was sent.'); // a token can say "denied" too
       // node mana errors (busy for ~5 minutes after a send, too little mana, KOIN locked as mana) in plain words.
       // KOIN Vault may pay the mana from its sponsor, so no wallet mana number is quoted there.
       const plain = window.AFPManaMsg && AFPManaMsg.explain(e, { mana: rcNow != null ? rcNow : viaKV(W.address) ? null : W.mana, need: opts.manaNeed, keep: MANA_KEEP });
