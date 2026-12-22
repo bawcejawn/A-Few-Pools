@@ -27,7 +27,7 @@ const PAIR_CODE = 'a3ca71ad5ca801080265aeec7842a1d51c1d220e6461c72a98344f49b8e5a
 // A new pool build must be added here, and the bot updated, BEFORE it is uploaded: until then the bot leaves our pools alone.
 const POOL_BUILDS = Object.freeze([
   'a8cf1a548de1750484714fa2d55fe87eaf651f336c5766f2a7dbde0800638c7f', // v4, live on 17JXKT
-  '1ffc3bbffdfe8cc2ac2d86264691a1a9b15638e5335703aeea53f47be14cad73', // v5
+  '42225548c29413c133120663e3281da04f4d2c5c216f3ff45d54c92e90294d33', // v5
 ]);
 const HEX64 = /^[0-9a-f]{64}$/;
 
