@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const { Bot } = require('../src/bot');
 const { ADDR } = require('../src/chain');
+const { ROUTER_CODE } = require('../src/code-check'); // AB-205: the router's code is fixed in the bot
 
 const E8 = 100000000n;
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'kcbot-starts-'));
@@ -37,7 +38,7 @@ function setup({ koinGap = 1, drugsGap = 20, drugsBal = 1000n * E8, listed = [X,
     async swapOp(o, i, m, p) { return { kind: 'swap', amountIn: i, minOut: m, path: p } },
     async send(signer, ops) { sent.push(ops); return { id: '0xtx' + sent.length, receipt: {} } },
     async verify() { return { ok: true, sources: 1, bad: [] } },
-    async codeHash() { return 'ad3776a10baeca82b244292daef4217fc09071e1faa920838f1d979c9ea223dc' },
+    async codeHash(id) { return id === ADDR.PERIPHERY ? ROUTER_CODE : 'ad3776a10baeca82b244292daef4217fc09071e1faa920838f1d979c9ea223dc' },
   };
   const bot = new Bot({
     mode: 'live', rpc: ['http://127.0.0.1:8080'], producerAddress: '1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd', reserveKoin: 100, lowBalanceKoin: 150, pollMs: 3000, remotePause: false,
