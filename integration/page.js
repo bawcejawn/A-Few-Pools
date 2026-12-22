@@ -97,10 +97,12 @@ async function openPage(wif) {
   const POOL_SHA = require('crypto').createHash('sha256').update(fs.readFileSync(path.join(ROOT, 'contracts', 'pool', 'build', 'release', 'pool.wasm'))).digest('hex');
   proto.invokeGetContractMetadata = async function (id) {
     let r = null; try { r = await readMeta.call(this, id); } catch (e) { if (id !== D.pool) throw e; console.log('  [code pin] the local node could not read the pool metadata:', String(e && e.message).slice(0, 120)); }
-    if (id === D.pool && !(r && r.value && r.value.hash)) return { value: Object.assign({}, r && r.value, { hash: '0x1220' + POOL_SHA }) };
+    if (id === D.pool && !(r && r.value && r.value.hash)) return { value: Object.assign({}, r && r.value, { hash: '0x1220' + POOL_SHA, authorizes_call_contract: true, authorizes_transaction_application: true, authorizes_upload_contract: true }) }; // flags as the live pool has them
     return r;
   };
-  const pinCheck = w.AFPCodePin.check; w.AFPCodePin.check = function (...a) { pinChecks++; return pinCheck.apply(this, a); };
+  // the reviewed addresses (AB-201) are mainnet's: here the local pool's address stands in for the reviewed pool address
+  const pinCheck = w.AFPCodePin.check, local = { ...w.AFPCodePin.ADDRESSES, contract: [D.pool] };
+  w.AFPCodePin.check = function (p, ops, cfg, pins) { pinChecks++; return pinCheck.call(this, p, ops, cfg, pins, local); };
   // approve every review dialog automatically
   const timer = setInterval(() => {
     const m = w.document.getElementById('modal'); if (m && !m.hidden) m.querySelector('.mOk').click();

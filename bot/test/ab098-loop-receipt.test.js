@@ -61,7 +61,10 @@ test('a reverted-in-block loop is never booked (chain.send throws)', async () =>
     send: async () => { throw Object.assign(new Error('transaction reverted in its block 11 (a trade that landed first changed the pools); nothing traded, only the mana was used'), { txId: '0xr', revertedInBlock: true }); } };
   await bot.loopTrade({ best: loop(bot), known: () => true, c: bot.cfg.loops });
   assert.strictEqual(bot.stats.loopProfit, 0n);
-  assert.strictEqual(bot.badLoops.size, 1, 'the contested loop is parked');
+  // 2026-12-21: a first lost race parks nothing (the loop is priced again next block); the revert is counted, and
+  // reverts of the same loop in a row park it (bot/test/loop-race.test.js)
+  assert.ok(!(bot.badLoops && [...bot.badLoops.values()].some(t => t > Date.now())), 'a first revert is not parked');
+  assert.strictEqual(bot.revertRuns.size, 1, 'the revert is counted');
   assert.ok(!bot.batchRefusals, 'not counted as a group refusal');
   // a group that reverts in its block: no group pause, no resend of the best loop at once, nothing parked
   const b2 = mkBot(); let sends = 0;
