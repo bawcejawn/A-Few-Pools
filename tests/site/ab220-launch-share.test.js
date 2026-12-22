@@ -204,7 +204,7 @@ test('AB-214: a launch lock past id 5,000 counts', async () => {
   const all = [...Array.from({ length: N }, (_, i) => small(i + 1)), real];
   const p = lockPage({ next: N + 2, real: N + 2, records: all });
   await p.loadLocks();
-  const L = require('../../js/launch-rules.js');
+  assert.ok(Object.isFrozen(p.get()), 'frozen, so it can be remembered');
   const seen = L.pairLocks(p.get(), T0, K);
   assert.strictEqual(seen.length, N + 1);
   // only the lock can open the pool
@@ -229,9 +229,17 @@ test('AB-214: many locks on one pair are added up once per answer, and a changed
   assert.strictEqual(ask().covered, true); const once = reads;
   for (let i = 0; i < 20; i++) assert.strictEqual(ask().pct, 80);
   assert.strictEqual(reads, once, 'not added up again');
-  assert.strictEqual(ask({ total: '8000000' }).pct, 10, 'the pool grew');
-  assert.strictEqual(ask({ worth: 100 }).covered, false, 'worth less than the rule asks');
-  assert.strictEqual(ask({ now: NOW + 366 * DAY }).any, false, 'the lock ran out');
+  // one thing changed at a time, each right after the plain question
+  const after = (first, o) => { ask(first); return ask({ ...first, ...o }); };
+  assert.strictEqual(after({}, { total: '8000000' }).pct, 10, 'the pool grew');
+  assert.strictEqual(after({}, { worth: 100 }).covered, false, 'worth less than the rule asks');
+  assert.strictEqual(after({}, { now: NOW + 366 * DAY }).any, false, 'the lock ran out');
+  const small = { worth: 100 };
+  assert.strictEqual(ask({ ...small, ownerOpened: true }).covered, true); assert.strictEqual(ask(small).covered, false, 'not opened by the owner');
+  assert.strictEqual(ask({ worth: null, ownerOpened: true }).covered, true); assert.strictEqual(ask({ worth: undefined, ownerOpened: true }).covered, false, 'worth not known');
+  const q = { worth: 10000, total: '1000000', locks: L.pairLocks(list, 'K', 'N'), now: NOW };
+  for (const bad of [{ minKoin: 5e6 }, { lockBps: 0 }, { lockDays: 0 }]) { assert.strictEqual(L.lockCoverage(q).covered, true); assert.strictEqual(L.lockCoverage(q, { ...L.SETTINGS, ...bad }).covered, false, JSON.stringify(bad)); }
+  ask().covered = 'changed'; assert.strictEqual(ask().covered, true, 'a caller can not change what is remembered');
   const open = [{ token_a: 'K', token_b: 'N', shares: '800000', start_ms: '1', lifetime: true }];
   assert.strictEqual(L.pairLocks(open, 'K', 'N').length, 1); open.pop();
   assert.strictEqual(L.pairLocks(open, 'K', 'N').length, 0, 'a list that can still change is never remembered');

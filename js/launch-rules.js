@@ -137,7 +137,7 @@
   const ANSWERS = new WeakMap();
   function lockCoverage(q = {}, s = SETTINGS) {
     if (!q.locks || !Object.isFrozen(q.locks)) return coverage(q, s);
-    const key = [q.worth, q.total, q.ownerOpened === true, Math.floor(Number(q.now || Date.now()) / 10000), s.minKoin, s.lockBps, s.lockDays].join('|');
+    const key = [Number(q.worth), String(q.total || 0), q.ownerOpened === true, Math.floor(Number(q.now || Date.now()) / 10000), s.minKoin, s.lockBps, s.lockDays].join('|');
     let c = ANSWERS.get(q.locks);
     if (!c || c.key !== key) ANSWERS.set(q.locks, c = { key, out: coverage(q, s) });
     return { ...c.out };
