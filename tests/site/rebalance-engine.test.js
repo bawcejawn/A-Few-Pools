@@ -353,6 +353,7 @@ test('send flow: an unconfirmed transaction stops the next one, and the last one
   const F = loadFlow({ confirmed: false });
   await assert.rejects(F.R.go(), /not confirmed yet/);
   assert.strictEqual(F.sends.length, 1);
+  assert.doesNotMatch(F.el('rbStatus').textContent, /Already done/, 'an unconfirmed transaction is not called done');
   const G = loadFlow({ confirmed: false });
   G.R.set('KOIN', [{ to: 'AAA', pct: '50' }, { to: 'BBB', pct: '50' }]);
   await G.R.go();
