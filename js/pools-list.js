@@ -2,7 +2,7 @@
 // shown, then easy to sort and find pools, like the Baskets"). Pure: js/pools.js passes the sorted pools in.
 // - Search: a symbol (part of it, any case) or a token's full address. A search looks through every pool.
 // - Without a search, the first `top` rows show (js/launch-rules.js SETTINGS.topPools, 10); "Show all" lifts that.
-// - Launch pools (any pair that is not two official tokens) holding less than the launch minimum (SETTINGS.minKoin,
+// - Launch pools (any pair that is not two official tokens) holding less than half the launch minimum (AFPLaunch.openFloor,
 //   counted in KOIN on the KOIN side, or by value) stay out of the list unless you hold shares in them, you search
 //   for their token's address, or you ask for small pools too.
 // - official = the official list plus the site's own configured tokens (js/pools-config.js tokens).

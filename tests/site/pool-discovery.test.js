@@ -79,11 +79,12 @@ test('AB-071: the Pools page launch guard, run: site pairs are free, launch pair
   assert.doesNotThrow(() => g(pool('vUSDT', 0, 0, 0), true), 'a site pair: anyone seeds it');
   assert.throws(() => g(pool('MOON', 0, 0, 0), true), /launch pool/);
   assert.throws(() => g(pool('MOON', 1001, 1001, 1001), false), /launch pool/, 'dust put in from outside: still closed');
-  // AB-117: 1,000 KOIN of liquidity is open only with the required lock (here: lifetime) on its shares
-  assert.throws(() => g(pool('MOON', 100000000000, 1000, 10000000), false), /not locked/, 'seeded without the lock: closed');
+  // AB-117: 5,000 KOIN of liquidity is open only with the required lock (here: lifetime) on its shares
+  assert.throws(() => g(pool('MOON', 500000000000, 1000, 10000000), false), /not locked/, 'seeded without the lock: closed');
   const locked = make('1Someone', undefined, [{ token_a: KOIN, token_b: MOON, shares: '9999000', start_ms: '1', unlock_ms: '0', lifetime: true }]);
-  assert.doesNotThrow(() => locked(pool('MOON', 100000000000, 1000, 10000000), false), 'a real launch with a 0-decimal token, its first shares (all but the 1,000 the pool keeps) locked for good, is open');
-  assert.doesNotThrow(() => g(pool('MOON', 1000000000000, 1000, 10000000), false), '10,000 KOIN or more needs no lock');
+  assert.doesNotThrow(() => locked(pool('MOON', 500000000000, 1000, 10000000), false), 'a real launch with a 0-decimal token, its first shares (all but the 1,000 the pool keeps) locked for good, is open');
+  assert.throws(() => g(pool('MOON', 1000000000000, 1000, 10000000), false), /not locked/, 'a big pool needs the launch lock too');
+  assert.doesNotThrow(() => g({ ...pool('MOON', 1000000000000, 1000, 10000000), own: 9000000n }, false), 'a pool the owner opened without a lock is open to all');
   assert.doesNotThrow(() => make(OWNER)(pool('MOON', 0, 0, 0), true), 'the owner may seed any pool');
   // the page test's config override counts as the site's own tokens
   assert.throws(() => g(pool('LOC', 0, 0, 0), true), /launch pool/);

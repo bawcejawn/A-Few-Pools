@@ -4,8 +4,9 @@
 // - the pool is created by the owner only (the pool contract allows nothing else): the launcher checks the token here
 //   and sends the owner a link to this same page; with the owner wallet connected the page offers "Create this pool"
 //   (empty, at the launch fee, 1%);
-// - the launcher's first deposit sets the price. Under 10,000 KOIN worth on the base side it must be locked (longer the
-//   less; 1,000 KOIN is the floor and needs a lifetime lock) in the liquidity lock contract (contracts/sharelock):
+// - the launcher's first deposit sets the price. It must be worth at least 5,000 KOIN on the base side, and 80% of it is
+//   locked for at least 12 months (Carl, 2026-12-21; both in js/launch-rules.js SETTINGS) in the liquidity lock contract
+//   (contracts/sharelock); the owner wallet may add it without a lock:
 //   approve, add_liquidity (exact shares, so a deposit made first cancels it) and lock go in ONE transaction, so the
 //   shares are never free in between;
 // - an optional listing fee (SETTINGS.listingFeeKoin, 0 today) is a KOIN transfer to the fee wallet in that same
@@ -18,7 +19,7 @@
   // lock all their shares for good (lock() does not require a direct call), and it is sealed. No NEW lock goes to it;
   // its existing locks stay and work as before. A new lock contract with a direct-call rule comes after an outside check.
   const RETIRED_SHARELOCKS = Object.freeze(['14iGTHgHY9eoHBbwzABs64yuBw1aAAJD4U']);
-  const LOCKS_CLOSED = 'This deposit needs a lock, and the liquidity lock contract is not live yet (new locks are paused while a safer one is built). Add 10,000 KOIN worth or more for now.';
+  const LOCKS_CLOSED = 'This deposit needs a lock, and the liquidity lock contract is not live yet (new locks are paused while a safer one is built). New pairs can be launched once it is live.';
   // the lock contract new locks may go to, or '' (none set, or retired)
   const openShareLock = a => (isAddr(a) && !RETIRED_SHARELOCKS.includes(String(a)) ? String(a) : '');
 
@@ -106,7 +107,7 @@
   // shares an EMPTY pool mints for a first deposit (the pool contract: floor(sqrt(a*b)) - 1000 locked for good)
   const firstShares = (a, b) => { const r = isqrt(a * b); return r > 1000n ? r - 1000n : 0n; };
   // The calls of the launcher's first deposit, in order. p = { wallet, pool, base, token, amtBase, amtTok (BigInt raw),
-  // lockDays (0 | days | Infinity), shareLock, listingFeeKoin, feeTo, koin, now }. Throws when it can't be done safely.
+  // lockDays (0 | days | Infinity), lockBps (how much of the new shares is locked, rounded up), shareLock, listingFeeKoin, feeTo, koin, now }. Throws when it can't be done safely.
   // a launch-template token charges its tax on top of what it moves, so the approve must cover amount + tax
   const withTax = (amt, bps) => { const b = BigInt(Math.max(0, Math.min(1000, Math.floor(Number(bps) || 0)))); return amt + (amt * b + 9999n) / 10000n; };
   function planDeposit(p) {
@@ -119,17 +120,20 @@
       { to: 'token', fn: 'approve', args: { owner: p.wallet, spender: p.pool, value: withTax(p.amtTok, p.tokTaxBps).toString() } },
       { to: 'pool', fn: 'add_liquidity', args: { from: p.wallet, token_a: p.base, token_b: p.token, amount_a: p.amtBase.toString(), amount_b: p.amtTok.toString(), min_shares: shares.toString() } },
     ];
+    let locked = 0n;
     if (p.lockDays) {
       if (!openShareLock(p.shareLock)) throw new Error(LOCKS_CLOSED);
       if (!(p.lockDays === Infinity || (p.lockDays > 0 && p.lockDays <= 36500))) throw new Error('Pick a lock length.');
-      calls.push({ to: 'lock', fn: 'lock', args: { from: p.wallet, token_a: p.base, token_b: p.token, shares: shares.toString(), unlock_ms: unlockMs(p.lockDays, p.now), ...(p.lockDays === Infinity ? { confirm_lifetime: true } : {}) } });
+      if (!(Number.isInteger(p.lockBps) && p.lockBps > 0 && p.lockBps <= 10000)) throw new Error('The share to lock is not set.');
+      locked = (shares * BigInt(p.lockBps) + 9999n) / 10000n;
+      calls.push({ to: 'lock', fn: 'lock', args: { from: p.wallet, token_a: p.base, token_b: p.token, shares: locked.toString(), unlock_ms: unlockMs(p.lockDays, p.now), ...(p.lockDays === Infinity ? { confirm_lifetime: true } : {}) } });
     }
     const fee = Number(p.listingFeeKoin || 0);
     if (fee > 0) {
       if (!isAddr(p.feeTo) || !isAddr(p.koin)) throw new Error('The listing fee wallet is not set.');
       calls.push({ to: 'koin', fn: 'transfer', args: { from: p.wallet, to: p.feeTo, value: String(BigInt(Math.round(fee * 1e8))) } });
     }
-    return { calls, shares };
+    return { calls, shares, locked };
   }
   // what the page says about the pool: none (ask the owner), empty (first deposit), live (add on the Pools page)
   // 'dust' (AB-071): someone put a speck into the empty pool from outside the site (below 1 whole base token) to skip the
@@ -139,16 +143,16 @@
   // info is get_pool({ token_a: base, token_b: token }): reserve_a is the base side (every base has 8 decimals); less
   // than 1 whole base token is dust (the launch minimum is far above it)
   // AB-071 rest: with koinPerBase (the base token's chain KOIN price; 1 for KOIN) the rule is the Pools page's: 'dust'
-  // until the base side is worth the launch minimum (minKoin), and with no price it stays 'dust' (fail closed). Known
-  // limit: a launched pool whose base side later falls below the minimum (price drop, withdrawals) counts as 'dust' again,
+  // until the base side is worth half the launch minimum (openFloor: room for a price drop after the launch), and with no
+  // price it stays 'dust' (fail closed). Known limit: a launched pool whose base side later falls below that counts as 'dust' again,
   // so outside deposits go back through the owner; funds are never at risk.
   const LAUNCH_DUST_BASE = 100000000n;
-  function poolState(info, koinPerBase, minKoin = 1000) {
+  function poolState(info, koinPerBase, floor = 2500) {
     if (!info || !info.exists) return 'none';
     if (BigInt(info.total_shares || 0) === 0n && BigInt(info.reserve_a || 0) === 0n && BigInt(info.reserve_b || 0) === 0n) return 'empty';
     if (koinPerBase === undefined) return BigInt(info.reserve_a || 0) < LAUNCH_DUST_BASE ? 'dust' : 'live';
     const worth = Number(BigInt(info.reserve_a || 0)) / 1e8 * Number(koinPerBase);
-    return !(Number(koinPerBase) > 0) || worth < minKoin ? 'dust' : 'live';
+    return !(Number(koinPerBase) > 0) || worth < floor ? 'dust' : 'live';
   }
   const core = { withTax, parseLink, requestLink, parseRequest, requestUrl, lockFromParam, lockParam, requestMail, launchStep, REQ_MAX, koinWorth, lockChoices, unlockMs, firstShares, planDeposit, poolState, DAY, RETIRED_SHARELOCKS, openShareLock };
   if (typeof module !== 'undefined' && module.exports) { module.exports = core; return; }
@@ -173,7 +177,8 @@
     const launched = Object.values((A() && A().T) || {}).filter(k => k && isAddr(k.id) && k.id !== t.id && !officialIds().includes(k.id)).map(k => ({ sym: String(k.sym).split('·')[0], id: k.id }));
     return S2.blockReason({ sym: t.sym, id: t.id, official: false, listed: false }, [...official().map(o => ({ sym: o.sym, id: o.id })), ...launched]);
   };
-  const lockName = d => (d === Infinity ? 'Lifetime (never unlocks)' : d === 0 ? 'No lock' : d + ' days');
+  const lockName = d => (d === Infinity ? 'Lifetime (never unlocks)' : d === 0 ? 'No lock' : d === 365 ? '12 months' : d + ' days');
+  const lockRule = need => `${need.bps / 100}% of it is locked for ${lockName(need.days)} or longer; the rest stays yours to move.`;
   function say(html, bad) { const n = $('lnNote'); n.innerHTML = html; n.classList.toggle('bad', !!bad); }
 
   // reads the raw on-chain symbol (lookupToken cleans it, which would hide look-alike letters)
@@ -230,12 +235,12 @@
     const st = info.settings || {};
     const bt = official().find(t => t.id === base), T = A().T || {};
     // same rule as the Pools page (AB-071); AB-220: a price counts only from a pool holding at least the launch minimum in KOIN
-    const priced = bt && A().chainKoin && T[bt.sym] && T[bt.sym].id === base && (!A().chainKoinDepth || A().chainKoinDepth(bt.sym) >= (Number(L().SETTINGS.minKoin) || 1000));
+    const priced = bt && A().chainKoin && T[bt.sym] && T[bt.sym].id === base && (!A().chainKoinDepth || A().chainKoinDepth(bt.sym) >= (Number(L().SETTINGS.minKoin) || 5000));
     const kpb = !bt ? 0 : base === (T.KOIN || {}).id ? 1 : (priced ? A().chainKoin(bt.sym) : 0);
     // AB-117: a pool with liquidity counts as launched only when its locks meet the launch rule (the Pools page's check)
     const known = (A().pools || []).find(p => T[p.A] && T[p.B] && ((T[p.A].id === base && T[p.B].id === token) || (T[p.A].id === token && T[p.B].id === base)));
     const lock = known && A().lockState ? A().lockState(known) : null;
-    return { tok, res, blocked, lock, state: poolState(pool, kpb, Number(L().SETTINGS.minKoin) || 1000), tax: Math.max(Number(st.buy_tax_bps || 0), Number(st.sell_tax_bps || 0)) };
+    return { tok, res, blocked, lock, state: poolState(pool, kpb, L().openFloor()), tax: Math.max(Number(st.buy_tax_bps || 0), Number(st.sell_tax_bps || 0)) };
   }
 
   function baseTok() { return official().find(t => t.id === S.base) || null; }
@@ -248,6 +253,7 @@
     const dk = sym => { try { return A().chainKoinDepth ? A().chainKoinDepth(sym) : 0; } catch (e) { return 0; } }; // KOIN in the pool that priced it
     const worth = koinWorth(S.base === koinId, A().fromRaw(amtBase, b.dec), px(b.sym, b.id), px('KOIN', koinId), dk(b.sym));
     const need = worth === null ? { ok: false, reason: 'No price for ' + b.sym + ' right now from a pool deep enough to back this amount, so the KOIN worth can not be counted. Use KOIN as the base, or try again later.' } : L().requiredLock(worth, L().SETTINGS);
+    if (need.ok && A().wallet && A().wallet === CFG.owner) need.days = 0; // the owner may open a pool without a lock (Carl, 2026-12-21)
     return { b, amtBase, amtTok, worth, need };
   }
   function paintDeposit() {
@@ -260,7 +266,7 @@
     if ([...sel.options].some(o => o.value === was)) sel.value = was;
     const w = d.worth === null ? '?' : A().fmt(d.worth, 2);
     $('lnRule').textContent = d.need.ok
-      ? `Worth about ${w} KOIN on the ${d.b.sym} side. ${d.need.days === 0 ? 'No lock needed (you may still choose one).' : 'Required lock: ' + lockName(d.need.days) + ' or longer.'}${d.need.days && !lockOpen ? ' New locks are paused while a safer lock contract is built: add 10,000 KOIN worth or more for now.' : ''}`
+      ? `Worth about ${w} KOIN on the ${d.b.sym} side. ${d.need.days === 0 ? 'You are the owner: no lock needed (you may still choose one).' : lockRule(d.need)}${d.need.days && !lockOpen ? ' New locks are paused while a safer lock contract is built, so this deposit can be made once it is live.' : ''}`
       : (d.need.reason || 'Not enough.');
     $('lnGo').disabled = !d.need.ok || S.busy || !(d.amtBase > 0n && d.amtTok > 0n) || ((pickedDays() > 0 || d.need.days > 0) && !lockOpen);
   }
@@ -317,7 +323,7 @@
     sel.innerHTML = lockChoices(req).map(x => `<option value="${lockParam(x)}">${lockName(x)}</option>`).join('');
     if ([...sel.options].some(o => o.value === was)) sel.value = was;
     $('lnRqRule').textContent = !d.need ? 'Enter the ' + d.b.sym + ' amount to see the lock the rules need.'
-      : d.need.ok ? `Worth about ${A().fmt(d.worth, 2)} KOIN on the ${d.b.sym} side. ${d.need.days === 0 ? 'No lock needed (you may still choose one).' : 'Required lock: ' + lockName(d.need.days) + ' or longer.'}${d.need.days && !openShareLock(CFG.shareLock) ? ' New locks are paused while a safer lock contract is built, so this deposit can only be made once locks reopen (or with 10,000 KOIN worth or more, which needs no lock). You can still send the request now.' : ''}`
+      : d.need.ok ? `Worth about ${A().fmt(d.worth, 2)} KOIN on the ${d.b.sym} side. ${lockRule(d.need)}${d.need.days && !openShareLock(CFG.shareLock) ? ' New locks are paused while a safer lock contract is built, so this deposit can only be made once locks reopen. You can still send the request now.' : ''}`
       : (d.need.reason || 'Not enough.');
     $('lnRqRule').classList.toggle('bad', !!(d.need && !d.need.ok));
   }
@@ -351,15 +357,15 @@
     const r = await readAll(base, token);
     if (!r.res.ok) throw new Error('The token no longer passes the check. Nothing was sent.');
     if (r.state !== 'empty') throw new Error('Someone added liquidity to this pool first, so it is no longer empty. Nothing was sent. Check it again.');
-    const plan = planDeposit({ wallet: who, pool: A().CONTRACT, base, token, amtBase: d.amtBase, amtTok: d.amtTok, tokTaxBps: r.tax, lockDays: days, shareLock: openShareLock(CFG.shareLock), listingFeeKoin: L().SETTINGS.listingFeeKoin, feeTo: CFG.feeTo, koin: (A().T.KOIN || {}).id, now: Date.now() });
+    const plan = planDeposit({ wallet: who, pool: A().CONTRACT, base, token, amtBase: d.amtBase, amtTok: d.amtTok, tokTaxBps: r.tax, lockDays: days, lockBps: L().SETTINGS.lockBps, shareLock: openShareLock(CFG.shareLock), listingFeeKoin: L().SETTINGS.listingFeeKoin, feeTo: CFG.feeTo, koin: (A().T.KOIN || {}).id, now: Date.now() });
     const rows = [['Pool', `${b.sym} / ${tok.sym}`], ['You add', `${A().fmt(A().fromRaw(d.amtBase, b.dec), 8)} ${b.sym} + ${A().fmt(A().fromRaw(d.amtTok, tok.dec), 8)} ${tok.sym}`],
-      ['Starting price', `1 ${tok.sym} = ${A().fmt(A().fromRaw(d.amtBase, b.dec) / A().fromRaw(d.amtTok, tok.dec), 8)} ${b.sym}`], ['Pool shares (exact)', plan.shares.toString()], ['Lock', lockName(days)]];
+      ['Starting price', `1 ${tok.sym} = ${A().fmt(A().fromRaw(d.amtBase, b.dec) / A().fromRaw(d.amtTok, tok.dec), 8)} ${b.sym}`], ['Pool shares (exact)', plan.shares.toString()], ['Lock', days ? `${plan.locked.toString()} of those shares (${L().SETTINGS.lockBps / 100}%), ${lockName(days)}` : lockName(days)]];
     if (r.tax) rows.push([tok.sym + ' tax', `up to ${r.tax / 100}% on top (the token's own rule)`]);
     if (days) rows.push(['Lock contract', CFG.shareLock], ['Unlocks', days === Infinity ? 'never' : new Date(Number(unlockMs(days, Date.now()))).toLocaleDateString()]);
     const fee = Number(L().SETTINGS.listingFeeKoin || 0); if (fee > 0) rows.push(['Listing fee', fee + ' KOIN to ' + CFG.feeTo]);
-    const warn = days === Infinity ? 'A lifetime lock can never be undone: these shares stay in the pool for good. You can never take the tokens out.'
+    const warn = days === Infinity ? 'A lifetime lock can never be undone: the locked shares stay in the pool for good. You can never take those tokens out.'
       : days ? 'Nobody can take locked shares out before the date: not you, not A Few Pools (as long as the pool contract is not upgraded).' : '';
-    if (!(await A().review({ title: 'Add the first liquidity' + (days ? ' and lock it' : ''), intro: 'One transaction: your deposit sets the price' + (days ? ' and the new pool shares go straight into the lock' : '') + '. If anyone deposits first, it cancels and nothing moves.', rows, warn }))) return;
+    if (!(await A().review({ title: 'Add the first liquidity' + (days ? ' and lock it' : ''), intro: 'One transaction: your deposit sets the price' + (days ? ` and ${L().SETTINGS.lockBps / 100}% of the new pool shares go straight into the lock` : '') + '. If anyone deposits first, it cancels and nothing moves.', rows, warn }))) return;
     if (A().wallet !== who) throw new Error('You switched wallets while the review box was open. Nothing was sent.');
     const Contract = window.Contract, provider = A().provider, TOKEN_ABI = window.utils && window.utils.tokenAbi;
     const target = { base: () => new Contract({ id: base, abi: TOKEN_ABI, provider }), token: () => new Contract({ id: token, abi: TOKEN_ABI, provider }), koin: () => new Contract({ id: (A().T.KOIN || {}).id, abi: TOKEN_ABI, provider }), pool: () => A().pool, lock: () => new Contract({ id: CFG.shareLock, abi: window.SHARELOCK_ABI, provider }) };

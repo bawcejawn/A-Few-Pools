@@ -15,21 +15,14 @@
   // exactly that code (a token whose code changes after Carl checked it loses the label and leaves the loops). Add one in a pull request Carl merges. The owner can create any pair from the Owner page
   // anyway; this list is only about what the public pages and the bot trust.
   const OWNER_VERIFIED = Object.freeze([]);
-  // All amounts are KOIN worth on the base side (KOIN, or the KOIN value of an official-list token), at the time of
-  // the first deposit. Carl set the two ends (10,000: no lock; 1,000: lifetime lock); the steps between are proposed.
-  // Change any of these with a pull request when the KOIN price moves.
+  // Carl's launch rule (2026-12-21, replaces the lock steps of 2026-12-06): only the INITIAL liquidity is locked, 80% of
+  // it for at least 12 months. After that first deposit anyone adds and withdraws freely, and the owner may open a pool
+  // without a lock. Amounts are KOIN worth on the base side (KOIN, or the KOIN value of an official-list token) at the
+  // time of the first deposit. Change any of these with a pull request when the KOIN price moves.
   const SETTINGS = Object.freeze({
-    minKoin: 1000,
-    noLockKoin: 10000,
-    lockSteps: Object.freeze([ // checked from the top: the first step whose `from` the deposit reaches
-      Object.freeze({ from: 10000, days: 0 }),
-      Object.freeze({ from: 7500, days: 90 }),
-      Object.freeze({ from: 5000, days: 180 }),
-      Object.freeze({ from: 2500, days: 365 }),
-      Object.freeze({ from: 1000, days: Infinity }), // lifetime: the shares never unlock
-    ]),
-    minLockedBps: 8000,    // a pool that needs a lock: at least this share of ALL its liquidity must be locked (80%, AB-220)
-    minDaysLeft: 7,        // and only locks with at least this many days left count
+    minKoin: 5000,         // the smallest first deposit: this much KOIN (worth) plus the other token (Carl, 2026-12-22)
+    lockBps: 8000,         // how much of the first deposit's pool shares is locked (80%)
+    lockDays: 365,         // for at least this long
     maxTaxBps: 500,        // highest buy or sell tax accepted (the template allows up to 1000); proposed, Carl to confirm
     launchFeeBps: 100,     // trading fee of a launched pool (1%)
     listingFeeKoin: 0,     // none by default (Carl); the platform earns its share of the trading fee
@@ -45,14 +38,13 @@
   const verified = (id, list = OWNER_VERIFIED) => list.find(t => t && t.id === id) || null;
 
   // The lock a launcher must put on their first liquidity. koinWorth = KOIN worth of the base side.
-  // { ok, days (0 = no lock needed, Infinity = lifetime), reason }
+  // { ok, days, bps (share of the first deposit), reason }
   function requiredLock(koinWorth, s = SETTINGS) {
     const k = Number(koinWorth);
-    if (!Number.isFinite(k) || k < s.minKoin) return { ok: false, days: null, reason: `The first deposit must be worth at least ${s.minKoin.toLocaleString('en-US')} KOIN on the base side.` };
-    const step = s.lockSteps.find(x => k >= x.from) || s.lockSteps[s.lockSteps.length - 1];
-    return { ok: true, days: step.days, reason: step.days === 0 ? 'No lock needed.' : step.days === Infinity ? 'Lifetime lock: these shares can never be withdrawn.' : `Lock for at least ${step.days} days.` };
+    if (!Number.isFinite(k) || k < s.minKoin) return { ok: false, days: null, bps: s.lockBps, reason: `The first deposit must be worth at least ${s.minKoin.toLocaleString('en-US')} KOIN on the base side.` };
+    return { ok: true, days: s.lockDays, bps: s.lockBps, reason: `Lock ${s.lockBps / 100}% of it for at least ${lockText(s.lockDays)}.` };
   }
-  const lockText = d => (d === 0 ? 'No lock' : d === Infinity ? 'Lifetime' : `${d} days`);
+  const lockText = d => (d === 0 ? 'No lock' : d === Infinity ? 'Lifetime' : d === 365 ? '12 months' : `${d} days`);
 
   // Is `token` allowed in a launched pool, and may the bot loop through it?
   // info = { id, sym, official, blocked (reason or ''), hash (code fingerprint), uploadFlag (authorizes_upload_contract),
@@ -115,59 +107,59 @@
   }
 
   // Audit AB-117 (2026-12-18), AB-220 (2026-12-20): the lock rule lives only on the site (the pool contract has none), so
-  // a launch pool is shown as properly launched, and opened to everyone's deposits and swaps, only when the ISSUED locks
-  // meet it. A launcher who seeds the pool straight from a wallet, with no lock or a small one, gets a pool that stays
-  // guarded ("Not locked").
+  // a launch pool is opened to everyone's deposits and swaps only when the ISSUED locks show the launch rule was met. A
+  // launcher who seeds the pool straight from a wallet, with no lock or a tiny one, gets a pool that stays guarded.
   // worth: KOIN worth of the pool's base side now; total: the pool's total shares; locks: the Share lock's lock records
-  // for THIS pair (get_locks, never get_pair_total: AB-105/AB-126). The rule: 10,000 KOIN worth or more needs no lock.
-  // Otherwise the locks that count must do both:
-  //   1. hold at least SETTINGS.minLockedBps of ALL the pool's shares (AB-220: counting only the KOIN worth locked let a
-  //      launcher lock 1,000 KOIN worth for good, add 6,500 more unlocked, and pull that part after people bought), and
-  //   2. be worth a lock step's amount and at least as long as that step asks (e.g. 2,500 KOIN worth for 365 days).
-  // A lock counts while it holds its shares and has at least SETTINGS.minDaysLeft days left (AB-220: time left, unlock -
-  // now, so nobody buys into a pool whose lock is about to end). Its length (unlock - start; lifetime = for good) decides
-  // which step it can meet: the time left alone can't, or every dated lock would stop counting the day after it is made.
-  // Liquidity others add without a lock lowers the locked share, so the Pools page refuses a deposit that would bring it
-  // under the rule (js/pools.js lockRoomGuard).
-  // -> { covered, step (the lock step met, or null), lockedWorth (KOIN worth of all counted locks), reason }
+  // for THIS pair (get_locks, never get_pair_total: AB-105/AB-126); ownerShares: pool shares the A Few Pools owner holds.
+  // Covered when locks of at least SETTINGS.lockDays hold SETTINGS.lockBps of a minimum launch (80% of 5,000 KOIN worth),
+  // or when the owner's own shares do (a pool the owner opened without a lock).
+  // What the chain can't tell: how big the first deposit was, and whose later liquidity is whose. So a launcher may still
+  // add more afterwards without a lock, like anyone (Carl's rule). The answer to that is to SHOW it: pct is the share of
+  // ALL the pool's liquidity that is locked right now and until when, shown in the pools list and, when it is low, as a
+  // warning before a swap that buys the token (lockWarning).
+  // -> { covered, lockedWorth (KOIN worth locked now), pct (0-100, rounded down), ownerPct, until (ms, Infinity = for good,
+  //      null = nothing locked), reason }
   const LOCK_SLACK_DAYS = 1;
-  // the pool keeps 1,000 shares of the first deposit for good (Pool.ts MINIMUM_SHARES), so the Launch page locks a
-  // hair less than the whole deposit; and a step amount moves with the price: 1% of slack on the step amount
-  const STEP_SLACK = 0.01;
-  function lockCoverage({ worth, total, locks, now } = {}, s = SETTINGS) {
-    const w = Number(worth), t = BigInt(total || 0);
-    if (!(w >= 0) || t <= 0n) return { covered: false, step: null, lockedWorth: 0, reason: 'The pool is empty or could not be read.' };
-    if (w >= s.noLockKoin) return { covered: true, step: null, lockedWorth: 0, reason: 'Worth 10,000 KOIN or more: no lock needed.' };
+  // the locked worth moves with the price: a pool whose token fell stays open until its lock is worth less than half of
+  // what a minimum launch locks (its base side then usually fell under the launch minimum as well)
+  const PRICE_ROOM = 0.5;
+  // the KOIN worth a launched pool's base side may fall to before the site guards it (every sale of the token takes base
+  // out, so a pool launched with exactly the minimum is under it after the first one). First deposits need the full minimum.
+  const openFloor = (s = SETTINGS) => (s.minKoin > 0 ? s.minKoin * (1 - PRICE_ROOM) : Infinity);
+  function lockCoverage({ worth, total, locks, now, ownerShares } = {}, s = SETTINGS) {
+    const w = Number(worth), t = BigInt(total || 0), none = { lockedWorth: 0, pct: 0, ownerPct: 0, until: null };
+    if (!(w >= 0) || t <= 0n) return { covered: false, ...none, reason: 'The pool is empty or could not be read.' };
     // the Launch page sets unlock = (its clock) + days, while the contract stamps start with the block time a little
     // later, so a proper lock is a few seconds to minutes short of `days`: one day of slack (LOCK_SLACK_DAYS)
-    const DAYMS = 86400000;
-    const len = l => (l.lifetime ? Infinity : (Number(l.unlock_ms || 0) - Number(l.start_ms || 0)) / DAYMS + LOCK_SLACK_DAYS);
-    const at = Number(now || Date.now());
-    // a missing or broken setting never loosens the rule: the whole pool, and the longest time left
-    const minBps = Number.isInteger(s.minLockedBps) && s.minLockedBps > 0 && s.minLockedBps <= 10000 ? BigInt(s.minLockedBps) : 10000n;
-    const minLeft = (Number(s.minDaysLeft) >= 0 ? Number(s.minDaysLeft) : Infinity) * DAYMS;
-    const sharesOf = l => { const sh = BigInt(l.shares || 0); return sh > 0n && sh <= t ? sh : 0n; };
-    // only locks still holding their shares: not withdrawn, started, and lifetime or not yet past their unlock date
-    const inForce = (locks || []).filter(l => l && !l.withdrawn && Number(l.start_ms || 0) <= at && (l.lifetime || Number(l.unlock_ms || 0) > at));
-    const list = inForce.filter(l => l.lifetime || Number(l.unlock_ms || 0) - at >= minLeft);
-    const sum = arr => { const x = arr.reduce((a, l) => a + sharesOf(l), 0n); return x < t ? x : t; }; // never more than the whole pool
-    const worthOf = sh => w * (Number(sh) / Number(t));
-    const lockedWorth = worthOf(sum(list));
-    const pct = sh => Number(sh * 1000n / t) / 10; // rounded down
-    for (const st of s.lockSteps) {
-      if (!(st.days > 0)) continue;
-      const have = sum(list.filter(l => len(l) >= st.days));
-      if (worthOf(have) >= st.from * (1 - STEP_SLACK) && have * 10000n >= t * minBps) return { covered: true, step: st, lockedWorth, reason: `${pct(have)}% of the pool, ${Math.floor(worthOf(have)).toLocaleString('en-US')} KOIN worth, locked for ${lockText(st.days).toLowerCase()}.` };
-    }
-    const need = Number(minBps) / 100, held = sum(list);
-    const reason = !inForce.length ? 'Its liquidity was added without the required lock.'
-      : !list.length ? `Its lock ends in less than ${s.minDaysLeft} days.`
-        : held * 10000n < t * minBps ? `Only ${pct(held)}% of its liquidity is locked; the launch rule needs ${need}%.`
-          : 'Its locks are smaller or shorter than the launch rule needs.';
-    return { covered: false, step: null, lockedWorth, reason };
+    const DAYMS = 86400000, at = Number(now || Date.now());
+    // a broken setting never loosens the rule: no lock is then big or long enough
+    const needWorth = s.lockBps > 0 && s.lockBps <= 10000 ? openFloor(s) * s.lockBps / 10000 : Infinity;
+    const needDays = Number(s.lockDays) > 0 ? Number(s.lockDays) : Infinity;
+    const long = l => l.lifetime || (Number(l.unlock_ms || 0) - Number(l.start_ms || 0)) / DAYMS + LOCK_SLACK_DAYS >= needDays;
+    const started = (locks || []).filter(l => l && Number(l.start_ms || 0) <= at && BigInt(l.shares || 0) > 0n);
+    // still holding its shares: not withdrawn, and lifetime or not yet at its unlock date
+    const live = started.filter(l => !l.withdrawn && (l.lifetime || Number(l.unlock_ms || 0) > at) && BigInt(l.shares) <= t);
+    // a lock that ran its whole time did what the rule asks: the pool stays open (the page then shows 0% locked)
+    const served = started.filter(l => !l.lifetime && Number(l.unlock_ms || 0) > 0 && Number(l.unlock_ms) <= at);
+    const sum = arr => { const x = arr.reduce((a, l) => a + BigInt(l.shares), 0n); return x < t ? x : t; }; // never more than the whole pool
+    const worthOf = sh => w * (Number(sh) / Number(t)), pct = sh => Number(sh * 100n / t);
+    const mine = BigInt(ownerShares || 0) > 0n ? (BigInt(ownerShares) < t ? BigInt(ownerShares) : t) : 0n;
+    const lockedNow = sum(live), ends = live.map(l => (l.lifetime ? Infinity : Number(l.unlock_ms)));
+    const out = { lockedWorth: worthOf(lockedNow), pct: pct(lockedNow), ownerPct: pct(mine), until: ends.length ? Math.min(...ends) : null };
+    if (worthOf(sum([...live, ...served].filter(long))) >= needWorth) return { covered: true, ...out, reason: live.some(long) ? 'Launched with the required lock.' : 'Its launch lock has ended.' };
+    if (worthOf(mine) >= needWorth) return { covered: true, ...out, reason: 'Opened by A Few Pools.' };
+    return { covered: false, ...out, reason: live.length ? 'Its lock is smaller or shorter than the launch rule needs.' : 'Its liquidity was added without the required lock.' };
+  }
+  // what a buyer is told before a swap that buys a launched token ('' = nothing to say). c = lockCoverage's answer.
+  function lockWarning(sym, c, now = Date.now()) {
+    if (!c || c.pct + c.ownerPct >= 50 && !(c.until !== null && c.until !== Infinity && c.until - now < 30 * 86400000 && c.ownerPct < 50)) return '';
+    if (c.pct === 0) return `None of the ${sym} pool's liquidity is locked: the people who added it can take it out at any time, and then ${sym} may be hard or impossible to sell.`;
+    const when = c.until === Infinity ? 'for good' : 'until ' + new Date(c.until).toLocaleDateString();
+    return c.pct + c.ownerPct >= 50 ? `The lock on the ${sym} pool ends soon: ${c.pct}% of its liquidity is locked ${when}. After that it can be taken out, and ${sym} may be hard to sell.`
+      : `Only ${c.pct}% of the ${sym} pool's liquidity is locked (${when}). The rest can be taken out at any time, and then ${sym} may be hard or impossible to sell.`;
   }
   // the lock records of one pair (either token order) out of a get_locks list
   const pairLocks = (locks, a, b) => (locks || []).filter(l => l && ((l.token_a === a && l.token_b === b) || (l.token_a === b && l.token_b === a)));
-  const api = { TEMPLATE, OWNER_VERIFIED, SETTINGS, READ_ABI, codeHex, templateCode, verified, requiredLock, lockText, checkToken, checkPair, readLaunchInfo, lockCoverage, pairLocks };
+  const api = { TEMPLATE, OWNER_VERIFIED, SETTINGS, READ_ABI, codeHex, templateCode, verified, requiredLock, openFloor, lockText, checkToken, checkPair, readLaunchInfo, lockCoverage, lockWarning, pairLocks };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.AFPLaunch = api;
 })(typeof window !== 'undefined' ? window : globalThis);

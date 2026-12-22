@@ -21,36 +21,36 @@
   const configTokens = () => ((window.POOLS_CONFIG_OVERRIDE && window.POOLS_CONFIG_OVERRIDE.tokens) || (window.POOLS_CONFIG || {}).tokens || []);
   const siteIds = () => new Set([...((window.OFFICIAL_TOKENS || {}).koinos || []).map(t => t.id), ...configTokens().map(t => t.id)]);
   const isLaunchPair = p => !!p && ![p.A, p.B].every(sym => T[sym] && siteIds().has(T[sym].id));
-  // a launched pool not launched properly: its site-token side is worth less than the Launch page's minimum (1,000
-  // KOIN), so someone put liquidity in from outside the site to skip the minimum and the lock (AB-071: the old
+  // a launched pool not launched properly: its site-token side is worth less than half the Launch page's minimum
+  // (AFPLaunch.openFloor: a proper launch may drop that far with its price), so someone put liquidity in from outside the site to skip the minimum and the lock (AB-071: the old
   // "less than 1 whole token" rule let a 2 KOIN seed through). A KOIN side counts in KOIN; another site token counts at
   // its chain-read KOIN price, and with no price the pool stays guarded (fail closed: the Launch page has no price
   // either, so no proper launch could have been made with it).
-  // AB-220: a site token other than KOIN counts for at most the KOIN in the pool that priced it (CHAIN_DEPTH), as on the
-  // Launch page (js/launch.js koinWorth): a thin pool pushed up by its own launcher can't make a small deposit look big.
   // KOIN worth of a pool's site-token side, the same count as isDust below (null: no site-token side, 0: no chain price)
   const baseWorth = p => {
     const ids = siteIds(), side = T[p.A] && ids.has(T[p.A].id) ? ['A', p.ra] : T[p.B] && ids.has(T[p.B].id) ? ['B', p.rb] : null;
     if (!side) return null;
     const sym = p[side[0]], dec = Number(T[sym].dec || 0), whole = Number(BigInt(side[1] || 0)) / 10 ** dec;
     const kp = T[sym].id === (T.KOIN || {}).id ? 1 : (typeof CHAIN_KOIN !== 'undefined' && CHAIN_KOIN[sym] > 0 ? CHAIN_KOIN[sym] : 0);
-    return kp > 0 ? Math.min(whole * kp, typeof CHAIN_DEPTH !== 'undefined' ? CHAIN_DEPTH[sym] || 0 : Infinity) : 0;
+    return kp > 0 ? whole * kp : 0;
   };
+  // AB-220: a site token other than KOIN counts for at most the KOIN in the pool that priced it (CHAIN_DEPTH), as on the
+  // Launch page (js/launch.js koinWorth): a thin pool pushed up by the launcher can't make a small deposit reach the minimum.
   const isDust = p => {
     if (!p) return false;
     const ids = siteIds(), side = T[p.A] && ids.has(T[p.A].id) ? ['A', p.ra] : T[p.B] && ids.has(T[p.B].id) ? ['B', p.rb] : null;
     if (!side) return BigInt(p.total || 0) === 0n;
     const sym = p[side[0]], dec = Number(T[sym].dec || 0), whole = Number(BigInt(side[1] || 0)) / 10 ** dec;
-    const min = Number(((window.AFPLaunch && window.AFPLaunch.SETTINGS) || {}).minKoin) || 1000;
+    const min = window.AFPLaunch ? window.AFPLaunch.openFloor() : 2500;
     const kp = T[sym].id === (T.KOIN || {}).id ? 1 : (typeof CHAIN_KOIN !== 'undefined' && CHAIN_KOIN[sym] > 0 ? CHAIN_KOIN[sym] : 0);
     return !(kp > 0) || Math.min(whole * kp, typeof CHAIN_DEPTH !== 'undefined' ? CHAIN_DEPTH[sym] || 0 : Infinity) < min;
   };
-  // AB-117: the lock rule lives only on the site (the pool contract has none), so a launch pool worth less than the
-  // no-lock amount (10,000 KOIN) counts as launched only when the Share lock's ISSUED locks for that pair meet the rule
-  // (js/launch-rules.js lockCoverage). Until then it stays guarded like dust: no deposits from the Pools page, no swaps
+  // AB-117: the lock rule lives only on the site (the pool contract has none), so a launch pool
+  // counts as launched only when the Share lock's ISSUED locks for that pair meet the rule, or the owner opened it with
+  // their own shares (js/launch-rules.js lockCoverage). Until then it stays guarded like dust: no deposits from the Pools page, no swaps
   // routed through it, and the list shows "Not locked". LOCKS = every lock of the open Share lock (get_locks), or null
-  // when the lock contract is closed (retired) or could not be read: then no launch pool under 10,000 KOIN counts as
-  // locked (fail closed).
+  // when the lock contract is closed (retired) or could not be read: then no launch pool counts as locked
+  // (fail closed).
   let LOCKS = null, LOCKS_AT = 0;
   // AB-214: every lock id up to the contract's next_id is read, however many there are (a fixed limit let anyone hide
   // later launch locks behind thousands of 1-share locks). A full page of 50 never needs reading again: a lock's pair,
@@ -92,10 +92,15 @@
     const L = window.AFPLaunch;
     if (!p || !isLaunchPair(p) || isDust(p)) return null;
     // fail closed: without the rules file, or with no site-token side to value, a launch pool is not counted as locked
-    if (!L || !L.lockCoverage) return { covered: false, step: null, lockedWorth: 0, reason: 'The launch rules could not be loaded.' };
+    if (!L || !L.lockCoverage) return { covered: false, lockedWorth: 0, pct: 0, ownerPct: 0, until: null, reason: 'The launch rules could not be loaded.' };
     const w = baseWorth(p);
-    if (w === null) return { covered: false, step: null, lockedWorth: 0, reason: 'Neither token is an official one, so its worth can not be counted.' };
-    return L.lockCoverage({ worth: w, total: p.total, locks: LOCKS ? L.pairLocks(LOCKS, T[p.A].id, T[p.B].id) : [], now: Date.now() }, L.SETTINGS);
+    if (w === null) return { covered: false, lockedWorth: 0, pct: 0, ownerPct: 0, until: null, reason: 'Neither token is an official one, so its worth can not be counted.' };
+    return L.lockCoverage({ worth: w, total: p.total, locks: LOCKS ? L.pairLocks(LOCKS, T[p.A].id, T[p.B].id) : [], ownerShares: p.own, now: Date.now() }, L.SETTINGS);
+  };
+  // the warning a swap that buys token `id` through our pool of tokens `pair` shows ('' = none)
+  const lockWarn = (pair, id) => {
+    const p = POOLS.find(x => T[x.A] && T[x.B] && pair.includes(T[x.A].id) && pair.includes(T[x.B].id));
+    return p && !siteIds().has(id) && isLaunchPair(p) && window.AFPLaunch ? window.AFPLaunch.lockWarning((byId(id) || {}).sym || 'token', lockState(p)) : '';
   };
   const notLocked = p => { const c = lockState(p); return !!c && !c.covered; };
   // a launch pool not (yet) properly launched: dust or not locked. The Pools page refuses deposits into it (except the
@@ -187,6 +192,9 @@
         if (rank(B) < rank(A)) { p = { ...p, A: B, B: A, ra: p.rb, rb: p.ra, ofA: p.ofB, ofB: p.ofA }; A = p.A; B = p.B; }
         // a failed share read keeps the last one seen instead of dropping the whole pool from the table
         if (W.address) { try { p.mine = big((await pool.functions.get_shares({ token_a: T[A].id, token_b: T[B].id, account: W.address })).result?.value); } catch (e) { p.mine = SEEN[key] && SEEN[key].who === W.address ? SEEN[key].mine : 0n; } p.who = W.address; }
+        // a launch pool the owner opened without a lock is recognised by the owner's own shares in it (AB-220)
+        const ow = OWNER || CFG.owner;
+        if (ow && isLaunchPair(p)) { try { p.own = big((await pool.functions.get_shares({ token_a: T[A].id, token_b: T[B].id, account: ow })).result?.value); } catch (e) { p.own = (SEEN[key] || {}).own || 0n; } }
         return (SEEN[key] = p);
       } catch (e) { console.warn('get_pool', a, b, e); return SEEN[key] || null; }
     };
@@ -600,11 +608,16 @@
       const S5 = (window.AFPLaunch && window.AFPLaunch.SETTINGS) || {}, kpx = pxOf('KOIN');
       const rows = sorted.map(p => ({ p, A: p.A, B: p.B, idA: T[p.A].id, idB: T[p.B].id, mine: !!p.mine,
         koin: p.A === 'KOIN' ? fromRaw(p.ra, T.KOIN.dec) : p.B === 'KOIN' ? fromRaw(p.rb, T.KOIN.dec) : kpx ? poolUsd(p) / 2 / kpx : ((fromRaw(p.ra, T[p.A].dec) * koinOf(p.A) + fromRaw(p.rb, T[p.B].dec) * koinOf(p.B)) / 2 || null) }));
-      shaped = window.AFPPoolsList.shape(rows, { query: ($('pFind') || {}).value, showAll: LIST.all, showSmall: LIST.small, top: S5.topPools || 10, minKoin: S5.minKoin || 0,
+      shaped = window.AFPPoolsList.shape(rows, { query: ($('pFind') || {}).value, showAll: LIST.all, showSmall: LIST.small, top: S5.topPools || 10, minKoin: S5.minKoin ? window.AFPLaunch.openFloor() : 0,
         official: [...siteIds()], verified: ((window.AFPLaunch && window.AFPLaunch.OWNER_VERIFIED) || []).map(v => v.id) });
       list = shaped.rows.map(r => r.p.p); shaped.rows.forEach(r => TAG.set(r.p.p, r.tag));
     }
-    const lockTag = p => (notLocked(p) ? ` <span class="feeTag" title="${esc('Not properly launched: ' + lockState(p).reason + ' The site does not add to it or trade through it.')}">Not locked</span>` : '');
+    const lockInfo = p => { // how much of a launched pool is locked right now, and until when
+      const c = lockState(p); if (!c) return '';
+      const text = c.pct ? `${c.pct}% locked ${c.until === Infinity ? 'for good' : 'until ' + new Date(c.until).toLocaleDateString()}` : c.ownerPct ? 'Opened by A Few Pools, not locked' : '0% locked';
+      return ` <span class="feeTag" title="${esc('Share of all the liquidity in this pool that is locked. The rest can be taken out by the people who added it at any time.')}">${esc(text)}</span>`;
+    };
+    const lockTag = p => (notLocked(p) ? ` <span class="feeTag" title="${esc('Not properly launched: ' + lockState(p).reason + ' The site does not add to it or trade through it.')}">Not locked</span>` : lockInfo(p));
     const tagHtml = t => (t === 'verified' ? ' <span class="feeTag" title="This token is on the Verified by A Few Pools list">Verified</span>' : t === 'launch' ? ' <span class="feeTag" title="A launched token: check it before you trade">Launch</span>' : '');
     if ($('pListNote')) {
       const bits = [];
@@ -1173,14 +1186,6 @@
     if (W.address !== OWNER && isLaunchPair(p) && (first || isDust(p))) throw new Error('This is a launch pool: its first liquidity is added on the Launch a pair page (launch.html), which applies the minimum and the lock rules. Nothing was sent.');
     if (W.address !== OWNER && notLocked(p)) throw new Error('This launch pool is not locked: its liquidity was added without the lock the launch rules require (' + lockState(p).reason + ') Its launcher could take that liquidity out at any time, so the site does not add to it or trade through it. Nothing was sent.');
   }
-  // AB-220: shares added on this page are not locked, so a big deposit could bring a launch pool under the locked share the
-  // rule asks for, and close it for everyone (its buyers included). added: the shares this deposit gets; ra, rb: the
-  // pool's two reserves as they will be after it (a one-token deposit grows only one side).
-  function lockRoomGuard(p, added, ra, rb) {
-    if (W.address === OWNER || !(added > 0n) || !(p.total > 0n)) return;
-    const c = lockState({ ...p, ra, rb, total: p.total + added });
-    if (c && !c.covered) throw new Error('This deposit is too big for this launch pool right now: it would leave too little of the pool locked (' + c.reason + '), and the site would then stop trading through it. Add a smaller amount. Nothing was sent.');
-  }
   // AB-146(3): set a token's allowance to the pool back to 0 at the end of a deposit (same transaction)
   const unapprove = sym => op(token(sym), 'approve', { owner: W.address, spender: CONTRACT, value: '0' });
   async function doAdd() {
@@ -1194,7 +1199,6 @@
       if (BigInt(now.total_shares || 0) > 0n) { await refresh(); throw new Error('Someone has deposited into this pool since the page loaded, so it is no longer empty. The page has been refreshed: check the price and try again.'); }
     }
     launchGuard(s.p, s.first);
-    if (!s.first) lockRoomGuard(s.p, s.minted, s.p.ra + s.a, s.p.rb + s.b);
     // an empty pool can be opened by the owner with no deposit; then anyone's first deposit sets the price, and a
     // dust first deposit at a silly price is possible. Warn when the price you would add at is far from the market.
     // AB-112: the reference is read from the chain right now, in KOIN (pool reserves: ours, and KoinDX's through
@@ -1246,7 +1250,7 @@
     const keep = X - sIn;
     const sh1 = keep * p.total / rin2, sh2 = minOut * p.total / rout2;
     const shares = sh1 < sh2 ? sh1 : sh2;
-    return { p, inSym, outSym, X, sIn, out: q.out, minOut, keep, rin2, rout2, shares, minShares: shares * k / 10000n };
+    return { p, inSym, outSym, X, sIn, out: q.out, minOut, keep, shares, minShares: shares * k / 10000n };
   }
   async function doZap() {
     if (!(await ensureConnected())) return;
@@ -1255,7 +1259,6 @@
     const z = zapState();
     if (!z || !z.X || !z.minOut || !z.minShares) throw new Error('Amount too small for a one-token deposit.');
     launchGuard(z.p, false);
-    lockRoomGuard(z.p, z.shares, ...(z.inSym === z.p.A ? [z.rin2 + z.keep, z.rout2 + z.minOut] : [z.rout2 + z.minOut, z.rin2 + z.keep]));
     const ok = await review({
       title: `Add ${z.inSym} to ${z.p.A}/${z.p.B}`,
       intro: `One transaction: swap part of your ${z.inSym} for ${z.outSym} in this pool, then add both. The pool's ${z.p.fee / 100}% fee applies to the swapped part. Anything the pool can't match stays in your wallet.`,
@@ -2026,7 +2029,7 @@
 
   window.KP = { quote, toRaw, fromRaw, get pools() { return POOLS; } };
   // for js/pools-insights.js (positions and charts)
-  window.AFP = { upgradeCheck, T, CONTRACT, siteIds, guardedLaunch, notLocked, lockState, MANA_KEEP, provider, fmt, fromRaw, toRaw, rawStr, usd, short, esc, pxOf, chainKoin: sym => CHAIN_KOIN[sym] || 0, chainKoinDepth: sym => CHAIN_DEPTH[sym] || 0, pb, b64, onRefresh: [], get pools() { return POOLS; }, get wallet() { return W.address; },
+  window.AFP = { upgradeCheck, T, CONTRACT, siteIds, guardedLaunch, notLocked, lockState, lockWarn, MANA_KEEP, provider, fmt, fromRaw, toRaw, rawStr, usd, short, esc, pxOf, chainKoin: sym => CHAIN_KOIN[sym] || 0, chainKoinDepth: sym => CHAIN_DEPTH[sym] || 0, pb, b64, onRefresh: [], get pools() { return POOLS; }, get wallet() { return W.address; },
     get W() { return W; }, get KOIN_USD_SRC() { return KOIN_USD_SRC; }, get KDX_RAW() { return KDX_RAW; }, get KDX_DONE() { return KDX_DONE; }, pool, periphery, PERIPHERY, op, send,
     // values in the visitor's unit (KOIN or USD, js/koin-value.js): val(sym, whole tokens) -> number, money(number) -> text
     inKoin, koinOf, money, val: (sym, x) => (T[sym] ? x * (inKoin() ? koinOf(sym) : usdPx(sym)) : 0), review, ensureConnected, guarded, slipBps, lookupToken, loadPools, toast, big,
