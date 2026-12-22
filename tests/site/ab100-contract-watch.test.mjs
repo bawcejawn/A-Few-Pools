@@ -165,7 +165,8 @@ test('it watches the live contracts the site uses, with the real entry points, o
   const pool = Object.values(w)[0].methods, b = abi('bot/src/baskets-abi.json'), v = abi('bot/src/votes-abi.json');
   for (const [k, m] of [['get_owner', pool], ['get_pending_owner', pool], ['get_upgrade', pool], ['get_upgrade', b], ['get_upgrade', v], ['get_settings', b], ['get_settings', v]]) assert.equal(Number(m[k].entry_point ?? m[k]['entry-point']), ENTRY[k], k);
   const toml = text('workers/alerts/wrangler.toml');
-  assert.ok(toml.includes(`crons = ["*/30 * * * *", "${worker.CHAIN_CRON}"]`));
+  assert.ok(toml.includes(`crons = ["*/30 * * * *", "*/5 * * * *"]`));
+  assert.match(text('workers/alerts/worker.mjs'), /^const CHAIN_CRON = '\*\/5 \* \* \* \*';$/m);
   assert.match(text('workers/alerts/worker.mjs'), /event\.cron === CHAIN_CRON\) ctx\.waitUntil\(chainCheck\(/);
   assert.equal(base58(unbase58(OWNER)), OWNER);
   assert.throws(() => fields(Uint8Array.from([10, 25, 1])), /bad protobuf/);
@@ -267,4 +268,26 @@ test('the "bot QUIET" email says when this watch last checked, and an announceme
   assert.match(body(quiet), /This worker checks them too, every 5 minutes: last good check 5 minutes ago/);
   const a = { code: 'a', flags: '111', owner: OWNER, pending: '', announced: '0' }, b = { ...a, announced: String(T0), window: [String(T0), String(T0), 'ab'.repeat(32)] };
   assert.ok(changes(TARGETS[0], a, b)[0].text.includes('ab'.repeat(32)));
+});
+
+test('the worker file exports no plain number or text: Cloudflare\'s local runtime refuses to start with one', () => {
+  for (const [name, v] of Object.entries(worker)) assert.ok(typeof v === 'function' || typeof v === 'object', `${name} is a ${typeof v}`);
+});
+
+test('a first run that cannot read the chain is emailed at once, one time; then "ON" when it can', async () => {
+  const s = setup(); RPCS.forEach(u => s.chain.down.add(u));
+  s.env.broken = true; await s.run(); assert.equal(s.sent.length, 0);
+  s.env.broken = false; await s.run(); await s.run();
+  assert.equal(s.sent.length, 1, 'a refused email is tried again, a sent one is not repeated');
+  assert.match(subject(s.sent[0]), /Contract watch started, but can't read the chain yet/); assert.match(body(s.sent[0]), /no node with a recent block/);
+  s.chain.down.clear(); await s.run(); assert.equal(s.sent.length, 2); assert.match(subject(s.sent[1]), /Contract watch is ON/);
+  s.chain.down.add(RPCS[0]); s.chain.down.add(RPCS[1]); await s.run(); assert.equal(s.sent.length, 2, 'a later short outage stays quiet');
+});
+
+test('a first run where the nodes answer but no contract can be read is emailed too; "ON" names what is still unread', async () => {
+  const s = setup(), meta = s.chain.meta, none = () => Object.fromEntries(TARGETS.map(t => [t.contract, { hash: Buffer.alloc(0) }]));
+  s.chain.meta = none(); await s.run(); await s.run();
+  assert.equal(s.sent.length, 1); assert.match(subject(s.sent[0]), /can't read the chain yet/); assert.match(body(s.sent[0]), /Baskets/);
+  s.chain.meta = { ...meta, [BASKETS]: { hash: Buffer.alloc(0) } }; await s.run();
+  assert.equal(s.sent.length, 2); assert.match(subject(s.sent[1]), /Contract watch is ON/); assert.match(body(s.sent[1]), /Not readable yet: Baskets/);
 });

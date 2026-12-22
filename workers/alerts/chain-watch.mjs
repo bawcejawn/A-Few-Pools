@@ -247,8 +247,12 @@ export async function chainWatch({ fetch: fetchFn, store, mail, now = Date.now()
     if (!best || r.st.failing.length < best.st.failing.length) best = r;
     if (!best.st.failing.length) break;
   }
+  // a watch that never worked yet says so at once, one time (later outages: the "NOT working" email after 2 hours)
+  const neverRead = !(old && (old.troubleTold || Object.keys(old.targets).length));
+  const trouble = failing => mail('Contract watch started, but can\'t read the chain yet', `The first look at your contracts did not work (failing: ${failing.join(', ')}). It tries again every 5 minutes, and emails "Contract watch is ON" when it works. Until then this worker does not watch your contracts.`);
   if (!best) { // nothing could be read: only note it, so the "NOT working" email can go out
-    await store.put('contracts', { ...(old || { since: now, okAt: null, targets: {}, histories: {} }), failing: ['no node with a recent block'] });
+    const failing = ['no node with a recent block'], told = neverRead && await trouble(failing);
+    await store.put('contracts', { ...(old || { since: now, okAt: null, targets: {}, histories: {} }), failing, ...(told ? { troubleTold: true } : {}) });
     return { sent: [], failing: ['no node with a recent block'], started: 0 };
   }
   const { st, found, started } = best;
@@ -256,7 +260,9 @@ export async function chainWatch({ fetch: fetchFn, store, mail, now = Date.now()
   let sent = true;
   if (found.length) sent = await mail(`ALERT: ${found[0].title}${found.length > 1 ? ` (and ${found.length - 1} more)` : ''}`,
     found.map(f => `${f.title}\n${f.text}`).join('\n\n') + '\n\n' + WHAT_TO_DO + (started.length ? '\n\nNow also watched:\n' + started.join('\n') : ''));
-  else if (started.length) sent = await mail('Contract watch is ON', 'This worker now checks these contracts every 5 minutes, also while the bot is off, and emails you about any upgrade announcement, code upload or owner change. It only reads.\n\n' + started.join('\n\n'));
+  else if (started.length) sent = await mail('Contract watch is ON', 'This worker now checks these contracts every 5 minutes, also while the bot is off, and emails you about any upgrade announcement, code upload or owner change. It only reads.\n\n' + started.join('\n\n') + (st.failing.length ? `\n\nNot readable yet: ${st.failing.join(', ')}. It keeps trying.` : ''));
+  else if (neverRead && st.failing.length) sent = await trouble(st.failing);
+  if (old && old.troubleTold || neverRead && !started.length) st.troubleTold = true;
   if (sent) await store.put('contracts', st);
   return { sent: sent ? found.map(f => f.title) : null, failing: st.failing, started: started.length };
 }

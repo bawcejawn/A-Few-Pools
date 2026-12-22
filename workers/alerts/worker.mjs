@@ -123,7 +123,8 @@ async function readJson(request) {
 // AB-101/102: a request really from the bot. The bot signs "afp-bot:<path>:<the exact JSON body>" with alert.key (in the
 // bot folder, never in config.json) and sends the signature in the x-afp-sig header; the body's sentAt (ms) must be
 // within 5 minutes of this worker's clock, so a captured request can't be replayed later. BOT_PUBKEY not set: false.
-export const BOT_SKEW_MS = 5 * 60e3;
+// (never export a plain number or text from this file: Cloudflare's runtime then refuses to start in a local run)
+const BOT_SKEW_MS = 5 * 60e3;
 export const botMessage = (route, text) => `afp-bot:${route}:${text}`;
 async function botSigned(request, env, route, msg, text) {
   if (!Number.isSafeInteger(msg.sentAt) || Math.abs(Date.now() - msg.sentAt) > BOT_SKEW_MS) return false;
@@ -213,7 +214,7 @@ export async function verifyPause(pubB64, d) {
 }
 // AB-102: a decision's seq is the time it was signed; one more than a minute away from this worker's clock is refused,
 // so a stolen pause.key can't store a "running" decision dated ahead that would block the owner's next pause
-export const PAUSE_SKEW_MS = 60e3;
+const PAUSE_SKEW_MS = 60e3;
 async function pauseRoute(request, env, deps) {
   const lim = deps.limiter(env);
   if (request.method === 'GET') {
@@ -268,7 +269,7 @@ export async function cronCheck(env, deps, now = Date.now()) {
 }
 
 // the 5-minute cron: one read-only look at our contracts, at most one email (its own allowance)
-export const CHAIN_CRON = '*/5 * * * *';
+const CHAIN_CRON = '*/5 * * * *';
 export async function chainCheck(env, deps, now = Date.now()) {
   if (!setUp(env)) return null;
   const lim = deps.limiter(env);
