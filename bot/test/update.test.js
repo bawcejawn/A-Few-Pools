@@ -34,8 +34,8 @@ test('npm ci runs without shell: true (no DEP0190 warning); on Windows this same
   const { npmCiCommand } = require('../src/update');
   const [c, a] = npmCiCommand('win32', 'C:\\Program Files\\nodejs\\node.exe');
   assert.strictEqual(c, 'C:\\Program Files\\nodejs\\node.exe', 'full path, never a bare name looked up in the bot folder');
-  assert.deepStrictEqual(a, ['C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npm-cli.js', 'ci', '--ignore-scripts', '--no-audit', '--no-fund']);
-  assert.deepStrictEqual(npmCiCommand('linux'), ['npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund']]);
+  assert.deepStrictEqual(a, ['C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npm-cli.js', 'ci', '--workspaces=false', '--ignore-scripts', '--no-audit', '--no-fund']);
+  assert.deepStrictEqual(npmCiCommand('linux'), ['npm', ['ci', '--workspaces=false', '--ignore-scripts', '--no-audit', '--no-fund']]);
   const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'update.js'), 'utf8');
   assert.doesNotMatch(src, /shell:\s*(true|process\.platform)/, 'no shell option anywhere in the updater');
 });

@@ -2,6 +2,7 @@
 // drops a file in the bot folder) could swap "npm", "node" or "powershell" for its own file. The updater refuses such
 // files, starts its programs by full path, and the .bat files turn the current-folder lookup off.
 const test = require('node:test');
+const { spawnSync } = require('child_process');
 const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
@@ -130,4 +131,32 @@ test('AB-208: of eight programs that start at the same moment over a stale lock,
     const outs = await Promise.all(Array.from({ length: 8 }, () => new Promise(res => { let o = ''; const c = spawn(process.execPath, ['-e', code]); c.stdout.on('data', d => { o += d; }); c.on('close', () => res(o.trim())); })));
     assert.ok(outs.filter(o => o === 'GOT').length <= 1, outs.join(' '));
   }
+});
+
+test('AB-208: start-bot.bat closes its window (exit 3) only for a bot that really runs; leftovers of a crash mean "try again" (exit 1)', () => {
+  const root = tmp(), bot = path.join(root, 'bot'), src = path.join(bot, 'src'), data = path.join(bot, 'data');
+  fs.mkdirSync(src, { recursive: true }); fs.mkdirSync(data);
+  for (const f of ['index.js', 'lock.js', 'config-file.js']) fs.copyFileSync(path.join(__dirname, '..', 'src', f), path.join(src, f));
+  fs.writeFileSync(path.join(src, 'guard.js'), "module.exports = { acquireLock: d => require('./lock').takeLock(require('path').join(d, 'bot.lock')) };");
+  fs.writeFileSync(path.join(src, 'notify.js'), 'module.exports = { Notifier: class {} };');
+  fs.writeFileSync(path.join(src, 'bot.js'), 'module.exports = { Bot: class { run() { process.exit(0); } } };');
+  fs.writeFileSync(path.join(bot, 'config.json'), '{"mode":"paper"}');
+  const run = () => spawnSync(process.execPath, [path.join(src, 'index.js')], { encoding: 'utf8' }).status;
+  const lock = path.join(data, 'bot.lock'), dead = JSON.stringify({ pid: 2 ** 22 + 1, at: 'x' });
+  fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, at: 'x' }));
+  assert.strictEqual(run(), 3);
+  fs.writeFileSync(lock, dead); fs.writeFileSync(lock + '.clear', dead);
+  fs.utimesSync(lock + '.clear', new Date(Date.now() - 60e3), new Date(Date.now() - 60e3));
+  assert.strictEqual(run(), 1);
+  assert.strictEqual(run(), 0, 'the next try runs');
+});
+
+test('AB-208: a program whose .clear file was taken over meanwhile steps back and leaves the lock alone', () => {
+  const dir = tmp(), file = path.join(dir, 'bot.lock'), dead = JSON.stringify({ pid: 2 ** 22 + 1, at: 'x' });
+  fs.writeFileSync(file, dead);
+  const real = fs.writeFileSync;
+  fs.writeFileSync = (f, ...a) => { const r = real(f, ...a); if (String(f).endsWith('.clear')) real(f, 'someone else'); return r; };
+  try { assert.throws(() => acquireLock(dir), /starting right now/); } finally { fs.writeFileSync = real; }
+  assert.strictEqual(fs.readFileSync(file, 'utf8'), dead);
+  assert.strictEqual(fs.readFileSync(file + '.clear', 'utf8'), 'someone else');
 });

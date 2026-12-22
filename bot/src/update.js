@@ -168,7 +168,7 @@ const w32 = path.win32;
 const npmCli = (exec = process.execPath) => w32.join(w32.dirname(exec), 'node_modules', 'npm', 'bin', 'npm-cli.js');
 const powershell = () => w32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 function npmCiCommand(platform = process.platform, exec = process.execPath) {
-  const args = ['ci', '--ignore-scripts', '--no-audit', '--no-fund'];
+  const args = ['ci', '--workspaces=false', '--ignore-scripts', '--no-audit', '--no-fund'];
   return platform === 'win32' ? [exec, [npmCli(exec), ...args]] : ['npm', args];
 }
 // asked before anything is changed: a reason the update can't work on this PC, or ''
