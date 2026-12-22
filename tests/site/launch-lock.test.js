@@ -41,7 +41,7 @@ test('pairLocks: either token order, other pairs left out', () => {
 function poolsFns(LOCKS, chainKoin = { KOIN: 1 }) {
   const src = read('js/pools.js');
   const pick = re => { const m = src.match(re); assert.ok(m, String(re)); return m[0]; };
-  const code = [pick(/const configTokens = [^\n]+/), pick(/const siteIds = [^\n]+/), pick(/const isLaunchPair = [^\n]+/), pick(/const baseWorth = p => \{[\s\S]*?\n  \};/), pick(/const isDust = p => \{[\s\S]*?\n  \};/),
+  const code = [pick(/const configTokens = [^\n]+/), pick(/const siteIds = [^\n]+/), pick(/const isLaunchPair = [^\n]+/), pick(/const baseWorth = p => \{[\s\S]*?\n  \};/), pick(/const ownerOpened = [^\n]+/), pick(/const isDust = p => \{[\s\S]*?\n  \};/),
     pick(/const lockState = p => \{[\s\S]*?\n  \};/), pick(/const notLocked = [^\n]+/), pick(/const guardedLaunch = [^\n]+/)].join('\n');
   const T = { KOIN: { sym: 'KOIN', id: 'koin', dec: 8 }, NEW: { sym: 'NEW', id: 'new', dec: 8 }, UP: { sym: 'UP', id: 'up', dec: 8 } };
   const window = { POOLS_CONFIG: { tokens: [T.KOIN, T.UP] }, AFPLaunch: L };
@@ -55,7 +55,7 @@ test('Pools page: unlocked launch pools are guarded, locked ones open', () => {
   assert.strictEqual(closed.guardedLaunch(pool(7500)), true, 'lock contract closed: no launch pool counts as locked');
   assert.strictEqual(closed.notLocked(pool(7500)), true);
   assert.strictEqual(closed.guardedLaunch(pool(12000)), true, 'a big one too: every launch needs the lock');
-  assert.strictEqual(closed.guardedLaunch({ ...pool(7500), own: 990n }), false, 'opened by the owner, whose own shares are in it: no lock needed');
+  assert.strictEqual(closed.guardedLaunch({ ...pool(7500), own: 990n }), true, 'shares held by the owner prove nothing: anyone can send them');
   assert.strictEqual(closed.guardedLaunch({ A: 'KOIN', B: 'UP', ra: 1n, rb: 1n, total: 1n }), false, 'a pair of site tokens is never a launch pool');
   const open = poolsFns([own(lock(1000, Infinity))]);
   assert.strictEqual(open.guardedLaunch(pool(7500)), false, 'whole deposit locked for good: open');
@@ -67,7 +67,7 @@ test('Pools page: unlocked launch pools are guarded, locked ones open', () => {
 test('fail closed: no rules file, or no official side to value', () => {
   const src = read('js/pools.js');
   const pick = re => src.match(re)[0];
-  const code = [pick(/const configTokens = [^\n]+/), pick(/const siteIds = [^\n]+/), pick(/const isLaunchPair = [^\n]+/), pick(/const baseWorth = p => \{[\s\S]*?\n  \};/), pick(/const isDust = p => \{[\s\S]*?\n  \};/),
+  const code = [pick(/const configTokens = [^\n]+/), pick(/const siteIds = [^\n]+/), pick(/const isLaunchPair = [^\n]+/), pick(/const baseWorth = p => \{[\s\S]*?\n  \};/), pick(/const ownerOpened = [^\n]+/), pick(/const isDust = p => \{[\s\S]*?\n  \};/),
     pick(/const lockState = p => \{[\s\S]*?\n  \};/), pick(/const notLocked = [^\n]+/)].join('\n');
   const T = { KOIN: { sym: 'KOIN', id: 'koin', dec: 8 }, NEW: { sym: 'NEW', id: 'new', dec: 8 }, ODD: { sym: 'ODD', id: 'odd', dec: 8 } };
   const f = w => new Function('window', 'T', 'CHAIN_KOIN', 'LOCKS', `${code}\nreturn notLocked;`)(w, T, { KOIN: 1 }, null);

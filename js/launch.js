@@ -83,7 +83,7 @@
   const lockFromParam = v => (v === 'life' ? Infinity : v === '' || v == null ? null : Number(v));
   const lockParam = d => (d === Infinity ? 'life' : String(d));
   const requestLink = (token, base) => `https://afewpools.com/launch.html?token=${encodeURIComponent(token)}&base=${encodeURIComponent(base)}`;
-  // the deposit's worth in KOIN, counted on the base side only (Carl: "10,000 KOIN for one side"); baseAmount = the
+  // the deposit's worth in KOIN, counted on the base side only (Carl: 5,000 KOIN plus the other token); baseAmount = the
   // amount actually sent, as a plain number
   function koinWorth(baseIsKoin, baseAmount, pxBase, pxKoin, depthKoin) {
     const a = Number(baseAmount);
@@ -216,7 +216,7 @@
       lines.push('The pool exists and is empty: your first deposit sets its price.');
       $('lnDeposit').hidden = false; paintDeposit();
     } else if (st.step === 'dust') {
-      lines.push('Someone put less than the launch minimum into this pool from outside the site, so it can not be launched the normal way. Nothing was sent. The site can not undo that: until a first-deposit rule is added to the pool contract (planned for its next version), this pair can not be launched here and the pool stays closed to other deposits on the site. Tell the A Few Pools owner.');
+      lines.push('This pool holds less than the site needs for a launched pool: either someone put a small amount in from outside the site, or a launched pool shrank (its price fell or liquidity was taken out). It can not be launched the normal way. Nothing was sent. The site can not undo that: until a first-deposit rule is added to the pool contract (planned for its next version), this pair can not be launched here and the pool stays closed to other deposits on the site. Tell the A Few Pools owner.');
     } else if (S.lock && !S.lock.covered) {
       // AB-117: liquidity went in without the required lock (straight from a wallet, not through this page)
       lines.push('This pool has liquidity, but it was added without the lock the launch rules require (' + esc(S.lock.reason) + ') Its launcher could take that liquidity out at any time, so the site marks it "Not locked" and does not add to it or trade through it. If you launched it, lock enough of your pool shares for long enough (or tell the A Few Pools owner).');
@@ -234,13 +234,13 @@
     const res = L().checkToken({ ...info, official: officialIds().includes(token), blocked }, L().SETTINGS, L().OWNER_VERIFIED);
     const st = info.settings || {};
     const bt = official().find(t => t.id === base), T = A().T || {};
-    // same rule as the Pools page (AB-071); AB-220: a price counts only from a pool holding at least the launch minimum in KOIN
-    const priced = bt && A().chainKoin && T[bt.sym] && T[bt.sym].id === base && (!A().chainKoinDepth || A().chainKoinDepth(bt.sym) >= (Number(L().SETTINGS.minKoin) || 5000));
+    // same rule as the Pools page (AB-071); AB-220: the price counts only from a pool at least that deep in KOIN (a new first deposit needs a deeper one: koinWorth)
+    const priced = bt && A().chainKoin && T[bt.sym] && T[bt.sym].id === base && (!A().chainKoinDepth || A().chainKoinDepth(bt.sym) >= L().openFloor());
     const kpb = !bt ? 0 : base === (T.KOIN || {}).id ? 1 : (priced ? A().chainKoin(bt.sym) : 0);
     // AB-117: a pool with liquidity counts as launched only when its locks meet the launch rule (the Pools page's check)
     const known = (A().pools || []).find(p => T[p.A] && T[p.B] && ((T[p.A].id === base && T[p.B].id === token) || (T[p.A].id === token && T[p.B].id === base)));
     const lock = known && A().lockState ? A().lockState(known) : null;
-    return { tok, res, blocked, lock, state: poolState(pool, kpb, L().openFloor()), tax: Math.max(Number(st.buy_tax_bps || 0), Number(st.sell_tax_bps || 0)) };
+    return { tok, res, blocked, lock, state: lock && lock.ownerOpened ? 'live' : poolState(pool, kpb, L().openFloor()), tax: Math.max(Number(st.buy_tax_bps || 0), Number(st.sell_tax_bps || 0)) };
   }
 
   function baseTok() { return official().find(t => t.id === S.base) || null; }
@@ -266,7 +266,7 @@
     if ([...sel.options].some(o => o.value === was)) sel.value = was;
     const w = d.worth === null ? '?' : A().fmt(d.worth, 2);
     $('lnRule').textContent = d.need.ok
-      ? `Worth about ${w} KOIN on the ${d.b.sym} side. ${d.need.days === 0 ? 'You are the owner: no lock needed (you may still choose one).' : lockRule(d.need)}${d.need.days && !lockOpen ? ' New locks are paused while a safer lock contract is built, so this deposit can be made once it is live.' : ''}`
+      ? `Worth about ${w} KOIN on the ${d.b.sym} side. ${d.need.days === 0 ? 'You are the owner: no lock needed (you may still choose one). A pool you open without the 12-month lock stays closed to others on the site until it is added to the list of pools opened by A Few Pools (ask Claude for that pull request).' : lockRule(d.need)}${d.need.days && !lockOpen ? ' New locks are paused while a safer lock contract is built, so this deposit can be made once it is live.' : ''}`
       : (d.need.reason || 'Not enough.');
     $('lnGo').disabled = !d.need.ok || S.busy || !(d.amtBase > 0n && d.amtTok > 0n) || ((pickedDays() > 0 || d.need.days > 0) && !lockOpen);
   }

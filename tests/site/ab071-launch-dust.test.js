@@ -9,7 +9,7 @@ const src = fs.readFileSync(path.join(__dirname, '../../js/pools.js'), 'utf8');
 const KOIN = '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', UP = '1BTQCpospHJRA7VAtZ4wvitdcqYCvkwBCD', TOK = '1LaunchLaunchLaunchLaunchLaunch11';
 function isDustWith(chainKoin) {
   const pick = (re) => { const m = src.match(re); assert.ok(m, 'found ' + re); return m[0]; };
-  const code = [pick(/const configTokens = [^\n]+/), pick(/const siteIds = [^\n]+/), pick(/const isDust = p => \{[\s\S]*?\n  \};/)].join('\n');
+  const code = [pick(/const configTokens = [^\n]+/), pick(/const siteIds = [^\n]+/), pick(/const ownerOpened = [^\n]+/), pick(/const isDust = p => \{[\s\S]*?\n  \};/)].join('\n');
   const window = { OFFICIAL_TOKENS: { koinos: [{ id: KOIN }, { id: UP }] }, POOLS_CONFIG: { tokens: [] }, AFPLaunch: require('../../js/launch-rules.js') };
   const T = { KOIN: { id: KOIN, dec: 8 }, UP: { id: UP, dec: 8 }, LNCH: { id: TOK, dec: 8 } };
   return new Function('window', 'T', 'CHAIN_KOIN', `${code}\nreturn isDust;`)(window, T, chainKoin);
@@ -40,5 +40,5 @@ test('AB-071: the Launch page uses the same rule, so the two pages never send pe
   }
   assert.strictEqual(P.poolState(info(1e6), 0, 2500), 'dust', 'no price: dust on both pages');
   const L = fs.readFileSync(path.join(__dirname, '../../js/launch.js'), 'utf8');
-  assert.match(L, /state: poolState\(pool, kpb, L\(\)\.openFloor\(\)\)/);
+  assert.match(L, /state: lock && lock\.ownerOpened \? 'live' : poolState\(pool, kpb, L\(\)\.openFloor\(\)\)/);
 });

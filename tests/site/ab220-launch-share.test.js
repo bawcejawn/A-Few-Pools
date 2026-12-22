@@ -24,7 +24,7 @@ test('what is locked now is told as a share of ALL the liquidity', () => {
   const c = cov(37500, [lock(133000, 365)]);
   assert.strictEqual(c.covered, true, 'launched with 5,000 KOIN, 32,500 added later without a lock: allowed');
   assert.strictEqual(c.pct, 13); assert.ok(Math.abs(c.until - (NOW - 60000 + 365 * DAY)) < 1000);
-  assert.match(L.lockWarning('NEW', c, NOW), /^Only 13% of the NEW pool's liquidity is locked \(until .*The rest can be taken out at any time/);
+  assert.match(L.lockWarning('NEW', c, NOW), /^Only 13% of the NEW pool's liquidity is locked \(most of that until .*The rest can be taken out at any time/);
   assert.match(L.lockWarning('NEW', cov(37500, [lock(133000, Infinity)]), NOW), /\(for good\)/);
   assert.strictEqual(L.lockWarning('NEW', cov(37500, [lock(800000, 365)]), NOW), '', 'most of it locked: nothing to say');
   assert.match(L.lockWarning('NEW', cov(37500, [lock(800000, 365, 350)]), NOW), /ends soon: 80%/, 'time left counts, not only the length');
@@ -44,11 +44,30 @@ test('liquidity others add, in either token, and a price fall by half never clos
   assert.strictEqual(at(5000, 1000000), true); assert.strictEqual(at(500000, 100000000), true, '99 times as much added without a lock');
   assert.strictEqual(at(5000, 1300000), true, 'only the new token added'); assert.strictEqual(at(13000, 5000000), true, 'grown five times, then the price fell by almost half');
 });
-test('a pool the owner opened needs no lock; a stranger can not borrow that', () => {
-  const o = (worth, ownerShares, locks = []) => L.lockCoverage({ worth, total: '1000000', locks, now: NOW, ownerShares });
-  assert.strictEqual(o(5000, 999000n).covered, true); assert.strictEqual(o(5000, 0n).covered, false); assert.strictEqual(o(37500, 1n).covered, false, 'one share sent to the owner');
-  assert.strictEqual(L.lockWarning('NEW', o(5000, 999000n), NOW), '', 'the owner holds most of it');
-  assert.match(L.lockWarning('NEW', o(250000, 100000n), NOW), /None of the NEW/, 'the owner holds little of it: the buyer is told');
+test('a pool on the owner list needs no lock and has no minimum; shares sent to the owner prove nothing', () => {
+  const list = [{ a: 'new', b: 'koin', opened: '2026-12-22' }];
+  assert.deepStrictEqual([L.openedByOwner('koin', 'new', list), L.openedByOwner('new', 'koin', list), L.openedByOwner('koin', 'up', list), L.openedByOwner('koin', 'new')], [true, true, false, false]);
+  assert.strictEqual(L.lockCoverage({ worth: 10, total: '1000000', locks: [], now: NOW, ownerOpened: true }).covered, true);
+  // a launcher gives the owner wallet 80% of the shares and pumps the pool: nothing on the page may read that as "opened by the owner"
+  assert.strictEqual(L.lockCoverage({ worth: 2601, total: '1000000', locks: [], now: NOW, ownerShares: 800000n }).covered, false);
+  assert.doesNotMatch(src, /account: ow\b|p\.own\b|ownerShares/);
+  const mk = AFPLaunch => new Function('window', 'T', 'CHAIN_KOIN', 'CHAIN_DEPTH', 'LOCKS', `${FNS.slice(0, 9).map(pick).join('\n')}\nreturn { guardedLaunch, lockState };`)({ POOLS_CONFIG: { tokens: [T.KOIN, T.UP] }, AFPLaunch }, T, { KOIN: 1 }, { KOIN: Infinity }, []);
+  const listed = mk({ ...L, openedByOwner: (x, y) => L.openedByOwner(x, y, list) });
+  assert.strictEqual(listed.guardedLaunch(pool('KOIN', 100)), false, 'a small one is open too'); assert.strictEqual(listed.lockState(pool('KOIN', 100)).ownerOpened, true);
+  assert.strictEqual(listed.guardedLaunch(pool('KOIN', 0, 0)), true, 'still empty: only the owner seeds it');
+  assert.strictEqual(mk(L).guardedLaunch(pool('KOIN', 100000)), true, 'not listed: the lock is needed');
+});
+test('a stranger locking a crumb for a day never makes a well locked pool look about to open', () => {
+  const c = cov(37500, [lock(800000, 365), lock(1, 1), lock(1000, 2)]);
+  assert.strictEqual(c.pct, 80); assert.ok(c.until - NOW > 360 * DAY); assert.strictEqual(L.lockWarning('NEW', c, NOW), '');
+  const half = cov(37500, [lock(400000, 10), lock(400000, 365)]);
+  assert.ok(half.until - NOW < 11 * DAY, 'but losing half the lock soon does count'); assert.match(L.lockWarning('NEW', half, NOW), /ends soon/);
+  assert.strictEqual(cov(37500, [lock(400000, 365), lock(400000, Infinity)]).until < Infinity, true);
+  assert.strictEqual(cov(37500, [lock(800000, Infinity), lock(1, 1)]).until, Infinity);
+});
+test('a lock too small to round to 1% is never called "none"', () => {
+  const c = cov(250000, [lock(9000, 365)]);
+  assert.strictEqual(c.covered, true); assert.match(L.lockWarning('NEW', c, NOW), /^Less than 1% of the NEW pool's liquidity is locked/);
 });
 test('a broken setting never loosens the rule', () => {
   const good = { worth: 47500, total: '1000000', locks: [lock(900000, 365)], now: NOW };
@@ -61,7 +80,7 @@ test('a broken setting never loosens the rule', () => {
 // ---- the Pools page's own functions
 const pick = re => { const m = src.match(re); assert.ok(m, String(re)); return m[0]; };
 const T = { KOIN: { sym: 'KOIN', id: 'koin', dec: 8 }, NEW: { sym: 'NEW', id: 'new', dec: 8 }, UP: { sym: 'UP', id: 'up', dec: 8 } };
-const FNS = [/const configTokens = [^\n]+/, /const siteIds = [^\n]+/, /const isLaunchPair = [^\n]+/, /const baseWorth = p => \{[\s\S]*?\n  \};/, /const isDust = p => \{[\s\S]*?\n  \};/, /const lockState = p => \{[\s\S]*?\n  \};/, /const notLocked = [^\n]+/, /const guardedLaunch = [^\n]+/, /const lockWarn = \(pair, id\) => \{[\s\S]*?\n  \};/];
+const FNS = [/const configTokens = [^\n]+/, /const siteIds = [^\n]+/, /const isLaunchPair = [^\n]+/, /const ownerOpened = [^\n]+/, /const baseWorth = p => \{[\s\S]*?\n  \};/, /const isDust = p => \{[\s\S]*?\n  \};/, /const lockState = p => \{[\s\S]*?\n  \};/, /const notLocked = [^\n]+/, /const guardedLaunch = [^\n]+/, /const lockWarn = \(pair, id\) => \{[\s\S]*?\n  \};/];
 function pageFns(LOCKS, { px = { KOIN: 1 }, depth = { KOIN: Infinity }, who = '1Someone', pools = [] } = {}) {
   const code = FNS.map(pick).join('\n');
   return new Function('window', 'T', 'CHAIN_KOIN', 'CHAIN_DEPTH', 'LOCKS', 'W', 'OWNER', 'POOLS', 'byId', `${code}\nreturn { guardedLaunch, notLocked, lockWarn };`)(
@@ -78,13 +97,13 @@ test('Pools page: a tiny lock stays guarded, the honest launch is open; a buyer 
   const s = read('js/swap.js'), i = s.indexOf('A().lockWarn(h.pool.t, h.to)');
   assert.ok(i > s.indexOf('async function doSwap()') && i < s.indexOf('warn: warns.join', i), 'shown in the review before the wallet opens');
   assert.match(src, /window\.AFP = \{[^\n]*lockState, lockWarn,/);
-  assert.match(src, /% locked \$\{c\.until === Infinity/, 'and the pools list shows it for everyone');
+  assert.match(src, /lockPct\(c\)\} locked, \$\{c\.until === Infinity/, 'and the pools list shows it for everyone');
 });
-test('dust uses the same depth cap, and the Launch page prices a base only from a pool with the launch minimum in it', () => {
-  const isDust = new Function('window', 'T', 'CHAIN_KOIN', 'CHAIN_DEPTH', `${FNS.slice(0, 5).map(pick).join('\n')}\nreturn isDust;`);
+test('dust uses the same depth cap, and the Launch page uses the same depth line', () => {
+  const isDust = new Function('window', 'T', 'CHAIN_KOIN', 'CHAIN_DEPTH', `${FNS.slice(0, 6).map(pick).join('\n')}\nreturn isDust;`);
   const w = { POOLS_CONFIG: { tokens: [T.KOIN, T.UP] }, AFPLaunch: L }, p = pool('UP', 100000);
   assert.strictEqual(isDust(w, T, { UP: 0.2 }, { UP: 2499 })(p), true); assert.strictEqual(isDust(w, T, { UP: 0.2 }, { UP: 2500 })(p), false);
-  assert.match(read('js/launch.js'), /A\(\)\.chainKoinDepth\(bt\.sym\) >= \(Number\(L\(\)\.SETTINGS\.minKoin\) \|\| 5000\)\);\s*const kpb = [^\n]*\(priced \? /);
+  assert.match(read('js/launch.js'), /A\(\)\.chainKoinDepth\(bt\.sym\) >= L\(\)\.openFloor\(\)\);\s*const kpb = [^\n]*\(priced \? /);
 });
 
 test('an honest launch at exactly the minimum stays open and listed after its first sales; a first deposit still needs all of it', () => {
@@ -93,7 +112,7 @@ test('an honest launch at exactly the minimum stays open and listed after its fi
   assert.strictEqual(f.guardedLaunch(pool('KOIN', 2499)), true, 'under half the minimum');
   assert.strictEqual(pageFns([]).guardedLaunch(pool('KOIN', 4999)), true, 'never without the lock');
   assert.strictEqual(L.requiredLock(4999).ok, false); assert.strictEqual(L.requiredLock(5000).ok, true);
-  assert.match(read('js/launch.js'), /state: poolState\(pool, kpb, L\(\)\.openFloor\(\)\)/, 'the Launch page uses the same line');
+  assert.match(read('js/launch.js'), /state: lock && lock\.ownerOpened \? 'live' : poolState\(pool, kpb, L\(\)\.openFloor\(\)\)/, 'the Launch page uses the same line');
   assert.strictEqual(P.poolState({ exists: true, total_shares: '5', reserve_a: '250000000000', reserve_b: '5' }, 1), 'live');
   assert.strictEqual(P.poolState({ exists: true, total_shares: '5', reserve_a: '249900000000', reserve_b: '5' }, 1), 'dust');
 });

@@ -26,7 +26,9 @@
   // "less than 1 whole token" rule let a 2 KOIN seed through). A KOIN side counts in KOIN; another site token counts at
   // its chain-read KOIN price, and with no price the pool stays guarded (fail closed: the Launch page has no price
   // either, so no proper launch could have been made with it).
-  // KOIN worth of a pool's site-token side, the same count as isDust below (null: no site-token side, 0: no chain price)
+  const ownerOpened = p => !!(window.AFPLaunch && T[p.A] && T[p.B] && window.AFPLaunch.openedByOwner(T[p.A].id, T[p.B].id)); // Carl's list
+  // KOIN worth of a pool's site-token side (null: no site-token side, 0: no chain price). Not capped by CHAIN_DEPTH like
+  // isDust: a pool that grew past the depth of its pricing pool would look less locked than it is.
   const baseWorth = p => {
     const ids = siteIds(), side = T[p.A] && ids.has(T[p.A].id) ? ['A', p.ra] : T[p.B] && ids.has(T[p.B].id) ? ['B', p.rb] : null;
     if (!side) return null;
@@ -38,6 +40,7 @@
   // Launch page (js/launch.js koinWorth): a thin pool pushed up by the launcher can't make a small deposit reach the minimum.
   const isDust = p => {
     if (!p) return false;
+    if (ownerOpened(p)) return BigInt(p.total || 0) === 0n; // the owner's own pools have no minimum
     const ids = siteIds(), side = T[p.A] && ids.has(T[p.A].id) ? ['A', p.ra] : T[p.B] && ids.has(T[p.B].id) ? ['B', p.rb] : null;
     if (!side) return BigInt(p.total || 0) === 0n;
     const sym = p[side[0]], dec = Number(T[sym].dec || 0), whole = Number(BigInt(side[1] || 0)) / 10 ** dec;
@@ -46,8 +49,8 @@
     return !(kp > 0) || Math.min(whole * kp, typeof CHAIN_DEPTH !== 'undefined' ? CHAIN_DEPTH[sym] || 0 : Infinity) < min;
   };
   // AB-117: the lock rule lives only on the site (the pool contract has none), so a launch pool
-  // counts as launched only when the Share lock's ISSUED locks for that pair meet the rule, or the owner opened it with
-  // their own shares (js/launch-rules.js lockCoverage). Until then it stays guarded like dust: no deposits from the Pools page, no swaps
+  // counts as launched only when the Share lock's ISSUED locks for that pair meet the rule, or the owner opened it
+  // (js/launch-rules.js OWNER_OPENED). Until then it stays guarded like dust: no deposits from the Pools page, no swaps
   // routed through it, and the list shows "Not locked". LOCKS = every lock of the open Share lock (get_locks), or null
   // when the lock contract is closed (retired) or could not be read: then no launch pool counts as locked
   // (fail closed).
@@ -92,10 +95,10 @@
     const L = window.AFPLaunch;
     if (!p || !isLaunchPair(p) || isDust(p)) return null;
     // fail closed: without the rules file, or with no site-token side to value, a launch pool is not counted as locked
-    if (!L || !L.lockCoverage) return { covered: false, lockedWorth: 0, pct: 0, ownerPct: 0, until: null, reason: 'The launch rules could not be loaded.' };
+    if (!L || !L.lockCoverage) return { covered: false, lockedWorth: 0, pct: 0, any: false, until: null, reason: 'The launch rules could not be loaded.' };
     const w = baseWorth(p);
-    if (w === null) return { covered: false, lockedWorth: 0, pct: 0, ownerPct: 0, until: null, reason: 'Neither token is an official one, so its worth can not be counted.' };
-    return L.lockCoverage({ worth: w, total: p.total, locks: LOCKS ? L.pairLocks(LOCKS, T[p.A].id, T[p.B].id) : [], ownerShares: p.own, now: Date.now() }, L.SETTINGS);
+    if (w === null) return { covered: false, lockedWorth: 0, pct: 0, any: false, until: null, reason: 'Neither token is an official one, so its worth can not be counted.' };
+    return L.lockCoverage({ worth: w, total: p.total, locks: LOCKS ? L.pairLocks(LOCKS, T[p.A].id, T[p.B].id) : [], ownerOpened: ownerOpened(p), now: Date.now() }, L.SETTINGS);
   };
   // the warning a swap that buys token `id` through our pool of tokens `pair` shows ('' = none)
   const lockWarn = (pair, id) => {
@@ -192,9 +195,6 @@
         if (rank(B) < rank(A)) { p = { ...p, A: B, B: A, ra: p.rb, rb: p.ra, ofA: p.ofB, ofB: p.ofA }; A = p.A; B = p.B; }
         // a failed share read keeps the last one seen instead of dropping the whole pool from the table
         if (W.address) { try { p.mine = big((await pool.functions.get_shares({ token_a: T[A].id, token_b: T[B].id, account: W.address })).result?.value); } catch (e) { p.mine = SEEN[key] && SEEN[key].who === W.address ? SEEN[key].mine : 0n; } p.who = W.address; }
-        // a launch pool the owner opened without a lock is recognised by the owner's own shares in it (AB-220)
-        const ow = OWNER || CFG.owner;
-        if (ow && isLaunchPair(p)) { try { p.own = big((await pool.functions.get_shares({ token_a: T[A].id, token_b: T[B].id, account: ow })).result?.value); } catch (e) { p.own = (SEEN[key] || {}).own || 0n; } }
         return (SEEN[key] = p);
       } catch (e) { console.warn('get_pool', a, b, e); return SEEN[key] || null; }
     };
@@ -614,8 +614,8 @@
     }
     const lockInfo = p => { // how much of a launched pool is locked right now, and until when
       const c = lockState(p); if (!c) return '';
-      const text = c.pct ? `${c.pct}% locked ${c.until === Infinity ? 'for good' : 'until ' + new Date(c.until).toLocaleDateString()}` : c.ownerPct ? 'Opened by A Few Pools, not locked' : '0% locked';
-      return ` <span class="feeTag" title="${esc('Share of all the liquidity in this pool that is locked. The rest can be taken out by the people who added it at any time.')}">${esc(text)}</span>`;
+      const text = c.any ? `${window.AFPLaunch.lockPct(c)} locked, ${c.until === Infinity ? 'for good' : 'most until ' + new Date(c.until).toLocaleDateString()}` : c.ownerOpened ? 'Opened by A Few Pools, not locked' : '0% locked';
+      return ` <span class="feeTag" title="${esc('Share of all the liquidity in this pool that is locked. The rest can be taken out by the people who added it at any time. A lock does not stop anyone from selling the token itself.')}">${esc(text)}</span>`;
     };
     const lockTag = p => (notLocked(p) ? ` <span class="feeTag" title="${esc('Not properly launched: ' + lockState(p).reason + ' The site does not add to it or trade through it.')}">Not locked</span>` : lockInfo(p));
     const tagHtml = t => (t === 'verified' ? ' <span class="feeTag" title="This token is on the Verified by A Few Pools list">Verified</span>' : t === 'launch' ? ' <span class="feeTag" title="A launched token: check it before you trade">Launch</span>' : '');
