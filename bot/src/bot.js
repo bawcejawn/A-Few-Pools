@@ -1448,11 +1448,24 @@ class Bot {
   async loopTradeChained(group, { best, known, c }, round) {
     let release;
     const sub = new Promise(r => { release = r; });
-    const p1 = this.loopTrade({ best, known, c, ready: [group[0]], ch: { onSubmitted: s => release(s), noContinue: true } }, round)
+    // AB-098 with two transactions in flight: one KOIN balance before both and one after both, so a shortfall in one
+    // can't hide behind the other's gain; the loops that landed are booked together after that check
+    const landed = [];
+    const before = group.some(g => g.l.start === 'koin') ? Promise.resolve().then(() => this.chain.balance('koin', this.address)).catch(() => null) : null;
+    const p1 = this.loopTrade({ best, known, c, ready: [group[0]], ch: { onSubmitted: s => release(s), noContinue: true, landed } }, round)
       .then(v => { release(null); return v; }, e => { release(null); throw e; });
     const first = await sub; // the node took the best loop's transaction (or it ended without being taken)
-    const p2 = first ? this.loopTrade({ best, known, c, ready: group.slice(1), ch: { after: first, noContinue: true } }, round) : Promise.resolve(null);
+    const p2 = first ? this.loopTrade({ best, known, c, ready: group.slice(1), ch: { after: first, noContinue: true, landed } }, round) : Promise.resolve(null);
     const [r1, r2] = await Promise.allSettled([p1, p2]);
+    const koinLanded = landed.filter(g => g.l.start === 'koin');
+    if (koinLanded.length && before) await this.loopReconcile(koinLanded, await before);
+    for (const g of landed) await this.loopBook(g, round);
+    // the best loop landed but the second transaction was not in a block within the wait: it may be stuck between
+    // nodes (a producer that heard of it before the first refuses its nonce). Back to one transaction for 6 hours
+    if (r1.status === 'fulfilled' && r1.value === 'landed' && r2.status === 'fulfilled' && r2.value === 'sent') {
+      this.chainOffUntil = Date.now() + 6 * 3600e3;
+      this.log('the second transaction (sent right behind the best loop) was not in a block in time; for 6 h the extra loops ride in one transaction with the best loop again');
+    }
     for (const r of [r1, r2]) if (r.status === 'rejected') throw r.reason;
     if ((r1.value === 'landed' || r2.value === 'landed') && round + 1 < (c.maxRounds ?? 10)) return this.loopCheck(round + 1);
   }
@@ -1491,7 +1504,7 @@ class Bot {
       // AB-098: the bot's KOIN balance as the transaction goes out, read alongside the send (no added wait), so the
       // KOIN profit booked can never be more than the balance really rose
       const koinLoops = group.filter(g => g.l.start === 'koin');
-      const koinBefore = koinLoops.length ? Promise.resolve().then(() => this.chain.balance('koin', this.address)).catch(() => null) : null;
+      const koinBefore = koinLoops.length && !(ch && ch.landed) ? Promise.resolve().then(() => this.chain.balance('koin', this.address)).catch(() => null) : null;
       // several loops: each keeps its own mana ceiling (LOOP_TX_MANA_KOIN), so the ceiling is that many times one loop's
       // a send that timed out but lands later is booked then (settlePending), with the same rows as below. AB-098: the
       // late path books from the block receipt (reverted = never booked); the balance cap below needs the balance at
@@ -1606,6 +1619,8 @@ class Bot {
       group[0].info.lat = { blockAgeMs: head && head.time ? tSend - head.time : undefined, priceMs: this.passAt ? tSend - this.passAt : undefined, toBlockMs: Date.now() - tSend, included: tx.included !== false };
     }
     if (!this.live) this.markGaps(group, 'landed');
+    // one of two transactions: checked against the balance and booked by loopTradeChained, once both are done
+    if (ch && ch.landed) { ch.landed.push(...group); return 'landed'; }
     for (const g of group) await this.loopBook(g, round);
     if (ch && ch.noContinue) return 'landed'; // one of two transactions: loopTradeChained goes on once both are done
     if (round + 1 < (c.maxRounds ?? 10)) return this.loopCheck(round + 1);

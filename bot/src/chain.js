@@ -643,12 +643,18 @@ function makeChain(rpcUrls, verifyUrls = [], { spreadUrls = [] } = {}) {
     // the extra nodes a taken transaction is also handed to, and how many took / refused a copy (for the window)
     spreadNodes: spreaders.map(x => x.url),
     spreadStats: { sent: 0, ok: 0, failed: 0 },
+    // returns when every copy has an answer (never rejects); kept on the signed transaction (not sent: not enumerable)
+    // so a transaction chained behind it can hand out its own copies only after these
     spread(signed) {
+      const all = [];
       for (const { p } of spreaders) {
         this.spreadStats.sent++;
-        Promise.resolve().then(() => p.call('chain.submit_transaction', { transaction: signed, broadcast: true }))
-          .then(() => { this.spreadStats.ok++; }, () => { this.spreadStats.failed++; });
+        all.push(Promise.resolve().then(() => p.call('chain.submit_transaction', { transaction: signed, broadcast: true }))
+          .then(() => { this.spreadStats.ok++; }, () => { this.spreadStats.failed++; }));
       }
+      const done = Promise.all(all);
+      try { Object.defineProperty(signed, 'spreadDone', { value: done, enumerable: false }); } catch (e) { /* frozen: no wait */ }
+      return done;
     },
     async _send(signer, ops, maxManaRaw = 2000000000n, opts = {}) {
       const owner = signer.getAddress();
@@ -672,6 +678,9 @@ function makeChain(rpcUrls, verifyUrls = [], { spreadUrls = [] } = {}) {
         throw e;
       }
       if (receipt && receipt.reverted) throw new Error('transaction reverted (min-return not met); nothing traded');
+      // chained behind another transaction: the other nodes get this one only after they had the first (each copy
+      // answered, at most 3 s), so none of them sees the second nonce before the first. Our own node took both already.
+      if (opts && opts.after && opts.after.spreadDone) { let t; await Promise.race([opts.after.spreadDone, new Promise(r => { t = setTimeout(r, 3000); if (t.unref) t.unref(); })]); clearTimeout(t); }
       this.spread(signed);
       if (opts && typeof opts.onSubmitted === 'function') { try { opts.onSubmitted(signed); } catch (e) { /* the caller's hook never stops this send */ } }
       let included = true, inBlock = null;

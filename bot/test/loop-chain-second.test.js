@@ -161,3 +161,41 @@ test('chain._send: chained to a taken transaction, the header carries its nonce 
     releaseFirst(); assert.strictEqual(await p1, 'first'); assert.strictEqual(await p3, 'third');
   } finally { koilib.Transaction.prepareTransaction = orig; }
 });
+
+test('two in flight: ONE balance check over both (a shortfall in one cannot hide behind the other), then both booked', async () => {
+  const bot = mkBot();
+  const { booked } = rig(bot);
+  const real = Bot.prototype.loopReconcile.bind(bot); let calls = 0; bot.loopReconcile = async (...a) => { calls++; return real(...a); };
+  const a = loop(bot, 'X', 10300n), b = loop(bot, 'Y');
+  const planned = a.plan.profit + b.plan.profit;
+  let reads = 0; const rise = planned / 2n; // the two together made only half the plan
+  bot.chain.balance = async () => (reads++ === 0 ? 1000n * E8 : 1000n * E8 + rise);
+  const seen = []; bot.loopBook = async g => { seen.push(g.realProfit); booked.push(g.l.edges[0].to); };
+  await bot.loopTrade({ best: { ...a, extra: [b] }, known: () => true, c: bot.cfg.loops });
+  assert.strictEqual(calls, 1, 'one check for both');
+  assert.strictEqual(reads, 2, 'one balance before both, one after both');
+  assert.deepStrictEqual(booked.sort(), ['X', 'Y']);
+  assert.ok(seen.reduce((s, v) => s + v, 0n) <= rise, 'booked no more than the balance rose');
+});
+
+test('the best loop landed but the second was not in a block in time: back to one transaction for 6 h', async () => {
+  const bot = mkBot();
+  const { logs } = rig(bot);
+  const orig = bot.sign; bot.sign = async (ops, rc, onLate, opts = {}) => { const r = await orig(ops, rc, onLate, opts); return opts.after ? { ...r, included: false } : r; };
+  const a = loop(bot, 'X'), b = loop(bot, 'Y');
+  await bot.loopTrade({ best: { ...a, extra: [b] }, known: () => true, c: bot.cfg.loops });
+  assert.ok(bot.chainOffUntil > Date.now() + 5.9 * 3600e3);
+  assert.ok(logs.some(l => /second transaction .* was not in a block in time/.test(l)), logs.join('\n'));
+  assert.ok(bot.unsettled && bot.unsettled.size === 1, 'the late one is still watched and booked if it lands');
+});
+
+test('chain.spread: the copies of a chained transaction go out only after the first one\'s copies were answered', async () => {
+  const { makeChain } = require('../src/chain');
+  const ch = makeChain(['http://127.0.0.1:9'], [], { spreadUrls: ['http://127.0.0.1:10'] });
+  const t1 = { id: '0x1' };
+  const done = ch.spread(t1);
+  assert.ok(t1.spreadDone, 'kept on the signed transaction');
+  assert.ok(!Object.keys(t1).includes('spreadDone'), 'not enumerable: never sent to a node');
+  await done; // answered (here: refused, node down) - never rejects
+  assert.deepStrictEqual(ch.spreadStats, { sent: 1, ok: 0, failed: 1 });
+});
