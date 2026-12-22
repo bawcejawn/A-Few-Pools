@@ -105,10 +105,10 @@ The code lives on GitHub (it was on GitLab from 2026-12-11 to 2026-12-12; that c
 
 | Job | Command | What it checks |
 |---|---|---|
-| bot | `cd bot && npm install && npm test` | unit tests and the audit's regression tests (`bot/audit-bot-tests/`): trade selection, fee conversion, owner-only pause, guards |
-| eth-swap | `cd tests/eth && npm install && npm test` | Ethereum calldata is byte-identical to the official Uniswap SDKs (21 cases) |
-| pool-contract | `cd contracts/pool && npm ci && npm run build && npm test` | Contract unit tests; built wasm matches the committed one |
-| local-chain | `cd integration && npm ci && npm test`, then `page.js`, `guard.js`, `upgrade.js`, `baskets.js`, `votes.js`, `offers.js`, `exit.js`, `handover.js`, `stress.js` and the runbook rehearsals | Deploys the contracts on a local Koinos chain (Docker) and runs the contract checks, drives the Pools page in jsdom, runs a scam-token attack against the Bot Guard, and rehearses upgrades, the emergency exit and the owner handover |
+| bot | `cd bot && npm ci --workspaces=false && npm test` | unit tests and the audit's regression tests (`bot/audit-bot-tests/`): trade selection, fee conversion, owner-only pause, guards |
+| eth-swap | `cd tests/eth && npm ci --workspaces=false && npm test` | Ethereum calldata is byte-identical to the official Uniswap SDKs (21 cases) |
+| pool-contract | `cd contracts/pool && npm ci --workspaces=false && npm run build && npm test` | Contract unit tests; built wasm matches the committed one |
+| local-chain | `cd integration && npm ci --workspaces=false && npm test`, then `page.js`, `guard.js`, `upgrade.js`, `baskets.js`, `votes.js`, `offers.js`, `exit.js`, `handover.js`, `stress.js` and the runbook rehearsals | Deploys the contracts on a local Koinos chain (Docker) and runs the contract checks, drives the Pools page in jsdom, runs a scam-token attack against the Bot Guard, and rehearses upgrades, the emergency exit and the owner handover |
 
 ## Not financial advice, no warranty
 

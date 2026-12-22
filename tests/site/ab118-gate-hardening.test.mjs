@@ -56,7 +56,7 @@ test('AB-119: an npm: alias in package.json, a new package or a version bump nee
   assert.match(inputs(bump).note, /koilib@9\.4\.1 -> koilib@9\.4\.2/);
   const allowed = inputs(bump, ['deps']);
   assert.equal(allowed.ok, true, 'Carl can allow it after reading');
-  assert.match(allowed.note, /allowed by hand:\n {2}bot: koilib@9\.4\.1 -> koilib@9\.4\.2/);
+  assert.match(allowed.note, /allowed by hand \(deps:[0-9a-f]{16}\):\n {2}bot: koilib@9\.4\.1 -> koilib@9\.4\.2/);
 });
 
 test('AB-119: an unchanged lockfile passes, and main\'s own lockfiles (with their npm: aliases) are all clean', () => {
