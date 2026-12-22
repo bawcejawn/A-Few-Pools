@@ -7,6 +7,7 @@ const path = require('path');
 const root = path.join(__dirname, '..', '..');
 globalThis.window = globalThis; globalThis.self = globalThis;
 require('../../vendor/koilib-9.4.1.min.js');
+require('../../js/code-pin.js'); // AB-218: signCheckSend refuses to send without it
 require('../../js/signed-check.js');
 const { Transaction, Signer, utils } = globalThis;
 const C = globalThis.AFPSignedCheck;
