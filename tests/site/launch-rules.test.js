@@ -26,12 +26,11 @@ test('a locked, zero-tax template token passes and may be looped by the bot', ()
   assert.deepStrictEqual([r.ok, r.kind, r.botOk, r.problems], [true, 'template', true, []]);
 });
 
-test('a taxed template token passes up to the cap, but the bot leaves it out', () => {
-  const r = L.checkToken(tpl({}, { buy_tax_bps: 200, sell_tax_bps: 300 }));
-  assert.strictEqual(r.ok, true); assert.strictEqual(r.botOk, false);
-  assert.match(r.notes.join(' '), /buy 2% and sell 3%/);
-  const hi = L.checkToken(tpl({}, { sell_tax_bps: L.SETTINGS.maxTaxBps + 1 }));
-  assert.strictEqual(hi.ok, false); assert.match(hi.problems.join(' '), /tax is too high/);
+test('a taxed template token is refused, whichever side the tax is on', () => {
+  for (const x of [{ buy_tax_bps: 200, sell_tax_bps: 300 }, { buy_tax_bps: L.SETTINGS.maxTaxBps + 1 }, { sell_tax_bps: L.SETTINGS.maxTaxBps + 1 }]) {
+    const r = L.checkToken(tpl({}, x));
+    assert.strictEqual(r.ok, false); assert.strictEqual(r.botOk, false); assert.match(r.problems.join(' '), /It has a tax/);
+  }
 });
 
 test('refused: code not locked, upload flag off, wrong template, unreadable settings, other code, old template build', () => {
@@ -53,7 +52,7 @@ test('blocked copycats lose even with the right code; official and owner-verifie
   const off = L.checkToken({ id: KOIN, official: true });
   assert.deepStrictEqual([off.ok, off.kind, off.botOk], [true, 'official', true]);
   const CODE = 'ad3776a10baeca82b244292daef4217fc09071e1faa920838f1d979c9ea223dc';
-  const list = [{ sym: 'RLE', id: ID, dec: 8, code: CODE, checked: '2026-12-06' }];
+  const list = [{ sym: 'RLE', id: ID, dec: 8, taxBps: 0, code: CODE, checked: '2026-12-06' }];
   const v = L.checkToken({ id: ID, hash: '0x1220' + CODE }, L.SETTINGS, list);
   assert.deepStrictEqual([v.ok, v.kind, v.botOk], [true, 'owner', true]);
   assert.match(v.notes[0], /Verified by A Few Pools \(2026-12-06\)/);
@@ -69,6 +68,7 @@ test('the owner-verified list starts empty, and every entry is well formed', () 
   for (const t of L.OWNER_VERIFIED) {
     assert.match(t.id, /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/);
     assert.ok(t.sym && Number.isInteger(t.dec) && /^\d{4}-\d{2}-\d{2}$/.test(t.checked), JSON.stringify(t));
+    assert.strictEqual(t.taxBps, 0, 'each entry states that it has no tax');
     assert.match(t.code, /^[0-9a-f]{64}$/, 'each entry pins the code Carl checked');
   }
 });
