@@ -40,7 +40,7 @@ test('the Owner page refuses to send a Baskets upgrade unless the live code is B
   const js = fs.readFileSync(path.join(root, 'js', 'pools.js'), 'utf8');
   assert.match(js, /const BASKETS_UPGRADE_FROM = '8931872a83f63bb9f8cef0e4562adbce85bc35357a1d733b861b5b6945edeb6a';/);
   const f = js.slice(js.indexOf('async function doSendPrepared('), js.indexOf('kondor.getSigner(W.address).signTransaction', js.indexOf('async function doSendPrepared(')));
-  assert.match(f, /if \(tgt\.from\) \{ const bad = await tgt\.from\(\); if \(bad\) throw new Error\('Not sent\. ' \+ bad\); \}/);
+  assert.match(f, /if \(tgt\.from\) \{ const bad = await tgt\.from\(r\.file\.what\); if \(bad\) throw new Error\('Not sent\. ' \+ bad\); \}/);
   assert.ok(f.indexOf('tgt.from') < f.indexOf('await review('), 'before the review and the Kondor popup');
   // the fingerprint reader: the node's multihash ('0x1220' + sha256 hex, koilib invokeGetContractMetadata) becomes the plain hex
   const src = js.match(/const liveCodeSha = (async id => \{[\s\S]*?\n  \});/)[1];
