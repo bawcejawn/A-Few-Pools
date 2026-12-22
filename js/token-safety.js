@@ -26,6 +26,14 @@
     'α': 'a', 'β': 'b', 'ε': 'e', 'ζ': 'z', 'η': 'n', 'ι': 'i', 'κ': 'k', 'μ': 'u', 'ν': 'v', 'ο': 'o', 'ρ': 'p', 'τ': 't', 'υ': 'u', 'χ': 'x', 'ı': 'i', 'ς': 'c', 'ϳ': 'j',
     'Α': 'a', 'Β': 'b', 'Ε': 'e', 'Ζ': 'z', 'Η': 'h', 'Ι': 'i', 'Κ': 'k', 'Μ': 'm', 'Ν': 'n', 'Ο': 'o', 'Ρ': 'p', 'Τ': 't', 'Υ': 'y', 'Χ': 'x',
     'Ѵ': 'v', 'ѵ': 'v',
+    // AB-215: the other Cyrillic letters that look like a Latin one: shha (h), komi de (d), qa (q), we and omega (w),
+    // palochka (l, read as i like every l here), straight u (y), es with descender (c), en with tail and hook (h),
+    // ghe with stroke (f), komi sje (g), soft sign (b), ukrainian ie (e), tshe and dje (h), ka with tails (k), dzhe (u),
+    // capital I (И, a mirrored N; small и looks like u)
+    'Є': 'e', 'є': 'e', 'Ћ': 'h', 'ћ': 'h', 'Ђ': 'h', 'ђ': 'h', 'Қ': 'k', 'қ': 'k', 'Ҡ': 'k', 'ҡ': 'k', 'Ӄ': 'k', 'ӄ': 'k', 'Џ': 'u', 'џ': 'u', 'И': 'n', 'и': 'u',
+    'һ': 'h', 'Һ': 'h', 'ԁ': 'd', 'Ԁ': 'd', 'ԛ': 'q', 'Ԛ': 'q', 'ԝ': 'w', 'Ԝ': 'w', 'ѡ': 'w', 'Ѡ': 'w', 'ӏ': 'l', 'Ӏ': 'l', 'ү': 'y', 'Ү': 'y',
+    'ұ': 'y', 'Ұ': 'y', 'ҫ': 'c', 'Ҫ': 'c', 'ӊ': 'h', 'Ӊ': 'h', 'ң': 'h', 'Ң': 'h', 'ӈ': 'h', 'Ӈ': 'h', 'Ғ': 'f', 'ғ': 'f', 'Ԍ': 'g', 'ԍ': 'g',
+    'ь': 'b', 'Ь': 'b',
     // AB-059: Latin small capitals, Cherokee capitals (read before lower-casing) and Armenian letters that look Latin
     'ᴀ': 'a', 'ʙ': 'b', 'ᴄ': 'c', 'ᴅ': 'd', 'ᴇ': 'e', 'ꜰ': 'f', 'ɢ': 'g', 'ʜ': 'h', 'ɪ': 'i', 'ᴊ': 'j', 'ᴋ': 'k', 'ʟ': 'l', 'ᴍ': 'm', 'ɴ': 'n', 'ᴏ': 'o', 'ᴘ': 'p', 'ʀ': 'r', 'ꜱ': 's', 'ᴛ': 't', 'ᴜ': 'u', 'ᴠ': 'v', 'ᴡ': 'w', 'ʏ': 'y', 'ᴢ': 'z',
     'Ꭺ': 'a', 'Ᏼ': 'b', 'Ꮯ': 'c', 'Ꭰ': 'd', 'Ꭼ': 'e', 'Ꮐ': 'g', 'Ꮋ': 'h', 'Ꭵ': 'i', 'Ꭻ': 'j', 'Ꮶ': 'k', 'Ꮮ': 'l', 'Ꮇ': 'm', 'Ꮲ': 'p', 'Ꮪ': 's', 'Ꭲ': 't', 'Ꮩ': 'v', 'Ꮃ': 'w', 'Ꮓ': 'z', 'Ꭴ': 'u', 'Ꮢ': 'r',
@@ -41,13 +49,23 @@
   // combining Latin small letters (U+0363..U+036F) sit on top of a letter and read as that letter ("KͦIN" = "KoIN"):
   // turned into the letter itself before accent marks are dropped
   const COMB = 'aeiouc' + 'dhmrtvx';
-  const fold = s => String(s || '').replace(/[\u0363-\u036F]/g, c => COMB[c.charCodeAt(0) - 0x363]).normalize('NFKD').replace(/\p{M}/gu, '').replace(/./gu, c => CONF[c] || c).toLowerCase().replace(/./gu, c => CONF[c] || c);
-  const look = s => fold(s).replace(/[^a-z0-9]/g, '').replace(/0/g, 'o').replace(/[1l]/g, 'i');
+  // small letters whose capital looks different (г like r but Г not, п like n but П not): read only when written small
+  const SMALL = { 'г': 'r', 'п': 'n' };
+  const fold = s => String(s || '').replace(/[\u0363-\u036F]/g, c => COMB[c.charCodeAt(0) - 0x363]).normalize('NFKD').replace(/\p{M}/gu, '').replace(/./gu, c => CONF[c] || SMALL[c] || c).toLowerCase().replace(/./gu, c => CONF[c] || c);
+  // digits people read as a letter: 0/O and 1/l/I, and (red team 12-22) 5/S and 3/E as Koinos Tools' token list does,
+  // plus 8/B, 7/T, 4/A and 6/G. Both sides of a comparison are read this way, so a real token's own digits still match.
+  const DIGIT = { 0: 'o', 1: 'i', l: 'i', 5: 's', 3: 'e', 8: 'b', 7: 't', 4: 'a', 6: 'g' };
+  const digits = s => s.replace(/[01l538746]/g, c => DIGIT[c]);
+  // characters nobody can see (Hangul fillers, blank Braille, zero-width and direction marks, ...). An emoji's variation
+  // selector, joiner and flag tags, and the non-joiner that Persian words need, are left out: honest names use them.
+  // A copy using one of those is still caught, because look() drops them before comparing.
+  const UNSEEN = /(?![\u200C\u200D\uFE00-\uFE0F\u{E0020}-\u{E007F}])[\p{Default_Ignorable_Code_Point}\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u2800]/u;
+  const look = s => digits(fold(s).replace(/[^a-z0-9]/g, ''));
   // AB-086: look() drops what the table does not know, so "K?IN" with a look-alike missing from the table (another
   // alphabet, a circle "○", a bar "|") read "kin" and passed. lookQ keeps every visible character the table does not
   // know as '?' (only spaces, invisible format characters and the separators . - _ are dropped; | and ! read as i),
   // and a '?' may stand for any one letter when compared with a trusted symbol, as Koinos Tools' token list does.
-  const lookQ = s => fold(s).replace(/[|!]/g, 'i').replace(/[^a-z0-9]/gu, c => (/[\s\p{Cf}._\-]/u.test(c) ? '' : '?')).replace(/0/g, 'o').replace(/[1l]/g, 'i');
+  const lookQ = s => digits(fold(s).replace(/[|!]/g, 'i').replace(/[^a-z0-9]/gu, c => (/[\s\p{Cf}._\-]/u.test(c) || UNSEEN.test(c) ? '' : '?')));
   const unknownLetters = s => [...fold(s)].filter(c => !/[a-z0-9]/.test(c) && /[\p{L}\p{N}]/u.test(c));
   // The wildcard rule must not take a word written in another language for a copy ("ДОГ" reads "?o?"). It applies when
   // the symbol mixes writing systems (Latin with anything, or two others), or when an unknown character is a symbol
@@ -63,6 +81,13 @@
     const chars = [...String(sym || '').normalize('NFKC')].filter(c => !/[\s\p{Cf}._\-]/u.test(c));
     const letters = chars.filter(c => /[\p{L}\p{N}]/u.test(c) && !/[0-9]/.test(c));
     if (new Set(letters.map(scriptOf)).size >= 2) return true;
+    // AB-215: a symbol all in Cyrillic or Greek that reads as Latin letters for the most part ("ѴЕТ" + one letter the
+    // table does not know) is a copy with a gap, not a word. At least 3 letters must read as Latin, so short words
+    // ("ДОГ", "ДНР", "ГДЕ") stay words
+    if (letters.length && /[\p{Script=Cyrillic}\p{Script=Greek}]/u.test(letters[0])) {
+      const read = [...fold(sym)].filter(c => /[\p{L}\p{N}]/u.test(c)), known = read.filter(c => /[a-z0-9]/.test(c)).length;
+      if (known >= 3 && known > read.length - known) return true;
+    }
     return chars.some(c => !/[\p{L}\p{N}]/u.test(c) || LOOKALIKE.test(c));
   }
   function sameLook(q, k) {
@@ -83,7 +108,8 @@
     if (Object.prototype.hasOwnProperty.call(BLOCKED, id)) return `Blocked: ${BLOCKED[id]}`;
     if (t.official || t.listed) return null;
     const real = copyOf(t.sym, id, trusted);
-    return real ? `Blocked: this is not the real ${String(real.sym)}. It copies the name of a listed token (the real one is ${String(real.id)}).` : null;
+    if (real) return `Blocked: this is not the real ${String(real.sym)}. It copies the name of a listed token (the real one is ${String(real.id)}).`;
+    return UNSEEN.test(String(t.sym || '')) ? 'Blocked: its symbol has characters in it that nobody can see. Honest tokens have no reason to do that.' : null;
   }
   // t = {sym, id, official, listed, blocked}; pools = [{usd}] pools that hold this token. Returns null for official tokens.
   function card(t, pools) {

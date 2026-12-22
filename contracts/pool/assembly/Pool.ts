@@ -25,7 +25,7 @@
 // - Price oracle: every pool keeps running time-weighted price totals (get_oracle), updated before each swap,
 //   deposit or withdrawal, so anyone can read an average price over a period that one trade cannot fake.
 //   Written from scratch from the public idea of cumulative prices; no third-party code.
-// - The owner can pause swaps and deposits; remove_liquidity always works. (AB-015)
+// - The owner can pause swaps and deposits, never withdrawals. (AB-015)
 // - Every token argument is checked (25 bytes) before the reentrancy lock is taken; swaps move the pool's own
 //   token ids. (AB-008, AB-014)
 // v3 (round-2 audit fixes):
@@ -62,7 +62,7 @@
 // - AB-050: claim_owner_fees takes an optional hold_token (one of the pair, for example a frozen token): its fees stay
 //   owed for a later claim and the other token's fees are paid, so one frozen token never blocks the owner's fees.
 // - v5 security switches (Carl 2026-12-15), every one OFF until the owner turns it on:
-//   * set_token_paused: pause swaps and deposits in every pool holding one token (withdrawals always work).
+//   * set_token_paused: pause swaps and deposits in every pool holding one token (never withdrawals).
 //   * set_guardian: a pause-only wallet. It may pause (everything or one token) but never resume, move tokens or
 //     change a setting. Pausing stays the owner's too; resuming is the owner's only. An owner handover removes it.
 //   * set_limits: an outflow limit (a swap may not leave either side of a pool more than X% below where it stood at
@@ -76,8 +76,8 @@
 //   * every Share lock ever named, waiting, switched off or replaced stays on a list that is never cleared: the pool
 //     refuses to send it shares, tokens or fees, because it could never give them back. (AB-213)
 //     Only a Share lock contract made for this pool can be named, so no wallet can end up on that list.
-//   * every token that comes in must arrive in full (balance before and after), else the call is refused: a token that
-//     keeps a part of each transfer can't leave the pool owing more than it holds.
+//   * every transfer in or out must move exactly the booked amount (balance before and after), else the call is
+//     refused, so the pool never owes more than it holds.
 //   * pausing what is already paused (or resuming what runs) changes nothing and emits no event. (AB-101)
 //   * the one-way upgrade delay is 24 hours (was 48), window 7 days after it.
 // - get_version: returns 5.
@@ -651,13 +651,24 @@ export class Pool {
 
   // Take `value` of `token` from `from` into the pool. The books credit exactly `value`, so exactly that must arrive: a
   // token that keeps a part of every transfer (or says yes and moves nothing) would leave the pool owing more than it
-  // holds. Only for what comes in; a payout or a withdrawal never waits for this check.
+  // holds.
   _pull(token: Uint8Array, from: Uint8Array, value: u64): void {
     if (value == 0) return;
     const before = this._balanceOf(token);
     this._transfer(token, from, this.contractId, value);
     const after = this._balanceOf(token);
     if (after < before || after - before != value) fail("this token did not deliver the full amount, so the pool can not take it");
+  }
+
+  // Pay `value` of `token` from the pool to `to`. The books write off exactly `value`, so exactly that must leave: every
+  // payout goes through here. A provider whose pair has one token that fails this still leaves with exit_liquidity:
+  // the token held back is not called at all, not even for its balance. (Both tokens failing it leaves nothing to pay with.)
+  _pay(token: Uint8Array, to: Uint8Array, value: u64): void {
+    if (value == 0) return;
+    const before = this._balanceOf(token);
+    this._transfer(token, this.contractId, to, value);
+    const after = this._balanceOf(token);
+    if (after > before || before - after != value) fail("this token did not move exactly the amount to pay, so the pool can not send it");
   }
 
   // keep `amount` of `token` for `account` to collect later with claim_balance
@@ -1026,8 +1037,8 @@ export class Pool {
     p.owner_fees_a -= fa;
     p.owner_fees_b -= fb;
     this.pools.put(key, p);
-    this._transfer(p.token_a!, this.contractId, to, fa);
-    this._transfer(p.token_b!, this.contractId, to, fb);
+    this._pay(p.token_a!, to, fa);
+    this._pay(p.token_b!, to, fb);
     this._exit();
     return new pool.empty_object();
   }
@@ -1064,7 +1075,7 @@ export class Pool {
   // ---------- v2: pause and upgrade delay ----------
 
   /**
-   * Pause (true) or resume (false) swaps and deposits in every pool. Withdrawals always work.
+   * Pause (true) or resume (false) swaps and deposits in every pool. Withdrawals are never paused.
    * v5: the owner can pause and resume; the guardian (if the owner named one) can only pause.
    * @external
    * @event pool.paused_event pool.paused_event
@@ -1404,8 +1415,8 @@ export class Pool {
 
     const holdA = hold != null && Arrays.equal(hold!, p.token_a!);
     const holdB = hold != null && Arrays.equal(hold!, p.token_b!);
-    if (holdA) this._credit(p.token_a!, from, outA); else this._transfer(p.token_a!, this.contractId, from, outA);
-    if (holdB) this._credit(p.token_b!, from, outB); else this._transfer(p.token_b!, this.contractId, from, outB);
+    if (holdA) this._credit(p.token_a!, from, outA); else this._pay(p.token_a!, from, outA);
+    if (holdB) this._credit(p.token_b!, from, outB); else this._pay(p.token_b!, from, outB);
 
     System.event(
       "pool.liquidity_event",
@@ -1504,7 +1515,7 @@ export class Pool {
     this._enter();
     const amount = c.value;
     this.claimable.remove(k);
-    this._transfer(token, this.contractId, to, amount);
+    this._pay(token, to, amount);
     System.event(
       "pool.claimable_event",
       Protobuf.encode(new pool.claimable_event(account, token, amount, false, to), pool.claimable_event.encode),
@@ -1701,7 +1712,7 @@ export class Pool {
     }
     this.pools.put(key, p);
 
-    this._transfer(tokenOut, this.contractId, receiver, out);
+    this._pay(tokenOut, receiver, out);
 
     System.event(
       "pool.swap_event",
