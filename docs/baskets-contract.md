@@ -56,7 +56,7 @@ Everything goes through `contracts/baskets/deploy.js` and the Owner page, the sa
 
 ## Tests
 
-`cd contracts/baskets && npm ci && node scripts/fix-stdin.cjs && npm run build && npm test`. CI runs the same steps in the `pool-contract` job. `integration/baskets.js` runs steps 2 to 4 above on a real local chain in the `local-chain` job (including a Kondor-style re-made header and a refused tampered file), then saves, sponsors, approves, refuses, withdraws and tries a refused transfer and a refused upload.
+`cd contracts/baskets && npm ci --workspaces=false && node scripts/fix-stdin.cjs && npm run build && npm test`. CI runs the same steps in the `pool-contract` job. `integration/baskets.js` runs steps 2 to 4 above on a real local chain in the `local-chain` job (including a Kondor-style re-made header and a refused tampered file), then saves, sponsors, approves, refuses, withdraws and tries a refused transfer and a refused upload.
 
 ## Upgrade (v2 done 2026-12-06; v3 next, after the re-audit; Carl, on upgrade day; Claude gives the click-by-click steps then)
 
