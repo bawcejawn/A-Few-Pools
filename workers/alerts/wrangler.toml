@@ -9,9 +9,10 @@ workers_dev = true
 [vars]
 ALERT_FROM = "bot-alerts@afewpools.com"
 
-# every 30 minutes: is the bot still checking in, is its upgrade watch working; plus the daily "watch alive" email
+# every 30 minutes: is the bot still checking in, is its upgrade watch working; plus the daily "watch alive" email.
+# Every 5 minutes: the read-only contract watch (chain-watch.mjs; worker.mjs CHAIN_CRON must be this same text)
 [triggers]
-crons = ["*/30 * * * *"]
+crons = ["*/30 * * * *", "*/5 * * * *"]
 
 [[send_email]]
 name = "EMAIL"
