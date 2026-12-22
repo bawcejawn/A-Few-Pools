@@ -75,9 +75,10 @@ message listings {
   repeated listing listings = 1;
   uint64 total = 2 [jstype = JS_STRING];
 }
-// closed listing ids to take out of the open lists (at most 50)
+// closed listing ids to take out of the open lists (at most 50). Each id is wrapped in a message: wallets (koilib) send
+// a plain repeated uint64 packed, which this compiler's decoder can't read.
 message prune_arguments {
-  repeated uint64 ids = 1 [jstype = JS_STRING];
+  repeated id_arguments ids = 1;
 }
 
 // a lister's open listing ids (at most 10)

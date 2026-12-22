@@ -365,10 +365,8 @@ describe("offer board", () => {
     const left = B!.get_listings(new offers.list_arguments(0, 20));
     expect(left.total < 9).toBe(true, "the sweep took expired ones out");
     // anyone prunes the rest; open ones are left alone
-    const ids: u64[] = [];
-    for (let i = 0; i < left.listings.length; i++) ids.push(left.listings[i].id);
     const p = new offers.prune_arguments();
-    p.ids = ids;
+    for (let i = 0; i < left.listings.length; i++) p.ids.push(new offers.id_arguments(left.listings[i].id));
     auth(CAT);
     B!.prune(p);
     MockVM.commitTransaction();
@@ -376,8 +374,22 @@ describe("offer board", () => {
     expect(after.total).toBe(2, "only the two open listings are left");
     expect(after.listings[0].id == 1 || after.listings[1].id == 1).toBe(true, "the real offer is still there");
     PRUNE = new offers.prune_arguments();
-    for (let i: u64 = 0; i < 51; i++) PRUNE!.ids.push(i);
+    for (let i: u64 = 0; i < 51; i++) PRUNE!.ids.push(new offers.id_arguments(i));
     expect(() => { B!.prune(PRUNE!); }).toThrow("51 ids");
+  });
+
+  it("prune reads the ids exactly as a wallet sends them", () => {
+    // koilib's bytes for ids 1 and 300 (tests/site/rt-contract-number-lists.test.js makes the same ones)
+    const sent = Protobuf.decode<offers.prune_arguments>(bytes([0x0a, 0x02, 0x08, 0x01, 0x0a, 0x03, 0x08, 0xac, 0x02]), offers.prune_arguments.decode);
+    expect(sent.ids.length).toBe(2);
+    expect(sent.ids[0].id).toBe(1);
+    expect(sent.ids[1].id).toBe(300);
+    B = fresh();
+    post(B!, xchain(ANN, "short", 1));
+    at(T0 + 2 * DAY);
+    B!.prune(sent);
+    MockVM.commitTransaction();
+    expect(B!.get_listings(new offers.list_arguments(0, 20)).total).toBe(0, "the expired listing left the list");
   });
 
   it("expired messages leave their listing's list as new messages come; the only entry of a list can leave and come back", () => {
