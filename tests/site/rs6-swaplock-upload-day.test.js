@@ -99,6 +99,10 @@ test('upload day, all correct: the published settings go in, are sent once and c
     assert.match(w.out.join('\n'), /Network\s+Koinos MAINNET/);
     assert.match(w.out.join('\n'), /Most per claim[^\n]*\(1000 KOIN\)/);
     await w.sign();
+    // a wallet may write the network id its own way
+    const f = JSON.parse(fs.readFileSync(w.file, 'utf8'));
+    f.transaction.header.chain_id = chainId;
+    fs.writeFileSync(w.file, JSON.stringify(f));
     await w.send();
     assert.strictEqual(w.chain.sent.length, 1, chainId);
     assert.strictEqual(w.chain.sent[0].signatures.length, 2);
