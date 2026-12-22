@@ -18,7 +18,14 @@
   // Pools the A Few Pools owner opened without the launch lock (Carl, 2026-12-21: "the owner should still be able to create
   // pools without the lock"). Each entry: { a: '<token address>', b: '<token address>', opened: 'YYYY-MM-DD' }, either
   // order; one token must be a site token. Add a pool only after the first deposit, by the owner or one of OWN_WALLETS, is on the chain. Added in a pull request Carl merges: the chain can't show who opened a pool (anyone can send the owner shares).
-  const OWNER_OPENED = Object.freeze([]);
+  // The first four: created, and first funded, by the owner wallet on 2026-12-22 (read on chain). KOIN 19GYj, UP 17t97; DRUGS
+  // 1A7ix and MK 1HMmp run UP's token code (minted once, and that code never authorizes an upload).
+  const OWNER_OPENED = Object.freeze([
+    { a: '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', b: '1A7ix1dr77wUVD3XtCwbthbysT5LeB1CeG', opened: '2026-12-22' }, // KOIN/DRUGS
+    { a: '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', b: '1HMmpaijocfMvTXDZ6hchQdqDfg2YoFdca', opened: '2026-12-22' }, // KOIN/MK
+    { a: '17t977jJZ7DYKPQsjqtStbpvmde1DditXW', b: '1A7ix1dr77wUVD3XtCwbthbysT5LeB1CeG', opened: '2026-12-22' }, // UP/DRUGS
+    { a: '17t977jJZ7DYKPQsjqtStbpvmde1DditXW', b: '1HMmpaijocfMvTXDZ6hchQdqDfg2YoFdca', opened: '2026-12-22' }, // UP/MK
+  ].map(Object.freeze));
   const openedByOwner = (a, b, list = OWNER_OPENED) => !!a && !!b && list.some(p => p && ((p.a === a && p.b === b) || (p.a === b && p.b === a)));
   // A Few Pools' own wallets besides the owner (Carl, 2026-12-22): on the Pools page they may fund a launch pool like the
   // owner, with no minimum and no lock. That only lets the wallet add: on this site the pool stays closed to everyone else's deposits
