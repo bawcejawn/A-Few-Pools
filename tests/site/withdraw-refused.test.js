@@ -1,0 +1,72 @@
+// A withdrawal the chain refuses opens the emergency exit with plain words (js/pools.js). The real functions run here
+// with a stand-in page; the pool contract's own refusal texts are read from its source.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const path = require('path');
+const read = f => fs.readFileSync(path.join(__dirname, '..', '..', f), 'utf8');
+const js = read('js/pools.js'), html = read('index.html'), contract = read('contracts/pool/assembly/Pool.ts');
+
+function page({ remove, exit } = {}) {
+  const els = {}, $ = id => (els[id] = els[id] || { hidden: true, open: false, textContent: '', seen: 0, scrollIntoView() { this.seen++; } });
+  const code = js.slice(js.indexOf('  const HELP = {'), js.indexOf('  async function doZapOut() {'));
+  const run = f => async () => { if (f) throw f instanceof Error ? f : new Error(f); };
+  const api = new Function('$', 'console', 'doRemove', 'doExit', code + '\nreturn { HELP, refusedKind, removeOrShowExit, exitOrExplain };')($, { error() {} }, run(remove), run(exit));
+  return { $, ...api };
+}
+const failed = async f => { try { await f(); } catch (e) { return e.message; } return null; };
+
+test('a token that can not be paid out: the exit opens, in view, with plain words', async () => {
+  const words = ['this token did not move exactly the amount to pay, so the pool can not send it', 'token transfer failed: ', 'could not read the token balance'];
+  for (const w of words) {
+    assert.ok(contract.includes(`fail("${w}"`), 'the contract still says: ' + w);
+    const p = page({ remove: JSON.stringify({ error: 'transaction reverted: ' + w, logs: [w] }) });
+    assert.strictEqual(await failed(p.removeOrShowExit), p.HELP.token);
+    assert.deepStrictEqual([p.$('rExitBox').open, p.$('rExitBox').seen, p.$('rExitWhy').hidden, p.$('rExitWhy').textContent], [true, 1, false, p.HELP.token]);
+  }
+});
+
+test('a refusal without a reason opens the exit too, and does not blame the price for sure', async () => {
+  const p = page({ remove: 'The transaction reverted (the price moved past your minimum). Nothing was traded.' });
+  assert.strictEqual(await failed(p.removeOrShowExit), p.HELP.unknown);
+  assert.strictEqual(p.$('rExitBox').open, true);
+});
+
+test('a withdrawal that failed inside its block counts as refused, unless the mana ran out', async () => {
+  const inBlock = why => Object.assign(new Error('The transaction failed on chain, so nothing changed. Only some mana was used, and it recharges.' + (why ? ' Reason: ' + why : '')), { revertedInBlock: true });
+  for (const [why, kind] of [['', 'unknown'], ['this token did not move exactly the amount to pay', 'token'], ['below minimum amounts', 'price']]) {
+    const p = page({ remove: inBlock(why) });
+    assert.strictEqual(await failed(p.removeOrShowExit), p.HELP[kind]);
+  }
+  const p = page({ remove: inBlock('insufficient rc') });
+  assert.match(await failed(p.removeOrShowExit), /Reason: insufficient rc/); assert.strictEqual(p.$('rExitBox').open, false);
+});
+
+test('a price move says so and leaves the exit closed', async () => {
+  assert.ok(contract.includes('fail("below minimum amounts")'));
+  const p = page({ remove: '{"error":"transaction reverted: below minimum amounts"}' });
+  assert.strictEqual(await failed(p.removeOrShowExit), p.HELP.price);
+  assert.deepStrictEqual([p.$('rExitBox').open, p.$('rExitWhy').hidden], [false, true]);
+});
+
+test('errors that are not a refusal are passed on unchanged; a good withdrawal clears an old note', async () => {
+  for (const m of ['You rejected the transaction in your wallet. Nothing was sent.', 'Not enough mana to send this. Nothing was traded.', 'Another transaction is still in progress.']) {
+    const p = page({ remove: m, exit: m });
+    assert.strictEqual(await failed(p.removeOrShowExit), m); assert.strictEqual(p.$('rExitBox').open, false);
+    assert.strictEqual(await failed(p.exitOrExplain), m);
+  }
+  const ok = page(); ok.$('rExitWhy').hidden = false;
+  assert.strictEqual(await failed(ok.removeOrShowExit), null); assert.strictEqual(ok.$('rExitWhy').hidden, true);
+});
+
+test('a refused exit tells the user to choose the other token', async () => {
+  const p = page({ exit: 'transaction reverted: token transfer failed: no' });
+  assert.strictEqual(await failed(p.exitOrExplain), p.HELP.exit);
+});
+
+test('the buttons use these, and the note sits in the exit box', () => {
+  assert.match(js, /\$\('rGo'\)\.onclick = guarded\(removeOrShowExit\);/);
+  assert.match(js, /\$\('rExit'\)\.onclick = guarded\(exitOrExplain\);/);
+  const box = html.slice(html.indexOf('id="rExitBox"'), html.indexOf('</details>', html.indexOf('id="rExitBox"')));
+  assert.match(box, /id="rExitWhy" role="alert" hidden/); assert.match(box, /id="rExit"/);
+});

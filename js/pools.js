@@ -1436,6 +1436,42 @@
     await send([await op(pool, 'remove_liquidity', { from: W.address, token_a: T[s.p.A].id, token_b: T[s.p.B].id, shares: s.shares.toString(), min_a: s.minA.toString(), min_b: s.minB.toString() })], `Remove liquidity ${s.p.A}/${s.p.B}`);
   }
 
+  // A refused withdrawal in plain words. kind: 'token' = a token of the pool can't be paid out, 'price' = moved past the
+  // slippage limit, 'unknown' = the chain refused it without saying why, null = any other error (shown as it is: a wallet
+  // "no", missing mana, a failed check before sending).
+  const HELP = {
+    token: 'One of this pool\'s tokens can\'t be paid out right now, so the withdrawal was refused. Nothing left the pool and you still have your shares. The emergency exit is open below: it pays you the other token now and keeps the blocked one recorded as yours. Not sure which one is blocked? Try one: if it is refused, nothing changes, and you can choose the other.',
+    price: 'The pool\'s price moved past your slippage limit, so the withdrawal was refused. Nothing left the pool and you still have your shares. Try again.',
+    unknown: 'The withdrawal was refused. Nothing left the pool and you still have your shares. If the price just moved, try again. If it is refused again, one of the pool\'s tokens may not be payable: use the emergency exit, open below.',
+    exit: 'The emergency exit was refused too, so nothing changed. The token you tried to take out may be the blocked one: choose the other token in the list, then try again.',
+  };
+  function refusedKind(e) {
+    const m = String((e && e.message) || e || '');
+    if (/below minimum amounts/i.test(m)) return 'price';
+    // failed inside its block because the mana ran out: that error already says so
+    if (e && e.revertedInBlock && /\b(mana|rc|resource)/i.test(m.split('Reason:')[1] || '')) return null;
+    if (/did not move exactly|token transfer failed|could not read the token balance/i.test(m)) return 'token';
+    return (e && e.revertedInBlock) || /\breverted\b/i.test(m) ? 'unknown' : null;
+  }
+  // a withdrawal that the chain refuses must never leave someone stuck: the emergency exit is opened right there
+  async function removeOrShowExit() {
+    $('rExitWhy').hidden = true;
+    try { await doRemove(); } catch (e) {
+      const kind = refusedKind(e); if (!kind) throw e;
+      if (kind !== 'price') {
+        $('rExitWhy').textContent = HELP[kind]; $('rExitWhy').hidden = false;
+        $('rExitBox').open = true; $('rExitBox').scrollIntoView({ block: 'center' });
+      }
+      console.error(e); throw new Error(HELP[kind]);
+    }
+  }
+  async function exitOrExplain() {
+    try { await doExit(); $('rExitWhy').hidden = true; } catch (e) {
+      const kind = refusedKind(e); if (!kind) throw e;
+      console.error(e); throw new Error(kind === 'price' ? HELP.price : HELP.exit);
+    }
+  }
+
   async function doZapOut() {
     await loadPools(); // price the swap on fresh reserves, like the one-token deposit
     const s = remState();
@@ -1977,7 +2013,7 @@
     if ($('pSort')) $('pSort').onchange = () => { SORT = { key: $('pSort').value, dir: -1 }; renderPools(); };
     if ($('pFind')) $('pFind').addEventListener('input', renderPools);
     if ($('pListNote')) $('pListNote').onclick = e => { const b = e.target.closest('[data-list]'); if (!b) return; const k = b.dataset.list; if (k === 'top') { LIST.all = false; LIST.small = false; } else LIST[k] = true; renderPools(); };
-    $('lPool').onchange = () => { LEDIT = 'a'; $('lA').value = ''; $('lB').value = ''; renderAdd(); renderRem(); };
+    $('lPool').onchange = () => { $('rExitWhy').hidden = true; LEDIT = 'a'; $('lA').value = ''; $('lB').value = ''; renderAdd(); renderRem(); };
     $('lA').oninput = () => { LEDIT = 'a'; renderAdd(); }; $('lB').oninput = () => { LEDIT = 'b'; renderAdd(); };
     $('lAMax').onclick = () => { const p = selPool(); if (p) { const sym = zapOn() ? ($('lZTok').value || p.A) : p.A; let x = W.bal[sym] || 0n; if (sym === 'KOIN') { const m = toRaw(String(Math.max(0, (Number(W.mana) || 0) - MANA_KEEP).toFixed(8))); if (m < x) x = m; } $('lA').value = rawStr(x, T[sym].dec); renderAdd(); } };
     const setZap = on => { $('lZap').checked = on; $('lOne').classList.toggle('on', on); $('lTwo').classList.toggle('on', !on); LEDIT = 'a'; $('lA').value = ''; $('lB').value = ''; renderAdd(); };
@@ -1985,8 +2021,8 @@
     $('lTwo').onclick = () => setZap(false);
     $('lZTok').onchange = () => { $('lA').value = ''; renderAdd(); };
     $('lGo').onclick = guarded(doAdd);
-    $('rPct').oninput = renderRem; $('rTo').onchange = renderRem; $('rGo').onclick = guarded(doRemove);
-    $('rExit').onclick = guarded(doExit); $('rMove').onclick = guarded(doMoveShares); $('rMoveTo').oninput = renderRem; $('rHold').onchange = renderRem;
+    $('rPct').oninput = renderRem; $('rTo').onchange = renderRem; $('rGo').onclick = guarded(removeOrShowExit);
+    $('rExit').onclick = guarded(exitOrExplain); $('rMove').onclick = guarded(doMoveShares); $('rMoveTo').oninput = renderRem; $('rHold').onchange = renderRem;
     $('rClaimBody').onclick = e => { const b = e.target.closest('[data-claimbal]'); if (b) guarded(doClaimBalance)(b.dataset.claimbal); };
     $('cGo').onclick = guarded(doCreate);
     // create form: show the market price and fill the second amount at it (the owner can still change it)
