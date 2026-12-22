@@ -35,7 +35,8 @@ Exact commands with the right folder come from Claude on the day. Claude never s
 6. **Confirm:** `node deploy.js confirm upgrade-tx.json https://api.koinos.io` must say `CONFIRMED`: this build, all three
    flags on, same owner. If step 5 used the signed file, confirm **that** file instead (its transaction id is different,
    so confirming `upgrade-tx.json` would say it was not found). This only reads. **Send nothing else to the pool before
-   step 7**: the upload closes its own announcement, so there is nothing to cancel.
+   step 7**: the upload closes its own announcement, so there is nothing to cancel. (`confirm` ends with 'Now press "Cancel
+   upgrade"', and the page says so too when you announce: skip that this time.)
 7. **Name the Share lock: the very next pool action.** Reload the Owner page, Share lock card, "Name the Share lock".
    Compare the address with the one `deploy.js confirm` showed for the Share lock, approve in Kondor. The delay is still off,
    so it works at once. *Check:* `node deploy.js status <pool> https://api.koinos.io` no longer says `Share lock contract: none`
