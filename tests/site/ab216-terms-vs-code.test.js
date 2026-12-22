@@ -53,11 +53,12 @@ test('AB-220: the Terms state the launch lock rule (80% of the first deposit, 12
   assert.match(lock, /80% of the pool shares from that first deposit must be locked for at least 12 months/);
   assert.match(lock, /everything the launcher or anyone else adds later, is not locked and can be withdrawn at any time/);
   assert.match(lock, /a pool can look large while only a small part of it is locked/);
-  assert.match(lock, /A pool where the operator makes the first deposit may have no lock at all/);
+  assert.match(lock, /A pool the operator opened for itself, and names as its own in the Site.s public code, may have no lock at all/);
   assert.match(lock, /launchers cannot make a first deposit on the Site/);
   assert.match(lock, /neither the pool contract nor the lock contract enforces it/);
   assert.match(lock, /if you choose a lifetime lock, you can never withdraw that liquidity/);
   assert.match(min, /The operator can change that minimum/);
+  assert.match(lock, /falls below half the minimum; that does not stop anyone from withdrawing/);
   assert.match(terms, /must lock 80% of the pool shares from it for at least 12 months in a separate lock contract/);
   assert.doesNotMatch(terms, /no-lock amount/);
 });
