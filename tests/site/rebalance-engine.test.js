@@ -635,6 +635,11 @@ test('AltKoins: UP 50, RLE 30, KOINDX 20 (all official, named by symbol); hidden
 
 // ---------- Baskets from the Baskets contract (js/baskets.js) and browsing them ----------
 const OFF2 = [{ sym: 'KOIN', id: 'KOIN' }, { sym: 'vUSDT', id: 'VUSDT' }];
+// the Baskets contract answers with what the test set
+function answers(B) {
+  const has = (list, key) => async () => ({ result: { [key]: B.get()[list], total: B.get()[list].length } });
+  B.setC({ id: 'BASKETS', functions: { get_settings: async () => ({ result: B.get().settings }), get_sponsored: has('sponsored', 'requests'), get_waiting: has('waiting', 'requests'), get_baskets: has('wallet', 'baskets') } });
+}
 function loadBaskets(over = {}) {
   const F = loadFlow({ official: OFF2 });
   const { ctx, el } = F;
@@ -643,6 +648,7 @@ function loadBaskets(over = {}) {
   vm.runInContext(src('js/baskets.js'), ctx);
   const B = ctx.AFPBasketsTest;
   B.set({ settings: { owner: 'OWNER', pay_token: 'VUSDT', price_per_week: '1000000000', request_fee: '100000000', max_active: 50 }, sponsored: [], waiting: [], wallet: [], who: 'ME', ...over });
+  answers(B);
   return { ...F, B };
 }
 const spon = (id, name, entries, days = 3) => ({ id: String(id), start: Date.now() - 86400000, end: Date.now() + days * 86400000, basket: { name, entries } });
@@ -810,6 +816,7 @@ function withBaskets(F) {
   vm.runInContext(src('js/baskets.js'), ctx);
   const B = ctx.AFPBasketsTest;
   B.set({ settings: { owner: 'OWNER', pay_token: 'VUSDT', price_per_week: '1000000000', request_fee: '100000000', max_active: 50 }, sponsored: [], waiting: [], wallet: [], who: 'ME' });
+  answers(B);
   return B;
 }
 
