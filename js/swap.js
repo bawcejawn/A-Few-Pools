@@ -54,7 +54,7 @@
     return nameWhy(t, id, !!t.listed);
   }
   // the same check for a token looked up by address that is not in the list yet (a paste)
-  const blockFor = t => { const S = window.AFPSafety, id = normId(t.id); if (TOK.has(id)) return blockedWhy(id); if (!S || !S.blockReason) return isOff(id) ? null : 'Blocked: the token safety check did not load. Reload the page.'; return nameWhy(t, id, false); };
+  const blockFor = t => { const S = window.AFPSafety, id = normId(t.id); if (TOK.has(id)) { if (t.raw) TOK.get(id).raw = t.raw; return blockedWhy(id); } if (!S || !S.blockReason) return isOff(id) ? null : 'Blocked: the token safety check did not load. Reload the page.'; return nameWhy(t, id, false); };
   // KoinDX's token list is requested as soon as this script loads, alongside KoinDX's pool list (not after it)
   const TOKLIST = (async () => (await (await fetch('https://tokens.koindx.com/mainnet.json')).json()).tokens || [])();
   TOKLIST.catch(() => {});
@@ -67,7 +67,7 @@
     // the site's own tokens count as listed; a launched token found in one of our pools does NOT (AB-075): it gets the
     // "not on KoinDX's list" label and the look-alike check unless KoinDX's list itself names it below
     const site = A().siteIds ? A().siteIds() : null; // (a page without the Pools engine: every token it knows is its own)
-    for (const t of Object.values(A().T)) { const mine = !site || site.has(t.id); addTok({ id: t.id, sym: t.sym, name: t.name || t.sym, dec: t.dec, listed: mine, decOk: true }); if (mine) own.add(normId(t.id)); }
+    for (const t of Object.values(A().T)) { const mine = !site || site.has(t.id); addTok({ id: t.id, sym: t.sym, name: t.name || t.sym, dec: t.dec, listed: mine, decOk: true }); if (t.raw) TOK.get(normId(t.id)).raw = t.raw; if (mine) own.add(normId(t.id)); }
     const official = new Map(((globalThis.OFFICIAL_TOKENS || {}).koinos || []).map(t => [normId(t.id), t]));
     try {
       for (const t of await TOKLIST) {
@@ -636,7 +636,11 @@
     addCustom: async id => {
       id = String(id || '').trim();
       if (!/^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(id)) throw new Error('That is not a Koinos token address.');
-      if (TOK.has(id)) return tok(id);
+      if (TOK.has(id)) { // already known: a remembered paste is read again, and a copycat is refused here too
+        if (TOK.get(id).unread) await sureDec(id);
+        const why = blockedWhy(id); if (why) throw new Error(`${tok(id).sym} was not added. ${why}`);
+        return tok(id);
+      }
       const t = await A().lookupToken(id);
       if (!Number.isInteger(+t.dec) || +t.dec < 0 || +t.dec > 18) throw new Error(`${t.sym} reports ${t.dec} decimals, which no real token uses. It was not added.`);
       { const why = blockFor(t); if (why) throw new Error(`${t.sym} was not added. ${why}`); }

@@ -53,12 +53,13 @@
   const SMALL = { 'г': 'r', 'п': 'n' };
   const fold = s => String(s || '').replace(/[\u0363-\u036F]/g, c => COMB[c.charCodeAt(0) - 0x363]).normalize('NFKD').replace(/\p{M}/gu, '').replace(/./gu, c => CONF[c] || SMALL[c] || c).toLowerCase().replace(/./gu, c => CONF[c] || c);
   // digits people read as a letter: 0/O and 1/l/I, and (red team 12-22) 5/S and 3/E as Koinos Tools' token list does,
-  // plus 8/B, 7/T and 4/A. Both sides of a comparison are read this way, so a real token's own digits still match.
-  const DIGIT = { 0: 'o', 1: 'i', l: 'i', 5: 's', 3: 'e', 8: 'b', 7: 't', 4: 'a' };
-  const digits = s => s.replace(/[01l53874]/g, c => DIGIT[c]);
-  // characters nobody can see (Hangul fillers, blank Braille, zero-width and direction marks, tags, ...). An emoji's
-  // variation selector and joiner are left out: they are part of an honest emoji.
-  const UNSEEN = /(?![\u200D\uFE00-\uFE0F])[\p{Default_Ignorable_Code_Point}\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u2800]/u;
+  // plus 8/B, 7/T, 4/A and 6/G. Both sides of a comparison are read this way, so a real token's own digits still match.
+  const DIGIT = { 0: 'o', 1: 'i', l: 'i', 5: 's', 3: 'e', 8: 'b', 7: 't', 4: 'a', 6: 'g' };
+  const digits = s => s.replace(/[01l538746]/g, c => DIGIT[c]);
+  // characters nobody can see (Hangul fillers, blank Braille, zero-width and direction marks, ...). An emoji's variation
+  // selector, joiner and flag tags, and the non-joiner that Persian words need, are left out: honest names use them.
+  // A copy using one of those is still caught, because look() drops them before comparing.
+  const UNSEEN = /(?![\u200C\u200D\uFE00-\uFE0F\u{E0020}-\u{E007F}])[\p{Default_Ignorable_Code_Point}\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u2800]/u;
   const look = s => digits(fold(s).replace(/[^a-z0-9]/g, ''));
   // AB-086: look() drops what the table does not know, so "K?IN" with a look-alike missing from the table (another
   // alphabet, a circle "○", a bar "|") read "kin" and passed. lookQ keeps every visible character the table does not

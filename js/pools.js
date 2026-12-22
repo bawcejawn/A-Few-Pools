@@ -175,8 +175,8 @@
     saveCache();
   }
   // Show the last pools seen on this browser straight away, then update them from the chain.
-  // (v2, AB-075: older caches could hold a copy's token under the plain symbol)
-  const CACHE_KEY = 'kc-pools-cache2:' + CONTRACT;
+  // (v2, AB-075: older caches could hold a copy's token under the plain symbol; v3: older ones lack the raw symbol)
+  const CACHE_KEY = 'kc-pools-cache3:' + CONTRACT;
   function saveCache() {
     try {
       const extra = CFG.tokens.filter(t => !window.POOLS_CONFIG.tokens.some(k => k.id === t.id));
@@ -202,10 +202,10 @@
   const own = (o, k) => (o && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined);
   // a token from the cache: kept only when shaped like one lookupToken would have made (addToken may add ·abcd)
   function cacheToken(t) {
-    const id = own(t, 'id'), sym = own(t, 'sym'), dec = own(t, 'dec'), name = own(t, 'name');
+    const id = own(t, 'id'), sym = own(t, 'sym'), dec = own(t, 'dec'), name = own(t, 'name'), raw = own(t, 'raw');
     if (typeof id !== 'string' || !B58.test(id) || typeof sym !== 'string' || !/^[\w.-]{1,12}(·[1-9A-HJ-NP-Za-km-z]{4})?$/.test(sym)) return null;
     if (!Number.isInteger(dec) || dec < 0 || dec > 30) return null;
-    return { id, sym, dec, name: String(typeof name === 'string' ? name : sym).replace(/[<>&"'`]/g, '').slice(0, 64) };
+    return { id, sym, dec, name: String(typeof name === 'string' ? name : sym).replace(/[<>&"'`]/g, '').slice(0, 64), ...(typeof raw === 'string' && raw ? { raw } : {}) };
   }
   // a pool from the cache: rebuilt field by field (nothing else carried over), amounts must be whole numbers
   function cachePool(p) {
@@ -482,8 +482,9 @@
   const blocked = t => /^KOINDX$/i.test(t.sym) || (/^VHP$/i.test(t.sym) && t.id !== VHP_ID);
   const isAddr = a => /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(a || '');
   function addToken(t) {
-    const have = byId(t.id); if (have) return have;
+    const have = byId(t.id); if (have) { if (t.raw && !have.raw) have.raw = t.raw; return have; }
     const tk = { id: t.id, sym: T[t.sym] ? `${t.sym}·${t.id.slice(-4)}` : t.sym, dec: t.dec, name: t.name };
+    if (t.raw) tk.raw = t.raw; // the chain's own symbol, for the swap box's copycat check only
     CFG.tokens.push(tk); T[tk.sym] = tk; plainAbis[tk.id] = JSON.parse(JSON.stringify(TOKEN_ABI));
     return tk;
   }
@@ -496,8 +497,9 @@
     const [sym, dec, name] = await Promise.all([get('symbol'), get('decimals'), get('name')]);
     if (!sym || dec === undefined || dec === null) throw new Error(`${short(id)} doesn't answer like a token (no symbol or decimals). Check the address.`);
     // raw: the symbol exactly as the chain gives it, only for the copycat check (sym drops every character outside plain
-    // letters, so a look-alike would be gone from it). Never put raw on a page.
-    return (TOKEN_CACHE[id] = { id, raw: String(sym).slice(0, 64), sym: String(sym).replace(/[^\w.-]/g, '').slice(0, 12) || 'TOKEN', dec: Number(dec), name: String(name || sym) });
+    // letters, so a look-alike would be gone from it). Kept whole: cut short, padding could push the copied name out of it.
+    // Never put raw on a page.
+    return (TOKEN_CACHE[id] = { id, raw: String(sym), sym: String(sym).replace(/[^\w.-]/g, '').slice(0, 12) || 'TOKEN', dec: Number(dec), name: String(name || sym) });
   }
   // pools the owner created (js/pool-discovery.js: newest history first, then forward from where the last visit
   // got to; that position is a per-browser convenience in localStorage and the page works the same without it)

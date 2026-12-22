@@ -21,17 +21,23 @@ test('a digit that reads as a letter does not hide a copy', () => {
   }
 });
 
+test('6 reads as G', () => {
+  assert.match(String(S.blockReason({ sym: 'E66S', id: FAKE }, [{ sym: 'EGGS', id: '1RealEggs' }])), /not the real EGGS/);
+});
+
 test('a character nobody can see never hides a copy, and is refused in any unlisted symbol', () => {
-  for (const c of ['\u3164', '\u2800', '\uFFA0', '\u115F', '\u1160', '\u200B', '\u2060', '\u00AD', '\u202E', '\u{E0041}']) {
+  for (const c of ['\u3164', '\u2800', '\uFFA0', '\u115F', '\u1160', '\u200B', '\u2060', '\u00AD', '\u202E']) {
     for (const sym of ['K' + c + 'OIN', c + 'KOIN', 'KOIN' + c]) assert.match(String(why(sym)), /not the real KOIN/, JSON.stringify(sym));
     assert.match(String(why('MO' + c + 'ON')), /nobody can see/, c.codePointAt(0).toString(16));
   }
+  // these three also occur in honest names (Persian words, emoji, flags): only a copy is refused
+  for (const c of ['\u200C', '\u200D', '\u{E0041}']) assert.match(String(why('K' + c + 'OIN')), /not the real KOIN/, c.codePointAt(0).toString(16));
   assert.strictEqual(S.lookQ('K\u3164OIN'), 'koin');
   assert.strictEqual(why('MO\u3164ON', { listed: true }), null, 'a listed token is not judged by its name');
 });
 
 test('honest names stay usable', () => {
-  for (const sym of ['MOON', 'KOINX', 'USDT', 'v2.TOKEN', 'X-1', 'UP5', 'MK2', 'ROCK9', 'CAT\u2764\uFE0F', '\u{1F468}\u200D\u{1F33E}FARM', 'ДОГ', '代币', '']) assert.strictEqual(why(sym), null, sym);
+  for (const sym of ['MOON', 'KOINX', 'USDT', 'v2.TOKEN', 'X-1', 'UP5', 'MK2', 'ROCK9', 'CAT\u2764\uFE0F', '\u{1F468}\u200D\u{1F33E}FARM', 'ДОГ', '\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645', '\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}', '代币', '']) assert.strictEqual(why(sym), null, sym);
   for (const t of T) assert.strictEqual(S.blockReason({ sym: t.sym, id: t.id }, T), null, t.sym);
 });
 
@@ -52,7 +58,7 @@ function engine(symbol, stored = '[]') {
   ctx.OFFICIAL_TOKENS = { koinos: T, isOfficial: (net, id) => T.some(t => t.id === id) };
   ctx.AFP = { T: {}, pools: [], KDX_RAW: [], KDX_DONE: true, provider: {}, lookupToken: lookup(symbol) };
   vm.runInContext(src('js/swap.js'), ctx);
-  return { E: ctx.AFPSwapEngine, S: ctx.AFPSwapTest, saved };
+  return { E: ctx.AFPSwapEngine, S: ctx.AFPSwapTest, saved, ctx };
 }
 // what the page used to see: KON, KIN, KOIN, TOKEN
 const HIDDEN = { 'KO\u23D0N': 'KOIN', 'K\u26AAIN': 'KOIN', 'K\u041EIN': 'KOIN', '\u0474\u0415\u0422\u04BB': 'vETH' };
@@ -83,4 +89,53 @@ test('a look-alike remembered from an earlier visit is caught before anything is
   const c = engine('KON', stored); await c.S.loadTokens();
   await c.E.sureDec(FAKE);
   assert.strictEqual(c.E.isCustom ? !!c.E.isCustom(FAKE) : true, true, 'an honest one still works');
+});
+
+test('padding does not push the copied name out of the check', async () => {
+  await assert.rejects(engine(' '.repeat(200) + 'KO\u23D0N').E.addCustom(FAKE), /not the real KOIN/);
+});
+
+test('a token the page already knows is read again when it is pasted', async () => {
+  const stored = JSON.stringify([{ id: FAKE, sym: 'KON', name: 'n', dec: 8 }]);
+  const a = engine('KO\u23D0N', stored); await a.S.loadTokens();
+  await assert.rejects(a.E.addCustom(FAKE), /not the real KOIN/);
+  const b = engine('MOON', stored.replace('KON', 'MOON')); await b.S.loadTokens();
+  assert.strictEqual((await b.E.addCustom(FAKE)).sym, 'MOON');
+});
+
+test('a token found in a pool keeps its raw symbol for the check, also from the cache', async () => {
+  const s = src('js/pools.js');
+  const cut = (a, b) => s.slice(s.indexOf(a), s.indexOf(b, s.indexOf(a)) + b.length);
+  const ctx = vm.createContext({});
+  const P = vm.runInContext(`(() => { const T = {}, CFG = { tokens: [] }, plainAbis = {}, TOKEN_ABI = {}, byId = id => CFG.tokens.find(t => t.id === id);
+    ${cut('  const B58 = ', ';\n')} ${cut('  const own = (o, k)', ';\n')}
+    ${cut('  function cacheToken(t) {', '\n  }\n')} ${cut('  function addToken(t) {', '\n  }\n')}
+    return { T, addToken, cacheToken }; })()`, ctx);
+  const raw = 'KO\u23D0N', found = { id: FAKE, sym: 'KON', dec: 8, name: 'n', raw };
+  assert.strictEqual(P.addToken(found).raw, raw);
+  assert.strictEqual(P.cacheToken(found).raw, raw);
+  assert.ok(!('raw' in P.cacheToken({ ...found, raw: { a: 1 } })), 'only text is taken from the cache');
+  // and the swap box judges it by that symbol
+  const { E, S: Sw, ctx: page } = engine(raw);
+  page.AFP.T = { KOIN: { id: T[0].id, sym: 'KOIN', dec: 8 }, KON: P.T.KON }; page.AFP.siteIds = () => new Set([T[0].id]);
+  await Sw.loadTokens();
+  assert.strictEqual(E.allowListed(FAKE), false);
+  await assert.rejects(E.addCustom(FAKE), /not the real KOIN/);
+});
+
+// Rebalance sends several transactions: every target must be read before the first one is planned or signed
+test('Rebalance reads the start token and every target before it plans anything', async () => {
+  const s = src('js/rebalance.js'), go = s.slice(s.indexOf('  async function go() {'), s.indexOf('// fresh prices right before the review'));
+  const run = async bad => {
+    const read = [], planned = [];
+    const E = () => ({ sureDec: async id => { read.push(id); if (id === bad) throw new Error('not the real KOIN'); }, balance: async () => null });
+    const A = () => ({ ensureConnected: async () => true, toRaw: () => { planned.push(1); return 1n; } });
+    const f = vm.runInNewContext(`(() => { const FROM = 'S', ROWS = [{ to: 'A' }, { to: 'S' }, { to: 'B' }], problems = () => '', $ = () => ({ value: '1' }), dec = () => 8, tok = () => ({}), fmtAmt = String; ${go} } return go; })()`, { A, E });
+    let err = null; try { await f(); } catch (e) { err = e; }
+    return { read, planned, err };
+  };
+  const ok = await run(null);
+  assert.ifError(ok.err); assert.deepStrictEqual(ok.read, ['S', 'A', 'B']);
+  const bad = await run('B');
+  assert.match(String(bad.err), /not the real KOIN/); assert.strictEqual(bad.planned.length, 0, 'nothing planned');
 });
