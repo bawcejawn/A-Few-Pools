@@ -80,7 +80,13 @@ can get in between. Its settings are fixed in the file and reviewed: 0.15% a sid
 7. Move the key to the USB stick. A later upgrade needs it, together with the owner's 24-hour announcement.
 
 The pages use only the reviewed build: its fingerprint is in `js/code-pin.js`, `js/escrow-page.js`, `js/pools.js` and Koinos
-Tools (AB-262). After an upgrade they refuse the escrow until a pull request adds the new fingerprint. **So merge that
-pull request (both fingerprints) before uploading new code**, or makers can't cancel from the page in between.
+Tools (AB-262). After an upgrade they refuse the escrow until a pull request
+adds the new fingerprint. So for every upgrade, in this order:
+
+1. Merge the new fingerprint next to the old one here **and in Koinos Tools** before the upload. Otherwise a maker, also of
+   a parked deal, can't cancel from the pages in between.
+2. Announce. After 24 hours park what is stuck **early**: the last moment to park is 7 days after the announcement, and it
+   leaves only one moment to upload.
+3. Upload 24 hours after the last park, before the 8 days are over. A later pull request drops the old fingerprint.
 
 Tests: `npm ci --ignore-scripts && node scripts/fix-stdin.cjs && npm test` (as-pect).

@@ -7,13 +7,13 @@
 //  - the fee wallet has received exactly the fees the model computed (0.15% per side, 30 cap on the stablecoins,
 //    nothing for the fee wallet itself, the old fee until a change is 24 hours old);
 //  - the maker of every taken deal received exactly the price.
-import { MockVM } from "@koinos/sdk-as";
+import { MockVM, authority } from "@koinos/sdk-as";
 import { Escrow } from "../Escrow";
 import { escrow } from "../proto/escrow";
 import {
   CONTRACT_ID, OWNER, GUARD, MAKER, TAKER, OTHER, FEE_TO, KOIN, VUSDT, VUSDC, VETH, E8, DAY, HOUR, T0,
   at, signer, nobody, fresh, settings, queueCreate, queueTake, queueCancel, takeArgs, flush, bal, setBal, b58,
-  because, answers, upgradeArgs, OWNER2,
+  because, answers, upgradeArgs, OWNER2, tx, uploadOp, SIG_CONTRACT,
 } from "./helpers";
 
 const STEPS: i32 = 250;
@@ -41,6 +41,7 @@ let curBps: u32 = 15; let curFeeTo: i32 = 3; let curCapped: bool = true;
 let pendBps: u32 = 0; let pendFeeTo: i32 = 3; let pendCapped: bool = true; let pendAt: u64 = 0;
 let feesPaid: u64[] = [0, 0, 0, 0];
 let makerGot: u64[] = [0, 0, 0, 0];
+let lastPark: u64 = 0; let uploadsOk: i32 = 0; let uploadsWait: i32 = 0;
 let step: i32 = 0; let seed: u32 = 0;
 
 let E: Escrow | null = null;
@@ -86,6 +87,17 @@ function check(): void {
     const d = E!.get_deal(new escrow.deal_id_args(u64(i + 1)));
     expect(d.state).toBe(deals[i].state, "deal state" + where());
   }
+  // would the announced upload go in now? (asked and rolled back; that also
+  // rolls back the mock clock, so every time jump is committed first) Only 24 hours to 8 days after the announcement, with no
+  // deal open but parked ones, and 24 hours after the last park while a parked one is left (AB-260)
+  const wait = parked > 0 && now < lastPark + DAY;
+  const may = upgradeOpen() && now >= upgradeAt + DAY && open == 0;
+  signer(OWNER); tx(OWNER, SIG_CONTRACT); uploadOp();
+  const went = E!.authorize(new authority.authorize_arguments(authority.authorization_type.contract_upload, null)).value;
+  tx(); MockVM.rollbackTransaction();
+  expect(went).toBe(may && !wait, "the upload gate" + where());
+  if (went) uploadsOk++;
+  if (may && wait) uploadsWait++;
 }
 let startFee: u64[] = [0, 0, 0, 0];
 let feeToAsSide: u64[] = [0, 0, 0, 0]; // what the fee wallet got as a maker or taker (not a fee)
@@ -225,6 +237,7 @@ function doPark(): void {
   if (!ok) { expect(() => { E!.park(PA!); }).toThrow("park must be refused" + where()); MockVM.rollbackTransaction(); return; }
   E!.park(PA!);
   MockVM.commitTransaction();
+  lastPark = now;
   if (freeI) deals[i].parkedFor = upgradeAt;
   if (freeJ) deals[j].parkedFor = upgradeAt;
   parks++;
@@ -270,10 +283,24 @@ export function runSeed(sd: u32): void {
       signer(OWNER); E!.announce_upgrade(upgradeArgs()); upgradeAt = now; nextAnnounceAt = 0;
       E!.set_token_paused(new escrow.token_pause_args(TOKENS[0], true)); tokenPaused[0] = true; MockVM.commitTransaction();
       now += DAY; at(now);
-      E!.park(new escrow.park_args([new escrow.deal_id_args(d.id)])); MockVM.commitTransaction(); m.parkedFor = upgradeAt;
+      E!.park(new escrow.park_args([new escrow.deal_id_args(d.id)])); MockVM.commitTransaction(); m.parkedFor = upgradeAt; lastPark = now;
       expect(E!.get_parked_total().value).toBeGreaterThan(0, "the tail parked a deal" + where());
       check();
-      // 60 more random steps with a deal parked
-      for (; step < STEPS + 60; step++) { if (chance(50)) doCancel(); else if (chance(50)) doPark(); else doTake(); check(); }
+      // every other deal goes back to its maker, so that only the waiting after the park holds up the upload
+      for (let i = 0; i < deals.length; i++) if (deals[i].state == 1 && !isParked(deals[i])) {
+        nobody(); queueCancel(E!.get_deal(new escrow.deal_id_args(u64(i + 1))), PEOPLE[deals[i].maker]); flush();
+        E!.cancel(new escrow.deal_id_args(u64(i + 1))); MockVM.commitTransaction();
+        if (deals[i].maker == 3) feeToAsSide[deals[i].give] += deals[i].giveAmt;
+        deals[i].state = 3; openOf[deals[i].maker]--;
+      }
+      uploadsOk = 0; uploadsWait = 0; check();
+      expect(uploadsWait).toBe(1, "right after the park the upload waits" + where());
+      now += DAY - 1; at(now); MockVM.commitTransaction(); check();
+      expect(uploadsOk).toBe(0, "a moment before the 24 hours are over" + where());
+      now += 1; at(now); MockVM.commitTransaction(); check();
+      expect(uploadsOk).toBe(1, "24 hours after the park it goes in" + where());
+      // 60 more random steps with a deal parked, while time moves on
+      for (; step < STEPS + 60; step++) { if (chance(20)) { now += u64(below(12)) * HOUR; at(now); MockVM.commitTransaction(); }
+        if (chance(50)) doCancel(); else if (chance(50)) doPark(); else doTake(); check(); }
     }
 }

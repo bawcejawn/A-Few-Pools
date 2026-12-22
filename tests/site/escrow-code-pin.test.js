@@ -40,7 +40,8 @@ test('the page, the Owner page, js/code-pin.js and the committed build name the 
   const built = crypto.createHash('sha256').update(fs.readFileSync(path.join(ROOT, 'contracts/escrow/build/release/escrow.wasm'))).digest('hex');
   assert.strictEqual(SHA, built);
   assert.match(read('js/pools.js'), new RegExp(`const ESCROW_WASM_SHA256 = '${built}';`));
-  assert.deepStrictEqual([...PIN.PINS.escrowUpgradeable], [built]);
+  // during an announced upgrade the old build stands next to the new one, never more than these two
+  assert.ok(PIN.PINS.escrowUpgradeable.includes(built) && PIN.PINS.escrowUpgradeable.length <= 2);
 });
 test('an escrow running other code is not shown and gets nothing, even with the right address, owner and name', async () => {
   await assert.doesNotReject(page({ e: good, live: SHA }).verifiedEscrow(net, ESC));
