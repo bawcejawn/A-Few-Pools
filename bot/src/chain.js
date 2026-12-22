@@ -113,6 +113,14 @@ function pbRead(buf) {
   return o;
 }
 
+// a transaction header's nonce (value_type, uint64_value = field 5, base64url) <-> BigInt
+function nonceOf(b64) { const d = pbRead(Buffer.from(utils.decodeBase64url(String(b64 || '')))); if (typeof d[5] !== 'bigint') throw new Error('unreadable nonce'); return d[5]; }
+function nonceB64(n) {
+  const out = [0x28]; let v = BigInt(n);
+  while (v >= 0x80n) { out.push(Number((v & 0x7fn) | 0x80n)); v >>= 7n; } out.push(Number(v));
+  return utils.encodeBase64url(new Uint8Array(out));
+}
+
 // a transaction's net token moves: the addresses that only gained (see poolMoves). null when there are none
 function txGains(events) {
   const net = new Map(), sources = new Set();
@@ -568,8 +576,16 @@ function makeChain(rpcUrls, verifyUrls = [], { spreadUrls = [] } = {}) {
     // node adds up the ceilings of all the bot's pending transactions, so a smaller ceiling leaves room for the next one.
     // one transaction at a time from this bot: two sent together (a loop while a fee claim is still pending)
     // would pick the same nonce and the second is refused ("invalid account nonce")
-    send(signer, ops, maxManaRaw) {
-      const run = this._queue = (this._queue || Promise.resolve()).catch(() => {}).then(() => this._send(signer, ops, maxManaRaw));
+    // opts.after (2026-12-22): a transaction the node has just taken and that is still waiting for its block. This one
+    // gets the next nonce and goes out NOW, right behind it, instead of after its block (the node counts pending
+    // nonces). Later sends wait for both. opts.onSubmitted(signed): called once the node has taken this transaction.
+    send(signer, ops, maxManaRaw, opts = {}) {
+      if (opts && opts.after) {
+        const run = this._send(signer, ops, maxManaRaw, opts);
+        this._queue = Promise.allSettled([this._queue || Promise.resolve(), run]);
+        return run;
+      }
+      const run = this._queue = (this._queue || Promise.resolve()).catch(() => {}).then(() => this._send(signer, ops, maxManaRaw, opts));
       return run;
     },
     // Try the transaction on the node WITHOUT broadcasting it (nothing is sent, nothing is charged) and return the
@@ -627,21 +643,29 @@ function makeChain(rpcUrls, verifyUrls = [], { spreadUrls = [] } = {}) {
     // the extra nodes a taken transaction is also handed to, and how many took / refused a copy (for the window)
     spreadNodes: spreaders.map(x => x.url),
     spreadStats: { sent: 0, ok: 0, failed: 0 },
+    // returns when every copy has an answer (never rejects); kept on the signed transaction (not sent: not enumerable)
+    // so a transaction chained behind it can hand out its own copies only after these
     spread(signed) {
+      const all = [];
       for (const { p } of spreaders) {
         this.spreadStats.sent++;
-        Promise.resolve().then(() => p.call('chain.submit_transaction', { transaction: signed, broadcast: true }))
-          .then(() => { this.spreadStats.ok++; }, () => { this.spreadStats.failed++; });
+        all.push(Promise.resolve().then(() => p.call('chain.submit_transaction', { transaction: signed, broadcast: true }))
+          .then(() => { this.spreadStats.ok++; }, () => { this.spreadStats.failed++; }));
       }
+      const done = Promise.all(all);
+      try { Object.defineProperty(signed, 'spreadDone', { value: done, enumerable: false }); } catch (e) { /* frozen: no wait */ }
+      return done;
     },
-    async _send(signer, ops, maxManaRaw = 2000000000n) {
+    async _send(signer, ops, maxManaRaw = 2000000000n, opts = {}) {
       const owner = signer.getAddress();
       const rc = await api.mana(owner);
       // never reserve more than half the mana for one transaction, so the next one (e.g. sending VHP to the
       // producer right after a buy) still fits while the first is pending
       const half = rc / 2n;
       const rcLimit = (half < maxManaRaw ? half : maxManaRaw).toString();
-      const tx = await Transaction.prepareTransaction({ header: { rc_limit: rcLimit, payer: owner }, operations: ops.filter(Boolean) }, provider, owner);
+      const header = { rc_limit: rcLimit, payer: owner };
+      if (opts && opts.after) header.nonce = nonceB64(nonceOf(opts.after.header && opts.after.header.nonce) + 1n);
+      const tx = await Transaction.prepareTransaction({ header, operations: ops.filter(Boolean) }, provider, owner);
       const signed = await signer.signTransaction(tx);
       let receipt;
       try { ({ receipt } = await provider.sendTransaction(signed, true)); }
@@ -654,7 +678,11 @@ function makeChain(rpcUrls, verifyUrls = [], { spreadUrls = [] } = {}) {
         throw e;
       }
       if (receipt && receipt.reverted) throw new Error('transaction reverted (min-return not met); nothing traded');
+      // chained behind another transaction: the other nodes get this one only after they had the first (each copy
+      // answered, at most 3 s), so none of them sees the second nonce before the first. Our own node took both already.
+      if (opts && opts.after && opts.after.spreadDone) { let t; await Promise.race([opts.after.spreadDone, new Promise(r => { t = setTimeout(r, 3000); if (t.unref) t.unref(); })]); clearTimeout(t); }
       this.spread(signed);
+      if (opts && typeof opts.onSubmitted === 'function') { try { opts.onSubmitted(signed); } catch (e) { /* the caller's hook never stops this send */ } }
       let included = true, inBlock = null;
       // the transaction can't be in a block the bot had already seen before it priced this loop
       try { inBlock = await this.waitIncluded(signed.id, 60000, this.lastHead && this.lastHead.height); } catch (e) { included = false; /* sent, not yet confirmed */ }
@@ -671,4 +699,4 @@ function loadSigner(wif) {
   return Signer.fromWif(wif.trim());
 }
 
-module.exports = { txGains, upgradeView, TRANSPORT, DEADLINE, encodeTransfer, GUARD_ABI, timed, resilient, makeChain, loadSigner, ADDR, LoopCore: globalThis.LoopCore, isOwn, ownParts, contractAddr, decodeOracle };
+module.exports = { nonceOf, nonceB64, txGains, upgradeView, TRANSPORT, DEADLINE, encodeTransfer, GUARD_ABI, timed, resilient, makeChain, loadSigner, ADDR, LoopCore: globalThis.LoopCore, isOwn, ownParts, contractAddr, decodeOracle };
