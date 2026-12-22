@@ -22,7 +22,7 @@
   const PINS = Object.freeze({
     contract: Object.freeze([ // the pool
       'a8cf1a548de1750484714fa2d55fe87eaf651f336c5766f2a7dbde0800638c7f', // v4, live on 17JXKT (read 2026-12-21, all three flags on)
-      '65ceffdff8e4e98310049ded03d33bbebd326d27ed1ec51c4f4a4996e68d71eb', // v5 (contracts/pool/build/release)
+      '1ffc3bbffdfe8cc2ac2d86264691a1a9b15638e5335703aeea53f47be14cad73', // v5 (contracts/pool/build/release)
     ]),
     baskets: Object.freeze([
       '8931872a83f63bb9f8cef0e4562adbce85bc35357a1d733b861b5b6945edeb6a', // v2, live on 175Wqv (read 2026-12-21, all three flags on)
@@ -30,7 +30,7 @@
     ]),
     votes: Object.freeze([
       '129ef5a9cf7d9212b48e3443548718fb303ee8de580cfd948252060bbb659c2f', // live on 13MaPx (read 2026-12-21, all three flags on)
-      'a354cf6ffa237bd82264492527168669ff984195f6815ba8c1a609433a11250e', // the Votes fix (24 h upgrade wait)
+      '8af19e6844b91bb96f3c9a4b92b371c085fdf3d9e950238c4e44e05201237a4e', // the Votes fix (24 h upgrade wait, AB-200 fixed rules)
     ]),
     shareLock: Object.freeze([
       '6909c35315e0052f9d08ce0e635ee5eaea796013b19548fd0e51ee1b21ff00b1', // Share lock v2 (the retired v1 is never sent to)

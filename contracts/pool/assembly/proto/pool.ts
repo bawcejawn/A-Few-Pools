@@ -1823,6 +1823,42 @@ export namespace pool {
     }
   }
 
+  export class share_lock_settings {
+    static encode(message: share_lock_settings, writer: Writer): void {
+      const unique_name_pool = message.pool;
+      if (unique_name_pool !== null) {
+        writer.uint32(10);
+        writer.bytes(unique_name_pool);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): share_lock_settings {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new share_lock_settings();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.pool = reader.bytes();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    pool: Uint8Array | null;
+
+    constructor(pool: Uint8Array | null = null) {
+      this.pool = pool;
+    }
+  }
+
   export class share_lock_state {
     static encode(message: share_lock_state, writer: Writer): void {
       const unique_name_value = message.value;
@@ -3153,6 +3189,11 @@ export namespace pool {
         writer.uint32(24);
         writer.uint64(message.ref_b);
       }
+
+      if (message.ref_shares != 0) {
+        writer.uint32(32);
+        writer.uint64(message.ref_shares);
+      }
     }
 
     static decode(reader: Reader, length: i32): limit_state {
@@ -3174,6 +3215,10 @@ export namespace pool {
             message.ref_b = reader.uint64();
             break;
 
+          case 4:
+            message.ref_shares = reader.uint64();
+            break;
+
           default:
             reader.skipType(tag & 7);
             break;
@@ -3186,11 +3231,18 @@ export namespace pool {
     start_s: u64;
     ref_a: u64;
     ref_b: u64;
+    ref_shares: u64;
 
-    constructor(start_s: u64 = 0, ref_a: u64 = 0, ref_b: u64 = 0) {
+    constructor(
+      start_s: u64 = 0,
+      ref_a: u64 = 0,
+      ref_b: u64 = 0,
+      ref_shares: u64 = 0
+    ) {
       this.start_s = start_s;
       this.ref_a = ref_a;
       this.ref_b = ref_b;
+      this.ref_shares = ref_shares;
     }
   }
 
