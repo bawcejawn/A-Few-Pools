@@ -1,4 +1,5 @@
 @echo off
+setlocal & set "NoDefaultCurrentDirectoryInExePath=1"
 rem Peg protector ON (the default): vUSDT and vUSDC count 1:1 only while they stay within the band (default 10%).
 rem Takes effect at once for the next trade. No restart needed.
 cd /d "%~dp0"
