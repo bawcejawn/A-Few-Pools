@@ -693,6 +693,8 @@
     const warns = [];
     if (impact > 15) warns.push(`Price impact is ${A().fmt(impact, 1)}%: this trade is large for these pools and you'll get noticeably less than the market price.`);
     if (unlisted.length) warns.push(`${unlisted.map(id => `${tok(id).sym} (${id})`).join(', ')} ${unlisted.length > 1 ? 'are' : 'is'} not on KoinDX's token list. Anyone can create a token with any name, and a token's own code runs during the swap. Only continue if you're sure of the address.`);
+    // AB-220: buying a launched token: say how much of its pool is locked when that is little
+    for (const w of new Set(r.parts.flatMap(p => p.route.hops.filter(h => h.pool.venue === 'own').map(h => (A().lockWarn ? A().lockWarn(h.pool.t, h.to) : ''))))) if (w) warns.push(w);
     const mids = [...middlesOf(r)];
     if (mids.length) warns.push(`This route goes via ${mids.map(id => tok(id).sym).join(', ')}. A token's creator can replace its code at any time. The code of every middle token is checked again right after you press Confirm, but a change made while your wallet window is open, or in the same block as your swap, can't be caught.`);
     const rows = [['You pay', `${fmtAmt(amt, FROM)} ${tok(FROM).sym}`]];
