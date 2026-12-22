@@ -3,7 +3,7 @@
 // builds, signs and sends a real transaction exactly as the page does in a browser.
 const fs = require('fs');
 const path = require('path');
-const { JSDOM, ResourceLoader, VirtualConsole } = require('jsdom');
+const { JSDOM, VirtualConsole, requestInterceptor } = require('jsdom');
 const { Provider, Signer, Contract } = require('koilib');
 const { LocalKoinos } = require('@roamin/local-koinos');
 
@@ -27,25 +27,40 @@ function fakeKondor(wif) {
   };`;
 }
 
+// A page read that was still waiting when the test closed its window (a balance refresh, for example) resumes with no
+// document and throws outside the page. A real browser stops a closed tab's scripts, so only that case is ignored:
+// it must come from the site's own js/ files, after at least one page was closed, and be a read of a missing document
+// (document.getElementById on undefined: an open window always has a document, so a live page can't hit this).
+// Anything else still stops the test with exit code 1.
+const closedPages = new Set();
+let pinChecks = 0; // AB-116 pin checks the page ran (js/code-pin.js check(), before every page send)
+process.on('uncaughtException', (e) => {
+  const fromPage = /file:\/\/[^\s)]*\/js\/[\w.-]+\.js/.test(String(e && e.stack));
+  if (closedPages.size && fromPage && /^Cannot read properties of undefined \(reading 'getElementById'\)$/.test(String(e && e.message))) {
+    console.log('  [closed page] ignored a late read after its window closed:', String(e.message).slice(0, 160));
+    return;
+  }
+  console.error(e); process.exit(1);
+});
+
 async function openPage(wif) {
   const signer = Signer.fromWif(wif); signer.provider = provider;
   const errors = [];
   const vc = new VirtualConsole();
-  vc.on('jsdomError', e => errors.push(String(e.detail?.stack || e.message)));
+  vc.on('jsdomError', e => errors.push(String(e.cause?.stack || e.detail?.stack || e.message)));
   vc.on('error', (...a) => errors.push(a.map(String).join(' ')));
   vc.on('warn', (...a) => console.log('  [page warn]', a.map(String).join(' ').slice(0, 300)));
   vc.on('log', (...a) => console.log('  [page log]', a.map(String).join(' ').slice(0, 300)));
-  class Loader extends ResourceLoader {
-    fetch(url) {
-      if (url.includes('kondor-js')) return Promise.resolve(Buffer.from(fakeKondor(wif)));
-      if (url.includes('lightweight-charts')) return Promise.resolve(Buffer.from('')); // charts need a canvas; jsdom has none
-      if (url.startsWith('file://')) return Promise.resolve(fs.readFileSync(decodeURIComponent(url.replace('file://', '').split('?')[0])));
-      return Promise.resolve(Buffer.from(''));
-    }
-  }
-  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  // jsdom 31 has no ResourceLoader, and its request interceptors see only http(s) loads, not file:// ones. So the page's
+  // own files load from disk; the wallet script tag becomes the stand-in and the charts tag an empty script (charts
+  // need a canvas, jsdom has none), both in the HTML before parsing; every network subresource (script, style, image) loads empty.
+  const loader = requestInterceptor(() => new Response('', { headers: { 'Content-Type': 'application/javascript' } }));
+  const swapTag = (h, re, body) => { const n = (h.match(re) || []).length; if (n !== 1) throw new Error(`index.html: expected one ${re} script tag, found ${n}`); return h.replace(re, () => `<script>${body}</script>`); };
+  let html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  html = swapTag(html, /<script src="vendor\/kondor-js-[^"]+"><\/script>/g, fakeKondor(wif));
+  html = swapTag(html, /<script src="vendor\/lightweight-charts-[^"]+"><\/script>/g, '');
   const dom = new JSDOM(html, {
-    url: 'file://' + path.join(ROOT, 'index.html'), runScripts: 'dangerously', resources: new Loader(), virtualConsole: vc, pretendToBeVisual: true,
+    url: 'file://' + path.join(ROOT, 'index.html'), runScripts: 'dangerously', resources: { interceptors: [loader] }, virtualConsole: vc, pretendToBeVisual: true,
     beforeParse(w) {
       w.TextDecoder = require('util').TextDecoder; w.TextEncoder = require('util').TextEncoder; w.crypto = require('crypto').webcrypto;
       // keep the test on the local chain: no KoinDX market data or token list from mainnet
@@ -68,10 +83,24 @@ async function openPage(wif) {
     },
   });
   const w = dom.window;
+  // jsdom 31 returns while blocking scripts still load: wait for the whole document before using its elements
+  if (w.document.readyState === 'loading') await new Promise(r => w.document.addEventListener('DOMContentLoaded', r, { once: true }));
   const toastLog = [];
   new w.MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => { if (n.textContent) { toastLog.push(n.textContent); console.log('  [toast]', n.textContent.slice(0, 200)); } })))
     .observe(w.document.getElementById('toasts'), { childList: true });
   await waitFor(() => w.KP && w.document.getElementById('pBody').textContent.includes('/'), 60000, 'pools to load');
+  // AB-116: every page send first checks the pool's code fingerprint against js/code-pin.js. The local chain (v1.0.2)
+  // cannot show code fingerprints, so the page would fail closed here. Stand in for the node with the fingerprint of the
+  // pool build run.js uploaded (contracts/pool/build/release/pool.wasm), and only for that address: the pin check itself
+  // runs unchanged, so a pool build missing from the pins still fails this test.
+  const proto = w.Provider.prototype, readMeta = proto.invokeGetContractMetadata;
+  const POOL_SHA = require('crypto').createHash('sha256').update(fs.readFileSync(path.join(ROOT, 'contracts', 'pool', 'build', 'release', 'pool.wasm'))).digest('hex');
+  proto.invokeGetContractMetadata = async function (id) {
+    let r = null; try { r = await readMeta.call(this, id); } catch (e) { if (id !== D.pool) throw e; console.log('  [code pin] the local node could not read the pool metadata:', String(e && e.message).slice(0, 120)); }
+    if (id === D.pool && !(r && r.value && r.value.hash)) return { value: Object.assign({}, r && r.value, { hash: '0x1220' + POOL_SHA }) };
+    return r;
+  };
+  const pinCheck = w.AFPCodePin.check; w.AFPCodePin.check = function (...a) { pinChecks++; return pinCheck.apply(this, a); };
   // approve every review dialog automatically
   const timer = setInterval(() => {
     const m = w.document.getElementById('modal'); if (m && !m.hidden) m.querySelector('.mOk').click();
@@ -79,7 +108,7 @@ async function openPage(wif) {
     const tg = w.document.getElementById('tg-agree');
     if (tg && !tg.checked) { tg.checked = true; tg.dispatchEvent(new w.Event('change')); w.document.querySelector('.tg-ok').click(); }
   }, 200);
-  return { w, toastLog, $: id => w.document.getElementById(id), signer, errors, close: () => { clearInterval(timer); w.close(); } };
+  return { w, toastLog, $: id => w.document.getElementById(id), signer, errors, close: () => { clearInterval(timer); closedPages.add(w); w.close(); } };
 }
 const set = (el, v) => { el.value = v; el.dispatchEvent(new el.ownerDocument.defaultView.Event('input')); el.dispatchEvent(new el.ownerDocument.defaultView.Event('change')); };
 // file:// pages have no localStorage in jsdom, so watch the page's own toasts instead
@@ -158,7 +187,9 @@ async function main() {
   check('claim from the page pays the recorded vUSDT to the wallet', (await balance(D.tokens.tUSDT, t.signer.address)) > usdt0);
   await waitFor(() => t.$('rClaimBox').hidden, 40000, 'recorded list to clear');
   check('owner panel hidden for a trader', t.$('ownerBox').hidden);
+  check('the page checked the pool code pin before its sends (AB-116)', pinChecks > 0, { checks: pinChecks });
   check('no page errors (trader)', !t.errors.length, t.errors.slice(0, 3));
+  await waitFor(() => !t.w.document.body.classList.contains('txbusy'), 120000, 'the trader page to finish'); await sleep(3000); // let refreshes end
   t.close();
 
   // ---- owner: claim fees, create a pool ----
@@ -175,6 +206,8 @@ async function main() {
   const claimed = (await balance(D.koin, o.signer.address)) - koinBefore;
   check('owner claims fees from the page', a !== 'KOIN' || claimed > 0n, { pool: key, koin: Number(claimed) / 1e8 });
 
+  const idle = () => waitFor(() => !o.w.document.body.classList.contains('txbusy'), 120000, 'the page to finish its transaction');
+  await idle(); // the claim's after-send refresh (more chain reads since AB-116/117) must end before the next send
   set(o.$('cA'), 'vUSDT'); set(o.$('cB'), 'vUSDC'); set(o.$('cFee'), '30');
   set(o.$('cAmtA'), '100'); set(o.$('cAmtB'), '120'); // AB-006: the pool is created and filled in one transaction
   o.$('cGo').click();
@@ -183,13 +216,12 @@ async function main() {
   check('owner creates a pool with its first deposit in one transaction (vUSDT/vUSDC 0.3%)', np && BigInt(np.total || 0) > 0n, np && { total: String(np.total) });
   const lpAddr = Signer.fromWif(D.lp).address;
   set(o.$('fsAddr'), lpAddr);
-  o.$('fsGo').click();
+  await idle(); o.$('fsGo').click();
   await waitFor(() => confirmed(o, /^Set auto-claim/), 90000, 'fee settings confirmation');
   const fsr = (await new Contract({ id: D.pool, abi: POOL_ABI, provider }).functions.get_fee_settings()).result || {};
   check('owner sets the bot as fee collector from the page', fsr.collector === lpAddr && fsr.fee_to === lpAddr, fsr);
   // v2 owner panel: pool fees within the caps, pause, announce / cancel an upgrade
   const PC = new Contract({ id: D.pool, abi: POOL_ABI, provider });
-  const idle = () => waitFor(() => !o.w.document.body.classList.contains('txbusy'), 120000, 'the page to finish its transaction');
   const T = sym => ({ KOIN: D.koin, vETH: D.tokens.tETH, vUSDT: D.tokens.tUSDT, vUSDC: D.tokens.tUSDC })[sym];
   await waitFor(() => !o.$('v2Box').hidden, 30000, 'v2 owner controls');
   check('v2 owner controls show on a v2 contract', true);
