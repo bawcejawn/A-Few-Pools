@@ -80,6 +80,8 @@
     }
     return { step: state === 'empty' ? 'deposit' : state === 'dust' ? 'dust' : 'live', create: false, form: false };
   }
+  // official tokens without a tax note: only these may be the base of a new pair
+  const untaxed = list => (list || []).filter(t => t && Number(t.taxBps || 0) === 0);
   const lockFromParam = v => (v === 'life' ? Infinity : v === '' || v == null ? null : Number(v));
   const lockParam = d => (d === Infinity ? 'life' : String(d));
   const requestLink = (token, base) => `https://afewpools.com/launch.html?token=${encodeURIComponent(token)}&base=${encodeURIComponent(base)}`;
@@ -155,7 +157,7 @@
     const worth = Number(BigInt(info.reserve_a || 0)) / 1e8 * Number(koinPerBase);
     return !(Number(koinPerBase) > 0) || worth < floor ? 'dust' : 'live';
   }
-  const core = { withTax, parseLink, requestLink, parseRequest, requestUrl, lockFromParam, lockParam, requestMail, launchStep, REQ_MAX, koinWorth, lockChoices, unlockMs, firstShares, planDeposit, poolState, DAY, RETIRED_SHARELOCKS, openShareLock };
+  const core = { withTax, parseLink, requestLink, parseRequest, requestUrl, lockFromParam, lockParam, requestMail, launchStep, untaxed, REQ_MAX, koinWorth, lockChoices, unlockMs, firstShares, planDeposit, poolState, DAY, RETIRED_SHARELOCKS, openShareLock };
   if (typeof module !== 'undefined' && module.exports) { module.exports = core; return; }
   window.AFPLaunchPage = core;
 
@@ -191,7 +193,7 @@
     const base = $('lnBase').value, token = $('lnToken').value.trim();
     $('lnDeposit').hidden = true; $('lnRequest').hidden = true; $('lnCreate').hidden = true; $('lnLinkBox').hidden = true; $('lnReqView').hidden = true;
     S.check = null; S.state = ''; S.lock = null;
-    const pair = L().checkPair(base, token, officialIds());
+    const pair = L().checkPair(base, token, untaxed(official()).map(t => t.id));
     if (!pair.ok) { say(esc(pair.reason), true); return; }
     say('Checking the token on the chain…');
     const r = await readAll(base, token);
@@ -207,7 +209,7 @@
     if (st.step === 'request') {
       lines.push(res.ok
         ? 'There is no pool for this pair yet. A Few Pools opens it (empty, ' + (L().SETTINGS.launchFeeBps / 100) + '% trading fee) after a look at your request. Fill in the request below and send us the link; once the pool exists, come back here and add the first liquidity right away.'
-        : 'This token does not pass the automatic check, so it can only be opened if A Few Pools checks it by hand and adds it to the verified list. You can still send a request below.');
+        : 'This token does not pass the automatic check, so it can only be opened if A Few Pools checks it by hand and adds it to the verified list. A token with a buy tax or a sell tax is not accepted. You can still send a request below.');
       paintRequest();
       $('lnRequest').hidden = !st.form;
       $('lnCreate').hidden = !st.create;
@@ -232,7 +234,7 @@
     const [info, raw, pool] = await Promise.all([L().readLaunchInfo(A().provider, window.Contract, token), rawSymbol(token), A().pool.functions.get_pool({ token_a: base, token_b: token }).then(x => x.result || {})]);
     const setSym = String((info.settings || {}).symbol || '');
     const blocked = blockedWhy({ ...tok, sym: raw || tok.sym }) || (setSym && setSym !== raw ? blockedWhy({ ...tok, sym: setSym }) : null) || (raw && !/^[\w.-]+$/.test(raw) ? 'Its symbol uses letters that can look like other letters. Not accepted.' : null);
-    const res = L().checkToken({ ...info, official: officialIds().includes(token), blocked }, L().SETTINGS, L().OWNER_VERIFIED);
+    const res = L().checkToken({ ...info, official: officialIds().includes(token), taxBps: (official().find(t => t.id === token) || {}).taxBps, blocked }, L().SETTINGS, L().OWNER_VERIFIED);
     const st = info.settings || {};
     const bt = official().find(t => t.id === base), T = A().T || {};
     // same rule as the Pools page (AB-071); AB-220: the price counts only from a pool at least that deep in KOIN (a new first deposit needs a deeper one: koinWorth)
@@ -241,7 +243,7 @@
     // AB-117: a pool with liquidity counts as launched only when its locks meet the launch rule (the Pools page's check)
     const known = (A().pools || []).find(p => T[p.A] && T[p.B] && ((T[p.A].id === base && T[p.B].id === token) || (T[p.A].id === token && T[p.B].id === base)));
     const lock = known && A().lockState ? A().lockState(known) : null;
-    return { tok, res, blocked, lock, state: lock && lock.ownerOpened ? 'live' : poolState(pool, kpb, L().openFloor()), tax: Math.max(Number(st.buy_tax_bps || 0), Number(st.sell_tax_bps || 0)) };
+    return { tok, res, blocked: blocked || (res.taxed ? 'It has a buy or sell tax.' : null), lock, state: lock && lock.ownerOpened ? 'live' : poolState(pool, kpb, L().openFloor()), tax: Math.max(Number(st.buy_tax_bps || 0), Number(st.sell_tax_bps || 0)) };
   }
 
   function baseTok() { return official().find(t => t.id === S.base) || null; }
@@ -385,6 +387,9 @@
     const fee = L().SETTINGS.launchFeeBps;
     const base = S.base, token = S.token, tok = S.tok, kind = S.check.kind, b = baseTok();
     if (!(await A().review({ title: `Create an empty ${b ? b.sym : ''}/${tok.sym} pool at ${fee / 100}%`, intro: 'Only the pool is created: no tokens leave your wallet. The launcher then adds the first liquidity (and the lock) on this page. Tell them to do it right away: until then anyone could make a tiny first deposit at a wrong price.', rows: [['Token', `${tok.sym} · ${token}`], ['Token check', kind], ['Base', `${b ? b.sym : ''} · ${base}`], ['Trading fee', fee / 100 + '%']] }))) return;
+    // read again right before sending: the first check may be minutes old
+    const now = await readAll(base, token);
+    if (!now.res.ok || now.blocked || now.state !== 'none') throw new Error('The token no longer passes the check, or the pool exists already. Nothing was sent.');
     if (A().wallet !== CFG.owner) throw new Error('You switched wallets while the review box was open. Nothing was sent.');
     await A().send([await A().op(A().pool, 'create_pool', { token_a: base, token_b: token, fee_bps: fee })], `Create launch pool ${b ? b.sym : ''}/${tok.sym}`);
     await check();
@@ -392,9 +397,9 @@
 
   document.addEventListener('DOMContentLoaded', () => {
     if (!$('launch') || window.AFP_VIEW !== 'launch' || !A() || !L()) return;
-    $('lnBase').innerHTML = official().map(t => `<option value="${esc(t.id)}">${esc(t.sym)}</option>`).join('');
+    $('lnBase').innerHTML = untaxed(official()).map(t => `<option value="${esc(t.id)}">${esc(t.sym)}</option>`).join('');
     const link = parseLink(location.search);
-    if (link.base && officialIds().includes(link.base)) $('lnBase').value = link.base;
+    if (link.base && untaxed(official()).some(t => t.id === link.base)) $('lnBase').value = link.base;
     if (link.token) $('lnToken').value = link.token;
     REQ = parseRequest(location.search);
     if (REQ.isRequest) { // fill the form with the request, so the sender can fix and re-make it
