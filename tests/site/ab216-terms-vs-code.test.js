@@ -45,3 +45,19 @@ test('AB-037: the agree dialog states the aggregator fee as section 7A does', ()
   assert.doesNotMatch(gate, /0\.1% aggregator fee \(0\.1% of what you pay\)/);
   assert.match(gate, /0\.1% aggregator fee \(of what you pay, or of what you receive; Terms section 7A says which\); all Ethereum swaps pay it/);
 });
+
+test('AB-220: the Terms state the launch lock rule (80% of the first deposit, 12 months, 5,000 KOIN) and its limits', () => {
+  const li = (name) => terms.split('\n').find((l) => l.includes('<b>' + name + '</b>')) || '';
+  const lock = li('Liquidity locks.'), min = li('First liquidity and minimums.');
+  assert.match(min, /at least <b>5,000 KOIN<\/b>/);
+  assert.match(lock, /80% of the pool shares from that first deposit must be locked for at least 12 months/);
+  assert.match(lock, /everything the launcher or anyone else adds later, is not locked and can be withdrawn at any time/);
+  assert.match(lock, /a pool can look large while only a small part of it is locked/);
+  assert.match(lock, /A pool where the operator makes the first deposit may have no lock at all/);
+  assert.match(lock, /launchers cannot make a first deposit on the Site/);
+  assert.match(lock, /neither the pool contract nor the lock contract enforces it/);
+  assert.match(lock, /if you choose a lifetime lock, you can never withdraw that liquidity/);
+  assert.match(min, /The operator can change that minimum/);
+  assert.match(terms, /must lock 80% of the pool shares from it for at least 12 months in a separate lock contract/);
+  assert.doesNotMatch(terms, /no-lock amount/);
+});
