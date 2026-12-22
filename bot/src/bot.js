@@ -298,13 +298,13 @@ class Bot {
   // Look it up by its id for a few blocks: in a block = it went through (booked as usual, once); reverted = refused
   // as usual; not found yet = the error goes up as before and the id is watched for 10 more minutes (settlePending), so
   // a late landing is still booked, by onLate (the caller's own booking) or as a 'late-landed' ledger row.
-  async sign(ops, rcLimit, onLate) {
+  async sign(ops, rcLimit, onLate, opts) {
     if (await this.isPaused()) throw new Error('paused: nothing was signed');
     // A transaction's id is a hash of its contents (no time in it): the same loop re-sent next block with the same nonce
     // can have the id of an earlier send that timed out. Once one send with that id went through, the watch for it ends,
     // so it is booked once, never again by the late check.
     const done = tx => { if (this.unsettled && tx && tx.id) this.unsettled.delete(tx.id); return tx; };
-    try { return done(await (rcLimit === undefined ? this.chain.send(this.signer, ops) : this.chain.send(this.signer, ops, rcLimit))); }
+    try { return done(await (opts ? this.chain.send(this.signer, ops, rcLimit, opts) : rcLimit === undefined ? this.chain.send(this.signer, ops) : this.chain.send(this.signer, ops, rcLimit))); }
     catch (e) {
       if (!e || !e.maybeSent || !e.txId) throw e;
       // looked up for about a block or three, never longer than settleBudgetMs (the node that just timed out may be hung)
@@ -1379,8 +1379,9 @@ class Bot {
     // 2026-12-21: a loop worth most of the group goes ALONE. One transaction is all-or-nothing, so a small extra loop
     // whose pool someone moved a block earlier sank a +95 KOIN loop twice (the other bot took it). When the extras add
     // under loops.soloSharePct (default 80: the best loop is 80%+ of the group's value) they wait for the next round.
+    // (when the extras go as their own transaction right behind the best loop, chainOn, the best loop is alone anyway)
     const soloPct = Number(c.soloSharePct ?? 80);
-    if (out.length && Number.isFinite(soloPct) && soloPct > 0 && soloPct <= 100 && typeof best.value === 'bigint' && best.value > 0n) {
+    if (out.length && !this.chainOn(c) && Number.isFinite(soloPct) && soloPct > 0 && soloPct <= 100 && typeof best.value === 'bigint' && best.value > 0n) {
       const total = out.reduce((s, x) => s + (typeof x.value === 'bigint' && x.value > 0n ? x.value : 0n), best.value);
       if (best.value * 10000n >= BigInt(Math.round(soloPct * 100)) * total) return [];
     }
@@ -1438,14 +1439,33 @@ class Bot {
     return { ...it, pathIds, minOut, info };
   }
 
-  async loopTrade({ best, known, c }, round = 0) {
+  // 2026-12-22: several loops ready at once go as TWO transactions: the best loop alone, and the rest right behind it
+  // with the next nonce, sent without waiting for the first one's block. The best loop is never sunk by a small loop
+  // whose pool moved, and the small ones lose no block. On with loops.chainExtras: true (off by default until it has
+  // been seen working on mainnet); a node that refuses the second one (an older node that only counts nonces in
+  // blocks) turns it off for 6 hours (the loops then ride together in one transaction, as before).
+  chainOn(c) { return !!(this.live && (c || {}).chainExtras === true && !(this.chainOffUntil > Date.now())); }
+  async loopTradeChained(group, { best, known, c }, round) {
+    let release;
+    const sub = new Promise(r => { release = r; });
+    const p1 = this.loopTrade({ best, known, c, ready: [group[0]], ch: { onSubmitted: s => release(s), noContinue: true } }, round)
+      .then(v => { release(null); return v; }, e => { release(null); throw e; });
+    const first = await sub; // the node took the best loop's transaction (or it ended without being taken)
+    const p2 = first ? this.loopTrade({ best, known, c, ready: group.slice(1), ch: { after: first, noContinue: true } }, round) : Promise.resolve(null);
+    const [r1, r2] = await Promise.allSettled([p1, p2]);
+    for (const r of [r1, r2]) if (r.status === 'rejected') throw r.reason;
+    if ((r1.value === 'landed' || r2.value === 'landed') && round + 1 < (c.maxRounds ?? 10)) return this.loopCheck(round + 1);
+  }
+
+  async loopTrade({ best, known, c, ready, ch }, round = 0) {
     if (!best) return;
     const group = [];
     let dropped = false;
     // the last group reverted in its block: the next transaction sent carries the best loop alone (2026-12-21). Read
     // here, where loops are really sent, so pricing passes that send nothing (VHP compare, a failed check) don't use it up
-    const soloNow = !!this.soloNext;
-    for (const it of soloNow ? [best] : [best, ...(best.extra || [])]) {
+    const soloNow = !ch && !!this.soloNext;
+    if (ready) group.push(...ready); // two transactions (loopTradeChained): the loops were checked already
+    else for (const it of soloNow ? [best] : [best, ...(best.extra || [])]) {
       // a loop priced on the pools as the loops before it leave them (W2) is only right if all of those go: once one
       // is left out, later re-priced loops are left out too (their minimum return could be wrong)
       if (dropped && it.regrouped) continue;
@@ -1453,6 +1473,7 @@ class Bot {
       if (r) group.push(r); else if (it === best) return; // the best loop failed its checks: as before, nothing is sent
       else dropped = true;
     }
+    if (!ch && group.length > 1 && this.chainOn(c)) return this.loopTradeChained(group, { best, known, c }, round);
     if (this.live) {
       const tSend = Date.now();
       const ops = [];
@@ -1477,15 +1498,25 @@ class Bot {
       // send time, which a late landing no longer has, so it books the planned profit of a receipt that went through
       const onLate = async late => { Bot.markSent(group, late); this.markGaps(group, 'landed'); this.pinClean(group.flatMap(g => g.pathIds)); for (const g of group) await this.loopBook(g, round); };
       if (soloNow) this.soloNext = false; // used up by this send, whatever its outcome
-      try { tx = await (group.length > 1 ? this.sign(ops, fromK(LOOP_TX_MANA_KOIN) * BigInt(group.length), onLate) : this.sign(ops, undefined, onLate)); }
+      const sendOpts = ch ? { after: ch.after, onSubmitted: ch.onSubmitted } : undefined;
+      try { tx = await (group.length > 1 ? this.sign(ops, fromK(LOOP_TX_MANA_KOIN) * BigInt(group.length), onLate, sendOpts) : this.sign(ops, undefined, onLate, sendOpts)); }
       catch (e) {
         const msg = String(e && e.message ? e.message : e);
         if (TRANSPORT.test(msg)) throw e;
         // paused while this pass was running: nothing was signed and nothing is wrong with the loops
         if (/^paused: nothing was signed/.test(msg)) return;
+        // the second of two transactions refused for its nonce: this node only counts nonces of transactions already in
+        // a block. Nothing was sent and nothing is wrong with the loops: they ride together again for 6 hours
+        if (ch && ch.after && /nonce/i.test(msg)) {
+          this.chainOffUntil = Date.now() + 6 * 3600e3;
+          this.log(`the node did not take a second transaction before the first one's block (${msg.slice(0, 120)}); for 6 h the extra loops ride in one transaction with the best loop again`);
+          return 'stop';
+        }
         // a clash with another of the bot's own transactions, not a problem with the loop: try again next block
         if (/nonce/i.test(msg)) { this.log('loop waits a block (another bot transaction was still pending)'); return; }
         // a group's bigger mana ceiling did not fit next to a pending transaction: the best loop alone may still fit
+        // (the extras of two transactions just wait: the best loop has its own transaction already)
+        if (MANA_SHORT.test(msg) && group.length > 1 && ch) { this.logEvery('manashort2', 300e3, `the extra loops wait for mana (the best loop's transaction holds it): ${msg.slice(0, 120)}`); return 'stop'; }
         if (MANA_SHORT.test(msg) && group.length > 1) return this.loopTrade({ best: { ...best, extra: [] }, known, c }, round);
         // out of mana for now (the node counts the mana every pending transaction of the bot may use): nothing is
         // wrong with the loop, so don't park it, and don't try every other loop this block either; retry next block
@@ -1515,6 +1546,8 @@ class Bot {
             this.log(n === 1
               ? `LOOP reverted in its block (another trade got there first; mana used, nothing traded): priced again from the new pools next block: ${path}`
               : `LOOP reverted in its block ${n} times in a row (mana used, nothing traded), parked ${waitMin} min: ${path}`);
+          } else if (ch) {
+            this.log(`LOOP extra loops (${group.length}, sent right behind the best loop) reverted in their block (mana used, nothing traded)`);
           } else {
             // 2026-12-21: the next send is the best loop ALONE (priced again): one moved pool in a small extra loop
             // must not sink the big one a second time
@@ -1540,6 +1573,7 @@ class Bot {
           const pauseTxt = pauseMin >= 60 ? `${+(pauseMin / 60).toFixed(1)} h` : `${pauseMin} min`;
           this.log(`LOOP group of ${group.length} refused (${msg.slice(0, 200)}); sending the best loop alone now, one loop per transaction for ${pauseTxt}, then groups are tried again by themselves`);
           this.record({ kind: 'loop-batch-refused', n: group.length, error: msg.slice(0, 300), round });
+          if (ch) return 'stop'; // the extras of two transactions: the best loop went in its own transaction already
           return this.loopTrade({ best: { ...best, extra: [] }, known, c }, round);
         }
         // the chain refused it (nothing was sent, no mana used): park this loop and try the next one
@@ -1559,7 +1593,7 @@ class Bot {
         (this.unsettled = this.unsettled || new Map()).set(tx.id, { at: Date.now(), onLate });
         this.record({ kind: 'send-unknown', tx: tx.id });
         this.log(`loop transaction ${tx.id} is not in a block yet: booked only once its block receipt shows it went through`);
-        return;
+        return 'sent';
       }
       Bot.markSent(group, tx);
       if (koinBefore) await this.loopReconcile(koinLoops, await koinBefore);
@@ -1573,6 +1607,7 @@ class Bot {
     }
     if (!this.live) this.markGaps(group, 'landed');
     for (const g of group) await this.loopBook(g, round);
+    if (ch && ch.noContinue) return 'landed'; // one of two transactions: loopTradeChained goes on once both are done
     if (round + 1 < (c.maxRounds ?? 10)) return this.loopCheck(round + 1);
   }
 
