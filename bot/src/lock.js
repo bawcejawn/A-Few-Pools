@@ -2,23 +2,42 @@
 const fs = require('fs');
 
 // AB-208: takes data\bot.lock for this process (the bot, and the updater while it works). The file is made with "wx"
-// (fails when it already exists), so two programs starting together can never both get it. A lock left by a process
-// that is gone is moved aside first; if what was moved turns out to be somebody's new lock, it is put back.
+// (fails when it already exists), so two programs starting together can never both get it. A lock left by a program that
+// is gone is only ever removed by the one program holding a second "wx" file (bot.lock.clear), which reads the lock
+// again first: so nobody can remove a lock that someone else took a moment ago.
+const CLOCK_SLACK_MS = 2000; // a file made this very moment can carry a time slightly ahead of Date.now()
+const CLEAR_STALE_MS = 10e3; // clearing takes milliseconds: an older .clear file was left by a crash
 function takeLock(file, extra = {}) {
   const mine = JSON.stringify({ pid: process.pid, at: new Date().toISOString(), ...extra });
-  const busy = (o) => new Error(`Another bot is already running (${o && o.pid ? `PID ${o.pid}, started ${o.at}` : 'it is starting right now'}). Close it first, or delete ${file} if it is not running.`);
-  for (let i = 0; ; i++) {
-    try { fs.writeFileSync(file, mine, { flag: 'wx' }); break; } catch (e) { if (e.code !== 'EEXIST' || i >= 5) throw e; }
+  // "already running" makes start-bot.bat close its window. While that is not sure yet the words differ, so it tries
+  // again 10 seconds later: a lock left by a crash never keeps the bot off
+  const busy = o => new Error(o && o.pid ? `Another bot is already running (PID ${o.pid}, started ${o.at}). Close it first, or delete ${file} if it is not running.` : `Another bot or update is starting right now (${file}). Try again in a few seconds.`);
+  const make = f => { try { fs.writeFileSync(f, mine, { flag: 'wx' }); return true; } catch (e) { if (e.code === 'EEXIST') return false; throw e; } };
+  // throws when the lock belongs to a running program; true = left behind, false = gone
+  const stale = () => {
     const text = readText(file);
-    if (text === null) continue; // released just now: try again
+    if (text === null) return false;
     const old = parseLock(text);
     if (old && old.pid !== process.pid && alive(old.pid)) throw busy(old);
     // no PID in it: another program may be writing it this very moment
-    if (!old && Date.now() - mtime(file) < 5000) throw busy(null);
-    const aside = `${file}.old-${process.pid}`;
-    try { fs.renameSync(file, aside); } catch (e) { if (e.code === 'ENOENT') continue; throw e; }
-    if (readText(aside) !== text) { try { fs.linkSync(aside, file); } catch (e) {} fs.rmSync(aside, { force: true }); throw busy(null); }
-    fs.rmSync(aside, { force: true });
+    const age = Date.now() - mtime(file);
+    if (!old && age > -CLOCK_SLACK_MS && age < 5000) throw busy(null);
+    return true;
+  };
+  if (!make(file)) {
+    stale();
+    const clear = file + '.clear';
+    if (!make(clear)) {
+      const age = Date.now() - mtime(clear);
+      if (age > -CLOCK_SLACK_MS && age < CLEAR_STALE_MS) throw busy(null); // another program is taking over the lock right now
+      // left by a crash: removed for the NEXT start; this one steps back, so two can never clear at once
+      try { fs.unlinkSync(clear); } catch (e) {}
+      throw busy(null);
+    }
+    try {
+      if (stale()) fs.unlinkSync(file);
+      if (!make(file)) throw busy(parseLock(readText(file)));
+    } finally { try { fs.unlinkSync(clear); } catch (e) {} }
   }
   const release = () => { try { const cur = parseLock(readText(file)); if (cur && cur.pid === process.pid) fs.unlinkSync(file); } catch (e) {} };
   process.on('exit', release);

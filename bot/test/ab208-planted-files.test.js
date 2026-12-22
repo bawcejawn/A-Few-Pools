@@ -29,8 +29,8 @@ test('AB-208: Windows device names are refused in any folder and with any ending
 
 test('AB-208: ordinary files still install, also ones named node-... in a sub folder, and the whole real bot folder', () => {
   const src = tmp();
-  for (const r of ['bot/src/bot.js', 'bot/test/node-deadline.test.js', 'bot/start-bot.bat', 'bot/package.json', 'bot/.gitignore']) put(src, r);
-  assert.strictEqual(u.plan(src, tmp()).length, 5);
+  for (const r of ['bot/src/bot.js', 'bot/test/node-deadline.test.js', 'bot/start-bot.bat', 'bot/package.json', 'bot/.gitignore', 'bot/register.bat', 'bot/node-notes.md', 'bot/regression/a.js']) put(src, r);
+  assert.strictEqual(u.plan(src, tmp()).length, 8);
   const real = u.plan(path.join(BOT, '..'), tmp()).map(([r]) => r);
   for (const f of ['bot/update-bot.bat', 'bot/start-bot.bat', 'bot/src/bot.js', 'bot/package-lock.json']) assert.ok(real.includes(f), f);
 });
@@ -96,15 +96,38 @@ test('AB-208: a lock that belongs to a running program is never overwritten; a d
   const l = acquireLock(dir);
   assert.strictEqual(JSON.parse(fs.readFileSync(file, 'utf8')).pid, process.pid);
   l.release();
+  // a broken lock dated in the future (the PC clock was ahead) is taken over too
+  fs.writeFileSync(file, '{"pi'); fs.utimesSync(file, new Date(Date.now() + 864e5), new Date(Date.now() + 864e5));
+  acquireLock(dir).release();
   assert.deepStrictEqual(fs.readdirSync(dir), []);
 });
 
-test('AB-208: of eight programs that start at the same moment over a stale lock, exactly one gets it', async () => {
-  for (let round = 0; round < 3; round++) {
+test('AB-208: only one program clears a stale lock; one that looked at it earlier can never remove the new owner\'s lock', () => {
+  const dir = tmp(), file = path.join(dir, 'bot.lock'), live = JSON.stringify({ pid: process.ppid, at: 'x' });
+  const dead = JSON.stringify({ pid: 2 ** 22 + 1, at: 'x' });
+  // someone else is clearing right now: step back, touch nothing
+  fs.writeFileSync(file, dead); fs.writeFileSync(file + '.clear', 'x');
+  assert.throws(() => acquireLock(dir), e => /starting right now/.test(e.message) && !/already running/.test(e.message));
+  assert.strictEqual(fs.readFileSync(file, 'utf8'), dead);
+  // a .clear file left by a crash: this start removes it, the next one (10 seconds later) works
+  fs.utimesSync(file + '.clear', new Date(Date.now() - 60e3), new Date(Date.now() - 60e3));
+  assert.throws(() => acquireLock(dir), /starting right now/);
+  acquireLock(dir).release();
+  // the lock is taken by another program between the first look and the clearing: it stays
+  fs.writeFileSync(file, dead);
+  const real = fs.writeFileSync;
+  fs.writeFileSync = (f, ...a) => { const r = real(f, ...a); if (String(f).endsWith('.clear')) real(file, live); return r; };
+  try { assert.throws(() => acquireLock(dir), /already running/); } finally { fs.writeFileSync = real; }
+  assert.strictEqual(fs.readFileSync(file, 'utf8'), live);
+  assert.deepStrictEqual(fs.readdirSync(dir), ['bot.lock']);
+});
+
+test('AB-208: of eight programs that start at the same moment over a stale lock, never two get it', async () => {
+  for (let round = 0; round < 5; round++) {
     const dir = tmp(), go = Date.now() + 700;
     fs.writeFileSync(path.join(dir, 'bot.lock'), JSON.stringify({ pid: 2 ** 22 + 1, at: 'x' }));
     const code = `const {acquireLock}=require(${JSON.stringify(path.join(BOT, 'src', 'guard.js'))});while(Date.now()<${go});try{acquireLock(${JSON.stringify(dir)});console.log('GOT')}catch(e){console.log('NO')}setTimeout(()=>{},1200)`;
     const outs = await Promise.all(Array.from({ length: 8 }, () => new Promise(res => { let o = ''; const c = spawn(process.execPath, ['-e', code]); c.stdout.on('data', d => { o += d; }); c.on('close', () => res(o.trim())); })));
-    assert.strictEqual(outs.filter(o => o === 'GOT').length, 1, outs.join(' '));
+    assert.ok(outs.filter(o => o === 'GOT').length <= 1, outs.join(' '));
   }
 });

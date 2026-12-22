@@ -39,7 +39,7 @@ const safeRel = r => typeof r === 'string' && r.length > 0 && !r.includes('..') 
 // AB-208: names Windows would RUN in place of the real program when a command starts in the bot folder ("node", "npm",
 // "powershell" ...), and any file straight in the bot folder that Windows can run by its bare name (only our own .bat
 // files belong there). A .npmrc anywhere would change what npm installs. A release that carries one is refused.
-const planted = r => /^bot\/(npm|npx|node|corepack|powershell|pwsh|cmd|reg|schtasks|timeout)[^/]*$/i.test(r)
+const planted = r => /^bot\/(npm|npx|node|corepack|powershell|pwsh|cmd|reg|schtasks|timeout)(\.[^/]*)?$/i.test(r)
   || /^bot\/[^/]*\.(com|exe|cmd|vbs|vbe|js|jse|wsf|wsh|msc|ps1|psm1|scr|pif|lnk|dll|hta|cpl)$/i.test(r) || /(^|\/)\.npmrc$/i.test(r);
 
 const isCommit = s => /^[0-9a-f]{40}$/.test(String(s || ''));
