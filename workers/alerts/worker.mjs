@@ -13,21 +13,27 @@
 //                replaces a stored "running" one with a higher seq: pausing always wins (AB-102).
 //   cron         every 30 min: emails when the bot has gone quiet or its upgrade watch has stopped working, and once
 //                a day a short "the watch is alive" email, so a broken worker is noticed too (AB-084).
-// Stored (Durable Object): hourly/daily email counters, the last heartbeat, the pause decision, the cron's own notes.
+//   cron         every 5 min: the contract watch (chain-watch.mjs): reads our contracts on the chain and emails any
+//                upgrade announcement, code upload or owner change, also while the bot is off (AB-100).
+// Stored (Durable Object): hourly/daily email counters, the last heartbeat, the pause decision, the cron's own notes,
+// what the contract watch saw last.
 //
 // Secrets (set with `wrangler secret put`, never in this repo): ALERT_SECRET, ALERT_TO, PAUSE_PUBKEY and BOT_PUBKEY
 // (base64 of 32-byte Ed25519 public keys; the private halves, pause.key and alert.key, stay in the bot folder on Carl's
 // PC). Plain variable (wrangler.toml): ALERT_FROM.
 
+import { chainWatch, chainHealth } from './chain-watch.mjs';
+
 // allowances: "upgrade" (upgrade alerts signed with the bot's alert.key: only the bot can use it, AB-101), "urgent"
 // (other urgent emails, and upgrade alerts without the bot's signature) and "normal" (everything else), so a flood of
 // one kind never blocks another. "digest": when the upgrade or urgent allowance is used up, ONE email an hour still
 // goes out saying alerts are being held back (AB-087). "notes": the bot's signed summaries of small changes (AB-207).
-// "resume": the resume emails of the /pause route (AB-210). "system": the cron's own emails, which no route can reach.
+// "resume": the resume emails of the /pause route (AB-210). "system": the cron's own emails, which no caller can reach.
+// "chain": the contract watch's emails (at most one per run), which no caller can reach either.
 // Only emails that really went out count.
 export const LIMITS = {
   upgrade: { perHour: 30, perDay: 300 }, urgent: { perHour: 20, perDay: 100 }, normal: { perHour: 10, perDay: 50 }, digest: { perHour: 1, perDay: 24 },
-  notes: { perHour: 10, perDay: 60 }, resume: { perHour: 4, perDay: 96 }, system: { perHour: 6, perDay: 12 },
+  notes: { perHour: 10, perDay: 60 }, resume: { perHour: 4, perDay: 96 }, system: { perHour: 6, perDay: 12 }, chain: { perHour: 12, perDay: 100 },
   title: 200, body: 20000,
 };
 // (a counter is stored under its allowance's name, so no allowance may be called like a STORED value: 'beat', 'pause'...)
@@ -266,7 +272,7 @@ async function resumeMail(env, deps, lim, { now = Date.now() } = {}) {
 export async function cronCheck(env, deps, now = Date.now()) {
   if (!setUp(env)) return [];
   const lim = deps.limiter(env);
-  const beat = await lim.get('beat'), st = (await lim.get('cron')) || {}, sent = [];
+  const beat = await lim.get('beat'), chain = await lim.get('contracts'), watch = chainHealth(chain, now), st = (await lim.get('cron')) || {}, sent = [];
   const ago = t => (t ? `${Math.round((now - t) / 60e3)} minutes ago` : 'never');
   const say = async (key, title, text) => {
     if (key !== 'alive' && st[key] && now - st[key] < WATCH.repeatMs) return;
@@ -274,24 +280,34 @@ export async function cronCheck(env, deps, now = Date.now()) {
     if (!(await mail(env, deps, lim, 'system', title, text + '\n\n(sent by the afp-alerts worker\'s own check, every 30 minutes)\n'))) { st[key] = now; sent.push(key); }
   };
   const quiet = !beat || now - beat.at > WATCH.quietMs;
-  if (beat && quiet) await say('quiet', 'Bot has gone QUIET', `The bot has not checked in since ${new Date(beat.at).toISOString()} (${ago(beat.at)}). While it is quiet, nothing watches your contracts for upgrades. Is the PC on and the bot window open?`);
+  if (beat && quiet) await say('quiet', 'Bot has gone QUIET', `The bot has not checked in since ${new Date(beat.at).toISOString()} (${ago(beat.at)}). While it is quiet, its own checks of your contracts are off. This worker checks them too, every 5 minutes: ${watch.text}. Is the PC on and the bot window open?`);
   else if (beat && !(beat.watchOkAt && now - beat.watchOkAt < WATCH.staleWatchMs))
     await say('stale', 'Upgrade watch is NOT working', `The bot is running, but its upgrade watch last had a good check ${ago(beat.watchOkAt)}` + (beat.failing.length ? ` (failing: ${beat.failing.join(', ')})` : '') + '. Look at the bot window and bot.log.');
+  if (chain && !watch.ok) await say('chain', 'Contract watch is NOT working', `This worker could not check your contracts on the chain for over 2 hours (${watch.text}). While the bot is off too, nothing watches them.`);
   // AB-210: resumes that got no email of their own yet
   try { if (await resumeMail(env, deps, lim, { now })) sent.push('resumes'); } catch (e) { /* tried again next run */ }
   const day = new Date(now).toISOString().slice(0, 10);
   if (new Date(now).getUTCHours() >= WATCH.aliveHourUtc && st.aliveDay !== day) {
-    await say('alive', `Daily check: ${!beat ? 'no heartbeat yet' : quiet ? 'bot QUIET' : beat.watchOkAt && now - beat.watchOkAt < WATCH.staleWatchMs ? 'all OK' : 'watch NOT OK'}`,
-      `Bot last checked in: ${ago(beat && beat.at)}.\nUpgrade watch last good check: ${ago(beat && beat.watchOkAt)}.\nEmails from the bot: ${beat ? (beat.emails ? 'set up' : 'NOT set up') : 'unknown'}.\nRemote pause: ${beat ? (beat.paused ? 'PAUSED' : 'running') : 'unknown'}.\nVersion: ${(beat && beat.version.slice(0, 7)) || 'unknown'}.\n\nThis email comes once a day. If it stops coming, the alerts worker itself is not working.`);
+    await say('alive', `Daily check: ${!beat ? 'no heartbeat yet' : quiet ? 'bot QUIET' : beat.watchOkAt && now - beat.watchOkAt < WATCH.staleWatchMs ? 'all OK' : 'watch NOT OK'}${watch.ok ? '' : chain ? ' for the bot, contract watch NOT OK' : ' (contract watch not started)'}`,
+      `Bot last checked in: ${ago(beat && beat.at)}.\nUpgrade watch last good check: ${ago(beat && beat.watchOkAt)}.\nEmails from the bot: ${beat ? (beat.emails ? 'set up' : 'NOT set up') : 'unknown'}.\nRemote pause: ${beat ? (beat.paused ? 'PAUSED' : 'running') : 'unknown'}.\nVersion: ${(beat && beat.version.slice(0, 7)) || 'unknown'}.\nContract watch (this worker, also while the bot is off): ${watch.text}.\n\nThis email comes once a day. If it stops coming, the alerts worker itself is not working.`);
     if (sent.includes('alive')) st.aliveDay = day;
   }
   if (sent.length) await lim.put('cron', st);
   return sent;
 }
 
+// the 5-minute cron: one read-only look at our contracts, at most one email (its own allowance)
+export const CHAIN_CRON = '*/5 * * * *';
+export async function chainCheck(env, deps, now = Date.now()) {
+  if (!setUp(env)) return null;
+  const lim = deps.limiter(env);
+  return chainWatch({ fetch: deps.fetch, store: lim, now, mail: async (title, text) =>
+    await lim.take('chain') && !(await mail(env, deps, lim, 'chain', title, text + '\n\n(sent by the afp-alerts worker\'s own contract watch, every 5 minutes)\n')) });
+}
+
 // one counter object for the whole worker: hour and day buckets in UTC, per allowance; plus the heartbeat, the pause
 // decision and the cron's notes
-export const STORED = new Set(['beat', 'cron', 'pause', 'pausemail']);
+export const STORED = new Set(['beat', 'cron', 'pause', 'pausemail', 'contracts']);
 export class AlertLimiter {
   constructor(ctx) { this.ctx = ctx; }
   async fetch(request) {
@@ -346,6 +362,8 @@ export default {
   },
   async scheduled(event, env, ctx) {
     const { EmailMessage } = await import('cloudflare:email');
-    ctx.waitUntil(cronCheck(env, { EmailMessage, limiter: doLimiter }, event.scheduledTime || Date.now()));
+    const now = event.scheduledTime || Date.now();
+    if (event.cron === CHAIN_CRON) ctx.waitUntil(chainCheck(env, { EmailMessage, limiter: doLimiter, fetch: (...a) => fetch(...a) }, now));
+    else ctx.waitUntil(cronCheck(env, { EmailMessage, limiter: doLimiter }, now));
   },
 };
