@@ -1086,9 +1086,9 @@
   // wallet, signed by the new contract key): the upload with all three permission flags on plus initialize (this wallet
   // becomes owner). The page only sends the exact committed build with its own ABI (js/prepared-upload.js
   // checkPreparedVotes; a test checks the fingerprint).
-  const VOTES_WASM_SHA256 = 'a354cf6ffa237bd82264492527168669ff984195f6815ba8c1a609433a11250e';
+  const VOTES_WASM_SHA256 = '8af19e6844b91bb96f3c9a4b92b371c085fdf3d9e950238c4e44e05201237a4e';
   // AB-049: only items the owner opened accept votes. Opening = set_rule(item, mode 0: one wallet, one vote), owner
-  // only, and only while nobody has voted on the item yet (the contract refuses otherwise)
+  // only, once per item: its rule is fixed from then on (AB-200; the contract refuses a second one)
   async function doVtOpen() {
     if (!CFG.votes || !window.VOTES_ABI) throw new Error('This page does not know the Roadmap votes contract.');
     const item = String(($('vtItem') || {}).value || '').trim();
