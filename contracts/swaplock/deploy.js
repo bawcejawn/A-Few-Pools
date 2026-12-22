@@ -3,19 +3,20 @@
 // with all three authorize flags on, on an empty address (AB-180, AB-185). This script is the one way to build that
 // transaction, so it is never put together by hand.
 //   node deploy.js keygen                                        -> makes swaplock-contract.key (keep it on your USB)
-//   node deploy.js deploy <ownerAddress> <settings.json> <rpc> --sha <sha256>
-//                                                                -> prepares ONE transaction (NOT sent): the upload of
-//                                                                   this build (it must be the audited build named by
-//                                                                   --sha) with all three flags on AND initialize with
-//                                                                   the settings file, paid by the owner wallet, signed
-//                                                                   by the contract key, into swaplock-deploy-tx.json.
+//   node deploy.js deploy <ownerAddress> published <rpc>         -> prepares ONE transaction (NOT sent): the upload of
+//                                                                   this build (it must be the audited build pinned
+//                                                                   below) with all three flags on AND initialize with
+//                                                                   the published settings, paid by the owner wallet,
+//                                                                   signed by the contract key, into swaplock-deploy-tx.json.
 //   node deploy.js send <signed file> <rpc>                      -> after the owner wallet signed the file: checks it is
 //                                                                   still exactly that set-up, adds the contract key's
 //                                                                   signature and sends it.
 //   node deploy.js confirm <file> <rpc>                          -> READ-ONLY: code, flags and get_info read back.
 //   node deploy.js verify <contractAddress> [rpc]                -> READ-ONLY: the chain's code fingerprint and flags.
-// settings.json: { "fee_to": "<fee wallet>", "fee_bps": 15, "caps": [{ "token": "<id>", "cap": "<units>" }],
-//                  "tokens": ["<token id>", ...] }. On mainnet only KOIN may be listed for now (AB-187: a paused
+// "published" = the settings in js/pools-config.js (feeTo and koinosSwapLock), the only ones mainnet takes (AB-281: the
+// lock is sealed, so a missing or mistyped KOIN cap could never be repaired). A test network may name a settings.json:
+//                { "fee_to": "<fee wallet>", "fee_bps": 15, "caps": [{ "token": "<id>", "cap": "<units>" }],
+//                  "tokens": ["<token id>", ...] }. On mainnet only KOIN is listed for now (AB-187: a paused
 //                  stablecoin would make a claim revert after its secret is public).
 // The lock has NO owner and can never be changed: the owner wallet only pays the mana. The key is needed only once.
 const fs = require('fs');
@@ -33,9 +34,39 @@ const FLAGS = { authorizesCallContract: true, authorizesTransactionApplication: 
 const MAINNET_CHAIN_ID = 'EiBZK_GGVP0H_fXVAM3j6EAuz3-B-l3ejxRSewi7qIBfSA==';
 const MAINNET_KOIN = '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK';
 
+// The audited build, and the only one this script uploads (AB-283: pinned here, never typed on upload day). The pages
+// recognise the lock by the same fingerprint (kt/tools/cross-chain-swap/src/koinos.js). A change to the contract changes
+// it: then the new build is audited first, and both places change together.
+const SWAPLOCK_WASM_SHA256 = '5da982e105ecb79e4e36c27ce55a2bcab8e9de171e76bcdb77415095e8b212e3';
+// The ABI the build writes beside it (build/swaplock-abi.json, hashed as re-written JSON so line endings don't matter).
+// It turns the settings into bytes and is stored on chain with the lock: a damaged one could drop the fee cap silently.
+const AUDITED_ABI_SHA256 = 'e9c399f4ff9a3c8c36cc135fa667d7eb66b39955b43d77782d59c910033d0ef7';
+
+// Chain ids are compared as bytes: nodes and wallets write the same id as base64url or plain base64, with or without
+// padding (AB-283: a text compare read mainnet as a test network and skipped the mainnet rules).
+function chainIdHex(id) {
+  const t = String(id == null ? '' : id);
+  const b = /^0x[0-9a-f]+$/i.test(t) ? Buffer.from(t.slice(2), 'hex') : /^[A-Za-z0-9+/_-]+={0,2}$/.test(t) ? Buffer.from(t, 'base64') : Buffer.alloc(0);
+  if (b.length !== 34 || b[0] !== 0x12 || b[1] !== 0x20) throw new Error('The network id can not be read. Nothing was prepared or sent.');
+  return b.toString('hex');
+}
+// the one spelling koilib can sign with
+const chainIdText = id => Buffer.from(chainIdHex(id), 'hex').toString('base64').replace(/\+/g, '-').replace(/\//g, '_');
+const sameChain = (a, b) => chainIdHex(a) === chainIdHex(b);
+const isMainnetId = id => sameChain(id, MAINNET_CHAIN_ID);
+
+const networkName = mainnet => (mainnet ? 'Koinos MAINNET' : 'a TEST NETWORK (not mainnet)');
+// What mainnet gets, written here a second time on purpose: js/pools-config.js is what the pages publish, and an edited
+// or damaged copy of it must not be able to seal another fee wallet or cap (1,000 KOIN, chosen by the owner 2026-12-21).
+const MAINNET_SETTINGS = { fee_to: '17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ', fee_bps: 15, caps: [{ token: MAINNET_KOIN, cap: '100000000000' }], tokens: [MAINNET_KOIN] };
+
 const isAddr = a => /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(a || '');
 const sha256 = b => crypto.createHash('sha256').update(b).digest('hex');
-const abi = () => JSON.parse(fs.readFileSync(ABI_FILE, 'utf8'));
+function abi() {
+  const a = JSON.parse(fs.readFileSync(ABI_FILE, 'utf8'));
+  if (sha256(JSON.stringify(a)) !== AUDITED_ABI_SHA256) throw new Error('build/swaplock-abi.json is not the audited one. Rebuild from the audited commit. Nothing was prepared or sent.');
+  return a;
+}
 async function retry(fn, what = 'a read') {
   for (let i = 1; ; i++) { try { return await fn(); } catch (e) { if (i >= 4) throw new Error(`The node kept failing on ${what} (${String(e.message || e).slice(0, 80)}). Nothing was sent. Try again in a minute.`); await new Promise(r => setTimeout(r, 1500 * i)); } }
 }
@@ -60,16 +91,42 @@ async function getMeta(provider, id) {
 }
 const hashHex = h => (!h ? '' : /^0x/i.test(String(h)) ? String(h).slice(2) : Buffer.from(String(h), 'base64').toString('hex')).toLowerCase().replace(/^1220/, '');
 
-// the fee wallet the site uses (js/pools-config.js feeTo), read without running anything else
-function configFeeTo(file = path.join(__dirname, '..', '..', 'js', 'pools-config.js')) {
+// The published settings (js/pools-config.js feeTo and koinosSwapLock), read without running anything else
+function publishedSettings(file = path.join(__dirname, '..', '..', 'js', 'pools-config.js')) {
   const box = { window: {} };
   require('vm').runInNewContext(fs.readFileSync(file, 'utf8'), box, { timeout: 1000 });
-  const to = box.window.POOLS_CONFIG && box.window.POOLS_CONFIG.feeTo;
-  if (!isAddr(String(to || ''))) throw new Error('js/pools-config.js has no Koinos fee wallet (feeTo). Nothing was prepared.');
-  return to;
+  const cfg = box.window.POOLS_CONFIG || {}, l = cfg.koinosSwapLock || {};
+  if (!isAddr(String(cfg.feeTo || ''))) throw new Error('js/pools-config.js has no Koinos fee wallet (feeTo). Nothing was prepared.');
+  if (!Array.isArray(l.caps) || !Array.isArray(l.tokens) || !l.caps.some(c => c && c.token === MAINNET_KOIN)) throw new Error('js/pools-config.js has no swap lock settings with a KOIN fee cap (koinosSwapLock). Nothing was prepared.');
+  return { fee_to: cfg.feeTo, fee_bps: l.feeBps, caps: Array.from(l.caps, c => ({ token: String(c.token), cap: String(c.cap) })), tokens: Array.from(l.tokens, String) };
 }
 
-/** The settings file, checked the way initialize checks them (and the mainnet KOIN-only rule). Throws with plain words. */
+// initialize's bytes worked out here by hand (assembly/proto/swaplock.proto), with no ABI and no koilib involved
+const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+function addrBytes(a) {
+  let n = 0n;
+  for (const ch of a) n = n * 58n + BigInt(B58.indexOf(ch));
+  const h = n.toString(16);
+  return Buffer.concat([Buffer.alloc(/^1*/.exec(a)[0].length), Buffer.from(h.length % 2 ? '0' + h : h, 'hex')]);
+}
+function varint(v) { const out = []; let n = BigInt(v); while (n > 127n) { out.push(Number(n & 127n) | 128); n >>= 7n; } out.push(Number(n)); return Buffer.from(out); }
+const bytesField = (id, b) => Buffer.concat([varint(id * 8 + 2), varint(b.length), b]);
+const numField = (id, v) => (BigInt(v) === 0n ? Buffer.alloc(0) : Buffer.concat([varint(id * 8), varint(v)]));
+const settingsBytes = s => Buffer.concat([
+  s.fee_to ? bytesField(1, addrBytes(s.fee_to)) : Buffer.alloc(0),
+  numField(2, s.fee_bps),
+  ...s.caps.map(c => bytesField(3, Buffer.concat([bytesField(1, addrBytes(c.token)), numField(2, c.cap)]))),
+  ...s.tokens.map(t => bytesField(4, addrBytes(t))),
+]);
+/** Throws unless the operation is this lock's initialize carrying exactly these settings (fee cap included). */
+function checkInitialize(op, contract, settings) {
+  const c = op && op.call_contract;
+  const ok = c && c.contract_id === contract && Number(c.entry_point) === crypto.createHash('sha256').update('initialize').digest().readUInt32BE(0)
+    && Buffer.from(String(c.args || ''), 'base64').equals(settingsBytes(settings));
+  if (!ok) throw new Error('The initialize step does not carry exactly these settings. Nothing was prepared or sent.');
+}
+
+/** The settings file, checked the way initialize checks them (on mainnet: exactly the published ones). Throws with plain words. */
 function readSettings(s, { mainnet = false, contract = '' } = {}) {
   const no = m => { throw new Error(m + ' Nothing was prepared.'); };
   if (!s || typeof s !== 'object') no('The settings file is not a JSON object.');
@@ -83,21 +140,26 @@ function readSettings(s, { mainnet = false, contract = '' } = {}) {
   if (mainnet && !(tokens.length === 1 && tokens[0] === MAINNET_KOIN)) no(`On mainnet only KOIN (${MAINNET_KOIN}) can be listed for now (audit AB-187).`);
   // the lock is sealed: on mainnet a typo or a swapped settings file must not send the fee to the wrong wallet forever
   if (mainnet && fee_bps !== 15) no('On mainnet the fee must be fee_bps 15 (0.15%), the A Few Pools fee.');
-  if (mainnet && fee_to !== configFeeTo()) no(`On mainnet fee_to must be the A Few Pools fee wallet in js/pools-config.js (${configFeeTo()}).`);
+  const pub = mainnet ? publishedSettings() : null;
+  if (mainnet && JSON.stringify(pub) !== JSON.stringify(MAINNET_SETTINGS)) no('js/pools-config.js (feeTo, koinosSwapLock) does not say what this script was audited with. Get a clean copy of the code.');
+  if (mainnet && fee_to !== pub.fee_to) no(`On mainnet fee_to must be the A Few Pools fee wallet in js/pools-config.js (${pub.fee_to}).`);
   const caps = (Array.isArray(s.caps) ? s.caps : []).map(c => ({ token: String(c && c.token || ''), cap: String(c && c.cap || '') }));
   if (caps.length > 10) no('At most 10 fee caps.');
   for (const c of caps) if (!isAddr(c.token) || !/^[1-9][0-9]*$/.test(c.cap)) no('Each fee cap needs a token and a whole number above 0.');
   if (new Set(caps.map(c => c.token)).size !== caps.length) no('A token can have only one fee cap.');
+  if (mainnet && (JSON.stringify(caps) !== JSON.stringify(pub.caps) || JSON.stringify(tokens) !== JSON.stringify(pub.tokens) || fee_bps !== pub.fee_bps)) {
+    no(`On mainnet the fee caps and tokens must be exactly the published ones (js/pools-config.js koinosSwapLock: ${pub.caps.map(c => `at most ${Number(c.cap) / E8} of ${c.token}`).join(', ')}). Use "published" instead of a settings file.`);
+  }
   return { fee_to, fee_bps, caps, tokens };
 }
 
 // the exact operations of the set-up transaction: the upload of this build with all three flags on, then initialize
 async function setupOps(provider, signer, settings, bytecode = fs.readFileSync(WASM), ABI = abi(), Contract = K().Contract) {
   const c = new Contract({ id: signer.address, abi: ABI, provider, signer, bytecode });
-  return [
-    (await c.deploy({ abi: JSON.stringify(ABI), ...FLAGS, onlyOperation: true })).operation,
-    (await c.functions.initialize(settings, { onlyOperation: true })).operation,
-  ];
+  const upload = (await c.deploy({ abi: JSON.stringify(ABI), ...FLAGS, onlyOperation: true })).operation;
+  const init = (await c.functions.initialize(settings, { onlyOperation: true })).operation;
+  checkInitialize(init, signer.address, settings);
+  return [upload, init];
 }
 
 async function verify(contract, rpc) {
@@ -119,25 +181,24 @@ async function hasCode(provider, id, v) {
 }
 
 async function deploy(owner, settingsFile, rpc) {
-  if (!isAddr(owner)) throw new Error('Give the owner wallet that pays: node deploy.js deploy <ownerAddress> <settings.json> <rpc> --sha <sha256>');
-  if (!rpc || !/^https?:\/\//.test(rpc)) throw new Error('Give the node explicitly: node deploy.js deploy <owner> <settings.json> https://api.koinos.io --sha <sha256>');
-  const want = (process.argv[process.argv.indexOf('--sha') + 1] || '').toLowerCase();
-  if (!process.argv.includes('--sha') || !/^[0-9a-f]{64}$/.test(want)) throw new Error('Name the audited build: --sha <its sha256>. Nothing was prepared.');
+  if (!isAddr(owner)) throw new Error('Give the owner wallet that pays: node deploy.js deploy <ownerAddress> published <rpc>');
+  if (!rpc || !/^https?:\/\//.test(rpc)) throw new Error('Give the node explicitly: node deploy.js deploy <owner> published https://api.koinos.io');
   const bytecode = fs.readFileSync(WASM), wasm = sha256(bytecode);
-  if (wasm !== want) throw new Error(`This build is ${wasm}, not the audited ${want}. Rebuild from the audited commit. Nothing was prepared.`);
+  if (wasm !== SWAPLOCK_WASM_SHA256) throw new Error(`This build is ${wasm}, not the audited ${SWAPLOCK_WASM_SHA256}. Rebuild from the audited commit. Nothing was prepared.`);
   const provider = new (K().Provider)([rpc]);
   const signer = loadKey(provider);
   if (owner === signer.address) throw new Error('The owner must be a wallet, never the lock itself. Nothing was prepared.');
-  const mainnet = (await retry(() => provider.getChainId(), 'the network id')) === MAINNET_CHAIN_ID;
-  const settings = readSettings(JSON.parse(fs.readFileSync(settingsFile, 'utf8')), { mainnet, contract: signer.address });
-  console.log(`Lock contract     ${signer.address}\nCode fingerprint  ${wasm}\nOwner (pays)      ${owner}\nFee               ${settings.fee_bps} bps to ${settings.fee_to || '(none)'}\nTokens            ${settings.tokens.join(', ')}`);
+  const chainId = await retry(() => provider.getChainId(), 'the network id');
+  const mainnet = isMainnetId(chainId);
+  const settings = readSettings(settingsFile === 'published' ? publishedSettings() : JSON.parse(fs.readFileSync(settingsFile, 'utf8')), { mainnet, contract: signer.address });
+  console.log(`Network           ${networkName(mainnet)}\nLock contract     ${signer.address}\nCode fingerprint  ${wasm}\nOwner (pays)      ${owner}\nFee               ${settings.fee_bps} bps to ${settings.fee_to || '(none)'}\nMost per claim    ${settings.caps.map(c => `${c.cap} units of ${c.token}${c.token === MAINNET_KOIN ? ` (${Number(c.cap) / E8} KOIN)` : ''}`).join(', ') || '(no cap)'}\nTokens            ${settings.tokens.join(', ')}`);
   const v = await verify(signer.address, rpc);
   if (await hasCode(provider, signer.address, v)) throw new Error('There is already code at this address. deploy is only for a brand-new lock. Nothing was prepared.');
   const rc = Number(await retry(() => provider.getAccountRc(owner), 'the owner\'s mana')), need = await uploadCost(provider, bytecode.length);
   console.log(`Owner wallet mana ${(rc / E8).toFixed(2)} KOIN${need ? `   this needs about ${(need / E8).toFixed(2)}` : ''}`);
   if (need && rc < need * 1.25) throw new Error(`Not enough mana on the owner wallet (has ${(rc / E8).toFixed(2)}, needs about ${(need * 1.25 / E8).toFixed(2)} with a margin). Nothing was prepared.`);
   const rcLimit = String(Math.floor(need ? Math.min(rc * 0.95, need * 1.5) : rc * 0.95));
-  const tx = new (K().Transaction)({ provider, signer, options: { payer: owner, rcLimit } });
+  const tx = new (K().Transaction)({ provider, signer, options: { payer: owner, rcLimit, chainId: chainIdText(chainId) } });
   for (const op of await setupOps(provider, signer, settings, bytecode)) await tx.pushOperation(op);
   await tx.prepare();
   const t = tx.transaction;
@@ -162,20 +223,22 @@ async function sendSigned(file, rpc) {
   const provider = new (K().Provider)([rpc]);
   const signer = loadKey(provider, f.contract);
   const h = t.header, bytecode = fs.readFileSync(WASM);
-  if (f.wasm_sha256 !== sha256(bytecode)) no('The file names other code than this build.');
-  const mainnet = h.chain_id === MAINNET_CHAIN_ID;
+  if (sha256(bytecode) !== SWAPLOCK_WASM_SHA256) no('This build is not the audited one. Rebuild from the audited commit.');
+  if (f.wasm_sha256 !== SWAPLOCK_WASM_SHA256) no('The file names other code than the audited build.');
+  const nodeChain = await retry(() => provider.getChainId(), 'the network id');
+  if (!sameChain(h.chain_id, nodeChain)) no('The file is for another network than this node.');
+  const mainnet = isMainnetId(nodeChain);
   const settings = readSettings(f.settings, { mainnet, contract: f.contract });
   if (h.payer !== f.owner || (h.payee && h.payee !== f.owner)) no('The file is not paid by the owner wallet.');
   const ops = JSON.parse(JSON.stringify(await setupOps(provider, signer, settings, bytecode)));
   if (JSON.stringify(t.operations) !== JSON.stringify(ops)) no('The file\'s operations are not exactly the upload of this build with the three flags on plus initialize with these settings.');
-  if (h.chain_id !== await retry(() => provider.getChainId(), 'the network id')) no('The file is for another network than this node.');
   if (h.nonce !== await retry(() => provider.getNextNonce(f.owner), 'the owner\'s transaction count')) no('The file is out of date (the owner wallet sent something since). Prepare it again.');
   const rc = Number(h.rc_limit || 0), have = Number(await retry(() => provider.getAccountRc(f.owner), 'the owner\'s mana'));
   if (!(rc > 0) || rc > have) no(`The mana limit (${(rc / E8).toFixed(2)} KOIN) is not within the owner wallet's mana (${(have / E8).toFixed(2)} KOIN).`);
   const need = await uploadCost(provider, bytecode.length);
   if (need && rc < need / 2) no(`The mana limit (${(rc / E8).toFixed(2)} KOIN) is too low for this upload.`);
   if (await hasCode(provider, f.contract, await verify(f.contract, rpc))) no('There is already code at this address.');
-  const rebuilt = await K().Transaction.prepareTransaction({ header: { chain_id: h.chain_id, rc_limit: h.rc_limit, nonce: h.nonce, payer: h.payer, ...(h.payee ? { payee: h.payee } : {}) }, operations: ops });
+  const rebuilt = await K().Transaction.prepareTransaction({ header: { chain_id: chainIdText(h.chain_id), rc_limit: h.rc_limit, nonce: h.nonce, payer: h.payer, ...(h.payee ? { payee: h.payee } : {}) }, operations: ops });
   if (rebuilt.id !== t.id) no('The transaction id does not match its contents.');
   const ownerSigs = [];
   for (const s of Array.isArray(t.signatures) ? t.signatures : []) {
@@ -185,7 +248,7 @@ async function sendSigned(file, rpc) {
   if (!ownerSigs.length) no('The file has no valid signature from the owner wallet.');
   const tx = { ...rebuilt, signatures: [ownerSigs[0]] };
   await signer.signTransaction(tx);
-  console.log(`Sending (checked): swap lock upload of ${f.contract}, paid by ${f.owner}, mana limit ${(rc / E8).toFixed(2)} KOIN, id ${tx.id}`);
+  console.log(`Sending to ${networkName(mainnet)} (checked): swap lock upload of ${f.contract}, paid by ${f.owner}, mana limit ${(rc / E8).toFixed(2)} KOIN, id ${tx.id}`);
   const { transaction, receipt } = await provider.sendTransaction(tx, true);
   fs.writeFileSync(p, JSON.stringify({ ...f, sent: new Date().toISOString(), transaction: tx }));
   try { await transaction.wait('byBlock', 120000); } catch (e) { console.log('note: no block seen yet; confirm will tell'); }
@@ -219,14 +282,18 @@ async function confirm(file, rpc) {
   const v = await verify(f.contract, rpc);
   let info = null; try { info = (await new (K().Contract)({ id: f.contract, abi: abi(), provider }).functions.get_info()).result || null; } catch (e) {}
   const m = v.meta || {}, bad = infoProblems(info, f.settings);
+  // the file itself may be edited: on mainnet its settings must be the published ones too
+  let mainnet = null; try { mainnet = isMainnetId(await retry(() => provider.getChainId(), 'the network id')); } catch (e) {}
+  if (mainnet !== null) { try { readSettings(f.settings, { mainnet, contract: f.contract }); } catch (e) { bad.push(String(e.message).replace(' Nothing was prepared.', '')); } }
   const lines = [
-    [v.live ? v.live === f.wasm_sha256 : null, 'the contract runs the audited build ' + f.wasm_sha256.slice(0, 16) + '...'],
+    [mainnet === null ? null : true, `network: ${mainnet === null ? 'this node did not say' : networkName(mainnet)}`],
+    [v.live ? v.live === SWAPLOCK_WASM_SHA256 : null, 'the contract runs the audited build ' + SWAPLOCK_WASM_SHA256.slice(0, 16) + '...'],
     [v.live ? !!(m.authorizes_call_contract && m.authorizes_transaction_application && m.authorizes_upload_contract) : null, 'all three permission flags on (the code can never be replaced)'],
-    [!!info && !bad.length, 'get_info shows the settings of the file' + (bad.length ? ` (${bad.join('; ')})` : '')],
+    [!!info && !bad.length, 'get_info shows the settings of the file, and on mainnet they are the published ones' + (bad.length ? ` (${bad.join('; ')})` : '')],
   ];
   for (const [ok, what] of lines) console.log(`${ok === true ? 'ok  ' : ok === null ? '??  ' : 'FAIL'}  ${what}`);
-  if (lines.every(([ok]) => ok === true)) console.log(`\nCONFIRMED  the swap lock is live at ${f.contract}. Send Claude this address. Keep the key offline: it is not needed again.`);
-  else if (lines.every(([ok]) => ok !== false)) { console.log('\nINCONCLUSIVE  this node cannot show the code. Run confirm again with https://api.koinos.io'); process.exitCode = 2; }
+  if (lines.every(([ok]) => ok === true)) console.log(`\nCONFIRMED  the swap lock is live on ${networkName(mainnet)} at ${f.contract}. Send Claude this address. Keep the key offline: it is not needed again.`);
+  else if (lines.every(([ok]) => ok !== false)) { console.log('\nINCONCLUSIVE  this node cannot show everything. Run confirm again with https://api.koinos.io'); process.exitCode = 2; }
   else { console.log('\nNOT CONFIRMED  see the lines above. Send Claude this output.'); process.exitCode = 1; }
 }
 
@@ -243,7 +310,7 @@ async function main() {
   if (cmd === 'send') return sendSigned(a, b);
   if (cmd === 'confirm') return confirm(a, b);
   if (cmd === 'verify') return verify(a, b || process.env.KOINOS_RPC || 'https://api.koinos.io');
-  console.log('Usage: node deploy.js keygen | deploy <owner> <settings.json> <rpc> --sha <sha256> | send <signed file> <rpc> | confirm <file> <rpc> | verify <contract> [rpc]');
+  console.log('Usage: node deploy.js keygen | deploy <owner> published <rpc> | send <signed file> <rpc> | confirm <file> <rpc> | verify <contract> [rpc]');
 }
 if (require.main === module) main().catch(e => { console.error(e.message || e); process.exit(1); });
-module.exports = { setupOps, readSettings, infoProblems, FLAGS, MAINNET_KOIN, MAINNET_CHAIN_ID };
+module.exports = { setupOps, readSettings, publishedSettings, settingsBytes, checkInitialize, infoProblems, sameChain, isMainnetId, chainIdText, FLAGS, MAINNET_KOIN, MAINNET_CHAIN_ID, MAINNET_SETTINGS, SWAPLOCK_WASM_SHA256, AUDITED_ABI_SHA256 };

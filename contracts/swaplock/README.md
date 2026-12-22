@@ -20,11 +20,15 @@ the fee wallet itself pays no fee. Every call that changes something must come s
 refuses every upload (sealed) and every transaction the lock itself would pay for; only the contract's own code moves its
 tokens. A transaction someone else pays for may still carry the key's signature: after initialize nothing listens to it.
 
-Only the listed tokens can be locked (planned: KOIN, vUSDT, vUSDC), so no unknown token code runs in a claim or refund.
+Only the listed tokens can be locked (on mainnet KOIN only for now, AB-187), so no unknown token code runs in a claim or refund.
 A listed token that later refuses or shortens transfers can still strand its locks (sealed, no rescue): that risk is
 limited to the tokens chosen on upload day. If a listed token ever loses balance some other way (an admin burn or
 freeze), claims and refunds keep working first come, first served while the balance lasts, and new locks of that token
-are refused. Fee caps are also set on upload day, in each token's smallest units: a
-KOIN cap must be worked out from the KOIN price that day (the pages show the cap as a KOIN amount, never in dollars).
+are refused.
+
+Fee caps are fixed at upload too, in each token's smallest units. The published settings are in one place,
+`koinosSwapLock` in `js/pools-config.js` (with `feeTo`): 0.15%, KOIN only, at most **1,000 KOIN** a claim (Carl, 2026-12-21:
+about $15 with KOIN at $0.015; the lock counts KOIN, never dollars). On mainnet `deploy.js` takes only exactly those, and only
+the audited build pinned in it; the pages refuse a lock whose settings on chain differ (audit AB-281, AB-283).
 
 Build: `npm ci --ignore-scripts && npm run build` (wasm in `build/release/swaplock.wasm`). Tests: `npm test`.
