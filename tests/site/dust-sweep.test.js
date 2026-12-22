@@ -185,6 +185,16 @@ test('send flow: prices moved past the slippage limit after the first transactio
   assert.match(F.el('dsStatus').textContent, /Stopped\. Already sold: AAA, BBB, CCC, DDD/);
 });
 
+test('send flow: an unconfirmed transaction stops the next one and is not called sold', async () => {
+  const kdx = ['AAA', 'BBB', 'CCC', 'DDD', 'EEE'].map((s, i) => pair('p' + i, s, KOIN, 100000, 100000));
+  const bal = { AAA: 10n * E8, BBB: 10n * E8, CCC: 10n * E8, DDD: 10n * E8, EEE: 1000n * E8 };
+  const F = await load({ kdx, bal, confirmed: false });
+  F.D.set(KOIN, Object.keys(bal).map(id => ({ id, bal: bal[id], amt: bal[id] })), Object.keys(bal));
+  await assert.rejects(F.D.go(), /not confirmed yet/);
+  assert.strictEqual(F.sends.length, 1);
+  assert.doesNotMatch(F.el('dsStatus').textContent, /Already sold/);
+});
+
 test('send flow: balances are read again at send time, and an emptied token is left out', async () => {
   const kdx = ['AAA', 'BBB'].map((s, i) => pair('p' + i, s, KOIN, 100000, 100000));
   const bal = { AAA: 10n * E8, BBB: 0n };

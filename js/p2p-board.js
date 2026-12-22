@@ -91,23 +91,32 @@ const reader = (address, provider) => (method, args) => board(address, provider)
 export const PAGE = 20;
 export const NOT_ALL_SHOWN = 'Some offers may not be shown: the board changed while it was read, or it is very long. Read it again to refresh.'; // the board answers at most 20 entries a call (notes are up to 1000 bytes each)
 
-// Reads a whole open list page by page. The board keeps only open entries there (plus expired ones not swept out yet),
-// so cancelled or expired spam can't push open ones out of view (audit RUN 2 lead, as the EVM board's AB-103/AB-104).
-// A cancel between two reads moves the last entry into the gap, which can hide one entry: entries are de-duplicated,
-// and `complete` is true only when the whole list was read and its total did not change meanwhile (pages show a
-// "refresh" line otherwise). Returns { list, complete, stale } (stale: closed ids seen; the board's own sweeps take
-// them out as new posts come, and anyone may pass them to its prune).
-async function readOpenList(read, method, args, now, pages, newest = false) {
+// Reads a whole open list. The board keeps only open entries there (plus expired ones not swept out yet), so cancelled
+// or expired spam can't push open ones out of view (audit RUN 2 lead, as the EVM board's AB-103/AB-104).
+// AB-217: the pages are read from the END of the list to its start. A cancel moves the last entry DOWN into the gap
+// (Offers.ts _drop) and nothing ever moves up, so an entry that was there when the read began is either already read or
+// still ahead of the read: a cancel (even with a new post in the same transaction, which leaves the total as it was)
+// can't hide it. The first page is read first (it says how long the list is) and again at the end.
+// `complete` is about the entries that were there when the read began (a later post shows on the next read). It is true
+// only when every page down to the start was read in full and the total did not change meanwhile (pages show a
+// "refresh" line otherwise). At most `pages` pages: newest = the last ones of the list (replies: free
+// messages can flood a list and new ones are added at the end, AB-076), otherwise the first ones.
+// partial: a failed read after the first page keeps what was read, marked incomplete (AB-129).
+// Returns { list, complete, stale } (stale: closed ids seen; the board's own sweeps take them out as new posts come,
+// and anyone may pass them to its prune).
+async function readOpenList(read, method, args, now, pages, { newest = false, partial = false } = {}) {
   const list = [];
   const stale = [];
   const seen = new Set();
-  let total = 0n;
-  let first = null;
-  let changed = false;
-  let got = 0n;
-  let base = 0n;
-  let skipped = false;
-  const take = (page) => {
+  let total = null; // as the first page said
+  let complete = true;
+  const readPage = async (p) => {
+    const { result } = await read(method, { ...args, skip: String(p * PAGE), limit: PAGE });
+    const said = Number(result?.total ?? 0);
+    const page = (result?.listings ?? []).map(normalizeListing);
+    if (total === null) total = said;
+    else if (said !== total) complete = false;
+    if (page.length < Math.min(PAGE, Math.max(0, said - p * PAGE))) complete = false; // a short answer
     for (const l of page) {
       if (seen.has(l.id)) continue;
       seen.add(l.id);
@@ -115,27 +124,20 @@ async function readOpenList(read, method, args, now, pages, newest = false) {
       else stale.push(l.id);
     }
   };
-  for (let p = 0; p < pages; p++) {
-    const { result } = await read(method, { ...args, skip: String(base + BigInt(p * PAGE)), limit: PAGE });
-    total = BigInt(result?.total ?? 0);
-    if (first === null) first = total;
-    else if (total !== first) changed = true;
-    const page = (result?.listings ?? []).map(normalizeListing);
-    take(page);
-    got += BigInt(page.length);
-    // AB-076: newest (replies): free messages can flood a list past what is read, and new ones are added at the end.
-    // Then the first page (already read) is kept, and the rest of the reads cover the END of the list, so a real reply
-    // posted after a flood is usually seen. Not always: a removal swaps the last entry into the gap (Offers.ts), so a
-    // spammer who cancels a middle message can move it into the unread middle. The list is then not complete (the page
-    // says so).
-    if (newest && p === 0 && total > BigInt(pages * PAGE)) {
-      base = total - BigInt((pages - 1) * PAGE) - BigInt(PAGE);
-      skipped = true;
-      continue;
+  await readPage(0);
+  const count = Math.ceil(total / PAGE);
+  if (count > pages) complete = false;
+  const top = newest ? count : Math.min(count, pages);
+  const bottom = newest ? Math.max(0, count - pages) : 0;
+  if (top > 1) {
+    try {
+      for (let p = top - 1; p >= bottom; p--) await readPage(p);
+    } catch (e) {
+      if (!partial) throw e;
+      complete = false;
     }
-    if (page.length < PAGE || base + BigInt((p + 1) * PAGE) >= total) break;
   }
-  return { list, complete: !skipped && got >= total && !changed, stale };
+  return { list, complete, stale };
 }
 
 /** Open paid listings of one kind (escrow or cross-chain; 0 = both), up to `pages` pages of 20. Messages are not here
@@ -148,11 +150,11 @@ export async function openListings({ provider, address, kind, now, pages = 100, 
 
 /** The open messages that answer listing (or message) `id`, newest first (up to `pages` pages of 20). Messages are
  *  free, so many wallets can flood one listing (3 each): past `pages` pages the first page and the END of the list (the
- *  newest) are read (AB-076). With details: true the page learns whether it saw them all. */
-// all: true reads the whole list front to back (up to `pages` pages), never the first-page-plus-end shortcut (AB-129)
-export async function replies({ provider, address, id, now, pages = 10, details = false, all = false, read = reader(address, provider) }) {
+ *  newest) are read (AB-076). With details: true the page learns whether it saw them all; partial: true keeps what was
+ *  read when a later page fails (marked incomplete). */
+export async function replies({ provider, address, id, now, pages = 10, details = false, partial = false, read = reader(address, provider) }) {
   const want = BigInt(id);
-  const r = await readOpenList(read, 'get_replies', { id: String(want) }, now, pages, !all);
+  const r = await readOpenList(read, 'get_replies', { id: String(want) }, now, pages, { newest: true, partial });
   r.list = r.list.filter((l) => l.kind === KIND.message && l.refId === want).sort((a, b) => (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
   return details ? r : r.list;
 }
@@ -165,11 +167,10 @@ export async function inbox({ provider, address, mine, now, keep = () => true, r
   const list = [];
   let complete = true;
   for (const l of mine) {
-    let r = await replies({ id: l.id, now, read, details: true });
-    // AB-129: a flooded list is then read in full (a spammer's cancel can move the real reply into the middle that
-    // the first-page-plus-end read skips). Reads cost nothing; at most ALL_REPLY_PAGES pages of 20.
-    // A failed full read keeps the quick result (marked incomplete): a spammer can't turn "incomplete" into "nothing"
-    if (!r.complete) { try { r = await replies({ id: l.id, now, read, details: true, all: true, pages: ALL_REPLY_PAGES }); } catch (e) { r.complete = false; } }
+    // AB-129 / AB-217: one read of the whole list, newest first (readOpenList), so there is no quick result a longer
+    // read could lose. Reads cost nothing; at most ALL_REPLY_PAGES pages of 20 (and the first page once more). A read
+    // that fails part way keeps the newest replies it has, marked incomplete: a flood can't turn the inbox into nothing.
+    const r = await replies({ id: l.id, now, read, details: true, partial: true, pages: ALL_REPLY_PAGES });
     if (!r.complete) complete = false;
     for (const m of r.list) if (keep(m)) list.push(m);
   }

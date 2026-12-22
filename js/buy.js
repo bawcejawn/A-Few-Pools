@@ -42,7 +42,8 @@
     if (!ok) return;
     const ops = [await k.approveOpIfNeeded('koin', q.amountIn), await k.swapOp(q.amountIn, minOut, ['koin', 'vhp'])];
     const res = await k.send(ops, { kind: 'buy', label: label || `Bought VHP with ${k.fmt(amountKoin, 2)} KOIN` });
-    if (res && res.delta) {
+    if (res && res.status !== 'confirmed') k.toast('Sent, but not confirmed yet. Check your activity and your balances before you try again.', 'info', 12000);
+    else if (res && res.delta) {
       const got = res.delta.vhp, paid = -res.delta.koin;
       k.toast(`Done: +${k.fmt(got, 4)} VHP for ${k.fmt(paid, 4)} KOIN, ${k.fmt(got - paid, 4)} more VHP than burning.`, 'ok', 12000);
     }
