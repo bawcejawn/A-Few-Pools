@@ -49,6 +49,9 @@ const { SYSTEM_TOKENS, GUARD_OFF_CODE } = require('./code-check');
 // AB-070: the bot adds its fees/earned KOIN to a pool only while the pool's price is within this % of its own
 // time-weighted average since the previous check
 const REINVEST_PRICE_BAND_PCT = 3;
+// AB-204: a fee token's own price history (aggRef): over this many minutes at least, one reading per 15 minutes, a day of
+// them (96), and never more than 10% under the oldest ones
+const AGG_REF = Object.freeze({ minutes: 240, apartMs: 15 * 60e3, keep: 96, dayFall: 0.9 });
 // DRUGS, KOINDX and MK are loop start tokens since 2026-12-15 (Carl); named here so the log never shows their address
 // (DRUGS and MK are KoinCity tokens, not on the KoinDX token list the bot learns names from)
 const SYMS = { [VETH]: 'vETH', [VUSDT]: 'vUSDT', [VUSDC]: 'vUSDC', '17t977jJZ7DYKPQsjqtStbpvmde1DditXW': 'UP', [RLE]: 'RLE', koin: 'KOIN', vhp: 'VHP',
@@ -2345,7 +2348,9 @@ class Bot {
     a.small = a.small || {}; // token -> when its waiting amount was first seen worth less than the conversion minimum
     a.unpriced = a.unpriced || {}; // token -> since when it has had no price (no route, or none left in the wallet)
     a.kept = a.kept || {}; // token -> fees in a kept token (aggFees.keepTokens): never sold
-    a.ref = a.ref && typeof a.ref === 'object' ? a.ref : {}; // AB-089: token -> earlier main-node prices [{ at, rate }]
+    // AB-089: token -> earlier main-node prices [{ at, rate }]. AB-204: readings saved before refV 2 can hold prices the
+    // bot had refused, so they are dropped once
+    a.ref = a.refV === 2 && a.ref && typeof a.ref === 'object' ? a.ref : {}; a.refV = 2;
     a.booked = Array.isArray(a.booked) ? a.booked : []; // ids of the last fee transactions booked (AB-046: never twice)
     return a;
   }
@@ -2618,7 +2623,9 @@ class Bot {
     const listed = await this.aggListed();
     // entries booked before this check existed (or no longer listed) are dropped, never converted
     const keep = this.aggKeep();
-    for (const t of Object.keys(a.ref)) if (!Object.prototype.hasOwnProperty.call(a.owed, t)) delete a.ref[t]; // AB-089: readings only for waiting piles
+    // AB-204: a sold token's readings stay until they are a day old, so nobody can make the bot learn the price afresh
+    // (from his own pushed price) right after a sale
+    for (const t of Object.keys(a.ref)) if (!Object.prototype.hasOwnProperty.call(a.owed, t) && !(Array.isArray(a.ref[t]) && a.ref[t].some(r => r && Date.now() - r.at <= 864e5))) delete a.ref[t];
     for (const token of Object.keys(a.owed)) if (!this.aggTrusted(token, listed)) { this.record({ kind: 'agg-drop', token, amount: a.owed[token] }); this.log(`aggregator fee: dropped ${token} (not a trusted token)`); delete a.owed[token]; }
     this.saveAgg();
     if (!Object.keys(a.owed).length) return;
@@ -2648,18 +2655,20 @@ class Bot {
       route = sure;
       const out = route.plan.amountOut;
       // AB-089: the minimum also comes from a price that does not depend on this moment: the median of this token's
-      // earlier main-node prices (at least aggFees.refMinutes old in all, readings 5+ minutes apart). Selling waits
+      // earlier main-node prices (over at least aggFees.refMinutes, readings 15+ minutes apart). Selling waits
       // while it has too few readings, or while the price now is more than aggFees.maxBelowRefPct below that median
-      // (someone may have pushed it down just now). Today's price joins the readings only afterwards.
+      // (someone may have pushed it down just now). This price joins the readings only when it is not refused (AB-204).
       // the price is read for a small probe amount (1% of the pile), so a growing pile's own price impact never looks
       // like a price drop; the minimum then scales this trade's quote by reference / now
-      const probe = amt / 100n > 0n ? amt / 100n : 1n;
-      const pp = this.planSegments(route.hops, probe);
-      const ref = this.aggRef(token, pp && pp.amountOut > 0n ? Number(pp.amountOut) / Number(probe) : 0, out);
+      // (AB-204: a probe that fetches under 10,000 units is too coarse to be a price, rounding alone could halve it: then
+      // the whole pile is the probe, and dust too small even for that teaches the bot nothing)
+      let probe = amt / 100n > 0n ? amt / 100n : 1n, pp = this.planSegments(route.hops, probe);
+      if (!pp || pp.amountOut < 10000n) { probe = amt; pp = this.planSegments(route.hops, probe); }
+      if (!pp || pp.amountOut < 10000n) { this.logEvery('agg-dust:' + token, 3600e3, `aggregator fee: ${symOf(token)} waits: too little of it yet to read its price`); if (!(a.ref[token] || []).length) this.aggSmall(token, floor, dropMs); continue; }
+      const ref = this.aggRef(token, pp.amountOut > 0n ? Number(pp.amountOut) / Number(probe) : 0, out);
       if (!ref.ok) { this.logEvery('agg-ref:' + token, 3600e3, `aggregator fee: ${symOf(token)} waits: ${ref.why}`); continue; }
       if (out < floor) {
-        a.small[token] = a.small[token] || Date.now();
-        if (Date.now() - a.small[token] >= dropMs) { this.aggDrop(token, `worth under ${toK(floor)} KOIN for ${Math.round(dropMs / 3600e3)} hours`); continue; }
+        if (this.aggSmall(token, floor, dropMs)) continue;
         this.logEvery('agg-small:' + token, 3600e3, `aggregator fee: ${symOf(token)} waits until it is worth ${toK(floor)} KOIN (now ~${toK(out).toFixed(6)})`);
         continue;
       }
@@ -2720,28 +2729,47 @@ class Bot {
       else { a.parked[it.token] = Date.now() + 30 * 60e3; this.saveAgg(); this.log(`aggregator fee conversion refused (nothing moved), retry in 30 min: ${it.token} ${t1.refused.slice(0, 200)}`); }
     }
   }
-  // AB-089: is this main-node price (KOIN per token unit, for a small probe amount) close enough to the token's own
-  // earlier prices? Records it. { ok, why } or { ok: true, minOut }: minOut = this trade's quote `out` scaled to the
-  // reference price, less aggFees.maxBelowRefPct (default 5%), never above `out`
+  // a pile worth less than the minimum: remembers since when, and lets it go after aggFees.dropAfterHours (true = let go)
+  aggSmall(token, floor, dropMs) {
+    const a = this.agg;
+    a.small[token] = a.small[token] || Date.now();
+    if (Date.now() - a.small[token] < dropMs) return false;
+    this.aggDrop(token, `worth under ${toK(floor)} KOIN for ${Math.round(dropMs / 3600e3)} hours`);
+    return true;
+  }
+  // AB-089/204: is this main-node price (KOIN per token unit, for a small probe amount) close enough to the token's own
+  // earlier prices? Records it when it is. { ok, why } or { ok: true, minOut }: minOut = this trade's quote `out` scaled
+  // to the reference price, less aggFees.maxBelowRefPct (default 5%), never above `out`.
+  // AB-204: a price that is refused is NEVER recorded, so someone who pushes the price down and holds it there can't
+  // turn his price into the reference. The reference needs readings over hours (aggFees.refMinutes, default 240), also
+  // again after a pause that let the old readings (24 h) run out, and it can't sit more than 10% under the oldest
+  // readings of the day (the median of the first five, so one pushed-up reading can't hold sales back), so small steps
+  // down can't walk it away either. A token whose price really fell waits up to a day, then its price is learned again.
   aggRef(token, rate, out, now = Date.now()) {
     const c = this.cfg.aggFees || {};
     const a = this.agg;
-    const gapPct = Number(c.maxBelowRefPct ?? 5), spanMin = Number(c.refMinutes ?? 20);
+    const gapPct = Number(c.maxBelowRefPct ?? 5), spanMin = Number(c.refMinutes ?? AGG_REF.minutes);
     const gap = Number.isFinite(gapPct) && gapPct >= 0 && gapPct <= 50 ? gapPct : 5;
-    const span = (Number.isFinite(spanMin) && spanMin >= 0 ? spanMin : 20) * 60e3;
-    const list = (Array.isArray(a.ref[token]) ? a.ref[token] : []).filter(r => r && Number.isFinite(r.rate) && r.rate > 0 && Number.isFinite(r.at) && now - r.at <= 864e5 && r.at <= now);
-    const add = () => {
-      if (!(rate > 0) || !Number.isFinite(rate)) return;
-      if (!list.length || now - list[list.length - 1].at >= 5 * 60e3) list.push({ at: now, rate });
-      a.ref[token] = list.slice(-12);
-    };
-    if (span === 0) { add(); return { ok: true, minOut: 0n }; } // aggFees.refMinutes 0: the owner turned this check off
-    if (list.length < 2 || now - list[0].at < span) { add(); return { ok: false, why: `learning its price first (needs readings over ${Math.round(span / 60e3)} minutes)` }; }
-    const sorted = list.map(r => r.rate).sort((x, y) => x - y);
-    const mid = sorted.length % 2 ? sorted[(sorted.length - 1) / 2] : (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2;
-    add();
-    if (!(rate > 0) || !(rate >= mid * (1 - gap / 100))) return { ok: false, why: `its price now is ${((1 - rate / mid) * 100).toFixed(1)}% below its usual price (limit ${gap}%)` };
-    const m = BigInt(Math.floor(Number(out) * (mid / rate) * (1 - gap / 100)));
+    // an owner who checks rarely (aggFees.checkEveryMin) gets fewer readings a day: fewer are asked for, kept longer
+    const every = Math.max(1, Number(c.checkEveryMin) || 1), life = Math.max(864e5, 3 * every * 60e3);
+    // and never over more time than readings live (20 hours, less with rare checks), or it could never be collected
+    const span = Math.min(1200, life / 60e3 - 2 * every, Number.isFinite(spanMin) && spanMin >= 0 ? spanMin : AGG_REF.minutes) * 60e3;
+    const list = (Array.isArray(a.ref[token]) ? a.ref[token] : []).filter(r => r && Number.isFinite(r.rate) && r.rate > 0 && Number.isFinite(r.at) && now - r.at <= life && r.at <= now);
+    const need = Math.max(2, Math.min(8, Math.floor(span / 30 / 60e3), Math.floor(1080 / every)));
+    const median = l => { const x = l.map(r => r.rate).sort((p, q) => p - q), m = x.length >> 1; return !x.length ? 0 : x.length % 2 ? x[m] : (x[m - 1] + x[m]) / 2; };
+    // the readings older than that time have a say of their own: one or two honest ones left from yesterday can't lend
+    // their age to a price that was pushed down only an hour ago
+    const ref = Math.max(median(list), AGG_REF.dayFall * Math.max(median(list.slice(0, 5)), median(list.filter(r => now - r.at >= span))));
+    const bad = !(rate > 0) || !Number.isFinite(rate);
+    const low = bad || rate < ref * (1 - gap / 100);
+    // while there are too few readings to judge by, every readable price is taken (a first reading that was pushed up
+    // would otherwise refuse all the real ones after it)
+    const take = !bad && (!low || list.length < need) && (!list.length || now - list[list.length - 1].at >= AGG_REF.apartMs);
+    a.ref[token] = take ? [...list, { at: now, rate }].slice(-AGG_REF.keep) : list;
+    if (span === 0) return { ok: true, minOut: 0n }; // aggFees.refMinutes 0: the owner turned this check off
+    if (list.length < need || now - list[0].at < span) return { ok: false, why: `learning its price first (needs ${need}+ readings over ${Math.round(span / 60e3)} minutes)` };
+    if (low) return { ok: false, why: `its price now is ${((1 - rate / ref) * 100).toFixed(1)}% below its usual price (limit ${gap}%)` };
+    const m = BigInt(Math.floor(Number(out) * (ref / rate) * (1 - gap / 100)));
     return { ok: true, minOut: m < out ? m : out };
   }
   // AB-079: the route's pools read again on the primary node only (no failover): reserves, token order and, for our
