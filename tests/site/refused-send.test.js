@@ -44,6 +44,7 @@ test('landed: only the block\'s own receipt for this transaction counts as kept'
   // koilib answers undefined when the wait finds nothing, and a node can hang for good
   assert.deepStrictEqual(await C.landed({ ...node('kept'), wait: async () => undefined }, ID, FAST), { state: 'unknown' });
   assert.deepStrictEqual(await C.landed({ ...node('kept'), call: () => new Promise(() => {}) }, ID, { ...FAST, readMs: 60 }), { state: 'unknown' });
+  assert.ok(/within\(waitMs \+ 5000, provider\.wait\(/.test(read('js/signed-check.js')), 'a node that never answers the wait has a time limit too');
 });
 
 test('landed: a node one block behind is asked again', async () => {
@@ -150,7 +151,8 @@ test('owner page: an upload or set-up the block refused is never "confirmed", an
   }
 });
 
-test('no page waits for a block by itself: js/signed-check.js landed() is the one place, and it reads the receipt', () => {
+// The Koinos escrow and cross-chain pages send through the copied kt/ code, which is not covered here.
+test('no file in js/ waits for a block by itself: js/signed-check.js landed() is the one place, and it reads the receipt', () => {
   for (const f of fs.readdirSync(path.join(root, 'js'))) {
     if (!f.endsWith('.js') || f === 'signed-check.js') continue;
     assert.doesNotMatch(read('js/' + f), /\.wait\([^)]*['"]by(Block|TransactionId)['"]/, f);

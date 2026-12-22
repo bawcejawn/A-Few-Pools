@@ -100,7 +100,7 @@
    */
   async function landed(provider, id, { waitMs = 60000, tries = 4, pauseMs = 1000, readMs = 20000 } = {}) {
     let height;
-    try { height = Number((await provider.wait(id, 'byBlock', waitMs)).blockNumber); } catch (e) { return { state: 'unknown' }; }
+    try { height = Number((await within(waitMs + 5000, provider.wait(id, 'byBlock', waitMs))).blockNumber); } catch (e) { return { state: 'unknown' }; }
     const end = Date.now() + readMs;
     for (let i = 0; i < tries && Date.now() < end; i++) { // the node that answers may be a block behind
       if (i > 0) await pause(pauseMs);
