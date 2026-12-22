@@ -156,6 +156,34 @@ test('AB-207: a day-long flood of owner switches on the pool leaves room for a c
   assert.ok(2 * sent < W.LIMITS.upgrade.perDay - 50);
 });
 
+test('AB-207: a new announcement every 5 minutes can\'t hold back a changed fee wallet for more than about half an hour', async () => {
+  const { bot, check } = mk();
+  await check();
+  const real = Date.now, T = real(), F = '1F' + 'x'.repeat(31);
+  let ann = 0, told = 0; bot.chain.upgradeState = async () => ({ announcedAt: String(ann), allowedFrom: String(ann), allowedUntil: String(ann), hash: 'h', flags: 'f' });
+  try {
+    for (let i = 1; i <= 60; i++) {
+      ann = 1766275200000 + i; Date.now = () => T + i * 5 * 60e3;
+      const m = await check({ name: 'pool.upgrade_event', tx: '0x' + i, args: { announced_at: String(ann) } }, ...(i === 20 ? [{ name: 'pool.fee_settings_event', tx: '0xfee', args: { fee_to: F, collector: F } }] : []));
+      if (!told && m.some(x => x.body.includes(F))) told = i;
+    }
+  } finally { Date.now = real; }
+  assert.ok(told >= 20 && told <= 27, 'told at check ' + told);
+});
+
+test('AB-207: a long list keeps the newest of every kind of change; what is left out goes to the bot log', async () => {
+  const { bot, check } = mk(); await check();
+  const logs = []; bot.log = m => logs.push(m);
+  const m = await check({ name: 'pool.fee_settings_event', tx: '0xfee', args: { fee_to: A2, collector: A2 } }, ...Array.from({ length: 60 }, (_, i) => ({ name: 'pool.guardian_event', tx: '0xg' + i + '.', args: { value: OWNER } })));
+  assert.strictEqual(m.length, 1);
+  assert.ok(m[0].body.includes('0xfee') && m[0].body.includes(A2) && m[0].body.includes('0xg59.'));
+  assert.ok(m[0].body.length < 19000);
+  for (let i = 0; i < 60; i++) assert.ok(m[0].body.includes(`0xg${i}.`) || logs.some(l => /not listed/.test(l) && l.includes(`0xg${i}.`)), 'change ' + i);
+  const b = mk('baskets'); await b.check();
+  const x = await b.check({ name: 'baskets.settings_event', tx: '0xs', args: basket({ fee_to: A2 }) }, ...Array.from({ length: 41 }, (_, i) => ({ name: 'baskets.upgrade_event', tx: '0xa' + i, args: { announced_at: String(1766275200000 + i) } })));
+  assert.ok(x.some(y => y.body.includes('Payments go to: `' + A2)), JSON.stringify(x.map(y => y.title)));
+});
+
 test('AB-207: a resume whose email is still waiting is counted in the pause email that replaces it', async () => {
   const { bot, st, t, check } = mk();
   await check(); await check(pause('0x1', true));

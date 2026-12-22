@@ -2212,8 +2212,9 @@ class Bot {
     // owner or guardian key can do again and again for almost nothing (announce, switch, set) is limited per contract,
     // so a flood of it on one contract can't use up the worker's allowance (30 an hour, 300 a day) and hold back a code
     // change on another: pauses have 6 emails, then one per half hour, and so do all the others together. When more
-    // wait than may go out now, they go out as ONE email that lists them (the announcement that stands now on its own); when none may go out, they wait (at most half
-    // an hour). All waiting low notes (token pauses and resumes, limits, lowered fees) of this contract go out as ONE
+    // wait than may go out now, they go out as ONE email that lists them (the announcement that stands now on its own while there is room for
+    // both, else first in the list); when none may go out, they wait (at most half an hour; one that waits longer than
+    // an hour counts as a failed check). All waiting low notes (token pauses and resumes, limits, lowered fees) of this contract go out as ONE
     // summary email of the signed kind "notes" with an allowance of its own at the worker (AB-207), so whoever has only
     // the alerts secret can't use it up. After a failed send the rest waits for the next check (no resend storm).
     let failed = false, held = 0;
@@ -2227,17 +2228,27 @@ class Bot {
     const full = s.pending.filter(a => !a.low), must = full.filter(a => /^(start|hash:|flags:|owner:)/.test(a.key) || /:upload_contract/.test(a.key));
     const standing = full.filter(a => st.announcedAt !== '0' && a.key === 'ann:' + st.announcedAt);
     let rest = full.filter(a => !must.includes(a) && !a.pause && !standing.includes(a));
-    const line = al => al.lines || [`- ${al.title}: ${String(al.body).replace(/\*\*[\s\S]*?\*\*/g, '').replace(/\s+/g, ' ').trim().slice(0, 400)}`];
-    const merge = list => { const lines = list.flatMap(line), count = list.reduce((x, al) => x + (al.lines ? al.count : 1), 0), shown = lines.slice(-40);
-      return { key: 'many:' + list[list.length - 1].key.replace(/^many:/, ''), count, lines: shown, title: `ALERT: ${count} owner changes to the ${n} contract`,
-        body: `${count} changes to ${n} contract \`${contract}\` came close together, so they are in one email${count > shown.length ? ` (the last ${shown.length}; the bot log lists them all)` : ''}:\n\n${shown.join('\n')}${tail}` }; };
-    const room = slots('rest') - standing.length, many = rest.length > Math.max(1, room);
+    const line = al => al.lines || [{ title: al.title, text: String(al.body).replace(/\*\*[\s\S]*?\*\*/g, '').replace(/\s+/g, ' ').trim().slice(0, 350) }];
+    // at most 40 lines: the newest of every kind of change always, then the newest ones that move money or rights, then
+    // the newest others. The rest is written to the bot log, so nothing is only a number
+    const merge = list => {
+      const all = list.flatMap(line), count = list.reduce((x, al) => x + (al.lines ? al.count : 1), 0), newest = [...all.keys()].reverse(), pick = new Set(), kinds = new Set();
+      for (const i of newest) if (!kinds.has(all[i].title)) { kinds.add(all[i].title); pick.add(i); }
+      for (const i of [...newest.filter(i => /settings|fee|Share lock|handover|rules/i.test(all[i].title)), ...newest]) if (pick.size < 40) pick.add(i);
+      const shown = all.filter((x, i) => pick.has(i));
+      all.forEach((x, i) => { if (!pick.has(i)) this.log(`UPGRADE WATCH (not listed in the email): ${x.title}: ${x.text}`); });
+      return { key: 'many:' + list[list.length - 1].key.replace(/^many:/, ''), count, lines: shown, heldAt: Math.min(...list.map(al => al.heldAt || Infinity), Date.now()), title: `ALERT: ${count} owner changes to the ${n} contract`,
+        body: `${count} changes to ${n} contract \`${contract}\` came close together, so they are in one email${count > shown.length ? ` (${shown.length} are listed, the bot log has the others)` : ''}:\n\n${shown.map(x => `- ${x.title}: ${x.text}`).join('\n')}${tail}` };
+    };
+    const free = slots('rest'), alone = free >= standing.length + (rest.length ? 1 : 0);
+    if (!alone) { rest = [...standing, ...rest]; standing.length = 0; }
+    const many = rest.length > Math.max(1, free - standing.length);
     if (many) rest = [merge(rest)];
     // `full` is already in order of importance; a merged email goes last
     const queue = many ? [...full.filter(a => must.includes(a) || a.pause || standing.includes(a)), ...rest] : full;
     for (const al of queue) {
       const k = must.includes(al) ? null : al.pause ? 'pause' : 'rest';
-      if (k && slots(k) < 1) { left.push(al); held++; continue; }
+      if (k && slots(k) < 1) { al.heldAt = Math.min(al.heldAt || Infinity, Date.now()); left.push(al); if (Date.now() - al.heldAt < 3600e3) held++; continue; }
       if (await post(al) && k) s.budget[k].n -= 1;
     }
     if (held) this.logEvery('upgrade-held:' + contract, 1800e3, `UPGRADE WATCH: ${held} alert email(s) about the ${n} contract wait up to half an hour (many changes close together)`);
