@@ -293,3 +293,10 @@ test('a first run where the nodes answer but no contract can be read is emailed 
   s.chain.meta = { ...meta, [BASKETS]: { hash: Buffer.alloc(0) } }; await s.run();
   assert.equal(s.sent.length, 2); assert.match(subject(s.sent[1]), /Contract watch is ON/); assert.match(body(s.sent[1]), /Not readable yet: Baskets/);
 });
+
+test('a refused "can\'t read the chain yet" email loses nothing: an upload after that first look is still emailed', async () => {
+  const s = setup(), meta = s.chain.meta; s.chain.meta = Object.fromEntries(TARGETS.map(t => [t.contract, { hash: Buffer.alloc(0) }]));
+  s.env.broken = true; await s.run(); assert.equal(s.sent.length, 0); assert.ok(await s.lim.get('contracts'), 'what was seen is kept');
+  s.chain.upload(POOL, POOL); s.chain.meta = meta; s.env.broken = false; await s.run();
+  assert.match(subject(s.sent[0]), /ALERT: .*UPLOADED/);
+});
