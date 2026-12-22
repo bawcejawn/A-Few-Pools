@@ -415,6 +415,7 @@
   // price warning on a deposit. Never the KoinDX API, and never in dollars, so the warning works while KOIN has no
   // dollar price. A pool counts only with at least 10 KOIN on its KOIN side; the deepest one wins.
   let CHAIN_KOIN = { KOIN: 1 }, CHAIN_DEPTH = { KOIN: Infinity };
+  let NEW_TOKENS = []; // the two tokens of a pool being created: a pasted address may not be in CFG.tokens yet
   async function loadChainKoin() {
     const out = { KOIN: 1 }, depth = { KOIN: Infinity };
     const put = (sym, koin, d) => { if (sym && koin > 0 && Number.isFinite(koin) && d >= 10 && !(depth[sym] >= d)) { out[sym] = koin; depth[sym] = d; } };
@@ -427,8 +428,8 @@
     }
     try {
       if (window.KoinPrice && window.KoinPrice.koinRates) {
-        const r = await window.KoinPrice.koinRates((m, q) => provider.call(m, q), utils.encodeBase58);
-        for (const [id, v] of Object.entries(r || {})) { const t = byId(id); if (t && v) put(t.sym, +v.koin, +v.koinSide); }
+        const r = await window.KoinPrice.koinRates((m, q) => provider.call(m, q), utils.encodeBase58, { ...window.KoinPrice.KOIN_PAIRS, ...window.KoinPrice.MORE_PAIRS });
+        for (const [id, v] of Object.entries(r || {})) { const t = byId(id) || NEW_TOKENS.find(x => x.id === id); if (t && v) put(t.sym, +v.koin, +v.koinSide); }
       }
     } catch (e) { /* left out: no reference for those tokens */ }
     // a $1 token: KOIN's on-chain dollar price (KoinPrice.read, a median over several pools) gives its KOIN price
@@ -509,10 +510,20 @@
   // ---------- any token: pools created from the Owner panel are found on chain ----------
   // The pool contract announces every new pool (pool.pool_created_event). Only the owner can create pools,
   // so the owner wallet's history lists them all: no list to edit when a new pair is added.
-  // your rule: no KOINDX pools. VHP is allowed only as a small seed pool (Carl, 2026-12-04: VHP in a pool is VHP
-  // that is not mining), so the page lets the owner create KOIN/VHP but never pools a fake token named VHP.
+  // KOINDX pools are allowed since 2026-12-22 (Carl), for the real token only. VHP is allowed only as a small seed pool (Carl, 2026-12-04: VHP in a pool is VHP
+  // that is not mining), so the page lets the owner create KOIN/VHP but never pools a fake token named VHP or KOINDX
+  // (addToken's "NAME·1234" for a second token of the same name counts as that name too).
   const VHP_ID = '12Y5vW6gk8GceH53YfRkRre2Rrcsgw7Naq';
-  const blocked = t => /^KOINDX$/i.test(t.sym) || (/^VHP$/i.test(t.sym) && t.id !== VHP_ID);
+  const KOINDX_ID = '1DdERbxQte8XCwLQT8KVDyq1NJo5EGhpdg';
+  const blocked = t => (/^KOINDX(·|$)/i.test(t.sym) && t.id !== KOINDX_ID) || (/^VHP(·|$)/i.test(t.sym) && t.id !== VHP_ID);
+  // near-copies of an official token's name (K0INDX, look-alike letters, hidden characters) and the scam list, by the symbol
+  // exactly as the chain gives it: the same check as the Launch page (js/launch.js blockedWhy)
+  const copycat = t => {
+    const S = window.AFPSafety, off = ((window.OFFICIAL_TOKENS || {}).koinos || []).map(o => ({ sym: o.sym, id: o.id }));
+    if (siteIds().has(t.id)) return null;
+    const pooled = Object.values(T).filter(k => isAddr(k.id) && k.id !== t.id && !off.some(o => o.id === k.id)).map(k => ({ sym: String(k.sym).split('·')[0], id: k.id })); // tokens that have a pool here already
+    return S && S.blockReason && off.length ? S.blockReason({ sym: t.raw || t.sym, id: t.id, official: false, listed: false }, [...off, ...pooled]) : 'The token safety check did not load. Reload the page.';
+  };
   const isAddr = a => /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(a || '');
   function addToken(t) {
     const have = byId(t.id); if (have) { if (t.raw && !have.raw) have.raw = t.raw; return have; }
@@ -623,7 +634,7 @@
     }
     const lockInfo = p => { // how much of a launched pool is locked right now, and until when
       const c = lockState(p); if (!c) return '';
-      const text = c.any ? `${window.AFPLaunch.lockPct(c)} locked, ${window.AFPLaunch.lockUntil(c)}` : c.ownerOpened ? 'Opened by A Few Pools, not locked' : '0% locked';
+      const text = c.any ? `${c.ownerOpened ? 'Opened by A Few Pools, ' : ''}${window.AFPLaunch.lockPct(c)} locked, ${window.AFPLaunch.lockUntil(c)}` : c.ownerOpened ? 'Opened by A Few Pools, not locked' : '0% locked';
       return ` <span class="feeTag" title="${esc('Share of all the liquidity in this pool that is locked. The rest can be taken out by the people who added it at any time. A lock does not stop anyone from selling the token itself.')}">${esc(text)}</span>`;
     };
     const lockTag = p => (notLocked(p) ? ` <span class="feeTag" title="${esc('Not properly launched: ' + lockState(p).reason + ' The site does not add to it or trade through it.')}">Not locked</span>` : lockInfo(p));
@@ -1275,6 +1286,16 @@
     const at = fromRaw(p.rb, T[p.B].dec) / fromRaw(p.ra, T[p.A].dec);
     return `This pool is not open yet, but it already holds ${fmt(fromRaw(p.ra, T[p.A].dec), 8)} ${p.A} and ${fmt(fromRaw(p.rb, T[p.B].dec), 8)} ${p.B} (1 ${p.A} = ${fmt(at, 8)} ${p.B}). If you did not make that first deposit yourself, someone else chose this price, and at a wrong price traders buy the cheap side out of your deposit. Go on only if you know the price is right.`;
   }
+  // A pool A Few Pools opened has no minimum, so it can be tiny and still be its token's only price here. Compare it with a
+  // price that has at least the launch floor in KOIN behind it; without one, say so. (full: the far-off text too, for the
+  // one-token deposit; the two-token form has its own.) Call loadChainKoin first.
+  function ownPoolWarn(p, full) {
+    if (!ownerOpened(p) || !(p.total > 0n)) return '';
+    const at = fromRaw(p.rb, T[p.B].dec) / fromRaw(p.ra, T[p.A].dec), ref = chainRatio(p.A, p.B), here = `1 ${p.A} = ${fmt(at, 8)} ${p.B}`;
+    if (!(ref > 0) || !(Math.min(CHAIN_DEPTH[p.A] || 0, CHAIN_DEPTH[p.B] || 0) >= window.AFPLaunch.openFloor())) return `No large enough pool could be read from the chain to compare this pool's price with (${here}). Check the price yourself before you send: at a wrong price traders buy the cheap side out of your deposit.`;
+    const gap = priceGapPct(at, ref);
+    return full && gap > 10 ? `This pool's price (${here}) is ${fmt(gap, 0)}% away from the market price on chain (${fmt(ref, 8)} ${p.B}). Traders would buy the cheap side from your deposit until the price matches.` : '';
+  }
   // AB-146(3): set a token's allowance to the pool back to 0 at the end of a deposit (same transaction)
   const unapprove = sym => op(token(sym), 'approve', { owner: W.address, spender: CONTRACT, value: '0' });
   async function doAdd() {
@@ -1301,7 +1322,7 @@
     const warn = noRef || (gap > 10 ? `This ${s.first ? 'starting' : 'pool'} price (1 ${s.p.A} = ${fmt(at, 8)} ${s.p.B}) is ${fmt(gap, 0)}% away from the market price on chain (${fmt(ref, 8)} ${s.p.B}). ` +
       (s.first ? 'Traders would buy the cheap side from your deposit until the price matches. Use the market price unless you are sure.'
         : 'Traders would buy the cheap side from your deposit until the price matches. If the pool is tiny, a small swap first can bring its price back to the market, then add.') : '');
-    const early = unopenedWarn(s.p);
+    const early = unopenedWarn(s.p) || ownPoolWarn(s.p);
     const ok = await review({
       warn,
       title: `Add liquidity to ${s.p.A}/${s.p.B}`, intro: s.first ? 'This is the first deposit: it sets the starting price. 1,000 tiny shares are locked forever (standard protection).' : 'Amounts follow the pool\'s current ratio.',
@@ -1353,8 +1374,9 @@
     const z = zapState();
     if (!z || !z.X || !z.minOut || !z.minShares) throw new Error('Amount too small for a one-token deposit.');
     launchGuard(z.p, false);
+    try { await loadChainKoin(); } catch (e) { /* keeps the last chain read */ }
     const ok = await review({
-      warn: unopenedWarn(z.p),
+      warn: unopenedWarn(z.p) || ownPoolWarn(z.p, true),
       title: `Add ${z.inSym} to ${z.p.A}/${z.p.B}`,
       intro: `One transaction: swap part of your ${z.inSym} for ${z.outSym} in this pool, then add both. The pool's ${z.p.fee / 100}% fee applies to the swapped part. Anything the pool can't match stays in your wallet.`,
       rows: [['You deposit', `${fmt(fromRaw(z.X, T[z.inSym].dec), 8)} ${z.inSym}`], ['Swapped first', `${fmt(fromRaw(z.sIn, T[z.inSym].dec), 8)} ${z.inSym} → at least ${fmt(fromRaw(z.minOut, T[z.outSym].dec), 8)} ${z.outSym}`], ['Minimum shares', z.minShares.toString()]],
@@ -1567,7 +1589,8 @@
     };
     const A = await pick('cA', 'cAx', 'first'), B = await pick('cB', 'cBx', 'second'), fee = +$('cFee').value;
     if (A.id === B.id) throw new Error('Pick two different tokens.');
-    for (const t of [A, B]) if (blocked(t)) throw new Error(/^VHP$/i.test(t.sym) ? `This ${t.sym} is not the real VHP (${t.id}). The real VHP is ${VHP_ID}.` : `No ${t.sym} pools: that's one of your rules.`);
+    for (const t of [A, B]) if (blocked(t)) { const [n, real] = /^VHP/i.test(t.sym) ? ['VHP', VHP_ID] : ['KOINDX', KOINDX_ID]; throw new Error(`This ${t.sym} is not the real ${n} (${t.id}). The real ${n} is ${real}.`); }
+    for (const t of [A, B]) { const why = copycat(t); if (why) throw new Error(`${t.sym} (${t.id}): ${why}`); }
     const ex = (await pool.functions.get_pool({ token_a: A.id, token_b: B.id })).result;
     if (ex && ex.exists) throw new Error(`A ${A.sym}/${B.sym} pool already exists (${(+ex.fee_bps) / 100}%).`);
     const isNew = t => !window.POOLS_CONFIG.tokens.some(k => k.id === t.id);
@@ -1589,6 +1612,7 @@
     if (!minShares) throw new Error('First deposit too small: sqrt(amount A x amount B) must be above 1,000.');
     rows.push(['First deposit', `${fmt(fromRaw(amtA, A.dec), 8)} ${A.sym} + ${fmt(fromRaw(amtB, B.dec), 8)} ${B.sym}`], ['Starting price', `1 ${A.sym} = ${fmt(fromRaw(amtB, B.dec) / fromRaw(amtA, A.dec), 8)} ${B.sym}`], ['Shares minted (exact)', minShares.toString()]);
     // AB-143: compare the starting price with the chain (our KOIN pools' reserves), as the deposit form does
+    NEW_TOKENS = [A, B];
     try { await loadChainKoin(); } catch (e) { /* keeps the last chain read */ }
     const at = fromRaw(amtB, B.dec) / fromRaw(amtA, A.dec), ref = chainRatio(A.sym, B.sym), gap = ref > 0 ? priceGapPct(at, ref) : 0;
     const priceWarn = !(ref > 0) ? `No price for ${A.sym} against ${B.sym} could be read from the chain to compare with: check the starting price (1 ${A.sym} = ${fmt(at, 8)} ${B.sym}) yourself before you send. `

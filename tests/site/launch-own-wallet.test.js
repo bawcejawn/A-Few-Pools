@@ -48,7 +48,7 @@ test('a not yet opened pool that already holds something always gets a price war
 
   const listed = { ...L, openedByOwner: (a, b) => L.openedByOwner(a, b, [{ a: MOON, b: KOIN }]) };
   assert.strictEqual(page(LIQUIDITY, listed).unopenedWarn(SMALL), '');
-  assert.match(src, /const early = unopenedWarn\(s\.p\);/);
+  assert.match(src, /const early = unopenedWarn\(s\.p\) \|\| /);
   for (const [fn, end] of [['async function doAdd()', '...(early ? { warn: [early, warn]'], ['async function doZap()', 'unopenedWarn(z.p)']]) {
     const f = src.slice(src.indexOf(fn), src.indexOf('await send(ops', src.indexOf(fn)));
     const at = x => { const n = f.indexOf(x); assert.ok(n > 0, fn + ' ' + x); return n; };
