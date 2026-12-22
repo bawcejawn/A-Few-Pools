@@ -4,6 +4,7 @@
 import { Base58, MockVM, Arrays, authority, chain, system_calls } from "@koinos/sdk-as";
 import { Pool } from "../Pool";
 import { pool } from "../proto/pool";
+import { feesOn } from "./fee-helpers";
 import { upArgs, withUpload } from "./upgrade-helpers";
 
 const CONTRACT_ID = Base58.decode("1DQzuCcTKacbs9GGScRTU1Hc8BsyARTPqe");
@@ -226,7 +227,7 @@ describe("Pool v3 owner handover", () => {
   it("the handover switches the old owner's fee collector off", () => {
     const p = setup();
     authorize([OWNER]);
-    p.set_fee_settings(new pool.fee_settings(BOT, BOT));
+    feesOn(p, new pool.fee_settings(BOT, BOT));
     proposeNew(p);
     authorize([NEW_OWNER]);
     p.accept_owner();
@@ -238,7 +239,7 @@ describe("Pool v3 owner handover", () => {
   it("after the handover the old owner's collector can not claim fees", () => {
     const p = setup();
     authorize([OWNER]);
-    p.set_fee_settings(new pool.fee_settings(BOT, BOT));
+    feesOn(p, new pool.fee_settings(BOT, BOT));
     p.create_pool(new pool.create_pool_arguments(VETH, VUSDT, 300));
     authorize([OTHER]);
     okCalls(2);
