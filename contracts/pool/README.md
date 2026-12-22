@@ -50,10 +50,11 @@ Upload steps: [docs/pool-v5-upload.md](../../docs/pool-v5-upload.md).
   `get_settings` and refuses unless it answers with this pool's address. A wallet has no code to answer with, so no
   provider's wallet can end up on the list, by a slip or with a stolen owner key.
   The named contract's code runs inside the owner's transaction, so name only a Share lock whose code was checked first.
-- **Tokens must arrive in full**: a deposit or swap reads the pool's token balance before and after the transfer and is
-  refused unless exactly the credited amount arrived. So a token that keeps a part of every transfer can't be traded or
-  deposited (it would leave the pool owing more than it holds). A fee the sender pays on top is fine. Withdrawals and
-  payouts never wait for this check.
+- **Tokens must move exactly**: every transfer into or out of the pool reads the pool's token balance before and after it,
+  and is refused unless exactly the booked amount moved. That covers deposits, swaps, withdrawals, `claim_balance` and
+  `claim_owner_fees`. So a token that keeps a part of every transfer can't be traded or deposited. If one token of a pair
+  can't be paid out this way, a provider still leaves with `exit_liquidity`: `hold_token` is not called at all, the other
+  token is paid, and the held amount waits for `claim_balance`. `claim_owner_fees` has the same `hold_token`.
 - **Division** (`assembly/udiv.ts`): the big-number library divides wrongly, or never ends, for a few numbers around 2^63.
   Every division goes through one helper that works those out itself.
 - **Smart-contract wallets and the Share lock**: the pool lets the Share lock move shares only for a `lock` call that is a

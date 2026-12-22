@@ -651,13 +651,24 @@ export class Pool {
 
   // Take `value` of `token` from `from` into the pool. The books credit exactly `value`, so exactly that must arrive: a
   // token that keeps a part of every transfer (or says yes and moves nothing) would leave the pool owing more than it
-  // holds. Only for what comes in; a payout or a withdrawal never waits for this check.
+  // holds.
   _pull(token: Uint8Array, from: Uint8Array, value: u64): void {
     if (value == 0) return;
     const before = this._balanceOf(token);
     this._transfer(token, from, this.contractId, value);
     const after = this._balanceOf(token);
     if (after < before || after - before != value) fail("this token did not deliver the full amount, so the pool can not take it");
+  }
+
+  // Pay `value` of `token` from the pool to `to`. The books write off exactly `value`, so exactly that must leave: every
+  // payout goes through here. A provider whose pair has one token that fails this still leaves with exit_liquidity:
+  // the token held back is not called at all, not even for its balance.
+  _pay(token: Uint8Array, to: Uint8Array, value: u64): void {
+    if (value == 0) return;
+    const before = this._balanceOf(token);
+    this._transfer(token, this.contractId, to, value);
+    const after = this._balanceOf(token);
+    if (after > before || before - after != value) fail("this token did not move exactly the amount to pay, so the pool can not send it");
   }
 
   // keep `amount` of `token` for `account` to collect later with claim_balance
@@ -1026,8 +1037,8 @@ export class Pool {
     p.owner_fees_a -= fa;
     p.owner_fees_b -= fb;
     this.pools.put(key, p);
-    this._transfer(p.token_a!, this.contractId, to, fa);
-    this._transfer(p.token_b!, this.contractId, to, fb);
+    this._pay(p.token_a!, to, fa);
+    this._pay(p.token_b!, to, fb);
     this._exit();
     return new pool.empty_object();
   }
@@ -1404,8 +1415,8 @@ export class Pool {
 
     const holdA = hold != null && Arrays.equal(hold!, p.token_a!);
     const holdB = hold != null && Arrays.equal(hold!, p.token_b!);
-    if (holdA) this._credit(p.token_a!, from, outA); else this._transfer(p.token_a!, this.contractId, from, outA);
-    if (holdB) this._credit(p.token_b!, from, outB); else this._transfer(p.token_b!, this.contractId, from, outB);
+    if (holdA) this._credit(p.token_a!, from, outA); else this._pay(p.token_a!, from, outA);
+    if (holdB) this._credit(p.token_b!, from, outB); else this._pay(p.token_b!, from, outB);
 
     System.event(
       "pool.liquidity_event",
@@ -1504,7 +1515,7 @@ export class Pool {
     this._enter();
     const amount = c.value;
     this.claimable.remove(k);
-    this._transfer(token, this.contractId, to, amount);
+    this._pay(token, to, amount);
     System.event(
       "pool.claimable_event",
       Protobuf.encode(new pool.claimable_event(account, token, amount, false, to), pool.claimable_event.encode),
@@ -1701,7 +1712,7 @@ export class Pool {
     }
     this.pools.put(key, p);
 
-    this._transfer(tokenOut, this.contractId, receiver, out);
+    this._pay(tokenOut, receiver, out);
 
     System.event(
       "pool.swap_event",
