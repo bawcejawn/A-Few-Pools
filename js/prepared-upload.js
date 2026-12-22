@@ -166,6 +166,9 @@
     // the offer board (Escrow + Cross-chain swap pages): no owner; initialize sets the listing fee, which the page
     // rebuilds itself (offersSetupOps), so the file can not change it
     offers: { what: 'offers-deploy', name: 'offer board', script: 'contracts/offers/deploy.js', init: 'initialize with the 1 vUSDT listing fee to the A Few Pools fee wallet' },
+    // the upgradeable escrow (AB-263): the connected owner wallet is its owner; the fee settings are fixed here as in
+    // the script (escrowSetupOps rebuilds them), so the file can not change them
+    escrow: { what: 'escrow-deploy', name: 'escrow', script: 'contracts/escrow/deploy.js', init: 'initialize with your wallet as owner and the published fee settings' },
   };
   async function checkPreparedFrozen(kind, text, want) {
     const K = FROZEN[kind], errors = [], no = m => errors.push(m);
@@ -201,7 +204,8 @@
       ['Paid by (owner wallet)', String(tx.header.payer || '')],
       ...(kind === 'sharelock' ? [['Pool contract it holds shares of', String(f.pool || '')]]
         : kind === 'offers' ? [['Owner of the contract', 'none (nobody can change or replace it)'], ['Listing fee', '1 vUSDT to 17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ']]
-          : [['Owner of the contract', String(f.owner || '')]]),
+          : kind === 'escrow' ? [['Owner of the contract', String(f.owner || '')], ['Fee', '0.15% of each side, at most 30 vUSDT or 30 vUSDC a side'], ['Fees go to', ESCROW_SETTINGS.fee_to]]
+            : [['Owner of the contract', String(f.owner || '')]]),
       ['Code fingerprint', sha || '?'],
       ['Most mana it may use', (Number(tx.header.rc_limit || 0) / 1e8).toFixed(2) + ' KOIN'],
       ['Transaction id', String(tx.id).slice(0, 18) + '…'],
@@ -238,6 +242,24 @@
       (await c.functions.initialize({ ...OFFERS_SETTINGS }, { onlyOperation: true })).operation,
     ]));
   }
-  const api = { checkPrepared, checkSigned, checkPreparedBaskets, basketsSetupOps, checkPreparedVotes, votesSetupOps, checkPreparedSharelock, sharelockSetupOps, checkPreparedOffers, offersSetupOps };
+  // The two operations of the escrow set-up, exactly as contracts/escrow/deploy.js makes them (same fixed settings as
+  // there: 0.15% a side to the fee wallet, capped at 30 vUSDT / 30 vUSDC in base units; the test compares both).
+  const ESCROW_SETTINGS = {
+    fee_to: '17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ',
+    fee_bps: 15,
+    caps: [
+      { token: '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh', cap: '3000000000' },
+      { token: '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj', cap: '3000000000' },
+    ],
+  };
+  async function escrowSetupOps(Contract, abi, contract, bytecodeB64, owner) {
+    const c = new Contract({ id: contract, abi: JSON.parse(JSON.stringify(abi)) });
+    return JSON.parse(JSON.stringify([
+      { upload_contract: { contract_id: contract, bytecode: String(bytecodeB64), abi: JSON.stringify(abi), authorizes_call_contract: true, authorizes_transaction_application: true, authorizes_upload_contract: true } },
+      (await c.functions.initialize({ owner, settings: JSON.parse(JSON.stringify(ESCROW_SETTINGS)) }, { onlyOperation: true })).operation,
+    ]));
+  }
+  const checkPreparedEscrow = (text, want) => checkPreparedFrozen('escrow', text, want);
+  const api = { checkPrepared, checkSigned, checkPreparedBaskets, basketsSetupOps, checkPreparedVotes, votesSetupOps, checkPreparedSharelock, sharelockSetupOps, checkPreparedOffers, offersSetupOps, checkPreparedEscrow, escrowSetupOps, ESCROW_SETTINGS };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.AFPPrepared = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -1117,7 +1117,14 @@
   // upload with all three flags on plus initialize with the 1 vUSDT listing fee to the fee wallet. No owner. The page
   // only sends the exact committed build (js/p2p-board.js names the same fingerprint; a test checks both).
   const OFFERS_WASM_SHA256 = '83959847db9e119451b97a11e729ce05cccd80f65ed7a075f94a17217fae1e9a';
+  // Escrow set-up (one time, Escrow swap page), the same way: contracts/escrow/deploy.js; the upload with all three flags
+  // on plus initialize with the connected owner wallet and the published fee settings (AB-263). The script also refuses
+  // a key that was ever used (AB-264) and reads everything back afterwards. js/escrow-page.js names the same fingerprint.
+  const ESCROW_WASM_SHA256 = 'a845ef917135bfa4c52c706b09de534bd5677c04271c04c796e894c263844148';
   const FROZEN_SETUP = {
+    escrow: { name: 'escrow', abi: () => window.ESCROW_ABI, get sha() { return ESCROW_WASM_SHA256; }, file: 'escrow-deploy-tx-signed.json',
+      check: (t, w) => window.AFPPrepared.checkPreparedEscrow(t, w), ops: (abi, c, b, owner) => window.AFPPrepared.escrowSetupOps(Contract, abi, c, b, owner),
+      title: 'Set up the escrow', intro: 'This uploads the escrow contract for the Escrow swap page and makes this wallet its owner. New code later needs this wallet, a public 24-hour notice AND the contract key.' },
     offers: { name: 'offer board', abi: () => window.OFFERS_ABI, sha: OFFERS_WASM_SHA256, file: 'offers-deploy-tx-signed.json',
       check: (t, w) => window.AFPPrepared.checkPreparedOffers(t, w), ops: (abi, c, b) => window.AFPPrepared.offersSetupOps(Contract, abi, c, b),
       title: 'Set up the offer board', intro: 'This uploads the offer board for the Escrow swap and Cross-chain swap pages. Each listing will cost 1 vUSDT, paid to the A Few Pools fee wallet. Nobody owns the board and its code can never be replaced. This wallet only pays the mana.' },
@@ -1129,6 +1136,7 @@
       title: 'Set up the liquidity lock contract', intro: 'This uploads the liquidity lock contract for this site\'s pool contract. It has no owner and its code can never change: nobody, not even you, can take locked shares out early (as long as the pool contract itself is not upgraded). This wallet only pays the mana.' },
   };
   const doSendVotes = fileObj => doSendFrozen('votes', fileObj);
+  const doSendEscrow = fileObj => doSendFrozen('escrow', fileObj);
   const doSendOffers = fileObj => doSendFrozen('offers', fileObj);
   const doSendSharelock = fileObj => doSendFrozen('sharelock', fileObj);
   async function doSendFrozen(kind, fileObj) {
@@ -2162,6 +2170,9 @@
     $('vtSend').onclick = () => { $('vtFile').value = ''; $('vtFile').click(); };
     $('vtFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(doSendVotes)(f); };
     $('slSetup').hidden = !!CFG.shareLock;
+    if ($('esSetup')) $('esSetup').hidden = !!(CFG.escrowUpgradeable && (CFG.escrowUpgradeable.mainnet || []).length);
+    $('esSend').onclick = () => { $('esFile').value = ''; $('esFile').click(); };
+    $('esFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(doSendEscrow)(f); };
     if ($('obSetup')) $('obSetup').hidden = !!CFG.offers;
     $('obSend').onclick = () => { $('obFile').value = ''; $('obFile').click(); };
     $('obFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(doSendOffers)(f); };
