@@ -157,7 +157,9 @@ describe("RUN 5 AB-147: Baskets test gaps from mutation testing", () => {
     setup(0);
     sign(SPONSOR); payCalls(10 * E8, false);
     const before = transfers().length;
+    const rawBefore = MockVM.getCallContractArguments().length;
     B!.request_sponsor(new baskets.request_sponsor_arguments(SPONSOR, basket(), 1, 10 * E8));
+    expect(MockVM.getCallContractArguments().length - rawBefore).toBe(3, "balance, payment, balance: nothing else");
     const calls = transfers();
     expect(calls.length - before).toBe(1);
     expect(Arrays.equal(calls[calls.length - 1].contract_id, VUSDT)).toBe(true);
