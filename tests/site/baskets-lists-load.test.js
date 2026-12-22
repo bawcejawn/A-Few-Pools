@@ -109,6 +109,7 @@ test('a read that never answers holds up nothing else, and ends as failed', asyn
   const P = page({ sponsored: [req(1)], waiting: [req(2)], hang: ['get_waiting'] }); P.ctx.AFP.wallet = 'OWNER';
   P.load(); for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r));
   assert.deepStrictEqual(P.names(), ['Mix 1'], 'shown while the slow read is still out');
+  assert.match(P.el('bkWaitBody').innerHTML, /Loading/); assert.match(P.el('bkOwnerNow').textContent, /^… waiting · 1 of 50/);
   const Q = page({ sponsored: [req(1)], hang: ['get_waiting'], fast: true }); Q.ctx.AFP.wallet = 'OWNER'; await Q.load();
   assert.strictEqual(Q.B.get().failed.waiting, true);
   assert.ok(Q.calls.filter(c => c === 'get_waiting').length <= 2);
@@ -138,6 +139,8 @@ test('a busy node that only answers the count: the last good list stays', async 
   const P = page({ waiting: [req(1), req(2), req(3)] }); await P.load();
   P.chain.badWaiting = [1, 2, 3]; await P.load();
   assert.strictEqual(P.B.get().waiting.length, 3); assert.strictEqual(P.B.get().failed.waiting, true);
+  const Q = page({ sponsored: [req(1)] }); await Q.load(); Q.chain.badSponsored = [1]; await Q.load();
+  assert.deepStrictEqual(Q.names(), ['Mix 1'], 'also a list of one');
 });
 
 test('the owner\'s count of shown Baskets includes one that can\'t be read; a paint that throws stops no read', async () => {

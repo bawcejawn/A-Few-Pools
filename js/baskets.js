@@ -26,7 +26,7 @@
   };
   // every entry of a paged list (at most 100 entries, 25 per read). A page that can't be read is read again one entry at
   // a time, so an entry that can't be read is skipped and counted instead of hiding the rest.
-  async function all(fn) {
+  async function all(fn, had) { // had: how many entries the last good read had
     const out = [], seen = new Set(); let total = 1, unread = 0;
     const add = list => { for (const r of list) if (!seen.has(String(r.id))) { seen.add(String(r.id)); out.push(r); } };
     for (let off = 0; off < total && off < 200; off += PAGE) {
@@ -41,7 +41,7 @@
         for (const g of got) { if (g.status === 'fulfilled') add(g.value.requests || []); else if (g.reason && g.reason.late) throw g.reason; else unread++; }
       }
     }
-    if (unread > 1 && !out.length) throw new Error('no entry could be read'); // a busy node: keep the last good list
+    if (unread && !out.length && (unread > 1 || had)) throw new Error('no entry could be read'); // a busy node: keep the last good list
     return { list: out, unread };
   }
   // a forced load waits for a read already running, then reads again, so a review never shows a price older than now; all
@@ -58,15 +58,16 @@
       // four separate reads, each shown as soon as it is in: one that fails or is slow keeps what it showed before and
       // never hides or holds up the others
       if (who !== S.who) S = { ...S, wallet: [], who, at: 0 }; // never another wallet's Baskets
+      S = { ...S, pending: { sponsored: !(S.listAt || {}).sponsored, waiting: !(S.listAt || {}).waiting } }; // nothing known yet
       const part = async (name, read, take) => {
         let v = null, failed = false;
         try { v = await read(); } catch (e) { console.warn('baskets', name, e); failed = true; }
-        S = { ...S, ...(failed ? {} : take(v)), failed: { ...S.failed, [name]: failed } };
+        S = { ...S, ...(failed ? {} : take(v)), failed: { ...S.failed, [name]: failed }, pending: { ...S.pending, [name]: false } };
         try { paint(); } catch (e) { console.warn('baskets', 'paint', e); }
       };
       // a list with an unreadable entry takes many reads: every 10 minutes is enough unless the person just did something
       const list = (name, fn) => (!force && (S.unread || {})[name] && !(S.failed || {})[name] && Date.now() - ((S.listAt || {})[name] || 0) < 600000 ? null
-        : part(name, () => all(fn), v => ({ [name]: v.list, unread: { ...S.unread, [name]: v.unread }, listAt: { ...S.listAt, [name]: Date.now() } })));
+        : part(name, () => all(fn, S[name].length), v => ({ [name]: v.list, unread: { ...S.unread, [name]: v.unread }, listAt: { ...S.listAt, [name]: Date.now() } })));
       await Promise.all([
         part('settings', () => call('get_settings'), v => ({ settings: v })),
         list('sponsored', 'get_sponsored'), list('waiting', 'get_waiting'),
@@ -180,7 +181,7 @@
     if ($('bkCost') && st.price_per_week) {
       const w = Number($('bkWeeks').value) || 1;
       const full = waitingAll >= 100;
-      $('bkCost').textContent = `${money(BigInt(st.price_per_week) * BigInt(w))} vUSDT for ${w} week${w > 1 ? 's' : ''} (refunded if refused) + ${money(st.request_fee)} vUSDT request fee (kept). ${(S.failed || {}).sponsored ? '' : `${spAll} of ${Number(st.max_active) || 0} places in use.`}${full ? ' The waiting list is full right now: try later.' : ''}`;
+      $('bkCost').textContent = `${money(BigInt(st.price_per_week) * BigInt(w))} vUSDT for ${w} week${w > 1 ? 's' : ''} (refunded if refused) + ${money(st.request_fee)} vUSDT request fee (kept). ${(S.failed || {}).sponsored || (S.pending || {}).sponsored ? '' : `${spAll} of ${Number(st.max_active) || 0} places in use.`}${full ? ' The waiting list is full right now: try later.' : ''}`;
     }
     // "Sponsor a Basket" on the Baskets page links to ./?view=rebalance#bkSponsor: the form shows once the contract is read
     if (!spScrolled && typeof location !== 'undefined' && location.hash === '#bkSponsor' && $('bkSponsor') && !$('bkSponsor').hidden) { spScrolled = true; $('bkSponsor').scrollIntoView({ block: 'start' }); }
@@ -189,9 +190,9 @@
     const owner = !!who && who === st.owner;
     if ($('bkOwner')) {
       $('bkOwner').hidden = !C || !owner;
-      $('bkOwnerNow').textContent = `${waitingAll} waiting${unread ? ` (${unread} can't be read, so not listed)` : ''}${(S.failed || {}).waiting ? ' (the list could not be read just now)' : ''} · ${spAll} of ${Number(st.max_active) || 0} shown now · price ${money(st.price_per_week)} vUSDT a week, request fee ${money(st.request_fee)}.`;
+      $('bkOwnerNow').textContent = `${(S.pending || {}).waiting ? '…' : waitingAll} waiting${unread ? ` (${unread} can't be read, so not listed)` : ''}${(S.failed || {}).waiting ? ' (the list could not be read just now)' : ''} · ${(S.pending || {}).sponsored ? '…' : spAll} of ${Number(st.max_active) || 0} shown now · price ${money(st.price_per_week)} vUSDT a week, request fee ${money(st.request_fee)}.`;
       $('bkWaitBody').innerHTML = S.waiting.length ? S.waiting.map(r => `<tr><td>${esc(r.basket.name)}<br><small class="mute">${esc(mixText(r.basket))}</small></td><td>${r.weeks} wk · ${money(r.paid)} vUSDT<br><small class="mute">${esc(A().short ? A().short(r.sponsor) : r.sponsor)}</small></td><td>${shownOk(r.basket) ? `<button type="button" class="btn small" data-ok="${esc(r.id)}">Approve</button> ` : '<small class="mute">Never shown (unlisted token): refuse it.</small><br>'}<button type="button" class="btn small" data-no="${esc(r.id)}">Refuse</button></td></tr>`).join('')
-        : '<tr><td class="empty">' + ((S.failed || {}).waiting ? 'Could not read the waiting requests. Try again in a moment.' : unread ? 'No other requests waiting.' : 'No requests waiting.') + '</td></tr>';
+        : '<tr><td class="empty">' + ((S.pending || {}).waiting ? 'Loading…' : (S.failed || {}).waiting ? 'Could not read the waiting requests. Try again in a moment.' : unread ? 'No other requests waiting.' : 'No requests waiting.') + '</td></tr>';
     }
   }
 
