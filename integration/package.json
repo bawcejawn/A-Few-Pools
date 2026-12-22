@@ -8,7 +8,7 @@
   },
   "dependencies": {
     "@roamin/local-koinos": "0.4.16",
-    "jsdom": "^24.1.3",
+    "jsdom": "^31.3.0",
     "koilib": "9.4.1"
   }
 }
