@@ -42,7 +42,7 @@ function setup({ koinGap = 1, drugsGap = 20, drugsBal = 1000n * E8, listed = [X,
   const bot = new Bot({
     mode: 'live', rpc: ['http://127.0.0.1:8080'], producerAddress: '1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd', reserveKoin: 100, lowBalanceKoin: 150, pollMs: 3000, remotePause: false,
     vhp: { enabled: false, minEdgePct: 1, slippagePct: 0.5, minTradeKoin: 1, sweepMinVhp: 1 },
-    loops: { enabled: true, starts: ['koin', DRUGS, MK], alsoStart: [], minProfitKoin: 0.001, keepProfitPct: 50, includeUnlisted: false, allowTokens: [], minPoolUsd: 1, scanEverySec: 60, maxRounds: 1, trialLoops: 0 }, // trial sizes for new tokens: code-pins.test.js
+    loops: { enabled: true, starts: ['koin', DRUGS, MK], alsoStart: [], minProfitKoin: 0.001, keepProfitPct: 50, includeUnlisted: false, allowTokens: [], minPoolUsd: 1, scanEverySec: 60, maxRounds: 1, trialLoops: 0, soloSharePct: 0 }, // soloSharePct 0: grouping as before (loop-solo tests the big-loop-alone rule); trial sizes for new tokens: code-pins.test.js
     paper: { startKoin: 1000 },
   }, { chain, dataDir: tmp(), notifier, signer: fakeSigner });
   bot.guardOn = true;
