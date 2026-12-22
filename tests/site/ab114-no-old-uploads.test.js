@@ -48,7 +48,7 @@ test('the cross-chain page refuses the Koinos Tools lock template on Koinos main
   assert.match(fn, /const r = await readKoinosHtlc\([^\n]*\n\s*if \(!r\.ok\) throw[^\n]*\n(\s*\/\/[^\n]*\n)*\s*if \(isMainnet\(chain\) && r\.template === KT_HTLC_TEMPLATE\) throw new Error\(/);
   // both sides of a new lock and both sides of an opened offer (its claim and refund too) go through checkContract
   assert.match(page, /\[await checkContract\(give, contractFor\(give\.key\)\), await checkContract\(want, contractFor\(want\.key\)\)\]/);
-  assert.match(page, /await checkContract\(give, offer\.give\.contract\);\s*await checkContract\(want, offer\.want\.contract\);/);
+  assert.match(page, /await checkContract\(give, offer\.give\.contract, \{ opening: true \}\);\s*await checkContract\(want, offer\.want\.contract, \{ opening: true \}\);/);
 });
 
 // Kept from the removed escrow-v2-upload test (its one check that was not about the upload).

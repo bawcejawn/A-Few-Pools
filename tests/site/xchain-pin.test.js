@@ -48,7 +48,7 @@ test('AFP-O01: on a mainnet only the listed swap contract, in every letter case 
 
 test('AFP-O01: the page checks an offer\'s contracts against the listed ones first, and every new lock names its contract', () => {
   const page = read('js/xchain-page.js');
-  assert.match(page, /async function checkContract\(chain, address\) \{\s*\/\/[^\n]*\n\s*try \{\s*assertListedContract\(chain, address\);/);
+  assert.match(page, /async function checkContract\(chain, address, \{ opening = false \} = \{\}\) \{\s*\/\/[^\n]*\n\s*try \{\s*assertListedContract\(chain, address\);/);
   assert.match(page, /assertCanLock\(chain, \{ contract \}\);\s*if \(!sameAddress\(token, NATIVE\)\)/);
   // and an offer link naming another contract was already refused when read (checkOffer)
   assert.match(read('kt/tools/cross-chain-swap/src/swap.js'), /if \(!listed \|\| !same\(x\.chain, listed, x\.contract\)\) throw/);
