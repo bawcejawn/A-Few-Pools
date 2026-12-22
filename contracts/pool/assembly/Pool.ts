@@ -75,10 +75,14 @@
 //     itself and send the tokens on from there.
 //   * every Share lock ever named, waiting, switched off or replaced stays on a list that is never cleared: the pool
 //     refuses to send it shares, tokens or fees, because it could never give them back. (AB-213)
+//     Only a Share lock contract made for this pool can be named, so no wallet can end up on that list.
+//   * every token that comes in must arrive in full (balance before and after), else the call is refused: a token that
+//     keeps a part of each transfer can't leave the pool owing more than it holds.
 //   * pausing what is already paused (or resuming what runs) changes nothing and emits no event. (AB-101)
 //   * the one-way upgrade delay is 24 hours (was 48), window 7 days after it.
 // - get_version: returns 5.
 
+import { udiv } from "./udiv";
 import { System, Storage, Protobuf, authority, u128, Arrays, StringBytes, Crypto, value, protocol } from "@koinos/sdk-as";
 import { pool } from "./proto/pool";
 
@@ -121,6 +125,8 @@ const MIN_WINDOW_S: u64 = 300;
 const MAX_WINDOW_S: u64 = 86400;
 const MINIMUM_SHARES: u64 = 1000; // locked forever on the first deposit (prevents share-price manipulation)
 const TRANSFER_ENTRY: u32 = 0x27f576ca;
+const BALANCE_OF_ENTRY: u32 = 0x5c721497;
+const SHARE_LOCK_SETTINGS_ENTRY: u32 = 0xf2dddcff; // the Share lock's get_settings(): the pool it was made for
 const SHARE_LOCK_LOCK_ENTRY: u32 = 0x0c030586; // the Share lock's lock() (sharelock.lock_arguments)
 const BIG_BUFFER: u32 = 512 * 1024;          // reading a transaction that carries an upload (the whole new wasm, ~140 KB)
 
@@ -165,7 +171,7 @@ function addChecked(a: u64, b: u64): u64 {
 }
 
 export function mulDiv(a: u64, b: u64, c: u64): u64 { // exported for its boundary spec (AB-147)
-  const r = u128.div(u128.mul(u128.fromU64(a), u128.fromU64(b)), u128.fromU64(c));
+  const r = udiv(u128.mul(u128.fromU64(a), u128.fromU64(b)), u128.fromU64(c));
   if (r > u128.fromU64(u64.MAX_VALUE)) fail("overflow");
   return r.toU64();
 }
@@ -173,7 +179,7 @@ export function mulDiv(a: u64, b: u64, c: u64): u64 { // exported for its bounda
 // a*b/c rounded up
 function mulDivUp(a: u64, b: u64, c: u64): u64 {
   const n = u128.mul(u128.fromU64(a), u128.fromU64(b));
-  const r = u128.div(u128.add(n, u128.fromU64(c - 1)), u128.fromU64(c));
+  const r = udiv(u128.add(n, u128.fromU64(c - 1)), u128.fromU64(c));
   if (r > u128.fromU64(u64.MAX_VALUE)) fail("overflow");
   return r.toU64();
 }
@@ -182,10 +188,10 @@ function sqrt128(x: u128): u64 {
   if (x.isZero()) return 0;
   // integer Newton iteration
   let z = x;
-  let y = u128.add(u128.div(x, u128.fromU64(2)), u128.One);
+  let y = u128.add(udiv(x, u128.fromU64(2)), u128.One);
   while (y < z) {
     z = y;
-    y = u128.div(u128.add(u128.div(x, y), y), u128.fromU64(2));
+    y = udiv(u128.add(udiv(x, y), y), u128.fromU64(2));
   }
   return z.toU64();
 }
@@ -390,6 +396,16 @@ export class Pool {
     if (this.shareLocks.get(a)!.value) fail(what + " can not be a Share lock (now or earlier): it could never give this back");
   }
 
+  // Only a Share lock contract that was set up for this very pool can be named. An address on the list above is refused as
+  // a destination for good, so without this a slip or a stolen owner key could put a provider's own wallet there, and a
+  // Share lock the pool was never told about could then not give that provider's shares back. A wallet has no code to
+  // answer with.
+  _servesThisPool(a: Uint8Array): void {
+    const res = System.call(a, SHARE_LOCK_SETTINGS_ENTRY, new Uint8Array(0));
+    const made = res.code == 0 && res.res.object ? Protobuf.decode<pool.share_lock_settings>(res.res.object!, pool.share_lock_settings.decode).pool : null;
+    if (!made || !Arrays.equal(made!, this.contractId)) fail("only a Share lock contract made for this pool can be named");
+  }
+
   _notPaused(): void {
     if (this.pausedFlag.get()!.value) fail("paused: swaps and deposits are stopped (withdrawals still work)");
   }
@@ -446,8 +462,8 @@ export class Pool {
     if (st.ref_a == 0 || st.ref_b == 0 || oldShares == 0) return;
     // never fails: a start that would not fit (or rounds to 0) is dropped, and the next swap opens a fresh window
     const big = u128.fromU64(u64.MAX_VALUE);
-    const ra = u128.div(u128.mul(u128.fromU64(st.ref_a), u128.fromU64(newShares)), u128.fromU64(oldShares));
-    const rb = u128.div(u128.mul(u128.fromU64(st.ref_b), u128.fromU64(newShares)), u128.fromU64(oldShares));
+    const ra = udiv(u128.mul(u128.fromU64(st.ref_a), u128.fromU64(newShares)), u128.fromU64(oldShares));
+    const rb = udiv(u128.mul(u128.fromU64(st.ref_b), u128.fromU64(newShares)), u128.fromU64(oldShares));
     if (ra > big || rb > big || ra.isZero() || rb.isZero()) { this.limitState.remove(key); return; }
     st.ref_a = ra.toU64();
     st.ref_b = rb.toU64();
@@ -631,6 +647,23 @@ export class Pool {
     }
   }
 
+  _balanceOf(token: Uint8Array): u64 {
+    const res = System.call(token, BALANCE_OF_ENTRY, Protobuf.encode(new pool.address(this.contractId), pool.address.encode));
+    if (res.code != 0 || !res.res.object) fail("could not read the token balance");
+    return Protobuf.decode<pool.uint64>(res.res.object!, pool.uint64.decode).value;
+  }
+
+  // Take `value` of `token` from `from` into the pool. The books credit exactly `value`, so exactly that must arrive: a
+  // token that keeps a part of every transfer (or says yes and moves nothing) would leave the pool owing more than it
+  // holds. Only for what comes in; a payout or a withdrawal never waits for this check.
+  _pull(token: Uint8Array, from: Uint8Array, value: u64): void {
+    if (value == 0) return;
+    const before = this._balanceOf(token);
+    this._transfer(token, from, this.contractId, value);
+    const after = this._balanceOf(token);
+    if (after < before || after - before != value) fail("this token did not deliver the full amount, so the pool can not take it");
+  }
+
   // keep `amount` of `token` for `account` to collect later with claim_balance
   _credit(token: Uint8Array, account: Uint8Array, amount: u64): void {
     if (amount == 0) return;
@@ -681,7 +714,8 @@ export class Pool {
    * v5 (AB-065): owner only. Name the Share lock contract, the one contract that may call transfer_shares inside
    * a liquidity provider's transaction, and only to move shares to itself (its lock). The empty address turns that
    * off. Never this contract's own address. Every address named here is refused as a destination of shares, tokens and
-   * fees from then on, also after it is replaced (AB-213), so check it twice: only a Share lock contract belongs here.
+   * fees from then on, also after it is replaced (AB-213), and only a Share lock contract that
+   * names this pool in its own settings is accepted, never a wallet.
    * @external
    * @event pool.share_lock_event pool.address
    * @event pool.share_lock_announce_event pool.share_lock_state
@@ -695,6 +729,7 @@ export class Pool {
       // a slip here would be for good (AB-213), so the two wallets the pool itself pays are refused
       const fees = this.feeSettings.get()!.fee_to;
       if (Arrays.equal(v!, this.owner.get()!.value!) || (fees && Arrays.equal(v!, fees!))) fail("the Share lock can not be the owner or the fee wallet");
+      this._servesThisPool(v!);
       this.shareLocks.put(v!, new pool.bool_value(true)); // AB-213: from now on, for good
     }
     // AB-115: while the upgrade delay is on, a new Share lock waits like an upgrade: it is announced now (public) and
@@ -1294,8 +1329,8 @@ export class Pool {
     }
     if (minted == 0 || minted < args.min_shares) fail("not enough shares minted");
 
-    this._transfer(p.token_a!, from, this.contractId, amountA);
-    this._transfer(p.token_b!, from, this.contractId, amountB);
+    this._pull(p.token_a!, from, amountA);
+    this._pull(p.token_b!, from, amountB);
 
     const sharesBefore = p.total_shares;
     p.reserve_a = addChecked(p.reserve_a, amountA);
@@ -1507,8 +1542,8 @@ export class Pool {
     const r = new pool.oracle_object(o.price_a_hi, o.price_a_lo, o.price_b_hi, o.price_b_lo, nowS);
     if (o.time_s == 0 || p.reserve_a == 0 || p.reserve_b == 0) return r; // first reading, or no price: only start the clock
     const dt = u128.fromU64(nowS - o.time_s);
-    const pa = u128.div(new u128(0, p.reserve_b), u128.fromU64(p.reserve_a)); // Q64.64, < 2^128 since reserve_b < 2^64
-    const pb = u128.div(new u128(0, p.reserve_a), u128.fromU64(p.reserve_b));
+    const pa = udiv(new u128(0, p.reserve_b), u128.fromU64(p.reserve_a)); // Q64.64, < 2^128 since reserve_b < 2^64
+    const pb = udiv(new u128(0, p.reserve_a), u128.fromU64(p.reserve_b));
     const ca = u128.add(new u128(o.price_a_lo, o.price_a_hi), u128.mul(pa, dt));
     const cb = u128.add(new u128(o.price_b_lo, o.price_b_hi), u128.mul(pb, dt));
     r.price_a_hi = ca.hi; r.price_a_lo = ca.lo;
@@ -1660,7 +1695,7 @@ export class Pool {
     if (inIsA) this._checkLimits(key, p, addChecked(p.reserve_a, amountIn - ownerFee), p.reserve_b - out);
     else this._checkLimits(key, p, p.reserve_a - out, addChecked(p.reserve_b, amountIn - ownerFee));
 
-    this._transfer(tokenIn, from, this.contractId, amountIn);
+    this._pull(tokenIn, from, amountIn);
 
     // the LP part of the fee stays in the reserves; the owner part is set aside
     if (inIsA) {

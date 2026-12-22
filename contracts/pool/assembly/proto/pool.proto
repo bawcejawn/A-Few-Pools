@@ -187,6 +187,11 @@ message upgrade_event {
 
 // v5 (AB-115): a Share lock the owner named while the upgrade delay is on; it takes effect only when the owner
 // accepts it, 24 hours to 8 days after naming it
+// what a Share lock contract's get_settings() answers (sharelock.settings): the pool it was made for
+message share_lock_settings {
+  bytes pool = 1 [(koinos.btype) = ADDRESS];
+}
+
 message share_lock_state {
   bytes value = 1 [(koinos.btype) = ADDRESS];
   uint64 allowed_from = 2 [jstype = JS_STRING];

@@ -1823,6 +1823,42 @@ export namespace pool {
     }
   }
 
+  export class share_lock_settings {
+    static encode(message: share_lock_settings, writer: Writer): void {
+      const unique_name_pool = message.pool;
+      if (unique_name_pool !== null) {
+        writer.uint32(10);
+        writer.bytes(unique_name_pool);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): share_lock_settings {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new share_lock_settings();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.pool = reader.bytes();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    pool: Uint8Array | null;
+
+    constructor(pool: Uint8Array | null = null) {
+      this.pool = pool;
+    }
+  }
+
   export class share_lock_state {
     static encode(message: share_lock_state, writer: Writer): void {
       const unique_name_value = message.value;
