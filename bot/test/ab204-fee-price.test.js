@@ -72,7 +72,7 @@ test('AB-204: one pushed-up reading (the first, or the oldest of the day) does n
 });
 
 test('AB-204: refMinutes over a day and rare checks still sell in the end', () => {
-  for (const [aggFees, mins] of [[{ refMinutes: 3000 }, 16], [{ checkEveryMin: 300 }, 300], [{ checkEveryMin: 1500 }, 1500]]) {
+  for (const [aggFees, mins] of [[{ refMinutes: 3000 }, 16], [{ checkEveryMin: 300 }, 300], [{ checkEveryMin: 1500 }, 1500], [{ checkEveryMin: 500, refMinutes: 1200 }, 505], [{ checkEveryMin: 720, refMinutes: 5000 }, 721]]) {
     const { look } = mk(aggFees);
     let n = 0; while (!look(1, mins).ok) assert.ok(++n < 100, JSON.stringify(aggFees));
   }
@@ -93,4 +93,14 @@ test('AB-204: after a sale the readings stay a day (the price is not learned afr
   b2.agg.ref.a = readings(1); b2.saveAgg();
   const b3 = Object.create(Bot.prototype); b3.dataDir = dir;
   assert.strictEqual(b3.agg.ref.a.length, 1);
+});
+
+test('AB-204: one to three honest readings left from yesterday do not shorten the hours a pushed price must be held', () => {
+  for (const left of [1, 2, 3]) {
+    const { look } = mk();
+    for (let i = 0; i < left; i++) look(1);
+    let mins = 5 * 60; look(0.64, mins);
+    let held = 0; while (!look(0.64).ok) { held += 16; assert.ok(held < 3000); }
+    assert.ok(held >= 220, `${left} left: sold after ${held} minutes`);
+  }
 });

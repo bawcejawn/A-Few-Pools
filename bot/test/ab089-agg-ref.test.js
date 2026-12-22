@@ -183,3 +183,16 @@ test('AB-089: a growing pile is not mistaken for a price drop (the price is read
   await run(bot);
   assert.strictEqual(chain.sent.length, 1, 'same price, bigger pile: sold');
 });
+
+test('AB-204: dust too small to price teaches the bot nothing; a pile whose 1% rounds badly is priced as a whole', async () => {
+  const { bot, chain } = makeBot();
+  const one = chain.res.a / chain.res.b; // X units per KOIN unit
+  bot.agg.owed[X] = String(one * 199n); bot.saveAgg(); // 1% of it fetches 1 unit instead of 1.99
+  await learn(bot, 16);
+  assert.ok(!(bot.agg.ref[X] || []).length, 'no reading');
+  assert.ok(bot.agg.small[X], 'it counts as a small pile');
+  bot.agg.owed[X] = String(one * 199000n); bot.saveAgg();
+  await run(bot);
+  const got = bot.agg.ref[X][0].rate, want = Number(chain.res.b) / Number(chain.res.a);
+  assert.ok(Math.abs(got / want - 1) < 0.01, got + ' ' + want);
+});
