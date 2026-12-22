@@ -1937,6 +1937,8 @@ class Bot {
           if (/^paused/.test(e1.message)) break;
           // AB-050 (v5 pools): one token of the pool may refuse to move (frozen). Claim the other token alone; the
           // held token's fees stay owed in the pool and the pool is parked for a day like a refused one
+          if (this.pinCache) this.pinCache.clear();
+          if (!(await pinned([p])).length) continue;
           const held = await this.claimHolding(op.contract, p);
           if (held === 'paused') break;
           if (held) {
