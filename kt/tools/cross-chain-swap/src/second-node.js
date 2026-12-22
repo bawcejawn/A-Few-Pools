@@ -1,4 +1,4 @@
-// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit fd9e80f7d39aead07ff15ea11f7b5b639f21aab7 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
+// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit 4134e5a980692066bf5361a66080dc15007872c2 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
 // AB-148: a second, independent node for the steps that give value away. Before a first claim (it puts the secret
 // on chain) and before the taker locks real coins, the other side's lock is read again from a second node, and any
 // difference stops the step before the wallet opens. One lying node (or someone between the page and it) could

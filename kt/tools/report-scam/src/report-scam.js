@@ -1,4 +1,4 @@
-// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit fd9e80f7d39aead07ff15ea11f7b5b639f21aab7 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
+// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit 4134e5a980692066bf5361a66080dc15007872c2 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
 // Report a scam (item 71): turns checked GitHub reports into an open file, site/report-scam/reports.json
 // (standard koinos-scam-reports/1), that the wallet scanner and the address check use to warn everyone.
 //
@@ -179,6 +179,19 @@ export function reportUrl({ kind, target, reason }) {
   if (t) u.searchParams.set('target', t);
   if (reasonLabel) u.searchParams.set('reason', reasonLabel);
   return u.href;
+}
+
+/**
+ * A warning to paste in a chat, for people without a GitHub account: one person's words, said to be unchecked. A site
+ * is written with [.] so nobody can tap it by accident. target: already cleaned with cleanTarget().
+ */
+export function warningText({ kind, target, reason }) {
+  const what = { token: 'token', contract: 'contract', wallet: 'wallet', site: 'website' }[kind] ?? 'address';
+  const shown = kind === 'site' ? String(target).replaceAll('.', '[.]') : String(target);
+  return `⚠️ Koinos scam warning. This ${what} may be a scam: ${shown}
+Why: ${REASON_WORDS[reason] ?? REASON_WORDS.other}.
+Do not ${kind === 'site' ? 'open it, connect a wallet or type a seed phrase there' : 'send to it or approve it'}.
+This is one person's warning and nobody has checked it yet. Checked reports: https://koinos-tools.pages.dev/report-scam/`;
 }
 
 // ---- same code as a reported scam (item 74) ----

@@ -1,4 +1,4 @@
-// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit fd9e80f7d39aead07ff15ea11f7b5b639f21aab7 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
+// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit 4134e5a980692066bf5361a66080dc15007872c2 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
 // Reads site/known-contracts/code-audit.json (koinos-code-audit/1) for pages and other tools: checks the
 // file, finds the code family of an address or a code fingerprint, and says what the code can do in
 // plain words. No dependencies, no network: Node 22+ and browsers. Everything here is plain text; pages

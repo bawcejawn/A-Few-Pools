@@ -1,4 +1,4 @@
-// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit fd9e80f7d39aead07ff15ea11f7b5b639f21aab7 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
+// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit 4134e5a980692066bf5361a66080dc15007872c2 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
 import { isMainnetChainId } from '../../kit/src/chain-id.js';
 // Upgrade transparency: read what code a Koinos contract runs now (its fingerprint) and who may
 // replace it (its permission flags), find the uploads in its history, compare them with what was
@@ -226,7 +226,8 @@ export async function rpc(url, method, params, { fetchFn = globalThis.fetch, tim
       if (!res.ok) throw new Error(`the node answered HTTP ${res.status}`);
       const body = await res.json();
       if (body?.error) throw new Error(`the node said: ${String(body.error.message ?? body.error.data ?? 'error').slice(0, 200)}`);
-      return body?.result ?? {};
+      if (!body || typeof body !== 'object' || !('result' in body)) throw new Error('the node sent an answer with no result'); // not "empty": a lost answer must never read as 0
+      return body.result ?? {};
     } catch (e) {
       if (e?.name === 'AbortError') throw new Error(`no answer from the node within ${timeoutMs / 1000} seconds`);
       throw e;

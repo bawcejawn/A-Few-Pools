@@ -1,4 +1,4 @@
-// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit fd9e80f7d39aead07ff15ea11f7b5b639f21aab7 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
+// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit 4134e5a980692066bf5361a66080dc15007872c2 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
 // Allowance checker and revoke: finds the KCS-4 token allowances a wallet has given, and
 // builds the transaction that cancels them (approve with value 0).
 //
@@ -16,6 +16,7 @@
 import { Contract, Serializer, Transaction, utils } from '../../../koilib-global.js'; // A Few Pools change: relative path instead of an import map
 import { NodeError, TEST_COPY_NOTE, WALLET_SAID_NO, saidNoIn, estimateMana, explainError } from '../../koilib-fixes/src/index.js';
 import { isMainnetChainId } from '../../kit/src/chain-id.js';
+import { tokenText } from '../../kit/src/text.js'; // no hidden or right-to-left characters next to a Cancel button
 
 // A uint64 allowance of 2^64 - 1 means "no limit": the spender can take everything.
 export const UNLIMITED = 2n ** 64n - 1n;
@@ -168,8 +169,8 @@ export async function readTokenInfo(provider, address) {
   const decimals = decimalsRaw === null ? null : Number(decimalsRaw);
   return {
     address,
-    name: typeof name === 'string' ? name.slice(0, 64) : null,
-    symbol: typeof symbol === 'string' ? symbol.slice(0, 16) : null,
+    name: typeof name === 'string' ? tokenText(name) : null,
+    symbol: typeof symbol === 'string' ? tokenText(symbol, 16) : null,
     decimals: Number.isInteger(decimals) && decimals >= 0 && decimals <= 30 ? decimals : null,
   };
 }

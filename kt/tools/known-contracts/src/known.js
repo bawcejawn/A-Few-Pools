@@ -1,4 +1,4 @@
-// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit fd9e80f7d39aead07ff15ea11f7b5b639f21aab7 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
+// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit 4134e5a980692066bf5361a66080dc15007872c2 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
 // Known contracts list (koinos-known-contracts/1): the name, project, address and code fingerprint of
 // well-known Koinos contracts, so wallets and tools can label them and notice when their code changes.
 // Spec: standards/known-contracts/README.md. The list: site/known-contracts/mainnet.json.
@@ -82,6 +82,25 @@ export function compareEntry(entry, state) {
     status: 'changed',
     text: `${entry.name}: its code changed (list ${entry.codeSha256.slice(0, 12)}…, chain ${String(state.codeSha256).slice(0, 12)}…)${entry.updatesOften ? '. Its owner updates it often, so this is expected: update the list.' : '. Find out why before trusting it.'}`,
   };
+}
+
+/**
+ * What a finished check says, as [line, kind]. results: compareEntry answers, or { status: 'error' } for a contract that
+ * did not load. Only a full read can be good news, and a failed read is never called a difference.
+ */
+export function checkSummary(results) {
+  const count = (...kinds) => results.filter((r) => kinds.includes(r.status)).length;
+  const unread = count('error');
+  const differ = count('changed', 'gone');
+  const unchecked = count('unchecked');
+  if (!results.length || unread === results.length) return ['Nothing was checked: the node did not answer. Check your internet, then try again in a minute.', 'bad'];
+  const lines = [];
+  if (differ) lines.push(`${differ} ${differ === 1 ? 'differs' : 'differ'} from the list (see below).`);
+  else if (!unread && !unchecked) lines.push('every contract runs the listed code.');
+  else lines.push(`${count('same')} of ${results.length} run the listed code.`);
+  if (unchecked) lines.push(`${unchecked} ${unchecked === 1 ? 'has' : 'have'} no fingerprint in the list yet.`);
+  if (unread) lines.push(`${unread} could not be read: check again in a minute.`);
+  return [`${unread ? 'Not finished' : 'Done'}: ${lines.join(' ')} Nothing was signed or sent.`, unread || differ || unchecked ? '' : 'ok'];
 }
 
 /** Every entry against the chain. Returns [{ entry, status, text, codeSha256 }]. */

@@ -1,4 +1,4 @@
-// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit fd9e80f7d39aead07ff15ea11f7b5b639f21aab7 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
+// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit 4134e5a980692066bf5361a66080dc15007872c2 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
 // The Koinos side of a cross-chain swap: read locks, and build, check and send lock / claim / refund, signed in
 // the person's own Kondor wallet. This file never sees a private key. Browser and Node.js.
 // Reuses the escrow's checked send (network check, dry run for Mana, what the wallet signed = what was built).
@@ -306,6 +306,8 @@ export async function sendKoinosAction({ provider, nodeUrl, signer, htlc, action
   const claimOptions = action === 'claim' || action === 'claim_to' ? {
     rcLimit,
     beforeSend: async () => { await check(await readKoinosLock({ provider, address: htlc, id }), await chainNow(provider)); },
+    // the secret may be public now, so waiting is the danger; the contract pays a lock only once
+    retryNote: 'Claiming again is safe: the coins can only be claimed once.',
   } : {};
   const sent = await signAndSend({ provider, signer, chainId, network, payer: me, operations, waitMs, onStep, ...claimOptions });
   onStep('confirm');
