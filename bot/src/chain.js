@@ -580,7 +580,9 @@ function makeChain(rpcUrls, verifyUrls = [], { spreadUrls = [] } = {}) {
     // gets the next nonce and goes out NOW, right behind it, instead of after its block (the node counts pending
     // nonces). Later sends wait for both. opts.onSubmitted(signed): called once the node has taken this transaction.
     send(signer, ops, maxManaRaw, opts = {}) {
-      if (opts && opts.after) {
+      const queuedAt = Date.now(); // speed log (2026-12-22): how long a send waited behind an earlier one
+      opts = { ...(opts || {}), queuedAt };
+      if (opts.after) {
         const run = this._send(signer, ops, maxManaRaw, opts);
         this._queue = Promise.allSettled([this._queue || Promise.resolve(), run]);
         return run;
@@ -657,6 +659,17 @@ function makeChain(rpcUrls, verifyUrls = [], { spreadUrls = [] } = {}) {
       return done;
     },
     async _send(signer, ops, maxManaRaw = 2000000000n, opts = {}) {
+      // timing (window and ledger only): queueMs = waited behind an earlier send of the bot, submitMs = from here until
+      // the node took it (mana and nonce reads, signing, the node's test run), toBlockMs = from then to its block
+      const t0 = Date.now(), timing = { queueMs: opts && opts.queuedAt ? t0 - opts.queuedAt : 0 };
+      try { return await this._sendTimed(signer, ops, maxManaRaw, opts, timing, t0); }
+      catch (e) {
+        if (timing.submitMs == null) timing.submitMs = Date.now() - t0; // refused: how long the refusal took
+        if (e && typeof e === 'object') { try { e.timing = timing; } catch (x) { /* frozen */ } }
+        throw e;
+      }
+    },
+    async _sendTimed(signer, ops, maxManaRaw, opts, timing, t0) {
       const owner = signer.getAddress();
       const rc = await api.mana(owner);
       // never reserve more than half the mana for one transaction, so the next one (e.g. sending VHP to the
@@ -678,6 +691,8 @@ function makeChain(rpcUrls, verifyUrls = [], { spreadUrls = [] } = {}) {
         throw e;
       }
       if (receipt && receipt.reverted) throw new Error('transaction reverted (min-return not met); nothing traded');
+      timing.submitMs = Date.now() - t0;
+      const tTook = Date.now();
       // chained behind another transaction: the other nodes get this one only after they had the first (each copy
       // answered, at most 3 s), so none of them sees the second nonce before the first. Our own node took both already.
       if (opts && opts.after && opts.after.spreadDone) { let t; await Promise.race([opts.after.spreadDone, new Promise(r => { t = setTimeout(r, 3000); if (t.unref) t.unref(); })]); clearTimeout(t); }
@@ -686,9 +701,10 @@ function makeChain(rpcUrls, verifyUrls = [], { spreadUrls = [] } = {}) {
       let included = true, inBlock = null;
       // the transaction can't be in a block the bot had already seen before it priced this loop
       try { inBlock = await this.waitIncluded(signed.id, 60000, this.lastHead && this.lastHead.height); } catch (e) { included = false; /* sent, not yet confirmed */ }
+      timing.toBlockMs = Date.now() - tTook;
       // AB-098: what counts is the receipt in the block, not the node's test run at submission
-      if (inBlock && inBlock.reverted) throw Object.assign(new Error(`transaction reverted in its block ${inBlock.blockNumber} (a trade that landed first changed the pools); nothing traded, only the mana was used`), { txId: signed.id, revertedInBlock: true });
-      return { id: signed.id, receipt: inBlock && inBlock.receipt ? inBlock.receipt : receipt, included, block: inBlock ? inBlock.blockNumber : undefined };
+      if (inBlock && inBlock.reverted) throw Object.assign(new Error(`transaction reverted in its block ${inBlock.blockNumber} (a trade that landed first changed the pools); nothing traded, only the mana was used`), { txId: signed.id, revertedInBlock: true, block: inBlock.blockNumber });
+      return { id: signed.id, receipt: inBlock && inBlock.receipt ? inBlock.receipt : receipt, included, block: inBlock ? inBlock.blockNumber : undefined, timing };
     },
   };
   return api;
