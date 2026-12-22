@@ -3,6 +3,9 @@
 // small steps down can't walk it lower than 10% in a day.
 const test = require('node:test');
 const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const { Bot } = require('../src/bot');
 
 const T = '1Token', MIN = 60e3, H = 60 * MIN, OUT = 10n ** 10n;
@@ -57,4 +60,37 @@ test('AB-204: a few readings far apart are not enough (8 for the default 4 hours
   assert.strictEqual(list().length, 3);
   for (let i = 0; i < 100; i++) look(1);
   assert.ok(list().length <= 96);
+});
+
+test('AB-204: one pushed-up reading (the first, or the oldest of the day) does not hold sales back for a day', () => {
+  for (const at of [0, 1, 3]) {
+    const { look } = mk();
+    let sold = -1;
+    for (let i = 0; i < 40 && sold < 0; i++) if (look(i === at ? 3 : 1).ok && i !== at) sold = i;
+    assert.ok(sold > 0 && sold <= 24, `pushed reading ${at}: first sale at ${sold}`);
+  }
+});
+
+test('AB-204: refMinutes over a day and rare checks still sell in the end', () => {
+  for (const [aggFees, mins] of [[{ refMinutes: 3000 }, 16], [{ checkEveryMin: 300 }, 300], [{ checkEveryMin: 1500 }, 1500]]) {
+    const { look } = mk(aggFees);
+    let n = 0; while (!look(1, mins).ok) assert.ok(++n < 100, JSON.stringify(aggFees));
+  }
+});
+
+test('AB-204: after a sale the readings stay a day (the price is not learned afresh from a pushed price); old-format readings are dropped once', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ab204-')), now = Date.now();
+  const readings = mins => [{ at: now - mins * MIN, rate: 1 }];
+  fs.writeFileSync(path.join(dir, 'agg-fees.json'), JSON.stringify({ refV: 2, ref: { sold: readings(60), old: readings(1500) }, owed: {} }));
+  const bot = Object.create(Bot.prototype); bot.dataDir = dir; bot.cfg = { aggFees: {}, loops: {} };
+  bot.aggListed = async () => new Set();
+  await bot.aggConvert();
+  assert.deepStrictEqual(Object.keys(bot.agg.ref), ['sold']);
+  fs.writeFileSync(path.join(dir, 'agg-fees.json'), JSON.stringify({ ref: { a: readings(60) }, owed: { a: '5' } }));
+  const b2 = Object.create(Bot.prototype); b2.dataDir = dir;
+  assert.deepStrictEqual(b2.agg.ref, {});
+  assert.strictEqual(b2.agg.owed.a, '5');
+  b2.agg.ref.a = readings(1); b2.saveAgg();
+  const b3 = Object.create(Bot.prototype); b3.dataDir = dir;
+  assert.strictEqual(b3.agg.ref.a.length, 1);
 });
