@@ -1066,7 +1066,7 @@ class Bot {
     // our own pools moved since the loop list was built: rebuild it from their new reserves (W3)
     const ownSig = own.map(p => `${p.id}:${p.r0}:${p.r1}`).join('|');
     if (this.cycles && this.ownSig !== ownSig) this.cycles = null;
-    this.ownSig = ownSig;
+    this.noteOwnSig(ownSig);
     const ownOff = !!(this._ownPause && this._ownPause.paused);
     this.ownSeen = { at: Date.now(), pools: own }; // the next scan's peg check and the price book reuse this read
     // tokens of the pools YOU listed in config.json (not every pool found on chain) count as known
@@ -1322,6 +1322,14 @@ class Bot {
       if (old !== undefined && old !== k) this.lastMoveAt = now;
       this.lastRes.set(id, k);
     }
+  }
+  // our own pools are read in full every block (ownPoolsLive): one that changed is a move too, also when no loop was
+  // priced through it yet (2026-12-22: Carl's swap in our KOIN/vUSDC pool showed as "nobody has traded")
+  // (a pause, unpause or newly found pair changes the list too and counts once as a move: harmless, at worst it ends a
+  // quiet stretch early; lastMoveAt also feeds the "other bot quiet" check, where a real swap in our pools is market activity)
+  noteOwnSig(sig, now = Date.now()) {
+    if (this.ownSig !== undefined && this.ownSig !== sig) this.lastMoveAt = now;
+    this.ownSig = sig;
   }
   // " | quiet market: ..." for the watching line once the watched pools have not moved for 30+ minutes
   quietLine(now = Date.now()) {
