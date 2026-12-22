@@ -1,7 +1,8 @@
 @echo off
-rem Verified update: installs ONE specific commit, only if its SHA-256 matches the value you paste in.
+setlocal & set "NoDefaultCurrentDirectoryInExePath=1"
+rem Verified update: installs ONE commit, only if its SHA-256 matches.
 rem Usage: update-bot.bat <40-character commit id> <64-character sha256> [--downgrade]
-rem It refuses code older than the version installed now, unless --downgrade is added at the end.
+rem Older code than the installed one is refused without --downgrade .....
 rem update-bot.bat --rollback puts back the version from before the last update (kept in data\previous-install; no download, no version checks).
 rem Never touches bot.key, config.json, *.key files, data or backups. Stop the bot first.
 cd /d "%~dp0"
