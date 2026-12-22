@@ -2080,6 +2080,12 @@ class Bot {
       // proposed owner): the next owner could pay for an upload whose history the watch has not read yet
       else if (e.name === 'pool.owner_event' || (/^(baskets|votes)\.settings_event$/.test(e.name) && ((a.pending_owner && a.pending_owner !== owner) || (a.owner && s.owner && a.owner !== s.owner)))) alerts.push({ key, title: `ALERT: ${n} contract owner handover`, body: `Transaction ${e.tx} proposed or completed a new owner for ${n} contract \`${contract}\` (owner ${a.owner || '?'}${a.pending_owner || a.pending ? ', proposed ' + (a.pending_owner || a.pending) : ''}).\n\n**If you did not do this, check it now.**` });
       // AB-122: where the fees go, and how high they are, are owner switches a stolen key would use: always emailed
+      // pool v5 (AB-211): a new fee wallet is only announced; the owner can switch it on 24 h later. Empty = the waiting
+      // one was dropped. Arguments that could not be read are never reported as calm.
+      else if (e.name === 'pool.fee_settings_announce_event') {
+        const calm = !a.decodeFailed && !a.fee_to && !a.collector;
+        alerts.push({ key, low: calm, title: calm ? `${n} waiting fee wallet change dropped` : `ALERT: ${n} fee wallet change announced`, body: calm ? `Transaction ${e.tx} dropped the waiting fee wallet change of ${n} contract \`${contract}\`. The fee wallet in use stays.` : `Transaction ${e.tx} named the next fee settings of ${n} contract \`${contract}\`: ${a.decodeFailed ? 'I could not read which wallets it names' : `fee wallet ${a.fee_to ? '`' + a.fee_to + '`' : 'none'}, collector ${a.collector ? '`' + a.collector + '`' : 'none'}`}${this.address ? ` (this bot is \`${this.address}\`)` : ''}. The owner can switch it on after ${a.allowed_from ? new Date(Number(a.allowed_from)).toISOString() : 'the 24 h wait'}.\n\n**If you did not do this, cancel it in the Owner panel (${panel}) now, and treat the owner key as stolen.**` });
+      }
       else if (e.name === 'pool.fee_settings_event') alerts.push({ key, title: `ALERT: ${n} fee wallet settings changed`, body: `Transaction ${e.tx} set where ${n} contract \`${contract}\` sends its owner fees: fee wallet ${a.fee_to ? '`' + a.fee_to + '`' : 'none'}, collector ${a.collector ? '`' + a.collector + '`' : 'none'}${this.address ? ` (this bot is \`${this.address}\`)` : ''}.\n\n**If you did not do this, set them back in the Owner panel (${panel}) now.**` });
       else if (e.name === 'pool.pool_fees_event') {
         // an event that could not be read counts as a raise (full alert), never as a quiet note
