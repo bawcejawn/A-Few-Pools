@@ -45,6 +45,6 @@ flowchart TD
 - **Wallets.** The site builds a transaction; the wallet signs it. Pocket Signer is a pinned file in `vendor/`.
 - **Data.** The runner reads the chain and uploads JSON to R2 on a timer (bot status, market history, holders, pool stats). Pages read it from data.afewpools.com. Nothing is committed to data branches any more.
 - **Bot.** Reads reserves every block or poll, finds loops (`js/loopcore.js`), buys VHP when that beats burning KOIN, one transaction at a time. Alerts and the remote pause go through the worker. It changes only when Carl runs the updater.
-- **Gate.** Before a merge, `scripts/pr-check.mjs` runs the pull request's tests in a throwaway folder with the checkers from `main`.
+- **Gate.** Before a merge, `scripts/pr-check.mjs` runs the pull request's tests with the checkers from `main`, each in a closed box (`scripts/gate-sandbox.mjs`: another user, no network, a throwaway copy of the folder).
 
 Not in the picture on purpose: a database, user accounts, a server that signs, a fiat ramp.
