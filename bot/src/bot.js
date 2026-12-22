@@ -49,6 +49,9 @@ const { SYSTEM_TOKENS, GUARD_OFF_CODE } = require('./code-check');
 // AB-070: the bot adds its fees/earned KOIN to a pool only while the pool's price is within this % of its own
 // time-weighted average since the previous check
 const REINVEST_PRICE_BAND_PCT = 3;
+// AB-204: a fee token's own price history (aggRef): over this many minutes at least, one reading per 15 minutes, a day of
+// them (96), and never more than 10% under the oldest one
+const AGG_REF = Object.freeze({ minutes: 240, apartMs: 15 * 60e3, keep: 96, dayFall: 0.9 });
 // DRUGS, KOINDX and MK are loop start tokens since 2026-12-15 (Carl); named here so the log never shows their address
 // (DRUGS and MK are KoinCity tokens, not on the KoinDX token list the bot learns names from)
 const SYMS = { [VETH]: 'vETH', [VUSDT]: 'vUSDT', [VUSDC]: 'vUSDC', '17t977jJZ7DYKPQsjqtStbpvmde1DditXW': 'UP', [RLE]: 'RLE', koin: 'KOIN', vhp: 'VHP',
@@ -2479,9 +2482,9 @@ class Bot {
       route = sure;
       const out = route.plan.amountOut;
       // AB-089: the minimum also comes from a price that does not depend on this moment: the median of this token's
-      // earlier main-node prices (at least aggFees.refMinutes old in all, readings 5+ minutes apart). Selling waits
+      // earlier main-node prices (over at least aggFees.refMinutes, readings 15+ minutes apart). Selling waits
       // while it has too few readings, or while the price now is more than aggFees.maxBelowRefPct below that median
-      // (someone may have pushed it down just now). Today's price joins the readings only afterwards.
+      // (someone may have pushed it down just now). This price joins the readings only when it is not refused (AB-204).
       // the price is read for a small probe amount (1% of the pile), so a growing pile's own price impact never looks
       // like a price drop; the minimum then scales this trade's quote by reference / now
       const probe = amt / 100n > 0n ? amt / 100n : 1n;
@@ -2551,28 +2554,32 @@ class Bot {
       else { a.parked[it.token] = Date.now() + 30 * 60e3; this.saveAgg(); this.log(`aggregator fee conversion refused (nothing moved), retry in 30 min: ${it.token} ${t1.refused.slice(0, 200)}`); }
     }
   }
-  // AB-089: is this main-node price (KOIN per token unit, for a small probe amount) close enough to the token's own
-  // earlier prices? Records it. { ok, why } or { ok: true, minOut }: minOut = this trade's quote `out` scaled to the
-  // reference price, less aggFees.maxBelowRefPct (default 5%), never above `out`
+  // AB-089/204: is this main-node price (KOIN per token unit, for a small probe amount) close enough to the token's own
+  // earlier prices? Records it when it is. { ok, why } or { ok: true, minOut }: minOut = this trade's quote `out` scaled
+  // to the reference price, less aggFees.maxBelowRefPct (default 5%), never above `out`.
+  // AB-204: a price that is refused is NEVER recorded, so someone who pushes the price down and holds it there can't
+  // turn his price into the reference. The reference needs readings over hours (aggFees.refMinutes, default 240), also
+  // again after a pause that let the old readings (24 h) run out, and it can't sit more than 10% under the oldest
+  // reading of the day, so small steps down can't walk it away either. A token whose price really fell waits up to a
+  // day, then its price is learned again.
   aggRef(token, rate, out, now = Date.now()) {
     const c = this.cfg.aggFees || {};
     const a = this.agg;
-    const gapPct = Number(c.maxBelowRefPct ?? 5), spanMin = Number(c.refMinutes ?? 20);
+    const gapPct = Number(c.maxBelowRefPct ?? 5), spanMin = Number(c.refMinutes ?? AGG_REF.minutes);
     const gap = Number.isFinite(gapPct) && gapPct >= 0 && gapPct <= 50 ? gapPct : 5;
-    const span = (Number.isFinite(spanMin) && spanMin >= 0 ? spanMin : 20) * 60e3;
+    const span = (Number.isFinite(spanMin) && spanMin >= 0 ? spanMin : AGG_REF.minutes) * 60e3;
     const list = (Array.isArray(a.ref[token]) ? a.ref[token] : []).filter(r => r && Number.isFinite(r.rate) && r.rate > 0 && Number.isFinite(r.at) && now - r.at <= 864e5 && r.at <= now);
-    const add = () => {
-      if (!(rate > 0) || !Number.isFinite(rate)) return;
-      if (!list.length || now - list[list.length - 1].at >= 5 * 60e3) list.push({ at: now, rate });
-      a.ref[token] = list.slice(-12);
-    };
-    if (span === 0) { add(); return { ok: true, minOut: 0n }; } // aggFees.refMinutes 0: the owner turned this check off
-    if (list.length < 2 || now - list[0].at < span) { add(); return { ok: false, why: `learning its price first (needs readings over ${Math.round(span / 60e3)} minutes)` }; }
+    const need = Math.min(8, Math.max(2, Math.floor(span / 30 / 60e3)));
     const sorted = list.map(r => r.rate).sort((x, y) => x - y);
-    const mid = sorted.length % 2 ? sorted[(sorted.length - 1) / 2] : (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2;
-    add();
-    if (!(rate > 0) || !(rate >= mid * (1 - gap / 100))) return { ok: false, why: `its price now is ${((1 - rate / mid) * 100).toFixed(1)}% below its usual price (limit ${gap}%)` };
-    const m = BigInt(Math.floor(Number(out) * (mid / rate) * (1 - gap / 100)));
+    const mid = !sorted.length ? 0 : sorted.length % 2 ? sorted[(sorted.length - 1) / 2] : (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2;
+    const ref = list.length ? Math.max(mid, list[0].rate * AGG_REF.dayFall) : 0;
+    const low = !(rate > 0) || !Number.isFinite(rate) || rate < ref * (1 - gap / 100);
+    const spaced = !list.length || now - list[list.length - 1].at >= AGG_REF.apartMs;
+    a.ref[token] = low || !spaced ? list : [...list, { at: now, rate }].slice(-AGG_REF.keep);
+    if (span === 0) return { ok: true, minOut: 0n }; // aggFees.refMinutes 0: the owner turned this check off
+    if (list.length < need || now - list[0].at < span) return { ok: false, why: `learning its price first (needs ${need}+ readings over ${Math.round(span / 60e3)} minutes)` };
+    if (low) return { ok: false, why: `its price now is ${((1 - rate / ref) * 100).toFixed(1)}% below its usual price (limit ${gap}%)` };
+    const m = BigInt(Math.floor(Number(out) * (ref / rate) * (1 - gap / 100)));
     return { ok: true, minOut: m < out ? m : out };
   }
   // AB-079: the route's pools read again on the primary node only (no failover): reserves, token order and, for our
