@@ -235,7 +235,7 @@
     // AB-117: a pool with liquidity counts as launched only when its locks meet the launch rule (the Pools page's check)
     const known = (A().pools || []).find(p => T[p.A] && T[p.B] && ((T[p.A].id === base && T[p.B].id === token) || (T[p.A].id === token && T[p.B].id === base)));
     const lock = known && A().lockState ? A().lockState(known) : null;
-    return { tok, res, blocked: blocked || (res.sellTax ? 'It has a sell tax.' : null), lock, state: poolState(pool, kpb, Number(L().SETTINGS.minKoin) || 1000), tax: Math.max(Number(st.buy_tax_bps || 0), Number(st.sell_tax_bps || 0)) };
+    return { tok, res, blocked: blocked || (res.taxed ? 'It has a buy or sell tax.' : null), lock, state: poolState(pool, kpb, Number(L().SETTINGS.minKoin) || 1000), tax: Math.max(Number(st.buy_tax_bps || 0), Number(st.sell_tax_bps || 0)) };
   }
 
   function baseTok() { return official().find(t => t.id === S.base) || null; }
