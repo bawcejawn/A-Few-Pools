@@ -696,7 +696,7 @@ class Bot {
   // from the scan, reserves read from the chain), never from the API numbers. null = could not read (no trade).
   async pegOnChain(a, b) {
     const isKoin = t => t === 'koin' || t === ADDR.KOIN;
-    const priceOf = async t => {
+    const priceOf = async (t, again = false) => {
       const p = ((this.scan && this.scan.koindx) || []).filter(q => (q.t0 === t && isKoin(q.t1)) || (q.t1 === t && isKoin(q.t0))).sort((x, y) => (y.usd || 0) - (x.usd || 0))[0];
       if (!p) return null;
       // AB-133: a pair's word counts only when it runs the KoinDX pair code (its own code could answer anything)
@@ -715,10 +715,11 @@ class Bot {
       // this coin AND of KOIN (read from the two token contracts), so a pair of KOIN and a look-alike never counts
       const bal = (this.chain.primaryBalance || this.chain.balance).bind(this.chain); // AB-133: first node only
       const [hasT, hasK] = await Promise.all([bal(t, p.id), bal('koin', p.id)]);
-      // AB-134: exactly its reserves (a KoinDX pair's reserves are its balances after every trade). 0.1% more is let
-      // through, so a few coins sent to the pair by a stranger can't switch the check off
-      const same = (has, res) => typeof has === 'bigint' && has >= res && has - res <= res / 1000n;
-      if (!same(hasT, tRes) || !same(hasK, kRes)) return null;
+      // AB-134: the pair code (checked above) keeps its reserves true, and only the reserves are used here. More than its
+      // reserves is let through on purpose: anyone can send a pair a few coins, and that must not switch the check off.
+      // Less can only be a trade that landed between these reads: read once more
+      const holds = (has, res) => typeof has === 'bigint' && has >= res;
+      if (!holds(hasT, tRes) || !holds(hasK, kRes)) return again ? null : priceOf(t, true);
       return Number(kRes) / Number(tRes);
     };
     try {
@@ -1813,11 +1814,14 @@ class Bot {
     if (!op.contract || !this.chain.poolPaused) return false;
     const o = this._ownPause;
     if (o && o.contract === op.contract && Date.now() - o.at < 10e3) return o.paused;
+    // the first node just did not answer: not asked again for 10 s, so a node that is down can't slow every round
+    const f = this._ownPauseErr;
+    if (f && f.contract === op.contract && Date.now() - f.at < 10e3) throw f.e;
     let paused;
-    try { paused = await this.chain.poolPaused(op.contract); }
+    try { paused = await this.chain.poolPaused(op.contract); this._ownPauseErr = null; }
     catch (e) {
       const msg = String(e && e.message ? e.message : e);
-      if (TRANSPORT.test(msg)) throw e;
+      if (TRANSPORT.test(msg)) { this._ownPauseErr = { contract: op.contract, at: Date.now(), e }; throw e; }
       this.logEvery('own-paused-read', 3600e3, `could not read whether your pool contract is paused (${msg.slice(0, 120)}): your pools are left out of loops and reinvesting until it reads`);
       this.noteOwnPaused(true, op.contract, true);
       return true;
@@ -1923,6 +1927,8 @@ class Bot {
       for (const p of await pinned(await readFees())) {
         // the split sends extra transactions: stop when the mana kept back for VHP would be touched
         if (done.length + refused.length && this.vhpManaReserve(await this.wallet()) > 0n && this.manaHeld(await this.wallet(), 'Fee claims')) break;
+        // each claim is its own transaction, blocks apart: the code is read again right before every one (AB-205)
+        if (!(await pinned([p])).length) continue;
         try {
           const t = await this.sign([await this.chain.claimOp(op.contract, p.tokenA, p.tokenB, this.address)], BIG_TX_MANA);
           done.push(p); ids.push(t.id);

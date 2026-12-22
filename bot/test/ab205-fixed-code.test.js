@@ -2,7 +2,7 @@
 // is fixed in the bot (code-check.js): unknown code is refused the first time too, for loops, VHP buys, fee claims, fee
 // conversion and reinvesting. Pause, owner, upgrade state and fee settings come from the first node only; every
 // transaction names Koinos mainnet itself; the peg check takes a pair's word only when it runs the KoinDX pair code
-// and holds exactly its reserves.
+// and holds at least its reserves.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -92,7 +92,7 @@ test('AB-205: no fee claim and no deposit into our pool contract while it runs u
   assert.ok(good.sent.some(o => o.claim) && good.sent.some(o => o.add), JSON.stringify(good.sent) + good.logs.join('\n'));
 });
 
-test('AB-134: a pair that does not run the KoinDX pair code, or holds more or less than its reserves, gives no peg price', async () => {
+test('AB-134: a pair that does not run the KoinDX pair code, or holds less than its reserves, gives no peg price', async () => {
   const R = { PT: { a: 1000n * E8, b: 20000n * E8, token0: VUSDT, token1: ADDR.KOIN }, PC: { a: 1000n * E8, b: 19000n * E8, token0: VUSDC, token1: ADDR.KOIN } };
   const mkPeg = (code, extraBal = 0n) => {
     const { bot } = mk({ PT: PAIR_CODE, PC: PAIR_CODE, ...code }, { async primaryPool(id) { return { ...R[id] }; },
@@ -102,9 +102,52 @@ test('AB-134: a pair that does not run the KoinDX pair code, or holds more or le
   };
   assert.ok(Math.abs((await mkPeg({})) - 20 / 19 + 1) < 1e-9);
   assert.strictEqual(await mkPeg({ PC: BAD }), null, 'other code');
-  assert.strictEqual(await mkPeg({}, 5n * E8), null, '0.5% more than its reserves');
   assert.strictEqual(await mkPeg({}, -1n), null, 'less than its reserves');
-  assert.ok((await mkPeg({}, 1000n)) !== null, 'a stranger sending a few coins to the pair does not switch it off');
+  // a stranger sending coins to the pair (here 5% on top) neither switches the check off nor moves the price
+  assert.ok(Math.abs((await mkPeg({}, 50n * E8)) - 20 / 19 + 1) < 1e-9);
+});
+
+test('AB-134: a trade landing between the two reads is read once more instead of switching the check off', async () => {
+  let n = 0;
+  const { bot } = mk({ PT: PAIR_CODE, PC: PAIR_CODE }, { async primaryPool(id) { return { a: id === 'PT' && n++ === 0 ? 1001n * E8 : 1000n * E8, b: 20000n * E8, token0: id === 'PT' ? VUSDT : VUSDC, token1: ADDR.KOIN }; },
+    async primaryBalance(t) { return t === 'koin' ? 20000n * E8 : 1000n * E8; } });
+  bot.scan = { koindx: [{ id: 'PT', t0: VUSDT, t1: 'koin', usd: 2000 }, { id: 'PC', t0: VUSDC, t1: 'koin', usd: 2000 }] };
+  assert.strictEqual(await bot.pegOnChain(VUSDT, VUSDC), 0);
+  assert.strictEqual(n, 2);
+});
+
+test('AB-133: a first node that does not answer the pause question is not asked again for 10 seconds, then it is', async () => {
+  let n = 0, up = false;
+  const { bot } = mk({}, { async poolPaused() { n++; if (!up) throw new Error('fetch failed'); return false; } });
+  await assert.rejects(bot.ownPaused()); await assert.rejects(bot.ownPaused());
+  assert.strictEqual(n, 1);
+  up = true; bot._ownPauseErr.at -= 11e3;
+  assert.strictEqual(await bot.ownPaused(), false);
+  assert.strictEqual(await bot.ownPaused(), false);
+  assert.strictEqual(n, 2);
+});
+
+test('AB-205: claiming pool by pool reads the code again before every claim: once it changes, nothing more is sent', async () => {
+  const mkP = b => ({ tokenA: ADDR.KOIN, tokenB: b, feesA: 300n * E8, feesB: 20n * E8 });
+  const pools = [mkP(X), mkP(VUSDT), mkP(VUSDC)];
+  const { bot, st } = mk({}, { async feeSettings() { return { collector: BOT, fee_to: BOT }; }, async ownFees() { return pools; }, async claimOp(c, a, b) { return { claim: b }; } });
+  bot.isPaused = async () => false; bot.vhpManaReserve = () => 0n; bot.ownPairs = async () => []; bot.guardOffPoolOk = async () => true;
+  bot.wallet = async () => ({ koin: 1000n * E8, vhp: 0n, mana: 1000n * E8 });
+  bot.claimHolding = async () => null;
+  bot.sign = async ops => {
+    if (ops.length > 1) throw new Error('batch refused');
+    st.sent.push(ops[0].claim); st.h++; st.code = { [POOL]: BAD }; // our pool contract is replaced right after the first claim
+    return { id: '0x1' };
+  };
+  await bot.feeCheck(() => 100);
+  assert.deepStrictEqual(st.sent, [X]);
+});
+
+test('AB-133: the Bot Guard installer names Koinos mainnet in its upload too', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'install-guard.js'), 'utf8');
+  const calls = src.match(/c\.deploy\(\{[^\n]*/g);
+  assert.strictEqual(calls.length, 1);
+  assert.match(calls[0], /chainId: MAINNET_ID/);
 });
 
 test('AB-133: with the first node down, pause, owner, upgrade state and fee settings fail; the second node is never asked', async () => {
