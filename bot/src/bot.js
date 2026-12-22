@@ -498,13 +498,20 @@ class Bot {
     const all = [...toks, ...isContract];
     const read = await Promise.all(all.map(async t => {
       const c = cache.get(t);
-      if (c && height != null && c.height === height) return c.h;
-      try {
-        const h = String((await this.chain.codeHash(t)) || '');
-        if (!h) throw new Error('no code');
-        cache.set(t, { h, height });
-        return h;
-      } catch (e) { return { err: String(e && e.message || e) }; }
+      if (c && height != null && c.height === height) return c.h != null ? c.h : c.p;
+      // one read per contract per block, also when several loops are checked at the same time (2026-12-22): the
+      // others wait for the read already under way
+      const p = (async () => {
+        try {
+          const h = String((await this.chain.codeHash(t)) || '');
+          if (!h) throw new Error('no code');
+          return h;
+        } catch (e) { return { err: String(e && e.message || e) }; }
+      })();
+      if (height != null) cache.set(t, { p, height });
+      const h = await p;
+      if (typeof h === 'string') { if (height != null) cache.set(t, { h, height }); } else if (cache.get(t) && cache.get(t).p === p) cache.delete(t);
+      return h;
     }));
     const bad = all.filter((t, i) => typeof read[i] !== 'string');
     if (bad.length) {
@@ -1478,13 +1485,22 @@ class Bot {
     // here, where loops are really sent, so pricing passes that send nothing (VHP compare, a failed check) don't use it up
     const soloNow = !ch && !!this.soloNext;
     if (ready) group.push(...ready); // two transactions (loopTradeChained): the loops were checked already
-    else for (const it of soloNow ? [best] : [best, ...(best.extra || [])]) {
-      // a loop priced on the pools as the loops before it leave them (W2) is only right if all of those go: once one
-      // is left out, later re-priced loops are left out too (their minimum return could be wrong)
-      if (dropped && it.regrouped) continue;
-      const r = await this.loopReady(it, known, c);
-      if (r) group.push(r); else if (it === best) return; // the best loop failed its checks: as before, nothing is sent
-      else dropped = true;
+    else {
+      // 2026-12-22 (speed): every loop's checks (code pins, Guard list, nodes agreeing on the reserves) run at the same
+      // time instead of one loop after another: each is node reads, so a group of 8 waited 8 round trips. Every loop
+      // that goes still passed all of its own checks; the rules below are applied in the same order as before.
+      const items = soloNow ? [best] : [best, ...(best.extra || [])];
+      const FAILED = Symbol('failed');
+      const checked = await Promise.all(items.map(it => Promise.resolve().then(() => this.loopReady(it, known, c)).catch(e => ({ [FAILED]: e }))));
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i], r = checked[i];
+        // a loop priced on the pools as the loops before it leave them (W2) is only right if all of those go: once one
+        // is left out, later re-priced loops are left out too (their minimum return could be wrong)
+        if (dropped && it.regrouped) continue;
+        if (r && r[FAILED]) throw r[FAILED]; // as before: a check that threw stops the pass (reached in loop order)
+        if (r) group.push(r); else if (it === best) return; // the best loop failed its checks: as before, nothing is sent
+        else dropped = true;
+      }
     }
     if (!ch && group.length > 1 && this.chainOn(c)) return this.loopTradeChained(group, { best, known, c }, round);
     if (this.live) {
@@ -1541,7 +1557,8 @@ class Bot {
         // traded, nothing booked. Not a group refusal (no longer group pause); a single loop is parked so a contested
         // loop doesn't keep burning mana; a group waits for the next block
         if (e && e.revertedInBlock) {
-          this.record({ kind: 'loop-reverted-in-block', n: group.length, tx: e.txId, error: msg.slice(0, 300), round });
+          const lat = this.speedNote(group, e.timing, tSend, 'reverted', e.block);
+          this.record({ kind: 'loop-reverted-in-block', n: group.length, tx: e.txId, error: msg.slice(0, 300), round, lat });
           if (group.length === 1) {
             // 2026-12-21: a lost race is not a broken loop. The first revert parks nothing: the loop is priced again
             // from the pools as the winning trade left them, and goes again only if it still pays. Reverts of the
@@ -1616,7 +1633,8 @@ class Bot {
       // W1 timing, on the first loop of the transaction (spec 6.2): how old the block was when the bot started
       // sending, how long pricing took, and how long from send to the block holding it. Measured, never guessed.
       const head = this.chain.lastHead;
-      group[0].info.lat = { blockAgeMs: head && head.time ? tSend - head.time : undefined, priceMs: this.passAt ? tSend - this.passAt : undefined, toBlockMs: Date.now() - tSend, included: tx.included !== false };
+      group[0].info.lat = { blockAgeMs: head && head.time ? tSend - head.time : undefined, priceMs: this.passAt ? tSend - this.passAt : undefined, toBlockMs: Date.now() - tSend, included: tx.included !== false,
+        ...this.speedNote(group, tx.timing, tSend, tx.included !== false ? 'landed' : 'sent', tx.block) };
     }
     if (!this.live) this.markGaps(group, 'landed');
     // one of two transactions: checked against the balance and booked by loopTradeChained, once both are done
@@ -1624,6 +1642,26 @@ class Bot {
     for (const g of group) await this.loopBook(g, round);
     if (ch && ch.noContinue) return 'landed'; // one of two transactions: loopTradeChained goes on once both are done
     if (round + 1 < (c.maxRounds ?? 10)) return this.loopCheck(round + 1);
+  }
+
+  // 2026-12-22 speed log: where the time went between the bot seeing a block and its loop transaction landing (or
+  // reverting), for a loop worth loops.gapLogKoin+ (window), and on every send in the ledger (lat). Measured on the
+  // bot's own clock only (block timestamps come from the producers' clocks and can be seconds off).
+  speedNote(group, timing, tSend, outcome, block) {
+    const seen = this.sawHead, t = timing || {};
+    const lat = {
+      sinceSeenMs: seen && seen.at ? tSend - seen.at : undefined, seenHeight: seen ? seen.height : undefined,
+      priceMs: this.passAt ? tSend - this.passAt : undefined, queueMs: t.queueMs, submitMs: t.submitMs, nodeToBlockMs: t.toBlockMs,
+    };
+    try {
+      const worth = group.reduce((s, g) => s + (typeof g.value === 'bigint' ? toK(g.value) : g.l && g.l.start === 'koin' && g.plan ? toK(g.plan.profit) : 0), 0);
+      const min = Number((this.cfg.loops || {}).gapLogKoin ?? 1);
+      if (worth >= min) {
+        const ms = v => (Number.isFinite(v) ? `${Math.round(v)} ms` : '?');
+        this.log(`speed: ${group.length > 1 ? group.length + ' loops' : 'loop'} worth ~+${amt(worth)} KOIN ${outcome}${block ? ' in block ' + block : ''}: sent ${ms(lat.sinceSeenMs)} after the bot saw block ${lat.seenHeight ?? '?'} (pricing and checks ${ms(lat.priceMs)}, waiting behind an earlier send ${ms(lat.queueMs)}), node took it in ${ms(lat.submitMs)}, then ${ms(lat.nodeToBlockMs)} to its block`);
+      }
+    } catch (e) { /* a log line never stops a trade */ }
+    return lat;
   }
 
   // the transaction id on each loop of a sent group (and its size), and its mana once
@@ -1762,6 +1800,7 @@ class Bot {
       const h = await this.chain.head();
       if (h.height === this.lastHeight) return;
       this.lastHeight = h.height;
+      this.sawHead = { height: h.height, at: Date.now() }; // speed log: when the bot first saw this block
       newBlock = true;
       // sends that timed out earlier: book any that went into a block since (W9a)
       try { await this.settlePending(); } catch (e) { this.logEvery('settle', 300e3, 'checking a timed-out send will retry: ' + (e && e.message ? e.message : e)); }
