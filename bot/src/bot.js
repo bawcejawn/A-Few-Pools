@@ -45,7 +45,7 @@ const PIN_BASELINE_MS = 24 * 3600e3; // tokens first traded in the first day of 
 const PIN_BLOCK_MS = 10 * 60e3, PIN_UNREAD_MS = 60e3;
 // AB-068: with the Bot Guard OFF, a live loop may only pass through the tokens in GUARD_OFF_CODE, and only while each runs
 // exactly that code (read on chain again right before signing). The list lives in code-check.js (withdraw/rescue use it too).
-const { SYSTEM_TOKENS, GUARD_OFF_CODE } = require('./code-check');
+const { SYSTEM_TOKENS, GUARD_OFF_CODE, ROUTER_CODE, PAIR_CODE, POOL_BUILDS } = require('./code-check');
 // AB-070: the bot adds its fees/earned KOIN to a pool only while the pool's price is within this % of its own
 // time-weighted average since the previous check
 const REINVEST_PRICE_BAND_PCT = 3;
@@ -487,34 +487,43 @@ class Bot {
   // every token on the path runs the code it was pinned with (read now, once per block). Not: the loop is not sent
   // and the token stays out of loops for a while (10 min; 1 min if the code just could not be read)
   // contracts: the KoinDX router and pairs the loop's swaps run (their code runs inside the bot's signed transaction
-  // too); pinned the same way, never on trial. Our own pool contract is not pinned here: its upgrades are ours and
-  // are checked against the fingerprints in the repo before upload.
+  // too); pinned the same way, never on trial. AB-205/133: the KoinDX router, the VHP pair and our own pool contract
+  // must run code fixed in code-check.js (fixedCode): never trusted on first use, and a pins file can't change it.
+  fixedCode(id) {
+    if (id === ADDR.PERIPHERY) return [ROUTER_CODE];
+    if (id === ADDR.VHP_PAIR) return [PAIR_CODE];
+    if (id === (this.cfg.ownPools || {}).contract) return POOL_BUILDS;
+    return null;
+  }
+  // a contract's code fingerprint now; throws when it can't be read. One read per contract per block, also when several
+  // loops are checked at the same time (2026-12-22): the others wait for the read already under way
+  async codeNow(id) {
+    const cache = this.pinCache = this.pinCache || new Map();
+    const height = this.chain.lastHead && this.chain.lastHead.height;
+    const c = cache.get(id);
+    if (c && height != null && c.height === height) return c.h != null ? c.h : c.p;
+    const p = (async () => {
+      const h = String((await this.chain.codeHash(id)) || '');
+      if (!h) throw new Error('no code');
+      return h;
+    })();
+    if (height == null) return p;
+    const entry = { p, height };
+    cache.set(id, entry);
+    // a failed read is never kept, and an answer is kept only while nothing newer asked again (claims clear the cache)
+    try { const h = await p; if (cache.get(id) === entry) cache.set(id, { h, height }); return h; } catch (e) { if (cache.get(id) === entry) cache.delete(id); throw e; }
+  }
   async codePinsOk(ids, contracts = []) {
     if (!this.chain || typeof this.chain.codeHash !== 'function') return true;
     const pins = this.pinsLoad();
     if (!pins) return false;
     const blocked = this.pinBlocked = this.pinBlocked || new Map();
-    const cache = this.pinCache = this.pinCache || new Map();
-    const height = this.chain.lastHead && this.chain.lastHead.height;
     const toks = this.pinTokens(ids);
     const isContract = new Set(this.pinTokens(contracts).filter(c => !toks.includes(c)));
     const all = [...toks, ...isContract];
     const read = await Promise.all(all.map(async t => {
-      const c = cache.get(t);
-      if (c && height != null && c.height === height) return c.h != null ? c.h : c.p;
-      // one read per contract per block, also when several loops are checked at the same time (2026-12-22): the
-      // others wait for the read already under way
-      const p = (async () => {
-        try {
-          const h = String((await this.chain.codeHash(t)) || '');
-          if (!h) throw new Error('no code');
-          return h;
-        } catch (e) { return { err: String(e && e.message || e) }; }
-      })();
-      if (height != null) cache.set(t, { p, height });
-      const h = await p;
-      if (typeof h === 'string') { if (height != null) cache.set(t, { h, height }); } else if (cache.get(t) && cache.get(t).p === p) cache.delete(t);
-      return h;
+      try { return await this.codeNow(t); }
+      catch (e) { return { err: String(e && e.message || e) }; }
     }));
     const bad = all.filter((t, i) => typeof read[i] !== 'string');
     if (bad.length) {
@@ -526,7 +535,17 @@ class Bot {
     let changed = false, added = [];
     const accept = this.cfg.loops.codePins || {};
     all.forEach((t, i) => {
-      const h = read[i], pin = pins.tokens[t];
+      const h = read[i], pin = pins.tokens[t], fixed = this.fixedCode(t);
+      if (fixed) {
+        if (fixed.includes(h) || accept[t] === h) { if (blocked.has(t)) { blocked.delete(t); this.log(`code pin: ${Bot.contractName(t, this.cfg)} runs checked code again; it is used again`); } return; }
+        changed = true;
+        blocked.set(t, Date.now() + PIN_BLOCK_MS);
+        this.cycles = null;
+        this.logEvery('pin-changed:' + t, 3600e3, `CODE CHANGED: ${Bot.contractName(t, this.cfg)} (${t}) runs code ${h.slice(0, 12)}…, which this version of the bot does not know. The bot sends nothing into it (no swaps, fee claims or deposits). If this is an upgrade you made yourself, update the bot; if not, treat it as an attack`);
+        this.record({ kind: 'token-code-changed', token: t, pinned: fixed.join(','), now: h });
+        if (this.live && this.notifier) this.notifier.send('alert', 'token-code', Bot.PUBLIC_NOTE_TITLE, Bot.publicNoteBody(), 24 * 3600e3, Bot.PUBLIC_NOTE_OPTS).catch(() => {});
+        return;
+      }
       if (!pin) {
         pins.tokens[t] = isContract.has(t) ? { hash: h, at: new Date().toISOString(), kind: 'contract' } : { hash: h, at: new Date().toISOString(), clean: 0, trial: this.isNewToken(t) };
         added.push(t);
@@ -570,14 +589,17 @@ class Bot {
     const b = this.pinBlocked;
     if (!b || !b.size) return false;
     const now = Date.now();
-    const kdx = l.edges.filter(e => !(e.p && e.p.venue === 'own'));
-    return [l.start, ...l.edges.map(e => e.to), ...kdx.map(e => e.p && e.p.id), kdx.length ? ADDR.PERIPHERY : null].some(t => t && (b.get(t) || 0) > now);
+    const run = Bot.pinContracts(l.edges.map(e => ({ venue: e.p && e.p.venue, pool: (e.p && e.p.id) || '-' })));
+    return [l.start, ...l.edges.map(e => e.to), ...run].some(t => t && (b.get(t) || 0) > now);
   }
-  // the contracts a loop's swaps run, besides its tokens: the KoinDX router (if any KoinDX swap) and each KoinDX pair
+  // the contracts a loop's swaps run, besides its tokens: the KoinDX router (if any KoinDX swap), each KoinDX pair, and
+  // our own pool contract (if any swap in our pools; AB-205)
   static pinContracts(hops) {
     const k = hops.filter(h => h.venue !== 'own' && h.pool);
-    return k.length ? [ADDR.PERIPHERY, ...k.map(h => h.pool)] : [];
+    const own = [...new Set(hops.filter(h => h.venue === 'own' && isOwn(h.pool)).map(h => ownParts(h.pool).c))];
+    return [...(k.length ? [ADDR.PERIPHERY, ...k.map(h => h.pool)] : []), ...own];
   }
+  static contractName(id, cfg = {}) { return id === ADDR.PERIPHERY ? 'the KoinDX router' : id === ADDR.VHP_PAIR ? 'the KoinDX KOIN/VHP pair' : id === (cfg.ownPools || {}).contract ? 'our own pool contract' : symOf(id); }
   // does this token run exactly code we checked (KNOWN_CODE), read from the chain right now? Any error: no.
   async codeOkNow(id) {
     if ((this.cfg.loops || {}).codeTokens === false || !this.chain || typeof this.chain.codeHash !== 'function') return false;
@@ -684,9 +706,11 @@ class Bot {
   // from the scan, reserves read from the chain), never from the API numbers. null = could not read (no trade).
   async pegOnChain(a, b) {
     const isKoin = t => t === 'koin' || t === ADDR.KOIN;
-    const priceOf = async t => {
+    const priceOf = async (t, again = false) => {
       const p = ((this.scan && this.scan.koindx) || []).filter(q => (q.t0 === t && isKoin(q.t1)) || (q.t1 === t && isKoin(q.t0))).sort((x, y) => (y.usd || 0) - (x.usd || 0))[0];
       if (!p) return null;
+      // AB-133: a pair's word counts only when it runs the KoinDX pair code (its own code could answer anything)
+      if (typeof this.chain.codeHash === 'function' && (await this.codeNow(p.id)) !== PAIR_CODE) return null;
       // KOIN, vUSDT and vUSDC all have 8 decimals (read on chain 2026-12-10): raw reserves compare directly, and the
       // API's decimals are never trusted. The pool must really be this coin and KOIN (token0 read on chain).
       // AB-093: from the first rpc node only (no failover) when the chain can do that
@@ -701,7 +725,11 @@ class Bot {
       // this coin AND of KOIN (read from the two token contracts), so a pair of KOIN and a look-alike never counts
       const bal = (this.chain.primaryBalance || this.chain.balance).bind(this.chain); // AB-133: first node only
       const [hasT, hasK] = await Promise.all([bal(t, p.id), bal('koin', p.id)]);
-      if (!(typeof hasT === 'bigint' && hasT >= tRes) || !(typeof hasK === 'bigint' && hasK >= kRes)) return null;
+      // AB-134: the pair code (checked above) keeps its reserves true, and only the reserves are used here. More than its
+      // reserves is let through on purpose: anyone can send a pair a few coins, and that must not switch the check off.
+      // Less can only be a trade that landed between these reads: read once more
+      const holds = (has, res) => typeof has === 'bigint' && has >= res;
+      if (!holds(hasT, tRes) || !holds(hasK, kRes)) return again ? null : priceOf(t, true);
       return Number(kRes) / Number(tRes);
     };
     try {
@@ -1312,15 +1340,16 @@ class Bot {
   //    earlier loops go as planned; if anything moves first, the whole transaction cancels and the best loop is
   //    sent alone (as before). loops.batchSharedPools false turns this part off;
   //  - the worth-most loops are added first, up to loops.batchMax (default 8; was 5) and the mana room, and up to
-  //    loops.batchMaxHops swaps in all (default 30): a Koinos block holds 287.5M compute and one swap hop with its
-  //    approve measured ~3-6M, so 30 hops stay well under half a block (a transaction that big may wait for room).
+  //    loops.batchMaxHops swaps in all (default 20): a Koinos block holds 287.5M compute and one swap hop with its
+  //    approve measured ~3-6M, up to ~8M through our pool v5 (it reads the token balance before and after), so 20 hops
+  //    stay near half a block at worst (a transaction that big may wait for room). It was 30 before pool v5.
   //    Bigger groups close more of a burst in one block; they do not raise what each loop pays, and one moved pool
   //    cancels the whole group (then the best loop goes alone at once, as before).
   // Only with your own node's exact reserves (every-block mode).
   batchExtras(best, pays, w) {
     const c = this.cfg.loops;
     const max = Math.floor(Number(c.batchMax ?? 8));
-    const maxHops = Math.floor(Number(c.batchMaxHops ?? 30));
+    const maxHops = Math.floor(Number(c.batchMaxHops ?? 20));
     let hopsUsed = best.hops.length;
     if (!(max > 1) || !this.fastLoops() || (this.batchOffUntil || 0) > Date.now()) return [];
     // the node never lets one transaction reserve more than half the mana (chain.send), so count against that too
@@ -1952,11 +1981,14 @@ class Bot {
     if (!op.contract || !this.chain.poolPaused) return false;
     const o = this._ownPause;
     if (o && o.contract === op.contract && Date.now() - o.at < 10e3) return o.paused;
+    // the first node just did not answer: not asked again for 10 s, so a node that is down can't slow every round
+    const f = this._ownPauseErr;
+    if (f && f.contract === op.contract && Date.now() - f.at < 10e3) throw f.e;
     let paused;
-    try { paused = await this.chain.poolPaused(op.contract); }
+    try { paused = await this.chain.poolPaused(op.contract); this._ownPauseErr = null; }
     catch (e) {
       const msg = String(e && e.message ? e.message : e);
-      if (TRANSPORT.test(msg)) throw e;
+      if (TRANSPORT.test(msg)) { this._ownPauseErr = { contract: op.contract, at: Date.now(), e }; throw e; }
       this.logEvery('own-paused-read', 3600e3, `could not read whether your pool contract is paused (${msg.slice(0, 120)}): your pools are left out of loops and reinvesting until it reads`);
       this.noteOwnPaused(true, op.contract, true);
       return true;
@@ -2033,9 +2065,9 @@ class Bot {
       return out;
     };
     let pools = await readFees();
-    // AB-103: a claim runs both tokens' transfer code inside a transaction the bot signs: only pools whose tokens still
-    // run their pinned code are claimed (a changed token's fees wait; the alert about it already went out)
-    const pinned = async list => { const ok = []; for (const p of list) if (await this.codePinsOk([p.tokenA, p.tokenB])) ok.push(p); return ok; };
+    // AB-103/205: a claim runs our pool contract's code and both tokens' transfer code inside a transaction the bot
+    // signs: only while the pool contract runs a reviewed build, and only pools whose tokens still run their pinned code (a changed token's fees wait; the alert about it already went out)
+    const pinned = async list => { const ok = []; for (const p of list) if (await this.codePinsOk([p.tokenA, p.tokenB], [op.contract])) ok.push(p); return ok; };
     pools = await pinned(pools);
     if (!pools.length) return null;
     let usd = pools.reduce((a, p) => a + usdOf(p.tokenA, p.feesA) + usdOf(p.tokenB, p.feesB), 0);
@@ -2062,6 +2094,9 @@ class Bot {
       for (const p of await pinned(await readFees())) {
         // the split sends extra transactions: stop when the mana kept back for VHP would be touched
         if (done.length + refused.length && this.vhpManaReserve(await this.wallet()) > 0n && this.manaHeld(await this.wallet(), 'Fee claims')) break;
+        // each claim is its own transaction, blocks apart: the code is read again right before every one (AB-205)
+        if (this.pinCache) this.pinCache.clear();
+        if (!(await pinned([p])).length) continue;
         try {
           const t = await this.sign([await this.chain.claimOp(op.contract, p.tokenA, p.tokenB, this.address)], BIG_TX_MANA);
           done.push(p); ids.push(t.id);
@@ -2069,6 +2104,8 @@ class Bot {
           if (/^paused/.test(e1.message)) break;
           // AB-050 (v5 pools): one token of the pool may refuse to move (frozen). Claim the other token alone; the
           // held token's fees stay owed in the pool and the pool is parked for a day like a refused one
+          if (this.pinCache) this.pinCache.clear();
+          if (!(await pinned([p])).length) continue;
           const held = await this.claimHolding(op.contract, p);
           if (held === 'paused') break;
           if (held) {
@@ -2182,8 +2219,13 @@ class Bot {
     if (t.kind === 'pool' && !(this.cfg.ownPools || {}).contract) this.logEvery('upgrade-nocontract', 24 * 3600e3, `ownPools.contract is empty in config.json: the upgrade watch checks the live pool ${contract}`);
     let s = null; try { s = JSON.parse(fs.readFileSync(this.upgradeFile(t), 'utf8')); } catch (e) {}
     if (!s || typeof s !== 'object' || s.contract !== contract) s = { contract };
-    const when = ms => { const n = Number(ms); return n > 0 ? new Date(n).toLocaleString('en-US', { timeZone: c.timeZone || 'America/New_York', dateStyle: 'medium', timeStyle: 'short' }) + ` (${new Date(n).toISOString()})` : '-'; };
-    const st = await this.chain.upgradeState(contract, undefined, t.kind);
+// a time anyone can write into an event: one no clock can show must not stop the whole check
+    const when = ms => { const n = Number(ms); return !(n > 0) ? '-' : n > 8.64e15 ? `an impossible time (${String(ms).slice(0, 30)})` : new Date(n).toLocaleString('en-US', { timeZone: c.timeZone || 'America/New_York', dateStyle: 'medium', timeStyle: 'short' }) + ` (${new Date(n).toISOString()})`; };
+    // when the contract's state (or owner) can't be read, its history still is: an upload or a pause is told all the same,
+    // and the failed read is reported at the end
+    let st, readErr = null;
+    try { st = await this.chain.upgradeState(contract, undefined, t.kind); }
+    catch (e) { if (!s.started) throw e; readErr = e; st = { announcedAt: s.announcedAt, allowedFrom: '0', allowedUntil: '0', hash: s.hash, flags: s.flags }; }
     const alerts = [];
     const panel = 'https://afewpools.com/#pools';
     if (!s.started) {
@@ -2213,7 +2255,7 @@ class Bot {
     let ho = { events: [], next: null }, hOld = { events: [] }, owner = null;
     const ownerAlerts = []; let ownerHistMissing = false;
     if (this.chain.getOwner && t.kind !== 'sharelock') {
-      owner = await this.chain.getOwner(contract, t.kind);
+      try { owner = await this.chain.getOwner(contract, t.kind); } catch (e) { if (!s.owner) throw e; readErr = readErr || e; owner = s.owner; }
       if (owner && owner !== contract) {
         const fresh = s.owner !== owner || s.ownerSeq == null;
         ho = await this.chain.upgradeEvents(owner, fresh ? null : s.ownerSeq, undefined, { contract });
@@ -2228,29 +2270,62 @@ class Bot {
         if (s.ownerSeq != null && s.owner !== contract) hOld = await this.chain.upgradeEvents(s.owner, s.ownerSeq, undefined, { contract });
       }
     }
-    s.seen = Array.isArray(s.seen) ? s.seen.slice(-50) : [];
+    s.seen = Array.isArray(s.seen) ? s.seen.slice(-1000) : [];
     alerts.push(...ownerAlerts);
-    for (const e of [...h.events, ...hOld.events, ...ho.events]) {
+    // AB-207: one transaction can hold the same event more than once (pause, then resume): each one counts. The same
+    // event listed in both histories has the same place in its transaction, so it is still one.
+    // one transaction may pause several tokens: each gets its own key (and note)
+    const evKey = e => `ev:${e.tx}:${e.name}` + (e.name === 'pool.token_paused_event' && (e.args || {}).token ? ':' + e.args.token : '');
+    const nth = list => { const c = new Map(); return list.map(e => { const k = evKey(e), n = c.get(k) || 0; c.set(k, n + 1); return { ...e, nth: n }; }); };
+    // AB-207: a pause or resume of the whole contract, and settings changes, are gathered over this check and sent as
+    // ONE full alert each with the state they ended in: always emailed, and a burst of them in one check costs one email
+    const flips = [], settings = [], rules = [];
+    // the money fields of a Baskets settings event (Votes has none), compared with the last ones seen
+    const money = a => ['fee_to', 'pay_token', 'price_per_week', 'request_fee', 'max_active'].map(k => a[k] || '').join('|');
+    const noteSettings = (e, handover = false) => {
+      const a = e.args || {}, now = a.decodeFailed ? null : money(a);
+      // (a handover event is a settings alert too when the payment values changed, or were never seen before)
+      if (!handover || (t.kind === 'baskets' && now != null && now !== s.settings)) settings.push({ e, before: s.settings });
+      if (now != null) s.settings = now;
+    };
+    for (const e of [...nth(h.events), ...nth(hOld.events), ...nth(ho.events)]) {
       const a = e.args || {};
-      // one transaction may pause several tokens: each gets its own key (and email)
-      const key = `ev:${e.tx}:${e.name}` + (e.name === 'pool.token_paused_event' && a.token ? ':' + a.token : '');
+      const key = evKey(e) + (e.nth ? '#' + e.nth : '');
       if (s.seen.includes(key)) continue;
       s.seen.push(key);
       if (e.name === 'upload_contract') alerts.push({ key, title: `ALERT: new code UPLOADED to the ${n} contract`, body: `Transaction ${e.tx} uploaded new code to ${n} contract \`${contract}\`.\n\n**If you did not do this, stop using the ${n} and check it now.**` });
-      // AB-171: escrow role, pause, settings and upgrade events (read without decoding: any of them is worth a look)
+      // AB-171: escrow role, pause, settings and upgrade events (any of them is worth a look)
+      else if (e.name === 'escrow.pause_event' && !a.decodeFailed && a.token) alerts.push({ key, low: true, title: a.paused ? `${n}: a token was PAUSED` : `${n}: a token was resumed`, body: `Transaction ${e.tx} ${a.paused ? 'paused' : 'resumed'} token \`${a.token}\` in ${n} contract \`${contract}\` (by \`${a.by || '?'}\`).\n\nIf you did not do this, check the Owner panel (${panel}).` });
+      else if (e.name === 'escrow.pause_event' && typeof a.paused === 'boolean') { flips.push({ e, key, paused: a.paused }); s.paused = a.paused; }
+      // AB-265: an upgrade announcement names the code it is for; a decode that failed still sends the plain alert below
+      else if (e.name === 'escrow.upgrade_event' && (a.applied || a.cancelled || Number(a.announced_at || 0) > 0)) {
+        const did = a.applied ? 'APPLIED' : a.cancelled ? 'cancelled' : 'ANNOUNCED';
+        const code = a.code ? `\n\nCode sha256: \`${a.code}\`\nPermissions: ${a.flags}` : '';
+        alerts.push({ key, title: a.cancelled && !a.applied ? `${N} upgrade announcement cancelled` : `ALERT: ${n} upgrade ${did}`, body: `Transaction ${e.tx} on ${n} contract \`${contract}\`: ` +
+          (a.applied ? 'the announced upgrade was applied (its new code is in place).' : a.cancelled ? `the upgrade announcement${Number(a.announced_at) ? ' of ' + when(a.announced_at) : ''} was cancelled.` : `an upgrade was announced at ${when(a.announced_at)}; new code can be uploaded from ${when(a.allowed_from)} until ${when(a.allowed_until)}.`) +
+          code + `\n\n**If you did not do this, ${a.cancelled && !a.applied ? 'check the Owner panel' : a.applied ? 'stop using the escrow and check it' : 'cancel it in the Owner panel'} (${panel}) now.**${a.code ? ' Check that the code is the build Claude gave you.' : ''}` });
+      }
+      else if (e.name === 'escrow.parked_event' && !a.decodeFailed) {
+        const shown = a.deals.slice(0, 50);
+        alerts.push({ key, title: `ALERT: ${n} deals set aside for an upgrade`, body: `Transaction ${e.tx} set aside ${a.deals.length} deal${a.deals.length === 1 ? '' : 's'} in ${n} contract \`${contract}\`, because their token is frozen, so that the upgrade announced at ${when(a.announced_at)} can go in (by \`${a.by || '?'}\`).\n\nDeal numbers: ${shown.join(', ') || 'none'}${a.deals.length > shown.length ? ` ... and ${a.deals.length - shown.length} more` : ''}\n\n**If you did not do this, check the escrow and cancel the upgrade in the Owner panel (${panel}) now.**` });
+      }
       else if (/^escrow\./.test(e.name)) {
-        const what = { 'escrow.upgrade_event': 'an upgrade was announced, cancelled or applied', 'escrow.owner_event': 'an owner handover was proposed or completed', 'escrow.guardian_event': 'the pause-only guardian changed', 'escrow.settings_event': 'fee settings were announced or changed', 'escrow.pause_event': 'a pause or resume' }[e.name] || e.name;
-        alerts.push({ key, low: e.name === 'escrow.pause_event', title: e.name === 'escrow.pause_event' ? `${n}: paused or resumed` : `ALERT: ${n} ${e.name.slice(7).replace('_event', '')} change`, body: `Transaction ${e.tx} on ${n} contract \`${contract}\`: ${what}.\n\n**If you did not do this, check the escrow on its page and in the Owner panel (${panel}) now.** Makers can cancel their deals at any time.` });
+        const what = { 'escrow.upgrade_event': 'an upgrade was announced, cancelled or applied', 'escrow.owner_event': 'an owner handover was proposed or completed', 'escrow.guardian_event': 'the pause-only guardian changed', 'escrow.settings_event': 'fee settings were announced or changed', 'escrow.pause_event': 'a pause or resume', 'escrow.parked_event': 'deals in a frozen token were set aside so an upgrade can go in' }[e.name] || e.name;
+        alerts.push({ key, title: e.name === 'escrow.pause_event' ? `ALERT: ${n}: paused or resumed` : `ALERT: ${n} ${e.name.slice(7).replace('_event', '')} change`, body: `Transaction ${e.tx} on ${n} contract \`${contract}\`: ${what}.\n\n**If you did not do this, check the escrow on its page and in the Owner panel (${panel}) now.** Makers can cancel their deals at any time.` });
       }
       // a handover proposed or accepted (pool.owner_event; Baskets and Votes settings events that name a new or
       // proposed owner): the next owner could pay for an upload whose history the watch has not read yet
-      else if (e.name === 'pool.owner_event' || (/^(baskets|votes)\.settings_event$/.test(e.name) && ((a.pending_owner && a.pending_owner !== owner) || (a.owner && s.owner && a.owner !== s.owner)))) alerts.push({ key, title: `ALERT: ${n} contract owner handover`, body: `Transaction ${e.tx} proposed or completed a new owner for ${n} contract \`${contract}\` (owner ${a.owner || '?'}${a.pending_owner || a.pending ? ', proposed ' + (a.pending_owner || a.pending) : ''}).\n\n**If you did not do this, check it now.**` });
+      // (AB-207: a handover that also changes where payments go, or a price, is a settings alert too)
+      else if (e.name === 'pool.owner_event' || (/^(baskets|votes)\.settings_event$/.test(e.name) && ((a.pending_owner && a.pending_owner !== owner) || (a.owner && s.owner && a.owner !== s.owner)))) {
+        if (e.name !== 'pool.owner_event') noteSettings(e, true);
+        alerts.push({ key, title: `ALERT: ${n} contract owner handover`, body: `Transaction ${e.tx} proposed or completed a new owner for ${n} contract \`${contract}\` (owner ${a.owner || '?'}${a.pending_owner || a.pending ? ', proposed ' + (a.pending_owner || a.pending) : ''}).\n\n**If you did not do this, check it now.**` });
+      }
       // AB-122: where the fees go, and how high they are, are owner switches a stolen key would use: always emailed
       // pool v5 (AB-211): a new fee wallet is only announced; the owner can switch it on 24 h later. Empty = the waiting
       // one was dropped. Arguments that could not be read are never reported as calm.
       else if (e.name === 'pool.fee_settings_announce_event') {
         const calm = !a.decodeFailed && !a.fee_to && !a.collector;
-        alerts.push({ key, low: calm, title: calm ? `${n} waiting fee wallet change dropped` : `ALERT: ${n} fee wallet change announced`, body: calm ? `Transaction ${e.tx} dropped the waiting fee wallet change of ${n} contract \`${contract}\`. The fee wallet in use stays.` : `Transaction ${e.tx} named the next fee settings of ${n} contract \`${contract}\`: ${a.decodeFailed ? 'I could not read which wallets it names' : `fee wallet ${a.fee_to ? '`' + a.fee_to + '`' : 'none'}, collector ${a.collector ? '`' + a.collector + '`' : 'none'}`}${this.address ? ` (this bot is \`${this.address}\`)` : ''}. The owner can switch it on after ${a.allowed_from ? new Date(Number(a.allowed_from)).toISOString() : 'the 24 h wait'}.\n\n**If you did not do this, cancel it in the Owner panel (${panel}) now, and treat the owner key as stolen.**` });
+        alerts.push({ key, low: calm, title: calm ? `${n} waiting fee wallet change dropped` : `ALERT: ${n} fee wallet change announced`, body: calm ? `Transaction ${e.tx} dropped the waiting fee wallet change of ${n} contract \`${contract}\`. The fee wallet in use stays.` : `Transaction ${e.tx} named the next fee settings of ${n} contract \`${contract}\`: ${a.decodeFailed ? 'I could not read which wallets it names' : `fee wallet ${a.fee_to ? '`' + a.fee_to + '`' : 'none'}, collector ${a.collector ? '`' + a.collector + '`' : 'none'}`}${this.address ? ` (this bot is \`${this.address}\`)` : ''}. The owner can switch it on after ${a.allowed_from ? when(a.allowed_from) : 'the 24 h wait'}.\n\n**If you did not do this, cancel it in the Owner panel (${panel}) now, and treat the owner key as stolen.**` });
       }
       else if (e.name === 'pool.fee_settings_event') alerts.push({ key, title: `ALERT: ${n} fee wallet settings changed`, body: `Transaction ${e.tx} set where ${n} contract \`${contract}\` sends its owner fees: fee wallet ${a.fee_to ? '`' + a.fee_to + '`' : 'none'}, collector ${a.collector ? '`' + a.collector + '`' : 'none'}${this.address ? ` (this bot is \`${this.address}\`)` : ''}.\n\n**If you did not do this, set them back in the Owner panel (${panel}) now.**` });
       else if (e.name === 'pool.pool_fees_event') {
@@ -2259,14 +2334,15 @@ class Bot {
         const pct = v => (Number(v || 0) / 100) + '%';
         alerts.push({ key, low: !up, title: up ? `ALERT: ${n} swap fees RAISED` : `${n} swap fees changed`, body: `Transaction ${e.tx} changed the fees of pool ${a.token_a || '?'} / ${a.token_b || '?'} in ${n} contract \`${contract}\`: swap fee ${pct(a.old_fee_bps)} -> ${pct(a.new_fee_bps)}, owner share ${pct(a.old_owner_share_bps)} -> ${pct(a.new_owner_share_bps)}.\n\n${up ? '**If you did not do this, set them back in the Owner panel (' + panel + ') now.**' : 'If you did not do this, check the Owner panel (' + panel + ').'}` });
       }
-      else if (/settings_event$/.test(e.name)) continue;
+      else if (/settings_event$/.test(e.name)) noteSettings(e);
+      else if (e.name === 'votes.rule_event') rules.push(e);
       // a Share lock event whose arguments could not be read is never reported as calm (it may name a hostile contract)
       else if (/^pool\.share_lock(_announce)?_event$/.test(e.name) && a.decodeFailed) alerts.push({ key, title: `ALERT: ${n} Share lock changed (could not read the new value)`, body: `Transaction ${e.tx} changed or announced the Share lock contract of ${n} contract \`${contract}\`, but I could not read which contract it names. Check the Owner panel (${panel}) now.\n\n**If you did not do this, set the Share lock to none there.**` });
       // pool v5 (AB-065): the one contract allowed to move liquidity providers' shares to itself changed (no delay)
       else if (e.name === 'pool.share_lock_event') alerts.push({ key, title: `ALERT: ${n} Share lock contract changed`, body: `Transaction ${e.tx} set the Share lock contract of ${n} contract \`${contract}\` to ${a.value ? '`' + a.value + '`' : 'none (switched off)'}. That contract may move shares of anyone who signs a call to it.\n\n**If you did not do this, set it back (or to none) in the Owner panel (${panel}) now.**` });
       // pool v5 (AB-115): with the upgrade delay on, a new Share lock is only announced; it can be accepted 24 h later.
       // An empty value means a waiting Share lock was dropped by an owner handover.
-      else if (e.name === 'pool.share_lock_announce_event') alerts.push({ key, title: a.value ? `ALERT: ${n} Share lock change announced` : `${n} waiting Share lock change dropped`, body: a.value ? `Transaction ${e.tx} announced \`${a.value}\` as the next Share lock contract of ${n} contract \`${contract}\`. It can be switched on after ${a.allowed_from ? new Date(Number(a.allowed_from)).toISOString() : 'the 24 h wait'}. That contract could then move shares of anyone who signs a call to it.\n\n**If you did not do this, announce none (or the old one) in the Owner panel (${panel}) now; liquidity providers can take their shares out before it takes effect.**` : `Transaction ${e.tx} dropped the waiting Share lock change of ${n} contract \`${contract}\`. Nothing moves.` });
+      else if (e.name === 'pool.share_lock_announce_event') alerts.push({ key, title: a.value ? `ALERT: ${n} Share lock change announced` : `${n} waiting Share lock change dropped`, body: a.value ? `Transaction ${e.tx} announced \`${a.value}\` as the next Share lock contract of ${n} contract \`${contract}\`. It can be switched on after ${a.allowed_from ? when(a.allowed_from) : 'the 24 h wait'}. That contract could then move shares of anyone who signs a call to it.\n\n**If you did not do this, announce none (or the old one) in the Owner panel (${panel}) now; liquidity providers can take their shares out before it takes effect.**` : `Transaction ${e.tx} dropped the waiting Share lock change of ${n} contract \`${contract}\`. Nothing moves.` });
       else if (e.name === 'pool.upgrade_delay_event') alerts.push({ key, title: 'Pool upgrade delay switched ON', body: `The one-way upgrade delay of pool contract \`${contract}\` is now on (transaction ${e.tx}): 48 hours up to pool v4, 24 hours from v5.` });
       // pool v5 safety switches (Carl 2026-12-15): every change emails, so a stolen owner or guardian key shows at once.
       // Alerts only: the bot never pauses or resumes anything itself.
@@ -2274,9 +2350,10 @@ class Bot {
       else if (e.name === 'pool.limits_event') alerts.push({ key, low: true, title: `${n} safety limits changed`, body: `Transaction ${e.tx} set the safety limits of ${n} contract \`${contract}\`: outflow ${Number(a.outflow_bps || 0) ? Number(a.outflow_bps) / 100 + '%' : 'off'}, price move ${Number(a.price_bps || 0) ? Number(a.price_bps) / 100 + '%' : 'off'}, window ${Number(a.window_s || 0) ? Number(a.window_s) / 60 + ' min' : '60 min'}.\n\nIf you did not do this, check the Owner panel (${panel}).` });
       // AB-101: a pause or resume that changes nothing (the same state again) is no email: a flood of no-op pauses
       // must not crowd out a later code-change alert. The last state seen is kept per contract (and per token).
-      else if (e.name === 'pool.paused_event' && s.paused === !!a.paused) continue;
+      else if (e.name === 'pool.paused_event' && !a.decodeFailed && s.paused === !!a.paused) continue;
+      else if (e.name === 'pool.token_paused_event' && a.decodeFailed) alerts.push({ key, title: `ALERT: ${n}: a token was paused or resumed (could not read which)`, body: `Transaction ${e.tx} paused or resumed a token in ${n} contract \`${contract}\`, but the event could not be read.\n\n**If you did not do this, check the Owner panel (${panel}) now.**` });
       else if (e.name === 'pool.token_paused_event' && (s.tokenPaused || {})[a.token || '?'] === !!a.value) continue;
-      else if (e.name === 'pool.paused_event' && (s.paused = !!a.paused, true)) alerts.push({ key, low: true, title: a.paused ? `${n} contract PAUSED` : `${n} contract resumed`, body: `Transaction ${e.tx} ${a.paused ? 'paused swaps and deposits in every pool' : 'resumed swaps and deposits'} of ${n} contract \`${contract}\`. Withdrawals always work.\n\nIf you did not do this, check the Owner panel (${panel}).` });
+      else if (e.name === 'pool.paused_event') { s.paused = a.decodeFailed ? null : !!a.paused; flips.push({ e, key, paused: s.paused }); }
       else if (e.name === 'pool.token_paused_event' && ((s.tokenPaused = { ...(s.tokenPaused || {}), [a.token || '?']: !!a.value }), true)) alerts.push({ key, low: true, title: a.value ? `${n}: a token was PAUSED` : `${n}: a token was resumed`, body: `Transaction ${e.tx} ${a.value ? 'paused' : 'resumed'} token \`${a.token || '?'}\` in ${n} contract \`${contract}\` (by \`${a.by || '?'}\`). Withdrawals always work.\n\nIf you did not do this, check the Owner panel (${panel}).` });
       // Baskets: an upgrade event with announced_at 0 closes the window (cancel, an upload used it up, or a handover)
       else if (a.cancelled || (/^(baskets|votes)\.upgrade_event$/.test(e.name) && !Number(a.announced_at || 0))) {
@@ -2286,9 +2363,41 @@ class Bot {
         alerts.push({ key, title: t.kind !== 'pool' ? `${N} upgrade window closed (on chain)` : `${N} upgrade announcement cancelled (on chain)`, body: t.kind !== 'pool' ? `Transaction ${e.tx} closed the upgrade window of ${n} contract \`${contract}\`.` : `Transaction ${e.tx} cancelled the upgrade announcement of ${n} contract \`${contract}\`.` });
       } else alerts.push({ key: a.announced_at ? 'ann:' + String(a.announced_at) : key, title: `ALERT: ${n} upgrade ANNOUNCED (on chain)`, body: `Transaction ${e.tx} announced an upgrade of ${n} contract \`${contract}\` at ${when(a.announced_at)}; upload allowed ${when(a.allowed_from || a.announced_at)} to ${when(a.allowed_until)}.${a.code_sha256 ? ` It names new code \`${Buffer.from(String(a.code_sha256), 'base64url').toString('hex')}\`: check that it is the build Claude gave you.` : ''}\n\n**If you did not do this, cancel it now** in the Owner panel (${panel}).` });
     }
+    s.pending = Array.isArray(s.pending) ? s.pending : [];
+    const tail = `\n\n**If you did not do this, check the Owner panel (${panel}) now.**`;
+    const txs = list => { const t = [...new Set(list.map(x => x.e.tx))]; return `Transaction${t.length === 1 ? '' : 's'} ${t.slice(-5).join(', ')}${t.length > 5 ? ` (the last 5 of ${t.length})` : ''}`; };
+    if (flips.length) {
+      // the last event says how it ended. The contract is asked too: a node can answer from a block earlier or later than
+      // the history it gave, so when the two differ the email says so and claims neither. The event's word is what is
+      // remembered, so the next event is compared with the right state
+      const last = flips[flips.length - 1].paused;
+      let live = null; if (t.kind === 'pool' && this.chain.poolPaused) try { live = !!(await this.chain.poolPaused(contract)); } catch (e) { /* the event's word */ }
+      const now = last == null ? live : live == null || live === last ? last : null;
+      const odd = now == null && last != null ? ` The last switch ${last ? 'PAUSED' : 'resumed'} it, but the contract answered that it is ${live ? 'PAUSED' : 'running'} right now: look at the Owner panel to see which it is.` : '';
+      // an alert about earlier switches that is still waiting is replaced by this one, which counts them too
+      const count = flips.length + s.pending.filter(p => p.pause).reduce((x, p) => x + (p.count || 1), 0);
+      const times = count > 1 ? ` It was switched ${count} times since the last email about it.` : '';
+      alerts.push({ key: 'pause:' + flips[flips.length - 1].key, pause: true, count, title: now == null ? `ALERT: ${n} contract paused or resumed` : now ? `ALERT: ${n} contract PAUSED` : `ALERT: ${n} contract resumed`,
+        body: `${txs(flips)} ${now == null ? 'paused or resumed' + (odd ? '' : ' (the event could not be read)') : now ? 'paused' : 'resumed'} ${t.kind === 'pool' ? 'swaps and deposits in every pool' : 'new deals'} of ${n} contract \`${contract}\`.${times}${odd} Withdrawals${t.kind === 'pool' ? '' : ' and cancels'} always work.${tail}` });
+    }
+    if (settings.length) {
+      const before = settings[0].before, e = settings[settings.length - 1].e, a = e.args || {};
+      const num = v => `${Number(v || 0) / 1e8} (${v || 0} units)`;
+      const lines = a.decodeFailed ? ['The new values could not be read.'] : t.kind === 'baskets'
+        ? [`Payments go to: ${a.fee_to ? '`' + a.fee_to + '`' : 'nobody'}${a.fee_to && a.fee_to === this.address ? ' (this bot)' : ''}`, `Paid in token: ${a.pay_token ? '`' + a.pay_token + '`' : 'none'}`, `Price per week: ${num(a.price_per_week)}`, `Request fee: ${num(a.request_fee)}`, `Most baskets at once: ${a.max_active || 0}`]
+        : [`Owner: ${a.owner || '?'}`, `Next owner waiting: ${a.pending_owner || 'none'}`];
+      if (before == null && !a.decodeFailed) lines.push('(The bot had not seen the values before this change.)');
+      else if (!a.decodeFailed && t.kind === 'baskets' && before === money(a)) lines.push('(The same payment values as before.)');
+      alerts.push({ key: `settings:${e.tx}:${e.nth}`, title: `ALERT: ${n} settings changed`, body: `${txs(settings)} changed the settings of ${n} contract \`${contract}\`. They are now:\n\n${lines.map(l => '- ' + l).join('\n')}${tail}` });
+    }
+    if (rules.length) {
+      const shown = rules.slice(-40).map(e => { const a = e.args || {}; return a.decodeFailed ? `- (could not be read, transaction ${e.tx})` : `- ${JSON.stringify(String(a.item || '').slice(0, 80))}: ${Number(a.mode || 0) === 1 ? `a vote counts the wallet's balance of token \`${a.token || '?'}\`` : 'one wallet, one vote'}`; });
+      alerts.push({ key: `rules:${rules[rules.length - 1].tx}:${rules[rules.length - 1].nth}`, title: `ALERT: ${n} voting rules changed`, body: `${txs(rules.map(e => ({ e })))} opened items for votes or changed how their votes count in ${n} contract \`${contract}\`:\n\n${shown.join('\n')}${rules.length > shown.length ? `\n- ... and ${rules.length - shown.length} earlier ones` : ''}${tail}` });
+    }
     // every alert waits in `pending` (saved) until its email is really sent, so a GitHub hiccup never loses one;
     // the same announcement seen both ways (state and event) has one key, so it is one email
-    s.pending = Array.isArray(s.pending) ? s.pending : [];
+    // a pause alert that is still waiting is replaced by the newer one: only the state it is in now matters
+    if (alerts.some(al => al.pause)) s.pending = s.pending.filter(p => !p.pause);
     for (const al of alerts) {
       if (s.pending.some(p => p.key === al.key) || s.seen.includes('sent:' + al.key)) continue;
       s.pending.push(al);
@@ -2296,37 +2405,76 @@ class Bot {
       this.record({ kind: 'upgrade-watch', title: al.title, contract });
     }
     // AB-101: pause, resume and limits notes (low: true) go out after every other waiting alert, so they never hold
-    // back a code change, upload, announcement or owner alert (stable order otherwise)
-    const rank = al => (al.low ? 1 : 0);
+    // back a code change, upload, announcement or owner alert (stable order otherwise). AB-207: what the
+    // contract itself shows (code, permissions, owner) and uploads first, then paused or resumed, then the announcement
+    // that stands now, then settings and voting rules, then everything else: a burst of announcements (they cost the
+    // owner key nothing) or of other owner switches can't hold those back
+    const rank = al => (al.low ? 5 : /^(start|hash:|flags:|owner:|cancel:)/.test(al.key) || /:upload_contract/.test(al.key) ? 0 : al.pause ? 1
+      : st.announcedAt !== '0' && al.key === 'ann:' + st.announcedAt ? 2 : /^(settings|rules):/.test(al.key) ? 3 : 4);
     s.pending = s.pending.map((al, i) => [al, i]).sort((x, y) => rank(x[0]) - rank(y[0]) || x[1] - y[1]).map(x => x[0]);
     const ownerSeq = owner && owner !== contract ? (ho.next ?? (s.owner === owner ? s.ownerSeq : null) ?? null) : null;
     Object.assign(s, { started: true, announcedAt: st.announcedAt, hash: st.hash || s.hash || '', flags: st.flags || s.flags || '', seq: h.next ?? s.seq ?? null, owner, ownerSeq, checkedAt: Date.now() });
     const save = () => { if (run != null && this.upgradeBusyAt !== run) throw new Error('check ran past its deadline; a newer check owns the state'); fs.writeFileSync(this.upgradeFile(t), JSON.stringify(s)); }; // a failed save is an error (never a silent resend loop)
     save();
     const left = [];
-    // AB-121: each code, upload, announcement or owner alert is its own email (kind "upgrade"). All waiting low notes
-    // (pauses, resumes, limits, lowered fees) of this contract go out as ONE summary email outside the upgrade
-    // allowance, so a flood of token pauses can't hold back another contract's upgrade alert. After a failed send the
-    // rest waits for the next check (no resend storm).
-    let failed = false;
-    for (const al of s.pending.filter(a => !a.low)) {
+    // AB-121: each code, permission, owner or upload alert is its own email (kind "upgrade"), sent at once. Everything an
+    // owner or guardian key can do again and again for almost nothing (announce, switch, set) is limited per contract,
+    // so a flood of it on one contract can't use up the worker's allowance (30 an hour, 300 a day) and hold back a code
+    // change on another: pauses have 6 emails, then one per half hour, and so do all the others together. When more
+    // wait than may go out now, they go out as ONE email that lists them (the announcement that stands now on its own while there is room for
+    // both, else first in the list); when none may go out, they wait (at most half an hour; one that waits longer than
+    // an hour counts as a failed check). All waiting low notes (token pauses and resumes, limits, lowered fees) of this contract go out as ONE
+    // summary email of the signed kind "notes" with an allowance of its own at the worker (AB-207), so whoever has only
+    // the alerts secret can't use it up. After a failed send the rest waits for the next check (no resend storm).
+    let failed = false, held = 0;
+    const slots = k => { const b = s.budget = s.budget && typeof s.budget === 'object' ? s.budget : {}, now = Date.now(), c = b[k]; const left_ = c && Number.isFinite(c.n) && c.at <= now ? Math.min(6, c.n + (now - c.at) / 18e5) : 6; b[k] = { n: left_, at: now }; return Math.floor(left_); };
+    const post = async al => {
       let ok = false;
       if (!failed) { try { ok = await this.notifier.send('alert', 'upgrade:' + al.key, al.title, al.body, 0); } catch (e) { this.log('upgrade alert email failed: ' + e.message); } }
       if (ok) s.seen.push('sent:' + al.key); else { left.push(al); failed = true; }
+      return ok;
+    };
+    const full = s.pending.filter(a => !a.low), must = full.filter(a => /^(start|hash:|flags:|owner:)/.test(a.key) || /:upload_contract/.test(a.key));
+    const standing = full.filter(a => st.announcedAt !== '0' && a.key === 'ann:' + st.announcedAt);
+    let rest = full.filter(a => !must.includes(a) && !a.pause && !standing.includes(a));
+    const line = al => al.lines || [{ title: al.title, text: String(al.body).replace(/\*\*[\s\S]*?\*\*/g, '').replace(/\s+/g, ' ').trim().slice(0, 350) }];
+    // at most 40 lines: the newest of every kind of change always, then the newest ones that move money or rights, then
+    // the newest others. The rest is written to the bot log, so nothing is only a number
+    const merge = list => {
+      const all = list.flatMap(line), count = list.reduce((x, al) => x + (al.lines ? al.count : 1), 0), newest = [...all.keys()].reverse(), pick = new Set(), kinds = new Set();
+      for (const i of newest) if (!kinds.has(all[i].title)) { kinds.add(all[i].title); pick.add(i); }
+      for (const i of [...newest.filter(i => /settings|fee|Share lock|handover|rules/i.test(all[i].title)), ...newest]) if (pick.size < 40) pick.add(i);
+      const shown = all.filter((x, i) => pick.has(i));
+      all.forEach((x, i) => { if (!pick.has(i)) this.log(`UPGRADE WATCH (not listed in the email): ${x.title}: ${x.text}`); });
+      return { key: 'many:' + list[list.length - 1].key.replace(/^many:/, ''), count, lines: shown, heldAt: Math.min(...list.map(al => al.heldAt || Infinity), Date.now()), title: `ALERT: ${count} owner changes to the ${n} contract`,
+        body: `${count} changes to ${n} contract \`${contract}\` came close together, so they are in one email${count > shown.length ? ` (${shown.length} are listed, the bot log has the others)` : ''}:\n\n${shown.map(x => `- ${x.title}: ${x.text}`).join('\n')}${tail}` };
+    };
+    const free = slots('rest'), alone = free >= standing.length + (rest.length ? 1 : 0);
+    if (!alone) { rest = [...standing, ...rest]; standing.length = 0; }
+    const many = rest.length > Math.max(1, free - standing.length);
+    if (many) rest = [merge(rest)];
+    // `full` is already in order of importance; a merged email goes last
+    const queue = many ? [...full.filter(a => must.includes(a) || a.pause || standing.includes(a)), ...rest] : full;
+    for (const al of queue) {
+      const k = must.includes(al) ? null : al.pause ? 'pause' : 'rest';
+      if (k && slots(k) < 1) { al.heldAt = Math.min(al.heldAt || Infinity, Date.now()); left.push(al); if (Date.now() - al.heldAt < 3600e3) held++; continue; }
+      if (await post(al) && k) s.budget[k].n -= 1;
     }
+    if (held) this.logEvery('upgrade-held:' + contract, 1800e3, `UPGRADE WATCH: ${held} alert email(s) about the ${n} contract wait up to half an hour (many changes close together)`);
     const lows = s.pending.filter(a => a.low);
     if (lows.length) {
       let ok = false;
       if (!failed) {
         const shown = lows.slice(0, 40);
         const body = `${lows.length} change${lows.length === 1 ? '' : 's'} to ${n} contract \`${contract}\` (pauses, resumes, limits or lowered fees):\n\n` + shown.map(a => `- ${a.title}: ${String(a.body).split('\n')[0]}`).join('\n') + (lows.length > shown.length ? `\n- ... and ${lows.length - shown.length} more (the bot log lists them all)` : '') + `\n\nIf you did not do these, check the Owner panel.`;
-        try { ok = await this.notifier.send('alert', `watch-notes:${t.kind}:${contract}:${lows[0].key}`, lows.length === 1 ? lows[0].title : `${N}: ${lows.length} pause or settings notes`, body, 0); } catch (e) { this.log('watch notes email failed: ' + e.message); }
+        try { ok = await this.notifier.send('notes', `watch-notes:${t.kind}:${contract}:${lows[0].key}`, lows.length === 1 ? lows[0].title : `${N}: ${lows.length} pause or settings notes`, body, 0); } catch (e) { this.log('watch notes email failed: ' + e.message); }
       }
       if (ok) for (const a of lows) s.seen.push('sent:' + a.key); else left.push(...lows);
     }
-    s.pending = left; s.seen = s.seen.slice(-Math.max(100, lows.length + 100));
+    s.pending = left; s.seen = s.seen.slice(-1000);
     save();
-    if (left.length) throw new Error(`${left.length} upgrade alert email(s) not sent yet; retrying every check`);
+    if (left.length > held) throw new Error(`${left.length - held} upgrade alert email(s) not sent yet; retrying every check`);
+    if (readErr) throw readErr;
     if (!st.hash) throw new Error(`could not read the ${n} contract code hash from any node`);
     if (ownerHistMissing) throw new Error(`could not read the ${n} contract owner's history`);
     return alerts.length;
@@ -3012,7 +3160,7 @@ class Bot {
       const minShares = (sa < sb ? sa : sb) * 995n / 1000n;
       if (minShares <= 0n) continue;
       // AB-103: the deposit runs both tokens' code inside a transaction the bot signs: both must run their pinned code
-      if (!(await this.codePinsOk([p.tokenA, p.tokenB]))) { this.logEvery('reinvest-pin:' + pk, 3600e3, `fee reinvest into ${p.tokenA.slice(0, 6)}/${p.tokenB.slice(0, 6)} waits: one of its tokens no longer runs its pinned code`); continue; }
+      if (!(await this.codePinsOk([p.tokenA, p.tokenB], [op.contract]))) { this.logEvery('reinvest-pin:' + pk, 3600e3, `fee reinvest into ${p.tokenA.slice(0, 6)}/${p.tokenB.slice(0, 6)} waits: our pool contract or one of its tokens does not run its pinned code`); continue; }
       let tx;
       // only once the chain accepted it: lower what is left to reinvest (a refused deposit keeps it all). Also run for
       // a send that timed out and went into a block later (W9a), so the same KOIN is never reinvested twice

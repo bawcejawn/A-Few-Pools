@@ -900,7 +900,7 @@
   // the pool code an upgrade may replace
   const POOL_UPGRADE_FROM = 'a8cf1a548de1750484714fa2d55fe87eaf651f336c5766f2a7dbde0800638c7f'; // v4, live on 17JXKT
   // the pool code build "Send prepared upgrade" accepts: v5 (AB-064 amount bound, AB-067 upgrade events name pool + owner, AB-065 direct calls + Share lock, AB-050 hold_token on owner fees, AB-094 block-time busy flag, AB-095 direct calls for every user action, AB-113 handover clears Share lock + limits) (contracts/pool/build/release/pool.wasm; a test checks it)
-  const POOL_WASM_SHA256 = '1ffc3bbffdfe8cc2ac2d86264691a1a9b15638e5335703aeea53f47be14cad73';
+  const POOL_WASM_SHA256 = '42225548c29413c133120663e3281da04f4d2c5c216f3ff45d54c92e90294d33';
   // Baskets (audit round 3): the same flow for an upgrade of the Baskets contract (contracts/baskets/deploy.js upgrade)
   const bkC = () => new Contract({ id: CFG.baskets, abi: window.BASKETS_ABI, provider });
   const POOL_TARGET = () => ({ contract: CONTRACT, kinds: ['upgrade', 'reupload'], wasm: POOL_WASM_SHA256, name: 'pool', abi: JSON.stringify(window.POOL_ABI),
@@ -1053,9 +1053,9 @@
   // wallet, signed by the new contract key): the upload with all three permission flags on plus initialize (this wallet
   // becomes owner). The page only sends the exact committed build with its own ABI (js/prepared-upload.js
   // checkPreparedVotes; a test checks the fingerprint).
-  const VOTES_WASM_SHA256 = 'a354cf6ffa237bd82264492527168669ff984195f6815ba8c1a609433a11250e';
+  const VOTES_WASM_SHA256 = '8af19e6844b91bb96f3c9a4b92b371c085fdf3d9e950238c4e44e05201237a4e';
   // AB-049: only items the owner opened accept votes. Opening = set_rule(item, mode 0: one wallet, one vote), owner
-  // only, and only while nobody has voted on the item yet (the contract refuses otherwise)
+  // only, once per item: its rule is fixed from then on (AB-200; the contract refuses a second one)
   async function doVtOpen() {
     if (!CFG.votes || !window.VOTES_ABI) throw new Error('This page does not know the Roadmap votes contract.');
     const item = String(($('vtItem') || {}).value || '').trim();
