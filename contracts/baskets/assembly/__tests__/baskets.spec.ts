@@ -2,6 +2,7 @@
 // The test contract key and signatures below are throwaway, test only (same as the pool contract's tests).
 import { Baskets } from "../Baskets";
 import { baskets } from "../proto/baskets";
+import { balance, ok, payCalls, payOutCalls, refusal, transfers } from "./pay-calls";
 import { upArgs, withUpload } from "./upgrade-helpers";
 import { Base58, MockVM, Protobuf, authority, chain, protocol, system_calls } from "@koinos/sdk-as";
 
@@ -26,11 +27,6 @@ const SIG_CONTRACT: u8[] = [31,150,133,176,195,195,183,176,244,102,168,202,101,1
 const SIG_OTHER: u8[] = [32,216,198,198,43,63,96,220,86,95,140,180,249,137,144,99,130,78,35,26,177,157,228,123,4,139,119,223,239,177,57,135,57,73,97,83,202,68,0,189,129,34,214,204,185,212,115,115,7,38,138,25,54,93,40,16,31,38,165,249,66,104,230,248,73];
 const bytes = (a: u8[]): Uint8Array => { const u = new Uint8Array(a.length); for (let i = 0; i < a.length; i++) u[i] = a[i]; return u; };
 
-function okCalls(n: i32): void {
-  const list: system_calls.exit_arguments[] = [];
-  for (let i = 0; i < n; i++) list.push(new system_calls.exit_arguments(0, new chain.result(new Uint8Array(0))));
-  MockVM.setCallContractResults(list);
-}
 function auth(account: Uint8Array): void {
   const a: MockVM.MockAuthority[] = [];
   a.push(new MockVM.MockAuthority(authority.authorization_type.contract_call, account, true));
@@ -51,10 +47,10 @@ function signedBy(sig: u8[]): void {
   MockVM.setTransaction(tx);
 }
 function lastTransfer(): baskets.token_transfer_arguments {
-  const calls = MockVM.getCallContractArguments();
+  const calls = transfers();
   return Protobuf.decode<baskets.token_transfer_arguments>(calls[calls.length - 1].args, baskets.token_transfer_arguments.decode);
 }
-function lastTransferTo(): Uint8Array { return MockVM.getCallContractArguments()[MockVM.getCallContractArguments().length - 1].contract_id; }
+function lastTransferTo(): Uint8Array { return transfers()[transfers().length - 1].contract_id; }
 function entry(t: Uint8Array, bps: u32): baskets.entry { return new baskets.entry(t, bps); }
 function mix(name: string, a: Uint8Array, pa: u32, b: Uint8Array, pb: u32): baskets.basket {
   const k = new baskets.basket(name);
@@ -71,7 +67,7 @@ function fresh(): Baskets {
 }
 function request(b: Baskets, weeks: u32): u64 {
   auth(USER);
-  okCalls(1);
+  payCalls(PRICE * u64(weeks), false);
   MockVM.clearCallContractArguments();
   const id = b.request_sponsor(new baskets.request_sponsor_arguments(USER, mix("Alt", KOIN, 6000, VETH, 4000), weeks, PRICE * u64(weeks))).value;
   MockVM.commitTransaction(); // mock-vm rolls back to the last commit when a later call reverts
@@ -161,7 +157,7 @@ describe("baskets", () => {
     expect(b.get_waiting(P0).total).toBe(1);
     expect(b.get_sponsored(P0).total).toBe(0, "not shown before the owner approves");
     auth(OWNER);
-    okCalls(1);
+    payOutCalls(2 * PRICE);
     b.approve_sponsor(new baskets.id_arguments(id));
     MockVM.commitTransaction();
     t = lastTransfer();
@@ -180,7 +176,7 @@ describe("baskets", () => {
     const b = fresh();
     const id = request(b, 4);
     auth(OWNER);
-    okCalls(1);
+    payOutCalls(4 * PRICE);
     b.refuse_sponsor(new baskets.id_arguments(id));
     MockVM.commitTransaction();
     let t = lastTransfer();
@@ -188,12 +184,13 @@ describe("baskets", () => {
     expect(t.value).toBe(4 * PRICE);
     expect(b.get_request(new baskets.id_arguments(id)).status).toBe(2);
     B = b; ID = id;
+    payOutCalls(4 * PRICE);
     expect(() => { B!.approve_sponsor(new baskets.id_arguments(ID)); }).toThrow("a refused request can't be approved");
-    okCalls(1);
+    payOutCalls(4 * PRICE);
     expect(() => { B!.refuse_sponsor(new baskets.id_arguments(ID)); }).toThrow("no second refund");
     const id2 = request(b, 1);
     auth(USER);
-    okCalls(1);
+    payOutCalls(PRICE);
     b.withdraw_sponsor(new baskets.id_arguments(id2));
     MockVM.commitTransaction();
     t = lastTransfer();
@@ -207,27 +204,27 @@ describe("baskets", () => {
     const id = request(b, 1);
     B = b; ID = id;
     auth(USER);
-    okCalls(1);
+    payOutCalls(PRICE);
     expect(() => { B!.approve_sponsor(new baskets.id_arguments(ID)); }).toThrow("a sponsor can't approve itself");
     expect(() => { B!.refuse_sponsor(new baskets.id_arguments(ID)); }).toThrow("only the owner refuses");
     auth(OWNER);
     expect(() => { B!.withdraw_sponsor(new baskets.id_arguments(ID)); }).toThrow("the owner can't withdraw the sponsor's money to them... or anyone");
-    auth(USER);
+    auth(USER); payCalls(PRICE, false);
     expect(() => { B!.request_sponsor(new baskets.request_sponsor_arguments(OWNER, mix("X", KOIN, 10000, VETH, 0), 1, PRICE)); }).toThrow("can't make someone else pay");
   });
 
   it("sponsor: weeks 1, 2 or 4 only; the price can't be higher than the sponsor agreed to", () => {
     const b = fresh();
     B = b;
-    auth(USER);
-    okCalls(1);
+    auth(USER); payCalls(3 * PRICE, false);
     expect(() => { B!.request_sponsor(new baskets.request_sponsor_arguments(USER, mix("X", KOIN, 10000, VETH, 0), 3, 3 * PRICE)); }).toThrow("3 weeks");
+    auth(USER); payCalls(PRICE, false);
     expect(() => { B!.request_sponsor(new baskets.request_sponsor_arguments(USER, mix("X", KOIN, 10000, VETH, 0), 1, PRICE - 1)); }).toThrow("price above max_pay");
     auth(OWNER);
     b.set_settings(new baskets.set_settings_arguments(FEE_TO, 20 * E8, SLOTS, 0));
     MockVM.commitTransaction();
     expect(b.get_settings().price_per_week).toBe(20 * E8);
-    auth(USER);
+    auth(USER); payCalls(20 * E8, false);
     expect(() => { B!.request_sponsor(new baskets.request_sponsor_arguments(USER, mix("X", KOIN, 10000, VETH, 0), 1, PRICE)); }).toThrow("raised price, old max_pay");
     auth(USER);
     expect(() => { B!.set_settings(new baskets.set_settings_arguments(USER, 1, SLOTS, 0)); }).toThrow("only the owner sets the price");
@@ -240,13 +237,13 @@ describe("baskets", () => {
     const ids: u64[] = [];
     for (let i = 0; i < 4; i++) ids.push(request(b, 1));
     auth(OWNER);
-    for (let i = 0; i < 3; i++) { okCalls(1); b.approve_sponsor(new baskets.id_arguments(ids[i])); MockVM.commitTransaction(); }
+    for (let i = 0; i < 3; i++) { payOutCalls(PRICE); b.approve_sponsor(new baskets.id_arguments(ids[i])); MockVM.commitTransaction(); }
     B = b; ID = ids[3];
-    okCalls(1);
+    payOutCalls(PRICE);
     expect(() => { B!.approve_sponsor(new baskets.id_arguments(ID)); }).toThrow("a 4th at the same time");
     expect(b.get_sponsored(P0).total).toBe(3);
     at(1000 * HOUR + WEEK);
-    okCalls(1);
+    payOutCalls(PRICE);
     b.approve_sponsor(new baskets.id_arguments(ids[3]));
     MockVM.commitTransaction();
     expect(b.get_sponsored(P0).total).toBe(1, "the first three ran out, the fourth is shown");
@@ -266,15 +263,15 @@ describe("baskets", () => {
     const ids: u64[] = [];
     for (let i = 0; i < 61; i++) ids.push(request(b, 1));
     auth(OWNER);
-    for (let i = 0; i < 60; i++) { okCalls(1); b.approve_sponsor(new baskets.id_arguments(ids[i])); MockVM.commitTransaction(); }
+    for (let i = 0; i < 60; i++) { payOutCalls(PRICE); b.approve_sponsor(new baskets.id_arguments(ids[i])); MockVM.commitTransaction(); }
     expect(b.get_sponsored(P0).total).toBe(60, "60 running at once");
     ID = ids[60];
-    okCalls(1);
+    payOutCalls(PRICE);
     expect(() => { B!.approve_sponsor(new baskets.id_arguments(ID)); }).toThrow("the 61st");
     b.set_settings(new baskets.set_settings_arguments(FEE_TO, PRICE, 2, 0));
     MockVM.commitTransaction();
     expect(b.get_sponsored(P0).total).toBe(60, "lowering the setting stops no running Basket");
-    okCalls(1);
+    payOutCalls(PRICE);
     expect(() => { B!.approve_sponsor(new baskets.id_arguments(ID)); }).toThrow("still full under the lower setting");
   });
 
@@ -286,13 +283,13 @@ describe("baskets", () => {
     b.set_settings(new baskets.set_settings_arguments(FEE_TO, PRICE, SLOTS, E8));
     MockVM.commitTransaction();
     expect(b.get_settings().request_fee).toBe(E8);
-    auth(USER); okCalls(2);
+    auth(USER); payCalls(PRICE);
     expect(() => { B!.request_sponsor(new baskets.request_sponsor_arguments(USER, mix("X", KOIN, 10000, VETH, 0), 1, PRICE)); }).toThrow("max_pay without the fee");
-    auth(USER); okCalls(2);
+    auth(USER); payCalls(PRICE);
     MockVM.clearCallContractArguments();
     const id = b.request_sponsor(new baskets.request_sponsor_arguments(USER, mix("X", KOIN, 10000, VETH, 0), 1, PRICE + E8)).value;
     MockVM.commitTransaction();
-    const calls = MockVM.getCallContractArguments();
+    const calls = transfers();
     expect(calls.length).toBe(2);
     const pay = Protobuf.decode<baskets.token_transfer_arguments>(calls[0].args, baskets.token_transfer_arguments.decode);
     expect(Base58.encode(pay.to!)).toBe(Base58.encode(CONTRACT_ID), "the weekly payment is held");
@@ -302,26 +299,26 @@ describe("baskets", () => {
     expect(Base58.encode(fee.to!)).toBe(Base58.encode(FEE_TO), "the fee goes to fee_to at once");
     expect(fee.value).toBe(E8);
     expect(b.get_request(new baskets.id_arguments(id)).fee).toBe(E8);
-    auth(OWNER); okCalls(1);
+    auth(OWNER); payOutCalls(PRICE);
     MockVM.clearCallContractArguments();
     b.refuse_sponsor(new baskets.id_arguments(id));
     MockVM.commitTransaction();
-    expect(MockVM.getCallContractArguments().length).toBe(1, "one transfer on refusal");
+    expect(MockVM.getCallContractArguments().length).toBe(3, "balance, one transfer, balance on refusal");
     expect(lastTransfer().value).toBe(PRICE, "only the weekly payment comes back");
     expect(Base58.encode(lastTransfer().to!)).toBe(Base58.encode(USER));
     // a failed fee transfer undoes the whole request
     auth(USER);
-    MockVM.setCallContractResults([new system_calls.exit_arguments(0, new chain.result(new Uint8Array(0))), new system_calls.exit_arguments(1, new chain.result(new Uint8Array(0), new chain.error_data("refused")))]);
+    MockVM.setCallContractResults([balance(0), ok(), balance(PRICE), refusal()]);
     expect(() => { B!.request_sponsor(new baskets.request_sponsor_arguments(USER, mix("X", KOIN, 10000, VETH, 0), 1, PRICE + E8)); }).toThrow("fee transfer failed");
     expect(b.get_waiting(P0).total).toBe(0, "no request when the fee failed");
-    auth(USER); okCalls(2);
+    auth(USER); payCalls(PRICE);
     const w = b.request_sponsor(new baskets.request_sponsor_arguments(USER, mix("X", KOIN, 10000, VETH, 0), 1, PRICE + E8)).value;
     MockVM.commitTransaction();
-    auth(USER); okCalls(1);
+    auth(USER); payOutCalls(PRICE);
     MockVM.clearCallContractArguments();
     b.withdraw_sponsor(new baskets.id_arguments(w));
     MockVM.commitTransaction();
-    expect(MockVM.getCallContractArguments().length).toBe(1, "one transfer on withdraw");
+    expect(MockVM.getCallContractArguments().length).toBe(3, "balance, one transfer, balance on withdraw");
     expect(lastTransfer().value).toBe(PRICE, "withdraw returns the weekly payment, not the fee");
   });
 
@@ -383,23 +380,23 @@ describe("baskets", () => {
     const b = fresh();
     B = b;
     const a = request(b, 1);
-    auth(OWNER); okCalls(1);
+    auth(OWNER); payOutCalls(PRICE);
     b.approve_sponsor(new baskets.id_arguments(a));
     MockVM.commitTransaction();
     ID = a;
-    auth(USER); okCalls(1);
+    auth(USER); payOutCalls(PRICE);
     expect(() => { B!.withdraw_sponsor(new baskets.id_arguments(ID)); }).toThrow("withdraw after approval");
-    auth(OWNER); okCalls(1);
+    auth(OWNER); payOutCalls(PRICE);
     expect(() => { B!.refuse_sponsor(new baskets.id_arguments(ID)); }).toThrow("refuse after approval");
     expect(() => { B!.approve_sponsor(new baskets.id_arguments(ID)); }).toThrow("approve twice");
     const w = request(b, 1);
-    auth(USER); okCalls(1);
+    auth(USER); payOutCalls(PRICE);
     b.withdraw_sponsor(new baskets.id_arguments(w));
     MockVM.commitTransaction();
     ID = w;
-    okCalls(1);
+    payOutCalls(PRICE);
     expect(() => { B!.withdraw_sponsor(new baskets.id_arguments(ID)); }).toThrow("withdraw twice");
-    auth(OWNER); okCalls(1);
+    auth(OWNER); payOutCalls(PRICE);
     expect(() => { B!.approve_sponsor(new baskets.id_arguments(ID)); }).toThrow("approve after withdraw");
     expect(() => { B!.refuse_sponsor(new baskets.id_arguments(ID)); }).toThrow("refuse after withdraw");
     ID = 999;
@@ -412,13 +409,13 @@ describe("baskets", () => {
     const b = fresh();
     B = b;
     auth(USER);
-    MockVM.setCallContractResults([new system_calls.exit_arguments(1, new chain.result(new Uint8Array(0), new chain.error_data("refused")))]);
+    MockVM.setCallContractResults([balance(0), refusal(), balance(PRICE)]);
     expect(() => { B!.request_sponsor(new baskets.request_sponsor_arguments(USER, mix("X", KOIN, 10000, VETH, 0), 1, PRICE)); }).toThrow("payment failed");
     expect(b.get_waiting(P0).total).toBe(0, "no request without the payment");
     const id = request(b, 1);
     ID = id;
     auth(OWNER);
-    MockVM.setCallContractResults([new system_calls.exit_arguments(1, new chain.result(new Uint8Array(0), new chain.error_data("refused")))]);
+    MockVM.setCallContractResults([balance(PRICE), refusal(), balance(PRICE)]);
     expect(() => { B!.refuse_sponsor(new baskets.id_arguments(ID)); }).toThrow("refund failed");
     expect(b.get_request(new baskets.id_arguments(id)).status).toBe(0, "still waiting, money still held");
   });
@@ -426,16 +423,16 @@ describe("baskets", () => {
   it("waiting requests: listed until decided, however many come after; at most 100 at a time", () => {
     const b = fresh();
     const first = request(b, 1);
-    for (let i = 0; i < 99; i++) { const x = request(b, 1); auth(USER); okCalls(1); b.withdraw_sponsor(new baskets.id_arguments(x)); MockVM.commitTransaction(); }
+    for (let i = 0; i < 99; i++) { const x = request(b, 1); auth(USER); payOutCalls(PRICE); b.withdraw_sponsor(new baskets.id_arguments(x)); MockVM.commitTransaction(); }
     // 99 request+withdraw cycles later the first one is still listed for the owner
     expect(b.get_waiting(P0).total).toBe(1);
     expect(b.get_waiting(P0).requests[0].id).toBe(first);
     for (let i = 0; i < 99; i++) request(b, 1);
     expect(b.get_waiting(P0).total).toBe(100);
     B = b;
-    auth(USER); okCalls(1);
+    auth(USER); payCalls(PRICE, false);
     expect(() => { B!.request_sponsor(new baskets.request_sponsor_arguments(USER, mix("X", KOIN, 10000, VETH, 0), 1, PRICE)); }).toThrow("101st waiting request");
-    auth(OWNER); okCalls(1);
+    auth(OWNER); payOutCalls(PRICE);
     b.refuse_sponsor(new baskets.id_arguments(first));
     MockVM.commitTransaction();
     expect(b.get_waiting(P0).total).toBe(99);
@@ -445,7 +442,7 @@ describe("baskets", () => {
 
   it("events say who, what and how much", () => {
     const b = fresh();
-    auth(USER); okCalls(1);
+    auth(USER); payCalls(4 * PRICE, false);
     MockVM.clearEvents();
     const id = b.request_sponsor(new baskets.request_sponsor_arguments(USER, mix("X", KOIN, 10000, VETH, 0), 4, 4 * PRICE)).value;
     const ev = MockVM.getEvents();

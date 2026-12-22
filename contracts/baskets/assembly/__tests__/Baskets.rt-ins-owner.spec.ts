@@ -13,6 +13,7 @@
 // Asserts the SAFE behaviour; each it() FAILS on b8b3564. Helpers, throwaway key/signature copied from baskets.spec.ts.
 import { Baskets } from "../Baskets";
 import { baskets } from "../proto/baskets";
+import { payCalls, payOutCalls } from "./pay-calls";
 import { upArgs, withUpload } from "./upgrade-helpers";
 import { Base58, MockVM, authority, chain, protocol, system_calls } from "@koinos/sdk-as";
 
@@ -36,11 +37,6 @@ let B: Baskets | null = null; // closures in AssemblyScript can't capture locals
 let RID: u64 = 0;
 const bytes = (a: u8[]): Uint8Array => { const u = new Uint8Array(a.length); for (let i = 0; i < a.length; i++) u[i] = a[i]; return u; };
 
-function okCalls(n: i32): void {
-  const list: system_calls.exit_arguments[] = [];
-  for (let i = 0; i < n; i++) list.push(new system_calls.exit_arguments(0, new chain.result(new Uint8Array(0))));
-  MockVM.setCallContractResults(list);
-}
 function auth(account: Uint8Array): void {
   const a: MockVM.MockAuthority[] = [];
   a.push(new MockVM.MockAuthority(authority.authorization_type.contract_call, account, true));
@@ -82,7 +78,7 @@ function fresh(): Baskets {
 function request(b: Baskets): u64 {
   direct();
   auth(USER);
-  okCalls(1);
+  payCalls(PRICE, false);
   const id = b.request_sponsor(new baskets.request_sponsor_arguments(USER, mix(), 1, PRICE)).value;
   MockVM.commitTransaction();
   return id;
@@ -109,7 +105,7 @@ describe("rt-ins Baskets owner powers", () => {
     RID = request(B!);
     auth(OWNER);
     calledBy(EVIL);
-    okCalls(1);
+    payOutCalls(PRICE);
     expect(() => { B!.approve_sponsor(new baskets.id_arguments(RID)); })
       .toThrow("RT-INS nested owner: approve_sponsor called by another contract must revert");
   });

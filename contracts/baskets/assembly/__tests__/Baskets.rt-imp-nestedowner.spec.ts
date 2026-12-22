@@ -14,6 +14,7 @@
 // Helpers copied unchanged from contracts/baskets/assembly/__tests__/baskets.spec.ts (throwaway test key + signature).
 import { Baskets } from "../Baskets";
 import { baskets } from "../proto/baskets";
+import { payCalls, payOutCalls } from "./pay-calls";
 import { upArgs } from "./upgrade-helpers";
 import { Base58, MockVM, Arrays, authority, chain, protocol, system_calls } from "@koinos/sdk-as";
 
@@ -36,11 +37,6 @@ let B: Baskets | null = null; // closures in AssemblyScript can't capture locals
 let ID: u64 = 0;
 
 function bytes(a: u8[]): Uint8Array { const u = new Uint8Array(a.length); for (let i = 0; i < a.length; i++) u[i] = a[i]; return u; }
-function okCalls(n: i32): void {
-  const list: system_calls.exit_arguments[] = [];
-  for (let i = 0; i < n; i++) list.push(new system_calls.exit_arguments(0, new chain.result(new Uint8Array(0))));
-  MockVM.setCallContractResults(list);
-}
 function auth(account: Uint8Array): void {
   const a: MockVM.MockAuthority[] = [];
   a.push(new MockVM.MockAuthority(authority.authorization_type.contract_call, account, true));
@@ -68,7 +64,7 @@ function fresh(): Baskets {
   b.initialize(new baskets.initialize_arguments(OWNER, VUSDT, FEE_TO, PRICE, SLOTS, 0));
   MockVM.commitTransaction();
   auth(USER);
-  okCalls(1);
+  payCalls(PRICE, false);
   ID = b.request_sponsor(new baskets.request_sponsor_arguments(USER, mix("Alt"), 1, PRICE)).value;
   MockVM.commitTransaction();
   return b;
@@ -94,7 +90,7 @@ describe("rt-imp baskets nested owner: a contract inside an owner-signed transac
     B = fresh();
     calledBy(EVIL);
     auth(OWNER);
-    okCalls(1);
+    payOutCalls(PRICE);
     expect(() => { B!.approve_sponsor(new baskets.id_arguments(ID)); })
       .toThrow("RT-IMP Baskets: approve_sponsor called by another contract must revert");
   });
@@ -119,7 +115,7 @@ describe("rt-imp baskets nested owner: a contract inside an owner-signed transac
     B = fresh();
     calledBy(EVIL);
     auth(OWNER);
-    okCalls(1);
+    payOutCalls(PRICE);
     expect(() => { B!.refuse_sponsor(new baskets.id_arguments(ID)); })
       .toThrow("RT-IMP Baskets: refuse_sponsor called by another contract must revert");
   });
@@ -149,7 +145,7 @@ describe("rt-imp baskets nested owner: a contract inside an owner-signed transac
     b.set_settings(new baskets.set_settings_arguments(FEE_TO, 20 * E8, SLOTS, 0));
     MockVM.commitTransaction();
     expect(b.get_settings().price_per_week).toBe(20 * E8, "direct owner call still changes the settings");
-    okCalls(1);
+    payOutCalls(PRICE);
     b.approve_sponsor(new baskets.id_arguments(ID));
     MockVM.commitTransaction();
     expect(b.get_request(new baskets.id_arguments(ID)).status).toBe(1, "direct owner approve still works");

@@ -26,7 +26,7 @@
     ]),
     baskets: Object.freeze([
       '8931872a83f63bb9f8cef0e4562adbce85bc35357a1d733b861b5b6945edeb6a', // v2, live on 175Wqv (read 2026-12-21, all three flags on)
-      '461d208720091db25f825c86ec65f61104247b9289f29de4edc96c29faf659b6', // v3
+      '2e0d6e35623cac968435865cf5cb1f80da80eedaef28beb5fddf2416636e281d', // v3
     ]),
     votes: Object.freeze([
       '129ef5a9cf7d9212b48e3443548718fb303ee8de580cfd948252060bbb659c2f', // live on 13MaPx (read 2026-12-21, all three flags on)

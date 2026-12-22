@@ -6,6 +6,7 @@
 // Place at: contracts/baskets/assembly/__tests__/audit-bot/Baskets.v-ab041-nested-owner.spec.ts
 import { Baskets } from "../Baskets";
 import { baskets } from "../proto/baskets";
+import { payCalls, payOutCalls } from "./pay-calls";
 import { Base58, MockVM, Protobuf, authority, chain, protocol, system_calls } from "@koinos/sdk-as";
 
 const CONTRACT_ID = Base58.decode("1KfQ4ACh1xX2b6nRgW6rKabDakC8S1MohD");
@@ -27,11 +28,6 @@ const bytes = (a: u8[]): Uint8Array => { const u = new Uint8Array(a.length); for
 let B: Baskets | null = null;
 let ID: u64 = 0;
 
-function okCalls(n: i32): void {
-  const list: system_calls.exit_arguments[] = [];
-  for (let i = 0; i < n; i++) list.push(new system_calls.exit_arguments(0, new chain.result(new Uint8Array(0))));
-  MockVM.setCallContractResults(list);
-}
 function auth(account: Uint8Array): void {
   const a: MockVM.MockAuthority[] = [];
   a.push(new MockVM.MockAuthority(authority.authorization_type.contract_call, account, true));
@@ -52,7 +48,7 @@ function fresh(): Baskets {
 function request(b: Baskets): u64 {
   direct();
   auth(USER);
-  okCalls(1);
+  payCalls(PRICE * 4, false);
   const k = new baskets.basket("Alt");
   k.entries.push(new baskets.entry(KOIN, 6000));
   k.entries.push(new baskets.entry(VETH, 4000));
@@ -81,7 +77,7 @@ describe("AB-041 verify: Baskets owner functions from a nested contract", () => 
     ID = request(B!);
     calledBy(EVIL);
     auth(OWNER);
-    okCalls(1);
+    payOutCalls(PRICE * 4);
     expect(() => { B!.approve_sponsor(new baskets.id_arguments(ID)); })
       .toThrow("approve_sponsor from another contract must revert");
   });
@@ -103,7 +99,7 @@ describe("AB-041 verify: Baskets owner functions from a nested contract", () => 
     // with toThrow, one step at a time; the attack steps are unchanged)
     expect(() => { B!.set_settings(new baskets.set_settings_arguments(ATTACKER, PRICE, 3, 0)); })
       .toThrow("step 1 (fee_to = ATTACKER) from a nested contract must revert");
-    okCalls(1);
+    payOutCalls(PRICE * 4);
     expect(() => { B!.approve_sponsor(new baskets.id_arguments(ID)); })
       .toThrow("step 2 (approve, which would pay fee_to) from a nested contract must revert");
     expect(Base58.encode(B!.get_settings().fee_to!)).toBe(Base58.encode(FEE_TO), "fee_to unchanged");

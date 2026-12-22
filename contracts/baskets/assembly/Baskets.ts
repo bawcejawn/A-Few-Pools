@@ -38,6 +38,7 @@
 // - Audit 2026-12-18 (RUN 5, still v3: not uploaded yet): AB-116 every upload waits 24 hours after the announcement
 //   (window 24 hours to 8 days; always on); AB-123 the announcement names the new code's sha256 and the upload must
 //   carry exactly that code with all three authorize flags on; AB-144 the busy flag is keyed by transaction id.
+// - Red team 2026-12-22 (still v3): request_sponsor refuses a payment that does not arrive in full.
 
 import { System, Storage, Protobuf, authority, Arrays, StringBytes, Crypto, value, protocol } from "@koinos/sdk-as";
 import { baskets } from "./proto/baskets";
@@ -64,6 +65,7 @@ const UPGRADE_DELAY_MS: u64 = 24 * 3600 * 1000;       // v3: no upload before 24
 const UPGRADE_WINDOW_MS: u64 = 7 * 24 * 3600 * 1000;  // nor after 7 days more: announce again
 const BIG_BUFFER: u32 = 512 * 1024;                   // reading a transaction that carries an upload (the whole new wasm)
 const TRANSFER_ENTRY: u32 = 0x27f576ca;
+const BALANCE_OF_ENTRY: u32 = 0x5c721497;
 
 const WAITING: u32 = 0;
 const APPROVED: u32 = 1;
@@ -296,6 +298,32 @@ export class Baskets {
       const msg = res.res.error && res.res.error!.message ? res.res.error!.message : "unknown error";
       fail("token transfer failed: " + msg);
     }
+  }
+
+  // this contract's own balance (balance_of takes one address and answers one uint64: the same bytes as these messages)
+  _balance(token: Uint8Array): u64 {
+    const res = System.call(token, BALANCE_OF_ENTRY, Protobuf.encode(new baskets.address(this.contractId), baskets.address.encode));
+    if (res.code != 0 || res.res.object == null) fail("could not read the pay token's balance");
+    return Protobuf.decode<baskets.uint64>(res.res.object!, baskets.uint64.decode).value;
+  }
+
+  // a payment this contract will hold: exactly `v` must arrive, as in the escrow and the swap lock. A token that keeps
+  // part of a transfer would leave the contract owing its waiting sponsors more than it holds.
+  _pull(token: Uint8Array, from: Uint8Array, v: u64): void {
+    const before = this._balance(token);
+    this._transfer(token, from, this.contractId, v);
+    const after = this._balance(token);
+    if (after < before || after - before != v) fail("the pay token did not deliver the full payment");
+  }
+
+  // a payment out of this contract (approve, refuse, withdraw): exactly `v` must leave, the same rule as the escrow.
+  // Otherwise nothing happens: the request stays waiting, with its payment still held, and can be tried again.
+  _push(token: Uint8Array, to: Uint8Array, v: u64): void {
+    if (v == 0) return;
+    const before = this._balance(token);
+    this._transfer(token, this.contractId, to, v);
+    const after = this._balance(token);
+    if (before < after || before - after != v) fail("the pay token took more or less than the amount sent");
   }
 
   // a Basket is well-formed: a name of 1 to 40 bytes, 1 to 10 different 25-byte tokens, each share > 0, total 10000
@@ -600,7 +628,7 @@ export class Baskets {
     this.requests.put(idKey(id), r);
     w.ids.push(id);
     this.waiting.put(w);
-    this._transfer(s.pay_token!, sponsor, this.contractId, pay);
+    this._pull(s.pay_token!, sponsor, pay);
     if (fee > 0) this._transfer(s.pay_token!, sponsor, s.fee_to!, fee);
     this._exit();
     this._event("baskets.sponsor_event", r);
@@ -629,7 +657,7 @@ export class Baskets {
     r.start = now;
     r.end = now + u64(r.weeks) * WEEK_MS;
     this.requests.put(idKey(r.id), r);
-    this._transfer(s.pay_token!, this.contractId, s.fee_to!, r.paid);
+    this._push(s.pay_token!, s.fee_to!, r.paid);
     this._exit();
     this._event("baskets.sponsor_event", r);
     return new baskets.empty_object();
@@ -667,7 +695,7 @@ export class Baskets {
     r.status = status;
     this.requests.put(idKey(r.id), r);
     this._without(this.waiting, r.id);
-    this._transfer(s.pay_token!, this.contractId, r.sponsor!, r.paid);
+    this._push(s.pay_token!, r.sponsor!, r.paid);
     this._exit();
     this._event("baskets.sponsor_event", r);
   }

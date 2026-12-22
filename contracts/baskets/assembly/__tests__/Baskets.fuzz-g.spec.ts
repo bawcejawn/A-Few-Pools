@@ -8,6 +8,7 @@
 //  - at most max_active approved requests are running at any time; at most 100 waiting
 import { Baskets } from "../Baskets";
 import { baskets } from "../proto/baskets";
+import { payCalls, payOutCalls, transfers, strangeCalls } from "./pay-calls";
 import { Arrays, Base58, MockVM, Protobuf, authority, chain, protocol, system_calls } from "@koinos/sdk-as";
 
 memory.grow(512);
@@ -71,7 +72,8 @@ function refused(fn: () => void): void {
 }
 // book every transfer the contract made in this call
 function book(): void {
-  const calls = MockVM.getCallContractArguments();
+  expect(strangeCalls(VUSDT)).toBe(0, "a call that is not a transfer or balance read of the pay token" + where());
+  const calls = transfers();
   for (let i = 0; i < calls.length; i++) {
     expect(Arrays.equal(calls[i].contract_id, VUSDT)).toBe(true, "a call to something other than the pay token" + where());
     const t = Protobuf.decode<baskets.token_transfer_arguments>(calls[i].args, baskets.token_transfer_arguments.decode);
@@ -117,7 +119,7 @@ function doRequest(): void {
   aMax = low ? need - 1 : need;
   const wrong = pick(10) == 0;
   auth(wrong ? SPONSORS[(who + 1) % 3] : aWho);
-  okCalls(2); MockVM.clearCallContractArguments();
+  payCalls(need - reqFee, reqFee > 0); MockVM.clearCallContractArguments();
   const waitingNow = B!.get_waiting(new baskets.page_arguments(0, 1)).total;
   if (aWeeks == 3 || low || wrong || waitingNow >= 100) {
     refused(() => { B!.request_sponsor(new baskets.request_sponsor_arguments(aWho, mix(), aWeeks, aMax)); });
@@ -140,7 +142,7 @@ function doApprove(): void {
   aId = randomId();
   const stranger = pick(6) == 0;
   auth(stranger ? S1 : OWNER);
-  okCalls(1); MockVM.clearCallContractArguments();
+  payOutCalls(known(aId) ? paidOf[idx(aId)] : E8); MockVM.clearCallContractArguments();
   const running = B!.get_sponsored(new baskets.page_arguments(0, 1)).total;
   const ok = !stranger && known(aId) && statusOf[idx(aId)] == 0 && running < maxActive;
   if (!ok) { refused(() => { B!.approve_sponsor(new baskets.id_arguments(aId)); }); MockVM.clearCallContractArguments(); return; }
@@ -167,7 +169,7 @@ function doRefuse(withdraw: bool): void {
     signer = stranger ? S2 : OWNER; owner_ok = !stranger;
   }
   auth(signer);
-  okCalls(1); MockVM.clearCallContractArguments();
+  payOutCalls(known(aId) ? paidOf[idx(aId)] : E8); MockVM.clearCallContractArguments();
   const ok = owner_ok && known(aId) && statusOf[idx(aId)] == 0;
   if (!ok) {
     if (withdraw) refused(() => { B!.withdraw_sponsor(new baskets.id_arguments(aId)); });
