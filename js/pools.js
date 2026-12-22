@@ -106,8 +106,8 @@
     return p && !siteIds().has(id) && isLaunchPair(p) && window.AFPLaunch ? window.AFPLaunch.lockWarning((byId(id) || {}).sym || 'token', lockState(p)) : '';
   };
   const notLocked = p => { const c = lockState(p); return !!c && !c.covered; };
-  // a launch pool not (yet) properly launched: dust or not locked. The Pools page refuses deposits into it (except the
-  // owner's), and swaps never route through it (js/swap.js).
+  // a launch pool not (yet) properly launched: dust or not locked. The Pools page refuses deposits into it (except from
+  // A Few Pools' own wallets), and swaps never route through it (js/swap.js).
   const guardedLaunch = p => !!p && isLaunchPair(p) && (isDust(p) || notLocked(p));
   const bySym = s => T[s], byId = id => CFG.tokens.find(t => t.id === id);
   const token = sym => new Contract({ id: T[sym].id, abi: TOKEN_ABI, provider });
@@ -1262,10 +1262,18 @@
   // Launched pairs (a token that is not a site token): while the pool is empty or holds only dust, liquidity goes in
   // through the Launch a pair page, which applies the minimum and the required lock (js/launch.js). Not only the
   // first deposit: a dust first deposit made outside the site must not open the pool to unlocked liquidity (AB-071).
-  // The owner may still seed any pool here.
+  // The owner and A Few Pools' own wallets (js/launch-rules.js OWN_WALLETS) may still fund any pool here.
   function launchGuard(p, first) {
+    if (window.AFPLaunch && window.AFPLaunch.ownWallet && window.AFPLaunch.ownWallet(W.address)) return;
     if (W.address !== OWNER && isLaunchPair(p) && (first || isDust(p))) throw new Error('This is a launch pool: its first liquidity is added on the Launch a pair page (launch.html), which applies the minimum and the lock rules. Nothing was sent.');
     if (W.address !== OWNER && notLocked(p)) throw new Error('This launch pool is not locked: its liquidity was added without the lock the launch rules require (' + lockState(p).reason + ') Its launcher could take that liquidity out at any time, so the site does not add to it or trade through it. Nothing was sent.');
+  }
+  // Only A Few Pools' own wallets get past launchGuard with a launch pool that is not open yet. Anyone can make its first
+  // deposit straight on the contract, at any price, and that pool may then be its own only market price: so always say it.
+  function unopenedWarn(p) {
+    if (!p || !(p.total > 0n) || !guardedLaunch(p)) return '';
+    const at = fromRaw(p.rb, T[p.B].dec) / fromRaw(p.ra, T[p.A].dec);
+    return `This pool is not open yet, but it already holds ${fmt(fromRaw(p.ra, T[p.A].dec), 8)} ${p.A} and ${fmt(fromRaw(p.rb, T[p.B].dec), 8)} ${p.B} (1 ${p.A} = ${fmt(at, 8)} ${p.B}). If you did not make that first deposit yourself, someone else chose this price, and at a wrong price traders buy the cheap side out of your deposit. Go on only if you know the price is right.`;
   }
   // AB-146(3): set a token's allowance to the pool back to 0 at the end of a deposit (same transaction)
   const unapprove = sym => op(token(sym), 'approve', { owner: W.address, spender: CONTRACT, value: '0' });
@@ -1273,6 +1281,7 @@
     if (zapOn()) return doZap();
     if (!(await ensureConnected())) return;
     await upgradeCheck('pool'); // AB-099
+    const who = W.address;
     const s = addState();
     if (s.first) {
       if (!s.minShares) throw new Error('First deposit too small: sqrt(amount A x amount B) must be above 1,000.');
@@ -1292,12 +1301,15 @@
     const warn = noRef || (gap > 10 ? `This ${s.first ? 'starting' : 'pool'} price (1 ${s.p.A} = ${fmt(at, 8)} ${s.p.B}) is ${fmt(gap, 0)}% away from the market price on chain (${fmt(ref, 8)} ${s.p.B}). ` +
       (s.first ? 'Traders would buy the cheap side from your deposit until the price matches. Use the market price unless you are sure.'
         : 'Traders would buy the cheap side from your deposit until the price matches. If the pool is tiny, a small swap first can bring its price back to the market, then add.') : '');
+    const early = unopenedWarn(s.p);
     const ok = await review({
       warn,
       title: `Add liquidity to ${s.p.A}/${s.p.B}`, intro: s.first ? 'This is the first deposit: it sets the starting price. 1,000 tiny shares are locked forever (standard protection).' : 'Amounts follow the pool\'s current ratio.',
       rows: [[s.p.A, fmt(fromRaw(s.a, T[s.p.A].dec), 8)], [s.p.B, fmt(fromRaw(s.b, T[s.p.B].dec), 8)], ['Minimum shares', s.minShares.toString()]],
+      ...(early ? { warn: [early, warn].filter(Boolean).join(' ') } : {}),
     });
     if (!ok) return;
+    if (W.address !== who) throw new Error('You switched wallets while the review box was open. Nothing was sent.');
     const ops = [
       await op(token(s.p.A), 'approve', { owner: W.address, spender: CONTRACT, value: s.a.toString() }),
       await op(token(s.p.B), 'approve', { owner: W.address, spender: CONTRACT, value: s.b.toString() }),
@@ -1336,16 +1348,19 @@
   async function doZap() {
     if (!(await ensureConnected())) return;
     await upgradeCheck('pool'); // AB-099
+    const who = W.address;
     await loadPools();
     const z = zapState();
     if (!z || !z.X || !z.minOut || !z.minShares) throw new Error('Amount too small for a one-token deposit.');
     launchGuard(z.p, false);
     const ok = await review({
+      warn: unopenedWarn(z.p),
       title: `Add ${z.inSym} to ${z.p.A}/${z.p.B}`,
       intro: `One transaction: swap part of your ${z.inSym} for ${z.outSym} in this pool, then add both. The pool's ${z.p.fee / 100}% fee applies to the swapped part. Anything the pool can't match stays in your wallet.`,
       rows: [['You deposit', `${fmt(fromRaw(z.X, T[z.inSym].dec), 8)} ${z.inSym}`], ['Swapped first', `${fmt(fromRaw(z.sIn, T[z.inSym].dec), 8)} ${z.inSym} → at least ${fmt(fromRaw(z.minOut, T[z.outSym].dec), 8)} ${z.outSym}`], ['Minimum shares', z.minShares.toString()]],
     });
     if (!ok) return;
+    if (W.address !== who) throw new Error('You switched wallets while the review box was open. Nothing was sent.');
     const ops = [
       await op(token(z.inSym), 'approve', { owner: W.address, spender: CONTRACT, value: z.X.toString() }),
       await op(pool, 'swap', { from: W.address, token_in: T[z.inSym].id, token_out: T[z.outSym].id, amount_in: z.sIn.toString(), min_out: z.minOut.toString() }),
