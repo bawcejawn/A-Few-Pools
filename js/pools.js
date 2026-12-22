@@ -1444,16 +1444,19 @@
     unknown: 'The withdrawal was refused. Nothing left the pool and you still have your shares. If the price just moved, try the normal withdrawal again. If it is refused again, one of the pool\'s tokens may not be payable: this exit then pays you the other one.',
     price: 'The pool\'s price moved past your slippage limit, so the withdrawal was refused. Nothing left the pool and you still have your shares. Try again.',
     one: 'Taking everything out as one token was refused. Nothing left the pool and you still have your shares. Choose "Both tokens" under "You receive" and try again.',
-    exit: 'The emergency exit was refused too, so nothing left the pool. The token you tried to take out may be the blocked one: choose the other token in the list, then try again.',
+    shares: 'You have fewer shares in this pool than this withdrawal asks for, so it was refused. Reload the page to see your shares, then try again.',
+    exit: 'The emergency exit was refused, so nothing left the pool. The token you tried to take out may be the blocked one: choose the other token in the list, then try again.',
     toast: 'The withdrawal was refused. Nothing left the pool. Read the note at the emergency exit.',
   };
   // the chain ran the transaction and refused it (its answer then carries the contract's own words)
-  const chainRefused = m => /\breverted\b|token transfer failed|"logs":\[/i.test(m);
+  const chainRefused = m => /\breverted\b|token transfer failed/i.test(m);
   function refusedKind(e) {
     const m = String((e && e.message) || e || '');
     // failed inside its block because the mana ran out: that error already says so
     if (e && e.revertedInBlock && /\b(mana|rc|resource)/i.test(m.split('Reason:')[1] || '')) return null;
     if (/below minimum amounts|below min_out/i.test(m)) return 'price';
+    if (/not enough shares/i.test(m)) return 'shares';
+    if (/not authorized by account|insufficient (rc|mana|resources)/i.test(m)) return null; // the account's side, not a token's
     if (/did not move exactly|token transfer failed|could not read the token balance/i.test(m)) return 'token';
     return (e && e.revertedInBlock) || chainRefused(m) ? 'unknown' : null;
   }
@@ -1464,7 +1467,8 @@
     try { await doRemove(); } catch (e) {
       const kind = refusedKind(e); if (!kind) throw e;
       console.error(e);
-      if (kind === 'price' || one) throw new Error(kind === 'price' ? HELP.price : HELP.one);
+      if (kind === 'price' || kind === 'shares') throw new Error(HELP[kind]);
+      if (one) throw new Error(HELP.one);
       why.textContent = HELP[kind]; why.hidden = false; $('rExitBox').open = true;
       why.scrollIntoView({ block: 'center' });
       throw new Error(HELP.toast);
@@ -1473,7 +1477,7 @@
   async function exitOrExplain() {
     try { await doExit(); $('rExitWhy').hidden = true; } catch (e) {
       const kind = refusedKind(e); if (!kind) throw e;
-      console.error(e); throw new Error(kind === 'price' ? HELP.price : HELP.exit);
+      console.error(e); throw new Error(kind === 'price' || kind === 'shares' ? HELP[kind] : HELP.exit);
     }
   }
 

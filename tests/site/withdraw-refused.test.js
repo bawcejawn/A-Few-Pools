@@ -79,6 +79,27 @@ test('send(): a token that answers "denied" is a refusal by the chain, not the u
   assert.throws(() => say('User rejected the request'), /You rejected the transaction in your wallet/);
 });
 
+test('the real answers of a node (local chain, koilib 9.4.1) are read right', async () => {
+  const node = (error, log = error) => JSON.stringify({ error, code: 1, logs: ['transaction reverted: ' + log] });
+  for (const [msg, kind] of [
+    [node('token is frozen'), 'unknown'], // the token's own words, with nothing in front
+    [node('token transfer failed: token is frozen'), 'token'],
+  ]) {
+    const p = page({ remove: msg });
+    assert.strictEqual(await failed(p.removeOrShowExit), p.HELP.toast);
+    assert.deepStrictEqual([p.$('rExitBox').open, p.$('rExitWhy').textContent], [true, p.HELP[kind]], msg);
+  }
+  for (const [msg, said] of [
+    [node('not enough shares'), 'shares'], [node('below minimum amounts'), 'price'],
+    [node('not authorized by account'), null], [node('insufficient rc'), null],
+    ['{"error":"pending transaction limit exceeded","code":-32603,"logs":[]}', null], // never ran on the chain
+  ]) {
+    const p = page({ remove: msg });
+    assert.strictEqual(await failed(p.removeOrShowExit), said ? p.HELP[said] : msg);
+    assert.strictEqual(p.$('rExitBox').open, false, msg);
+  }
+});
+
 test('a refused exit tells the user to choose the other token', async () => {
   const p = page({ exit: 'transaction reverted: token transfer failed: no' });
   assert.strictEqual(await failed(p.exitOrExplain), p.HELP.exit);
