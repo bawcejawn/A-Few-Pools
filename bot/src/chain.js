@@ -24,6 +24,7 @@ const BASKETS_ABI = require('./baskets-abi.json');
 // the Roadmap votes contract's ABI, the same way (AB-067: the watch covers Votes; a test keeps it equal to the build)
 const VOTES_ABI = require('./votes-abi.json');
 const LAUNCH = require('./launch-rules');
+const { decodeEscrowEvent } = require('./escrow-events');
 // our own pools are addressed as "own:<poolContract>:<tokenA>:<tokenB>" (tokens as contract addresses)
 const isOwn = id => typeof id === 'string' && id.startsWith('own:');
 const ownParts = id => { const [, c, a, b] = id.split(':'); return { c, a, b }; };
@@ -497,8 +498,8 @@ function makeChain(rpcUrls, verifyUrls = [], { spreadUrls = [] } = {}) {
             if (o.upload_contract && o.upload_contract.contract_id === contract && !t.receipt.reverted) events.push({ name: 'upload_contract', tx: t.transaction.id, seq: Number(v.seq_num || 0), args: {} });
           }
           for (const e of (t.receipt.events || [])) {
-            if (e.source !== contract || !/^(pool\.(upgrade_event|upgrade_delay_event|owner_event|share_lock_event|share_lock_announce_event|guardian_event|limits_event|paused_event|token_paused_event|fee_settings_event|fee_settings_announce_event|pool_fees_event)|(baskets|votes)\.(upgrade_event|settings_event)|escrow\.(upgrade_event|owner_event|guardian_event|settings_event|pause_event))$/.test(e.name)) continue;
-            let args = {}; if (!e.name.startsWith('escrow.')) try { args = (await (e.name.startsWith('baskets.') ? bc : e.name.startsWith('votes.') ? vc : pc).decodeEvent(e)).args || {}; } catch (err) { args = { decodeFailed: true }; }
+            if (e.source !== contract || !/^(pool\.(upgrade_event|upgrade_delay_event|owner_event|share_lock_event|share_lock_announce_event|guardian_event|limits_event|paused_event|token_paused_event|fee_settings_event|fee_settings_announce_event|pool_fees_event)|(baskets|votes)\.(upgrade_event|settings_event)|votes\.rule_event|escrow\.parked_event|escrow\.(upgrade_event|owner_event|guardian_event|settings_event|pause_event))$/.test(e.name)) continue;
+            let args = {}; if (e.name.startsWith('escrow.')) args = decodeEscrowEvent(e.name, e.data); else try { args = (await (e.name.startsWith('baskets.') ? bc : e.name.startsWith('votes.') ? vc : pc).decodeEvent(e)).args || {}; } catch (err) { args = { decodeFailed: true }; }
             events.push({ name: e.name, tx: t.transaction && t.transaction.id, seq: Number(v.seq_num || 0), args });
           }
         }
