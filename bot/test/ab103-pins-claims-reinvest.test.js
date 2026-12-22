@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const { Bot } = require('../src/bot');
 const { ADDR } = require('../src/chain');
+const { POOL_BUILDS } = require('../src/code-check'); // AB-205: our pool contract must run a reviewed build
 
 const E8 = 100000000n;
 const BOT = '1BotAddressxxxxxxxxxxxxxxxxxxxxxx';
@@ -28,7 +29,7 @@ function mk(chainExtra) {
     async head() { return { height: 10 }; },
     async balance(t) { return 10000n * E8; },
     async mana() { return 10000n * E8; },
-    async codeHash(t) { return t === BAD ? NOW : 'c'.repeat(64); },
+    async codeHash(t) { return t === BAD ? NOW : t === 'POOLC' ? POOL_BUILDS[0] : 'c'.repeat(64); },
     async feeSettings() { return { collector: BOT, fee_to: BOT }; },
     async claimOp(c, a, b, to) { return { claim: [a, b] }; },
     async approveOp(t, o, v, sp) { return { approve: [t, v] }; },

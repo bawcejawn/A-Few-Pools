@@ -147,7 +147,7 @@
     "set_paused": {
       "argument": "pool.bool_value",
       "return": "pool.empty_object",
-      "description": "Pause (true) or resume (false) swaps and deposits in every pool. Withdrawals always work. v5: the owner can pause and resume; the guardian (if the owner named one) can only pause.",
+      "description": "Pause (true) or resume (false) swaps and deposits in every pool. Withdrawals are never paused. v5: the owner can pause and resume; the guardian (if the owner named one) can only pause.",
       "entry_point": 905688855,
       "read_only": false,
       "entry-point": "0x35fbb717",

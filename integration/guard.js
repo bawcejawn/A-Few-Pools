@@ -165,7 +165,7 @@ async function main() {
   // ---- C: emergency rescue (rescue-bot.bat) from the guarded bot to a new wallet ----
   const { runRescue, rescueTokens } = require('../bot/src/rescue');
   const safe = await fresh('safe');
-  const chain = makeChain([D.rpc]);
+  const chain = makeChain([D.rpc], [], { chainId: await provider.getChainId() }); // the bot signs for mainnet only, unless told otherwise (AB-133)
   const pre = { koin: await bal(KOIN, bot.address), usdt: await bal(USDT, bot.address), mana: await chain.mana(bot.address), thief: await bal(KOIN, thief.address) };
   // AB-056: a destination with contract code is refused on a real node (this local pool is not in rescue.js's list)
   let toContract = false;
