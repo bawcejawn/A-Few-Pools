@@ -87,6 +87,9 @@ test('a history that is behind, stuck or empty is never proof that nothing moved
   const r = await R.count(slow); assert.strictEqual(r.complete, false); assert.ok(r.moving > 0); assert.strictEqual(waits, 6);
   await assert.rejects(R.count({ ...c.api, historyAt: async () => 499 }), /history is behind/, 'stuck');
   await assert.rejects(R.count({ ...c.api, head: async () => undefined }), /history is behind/, 'no newest block');
+  // the newest block is read after the last balance, or a move in between would be missed
+  const order = [], d = chain(); d.bal.a = 1; d.cast('a', 1); d.onRead = () => order.push('balance');
+  await R.count({ ...d.api, head: async () => { order.push('head'); return 500; } }); assert.deepStrictEqual(order, ['balance', 'head']);
   c.seen = () => []; await assert.rejects(R.count(c.api), /history of a voting wallet could not be read/);
 });
 test('a wallet used once during the count: counted again by itself, and then right', async () => {
