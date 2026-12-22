@@ -17,8 +17,8 @@ test('lockCoverage: the launch rule from the issued locks', () => {
   assert.strictEqual(cov(7500, [lock(800, 365)]).covered, true, '80% locked for 12 months');
   assert.strictEqual(cov(7500, [lock(800, Infinity)]).covered, true, 'or for good');
   assert.strictEqual(cov(7500, [lock(1000, 300)]).covered, false, '300 days is too short');
-  assert.strictEqual(cov(7500, [lock(800, 364.99)]).covered, true, 'block time stamps start a little after the page clock: one day of slack');
-  assert.strictEqual(cov(7500, [lock(800, 363)]).covered, false, 'but not two days');
+  assert.strictEqual(cov(7500, [lock(800, 364.99)]).covered, false, 'a little short is short: the Launch page adds two days itself');
+  assert.strictEqual(cov(7500, [lock(800, (Number(require('../../js/launch.js').unlockMs(365, now)) - now) / DAY)]).covered, true, 'the page lock itself');
   assert.strictEqual(cov(7500, [lock(1000, 365, { start_ms: String(now + DAY), unlock_ms: String(now + 366 * DAY) })]).covered, false, 'a lock that starts in the future does not count');
   assert.strictEqual(cov(7500, [lock(5000, Infinity)]).covered, false, 'more shares than the pool has: ignored');
   assert.strictEqual(cov(7500, [lock(1000, Infinity)], 0).covered, false, 'an empty pool is never covered');

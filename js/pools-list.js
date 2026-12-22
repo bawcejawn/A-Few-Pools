@@ -9,7 +9,7 @@
 // - Tag per row: '' for official pairs, 'verified' (a token on the "Verified by A Few Pools" list), else 'launch'.
 (function (root) {
   const isAddr = a => /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(String(a || ''));
-  // pools: [{ A, B, idA, idB, koin (KOIN worth, number or null), mine (bool) }] already in table order
+  // pools: [{ A, B, idA, idB, koin (KOIN worth, number or null), mine (bool), owner (bool: opened by A Few Pools) }] already in table order
   // o: { query, showAll, showSmall, top, minKoin, official: [ids], verified: [ids] }
   function shape(pools, o) {
     const off = new Set(o.official || []), ver = new Set(o.verified || []);
@@ -22,7 +22,7 @@
     for (const p of pools) {
       if (!match(p)) continue;
       const tag = tagOf(p);
-      const tiny = tag && !(p.koin >= (o.minKoin || 0)) && !p.mine && !byAddr;
+      const tiny = tag && !(p.koin >= (o.minKoin || 0)) && !p.mine && !p.owner && !byAddr;
       if (tiny && !o.showSmall) { small++; continue; }
       kept.push({ p, tag });
     }

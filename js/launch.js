@@ -102,7 +102,8 @@
     const all = [0, 90, 180, 365, Infinity];
     return all.filter(d => d >= requiredDays);
   }
-  const unlockMs = (days, now) => (days === Infinity ? '0' : String(Math.floor(now + days * DAY)));
+  // a lock of a year or more gets two days extra, so "at least 12 months" stays true over a leap day and a slow clock
+  const unlockMs = (days, now) => (days === Infinity ? '0' : String(Math.floor(now + (days >= 365 ? days + 2 : days) * DAY)));
   const isqrt = n => { if (n < 2n) return n; let x = n, y = (x + 1n) / 2n; while (y < x) { x = y; y = (x + n / x) / 2n; } return x; };
   // shares an EMPTY pool mints for a first deposit (the pool contract: floor(sqrt(a*b)) - 1000 locked for good)
   const firstShares = (a, b) => { const r = isqrt(a * b); return r > 1000n ? r - 1000n : 0n; };

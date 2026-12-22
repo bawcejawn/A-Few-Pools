@@ -24,7 +24,7 @@ test('what is locked now is told as a share of ALL the liquidity', () => {
   const c = cov(37500, [lock(133000, 365)]);
   assert.strictEqual(c.covered, true, 'launched with 5,000 KOIN, 32,500 added later without a lock: allowed');
   assert.strictEqual(c.pct, 13); assert.ok(Math.abs(c.until - (NOW - 60000 + 365 * DAY)) < 1000);
-  assert.match(L.lockWarning('NEW', c, NOW), /^Only 13% of the NEW pool's liquidity is locked \(most of that until .*The rest can be taken out at any time/);
+  assert.match(L.lockWarning('NEW', c, NOW), /^Only 13% of the NEW pool's liquidity is locked \(most of it until .*The rest can be taken out at any time/);
   assert.match(L.lockWarning('NEW', cov(37500, [lock(133000, Infinity)]), NOW), /\(for good\)/);
   assert.strictEqual(L.lockWarning('NEW', cov(37500, [lock(800000, 365)]), NOW), '', 'most of it locked: nothing to say');
   assert.match(L.lockWarning('NEW', cov(37500, [lock(800000, 365, 350)]), NOW), /ends soon: 80%/, 'time left counts, not only the length');
@@ -65,6 +65,28 @@ test('a stranger locking a crumb for a day never makes a well locked pool look a
   assert.strictEqual(cov(37500, [lock(400000, 365), lock(400000, Infinity)]).until < Infinity, true);
   assert.strictEqual(cov(37500, [lock(800000, Infinity), lock(1, 1)]).until, Infinity);
 });
+test('mixed locks: "for good" is only said when all of it is', () => {
+  const c = cov(37500, [lock(500000, Infinity), lock(499000, 1)]);
+  assert.deepStrictEqual([c.pct, c.until, L.lockUntil(c)], [99, Infinity, 'most of it for good']);
+  assert.match(L.lockWarning('NEW', cov(37500, [lock(210000, Infinity), lock(190000, 1)]), NOW), /Only 40% .*\(most of it for good\)/);
+  assert.strictEqual(L.lockUntil(cov(37500, [lock(800000, Infinity)])), 'for good');
+});
+test('12 months means at least 12 months, also over a leap day; the rule itself is 5,000 KOIN, 80%, 365 days', () => {
+  assert.deepStrictEqual([L.SETTINGS.minKoin, L.SETTINGS.lockBps, L.SETTINGS.lockDays], [5000, 8000, 365]);
+  const at = Date.UTC(2027, 5, 1), yearOn = Date.UTC(2028, 5, 1);
+  assert.ok(Number(P.unlockMs(365, at)) > yearOn, 'with 29 February 2028 in between');
+  assert.strictEqual(Number(P.unlockMs(90, at)), at + 90 * DAY); assert.strictEqual(P.unlockMs(Infinity, at), '0');
+});
+test('only the owner wallet is offered "no lock"; only a listed pool is called ours, and it gets no swap warning', () => {
+  const lines = read('js/launch.js').split('\n').filter(l => /need\.days = 0/.test(l));
+  assert.strictEqual(lines.length, 1); assert.match(lines[0], /^\s*if \(need\.ok && A\(\)\.wallet && A\(\)\.wallet === CFG\.owner\) need\.days = 0;/);
+  assert.match(src, /c\.ownerOpened \? 'Opened by A Few Pools, not locked' : '0% locked'/);
+  const o = ownerOpened => L.lockCoverage({ worth: 9000, total: '1000000', locks: [], now: NOW, ownerOpened });
+  assert.strictEqual(L.lockWarning('NEW', o(true), NOW), ''); assert.match(L.lockWarning('NEW', o(false), NOW), /None of the NEW/);
+  const shape = require('../../js/pools-list.js').shape, row = owner => ({ A: 'KOIN', B: 'NEW', idA: 'koin', idB: 'new', koin: 100, mine: false, owner });
+  const n = owner => shape([row(owner)], { top: 10, minKoin: 2500, official: ['koin'], verified: [] }).rows.length;
+  assert.deepStrictEqual([n(true), n(false)], [1, 0], 'and is not hidden for being small');
+});
 test('a lock too small to round to 1% is never called "none"', () => {
   const c = cov(250000, [lock(9000, 365)]);
   assert.strictEqual(c.covered, true); assert.match(L.lockWarning('NEW', c, NOW), /^Less than 1% of the NEW pool's liquidity is locked/);
@@ -97,7 +119,7 @@ test('Pools page: a tiny lock stays guarded, the honest launch is open; a buyer 
   const s = read('js/swap.js'), i = s.indexOf('A().lockWarn(h.pool.t, h.to)');
   assert.ok(i > s.indexOf('async function doSwap()') && i < s.indexOf('warn: warns.join', i), 'shown in the review before the wallet opens');
   assert.match(src, /window\.AFP = \{[^\n]*lockState, lockWarn,/);
-  assert.match(src, /lockPct\(c\)\} locked, \$\{c\.until === Infinity/, 'and the pools list shows it for everyone');
+  assert.match(src, /lockPct\(c\)\} locked, \$\{window\.AFPLaunch\.lockUntil\(c\)\}/, 'and the pools list shows it for everyone');
 });
 test('dust uses the same depth cap, and the Launch page uses the same depth line', () => {
   const isDust = new Function('window', 'T', 'CHAIN_KOIN', 'CHAIN_DEPTH', `${FNS.slice(0, 6).map(pick).join('\n')}\nreturn isDust;`);

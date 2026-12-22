@@ -606,7 +606,7 @@
     let list = sorted, TAG = new Map(), shaped = null;
     if (window.AFPPoolsList) {
       const S5 = (window.AFPLaunch && window.AFPLaunch.SETTINGS) || {}, kpx = pxOf('KOIN');
-      const rows = sorted.map(p => ({ p, A: p.A, B: p.B, idA: T[p.A].id, idB: T[p.B].id, mine: !!p.mine,
+      const rows = sorted.map(p => ({ p, A: p.A, B: p.B, idA: T[p.A].id, idB: T[p.B].id, mine: !!p.mine, owner: ownerOpened(p),
         koin: p.A === 'KOIN' ? fromRaw(p.ra, T.KOIN.dec) : p.B === 'KOIN' ? fromRaw(p.rb, T.KOIN.dec) : kpx ? poolUsd(p) / 2 / kpx : ((fromRaw(p.ra, T[p.A].dec) * koinOf(p.A) + fromRaw(p.rb, T[p.B].dec) * koinOf(p.B)) / 2 || null) }));
       shaped = window.AFPPoolsList.shape(rows, { query: ($('pFind') || {}).value, showAll: LIST.all, showSmall: LIST.small, top: S5.topPools || 10, minKoin: S5.minKoin ? window.AFPLaunch.openFloor() : 0,
         official: [...siteIds()], verified: ((window.AFPLaunch && window.AFPLaunch.OWNER_VERIFIED) || []).map(v => v.id) });
@@ -614,7 +614,7 @@
     }
     const lockInfo = p => { // how much of a launched pool is locked right now, and until when
       const c = lockState(p); if (!c) return '';
-      const text = c.any ? `${window.AFPLaunch.lockPct(c)} locked, ${c.until === Infinity ? 'for good' : 'most until ' + new Date(c.until).toLocaleDateString()}` : c.ownerOpened ? 'Opened by A Few Pools, not locked' : '0% locked';
+      const text = c.any ? `${window.AFPLaunch.lockPct(c)} locked, ${window.AFPLaunch.lockUntil(c)}` : c.ownerOpened ? 'Opened by A Few Pools, not locked' : '0% locked';
       return ` <span class="feeTag" title="${esc('Share of all the liquidity in this pool that is locked. The rest can be taken out by the people who added it at any time. A lock does not stop anyone from selling the token itself.')}">${esc(text)}</span>`;
     };
     const lockTag = p => (notLocked(p) ? ` <span class="feeTag" title="${esc('Not properly launched: ' + lockState(p).reason + ' The site does not add to it or trade through it.')}">Not locked</span>` : lockInfo(p));

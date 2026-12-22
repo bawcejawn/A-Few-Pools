@@ -17,7 +17,7 @@
   const OWNER_VERIFIED = Object.freeze([]);
   // Pools the A Few Pools owner opened without the launch lock (Carl, 2026-12-21: "the owner should still be able to create
   // pools without the lock"). Each entry: { a: '<token address>', b: '<token address>', opened: 'YYYY-MM-DD' }, either
-  // order. Added in a pull request Carl merges: the chain can't show who opened a pool (anyone can send the owner shares).
+  // order; one token must be a site token. Add a pool only after the owner's own first deposit is on the chain. Added in a pull request Carl merges: the chain can't show who opened a pool (anyone can send the owner shares).
   const OWNER_OPENED = Object.freeze([]);
   const openedByOwner = (a, b, list = OWNER_OPENED) => !!a && !!b && list.some(p => p && ((p.a === a && p.b === b) || (p.a === b && p.b === a)));
   // Carl's launch rule (2026-12-21, replaces the lock steps of 2026-12-06): only the INITIAL liquidity is locked, 80% of
@@ -124,8 +124,8 @@
   // pct is the share of ALL the pool's liquidity that is locked right now, shown in the pools list and, when it is low,
   // as a warning before a swap that buys the token (lockWarning).
   // -> { covered, ownerOpened, lockedWorth (KOIN worth locked now), pct (0-100, rounded down), any (something is locked),
-  //      until (ms: most of what is locked stays locked at least until then; Infinity = for good, null = nothing locked), reason }
-  const LOCK_SLACK_DAYS = 1;
+  //      until (ms: most of what is locked stays locked at least until then; Infinity = for good, null = nothing locked),
+  //      allForGood (every live lock is a lifetime lock), reason }
   // the locked worth moves with the price: a pool whose token fell stays open until its lock is worth less than half of
   // what a minimum launch locks (its base side then usually fell under the launch minimum as well)
   const PRICE_ROOM = 0.5;
@@ -135,13 +135,12 @@
   function lockCoverage({ worth, total, locks, now, ownerOpened } = {}, s = SETTINGS) {
     const w = Number(worth), t = BigInt(total || 0), none = { ownerOpened: false, lockedWorth: 0, pct: 0, any: false, until: null };
     if (!(w >= 0) || t <= 0n) return { covered: false, ...none, reason: 'The pool is empty or could not be read.' };
-    // the Launch page sets unlock = (its clock) + days, while the contract stamps start with the block time a little
-    // later, so a proper lock is a few seconds to minutes short of `days`: one day of slack (LOCK_SLACK_DAYS)
+    // the Launch page adds two days to a lock of a year or more (js/launch.js unlockMs), so a proper one is never short of `days`
     const DAYMS = 86400000, at = Number(now || Date.now());
     // a broken setting never loosens the rule: no lock is then big or long enough
     const needWorth = s.lockBps > 0 && s.lockBps <= 10000 ? openFloor(s) * s.lockBps / 10000 : Infinity;
     const needDays = Number(s.lockDays) > 0 ? Number(s.lockDays) : Infinity;
-    const long = l => l.lifetime || (Number(l.unlock_ms || 0) - Number(l.start_ms || 0)) / DAYMS + LOCK_SLACK_DAYS >= needDays;
+    const long = l => l.lifetime || (Number(l.unlock_ms || 0) - Number(l.start_ms || 0)) / DAYMS >= needDays;
     const started = (locks || []).filter(l => l && Number(l.start_ms || 0) <= at && BigInt(l.shares || 0) > 0n);
     // still holding its shares: not withdrawn, and lifetime or not yet at its unlock date
     const live = started.filter(l => !l.withdrawn && (l.lifetime || Number(l.unlock_ms || 0) > at) && BigInt(l.shares) <= t);
@@ -150,7 +149,7 @@
     const sum = arr => { const x = arr.reduce((a, l) => a + BigInt(l.shares), 0n); return x < t ? x : t; }; // never more than the whole pool
     const worthOf = sh => w * (Number(sh) / Number(t));
     const lockedNow = sum(live);
-    const out = { ownerOpened: ownerOpened === true, lockedWorth: worthOf(lockedNow), pct: Number(lockedNow * 100n / t), any: lockedNow > 0n, until: mostUntil(live, lockedNow, t) };
+    const out = { ownerOpened: ownerOpened === true, lockedWorth: worthOf(lockedNow), pct: Number(lockedNow * 100n / t), any: lockedNow > 0n, allForGood: live.length > 0 && live.every(l => l.lifetime), until: mostUntil(live, lockedNow, t) };
     if (out.ownerOpened) return { covered: true, ...out, reason: 'Opened by A Few Pools.' };
     if (worthOf(sum([...live, ...served].filter(long))) >= needWorth) return { covered: true, ...out, reason: live.some(long) ? 'It has a lock of the size and length the launch rule asks for.' : 'Its launch lock has ended.' };
     return { covered: false, ...out, reason: live.length ? 'Its lock is smaller or shorter than the launch rule needs.' : 'Its liquidity was added without the required lock.' };
@@ -169,16 +168,17 @@
   }
   // "80%", or "less than 1%" for a lock too small to round to anything ('' = nothing locked)
   const lockPct = c => (c.pct ? c.pct + '%' : c.any ? 'less than 1%' : '');
+  const lockUntil = c => (c.allForGood ? 'for good' : c.until === Infinity ? 'most of it for good' : 'most of it until ' + new Date(c.until).toLocaleDateString());
   // what a buyer is told before a swap that buys a launched token ('' = nothing to say). c = lockCoverage's answer.
   function lockWarning(sym, c, now = Date.now()) {
     if (!c || c.ownerOpened || (c.pct >= 50 && (c.until === Infinity || c.until - now >= 30 * 86400000))) return '';
     if (!c.any) return `None of the ${sym} pool's liquidity is locked: the people who added it can take it out at any time, and then ${sym} may be hard or impossible to sell.`;
-    const when = c.until === Infinity ? 'for good' : 'most of that until ' + new Date(c.until).toLocaleDateString();
+    const when = lockUntil(c);
     return c.pct >= 50 ? `The lock on the ${sym} pool ends soon: ${c.pct}% of its liquidity is locked, ${when}. After that it can be taken out, and ${sym} may be hard to sell.`
       : `Only ${lockPct(c)} of the ${sym} pool's liquidity is locked (${when}). The rest can be taken out at any time, and then ${sym} may be hard or impossible to sell.`.replace('Only less', 'Less');
   }
   // the lock records of one pair (either token order) out of a get_locks list
   const pairLocks = (locks, a, b) => (locks || []).filter(l => l && ((l.token_a === a && l.token_b === b) || (l.token_a === b && l.token_b === a)));
-  const api = { TEMPLATE, OWNER_VERIFIED, OWNER_OPENED, openedByOwner, SETTINGS, READ_ABI, codeHex, templateCode, verified, requiredLock, openFloor, lockText, checkToken, checkPair, readLaunchInfo, lockCoverage, lockPct, lockWarning, pairLocks };
+  const api = { TEMPLATE, OWNER_VERIFIED, OWNER_OPENED, openedByOwner, SETTINGS, READ_ABI, codeHex, templateCode, verified, requiredLock, openFloor, lockText, checkToken, checkPair, readLaunchInfo, lockCoverage, lockPct, lockUntil, lockWarning, pairLocks };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.AFPLaunch = api;
 })(typeof window !== 'undefined' ? window : globalThis);
