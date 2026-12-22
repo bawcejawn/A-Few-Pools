@@ -1,22 +1,14 @@
 // Process-level safety: one bot at a time, and a remote pause (signed by the owner, kept on the alerts worker).
 const fs = require('fs');
 const path = require('path');
+const { takeLock, alive } = require('./lock');
 
 // Single-instance lock: refuses to start if another bot process with a live PID holds the lock.
 function acquireLock(dir) {
   const file = path.join(dir, 'bot.lock');
-  try {
-    const old = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (old.pid && old.pid !== process.pid && alive(old.pid)) {
-      throw new Error(`Another bot is already running (PID ${old.pid}, started ${old.at}). Close it first, or delete ${file} if it is not running.`);
-    }
-  } catch (e) { if (/already running/.test(e.message)) throw e; }
-  fs.writeFileSync(file, JSON.stringify({ pid: process.pid, at: new Date().toISOString() }));
-  const release = () => { try { const cur = JSON.parse(fs.readFileSync(file, 'utf8')); if (cur.pid === process.pid) fs.unlinkSync(file); } catch (e) {} };
-  process.on('exit', release);
+  const release = takeLock(file);
   return { file, release };
 }
-function alive(pid) { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } }
 
 // Remote pause (AB-085, since 2026-12-12; it used to be a file on GitHub). The owner's decision lives on the afp-alerts
 // Cloudflare worker as { seq, paused, sig }: sig is an Ed25519 signature of "afp-pause:<seq>:<1|0>" made with pause.key
