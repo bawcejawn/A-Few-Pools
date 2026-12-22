@@ -1928,6 +1928,7 @@ class Bot {
         // the split sends extra transactions: stop when the mana kept back for VHP would be touched
         if (done.length + refused.length && this.vhpManaReserve(await this.wallet()) > 0n && this.manaHeld(await this.wallet(), 'Fee claims')) break;
         // each claim is its own transaction, blocks apart: the code is read again right before every one (AB-205)
+        if (this.pinCache) this.pinCache.clear();
         if (!(await pinned([p])).length) continue;
         try {
           const t = await this.sign([await this.chain.claimOp(op.contract, p.tokenA, p.tokenB, this.address)], BIG_TX_MANA);

@@ -136,7 +136,7 @@ test('AB-205: claiming pool by pool reads the code again before every claim: onc
   bot.claimHolding = async () => null;
   bot.sign = async ops => {
     if (ops.length > 1) throw new Error('batch refused');
-    st.sent.push(ops[0].claim); st.h++; st.code = { [POOL]: BAD }; // our pool contract is replaced right after the first claim
+    st.sent.push(ops[0].claim); st.code = { [POOL]: BAD }; // our pool contract is replaced right after the first claim (the bot saw no new block yet)
     return { id: '0x1' };
   };
   await bot.feeCheck(() => 100);
