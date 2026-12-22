@@ -62,7 +62,7 @@
       if (!box) { box = document.createElement('div'); box.className = 'rmVote'; li.appendChild(box); }
       const label = n => t.token ? amt(n, t.token.dec) + ' ' + t.token.sym : n.toString() + (n === 1n ? ' vote' : ' votes');
       const btn = (c, icon, n) => `<button type="button" data-c="${c}" aria-pressed="${m === c}" aria-label="${c === 1 ? 'Thumbs up' : 'Thumbs down'}: ${label(n)}${t.token ? ' (advisory)' : ''}${m === c ? ' (your vote, tap to take it back)' : ''}"${busy || (!t.open && m !== c) ? ' disabled' : ''}><span aria-hidden="true">${icon}</span>${t.token ? A().esc(label(n)) : n.toString()}</button>`;
-      box.innerHTML = btn(1, '👍', t.up) + btn(2, '👎', t.down) + (t.token ? '<small class="rmAdv">advisory</small> <small class="rmAdv">not recounted: coins count as they were at each vote</small>' : '');
+      box.innerHTML = btn(1, '👍', t.up) + btn(2, '👎', t.down) + (t.token ? '<small class="rmAdv">advisory</small> <small class="rmAdv">not recounted: coins count as they were when each vote was last counted</small>' : '');
     }
   }
 
