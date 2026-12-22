@@ -210,6 +210,7 @@ async function confirmOnSecondNode(chain, contract, id, lock, now) {
 // chain, so a failed wait or a reopened link never offers a second lock.
 const SENT_PREFIX = 'afp:cross-chain-swap:taker-sent:';
 const SENT_DAYS = 3;
+const forgetLockSent = (hashlock) => { try { localStorage.removeItem(`${SENT_PREFIX}${hashlock}`); } catch {} };
 function noteLockSent(hashlock, hash = '') {
   const sent = { at: Date.now(), hash: /^0x[0-9a-f]{64}$/i.test(hash) ? hash : '' };
   try { localStorage.setItem(`${SENT_PREFIX}${hashlock}`, JSON.stringify(sent)); } catch {}
@@ -406,7 +407,7 @@ async function lockOn(chain, contract, { sender, receiver, token, amount, hashlo
     const r = await sendKoinosAction({
       provider: kProvider(chain.rpc), nodeUrl: chain.rpc, signer: window.kondor.getSigner(sender), htlc: contract, action: 'lock',
       args: { sender, receiver, token, amount, hashlock, deadline }, chain, fees: koinosLockFees(chain), onStep: (x) => { if (x === 'wait') onLockSent(); onStep(x); },
-    });
+    }).catch((e) => { if (e?.unconfirmed) onLockSent(); throw e; }); // the node may have taken it before the answer got lost
     if (!r.lock) throw new Error('Locked, but the lock could not be read back yet. Reload in a minute.');
     return r.lock;
   }
@@ -617,11 +618,13 @@ $('make').addEventListener('click', async () => {
   }
   const { secret, hashlock, terms } = state.armed;
   disarm();
+  let at = 'sign'; // the last step reached: past 'wait' the coins ARE locked, whatever fails next
+  const show = stepper('make-status');
   try {
     state.backups.set(hashlock, { secret, offer: terms });
     saveNote(hashlock, { offer: terms });
     const deadline = makerDeadlineFrom(await nowOn(f.give));
-    const lock = await lockOn(f.give, f.giveContract, { sender: f.sender, receiver: f.takerReceive, token: f.giveToken, amount: f.giveAmount, hashlock, deadline }, stepper('make-status'));
+    const lock = await lockOn(f.give, f.giveContract, { sender: f.sender, receiver: f.takerReceive, token: f.giveToken, amount: f.giveAmount, hashlock, deadline }, (x) => { at = x; show(x); });
     const offer = checkOffer({ ...terms, makerLock: String(lock.id), makerDeadline: lock.deadline });
     saveNote(hashlock, { offer });
     // the lock number and deadline join the backup in memory, so a reply link can't point at another lock
@@ -635,7 +638,7 @@ $('make').addEventListener('click', async () => {
     await openSwap(link).catch(() => {});
     say('make-status', `Done: your coins are locked (lock ${lock.id}). Send the offer link below to the other person.`, 'ok');
   } catch (e) {
-    say('make-status', f.give.kind === 'koinos' ? describeError(e, 'sign') : walletError(e), 'bad');
+    say('make-status', f.give.kind === 'koinos' ? describeError(e, at) : walletError(e), 'bad');
   } finally {
     setBusy(false);
   }
@@ -879,7 +882,8 @@ function actionButton(label, what, run, secondary = false) {
     const key = JSON.stringify([what, $('link').value, state.kWallet, state.evm]);
     if (state.armed?.what !== what || state.armed.key !== key) {
       state.armed = { what, key };
-      say('action-status', `Press "${label}" again to open your wallet.`);
+      const hurry = what === 'claim-want' && state.swap && secretMayBePublic(state.swap) ? ' Do it right away: your secret may be public.' : '';
+      say('action-status', `Press "${label}" again to open your wallet.${hurry}`);
       return;
     }
     disarm();
@@ -927,7 +931,14 @@ function runAction(id) {
       if (pay.length) throw new Error(`${pay.join(' ')} Don't lock this swap now. Nothing was sent.`);
       const deadline = takerDeadline(fresh.deadline, await nowOn(s.want));
       const sender = walletOn(s.want);
-      const lock = await lockOn(s.want, offer.want.contract, { sender, receiver: offer.makerReceive, token: offer.want.token, amount: BigInt(offer.want.amount), hashlock: offer.hashlock, deadline }, step, (hash) => noteLockSent(offer.hashlock, hash));
+      let lock;
+      try {
+        lock = await lockOn(s.want, offer.want.contract, { sender, receiver: offer.makerReceive, token: offer.want.token, amount: BigInt(offer.want.amount), hashlock: offer.hashlock, deadline }, step, (hash) => noteLockSent(offer.hashlock, hash));
+      } catch (e) {
+        // refused by its block: no lock was made, so the note must not keep the taker from trying again
+        if (e?.revertedInBlock) forgetLockSent(offer.hashlock);
+        throw e;
+      }
       const reply = linkFor(offer, lock.id);
       $('link').value = reply;
       share('Send this reply link back to the maker. Then come back here: once the maker claims, press Claim.', reply);
@@ -935,29 +946,41 @@ function runAction(id) {
       return `Done: your coins are locked (lock ${lock.id}). Send the reply link below to the maker.`;
     },
     'claim-want': async () => {
-      riskAccepted();
-      // the maker trusts the backup's terms: the lock must pay what the backup asks, with time to spare
-      const fresh = await readLock(s.want, offer.want.contract, s.takerLock.id);
-      const q = withFeeChecks(planActions({ ...s, takerLock: fresh, wantNow: await nowOn(s.want), takerProblems: [] }), { ...s, takerLock: fresh });
-      if (!q.actions.some((a) => a.id === 'claim-want')) throw new Error(`${q.warnings.join(' ')} Nothing was sent.`);
-      // Once the claim has left the wallet, the secret may be public even if the claim fails: a retry is then
-      // allowed until the deadline. Marked only from the 'send' / 'wait' step on (a "no" in the wallet is no claim).
-      const retry = secretMayBePublic(s);
       // EVM wallets sign and send in one call: once the wallet was asked, only a clear "no" means nothing was sent.
       let sent = false;
       let asked = false;
-      const mark = () => { sent = true; state.claimsSent.add(offer.hashlock); s.claimTried = true; $('claim-sent').checked = true; };
+      const before = secretMayBePublic(s); // an earlier claim was sent, or the maker's own lock was already claimed
+      let lock = s.takerLock;
+      const mark = () => { sent = true; state.claimsSent.add(offer.hashlock); s.claimTried = true; $('claim-sent').checked = true; }; // claimTried: the very next press is a retry
       const marking = (x) => { if (x === 'send' || x === 'wait') mark(); if (x === 'sign' && s.want.kind === 'evm') asked = true; step(x); };
+      const paid = (waiting) => (waiting
+        ? 'Claimed: the swap counts, and the taker can now claim theirs. But the token refused to pay you right now (frozen or paused): press "Retry" later.'
+        : `Done: you got the coins at ${offer.makerReceive}. The taker can now claim theirs.`);
       try {
+        riskAccepted();
+        // the maker trusts the backup's terms: the lock must pay what the backup asks, with time to spare
+        const fresh = await readLock(s.want, offer.want.contract, s.takerLock.id);
+        lock = fresh;
+        // an earlier claim whose result could not be read went through after all
+        if (fresh.state === 2) return paid(fresh.payout === 2);
+        const q = withFeeChecks(planActions({ ...s, takerLock: fresh, wantNow: await nowOn(s.want), takerProblems: [] }), { ...s, takerLock: fresh });
+        if (!q.actions.some((a) => a.id === 'claim-want')) throw new Error(`${q.warnings.join(' ')} Nothing was sent.`.trim());
+        // Once the claim has left the wallet, the secret may be public even if the claim fails: a retry is then
+        // allowed until the deadline. Marked only from the 'send' / 'wait' step on (a "no" in the wallet is no claim).
+        const retry = secretMayBePublic(s);
         const r = await claim(s.want, offer.want.contract, s.takerLock.id, s.secret, retry, marking, backupOffer(offer));
-        return r.payout === 'waiting'
-          ? 'Claimed: the swap counts, and the taker can now claim theirs. But the token refused to pay you right now (frozen or paused): press "Retry" later.'
-          : `Done: you got the coins at ${offer.makerReceive}. The taker can now claim theirs.`;
+        return paid(r.payout === 'waiting');
       } catch (e) {
         if (!sent && asked && !/You said no in your wallet/.test(walletError(e)) && !/Nothing was sent/.test(String(e?.message))) mark();
-        if (!sent) throw e;
-        throw new Error(`${walletError(e)} Your claim was sent, so your secret may be public now: press Claim again `
-          + `right away while the taker's lock is still open (${timeLeft(fresh.deadline - await nowOn(s.want))} left).`);
+        if (!sent && !before) throw e;
+        // The secret may be public, from this press or an earlier one. This warning must show whatever failed, also when
+        // the node is down. "No longer open" is said only when the chain itself says so: this device's clock may be wrong,
+        // and a node that lags can answer "no such lock" (state 0).
+        const now = await nowOn(s.want).catch(() => null);
+        const why = `${walletError(e)} ${sent ? 'Your claim was sent' : s.claimTried ? 'You sent a claim for this swap before' : 'Your own lock was already claimed'}, so your secret may be public now`;
+        const { deadline } = lock.state === 0 ? s.takerLock : lock;
+        if (lock.state > 1 || (now !== null && now >= deadline)) throw new Error(`${why}, but the taker's lock is no longer open to claim. Open the link again to see where both locks stand.`);
+        throw new Error(`${why}: press Claim again right away while the taker's lock is still open${now === null ? '' : ` (${timeLeft(deadline - now)} left)`}.`);
       }
     },
     'claim-give': async () => {
