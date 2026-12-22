@@ -71,6 +71,9 @@ const deployJs = (...args) => deployJsWith(KEYFILE, ...args);
     [tok(A, owner).functions.approve, { owner: owner.address, spender: contract, value: (1n * E8).toString() }],
     [P(OLD_ABI, owner).functions.add_liquidity, { from: owner.address, token_a: D.koin, token_b: A, amount_a: (300n * E8).toString(), amount_b: (1n * E8).toString(), min_shares: '1' }],
   ]);
+  // fee settings made under v4, as on mainnet (the bot collects): they must keep working after the upgrade (AB-211)
+  const feeWallet = Signer.fromSeed('runbook fee wallet').address;
+  await send(owner, [[P(OLD_ABI, owner).functions.set_fee_settings, { fee_to: feeWallet, collector: trader.address }]]);
   const poolBefore = (await P(OLD_ABI, owner).functions.get_pool({ token_a: A, token_b: B })).result;
   const sharesOf0 = BigInt((await P(OLD_ABI, owner).functions.get_shares({ token_a: A, token_b: B, account: owner.address })).result?.value || 0);
   const isNew = async () => { try { return Number((await P(NEW_ABI, owner).functions.get_version()).result?.value || 0) >= 5; } catch (e) { return false; } };
@@ -161,12 +164,30 @@ const deployJs = (...args) => deployJsWith(KEYFILE, ...args);
   r = await deployJs('status', contract, D.rpc);
   check('status after the upgrade: not paused, delay OFF, no announcement open', r.code === 0 && /Paused: no/.test(r.out) && /upgrade delay[^:\n]*: OFF/.test(r.out) && /Upgrade announcement: none open/.test(r.out) , r.out.slice(0, 900));
   check('AB-145: status after the upgrade reads back every v5 switch: no guardian, no Share lock, limits off, no paused token', /Guardian \(pause only\): none/.test(r.out) && /Share lock contract: none/.test(r.out) && /Safety limits: off/.test(r.out) && /Paused tokens: none/.test(r.out), r.out.slice(0, 1200));
+  check('AB-212: status after the upgrade shows nothing waiting, and the fee settings v4 had', /Pending owner: none/.test(r.out) && /Waiting fee settings: none/.test(r.out) && /Waiting Share lock: none/.test(r.out) && r.out.includes(`Fee settings: fee wallet ${feeWallet}, collector ${trader.address}`), r.out.slice(0, 1200));
   check('status shows the pool fees and a checked exact-output quote', /fee 1\.00%  owner cut 10% of the fee/.test(r.out) && /exact-output quote: .*\(checked/.test(r.out) && !/send Claude/.test(r.out), r.out.slice(-900));
+  // the collector named under v4 still claims on v5, and the fees still go only to the fee wallet
+  await send(owner, [[tok(A, owner).functions.approve, { owner: owner.address, spender: contract, value: E8.toString() }], [P(NEW_ABI, owner).functions.swap, { from: owner.address, token_in: A, token_out: B, amount_in: E8.toString(), min_out: '1' }]]);
+  const feeBal = async who => BigInt((await tok(A, trader).functions.balance_of({ owner: who })).result?.value || 0), t0 = await feeBal(trader.address);
+  await send(trader, [[P(NEW_ABI, trader).functions.claim_owner_fees, { token_a: A, token_b: B, to: trader.address }]]);
+  check('the collector set under v4 claims on v5, paid to the fee wallet, never to itself', (await feeBal(feeWallet)) > 0n && (await feeBal(trader.address)) === t0);
+  // a new fee wallet waits: the old settings stay in use, status names what waits, and naming the old ones drops it
+  await send(owner, [[P(NEW_ABI, owner).functions.set_fee_settings, { fee_to: trader.address, collector: trader.address }]]);
+  let early = false; try { await send(owner, [[P(NEW_ABI, owner).functions.accept_fee_settings, {}]]); early = true; } catch (e) {}
+  r = await deployJs('status', contract, D.rpc);
+  check('a new fee wallet waits 24 hours; status shows it next to the one in use', !early && r.out.includes(`Waiting fee settings: fee wallet ${trader.address}`) && r.out.includes(`Fee settings: fee wallet ${feeWallet}`) && /send Claude/.test(r.out), r.out.slice(0, 1200));
+  await send(owner, [[P(NEW_ABI, owner).functions.set_fee_settings, { fee_to: feeWallet, collector: trader.address }]]);
+  r = await deployJs('status', contract, D.rpc);
+  check('naming the settings in use drops the waiting ones', /Waiting fee settings: none/.test(r.out) && r.out.includes(`Fee settings: fee wallet ${feeWallet}`), r.out.slice(0, 1200));
+  // off is instant: the collector that could claim a moment ago is refused, with fees waiting
+  await send(owner, [[P(NEW_ABI, owner).functions.set_fee_settings, {}], [tok(A, owner).functions.approve, { owner: owner.address, spender: contract, value: E8.toString() }], [P(NEW_ABI, owner).functions.swap, { from: owner.address, token_in: A, token_out: B, amount_in: E8.toString(), min_out: '1' }]]);
+  const f0 = await feeBal(feeWallet); let after = false; try { await send(trader, [[P(NEW_ABI, trader).functions.claim_owner_fees, { token_a: A, token_b: B, to: trader.address }]]); after = true; } catch (e) {}
+  check('switching the fee settings off stops the old collector at once', !after && (await feeBal(feeWallet)) === f0);
   // owner panel: Announce upgrade (delay off: the 24-hour window opens at once)
   // AB-123: v5 announcements name the code to upload (here the same build again: deploy.js reupload)
   await send(owner, [[P(NEW_ABI, owner).functions.announce_upgrade, { code_sha256: require('crypto').createHash('sha256').update(fs.readFileSync(path.join(POOL_DIR, 'build', 'release', 'pool.wasm'))).digest('base64url'), authorizes_call_contract: true, authorizes_transaction_application: true, authorizes_upload_contract: true }]]);
   r = await deployJs('status', contract, D.rpc);
-  check('status shows the open announcement and says to cancel it', r.code === 0 && /Upgrade announcement: OPEN since/.test(r.out) && /Cancel upgrade/.test(r.out), r.out.slice(0, 600));
+  check('status shows the open announcement and says to cancel it', r.code === 0 && /Upgrade announcement: OPEN since/.test(r.out) && /Cancel upgrade/.test(r.out) && /Announced code: [0-9a-f]{64} +MATCHES BUILD/.test(r.out), r.out.slice(0, 600));
   const reFile = path.join(tmp, 'reupload-tx.json');
   r = await deployJs('reupload', contract, D.rpc, '--yes');
   check('reupload inside the window prepares the file', r.code === 0 && /Prepared \(NOT sent\)/.test(r.out) && fs.existsSync(reFile), r.out.slice(-300));
