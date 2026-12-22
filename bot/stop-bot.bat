@@ -1,4 +1,5 @@
 @echo off
+setlocal & set "NoDefaultCurrentDirectoryInExePath=1"
 rem Emergency stop: the bot finishes its current check and stops trading until resume-bot.bat is run.
 cd /d "%~dp0"
 echo stopped %date% %time% > STOP
