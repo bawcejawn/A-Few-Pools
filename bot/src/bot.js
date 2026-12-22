@@ -1344,6 +1344,13 @@ class Bot {
     };
     const trialUsed = new Set(best.trialToks || []);
     carry(best);
+    // 2026-12-22: with the second transaction on (chainOn), the extras go in their own transaction, which the node
+    // test-runs on the pools of its last block, WITHOUT the best loop's transaction still waiting for its block. An
+    // extra through a pool the best loop moves would be priced on pools the node doesn't see yet and refused (Carl's
+    // first log: 5 extras refused, "KOINDX: INSUFFICIENT_OUTPUT_AMOUNT"). So none of the best loop's pools go in it;
+    // the next round prices those loops on the pools as the best loop left them.
+    const chained = this.chainOn(c);
+    const bestPools = new Set(best.hops.map(h => h.pool));
     const shared = c.batchSharedPools !== false;
     const out = [];
     for (const p of [...pays].sort((x, y) => (y.value > x.value ? 1 : y.value < x.value ? -1 : 0))) {
@@ -1356,6 +1363,7 @@ class Bot {
       if (gone.has(p.l.start)) continue;
       // the whole transaction must stay small enough for a block (compute), whatever the mana
       if (Number.isFinite(maxHops) && maxHops > 0 && hopsUsed + p.hops.length > maxHops) continue;
+      if (chained && p.hops.some(h => bestPools.has(h.pool))) continue;
       let it = p;
       if (p.hops.some(h => used.has(h.pool))) {
         // no exact reserves for a shared pool (or no exact loop to carry them): it can't be priced again, so it waits.
@@ -1592,19 +1600,32 @@ class Bot {
         if (group.length > 1) {
           // groups never switch off for good (Carl 2026-12-08: the bot must keep going unattended, no restart): one
           // loop per block always runs, and groups are tried again after a pause that doubles with each refusal in
-          // a row (30 min, 1 h, 2 h ... at most loops.batchMaxPauseHours, 24 by default); one group that goes
-          // through starts the count again
+          // a row (loops.groupPauseMin, else loops.failCooldownMin, 30 by default; then twice that, 4x ... at most
+          // loops.batchMaxPauseHours, 24 by default); one group that goes through starts the count again.
+          // (2026-12-22: loops.groupPauseMin; a refused second transaction waits 1 min when it is not set. A refusal
+          // costs no mana, while every minute without groups made each loop wait ~10 s for the one before it.)
           this.batchRefusals = (this.batchRefusals || 0) + 1;
           // odd settings (0, negative, not a number) fall back to the defaults, so a pause always happens
           const pos = (v, d) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : d);
           const capMin = pos(c.batchMaxPauseHours, 24) * 60;
-          const pauseMin = Math.min(capMin, pos(mins, 30) * 2 ** Math.min(this.batchRefusals - 1, 20));
+          const pauseMin = Math.min(capMin, pos(c.groupPauseMin, ch ? 1 : pos(mins, 30)) * 2 ** Math.min(this.batchRefusals - 1, 20));
           this.batchOffUntil = Date.now() + pauseMin * 60e3;
-          const pauseTxt = pauseMin >= 60 ? `${+(pauseMin / 60).toFixed(1)} h` : `${pauseMin} min`;
+          const pauseTxt = pauseMin >= 60 ? `${+(pauseMin / 60).toFixed(1)} h` : `${+pauseMin.toFixed(2)} min`;
+          this.record({ kind: 'loop-batch-refused', n: group.length, error: msg.slice(0, 300), round, second: !!ch });
+          if (ch) {
+            // the extras of two transactions: the best loop went in its own transaction already
+            this.log(`LOOP second transaction (${group.length} extra loops) refused (${msg.slice(0, 200)}); the best loop went alone in its own transaction; groups again in ${pauseTxt}`);
+            return 'stop';
+          }
           this.log(`LOOP group of ${group.length} refused (${msg.slice(0, 200)}); sending the best loop alone now, one loop per transaction for ${pauseTxt}, then groups are tried again by themselves`);
-          this.record({ kind: 'loop-batch-refused', n: group.length, error: msg.slice(0, 300), round });
-          if (ch) return 'stop'; // the extras of two transactions: the best loop went in its own transaction already
           return this.loopTrade({ best: { ...best, extra: [] }, known, c }, round);
+        }
+        // the second transaction with one extra loop in it: refused on the pools before the best loop's trade, not
+        // shown to be broken, so nothing is parked; the next round prices it again
+        if (ch && ch.after) {
+          this.log(`LOOP second transaction (1 extra loop) refused (${msg.slice(0, 200)}); the best loop went alone in its own transaction; the extra is priced again next round`);
+          this.record({ kind: 'loop-batch-refused', n: 1, error: msg.slice(0, 300), round, second: true });
+          return 'stop';
         }
         // the chain refused it (nothing was sent, no mana used): park this loop and try the next one
         const { l, hops, pathIds, info } = group[0];
