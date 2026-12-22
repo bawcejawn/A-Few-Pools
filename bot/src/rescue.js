@@ -230,6 +230,15 @@ function parseArgs(args) {
   return { to, extra };
 }
 
+// AB-094: the person types both ends of the address (rescue and withdraw). The last 6 characters alone can be copied by
+// a look-alike address (address poisoning: a stranger sends dust from one, and it is copied from the history by
+// mistake); matching both ends is far out of reach. ask(question) -> the typed line.
+async function confirmEnds(dest, ask) {
+  const first = String(await ask('Look at the address IN YOUR WALLET (not the one above) and type its FIRST 6 characters: ')).trim();
+  const last = String(await ask('Now type its LAST 6 characters: ')).trim();
+  return dest.length > 12 && first === dest.slice(0, 6) && last === dest.slice(-6);
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const { to, extra } = parseArgs(args);
@@ -245,9 +254,9 @@ async function main() {
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
     const ask = q => new Promise(r => rl.question(q, r));
     console.log('\nCheck the address above letter by letter against your NEW wallet (a wallet with a NEW seed phrase).');
-    const a = (await ask(`Type the LAST 6 characters of the new address to confirm: `)).trim();
+    const ok = await confirmEnds(dest, ask);
     rl.close();
-    return a === dest.slice(-6);
+    return ok;
   };
   try {
     await runRescue({ chain: makeChain(cfg.rpc), signer, to, tokens: rescueTokens(dataDir, extra), confirm, dry: args.includes('--dry'), dataDir, accept: (cfg.loops && cfg.loops.codePins) || {},
@@ -256,4 +265,4 @@ async function main() {
 }
 
 if (require.main === module) main();
-module.exports = { START_TOKENS, manaFor, HEADROOM, planRescue, runRescue, rescueTokens, checkDestination, checkNotContract, RLE, parseArgs, KNOWN, RC_KOIN, MARGIN, POOL_CONTRACT, KOIN_USD_POOL };
+module.exports = { confirmEnds, START_TOKENS, manaFor, HEADROOM, planRescue, runRescue, rescueTokens, checkDestination, checkNotContract, RLE, parseArgs, KNOWN, RC_KOIN, MARGIN, POOL_CONTRACT, KOIN_USD_POOL };
