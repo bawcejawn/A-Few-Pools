@@ -195,8 +195,9 @@
     <li><strong>Lister:</strong> open "My board", open their offer, press <strong>Lock my side</strong>, send the reply on the board.</li>
     <li>Both: open the reply or offer again and press <strong>Claim</strong>. If the other person stops, wait for your deadline and press <strong>Refund</strong>.</li>
   </ol>
-  <p >Fees: A Few Pools takes <strong>0.15%</strong> of the KOIN side of a swap that goes through (at most
-    $15), paid by whoever receives the KOIN, inside their claim transaction (nothing if the swap is refunded). Listing an offer
+  <p >Fees: A Few Pools takes <strong>0.15%</strong> of each side of a swap that goes through, out of what the
+    receiver gets (nothing if the swap is refunded): <strong>at most 1,000 KOIN</strong> on the KOIN side (about $15 when KOIN is at $0.015), and at most $15 on
+    USDC or ETH on the other chain. Other coins there (BNB, POL, AVAX, any other token) pay no A Few Pools fee. Listing an offer
     on the board costs <strong>at least 1 vUSDT</strong> (pay more to show higher), not returned. Board messages are free. <strong>Everyone pays their own network
     fees (Mana and gas)</strong>: A Few Pools never covers them. Test networks: no fees.</p>
   <p >This page never asks for a private key or seed phrase. Everything is signed in your own wallets: Kondor
@@ -227,9 +228,9 @@
       is 48 hours; the taker's is at most 24 hours (at least 8) and always at least 12 hours earlier, so the taker has time to claim
       after the secret is public. The maker claims only with 3 hours or more left. On Ethereum-style chains, a claim whose payment a
       token refuses (a frozen USDC address) still counts, and the payment waits for <strong>Retry</strong>. Koinos mainnet swaps use KOIN only.</p>
-    <p>The A Few Pools fee is one extra KOIN transfer in the Koinos claim transaction, from the receiver to the A Few Pools fee wallet,
-      so on A Few Pools only the receiver claims a Koinos lock. On the other chain, the A Few Pools swap contract (afp-htlc-fee/2)
-      pays its fee (0.15%, at most $15, set in the lock and shown before you lock or claim) to the A Few Pools fee wallet on that
+    <p>On Koinos, the A Few Pools swap lock (afp-htlc/1) keeps its fee itself when the KOIN is claimed: 0.15%, at most 1,000 KOIN. That
+      limit is an amount of KOIN fixed in the contract for good, so what it is worth in dollars moves with the KOIN price. On the other chain, the A Few Pools swap contract (afp-htlc-fee/3)
+      pays its fee (0.15% of USDC or ETH, at most $15, nothing on other coins; set in the lock and shown before you lock or claim) to the A Few Pools fee wallet on that
       chain inside the claim, out of what the receiver gets; a refund returns everything. Each chain's fee wallet is shown in the
       offer review. The offer board is a separate A Few Pools contract on Koinos: listings
       cost at least 1 vUSDT (a higher fee shows higher); messages (the offer and reply links) are free. Every link is checked on both chains before anything is locked.</p>
@@ -241,10 +242,10 @@
 <script src="vendor/koilib-10.0.0.min.js"></script>
 <script src="vendor/kondor-js-1.3.0.min.js"></script>
 <script src="js/terms-gate.js?v=202612191939"></script>
-<script src="js/pools-config.js?v=202612161541"></script>
+<script src="js/pools-config.js?v=202612212354"></script>
 <script src="js/koinprice.js?v=202612051546"></script>
 <script src="js/offersabi.js?v=202612090101"></script>
 <script type="module" src="kt/copy.js?v=202612060700"></script>
-<script type="module" src="js/xchain-page.js?v=202612200030"></script>
+<script type="module" src="js/xchain-page.js?v=202612220005"></script>
 </body>
 </html>
