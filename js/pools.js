@@ -1898,6 +1898,32 @@
       else if (CFG.baskets && c.contract_id === CFG.baskets && Number(c.entry_point) === epOf(window.BASKETS_ABI, 'request_sponsor')) await upgradeCheck('baskets');
     }
   }
+  // AB-116: KOIN Vault sends when the person approves it there, up to 10 minutes after this page's last look at the code.
+  // So while an announced upload window is open, or opens in that time, nothing is handed over that calls the contract.
+  // Leaving (withdraw, claim, unlock) and stopping an upgrade (cancel, pause) are let through here on purpose: nobody may
+  // be locked in for a whole window, though such a request could then reach the new code. The code pin still runs after this.
+  // Known limit: a contract without an upgrade delay (pool v4 and v5 until the owner switches it on, Baskets v2, the old
+  // Votes) can be announced and uploaded while a request waits, and no check on this page can see that coming.
+  const KV_WAIT_MS = 15 * 60e3;
+  async function vaultWindowCheck(ops) {
+    const free = [[CONTRACT, window.POOL_ABI, ['remove_liquidity', 'exit_liquidity', 'claim_balance', 'cancel_upgrade', 'set_paused', 'set_token_paused']],
+      [CFG.baskets, window.BASKETS_ABI, ['withdraw_sponsor', 'cancel_upgrade']], [CFG.votes, window.VOTES_ABI, ['cancel_upgrade']], [CFG.shareLock, window.SHARELOCK_ABI, ['unlock']]];
+    const isFree = c => free.some(([id, abi, names]) => id && c.contract_id === id && names.some(m => epOf(abi, m) === Number(c.entry_point)));
+    const known = { [CONTRACT]: ['pool', window.POOL_ABI], [CFG.baskets]: ['Baskets', window.BASKETS_ABI], [CFG.votes]: ['Roadmap votes', window.VOTES_ABI] };
+    for (const id of window.AFPCodePin.called(ops.filter(o => !(o && o.call_contract && isFree(o.call_contract))))) {
+      if (!known[id]) continue; // the Share lock's code can never change (the pool it calls is in the list too)
+      const [name, abi] = known[id];
+      // every node by itself, each judged by its own clock: one that hides the window is contradicted by the others
+      const seen = await window.AFPCodePin.everyNode(provider, async p => {
+        const now = Number(((await p.getHeadInfo()) || {}).head_block_time);
+        if (!(now > 0)) throw new Error('no head block time');
+        return { now, u: (await new Contract({ id, abi, provider: p }).functions.get_upgrade()).result || {} };
+      });
+      if (!seen.length) throw new Error(`Could not check the ${name} contract for an announced upgrade. Nothing was sent. Try again in a minute.`);
+      const open = seen.find(({ now, u }) => { const at = Number(u.announced_at || 0); return at > 0 && !u.cancelled && now + KV_WAIT_MS >= Number(u.allowed_from || at) && now <= Number(u.allowed_until || 0); });
+      if (open) throw new Error(`New code may be uploaded to the ${name} contract until ${upgWhen(open.u.allowed_until)}, and KOIN Vault could send this after that happens. Nothing was sent. Use another wallet, or wait until the upgrade is done.${id === CONTRACT ? ' You can still withdraw liquidity as both tokens.' : ''}`);
+    }
+  }
   async function send(ops, label, opts = {}) {
     if (W.busy) throw new Error('Another transaction is still in progress.');
     await upgradeCheckOps(ops); // AB-099: read the chain again right before signing (the review screen may have sat open)
@@ -1910,7 +1936,8 @@
       if (!window.AFPCodePin) throw new Error('The code check did not load. Refresh the page. Nothing was sent.');
       const pin = () => window.AFPCodePin.check(provider, ops);
       if (viaKV(W.address)) {
-        await pin(); // KOIN Vault signs and sends in one step, so the last check is just before handing it over (known gap: its approval can take minutes)
+        await vaultWindowCheck(ops); // its approval can take minutes: no upload window may be open or about to open
+        await pin(); // KOIN Vault signs and sends in one step, so the last check is just before handing it over
         id = await kvSend(ops, label); // KOIN Vault checks mana and builds, signs and submits the transaction itself
       } else {
         const rc = Number(await provider.getAccountRc(W.address)); rcNow = rc / 1e8;
