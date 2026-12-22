@@ -381,6 +381,8 @@ input[type=range]{width:100%;accent-color:var(--up)}
             <h3 class="sub">Share lock</h3>
             <p class="status" style="margin:0 0 6px">The one contract that may lock liquidity providers' shares when they sign for it. Setting it to none is instant.</p>
             <p class="status" id="slkNow" style="margin:0 0 6px;overflow-wrap:anywhere"></p>
+            <button class="btn wide" id="slkName" type="button">Name the Share lock</button>
+            <button class="btn wide" id="slkAccept" type="button">Switch the waiting Share lock on</button>
             <button class="btn wide" id="slkOff" type="button">Set the Share lock to none</button>
           </div>
           <div class="ownCard" id="ownLimits" data-v5 data-danger hidden>
@@ -450,7 +452,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
             <input type="file" id="vtFile" accept=".json,application/json" hidden>
           </div>
           <div id="slSetup" class="ownCard">
-            <h3 class="sub">Liquidity lock contract (one time, after the pool v4 upgrade)</h3>
+            <h3 class="sub">Liquidity lock contract (one time, before the pool v5 upload)</h3>
             <p class="status" style="margin:0 0 6px">Claude gives you a file made by contracts/sharelock/deploy.js (sharelock-deploy-tx.json). This button checks it, your owner wallet signs it in Kondor and pays its mana, and the page sends it. The lock contract has no owner and can never be changed.</p>
             <button class="btn wide" id="slSend" type="button">Send prepared liquidity lock setup</button>
             <input type="file" id="slFile" accept=".json,application/json" hidden>
@@ -788,7 +790,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/signed-check.js?v=202612212348"></script>
 <script src="js/code-pin.js?v=202612221319"></script>
 <script type="module" src="js/pocket.js?v=202612191939"></script>
-<script src="js/pools.js?v=202612222002"></script>
+<script src="js/pools.js?v=202612222055"></script>
 <script src="js/token-safety.js?v=202612222002"></script>
 <script src="js/swap.js?v=202612222002"></script>
 <script src="js/basket-perf.js?v=202612151518"></script>
