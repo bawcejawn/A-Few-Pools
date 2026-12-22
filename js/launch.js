@@ -80,7 +80,7 @@
     return { step: state === 'empty' ? 'deposit' : state === 'dust' ? 'dust' : 'live', create: false, form: false };
   }
   // official tokens without a tax note: only these may be the base of a new pair
-  const untaxed = list => (list || []).filter(t => t && !Number(t.taxBps || 0));
+  const untaxed = list => (list || []).filter(t => t && Number(t.taxBps || 0) === 0);
   const lockFromParam = v => (v === 'life' ? Infinity : v === '' || v == null ? null : Number(v));
   const lockParam = d => (d === Infinity ? 'life' : String(d));
   const requestLink = (token, base) => `https://afewpools.com/launch.html?token=${encodeURIComponent(token)}&base=${encodeURIComponent(base)}`;
@@ -378,6 +378,9 @@
     const fee = L().SETTINGS.launchFeeBps;
     const base = S.base, token = S.token, tok = S.tok, kind = S.check.kind, b = baseTok();
     if (!(await A().review({ title: `Create an empty ${b ? b.sym : ''}/${tok.sym} pool at ${fee / 100}%`, intro: 'Only the pool is created: no tokens leave your wallet. The launcher then adds the first liquidity (and the lock) on this page. Tell them to do it right away: until then anyone could make a tiny first deposit at a wrong price.', rows: [['Token', `${tok.sym} · ${token}`], ['Token check', kind], ['Base', `${b ? b.sym : ''} · ${base}`], ['Trading fee', fee / 100 + '%']] }))) return;
+    // read again right before sending: the first check may be minutes old
+    const now = await readAll(base, token);
+    if (!now.res.ok || now.blocked || now.state !== 'none') throw new Error('The token no longer passes the check, or the pool exists already. Nothing was sent.');
     if (A().wallet !== CFG.owner) throw new Error('You switched wallets while the review box was open. Nothing was sent.');
     await A().send([await A().op(A().pool, 'create_pool', { token_a: base, token_b: token, fee_bps: fee })], `Create launch pool ${b ? b.sym : ''}/${tok.sym}`);
     await check();

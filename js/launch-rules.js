@@ -10,7 +10,7 @@
   // actions pass for app contracts the owner signed for, so it is left out on purpose.
   const TEMPLATE = Object.freeze({ name: 'koinos-tools-launch-token/1', code: Object.freeze(['f1e6c0ef417fec6c44ff50baf82dc7e466b1d73f4bf4760cb63570302bd33fc4']) });
   // Tokens Carl checked himself (Carl, 2026-12-06: "I can verify some tokens myself"). Each entry:
-  // { sym, id, dec, code: '<64 hex: the code fingerprint Carl checked>', checked: 'YYYY-MM-DD', note }. They pass the
+  // { sym, id, dec, taxBps (0: a token with a sell tax is refused), code: '<64 hex: the code fingerprint Carl checked>', checked: 'YYYY-MM-DD', note }. They pass the
   // launch check, show "Verified by A Few Pools" and may be used in bot loops, but only while the token still runs
   // exactly that code (a token whose code changes after Carl checked it loses the label and leaves the loops). Add one in a pull request Carl merges. The owner can create any pair from the Owner page
   // anyway; this list is only about what the public pages and the bot trust.
@@ -29,7 +29,7 @@
       Object.freeze({ from: 1000, days: Infinity }), // lifetime: the shares never unlock
     ]),
     maxTaxBps: 500,        // highest buy or sell tax accepted (the template allows up to 1000); proposed, Carl to confirm
-    maxSellTaxBps: 0,      // the sell tax must be 0: a launched pool only takes tokens that move exactly the amount sent
+    maxSellTaxBps: 0,      // the sell tax must be 0 (launch rule); maxTaxBps is for the buy tax
     launchFeeBps: 100,     // trading fee of a launched pool (1%)
     listingFeeKoin: 0,     // none by default (Carl); the platform earns its share of the trading fee
     topPools: 10,          // how many launched pools the pools list shows before "Show all"
@@ -62,7 +62,9 @@
     const i = info || {};
     if (!isAddr(i.id)) return { ok: false, kind: null, problems: ['That is not a Koinos token address.'], notes, botOk: false };
     if (i.blocked) return { ok: false, kind: null, problems: [String(i.blocked)], notes, botOk: false };
-    if (i.official && Number(i.taxBps || 0) !== 0) return { ok: false, kind: null, problems: ['It takes a tax on trades. A new pair needs a token without a sell tax.'], notes, botOk: false, sellTax: true };
+    // the sell tax rule holds for every kind of token: the list's own tax note, and what the token itself reports
+    const taxed = [i.taxBps, (i.settings || {}).sell_tax_bps, (verified(i.id, list) || {}).taxBps].some(x => !(Number(x || 0) <= s.maxSellTaxBps));
+    if (taxed && (i.official || verified(i.id, list))) return { ok: false, kind: null, problems: ['It takes a tax on trades. A new pair needs a token without a sell tax.'], notes, botOk: false, sellTax: true };
     if (i.official) return { ok: true, kind: 'official', problems, notes: ['On the official A Few Pools token list.'], botOk: true };
     const v = verified(i.id, list);
     if (v) {

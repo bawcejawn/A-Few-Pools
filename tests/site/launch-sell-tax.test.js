@@ -38,6 +38,26 @@ test('a token of the official list with a known tax is refused as the new token'
   assert.strictEqual(L.checkToken({ id: KOIN, official: true, taxBps: undefined }).ok, true);
 });
 
+test('official and verified tokens are held to the same rule by what they report themselves', () => {
+  const code = L.TEMPLATE.code[0], list = [{ id: ID, sym: 'X', code }], taxedList = [{ id: ID, sym: 'X', code, taxBps: 100 }];
+  const st = { settings: { sell_tax_bps: 1 } };
+  assert.strictEqual(L.checkToken({ id: ID, official: true, ...st }).ok, false);
+  assert.strictEqual(L.checkToken({ id: ID, hash: code, ...st }, L.SETTINGS, list).ok, false);
+  assert.strictEqual(L.checkToken({ id: ID, hash: code }, L.SETTINGS, taxedList).ok, false);
+  assert.strictEqual(L.checkToken({ id: ID, hash: code }, L.SETTINGS, list).ok, true);
+});
+
+test('an odd tax note never counts as no tax', () => {
+  assert.deepStrictEqual(P.untaxed([{ taxBps: '2%' }, { taxBps: {} }, { taxBps: 5 }, { id: 'ok' }, { id: 'zero', taxBps: 0 }]).map(t => t.id), ['ok', 'zero']);
+});
+
+test('the owner\'s Create button reads the token again between the review box and the send', () => {
+  const c = js.slice(js.indexOf('async function create()'), js.indexOf("document.addEventListener('DOMContentLoaded'"));
+  const at = x => { const n = c.indexOf(x); assert.ok(n > 0, x); return n; };
+  assert.ok(at('A().review(') < at('await readAll(base, token)'));
+  assert.ok(at("if (!now.res.ok || now.blocked || now.state !== 'none') throw") < at('A().send('));
+});
+
 test('the page: a taxed token is no base, is refused outright, and gets no request form or Create button', () => {
   const free = P.untaxed(OFFICIAL.koinos).map(t => t.id);
   assert.ok(!free.includes(FLOUR)); assert.ok(free.includes(KOIN));
