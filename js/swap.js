@@ -88,7 +88,9 @@
   // and its decimals replaced by the chain's (AB-044). A token whose contract gives no sane decimals can't be swapped.
   async function sureDec(id) {
     const t = TOK.get(id);
-    if (!t || t.decOk) return;
+    if (!t) return;
+    // decimals already known (a token of our own pools): the copycat check still applies, before anything is planned
+    if (t.decOk) { const why = blockedWhy(id); if (why) throw new Error(`${t.sym} (${id}): ${why}`); return; }
     if (t.decFail && Date.now() - t.decFail < 60e3) throw new Error(`${t.sym} (${id}): its decimals could not be read from its contract. Try again in a minute.`);
     if (isOff(id)) { const off = ((window.OFFICIAL_TOKENS || {}).koinos || []).find(x => normId(x.id) === id); if (off) { t.dec = off.dec; t.decOk = true; return; } }
     let c; try { c = await A().lookupToken(id); } catch (e) { t.decFail = Date.now(); throw e; }
@@ -636,8 +638,8 @@
     addCustom: async id => {
       id = String(id || '').trim();
       if (!/^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(id)) throw new Error('That is not a Koinos token address.');
-      if (TOK.has(id)) { // already known: a remembered paste is read again, and a copycat is refused here too
-        if (TOK.get(id).unread) await sureDec(id);
+      if (TOK.has(id)) { // already known: an unlisted one is read from the chain (once), and a copycat is refused here too
+        if (!TOK.get(id).listed) await sureDec(id);
         const why = blockedWhy(id); if (why) throw new Error(`${tok(id).sym} was not added. ${why}`);
         return tok(id);
       }

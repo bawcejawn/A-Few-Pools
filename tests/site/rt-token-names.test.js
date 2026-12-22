@@ -120,6 +120,8 @@ test('a token found in a pool keeps its raw symbol for the check, also from the 
   page.AFP.T = { KOIN: { id: T[0].id, sym: 'KOIN', dec: 8 }, KON: P.T.KON }; page.AFP.siteIds = () => new Set([T[0].id]);
   await Sw.loadTokens();
   assert.strictEqual(E.allowListed(FAKE), false);
+  await assert.rejects(E.sureDec(FAKE), /not the real KOIN/, 'Rebalance reads every target with this, before it plans');
+  await E.sureDec(T[0].id);
   await assert.rejects(E.addCustom(FAKE), /not the real KOIN/);
 });
 
@@ -138,4 +140,10 @@ test('Rebalance reads the start token and every target before it plans anything'
   assert.ifError(ok.err); assert.deepStrictEqual(ok.read, ['S', 'A', 'B']);
   const bad = await run('B');
   assert.match(String(bad.err), /not the real KOIN/); assert.strictEqual(bad.planned.length, 0, 'nothing planned');
+});
+
+test('a token known only from KoinDX pool data is read from the chain when it is pasted', async () => {
+  const { E, S: Sw } = engine('KO\u23D0N');
+  Sw.addTok({ id: FAKE, sym: 'KON', name: 'n', dec: 8 });
+  await assert.rejects(E.addCustom(FAKE), /not the real KOIN/);
 });
