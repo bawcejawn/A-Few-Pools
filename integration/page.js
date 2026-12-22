@@ -203,7 +203,8 @@ async function main() {
   const key = claimBtn.dataset.claim;
   const [a] = key.split('/');
   const koinBefore = await balance(D.koin, o.signer.address);
-  claimBtn.click();
+  // the page redraws this table on every refresh: click the button that is there now, a replaced one does nothing
+  o.w.document.querySelector(`#feeBody [data-claim="${key}"]`).click();
   await waitFor(() => confirmed(o, /^Claim/), 90000, 'claim confirmation');
   const claimed = (await balance(D.koin, o.signer.address)) - koinBefore;
   check('owner claims fees from the page', a !== 'KOIN' || claimed > 0n, { pool: key, koin: Number(claimed) / 1e8 });
