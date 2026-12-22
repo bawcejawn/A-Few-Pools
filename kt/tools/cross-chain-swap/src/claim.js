@@ -1,4 +1,4 @@
-// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit 6c0315f33255f983518692cc4d64ab0f814a17d5 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
+// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit fd9e80f7d39aead07ff15ea11f7b5b639f21aab7 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
 // The claim step of a cross-chain swap, as ONE function with a stable shape, so another app can wrap it.
 // (A Few Pools, Carl's other project, plans to show these swaps on its own page and add its fee around a claim that
 // succeeded. That fee is not built here: a wrapper calls claimSwap, and acts on its result.)

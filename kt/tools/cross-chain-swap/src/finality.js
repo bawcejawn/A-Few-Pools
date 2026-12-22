@@ -1,4 +1,4 @@
-// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit 6c0315f33255f983518692cc4d64ab0f814a17d5 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
+// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit fd9e80f7d39aead07ff15ea11f7b5b639f21aab7 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
 // AB-110 (A Few Pools audit, 2026-12-15; the same root cause as AB-148): a block that is not final can still be undone
 // by a reorg. A lock read from such a block could vanish after the other side acted on it: the maker shows the secret
 // for a lock that then disappears, or the taker locks real coins for a maker's lock that then disappears. So:

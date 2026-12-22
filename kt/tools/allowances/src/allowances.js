@@ -1,4 +1,4 @@
-// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit 6c0315f33255f983518692cc4d64ab0f814a17d5 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
+// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit fd9e80f7d39aead07ff15ea11f7b5b639f21aab7 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
 // Allowance checker and revoke: finds the KCS-4 token allowances a wallet has given, and
 // builds the transaction that cancels them (approve with value 0).
 //
@@ -626,3 +626,15 @@ export function describeError(error, step) {
 }
 
 export { explainError };
+
+/**
+ * What a checkWallet() answer could not see, so no page calls it "nothing to do":
+ * { any, retry (trying again may help), unreadable: [tokens this wallet approved that cannot list their allowances] }.
+ */
+export function coverageGaps(result) {
+  const { history } = result;
+  const approved = new Set(history.tokens ?? []);
+  const unreadable = result.unsupported.filter((t) => approved.has(t.address));
+  const retry = result.failed.length > 0 || Boolean(history.error);
+  return { retry, unreadable, any: retry || unreadable.length > 0 || result.skipped > 0 || result.incomplete.length > 0 || !history.available || !history.complete };
+}
