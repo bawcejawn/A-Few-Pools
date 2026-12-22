@@ -612,11 +612,11 @@ export namespace offers {
   export class prune_arguments {
     static encode(message: prune_arguments, writer: Writer): void {
       const unique_name_ids = message.ids;
-      if (unique_name_ids.length !== 0) {
-        for (let i = 0; i < unique_name_ids.length; ++i) {
-          writer.uint32(8);
-          writer.uint64(unique_name_ids[i]);
-        }
+      for (let i = 0; i < unique_name_ids.length; ++i) {
+        writer.uint32(10);
+        writer.fork();
+        id_arguments.encode(unique_name_ids[i], writer);
+        writer.ldelim();
       }
     }
 
@@ -628,7 +628,7 @@ export namespace offers {
         const tag = reader.uint32();
         switch (tag >>> 3) {
           case 1:
-            message.ids.push(reader.uint64());
+            message.ids.push(id_arguments.decode(reader, reader.uint32()));
             break;
 
           default:
@@ -640,9 +640,9 @@ export namespace offers {
       return message;
     }
 
-    ids: Array<u64>;
+    ids: Array<id_arguments>;
 
-    constructor(ids: Array<u64> = []) {
+    constructor(ids: Array<id_arguments> = []) {
       this.ids = ids;
     }
   }

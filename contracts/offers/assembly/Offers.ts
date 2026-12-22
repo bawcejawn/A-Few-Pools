@@ -437,7 +437,8 @@ export class Offers {
     if (args.ids.length > MAX_PRUNE) fail("at most 50 at a time");
     const now = this._now();
     for (let i = 0; i < args.ids.length; i++) {
-      if (!this._isOpen(this.listings.get(idKey(args.ids[i]))!, now)) this._drop(args.ids[i]);
+      const id = args.ids[i].id;
+      if (!this._isOpen(this.listings.get(idKey(id))!, now)) this._drop(id);
     }
     return new offers.empty_object();
   }

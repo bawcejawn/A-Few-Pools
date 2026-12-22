@@ -188,7 +188,7 @@ describe("offer board, random run", () => {
         // anyone prunes a few random ids (open, closed or made up): open ones must stay in their lists
         const p = new offers.prune_arguments();
         const n: u32 = 1 + below(8);
-        for (let k: u32 = 0; k < n; k++) p.ids.push(u64(1 + below(u32(model.length) + 2)));
+        for (let k: u32 = 0; k < n; k++) p.ids.push(new offers.id_arguments(u64(1 + below(u32(model.length) + 2))));
         auth(who(i32(below(3))));
         B!.prune(p);
         MockVM.commitTransaction();
