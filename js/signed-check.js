@@ -85,5 +85,46 @@
     return { transaction: checked, receipt: res && res.receipt };
   }
 
-  g.AFPSignedCheck = { check, signCheckSend, REFUSE };
+  const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+  function within(ms, promise) {
+    let timer;
+    const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error('no answer in time')), Math.max(ms, 0)); });
+    return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+  }
+
+  /**
+   * Waits for the block of a sent transaction, then reads that block's own receipt. koilib's wait() only says which
+   * block holds it: the block can still have reverted it (for example out of Mana), so nothing moved.
+   * Returns { state: 'kept' }, { state: 'reverted', logs } or { state: 'unknown' } (sent, but nobody could say).
+   * Only 'kept' may ever be shown as done. Never throws.
+   */
+  async function landed(provider, id, { waitMs = 60000, tries = 4, pauseMs = 1000, readMs = 20000 } = {}) {
+    let height;
+    try { height = Number((await provider.wait(id, 'byBlock', waitMs)).blockNumber); } catch (e) { return { state: 'unknown' }; }
+    const end = Date.now() + readMs;
+    for (let i = 0; i < tries && Date.now() < end; i++) { // the node that answers may be a block behind
+      if (i > 0) await pause(pauseMs);
+      try {
+        const read = async () => {
+          const head = await provider.getHeadInfo();
+          return provider.call('block_store.get_blocks_by_height', { head_block_id: head.head_topology.id, ancestor_start_height: height, num_blocks: 1, return_block: false, return_receipt: true });
+        };
+        const answer = await within(end - Date.now(), read());
+        const item = answer && answer.block_items && answer.block_items[0];
+        const r = ((item && item.receipt && item.receipt.transaction_receipts) || []).find(x => x && x.id === id);
+        if (r) return r.reverted === true ? { state: 'reverted', logs: Array.isArray(r.logs) ? r.logs.map(String) : [] } : { state: 'kept' };
+      } catch (e) { /* try again */ }
+    }
+    return { state: 'unknown' };
+  }
+
+  /** The error to show for a reverted transaction: it was sent, it failed, and nothing moved. */
+  function revertedError(logs) {
+    const why = (Array.isArray(logs) ? logs : []).map(String).filter(Boolean).join('; ').slice(0, 300);
+    const e = new Error(`The transaction failed on chain, so nothing changed. Only some mana was used, and it recharges.${why ? ` Reason: ${why}` : ''}`);
+    e.revertedInBlock = true;
+    return e;
+  }
+
+  g.AFPSignedCheck = { check, signCheckSend, landed, revertedError, REFUSE };
 })(typeof window !== 'undefined' ? window : globalThis);
