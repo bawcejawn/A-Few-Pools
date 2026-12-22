@@ -203,8 +203,8 @@
     saveCache();
   }
   // Show the last pools seen on this browser straight away, then update them from the chain.
-  // (v2, AB-075: older caches could hold a copy's token under the plain symbol)
-  const CACHE_KEY = 'kc-pools-cache2:' + CONTRACT;
+  // (v2, AB-075: older caches could hold a copy's token under the plain symbol; v3: older ones lack the raw symbol)
+  const CACHE_KEY = 'kc-pools-cache3:' + CONTRACT;
   function saveCache() {
     try {
       const extra = CFG.tokens.filter(t => !window.POOLS_CONFIG.tokens.some(k => k.id === t.id));
@@ -230,10 +230,10 @@
   const own = (o, k) => (o && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined);
   // a token from the cache: kept only when shaped like one lookupToken would have made (addToken may add ·abcd)
   function cacheToken(t) {
-    const id = own(t, 'id'), sym = own(t, 'sym'), dec = own(t, 'dec'), name = own(t, 'name');
+    const id = own(t, 'id'), sym = own(t, 'sym'), dec = own(t, 'dec'), name = own(t, 'name'), raw = own(t, 'raw');
     if (typeof id !== 'string' || !B58.test(id) || typeof sym !== 'string' || !/^[\w.-]{1,12}(·[1-9A-HJ-NP-Za-km-z]{4})?$/.test(sym)) return null;
     if (!Number.isInteger(dec) || dec < 0 || dec > 30) return null;
-    return { id, sym, dec, name: String(typeof name === 'string' ? name : sym).replace(/[<>&"'`]/g, '').slice(0, 64) };
+    return { id, sym, dec, name: String(typeof name === 'string' ? name : sym).replace(/[<>&"'`]/g, '').slice(0, 64), ...(typeof raw === 'string' && raw ? { raw } : {}) };
   }
   // a pool from the cache: rebuilt field by field (nothing else carried over), amounts must be whole numbers
   function cachePool(p) {
@@ -515,8 +515,9 @@
   const blocked = t => /^KOINDX$/i.test(t.sym) || (/^VHP$/i.test(t.sym) && t.id !== VHP_ID);
   const isAddr = a => /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(a || '');
   function addToken(t) {
-    const have = byId(t.id); if (have) return have;
+    const have = byId(t.id); if (have) { if (t.raw && !have.raw) have.raw = t.raw; return have; }
     const tk = { id: t.id, sym: T[t.sym] ? `${t.sym}·${t.id.slice(-4)}` : t.sym, dec: t.dec, name: t.name };
+    if (t.raw) tk.raw = t.raw; // the chain's own symbol, for the swap box's copycat check only
     CFG.tokens.push(tk); T[tk.sym] = tk; plainAbis[tk.id] = JSON.parse(JSON.stringify(TOKEN_ABI));
     return tk;
   }
@@ -528,7 +529,10 @@
     const get = f => c.functions[f]().then(r => r.result && r.result.value).catch(() => undefined);
     const [sym, dec, name] = await Promise.all([get('symbol'), get('decimals'), get('name')]);
     if (!sym || dec === undefined || dec === null) throw new Error(`${short(id)} doesn't answer like a token (no symbol or decimals). Check the address.`);
-    return (TOKEN_CACHE[id] = { id, sym: String(sym).replace(/[^\w.-]/g, '').slice(0, 12) || 'TOKEN', dec: Number(dec), name: String(name || sym) });
+    // raw: the symbol exactly as the chain gives it, only for the copycat check (sym drops every character outside plain
+    // letters, so a look-alike would be gone from it). Kept whole: cut short, padding could push the copied name out of it.
+    // Never put raw on a page.
+    return (TOKEN_CACHE[id] = { id, raw: String(sym), sym: String(sym).replace(/[^\w.-]/g, '').slice(0, 12) || 'TOKEN', dec: Number(dec), name: String(name || sym) });
   }
   // pools the owner created (js/pool-discovery.js: newest history first, then forward from where the last visit
   // got to; that position is a per-browser convenience in localStorage and the page works the same without it)
@@ -1469,6 +1473,51 @@
     await send([await op(pool, 'remove_liquidity', { from: W.address, token_a: T[s.p.A].id, token_b: T[s.p.B].id, shares: s.shares.toString(), min_a: s.minA.toString(), min_b: s.minB.toString() })], `Remove liquidity ${s.p.A}/${s.p.B}`);
   }
 
+  // A refused withdrawal in plain words. kind: 'token' = a token of the pool can't be paid out, 'price' = moved past the
+  // slippage limit, 'unknown' = the chain refused it without saying why, null = any other error (shown as it is: a wallet
+  // "no", missing mana, a failed check before sending).
+  const HELP = {
+    token: 'One of this pool\'s tokens can\'t be paid out right now, so the withdrawal was refused. Nothing left the pool and you still have your shares. This exit pays you the other token now and keeps the blocked one recorded as yours. Not sure which one is blocked? Try one: if it is refused, nothing leaves the pool and you can choose the other.',
+    unknown: 'The withdrawal was refused. Nothing left the pool and you still have your shares. If the price just moved, try the normal withdrawal again. If it is refused again, one of the pool\'s tokens may not be payable: this exit then pays you the other one.',
+    price: 'The pool\'s price moved past your slippage limit, so the withdrawal was refused. Nothing left the pool and you still have your shares. Try again.',
+    one: 'Taking everything out as one token was refused. Nothing left the pool and you still have your shares. Choose "Both tokens" under "You receive" and try again.',
+    shares: 'You have fewer shares in this pool than this withdrawal asks for, so it was refused. Reload the page to see your shares, then try again.',
+    exit: 'The emergency exit was refused, so nothing left the pool. The token you tried to take out may be the blocked one: choose the other token in the list, then try again.',
+    toast: 'The withdrawal was refused. Nothing left the pool. Read the note at the emergency exit.',
+  };
+  // the chain ran the transaction and refused it (its answer then carries the contract's own words)
+  const chainRefused = m => /\breverted\b|token transfer failed/i.test(m);
+  function refusedKind(e) {
+    const m = String((e && e.message) || e || '');
+    // failed inside its block because the mana ran out: that error already says so
+    if (e && e.revertedInBlock && /\b(mana|rc|resource)/i.test(m.split('Reason:')[1] || '')) return null;
+    if (/below minimum amounts|below min_out/i.test(m)) return 'price';
+    if (/not enough shares/i.test(m)) return 'shares';
+    if (/not authorized by account|insufficient (rc|mana|resources)/i.test(m)) return null; // the account's side, not a token's
+    if (/did not move exactly|token transfer failed|could not read the token balance/i.test(m)) return 'token';
+    return (e && e.revertedInBlock) || chainRefused(m) ? 'unknown' : null;
+  }
+  // a withdrawal that the chain refuses must never leave someone stuck: the emergency exit is opened right there
+  async function removeOrShowExit() {
+    const why = $('rExitWhy'), one = !!$('rTo').value; // one = "Only X": it also swaps, so both tokens come first, then the exit
+    why.hidden = true;
+    try { await doRemove(); } catch (e) {
+      const kind = refusedKind(e); if (!kind) throw e;
+      console.error(e);
+      if (kind === 'price' || kind === 'shares') throw new Error(HELP[kind]);
+      if (one) throw new Error(HELP.one);
+      why.textContent = HELP[kind]; why.hidden = false; $('rExitBox').open = true;
+      why.scrollIntoView({ block: 'center' });
+      throw new Error(HELP.toast);
+    }
+  }
+  async function exitOrExplain() {
+    try { await doExit(); $('rExitWhy').hidden = true; } catch (e) {
+      const kind = refusedKind(e); if (!kind) throw e;
+      console.error(e); throw new Error(kind === 'price' || kind === 'shares' ? HELP[kind] : HELP.exit);
+    }
+  }
+
   async function doZapOut() {
     await loadPools(); // price the swap on fresh reserves, like the one-token deposit
     const s = remState();
@@ -1899,7 +1948,7 @@
       return { id, confirmed };
     } catch (e) {
       const msg = String(e && e.message || e);
-      if (/reject|denied|cancel/i.test(msg)) throw new Error('You rejected the transaction in your wallet. Nothing was sent.');
+      if (/reject|denied|cancel/i.test(msg) && !chainRefused(msg)) throw new Error('You rejected the transaction in your wallet. Nothing was sent.'); // a token can say "denied" too
       // node mana errors (busy for ~5 minutes after a send, too little mana, KOIN locked as mana) in plain words.
       // KOIN Vault may pay the mana from its sponsor, so no wallet mana number is quoted there.
       const plain = window.AFPManaMsg && AFPManaMsg.explain(e, { mana: rcNow != null ? rcNow : viaKV(W.address) ? null : W.mana, need: opts.manaNeed, keep: MANA_KEEP });
@@ -2014,7 +2063,7 @@
     if ($('pSort')) $('pSort').onchange = () => { SORT = { key: $('pSort').value, dir: -1 }; renderPools(); };
     if ($('pFind')) $('pFind').addEventListener('input', renderPools);
     if ($('pListNote')) $('pListNote').onclick = e => { const b = e.target.closest('[data-list]'); if (!b) return; const k = b.dataset.list; if (k === 'top') { LIST.all = false; LIST.small = false; } else LIST[k] = true; renderPools(); };
-    $('lPool').onchange = () => { LEDIT = 'a'; $('lA').value = ''; $('lB').value = ''; renderAdd(); renderRem(); };
+    $('lPool').onchange = () => { $('rExitWhy').hidden = true; LEDIT = 'a'; $('lA').value = ''; $('lB').value = ''; renderAdd(); renderRem(); };
     $('lA').oninput = () => { LEDIT = 'a'; renderAdd(); }; $('lB').oninput = () => { LEDIT = 'b'; renderAdd(); };
     $('lAMax').onclick = () => { const p = selPool(); if (p) { const sym = zapOn() ? ($('lZTok').value || p.A) : p.A; let x = W.bal[sym] || 0n; if (sym === 'KOIN') { const m = toRaw(String(Math.max(0, (Number(W.mana) || 0) - MANA_KEEP).toFixed(8))); if (m < x) x = m; } $('lA').value = rawStr(x, T[sym].dec); renderAdd(); } };
     const setZap = on => { $('lZap').checked = on; $('lOne').classList.toggle('on', on); $('lTwo').classList.toggle('on', !on); LEDIT = 'a'; $('lA').value = ''; $('lB').value = ''; renderAdd(); };
@@ -2022,8 +2071,8 @@
     $('lTwo').onclick = () => setZap(false);
     $('lZTok').onchange = () => { $('lA').value = ''; renderAdd(); };
     $('lGo').onclick = guarded(doAdd);
-    $('rPct').oninput = renderRem; $('rTo').onchange = renderRem; $('rGo').onclick = guarded(doRemove);
-    $('rExit').onclick = guarded(doExit); $('rMove').onclick = guarded(doMoveShares); $('rMoveTo').oninput = renderRem; $('rHold').onchange = renderRem;
+    $('rPct').oninput = renderRem; $('rTo').onchange = renderRem; $('rGo').onclick = guarded(removeOrShowExit);
+    $('rExit').onclick = guarded(exitOrExplain); $('rMove').onclick = guarded(doMoveShares); $('rMoveTo').oninput = renderRem; $('rHold').onchange = renderRem;
     $('rClaimBody').onclick = e => { const b = e.target.closest('[data-claimbal]'); if (b) guarded(doClaimBalance)(b.dataset.claimbal); };
     $('cGo').onclick = guarded(doCreate);
     // create form: show the market price and fill the second amount at it (the owner can still change it)
