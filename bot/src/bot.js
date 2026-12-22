@@ -1141,7 +1141,11 @@ class Bot {
           const real = await realRes(e.p.id);
           const r = this.live ? real : this.shadowOf(e.p.id, real);
           const fwd = (await tok0(e.p.id)) === (e.from === 'koin' ? ADDR.KOIN : e.from === 'vhp' ? ADDR.VHP : e.from);
-          hops.push({ rin: fwd ? r.a : r.b, rout: fwd ? r.b : r.a, fwd, pool: e.p.id, venue: e.p.venue, feeBps: e.p.feeBps, from: e.from, to: e.to });
+          const hop = { rin: fwd ? r.a : r.b, rout: fwd ? r.b : r.a, fwd, pool: e.p.id, venue: e.p.venue, feeBps: e.p.feeBps, from: e.from, to: e.to };
+          // our pool, read with its fee settings now: carried exactly through a group (only when the fee read now is
+          // the fee the loop was priced with)
+          if (e.p.venue === 'own' && Number.isInteger(r.ownerShareBps) && Number(r.feeBps) === Number(e.p.feeBps)) hop.ownerShareBps = r.ownerShareBps;
+          hops.push(hop);
           reals.push(real);
         }
       } catch (e) {
@@ -1188,7 +1192,7 @@ class Bot {
       // amounts; a tie goes to KOIN. (Before, any KOIN loop, however small, went ahead of every other-token loop.)
       const value = l.start === 'koin' ? plan.profit : await this.koinValue(l.start, plan.profit);
       const trialToks = trial != null ? this.pinTokens([l.start, ...l.edges.map(e => e.to)]).filter(t => this.onTrial(t)) : undefined;
-      const it = { l, hops, reals, b, plan, value, minProfit, trialToks };
+      const it = { l, hops, reals, b, plan, value, minProfit, trialToks, cap: capT };
       pays.push(it);
       if (l.start === 'koin' && (!bestKoin || plan.profit > bestKoin.plan.profit)) bestKoin = it;
       if (!best || value > best.value || (value === best.value && l.start === 'koin' && best.l.start !== 'koin')) best = it;
@@ -1373,24 +1377,45 @@ class Bot {
     const st = new Map(); // the pools as the group so far leaves them
     const used = new Set(); // every pool the group so far goes through
     const exact = hops => hops.every(h => h.pool && h.from != null && h.to != null && typeof h.rin === 'bigint' && typeof h.rout === 'bigint');
-    // carried swap by swap exactly as the transaction sends them (each swap gets what the plan hands it)
-    const gone = new Set(); // start tokens an earlier loop in the group does not give back (1:1 stablecoin loops)
-    const carry = it => {
+    // 2026-12-22: our own pools are carried exactly when their owner share was read with the reserves (LoopCore.step);
+    // only then can a loop through one of them be priced again behind an earlier loop
+    const carriable = h => h.venue !== 'own' || Number.isInteger(h.ownerShareBps);
+    // what each start token's earlier loops in the group spend and don't give back (a 1:1 stablecoin loop starts in
+    // one coin and ends in the other). A later loop from that coin is sized on what is left (2026-12-22: before, it
+    // was left out, so a burst of vUSDT>vUSDC loops went one per block, ~10 s apart)
+    const spent = new Map();
+    // with the second transaction on (chainOn) the extras go in their own transaction, which the node test-runs on
+    // the pools of its last block, WITHOUT the best loop's transaction still waiting (Carl's first log: 5 extras
+    // refused, "KOINDX: INSUFFICIENT_OUTPUT_AMOUNT"). stPre: the pools as the extras alone leave them. An extra that
+    // goes through a pool of the best loop must pass with and without the best loop's swaps before it.
+    const chained = this.chainOn(c);
+    const stPre = new Map();
+    const bestPools = new Set(best.hops.map(h => h.pool));
+    const runPlan = (it, state) => { if (it.plan.segs) for (const sg of it.plan.segs) LoopCore.simulate(sg.hops, sg.amountIn, state); else LoopCore.simulate(it.hops, it.plan.amountIn, state); };
+    // pre: the pools without the best loop after this extra (from passesWithoutBest, built from the reserves as read,
+    // never from reserves that already hold the best loop's swaps)
+    const carry = (it, pre) => {
       it.hops.forEach(h => used.add(h.pool));
-      if (it.l.end && it.l.end !== it.l.start) gone.add(it.l.start);
+      if (it.l.end && it.l.end !== it.l.start) spent.set(it.l.start, (spent.get(it.l.start) || 0n) + it.plan.amountIn);
       if (!exact(it.hops)) return;
-      if (it.plan.segs) for (const sg of it.plan.segs) LoopCore.simulate(sg.hops, sg.amountIn, st);
-      else LoopCore.simulate(it.hops, it.plan.amountIn, st);
+      runPlan(it, st);
+      if (pre) { stPre.clear(); for (const [k, v] of pre) stPre.set(k, v); }
+    };
+    // every swap of `it` (its planned amounts) still gives at least what the transaction asks of it on the pools
+    // without the best loop's swaps (the node's test run of the second transaction)
+    // (returns the pools as they would be after it, without the best loop, or null)
+    const passesWithoutBest = it => {
+      const pre = new Map([...stPre].map(([k, v]) => [k, { ...v }]));
+      const read = it.origHops || it.hops; // the reserves as read this block (hop by hop, same order as the swaps)
+      let i = 0;
+      for (const sg of (it.plan.segs || [{ hops: it.hops, amountIn: it.plan.amountIn, minOut: it.plan.amountOut }])) {
+        const hs = sg.hops.map(h => { const o = read[i++]; return { ...h, rin: o.rin, rout: o.rout }; });
+        if (LoopCore.simulate(hs, sg.amountIn, pre) < sg.minOut) return null;
+      }
+      return pre;
     };
     const trialUsed = new Set(best.trialToks || []);
     carry(best);
-    // 2026-12-22: with the second transaction on (chainOn), the extras go in their own transaction, which the node
-    // test-runs on the pools of its last block, WITHOUT the best loop's transaction still waiting for its block. An
-    // extra through a pool the best loop moves would be priced on pools the node doesn't see yet and refused (Carl's
-    // first log: 5 extras refused, "KOINDX: INSUFFICIENT_OUTPUT_AMOUNT"). So none of the best loop's pools go in it;
-    // the next round prices those loops on the pools as the best loop left them.
-    const chained = this.chainOn(c);
-    const bestPools = new Set(best.hops.map(h => h.pool));
     const shared = c.batchSharedPools !== false;
     const out = [];
     for (const p of [...pays].sort((x, y) => (y.value > x.value ? 1 : y.value < x.value ? -1 : 0))) {
@@ -1398,35 +1423,50 @@ class Bot {
       if (p === best) continue;
       // a token on trial: one loop through it per transaction (its trial size is per transaction, not per loop)
       if (p.trialToks && p.trialToks.some(t => trialUsed.has(t))) continue;
-      // its start token was already spent by a 1:1 stablecoin loop earlier in the group (it ends in the other coin):
-      // the balance this loop was sized on is no longer there
-      if (gone.has(p.l.start)) continue;
       // the whole transaction must stay small enough for a block (compute), whatever the mana
       if (Number.isFinite(maxHops) && maxHops > 0 && hopsUsed + p.hops.length > maxHops) continue;
-      if (chained && p.hops.some(h => bestPools.has(h.pool))) continue;
+      // its start token was partly spent by a 1:1 stablecoin loop earlier in the group: what is left must still be
+      // known (the balance it was sized on) and enough
+      const gone = spent.get(p.l.start) || 0n;
+      let room = null;
+      if (gone > 0n) {
+        if (typeof p.cap !== 'bigint') continue;
+        room = p.cap - gone;
+        if (room <= 0n) continue;
+      }
       let it = p;
-      if (p.hops.some(h => used.has(h.pool))) {
-        // no exact reserves for a shared pool (or no exact loop to carry them): it can't be priced again, so it waits.
-        // Our own pools keep part of the fee in the pool, which the carried reserves don't follow: those wait too
+      const isShared = p.hops.some(h => used.has(h.pool));
+      if (isShared || (room != null && p.plan.amountIn > room)) {
+        // no exact reserves for a shared pool (or no exact loop to carry them): it can't be priced again, so it waits
         const sharedHops = p.hops.filter(h => used.has(h.pool));
-        if (!shared || !exact(p.hops) || sharedHops.some(h => !st.has(h.pool) || h.venue === 'own')) continue;
-        // price and size it again on the pools as the earlier loops leave them; it must still pay its minimum
+        if (isShared && (!shared || !exact(p.hops) || sharedHops.some(h => !st.has(h.pool) || !carriable(h)))) continue;
+        // price and size it again on the pools as the earlier loops leave them (and on the coin left); it must still
+        // pay its minimum
         const hops = p.hops.map(h => { const r = st.get(h.pool); return r ? { ...h, rin: r[h.from], rout: r[h.to] } : h; });
         if (hops.some(h => !(h.rin > 0n && h.rout > 0n))) continue;
-        const b = LoopCore.bestSize(hops, p.b.amountIn); // never bigger than it could afford on its own
+        let cap = p.b.amountIn; // never bigger than it could afford on its own
+        if (room != null && room < cap) cap = room;
+        const b = LoopCore.bestSize(hops, cap);
         if (!(b.profit >= (p.minProfit ?? 1n)) || b.amountIn <= 0n) continue;
         const plan = this.planSegments(hops, b.amountIn);
         if (!plan || !(plan.profit >= (p.minProfit ?? 1n))) continue;
         // its value in KOIN, scaled from the first pricing (same token, same price)
         const value = p.plan.profit > 0n ? p.value * plan.profit / p.plan.profit : 0n;
-        it = { ...p, hops, b, plan, value, regrouped: true };
+        it = { ...p, hops, b, plan, value, regrouped: true, origHops: p.hops };
+      }
+      // second transaction: every extra must also pass on the pools without the best loop's swaps (the node's test run;
+      // an extra can depend on the best loop directly, through one of its pools, or through an earlier extra)
+      let pre = null;
+      if (chained) {
+        if (exact(p.hops)) { pre = passesWithoutBest(it); if (!pre) continue; }
+        else if (it.hops.some(h => bestPools.has(h.pool))) continue; // can't be checked: only away from the best loop
       }
       if (it.l.start === 'koin') {
         const big = it.plan.amountIn > maxIn ? it.plan.amountIn : maxIn;
         if (big + ceil * BigInt(out.length + 1) > spend) continue;
         maxIn = big;
       }
-      carry(it);
+      carry(it, pre);
       hopsUsed += it.hops.length;
       (it.trialToks || []).forEach(t => trialUsed.add(t));
       out.push(it);
