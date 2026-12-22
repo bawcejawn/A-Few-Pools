@@ -863,7 +863,10 @@
   // the koilib system read (get_contract_metadata) answers '0x1220<sha256>' on mainnet nodes (contract_meta_store has the ABI only)
   const liveCodeSha = async id => {
     const r = await provider.invokeGetContractMetadata(id);
-    return String((r && r.value && r.value.hash) || '').replace(/^0x/i, '').toLowerCase().replace(/^1220/, '');
+    const v = (r && r.value) || {}, h = String(v.hash || '').replace(/^0x/i, '').toLowerCase().replace(/^1220(?=[0-9a-f]{64}$)/, '');
+    // a record without a readable fingerprint is an unread answer, never "no code here"
+    if (Object.keys(v).length && !/^[0-9a-f]{64}$/.test(h)) throw new Error('The node gave no readable code fingerprint.');
+    return h;
   };
   const BASKETS_TARGET = () => ({ contract: CFG.baskets, kinds: ['baskets-upgrade'], wasm: BASKETS_WASM_SHA256, name: 'Baskets', abi: JSON.stringify(window.BASKETS_ABI),
     from: async () => { let live = ''; try { live = await liveCodeSha(CFG.baskets); } catch (e) {} return live === BASKETS_UPGRADE_FROM ? null : live ? `The live Baskets code (${live.slice(0, 16)}...) is not Baskets v2, the only code this upgrade was rehearsed from. Send Claude a screenshot.` : 'Could not read the live Baskets code fingerprint from the node. Try again in a minute.'; },

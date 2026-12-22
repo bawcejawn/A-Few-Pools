@@ -104,28 +104,28 @@ async function ownerSend(which, code, { what = 'upgrade', flags = ON } = {}) {
   const target = which === 'prepared' ? POOL : OTHER;
   const tx = { id: 't', header: {}, operations: [upload(target)], signatures: ['s'] };
   const provider = {
-    invokeGetContractMetadata: async () => { const c = codes[Math.min(out.reads++, codes.length - 1)]; if (c instanceof Error) throw c; return c ? { value: { ...flags, hash: '0x1220' + c } } : {}; },
+    invokeGetContractMetadata: async () => { const c = codes[Math.min(out.reads++, codes.length - 1)]; if (c instanceof Error) throw c; return c === 'NOHASH' ? { value: { ...flags } } : c ? { value: { ...flags, hash: '0x1220' + c } } : {}; },
     getNextNonce: async () => 'n', getChainId: async () => 'c', getAccountRc: async () => '100', wait: async () => ({}),
     sendTransaction: async () => { out.sent++; return { receipt: {} }; },
   };
   const okFile = async () => ({ ok: true, errors: [], tx, rows: [], file: { what, contract: target } });
   const window = {
-    AFPCodePin: P, POOL_ABI: {}, BASKETS_ABI: {}, OFFICIAL_TOKENS: { koinos: [{ sym: 'vUSDT', id: 'u' }] }, TermsGate: { beforeSend: async () => true },
-    AFPPrepared: { checkPrepared: okFile, checkPreparedBaskets: okFile, checkSigned: async () => ({ ok: true, direct: true, tx }) },
+    AFPCodePin: P, POOL_ABI: {}, BASKETS_ABI: {}, VOTES_ABI: {}, OFFICIAL_TOKENS: { koinos: [{ sym: 'vUSDT', id: 'u' }] }, TermsGate: { beforeSend: async () => true },
+    AFPPrepared: { checkPrepared: okFile, checkPreparedBaskets: okFile, checkPreparedVotes: okFile, checkSigned: async () => ({ ok: true, direct: true, tx }) },
   };
   const now = Date.now();
   const env = {
     window, provider, OWNER, CONTRACT: POOL, CFG: { contract: POOL, feeTo: 'f' }, W: { address: OWNER, busy: false }, pool: { functions: { get_upgrade: async () => ({ result: { announced_at: now - 1, allowed_from: now - 1, allowed_until: now + 1e6 } }) } },
-    viaKV: () => false, viaWC: () => false, viaPS: () => false, review: async () => true, renderAll() {}, toast() {}, logAct() {}, refresh: async () => {}, plainAbis: {}, rebuildId: 0, rebuildTx: 0,
+    viaKV: () => false, viaWC: () => false, viaPS: () => false, review: async () => true, renderAll() {}, toast() {}, logAct() {}, refresh: async () => {}, plainAbis: {}, rebuildId: 0, rebuildTx: 0, OFFERS_WASM_SHA256: '', VOTES_WASM_SHA256: '', SHARELOCK_WASM_SHA256: '',
     kondor: { getSigner: () => ({ signTransaction: async t => { out.signed++; return t; } }) },
   };
   const src = between("  const POOL_UPGRADE_FROM = '", '\n  // Baskets (audit round 3): the same flow').replace(/^/, '')
     + '\n' + between('  const POOL_TARGET = () =>', '  // AB-091:') + between('  const liveCodeSha = async id =>', '  const BASKETS_TARGET')
-    + between('  // AB-218: the live code is checked', '  // Roadmap votes contract set-up (one time)');
+    + between('  // AB-218: the live code is checked', '  // Roadmap votes contract set-up (one time)') + between('  const FROZEN_SETUP = {', '  function renderFees()');
   const prevCfg = globalThis.POOLS_CONFIG; globalThis.POOLS_CONFIG = env.CFG;
   try {
-    const f = new Function(...Object.keys(env), `${src}\nreturn { doSendPrepared, doSendBaskets };`)(...Object.values(env));
-    await (which === 'prepared' ? f.doSendPrepared : f.doSendBaskets)({ size: 10, text: async () => '' });
+    const f = new Function(...Object.keys(env), `${src}\nreturn { doSendPrepared, doSendBaskets, doSendVotes };`)(...Object.values(env));
+    await (which === 'prepared' ? f.doSendPrepared : which === 'votes' ? f.doSendVotes : f.doSendBaskets)({ size: 10, text: async () => '' });
   } catch (e) { out.error = String(e.message || e); } finally { globalThis.POOLS_CONFIG = prevCfg; }
   return out;
 }
@@ -142,6 +142,28 @@ test('AB-218: the prepared pool upload is sent only over pool v4 with its flags 
   const late = await ownerSend('prepared', [V4, V4, 'ee'.repeat(32)]);
   assert.deepStrictEqual([late.signed, late.sent], [1, 0], 'code changed while the wallet was open');
   assert.match(late.error, /code changed/i);
+  // v5 is pinned too, so only the upgrade's own rule (from v4) can see that it went live meanwhile
+  const twice = await ownerSend('prepared', [V4, V4, PINNED]);
+  assert.deepStrictEqual([twice.signed, twice.sent], [1, 0], 'v5 went live while the wallet was open');
+  assert.match(twice.error, /not pool v4/);
+});
+test('AB-218: the other one-time set-ups (votes) also check the address again after the wallet popup', async () => {
+  const ok = await ownerSend('votes', '');
+  assert.deepStrictEqual([ok.error, ok.sent], ['', 1], 'legitimate set-up');
+  const late = await ownerSend('votes', ['', 'ee'.repeat(32)]);
+  assert.deepStrictEqual([late.signed, late.sent], [1, 0]); assert.match(late.error, /already code/);
+});
+test('AB-218: an address record without a readable fingerprint is not taken for an empty address', async () => {
+  for (const which of ['baskets', 'votes']) {
+    const r = await ownerSend(which, 'NOHASH');
+    assert.deepStrictEqual([r.signed, r.sent], [0, 0], which); assert.match(r.error, /Could not read/);
+  }
+});
+test('AB-201: a config that gives one role another role\'s contract is refused', async () => {
+  const c = { contract: P.ADDRESSES.contract[0], baskets: P.ADDRESSES.contract[0] };
+  const n = node({ [c.contract]: { ...ON, hash: P.PINS.contract[0] } });
+  await assert.rejects(P.check(n, [call(c.contract)], c), /mixes up two of its contracts/);
+  assert.strictEqual(await P.check(n, [call(c.contract)], { contract: c.contract }), true);
 });
 test('AB-218: the Baskets set-up is sent only onto an empty address', async () => {
   const ok = await ownerSend('baskets', '');

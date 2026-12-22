@@ -21,15 +21,15 @@
   'use strict';
   const PINS = Object.freeze({
     contract: Object.freeze([ // the pool
-      'a8cf1a548de1750484714fa2d55fe87eaf651f336c5766f2a7dbde0800638c7f', // v4, live on 17JXKT (read 2026-12-19)
+      'a8cf1a548de1750484714fa2d55fe87eaf651f336c5766f2a7dbde0800638c7f', // v4, live on 17JXKT (read 2026-12-21, all three flags on)
       '2ae999c5333fc3262d08d8bb7d0b2d3bd60db9732859f6ac8c8697018a9ab86b', // v5 (contracts/pool/build/release)
     ]),
     baskets: Object.freeze([
-      '8931872a83f63bb9f8cef0e4562adbce85bc35357a1d733b861b5b6945edeb6a', // v2, live on 175Wqv
+      '8931872a83f63bb9f8cef0e4562adbce85bc35357a1d733b861b5b6945edeb6a', // v2, live on 175Wqv (read 2026-12-21, all three flags on)
       '461d208720091db25f825c86ec65f61104247b9289f29de4edc96c29faf659b6', // v3
     ]),
     votes: Object.freeze([
-      '129ef5a9cf7d9212b48e3443548718fb303ee8de580cfd948252060bbb659c2f', // live on 13MaPx (read 2026-12-19)
+      '129ef5a9cf7d9212b48e3443548718fb303ee8de580cfd948252060bbb659c2f', // live on 13MaPx (read 2026-12-21, all three flags on)
       'a354cf6ffa237bd82264492527168669ff984195f6815ba8c1a609433a11250e', // the Votes fix (24 h upgrade wait)
     ]),
     shareLock: Object.freeze([
@@ -93,6 +93,8 @@
     const own = ownContracts(cfg, addresses);
     for (const id of called(ops, cfg, addresses)) {
       const role = own[id];
+      // one role's config line naming another role's contract (it would be checked as that other contract, and pass)
+      for (const r of Object.keys(PINS)) if (r !== role && configured(cfg, r).includes(id)) throw new Error(`This page mixes up two of its contracts (${id}). Nothing was sent. Reload the page; if this stays, wait for A Few Pools to confirm it.`);
       if (isAddress(id) && !(addresses[role] || []).includes(id)) throw new Error(`${id} is not the address A Few Pools has checked for this contract. Nothing was sent. Reload the page; if this stays, wait for A Few Pools to confirm it.`);
       let meta = null, live = '';
       try { const r = await provider.invokeGetContractMetadata(id); meta = (r && r.value) || null; live = hex(meta && meta.hash); } catch (e) { live = ''; }
