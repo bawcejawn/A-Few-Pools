@@ -14,10 +14,12 @@ function chain({ mode = 1 } = {}) {
   const put = (name, args, source = ID) => h.push({ seq_num: String(h.length), trx: { receipt: { events: [{ source, name, data: args }] } } });
   s.put = put;
   s.cast = (w, c, item = ITEM) => { const k = item + '/' + w; if (c) vote[k] = { value: c, weight: String(mode ? bal[w] || 0 : 1) }; else delete vote[k]; put('votes.vote_event', { voter: w, item, choice: c }); };
-  s.move = (a, b, n) => { bal[a] -= n; bal[b] = (bal[b] || 0) + n; };
+  const used = {}; // how many entries each wallet's own history has
+  s.move = (a, b, n) => { bal[a] -= n; bal[b] = (bal[b] || 0) + n; for (const w of [a, b]) used[w] = (used[w] || 0) + 1; };
   s.api = {
     id: ID, item: ITEM,
-    call: async (m, p) => { assert.strictEqual(m, 'account_history.get_account_history'); return { values: h.filter(v => Number(v.seq_num) >= Number(p.seq_num) && !s.hide.has(v)).slice(0, 50) }; },
+    settle: async () => {},
+    call: async (m, p) => { assert.strictEqual(m, 'account_history.get_account_history'); if (p.address !== ID) return { values: used[p.address] ? [{ seq_num: String(used[p.address]) }] : [] }; return { values: h.filter(v => Number(v.seq_num) >= Number(p.seq_num) && !s.hide.has(v)).slice(0, 50) }; },
     decode: async e => ({ args: e.data }),
     tally: async () => {
       const t = { item: ITEM, mode, token: mode ? KOIN : '', open: true, up: 0n, down: 0n, voters: 0 };
@@ -39,7 +41,7 @@ test('the same coins moved through many wallets count once, where they are now',
   const r = await R.count(c.api);
   assert.deepStrictEqual([r.was.up, r.was.down], [2000n, 1000n], 'what the contract says before a recount');
   assert.strictEqual(r.complete, true); assert.deepStrictEqual([r.up, r.down], [100n, 1000n]);
-  assert.strictEqual(r.voters, 21); assert.strictEqual(r.changed, 19);
+  assert.strictEqual(r.voters, 21); assert.strictEqual(r.holding, 2); assert.strictEqual(r.changed, 19);
 });
 test('every page of a long history is read, and only this contract and this item count', async () => {
   const c = chain();
@@ -57,19 +59,27 @@ test('a result with a voter missing, or that changed meanwhile, is never called 
   c.hide.add(c.h[1]);
   assert.strictEqual((await R.count(c.api)).complete, false, 'the node left out one entry');
   c.hide.clear(); assert.strictEqual((await R.count(c.api)).complete, true);
-  c.onRead = () => { c.onRead = null; c.bal.d = 7; c.cast('d', 2); };
-  assert.strictEqual((await R.count(c.api)).complete, false, 'someone voted during the count');
+  let n = 0; c.onRead = () => { n++; c.bal['d' + n] = 7; c.cast('d' + n, 2); };
+  assert.strictEqual((await R.count(c.api)).complete, false, 'people kept voting during the count'); c.onRead = null;
   let calls = 0; const loop = { ...c.api, call: async () => { calls++; return { values: [{ seq_num: '3' }] }; } };
-  assert.strictEqual((await R.count(loop)).complete, false, 'nobody found'); assert.strictEqual(calls, 2, 'a node that repeats itself does not run on');
+  assert.strictEqual((await R.count(loop)).complete, false, 'nobody found'); assert.strictEqual(calls, 6, 'a node that repeats itself does not run on');
 });
-test('coins that move while balances are read do not count twice', async () => {
-  const c = chain();
-  for (let i = 0; i < 40; i++) { c.bal['w' + i] = 1; c.cast('w' + i, 1); }
-  c.bal.w0 += 100; let at = 0, seen = 0;
-  // the coins run ahead of the first reading: each group of wallets holds them just when it is read
-  c.onRead = w => { const n = Number(w.slice(1)); if (++seen <= 40 && n !== at) { c.move('w' + at, w, 100); at = n; } };
+test('coins that move while balances are read are never counted twice', async () => {
+  const c = chain(), N = 24;
+  c.bal.w0 = 100; for (let i = 0; i < N; i++) { c.cast('w' + i, 1); c.move('w' + i, 'w' + (i + 1), 100); }
+  c.move('w' + N, 'w0', 100);
+  // the coins are always in the wallet that is read next
+  let at = 'w0'; c.onRead = w => { if (w !== at) { c.move(at, w, 100); at = w; } };
   const r = await R.count(c.api);
-  assert.ok(r.up <= 140n, 'at most the coins there are: ' + r.up);
+  assert.strictEqual(r.complete, false, 'up ' + r.up); assert.ok(r.moving > 0);
+  c.onRead = null; const calm = await R.count(c.api);
+  assert.strictEqual(calm.complete, true); assert.strictEqual(calm.up, 100n); assert.strictEqual(calm.holding, 1);
+});
+test('a wallet used once during the count: counted again by itself, and then right', async () => {
+  const c = chain(); c.bal.a = 5; c.bal.b = 7; c.cast('a', 1); c.cast('b', 2);
+  c.onRead = () => { c.onRead = null; c.move('a', 'b', 5); };
+  const r = await R.count(c.api);
+  assert.deepStrictEqual([r.complete, r.up, r.down], [true, 0n, 12n]);
 });
 test('one wallet one vote: the contract total stands and no balance is read; a failed read is an error, not a zero', async () => {
   const c = chain({ mode: 0 });
@@ -81,10 +91,11 @@ test('one wallet one vote: the contract total stands and no balance is read; a f
   await assert.rejects(R.count({ ...d.api, balance: async () => undefined }), /balance/);
 });
 test('the words: true count first, an incomplete one says not to use it, one-wallet votes say empty wallets count', () => {
-  const tok = { sym: 'KOIN', dec: 8 }, base = { mode: 1, up: 100n * 10n ** 8n, down: 1000n * 10n ** 8n, was: { up: 2000n * 10n ** 8n, down: 1000n * 10n ** 8n }, voters: 21, changed: 19, complete: true, open: true };
-  assert.match(R.words(base, tok), /^Counted now: 100 KOIN up, 1,000 KOIN down, from 21 wallets\. .*2,000 KOIN up/);
+  const tok = { sym: 'KOIN', dec: 8 }, base = { mode: 1, up: 100n * 10n ** 8n, down: 1000n * 10n ** 8n, was: { up: 2000n * 10n ** 8n, down: 1000n * 10n ** 8n }, voters: 21, changed: 19, holding: 2, moving: 0, complete: true, open: true };
+  assert.match(R.words(base, tok), /^Counted now: 100 KOIN up, 1,000 KOIN down, from 21 wallets, of which 2 hold KOIN now\. .*2,000 KOIN up/);
   const bad = R.words({ ...base, complete: false }, tok);
-  assert.match(bad, /^Do not use this result/); assert.ok(!/100 KOIN/.test(bad.replace(/,/g, '')), 'no numbers to use by mistake');
+  assert.match(bad, /^Do not use this result/); assert.match(bad, /If this keeps happening, do not use/);
+  assert.match(R.words({ ...base, complete: false, moving: 1 }, tok), /1 voting wallet was in use during the count/); assert.ok(!/100 KOIN/.test(bad.replace(/,/g, '')), 'no numbers to use by mistake');
   assert.match(R.words({ ...base, mode: 0, up: 50n, down: 3n, voters: 53 }, null), /^50 up, 3 down, .*empty wallets count too/i);
   assert.match(R.words({ ...base, open: false, voters: 0 }, tok), /not open/);
 });

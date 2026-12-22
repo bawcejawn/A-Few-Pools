@@ -1,11 +1,11 @@
 // Owner page, "Check the result" of a Roadmap vote. On an item weighted by a token the contract counts each wallet's
 // balance as it was when that wallet voted, until someone calls recount for it. So before a result is used, this counts
 // it again without sending anything: every voter from the contract's own history, each with the balance it holds now.
-// The answer is `complete` only when the voters found add up exactly to the contract's own totals; otherwise the page
-// says not to use it. One-wallet items need no recount (each wallet is one vote, also an empty one).
+// The answer is `complete` only when the voters found add up exactly to the contract's own totals and no voter's wallet
+// was used during the count; otherwise the page says not to use it. One-wallet items need no recount (each wallet is one vote, also an empty one).
 // Browser: window.AFPVoteCount and the button. Node (tests): module.exports.
 (function (root) {
-  const MAX_PAGES = 400, AT_ONCE = 8;
+  const MAX_PAGES = 400, AT_ONCE = 8, TRIES = 3;
   const big = v => { try { const b = BigInt(String(v || '0')); return b > 0n ? b : 0n; } catch (e) { return 0n; } };
   const num = v => { const n = Number(v || 0); return Number.isSafeInteger(n) && n >= 0 ? n : 0; };
   // f over the list, a few at a time, answers in the list's order
@@ -35,26 +35,35 @@
   }
   const same = (a, b) => big(a.up) === big(b.up) && big(a.down) === big(b.down) && num(a.voters) === num(b.voters);
 
-  // reads: call(method, params), decode(event), tally(), vote(wallet), balance(token, wallet)
-  async function count(q) {
+  // reads: call(method, params), decode(event), tally(), vote(wallet), balance(token, wallet); settle(): a few seconds' wait
+  async function countOnce(q) {
     const t = await q.tally(), mode = num(t.mode);
-    const out = { mode, token: t.token || '', open: t.open === true, was: { up: big(t.up), down: big(t.down) }, up: big(t.up), down: big(t.down), voters: num(t.voters), changed: 0, complete: true };
+    const out = { mode, token: t.token || '', open: t.open === true, was: { up: big(t.up), down: big(t.down) }, up: big(t.up), down: big(t.down), voters: num(t.voters), holding: 0, changed: 0, moving: 0, complete: true };
     if (mode === 0 || !out.voters) return out;
     if (mode !== 1) return { ...out, complete: false };
-    const found = await voters(q);
-    const cast = (await each(found, async who => { const v = await q.vote(who); return { who, value: num(v.value), weight: big(v.weight) }; })).filter(v => v.value === 1 || v.value === 2);
-    const bal = async v => { const b = await q.balance(out.token, v.who); if (!/^\d+$/.test(String(b))) throw new Error('A balance could not be read. Try again in a minute.'); return BigInt(b); };
-    // read twice, the second time from the other end, and the lower one counts: coins sent from wallet to wallet while
-    // the balances are being read must not be seen in each of them
-    const first = await each(cast, bal), second = (await each([...cast].reverse(), bal)).reverse();
+    const cast = (await each(await voters(q), async who => { const v = await q.vote(who); return { who, value: num(v.value), weight: big(v.weight) }; })).filter(v => v.value === 1 || v.value === 2);
+    // The balances can't all be read in the same moment, so coins sent from wallet to wallet meanwhile could be seen in
+    // several of them. Every transfer adds an entry to the history of both wallets: only when no voter's history grew
+    // from before the first balance read until after the last one are these the balances of one single moment.
+    const newest = v => q.call('account_history.get_account_history', { address: v.who, limit: 1, ascending: false, irreversible: false }).then(r => { const x = ((r && r.values) || [])[0]; return x ? num(x.seq_num) : -1; });
+    const before = await each(cast, newest);
+    const now = await each(cast, async v => { const b = await q.balance(out.token, v.who); if (!/^\d+$/.test(String(b))) throw new Error('A balance could not be read. Try again in a minute.'); return BigInt(b); });
+    await q.settle(); // the history is written a moment after the balances
+    const after = await each(cast, newest);
     const sum = (value, f) => cast.reduce((s, v, i) => (v.value === value ? s + f(v, i) : s), 0n);
-    const now = (v, i) => (first[i] < second[i] ? first[i] : second[i]);
     const known = { up: sum(1, v => v.weight), down: sum(2, v => v.weight), voters: cast.length };
-    out.up = sum(1, now); out.down = sum(2, now);
-    out.changed = cast.filter((v, i) => now(v, i) !== v.weight).length;
-    // as many voters as the contract counts, with the same weights (nobody missing), and nobody voted meanwhile
-    out.complete = same(known, t) && same(t, await q.tally());
+    out.up = sum(1, (v, i) => now[i]); out.down = sum(2, (v, i) => now[i]);
+    out.holding = now.filter(b => b > 0n).length;
+    out.changed = cast.filter((v, i) => now[i] !== v.weight).length;
+    out.moving = cast.filter((v, i) => after[i] !== before[i]).length;
+    // as many voters as the contract counts, with the same weights (nobody missing), nobody moved coins, nobody voted meanwhile
+    out.complete = same(known, t) && !out.moving && same(t, await q.tally());
     return out;
+  }
+  async function count(q) {
+    let r;
+    for (let i = 0; i < TRIES; i++) { r = await countOnce(q); if (r.complete) break; }
+    return r;
   }
 
   const amt = (raw, dec) => {
@@ -67,10 +76,12 @@
     if (!r.voters) return r.open ? 'Nobody has voted on this item yet.' : 'This item is not open for votes, and nobody has voted on it.';
     if (r.mode === 0) return `${r.up} up, ${r.down} down, from ${wallets}. One wallet is one vote: empty wallets count too, and one person can have many. Read it as a hint, not as a head count.`;
     if (!tok) return 'Do not use this result: this item counts a token that is not on the official list.';
-    if (!r.complete) return 'Do not use this result yet: not every voter could be counted (the node left some out, or someone voted just now). Try again in a minute.';
+    if (!r.complete) return 'Do not use this result yet: it could not be counted reliably '
+      + (r.moving ? `(${r.moving === 1 ? '1 voting wallet was' : r.moving + ' voting wallets were'} in use during the count, so coins could have been counted twice)` : '(the node left some out, there is too much history to read, or someone voted just now)')
+      + '. Try again in a few minutes. If this keeps happening, do not use the result at all.';
     const a = x => amt(x, tok.dec) + ' ' + tok.sym;
-    return `Counted now: ${a(r.up)} up, ${a(r.down)} down, from ${wallets}. ` + (r.changed
-      ? `The Roadmap shows ${a(r.was.up)} up and ${a(r.was.down)} down: ${r.changed} of them hold a different amount than when they voted. Use the numbers counted now.`
+    return `Counted now: ${a(r.up)} up, ${a(r.down)} down, from ${wallets}, of which ${r.holding} hold ${tok.sym} now. ` + (r.changed
+      ? `The Roadmap shows ${a(r.was.up)} up and ${a(r.was.down)} down: ${r.changed} of them hold a different amount than when they were last counted. Use the numbers counted now.`
       : 'The Roadmap shows the same.');
   }
 
@@ -87,9 +98,9 @@
     const official = t => ((root.OFFICIAL_TOKENS || {}).koinos || []).find(x => x.id === t) || null;
     const res = async p => (await p).result || {};
     const say = s => { $('vtCheckOut').textContent = s; };
-    $('vtCheckBtn').disabled = true; say('Counting every voter. This can take a minute.');
+    $('vtCheckBtn').disabled = true; say('Counting every voter. This can take a few minutes.');
     try {
-      const r = await count({ id, item,
+      const r = await count({ id, item, settle: () => new Promise(f => setTimeout(f, 7000)), // two blocks
         call: (m, p) => A.provider.call(m, p), decode: e => c.decodeEvent(e),
         tally: async () => { const t = ((await res(c.functions.get_tallies({ ids: [item] }))).tallies || []).find(x => x.item === item); if (!t) throw new Error('The votes could not be read. Try again in a minute.'); return t; },
         vote: who => res(c.functions.get_vote({ voter: who, item })),
