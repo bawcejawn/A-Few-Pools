@@ -28,6 +28,12 @@ window.POOLS_CONFIG = {
   // on: a chain goes live only once its contract is listed (crossChain.deployments / escrowEvm) and its code and fee
   // wallet check out on chain.
   crossChain: { mainnet: false, deployments: {}, feeTo: { 'evm-1': '0xa7EDEaD00cA59C8Ef6c83Db9A328c5Af985B52Cb', 'evm-8453': '0xa7EDEaD00cA59C8Ef6c83Db9A328c5Af985B52Cb', 'evm-42161': '0xa7EDEaD00cA59C8Ef6c83Db9A328c5Af985B52Cb', 'evm-10': '0xa7EDEaD00cA59C8Ef6c83Db9A328c5Af985B52Cb', 'evm-137': '0xa7EDEaD00cA59C8Ef6c83Db9A328c5Af985B52Cb', 'evm-43114': '0xa7EDEaD00cA59C8Ef6c83Db9A328c5Af985B52Cb', 'evm-56': '0xa7EDEaD00cA59C8Ef6c83Db9A328c5Af985B52Cb' } }, // e.g. { mainnet: true, deployments: { 'koinos-mainnet': '1...', 'evm-8453': '0x...' }, feeTo: { 'evm-8453': '0x...' } }
+  // What the sealed Koinos swap lock (contracts/swaplock, afp-htlc/1) must be uploaded with: the ONE published place
+  // (audit AB-281). contracts/swaplock/deploy.js refuses anything else on mainnet, and the page refuses a lock whose
+  // settings on chain differ. caps: the most one claim pays, in the token's smallest units. Carl chose 1,000 KOIN on
+  // 2026-12-21: about $15 with KOIN at $0.015 (its price before the December bridge exploit). The lock counts KOIN, not
+  // dollars, and can never be changed after the upload. The fee wallet is feeTo above. tokens: KOIN only (AB-187).
+  koinosSwapLock: { feeBps: 15, caps: [{ token: '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', cap: '100000000000' }], tokens: ['19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK'] },
   owner: '1AWBxG97KSXZmeYKRTX8LnCRY9g3R8wjSU', // owner/admin wallet; shown as the pool operator; the contract itself decides who the owner is
   explorer: 'https://koinosscan.com/tx/',
   // WalletConnect (Reown) project for phone wallets. Not a secret: it ships in every page that uses WalletConnect.
