@@ -57,7 +57,7 @@ function answers(code: i32, pool_: Uint8Array): void {
   const res = code ? new chain.result(new Uint8Array(0), new chain.error_data("contract does not exist")) : new chain.result(Protobuf.encode(new pool.share_lock_settings(pool_), pool.share_lock_settings.encode));
   MockVM.setCallContractResults([new system_calls.exit_arguments(code, res)]);
 }
-// transfers that say "ok"; got[i] is what really arrives at the pool (the test harness reads it, as-pect.config.js)
+// transfers that say "ok"; got[i] is what really reaches (or leaves) the pool (the test harness reads it, as-pect.config.js)
 function delivers(got: u64[]): void {
   const list: system_calls.exit_arguments[] = [];
   for (let i = 0; i < got.length; i++) {
@@ -125,11 +125,13 @@ describe("a token must deliver what the books credit", () => {
     refused(() => { new Pool().swap(new pool.swap_arguments(LP, VETH, VUSDT, E8, 0, LP)); }, SHORT);
     delivers([1, 1]);
     refused(() => { new Pool().swap_exact_out(new pool.swap_exact_out_arguments(LP, VETH, VUSDT, 100 * E8, E8, LP)); }, SHORT);
-    delivers([E8, 1]);
+    okCalls(2);
     expect(new Pool().swap(new pool.swap_arguments(LP, VETH, VUSDT, E8, 0, LP)).value > 0).toBe(true);
   });
-  it("withdrawals never wait for it", () => {
-    setup(); sign(LP); delivers([0, 0]);
+  it("withdrawals are held to the exact amount too (every payout: pool-v5-payouts.spec.ts)", () => {
+    setup(); sign(LP); MockVM.commitTransaction(); delivers([0, 0]);
+    refused(() => { new Pool().remove_liquidity(new pool.remove_liquidity_arguments(LP, VETH, VUSDT, 1000000, 0, 0)); }, "this token did not move exactly the amount to pay, so the pool can not send it");
+    okCalls(2);
     const r = new Pool().remove_liquidity(new pool.remove_liquidity_arguments(LP, VETH, VUSDT, 1000000, 0, 0));
     expect(r.amount_a > 0 && r.amount_b > 0).toBe(true);
   });
