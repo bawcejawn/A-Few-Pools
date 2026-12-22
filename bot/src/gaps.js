@@ -35,6 +35,22 @@ class GapBook {
     }
   }
 
+  // what each pool-moving transaction really netted (chain.poolMoves(...).gains: tx id -> { address: { token: raw } }),
+  // so a lost gap is told at what the other bot got, not at what the bot had priced it at. The newest 500 are kept.
+  noteGains(gains) {
+    this.txGains = this.txGains || new Map();
+    for (const [tx, g] of gains || []) { if (typeof tx === 'string' && g && typeof g === 'object') this.txGains.set(tx, g); }
+    while (this.txGains.size > 500) this.txGains.delete(this.txGains.keys().next().value);
+  }
+  // the gains of a transaction for every address but the bot's own ([{ token, raw }]); null when not known
+  gainsOf(tx) {
+    const g = tx && this.txGains && this.txGains.get(tx);
+    if (!g) return null;
+    const out = [];
+    for (const [a, m] of Object.entries(g)) if (a !== this.self) for (const [token, raw] of Object.entries(m)) out.push({ token, raw });
+    return out;
+  }
+
   // the loops the bot sent (key -> 'landed' | 'refused'), so a lost gap can say whether we tried
   markSent(keys, outcome) {
     for (const k of keys) { const g = this.gaps.get(k); if (g) g.sent = outcome; }
