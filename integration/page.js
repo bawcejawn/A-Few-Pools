@@ -97,10 +97,12 @@ async function openPage(wif) {
   const POOL_SHA = require('crypto').createHash('sha256').update(fs.readFileSync(path.join(ROOT, 'contracts', 'pool', 'build', 'release', 'pool.wasm'))).digest('hex');
   proto.invokeGetContractMetadata = async function (id) {
     let r = null; try { r = await readMeta.call(this, id); } catch (e) { if (id !== D.pool) throw e; console.log('  [code pin] the local node could not read the pool metadata:', String(e && e.message).slice(0, 120)); }
-    if (id === D.pool && !(r && r.value && r.value.hash)) return { value: Object.assign({}, r && r.value, { hash: '0x1220' + POOL_SHA }) };
+    if (id === D.pool && !(r && r.value && r.value.hash)) return { value: Object.assign({}, r && r.value, { hash: '0x1220' + POOL_SHA, authorizes_call_contract: true, authorizes_transaction_application: true, authorizes_upload_contract: true }) }; // flags as the live pool has them
     return r;
   };
-  const pinCheck = w.AFPCodePin.check; w.AFPCodePin.check = function (...a) { pinChecks++; return pinCheck.apply(this, a); };
+  // the reviewed addresses (AB-201) are mainnet's: here the local pool's address stands in for the reviewed pool address
+  const pinCheck = w.AFPCodePin.check, local = { ...w.AFPCodePin.ADDRESSES, contract: [D.pool] };
+  w.AFPCodePin.check = function (p, ops, cfg, pins) { pinChecks++; return pinCheck.call(this, p, ops, cfg, pins, local); };
   // approve every review dialog automatically
   const timer = setInterval(() => {
     const m = w.document.getElementById('modal'); if (m && !m.hidden) m.querySelector('.mOk').click();
@@ -201,7 +203,8 @@ async function main() {
   const key = claimBtn.dataset.claim;
   const [a] = key.split('/');
   const koinBefore = await balance(D.koin, o.signer.address);
-  claimBtn.click();
+  // the page redraws this table on every refresh: click the button that is there now, a replaced one does nothing
+  o.w.document.querySelector(`#feeBody [data-claim="${key}"]`).click();
   await waitFor(() => confirmed(o, /^Claim/), 90000, 'claim confirmation');
   const claimed = (await balance(D.koin, o.signer.address)) - koinBefore;
   check('owner claims fees from the page', a !== 'KOIN' || claimed > 0n, { pool: key, koin: Number(claimed) / 1e8 });
@@ -217,9 +220,15 @@ async function main() {
   const lpAddr = Signer.fromWif(D.lp).address;
   set(o.$('fsAddr'), lpAddr);
   await idle(); o.$('fsGo').click();
-  await waitFor(() => confirmed(o, /^Set auto-claim/), 90000, 'fee settings confirmation');
-  const fsr = (await new Contract({ id: D.pool, abi: POOL_ABI, provider }).functions.get_fee_settings()).result || {};
-  check('owner sets the bot as fee collector from the page', fsr.collector === lpAddr && fsr.fee_to === lpAddr, fsr);
+  // AB-211: from pool v5 the setting waits 24 hours; the page shows it and can cancel it
+  await waitFor(() => confirmed(o, /^Name auto-claim/), 90000, 'fee settings confirmation');
+  const waitFs = async () => (await new Contract({ id: D.pool, abi: POOL_ABI, provider }).functions.get_pending_fee_settings()).result || {};
+  const fsr = await waitFs();
+  check('owner names the bot as fee collector from the page (it waits 24 hours)', fsr.collector === lpAddr && fsr.fee_to === lpAddr && Number(fsr.allowed_from) > Date.now(), fsr);
+  await waitFor(() => /^Waiting: collector/.test(o.$('fsWaitNow').textContent) && !o.$('fsCancel').disabled, 60000, 'the waiting fee setting on the page');
+  await idle(); o.$('fsCancel').click();
+  await waitFor(() => confirmed(o, /^Cancel the waiting fee/), 90000, 'cancel confirmation');
+  check('owner cancels the waiting setting from the page', !Number((await waitFs()).allowed_from || 0)); await idle();
   // v2 owner panel: pool fees within the caps, pause, announce / cancel an upgrade
   const PC = new Contract({ id: D.pool, abi: POOL_ABI, provider });
   const T = sym => ({ KOIN: D.koin, vETH: D.tokens.tETH, vUSDT: D.tokens.tUSDT, vUSDC: D.tokens.tUSDC })[sym];

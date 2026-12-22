@@ -51,27 +51,29 @@ const run = async bot => { bot.lastAgg = 0; await bot.aggCheck(); };
 // pretend the readings so far were taken `mins` minutes earlier (as if the checks had run then)
 const age = (bot, mins) => { for (const r of bot.agg.ref[X] || []) r.at -= mins * 60e3; };
 
-test('AB-089: a new fee token is not sold at the first look: the bot learns its price over 20 minutes first', async () => {
+// readings at the price of the moment, one per 16 minutes, as many as the bot needs (4 hours)
+const learn = async (bot, n = 16) => { for (let i = 0; i < n; i++) { await run(bot); age(bot, 16); } };
+
+test('AB-089/204: a new fee token is not sold at the first look: the bot learns its price over 4 hours first', async () => {
   const { bot, chain } = makeBot();
+  await learn(bot, 15);
+  assert.strictEqual(bot.agg.ref[X].length, 15);
+  assert.strictEqual(chain.sent.length, 0, '3 h 44 min of readings: still learning');
   await run(bot);
-  assert.strictEqual(chain.sent.length, 0, 'first look: waits');
-  assert.strictEqual(bot.agg.ref[X].length, 1);
-  age(bot, 10); await run(bot);
-  assert.strictEqual(chain.sent.length, 0, 'second look, 10 minutes: still learning');
-  age(bot, 15); await run(bot);
-  assert.strictEqual(chain.sent.length, 1, 'readings over 25 minutes at a steady price: sold');
+  assert.strictEqual(chain.sent.length, 1, 'readings over 4 hours at a steady price: sold');
 });
 
-test('AB-089: a price pushed down just now (20% under its usual price) is not sold into; the minimum is never below usual - 5%', async () => {
+test('AB-089: a price pushed down just now (36% less for the pile) is not sold into; the minimum is never below usual - 5%', async () => {
+  const usual = c => BigInt(c.res.b) * 1000n * E8 / (c.res.a + 1000n * E8); // about what 1000 X fetches
   const { bot, chain } = makeBot();
-  await run(bot); age(bot, 10); await run(bot); age(bot, 15);
-  const usualOut = BigInt(chain.res.b) * 1000n * E8 / (chain.res.a + 1000n * E8); // about what 1000 X fetched before
-  chain.res = { a: chain.res.a * 5n / 4n, b: chain.res.b * 4n / 5n }; // someone dumped X: 1000 X now fetches ~36% less
+  await learn(bot, 15);
+  const usualOut = usual(chain), n = bot.agg.ref[X].length;
+  chain.res = { a: chain.res.a * 5n / 4n, b: chain.res.b * 4n / 5n }; // someone dumped X
   await run(bot);
   assert.strictEqual(chain.sent.length, 0, 'pushed price: waits');
-  assert.ok(bot.agg.ref[X].length >= 3, 'the pushed reading is recorded, but only counts in later medians');
+  assert.strictEqual(bot.agg.ref[X].length, n, 'AB-204: and the pushed price is not recorded');
   // a small dip (2%) is sold, and the minimum is the reference less 5%, not the pushed price less 1%
-  const b2 = makeBot(); await run(b2.bot); age(b2.bot, 10); await run(b2.bot); age(b2.bot, 15);
+  const b2 = makeBot(); await learn(b2.bot, 15);
   b2.chain.res = { a: b2.chain.res.a, b: b2.chain.res.b * 98n / 100n };
   await run(b2.bot);
   assert.strictEqual(b2.chain.sent.length, 1);
@@ -163,7 +165,7 @@ test('AB-093: chain.poolOracle (the reinvest price check) asks the first rpc nod
 
 test('AB-089: on a 4.5% dip the minimum comes from the reference (above the quote now less 1%)', async () => {
   const { bot, chain } = makeBot();
-  await run(bot); age(bot, 10); await run(bot); age(bot, 15);
+  await learn(bot, 15);
   chain.res = { a: chain.res.a, b: chain.res.b * 955n / 1000n };
   const quote = chain.res.b * 1000n * E8 * 9975n / (chain.res.a * 10000n + 1000n * E8 * 9975n); // what 1000 X fetches now (0.25% fee)
   await run(bot);
@@ -176,8 +178,21 @@ test('AB-089: on a 4.5% dip the minimum comes from the reference (above the quot
 test('AB-089: a growing pile is not mistaken for a price drop (the price is read for a small probe amount)', async () => {
   const { bot, chain } = makeBot({ a: 20000n * E8, b: 2000n * E8 }); // a shallow pool: 1000 X is 5% of it
   bot.agg.owed[X] = String(10n * E8); bot.saveAgg();
-  await run(bot); age(bot, 10); await run(bot); age(bot, 15);
+  await learn(bot, 15);
   bot.agg.owed[X] = String(1000n * E8); bot.saveAgg(); // fees piled up: a 100x bigger pile
   await run(bot);
   assert.strictEqual(chain.sent.length, 1, 'same price, bigger pile: sold');
+});
+
+test('AB-204: dust too small to price teaches the bot nothing; a pile whose 1% rounds badly is priced as a whole', async () => {
+  const { bot, chain } = makeBot();
+  const one = chain.res.a / chain.res.b; // X units per KOIN unit
+  bot.agg.owed[X] = String(one * 199n); bot.saveAgg(); // 1% of it fetches 1 unit instead of 1.99
+  await learn(bot, 16);
+  assert.ok(!(bot.agg.ref[X] || []).length, 'no reading');
+  assert.ok(bot.agg.small[X], 'it counts as a small pile');
+  bot.agg.owed[X] = String(one * 199000n); bot.saveAgg();
+  await run(bot);
+  const got = bot.agg.ref[X][0].rate, want = Number(chain.res.b) / Number(chain.res.a);
+  assert.ok(Math.abs(got / want - 1) < 0.01, got + ' ' + want);
 });

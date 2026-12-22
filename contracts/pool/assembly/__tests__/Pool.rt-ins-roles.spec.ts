@@ -6,6 +6,7 @@
 import { Base58, MockVM, System, authority, chain, system_calls, value } from "@koinos/sdk-as";
 import { Pool } from "../Pool";
 import { pool } from "../proto/pool";
+import { feesOn } from "./fee-helpers";
 
 const CONTRACT_ID = Base58.decode("1DQzuCcTKacbs9GGScRTU1Hc8BsyARTPqe");
 const OWNER = Base58.decode("1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd");
@@ -62,7 +63,7 @@ describe("Pool rt-ins roles", () => {
     expect(lpShares > 0).toBe(true, "LP holds shares");
     // the owner uses every power it has: fee settings to itself, a claim (v5: only to the owner or fee_to), a new pool
     authorize([OWNER]);
-    p.set_fee_settings(new pool.fee_settings(OWNER, OWNER));
+    feesOn(p, new pool.fee_settings(OWNER, OWNER));
     okCalls(2);
     p.claim_owner_fees(new pool.claim_arguments(VETH, VUSDT, OWNER));
     p.create_pool(new pool.create_pool_arguments(VETH, OTHER, 1));
@@ -107,7 +108,7 @@ describe("Pool rt-ins roles", () => {
   it("rt-ins fee and owner share stay fixed after every owner action", () => {
     const p = setupWithLp();
     authorize([OWNER]);
-    p.set_fee_settings(new pool.fee_settings(COLLECTOR, COLLECTOR));
+    feesOn(p, new pool.fee_settings(COLLECTOR, COLLECTOR));
     okCalls(2);
     p.claim_owner_fees(new pool.claim_arguments(VUSDT, VETH, OWNER));
     const info = p.get_pool(new pool.pair_arguments(VUSDT, VETH));
@@ -128,7 +129,7 @@ describe("Pool rt-ins roles", () => {
   it("rt-ins collector cannot change fee_to", () => {
     const p = setupWithLp();
     authorize([OWNER]);
-    p.set_fee_settings(new pool.fee_settings(OWNER, COLLECTOR)); // fee_to = OWNER, collector = COLLECTOR
+    feesOn(p, new pool.fee_settings(OWNER, COLLECTOR)); // fee_to = OWNER, collector = COLLECTOR
     MockVM.commitTransaction(); // AB-036: save setup so the refused call below rolls back only itself
     expect(() => {
       const p2 = new Pool();
@@ -142,7 +143,7 @@ describe("Pool rt-ins roles", () => {
   it("rt-ins collector claim empties only owner fees", () => {
     const p = setupWithLp();
     authorize([OWNER]);
-    p.set_fee_settings(new pool.fee_settings(OWNER, COLLECTOR));
+    feesOn(p, new pool.fee_settings(OWNER, COLLECTOR));
     const before = p.get_pool(new pool.pair_arguments(VETH, VUSDT));
     authorize([COLLECTOR]);
     okCalls(2);
@@ -156,7 +157,7 @@ describe("Pool rt-ins roles", () => {
   it("rt-ins collector cannot create pools", () => {
     const p = setupWithLp();
     authorize([OWNER]);
-    p.set_fee_settings(new pool.fee_settings(OWNER, COLLECTOR));
+    feesOn(p, new pool.fee_settings(OWNER, COLLECTOR));
     MockVM.commitTransaction(); // AB-036: save setup so the refused call below rolls back only itself
     expect(() => {
       const p2 = new Pool();

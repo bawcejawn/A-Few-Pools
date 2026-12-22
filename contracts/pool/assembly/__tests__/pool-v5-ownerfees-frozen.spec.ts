@@ -4,6 +4,7 @@
 import { Arrays, Base58, MockVM, Protobuf, authority, chain, system_calls } from "@koinos/sdk-as";
 import { Pool } from "../Pool";
 import { pool } from "../proto/pool";
+import { feesOn } from "./fee-helpers";
 
 const CONTRACT_ID = Base58.decode("1DQzuCcTKacbs9GGScRTU1Hc8BsyARTPqe");
 const OWNER = Base58.decode("1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd");
@@ -130,7 +131,7 @@ describe("pool v5 AB-050 owner fees with one frozen token", () => {
   it("the fee collector can hold a side too: the other side goes to fee_to, the held side stays owed", () => {
     const p = setup();
     authorize(OWNER);
-    p.set_fee_settings(new pool.fee_settings(USER, STRANGER));
+    feesOn(p, new pool.fee_settings(USER, STRANGER));
     MockVM.commitTransaction();
     const before = info(p);
     authorize(STRANGER); okCalls(1);

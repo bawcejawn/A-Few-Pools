@@ -16,6 +16,7 @@
 // transferAt).
 import { Pool } from "../Pool";
 import { pool } from "../proto/pool";
+import { feesOn } from "./fee-helpers";
 import { Arrays, Base58, MockVM, Protobuf, authority, chain, system_calls } from "@koinos/sdk-as";
 
 const CONTRACT_ID = Base58.decode("1KfQ4ACh1xX2b6nRgW6rKabDakC8S1MohD");
@@ -68,7 +69,7 @@ function v1State(): Pool {
   auth(CONTRACT_ID);
   p.initialize(new pool.initialize_arguments(OWNER));
   auth(OWNER);
-  p.set_fee_settings(new pool.fee_settings(FEE_TO, COLLECTOR));
+  feesOn(p, new pool.fee_settings(FEE_TO, COLLECTOR));
   TA = lt(VETH, VUSDT) ? VETH : VUSDT;
   TB = lt(VETH, VUSDT) ? VUSDT : VETH;
   const key = concat(TA, TB);

@@ -24,7 +24,7 @@ if (cfg.mode === 'live' && !new Notifier(cfg, () => {}, path.join(__dirname, '..
 const { acquireLock } = require('./guard');
 const dataDir = path.join(__dirname, '..', 'data');
 fs.mkdirSync(dataDir, { recursive: true });
-try { acquireLock(dataDir); } catch (e) { console.error(e.message); process.exit(3); }
+try { acquireLock(dataDir); } catch (e) { console.error(e.message); process.exit(e.code === 'BOT_RUNNING' ? 3 : 1); } // 3: start-bot.bat closes; 1: it tries again in 10 s
 const bot = new Bot(cfg);
 process.on('SIGINT', () => { console.log('summary', bot.summary()); process.exit(0); });
 bot.run();
