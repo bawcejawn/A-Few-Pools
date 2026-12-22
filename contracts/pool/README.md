@@ -79,7 +79,7 @@ windows of many minutes, and check the pool has real liquidity: a nearly empty p
 
 ## Build and test
 ```
-npm install
+npm ci --workspaces=false
 npm run build   # build/release/pool.wasm + build/pool-abi.json
 npm test        # unit tests on the Koinos mock VM
 ```
