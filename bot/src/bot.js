@@ -2018,7 +2018,11 @@ class Bot {
     if (!s || typeof s !== 'object' || s.contract !== contract) s = { contract };
 // a time anyone can write into an event: one no clock can show must not stop the whole check
     const when = ms => { const n = Number(ms); return !(n > 0) ? '-' : n > 8.64e15 ? `an impossible time (${String(ms).slice(0, 30)})` : new Date(n).toLocaleString('en-US', { timeZone: c.timeZone || 'America/New_York', dateStyle: 'medium', timeStyle: 'short' }) + ` (${new Date(n).toISOString()})`; };
-    const st = await this.chain.upgradeState(contract, undefined, t.kind);
+    // when the contract's state (or owner) can't be read, its history still is: an upload or a pause is told all the same,
+    // and the failed read is reported at the end
+    let st, readErr = null;
+    try { st = await this.chain.upgradeState(contract, undefined, t.kind); }
+    catch (e) { if (!s.started) throw e; readErr = e; st = { announcedAt: s.announcedAt, allowedFrom: '0', allowedUntil: '0', hash: s.hash, flags: s.flags }; }
     const alerts = [];
     const panel = 'https://afewpools.com/#pools';
     if (!s.started) {
@@ -2035,9 +2039,9 @@ class Bot {
             : `The upgrade announcement of ${n} contract \`${contract}\` (made ${when(s.announcedAt)}) is now cancelled.` });
       }
       // keyed by old -> new and the time: a change back to code seen before (A -> B -> A -> B) emails every time (AB-047)
-      if (st.hash && s.hash && st.hash !== s.hash) alerts.push({ key: `hash:${s.hash}>${st.hash}@${Date.now()}`, title: `ALERT: ${n} contract CODE CHANGED`,
+      if (st.hash && s.hash && st.hash !== s.hash) alerts.push({ key: `hash:${s.hash}>${st.hash}@${Date.now()}.${s.changes = (s.changes || 0) + 1}`, title: `ALERT: ${n} contract CODE CHANGED`,
         body: `The code of ${n} contract \`${contract}\` changed.\n\nOld hash: \`${s.hash}\`\nNew hash: \`${st.hash}\`\nPermissions: ${st.flags}\n\n**If you did not upload this, stop using the ${n} and check it now.**` });
-      else if (st.flags && s.flags && st.flags !== s.flags) alerts.push({ key: `flags:${s.flags}>${st.flags}@${Date.now()}`, title: `ALERT: ${n} contract permissions changed`,
+      else if (st.flags && s.flags && st.flags !== s.flags) alerts.push({ key: `flags:${s.flags}>${st.flags}@${Date.now()}.${s.changes = (s.changes || 0) + 1}`, title: `ALERT: ${n} contract permissions changed`,
         body: `The permission flags of ${n} contract \`${contract}\` changed.\n\nBefore: ${s.flags}\nNow: ${st.flags}` });
     }
     // events in the contract's history since the last check
@@ -2048,7 +2052,7 @@ class Bot {
     let ho = { events: [], next: null }, hOld = { events: [] }, owner = null;
     const ownerAlerts = []; let ownerHistMissing = false;
     if (this.chain.getOwner && t.kind !== 'sharelock') {
-      owner = await this.chain.getOwner(contract, t.kind);
+      try { owner = await this.chain.getOwner(contract, t.kind); } catch (e) { if (!s.owner) throw e; readErr = readErr || e; owner = s.owner; }
       if (owner && owner !== contract) {
         const fresh = s.owner !== owner || s.ownerSeq == null;
         ho = await this.chain.upgradeEvents(owner, fresh ? null : s.ownerSeq, undefined, { contract });
@@ -2058,12 +2062,12 @@ class Bot {
       // a handover is itself an alert, and the OLD owner's history is read up to now in the same check, so an
       // announce + upload paid by the old owner (or the handover event, which names the old owner) is never skipped
       if (s.owner && owner !== s.owner) {
-        ownerAlerts.push({ key: `owner:${s.owner}>${owner}@${Date.now()}`, title: `ALERT: ${n} contract OWNER CHANGED`,
+        ownerAlerts.push({ key: `owner:${s.owner}>${owner}@${Date.now()}.${s.changes = (s.changes || 0) + 1}`, title: `ALERT: ${n} contract OWNER CHANGED`,
           body: `The owner of ${n} contract \`${contract}\` changed.\n\nBefore: \`${s.owner}\`\nNow: \`${owner}\`\n\n**If you did not do this, stop using the ${n} and check it now.**` });
         if (s.ownerSeq != null && s.owner !== contract) hOld = await this.chain.upgradeEvents(s.owner, s.ownerSeq, undefined, { contract });
       }
     }
-    s.seen = Array.isArray(s.seen) ? s.seen.slice(-50) : [];
+    s.seen = Array.isArray(s.seen) ? s.seen.slice(-1000) : [];
     alerts.push(...ownerAlerts);
     // AB-207: one transaction can hold the same event more than once (pause, then resume): each one counts. The same
     // event listed in both histories has the same place in its transaction, so it is still one.
@@ -2138,6 +2142,7 @@ class Bot {
       // AB-101: a pause or resume that changes nothing (the same state again) is no email: a flood of no-op pauses
       // must not crowd out a later code-change alert. The last state seen is kept per contract (and per token).
       else if (e.name === 'pool.paused_event' && !a.decodeFailed && s.paused === !!a.paused) continue;
+      else if (e.name === 'pool.token_paused_event' && a.decodeFailed) alerts.push({ key, title: `ALERT: ${n}: a token was paused or resumed (could not read which)`, body: `Transaction ${e.tx} paused or resumed a token in ${n} contract \`${contract}\`, but the event could not be read.\n\n**If you did not do this, check the Owner panel (${panel}) now.**` });
       else if (e.name === 'pool.token_paused_event' && (s.tokenPaused || {})[a.token || '?'] === !!a.value) continue;
       else if (e.name === 'pool.paused_event') { s.paused = a.decodeFailed ? null : !!a.paused; flips.push({ e, key, paused: s.paused }); }
       else if (e.name === 'pool.token_paused_event' && ((s.tokenPaused = { ...(s.tokenPaused || {}), [a.token || '?']: !!a.value }), true)) alerts.push({ key, low: true, title: a.value ? `${n}: a token was PAUSED` : `${n}: a token was resumed`, body: `Transaction ${e.tx} ${a.value ? 'paused' : 'resumed'} token \`${a.token || '?'}\` in ${n} contract \`${contract}\` (by \`${a.by || '?'}\`). Withdrawals always work.\n\nIf you did not do this, check the Owner panel (${panel}).` });
@@ -2149,6 +2154,7 @@ class Bot {
         alerts.push({ key, title: t.kind !== 'pool' ? `${N} upgrade window closed (on chain)` : `${N} upgrade announcement cancelled (on chain)`, body: t.kind !== 'pool' ? `Transaction ${e.tx} closed the upgrade window of ${n} contract \`${contract}\`.` : `Transaction ${e.tx} cancelled the upgrade announcement of ${n} contract \`${contract}\`.` });
       } else alerts.push({ key: a.announced_at ? 'ann:' + String(a.announced_at) : key, title: `ALERT: ${n} upgrade ANNOUNCED (on chain)`, body: `Transaction ${e.tx} announced an upgrade of ${n} contract \`${contract}\` at ${when(a.announced_at)}; upload allowed ${when(a.allowed_from || a.announced_at)} to ${when(a.allowed_until)}.${a.code_sha256 ? ` It names new code \`${Buffer.from(String(a.code_sha256), 'base64url').toString('hex')}\`: check that it is the build Claude gave you.` : ''}\n\n**If you did not do this, cancel it now** in the Owner panel (${panel}).` });
     }
+    s.pending = Array.isArray(s.pending) ? s.pending : [];
     const tail = `\n\n**If you did not do this, check the Owner panel (${panel}) now.**`;
     const txs = list => { const t = [...new Set(list.map(x => x.e.tx))]; return `Transaction${t.length === 1 ? '' : 's'} ${t.slice(-5).join(', ')}${t.length > 5 ? ` (the last 5 of ${t.length})` : ''}`; };
     if (flips.length) {
@@ -2159,8 +2165,10 @@ class Bot {
       let live = null; if (t.kind === 'pool' && this.chain.poolPaused) try { live = !!(await this.chain.poolPaused(contract)); } catch (e) { /* the event's word */ }
       const now = last == null ? live : live == null || live === last ? last : null;
       const odd = now == null && last != null ? ` The last switch ${last ? 'PAUSED' : 'resumed'} it, but the contract answered that it is ${live ? 'PAUSED' : 'running'} right now: look at the Owner panel to see which it is.` : '';
-      const times = flips.length > 1 ? ` It was switched ${flips.length} times since the last check.` : '';
-      alerts.push({ key: 'pause:' + flips[flips.length - 1].key, pause: true, title: now == null ? `ALERT: ${n} contract paused or resumed` : now ? `ALERT: ${n} contract PAUSED` : `ALERT: ${n} contract resumed`,
+      // an alert about earlier switches that is still waiting is replaced by this one, which counts them too
+      const count = flips.length + s.pending.filter(p => p.pause).reduce((x, p) => x + (p.count || 1), 0);
+      const times = count > 1 ? ` It was switched ${count} times since the last email about it.` : '';
+      alerts.push({ key: 'pause:' + flips[flips.length - 1].key, pause: true, count, title: now == null ? `ALERT: ${n} contract paused or resumed` : now ? `ALERT: ${n} contract PAUSED` : `ALERT: ${n} contract resumed`,
         body: `${txs(flips)} ${now == null ? 'paused or resumed' + (odd ? '' : ' (the event could not be read)') : now ? 'paused' : 'resumed'} ${t.kind === 'pool' ? 'swaps and deposits in every pool' : 'new deals'} of ${n} contract \`${contract}\`.${times}${odd} Withdrawals${t.kind === 'pool' ? '' : ' and cancels'} always work.${tail}` });
     }
     if (settings.length) {
@@ -2179,7 +2187,6 @@ class Bot {
     }
     // every alert waits in `pending` (saved) until its email is really sent, so a GitHub hiccup never loses one;
     // the same announcement seen both ways (state and event) has one key, so it is one email
-    s.pending = Array.isArray(s.pending) ? s.pending : [];
     // a pause alert that is still waiting is replaced by the newer one: only the state it is in now matters
     if (alerts.some(al => al.pause)) s.pending = s.pending.filter(p => !p.pause);
     for (const al of alerts) {
@@ -2201,17 +2208,39 @@ class Bot {
     const save = () => { if (run != null && this.upgradeBusyAt !== run) throw new Error('check ran past its deadline; a newer check owns the state'); fs.writeFileSync(this.upgradeFile(t), JSON.stringify(s)); }; // a failed save is an error (never a silent resend loop)
     save();
     const left = [];
-    // AB-121: each code, upload, announcement or owner alert is its own email (kind "upgrade"). All waiting low notes
-    // (token pauses and resumes, limits, lowered fees) of this contract go out as ONE summary email of the signed kind
-    // "notes" with an allowance of its own at the worker (AB-207), so whoever has only the alerts secret
-    // can't use it up, and a flood of token pauses can't hold back another contract's upgrade alert. After a failed
-    // send the rest waits for the next check (no resend storm).
-    let failed = false;
-    for (const al of s.pending.filter(a => !a.low)) {
+    // AB-121: each code, permission, owner or upload alert is its own email (kind "upgrade"), sent at once. Everything an
+    // owner or guardian key can do again and again for almost nothing (announce, switch, set) is limited per contract,
+    // so a flood of it on one contract can't use up the worker's allowance (30 an hour, 300 a day) and hold back a code
+    // change on another: pauses have 6 emails, then one per half hour, and so do all the others together. When more
+    // wait than may go out now, they go out as ONE email that lists them (the announcement that stands now on its own); when none may go out, they wait (at most half
+    // an hour). All waiting low notes (token pauses and resumes, limits, lowered fees) of this contract go out as ONE
+    // summary email of the signed kind "notes" with an allowance of its own at the worker (AB-207), so whoever has only
+    // the alerts secret can't use it up. After a failed send the rest waits for the next check (no resend storm).
+    let failed = false, held = 0;
+    const slots = k => { const b = s.budget = s.budget && typeof s.budget === 'object' ? s.budget : {}, now = Date.now(), c = b[k]; const left_ = c && Number.isFinite(c.n) && c.at <= now ? Math.min(6, c.n + (now - c.at) / 18e5) : 6; b[k] = { n: left_, at: now }; return Math.floor(left_); };
+    const post = async al => {
       let ok = false;
       if (!failed) { try { ok = await this.notifier.send('alert', 'upgrade:' + al.key, al.title, al.body, 0); } catch (e) { this.log('upgrade alert email failed: ' + e.message); } }
       if (ok) s.seen.push('sent:' + al.key); else { left.push(al); failed = true; }
+      return ok;
+    };
+    const full = s.pending.filter(a => !a.low), must = full.filter(a => /^(start|hash:|flags:|owner:)/.test(a.key) || /:upload_contract/.test(a.key));
+    const standing = full.filter(a => st.announcedAt !== '0' && a.key === 'ann:' + st.announcedAt);
+    let rest = full.filter(a => !must.includes(a) && !a.pause && !standing.includes(a));
+    const line = al => al.lines || [`- ${al.title}: ${String(al.body).replace(/\*\*[\s\S]*?\*\*/g, '').replace(/\s+/g, ' ').trim().slice(0, 400)}`];
+    const merge = list => { const lines = list.flatMap(line), count = list.reduce((x, al) => x + (al.lines ? al.count : 1), 0), shown = lines.slice(-40);
+      return { key: 'many:' + list[list.length - 1].key.replace(/^many:/, ''), count, lines: shown, title: `ALERT: ${count} owner changes to the ${n} contract`,
+        body: `${count} changes to ${n} contract \`${contract}\` came close together, so they are in one email${count > shown.length ? ` (the last ${shown.length}; the bot log lists them all)` : ''}:\n\n${shown.join('\n')}${tail}` }; };
+    const room = slots('rest') - standing.length, many = rest.length > Math.max(1, room);
+    if (many) rest = [merge(rest)];
+    // `full` is already in order of importance; a merged email goes last
+    const queue = many ? [...full.filter(a => must.includes(a) || a.pause || standing.includes(a)), ...rest] : full;
+    for (const al of queue) {
+      const k = must.includes(al) ? null : al.pause ? 'pause' : 'rest';
+      if (k && slots(k) < 1) { left.push(al); held++; continue; }
+      if (await post(al) && k) s.budget[k].n -= 1;
     }
+    if (held) this.logEvery('upgrade-held:' + contract, 1800e3, `UPGRADE WATCH: ${held} alert email(s) about the ${n} contract wait up to half an hour (many changes close together)`);
     const lows = s.pending.filter(a => a.low);
     if (lows.length) {
       let ok = false;
@@ -2222,9 +2251,10 @@ class Bot {
       }
       if (ok) for (const a of lows) s.seen.push('sent:' + a.key); else left.push(...lows);
     }
-    s.pending = left; s.seen = s.seen.slice(-Math.max(100, lows.length + 100));
+    s.pending = left; s.seen = s.seen.slice(-1000);
     save();
-    if (left.length) throw new Error(`${left.length} upgrade alert email(s) not sent yet; retrying every check`);
+    if (left.length > held) throw new Error(`${left.length - held} upgrade alert email(s) not sent yet; retrying every check`);
+    if (readErr) throw readErr;
     if (!st.hash) throw new Error(`could not read the ${n} contract code hash from any node`);
     if (ownerHistMissing) throw new Error(`could not read the ${n} contract owner's history`);
     return alerts.length;

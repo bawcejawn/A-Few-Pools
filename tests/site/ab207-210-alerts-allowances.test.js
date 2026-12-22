@@ -18,16 +18,16 @@ const subjectOf = raw => /Subject: ((?:=\?UTF-8\?B\?[^?]+\?=(?:\r\n )?)+)/.exec(
 
 async function setup() {
   const W = await load(), store = new Map(), sent = [];
-  const st = { down: false };
+  const st = { down: false, store };
   const lim = new W.AlertLimiter({ storage: { get: async k => store.get(k), put: async (k, v) => { store.set(k, v); } } });
   const f = async (p, body) => lim.fetch(new Request('https://limiter' + p, body === undefined ? undefined : { method: 'POST', body: JSON.stringify(body) }));
-  const limiter = () => ({ take: async b => (await f('/take?b=' + b)).ok, refund: async b => { await f('/refund?b=' + b); }, get: async k => (await f('/get?k=' + k)).json(), put: async (k, v) => { await f('/put?k=' + k, v); }, setPause: async d => ({ ok: (await f('/pause', d)).ok }) });
+  const limiter = () => ({ take: async b => (await f('/take?b=' + b)).ok, refund: async b => { await f('/refund?b=' + b); }, get: async k => (await f('/get?k=' + k)).json(), put: async (k, v) => { await f('/put?k=' + k, v); }, setPause: async d => { if (st.race) { const g = st.race; st.race = null; await g(); } const r = await f('/pause', d); return r.ok ? { ok: true, resumed: (await r.json()).resumed } : { ok: false }; } });
   const env = { ALERT_SECRET: SECRET, ALERT_TO: 'owner@example.com', ALERT_FROM: 'bot-alerts@afewpools.com', PAUSE_PUBKEY: PAUSE.pub, BOT_PUBKEY: BOT.pub,
     EMAIL: { send: async m => { if (st.down) throw new Error('down'); sent.push({ title: subjectOf(m.raw), body: decode(m.raw) }); } } };
   const deps = { EmailMessage: FakeMsg, limiter };
   const send = (body, signed) => { const text = JSON.stringify({ ...body, sentAt: Date.now() }); const headers = { authorization: 'Bearer ' + SECRET }; if (signed) headers['x-afp-sig'] = crypto.sign(null, Buffer.from('afp-bot:send:' + text), BOT.priv).toString('base64'); return W.handle(new Request('https://w.example/send', { method: 'POST', headers, body: text }), env, deps); };
   let seq = Date.now();
-  const decide = async paused => { const s = ++seq; const r = await W.handle(new Request('https://w.example/pause', { method: 'POST', body: JSON.stringify({ seq: s, paused, sig: crypto.sign(null, Buffer.from(W.pauseMessage(s, paused)), PAUSE.priv).toString('base64') }) }), env, deps); assert.strictEqual(r.status, 200); return s; };
+  const decide = async (paused, ahead = 0) => { const s = ++seq + ahead; const r = await W.handle(new Request('https://w.example/pause', { method: 'POST', body: JSON.stringify({ seq: s, paused, sig: crypto.sign(null, Buffer.from(W.pauseMessage(s, paused)), PAUSE.priv).toString('base64') }) }), env, deps); assert.strictEqual(r.status, 200); return s; };
   return { W, store, sent, st, env, deps, limiter, send, decide, cron: now => W.cronCheck(env, deps, now) };
 }
 
@@ -85,7 +85,18 @@ test('AB-210: resumes that arrive while an email is going out are counted, not l
   env.EMAIL.send = async m => { if (once) { once = false; await decide(true); await decide(false); } return real(m); };
   await W.cronCheck(env, deps, Date.now() + 16 * 60e3);
   assert.match(sent.at(-1).body, /remote|resumes trading/);
-  assert.strictEqual(store.get('pausemail').waiting, 1, 'the one that came during the send is told next time');
+  assert.strictEqual(store.get('pausemail').total - store.get('pausemail').told, 1, 'the one that came during the send is told next time');
+});
+
+test('AB-210: a pause that lands while a "running" decision is being stored: undoing it is a resume, and is emailed', async () => {
+  const { sent, st, decide } = await setup();
+  await decide(false); sent.length = 0;
+  // the owner's pause arrives after the other request read "running already" and before it is stored
+  st.race = async () => { await decide(true); };
+  await decide(false, 1000);
+  assert.strictEqual(sent.length, 0, 'within 15 minutes of the last email: counted');
+  const { store } = st;
+  assert.strictEqual(store.get('pausemail').total - store.get('pausemail').told, 1);
 });
 
 test('AB-210: counting emails never touches the stored pause decision, heartbeat or notes', async () => {

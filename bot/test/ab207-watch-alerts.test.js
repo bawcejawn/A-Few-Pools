@@ -79,7 +79,8 @@ test('AB-207: a burst of other owner switches can\'t use up the allowance before
   assert.deepStrictEqual(st.mails.map(m => m.title), ['ALERT: pool contract resumed']);
   st.quota = Infinity;
   await bot.upgradeWatch(t);
-  assert.strictEqual(st.mails.filter(m => /guardian/.test(m.title)).length, 40);
+  assert.deepStrictEqual(st.mails.slice(1).map(m => m.title), ['ALERT: 40 owner changes to the pool contract']);
+  assert.strictEqual(st.mails[1].body.match(/guardian changed/g).length, 40);
 });
 
 const basket = o => ({ owner: OWNER, fee_to: OWNER, pay_token: TOK, price_per_week: '1000000000', request_fee: '100000000', max_active: 50, ...o });
@@ -133,6 +134,53 @@ test('AB-207: a flood of announcements can\'t hold back a pause; code changes an
   bot.chain.upgradeState = async () => ({ announcedAt: '1766275200059', allowedFrom: '1766275200059', allowedUntil: '1766275300000', hash: 'h', flags: 'f' });
   await assert.rejects(bot.upgradeWatch(t), /not sent yet/);
   assert.deepStrictEqual(st.mails.map(m => m.title), ['ALERT: new code UPLOADED to the pool contract', 'ALERT: pool contract PAUSED', 'ALERT: pool upgrade ANNOUNCED']);
+});
+
+test('AB-207: a day-long flood of owner switches on the pool leaves room for a code change on another contract', async () => {
+  const { bot, st, t, check } = mk();
+  await check();
+  const real = Date.now, T = real();
+  let sent = 0, longest = 0, last = 0;
+  try {
+    for (let i = 1; i <= 288; i++) { // every 5 minutes for a day: 20 switches and a pause or resume
+      Date.now = () => T + i * 5 * 60e3;
+      const m = await check(...Array.from({ length: 20 }, (_, j) => ({ name: 'pool.guardian_event', tx: `0x${i}-${j}`, args: { value: A2 } })), pause('0xp' + i, i % 2 === 1));
+      sent += m.length;
+      if (m.length) { longest = Math.max(longest, i - last); last = i; }
+    }
+  } finally { Date.now = real; }
+  assert.ok(sent <= 120, 'emails in the day: ' + sent);
+  assert.ok(longest <= 7, 'never quiet for more than about half an hour: ' + longest * 5);
+  // two contracts flooded all day still fit the worker's day (300)
+  const W = await import(require('url').pathToFileURL(path.join(__dirname, '..', '..', 'workers', 'alerts', 'worker.mjs')).href);
+  assert.ok(2 * sent < W.LIMITS.upgrade.perDay - 50);
+});
+
+test('AB-207: a resume whose email is still waiting is counted in the pause email that replaces it', async () => {
+  const { bot, st, t, check } = mk();
+  await check(); await check(pause('0x1', true));
+  st.quota = 0; st.events.push(pause('0x2', false)); await assert.rejects(bot.upgradeWatch(t), /not sent yet/);
+  st.quota = Infinity;
+  const m = await check(pause('0x3', true));
+  assert.deepStrictEqual(m.map(x => x.title), ['ALERT: pool contract PAUSED']);
+  assert.match(m[0].body, /switched 2 times since the last email/);
+});
+
+test('AB-207: token pauses that can\'t be read are each a full alert', async () => {
+  const { check } = mk(); await check();
+  const m = await check(...[1, 2].map(i => ({ name: 'pool.token_paused_event', tx: '0x' + i, args: { decodeFailed: true } })));
+  assert.strictEqual(m.length, 2);
+  assert.match(m[0].title, /could not read which/);
+});
+
+test('AB-133/207: while the first node can\'t give the contract\'s state or owner, an upload in the history is still emailed, and the check counts as failed', async () => {
+  const { bot, st, t, check } = mk(); await check();
+  bot.chain.upgradeState = bot.chain.getOwner = async () => { throw new Error('first node down'); };
+  st.mails.length = 0; st.events.push({ name: 'upload_contract', tx: '0xu', args: {} });
+  await assert.rejects(bot.upgradeWatch(t), /first node down/);
+  assert.deepStrictEqual(st.mails.map(m => m.title), ['ALERT: new code UPLOADED to the pool contract']);
+  const fresh = mk(); fresh.bot.chain.upgradeState = async () => { throw new Error('first node down'); };
+  await assert.rejects(fresh.check(), /first node down/);
 });
 
 test('AB-207: an event with an impossible time is still told and never stops the check', async () => {

@@ -26,7 +26,7 @@
 // "resume": the resume emails of the /pause route (AB-210). "system": the cron's own emails, which no route can reach.
 // Only emails that really went out count.
 export const LIMITS = {
-  upgrade: { perHour: 30, perDay: 200 }, urgent: { perHour: 20, perDay: 100 }, normal: { perHour: 10, perDay: 50 }, digest: { perHour: 1, perDay: 24 },
+  upgrade: { perHour: 30, perDay: 300 }, urgent: { perHour: 20, perDay: 100 }, normal: { perHour: 10, perDay: 50 }, digest: { perHour: 1, perDay: 24 },
   notes: { perHour: 10, perDay: 60 }, resume: { perHour: 4, perDay: 96 }, system: { perHour: 6, perDay: 12 },
   title: 200, body: 20000,
 };
@@ -226,25 +226,27 @@ async function pauseRoute(request, env, deps) {
   const d = { seq: msg.seq, paused: msg.paused, sig: msg.sig };
   if (!(await verifyPause(env.PAUSE_PUBKEY, d))) return json(403, { ok: false, error: 'bad signature' });
   if (Math.abs(d.seq - Date.now()) > PAUSE_SKEW_MS) return json(403, { ok: false, error: 'the decision\'s time is more than a minute away from the worker clock: set your PC clock right (Windows: Settings > Time > Sync now) and try again' });
-  let before = null; try { before = await lim.get('pause'); } catch (e) { /* the email is extra: never stop storing */ }
+  let before = null; if (!d.paused) try { before = await lim.get('pause'); } catch (e) { /* the email is extra: never stop storing */ }
   const r = await lim.setPause(d);
   if (!r.ok) return json(409, { ok: false, error: 'an equal or newer decision is already stored' });
   // AB-146 (1): a resume (paused -> running) is emailed, so a resume by someone holding pause.key is seen at once, not
-  // only in the next daily note. The email can't fail the stored decision.
-  if (!d.paused && (!before || before.paused !== false) && setUp(env)) {
-    try { await resumeMail(env, deps, lim, { seq: d.seq }); } catch (e) { /* never undo the decision because an email failed */ }
+  // only in the next daily note. The email can't fail the stored decision. Whether this WAS a resume is answered (and
+  // counted) by the storage in the same step that stores the decision (AB-210): a pause that lands between two requests
+  // can't make one look like "running already". `before` is only for a storage that does not say
+  const resumed = r.resumed ?? (!d.paused && (!before || before.paused !== false));
+  if (resumed && setUp(env)) {
+    try { await resumeMail(env, deps, lim); } catch (e) { /* never undo the decision because an email failed */ }
   }
   return json(200, { ok: true, paused: d.paused });
 }
 
-// AB-210: the resume email, from its own "resume" allowance (never the cron's), at most one per RESUME_EVERY_MS. A resume
-// that comes sooner, or that finds the allowance used up or the send failing, is counted in `pausemail`; the next resume
-// or the next cron run sends one email that says how many there were and what the state is now, so none stays silent.
-async function resumeMail(env, deps, lim, { seq = null, now = Date.now() } = {}) {
-  // counted first, in one step, so none is ever lost (and the email still goes out when the counting fails)
-  if (seq) try { await lim.put('pausemail', { add: 1, seq }); } catch (e) {}
-  const st = (await lim.get('pausemail')) || {}, waiting = Math.max(st.waiting || 0, seq ? 1 : 0), last = st.seq || seq;
-  if (!waiting) return false;
+// AB-210: the resume email, from its own "resume" allowance (never the cron's), at most one per RESUME_EVERY_MS. The
+// storage counts every resume (`pausemail.total`) in the step that stores it. One that comes sooner, or that finds the
+// allowance used up or the send failing, is told by the next resume or the next cron run, in one email that says how
+// many there were and what the state is now, so none stays silent.
+async function resumeMail(env, deps, lim, { now = Date.now() } = {}) {
+  const st = (await lim.get('pausemail')) || {}, waiting = (st.total || 0) - (st.told || 0), last = st.seq || null;
+  if (!(waiting > 0)) return false;
   if (st.at && now - st.at < RESUME_EVERY_MS && now >= st.at) return false;
   if (!(await lim.take('resume'))) return false;
   const cur = await lim.get('pause'), running = !!(cur && cur.paused === false);
@@ -254,7 +256,7 @@ async function resumeMail(env, deps, lim, { seq = null, now = Date.now() } = {})
     (running ? 'The bot resumes trading within a few minutes.' : 'The newest decision is "paused", so the bot stays stopped.') +
     '\n\nIf you did not run remote-pause-off.bat, run remote-pause-on.bat now and make a new pause key (setup-alerts.mjs).');
   if (err) return false;
-  await lim.put('pausemail', { sent: waiting, at: now });
+  await lim.put('pausemail', { told: st.total, at: now });
   return true;
 }
 
@@ -299,9 +301,8 @@ export class AlertLimiter {
       if (!STORED.has(k) || k === 'pause' && u.pathname === '/put') return new Response('no', { status: 400 });
       if (u.pathname === '/get') return new Response(JSON.stringify((await this.ctx.storage.get(k)) ?? null));
       let v = await request.json();
-      // the resume counter only ever changes by { add, seq } or { sent, at }, here in one place, so two requests at the
-      // same moment can't lose a resume
-      if (k === 'pausemail') { const c = (await this.ctx.storage.get(k)) || {}; v = { at: v.at ?? c.at ?? 0, seq: Math.max(c.seq || 0, v.seq || 0), waiting: Math.max(0, (c.waiting || 0) + (v.add || 0) - (v.sent || 0)) }; }
+      // the resumes counted (total) only change where decisions are stored, below; this only says how many were told
+      if (k === 'pausemail') { const c = (await this.ctx.storage.get(k)) || {}; v = { ...c, told: Math.max(c.told || 0, v.told || 0), at: Math.max(c.at || 0, v.at || 0) }; }
       await this.ctx.storage.put(k, v); return new Response('ok');
     }
     if (u.pathname === '/pause') { // only a higher seq replaces the stored decision, or a pause a "running" one (AB-102; checked here, in one place)
@@ -310,7 +311,10 @@ export class AlertLimiter {
       // re-posting the (public) "running" decision can't undo the pause; only a newer one can
       const floor = cur ? Math.max(cur.floor ?? cur.seq, cur.seq) : 0;
       if (cur && !(d.seq > floor) && !(d.paused === true && cur.paused === false)) return new Response('no', { status: 409 });
-      await this.ctx.storage.put('pause', { seq: d.seq, paused: d.paused, sig: d.sig, floor: Math.max(floor, d.seq) }); return new Response('ok');
+      await this.ctx.storage.put('pause', { seq: d.seq, paused: d.paused, sig: d.sig, floor: Math.max(floor, d.seq) });
+      const resumed = d.paused === false && (!cur || cur.paused !== false);
+      if (resumed) { const c = (await this.ctx.storage.get('pausemail')) || {}; await this.ctx.storage.put('pausemail', { ...c, total: (c.total || 0) + 1, seq: d.seq }); }
+      return new Response(JSON.stringify({ resumed }));
     }
     const b = u.searchParams.get('b'), bucket = BUCKETS.includes(b) ? b : 'normal', lim = LIMITS[bucket];
     const now = new Date(), hour = now.toISOString().slice(0, 13), day = hour.slice(0, 10);
@@ -331,7 +335,7 @@ const doLimiter = env => {
     refund: async b => { try { await stub().fetch(`https://limiter/refund?b=${b}`); } catch (e) {} },
     get: async k => (await stub().fetch(`https://limiter/get?k=${k}`)).json(),
     put: async (k, v) => { await post(`/put?k=${k}`, v); },
-    setPause: async d => ({ ok: (await post('/pause', d)).ok }),
+    setPause: async d => { const r = await post('/pause', d); return r.ok ? { ok: true, resumed: (await r.json()).resumed } : { ok: false }; },
   };
 };
 
