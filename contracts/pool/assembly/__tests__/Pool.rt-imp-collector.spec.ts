@@ -7,6 +7,7 @@
 import { Base58, MockVM, authority, chain, system_calls } from "@koinos/sdk-as";
 import { Pool } from "../Pool";
 import { pool } from "../proto/pool";
+import { feesOn } from "./fee-helpers";
 
 const CONTRACT_ID = Base58.decode("1DQzuCcTKacbs9GGScRTU1Hc8BsyARTPqe");
 const OWNER = Base58.decode("1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd");
@@ -42,7 +43,7 @@ describe("rt-imp collector acting as owner", () => {
     authorize([CONTRACT_ID]);
     p.initialize(new pool.initialize_arguments(OWNER));
     authorize([OWNER]);
-    p.set_fee_settings(new pool.fee_settings(COLLECTOR, COLLECTOR));
+    feesOn(p, new pool.fee_settings(COLLECTOR, COLLECTOR));
 
 
     MockVM.commitTransaction(); // AB-036: save setup so the refused call below rolls back only itself

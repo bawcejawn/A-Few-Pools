@@ -28,6 +28,15 @@ module.exports = {
    */
   async instantiate(memory, createImports, instantiate, binary) {
     const mockVM = new MockVM();
+    // On the chain every call runs in a transaction that has an id; the mock has none until a spec sets one, and then
+    // System.getTransactionField("id") fails. The pool's busy flag names the transaction (AB-219), so a spec that sets
+    // none runs in this one. A spec's own MockVM.setTransaction always wins. Test harness only.
+    const { METADATA_SPACE, TRANSACTION_KEY } = require("@koinos/mock-vm/src/constants");
+    const { koinos } = require("@koinos/proto-js");
+    const aTransaction = koinos.protocol.transaction.encode({ id: Buffer.concat([Buffer.from([0x12, 0x20]), Buffer.alloc(32, 7)]) }).finish();
+    const getObject = mockVM.db.getObject.bind(mockVM.db);
+    mockVM.db.getObject = (space, key) => getObject(space, key)
+      || (space === METADATA_SPACE && Buffer.from(key).equals(Buffer.from(TRANSACTION_KEY)) ? koinos.chain.database_object.create({ exists: true, value: aTransaction }) : null);
     const myImports = {
       wasi_snapshot_preview1: { fd_write: () => {}, proc_exit: () => {} },
       env: { memory, ...mockVM.getImports() },

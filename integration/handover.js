@@ -65,7 +65,8 @@ async function main() {
   await send(owner, [[P(owner).set_fee_settings, { collector: stranger.address, fee_to: stranger.address }]]);
   await send(owner, [[P(owner).propose_owner, { owner: next.address }]]);
   await send(next, [[P(next).accept_owner, {}]]);
-  const fs0 = (await P(owner).get_fee_settings()).result || {};
+  const fs0 = (await P(owner).get_fee_settings()).result || {}, w0 = (await P(owner).get_pending_fee_settings()).result || {};
+  check('the old owner\'s waiting fee settings are dropped (AB-211)', !Number(w0.allowed_from || 0) && await refused(() => send(next, [[P(next).accept_fee_settings, {}]])), w0);
   check('the old owner\'s fee collector and fee destination are switched off', !fs0.collector && !fs0.fee_to, fs0);
   check('the proposed wallet accepts and is the owner', (await ownerNow()) === next.address && (await pendingNow()) === '');
   check('the old owner\'s announcement is gone', Number((await P(owner).get_upgrade()).result?.announced_at || 0) === 0);

@@ -250,6 +250,26 @@ test('a Share lock event whose arguments cannot be read is an ALERT, never the c
   assert.ok(!mails.some(x => /dropped|switched off/.test(x.title + x.body)));
 });
 
+test('pool v5 (AB-211): a fee wallet change that waits is an ALERT, an unreadable one too; a dropped one is a quiet note', async () => {
+  const { bot, chain, mails } = makeBot();
+  const t = bot.upgradeTargets()[0];
+  await bot.upgradeWatch(t);
+  const W = '1FkSxrCK6D3ELi2taw8QLgxPMBUnnoxfgy';
+  chain.hist[OWNER] = [{ name: 'pool.fee_settings_announce_event', tx: '0xfa', seq: 0, contract: POOL, args: { fee_to: W, collector: W, allowed_from: String(Date.UTC(2026, 11, 23)) } }];
+  await bot.upgradeWatch(t);
+  const m = mails.slice(1).find(x => x.title === 'ALERT: pool fee wallet change announced');
+  assert.ok(m, JSON.stringify(mails.map(x => x.title)));
+  assert.match(m.body, new RegExp(W)); assert.match(m.body, /2026-12-23T00:00:00/);
+  let n = mails.length;
+  chain.hist[OWNER].push({ name: 'pool.fee_settings_announce_event', tx: '0xfb', seq: 1, contract: POOL, args: { decodeFailed: true } });
+  await bot.upgradeWatch(t);
+  assert.ok(mails.slice(n).some(x => x.title === 'ALERT: pool fee wallet change announced' && /could not read/.test(x.body)));
+  n = mails.length;
+  chain.hist[OWNER].push({ name: 'pool.fee_settings_announce_event', tx: '0xfc', seq: 2, contract: POOL, args: {} });
+  await bot.upgradeWatch(t);
+  assert.ok(mails.slice(n).some(x => /waiting fee wallet change dropped/.test(x.title + x.body)) && !mails.slice(n).some(x => /ALERT/.test(x.title)), JSON.stringify(mails.slice(n)));
+});
+
 test('the chain reader marks an event it cannot decode (decodeFailed) instead of passing empty arguments', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'chain.js'), 'utf8');
   assert.match(src, /catch \(err\) \{ args = \{ decodeFailed: true \}; \}/);
@@ -257,7 +277,7 @@ test('the chain reader marks an event it cannot decode (decodeFailed) instead of
 
 test('the chain reader passes pool.share_lock_event through to the watch', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'chain.js'), 'utf8');
-  assert.match(src, /pool\\.\(upgrade_event\|upgrade_delay_event\|owner_event\|share_lock_event\|share_lock_announce_event\|guardian_event\|limits_event\|paused_event\|token_paused_event\|fee_settings_event\|pool_fees_event\)/);
+  assert.match(src, /pool\\.\(upgrade_event\|upgrade_delay_event\|owner_event\|share_lock_event\|share_lock_announce_event\|guardian_event\|limits_event\|paused_event\|token_paused_event\|fee_settings_event\|fee_settings_announce_event\|pool_fees_event\)/);
 });
 
 test('pool v5 safety switches: guardian, limits, pause and token pause changes each send an email (alerts only)', async () => {
