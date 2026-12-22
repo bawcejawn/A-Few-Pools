@@ -46,6 +46,18 @@ Upload steps: [docs/pool-v5-upload.md](../../docs/pool-v5-upload.md).
   tokens or fees, so nothing can be sent to it by mistake. Shares a Share lock gives back (`unlock`) are never refused.
   Only contracts named on v5 are on the list. The retired first Share lock (`14iGTHgH…AJD4U`) never was: it held no lock
   when read on 2026-12-22, and v5 refuses new locks through it. The owner and the fee wallet can't be named as Share lock.
+  Only a Share lock contract made for this pool can be named: `set_share_lock` asks the named address for its
+  `get_settings` and refuses unless it answers with this pool's address. A wallet has no code to answer with, so no
+  provider's wallet can end up on the list, by a slip or with a stolen owner key.
+  The named contract's code runs inside the owner's transaction, so name only a Share lock whose code was checked first.
+- **Tokens must move exactly**: every transfer into or out of the pool reads the pool's token balance before and after it,
+  and is refused unless exactly the booked amount moved. That covers deposits, swaps, withdrawals, `claim_balance` and
+  `claim_owner_fees`. So a token that keeps a part of every transfer can't be traded or deposited. If one token of a pair
+  can't be paid out this way, a provider still leaves with `exit_liquidity`: `hold_token` is not called at all, the other
+  token is paid, and the held amount waits for `claim_balance` until that token moves exactly again. If both tokens of a
+  pair fail this, neither can be paid out until one of them moves exactly again. `claim_owner_fees` has the same `hold_token`.
+- **Division** (`assembly/udiv.ts`): the big-number library divides wrongly, or never ends, for a few numbers around 2^63.
+  Every division goes through one helper that works those out itself.
 - **Smart-contract wallets and the Share lock**: the pool lets the Share lock move shares only for a `lock` call that is a
   top-level operation in the transaction. A wallet that makes its calls from inside its own code can't lock shares.
 

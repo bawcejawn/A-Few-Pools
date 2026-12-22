@@ -1,4 +1,4 @@
-// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit 6c0315f33255f983518692cc4d64ab0f814a17d5 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
+// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit 4134e5a980692066bf5361a66080dc15007872c2 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
 // Report a scam (item 71): turns checked GitHub reports into an open file, site/report-scam/reports.json
 // (standard koinos-scam-reports/1), that the wallet scanner and the address check use to warn everyone.
 //
@@ -39,14 +39,26 @@ export function formFields(body) {
   return out;
 }
 
-/** The reported address or site, cleaned, or null when it is not one. */
+// Sites many people share: a report there is about one page or account (t.me/name), never the whole site.
+const SHARED_SITES = new Set(['github.com', 'gitlab.com', 'chromewebstore.google.com', 'twitter.com', 'x.com', 'sites.google.com', 'medium.com', 'npmjs.com', 't.me', 'discord.gg', 'discord.com', 'facebook.com', 'instagram.com', 'youtube.com', 'reddit.com', 'docs.google.com', 'forms.gle', 'bit.ly', 'tinyurl.com', 'linktr.ee']);
+const FREE_HOSTS = new Set(['github.io', 'gitlab.io', 'pages.dev', 'workers.dev', 'netlify.app', 'vercel.app', 'web.app', 'blogspot.com']); // <anyone>.<host>
+
+/** The reported address or site, cleaned, or null when it is not one. On a shared site: its first page part too (t.me/name). */
 export function cleanTarget(kind, text) {
   const raw = String(text ?? '').trim().split(/\s+/)[0] ?? '';
   if (kind === 'site') {
     try {
       const u = new URL(/^[a-z]+:\/\//i.test(raw) ? raw : `https://${raw}`);
-      const host = u.hostname.toLowerCase().replace(/^www\./, '');
-      return ['http:', 'https:'].includes(u.protocol) && HOST.test(host) ? host : null;
+      let host = u.hostname.toLowerCase().replace(/\.$/, '').replace(/^www\./, '');
+      const desktop = host.replace(/^(m|mobile)\./, '');
+      if (SHARED_SITES.has(desktop)) host = desktop === 'twitter.com' ? 'x.com' : desktop; // one account, one name
+      if (!['http:', 'https:'].includes(u.protocol) || !HOST.test(host) || FREE_HOSTS.has(host)) return null;
+      if (!SHARED_SITES.has(host)) return host;
+      const parts = decodeURIComponent(u.pathname).toLowerCase().split('/').filter((x) => /^[\w@.~+-]+$/.test(x));
+      if (host === 't.me' && parts[0] === 's') parts.shift(); // t.me/s/name is the same channel
+      // github.com/<name>, x.com/<name>; but npmjs.com/package/<name>, a store's /detail/<name>/<id>, a doc's /document/d/<id>
+      const keep = { detail: 3, view: 2, site: 2, package: 2, invite: 2, channel: 2, user: 2, r: 2, c: 2, forms: 4, document: 3, spreadsheets: 3 }[parts[0]] ?? 1;
+      return parts.length ? `${host}/${parts.slice(0, keep).join('/')}` : null;
     } catch {
       return null;
     }
@@ -130,6 +142,23 @@ export function indexReports(file) {
   return new Map((file?.reports ?? []).map((r) => [r.target, r]));
 }
 
+/**
+ * The report that covers what a person typed, or null: the same address, the same site, or a site under a reported
+ * one (app.scam.com when scam.com was reported). index: indexReports(file).
+ */
+export function findReport(index, text) {
+  const raw = String(text ?? '').trim();
+  if (ADDRESS.test(raw)) return index.get(raw) ?? null;
+  const target = cleanTarget('site', raw) ?? '';
+  if (target.includes('/')) return index.get(target) ?? null;
+  const parts = target.split('.');
+  for (let i = 0; i < parts.length - 1; i += 1) {
+    const r = index.get(parts.slice(i).join('.'));
+    if (r?.kind === 'site') return r;
+  }
+  return null;
+}
+
 /** One plain line for a report. */
 export function reportLine(r) {
   return `Reported as a scam: ${REASON_WORDS[r.reason] ?? 'a scam'} (checked report #${r.issue}).`;
@@ -150,6 +179,19 @@ export function reportUrl({ kind, target, reason }) {
   if (t) u.searchParams.set('target', t);
   if (reasonLabel) u.searchParams.set('reason', reasonLabel);
   return u.href;
+}
+
+/**
+ * A warning to paste in a chat, for people without a GitHub account: one person's words, said to be unchecked. A site
+ * is written with [.] so nobody can tap it by accident. target: already cleaned with cleanTarget().
+ */
+export function warningText({ kind, target, reason }) {
+  const what = { token: 'token', contract: 'contract', wallet: 'wallet', site: 'website' }[kind] ?? 'address';
+  const shown = kind === 'site' ? String(target).replaceAll('.', '[.]') : String(target);
+  return `⚠️ Koinos scam warning. This ${what} may be a scam: ${shown}
+Why: ${REASON_WORDS[reason] ?? REASON_WORDS.other}.
+Do not ${kind === 'site' ? 'open it, connect a wallet or type a seed phrase there' : 'send to it or approve it'}.
+This is one person's warning and nobody has checked it yet. Checked reports: https://koinos-tools.pages.dev/report-scam/`;
 }
 
 // ---- same code as a reported scam (item 74) ----
