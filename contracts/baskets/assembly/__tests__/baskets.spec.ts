@@ -184,6 +184,7 @@ describe("baskets", () => {
     expect(t.value).toBe(4 * PRICE);
     expect(b.get_request(new baskets.id_arguments(id)).status).toBe(2);
     B = b; ID = id;
+    payOutCalls(4 * PRICE);
     expect(() => { B!.approve_sponsor(new baskets.id_arguments(ID)); }).toThrow("a refused request can't be approved");
     payOutCalls(4 * PRICE);
     expect(() => { B!.refuse_sponsor(new baskets.id_arguments(ID)); }).toThrow("no second refund");
