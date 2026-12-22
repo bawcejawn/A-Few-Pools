@@ -16,7 +16,7 @@ const built = fs.readdirSync(path.join(ROOT, 'contracts')).filter((c) => fs.exis
 
 test('AB-066: every contract with a committed build is in the base-toolchain check and pinned on the site', async () => {
   const m = await imp();
-  assert.deepStrictEqual([...m.CONTRACTS].sort(), [...built].sort());
+  assert.deepStrictEqual(m.contractsToCheck(ROOT, ROOT).sort(), [...built].sort());
   for (const c of built) {
     assert.ok(m.pinsOf(c).length >= 1, `${c}: pinned somewhere`);
     for (const [file, name] of m.pinsOf(c)) {
@@ -56,8 +56,8 @@ test('AB-066: the gate is main\'s copy, run from a clean, up-to-date main, and n
   assert.match(code, /'\+refs\/heads\/main:refs\/pr-check\/main'/, 'private refs, not FETCH_HEAD');
   assert.doesNotMatch(code, /FETCH_HEAD|'worktree'/);
   // AB-097: main judges the test setup and the install source BEFORE anything is downloaded, then no install scripts
-  assert.match(code, /const npmTest = \(dir\) => \(\) => \{\n\s+const pre = preRun\(\); if \(pre\) return pre;\n\s+const setup = testSetupProblems\(pr, judge, dir\);\n.*\n\s+const stop = installProblem\(dir\); if \(stop\) return stop;\n\s+const i = run\('npm', \['ci', '--ignore-scripts', '--no-audit'\]/, 'no install scripts');
-  assert.match(code, /const npmArgs = cmd === 'npm' \? \[\.\.\.args, `--registry=\$\{REGISTRY\}`\] : args;/, 'every npm call names the public registry');
+  assert.match(code, /const npmTest = \(dir, \{ perFile = false \} = \{\}\) => \(\) => \{\n\s+const pre = preRun\(\); if \(pre\) return pre;\n\s+const setup = testSetupProblems\(pr, judge, dir\);\n.*\n\s+const stop = installProblem\(dir\); if \(stop\) return stop;\n\s+const i = run\('npm', \['ci', '--ignore-scripts', '--no-audit'\]/, 'no install scripts');
+  assert.match(code, /const npmArgs = cmd === 'npm' \? \[\.\.\.args, '--workspaces=false', `--registry=\$\{REGISTRY\}`\] : args;/, 'every npm call names the public registry');
   assert.match(code, /env: \{ \.\.\.cleanEnv\(\),/, 'commands never get the runner\'s tokens');
   assert.doesNotMatch(code, /join\(pr, 'scripts', '(check-contract-builds|kt-sync|pr-check)/, 'never the pull request\'s checker');
   assert.doesNotMatch(code, /\|\|\s*true|continue-on-error/, 'no way to soften a step');
@@ -69,7 +69,8 @@ test('AB-066: the script uses main\'s toolchain, compares the ABI too, knows eve
   const m = await imp();
   const src = fs.readFileSync(path.join(ROOT, 'scripts', 'check-contract-builds.mjs'), 'utf8');
   assert.match(src, /'npm', \['ci', '--ignore-scripts'/);
-  assert.match(src, /const tool = existsSync\(baseDir\) \? baseDir : prDir;/, 'main\'s toolchain whenever the contract exists there');
+  assert.match(src, /if \(planned\) plannedToolchain\(name, baseRoot, work\);\n\s+else for \(const f of TOOLCHAIN\) if \(existsSync\(join\(baseDir, f\)\)\) cpSync\(join\(baseDir, f\)/, 'main\'s toolchain, always (AB-203: a planned contract gets its sibling\'s)');
+  assert.doesNotMatch(src, /cpSync\(join\(prDir, (?!'assembly'\))/, 'nothing but the source comes from the pull request');
   assert.match(src, /is not the ABI this source builds/);
   assert.deepStrictEqual(m.unknownBuilds(ROOT), []);
   // a pin in a comment, or two pins, never count
@@ -97,7 +98,7 @@ test('the gate\'s verdict: one failed step, or no steps at all, is exit 1; main 
   // AB-096 (Carl chose 2026-12-16): the PASS names the PR head AND the main it was merged into, and says so
   const m = g.verdict([{ ok: true }], sha, false, 'b'.repeat(40), ['vendor']);
   assert.strictEqual(m.code, 0);
-  assert.match(m.line, /^PR-CHECK: PASS  a{40}  merged into main b{40} \(local chain not run\)  \(allowed by hand: vendor\)  merge only if the PR head is still this commit and main has not moved$/);
+  assert.match(m.line, /^PR-CHECK: PASS  a{40}  merged into main b{40} \(local chain not run\)  \(allowed by hand: vendor\)  run [0-9a-f]{16}  merge only if the PR head is still this commit and main has not moved$/);
   assert.strictEqual(g.verdict([{ ok: true }], sha, false, 'refs/heads/main').code, 1, 'main must be a full commit id too');
   assert.strictEqual(g.verdict([{ ok: true }], 'refs/pull/1/head', false).code, 1, 'never PASS for a name instead of a commit');
   assert.strictEqual(g.gateProblem(sha, sha, ''), null);
@@ -132,7 +133,7 @@ test('AB-096: the gate tests the pull request merged into main, and stops when i
   const code = GATE.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
   assert.match(code, /'merge', '-q', '--no-ff', '--no-edit', want\]\);/);
   const at = (s) => code.indexOf(s);
-  assert.ok(at("'merge', '-q'") > at("'checkout', '-q', '--detach', sha]") && at("'merge', '-q'") < at('steps(dir, MAIN, { chain, allow })'), 'merged after the head is checked out, before any step');
+  assert.ok(at("'merge', '-q'") > at("'checkout', '-q', '--detach', sha]") && at("'merge', '-q'") < at('steps(dir, MAIN, { chain, allow, hashes })'), 'merged after the head is checked out, before any step');
   assert.match(code, /does not merge cleanly into main/);
   assert.match(code, /const v = verdict\(results, sha, chain, want, allow\);/);
 });
@@ -140,7 +141,8 @@ test('AB-096: the gate tests the pull request merged into main, and stops when i
 test('AB-097/AB-119: --allow takes only the six by-hand approvals, and nothing else softens a step', () => {
   const code = GATE.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
   assert.match(code, /const kinds = \['deps', 'gate-scripts', 'guard-tests', 'site-tests', 'test-setup', 'vendor'\];/);
-  assert.match(code, /if \(allow\.some\(\(k\) => !kinds\.includes\(k\)\)\)/);
+  assert.match(code, /if \(!kinds\.includes\(kind\)\) return \{ problem:/);
+  assert.match(code, /if \(badAllow\) \{ console\.error\(badAllow\); process\.exit\(2\); \}/);
 });
 
 test('AB-097: the runner\'s tokens and keys never reach a command; the proxy and system settings do', async () => {
@@ -177,12 +179,11 @@ test('AB-097: main\'s guard tests and test settings must reach the pull request 
   const pr = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-guard-'));
   try {
     fs.cpSync(path.join(ROOT, 'tests', 'site'), path.join(pr, 'tests', 'site'), { recursive: true });
-    fs.cpSync(path.join(ROOT, 'tests', 'eth'), path.join(pr, 'tests', 'eth'), { recursive: true, filter: (f) => !f.includes('node_modules') });
-    fs.mkdirSync(path.join(pr, 'contracts'));
+    for (const f of g.guardTests(ROOT)) { fs.mkdirSync(path.dirname(path.join(pr, f)), { recursive: true }); fs.copyFileSync(path.join(ROOT, f), path.join(pr, f)); } // AB-203: every test is one
     fs.writeFileSync(path.join(pr, 'tests', 'site', 'no-host-ci.test.js'), "require('node:test')('ok', () => {});\n");
     const site = g.steps(pr, ROOT).find(([n]) => n === 'Site tests (tests/site)')[1]();
     assert.strictEqual(site.ok, false);
-    assert.match(site.note, /changes main's guard tests: tests\/site\/no-host-ci\.test\.js\./, 'only the changed guard test is named');
+    assert.match(site.note, /main's guard tests differ in the pull request: tests\/site\/no-host-ci\.test\.js\./, 'only the changed guard test is named');
     assert.match(site.note, /--allow guard-tests/);
   } finally { fs.rmSync(pr, { recursive: true, force: true }); }
 });
@@ -198,9 +199,10 @@ test('AB-097: main judges everything before any pull-request code runs, and the 
   const os = require('os');
   const t = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-in-'));
   try {
-    fs.cpSync(path.join(ROOT, 'tests'), path.join(t, 'tests'), { recursive: true });
+    fs.cpSync(path.join(ROOT, 'tests'), path.join(t, 'tests'), { recursive: true, filter: (s) => !s.includes('node_modules') });
     fs.cpSync(path.join(ROOT, 'vendor'), path.join(t, 'vendor'), { recursive: true });
-    for (const d of ['bot', 'contracts', 'integration', 'workers', 'scripts', '.claude']) fs.cpSync(path.join(ROOT, d), path.join(t, d), { recursive: true, filter: (s) => !s.includes('node_modules') });
+    fs.copyFileSync(path.join(ROOT, 'package.json'), path.join(t, 'package.json')); // AB-202: the root counts too
+    for (const d of ['bot', 'contracts', 'integration', 'workers', 'scripts', '.claude', 'js']) fs.cpSync(path.join(ROOT, d), path.join(t, d), { recursive: true, filter: (s) => !s.includes('node_modules') });
     const first = () => g.steps(t, ROOT)[0][1]();
     assert.strictEqual(first().ok, true, 'control: a copy of main passes');
     fs.writeFileSync(path.join(t, 'bot', 'npm-shrinkwrap.json'), '{}');
@@ -218,7 +220,7 @@ test('AB-097: main judges everything before any pull-request code runs, and the 
     fs.appendFileSync(path.join(t, 'scripts', 'lesson-sig.mjs'), "\nrequire('node:assert').strictEqual = () => {};\n");
     fs.writeFileSync(path.join(t, 'contracts', 'pool', '.NPMRC'), 'registry=https://evil.example/');
     const gs = g.steps(t, ROOT, { allow: ['site-tests', 'vendor'] })[0][1]();
-    assert.match(gs.note, /the gate's own scripts changed: scripts\/lesson-sig\.mjs \(--allow gate-scripts\)/);
+    assert.match(gs.note, /the gate's own scripts changed: scripts\/lesson-sig\.mjs \(--allow gate-scripts:[0-9a-f]{16}\)/);
     assert.match(gs.note, /\.npmrc: contracts\/pool\/\.NPMRC/, 'any letter case (Windows)');
     fs.mkdirSync(path.join(t, 'vendor', 'node_modules'));
     fs.writeFileSync(path.join(t, 'vendor', 'node_modules', 'x.js'), 'evil()');

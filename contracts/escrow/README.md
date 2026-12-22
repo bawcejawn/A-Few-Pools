@@ -70,10 +70,12 @@ can get in between. Its settings are fixed in the file and reviewed: 0.15% a sid
    nodes, allowances on KOIN, vUSDT, vUSDC, vETH), prints every setting to compare, and saves `escrow-deploy-tx.json`.
    Nothing is sent. The owner wallet pays and signs, which proves someone holds its key. It can't be the fee wallet.
 3. On the Owner page press "Send prepared escrow setup", choose that file, compare the fingerprint, sign in Kondor. The
-   page saves `escrow-deploy-tx-signed.json`.
+   page saves `escrow-deploy-tx-signed.json`. (If Kondor left the transaction exactly as prepared, the page can send it
+   itself and says so: then skip step 4 and confirm `escrow-deploy-tx.json`.)
 4. `node deploy.js send <that file> https://api.koinos.io` checks everything again (the key too) and sends it.
 5. `node deploy.js confirm <that file> https://api.koinos.io` reads everything back: code, flags, owner, no guardian, fees,
-   caps, no allowance, and that the key never did anything but this upload. All lines must say `ok`.
+   caps, no allowance, and that nothing but this upload ever touched the address (somebody else's deal or transfer right
+   after it shows here too; Claude reads each one). All lines must say `ok`.
 6. A pull request then names the address and owner in `js/pools-config.js` (`escrowUpgradeable`). Until then no page uses it.
 7. Move the key to the USB stick. A later upgrade needs it, together with the owner's 24-hour announcement.
 
