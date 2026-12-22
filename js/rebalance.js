@@ -339,6 +339,9 @@
     const from = FROM; // fixed for the whole run: the inputs are locked while sending, and nothing below reads FROM again
     const why = problems(); if (why) throw new Error(why);
     await E().sureDec(from); // decimals from the token's own contract, never only from KoinDX's list (AB-044)
+    // and every target's own name and decimals, before anything is planned or signed: a copycat or an unreadable token must
+    // stop here, not after the first of several transactions went out
+    for (const id of new Set(ROWS.map(r => r.to))) if (id !== from) await E().sureDec(id);
     const amt = A().toRaw($('rbIn').value || '0', dec(from)); if (!(amt > 0n)) throw new Error('Enter an amount.');
     const bal = await E().balance(from);
     if (bal != null && amt > bal) throw new Error(`You have ${fmtAmt(bal, from)} ${tok(from).sym}; that is less than this amount.`);
@@ -383,8 +386,9 @@
         $('rbStatus').textContent = `Transaction ${i + 1} of ${bs.length}: check your wallet… Please don't use the swap box until this finishes.`;
         const { ops } = await E().batchOps(b);
         const res = last = await A().send(ops, `Rebalance ${i + 1}/${bs.length}: ${tok(from).sym} → ${b.map(l => tok(l.to).sym).join(', ')}`, { rcMax: Math.ceil(manaOf(b) * 2 * 1e8), manaNeed: manaOf(b) });
-        done.push(...b.map(l => tok(l.to).sym)); sentLegs.push(...b);
+        sentLegs.push(...b);
         if (i < bs.length - 1 && !(res && res.confirmed)) throw new Error(`Transaction ${i + 1} was sent but is not confirmed yet, so the next one was not sent (it would be priced on old pools). Check "Your activity", then press Rebalance again for the rest.`);
+        done.push(...b.map(l => tok(l.to).sym));
       }
       if (last && last.confirmed) { $('rbStatus').textContent = 'Rebalance done. Your new balances are in the wallet panel.'; A().toast('Rebalance done', 'ok'); }
       else $('rbStatus').textContent = 'All transactions were sent; the last one is not confirmed yet. Check "Your activity" in a minute.';

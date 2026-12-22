@@ -1,4 +1,4 @@
-// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit 6c0315f33255f983518692cc4d64ab0f814a17d5 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
+// Copied from Koinos Tools (github.com/bawcejawn/Koinos-Tools, MIT licence, see kt/LICENSE) at commit 4134e5a980692066bf5361a66080dc15007872c2 (kt/SOURCE) by scripts/kt-sync.mjs. A Few Pools changes are marked "A Few Pools change".
 // Better Mana limits for koilib transactions.
 //
 // The problem (measured on the local test chain, koinos chain v1.5.2 and mempool v1.5.0):
@@ -111,11 +111,14 @@ export const TEST_COPY_NOTE = 'This page sent nothing. The free test run did giv
 
 // The ways a wallet says "no" (audit AB-006): Kondor's "rejected/denied/cancelled by user", and Pocket Signer's
 // "You pressed Cancel in Pocket Signer", "Cancelled. Nothing was signed." (its tab bar) or "Pocket Signer was
-// disconnected". A "no" after the free test run must carry TEST_COPY_NOTE, whichever wallet said it.
-export const WALLET_SAID_NO = /\b(reject(ed)?|denied|declined|cancell?ed by (the )?user|user (closed|cancell?ed))\b|You pressed Cancel|^Cancell?ed\.|Pocket Signer was (disconnected|closed)/i;
+// disconnected". "Stopped waiting for Kondor" is this site's own button (site/assets/kondor-wait.js) for a Kondor that
+// never answers: backing out too, in its own words. A "no" after the free test run must carry TEST_COPY_NOTE, whichever wallet said it.
+export const WALLET_SAID_NO = /\b(reject(ed)?|denied|declined|cancell?ed by (the )?user|user (closed|cancell?ed))\b|You pressed Cancel|^Cancell?ed\.|Pocket Signer was (disconnected|closed)|^Stopped waiting for Kondor/i;
 
-/** "You said no in Kondor." / "You said no in Pocket Signer." for a wallet's no. */
-export const saidNoIn = (error) => `You said no in ${/Pocket Signer|^Cancell?ed\./i.test(String(error?.message ?? error)) ? 'Pocket Signer' : 'Kondor'}.`;
+/** "You said no in Kondor." / "You said no in Pocket Signer." for a wallet's no, or that the person stopped waiting. */
+export const saidNoIn = (error) => (/^Stopped waiting for Kondor/i.test(String(error?.message ?? error))
+  ? 'Stopped waiting for Kondor. If its window is still open, close it.'
+  : `You said no in ${/Pocket Signer|^Cancell?ed\./i.test(String(error?.message ?? error)) ? 'Pocket Signer' : 'Kondor'}.`);
 
 // After the dry run, a "no" from the wallet for the real signature carries afterTestRun, so pages can say the
 // truth above instead of "nothing was sent".

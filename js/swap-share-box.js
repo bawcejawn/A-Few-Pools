@@ -36,8 +36,9 @@
     const want = ` ${armed.from} → ${armed.to}`;
     const a = acts.find(x => x && x.t >= armed.t - 1000 && typeof x.label === 'string' && x.label.startsWith('Swap ') && x.label.endsWith(want));
     if (!a) return null;
-    if (a.status === 'confirmed' || a.status === 'sent (not yet confirmed)') return 'done';
-    if (a.status === 'reverted') return 'failed';
+    if (a.status === 'confirmed') return 'done';
+    // nobody could say whether it went through: never announce it as done
+    if (a.status === 'reverted' || a.status === 'sent (not yet confirmed)') return 'failed';
     return null; // still 'sent': waiting for the block
   }
 

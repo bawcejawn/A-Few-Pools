@@ -22,7 +22,7 @@
   const PINS = Object.freeze({
     contract: Object.freeze([ // the pool
       'a8cf1a548de1750484714fa2d55fe87eaf651f336c5766f2a7dbde0800638c7f', // v4, live on 17JXKT (read 2026-12-21, all three flags on)
-      '1ffc3bbffdfe8cc2ac2d86264691a1a9b15638e5335703aeea53f47be14cad73', // v5 (contracts/pool/build/release)
+      '42225548c29413c133120663e3281da04f4d2c5c216f3ff45d54c92e90294d33', // v5 (contracts/pool/build/release)
     ]),
     baskets: Object.freeze([
       '8931872a83f63bb9f8cef0e4562adbce85bc35357a1d733b861b5b6945edeb6a', // v2, live on 175Wqv (read 2026-12-21, all three flags on)
@@ -66,7 +66,7 @@
     return out;
   }
   // the own contracts a transaction's operations call (or upload over), and the ones those call in turn: [address]
-  function called(ops, cfg, addresses = ADDRESSES) {
+  function called(ops, cfg = pageConfig(), addresses = ADDRESSES) {
     const own = ownContracts(cfg, addresses), seen = new Set();
     const add = (id) => {
       if (seen.has(id)) return;
@@ -83,10 +83,35 @@
     }
     return [...seen];
   }
+  // AB-116: one node's word is not enough. Every node the page knows is asked by itself, so a node that lies is
+  // contradicted by any other node that answers. A node that is down or answers nothing is left out: else one broken node
+  // would lock everybody out, exits too. Known limits: while only one node answers, its word is all there is; and a node
+  // that reports code we don't know stops every send until it is right again.
+  const NODE_MS = 10000;
+  function oneNode(provider, url) {
+    const p = Object.create(provider); // the page's own provider (its node list and its place in it) is not touched
+    if (g.AFPRpc && g.AFPRpc.harden) return g.AFPRpc.harden(p, [url]);
+    p.rpcNodes = [url]; p.currentNodeId = 0; p.onError = () => true; // plain koilib: throw, never move on
+    return p;
+  }
+  /** read(provider of one node) for every node: the answers (null, an error or 10 seconds without one = no answer). */
+  async function everyNode(provider, read) {
+    const urls = [...new Set((Array.isArray(provider.rpcNodes) ? provider.rpcNodes : []).filter(Boolean))];
+    const ask = async (p) => {
+      let timer;
+      try { return await Promise.race([read(p), new Promise((_, no) => { timer = setTimeout(() => no(new Error('no answer in time')), NODE_MS); })]); }
+      catch (e) { return null; } finally { clearTimeout(timer); }
+    };
+    return (await Promise.all((urls.length > 1 ? urls.map((u) => oneNode(provider, u)) : [provider]).map(ask))).filter(Boolean);
+  }
+  const readMetas = (provider, id) => everyNode(provider, async (p) => {
+    const r = await p.invokeGetContractMetadata(id), meta = r && r.value;
+    return meta && /^[0-9a-f]{64}$/.test(hex(meta.hash)) ? meta : null;
+  });
   /**
    * Throws unless every own contract the operations reach is at its reviewed address and runs pinned code with all three
-   * permission flags on. provider: koilib Provider (reads only). cfg: the page's config (window.POOLS_CONFIG).
-   * pins, addresses: for tests.
+   * permission flags on, on every node that answers (at least one must). provider: koilib Provider (reads only). cfg: the
+   * page's config (window.POOLS_CONFIG). pins, addresses: for tests.
    */
   const pageConfig = () => Object.assign({}, g.POOLS_CONFIG, g.POOLS_CONFIG_OVERRIDE || {}); // as js/pools.js reads it
   async function check(provider, ops, cfg = pageConfig(), pins = PINS, addresses = ADDRESSES) {
@@ -96,14 +121,16 @@
       // one role's config line naming another role's contract (it would be checked as that other contract, and pass)
       for (const r of Object.keys(PINS)) if (r !== role && configured(cfg, r).includes(id)) throw new Error(`This page mixes up two of its contracts (${id}). Nothing was sent. Reload the page; if this stays, wait for A Few Pools to confirm it.`);
       if (isAddress(id) && !(addresses[role] || []).includes(id)) throw new Error(`${id} is not the address A Few Pools has checked for this contract. Nothing was sent. Reload the page; if this stays, wait for A Few Pools to confirm it.`);
-      let meta = null, live = '';
-      try { const r = await provider.invokeGetContractMetadata(id); meta = (r && r.value) || null; live = hex(meta && meta.hash); } catch (e) { live = ''; }
-      if (!/^[0-9a-f]{64}$/.test(live)) throw new Error(`Could not read the code fingerprint of ${id} from the node, so this was not sent. Nothing was sent. Try again in a minute.`);
-      if (!(pins[role] || []).includes(live)) throw new Error(`${CHANGED}: ${id} now runs code ${live.slice(0, 16)}…, which this site has not checked. Nothing was sent. Reload the page; if this stays, wait for A Few Pools to confirm the new code.`);
-      const off = FLAGS.filter((f) => meta[f] !== true);
-      if (off.length) throw new Error(`${CHANGED}: ${id} was uploaded with a permission flag off (${off.join(', ')}). Nothing was sent. Wait for A Few Pools to confirm the contract.`);
+      const metas = await readMetas(provider, id);
+      if (!metas.length) throw new Error(`Could not read the code fingerprint of ${id} from the node, so this was not sent. Nothing was sent. Try again in a minute.`);
+      for (const meta of metas) {
+        const live = hex(meta.hash);
+        if (!(pins[role] || []).includes(live)) throw new Error(`${CHANGED}: ${id} now runs code ${live.slice(0, 16)}…, which this site has not checked. Nothing was sent. Reload the page; if this stays, wait for A Few Pools to confirm the new code.`);
+        const off = FLAGS.filter((f) => meta[f] !== true);
+        if (off.length) throw new Error(`${CHANGED}: ${id} was uploaded with a permission flag off (${off.join(', ')}). Nothing was sent. Wait for A Few Pools to confirm the contract.`);
+      }
     }
     return true;
   }
-  g.AFPCodePin = { PINS, ADDRESSES, check, called, configured, CHANGED };
+  g.AFPCodePin = { PINS, ADDRESSES, check, called, configured, everyNode, CHANGED };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -42,5 +42,5 @@ test('the Add liquidity panel says, next to the button, that the fee can change 
 
 test('the launch rules (when a lock is needed) are still on the Launch a pair panel', () => {
   const launch = html.match(/<section class="sec" id="launch"[\s\S]*?<\/section>/)[0];
-  assert.match(launch, /Less must be locked/);
+  assert.match(launch, /80% of it is locked for at least 12 months/);
 });

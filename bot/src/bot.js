@@ -45,7 +45,7 @@ const PIN_BASELINE_MS = 24 * 3600e3; // tokens first traded in the first day of 
 const PIN_BLOCK_MS = 10 * 60e3, PIN_UNREAD_MS = 60e3;
 // AB-068: with the Bot Guard OFF, a live loop may only pass through the tokens in GUARD_OFF_CODE, and only while each runs
 // exactly that code (read on chain again right before signing). The list lives in code-check.js (withdraw/rescue use it too).
-const { SYSTEM_TOKENS, GUARD_OFF_CODE } = require('./code-check');
+const { SYSTEM_TOKENS, GUARD_OFF_CODE, ROUTER_CODE, PAIR_CODE, POOL_BUILDS } = require('./code-check');
 // AB-070: the bot adds its fees/earned KOIN to a pool only while the pool's price is within this % of its own
 // time-weighted average since the previous check
 const REINVEST_PRICE_BAND_PCT = 3;
@@ -487,34 +487,43 @@ class Bot {
   // every token on the path runs the code it was pinned with (read now, once per block). Not: the loop is not sent
   // and the token stays out of loops for a while (10 min; 1 min if the code just could not be read)
   // contracts: the KoinDX router and pairs the loop's swaps run (their code runs inside the bot's signed transaction
-  // too); pinned the same way, never on trial. Our own pool contract is not pinned here: its upgrades are ours and
-  // are checked against the fingerprints in the repo before upload.
+  // too); pinned the same way, never on trial. AB-205/133: the KoinDX router, the VHP pair and our own pool contract
+  // must run code fixed in code-check.js (fixedCode): never trusted on first use, and a pins file can't change it.
+  fixedCode(id) {
+    if (id === ADDR.PERIPHERY) return [ROUTER_CODE];
+    if (id === ADDR.VHP_PAIR) return [PAIR_CODE];
+    if (id === (this.cfg.ownPools || {}).contract) return POOL_BUILDS;
+    return null;
+  }
+  // a contract's code fingerprint now; throws when it can't be read. One read per contract per block, also when several
+  // loops are checked at the same time (2026-12-22): the others wait for the read already under way
+  async codeNow(id) {
+    const cache = this.pinCache = this.pinCache || new Map();
+    const height = this.chain.lastHead && this.chain.lastHead.height;
+    const c = cache.get(id);
+    if (c && height != null && c.height === height) return c.h != null ? c.h : c.p;
+    const p = (async () => {
+      const h = String((await this.chain.codeHash(id)) || '');
+      if (!h) throw new Error('no code');
+      return h;
+    })();
+    if (height == null) return p;
+    const entry = { p, height };
+    cache.set(id, entry);
+    // a failed read is never kept, and an answer is kept only while nothing newer asked again (claims clear the cache)
+    try { const h = await p; if (cache.get(id) === entry) cache.set(id, { h, height }); return h; } catch (e) { if (cache.get(id) === entry) cache.delete(id); throw e; }
+  }
   async codePinsOk(ids, contracts = []) {
     if (!this.chain || typeof this.chain.codeHash !== 'function') return true;
     const pins = this.pinsLoad();
     if (!pins) return false;
     const blocked = this.pinBlocked = this.pinBlocked || new Map();
-    const cache = this.pinCache = this.pinCache || new Map();
-    const height = this.chain.lastHead && this.chain.lastHead.height;
     const toks = this.pinTokens(ids);
     const isContract = new Set(this.pinTokens(contracts).filter(c => !toks.includes(c)));
     const all = [...toks, ...isContract];
     const read = await Promise.all(all.map(async t => {
-      const c = cache.get(t);
-      if (c && height != null && c.height === height) return c.h != null ? c.h : c.p;
-      // one read per contract per block, also when several loops are checked at the same time (2026-12-22): the
-      // others wait for the read already under way
-      const p = (async () => {
-        try {
-          const h = String((await this.chain.codeHash(t)) || '');
-          if (!h) throw new Error('no code');
-          return h;
-        } catch (e) { return { err: String(e && e.message || e) }; }
-      })();
-      if (height != null) cache.set(t, { p, height });
-      const h = await p;
-      if (typeof h === 'string') { if (height != null) cache.set(t, { h, height }); } else if (cache.get(t) && cache.get(t).p === p) cache.delete(t);
-      return h;
+      try { return await this.codeNow(t); }
+      catch (e) { return { err: String(e && e.message || e) }; }
     }));
     const bad = all.filter((t, i) => typeof read[i] !== 'string');
     if (bad.length) {
@@ -526,7 +535,17 @@ class Bot {
     let changed = false, added = [];
     const accept = this.cfg.loops.codePins || {};
     all.forEach((t, i) => {
-      const h = read[i], pin = pins.tokens[t];
+      const h = read[i], pin = pins.tokens[t], fixed = this.fixedCode(t);
+      if (fixed) {
+        if (fixed.includes(h) || accept[t] === h) { if (blocked.has(t)) { blocked.delete(t); this.log(`code pin: ${Bot.contractName(t, this.cfg)} runs checked code again; it is used again`); } return; }
+        changed = true;
+        blocked.set(t, Date.now() + PIN_BLOCK_MS);
+        this.cycles = null;
+        this.logEvery('pin-changed:' + t, 3600e3, `CODE CHANGED: ${Bot.contractName(t, this.cfg)} (${t}) runs code ${h.slice(0, 12)}…, which this version of the bot does not know. The bot sends nothing into it (no swaps, fee claims or deposits). If this is an upgrade you made yourself, update the bot; if not, treat it as an attack`);
+        this.record({ kind: 'token-code-changed', token: t, pinned: fixed.join(','), now: h });
+        if (this.live && this.notifier) this.notifier.send('alert', 'token-code', Bot.PUBLIC_NOTE_TITLE, Bot.publicNoteBody(), 24 * 3600e3, Bot.PUBLIC_NOTE_OPTS).catch(() => {});
+        return;
+      }
       if (!pin) {
         pins.tokens[t] = isContract.has(t) ? { hash: h, at: new Date().toISOString(), kind: 'contract' } : { hash: h, at: new Date().toISOString(), clean: 0, trial: this.isNewToken(t) };
         added.push(t);
@@ -570,14 +589,17 @@ class Bot {
     const b = this.pinBlocked;
     if (!b || !b.size) return false;
     const now = Date.now();
-    const kdx = l.edges.filter(e => !(e.p && e.p.venue === 'own'));
-    return [l.start, ...l.edges.map(e => e.to), ...kdx.map(e => e.p && e.p.id), kdx.length ? ADDR.PERIPHERY : null].some(t => t && (b.get(t) || 0) > now);
+    const run = Bot.pinContracts(l.edges.map(e => ({ venue: e.p && e.p.venue, pool: (e.p && e.p.id) || '-' })));
+    return [l.start, ...l.edges.map(e => e.to), ...run].some(t => t && (b.get(t) || 0) > now);
   }
-  // the contracts a loop's swaps run, besides its tokens: the KoinDX router (if any KoinDX swap) and each KoinDX pair
+  // the contracts a loop's swaps run, besides its tokens: the KoinDX router (if any KoinDX swap), each KoinDX pair, and
+  // our own pool contract (if any swap in our pools; AB-205)
   static pinContracts(hops) {
     const k = hops.filter(h => h.venue !== 'own' && h.pool);
-    return k.length ? [ADDR.PERIPHERY, ...k.map(h => h.pool)] : [];
+    const own = [...new Set(hops.filter(h => h.venue === 'own' && isOwn(h.pool)).map(h => ownParts(h.pool).c))];
+    return [...(k.length ? [ADDR.PERIPHERY, ...k.map(h => h.pool)] : []), ...own];
   }
+  static contractName(id, cfg = {}) { return id === ADDR.PERIPHERY ? 'the KoinDX router' : id === ADDR.VHP_PAIR ? 'the KoinDX KOIN/VHP pair' : id === (cfg.ownPools || {}).contract ? 'our own pool contract' : symOf(id); }
   // does this token run exactly code we checked (KNOWN_CODE), read from the chain right now? Any error: no.
   async codeOkNow(id) {
     if ((this.cfg.loops || {}).codeTokens === false || !this.chain || typeof this.chain.codeHash !== 'function') return false;
@@ -684,9 +706,11 @@ class Bot {
   // from the scan, reserves read from the chain), never from the API numbers. null = could not read (no trade).
   async pegOnChain(a, b) {
     const isKoin = t => t === 'koin' || t === ADDR.KOIN;
-    const priceOf = async t => {
+    const priceOf = async (t, again = false) => {
       const p = ((this.scan && this.scan.koindx) || []).filter(q => (q.t0 === t && isKoin(q.t1)) || (q.t1 === t && isKoin(q.t0))).sort((x, y) => (y.usd || 0) - (x.usd || 0))[0];
       if (!p) return null;
+      // AB-133: a pair's word counts only when it runs the KoinDX pair code (its own code could answer anything)
+      if (typeof this.chain.codeHash === 'function' && (await this.codeNow(p.id)) !== PAIR_CODE) return null;
       // KOIN, vUSDT and vUSDC all have 8 decimals (read on chain 2026-12-10): raw reserves compare directly, and the
       // API's decimals are never trusted. The pool must really be this coin and KOIN (token0 read on chain).
       // AB-093: from the first rpc node only (no failover) when the chain can do that
@@ -701,7 +725,11 @@ class Bot {
       // this coin AND of KOIN (read from the two token contracts), so a pair of KOIN and a look-alike never counts
       const bal = (this.chain.primaryBalance || this.chain.balance).bind(this.chain); // AB-133: first node only
       const [hasT, hasK] = await Promise.all([bal(t, p.id), bal('koin', p.id)]);
-      if (!(typeof hasT === 'bigint' && hasT >= tRes) || !(typeof hasK === 'bigint' && hasK >= kRes)) return null;
+      // AB-134: the pair code (checked above) keeps its reserves true, and only the reserves are used here. More than its
+      // reserves is let through on purpose: anyone can send a pair a few coins, and that must not switch the check off.
+      // Less can only be a trade that landed between these reads: read once more
+      const holds = (has, res) => typeof has === 'bigint' && has >= res;
+      if (!holds(hasT, tRes) || !holds(hasK, kRes)) return again ? null : priceOf(t, true);
       return Number(kRes) / Number(tRes);
     };
     try {
@@ -1038,7 +1066,7 @@ class Bot {
     // our own pools moved since the loop list was built: rebuild it from their new reserves (W3)
     const ownSig = own.map(p => `${p.id}:${p.r0}:${p.r1}`).join('|');
     if (this.cycles && this.ownSig !== ownSig) this.cycles = null;
-    this.ownSig = ownSig;
+    this.noteOwnSig(ownSig);
     const ownOff = !!(this._ownPause && this._ownPause.paused);
     this.ownSeen = { at: Date.now(), pools: own }; // the next scan's peg check and the price book reuse this read
     // tokens of the pools YOU listed in config.json (not every pool found on chain) count as known
@@ -1113,7 +1141,11 @@ class Bot {
           const real = await realRes(e.p.id);
           const r = this.live ? real : this.shadowOf(e.p.id, real);
           const fwd = (await tok0(e.p.id)) === (e.from === 'koin' ? ADDR.KOIN : e.from === 'vhp' ? ADDR.VHP : e.from);
-          hops.push({ rin: fwd ? r.a : r.b, rout: fwd ? r.b : r.a, fwd, pool: e.p.id, venue: e.p.venue, feeBps: e.p.feeBps, from: e.from, to: e.to });
+          const hop = { rin: fwd ? r.a : r.b, rout: fwd ? r.b : r.a, fwd, pool: e.p.id, venue: e.p.venue, feeBps: e.p.feeBps, from: e.from, to: e.to };
+          // our pool, read with its fee settings now: carried exactly through a group (only when the fee read now is
+          // the fee the loop was priced with)
+          if (e.p.venue === 'own' && Number.isInteger(r.ownerShareBps) && Number(r.feeBps) === Number(e.p.feeBps)) hop.ownerShareBps = r.ownerShareBps;
+          hops.push(hop);
           reals.push(real);
         }
       } catch (e) {
@@ -1160,7 +1192,7 @@ class Bot {
       // amounts; a tie goes to KOIN. (Before, any KOIN loop, however small, went ahead of every other-token loop.)
       const value = l.start === 'koin' ? plan.profit : await this.koinValue(l.start, plan.profit);
       const trialToks = trial != null ? this.pinTokens([l.start, ...l.edges.map(e => e.to)]).filter(t => this.onTrial(t)) : undefined;
-      const it = { l, hops, reals, b, plan, value, minProfit, trialToks };
+      const it = { l, hops, reals, b, plan, value, minProfit, trialToks, cap: capT };
       pays.push(it);
       if (l.start === 'koin' && (!bestKoin || plan.profit > bestKoin.plan.profit)) bestKoin = it;
       if (!best || value > best.value || (value === best.value && l.start === 'koin' && best.l.start !== 'koin')) best = it;
@@ -1295,6 +1327,14 @@ class Bot {
       this.lastRes.set(id, k);
     }
   }
+  // our own pools are read in full every block (ownPoolsLive): one that changed is a move too, also when no loop was
+  // priced through it yet (2026-12-22: Carl's swap in our KOIN/vUSDC pool showed as "nobody has traded")
+  // (a pause, unpause or newly found pair changes the list too and counts once as a move: harmless, at worst it ends a
+  // quiet stretch early; lastMoveAt also feeds the "other bot quiet" check, where a real swap in our pools is market activity)
+  noteOwnSig(sig, now = Date.now()) {
+    if (this.ownSig !== undefined && this.ownSig !== sig) this.lastMoveAt = now;
+    this.ownSig = sig;
+  }
   // " | quiet market: ..." for the watching line once the watched pools have not moved for 30+ minutes
   quietLine(now = Date.now()) {
     const since = this.lastMoveAt || this.movesSince;
@@ -1312,15 +1352,16 @@ class Bot {
   //    earlier loops go as planned; if anything moves first, the whole transaction cancels and the best loop is
   //    sent alone (as before). loops.batchSharedPools false turns this part off;
   //  - the worth-most loops are added first, up to loops.batchMax (default 8; was 5) and the mana room, and up to
-  //    loops.batchMaxHops swaps in all (default 30): a Koinos block holds 287.5M compute and one swap hop with its
-  //    approve measured ~3-6M, so 30 hops stay well under half a block (a transaction that big may wait for room).
+  //    loops.batchMaxHops swaps in all (default 20): a Koinos block holds 287.5M compute and one swap hop with its
+  //    approve measured ~3-6M, up to ~8M through our pool v5 (it reads the token balance before and after), so 20 hops
+  //    stay near half a block at worst (a transaction that big may wait for room). It was 30 before pool v5.
   //    Bigger groups close more of a burst in one block; they do not raise what each loop pays, and one moved pool
   //    cancels the whole group (then the best loop goes alone at once, as before).
   // Only with your own node's exact reserves (every-block mode).
   batchExtras(best, pays, w) {
     const c = this.cfg.loops;
     const max = Math.floor(Number(c.batchMax ?? 8));
-    const maxHops = Math.floor(Number(c.batchMaxHops ?? 30));
+    const maxHops = Math.floor(Number(c.batchMaxHops ?? 20));
     let hopsUsed = best.hops.length;
     if (!(max > 1) || !this.fastLoops() || (this.batchOffUntil || 0) > Date.now()) return [];
     // the node never lets one transaction reserve more than half the mana (chain.send), so count against that too
@@ -1336,24 +1377,45 @@ class Bot {
     const st = new Map(); // the pools as the group so far leaves them
     const used = new Set(); // every pool the group so far goes through
     const exact = hops => hops.every(h => h.pool && h.from != null && h.to != null && typeof h.rin === 'bigint' && typeof h.rout === 'bigint');
-    // carried swap by swap exactly as the transaction sends them (each swap gets what the plan hands it)
-    const gone = new Set(); // start tokens an earlier loop in the group does not give back (1:1 stablecoin loops)
-    const carry = it => {
+    // 2026-12-22: our own pools are carried exactly when their owner share was read with the reserves (LoopCore.step);
+    // only then can a loop through one of them be priced again behind an earlier loop
+    const carriable = h => h.venue !== 'own' || Number.isInteger(h.ownerShareBps);
+    // what each start token's earlier loops in the group spend and don't give back (a 1:1 stablecoin loop starts in
+    // one coin and ends in the other). A later loop from that coin is sized on what is left (2026-12-22: before, it
+    // was left out, so a burst of vUSDT>vUSDC loops went one per block, ~10 s apart)
+    const spent = new Map();
+    // with the second transaction on (chainOn) the extras go in their own transaction, which the node test-runs on
+    // the pools of its last block, WITHOUT the best loop's transaction still waiting (Carl's first log: 5 extras
+    // refused, "KOINDX: INSUFFICIENT_OUTPUT_AMOUNT"). stPre: the pools as the extras alone leave them. An extra that
+    // goes through a pool of the best loop must pass with and without the best loop's swaps before it.
+    const chained = this.chainOn(c);
+    const stPre = new Map();
+    const bestPools = new Set(best.hops.map(h => h.pool));
+    const runPlan = (it, state) => { if (it.plan.segs) for (const sg of it.plan.segs) LoopCore.simulate(sg.hops, sg.amountIn, state); else LoopCore.simulate(it.hops, it.plan.amountIn, state); };
+    // pre: the pools without the best loop after this extra (from passesWithoutBest, built from the reserves as read,
+    // never from reserves that already hold the best loop's swaps)
+    const carry = (it, pre) => {
       it.hops.forEach(h => used.add(h.pool));
-      if (it.l.end && it.l.end !== it.l.start) gone.add(it.l.start);
+      if (it.l.end && it.l.end !== it.l.start) spent.set(it.l.start, (spent.get(it.l.start) || 0n) + it.plan.amountIn);
       if (!exact(it.hops)) return;
-      if (it.plan.segs) for (const sg of it.plan.segs) LoopCore.simulate(sg.hops, sg.amountIn, st);
-      else LoopCore.simulate(it.hops, it.plan.amountIn, st);
+      runPlan(it, st);
+      if (pre) { stPre.clear(); for (const [k, v] of pre) stPre.set(k, v); }
+    };
+    // every swap of `it` (its planned amounts) still gives at least what the transaction asks of it on the pools
+    // without the best loop's swaps (the node's test run of the second transaction)
+    // (returns the pools as they would be after it, without the best loop, or null)
+    const passesWithoutBest = it => {
+      const pre = new Map([...stPre].map(([k, v]) => [k, { ...v }]));
+      const read = it.origHops || it.hops; // the reserves as read this block (hop by hop, same order as the swaps)
+      let i = 0;
+      for (const sg of (it.plan.segs || [{ hops: it.hops, amountIn: it.plan.amountIn, minOut: it.plan.amountOut }])) {
+        const hs = sg.hops.map(h => { const o = read[i++]; return { ...h, rin: o.rin, rout: o.rout }; });
+        if (LoopCore.simulate(hs, sg.amountIn, pre) < sg.minOut) return null;
+      }
+      return pre;
     };
     const trialUsed = new Set(best.trialToks || []);
     carry(best);
-    // 2026-12-22: with the second transaction on (chainOn), the extras go in their own transaction, which the node
-    // test-runs on the pools of its last block, WITHOUT the best loop's transaction still waiting for its block. An
-    // extra through a pool the best loop moves would be priced on pools the node doesn't see yet and refused (Carl's
-    // first log: 5 extras refused, "KOINDX: INSUFFICIENT_OUTPUT_AMOUNT"). So none of the best loop's pools go in it;
-    // the next round prices those loops on the pools as the best loop left them.
-    const chained = this.chainOn(c);
-    const bestPools = new Set(best.hops.map(h => h.pool));
     const shared = c.batchSharedPools !== false;
     const out = [];
     for (const p of [...pays].sort((x, y) => (y.value > x.value ? 1 : y.value < x.value ? -1 : 0))) {
@@ -1361,35 +1423,50 @@ class Bot {
       if (p === best) continue;
       // a token on trial: one loop through it per transaction (its trial size is per transaction, not per loop)
       if (p.trialToks && p.trialToks.some(t => trialUsed.has(t))) continue;
-      // its start token was already spent by a 1:1 stablecoin loop earlier in the group (it ends in the other coin):
-      // the balance this loop was sized on is no longer there
-      if (gone.has(p.l.start)) continue;
       // the whole transaction must stay small enough for a block (compute), whatever the mana
       if (Number.isFinite(maxHops) && maxHops > 0 && hopsUsed + p.hops.length > maxHops) continue;
-      if (chained && p.hops.some(h => bestPools.has(h.pool))) continue;
+      // its start token was partly spent by a 1:1 stablecoin loop earlier in the group: what is left must still be
+      // known (the balance it was sized on) and enough
+      const gone = spent.get(p.l.start) || 0n;
+      let room = null;
+      if (gone > 0n) {
+        if (typeof p.cap !== 'bigint') continue;
+        room = p.cap - gone;
+        if (room <= 0n) continue;
+      }
       let it = p;
-      if (p.hops.some(h => used.has(h.pool))) {
-        // no exact reserves for a shared pool (or no exact loop to carry them): it can't be priced again, so it waits.
-        // Our own pools keep part of the fee in the pool, which the carried reserves don't follow: those wait too
+      const isShared = p.hops.some(h => used.has(h.pool));
+      if (isShared || (room != null && p.plan.amountIn > room)) {
+        // no exact reserves for a shared pool (or no exact loop to carry them): it can't be priced again, so it waits
         const sharedHops = p.hops.filter(h => used.has(h.pool));
-        if (!shared || !exact(p.hops) || sharedHops.some(h => !st.has(h.pool) || h.venue === 'own')) continue;
-        // price and size it again on the pools as the earlier loops leave them; it must still pay its minimum
+        if (isShared && (!shared || !exact(p.hops) || sharedHops.some(h => !st.has(h.pool) || !carriable(h)))) continue;
+        // price and size it again on the pools as the earlier loops leave them (and on the coin left); it must still
+        // pay its minimum
         const hops = p.hops.map(h => { const r = st.get(h.pool); return r ? { ...h, rin: r[h.from], rout: r[h.to] } : h; });
         if (hops.some(h => !(h.rin > 0n && h.rout > 0n))) continue;
-        const b = LoopCore.bestSize(hops, p.b.amountIn); // never bigger than it could afford on its own
+        let cap = p.b.amountIn; // never bigger than it could afford on its own
+        if (room != null && room < cap) cap = room;
+        const b = LoopCore.bestSize(hops, cap);
         if (!(b.profit >= (p.minProfit ?? 1n)) || b.amountIn <= 0n) continue;
         const plan = this.planSegments(hops, b.amountIn);
         if (!plan || !(plan.profit >= (p.minProfit ?? 1n))) continue;
         // its value in KOIN, scaled from the first pricing (same token, same price)
         const value = p.plan.profit > 0n ? p.value * plan.profit / p.plan.profit : 0n;
-        it = { ...p, hops, b, plan, value, regrouped: true };
+        it = { ...p, hops, b, plan, value, regrouped: true, origHops: p.hops };
+      }
+      // second transaction: every extra must also pass on the pools without the best loop's swaps (the node's test run;
+      // an extra can depend on the best loop directly, through one of its pools, or through an earlier extra)
+      let pre = null;
+      if (chained) {
+        if (exact(p.hops)) { pre = passesWithoutBest(it); if (!pre) continue; }
+        else if (it.hops.some(h => bestPools.has(h.pool))) continue; // can't be checked: only away from the best loop
       }
       if (it.l.start === 'koin') {
         const big = it.plan.amountIn > maxIn ? it.plan.amountIn : maxIn;
         if (big + ceil * BigInt(out.length + 1) > spend) continue;
         maxIn = big;
       }
-      carry(it);
+      carry(it, pre);
       hopsUsed += it.hops.length;
       (it.trialToks || []).forEach(t => trialUsed.add(t));
       out.push(it);
@@ -1952,11 +2029,14 @@ class Bot {
     if (!op.contract || !this.chain.poolPaused) return false;
     const o = this._ownPause;
     if (o && o.contract === op.contract && Date.now() - o.at < 10e3) return o.paused;
+    // the first node just did not answer: not asked again for 10 s, so a node that is down can't slow every round
+    const f = this._ownPauseErr;
+    if (f && f.contract === op.contract && Date.now() - f.at < 10e3) throw f.e;
     let paused;
-    try { paused = await this.chain.poolPaused(op.contract); }
+    try { paused = await this.chain.poolPaused(op.contract); this._ownPauseErr = null; }
     catch (e) {
       const msg = String(e && e.message ? e.message : e);
-      if (TRANSPORT.test(msg)) throw e;
+      if (TRANSPORT.test(msg)) { this._ownPauseErr = { contract: op.contract, at: Date.now(), e }; throw e; }
       this.logEvery('own-paused-read', 3600e3, `could not read whether your pool contract is paused (${msg.slice(0, 120)}): your pools are left out of loops and reinvesting until it reads`);
       this.noteOwnPaused(true, op.contract, true);
       return true;
@@ -2033,9 +2113,9 @@ class Bot {
       return out;
     };
     let pools = await readFees();
-    // AB-103: a claim runs both tokens' transfer code inside a transaction the bot signs: only pools whose tokens still
-    // run their pinned code are claimed (a changed token's fees wait; the alert about it already went out)
-    const pinned = async list => { const ok = []; for (const p of list) if (await this.codePinsOk([p.tokenA, p.tokenB])) ok.push(p); return ok; };
+    // AB-103/205: a claim runs our pool contract's code and both tokens' transfer code inside a transaction the bot
+    // signs: only while the pool contract runs a reviewed build, and only pools whose tokens still run their pinned code (a changed token's fees wait; the alert about it already went out)
+    const pinned = async list => { const ok = []; for (const p of list) if (await this.codePinsOk([p.tokenA, p.tokenB], [op.contract])) ok.push(p); return ok; };
     pools = await pinned(pools);
     if (!pools.length) return null;
     let usd = pools.reduce((a, p) => a + usdOf(p.tokenA, p.feesA) + usdOf(p.tokenB, p.feesB), 0);
@@ -2062,6 +2142,9 @@ class Bot {
       for (const p of await pinned(await readFees())) {
         // the split sends extra transactions: stop when the mana kept back for VHP would be touched
         if (done.length + refused.length && this.vhpManaReserve(await this.wallet()) > 0n && this.manaHeld(await this.wallet(), 'Fee claims')) break;
+        // each claim is its own transaction, blocks apart: the code is read again right before every one (AB-205)
+        if (this.pinCache) this.pinCache.clear();
+        if (!(await pinned([p])).length) continue;
         try {
           const t = await this.sign([await this.chain.claimOp(op.contract, p.tokenA, p.tokenB, this.address)], BIG_TX_MANA);
           done.push(p); ids.push(t.id);
@@ -2069,6 +2152,8 @@ class Bot {
           if (/^paused/.test(e1.message)) break;
           // AB-050 (v5 pools): one token of the pool may refuse to move (frozen). Claim the other token alone; the
           // held token's fees stay owed in the pool and the pool is parked for a day like a refused one
+          if (this.pinCache) this.pinCache.clear();
+          if (!(await pinned([p])).length) continue;
           const held = await this.claimHolding(op.contract, p);
           if (held === 'paused') break;
           if (held) {
@@ -3123,7 +3208,7 @@ class Bot {
       const minShares = (sa < sb ? sa : sb) * 995n / 1000n;
       if (minShares <= 0n) continue;
       // AB-103: the deposit runs both tokens' code inside a transaction the bot signs: both must run their pinned code
-      if (!(await this.codePinsOk([p.tokenA, p.tokenB]))) { this.logEvery('reinvest-pin:' + pk, 3600e3, `fee reinvest into ${p.tokenA.slice(0, 6)}/${p.tokenB.slice(0, 6)} waits: one of its tokens no longer runs its pinned code`); continue; }
+      if (!(await this.codePinsOk([p.tokenA, p.tokenB], [op.contract]))) { this.logEvery('reinvest-pin:' + pk, 3600e3, `fee reinvest into ${p.tokenA.slice(0, 6)}/${p.tokenB.slice(0, 6)} waits: our pool contract or one of its tokens does not run its pinned code`); continue; }
       let tx;
       // only once the chain accepted it: lower what is left to reinvest (a refused deposit keeps it all). Also run for
       // a send that timed out and went into a block later (W9a), so the same KOIN is never reinvested twice
