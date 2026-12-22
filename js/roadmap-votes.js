@@ -62,7 +62,7 @@
       if (!box) { box = document.createElement('div'); box.className = 'rmVote'; li.appendChild(box); }
       const label = n => t.token ? amt(n, t.token.dec) + ' ' + t.token.sym : n.toString() + (n === 1n ? ' vote' : ' votes');
       const btn = (c, icon, n) => `<button type="button" data-c="${c}" aria-pressed="${m === c}" aria-label="${c === 1 ? 'Thumbs up' : 'Thumbs down'}: ${label(n)}${t.token ? ' (advisory)' : ''}${m === c ? ' (your vote, tap to take it back)' : ''}"${busy || (!t.open && m !== c) ? ' disabled' : ''}><span aria-hidden="true">${icon}</span>${t.token ? A().esc(label(n)) : n.toString()}</button>`;
-      box.innerHTML = btn(1, '👍', t.up) + btn(2, '👎', t.down) + (t.token ? '<small class="rmAdv">advisory</small>' : '');
+      box.innerHTML = btn(1, '👍', t.up) + btn(2, '👎', t.down) + (t.token ? '<small class="rmAdv">advisory</small> <small class="rmAdv">not recounted: coins count as they were at each vote</small>' : '');
     }
   }
 
@@ -77,7 +77,7 @@
     const ok = await A().review({ title: choice ? 'Vote on the Roadmap' : 'Take your vote back',
       intro: tok
         ? 'Each wallet votes once on this item, and the vote counts how much ' + tok.sym + ' the wallet holds when it votes (anyone can recount it later if the tokens move), so the totals are advisory. You can change it or take it back any time. Stored on chain. Uses a little mana; no fee and no tokens move.'
-        : 'One vote per wallet per item; you can change it or take it back any time. Stored on chain. Uses a little mana; no fee and no tokens move.',
+        : 'One vote per wallet per item, also for an empty wallet; you can change it or take it back any time. Stored on chain. Uses a little mana; no fee and no tokens move.',
       rows: [['Item', titleOf(li)], ['Your vote', NAMES[choice]], ...(was && choice ? [['Was', NAMES[was]]] : [])] });
     if (!ok) return;
     await A().send([await A().op(C, 'vote', { voter: A().wallet, item: id, choice })], choice ? 'Roadmap vote: ' + titleOf(li) : 'Roadmap vote taken back');
