@@ -1330,15 +1330,16 @@ class Bot {
   //    earlier loops go as planned; if anything moves first, the whole transaction cancels and the best loop is
   //    sent alone (as before). loops.batchSharedPools false turns this part off;
   //  - the worth-most loops are added first, up to loops.batchMax (default 8; was 5) and the mana room, and up to
-  //    loops.batchMaxHops swaps in all (default 30): a Koinos block holds 287.5M compute and one swap hop with its
-  //    approve measured ~3-6M, so 30 hops stay well under half a block (a transaction that big may wait for room).
+  //    loops.batchMaxHops swaps in all (default 20): a Koinos block holds 287.5M compute and one swap hop with its
+  //    approve measured ~3-6M, up to ~8M through our pool v5 (it reads the token balance before and after), so 20 hops
+  //    stay near half a block at worst (a transaction that big may wait for room). It was 30 before pool v5.
   //    Bigger groups close more of a burst in one block; they do not raise what each loop pays, and one moved pool
   //    cancels the whole group (then the best loop goes alone at once, as before).
   // Only with your own node's exact reserves (every-block mode).
   batchExtras(best, pays, w) {
     const c = this.cfg.loops;
     const max = Math.floor(Number(c.batchMax ?? 8));
-    const maxHops = Math.floor(Number(c.batchMaxHops ?? 30));
+    const maxHops = Math.floor(Number(c.batchMaxHops ?? 20));
     let hopsUsed = best.hops.length;
     if (!(max > 1) || !this.fastLoops() || (this.batchOffUntil || 0) > Date.now()) return [];
     // the node never lets one transaction reserve more than half the mana (chain.send), so count against that too
