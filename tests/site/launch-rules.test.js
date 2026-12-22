@@ -31,12 +31,13 @@ test('a locked, zero-tax template token passes and may be looped by the bot', ()
   assert.deepStrictEqual([r.ok, r.kind, r.botOk, r.problems], [true, 'template', true, []]);
 });
 
-test('a taxed template token passes up to the cap, but the bot leaves it out', () => {
-  const r = L.checkToken(tpl({}, { buy_tax_bps: 200, sell_tax_bps: 300 }));
+test('a template token with a buy tax passes up to the cap, but the bot leaves it out; a sell tax is refused', () => {
+  const r = L.checkToken(tpl({}, { buy_tax_bps: 200 }));
   assert.strictEqual(r.ok, true); assert.strictEqual(r.botOk, false);
-  assert.match(r.notes.join(' '), /buy 2% and sell 3%/);
-  const hi = L.checkToken(tpl({}, { sell_tax_bps: L.SETTINGS.maxTaxBps + 1 }));
+  assert.match(r.notes.join(' '), /buy 2%/);
+  const hi = L.checkToken(tpl({}, { buy_tax_bps: L.SETTINGS.maxTaxBps + 1 }));
   assert.strictEqual(hi.ok, false); assert.match(hi.problems.join(' '), /tax is too high/);
+  assert.strictEqual(L.checkToken(tpl({}, { sell_tax_bps: 1 })).ok, false);
 });
 
 test('refused: code not locked, upload flag off, wrong template, unreadable settings, other code, old template build', () => {

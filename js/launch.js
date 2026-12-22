@@ -79,6 +79,8 @@
     }
     return { step: state === 'empty' ? 'deposit' : state === 'dust' ? 'dust' : 'live', create: false, form: false };
   }
+  // official tokens without a tax note: only these may be the base of a new pair
+  const untaxed = list => (list || []).filter(t => t && !Number(t.taxBps || 0));
   const lockFromParam = v => (v === 'life' ? Infinity : v === '' || v == null ? null : Number(v));
   const lockParam = d => (d === Infinity ? 'life' : String(d));
   const requestLink = (token, base) => `https://afewpools.com/launch.html?token=${encodeURIComponent(token)}&base=${encodeURIComponent(base)}`;
@@ -150,7 +152,7 @@
     const worth = Number(BigInt(info.reserve_a || 0)) / 1e8 * Number(koinPerBase);
     return !(Number(koinPerBase) > 0) || worth < minKoin ? 'dust' : 'live';
   }
-  const core = { withTax, parseLink, requestLink, parseRequest, requestUrl, lockFromParam, lockParam, requestMail, launchStep, REQ_MAX, koinWorth, lockChoices, unlockMs, firstShares, planDeposit, poolState, DAY, RETIRED_SHARELOCKS, openShareLock };
+  const core = { withTax, parseLink, requestLink, parseRequest, requestUrl, lockFromParam, lockParam, requestMail, launchStep, untaxed, REQ_MAX, koinWorth, lockChoices, unlockMs, firstShares, planDeposit, poolState, DAY, RETIRED_SHARELOCKS, openShareLock };
   if (typeof module !== 'undefined' && module.exports) { module.exports = core; return; }
   window.AFPLaunchPage = core;
 
@@ -185,7 +187,7 @@
     const base = $('lnBase').value, token = $('lnToken').value.trim();
     $('lnDeposit').hidden = true; $('lnRequest').hidden = true; $('lnCreate').hidden = true; $('lnLinkBox').hidden = true; $('lnReqView').hidden = true;
     S.check = null; S.state = ''; S.lock = null;
-    const pair = L().checkPair(base, token, officialIds());
+    const pair = L().checkPair(base, token, untaxed(official()).map(t => t.id));
     if (!pair.ok) { say(esc(pair.reason), true); return; }
     say('Checking the token on the chain…');
     const r = await readAll(base, token);
@@ -226,14 +228,14 @@
     const [info, raw, pool] = await Promise.all([L().readLaunchInfo(A().provider, window.Contract, token), rawSymbol(token), A().pool.functions.get_pool({ token_a: base, token_b: token }).then(x => x.result || {})]);
     const setSym = String((info.settings || {}).symbol || '');
     const blocked = blockedWhy({ ...tok, sym: raw || tok.sym }) || (setSym && setSym !== raw ? blockedWhy({ ...tok, sym: setSym }) : null) || (raw && !/^[\w.-]+$/.test(raw) ? 'Its symbol uses letters that can look like other letters. Not accepted.' : null);
-    const res = L().checkToken({ ...info, official: officialIds().includes(token), blocked }, L().SETTINGS, L().OWNER_VERIFIED);
+    const res = L().checkToken({ ...info, official: officialIds().includes(token), taxBps: (official().find(t => t.id === token) || {}).taxBps, blocked }, L().SETTINGS, L().OWNER_VERIFIED);
     const st = info.settings || {};
     const bt = official().find(t => t.id === base), T = A().T || {};
     const kpb = !bt ? 0 : base === (T.KOIN || {}).id ? 1 : (A().chainKoin && T[bt.sym] && T[bt.sym].id === base ? A().chainKoin(bt.sym) : 0); // same rule as the Pools page (AB-071)
     // AB-117: a pool with liquidity counts as launched only when its locks meet the launch rule (the Pools page's check)
     const known = (A().pools || []).find(p => T[p.A] && T[p.B] && ((T[p.A].id === base && T[p.B].id === token) || (T[p.A].id === token && T[p.B].id === base)));
     const lock = known && A().lockState ? A().lockState(known) : null;
-    return { tok, res, blocked, lock, state: poolState(pool, kpb, Number(L().SETTINGS.minKoin) || 1000), tax: Math.max(Number(st.buy_tax_bps || 0), Number(st.sell_tax_bps || 0)) };
+    return { tok, res, blocked: blocked || (res.sellTax ? 'It has a sell tax.' : null), lock, state: poolState(pool, kpb, Number(L().SETTINGS.minKoin) || 1000), tax: Math.max(Number(st.buy_tax_bps || 0), Number(st.sell_tax_bps || 0)) };
   }
 
   function baseTok() { return official().find(t => t.id === S.base) || null; }
@@ -383,9 +385,9 @@
 
   document.addEventListener('DOMContentLoaded', () => {
     if (!$('launch') || window.AFP_VIEW !== 'launch' || !A() || !L()) return;
-    $('lnBase').innerHTML = official().map(t => `<option value="${esc(t.id)}">${esc(t.sym)}</option>`).join('');
+    $('lnBase').innerHTML = untaxed(official()).map(t => `<option value="${esc(t.id)}">${esc(t.sym)}</option>`).join('');
     const link = parseLink(location.search);
-    if (link.base && officialIds().includes(link.base)) $('lnBase').value = link.base;
+    if (link.base && untaxed(official()).some(t => t.id === link.base)) $('lnBase').value = link.base;
     if (link.token) $('lnToken').value = link.token;
     REQ = parseRequest(location.search);
     if (REQ.isRequest) { // fill the form with the request, so the sender can fix and re-make it

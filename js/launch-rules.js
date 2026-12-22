@@ -29,6 +29,7 @@
       Object.freeze({ from: 1000, days: Infinity }), // lifetime: the shares never unlock
     ]),
     maxTaxBps: 500,        // highest buy or sell tax accepted (the template allows up to 1000); proposed, Carl to confirm
+    maxSellTaxBps: 0,      // the sell tax must be 0: a launched pool only takes tokens that move exactly the amount sent
     launchFeeBps: 100,     // trading fee of a launched pool (1%)
     listingFeeKoin: 0,     // none by default (Carl); the platform earns its share of the trading fee
     topPools: 10,          // how many launched pools the pools list shows before "Show all"
@@ -54,13 +55,14 @@
 
   // Is `token` allowed in a launched pool, and may the bot loop through it?
   // info = { id, sym, official, blocked (reason or ''), hash (code fingerprint), uploadFlag (authorizes_upload_contract),
-  //          settings (get_token_settings result or null) }
-  // -> { ok, kind: 'official' | 'owner' | 'template' | null, problems: [text], notes: [text], botOk }
+  //          settings (get_token_settings result or null), taxBps (the official list's own tax note, if any) }
+  // -> { ok, kind: 'official' | 'owner' | 'template' | null, problems: [text], notes: [text], botOk, sellTax (true: refused for its sell tax) }
   function checkToken(info, s = SETTINGS, list = OWNER_VERIFIED) {
     const problems = [], notes = [];
     const i = info || {};
     if (!isAddr(i.id)) return { ok: false, kind: null, problems: ['That is not a Koinos token address.'], notes, botOk: false };
     if (i.blocked) return { ok: false, kind: null, problems: [String(i.blocked)], notes, botOk: false };
+    if (i.official && Number(i.taxBps || 0) !== 0) return { ok: false, kind: null, problems: ['It takes a tax on trades. A new pair needs a token without a sell tax.'], notes, botOk: false, sellTax: true };
     if (i.official) return { ok: true, kind: 'official', problems, notes: ['On the official A Few Pools token list.'], botOk: true };
     const v = verified(i.id, list);
     if (v) {
@@ -72,6 +74,7 @@
       return { ok: false, kind: null, problems, notes, botOk: false };
     }
     const st = i.settings || null;
+    let sellTax = false;
     if (!st) problems.push('Its settings could not be read.');
     else {
       if (st.template && st.template !== TEMPLATE.name) problems.push('It reports a different template name.');
@@ -79,15 +82,16 @@
       if (i.uploadFlag !== true) problems.push('Its code can be replaced without asking the token (upload permission flag is off).');
       if (st.code_locked !== true) problems.push('Its code is not locked yet: its owner could still upload new code. Lock it on Koinos Tools first.');
       const buy = Number(st.buy_tax_bps || 0), sell = Number(st.sell_tax_bps || 0);
-      if (buy > s.maxTaxBps || sell > s.maxTaxBps) problems.push(`Its tax is too high (buy ${buy / 100}%, sell ${sell / 100}%; at most ${s.maxTaxBps / 100}% each).`);
-      else if (buy || sell) notes.push(`Tax on every buy ${buy / 100}% and sell ${sell / 100}% (it can only go down).`);
+      if (!(sell <= s.maxSellTaxBps)) { sellTax = true; problems.push(`It has a sell tax (${sell / 100}%). A new pair needs a sell tax of 0%: the token's owner can lower it to 0 for good, then check again.`); }
+      if (!(buy <= s.maxTaxBps)) problems.push(`Its buy tax is too high (${buy / 100}%; at most ${s.maxTaxBps / 100}%).`);
+      else if (buy) notes.push(`Tax on every buy ${buy / 100}% (it can only go down). No sell tax.`);
       const dec = Number(st.decimals);
       if (!Number.isInteger(dec) || dec < 0 || dec > 18) problems.push('Its decimals look wrong.');
     }
     if (!problems.length) notes.push('Made with the Koinos Tools launch template, code locked: no new tokens can ever be made and nobody can be frozen.');
     const ok = !problems.length;
     const zeroTax = !!st && !Number(st.buy_tax_bps || 0) && !Number(st.sell_tax_bps || 0);
-    return { ok, kind: ok ? 'template' : null, problems, notes, botOk: ok && zeroTax };
+    return { ok, kind: ok ? 'template' : null, problems, notes, botOk: ok && zeroTax, sellTax };
   }
 
   // A launched pair: base must be KOIN or an official-list token; the new token must be another address.
