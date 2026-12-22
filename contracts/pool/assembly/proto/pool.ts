@@ -990,6 +990,81 @@ export namespace pool {
     }
   }
 
+  export class fee_settings_state {
+    static encode(message: fee_settings_state, writer: Writer): void {
+      const unique_name_fee_to = message.fee_to;
+      if (unique_name_fee_to !== null) {
+        writer.uint32(10);
+        writer.bytes(unique_name_fee_to);
+      }
+
+      const unique_name_collector = message.collector;
+      if (unique_name_collector !== null) {
+        writer.uint32(18);
+        writer.bytes(unique_name_collector);
+      }
+
+      if (message.allowed_from != 0) {
+        writer.uint32(24);
+        writer.uint64(message.allowed_from);
+      }
+
+      if (message.allowed_until != 0) {
+        writer.uint32(32);
+        writer.uint64(message.allowed_until);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): fee_settings_state {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new fee_settings_state();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.fee_to = reader.bytes();
+            break;
+
+          case 2:
+            message.collector = reader.bytes();
+            break;
+
+          case 3:
+            message.allowed_from = reader.uint64();
+            break;
+
+          case 4:
+            message.allowed_until = reader.uint64();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    fee_to: Uint8Array | null;
+    collector: Uint8Array | null;
+    allowed_from: u64;
+    allowed_until: u64;
+
+    constructor(
+      fee_to: Uint8Array | null = null,
+      collector: Uint8Array | null = null,
+      allowed_from: u64 = 0,
+      allowed_until: u64 = 0
+    ) {
+      this.fee_to = fee_to;
+      this.collector = collector;
+      this.allowed_from = allowed_from;
+      this.allowed_until = allowed_until;
+    }
+  }
+
   export class claim_arguments {
     static encode(message: claim_arguments, writer: Writer): void {
       const unique_name_token_a = message.token_a;
