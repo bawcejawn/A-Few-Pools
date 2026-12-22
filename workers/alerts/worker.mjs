@@ -254,7 +254,7 @@ export async function cronCheck(env, deps, now = Date.now()) {
     if (!(await mail(env, deps, lim, 'system', title, text + '\n\n(sent by the afp-alerts worker\'s own check, every 30 minutes)\n'))) { st[key] = now; sent.push(key); }
   };
   const quiet = !beat || now - beat.at > WATCH.quietMs;
-  if (beat && quiet) await say('quiet', 'Bot has gone QUIET', `The bot has not checked in since ${new Date(beat.at).toISOString()} (${ago(beat.at)}). While it is quiet, its own checks of your contracts are off. This worker checks them too, every 5 minutes: ${watch.text}. Is the PC on and the bot window open?`);
+  if (beat && quiet) await say('quiet', 'Bot has gone QUIET', `The bot has not checked in since ${new Date(beat.at).toISOString()} (${ago(beat.at)}). While it is quiet, its own checks of your contracts are off. This worker checks them too, every 5 minutes: ${watch.ok ? '' : 'NOT working, '}${watch.text}. Is the PC on and the bot window open?`);
   else if (beat && !(beat.watchOkAt && now - beat.watchOkAt < WATCH.staleWatchMs))
     await say('stale', 'Upgrade watch is NOT working', `The bot is running, but its upgrade watch last had a good check ${ago(beat.watchOkAt)}` + (beat.failing.length ? ` (failing: ${beat.failing.join(', ')})` : '') + '. Look at the bot window and bot.log.');
   if (chain && !watch.ok) await say('chain', 'Contract watch is NOT working', `This worker could not check your contracts on the chain for over 2 hours (${watch.text}). While the bot is off too, nothing watches them.`);

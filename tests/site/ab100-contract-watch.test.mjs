@@ -266,6 +266,8 @@ test('the "bot QUIET" email says when this watch last checked, and an announceme
   await s.lim.put('beat', { at: at - 3 * 3600e3, failing: [], version: '' }); await worker.cronCheck(s.env, s.deps, at + 5 * MIN);
   const quiet = s.sent.find(r => /QUIET/.test(subject(r)));
   assert.match(body(quiet), /This worker checks them too, every 5 minutes: last good check 5 minutes ago/);
+  const later = at + CHAIN.staleMs + 25 * 3600e3; await worker.cronCheck(s.env, s.deps, later);
+  assert.match(body(s.sent.filter(r => /gone QUIET/.test(subject(r))).at(-1)), /every 5 minutes: NOT working, last good check/);
   const a = { code: 'a', flags: '111', owner: OWNER, pending: '', announced: '0' }, b = { ...a, announced: String(T0), window: [String(T0), String(T0), 'ab'.repeat(32)] };
   assert.ok(changes(TARGETS[0], a, b)[0].text.includes('ab'.repeat(32)));
 });

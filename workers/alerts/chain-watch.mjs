@@ -11,6 +11,7 @@
 // than what was already seen: a frozen node counts as no answer, never as "nothing changed".
 // Known limit: a node whose history index (apart from its blocks) froze exactly where the last run ended can't be told from
 // a quiet account; the direct reads above still see every change that is still there.
+// Nor can one that renumbered its history to a shorter one, until 2 hours have passed: then it is picked up again.
 export const TARGETS = [
   { id: 'pool', name: 'Pool', contract: '17JXKTCKbhAemkUnU7414frEXBj2X6DebR', owner: 'pool' },
   { id: 'baskets', name: 'Baskets', contract: '175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch', owner: 'settings', pendingField: 5 },
