@@ -8,8 +8,8 @@
 //  - Only the stablecoins have a cap: at most 30 whole tokens a side on vUSDT and vUSDC (Koinos) and USDC and USDT
 //    (EVM chains). Every other token (KOIN, VHP, UP, vETH, ETH, WETH, any other token) pays 0.15% uncapped.
 //  - Fees round down; a fee that rounds to 0 is skipped.
-//  - Escrow take on Koinos (Carl chose 2026-12-06 16:27 UTC: the taker's transaction carries both halves): 0.15% of
-//    the tokens the taker receives AND 0.15% of the tokens the taker pays, as plain transfers to the fee wallet.
+//  - Escrow take on Koinos: 0.15% of the tokens the taker receives AND 0.15% of the tokens the taker pays, taken by the
+//    escrow contract itself inside the take (afp-escrow/1); the page adds no transfer and shows the contract's own quote.
 //  - Escrow take on EVM chains: the escrow contract pays 0.15% of each side to that chain's fee wallet.
 //  The Terms of Use must name these fees before mainnet is switched on in js/pools-config.js (a test in
 //  tests/site/p2p-swaps.test.js enforces it).
