@@ -37,11 +37,11 @@ test('AB-201: a Share lock call also checks the pool that the Share lock calls',
 });
 test('AB-201: every own contract that a pinned contract calls is listed in js/code-pin.js', () => {
   // only the Share lock calls another own contract; the others call token contracts only. (The pool's `a` is the address
-  // the owner names in set_share_lock, asked once for its settings. No page of the site names a Share lock.)
+  // the owner names in set_share_lock, asked once for its settings. The site names only the reviewed Share lock, after this same check: pool-v5-share-lock.test.js.)
   for (const c of ['pool', 'baskets', 'votes', 'offers', 'sharelock']) {
     const src = fs.readdirSync(path.join(root, 'contracts', c, 'assembly')).filter(f => f.endsWith('.ts')).map(f => read(`contracts/${c}/assembly/${f}`)).join('\n').replace(/\/\/.*$/gm, '');
     const targets = [...new Set([...src.matchAll(/System\.call(?:Contract)?\(\s*([\w.!]+)/g)].map(m => m[1]))].sort();
-    if (c === 'pool') assert.ok(!/set_share_lock', \{ value: (?!'' \})/.test(read('js/pools.js')), 'the site only ever switches the Share lock off');
+    if (c === 'pool') assert.deepStrictEqual([...read('js/pools.js').matchAll(/set_share_lock', \{ value: ([^}]*?) \}/g)].map(m => m[1]).sort(), ["''", 'a'], 'the site only switches the Share lock off, or names the reviewed one');
     assert.deepStrictEqual(targets, { pool: ['a', 'token'], baskets: ['token'], votes: ['r.token!'], offers: ['s.fee_token!'], sharelock: ['pool'] }[c], c);
   }
 });

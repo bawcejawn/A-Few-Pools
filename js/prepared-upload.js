@@ -166,6 +166,8 @@
     // the offer board (Escrow + Cross-chain swap pages): no owner; initialize sets the listing fee, which the page
     // rebuilds itself (offersSetupOps), so the file can not change it
     offers: { what: 'offers-deploy', name: 'offer board', script: 'contracts/offers/deploy.js', init: 'initialize with the 1 vUSDT listing fee to the A Few Pools fee wallet' },
+    // the swap lock (Cross-chain swap page): only through makeSwaplock below, which adds its own checks
+    swaplock: { what: 'swaplock-deploy', name: 'swap lock', script: 'contracts/swaplock/deploy.js', init: 'initialize with the published fee wallet, fee, KOIN cap and token list' },
   };
   async function checkPreparedFrozen(kind, text, want) {
     const K = FROZEN[kind], errors = [], no = m => errors.push(m);
@@ -201,6 +203,7 @@
       ['Paid by (owner wallet)', String(tx.header.payer || '')],
       ...(kind === 'sharelock' ? [['Pool contract it holds shares of', String(f.pool || '')]]
         : kind === 'offers' ? [['Owner of the contract', 'none (nobody can change or replace it)'], ['Listing fee', '1 vUSDT to 17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ']]
+          : kind === 'swaplock' ? [['Owner of the contract', 'none (nobody can change or replace it)'], ...(want.settingRows || [])]
           : [['Owner of the contract', String(f.owner || '')]]),
       ['Code fingerprint', sha || '?'],
       ['Most mana it may use', (Number(tx.header.rc_limit || 0) / 1e8).toFixed(2) + ' KOIN'],
@@ -238,6 +241,66 @@
       (await c.functions.initialize({ ...OFFERS_SETTINGS }, { onlyOperation: true })).operation,
     ]));
   }
-  const api = { checkPrepared, checkSigned, checkPreparedBaskets, basketsSetupOps, checkPreparedVotes, votesSetupOps, checkPreparedSharelock, sharelockSetupOps, checkPreparedOffers, offersSetupOps };
-  if (typeof module === 'object' && module.exports) module.exports = api; else root.AFPPrepared = api;
+  // Owner page "Send prepared swap lock setup" (contracts/swaplock/deploy.js, Cross-chain swap page).
+  // SWITCHED OFF: the card stays hidden and every file is refused until SWAPLOCK_CLEARED is true. Only turn it on in a
+  // pull request of its own, after the follow-up audit has cleared exactly this build and the owner says so in chat.
+  // The lock is sealed: a wrong fee wallet, fee, cap or token list could never be repaired. So besides the checks every
+  // set-up gets, the build, the description (ABI) and initialize's bytes are pinned here. An ABI without `caps` would
+  // drop the cap silently, and the file and the page would still agree with each other; the pinned bytes catch that.
+  const SWAPLOCK_CLEARED = false;
+  const SWAPLOCK_WASM_SHA256 = '5da982e105ecb79e4e36c27ce55a2bcab8e9de171e76bcdb77415095e8b212e3';
+  const SWAPLOCK_ABI_SHA256 = 'e9c399f4ff9a3c8c36cc135fa667d7eb66b39955b43d77782d59c910033d0ef7'; // of JSON.stringify(abi)
+  const SWAPLOCK_INIT = { entry_point: 1192148610, // fee to 17sSArs…, 0.15%, cap 1,000 KOIN, KOIN only
+    args: '0a19004b5a904b1e553af014d978e2e8ac259e2c849fb7fd7722b3100f1a220a19005ab1bb0eeb625084b7818ca3cfcd9a18336737bea5faf2c01080d0dbc3f4022219005ab1bb0eeb625084b7818ca3cfcd9a18336737bea5faf2c0' };
+  const MAINNET_CHAIN = 'EiBZK_GGVP0H_fXVAM3j6EAuz3-B-l3ejxRSewi7qIBfSA==';
+  // js/pools-config.js: feeTo and koinosSwapLock { feeBps, caps, tokens }, as deploy.js writes them into the file
+  function swaplockSettings(cfg) {
+    const l = cfg && cfg.koinosSwapLock;
+    if (!l || !cfg.feeTo || !Array.isArray(l.caps) || !Array.isArray(l.tokens)) return null;
+    return { fee_to: String(cfg.feeTo), fee_bps: Number(l.feeBps), caps: l.caps.map(c => ({ token: String(c.token), cap: String(c.cap) })), tokens: l.tokens.map(String) };
+  }
+  function swaplockRows(s, cfg) {
+    const sym = id => ((cfg.tokens || []).find(t => t.id === id) || { sym: id }).sym;
+    const amount = c => { const t = (cfg.tokens || []).find(x => x.id === c.token); return (t ? (Number(c.cap) / 10 ** t.dec).toLocaleString('en-US', { maximumFractionDigits: 8 }) : c.cap + ' units of') + ' ' + sym(c.token); };
+    return [['Fee wallet', s.fee_to], ['Fee', s.fee_bps / 100 + '%, taken when a swap is claimed'], ['Highest fee on one claim', s.caps.map(amount).join(', ')], ['Coins it accepts', s.tokens.map(sym).join(', ') + ' only']];
+  }
+  // cleared: the switch above. Tests pass true, and the fingerprint of a stand-in build, to try the checks behind it;
+  // the page only gets the one made from the constants
+  const makeSwaplock = (cleared, build = SWAPLOCK_WASM_SHA256) => ({
+    cleared,
+    sha: build,
+    // the card shows only while the switch is on and no Koinos lock is listed yet
+    shown: cfg => cleared === true && !((((cfg || {}).crossChain || {}).deployments || {})['koinos-mainnet']),
+    // the two operations, exactly as contracts/swaplock/deploy.js makes them
+    async ops(Contract, abi, contract, bytecodeB64, cfg) {
+      const c = new Contract({ id: contract, abi: JSON.parse(JSON.stringify(abi)) });
+      return JSON.parse(JSON.stringify([
+        { upload_contract: { contract_id: contract, bytecode: String(bytecodeB64), abi: JSON.stringify(abi), authorizes_call_contract: true, authorizes_transaction_application: true, authorizes_upload_contract: true } },
+        (await c.functions.initialize(swaplockSettings(cfg), { onlyOperation: true })).operation,
+      ]));
+    },
+    async check(text, want, abi, cfg) {
+      const refuse = m => ({ ok: false, errors: [m] });
+      if (!this.shown(cfg)) return refuse(cleared === true ? 'A Koinos swap lock is already set up on this site.' : 'The swap lock set-up is switched off until its audit is finished.');
+      const s = swaplockSettings(cfg);
+      if (!s) return refuse('This page has no published swap lock settings (koinosSwapLock).');
+      if (!abi || await sha256Hex(new TextEncoder().encode(JSON.stringify(abi))) !== SWAPLOCK_ABI_SHA256) return refuse('This page\'s description of the swap lock is not the audited one.');
+      if (want.wasmSha256 !== build) return refuse('This page does not name the audited swap lock build.');
+      const raw = v => { try { return hex(fromB64url(v)); } catch (e) { return ''; } };
+      if (!want.chainId || raw(want.chainId) !== raw(MAINNET_CHAIN)) return refuse('This is not the Koinos main network.');
+      const r = await checkPreparedFrozen('swaplock', text, { ...want, settingRows: swaplockRows(s, cfg) });
+      if (!r.tx) return r;
+      const no = m => { r.errors.push(m); r.ok = false; };
+      const u = (r.tx.operations[0] || {}).upload_contract || {};
+      if (await sha256Hex(new TextEncoder().encode(String(u.abi))) !== SWAPLOCK_ABI_SHA256) no('The description (ABI) in the file is not the audited one.');
+      const i = (r.tx.operations[1] || {}).call_contract || {};
+      if (i.contract_id !== r.file.contract || i.entry_point !== SWAPLOCK_INIT.entry_point || raw(i.args) !== SWAPLOCK_INIT.args) no('The settings are not exactly the approved ones (fee wallet, 0.15% fee, 1,000 KOIN cap, KOIN only).');
+      const named = r.file.settings || {};
+      if (JSON.stringify([named.fee_to, named.fee_bps, named.caps, named.tokens]) !== JSON.stringify([s.fee_to, s.fee_bps, s.caps, s.tokens])) no('The settings the file names are not the published ones.');
+      return r;
+    },
+  });
+  const swaplock = makeSwaplock(SWAPLOCK_CLEARED);
+  const api = { checkPrepared, checkSigned, checkPreparedBaskets, basketsSetupOps, checkPreparedVotes, votesSetupOps, checkPreparedSharelock, sharelockSetupOps, checkPreparedOffers, offersSetupOps, swaplock };
+  if (typeof module === 'object' && module.exports) module.exports = { ...api, makeSwaplock }; else root.AFPPrepared = api;
 })(typeof window !== 'undefined' ? window : globalThis);
