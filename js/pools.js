@@ -1127,6 +1127,17 @@
     sharelock: { name: 'liquidity lock', abi: () => window.SHARELOCK_ABI, sha: SHARELOCK_WASM_SHA256, file: 'sharelock-deploy-tx-signed.json',
       check: (t, w) => window.AFPPrepared.checkPreparedSharelock(t, w), ops: (abi, c, b) => window.AFPPrepared.sharelockSetupOps(Contract, abi, c, b, CFG.contract),
       title: 'Set up the liquidity lock contract', intro: 'This uploads the liquidity lock contract for this site\'s pool contract. It has no owner and its code can never change: nobody, not even you, can take locked shares out early (as long as the pool contract itself is not upgraded). This wallet only pays the mana.' },
+    // the swap lock (Cross-chain swap page). SWITCHED OFF in js/prepared-upload.js (SWAPLOCK_CLEARED) until its audit is
+    // finished; the pinned build and all its checks are there too
+    swaplock: { name: 'swap lock', abi: () => window.SWAPLOCK_ABI, get sha() { return window.AFPPrepared.swaplock.sha; }, file: 'swaplock-deploy-tx-signed.json',
+      check: (t, w) => window.AFPPrepared.swaplock.check(t, w, window.SWAPLOCK_ABI, CFG), ops: (abi, c, b) => window.AFPPrepared.swaplock.ops(Contract, abi, c, b, CFG),
+      title: 'Set up the swap lock', intro: 'This uploads the Koinos swap lock for the Cross-chain swap page. Nobody owns it, and its code, fee wallet, fee, cap and coins can NEVER be changed afterwards. This wallet only pays the mana.' },
+  };
+  // off as well when js/prepared-upload.js did not load: this runs for every visitor at start-up and must never throw
+  const swaplockOn = () => { const s = window.AFPPrepared && window.AFPPrepared.swaplock; return !!(s && s.shown(CFG)); };
+  const doSendSwaplock = fileObj => {
+    if (!swaplockOn()) throw new Error('The swap lock set-up is switched off. Nothing was sent.');
+    return doSendFrozen('swaplock', fileObj);
   };
   const doSendVotes = fileObj => doSendFrozen('votes', fileObj);
   const doSendOffers = fileObj => doSendFrozen('offers', fileObj);
@@ -2165,6 +2176,11 @@
     if ($('obSetup')) $('obSetup').hidden = !!CFG.offers;
     $('obSend').onclick = () => { $('obFile').value = ''; $('obFile').click(); };
     $('obFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(doSendOffers)(f); };
+    if ($('swSetup')) {
+      $('swSetup').hidden = !swaplockOn();
+      $('swSend').onclick = () => { $('swFile').value = ''; $('swFile').click(); };
+      $('swFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(doSendSwaplock)(f); };
+    }
     $('slSend').onclick = () => { $('slFile').value = ''; $('slFile').click(); };
     $('slFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(doSendSharelock)(f); };
     $('feeBody').onclick = e => { const b = e.target.closest('[data-claim]'); if (b) guarded(doClaim)(b.dataset.claim, b.dataset.hold || null); };

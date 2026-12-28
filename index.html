@@ -461,6 +461,12 @@ input[type=range]{width:100%;accent-color:var(--up)}
             <button class="btn wide" id="obSend" type="button">Send prepared offer board setup</button>
             <input type="file" id="obFile" accept=".json,application/json" hidden>
           </div>
+          <div id="swSetup" class="ownCard" hidden>
+            <h3 class="sub">Swap lock contract (one time)</h3>
+            <p class="status" style="margin:0 0 6px">For the Cross-chain swap page. Claude gives you a file made by contracts/swaplock/deploy.js (swaplock-deploy-tx.json). This button checks it, your owner wallet signs it in Kondor and pays its mana, and the page sends it. The lock has no owner and can never be changed.</p>
+            <button class="btn wide" id="swSend" type="button">Send prepared swap lock setup</button>
+            <input type="file" id="swFile" accept=".json,application/json" hidden>
+          </div>
           <p class="status ownNone">All one-time setups are done.</p>
         </div>
       </section>
@@ -775,11 +781,12 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/terms-gate.js?v=202612191939"></script>
 <script src="js/rpc-failover.js?v=202612021930"></script>
 <script src="js/pool-discovery.js?v=202612100640"></script>
-<script src="js/prepared-upload.js?v=202612100648"></script>
+<script src="js/prepared-upload.js?v=202612222109"></script>
 <script src="js/basketsabi.js?v=202612192130"></script>
 <script src="js/votesabi.js?v=202612220555"></script>
 <script src="js/sharelockabi.js?v=202612192300"></script>
 <script src="js/offersabi.js?v=202612090101"></script>
+<script src="js/swaplockabi.js?v=202612220408"></script>
 <script src="js/koinprice.js?v=202612051546"></script>
 <script src="js/mana-msg.js?v=202612042216"></script>
 <script src="js/pools-list.js?v=202612221533"></script>
@@ -788,7 +795,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/signed-check.js?v=202612222033"></script>
 <script src="js/code-pin.js?v=202612221319"></script>
 <script type="module" src="js/pocket.js?v=202612191939"></script>
-<script src="js/pools.js?v=202612222033"></script>
+<script src="js/pools.js?v=202612222109"></script>
 <script src="js/token-safety.js?v=202612222002"></script>
 <script src="js/swap.js?v=202612222002"></script>
 <script src="js/basket-perf.js?v=202612151518"></script>
