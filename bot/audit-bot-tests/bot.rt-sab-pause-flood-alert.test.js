@@ -74,11 +74,13 @@ test('AB-101: only a real change of the pause state is an email; ALERT: titles j
     ev(6, 'pool.token_paused_event', { token: 'T2', value: true, by: OWNER })];
   const before = mails.length;
   await bot.upgradeWatch(t);
-  // AB-121 (RUN 5): the four real changes go out as ONE summary email (low notes never use the upgrade allowance)
+  // AB-207 (RUN 6): the pool's own pause and resume are ONE full alert with the state it ended in, sent first; the token
+  // pauses go out as ONE summary email (AB-121)
   const got = mails.slice(before);
-  assert.deepStrictEqual(got.map(m => m.title), ['Pool: 4 pause or settings notes']);
-  for (const want of ['pool contract PAUSED', 'pool contract resumed', 'pool: a token was PAUSED']) assert.ok(got[0].body.includes(want), want);
-  for (const tok of ['`T1`', '`T2`']) assert.ok(got[0].body.includes(tok), tok);
+  assert.deepStrictEqual(got.map(m => m.title), ['ALERT: pool contract resumed', 'Pool: 2 pause or settings notes']);
+  assert.match(got[0].body, /switched 2 times/);
+  assert.ok(got[1].body.includes('pool: a token was PAUSED'));
+  for (const tok of ['`T1`', '`T2`']) assert.ok(got[1].body.includes(tok), tok);
   // the state is remembered between checks: the same pause again later is still no email
   chain.hist[OWNER].push(ev(7, 'pool.paused_event', { paused: false }), ev(8, 'pool.token_paused_event', { token: 'T1', value: false, by: OWNER }));
   const b2 = mails.length;

@@ -9,7 +9,9 @@
 // so the code's promise "remove_liquidity always works" (Pool.ts:27, 590) holds only while every token cooperates.
 // Severity: design (Low/Medium): needs a token admin (or a token upgrade), not a random user.
 //
-// Asserts the SAFE behaviour (fails today): when token_a's transfer out fails, the LP can still receive token_b.
+// Asserts the SAFE behaviour: when one token can't be paid out, the LP can still receive the other one.
+// 2026-12-22: asks through exit_liquidity, the way out added for this finding (AB-031). remove_liquidity itself can't
+// survive a refused transfer on the chain; it only passed here because the mock carried on after its own error.
 // mock-vm note: only whether the call throws is checked; nothing depends on mock-vm keeping or rolling back writes.
 import { Base58, MockVM, authority, chain, system_calls } from "@koinos/sdk-as";
 import { Pool } from "../Pool";
@@ -29,13 +31,6 @@ let SH: u64 = 0;
 function okCalls(n: i32): void {
   const list: system_calls.exit_arguments[] = [];
   for (let i = 0; i < n; i++) list.push(new system_calls.exit_arguments(0, new chain.result(new Uint8Array(0))));
-  MockVM.setCallContractResults(list);
-}
-// first transfer refused by the token (code 1), second fine
-function firstFails(): void {
-  const list: system_calls.exit_arguments[] = [];
-  list.push(new system_calls.exit_arguments(1, new chain.result(new Uint8Array(0))));
-  list.push(new system_calls.exit_arguments(0, new chain.result(new Uint8Array(0))));
   MockVM.setCallContractResults(list);
 }
 function auth(account: Uint8Array): void {
@@ -62,9 +57,9 @@ describe("rt-sab-onesidefreeze: one token refusing transfers", () => {
     auth(USER); okCalls(2);
     p.add_liquidity(new pool.add_liquidity_arguments(USER, KOIN, VETH, 30000 * E8, 1 * E8, 0));
     SH = p.get_shares(new pool.shares_arguments(KOIN, VETH, USER)).value;
-    at(T0 + 1000); auth(USER); firstFails();
+    at(T0 + 1000); auth(USER); okCalls(1); // one good answer only: KOIN, the frozen token, must not be called at all
     expect(() => {
-      P!.remove_liquidity(new pool.remove_liquidity_arguments(USER, KOIN, VETH, SH, 0, 0));
+      P!.exit_liquidity(new pool.exit_liquidity_arguments(USER, KOIN, VETH, SH, 0, 0, KOIN));
     }).not.toThrow("RT-SAB-onesidefreeze: one token refusing its transfer blocks the LP's withdrawal of the OTHER token too (no single-sided exit)");
   });
 });

@@ -8,7 +8,7 @@ const path = require('path');
 const crypto = require('crypto');
 const readline = require('readline');
 const { Provider, Contract } = require('koilib');
-const { loadSigner, makeChain } = require('./chain');
+const { loadSigner, makeChain, MAINNET_ID } = require('./chain');
 
 const WASM = path.join(__dirname, '..', 'guard', 'bot-guard.wasm');
 const ABI = require('../guard/bot-guard-abi.json');
@@ -33,7 +33,7 @@ const PINNED = 'ff6e6e153ff2ef1126ba379936f538dc077623feed8a46ff1544f28ec592eb16
   const rc = Number(await provider.getAccountRc(signer.address));
   console.log(`Mana available: ${(rc / 1e8).toFixed(2)} KOIN (uploading uses part of it once; it recharges over ~5 days)`);
   const c = new Contract({ id: signer.address, abi: ABI, provider, signer, bytecode: bytes });
-  const { transaction } = await c.deploy({ abi: JSON.stringify(ABI), authorizesCallContract: true, authorizesTransactionApplication: true, authorizesUploadContract: true, rcLimit: String(Math.floor(rc * 0.95)) });
+  const { transaction } = await c.deploy({ chainId: MAINNET_ID, abi: JSON.stringify(ABI), authorizesCallContract: true, authorizesTransactionApplication: true, authorizesUploadContract: true, rcLimit: String(Math.floor(rc * 0.95)) });
   console.log('Sent', transaction.id, '- waiting for the block...');
   try { const used = rc - Number(await provider.getAccountRc(signer.address)); if (used > 0) console.log(`(used about ${(used / 1e8).toFixed(2)} KOIN of mana)`); } catch (e) {}
   await transaction.wait('byBlock', 120000);

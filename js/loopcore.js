@@ -33,8 +33,15 @@
     let r = st.get(h.pool);
     if (!r) { r = { [h.from]: h.rin, [h.to]: h.rout }; st.set(h.pool, r); }
     const out = hopOut({ ...h, rin: r[h.from], rout: r[h.to] }, x);
-    // our pools keep the fee outside the swap math; count only what is swapped (the cautious side)
-    const kept = h.venue === 'own' ? x - (x * BigInt(h.feeBps) + 9999n) / 10000n : x;
+    // our pools: the LP part of the fee stays in the reserves and only the owner part is set aside (contracts/pool
+    // swap: reserve += amountIn - ownerFee, ownerFee = floor(fee * owner_share_bps / 10000)). With the pool's owner
+    // share known (h.ownerShareBps, read with its reserves) the pool is carried exactly; without it, only what is
+    // swapped is counted (as before)
+    let kept = x;
+    if (h.venue === 'own') {
+      const fee = (x * BigInt(h.feeBps) + 9999n) / 10000n;
+      kept = Number.isInteger(h.ownerShareBps) && h.ownerShareBps >= 0 && h.ownerShareBps <= 10000 ? x - fee * BigInt(h.ownerShareBps) / 10000n : x - fee;
+    }
     r[h.from] += kept; r[h.to] -= out;
     return out;
   }

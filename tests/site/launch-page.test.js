@@ -13,7 +13,7 @@ const R = require('../../js/launch-rules.js');
 const W = '1AWBxG97KSXZmeYKRTX8LnCRY9g3R8wjSU', POOL = '17JXKTCKbhAemkUnU7414frEXBj2X6DebR', KOIN = '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK';
 const TOK = '17t977jJZ7DYKPQsjqtStbpvmde1DditXW', LOCK = '1KfQ4ACh1xX2b6nRgW6rKabDakC8S1MohD', FEE = '17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ';
 const E8 = 100000000n;
-const base = { wallet: W, pool: POOL, base: KOIN, token: TOK, amtBase: 5000n * E8, amtTok: 1000000n * E8, shareLock: LOCK, listingFeeKoin: 0, feeTo: FEE, koin: KOIN, now: 1_800_000_000_000 };
+const base = { wallet: W, pool: POOL, base: KOIN, token: TOK, amtBase: 5000n * E8, amtTok: 1000000n * E8, shareLock: LOCK, lockBps: 8000, listingFeeKoin: 0, feeTo: FEE, koin: KOIN, now: 1_800_000_000_000 };
 
 test('the link passes on only addresses', () => {
   assert.deepStrictEqual(P.parseLink(`?token=${TOK}&base=${KOIN}`), { token: TOK, base: KOIN });
@@ -46,19 +46,22 @@ test('lock choices: the required lock or longer, never shorter', () => {
   assert.deepStrictEqual(P.lockChoices(0), [0, 90, 180, 365, Infinity]);
   assert.deepStrictEqual(P.lockChoices(180), [180, 365, Infinity]);
   assert.deepStrictEqual(P.lockChoices(Infinity), [Infinity]);
-  assert.strictEqual(R.requiredLock(5000).days, 180);
+  assert.deepStrictEqual(P.lockChoices(R.requiredLock(5000).days), [365, Infinity]);
   assert.strictEqual(P.unlockMs(Infinity, 5), '0');
   assert.strictEqual(P.unlockMs(90, 1000), String(1000 + 90 * 86400000));
 });
 
-test('the first deposit: approve, approve, add_liquidity with EXACT shares, then the lock of exactly those shares', () => {
-  const { calls, shares } = P.planDeposit({ ...base, lockDays: 180 });
+test('the first deposit: approve, approve, add_liquidity with EXACT shares, then the lock of 80% of those shares', () => {
+  const { calls, shares, locked } = P.planDeposit({ ...base, lockDays: 180 });
   assert.strictEqual(shares, P.firstShares(base.amtBase, base.amtTok));
   assert.deepStrictEqual(calls.map(c => c.to + '.' + c.fn), ['base.approve', 'token.approve', 'pool.add_liquidity', 'lock.lock']);
   assert.deepStrictEqual(calls[0].args, { owner: W, spender: POOL, value: base.amtBase.toString() });
   assert.strictEqual(calls[2].args.min_shares, shares.toString());
   assert.strictEqual(calls[2].args.from, W); assert.strictEqual(calls[2].args.shares_to, undefined, 'shares go to the launcher, who locks them');
-  assert.deepStrictEqual(calls[3].args, { from: W, token_a: KOIN, token_b: TOK, shares: shares.toString(), unlock_ms: String(base.now + 180 * 86400000) });
+  assert.deepStrictEqual(calls[3].args, { from: W, token_a: KOIN, token_b: TOK, shares: locked.toString(), unlock_ms: String(base.now + 180 * 86400000) });
+  assert.ok(locked * 10000n >= shares * 8000n && (locked - 1n) * 10000n < shares * 8000n, '80%, rounded up');
+  assert.throws(() => P.planDeposit({ ...base, lockDays: 365, lockBps: undefined }), /share to lock is not set/);
+  assert.throws(() => P.planDeposit({ ...base, lockDays: 365, lockBps: 0 }), /share to lock is not set/);
   const life = P.planDeposit({ ...base, lockDays: Infinity }).calls[3].args;
   assert.strictEqual(life.unlock_ms, '0');
   assert.strictEqual(life.confirm_lifetime, true, 'Share lock v2 (AB-065): a lifetime lock must be confirmed');

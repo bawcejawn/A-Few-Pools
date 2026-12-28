@@ -10,8 +10,8 @@
 //     mode 1: a vote counts the voter's balance of one token (the owner picks the token). The balance is read when
 //       the wallet votes. Tokens can move after that, so anyone can call recount(voter, item) to read that wallet's
 //       balance again and correct its vote (a wallet that now holds none loses its vote).
-//   The owner sets an item's rule only before its first vote (it then locks for good), so a poll's counting never
-//   changes halfway.
+//   The rule is fixed for good the moment the owner opens the item (RUN 6 AB-200), so a poll's counting never changes,
+//   and the token contract a vote calls is the one the voter saw. To correct a rule, open a new item id.
 // - Audit round 3 (AB-049): only items the owner opened (set_rule, mode 0 or 1) accept votes, so nobody else can
 //   vote first on an id and lock its rule. Token-weighted totals are advisory: they count balances when each wallet
 //   voted until someone recounts (the page shows weighted items only for tokens on its fixed official list).
@@ -363,8 +363,8 @@ export class Votes {
 
   /**
    * Owner: open an item for votes and choose how its votes count (mode 0 = one wallet one vote, mode 1 = the
-   * voter's balance of `token`). Only items opened this way accept votes (AB-049). The rule can change only while
-   * nobody has ever voted on that item (it locks at the first vote, even if votes are taken back).
+   * voter's balance of `token`). Only items opened this way accept votes (AB-049). Once per item: an open item's rule
+   * can never change, whether or not anyone has voted (AB-200). Use a new item id instead.
    * @external
    * @event votes.rule_event votes.rule
    */
@@ -372,13 +372,16 @@ export class Votes {
     const s = this._requireOwner();
     const item = itemBytes(args.item);
     if (this.totals.get(item)!.locked) fail("people already voted on this item: use a new item id");
+    // AB-200: a vote on a token item calls that token inside the voter's own signed transaction, where a hostile
+    // "token" could act with the voter's authority. So an open item's rule can't be swapped under a voter who read it.
+    if (this.opened.get(item)!.value != 0) fail("this item is already open and its rule is fixed: use a new item id");
     if (args.mode == ONE_WALLET) this.rules.remove(item);
     else {
       if (args.mode != TOKEN_BALANCE) fail("mode must be 0 or 1");
       if (!isAddress(args.token) || Arrays.equal(args.token, this.contractId)) fail("token must be a token contract address");
       this.rules.put(item, new votes.rule(args.item, TOKEN_BALANCE, args.token));
     }
-    if (this.opened.get(item)!.value == 0) this.opened.put(item, new votes.uint64(this._now() > 0 ? this._now() : 1));
+    this.opened.put(item, new votes.uint64(this._now() > 0 ? this._now() : 1));
     const r = args.mode == ONE_WALLET ? new votes.rule(args.item, ONE_WALLET, new Uint8Array(0)) : new votes.rule(args.item, TOKEN_BALANCE, args.token);
     System.event("votes.rule_event", Protobuf.encode(r, votes.rule.encode), [s.owner!]);
     return new votes.empty_object();

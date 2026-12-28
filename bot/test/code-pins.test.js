@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const { Bot } = require('../src/bot');
 const { ADDR } = require('../src/chain');
+const { ROUTER_CODE } = require('../src/code-check'); // AB-205: the router's code is fixed in the bot
 const PC = [ADDR.PERIPHERY, 'P1', 'P2']; // the router and the loop's pairs are pinned too
 
 const E8 = 100000000n;
@@ -19,7 +20,7 @@ function mk({ dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pins-')), code = {}, 
   const reads = [], alerts = [];
   const chain = {
     lastHead: { height: 1 },
-    async codeHash(id) { reads.push(id); const c = code[id]; if (c instanceof Error) throw c; return c === undefined ? A : c; },
+    async codeHash(id) { reads.push(id); const c = code[id]; if (c instanceof Error) throw c; return c !== undefined ? c : id === ADDR.PERIPHERY ? ROUTER_CODE : A; },
   };
   const bot = new Bot({ mode: 'paper', rpc: [], producerAddress: '1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd', reserveKoin: 100, lowBalanceKoin: 150, pollMs: 3000, remotePause: false,
     vhp: { enabled: false }, paper: { startKoin: 1000 }, loops: { enabled: true, keepProfitPct: 50, includeUnlisted: false, allowTokens: [], trialLoops: 5, ...loops } }, // trials are off by default: on here to test them
@@ -133,8 +134,15 @@ test('the KoinDX router or a pair with changed code stops those loops too (their
   t.code[ADDR.PERIPHERY] = B; t.chain.lastHead = { height: 2 };
   assert.strictEqual(await t.bot.loopReady(loop(X), known, C), null);
   assert.ok(t.bot.pinBlockedPath(loop(X).l));
-  assert.strictEqual(t.bot.pinsLoad().tokens[ADDR.PERIPHERY].kind, 'contract');
-  assert.ok(!t.bot.onTrial(ADDR.PERIPHERY), 'contracts are never on trial');
+  assert.ok(!t.bot.pinsLoad().tokens[ADDR.PERIPHERY], 'the router is held to the code fixed in the bot, not to a saved pin');
+  // a pair: pinned when first traded, a change stops its loops
+  t.code[ADDR.PERIPHERY] = ROUTER_CODE; t.chain.lastHead = { height: 3 };
+  assert.ok(await t.bot.loopReady(loop(X), known, C));
+  assert.strictEqual(t.bot.pinsLoad().tokens.P1.kind, 'contract');
+  assert.ok(!t.bot.onTrial('P1'), 'contracts are never on trial');
+  t.code.P1 = B; t.chain.lastHead = { height: 4 };
+  assert.strictEqual(await t.bot.loopReady(loop(X), known, C), null);
+  assert.ok(t.bot.pinBlockedPath(loop(X).l));
 });
 
 test('a damaged pins file is kept aside and every token starts again as new (trades small), never silently trusted', async () => {

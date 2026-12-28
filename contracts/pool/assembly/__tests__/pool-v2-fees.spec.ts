@@ -6,6 +6,7 @@
 // The test contract key below is throwaway, test only (same as pool-v2.spec.ts).
 import { Pool } from "../Pool";
 import { pool } from "../proto/pool";
+import { feesOn } from "./fee-helpers";
 import { upArgs, upArgsBytes, withUpload } from "./upgrade-helpers";
 import { Base58, MockVM, Protobuf, authority, chain, protocol, system_calls, u128 } from "@koinos/sdk-as";
 
@@ -137,7 +138,7 @@ describe("pool v2: fee controls", () => {
   it("the fee collector cannot change fees", () => {
     const p = fresh();
     auth(OWNER);
-    p.set_fee_settings(new pool.fee_settings(OWNER, COLLECTOR));
+    feesOn(p, new pool.fee_settings(OWNER, COLLECTOR));
     auth(COLLECTOR); P = p;
     expect(() => { P!.set_pool_fees(fees(300, 2000)); }).toThrow("the collector is not the owner");
   });
@@ -350,7 +351,7 @@ describe("pool v2: upgrade delay switch (built in, OFF, one way)", () => {
   it("the fee collector cannot switch the delay on", () => {
     const p = fresh();
     auth(OWNER);
-    p.set_fee_settings(new pool.fee_settings(OWNER, COLLECTOR));
+    feesOn(p, new pool.fee_settings(OWNER, COLLECTOR));
     auth(COLLECTOR); P = p;
     expect(() => { P!.enable_upgrade_delay(); }).toThrow();
   });

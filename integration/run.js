@@ -185,13 +185,19 @@ async function main() {
 
   // fee collector (the bot): may trigger a claim, but the fees always go to fee_to (the owner)
   await expectFail('stranger cannot set the fee collector', () => send(stranger, [[pool(stranger).functions.set_fee_settings, { fee_to: stranger.address, collector: stranger.address }]]));
+  // AB-211: a new fee wallet waits 24 hours, which this chain can't pass: here the wait itself is checked (the exact edges
+  // are in the contract specs; a collector's claim over settings made under v4 is in mainnet-runbook.js)
   await send(owner, [[pool(owner).functions.set_fee_settings, { fee_to: owner.address, collector: lp2.address }]]);
+  const waitFs = (await pool(owner).functions.get_pending_fee_settings()).result || {}, liveFs = (await pool(owner).functions.get_fee_settings()).result || {};
+  check('a new fee collector waits 24 hours: named, not in use', waitFs.collector === lp2.address && waitFs.fee_to === owner.address && !liveFs.collector && Math.abs(Number(waitFs.allowed_from) - Date.now() - 86400000) < 600000, { waitFs, liveFs });
+  await expectFail('the waiting settings can not be switched on early', () => send(owner, [[pool(owner).functions.accept_fee_settings, {}]]));
+  await expectFail('the waiting collector can not claim yet', () => send(lp2, [[pool(lp2).functions.claim_owner_fees, { token_a: tok.tETH, token_b: tok.tUSDT, to: lp2.address }]]));
   const pc = await getPool(tok.tETH, tok.tUSDT);
   const usdtIsA = pc.token_a === tok.tUSDT;
   const feeUsdt = big(usdtIsA ? pc.owner_fees_a : pc.owner_fees_b);
   const ownerUsdt0 = await balance(tok.tUSDT, owner.address), lpUsdt0 = await balance(tok.tUSDT, lp2.address);
-  await send(lp2, [[pool(lp2).functions.claim_owner_fees, { token_a: tok.tETH, token_b: tok.tUSDT, to: lp2.address }]]);
-  check('collector claim pays the owner (fee_to), not the collector', (await balance(tok.tUSDT, owner.address)) - ownerUsdt0 === feeUsdt && (await balance(tok.tUSDT, lp2.address)) === lpUsdt0 && feeUsdt > 0n, { fee: k(feeUsdt) });
+  await send(owner, [[pool(owner).functions.claim_owner_fees, { token_a: tok.tETH, token_b: tok.tUSDT, to: owner.address }]]);
+  check('the owner claims the other pool\'s fees', (await balance(tok.tUSDT, owner.address)) - ownerUsdt0 === feeUsdt && (await balance(tok.tUSDT, lp2.address)) === lpUsdt0 && feeUsdt > 0n, { fee: k(feeUsdt) });
 
   // accounting: pool's KOIN balance = sum of KOIN reserves + unclaimed owner fees
   let koinReserves = 0n;

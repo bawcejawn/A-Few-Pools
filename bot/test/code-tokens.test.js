@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const { Bot, KNOWN_CODE } = require('../src/bot');
 const { ADDR } = require('../src/chain');
+const { ROUTER_CODE } = require('../src/code-check'); // AB-205: the router's code is fixed in the bot
 
 const E8 = 100000000n;
 const RLE = '1Ee4FLRyLWEhmhGZzwiRe82yXtJmq5J7yJ', UP = '17t977jJZ7DYKPQsjqtStbpvmde1DditXW';
@@ -29,7 +30,7 @@ function loopBot({ hash = '0x1220' + CODE, over = {} } = {}) {
     async head() { return { height: Date.now() }; }, async reserves(id) { return { ...res[id] }; }, async token0(id) { return t0[id]; },
     async balance() { return 1000n * E8; }, async mana() { return 100000n * E8; }, async allowance() { return 0n; },
     async verify() { return { ok: true, sources: 3, bad: [] }; },
-    async codeHash(id) { reads.push(id); if (st.hash instanceof Error) throw st.hash; const h = String(st.hash).toLowerCase().replace(/^0x/, '').replace(/^1220(?=[0-9a-f]{64}$)/, ''); return /^[0-9a-f]{64}$/.test(h) ? h : ''; },
+    async codeHash(id) { reads.push(id); if (id === ADDR.PERIPHERY) return ROUTER_CODE; if (st.hash instanceof Error) throw st.hash; const h = String(st.hash).toLowerCase().replace(/^0x/, '').replace(/^1220(?=[0-9a-f]{64}$)/, ''); return /^[0-9a-f]{64}$/.test(h) ? h : ''; },
   };
   const bot = new Bot({
     mode: 'paper', rpc: [], producerAddress: '1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd', reserveKoin: 100, lowBalanceKoin: 150, pollMs: 3000, remotePause: false,

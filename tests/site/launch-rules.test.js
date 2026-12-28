@@ -8,22 +8,17 @@ const GOOD = 'f1e6c0ef417fec6c44ff50baf82dc7e466b1d73f4bf4760cb63570302bd33fc4';
 const settings = (o = {}) => ({ template: 'koinos-tools-launch-token/1', code_locked: true, buy_tax_bps: 0, sell_tax_bps: 0, decimals: 8, ...o });
 const tpl = (o = {}, s = {}) => ({ id: ID, hash: '0x1220' + GOOD, uploadFlag: true, settings: settings(s), ...o });
 
-test('lock table: 10,000+ none, steps down to lifetime at 1,000, under 1,000 refused', () => {
-  const d = k => L.requiredLock(k).days;
-  assert.strictEqual(d(10000), 0); assert.strictEqual(d(50000), 0);
-  assert.strictEqual(d(9999), 90); assert.strictEqual(d(7500), 90);
-  assert.strictEqual(d(7499), 180); assert.strictEqual(d(5000), 180);
-  assert.strictEqual(d(4999), 365); assert.strictEqual(d(2500), 365);
-  assert.strictEqual(d(2499), Infinity); assert.strictEqual(d(1000), Infinity);
-  for (const bad of [999, 0, -5, NaN, 'abc', null]) assert.strictEqual(L.requiredLock(bad).ok, false, String(bad));
-  assert.strictEqual(L.lockText(Infinity), 'Lifetime'); assert.strictEqual(L.lockText(0), 'No lock'); assert.strictEqual(L.lockText(90), '90 days');
+test('the launch rule (Carl, 2026-12-21): any first deposit of 5,000 KOIN or more locks 80% of it for 12 months', () => {
+  for (const k of [5000, 9999, 10000, 50000]) assert.deepStrictEqual([L.requiredLock(k).ok, L.requiredLock(k).days, L.requiredLock(k).bps], [true, 365, 8000], String(k));
+  for (const bad of [4999.99, 1000, 0, -5, NaN, 'abc', null]) assert.strictEqual(L.requiredLock(bad).ok, false, String(bad));
+  assert.strictEqual(L.lockText(Infinity), 'Lifetime'); assert.strictEqual(L.lockText(0), 'No lock'); assert.strictEqual(L.lockText(90), '90 days'); assert.strictEqual(L.lockText(365), '12 months');
 });
 
 test('the amounts are one setting each, so a new price only needs new numbers', () => {
-  const s = { ...L.SETTINGS, minKoin: 500, lockSteps: [{ from: 2000, days: 0 }, { from: 500, days: Infinity }] };
-  assert.strictEqual(L.requiredLock(600, s).days, Infinity);
-  assert.strictEqual(L.requiredLock(2000, s).days, 0);
+  const s = { ...L.SETTINGS, minKoin: 500, lockBps: 5000, lockDays: 180 };
+  assert.deepStrictEqual([L.requiredLock(600, s).days, L.requiredLock(600, s).bps], [180, 5000]);
   assert.strictEqual(L.requiredLock(499, s).ok, false);
+  assert.strictEqual(L.openFloor(s), 250); assert.strictEqual(L.openFloor({ ...s, minKoin: 0 }), Infinity, 'a broken setting closes');
 });
 
 test('a locked, zero-tax template token passes and may be looped by the bot', () => {
@@ -31,12 +26,11 @@ test('a locked, zero-tax template token passes and may be looped by the bot', ()
   assert.deepStrictEqual([r.ok, r.kind, r.botOk, r.problems], [true, 'template', true, []]);
 });
 
-test('a taxed template token passes up to the cap, but the bot leaves it out', () => {
-  const r = L.checkToken(tpl({}, { buy_tax_bps: 200, sell_tax_bps: 300 }));
-  assert.strictEqual(r.ok, true); assert.strictEqual(r.botOk, false);
-  assert.match(r.notes.join(' '), /buy 2% and sell 3%/);
-  const hi = L.checkToken(tpl({}, { sell_tax_bps: L.SETTINGS.maxTaxBps + 1 }));
-  assert.strictEqual(hi.ok, false); assert.match(hi.problems.join(' '), /tax is too high/);
+test('a taxed template token is refused, whichever side the tax is on', () => {
+  for (const x of [{ buy_tax_bps: 200, sell_tax_bps: 300 }, { buy_tax_bps: L.SETTINGS.maxTaxBps + 1 }, { sell_tax_bps: L.SETTINGS.maxTaxBps + 1 }]) {
+    const r = L.checkToken(tpl({}, x));
+    assert.strictEqual(r.ok, false); assert.strictEqual(r.botOk, false); assert.match(r.problems.join(' '), /It has a tax/);
+  }
 });
 
 test('refused: code not locked, upload flag off, wrong template, unreadable settings, other code, old template build', () => {
@@ -58,7 +52,7 @@ test('blocked copycats lose even with the right code; official and owner-verifie
   const off = L.checkToken({ id: KOIN, official: true });
   assert.deepStrictEqual([off.ok, off.kind, off.botOk], [true, 'official', true]);
   const CODE = 'ad3776a10baeca82b244292daef4217fc09071e1faa920838f1d979c9ea223dc';
-  const list = [{ sym: 'RLE', id: ID, dec: 8, code: CODE, checked: '2026-12-06' }];
+  const list = [{ sym: 'RLE', id: ID, dec: 8, taxBps: 0, code: CODE, checked: '2026-12-06' }];
   const v = L.checkToken({ id: ID, hash: '0x1220' + CODE }, L.SETTINGS, list);
   assert.deepStrictEqual([v.ok, v.kind, v.botOk], [true, 'owner', true]);
   assert.match(v.notes[0], /Verified by A Few Pools \(2026-12-06\)/);
@@ -74,6 +68,7 @@ test('the owner-verified list starts empty, and every entry is well formed', () 
   for (const t of L.OWNER_VERIFIED) {
     assert.match(t.id, /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/);
     assert.ok(t.sym && Number.isInteger(t.dec) && /^\d{4}-\d{2}-\d{2}$/.test(t.checked), JSON.stringify(t));
+    assert.strictEqual(t.taxBps, 0, 'each entry states that it has no tax');
     assert.match(t.code, /^[0-9a-f]{64}$/, 'each entry pins the code Carl checked');
   }
 });

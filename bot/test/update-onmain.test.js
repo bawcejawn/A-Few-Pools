@@ -62,6 +62,7 @@ function run(status, zipPathTag = '', { installed, args = [], older, floor } = {
   const bot = path.join(tmp, 'bot');
   fs.mkdirSync(path.join(bot, 'src'), { recursive: true }); fs.mkdirSync(path.join(bot, 'data'));
   fs.copyFileSync(path.join(__dirname, '..', 'src', 'update.js'), path.join(bot, 'src', 'update.js'));
+  fs.copyFileSync(path.join(__dirname, '..', 'src', 'lock.js'), path.join(bot, 'src', 'lock.js'));
   if (installed) fs.writeFileSync(path.join(bot, 'data', 'installed.json'), installed);
   const r = spawnSync(process.execPath, ['-r', pre, path.join(bot, 'src', 'update.js'), C, sha, ...args], { encoding: 'utf8', timeout: 30000, env: { ...process.env, TMP: tmp, TEMP: tmp, TMPDIR: tmp } });
   const out = { log: fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '', stdout: r.stdout + r.stderr };

@@ -1,4 +1,5 @@
 @echo off
+setlocal & set "NoDefaultCurrentDirectoryInExePath=1"
 rem How the bot has done: loops, profit, VHP, fees, and its wallet right now. Read-only, safe while the bot runs.
 rem   report-bot.bat          one report
 rem   report-bot.bat watch    refreshes every minute

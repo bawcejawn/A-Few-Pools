@@ -265,6 +265,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
         <div class="kv" id="rInfo"></div>
         <button class="btn primary wide" id="rGo" type="button" disabled>Remove liquidity</button>
         <details id="rExitBox" style="margin-top:10px"><summary>Emergency exit (one token of this pool can't be moved)</summary>
+          <p class="status" id="rExitWhy" role="alert" style="color:#f0b429" hidden></p>
           <p class="hint">Only for when a normal withdrawal fails because one token of the pool is frozen. You get the other token now. Your share of the frozen token stays recorded as yours in the contract, and you can claim it below once it can move again.</p>
           <div class="field"><label for="rHold">The token that can't be moved</label><div class="inrow"><select id="rHold"></select></div></div>
           <button class="btn wide" id="rExit" type="button" disabled>Withdraw the other token now</button>
@@ -302,6 +303,11 @@ input[type=range]{width:100%;accent-color:var(--up)}
             <p class="status" style="margin:0 0 6px">Let the bot claim your owner share and put it back to work. The bot can only send fees to the address below, which only you can change.</p>
             <div class="field"><label for="fsAddr">Bot address (collector and fee destination)</label><div class="inrow"><input id="fsAddr" placeholder="1..." autocomplete="off" style="font-size:15px"></div><div class="hint"><span id="fsNow"></span></div></div>
             <button class="btn wide" id="fsGo" type="button">Save auto-claim setting</button>
+            <div id="fsWait" data-v5 hidden>
+              <p class="status" id="fsWaitNow" style="margin:6px 0;overflow-wrap:anywhere"></p>
+              <div class="inrow"><button class="btn" id="fsAccept" type="button">Switch the waiting setting on</button><button class="btn" id="fsCancel" type="button">Cancel the waiting setting</button></div>
+              <button class="btn wide" id="fsOff" type="button">Turn auto-claim off</button>
+            </div>
           </div>
           <div id="incBox" class="ownCard wide">
             <h3 class="sub">Income</h3>
@@ -370,6 +376,12 @@ input[type=range]{width:100%;accent-color:var(--up)}
             <p class="status" style="margin:0 0 6px">A second wallet that can pause (everything or one token) but can never resume, move money or change a setting. Only you resume.</p>
             <div class="field"><label for="gdAddr">Guardian wallet</label><div class="inrow"><input id="gdAddr" placeholder="1..." autocomplete="off" style="font-size:15px"></div><div class="hint"><span id="gdNow"></span></div></div>
             <div class="inrow"><button class="btn" id="gdGo" type="button">Save guardian</button><button class="btn" id="gdOff" type="button">Remove guardian</button></div>
+          </div>
+          <div class="ownCard" id="ownLock" data-v5 hidden>
+            <h3 class="sub">Share lock</h3>
+            <p class="status" style="margin:0 0 6px">The one contract that may lock liquidity providers' shares when they sign for it. Setting it to none is instant.</p>
+            <p class="status" id="slkNow" style="margin:0 0 6px;overflow-wrap:anywhere"></p>
+            <button class="btn wide" id="slkOff" type="button">Set the Share lock to none</button>
           </div>
           <div class="ownCard" id="ownLimits" data-v5 data-danger hidden>
             <h3 class="sub">Safety limits (off until you turn them on)</h3>
@@ -588,7 +600,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
       <div class="field"><label for="lnLock">Lock</label><select id="lnLock"></select></div>
       <button class="btn wide primary" id="lnGo" type="button" disabled>Add the first liquidity</button>
     </div>
-    <p class="status small">The rules: 10,000 KOIN or more on the base side needs no lock. Less must be locked, longer the less you add: 7,500 KOIN 90 days, 5,000 KOIN 180 days, 2,500 KOIN 365 days, 1,000 KOIN for good. Under 1,000 KOIN is not accepted. Locked shares stay in the pool. Only the token's own check decides; A Few Pools does not vouch for any project.</p>
+    <p class="status small">The rules: the first deposit must be worth at least 5,000 KOIN on the base side plus the other token, and 80% of it is locked for at least 12 months. Only that first deposit is locked: after it, anyone can add and withdraw freely. The pools list shows how much of a launched pool is locked right now, and until when. A lock does not stop a launcher from selling their own tokens. Only the token's own check decides; A Few Pools does not vouch for any project.</p>
   </div>
 </section>
 
@@ -628,7 +640,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
   <ul class="rmDone">
     <li><b>Our own pool contract</b>, now on version 4. The pool's own key can no longer move the tokens in it.</li>
     <li><b>Move your pool shares to another wallet</b> without taking your liquidity out first.</li>
-    <li><b>Launch a pair:</b> start a new pool for a checked token against KOIN or an official token. Smaller first deposits must be locked for a set time, and big ones need no lock.</li>
+    <li><b>Launch a pair:</b> start a new pool for a checked token against KOIN or an official token. Most of the first deposit is locked for at least 12 months.</li>
     <li><b>Liquidity locks:</b> lock pool shares in a lock contract that has no owner, so nobody can change it or open a lock early. Anyone can see how long a lock lasts.</li>
     <li><b>Add liquidity</b> with both tokens, from either side, or with just one token.</li>
     <li><b>Take liquidity out into one token</b> in a single step.</li>
@@ -757,36 +769,36 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="vendor/koilib-9.4.1.min.js"></script>
 <script src="vendor/kondor-js-0.4.3.min.js"></script>
 <script src="js/abi.js?v=202611301000"></script>
-<script src="js/poolabi.js?v=202612192130"></script>
-<script src="js/loopcore.js?v=202611301000"></script>
-<script src="js/pools-config.js?v=202612161541"></script>
+<script src="js/poolabi.js?v=202612221319"></script>
+<script src="js/loopcore.js?v=202612221308"></script>
+<script src="js/pools-config.js?v=202612221310"></script>
 <script src="js/terms-gate.js?v=202612191939"></script>
 <script src="js/rpc-failover.js?v=202612021930"></script>
 <script src="js/pool-discovery.js?v=202612100640"></script>
 <script src="js/prepared-upload.js?v=202612100648"></script>
 <script src="js/basketsabi.js?v=202612192130"></script>
-<script src="js/votesabi.js?v=202612192130"></script>
+<script src="js/votesabi.js?v=202612220555"></script>
 <script src="js/sharelockabi.js?v=202612192300"></script>
 <script src="js/offersabi.js?v=202612090101"></script>
 <script src="js/koinprice.js?v=202612051546"></script>
 <script src="js/mana-msg.js?v=202612042216"></script>
-<script src="js/pools-list.js?v=202612060629"></script>
+<script src="js/pools-list.js?v=202612221533"></script>
 <script src="js/pool-volume.js?v=202612080718"></script>
 <script src="js/activity-list.js?v=202612161757"></script>
-<script src="js/signed-check.js?v=202612191700"></script>
-<script src="js/code-pin.js?v=202612191700"></script>
+<script src="js/signed-check.js?v=202612222033"></script>
+<script src="js/code-pin.js?v=202612221319"></script>
 <script type="module" src="js/pocket.js?v=202612191939"></script>
-<script src="js/pools.js?v=202612200010"></script>
-<script src="js/token-safety.js?v=202612200000"></script>
-<script src="js/swap.js?v=202612191600"></script>
+<script src="js/pools.js?v=202612222033"></script>
+<script src="js/token-safety.js?v=202612222002"></script>
+<script src="js/swap.js?v=202612222002"></script>
 <script src="js/basket-perf.js?v=202612151518"></script>
 <script src="js/my-baskets.js?v=202612100348"></script>
-<script src="js/rebalance.js?v=202612152010"></script>
-<script src="js/baskets.js?v=202612161930"></script>
-<script src="js/roadmap-votes.js?v=202612051800"></script>
-<script src="js/dust.js?v=202612152040"></script>
-<script src="js/launch-rules.js?v=202612191600"></script>
-<script src="js/launch.js?v=202612191600"></script>
+<script src="js/rebalance.js?v=202612222033"></script>
+<script src="js/baskets.js?v=202612221640"></script>
+<script src="js/roadmap-votes.js?v=202612220555"></script>
+<script src="js/dust.js?v=202612222033"></script>
+<script src="js/launch-rules.js?v=202612221917"></script>
+<script src="js/launch.js?v=202612221917"></script>
 <script src="js/official-tokens.js?v=202612161541"></script>
 <script src="js/eth-abi.js?v=202611301800"></script>
 <script src="js/eth-swap.js?v=202612052030"></script>
@@ -796,6 +808,6 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/owner-income.js?v=202612160020"></script>
 <script src="js/embed.js?v=202612060624"></script>
 <script src="js/deep-links.js?v=202612060624"></script>
-<script src="js/swap-share-box.js?v=202612050423"></script>
+<script src="js/swap-share-box.js?v=202612222033"></script>
 </body>
 </html>

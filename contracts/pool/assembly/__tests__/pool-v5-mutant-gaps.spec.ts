@@ -7,6 +7,7 @@
 import { Base58, MockVM, Arrays, authority, chain, system_calls } from "@koinos/sdk-as";
 import { Pool } from "../Pool";
 import { pool } from "../proto/pool";
+import { feesOn } from "./fee-helpers";
 
 memory.grow(512);
 const CONTRACT_ID = Base58.decode("1DQzuCcTKacbs9GGScRTU1Hc8BsyARTPqe");
@@ -86,19 +87,19 @@ describe("pool v5 mutation gaps", () => {
   it("control: both set are cleared too, and the new owner can set them again", () => {
     setup();
     sign(OWNER);
-    new Pool().set_fee_settings(new pool.fee_settings(BOT, BOT));
+    feesOn(new Pool(), new pool.fee_settings(BOT, BOT));
     MockVM.commitTransaction();
     handOver();
     expect(len(new Pool().get_fee_settings().fee_to)).toBe(0);
     sign(NEW_OWNER);
-    new Pool().set_fee_settings(new pool.fee_settings(LP, LP));
+    feesOn(new Pool(), new pool.fee_settings(LP, LP));
     expect(Arrays.equal(new Pool().get_fee_settings().fee_to!, LP)).toBe(true);
   });
 });
 
-// AB-094: the busy flag names the block it was taken in
+// AB-094 + AB-219: the busy flag names the transaction it was taken in (pool-v5-rs6.spec.ts has the same-block cases)
 describe("pool v5 AB-094 busy flag", () => {
-  it("a flag held in this block refuses a nested call; a flag left from an earlier block is taken over and released", () => {
+  it("a flag held in this transaction refuses a nested call; a flag left from an earlier one is taken over and released", () => {
     setup();
     const p = new Pool();
     p.lock.put(new pool.uint64(p._lockToken()));
@@ -106,7 +107,7 @@ describe("pool v5 AB-094 busy flag", () => {
     expect(() => { new Pool().set_pool_fees(new pool.set_pool_fees_arguments(VETH, VUSDT, 300, 2000)); }).toThrow();
     expect(MockVM.getErrorMessage()).toBe("reentrancy");
     MockVM.rollbackTransaction();
-    new Pool().lock.put(new pool.uint64(1700000000000 - 3000)); // left by a call one block earlier
+    new Pool().lock.put(new pool.uint64(1700000000000 - 3000)); // left by an earlier transaction
     MockVM.commitTransaction();
     sign(LP); okCalls(2);
     new Pool().add_liquidity(new pool.add_liquidity_arguments(LP, VETH, VUSDT, 10 * E8, 30000 * E8, 0));

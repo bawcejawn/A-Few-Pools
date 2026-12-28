@@ -19,6 +19,16 @@ const GUARD_OFF_CODE = Object.freeze({
   [VUSDT]: 'e7015d50bdf5cf1efc1e515084c55d9d1b2d888080b55e8480afea156375657b',
   [VUSDC]: '525de7bfde894132d20859c6ab0dbf8b6f5c9823f8f627f7624b710dce6fd14d',
 });
+// AB-205/133: the contracts the bot sends its money into are held to code fixed HERE, never to "whatever it ran the
+// first time the bot looked". All read from api.koinos.io and api.koinosblocks.com on 2026-12-21.
+const ROUTER_CODE = 'a835153f9259c73bc35cc4fd22027402fb2e3891d450f22d1719b4419c875fdf'; // the KoinDX router (ADDR.PERIPHERY)
+const PAIR_CODE = 'a3ca71ad5ca801080265aeec7842a1d51c1d220e6461c72a98344f49b8e5a532'; // every KoinDX pair, the VHP pair too
+// the reviewed builds of our own pool contract, the same list as js/code-pin.js PINS.contract (a test keeps them equal).
+// A new pool build must be added here, and the bot updated, BEFORE it is uploaded: until then the bot leaves our pools alone.
+const POOL_BUILDS = Object.freeze([
+  'a8cf1a548de1750484714fa2d55fe87eaf651f336c5766f2a7dbde0800638c7f', // v4, live on 17JXKT
+  '42225548c29413c133120663e3281da04f4d2c5c216f3ff45d54c92e90294d33', // v5
+]);
 const HEX64 = /^[0-9a-f]{64}$/;
 
 // the bot's own pins (data/code-pins.json, written by the loops); {} when there is no readable file
@@ -54,4 +64,4 @@ async function tokenCodeCheck({ chain, bot, id, label = id, pins = {}, accept = 
     : `the bot has never checked ${label}'s contract code (code ${h.slice(0, 12)}…), and the Bot Guard is not on. Its code would run with the bot's signature and could move the bot's KOIN.`;
 }
 
-module.exports = { SYSTEM_TOKENS, GUARD_OFF_CODE, readPins, tokenCodeCheck };
+module.exports = { SYSTEM_TOKENS, GUARD_OFF_CODE, ROUTER_CODE, PAIR_CODE, POOL_BUILDS, readPins, tokenCodeCheck };

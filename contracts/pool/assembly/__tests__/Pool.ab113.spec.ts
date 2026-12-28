@@ -3,6 +3,7 @@
 import { Arrays, Base58, MockVM, authority, chain, system_calls } from "@koinos/sdk-as";
 import { Pool } from "../Pool";
 import { pool } from "../proto/pool";
+import { feesOn } from "./fee-helpers";
 
 memory.grow(512);
 const CONTRACT_ID = Base58.decode("1KfQ4ACh1xX2b6nRgW6rKabDakC8S1MohD");
@@ -67,7 +68,7 @@ describe("AB-113: fee changes name the pool and the owner", () => {
   it("set_fee_settings (on and off) and set_pool_fees name the contract and the owner", () => {
     setup();
     sign(OWNER);
-    new Pool().set_fee_settings(new pool.fee_settings(FEE_TO, FEE_TO));
+    feesOn(new Pool(), new pool.fee_settings(FEE_TO, FEE_TO));
     expect(names("pool.fee_settings_event", CONTRACT_ID)).toBe(true);
     expect(names("pool.fee_settings_event", OWNER)).toBe(true);
     new Pool().set_fee_settings(new pool.fee_settings(EMPTY, EMPTY));
@@ -80,7 +81,7 @@ describe("AB-113: fee changes name the pool and the owner", () => {
   it("the handover's fee-settings reset names the contract and both owners", () => {
     setup();
     sign(OWNER);
-    new Pool().set_fee_settings(new pool.fee_settings(FEE_TO, FEE_TO));
+    feesOn(new Pool(), new pool.fee_settings(FEE_TO, FEE_TO));
     new Pool().propose_owner(new pool.propose_owner_arguments(NEW_OWNER));
     sign(NEW_OWNER); new Pool().accept_owner();
     expect(names("pool.fee_settings_event", NEW_OWNER)).toBe(true);

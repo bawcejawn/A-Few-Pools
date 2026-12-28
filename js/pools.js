@@ -21,12 +21,14 @@
   const configTokens = () => ((window.POOLS_CONFIG_OVERRIDE && window.POOLS_CONFIG_OVERRIDE.tokens) || (window.POOLS_CONFIG || {}).tokens || []);
   const siteIds = () => new Set([...((window.OFFICIAL_TOKENS || {}).koinos || []).map(t => t.id), ...configTokens().map(t => t.id)]);
   const isLaunchPair = p => !!p && ![p.A, p.B].every(sym => T[sym] && siteIds().has(T[sym].id));
-  // a launched pool not launched properly: its site-token side is worth less than the Launch page's minimum (1,000
-  // KOIN), so someone put liquidity in from outside the site to skip the minimum and the lock (AB-071: the old
+  // a launched pool not launched properly: its site-token side is worth less than half the Launch page's minimum
+  // (AFPLaunch.openFloor: a proper launch may drop that far with its price), so someone put liquidity in from outside the site to skip the minimum and the lock (AB-071: the old
   // "less than 1 whole token" rule let a 2 KOIN seed through). A KOIN side counts in KOIN; another site token counts at
   // its chain-read KOIN price, and with no price the pool stays guarded (fail closed: the Launch page has no price
   // either, so no proper launch could have been made with it).
-  // KOIN worth of a pool's site-token side, the same count as isDust below (null: no site-token side, 0: no chain price)
+  const ownerOpened = p => !!(window.AFPLaunch && T[p.A] && T[p.B] && window.AFPLaunch.openedByOwner(T[p.A].id, T[p.B].id)); // Carl's list
+  // KOIN worth of a pool's site-token side (null: no site-token side, 0: no chain price). Not capped by CHAIN_DEPTH like
+  // isDust: a pool that grew past the depth of its pricing pool would look less locked than it is.
   const baseWorth = p => {
     const ids = siteIds(), side = T[p.A] && ids.has(T[p.A].id) ? ['A', p.ra] : T[p.B] && ids.has(T[p.B].id) ? ['B', p.rb] : null;
     if (!side) return null;
@@ -34,24 +36,37 @@
     const kp = T[sym].id === (T.KOIN || {}).id ? 1 : (typeof CHAIN_KOIN !== 'undefined' && CHAIN_KOIN[sym] > 0 ? CHAIN_KOIN[sym] : 0);
     return kp > 0 ? whole * kp : 0;
   };
+  // AB-220: a site token other than KOIN counts for at most the KOIN in the pool that priced it (CHAIN_DEPTH), as on the
+  // Launch page (js/launch.js koinWorth): a thin pool pushed up by the launcher can't make a small deposit reach the minimum.
   const isDust = p => {
     if (!p) return false;
+    if (ownerOpened(p)) return BigInt(p.total || 0) === 0n; // the owner's own pools have no minimum
     const ids = siteIds(), side = T[p.A] && ids.has(T[p.A].id) ? ['A', p.ra] : T[p.B] && ids.has(T[p.B].id) ? ['B', p.rb] : null;
     if (!side) return BigInt(p.total || 0) === 0n;
     const sym = p[side[0]], dec = Number(T[sym].dec || 0), whole = Number(BigInt(side[1] || 0)) / 10 ** dec;
-    const min = Number(((window.AFPLaunch && window.AFPLaunch.SETTINGS) || {}).minKoin) || 1000;
+    const min = window.AFPLaunch ? window.AFPLaunch.openFloor() : 2500;
     const kp = T[sym].id === (T.KOIN || {}).id ? 1 : (typeof CHAIN_KOIN !== 'undefined' && CHAIN_KOIN[sym] > 0 ? CHAIN_KOIN[sym] : 0);
-    return !(kp > 0) || whole * kp < min;
+    return !(kp > 0) || Math.min(whole * kp, typeof CHAIN_DEPTH !== 'undefined' ? CHAIN_DEPTH[sym] || 0 : Infinity) < min;
   };
-  // AB-117: the lock rule lives only on the site (the pool contract has none), so a launch pool worth less than the
-  // no-lock amount (10,000 KOIN) counts as launched only when the Share lock's ISSUED locks for that pair meet the rule
-  // (js/launch-rules.js lockCoverage). Until then it stays guarded like dust: no deposits from the Pools page, no swaps
+  // AB-117: the lock rule lives only on the site (the pool contract has none), so a launch pool
+  // counts as launched only when the Share lock's ISSUED locks for that pair meet the rule, or the owner opened it
+  // (js/launch-rules.js OWNER_OPENED). Until then it stays guarded like dust: no deposits from the Pools page, no swaps
   // routed through it, and the list shows "Not locked". LOCKS = every lock of the open Share lock (get_locks), or null
-  // when the lock contract is closed (retired) or could not be read: then no launch pool under 10,000 KOIN counts as
-  // locked (fail closed).
+  // when the lock contract is closed (retired) or could not be read: then no launch pool counts as locked
+  // (fail closed).
   let LOCKS = null, LOCKS_AT = 0;
+  // AB-214: every lock id up to the contract's next_id is read, however many there are (a fixed limit let anyone hide
+  // later launch locks behind thousands of 1-share locks). A full page of 50 never needs reading again: a lock's pair,
+  // shares and start are fixed, and it can't be withdrawn before its end or end earlier (an extended lock only counts
+  // for more, after a page reload). So after the first load only the newest pages are read. A page is kept for good only
+  // when it was at least two pages behind the newest lock as it was read (a block replaced at the tip can't leave a lock
+  // that never happened in the list). A read that fails part way keeps the pages it has and goes on from there next time;
+  // until then those later locks don't count (fail closed).
+  const LOCK_PAGES = new Map(), LOCK_PAGE = 50, LOCK_READS = 6; // page start -> { got, final }; reads at the same time
+  let LOCKS_BUSY = null; // the read going on now: the 20-second refresh joins it instead of starting another
+  const loadLocks = () => LOCKS_BUSY || (LOCKS_BUSY = readLocks().finally(() => { LOCKS_BUSY = null; }));
   const lockContract = () => { const f = window.AFPLaunchPage && window.AFPLaunchPage.openShareLock; return f && CFG.shareLock ? f(CFG.shareLock) : ''; };
-  async function loadLocks() {
+  async function readLocks() {
     const id = lockContract();
     if (!id || !window.SHARELOCK_ABI || !CONTRACT) { LOCKS = null; return; }
     if (LOCKS && Date.now() - LOCKS_AT < 300000) return; // every 5 minutes is plenty
@@ -59,23 +74,36 @@
     const c = new Contract({ id, abi: window.SHARELOCK_ABI, provider });
     const st = (await c.functions.get_settings({})).result || {};
     if (st.pool !== CONTRACT) { LOCKS = null; console.warn('Share lock holds shares of another pool contract: locks not counted'); return; }
-    const next = Number(st.next_id || 1), out = [];
-    for (let start = 1; start < next && start < 5000; start += 50) {
+    const next = Number(st.next_id || 1);
+    const page = async start => {
       const got = ((await c.functions.get_locks({ start: String(start), limit: 50 })).result || {}).locks || [];
-      out.push(...got);
-      if (got.length < 50) break;
+      if (got.length < Math.min(LOCK_PAGE, next - start)) throw new Error('the Share lock list came back short');
+      LOCK_PAGES.set(start, { got, final: start + 2 * LOCK_PAGE < next });
+    };
+    for (let start = 1; start < next; start += LOCK_PAGE * LOCK_READS) {
+      const todo = [];
+      for (let i = 0; i < LOCK_READS; i++) {
+        const at = start + i * LOCK_PAGE;
+        if (at < next && !(LOCK_PAGES.get(at) || {}).final) todo.push(page(at));
+      }
+      await Promise.all(todo);
     }
-    LOCKS = out; LOCKS_AT = Date.now();
+    LOCKS = Object.freeze([...LOCK_PAGES].filter(([start]) => start < next).flatMap(([, x]) => x.got)); LOCKS_AT = Date.now();
   }
   // -> null when the pool needs no lock check, else AFPLaunch.lockCoverage's answer
   const lockState = p => {
     const L = window.AFPLaunch;
     if (!p || !isLaunchPair(p) || isDust(p)) return null;
     // fail closed: without the rules file, or with no site-token side to value, a launch pool is not counted as locked
-    if (!L || !L.lockCoverage) return { covered: false, step: null, lockedWorth: 0, reason: 'The launch rules could not be loaded.' };
+    if (!L || !L.lockCoverage) return { covered: false, lockedWorth: 0, pct: 0, any: false, until: null, reason: 'The launch rules could not be loaded.' };
     const w = baseWorth(p);
-    if (w === null) return { covered: false, step: null, lockedWorth: 0, reason: 'Neither token is an official one, so its worth can not be counted.' };
-    return L.lockCoverage({ worth: w, total: p.total, locks: LOCKS ? L.pairLocks(LOCKS, T[p.A].id, T[p.B].id) : [], now: Date.now() }, L.SETTINGS);
+    if (w === null) return { covered: false, lockedWorth: 0, pct: 0, any: false, until: null, reason: 'Neither token is an official one, so its worth can not be counted.' };
+    return L.lockCoverage({ worth: w, total: p.total, locks: LOCKS ? L.pairLocks(LOCKS, T[p.A].id, T[p.B].id) : [], ownerOpened: ownerOpened(p), now: Date.now() }, L.SETTINGS);
+  };
+  // the warning a swap that buys token `id` through our pool of tokens `pair` shows ('' = none)
+  const lockWarn = (pair, id) => {
+    const p = POOLS.find(x => T[x.A] && T[x.B] && pair.includes(T[x.A].id) && pair.includes(T[x.B].id));
+    return p && !siteIds().has(id) && isLaunchPair(p) && window.AFPLaunch ? window.AFPLaunch.lockWarning((byId(id) || {}).sym || 'token', lockState(p)) : '';
   };
   const notLocked = p => { const c = lockState(p); return !!c && !c.covered; };
   // a launch pool not (yet) properly launched: dust or not locked. The Pools page refuses deposits into it (except the
@@ -175,8 +203,8 @@
     saveCache();
   }
   // Show the last pools seen on this browser straight away, then update them from the chain.
-  // (v2, AB-075: older caches could hold a copy's token under the plain symbol)
-  const CACHE_KEY = 'kc-pools-cache2:' + CONTRACT;
+  // (v2, AB-075: older caches could hold a copy's token under the plain symbol; v3: older ones lack the raw symbol)
+  const CACHE_KEY = 'kc-pools-cache3:' + CONTRACT;
   function saveCache() {
     try {
       const extra = CFG.tokens.filter(t => !window.POOLS_CONFIG.tokens.some(k => k.id === t.id));
@@ -202,10 +230,10 @@
   const own = (o, k) => (o && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined);
   // a token from the cache: kept only when shaped like one lookupToken would have made (addToken may add ·abcd)
   function cacheToken(t) {
-    const id = own(t, 'id'), sym = own(t, 'sym'), dec = own(t, 'dec'), name = own(t, 'name');
+    const id = own(t, 'id'), sym = own(t, 'sym'), dec = own(t, 'dec'), name = own(t, 'name'), raw = own(t, 'raw');
     if (typeof id !== 'string' || !B58.test(id) || typeof sym !== 'string' || !/^[\w.-]{1,12}(·[1-9A-HJ-NP-Za-km-z]{4})?$/.test(sym)) return null;
     if (!Number.isInteger(dec) || dec < 0 || dec > 30) return null;
-    return { id, sym, dec, name: String(typeof name === 'string' ? name : sym).replace(/[<>&"'`]/g, '').slice(0, 64) };
+    return { id, sym, dec, name: String(typeof name === 'string' ? name : sym).replace(/[<>&"'`]/g, '').slice(0, 64), ...(typeof raw === 'string' && raw ? { raw } : {}) };
   }
   // a pool from the cache: rebuilt field by field (nothing else carried over), amounts must be whole numbers
   function cachePool(p) {
@@ -284,9 +312,14 @@
         const toks = [...new Set([...CFG.tokens.map(t => t.sym), ...POOLS.flatMap(p => [p.A, p.B])])].filter(x => T[x]);
         const tp = {};
         await Promise.all(toks.map(async x => { tp[x] = !!((await pool.functions.get_token_paused({ token: T[x].id })).result || {}).value; }));
-        V5 = { guardian: String((g.result || {}).value || ''), limits: l.result || {}, tokPaused: tp };
+        // RUN 6 (AB-211, AB-212): what waits to take effect, and the Share lock now
+        const [wf, wl, sl] = await Promise.all([pool.functions.get_pending_fee_settings(), pool.functions.get_pending_share_lock(), pool.functions.get_share_lock()]);
+        V5 = { guardian: String((g.result || {}).value || ''), limits: l.result || {}, tokPaused: tp, waitFees: wf.result || {}, waitLock: wl.result || {}, lock: String((sl.result || {}).value || '') };
       } catch (e) { if (V5) V5.stale = true; }
-    } else V5 = null;
+      // a v5 pool whose settings could not be read must say so: a hidden card would hide a fee wallet that waits
+      V5_UNREAD = false;
+      if (!V5) { try { V5_UNREAD = Number((await pool.functions.get_version()).result?.value || 0) >= 5; } catch (e) { V5_UNREAD = true; } }
+    } else { V5 = null; V5_UNREAD = false; }
     // v5: is this (non-owner) wallet the guardian? Then it gets the pause-only box
     if (pool && W.address && W.address !== OWNER) {
       try { GUARD_ME = String((await pool.functions.get_guardian()).result?.value || '') === W.address; } catch (e) { GUARD_ME = false; }
@@ -297,7 +330,7 @@
     } else PENDING = null;
     await loadVersion();
   }
-  let V2 = null, PENDING = null, V5 = null, GUARD_ME = false;
+  let V2 = null, PENDING = null, V5 = null, V5_UNREAD = false, GUARD_ME = false;
   // the one-way upgrade delay: 48 hours up to v4, 24 hours from v5 (Carl 2026-12-15)
   const delayH = () => (V5 ? 24 : 48);
   // v4: "Move shares" shows only once the contract answers get_version with 4 or more (older code has no
@@ -400,7 +433,7 @@
     } catch (e) { /* left out: no reference for those tokens */ }
     // a $1 token: KOIN's on-chain dollar price (KoinPrice.read, a median over several pools) gives its KOIN price
     if (KOIN_USD > 0) {
-      const d = KOIN_USD_SRC && KOIN_USD_SRC.depthUsd > 0 ? KOIN_USD_SRC.depthUsd / KOIN_USD : 10; // KOIN behind that dollar price
+      const d = KOIN_USD_SRC && KOIN_USD_SRC.depthUsd > 0 ? KOIN_USD_SRC.depthUsd / KOIN_USD / 2 : 10; // KOIN behind that dollar price (depthUsd counts both sides of the pools, AB-220)
       for (const t of CFG.tokens) if (t.usd > 0 && !(t.sym in out)) { out[t.sym] = t.usd / KOIN_USD; depth[t.sym] = d; }
     }
     CHAIN_KOIN = out; CHAIN_DEPTH = depth;
@@ -482,8 +515,9 @@
   const blocked = t => /^KOINDX$/i.test(t.sym) || (/^VHP$/i.test(t.sym) && t.id !== VHP_ID);
   const isAddr = a => /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(a || '');
   function addToken(t) {
-    const have = byId(t.id); if (have) return have;
+    const have = byId(t.id); if (have) { if (t.raw && !have.raw) have.raw = t.raw; return have; }
     const tk = { id: t.id, sym: T[t.sym] ? `${t.sym}·${t.id.slice(-4)}` : t.sym, dec: t.dec, name: t.name };
+    if (t.raw) tk.raw = t.raw; // the chain's own symbol, for the swap box's copycat check only
     CFG.tokens.push(tk); T[tk.sym] = tk; plainAbis[tk.id] = JSON.parse(JSON.stringify(TOKEN_ABI));
     return tk;
   }
@@ -495,7 +529,10 @@
     const get = f => c.functions[f]().then(r => r.result && r.result.value).catch(() => undefined);
     const [sym, dec, name] = await Promise.all([get('symbol'), get('decimals'), get('name')]);
     if (!sym || dec === undefined || dec === null) throw new Error(`${short(id)} doesn't answer like a token (no symbol or decimals). Check the address.`);
-    return (TOKEN_CACHE[id] = { id, sym: String(sym).replace(/[^\w.-]/g, '').slice(0, 12) || 'TOKEN', dec: Number(dec), name: String(name || sym) });
+    // raw: the symbol exactly as the chain gives it, only for the copycat check (sym drops every character outside plain
+    // letters, so a look-alike would be gone from it). Kept whole: cut short, padding could push the copied name out of it.
+    // Never put raw on a page.
+    return (TOKEN_CACHE[id] = { id, raw: String(sym), sym: String(sym).replace(/[^\w.-]/g, '').slice(0, 12) || 'TOKEN', dec: Number(dec), name: String(name || sym) });
   }
   // pools the owner created (js/pool-discovery.js: newest history first, then forward from where the last visit
   // got to; that position is a per-browser convenience in localStorage and the page works the same without it)
@@ -578,13 +615,18 @@
     let list = sorted, TAG = new Map(), shaped = null;
     if (window.AFPPoolsList) {
       const S5 = (window.AFPLaunch && window.AFPLaunch.SETTINGS) || {}, kpx = pxOf('KOIN');
-      const rows = sorted.map(p => ({ p, A: p.A, B: p.B, idA: T[p.A].id, idB: T[p.B].id, mine: !!p.mine,
+      const rows = sorted.map(p => ({ p, A: p.A, B: p.B, idA: T[p.A].id, idB: T[p.B].id, mine: !!p.mine, owner: ownerOpened(p),
         koin: p.A === 'KOIN' ? fromRaw(p.ra, T.KOIN.dec) : p.B === 'KOIN' ? fromRaw(p.rb, T.KOIN.dec) : kpx ? poolUsd(p) / 2 / kpx : ((fromRaw(p.ra, T[p.A].dec) * koinOf(p.A) + fromRaw(p.rb, T[p.B].dec) * koinOf(p.B)) / 2 || null) }));
-      shaped = window.AFPPoolsList.shape(rows, { query: ($('pFind') || {}).value, showAll: LIST.all, showSmall: LIST.small, top: S5.topPools || 10, minKoin: S5.minKoin || 0,
+      shaped = window.AFPPoolsList.shape(rows, { query: ($('pFind') || {}).value, showAll: LIST.all, showSmall: LIST.small, top: S5.topPools || 10, minKoin: S5.minKoin ? window.AFPLaunch.openFloor() : 0,
         official: [...siteIds()], verified: ((window.AFPLaunch && window.AFPLaunch.OWNER_VERIFIED) || []).map(v => v.id) });
       list = shaped.rows.map(r => r.p.p); shaped.rows.forEach(r => TAG.set(r.p.p, r.tag));
     }
-    const lockTag = p => (notLocked(p) ? ` <span class="feeTag" title="${esc('Not properly launched: ' + lockState(p).reason + ' The site does not add to it or trade through it.')}">Not locked</span>` : '');
+    const lockInfo = p => { // how much of a launched pool is locked right now, and until when
+      const c = lockState(p); if (!c) return '';
+      const text = c.any ? `${window.AFPLaunch.lockPct(c)} locked, ${window.AFPLaunch.lockUntil(c)}` : c.ownerOpened ? 'Opened by A Few Pools, not locked' : '0% locked';
+      return ` <span class="feeTag" title="${esc('Share of all the liquidity in this pool that is locked. The rest can be taken out by the people who added it at any time. A lock does not stop anyone from selling the token itself.')}">${esc(text)}</span>`;
+    };
+    const lockTag = p => (notLocked(p) ? ` <span class="feeTag" title="${esc('Not properly launched: ' + lockState(p).reason + ' The site does not add to it or trade through it.')}">Not locked</span>` : lockInfo(p));
     const tagHtml = t => (t === 'verified' ? ' <span class="feeTag" title="This token is on the Verified by A Few Pools list">Verified</span>' : t === 'launch' ? ' <span class="feeTag" title="A launched token: check it before you trade">Launch</span>' : '');
     if ($('pListNote')) {
       const bits = [];
@@ -643,14 +685,45 @@
     $('cB').innerHTML = opt(syms, cb) + other(cb);
     $('cAxRow').hidden = $('cA').value !== '__other'; $('cBxRow').hidden = $('cB').value !== '__other';
   }
+  const UNREAD = ' Could not read the pool\'s newer safety settings (a waiting fee wallet, Share lock, guardian, limits). Reload the page before you change anything.';
   function renderFeeSettings() {
     $('fsNow').textContent = FEES.collector ? `Now: bot ${short(FEES.collector)} claims into ${short(FEES.fee_to)}` : 'Now: off (only you can claim)';
+    if (V5_UNREAD) $('fsNow').textContent += '.' + UNREAD;
   }
+  const waiting = x => Number((x || {}).allowed_from || 0) > 0;
+  const waitText = x => { const t = v => new Date(Number(v)).toLocaleString(), now = Date.now();
+    return now > Number(x.allowed_until) ? `expired ${t(x.allowed_until)}: name it again` : now >= Number(x.allowed_from) ? `can be switched on now, until ${t(x.allowed_until)}` : `can be switched on from ${t(x.allowed_from)} until ${t(x.allowed_until)}`; };
   async function doFeeSettings() {
     const a = $('fsAddr').value.trim();
     if (!/^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(a)) throw new Error('That does not look like a Koinos address.');
-    if (!(await review({ title: 'Let the bot auto-claim fees', intro: 'The bot will claim the owner fees and can only send them to this same address. You can change or turn this off any time.', rows: [['Collector', short(a)], ['Fees go to', short(a)]] }))) return;
-    await send([await op(pool, 'set_fee_settings', { fee_to: a, collector: a })], 'Set auto-claim to ' + short(a));
+    if (V5 && a === FEES.fee_to && a === FEES.collector) throw new Error('That address is already set. Nothing was sent.');
+    if (V5_UNREAD) throw new Error('Nothing was sent.' + UNREAD);
+    // AB-211: from pool v5 a new fee wallet waits 24 hours
+    if (!(await review({ title: 'Let the bot auto-claim fees', intro: V5 ? 'Public and on-chain. This is the first of two steps: 24 hours to 8 days from now, come back and press "Switch the waiting setting on". Until then nothing changes.' : 'The bot will claim the owner fees and can only send them to this same address. You can change or turn this off any time.', rows: V5 ? [['Collector', a], ['Fees go to', a]] : [['Collector', short(a)], ['Fees go to', short(a)]] }))) return;
+    await send([await op(pool, 'set_fee_settings', { fee_to: a, collector: a })], (V5 ? 'Name auto-claim address ' : 'Set auto-claim to ') + short(a));
+  }
+  // AB-211, step 2: switch on what waited (read from the chain, not the last refresh, and shown in full)
+  async function doFeeAccept() {
+    const w = (await pool.functions.get_pending_fee_settings()).result || {};
+    if (!waiting(w)) throw new Error('No fee setting is waiting. Nothing was sent.');
+    const now = Date.now();
+    if (now < Number(w.allowed_from) || now > Number(w.allowed_until)) throw new Error(`The waiting setting ${waitText(w)}. Nothing was sent.`);
+    if (!(await review({ title: 'Switch the waiting fee setting on', intro: 'From now on the collector can claim the owner fees, and they can only go to this wallet. Check every character: it must be the address you named.', rows: [['Collector', String(w.collector || '')], ['Fees go to', String(w.fee_to || '')]] }))) return;
+    await send([await op(pool, 'accept_fee_settings', {})], 'Switch the waiting fee setting on');
+  }
+  // cancel: name what is set now (or "off") again; the contract then drops what waits. Off: at once, no wait.
+  async function doFeeCancel(off) {
+    const now = off ? {} : (await pool.functions.get_fee_settings()).result || {};
+    if (!off && !waiting((await pool.functions.get_pending_fee_settings()).result)) throw new Error('No fee setting is waiting. Nothing was sent.');
+    const to = String(now.fee_to || ''), collector = String(now.collector || '');
+    if (!(await review({ title: off ? 'Turn auto-claim off' : 'Cancel the waiting fee setting', intro: off ? 'At once: only you can claim the owner fees after this. A waiting setting is dropped too.' : 'What is set now stays, and the waiting setting is dropped.', rows: [['Collector', collector || 'none'], ['Fees go to', to || 'none']] }))) return;
+    await send([await op(pool, 'set_fee_settings', { fee_to: to, collector })], off ? 'Turn auto-claim off' : 'Cancel the waiting fee setting');
+  }
+  // the Share lock may move the shares of whoever signs a call to it; none = nobody. Clearing is instant and also drops
+  // a waiting one (the contract keeps no way to drop only the waiting one).
+  async function doLockOff() {
+    if (!(await review({ title: 'Set the Share lock to none', intro: 'At once: no contract can move liquidity providers\' shares after this, and a waiting Share lock is dropped. Shares already locked stay locked until their own date. Naming one again is a separate step.', rows: [['Contract', short(CONTRACT)]] }))) return;
+    await send([await op(pool, 'set_share_lock', { value: '' })], 'Set the Share lock to none');
   }
   function renderV2() {
     // the v2+ tools sit in several sections of the Owner panel (Requests, Pools, Contracts, Owner role): all marked data-v2
@@ -663,7 +736,8 @@
     const t = x => new Date(Number(x)).toLocaleString();
     const a = Number(V2.up.announced_at || 0), now = Date.now();
     $('upNow').textContent = (V2.delay ? `${delayH()}-hour delay: ON. ` : `${delayH()}-hour delay: OFF (you can switch it on later; it is one way). `)
-      + (!a ? 'No upgrade announced.' : now > Number(V2.up.allowed_until) ? 'The last announcement has expired.' : `Upgrade announced: the contract key may upload from ${t(V2.up.allowed_from)} until ${t(V2.up.allowed_until)}.`);
+      + (!a ? 'No upgrade announced.' : now > Number(V2.up.allowed_until) ? 'The last announcement has expired.' : `Upgrade announced: the contract key may upload from ${t(V2.up.allowed_from)} until ${t(V2.up.allowed_until)}.${codeNamed(V2.up)}`)
+      + (V5_UNREAD ? UNREAD : '');
     $('upCancel').disabled = !a;
     // AB-100: only on pool v5 (its delay is 24 h); Carl switches it on right after the v5 upload
     $('upDelayOn').hidden = !!V2.delay || !V5;
@@ -675,6 +749,12 @@
       $('hoNow').textContent = PENDING.addr ? `Proposed new owner: ${PENDING.addr}. It must connect here and press "Accept owner role".` : 'No owner change is proposed.';
       $('hoCancel').disabled = !PENDING.addr;
     }
+  }
+  // AB-212: does the open announcement name the build this page pins? (pool v4 names no code)
+  function codeNamed(up) {
+    const c = String(up.code_sha256 || '').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    if (!c) return '';
+    return c === b64url(POOL_WASM_SHA256) ? ' It names the new code this page knows.' : ' WARNING: it names code this page does NOT know. If Claude did not just give you a new build, press "Cancel upgrade" now.';
   }
   function renderV5() {
     document.querySelectorAll('#ownerBox [data-v5]').forEach(el => { el.hidden = !V5; }); if (!V5) return;
@@ -689,6 +769,13 @@
     $('tpGo').textContent = on ? `Resume ${sel}` : `Pause ${sel || 'this token'}`;
     $('gdNow').textContent = (V5.guardian ? 'Now: ' + V5.guardian : 'Now: none') + stale;
     $('gdOff').disabled = !V5.guardian;
+    // what waits (AB-211, AB-212)
+    const wf = V5.waitFees, wl = V5.waitLock;
+    $('fsWaitNow').textContent = (waiting(wf) ? `Waiting: collector ${wf.collector}, fees go to ${wf.fee_to}; it ${waitText(wf)}. If you did not name this, cancel it now.` : 'Nothing is waiting. A new address waits 24 hours before you can switch it on; turning auto-claim off is instant.') + stale;
+    $('fsAccept').disabled = $('fsCancel').disabled = !waiting(wf);
+    $('fsOff').disabled = !(FEES.collector || FEES.fee_to || waiting(wf));
+    $('slkNow').textContent = `Now: ${V5.lock || 'none'}. ` + (waiting(wl) ? `Waiting: ${wl.value}; it ${waitText(wl)}. If you did not name this, press the button now.` : 'Nothing is waiting.') + stale;
+    $('slkOff').disabled = !(V5.lock || waiting(wl));
     const l = V5.limits, pc = b => (Number(b || 0) / 100);
     $('lmNow').textContent = (Number(l.outflow_bps || 0) || Number(l.price_bps || 0)
       ? `Now: outflow ${pc(l.outflow_bps) ? pc(l.outflow_bps) + '%' : 'off'}, price move ${pc(l.price_bps) ? pc(l.price_bps) + '%' : 'off'}, window ${Number(l.window_s || 0) ? Number(l.window_s) / 60 + ' min' : '60 min'}.`
@@ -771,14 +858,14 @@
     }
     if (!(await review(cancel
       ? { title: 'Cancel the owner proposal', intro: 'The proposed wallet can no longer accept. You stay the owner.', rows: [['Contract', short(CONTRACT)]] }
-      : { title: 'Propose a new owner', intro: 'Nothing changes yet. The new wallet must connect here and press "Accept owner role". Then it is the owner and this wallet is not; the auto-claim setting is switched off and the new owner sets it again.', rows: [['Contract', short(CONTRACT)], ['New owner', to]], warn: 'Check every character of the address. Only that wallet can accept. Use a normal wallet, never a contract address. If it is not accepted soon, press "Cancel proposal".' }))) return;
+      : { title: 'Propose a new owner', intro: 'Nothing changes yet. The new wallet must connect here and press "Accept owner role". Then it is the owner and this wallet is not; the auto-claim setting is switched off and the new owner sets it again' + (V5 ? ' (a new setting waits 24 hours).' : '.'), rows: [['Contract', short(CONTRACT)], ['New owner', to]], warn: 'Check every character of the address. Only that wallet can accept. Use a normal wallet, never a contract address. If it is not accepted soon, press "Cancel proposal".' }))) return;
     await send([await op(pool, 'propose_owner', { owner: to })], cancel ? 'Cancel owner proposal' : 'Propose new owner');
   }
   // step 2 (the proposed wallet): take over the owner role
   async function doAcceptOwner() {
     const v = (await pool.functions.get_pending_owner()).result?.value || ''; // from the chain, not the last refresh
     if (v !== W.address) throw new Error('This wallet is not the proposed owner (any more).');
-    if (!(await review({ title: 'Accept the owner role', intro: 'This wallet becomes the pool owner at once. The old owner wallet loses every owner right: its auto-claim setting is switched off and any announced upgrade is cancelled. Set auto-claim again in the owner panel if you want it.', rows: [['Contract', short(CONTRACT)], ['New owner', W.address]] }))) return;
+    if (!(await review({ title: 'Accept the owner role', intro: 'This wallet becomes the pool owner at once. The old owner wallet loses every owner right: its auto-claim setting is switched off and any announced upgrade is cancelled. Set auto-claim again in the owner panel if you want it (from pool v5 a new setting waits 24 hours).', rows: [['Contract', short(CONTRACT)], ['New owner', W.address]] }))) return;
     await send([await op(pool, 'accept_owner', {})], 'Accept owner role');
   }
   // Baskets contract upgrade window (audit round 3): its own buttons, so the pool's are never pressed by mistake
@@ -847,11 +934,15 @@
   // the transaction id rebuilt offline from the header fields and the operations themselves (all fields given: no node call)
   const rebuildTx = async t => { const h = t.header; return JSON.parse(JSON.stringify(await Transaction.prepareTransaction({ header: { chain_id: h.chain_id, rc_limit: h.rc_limit, nonce: h.nonce, payer: h.payer, ...(h.payee ? { payee: h.payee } : {}) }, operations: JSON.parse(JSON.stringify(t.operations)) }))); };
   const rebuildId = async t => (await rebuildTx(t)).id;
+  // the pool code an upgrade may replace
+  const POOL_UPGRADE_FROM = 'a8cf1a548de1750484714fa2d55fe87eaf651f336c5766f2a7dbde0800638c7f'; // v4, live on 17JXKT
   // the pool code build "Send prepared upgrade" accepts: v5 (AB-064 amount bound, AB-067 upgrade events name pool + owner, AB-065 direct calls + Share lock, AB-050 hold_token on owner fees, AB-094 block-time busy flag, AB-095 direct calls for every user action, AB-113 handover clears Share lock + limits) (contracts/pool/build/release/pool.wasm; a test checks it)
-  const POOL_WASM_SHA256 = '2ae999c5333fc3262d08d8bb7d0b2d3bd60db9732859f6ac8c8697018a9ab86b';
+  const POOL_WASM_SHA256 = '42225548c29413c133120663e3281da04f4d2c5c216f3ff45d54c92e90294d33';
   // Baskets (audit round 3): the same flow for an upgrade of the Baskets contract (contracts/baskets/deploy.js upgrade)
   const bkC = () => new Contract({ id: CFG.baskets, abi: window.BASKETS_ABI, provider });
   const POOL_TARGET = () => ({ contract: CONTRACT, kinds: ['upgrade', 'reupload'], wasm: POOL_WASM_SHA256, name: 'pool', abi: JSON.stringify(window.POOL_ABI),
+    // AB-218: as contracts/pool/deploy.js: an upgrade replaces only pool v4, a re-upload only this same build
+    from: async what => { const want = what === 'reupload' ? POOL_WASM_SHA256 : POOL_UPGRADE_FROM; let live = ''; try { live = await liveCodeSha(CONTRACT); } catch (e) {} return live === want ? null : live ? `The live pool code (${live.slice(0, 16)}...) is not ${what === 'reupload' ? 'this build' : 'pool v4, the only code this upgrade was rehearsed from'}. Send Claude a screenshot.` : 'Could not read the live pool code fingerprint from the node. Try again in a minute.'; },
     window: async () => { const up = (await pool.functions.get_upgrade()).result || {}, now = Date.now(); return !!Number(up.announced_at || 0) && !up.cancelled && now >= Number(up.allowed_from) && now <= Number(up.allowed_until); },
     owner: async () => OWNER, announce: 'Announce upgrade' });
   // AB-091: a Baskets upgrade replaces only the live Baskets v2 code (the code the upgrade was rehearsed from), as in deploy.js
@@ -859,7 +950,10 @@
   // the koilib system read (get_contract_metadata) answers '0x1220<sha256>' on mainnet nodes (contract_meta_store has the ABI only)
   const liveCodeSha = async id => {
     const r = await provider.invokeGetContractMetadata(id);
-    return String((r && r.value && r.value.hash) || '').replace(/^0x/i, '').toLowerCase().replace(/^1220/, '');
+    const v = (r && r.value) || {}, h = String(v.hash || '').replace(/^0x/i, '').toLowerCase().replace(/^1220(?=[0-9a-f]{64}$)/, '');
+    // a record without a readable fingerprint is an unread answer, never "no code here"
+    if (Object.keys(v).length && !/^[0-9a-f]{64}$/.test(h)) throw new Error('The node gave no readable code fingerprint.');
+    return h;
   };
   const BASKETS_TARGET = () => ({ contract: CFG.baskets, kinds: ['baskets-upgrade'], wasm: BASKETS_WASM_SHA256, name: 'Baskets', abi: JSON.stringify(window.BASKETS_ABI),
     from: async () => { let live = ''; try { live = await liveCodeSha(CFG.baskets); } catch (e) {} return live === BASKETS_UPGRADE_FROM ? null : live ? `The live Baskets code (${live.slice(0, 16)}...) is not Baskets v2, the only code this upgrade was rehearsed from. Send Claude a screenshot.` : 'Could not read the live Baskets code fingerprint from the node. Try again in a minute.'; },
@@ -880,6 +974,14 @@
     // (cancelled: only the pool's answer has it; Baskets and Votes clear announced_at instead)
     return !!a && !up.cancelled && now >= Number(up.allowed_from || a) && now <= Number(up.allowed_until || 0);
   }
+  // AB-218: the live code is checked right before an owner upload too, before Kondor opens and again before sending
+  const pinOps = ops => { if (!window.AFPCodePin) throw new Error('The code check did not load. Refresh the page. Nothing was sent.'); return window.AFPCodePin.check(provider, ops); };
+  // AB-105 + AB-218: a set-up goes only onto a brand-new address; also read again after the wallet popup
+  async function mustBeEmpty(id, name) {
+    let live;
+    try { live = await liveCodeSha(id); } catch (e) { throw new Error('Could not read that contract address from the node. Nothing was sent. Try again in a minute.'); }
+    if (live) throw new Error(`There is already code at ${id}. A ${name} set-up only goes onto a brand-new address. Nothing was sent. Send Claude a screenshot.`);
+  }
   async function doSendPrepared(fileObj, tgt = POOL_TARGET()) {
     if (!tgt.contract) throw new Error('This page does not know that contract.');
     if (!W.address || W.address !== OWNER || (await tgt.owner()) !== W.address) throw new Error('Connect the owner wallet first.');
@@ -891,7 +993,8 @@
     if (!r.ok) throw new Error('Not sent. ' + r.errors.join(' '));
     // the contract only accepts the upload inside the announced window: check before the owner signs (else mana is wasted)
     if (!(await tgt.window())) throw new Error(`Not sent. The upload window is not open: press "${tgt.announce}" first (then get a fresh file from deploy.js).`);
-    if (tgt.from) { const bad = await tgt.from(); if (bad) throw new Error('Not sent. ' + bad); }
+    if (tgt.from) { const bad = await tgt.from(r.file.what); if (bad) throw new Error('Not sent. ' + bad); }
+    await pinOps(r.tx.operations);
     if (!(await review({ title: r.file.what === 'reupload' ? 'Send the prepared re-upload' : r.file.what === 'baskets-upgrade' ? 'Send the prepared Baskets upgrade' : r.file.what === 'votes-upgrade' ? 'Send the prepared Roadmap votes upgrade' : 'Send the prepared code upgrade', intro: 'This replaces the ' + tgt.name + ' contract\'s code with the code in the file. Compare the fingerprint with the one Claude gave you in chat: every character must match.', rows: r.rows, warn: 'Only send a file Claude gave you, right after "' + tgt.announce + '". If anything looks different, press Cancel.' }))) return;
     if (!(window.TermsGate && await window.TermsGate.beforeSend())) throw new Error('You need to agree to the Terms of Use before sending a transaction.');
     W.busy = true; renderAll();
@@ -915,11 +1018,15 @@
         toast(`Signed and saved as ${name} in your Downloads (NOT sent yet). Now run the deploy.js send command Claude gave you.`, 'ok', 30000);
         return;
       }
+      await pinOps(c.tx.operations);
+      if (tgt.from) { const bad = await tgt.from(r.file.what); if (bad) throw new Error('Not sent. ' + bad); }
       const { receipt } = await provider.sendTransaction(c.tx, true);
       logAct({ t: Date.now(), label: 'Send prepared ' + r.file.what, id, status: 'sent' });
       if (receipt && receipt.reverted) { logAct({ id, status: 'reverted' }); throw new Error('The chain refused the upload (reverted). The contract did not change. Send Claude this message.'); }
-      try { await provider.wait(id, 'byBlock', 60000); logAct({ id, status: 'confirmed' }); toast('Upload confirmed. Now run the deploy.js confirm command Claude gave you.', 'ok', 15000); }
-      catch (e) { logAct({ id, status: 'sent (not yet confirmed)' }); toast('Sent. Run the deploy.js confirm command in a minute.', 'info', 15000); }
+      const got = window.AFPSignedCheck ? await window.AFPSignedCheck.landed(provider, id) : { state: 'unknown' };
+      if (got.state === 'reverted') { logAct({ id, status: 'reverted' }); throw new Error('The chain refused the upload (reverted). The contract did not change. Send Claude this message.'); }
+      if (got.state === 'kept') { logAct({ id, status: 'confirmed' }); toast('Upload confirmed. Now run the deploy.js confirm command Claude gave you.', 'ok', 15000); }
+      else { logAct({ id, status: 'sent (not yet confirmed)' }); toast('Sent, but not confirmed yet. Run the deploy.js confirm command in a minute, and do not send it again before that.', 'info', 15000); }
       await refresh();
     } catch (e) {
       const msg = String(e && e.message || e);
@@ -946,6 +1053,7 @@
     const [nonce, chainId] = await Promise.all([provider.getNextNonce(W.address), provider.getChainId()]);
     const r = await window.AFPPrepared.checkPreparedBaskets(await fileObj.text(), { owner: W.address, feeTo: CFG.feeTo, payToken: window.OFFICIAL_TOKENS.koinos.find(t => t.sym === 'vUSDT').id, settings: BASKETS_SETTINGS, wasmSha256: BASKETS_WASM_SHA256, nonce, chainId, rebuildId, expectedOps: basketsOps });
     if (!r.ok) throw new Error('Not sent. ' + r.errors.join(' '));
+    await mustBeEmpty(r.file.contract, 'Baskets'); // AB-218, as doSendFrozen (AB-105)
     if (!(await review({ title: 'Set up the Baskets contract', intro: 'This uploads the Baskets contract and sets it up in one transaction. Compare the fingerprint with the one Claude gave you in chat: every character must match.', rows: r.rows, warn: 'Only send a file Claude gave you. If anything looks different, press Cancel.' }))) return;
     if (!(window.TermsGate && await window.TermsGate.beforeSend())) throw new Error('You need to agree to the Terms of Use before sending a transaction.');
     W.busy = true; renderAll();
@@ -968,11 +1076,14 @@
         toast(`Signed and saved as ${name} in your Downloads (NOT sent yet). Now run the deploy.js send command Claude gave you.`, 'ok', 30000);
         return;
       }
+      await mustBeEmpty(r.file.contract, 'Baskets'); // still empty after the wallet popup
       const { receipt } = await provider.sendTransaction(c.tx, true);
       logAct({ t: Date.now(), label: 'Send Baskets setup', id, status: 'sent' });
       if (receipt && receipt.reverted) { logAct({ id, status: 'reverted' }); throw new Error('The chain refused it (reverted). Nothing was set up. Send Claude this message.'); }
-      try { await provider.wait(id, 'byBlock', 60000); logAct({ id, status: 'confirmed' }); toast('Sent. Now run the deploy.js confirm command Claude gave you.', 'ok', 15000); }
-      catch (e) { logAct({ id, status: 'sent (not yet confirmed)' }); toast('Sent. Run the deploy.js confirm command in a minute.', 'info', 15000); }
+      const got = window.AFPSignedCheck ? await window.AFPSignedCheck.landed(provider, id) : { state: 'unknown' };
+      if (got.state === 'reverted') { logAct({ id, status: 'reverted' }); throw new Error('The chain refused it (reverted). Nothing was set up. Send Claude this message.'); }
+      if (got.state === 'kept') { logAct({ id, status: 'confirmed' }); toast('Sent. Now run the deploy.js confirm command Claude gave you.', 'ok', 15000); }
+      else { logAct({ id, status: 'sent (not yet confirmed)' }); toast('Sent, but not confirmed yet. Run the deploy.js confirm command in a minute, and do not send it again before that.', 'info', 15000); }
     } catch (e) {
       const msg = String(e && e.message || e);
       if (/reject|denied|cancel/i.test(msg)) throw new Error('You rejected the transaction in Kondor. Nothing was sent.');
@@ -983,9 +1094,9 @@
   // wallet, signed by the new contract key): the upload with all three permission flags on plus initialize (this wallet
   // becomes owner). The page only sends the exact committed build with its own ABI (js/prepared-upload.js
   // checkPreparedVotes; a test checks the fingerprint).
-  const VOTES_WASM_SHA256 = 'a354cf6ffa237bd82264492527168669ff984195f6815ba8c1a609433a11250e';
+  const VOTES_WASM_SHA256 = '8af19e6844b91bb96f3c9a4b92b371c085fdf3d9e950238c4e44e05201237a4e';
   // AB-049: only items the owner opened accept votes. Opening = set_rule(item, mode 0: one wallet, one vote), owner
-  // only, and only while nobody has voted on the item yet (the contract refuses otherwise)
+  // only, once per item: its rule is fixed from then on (AB-200; the contract refuses a second one)
   async function doVtOpen() {
     if (!CFG.votes || !window.VOTES_ABI) throw new Error('This page does not know the Roadmap votes contract.');
     const item = String(($('vtItem') || {}).value || '').trim();
@@ -1060,11 +1171,14 @@
         toast(`Signed and saved as ${name} in your Downloads (NOT sent yet). Now run the deploy.js send command Claude gave you.`, 'ok', 30000);
         return;
       }
+      await mustBeEmpty(r.file.contract, K.name); // still empty after the wallet popup
       const { receipt } = await provider.sendTransaction(c.tx, true);
       logAct({ t: Date.now(), label: `Send ${K.name} setup`, id, status: 'sent' });
       if (receipt && receipt.reverted) { logAct({ id, status: 'reverted' }); throw new Error('The chain refused it (reverted). Nothing was set up. Send Claude this message.'); }
-      try { await provider.wait(id, 'byBlock', 60000); logAct({ id, status: 'confirmed' }); toast('Sent. Now run the deploy.js confirm command Claude gave you.', 'ok', 15000); }
-      catch (e) { logAct({ id, status: 'sent (not yet confirmed)' }); toast('Sent. Run the deploy.js confirm command in a minute.', 'info', 15000); }
+      const got = window.AFPSignedCheck ? await window.AFPSignedCheck.landed(provider, id) : { state: 'unknown' };
+      if (got.state === 'reverted') { logAct({ id, status: 'reverted' }); throw new Error('The chain refused it (reverted). Nothing was set up. Send Claude this message.'); }
+      if (got.state === 'kept') { logAct({ id, status: 'confirmed' }); toast('Sent. Now run the deploy.js confirm command Claude gave you.', 'ok', 15000); }
+      else { logAct({ id, status: 'sent (not yet confirmed)' }); toast('Sent, but not confirmed yet. Run the deploy.js confirm command in a minute, and do not send it again before that.', 'info', 15000); }
     } catch (e) {
       const msg = String(e && e.message || e);
       if (/reject|denied|cancel/i.test(msg)) throw new Error('You rejected the transaction in Kondor. Nothing was sent.');
@@ -1363,6 +1477,51 @@
     if (s && s.to) return doZapOut();
     if (!(await review({ title: `Remove liquidity from ${s.p.A}/${s.p.B}`, rows: [['Shares', s.shares.toString()], ['At least', `${fmt(fromRaw(s.minA, T[s.p.A].dec), 8)} ${s.p.A}`], ['and', `${fmt(fromRaw(s.minB, T[s.p.B].dec), 8)} ${s.p.B}`]] }))) return;
     await send([await op(pool, 'remove_liquidity', { from: W.address, token_a: T[s.p.A].id, token_b: T[s.p.B].id, shares: s.shares.toString(), min_a: s.minA.toString(), min_b: s.minB.toString() })], `Remove liquidity ${s.p.A}/${s.p.B}`);
+  }
+
+  // A refused withdrawal in plain words. kind: 'token' = a token of the pool can't be paid out, 'price' = moved past the
+  // slippage limit, 'unknown' = the chain refused it without saying why, null = any other error (shown as it is: a wallet
+  // "no", missing mana, a failed check before sending).
+  const HELP = {
+    token: 'One of this pool\'s tokens can\'t be paid out right now, so the withdrawal was refused. Nothing left the pool and you still have your shares. This exit pays you the other token now and keeps the blocked one recorded as yours. Not sure which one is blocked? Try one: if it is refused, nothing leaves the pool and you can choose the other.',
+    unknown: 'The withdrawal was refused. Nothing left the pool and you still have your shares. If the price just moved, try the normal withdrawal again. If it is refused again, one of the pool\'s tokens may not be payable: this exit then pays you the other one.',
+    price: 'The pool\'s price moved past your slippage limit, so the withdrawal was refused. Nothing left the pool and you still have your shares. Try again.',
+    one: 'Taking everything out as one token was refused. Nothing left the pool and you still have your shares. Choose "Both tokens" under "You receive" and try again.',
+    shares: 'You have fewer shares in this pool than this withdrawal asks for, so it was refused. Reload the page to see your shares, then try again.',
+    exit: 'The emergency exit was refused, so nothing left the pool. The token you tried to take out may be the blocked one: choose the other token in the list, then try again.',
+    toast: 'The withdrawal was refused. Nothing left the pool. Read the note at the emergency exit.',
+  };
+  // the chain ran the transaction and refused it (its answer then carries the contract's own words)
+  const chainRefused = m => /\breverted\b|token transfer failed/i.test(m);
+  function refusedKind(e) {
+    const m = String((e && e.message) || e || '');
+    // failed inside its block because the mana ran out: that error already says so
+    if (e && e.revertedInBlock && /\b(mana|rc|resource)/i.test(m.split('Reason:')[1] || '')) return null;
+    if (/below minimum amounts|below min_out/i.test(m)) return 'price';
+    if (/not enough shares/i.test(m)) return 'shares';
+    if (/not authorized by account|insufficient (rc|mana|resources)/i.test(m)) return null; // the account's side, not a token's
+    if (/did not move exactly|token transfer failed|could not read the token balance/i.test(m)) return 'token';
+    return (e && e.revertedInBlock) || chainRefused(m) ? 'unknown' : null;
+  }
+  // a withdrawal that the chain refuses must never leave someone stuck: the emergency exit is opened right there
+  async function removeOrShowExit() {
+    const why = $('rExitWhy'), one = !!$('rTo').value; // one = "Only X": it also swaps, so both tokens come first, then the exit
+    why.hidden = true;
+    try { await doRemove(); } catch (e) {
+      const kind = refusedKind(e); if (!kind) throw e;
+      console.error(e);
+      if (kind === 'price' || kind === 'shares') throw new Error(HELP[kind]);
+      if (one) throw new Error(HELP.one);
+      why.textContent = HELP[kind]; why.hidden = false; $('rExitBox').open = true;
+      why.scrollIntoView({ block: 'center' });
+      throw new Error(HELP.toast);
+    }
+  }
+  async function exitOrExplain() {
+    try { await doExit(); $('rExitWhy').hidden = true; } catch (e) {
+      const kind = refusedKind(e); if (!kind) throw e;
+      console.error(e); throw new Error(kind === 'price' || kind === 'shares' ? HELP[kind] : HELP.exit);
+    }
   }
 
   async function doZapOut() {
@@ -1745,6 +1904,32 @@
       else if (CFG.baskets && c.contract_id === CFG.baskets && Number(c.entry_point) === epOf(window.BASKETS_ABI, 'request_sponsor')) await upgradeCheck('baskets');
     }
   }
+  // AB-116: KOIN Vault sends when the person approves it there, up to 10 minutes after this page's last look at the code.
+  // So while an announced upload window is open, or opens in that time, nothing is handed over that calls the contract.
+  // Leaving (withdraw, claim, unlock) and stopping an upgrade (cancel, pause) are let through here on purpose: nobody may
+  // be locked in for a whole window, though such a request could then reach the new code. The code pin still runs after this.
+  // Known limit: a contract without an upgrade delay (pool v4 and v5 until the owner switches it on, Baskets v2, the old
+  // Votes) can be announced and uploaded while a request waits, and no check on this page can see that coming.
+  const KV_WAIT_MS = 15 * 60e3;
+  async function vaultWindowCheck(ops) {
+    const free = [[CONTRACT, window.POOL_ABI, ['remove_liquidity', 'exit_liquidity', 'claim_balance', 'cancel_upgrade', 'set_paused', 'set_token_paused']],
+      [CFG.baskets, window.BASKETS_ABI, ['withdraw_sponsor', 'cancel_upgrade']], [CFG.votes, window.VOTES_ABI, ['cancel_upgrade']], [CFG.shareLock, window.SHARELOCK_ABI, ['unlock']]];
+    const isFree = c => free.some(([id, abi, names]) => id && c.contract_id === id && names.some(m => epOf(abi, m) === Number(c.entry_point)));
+    const known = { [CONTRACT]: ['pool', window.POOL_ABI], [CFG.baskets]: ['Baskets', window.BASKETS_ABI], [CFG.votes]: ['Roadmap votes', window.VOTES_ABI] };
+    for (const id of window.AFPCodePin.called(ops.filter(o => !(o && o.call_contract && isFree(o.call_contract))))) {
+      if (!known[id]) continue; // the Share lock's code can never change (the pool it calls is in the list too)
+      const [name, abi] = known[id];
+      // every node by itself, each judged by its own clock: one that hides the window is contradicted by the others
+      const seen = await window.AFPCodePin.everyNode(provider, async p => {
+        const now = Number(((await p.getHeadInfo()) || {}).head_block_time);
+        if (!(now > 0)) throw new Error('no head block time');
+        return { now, u: (await new Contract({ id, abi, provider: p }).functions.get_upgrade()).result || {} };
+      });
+      if (!seen.length) throw new Error(`Could not check the ${name} contract for an announced upgrade. Nothing was sent. Try again in a minute.`);
+      const open = seen.find(({ now, u }) => { const at = Number(u.announced_at || 0); return at > 0 && !u.cancelled && now + KV_WAIT_MS >= Number(u.allowed_from || at) && now <= Number(u.allowed_until || 0); });
+      if (open) throw new Error(`New code may be uploaded to the ${name} contract until ${upgWhen(open.u.allowed_until)}, and KOIN Vault could send this after that happens. Nothing was sent. Use another wallet, or wait until the upgrade is done.${id === CONTRACT ? ' You can still withdraw liquidity as both tokens.' : ''}`);
+    }
+  }
   async function send(ops, label, opts = {}) {
     if (W.busy) throw new Error('Another transaction is still in progress.');
     await upgradeCheckOps(ops); // AB-099: read the chain again right before signing (the review screen may have sat open)
@@ -1757,7 +1942,8 @@
       if (!window.AFPCodePin) throw new Error('The code check did not load. Refresh the page. Nothing was sent.');
       const pin = () => window.AFPCodePin.check(provider, ops);
       if (viaKV(W.address)) {
-        await pin(); // KOIN Vault signs and sends in one step, so the last check is just before handing it over (known gap: its approval can take minutes)
+        await vaultWindowCheck(ops); // its approval can take minutes: no upload window may be open or about to open
+        await pin(); // KOIN Vault signs and sends in one step, so the last check is just before handing it over
         id = await kvSend(ops, label); // KOIN Vault checks mana and builds, signs and submits the transaction itself
       } else {
         const rc = Number(await provider.getAccountRc(W.address)); rcNow = rc / 1e8;
@@ -1783,19 +1969,18 @@
         if (res.receipt && res.receipt.reverted) throw new Error('The transaction reverted (the price moved past your minimum). Nothing was traded.');
       }
       logAct({ t: Date.now(), label, id, status: 'sent' });
-      let confirmed = false;
-      try {
-        const w = await provider.wait(id, 'byBlock', 60000);
-        if (w && w.receipt && w.receipt.reverted) { logAct({ id, status: 'reverted' }); throw new Error('The transaction reverted (the price moved past your minimum). Nothing was traded.'); }
-        logAct({ id, status: 'confirmed' }); toast(label + ': confirmed', 'ok'); confirmed = true;
-      }
-      catch (e) { if (/reverted/.test(String(e && e.message))) throw e; logAct({ id, status: 'sent (not yet confirmed)' }); }
+      // the block's own receipt decides: a block can hold a transaction and still have reverted it
+      const got = await window.AFPSignedCheck.landed(provider, id), confirmed = got.state === 'kept';
+      if (got.state === 'reverted') { logAct({ id, status: 'reverted' }); throw window.AFPSignedCheck.revertedError(got.logs); }
+      if (confirmed) { logAct({ id, status: 'confirmed' }); toast(label + ': confirmed', 'ok'); }
+      else { logAct({ id, status: 'sent (not yet confirmed)' }); toast(label + ': sent, but not confirmed yet. Check "Your activity" and your balances before you try again.', 'info', 15000); }
       $('lA').value = ''; $('lB').value = ''; if (window.AFP && AFP.afterSend) AFP.afterSend();
       await refresh();
       return { id, confirmed };
     } catch (e) {
+      if (e && e.revertedInBlock) throw e; // it was sent: never reworded into "nothing was sent"
       const msg = String(e && e.message || e);
-      if (/reject|denied|cancel/i.test(msg)) throw new Error('You rejected the transaction in your wallet. Nothing was sent.');
+      if (/reject|denied|cancel/i.test(msg) && !chainRefused(msg)) throw new Error('You rejected the transaction in your wallet. Nothing was sent.'); // a token can say "denied" too
       // node mana errors (busy for ~5 minutes after a send, too little mana, KOIN locked as mana) in plain words.
       // KOIN Vault may pay the mana from its sponsor, so no wallet mana number is quoted there.
       const plain = window.AFPManaMsg && AFPManaMsg.explain(e, { mana: rcNow != null ? rcNow : viaKV(W.address) ? null : W.mana, need: opts.manaNeed, keep: MANA_KEEP });
@@ -1876,7 +2061,11 @@
     renderAll();
     // the chain KOIN prices (first-deposit fill, Launch worth) come after the first paint, so a slow node never holds
     // the page; a deposit review reads them again itself before it opens
-    try { const locks = loadLocks().catch(e => console.warn('locks', e)); await loadChainKoin(); await locks; renderAdd(); renderPools(); if (window.AFP) for (const f of window.AFP.onRefresh) { try { f(); } catch (e) { console.warn(e); } } } catch (e) { console.warn('chain prices', e); }
+    const again = () => { renderAdd(); renderPools(); if (window.AFP) for (const f of window.AFP.onRefresh) { try { f(); } catch (e) { console.warn(e); } } };
+    // a long lock list never holds back the prices: launch pools stay "Not locked" until it is read, then the page redraws
+    const was = LOCKS_AT;
+    loadLocks().then(() => { if (LOCKS_AT !== was) again(); }).catch(e => console.warn('locks', e));
+    try { await loadChainKoin(); again(); } catch (e) { console.warn('chain prices', e); }
   }
 
   document.addEventListener('DOMContentLoaded', () => {
@@ -1906,7 +2095,7 @@
     if ($('pSort')) $('pSort').onchange = () => { SORT = { key: $('pSort').value, dir: -1 }; renderPools(); };
     if ($('pFind')) $('pFind').addEventListener('input', renderPools);
     if ($('pListNote')) $('pListNote').onclick = e => { const b = e.target.closest('[data-list]'); if (!b) return; const k = b.dataset.list; if (k === 'top') { LIST.all = false; LIST.small = false; } else LIST[k] = true; renderPools(); };
-    $('lPool').onchange = () => { LEDIT = 'a'; $('lA').value = ''; $('lB').value = ''; renderAdd(); renderRem(); };
+    $('lPool').onchange = () => { $('rExitWhy').hidden = true; LEDIT = 'a'; $('lA').value = ''; $('lB').value = ''; renderAdd(); renderRem(); };
     $('lA').oninput = () => { LEDIT = 'a'; renderAdd(); }; $('lB').oninput = () => { LEDIT = 'b'; renderAdd(); };
     $('lAMax').onclick = () => { const p = selPool(); if (p) { const sym = zapOn() ? ($('lZTok').value || p.A) : p.A; let x = W.bal[sym] || 0n; if (sym === 'KOIN') { const m = toRaw(String(Math.max(0, (Number(W.mana) || 0) - MANA_KEEP).toFixed(8))); if (m < x) x = m; } $('lA').value = rawStr(x, T[sym].dec); renderAdd(); } };
     const setZap = on => { $('lZap').checked = on; $('lOne').classList.toggle('on', on); $('lTwo').classList.toggle('on', !on); LEDIT = 'a'; $('lA').value = ''; $('lB').value = ''; renderAdd(); };
@@ -1914,8 +2103,8 @@
     $('lTwo').onclick = () => setZap(false);
     $('lZTok').onchange = () => { $('lA').value = ''; renderAdd(); };
     $('lGo').onclick = guarded(doAdd);
-    $('rPct').oninput = renderRem; $('rTo').onchange = renderRem; $('rGo').onclick = guarded(doRemove);
-    $('rExit').onclick = guarded(doExit); $('rMove').onclick = guarded(doMoveShares); $('rMoveTo').oninput = renderRem; $('rHold').onchange = renderRem;
+    $('rPct').oninput = renderRem; $('rTo').onchange = renderRem; $('rGo').onclick = guarded(removeOrShowExit);
+    $('rExit').onclick = guarded(exitOrExplain); $('rMove').onclick = guarded(doMoveShares); $('rMoveTo').oninput = renderRem; $('rHold').onchange = renderRem;
     $('rClaimBody').onclick = e => { const b = e.target.closest('[data-claimbal]'); if (b) guarded(doClaimBalance)(b.dataset.claimbal); };
     $('cGo').onclick = guarded(doCreate);
     // create form: show the market price and fill the second amount at it (the owner can still change it)
@@ -1928,6 +2117,10 @@
     for (const id of ['cAmtA', 'cAmtB']) $(id).addEventListener('input', cLabel);
     cLabel();
     $('fsGo').onclick = guarded(doFeeSettings);
+    $('fsAccept').onclick = guarded(doFeeAccept);
+    $('fsCancel').onclick = guarded(() => doFeeCancel(false));
+    $('fsOff').onclick = guarded(() => doFeeCancel(true));
+    $('slkOff').onclick = guarded(doLockOff);
     $('pfGo').onclick = guarded(doPoolFees);
     $('pfPool').onchange = () => { const [a, b] = $('pfPool').value.split('/'); const p = findPool(a, b); if (p) { $('pfFee').value = p.fee / 100; $('pfOwner').value = (p.os ?? 1000) / 100; } };
     $('pzGo').onclick = guarded(doPause);
@@ -1992,7 +2185,7 @@
 
   window.KP = { quote, toRaw, fromRaw, get pools() { return POOLS; } };
   // for js/pools-insights.js (positions and charts)
-  window.AFP = { upgradeCheck, T, CONTRACT, siteIds, guardedLaunch, notLocked, lockState, MANA_KEEP, provider, fmt, fromRaw, toRaw, rawStr, usd, short, esc, pxOf, chainKoin: sym => CHAIN_KOIN[sym] || 0, chainKoinDepth: sym => CHAIN_DEPTH[sym] || 0, pb, b64, onRefresh: [], get pools() { return POOLS; }, get wallet() { return W.address; },
+  window.AFP = { upgradeCheck, T, CONTRACT, siteIds, guardedLaunch, notLocked, lockState, lockWarn, MANA_KEEP, provider, fmt, fromRaw, toRaw, rawStr, usd, short, esc, pxOf, chainKoin: sym => CHAIN_KOIN[sym] || 0, chainKoinDepth: sym => CHAIN_DEPTH[sym] || 0, pb, b64, onRefresh: [], get pools() { return POOLS; }, get wallet() { return W.address; },
     get W() { return W; }, get KOIN_USD_SRC() { return KOIN_USD_SRC; }, get KDX_RAW() { return KDX_RAW; }, get KDX_DONE() { return KDX_DONE; }, pool, periphery, PERIPHERY, op, send,
     // values in the visitor's unit (KOIN or USD, js/koin-value.js): val(sym, whole tokens) -> number, money(number) -> text
     inKoin, koinOf, money, val: (sym, x) => (T[sym] ? x * (inKoin() ? koinOf(sym) : usdPx(sym)) : 0), review, ensureConnected, guarded, slipBps, lookupToken, loadPools, toast, big,

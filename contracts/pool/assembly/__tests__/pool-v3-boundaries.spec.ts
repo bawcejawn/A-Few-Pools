@@ -3,6 +3,7 @@
 import { Base58, MockVM, authority, chain, system_calls, u128 } from "@koinos/sdk-as";
 import { Pool } from "../Pool";
 import { pool } from "../proto/pool";
+import { feesOn } from "./fee-helpers";
 
 const CONTRACT_ID = Base58.decode("1DQzuCcTKacbs9GGScRTU1Hc8BsyARTPqe");
 const OWNER = Base58.decode("1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd");
@@ -83,7 +84,7 @@ describe("AB-040 exact boundaries", () => {
   it("M0037: with a collector set, someone else can't claim owner fees", () => {
     P = setup();
     auth(OWNER);
-    P!.set_fee_settings(new pool.fee_settings(COLLECTOR, COLLECTOR));
+    feesOn(P!, new pool.fee_settings(COLLECTOR, COLLECTOR));
     auth(OTHER); okCalls(2);
     expect(() => { P!.claim_owner_fees(new pool.claim_arguments(VETH, VUSDT, OTHER)); }).toThrow("not the collector");
   });

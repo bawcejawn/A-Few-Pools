@@ -1,4 +1,5 @@
 @echo off
+setlocal & set "NoDefaultCurrentDirectoryInExePath=1"
 rem Start the bot automatically every time you log in to Windows (after a restart, too).
 rem Run this once. To undo: remove-autostart.bat
 rem Tries three ways, from most to least capable; the 2nd and 3rd need no admin rights.
@@ -16,7 +17,7 @@ if not errorlevel 1 (
 )
 rem AB-059: the folder reaches PowerShell through an environment variable, never inside its quoted text
 set "AFP_BOT_DIR=%~dp0"
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$d=$env:AFP_BOT_DIR; $s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Startup')+'\A Few Pools bot.lnk'); $s.TargetPath=(Join-Path $d 'start-bot.bat'); $s.WorkingDirectory=$d; $s.WindowStyle=7; $s.Save()" >nul 2>&1
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -Command "$d=$env:AFP_BOT_DIR; $s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Startup')+'\A Few Pools bot.lnk'); $s.TargetPath=(Join-Path $d 'start-bot.bat'); $s.WorkingDirectory=$d; $s.WindowStyle=7; $s.Save()" >nul 2>&1
 if not errorlevel 1 (
   echo Done. The bot will start by itself when you log in ^(Startup folder shortcut^).
   goto :end

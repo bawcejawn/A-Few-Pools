@@ -57,7 +57,7 @@
     "set_rule": {
       "argument": "votes.rule",
       "return": "votes.empty_object",
-      "description": "Owner: open an item for votes and choose how its votes count (mode 0 = one wallet one vote, mode 1 = the voter's balance of `token`). Only items opened this way accept votes (AB-049). The rule can change only while nobody has ever voted on that item (it locks at the first vote, even if votes are taken back).",
+      "description": "Owner: open an item for votes and choose how its votes count (mode 0 = one wallet one vote, mode 1 = the voter's balance of `token`). Only items opened this way accept votes (AB-049). Once per item: an open item's rule can never change, whether or not anyone has voted (AB-200). Use a new item id instead.",
       "entry_point": 2305900261,
       "read_only": false,
       "entry-point": "0x89713ee5",

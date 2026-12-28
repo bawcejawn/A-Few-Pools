@@ -4,6 +4,7 @@
 import { Base58, MockVM, authority, chain, system_calls } from "@koinos/sdk-as";
 import { Pool } from "../Pool";
 import { pool } from "../proto/pool";
+import { feesOn } from "./fee-helpers";
 import { upArgs, withUpload } from "./upgrade-helpers";
 
 memory.grow(512);
@@ -304,7 +305,7 @@ describe("pool v5 switches: owner fees and the delay", () => {
     owner(); okCalls(2);
     refused(() => { new Pool().claim_owner_fees(new pool.claim_arguments(VETH, VUSDT, OTHER)); }, "owner fees can only go to the owner or the fee wallet");
     owner();
-    new Pool().set_fee_settings(new pool.fee_settings(FEE_TO, FEE_TO));
+    feesOn(new Pool(), new pool.fee_settings(FEE_TO, FEE_TO));
     MockVM.commitTransaction();
     owner(); okCalls(2);
     new Pool().claim_owner_fees(new pool.claim_arguments(VETH, VUSDT, FEE_TO));

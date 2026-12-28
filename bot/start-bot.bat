@@ -1,4 +1,5 @@
 @echo off
+setlocal & set "NoDefaultCurrentDirectoryInExePath=1"
 cd /d "%~dp0"
 :loop
 echo Starting A Few Pools bot...

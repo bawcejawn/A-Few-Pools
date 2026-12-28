@@ -1,6 +1,7 @@
 import { Base58, MockVM, Protobuf, System, authority, chain, system_calls, u128, value } from "@koinos/sdk-as";
 import { Pool } from "../Pool";
 import { pool } from "../proto/pool";
+import { feesOn } from "./fee-helpers";
 
 const CONTRACT_ID = Base58.decode("1DQzuCcTKacbs9GGScRTU1Hc8BsyARTPqe");
 const OWNER = Base58.decode("1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd");
@@ -248,7 +249,7 @@ describe("Pool", () => {
     okCalls(2);
     p.swap(new pool.swap_arguments(USER, VUSDT, VETH, 3000 * E8, 0, new Uint8Array(0)));
     authorize([OWNER]);
-    p.set_fee_settings(new pool.fee_settings(COLLECTOR, COLLECTOR));
+    feesOn(p, new pool.fee_settings(COLLECTOR, COLLECTOR));
     const fs = p.get_fee_settings();
     expect(Base58.encode(fs.collector!)).toBe(Base58.encode(COLLECTOR));
     authorize([COLLECTOR]);

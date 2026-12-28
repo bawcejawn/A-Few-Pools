@@ -78,7 +78,8 @@ test('the switch lives in data/, which updates never touch; the .bat files make 
   assert.match(offBat, /> data\\PEG-PROTECTOR-OFF/);
   assert.match(onBat, /del data\\PEG-PROTECTOR-OFF/);
   assert.doesNotMatch(onBat, /> data\\PEG/, 'ON makes no file');
-  assert.strictEqual(new Bot({ mode: 'paper', rpc: [], producerAddress: '1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd', remotePause: false, vhp: { enabled: false }, paper: { startKoin: 1 }, loops: {} }, { dataDir: '/x/data', chain: {}, notifier: { state: {}, async send() { return true; }, dailyDue() { return null; } } }).pegProtectorOffFile, path.join('/x/data', 'PEG-PROTECTOR-OFF'));
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pegsw-')); // the Bot makes its data folder: never a path at the disk's root
+  assert.strictEqual(new Bot({ mode: 'paper', rpc: [], producerAddress: '1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd', remotePause: false, vhp: { enabled: false }, paper: { startKoin: 1 }, loops: {} }, { dataDir, chain: {}, notifier: { state: {}, async send() { return true; }, dailyDue() { return null; } } }).pegProtectorOffFile, path.join(dataDir, 'PEG-PROTECTOR-OFF'));
 });
 
 test('OFF and KoinDX unreachable at a scan: the 1:1 groups stay (ON: they are dropped, as before)', async () => {

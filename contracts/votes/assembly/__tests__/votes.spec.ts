@@ -195,7 +195,7 @@ describe("votes", () => {
     expect(() => { V!.get_tallies(A!); }).toThrow("21 items");
   });
 
-  it("set_rule: owner only, only before anyone voted, sane values", () => {
+  it("set_rule: owner only, once per item (AB-200), sane values", () => {
     V = fresh();
     auth(BOB);
     expect(() => { V!.set_rule(new votes.rule("w", 1, KOIN)); }).toThrow("not the owner");
@@ -209,17 +209,18 @@ describe("votes", () => {
     let t = tally(V!, "w");
     expect(t.mode).toBe(1);
     expect(Base58.encode(t.token!)).toBe(Base58.encode(KOIN));
-    V!.set_rule(new votes.rule("w", 0, new Uint8Array(0))); // back to one wallet while nobody voted
+    expect(() => { V!.set_rule(new votes.rule("w", 0, new Uint8Array(0))); }).toThrow("already open, nobody voted yet (AB-200)");
+    expect(tally(V!, "w").mode).toBe(1);
+    V!.set_rule(new votes.rule("p", 0, new Uint8Array(0))); // another item is not affected
     MockVM.commitTransaction();
-    expect(tally(V!, "w").mode).toBe(0);
-    vote(V!, BOB, "w", 1);
+    vote(V!, BOB, "p", 1);
     auth(OWNER);
-    expect(() => { V!.set_rule(new votes.rule("w", 1, KOIN)); }).toThrow("already voted");
-    vote(V!, BOB, "w", 0); // the rule stays locked even after every vote is taken back
+    expect(() => { V!.set_rule(new votes.rule("p", 1, KOIN)); }).toThrow("already voted");
+    vote(V!, BOB, "p", 0); // the rule stays fixed even after every vote is taken back
     auth(OWNER);
-    expect(() => { V!.set_rule(new votes.rule("w", 1, KOIN)); }).toThrow("locked after the first vote");
-    expect(tally(V!, "w").mode).toBe(0);
-    expect(tally(V!, "w").locked).toBe(true);
+    expect(() => { V!.set_rule(new votes.rule("p", 1, KOIN)); }).toThrow("fixed after the first vote");
+    expect(tally(V!, "p").mode).toBe(0);
+    expect(tally(V!, "p").locked).toBe(true);
   });
 
   it("token-weighted items count each voter's balance, read when it votes", () => {

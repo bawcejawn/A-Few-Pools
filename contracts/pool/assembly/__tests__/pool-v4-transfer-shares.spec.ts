@@ -4,6 +4,7 @@
 import { Arrays, Base58, MockVM, Protobuf, authority, chain, system_calls } from "@koinos/sdk-as";
 import { Pool } from "../Pool";
 import { pool } from "../proto/pool";
+import { feesOn } from "./fee-helpers";
 
 const CONTRACT_ID = Base58.decode("1DQzuCcTKacbs9GGScRTU1Hc8BsyARTPqe");
 const OWNER = Base58.decode("1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd");
@@ -279,6 +280,6 @@ describe("v4 the pool's own address is never a receiver", () => {
     okCalls(1);
     expect(p.claim_balance(new pool.claim_balance_arguments(VUSDT, USER, NEW_WALLET)).value > 0).toBe(true);
     authorize(OWNER);
-    p.set_fee_settings(new pool.fee_settings(STRANGER, STRANGER));
+    feesOn(p, new pool.fee_settings(STRANGER, STRANGER));
   });
 });

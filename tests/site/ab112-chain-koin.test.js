@@ -89,7 +89,7 @@ test('AB-112 review: each chain price keeps the KOIN depth of the pool that set 
   await m.loadChainKoin();
   assert.strictEqual(m.depth().UP, 1000, 'UP priced by a 1000 KOIN pool');
   assert.strictEqual(m.depth().KOIN, Infinity);
-  assert.strictEqual(m.depth().vUSDT, 40000, '$20,000 behind KOIN\'s dollar price = 40,000 KOIN');
+  assert.strictEqual(m.depth().vUSDT, 20000, '$20,000 in both sides of the pools behind KOIN\'s dollar price = $10,000 of KOIN = 20,000 KOIN (AB-220)');
   assert.match(pools, /chainKoinDepth: sym => CHAIN_DEPTH\[sym\] \|\| 0,/);
 });
 

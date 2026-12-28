@@ -8,6 +8,7 @@
 // still claim owner fees. Expected to PASS (regression guard for the promise).
 import { Pool } from "../Pool";
 import { pool } from "../proto/pool";
+import { feesOn } from "./fee-helpers";
 import { Base58, MockVM, authority, chain, system_calls, u128 } from "@koinos/sdk-as";
 
 const CONTRACT_ID = Base58.decode("1KfQ4ACh1xX2b6nRgW6rKabDakC8S1MohD");
@@ -91,7 +92,7 @@ describe("rt-ins pause cannot trap liquidity providers or fees", () => {
   it("rt-ins-pausedexit-c: paused: the collector can still claim owner fees into fee_to", () => {
     const p = freshWithFees();
     auth(OWNER);
-    p.set_fee_settings(new pool.fee_settings(COLLECTOR, COLLECTOR));
+    feesOn(p, new pool.fee_settings(COLLECTOR, COLLECTOR));
     auth(OWNER);
     p.set_paused(new pool.bool_value(true));
     auth(COLLECTOR);

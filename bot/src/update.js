@@ -23,6 +23,7 @@ const os = require('os');
 const crypto = require('crypto');
 const https = require('https');
 const { execFileSync } = require('child_process');
+const { takeLock } = require('./lock');
 
 const REPO = 'bawcejawn/A-Few-Pools';
 const API = `https://api.github.com/repos/${REPO}`;
@@ -32,7 +33,14 @@ const KEEP = /(^|[\\/])(bot\.key|config\.json|[^\\/]*\.key|STOP|bot\.lock)$|(^|[
 // AB-135: one rule for every path the updater installs, removes, saves or puts back. Windows can read a name with
 // "~" (an 8.3 short name such as CONFIG~1.JSO), a trailing dot or space, or a ":" stream as ANOTHER file (config.json,
 // a key): such names are never touched, and a release that carries one is refused.
-const safeRel = r => typeof r === 'string' && r.length > 0 && !r.includes('..') && !path.isAbsolute(r) && !r.includes('\\') && !/[:~]|[.\s]$|[.\s]\//.test(r);
+// AB-208: the same for Windows device names (con, nul, com1..., with any ending): Windows opens the device, not a file.
+const DEVICE = /(^|\/)(con|prn|aux|nul|conin\$|conout\$|(com|lpt)[0-9\u00b9\u00b2\u00b3])\s*(\.[^/]*)?(\/|$)/i;
+const safeRel = r => typeof r === 'string' && r.length > 0 && !r.includes('..') && !path.isAbsolute(r) && !r.includes('\\') && !/[:~]|[.\s]$|[.\s]\//.test(r) && !DEVICE.test(r);
+// AB-208: names Windows would RUN in place of the real program when a command starts in the bot folder ("node", "npm",
+// "powershell" ...), and any file straight in the bot folder that Windows can run by its bare name (only our own .bat
+// files belong there). A .npmrc anywhere would change what npm installs. A release that carries one is refused.
+const planted = r => /^bot\/(npm|npx|node|corepack|powershell|pwsh|cmd|reg|schtasks|timeout)(\.[^/]*)?$/i.test(r)
+  || /^bot\/[^/]*\.(com|exe|cmd|vbs|vbe|js|jse|wsf|wsh|msc|ps1|psm1|scr|pif|lnk|dll|hta|cpl)$/i.test(r) || /(^|\/)\.npmrc$/i.test(r);
 
 const isCommit = s => /^[0-9a-f]{40}$/.test(String(s || ''));
 const isSha256 = s => /^[0-9a-fA-F]{64}$/.test(String(s || ''));
@@ -145,6 +153,7 @@ function plan(srcRoot, installRoot) {
       const r = path.posix.join(rel, e.name);
       if (KEEP.test(r)) continue;
       if (!safeRel(r)) throw new Error(`the download has a file name Windows could read as another file (${r}); nothing was installed`);
+      if (planted(r)) throw new Error(`the download has a file Windows or npm could use in place of the real program (${r}); nothing was installed`);
       if (e.isDirectory()) walk(r); else if (e.isFile()) out.push([r, path.join(installRoot, ...r.split('/'))]);
     }
   };
@@ -153,13 +162,21 @@ function plan(srcRoot, installRoot) {
   return out;
 }
 
-// "npm ci" with no shell option. Node warns (DEP0190) when args go to a shell-spawned command, and on Windows npm is a
-// .cmd file that only runs through cmd.exe, so cmd.exe gets one fixed command line (nothing from outside goes in it)
-// full path, so a cmd.exe dropped in the bot folder is never run instead
-const winCmd = () => require('path').win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'cmd.exe');
-function npmCiCommand(platform = process.platform) {
-  const line = 'npm ci --ignore-scripts --no-audit --no-fund';
-  return platform === 'win32' ? [winCmd(), ['/d', '/s', '/c', line]] : ['npm', line.split(' ').slice(1)];
+// AB-208: programs are started by full path, never by a bare name Windows would look up in the bot folder first.
+// npm on Windows: this same node.exe runs npm's own npm-cli.js from beside it (no cmd.exe, no npm.cmd, no shell option).
+const w32 = path.win32;
+const npmCli = (exec = process.execPath) => w32.join(w32.dirname(exec), 'node_modules', 'npm', 'bin', 'npm-cli.js');
+const powershell = () => w32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+function npmCiCommand(platform = process.platform, exec = process.execPath) {
+  const args = ['ci', '--workspaces=false', '--ignore-scripts', '--no-audit', '--no-fund'];
+  return platform === 'win32' ? [exec, [npmCli(exec), ...args]] : ['npm', args];
+}
+// asked before anything is changed: a reason the update can't work on this PC, or ''
+function missingTools(platform = process.platform, exists = fs.existsSync) {
+  if (platform !== 'win32') return '';
+  if (!exists(npmCli())) return `npm was not found beside Node (${npmCli()}). Install Node.js again from nodejs.org, then run this once more.`;
+  if (!exists(powershell())) return `PowerShell was not found (${powershell()}).`;
+  return '';
 }
 
 // AB-103: keep the files this update overwrites or removes (and which of its files did not exist yet), so a failed
@@ -189,7 +206,7 @@ function restoreSnapshot(installRoot, botDir) {
   const ok = r => safeRel(r) && (r.startsWith('bot/') || OUTSIDE.includes(r)) && !KEEP.test(r);
   const missing = [];
   for (const r of m.saved || []) {
-    if (!ok(r)) continue;
+    if (!ok(r) || planted(r)) continue;
     const src = path.join(dir, 'files', ...r.split('/'));
     if (!fs.existsSync(src)) { missing.push(r); continue; } // one lost copy never stops the rest coming back
     const dst = path.join(installRoot, ...r.split('/')); fs.mkdirSync(path.dirname(dst), { recursive: true }); fs.copyFileSync(src, dst);
@@ -206,11 +223,7 @@ function restoreSnapshot(installRoot, botDir) {
 function holdLock(botDir) {
   const dir = path.join(botDir, 'data');
   fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, 'bot.lock');
-  fs.writeFileSync(file, JSON.stringify({ pid: process.pid, at: new Date().toISOString(), by: 'update-bot' }));
-  const release = () => { try { const cur = JSON.parse(fs.readFileSync(file, 'utf8')); if (cur.pid === process.pid) fs.unlinkSync(file); } catch (e) {} };
-  process.on('exit', release);
-  return release;
+  return takeLock(path.join(dir, 'bot.lock'), { by: 'update-bot' }); // AB-208: made with "wx", see lock.js
 }
 function botRunning(botDir) {
   try {
@@ -231,6 +244,8 @@ async function main(argv) {
   const installRoot = path.join(botDir, '..');
   const pid = botRunning(botDir);
   if (pid) { console.log(`The bot is running (PID ${pid}). Stop it first (stop-bot.bat, then close its window). Nothing was changed.`); process.exitCode = 1; return; }
+  const missing = missingTools();
+  if (missing) { console.log(missing + ' Nothing was changed.'); process.exitCode = 1; return; }
   holdLock(botDir);
 
   console.log(`Downloading commit ${commit} ...`);
@@ -266,7 +281,7 @@ async function main(argv) {
     const out = path.join(tmp, 'x');
     // the paths go in through environment variables, never inside the command text (a Windows user name with an
     // apostrophe can't break or change the command)
-    execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', 'Expand-Archive -LiteralPath $env:AFP_ZIP -DestinationPath $env:AFP_OUT -Force'], { stdio: 'inherit', env: { ...process.env, AFP_ZIP: zf, AFP_OUT: out } });
+    execFileSync(powershell(), ['-NoProfile', '-NonInteractive', '-Command', 'Expand-Archive -LiteralPath $env:AFP_ZIP -DestinationPath $env:AFP_OUT -Force'], { stdio: 'inherit', env: { ...process.env, AFP_ZIP: zf, AFP_OUT: out } });
     const top = fs.readdirSync(out).map(n => path.join(out, n)).filter(p => fs.statSync(p).isDirectory());
     if (top.length !== 1) throw new Error('unexpected zip layout');
     const files = plan(top[0], installRoot);
@@ -295,6 +310,8 @@ async function rollback() {
   const pid = botRunning(botDir);
   if (pid) { console.log(`The bot is running (PID ${pid}). Stop it first (stop-bot.bat, then close its window). Nothing was changed.`); process.exitCode = 1; return; }
   if (!fs.existsSync(path.join(botDir, 'data', 'previous-install', 'manifest.json'))) { console.log('There is no saved previous version (data\\previous-install). Nothing was changed.'); process.exitCode = 1; return; }
+  const missing = missingTools();
+  if (missing) { console.log(missing + ' Nothing was changed.'); process.exitCode = 1; return; }
   holdLock(botDir);
   const m = restoreSnapshot(installRoot, botDir);
   const [cmd, args] = npmCiCommand();
@@ -304,4 +321,4 @@ async function rollback() {
 }
 
 if (require.main === module) main(process.argv.slice(2)).catch(e => { console.log('Update failed: ' + e.message); process.exitCode = 1; });
-module.exports = { safeRel, holdLock, botRunning, snapshot, restoreSnapshot, npmCiCommand, verify, plan, checkVersion, staleFiles, FLOOR_COMMIT, isCommit, isSha256, sha256, onMain, notOlder, compare, REPO, API, KEEP, OUTSIDE };
+module.exports = { safeRel, planted, npmCli, powershell, missingTools, holdLock, botRunning, snapshot, restoreSnapshot, npmCiCommand, verify, plan, checkVersion, staleFiles, FLOOR_COMMIT, isCommit, isSha256, sha256, onMain, notOlder, compare, REPO, API, KEEP, OUTSIDE };

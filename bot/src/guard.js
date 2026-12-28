@@ -1,22 +1,14 @@
 // Process-level safety: one bot at a time, and a remote pause (signed by the owner, kept on the alerts worker).
 const fs = require('fs');
 const path = require('path');
+const { takeLock, alive } = require('./lock');
 
 // Single-instance lock: refuses to start if another bot process with a live PID holds the lock.
 function acquireLock(dir) {
   const file = path.join(dir, 'bot.lock');
-  try {
-    const old = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (old.pid && old.pid !== process.pid && alive(old.pid)) {
-      throw new Error(`Another bot is already running (PID ${old.pid}, started ${old.at}). Close it first, or delete ${file} if it is not running.`);
-    }
-  } catch (e) { if (/already running/.test(e.message)) throw e; }
-  fs.writeFileSync(file, JSON.stringify({ pid: process.pid, at: new Date().toISOString() }));
-  const release = () => { try { const cur = JSON.parse(fs.readFileSync(file, 'utf8')); if (cur.pid === process.pid) fs.unlinkSync(file); } catch (e) {} };
-  process.on('exit', release);
+  const release = takeLock(file);
   return { file, release };
 }
-function alive(pid) { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } }
 
 // Remote pause (AB-085, since 2026-12-12; it used to be a file on GitHub). The owner's decision lives on the afp-alerts
 // Cloudflare worker as { seq, paused, sig }: sig is an Ed25519 signature of "afp-pause:<seq>:<1|0>" made with pause.key
@@ -27,7 +19,10 @@ function alive(pid) { try { process.kill(pid, 0); return true; } catch (e) { ret
 // pauses again. Anything other than a correctly signed "paused": false means paused.
 // It never contacts GitHub. Without a worker address or public key in config.json it stays paused and says why.
 const crypto = require('crypto');
+const { performance } = require('perf_hooks');
 const FUTURE_SLACK_MS = 10 * 60e3; // AB-130: how far ahead of this PC's clock a signed decision may be
+// AB-206: a saved number further ahead than this can't come from a PC clock that is a few days off: it is a wrong number
+const WRONG_SEQ_MS = 30 * 864e5;
 const SPKI_ED25519 = Buffer.from('302a300506032b6570032100', 'hex');
 const pauseMessage = (seq, paused) => `afp-pause:${seq}:${paused ? 1 : 0}`;
 function pauseKey(b64) {
@@ -59,7 +54,33 @@ class WorkerPause {
     // the newest owner decision ever seen (its seq), kept on disk: an older decision never lifts a pause (AB-077)
     this.stateFile = opts.stateFile || null;
     this.seen = 0;
-    if (this.stateFile) { try { const j = JSON.parse(fs.readFileSync(this.stateFile, 'utf8')); if (j && Number.isSafeInteger(j.seq) && j.seq > 0) this.seen = Math.min(j.seq, Date.now() + FUTURE_SLACK_MS); } catch (e) {} } // AB-130: a future seq saved before the fix can't lock out real decisions
+    // AB-206: the saved number is kept exactly as it was read; floor() decides how much of it counts (AB-130)
+    this.savedSeq = 0; this.savedReal = 0;
+    this.savedAt = 0; // when the file was last written, by this PC's own clock then: a clock that now shows less is behind
+    this.startedMono = performance.now();
+    if (this.stateFile) { try { const j = JSON.parse(fs.readFileSync(this.stateFile, 'utf8')); if (j && Number.isSafeInteger(j.seq) && j.seq > 0) this.savedSeq = j.seq; if (j && Number.isSafeInteger(j.real) && j.real > 0) this.savedReal = j.real; this.savedAt = fs.statSync(this.stateFile).mtimeMs; } catch (e) {} }
+  }
+  // The oldest decision that may count now (AB-206). Normally the saved number, also when it lies some days in the future:
+  // then this PC's clock is behind, and only waiting for the right time is safe (an old "running" would look fresh).
+  // A number more than 30 days ahead, while the clock is NOT behind the time the file was written, is wrong (AB-130) and
+  // must not lock the owner out: until a real decision has been
+  // accepted, one signed after this bot started counts; from then on that decision (kept as "real" next to the saved
+  // number, which itself never goes down) is the oldest, also after a restart.
+  floor() {
+    const now = Date.now();
+    if (this.savedSeq <= now + FUTURE_SLACK_MS) { this.savedReal = 0; return Math.max(this.seen, this.savedSeq); }
+    if (now + FUTURE_SLACK_MS < this.savedAt) return Math.max(this.seen, this.savedSeq);
+    if (this.savedReal) return Math.max(this.seen, this.savedReal);
+    if (this.savedSeq <= now + WRONG_SEQ_MS) return Math.max(this.seen, this.savedSeq);
+    return Math.max(this.seen, Math.floor(now - (performance.now() - this.startedMono)) + FUTURE_SLACK_MS);
+  }
+  saveSeq(seq) {
+    if (!this.stateFile) return;
+    if (seq > this.savedSeq) { this.savedSeq = seq; this.savedReal = 0; } // the saved number never goes down
+    else if (seq < this.savedSeq && seq > this.savedReal) this.savedReal = seq;
+    else return;
+    this.savedAt = Math.max(this.savedAt, Date.now());
+    try { const tmp = this.stateFile + '.tmp'; fs.writeFileSync(tmp, JSON.stringify({ seq: this.savedSeq, ...(this.savedReal ? { real: this.savedReal } : {}) })); fs.renameSync(tmp, this.stateFile); } catch (e) {}
   }
   async read() {
     if (!this.url) return { paused: true, reason: 'remote pause not set up: no "alerts" worker address in config.json (run workers/alerts/setup-alerts.mjs)' };
@@ -72,11 +93,11 @@ class WorkerPause {
     // AB-130: a decision dated in the future is not trusted (whoever serves the worker could keep a "running" one for
     // a year): it counts as paused and is not remembered, so the owner's real decisions still go through
     if (d.seq > Date.now() + FUTURE_SLACK_MS) return { paused: true, reason: `the pause decision on the worker is dated ${new Date(d.seq).toISOString()}, in the future (this PC's clock or the worker is wrong): ignored, staying paused. Check the PC clock, then sign a fresh decision (remote-pause-off.bat)` };
-    if (d.seq < this.seen) return { paused: true, reason: 'the worker gave an older pause decision than the newest one seen: staying paused until a NEWER decision (remote-pause-off.bat)' };
-    if (d.seq > this.seen) {
-      this.seen = d.seq;
-      if (this.stateFile) { try { const tmp = this.stateFile + '.tmp'; fs.writeFileSync(tmp, JSON.stringify({ seq: d.seq })); fs.renameSync(tmp, this.stateFile); } catch (e) {} }
+    if (d.seq < this.floor()) {
+      if (this.savedSeq > Date.now() + FUTURE_SLACK_MS) return { paused: true, reason: `the newest decision this bot has seen is dated ${new Date(this.savedSeq).toISOString()}, later than this PC's clock says it is now: staying paused. Set the PC clock right (Windows: Settings > Time > Sync now). If the clock IS right, delete data\\${path.basename(this.stateFile)} in the bot folder, sign a fresh decision (remote-pause-off.bat) and restart the bot` };
+      return { paused: true, reason: 'the worker gave an older pause decision than the newest one seen: staying paused until a NEWER decision (remote-pause-off.bat)' };
     }
+    if (d.seq > this.seen) { this.seen = d.seq; this.saveSeq(d.seq); }
     const paused = d.paused !== false;
     this.runningUntil = paused ? 0 : Math.min(d.seq, Date.now()) + this.runningMaxMs; // AB-130
     if (!paused && Date.now() - d.seq > this.runningMaxMs) {

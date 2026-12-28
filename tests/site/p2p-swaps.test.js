@@ -92,17 +92,9 @@ test('escrow take: no price is read, so a hard-to-price side never escapes the f
   const p = f.pricesFrom({ price: 0.1, ethUsd: 3000 }, { [UP]: { koin: 20, koinSide: 1000 }, [VHP]: { koin: 1, koinSide: 1 } });
   assert.deepStrictEqual(p, { koinUsd: 0.1, ethUsd: 3000, koinPer: { [UP]: 20 } }, 'a KOIN pool holding under $100 gives no rate');
 });
-test('cross-chain claim fee: 0.15% of the KOIN, at most $15, mainnet only, receiver only', async () => {
+test('cross-chain claim on Koinos: the swap lock keeps the fee itself, the page adds none', async () => {
   const f = await imp('js/p2p-fee.js');
-  const lock = { token: KOIN, amount: 20n * E8, receiver: ANN };
-  assert.deepStrictEqual(f.claimFees(lock, BOB, FEE_TO, 'harbinger'), []);
-  const small = f.claimFees(lock, ANN, FEE_TO, 'mainnet', { koinUsd: 0.1 });
-  assert.deepStrictEqual(small.map((x) => [x.token, x.amount, x.from, x.to, x.symbol]), [[KOIN, 3000000n, ANN, FEE_TO, 'KOIN']]);
-  const big = f.claimFees({ ...lock, amount: 1000000n * E8 }, ANN, FEE_TO, 'mainnet', { koinUsd: 0.1 });
-  assert.strictEqual(big[0].amount, 150n * E8, '$15 of KOIN at $0.10');
-  assert.deepStrictEqual(f.claimFees(lock, ANN, FEE_TO, 'mainnet', {}), [], 'no KOIN price: not charged');
-  assert.throws(() => f.claimFees(lock, BOB, FEE_TO, 'mainnet'), /only the receiver/);
-  assert.throws(() => f.claimFees({ ...lock, token: VUSDT }, ANN, FEE_TO, 'mainnet'), /Only KOIN/);
+  assert.strictEqual(f.claimFees, undefined, 'the old page-side claim fee is gone (its rules: rs6-xchain-fee.test.js)');
 });
 
 test('feeOperation: one transfer per fee, from the signer to the fee wallet', async () => {
@@ -217,10 +209,10 @@ test('board: reads the open list in pages of 20 up to its total, never lists twi
     return { result: { listings: ids.slice(skip, skip + 20).map(L), total: String(ids.length) } };
   };
   const r = await b.openListings({ now, read: pageRead, details: true });
-  assert.deepStrictEqual(calls.map((c) => c[1].skip), ['0', '20', '40'], 'up to the total, then stop');
+  assert.deepStrictEqual(calls.map((c) => c[1].skip), ['0', '40', '20', '0'], 'the first page, then the last page down to the first again (AB-217)');
   assert.strictEqual(r.list.length, 42);
   assert.strictEqual(r.complete, true);
-  assert.deepStrictEqual(r.stale, [40n, 41n, 42n], 'closed ones are reported for prune');
+  assert.deepStrictEqual([...r.stale].sort(), [40n, 41n, 42n], 'closed ones are reported for prune');
   assert.ok(r.list.every((l) => b.isOpen(l, now)));
   calls.length = 0;
   const part = await b.openListings({ now, read: pageRead, pages: 1, details: true });
@@ -261,7 +253,7 @@ test('board: reads the open list in pages of 20 up to its total, never lists twi
   // AB-129: a flooded list is then read in full: the real reply is shown and the inbox is complete
   assert.ok(flooded.list.some((m) => m.id === 1000n), 'the real reply is shown');
   assert.strictEqual(flooded.complete, true);
-  // past ALL_REPLY_PAGES pages (10,000 messages) the inbox still says it is incomplete, and the page says so
+  // past ALL_REPLY_PAGES pages (3,000 messages) the inbox still says it is incomplete, and the page says so
   for (let i = 260; i <= b.ALL_REPLY_PAGES * 20 + 20; i++) flood.push({ id: String(i + 100000), lister: `1Spam${i}`, kind: 3, ref_id: '7', note: '?offer=AAAA', expires: String(now + DAY) });
   assert.strictEqual((await b.inbox({ mine: [{ id: 7n, kind: 2 }], now, read: fread })).complete, false);
   assert.match(read('js/xchain-page.js'), /say\('board-status', complete \? '' : NOT_ALL_SHOWN, complete \? undefined : 'bad'\)/);
@@ -372,9 +364,8 @@ test('fees are taken by the contracts, never added by the page (escrow take, Koi
   assert.match(esc, /expect: action === 'take' && ctx\.takeFees \? \{ \.\.\.deal, feeGive: ctx\.takeFees\.feeGive, feeGet: ctx\.takeFees\.feeGet \} : deal/);
   const xc = read('js/xchain-page.js');
   assert.doesNotMatch(xc, /claimFees|feeOperation/);
-  assert.match(xc, /action: 'lock',\n\s*args: \{ sender, receiver, token, amount, hashlock, deadline \}, chain, fees: koinosLockFees\(\),/);
-  assert.match(xc, /const koinosLockFees = \(\) => \(\{ feeTo: feeWallet\(\), feeBps: KOINOS_LOCK_FEE_BPS \}\);/);
-  assert.match(xc, /const KOINOS_LOCK_FEE_BPS = 15;/);
+  assert.match(xc, /action: 'lock',\n\s*args: \{ sender, receiver, token, amount, hashlock, deadline \}, chain, fees: koinosLockFees\(chain\),/);
+  assert.match(xc, /const koinosLockFees = \(chain\) => koinosLockSettings\(\{ mainnet: isMainnet\(chain\) \}\);/);
   // our swap lock is the FIRST known build; Koinos Tools' own build stays TEMPLATE_SHA256 (the last one)
   const k = await imp('kt/tools/cross-chain-swap/src/koinos.js');
   const shas = Object.keys(k.TEMPLATE_CODE);
@@ -579,7 +570,7 @@ test('cross-chain, the other chain: 0.15% to that chain\'s fee wallet, at most $
   assert.strictEqual(f.evmLockFee({ chain: base, token: USDC, amount: 100000n * 10n ** 6n, decimals: 6 }), 15n * 10n ** 6n, 'capped at $15');
   assert.strictEqual(f.evmLockFee({ chain: base, token: N, amount: 10n ** 18n, decimals: 18 }, { ethUsd: 3000 }), 15n * 10n ** 14n, '0.15% of 1 ETH');
   assert.strictEqual(f.evmLockFee({ chain: base, token: N, amount: 10n ** 20n, decimals: 18 }, { ethUsd: 3000 }), 5n * 10n ** 15n, '$15 of ETH at $3,000');
-  assert.strictEqual(f.evmLockFee({ chain: base, token: N, amount: 10n ** 18n, decimals: 18 }, {}), 0n, 'no ETH price: not charged');
+  assert.strictEqual(f.evmLockFee({ chain: base, token: N, amount: 10n ** 18n, decimals: 18 }, {}), 15n * 10n ** 14n, 'no ETH price: 1 ETH pays the plain 0.15% (AB-282)');
   assert.strictEqual(f.evmLockFee({ chain: { ...base, network: 'test' }, token: USDC, amount: 10n ** 9n, decimals: 6 }), 0n, 'test networks: no fee');
   assert.strictEqual(f.evmLockFee({ chain: { ...base, symbol: 'BNB' }, token: N, amount: 10n ** 18n, decimals: 18 }, { ethUsd: 3000 }), 0n, 'a coin with no price here');
   const maxEvm = (a) => (a * 15n) / 10000n;

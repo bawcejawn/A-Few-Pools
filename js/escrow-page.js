@@ -8,7 +8,7 @@
 import { TimeoutProvider } from '../kt/tools/koilib-fixes/src/index.js';
 import {
   ADDRESS, DEPLOYMENTS, ESCROW_ABI, NETWORKS, TEMPLATE_CODE, TEMPLATE_V1, createSummary, describeDeal, describeError, formatAmount,
-  UNVERIFIED_RISK, isRetiredEscrow, listOpenDeals, readTakeFees, takeFeeLines, takeFeeProblem, secondNodeFor, listDeals, listMyDeals, readCreateForm, readDeal, readEscrow, readTokenMeta, sendEscrowAction,
+  UNVERIFIED_RISK, isRetiredEscrow, listOpenDeals, readFeeSettings, readTakeFees, takeFeeLines, takeFeeProblem, secondNodeFor, listDeals, listMyDeals, readCreateForm, readDeal, readEscrow, readTokenMeta, sendEscrowAction,
   unverifiedTokens,
 } from '../kt/tools/escrow/src/escrow.js';
 import { rateFromText, rateLine } from './rate.js';
@@ -486,6 +486,20 @@ function applyFilter() {
   if (none) none.hidden = !(cards.length && shown === 0);
 }
 
+// The fee an escrow with fees asks this taker, checked with its own settings (rate and caps, AB-261): { fees, bad }.
+// A quote above the limit or to another wallet than the published one is never offered (the send refuses it too).
+async function quoteTakeFee(deal, ctx, viewer) {
+  try {
+    const [fees, settings] = await Promise.all([
+      readTakeFees({ provider: provider(ctx.net), address: ctx.escrow, id: deal.id, taker: viewer }),
+      readFeeSettings({ provider: provider(ctx.net), address: ctx.escrow }),
+    ]);
+    return { fees, bad: takeFeeProblem(deal, fees, ctx.feeTo, settings) };
+  } catch {
+    return { fees: null, bad: 'Could not read this take\'s fee from the escrow, so it can\'t be taken from here now. Read the deals again in a minute.' };
+  }
+}
+
 async function dealCard(deal, now, viewer, ctx) {
   const metas = {};
   for (const t of [deal.giveToken, deal.getToken]) metas[t] = await tokenMeta(t, ctx.net).catch(() => undefined);
@@ -511,11 +525,7 @@ async function dealCard(deal, now, viewer, ctx) {
     let feeLine = '';
     let feeBad = '';
     if (ctx.fees && viewer) {
-      try {
-        fees = await readTakeFees({ provider: provider(ctx.net), address: ctx.escrow, id: deal.id, taker: viewer });
-      } catch { fees = null; }
-      // a quote above the limit or to another wallet than the published one is never offered (the send refuses it too)
-      feeBad = fees ? takeFeeProblem(deal, fees, ctx.feeTo) : 'Could not read this take\'s fee from the escrow, so it can\'t be taken from here now. Read the deals again in a minute.';
+      ({ fees, bad: feeBad } = await quoteTakeFee(deal, ctx, viewer));
       if (!feeBad) feeLine = ` ${takeFeeLines(deal, fees, metas).join(' ')}`;
     }
     if (feeBad) card.append(el('p', { class: 'hint', text: feeBad }));

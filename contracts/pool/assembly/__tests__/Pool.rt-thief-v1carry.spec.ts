@@ -16,7 +16,8 @@
 // transferAt).
 import { Pool } from "../Pool";
 import { pool } from "../proto/pool";
-import { Arrays, Base58, MockVM, Protobuf, authority, chain, system_calls } from "@koinos/sdk-as";
+import { feesOn } from "./fee-helpers";
+import { Arrays, Base58, MockVM, Protobuf, StringBytes, System, authority, chain, system_calls } from "@koinos/sdk-as";
 
 const CONTRACT_ID = Base58.decode("1KfQ4ACh1xX2b6nRgW6rKabDakC8S1MohD");
 const OWNER = Base58.decode("1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd");
@@ -61,6 +62,13 @@ function concat(a: Uint8Array, b: Uint8Array): Uint8Array {
 }
 function poolNow(p: Pool): pool.pool_object { return p.get_pool(new pool.pair_arguments(VETH, VUSDT)); }
 
+// what the pool really holds of a token, read by the test harness (as-pect.config.js)
+function holds(token: Uint8Array, amount: u64): void {
+  let hex = "";
+  for (let i = 0; i < token.length; i++) hex += (token[i] < 16 ? "0" : "") + token[i].toString(16);
+  System.putBytes(MockVM.METADATA_SPACE, "held by the pool: " + hex, StringBytes.stringToBytes(amount.toString()));
+}
+
 // The contract as v1 left it: owner initialized, fee settings, one pool with reserves, set-aside owner fees and one
 // LP's shares (plus the 1000 locked). Written through the same storage maps v1 used.
 function v1State(): Pool {
@@ -68,12 +76,13 @@ function v1State(): Pool {
   auth(CONTRACT_ID);
   p.initialize(new pool.initialize_arguments(OWNER));
   auth(OWNER);
-  p.set_fee_settings(new pool.fee_settings(FEE_TO, COLLECTOR));
+  feesOn(p, new pool.fee_settings(FEE_TO, COLLECTOR));
   TA = lt(VETH, VUSDT) ? VETH : VUSDT;
   TB = lt(VETH, VUSDT) ? VUSDT : VETH;
   const key = concat(TA, TB);
   p.pools.put(key, new pool.pool_object(true, TA, TB, RA, RB, 30, 1000, TOTAL, FA, FB));
   p.shares.put(concat(key, USER), new pool.uint64(USER_SHARES));
+  holds(TA, RA + FA); holds(TB, RB + FB); // exactly what those books say, no more
   MockVM.clearCallContractArguments();
   return p;
 }

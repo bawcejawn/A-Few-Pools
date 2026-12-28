@@ -34,8 +34,8 @@ try { cfg = JSON.parse(fs.readFileSync(cfgFile, 'utf8').replace(/^\uFEFF/, '')) 
 const win = process.platform === 'win32';
 console.log('1/6 Installing the pinned wrangler (npm ci --ignore-scripts) ...');
 const ci = win
-  ? spawnSync(path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'cmd.exe'), ['/d', '/s', '/c', 'npm ci --ignore-scripts --no-audit --no-fund'], { cwd: here, encoding: 'utf8' })
-  : spawnSync('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: here, encoding: 'utf8' });
+  ? spawnSync(path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'cmd.exe'), ['/d', '/s', '/c', 'npm ci --ignore-scripts --workspaces=false --no-audit --no-fund'], { cwd: here, encoding: 'utf8', env: { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' } })
+  : spawnSync('npm', ['ci', '--ignore-scripts', '--workspaces=false', '--no-audit', '--no-fund'], { cwd: here, encoding: 'utf8' });
 if (ci.status !== 0) fail('npm ci failed:\n' + ((ci.stdout || '') + (ci.stderr || '')).slice(-1500));
 const WRANGLER = path.join(here, 'node_modules', 'wrangler', 'bin', 'wrangler.js');
 const want = JSON.parse(fs.readFileSync(path.join(here, 'package.json'), 'utf8')).devDependencies.wrangler;

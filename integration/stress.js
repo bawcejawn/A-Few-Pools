@@ -231,11 +231,15 @@ async function main() {
   // ---------- 7. fee collector rules ----------
   await send(trader, swapOp(trader, A, B, 5n * E8));
   await send(owner, [[P(owner).set_fee_settings, { collector: lp.address, fee_to: heir.address }]]);
-  const feeB0 = await bal(KOIN, heir.address), lpK0 = await bal(KOIN, lp.address);
-  await send(lp, [[P(lp).claim_owner_fees, { token_a: A, token_b: B, to: lp.address }]]);
-  check('collector claim pays fee_to, never the collector\'s chosen address', (await bal(KOIN, heir.address)) > feeB0 && (await bal(KOIN, lp.address)) === lpK0);
+  // AB-211: named settings wait 24 hours (a chain test can't pass them; mainnet-runbook.js covers a collector's claim)
+  const waiting = async () => (await R.get_pending_fee_settings()).result || {};
+  check('named fee settings wait', (await waiting()).collector === lp.address && !((await R.get_fee_settings()).result || {}).collector);
+  await refused('switching the waiting fee settings on early', () => send(owner, [[P(owner).accept_fee_settings, {}]]));
+  await refused('the waiting collector claims', () => send(lp, [[P(lp).claim_owner_fees, { token_a: A, token_b: B, to: lp.address }]]));
   await send(owner, [[P(owner).set_fee_settings, {}]]);
-  await refused('old collector after the collector is switched off', () => send(lp, [[P(lp).claim_owner_fees, { token_a: A, token_b: B, to: lp.address }]]));
+  check('switching off drops the waiting settings at once', !Number((await waiting()).allowed_from || 0));
+  await refused('accepting dropped fee settings', () => send(owner, [[P(owner).accept_fee_settings, {}]]));
+  await refused('a collector after everything is switched off', () => send(lp, [[P(lp).claim_owner_fees, { token_a: A, token_b: B, to: lp.address }]]));
   await checkBooks('fee claims');
 
   // ---------- 8. upgrade announcement and the one-way delay ----------
@@ -260,6 +264,8 @@ async function main() {
   check('heir is owner', (await R.get_owner()).result?.value === heir.address);
   const fsAfter = (await R.get_fee_settings()).result || {};
   check('handover switched the old fee collector off', !fsAfter.collector && !fsAfter.fee_to, fsAfter);
+  check('handover dropped the old owner\'s waiting fee settings (AB-211)', !Number((await waiting()).allowed_from || 0));
+  await refused('the heir accepts fee settings the old owner named', () => send(heir, [[P(heir).accept_fee_settings, {}]]));
   check('handover cancelled the announced upgrade', !Number((await R.get_upgrade()).result?.announced_at || 0));
   check('no pending owner after accept', !(await R.get_pending_owner()).result?.value);
   await refused('old owner can no longer pause', () => send(owner, [[P(owner).set_paused, { value: true }]]), snapOwnerState, /not authorized|only the owner or the guardian can pause/);
