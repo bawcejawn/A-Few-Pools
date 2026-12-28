@@ -178,3 +178,16 @@ test('a sweep that ends after a new scan drops its reads (the scan\'s figures ma
     assert.strictEqual(bot.chainRes.size, 0);
   } finally { done(); }
 });
+
+test('a move that lands while the first sweep reads wins over the sweep\'s older read (review finding)', async () => {
+  const { bot, res, next, done } = setup();
+  try {
+    next(); await bot.loopFind(); await bot._sweepRun; // scan + one sweep
+    bot.chainRes.clear(); bot._sweptAt = 0;
+    const h0 = bot.chain.lastHead.height;
+    const run = bot.sweepReserves();              // reads at block h0 (B still 10000/10000 on chain here)
+    bot.noteMovesRes(new Map([['B', { a: 12000n * E8, b: 10000n * E8 }]]), h0 + 1, { height: h0 + 1 });
+    await run;
+    assert.strictEqual(bot.chainRes.get('B').r0, 12000, 'the move (block ' + (h0 + 1) + ') stays');
+  } finally { done(); }
+});

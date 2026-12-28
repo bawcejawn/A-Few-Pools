@@ -1075,7 +1075,8 @@ class Bot {
   // every block's moves keep the chain reserves exact: a moved pool takes its new reserves (or is forgotten when its
   // decimals are unknown); blocks the read could not cover (poolMoves reads the last 20 at most) forget them all
   noteMovesRes(moves, from, h) {
-    if (!this.chainRes || !this.chainRes.size) return;
+    if (!this.sweepMs()) return;
+    this.chainRes = this.chainRes || new Map(); // also while the first sweep reads: a move it misses must win
     if (!moves || !h || !(from >= h.height - 19)) { this.chainRes.clear(); return; }
     const byId = new Map(((this.scan && this.scan.koindx) || []).map(p => [p.id, p]));
     for (const [id, m] of moves) {
