@@ -1323,7 +1323,7 @@ class Bot {
       let r; try { r = await pr; } catch (e) { continue; }
       if (!r) continue;
       const k = String(r.a) + '/' + String(r.b), old = this.lastRes.get(id);
-      if (old !== undefined && old !== k) this.lastMoveAt = now;
+      if (old !== undefined && old !== k && Bot.traded(old.split('/'), [r.a, r.b])) this.lastMoveAt = now;
       this.lastRes.set(id, k);
     }
   }
@@ -1331,9 +1331,20 @@ class Bot {
   // priced through it yet (2026-12-22: Carl's swap in our KOIN/vUSDC pool showed as "nobody has traded")
   // (a pause, unpause or newly found pair changes the list too and counts once as a move: harmless, at worst it ends a
   // quiet stretch early; lastMoveAt also feeds the "other bot quiet" check, where a real swap in our pools is market activity)
+  // 2026-12-28: only a TRADE counts (one reserve up, the other down). A deposit or withdrawal moves both the same way;
+  // the bot's own fee deposits counted as "the pools are moving" and set off a false "other bot offline" email.
   noteOwnSig(sig, now = Date.now()) {
-    if (this.ownSig !== undefined && this.ownSig !== sig) this.lastMoveAt = now;
+    if (this.ownSig !== undefined && this.ownSig !== sig) {
+      const parse = t => new Map(String(t || '').split('|').filter(Boolean).map(x => { const f = x.split(':'); return [f.slice(0, -2).join(':'), f.slice(-2)]; }));
+      const was = parse(this.ownSig);
+      for (const [id, r] of parse(sig)) { const o = was.get(id); if (o && Bot.traded(o, r)) { this.lastMoveAt = now; break; } }
+    }
     this.ownSig = sig;
+  }
+  static traded(o, n) {
+    const a0 = Number(o[0]), b0 = Number(o[1]), a1 = Number(n[0]), b1 = Number(n[1]);
+    if (![a0, b0, a1, b1].every(Number.isFinite)) return true; // unreadable: count it, as before
+    return (a1 > a0 && b1 < b0) || (a1 < a0 && b1 > b0);
   }
   // " | quiet market: ..." for the watching line once the watched pools have not moved for 30+ minutes
   quietLine(now = Date.now()) {
