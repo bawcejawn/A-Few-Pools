@@ -62,7 +62,7 @@ test('a pool is valued in KOIN from its reserves: KOIN side, or a token priced b
   assert.strictEqual(v.get('KD'), 2 * 20844);
   assert.ok(Math.abs(v.get('WD') - 2 * Math.min(21194231 * 8254 / 324486582, 0.928 * 20844 / 35.65)) < 1e-6, String(v.get('WD')));
   assert.ok(v.get('WD') > 1000 && v.get('WD') < 1100, 'about 1,085 KOIN');
-  assert.ok(Math.abs(v.get('TD') - 2 * 0.0001 * 20844 / 35.65) < 1e-9, 'T has no price: only the DRUGS side counts');
+  assert.ok(!v.has('TD'), 'T has no price and the pool has no KOIN side: no value at all');
   assert.strictEqual(v.get('KT'), 20, 'its own KOIN side still counts');
 });
 
@@ -121,5 +121,60 @@ test('a move seen in a later block wins over an older sweep read', () => {
     assert.ok(bot.noteChainRes('B', 12000, 10000, 105));
     assert.strictEqual(bot.noteChainRes('B', 10000, 10000, 100), false, 'a sweep that started at block 100 is older');
     assert.strictEqual(bot.chainRes.get('B').r0, 12000);
+  } finally { done(); }
+});
+
+test('a cheap KOIN pool can\'t make a flood of junk pools look big (review finding)', () => {
+  const K = ADDR.KOIN, T = '1ATTACK', J = '1JUNK', D = '1DRUGS';
+  const pools = [
+    { id: 'KT', t0: K, t1: T, r0: 150, r1: 1 },          // 150 KOIN gives T a price of 150 KOIN
+    { id: 'KD', t0: K, t1: D, r0: 20844, r1: 35.65 },
+    { id: 'TJ', t0: T, t1: J, r0: 1e6, r1: 1e6 },         // "worth" 150 million KOIN by T's price
+    { id: 'TD', t0: T, t1: D, r0: 1e6, r1: 10 },
+  ];
+  const v = Bot.poolKoinValues(pools, 200);
+  assert.ok(!v.has('TJ'), 'one side unpriced and no KOIN: no value');
+  assert.strictEqual(v.get('TD'), 2 * 150, 'the T side counts at most its KOIN pool\'s 150 KOIN');
+});
+
+test('blocks the move read could not cover forget the chain reserves (they would hide newer moves)', () => {
+  const { bot, done } = setup();
+  try {
+    bot.noteChainRes('B', 12000, 10000, 100);
+    bot.noteMovesRes(new Map(), 101, { height: 110 });
+    assert.strictEqual(bot.chainRes.size, 1, 'covered: kept');
+    bot.noteMovesRes(new Map(), 101, { height: 130 });
+    assert.strictEqual(bot.chainRes.size, 0, 'more than 20 blocks: forgotten');
+    bot.noteChainRes('B', 12000, 10000, 100);
+    bot.scan = { koindx: [] };
+    bot.noteMovesRes(new Map([['B', { a: 1n, b: 2n }]]), 130, { height: 131 });
+    assert.ok(!bot.chainRes.has('B'), 'a moved pool whose decimals are unknown is forgotten');
+  } finally { done(); }
+});
+
+test('the sweep reads only our own node: never a public node, nor after a fail-over to one', async () => {
+  const a = setup();
+  try {
+    a.next(); await a.bot.loopFind(); await a.bot._sweepRun;
+    a.bot._sweptAt = 0; a.bot.cfg.rpc = ['https://api.koinos.io'];
+    assert.strictEqual(a.bot.sweepReserves(), null, 'public node');
+    a.bot.cfg.rpc = ['http://127.0.0.1:8080']; a.bot.chain.node = 'https://api.koinos.io';
+    assert.strictEqual(a.bot.sweepReserves(), null, 'failed over');
+    a.bot.chain.node = 'http://127.0.0.1:8080';
+    assert.ok(a.bot.sweepReserves(), 'own node again');
+  } finally { a.done(); }
+});
+
+test('a sweep that ends after a new scan drops its reads (the scan\'s figures may be newer)', async () => {
+  const { bot, res, next, done } = setup();
+  try {
+    next(); await bot.loopFind(); await bot._sweepRun;
+    res.B = [12000n, 10000n];
+    bot._sweptAt = 0; bot.chainRes.clear();
+    const run = bot.sweepReserves();
+    bot.scan = { ...bot.scan }; // a new scan arrives while the sweep reads
+    const s = await run;
+    assert.ok(s.dropped);
+    assert.strictEqual(bot.chainRes.size, 0);
   } finally { done(); }
 });
