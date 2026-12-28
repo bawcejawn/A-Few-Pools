@@ -23,7 +23,7 @@ const os = require('os');
 const crypto = require('crypto');
 const https = require('https');
 const { execFileSync } = require('child_process');
-const { takeLock } = require('./lock');
+const { takeLock, beforeBoot } = require('./lock');
 
 const REPO = 'bawcejawn/A-Few-Pools';
 const API = `https://api.github.com/repos/${REPO}`;
@@ -228,6 +228,7 @@ function holdLock(botDir) {
 function botRunning(botDir) {
   try {
     const l = JSON.parse(fs.readFileSync(path.join(botDir, 'data', 'bot.lock'), 'utf8'));
+    if (l.pid && beforeBoot(l)) return 0; // written before the PC last started: its PID may be another program's now
     if (l.pid) { try { process.kill(l.pid, 0); return l.pid; } catch (e) { return e.code === 'EPERM' ? l.pid : 0; } }
   } catch (e) {}
   return 0;

@@ -1342,6 +1342,10 @@ class Bot {
     this.ownSig = sig;
   }
   static traded(o, n) {
+    try { // exact for raw BigInt reserves (18-decimal tokens pass 2^53); the own-pool signature has decimals: Number
+      const [x0, y0, x1, y1] = [o[0], o[1], n[0], n[1]].map(v => BigInt(v));
+      return (x1 > x0 && y1 < y0) || (x1 < x0 && y1 > y0);
+    } catch (e) {}
     const a0 = Number(o[0]), b0 = Number(o[1]), a1 = Number(n[0]), b1 = Number(n[1]);
     if (![a0, b0, a1, b1].every(Number.isFinite)) return true; // unreadable: count it, as before
     return (a1 > a0 && b1 < b0) || (a1 < a0 && b1 > b0);

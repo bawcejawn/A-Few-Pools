@@ -31,3 +31,20 @@ test('the real boot time is used by default: a fresh lock of a running program s
   fs.writeFileSync(f, JSON.stringify({ pid: livePid, at: new Date().toISOString(), id: 'run' }));
   assert.throws(() => takeLock(f), e => e.code === 'BOT_RUNNING');
 });
+
+test('a clock set forward after the bot started (Windows time sync) never makes a running bot\'s lock look old', () => {
+  const f = path.join(dir(), 'bot.lock');
+  // the bot started 2 minutes after boot; then the clock jumped 20 minutes forward (the boot time moves with it)
+  fs.writeFileSync(f, JSON.stringify({ pid: livePid, at: new Date(Date.now() - 20 * 60e3).toISOString(), id: 'run' }));
+  assert.throws(() => takeLock(f, {}, { bootTime: () => Date.now() - 2 * 60e3 }), e => e.code === 'BOT_RUNNING');
+});
+
+test('update-bot.bat agrees: a lock from before the restart is not a running bot; a fresh one is', () => {
+  const { botRunning } = require('../src/update');
+  const d = dir(); fs.mkdirSync(path.join(d, 'data'));
+  const f = path.join(d, 'data', 'bot.lock');
+  fs.writeFileSync(f, JSON.stringify({ pid: livePid, at: new Date(Date.now() - (os.uptime() * 1000 + 3 * 3600e3)).toISOString() }));
+  assert.strictEqual(botRunning(d), 0, 'from before the PC started');
+  fs.writeFileSync(f, JSON.stringify({ pid: livePid, at: new Date().toISOString() }));
+  assert.strictEqual(botRunning(d), livePid, 'running now');
+});

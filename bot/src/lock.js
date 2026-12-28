@@ -11,8 +11,9 @@ const CLOCK_SLACK_MS = 2000; // a file made this very moment can carry a time sl
 const CLEAR_STALE_MS = 10e3; // clearing takes milliseconds: an older .clear file was left by a crash
 // 2026-12-28: a lock written before the PC last started can't belong to a running program, whatever its PID: after a
 // restart or power cut Windows hands old PIDs to new programs, and the bot then thought a bot was "already running"
-// and closed its own window for good. (A minute of slack for the boot time's rounding.)
-const BOOT_SLACK_MS = 60e3;
+// and closed its own window for good. 30 minutes of slack: a clock set forward by Windows time sync moves the boot time
+// with it, so a running bot's lock must never look older than the boot (a lock left by a restart is hours old).
+const BOOT_SLACK_MS = 30 * 60e3;
 const bootAt = () => Date.now() - os.uptime() * 1000;
 function takeLock(file, extra = {}, { bootTime = bootAt } = {}) {
   const mine = JSON.stringify({ pid: process.pid, at: new Date().toISOString(), id: crypto.randomUUID(), ...extra });
@@ -26,8 +27,7 @@ function takeLock(file, extra = {}, { bootTime = bootAt } = {}) {
     const text = readText(file);
     if (text === null) return false;
     const old = parseLock(text);
-    const before = old && typeof old.at === 'string' && Date.parse(old.at) < bootTime() - BOOT_SLACK_MS; // from before the restart
-    if (old && old.pid !== process.pid && !before && alive(old.pid)) throw busy(old);
+    if (old && old.pid !== process.pid && !beforeBoot(old, bootTime) && alive(old.pid)) throw busy(old);
     // no PID in it: another program may be writing it this very moment
     const age = Date.now() - mtime(file);
     if (!old && age > -CLOCK_SLACK_MS && age < 5000) throw busy(null);
@@ -62,6 +62,7 @@ function takeLock(file, extra = {}, { bootTime = bootAt } = {}) {
 const readText = f => { try { return fs.readFileSync(f, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return null; throw e; } };
 const mtime = f => { try { return fs.statSync(f).mtimeMs; } catch (e) { return 0; } };
 const parseLock = t => { try { const j = JSON.parse(t); return j && Number.isInteger(j.pid) && j.pid > 0 ? j : null; } catch (e) { return null; } };
+function beforeBoot(lock, bootTime = bootAt) { return !!(lock && typeof lock.at === 'string' && Date.parse(lock.at) < bootTime() - BOOT_SLACK_MS); }
 function alive(pid) { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } }
 
-module.exports = { takeLock, alive };
+module.exports = { takeLock, alive, beforeBoot };
