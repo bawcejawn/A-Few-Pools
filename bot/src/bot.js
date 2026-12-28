@@ -629,7 +629,7 @@ class Bot {
     const seen = this.codeSeen = this.codeSeen || new Map(); // id -> { ok, at }
     const minUsd = (this.cfg.loops || {}).minPoolUsd ?? 0;
     // your own pools' tokens first, so many unknown KoinDX tokens can't push them past CODE_SCAN_MAX
-    const ids = [...new Set([...(extraIds || []), ...(koindx || []).filter(p => !(p.usd < minUsd)).flatMap(p => [p.t0, p.t1])])].filter(id => id && !isKnown(id));
+    const ids = [...new Set([...(extraIds || []), ...(koindx || []).filter(p => this.poolBig(p, minUsd)).flatMap(p => [p.t0, p.t1])])].filter(id => id && !isKnown(id));
     const due = ids.filter(id => { const s = seen.get(id); return !s || Date.now() - s.at >= CODE_RECHECK_MS; }).slice(0, CODE_SCAN_MAX);
     const joined = [];
     for (let i = 0; i < due.length; i += 4) {
@@ -998,7 +998,9 @@ class Bot {
     if (this.movesFrom > h.height) return;
     let moves;
     try { moves = await this.chain.poolMoves(this.movesFrom, h); } catch (e) { this.logEvery('poolmoves', 600e3, 'reading the new blocks for pool moves failed, the loop list waits for the next scan: ' + (e && e.message ? e.message : e)); return; }
+    const from = this.movesFrom;
     this.movesFrom = h.height + 1;
+    this.noteMovesRes(moves, from, h);
     if (moves) { try { this.gapBook().noteMovers(moves.movers); this.gapBook().noteGains(moves.gains); } catch (e) {} } // the gap book only notes
     if (!moves || !moves.size) return;
     let changed = 0;
@@ -1017,7 +1019,133 @@ class Bot {
       if (p.r0 > 0 && p.r1 > 0 && p.usd > 0) p.usd = p.usd * (r0 / p.r0 + r1 / p.r1) / 2;
       p.r0 = r0; p.r1 = r1; changed++;
     }
-    if (changed) { this.cycles = null; this.stats.poolMoves = (this.stats.poolMoves || 0) + changed; }
+    if (changed) { this.cycles = null; this.stats.poolMoves = (this.stats.poolMoves || 0) + changed; this.koinVal = Bot.poolKoinValues(this.scan.koindx, this.minPoolKoin()); }
+  }
+
+  // ---- 2026-12-28 (Carl: "the other bot just kicks our butt"): on Dec 27 a KOIN>WINK>DRUGS>KOIN gap worth 88 KOIN sat
+  // open for hours in two small pools and the bot never tried it. Two causes are closed here:
+  // (1) a pool KoinDX values at under loops.minPoolUsd (or at $0) was left out even when it holds hundreds of KOIN;
+  //     now it also counts by its value in KOIN from its reserves (loops.minPoolKoin, default 200; 0 = off);
+  // (2) the loop list is built from KoinDX's reserves, which can be stale for quiet pools; every loops.sweepMin
+  //     minutes (default 10; 0 = off) the bot reads every usable KoinDX pool on its own node, in the background,
+  //     and those exact reserves (kept fresh by each block's moves) replace KoinDX's at every scan.
+  minPoolKoin() {
+    const n = Number((this.cfg.loops || {}).minPoolKoin ?? 200);
+    return Number.isFinite(n) && n > 0 ? n : Infinity;
+  }
+  poolBig(p, minUsd) {
+    if (!(p.usd < minUsd)) return true;
+    const v = this.koinVal && this.koinVal.get(p.id);
+    return v >= this.minPoolKoin();
+  }
+  // each pool's value in KOIN: KOIN itself, or a token priced by its deepest KOIN pool (one that holds at least half
+  // of minPoolKoin in KOIN, so a dust pool can't set a price). A pool counts twice its smaller side: one side
+  // swollen by a big trade is not depth.
+  static poolKoinValues(pools, minK) {
+    const isK = t => t === ADDR.KOIN || t === 'koin';
+    const px = new Map();
+    for (const p of pools || []) {
+      if (!(p.r0 > 0 && p.r1 > 0)) continue;
+      const [kr, t, tr] = isK(p.t0) ? [p.r0, p.t1, p.r1] : isK(p.t1) ? [p.r1, p.t0, p.r0] : [];
+      if (!t || isK(t) || !(kr >= minK / 2)) continue;
+      const cur = px.get(t);
+      if (!cur || kr > cur.depth) px.set(t, { px: kr / tr, depth: kr });
+    }
+    const out = new Map();
+    for (const p of pools || []) {
+      if (!(p.r0 > 0 && p.r1 > 0)) continue;
+      // a token side counts at most its pricing pool's KOIN depth (a tiny KOIN pool can't make a huge one "worth"
+      // thousands); a pool needs KOIN on one side or both sides priced, so a junk side never borrows a value
+      const side = (t, r) => (isK(t) ? r : px.has(t) ? Math.min(r * px.get(t).px, px.get(t).depth) : null);
+      const a = side(p.t0, p.r0), b = side(p.t1, p.r1);
+      if (a == null && b == null) continue;
+      if ((a == null && !isK(p.t1)) || (b == null && !isK(p.t0))) continue;
+      out.set(p.id, 2 * (a == null ? b : b == null ? a : Math.min(a, b)));
+    }
+    return out;
+  }
+  // exact reserves read on chain: { r0, r1, h (block), at }; an older read never replaces a newer one
+  noteChainRes(id, r0, r1, h) {
+    const m = this.chainRes = this.chainRes || new Map();
+    const cur = m.get(id);
+    if (cur && h != null && cur.h != null && cur.h > h) return false;
+    m.set(id, { r0, r1, h, at: Date.now() });
+    return true;
+  }
+  // every block's moves keep the chain reserves exact: a moved pool takes its new reserves (or is forgotten when its
+  // decimals are unknown); blocks the read could not cover (poolMoves reads the last 20 at most) forget them all
+  noteMovesRes(moves, from, h) {
+    if (!this.sweepMs()) return;
+    this.chainRes = this.chainRes || new Map(); // also while the first sweep reads: a move it misses must win
+    if (!moves || !h || !(from >= h.height - 19)) { this.chainRes.clear(); return; }
+    const byId = new Map(((this.scan && this.scan.koindx) || []).map(p => [p.id, p]));
+    for (const [id, m] of moves) {
+      const p = byId.get(id);
+      if (p && p.k0 > 0 && p.k1 > 0 && m && typeof m.a === 'bigint') this.noteChainRes(id, Number(m.a) / 10 ** p.k0, Number(m.b) / 10 ** p.k1, h.height);
+      else this.chainRes.delete(id);
+    }
+  }
+  sweepMs() {
+    const n = Number((this.cfg.loops || {}).sweepMin ?? 10);
+    return Number.isFinite(n) && n > 0 ? Math.max(1, n) * 60e3 : 0;
+  }
+  // a new scan's KoinDX pools take the reserves the bot read itself (younger than one sweep), so stale figures can't
+  // hide a gap; their dollar size moves with them as in applyPoolMoves
+  overlayChainRes(koindx) {
+    const ms = this.sweepMs();
+    if (!ms || !this.chainRes) return 0;
+    let n = 0;
+    for (const p of koindx || []) {
+      const e = this.chainRes.get(p.id);
+      if (!e || Date.now() - e.at > ms || !(p.k0 > 0 && p.k1 > 0)) continue;
+      if (e.r0 === p.r0 && e.r1 === p.r1) continue;
+      if (p.r0 > 0 && p.r1 > 0 && p.usd > 0) p.usd = p.usd * (e.r0 / p.r0 + e.r1 / p.r1) / 2;
+      p.r0 = e.r0; p.r1 = e.r1; n++;
+    }
+    for (const [id, e] of this.chainRes) if (Date.now() - e.at > ms) this.chainRes.delete(id);
+    return n;
+  }
+  // the slow sweep: started from loopFind, never awaited there (the block's pricing never waits for it); one at a time
+  sweepReserves() {
+    const ms = this.sweepMs();
+    if (!ms || this._sweeping || !this.scan || !this.fastLoops() || !this.chain.lastHead) return null;
+    // own node only: never hundreds of reads on a public node (also after a fail-over to one)
+    const own = (this.cfg.rpc || [])[0];
+    if (!own || nodeKind(own) !== 'local node' || (this.chain.node && this.chain.node !== own)) return null;
+    if (Date.now() - (this._sweptAt || 0) < ms) return null;
+    this._sweeping = true; this._sweptAt = Date.now();
+    const minUsd = (this.cfg.loops || {}).minPoolUsd ?? 0.5;
+    const pools = (this.scan.koindx || []).filter(p => p.k0 > 0 && p.k1 > 0 && this.poolBig(p, minUsd)).slice(0, 2000);
+    const h = this.chain.lastHead.height; // reads start at this block: a move seen later wins over them
+    const scanAt = this.scan;
+    const got = [];
+    const run = (async () => {
+      // 4 at a time: gentle on the node, so the block's own pricing reads are not held up
+      for (let i = 0; i < pools.length; i += 4) {
+        await Promise.all(pools.slice(i, i + 4).map(async p => {
+          try { const r = await this.chain.reserves(p.id); if (r && typeof r.a === 'bigint') got.push([p, Number(r.a) / 10 ** p.k0, Number(r.b) / 10 ** p.k1]); } catch (e) {}
+        }));
+      }
+      // a new scan came while reading: its KoinDX figures may be newer than these reads, so they are dropped
+      if (this.scan !== scanAt) { this.lastSweep = { at: Date.now(), pools: pools.length, read: got.length, changed: 0, dropped: true }; return this.lastSweep; }
+      const cur = new Map((this.scan && this.scan.koindx || []).map(p => [p.id, p]));
+      const minMove = Number(this.cfg.loops.rebuildMovePct ?? 0.1) / 100;
+      const rel = (x, y) => (y > 0 ? Math.abs(x - y) / y : x > 0 ? 1 : 0);
+      let changed = 0;
+      for (const [p0, r0, r1] of got) {
+        if (!this.noteChainRes(p0.id, r0, r1, h)) continue;
+        const p = cur.get(p0.id);
+        if (!p || (rel(r0, p.r0) < minMove && rel(r1, p.r1) < minMove)) continue;
+        if (p.r0 > 0 && p.r1 > 0 && p.usd > 0) p.usd = p.usd * (r0 / p.r0 + r1 / p.r1) / 2;
+        p.r0 = r0; p.r1 = r1; changed++;
+      }
+      if (changed && this.scan) { this.cycles = null; this.koinVal = Bot.poolKoinValues(this.scan.koindx, this.minPoolKoin()); }
+      this.lastSweep = { at: Date.now(), pools: pools.length, read: got.length, changed };
+      return this.lastSweep;
+    })().catch(e => { this.logEvery('sweep', 3600e3, 'pool sweep: ' + (e && e.message ? e.message : e)); return null; })
+      .finally(() => { this._sweeping = false; });
+    this._sweepRun = run;
+    return run;
   }
 
   // the best paying loop right now, without trading: { best, known, c } (best may be null), or null
@@ -1039,6 +1167,10 @@ class Bot {
         // with the peg protector OFF there is no check to miss, so the 1:1 groups stay
         let got; try { got = await Promise.all([(this._fetchPairs || fetchPairs)(), (this._fetchListed || fetchListed)()]); } catch (e) { if (this.scan) this.scan.peg = this.pegProtectorOn() ? new Map() : this.loopEquiv(); throw e; }
         const [koindx, listed] = got;
+        // 2026-12-28: KoinDX's own figures can be stale or say $0 for a small pool; the reserves the bot read on chain
+        // (sweep + every block's moves) replace them, and each pool also gets a value in KOIN (see poolBig)
+        this.overlayChainRes(koindx);
+        this.koinVal = Bot.poolKoinValues(koindx, this.minPoolKoin());
         const ownT = new Set((this.cfg.ownPools && this.cfg.ownPools.pairs || []).flat().flatMap(t => (t === 'koin' || t === ADDR.KOIN ? ['koin', ADDR.KOIN] : [t])));
         // tokens of pools found on chain (pairs the owner created, launched pairs too) get the same code scan
         let found = []; try { found = (await this.ownPairs()).flat().filter(t => t !== 'koin' && t !== ADDR.KOIN); } catch (e) {}
@@ -1055,6 +1187,7 @@ class Bot {
       // W3 (spec A3): between scans, a pool someone traded must not wait up to a minute to be looked at again. Every
       // block, the pools that moved are read from the block itself and the loop list is rebuilt from their new reserves
       if (fast && !due) await this.applyPoolMoves();
+      if (fast) this.sweepReserves(); // background: the next pass uses what it found
     }
     this.passAt = Date.now(); // W1 timing: when this pricing pass started
     this.blockRes = new Map(); // fresh on-chain reserves for this pass (pools shared by many loops are read once)
@@ -1083,7 +1216,9 @@ class Bot {
     if (!this.cycles) {
       // fast: loops within 0.5% of paying by the (slightly stale) API numbers; slow: only ones that pay now
       const t0 = Date.now();
-      const found = LoopCore.findLoops([...koindx, ...own], this.loopStarts(), { equiv: this.scan.peg || new Map(), maxHops: c.maxHops ?? 5, revisit: c.revisitTokens !== false, minEdge: fast ? (c.nearEdge ?? 0.995) : (c.minCandidateEdge ?? 1.0001), minUsd: c.minPoolUsd, allowToken: allow });
+      // pools too small by KoinDX's dollars may still join by their value in KOIN (poolBig); the filter is done here
+      const minUsdL = c.minPoolUsd ?? 0.5;
+      const found = LoopCore.findLoops([...koindx.filter(p => this.poolBig(p, minUsdL)), ...own], this.loopStarts(), { equiv: this.scan.peg || new Map(), maxHops: c.maxHops ?? 5, revisit: c.revisitTokens !== false, minEdge: fast ? (c.nearEdge ?? 0.995) : (c.minCandidateEdge ?? 1.0001), minUsd: 0, allowToken: allow });
       // the list is now rebuilt whenever a pool moves (W3): say so if that ever gets slow enough to cost a block
       const took = Date.now() - t0;
       if (took > 1000) this.logEvery('findslow', 3600e3, `building the loop list took ${(took / 1000).toFixed(1)} s (${found.length} loops); loops.maxHops or loops.minPoolUsd can make it faster`);
@@ -1227,8 +1362,8 @@ class Bot {
   async readMovers() {
     const h = this.chain.lastHead;
     if (!h || this.movesFrom == null || this.movesFrom > h.height || typeof this.chain.poolMoves !== 'function') return;
-    try { const m = await this.chain.poolMoves(this.movesFrom, h); this.gapBook().noteMovers(m && m.movers); this.gapBook().noteGains(m && m.gains); }
-    catch (e) { this.logEvery('poolmoves', 600e3, 'reading the new blocks for pool moves failed, the loop list waits for the next scan: ' + (e && e.message ? e.message : e)); }
+    try { const m = await this.chain.poolMoves(this.movesFrom, h); this.noteMovesRes(m, this.movesFrom, h); this.gapBook().noteMovers(m && m.movers); this.gapBook().noteGains(m && m.gains); }
+    catch (e) { if (this.chainRes) this.chainRes.clear(); this.logEvery('poolmoves', 600e3, 'reading the new blocks for pool moves failed, the loop list waits for the next scan: ' + (e && e.message ? e.message : e)); }
   }
   // Every loop that pays now (and every KOIN loop it lacks the KOIN for) is a gap. Gaps that closed since the last
   // pass are told: who took them, and why a lost one was not ours. Window only, plus one neutral email for a big loss.
@@ -1323,7 +1458,7 @@ class Bot {
       let r; try { r = await pr; } catch (e) { continue; }
       if (!r) continue;
       const k = String(r.a) + '/' + String(r.b), old = this.lastRes.get(id);
-      if (old !== undefined && old !== k) this.lastMoveAt = now;
+      if (old !== undefined && old !== k && Bot.traded(old.split('/'), [r.a, r.b])) this.lastMoveAt = now;
       this.lastRes.set(id, k);
     }
   }
@@ -1331,9 +1466,24 @@ class Bot {
   // priced through it yet (2026-12-22: Carl's swap in our KOIN/vUSDC pool showed as "nobody has traded")
   // (a pause, unpause or newly found pair changes the list too and counts once as a move: harmless, at worst it ends a
   // quiet stretch early; lastMoveAt also feeds the "other bot quiet" check, where a real swap in our pools is market activity)
+  // 2026-12-28: only a TRADE counts (one reserve up, the other down). A deposit or withdrawal moves both the same way;
+  // the bot's own fee deposits counted as "the pools are moving" and set off a false "other bot offline" email.
   noteOwnSig(sig, now = Date.now()) {
-    if (this.ownSig !== undefined && this.ownSig !== sig) this.lastMoveAt = now;
+    if (this.ownSig !== undefined && this.ownSig !== sig) {
+      const parse = t => new Map(String(t || '').split('|').filter(Boolean).map(x => { const f = x.split(':'); return [f.slice(0, -2).join(':'), f.slice(-2)]; }));
+      const was = parse(this.ownSig);
+      for (const [id, r] of parse(sig)) { const o = was.get(id); if (o && Bot.traded(o, r)) { this.lastMoveAt = now; break; } }
+    }
     this.ownSig = sig;
+  }
+  static traded(o, n) {
+    try { // exact for raw BigInt reserves (18-decimal tokens pass 2^53); the own-pool signature has decimals: Number
+      const [x0, y0, x1, y1] = [o[0], o[1], n[0], n[1]].map(v => BigInt(v));
+      return (x1 > x0 && y1 < y0) || (x1 < x0 && y1 > y0);
+    } catch (e) {}
+    const a0 = Number(o[0]), b0 = Number(o[1]), a1 = Number(n[0]), b1 = Number(n[1]);
+    if (![a0, b0, a1, b1].every(Number.isFinite)) return true; // unreadable: count it, as before
+    return (a1 > a0 && b1 < b0) || (a1 < a0 && b1 > b0);
   }
   // " | quiet market: ..." for the watching line once the watched pools have not moved for 30+ minutes
   quietLine(now = Date.now()) {
@@ -3460,7 +3610,7 @@ async function getJson(url, tries = 3) {
 }
 async function fetchPairs() {
   const out = [];
-  for (let page = 1; page < 12; page++) {
+  for (let page = 1; page < 30; page++) { // (was 11 pages: pools past 1,100 were never seen)
     const j = await getJson(`https://api.koindx.com/v2/pairs?pageSize=100&page=${page}`);
     if (!j.result || !j.result.length) break;
     for (const p of j.result) { learnSym(p.token0 && p.token0.id, p.token0 && p.token0.symbol); learnSym(p.token1 && p.token1.id, p.token1 && p.token1.symbol); }
