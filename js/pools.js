@@ -736,6 +736,35 @@
     if (!(await review({ title: 'Set the Share lock to none', intro: 'At once: no contract can move liquidity providers\' shares after this, and a waiting Share lock is dropped. Shares already locked stay locked until their own date. Naming one again is a separate step.', rows: [['Contract', short(CONTRACT)]] }))) return;
     await send([await op(pool, 'set_share_lock', { value: '' })], 'Set the Share lock to none');
   }
+  // naming it (docs/pool-v5-upload.md): only the reviewed address in js/pools-config.js, never typed in, and only when it
+  // runs the pinned code with all three flags on (the pool calls it once while it is named). A name can never be used for
+  // anything else again (AB-213). With the upgrade delay on it waits 24 hours, so on upload day this comes before the delay.
+  const lockWaits = (w, a) => waiting(w) && String(w.value || '') === a && Date.now() <= Number(w.allowed_until); // an expired one can be named again
+  async function doLockName() {
+    if (!V5 || V5_UNREAD) throw new Error('Could not read the pool\'s v5 settings, or the pool does not run v5 yet. Nothing was sent. Reload the page.');
+    const a = lockContract();
+    if (!a) throw new Error('This site does not name a new Share lock contract yet: its address first comes in a reviewed pull request. Nothing was sent.');
+    if (String(((await pool.functions.get_share_lock()).result || {}).value || '') === a) throw new Error('The pool already names this Share lock. Nothing was sent.');
+    if (lockWaits((await pool.functions.get_pending_share_lock()).result, a)) throw new Error('This Share lock already waits. Naming it again would start the 24 hours again. Nothing was sent.');
+    await pinOps([{ call_contract: { contract_id: a } }]);
+    const delay = !!((await pool.functions.get_upgrade_delay()).result || {}).value;
+    if (!(await review({ title: 'Name the Share lock', intro: 'The one contract that may lock a liquidity provider\'s shares, when they sign for it. ' + (delay ? 'The upgrade delay is ON, so this only announces it: 24 hours to 8 days from now, come back and press "Switch the waiting Share lock on".' : 'The upgrade delay is off, so it works at once.'), rows: [['Share lock', a]], warn: 'Compare every character with the address deploy.js confirmed. This address can never be a wallet for shares or fees again.' }))) return;
+    await send([await op(pool, 'set_share_lock', { value: a })], 'Name the Share lock');
+  }
+  function renderLockButtons() {
+    const a = lockContract(), wl = (V5 && V5.waitLock) || {};
+    $('slkName').disabled = !V5 || !a || V5.lock === a || lockWaits(wl, a);
+    $('slkAccept').disabled = !waiting(wl);
+  }
+  async function doLockAccept() {
+    const w = (await pool.functions.get_pending_share_lock()).result || {}, a = String(w.value || ''), now = Date.now();
+    if (!waiting(w)) throw new Error('No Share lock is waiting. Nothing was sent.');
+    if (a !== lockContract()) throw new Error(`${a} waits, but it is not the Share lock this site knows. Nothing was sent. If you did not name it, press "Set the Share lock to none" now.`);
+    if (now < Number(w.allowed_from) || now > Number(w.allowed_until)) throw new Error(`The waiting Share lock ${waitText(w)}. Nothing was sent.`);
+    await pinOps([{ call_contract: { contract_id: a } }]);
+    if (!(await review({ title: 'Switch the waiting Share lock on', intro: 'From now on this contract may lock a liquidity provider\'s shares, when they sign for it. Check every character.', rows: [['Share lock', a]] }))) return;
+    await send([await op(pool, 'accept_share_lock', {})], 'Switch the waiting Share lock on');
+  }
   function renderV2() {
     // the v2+ tools sit in several sections of the Owner panel (Requests, Pools, Contracts, Owner role): all marked data-v2
     document.querySelectorAll('#ownerBox [data-v2]').forEach(el => { el.hidden = !V2; }); if (!V2) return;
@@ -754,7 +783,7 @@
     $('upDelayOn').hidden = !!V2.delay || !V5;
     $('upDelayOn').textContent = `Switch the ${delayH()}-hour upgrade delay ON (one way)`;
     $('upNow').classList.toggle('open', !!a && now >= Number(V2.up.allowed_from) && now <= Number(V2.up.allowed_until)); // an open window stands out on the card
-    renderV5();
+    renderV5(); if (V5) renderLockButtons();
     $('hoBox').hidden = !(PENDING && PENDING.v3);
     if (PENDING && PENDING.v3) {
       $('hoNow').textContent = PENDING.addr ? `Proposed new owner: ${PENDING.addr}. It must connect here and press "Accept owner role".` : 'No owner change is proposed.';
@@ -785,7 +814,7 @@
     $('fsWaitNow').textContent = (waiting(wf) ? `Waiting: collector ${wf.collector}, fees go to ${wf.fee_to}; it ${waitText(wf)}. If you did not name this, cancel it now.` : 'Nothing is waiting. A new address waits 24 hours before you can switch it on; turning auto-claim off is instant.') + stale;
     $('fsAccept').disabled = $('fsCancel').disabled = !waiting(wf);
     $('fsOff').disabled = !(FEES.collector || FEES.fee_to || waiting(wf));
-    $('slkNow').textContent = `Now: ${V5.lock || 'none'}. ` + (waiting(wl) ? `Waiting: ${wl.value}; it ${waitText(wl)}. If you did not name this, press the button now.` : 'Nothing is waiting.') + stale;
+    $('slkNow').textContent = `Now: ${V5.lock || 'none'}. ` + (waiting(wl) ? `Waiting: ${wl.value}; it ${waitText(wl)}. If you did not name this, press "Set the Share lock to none" now.` : 'Nothing is waiting.') + stale;
     $('slkOff').disabled = !(V5.lock || waiting(wl));
     const l = V5.limits, pc = b => (Number(b || 0) / 100);
     $('lmNow').textContent = (Number(l.outflow_bps || 0) || Number(l.price_bps || 0)
@@ -850,7 +879,8 @@
     if (!W.address || W.address !== OWNER) throw new Error('Connect the owner wallet first.');
     if (!V5) throw new Error('Switch the delay on after the pool v5 upload. Nothing was sent.');
     if (((await pool.functions.get_upgrade_delay()).result || {}).value) throw new Error('The upgrade delay is already on. Nothing was sent.');
-    if (!(await review({ title: `Switch the ${delayH()}-hour upgrade delay ON`, intro: `From now on new pool code can be uploaded only ${delayH()} hours after an announcement, and everyone sees the announcement on the site. This can never be switched off, not even by a new owner. Any open announcement is cancelled.`, rows: [['Contract', short(CONTRACT)]], warn: 'One way: there is no button to undo this.' }))) return;
+    const slk = String(((await pool.functions.get_share_lock()).result || {}).value || ''), noLock = !slk || slk !== lockContract();
+    if (!(await review({ title: `Switch the ${delayH()}-hour upgrade delay ON`, intro: `From now on new pool code can be uploaded only ${delayH()} hours after an announcement, and everyone sees the announcement on the site. This can never be switched off, not even by a new owner. Any open announcement is cancelled.`, rows: [['Contract', short(CONTRACT)]], warn: (noLock ? 'The new Share lock is NOT named in the pool yet. Press Cancel and name it first (Share lock card), or it will have to wait 24 hours. ' : '') + 'One way: there is no button to undo this.' }))) return;
     await send([await op(pool, 'enable_upgrade_delay', {})], 'Switch the upgrade delay on');
   }
   async function doAnnounce() {
@@ -2160,6 +2190,8 @@
     $('fsCancel').onclick = guarded(() => doFeeCancel(false));
     $('fsOff').onclick = guarded(() => doFeeCancel(true));
     $('slkOff').onclick = guarded(doLockOff);
+    $('slkName').onclick = guarded(doLockName);
+    $('slkAccept').onclick = guarded(doLockAccept);
     $('pfGo').onclick = guarded(doPoolFees);
     $('pfPool').onchange = () => { const [a, b] = $('pfPool').value.split('/'); const p = findPool(a, b); if (p) { $('pfFee').value = p.fee / 100; $('pfOwner').value = (p.os ?? 1000) / 100; } };
     $('pzGo').onclick = guarded(doPause);
@@ -2200,7 +2232,7 @@
     $('vtOpenBtn').onclick = guarded(doVtOpen);
     $('vtSend').onclick = () => { $('vtFile').value = ''; $('vtFile').click(); };
     $('vtFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(doSendVotes)(f); };
-    $('slSetup').hidden = !!CFG.shareLock;
+    $('slSetup').hidden = !!lockContract(); // the retired one does not count: its replacement still has to be set up
     if ($('obSetup')) $('obSetup').hidden = !!CFG.offers;
     $('obSend').onclick = () => { $('obFile').value = ''; $('obFile').click(); };
     $('obFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(doSendOffers)(f); };
