@@ -40,8 +40,8 @@ export const LIMITS = {
 const BUCKETS = Object.keys(LIMITS).filter(k => LIMITS[k].perHour);
 // cron thresholds
 export const WATCH = { quietMs: 2 * 3600e3, staleWatchMs: 2 * 3600e3, repeatMs: 6 * 3600e3, aliveHourUtc: 13 };
-// AB-210: at most one resume email in this time; the ones in between are counted and told in the next email
-export const RESUME_EVERY_MS = 15 * 60e3;
+// AB-210: at most one resume email in this time; the ones in between are counted and told in the next email (not exported: see the note at BOT_SKEW_MS)
+const RESUME_EVERY_MS = 15 * 60e3;
 
 // AB-087: links only to these sites stay clickable in an email; any other address is written so a mail program can't
 // turn it into a link (hxxps://evil[.]example/...), because whoever holds the secret writes the whole body
@@ -128,7 +128,8 @@ async function readJson(request) {
 // AB-101/102: a request really from the bot. The bot signs "afp-bot:<path>:<the exact JSON body>" with alert.key (in the
 // bot folder, never in config.json) and sends the signature in the x-afp-sig header; the body's sentAt (ms) must be
 // within 5 minutes of this worker's clock, so a captured request can't be replayed later. BOT_PUBKEY not set: false.
-export const BOT_SKEW_MS = 5 * 60e3;
+// (never export a plain number or text from this file: Cloudflare's runtime then refuses to start in a local run)
+const BOT_SKEW_MS = 5 * 60e3;
 export const botMessage = (route, text) => `afp-bot:${route}:${text}`;
 async function botSigned(request, env, route, msg, text) {
   if (!Number.isSafeInteger(msg.sentAt) || Math.abs(Date.now() - msg.sentAt) > BOT_SKEW_MS) return false;
@@ -219,7 +220,7 @@ export async function verifyPause(pubB64, d) {
 }
 // AB-102: a decision's seq is the time it was signed; one more than a minute away from this worker's clock is refused,
 // so a stolen pause.key can't store a "running" decision dated ahead that would block the owner's next pause
-export const PAUSE_SKEW_MS = 60e3;
+const PAUSE_SKEW_MS = 60e3;
 async function pauseRoute(request, env, deps) {
   const lim = deps.limiter(env);
   if (request.method === 'GET') {
@@ -280,7 +281,7 @@ export async function cronCheck(env, deps, now = Date.now()) {
     if (!(await mail(env, deps, lim, 'system', title, text + '\n\n(sent by the afp-alerts worker\'s own check, every 30 minutes)\n'))) { st[key] = now; sent.push(key); }
   };
   const quiet = !beat || now - beat.at > WATCH.quietMs;
-  if (beat && quiet) await say('quiet', 'Bot has gone QUIET', `The bot has not checked in since ${new Date(beat.at).toISOString()} (${ago(beat.at)}). While it is quiet, its own checks of your contracts are off. This worker checks them too, every 5 minutes: ${watch.text}. Is the PC on and the bot window open?`);
+  if (beat && quiet) await say('quiet', 'Bot has gone QUIET', `The bot has not checked in since ${new Date(beat.at).toISOString()} (${ago(beat.at)}). While it is quiet, its own checks of your contracts are off. This worker checks them too, every 5 minutes: ${watch.ok ? '' : 'NOT working, '}${watch.text}. Is the PC on and the bot window open?`);
   else if (beat && !(beat.watchOkAt && now - beat.watchOkAt < WATCH.staleWatchMs))
     await say('stale', 'Upgrade watch is NOT working', `The bot is running, but its upgrade watch last had a good check ${ago(beat.watchOkAt)}` + (beat.failing.length ? ` (failing: ${beat.failing.join(', ')})` : '') + '. Look at the bot window and bot.log.');
   if (chain && !watch.ok) await say('chain', 'Contract watch is NOT working', `This worker could not check your contracts on the chain for over 2 hours (${watch.text}). While the bot is off too, nothing watches them.`);
@@ -297,7 +298,7 @@ export async function cronCheck(env, deps, now = Date.now()) {
 }
 
 // the 5-minute cron: one read-only look at our contracts, at most one email (its own allowance)
-export const CHAIN_CRON = '*/5 * * * *';
+const CHAIN_CRON = '*/5 * * * *';
 export async function chainCheck(env, deps, now = Date.now()) {
   if (!setUp(env)) return null;
   const lim = deps.limiter(env);

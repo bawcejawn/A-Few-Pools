@@ -17,9 +17,21 @@
   const OWNER_VERIFIED = Object.freeze([]);
   // Pools the A Few Pools owner opened without the launch lock (Carl, 2026-12-21: "the owner should still be able to create
   // pools without the lock"). Each entry: { a: '<token address>', b: '<token address>', opened: 'YYYY-MM-DD' }, either
-  // order; one token must be a site token. Add a pool only after the owner's own first deposit is on the chain. Added in a pull request Carl merges: the chain can't show who opened a pool (anyone can send the owner shares).
-  const OWNER_OPENED = Object.freeze([]);
+  // order; one token must be a site token. Add a pool only after the first deposit, by the owner or one of OWN_WALLETS, is on the chain. Added in a pull request Carl merges: the chain can't show who opened a pool (anyone can send the owner shares).
+  // The first four: created, and first funded, by the owner wallet on 2026-12-22 (read on chain). KOIN 19GYj, UP 17t97; DRUGS
+  // 1A7ix and MK 1HMmp run UP's token code (minted once, and that code never authorizes an upload).
+  const OWNER_OPENED = Object.freeze([
+    { a: '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', b: '1A7ix1dr77wUVD3XtCwbthbysT5LeB1CeG', opened: '2026-12-22' }, // KOIN/DRUGS
+    { a: '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', b: '1HMmpaijocfMvTXDZ6hchQdqDfg2YoFdca', opened: '2026-12-22' }, // KOIN/MK
+    { a: '17t977jJZ7DYKPQsjqtStbpvmde1DditXW', b: '1A7ix1dr77wUVD3XtCwbthbysT5LeB1CeG', opened: '2026-12-22' }, // UP/DRUGS
+    { a: '17t977jJZ7DYKPQsjqtStbpvmde1DditXW', b: '1HMmpaijocfMvTXDZ6hchQdqDfg2YoFdca', opened: '2026-12-22' }, // UP/MK
+  ].map(Object.freeze));
   const openedByOwner = (a, b, list = OWNER_OPENED) => !!a && !!b && list.some(p => p && ((p.a === a && p.b === b) || (p.a === b && p.b === a)));
+  // A Few Pools' own wallets besides the owner (Carl, 2026-12-22): on the Pools page they may fund a launch pool like the
+  // owner, with no minimum and no lock. That only lets the wallet add: on this site the pool stays closed to everyone else's deposits
+  // and to swaps until it is on OWNER_OPENED (or its locks meet the launch rule). Own wallets only, never a partner's or a launcher's.
+  const OWN_WALLETS = Object.freeze(['18FJuoSUyrEXjWjmYzTcfd4ANPwY2vrxjR']); // the liquidity wallet
+  const ownWallet = a => typeof a === 'string' && OWN_WALLETS.includes(a);
   // Carl's launch rule (2026-12-21, replaces the lock steps of 2026-12-06): only the INITIAL liquidity is locked, 80% of
   // it for at least 12 months. After that first deposit anyone adds and withdraws freely, and the owner may open a pool
   // without a lock. Amounts are KOIN worth on the base side (KOIN, or the KOIN value of an official-list token) at the
@@ -204,6 +216,6 @@
     }
     return m.get(pairKey(a, b)) || [];
   }
-  const api = { TEMPLATE, OWNER_VERIFIED, OWNER_OPENED, openedByOwner, SETTINGS, READ_ABI, codeHex, templateCode, verified, requiredLock, openFloor, lockText, checkToken, checkPair, readLaunchInfo, lockCoverage, lockPct, lockUntil, lockWarning, pairLocks };
+  const api = { TEMPLATE, OWNER_VERIFIED, OWNER_OPENED, openedByOwner, OWN_WALLETS, ownWallet, SETTINGS, READ_ABI, codeHex, templateCode, verified, requiredLock, openFloor, lockText, checkToken, checkPair, readLaunchInfo, lockCoverage, lockPct, lockUntil, lockWarning, pairLocks };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.AFPLaunch = api;
 })(typeof window !== 'undefined' ? window : globalThis);

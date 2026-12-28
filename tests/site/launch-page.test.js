@@ -90,13 +90,13 @@ test('a taxed launch token: the approve covers the amount plus its tax (charged 
   assert.throws(() => P.planDeposit({ ...base, lockDays: -5 }), /lock length/);
 });
 
-test('the Pools page refuses a first deposit into a launch pool (not both official) unless the owner does it', () => {
+test('the Pools page refuses a first deposit into a launch pool (not both official) unless the owner or our own wallet does it', () => {
   const p = src('js/pools.js');
   const f = p.slice(p.indexOf('async function doAdd('), p.indexOf('const ok = await review({', p.indexOf('async function doAdd(')));
   assert.match(f, /launchGuard\(s\.p, s\.first\);/);
   // AB-071: the guard counts only the site's own tokens (official + pools-config), not tokens found in launched pools,
   // and it holds while the pool has only dust, not just for the first deposit; the one-token deposit is guarded too
-  assert.match(p, /function launchGuard\(p, first\) \{\s*if \(W\.address !== OWNER && isLaunchPair\(p\) && \(first \|\| isDust\(p\)\)\) throw new Error\('This is a launch pool: its first liquidity is added on the Launch a pair page/);
+  assert.match(p, /function launchGuard\(p, first\) \{\s*if \(window\.AFPLaunch && window\.AFPLaunch\.ownWallet && window\.AFPLaunch\.ownWallet\(W\.address\)\) return;\s*if \(W\.address !== OWNER && isLaunchPair\(p\) && \(first \|\| isDust\(p\)\)\) throw new Error\('This is a launch pool: its first liquidity is added on the Launch a pair page/);
   assert.match(p, /const siteIds = \(\) => new Set\(\[\.\.\.\(\(window\.OFFICIAL_TOKENS \|\| \{\}\)\.koinos \|\| \[\]\)\.map\(t => t\.id\), \.\.\.configTokens\(\)\.map\(t => t\.id\)\]\);/);
   assert.match(p, /if \(!z \|\| !z\.X \|\| !z\.minOut \|\| !z\.minShares\) throw new Error\('Amount too small for a one-token deposit\.'\);\s*launchGuard\(z\.p, false\);/);
   assert.doesNotMatch(p, /offIds = \[[^\n]*CFG\.tokens/);
