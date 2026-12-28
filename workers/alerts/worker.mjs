@@ -40,8 +40,8 @@ export const LIMITS = {
 const BUCKETS = Object.keys(LIMITS).filter(k => LIMITS[k].perHour);
 // cron thresholds
 export const WATCH = { quietMs: 2 * 3600e3, staleWatchMs: 2 * 3600e3, repeatMs: 6 * 3600e3, aliveHourUtc: 13 };
-// AB-210: at most one resume email in this time; the ones in between are counted and told in the next email
-export const RESUME_EVERY_MS = 15 * 60e3;
+// AB-210: at most one resume email in this time; the ones in between are counted and told in the next email (not exported: see the note at BOT_SKEW_MS)
+const RESUME_EVERY_MS = 15 * 60e3;
 
 // AB-087: links only to these sites stay clickable in an email; any other address is written so a mail program can't
 // turn it into a link (hxxps://evil[.]example/...), because whoever holds the secret writes the whole body
