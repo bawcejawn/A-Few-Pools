@@ -228,7 +228,7 @@ function holdLock(botDir) {
 function botRunning(botDir) {
   try {
     const l = JSON.parse(fs.readFileSync(path.join(botDir, 'data', 'bot.lock'), 'utf8'));
-    if (l.pid && beforeBoot(l)) return 0; // written before the PC last started: its PID may be another program's now
+    if (l.pid && beforeBoot(l) === true) return 0; // written before the PC last started: its PID may be another program's now ('unsure' counts as running, B-03)
     if (l.pid) { try { process.kill(l.pid, 0); return l.pid; } catch (e) { return e.code === 'EPERM' ? l.pid : 0; } }
   } catch (e) {}
   return 0;

@@ -9,7 +9,8 @@ const fs = require('fs');
 const path = require('path');
 const { Bot, LAUNCH } = require('../src/bot');
 const { ADDR } = require('../src/chain');
-const { ROUTER_CODE } = require('../src/code-check'); // AB-205: the router's code is fixed in the bot
+const { ROUTER_CODE, PAIR_CODE } = require('../src/code-check'); // AB-205: the router's code is fixed in the bot
+const isPair = id => !/^1/.test(id); // B-04: the test's KoinDX pairs run the KoinDX pair code
 const SITE = require('../../js/launch-rules.js');
 
 const E8 = 100000000n;
@@ -32,7 +33,7 @@ function loopBot() {
     async head() { return { height: Date.now() }; }, async reserves(id) { return { ...res[id] }; }, async token0(id) { return t0[id]; },
     async balance() { return 1000n * E8; }, async mana() { return 100000n * E8; }, async allowance() { return 0n; },
     async verify() { return { ok: true, sources: 3, bad: [] }; },
-    async codeHash(id) { reads.push(['hash', id]); if (st.fail) throw st.fail; return id === ADDR.PERIPHERY ? ROUTER_CODE : st.hash; },
+    async codeHash(id) { reads.push(['hash', id]); if (st.fail) throw st.fail; return id === ADDR.PERIPHERY ? ROUTER_CODE : isPair(id) ? PAIR_CODE : st.hash; },
     async launchInfo(id) { reads.push(['info', id]); if (st.fail) throw st.fail; return { hash: st.hash, uploadFlag: st.uploadFlag, settings: st.settings }; },
   };
   const bot = new Bot({
