@@ -8,6 +8,12 @@ const dir = path.join(__dirname, '..', '..', '.github', 'workflows');
 // GitHub Actions are OFF and no workflow file is kept (tests/site/no-host-ci.test.js); these rules stay for any that comes back
 const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter(f => f.endsWith('.yml')) : [];
 
+// always runs, so this file reports a test even while no workflow is kept (the merge gate refuses a file that runs none)
+test('every workflow file in .github/workflows is one of the files checked below', () => {
+  const all = fs.existsSync(dir) ? fs.readdirSync(dir) : [];
+  assert.deepEqual(all.filter(f => !files.includes(f)), [], 'a workflow file these rules would skip');
+});
+
 for (const f of files) {
   const s = fs.readFileSync(path.join(dir, f), 'utf8');
   test(`${f}: every Action is pinned to a commit`, () => {
