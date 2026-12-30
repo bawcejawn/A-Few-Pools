@@ -257,7 +257,7 @@
     return out;
   }
   // for the routing tests only: never exposed on the live site (AB-039); the tests set window.AFP_TEST
-  if (window.AFP_TEST === true) window.AFPSwapTest = { start: () => { STARTED = true; }, poolsChanged: () => poolsChanged(), swapMana: r => swapMana(r), swapRcMax: r => swapRcMax(r), paths, addTok, checkCodes: () => checkCodes(), codeOk: id => CODE_OK.has(id), setPools: p => { POOLS = p; }, best: (...a) => best(...a), quoteWithFee: (...a) => quoteWithFee(...a), safetyHtml: ids => safetyHtml(ids), maxUnderImpact: (...a) => maxUnderImpact(...a), impactLine: (...a) => impactLine(...a), planLegs: (...a) => planLegs(...a), segments: (...a) => segments(...a), loadTokens: () => loadTokens(), sureDec: id => sureDec(id), tokInfo: id => TOK.get(id) }; // for the routing tests only
+  if (window.AFP_TEST === true) window.AFPSwapTest = { start: () => { STARTED = true; }, poolsChanged: () => poolsChanged(), swapMana: r => swapMana(r), swapRcMax: r => swapRcMax(r), paths, addTok, checkCodes: () => checkCodes(), codeOk: id => CODE_OK.has(id), setPools: p => { POOLS = p; }, best: (...a) => best(...a), quoteWithFee: (...a) => quoteWithFee(...a), safetyHtml: ids => safetyHtml(ids), maxUnderImpact: (...a) => maxUnderImpact(...a), impactLine: (...a) => impactLine(...a), infoHtml: (...a) => infoHtml(...a), poolFeePct: r => poolFeePct(r), planLegs: (...a) => planLegs(...a), segments: (...a) => segments(...a), loadTokens: () => loadTokens(), sureDec: id => sureDec(id), tokInfo: id => TOK.get(id) }; // for the routing tests only
   // rough: price on the last known reserves only (no chain reads). Used to show an estimate at once while the live
   // quote loads; a rough quote is never used to build a transaction.
   // base (optional): pool id -> reserves after earlier legs of the same rebalance (planLegs), so each leg is priced
@@ -426,20 +426,38 @@
       const spot = r.spot * 10 ** (tok(FROM).dec - tok(TO).dec);
       const impact = Math.max(0, (1 - exec / spot) * 100);
       const min = shownOut * (10000n - A().slipBps()) / 10000n;
-      const routes = r.parts.length > 1
-        ? r.parts.map(p => `<div>${Math.round(Number(p.amt) / Number(r.amt) * 100)}% · ${routeLabel(p.route)}</div>`).join('')
-        : routeLabel(r.parts[0].route);
-      const gain = r.split && r.single ? ` <span class="up">(split: +${A().fmt((Number(r.gross || r.out) / Number(r.single) - 1) * 100, 2)}% vs one route)</span>` : '';
-      const feeLine = r.fee
-        ? `<span>Aggregator fee</span><b>0.1% · ${fmtAmt(r.fee.feeIn, r.fee.token)} ${esc(tok(r.fee.token).sym)}${r.fee.token !== KOIN && r.fee.koin ? ` <span class="mute">(≈ ${fmtAmt(r.fee.koin, KOIN)} KOIN)</span>` : ''}</b>`
-        : `<span>Aggregator fee</span><b class="up">Waived: route uses A Few Pools (pool fees above still apply)</b>`;
-      $('sInfo').innerHTML = `${r.rough ? '<span>Price</span><b class="mute">Estimate, checking live prices…</b>' : ''}<span>Route${r.parts.length > 1 ? 's' : ''}</span><b style="white-space:normal;text-align:right">${routes}${gain}</b>${feeLine}
-        <span>Price impact</span><b class="${impact > 5 ? 'down' : ''}">${A().fmt(impact, 2)}%</b>
-        <span>Minimum you get</span><b>${fmtAmt(min, TO)} ${esc(tok(TO).sym)}</b>${impactLine(r)}`;
+      setInfo(infoHtml(r, impact, min));
       r.impact = impact;
-    } else $('sInfo').innerHTML = '';
+    } else setInfo('');
     renderSafety();
   }
+
+  // The lines under the amounts. Always in view: the minimum you get, the price impact and the fees. The full route,
+  // the aggregator fee line and the 1% impact size are one tap away in "Route" (route and fee are also in the review).
+  // Total pool trading fees of a quote in %, each route weighted by its share of the amount. Display only.
+  function poolFeePct(r) {
+    const tot = r.parts.reduce((s, p) => s + Number(p.amt), 0);
+    if (!(tot > 0)) return 0;
+    return r.parts.reduce((s, p) => s + Number(p.amt) / tot * (1 - p.route.hops.reduce((m, h) => m * (1 - h.pool.fee / 10000), 1)), 0) * 100;
+  }
+  function infoHtml(r, impact, min) {
+    const n = r.parts.length, sym = id => esc(tok(id).sym);
+    const gain = r.split && r.single ? A().fmt((Number(r.gross || r.out) / Number(r.single) - 1) * 100, 2) : '';
+    const short = n > 1 ? `Split ${n} ways` : [r.parts[0].route.hops[0].from, ...r.parts[0].route.hops.map(h => h.to)].map(sym).join(' → ');
+    const legs = r.parts.map(p => `<div>${n > 1 ? `${Math.round(Number(p.amt) / Number(r.amt) * 100)}% · ` : ''}${routeLabel(p.route)}</div>`).join('')
+      + (gain ? `<div class="up">Splitting pays ${gain}% more than one route</div>` : '');
+    const agg = r.fee
+      ? `<b>0.1% · ${fmtAmt(r.fee.feeIn, r.fee.token)} ${sym(r.fee.token)}${r.fee.token !== KOIN && r.fee.koin ? ` <span class="mute">(≈ ${fmtAmt(r.fee.koin, KOIN)} KOIN)</span>` : ''}</b>`
+      : touchesOwn(r) ? '<b class="up">Waived: route uses A Few Pools (pool fees above still apply)</b>' : '<b>None on this swap</b>';
+    return `${r.rough ? '<span>Price</span><b class="mute">Estimate, checking live prices…</b>' : ''}<span>Minimum you get</span><b>${fmtAmt(min, r.to)} ${sym(r.to)}</b>
+        <span>Price impact</span><b class="${impact > 5 ? 'down' : ''}">${A().fmt(impact, 2)}%</b>
+        <span>Fees</span><b>${A().fmt(poolFeePct(r), 2)}% pool fees${r.fee ? ' + 0.1% aggregator fee' : ''}</b>
+        <details id="sMore"${MORE ? ' open' : ''}><summary><span>Route</span><b>${short}</b></summary>
+        <div class="sLegs">${legs}</div><div class="kv"><span>Aggregator fee</span>${agg}${impactLine(r)}</div></details>`;
+  }
+  // a re-quote rewrites these lines: keep the route open if the reader opened it
+  let MORE = false;
+  function setInfo(html) { const d = $('sMore'); if (d) MORE = !!d.open; $('sInfo').innerHTML = html; }
 
   // "Up to X with under 1% price impact" (idea #9 small version): helps size a big trade before sending it
   // The cap is for the best single route at the current amount, so it says "on this route" (a split at a bigger

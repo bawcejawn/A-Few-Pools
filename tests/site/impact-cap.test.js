@@ -45,7 +45,7 @@ test('shown in the quote and never touches the swap', () => {
   const s = src('js/swap.js');
   const fn = s.slice(s.indexOf('function maxUnderImpact'), s.indexOf('// Quote including the fee'));
   assert.ok(!/provider|live\(|FROM\s*=|TO\s*=[^=]|ops\.push/.test(fn), 'pure: no chain reads, no state changes');
-  assert.match(s, /Minimum you get<\/span><b>\$\{fmtAmt\(min, TO\)\} \$\{esc\(tok\(TO\)\.sym\)\}<\/b>\$\{impactLine\(r\)\}/);
+  assert.match(s, /<details id="sMore"[\s\S]*?\$\{impactLine\(r\)\}[\s\S]*?<\/details>/);
 });
 
 // two KoinDX hops (fixed 0.25% fee in LoopCore), found by best() itself, rendered by impactLine
