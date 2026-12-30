@@ -1,8 +1,9 @@
 // KoinDX's pools for every page that needs them: from KoinDX's own server, or from the chain when that server is down.
 // (On 2026-12-30 api.koindx.com answered 502 for a day while KoinDX's pools and router on the chain worked fine; a
 // visitor without a saved list then only got routes through A Few Pools' own pools.)
-// - KoinDX's server gets API_MS in all. If it fails, hangs or sends nothing usable, it is left alone for DOWN_MS
-//   (this tab), so no quote or refresh waits for it again.
+// - KoinDX's server gets API_MS to start answering, then BODY_MS for the rest (a slow phone line is not an outage). If it
+//   answers with an error it is left alone for DOWN_MS (this tab), after silence or a lost connection for SLOW_MS, so no
+//   quote or refresh waits for it again and again.
 // - Then the pools in the list below (and `extra`, the browser's last list) are read from the chain: reserves only,
 //   each read with its own deadline, CHAIN_MS for all of them. A pool that could not be read is left out.
 // - The list only says which pools exist. It carries no price and no "listed" mark: a token's status still comes from
@@ -218,7 +219,7 @@
   // </list>
   const API = 'https://api.koindx.com/v2/pairs?pageSize=100&page=';
   const NODES = ['https://api.koinos.io', 'https://api.koinosblocks.com'];
-  const API_MS = 5000, READ_MS = 4000, CHAIN_MS = 10000, DOWN_MS = 5 * 60e3, FRESH_MS = 60e3, PARALLEL = 8, MAX_EXTRA = 200, FIRST = 48;
+  const API_MS = 5000, BODY_MS = 10000, SLOW_MS = 60e3, READ_MS = 4000, CHAIN_MS = 10000, DOWN_MS = 5 * 60e3, FRESH_MS = 60e3, PARALLEL = 8, MAX_EXTRA = 200, FIRST = 48;
   const DOWN_KEY = 'afp-kdx-down';
   const isAddr = a => typeof a === 'string' && /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(a);
   const KOIN = '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', VHP = '12Y5vW6gk8GceH53YfRkRre2Rrcsgw7Naq';
@@ -237,13 +238,15 @@
   }
 
   // one JSON request that always ends: the deadline covers the answer's body too, and does not count on fetch obeying it
-  async function getJson(url, opts, ms, f) {
+  // (bodyMs, optional: a fresh deadline for the body once the server has started a good answer)
+  async function getJson(url, opts, ms, f, bodyMs) {
     const ctl = new AbortController();
-    let timer;
-    const late = new Promise((_, no) => { timer = setTimeout(() => { no(new Error('no answer in time')); ctl.abort(); }, ms); });
+    let timer, arm;
+    const late = new Promise((_, no) => { arm = t => { clearTimeout(timer); timer = setTimeout(() => { no(new Error('no answer in time')); ctl.abort(); }, t); }; arm(ms); });
     const ask = (async () => {
       const r = await (f || g.fetch)(url, { ...opts, signal: ctl.signal });
-      if (r.ok === false) throw new Error('HTTP ' + r.status);
+      if (r.ok === false) throw Object.assign(new Error('HTTP ' + r.status), { answered: true });
+      if (bodyMs) arm(bodyMs);
       return r.json();
     })();
     ask.catch(() => {}); // a late failure after the deadline is not an unhandled error
@@ -251,26 +254,26 @@
   }
 
   // ---------- KoinDX's server ----------
-  let downAt = 0;
+  let downAt = 0, leaving = false; // downAt: when it may be asked again
+  try { g.addEventListener('pagehide', () => { leaving = true; }); g.addEventListener('pageshow', () => { leaving = false; }); } catch (e) {}
   const store = () => { try { return g.sessionStorage || null; } catch (e) { return null; } };
   function isDown() {
     let t = downAt;
     try { const s = store(); t = Math.max(t, Number(s && s.getItem(DOWN_KEY)) || 0); } catch (e) {}
-    const age = Date.now() - t;
-    return age >= 0 && age < DOWN_MS;
+    const left = t - Date.now();
+    return left > 0 && left <= DOWN_MS;
   }
-  function setDown(on) {
-    downAt = on ? Date.now() : 0;
+  function setDown(on, err) {
+    // the visitor's own connection is gone, or the page is being left (which cancels the request): says nothing about KoinDX
+    if (on && (leaving || (g.navigator && g.navigator.onLine === false))) return;
+    downAt = on ? Date.now() + (err && err.answered ? DOWN_MS : SLOW_MS) : 0;
     try { const s = store(); if (s) { if (on) s.setItem(DOWN_KEY, String(downAt)); else s.removeItem(DOWN_KEY); } } catch (e) {}
   }
-  // KoinDX's whole list, all pages within API_MS. An empty or odd answer is a failure: it must never look like "no pools".
+  // KoinDX's whole list. An empty or odd answer is a failure: it must never look like "no pools".
   async function fromApi(f) {
-    const end = Date.now() + API_MS;
     const page = async pg => {
-      const left = end - Date.now();
-      if (left <= 0) throw new Error('no answer in time');
-      const j = await getJson(API + pg, {}, left, f);
-      if (!j || !Array.isArray(j.result)) throw new Error('not a pool list');
+      const j = await getJson(API + pg, {}, API_MS, f, BODY_MS);
+      if (!j || !Array.isArray(j.result)) throw Object.assign(new Error('not a pool list'), { answered: true });
       return j.result;
     };
     const all = []; let more = true;
@@ -279,7 +282,7 @@
     for (const x0 of first) { if (!more) break; const x = await x0; if (x.e) throw x.e; all.push(...x.r); if (x.r.length < 100) more = false; }
     for (let pg = 4; more && pg < 12; pg++) { const r = await page(pg); all.push(...r); if (r.length < 100) more = false; }
     const ok = all.filter(p => p && typeof p.id === 'string' && p.token0 && p.token1 && typeof p.token0.id === 'string' && typeof p.token1.id === 'string');
-    if (!ok.length) throw new Error('an empty pool list');
+    if (!ok.length) throw Object.assign(new Error('an empty pool list'), { answered: true });
     return ok;
   }
 
@@ -304,7 +307,7 @@
     return out;
   }
   async function fromChain(extra, f, first) {
-    const todo = [...known(), ...extras(extra)], end = Date.now() + CHAIN_MS, got = [];
+    const todo = [...known(), ...extras(extra)], end = Date.now() + CHAIN_MS, got = [], read = new Set();
     let next = 0, done = 0;
     // half of the workers start at each node, so neither gets too many requests at once; a failed read tries the other
     const worker = async w => {
@@ -317,6 +320,7 @@
             const j = await getJson(NODES[(w + k) % NODES.length], { method: 'POST', body }, Math.min(READ_MS, left), f);
             if (!j || !j.result) throw new Error('no answer');
             const d = pb(bytes(j.result.result)), r0 = d[2], r1 = d[3];
+            read.add(p.id);
             if (typeof r0 === 'bigint' && typeof r1 === 'bigint' && r0 > 0n && r1 > 0n) got.push({ ...p, reserve0: String(Number(r0) / 10 ** p.token0.decimals), reserve1: String(Number(r1) / 10 ** p.token1.decimals) });
             break;
           } catch (e) { /* the other node, then left out */ }
@@ -327,7 +331,7 @@
     };
     await Promise.all(Array.from({ length: PARALLEL }, (_, w) => worker(w)));
     if (!got.length) throw new Error('no KoinDX pool could be read from the chain');
-    return value(got);
+    return { pairs: value(got), unread: todo.filter(p => !read.has(p.id)).map(p => p.id) };
   }
   // Each pool's size, which KoinDX's server gave in dollars (reserveUSD): here in KOIN from the reserves just read
   // (js/koin-value.js), and in dollars only when KOIN has a trustworthy dollar price (js/koinprice.js), else 0 = unknown.
@@ -343,7 +347,7 @@
 
   // ---------- for the pages ----------
   // { pairs, src: 'koindx' | 'chain' }: pairs as KoinDX's server lists them (token0/token1/reserve0/reserve1/reserveUSD),
-  // plus `koin` (the pool's size in KOIN) from the chain. Asks at most once at a time. Throws when both fail.
+  // plus `koin` (the pool's size in KOIN) and `unread` (ids no node answered for) from the chain. Asks at most once at a time. Throws when both fail.
   let running = null, last = null;
   // first(pairs), optional: called once with the biggest pools while the rest is still being read from the chain.
   function pairs({ extra = [], first, fetch: f } = {}) {
@@ -351,10 +355,10 @@
     running = (async () => {
       if (!isDown()) {
         try { const all = await fromApi(f); setDown(false); last = null; return { pairs: all, src: 'koindx' }; }
-        catch (e) { setDown(true); console.warn(`KoinDX's server: ${e && e.message}. Its pools are read from the chain instead.`); }
+        catch (e) { setDown(true, e); console.warn(`KoinDX's server: ${e && e.message}. Its pools are read from the chain instead.`); }
       }
       if (last && Date.now() - last.at < FRESH_MS) return last.res;
-      const res = { pairs: await fromChain(extra, f, first), src: 'chain' };
+      const res = { ...(await fromChain(extra, f, first)), src: 'chain' };
       last = { at: Date.now(), res };
       return res;
     })().finally(() => { running = null; });
@@ -362,10 +366,10 @@
   }
   // only which pools exist and their token names (the Holders page labels): no reserves, so no chain reads
   async function names({ fetch: f } = {}) {
-    if (!isDown()) { try { const all = await fromApi(f); setDown(false); return all; } catch (e) { setDown(true); } }
+    if (!isDown()) { try { const all = await fromApi(f); setDown(false); return all; } catch (e) { setDown(true, e); } }
     return known();
   }
-  const api = { pairs, names, known, fromApi, pb, bytes, forget: () => { setDown(false); last = null; }, API_MS, CHAIN_MS, DOWN_MS };
+  const api = { pairs, names, known, fromApi, pb, bytes, forget: () => { setDown(false); last = null; }, API_MS, CHAIN_MS, DOWN_MS, SLOW_MS };
   g.AFPKoindx = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

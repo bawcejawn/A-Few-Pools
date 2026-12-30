@@ -472,7 +472,8 @@
   async function loadMarket() {
     try {
       // KoinDX's list, or its pools read from the chain when KoinDX's server is down (js/koindx-pools.js)
-      const { pairs: all, src } = await window.AFPKoindx.pairs({ extra: KDX_RAW, first: some => { if (!KDX_RAW.length) { useKdx(some); KDX_DONE = true; } } });
+      let early = false;
+      const { pairs: all, src, unread = [] } = await window.AFPKoindx.pairs({ extra: KDX_RAW, first: some => { if (!KDX_RAW.length) { useKdx(some); KDX_DONE = early = true; } } });
       // AB-072: KoinDX's own USD figure (reserveUSD) is not used: an attacker's deep-looking pair of a junk token could
       // set it. A token's start price comes only from its deepest pair with KOIN, and KOIN's from its deepest pair with
       // a $1 token of the site (vUSDT, vUSDC), counting KOIN reserves, not dollars.
@@ -497,9 +498,10 @@
       MARKET = Object.fromEntries(CFG.tokens.map(t => [t.sym, best[t.id] ? best[t.id].px : 0]));
       MARKET_KOINPX = koinPx;
       // KoinDX pairs between tokens this page knows, for the best-price router
-      // (a chain read that found less than half of the pools this page already knows, on a bad connection, doesn't replace
-      // them: every quote reads its pools' reserves again anyway)
-      if (src === 'koindx' || all.length * 2 >= KDX_RAW.length) useKdx(all);
+      // (a pool no node answered for keeps the row this page had: every quote reads its pools' reserves again anyway)
+      const gone = new Set(unread);
+      useKdx(gone.size ? [...all, ...KDX_RAW.filter(p => p && gone.has(p.id))] : all);
+      if (early && window.AFPSwapEngine && window.AFPSwapEngine.poolsChanged) window.AFPSwapEngine.poolsChanged();
       // only KoinDX's own answer is saved, so the saved list never gets older than its 2 days say
       if (src === 'koindx') try { localStorage.setItem(KDX_CACHE, JSON.stringify({ at: Date.now(), pairs: all.map(p => ({ id: p.id, token0: slimTok(p.token0), token1: slimTok(p.token1), reserve0: p.reserve0, reserve1: p.reserve1, reserveUSD: p.reserveUSD })) })); } catch (e) {}
     } catch (e) { MARKET = {}; }

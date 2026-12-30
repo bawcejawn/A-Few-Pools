@@ -51,11 +51,11 @@
     const bad = t.status === 'blocked' || t.status === 'lookalike', price = bad ? 0 : t.price; // no price for a copy: it is not a reason to buy
     const k = inK(), each = bad ? 0 : t.koin || 0; // KOIN per token, from pool reserves
     const rows = k ? t.pools.slice().sort((x, y) => y.koin - x.koin) : t.pools;
-    const pools = rows.slice(0, 8).map(p => `<tr><td translate="no">${esc(t.sym)}/${esc(sym(p.other))}</td><td>${esc(p.venue)}</td><td>${k ? kDepth(p.koin) : F.depth(p.usd)}</td></tr>`).join('');
+    const pools = rows.slice(0, 8).map(p => `<tr><td translate="no">${esc(t.sym)}/${esc(sym(p.other))}</td><td>${esc(p.venue)}</td><td>${k || !(p.usd > 0) && p.koin > 0 ? kDepth(p.koin) : F.depth(p.usd)}</td></tr>`).join('');
     const isKoin = t.id === O.koinos[0].id;
     const fx = k
       ? `<div><b${each || isKoin || bad ? '' : noRoute}>${isKoin ? '1 KOIN' : each ? kfmt(each) + ' KOIN' : '—'}</b><span>Price (KOIN)</span></div>${price ? `<div><b>${F.usd(price)}</b><span>Price (USD)</span></div>` : ''}<div><b>${t.koinLiq ? kDepth(t.koinLiq) : '—'}</b><span>Deepest pool</span></div>`
-      : `<div><b>${price ? F.usd(price) : '—'}</b><span>Price (USD)</span></div>${each && !isKoin ? `<div><b>${kfmt(each)}</b><span>KOIN each</span></div>` : ''}<div><b>${t.liq ? F.depth(t.liq) : '—'}</b><span>Deepest pool</span></div>`;
+      : `<div><b>${price ? F.usd(price) : '—'}</b><span>Price (USD)</span></div>${each && !isKoin ? `<div><b>${kfmt(each)}</b><span>KOIN each</span></div>` : ''}<div><b>${t.liq ? F.depth(t.liq) : t.koinLiq ? kDepth(t.koinLiq) : '—'}</b><span>Deepest pool</span></div>`;
     const links = F.tradeLinks(t, O.koinos);
     const share = `tokens.html?token=${encodeURIComponent(t.id)}`;
     const btns = bad ? ''

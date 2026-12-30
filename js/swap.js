@@ -61,8 +61,11 @@
   // KoinDX's token list is requested as soon as this script loads, alongside KoinDX's pool list (not after it)
   // (6 seconds at most: the swap box waits for it. Without it no token counts as on KoinDX's list: the official tokens
   // still do, and any other token needs its code check, checkCodes below)
-  const TOKLIST = Promise.race([(async () => (await (await fetch('https://tokens.koindx.com/mainnet.json')).json()).tokens || [])(),
-    new Promise((_, no) => setTimeout(() => no(new Error('no answer in time')), 6000))]);
+  // A list that comes later is still used: it also names the tokens a copycat is compared with.
+  let STARTED = false, listLate = false;
+  const LISTREQ = (async () => (await (await fetch('https://tokens.koindx.com/mainnet.json')).json()).tokens || [])();
+  let TOKLIST = Promise.race([LISTREQ, new Promise((_, no) => setTimeout(() => { listLate = true; no(new Error('no answer in time')); }, 6000))]);
+  LISTREQ.then(l => { if (!listLate) return; TOKLIST = Promise.resolve(l); if (STARTED) return loadTokens().then(poolsChanged); }).catch(() => {});
   TOKLIST.catch(() => {});
   // KoinDX's token list is third-party data: it may ADD tokens, never change the decimals or symbol of the site's own
   // tokens (js/pools-config.js) or the official list (js/official-tokens.js), because decimals turn the typed amount
@@ -216,11 +219,22 @@
           try { if (await codeMatches(id)) { CODE_OK.add(id); added = true; } CODE_SEEN.add(id); } catch (e) { /* not read: stays out, tried again next time */ }
         }));
       }
-      // re-quote the way the user is typing: "You get" (EDIT 'out') solves for the pay amount, else a normal quote
-      if (added && $('sIn') && ($('sIn').value || ($('sOut') && $('sOut').value))) { if (EDIT === 'out') { clearTimeout(timer); timer = setTimeout(solveIn, 250); } else schedule(); }
+      if (added) requote();
       if (added && $('sSafety')) renderSafety();
     })().finally(() => { codeRun = null; });
     return codeRun;
+  }
+  // re-quote the way the user is typing: "You get" (EDIT 'out') solves for the pay amount, else a normal quote
+  function requote() {
+    if ($('sIn') && ($('sIn').value || ($('sOut') && $('sOut').value))) { if (EDIT === 'out') { clearTimeout(timer); timer = setTimeout(solveIn, 250); } else schedule(); }
+  }
+  // more pools or tokens came in after the swap box started: check the new tokens' code and quote again
+  async function poolsChanged() {
+    if (!STARTED) return; // the start below does all of this itself
+    buildPools(); requote();
+    if ($('sSafety')) renderSafety();
+    if (codeRun) await codeRun.catch(() => {});
+    await checkCodes();
   }
   function paths(from, to, maxHops = 3, anyMiddle = false, code = false) {
     const g = adj(), out = [];
@@ -241,7 +255,7 @@
     return out;
   }
   // for the routing tests only: never exposed on the live site (AB-039); the tests set window.AFP_TEST
-  if (window.AFP_TEST === true) window.AFPSwapTest = { swapMana: r => swapMana(r), swapRcMax: r => swapRcMax(r), paths, addTok, checkCodes: () => checkCodes(), codeOk: id => CODE_OK.has(id), setPools: p => { POOLS = p; }, best: (...a) => best(...a), quoteWithFee: (...a) => quoteWithFee(...a), safetyHtml: ids => safetyHtml(ids), maxUnderImpact: (...a) => maxUnderImpact(...a), impactLine: (...a) => impactLine(...a), planLegs: (...a) => planLegs(...a), segments: (...a) => segments(...a), loadTokens: () => loadTokens(), sureDec: id => sureDec(id), tokInfo: id => TOK.get(id) }; // for the routing tests only
+  if (window.AFP_TEST === true) window.AFPSwapTest = { start: () => { STARTED = true; }, poolsChanged: () => poolsChanged(), swapMana: r => swapMana(r), swapRcMax: r => swapRcMax(r), paths, addTok, checkCodes: () => checkCodes(), codeOk: id => CODE_OK.has(id), setPools: p => { POOLS = p; }, best: (...a) => best(...a), quoteWithFee: (...a) => quoteWithFee(...a), safetyHtml: ids => safetyHtml(ids), maxUnderImpact: (...a) => maxUnderImpact(...a), impactLine: (...a) => impactLine(...a), planLegs: (...a) => planLegs(...a), segments: (...a) => segments(...a), loadTokens: () => loadTokens(), sureDec: id => sureDec(id), tokInfo: id => TOK.get(id) }; // for the routing tests only
   // rough: price on the last known reserves only (no chain reads). Used to show an estimate at once while the live
   // quote loads; a rough quote is never used to build a transaction.
   // base (optional): pool id -> reserves after earlier legs of the same rebalance (planLegs), so each leg is priced
@@ -610,6 +624,7 @@
   // The rebalance page uses the same engine as the swap box (one routing and transaction builder, not two).
   // Read-only helpers plus the planner; sending still goes through AFP.review / AFP.send and the wallet.
   window.AFPSwapEngine = {
+    poolsChanged: () => poolsChanged().catch(e => console.warn('swap', e)),
     planLegs: (from, legs, opt) => { buildPools(); return planLegs(from, legs, opt); },
     legOps: (r, base) => legOps(r, base),
     // all legs of one transaction: their 0.1% fees as ONE transfer per token paid with (a rebalance pays with one
@@ -783,7 +798,7 @@
   document.addEventListener('DOMContentLoaded', () => {
     const ready = async () => {
       if (!window.AFP || !A().KDX_DONE) return setTimeout(ready, 150);
-      await loadTokens(); buildPools(); checkCodes(); // in the background: routing starts at once with listed middles only
+      await loadTokens(); STARTED = true; buildPools(); checkCodes(); // in the background: routing starts at once with listed middles only
       const vusdt = [...TOK.values()].find(t => t.sym === 'vUSDT');
       TO = TO || (vusdt ? vusdt.id : null);
       // pre-filled from the Best route page: ./?from=<token>&to=<token>&amount=<n>. A link may only pre-select tokens

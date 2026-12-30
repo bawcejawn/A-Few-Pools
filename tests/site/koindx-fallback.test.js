@@ -99,6 +99,21 @@ test('an answer that is not a pool list, or an empty one, is a failure (it never
   }
 });
 
+test('a slow answer is not an outage: once KoinDX answers, the rest of the list gets more time', async () => {
+  const { K, ctx, seen } = load();
+  const f = ctx.fetch;
+  ctx.fetch = async (url, o) => (url.includes('koindx') ? { ok: true, json: async () => { await new Promise(r => setTimeout(r, 20)); seen.now += 8000; return { result: url.endsWith('page=1') ? [API_PAIR] : [] }; } } : f(url, o));
+  assert.strictEqual((await K.pairs()).src, 'koindx');
+});
+
+test('a silent server is tried again after a minute; the visitor\'s own lost connection or leaving the page marks nothing', async () => {
+  const one = load({ api: 'hang' }); await one.K.pairs();
+  const n = one.seen.api; one.seen.now += one.K.SLOW_MS + 1; await one.K.pairs();
+  assert.ok(one.seen.api > n);
+  const off = load(); off.ctx.navigator = { onLine: false }; await off.K.pairs();
+  assert.deepStrictEqual(off.store, {});
+});
+
 test('the dead server is not asked again for 5 minutes (also after a page change), then it is tried again', async () => {
   const session = {}, one = load({ session });
   await one.K.pairs(); const n = one.seen.api, c = one.seen.chain.length;
@@ -121,7 +136,8 @@ test('one node failing: the other is asked; pools no node answers for are left o
   assert.strictEqual((await one.K.pairs()).pairs.length, one.K.known().length);
   const gone = one.K.known()[3].id;
   const two = load({ chain: id => (id === gone ? null : reserves(10n ** 12n, 10n ** 12n)) });
-  assert.ok(!(await two.K.pairs()).pairs.some(p => p.id === gone));
+  const r2 = await two.K.pairs();
+  assert.ok(!r2.pairs.some(p => p.id === gone)); assert.deepStrictEqual([...r2.unread], [gone]);
   const three = load({ chain: () => 'hang' });
   await assert.rejects(three.K.pairs(), /no KoinDX pool could be read/);
 });
@@ -147,14 +163,15 @@ test('pools of the last KoinDX list are read too, but only well-formed ones', as
 });
 
 // ---------- the swap page ----------
-function swapPage(pairs) {
-  const ctx = { AFP_TEST: true, console: { warn() {} }, setTimeout: () => 0, URLSearchParams, localStorage: { getItem: () => null, setItem() {} },
-    document: { getElementById: () => null, addEventListener() {} }, fetch: async () => { throw new Error('offline'); } };
+function swapPage(pairs, { fetch, meta, timer = () => 0 } = {}) {
+  const ctx = { AFP_TEST: true, console: { warn() {} }, setTimeout: timer, URLSearchParams, localStorage: { getItem: () => null, setItem() {} },
+    document: { getElementById: () => null, addEventListener() {} }, fetch: fetch || (async () => { throw new Error('offline'); }) };
   ctx.window = ctx; vm.createContext(ctx);
   for (const f of ['js/official-tokens.js', 'js/token-safety.js', 'js/loopcore.js']) vm.runInContext(src(f), ctx, { filename: f });
   ctx.POOLS_CONFIG = { tokens: [{ sym: 'KOIN', id: KOIN, dec: 8 }] };
-  ctx.AFP = { T: { KOIN: { id: KOIN, sym: 'KOIN', dec: 8 } }, pools: [], KDX_RAW: pairs, KDX_DONE: true };
+  ctx.AFP = { T: { KOIN: { id: KOIN, sym: 'KOIN', dec: 8 } }, pools: [], KDX_RAW: pairs, KDX_DONE: true, provider: { invokeGetContractMetadata: async id => ({ value: { hash: meta ? meta(id, ctx.AFPSafety) : '' } }) } };
   vm.runInContext(src('js/swap.js'), ctx, { filename: 'swap.js' });
+  ctx.AFPSwapTest.page = ctx;
   return ctx.AFPSwapTest;
 }
 const UP = '17t977jJZ7DYKPQsjqtStbpvmde1DditXW', X = '1Htbqhoi9ixk1VvvKDhSinD5PcnJvzDSjH';
@@ -174,6 +191,28 @@ test('swap: being in the saved list never makes a token listed: no route THROUGH
   assert.match(S.safetyHtml([FAKE]), /not the real vUSDT/);
 });
 
+test('swap: the safety card gives a pool\'s size in KOIN when there is no dollar figure', () => {
+  const S = koin => { const s = swapPage([pair('p1', tk(KOIN, 'KOIN'), tk(X, 'KAS'), koin)]); s.start(); s.poolsChanged(); return s.safetyHtml([X]); };
+  assert.match(S(200000), /1 pool; the deepest holds about 200,000 KOIN in all\./); assert.match(S(600), /600 KOIN in all: very thin/);
+});
+
+test('swap: tokens of pools that come in after the start get their code check too', async () => {
+  const p1 = pair('p1', tk(KOIN, 'KOIN'), tk(X, 'KAS'), 20000), p2 = pair('p2', tk(X, 'KAS'), tk(UP, 'UP'), 20000);
+  const S = swapPage([], { meta: (id, safety) => safety.KNOWN_CODE[0] });
+  S.start(); await S.checkCodes(); assert.ok(!S.codeOk(X));
+  S.page.AFP.KDX_RAW = [p1, p2]; await S.poolsChanged();
+  assert.ok(S.codeOk(X)); assert.ok((await S.best(KOIN, UP, 10n ** 8n, { rough: true, code: true })).out > 0n);
+});
+
+test('swap: a token list later than 6 seconds does not hold the start up, and still counts when it comes', async () => {
+  let late, give;
+  const S = swapPage([], { timer: (f, ms) => { if (ms === 6000) late = f; return 0; }, fetch: () => new Promise(r => { give = () => r({ json: async () => ({ tokens: [{ address: X, symbol: 'KAS', name: 'Kaspa', decimals: 8 }] }) }); }) });
+  const loaded = S.loadTokens(); late(); await loaded; S.start();
+  assert.ok(!S.tokInfo(X));
+  give(); await new Promise(r => setTimeout(r, 20));
+  assert.ok(S.tokInfo(X).listed);
+});
+
 test('the pages: helper loaded before its users, none asks KoinDX\'s pool server itself, and the token list has a deadline', () => {
   for (const [f, js] of [['index.html', ['pools.js']], ['route.html', ['route.js', 'orderbook-page.js']], ['holders.html', ['holders.js']], ['tokens.html', ['tokens-page.js']]]) {
     const h = src(f), i = h.indexOf('js/koindx-pools.js?v=');
@@ -181,11 +220,11 @@ test('the pages: helper loaded before its users, none asks KoinDX\'s pool server
     if (f !== 'holders.html') { const v = h.indexOf('js/koin-value.js?v='); assert.ok(v > 0 && v < i, `${f}: pool sizes need js/koin-value.js`); }
     assert.match(h, /connect-src [^;]*https:\/\/api\.koinos\.io https:\/\/api\.koinosblocks\.com/, f);
   }
-  for (const f of ['js/swap.js', 'js/tokens-page.js']) assert.match(src(f), /Promise\.race\(\[[^\n]*tokens\.koindx\.com[\s\S]{0,140}no answer in time'\)\), 6000\)/, f);
+  assert.match(src('js/tokens-page.js'), /Promise\.race\(\[[^\n]*tokens\.koindx\.com[^\n]*no answer in time'\)\), 6000\)/);
   assert.ok(!/\.sign\(|signTransaction|sendTransaction|submit_transaction|kondor/i.test(src('js/koindx-pools.js')), 'read only');
 });
 
-test('pools page: chain-read pools are never saved as KoinDX\'s list, and a thin read keeps the pools it has', async () => {
+test('pools page: chain-read pools are never saved as KoinDX\'s list, and a pool no node answered for keeps its row', async () => {
   const s = src('js/pools.js'), a = s.indexOf('  async function loadMarket() {'), b = s.indexOf('// ---------- any token', a);
   const run = async (res, had) => {
     const out = { saved: 0, used: null };
@@ -196,6 +235,7 @@ test('pools page: chain-read pools are never saved as KoinDX\'s list, and a thin
   const p = [pair('p1', tk(KOIN, 'KOIN'), tk(UP, 'UP'), 1)];
   assert.deepStrictEqual(await run({ src: 'koindx', pairs: p }, []), { saved: 1, used: p, done: true });
   assert.deepStrictEqual(await run({ src: 'chain', pairs: p }, []), { saved: 0, used: p, done: true });
-  assert.deepStrictEqual(await run({ src: 'chain', pairs: p }, [1, 2, 3]), { saved: 0, used: null, done: true });
-  assert.deepStrictEqual(await run(null, [1]), { saved: 0, used: null, done: true });
+  const old = [{ id: 'p1', old: 1 }, { id: 'p2' }, { id: 'p3' }]; // p1 read again, p2 no answer, p3 read and empty
+  assert.deepStrictEqual(await run({ src: 'chain', pairs: p, unread: ['p2'] }, old), { saved: 0, used: [...p, { id: 'p2' }], done: true });
+  assert.deepStrictEqual(await run(null, old), { saved: 0, used: null, done: true });
 });
