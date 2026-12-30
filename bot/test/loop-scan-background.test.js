@@ -76,12 +76,13 @@ test('KoinDX down at a fresh start: the last good list saved on disk is used, wi
   assert.ok(fs.existsSync(path.join(dir, 'koindx-pairs.json')), 'a good scan saved its list');
   const b = setup({ dataDir: dir });
   try {
+    b.bot._fetchListed = async () => { throw new Error('502'); }; // a fresh process: no token list read yet
     b.api.down = true; b.next();
     const f = await b.bot.loopFind();
     assert.ok(f && f.best, 'loops run from the saved list');
     assert.ok(b.bot.scan.saved);
     assert.strictEqual(b.bot.scan.peg.size, 0, 'no 1:1 peg groups without a fresh peg check');
-    assert.deepStrictEqual([...b.bot.scan.listed].sort(), ['koin', 'vhp'], "the saved 'listed' set is not trusted: X goes through the code scan");
+    assert.ok(!b.bot.scan.listed.has(X), "the saved 'listed' set is not trusted: X goes through the code scan");
   } finally { b.done(); }
 });
 

@@ -1168,9 +1168,18 @@ class Bot {
       // of our own"); KoinDX's pools join as soon as its list can be read again (tried every scan, in the background)
       saved = this.loadPairs() || { pairs: [], listed: new Set(['koin', 'vhp']), ago: null };
       this.logEvery('pairs-saved', 3600e3, `KoinDX's pool list could not be read (${e && e.message ? e.message : e}); ${saved.ago ? `loops use the list saved ${saved.ago}, with reserves read from the chain` : 'loops go through our own pools only until it can be read again'}`);
+      // which tokens count as KoinDX-listed: the saved file's own set is never trusted. These count: UP, vETH, vUSDT,
+      // vUSDC (their code is fixed in this source), KoinDX's token list if that one can still be read, and pinned tokens
+      // marked "listed" (KoinDX listed them at the last good scan; their code is re-read against the pin before every
+      // trade). Every other token goes through the code scan, as an unlisted token does.
+      let fresh = null; try { const s = await (this._fetchListed || fetchListed)(); if (Bot.realList(s)) fresh = s; } catch (e2) {}
+      const pins = this.pinsLoad();
+      const pinnedListed = Object.entries((pins && pins.tokens) || {}).filter(([, v]) => v && v.listed === true && v.kind !== 'contract').map(([t]) => t);
+      saved.listed = new Set(['koin', 'vhp', ...Object.keys(GUARD_OFF_CODE), ...pinnedListed, ...(fresh || [])]);
       got = [saved.pairs, saved.listed];
     }
     const [koindx, listed] = got;
+    if (!saved) this.pinsMarkListed(listed);
     // 2026-12-28: KoinDX's own figures can be stale or say $0 for a small pool; the reserves the bot read on chain
     // (sweep + every block's moves) replace them, and each pool also gets a value in KOIN (see poolBig)
     this.overlayChainRes(koindx);
@@ -1192,6 +1201,22 @@ class Bot {
     // the list is as of when this build started (a background build can take seconds): watch moves from there, so a
     // block that came in meanwhile is not skipped (moves re-applied on a fresh list only re-read reserves)
     this.movesFrom = startHead == null ? null : bg && this.movesFrom != null ? Math.min(this.movesFrom, startHead + 1) : startHead + 1;
+  }
+  // a good KoinDX scan marks which pinned tokens KoinDX lists (and unmarks delisted ones): with KoinDX down at a
+  // fresh start, only these (and the fixed-code tokens) count as listed
+  // KoinDX's token list really answered (a failed read gives just koin and vhp)
+  static realList(s) { return !!s && typeof s.has === 'function' && [...s].some(t => t !== 'koin' && t !== 'vhp'); }
+  pinsMarkListed(listed) {
+    const pins = this.pins || (fs.existsSync(path.join(this.dataDir, 'code-pins.json')) ? this.pinsLoad() : null);
+    if (!pins || !pins.tokens || !Bot.realList(listed)) return;
+    let changed = false;
+    for (const [t, v] of Object.entries(pins.tokens)) {
+      if (!v || v.kind === 'contract') continue;
+      const want = listed.has(t);
+      if (want && v.listed !== true) { v.listed = true; changed = true; }
+      else if (!want && v.listed) { delete v.listed; changed = true; }
+    }
+    if (changed) this.pinsSave();
   }
   refreshScanBg(c, fast) {
     if (this._scanBg) return this._scanBg;
@@ -1222,7 +1247,7 @@ class Bot {
       const pairs = j.pairs.filter(ok);
       if (!pairs.length) return null;
       // the saved "listed by KoinDX" set is NOT trusted (a token may have been delisted since, and a file can be
-      // changed): every token of a saved list goes through the code scan, as an unlisted token does
+      // changed): buildScan decides which tokens count as listed (pinned tokens, or KoinDX's token list if it answers)
       return { pairs, listed: new Set(['koin', 'vhp']), ago: `${Math.round(age / 60e3)} min ago` };
     } catch (e) { return null; }
   }
@@ -3657,6 +3682,7 @@ function fairOwn(pairs, own) {
   return (own || []).filter(p => p && eight(p.t0) && eight(p.t1));
 }
 const resetPriceCache = () => { priceCache = { at: 0, map: new Map() }; }; // tests
+const resetListedCache = () => { listedCache = { at: 0, set: new Set(['koin', 'vhp']) }; }; // tests
 const usdOfWith = book => (tokenAddr, raw) => (book.get(tokenAddr) || 0) * Number(raw) / 1e8;
 
 async function getJson(url, tries = 3) {
@@ -3682,9 +3708,19 @@ async function fetchPairs() {
   return out;
 }
 let listedCache = { at: 0, set: new Set(['koin', 'vhp']) };
+const LISTED_URLS = ['https://tokens.koindx.com/mainnet.json', 'https://raw.githubusercontent.com/koindx/token-list/main/src/tokens/mainnet.json'];
 async function fetchListed() {
   if (Date.now() - listedCache.at < 3600e3) return listedCache.set;
-  try { listedCache = { at: Date.now(), set: new Set(((await getJson('https://tokens.koindx.com/mainnet.json')).tokens || []).map(t => { learnSym(t.address, t.symbol); return t.address; })) }; } catch (e) {}
+  // KoinDX's token list; when its own server is down, the same list from KoinDX's public GitHub repository (2026-12-30:
+  // its servers gave 502 for hours). A list with no tokens is not taken.
+  for (const url of LISTED_URLS) {
+    try {
+      const toks = (await getJson(url)).tokens;
+      if (!Array.isArray(toks) || !toks.some(t => t && typeof t.address === 'string' && t.address !== 'koin' && t.address !== 'vhp')) continue;
+      listedCache = { at: Date.now(), set: new Set(toks.filter(t => t && typeof t.address === 'string').map(t => { learnSym(t.address, t.symbol); return t.address; })) };
+      break;
+    } catch (e) {}
+  }
   return listedCache.set;
 }
 
@@ -3692,4 +3728,4 @@ async function fetchListed() {
 // target's deadline together) is forgotten
 Bot.UPGRADE_TARGET_MS = 5 * 60e3;
 Bot.UPGRADE_STUCK_MS = 30 * 60e3;
-module.exports = { KNOWN_CODE, LAUNCH, Bot, priceBook, bookFrom, resetPriceCache, usdOfWith, symOf, learnSym, amt, consoleLine, useColor };
+module.exports = { KNOWN_CODE, LAUNCH, Bot, priceBook, bookFrom, resetPriceCache, resetListedCache, fetchListed, usdOfWith, symOf, learnSym, amt, consoleLine, useColor };
