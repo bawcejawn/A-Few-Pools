@@ -25,6 +25,12 @@ test('a second send before the first lands (nonce) says wait a minute', () => {
   assert.match(M.explain(new Error('invalid account nonce'), {}), /^Your last transaction is still going through\. Nothing new was sent\./);
 });
 
+test('a swap refused for its minimum is told in plain words, not as the raw chain error (Carl 2026-12-30)', () => {
+  const m = M.explain(new Error('{"error":"below min_out","code":1,"logs":["transaction reverted: below min_out"]}'), { mana: 500 });
+  assert.match(m, /^The price moved past your slippage limit, so the swap was refused\. Nothing was traded\./);
+  assert.doesNotMatch(m, /min_out|[{}]/);
+});
+
 test('too little mana says how much the wallet has and what this needs', () => {
   for (const e of LOW) assert.strictEqual(M.explain(e, { mana: 1.234, need: 7.9 }), 'Not enough mana to send this. Nothing was traded. Your wallet has about 1.23 KOIN of mana. This needs about 7.90 KOIN of mana. Mana comes from the KOIN in your wallet and refills by itself over about 5 days. Wait a while, or add a little KOIN, then try again.');
   assert.match(M.explain(LOW[0], { mana: 0.3 }), /about 0\.30 KOIN of mana\. A swap usually needs about 3 KOIN of mana\./);
@@ -80,6 +86,6 @@ test('every message has a Spanish line', () => {
   const w = {}; vm.runInNewContext(src('js/i18n-es.js'), { window: w }); const ES = w.AFP_I18N.es;
   const has = s => Object.prototype.hasOwnProperty.call(ES.text, s) || ES.patterns.some(([en]) => new RegExp('^' + en.split(/\{\d\}/).map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\S+') + '$').test(s));
   const lock = new Error('insufficient mana for transfer');
-  const all = [M.explain(BUSY[0]), M.explain(new Error('invalid account nonce')), M.low({}), M.low({ mana: 1 }), M.low({ need: 4 }), M.low({ mana: 1, need: 4 }), M.explain(lock, {}), M.explain(lock, { mana: 9 })];
+  const all = [M.explain(BUSY[0]), M.explain(new Error('invalid account nonce')), M.explain(new Error('below min_out')), M.low({}), M.low({ mana: 1 }), M.low({ need: 4 }), M.low({ mana: 1, need: 4 }), M.explain(lock, {}), M.explain(lock, { mana: 9 })];
   for (const s of all) assert.ok(has(s), 'no Spanish line for: ' + s);
 });
