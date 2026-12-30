@@ -19,9 +19,10 @@ const BOT = '1BotAddressxxxxxxxxxxxxxxxxxxxxxx', E8 = 100000000n, BAD = 'd'.repe
 
 function mk(code = {}, extra = {}, loops = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ab205-'));
+  // B-04: the test's KoinDX pairs (P..) run the KoinDX pair code
   const known = { [ADDR.PERIPHERY]: ROUTER_CODE, [ADDR.VHP_PAIR]: PAIR_CODE, [POOL]: POOL_BUILDS[0] };
   const st = { code, alerts: [], logs: [], records: [], sent: [], h: 1 };
-  const chain = { get lastHead() { return { height: st.h }; }, async codeHash(id) { const c = st.code[id] ?? known[id] ?? 'a'.repeat(64); if (c instanceof Error) throw c; return c; }, ...extra };
+  const chain = { get lastHead() { return { height: st.h }; }, async codeHash(id) { const c = st.code[id] ?? known[id] ?? (/^P[A-Z0-9]$/.test(id) ? PAIR_CODE : 'a'.repeat(64)); if (c instanceof Error) throw c; return c; }, ...extra };
   const bot = new Bot({ mode: 'live', rpc: [], producerAddress: '1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd', reserveKoin: 100, lowBalanceKoin: 150, pollMs: 3000, remotePause: false,
     vhp: { enabled: false }, loops: { enabled: true, allowTokens: [], ...loops }, paper: { startKoin: 1000 }, ownPools: { contract: POOL, pairs: [] }, fees: { compound: false } },
   { chain, dataDir: dir, signer: { getAddress: () => BOT }, notifier: { async send(k, key) { st.alerts.push(key); return true; }, dailyDue() { return null; } }, stopFile: path.join(dir, 'STOP') });
