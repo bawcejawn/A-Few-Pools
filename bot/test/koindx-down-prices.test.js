@@ -78,3 +78,16 @@ test('KoinDX down: one pass with other-token loops asks KoinDX for prices at mos
     assert.ok(Date.now() - t < 30e3, 'three passes in under 30 s');
   } finally { global.fetch = of; b.done(); require('../src/bot').resetPriceCache(); }
 });
+
+test('a block pass that runs over a minute says so in the log', async () => {
+  const b = setup({});
+  try {
+    const lines = []; b.bot.log = m => lines.push(m);
+    b.bot.busy = true; b.bot.tickAt = Date.now() - 75e3;
+    await b.bot.tick();
+    assert.ok(lines.some(m => /block pass started 75 s ago is still running/.test(m)), lines.join('\n'));
+    b.bot.tickAt = Date.now() - 10e3; lines.length = 0; b.bot.logged = new Map();
+    await b.bot.tick();
+    assert.ok(!lines.some(m => /still running/.test(m)), 'not for a short pass');
+  } finally { b.done(); }
+});

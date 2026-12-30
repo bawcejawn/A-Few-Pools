@@ -41,3 +41,41 @@ test('every read of KoinDX\'s servers has a deadline', async () => {
   try { resetListedCache(); await fetchListed(); } finally { global.fetch = orig; resetListedCache(); }
   assert.ok(seen.length >= 1 && seen.every(s => s && typeof s.aborted === 'boolean'), 'an AbortSignal on every request');
 });
+
+test('KoinDX never read since the start: prices come from the pools on chain (KOIN/stablecoin and KOIN pools)', async () => {
+  resetPriceCache();
+  const VUSDT = '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh', A = '1Atokenaaaaaaaaaaaaaaaaaaaaaaaaaa';
+  // KOIN at $0.002 (10,000 vUSDT for 5,000,000 KOIN), A at 2 KOIN
+  const chainPools = [
+    { id: 'S', t0: 'koin', t1: VUSDT, r0: 5000000, r1: 10000, usd: 0, k0: 8, k1: 8 },
+    { id: 'P', t0: 'koin', t1: A, r0: 200000, r1: 100000, usd: 0, k0: 8, k1: 8 },
+  ];
+  let calls = 0;
+  const down = async () => { calls++; throw new Error('502 https://api.koindx.com/v2/pairs'); };
+  const book = await priceBook(null, down, chainPools);
+  const { ADDR } = require('../src/chain');
+  assert.ok(Math.abs(book.get(ADDR.KOIN) - 0.002) < 1e-9, 'KOIN from its stablecoin pool');
+  assert.ok(Math.abs(book.get(A) / book.get(ADDR.KOIN) - 2) < 1e-9, 'A from its KOIN pool');
+  await priceBook(null, down, chainPools); await priceBook(null, down, chainPools);
+  assert.strictEqual(calls, 1);
+  // no stablecoin pool on chain: no KOIN dollar price, so no book (callers fail closed)
+  resetPriceCache();
+  await assert.rejects(() => priceBook(null, down, [chainPools[1]]), /502/);
+  resetPriceCache();
+});
+
+test('with a last good book, KoinDX is read behind it: the caller never waits', async () => {
+  resetPriceCache();
+  const pairs = [{ id: 'P', t0: 'koin', t1: '1Atokenaaaaaaaaaaaaaaaaaaaaaaaaaa', r0: 1000, r1: 2000, usd: 100, k0: 8, k1: 8 }];
+  const good = await priceBook(null, async () => pairs);
+  const realNow = Date.now; Date.now = () => realNow() + 11 * 60e3;
+  try {
+    let calls = 0;
+    const hang = () => { calls++; return new Promise(() => {}); }; // a server that never answers
+    const t = realNow();
+    assert.strictEqual(await priceBook(null, hang), good);
+    assert.strictEqual(await priceBook(null, hang), good);
+    assert.ok(realNow() - t < 500, 'answered at once');
+    assert.strictEqual(calls, 1, 'one read at a time');
+  } finally { Date.now = realNow; resetPriceCache(); }
+});
