@@ -95,7 +95,11 @@ async function openPage(wif) {
   // runs unchanged, so a pool build missing from the pins still fails this test.
   const proto = w.Provider.prototype, readMeta = proto.invokeGetContractMetadata;
   const POOL_SHA = require('crypto').createHash('sha256').update(fs.readFileSync(path.join(ROOT, 'contracts', 'pool', 'build', 'release', 'pool.wasm'))).digest('hex');
+  const TOKEN_SHA = require('crypto').createHash('sha256').update(fs.readFileSync(path.join(__dirname, 'fixtures', 'kcs4-token.wasm'))).digest('hex');
   proto.invokeGetContractMetadata = async function (id) {
+    // the same stand-in for the three test tokens (run.js uploaded fixtures/kcs4-token.wasm), once the test asks for it:
+    // "Create a pool" reads a token's code to learn its tax, and must refuse while the node can't show it
+    if (w.__showTokenCode && Object.values(D.tokens).includes(id)) return { value: { hash: '0x1220' + TOKEN_SHA } };
     let r = null; try { r = await readMeta.call(this, id); } catch (e) { if (id !== D.pool) throw e; console.log('  [code pin] the local node could not read the pool metadata:', String(e && e.message).slice(0, 120)); }
     if (id === D.pool && !(r && r.value && r.value.hash)) return { value: Object.assign({}, r && r.value, { hash: '0x1220' + POOL_SHA, authorizes_call_contract: true, authorizes_transaction_application: true, authorizes_upload_contract: true }) }; // flags as the live pool has them
     return r;
@@ -129,6 +133,9 @@ async function main() {
 
   // (vUSDT -> vETH: the local chain's KOIN build has no approve, mainnet KOIN does)
   // the token picker: choose "You pay", then "You receive"
+  // the picker lists what is loaded when it opens: wait until the swap box has its tokens (it then preselects vUSDT)
+  const t0 = Date.now(); await waitFor(() => /vUSDT/.test(t.$('sToBtn').textContent), 60000, 'the swap box to load its tokens');
+  console.log('  swap box ready after', Date.now() - t0, 'ms');
   const pickTok = async (btn, id) => {
     t.$(btn).click();
     const row = await waitFor(() => t.w.document.querySelector(`#tpList .tpRow[data-id="${id}"]`), 15000, 'token row ' + id);
@@ -213,6 +220,13 @@ async function main() {
   await idle(); // the claim's after-send refresh (more chain reads since AB-116/117) must end before the next send
   set(o.$('cA'), 'vUSDT'); set(o.$('cB'), 'vUSDC'); set(o.$('cFee'), '30');
   set(o.$('cAmtA'), '100'); set(o.$('cAmtB'), '120'); // AB-006: the pool is created and filled in one transaction
+  // a token whose code can't be read (this old local node shows none): refused, and no pool is made
+  o.$('cGo').click();
+  const refusal = await waitFor(() => o.toastLog.find(x => /Could not read vUSDT's settings from the chain, so its tax is not known/.test(x)), 30000, 'the unread tax to stop the create');
+  await idle();
+  const none = (await new Contract({ id: D.pool, abi: POOL_ABI, provider }).functions.get_pool({ token_a: D.tokens.tUSDT, token_b: D.tokens.tUSDC })).result;
+  check('a token whose tax can\'t be read stops "Create a pool": nothing is sent', !!refusal && !(none && none.exists), none);
+  o.w.__showTokenCode = true;
   o.$('cGo').click();
   await waitFor(() => o.w.KP.pools.some(x => (x.A + x.B).includes('vUSDT') && (x.A + x.B).includes('vUSDC')), 90000, 'new pool');
   const np = o.w.KP.pools.find(x => (x.A + x.B).includes('vUSDT') && (x.A + x.B).includes('vUSDC'));
@@ -263,7 +277,10 @@ async function main() {
   await waitFor(async () => !Number(((await PC.functions.get_upgrade()).result || {}).announced_at || 0), 90000, 'cancel');
   check('owner cancels it from the page', true);
   check('the page has no button to switch the 48-hour delay on (one way, done later on purpose)', !o.w.document.body.innerHTML.includes('enable_upgrade_delay') && !((await PC.functions.get_upgrade_delay()).result || {}).value);
-  check('no page errors (owner)', !o.errors.length, o.errors.slice(0, 3));
+  // (the one refusal this test asked for above is reported as an error too; anything else, or a second one, still fails)
+  const asked = o.errors.findIndex(x => /^Error: Could not read vUSDT's settings from the chain, so its tax is not known\. Try again in a moment\.$/.test(x.split('\n')[0]));
+  const others = o.errors.filter((x, i) => i !== asked);
+  check('no page errors (owner)', !others.length, others.slice(0, 3));
   o.close();
 }
 
