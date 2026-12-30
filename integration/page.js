@@ -73,8 +73,10 @@ async function openPage(wif) {
         ],
       };
       // the stand-in for Kondor's signer: sign with the test key and broadcast
-      w.__sign = async (tx) => JSON.parse(JSON.stringify(await signer.signTransaction(JSON.parse(JSON.stringify(tx)))));
+      w.__sends = 0; // how often the page asked the wallet to sign or send
+      w.__sign = async (tx) => { w.__sends++; return JSON.parse(JSON.stringify(await signer.signTransaction(JSON.parse(JSON.stringify(tx))))); };
       w.__send = async (tx) => {
+        w.__sends++;
         const signed = await signer.signTransaction(JSON.parse(JSON.stringify(tx)));
         const { receipt } = await provider.sendTransaction(signed, true);
         return { transaction: signed, receipt };
@@ -99,8 +101,9 @@ async function openPage(wif) {
   proto.invokeGetContractMetadata = async function (id) {
     // the same stand-in for the three test tokens (run.js uploaded fixtures/kcs4-token.wasm), once the test asks for it:
     // "Create a pool" reads a token's code to learn its tax, and must refuse while the node can't show it
-    if (w.__showTokenCode && Object.values(D.tokens).includes(id)) return { value: { hash: '0x1220' + TOKEN_SHA } };
-    let r = null; try { r = await readMeta.call(this, id); } catch (e) { if (id !== D.pool) throw e; console.log('  [code pin] the local node could not read the pool metadata:', String(e && e.message).slice(0, 120)); }
+    const isToken = Object.values(D.tokens).includes(id);
+    if (isToken && !w.__showTokenCode) throw new Error('the node could not show this token\'s code (stand-in)');
+    let r = null; try { r = await readMeta.call(this, id); } catch (e) { if (isToken && /attempted to call unknown rpc/.test(String(e && e.message))) return { value: { hash: '0x1220' + TOKEN_SHA } }; if (id !== D.pool) throw e; console.log('  [code pin] the local node could not read the pool metadata:', String(e && e.message).slice(0, 120)); }
     if (id === D.pool && !(r && r.value && r.value.hash)) return { value: Object.assign({}, r && r.value, { hash: '0x1220' + POOL_SHA, authorizes_call_contract: true, authorizes_transaction_application: true, authorizes_upload_contract: true }) }; // flags as the live pool has them
     return r;
   };
@@ -220,12 +223,13 @@ async function main() {
   await idle(); // the claim's after-send refresh (more chain reads since AB-116/117) must end before the next send
   set(o.$('cA'), 'vUSDT'); set(o.$('cB'), 'vUSDC'); set(o.$('cFee'), '30');
   set(o.$('cAmtA'), '100'); set(o.$('cAmtB'), '120'); // AB-006: the pool is created and filled in one transaction
-  // a token whose code can't be read (this old local node shows none): refused, and no pool is made
+  // a token whose code can't be read: refused, nothing signed or sent, and no pool is made
+  const sends = o.w.__sends;
   o.$('cGo').click();
   const refusal = await waitFor(() => o.toastLog.find(x => /Could not read vUSDT's settings from the chain, so its tax is not known/.test(x)), 30000, 'the unread tax to stop the create');
   await idle();
   const none = (await new Contract({ id: D.pool, abi: POOL_ABI, provider }).functions.get_pool({ token_a: D.tokens.tUSDT, token_b: D.tokens.tUSDC })).result;
-  check('a token whose tax can\'t be read stops "Create a pool": nothing is sent', !!refusal && !(none && none.exists), none);
+  check('a token whose tax can\'t be read stops "Create a pool": nothing is signed or sent', !!refusal && sends > 0 && o.w.__sends === sends && !(none && none.exists), { before: sends, after: o.w.__sends, pool: none });
   o.w.__showTokenCode = true;
   o.$('cGo').click();
   await waitFor(() => o.w.KP.pools.some(x => (x.A + x.B).includes('vUSDT') && (x.A + x.B).includes('vUSDC')), 90000, 'new pool');
