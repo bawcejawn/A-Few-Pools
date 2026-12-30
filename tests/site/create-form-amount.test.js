@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const src = require('fs').readFileSync(require('path').join(__dirname, '../../js/pools.js'), 'utf8');
-test('switching to a token with no price clears the filled-in amount; a typed amount stays', () => {
+test('switching to a token with no price clears the filled-in amount; a typed amount stays then', () => {
   const el = { cPx: {}, cAmtA: { value: '100' }, cAmtB: { value: '' } }; let px = 0.000006;
   const from = src.indexOf("const cPrice = "), code = src.slice(src.indexOf('\n', from), src.indexOf("for (const id of ['cA', 'cB']) $(id).addEventListener('change', cFill)"));
   const cFill = new Function('$', 'cPrice', 'fmt', 'document', 'cLabel', code + ' return cFill;')(id => el[id], () => px, String, {}, () => {});

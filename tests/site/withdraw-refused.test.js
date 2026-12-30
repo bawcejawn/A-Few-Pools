@@ -91,6 +91,7 @@ test('the real answers of a node (local chain, koilib 9.4.1) are read right', as
   }
   for (const [msg, said] of [
     [node('not enough shares'), 'shares'], [node('below minimum amounts'), 'price'],
+    [require('../../js/mana-msg.js').explain(new Error('below min_out')), 'price'], // as send() words it now
     [node('not authorized by account'), null], [node('insufficient rc'), null],
     ['{"error":"pending transaction limit exceeded","code":-32603,"logs":[]}', null], // never ran on the chain
   ]) {
