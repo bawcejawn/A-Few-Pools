@@ -2,8 +2,8 @@
 // (On 2026-12-30 api.koindx.com answered 502 for a day while KoinDX's pools and router on the chain worked fine; a
 // visitor without a saved list then only got routes through A Few Pools' own pools.)
 // - KoinDX's server gets API_MS to start answering, then BODY_MS for the rest (a slow phone line is not an outage). If it
-//   answers with an error it is left alone for DOWN_MS (this tab), after silence or a lost connection for SLOW_MS, so no
-//   quote or refresh waits for it again and again.
+//   answers with an error it is left alone for DOWN_MS (this tab); after silence, or a failure the browser gives no reason
+//   for (an error page without CORS headers looks like that), for SLOW_MS. So no quote or refresh waits for it each time.
 // - Then the pools in the list below (and `extra`, the browser's last list) are read from the chain: reserves only,
 //   each read with its own deadline, CHAIN_MS for all of them. A pool that could not be read is left out.
 // - The list only says which pools exist. It carries no price and no "listed" mark: a token's status still comes from
@@ -219,7 +219,7 @@
   // </list>
   const API = 'https://api.koindx.com/v2/pairs?pageSize=100&page=';
   const NODES = ['https://api.koinos.io', 'https://api.koinosblocks.com'];
-  const API_MS = 5000, BODY_MS = 10000, SLOW_MS = 60e3, READ_MS = 4000, CHAIN_MS = 10000, DOWN_MS = 5 * 60e3, FRESH_MS = 60e3, PARALLEL = 8, MAX_EXTRA = 200, FIRST = 48;
+  const API_MS = 5000, BODY_MS = 5000, SLOW_MS = 60e3, READ_MS = 4000, CHAIN_MS = 10000, DOWN_MS = 5 * 60e3, FRESH_MS = 60e3, PARALLEL = 8, MAX_EXTRA = 200, FIRST = 48;
   const DOWN_KEY = 'afp-kdx-down';
   const isAddr = a => typeof a === 'string' && /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(a);
   const KOIN = '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', VHP = '12Y5vW6gk8GceH53YfRkRre2Rrcsgw7Naq';

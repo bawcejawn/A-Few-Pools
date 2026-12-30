@@ -12,7 +12,7 @@ const KOIN = '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', VHP = '12Y5vW6gk8GceH53YfRkRr
 const varint = n => { const o = []; let v = BigInt(n); do { let b = Number(v & 127n); v >>= 7n; if (v) b |= 128; o.push(b); } while (v); return o; };
 const reserves = (a, b) => Buffer.from([16, ...varint(a), 24, ...varint(b)]).toString('base64url');
 // api: 'down' (502 page) | 'hang' | a function page -> body; chain: (pool id, node url) -> base64 answer, 'hang', or null (node error)
-function load({ api = 'down', chain = () => reserves(10n ** 13n, 10n ** 13n), session = {} } = {}) {
+function load({ api = 'down', chain = () => reserves(10n ** 13n, 10n ** 13n), session = {}, on = false } = {}) {
   const seen = { api: 0, chain: [], now: 1e12, inFlight: 0, max: 0 };
   const store = session;
   const ctx = {
@@ -37,6 +37,7 @@ function load({ api = 'down', chain = () => reserves(10n ** 13n, 10n ** 13n), se
       return a ? { ok: true, json: async () => ({ result: { result: a } }) } : { ok: false, status: 429, json: async () => ({}) };
     },
   };
+  if (on) { seen.on = {}; ctx.addEventListener = (k, f) => { seen.on[k] = f; }; }
   ctx.window = ctx;
   vm.createContext(ctx);
   for (const f of ['js/koin-value.js', 'js/koinprice.js', 'js/koindx-pools.js']) vm.runInContext(src(f), ctx, { filename: f });
@@ -102,7 +103,8 @@ test('an answer that is not a pool list, or an empty one, is a failure (it never
 test('a slow answer is not an outage: once KoinDX answers, the rest of the list gets more time', async () => {
   const { K, ctx, seen } = load();
   const f = ctx.fetch;
-  ctx.fetch = async (url, o) => (url.includes('koindx') ? { ok: true, json: async () => { await new Promise(r => setTimeout(r, 20)); seen.now += 8000; return { result: url.endsWith('page=1') ? [API_PAIR] : [] }; } } : f(url, o));
+  // timers fire after 80 ms here: 50 ms to start and 60 ms more for the body only fits when the body has its own deadline
+  ctx.fetch = async (url, o) => (url.includes('koindx') ? await new Promise(r => setTimeout(r, 50)) || { ok: true, json: async () => { await new Promise(r => setTimeout(r, 60)); return { result: url.endsWith('page=1') ? [API_PAIR] : [] }; } } : f(url, o));
   assert.strictEqual((await K.pairs()).src, 'koindx');
 });
 
@@ -112,6 +114,8 @@ test('a silent server is tried again after a minute; the visitor\'s own lost con
   assert.ok(one.seen.api > n);
   const off = load(); off.ctx.navigator = { onLine: false }; await off.K.pairs();
   assert.deepStrictEqual(off.store, {});
+  const go = load({ on: true }); go.seen.on.pagehide(); await go.K.pairs(); assert.deepStrictEqual(go.store, {});
+  go.seen.on.pageshow(); await go.K.pairs(); assert.notDeepStrictEqual(go.store, {});
 });
 
 test('the dead server is not asked again for 5 minutes (also after a page change), then it is tried again', async () => {
@@ -194,6 +198,10 @@ test('swap: being in the saved list never makes a token listed: no route THROUGH
 test('swap: the safety card gives a pool\'s size in KOIN when there is no dollar figure', () => {
   const S = koin => { const s = swapPage([pair('p1', tk(KOIN, 'KOIN'), tk(X, 'KAS'), koin)]); s.start(); s.poolsChanged(); return s.safetyHtml([X]); };
   assert.match(S(200000), /1 pool; the deepest holds about 200,000 KOIN in all\./); assert.match(S(600), /600 KOIN in all: very thin/);
+  // a small pool with an old dollar figure next to a deep one known in KOIN: the deep one counts
+  const card = p => S(1) && swapPage([]).page.AFPSafety.card({ sym: 'KAS', id: X }, p);
+  assert.match(card([{ usd: 8 }, { usd: 0, koin: 200000 }]).lines.at(-1).text, /2 pools; .* 200,000 KOIN in all\.$/);
+  assert.match(card([{ usd: 5000, koin: 500000 }, { usd: 0, koin: 600 }]).lines.at(-1).text, /2 pools; .*\$5,000\.$/);
 });
 
 test('swap: tokens of pools that come in after the start get their code check too', async () => {
@@ -211,6 +219,16 @@ test('swap: a token list later than 6 seconds does not hold the start up, and st
   assert.ok(!S.tokInfo(X));
   give(); await new Promise(r => setTimeout(r, 20));
   assert.ok(S.tokInfo(X).listed);
+});
+
+test('AB-044: a late token list landing while a token\'s decimals are read on chain does not undo them', async () => {
+  let late, give, answer;
+  const S = swapPage([], { timer: (f, ms) => { if (ms === 6000) late = f; return 0; }, fetch: () => new Promise(r => { give = () => r({ json: async () => ({ tokens: [{ address: X, symbol: 'KAS', name: 'Kaspa', decimals: 8 }] }) }); }) });
+  const loaded = S.loadTokens(); late(); await loaded; S.start();
+  S.addTok({ id: X, sym: 'KAS', dec: 8 });
+  S.page.AFP.lookupToken = () => new Promise(r => { answer = () => r({ raw: 'KAS', sym: 'KAS', dec: 6 }); });
+  const sure = S.sureDec(X); give(); await new Promise(r => setTimeout(r, 20)); answer(); await sure;
+  assert.deepStrictEqual([S.tokInfo(X).dec, S.tokInfo(X).decOk, S.tokInfo(X).listed], [6, true, true]);
 });
 
 test('the pages: helper loaded before its users, none asks KoinDX\'s pool server itself, and the token list has a deadline', () => {
@@ -238,4 +256,16 @@ test('pools page: chain-read pools are never saved as KoinDX\'s list, and a pool
   const old = [{ id: 'p1', old: 1 }, { id: 'p2' }, { id: 'p3' }]; // p1 read again, p2 no answer, p3 read and empty
   assert.deepStrictEqual(await run({ src: 'chain', pairs: p, unread: ['p2'] }, old), { saved: 0, used: [...p, { id: 'p2' }], done: true });
   assert.deepStrictEqual(await run(null, old), { saved: 0, used: null, done: true });
+});
+
+test('pools page: when it started with the biggest pools, the swap box is told once the rest is there', async () => {
+  const s = src('js/pools.js'), a = s.indexOf('  async function loadMarket() {'), b = s.indexOf('// ---------- any token', a);
+  const run = async had => {
+    const log = [];
+    await new Function('T', 'CFG', 'window', 'log', 'had', `let MARKET = {}, MARKET_KOINPX = 0, KDX_DONE = false, KDX_RAW = had; const useKdx = x => { KDX_RAW = x; log.push(x.length); };\n${s.slice(a, b)}\nreturn loadMarket();`)(
+      { KOIN: { id: KOIN } }, { tokens: [] }, { AFPSwapEngine: { poolsChanged: () => log.push('told') }, AFPKoindx: { pairs: async ({ first }) => { const p = [pair('p1', tk(KOIN, 'KOIN'), tk(UP, 'UP'), 1), pair('p2', tk(KOIN, 'KOIN'), tk(X, 'KAS'), 1)]; first(p.slice(0, 1)); return { src: 'chain', pairs: p }; } } }, log, had);
+    return log;
+  };
+  assert.deepStrictEqual(await run([]), [1, 2, 'told']);
+  assert.deepStrictEqual(await run([{ id: 'p9' }]), [2], 'a page with a saved list keeps it until the whole read is in');
 });

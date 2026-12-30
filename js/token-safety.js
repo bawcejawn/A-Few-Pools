@@ -118,16 +118,17 @@
     if (!t || t.official) return null;
     const depths = (pools || []).map(p => +p.usd || 0).filter(x => x > 0).sort((a, b) => b - a);
     const deepest = depths[0] || 0;
-    // no pool has a dollar figure (KoinDX's server down and no trustworthy KOIN price): its size in KOIN is shown instead
-    const inKoin = depths.length ? [] : (pools || []).map(p => +p.koin || 0).filter(x => x > 0).sort((a, b) => b - a);
-    const thin = inKoin.length ? inKoin[0] < THIN_KOIN : deepest < THIN_USD;
+    // pools with no dollar figure (KoinDX's server down and no trustworthy KOIN price) count by their size in KOIN
+    const inKoin = (pools || []).filter(p => !(+p.usd > 0) && +p.koin > 0).map(p => +p.koin).sort((a, b) => b - a);
+    const n = depths.length + inKoin.length, byKoin = inKoin.length > 0 && inKoin[0] / THIN_KOIN > deepest / THIN_USD;
+    const thin = byKoin ? inKoin[0] < THIN_KOIN : deepest < THIN_USD;
+    const size = byKoin ? `${Math.round(inKoin[0]).toLocaleString('en-US')} KOIN in all` : usd(deepest);
     const lines = [];
     lines.push({ bad: true, text: 'Not on the official A Few Pools token list (Tokens page).' });
     lines.push(t.listed ? { bad: false, text: "On KoinDX's token list." } : { bad: true, text: "Not on KoinDX's token list either. Anyone can make a token with any name, and its own code runs during your swap." });
     if (!t.listed && t.sameCode) lines.push({ bad: false, text: 'Runs exactly the same token code as UP (checked on chain), so selling works the same way. Its maker can still create more of it.' });
-    lines.push(depths.length
-      ? { bad: deepest < THIN_USD, text: `${depths.length} pool${depths.length > 1 ? 's' : ''}; the deepest holds about ${usd(deepest)}${deepest < THIN_USD ? ': very thin, small trades move the price a lot' : ''}.` }
-      : inKoin.length ? { bad: thin, text: `${inKoin.length} pool${inKoin.length > 1 ? 's' : ''}; the deepest holds about ${Math.round(inKoin[0]).toLocaleString('en-US')} KOIN in all${thin ? ': very thin, small trades move the price a lot' : ''}.` }
+    lines.push(n
+      ? { bad: thin, text: `${n} pool${n > 1 ? 's' : ''}; the deepest holds about ${size}${thin ? ': very thin, small trades move the price a lot' : ''}.` }
       : { bad: true, text: 'No pool with more than a few dollars in it (or none with a known value).' });
     const level = !t.listed && thin ? 'danger' : 'caution';
     return { sym: String(t.sym || ''), id: String(t.id || ''), level, lines };
