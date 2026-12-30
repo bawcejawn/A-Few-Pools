@@ -51,11 +51,11 @@
     const bad = t.status === 'blocked' || t.status === 'lookalike', price = bad ? 0 : t.price; // no price for a copy: it is not a reason to buy
     const k = inK(), each = bad ? 0 : t.koin || 0; // KOIN per token, from pool reserves
     const rows = k ? t.pools.slice().sort((x, y) => y.koin - x.koin) : t.pools;
-    const pools = rows.slice(0, 8).map(p => `<tr><td translate="no">${esc(t.sym)}/${esc(sym(p.other))}</td><td>${esc(p.venue)}</td><td>${k ? kDepth(p.koin) : F.depth(p.usd)}</td></tr>`).join('');
+    const pools = rows.slice(0, 8).map(p => `<tr><td translate="no">${esc(t.sym)}/${esc(sym(p.other))}</td><td>${esc(p.venue)}</td><td>${k || !(p.usd > 0) && p.koin > 0 ? kDepth(p.koin) : F.depth(p.usd)}</td></tr>`).join('');
     const isKoin = t.id === O.koinos[0].id;
     const fx = k
       ? `<div><b${each || isKoin || bad ? '' : noRoute}>${isKoin ? '1 KOIN' : each ? kfmt(each) + ' KOIN' : '—'}</b><span>Price (KOIN)</span></div>${price ? `<div><b>${F.usd(price)}</b><span>Price (USD)</span></div>` : ''}<div><b>${t.koinLiq ? kDepth(t.koinLiq) : '—'}</b><span>Deepest pool</span></div>`
-      : `<div><b>${price ? F.usd(price) : '—'}</b><span>Price (USD)</span></div>${each && !isKoin ? `<div><b>${kfmt(each)}</b><span>KOIN each</span></div>` : ''}<div><b>${t.liq ? F.depth(t.liq) : '—'}</b><span>Deepest pool</span></div>`;
+      : `<div><b>${price ? F.usd(price) : '—'}</b><span>Price (USD)</span></div>${each && !isKoin ? `<div><b>${kfmt(each)}</b><span>KOIN each</span></div>` : ''}<div><b>${t.liq ? F.depth(t.liq) : t.koinLiq ? kDepth(t.koinLiq) : '—'}</b><span>Deepest pool</span></div>`;
     const links = F.tradeLinks(t, O.koinos);
     const share = `tokens.html?token=${encodeURIComponent(t.id)}`;
     const btns = bad ? ''
@@ -115,16 +115,13 @@
   try { const c = JSON.parse(localStorage.getItem('afp-kdx-pairs') || 'null'); if (c && Array.isArray(c.pairs) && Date.now() - c.at < 2 * 864e5) { D.pairs = c.pairs; rebuild(); } } catch (e) {}
   (async () => {
     try {
-      const page = async pg => { const r = await fetch(`https://api.koindx.com/v2/pairs?pageSize=100&page=${pg}`); if (!r.ok) throw new Error('KoinDX ' + r.status); return (await r.json()).result || []; };
-      const all = []; let more = true;
-      for (const x of await Promise.all([1, 2, 3].map(pg => page(pg)))) { if (!more) break; all.push(...x); if (x.length < 100) more = false; }
-      for (let pg = 4; more && pg < 12; pg++) { const x = await page(pg); all.push(...x); if (x.length < 100) more = false; }
-      D.pairs = all;
+      // from the chain when KoinDX's server is down (js/koindx-pools.js)
+      D.pairs = (await window.AFPKoindx.pairs({ extra: D.pairs })).pairs;
     } catch (e) { if (!D.pairs.length) kdxFailed = true; }
     done();
   })();
   (async () => {
-    try { const j = await (await fetch('https://tokens.koindx.com/mainnet.json')).json(); D.list = Array.isArray(j && j.tokens) ? j.tokens : []; } catch (e) {}
+    try { const j = await Promise.race([(async () => (await fetch('https://tokens.koindx.com/mainnet.json')).json())(), new Promise((_, no) => setTimeout(() => no(new Error('no answer in time')), 6000))]); D.list = Array.isArray(j && j.tokens) ? j.tokens : []; } catch (e) {}
     done();
   })();
   (async () => {
