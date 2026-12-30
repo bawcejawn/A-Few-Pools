@@ -23,12 +23,12 @@ test('the swap box says the aggregator fee is waived and the pool fee still appl
   assert.match(s, /\$\{venue\(h\.pool\.venue\)\} \$\{h\.pool\.fee \/ 100\}%/);
 });
 
-// 2026-12-08 (Carl: fewer words at the top): the swap intro is one short line about pool fees; the aggregator fee
-// detail lives in "How pools work" lower on the page, and swap.js still states it on every route before signing.
-test('the swap intro and the Terms summary mention pool fees, not just the aggregator fee', () => {
+// 2026-12-30 (Carl: the swap box is too wordy): the intro only says what the box does. The pool fees themselves, as a
+// number for this swap, are always in view above the Swap button (not only behind "Details"); see swap-box-lines.test.js.
+test('the swap box shows the pool fees of every quote, and the FAQ and Terms summary explain them', () => {
   const html = read('index.html');
-  const intro = html.match(/<div id="swapK">[\s\S]*?<div class="field">/)[0];
-  assert.match(intro, /Each pool charges its own trading fee; all fees are shown before you sign\./);
+  const always = read('js/swap.js').match(/<span>Minimum you get<\/span>[\s\S]*?<details id="sMore"/)[0];
+  assert.match(always, /<span>Fees<\/span><b>\$\{A\(\)\.fmt\(poolFeePct\(r\), 2\)\}% pool fees/);
   const faq = html.match(/<section class="sec" id="howPools">[\s\S]*?<\/section>/)[0];
   assert.match(faq, /The fee of each pool the route uses\./);
   assert.match(faq, /0\.1% aggregator fee, waived when the route uses an A Few Pools pool/);
