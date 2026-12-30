@@ -1622,6 +1622,17 @@
   }
 
   // ---------- owner ----------
+  // a new pair needs two tokens with no buy tax and no sell tax (js/launch-rules.js). Refused when one is known: the
+  // official list's note, or what a launch token reports itself. -> true when this page can't tell for this token
+  async function taxUnknown(t) {
+    const L = window.AFPLaunch, off = ((window.OFFICIAL_TOKENS || {}).koinos || []).find(o => o.id === t.id);
+    const no = bps => { if (Number(bps || 0) > 0) throw new Error(`${t.sym} takes a tax on trades (up to ${Number(bps) / 100}%). A new pool needs two tokens with no buy tax and no sell tax.`); };
+    if (off) no(off.taxBps);
+    const ok = L.OWNER_VERIFIED.find(v => v.id === t.id); if (ok) no(ok.taxBps);
+    const info = await L.readLaunchInfo(provider, Contract, t.id).catch(() => { throw new Error(`Could not read ${t.sym}'s settings from the chain, so its tax is not known. Try again in a moment.`); }), st = info.settings;
+    if (st) no(Math.max(Number(st.buy_tax_bps || 0), Number(st.sell_tax_bps || 0)));
+    return !off && !st && !configTokens().some(k => k.id === t.id) && !(ok && L.codeHex(ok.code) === L.codeHex(info.hash)); // a checked token counts only while it runs the checked code
+  }
   async function doCreate() {
     const pick = async (sel, inp, which) => {
       if ($(sel).value !== '__other') return T[$(sel).value];
@@ -1633,13 +1644,14 @@
     if (A.id === B.id) throw new Error('Pick two different tokens.');
     for (const t of [A, B]) if (blocked(t)) { const [n, real] = /^VHP/i.test(t.sym) ? ['VHP', VHP_ID] : ['KOINDX', KOINDX_ID]; throw new Error(`This ${t.sym} is not the real ${n} (${t.id}). The real ${n} is ${real}.`); }
     for (const t of [A, B]) { const why = copycat(t); if (why) throw new Error(`${t.sym} (${t.id}): ${why}`); }
+    const taxAsk = []; for (const t of [A, B]) if (await taxUnknown(t)) taxAsk.push(t.sym);
     const ex = (await pool.functions.get_pool({ token_a: A.id, token_b: B.id })).result;
     if (ex && ex.exists) throw new Error(`A ${A.sym}/${B.sym} pool already exists (${(+ex.fee_bps) / 100}%).`);
     const isNew = t => !window.POOLS_CONFIG.tokens.some(k => k.id === t.id);
     const rows = [['Pool', `${A.sym} / ${B.sym}`], ['Fee', `${fee / 100}% (owner gets 10% of it; you can change both later in "Pool fees")`]];
     for (const t of [A, B]) rows.push([t.sym, `${t.name && t.name !== t.sym ? esc(t.name) + ' · ' : ''}${t.dec} decimals · ${t.id}`]);
     const unknown = [A, B].filter(isNew);
-    const warn = 'The fee can be changed later, up to 3%.' + (unknown.length ? ` Check ${unknown.map(t => t.sym).join(' and ')} on koinosscan.com first: a token's own code runs on every swap and deposit, and anyone can make a token with any name.` : '');
+    const warn = (taxAsk.length ? `This page can't tell whether ${taxAsk.join(' or ')} takes a tax on trades: make sure it has no buy tax and no sell tax before you send. ` : '') + 'The fee can be changed later, up to 3%.' + (unknown.length ? ` Check ${unknown.map(t => t.sym).join(' and ')} on koinosscan.com first: a token's own code runs on every swap and deposit, and anyone can make a token with any name.` : '');
     const amtA = toRaw($('cAmtA').value, A.dec), amtB = toRaw($('cAmtB').value, B.dec);
     if (!amtA && !amtB) { // create only: the pool stays empty until someone (anyone) makes the first deposit
       if (!(await review({ title: `Create an empty ${A.sym}/${B.sym} pool at ${fee / 100}%`, intro: 'Only the pool is created: no tokens leave your wallet. It stays empty until someone adds liquidity on the Pools page, and that first deposit sets the starting price (the page compares it with the price on chain for them).', rows, warn: warn + ' Someone could make a tiny first deposit at a wrong price. That costs nobody money, but the next provider would need a small swap to fix the price before adding.' }))) return;

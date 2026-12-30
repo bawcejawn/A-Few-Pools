@@ -41,7 +41,11 @@ function fakeChain() {
     }
     if (method === 'chain.read_contract') {
       const s = c.state[p.contract_id], t = TARGETS.find(x => x.contract === p.contract_id), of = Object.keys(ENTRY).find(k => ENTRY[k] === p.entry_point);
-      const out = { get_owner: () => msg({ 1: s.owner }), get_pending_owner: () => msg({ 1: s.pending }), get_upgrade: () => msg({ 1: s.announced }), get_settings: () => msg({ 1: s.owner, [t.pendingField]: s.pending }) }[of]();
+      const v5 = x => { if ((s.version || 4) < 5) throw new Error('v4 has no such method'); return x; };
+      const out = { get_owner: () => msg({ 1: s.owner }), get_pending_owner: () => msg({ 1: s.pending }), get_upgrade: () => msg({ 1: s.announced }), get_settings: () => msg({ 1: s.owner, [t.pendingField]: s.pending }),
+        get_version: () => msg({ 1: s.version || 4 }), get_fee_settings: () => msg({ 1: s.fee || OWNER, 2: s.fee || OWNER }), get_paused: () => msg({ 1: s.paused ? 1 : 0 }),
+        get_pending_fee_settings: () => v5(msg(s.nextFee ? { 1: s.nextFee, 2: s.nextFee, 3: T0, 4: T0 + 7 * 864e5 } : {})), get_share_lock: () => v5(msg({ 1: s.lock || '' })),
+        get_pending_share_lock: () => v5(msg(s.nextLock ? { 1: s.nextLock, 2: T0, 3: T0 + 7 * 864e5 } : {})), get_guardian: () => v5(msg({ 1: s.guardian || '' })) }[of]();
       return ok(out.length ? { result: out.toString('base64url') } : {});
     }
     if (method === 'account_history.get_account_history') {
@@ -103,7 +107,7 @@ test('announce + upload + put back between two runs is still seen, from the owne
   await s.run(); assert.equal(s.sent.length, 2);
   // a refused upload, another contract's upload and other events are not alerts
   s.chain.add(OWNER, { transaction: { id: txid('r'), operations: [{ upload_contract: { contract_id: POOL } }] }, receipt: { reverted: true } });
-  s.chain.upload(OWNER, THIEF); s.chain.event(OWNER, POOL, 'pool.paused_event'); s.chain.event(OWNER, THIEF, 'pool.owner_event');
+  s.chain.upload(OWNER, THIEF); s.chain.event(OWNER, POOL, 'pool.swap_event'); s.chain.event(OWNER, THIEF, 'pool.owner_event');
   await s.run(); assert.equal(s.sent.length, 2);
 });
 
@@ -175,7 +179,7 @@ test('it watches the live contracts the site uses, with the real entry points, o
 test('a real node answer for the live pool is read right (recorded 2026-12-21)', async () => {
   const real = { 'chain.invoke_system_call': { value: 'CioKIhIgqM8aVI3hdQSEcU-i1V_ofq9lHzNsV2byp9veCABjjH8YASABKAE=' } };
   const s = setup(), rpc = async (method, params) => real[method] || (await (await s.chain.fetch(RPCS[0], { body: JSON.stringify({ method, params }) })).json()).result;
-  const { window: _, ...now } = (await look(rpc, TARGETS[0])).now;
+  const { window: _, switches: __, ...now } = (await look(rpc, TARGETS[0])).now;
   assert.deepEqual(now, { code: 'a8cf1a548de1750484714fa2d55fe87eaf651f336c5766f2a7dbde0800638c7f', flags: '111', owner: OWNER, pending: '', announced: '0' });
 });
 

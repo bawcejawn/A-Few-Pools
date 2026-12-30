@@ -57,7 +57,7 @@ test('AB-202: root dependencies, root scripts and a new package.json that runs s
 
 test('AB-209: an allowance for one dependency list does not cover another (content hash included)', () => {
   const one = trees((pr) => put(pr, 'bot/package-lock.json', lock('9.4.2')));
-  const hash = /--allow deps:([0-9a-f]{16})/.exec(inputs(one).note)[1];
+  const hash = /--allow deps:([0-9a-f]{40})/.exec(inputs(one).note)[1];
   const ok = inputs(one, { allow: ['deps'], hashes: { deps: hash } });
   assert.equal(ok.ok, true); assert.equal(ok.by.deps, hash);
   // same version and same printed line, other content: the hash must change
@@ -85,7 +85,7 @@ test('AB-209 (review): the list is never cut short, and an entry can\'t fake a l
 
 test('AB-209 (review): a guard-tests allowance covers the edit Carl read, not a later one', () => {
   const edit = (text) => trees((pr, main) => { put(main, 'bot/test/a.test.js', 'one'); put(pr, 'bot/test/a.test.js', text); });
-  const hash = /--allow guard-tests:([0-9a-f]{16})/.exec(inputs(edit('two')).note)[1];
+  const hash = /--allow guard-tests:([0-9a-f]{40})/.exec(inputs(edit('two')).note)[1];
   const ok = inputs(edit('two'), { allow: ['guard-tests'], hashes: { 'guard-tests': hash } });
   assert.equal(ok.ok, true); assert.deepEqual(ok.by, { 'guard-tests': hash });
   assert.match(gate.verdict([ok], 'a'.repeat(40), false, 'b'.repeat(40), ['guard-tests']).line, new RegExp(`allowed by hand: guard-tests:${hash}`));
@@ -105,8 +105,8 @@ test('AB-209: the command line takes an allowance only with its hash, and main()
   assert.match(gate.parseAllow('deps:abc').problem, /needs the hash/);
   for (const k of ALL) assert.match(gate.parseAllow(k).problem, /needs the hash/, k);
   assert.match(gate.parseAllow('everything').problem, /--allow takes/);
-  assert.match(gate.parseAllow(`deps:${'a'.repeat(16)},deps:${'b'.repeat(16)}`).problem, /two different deps changes/);
-  assert.deepEqual(gate.parseAllow(`guard-tests:${'b'.repeat(16)},deps:${'a'.repeat(16)}`), { allow: ['deps', 'guard-tests'], hashes: { deps: 'a'.repeat(16), 'guard-tests': 'b'.repeat(16) } });
+  assert.match(gate.parseAllow(`deps:${'a'.repeat(40)},deps:${'b'.repeat(40)}`).problem, /two different deps changes/);
+  assert.deepEqual(gate.parseAllow(`guard-tests:${'b'.repeat(40)},deps:${'a'.repeat(40)}`), { allow: ['deps', 'guard-tests'], hashes: { deps: 'a'.repeat(40), 'guard-tests': 'b'.repeat(40) } });
   assert.deepEqual(gate.parseAllow(null), { allow: [], hashes: {} });
   const src = readFileSync(new URL('../../scripts/pr-check.mjs', import.meta.url), 'utf8');
   assert.match(src.slice(src.indexOf('function main(argv)')), /list = steps\(dir, MAIN, \{ chain, allow, hashes \}\);/);

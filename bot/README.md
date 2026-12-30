@@ -76,8 +76,9 @@ refuses to start without a way to email (the upgrade alert, audit AB-067).
    quiet for 2 hours or its upgrade watch has had no good check for 2 hours, and once a day a short "Daily check" email:
    if that daily email stops coming, the worker itself is broken.
    The worker also checks the pool, Baskets, Roadmap votes and liquidity lock contracts itself every 5 minutes
-   (`workers/alerts/chain-watch.mjs`, read-only), so an upgrade announcement, a code upload or an owner change is emailed
-   even while the bot is off. It warns, it can't stop anything: with a contract's upgrade delay off, new code can land in
+   (`workers/alerts/chain-watch.mjs`, read-only), so an upgrade announcement, a code upload, an owner change or a change
+   of the pool's fee wallet, Share lock, guardian, fees, pause or limits is emailed even while the bot is off. It also
+   emails when the contract code of KOINDX, vETH, vUSDT, vUSDC or FLOUR changes. It warns, it can't stop anything: with a contract's upgrade delay off, new code can land in
    the same transaction as its announcement, and the email comes after it.
    To update only the worker's code, from an up-to-date copy of merged `main` (keys, secrets and the bot stay as they are, no restart): in `workers\alerts`, run
    `npm ci --ignore-scripts` and then `node node_modules\wrangler\bin\wrangler.js deploy`.
