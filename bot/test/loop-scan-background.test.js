@@ -76,12 +76,13 @@ test('KoinDX down at a fresh start: the last good list saved on disk is used, wi
   assert.ok(fs.existsSync(path.join(dir, 'koindx-pairs.json')), 'a good scan saved its list');
   const b = setup({ dataDir: dir });
   try {
+    b.bot._fetchListed = async () => { throw new Error('502'); }; // a fresh process: no token list read yet
     b.api.down = true; b.next();
     const f = await b.bot.loopFind();
     assert.ok(f && f.best, 'loops run from the saved list');
     assert.ok(b.bot.scan.saved);
     assert.strictEqual(b.bot.scan.peg.size, 0, 'no 1:1 peg groups without a fresh peg check');
-    assert.deepStrictEqual([...b.bot.scan.listed].sort(), ['koin', 'vhp'], "the saved 'listed' set is not trusted: X goes through the code scan");
+    assert.ok(!b.bot.scan.listed.has(X), "the saved 'listed' set is not trusted: X goes through the code scan");
   } finally { b.done(); }
 });
 
@@ -136,20 +137,45 @@ test('a background list that lands in the middle of a pass does not break that p
   } finally { done(); }
 });
 
-test('KoinDX down at a fresh start: tokens the bot already pinned count as listed; the file\'s own listed set never does', async () => {
+test('KoinDX down at a fresh start: fixed-code tokens and pinned tokens KoinDX listed count as listed; nothing else does', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kcbot-pinned-'));
-  const Y = '1Ytokenyyyyyyyyyyyyyyyyyyyyyyyyyy';
-  // a pool list made from chain data (no "listed" set), and a file that claims Y is listed
+  const Y = '1Ytokenyyyyyyyyyyyyyyyyyyyyyyyyyy', Z = '1Ztokenzzzzzzzzzzzzzzzzzzzzzzzzzz', C = '1Ccontractccccccccccccccccccccccc';
+  const { GUARD_OFF_CODE } = require('../src/code-check');
+  // a pool list made from chain data, with a "listed" set that claims Y is listed
   fs.writeFileSync(path.join(dir, 'koindx-pairs.json'), JSON.stringify({ at: new Date().toISOString(), listed: [Y], pairs: [
     { id: 'A', t0: 'koin', t1: X, d0: 8, d1: 8, k0: 8, k1: 8, r0: 10000, r1: 10000, usd: 0 }, { id: 'B', t0: 'koin', t1: X, d0: 8, d1: 8, k0: 8, k1: 8, r0: 12000, r1: 10000, usd: 0 }] }));
-  fs.writeFileSync(path.join(dir, 'code-pins.json'), JSON.stringify({ since: Date.now() - 864e5, tokens: { [X]: { hash: 'ab'.repeat(32), at: Date.now() - 864e5 } } }));
+  const at = new Date(Date.now() - 864e5).toISOString();
+  fs.writeFileSync(path.join(dir, 'code-pins.json'), JSON.stringify({ since: Date.now() - 2 * 864e5, tokens: {
+    [X]: { hash: 'ab'.repeat(32), at, listed: true }, [Z]: { hash: 'cd'.repeat(32), at }, [C]: { hash: 'ef'.repeat(32), at, kind: 'contract', listed: true } } }));
+  for (const tokensUp of [false, true]) {
+    const b = setup({ dataDir: dir });
+    // KoinDX's token list (a different server from its pool list) answers, or not
+    b.bot._fetchListed = async () => (tokensUp ? new Set(['koin', Y]) : new Set(['koin', 'vhp']));
+    try {
+      b.api.down = true; b.next();
+      const f = await b.bot.loopFind();
+      const L = b.bot.scan.listed;
+      assert.ok(b.bot.scan.saved);
+      assert.ok(L.has(X), 'X: pinned and marked listed at the last good scan');
+      for (const t of Object.keys(GUARD_OFF_CODE)) assert.ok(L.has(t), 'fixed-code tokens count');
+      assert.ok(!L.has(Z), 'a pinned token never marked listed goes through the code scan');
+      assert.ok(!L.has(C), 'a pinned contract is not a token');
+      assert.strictEqual(L.has(Y), tokensUp, "the file's own listed set is ignored (Y counts only when KoinDX's token list itself says so)");
+      assert.ok(f && f.best, 'loops run through X from the chain-made list');
+    } finally { b.done(); }
+  }
+});
+
+test('a good KoinDX scan marks the pinned tokens it lists, and unmarks a delisted one', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kcbot-mark-'));
+  const Z = '1Ztokenzzzzzzzzzzzzzzzzzzzzzzzzzz';
+  fs.writeFileSync(path.join(dir, 'code-pins.json'), JSON.stringify({ since: Date.now(), tokens: { [X]: { hash: 'ab'.repeat(32), at: 'x' }, [Z]: { hash: 'cd'.repeat(32), at: 'x', listed: true }, '1Ccontract': { hash: 'ef', at: 'x', kind: 'contract' } } }));
   const b = setup({ dataDir: dir });
   try {
-    b.api.down = true; b.next();
-    const f = await b.bot.loopFind();
-    assert.ok(b.bot.scan.saved);
-    assert.ok(b.bot.scan.listed.has(X), 'X was pinned: it counts as listed');
-    assert.ok(!b.bot.scan.listed.has(Y), "the file's own listed set is ignored");
-    assert.ok(f && f.best, 'loops run through the pinned token from the chain-made list');
+    b.next(); await b.bot.loopFind();
+    const pins = JSON.parse(fs.readFileSync(path.join(dir, 'code-pins.json'), 'utf8')).tokens;
+    assert.strictEqual(pins[X].listed, true);
+    assert.strictEqual(pins[Z].listed, undefined, 'Z is not on the list any more');
+    assert.strictEqual(pins['1Ccontract'].listed, undefined);
   } finally { b.done(); }
 });
