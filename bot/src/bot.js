@@ -72,6 +72,7 @@ const MANA_SHORT = /insufficient pending account resources/i;
 // the chain's answer when our pool contract is paused (contracts/pool/assembly/Pool.ts _notPaused)
 const POOL_PAUSED = /paused: swaps and deposits are stopped/;
 const { Notifier, dailyReport, monthlyReport } = require('./notify');
+const SIZE_MEMO = new Map(), SIZE_MEMO_MAX = 5000; // Bot.bestSize: answers kept per loop and pool state (a block pass sizes ~500 loops; 5000 keys is a few MB)
 const { WorkerPause, pauseUrlFrom } = require('./guard');
 
 const E8 = 100000000n;
@@ -607,6 +608,21 @@ class Bot {
   // The gap alone ignores depth: thin 4-5 pool loops with a slightly bigger gap filled every slot, and the deep one-pool
   // vUSDT -> vUSDC trade (+0.097 vUSDT, 91st by gap) was never priced. Only the next n by gap and the 1-2 pool loops
   // are sized here (a few dozen microseconds each), so building the list stays fast.
+  // 2026-12-30 (speed): a loop's best size depends only on its hops (pools, reserves, fees, direction) and the amount it
+  // may use, so a loop whose pools did not move since it was last sized gets the same answer back without the search.
+  // Most blocks move a few pools, so most loops are not searched again. The key holds every input bestSize reads.
+  static bestSize(hops, cap) {
+    const key = hops.map(h => `${h.pool}|${h.venue}|${h.from}|${h.to}|${h.rin}|${h.rout}|${h.feeBps}|${h.ownerShareBps}`).join('>') + '#' + cap;
+    let r = SIZE_MEMO.get(key);
+    if (!r) {
+      r = LoopCore.bestSize(hops, cap);
+      if (SIZE_MEMO.size >= SIZE_MEMO_MAX) SIZE_MEMO.clear();
+      SIZE_MEMO.set(key, r);
+    }
+    return { amountIn: r.amountIn, amountOut: r.amountOut, profit: r.profit };
+  }
+  static sizeMemoSize() { return SIZE_MEMO.size; }
+
   static watchPick(sorted, n) {
     const top = sorted.slice(0, n);
     const extra = Math.ceil(n / 6);
@@ -1338,7 +1354,8 @@ class Bot {
     }
     // (kept in a local: a background list refresh may land during this pass's awaits and reset this.cycles)
     const cycles = this.cycles;
-    const cands = cycles.map(l => ({ l, est: LoopCore.estimate(l) }));
+    // (2026-12-30 speed: each loop's rough estimate from the API numbers was worked out here every block and never used)
+    const cands = cycles.map(l => ({ l }));
     this.lastLoopBest = 0; this.lastLoopCount = 0; this.lastOtherCount = 0; this.lastOtherPriced = 0;
     this.lastWatchedOther = cycles.filter(l => l.start !== 'koin').length;
     if (!cands.length) {
@@ -1409,9 +1426,9 @@ class Bot {
       const cap = held && l.start === 'koin' ? 0n : l.start === 'koin' ? this.loopSpendable(w) : l.start === 'vhp' ? w.vhp : (heldTok.has(l.start) ? heldTok.get(l.start) : await this.tokenBalance(l.start));
       if (l.start === 'koin') {
         // what this loop would pay at its best size if the bot had the KOIN (and mana) for it
-        const full = LoopCore.bestSize(hops, hops[0].rin);
+        const full = Bot.bestSize(hops, hops[0].rin);
         if (full.amountIn > cap && full.profit > 0n) {
-          const now = cap > 0n ? LoopCore.bestSize(hops, cap).profit : 0n;
+          const now = cap > 0n ? Bot.bestSize(hops, cap).profit : 0n;
           const more = full.profit - (now > 0n ? now : 0n);
           if (!missed || more > missed.more) missed = { more, need: full.amountIn - cap, size: full.amountIn, profit: full.profit, path: [l.start, ...l.edges.map(e => e.to)] };
           if (full.profit >= floorK) short.set(Bot.loopKey(l), { value: toK(full.profit), path: [l.start, ...l.edges.map(e => e.to)], pools: l.edges.map(e => e.p.id), why: held ? 'held' : 'koin' });
@@ -1422,7 +1439,7 @@ class Bot {
       if (trial != null && trial < capT) capT = trial;
       if (capT <= 0n) continue;
       if (l.start !== 'koin') this.lastOtherPriced++; // the bot holds this start token, so the loop was really priced
-      const b = LoopCore.bestSize(hops, hops[0].rin < capT ? hops[0].rin : capT);
+      const b = Bot.bestSize(hops, hops[0].rin < capT ? hops[0].rin : capT);
       // per-token minimum (in KOIN value), e.g. loops.minProfitByToken[UP] = 0.00001; otherwise loops.minProfitKoin
       const perTok = l.start !== 'koin' && c.minProfitByToken && c.minProfitByToken[l.start];
       const minProfit = l.start === 'koin' ? floorK : await this.inToken(l.start, perTok ? fromK(perTok) : floorK);

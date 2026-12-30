@@ -163,9 +163,20 @@ function makeChain(rpcUrls, verifyUrls = [], { spreadUrls = [], chainId = MAINNE
   const verifiers = verifyUrls.map(u => resilient(new Provider([u]), 2));
   // AB-079: the first node in the list only, never failing over (the fee-conversion minimum comes from it)
   const primary = rpcUrls.length > 1 ? resilient(new Provider([rpcUrls[0]]), 2) : provider;
-  const poolC = (c, prov = provider) => new Contract({ id: c, abi: POOL_ABI, provider: prov });
+  // 2026-12-30 (speed): a pool's or token's contract reader is built once per node set and kept. Building one parses
+  // the whole ABI, and a block pass built about a hundred (a fifth of its time). A reader keeps no state between
+  // reads: each read still goes to the node as before
+  const readers = new WeakMap();
+  const kept = (prov, key, make) => {
+    let m = readers.get(prov);
+    if (!m) readers.set(prov, (m = new Map()));
+    let c = m.get(key);
+    if (!c) { if (m.size >= 5000) m.clear(); m.set(key, (c = make())); }
+    return c;
+  };
+  const poolC = (c, prov = provider) => kept(prov, 'pool:' + c, () => new Contract({ id: c, abi: POOL_ABI, provider: prov }));
   const periphery = new Contract({ id: ADDR.PERIPHERY, abi: globalThis.PERIPHERY_ABI, provider });
-  const tokenC = (id, prov = provider) => new Contract({ id: contractAddr(id), abi: globalThis.TOKEN_ABI, provider: prov });
+  const tokenC = (id, prov = provider) => kept(prov, 'token:' + contractAddr(id), () => new Contract({ id: contractAddr(id), abi: globalThis.TOKEN_ABI, provider: prov }));
 
   const pb = pbRead; // tiny protobuf varint reader for raw contract reads
   const read = async (contract_id, entry_point, prov = provider) => {
@@ -284,9 +295,14 @@ function makeChain(rpcUrls, verifyUrls = [], { spreadUrls = [], chainId = MAINNE
     // our pools: list the configured pairs with their live state
     async ownPools(contract, pairs) {
       const out = [];
-      for (const [a, b] of pairs) {
-        const id = `own:${contract}:${contractAddr(a)}:${contractAddr(b)}`;
-        const r = await reservesVia(provider, id);
+      // 2026-12-30 (speed): the pools are read together (they were read one after another, each waiting for the last);
+      // the list keeps the same order, and a read that fails still fails the whole call, as before
+      const ids = pairs.map(([a, b]) => `own:${contract}:${contractAddr(a)}:${contractAddr(b)}`);
+      // (16 at a time, as the loop search reads pools, so a long list can't burst a public node)
+      const res = [];
+      for (let i = 0; i < ids.length; i += 16) res.push(...await Promise.all(ids.slice(i, i + 16).map(id => reservesVia(provider, id))));
+      for (const [i, [a, b]] of pairs.entries()) {
+        const id = ids[i], r = res[i];
         if (!r.tokenA || r.a === 0n || r.b === 0n) continue;
         const tA = tokenName(r.tokenA), tB = tokenName(r.tokenA === contractAddr(a) ? contractAddr(b) : contractAddr(a));
         out.push({ id, venue: 'own', feeBps: r.feeBps, t0: tA, t1: tB, d0: 8, d1: 8, r0: Number(r.a) / 1e8, r1: Number(r.b) / 1e8, usd: 1e9 });
