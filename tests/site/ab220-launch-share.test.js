@@ -80,7 +80,7 @@ test('12 months means at least 12 months, also over a leap day; the rule itself 
 test('only the owner wallet is offered "no lock"; only a listed pool is called ours, and it gets no swap warning', () => {
   const lines = read('js/launch.js').split('\n').filter(l => /need\.days = 0/.test(l));
   assert.strictEqual(lines.length, 1); assert.match(lines[0], /^\s*if \(need\.ok && A\(\)\.wallet && A\(\)\.wallet === CFG\.owner\) need\.days = 0;/);
-  assert.match(src, /c\.ownerOpened \? 'Opened by A Few Pools, not locked' : '0% locked'/);
+  assert.match(src, /if \(!c \|\| c\.ownerOpened\) return '';/, 'a listed pool carries no lock tag (Carl, 2026-12-30)'); assert.match(src, /lockUntil\(c\)\}` : '0% locked';/, 'every other launch pool still does');
   const o = ownerOpened => L.lockCoverage({ worth: 9000, total: '1000000', locks: [], now: NOW, ownerOpened });
   assert.strictEqual(L.lockWarning('NEW', o(true), NOW), ''); assert.match(L.lockWarning('NEW', o(false), NOW), /None of the NEW/);
   const shape = require('../../js/pools-list.js').shape, row = owner => ({ A: 'KOIN', B: 'NEW', idA: 'koin', idB: 'new', koin: 100, mine: false, owner });

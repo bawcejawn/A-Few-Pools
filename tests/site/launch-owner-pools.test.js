@@ -83,12 +83,15 @@ test('KoinDX pairs for the new tokens: only when asked for, checked by their tok
   assert.match(src, /koinRates\([^\n]*\{ \.\.\.window\.KoinPrice\.KOIN_PAIRS, \.\.\.window\.KoinPrice\.MORE_PAIRS \}\)/);
 });
 
-test('a locked part does not hide who opened the pool', () => {
-  const line = src.match(/const text = c\.any \?[^\n]+/)[0];
-  const text = c => new Function('c', 'window', line + ' return text;')(c, { AFPLaunch: { lockPct: () => '1%', lockUntil: () => 'until 2027' } });
-  assert.strictEqual(text({ any: true, ownerOpened: true }), 'Opened by A Few Pools, 1% locked, until 2027');
-  assert.strictEqual(text({ any: true }), '1% locked, until 2027');
-  assert.strictEqual(text({ ownerOpened: true }), 'Opened by A Few Pools, not locked');
+test('a pool A Few Pools opened carries no lock tag; any other launch pool still says how much is locked', () => {
+  const fn = src.match(/const lockInfo = p => \{[\s\S]*?\n    \};/)[0];
+  const tag = c => new Function('lockState', 'window', 'esc', fn + ' return lockInfo({});')(() => c, { AFPLaunch: { lockPct: () => '1%', lockUntil: () => 'until 2027' } }, x => x);
+  assert.strictEqual(tag({ ownerOpened: true }), '');
+  assert.strictEqual(tag({ any: true, ownerOpened: true }), '');
+  assert.strictEqual(tag(null), '');
+  assert.match(tag({ any: true }), />1% locked, until 2027</);
+  assert.match(tag({}), />0% locked</);
+  assert.doesNotMatch(src, /Opened by A Few Pools, /);
 });
 
 test('creating a pool refuses near-copies of an official name by the symbol the chain gives, and takes the real tokens and DRUGS and MK', () => {

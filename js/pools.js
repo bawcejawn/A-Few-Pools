@@ -633,8 +633,8 @@
       list = shaped.rows.map(r => r.p.p); shaped.rows.forEach(r => TAG.set(r.p.p, r.tag));
     }
     const lockInfo = p => { // how much of a launched pool is locked right now, and until when
-      const c = lockState(p); if (!c) return '';
-      const text = c.any ? `${c.ownerOpened ? 'Opened by A Few Pools, ' : ''}${window.AFPLaunch.lockPct(c)} locked, ${window.AFPLaunch.lockUntil(c)}` : c.ownerOpened ? 'Opened by A Few Pools, not locked' : '0% locked';
+      const c = lockState(p); if (!c || c.ownerOpened) return ''; // A Few Pools' own pools carry no extra tag (Carl, 2026-12-30)
+      const text = c.any ? `${window.AFPLaunch.lockPct(c)} locked, ${window.AFPLaunch.lockUntil(c)}` : '0% locked';
       return ` <span class="feeTag" title="${esc('Share of all the liquidity in this pool that is locked. The rest can be taken out by the people who added it at any time. A lock does not stop anyone from selling the token itself.')}">${esc(text)}</span>`;
     };
     const lockTag = p => (notLocked(p) ? ` <span class="feeTag" title="${esc('Not properly launched: ' + lockState(p).reason + ' The site does not add to it or trade through it.')}">Not locked</span>` : lockInfo(p));
@@ -2190,8 +2190,14 @@
     // create form: show the market price and fill the second amount at it (the owner can still change it)
     // AB-143: the price comes from the chain (our KOIN pools' reserves), never from the KoinDX API, as the deposit form does
     const cPrice = () => { const a = $('cA').value, b = $('cB').value; return T[a] && T[b] ? chainRatio(a, b) : 0; };
-    const cFill = () => { const px = cPrice(); $('cPx').textContent = px ? fmt(px, 8) : '? (no price on chain: check it yourself)';
-      const x = parseFloat($('cAmtA').value); if (px && x > 0 && document.activeElement !== $('cAmtB')) $('cAmtB').value = (x * px).toFixed(8).replace(/\.?0+$/, ''); };
+    let cAuto = ''; // the second amount this form filled in itself: never left behind for another token
+    const cFill = () => {
+      const px = cPrice(), box = $('cAmtB'), x = parseFloat($('cAmtA').value);
+      $('cPx').textContent = px ? fmt(px, 8) : '? (no price on chain: check it yourself)';
+      if (document.activeElement === box) return;
+      if (px && x > 0) box.value = cAuto = (x * px).toFixed(8).replace(/\.?0+$/, '');
+      else if (cAuto && box.value === cAuto) { box.value = cAuto = ''; cLabel(); }
+    };
     for (const id of ['cA', 'cB']) $(id).addEventListener('change', cFill);
     $('cAmtA').addEventListener('input', cFill);
     for (const id of ['cAmtA', 'cAmtB']) $(id).addEventListener('input', cLabel);
