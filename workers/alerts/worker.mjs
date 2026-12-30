@@ -14,7 +14,7 @@
 //   cron         every 30 min: emails when the bot has gone quiet or its upgrade watch has stopped working, and once
 //                a day a short "the watch is alive" email, so a broken worker is noticed too (AB-084).
 //   cron         every 5 min: the contract watch (chain-watch.mjs): reads our contracts on the chain and emails any
-//                upgrade announcement, code upload or owner change, also while the bot is off (AB-100).
+//                upgrade announcement, code upload, owner or settings change, also while the bot is off (AB-100).
 // Stored (Durable Object): hourly/daily email counters, the last heartbeat, the pause decision, the cron's own notes,
 // what the contract watch saw last.
 //
@@ -29,11 +29,12 @@ import { chainWatch, chainHealth } from './chain-watch.mjs';
 // one kind never blocks another. "digest": when the upgrade or urgent allowance is used up, ONE email an hour still
 // goes out saying alerts are being held back (AB-087). "notes": the bot's signed summaries of small changes (AB-207).
 // "resume": the resume emails of the /pause route (AB-210). "system": the cron's own emails, which no caller can reach.
-// "chain": the contract watch's emails (at most one per run), which no caller can reach either.
+// "chain": the contract watch's emails (at most one per run), which no caller can reach either; "switch": its emails
+// that hold only pauses, resumes and limits (one that must wait goes out with the next, within the hour).
 // Only emails that really went out count.
 export const LIMITS = {
   upgrade: { perHour: 30, perDay: 300 }, urgent: { perHour: 20, perDay: 100 }, normal: { perHour: 10, perDay: 50 }, digest: { perHour: 1, perDay: 24 },
-  notes: { perHour: 10, perDay: 60 }, resume: { perHour: 4, perDay: 96 }, system: { perHour: 6, perDay: 12 }, chain: { perHour: 12, perDay: 100 },
+  notes: { perHour: 10, perDay: 60 }, resume: { perHour: 4, perDay: 96 }, system: { perHour: 6, perDay: 12 }, chain: { perHour: 12, perDay: 100 }, switch: { perHour: 2, perDay: 48 },
   title: 200, body: 20000,
 };
 // (a counter is stored under its allowance's name, so no allowance may be called like a STORED value: 'beat', 'pause'...)
@@ -302,8 +303,8 @@ const CHAIN_CRON = '*/5 * * * *';
 export async function chainCheck(env, deps, now = Date.now()) {
   if (!setUp(env)) return null;
   const lim = deps.limiter(env);
-  return chainWatch({ fetch: deps.fetch, store: lim, now, mail: async (title, text) =>
-    await lim.take('chain') && !(await mail(env, deps, lim, 'chain', title, text + '\n\n(sent by the afp-alerts worker\'s own contract watch, every 5 minutes)\n')) });
+  return chainWatch({ fetch: deps.fetch, store: lim, now, mail: async (title, text, small, bucket = small ? 'switch' : 'chain') =>
+    await lim.take(bucket) && !(await mail(env, deps, lim, bucket, title, text + '\n\n(sent by the afp-alerts worker\'s own contract watch, every 5 minutes)\n')) });
 }
 
 // one counter object for the whole worker: hour and day buckets in UTC, per allowance; plus the heartbeat, the pause
