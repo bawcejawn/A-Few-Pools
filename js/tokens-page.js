@@ -115,16 +115,13 @@
   try { const c = JSON.parse(localStorage.getItem('afp-kdx-pairs') || 'null'); if (c && Array.isArray(c.pairs) && Date.now() - c.at < 2 * 864e5) { D.pairs = c.pairs; rebuild(); } } catch (e) {}
   (async () => {
     try {
-      const page = async pg => { const r = await fetch(`https://api.koindx.com/v2/pairs?pageSize=100&page=${pg}`); if (!r.ok) throw new Error('KoinDX ' + r.status); return (await r.json()).result || []; };
-      const all = []; let more = true;
-      for (const x of await Promise.all([1, 2, 3].map(pg => page(pg)))) { if (!more) break; all.push(...x); if (x.length < 100) more = false; }
-      for (let pg = 4; more && pg < 12; pg++) { const x = await page(pg); all.push(...x); if (x.length < 100) more = false; }
-      D.pairs = all;
+      // from the chain when KoinDX's server is down (js/koindx-pools.js)
+      D.pairs = (await window.AFPKoindx.pairs({ extra: D.pairs })).pairs;
     } catch (e) { if (!D.pairs.length) kdxFailed = true; }
     done();
   })();
   (async () => {
-    try { const j = await (await fetch('https://tokens.koindx.com/mainnet.json')).json(); D.list = Array.isArray(j && j.tokens) ? j.tokens : []; } catch (e) {}
+    try { const j = await Promise.race([(async () => (await fetch('https://tokens.koindx.com/mainnet.json')).json())(), new Promise((_, no) => setTimeout(() => no(new Error('no answer in time')), 6000))]); D.list = Array.isArray(j && j.tokens) ? j.tokens : []; } catch (e) {}
     done();
   })();
   (async () => {
