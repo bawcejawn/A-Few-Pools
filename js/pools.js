@@ -633,8 +633,8 @@
       list = shaped.rows.map(r => r.p.p); shaped.rows.forEach(r => TAG.set(r.p.p, r.tag));
     }
     const lockInfo = p => { // how much of a launched pool is locked right now, and until when
-      const c = lockState(p); if (!c) return '';
-      const text = c.any ? `${c.ownerOpened ? 'Opened by A Few Pools, ' : ''}${window.AFPLaunch.lockPct(c)} locked, ${window.AFPLaunch.lockUntil(c)}` : c.ownerOpened ? 'Opened by A Few Pools, not locked' : '0% locked';
+      const c = lockState(p); if (!c || c.ownerOpened) return ''; // A Few Pools' own pools carry no extra tag (Carl, 2026-12-30)
+      const text = c.any ? `${window.AFPLaunch.lockPct(c)} locked, ${window.AFPLaunch.lockUntil(c)}` : '0% locked';
       return ` <span class="feeTag" title="${esc('Share of all the liquidity in this pool that is locked. The rest can be taken out by the people who added it at any time. A lock does not stop anyone from selling the token itself.')}">${esc(text)}</span>`;
     };
     const lockTag = p => (notLocked(p) ? ` <span class="feeTag" title="${esc('Not properly launched: ' + lockState(p).reason + ' The site does not add to it or trade through it.')}">Not locked</span>` : lockInfo(p));
@@ -684,6 +684,7 @@
     document.body.classList.toggle('txbusy', !!W.busy);
     window.dispatchEvent(new CustomEvent('afp:wallet', { detail: { address: W.address || null } }));
   }
+  const officialNew = () => ((window.OFFICIAL_TOKENS || {}).koinos || []).filter(t => !byId(t.id));
   function fillSelects() {
     const syms = CFG.tokens.map(t => t.sym);
     const opt = (list, v) => list.map(s => `<option ${s === v ? 'selected' : ''}>${s}</option>`).join('');
@@ -691,9 +692,12 @@
     const list = CONTRACT ? POOLS.map(p => `${p.A}/${p.B}`) : CFG.pairs.slice(0, 5).map(x => x.join('/'));
     $('lPool').innerHTML = list.map(k => `<option ${k === lp ? 'selected' : ''}>${k}</option>`).join('');
     const other = v => `<option value="__other" ${v === '__other' ? 'selected' : ''}>Other token…</option>`;
-    const ca = $('cA').value || 'KOIN', cb = $('cB').value || 'vETH';
-    $('cA').innerHTML = opt(syms, ca) + other(ca);
-    $('cB').innerHTML = opt(syms, cb) + other(cb);
+    // official tokens with no pool here yet (KOINDX) are picked by name too: the option's value is the official address
+    const more = v => officialNew().map(t => `<option value="${esc(t.id)}" ${t.id === v ? 'selected' : ''}>${esc(t.sym)}</option>`).join('');
+    const keep = v => (byId(v) || {}).sym || v; // its first pool was just made: now it is in the list by symbol
+    const ca = keep($('cA').value) || 'KOIN', cb = keep($('cB').value) || 'vETH';
+    $('cA').innerHTML = opt(syms, ca) + more(ca) + other(ca);
+    $('cB').innerHTML = opt(syms, cb) + more(cb) + other(cb);
     $('cAxRow').hidden = $('cA').value !== '__other'; $('cBxRow').hidden = $('cB').value !== '__other';
   }
   const UNREAD = ' Could not read the pool\'s newer safety settings (a waiting fee wallet, Share lock, guardian, limits). Reload the page before you change anything.';
@@ -1623,7 +1627,8 @@
   // ---------- owner ----------
   async function doCreate() {
     const pick = async (sel, inp, which) => {
-      if ($(sel).value !== '__other') return T[$(sel).value];
+      const v = $(sel).value;
+      if (v !== '__other') return T[v] || lookupToken(v); // not in T: an official token's address (officialNew), read from the chain
       const id = $(inp).value.trim();
       if (!isAddr(id)) throw new Error(`Paste the ${which} token's contract address (it starts with 1).`);
       return lookupToken(id);
@@ -2189,11 +2194,24 @@
     $('cGo').onclick = guarded(doCreate);
     // create form: show the market price and fill the second amount at it (the owner can still change it)
     // AB-143: the price comes from the chain (our KOIN pools' reserves), never from the KoinDX API, as the deposit form does
-    const cPrice = () => { const a = $('cA').value, b = $('cB').value; return T[a] && T[b] ? chainRatio(a, b) : 0; };
-    const cFill = () => { const px = cPrice(); $('cPx').textContent = px ? fmt(px, 8) : '? (no price on chain: check it yourself)';
-      const x = parseFloat($('cAmtA').value); if (px && x > 0 && document.activeElement !== $('cAmtB')) $('cAmtB').value = (x * px).toFixed(8).replace(/\.?0+$/, ''); };
-    for (const id of ['cA', 'cB']) $(id).addEventListener('change', cFill);
-    $('cAmtA').addEventListener('input', cFill);
+    const cTok = v => T[v] || officialNew().find(t => t.id === v);
+    const cPrice = () => { const a = (cTok($('cA').value) || {}).sym, b = (cTok($('cB').value) || {}).sym; return a && b && a !== b ? chainRatio(a, b) : 0; };
+    let cAuto = ''; // the second amount this form filled in itself
+    const cFill = late => {
+      const px = cPrice(), box = $('cAmtB'), x = parseFloat($('cAmtA').value);
+      $('cPx').textContent = px ? fmt(px, 8) : '? (no price on chain: check it yourself)';
+      if (document.activeElement === box) return;
+      if (px && x > 0) { if (!late || !box.value.trim() || box.value === cAuto) box.value = cAuto = (x * px).toFixed(8).replace(/\.?0+$/, ''); } // late: never over a typed amount
+      else if (cAuto && box.value === cAuto) { box.value = cAuto = ''; cLabel(); } // filled for another token or amount
+    };
+    // an official token with no pool here yet has no price on this page until it is asked for
+    const cPicked = () => {
+      cFill(false);
+      const news = [$('cA').value, $('cB').value].filter(v => !T[v]).map(cTok).filter(Boolean);
+      if (news.length) { NEW_TOKENS = news; loadChainKoin().then(() => { cFill(true); cLabel(); }).catch(() => {}); }
+    };
+    for (const id of ['cA', 'cB']) $(id).addEventListener('change', cPicked);
+    $('cAmtA').addEventListener('input', () => cFill(false));
     for (const id of ['cAmtA', 'cAmtB']) $(id).addEventListener('input', cLabel);
     cLabel();
     $('fsGo').onclick = guarded(doFeeSettings);
