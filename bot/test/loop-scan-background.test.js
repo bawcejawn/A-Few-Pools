@@ -81,6 +81,7 @@ test('KoinDX down at a fresh start: the last good list saved on disk is used, wi
     assert.ok(f && f.best, 'loops run from the saved list');
     assert.ok(b.bot.scan.saved);
     assert.strictEqual(b.bot.scan.peg.size, 0, 'no 1:1 peg groups without a fresh peg check');
+    assert.deepStrictEqual([...b.bot.scan.listed].sort(), ['koin', 'vhp'], "the saved 'listed' set is not trusted: X goes through the code scan");
   } finally { b.done(); }
 });
 
@@ -111,4 +112,26 @@ test('the same rate-limited email asked for 3 times at once goes out once', asyn
   await Promise.all(sends);
   assert.strictEqual(calls, 1);
   assert.strictEqual(await n.send('alert', 'pause-expiring', 't', 'x', 12 * 3600e3), false, 'and the limit holds after it');
+});
+
+test('a background list that lands in the middle of a pass does not break that pass', async () => {
+  const { bot, api, next, done } = setup();
+  try {
+    bot.cfg.loops.starts = ['koin', X]; bot.cfg.loops.alsoStart = [];
+    next(); await bot.loopFind();
+    assert.ok(bot.cycles.some(l => l.start === X), 'X loops are watched, so the pass reads the X balance');
+    let releaseBal; const balGate = new Promise(r => { releaseBal = r; });
+    const tb = bot.tokenBalance.bind(bot);
+    let waited = false;
+    bot.tokenBalance = async t => { waited = true; await balGate; return tb(t); };
+    let releaseApi; api.hold = new Promise(r => { releaseApi = r; });
+    bot.lastLoopScan = 0; next();
+    const pass = bot.loopFind(); // waits on the balance read; the refresh is waiting on KoinDX
+    await new Promise(r => setTimeout(r, 20));
+    assert.ok(waited, 'the pass is waiting on the balance read');
+    releaseApi(); api.hold = null; await bot._scanBg; // the new list lands: this.cycles reset
+    assert.strictEqual(bot.cycles, null);
+    releaseBal();
+    await pass; // used to throw "Cannot read properties of null"
+  } finally { done(); }
 });

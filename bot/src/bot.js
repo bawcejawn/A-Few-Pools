@@ -1158,6 +1158,7 @@ class Bot {
     // 2026-12-30: KoinDX's API down (502 at Carl's restart) left a fresh bot with no loops at all. The last good list is
     // kept on disk; with no list in memory it is used (reserves then come from the chain: sweep, block moves, and every
     // loop is priced on chain before signing). Peg groups still fail closed, and every code and pin check still runs.
+    const startHead = this.chain.lastHead ? this.chain.lastHead.height : null; // moves are watched from here on
     let got, saved = null;
     try { got = await Promise.all([(this._fetchPairs || fetchPairs)(), (this._fetchListed || fetchListed)()]); this.savePairs(got[0], got[1]); }
     catch (e) {
@@ -1173,7 +1174,7 @@ class Bot {
     // 2026-12-28: KoinDX's own figures can be stale or say $0 for a small pool; the reserves the bot read on chain
     // (sweep + every block's moves) replace them, and each pool also gets a value in KOIN (see poolBig)
     this.overlayChainRes(koindx);
-    this.koinVal = Bot.poolKoinValues(koindx, this.minPoolKoin());
+    let koinVal = Bot.poolKoinValues(koindx, this.minPoolKoin());
     const ownT = new Set((this.cfg.ownPools && this.cfg.ownPools.pairs || []).flat().flatMap(t => (t === 'koin' || t === ADDR.KOIN ? ['koin', ADDR.KOIN] : [t])));
     // tokens of pools found on chain (pairs the owner created, launched pairs too) get the same code scan
     let found = []; try { found = (await this.ownPairs()).flat().filter(t => t !== 'koin' && t !== ADDR.KOIN); } catch (e) {}
@@ -1183,10 +1184,14 @@ class Bot {
     // our own pools count in the peg check too; unreadable = KoinDX's pools alone (both are reserves, not reserveUSD)
     // (the pools read by the last loop pass are reused when under a minute old: no extra node reads)
     let ownNow = null; try { ownNow = this.ownSeen && Date.now() - this.ownSeen.at < 60e3 ? this.ownSeen.pools : await this.ownPoolsNow(); this.ownSeen = this.ownSeen && this.ownSeen.pools === ownNow ? this.ownSeen : { at: Date.now(), pools: ownNow }; } catch (e) {}
-    if (bg) this.overlayChainRes(koindx); // moves seen while this refresh ran
+    if (bg) { this.overlayChainRes(koindx); koinVal = Bot.poolKoinValues(koindx, this.minPoolKoin()); } // moves seen while this refresh ran
+    // the new list, its pool values, the loops and the block to watch from all change together
+    this.koinVal = koinVal;
     this.scan = { koindx, listed, peg: saved ? (this.pegProtectorOn() ? new Map() : this.loopEquiv()) : this.pegEquiv(koindx, ownNow || [], !!ownNow), codeOk, saved: !!saved };
     this.cycles = null;
-    this.movesFrom = this.chain.lastHead ? this.chain.lastHead.height + 1 : null; // the list is as of now: watch moves from here
+    // the list is as of when this build started (a background build can take seconds): watch moves from there, so a
+    // block that came in meanwhile is not skipped (moves re-applied on a fresh list only re-read reserves)
+    this.movesFrom = startHead == null ? null : bg && this.movesFrom != null ? Math.min(this.movesFrom, startHead + 1) : startHead + 1;
   }
   refreshScanBg(c, fast) {
     if (this._scanBg) return this._scanBg;
@@ -1216,7 +1221,9 @@ class Bot {
       const ok = p => p && typeof p.id === 'string' && typeof p.t0 === 'string' && typeof p.t1 === 'string' && [p.r0, p.r1, p.usd].every(Number.isFinite);
       const pairs = j.pairs.filter(ok);
       if (!pairs.length) return null;
-      return { pairs, listed: new Set(['koin', 'vhp', ...(Array.isArray(j.listed) ? j.listed.filter(x => typeof x === 'string') : [])]), ago: `${Math.round(age / 60e3)} min ago` };
+      // the saved "listed by KoinDX" set is NOT trusted (a token may have been delisted since, and a file can be
+      // changed): every token of a saved list goes through the code scan, as an unlisted token does
+      return { pairs, listed: new Set(['koin', 'vhp']), ago: `${Math.round(age / 60e3)} min ago` };
     } catch (e) { return null; }
   }
 
@@ -1281,9 +1288,11 @@ class Bot {
       for (const l of found.sort((x, y) => y.edge - x.edge)) (byStart[l.start] = byStart[l.start] || []).push(l);
       this.cycles = [...(byStart.koin || []).slice(0, per), ...Object.entries(byStart).filter(([k]) => k !== 'koin').flatMap(([, v]) => v.slice(0, fast ? (c.watchLoopsOther ?? per) : per))];
     }
-    const cands = this.cycles.map(l => ({ l, est: LoopCore.estimate(l) }));
+    // (kept in a local: a background list refresh may land during this pass's awaits and reset this.cycles)
+    const cycles = this.cycles;
+    const cands = cycles.map(l => ({ l, est: LoopCore.estimate(l) }));
     this.lastLoopBest = 0; this.lastLoopCount = 0; this.lastOtherCount = 0; this.lastOtherPriced = 0;
-    this.lastWatchedOther = this.cycles.filter(l => l.start !== 'koin').length;
+    this.lastWatchedOther = cycles.filter(l => l.start !== 'koin').length;
     if (!cands.length) {
       // no loop near paying: every gap the bot was following has closed (W4)
       if (round === 0 && !compare) { try { await this.trackGaps([], new Map()); } catch (e) { this.logEvery('gaps', 3600e3, 'gap book: ' + (e && e.message ? e.message : e)); } }
@@ -1294,9 +1303,9 @@ class Bot {
     // loop that needs it (it skips that pool for a few minutes, as before).
     // other start tokens' balances once per pass (in parallel), and only loops the bot can start are read
     const heldTok = new Map();
-    await Promise.all([...new Set(this.cycles.map(l => l.start))].filter(t => t !== 'koin' && t !== 'vhp').map(t => this.tokenBalance(t).then(v => heldTok.set(t, v), () => {})));
+    await Promise.all([...new Set(cycles.map(l => l.start))].filter(t => t !== 'koin' && t !== 'vhp').map(t => this.tokenBalance(t).then(v => heldTok.set(t, v), () => {})));
     const canStart = l => l.start === 'koin' || l.start === 'vhp' || (heldTok.get(l.start) || 0n) > 0n;
-    const poolIds = [...new Set(this.cycles.filter(canStart).flatMap(l => l.edges.map(e => e.p.id)))].filter(id => !((this.badPools && this.badPools.get(id)) > Date.now()));
+    const poolIds = [...new Set(cycles.filter(canStart).flatMap(l => l.edges.map(e => e.p.id)))].filter(id => !((this.badPools && this.badPools.get(id)) > Date.now()));
     // (token0 is read once per pool and kept, so it is not part of this)
     for (let i = 0; i < poolIds.length; i += 16) await Promise.all(poolIds.slice(i, i + 16).map(id => Promise.resolve(realRes(id)).catch(() => {})));
     const w = await this.wallet();
