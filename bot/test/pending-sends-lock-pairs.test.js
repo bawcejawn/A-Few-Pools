@@ -436,3 +436,73 @@ test('B-05: DRUGS, KOINDX and MK fees are never sold, also with no keepTokens in
   }
   assert.strictEqual(makeBot(h()).bot.aggKeep().size, 7, 'exactly UP, vETH, vUSDT, vUSDC, DRUGS, KOINDX, MK');
 });
+
+// ---- 2026-12-30: the vUSDT -> vUSDC trade in our pool (Carl: "why isn't the stable coin pool balancing?") ----
+const { priceBook, resetPriceCache } = require('../src/bot');
+const { LoopCore } = require('../src/chain');
+test('stable trade: a deep one-pool loop is watched even when 60+ thin loops have a bigger price gap', () => {
+  const VUSDC = '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj';
+  const pool = (id, t0, t1, r0, r1, feeBps = 100) => ({ id, t0, t1, r0, r1, d0: 8, d1: 8, feeBps, usd: 0 });
+  // the deep peg trade: 68.09 vUSDT / 74.05 vUSDC, 1% fee (our pool on 12-30)
+  const peg = { start: VUSDT, end: VUSDC, edges: [{ p: pool('own:peg', VUSDT, VUSDC, 68.09096522, 74.05002063), from: VUSDT, to: VUSDC }] };
+  peg.edge = (74.05002063 / 68.09096522) * 0.99;
+  // 90 thin loops with a slightly bigger gap that pay crumbs
+  const thin = Array.from({ length: 90 }, (_, i) => {
+    const e = [pool('T' + i + 'a', VUSDT, 'koin', 0.01, 1), pool('T' + i + 'b', 'koin', VUSDC, 1, 0.0112)];
+    return { start: VUSDT, end: VUSDC, edges: [{ p: e[0], from: VUSDT, to: 'koin' }, { p: e[1], from: 'koin', to: VUSDC }], edge: 1.09 - i / 10000 };
+  });
+  const sorted = [...thin, peg].sort((x, y) => y.edge - x.edge);
+  assert.ok(sorted.indexOf(peg) >= 60, 'it ranks below the first 60 by gap');
+  const picked = Bot.watchPick(sorted, 60);
+  assert.ok(picked.includes(peg), 'the deep trade is watched');
+  assert.strictEqual(picked.slice(0, 60).every((l, i) => l === sorted[i]), true, 'the first 60 by gap stay as before');
+  assert.ok(picked.length <= 70, 'at most n/6 extra loops');
+  assert.ok(LoopCore.estimate(peg).profit > 9000000n, 'and it pays about 0.097 vUSDT');
+  // a short list is unchanged
+  assert.deepStrictEqual(Bot.watchPick(sorted.slice(0, 10), 60), sorted.slice(0, 10));
+});
+
+test('stable trade: with KoinDX down, vUSDT has a price even with no KOIN pool deep enough of its own ($1, like the KOIN price itself)', async () => {
+  resetPriceCache();
+  const VUSDC = '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj';
+  // 12-30: KOIN/vUSDC deep (19,904 KOIN / 225 vUSDC), KOIN/vUSDT only ~$28 (1,247 KOIN / 12.6 vUSDT)
+  const chainPools = [
+    { id: 'C', t0: 'koin', t1: VUSDC, r0: 19904.05, r1: 225.006, usd: 0, k0: 8, k1: 8 },
+    { id: 'T', t0: VUSDT, t1: 'koin', r0: 12.63, r1: 1247.75, usd: 0, k0: 8, k1: 8 },
+  ];
+  const down = async () => { throw new Error('502 https://api.koindx.com/v2/pairs'); };
+  try {
+    const book = await priceBook(null, down, chainPools);
+    assert.ok(book.get(ADDR.KOIN) > 0.01 && book.get(ADDR.KOIN) < 0.0125);
+    assert.strictEqual(book.get(VUSDC), 1);
+    assert.strictEqual(book.get(VUSDT), 1, 'vUSDT counts $1 like vUSDC (before: no price, so its loops needed a million times their minimum)');
+    // a KOIN/vUSDT pool deep enough gives vUSDT its own price: the $1 never hides a depeg the pools show
+    resetPriceCache();
+    // a deep KOIN/vUSDC pool sets the KOIN price; a smaller one (~$200) has vUSDT at about $0.50
+    const depeg = [{ id: 'C', t0: 'koin', t1: VUSDC, r0: 199040.5, r1: 2250.06, usd: 0, k0: 8, k1: 8 }, { id: 'T', t0: VUSDT, t1: 'koin', r0: 200, r1: 8850, usd: 0, k0: 8, k1: 8 }];
+    const b2 = await priceBook(null, down, depeg);
+    assert.ok(b2.get(VUSDT) > 0.4 && b2.get(VUSDT) < 0.6, 'its own price, not $1: ' + b2.get(VUSDT));
+  } finally { resetPriceCache(); }
+});
+
+test('stable trade: the loop list the bot builds (every block) watches the deep vUSDT -> vUSDC trade among many thin loops', async () => {
+  const VUSDC = '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj';
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'leadsb-watch-'));
+  const bot = new Bot({ mode: 'paper', rpc: [], producerAddress: '1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd', reserveKoin: 100, lowBalanceKoin: 150, pollMs: 3000, remotePause: false,
+    vhp: { enabled: false }, paper: { startKoin: 1000 }, loops: { enabled: true, everyBlock: true, watchLoops: 60, starts: ['koin'], alsoStart: [VUSDT, VUSDC], includeUnlisted: true, allowTokens: [], maxHops: 3, minPoolUsd: 0 } },
+  { chain: { lastHead: { height: 1 } }, dataDir: dir, notifier, stopFile: path.join(dir, 'STOP') });
+  const peg = { id: 'own:17JXKTCKbhAemkUnU7414frEXBj2X6DebR:peg', t0: VUSDT, t1: VUSDC, r0: 68.09096522, r1: 74.05002063, d0: 8, d1: 8, feeBps: 100, usd: 0, venue: 'own' };
+  // 80 thin two-pool routes vUSDT -> Tn -> vUSDC, each with a bigger gap than the peg trade but almost no depth
+  const thin = [];
+  for (let i = 0; i < 80; i++) {
+    const t = '1Thin' + String(i).padStart(3, '0') + 'x'.repeat(26);
+    thin.push({ id: 'A' + i, t0: VUSDT, t1: t, r0: 0.001, r1: 1, d0: 8, d1: 8, feeBps: 25, usd: 1000 }, { id: 'B' + i, t0: t, t1: VUSDC, r0: 1, r1: 0.0011 + i * 1e-7, d0: 8, d1: 8, feeBps: 25, usd: 1000 });
+  }
+  bot.scan = { koindx: thin, listed: new Set(['koin', VUSDT, VUSDC]), peg: bot.loopEquiv(), codeOk: new Set() };
+  bot.ownPoolsLive = async () => [peg];
+  bot.poolBig = () => true;
+  try { await bot.loopFind(); } catch (e) { /* pricing reads the chain afterwards; only the list matters here */ }
+  const from = (bot.cycles || []).filter(l => l.start === VUSDT);
+  assert.ok(from.length > 60, 'more than the first 60 by gap');
+  assert.ok(from.some(l => l.edges.length === 1 && l.edges[0].p.id === peg.id), 'the deep one-pool trade is watched');
+});

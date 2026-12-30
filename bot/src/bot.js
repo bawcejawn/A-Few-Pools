@@ -602,6 +602,21 @@ class Bot {
   // our own pool contract (if any swap in our pools; AB-205)
   // B-04: the KoinDX pairs among them (every swap that is not in our own pools)
   static pairContracts(hops) { return hops.filter(h => h.venue !== 'own' && h.pool && !isOwn(h.pool)).map(h => h.pool); }
+  // 2026-12-30 (Carl: "why isn't the stable coin pool balancing?"): the watched loops of one start token: `n` of them
+  // by price gap (edge, sorted best first) as before, plus up to n/6 more that pay the most by the list's reserves.
+  // The gap alone ignores depth: thin 4-5 pool loops with a slightly bigger gap filled every slot, and the deep one-pool
+  // vUSDT -> vUSDC trade (+0.097 vUSDT, 91st by gap) was never priced. Only the next n by gap and the 1-2 pool loops
+  // are sized here (a few dozen microseconds each), so building the list stays fast.
+  static watchPick(sorted, n) {
+    const top = sorted.slice(0, n);
+    const extra = Math.ceil(n / 6);
+    if (sorted.length <= n || extra <= 0) return top;
+    const pool = sorted.slice(n).filter((l, i) => i < n || l.edges.length <= 2);
+    const sized = [];
+    for (const l of pool) { try { const p = LoopCore.estimate(l).profit; if (p > 0n) sized.push({ l, p }); } catch (e) {} }
+    sized.sort((a, b) => (b.p > a.p ? 1 : b.p < a.p ? -1 : 0));
+    return [...top, ...sized.slice(0, extra).map(x => x.l)];
+  }
   static pinContracts(hops) {
     const k = hops.filter(h => h.venue !== 'own' && h.pool);
     const own = [...new Set(hops.filter(h => h.venue === 'own' && isOwn(h.pool)).map(h => ownParts(h.pool).c))];
@@ -1312,14 +1327,14 @@ class Bot {
       // pools too small by KoinDX's dollars may still join by their value in KOIN (poolBig); the filter is done here
       const minUsdL = c.minPoolUsd ?? 0.5;
       const found = LoopCore.findLoops([...koindx.filter(p => this.poolBig(p, minUsdL)), ...own], this.loopStarts(), { equiv: this.scan.peg || new Map(), maxHops: c.maxHops ?? 5, revisit: c.revisitTokens !== false, minEdge: fast ? (c.nearEdge ?? 0.995) : (c.minCandidateEdge ?? 1.0001), minUsd: 0, allowToken: allow });
-      // the list is now rebuilt whenever a pool moves (W3): say so if that ever gets slow enough to cost a block
-      const took = Date.now() - t0;
-      if (took > 1000) this.logEvery('findslow', 3600e3, `building the loop list took ${(took / 1000).toFixed(1)} s (${found.length} loops); loops.maxHops or loops.minPoolUsd can make it faster`);
       // the best loops for EACH starting token: KOIN loops used to fill every slot, so UP loops were never watched
       const per = fast ? (c.watchLoops ?? 60) : 12;
       const byStart = {};
       for (const l of found.sort((x, y) => y.edge - x.edge)) (byStart[l.start] = byStart[l.start] || []).push(l);
-      this.cycles = [...(byStart.koin || []).slice(0, per), ...Object.entries(byStart).filter(([k]) => k !== 'koin').flatMap(([, v]) => v.slice(0, fast ? (c.watchLoopsOther ?? per) : per))];
+      this.cycles = [...Bot.watchPick(byStart.koin || [], per), ...Object.entries(byStart).filter(([k]) => k !== 'koin').flatMap(([, v]) => Bot.watchPick(v, fast ? (c.watchLoopsOther ?? per) : per))];
+      // the list is now rebuilt whenever a pool moves (W3): say so if that ever gets slow enough to cost a block
+      const took = Date.now() - t0;
+      if (took > 1000) this.logEvery('findslow', 3600e3, `building the loop list took ${(took / 1000).toFixed(1)} s (${found.length} loops); loops.maxHops or loops.minPoolUsd can make it faster`);
     }
     // (kept in a local: a background list refresh may land during this pass's awaits and reset this.cycles)
     const cycles = this.cycles;
@@ -3722,7 +3737,7 @@ async function priceBook(ownFn, fetchFn = fetchPairs, chainPools = null) {
   // - a failed read is not tried again for a minute;
   // - KoinDX never read since the start: the book comes from the pools on chain the loops use (the same fair-price
   //   rules: KOIN's dollar price from the KOIN/stablecoin pools, each token from its KOIN pools). With no such pools
-  //   the error comes back at once and callers treat the token as unpriced (no other-token loop; never a guess).
+  //   the error comes back at once and callers treat the token as unpriced (no other-token loop; never a guess), except vUSDT/vUSDC, which count as $1 when they have no deep KOIN pool (chainBook).
   const now = Date.now();
   const lastGood = () => (priceCache.map.size && Date.now() - priceCache.at < PRICE_STALE_MS ? priceCache.map : null);
   const read = () => priceCache.pending || (priceCache.pending = (async () => {
@@ -3759,6 +3774,10 @@ function chainBook(pools, own = []) {
   const addr = id => (id === 'koin' ? ADDR.KOIN : id === 'vhp' ? ADDR.VHP : id);
   const map = new Map([[ADDR.KOIN, ku.price]]);
   for (const [t, r] of Fair.koinRates(all, ku.price)) if (r.koin * ku.price > 0) map.set(addr(t), r.koin * ku.price);
+  // 2026-12-30: vUSDT and vUSDC count as $1 in the KOIN price itself (fairprice.js). One with no KOIN pool deep enough
+  // ($100+) for a rate of its own (vUSDT, 12-30) is valued at that $1 too: with no price at all, every loop starting
+  // from it needed a million times its minimum profit and the vUSDT -> vUSDC trade in our pool was never taken
+  for (const t of [VUSDT, VUSDC]) if (!(map.get(t) > 0)) map.set(t, 1);
   return map;
 }
 // The price book from pools (no network). Tokens with a KOIN pool holding $100+ (KoinDX or ours) get the fair price
