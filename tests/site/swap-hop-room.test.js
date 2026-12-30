@@ -22,7 +22,7 @@ const MAINNET = [
   { A: 'vETH', B: 'KOIN', ra: 6557191n, rb: 1122806501340n, fee: 100 },
 ];
 
-function load(own, slip = 50n, kdx = []) {
+function load(own, slip = 50n) {
   const ctx = { AFP_TEST: true, console, setTimeout: () => 0, URLSearchParams, localStorage: { getItem: () => null, setItem() {} },
     document: { getElementById: () => null, addEventListener() {} }, fetch: async () => { throw new Error('offline'); } };
   ctx.window = ctx; ctx.globalThis = ctx;
@@ -33,7 +33,7 @@ function load(own, slip = 50n, kdx = []) {
   vm.runInContext(src('js/loopcore.js'), ctx);
   vm.runInContext(src('js/token-safety.js'), ctx);
   ctx.AFP = {
-    T: Object.fromEntries(SYMS.map(id => [id, { id, sym: id, dec: 8 }])), pools: own, KDX_RAW: kdx, KDX_DONE: true, fmt: x => String(x), fromRaw: (r, d) => Number(r) / 10 ** d,
+    T: Object.fromEntries(SYMS.map(id => [id, { id, sym: id, dec: 8 }])), pools: own, KDX_RAW: [], KDX_DONE: true, fmt: x => String(x), fromRaw: (r, d) => Number(r) / 10 ** d,
     slipBps: () => slip, wallet: 'ME', CONTRACT: 'OWNPOOL', PERIPHERY: 'PERI', pool: { id: 'OWNPOOL' }, periphery: { id: 'PERI' },
     addAbi() {}, provider: CODE_READER, op: async (c, name, args) => ({ c: c.id, name, args }),
   };
@@ -99,6 +99,7 @@ test('the last step\'s minimum is exactly the "at least" shown, and a stricter f
 
 test('any size and any pair: a quoted swap on unmoved pools always goes through', async () => {
   const { S, E } = load(MAINNET);
+  let ran = 0, long = 0;
   for (const from of SYMS) for (const to of SYMS) {
     if (from === to) continue;
     for (const x of [1000n, 12345n, 1000003n, 77777777n, 500000000n]) {
@@ -106,6 +107,8 @@ test('any size and any pair: a quoted swap on unmoved pools always goes through'
       if (!r || !r.out) continue;
       const { ops } = await E.legOps(r);
       assert.ok(runOnChain(ops, MAINNET, { [from]: x })[to] >= r.out * 9950n / 10000n, `${x} ${from} to ${to}`);
+      ran++; if (r.parts.some(p => p.route.hops.length === 3)) long++;
     }
   }
+  assert.ok(ran >= 60 && long >= 10, `really ran: ${ran} swaps, ${long} with a 3-step route`);
 });
