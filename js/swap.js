@@ -478,15 +478,22 @@
   // swap asks for twice the estimate (at least 8 KOIN, at most 30). Only the mana really used is consumed.
   const swapMana = r => 1.5 + 1.8 * r.parts.reduce((n, p) => n + segN(p.route), 0) + (r.fee ? 0.5 : 0);
   const swapRcMax = r => Math.min(30e8, Math.max(8e8, Math.ceil(swapMana(r) * 2 * 1e8)));
-  function segments(route, amtIn, minFinal, base) {
+  // Each segment is sent only what the one before it is sure to bring (its minimum), so what the minimums give up along
+  // the way comes off the end result. The room between the quote (out) and the route's minimum is therefore SHARED over
+  // the segments: giving up the whole slippage limit at each one left a 3-step route certain to miss its own minimum
+  // (2026-12-30, "below min_out" on pools that had not moved) and a 2-step route no room at all.
+  function segments(route, amtIn, minFinal, base, out) {
     const segs = [];
     for (const h of route.hops) {
       const last = segs[segs.length - 1];
       if (h.pool.venue === 'koindx' && last && last.venue === 'koindx') { last.hops.push(h); last.path.push(h.to); }
       else segs.push({ venue: h.pool.venue, pool: h.pool, hops: [h], path: [h.from, h.to] });
     }
-    const k = 10000n - A().slipBps(); let x = amtIn;
-    segs.forEach((sg, i) => { sg.amountIn = x; sg.expected = routeOut({ hops: sg.hops }, x, base); sg.minOut = i === segs.length - 1 ? minFinal : sg.expected * k / 10000n; x = sg.minOut; });
+    const n = BigInt(segs.length), room = out > minFinal ? out - minFinal : 0n;
+    const price = room => { let x = amtIn; segs.forEach((sg, i) => { sg.amountIn = x; sg.expected = routeOut({ hops: sg.hops }, x, base); sg.minOut = i === segs.length - 1 ? minFinal : sg.expected - (room > 0n ? sg.expected * room / (out * n) : 0n); x = sg.minOut; }); };
+    price(room);
+    // amounts of a few units: whole-unit rounding alone can miss the minimum, so give up nothing on the way
+    if (segs[segs.length - 1].expected < minFinal) price(0n);
     return segs;
   }
   // The operations for one quoted swap (r from quoteWithFee): the 0.1% fee transfer when it applies, then for each route
@@ -503,7 +510,7 @@
     return r.parts.map(p => {
       let minP = p.out * k / 10000n;
       if (floor > 0n && tot > 0n) { const f = (p.out * floor + tot - 1n) / tot; if (f > minP) minP = f < p.out ? f : p.out; }
-      const segs = segments(p.route, p.amt, minP, st);
+      const segs = segments(p.route, p.amt, minP, st, p.out);
       for (const sg of segs) applyRoute({ hops: sg.hops }, sg.amountIn, st);
       return segs;
     });
@@ -689,7 +696,7 @@
     },
     isCustom: id => custom().some(x => x.id === id),
     safetyHtml: ids => safetyHtml(ids),
-    segCount: r => (r ? r.parts.reduce((n, p) => n + segments(p.route, p.amt, 0n, null).length, 0) : 0),
+    segCount: r => (r ? r.parts.reduce((n, p) => n + segN(p.route), 0) : 0),
     balance: (id, o) => balance(id, o),
     fresh: () => { liveCache.clear(); },
     tok: id => tok(id), tokens: () => (buildPools(), [...TOK.values()]), reachable: id => (buildPools(), reachable(id)),

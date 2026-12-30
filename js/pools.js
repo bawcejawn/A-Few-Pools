@@ -1575,7 +1575,7 @@
     const m = String((e && e.message) || e || '');
     // failed inside its block because the mana ran out: that error already says so
     if (e && e.revertedInBlock && /\b(mana|rc|resource)/i.test(m.split('Reason:')[1] || '')) return null;
-    if (/below minimum amounts|below min_out/i.test(m)) return 'price';
+    if (/below minimum amounts|below min_out|past your slippage limit/i.test(m)) return 'price';
     if (/not enough shares/i.test(m)) return 'shares';
     if (/not authorized by account|insufficient (rc|mana|resources)/i.test(m)) return null; // the account's side, not a token's
     if (/did not move exactly|token transfer failed|could not read the token balance/i.test(m)) return 'token';
