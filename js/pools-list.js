@@ -6,7 +6,7 @@
 //   counted in KOIN on the KOIN side, or by value) stay out of the list unless you hold shares in them, you search
 //   for their token's address, or you ask for small pools too.
 // - official = the official list plus the site's own configured tokens (js/pools-config.js tokens).
-// - Tag per row: '' for official pairs and for pools A Few Pools opened (the lock column's tag says so), 'verified' (a token on the "Verified by A Few Pools" list), else 'launch'.
+// - Tag per row: '' for official pairs and for pools A Few Pools opened (they carry no tag), 'verified' (a token on the "Verified by A Few Pools" list), else 'launch'.
 (function (root) {
   const isAddr = a => /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(String(a || ''));
   // pools: [{ A, B, idA, idB, koin (KOIN worth, number or null), mine (bool), owner (bool: opened by A Few Pools) }] already in table order
