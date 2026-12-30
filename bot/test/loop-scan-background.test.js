@@ -135,3 +135,21 @@ test('a background list that lands in the middle of a pass does not break that p
     await pass; // used to throw "Cannot read properties of null"
   } finally { done(); }
 });
+
+test('KoinDX down at a fresh start: tokens the bot already pinned count as listed; the file\'s own listed set never does', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kcbot-pinned-'));
+  const Y = '1Ytokenyyyyyyyyyyyyyyyyyyyyyyyyyy';
+  // a pool list made from chain data (no "listed" set), and a file that claims Y is listed
+  fs.writeFileSync(path.join(dir, 'koindx-pairs.json'), JSON.stringify({ at: new Date().toISOString(), listed: [Y], pairs: [
+    { id: 'A', t0: 'koin', t1: X, d0: 8, d1: 8, k0: 8, k1: 8, r0: 10000, r1: 10000, usd: 0 }, { id: 'B', t0: 'koin', t1: X, d0: 8, d1: 8, k0: 8, k1: 8, r0: 12000, r1: 10000, usd: 0 }] }));
+  fs.writeFileSync(path.join(dir, 'code-pins.json'), JSON.stringify({ since: Date.now() - 864e5, tokens: { [X]: { hash: 'ab'.repeat(32), at: Date.now() - 864e5 } } }));
+  const b = setup({ dataDir: dir });
+  try {
+    b.api.down = true; b.next();
+    const f = await b.bot.loopFind();
+    assert.ok(b.bot.scan.saved);
+    assert.ok(b.bot.scan.listed.has(X), 'X was pinned: it counts as listed');
+    assert.ok(!b.bot.scan.listed.has(Y), "the file's own listed set is ignored");
+    assert.ok(f && f.best, 'loops run through the pinned token from the chain-made list');
+  } finally { b.done(); }
+});

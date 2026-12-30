@@ -1168,6 +1168,12 @@ class Bot {
       // of our own"); KoinDX's pools join as soon as its list can be read again (tried every scan, in the background)
       saved = this.loadPairs() || { pairs: [], listed: new Set(['koin', 'vhp']), ago: null };
       this.logEvery('pairs-saved', 3600e3, `KoinDX's pool list could not be read (${e && e.message ? e.message : e}); ${saved.ago ? `loops use the list saved ${saved.ago}, with reserves read from the chain` : 'loops go through our own pools only until it can be read again'}`);
+      // which tokens count as KoinDX-listed: the saved file's own set is never trusted. Tokens the bot already pinned
+      // (it traded them while their listing or code check was fresh; their code is re-read against the pin before
+      // every trade) count, and so does KoinDX's token list if that one can still be read.
+      let fresh = null; try { const s = await (this._fetchListed || fetchListed)(); if (s && s.size > 2) fresh = s; } catch (e2) {}
+      const pins = this.pinsLoad();
+      saved.listed = new Set(['koin', 'vhp', ...Object.keys((pins && pins.tokens) || {}), ...(fresh || [])]);
       got = [saved.pairs, saved.listed];
     }
     const [koindx, listed] = got;
@@ -1222,7 +1228,7 @@ class Bot {
       const pairs = j.pairs.filter(ok);
       if (!pairs.length) return null;
       // the saved "listed by KoinDX" set is NOT trusted (a token may have been delisted since, and a file can be
-      // changed): every token of a saved list goes through the code scan, as an unlisted token does
+      // changed): buildScan decides which tokens count as listed (pinned tokens, or KoinDX's token list if it answers)
       return { pairs, listed: new Set(['koin', 'vhp']), ago: `${Math.round(age / 60e3)} min ago` };
     } catch (e) { return null; }
   }
