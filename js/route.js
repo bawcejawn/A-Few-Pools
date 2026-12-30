@@ -55,14 +55,13 @@
   async function koinosPools() {
     const out = [];
     const norm = id => (id === 'koin' ? KOIN : id === 'vhp' ? '12Y5vW6gk8GceH53YfRkRre2Rrcsgw7Naq' : id);
-    for (let pg = 1; pg < 12; pg++) {
-      let j; try { j = await getJson(`https://api.koindx.com/v2/pairs?pageSize=100&page=${pg}`); } catch (e) { if (pg === 1) console.warn('KoinDX', e); break; }
-      for (const p of j.result || []) {
-        const r0 = +p.reserve0, r1 = +p.reserve1;
-        if (!(r0 > 0 && r1 > 0) || +p.reserveUSD < 20) continue;
-        out.push({ venue: 'KoinDX', id: p.id, d0: +p.token0.decimals || 8, d1: +p.token1.decimals || 8, a: norm(p.token0.id), b: norm(p.token1.id), sa: p.token0.symbol, sb: p.token1.symbol, ra: r0, rb: r1, fee: 0.0025, usd: +p.reserveUSD });
-      }
-      if (!j.result || j.result.length < 100) break;
+    // KoinDX's list, or its pools read from the chain when its server is down (js/koindx-pools.js; then `koin` is the pool's
+    // size and there may be no dollar figure: 2,000 KOIN is about $20 at $0.01). usd is only used to tell pools' sizes apart.
+    let kdx = []; try { kdx = (await window.AFPKoindx.pairs()).pairs; } catch (e) { console.warn('KoinDX', e); }
+    for (const p of kdx) {
+      const r0 = +p.reserve0, r1 = +p.reserve1;
+      if (!(r0 > 0 && r1 > 0) || !(+p.reserveUSD >= 20 || p.koin >= 2000)) continue;
+      out.push({ venue: 'KoinDX', id: p.id, d0: +p.token0.decimals || 8, d1: +p.token1.decimals || 8, a: norm(p.token0.id), b: norm(p.token1.id), sa: p.token0.symbol, sb: p.token1.symbol, ra: r0, rb: r1, fee: 0.0025, usd: p.koin || +p.reserveUSD });
     }
     // A Few Pools (read from the chain)
     try {

@@ -12,8 +12,11 @@ function loadMarketFn() {
   const start = s.indexOf('  async function loadMarket() {');
   const end = s.indexOf('// ---------- any token', start);
   assert.ok(start > 0 && end > start);
-  return new Function('T', 'CFG', 'fetch', 'localStorage',
-    'let MARKET = {}, KDX_DONE = false; const useKdx = () => {}; const slimTok = t => t;\n' + s.slice(start, end) + '\nreturn async () => { await loadMarket(); return MARKET; };');
+  // (js/koindx-pools.js gets the list: the real one, with this test's fetch)
+  const run = new Function('T', 'CFG', 'window', 'localStorage',
+    'let MARKET = {}, KDX_DONE = false, KDX_RAW = []; const useKdx = () => {}; const slimTok = t => t;\n' + s.slice(start, end) + '\nreturn async () => { await loadMarket(); return MARKET; };');
+  const K = require('../../js/koindx-pools.js');
+  return (T, CFG, fetch, ls) => run(T, CFG, { AFPKoindx: { pairs: o => K.pairs({ ...o, fetch }) } }, ls);
 }
 const KOIN = '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', USDT = '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh';
 const TKN = '1TKNTKNTKNTKNTKNTKNTKNTKNTKNTKNTKN', JUNK = '1JunkJunkJunkJunkJunkJunkJunkJunk1';

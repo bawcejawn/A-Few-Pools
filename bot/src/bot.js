@@ -745,7 +745,7 @@ class Bot {
   async prices() {
     if (this._prices) return this._prices();
     // our pools from the last scan when they are under 10 minutes old (no extra node reads before a trade)
-    return priceBook(async () => (this.ownSeen && Date.now() - this.ownSeen.at < 600e3 ? this.ownSeen.pools : this.ownPoolsNow()));
+    return priceBook(async () => (this.ownSeen && Date.now() - this.ownSeen.at < 600e3 ? this.ownSeen.pools : this.ownPoolsNow()), fetchPairs, this.scan && this.scan.koindx);
   }
   // 2026-12-21: the nodes a taken transaction is also handed to (loops.spreadRpc; [] = off). Default: the other nodes
   // in rpc and verifyRpc plus the two public nodes, so it reaches more block producers sooner
@@ -2126,8 +2126,14 @@ class Bot {
   }
 
   async tick() {
-    if (this.busy) return;
+    if (this.busy) {
+      // a pass that runs long says so (2026-12-30: a pass waited minutes on KoinDX and the window stayed silent)
+      const took = Date.now() - (this.tickAt || Date.now());
+      if (took > 60e3) this.logEvery('pass-long', 300e3, `the block pass started ${Math.round(took / 1000)} s ago is still running (slow node or price reads); new blocks wait for it`);
+      return;
+    }
     this.busy = true;
+    this.tickAt = Date.now();
     let newBlock = false;
     try {
       // paused: nothing is signed, but sends that timed out before the pause are still looked up (read-only)
@@ -3269,8 +3275,10 @@ class Bot {
     this._feeRound = true;
     try {
       if (await this.isPaused()) return;
-      try { await this.feeCheck(usdOfWith(await this.prices())); } catch (e) { this.log('fee check failed: ' + e.message); }
-      try { await this.aggCheck(); } catch (e) { this.log('aggregator fee check failed: ' + e.message); }
+      // KoinDX's pool list down (an outage, not a bot fault): the fee checks wait, said once an hour in plain words
+      const down = e => /api\.koindx\.com/.test(String(e && e.message));
+      try { await this.feeCheck(usdOfWith(await this.prices())); } catch (e) { if (down(e)) this.logEvery('fee-wait', 3600e3, `fee check waits: KoinDX's price list can't be read just now (${e.message}); tried again every 5 minutes`); else this.log('fee check failed: ' + e.message); }
+      try { await this.aggCheck(); } catch (e) { if (down(e)) this.logEvery('agg-wait', 3600e3, `aggregator fee check waits: KoinDX's pool list can't be read just now (${e.message}); tried again every 5 minutes`); else this.log('aggregator fee check failed: ' + e.message); }
       try { await this.reinvestCheck(); } catch (e) { this.log('reinvest check failed: ' + e.message); }
     } finally { this._feeRound = false; }
   }
@@ -3633,13 +3641,53 @@ async function strictToken(b64, type) {
 }
 const nodeKind = u => { try { const h = new URL(u).hostname; return /^(localhost|127\.|\[?::1\]?$|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h) ? 'local node' : 'public node'; } catch (e) { return 'node'; } };
 let priceCache = { at: 0, map: new Map() };
+const PRICE_RETRY_MS = 60e3, PRICE_STALE_MS = 6 * 3600e3;
 // USD price of each token (by address), cached 10 min. ownFn() gives our own pools (may fail: KoinDX's alone then).
-async function priceBook(ownFn, fetchFn = fetchPairs) {
+async function priceBook(ownFn, fetchFn = fetchPairs, chainPools = null) {
   if (Date.now() - priceCache.at < 600e3) return priceCache.map;
-  const pairs = await fetchFn();
-  let own = []; try { own = ownFn ? (await ownFn()) || [] : []; } catch (e) {}
-  const map = bookFrom(pairs, own);
-  priceCache = { at: Date.now(), map };
+  // 2026-12-30 (KoinDX's pool list gave 502 for hours): a failed read was tried again, with its retries, for every
+  // loop priced in a pass (about 7 s each), so one pass took many minutes and Carl's bot looked frozen. Now:
+  // - one read at a time; with a last good book (up to 6 hours old) it is used at once and the read runs behind it;
+  // - a failed read is not tried again for a minute;
+  // - KoinDX never read since the start: the book comes from the pools on chain the loops use (the same fair-price
+  //   rules: KOIN's dollar price from the KOIN/stablecoin pools, each token from its KOIN pools). With no such pools
+  //   the error comes back at once and callers treat the token as unpriced (no other-token loop; never a guess).
+  const now = Date.now();
+  const lastGood = () => (priceCache.map.size && Date.now() - priceCache.at < PRICE_STALE_MS ? priceCache.map : null);
+  const read = () => priceCache.pending || (priceCache.pending = (async () => {
+    const slot = priceCache;
+    try {
+      const pairs = await fetchFn();
+      let own = []; try { own = ownFn ? (await ownFn()) || [] : []; } catch (e) {}
+      const map = bookFrom(pairs, own);
+      priceCache = { at: Date.now(), map };
+      return map;
+    } catch (e) { slot.failAt = Date.now(); slot.err = e; throw e; }
+    finally { slot.pending = null; }
+  })());
+  const fromChain = async () => {
+    if (!Array.isArray(chainPools) || !chainPools.length) return null;
+    let own = []; try { own = ownFn ? (await ownFn()) || [] : []; } catch (e) {}
+    const map = chainBook(chainPools, own);
+    if (!map) return null;
+    priceCache = { at: Date.now(), map, chain: true };
+    return map;
+  };
+  const m = lastGood();
+  if (priceCache.failAt && now - priceCache.failAt < PRICE_RETRY_MS) { if (m) return m; const c = await fromChain(); if (c) return c; throw priceCache.err; }
+  if (m) { read().catch(() => {}); return m; }
+  try { return await read(); }
+  catch (e) { const c = await fromChain(); if (c) return c; throw e; }
+}
+// prices from pools alone (KoinDX's own dollar figures unknown): KOIN's fair dollar price, then every token with a
+// KOIN pool deep enough (src/fairprice.js). null when KOIN's dollar price can't be had
+function chainBook(pools, own = []) {
+  const all = [...(pools || []), ...fairOwn(pools, own)];
+  const ku = Fair.koinUsd(all);
+  if (!ku || !(ku.price > 0)) return null;
+  const addr = id => (id === 'koin' ? ADDR.KOIN : id === 'vhp' ? ADDR.VHP : id);
+  const map = new Map([[ADDR.KOIN, ku.price]]);
+  for (const [t, r] of Fair.koinRates(all, ku.price)) if (r.koin * ku.price > 0) map.set(addr(t), r.koin * ku.price);
   return map;
 }
 // The price book from pools (no network). Tokens with a KOIN pool holding $100+ (KoinDX or ours) get the fair price
@@ -3685,14 +3733,16 @@ const resetPriceCache = () => { priceCache = { at: 0, map: new Map() }; }; // te
 const resetListedCache = () => { listedCache = { at: 0, set: new Set(['koin', 'vhp']) }; }; // tests
 const usdOfWith = book => (tokenAddr, raw) => (book.get(tokenAddr) || 0) * Number(raw) / 1e8;
 
+const GET_JSON_MS = 20e3;
 async function getJson(url, tries = 3) {
   let last;
   for (let i = 0; i < tries; i++) {
     try {
-      const r = await fetch(url);
+      // a deadline: a server that takes the connection and never answers must not hold the bot (2026-12-30)
+      const r = await fetch(url, { signal: AbortSignal.timeout(GET_JSON_MS) });
       if (!r.ok) throw new Error(`${r.status} ${url}`);
       return await r.json();
-    } catch (e) { last = e; await new Promise(res => setTimeout(res, 500 * 3 ** i)); }
+    } catch (e) { last = String(e && e.message).includes(url) ? e : new Error(`${e && e.message ? e.message : e} ${url}`); await new Promise(res => setTimeout(res, 500 * 3 ** i)); }
   }
   throw last;
 }

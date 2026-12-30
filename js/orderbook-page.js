@@ -13,11 +13,8 @@ if (typeof document !== 'undefined' && document.getElementById('obSum')) (() => 
       const kp = await KP.read((m, p) => W.rpc(m, p));
       const pairs = [];
       try {
-        for (let pg = 1; pg < 12; pg++) {
-          const j = await (await fetch(`https://api.koindx.com/v2/pairs?pageSize=100&page=${pg}`)).json();
-          for (const p of j.result || []) pairs.push({ t0: p.token0.id, t1: p.token1.id, s0: p.token0.symbol, s1: p.token1.symbol, d0: +p.token0.decimals, d1: +p.token1.decimals, r0: +p.reserve0, r1: +p.reserve1, usd: +p.reserveUSD || 0 });
-          if (!j.result || j.result.length < 100) break;
-        }
+        // (js/koindx-pools.js: from the chain when KoinDX's server is down; shared with js/route.js on this page)
+        for (const p of (await window.AFPKoindx.pairs()).pairs) pairs.push({ t0: p.token0.id, t1: p.token1.id, s0: p.token0.symbol, s1: p.token1.symbol, d0: +p.token0.decimals, d1: +p.token1.decimals, r0: +p.reserve0, r1: +p.reserve1, usd: +p.reserveUSD || 0 });
       } catch (e) { console.warn('order book: KoinDX prices', e); } // KOIN, vETH and the stablecoins still get a price
       const ref = W.refsFrom(kp, pairs);
       if (!ref[KP.KOIN]) throw new Error('no KOIN price');

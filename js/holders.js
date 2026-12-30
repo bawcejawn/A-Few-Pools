@@ -44,11 +44,8 @@
     if (!KDX) {
       KDX = {};
       try {
-        for (let pg = 1; pg < 12; pg++) {
-          const j = await (await fetch(`https://api.koindx.com/v2/pairs?pageSize=100&page=${pg}`)).json();
-          for (const p of j.result || []) KDX[p.id] = `${sym(p.token0.symbol)}/${sym(p.token1.symbol)}`;
-          if (!j.result || j.result.length < 100) break;
-        }
+        // (the saved list of KoinDX's pools when its server is down, js/koindx-pools.js)
+        for (const p of await window.AFPKoindx.names()) KDX[p.id] = `${sym(p.token0.symbol)}/${sym(p.token1.symbol)}`;
       } catch (e) { console.warn('koindx pairs', e); }
     }
     for (const [id, pair] of Object.entries(KDX)) LABELS[id] = { kind: 'pool', text: `KoinDX pool · ${pair}` };
