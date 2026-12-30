@@ -12,8 +12,8 @@
   // Tokens Carl checked himself (Carl, 2026-12-06: "I can verify some tokens myself"). Each entry:
   // { sym, id, dec, taxBps: 0 (required: Carl checked that it has no buy or sell tax), code: '<64 hex: the code fingerprint Carl checked>', checked: 'YYYY-MM-DD', note }. They pass the
   // launch check, show "Verified by A Few Pools" and may be used in bot loops, but only while the token still runs
-  // exactly that code (a token whose code changes after Carl checked it loses the label and leaves the loops). Add one in a pull request Carl merges. The owner can create any pair from the Owner page
-  // anyway; this list is only about what the public pages and the bot trust.
+  // exactly that code (a token whose code changes after Carl checked it loses the label and leaves the loops). Add one in a pull request Carl merges. The owner can create a pair
+  // without it (from the Owner page, two tokens with no tax); this list is only about what the public pages and the bot trust.
   const OWNER_VERIFIED = Object.freeze([]);
   // Pools the A Few Pools owner opened without the launch lock (Carl, 2026-12-21: "the owner should still be able to create
   // pools without the lock"). Each entry: { a: '<token address>', b: '<token address>', opened: 'YYYY-MM-DD' }, either
