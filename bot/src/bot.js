@@ -3269,8 +3269,10 @@ class Bot {
     this._feeRound = true;
     try {
       if (await this.isPaused()) return;
-      try { await this.feeCheck(usdOfWith(await this.prices())); } catch (e) { this.log('fee check failed: ' + e.message); }
-      try { await this.aggCheck(); } catch (e) { this.log('aggregator fee check failed: ' + e.message); }
+      // KoinDX's pool list down (an outage, not a bot fault): the fee checks wait, said once an hour in plain words
+      const down = e => /api\.koindx\.com/.test(String(e && e.message));
+      try { await this.feeCheck(usdOfWith(await this.prices())); } catch (e) { if (down(e)) this.logEvery('fee-wait', 3600e3, `fee check waits: KoinDX's price list can't be read just now (${e.message}); tried again every 5 minutes`); else this.log('fee check failed: ' + e.message); }
+      try { await this.aggCheck(); } catch (e) { if (down(e)) this.logEvery('agg-wait', 3600e3, `aggregator fee check waits: KoinDX's pool list can't be read just now (${e.message}); tried again every 5 minutes`); else this.log('aggregator fee check failed: ' + e.message); }
       try { await this.reinvestCheck(); } catch (e) { this.log('reinvest check failed: ' + e.message); }
     } finally { this._feeRound = false; }
   }
@@ -3633,10 +3635,19 @@ async function strictToken(b64, type) {
 }
 const nodeKind = u => { try { const h = new URL(u).hostname; return /^(localhost|127\.|\[?::1\]?$|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h) ? 'local node' : 'public node'; } catch (e) { return 'node'; } };
 let priceCache = { at: 0, map: new Map() };
+const PRICE_RETRY_MS = 60e3, PRICE_STALE_MS = 6 * 3600e3;
 // USD price of each token (by address), cached 10 min. ownFn() gives our own pools (may fail: KoinDX's alone then).
 async function priceBook(ownFn, fetchFn = fetchPairs) {
   if (Date.now() - priceCache.at < 600e3) return priceCache.map;
-  const pairs = await fetchFn();
+  // 2026-12-30 (KoinDX's pool list gave 502 for hours): a failed read was tried again, with its retries, for every
+  // loop priced in a pass (about 7 s each), so one pass took many minutes and the bot looked frozen. Now a failed
+  // read is not tried again for a minute, and meanwhile the last good book (up to 6 hours old) is used; with none,
+  // the error comes back at once (callers then treat the token as unpriced: no other-token loop, never a guess).
+  const lastGood = () => (priceCache.map.size && Date.now() - priceCache.at < PRICE_STALE_MS ? priceCache.map : null);
+  if (priceCache.failAt && Date.now() - priceCache.failAt < PRICE_RETRY_MS) { const m = lastGood(); if (m) return m; throw priceCache.err; }
+  let pairs;
+  try { pairs = await fetchFn(); }
+  catch (e) { priceCache.failAt = Date.now(); priceCache.err = e; const m = lastGood(); if (m) return m; throw e; }
   let own = []; try { own = ownFn ? (await ownFn()) || [] : []; } catch (e) {}
   const map = bookFrom(pairs, own);
   priceCache = { at: Date.now(), map };
@@ -3685,11 +3696,13 @@ const resetPriceCache = () => { priceCache = { at: 0, map: new Map() }; }; // te
 const resetListedCache = () => { listedCache = { at: 0, set: new Set(['koin', 'vhp']) }; }; // tests
 const usdOfWith = book => (tokenAddr, raw) => (book.get(tokenAddr) || 0) * Number(raw) / 1e8;
 
+const GET_JSON_MS = 20e3;
 async function getJson(url, tries = 3) {
   let last;
   for (let i = 0; i < tries; i++) {
     try {
-      const r = await fetch(url);
+      // a deadline: a server that takes the connection and never answers must not hold the bot (2026-12-30)
+      const r = await fetch(url, { signal: AbortSignal.timeout(GET_JSON_MS) });
       if (!r.ok) throw new Error(`${r.status} ${url}`);
       return await r.json();
     } catch (e) { last = e; await new Promise(res => setTimeout(res, 500 * 3 ** i)); }
