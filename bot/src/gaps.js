@@ -24,15 +24,29 @@ class GapBook {
     this.stats = { seen: 0, ours: 0, lost: 0, faded: 0, lostKoin: 0 };
   }
 
-  // movers: [{ pool, payer, height, tx }] from the blocks just read (chain.poolMoves(...).movers)
-  noteMovers(movers, at = this.now()) {
+  // movers: [{ pool, payer, height, tx }] from the blocks just read (chain.poolMoves(...).movers); gains: the same
+  // read's tx id -> { address: { token: raw } } (chain.poolMoves(...).gains)
+  noteMovers(movers, at = this.now(), gains = null) {
     if (this.readingSince == null) this.readingSince = at;
     for (const m of movers || []) {
       if (!m || typeof m.pool !== 'string' || typeof m.payer !== 'string') continue;
       const old = this.lastMover.get(m.pool);
-      if (!old || !(old.height > m.height)) this.lastMover.set(m.pool, { payer: m.payer, height: m.height, tx: m.tx });
+      if (!old || !(old.height > m.height)) this.lastMover.set(m.pool, { payer: this.trader(m, gains), height: m.height, tx: m.tx });
+      // (seen online: any transaction a watched address paid for, as before, so a loop of theirs that netted nothing
+      // still counts and the "quiet for hours" note can't fire while they trade)
       if (this.watch.has(m.payer)) this.otherSeenAt = at;
     }
+  }
+
+  // 2026-12-31: a watched address can be a mana sponsor that also pays for other people's swaps (162GhJ… paid for a
+  // 25,000 KOIN sale by another wallet). A loop bot's landed trade always nets a gain to its own address, so the
+  // trade counts as a watched bot's only when a watched address gained in it (that address is named); a watched
+  // payer with no watched gainer paid for someone else's trade: 'via:' + payer, which is not the other bot.
+  trader(m, gains) {
+    if (!this.watch.has(m.payer) || !(gains instanceof Map) || !m.tx) return m.payer;
+    const g = gains.get(m.tx);
+    const bot = g ? Object.keys(g).find(a => this.watch.has(a)) : null;
+    return bot || 'via:' + m.payer;
   }
 
   // what each pool-moving transaction really netted (chain.poolMoves(...).gains: tx id -> { address: { token: raw } }),
