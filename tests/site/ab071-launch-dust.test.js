@@ -1,5 +1,5 @@
 // AB-071: a launched pool counts as "not launched properly" (the Pools page sends people to the Launch page) until
-// its site-token side is worth half the Launch minimum (openFloor: 2,500 of 5,000 KOIN), not just 1 whole token.
+// its site-token side is worth half the Launch minimum (openFloor: 5,000 of 10,000 KOIN), not just 1 whole token.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -17,17 +17,17 @@ function isDustWith(chainKoin) {
 const E8 = 10n ** 8n;
 const pool = (A, siteWhole) => ({ A, B: 'LNCH', ra: BigInt(siteWhole) * E8, rb: 10n ** 12n, total: 10n ** 6n });
 
-test('AB-071: a launch pool seeded from outside with 2 (or 2,499) KOIN is still guarded, from 2,500 KOIN its lock decides', () => {
+test('AB-071: a launch pool seeded from outside with 2 (or 4,999) KOIN is still guarded, from 5,000 KOIN its lock decides', () => {
   const d = isDustWith({ KOIN: 1 });
   assert.strictEqual(d(pool('KOIN', 2)), true);
-  assert.strictEqual(d(pool('KOIN', 2499)), true);
-  assert.strictEqual(d(pool('KOIN', 2500)), false);
+  assert.strictEqual(d(pool('KOIN', 4999)), true);
+  assert.strictEqual(d(pool('KOIN', 5000)), false);
   assert.strictEqual(d(pool('KOIN', 50000)), false);
 });
 
 test('AB-071: a non-KOIN site base counts at its chain KOIN price; with no price the pool stays guarded', () => {
   assert.strictEqual(isDustWith({ KOIN: 1, UP: 0.1 })(pool('UP', 5000)), true, '5,000 UP at 0.1 KOIN = 500 KOIN');
-  assert.strictEqual(isDustWith({ KOIN: 1, UP: 0.1 })(pool('UP', 30000)), false, '30,000 UP = 3,000 KOIN');
+  assert.strictEqual(isDustWith({ KOIN: 1, UP: 0.1 })(pool('UP', 60000)), false, '60,000 UP = 6,000 KOIN');
   assert.strictEqual(isDustWith({ KOIN: 1 })(pool('UP', 1e9)), true, 'no chain price: guarded (fail closed)');
 });
 
@@ -35,10 +35,10 @@ test('AB-071: the Launch page uses the same rule, so the two pages never send pe
   const P = require('../../js/launch.js');
   const d = isDustWith({ KOIN: 1, UP: 0.1 });
   const info = (whole) => ({ exists: true, total_shares: '1000000', reserve_a: String(BigInt(whole) * E8), reserve_b: '1000000000000' });
-  for (const [sym, px, whole] of [['KOIN', 1, 2], ['KOIN', 1, 2499], ['KOIN', 1, 2500], ['UP', 0.1, 5000], ['UP', 0.1, 30000]]) {
-    assert.strictEqual(P.poolState(info(whole), px, 2500) === 'dust', d(pool(sym, whole)), `${whole} ${sym}`);
+  for (const [sym, px, whole] of [['KOIN', 1, 2], ['KOIN', 1, 4999], ['KOIN', 1, 5000], ['UP', 0.1, 5000], ['UP', 0.1, 60000]]) {
+    assert.strictEqual(P.poolState(info(whole), px, 5000) === 'dust', d(pool(sym, whole)), `${whole} ${sym}`);
   }
-  assert.strictEqual(P.poolState(info(1e6), 0, 2500), 'dust', 'no price: dust on both pages');
+  assert.strictEqual(P.poolState(info(1e6), 0, 5000), 'dust', 'no price: dust on both pages');
   const L = fs.readFileSync(path.join(__dirname, '../../js/launch.js'), 'utf8');
-  assert.match(L, /state: lock && lock\.ownerOpened \? 'live' : poolState\(pool, kpb, L\(\)\.openFloor\(\)\)/);
+  assert.match(L, /state: ownState\(pool, L\(\)\.ownersPool\) \|\| \(lock && lock\.ownerOpened \? 'live' : poolState\(pool, kpb, L\(\)\.openFloor\(\)\)\)/);
 });
