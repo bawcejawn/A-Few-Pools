@@ -191,8 +191,12 @@ async function beatRoute(request, env, deps) {
   // AB-102: the alerts secret alone (it is in config.json) can't post a heartbeat: a dead bot must not look alive
   if (!(await botSigned(request, env, 'beat', msg, text))) return json(401, { ok: false, error: 'heartbeat not signed with the bot\'s alert.key (run setup-alerts.mjs again, then restart the bot)' });
   const t = v => { const n = typeof v === 'number' ? v : Date.parse(v); return Number.isFinite(n) && n > 0 ? n : null; };
+  // AB-222: "last seen" is when the bot SENT it (never later than now), and one that is not newer than the last is not taken
+  // again, so a copy of an old heartbeat can't make a bot that stopped look alive. (It still answers ok: a retry is no error.)
+  const now = Date.now(), last = await deps.limiter(env).get('beat');
+  if (last && last.at >= msg.sentAt) return json(200, { ok: true });
   const beat = {
-    at: Date.now(),
+    at: Math.min(now, msg.sentAt),
     watchOkAt: t(msg.watchOkAt),
     failing: (Array.isArray(msg.failing) ? msg.failing : []).slice(0, 10).map(x => oneLine(x, 40)).filter(Boolean),
     emails: msg.emails === true, paused: msg.paused === true,

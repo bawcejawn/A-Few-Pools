@@ -150,7 +150,8 @@ function testFiles(box, tree, files, cwd) {
     pass += Number(p || 0); fail += Number(f || 0);
     // a file whose tests did not all run is no pass, whatever its exit code says: node counts a file that ends before
     // its first test as one passed test, named after the file
-    const none = has[i] && r.out.split('\n').some((l) => l.startsWith('# Subtest: ') && l.trim().endsWith(files[i]));
+    // (and a file that ends before any test was even registered reports 0 tests: AB-223)
+    const none = r.out.split('\n').includes('# tests 0') || has[i] && r.out.split('\n').some((l) => l.startsWith('# Subtest: ') && l.trim().endsWith(files[i]));
     const num = (k) => ([...r.out.matchAll(new RegExp(`^# ${k} (\\d+)$`, 'gm'))].pop() || [])[1];
     // (only tests at the top of the file are counted: a test inside another one starts further in)
     const ran = none ? 0 : (r.out.match(/^(not )?ok \d+/gm) || []).length, short = num('tests') !== undefined && (none || ran < wanted[i] || Number(num('cancelled') || 0) > 0);
@@ -407,10 +408,11 @@ export const GATE_SCRIPTS = ['scripts/pr-check.mjs', 'scripts/gate-sandbox.mjs',
 export const gateScripts = (root) => [...GATE_SCRIPTS, ...walk(root, '.claude/hooks')];
 /**
  * Audit AB-203: what the site trusts (which contract code, which addresses and fee wallets), compared with main:
- * js/code-pin.js, js/pools-config.js and every *_WASM_SHA256 fingerprint in js/ and contracts/. A change is no failure,
+ * js/code-pin.js, js/pools-config.js, the official token list, the builds that may not be uploaded, the code the bot accepts,
+ * the contracts the alerts watch (AB-225), and every *_WASM_SHA256 fingerprint in js/ and contracts/. A change is no failure,
  * but the PASS line names it and the step prints every line of it, so Carl can't miss one. [{ name, lines }]
  */
-export const TRUST_FILES = ['js/code-pin.js', 'js/pools-config.js'];
+export const TRUST_FILES = ['js/code-pin.js', 'js/pools-config.js', 'js/official-tokens.js', 'js/prepared-upload.js', 'bot/src/code-check.js', 'workers/alerts/chain-watch.mjs'];
 const trustSources = (root) => walk(root).filter((f) => TRUST_FILES.includes(f) || /^(js|contracts\/[^/]+)\/[^/]+\.[cm]?js$/.test(f));
 export function trustChanges(pr, main) {
   const out = []; const text = (root, f) => String(readOr(join(root, f)) || '').split(/\r?\n/);
@@ -681,10 +683,13 @@ export function verdict(results, sha, chain, base = null, allow = []) {
 // pause.key) and wherever a key, login or bot settings file is found: anywhere in the home folder, dot folders included.
 export const HOME_CONFIGS = ['.gitconfig', '.npmrc', '.config/git/config', '.config/npm/npmrc', '.bashrc', '.profile', '.bash_profile',
   '.claude/settings.json', '.claude/settings.local.json'];
-const KEY_FILE = /(^|\/)(bot\/config\.json|[^/]*\.(key|pem|p12|pfx)|\.dev\.vars(\.[\w-]+)?|\.env(\.[\w-]+)?|id_(rsa|dsa|ecdsa|ed25519)(_sk)?|\.git-credentials|\.netrc|gh\/hosts\.yml|\.?wrangler\/(.+\/)?[^/]+\.toml)$/i;
+const KEY_FILE = /(^|\/)(bot\/config\.json|[^/]*\.(key|pem|p12|pfx)|\.dev\.vars(\.[\w-]+)?|\.env(\.[\w-]+)?|id_(rsa|dsa|ecdsa|ed25519)(_sk)?|\.git-credentials|\.netrc|gh\/hosts\.yml|\.aws\/credentials|\.claude\/\.credentials\.json|gcloud\/(credentials\.db|access_tokens\.db|application_default_credentials\.json|legacy_credentials\/.+)|\.?wrangler\/(.+\/)?[^/]+\.toml)$/i;
 const NOT_KEY = /(^|\/)\.env\.(example|sample|template)$|^\.claude\/sessions\/[^/]+\.key$/i; // the second: this Claude session's own, not Carl's
 /** A .pem that holds only public certificates (every Linux box has some). */
 const onlyCertificates = (f) => { try { const t = readFileSync(f, 'latin1'); return /-----BEGIN (TRUSTED )?CERTIFICATE-----/.test(t) && !/PRIVATE KEY/.test(t); } catch { return false; } };
+// AB-225: these are normal settings files that MAY hold a login: only the ones that do count
+const LOGIN_FILE = [[/(^|\/)\.npmrc$/i, /(_authToken|_auth|_password)\s*=\s*[^\s$]/i], [/(^|\/)\.docker\/config\.json$/i, /"(auth|identitytoken|registrytoken)"\s*:\s*"[^"]/i]];
+const holdsLogin = (root, rel) => LOGIN_FILE.some(([name, login]) => { if (!name.test(rel)) return false; try { return login.test(readFileSync(join(root, rel), 'utf8')); } catch { return true; } });
 /** Key-like files anywhere under root, dot folders included (only node_modules is skipped: public packages). */
 export function keyFiles(root) {
   const out = [];
@@ -695,6 +700,7 @@ export function keyFiles(root) {
       const rel = dir ? `${dir}/${e.name}` : e.name;
       if (e.isDirectory()) look(rel);
       else if (KEY_FILE.test(rel) && !NOT_KEY.test(rel) && !(/\.pem$/i.test(rel) && onlyCertificates(join(root, rel)))) out.push(rel);
+      else if (holdsLogin(root, rel)) out.push(rel);
     }
   };
   look('');
