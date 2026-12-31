@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#0c0e13">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Best way to buy KOIN · A Few Pools</title>
-<meta name="description" content="Find the cheapest way to buy KOIN or vKOIN with cash, ETH, USDT or USDC. Compares Koinos and Ethereum swaps and the Vortex bridge, after every fee.">
+<meta name="description" content="Find the best price for buying or selling KOIN with coins you already hold. Compares every swap on Koinos and on Ethereum, after every fee.">
 <link rel="canonical" href="https://afewpools.com/route.html">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
@@ -20,14 +20,14 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="A Few Pools">
 <meta property="og:title" content="Best way to buy KOIN · A Few Pools">
-<meta property="og:description" content="Find the cheapest way to buy KOIN or vKOIN with cash, ETH, USDT or USDC. Compares Koinos and Ethereum swaps and the Vortex bridge, after every fee.">
+<meta property="og:description" content="Find the best price for buying or selling KOIN with coins you already hold. Compares every swap on Koinos and on Ethereum, after every fee.">
 <meta property="og:url" content="https://afewpools.com/route.html">
 <meta property="og:image" content="https://afewpools.com/img/social-card.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Best way to buy KOIN · A Few Pools">
-<meta name="twitter:description" content="Find the cheapest way to buy KOIN or vKOIN with cash, ETH, USDT or USDC. Compares Koinos and Ethereum swaps and the Vortex bridge, after every fee.">
+<meta name="twitter:description" content="Find the best price for buying or selling KOIN with coins you already hold. Compares every swap on Koinos and on Ethereum, after every fee.">
 <meta name="twitter:image" content="https://afewpools.com/img/social-card.png">
 <link rel="preload" href="css/fonts/inter-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="css/base.css?v=202612161930">
@@ -117,10 +117,10 @@
 <link rel="stylesheet" href="css/app.css?v=202612191939">
 </head>
 <body>
-<script src="js/i18n-es.js?v=202612301626"></script>
+<script src="js/i18n-es.js?v=202612311845"></script>
 <script src="js/i18n.js?v=202612170120"></script>
-<script src="js/site-nav.js?v=202612191943"></script>
-<script src="js/app.js?v=202612161900"></script>
+<script src="js/site-nav.js?v=202612311830"></script>
+<script src="js/app.js?v=202612311830"></script>
 <div class="top">
 <header>
   <h1>Best route<small>Answer four questions; get the path that leaves you with the most, step by step</small></h1>
@@ -142,7 +142,7 @@
         <div class="seg2" id="rNet" role="group" aria-label="Network"><button type="button" data-v="koinos" class="on">Koinos</button><button type="button" data-v="ethereum">Ethereum</button></div></div></div>
       <div class="q"><div class="qn">4</div><div class="qb"><div class="ql" id="qAmtLbl">How much?</div>
         <label class="amt"><input id="rAmt" inputmode="decimal" value="500" autocomplete="off" aria-label="How many dollars"><span id="rUnit">USD</span></label>
-        <label class="chk" id="rOtherBox"><input type="checkbox" id="rOther"> Also look on the other network (uses the Vortex bridge, about 15 min)</label></div></div>
+        <label class="chk" id="rOtherBox" style="display:none"><input type="checkbox" id="rOther"> Also look on the other network (needs a bridge, about 15 min)</label></div></div>
     </div>
     <h2 class="ansH">Your best route</h2>
     <div id="rOut"></div>
@@ -160,8 +160,8 @@
   <div class="panel">
     <h2 style="margin-top:0">Good to know</h2>
     <ul class="status" style="line-height:1.7;margin:0;padding-left:20px">
-      <li>KOIN on Ethereum is called <b>vKOIN</b>. The Vortex bridge swaps them 1 for 1, for free; you claim on the other side yourself.</li>
-      <li>Bridging takes about 3 minutes from Koinos and about 15 minutes from Ethereum.</li>
+      <li><b>Don't use the Vortex bridge and don't buy vKOIN</b> (KOIN on Ethereum, Base or Solana). The bridge was hacked on December 10, 2026 and is paused, and <a href="https://koinos.io/get-koin" target="_blank" rel="noopener">koinos.io</a> says the same.</li>
+      <li>vUSDT, vUSDC and vETH came through that bridge. You can still swap them on Koinos, but they can't be changed back to USDT, USDC or ETH while it is paused.</li>
       <li>Koinos transactions are free but need a little KOIN in your wallet (or Kondor's free mana option).</li>
       <li>This page only compares prices. It never connects to your wallet. Not financial advice.</li>
     </ul>
@@ -172,11 +172,11 @@
 <script src="js/poolabi.js?v=202612221319"></script>
 <script src="js/pools-config.js?v=202612221310"></script>
 <script src="js/eth-abi.js?v=202611301800"></script>
-<script src="js/eth-swap.js?v=202612052030"></script>
+<script src="js/eth-swap.js?v=202612311830"></script>
 <script src="js/koinprice.js?v=202612222123"></script>
 <script src="js/koin-value.js?v=202612170031"></script>
 <script src="js/koindx-pools.js?v=202612301750"></script>
-<script src="js/route.js?v=202612301750"></script>
+<script src="js/route.js?v=202612311845"></script>
 <script src="js/orderbook-watch.js?v=202612050400"></script>
 <script src="js/orderbook-page.js?v=202612301750"></script>
 </body>
