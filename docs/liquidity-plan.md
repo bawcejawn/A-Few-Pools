@@ -91,9 +91,8 @@ and $45 to vUSDT/vUSDC. Half of each amount is KOIN and half is the other token.
 - **vUSDT:** buy it in small pieces on the swap page, about 20 to 50 vUSDT at a time (under 1% of KoinDX's
   vUSDT side), then wait a few hours so the price comes back. The Day 30 target needs about 250 vUSDT, about 8 a day.
 - **vUSDC and vETH:** Koinos has too little of these to buy much without pushing the price up. Use what the bot's
-  vUSDC/vETH loops earn, and grow these pools slowly. Bringing USDC or ETH over from Ethereum through the Vortex
-  bridge is the real way to add a lot, but it costs network and bridge fees. That is your money decision, and Claude
-  cannot do it for you.
+  vUSDC/vETH loops earn, and grow these pools slowly. Do not bring USDC or ETH over through the Vortex
+  bridge: it was hacked on 2026-12-10 and is paused, and these tokens can't be changed back while it is.
 - Always add both sides at the pool's current price (the pools page does this), so you never sell KOIN cheaply.
 
 ## 4. Growth levers beyond a KoinosScan listing and sharing the site
@@ -107,7 +106,7 @@ Ranked by value for the effort. "You" means steps only you can take; Claude can 
 | 3 | **Test lower fees with the v2 fee controls** (after v2 is live). At 3%, KOIN/vUSDT wins only trades above about $70. Try 1% there for two weeks and compare fees a day. Keep 3% where you are already the deepest (vUSDC). Fee changes are instant within the 3% cap. | Medium-high | Low | You change it in the owner panel; Claude reads the results |
 | 4 | **A small KOIN/VHP seed pool** (after the v3 upgrade, when new pools can be created). Seed it with about 100 KOIN + 100 VHP so other people can add to it; never put more of your own VHP in, because VHP in a pool is not mining. It is the busiest pair on Koinos, so outside deposits could make it earn. | Medium | Low | You create and seed it; Claude checks the steps |
 | 5 | **Let the bot reinvest part of its loop profit.** The bot already reinvests your 10% fee share. A setting (off by default) could also put a set share of loop profit into the pools. It is a bot change, so it needs a test, a review and your OK. | Medium | Medium | Claude builds after your OK |
-| 6 | **Ask Koinos projects and wallets to list or route through your pools**: Kondor wallet, KoinDX's token list, Koinos community channels and the Vortex bridge team (as a place to trade bridged vUSDC/vETH). Free, just messages. | Medium | Low | You send; Claude can draft them |
+| 6 | **Ask Koinos projects and wallets to list or route through your pools**: Kondor wallet, KoinDX's token list, and Koinos community channels (not the Vortex bridge, paused since its hack on 2026-12-10). Free, just messages. | Medium | Low | You send; Claude can draft them |
 | 7 | **A simple liquidity "how-to" page** with numbered steps and the risks in plain words. It lowers the fear for first-time liquidity providers. | Medium | Low | Claude (site PR) |
 | 8 | **Rewards for early depositors** (for example sharing part of your 10% owner cut with them). This works, but it pays out real money and needs careful contract or bot work. Leave it until the v2 upgrade is live and the earlier levers are tried. | Medium | High | Later, your decision |
 

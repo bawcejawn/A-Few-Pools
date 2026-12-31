@@ -61,7 +61,7 @@
     ['rebalance.html', 'Rebalance', 'One token into a Basket of up to 10', I.rebalance],
     ['dust.html', 'Sweep dust', 'Sell small leftover balances into one token', I.dust],
     ['vhp.html', 'VHP chart', 'Buy VHP for less than burning', I.chart],
-    ['route.html', 'Best route', 'The cheapest way to buy KOIN: every swap and bridge compared', I.route],
+    ['route.html', 'Best route', 'Get the most for your coins: every swap compared', I.route],
     ['bot.html', 'Bot', 'Live status: is it watching, and why it is not trading', I.bot],
     ['tokens.html', 'Find a token', 'Price, pools and the real address', I.coin],
     ['./#lookup', 'Check an address', 'Any wallet\'s liquidity in our pools, no wallet needed', I.liquidity],

@@ -31,6 +31,11 @@
   const AGG_FEE = 0.001;
   const KOINISH = new Set([KOIN, E.vKOIN]); // only ever the first or last token of a swap // the A Few Pools aggregator fee, when a Koinos swap doesn't use an A Few Pools pool
 
+  // While the Vortex bridge is paused (one switch, js/eth-swap.js) no route crosses it and none ends in vKOIN.
+  // If that script did not load, the bridge counts as paused.
+  const PAUSED = !window.EthSwap || window.EthSwap.VORTEX_PAUSED !== false;
+  const PAUSED_WHY = 'The Vortex bridge, the only way between Ethereum and Koinos that this page knew, was hacked on December 10, 2026 and is paused.';
+
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const fmt = (x, max) => {
     if (!isFinite(x)) return '—';
@@ -196,11 +201,12 @@
   // a route is a list of steps: {kind:'swap', chain, from, to} or {kind:'bridge', from, to}; evaluated for an input amount
   function candidateRoutes(startKey, endKey) {
     const s = A[startKey], t = A[endKey], routes = [];
+    if (PAUSED && endKey === 'e:vKOIN') return routes; // never a way to buy vKOIN
     const swapStep = (from, to) => (from.key === to.key ? [] : [{ kind: 'swap', chain: from.chain, from: from.key, to: to.key }]);
     const onChain = c => ASSETS.filter(a => a.chain === c);
     if (s.chain === t.chain) routes.push(swapStep(s, t));
     // one bridge
-    for (const b of onChain(s.chain)) {
+    if (!PAUSED) for (const b of onChain(s.chain)) {
       const tw = A[b.twin]; if (tw.chain !== t.chain) continue;
       routes.push([...swapStep(s, b), { kind: 'bridge', from: b.key, to: tw.key }, ...swapStep(tw, t)]);
     }
@@ -379,7 +385,7 @@
       return { label: 'Swap on Uniswap', href: `https://app.uniswap.org/swap?chain=mainnet&inputCurrency=${UNI(f)}&outputCurrency=${UNI(t)}&value=${+st.in.toFixed(6)}&field=input`, ext: true,
         text: `Swap <span class="b">${fmt(st.in)} ${f.sym}</span> for about <span class="b">${fmt(st.out)} ${t.sym}</span> on Ethereum (MetaMask)` };
     const fromEth = f.chain === 'ethereum';
-    return { label: 'Open Vortex bridge', href: 'https://vortexbridge.io/bridge', ext: true,
+    return { label: 'Bridge', // no link on purpose: unreachable while PAUSED; name a safe bridge here before turning it back
       text: `Bridge <span class="b">${fmt(st.in)} ${f.sym}</span> to ${CHAIN[t.chain]} (arrives as ${t.sym}). Wait about ${fromEth ? 15 : 3} minutes, then press <span class="b">Redeem</span> on Vortex${fromEth ? ' (free on Koinos)' : ' (small ETH fee)'}` };
   }
 
@@ -387,6 +393,9 @@
     const amt = +String($('rAmt').value).replace(/,/g, '');
     const out = $('rOut');
     if (!(amt > 0)) { out.innerHTML = `<p class="mute">Enter how much ${esc(A[FAM[TOK][NET === 'koinos' ? 0 : 1]].sym)}.</p>`; return; }
+    // nothing safe to suggest: say so at once, instead of looking for prices
+    if (PAUSED && SIDE !== 'sell' && NET === 'ethereum' && TOK === 'KOIN') { out.innerHTML = `<p class="warn"><b>Don't buy vKOIN right now.</b> ${PAUSED_WHY} vKOIN can't be turned into KOIN while it is paused.</p>`; return; }
+    if (PAUSED && SIDE === 'cash' && NET === 'koinos') { out.innerHTML = `<p class="warn"><b>No route from an exchange to Koinos right now.</b> ${PAUSED_WHY} Don't send coins to it. If you already hold coins on Koinos, choose "Buy a set amount" above.</p>`; return; }
     out.innerHTML = '<p class="mute">Finding the best price…</p>';
     try { if (!M || Date.now() - M.at > 60e3) await loadMarkets(); }
     catch (e) { if (!M) { out.innerHTML = `<p class="warn">Couldn't load prices right now (${esc(e.message)}). Trying again in 20 seconds…</p>`; clearTimeout(RETRY); RETRY = setTimeout(go, 20e3); return; } }
@@ -416,7 +425,7 @@
       return `<div class="rcard ${i === 0 ? 'best' : ''}"><div class="rmain"><div class="rbig">${big}${i === 0 ? ' <span class="tag best">Best price</span>' : ' ' + diff}</div><div class="rsub">${sub}</div></div>
         <button type="button" class="rswap" data-i="${i}">${bridges ? 'Start' : 'Swap'}</button></div>`;
     };
-    const hint = !OTHER ? `<p class="status">Only ${CHAIN[NET]} is shown (instant, no bridging). <button type="button" class="linkish" id="rMore">Also check ${CHAIN[NET === 'koinos' ? 'ethereum' : 'koinos']}</button> — sometimes cheaper, but it needs the Vortex bridge (about 15 minutes).</p>` : '';
+    const hint = PAUSED ? `<p class="status">Only ${CHAIN[NET]} is shown: the Vortex bridge between Koinos and Ethereum is paused.</p>` : !OTHER ? `<p class="status">Only ${CHAIN[NET]} is shown (instant, no bridging). <button type="button" class="linkish" id="rMore">Also check ${CHAIN[NET === 'koinos' ? 'ethereum' : 'koinos']}</button> — sometimes cheaper, but it needs the Vortex bridge (about 15 minutes).</p>` : '';
     out.innerHTML = `<p class="rhead">To ${SIDE === 'buy' ? 'get' : 'sell'} <b>${fmt(amt)} ${K.sym}</b> on ${CHAIN[NET]}, ${SIDE === 'buy' ? 'this costs you the least' : 'this gets you the most'}:</p>
       ${card(best, 0)}${alts(res.slice(1, OTHER ? 6 : 3).map((r, i) => card(r, i + 1)))}${hint}<div id="rRun"></div>
       ${down}<p class="status small">${COUNTED} Checked ${new Date().toLocaleTimeString()}.</p>`;
@@ -460,7 +469,7 @@
     if (!M.em || M.ethDown) { out.innerHTML = '<p class="warn">Ethereum prices are unavailable right now, and every route from an exchange starts on Ethereum. Trying again shortly.</p>'; clearTimeout(RETRY); RETRY = setTimeout(go, 20e3); return; }
     const target = FAM[TOK][NET === 'koinos' ? 0 : 1], T0 = A[target];
     // every token, both networks: best way to each
-    out.innerHTML = '<p class="mute">Comparing every token on both networks…</p>';
+    out.innerHTML = '<p class="mute">Comparing every token…</p>';
     let all = {}; for (const a of ASSETS) all[a.key] = await cashRoutes(amt, a.key);
     out.innerHTML = '<p class="mute">Checking the pools on-chain…</p>';
     if (await verifyKoinos(Object.values(all).flat())) for (const a of ASSETS) all[a.key] = await cashRoutes(amt, a.key);
@@ -496,8 +505,8 @@
     out.innerHTML = `<p class="rhead">To turn <b>${usd(amt)}</b> into the most <b>${esc(T0.sym)}</b> on ${CHAIN[T0.chain]}:</p>
       ${best ? card(best, 0) : '<p class="mute">No route to this one right now.</p>'}<div id="rRun"></div>${insight}
       ${best && res.length > 1 ? alts(res.slice(1).map((r, i) => card(r, i + 1))) : ''}
-      <details class="more"><summary>Compare all 8: what ${usd(amt)} becomes in each token</summary>${table}
-      <p class="status small">"Worth at market" values each token at its market price (KOIN ${usd(M.price['k:KOIN'])}, ETH ${usd(M.ethUsd)}, USDT and USDC $1; vUSDT, vUSDC, vETH and vKOIN bridge 1:1 to their twins). Under $1.000 per $1 means value is lost on the way. Click a row to plan that one.</p></details>
+      <details class="more"><summary>Compare ${PAUSED ? 'the others' : 'all 8'}: what ${usd(amt)} becomes in each token</summary>${table}
+      <p class="status small">"Worth at market" values each token at its market price (KOIN ${usd(M.price['k:KOIN'])}, ETH ${usd(M.ethUsd)}, USDT and USDC $1${PAUSED ? '' : '; vUSDT, vUSDC, vETH and vKOIN bridge 1:1 to their twins'}). Under $1.000 per $1 means value is lost on the way. Click a row to plan that one.</p></details>
       <p class="status small">${COUNTED} Not counted: your exchange's own trading and withdrawal fees (check them; they're usually the same whichever coin you buy). Your exchange must let you withdraw that coin on the <b>Ethereum</b> network. Checked ${new Date().toLocaleTimeString()}.</p>`;
     for (const b of out.querySelectorAll('.rswap')) b.onclick = () => run(LAST[+b.dataset.i]);
     for (const tr of out.querySelectorAll('tr[data-k]')) tr.onclick = () => {
@@ -540,7 +549,7 @@
     $('qTokLbl').textContent = SIDE === 'sell' ? 'What are you selling?' : 'What do you want to end up with?';
     $('rNetLbl').textContent = SIDE === 'sell' ? 'Which network is it on now?' : cash ? 'On which network?' : 'Which network are your coins on?';
     $('qAmtLbl').textContent = cash ? 'How many dollars?' : SIDE === 'buy' ? `How much ${sym} do you want?` : `How much ${sym} are you selling?`;
-    $('rOtherBox').style.display = cash ? 'none' : '';
+    $('rOtherBox').style.display = cash || PAUSED ? 'none' : '';
   }
   const go = () => plan().catch(e => { $('rOut').innerHTML = `<p class="warn">${esc(e.message || e)}</p>`; });
   document.addEventListener('DOMContentLoaded', () => {
@@ -556,6 +565,8 @@
     let t = null;
     $('rAmt').addEventListener('input', () => { clearTimeout(t); t = setTimeout(go, 600); });
     const q = new URLSearchParams(location.search);
+    // cash has no way onto Koinos while the bridge is paused: start with what does work
+    if (PAUSED) { SIDE = 'buy'; $('rAmt').value = START[TOK]; }
     if (q.get('side') === 'sell' || q.get('side') === 'buy') { SIDE = q.get('side'); $('rAmt').value = START[TOK]; }
     if (q.get('side') === 'cash') { SIDE = 'cash'; $('rAmt').value = '500'; }
     if (q.get('on') === 'ethereum') NET = 'ethereum';

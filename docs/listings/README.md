@@ -10,7 +10,7 @@ projects' repositories, messages). Claude never signs in, posts or submits for h
 | 3 | KoinosScan "Liquidity" page (lists 144 KoinDX pools on Koinos, none of ours) and its GeckoTerminal adapter | GitHub issue on `interfecto/koinosscan` (their open-source tools; the `koindx-gt-adapter` feeds GeckoTerminal) | Issue text in the guide; our events are listed below | Not sent |
 | 4 | DefiLlama (TVL tracker) | Pull request to `DefiLlama/DefiLlama-Adapters`. Koinos is not a DefiLlama chain yet, so the same PR adds `koinos` to `projects/helper/chains.json` | `defillama/afewpools/index.js` (tested in `tests/site/listings.test.js`, live read 2026-12-05 ≈ 45.2k KOIN + 460 vUSDT + 492 vUSDC + 0.19 vETH) | Not sent. TVL is small (≈ $1.7k), so they may wait |
 | 5 | Koinos community Telegram (`telegram.koinos.io`) | A message from Carl | Announcement text in the guide | Not sent |
-| 6 | Vortex bridge ("swap after bridging" link) | A message to the Vortex team | Message + link format in the guide | Not sent |
+| 6 | Vortex bridge ("swap after bridging" link) | None: the bridge was hacked on 2026-12-10 and is paused | - | Don't send |
 
 Not worth it now: **DexScreener** adds whole chains only with "substantial liquidity and daily trading volume" (Koinos
 is not on it); **GeckoTerminal** has no Koinos network yet, and #3 is the realistic path to it; **CoinGecko /
