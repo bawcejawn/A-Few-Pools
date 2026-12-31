@@ -1122,7 +1122,7 @@ class Bot {
     const from = this.movesFrom;
     this.movesFrom = h.height + 1;
     this.noteMovesRes(moves, from, h);
-    if (moves) { try { this.gapBook().noteMovers(moves.movers); this.gapBook().noteGains(moves.gains); } catch (e) {} } // the gap book only notes
+    if (moves) { try { this.gapBook().noteMovers(moves.movers, undefined, moves.gains); this.gapBook().noteGains(moves.gains); } catch (e) {} } // the gap book only notes
     if (!moves || !moves.size) return;
     let changed = 0;
     // a move smaller than this share of a reserve (default 0.1%) can't open a loop outside the list's band: no rebuild,
@@ -1633,7 +1633,7 @@ class Bot {
   async readMovers() {
     const h = this.chain.lastHead;
     if (!h || this.movesFrom == null || this.movesFrom > h.height || typeof this.chain.poolMoves !== 'function') return;
-    try { const m = await this.chain.poolMoves(this.movesFrom, h); this.noteMovesRes(m, this.movesFrom, h); this.gapBook().noteMovers(m && m.movers); this.gapBook().noteGains(m && m.gains); }
+    try { const m = await this.chain.poolMoves(this.movesFrom, h); this.noteMovesRes(m, this.movesFrom, h); this.gapBook().noteMovers(m && m.movers, undefined, m && m.gains); this.gapBook().noteGains(m && m.gains); }
     catch (e) { if (this.chainRes) this.chainRes.clear(); this.logEvery('poolmoves', 600e3, 'reading the new blocks for pool moves failed, the loop list waits for the next scan: ' + (e && e.message ? e.message : e)); }
   }
   // Every loop that pays now (and every KOIN loop it lacks the KOIN for) is a gap. Gaps that closed since the last
@@ -1666,7 +1666,7 @@ class Bot {
     for (const g of lost0) if (g.netted != null) book.stats.lostKoin += g.netted - g.value; // the running total counts what was netted
     if (lost.length) {
       const total = lost.reduce((t, g) => t + shown(g), 0), top = lost[0];
-      const who = p => (book.watch.has(p) ? `the other loop bot (${p.slice(0, 6)}…)` : p.slice(0, 6) + '…');
+      const who = p => (book.watch.has(p) ? `the other loop bot (${p.slice(0, 6)}…)` : p.startsWith('via:') ? `a trader whose mana ${p.slice(4, 10)}… paid` : p.slice(0, 6) + '…');
       const by = [...new Set(lost.map(g => g.closer.payer))].map(who).join(', ');
       const how = top.netted != null ? ` (it netted that; we had priced the gap at up to +${amt(top.priced)} KOIN)` : ' (as we priced it; its real take was not readable)';
       this.log(`GAP LOST: ${lost.length} trade${lost.length > 1 ? 's' : ''} by ${by} took gaps worth about +${amt(total)} KOIN; biggest ${top.path.map(symOf).join('>')} +${amt(shown(top))} KOIN${how}, ${top.blocks} block${top.blocks === 1 ? '' : 's'} after it opened. Why not ours: ${GapBook.whyLost(top)}`);
