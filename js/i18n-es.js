@@ -588,8 +588,6 @@ window.AFP_I18N.es = {
     'Address shown is WETH, the wrapped form Uniswap pools use.': 'La dirección mostrada es WETH, la forma envuelta que usan los pools de Uniswap.',
     'A Few Pools pool contract': 'Contrato de pools de A Few Pools',
     'KoinDX router': 'Router de KoinDX',
-    'Vortex bridge, paused: do not use (Koinos side)': 'Puente Vortex, en pausa: no usar (lado de Koinos)',
-    'Vortex bridge, paused: do not use (Ethereum side)': 'Puente Vortex, en pausa: no usar (lado de Ethereum)',
     'Uniswap Universal Router (used by the Ethereum tab)': 'Uniswap Universal Router (lo usa la pestaña de Ethereum)',
     'Uniswap Permit2 (approvals)': 'Uniswap Permit2 (aprobaciones)',
     'A Few Pools fee address (receives every A Few Pools fee on Ethereum and the other EVM chains)': 'Dirección de comisiones de A Few Pools (recibe todas las comisiones de A Few Pools en Ethereum y en las demás cadenas EVM)',

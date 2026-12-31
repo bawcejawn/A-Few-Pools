@@ -44,8 +44,7 @@
     $('xBody').innerHTML = data.map(p => {
       if (p.missing) return `<tr><td>${k.esc(p.chain)}</td><td>${k.esc(p.dex)}</td><td colspan="4" class="mute">No data</td></tr>`;
       const gap = (p.price / native - 1) * 100;
-      const url = `https://www.geckoterminal.com/${p.net}/pools/${p.addr}`;
-      return `<tr><td>${k.esc(p.chain)}</td><td><a href="${url}" target="_blank" rel="noopener">${k.esc(p.name || p.dex)}</a></td>
+      return `<tr><td>${k.esc(p.chain)}</td><td>${k.esc(p.name || p.dex)}</td>
         <td>$${p.price.toFixed(5)}</td><td class="${gap >= 0 ? 'up' : 'down'}">${gap >= 0 ? '+' : ''}${gap.toFixed(2)}%</td>
         <td>$${k.fmt(p.liq, 0)}</td><td>$${k.fmt(p.vol, 0)}</td></tr>`;
     }).join('');

@@ -31,8 +31,6 @@ window.OFFICIAL_TOKENS = {
   contracts: [
     { net: 'koinos', name: 'A Few Pools pool contract', id: '17JXKTCKbhAemkUnU7414frEXBj2X6DebR' },
     { net: 'koinos', name: 'KoinDX router', id: '17e1q6Fh5RgnuA8K7v4KvXXH4k9qHgsT5s' },
-    { net: 'koinos', name: 'Vortex bridge, paused: do not use (Koinos side)', id: '1aqHtNRDkiAZeFtuM8fRFuurcje6eHqF8' },
-    { net: 'ethereum', name: 'Vortex bridge, paused: do not use (Ethereum side)', id: '0x2F2f36A88DD5ff8d53Ba2505b2DbC0C153d910Ab' },
     { net: 'ethereum', name: 'Uniswap Universal Router (used by the Ethereum tab)', id: '0x66a9893cc07d91d95644aedd05d03f95e1dba8af' },
     { net: 'ethereum', name: 'Uniswap Permit2 (approvals)', id: '0x000000000022D473030F116dDEE9F6B43aC78BA3' },
     { net: 'ethereum', name: 'A Few Pools fee address (receives every A Few Pools fee on Ethereum and the other EVM chains)', id: '0xa7EDEaD00cA59C8Ef6c83Db9A328c5Af985B52Cb' },

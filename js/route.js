@@ -389,7 +389,9 @@
       text: `Bridge <span class="b">${fmt(st.in)} ${f.sym}</span> to ${CHAIN[t.chain]} (arrives as ${t.sym}). Wait about ${fromEth ? 15 : 3} minutes, then press <span class="b">Redeem</span> on Vortex${fromEth ? ' (free on Koinos)' : ' (small ETH fee)'}` };
   }
 
+  let RUN = 0; // only the newest question may write its answer (an older one can still be loading prices)
   async function plan() {
+    const my = ++RUN; clearTimeout(RETRY);
     const amt = +String($('rAmt').value).replace(/,/g, '');
     const out = $('rOut');
     if (!(amt > 0)) { out.innerHTML = `<p class="mute">Enter how much ${esc(A[FAM[TOK][NET === 'koinos' ? 0 : 1]].sym)}.</p>`; return; }
@@ -398,16 +400,21 @@
     if (PAUSED && SIDE === 'cash' && NET === 'koinos') { out.innerHTML = `<p class="warn"><b>No route from an exchange to Koinos right now.</b> ${PAUSED_WHY} Don't send coins to it. If you already hold coins on Koinos, choose "Buy a set amount" above.</p>`; return; }
     out.innerHTML = '<p class="mute">Finding the best price…</p>';
     try { if (!M || Date.now() - M.at > 60e3) await loadMarkets(); }
-    catch (e) { if (!M) { out.innerHTML = `<p class="warn">Couldn't load prices right now (${esc(e.message)}). Trying again in 20 seconds…</p>`; clearTimeout(RETRY); RETRY = setTimeout(go, 20e3); return; } }
-    if (SIDE === 'cash') return planCash(amt, out);
+    catch (e) { if (my !== RUN) return; if (!M) { out.innerHTML = `<p class="warn">Couldn't load prices right now (${esc(e.message)}). Trying again in 20 seconds…</p>`; clearTimeout(RETRY); RETRY = setTimeout(go, 20e3); return; } }
+    if (my !== RUN) return;
+    if (SIDE === 'cash') return planCash(amt, out, my);
     const koinKey = FAM[TOK][NET === 'koinos' ? 0 : 1], K = A[koinKey];
     const others = ASSETS.map(a => a.key).filter(k => !FAM[TOK].includes(k) && (A[k].chain === NET || OTHER));
     const compute = () => others.map(p => (SIDE === 'buy' ? bestRoute(p, koinKey, amt, 'want') : bestRoute(koinKey, p, amt, 'have'))).filter(Boolean);
     let res = compute();
     out.innerHTML = '<p class="mute">Checking the pools on-chain…</p>';
-    if (await verifyKoinos(res)) res = compute();
+    const changed = await verifyKoinos(res);
+    if (my !== RUN) return;
+    if (changed) res = compute();
     // exact Uniswap prices for any Ethereum vKOIN step
-    for (let i = 0; i < res.length; i++) res[i] = await refine(res[i], SIDE === 'buy' ? 'want' : 'have', amt);
+    const mode = SIDE === 'buy' ? 'want' : 'have';
+    for (let i = 0; i < res.length; i++) res[i] = await refine(res[i], mode, amt);
+    if (my !== RUN) return;
     for (let i = res.length - 1; i >= 0; i--) if (!res[i]) res.splice(i, 1);
     const down = M.ethDown ? '<p class="status small">Ethereum prices are unavailable right now, so only Koinos routes are shown. They come back on their own.</p>' : '';
     if (!res.length) { out.innerHTML = (M.ethDown && (NET === 'ethereum' || OTHER) ? down : '<p class="mute">No route right now. Try a smaller amount.</p>'); return; }
@@ -465,17 +472,21 @@
     }
     return done.sort((x, y) => y.out - x.out);
   }
-  async function planCash(amt, out) {
+  async function planCash(amt, out, my) {
     if (!M.em || M.ethDown) { out.innerHTML = '<p class="warn">Ethereum prices are unavailable right now, and every route from an exchange starts on Ethereum. Trying again shortly.</p>'; clearTimeout(RETRY); RETRY = setTimeout(go, 20e3); return; }
     const target = FAM[TOK][NET === 'koinos' ? 0 : 1], T0 = A[target];
     // every token, both networks: best way to each
     out.innerHTML = '<p class="mute">Comparing every token…</p>';
     let all = {}; for (const a of ASSETS) all[a.key] = await cashRoutes(amt, a.key);
+    if (my !== RUN) return;
     out.innerHTML = '<p class="mute">Checking the pools on-chain…</p>';
-    if (await verifyKoinos(Object.values(all).flat())) for (const a of ASSETS) all[a.key] = await cashRoutes(amt, a.key);
+    const changed = await verifyKoinos(Object.values(all).flat());
+    if (my !== RUN) return;
+    if (changed) for (const a of ASSETS) all[a.key] = await cashRoutes(amt, a.key);
     out.innerHTML = '<p class="mute">Getting exact Uniswap quotes…</p>';
     const top = {};
     for (const a of ASSETS) { const ex = await exactCash(all[a.key], a.key === target ? 3 : 1); if (ex.length) top[a.key] = ex; }
+    if (my !== RUN) return;
     const rows = Object.entries(top).map(([k, l]) => ({ k, r: l[0], worth: l[0].out * refUsd(k) })).sort((x, y) => y.worth - x.worth);
     if (!rows.length) { out.innerHTML = '<p class="mute">No route right now. Try a larger amount (Ethereum network costs can eat a small one).</p>'; return; }
     const words = r => {
