@@ -8,7 +8,7 @@ If code and these notes disagree, trust the code and fix the note.
 
 afewpools.com is live (own domain since 2026-11-30; GitHub Pages until 2026-12-10, Cloudflare Pages deployed by Carl since then). The site offers Koinos swaps through the
 aggregator (KoinDX + A Few Pools pools), loops, liquidity, Rebalance and Baskets, cross-chain price compare, a Tokens page,
-and a public Ethereum tab (ETH/USDT/USDC <-> vKOIN via Uniswap; `ethPublic: true` in `js/pools-config.js`). The A Few Pools
+and a public Ethereum tab (vKOIN -> ETH/USDT/USDC via Uniswap, buying vKOIN is off while the Vortex bridge is paused; `ethPublic: true` in `js/pools-config.js`). The A Few Pools
 pool contract runs v3 on mainnet since 2026-12-03 (emergency exit, two-step owner handover, owner wallet pays uploads; the
 48 h upgrade delay is built in but OFF). The Baskets contract is live since 2026-12-04 (`baskets` in `js/pools-config.js`);
 the Roadmap votes contract is not uploaded yet. The trading bot runs live on Carl's PC (loops from KOIN, UP and the
@@ -20,7 +20,7 @@ hours, not every 10 minutes.
 ## Goals (from Carl, in priority order)
 
 1. Accumulate **KOIN and VHP** (Carl mines on Koinos, so VHP is the main target). No real amount of VHP goes into pools (Carl, 2026-12-04): VHP in a pool is VHP that is not mining. A small KOIN/VHP seed pool (about 100/100) is OK so others can add to it.
-2. Accumulate **USDC, ETH and BTC** from other chains, then bring them onto Koinos through the **Vortex bridge** (vortexbridge.io). Find where fees on other chains block arbitrage that a feeless chain (Koinos) or bridged vKOIN could capture.
+2. Accumulate **USDC, ETH and BTC** from other chains, then bring them onto Koinos over a bridge (**not Vortex for now**: hacked 2026-12-10, paused since 2026-12-12, and koinos.io says not to use it or buy vKOIN). Find where fees on other chains block arbitrage that a feeless chain (Koinos) or bridged vKOIN could capture.
 3. Possibly create Koinos liquidity pools with a higher fee (around 1%). KoinDX pools charge a fixed 0.25%, so a 1% pool would need its own pool contract or another DEX. Research only; needs Carl's decision.
 4. Keep everything one or two clicks with the connected Kondor wallet, clear and safe.
 

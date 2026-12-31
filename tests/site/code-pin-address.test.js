@@ -22,7 +22,7 @@ test('AB-201: pinned code with any permission flag off (or not told) stops the s
   assert.strictEqual(await P.check(node({ '1Pool': { ...ON, hash: V5 } }), [call('1Pool')], cfg), true);
   for (const f of Object.keys(ON)) {
     await assert.rejects(P.check(node({ '1Pool': { ...ON, hash: V5, [f]: false } }), [call('1Pool')], cfg), /permission flag off/, f);
-    const m = { ...ON, hash: P.PINS.baskets[1] }; delete m[f];
+    const m = { ...ON, hash: P.PINS.baskets[0] }; delete m[f];
     await assert.rejects(P.check(node({ '1Bask': m }), [call('1Bask')], cfg), /permission flag off/, 'missing ' + f);
   }
 });

@@ -39,7 +39,15 @@ const { bothFinal, chainNow, finalityProblem, findKoinosLock, koinosFinalNow, re
 const $ = (id) => document.getElementById(id);
 // backups: hashlock -> { secret, offer }, in this page's memory only (gone when the tab closes, by design).
 // claimsSent: hashlocks whose claim this page's wallet sent (or the person ticked that one was sent), in memory only.
-const state = { kWallet: '', shared: new Set(), connecting: false, evm: '', busy: false, armed: null, swap: null, backups: new Map(), claimsSent: new Set(), network: 'test', replyTo: null, boardOk: null, expectAsk: null };
+// AB-229: this browser also remembers THAT a claim was sent (never the secret), so a reload can remind the person. The
+// reminder never acts as the mark: other pages on this site share this storage, and a mark allows late claims.
+const CLAIM_PREFIX = 'afp:cross-chain-swap:claim-sent:';
+class SentClaims extends Set {
+  add(h) { try { localStorage.setItem(CLAIM_PREFIX + h, '1'); } catch { /* storage full or off: this page still knows */ } return super.add(h); }
+  delete(h) { try { localStorage.removeItem(CLAIM_PREFIX + h); } catch { /* as above */ } return super.delete(h); }
+  remembered(h) { try { return !this.has(h) && localStorage.getItem(CLAIM_PREFIX + h) === '1'; } catch { return false; } }
+}
+const state = { kWallet: '', shared: new Set(), connecting: false, evm: '', busy: false, armed: null, swap: null, backups: new Map(), claimsSent: new SentClaims(), network: 'test', replyTo: null, boardOk: null, expectAsk: null };
 const plain = (t, max = 40) => String(t ?? '').replace(/[^\x20-\x7e]/g, '?').slice(0, max);
 
 // What the maker made, WITHOUT the secret, so "Your offers in this browser" can list them. Never trusted for a
@@ -1005,6 +1013,7 @@ function showActions() {
   // the maker can say a claim was already sent (another browser, or before a reload): the secret may be public
   $('claim-sent-box').hidden = !(s.role === 'maker' && s.takerLock?.state === 1);
   $('claim-sent').checked = state.claimsSent.has(s.offer.hashlock);
+  if (!$('claim-sent-box').hidden && state.claimsSent.remembered(s.offer.hashlock)) $('swap-box').append(el('p', { class: 'warn', text: 'This browser sent a claim for this swap before, so your secret may be public already. If you did send it, tick the box that says a claim was sent, then press Claim right away.' }));
   const plan = withFeeChecks(planActions({ ...s, takerProblems: s.role === 'taker' && !s.takerLock ? takerProblems(s) : [] }), s);
   for (const w of plan.warnings) $('swap-box').append(el('p', { class: 'warn', text: w }));
   const out = plan.actions.map((a) => actionButton(a.label, a.id, runAction(a.id), a.secondary));

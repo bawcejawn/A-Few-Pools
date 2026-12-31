@@ -168,8 +168,10 @@
     const started = (locks || []).filter(l => l && Number(l.start_ms || 0) <= at && BigInt(l.shares || 0) > 0n);
     // still holding its shares: not withdrawn, and lifetime or not yet at its unlock date
     const live = started.filter(l => !l.withdrawn && (l.lifetime || Number(l.unlock_ms || 0) > at) && BigInt(l.shares) <= t);
-    // a lock that ran its whole time did what the rule asks: the pool stays open (the page then shows 0% locked)
-    const served = started.filter(l => !l.lifetime && Number(l.unlock_ms || 0) > 0 && Number(l.unlock_ms) <= at);
+    // a lock that ran its whole time did what the rule asks: the pool stays open (the page then shows 0% locked). AB-228:
+    // not when it held far more shares than the pool has now: then it belonged to an earlier pool that was emptied. Room of
+    // four times, because an honest launcher may take liquidity out after the 12 months, and the pool must stay open then
+    const served = started.filter(l => !l.lifetime && Number(l.unlock_ms || 0) > 0 && Number(l.unlock_ms) <= at && BigInt(l.shares) <= t * 4n);
     const sum = arr => { const x = arr.reduce((a, l) => a + BigInt(l.shares), 0n); return x < t ? x : t; }; // never more than the whole pool
     const worthOf = sh => w * (Number(sh) / Number(t));
     const lockedNow = sum(live);
