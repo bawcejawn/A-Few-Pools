@@ -47,7 +47,7 @@ The top of the repo looks busy because the website is deployed straight from it:
 
 | Folder | What it is |
 |---|---|
-| `js/`, `css/`, `img/` | Website code, styles and images. The Ethereum tab is `js/eth-swap.js` + `js/eth-abi.js` (vKOIN to ETH/USDT/USDC through Uniswap with MetaMask; shown when `ethPublic: true` in `js/pools-config.js`, or with `?eth=1`) |
+| `js/`, `css/`, `img/` | Website code, styles and images. The Ethereum tab is `js/eth-swap.js` + `js/eth-abi.js` (vKOIN to ETH/USDT/USDC through Uniswap with MetaMask, selling vKOIN only while the Vortex bridge is paused; shown when `ethPublic: true` in `js/pools-config.js`, or with `?eth=1`) |
 | `vendor/` | Third-party browser libraries, copied from npm and pinned (`vendor/SHA256SUMS`). No CDN scripts |
 | `bot/` | Trading bot run by the owner (Node.js). See `bot/README.md`. The bot also loads `js/abi.js`, `js/loopcore.js` and `contracts/pool/build/pool-abi.json`, so those must not move |
 | `workers/` | Cloudflare workers. `workers/alerts/`: the bot's alert emails (the bot POSTs to it; it emails one fixed inbox), set up once with `workers/alerts/setup-alerts.mjs` |
@@ -97,7 +97,7 @@ A test (`tests/site/repo-layout.test.js`) fails if a new file or folder appears 
 - **Pool contract (v4 on mainnet; v3 was uploaded 2026-12-03):** the contract key can no longer move the tokens the pool holds (an `authorize` override refuses any transfer the pool's own code did not make). A code change needs two keys: an on-chain owner announcement, then the contract key's signature. A 48-hour wait between the two is built in but **off for now**; the owner can switch it on once, and then it can never be switched off. Until then, code can change with an on-chain announcement but no waiting period. v3 adds an emergency withdrawal (if one token of a pool refuses transfers, a provider can still take out the other token, and the refused one is recorded as owed) and a two-step owner handover (the new wallet must accept); v4 adds `transfer_shares` (move pool shares to another wallet) and `get_version`. The owner can pause swaps and deposits in all pools at once (one switch); withdrawals stay open. The code has had automated and AI-assisted reviews but no independent professional audit. The Terms (section 6) say this plainly.
 - Only the owner can create pools. The owner can raise or lower each pool's fee at any time, never above 3%, and the owner's cut of that fee (10% at creation), never above 20%; the rest stays in the pool for liquidity providers. Both caps are in the contract code.
 - Public RPC and API endpoints (Koinos nodes, KoinDX API, GeckoTerminal, publicnode.com) can be wrong or unavailable. The UI uses them for quotes and display only; the wallet still shows the final transaction and the on-chain minimum return protects the user.
-- Bridging (Vortex) is never done by the site. The best route page links the user to vortexbridge.io for that step.
+- Bridging is never done by the site. The Vortex bridge was hacked on 2026-12-10 and is paused, so no page links to it or offers to buy vKOIN (one switch: `VORTEX_PAUSED` in `js/eth-swap.js`; the page texts say so too).
 
 ## Tests
 
