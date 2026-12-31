@@ -4,6 +4,15 @@
 // contract, another payer, a second operation, a permission flag off, or code whose fingerprint differs from the one
 // the file names (the owner compares that fingerprint with the one Claude gives in chat).
 (function (root) {
+  // AB-221: builds in this repository that are not cleared for upload. The Owner page neither announces nor sends them,
+  // contracts/*/deploy.js refuses them on the main network, and js/code-pin.js does not know them. The next build has
+  // another fingerprint, so nothing has to be switched back on for it.
+  const NOT_CLEARED = Object.freeze([
+    '461d208720091db25f825c86ec65f61104247b9289f29de4edc96c29faf659b6', // Baskets
+    '8af19e6844b91bb96f3c9a4b92b371c085fdf3d9e950238c4e44e05201237a4e', // Roadmap votes
+    '83959847db9e119451b97a11e729ce05cccd80f65ed7a075f94a17217fae1e9a', // offer board
+  ]);
+  const mayUpload = sha => /^[0-9a-f]{64}$/.test(String(sha)) && !NOT_CLEARED.includes(String(sha));
   const fromB64url = s => {
     const b = String(s || '').replace(/-/g, '+').replace(/_/g, '/');
     const bin = atob(b + '='.repeat((4 - (b.length % 4)) % 4));
@@ -301,6 +310,6 @@
     },
   });
   const swaplock = makeSwaplock(SWAPLOCK_CLEARED);
-  const api = { checkPrepared, checkSigned, checkPreparedBaskets, basketsSetupOps, checkPreparedVotes, votesSetupOps, checkPreparedSharelock, sharelockSetupOps, checkPreparedOffers, offersSetupOps, swaplock };
+  const api = { NOT_CLEARED, mayUpload, checkPrepared, checkSigned, checkPreparedBaskets, basketsSetupOps, checkPreparedVotes, votesSetupOps, checkPreparedSharelock, sharelockSetupOps, checkPreparedOffers, offersSetupOps, swaplock };
   if (typeof module === 'object' && module.exports) module.exports = { ...api, makeSwaplock }; else root.AFPPrepared = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -60,6 +60,15 @@ function announceProblem(up, wasm, now) {
 
 const isAddr = a => /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(a || '');
 const sha256 = b => crypto.createHash('sha256').update(b).digest('hex');
+// AB-221: a build that is not cleared for upload (js/prepared-upload.js NOT_CLEARED) is refused on the main network. The
+// rehearsals on a local chain go on; an unreadable network id counts as the main network.
+const MAINNET = 'EiBZK_GGVP0H_fXVAM3j6EAuz3-B-l3ejxRSewi7qIBfSA==';
+const isTestNet = id => /^[A-Za-z0-9_=-]{44,52}$/.test(String(id || '')) && String(id).replace(/=+$/, '') !== MAINNET.replace(/=+$/, '');
+async function mustBeCleared(provider, sha) {
+  if (require('../../js/prepared-upload.js').mayUpload(sha)) return;
+  let id = ''; try { id = await retry(() => provider.getChainId(), 'the network id'); } catch (e) {}
+  if (!isTestNet(id)) throw new Error(`This Roadmap votes build (${sha.slice(0, 16)}...) is not cleared for upload. Nothing was prepared or sent.`);
+}
 async function retry(fn, what = 'a read') {
   for (let i = 1; ; i++) { try { return await fn(); } catch (e) { if (i >= 4) throw new Error(`The node kept failing on ${what} (${String(e.message || e).slice(0, 80)}). Nothing was sent. Try again in a minute.`); await new Promise(r => setTimeout(r, 1500 * i)); } }
 }
@@ -119,6 +128,7 @@ async function deploy(owner, rpc) {
   const signer = loadKey(provider);
   if (owner === signer.address) throw new Error('The owner must be a wallet, never the contract itself. Nothing was prepared.');
   const bytecode = fs.readFileSync(WASM), wasm = sha256(bytecode);
+  await mustBeCleared(provider, wasm);
   console.log(`Votes contract    ${signer.address}\nCode fingerprint  ${wasm}\nOwner (pays)      ${owner}`);
   // only onto an empty address
   const v = await verify(signer.address, rpc);
@@ -161,6 +171,7 @@ async function sendSigned(file, rpc) {
   const provider = new Provider([rpc]);
   const signer = loadKey(provider, f.contract);
   const h = t.header, local = sha256(fs.readFileSync(WASM));
+  await mustBeCleared(provider, local);
   if (f.wasm_sha256 !== local) no('The file names other code than this build.');
   if (h.payer !== f.owner || (h.payee && h.payee !== f.owner)) no('The file is not paid by the owner wallet.');
   const ops = JSON.parse(JSON.stringify(isUp ? await upgradeOps(provider, signer) : await setupOps(provider, signer, f.owner)));
@@ -244,6 +255,7 @@ async function upgrade(contract, rpc) {
   const provider = new Provider([rpc]);
   const signer = loadKey(provider, contract);
   const bytecode = fs.readFileSync(WASM), wasm = sha256(bytecode);
+  await mustBeCleared(provider, wasm);
   const v = await verify(contract, rpc);
   if (!(await hasCode(provider, contract, v))) throw new Error('There is no Roadmap votes contract at this address. Nothing was prepared.');
   if (v.live && v.live === wasm) { console.log('That contract already runs this build. Nothing to do.'); return null; }

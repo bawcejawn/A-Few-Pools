@@ -37,9 +37,11 @@ test('the new builds are the Owner page pins (one place to update when a contrac
   const p = read('js/pools.js');
   const pin = name => p.match(new RegExp(`const ${name} = '([0-9a-f]{64})'`))[1];
   assert.ok(P.PINS.contract.includes(pin('POOL_WASM_SHA256')));
-  assert.ok(P.PINS.baskets.includes(pin('BASKETS_WASM_SHA256')));
+  // AB-221: a build that is not cleared for upload is never known to the code check; a cleared one always is
+  const { mayUpload } = require('../../js/prepared-upload.js');
+  assert.strictEqual(P.PINS.baskets.includes(pin('BASKETS_WASM_SHA256')), mayUpload(pin('BASKETS_WASM_SHA256')));
   assert.ok(P.PINS.baskets.includes(pin('BASKETS_UPGRADE_FROM')));
-  assert.ok(P.PINS.votes.includes(pin('VOTES_WASM_SHA256')));
+  assert.strictEqual(P.PINS.votes.includes(pin('VOTES_WASM_SHA256')), mayUpload(pin('VOTES_WASM_SHA256')));
   assert.ok(P.PINS.shareLock.includes(pin('SHARELOCK_WASM_SHA256')));
 });
 test('wired into every send of the Pools engine, after signing and before the node', () => {

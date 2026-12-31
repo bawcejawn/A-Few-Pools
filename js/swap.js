@@ -581,7 +581,22 @@
     }
     PIN.set(id, h);
   }
-  async function recheckMiddles(r) { for (const id of middlesOf(r)) await pinMiddle(id); }
+  // AB-229: every KoinDX pair on the route must run the one KoinDX pair code (js/code-pin.js): its code runs inside the
+  // user's transaction too. (The router and the KOINDX token are checked by js/code-pin.js on every send.)
+  async function checkPairs(r) {
+    const ids = [...new Set(r.parts.flatMap(p => p.route.hops.filter(h => h.pool.venue === 'koindx').map(h => h.pool.id)))];
+    if (!ids.length) return;
+    const want = (window.AFPCodePin || {}).KOINDX_PAIR;
+    if (!want) return; // js/code-pin.js did not load: without it nothing is ever sent (js/pools.js send)
+    await Promise.all(ids.map(async id => {
+      // every node is asked (js/code-pin.js everyNode): one node that lies is contradicted by the others
+      const seen = await window.AFPCodePin.everyNode(A().provider, async p => { const r = await p.invokeGetContractMetadata(id), h = window.AFPSafety.codeHex(r && r.value && r.value.hash); return /^[0-9a-f]{64}$/.test(h) ? h : null; });
+      const h = seen.find(x => x !== want) || seen[0];
+      if (h !== want) throw new Error(`The KoinDX pool ${id} on this route ${h ? 'runs code this site has not checked' : 'could not be checked: its code could not be read'}. Nothing was sent. ${h ? 'Do not trade through it until A Few Pools has checked it.' : 'Try again in a minute.'}`);
+    }));
+    window.AFPCodePin.watchPairs(ids); // read again right before it is sent, after the wallet signed
+  }
+  async function recheckMiddles(r) { await checkPairs(r); for (const id of middlesOf(r)) await pinMiddle(id); }
   // right after Confirm, before send: the same check again, for every leg of the transaction
   async function checkMiddlesAfterReview(routes) { for (const r of routes) if (r) await recheckMiddles(r); }
   async function legOps(r, base, { fee = true, floor = 0n } = {}) {
