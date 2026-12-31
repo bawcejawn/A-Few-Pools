@@ -134,6 +134,8 @@ function boxed(tree, cmd, args, cwd, { env = {}, ...opt } = {}) {
   const [c, a] = command(cmd, args);
   return (opt.each ? runBoxedEach : runBoxed)(c, a, { tree, cwd, env: { ...cleanEnv(), npm_config_fund: 'false', npm_config_update_notifier: 'false', ...env }, bind: cmd === 'npm' && NPM && /^\/(tmp|root|home)\//.test(NPM) ? [NPM] : [], ...opt });
 }
+/** How many tests a file must report at least: its test(...) calls at the start of a line (loops only add more). */
+export const testsWritten = (src) => (src.match(/^(?:test|it)\(/gm) || []).length;
 /**
  * Runs each Node test file in a closed box of its own, so the pull request's code can reach no result but that of the
  * files that load it. Each file must end with a full summary (a run that just stops early is no pass).
@@ -141,10 +143,18 @@ function boxed(tree, cmd, args, cwd, { env = {}, ...opt } = {}) {
 function testFiles(box, tree, files, cwd) {
   if (!files.length) return { ok: false, note: 'there is no test file to run' };
   const bad = []; let pass = 0, fail = 0;
+  const wanted = files.map((f) => testsWritten(readFileSync(join(cwd, f), 'utf8'))); // read before anything runs
+  const has = files.map((f) => /^\s*(?:test|it)\(/m.test(readFileSync(join(cwd, f), 'utf8')));
   box(tree, process.execPath, ['--test', '--test-reporter=tap'], cwd, { each: files }).forEach((r, i) => {
     const [p, f] = ['pass', 'fail'].map((k) => ([...r.out.matchAll(new RegExp(`^# ${k} (\\d+)$`, 'gm'))].pop() || [])[1]);
     pass += Number(p || 0); fail += Number(f || 0);
-    if (!r.ok || f !== '0') bad.push(`${files[i]}${f === undefined ? ' (stopped without a result)' : ''}\n${tail(r.out, 30)}`);
+    // a file whose tests did not all run is no pass, whatever its exit code says: node counts a file that ends before
+    // its first test as one passed test, named after the file
+    const none = has[i] && r.out.split('\n').some((l) => l.startsWith('# Subtest: ') && l.trim().endsWith(files[i]));
+    const num = (k) => ([...r.out.matchAll(new RegExp(`^# ${k} (\\d+)$`, 'gm'))].pop() || [])[1];
+    // (only tests at the top of the file are counted: a test inside another one starts further in)
+    const ran = none ? 0 : (r.out.match(/^(not )?ok \d+/gm) || []).length, short = num('tests') !== undefined && (none || ran < wanted[i] || Number(num('cancelled') || 0) > 0);
+    if (!r.ok || f !== '0' || short) bad.push(`${files[i]}${f === undefined ? ' (stopped without a result)' : short ? ` (only ${ran} of at least ${wanted[i] || 1} tests ran to their end; a line that starts with "test(" counts as a test, so indent sample code)` : ''}\n${tail(r.out, 30)}`);
   });
   return { ok: !bad.length, note: `# pass ${pass} # fail ${fail}${bad.length ? `\n${bad.length} test file(s) failed:\n${bad.slice(0, 5).join('\n')}` : ''}` };
 }
@@ -252,7 +262,10 @@ export function lockfileHosts(root, dir) {
   let lock;
   try { lock = JSON.parse(readFileSync(join(root, dir, 'package-lock.json'), 'utf8')); } catch { return [...bad, `${dir}/package-lock.json is not valid JSON`]; }
   if (!(lock.lockfileVersion >= 2)) bad.push(`${dir}/package-lock.json is an old format (lockfileVersion ${lock.lockfileVersion})`);
-  const look = (name, p) => {
+  const look = (name, p, old = true) => {
+    // a key says where npm puts the package: only node_modules/<name>, nested or not (the old
+    // "dependencies" list has bare names)
+    if (name && !(old ? LOCK_KEY_OLD : LOCK_KEY).test(name)) bad.push(`${dir}: ${name} is not a plain node_modules place`);
     if (!p || typeof p !== 'object') return;
     if (p.link) { // a folder inside this one only
       if (typeof p.resolved !== 'string' || /^([a-z]:|[\\/])/i.test(p.resolved) || p.resolved.split(/[\\/]/).includes('..')) bad.push(`${dir}: ${name} links outside its folder`);
@@ -267,11 +280,13 @@ export function lockfileHosts(root, dir) {
     if (pkg && typeof p.resolved === 'string' && p.resolved.startsWith(REGISTRY) && p.resolved !== registryUrl(pkg, p.version)) bad.push(`${dir}: ${name} downloads ${p.resolved.slice(REGISTRY.length, REGISTRY.length + 80)}, not ${pkg}@${p.version}`);
     for (const [n, q] of Object.entries(p.dependencies || {})) if (q && typeof q === 'object') look(n, q); // old nested format
   };
-  for (const [name, p] of Object.entries(lock.packages || {})) look(name, p);
+  for (const [name, p] of Object.entries(lock.packages || {})) look(name, p, false);
   for (const [name, p] of Object.entries(lock.dependencies || {})) look(name, p);
   return bad.map((x) => show(x).replace(/\\"/g, '"')); // one line each
 }
 
+const LOCK_NAME = '(@[a-z0-9~_-][a-z0-9._~-]*/)?[a-z0-9~_-][a-z0-9._~-]*';
+const LOCK_KEY = new RegExp(`^node_modules/${LOCK_NAME}(/node_modules/${LOCK_NAME})*$`, 'i'), LOCK_KEY_OLD = new RegExp(`^${LOCK_NAME}$`, 'i');
 /** The package a lockfile key installs: node_modules/a/node_modules/@s/b -> @s/b; a bare old-format key is the name. */
 export const lockKeyName = (key) => { const k = String(key || ''); const i = k.lastIndexOf('node_modules/'); return i < 0 ? (k && !k.includes('/') || /^@[^/]+\/[^/]+$/.test(k) ? k : '') : k.slice(i + 13); };
 /** Where the public registry serves <name>@<version>. */
@@ -288,8 +303,10 @@ const PKG_FIELDS = [...DEP_FIELDS, 'bundleDependencies', 'bundledDependencies', 
  * Audit AB-209: a new contract folder with exactly the dependencies of a contract main already has is not a change.
  */
 export const depChanges = (pr, main, dir) => depDiff(pr, main, dir).map((d) => d.line);
+// the length of the hash in --allow <kind>:<hash> (160 bits, like a git commit id)
+const ALLOW_HEX = 40, ALLOW_HASH = /^[0-9a-f]{40}$/;
 /** The hash --allow deps:<hash> names: every changed entry in full (old and new version, download and content hash). */
-export const depsHash = (diff) => createHash('sha256').update(canon(diff.map((d) => [d.line, d.from, d.to]))).digest('hex').slice(0, 16);
+export const depsHash = (diff) => createHash('sha256').update(canon(diff.map((d) => [d.line, d.from, d.to]))).digest('hex').slice(0, ALLOW_HEX);
 function siblingContract(pr, main, dir) {
   if (!/^contracts\/[^/]+$/.test(dir) || existsSync(join(main, dir))) return null;
   const read = (root, d, f) => { try { return JSON.parse(readFileSync(join(root, d, f), 'utf8')); } catch { return null; } };
@@ -454,7 +471,7 @@ export function steps(pr, main, { chain = false, ktDir = null, allow = [], hashe
   // tests leave it out. All hashes are of the files as they are now, before anything ran.
   const grant = (k, hash) => allowed(k) && (!hashes[k] || hashes[k] === hash);
   const named = (k, hash) => `${allowed(k) && hashes[k] ? `--allow ${k}:${hashes[k]} was given for another change; now ` : ''}--allow ${k}:${hash}`;
-  const filesHash = (files) => createHash('sha256').update(JSON.stringify([...new Set(files)].sort().map((f) => [f, fileSha(join(judge, f)), fileSha(join(pr, f))]))).digest('hex').slice(0, 16);
+  const filesHash = (files) => createHash('sha256').update(JSON.stringify([...new Set(files)].sort().map((f) => [f, fileSha(join(judge, f)), fileSha(join(pr, f))]))).digest('hex').slice(0, ALLOW_HEX);
   const judged = () => filesHash([...SNAPSHOTS.get(judge).guards, ...pkgDirs.flatMap((d) => ['package.json', 'package-lock.json', ...TEST_SETUP].map((f) => `${d}/${f}`)), ...gateScripts(judge)]);
   const atStart = linksIn(pr).length ? null : judged();
   // before anything is downloaded or run: no .npmrc, packages only from the public registry
@@ -703,7 +720,7 @@ export function parseAllow(text) {
   for (const item of String(text || '').split(',').filter(Boolean)) {
     const [kind, hash, more] = item.split(':');
     if (!kinds.includes(kind)) return { problem: `--allow takes: ${kinds.map((k) => `${k}:<hash>`).join(', ')}` };
-    if (more !== undefined || !/^[0-9a-f]{16}$/.test(hash || '')) return { problem: `--allow ${kind} needs the hash of the change Carl read: run the gate without it first, it prints --allow ${kind}:<hash>` };
+    if (more !== undefined || !ALLOW_HASH.test(hash || '')) return { problem: `--allow ${kind} needs the hash of the change Carl read: run the gate without it first, it prints --allow ${kind}:<hash>` };
     if (hashes[kind] && hashes[kind] !== hash) return { problem: `--allow names two different ${kind} changes` };
     hashes[kind] = hash;
   }

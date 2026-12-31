@@ -8,7 +8,9 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const root = path.join(__dirname, '..', '..');
-const { checkPreparedEscrow, escrowSetupOps, ESCROW_SETTINGS } = require('../../js/prepared-upload.js');
+const AFP = require('../../js/prepared-upload.js'), { escrowSetupOps, ESCROW_SETTINGS } = AFP;
+// the checks behind the switch (AB-322); the page's own object has it off
+const checkPreparedEscrow = (text, want, abi = ABI) => AFP.makeEscrow(want.wasmSha256).check(text, want, abi);
 
 globalThis.window = globalThis; globalThis.self = globalThis;
 require('../../vendor/koilib-9.4.1.min.js');
@@ -94,8 +96,8 @@ test('the page only uploads the committed escrow build, and checks the file befo
   assert.strictEqual((await checkPreparedEscrow(good, { ...want, wasmSha256: built })).ok, false, 'other code than the build');
   assert.strictEqual((await checkPreparedEscrow(good, { ...want, wasmSha256: undefined })).ok, false, 'no fingerprint given: refused');
   const f = p.slice(p.indexOf('async function doSendFrozen('), p.indexOf('function renderFees()'));
-  assert.match(p, /escrow: \{ name: 'escrow', abi: \(\) => window\.ESCROW_ABI, (?:sha: |get sha\(\) \{ return )ESCROW_WASM_SHA256[\s\S]*?checkPreparedEscrow[\s\S]*?escrowSetupOps/);
-  assert.match(p, /const doSendEscrow = fileObj => doSendFrozen\('escrow', fileObj\);/);
+  assert.match(p, /escrow: \{ name: 'escrow', abi: \(\) => window\.ESCROW_ABI, (?:sha: |get sha\(\) \{ return )ESCROW_WASM_SHA256[\s\S]*?AFPPrepared\.escrow\.check\(t, w, window\.ESCROW_ABI\)[\s\S]*?escrowSetupOps/);
+  assert.match(p, /const doSendEscrow = fileObj => \{\s+if \(!escrowSetupOn\(\)\) throw [^\n]+\n\s+return doSendFrozen\('escrow', fileObj\);/);
   assert.ok(f.indexOf('K.check(') > 0 && f.indexOf('K.check(') < f.indexOf('await review(') && f.indexOf('await review(') < f.indexOf('signTransaction'));
   assert.match(f, /checkSigned\(signed, r\.tx/);
   assert.match(f, /W\.address !== OWNER/);
@@ -141,5 +143,31 @@ test('the Owner page has the button, hides it once the escrow is configured, and
   assert.match(html, /id="esSend"/);
   assert.match(html, /id="esFile"/);
   assert.ok(html.indexOf('js/escrowabi.js') > 0 && html.indexOf('js/escrowabi.js') < html.indexOf('js/pools.js'));
-  assert.match(fs.readFileSync(path.join(root, 'js', 'pools.js'), 'utf8'), /\$\('esSetup'\)\.hidden = !!\(CFG\.escrowUpgradeable && \(CFG\.escrowUpgradeable\.mainnet \|\| \[\]\)\.length\);/);
+  assert.match(fs.readFileSync(path.join(root, 'js', 'pools.js'), 'utf8'), /\$\('esSetup'\)\.hidden = !escrowSetupOn\(\);/);
+});
+
+test('AB-322: the set-up is switched off: the card is hidden and a good file is refused', async () => {
+  const good = await fileOf(await deployOps());
+  assert.strictEqual(AFP.ESCROW_CLEARED, false);
+  assert.strictEqual(AFP.escrow.shown({}), false);
+  const r = await AFP.escrow.check(good, want, ABI);
+  assert.strictEqual(r.ok, false); assert.match(r.errors.join(' '), /switched off/);
+  assert.match(fs.readFileSync(path.join(root, 'index.html'), 'utf8'), /id="esSetup" class="ownCard" hidden/);
+  assert.strictEqual(AFP.makeEscrow(want.wasmSha256).shown({}), true);
+  assert.strictEqual(AFP.makeEscrow(want.wasmSha256).shown({ escrowUpgradeable: { mainnet: [{ address: OB }] } }), false, 'gone once one is listed');
+  const other = await AFP.makeEscrow('ab'.repeat(32)).check(good, want, ABI); assert.strictEqual(other.ok, false); assert.match(other.errors.join(' '), /audited escrow build/);
+  assert.strictEqual(AFP.makeEscrow(true).shown({}), false, 'a bare "yes" names no build');
+  // the page's library must know the build before it is cleared: else makers could not even cancel (kt/, Koinos Tools PR)
+  if (AFP.ESCROW_CLEARED) assert.ok(fs.readFileSync(path.join(root, 'kt/tools/escrow/src/escrow.js'), 'utf8').includes(`'${AFP.ESCROW_CLEARED}': 'afp-escrow/1'`));
+});
+
+test('AB-322: a description without caps is refused even when the file and the page agree', async () => {
+  const thin = JSON.parse(JSON.stringify(ABI));
+  const walk = (o) => { if (o && typeof o === 'object') { if (o.fee_settings && o.fee_settings.fields) delete o.fee_settings.fields.caps; Object.values(o).forEach(walk); } };
+  walk(thin); assert.notStrictEqual(JSON.stringify(thin), JSON.stringify(ABI));
+  const good = await fileOf(await deployOps());
+  assert.match((await checkPreparedEscrow(good, want, thin)).errors.join(' '), /not the audited one/);
+  // and the file alone: another description inside the upload
+  const file = await fileOf(await deployOps({}, { abi: JSON.stringify(thin) }));
+  assert.match((await checkPreparedEscrow(file, want)).errors.join(' '), /ABI\) in the file is not the audited one/);
 });

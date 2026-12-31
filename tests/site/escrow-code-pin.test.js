@@ -25,7 +25,8 @@ const TX = { id: '0x1', operations: [{ call_contract: { contract_id: '1Tok', ent
 function page({ e, live, pin = PIN, listed }) {
   const log = [];
   const window = { AFPCodePin: pin, POOLS_CONFIG: { escrowUpgradeable: { mainnet: listed ? [{ address: listed }] : [], test: [] } }, kondor: { getSigner: () => ({ signTransaction: async (t) => { log.push('signed'); return { ...t, signatures: ['s'] }; } }) } };
-  const provider = () => ({ invokeGetContractMetadata: async (id) => { log.push(`code of ${id}`); if (live instanceof Error) throw live; return { value: { hash: `0x1220${live}`, authorizes_call_contract: true, authorizes_transaction_application: true, authorizes_upload_contract: true } }; } });
+  class TimeoutProvider { constructor(nodes) { this.rpcNodes = nodes; } async invokeGetContractMetadata(id) { const at = this.rpcNodes[0], code = typeof live === 'function' ? live(at) : live; log.push(`code of ${id} on ${at}`); if (code instanceof Error) throw code; return { value: { hash: `0x1220${code}`, authorizes_call_contract: true, authorizes_transaction_application: true, authorizes_upload_contract: true } }; } }
+  const secondNodeFor = (url, network) => (network === 'mainnet' ? 'https://second.test' : null), provider = (n) => new TimeoutProvider([n.rpc]);
   const body = `const state = { escrows: {} };
 ${cut('const ESCROW_WASM_SHA256', 'const state =')}
 ${cut('async function verifiedEscrow(', '// Everything shown or armed')}
@@ -33,7 +34,7 @@ ${cut('function fromWallet(', 'function setBusy(')}
 ${cut('async function sameCodeNow(', '// ---------- wallet: the one')}
 return { verifiedEscrow, kondorSigner };`;
   // eslint-disable-next-line no-new-func
-  const fns = new Function('window', 'provider', 'readEscrow', 'ESCROW_ABI', body)(window, provider, async () => e, {});
+  const fns = new Function('window', 'provider', 'TimeoutProvider', 'secondNodeFor', 'readEscrow', 'ESCROW_ABI', body)(window, provider, TimeoutProvider, secondNodeFor, async () => e, {});
   return { ...fns, log };
 }
 const good = { ok: true, upgradeable: true, template: 'afp-escrow/1', codeSha256: SHA };
@@ -52,7 +53,11 @@ test('an escrow running other code is not shown and gets nothing, even with the 
 test('the code is read again after Kondor signed; other code, no answer or a missing check stops the send', async () => {
   const p = page({ e: good, live: SHA });
   assert.deepStrictEqual((await p.kondorSigner(ME, ESC, net).signTransaction(TX)).signatures, ['s']);
-  assert.deepStrictEqual(p.log, ['signed', `code of ${ESC}`]);
+  assert.deepStrictEqual(p.log, ['signed', `code of ${ESC} on https://node.test`, `code of ${ESC} on https://second.test`], 'AB-322: two nodes');
+  // one node that hides an upload is not enough
+  await assert.rejects(page({ e: good, live: (u) => (u === 'https://second.test' ? 'cd'.repeat(32) : SHA) }).kondorSigner(ME, ESC, net).signTransaction(TX), /contract code changed/i);
+  const t = page({ e: good, live: SHA }); await t.kondorSigner(ME, ESC, { ...net, network: 'test' }).signTransaction(TX);
+  assert.deepStrictEqual(t.log, ['signed', `code of ${ESC} on https://node.test`]);
   await assert.rejects(page({ e: good, live: 'cd'.repeat(32) }).kondorSigner(ME, ESC, net).signTransaction(TX), /contract code changed[\s\S]*Nothing was sent/i);
   await assert.rejects(page({ e: good, live: new Error('timeout') }).kondorSigner(ME, ESC, net).signTransaction(TX), /Could not read the code fingerprint[\s\S]*not sent/);
   await assert.rejects(page({ e: good, live: SHA, pin: null }).kondorSigner(ME, ESC, net).signTransaction(TX), /could not load its code check/);

@@ -214,10 +214,11 @@ export function queueCreate(give: Uint8Array, maker: Uint8Array, amt: u64): void
   const before = bal(give, CONTRACT_ID);
   balAnswer(before); okAnswer(); balAnswer(before + amt);
   move(give, maker, CONTRACT_ID, amt);
-  // AB-168: 1 unit back to the maker (exact out and in), then pulled in again
+  // AB-168: a part (at most 10,000 units, AB-323) back to the maker (exact out and in), then pulled in again
+  const n: u64 = amt < 10000 ? amt : 10000;
   const held = bal(give, CONTRACT_ID), mk = bal(give, maker);
-  balAnswer(held); balAnswer(mk); okAnswer(); balAnswer(held - 1); balAnswer(mk + 1);
-  balAnswer(held - 1); okAnswer(); balAnswer(held);
+  balAnswer(held); balAnswer(mk); okAnswer(); balAnswer(held - n); balAnswer(mk + n);
+  balAnswer(held - n); okAnswer(); balAnswer(held);
 }
 
 export function makeDeal(e: Escrow, a: escrow.create_args): escrow.deal {

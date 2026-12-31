@@ -10,6 +10,9 @@
   const pathId = id => (id === KOIN ? 'koin' : id === VHP ? 'vhp' : id);
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const MIN_POOL_USD = 5;        // ignore dust pools when routing
+  // the same for KoinDX pools read from the chain while KoinDX's server is down (js/koindx-pools.js): their size is known
+  // in KOIN, and in dollars only when KOIN has a trustworthy dollar price ($5 is about 500 KOIN at $0.01)
+  const MIN_POOL_KOIN = 500;
   const SPLIT_GAIN = 0.002;      // split only when it beats the best single route by 0.2%+
   // Aggregator fee: 0.1%, only when no part of the swap goes through an A Few Pools pool (pool trading fees, ours and
   // KoinDX's, apply on every hop either way; they are in the quote). Paid in the token you sell when it is KOIN, VHP,
@@ -26,7 +29,9 @@
   // ---------- tokens ----------
   const TOK = new Map(); // id -> {id, sym, name, dec, logo, listed}
   const KDX_LIST = new Set(); // addresses on KoinDX's own token list (the dust sweep sells only these and official tokens)
-  const addTok = t => { const id = normId(t.id); const cur = TOK.get(id); TOK.set(id, Object.assign({ listed: false }, cur || {}, t, { id })); return TOK.get(id); };
+  // (always the same object per token: sureDec writes the decimals it read on chain to the one it started with, so a token
+  // list that lands during that read can't leave the list's decimals in place)
+  const addTok = t => { const id = normId(t.id); if (!TOK.has(id)) TOK.set(id, { listed: false }); return Object.assign(TOK.get(id), t, { id }); };
   // tokens pasted by address, remembered in this browser: only well-formed entries (a real address, sane decimals)
   const custom = () => { let l = []; try { l = JSON.parse(localStorage.getItem('afp-custom-tokens') || '[]'); } catch (e) {} return (Array.isArray(l) ? l : []).filter(t => t && typeof t.id === 'string' && /^1[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(t.id) && Number.isInteger(+t.dec) && +t.dec >= 0 && +t.dec <= 18).map(t => ({ id: t.id, sym: String(t.sym || 'TOKEN').replace(/[^\w.-]/g, '').slice(0, 12) || 'TOKEN', name: String(t.name || '').slice(0, 40), dec: +t.dec, unread: true })); };
   // copycat / known-scam block (js/token-safety.js blockReason): the reason a token must never be traded, or null.
@@ -56,7 +61,13 @@
   // the same check for a token looked up by address that is not in the list yet (a paste)
   const blockFor = t => { const S = window.AFPSafety, id = normId(t.id); if (TOK.has(id)) { if (t.raw) TOK.get(id).raw = t.raw; return blockedWhy(id); } if (!S || !S.blockReason) return isOff(id) ? null : 'Blocked: the token safety check did not load. Reload the page.'; return nameWhy(t, id, false); };
   // KoinDX's token list is requested as soon as this script loads, alongside KoinDX's pool list (not after it)
-  const TOKLIST = (async () => (await (await fetch('https://tokens.koindx.com/mainnet.json')).json()).tokens || [])();
+  // (6 seconds at most: the swap box waits for it. Without it no token counts as on KoinDX's list: the official tokens
+  // still do, and any other token needs its code check, checkCodes below)
+  // A list that comes later is still used: it also names the tokens a copycat is compared with.
+  let STARTED = false, listLate = false;
+  const LISTREQ = (async () => (await (await fetch('https://tokens.koindx.com/mainnet.json')).json()).tokens || [])();
+  let TOKLIST = Promise.race([LISTREQ, new Promise((_, no) => setTimeout(() => { listLate = true; no(new Error('no answer in time')); }, 6000))]);
+  LISTREQ.then(l => { if (!listLate) return; TOKLIST = Promise.resolve(l); if (STARTED) return loadTokens().then(poolsChanged); }).catch(() => {});
   TOKLIST.catch(() => {});
   // KoinDX's token list is third-party data: it may ADD tokens, never change the decimals or symbol of the site's own
   // tokens (js/pools-config.js) or the official list (js/official-tokens.js), because decimals turn the typed amount
@@ -114,7 +125,7 @@
       if (!TOK.has(t0)) addTok({ id: t0, sym: p.token0.symbol, name: p.token0.name || p.token0.symbol, dec: d0 });
       if (!TOK.has(t1)) addTok({ id: t1, sym: p.token1.symbol, name: p.token1.name || p.token1.symbol, dec: d1 });
       const r0 = BigInt(Math.floor((+p.reserve0 || 0) * 10 ** d0)), r1 = BigInt(Math.floor((+p.reserve1 || 0) * 10 ** d1));
-      if (r0 > 0n && r1 > 0n) out.push({ venue: 'koindx', id: p.id, t: [t0, t1], r: [r0, r1], fee: 25, usd: +p.reserveUSD || 0, live: false });
+      if (r0 > 0n && r1 > 0n) out.push({ venue: 'koindx', id: p.id, t: [t0, t1], r: [r0, r1], fee: 25, usd: +p.reserveUSD || 0, koin: +p.koin || 0, live: false });
     }
     const T = A().T;
     for (const p of A().pools) {
@@ -123,7 +134,7 @@
       const usd = A().pxOf ? (A().fromRaw(p.ra, T[p.A].dec) * A().pxOf(p.A) + A().fromRaw(p.rb, T[p.B].dec) * A().pxOf(p.B)) : 1e6;
       out.push({ venue: 'own', id: `own:${p.A}/${p.B}`, t: [T[p.A].id, T[p.B].id], r: [p.ra, p.rb], fee: p.fee, usd: usd || 1e6, live: true });
     }
-    POOLS = out.filter(p => p.usd >= MIN_POOL_USD || p.venue === 'own');
+    POOLS = out.filter(p => p.usd >= MIN_POOL_USD || p.koin >= MIN_POOL_KOIN || p.venue === 'own');
   }
   const adj = () => { const m = new Map(); for (const p of POOLS) for (const [a, b] of [[p.t[0], p.t[1]], [p.t[1], p.t[0]]]) { if (!m.has(a)) m.set(a, new Map()); const n = m.get(a); if (!n.has(b)) n.set(b, []); n.get(b).push(p); } return m; };
 
@@ -210,11 +221,22 @@
           try { if (await codeMatches(id)) { CODE_OK.add(id); added = true; } CODE_SEEN.add(id); } catch (e) { /* not read: stays out, tried again next time */ }
         }));
       }
-      // re-quote the way the user is typing: "You get" (EDIT 'out') solves for the pay amount, else a normal quote
-      if (added && $('sIn') && ($('sIn').value || ($('sOut') && $('sOut').value))) { if (EDIT === 'out') { clearTimeout(timer); timer = setTimeout(solveIn, 250); } else schedule(); }
+      if (added) requote();
       if (added && $('sSafety')) renderSafety();
     })().finally(() => { codeRun = null; });
     return codeRun;
+  }
+  // re-quote the way the user is typing: "You get" (EDIT 'out') solves for the pay amount, else a normal quote
+  function requote() {
+    if ($('sIn') && ($('sIn').value || ($('sOut') && $('sOut').value))) { if (EDIT === 'out') { clearTimeout(timer); timer = setTimeout(solveIn, 250); } else schedule(); }
+  }
+  // more pools or tokens came in after the swap box started: check the new tokens' code and quote again
+  async function poolsChanged() {
+    if (!STARTED) return; // the start below does all of this itself
+    buildPools(); requote();
+    if ($('sSafety')) renderSafety();
+    if (codeRun) await codeRun.catch(() => {});
+    await checkCodes();
   }
   function paths(from, to, maxHops = 3, anyMiddle = false, code = false) {
     const g = adj(), out = [];
@@ -235,7 +257,7 @@
     return out;
   }
   // for the routing tests only: never exposed on the live site (AB-039); the tests set window.AFP_TEST
-  if (window.AFP_TEST === true) window.AFPSwapTest = { swapMana: r => swapMana(r), swapRcMax: r => swapRcMax(r), paths, addTok, checkCodes: () => checkCodes(), codeOk: id => CODE_OK.has(id), setPools: p => { POOLS = p; }, best: (...a) => best(...a), quoteWithFee: (...a) => quoteWithFee(...a), safetyHtml: ids => safetyHtml(ids), maxUnderImpact: (...a) => maxUnderImpact(...a), impactLine: (...a) => impactLine(...a), planLegs: (...a) => planLegs(...a), segments: (...a) => segments(...a), loadTokens: () => loadTokens(), sureDec: id => sureDec(id), tokInfo: id => TOK.get(id) }; // for the routing tests only
+  if (window.AFP_TEST === true) window.AFPSwapTest = { start: () => { STARTED = true; }, poolsChanged: () => poolsChanged(), swapMana: r => swapMana(r), swapRcMax: r => swapRcMax(r), paths, addTok, checkCodes: () => checkCodes(), codeOk: id => CODE_OK.has(id), setPools: p => { POOLS = p; }, best: (...a) => best(...a), quoteWithFee: (...a) => quoteWithFee(...a), safetyHtml: ids => safetyHtml(ids), maxUnderImpact: (...a) => maxUnderImpact(...a), impactLine: (...a) => impactLine(...a), infoHtml: (...a) => infoHtml(...a), poolFeePct: r => poolFeePct(r), planLegs: (...a) => planLegs(...a), segments: (...a) => segments(...a), loadTokens: () => loadTokens(), sureDec: id => sureDec(id), tokInfo: id => TOK.get(id) }; // for the routing tests only
   // rough: price on the last known reserves only (no chain reads). Used to show an estimate at once while the live
   // quote loads; a rough quote is never used to build a transaction.
   // base (optional): pool id -> reserves after earlier legs of the same rebalance (planLegs), so each leg is priced
@@ -404,20 +426,38 @@
       const spot = r.spot * 10 ** (tok(FROM).dec - tok(TO).dec);
       const impact = Math.max(0, (1 - exec / spot) * 100);
       const min = shownOut * (10000n - A().slipBps()) / 10000n;
-      const routes = r.parts.length > 1
-        ? r.parts.map(p => `<div>${Math.round(Number(p.amt) / Number(r.amt) * 100)}% · ${routeLabel(p.route)}</div>`).join('')
-        : routeLabel(r.parts[0].route);
-      const gain = r.split && r.single ? ` <span class="up">(split: +${A().fmt((Number(r.gross || r.out) / Number(r.single) - 1) * 100, 2)}% vs one route)</span>` : '';
-      const feeLine = r.fee
-        ? `<span>Aggregator fee</span><b>0.1% · ${fmtAmt(r.fee.feeIn, r.fee.token)} ${esc(tok(r.fee.token).sym)}${r.fee.token !== KOIN && r.fee.koin ? ` <span class="mute">(≈ ${fmtAmt(r.fee.koin, KOIN)} KOIN)</span>` : ''}</b>`
-        : `<span>Aggregator fee</span><b class="up">Waived: route uses A Few Pools (pool fees above still apply)</b>`;
-      $('sInfo').innerHTML = `${r.rough ? '<span>Price</span><b class="mute">Estimate, checking live prices…</b>' : ''}<span>Route${r.parts.length > 1 ? 's' : ''}</span><b style="white-space:normal;text-align:right">${routes}${gain}</b>${feeLine}
-        <span>Price impact</span><b class="${impact > 5 ? 'down' : ''}">${A().fmt(impact, 2)}%</b>
-        <span>Minimum you get</span><b>${fmtAmt(min, TO)} ${esc(tok(TO).sym)}</b>${impactLine(r)}`;
+      setInfo(infoHtml(r, impact, min));
       r.impact = impact;
-    } else $('sInfo').innerHTML = '';
+    } else setInfo('');
     renderSafety();
   }
+
+  // The lines under the amounts. Always in view: the minimum you get, the price impact and the fees. The full route,
+  // the aggregator fee line and the 1% impact size are one tap away in "Route" (route and fee are also in the review).
+  // Total pool trading fees of a quote in %, each route weighted by its share of the amount. Display only.
+  function poolFeePct(r) {
+    const tot = r.parts.reduce((s, p) => s + Number(p.amt), 0);
+    if (!(tot > 0)) return 0;
+    return r.parts.reduce((s, p) => s + Number(p.amt) / tot * (1 - p.route.hops.reduce((m, h) => m * (1 - h.pool.fee / 10000), 1)), 0) * 100;
+  }
+  function infoHtml(r, impact, min) {
+    const n = r.parts.length, sym = id => esc(tok(id).sym);
+    const gain = r.split && r.single ? A().fmt((Number(r.gross || r.out) / Number(r.single) - 1) * 100, 2) : '';
+    const short = n > 1 ? `Split ${n} ways` : [r.parts[0].route.hops[0].from, ...r.parts[0].route.hops.map(h => h.to)].map(sym).join(' → ');
+    const legs = r.parts.map(p => `<div>${n > 1 ? `${Math.round(Number(p.amt) / Number(r.amt) * 100)}% · ` : ''}${routeLabel(p.route)}</div>`).join('')
+      + (gain ? `<div class="up">Splitting pays ${gain}% more than one route</div>` : '');
+    const agg = r.fee
+      ? `<b>0.1% · ${fmtAmt(r.fee.feeIn, r.fee.token)} ${sym(r.fee.token)}${r.fee.token !== KOIN && r.fee.koin ? ` <span class="mute">(≈ ${fmtAmt(r.fee.koin, KOIN)} KOIN)</span>` : ''}</b>`
+      : touchesOwn(r) ? '<b class="up">Waived: route uses A Few Pools (pool fees above still apply)</b>' : '<b>None on this swap</b>';
+    return `${r.rough ? '<span>Price</span><b class="mute">Estimate, checking live prices…</b>' : ''}<span>Minimum you get</span><b>${fmtAmt(min, r.to)} ${sym(r.to)}</b>
+        <span>Price impact</span><b class="${impact > 5 ? 'down' : ''}">${A().fmt(impact, 2)}%</b>
+        <span>Fees</span><b>${A().fmt(poolFeePct(r), 2)}% pool fees${r.fee ? ' + 0.1% aggregator fee' : ''}</b>
+        <details id="sMore"${MORE ? ' open' : ''}><summary><span>Route</span><b>${short}</b></summary>
+        <div class="sLegs">${legs}</div><div class="kv"><span>Aggregator fee</span>${agg}${impactLine(r)}</div></details>`;
+  }
+  // a re-quote rewrites these lines: keep the route open if the reader opened it
+  let MORE = false;
+  function setInfo(html) { const d = $('sMore'); if (d) MORE = !!d.open; $('sInfo').innerHTML = html; }
 
   // "Up to X with under 1% price impact" (idea #9 small version): helps size a big trade before sending it
   // The cap is for the best single route at the current amount, so it says "on this route" (a split at a bigger
@@ -460,15 +500,22 @@
   // swap asks for twice the estimate (at least 8 KOIN, at most 30). Only the mana really used is consumed.
   const swapMana = r => 1.5 + 1.8 * r.parts.reduce((n, p) => n + segN(p.route), 0) + (r.fee ? 0.5 : 0);
   const swapRcMax = r => Math.min(30e8, Math.max(8e8, Math.ceil(swapMana(r) * 2 * 1e8)));
-  function segments(route, amtIn, minFinal, base) {
+  // Each segment is sent only what the one before it is sure to bring (its minimum), so what the minimums give up along
+  // the way comes off the end result. The room between the quote (out) and the route's minimum is therefore SHARED over
+  // the segments: giving up the whole slippage limit at each one left a 3-step route certain to miss its own minimum
+  // (2026-12-30, "below min_out" on pools that had not moved) and a 2-step route no room at all.
+  function segments(route, amtIn, minFinal, base, out) {
     const segs = [];
     for (const h of route.hops) {
       const last = segs[segs.length - 1];
       if (h.pool.venue === 'koindx' && last && last.venue === 'koindx') { last.hops.push(h); last.path.push(h.to); }
       else segs.push({ venue: h.pool.venue, pool: h.pool, hops: [h], path: [h.from, h.to] });
     }
-    const k = 10000n - A().slipBps(); let x = amtIn;
-    segs.forEach((sg, i) => { sg.amountIn = x; sg.expected = routeOut({ hops: sg.hops }, x, base); sg.minOut = i === segs.length - 1 ? minFinal : sg.expected * k / 10000n; x = sg.minOut; });
+    const n = BigInt(segs.length), room = out > minFinal ? out - minFinal : 0n;
+    const price = room => { let x = amtIn; segs.forEach((sg, i) => { sg.amountIn = x; sg.expected = routeOut({ hops: sg.hops }, x, base); sg.minOut = i === segs.length - 1 ? minFinal : sg.expected - (room > 0n ? sg.expected * room / (out * n) : 0n); x = sg.minOut; }); };
+    price(room);
+    // amounts of a few units: whole-unit rounding alone can miss the minimum, so give up nothing on the way
+    if (segs[segs.length - 1].expected < minFinal) price(0n);
     return segs;
   }
   // The operations for one quoted swap (r from quoteWithFee): the 0.1% fee transfer when it applies, then for each route
@@ -485,7 +532,7 @@
     return r.parts.map(p => {
       let minP = p.out * k / 10000n;
       if (floor > 0n && tot > 0n) { const f = (p.out * floor + tot - 1n) / tot; if (f > minP) minP = f < p.out ? f : p.out; }
-      const segs = segments(p.route, p.amt, minP, st);
+      const segs = segments(p.route, p.amt, minP, st, p.out);
       for (const sg of segs) applyRoute({ hops: sg.hops }, sg.amountIn, st);
       return segs;
     });
@@ -534,7 +581,22 @@
     }
     PIN.set(id, h);
   }
-  async function recheckMiddles(r) { for (const id of middlesOf(r)) await pinMiddle(id); }
+  // AB-229: every KoinDX pair on the route must run the one KoinDX pair code (js/code-pin.js): its code runs inside the
+  // user's transaction too. (The router and the KOINDX token are checked by js/code-pin.js on every send.)
+  async function checkPairs(r) {
+    const ids = [...new Set(r.parts.flatMap(p => p.route.hops.filter(h => h.pool.venue === 'koindx').map(h => h.pool.id)))];
+    if (!ids.length) return;
+    const want = (window.AFPCodePin || {}).KOINDX_PAIR;
+    if (!want) return; // js/code-pin.js did not load: without it nothing is ever sent (js/pools.js send)
+    await Promise.all(ids.map(async id => {
+      // every node is asked (js/code-pin.js everyNode): one node that lies is contradicted by the others
+      const seen = await window.AFPCodePin.everyNode(A().provider, async p => { const r = await p.invokeGetContractMetadata(id), h = window.AFPSafety.codeHex(r && r.value && r.value.hash); return /^[0-9a-f]{64}$/.test(h) ? h : null; });
+      const h = seen.find(x => x !== want) || seen[0];
+      if (h !== want) throw new Error(`The KoinDX pool ${id} on this route ${h ? 'runs code this site has not checked' : 'could not be checked: its code could not be read'}. Nothing was sent. ${h ? 'Do not trade through it until A Few Pools has checked it.' : 'Try again in a minute.'}`);
+    }));
+    window.AFPCodePin.watchPairs(ids); // read again right before it is sent, after the wallet signed
+  }
+  async function recheckMiddles(r) { await checkPairs(r); for (const id of middlesOf(r)) await pinMiddle(id); }
   // right after Confirm, before send: the same check again, for every leg of the transaction
   async function checkMiddlesAfterReview(routes) { for (const r of routes) if (r) await recheckMiddles(r); }
   async function legOps(r, base, { fee = true, floor = 0n } = {}) {
@@ -597,6 +659,7 @@
   // The rebalance page uses the same engine as the swap box (one routing and transaction builder, not two).
   // Read-only helpers plus the planner; sending still goes through AFP.review / AFP.send and the wallet.
   window.AFPSwapEngine = {
+    poolsChanged: () => poolsChanged().catch(e => console.warn('swap', e)),
     planLegs: (from, legs, opt) => { buildPools(); return planLegs(from, legs, opt); },
     legOps: (r, base) => legOps(r, base),
     // all legs of one transaction: their 0.1% fees as ONE transfer per token paid with (a rebalance pays with one
@@ -671,7 +734,7 @@
     },
     isCustom: id => custom().some(x => x.id === id),
     safetyHtml: ids => safetyHtml(ids),
-    segCount: r => (r ? r.parts.reduce((n, p) => n + segments(p.route, p.amt, 0n, null).length, 0) : 0),
+    segCount: r => (r ? r.parts.reduce((n, p) => n + segN(p.route), 0) : 0),
     balance: (id, o) => balance(id, o),
     fresh: () => { liveCache.clear(); },
     tok: id => tok(id), tokens: () => (buildPools(), [...TOK.values()]), reachable: id => (buildPools(), reachable(id)),
@@ -770,7 +833,7 @@
   document.addEventListener('DOMContentLoaded', () => {
     const ready = async () => {
       if (!window.AFP || !A().KDX_DONE) return setTimeout(ready, 150);
-      await loadTokens(); buildPools(); checkCodes(); // in the background: routing starts at once with listed middles only
+      await loadTokens(); STARTED = true; buildPools(); checkCodes(); // in the background: routing starts at once with listed middles only
       const vusdt = [...TOK.values()].find(t => t.sym === 'vUSDT');
       TO = TO || (vusdt ? vusdt.id : null);
       // pre-filled from the Best route page: ./?from=<token>&to=<token>&amount=<n>. A link may only pre-select tokens

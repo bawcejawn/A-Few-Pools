@@ -44,6 +44,14 @@ class Notifier {
     if (kind === 'heartbeat') return this.beat(body);
     const last = this.state['k:' + key] || 0;
     if (everyMs && Date.now() - last < everyMs) return false;
+    // 2026-12-30 (Carl's log: "a note for you" queued 3 times in one minute): a rate-limited email already on its way
+    // is not sent again by a second call made before the first one's answer is back
+    this.inflight = this.inflight || new Set();
+    if (everyMs && this.inflight.has(key)) return false;
+    if (everyMs) { this.inflight.add(key); try { return await this.sendNow(kind, key, title, body, everyMs, { quiet, publicKey }); } finally { this.inflight.delete(key); } }
+    return this.sendNow(kind, key, title, body, everyMs, { quiet, publicKey });
+  }
+  async sendNow(kind, key, title, body, everyMs, { quiet, publicKey }) {
     // after a FAILED send, a rate-limited email waits a short while before the next try (never every scan of a fast
     // loop, and a GitHub outage can't eat the API limit the upgrade alerts need); it never waits its full limit
     const failedAt = this.state['f:' + key] || 0;

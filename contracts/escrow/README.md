@@ -6,7 +6,7 @@ version adds an owner, a 24-hour upgrade notice, a pause and an in-contract fee 
 | method | who | what |
 |---|---|---|
 | `initialize(owner, settings)` | contract key, once, in the upload transaction (all three authorize flags on, storage empty: AB-170) | owner and first fee settings |
-| `create(...)` | maker | deposit `give_amount` (at least 2 units; it must arrive exactly and be able to leave again: 1 unit goes back and in); at most 20 open deals per maker; refused while paused or while an upgrade is announced |
+| `create(...)` | maker | deposit `give_amount` (at least 2 units; it must arrive exactly and be able to leave again: up to 10,000 units go back and in, so a percentage tax shows); at most 20 open deals per maker; refused while paused or while an upgrade is announced |
 | `take(..., fee_give, fee_get)` | taker | maker gets exactly `get_amount`; taker pays `fee_get` on top and gets `give_amount - fee_give`; refused unless the terms and fees match |
 | `cancel(id)` | maker; anyone after the deadline or while an upgrade is announced | tokens back to the maker; always works |
 | `cancel_to(id, to)` | maker | tokens to another wallet of the maker's; always works |
@@ -15,29 +15,33 @@ version adds an owner, a 24-hour upgrade notice, a pause and an in-contract fee 
 | `set_paused`, `set_token_paused` | owner or guardian (pause), owner (resume) | stops create and take only |
 | `announce_settings`, `cancel_settings` | owner | fee wallet, fee (0 to 15 bps per side), up to 10 per-token caps; effective 24 hours after the announcement |
 | `announce_upgrade(code_sha256, flags)`, `cancel_upgrade` | owner | the contract key may upload exactly that code (sha256 and all three authorize flags) only 24 hours to 8 days later, owner paying and signing, once, and only when no deal is open (`get_open_total` = 0; anyone may return an open deal to its maker during an announcement, and a deal whose token no longer pays out can be parked, below); after an announcement ends the next must wait 7 days, or twice as long as it was open if that is more (so announcements can block new deals at most a third of the time). The event at the upload has `applied` = true and names the code |
-| `park(deals)` | owner or guardian, only 24 hours to 7 days after an announcement | set aside up to 50 open deals whose give token is paused here, so they stop holding up that one upload, which then waits 24 hours more (see "Parking") |
+| `park(deals)` | guardian (named at least 7 days before the announcement), only 24 hours to 4 days after it | set aside up to 50 open deals whose give token is paused here, so they stop holding up that one upload, which then waits 3 days more (see "Parking") |
 | `get_*` | anyone | read-only (`get_upgrade` shows an announced upgrade, `get_open_count` a maker's open deals) |
 
 ## Parking: a frozen token can't block upgrades (AB-260)
 
 An upload waits until every deal is closed, and a deal closes only if its give token lets the escrow send it back. A
 token that pauses, freezes or blocks the escrow (anyone can make such a token) would therefore block every upgrade for
-good. So during an announced upgrade, once the 24-hour notice is over, the owner or the guardian may **park** such a deal:
+good. So during an announced upgrade, once the 24-hour notice is over, the guardian may **park** such a deal:
 
 1. `set_token_paused(token, true)`: only deals whose **give** token is paused in the escrow can be parked.
 2. `park(deals)`: up to 50 deal numbers in one call; run it again for more. Deals closed or parked meanwhile are skipped.
 
 A parked deal keeps its tokens, its record and its maker's rights: `cancel` and `cancel_to` work as before, as soon as the
 token lets them. It only leaves `get_open_total` (and shows in `get_parked_total`) for this one announcement. When the
-announcement ends (used, cancelled or run out) parking lapses and the deal counts as open again.
+announcement ends (used, cancelled or run out), or the owner resumes the token, parking lapses and the deal counts as open again.
 
-**The upload then waits 24 hours more, counted from the last park.** So pausing, parking and uploading can never come in one
-go: for a whole day everybody sees which deals are parked, and the maker (or anyone, for them) can still return a deal
+**The upload then waits 3 days more, counted from the last park.** So pausing, parking and uploading can never come in one
+go: for three days everybody sees which deals are parked, and the maker (or anyone, for them) can still return a deal
 whose token works after all. The wait ends early only when no parked deal is left.
 
 What this means, plainly: the contract can't check whether a token really refuses (on Koinos a refusal reverts the whole
-transaction), so parking is the owner's or guardian's judgement. A maker who does nothing for those two days may end up
-under new code without having cancelled. What protects them: the 24-hour notice, the 24 hours after a park, the public
+transaction), so parking is a judgement. That is why it takes a third wallet (AB-320), named at least 7 days before the
+announcement. The owner names the guardian, so somebody who holds the owner's and the contract's key can still name a wallet of
+their own: that takes at least 11 days (7 + 1 + 3), all of it in public events, and anyone can return every deal whose token
+works in the last four. **A guardian change nobody expected is the first warning sign.** Keep the guardian's
+wallet on another device than the owner's, and name it when the escrow is set up. A maker who does nothing for those four days may end up
+under new code without having cancelled. What protects them: the 24-hour notice, the third key, the 3 days after a park, the public
 events (upgrade, pause, parked) and the exact code fingerprint named in the announcement.
 
 **Rule for every new version of this contract: it must keep honouring every open deal, parked ones included.** Storage
@@ -87,8 +91,7 @@ adds the new fingerprint. So for every upgrade, in this order:
 
 1. Merge the new fingerprint next to the old one here **and in Koinos Tools** before the upload. Otherwise a maker, also of
    a parked deal, can't cancel from the pages in between.
-2. Announce. After 24 hours park what is stuck **early**: the last moment to park is 7 days after the announcement, and it
-   leaves only one moment to upload.
-3. Upload 24 hours after the last park, before the 8 days are over. A later pull request drops the old fingerprint.
+2. Announce. After 24 hours the guardian parks what is stuck; the last moment for it is 4 days after the announcement.
+3. Upload 3 days after the last park, before the 8 days are over. A later pull request drops the old fingerprint.
 
 Tests: `npm ci --ignore-scripts && node scripts/fix-stdin.cjs && npm test` (as-pect).

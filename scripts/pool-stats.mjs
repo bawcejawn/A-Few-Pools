@@ -30,7 +30,12 @@ async function rpc(method, params) {
   }
   throw new Error('no node answered');
 }
-const getJson = async u => (await fetch(u)).json();
+// Outside APIs (KoinDX) can be down: a non-OK answer (e.g. 502) or no answer in 30 s is an error, never a guess.
+const getJson = async u => {
+  const r = await fetch(u, { signal: AbortSignal.timeout(30e3) });
+  if (!r.ok) throw new Error(`${u.split('?')[0]} answered ${r.status}`);
+  return r.json();
+};
 
 // minimal protobuf for get_pool: args = token_a(1), token_b(2); result = pool_object
 const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
@@ -186,12 +191,20 @@ if (pools) try {
   let off = ''; try { off = fs.readFileSync('js/official-tokens.js', 'utf8'); } catch (e) { /* config tokens only */ }
   fs.writeFileSync(path.join(DIR, 'summary.json'), JSON.stringify(summarize({ pools, tokens: tokensFrom(cfgText, off), contract: CONTRACT, at }), null, 1) + '\n');
 } catch (e) { console.log('summary skipped: ' + e.message); }
-const kp = await koindxPairs();
-appendLine(path.join(DIR, 'koindx.jsonl'), { at, pairs: kp.map(p => ({ id: p.id, vol: p.vol, usd: p.usd, tx: p.tx })) }, 60);
-console.log(`snapshot: ${pools ? pools.length : 0} own pools, ${kp.length} KoinDX pairs`);
+// KoinDX's pair list only feeds the weekly scout. If its API is down, our own pool snapshot above is still saved and
+// published, koindx.jsonl gets no line for today (never a partial or zero list), and the job ends with a warning (10).
+let kp = null;
+try { kp = await koindxPairs(); if (!kp.length) throw new Error('it listed no pairs at all'); } catch (e) { kp = null; console.log(`KoinDX pair list NOT read (${e.message}); koindx.jsonl keeps its last snapshot, our own pool snapshot is saved`); }
+if (kp) appendLine(path.join(DIR, 'koindx.jsonl'), { at, pairs: kp.map(p => ({ id: p.id, vol: p.vol, usd: p.usd, tx: p.tx })) }, 60);
+console.log(`snapshot: ${pools ? pools.length : 0} own pools, ${kp ? kp.length + ' KoinDX pairs' : 'no KoinDX pairs (KoinDX down)'}`);
 // "This week on Koinos" moved to Koinos Tools (Carl 2026-12-07): its own site build reads the chain for it now.
-if (process.env.SCOUT === '1') {
-  const body = (await scout(kp)) + '\n' + (await upPlanner(kp));
-  await postIssue(`Pair scout ${at.slice(0, 10)}`, body);
-  console.log(body);
+if (process.env.SCOUT === '1' && !kp) console.log('pair scout skipped this week: it needs the KoinDX pair list');
+else if (process.env.SCOUT === '1') {
+  // the scout also reads tokens.koindx.com: if that is down, skip the scout but keep (and upload) today's snapshot
+  try {
+    const body = (await scout(kp)) + '\n' + (await upPlanner(kp));
+    await postIssue(`Pair scout ${at.slice(0, 10)}`, body);
+    console.log(body);
+  } catch (e) { console.log(`pair scout skipped this week (${e.message})`); process.exit(10); }
 }
+if (!kp) process.exit(10); // worked, with a warning: the runner shows [WARN] and still uploads our pool snapshot

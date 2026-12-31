@@ -7,7 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const { Bot } = require('../src/bot');
 const { ADDR } = require('../src/chain');
-const { ROUTER_CODE } = require('../src/code-check'); // AB-205: the router's code is fixed in the bot
+const { ROUTER_CODE, PAIR_CODE } = require('../src/code-check'); // AB-205: the router's code is fixed in the bot
 // code pins (2026-12-15) also read the KoinDX router and the loop's two pairs before every trade
 const PIN_CONTRACTS = [ADDR.PERIPHERY, 'P1', 'P2'];
 
@@ -16,9 +16,10 @@ const BOT = '1BotAddressxxxxxxxxxxxxxxxxxxxxxx';
 const VUSDT = '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh', VUSDT_CODE = 'e7015d50bdf5cf1efc1e515084c55d9d1b2d888080b55e8480afea156375657b';
 const X = '1L1stedTokenxxxxxxxxxxxxxxxxxxxxx';
 
+// B-04: the test's KoinDX pairs (P1, P2) run the KoinDX pair code
 function mk({ guardOn = false, code = async () => VUSDT_CODE } = {}) {
   const reads = [];
-  const chain = { async codeHash(id) { reads.push(id); const c = await code(id); return id === ADDR.PERIPHERY && c === VUSDT_CODE ? ROUTER_CODE : c; }, async verify() { return { ok: true, sources: 3, bad: [] }; } };
+  const chain = { async codeHash(id) { reads.push(id); const c = await code(id); return id === ADDR.PERIPHERY && c === VUSDT_CODE ? ROUTER_CODE : /^P\d$/.test(id) && c === VUSDT_CODE ? PAIR_CODE : c; }, async verify() { return { ok: true, sources: 3, bad: [] }; } };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardoff-'));
   const bot = new Bot({ mode: 'paper', rpc: [], producerAddress: '1DAHmrQJMAbn4FmMMrew78wPUizjVdbBrd', reserveKoin: 100, lowBalanceKoin: 150, pollMs: 3000, remotePause: false,
     vhp: { enabled: false }, paper: { startKoin: 1000 }, loops: { enabled: true, keepProfitPct: 50, includeUnlisted: false, allowTokens: [] } },

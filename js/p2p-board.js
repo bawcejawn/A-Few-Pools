@@ -177,6 +177,24 @@ export async function inbox({ provider, address, mine, now, keep = () => true, r
   return { list, complete };
 }
 
+/** Reads the deals behind listings one by one (`read(id)`) so that one unreadable deal can't take the others down:
+ *  get(listing) gives the deal, or null. A deal the escrow says it does not have (its own words) is just left out: there
+ *  is nothing to show. Any other failed read is counted in `unread`, and the page says so (SOME_UNREAD). check() throws
+ *  the last error when nothing at all could be read (the node is likely down: an empty list would mislead). */
+export function dealReader(read) {
+  const r = { unread: 0, read: 0, last: null };
+  r.get = async (listing) => {
+    try { const d = await read(listing.refId); r.read++; return d; } catch (e) {
+      if (/no deal with that number/i.test(String(e?.message ?? e))) r.read++;
+      else { r.unread++; r.last = e; }
+      return null;
+    }
+  };
+  r.check = () => { if (r.unread && !r.read) throw r.last; };
+  return r;
+}
+export const SOME_UNREAD = 'Some listings could not be read and are not shown.';
+
 export async function myListings({ provider, address, lister }) {
   const { result } = await board(address, provider).functions.get_open_by_lister({ lister });
   return (result?.listings ?? []).map(normalizeListing);

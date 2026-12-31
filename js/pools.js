@@ -471,12 +471,9 @@
   }
   async function loadMarket() {
     try {
-      const page = async pg => (await (await fetch(`https://api.koindx.com/v2/pairs?pageSize=100&page=${pg}`)).json()).result || [];
-      // the first 3 pages at the same time (KoinDX's whole list fits today), more one by one only if they are full
-      const first = [1, 2, 3].map(pg => page(pg).then(r => ({ r }), e => ({ e })));
-      const all = []; let more = true;
-      for (const f of first) { if (!more) break; const x = await f; if (x.e) throw x.e; all.push(...x.r); if (x.r.length < 100) more = false; }
-      for (let pg = 4; more && pg < 12; pg++) { const r = await page(pg); all.push(...r); if (r.length < 100) more = false; }
+      // KoinDX's list, or its pools read from the chain when KoinDX's server is down (js/koindx-pools.js)
+      let early = false;
+      const { pairs: all, src, unread = [] } = await window.AFPKoindx.pairs({ extra: KDX_RAW, first: some => { if (!KDX_RAW.length) { useKdx(some); KDX_DONE = early = true; } } });
       // AB-072: KoinDX's own USD figure (reserveUSD) is not used: an attacker's deep-looking pair of a junk token could
       // set it. A token's start price comes only from its deepest pair with KOIN, and KOIN's from its deepest pair with
       // a $1 token of the site (vUSDT, vUSDC), counting KOIN reserves, not dollars.
@@ -501,8 +498,12 @@
       MARKET = Object.fromEntries(CFG.tokens.map(t => [t.sym, best[t.id] ? best[t.id].px : 0]));
       MARKET_KOINPX = koinPx;
       // KoinDX pairs between tokens this page knows, for the best-price router
-      useKdx(all);
-      try { localStorage.setItem(KDX_CACHE, JSON.stringify({ at: Date.now(), pairs: all.map(p => ({ id: p.id, token0: slimTok(p.token0), token1: slimTok(p.token1), reserve0: p.reserve0, reserve1: p.reserve1, reserveUSD: p.reserveUSD })) })); } catch (e) {}
+      // (a pool no node answered for keeps the row this page had: every quote reads its pools' reserves again anyway)
+      const gone = new Set(unread);
+      useKdx(gone.size ? [...all, ...KDX_RAW.filter(p => p && gone.has(p.id))] : all);
+      if (early && window.AFPSwapEngine && window.AFPSwapEngine.poolsChanged) window.AFPSwapEngine.poolsChanged();
+      // only KoinDX's own answer is saved, so the saved list never gets older than its 2 days say
+      if (src === 'koindx') try { localStorage.setItem(KDX_CACHE, JSON.stringify({ at: Date.now(), pairs: all.map(p => ({ id: p.id, token0: slimTok(p.token0), token1: slimTok(p.token1), reserve0: p.reserve0, reserve1: p.reserve1, reserveUSD: p.reserveUSD })) })); } catch (e) {}
     } catch (e) { MARKET = {}; }
     KDX_DONE = true;
   }
@@ -633,8 +634,8 @@
       list = shaped.rows.map(r => r.p.p); shaped.rows.forEach(r => TAG.set(r.p.p, r.tag));
     }
     const lockInfo = p => { // how much of a launched pool is locked right now, and until when
-      const c = lockState(p); if (!c) return '';
-      const text = c.any ? `${c.ownerOpened ? 'Opened by A Few Pools, ' : ''}${window.AFPLaunch.lockPct(c)} locked, ${window.AFPLaunch.lockUntil(c)}` : c.ownerOpened ? 'Opened by A Few Pools, not locked' : '0% locked';
+      const c = lockState(p); if (!c || c.ownerOpened) return ''; // A Few Pools' own pools carry no extra tag (Carl, 2026-12-30)
+      const text = c.any ? `${window.AFPLaunch.lockPct(c)} locked, ${window.AFPLaunch.lockUntil(c)}` : '0% locked';
       return ` <span class="feeTag" title="${esc('Share of all the liquidity in this pool that is locked. The rest can be taken out by the people who added it at any time. A lock does not stop anyone from selling the token itself.')}">${esc(text)}</span>`;
     };
     const lockTag = p => (notLocked(p) ? ` <span class="feeTag" title="${esc('Not properly launched: ' + lockState(p).reason + ' The site does not add to it or trade through it.')}">Not locked</span>` : lockInfo(p));
@@ -909,8 +910,13 @@
     if (!(await review({ title: 'Accept the owner role', intro: 'This wallet becomes the pool owner at once. The old owner wallet loses every owner right: its auto-claim setting is switched off and any announced upgrade is cancelled. Set auto-claim again in the owner panel if you want it (from pool v5 a new setting waits 24 hours).', rows: [['Contract', short(CONTRACT)], ['New owner', W.address]] }))) return;
     await send([await op(pool, 'accept_owner', {})], 'Accept owner role');
   }
+  // AB-221: a build that is not cleared for upload is neither announced nor sent (js/prepared-upload.js NOT_CLEARED).
+  // Without that file nothing is.
+  const cleared = sha => !!(window.AFPPrepared && window.AFPPrepared.mayUpload && window.AFPPrepared.mayUpload(sha));
+  const mustBeCleared = (sha, name) => { if (!cleared(sha)) throw new Error(`The ${name} build on this site is not cleared for upload. Nothing was sent. Ask Claude for the next step.`); };
   // Baskets contract upgrade window (audit round 3): its own buttons, so the pool's are never pressed by mistake
   async function doBkAnnounce() {
+    mustBeCleared(BASKETS_WASM_SHA256, 'Baskets');
     if (!CFG.baskets) throw new Error('This page does not know the Baskets contract.');
     if (!W.address || ((await bkC().functions.get_settings()).result || {}).owner !== W.address) throw new Error('Connect the Baskets owner wallet first.');
     if (!(await review({ title: 'Announce a Baskets code upgrade', intro: 'Public and on-chain. It names the new Baskets code (this site\'s build). ONE upload of exactly that code, paid by this wallet and signed by the Baskets contract key, is allowed: from 24 hours to 8 days after this (the Baskets contract running today allows it at once, within 24 hours). Press "Cancel Baskets upgrade" right after the upload.', rows: [['Contract', CFG.baskets], ['New code (sha256)', BASKETS_WASM_SHA256.slice(0, 16) + '...']], warn: 'This is the Baskets contract, not the pool. Only do this when you are about to upgrade it (Claude gives you the steps).' }))) return;
@@ -931,6 +937,7 @@
     if (!W.address || ((await vtC().functions.get_settings()).result || {}).owner !== W.address) throw new Error('Connect the Roadmap votes owner wallet first.');
   }
   async function doVtAnnounce() {
+    mustBeCleared(VOTES_WASM_SHA256, 'Roadmap votes');
     await vtOwnerCheck();
     if (!(await review({ title: 'Announce a Roadmap votes code upgrade', intro: 'Public and on-chain. It names the new Roadmap votes code (this site\'s build). ONE upload of exactly that code, paid by this wallet and signed by the Roadmap votes contract key, is allowed (the Roadmap votes contract running today allows it at once, within 24 hours; the new code waits 24 hours for later upgrades). Press "Cancel Roadmap votes upgrade" right after the upload.', rows: [['Contract', CFG.votes], ['New code (sha256)', VOTES_WASM_SHA256.slice(0, 16) + '...']], warn: 'This is the Roadmap votes contract, not the pool. Only do this when you are about to upgrade it (Claude gives you the steps).' }))) return;
     // RUN 5 AB-123: the fixed Votes takes the new code's sha256 and the three flags (the code running today ignores them)
@@ -1161,10 +1168,10 @@
   // Escrow set-up (one time, Escrow swap page), the same way: contracts/escrow/deploy.js; the upload with all three flags
   // on plus initialize with the connected owner wallet and the published fee settings (AB-263). The script also refuses
   // a key that was ever used (AB-264) and reads everything back afterwards. js/escrow-page.js names the same fingerprint.
-  const ESCROW_WASM_SHA256 = 'a845ef917135bfa4c52c706b09de534bd5677c04271c04c796e894c263844148';
+  const ESCROW_WASM_SHA256 = '911fe25bca4ee81688f05eb1d098f33afd8c59b79d889b65aee1a113441d2773';
   const FROZEN_SETUP = {
     escrow: { name: 'escrow', abi: () => window.ESCROW_ABI, get sha() { return ESCROW_WASM_SHA256; }, file: 'escrow-deploy-tx-signed.json',
-      check: (t, w) => window.AFPPrepared.checkPreparedEscrow(t, w), ops: (abi, c, b, owner) => window.AFPPrepared.escrowSetupOps(Contract, abi, c, b, owner),
+      check: (t, w) => window.AFPPrepared.escrow.check(t, w, window.ESCROW_ABI), ops: (abi, c, b, owner) => window.AFPPrepared.escrowSetupOps(Contract, abi, c, b, owner),
       title: 'Set up the escrow', intro: 'This uploads the escrow contract for the Escrow swap page and makes this wallet its owner. New code later needs this wallet, a public 24-hour notice AND the contract key.' },
     offers: { name: 'offer board', abi: () => window.OFFERS_ABI, sha: OFFERS_WASM_SHA256, file: 'offers-deploy-tx-signed.json',
       check: (t, w) => window.AFPPrepared.checkPreparedOffers(t, w), ops: (abi, c, b) => window.AFPPrepared.offersSetupOps(Contract, abi, c, b),
@@ -1188,7 +1195,11 @@
     return doSendFrozen('swaplock', fileObj);
   };
   const doSendVotes = fileObj => doSendFrozen('votes', fileObj);
-  const doSendEscrow = fileObj => doSendFrozen('escrow', fileObj);
+  const escrowSetupOn = () => { const s = window.AFPPrepared && window.AFPPrepared.escrow; return !!(s && s.shown(CFG)); }; // as swaplockOn
+  const doSendEscrow = fileObj => {
+    if (!escrowSetupOn()) throw new Error('The escrow set-up is switched off. Nothing was sent.');
+    return doSendFrozen('escrow', fileObj);
+  };
   const doSendOffers = fileObj => doSendFrozen('offers', fileObj);
   const doSendSharelock = fileObj => doSendFrozen('sharelock', fileObj);
   async function doSendFrozen(kind, fileObj) {
@@ -1583,7 +1594,7 @@
     const m = String((e && e.message) || e || '');
     // failed inside its block because the mana ran out: that error already says so
     if (e && e.revertedInBlock && /\b(mana|rc|resource)/i.test(m.split('Reason:')[1] || '')) return null;
-    if (/below minimum amounts|below min_out/i.test(m)) return 'price';
+    if (/below minimum amounts|below min_out|past your slippage limit/i.test(m)) return 'price';
     if (/not enough shares/i.test(m)) return 'shares';
     if (/not authorized by account|insufficient (rc|mana|resources)/i.test(m)) return null; // the account's side, not a token's
     if (/did not move exactly|token transfer failed|could not read the token balance/i.test(m)) return 'token';
@@ -1629,6 +1640,17 @@
   }
 
   // ---------- owner ----------
+  // a new pair needs two tokens with no buy tax and no sell tax (js/launch-rules.js). Refused when one is known: the
+  // official list's note, or what a launch token reports itself. -> true when this page can't tell for this token
+  async function taxUnknown(t) {
+    const L = window.AFPLaunch, off = ((window.OFFICIAL_TOKENS || {}).koinos || []).find(o => o.id === t.id);
+    const no = bps => { if (Number(bps || 0) > 0) throw new Error(`${t.sym} takes a tax on trades (up to ${Number(bps) / 100}%). A new pool needs two tokens with no buy tax and no sell tax.`); };
+    if (off) no(off.taxBps);
+    const ok = L.OWNER_VERIFIED.find(v => v.id === t.id); if (ok) no(ok.taxBps);
+    const info = await L.readLaunchInfo(provider, Contract, t.id).catch(() => { throw new Error(`Could not read ${t.sym}'s settings from the chain, so its tax is not known. Try again in a moment.`); }), st = info.settings;
+    if (st) no(Math.max(Number(st.buy_tax_bps || 0), Number(st.sell_tax_bps || 0)));
+    return !off && !st && !configTokens().some(k => k.id === t.id) && !(ok && L.codeHex(ok.code) === L.codeHex(info.hash)); // a checked token counts only while it runs the checked code
+  }
   async function doCreate() {
     const pick = async (sel, inp, which) => {
       if ($(sel).value !== '__other') return T[$(sel).value];
@@ -1640,13 +1662,14 @@
     if (A.id === B.id) throw new Error('Pick two different tokens.');
     for (const t of [A, B]) if (blocked(t)) { const [n, real] = /^VHP/i.test(t.sym) ? ['VHP', VHP_ID] : ['KOINDX', KOINDX_ID]; throw new Error(`This ${t.sym} is not the real ${n} (${t.id}). The real ${n} is ${real}.`); }
     for (const t of [A, B]) { const why = copycat(t); if (why) throw new Error(`${t.sym} (${t.id}): ${why}`); }
+    const taxAsk = []; for (const t of [A, B]) if (await taxUnknown(t)) taxAsk.push(t.sym);
     const ex = (await pool.functions.get_pool({ token_a: A.id, token_b: B.id })).result;
     if (ex && ex.exists) throw new Error(`A ${A.sym}/${B.sym} pool already exists (${(+ex.fee_bps) / 100}%).`);
     const isNew = t => !window.POOLS_CONFIG.tokens.some(k => k.id === t.id);
     const rows = [['Pool', `${A.sym} / ${B.sym}`], ['Fee', `${fee / 100}% (owner gets 10% of it; you can change both later in "Pool fees")`]];
     for (const t of [A, B]) rows.push([t.sym, `${t.name && t.name !== t.sym ? esc(t.name) + ' · ' : ''}${t.dec} decimals · ${t.id}`]);
     const unknown = [A, B].filter(isNew);
-    const warn = 'The fee can be changed later, up to 3%.' + (unknown.length ? ` Check ${unknown.map(t => t.sym).join(' and ')} on koinosscan.com first: a token's own code runs on every swap and deposit, and anyone can make a token with any name.` : '');
+    const warn = (taxAsk.length ? `This page can't tell whether ${taxAsk.join(' or ')} takes a tax on trades: make sure it has no buy tax and no sell tax before you send. ` : '') + 'The fee can be changed later, up to 3%.' + (unknown.length ? ` Check ${unknown.map(t => t.sym).join(' and ')} on koinosscan.com first: a token's own code runs on every swap and deposit, and anyone can make a token with any name.` : '');
     const amtA = toRaw($('cAmtA').value, A.dec), amtB = toRaw($('cAmtB').value, B.dec);
     if (!amtA && !amtB) { // create only: the pool stays empty until someone (anyone) makes the first deposit
       if (!(await review({ title: `Create an empty ${A.sym}/${B.sym} pool at ${fee / 100}%`, intro: 'Only the pool is created: no tokens leave your wallet. It stays empty until someone adds liquidity on the Pools page, and that first deposit sets the starting price (the page compares it with the price on chain for them).', rows, warn: warn + ' Someone could make a tiny first deposit at a wrong price. That costs nobody money, but the next provider would need a small swap to fix the price before adding.' }))) return;
@@ -2198,8 +2221,14 @@
     // create form: show the market price and fill the second amount at it (the owner can still change it)
     // AB-143: the price comes from the chain (our KOIN pools' reserves), never from the KoinDX API, as the deposit form does
     const cPrice = () => { const a = $('cA').value, b = $('cB').value; return T[a] && T[b] ? chainRatio(a, b) : 0; };
-    const cFill = () => { const px = cPrice(); $('cPx').textContent = px ? fmt(px, 8) : '? (no price on chain: check it yourself)';
-      const x = parseFloat($('cAmtA').value); if (px && x > 0 && document.activeElement !== $('cAmtB')) $('cAmtB').value = (x * px).toFixed(8).replace(/\.?0+$/, ''); };
+    let cAuto = ''; // the second amount this form filled in itself: never left behind for another token
+    const cFill = () => {
+      const px = cPrice(), box = $('cAmtB'), x = parseFloat($('cAmtA').value);
+      $('cPx').textContent = px ? fmt(px, 8) : '? (no price on chain: check it yourself)';
+      if (document.activeElement === box) return;
+      if (px && x > 0) box.value = cAuto = (x * px).toFixed(8).replace(/\.?0+$/, '');
+      else if (cAuto && box.value === cAuto) { box.value = cAuto = ''; cLabel(); }
+    };
     for (const id of ['cA', 'cB']) $(id).addEventListener('change', cFill);
     $('cAmtA').addEventListener('input', cFill);
     for (const id of ['cAmtA', 'cAmtB']) $(id).addEventListener('input', cLabel);
@@ -2236,28 +2265,32 @@
     $('bkAnnounce').onclick = guarded(doBkAnnounce);
     $('bkCancel').onclick = guarded(doBkCancel);
     $('bkUpSend').onclick = () => { $('bkUpFile').value = ''; $('bkUpFile').click(); };
-    $('bkUpFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(fo => doSendPrepared(fo, BASKETS_TARGET()))(f); };
+    $('bkUpFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(fo => { mustBeCleared(BASKETS_WASM_SHA256, 'Baskets'); return doSendPrepared(fo, BASKETS_TARGET()); })(f); };
     paintBk();
     $('vtUp').hidden = !CFG.votes;
     $('vtAnnounce').onclick = guarded(doVtAnnounce);
     $('vtCancel').onclick = guarded(doVtCancel);
     $('vtUpSend').onclick = () => { $('vtUpFile').value = ''; $('vtUpFile').click(); };
-    $('vtUpFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(fo => doSendPrepared(fo, VOTES_TARGET()))(f); };
+    $('vtUpFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(fo => { mustBeCleared(VOTES_WASM_SHA256, 'Roadmap votes'); return doSendPrepared(fo, VOTES_TARGET()); })(f); };
     paintVt();
     $('vtSetup').hidden = !!CFG.votes;
     $('bkSend').onclick = () => { $('bkFile').value = ''; $('bkFile').click(); };
-    $('bkFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(doSendBaskets)(f); };
+    $('bkFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(fo => { mustBeCleared(BASKETS_WASM_SHA256, 'Baskets'); return doSendBaskets(fo); })(f); };
     $('vtOpen').hidden = !CFG.votes;
     $('vtOpenBtn').onclick = guarded(doVtOpen);
     $('vtSend').onclick = () => { $('vtFile').value = ''; $('vtFile').click(); };
-    $('vtFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(doSendVotes)(f); };
+    $('vtFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(fo => { mustBeCleared(VOTES_WASM_SHA256, 'Roadmap votes'); return doSendVotes(fo); })(f); };
     $('slSetup').hidden = !!lockContract(); // the retired one does not count: its replacement still has to be set up
-    if ($('esSetup')) $('esSetup').hidden = !!(CFG.escrowUpgradeable && (CFG.escrowUpgradeable.mainnet || []).length);
+    if ($('esSetup')) $('esSetup').hidden = !escrowSetupOn();
     $('esSend').onclick = () => { $('esFile').value = ''; $('esFile').click(); };
     $('esFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(doSendEscrow)(f); };
     if ($('obSetup')) $('obSetup').hidden = !!CFG.offers;
     $('obSend').onclick = () => { $('obFile').value = ''; $('obFile').click(); };
-    $('obFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(doSendOffers)(f); };
+    $('obFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(fo => { mustBeCleared(OFFERS_WASM_SHA256, 'offer board'); return doSendOffers(fo); })(f); };
+    // AB-221: buttons of a build that is not cleared for upload are off (their handlers refuse it as well)
+    for (const [ids, sha] of [[['bkAnnounce', 'bkUpSend', 'bkSend'], BASKETS_WASM_SHA256], [['vtAnnounce', 'vtUpSend', 'vtSend'], VOTES_WASM_SHA256], [['obSend'], OFFERS_WASM_SHA256]]) {
+      if (!cleared(sha)) for (const id of ids) if ($(id)) { $(id).disabled = true; $(id).title = 'This build is not cleared for upload'; }
+    }
     if ($('swSetup')) {
       $('swSetup').hidden = !swaplockOn();
       $('swSend').onclick = () => { $('swFile').value = ''; $('swFile').click(); };

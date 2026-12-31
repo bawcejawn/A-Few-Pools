@@ -1239,6 +1239,111 @@ export namespace escrow {
     }
   }
 
+  @unmanaged
+  export class parked_deal {
+    static encode(message: parked_deal, writer: Writer): void {
+      if (message.announced_at != 0) {
+        writer.uint32(8);
+        writer.uint64(message.announced_at);
+      }
+
+      if (message.round != 0) {
+        writer.uint32(16);
+        writer.uint64(message.round);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): parked_deal {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new parked_deal();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.announced_at = reader.uint64();
+            break;
+
+          case 2:
+            message.round = reader.uint64();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    announced_at: u64;
+    round: u64;
+
+    constructor(announced_at: u64 = 0, round: u64 = 0) {
+      this.announced_at = announced_at;
+      this.round = round;
+    }
+  }
+
+  @unmanaged
+  export class parked_token {
+    static encode(message: parked_token, writer: Writer): void {
+      if (message.announced_at != 0) {
+        writer.uint32(8);
+        writer.uint64(message.announced_at);
+      }
+
+      if (message.count != 0) {
+        writer.uint32(16);
+        writer.uint64(message.count);
+      }
+
+      if (message.round != 0) {
+        writer.uint32(24);
+        writer.uint64(message.round);
+      }
+    }
+
+    static decode(reader: Reader, length: i32): parked_token {
+      const end: usize = length < 0 ? reader.end : reader.ptr + length;
+      const message = new parked_token();
+
+      while (reader.ptr < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1:
+            message.announced_at = reader.uint64();
+            break;
+
+          case 2:
+            message.count = reader.uint64();
+            break;
+
+          case 3:
+            message.round = reader.uint64();
+            break;
+
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+
+      return message;
+    }
+
+    announced_at: u64;
+    count: u64;
+    round: u64;
+
+    constructor(announced_at: u64 = 0, count: u64 = 0, round: u64 = 0) {
+      this.announced_at = announced_at;
+      this.count = count;
+      this.round = round;
+    }
+  }
+
   export class parked_event {
     static encode(message: parked_event, writer: Writer): void {
       const unique_name_deals = message.deals;

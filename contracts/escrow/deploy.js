@@ -185,13 +185,21 @@ async function verify(contract, rpc) {
   return { live, local, meta: m };
 }
 
-async function deploy(owner, rpc, { tokens } = {}) {
+// AB-322: on the main network only after the audit cleared this build (js/prepared-upload.js ESCROW_CLEARED). Rehearsals on a
+// local chain go on; an unreadable network id counts as the main network. (cleared: for tests)
+async function mustBeCleared(provider, cleared = require('../../js/prepared-upload.js').ESCROW_CLEARED) {
+  if (/^[0-9a-f]{64}$/.test(cleared) && cleared === sha256(fs.readFileSync(WASM))) return; // exactly the cleared build
+  let id = ''; try { id = String(await retry(() => provider.getChainId(), 'the network id') || ''); } catch (e) {}
+  if (!/^[A-Za-z0-9_=-]{44,52}$/.test(id) || id.replace(/=+$/, '') === MAINNET.replace(/=+$/, '')) throw new Error('This escrow build is not cleared for upload. Nothing was prepared or sent.');
+}
+async function deploy(owner, rpc, { tokens, cleared } = {}) {
   if (!isAddr(owner)) throw new Error('Give the owner wallet (it also pays): node deploy.js deploy <ownerWallet> <rpc>');
   if (!rpc || !/^https?:\/\//.test(rpc)) throw new Error('Give the node explicitly: node deploy.js deploy <ownerWallet> https://api.koinos.io');
   const provider = new Provider([rpc]);
   const signer = loadKey(provider);
   if (owner === signer.address) throw new Error('The owner must be a wallet, never the contract itself. Nothing was prepared.');
   if (owner === SETTINGS.fee_to) throw new Error('The owner must not be the fee wallet. Nothing was prepared.');
+  await mustBeCleared(provider, cleared);
   const bytecode = fs.readFileSync(WASM), wasm = sha256(bytecode);
   console.log(['', `Escrow contract   ${signer.address}`, `Code fingerprint  ${wasm}`, `Owner (pays)      ${owner}`, ...settingLines(SETTINGS), ''].join('\n'));
   // only onto an empty address
@@ -227,7 +235,7 @@ If the owner wallet sends any other transaction first, this file goes stale: jus
 
 // Kondor re-made the header while signing (new id): check the file is still exactly our set-up transaction, keep only
 // the owner's signature, add the contract key's on the final id, send it.
-async function sendSigned(file, rpc, { tokens } = {}) {
+async function sendSigned(file, rpc, { tokens, cleared } = {}) {
   if (!file || !rpc || !/^https?:\/\//.test(rpc)) throw new Error('Give the signed file and the node: node deploy.js send <signed file> https://api.koinos.io');
   const p = fs.existsSync(file) ? file : path.join(TX_DIR, file);
   if (!fs.existsSync(p)) throw new Error(`No file ${file} here. Nothing was sent.`);
@@ -238,6 +246,7 @@ async function sendSigned(file, rpc, { tokens } = {}) {
   if (plainSettings(f.settings) !== plainSettings(SETTINGS)) no('The file names other fee settings than this script.');
   const provider = new Provider([rpc]);
   const signer = loadKey(provider, f.contract);
+  await mustBeCleared(provider, cleared);
   const h = t.header, local = sha256(fs.readFileSync(WASM));
   if (f.wasm_sha256 !== local) no('The file names other code than this build.');
   if (h.payer !== f.owner || (h.payee && h.payee !== f.owner)) no('The file is not paid by the owner wallet.');

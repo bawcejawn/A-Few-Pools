@@ -4,6 +4,15 @@
 // contract, another payer, a second operation, a permission flag off, or code whose fingerprint differs from the one
 // the file names (the owner compares that fingerprint with the one Claude gives in chat).
 (function (root) {
+  // AB-221: builds in this repository that are not cleared for upload. The Owner page neither announces nor sends them,
+  // contracts/*/deploy.js refuses them on the main network, and js/code-pin.js does not know them. The next build has
+  // another fingerprint, so nothing has to be switched back on for it.
+  const NOT_CLEARED = Object.freeze([
+    '461d208720091db25f825c86ec65f61104247b9289f29de4edc96c29faf659b6', // Baskets
+    '8af19e6844b91bb96f3c9a4b92b371c085fdf3d9e950238c4e44e05201237a4e', // Roadmap votes
+    '83959847db9e119451b97a11e729ce05cccd80f65ed7a075f94a17217fae1e9a', // offer board
+  ]);
+  const mayUpload = sha => /^[0-9a-f]{64}$/.test(String(sha)) && !NOT_CLEARED.includes(String(sha));
   const fromB64url = s => {
     const b = String(s || '').replace(/-/g, '+').replace(/_/g, '/');
     const bin = atob(b + '='.repeat((4 - (b.length % 4)) % 4));
@@ -262,7 +271,35 @@
       (await c.functions.initialize({ owner, settings: JSON.parse(JSON.stringify(ESCROW_SETTINGS)) }, { onlyOperation: true })).operation,
     ]));
   }
-  const checkPreparedEscrow = (text, want) => checkPreparedFrozen('escrow', text, want);
+  // AB-322, as the swap lock below. SWITCHED OFF: the card stays hidden and every file is refused until ESCROW_CLEARED
+  // holds the sha256 of the cleared build; any other build stays refused (contracts/escrow/deploy.js reads it too). Only turn it on in a pull request of its own, after the follow-up audit has cleared exactly this build and the
+  // owner says so in chat. The description (ABI) and initialize's bytes are pinned: an ABI without `caps` would drop the
+  // caps silently, and the file and the page would still agree with each other.
+  const ESCROW_CLEARED = false;
+  const ESCROW_ABI_SHA256 = '16ba7ace3fb25891c095a5c97bafe2d3e27c5ba23ae8e661d98dc91ec7ec029b'; // of JSON.stringify(abi)
+  // initialize: the owner (25 bytes, compared with the connected wallet by the operations check), then the fee wallet
+  // 17sSArs…, 0.15%, and caps of 30 vUSDT and 30 vUSDC
+  const ESCROW_INIT = { entry_point: 1192148610, args: /^0a19[0-9a-f]{50}12630a19004b5a904b1e553af014d978e2e8ac259e2c849fb7fd7722b3100f1a210a1900106a6a7ffa707fbce797547c6ed09da4e944122822d45de81080bcc1960b1a210a1900e7d03c99fdbf09de32386d9ad275387d050d58ad3a3a38741080bcc1960b$/ };
+  const isSha = x => /^[0-9a-f]{64}$/.test(String(x || ''));
+  const makeEscrow = cleared => ({
+    cleared,
+    shown: cfg => isSha(cleared) && !(((cfg || {}).escrowUpgradeable || {}).mainnet || []).length,
+    async check(text, want, abi) {
+      const refuse = m => ({ ok: false, errors: [m] });
+      if (!isSha(cleared)) return refuse('The escrow set-up is switched off until its audit is finished.');
+      if (want.wasmSha256 !== cleared) return refuse('This page does not name the audited escrow build.');
+      if (!abi || await sha256Hex(new TextEncoder().encode(JSON.stringify(abi))) !== ESCROW_ABI_SHA256) return refuse('This page\'s description of the escrow is not the audited one.');
+      const r = await checkPreparedFrozen('escrow', text, want);
+      if (!r.tx) return r;
+      const no = m => { r.errors.push(m); r.ok = false; };
+      const u = (r.tx.operations[0] || {}).upload_contract || {}, i = (r.tx.operations[1] || {}).call_contract || {};
+      let args = ''; try { args = hex(fromB64url(i.args)); } catch (e) {}
+      if (await sha256Hex(new TextEncoder().encode(String(u.abi))) !== ESCROW_ABI_SHA256) no('The description (ABI) in the file is not the audited one.');
+      if (i.contract_id !== r.file.contract || i.entry_point !== ESCROW_INIT.entry_point || !ESCROW_INIT.args.test(args)) no('The settings are not exactly the approved ones (fee wallet, 0.15% a side, caps of 30 vUSDT and 30 vUSDC).');
+      return r;
+    },
+  });
+  const escrow = makeEscrow(ESCROW_CLEARED);
   // Owner page "Send prepared swap lock setup" (contracts/swaplock/deploy.js, Cross-chain swap page).
   // SWITCHED OFF: the card stays hidden and every file is refused until SWAPLOCK_CLEARED is true. Only turn it on in a
   // pull request of its own, after the follow-up audit has cleared exactly this build and the owner says so in chat.
@@ -323,6 +360,6 @@
     },
   });
   const swaplock = makeSwaplock(SWAPLOCK_CLEARED);
-  const api = { checkPrepared, checkSigned, checkPreparedBaskets, basketsSetupOps, checkPreparedVotes, votesSetupOps, checkPreparedSharelock, sharelockSetupOps, checkPreparedOffers, offersSetupOps, checkPreparedEscrow, escrowSetupOps, ESCROW_SETTINGS, swaplock };
-  if (typeof module === 'object' && module.exports) module.exports = { ...api, makeSwaplock }; else root.AFPPrepared = api;
+  const api = { NOT_CLEARED, mayUpload, ESCROW_CLEARED, checkPrepared, checkSigned, checkPreparedBaskets, basketsSetupOps, checkPreparedVotes, votesSetupOps, checkPreparedSharelock, sharelockSetupOps, checkPreparedOffers, offersSetupOps, escrow, escrowSetupOps, ESCROW_SETTINGS, swaplock };
+  if (typeof module === 'object' && module.exports) module.exports = { ...api, makeSwaplock, makeEscrow }; else root.AFPPrepared = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -84,7 +84,7 @@ async function run(chain, fn) {
 }
 // what the Owner page does with the file: the owner signs it in Kondor
 async function signedFile(change = () => {}) {
-  const r = await run({}, () => D.deploy(owner.address, RPC));
+  const r = await run({}, () => D.deploy(owner.address, RPC, { cleared: WASM_SHA }));
   assert.strictEqual(r.error, undefined, r.error && r.error.message);
   assert.strictEqual(r.sent.length, 0, 'deploy never sends');
   const f = JSON.parse(fs.readFileSync(r.out, 'utf8'));
@@ -99,7 +99,7 @@ async function signedFile(change = () => {}) {
 test('deploy prepares one transaction (nothing sent), send sends exactly that once, confirm says CONFIRMED', async () => {
   const { p, f } = await signedFile();
   assert.deepStrictEqual(f.transaction.operations.map((o) => Object.keys(o)[0]), ['upload_contract', 'call_contract']);
-  const s = await run({}, () => D.sendSigned(p, RPC));
+  const s = await run({}, () => D.sendSigned(p, RPC, { cleared: WASM_SHA }));
   assert.strictEqual(s.error, undefined, s.error && s.error.message);
   assert.strictEqual(s.sent.length, 1);
   assert.strictEqual(s.sent[0].id, f.transaction.id);
@@ -118,17 +118,17 @@ for (const [name, chain] of Object.entries(USED_KEYS)) {
     const { p } = await signedFile();
     const file = path.join(dir, 'escrow-deploy-tx.json');
     fs.rmSync(file);
-    const d = await run(chain, () => D.deploy(owner.address, RPC));
+    const d = await run(chain, () => D.deploy(owner.address, RPC, { cleared: WASM_SHA }));
     assert.match(String(d.error && d.error.message), /Not safe to upload with this key[\s\S]*Nothing was prepared/);
     assert.ok(!fs.existsSync(file), 'no file was made');
-    const s = await run(chain, () => D.sendSigned(p, RPC));
+    const s = await run(chain, () => D.sendSigned(p, RPC, { cleared: WASM_SHA }));
     assert.match(String(s.error && s.error.message), /Not safe to upload with this key[\s\S]*Nothing was sent/);
     assert.strictEqual(s.sent.length, 0);
   });
 }
 test('deploy refuses: the fee wallet or the key itself as owner, code already there, a capped token without 8 decimals', async () => {
   for (const [who, chain, why] of [[D.SETTINGS.fee_to, {}, /must not be the fee wallet/], [key.address, {}, /never the contract itself/], [owner.address, { live: {} }, /already code/], [owner.address, { decimals: 6 }, /6 decimals, not 8/]]) {
-    const r = await run(chain, () => D.deploy(who, RPC));
+    const r = await run(chain, () => D.deploy(who, RPC, { cleared: WASM_SHA }));
     assert.match(String(r.error && r.error.message), why);
   }
 });
@@ -144,7 +144,7 @@ const CHANGED = {
 for (const [name, [change, why]] of Object.entries(CHANGED)) {
   test(`send refuses a changed file: ${name}`, async () => {
     const { p } = await signedFile(change);
-    const s = await run({}, () => D.sendSigned(p, RPC));
+    const s = await run({}, () => D.sendSigned(p, RPC, { cleared: WASM_SHA }));
     assert.match(String(s.error && s.error.message), why);
     assert.strictEqual(s.sent.length, 0);
   });
@@ -175,4 +175,14 @@ test('confirm: another transaction on the address, or an open allowance, is show
   assert.match(c.said, /FAIL {2}nothing else ever touched this address[\s\S]*0xother[\s\S]*can be harmless/);
   const a = await run({ live: {}, history: [f.transaction.id], allowance: true }, () => D.confirm(p, RPC));
   assert.strictEqual(a.out, false);
+});
+
+test('AB-322: until this build is cleared, nothing is prepared or sent on the main network', async () => {
+  assert.strictEqual(require('../../js/prepared-upload.js').ESCROW_CLEARED, false);
+  const r = await run({}, () => D.deploy(owner.address, RPC));
+  assert.match(String(r.error), /not cleared for upload/); assert.deepStrictEqual(r.sent, []);
+  const other = await run({}, () => D.deploy(owner.address, RPC, { cleared: 'ab'.repeat(32) }));
+  assert.match(String(other.error), /not cleared for upload/, 'another build was cleared, not this one');
+  const { p } = await signedFile(), s = await run({}, () => D.sendSigned(p, RPC));
+  assert.match(String(s.error), /not cleared for upload/); assert.deepStrictEqual(s.sent, []);
 });

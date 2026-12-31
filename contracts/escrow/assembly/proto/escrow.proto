@@ -135,7 +135,19 @@ message park_args {
 message parked_state {
   uint64 announced_at = 1 [jstype = JS_STRING]; // the announcement these deals are parked for
   uint64 count = 2 [jstype = JS_STRING];
-  uint64 last_at = 3 [jstype = JS_STRING]; // when a deal was last parked: the upload waits 24 hours from here
+  uint64 last_at = 3 [jstype = JS_STRING]; // when a deal was last parked: the upload waits 3 days from here
+}
+
+// AB-321: resuming a token ends the parking of its deals (round goes up by one)
+message parked_deal {
+  uint64 announced_at = 1 [jstype = JS_STRING]; // the announcement the deal is parked for
+  uint64 round = 2 [jstype = JS_STRING];        // its give token's round then
+}
+
+message parked_token {
+  uint64 announced_at = 1 [jstype = JS_STRING];
+  uint64 count = 2 [jstype = JS_STRING];        // deals parked for that announcement in this round
+  uint64 round = 3 [jstype = JS_STRING];
 }
 
 message parked_event {

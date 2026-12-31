@@ -10,8 +10,8 @@
 //  - Until it is taken, the maker can cancel and get their tokens back at any time. After the deadline the deal can
 //    no longer be taken, and ANYONE can send the maker's tokens back to the maker (cancel). While an upgrade is
 //    announced, anyone can do that too (AB-160), so an offline maker's deposit never sits under new code.
-//  - At create the deposit must arrive exactly and be able to leave again: 1 unit goes back to the maker and is pulled
-//    in again (AB-168). At least 2 units must be given; one maker can have at most 20 open deals (AB-169).
+//  - At create the deposit must arrive exactly and be able to leave again: a small part (at most 10,000 units) goes back
+//    to the maker and is pulled in again (AB-168, AB-323). At least 2 units must be given; one maker can have at most 20 open deals (AB-169).
 //  - Tokens held for a deal only ever go to that deal's maker (cancel, cancel_to), its taker (take) or, at a take,
 //    the fee wallet's share of the fee. No owner, guardian or contract-key call can move them.
 //
@@ -29,10 +29,12 @@
 //    and after one ends the next must wait 7 days or twice as long as it was open, whichever is longer (AB-169,
 //    AB-175): announcements can block new deals for at most a third of the time.
 //  - Parking (AB-260, Carl 2026-12-21): a token that stops paying out makes its deals impossible to close, and one such
-//    deal would block every upgrade for good. So once the 24 hours have passed, the owner or the guardian can park
-//    (park) a deal whose give token is paused here (set_token_paused). The contract can't tell whether a token really
-//    refuses (a refusal reverts the whole transaction), so this is their judgement, public in two events, and the
-//    upload then waits 24 hours after the last park, so a deal parked by mistake can still be returned. A parked
+//    deal would block every upgrade for good. So once the 24 hours have passed, the GUARDIAN can park (park) a deal whose
+//    give token is paused here (set_token_paused). The contract can't tell whether a token really refuses (a refusal
+//    reverts the whole transaction), so this is a judgement, public in two events. AB-320: that is why it takes a third
+//    wallet, the guardian, named at least 7 days before the announcement. The owner names it, so owner + contract key
+//    can still get there, in 11 public days at the least; and the upload waits 3 days after the last park: anyone can
+//    still return a deal parked by mistake. Resuming a token ends the parking of its deals (AB-321). A parked
 //    deal keeps its tokens, its record and all its rights (cancel, cancel_to, take once resumed); it only stops
 //    holding up THIS announcement's upload. Parking lapses when the announcement ends. NEW CODE MUST KEEP HONOURING
 //    EVERY OPEN DEAL (spaces 0 to 3, 12 and 13 as they are here), parked ones included.
@@ -75,6 +77,10 @@ const UPGRADE_WINDOW_MS: u64 = 7 * DAY_MS; // the upload must happen within 7 da
 const ANNOUNCE_GAP_MS: u64 = 7 * DAY_MS;   // AB-169 + AB-175: after an announcement ends, at least 7 days before the next (new deals get that time)
 const ANNOUNCE_GAP_TIMES: u64 = 2;         // AB-175: and at least twice as long as the announcement was open
 const MAX_PARK: i32 = 50;                  // AB-260: deals parked in one call
+const PARK_WAIT_MS: u64 = 3 * DAY_MS;      // AB-320: the upload waits this long after the last park
+const GUARDIAN_AGE_MS: u64 = 7 * DAY_MS;  // AB-320: only a guardian named this long before the announcement can park for it
+const PARK_UNTIL_MS: u64 = UPGRADE_DELAY_MS + UPGRADE_WINDOW_MS - PARK_WAIT_MS - DAY_MS; // AB-321: a park leaves the upload at least a day
+const PROBE: u64 = 10000;                  // AB-323: units sent back and in at create, so a tax of 0.01% shows too
 const MAX_OPEN_PER_MAKER: u32 = 20;        // AB-169: open deals one maker can have at a time (keeps the deal list usable)
 const MIN_GIVE: u64 = 2;                   // a fee rounds UP (AB-169), so the taker always receives at least 1 unit
 // Reading an upload operation (it carries the whole new wasm) needs a bigger system-call return buffer than the
@@ -100,7 +106,9 @@ const OPEN_COUNT_SPACE_ID = 12;      // maker -> number of open deals (AB-169)
 const OPEN_TOTAL_SPACE_ID = 13;      // number of open deals, all makers (AB-172: no upload while any is open)
 const PARKED_SPACE_ID = 14;          // deal id -> the announcement (its announced_at) the deal is parked for (AB-260)
 const PARKED_TOTAL_SPACE_ID = 15;    // the announcement and how many open deals are parked for it (AB-260)
-const LAST_SPACE_ID: u32 = 15;
+const PARKED_TOKEN_SPACE_ID = 16;    // give token -> its parked deals for the announcement, and its round (AB-321)
+const GUARDIAN_SINCE_SPACE_ID = 17;  // when the guardian was named (AB-320)
+const LAST_SPACE_ID: u32 = 17;
 
 function fail(msg: string): void {
   System.revert(msg);
@@ -222,8 +230,14 @@ export class Escrow {
   openTotal: Storage.Obj<escrow.uint64> = new Storage.Obj(
     this.contractId, OPEN_TOTAL_SPACE_ID, escrow.uint64.decode, escrow.uint64.encode, () => new escrow.uint64()
   );
-  parked: Storage.Map<Uint8Array, escrow.uint64> = new Storage.Map(
-    this.contractId, PARKED_SPACE_ID, escrow.uint64.decode, escrow.uint64.encode, () => new escrow.uint64()
+  parked: Storage.Map<Uint8Array, escrow.parked_deal> = new Storage.Map(
+    this.contractId, PARKED_SPACE_ID, escrow.parked_deal.decode, escrow.parked_deal.encode, () => new escrow.parked_deal()
+  );
+  parkedToken: Storage.Map<Uint8Array, escrow.parked_token> = new Storage.Map(
+    this.contractId, PARKED_TOKEN_SPACE_ID, escrow.parked_token.decode, escrow.parked_token.encode, () => new escrow.parked_token()
+  );
+  guardianSince: Storage.Obj<escrow.uint64> = new Storage.Obj(
+    this.contractId, GUARDIAN_SINCE_SPACE_ID, escrow.uint64.decode, escrow.uint64.encode, () => new escrow.uint64()
   );
   parkedTotal: Storage.Obj<escrow.parked_state> = new Storage.Obj(
     this.contractId, PARKED_TOTAL_SPACE_ID, escrow.parked_state.decode, escrow.parked_state.encode, () => new escrow.parked_state()
@@ -362,9 +376,25 @@ export class Escrow {
     return a != 0 && p.announced_at == a ? p.count : 0;
   }
 
-  _isParked(id: u64): bool {
+  // parked for the announcement open now, and its give token was not resumed since
+  _isParked(d: escrow.deal): bool {
     const a = this._announcedNow();
-    return a != 0 && this.parked.get(idKey(id))!.value == a;
+    if (a == 0) return false;
+    const p = this.parked.get(idKey(d.id))!;
+    return p.announced_at == a && p.round == this.parkedToken.get(d.give_token!)!.round;
+  }
+
+  // `n` fewer parked deals of this token (one closed, or all of them: the token was resumed)
+  _unpark(token: Uint8Array, all: bool): void {
+    const a = this._announcedNow();
+    const t = this.parkedToken.get(token)!;
+    const had: u64 = a != 0 && t.announced_at == a ? t.count : 0;
+    const n: u64 = all ? had : (had > 0 ? 1 : 0);
+    if (n > 0) {
+      const c = this._parkedCount();
+      this.parkedTotal.put(new escrow.parked_state(a, c > n ? c - n : 0, this.parkedTotal.get()!.last_at));
+    }
+    if (all || n > 0) this.parkedToken.put(token, new escrow.parked_token(a, had - n, all ? t.round + 1 : t.round));
   }
 
   // the open deals an upload still waits for: all of them except the parked ones
@@ -532,9 +562,8 @@ export class Escrow {
   _closed(d: escrow.deal): void {
     const maker = d.maker!;
     // AB-260: a parked deal that closes after all is no longer counted as parked (or it would hide another open deal)
-    if (this._isParked(d.id)) {
-      const c = this._parkedCount();
-      this.parkedTotal.put(new escrow.parked_state(this._announcedNow(), c > 0 ? c - 1 : 0, this.parkedTotal.get()!.last_at));
+    if (this._isParked(d)) {
+      this._unpark(d.give_token!, false);
       this.parked.remove(idKey(d.id));
     }
     const n = this.openCount.get(maker)!.value;
@@ -666,6 +695,10 @@ export class Escrow {
       if (Arrays.equal(g, this.contractId)) fail("the escrow can't be its own guardian");
       if (Arrays.equal(g, o)) fail("the guardian must be a different wallet from the owner");
     }
+    // AB-320: a guardian named less than 7 days before an announcement can't park for it (naming the same wallet again
+    // changes nothing)
+    const was = this.guardian.get()!.value;
+    if (!(was && Arrays.equal(was!, g))) this.guardianSince.put(new escrow.uint64(this._now()));
     this.guardian.put(new escrow.address(g));
     this._roleEvent("escrow.guardian_event", Protobuf.encode(new escrow.address(g), escrow.address.encode), g);
     return new escrow.empty_object();
@@ -687,7 +720,8 @@ export class Escrow {
   }
 
   /**
-   * Pause (owner or guardian) or resume (owner only) one token: no new deal or take with it on either side.
+   * Pause (owner or guardian) or resume (owner only) one token: no new deal or take with it on either side. Resuming
+   * ends the parking of its deals.
    * @external
    * @event escrow.pause_event escrow.pause_event
    */
@@ -695,7 +729,10 @@ export class Escrow {
     const by = this._requirePauser(args.value);
     if (!isAddress(args.token) || Arrays.equal(args.token!, this.contractId)) fail("name a token");
     if (args.value) this.tokenPaused.put(args.token!, new escrow.bool_value(true));
-    else this.tokenPaused.remove(args.token!);
+    else {
+      this.tokenPaused.remove(args.token!);
+      this._unpark(args.token!, true); // AB-321: a token that works again: its open deals hold the upload up again
+    }
     this._roleEvent("escrow.pause_event", Protobuf.encode(new escrow.pause_event(args.token, args.value, by), escrow.pause_event.encode), by);
     return new escrow.empty_object();
   }
@@ -775,29 +812,34 @@ export class Escrow {
   }
 
   /**
-   * AB-260: owner or guardian, only from 24 hours to 7 days after an announcement: park
-   * open deals (1 to 50 numbers) whose give token is paused here, because the token no longer pays out and the deals
+   * AB-260: guardian only (named at least 7 days before the announcement, AB-320), from 24 hours to 4 days after
+   * the announcement: park open deals (1 to 50 numbers) whose give token is paused here, because the token no longer pays out and the deals
    * can't be closed. A parked deal keeps its tokens, its record and its maker's right to cancel; it only stops holding
-   * up this one announcement's upload, which then waits 24 hours more after the last park. Deals closed or parked meanwhile are skipped.
+   * up this one announcement's upload, which then waits 3 days more after the last park. Deals closed or parked meanwhile are skipped.
    * @external
    * @event escrow.parked_event escrow.parked_event
    */
   park(args: escrow.park_args): escrow.empty_object {
     this._enter();
-    const by = this._requirePauser(true);
+    this._requireDirect();
+    if (!this._isGuardian()) fail("only the guardian can park a deal");
+    const by = this.guardian.get()!.value!;
     const a = this._announcedNow();
     if (a == 0) fail("no upgrade is announced: deals can be parked only for an announced upgrade");
     if (this._now() < a + UPGRADE_DELAY_MS) fail("the 24-hour notice is not over yet: makers can still cancel, park later");
-    // new code waits 24 hours after a park: later than this it could not go in for this announcement any more
-    if (this._now() > a + UPGRADE_WINDOW_MS) fail("too late to park for this announcement: the upload must wait 24 hours after a park");
+    if (this.guardianSince.get()!.value + GUARDIAN_AGE_MS > a) fail("the guardian must be named at least 7 days before the announcement to park for it");
+    // new code waits 3 days after a park, and must then still have a day to go in
+    if (this._now() > a + PARK_UNTIL_MS) fail("too late to park for this announcement: only within 4 days of it");
     if (args.deals.length == 0 || args.deals.length > MAX_PARK) fail("name 1 to 50 deals");
-    const done = new escrow.parked_event([], by, a, this._now() + UPGRADE_DELAY_MS);
+    const done = new escrow.parked_event([], by, a, this._now() + PARK_WAIT_MS);
     const impacted = roleImpacted(this.contractId, this._ownerOrNull(), by);
     for (let i = 0; i < args.deals.length; i++) {
       const d = this._get(args.deals[i].id);
-      if (d.state != OPEN || this._isParked(d.id)) continue;
+      if (d.state != OPEN || this._isParked(d)) continue;
       if (!this._isPaused(d.give_token!)) fail("pause the deal's give token first: only a deal whose give token is paused can be parked");
-      this.parked.put(idKey(d.id), new escrow.uint64(a));
+      const t = this.parkedToken.get(d.give_token!)!;
+      this.parked.put(idKey(d.id), new escrow.parked_deal(a, t.round));
+      this.parkedToken.put(d.give_token!, new escrow.parked_token(a, (t.announced_at == a ? t.count : 0) + 1, t.round));
       done.deals.push(new escrow.deal_id_args(d.id));
       let seen = false;
       for (let j = 0; j < impacted.length; j++) if (Arrays.equal(impacted[j], d.maker!)) seen = true;
@@ -928,7 +970,7 @@ export class Escrow {
    * @readonly
    */
   get_parked(args: escrow.deal_id_args): escrow.bool_value {
-    return new escrow.bool_value(this._isParked(this._get(args.id).id));
+    return new escrow.bool_value(this._isParked(this._get(args.id)));
   }
 
   /**
@@ -1048,11 +1090,13 @@ export class Escrow {
     this._index(maker, id); // a named taker is listed only once they take it (AB-111)
 
     this._pull(give, maker, d.give_amount);
-    // AB-168: the deposit must be able to leave again. 1 unit goes back to the maker (it must leave this contract
-    // exactly and arrive exactly) and is pulled in again: a token that charges the sender, or keeps its balances
-    // somewhere that can't pay out, is refused here instead of locking the deposit for good.
-    this._push(give, maker, 1, true, "maker");
-    this._pull(give, maker, 1);
+    // AB-168: the deposit must be able to leave again. A part of it (at most PROBE units: on 1 unit a percentage tax
+    // rounds to nothing, AB-323) goes back to the maker (it must leave this contract exactly and arrive exactly) and is
+    // pulled in again: a token that charges the sender, or keeps its balances somewhere that can't pay out, is refused
+    // here instead of locking the deposit for good.
+    const probe = d.give_amount < PROBE ? d.give_amount : PROBE;
+    this._push(give, maker, probe, true, "maker");
+    this._pull(give, maker, probe);
     this._exit();
     this._dealEvent("escrow.created_event", d);
     return d;
@@ -1208,9 +1252,9 @@ export class Escrow {
       // announced), so no maker sits under code they never saw. AB-260: a deal parked for this announcement (its token
       // no longer pays out) does not hold the upload up; the new code must keep honouring it.
       if (this._openUnparked() > 0) return new authority.authorize_result(false);
-      // ...and 24 hours after the last park: pause, park and upload can never come in one go, so a maker (or anyone, for
-      // them) still has a day to return a deal that was parked although its token works
-      if (this._parkedCount() > 0 && now < this.parkedTotal.get()!.last_at + UPGRADE_DELAY_MS) return new authority.authorize_result(false);
+      // ...and 3 days after the last park: pause, park and upload can never come in one go, so a maker (or anyone, for
+      // them) still has time to return a deal that was parked although its token works
+      if (this._parkedCount() > 0 && now < this.parkedTotal.get()!.last_at + PARK_WAIT_MS) return new authority.authorize_result(false);
       // AB-173: the event says the upgrade was APPLIED and names the code that went in
       const e = this._endUpgrade();
       e.applied = true;

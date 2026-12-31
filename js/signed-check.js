@@ -97,7 +97,20 @@
    * block holds it: the block can still have reverted it (for example out of Mana), so nothing moved.
    * Returns { state: 'kept' }, { state: 'reverted', logs } or { state: 'unknown' } (sent, but nobody could say).
    * Only 'kept' may ever be shown as done. Never throws.
+   * One node's word is not enough for 'kept' (as js/code-pin.js AB-116): every node the page knows is asked by itself, and
+   * when two disagree the answer is 'unknown'. A node that is down, slow or a block behind has no say.
    */
+  const OTHERS_MS = 5000; // how long the first answer waits for the other nodes
+  function eachNode(provider) {
+    const urls = [...new Set((Array.isArray(provider.rpcNodes) ? provider.rpcNodes : []).filter(Boolean))];
+    if (urls.length < 2) return [provider];
+    return urls.map((u) => { // (as js/code-pin.js oneNode; the page's own provider is not touched)
+      const p = Object.create(provider);
+      if (g.AFPRpc && g.AFPRpc.harden) return g.AFPRpc.harden(p, [u]);
+      p.rpcNodes = [u]; p.currentNodeId = 0; p.onError = () => true; // plain koilib: throw, never move on
+      return p;
+    });
+  }
   async function landed(provider, id, { waitMs = 60000, tries = 4, pauseMs = 1000, readMs = 20000 } = {}) {
     let height;
     try { height = Number((await within(waitMs + 5000, provider.wait(id, 'byBlock', waitMs))).blockNumber); } catch (e) { return { state: 'unknown' }; }
@@ -105,14 +118,20 @@
     for (let i = 0; i < tries && Date.now() < end; i++) { // the node that answers may be a block behind
       if (i > 0) await pause(pauseMs);
       try {
-        const read = async () => {
-          const head = await provider.getHeadInfo();
-          return provider.call('block_store.get_blocks_by_height', { head_block_id: head.head_topology.id, ancestor_start_height: height, num_blocks: 1, return_block: false, return_receipt: true });
+        const read = async (p) => {
+          const head = await p.getHeadInfo();
+          const answer = await p.call('block_store.get_blocks_by_height', { head_block_id: head.head_topology.id, ancestor_start_height: height, num_blocks: 1, return_block: false, return_receipt: true });
+          const item = answer && answer.block_items && answer.block_items[0];
+          return ((item && item.receipt && item.receipt.transaction_receipts) || []).find(x => x && x.id === id) || null;
         };
-        const answer = await within(end - Date.now(), read());
-        const item = answer && answer.block_items && answer.block_items[0];
-        const r = ((item && item.receipt && item.receipt.transaction_receipts) || []).find(x => x && x.id === id);
-        if (r) return r.reverted === true ? { state: 'reverted', logs: Array.isArray(r.logs) ? r.logs.map(String) : [] } : { state: 'kept' };
+        const said = [], left = end - Date.now();
+        const all = eachNode(provider).map((p) => within(left, read(p)).then((r) => { if (r) said.push(r); return r; }));
+        await Promise.any(all.map((x) => x.then((r) => { if (!r) throw new Error('not there yet'); }))).catch(() => {});
+        await within(Math.min(OTHERS_MS, end - Date.now()), Promise.allSettled(all)).catch(() => {});
+        const bad = said.find((r) => r.reverted === true);
+        if (bad && said.some((r) => r.reverted !== true)) return { state: 'unknown' };
+        if (bad) return { state: 'reverted', logs: Array.isArray(bad.logs) ? bad.logs.map(String) : [] };
+        if (said.length) return { state: 'kept' };
       } catch (e) { /* try again */ }
     }
     return { state: 'unknown' };

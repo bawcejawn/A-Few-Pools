@@ -89,8 +89,8 @@ function check(): void {
   }
   // would the announced upload go in now? (asked and rolled back; that also
   // rolls back the mock clock, so every time jump is committed first) Only 24 hours to 8 days after the announcement, with no
-  // deal open but parked ones, and 24 hours after the last park while a parked one is left (AB-260)
-  const wait = parked > 0 && now < lastPark + DAY;
+  // deal open but parked ones, and 3 days after the last park while a parked one is left (AB-260, AB-320)
+  const wait = parked > 0 && now < lastPark + 3 * DAY;
   const may = upgradeOpen() && now >= upgradeAt + DAY && open == 0;
   signer(OWNER); tx(OWNER, SIG_CONTRACT); uploadOp();
   const went = E!.authorize(new authority.authorize_arguments(authority.authorization_type.contract_upload, null)).value;
@@ -198,10 +198,13 @@ function doCancel(): void {
   openOf[m.maker]--;
 }
 
+// AB-321: resuming a token ends the parking of its deals
+function unparkAll(t: i32): void { for (let i = 0; i < deals.length; i++) if (deals[i].give == t) deals[i].parkedFor = 0; }
+
 function doAdmin(): void {
   const r = below(7);
   if (r == 0) { const p = !paused; signer(p && chance(50) ? GUARD : OWNER); E!.set_paused(new escrow.pause_args(p)); paused = p; }
-  else if (r == 1) { const t = i32(below(4)); const p = !tokenPaused[t]; signer(p && chance(50) ? GUARD : OWNER); E!.set_token_paused(new escrow.token_pause_args(TOKENS[t], p)); tokenPaused[t] = p; }
+  else if (r == 1) { const t = i32(below(4)); const p = !tokenPaused[t]; signer(p && chance(50) ? GUARD : OWNER); E!.set_token_paused(new escrow.token_pause_args(TOKENS[t], p)); tokenPaused[t] = p; if (!p) unparkAll(t); }
   else if (r == 2) {
     signer(OWNER);
     effective();
@@ -224,13 +227,13 @@ function doAdmin(): void {
   MockVM.commitTransaction();
 }
 
-// AB-260: park two random deals (the owner, the guardian or a stranger)
+// AB-260: park two random deals (the guardian; the owner or a stranger must be refused)
 function doPark(): void {
   if (deals.length == 0) return;
   const i = i32(below(u32(deals.length))), j = i32(below(u32(deals.length)));
-  const who = below(3);
+  const who = below(5) < 3 ? 1 : below(2) * 2; // mostly the guardian
   signer(who == 0 ? OWNER : who == 1 ? GUARD : OWNER2);
-  let ok = who < 2 && upgradeOpen() && now >= upgradeAt + DAY && now <= upgradeAt + 7 * DAY;
+  let ok = who == 1 && upgradeOpen() && now >= upgradeAt + DAY && now <= upgradeAt + 4 * DAY;
   const freeI = deals[i].state == 1 && !isParked(deals[i]), freeJ = deals[j].state == 1 && !isParked(deals[j]);
   if ((freeI && !tokenPaused[deals[i].give]) || (freeJ && !tokenPaused[deals[j].give]) || (!freeI && !freeJ)) ok = false;
   PA = new escrow.park_args([new escrow.deal_id_args(u64(i + 1)), new escrow.deal_id_args(u64(j + 1))]);
@@ -250,7 +253,7 @@ export function runSeed(sd: u32): void {
       seed = sd; rngState = seed;
       E = fresh();
       // the guardian, for pause steps
-      signer(OWNER); E!.set_guardian(new escrow.address(GUARD)); MockVM.commitTransaction();
+      at(T0 - 7 * DAY); signer(OWNER); E!.set_guardian(new escrow.address(GUARD)); MockVM.commitTransaction();
       deals = []; now = T0; at(now); paused = false; tokenPaused = [false, false, false, false]; upgradeAt = 0; nextAnnounceAt = 0; openOf = [0, 0, 0, 0];
       curBps = 15; curFeeTo = 3; curCapped = true; pendAt = 0;
       feesPaid = [0, 0, 0, 0]; feeToAsSide = [0, 0, 0, 0];
@@ -268,21 +271,21 @@ export function runSeed(sd: u32): void {
       signer(OWNER);
       if (paused) { E!.set_paused(new escrow.pause_args(false)); paused = false; MockVM.commitTransaction(); }
       if (now < nextAnnounce() || upgradeOpen()) { now = (upgradeOpen() ? upgradeAt + 24 * DAY : nextAnnounce()); at(now); }
-      if (tokenPaused[0]) { E!.set_token_paused(new escrow.token_pause_args(TOKENS[0], false)); tokenPaused[0] = false; MockVM.commitTransaction(); }
+      if (tokenPaused[0]) { E!.set_token_paused(new escrow.token_pause_args(TOKENS[0], false)); tokenPaused[0] = false; unparkAll(0); MockVM.commitTransaction(); }
       for (let i = 0; openOf[0] >= 20 && i < deals.length; i++) if (deals[i].state == 1 && deals[i].maker == 0) { // room for one more deal
         signer(PEOPLE[0]); queueCancel(E!.get_deal(new escrow.deal_id_args(u64(i + 1))), PEOPLE[0]); flush();
         E!.cancel(new escrow.deal_id_args(u64(i + 1))); MockVM.commitTransaction(); deals[i].state = 3; openOf[0]--;
       }
       signer(OWNER);
       const m = new MDeal(); m.give = 0; m.get = 1; m.giveAmt = 7; m.getAmt = 9; m.deadline = now + 100 * DAY;
-      if (tokenPaused[1]) { E!.set_token_paused(new escrow.token_pause_args(TOKENS[1], false)); tokenPaused[1] = false; MockVM.commitTransaction(); }
+      if (tokenPaused[1]) { E!.set_token_paused(new escrow.token_pause_args(TOKENS[1], false)); tokenPaused[1] = false; unparkAll(1); MockVM.commitTransaction(); }
       signer(PEOPLE[0]); setBal(TOKENS[0], PEOPLE[0], bal(TOKENS[0], PEOPLE[0]) + 7);
       queueCreate(TOKENS[0], PEOPLE[0], 7); flush();
       const d = E!.create(new escrow.create_args(PEOPLE[0], new Uint8Array(0), TOKENS[0], 7, TOKENS[1], 9, m.deadline, ""));
       MockVM.commitTransaction(); deals.push(m); openOf[0]++;
       signer(OWNER); E!.announce_upgrade(upgradeArgs()); upgradeAt = now; nextAnnounceAt = 0;
       E!.set_token_paused(new escrow.token_pause_args(TOKENS[0], true)); tokenPaused[0] = true; MockVM.commitTransaction();
-      now += DAY; at(now);
+      now += DAY; at(now); signer(GUARD);
       E!.park(new escrow.park_args([new escrow.deal_id_args(d.id)])); MockVM.commitTransaction(); m.parkedFor = upgradeAt; lastPark = now;
       expect(E!.get_parked_total().value).toBeGreaterThan(0, "the tail parked a deal" + where());
       check();
@@ -295,8 +298,8 @@ export function runSeed(sd: u32): void {
       }
       uploadsOk = 0; uploadsWait = 0; check();
       expect(uploadsWait).toBe(1, "right after the park the upload waits" + where());
-      now += DAY - 1; at(now); MockVM.commitTransaction(); check();
-      expect(uploadsOk).toBe(0, "a moment before the 24 hours are over" + where());
+      now += 3 * DAY - 1; at(now); MockVM.commitTransaction(); check();
+      expect(uploadsOk).toBe(0, "a moment before the 3 days are over" + where());
       now += 1; at(now); MockVM.commitTransaction(); check();
       expect(uploadsOk).toBe(1, "24 hours after the park it goes in" + where());
       // 60 more random steps with a deal parked, while time moves on

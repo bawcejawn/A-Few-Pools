@@ -220,7 +220,7 @@ test('AB-097: main judges everything before any pull-request code runs, and the 
     fs.appendFileSync(path.join(t, 'scripts', 'lesson-sig.mjs'), "\nrequire('node:assert').strictEqual = () => {};\n");
     fs.writeFileSync(path.join(t, 'contracts', 'pool', '.NPMRC'), 'registry=https://evil.example/');
     const gs = g.steps(t, ROOT, { allow: ['site-tests', 'vendor'] })[0][1]();
-    assert.match(gs.note, /the gate's own scripts changed: scripts\/lesson-sig\.mjs \(--allow gate-scripts:[0-9a-f]{16}\)/);
+    assert.match(gs.note, /the gate's own scripts changed: scripts\/lesson-sig\.mjs \(--allow gate-scripts:[0-9a-f]{40}\)/);
     assert.match(gs.note, /\.npmrc: contracts\/pool\/\.NPMRC/, 'any letter case (Windows)');
     fs.mkdirSync(path.join(t, 'vendor', 'node_modules'));
     fs.writeFileSync(path.join(t, 'vendor', 'node_modules', 'x.js'), 'evil()');

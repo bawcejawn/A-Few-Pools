@@ -36,11 +36,11 @@ describe("escrow deals", () => {
     expect(d.state).toBe(1);
     expect(bal(KOIN, CONTRACT_ID)).toBe(100 * E8);
     const t = transfersMade();
-    // the deposit, then the AB-168 probe: 1 unit back to the maker and in again (a token that can't send out is refused)
+    // the deposit, then the AB-168 probe: 10,000 units (AB-323) back to the maker and in again (a token that can't send out is refused)
     expect(t.length).toBe(3);
     expect(t[0]).toBe(xfer(KOIN, MAKER, CONTRACT_ID, 100 * E8));
-    expect(t[1]).toBe(xfer(KOIN, CONTRACT_ID, MAKER, 1));
-    expect(t[2]).toBe(xfer(KOIN, MAKER, CONTRACT_ID, 1));
+    expect(t[1]).toBe(xfer(KOIN, CONTRACT_ID, MAKER, 10000));
+    expect(t[2]).toBe(xfer(KOIN, MAKER, CONTRACT_ID, 10000));
     expect(e.get_info().deal_count).toBe(1);
     const mine = e.get_account_deals(new escrow.account_list_args(MAKER, 0, 0, false));
     expect(mine.deals.length).toBe(1);
@@ -99,16 +99,16 @@ describe("escrow deals", () => {
   it("AB-168: a deposit that can't leave again is refused at create (refused out, short out, short arrival)", () => {
     E = fresh();
     signer(MAKER);
-    setBal(KOIN, MAKER, 1000);
-    C = createArgs(KOIN, 100, VUSDT, 1);
-    // deposit arrives exactly, then the 1-unit probe back to the maker is refused by the token
-    balAnswer(0); okAnswer(); balAnswer(100); balAnswer(100); balAnswer(900); refuseAnswer("locked"); flush();
+    setBal(KOIN, MAKER, 30000);
+    C = createArgs(KOIN, 20000, VUSDT, 1);
+    // deposit arrives exactly, then the 10,000-unit probe back to the maker is refused by the token
+    balAnswer(0); okAnswer(); balAnswer(20000); balAnswer(20000); balAnswer(10000); refuseAnswer("locked"); flush();
     expect(() => { E!.create(C!); }).toThrow("refused out"); because("locked"); // (on a real chain the token's refusal reverts the whole transaction)
-    // the probe takes 2 from the escrow for 1 sent (a sender fee)
-    balAnswer(0); okAnswer(); balAnswer(100); balAnswer(100); balAnswer(900); okAnswer(); balAnswer(98); flush();
+    // the probe takes 1 more from the escrow than was sent (a sender fee)
+    balAnswer(0); okAnswer(); balAnswer(20000); balAnswer(20000); balAnswer(10000); okAnswer(); balAnswer(9999); flush();
     expect(() => { E!.create(C!); }).toThrow("sender fee"); because("took more than the amount sent");
     // the probe leaves exactly but the maker gets less (a tax on the way out)
-    balAnswer(0); okAnswer(); balAnswer(100); balAnswer(100); balAnswer(900); okAnswer(); balAnswer(99); balAnswer(900); flush();
+    balAnswer(0); okAnswer(); balAnswer(20000); balAnswer(20000); balAnswer(10000); okAnswer(); balAnswer(10000); balAnswer(19999); flush();
     expect(() => { E!.create(C!); }).toThrow("short arrival"); because("the maker would not receive");
     expect(E!.get_info().deal_count).toBe(0);
     expect(E!.get_open_count(new escrow.address(MAKER)).value).toBe(0);
@@ -218,7 +218,7 @@ describe("escrow deals", () => {
     const e = fresh();
     const big: u64 = 18000000000000000000; // close to the u64 limit
     setBal(KOIN, MAKER, big);
-    setBal(VETH, TAKER, 10000);
+    setBal(VETH, TAKER, 10000); setBal(VETH, MAKER, 6666);
     const d = makeDeal(e, createArgs(KOIN, big, VETH, 10000));
     const f = e.get_take_fees(new escrow.take_fees_args(d.id, TAKER));
     expect(f.fee_give).toBe(27000000000000000); // 18e18 * 15 / 10000 exactly

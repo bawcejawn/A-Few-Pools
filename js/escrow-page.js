@@ -12,7 +12,7 @@ import {
   unverifiedTokens,
 } from '../kt/tools/escrow/src/escrow.js';
 import { rateFromText, rateLine } from './rate.js';
-import { KIND, NOT_ALL_SHOWN, boardAddress, myListings, openListings, parseListingFee, postArgs, rankListings, readBoard, sendBoardAction } from './p2p-board.js';
+import { KIND, NOT_ALL_SHOWN, SOME_UNREAD, boardAddress, dealReader, myListings, openListings, parseListingFee, postArgs, rankListings, readBoard, sendBoardAction } from './p2p-board.js';
 
 // Terms of Use (js/terms-gate.js, same as the Pools page): agree on every wallet connect, and before a send if this
 // browser has not agreed to the current version yet. A missing gate counts as "not agreed".
@@ -25,7 +25,7 @@ const $ = (id) => document.getElementById(id);
 // The one reviewed build of our upgradeable escrow (contracts/escrow, afp-escrow/1; audit AB-262). Its owner can upload
 // new code after a public notice, so other code gets nothing from this page: no list, no deal, no take, no cancel.
 // js/code-pin.js holds the same fingerprint (a test keeps them the same).
-const ESCROW_WASM_SHA256 = 'a845ef917135bfa4c52c706b09de534bd5677c04271c04c796e894c263844148';
+const ESCROW_WASM_SHA256 = '911fe25bca4ee81688f05eb1d098f33afd8c59b79d889b65aee1a113441d2773';
 // During an upgrade js/code-pin.js lists the old and the new build, and both are fine.
 // Also for an address A Few Pools lists as its upgradeable escrow, whatever the library answered about it.
 const canChange = (e, network, address) => e?.upgradeable === true || (window.POOLS_CONFIG?.escrowUpgradeable?.[network] ?? []).some((u) => u.address && u.address === address);
@@ -264,7 +264,10 @@ async function sameCodeNow(transaction, net, escrow) {
   const e = await verifiedEscrow(net, escrow);
   if (!canChange(e, net.network, escrow)) return; // a sealed escrow's code can never change
   if (!window.AFPCodePin) throw new Error('This page could not load its code check (js/code-pin.js). Nothing was sent. Reload the page.');
-  await window.AFPCodePin.check(provider(net), transaction.operations, { escrowUpgradeable: escrow });
+  // on mainnet two independent nodes are asked (AB-322): one that lies or lags can't hide an upload
+  // while the other one answers
+  const second = secondNodeFor(net.rpc, net.network);
+  await window.AFPCodePin.check(new TimeoutProvider([net.rpc, ...(second ? [second] : [])]), transaction.operations, { escrowUpgradeable: escrow });
 }
 
 function kondorSigner(address, escrow, net) {
@@ -803,16 +806,20 @@ $('listed-deals').addEventListener('click', () => run(async () => {
   // stay on the board and keep their rank, so they must not use up the 30 places shown
   const deals = [];
   let checked = 0;
+  const reader = dealReader((id) => readDeal({ provider: provider(net), address: escrow, id }));
   for (const l of list) {
     if (deals.length >= SHOW_LISTED || checked >= CHECK_LISTED) break;
     checked++;
-    const d = await readDeal({ provider: provider(net), address: escrow, id: l.refId });
+    const d = await reader.get(l);
+    if (!d) continue; // one unreadable deal must not stop the list
     if (d.maker === l.lister && d.state === 'open') deals.push(d); // only the deal's own maker can list it
   }
+  reader.check();
   const cut = checked < list.length; // NOT_ALL_SHOWN when list.length > what was checked
   $('only-open').checked = true;
   await showDeals(deals, net, escrow);
-  if (!deals.length && !cut) say('deal-status', 'No offers are listed right now. Press Newest deals to see every open deal, or make one and list it.');
+  if (!deals.length && !cut && !reader.unread) say('deal-status', 'No offers are listed right now. Press Newest deals to see every open deal, or make one and list it.');
+  if (reader.unread) say('deal-status', SOME_UNREAD);
   if (!state.listingsComplete || cut) say('deal-status', NOT_ALL_SHOWN);
 }));
 
@@ -824,10 +831,13 @@ $('my-listings').addEventListener('click', () => run(async () => {
   await loadListings(net, escrow);
   const mine = (await myListings({ provider: provider(net), address, lister: me })).filter((l) => l.kind === KIND.escrow && l.refContract === escrow);
   const deals = [];
-  for (const l of mine) deals.push(await readDeal({ provider: provider(net), address: escrow, id: l.refId }));
+  const reader = dealReader((id) => readDeal({ provider: provider(net), address: escrow, id }));
+  for (const l of mine) { const d = await reader.get(l); if (d) deals.push(d); }
+  reader.check();
   $('only-open').checked = false;
   await showDeals(deals, net, escrow);
-  if (!deals.length) say('deal-status', 'You have no listings on the offer board.');
+  if (!mine.length) say('deal-status', 'You have no listings on the offer board.');
+  else if (mine.length > deals.length) say('deal-status', SOME_UNREAD);
 }));
 
 // ---------- start ----------
