@@ -64,7 +64,7 @@ test('a big gap in a pool that just moved is priced and handed on before the res
 });
 
 test('the fast lane prices the loop exactly as the full pass does; off (0) or under its size, nothing changes', async () => {
-  const a = setup({ fastLaneKoin: 10 }), b = setup({}), c = setup({ fastLaneKoin: 1e9 });
+  const a = setup({ fastLaneKoin: 10 }), b = setup({ fastLaneKoin: 0 }), c = setup({ fastLaneKoin: 1e9 });
   try {
     const r = [];
     for (const s of [a, b, c]) { await s.warm(); s.dump(); await s.bot.chain.head(); r.push(await s.bot.loopFind(0)); }
@@ -114,7 +114,7 @@ test('the fast lane looks only at KOIN loops through pools that moved, and not w
     assert.ok(got.length >= 1);
     for (const l of got) { assert.strictEqual(l.start, 'koin'); assert.ok(l.edges.some(e => e.p.id === 'B')); assert.ok(l.edges.length <= 3); }
     assert.deepStrictEqual(bot.fastLaneLoops(new Set(), pools, () => true, bot.cfg.loops), []);
-    assert.ok(!bot.fastLaneOn({ fastLaneKoin: 0 }) && !bot.fastLaneOn({}) && bot.fastLaneOn({ fastLaneKoin: 10 }));
+    assert.ok(!bot.fastLaneOn({ fastLaneKoin: 0 }) && bot.fastLaneOn({}) && bot.fastLaneOn({ fastLaneKoin: 10 }), 'on at 100 KOIN unless set (Carl 2026-12-31), 0 = off');
   } finally { done(); }
 });
 

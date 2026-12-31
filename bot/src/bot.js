@@ -1034,7 +1034,7 @@ class Bot {
     return this.loopTrade(f, round);
   }
 
-  // 2026-12-31 fast lane (loops.fastLaneKoin, 0 = off): on block 42391189 a 25,000 KOIN sale had opened a +24,107 KOIN
+  // 2026-12-31 fast lane (loops.fastLaneKoin, default 100 KOIN, 0 = off): on block 42391189 a 25,000 KOIN sale had opened a +24,107 KOIN
   // loop; the bot first rebuilt its whole loop list and priced all ~420 loops (and their extras) before sending, and the
   // other bot's trade landed ahead of ours in that block. Now, when pools moved this block, the short KOIN loops through
   // those pools are priced first (the same pricing and the same rules as every loop); one that pays fastLaneKoin+ goes
@@ -1042,7 +1042,8 @@ class Bot {
   // full pass then runs as before, and its extra loops go in a second transaction right behind it (loops.chainExtras),
   // or in the next round when that is off.
   fastLaneOn(c) {
-    const n = Number((c || {}).fastLaneKoin);
+    // Carl 2026-12-31: on at 100 KOIN (config loops.fastLaneKoin; 0 = off)
+    const n = Number((c || {}).fastLaneKoin ?? 100);
     // only while KOIN loops are on at all (loops.starts): the fast lane never trades a loop the full pass would not
     return Number.isFinite(n) && n > 0 && this.fastLoops() && this.loopStarts().includes('koin');
   }
@@ -1452,7 +1453,7 @@ class Bot {
           const fl = this.fastLaneLoops(moved, [...koindx.filter(p => this.poolBig(p, c.minPoolUsd ?? 0.5)), ...own], allow, c);
           // (its reads, this block's, stay in this.blockRes: the full pass below reuses them instead of reading again)
           const f = fl.length ? await this.loopFind(0, false, { only: fl, own, pre }) : null;
-          if (f && f.best && f.best.l.start === 'koin' && f.best.plan.profit >= fromK(c.fastLaneKoin)) {
+          if (f && f.best && f.best.l.start === 'koin' && f.best.plan.profit >= fromK(c.fastLaneKoin ?? 100)) {
             this.lastGoodLoopAt = Date.now(); // (as the full pass does for a paying KOIN loop: the loop float stays kept)
             return { ...f, bestKoin: f.best, fastLane: true };
           }
