@@ -623,6 +623,13 @@ class Bot {
   }
   static sizeMemoSize() { return SIZE_MEMO.size; }
 
+  // how many pool reads may be open at once in a block pass: 64 on your own node (a local address, first in config rpc,
+  // the same test as the background sweep), 16 on any other, also after a fail-over to one
+  static readBatch(node, rpc) {
+    const own = Array.isArray(rpc) && typeof rpc[0] === 'string' ? rpc[0] : null;
+    return own && node === own && nodeKind(own) === 'local node' ? 64 : 16;
+  }
+
   static watchPick(sorted, n) {
     const top = sorted.slice(0, n);
     const extra = Math.ceil(n / 6);
@@ -1312,6 +1319,18 @@ class Bot {
       // block, the pools that moved are read from the block itself and the loop list is rebuilt from their new reserves
       if (fast && (!due || this._scanBg)) await this.applyPoolMoves();
       if (fast) this.sweepReserves(); // background: the next pass uses what it found
+    } else if (fast) {
+      // 2026-12-31 (Carl's log, 2:07 AM: one pass ran 60+ s clearing small loops one send after another): a further round
+      // of the same pass comes after the bot's own loop landed, a block or more later. It now reads the new blocks first,
+      // as a new pass would: pools someone else moved meanwhile join the loop list, so a fresh, bigger gap is ranked
+      // against the small loops left (the loop worth the most goes first, as always). A failed read changes nothing.
+      try {
+        const h = await this.chain.head();
+        if (h && h.height > ((this.sawHead && this.sawHead.height) || 0)) {
+          this.sawHead = { height: h.height, at: Date.now() }; // speed log: this round counts from the block it saw
+          await this.applyPoolMoves();
+        }
+      } catch (e) { this.logEvery('round-head', 600e3, 'reading the new blocks between two sends failed, this round prices the list it has: ' + (e && e.message ? e.message : e)); }
     }
     this.passAt = Date.now(); // W1 timing: when this pricing pass started
     this.blockRes = new Map(); // fresh on-chain reserves for this pass (pools shared by many loops are read once)
@@ -1372,7 +1391,20 @@ class Bot {
     const canStart = l => l.start === 'koin' || l.start === 'vhp' || (heldTok.get(l.start) || 0n) > 0n;
     const poolIds = [...new Set(cycles.filter(canStart).flatMap(l => l.edges.map(e => e.p.id)))].filter(id => !((this.badPools && this.badPools.get(id)) > Date.now()));
     // (token0 is read once per pool and kept, so it is not part of this)
-    for (let i = 0; i < poolIds.length; i += 16) await Promise.all(poolIds.slice(i, i + 16).map(id => Promise.resolve(realRes(id)).catch(() => {})));
+    // 2026-12-31 (speed): on your own node up to 64 pool reads are open at once (16 at a time took 5 rounds, each a full
+    // wait on the node); a public node still gets 16
+    // (the width is looked at again before each read starts, so after a fail-over a public node never gets more than 16)
+    await new Promise(done => {
+      let next = 0, open = 0;
+      const pump = () => {
+        while (next < poolIds.length && open < Bot.readBatch(this.chain.node, this.cfg.rpc)) {
+          const id = poolIds[next++]; open++;
+          Promise.resolve().then(() => realRes(id)).catch(() => {}).then(() => { open--; pump(); });
+        }
+        if (next >= poolIds.length && open === 0) done();
+      };
+      pump();
+    });
     const w = await this.wallet();
     // while mana is held for VHP, loops don't trade, but KOIN loops are still priced so a big missed one is reported
     const held = this.manaHeld(w, 'KOIN loops');
