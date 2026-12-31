@@ -9,7 +9,8 @@ const root = path.join(__dirname, '..', '..');
 const read = f => fs.readFileSync(path.join(root, f), 'utf8');
 const DAY = 86400000, now = Date.now();
 const lock = (shares, days, o = {}) => Object.assign({ shares: String(shares), start_ms: String(now - DAY), unlock_ms: days === Infinity ? '0' : String(now - DAY + days * DAY), lifetime: days === Infinity }, o);
-const cov = (worth, locks, total = 1000) => L.lockCoverage({ worth, total: String(total), locks, now });
+const DATED = { ...L.SETTINGS, minKoin: 5000, lockBps: 8000, lockDays: 365 }; // a dated rule, still possible by settings (launch-forever.test.js has today's)
+const cov = (worth, locks, total = 1000, s = DATED) => L.lockCoverage({ worth, total: String(total), locks, now }, s);
 
 test('lockCoverage: the launch rule from the issued locks', () => {
   assert.strictEqual(cov(7500, []).covered, false, 'seeded straight from a wallet with no lock (the audit attack)');
@@ -27,7 +28,7 @@ test('lockCoverage: the launch rule from the issued locks', () => {
   const P = require('../../js/launch.js');
   for (const koin of [5000, 9999, 50000]) {
     const minted = P.firstShares(BigInt(koin) * 100000000n, 1000000n * 100000000n);
-    assert.strictEqual(L.lockCoverage({ worth: koin, total: String(minted + 1000n), locks: [lock((minted * 8000n + 9999n) / 10000n, 365)], now }).covered, true, `${koin} KOIN launch`);
+    assert.strictEqual(L.lockCoverage({ worth: koin, total: String(minted + 1000n), locks: [lock((minted * 8000n + 9999n) / 10000n, 365)], now }, DATED).covered, true, `${koin} KOIN launch`);
   }
 });
 

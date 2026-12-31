@@ -46,7 +46,7 @@ test('lock choices: the required lock or longer, never shorter', () => {
   assert.deepStrictEqual(P.lockChoices(0), [0, 90, 180, 365, Infinity]);
   assert.deepStrictEqual(P.lockChoices(180), [180, 365, Infinity]);
   assert.deepStrictEqual(P.lockChoices(Infinity), [Infinity]);
-  assert.deepStrictEqual(P.lockChoices(R.requiredLock(5000).days), [365, Infinity]);
+  assert.deepStrictEqual(P.lockChoices(R.requiredLock(10000).days), [Infinity]);
   assert.strictEqual(P.unlockMs(Infinity, 5), '0');
   assert.strictEqual(P.unlockMs(90, 1000), String(1000 + 90 * 86400000));
 });

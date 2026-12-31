@@ -8,9 +8,9 @@ const GOOD = 'f1e6c0ef417fec6c44ff50baf82dc7e466b1d73f4bf4760cb63570302bd33fc4';
 const settings = (o = {}) => ({ template: 'koinos-tools-launch-token/1', code_locked: true, buy_tax_bps: 0, sell_tax_bps: 0, decimals: 8, ...o });
 const tpl = (o = {}, s = {}) => ({ id: ID, hash: '0x1220' + GOOD, uploadFlag: true, settings: settings(s), ...o });
 
-test('the launch rule (Carl, 2026-12-21): any first deposit of 5,000 KOIN or more locks 80% of it for 12 months', () => {
-  for (const k of [5000, 9999, 10000, 50000]) assert.deepStrictEqual([L.requiredLock(k).ok, L.requiredLock(k).days, L.requiredLock(k).bps], [true, 365, 8000], String(k));
-  for (const bad of [4999.99, 1000, 0, -5, NaN, 'abc', null]) assert.strictEqual(L.requiredLock(bad).ok, false, String(bad));
+test('the launch rule (Carl, 2026-12-31): any first deposit of 10,000 KOIN or more is locked whole, forever', () => {
+  for (const k of [10000, 10001, 50000]) assert.deepStrictEqual([L.requiredLock(k).ok, L.requiredLock(k).days, L.requiredLock(k).bps], [true, Infinity, 10000], String(k));
+  for (const bad of [9999.99, 5000, 1000, 0, -5, NaN, 'abc', null]) assert.strictEqual(L.requiredLock(bad).ok, false, String(bad));
   assert.strictEqual(L.lockText(Infinity), 'Lifetime'); assert.strictEqual(L.lockText(0), 'No lock'); assert.strictEqual(L.lockText(90), '90 days'); assert.strictEqual(L.lockText(365), '12 months');
 });
 

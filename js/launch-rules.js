@@ -32,14 +32,15 @@
   // and to swaps until it is on OWNER_OPENED (or its locks meet the launch rule). Own wallets only, never a partner's or a launcher's.
   const OWN_WALLETS = Object.freeze(['18FJuoSUyrEXjWjmYzTcfd4ANPwY2vrxjR']); // the liquidity wallet
   const ownWallet = a => typeof a === 'string' && OWN_WALLETS.includes(a);
-  // Carl's launch rule (2026-12-21, replaces the lock steps of 2026-12-06): only the INITIAL liquidity is locked, 80% of
-  // it for at least 12 months. After that first deposit anyone adds and withdraws freely, and the owner may open a pool
-  // without a lock. Amounts are KOIN worth on the base side (KOIN, or the KOIN value of an official-list token) at the
+  // Carl's launch rule (2026-12-31, replaces the 5,000 KOIN, 80%, 12 months of 2026-12-21): a pool launched by someone else
+  // needs 10,000 KOIN on the base side, and its INITIAL liquidity is locked forever. After that first deposit anyone adds and
+  // withdraws freely (what they added). The owner may open a pool with no minimum and no lock. Amounts are KOIN worth on the base side (KOIN, or the KOIN value of an official-list token) at the
   // time of the first deposit. Change any of these with a pull request when the KOIN price moves.
   const SETTINGS = Object.freeze({
-    minKoin: 5000,         // the smallest first deposit: this much KOIN (worth) plus the other token (Carl, 2026-12-22)
-    lockBps: 8000,         // how much of the first deposit's pool shares is locked (80%)
-    lockDays: 365,         // for at least this long
+    minKoin: 10000,        // the smallest first deposit: this much KOIN (worth) plus the other token (Carl, 2026-12-31)
+    refDepthKoin: 2500,    // a pool must hold this much KOIN before its price is used to check a pool A Few Pools opened
+    lockBps: 10000,        // how much of the first deposit's pool shares is locked (all of it)
+    lockDays: Infinity,    // for good: only a lifetime lock counts (a number = at least this many days)
     maxTaxBps: 0,          // highest buy or sell tax accepted for a new pair: none (launch rule, 2026-12-22; the template allows up to 1000)
     launchFeeBps: 100,     // trading fee of a launched pool (1%)
     listingFeeKoin: 0,     // none by default (Carl); the platform earns its share of the trading fee
@@ -59,7 +60,7 @@
   function requiredLock(koinWorth, s = SETTINGS) {
     const k = Number(koinWorth);
     if (!Number.isFinite(k) || k < s.minKoin) return { ok: false, days: null, bps: s.lockBps, reason: `The first deposit must be worth at least ${s.minKoin.toLocaleString('en-US')} KOIN on the base side.` };
-    return { ok: true, days: s.lockDays, bps: s.lockBps, reason: `Lock ${s.lockBps / 100}% of it for at least ${lockText(s.lockDays)}.` };
+    return { ok: true, days: s.lockDays, bps: s.lockBps, reason: s.lockDays === Infinity ? `Lock ${s.lockBps === 10000 ? 'all' : s.lockBps / 100 + '%'} of it forever.` : `Lock ${s.lockBps / 100}% of it for at least ${lockText(s.lockDays)}.` };
   }
   const lockText = d => (d === 0 ? 'No lock' : d === Infinity ? 'Lifetime' : d === 365 ? '12 months' : `${d} days`);
 
@@ -130,7 +131,7 @@
   // launcher who seeds the pool straight from a wallet, with no lock or a tiny one, gets a pool that stays guarded.
   // worth: KOIN worth of the pool's base side now; total: the pool's total shares; locks: the Share lock's lock records
   // for THIS pair (get_locks, never get_pair_total: AB-105/AB-126); ownerOpened: the pair is on OWNER_OPENED.
-  // Covered when locks of at least SETTINGS.lockDays hold SETTINGS.lockBps of a minimum launch (80% of 5,000 KOIN worth),
+  // Covered when locks of at least SETTINGS.lockDays hold SETTINGS.lockBps of a minimum launch (with room for a price fall, PRICE_ROOM),
   // or when Carl listed the pool. The owner's share balance is never proof: anyone can send shares to the owner.
   // What the chain can't tell: how big the first deposit was, and whose later liquidity is whose. So a launcher may still
   // add more afterwards without a lock, like anyone (Carl's rule), and one who works outside the site can lock a small

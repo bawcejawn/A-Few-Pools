@@ -44,7 +44,7 @@
     const ids = siteIds(), side = T[p.A] && ids.has(T[p.A].id) ? ['A', p.ra] : T[p.B] && ids.has(T[p.B].id) ? ['B', p.rb] : null;
     if (!side) return BigInt(p.total || 0) === 0n;
     const sym = p[side[0]], dec = Number(T[sym].dec || 0), whole = Number(BigInt(side[1] || 0)) / 10 ** dec;
-    const min = window.AFPLaunch ? window.AFPLaunch.openFloor() : 2500;
+    const min = window.AFPLaunch ? window.AFPLaunch.openFloor() : 5000;
     const kp = T[sym].id === (T.KOIN || {}).id ? 1 : (typeof CHAIN_KOIN !== 'undefined' && CHAIN_KOIN[sym] > 0 ? CHAIN_KOIN[sym] : 0);
     return !(kp > 0) || Math.min(whole * kp, typeof CHAIN_DEPTH !== 'undefined' ? CHAIN_DEPTH[sym] || 0 : Infinity) < min;
   };
@@ -1335,12 +1335,12 @@
     return `This pool is not open yet, but it already holds ${fmt(fromRaw(p.ra, T[p.A].dec), 8)} ${p.A} and ${fmt(fromRaw(p.rb, T[p.B].dec), 8)} ${p.B} (1 ${p.A} = ${fmt(at, 8)} ${p.B}). If you did not make that first deposit yourself, someone else chose this price, and at a wrong price traders buy the cheap side out of your deposit. Go on only if you know the price is right.`;
   }
   // A pool A Few Pools opened has no minimum, so it can be tiny and still be its token's only price here. Compare it with a
-  // price that has at least the launch floor in KOIN behind it; without one, say so. (full: the far-off text too, for the
+  // price that has at least SETTINGS.refDepthKoin (js/launch-rules.js) KOIN behind it; without one, say so. (full: the far-off text too, for the
   // one-token deposit; the two-token form has its own.) Call loadChainKoin first.
   function ownPoolWarn(p, full) {
     if (!ownerOpened(p) || !(p.total > 0n)) return '';
     const at = fromRaw(p.rb, T[p.B].dec) / fromRaw(p.ra, T[p.A].dec), ref = chainRatio(p.A, p.B), here = `1 ${p.A} = ${fmt(at, 8)} ${p.B}`;
-    if (!(ref > 0) || !(Math.min(CHAIN_DEPTH[p.A] || 0, CHAIN_DEPTH[p.B] || 0) >= window.AFPLaunch.openFloor())) return `No large enough pool could be read from the chain to compare this pool's price with (${here}). Check the price yourself before you send: at a wrong price traders buy the cheap side out of your deposit.`;
+    if (!(ref > 0) || !(Math.min(CHAIN_DEPTH[p.A] || 0, CHAIN_DEPTH[p.B] || 0) >= window.AFPLaunch.SETTINGS.refDepthKoin)) return `No large enough pool could be read from the chain to compare this pool's price with (${here}). Check the price yourself before you send: at a wrong price traders buy the cheap side out of your deposit.`;
     const gap = priceGapPct(at, ref);
     return full && gap > 10 ? `This pool's price (${here}) is ${fmt(gap, 0)}% away from the market price on chain (${fmt(ref, 8)} ${p.B}). Traders would buy the cheap side from your deposit until the price matches.` : '';
   }
