@@ -12,7 +12,7 @@ const len = (k, b) => Buffer.concat([vint(k * 8 + 2), vint(b.length), b]), num =
 const txid = s => '0x1220' + createHash('sha256').update(s).digest('hex');
 
 function setup() {
-  const node = () => ({ down: false, height: 0, code: Object.fromEntries(TARGETS.map((t, i) => [t.contract, i + 1])), announced: 0 });
+  const node = () => ({ down: false, height: 0, lag: 0, ahead: 0, noOwner: false, feeTo: null, v: 4, code: Object.fromEntries(TARGETS.map((t, i) => [t.contract, i + 1])), announced: 0 });
   const nodes = Object.fromEntries(RPCS.map(u => [u, node()])), hist = Object.fromEntries([OWNER, ...TARGETS.map(t => t.contract)].map(a => [a, []]));
   const s = { nodes, hist, now: T0, height: 1000, sent: [], state: null, reads: [] };
   s.add = (who, trx) => hist[who].push({ seq_num: String(hist[who].length), trx: { receipt: {}, ...trx } });
@@ -21,11 +21,12 @@ function setup() {
     const { method, params: q } = JSON.parse(body), n = nodes[url], ok = result => ({ json: async () => ({ result }) });
     s.reads.push([url, method]);
     if (n.down) throw new Error('down');
-    if (method === 'chain.get_head_info') return ok({ head_topology: { height: String(n.height || s.height) }, head_block_time: String(s.now) });
+    if (method === 'chain.get_head_info') return ok({ head_topology: { height: String(n.height || s.height - n.lag + n.ahead) }, head_block_time: String(s.now - n.lag * 3000) });
     if (method === 'chain.invoke_system_call') { const o = Buffer.concat([Buffer.from([10, 34, 0x12, 0x20]), Buffer.alloc(32, n.code[base58(Buffer.from(q.args, 'base64url').subarray(2))]), Buffer.from([24, 1, 32, 1, 40, 1])]); return ok({ value: len(1, o).toString('base64url') }); }
     if (method === 'chain.read_contract') {
       const m = Object.keys(ENTRY).find(k => ENTRY[k] === q.entry_point);
-      const out = m === 'get_owner' || m === 'get_settings' ? adr(1, OWNER) : m === 'get_version' ? num(1, 4) : m === 'get_upgrade' && q.contract_id === POOL && n.announced ? num(1, n.announced) : Buffer.alloc(0);
+      if (n.noOwner && m === 'get_owner' && q.contract_id === POOL) throw new Error('unread');
+      const out = n.feeTo && m === 'get_fee_settings' ? adr(1, n.feeTo) : n.owner && m === 'get_owner' ? adr(1, n.owner) : m === 'get_owner' || m === 'get_settings' ? adr(1, OWNER) : m === 'get_version' ? num(1, 4) : m === 'get_upgrade' && q.contract_id === POOL && n.announced ? num(1, n.announced) : Buffer.alloc(0);
       return ok({ result: out.toString('base64url') });
     }
     const h = hist[q.address];
@@ -74,7 +75,7 @@ test('items opened before this version was put live are old news, later ones are
   await s.run(); assert.equal(s.alerts().length, 0); s.add(VOTES, open('new-item')); await s.run(); assert.equal(s.alerts().length, 1); assert.match(s.alerts()[0].text, /new-item/);
 });
 test('a second node that is down, or far behind, has no say', async () => {
-  for (const f of [n => { n.down = true; }, n => { n.height = 5; n.code[POOL] = 99; }]) { const s = setup(); f(s.nodes[RPCS[1]]); for (let i = 0; i < 3; i++) await s.run(); assert.equal(s.alerts().length, 0); }
+  for (const f of [n => { n.down = true; }, n => { n.lag = 400; n.code[POOL] = 99; }]) { const s = setup(); f(s.nodes[RPCS[1]]); for (let i = 0; i < 3; i++) await s.run(); assert.equal(s.alerts().length, 0); }
 });
 test('a height the chain can\'t have reached is not believed: the other node is read, and nothing is shut out', async () => {
   const s = setup(); await s.run();
@@ -117,4 +118,23 @@ test('a copy of an old heartbeat never makes a stopped bot look alive', async ()
   assert.equal(await post(T0 + 5 * MIN, T0 + 5 * MIN), 200); assert.equal(data.get('beat').at, T0 + 5 * MIN, 'the next real one does');
   await post(T0, T0 + 5 * MIN); assert.equal(data.get('beat').at, T0 + 5 * MIN, 'an older one never goes back');
   await post(T0 + 13 * MIN, T0 + 10 * MIN); assert.equal(data.get('beat').at, T0 + 10 * MIN, 'a PC clock that runs ahead: never later than now');
+});
+
+test('a node that names blocks too far ahead: told at the second run, once, even while it shuts the honest one out', async () => {
+  const s = setup(), [a, b] = RPCS.map(u => s.nodes[u]); await s.run();
+  a.ahead = 350; b.code[POOL] = 99; for (let i = 0; i < 5; i++) await s.run();
+  assert.deepEqual(s.alerts().map(m => m.title), ['ALERT: the two Koinos nodes disagree about the newest block']);
+  const o = setup(); await o.run(); o.nodes[RPCS[0]].ahead = 4000; await o.run(); assert.equal(o.state.height, o.height, 'thousands of blocks too many are not believed');
+});
+test('a node that lags honestly is told only when it stays so', async () => {
+  const s = setup(); s.nodes[RPCS[1]].lag = 100; for (let i = 0; i < 5; i++) await s.run(); assert.equal(s.alerts().length, 0);
+  await s.run(); await s.run(); await s.run(); assert.equal(s.alerts().length, 1); s.nodes[RPCS[1]].lag = 0; await s.run(); assert.deepEqual(s.state.split, {});
+});
+test('a fee wallet that only one node shows is told', async () => {
+  const s = setup(); await s.run(); s.nodes[RPCS[1]].feeTo = TOKEN; await s.run(); await s.run(); await s.run();
+  assert.equal(s.alerts().length, 1); assert.match(s.alerts()[0].text, new RegExp(`fee wallet: none \\(api\\.koinos\\.io\\), fee wallet ${TOKEN}`));
+});
+test('two differences told once stay told when one of them can\'t be read for a while', async () => {
+  const s = setup(), b = s.nodes[RPCS[1]]; await s.run(); b.code[POOL] = 99; b.owner = TOKEN; await s.run(); await s.run(); assert.equal(s.alerts().length, 1);
+  for (let i = 0; i < 3; i++) { b.noOwner = true; await s.run(); await s.run(); b.noOwner = false; await s.run(); await s.run(); } assert.equal(s.alerts().length, 1);
 });

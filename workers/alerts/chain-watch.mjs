@@ -38,7 +38,7 @@ export const ENTRY = { get_owner: 0xecabdcbb, get_pending_owner: 0x9503bfb1, get
   // the pool's switches: the first three since v4 or before, the others only from v5
   get_version: 0xe67e6685, get_fee_settings: 0xe0779895, get_paused: 0x567d3980,
   get_pending_fee_settings: 0x8467b492, get_share_lock: 0xce729dec, get_pending_share_lock: 0x66a046a9, get_guardian: 0x0a844de8 };
-export const CHAIN = { timeoutMs: 15e3, freshMs: 10 * 60e3, overlap: 20, pages: 10, staleMs: 2 * 3600e3, reread: 300, blockMs: 3000, spareBlocks: 5000, nearBlocks: 60 };
+export const CHAIN = { timeoutMs: 15e3, freshMs: 10 * 60e3, overlap: 20, pages: 10, staleMs: 2 * 3600e3, reread: 300, blockMs: 3000, spareBlocks: 400, nearBlocks: 60, aheadMs: 60e3, lagRuns: 6 };
 const OWNER_PAGE = 'https://afewpools.com/owner.html';
 
 // ---------- reading ----------
@@ -53,14 +53,16 @@ async function call(fetchFn, url, method, params) {
     return j.result;
   } catch (e) { throw new Error(`${method}: ${String(e && e.message).slice(0, 100)}`); }
 }
-// a node's newest block height, or an error when that block is old (a stuck node, or a halted chain) or below `min`
-async function freshHeight(fetchFn, url, now, min, max = Infinity) {
+// a node's newest block { height, at }, or an error when that block is old (a stuck node, or a halted chain), from the
+// future, or below `min`
+async function freshHead(fetchFn, url, now, min, max = Infinity) {
   const h = await call(fetchFn, url, 'chain.get_head_info', {});
   const height = Number(h.head_topology && h.head_topology.height), at = Number(h.head_block_time);
   if (!Number.isSafeInteger(height) || height <= 0 || !(now - at < CHAIN.freshMs)) throw new Error('the node\'s newest block is old');
+  if (at - now > CHAIN.aheadMs) throw new Error('the node\'s newest block is from the future');
   if (height > max) throw new Error('the node names a block that can not exist yet');
   if (height < min) throw new Error('the node is behind what was already seen');
-  return height;
+  return { height, at };
 }
 
 const bytes = b64 => Uint8Array.from(atob(String(b64 || '').replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -313,26 +315,50 @@ async function lookAll(rpc, old, now) {
   return { st, found: found.sort((x, y) => x.rank - y.rank), started };
 }
 
-// AB-222: how the other node sees the same contracts. st.split: { target id: { key, n: runs in a row, or 'told' } }. A node that
-// is down or behind has no say: what could not be compared keeps its entry, and only a real "they agree" ends it.
+// what two nodes are compared on: { name: text }. `all` false: only what can be read whatever the code answers
+const SWITCHES = { fees: 'fee wallet', nextFees: 'next fee wallet', lock: 'Share lock', nextLock: 'next Share lock', guardian: 'guardian', paused: 'paused' };
+function compared(x, all) {
+  const out = { code: x.code, flags: x.flags };
+  if (!all) return out;
+  Object.assign(out, { owner: x.owner, pending: x.pending, announced: x.announced, 'announced upload': (x.window || []).join(' ') });
+  if (x.switches) for (const k of Object.keys(SWITCHES)) out[SWITCHES[k]] = shown(x.switches[k] || '');
+  return out;
+}
+// AB-222: how the other node sees the same contracts. st.split: { target id (or 'blocks'): { key, n: runs in a row, or
+// 'told' } }. A node that is down has no say: what could not be compared keeps its entry, and only a real "they agree" ends
+// it. A node whose blocks are far from the first one's is not compared either, but that itself is told: at the second run
+// when the block numbers don't fit the blocks' own times (one of the two is making them up), else after lagRuns runs.
 async function disagreement(fetchFn, used, st, old, now) {
   const found = []; st.split = { ...(old && old.split) };
+  // counts one difference; true when it is to be told now
+  const again = (id, key, runs) => {
+    const was = st.split[id];
+    if (!was || was.key !== key) { st.split[id] = { key, n: 1 }; return false; }
+    if (was.n === 'told') return false;
+    st.split[id] = { key, n: was.n + 1 >= runs ? 'told' : was.n + 1 };
+    return st.split[id].n === 'told';
+  };
   for (const url of RPCS) {
     if (url === used) continue;
     const rpc = (method, params) => call(fetchFn, url, method, params);
-    let height; try { height = await freshHeight(fetchFn, url, now, 0); } catch (e) { continue; }
-    if (Math.abs(height - st.height) > CHAIN.nearBlocks) continue; // (a frozen one: it is not the one read above)
+    let head; try { head = await freshHead(fetchFn, url, now, 0); } catch (e) { continue; }
+    const apart = Math.abs(head.height - st.height), fits = Math.abs(head.at - st.headAt) / CHAIN.blockMs;
+    if (apart > CHAIN.nearBlocks) {
+      if (again('blocks', 'blocks', apart - fits > CHAIN.nearBlocks ? 2 : CHAIN.lagRuns)) found.push({ rank: 1, split: true, title: 'the two Koinos nodes disagree about the newest block', text: `Different answers for several checks in a row, so your contracts can not be compared on both.\n${RPCS.map(u => `${new URL(u).host}: block ${u === used ? st.height : head.height}`).join('\n')}` });
+      continue;
+    }
+    delete st.split.blocks;
     for (const t of TARGETS) {
       const a = st.targets[t.id]; if (!a) continue;
       let r; try { r = await look(rpc, t, a); } catch (e) { continue; } // (what it can't answer keeps the value of `a`)
-      const b = r.now, was = st.split[t.id], parts = ['code', 'flags', 'owner', 'pending', 'announced'].filter(k => a[k] !== b[k]);
-      if (!parts.length) { if (!r.error) delete st.split[t.id]; continue; }
+      const all = !st.failing.includes(t.name), x = compared(a, all), y = compared(r.now, all), was = st.split[t.id];
+      const parts = Object.keys(x).filter(k => k in y && x[k] !== y[k]);
+      if (!parts.length) { if (!r.error && all) delete st.split[t.id]; continue; }
       // the same words whichever node was read first
-      const says = k => RPCS.map(u => (u === used ? a : b)[k] || 'none'), key = parts.map(k => `${k}=${says(k).join('|')}`).join(',');
-      if (!was || was.key !== key) { st.split[t.id] = { key, n: 1 }; continue; }
-      if (was.n === 'told') continue;
-      st.split[t.id] = { key, n: 'told' };
-      found.push({ rank: 1, split: true, title: `the two Koinos nodes disagree about ${t.name}`, text: `Different answers for two checks in a row.\n${parts.map(k => `${k}: ${says(k).map((v, i) => `${v} (${new URL(RPCS[i]).host})`).join(', ')}`).join('\n')}\nLook at the contract: https://koinosscan.com/address/${t.contract}` });
+      const says = k => RPCS.map(u => (u === used ? x : y)[k] || 'none'), keys = parts.map(k => `${k}=${says(k).join('|')}`);
+      // told before, and now only a part of it could be compared: still the same difference
+      if ((r.error || !all) && was && was.n === 'told' && keys.every(k => was.key.split('; ').includes(k))) continue;
+      if (again(t.id, keys.join('; '), 2)) found.push({ rank: 1, split: true, title: `the two Koinos nodes disagree about ${t.name}`, text: `Different answers for two checks in a row.\n${parts.map(k => `${k}: ${says(k).map((v, i) => `${v} (${new URL(RPCS[i]).host})`).join(', ')}`).join('\n')}\nLook at the contract: https://koinosscan.com/address/${t.contract}` });
     }
   }
   return found;
@@ -341,7 +367,7 @@ async function disagreement(fetchFn, used, st, old, now) {
 // store: { get(name), put(name, value) }; mail(title, text, small) -> true when the email really went out (small: only
 // pauses, resumes and limits, from their own allowance).
 // Saved under 'contracts' ('chain' is the email allowance's own counter):
-// { since, okAt, height, heightAt, failing, targets: { id: look }, histories: { account: { next, seen, retry, behindSince } } }
+// { since, okAt, height, headAt, heightAt, failing, targets: { id: look }, histories: { account: { next, seen, retry, behindSince } } }
 export async function chainWatch({ fetch: fetchFn, store, mail, now = Date.now() }) {
   const old = await store.get('contracts');
   // never go back to an older view of the chain; after 2 hours without an accepted node only the block's age counts (so one
@@ -351,10 +377,10 @@ export async function chainWatch({ fetch: fetchFn, store, mail, now = Date.now()
   const max = min ? old.height + Math.ceil(Math.max(0, now - old.heightAt) / CHAIN.blockMs) * 2 + CHAIN.spareBlocks : Infinity;
   let best = null, used = null;
   for (const url of RPCS) {
-    let height;
-    try { height = await freshHeight(fetchFn, url, now, min, max); } catch (e) { console.log(`contract watch: node ${RPCS.indexOf(url) + 1}: ${e.message}`); continue; }
+    let head;
+    try { head = await freshHead(fetchFn, url, now, min, max); } catch (e) { console.log(`contract watch: node ${RPCS.indexOf(url) + 1}: ${e.message}`); continue; }
     const r = await lookAll((method, params) => call(fetchFn, url, method, params), old, now);
-    r.st.height = height; r.st.heightAt = now;
+    r.st.height = head.height; r.st.headAt = head.at; r.st.heightAt = now;
     if (!best || r.st.failing.length < best.st.failing.length) { best = r; used = url; }
     if (!best.st.failing.length) break;
   }
