@@ -96,14 +96,18 @@
     if (!p || !isLaunchPair(p) || isDust(p)) return null;
     // fail closed: without the rules file, or with no site-token side to value, a launch pool is not counted as locked
     if (!L || !L.lockCoverage) return { covered: false, lockedWorth: 0, pct: 0, any: false, until: null, reason: 'The launch rules could not be loaded.' };
-    const w = baseWorth(p);
+    const w = baseWorth(p) ?? (ownerOpened(p) ? 0 : null); // an own pool needs no worth
     if (w === null) return { covered: false, lockedWorth: 0, pct: 0, any: false, until: null, reason: 'Neither token is an official one, so its worth can not be counted.' };
     return L.lockCoverage({ worth: w, total: p.total, locks: LOCKS ? L.pairLocks(LOCKS, T[p.A].id, T[p.B].id) : [], ownerOpened: ownerOpened(p), now: Date.now() }, L.SETTINGS);
   };
   // the warning a swap that buys token `id` through our pool of tokens `pair` shows ('' = none)
   const lockWarn = (pair, id) => {
     const p = POOLS.find(x => T[x.A] && T[x.B] && pair.includes(T[x.A].id) && pair.includes(T[x.B].id));
-    return p && !siteIds().has(id) && isLaunchPair(p) && window.AFPLaunch ? window.AFPLaunch.lockWarning((byId(id) || {}).sym || 'token', lockState(p)) : '';
+    if (!p || siteIds().has(id) || !isLaunchPair(p) || !window.AFPLaunch) return '';
+    // an own pool may have been filled by strangers, so its buyers are told what is not locked. Not for the pools on Carl's
+    // list: A Few Pools filled those itself
+    const c = lockState(p), listed = window.AFPLaunch.openedByOwner(T[p.A].id, T[p.B].id);
+    return window.AFPLaunch.lockWarning((byId(id) || {}).sym || 'token', c && !listed ? { ...c, ownerOpened: false } : c);
   };
   const notLocked = p => { const c = lockState(p); return !!c && !c.covered; };
   // a launch pool not (yet) properly launched: dust or not locked. The Pools page refuses deposits into it (except from

@@ -68,11 +68,11 @@ test("the price check of A Few Pools' own pools keeps its own depth line", () =>
 // ---- "even if the pool is launched with no tokens. Then the first deposit has no locks" (Carl, 2026-12-31)
 const pools = read('js/pools.js');
 const pick = re => { const m = pools.match(re); assert.ok(m, String(re)); return m[0]; };
-const T = { KOIN: { sym: 'KOIN', id: 'koin', dec: 8 }, NEW: { sym: 'NEW', id: 'new', dec: 8 } };
-function page(who, LOCKS = []) {
-  const code = [/const configTokens = [^\n]+/, /const siteIds = [^\n]+/, /const isLaunchPair = [^\n]+/, /const ownerOpened = [^\n]+/, /const baseWorth = p => \{[\s\S]*?\n  \};/, /const isDust = p => \{[\s\S]*?\n  \};/, /const lockState = p => \{[\s\S]*?\n  \};/, /const notLocked = [^\n]+/, /const guardedLaunch = [^\n]+/, /function launchGuard\(p, first\) \{[\s\S]*?\n  \}/].map(pick).join('\n');
-  return new Function('window', 'T', 'CHAIN_KOIN', 'LOCKS', 'W', 'OWNER', `${code}\nreturn { launchGuard, guardedLaunch, notLocked, lockState };`)(
-    { POOLS_CONFIG: { tokens: [T.KOIN] }, AFPLaunch: L }, T, { KOIN: 1 }, LOCKS, { address: who }, 'OWNER');
+const T = { KOIN: { sym: 'KOIN', id: 'koin', dec: 8 }, NEW: { sym: 'NEW', id: 'new', dec: 8 }, ODD: { sym: 'ODD', id: 'odd', dec: 8 } };
+function page(who, LOCKS = [], POOLS = [], rules = L) {
+  const code = [/const configTokens = [^\n]+/, /const siteIds = [^\n]+/, /const isLaunchPair = [^\n]+/, /const ownerOpened = [^\n]+/, /const baseWorth = p => \{[\s\S]*?\n  \};/, /const isDust = p => \{[\s\S]*?\n  \};/, /const lockState = p => \{[\s\S]*?\n  \};/, /const lockWarn = \(pair, id\) => \{[\s\S]*?\n  \};/, /const notLocked = [^\n]+/, /const guardedLaunch = [^\n]+/, /function launchGuard\(p, first\) \{[\s\S]*?\n  \}/].map(pick).join('\n');
+  return new Function('window', 'T', 'CHAIN_KOIN', 'LOCKS', 'W', 'OWNER', 'POOLS', 'byId', `${code}\nreturn { launchGuard, guardedLaunch, notLocked, lockState, lockWarn };`)(
+    { POOLS_CONFIG: { tokens: [T.KOIN] }, AFPLaunch: rules }, T, { KOIN: 1 }, LOCKS, { address: who }, 'OWNER', POOLS, id => Object.values(T).find(t => t.id === id));
 }
 const pool = (fee, koin, total) => ({ A: 'KOIN', B: 'NEW', fee, ra: BigInt(koin) * E8, rb: 5n, total: BigInt(total) });
 const MARK = L.SETTINGS.launchFeeBps;
@@ -114,4 +114,18 @@ test('the first depositor is told that the deposit sets the price', () => {
   assert.match(pools, /First deposit sets the price \(no price on chain to compare with\)/);
   assert.match(pools, /s\.first \? 'This is the first deposit: it sets the starting price\./);
   assert.match(pools, /const noRef = s\.first && !\(ref > 0\) \? `No price for/);
+});
+
+test("an own pool strangers may have filled: its buyers are told nothing is locked; a pool on Carl's list stays quiet", () => {
+  const p = pool(100, 500, 1000000);
+  assert.match(page('someone', [], [p]).lockWarn(['koin', 'new'], 'new'), /None of the NEW pool's liquidity is locked/);
+  assert.strictEqual(page('someone', [], [p]).lockWarn(['koin', 'new'], 'koin'), '', 'selling it');
+  assert.strictEqual(page('someone', [lock(999000, Infinity)], [p]).lockWarn(['koin', 'new'], 'new'), '', 'locked for good: nothing to say');
+  const listed = { ...L, openedByOwner: (a, b) => L.openedByOwner(a, b, [{ a: 'new', b: 'koin' }]) };
+  assert.strictEqual(page('someone', [], [p], listed).lockWarn(['koin', 'new'], 'new'), '');
+});
+test('an own pool of two tokens that are not on the site list is open too; a marked one never is', () => {
+  const odd = fee => ({ A: 'NEW', B: 'ODD', fee, ra: 5n, rb: 5n, total: 5000n }), p = page('someone');
+  assert.strictEqual(p.guardedLaunch(odd(100)), false); assert.doesNotThrow(() => p.launchGuard(odd(100), false));
+  assert.strictEqual(p.guardedLaunch(odd(MARK)), true);
 });
