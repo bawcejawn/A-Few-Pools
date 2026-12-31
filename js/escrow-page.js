@@ -12,7 +12,7 @@ import {
   unverifiedTokens,
 } from '../kt/tools/escrow/src/escrow.js';
 import { rateFromText, rateLine } from './rate.js';
-import { KIND, NOT_ALL_SHOWN, boardAddress, myListings, openListings, parseListingFee, postArgs, rankListings, readBoard, sendBoardAction } from './p2p-board.js';
+import { KIND, NOT_ALL_SHOWN, SOME_UNREAD, boardAddress, dealReader, myListings, openListings, parseListingFee, postArgs, rankListings, readBoard, sendBoardAction } from './p2p-board.js';
 
 // Terms of Use (js/terms-gate.js, same as the Pools page): agree on every wallet connect, and before a send if this
 // browser has not agreed to the current version yet. A missing gate counts as "not agreed".
@@ -779,16 +779,20 @@ $('listed-deals').addEventListener('click', () => run(async () => {
   // stay on the board and keep their rank, so they must not use up the 30 places shown
   const deals = [];
   let checked = 0;
+  const reader = dealReader((id) => readDeal({ provider: provider(net), address: escrow, id }));
   for (const l of list) {
     if (deals.length >= SHOW_LISTED || checked >= CHECK_LISTED) break;
     checked++;
-    const d = await readDeal({ provider: provider(net), address: escrow, id: l.refId });
+    const d = await reader.get(l);
+    if (!d) continue; // one unreadable deal must not stop the list
     if (d.maker === l.lister && d.state === 'open') deals.push(d); // only the deal's own maker can list it
   }
+  reader.check();
   const cut = checked < list.length; // NOT_ALL_SHOWN when list.length > what was checked
   $('only-open').checked = true;
   await showDeals(deals, net, escrow);
-  if (!deals.length && !cut) say('deal-status', 'No offers are listed right now. Press Newest deals to see every open deal, or make one and list it.');
+  if (!deals.length && !cut && !reader.unread) say('deal-status', 'No offers are listed right now. Press Newest deals to see every open deal, or make one and list it.');
+  if (reader.unread) say('deal-status', SOME_UNREAD);
   if (!state.listingsComplete || cut) say('deal-status', NOT_ALL_SHOWN);
 }));
 
@@ -800,10 +804,13 @@ $('my-listings').addEventListener('click', () => run(async () => {
   await loadListings(net, escrow);
   const mine = (await myListings({ provider: provider(net), address, lister: me })).filter((l) => l.kind === KIND.escrow && l.refContract === escrow);
   const deals = [];
-  for (const l of mine) deals.push(await readDeal({ provider: provider(net), address: escrow, id: l.refId }));
+  const reader = dealReader((id) => readDeal({ provider: provider(net), address: escrow, id }));
+  for (const l of mine) { const d = await reader.get(l); if (d) deals.push(d); }
+  reader.check();
   $('only-open').checked = false;
   await showDeals(deals, net, escrow);
-  if (!deals.length) say('deal-status', 'You have no listings on the offer board.');
+  if (!mine.length) say('deal-status', 'You have no listings on the offer board.');
+  else if (mine.length > deals.length) say('deal-status', SOME_UNREAD);
 }));
 
 // ---------- start ----------

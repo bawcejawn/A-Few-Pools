@@ -910,8 +910,13 @@
     if (!(await review({ title: 'Accept the owner role', intro: 'This wallet becomes the pool owner at once. The old owner wallet loses every owner right: its auto-claim setting is switched off and any announced upgrade is cancelled. Set auto-claim again in the owner panel if you want it (from pool v5 a new setting waits 24 hours).', rows: [['Contract', short(CONTRACT)], ['New owner', W.address]] }))) return;
     await send([await op(pool, 'accept_owner', {})], 'Accept owner role');
   }
+  // AB-221: a build that is not cleared for upload is neither announced nor sent (js/prepared-upload.js NOT_CLEARED).
+  // Without that file nothing is.
+  const cleared = sha => !!(window.AFPPrepared && window.AFPPrepared.mayUpload && window.AFPPrepared.mayUpload(sha));
+  const mustBeCleared = (sha, name) => { if (!cleared(sha)) throw new Error(`The ${name} build on this site is not cleared for upload. Nothing was sent. Ask Claude for the next step.`); };
   // Baskets contract upgrade window (audit round 3): its own buttons, so the pool's are never pressed by mistake
   async function doBkAnnounce() {
+    mustBeCleared(BASKETS_WASM_SHA256, 'Baskets');
     if (!CFG.baskets) throw new Error('This page does not know the Baskets contract.');
     if (!W.address || ((await bkC().functions.get_settings()).result || {}).owner !== W.address) throw new Error('Connect the Baskets owner wallet first.');
     if (!(await review({ title: 'Announce a Baskets code upgrade', intro: 'Public and on-chain. It names the new Baskets code (this site\'s build). ONE upload of exactly that code, paid by this wallet and signed by the Baskets contract key, is allowed: from 24 hours to 8 days after this (the Baskets contract running today allows it at once, within 24 hours). Press "Cancel Baskets upgrade" right after the upload.', rows: [['Contract', CFG.baskets], ['New code (sha256)', BASKETS_WASM_SHA256.slice(0, 16) + '...']], warn: 'This is the Baskets contract, not the pool. Only do this when you are about to upgrade it (Claude gives you the steps).' }))) return;
@@ -932,6 +937,7 @@
     if (!W.address || ((await vtC().functions.get_settings()).result || {}).owner !== W.address) throw new Error('Connect the Roadmap votes owner wallet first.');
   }
   async function doVtAnnounce() {
+    mustBeCleared(VOTES_WASM_SHA256, 'Roadmap votes');
     await vtOwnerCheck();
     if (!(await review({ title: 'Announce a Roadmap votes code upgrade', intro: 'Public and on-chain. It names the new Roadmap votes code (this site\'s build). ONE upload of exactly that code, paid by this wallet and signed by the Roadmap votes contract key, is allowed (the Roadmap votes contract running today allows it at once, within 24 hours; the new code waits 24 hours for later upgrades). Press "Cancel Roadmap votes upgrade" right after the upload.', rows: [['Contract', CFG.votes], ['New code (sha256)', VOTES_WASM_SHA256.slice(0, 16) + '...']], warn: 'This is the Roadmap votes contract, not the pool. Only do this when you are about to upgrade it (Claude gives you the steps).' }))) return;
     // RUN 5 AB-123: the fixed Votes takes the new code's sha256 and the three flags (the code running today ignores them)
@@ -2247,25 +2253,29 @@
     $('bkAnnounce').onclick = guarded(doBkAnnounce);
     $('bkCancel').onclick = guarded(doBkCancel);
     $('bkUpSend').onclick = () => { $('bkUpFile').value = ''; $('bkUpFile').click(); };
-    $('bkUpFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(fo => doSendPrepared(fo, BASKETS_TARGET()))(f); };
+    $('bkUpFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(fo => { mustBeCleared(BASKETS_WASM_SHA256, 'Baskets'); return doSendPrepared(fo, BASKETS_TARGET()); })(f); };
     paintBk();
     $('vtUp').hidden = !CFG.votes;
     $('vtAnnounce').onclick = guarded(doVtAnnounce);
     $('vtCancel').onclick = guarded(doVtCancel);
     $('vtUpSend').onclick = () => { $('vtUpFile').value = ''; $('vtUpFile').click(); };
-    $('vtUpFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(fo => doSendPrepared(fo, VOTES_TARGET()))(f); };
+    $('vtUpFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(fo => { mustBeCleared(VOTES_WASM_SHA256, 'Roadmap votes'); return doSendPrepared(fo, VOTES_TARGET()); })(f); };
     paintVt();
     $('vtSetup').hidden = !!CFG.votes;
     $('bkSend').onclick = () => { $('bkFile').value = ''; $('bkFile').click(); };
-    $('bkFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(doSendBaskets)(f); };
+    $('bkFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(fo => { mustBeCleared(BASKETS_WASM_SHA256, 'Baskets'); return doSendBaskets(fo); })(f); };
     $('vtOpen').hidden = !CFG.votes;
     $('vtOpenBtn').onclick = guarded(doVtOpen);
     $('vtSend').onclick = () => { $('vtFile').value = ''; $('vtFile').click(); };
-    $('vtFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(doSendVotes)(f); };
+    $('vtFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(fo => { mustBeCleared(VOTES_WASM_SHA256, 'Roadmap votes'); return doSendVotes(fo); })(f); };
     $('slSetup').hidden = !!lockContract(); // the retired one does not count: its replacement still has to be set up
     if ($('obSetup')) $('obSetup').hidden = !!CFG.offers;
     $('obSend').onclick = () => { $('obFile').value = ''; $('obFile').click(); };
-    $('obFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(doSendOffers)(f); };
+    $('obFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(fo => { mustBeCleared(OFFERS_WASM_SHA256, 'offer board'); return doSendOffers(fo); })(f); };
+    // AB-221: buttons of a build that is not cleared for upload are off (their handlers refuse it as well)
+    for (const [ids, sha] of [[['bkAnnounce', 'bkUpSend', 'bkSend'], BASKETS_WASM_SHA256], [['vtAnnounce', 'vtUpSend', 'vtSend'], VOTES_WASM_SHA256], [['obSend'], OFFERS_WASM_SHA256]]) {
+      if (!cleared(sha)) for (const id of ids) if ($(id)) { $(id).disabled = true; $(id).title = 'This build is not cleared for upload'; }
+    }
     if ($('swSetup')) {
       $('swSetup').hidden = !swaplockOn();
       $('swSend').onclick = () => { $('swFile').value = ''; $('swFile').click(); };
