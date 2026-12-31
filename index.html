@@ -151,12 +151,12 @@ input[type=range]{width:100%;accent-color:var(--up)}
 </head>
 <body>
 <script src="js/views.js?v=202612081345"></script>
-<script src="js/i18n-es.js?v=202612301626"></script>
+<script src="js/i18n-es.js?v=202612311845"></script>
 <script src="js/i18n.js?v=202612170120"></script>
 <script src="js/koin-value.js?v=202612170031"></script>
-<script src="js/site-nav.js?v=202612191943"></script>
+<script src="js/site-nav.js?v=202612311830"></script>
 <script src="js/welcome.js?v=202612031720"></script>
-<script src="js/app.js?v=202612161900"></script>
+<script src="js/app.js?v=202612311830"></script>
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <div class="top">
 <header>
@@ -183,7 +183,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
     <div class="welHead"><h2>New to Koinos? Your first swap in 3 steps</h2><button type="button" class="welX" id="welX" aria-label="Close these steps" title="Close">&times;</button></div>
     <ol class="welSteps">
       <li data-i18n="wel.1"><b>Get a Koinos wallet.</b> On a computer, install <a href="https://github.com/joticajulian/kondor" target="_blank" rel="noopener">Kondor</a> (use the link on its official page; copies with similar names exist). On a phone, tap <b>Connect wallet</b> above to see the phone options.</li>
-      <li data-i18n="wel.2"><b>Get a little KOIN.</b> The <a href="route.html">Best route</a> page finds the cheapest way from cash, ETH, USDT or USDC. Keep some KOIN unspent: Koinos has no gas fees, it uses your KOIN's “mana” instead, which refills by itself.</li>
+      <li data-i18n="wel.2"><b>Get a little KOIN.</b> The <a href="route.html">Best route</a> page shows the best price for coins you already hold. Don't use the Vortex bridge or buy vKOIN: the bridge is paused after a hack. Keep some KOIN unspent: Koinos has no gas fees, it uses your KOIN's “mana” instead, which refills by itself.</li>
       <li><b>Try a small swap.</b> <a class="btn primary" id="welTry" href="./?from=12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh&amp;to=19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK&amp;amount=10">Swap 10 vUSDT to KOIN</a> You see every fee and the minimum you get before you sign.</li>
     </ol>
   </div>
@@ -247,7 +247,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
       </div>
       <div id="swapE" hidden>
         <div id="eWallet" class="status small" style="margin:0 0 8px" hidden></div>
-        <p class="status" style="margin:0 0 6px">Swap ETH, USDT or USDC for vKOIN (KOIN on Ethereum), or back, through Uniswap. Every swap is simulated before you sign.</p>
+        <p class="status" style="margin:0 0 6px">Sell vKOIN (KOIN on Ethereum) for ETH, USDT or USDC through Uniswap. Every swap is simulated before you sign. Buying vKOIN is turned off: the Vortex bridge behind it is paused after a hack.</p>
         <div class="field"><label for="eIn">You pay</label>
           <div class="inrow"><input id="eIn" inputmode="decimal" placeholder="0.0" autocomplete="off"><select id="eFrom" class="tokSel" aria-label="Token you pay"></select></div>
           <div class="hint"><span id="eBal"></span><button type="button" id="eMax">Max</button></div></div>
@@ -660,7 +660,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
     <li><b>Guided first swap:</b> step-by-step help the first time you trade.</li>
     <li><b>Share a swap:</b> a Share button and a QR code on the swap box, and a ready-to-post line right after your swap. The link opens the same swap for a friend and never shows your wallet.</li>
     <li><b>Swap links and Buy buttons:</b> a link can open the swap with the tokens and amount filled in, and Explorer, Holders and Tokens have Buy buttons.</li>
-    <li><b>Best route:</b> the cheapest way from cash or Ethereum into KOIN.</li>
+    <li><b>Best route:</b> the best price for the coins you hold, every swap compared.</li>
     <li><b>Ethereum tab:</b> swap on Ethereum through Uniswap without leaving the site.</li>
     <li><b>Swap box for your site:</b> other websites can add a KOIN swap box with one line of code.</li>
   </ul>
@@ -831,9 +831,9 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="js/dust.js?v=202612222046"></script>
 <script src="js/launch-rules.js?v=202612312200"></script>
 <script src="js/launch.js?v=202612221917"></script>
-<script src="js/official-tokens.js?v=202612161541"></script>
+<script src="js/official-tokens.js?v=202612311845"></script>
 <script src="js/eth-abi.js?v=202611301800"></script>
-<script src="js/eth-swap.js?v=202612052030"></script>
+<script src="js/eth-swap.js?v=202612311830"></script>
 <script src="js/chart-view.js?v=202612041700"></script>
 <script src="js/chart-history.js?v=202612042116"></script>
 <script src="js/pools-insights.js?v=202612152010"></script>

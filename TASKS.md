@@ -24,6 +24,7 @@ Lane tags say which chat/lane should do it: [COORD] coordinator, [SEC] security 
 - [ ] T3.3 [BOT] Plan only: split `bot/src/bot.js` (1,113 lines) into modules with no behaviour change. Carl approves the plan before any code moves.
 - [ ] T3.4 [SITE] Same plan idea for `js/pools.js` (940 lines).
 - [ ] T3.5 [OPS] Optional free Dependabot (`docs/optional/dependabot.yml`): weekly PRs for npm and pinned Actions. Carl decides.
+- [ ] (idea, 2026-12-31) [SITE] `scripts/check-alerts.mjs` still words a vKOIN price gap as an opportunity. It runs nowhere today (Actions are off); reword or drop that check before it is ever turned back on, while the Vortex bridge is paused.
 - [ ] T4.x [COORD] Product backlog from NOTES.md goals: ask Carl to rank (more KOIN/VHP edge, USDC/ETH/BTC via Vortex, a ~1% fee pool, KoinosScan listing, phone wallet polish, next bot step). Create tasks from his ranking.
 
 ## Features (Carl's picks 2026-12-03; plan in the ideas doc, Phase 1 = page-only quick wins)
