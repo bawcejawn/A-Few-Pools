@@ -16,7 +16,10 @@
 // than what was already seen: a frozen node counts as no answer, never as "nothing changed".
 // Known limit: a node whose history index (apart from its blocks) froze exactly where the last run ended can't be told from
 // a quiet account; the direct reads above still see every change that is still there.
-// A node that renumbered its history to a shorter one counts as failing for 2 hours; then it is picked up again.
+// A node that renumbered its history to a shorter one counts as failing for 2 hours; then it is picked up again, and its
+// newest 300 entries are read once more, so what happened meanwhile is told (some of it may be old news).
+// AB-222: after a good look at one node, the other one is asked how the contracts look too. If they differ on two runs in a
+// row, that is emailed (once per difference): one of the two is wrong, or shows an old state.
 export const TARGETS = [
   { id: 'pool', name: 'Pool', contract: '17JXKTCKbhAemkUnU7414frEXBj2X6DebR', owner: 'pool' },
   { id: 'baskets', name: 'Baskets', contract: '175Wqv9SybhhC4j27wRYqFGRHmQ3k153Ch', owner: 'settings', pendingField: 5 },
@@ -35,7 +38,7 @@ export const ENTRY = { get_owner: 0xecabdcbb, get_pending_owner: 0x9503bfb1, get
   // the pool's switches: the first three since v4 or before, the others only from v5
   get_version: 0xe67e6685, get_fee_settings: 0xe0779895, get_paused: 0x567d3980,
   get_pending_fee_settings: 0x8467b492, get_share_lock: 0xce729dec, get_pending_share_lock: 0x66a046a9, get_guardian: 0x0a844de8 };
-export const CHAIN = { timeoutMs: 15e3, freshMs: 10 * 60e3, overlap: 20, pages: 10, staleMs: 2 * 3600e3 };
+export const CHAIN = { timeoutMs: 15e3, freshMs: 10 * 60e3, overlap: 20, pages: 10, staleMs: 2 * 3600e3, reread: 300, blockMs: 3000, spareBlocks: 5000, nearBlocks: 200 };
 const OWNER_PAGE = 'https://afewpools.com/owner.html';
 
 // ---------- reading ----------
@@ -51,10 +54,11 @@ async function call(fetchFn, url, method, params) {
   } catch (e) { throw new Error(`${method}: ${String(e && e.message).slice(0, 100)}`); }
 }
 // a node's newest block height, or an error when that block is old (a stuck node, or a halted chain) or below `min`
-async function freshHeight(fetchFn, url, now, min) {
+async function freshHeight(fetchFn, url, now, min, max = Infinity) {
   const h = await call(fetchFn, url, 'chain.get_head_info', {});
   const height = Number(h.head_topology && h.head_topology.height), at = Number(h.head_block_time);
   if (!Number.isSafeInteger(height) || height <= 0 || !(now - at < CHAIN.freshMs)) throw new Error('the node\'s newest block is old');
+  if (height > max) throw new Error('the node names a block that can not exist yet');
   if (height < min) throw new Error('the node is behind what was already seen');
   return height;
 }
@@ -153,6 +157,7 @@ const seqOf = v => Number(v.seq_num || 0);
 
 const WATCHED_EVENT = /^(pool\.(upgrade_event|upgrade_delay_event|owner_event)|(baskets|votes)\.(upgrade_event|settings_event))$/;
 // the pool's owner switches: [rank, what to say about the event's own fields]. Rank LOW and up: the smaller allowance.
+// (settings that Votes' owner switches: an item opened for votes, and what its votes count)
 const LOW = 7, pct = v => `${Number(v || 0n) / 100}%`, or = (u, none) => address(u) || none;
 const feeWords = d => `Fee wallet: ${or(d[1], 'none')}\nCollector: ${or(d[2], 'none')}`;
 const SWITCH_EVENT = {
@@ -164,6 +169,7 @@ const SWITCH_EVENT = {
   'pool.pool_fees_event': [5, 'pool fees changed', d => `Pool: ${or(d[1], '?')} / ${or(d[2], '?')}\nSwap fee: ${pct(d[3])}, now ${pct(d[4])}\nOwner share of it: ${pct(d[5])}, now ${pct(d[6])}`],
   'pool.paused_event': [LOW, 'paused or resumed', d => (d[1] ? 'Swaps and deposits were PAUSED.' : 'Swaps and deposits were resumed.')],
   'pool.token_paused_event': [LOW, 'token paused or resumed', d => `Token ${or(d[1], '?')} was ${d[2] ? 'PAUSED' : 'resumed'}, by ${or(d[3], '?')}`],
+  'votes.rule_event': [3, 'item opened for votes', d => `Item: ${d[1] instanceof Uint8Array ? new TextDecoder().decode(d[1]).replace(/[^a-z0-9-]/g, '?').slice(0, 32) : '?'}\n${Number(d[2] || 0n) ? `Votes count the voter's balance of the token ${or(d[3], '?')}.` : 'One wallet, one vote.'}`],
   'pool.limits_event': [LOW, 'safety limits changed', d => `Outflow: ${d[1] ? pct(d[1]) : 'off'}\nPrice move: ${d[2] ? pct(d[2]) : 'off'}\nWindow: ${Number(d[3] || 0n) ? Number(d[3]) / 60 + ' minutes' : 'one hour'}`],
 };
 // uploads to, and upgrade, owner and switch events of, our contracts in one history entry
@@ -179,7 +185,7 @@ export function notesIn(v) {
   for (const e of t.receipt.events || []) {
     const c = of(e.source);
     if (!c) continue;
-    const sw = c.owner === 'pool' && Object.hasOwn(SWITCH_EVENT, e.name) && SWITCH_EVENT[e.name];
+    const sw = e.name.startsWith(c.id + '.') && Object.hasOwn(SWITCH_EVENT, e.name) && SWITCH_EVENT[e.name];
     if (sw) { // one transaction can hold the same event more than once (pause, then resume): each one counts
       const n = nth[e.name] = (nth[e.name] ?? -1) + 1;
       let detail; try { detail = sw[2](fields(bytes(e.data))); } catch (x) { detail = 'Its new values could not be read: look at the Owner page.'; }
@@ -208,13 +214,14 @@ export async function accountNotes(rpc, account, h, quietStart, mayBeEmpty, now)
     throw new Error('history: empty answer');
   }
   const top = seqOf(newest[0]) + 1;
+  let back = CHAIN.overlap;
   if (h && top < h.next) {
     // history never gets shorter: this node's index is behind (try the other node). Still so after 2 hours: it was
     // renumbered, so go on from its newest entries instead of staying blind (what was told before is in `seen`)
     if (!(h.behindSince && now - h.behindSince > CHAIN.staleMs)) throw Object.assign(new Error('history: behind what was already read'), { behind: true });
-    h = { ...h, next: top };
+    h = { ...h, next: top }; back = CHAIN.reread;
   }
-  const from = Math.max(0, (h ? h.next ?? top : top) - CHAIN.overlap), found = [];
+  const from = Math.max(0, (h ? h.next ?? top : top) - back), found = [];
   let next = from;
   for (let p = 0; p < CHAIN.pages && next < top; p++) {
     const vals = await history(rpc, account, { seq_num: String(next), limit: 50, ascending: true });
@@ -303,6 +310,30 @@ async function lookAll(rpc, old, now) {
   return { st, found: found.sort((x, y) => x.rank - y.rank), started };
 }
 
+// AB-222: how the other node sees the same contracts. st.split: { key: runs in a row, or 'told' }. A node that is down or
+// behind has no say, and what it can't answer is not a difference.
+async function disagreement(fetchFn, used, st, old, now) {
+  const before = (old && old.split) || {}, found = []; st.split = {};
+  for (const url of RPCS) {
+    if (url === used) continue;
+    const rpc = (method, params) => call(fetchFn, url, method, params);
+    let height; try { height = await freshHeight(fetchFn, url, now, 0); } catch (e) { continue; }
+    if (Math.abs(height - st.height) > CHAIN.nearBlocks) continue; // (a frozen one: it is not the one read above)
+    for (const t of TARGETS) {
+      const a = st.targets[t.id]; if (!a) continue;
+      let b; try { b = (await look(rpc, t, a)).now; } catch (e) { continue; } // (what it can't answer keeps the value of `a`)
+      const parts = ['code', 'flags', 'owner', 'pending', 'announced'].filter(k => a[k] !== b[k]);
+      if (!parts.length) continue;
+      const key = `${t.id}:${parts.map(k => `${k}=${a[k]}|${b[k]}`).join(',')}`, was = before[key];
+      if (was === 'told' || was >= 1) {
+        st.split[key] = 'told';
+        if (was !== 'told') found.push({ rank: 1, token: !!t.codeOnly, title: `the two Koinos nodes disagree about ${t.name}`, text: `One of them is wrong or shows an old state, for two checks in a row. Look at the contract on https://koinosscan.com/address/${t.contract}\n${parts.map(k => `${k}: ${a[k] || 'none'} (${new URL(used).host}), ${b[k] || 'none'} (${new URL(url).host})`).join('\n')}` });
+      } else st.split[key] = 1;
+    }
+  }
+  return found;
+}
+
 // store: { get(name), put(name, value) }; mail(title, text, small) -> true when the email really went out (small: only
 // pauses, resumes and limits, from their own allowance).
 // Saved under 'contracts' ('chain' is the email allowance's own counter):
@@ -312,13 +343,15 @@ export async function chainWatch({ fetch: fetchFn, store, mail, now = Date.now()
   // never go back to an older view of the chain; after 2 hours without an accepted node only the block's age counts (so one
   // wrong height can't stop the watch for good)
   const min = old && old.heightAt && now - old.heightAt < CHAIN.staleMs ? old.height || 0 : 0;
-  let best = null;
+  // and never believe a height the chain can't have reached since then: it would shut out every honest node
+  const max = min ? old.height + Math.ceil(Math.max(0, now - old.heightAt) / CHAIN.blockMs) * 2 + CHAIN.spareBlocks : Infinity;
+  let best = null, used = null;
   for (const url of RPCS) {
     let height;
-    try { height = await freshHeight(fetchFn, url, now, min); } catch (e) { console.log(`contract watch: node ${RPCS.indexOf(url) + 1}: ${e.message}`); continue; }
+    try { height = await freshHeight(fetchFn, url, now, min, max); } catch (e) { console.log(`contract watch: node ${RPCS.indexOf(url) + 1}: ${e.message}`); continue; }
     const r = await lookAll((method, params) => call(fetchFn, url, method, params), old, now);
     r.st.height = height; r.st.heightAt = now;
-    if (!best || r.st.failing.length < best.st.failing.length) best = r;
+    if (!best || r.st.failing.length < best.st.failing.length) { best = r; used = url; }
     if (!best.st.failing.length) break;
   }
   // a watch that never worked yet says so at once, one time (later outages: the "NOT working" email after 2 hours)
@@ -331,6 +364,8 @@ export async function chainWatch({ fetch: fetchFn, store, mail, now = Date.now()
   }
   const { st, found, started } = best;
   if (!st.failing.length) st.okAt = now;
+  const split = await disagreement(fetchFn, used, st, old, now);
+  found.push(...split);
   let sent = true, troubleTold = !!(old && old.troubleTold);
   if (found.length) sent = await mail(`ALERT: ${found[0].title}${found.length > 1 ? ` (and ${found.length - 1} more)` : ''}`,
     found.map(f => `${f.title}\n${f.text}`).join('\n\n') + '\n\n' + [found.some(f => !f.token) && WHAT_TO_DO, found.some(f => f.token) && TOKEN_CHANGED].filter(Boolean).join('\n\n') + (started.length ? '\n\nNow also watched:\n' + started.join('\n') : ''), !started.length && found[0].rank >= LOW);
