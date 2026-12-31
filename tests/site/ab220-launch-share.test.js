@@ -137,7 +137,7 @@ test('an honest launch at exactly the minimum stays open and listed after its fi
   assert.strictEqual(f.guardedLaunch(pool('KOIN', 2499)), true, 'under half the minimum');
   assert.strictEqual(pageFns([]).guardedLaunch(pool('KOIN', 4999)), true, 'never without the lock');
   assert.strictEqual(L.requiredLock(4999).ok, false); assert.strictEqual(L.requiredLock(5000).ok, true);
-  assert.match(read('js/launch.js'), /state: lock && lock\.ownerOpened \? 'live' : poolState\(pool, kpb, L\(\)\.openFloor\(\)\)/, 'the Launch page uses the same line');
+  assert.match(read('js/launch.js'), /state: ownState\(pool, L\(\)\.ownersPool\) \|\| \(lock && lock\.ownerOpened \? 'live' : poolState\(pool, kpb, L\(\)\.openFloor\(\)\)\)/, 'the Launch page uses the same line');
   assert.strictEqual(P.poolState({ exists: true, total_shares: '5', reserve_a: '250000000000', reserve_b: '5' }, 1, L.openFloor()), 'live');
   assert.strictEqual(P.poolState({ exists: true, total_shares: '5', reserve_a: '249900000000', reserve_b: '5' }, 1, L.openFloor()), 'dust');
 });

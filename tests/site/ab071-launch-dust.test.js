@@ -40,5 +40,5 @@ test('AB-071: the Launch page uses the same rule, so the two pages never send pe
   }
   assert.strictEqual(P.poolState(info(1e6), 0, 5000), 'dust', 'no price: dust on both pages');
   const L = fs.readFileSync(path.join(__dirname, '../../js/launch.js'), 'utf8');
-  assert.match(L, /state: lock && lock\.ownerOpened \? 'live' : poolState\(pool, kpb, L\(\)\.openFloor\(\)\)/);
+  assert.match(L, /state: ownState\(pool, L\(\)\.ownersPool\) \|\| \(lock && lock\.ownerOpened \? 'live' : poolState\(pool, kpb, L\(\)\.openFloor\(\)\)\)/);
 });

@@ -64,3 +64,54 @@ test("the price check of A Few Pools' own pools keeps its own depth line", () =>
   assert.strictEqual(L.SETTINGS.refDepthKoin, 2500);
   assert.match(read('js/pools.js'), /CHAIN_DEPTH\[p\.B\] \|\| 0\) >= window\.AFPLaunch\.SETTINGS\.refDepthKoin\)/);
 });
+
+// ---- "even if the pool is launched with no tokens. Then the first deposit has no locks" (Carl, 2026-12-31)
+const pools = read('js/pools.js');
+const pick = re => { const m = pools.match(re); assert.ok(m, String(re)); return m[0]; };
+const T = { KOIN: { sym: 'KOIN', id: 'koin', dec: 8 }, NEW: { sym: 'NEW', id: 'new', dec: 8 } };
+function page(who, LOCKS = []) {
+  const code = [/const configTokens = [^\n]+/, /const siteIds = [^\n]+/, /const isLaunchPair = [^\n]+/, /const ownerOpened = [^\n]+/, /const baseWorth = p => \{[\s\S]*?\n  \};/, /const isDust = p => \{[\s\S]*?\n  \};/, /const lockState = p => \{[\s\S]*?\n  \};/, /const notLocked = [^\n]+/, /const guardedLaunch = [^\n]+/, /function launchGuard\(p, first\) \{[\s\S]*?\n  \}/].map(pick).join('\n');
+  return new Function('window', 'T', 'CHAIN_KOIN', 'LOCKS', 'W', 'OWNER', `${code}\nreturn { launchGuard, guardedLaunch, notLocked, lockState };`)(
+    { POOLS_CONFIG: { tokens: [T.KOIN] }, AFPLaunch: L }, T, { KOIN: 1 }, LOCKS, { address: who }, 'OWNER');
+}
+const pool = (fee, koin, total) => ({ A: 'KOIN', B: 'NEW', fee, ra: BigInt(koin) * E8, rb: 5n, total: BigInt(total) });
+const MARK = L.SETTINGS.launchFeeBps;
+
+test("the owner's own pool: anyone makes the first deposit and later ones, any size, no lock", () => {
+  for (const fee of [30, 100, 300]) {
+    const p = page('someone');
+    assert.doesNotThrow(() => p.launchGuard(pool(fee, 0, 0), true), 'left empty: a stranger may be first');
+    assert.doesNotThrow(() => p.launchGuard(pool(fee, 1, 5000), false), 'one KOIN in it');
+    assert.strictEqual(p.guardedLaunch(pool(fee, 1, 5000)), false, 'and swaps use it');
+    assert.strictEqual(p.guardedLaunch(pool(fee, 0, 0)), true, 'an empty pool is never a swap route');
+  }
+});
+test('a launch for someone else, made empty by the same owner wallet, keeps the minimum and the forever lock', () => {
+  const p = page('someone');
+  assert.throws(() => p.launchGuard(pool(MARK, 0, 0), true), /launch pool/);
+  assert.throws(() => p.launchGuard(pool(MARK, 4999, 1000000), false), /launch pool/);
+  assert.throws(() => p.launchGuard(pool(MARK, 20000, 1000000), false), /not locked/);
+  assert.strictEqual(p.guardedLaunch(pool(MARK, 20000, 1000000)), true);
+  const locked = page('someone', [lock(999000, Infinity)]);
+  assert.doesNotThrow(() => locked.launchGuard(pool(MARK, 20000, 1000000), false), 'launched properly: anyone adds, no lock');
+  assert.strictEqual(locked.guardedLaunch(pool(MARK, 20000, 1000000)), false);
+});
+test('the mark: only the Launch page makes it, and an unreadable fee counts as a launch', () => {
+  for (const bad of [undefined, null, NaN, 0, -1, '100', 1.5]) assert.strictEqual(L.ownersPool(bad), false, String(bad));
+  assert.strictEqual(L.ownersPool(100, { ...L.SETTINGS, launchFeeBps: undefined }), false, 'a broken setting opens nothing');
+  const offered = [...read('index.html').match(/<select id="cFee">[\s\S]*?<\/select>/)[0].matchAll(/value="(\d+)"/g)].map(m => +m[1]);
+  assert.ok(offered.length >= 3 && offered.every(f => f !== MARK && L.ownersPool(f)), 'the Owner page never offers the marked fee');
+  assert.match(read('js/launch.js'), /const fee = L\(\)\.SETTINGS\.launchFeeBps;/);
+  assert.match(pools, /if \(fee === mark && p\.fee !== mark\) throw new Error/, 'nor can another pool be changed to it by accident');
+});
+test("the Launch page sends people to the Pools page for the owner's own pool", () => {
+  const info = (fee, total) => ({ exists: true, fee_bps: fee, total_shares: total });
+  assert.deepStrictEqual([P.ownState(info(100, '0'), L.ownersPool), P.ownState(info(100, '9'), L.ownersPool), P.ownState(info(MARK, '0'), L.ownersPool), P.ownState({}, L.ownersPool)], ['own', 'live', null, null]);
+  assert.strictEqual(P.launchStep({ ok: true, state: 'own' }).step, 'own');
+  assert.strictEqual(P.launchStep({ ok: false, blocked: false, state: 'own' }).step, 'refuse', 'the token check still comes first');
+});
+test('the first depositor is told that the deposit sets the price', () => {
+  assert.match(pools, /First deposit sets the price \(no price on chain to compare with\)/);
+  assert.match(pools, /s\.first \? 'This is the first deposit: it sets the starting price\./);
+  assert.match(pools, /const noRef = s\.first && !\(ref > 0\) \? `No price for/);
+});

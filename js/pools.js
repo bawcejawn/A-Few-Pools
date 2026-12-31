@@ -26,7 +26,7 @@
   // "less than 1 whole token" rule let a 2 KOIN seed through). A KOIN side counts in KOIN; another site token counts at
   // its chain-read KOIN price, and with no price the pool stays guarded (fail closed: the Launch page has no price
   // either, so no proper launch could have been made with it).
-  const ownerOpened = p => !!(window.AFPLaunch && T[p.A] && T[p.B] && window.AFPLaunch.openedByOwner(T[p.A].id, T[p.B].id)); // Carl's list
+  const ownerOpened = p => !!(window.AFPLaunch && T[p.A] && T[p.B] && ((window.AFPLaunch.ownersPool && window.AFPLaunch.ownersPool(p.fee)) || window.AFPLaunch.openedByOwner(T[p.A].id, T[p.B].id))); // not marked as a launch for someone else, or on Carl's list
   // KOIN worth of a pool's site-token side (null: no site-token side, 0: no chain price). Not capped by CHAIN_DEPTH like
   // isDust: a pool that grew past the depth of its pricing pool would look less locked than it is.
   const baseWorth = p => {
@@ -50,7 +50,7 @@
   };
   // AB-117: the lock rule lives only on the site (the pool contract has none), so a launch pool
   // counts as launched only when the Share lock's ISSUED locks for that pair meet the rule, or the owner opened it
-  // (js/launch-rules.js OWNER_OPENED). Until then it stays guarded like dust: no deposits from the Pools page, no swaps
+  // (js/launch-rules.js ownersPool, OWNER_OPENED). Until then it stays guarded like dust: no deposits from the Pools page, no swaps
   // routed through it, and the list shows "Not locked". LOCKS = every lock of the open Share lock (get_locks), or null
   // when the lock contract is closed (retired) or could not be read: then no launch pool counts as locked
   // (fail closed).
@@ -866,7 +866,11 @@
     const fee = Math.round(num('pfFee') * 100), os = Math.round(num('pfOwner') * 100);
     if (!(fee >= 1 && fee <= 300)) throw new Error('The pool fee must be between 0.01% and 3%.');
     if (!(os >= 0 && os <= 2000)) throw new Error('The owner cut must be between 0% and 20% of the fee.');
-    if (!(await review({ title: `Change the fees of ${a}/${b}`, intro: 'Takes effect from the next trade. You can change it again any time, within the caps.', rows: [['Pool fee', `${p.fee / 100}% → ${fee / 100}%`], ['Owner cut of the fee', `${(p.os ?? 1000) / 100}% → ${os / 100}%`], ['LPs get', `${+(fee / 100 * (1 - os / 10000)).toFixed(4)}% of every trade`]] }))) return;
+    // this one fee marks a pool launched for someone else (js/launch-rules.js ownersPool)
+    const mark = window.AFPLaunch ? window.AFPLaunch.SETTINGS.launchFeeBps : 0;
+    if (fee === mark && p.fee !== mark) throw new Error(`${mark / 100}% is kept for pools launched by others: the site would then ask for the launch lock on this pool. Pick another fee.`);
+    const unmark = p.fee === mark && fee !== mark && isLaunchPair(p) ? `This pool was launched for someone else, and its ${mark / 100}% fee marks that. With another fee the site treats it as your own pool: open to everyone, whether its first deposit is locked or not.` : '';
+    if (!(await review({ title: `Change the fees of ${a}/${b}`, intro: 'Takes effect from the next trade. You can change it again any time, within the caps.', rows: [['Pool fee', `${p.fee / 100}% → ${fee / 100}%`], ['Owner cut of the fee', `${(p.os ?? 1000) / 100}% → ${os / 100}%`], ['LPs get', `${+(fee / 100 * (1 - os / 10000)).toFixed(4)}% of every trade`]], warn: unmark }))) return;
     await send([await op(pool, 'set_pool_fees', { token_a: T[p.A].id, token_b: T[p.B].id, fee_bps: fee, owner_share_bps: os })], `Set fees ${a}/${b} to ${fee / 100}% / ${os / 100}%`);
   }
   async function doPause() {
@@ -1321,9 +1325,11 @@
   // Launched pairs (a token that is not a site token): while the pool is empty or holds only dust, liquidity goes in
   // through the Launch a pair page, which applies the minimum and the required lock (js/launch.js). Not only the
   // first deposit: a dust first deposit made outside the site must not open the pool to unlocked liquidity (AB-071).
-  // The owner and A Few Pools' own wallets (js/launch-rules.js OWN_WALLETS) may still fund any pool here.
+  // The owner and A Few Pools' own wallets (js/launch-rules.js OWN_WALLETS) may still fund any pool here. A pool the owner
+  // made for itself (ownerOpened) is no launch: open to all.
   function launchGuard(p, first) {
     if (window.AFPLaunch && window.AFPLaunch.ownWallet && window.AFPLaunch.ownWallet(W.address)) return;
+    if (ownerOpened(p)) return; // A Few Pools' own pool: anyone may add, the first deposit too, with no minimum and no lock (Carl, 2026-12-31)
     if (W.address !== OWNER && isLaunchPair(p) && (first || isDust(p))) throw new Error('This is a launch pool: its first liquidity is added on the Launch a pair page (launch.html), which applies the minimum and the lock rules. Nothing was sent.');
     if (W.address !== OWNER && notLocked(p)) throw new Error('This launch pool is not locked: its liquidity was added without the lock the launch rules require (' + lockState(p).reason + ') Its launcher could take that liquidity out at any time, so the site does not add to it or trade through it. Nothing was sent.');
   }
