@@ -38,7 +38,7 @@ export const ENTRY = { get_owner: 0xecabdcbb, get_pending_owner: 0x9503bfb1, get
   // the pool's switches: the first three since v4 or before, the others only from v5
   get_version: 0xe67e6685, get_fee_settings: 0xe0779895, get_paused: 0x567d3980,
   get_pending_fee_settings: 0x8467b492, get_share_lock: 0xce729dec, get_pending_share_lock: 0x66a046a9, get_guardian: 0x0a844de8 };
-export const CHAIN = { timeoutMs: 15e3, freshMs: 10 * 60e3, overlap: 20, pages: 10, staleMs: 2 * 3600e3, reread: 300, blockMs: 3000, spareBlocks: 5000, nearBlocks: 200 };
+export const CHAIN = { timeoutMs: 15e3, freshMs: 10 * 60e3, overlap: 20, pages: 10, staleMs: 2 * 3600e3, reread: 300, blockMs: 3000, spareBlocks: 5000, nearBlocks: 60 };
 const OWNER_PAGE = 'https://afewpools.com/owner.html';
 
 // ---------- reading ----------
@@ -210,7 +210,7 @@ export function notesIn(v) {
 export async function accountNotes(rpc, account, h, quietStart, mayBeEmpty, now) {
   const newest = await history(rpc, account, { limit: 1, ascending: false });
   if (!newest.length) { // an owner always has history, and history never gets shorter: never a silent skip
-    if (mayBeEmpty && !(h && h.next)) return { notes: [], h: { v: 2, next: 0, seen: [] } };
+    if (mayBeEmpty && !(h && h.next)) return { notes: [], h: { v: 3, next: 0, seen: [] } };
     throw new Error('history: empty answer');
   }
   const top = seqOf(newest[0]) + 1;
@@ -232,10 +232,10 @@ export async function accountNotes(rpc, account, h, quietStart, mayBeEmpty, now)
   next = Math.max(next, h ? h.next : 0);
   const seen = (h && h.seen) || [], keys = found.map(n => n.key);
   return {
-    // `v`: a history saved before the switches were watched: the ones in entries already read then are old news
-    notes: h || !quietStart ? found.filter(n => !seen.includes(n.key) && !(n.added && h && !h.v && n.seq < (h.next ?? 0))) : [],
+    // `v`: a history saved before the switches (none) or opened items (2) were watched: the ones in entries already read then are old news
+    notes: h || !quietStart ? found.filter(n => !seen.includes(n.key) && !(n.added && h && (!h.v || (h.v < 3 && n.key.includes(':rule_event:'))) && n.seq < (h.next ?? 0))) : [],
     // kept across runs (the newest 300): a node that is a little behind must not make old news look new again
-    h: { v: 2, next, seen: [...seen.filter(k => !keys.includes(k)), ...keys].slice(-300) },
+    h: { v: 3, next, seen: [...seen.filter(k => !keys.includes(k)), ...keys].slice(-300) },
   };
 }
 
@@ -274,6 +274,9 @@ const WHAT_TO_DO = `If you did this yourself, there is nothing to do.\n\nIF YOU 
   '2. If the code has NOT changed yet, take your liquidity out now (that works while paused too).\n' +
   '3. Keep the contract keys unplugged, and follow your emergency plan.\n4. Tell Claude.';
 
+const SPLIT = 'THE TWO NODES DISAGREE: one of them is wrong or shows an old state. This does not say that a contract changed. ' +
+  'Do nothing on the chain yet: ask Claude to compare the nodes, and wait with swaps, deposits and uploads until they agree.';
+
 const TOKEN_CHANGED = `A TOKEN'S CONTRACT CHANGED: its makers can do this, and it can be a normal update, but the token may work differently now.\n` +
   `1. If you don't know why it changed, open ${OWNER_PAGE} with your owner wallet and pause the pools (withdrawals keep working).\n2. Ask Claude to check the new code before you resume.`;
 
@@ -300,7 +303,7 @@ async function lookAll(rpc, old, now) {
     try { const r = await accountNotes(rpc, a, h, !becameOwner(a), isOwn, now); notes.push(...r.notes); st.histories[a] = r.h; }
     catch (e) {
       // next: null = a new owner's wallet not read yet: its newest entries are still to be told, not just remembered
-      if (h || becameOwner(a)) st.histories[a] = { ...(h || { v: 2, next: null, seen: [] }), retry: !isOwn, ...(e.behind ? { behindSince: (h && h.behindSince) || now } : {}) };
+      if (h || becameOwner(a)) st.histories[a] = { ...(h || { v: 3, next: null, seen: [] }), retry: !isOwn, ...(e.behind ? { behindSince: (h && h.behindSince) || now } : {}) };
       fail(isOwn ? 'contract history' : 'owner history', e);
     }
   }
@@ -310,10 +313,10 @@ async function lookAll(rpc, old, now) {
   return { st, found: found.sort((x, y) => x.rank - y.rank), started };
 }
 
-// AB-222: how the other node sees the same contracts. st.split: { key: runs in a row, or 'told' }. A node that is down or
-// behind has no say, and what it can't answer is not a difference.
+// AB-222: how the other node sees the same contracts. st.split: { target id: { key, n: runs in a row, or 'told' } }. A node that
+// is down or behind has no say: what could not be compared keeps its entry, and only a real "they agree" ends it.
 async function disagreement(fetchFn, used, st, old, now) {
-  const before = (old && old.split) || {}, found = []; st.split = {};
+  const found = []; st.split = { ...(old && old.split) };
   for (const url of RPCS) {
     if (url === used) continue;
     const rpc = (method, params) => call(fetchFn, url, method, params);
@@ -321,14 +324,15 @@ async function disagreement(fetchFn, used, st, old, now) {
     if (Math.abs(height - st.height) > CHAIN.nearBlocks) continue; // (a frozen one: it is not the one read above)
     for (const t of TARGETS) {
       const a = st.targets[t.id]; if (!a) continue;
-      let b; try { b = (await look(rpc, t, a)).now; } catch (e) { continue; } // (what it can't answer keeps the value of `a`)
-      const parts = ['code', 'flags', 'owner', 'pending', 'announced'].filter(k => a[k] !== b[k]);
-      if (!parts.length) continue;
-      const key = `${t.id}:${parts.map(k => `${k}=${a[k]}|${b[k]}`).join(',')}`, was = before[key];
-      if (was === 'told' || was >= 1) {
-        st.split[key] = 'told';
-        if (was !== 'told') found.push({ rank: 1, token: !!t.codeOnly, title: `the two Koinos nodes disagree about ${t.name}`, text: `One of them is wrong or shows an old state, for two checks in a row. Look at the contract on https://koinosscan.com/address/${t.contract}\n${parts.map(k => `${k}: ${a[k] || 'none'} (${new URL(used).host}), ${b[k] || 'none'} (${new URL(url).host})`).join('\n')}` });
-      } else st.split[key] = 1;
+      let r; try { r = await look(rpc, t, a); } catch (e) { continue; } // (what it can't answer keeps the value of `a`)
+      const b = r.now, was = st.split[t.id], parts = ['code', 'flags', 'owner', 'pending', 'announced'].filter(k => a[k] !== b[k]);
+      if (!parts.length) { if (!r.error) delete st.split[t.id]; continue; }
+      // the same words whichever node was read first
+      const says = k => RPCS.map(u => (u === used ? a : b)[k] || 'none'), key = parts.map(k => `${k}=${says(k).join('|')}`).join(',');
+      if (!was || was.key !== key) { st.split[t.id] = { key, n: 1 }; continue; }
+      if (was.n === 'told') continue;
+      st.split[t.id] = { key, n: 'told' };
+      found.push({ rank: 1, split: true, title: `the two Koinos nodes disagree about ${t.name}`, text: `Different answers for two checks in a row.\n${parts.map(k => `${k}: ${says(k).map((v, i) => `${v} (${new URL(RPCS[i]).host})`).join(', ')}`).join('\n')}\nLook at the contract: https://koinosscan.com/address/${t.contract}` });
     }
   }
   return found;
@@ -365,10 +369,10 @@ export async function chainWatch({ fetch: fetchFn, store, mail, now = Date.now()
   const { st, found, started } = best;
   if (!st.failing.length) st.okAt = now;
   const split = await disagreement(fetchFn, used, st, old, now);
-  found.push(...split);
+  found.push(...split); found.sort((x, y) => x.rank - y.rank);
   let sent = true, troubleTold = !!(old && old.troubleTold);
   if (found.length) sent = await mail(`ALERT: ${found[0].title}${found.length > 1 ? ` (and ${found.length - 1} more)` : ''}`,
-    found.map(f => `${f.title}\n${f.text}`).join('\n\n') + '\n\n' + [found.some(f => !f.token) && WHAT_TO_DO, found.some(f => f.token) && TOKEN_CHANGED].filter(Boolean).join('\n\n') + (started.length ? '\n\nNow also watched:\n' + started.join('\n') : ''), !started.length && found[0].rank >= LOW);
+    found.map(f => `${f.title}\n${f.text}`).join('\n\n') + '\n\n' + [found.some(f => !f.token && !f.split) && WHAT_TO_DO, found.some(f => f.token) && TOKEN_CHANGED, found.some(f => f.split) && SPLIT].filter(Boolean).join('\n\n') + (started.length ? '\n\nNow also watched:\n' + started.join('\n') : ''), !started.length && found[0].rank >= LOW);
   else if (started.length) sent = await mail('Contract watch is ON', 'This worker now checks these contracts every 5 minutes, also while the bot is off, and emails you about any upgrade announcement, code upload, owner change or change of the pool\'s settings, and about new code of the tokens listed here. It only reads.\n\n' + started.join('\n\n') + (st.failing.length ? `\n\nNot readable yet: ${st.failing.join(', ')}. It keeps trying.` : ''));
   else if (neverRead && st.failing.length) troubleTold = await trouble(st.failing); // refused: tried again next run, but what was seen is saved
   if (troubleTold) st.troubleTold = true;

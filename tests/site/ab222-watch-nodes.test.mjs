@@ -32,7 +32,7 @@ function setup() {
     return ok({ values: q.ascending ? h.slice(Number(q.seq_num), Number(q.seq_num) + 50) : h.slice(-q.limit).reverse() });
   };
   const store = { get: async () => structuredClone(s.state), put: async (k, v) => { s.state = structuredClone(v); } };
-  s.run = async (step = 5 * MIN) => { s.now += step; s.height += step / 3000; return chainWatch({ fetch: fetchFn, store, mail: async (title, text) => { s.sent.push({ title, text }); return true; }, now: s.now }); };
+  s.run = async (step = 5 * MIN) => { s.now += step; s.height += step / 3000; return chainWatch({ fetch: fetchFn, store, mail: async (title, text, small) => { if (s.refuse) return false; s.sent.push({ title, text, small }); return true; }, now: s.now }); };
   s.alerts = () => s.sent.filter(m => /^ALERT/.test(m.title));
   return s;
 }
@@ -49,6 +49,29 @@ test('two nodes that disagree for two runs in a row: one email that names both a
     assert.equal(s.alerts().length, 1); assert.match(s.alerts()[0].title, /nodes disagree about Pool/); assert.match(s.alerts()[0].text, what);
     assert.match(s.alerts()[0].text, /api\.koinos\.io[\s\S]*api\.koinosblocks\.com/);
   }
+});
+test('a lasting difference is told once, also when a node drops out in between or the other one is read first', async () => {
+  const s = setup(), [a, b] = RPCS.map(u => s.nodes[u]); await s.run(); b.code[POOL] = 99; await s.run(); await s.run(); assert.equal(s.alerts().length, 1);
+  b.down = true; await s.run(); b.down = false; await s.run(); await s.run();
+  b.height = 5; await s.run(); b.height = 0; await s.run(); await s.run(); assert.equal(s.alerts().length, 1);
+  // it ends only when they agree; after that a new difference counts again
+  b.code[POOL] = a.code[POOL]; await s.run(); assert.deepEqual(s.state.split, {});
+  b.code[POOL] = 98; await s.run(); await s.run(); assert.equal(s.alerts().length, 2);
+});
+test('a disagreement says what it is, comes before a small change, and is told later if the email was refused', async () => {
+  const s = setup(); await s.run(); s.nodes[RPCS[1]].code[TOKEN] = 99; await s.run();
+  s.refuse = true; await s.run(); assert.equal(s.alerts().length, 0); s.refuse = false;
+  const pause = { source: POOL, name: 'pool.paused_event', data: num(1, 1).toString('base64url') };
+  s.add(POOL, { transaction: { id: txid('p'), operations: [] }, receipt: { events: [pause] } }); await s.run();
+  assert.equal(s.alerts().length, 1); const m = s.alerts()[0];
+  assert.match(m.title, /nodes disagree/); assert.equal(m.small, false); assert.doesNotMatch(m.text, /A TOKEN'S CONTRACT CHANGED/); assert.match(m.text, /Do nothing on the chain yet/);
+  const o = setup(); await o.run(); o.nodes[RPCS[1]].code[POOL] = 99; await o.run(); await o.run(); assert.doesNotMatch(o.alerts()[0].text, /take your liquidity out|Cancel upgrade/);
+});
+test('items opened before this version was put live are old news, later ones are told', async () => {
+  const open = id => ({ transaction: { id: txid(id), operations: [] }, receipt: { events: [{ source: VOTES, name: 'votes.rule_event', data: len(1, Buffer.from(id)).toString('base64url') }] } });
+  const s = setup(); s.add(VOTES, open('old-item')); await s.run();
+  for (const h of Object.values(s.state.histories)) { h.v = 2; h.seen = []; }
+  await s.run(); assert.equal(s.alerts().length, 0); s.add(VOTES, open('new-item')); await s.run(); assert.equal(s.alerts().length, 1); assert.match(s.alerts()[0].text, /new-item/);
 });
 test('a second node that is down, or far behind, has no say', async () => {
   for (const f of [n => { n.down = true; }, n => { n.height = 5; n.code[POOL] = 99; }]) { const s = setup(); f(s.nodes[RPCS[1]]); for (let i = 0; i < 3; i++) await s.run(); assert.equal(s.alerts().length, 0); }
