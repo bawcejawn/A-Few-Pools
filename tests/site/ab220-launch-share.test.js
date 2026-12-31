@@ -1,4 +1,4 @@
-// AB-220 with Carl's launch rule (2026-12-21): 80% of the first deposit is locked for at least 12 months; later liquidity is
+// AB-220 with a dated launch rule (80% of 5,000 KOIN for at least 12 months, as in Carl's rule of 2026-12-21); later liquidity is
 // free, so the page shows how much of ALL the pool is locked and warns a buyer when it is little. AB-214: every lock the
 // contract holds is read, however many.
 const test = require('node:test');
@@ -6,7 +6,11 @@ const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 const read = f => fs.readFileSync(path.join(__dirname, '../..', f), 'utf8');
-const L = require('../../js/launch-rules.js');
+const RULES = require('../../js/launch-rules.js');
+// the lock rules with a dated lock (the numbers of 2026-12-21): the code still supports them through its settings. Today's
+// rule (10,000 KOIN, all of it, forever) is tested in launch-forever.test.js
+const DATED = Object.freeze({ ...RULES.SETTINGS, minKoin: 5000, lockBps: 8000, lockDays: 365 });
+const L = { ...RULES, SETTINGS: DATED, openFloor: (s = DATED) => RULES.openFloor(s), requiredLock: (k, s = DATED) => RULES.requiredLock(k, s), lockCoverage: (q, s = DATED) => RULES.lockCoverage(q, s) };
 const P = require('../../js/launch.js');
 const src = read('js/pools.js');
 const DAY = 86400000, NOW = Date.now();
@@ -71,15 +75,14 @@ test('mixed locks: "for good" is only said when all of it is', () => {
   assert.match(L.lockWarning('NEW', cov(37500, [lock(210000, Infinity), lock(190000, 1)]), NOW), /Only 40% .*\(most of it for good\)/);
   assert.strictEqual(L.lockUntil(cov(37500, [lock(800000, Infinity)])), 'for good');
 });
-test('12 months means at least 12 months, also over a leap day; the rule itself is 5,000 KOIN, 80%, 365 days', () => {
-  assert.deepStrictEqual([L.SETTINGS.minKoin, L.SETTINGS.lockBps, L.SETTINGS.lockDays], [5000, 8000, 365]);
+test('12 months means at least 12 months, also over a leap day', () => {
   const at = Date.UTC(2027, 5, 1), yearOn = Date.UTC(2028, 5, 1);
   assert.ok(Number(P.unlockMs(365, at)) > yearOn, 'with 29 February 2028 in between');
   assert.strictEqual(Number(P.unlockMs(90, at)), at + 90 * DAY); assert.strictEqual(P.unlockMs(Infinity, at), '0');
 });
 test('only the owner wallet is offered "no lock"; only a listed pool is called ours, and it gets no swap warning', () => {
-  const lines = read('js/launch.js').split('\n').filter(l => /need\.days = 0/.test(l));
-  assert.strictEqual(lines.length, 1); assert.match(lines[0], /^\s*if \(need\.ok && A\(\)\.wallet && A\(\)\.wallet === CFG\.owner\) need\.days = 0;/);
+  const lines = read('js/launch.js').split('\n').filter(l => /days: 0/.test(l));
+  assert.strictEqual(lines.length, 1); assert.match(lines[0], /^\s*if \(A\(\)\.wallet && A\(\)\.wallet === CFG\.owner\) return \{[^\n]*need: \{ ok: true, days: 0,/);
   assert.match(src, /if \(!c \|\| c\.ownerOpened\) return '';/, 'a listed pool carries no lock tag (Carl, 2026-12-30)'); assert.match(src, /lockUntil\(c\)\}` : '0% locked';/, 'every other launch pool still does');
   const o = ownerOpened => L.lockCoverage({ worth: 9000, total: '1000000', locks: [], now: NOW, ownerOpened });
   assert.strictEqual(L.lockWarning('NEW', o(true), NOW), ''); assert.match(L.lockWarning('NEW', o(false), NOW), /None of the NEW/);
@@ -134,9 +137,9 @@ test('an honest launch at exactly the minimum stays open and listed after its fi
   assert.strictEqual(f.guardedLaunch(pool('KOIN', 2499)), true, 'under half the minimum');
   assert.strictEqual(pageFns([]).guardedLaunch(pool('KOIN', 4999)), true, 'never without the lock');
   assert.strictEqual(L.requiredLock(4999).ok, false); assert.strictEqual(L.requiredLock(5000).ok, true);
-  assert.match(read('js/launch.js'), /state: lock && lock\.ownerOpened \? 'live' : poolState\(pool, kpb, L\(\)\.openFloor\(\)\)/, 'the Launch page uses the same line');
-  assert.strictEqual(P.poolState({ exists: true, total_shares: '5', reserve_a: '250000000000', reserve_b: '5' }, 1), 'live');
-  assert.strictEqual(P.poolState({ exists: true, total_shares: '5', reserve_a: '249900000000', reserve_b: '5' }, 1), 'dust');
+  assert.match(read('js/launch.js'), /state: ownState\(pool, L\(\)\.ownersPool\) \|\| \(lock && lock\.ownerOpened \? 'live' : poolState\(pool, kpb, L\(\)\.openFloor\(\)\)\)/, 'the Launch page uses the same line');
+  assert.strictEqual(P.poolState({ exists: true, total_shares: '5', reserve_a: '250000000000', reserve_b: '5' }, 1, L.openFloor()), 'live');
+  assert.strictEqual(P.poolState({ exists: true, total_shares: '5', reserve_a: '249900000000', reserve_b: '5' }, 1, L.openFloor()), 'dust');
 });
 
 // ---- AB-214: loadLocks against a fake Share lock contract
