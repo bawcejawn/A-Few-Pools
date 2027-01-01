@@ -71,7 +71,7 @@ const BIG_TX_MANA = 5000000000n; // 50 KOIN ceiling for fee claims / conversions
 const MANA_SHORT = /insufficient pending account resources/i;
 // the chain's answer when our pool contract is paused (contracts/pool/assembly/Pool.ts _notPaused)
 const POOL_PAUSED = /paused: swaps and deposits are stopped/;
-const { Notifier, dailyReport, monthlyReport } = require('./notify');
+const { Notifier, dailyReport, monthlyReport, loopProfitOf } = require('./notify');
 const SIZE_MEMO = new Map(), SIZE_MEMO_MAX = 5000; // Bot.bestSize: answers kept per loop and pool state (a block pass sizes ~500 loops; 5000 keys is a few MB)
 const { WorkerPause, pauseUrlFrom } = require('./guard');
 
@@ -3794,7 +3794,7 @@ class Bot {
         if (r.kind === 'vhp-buy') { o.buys++; o.koinOnVhp += +r.koinIn || 0; o.vhpGot += +r.vhpOut || 0; o.extraVhp += +r.extraVhp || 0; }
         else if (r.kind === 'loop') {
           const start = Array.isArray(r.path) ? r.path[0] : 'koin';
-          if (start === 'koin') { o.loops++; o.loopProfitKoin += +r.profit || 0; }
+          if (start === 'koin') { o.loops++; o.loopProfitKoin += loopProfitOf(r); } // what it really made (bookedProfit)
           else { const x = o.other[start] = o.other[start] || { loops: 0, profit: 0 }; x.loops++; x.profit += +r.profit || 0; }
         }
       }
