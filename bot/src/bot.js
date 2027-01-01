@@ -5,7 +5,7 @@
 // - "paper" mode reads the real chain and records what it would do, without signing anything.
 const fs = require('fs');
 const path = require('path');
-const { makeChain, loadSigner, ADDR, LoopCore, isOwn, ownParts, TRANSPORT } = require('./chain');
+const { makeChain, loadSigner, ADDR, LoopCore, isOwn, ownParts, TRANSPORT, netTransfer } = require('./chain');
 const { Serializer, utils } = require('koilib');
 // Step 2: loops may also start from these (profit stays in that token, building balances for liquidity adds).
 // vUSDT and vUSDC count 1:1 as one token for closing a loop (both 8 decimals), only while their KoinDX prices stay
@@ -1041,6 +1041,12 @@ class Bot {
   // out at once, alone, after the same checks as always (code pins, Guard list, nodes agreeing on the reserves). The
   // full pass then runs as before, and its extra loops go in a second transaction right behind it (loops.chainExtras),
   // or in the next round when that is off.
+  // the lower loop minimum while mana is plentiful (raw KOIN units), or null: normal minimum
+  manaRichFloor(w, c) {
+    const at = Number(c.manaRichKoin ?? 50000), min = Number(c.manaRichMinKoin ?? 0.0001);
+    if (!(at > 0) || !(min > 0) || !(min < Number(c.minProfitKoin)) || !w || typeof w.mana !== 'bigint') return null;
+    return w.mana > fromK(at) ? fromK(min) : null;
+  }
   fastLaneOn(c) {
     // Carl 2026-12-31: on at 100 KOIN (config loops.fastLaneKoin; 0 = off)
     const n = Number((c || {}).fastLaneKoin ?? 100);
@@ -1064,7 +1070,8 @@ class Bot {
     let release;
     const sub = new Promise(r => { release = r; });
     const landed = [];
-    const before = Promise.resolve().then(() => this.chain.balance('koin', this.address)).catch(() => null);
+    const t0 = Date.now();
+    const before = this.koinForCheck();
     const p1 = this.loopTrade({ best: { ...best, extra: [] }, known, c, ch: { onSubmitted: s => release(s), noContinue: true, landed } }, round)
       .then(v => { release(null); return v; }, e => { release(null); throw e; });
     const h0 = this.chain.lastHead && this.chain.lastHead.height;
@@ -1097,7 +1104,9 @@ class Bot {
     }
     const [r1, r2] = await Promise.allSettled([p1, p2]);
     const koinLanded = landed.filter(g => g.l.start === 'koin');
-    if (koinLanded.length) await this.loopReconcile(koinLanded, await before);
+    // a transaction of this pair still not seen in a block may land between the two balance reads and is booked later
+    // from its own receipt: then the landed loops are checked against their receipts, never the balance
+    if (koinLanded.length) await this.loopReconcile(koinLanded, this.unsettledSince(t0) ? null : await before);
     for (const g of landed) await this.loopBook(g, round);
     if (r1.status === 'fulfilled' && r1.value === 'landed' && r2.status === 'fulfilled' && r2.value === 'sent') {
       this.chainOffUntil = Date.now() + 6 * 3600e3;
@@ -1523,6 +1532,12 @@ class Bot {
     const short = new Map(); // W4: KOIN loops the bot can't (fully) take for lack of KOIN, at their full size
     // each loop costs ~3.5-6 KOIN of mana (measured), which refills by itself; the minimum is yours (loops.minProfitKoin)
     const floorK = fromK(c.minProfitKoin);
+    // Carl 2027-01-01: with plenty of mana (more than loops.manaRichKoin, default 50,000) loops down to
+    // loops.manaRichMinKoin (default 0.0001 KOIN) are taken too; at or below it, loops.minProfitKoin again, block by block.
+    // They ride only next to a loop that pays the normal minimum (loops.manaRichAlone true lets them go on their own).
+    const tinyK = this.manaRichFloor(w, c);
+    const loopFloor = tinyK != null ? tinyK : floorK;
+    if (!only) this.lastTinyFloor = tinyK != null ? toK(tinyK) : null;
     let best = null, bestKoin = null; // the loop worth the most; the best KOIN loop (for the VHP-buy choice)
     const pays = []; // every loop that pays now (for sending several in one transaction)
     this.badLoops = this.badLoops || new Map();
@@ -1585,7 +1600,7 @@ class Bot {
       const b = Bot.bestSize(hops, hops[0].rin < capT ? hops[0].rin : capT);
       // per-token minimum (in KOIN value), e.g. loops.minProfitByToken[UP] = 0.00001; otherwise loops.minProfitKoin
       const perTok = l.start !== 'koin' && c.minProfitByToken && c.minProfitByToken[l.start];
-      const minProfit = l.start === 'koin' ? floorK : await this.inToken(l.start, perTok ? fromK(perTok) : floorK);
+      const minProfit = l.start === 'koin' ? loopFloor : await this.inToken(l.start, perTok ? fromK(perTok) : loopFloor);
       if (b.profit < minProfit) { if (l.start === 'koin' && b.profit > 0n && toK(b.profit) > this.lastLoopBest) this.lastLoopBest = toK(b.profit); continue; }
       const plan = this.planSegments(hops, b.amountIn);
       // "best" in the log is what the loop really pays as it would be sent (after splitting into swaps)
@@ -1597,8 +1612,11 @@ class Bot {
       // amounts; a tie goes to KOIN. (Before, any KOIN loop, however small, went ahead of every other-token loop.)
       const value = l.start === 'koin' ? plan.profit : await this.koinValue(l.start, plan.profit);
       const trialToks = trial != null ? this.pinTokens([l.start, ...l.edges.map(e => e.to)]).filter(t => this.onTrial(t)) : undefined;
-      const it = { l, hops, reals, b, plan, value, minProfit, trialToks, cap: capT };
+      // a loop below the normal minimum (only taken while mana is plentiful) never leads a transaction by default
+      const tiny = tinyK != null && !perTok && value < floorK;
+      const it = { l, hops, reals, b, plan, value, minProfit, trialToks, cap: capT, tiny };
       pays.push(it);
+      if (tiny && c.manaRichAlone !== true) continue;
       if (l.start === 'koin' && (!bestKoin || plan.profit > bestKoin.plan.profit)) bestKoin = it;
       if (!best || value > best.value || (value === best.value && l.start === 'koin' && best.l.start !== 'koin')) best = it;
     }
@@ -1619,7 +1637,7 @@ class Bot {
     }
     if (bestKoin && bestKoin.plan.profit >= fromK(c.loopsFirstMinKoin ?? 1)) this.lastGoodLoopAt = Date.now();
     this.reportMissedLoop(missed);
-    if (round === 0 && !compare) { try { await this.trackGaps(pays, short); } catch (e) { this.logEvery('gaps', 3600e3, 'gap book: ' + (e && e.message ? e.message : e)); } }
+    if (round === 0 && !compare) { try { await this.trackGaps(pays.filter(x => !x.tiny), short); } catch (e) { this.logEvery('gaps', 3600e3, 'gap book: ' + (e && e.message ? e.message : e)); } }
     return { best, bestKoin, known, c };
   }
 
@@ -1842,6 +1860,10 @@ class Bot {
     for (const p of [...pays].sort((x, y) => (y.value > x.value ? 1 : y.value < x.value ? -1 : 0))) {
       if (out.length + 1 >= n) break;
       if (p === best) continue;
+      // a loop under the normal minimum (taken only while mana is plentiful) never shares a transaction with a loop
+      // worth more: one moved pool under it would sink the whole transaction. It rides only in the second transaction
+      // (loops.chainExtras), and only with loops like itself (the bigger ones come first in this list)
+      if (p.tiny && (!chained || out.some(x => !x.tiny))) continue;
       // a token on trial: one loop through it per transaction (its trial size is per transaction, not per loop)
       if (p.trialToks && p.trialToks.some(t => trialUsed.has(t))) continue;
       // the whole transaction must stay small enough for a block (compute), whatever the mana
@@ -1967,14 +1989,16 @@ class Bot {
     // AB-098 with two transactions in flight: one KOIN balance before both and one after both, so a shortfall in one
     // can't hide behind the other's gain; the loops that landed are booked together after that check
     const landed = [];
-    const before = group.some(g => g.l.start === 'koin') ? Promise.resolve().then(() => this.chain.balance('koin', this.address)).catch(() => null) : null;
+    const t0 = Date.now();
+    const before = group.some(g => g.l.start === 'koin') ? this.koinForCheck() : null;
     const p1 = this.loopTrade({ best, known, c, ready: [group[0]], ch: { onSubmitted: s => release(s), noContinue: true, landed } }, round)
       .then(v => { release(null); return v; }, e => { release(null); throw e; });
     const first = await sub; // the node took the best loop's transaction (or it ended without being taken)
     const p2 = first ? this.loopTrade({ best, known, c, ready: group.slice(1), ch: { after: first, noContinue: true, landed } }, round) : Promise.resolve(null);
     const [r1, r2] = await Promise.allSettled([p1, p2]);
     const koinLanded = landed.filter(g => g.l.start === 'koin');
-    if (koinLanded.length && before) await this.loopReconcile(koinLanded, await before);
+    // as in loopTradeFast: a transaction still not in a block is booked later from its receipt, so the balance is not used
+    if (koinLanded.length && before) await this.loopReconcile(koinLanded, this.unsettledSince(t0) ? null : await before);
     for (const g of landed) await this.loopBook(g, round);
     // the best loop landed but the second transaction was not in a block within the wait: it may be stuck between
     // nodes (a producer that heard of it before the first refuses its nonce). Back to one transaction for 6 hours
@@ -2029,12 +2053,12 @@ class Bot {
       // AB-098: the bot's KOIN balance as the transaction goes out, read alongside the send (no added wait), so the
       // KOIN profit booked can never be more than the balance really rose
       const koinLoops = group.filter(g => g.l.start === 'koin');
-      const koinBefore = koinLoops.length && !(ch && ch.landed) ? Promise.resolve().then(() => this.chain.balance('koin', this.address)).catch(() => null) : null;
+      const koinBefore = koinLoops.length && !(ch && ch.landed) ? this.koinForCheck() : null;
       // several loops: each keeps its own mana ceiling (LOOP_TX_MANA_KOIN), so the ceiling is that many times one loop's
       // a send that timed out but lands later is booked then (settlePending), with the same rows as below. AB-098: the
-      // late path books from the block receipt (reverted = never booked); the balance cap below needs the balance at
-      // send time, which a late landing no longer has, so it books the planned profit of a receipt that went through
-      const onLate = async late => { Bot.markSent(group, late); this.markGaps(group, 'landed'); this.pinClean(group.flatMap(g => g.pathIds)); for (const g of group) await this.loopBook(g, round); };
+      // late path books from the block receipt (reverted = never booked). The balance at send time is gone by then, so
+      // the KOIN loops book what the receipt's own KOIN transfers show the bot gained, never more than planned
+      const onLate = async late => { Bot.markSent(group, late); if (koinLoops.length) await this.loopReconcile(koinLoops, null); this.markGaps(group, 'landed'); this.pinClean(group.flatMap(g => g.pathIds)); for (const g of group) await this.loopBook(g, round); };
       if (soloNow) this.soloNext = false; // used up by this send, whatever its outcome
       const sendOpts = ch ? { after: ch.after, onSubmitted: ch.onSubmitted } : undefined;
       try { tx = await (group.length > 1 ? this.sign(ops, fromK(LOOP_TX_MANA_KOIN) * BigInt(group.length), onLate, sendOpts) : this.sign(ops, undefined, onLate, sendOpts)); }
@@ -2194,6 +2218,8 @@ class Bot {
       if (group.length > 1) g.info.batch = group.length;
       // the mana is for the whole transaction: count it once (on the first loop), so totals stay right
       if (i === 0 && tx.receipt && tx.receipt.rc_used) g.info.manaUsed = toK(BigInt(tx.receipt.rc_used));
+      // AB-098: the receipt is kept (not written to the ledger) for the profit check when the balance can't be read
+      Object.defineProperty(g, 'txReceipt', { value: tx.receipt || null, writable: true, configurable: true, enumerable: false });
     });
   }
 
@@ -2237,16 +2263,46 @@ class Bot {
   // AB-098: after a loop transaction landed, compare the KOIN it was meant to earn with how much the bot's KOIN balance
   // really rose. Less (or an unreadable balance): each KOIN loop of the transaction books its share of the real rise
   // (realProfit on the loop, 0 when unknown; info.bookedProfit in the record), and the difference is logged and recorded. Never books more than planned.
+  // AB-098 (RUN 8): both balances come from the first node only (chain.primaryBalance: a fail-over node can't raise
+  // what is booked), each with a short deadline so a node that doesn't answer never holds the bot up. When either
+  // balance is missing (that node down, or a late landing with no balance from send time), the check uses the KOIN
+  // transfers in the loops' own block receipts instead; with neither, 0 is booked and the log says why.
   async loopReconcile(koinLoops, before) {
     const planned = koinLoops.reduce((a, g) => a + g.plan.profit, 0n);
     if (planned <= 0n) return;
-    let after = null; try { after = await this.chain.balance('koin', this.address); } catch (e) {}
-    const rose = typeof before === 'bigint' && typeof after === 'bigint' ? after - before : null;
+    let rose = null, how = 'balance';
+    if (typeof before === 'bigint') { const after = await this.koinForCheck(); if (typeof after === 'bigint') rose = after - before; }
+    if (rose == null) { rose = this.receiptKoinGain(koinLoops); how = 'receipt'; }
     if (rose != null && rose >= planned) return;
     const real = rose == null || rose < 0n ? 0n : rose;
     for (const g of koinLoops) { g.realProfit = g.plan.profit * real / planned; g.info.bookedProfit = toK(g.realProfit); }
-    this.log(`loop profit check: planned +${amt(toK(planned))} KOIN, the balance ${rose == null ? 'could not be read (booked 0)' : 'rose ' + amt(toK(rose < 0n ? 0n : rose)) + ' KOIN'}: booked only that`);
-    this.record({ kind: 'loop-reconciled', planned: toK(planned), rose: rose == null ? null : toK(rose), booked: toK(real) });
+    const said = rose == null ? 'the balance could not be read and no receipt showed the KOIN (booked 0)'
+      : (how === 'balance' ? 'the balance rose ' : 'its block receipt shows the bot gained ') + amt(toK(rose < 0n ? 0n : rose)) + ' KOIN';
+    this.log(`loop profit check: planned +${amt(toK(planned))} KOIN, ${said}: booked only that`);
+    this.record({ kind: 'loop-reconciled', planned: toK(planned), rose: rose == null ? null : toK(rose), booked: toK(real), from: rose == null ? null : how });
+  }
+  // a send since t0 that is still not seen in a block (it may land at any time, and is booked from its receipt then)
+  unsettledSince(t0) { return !!this.unsettled && [...this.unsettled.values()].some(u => u && u.at >= t0); }
+  // the bot's KOIN balance for the profit check: first node only, null if it doesn't answer within loops.checkReadMs
+  koinForCheck() {
+    const ms = Number((this.cfg.loops || {}).checkReadMs ?? 5000);
+    const read = Promise.resolve().then(() => (this.chain.primaryBalance || this.chain.balance).call(this.chain, 'koin', this.address)).catch(() => null);
+    let timer;
+    const stop = new Promise(r => { timer = setTimeout(() => r(null), ms); }); // kept referenced: the check always ends
+    return Promise.race([read, stop]).then(v => { clearTimeout(timer); return typeof v === 'bigint' ? v : null; });
+  }
+  // what the KOIN loops' transactions really paid the bot, from each one's block receipt (each transaction once); null
+  // if any of them has no readable receipt
+  receiptKoinGain(koinLoops) {
+    const seen = new Map();
+    for (const g of koinLoops) {
+      const r = g.txReceipt, id = g.info && g.info.tx;
+      if (!r || !id) return null;
+      if (!seen.has(id)) seen.set(id, r);
+    }
+    let sum = 0n;
+    for (const r of seen.values()) { const n = netTransfer(r.events, this.address, 'koin'); if (n == null) return null; sum += n; }
+    return sum;
   }
 
   // Split a loop into one swap per venue run: consecutive KoinDX hops go through the router in one call,
@@ -2380,7 +2436,7 @@ class Bot {
       // (after a VHP buy the KOIN and VHP pool changed: loops are priced again)
       if (!loopFirst && priced && !bought) loopFirst = early;
       // a quiet bot is a working bot: say what it's watching every 5 minutes
-      this.logEvery('watching', 300e3, `watching: block ${h.height} via ${this.chain.node || '?'} | VHP edge ${this.lastEdge == null ? '?' : this.lastEdge.toFixed(2) + '%'} (buys at ${this.cfg.vhp.minEdgePct}%+${(this.lastStop ?? +(this.cfg.vhp.stopEdgePct || 0)) > 0 ? `, down to ${this.lastStop ?? this.cfg.vhp.stopEdgePct}%` : this.lastStop != null && this.cfg.vhp.stopEdgePct > 0 ? ', down to 1:1 (flush)' : ''}) | loops worth taking: ${this.lastLoopCount ?? '…'} (best +${this.lastLoopBest == null ? '?' : amt(this.lastLoopBest)} KOIN, min ${this.cfg.loops.minProfitKoin}${this.fastLoops() ? ', every block' : ''})${this.loopStarts().some(x => x !== 'koin') ? ` | other-token loops watched ${this.lastWatchedOther ?? '…'}, paying ${this.lastOtherCount ?? '…'}${this.lastWatchedOther > 0 && this.lastOtherPriced === 0 ? ' (none priced: the bot holds none of their start tokens, mana is low, or they are parked after a refusal)' : ''}` : ''}${this.lastMissed && this.lastMissed.more >= fromK(this.cfg.loops.minProfitKoin) ? ` | missed for lack of KOIN: +${toK(this.lastMissed.more).toFixed(2)} KOIN (needs ${Math.ceil(toK(this.lastMissed.need))} more)` : ''}${this.quietLine()}${this.gapLine()}${this.live ? '' : ' | paper mode'}`);
+      this.logEvery('watching', 300e3, `watching: block ${h.height} via ${this.chain.node || '?'} | VHP edge ${this.lastEdge == null ? '?' : this.lastEdge.toFixed(2) + '%'} (buys at ${this.cfg.vhp.minEdgePct}%+${(this.lastStop ?? +(this.cfg.vhp.stopEdgePct || 0)) > 0 ? `, down to ${this.lastStop ?? this.cfg.vhp.stopEdgePct}%` : this.lastStop != null && this.cfg.vhp.stopEdgePct > 0 ? ', down to 1:1 (flush)' : ''}) | loops worth taking: ${this.lastLoopCount ?? '…'} (best +${this.lastLoopBest == null ? '?' : amt(this.lastLoopBest)} KOIN, min ${this.cfg.loops.minProfitKoin}${this.lastTinyFloor ? `, ${this.lastTinyFloor} riding along while mana is over ${Number(this.cfg.loops.manaRichKoin ?? 50000).toLocaleString('en-US')}` : ''}${this.fastLoops() ? ', every block' : ''})${this.loopStarts().some(x => x !== 'koin') ? ` | other-token loops watched ${this.lastWatchedOther ?? '…'}, paying ${this.lastOtherCount ?? '…'}${this.lastWatchedOther > 0 && this.lastOtherPriced === 0 ? ' (none priced: the bot holds none of their start tokens, mana is low, or they are parked after a refusal)' : ''}` : ''}${this.lastMissed && this.lastMissed.more >= fromK(this.cfg.loops.minProfitKoin) ? ` | missed for lack of KOIN: +${toK(this.lastMissed.more).toFixed(2)} KOIN (needs ${Math.ceil(toK(this.lastMissed.need))} more)` : ''}${this.quietLine()}${this.gapLine()}${this.live ? '' : ' | paper mode'}`);
       if (loopFirst || !priced || bought) await this.loopCheck(0, loopFirst);
       this.noteScan();
     } catch (e) {
