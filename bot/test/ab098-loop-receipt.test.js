@@ -49,7 +49,14 @@ test('a loop sent but not in a block yet is not booked; it is booked once its bl
   // another one that went through: booked then, once
   bot.chain.send = async () => ({ id: '0xlate', receipt: { reverted: false }, included: false });
   await bot.loopTrade({ best: loop(bot), known: () => true, c: bot.cfg.loops });
-  bot.chain.confirmedTx = async () => ({ state: 'ok', trx: { receipt: { reverted: false } } });
+  // RUN 8: a late landing books what its receipt's KOIN transfers show (here: the full plan)
+  const { utils } = require('koilib'), { ADDR } = require('../src/chain');
+  const vi = v => { const o = []; while (v >= 0x80n) { o.push(Number((v & 0x7fn) | 0x80n)); v >>= 7n; } o.push(Number(v)); return o; };
+  const bf = (n, a) => { const b = [...utils.decodeBase58(a)]; return [(n << 3) | 2, ...vi(BigInt(b.length)), ...b]; };
+  const tr = (from, to, v) => ({ source: ADDR.KOIN, name: 'token.transfer_event', data: Buffer.from([...bf(1, from), ...bf(2, to), 0x18, ...vi(v)]).toString('base64') });
+  const me = fakeSigner.getAddress(), pool = '1PooLxxxxxxxxxxxxxxxxxxxxxxxxxxxx';
+  const events = [tr(me, pool, lp.plan.amountIn), tr(pool, me, lp.plan.amountIn + lp.plan.profit)];
+  bot.chain.confirmedTx = async () => ({ state: 'ok', trx: { receipt: { reverted: false, events } } });
   await bot.settlePending(); await bot.settlePending();
   assert.strictEqual(bot.stats.loopProfit, lp.plan.profit, 'booked once, from the receipt');
   assert.strictEqual(bot.earned, 0n, 'loop profit is never earned KOIN for reinvesting (Carl 2026-12-18)');
