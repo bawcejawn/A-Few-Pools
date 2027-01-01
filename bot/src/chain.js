@@ -153,6 +153,24 @@ function txGains(events) {
   return Object.keys(out).length ? out : null;
 }
 
+// AB-098: what one transaction moved for one owner in one token, from its receipt's transfer events (in minus out).
+// null when the receipt has no events to read (unknown, never taken as 0)
+function netTransfer(events, owner, token) {
+  if (!Array.isArray(events) || !owner) return null;
+  const src = contractAddr(token);
+  let net = 0n;
+  for (const e of events) {
+    if (!e || e.source !== src || e.name !== 'token.transfer_event' || !e.data) continue;
+    let d; try { d = pbRead(Buffer.from(e.data, 'base64')); } catch (x) { return null; }
+    if (typeof d[3] !== 'bigint') return null; // a cut-off event is unreadable, never a 0
+    const v = d[3];
+    const who = raw => (raw && raw.length ? utils.encodeBase58(new Uint8Array(raw)) : null);
+    if (who(d[2]) === owner) net += v;
+    if (who(d[1]) === owner) net -= v;
+  }
+  return net;
+}
+
 function makeChain(rpcUrls, verifyUrls = [], { spreadUrls = [], chainId = MAINNET_ID } = {}) {
   const provider = resilient(new Provider(rpcUrls));
   // 2026-12-21: after the first node took a transaction, the same signed transaction also goes to these nodes, so it
@@ -737,4 +755,4 @@ function loadSigner(wif) {
   return Signer.fromWif(wif.trim());
 }
 
-module.exports = { MAINNET_ID, nonceOf, nonceB64, txGains, upgradeView, TRANSPORT, DEADLINE, encodeTransfer, GUARD_ABI, timed, resilient, makeChain, loadSigner, ADDR, LoopCore: globalThis.LoopCore, isOwn, ownParts, contractAddr, decodeOracle };
+module.exports = { MAINNET_ID, nonceOf, nonceB64, txGains, netTransfer, upgradeView, TRANSPORT, DEADLINE, encodeTransfer, GUARD_ABI, timed, resilient, makeChain, loadSigner, ADDR, LoopCore: globalThis.LoopCore, isOwn, ownParts, contractAddr, decodeOracle };
