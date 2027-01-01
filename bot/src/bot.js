@@ -1041,6 +1041,12 @@ class Bot {
   // out at once, alone, after the same checks as always (code pins, Guard list, nodes agreeing on the reserves). The
   // full pass then runs as before, and its extra loops go in a second transaction right behind it (loops.chainExtras),
   // or in the next round when that is off.
+  // the lower loop minimum while mana is plentiful (raw KOIN units), or null: normal minimum
+  manaRichFloor(w, c) {
+    const at = Number(c.manaRichKoin ?? 50000), min = Number(c.manaRichMinKoin ?? 0.0001);
+    if (!(at > 0) || !(min > 0) || !(min < Number(c.minProfitKoin)) || !w || typeof w.mana !== 'bigint') return null;
+    return w.mana > fromK(at) ? fromK(min) : null;
+  }
   fastLaneOn(c) {
     // Carl 2026-12-31: on at 100 KOIN (config loops.fastLaneKoin; 0 = off)
     const n = Number((c || {}).fastLaneKoin ?? 100);
@@ -1523,6 +1529,12 @@ class Bot {
     const short = new Map(); // W4: KOIN loops the bot can't (fully) take for lack of KOIN, at their full size
     // each loop costs ~3.5-6 KOIN of mana (measured), which refills by itself; the minimum is yours (loops.minProfitKoin)
     const floorK = fromK(c.minProfitKoin);
+    // Carl 2027-01-01: with plenty of mana (more than loops.manaRichKoin, default 50,000) loops down to
+    // loops.manaRichMinKoin (default 0.0001 KOIN) are taken too; at or below it, loops.minProfitKoin again, block by block.
+    // They ride only next to a loop that pays the normal minimum (loops.manaRichAlone true lets them go on their own).
+    const tinyK = this.manaRichFloor(w, c);
+    const loopFloor = tinyK != null ? tinyK : floorK;
+    if (!only) this.lastTinyFloor = tinyK != null ? toK(tinyK) : null;
     let best = null, bestKoin = null; // the loop worth the most; the best KOIN loop (for the VHP-buy choice)
     const pays = []; // every loop that pays now (for sending several in one transaction)
     this.badLoops = this.badLoops || new Map();
@@ -1585,7 +1597,7 @@ class Bot {
       const b = Bot.bestSize(hops, hops[0].rin < capT ? hops[0].rin : capT);
       // per-token minimum (in KOIN value), e.g. loops.minProfitByToken[UP] = 0.00001; otherwise loops.minProfitKoin
       const perTok = l.start !== 'koin' && c.minProfitByToken && c.minProfitByToken[l.start];
-      const minProfit = l.start === 'koin' ? floorK : await this.inToken(l.start, perTok ? fromK(perTok) : floorK);
+      const minProfit = l.start === 'koin' ? loopFloor : await this.inToken(l.start, perTok ? fromK(perTok) : loopFloor);
       if (b.profit < minProfit) { if (l.start === 'koin' && b.profit > 0n && toK(b.profit) > this.lastLoopBest) this.lastLoopBest = toK(b.profit); continue; }
       const plan = this.planSegments(hops, b.amountIn);
       // "best" in the log is what the loop really pays as it would be sent (after splitting into swaps)
@@ -1597,8 +1609,11 @@ class Bot {
       // amounts; a tie goes to KOIN. (Before, any KOIN loop, however small, went ahead of every other-token loop.)
       const value = l.start === 'koin' ? plan.profit : await this.koinValue(l.start, plan.profit);
       const trialToks = trial != null ? this.pinTokens([l.start, ...l.edges.map(e => e.to)]).filter(t => this.onTrial(t)) : undefined;
-      const it = { l, hops, reals, b, plan, value, minProfit, trialToks, cap: capT };
+      // a loop below the normal minimum (only taken while mana is plentiful) never leads a transaction by default
+      const tiny = tinyK != null && !perTok && value < floorK;
+      const it = { l, hops, reals, b, plan, value, minProfit, trialToks, cap: capT, tiny };
       pays.push(it);
+      if (tiny && c.manaRichAlone !== true) continue;
       if (l.start === 'koin' && (!bestKoin || plan.profit > bestKoin.plan.profit)) bestKoin = it;
       if (!best || value > best.value || (value === best.value && l.start === 'koin' && best.l.start !== 'koin')) best = it;
     }
@@ -1619,7 +1634,7 @@ class Bot {
     }
     if (bestKoin && bestKoin.plan.profit >= fromK(c.loopsFirstMinKoin ?? 1)) this.lastGoodLoopAt = Date.now();
     this.reportMissedLoop(missed);
-    if (round === 0 && !compare) { try { await this.trackGaps(pays, short); } catch (e) { this.logEvery('gaps', 3600e3, 'gap book: ' + (e && e.message ? e.message : e)); } }
+    if (round === 0 && !compare) { try { await this.trackGaps(pays.filter(x => !x.tiny), short); } catch (e) { this.logEvery('gaps', 3600e3, 'gap book: ' + (e && e.message ? e.message : e)); } }
     return { best, bestKoin, known, c };
   }
 
@@ -1842,6 +1857,10 @@ class Bot {
     for (const p of [...pays].sort((x, y) => (y.value > x.value ? 1 : y.value < x.value ? -1 : 0))) {
       if (out.length + 1 >= n) break;
       if (p === best) continue;
+      // a loop under the normal minimum (taken only while mana is plentiful) never shares a transaction with a loop
+      // worth more: one moved pool under it would sink the whole transaction. It rides only in the second transaction
+      // (loops.chainExtras), and only with loops like itself (the bigger ones come first in this list)
+      if (p.tiny && (!chained || out.some(x => !x.tiny))) continue;
       // a token on trial: one loop through it per transaction (its trial size is per transaction, not per loop)
       if (p.trialToks && p.trialToks.some(t => trialUsed.has(t))) continue;
       // the whole transaction must stay small enough for a block (compute), whatever the mana
@@ -2380,7 +2399,7 @@ class Bot {
       // (after a VHP buy the KOIN and VHP pool changed: loops are priced again)
       if (!loopFirst && priced && !bought) loopFirst = early;
       // a quiet bot is a working bot: say what it's watching every 5 minutes
-      this.logEvery('watching', 300e3, `watching: block ${h.height} via ${this.chain.node || '?'} | VHP edge ${this.lastEdge == null ? '?' : this.lastEdge.toFixed(2) + '%'} (buys at ${this.cfg.vhp.minEdgePct}%+${(this.lastStop ?? +(this.cfg.vhp.stopEdgePct || 0)) > 0 ? `, down to ${this.lastStop ?? this.cfg.vhp.stopEdgePct}%` : this.lastStop != null && this.cfg.vhp.stopEdgePct > 0 ? ', down to 1:1 (flush)' : ''}) | loops worth taking: ${this.lastLoopCount ?? '…'} (best +${this.lastLoopBest == null ? '?' : amt(this.lastLoopBest)} KOIN, min ${this.cfg.loops.minProfitKoin}${this.fastLoops() ? ', every block' : ''})${this.loopStarts().some(x => x !== 'koin') ? ` | other-token loops watched ${this.lastWatchedOther ?? '…'}, paying ${this.lastOtherCount ?? '…'}${this.lastWatchedOther > 0 && this.lastOtherPriced === 0 ? ' (none priced: the bot holds none of their start tokens, mana is low, or they are parked after a refusal)' : ''}` : ''}${this.lastMissed && this.lastMissed.more >= fromK(this.cfg.loops.minProfitKoin) ? ` | missed for lack of KOIN: +${toK(this.lastMissed.more).toFixed(2)} KOIN (needs ${Math.ceil(toK(this.lastMissed.need))} more)` : ''}${this.quietLine()}${this.gapLine()}${this.live ? '' : ' | paper mode'}`);
+      this.logEvery('watching', 300e3, `watching: block ${h.height} via ${this.chain.node || '?'} | VHP edge ${this.lastEdge == null ? '?' : this.lastEdge.toFixed(2) + '%'} (buys at ${this.cfg.vhp.minEdgePct}%+${(this.lastStop ?? +(this.cfg.vhp.stopEdgePct || 0)) > 0 ? `, down to ${this.lastStop ?? this.cfg.vhp.stopEdgePct}%` : this.lastStop != null && this.cfg.vhp.stopEdgePct > 0 ? ', down to 1:1 (flush)' : ''}) | loops worth taking: ${this.lastLoopCount ?? '…'} (best +${this.lastLoopBest == null ? '?' : amt(this.lastLoopBest)} KOIN, min ${this.cfg.loops.minProfitKoin}${this.lastTinyFloor ? `, ${this.lastTinyFloor} riding along while mana is over ${Number(this.cfg.loops.manaRichKoin ?? 50000).toLocaleString('en-US')}` : ''}${this.fastLoops() ? ', every block' : ''})${this.loopStarts().some(x => x !== 'koin') ? ` | other-token loops watched ${this.lastWatchedOther ?? '…'}, paying ${this.lastOtherCount ?? '…'}${this.lastWatchedOther > 0 && this.lastOtherPriced === 0 ? ' (none priced: the bot holds none of their start tokens, mana is low, or they are parked after a refusal)' : ''}` : ''}${this.lastMissed && this.lastMissed.more >= fromK(this.cfg.loops.minProfitKoin) ? ` | missed for lack of KOIN: +${toK(this.lastMissed.more).toFixed(2)} KOIN (needs ${Math.ceil(toK(this.lastMissed.need))} more)` : ''}${this.quietLine()}${this.gapLine()}${this.live ? '' : ' | paper mode'}`);
       if (loopFirst || !priced || bought) await this.loopCheck(0, loopFirst);
       this.noteScan();
     } catch (e) {
