@@ -634,7 +634,10 @@ class Bot {
     const top = sorted.slice(0, n);
     const extra = Math.ceil(n / 6);
     if (sorted.length <= n || extra <= 0) return top;
-    const pool = sorted.slice(n).filter((l, i) => i < n || l.edges.length <= 2);
+    // 2027-01-02: also every loop further down whose rates already pay (edge over 1), up to 300 (each is a size search, and the list is rebuilt when pools move): with small pools in
+    // the list, the first n by gap can be dust that pays nothing, and the loop that pays the most must still be watched
+    let paying = 0;
+    const pool = sorted.slice(n).filter((l, i) => i < n || l.edges.length <= 2 || (l.edge > 1 && paying++ < 300));
     const sized = [];
     for (const l of pool) { try { const p = LoopCore.estimate(l).profit; if (p > 0n) sized.push({ l, p }); } catch (e) {} }
     sized.sort((a, b) => (b.p > a.p ? 1 : b.p < a.p ? -1 : 0));
@@ -1046,6 +1049,13 @@ class Bot {
     const at = Number(c.manaRichKoin ?? 50000), min = Number(c.manaRichMinKoin ?? 0.0001);
     if (!(at > 0) || !(min > 0) || !(min < Number(c.minProfitKoin)) || !w || typeof w.mana !== 'bigint') return null;
     return w.mana > fromK(at) ? fromK(min) : null;
+  }
+  // how long until a transaction of small loops alone may go again (0 = now); loops.manaRichEverySec, 0 = no spacing
+  tinyWaitMs(c) {
+    const n = Number((c || {}).manaRichEverySec ?? 60);
+    const ms = Number.isFinite(n) && n > 0 ? n * 1000 : 0;
+    const left = (this.lastTinySendAt || 0) + ms - Date.now();
+    return left > 0 ? left : 0;
   }
   fastLaneOn(c) {
     // Carl 2026-12-31: on at 100 KOIN (config loops.fastLaneKoin; 0 = off)
@@ -1616,7 +1626,9 @@ class Bot {
       const tiny = tinyK != null && !perTok && value < floorK;
       const it = { l, hops, reals, b, plan, value, minProfit, trialToks, cap: capT, tiny };
       pays.push(it);
-      if (tiny && c.manaRichAlone !== true) continue;
+      // alone (loops.manaRichAlone), a transaction of small loops only goes every loops.manaRichEverySec (default 60 s):
+      // each send keeps the bot busy until its block, and a big gap must not wait behind dust more often than that
+      if (tiny && (c.manaRichAlone !== true || this.tinyWaitMs(c) > 0)) continue;
       if (l.start === 'koin' && (!bestKoin || plan.profit > bestKoin.plan.profit)) bestKoin = it;
       if (!best || value > best.value || (value === best.value && l.start === 'koin' && best.l.start !== 'koin')) best = it;
     }
@@ -2060,6 +2072,7 @@ class Bot {
       // the KOIN loops book what the receipt's own KOIN transfers show the bot gained, never more than planned
       const onLate = async late => { Bot.markSent(group, late); if (koinLoops.length) await this.loopReconcile(koinLoops, null); this.markGaps(group, 'landed'); this.pinClean(group.flatMap(g => g.pathIds)); for (const g of group) await this.loopBook(g, round); };
       if (soloNow) this.soloNext = false; // used up by this send, whatever its outcome
+      if (group.every(g => g.tiny)) this.lastTinySendAt = Date.now(); // small loops alone: the next such send waits (tinyWaitMs)
       const sendOpts = ch ? { after: ch.after, onSubmitted: ch.onSubmitted } : undefined;
       try { tx = await (group.length > 1 ? this.sign(ops, fromK(LOOP_TX_MANA_KOIN) * BigInt(group.length), onLate, sendOpts) : this.sign(ops, undefined, onLate, sendOpts)); }
       catch (e) {
@@ -2436,7 +2449,7 @@ class Bot {
       // (after a VHP buy the KOIN and VHP pool changed: loops are priced again)
       if (!loopFirst && priced && !bought) loopFirst = early;
       // a quiet bot is a working bot: say what it's watching every 5 minutes
-      this.logEvery('watching', 300e3, `watching: block ${h.height} via ${this.chain.node || '?'} | VHP edge ${this.lastEdge == null ? '?' : this.lastEdge.toFixed(2) + '%'} (buys at ${this.cfg.vhp.minEdgePct}%+${(this.lastStop ?? +(this.cfg.vhp.stopEdgePct || 0)) > 0 ? `, down to ${this.lastStop ?? this.cfg.vhp.stopEdgePct}%` : this.lastStop != null && this.cfg.vhp.stopEdgePct > 0 ? ', down to 1:1 (flush)' : ''}) | loops worth taking: ${this.lastLoopCount ?? '…'} (best +${this.lastLoopBest == null ? '?' : amt(this.lastLoopBest)} KOIN, min ${this.cfg.loops.minProfitKoin}${this.lastTinyFloor ? `, ${this.lastTinyFloor} riding along while mana is over ${Number(this.cfg.loops.manaRichKoin ?? 50000).toLocaleString('en-US')}` : ''}${this.fastLoops() ? ', every block' : ''})${this.loopStarts().some(x => x !== 'koin') ? ` | other-token loops watched ${this.lastWatchedOther ?? '…'}, paying ${this.lastOtherCount ?? '…'}${this.lastWatchedOther > 0 && this.lastOtherPriced === 0 ? ' (none priced: the bot holds none of their start tokens, mana is low, or they are parked after a refusal)' : ''}` : ''}${this.lastMissed && this.lastMissed.more >= fromK(this.cfg.loops.minProfitKoin) ? ` | missed for lack of KOIN: +${toK(this.lastMissed.more).toFixed(2)} KOIN (needs ${Math.ceil(toK(this.lastMissed.need))} more)` : ''}${this.quietLine()}${this.gapLine()}${this.live ? '' : ' | paper mode'}`);
+      this.logEvery('watching', 300e3, `watching: block ${h.height} via ${this.chain.node || '?'} | VHP edge ${this.lastEdge == null ? '?' : this.lastEdge.toFixed(2) + '%'} (buys at ${this.cfg.vhp.minEdgePct}%+${(this.lastStop ?? +(this.cfg.vhp.stopEdgePct || 0)) > 0 ? `, down to ${this.lastStop ?? this.cfg.vhp.stopEdgePct}%` : this.lastStop != null && this.cfg.vhp.stopEdgePct > 0 ? ', down to 1:1 (flush)' : ''}) | loops worth taking: ${this.lastLoopCount ?? '…'} (best +${this.lastLoopBest == null ? '?' : amt(this.lastLoopBest)} KOIN, min ${this.cfg.loops.minProfitKoin}${this.lastTinyFloor ? `, ${this.lastTinyFloor.toFixed(8).replace(/0+$/, '')} ${this.cfg.loops.manaRichAlone === true ? 'for small loops' : 'riding along'} while mana is over ${Number(this.cfg.loops.manaRichKoin ?? 50000).toLocaleString('en-US')}${this.cfg.loops.manaRichAlone === true && this.tinyWaitMs(this.cfg.loops) > 0 ? ' (small loops alone: at most one send every ${Number(this.cfg.loops.manaRichEverySec ?? 60)} s)' : ''}` : ''}${this.fastLoops() ? ', every block' : ''})${this.loopStarts().some(x => x !== 'koin') ? ` | other-token loops watched ${this.lastWatchedOther ?? '…'}, paying ${this.lastOtherCount ?? '…'}${this.lastWatchedOther > 0 && this.lastOtherPriced === 0 ? ' (none priced: the bot holds none of their start tokens, mana is low, or they are parked after a refusal)' : ''}` : ''}${this.lastMissed && this.lastMissed.more >= fromK(this.cfg.loops.minProfitKoin) ? ` | missed for lack of KOIN: +${toK(this.lastMissed.more).toFixed(2)} KOIN (needs ${Math.ceil(toK(this.lastMissed.need))} more)` : ''}${this.quietLine()}${this.gapLine()}${this.live ? '' : ' | paper mode'}`);
       if (loopFirst || !priced || bought) await this.loopCheck(0, loopFirst);
       this.noteScan();
     } catch (e) {
@@ -3837,27 +3850,70 @@ class Bot {
 
   // Results over the last 24 h, 7 days, 30 days and since the first trade, from the ledger (this mode only).
   // Loop profits are kept per start token: KOIN loops in KOIN, UP loops in UP (never added together).
+  // 2027-01-02: the ledger grows with every loop (thousands a day with the small-loop minimum), and the heartbeat asked
+  // for these totals twice every 30 min, each time reading and parsing the whole file. Now the file is read once and
+  // then only the bytes added since; only vhp-buy and loop rows of this mode are kept, in short form, and rows older
+  // than 31 days are folded into one total for "all". A file that got shorter (replaced or restored) is read again.
   periodTotals() {
-    let rows = [];
-    try { rows = fs.readFileSync(path.join(this.dataDir, 'ledger.jsonl'), 'utf8').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch (e) { return null; } }).filter(r => r && r.mode === this.cfg.mode); } catch (e) {}
+    const lt = this.ledgerTotalsRows();
     const now = Date.now();
+    const blank = () => ({ buys: 0, koinOnVhp: 0, vhpGot: 0, extraVhp: 0, loops: 0, loopProfitKoin: 0, other: {} });
     const one = days => {
       const since = days ? now - days * 864e5 : 0;
-      const o = { buys: 0, koinOnVhp: 0, vhpGot: 0, extraVhp: 0, loops: 0, loopProfitKoin: 0, other: {} };
-      for (const r of rows) {
-        const t = new Date(r.t).getTime();
-        if (!(t >= since)) continue;
-        if (r.kind === 'vhp-buy') { o.buys++; o.koinOnVhp += +r.koinIn || 0; o.vhpGot += +r.vhpOut || 0; o.extraVhp += +r.extraVhp || 0; }
-        else if (r.kind === 'loop') {
-          const start = Array.isArray(r.path) ? r.path[0] : 'koin';
-          if (start === 'koin') { o.loops++; o.loopProfitKoin += loopProfitOf(r); } // what it really made (bookedProfit)
-          else { const x = o.other[start] = o.other[start] || { loops: 0, profit: 0 }; x.loops++; x.profit += +r.profit || 0; }
-        }
-      }
+      const o = blank();
+      if (!days && lt.old) Bot.addTotals(o, lt.old);
+      for (const r of lt.rows) if (r.t >= since) Bot.addRow(o, r);
       return o;
     };
-    const first = rows.find(r => r.kind === 'vhp-buy' || r.kind === 'loop');
-    return { d1: one(1), d7: one(7), d30: one(30), all: one(0), since: first ? first.t : null };
+    return { d1: one(1), d7: one(7), d30: one(30), all: one(0), since: lt.first };
+  }
+  static addRow(o, r) {
+    if (r.kind === 'vhp-buy') { o.buys++; o.koinOnVhp += r.koinIn; o.vhpGot += r.vhpOut; o.extraVhp += r.extraVhp; }
+    else if (r.start === 'koin') { o.loops++; o.loopProfitKoin += r.profit; } // what it really made (bookedProfit)
+    else { const x = o.other[r.start] = o.other[r.start] || { loops: 0, profit: 0 }; x.loops++; x.profit += r.profit; }
+  }
+  static addTotals(o, a) {
+    for (const k of ['buys', 'koinOnVhp', 'vhpGot', 'extraVhp', 'loops', 'loopProfitKoin']) o[k] += a[k];
+    for (const [t, x] of Object.entries(a.other)) { const y = o.other[t] = o.other[t] || { loops: 0, profit: 0 }; y.loops += x.loops; y.profit += x.profit; }
+  }
+  ledgerTotalsRows() {
+    const file = path.join(this.dataDir, 'ledger.jsonl');
+    const fresh = () => ({ size: 0, rest: Buffer.alloc(0), rows: [], old: null, first: null, ino: null });
+    let c = this._ledgerTotals || (this._ledgerTotals = fresh());
+    let st; try { st = fs.statSync(file); } catch (e) { this._ledgerTotals = fresh(); return this._ledgerTotals; }
+    // the first bytes tell a replaced file (a restore keeps the same name and inode) from a longer one
+    const head = () => { try { const fd = fs.openSync(file, 'r'); try { const b = Buffer.alloc(Math.min(256, st.size)); fs.readSync(fd, b, 0, b.length, 0); return b; } finally { fs.closeSync(fd); } } catch (e) { return null; } };
+    if (st.size < c.size || (c.ino != null && st.ino !== c.ino) || (c.head && c.size > 0 && !(head() || Buffer.alloc(0)).subarray(0, c.head.length).equals(c.head))) c = this._ledgerTotals = fresh();
+    c.ino = st.ino;
+    if (st.size > c.size) {
+      let buf;
+      try {
+        const fd = fs.openSync(file, 'r');
+        try { buf = Buffer.alloc(st.size - c.size); const got = fs.readSync(fd, buf, 0, buf.length, c.size); buf = buf.subarray(0, got); } finally { fs.closeSync(fd); }
+      } catch (e) { return c; }
+      if (!c.size) c.head = Buffer.from(buf.subarray(0, 256));
+      c.size += buf.length;
+      const all = c.rest.length ? Buffer.concat([c.rest, buf]) : buf;
+      const cut = all.lastIndexOf(10); // up to the last full line; a line still being written waits for the next read
+      c.rest = Buffer.from(cut < 0 ? all : all.subarray(cut + 1));
+      if (cut >= 0) {
+        for (const line of all.subarray(0, cut).toString('utf8').split('\n')) {
+          if (!line) continue;
+          let r; try { r = JSON.parse(line); } catch (e) { continue; }
+          if (!r || r.mode !== this.cfg.mode || (r.kind !== 'vhp-buy' && r.kind !== 'loop')) continue;
+          if (c.first == null) c.first = r.t;
+          const t = new Date(r.t).getTime();
+          if (!(t >= 0)) continue; // no usable time: counted in no period (as before)
+          if (r.kind === 'vhp-buy') c.rows.push({ t, kind: r.kind, koinIn: +r.koinIn || 0, vhpOut: +r.vhpOut || 0, extraVhp: +r.extraVhp || 0 });
+          else { const start = Array.isArray(r.path) ? r.path[0] : 'koin'; c.rows.push({ t, kind: r.kind, start, profit: start === 'koin' ? loopProfitOf(r) : (+r.profit || 0) }); }
+        }
+      }
+    }
+    // rows past 31 days count only in "all": folded into one total (ledger rows are written in time order)
+    const edge = Date.now() - 31 * 864e5;
+    let k = 0; while (k < c.rows.length && c.rows[k].t < edge) k++;
+    if (k) { const o = c.old || { buys: 0, koinOnVhp: 0, vhpGot: 0, extraVhp: 0, loops: 0, loopProfitKoin: 0, other: {} }; for (const r of c.rows.slice(0, k)) Bot.addRow(o, r); c.old = o; c.rows = c.rows.slice(k); }
+    return c;
   }
 
   todayTotals() {
