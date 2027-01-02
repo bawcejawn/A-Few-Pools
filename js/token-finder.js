@@ -66,9 +66,6 @@
       const kp = kv.prices(links, KOIN);
       for (const l of links) { const v = kv.poolKoin(kp, l).koin || 0; l.rows.forEach(r => { r.koin = v; }); }
       for (const t of T.values()) { const v = kp.get(t.id); t.koin = v ? v.koin : 0; t.koinLiq = t.pools.reduce((m, r) => Math.max(m, r.koin), 0); }
-      // KoinDX's pools have no dollar value while its server is down: the deepest pool is then sized from its KOIN
-      const koinUsd = ownPx.get(KOIN) || 0;
-      if (koinUsd) for (const t of T.values()) t.liq = Math.max(t.liq, t.koinLiq * koinUsd);
     }
     for (const t of T.values()) {
       if (ownPx.has(t.id)) t.price = ownPx.get(t.id);

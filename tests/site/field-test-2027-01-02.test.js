@@ -14,18 +14,10 @@ const ours = { prices_usd: { KOIN: 0.01, vUSDC: 1 }, pools: [
   { token_a: { symbol: 'KOIN', id: KOIN, amount: '35000' }, token_b: { symbol: 'vUSDC', id: VUSDC, amount: '350' }, fee_percent: 3, usd: 700, priced: 'both' },
   { token_a: { symbol: 'VHP', id: VHP, amount: '100' }, token_b: { symbol: 'KOIN', id: KOIN, amount: '100' }, fee_percent: 1, usd: 1, priced: 'one side' },
 ] };
-// KoinDX's server is down: its pools come from the chain without a dollar value
-const pairs = [{ token0: { id: VHP, symbol: 'VHP' }, token1: { id: KOIN, symbol: 'KOIN' }, reserve0: '295000', reserve1: '295000', reserveUSD: '0' }];
 
 test('a pool with a dollar price on one side only does not halve its token\'s price', () => {
   const t = F.build({ ours, kv: KV }).get(VHP);
   assert.ok(Math.abs(t.price - 0.01) < 1e-9, `VHP trades 1:1 with KOIN at $0.01, got $${t.price}`);
-});
-
-test('with KoinDX\'s server down the deepest pool is still the deep KoinDX one', () => {
-  const t = F.build({ ours, pairs, kv: KV }).get(VHP);
-  assert.ok(Math.abs(t.price - 0.01) < 1e-9);
-  assert.ok(Math.abs(t.liq - 5900) < 1, `295,000 VHP + 295,000 KOIN at $0.01, got $${t.liq}`);
 });
 
 test('Launch page: something that is no address says so, and a failed check never stays on "Checking"', () => {
@@ -39,4 +31,5 @@ test('the totals wait until every pool is known', () => {
   const s = src('js/pools.js');
   assert.match(s, /if \(!FOUND\) for \(const id of \['sPools', 'sTvl'\]\) \$\(id\)\.textContent = '…'/);
   assert.match(s, /console\.warn\('discover', e\)\)\.then\(\(\) => \{ if \(!FOUND\) \{ FOUND = true; \w+\(\); \} \}\)/, 'a failed search shows what was read');
+  assert.match(s, /first\.catch\(\(\) => \{\}\)\.then\(discover\)/, 'the search does not wait for the statistics file');
 });
