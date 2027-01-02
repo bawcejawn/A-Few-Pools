@@ -182,6 +182,7 @@
   const RANK = { KOIN: 0, vETH: 1, UP: 2, vUSDT: 8, vUSDC: 9 };
   const rank = sym => (sym in RANK ? RANK[sym] : 5);
   let LOADED = false;
+  let FOUND = false; // true once every pool is known (the finder is done, or an earlier visit saved them): no totals before that
   async function loadPools() {
     if (!pool) { POOLS = []; return; }
     // all pools at once (one request each, in parallel) instead of one after another
@@ -226,6 +227,7 @@
       for (const t of arr(c.extra).map(cacheToken).filter(Boolean)) addToken(t);
       for (const pr of arr(c.pairs)) if (Array.isArray(pr) && own(T, pr[0]) && own(T, pr[1]) && !CFG.pairs.some(([x, y]) => x === pr[0] && y === pr[1])) CFG.pairs.push([pr[0], pr[1]]);
       POOLS = arr(c.pools).map(cachePool).filter(Boolean);
+      FOUND = POOLS.length > window.POOLS_CONFIG.pairs.length;
       for (const p of POOLS) SEEN[[p.A, p.B].sort().join('/')] = p;
       if (typeof c.owner === 'string' && B58.test(c.owner)) OWNER = c.owner;
     } catch (e) {}
@@ -665,6 +667,7 @@
     $('sPools').textContent = String(POOLS.length);
     paintUnits();
     $('sTvl').textContent = money(POOLS.reduce((a, p) => a + poolVal(p), 0));
+    if (!FOUND) for (const id of ['sPools', 'sTvl']) $(id).textContent = '…'; // only some of the pools are read so far
     if ($('sVol')) $('sVol').textContent = VOL ? money(Object.values(VOL).reduce((a, v) => a + volVal(v), 0)) : '—';
   }
   function renderWallet() {
@@ -2298,7 +2301,7 @@
     if (saved) W.address = saved;
     $('cA').addEventListener('change', () => { $('cAxRow').hidden = $('cA').value !== '__other'; });
     $('cB').addEventListener('change', () => { $('cBxRow').hidden = $('cB').value !== '__other'; });
-    const discover = () => discoverPools().then(added => { if (added) return loadMarket().then(refresh); }).catch(e => console.warn('discover', e));
+    const discover = () => discoverPools().then(added => { if (added) return loadMarket().then(refresh); }).catch(e => console.warn('discover', e)).then(() => { if (!FOUND) { FOUND = true; renderPools(); } });
     loadCache(); loadKdxCache(); renderActs(); renderAll(); loadMarket().then(renderAdd); refresh().then(renderStats).then(discover);
     // a failed read (a slow or busy node) tries again after 30 seconds instead of waiting 5 minutes with no number
     let volRetry = null;
