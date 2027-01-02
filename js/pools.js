@@ -395,7 +395,7 @@
   // deepest, js/koin-value.js) times KOIN's dollar price, so both units say the same thing. Display only.
   const usdPx = sym => {
     const v = koinMap().get(T[sym].id);
-    if (T[sym].usd || sym === 'KOIN' || !v || (v.ours && v.hops === 1 && v.routes === 1)) return pxOf(sym); // our KOIN pool alone: that is pxOf
+    if (T[sym].usd || sym === 'KOIN' || !v || v.ours) return pxOf(sym); // our KOIN pool sets it: that is pxOf
     return v.koin * KOIN_USD || pxOf(sym);
   };
   const valOf = (sym, raw) => fromRaw(raw, T[sym].dec) * (inKoin() ? koinOf(sym) : usdPx(sym));

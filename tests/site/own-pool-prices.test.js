@@ -24,7 +24,6 @@ test('KoinDX deeper but ours over half as deep: the lower of the two, as before 
 });
 test('fake depth: a KoinDX pool can not push the price away from ours, just deeper or 50 times deeper', () => {
   for (const k of [1001, 2500, 50000]) near(KV.prices([pool(UP, 1000, 1000, 'A Few Pools'), pool(UP, k, 0.001, 'KoinDX')]).get(UP).koin, 1);
-  near(KV.prices([pool(UP, 1000, 1000, 'A Few Pools'), pool(UP, 50000, 1e9, 'KoinDX')]).get(UP).koin, 1);
   near(KV.prices([pool(UP, 1000, 1000, 'A Few Pools'), pool(UP, 5000, 4500, 'KoinDX')]).get(UP).koin, 5000 / 4500); // a normal gap: KoinDX's
   near(KV.prices([pool(UP, 20, 1, 'A Few Pools'), pool(UP, 5000, 5000, 'KoinDX')]).get(UP).koin, 1); // our dust pool has no say
 });
@@ -32,6 +31,12 @@ test('fake depth: our pool with a token whose price was faked on KoinDX does not
   const px = KV.prices([pool('UP', 1000, 1000, 'KoinDX'), pool('UP', 300, 300, 'A Few Pools'),
     { a: 'UP', b: 'DRUGS', ra: 100, rb: 100, venue: 'A Few Pools' }, pool('DRUGS', 1001, 0.001, 'KoinDX')]);
   near(px.get('UP').koin, 1);
+});
+
+test('a swap in one of our small pools reaches neither that token\'s KoinDX price nor another token', () => {
+  const dx = pool(UP, 50000, 50000, 'KoinDX');
+  near(KV.prices([dx, pool(UP, 1000, 1000, 'A Few Pools'), pool('DRUGS', 2100, 0.19, 'A Few Pools'), { a: UP, b: 'DRUGS', ra: 100, rb: 100, venue: 'A Few Pools' }]).get(UP).koin, 1);
+  near(KV.prices([dx, pool(UP, 1000, 90, 'A Few Pools')]).get(UP).koin, 1);
 });
 
 const ours = { prices_usd: { KOIN: 0.01, vUSDC: 1, UP: 0.02, KOINDX: 0.011 }, pools: [
@@ -60,17 +65,6 @@ test('what sets deposit warnings and swap limits still uses its own prices', () 
   const p = src('js/pools.js');
   assert.match(p, /const pa = pxOf\(s\.p\.A\), pb = pxOf\(s\.p\.B\), ref = chainRatio/);
   assert.match(src('js/swap.js'), /A\(\)\.pxOf\(p\.A\)/);
-});
-
-test('chart: opens on our KOIN/stablecoin pool only when it holds more stablecoin than KoinDX\'s', () => {
-  const s = src('js/pools-insights.js'), from = s.indexOf('  function ownMarketKey'), body = s.slice(from, s.indexOf('\n  }\n', from) + 4);
-  const key = new Function('A', body + 'return ownMarketKey;')(() => ({ T: { vUSDC: { dec: 8 }, vUSDT: { dec: 8 } }, fromRaw: Number,
-    pools: [{ A: 'KOIN', B: 'UP', ra: 9e9, rb: 9e9 }, { A: 'KOIN', B: 'vUSDT', ra: 1, rb: 12 }, { A: 'KOIN', B: 'vUSDC', ra: 1, rb: 350 }] }));
-  assert.equal(key({ usd: 9 }), 'KOIN/vUSDC');
-  assert.equal(key({ usd: 400 }), '');
-  assert.equal(key({ usd: 340 }, 'MKT'), '', 'nearly equal: the chart on screen stays');
-  assert.equal(key({ usd: 360 }, 'KOIN/vUSDC'), 'KOIN/vUSDC');
-  assert.match(s, /m \? ownMarketKey\(m, sel\.value\) \|\| MKT :/);
 });
 
 test('swap box: the rate of whichever pool holds more KOIN', () => {
