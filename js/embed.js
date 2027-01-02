@@ -56,6 +56,12 @@
     if (r && kp.price > 0 && !kp.thin && r.koin > 0 && 2 * r.koinSide * kp.price >= MIN_POOL_USD) return r.koin * kp.price;
     return null;
   }
+  // per token, the rate of whichever pool holds more KOIN: KoinDX's or ours (Carl, 2027-01-02)
+  function deeper(kdx, own) {
+    const out = { ...kdx };
+    for (const [id, r] of Object.entries(own || {})) if (!out[id] || r.koinSide >= out[id].koinSide) out[id] = r;
+    return out;
+  }
   // rough amount out: value in dollars, before price impact and fees. null when a price is missing or thin.
   function estimate(amount, from, to, kp) {
     const a = +cleanAmount(amount);
@@ -114,7 +120,7 @@
     throw last || new Error('no node answered');
   }
 
-  g.AFPEmbed = { SITE, NODES, findToken, cleanAmount, parse, swapUrl, usdOf, estimate, fmt, embedCode, shareUrl, rpc };
+  g.AFPEmbed = { SITE, NODES, findToken, cleanAmount, parse, swapUrl, usdOf, deeper, estimate, fmt, embedCode, shareUrl, rpc };
 
   // ---------- the box (browser only) ----------
   if (typeof document === 'undefined' || !document.getElementById('ebBox')) return;
@@ -156,8 +162,9 @@
   async function prices() {
     try {
       const call = (m, p) => rpc(m, p);
-      const [kp, rates] = await Promise.all([g.KoinPrice.read(call), g.KoinPrice.koinRates ? g.KoinPrice.koinRates(call).catch(() => ({})) : {}]);
-      KP = kp ? Object.assign(kp, { rates }) : false;
+      const [kp, rates, own] = await Promise.all([g.KoinPrice.read(call), g.KoinPrice.koinRates ? g.KoinPrice.koinRates(call).catch(() => ({})) : {},
+        g.KoinPrice.ownRates ? g.KoinPrice.ownRates(call).catch(() => ({})) : {}]);
+      KP = kp ? Object.assign(kp, { rates: deeper(rates, own) }) : false;
     } catch (e) { KP = false; }
     render();
   }

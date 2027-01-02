@@ -196,6 +196,23 @@
     return out;
   }
 
-  g.KoinPrice = { KOIN_PAIRS, MORE_PAIRS, koinRates, KOIN, VETH, VUSDT, VUSDC, OWN, POOLS, OWN_PAIRS, MIN_POOL_USD, OUTLIER_PCT, THIN_USD, SHALLOW_USD, REF_MAX_PCT,
+  // The same for A Few Pools' own KOIN/token pools: { [token id]: { koin, koinSide } }. No such pool, or a failed read:
+  // left out. Display only (the swap box uses whichever of the two pools holds more KOIN).
+  async function ownRates(call, b58 = base58, ids = Object.keys(KOIN_PAIRS), own = OWN) {
+    const out = {}, ak = unbase58(KOIN);
+    await Promise.all(ids.map(async tok => {
+      try {
+        const at = unbase58(tok);
+        const d = pb(bytes((await call('chain.read_contract', { contract_id: own, entry_point: 0x5c137711, args: b64([0x0a, ak.length, ...ak, 0x12, at.length, ...at]) })).result));
+        if (!d[1] || !d[2] || !d[3]) return;
+        const a = b58(d[2]), b = b58(d[3]), ra = Number(d[4] || 0n) / 1e8, rb = Number(d[5] || 0n) / 1e8;
+        const [k, q] = a === KOIN && b === tok ? [ra, rb] : b === KOIN && a === tok ? [rb, ra] : [0, 0];
+        if (k > 0 && q > 0) out[tok] = { koin: k / q, koinSide: k };
+      } catch (e) { /* left out */ }
+    }));
+    return out;
+  }
+
+  g.KoinPrice = { ownRates, KOIN_PAIRS, MORE_PAIRS, koinRates, KOIN, VETH, VUSDT, VUSDC, OWN, POOLS, OWN_PAIRS, MIN_POOL_USD, OUTLIER_PCT, THIN_USD, SHALLOW_USD, REF_MAX_PCT,
     weightedMedian, fromPools, offChainCheck, read, base58, unbase58, forget: () => TOKENS.clear() };
 })(typeof window !== 'undefined' ? window : globalThis);

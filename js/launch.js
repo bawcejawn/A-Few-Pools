@@ -201,7 +201,12 @@
     const pair = L().checkPair(base, token, untaxed(official()).map(t => t.id));
     if (!pair.ok) { say(esc(pair.reason), true); return; }
     say('Checking the token on the chain…');
-    const r = await readAll(base, token);
+    let r;
+    try { r = await readAll(base, token); } catch (e) {
+      if (my !== S.seq) return;
+      say('Could not read this token from the chain just now. Check the address and try again.', true); // never leave "Checking..." on the page
+      throw e; // guarded() shows the reason
+    }
     if (my !== S.seq) return; // a newer check started meanwhile
     S = { ...S, base, token, tok: r.tok, check: r.res, state: r.state, lock: r.lock || null, tax: r.tax, who: A().wallet || '' };
     const res = r.res, tok = r.tok;
