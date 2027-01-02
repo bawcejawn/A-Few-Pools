@@ -204,7 +204,7 @@
     let r;
     try { r = await readAll(base, token); } catch (e) {
       if (my !== S.seq) return;
-      say('The token could not be checked. Look at the address and try again.', true); // never leave "Checking..." on the page
+      say('Could not read this token from the chain just now. Check the address and try again.', true); // never leave "Checking..." on the page
       throw e; // guarded() shows the reason
     }
     if (my !== S.seq) return; // a newer check started meanwhile

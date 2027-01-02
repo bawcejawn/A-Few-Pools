@@ -24,7 +24,7 @@ test('Launch page: something that is no address says so, and a failed check neve
   const L = require('../../js/launch-rules.js');
   assert.match(L.checkPair(KOIN, 'garbage', [KOIN]).reason, /not a Koinos token address/);
   assert.match(L.checkPair(KOIN, KOIN, [KOIN]).reason, /different token/);
-  assert.match(src('js/launch.js'), /try \{ r = await readAll\(base, token\); \} catch \(e\) \{[\s\S]{0,160}could not be checked[\s\S]{0,160}throw e;/);
+  assert.match(src('js/launch.js'), /try \{ r = await readAll\(base, token\); \} catch \(e\) \{[\s\S]{0,160}Could not read this token[\s\S]{0,160}throw e;/);
 });
 
 test('the totals wait until every pool is known', () => {
