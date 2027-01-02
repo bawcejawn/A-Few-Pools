@@ -175,6 +175,9 @@
     // the offer board (Escrow + Cross-chain swap pages): no owner; initialize sets the listing fee, which the page
     // rebuilds itself (offersSetupOps), so the file can not change it
     offers: { what: 'offers-deploy', name: 'offer board', script: 'contracts/offers/deploy.js', init: 'initialize with the 1 vUSDT listing fee to the A Few Pools fee wallet' },
+    // the upgradeable escrow (AB-263): the connected owner wallet is its owner; the fee settings are fixed here as in
+    // the script (escrowSetupOps rebuilds them), so the file can not change them
+    escrow: { what: 'escrow-deploy', name: 'escrow', script: 'contracts/escrow/deploy.js', init: 'initialize with your wallet as owner and the published fee settings' },
     // the swap lock (Cross-chain swap page): only through makeSwaplock below, which adds its own checks
     swaplock: { what: 'swaplock-deploy', name: 'swap lock', script: 'contracts/swaplock/deploy.js', init: 'initialize with the published fee wallet, fee, KOIN cap and token list' },
   };
@@ -212,6 +215,7 @@
       ['Paid by (owner wallet)', String(tx.header.payer || '')],
       ...(kind === 'sharelock' ? [['Pool contract it holds shares of', String(f.pool || '')]]
         : kind === 'offers' ? [['Owner of the contract', 'none (nobody can change or replace it)'], ['Listing fee', '1 vUSDT to 17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ']]
+          : kind === 'escrow' ? [['Owner of the contract', String(f.owner || '')], ['Fee', '0.15% of each side, at most 30 vUSDT or 30 vUSDC a side'], ['Fees go to', ESCROW_SETTINGS.fee_to]]
           : kind === 'swaplock' ? [['Owner of the contract', 'none (nobody can change or replace it)'], ...(want.settingRows || [])]
           : [['Owner of the contract', String(f.owner || '')]]),
       ['Code fingerprint', sha || '?'],
@@ -250,6 +254,52 @@
       (await c.functions.initialize({ ...OFFERS_SETTINGS }, { onlyOperation: true })).operation,
     ]));
   }
+  // The two operations of the escrow set-up, exactly as contracts/escrow/deploy.js makes them (same fixed settings as
+  // there: 0.15% a side to the fee wallet, capped at 30 vUSDT / 30 vUSDC in base units; the test compares both).
+  const ESCROW_SETTINGS = {
+    fee_to: '17sSArs9dkLDbDjt9Vj3vjKz3Uw3o7pvQJ',
+    fee_bps: 15,
+    caps: [
+      { token: '12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh', cap: '3000000000' },
+      { token: '1N8iYrYEJdCVK1rhbqv3qZUzHcpoeKmFnj', cap: '3000000000' },
+    ],
+  };
+  async function escrowSetupOps(Contract, abi, contract, bytecodeB64, owner) {
+    const c = new Contract({ id: contract, abi: JSON.parse(JSON.stringify(abi)) });
+    return JSON.parse(JSON.stringify([
+      { upload_contract: { contract_id: contract, bytecode: String(bytecodeB64), abi: JSON.stringify(abi), authorizes_call_contract: true, authorizes_transaction_application: true, authorizes_upload_contract: true } },
+      (await c.functions.initialize({ owner, settings: JSON.parse(JSON.stringify(ESCROW_SETTINGS)) }, { onlyOperation: true })).operation,
+    ]));
+  }
+  // AB-322, as the swap lock below. SWITCHED OFF: the card stays hidden and every file is refused until ESCROW_CLEARED
+  // holds the sha256 of the cleared build; any other build stays refused (contracts/escrow/deploy.js reads it too). Only turn it on in a pull request of its own, after the follow-up audit has cleared exactly this build and the
+  // owner says so in chat. The description (ABI) and initialize's bytes are pinned: an ABI without `caps` would drop the
+  // caps silently, and the file and the page would still agree with each other.
+  const ESCROW_CLEARED = false;
+  const ESCROW_ABI_SHA256 = '16ba7ace3fb25891c095a5c97bafe2d3e27c5ba23ae8e661d98dc91ec7ec029b'; // of JSON.stringify(abi)
+  // initialize: the owner (25 bytes, compared with the connected wallet by the operations check), then the fee wallet
+  // 17sSArs…, 0.15%, and caps of 30 vUSDT and 30 vUSDC
+  const ESCROW_INIT = { entry_point: 1192148610, args: /^0a19[0-9a-f]{50}12630a19004b5a904b1e553af014d978e2e8ac259e2c849fb7fd7722b3100f1a210a1900106a6a7ffa707fbce797547c6ed09da4e944122822d45de81080bcc1960b1a210a1900e7d03c99fdbf09de32386d9ad275387d050d58ad3a3a38741080bcc1960b$/ };
+  const isSha = x => /^[0-9a-f]{64}$/.test(String(x || ''));
+  const makeEscrow = cleared => ({
+    cleared,
+    shown: cfg => isSha(cleared) && !(((cfg || {}).escrowUpgradeable || {}).mainnet || []).length,
+    async check(text, want, abi) {
+      const refuse = m => ({ ok: false, errors: [m] });
+      if (!isSha(cleared)) return refuse('The escrow set-up is switched off until its audit is finished.');
+      if (want.wasmSha256 !== cleared) return refuse('This page does not name the audited escrow build.');
+      if (!abi || await sha256Hex(new TextEncoder().encode(JSON.stringify(abi))) !== ESCROW_ABI_SHA256) return refuse('This page\'s description of the escrow is not the audited one.');
+      const r = await checkPreparedFrozen('escrow', text, want);
+      if (!r.tx) return r;
+      const no = m => { r.errors.push(m); r.ok = false; };
+      const u = (r.tx.operations[0] || {}).upload_contract || {}, i = (r.tx.operations[1] || {}).call_contract || {};
+      let args = ''; try { args = hex(fromB64url(i.args)); } catch (e) {}
+      if (await sha256Hex(new TextEncoder().encode(String(u.abi))) !== ESCROW_ABI_SHA256) no('The description (ABI) in the file is not the audited one.');
+      if (i.contract_id !== r.file.contract || i.entry_point !== ESCROW_INIT.entry_point || !ESCROW_INIT.args.test(args)) no('The settings are not exactly the approved ones (fee wallet, 0.15% a side, caps of 30 vUSDT and 30 vUSDC).');
+      return r;
+    },
+  });
+  const escrow = makeEscrow(ESCROW_CLEARED);
   // Owner page "Send prepared swap lock setup" (contracts/swaplock/deploy.js, Cross-chain swap page).
   // SWITCHED OFF: the card stays hidden and every file is refused until SWAPLOCK_CLEARED is true. Only turn it on in a
   // pull request of its own, after the follow-up audit has cleared exactly this build and the owner says so in chat.
@@ -310,6 +360,6 @@
     },
   });
   const swaplock = makeSwaplock(SWAPLOCK_CLEARED);
-  const api = { NOT_CLEARED, mayUpload, checkPrepared, checkSigned, checkPreparedBaskets, basketsSetupOps, checkPreparedVotes, votesSetupOps, checkPreparedSharelock, sharelockSetupOps, checkPreparedOffers, offersSetupOps, swaplock };
-  if (typeof module === 'object' && module.exports) module.exports = { ...api, makeSwaplock }; else root.AFPPrepared = api;
+  const api = { NOT_CLEARED, mayUpload, ESCROW_CLEARED, checkPrepared, checkSigned, checkPreparedBaskets, basketsSetupOps, checkPreparedVotes, votesSetupOps, checkPreparedSharelock, sharelockSetupOps, checkPreparedOffers, offersSetupOps, escrow, escrowSetupOps, ESCROW_SETTINGS, swaplock };
+  if (typeof module === 'object' && module.exports) module.exports = { ...api, makeSwaplock, makeEscrow }; else root.AFPPrepared = api;
 })(typeof window !== 'undefined' ? window : globalThis);

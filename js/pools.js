@@ -1180,7 +1180,14 @@
   // upload with all three flags on plus initialize with the 1 vUSDT listing fee to the fee wallet. No owner. The page
   // only sends the exact committed build (js/p2p-board.js names the same fingerprint; a test checks both).
   const OFFERS_WASM_SHA256 = '83959847db9e119451b97a11e729ce05cccd80f65ed7a075f94a17217fae1e9a';
+  // Escrow set-up (one time, Escrow swap page), the same way: contracts/escrow/deploy.js; the upload with all three flags
+  // on plus initialize with the connected owner wallet and the published fee settings (AB-263). The script also refuses
+  // a key that was ever used (AB-264) and reads everything back afterwards. js/escrow-page.js names the same fingerprint.
+  const ESCROW_WASM_SHA256 = '911fe25bca4ee81688f05eb1d098f33afd8c59b79d889b65aee1a113441d2773';
   const FROZEN_SETUP = {
+    escrow: { name: 'escrow', abi: () => window.ESCROW_ABI, get sha() { return ESCROW_WASM_SHA256; }, file: 'escrow-deploy-tx-signed.json',
+      check: (t, w) => window.AFPPrepared.escrow.check(t, w, window.ESCROW_ABI), ops: (abi, c, b, owner) => window.AFPPrepared.escrowSetupOps(Contract, abi, c, b, owner),
+      title: 'Set up the escrow', intro: 'This uploads the escrow contract for the Escrow swap page and makes this wallet its owner. New code later needs this wallet, a public 24-hour notice AND the contract key.' },
     offers: { name: 'offer board', abi: () => window.OFFERS_ABI, sha: OFFERS_WASM_SHA256, file: 'offers-deploy-tx-signed.json',
       check: (t, w) => window.AFPPrepared.checkPreparedOffers(t, w), ops: (abi, c, b) => window.AFPPrepared.offersSetupOps(Contract, abi, c, b),
       title: 'Set up the offer board', intro: 'This uploads the offer board for the Escrow swap and Cross-chain swap pages. Each listing will cost 1 vUSDT, paid to the A Few Pools fee wallet. Nobody owns the board and its code can never be replaced. This wallet only pays the mana.' },
@@ -1203,6 +1210,11 @@
     return doSendFrozen('swaplock', fileObj);
   };
   const doSendVotes = fileObj => doSendFrozen('votes', fileObj);
+  const escrowSetupOn = () => { const s = window.AFPPrepared && window.AFPPrepared.escrow; return !!(s && s.shown(CFG)); }; // as swaplockOn
+  const doSendEscrow = fileObj => {
+    if (!escrowSetupOn()) throw new Error('The escrow set-up is switched off. Nothing was sent.');
+    return doSendFrozen('escrow', fileObj);
+  };
   const doSendOffers = fileObj => doSendFrozen('offers', fileObj);
   const doSendSharelock = fileObj => doSendFrozen('sharelock', fileObj);
   async function doSendFrozen(kind, fileObj) {
@@ -2286,6 +2298,9 @@
     $('vtSend').onclick = () => { $('vtFile').value = ''; $('vtFile').click(); };
     $('vtFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(fo => { mustBeCleared(VOTES_WASM_SHA256, 'Roadmap votes'); return doSendVotes(fo); })(f); };
     $('slSetup').hidden = !!lockContract(); // the retired one does not count: its replacement still has to be set up
+    if ($('esSetup')) $('esSetup').hidden = !escrowSetupOn();
+    $('esSend').onclick = () => { $('esFile').value = ''; $('esFile').click(); };
+    $('esFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(doSendEscrow)(f); };
     if ($('obSetup')) $('obSetup').hidden = !!CFG.offers;
     $('obSend').onclick = () => { $('obFile').value = ''; $('obFile').click(); };
     $('obFile').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) guarded(fo => { mustBeCleared(OFFERS_WASM_SHA256, 'offer board'); return doSendOffers(fo); })(f); };

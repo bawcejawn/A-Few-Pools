@@ -45,6 +45,9 @@ Lane tags say which chat/lane should do it: [COORD] coordinator, [SEC] security 
 - Still open: F6 pay-me links, F3 Base tab (maybe; check depth first).
 
 ## Ideas (anything noticed mid-task goes here; not yet approved work)
+- Offer board (js/p2p-board.js sendBoardAction): read the board contract's code again after the wallet signed, right before sending, as the escrow page does (AB-262).
+- Going live with the new escrow (contracts/escrow): after the upload one pull request adds its address to js/code-pin.js ADDRESSES and POOLS_CONFIG.escrowUpgradeable, and updates Terms section 6D with a new version.
+- Bot: a loop transaction that lands late (booked by settlePending/onLate) books its planned profit with no KOIN balance check, so it may show more than it made (2026-12-31, noticed on the booked-profit fix).
 - DONE 2027-01-01 (PR 436): Bot: a loop transaction that lands late (booked by settlePending/onLate) books its planned profit with no KOIN balance check, so it may show more than it made (2026-12-31, noticed on the booked-profit fix).
 - [ ] (2026-12-30, needs Carl's OK) Add js/koindx-pools.js to the RED list (CLAUDE.md, .claude/settings.json, scripts/check.mjs): it names the KoinDX pools the swap page may use while KoinDX's server is down.
 - [SITE] The swap review window says the aggregator fee is "Waived because this route uses an A Few Pools pool" on every swap with no fee, also when none is used (two tokens outside FEE_TOKENS, or a dust amount). The swap box now says "None on this swap"; doSwap in js/swap.js should use the same touchesOwn(r) test (found 2026-12-30).

@@ -16,7 +16,7 @@
 // Each list holds the live build and, during a migration, the one reviewed build that replaces it. When a new build is
 // uploaded, a pull request adds its fingerprint here (and later drops the old one). A test keeps the new builds the
 // same as the pins on the Owner page (js/pools.js POOL_WASM_SHA256, BASKETS_WASM_SHA256, VOTES_WASM_SHA256,
-// SHARELOCK_WASM_SHA256), except a build that is not cleared for upload (js/prepared-upload.js NOT_CLEARED): that one is
+// SHARELOCK_WASM_SHA256, ESCROW_WASM_SHA256), except a build that is not cleared for upload (js/prepared-upload.js NOT_CLEARED): that one is
 // never listed here.
 (function (g) {
   'use strict';
@@ -34,7 +34,11 @@
     shareLock: Object.freeze([
       '6909c35315e0052f9d08ce0e635ee5eaea796013b19548fd0e51ee1b21ff00b1', // Share lock v2 (the retired v1 is never sent to)
     ]),
-    escrowUpgradeable: Object.freeze([]), // afp-escrow/1: its pin comes with its upload (POOLS_CONFIG.escrowUpgradeable; POOLS_CONFIG.escrow is the old sealed v1)
+    // the upgradeable escrow (AB-262). js/escrow-page.js names the escrow it is about to send to.
+    // Its address comes with its upload: ADDRESSES below and POOLS_CONFIG.escrowUpgradeable, in one pull request
+    escrowUpgradeable: Object.freeze([
+      '911fe25bca4ee81688f05eb1d098f33afd8c59b79d889b65aee1a113441d2773', // afp-escrow/1 (contracts/escrow/build/release)
+    ]),
   });
   // The reviewed address(es) of each role (AB-201). A new contract address goes live only by adding it here, in a reviewed
   // pull request. Share lock v2 and the upgradeable escrow are not uploaded yet, so nothing may be sent to them.
