@@ -391,8 +391,13 @@
     return KPX;
   };
   const koinOf = sym => { const t = T[sym], v = t && koinMap().get(t.id); return v ? v.koin : 0; };
-  // dollars: the token's usual dollar price, or its KOIN price times KOIN's dollar price when it has none
-  const usdPx = sym => pxOf(sym) || koinOf(sym) * KOIN_USD;
+  // dollars: a token counted as $1 (`usd` in js/pools-config.js) and KOIN at their own dollar price; any other token at its KOIN price (our pool's when ours is the
+  // deepest, js/koin-value.js) times KOIN's dollar price, so both units say the same thing. Display only.
+  const usdPx = sym => {
+    const v = koinMap().get(T[sym].id);
+    if (T[sym].usd || sym === 'KOIN' || !v || (v.ours && v.hops === 1 && v.routes === 1)) return pxOf(sym); // our KOIN pool alone: that is pxOf
+    return v.koin * KOIN_USD || pxOf(sym);
+  };
   const valOf = (sym, raw) => fromRaw(raw, T[sym].dec) * (inKoin() ? koinOf(sym) : usdPx(sym));
   // a pool counts both sides; a side with no price only when no route links that pool to KOIN (then the pool is '—')
   const poolVal = p => { const a = valOf(p.A, p.ra), b = valOf(p.B, p.rb); return a && b ? a + b : 0; };

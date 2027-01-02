@@ -65,10 +65,15 @@
     if (kv && kv.prices) {
       const kp = kv.prices(links, KOIN);
       for (const l of links) { const v = kv.poolKoin(kp, l).koin || 0; l.rows.forEach(r => { r.koin = v; }); }
-      for (const t of T.values()) { const v = kp.get(t.id); t.koin = v ? v.koin : 0; t.koinLiq = t.pools.reduce((m, r) => Math.max(m, r.koin), 0); }
+      for (const t of T.values()) { const v = kp.get(t.id); t.koin = v ? v.koin : 0; t.koinOurs = !!(v && v.ours); t.koinLiq = t.pools.reduce((m, r) => Math.max(m, r.koin), 0); }
     }
+    // Dollars, the same rule as in KOIN (Carl, 2027-01-02): our price when our pool is the token's deepest, else the KOIN
+    // price of its deepest pool (t.koin) times KOIN's dollar price. KOIN and the $1 tokens keep our own price.
+    const koinUsd = ownPx.get(KOIN) || 0, usd1 = t => t.official && (t.sym === 'vUSDT' || t.sym === 'vUSDC');
     for (const t of T.values()) {
-      if (ownPx.has(t.id)) t.price = ownPx.get(t.id);
+      const own = ownPx.get(t.id) || 0;
+      if (own && (t.id === KOIN || usd1(t) || !(t.koin > 0) || !koinUsd || t.koinOurs)) t.price = own;
+      else if (t.koin > 0 && koinUsd) t.price = t.koin * koinUsd;
       t.pools.sort((x, y) => y.usd - x.usd);
     }
     // look-alikes the official list names (read on chain), whatever any other list says about them

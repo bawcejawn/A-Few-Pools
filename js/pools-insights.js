@@ -252,7 +252,19 @@
     const t0 = norm(p.token0.id), t1 = norm(p.token1.id);
     const sym = id => Object.values(T).find(t => t.id === id)?.sym;
     if (!sym(t0) || !sym(t1)) return null;
-    return { id, t0, t1, A: 'KOIN', B: sym(t0) === 'KOIN' ? sym(t1) : sym(t0) };
+    return { id, t0, t1, usd: bestUsd, A: 'KOIN', B: sym(t0) === 'KOIN' ? sym(t1) : sym(t0) };
+  }
+  // Our own deepest KOIN/stablecoin pool, when it holds more stablecoin than KoinDX's deepest one (m): its chart then
+  // opens first (Carl, 2027-01-02: the price comes from our pool when ours is the deeper one).
+  // now: the chart shown at the moment. It keeps its place until the other one is 10% bigger, so it never flips back and forth.
+  function ownMarketKey(m, now) {
+    const { T, pools, fromRaw } = A(), isUsd = s => s === 'vUSDT' || s === 'vUSDC';
+    let key = '', most = m ? m.usd * (pools.some(p => `${p.A}/${p.B}` === now) ? 0.9 : 1.1) : 0;
+    for (const p of pools) {
+      const usd = p.A === 'KOIN' && isUsd(p.B) ? fromRaw(p.rb, T[p.B].dec) : p.B === 'KOIN' && isUsd(p.A) ? fromRaw(p.ra, T[p.A].dec) : 0;
+      if (usd > most) { most = usd; key = `${p.A}/${p.B}`; }
+    }
+    return key;
   }
   // KoinDX pairs only report reserves (sync events): a swap is two syncs in a row where one side went up and the other down
   function withSwaps(syncs, src) {
@@ -330,10 +342,10 @@
     if (!A().KDX_DONE && !userPicked) return; // wait for KoinDX's data, so the chart opens straight on the market price
     const keys = A().pools.map(p => `${p.A}/${p.B}`), m = marketPair();
     if (m) keys.unshift(MKT);
-    // the market chart opens first, as soon as KoinDX's data is in (until you pick another chart yourself)
-    const cur = !userPicked && m ? MKT : keys.includes(sel.value) ? sel.value : keys[0];
+    // the market chart (our own KOIN/stablecoin pool when it is the deeper one) opens first, as soon as KoinDX's data is in (until you pick another chart yourself)
+    const cur = !userPicked && m ? ownMarketKey(m, sel.value) || MKT : keys.includes(sel.value) ? sel.value : keys[0];
     if (sel.value && cur !== sel.value) drawn = false;
-    const label = k => (k === MKT ? `KOIN market price (KoinDX KOIN/${m.B})` : `${k} · A Few Pools`);
+    const label = k => (k === MKT ? `KOIN price on KoinDX (KOIN/${m.B})` : `${k} · A Few Pools`);
     const html = keys.map(k => `<option value="${k}" ${k === cur ? 'selected' : ''}>${label(k)}</option>`).join('');
     if (sel.dataset.h !== html) { sel.innerHTML = html; sel.dataset.h = html; }
   }
