@@ -116,7 +116,8 @@
   function checkPair(baseId, tokenId, officialIds) {
     const off = new Set((officialIds || []).map(String));
     if (!off.has(String(baseId))) return { ok: false, reason: 'The base must be KOIN or a token on the official list.' };
-    if (!isAddr(tokenId) || tokenId === baseId) return { ok: false, reason: 'Pick a different token for the other side.' };
+    if (!isAddr(tokenId)) return { ok: false, reason: 'That is not a Koinos token address. It starts with 1 and has about 34 letters and numbers.' };
+    if (tokenId === baseId) return { ok: false, reason: 'Pick a different token for the other side.' };
     return { ok: true, reason: '' };
   }
 

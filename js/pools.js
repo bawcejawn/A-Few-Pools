@@ -182,6 +182,7 @@
   const RANK = { KOIN: 0, vETH: 1, UP: 2, vUSDT: 8, vUSDC: 9 };
   const rank = sym => (sym in RANK ? RANK[sym] : 5);
   let LOADED = false;
+  let FOUND = false; // true once the pool search has ended (or an earlier visit saved its pools): no totals before that
   async function loadPools() {
     if (!pool) { POOLS = []; return; }
     // all pools at once (one request each, in parallel) instead of one after another
@@ -390,8 +391,13 @@
     return KPX;
   };
   const koinOf = sym => { const t = T[sym], v = t && koinMap().get(t.id); return v ? v.koin : 0; };
-  // dollars: the token's usual dollar price, or its KOIN price times KOIN's dollar price when it has none
-  const usdPx = sym => pxOf(sym) || koinOf(sym) * KOIN_USD;
+  // dollars: a token counted as $1 (`usd` in js/pools-config.js) and KOIN at their own dollar price; any other token at its KOIN price (our pool's when ours is the
+  // deepest, js/koin-value.js) times KOIN's dollar price, so both units say the same thing. Display only.
+  const usdPx = sym => {
+    const v = koinMap().get(T[sym].id);
+    if (T[sym].usd || sym === 'KOIN' || !v || v.ours) return pxOf(sym); // our KOIN pool sets it: that is pxOf
+    return v.koin * KOIN_USD || pxOf(sym);
+  };
   const valOf = (sym, raw) => fromRaw(raw, T[sym].dec) * (inKoin() ? koinOf(sym) : usdPx(sym));
   // a pool counts both sides; a side with no price only when no route links that pool to KOIN (then the pool is '—')
   const poolVal = p => { const a = valOf(p.A, p.ra), b = valOf(p.B, p.rb); return a && b ? a + b : 0; };
@@ -665,6 +671,7 @@
     $('sPools').textContent = String(POOLS.length);
     paintUnits();
     $('sTvl').textContent = money(POOLS.reduce((a, p) => a + poolVal(p), 0));
+    if (!FOUND) for (const id of ['sPools', 'sTvl']) $(id).textContent = '…'; // only some of the pools are read so far
     if ($('sVol')) $('sVol').textContent = VOL ? money(Object.values(VOL).reduce((a, v) => a + volVal(v), 0)) : '—';
   }
   function renderWallet() {
@@ -2313,8 +2320,8 @@
     if (saved) W.address = saved;
     $('cA').addEventListener('change', () => { $('cAxRow').hidden = $('cA').value !== '__other'; });
     $('cB').addEventListener('change', () => { $('cBxRow').hidden = $('cB').value !== '__other'; });
-    const discover = () => discoverPools().then(added => { if (added) return loadMarket().then(refresh); }).catch(e => console.warn('discover', e));
-    loadCache(); loadKdxCache(); renderActs(); renderAll(); loadMarket().then(renderAdd); refresh().then(renderStats).then(discover);
+    const discover = () => discoverPools().then(added => { if (added) return loadMarket().then(refresh); }).catch(e => console.warn('discover', e)).then(() => { if (!FOUND) { FOUND = true; renderPools(); } });
+    loadCache(); FOUND = POOLS.length > window.POOLS_CONFIG.pairs.length; loadKdxCache(); renderActs(); renderAll(); loadMarket().then(renderAdd); const first = refresh(); first.then(renderStats).catch(e => console.warn('stats', e)); first.catch(() => {}).then(discover); // the pool search never waits for the statistics file
     // a failed read (a slow or busy node) tries again after 30 seconds instead of waiting 5 minutes with no number
     let volRetry = null;
     const vol = () => loadVolume().catch(e => { console.warn('volume', e); if (!volRetry) volRetry = setTimeout(() => { volRetry = null; vol(); }, 30e3); });

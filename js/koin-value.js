@@ -6,6 +6,12 @@
 //   longer beats a deep market). The value shown is the median of the routes at least half as deep as the deepest.
 //   Nothing is guessed: a token no pool links to KOIN has no price, with the reason.
 //   (BUN and FLOUR are only paired with each other, so they show no value.)
+// - Our pool comes first (Carl, 2027-01-02: "if our pools hold more liquidity, that's where the value should derive
+//   from"): when our KOIN pool of a token is at least as deep as the deepest route, it alone sets the price. Only the
+//   direct pool counts: a swap in one small pool of ours must not reach another token. When another route is deeper the
+//   median above stays, except that a price more than FAR times ours is not believed while our pool holds at least
+//   OWN_MIN KOIN: anyone can open a KoinDX pool at any price. Never the other way (ours the higher one): a swap can push
+//   our own pool up too, so of two prices far apart the lower one is shown.
 // - A pool only sets a price when its priced side holds at least MIN_DEPTH KOIN worth: anyone can open a 1 KOIN pool
 //   at any price, and that must not set a token's value (or inflate the totals).
 // - A pool's value is both of its sides at those prices, or none at all: never one side counted twice or alone.
@@ -14,6 +20,9 @@
   const KEY = 'afp.valueUnit';
   const MAX_HOPS = 4;
   const MIN_DEPTH = 10; // KOIN
+  const OWN = 'A Few Pools'; // the venue name of our own pools
+  const OWN_MIN = 1000; // KOIN
+  const FAR = 1.25;
   const KOIN = '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK';
   const store = () => { try { return g.localStorage || null; } catch (e) { return null; } };
   function get() { const s = store(); let v = null; try { v = s && s.getItem(KEY); } catch (e) {} return v === 'KOIN' ? 'KOIN' : 'USD'; }
@@ -26,9 +35,19 @@
   const num = x => { const n = typeof x === 'bigint' ? Number(x) : +x; return Number.isFinite(n) && n > 0 ? n : 0; };
   // pairs: [{ a, b, ra, rb, venue? }] with token ids and reserves in whole tokens.
   // Returns Map id -> { koin (KOIN per 1 token), hops, depth (KOIN held on the priced side of the weakest pool on the
-  // way), venue }. KOIN itself is { koin: 1, hops: 0 }.
+  // way), venue, ours }. ours: true = priced by our own pools. KOIN itself is { koin: 1, hops: 0 }.
   function prices(pairs, koinId) {
-    const K = koinId || KOIN;
+    const K = koinId || KOIN, all = routes(pairs, K);
+    for (const p of pairs || []) {
+      if (p.venue !== OWN || (p.a !== K && p.b !== K)) continue;
+      const id = p.a === K ? p.b : p.a, k = num(p.a === K ? p.ra : p.rb), q = num(p.a === K ? p.rb : p.ra), v = all.get(id);
+      if (id === K || !v || !(k >= MIN_DEPTH) || !(q > 0)) continue;
+      const koin = k / q;
+      if (k >= v.depth || (k >= OWN_MIN && v.koin > koin * FAR)) all.set(id, { koin, hops: 1, depth: k, venue: OWN, routes: 1, ours: true });
+    }
+    return all;
+  }
+  function routes(pairs, K) {
     const ps = (pairs || []).map(p => ({ a: p.a, b: p.b, ra: num(p.ra), rb: num(p.rb), venue: p.venue || '' }))
       .filter(p => p.a && p.b && p.a !== p.b && p.ra > 0 && p.rb > 0);
     // AB-112: the route with the most KOIN behind it wins, however many steps (at most MAX_HOPS): a route's depth is

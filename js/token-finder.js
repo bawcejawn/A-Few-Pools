@@ -53,7 +53,8 @@
     for (const p of (ours && Array.isArray(ours.pools)) ? ours.pools : []) {
       if (!p || !p.token_a || !p.token_b) continue;
       const a = get(p.token_a.id, p.token_a.symbol), b = get(p.token_b.id, p.token_b.symbol);
-      const ra = num(p.token_a.amount), rb = num(p.token_b.amount), usd = num(p.usd);
+      // 'one side' = only one token has a dollar price there, so p.usd is half the pool: count it as both sides, like every other pool
+      const ra = num(p.token_a.amount), rb = num(p.token_b.amount), usd = num(p.usd) * (p.priced === 'one side' ? 2 : 1);
       if (!a || !b || a === b || !ra || !rb) continue;
       link(a, b, ra, rb, 'A Few Pools', add(a, b, ra, usd, 'A Few Pools', num(p.fee_percent)), add(b, a, rb, usd, 'A Few Pools', num(p.fee_percent)));
       for (const x of [p.token_a, p.token_b]) if (Object.prototype.hasOwnProperty.call(px, x.symbol) && num(px[x.symbol])) ownPx.set(normId(x.id), num(px[x.symbol]));
@@ -64,10 +65,15 @@
     if (kv && kv.prices) {
       const kp = kv.prices(links, KOIN);
       for (const l of links) { const v = kv.poolKoin(kp, l).koin || 0; l.rows.forEach(r => { r.koin = v; }); }
-      for (const t of T.values()) { const v = kp.get(t.id); t.koin = v ? v.koin : 0; t.koinLiq = t.pools.reduce((m, r) => Math.max(m, r.koin), 0); }
+      for (const t of T.values()) { const v = kp.get(t.id); t.koin = v ? v.koin : 0; t.koinOurs = !!(v && v.ours); t.koinLiq = t.pools.reduce((m, r) => Math.max(m, r.koin), 0); }
     }
+    // Dollars, the same rule as in KOIN (Carl, 2027-01-02): our price when our pool is the token's deepest, else the KOIN
+    // price of its deepest pool (t.koin) times KOIN's dollar price. KOIN and the $1 tokens keep our own price.
+    const koinUsd = ownPx.get(KOIN) || 0, usd1 = t => t.official && (t.sym === 'vUSDT' || t.sym === 'vUSDC');
     for (const t of T.values()) {
-      if (ownPx.has(t.id)) t.price = ownPx.get(t.id);
+      const own = ownPx.get(t.id) || 0;
+      if (own && (t.id === KOIN || usd1(t) || !(t.koin > 0) || !koinUsd || t.koinOurs)) t.price = own;
+      else if (t.koin > 0 && koinUsd) t.price = t.koin * koinUsd;
       t.pools.sort((x, y) => y.usd - x.usd);
     }
     // look-alikes the official list names (read on chain), whatever any other list says about them

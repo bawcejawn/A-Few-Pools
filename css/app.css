@@ -64,6 +64,7 @@ html[lang=es] .slipBox[open]>summary::after{content:"Listo"}
   nav.siteNav .links,nav.siteNav .navMore{display:none}
   nav.siteNav .langPick{display:none}
   nav.siteNav .unitPick{display:none}
+  nav.siteNav .unitPick + .navW{margin-left:auto}
   nav.siteNav .brand{font-size:17px}
   nav.siteNav .navW>button,.siteNav .navW>a{min-height:40px;font-size:14.5px;padding:8px 14px;border-radius:12px}
   /* wallet choices open as a sheet above the tab bar, never under or over the menu */
