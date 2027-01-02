@@ -6,7 +6,7 @@
 // koinos.config.js, scripts/) to a temp folder, puts the PULL REQUEST's assembly/ source in it, installs with
 // --ignore-scripts and builds with the base branch's commands. The result must be byte-identical to the PR's committed
 // build/release/<name>.wasm (and build/<name>-abi.json, which the bot and site load), and the wasm must match the
-// fingerprint the site pins (js/pools.js, js/p2p-board.js). A contract build this file does not know fails too.
+// fingerprint the site pins (PINS below). A contract build this file does not know fails too.
 // Nothing from the pull request runs here; its AssemblyScript source is compiled in the gate's closed box (AB-118), so a
 // source file made to trick a build tool reaches nothing. Exit 1 on any difference. Zero dependencies; Linux, as root.
 import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -35,6 +35,7 @@ export const PINS = Object.freeze({
   escrow: ['js/escrow-page.js', 'ESCROW_WASM_SHA256'],
   'escrow:owner': ['js/pools.js', 'ESCROW_WASM_SHA256'],
   swaplock: ['contracts/swaplock/deploy.js', 'SWAPLOCK_WASM_SHA256'],
+  'swaplock:owner': ['js/prepared-upload.js', 'SWAPLOCK_WASM_SHA256'],
 });
 /** Every [file, name] place that pins `contract`'s build. */
 export const pinsOf = (contract) => Object.keys(PINS).filter((k) => k === contract || k.startsWith(contract + ':')).map((k) => PINS[k]);

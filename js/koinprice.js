@@ -167,13 +167,19 @@
     '1Ee4FLRyLWEhmhGZzwiRe82yXtJmq5J7yJ': '156dxwshpLoFfcfQLchk8LRYw7WXSjLb1X', // RLE
     '1DdERbxQte8XCwLQT8KVDyq1NJo5EGhpdg': '14U6hjB6mdDj3HtHiT2Cgjmv2TfKmcveXR', // KOINDX
   };
-  // Reads each KOIN_PAIRS pool: { [token id]: { koin: KOIN per 1 token, koinSide: KOIN in the pool } }.
+  // KoinDX KOIN pairs of the unofficial tokens A Few Pools opened pools for (js/launch-rules.js OWNER_OPENED). Only the
+  // Pools page asks for them, for its price warnings; the swap box and the P2P fee keep to KOIN_PAIRS.
+  const MORE_PAIRS = {
+    '1A7ix1dr77wUVD3XtCwbthbysT5LeB1CeG': '1LHSoD7mRrwtXxrJ8dDY9BegThnNKaHptr', // DRUGS
+    '1HMmpaijocfMvTXDZ6hchQdqDfg2YoFdca': '147VtrwCSKnHSFXZ2HJg7Y9YxmbVFLhamu', // MK
+  };
+  // Reads each KOIN_PAIRS pool (or the given pairs): { [token id]: { koin: KOIN per 1 token, koinSide: KOIN in the pool } }.
   // A pool that fails to read, or whose tokens are not KOIN + that token, is left out (never guessed).
-  // Display only: assumes 8 decimals on both sides (true for every token in KOIN_PAIRS, js/official-tokens.js).
-  async function koinRates(call, b58 = base58) {
+  // Display only: assumes 8 decimals on both sides (true for every token in KOIN_PAIRS, js/official-tokens.js, and in MORE_PAIRS).
+  async function koinRates(call, b58 = base58, pairs = KOIN_PAIRS) {
     const rc = async (id, ep) => pb(bytes((await call('chain.read_contract', { contract_id: id, entry_point: ep, args: '' })).result));
     const out = {};
-    await Promise.all(Object.entries(KOIN_PAIRS).map(async ([tok, pair]) => {
+    await Promise.all(Object.entries(pairs).map(async ([tok, pair]) => {
       try {
         let t = TOKENS.get(pair);
         const [res, x] = await Promise.all([rc(pair, 0x6d0c5abf), t ? null : rc(pair, 0x7d5b5ed7)]);
@@ -190,6 +196,23 @@
     return out;
   }
 
-  g.KoinPrice = { KOIN_PAIRS, koinRates, KOIN, VETH, VUSDT, VUSDC, OWN, POOLS, OWN_PAIRS, MIN_POOL_USD, OUTLIER_PCT, THIN_USD, SHALLOW_USD, REF_MAX_PCT,
+  // The same for A Few Pools' own KOIN/token pools: { [token id]: { koin, koinSide } }. No such pool, or a failed read:
+  // left out. Display only (the swap box uses whichever of the two pools holds more KOIN).
+  async function ownRates(call, b58 = base58, ids = Object.keys(KOIN_PAIRS), own = OWN) {
+    const out = {}, ak = unbase58(KOIN);
+    await Promise.all(ids.map(async tok => {
+      try {
+        const at = unbase58(tok);
+        const d = pb(bytes((await call('chain.read_contract', { contract_id: own, entry_point: 0x5c137711, args: b64([0x0a, ak.length, ...ak, 0x12, at.length, ...at]) })).result));
+        if (!d[1] || !d[2] || !d[3]) return;
+        const a = b58(d[2]), b = b58(d[3]), ra = Number(d[4] || 0n) / 1e8, rb = Number(d[5] || 0n) / 1e8;
+        const [k, q] = a === KOIN && b === tok ? [ra, rb] : b === KOIN && a === tok ? [rb, ra] : [0, 0];
+        if (k > 0 && q > 0) out[tok] = { koin: k / q, koinSide: k };
+      } catch (e) { /* left out */ }
+    }));
+    return out;
+  }
+
+  g.KoinPrice = { ownRates, KOIN_PAIRS, MORE_PAIRS, koinRates, KOIN, VETH, VUSDT, VUSDC, OWN, POOLS, OWN_PAIRS, MIN_POOL_USD, OUTLIER_PCT, THIN_USD, SHALLOW_USD, REF_MAX_PCT,
     weightedMedian, fromPools, offChainCheck, read, base58, unbase58, forget: () => TOKENS.clear() };
 })(typeof window !== 'undefined' ? window : globalThis);

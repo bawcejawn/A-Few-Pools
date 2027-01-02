@@ -5,6 +5,7 @@
 const fs = require('fs');
 const { readConfig } = require('./config-file');
 const path = require('path');
+const { loopProfitOf } = require('./notify');
 
 const DIR = path.join(__dirname, '..');
 const LEDGER = path.join(DIR, 'data', 'ledger.jsonl');
@@ -31,7 +32,7 @@ function stats(rows) {
     if (r.kind === 'loop') {
       s.loops++;
       const start = (r.path || [])[0];
-      if (start === 'koin') s.koin += +r.profit || 0; else { s.other[start] = (s.other[start] || 0) + (+r.profit || 0); s.otherKoin[start] = (s.otherKoin[start] || 0) + (+r.profitKoinValue || 0); }
+      if (start === 'koin') s.koin += loopProfitOf(r); else { s.other[start] = (s.other[start] || 0) + (+r.profit || 0); s.otherKoin[start] = (s.otherKoin[start] || 0) + (+r.profitKoinValue || 0); }
       if ((r.venues || []).includes('own')) s.viaOwn++;
       s.mana += +r.manaUsed || 0;
     } else if (r.kind === 'loop-refused') s.refused++;
@@ -108,7 +109,7 @@ async function report() {
     block(`Since going live${first ? ' (' + first.toLocaleDateString() + ')' : ''}`, stats(rows)),
   ];
   const lastLoop = [...rows].reverse().find(r => r.kind === 'loop');
-  if (lastLoop) lines.push('', `  Last loop ${new Date(lastLoop.t).toLocaleTimeString()}: ${(lastLoop.path || []).map(name).join(' > ')} +${n(lastLoop.profit)} ${name((lastLoop.path || [])[0])}`);
+  if (lastLoop) lines.push('', `  Last loop ${new Date(lastLoop.t).toLocaleTimeString()}: ${(lastLoop.path || []).map(name).join(' > ')} +${n(loopProfitOf(lastLoop))} ${name((lastLoop.path || [])[0])}`);
   if (!rows.length) lines.push('', '  No live trades in the log yet.');
   return lines.join('\n');
 }

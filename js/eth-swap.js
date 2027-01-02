@@ -21,6 +21,12 @@
     QV4: ['0x99bd42B2B22e531f283b7F8a86dFf631EB16A9D1', '0x52f0e24d1c21c8a0cb1e5a5dd6198556bd9e1203'], // v4 Quoter (current, previous)
     WETH: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2',
   };
+  // The Vortex bridge was hacked on 2026-12-10 and its Koinos contract is paused since 2026-12-12 (block 41,859,054);
+  // koinos.io says not to use it and not to buy vKOIN. While this is true the Ethereum tab only sells vKOIN (holders can
+  // still get out) and the Best route page (js/route.js) never plans a bridge step or a purchase of vKOIN.
+  // Set it to false only on Carl's word, after koinos.io says the bridge is safe again, and put the page texts back too.
+  const VORTEX_PAUSED = true;
+  const NO_BUY = 'Buying vKOIN is turned off here: the Vortex bridge behind it is paused after a hack. Nothing was sent.';
   const ZERO = '0x0000000000000000000000000000000000000000';
   const MSG_SENDER = '0x0000000000000000000000000000000000000001', ADDRESS_THIS = '0x0000000000000000000000000000000000000002';
   const BAL = 1n << 255n; // "the router's whole balance" (Universal Router and v4 both use this value)
@@ -220,7 +226,7 @@
   }
 
   // ---------- UI ----------
-  let FROM = 'ETH', TO = 'vKOIN', Q = null, seq = 0, timer = null;
+  let FROM = VORTEX_PAUSED ? 'vKOIN' : 'ETH', TO = VORTEX_PAUSED ? 'ETH' : 'vKOIN', Q = null, seq = 0, timer = null;
   let SHOWN = null; // the quote on screen: { from, to, amt, min } (AB-058: the swap never signs a lower minimum without asking)
   const slipBps = () => BigInt(Math.round(Math.min(20, Math.max(0.1, +($('slip') && $('slip').value) || 0.5)) * 100));
   const opts = (list, sel) => list.map(s => `<option ${s === sel ? 'selected' : ''}>${s}</option>`).join('');
@@ -228,9 +234,10 @@
   let OTHER = 'ETH';
   const toList = () => (FROM === 'vKOIN' ? ['ETH', 'USDT', 'USDC'] : ['vKOIN']);
   function paint() {
+    if (VORTEX_PAUSED && FROM !== 'vKOIN') { OTHER = FROM; FROM = 'vKOIN'; TO = OTHER; } // sell only
     if (!toList().includes(TO)) TO = FROM === 'vKOIN' ? OTHER : 'vKOIN';
     if (FROM !== 'vKOIN') OTHER = FROM; else if (TO !== 'vKOIN') OTHER = TO;
-    $('eFrom').innerHTML = opts(Object.keys(T), FROM); $('eTo').innerHTML = opts(toList(), TO);
+    $('eFrom').innerHTML = opts(VORTEX_PAUSED ? ['vKOIN'] : Object.keys(T), FROM); $('eTo').innerHTML = opts(toList(), TO);
   }
   async function render() {
     const my = ++seq;
@@ -319,6 +326,7 @@
   // reads through the wallet's node only for the fresh quote and the simulation, right after checking its network
   const viaWallet = async f => { if ((await eth('eth_chainId')) !== '0x1') throw new Error('MetaMask is no longer on Ethereum Mainnet. Nothing more was sent. Switch back to Ethereum Mainnet and press the button again.'); VIA_WALLET = true; try { return await f(); } finally { VIA_WALLET = false; } };
   async function swapNow(amt, seen) {
+    if (VORTEX_PAUSED && TO === 'vKOIN') throw new Error(NO_BUY);
     const q = await viaWallet(() => bestQuote(FROM, TO, amt)); // fresh quote at the moment you press Swap, through the wallet's node
     if (!q) throw new Error('No route right now.');
     const have = await balanceOf(FROM);
@@ -369,6 +377,7 @@
     const q0 = new URLSearchParams(location.search);
     if (!CFG.ethPublic && q0.get('eth') !== '1') { const t = $('netTabs'); if (t) t.hidden = true; return; }
     paint();
+    if (VORTEX_PAUSED && $('eFlip')) $('eFlip').hidden = true; // one direction only
     const tabs = document.querySelectorAll('#netTabs button');
     const show = n => { for (const b of tabs) b.classList.toggle('on', b.dataset.n === n); $('swapK').hidden = n !== 'k'; $('swapE').hidden = n !== 'e'; if (n === 'e') { render(); bal(); } window.dispatchEvent(new CustomEvent('afp:net-shown', { detail: n === 'e' ? 'ethereum' : 'koinos' })); };
     for (const b of tabs) b.onclick = () => show(b.dataset.n);
@@ -404,8 +413,8 @@
     window.dispatchEvent(new CustomEvent('afp:eth-ready'));
     // prefill from the Best route page: ?net=ethereum&efrom=ETH&eto=vKOIN&eamt=0.3
     const ef = q0.get('efrom'), et = q0.get('eto'), ea = q0.get('eamt');
-    if (Object.hasOwn(T, ef || '') && Object.hasOwn(T, et || '') && ef !== et && (ef === 'vKOIN' || et === 'vKOIN')) { FROM = ef; TO = et; paint(); if (+ea > 0 && /^\d*\.?\d*$/.test(ea)) $('eIn').value = ea; }
+    if (Object.hasOwn(T, ef || '') && Object.hasOwn(T, et || '') && ef !== et && (ef === 'vKOIN' || (et === 'vKOIN' && !VORTEX_PAUSED))) { FROM = ef; TO = et; paint(); if (+ea > 0 && /^\d*\.?\d*$/.test(ea)) $('eIn').value = ea; }
     if (q0.get('net') === 'ethereum' || q0.get('eth') === '1') { show('e'); if (+ea > 0) schedule(); }
   });
-  window.EthSwap = { routes, bestQuote, quoteLeg, buildPlan, C, T, SEL };
+  window.EthSwap = { VORTEX_PAUSED, routes, bestQuote, quoteLeg, buildPlan, C, T, SEL };
 })();

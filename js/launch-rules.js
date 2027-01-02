@@ -12,24 +12,45 @@
   // Tokens Carl checked himself (Carl, 2026-12-06: "I can verify some tokens myself"). Each entry:
   // { sym, id, dec, taxBps: 0 (required: Carl checked that it has no buy or sell tax), code: '<64 hex: the code fingerprint Carl checked>', checked: 'YYYY-MM-DD', note }. They pass the
   // launch check, show "Verified by A Few Pools" and may be used in bot loops, but only while the token still runs
-  // exactly that code (a token whose code changes after Carl checked it loses the label and leaves the loops). Add one in a pull request Carl merges. The owner can create any pair from the Owner page
-  // anyway; this list is only about what the public pages and the bot trust.
+  // exactly that code (a token whose code changes after Carl checked it loses the label and leaves the loops). Add one in a pull request Carl merges. The owner can create a pair
+  // without it (from the Owner page, two tokens with no tax); this list is only about what the public pages and the bot trust.
   const OWNER_VERIFIED = Object.freeze([]);
+  // (Kept as a second way to open a pool; since 2026-12-31 ownersPool below opens the owner's pools by itself, so nothing needs adding.)
   // Pools the A Few Pools owner opened without the launch lock (Carl, 2026-12-21: "the owner should still be able to create
   // pools without the lock"). Each entry: { a: '<token address>', b: '<token address>', opened: 'YYYY-MM-DD' }, either
-  // order; one token must be a site token. Add a pool only after the owner's own first deposit is on the chain. Added in a pull request Carl merges: the chain can't show who opened a pool (anyone can send the owner shares).
-  const OWNER_OPENED = Object.freeze([]);
+  // order; one token must be a site token. Add a pool only after the first deposit, by the owner or one of OWN_WALLETS, is on the chain. Added in a pull request Carl merges: the chain can't show who opened a pool (anyone can send the owner shares).
+  // The first four: created, and first funded, by the owner wallet on 2026-12-22 (read on chain). KOIN 19GYj, UP 17t97; DRUGS
+  // 1A7ix and MK 1HMmp run UP's token code (minted once, and that code never authorizes an upload).
+  const OWNER_OPENED = Object.freeze([
+    { a: '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', b: '1A7ix1dr77wUVD3XtCwbthbysT5LeB1CeG', opened: '2026-12-22' }, // KOIN/DRUGS
+    { a: '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', b: '1HMmpaijocfMvTXDZ6hchQdqDfg2YoFdca', opened: '2026-12-22' }, // KOIN/MK
+    { a: '17t977jJZ7DYKPQsjqtStbpvmde1DditXW', b: '1A7ix1dr77wUVD3XtCwbthbysT5LeB1CeG', opened: '2026-12-22' }, // UP/DRUGS
+    { a: '17t977jJZ7DYKPQsjqtStbpvmde1DditXW', b: '1HMmpaijocfMvTXDZ6hchQdqDfg2YoFdca', opened: '2026-12-22' }, // UP/MK
+  ].map(Object.freeze));
+  // Whose pool is it? The contract lets only the owner create pools, so a launch for someone else also starts as an empty
+  // pool made by the owner. The Launch page creates those with launchFeeBps, a fee the Owner page never offers, and get_pool
+  // tells it: that pool needs the launch minimum and the forever lock. EVERY other pool is A Few Pools' own: open to
+  // everyone with no minimum and no lock, also when the owner leaves it empty (Carl, 2026-12-31). Only the owner can set a
+  // pool's fee, so nobody else can take the mark off. A fee that could not be read counts as a launch (fail closed).
+  // This is only the lock rule: the token checks (tax, look-alikes, code) don't look at it.
+  const ownersPool = (feeBps, s = SETTINGS) => Number.isInteger(feeBps) && feeBps > 0 && Number.isInteger(s.launchFeeBps) && feeBps !== s.launchFeeBps;
   const openedByOwner = (a, b, list = OWNER_OPENED) => !!a && !!b && list.some(p => p && ((p.a === a && p.b === b) || (p.a === b && p.b === a)));
-  // Carl's launch rule (2026-12-21, replaces the lock steps of 2026-12-06): only the INITIAL liquidity is locked, 80% of
-  // it for at least 12 months. After that first deposit anyone adds and withdraws freely, and the owner may open a pool
-  // without a lock. Amounts are KOIN worth on the base side (KOIN, or the KOIN value of an official-list token) at the
+  // A Few Pools' own wallets besides the owner (Carl, 2026-12-22): on the Pools page they may fund a launch pool like the
+  // owner, with no minimum and no lock. That only lets the wallet add: on this site a pool marked as a launch stays closed to everyone else's
+  // deposits and to swaps until its locks meet the launch rule. Own wallets only, never a partner's or a launcher's.
+  const OWN_WALLETS = Object.freeze(['18FJuoSUyrEXjWjmYzTcfd4ANPwY2vrxjR']); // the liquidity wallet
+  const ownWallet = a => typeof a === 'string' && OWN_WALLETS.includes(a);
+  // Carl's launch rule (2026-12-31, replaces the 5,000 KOIN, 80%, 12 months of 2026-12-21): a pool launched by someone else
+  // needs 10,000 KOIN on the base side, and its INITIAL liquidity is locked forever. After that first deposit anyone adds and
+  // withdraws freely (what they added). The owner may open a pool with no minimum and no lock. Amounts are KOIN worth on the base side (KOIN, or the KOIN value of an official-list token) at the
   // time of the first deposit. Change any of these with a pull request when the KOIN price moves.
   const SETTINGS = Object.freeze({
-    minKoin: 5000,         // the smallest first deposit: this much KOIN (worth) plus the other token (Carl, 2026-12-22)
-    lockBps: 8000,         // how much of the first deposit's pool shares is locked (80%)
-    lockDays: 365,         // for at least this long
+    minKoin: 10000,        // the smallest first deposit: this much KOIN (worth) plus the other token (Carl, 2026-12-31)
+    refDepthKoin: 2500,    // a pool must hold this much KOIN before its price is used to check a pool A Few Pools opened
+    lockBps: 10000,        // how much of the first deposit's pool shares is locked (all of it)
+    lockDays: Infinity,    // for good: only a lifetime lock counts (a number = at least this many days)
     maxTaxBps: 0,          // highest buy or sell tax accepted for a new pair: none (launch rule, 2026-12-22; the template allows up to 1000)
-    launchFeeBps: 100,     // trading fee of a launched pool (1%)
+    launchFeeBps: 101,     // trading fee of a pool launched for someone else (1.01%), and its MARK on the chain: see ownersPool
     listingFeeKoin: 0,     // none by default (Carl); the platform earns its share of the trading fee
     topPools: 10,          // how many launched pools the pools list shows before "Show all"
     requestEmail: '',      // where the Launch page's "Email my request" button sends pair requests ('' = button hidden; Carl picks the address)
@@ -47,7 +68,7 @@
   function requiredLock(koinWorth, s = SETTINGS) {
     const k = Number(koinWorth);
     if (!Number.isFinite(k) || k < s.minKoin) return { ok: false, days: null, bps: s.lockBps, reason: `The first deposit must be worth at least ${s.minKoin.toLocaleString('en-US')} KOIN on the base side.` };
-    return { ok: true, days: s.lockDays, bps: s.lockBps, reason: `Lock ${s.lockBps / 100}% of it for at least ${lockText(s.lockDays)}.` };
+    return { ok: true, days: s.lockDays, bps: s.lockBps, reason: s.lockDays === Infinity ? `Lock ${s.lockBps === 10000 ? 'all' : s.lockBps / 100 + '%'} of it forever.` : `Lock ${s.lockBps / 100}% of it for at least ${lockText(s.lockDays)}.` };
   }
   const lockText = d => (d === 0 ? 'No lock' : d === Infinity ? 'Lifetime' : d === 365 ? '12 months' : `${d} days`);
 
@@ -95,7 +116,8 @@
   function checkPair(baseId, tokenId, officialIds) {
     const off = new Set((officialIds || []).map(String));
     if (!off.has(String(baseId))) return { ok: false, reason: 'The base must be KOIN or a token on the official list.' };
-    if (!isAddr(tokenId) || tokenId === baseId) return { ok: false, reason: 'Pick a different token for the other side.' };
+    if (!isAddr(tokenId)) return { ok: false, reason: 'That is not a Koinos token address. It starts with 1 and has about 34 letters and numbers.' };
+    if (tokenId === baseId) return { ok: false, reason: 'Pick a different token for the other side.' };
     return { ok: true, reason: '' };
   }
 
@@ -117,8 +139,8 @@
   // a launch pool is opened to everyone's deposits and swaps only when the ISSUED locks show the launch rule was met. A
   // launcher who seeds the pool straight from a wallet, with no lock or a tiny one, gets a pool that stays guarded.
   // worth: KOIN worth of the pool's base side now; total: the pool's total shares; locks: the Share lock's lock records
-  // for THIS pair (get_locks, never get_pair_total: AB-105/AB-126); ownerOpened: the pair is on OWNER_OPENED.
-  // Covered when locks of at least SETTINGS.lockDays hold SETTINGS.lockBps of a minimum launch (80% of 5,000 KOIN worth),
+  // for THIS pair (get_locks, never get_pair_total: AB-105/AB-126); ownerOpened: the pool is A Few Pools' own (ownersPool, or on OWNER_OPENED).
+  // Covered when locks of at least SETTINGS.lockDays hold SETTINGS.lockBps of a minimum launch (with room for a price fall, PRICE_ROOM),
   // or when Carl listed the pool. The owner's share balance is never proof: anyone can send shares to the owner.
   // What the chain can't tell: how big the first deposit was, and whose later liquidity is whose. So a launcher may still
   // add more afterwards without a lock, like anyone (Carl's rule), and one who works outside the site can lock a small
@@ -156,8 +178,10 @@
     const started = (locks || []).filter(l => l && Number(l.start_ms || 0) <= at && BigInt(l.shares || 0) > 0n);
     // still holding its shares: not withdrawn, and lifetime or not yet at its unlock date
     const live = started.filter(l => !l.withdrawn && (l.lifetime || Number(l.unlock_ms || 0) > at) && BigInt(l.shares) <= t);
-    // a lock that ran its whole time did what the rule asks: the pool stays open (the page then shows 0% locked)
-    const served = started.filter(l => !l.lifetime && Number(l.unlock_ms || 0) > 0 && Number(l.unlock_ms) <= at);
+    // a lock that ran its whole time did what the rule asks: the pool stays open (the page then shows 0% locked). AB-228:
+    // not when it held far more shares than the pool has now: then it belonged to an earlier pool that was emptied. Room of
+    // four times, because an honest launcher may take liquidity out after the 12 months, and the pool must stay open then
+    const served = started.filter(l => !l.lifetime && Number(l.unlock_ms || 0) > 0 && Number(l.unlock_ms) <= at && BigInt(l.shares) <= t * 4n);
     const sum = arr => { const x = arr.reduce((a, l) => a + BigInt(l.shares), 0n); return x < t ? x : t; }; // never more than the whole pool
     const worthOf = sh => w * (Number(sh) / Number(t));
     const lockedNow = sum(live);
@@ -204,6 +228,6 @@
     }
     return m.get(pairKey(a, b)) || [];
   }
-  const api = { TEMPLATE, OWNER_VERIFIED, OWNER_OPENED, openedByOwner, SETTINGS, READ_ABI, codeHex, templateCode, verified, requiredLock, openFloor, lockText, checkToken, checkPair, readLaunchInfo, lockCoverage, lockPct, lockUntil, lockWarning, pairLocks };
+  const api = { TEMPLATE, OWNER_VERIFIED, OWNER_OPENED, openedByOwner, ownersPool, OWN_WALLETS, ownWallet, SETTINGS, READ_ABI, codeHex, templateCode, verified, requiredLock, openFloor, lockText, checkToken, checkPair, readLaunchInfo, lockCoverage, lockPct, lockUntil, lockWarning, pairLocks };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.AFPLaunch = api;
 })(typeof window !== 'undefined' ? window : globalThis);

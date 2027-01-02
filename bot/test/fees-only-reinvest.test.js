@@ -65,10 +65,10 @@ test('fee KOIN is still earned; loop profit is not', () => {
   assert.ok(!/addEarned\([^)]*'loop'\)/.test(src), 'no loop profit is booked as earned KOIN');
 });
 
-test('UP, vETH, vUSDT, vUSDC fees are always kept; DRUGS, KOINDX, MK by name in keepTokens', () => {
+test('UP, vETH, vUSDT, vUSDC, DRUGS, KOINDX, MK fees are always kept, also without keepTokens (B-05)', () => {
   const keep = mkBot().bot.aggKeep();
   for (const t of [UP, VETH, VUSDT, VUSDC]) assert.ok(keep.has(t), t);
-  for (const t of [DRUGS, KOINDX, MK]) assert.ok(!keep.has(t), 'not kept unless listed: ' + t);
+  for (const t of [DRUGS, KOINDX, MK]) assert.ok(keep.has(t), 'kept without keepTokens too (B-05): ' + t);
   const k2 = mkBot(null, { aggFees: { keepTokens: ['DRUGS', 'koindx', MK] } }).bot.aggKeep();
   for (const t of [UP, VETH, VUSDT, VUSDC, DRUGS, KOINDX, MK]) assert.ok(k2.has(t), t);
   const k3 = mkBot(null, { aggFees: { keepTokens: [] } }).bot.aggKeep();

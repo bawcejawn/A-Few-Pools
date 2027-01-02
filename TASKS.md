@@ -24,6 +24,7 @@ Lane tags say which chat/lane should do it: [COORD] coordinator, [SEC] security 
 - [ ] T3.3 [BOT] Plan only: split `bot/src/bot.js` (1,113 lines) into modules with no behaviour change. Carl approves the plan before any code moves.
 - [ ] T3.4 [SITE] Same plan idea for `js/pools.js` (940 lines).
 - [ ] T3.5 [OPS] Optional free Dependabot (`docs/optional/dependabot.yml`): weekly PRs for npm and pinned Actions. Carl decides.
+- [ ] (idea, 2026-12-31) [SITE] `scripts/check-alerts.mjs` still words a vKOIN price gap as an opportunity. It runs nowhere today (Actions are off); reword or drop that check before it is ever turned back on, while the Vortex bridge is paused.
 - [ ] T4.x [COORD] Product backlog from NOTES.md goals: ask Carl to rank (more KOIN/VHP edge, USDC/ETH/BTC via Vortex, a ~1% fee pool, KoinosScan listing, phone wallet polish, next bot step). Create tasks from his ranking.
 
 ## Features (Carl's picks 2026-12-03; plan in the ideas doc, Phase 1 = page-only quick wins)
@@ -44,6 +45,10 @@ Lane tags say which chat/lane should do it: [COORD] coordinator, [SEC] security 
 - Still open: F6 pay-me links, F3 Base tab (maybe; check depth first).
 
 ## Ideas (anything noticed mid-task goes here; not yet approved work)
+- DONE 2027-01-01 (PR 436): Bot: a loop transaction that lands late (booked by settlePending/onLate) books its planned profit with no KOIN balance check, so it may show more than it made (2026-12-31, noticed on the booked-profit fix).
+- [ ] (2026-12-30, needs Carl's OK) Add js/koindx-pools.js to the RED list (CLAUDE.md, .claude/settings.json, scripts/check.mjs): it names the KoinDX pools the swap page may use while KoinDX's server is down.
+- [SITE] The swap review window says the aggregator fee is "Waived because this route uses an A Few Pools pool" on every swap with no fee, also when none is used (two tokens outside FEE_TOKENS, or a dust amount). The swap box now says "None on this swap"; doSwap in js/swap.js should use the same touchesOwn(r) test (found 2026-12-30).
+- Swap lock upload day: after the follow-up audit clears build 5da982e1 and Carl says so in chat, a pull request of its own sets `SWAPLOCK_CLEARED = true` in js/prepared-upload.js (and its test); afterwards list the address in js/pools-config.js, which hides the card again.
 - (AB-109 follow-up) When an EVM escrow address is added to ESCROW_DEPLOYMENTS, also record its deploy transaction hash and have the pin step run checkEvmEscrowCreation against the bytecode pinned in ESCROW_CREATION (an escrow deployed outside escrow.html is checked today only by runtime + fee wallet).
 - [ ] AB-103 follow-up: the VHP buy (vhpBuy) swaps through the KoinDX router and the KOIN/VHP pair without a code pin check; loops, claims, reinvest and fee conversion have one. Add it (router + VHP_PAIR as pinned contracts).
 - (From the 2026-12-14 Cursor kit, checked against the code then) [SITE] `index.html` still ships a hidden "Opening soon ... isn't deployed yet" banner (`id="notDeployed"`); JavaScript hides it, but link previews and search snippets may not run JavaScript. Replace it with a line that is true with JavaScript off, and add a test that fails if the sentence comes back.

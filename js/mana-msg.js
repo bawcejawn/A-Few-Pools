@@ -1,4 +1,4 @@
-// Plain-words messages for mana problems when a transaction is sent (swap, liquidity, VHP buy, Rebalance, Sweep dust,
+// Plain-words messages for mana problems (and a swap refused for its minimum) when a transaction is sent (swap, liquidity, VHP buy, Rebalance, Sweep dust,
 // Baskets). The node's own words ("insufficient pending account resources", code 104, "insufficient rc"...) mean
 // nothing to most people, so js/pools.js and js/wallet.js pass every send error through explain() first.
 // Mana and KOIN-locked messages say "Nothing was traded", not "sent": a transaction that runs out of mana can still be
@@ -18,7 +18,7 @@
     return 'Not enough mana to send this. Nothing was traded. A swap usually needs about 3 KOIN of mana. Mana comes from the KOIN in your wallet and refills by itself over about 5 days. Wait a while, or add a little KOIN, then try again.';
   }
 
-  // returns a plain message for a mana-related send error, or null (then the original error is shown)
+  // returns a plain message for a mana-related or below-the-minimum send error, or null (then the original error is shown)
   function explain(err, ctx = {}) {
     const m = String((err && err.message) || err || '');
     // the node is still counting mana for a transaction that is not in a block yet (code 104): lasts a few minutes
@@ -33,6 +33,9 @@
       if (num(ctx.mana)) return `Part of your KOIN is busy paying for mana, so it can't move yet. Nothing was traded. You can move about ${n2(ctx.mana - (num(ctx.keep) ? ctx.keep : 5))} KOIN right now (the Max button picks that for you). Or wait: mana refills by itself over about 5 days.`;
       return 'Part of your KOIN is busy paying for mana, so it can\'t move yet. Nothing was traded. Try a smaller amount (the Max button picks what can move now). Or wait: mana refills by itself over about 5 days.';
     }
+    // a pool refused because the result would be under the minimum (A Few Pools' own words: "below min_out")
+    if (/below min_out/i.test(m))
+      return 'The price moved past your slippage limit, so the swap was refused. Nothing was traded. Try again for a fresh price. If it keeps happening, raise the slippage limit a little.';
     if (/insufficient[ _](rc|mana)|not enough mana|exceeds? (the )?rc|rc[ _]limit (is )?(too low|exceeded)/i.test(m)) return low(ctx);
     return null;
   }

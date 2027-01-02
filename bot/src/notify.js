@@ -44,6 +44,14 @@ class Notifier {
     if (kind === 'heartbeat') return this.beat(body);
     const last = this.state['k:' + key] || 0;
     if (everyMs && Date.now() - last < everyMs) return false;
+    // 2026-12-30 (Carl's log: "a note for you" queued 3 times in one minute): a rate-limited email already on its way
+    // is not sent again by a second call made before the first one's answer is back
+    this.inflight = this.inflight || new Set();
+    if (everyMs && this.inflight.has(key)) return false;
+    if (everyMs) { this.inflight.add(key); try { return await this.sendNow(kind, key, title, body, everyMs, { quiet, publicKey }); } finally { this.inflight.delete(key); } }
+    return this.sendNow(kind, key, title, body, everyMs, { quiet, publicKey });
+  }
+  async sendNow(kind, key, title, body, everyMs, { quiet, publicKey }) {
     // after a FAILED send, a rate-limited email waits a short while before the next try (never every scan of a fast
     // loop, and a GitHub outage can't eat the API limit the upgrade alerts need); it never waits its full limit
     const failedAt = this.state['f:' + key] || 0;
@@ -104,6 +112,15 @@ class Notifier {
 Notifier.RETRY_MS = 15 * 60e3;
 
 // Summarise ledger entries from the last 24 hours
+// 2026-12-31: what a loop row of the ledger really made. A KOIN loop whose block paid less than planned (the bot's KOIN
+// balance rose less, AB-098 loopReconcile) carries bookedProfit next to the planned profit; every total counts the
+// booked amount, never more than planned (the 25,000 KOIN dump loop planned +24,107 and made +15,518, and the day's
+// figures had added the plan). Rows without bookedProfit made what they planned.
+function loopProfitOf(r) {
+  const p = +r.profit || 0, b = r && r.bookedProfit;
+  return typeof b === 'number' && Number.isFinite(b) && b < p ? b : p;
+}
+
 function dailyReport(ledgerFile, summary, extra = {}) {
   const since = Date.now() - 864e5;
   let rows = [];
@@ -114,7 +131,7 @@ function dailyReport(ledgerFile, summary, extra = {}) {
   const buys = n('vhp-buy'), koinIn = sum('vhp-buy', 'koinIn'), vhpOut = sum('vhp-buy', 'vhpOut');
   // KOIN loops only: UP loops make UP, which must not be added to KOIN
   const koinLoops = rows.filter(r => r.kind === 'loop' && (!Array.isArray(r.path) || r.path[0] === 'koin'));
-  const loops = koinLoops.length, loopProfit = koinLoops.reduce((a, r) => a + (+r.profit || 0), 0);
+  const loops = koinLoops.length, loopProfit = koinLoops.reduce((a, r) => a + loopProfitOf(r), 0);
   const lines = [
     `**Last 24 hours** (${extra.mode || 'paper'} mode)`,
     '',
@@ -145,7 +162,7 @@ function monthlyReport(ledgerFile, outDir, month /* 'YYYY-MM' */, explorer = 'ht
   const trades = rows.filter(r => ['vhp-buy', 'loop', 'vhp-sweep', 'fee-claim', 'compound'].includes(r.kind));
   const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const csv = ['time,kind,koin_in,out,gain,gain_unit,tx_link'].concat(trades.map(r => {
-    const gain = r.kind === 'vhp-buy' ? r.extraVhp : r.kind === 'loop' ? r.profit : '';
+    const gain = r.kind === 'vhp-buy' ? r.extraVhp : r.kind === 'loop' ? loopProfitOf(r) : '';
     const unit = r.kind === 'vhp-buy' ? 'VHP vs burning' : r.kind === 'loop' ? (!r.path || r.path[0] === 'koin' ? 'KOIN' : r.path[0] === 'vhp' ? 'VHP' : r.path[0] === '17t977jJZ7DYKPQsjqtStbpvmde1DditXW' ? 'UP' : r.path[0]) : '';
     const out = r.kind === 'vhp-buy' ? r.vhpOut : r.kind === 'loop' ? r.amountOut : r.kind === 'vhp-sweep' ? r.vhp : '';
     return [r.t, r.kind, r.koinIn ?? r.amountIn ?? '', out, gain, unit, r.tx ? explorer + r.tx : ''].map(q).join(',');
@@ -154,13 +171,13 @@ function monthlyReport(ledgerFile, outDir, month /* 'YYYY-MM' */, explorer = 'ht
   const file = path.join(outDir, `${month}.csv`);
   fs.writeFileSync(file, csv);
   const sum = (k, f) => trades.filter(r => r.kind === k).reduce((a, r) => a + (+r[f] || 0), 0);
-  const losing = trades.filter(r => (r.kind === 'vhp-buy' && r.extraVhp < 0) || (r.kind === 'loop' && r.profit < 0)).length;
+  const losing = trades.filter(r => (r.kind === 'vhp-buy' && r.extraVhp < 0) || (r.kind === 'loop' && loopProfitOf(r) < 0)).length;
   const fmt = x => (+x).toLocaleString('en-US', { maximumFractionDigits: 2, minimumFractionDigits: 2 });
   const md = [
     `**${month} proof report**`, '',
     '| | |', '|---|---|',
     `| VHP buys | ${trades.filter(r => r.kind === 'vhp-buy').length} (+${fmt(sum('vhp-buy', 'extraVhp'))} VHP vs burning) |`,
-    `| KOIN loops | ${trades.filter(r => r.kind === 'loop' && (!Array.isArray(r.path) || r.path[0] === 'koin')).length} (+${fmt(trades.filter(r => r.kind === 'loop' && (!Array.isArray(r.path) || r.path[0] === 'koin')).reduce((a, r) => a + (+r.profit || 0), 0))} KOIN) |`,
+    `| KOIN loops | ${trades.filter(r => r.kind === 'loop' && (!Array.isArray(r.path) || r.path[0] === 'koin')).length} (+${fmt(trades.filter(r => r.kind === 'loop' && (!Array.isArray(r.path) || r.path[0] === 'koin')).reduce((a, r) => a + loopProfitOf(r), 0))} KOIN) |`,
     `| VHP sent to producer | ${fmt(sum('vhp-buy', 'vhpOut'))} |`,
     `| Fee claims | ${trades.filter(r => r.kind === 'fee-claim').length} (~$${fmt(sum('fee-claim', 'usd'))}) |`,
     `| Trades that lost | **${losing}** |`,
@@ -169,4 +186,4 @@ function monthlyReport(ledgerFile, outDir, month /* 'YYYY-MM' */, explorer = 'ht
   return { file, md, trades: trades.length, losing };
 }
 
-module.exports = { Notifier, dailyReport, monthlyReport };
+module.exports = { Notifier, dailyReport, monthlyReport, loopProfitOf };

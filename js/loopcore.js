@@ -33,8 +33,15 @@
     let r = st.get(h.pool);
     if (!r) { r = { [h.from]: h.rin, [h.to]: h.rout }; st.set(h.pool, r); }
     const out = hopOut({ ...h, rin: r[h.from], rout: r[h.to] }, x);
-    // our pools keep the fee outside the swap math; count only what is swapped (the cautious side)
-    const kept = h.venue === 'own' ? x - (x * BigInt(h.feeBps) + 9999n) / 10000n : x;
+    // our pools: the LP part of the fee stays in the reserves and only the owner part is set aside (contracts/pool
+    // swap: reserve += amountIn - ownerFee, ownerFee = floor(fee * owner_share_bps / 10000)). With the pool's owner
+    // share known (h.ownerShareBps, read with its reserves) the pool is carried exactly; without it, only what is
+    // swapped is counted (as before)
+    let kept = x;
+    if (h.venue === 'own') {
+      const fee = (x * BigInt(h.feeBps) + 9999n) / 10000n;
+      kept = Number.isInteger(h.ownerShareBps) && h.ownerShareBps >= 0 && h.ownerShareBps <= 10000 ? x - fee * BigInt(h.ownerShareBps) / 10000n : x - fee;
+    }
     r[h.from] += kept; r[h.to] -= out;
     return out;
   }
@@ -80,7 +87,20 @@
     }
     const out = [];
     for (const S of starts) {
-      const walk = (tok, path, used, seen, rate) => {
+      // 2026-12-30 (speed): the fewest pools from each token back to S (or its 1:1 twin), ignoring which pools are
+      // used: a lower bound, so a branch that can't close within maxHops is never walked. The loops found, and their
+      // order, are exactly the same as before; only branches that could never close are skipped. The path is one array
+      // that grows and shrinks (a copy only for a loop that is kept), not a new array at every step.
+      const dist = new Map();
+      let ring = [...adj.keys()].filter(t => same(t, S));
+      for (const t of ring) dist.set(t, 0);
+      for (let d = 1; ring.length && d <= maxHops; d++) {
+        const nx = [];
+        for (const t of ring) for (const e of adj.get(t) || []) if (!dist.has(e.to)) { dist.set(e.to, d); nx.push(e.to); }
+        ring = nx;
+      }
+      const path = [];
+      const walk = (tok, used, seen, rate) => {
         if (path.length >= maxHops) return;
         for (const e of adj.get(tok) || []) {
           // a pool is used once, or (revisit) a second time in the other direction, not right after itself
@@ -93,13 +113,17 @@
             continue;
           }
           if ((seen.get(e.to) || 0) >= maxVisits || !allow(e.to)) continue;
+          const back = dist.get(e.to);
+          if (back === undefined || path.length + 1 + back > maxHops) continue; // can't get back to S in time
           used.set(e.p.id, u === undefined ? e.from : null); seen.set(e.to, (seen.get(e.to) || 0) + 1);
-          walk(e.to, [...path, e], used, seen, r);
+          path.push(e);
+          walk(e.to, used, seen, r);
+          path.pop();
           if (u === undefined) used.delete(e.p.id); else used.set(e.p.id, u);
           seen.set(e.to, seen.get(e.to) - 1);
         }
       };
-      walk(S, [], new Map(), new Map([[S, maxVisits]]), 1);
+      walk(S, new Map(), new Map([[S, maxVisits]]), 1);
     }
     return out;
   }

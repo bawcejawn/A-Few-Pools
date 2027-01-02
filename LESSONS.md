@@ -65,3 +65,11 @@ Keep entries short. Target: CLAUDE.md stays under 120 lines; retire rules that n
 - Proposed rule (one line): When a starter kit and this repo's settings disagree, add the missing deny and keep every existing deny and the `claude/*` push allow. Never replace `.claude/settings.json` with a shorter file.
 - Why it helps / cost: stops a cleanup from deleting the money denies; costs a few extra lines when a kit is merged in.
 - Approval:
+
+### L-005 A merge does not put the site live; Carl's deploy does
+- Status: PROPOSED
+- Found: 2026-12-22, audit AB-113, thread "Fix site text and small audit items"
+- What happened: Hard rule 1 in CLAUDE.md ends with "`main` goes live on afewpools.com the moment Carl merges". That was true on GitHub Pages. Since 2026-12-10 the site is on Cloudflare Pages and changes only when Carl deploys it (`docs/ai/decisions.md`, point 2), so the two files disagree.
+- Proposed rule (one line): Hard rule 1 ends with "(A merge changes only the code. afewpools.com changes when Carl deploys the site-only folder.)" instead of "(`main` goes live on afewpools.com the moment Carl merges.)".
+- Why it helps / cost: nobody assumes a merged security fix is already live; costs one signed edit.
+- Approval:

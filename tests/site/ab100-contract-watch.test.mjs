@@ -41,7 +41,11 @@ function fakeChain() {
     }
     if (method === 'chain.read_contract') {
       const s = c.state[p.contract_id], t = TARGETS.find(x => x.contract === p.contract_id), of = Object.keys(ENTRY).find(k => ENTRY[k] === p.entry_point);
-      const out = { get_owner: () => msg({ 1: s.owner }), get_pending_owner: () => msg({ 1: s.pending }), get_upgrade: () => msg({ 1: s.announced }), get_settings: () => msg({ 1: s.owner, [t.pendingField]: s.pending }) }[of]();
+      const v5 = x => { if ((s.version || 4) < 5) throw new Error('v4 has no such method'); return x; };
+      const out = { get_owner: () => msg({ 1: s.owner }), get_pending_owner: () => msg({ 1: s.pending }), get_upgrade: () => msg({ 1: s.announced }), get_settings: () => msg({ 1: s.owner, [t.pendingField]: s.pending }),
+        get_version: () => msg({ 1: s.version || 4 }), get_fee_settings: () => msg({ 1: s.fee || OWNER, 2: s.fee || OWNER }), get_paused: () => msg({ 1: s.paused ? 1 : 0 }),
+        get_pending_fee_settings: () => v5(msg(s.nextFee ? { 1: s.nextFee, 2: s.nextFee, 3: T0, 4: T0 + 7 * 864e5 } : {})), get_share_lock: () => v5(msg({ 1: s.lock || '' })),
+        get_pending_share_lock: () => v5(msg(s.nextLock ? { 1: s.nextLock, 2: T0, 3: T0 + 7 * 864e5 } : {})), get_guardian: () => v5(msg({ 1: s.guardian || '' })) }[of]();
       return ok(out.length ? { result: out.toString('base64url') } : {});
     }
     if (method === 'account_history.get_account_history') {
@@ -103,7 +107,7 @@ test('announce + upload + put back between two runs is still seen, from the owne
   await s.run(); assert.equal(s.sent.length, 2);
   // a refused upload, another contract's upload and other events are not alerts
   s.chain.add(OWNER, { transaction: { id: txid('r'), operations: [{ upload_contract: { contract_id: POOL } }] }, receipt: { reverted: true } });
-  s.chain.upload(OWNER, THIEF); s.chain.event(OWNER, POOL, 'pool.paused_event'); s.chain.event(OWNER, THIEF, 'pool.owner_event');
+  s.chain.upload(OWNER, THIEF); s.chain.event(OWNER, POOL, 'pool.swap_event'); s.chain.event(OWNER, THIEF, 'pool.owner_event');
   await s.run(); assert.equal(s.sent.length, 2);
 });
 
@@ -165,7 +169,8 @@ test('it watches the live contracts the site uses, with the real entry points, o
   const pool = Object.values(w)[0].methods, b = abi('bot/src/baskets-abi.json'), v = abi('bot/src/votes-abi.json');
   for (const [k, m] of [['get_owner', pool], ['get_pending_owner', pool], ['get_upgrade', pool], ['get_upgrade', b], ['get_upgrade', v], ['get_settings', b], ['get_settings', v]]) assert.equal(Number(m[k].entry_point ?? m[k]['entry-point']), ENTRY[k], k);
   const toml = text('workers/alerts/wrangler.toml');
-  assert.ok(toml.includes(`crons = ["*/30 * * * *", "${worker.CHAIN_CRON}"]`));
+  assert.ok(toml.includes(`crons = ["*/30 * * * *", "*/5 * * * *"]`));
+  assert.match(text('workers/alerts/worker.mjs'), /^const CHAIN_CRON = '\*\/5 \* \* \* \*';$/m);
   assert.match(text('workers/alerts/worker.mjs'), /event\.cron === CHAIN_CRON\) ctx\.waitUntil\(chainCheck\(/);
   assert.equal(base58(unbase58(OWNER)), OWNER);
   assert.throws(() => fields(Uint8Array.from([10, 25, 1])), /bad protobuf/);
@@ -174,7 +179,7 @@ test('it watches the live contracts the site uses, with the real entry points, o
 test('a real node answer for the live pool is read right (recorded 2026-12-21)', async () => {
   const real = { 'chain.invoke_system_call': { value: 'CioKIhIgqM8aVI3hdQSEcU-i1V_ofq9lHzNsV2byp9veCABjjH8YASABKAE=' } };
   const s = setup(), rpc = async (method, params) => real[method] || (await (await s.chain.fetch(RPCS[0], { body: JSON.stringify({ method, params }) })).json()).result;
-  const { window: _, ...now } = (await look(rpc, TARGETS[0])).now;
+  const { window: _, switches: __, ...now } = (await look(rpc, TARGETS[0])).now;
   assert.deepEqual(now, { code: 'a8cf1a548de1750484714fa2d55fe87eaf651f336c5766f2a7dbde0800638c7f', flags: '111', owner: OWNER, pending: '', announced: '0' });
 });
 
@@ -265,6 +270,37 @@ test('the "bot QUIET" email says when this watch last checked, and an announceme
   await s.lim.put('beat', { at: at - 3 * 3600e3, failing: [], version: '' }); await worker.cronCheck(s.env, s.deps, at + 5 * MIN);
   const quiet = s.sent.find(r => /QUIET/.test(subject(r)));
   assert.match(body(quiet), /This worker checks them too, every 5 minutes: last good check 5 minutes ago/);
+  const later = at + CHAIN.staleMs + 25 * 3600e3; await worker.cronCheck(s.env, s.deps, later);
+  assert.match(body(s.sent.filter(r => /gone QUIET/.test(subject(r))).at(-1)), /every 5 minutes: NOT working, last good check/);
   const a = { code: 'a', flags: '111', owner: OWNER, pending: '', announced: '0' }, b = { ...a, announced: String(T0), window: [String(T0), String(T0), 'ab'.repeat(32)] };
   assert.ok(changes(TARGETS[0], a, b)[0].text.includes('ab'.repeat(32)));
+});
+
+test('the worker file exports no plain number or text: Cloudflare\'s local runtime refuses to start with one', () => {
+  for (const [name, v] of Object.entries(worker)) assert.ok(typeof v === 'function' || typeof v === 'object', `${name} is a ${typeof v}`);
+});
+
+test('a first run that cannot read the chain is emailed at once, one time; then "ON" when it can', async () => {
+  const s = setup(); RPCS.forEach(u => s.chain.down.add(u));
+  s.env.broken = true; await s.run(); assert.equal(s.sent.length, 0);
+  s.env.broken = false; await s.run(); await s.run();
+  assert.equal(s.sent.length, 1, 'a refused email is tried again, a sent one is not repeated');
+  assert.match(subject(s.sent[0]), /Contract watch started, but can't read the chain yet/); assert.match(body(s.sent[0]), /no node with a recent block/);
+  s.chain.down.clear(); await s.run(); assert.equal(s.sent.length, 2); assert.match(subject(s.sent[1]), /Contract watch is ON/);
+  s.chain.down.add(RPCS[0]); s.chain.down.add(RPCS[1]); await s.run(); assert.equal(s.sent.length, 2, 'a later short outage stays quiet');
+});
+
+test('a first run where the nodes answer but no contract can be read is emailed too; "ON" names what is still unread', async () => {
+  const s = setup(), meta = s.chain.meta, none = () => Object.fromEntries(TARGETS.map(t => [t.contract, { hash: Buffer.alloc(0) }]));
+  s.chain.meta = none(); await s.run(); await s.run();
+  assert.equal(s.sent.length, 1); assert.match(subject(s.sent[0]), /can't read the chain yet/); assert.match(body(s.sent[0]), /Baskets/);
+  s.chain.meta = { ...meta, [BASKETS]: { hash: Buffer.alloc(0) } }; await s.run();
+  assert.equal(s.sent.length, 2); assert.match(subject(s.sent[1]), /Contract watch is ON/); assert.match(body(s.sent[1]), /Not readable yet: Baskets/);
+});
+
+test('a refused "can\'t read the chain yet" email loses nothing: an upload after that first look is still emailed', async () => {
+  const s = setup(), meta = s.chain.meta; s.chain.meta = Object.fromEntries(TARGETS.map(t => [t.contract, { hash: Buffer.alloc(0) }]));
+  s.env.broken = true; await s.run(); assert.equal(s.sent.length, 0); assert.ok(await s.lim.get('contracts'), 'what was seen is kept');
+  s.chain.upload(POOL, POOL); s.chain.meta = meta; s.env.broken = false; await s.run();
+  assert.match(subject(s.sent[0]), /ALERT: .*UPLOADED/);
 });

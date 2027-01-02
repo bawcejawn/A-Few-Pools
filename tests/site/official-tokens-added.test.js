@@ -32,8 +32,9 @@ test('official list: KOINDX with its real address and 8 decimals, right after RL
   assert.match(src('js/dashboard.js'), new RegExp(`NAMES = \\{[^}]*'${KDX}': 'KOINDX'`));
 });
 
-test('the Owner panel still refuses KOINDX pools (Carl\'s rule), even though KOINDX is official', () => {
-  assert.match(src('js/pools.js'), /const blocked = t => \/\^KOINDX\$\/i\.test\(t\.sym\)/);
+test('the Owner panel pools KOINDX only under its official address (Carl, 2026-12-22)', () => {
+  const window = {}; vm.runInNewContext(src('js/official-tokens.js'), { window });
+  assert.ok(src('js/pools.js').includes(`const KOINDX_ID = '${window.OFFICIAL_TOKENS.koinos.find(t => t.sym === 'KOINDX').id}';`));
 });
 
 test('bot trades and bot dashboard name RLE', () => {

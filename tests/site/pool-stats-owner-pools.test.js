@@ -22,7 +22,7 @@ const OWNER = cfg.match(/owner:\s*'([^']*)'/)[1];
 const KOIN = '19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK', UP = '17t977jJZ7DYKPQsjqtStbpvmde1DditXW', JUNK = '1BoGusTokenXXXXXXXXXXXXXXXXXXXXXX'.replace(/X/g, '2');
 const ABI = JSON.parse(fs.readFileSync(path.join(ROOT, 'contracts', 'pool', 'build', 'pool-abi.json'), 'utf8'));
 
-function runSnapshot(extraEvents = [], failUp = false) {
+function runSnapshot(extraEvents = [], failUp = false, koindxDown = false, wantStatus = 0) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'afp-stats-'));
   const created = (a, b) => Buffer.concat([bytesField(1, b58d(a)), bytesField(2, b58d(b)), varField(3, 300)]).toString('base64');
   const events = [
@@ -39,7 +39,8 @@ function runSnapshot(extraEvents = [], failUp = false) {
     const b58e = buf => { let n = BigInt('0x' + (Buffer.from(buf).toString('hex') || '0')); let s = ''; while (n > 0n) { s = B58[Number(n % 58n)] + s; n /= 58n; } for (const x of buf) { if (x !== 0) break; s = '1' + s; } return s; };
     globalThis.__calls = [];
     globalThis.fetch = async (url, opts = {}) => {
-      if (url.includes('koindx.com')) return { json: async () => ({ result: [] }) };
+      if (url.includes('koindx.com')) return ${koindxDown} ? { ok: false, status: 502, json: async () => { throw new SyntaxError('Unexpected token < in JSON'); } }
+        : { ok: true, status: 200, json: async () => ({ result: [{ id: 'p1', token0: { id: 'a', symbol: 'A' }, token1: { id: 'b', symbol: 'B' }, reserveUSD: '10', volumeUSD: '5', txCount: '2' }] }) };
       const { method, params } = JSON.parse(opts.body);
       let result = {};
       if (method === 'account_history.get_account_history') {
@@ -56,9 +57,9 @@ function runSnapshot(extraEvents = [], failUp = false) {
     };`;
   const pre = path.join(dir, 'mock.mjs'); fs.writeFileSync(pre, mock);
   const r = spawnSync(process.execPath, ['--import', pathToFileURL(pre).href, path.join('scripts', 'pool-stats.mjs')], { cwd: ROOT, env: { ...process.env, STATS_DIR: dir, DRY: '1', SCOUT: '0' }, encoding: 'utf8' });
-  assert.strictEqual(r.status, 0, r.stderr);
+  assert.strictEqual(r.status, wantStatus, r.stderr + r.stdout);
   const last = fs.readFileSync(path.join(dir, 'pools.jsonl'), 'utf8').trim().split('\n').pop();
-  return { snap: JSON.parse(last), dir };
+  return { snap: JSON.parse(last), dir, out: r.stdout };
 }
 
 test('the daily snapshot includes pools the owner made from the Owner panel (KOIN/UP)', () => {
@@ -97,4 +98,21 @@ test('if a found pool (KOIN/UP) can\'t be read, the listed pools still get their
   const { snap } = runSnapshot([], true);
   assert.ok(snap.pools.length > 0, 'listed pools missing');
   assert.ok(!snap.pools.some(p => p.a === UP || p.b === UP));
+});
+
+// 2026-12-30: KoinDX's API answered 502, the script crashed (exit 1) and the runner uploaded nothing, so the Pool
+// stats table went stale although our own pools were read fine. Now: our snapshot is saved, koindx.jsonl gets no
+// made-up line, and the job ends with a warning (exit 10) so the runner shows [WARN] and still uploads.
+test('KoinDX down: our own pool snapshot is still saved, no KoinDX line is invented, exit 10 (warning)', () => {
+  const { snap, dir, out } = runSnapshot([], false, true, 10);
+  assert.ok(snap.pools.some(p => p.a === UP || p.b === UP), 'our pool snapshot missing');
+  assert.ok(!fs.existsSync(path.join(dir, 'koindx.jsonl')), 'a KoinDX line was written while KoinDX was down');
+  assert.ok(fs.existsSync(path.join(dir, 'summary.json')), 'summary.json missing');
+  assert.match(out, /KoinDX pair list NOT read \(https:\/\/api\.koindx\.com\/v2\/pairs answered 502\)/);
+});
+
+test('KoinDX up: its pair list is saved and the job ends OK (exit 0)', () => {
+  const { dir } = runSnapshot();
+  const line = JSON.parse(fs.readFileSync(path.join(dir, 'koindx.jsonl'), 'utf8').trim().split('\n').pop());
+  assert.deepStrictEqual(line.pairs, [{ id: 'p1', vol: 5, usd: 10, tx: 2 }]);
 });

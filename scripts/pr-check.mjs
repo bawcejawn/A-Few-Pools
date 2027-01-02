@@ -134,6 +134,8 @@ function boxed(tree, cmd, args, cwd, { env = {}, ...opt } = {}) {
   const [c, a] = command(cmd, args);
   return (opt.each ? runBoxedEach : runBoxed)(c, a, { tree, cwd, env: { ...cleanEnv(), npm_config_fund: 'false', npm_config_update_notifier: 'false', ...env }, bind: cmd === 'npm' && NPM && /^\/(tmp|root|home)\//.test(NPM) ? [NPM] : [], ...opt });
 }
+/** How many tests a file must report at least: its test(...) calls at the start of a line (loops only add more). */
+export const testsWritten = (src) => (src.match(/^(?:test|it)\(/gm) || []).length;
 /**
  * Runs each Node test file in a closed box of its own, so the pull request's code can reach no result but that of the
  * files that load it. Each file must end with a full summary (a run that just stops early is no pass).
@@ -141,10 +143,19 @@ function boxed(tree, cmd, args, cwd, { env = {}, ...opt } = {}) {
 function testFiles(box, tree, files, cwd) {
   if (!files.length) return { ok: false, note: 'there is no test file to run' };
   const bad = []; let pass = 0, fail = 0;
+  const wanted = files.map((f) => testsWritten(readFileSync(join(cwd, f), 'utf8'))); // read before anything runs
+  const has = files.map((f) => /^\s*(?:test|it)\(/m.test(readFileSync(join(cwd, f), 'utf8')));
   box(tree, process.execPath, ['--test', '--test-reporter=tap'], cwd, { each: files }).forEach((r, i) => {
     const [p, f] = ['pass', 'fail'].map((k) => ([...r.out.matchAll(new RegExp(`^# ${k} (\\d+)$`, 'gm'))].pop() || [])[1]);
     pass += Number(p || 0); fail += Number(f || 0);
-    if (!r.ok || f !== '0') bad.push(`${files[i]}${f === undefined ? ' (stopped without a result)' : ''}\n${tail(r.out, 30)}`);
+    // a file whose tests did not all run is no pass, whatever its exit code says: node counts a file that ends before
+    // its first test as one passed test, named after the file
+    // (and a file that ends before any test was even registered reports 0 tests: AB-223)
+    const none = r.out.split('\n').includes('# tests 0') || has[i] && r.out.split('\n').some((l) => l.startsWith('# Subtest: ') && l.trim().endsWith(files[i]));
+    const num = (k) => ([...r.out.matchAll(new RegExp(`^# ${k} (\\d+)$`, 'gm'))].pop() || [])[1];
+    // (only tests at the top of the file are counted: a test inside another one starts further in)
+    const ran = none ? 0 : (r.out.match(/^(not )?ok \d+/gm) || []).length, short = num('tests') !== undefined && (none || ran < wanted[i] || Number(num('cancelled') || 0) > 0);
+    if (!r.ok || f !== '0' || short) bad.push(`${files[i]}${f === undefined ? ' (stopped without a result)' : short ? ` (only ${ran} of at least ${wanted[i] || 1} tests ran to their end; a line that starts with "test(" counts as a test, so indent sample code)` : ''}\n${tail(r.out, 30)}`);
   });
   return { ok: !bad.length, note: `# pass ${pass} # fail ${fail}${bad.length ? `\n${bad.length} test file(s) failed:\n${bad.slice(0, 5).join('\n')}` : ''}` };
 }
@@ -252,7 +263,10 @@ export function lockfileHosts(root, dir) {
   let lock;
   try { lock = JSON.parse(readFileSync(join(root, dir, 'package-lock.json'), 'utf8')); } catch { return [...bad, `${dir}/package-lock.json is not valid JSON`]; }
   if (!(lock.lockfileVersion >= 2)) bad.push(`${dir}/package-lock.json is an old format (lockfileVersion ${lock.lockfileVersion})`);
-  const look = (name, p) => {
+  const look = (name, p, old = true) => {
+    // a key says where npm puts the package: only node_modules/<name>, nested or not (the old
+    // "dependencies" list has bare names)
+    if (name && !(old ? LOCK_KEY_OLD : LOCK_KEY).test(name)) bad.push(`${dir}: ${name} is not a plain node_modules place`);
     if (!p || typeof p !== 'object') return;
     if (p.link) { // a folder inside this one only
       if (typeof p.resolved !== 'string' || /^([a-z]:|[\\/])/i.test(p.resolved) || p.resolved.split(/[\\/]/).includes('..')) bad.push(`${dir}: ${name} links outside its folder`);
@@ -267,11 +281,13 @@ export function lockfileHosts(root, dir) {
     if (pkg && typeof p.resolved === 'string' && p.resolved.startsWith(REGISTRY) && p.resolved !== registryUrl(pkg, p.version)) bad.push(`${dir}: ${name} downloads ${p.resolved.slice(REGISTRY.length, REGISTRY.length + 80)}, not ${pkg}@${p.version}`);
     for (const [n, q] of Object.entries(p.dependencies || {})) if (q && typeof q === 'object') look(n, q); // old nested format
   };
-  for (const [name, p] of Object.entries(lock.packages || {})) look(name, p);
+  for (const [name, p] of Object.entries(lock.packages || {})) look(name, p, false);
   for (const [name, p] of Object.entries(lock.dependencies || {})) look(name, p);
   return bad.map((x) => show(x).replace(/\\"/g, '"')); // one line each
 }
 
+const LOCK_NAME = '(@[a-z0-9~_-][a-z0-9._~-]*/)?[a-z0-9~_-][a-z0-9._~-]*';
+const LOCK_KEY = new RegExp(`^node_modules/${LOCK_NAME}(/node_modules/${LOCK_NAME})*$`, 'i'), LOCK_KEY_OLD = new RegExp(`^${LOCK_NAME}$`, 'i');
 /** The package a lockfile key installs: node_modules/a/node_modules/@s/b -> @s/b; a bare old-format key is the name. */
 export const lockKeyName = (key) => { const k = String(key || ''); const i = k.lastIndexOf('node_modules/'); return i < 0 ? (k && !k.includes('/') || /^@[^/]+\/[^/]+$/.test(k) ? k : '') : k.slice(i + 13); };
 /** Where the public registry serves <name>@<version>. */
@@ -288,8 +304,10 @@ const PKG_FIELDS = [...DEP_FIELDS, 'bundleDependencies', 'bundledDependencies', 
  * Audit AB-209: a new contract folder with exactly the dependencies of a contract main already has is not a change.
  */
 export const depChanges = (pr, main, dir) => depDiff(pr, main, dir).map((d) => d.line);
+// the length of the hash in --allow <kind>:<hash> (160 bits, like a git commit id)
+const ALLOW_HEX = 40, ALLOW_HASH = /^[0-9a-f]{40}$/;
 /** The hash --allow deps:<hash> names: every changed entry in full (old and new version, download and content hash). */
-export const depsHash = (diff) => createHash('sha256').update(canon(diff.map((d) => [d.line, d.from, d.to]))).digest('hex').slice(0, 16);
+export const depsHash = (diff) => createHash('sha256').update(canon(diff.map((d) => [d.line, d.from, d.to]))).digest('hex').slice(0, ALLOW_HEX);
 function siblingContract(pr, main, dir) {
   if (!/^contracts\/[^/]+$/.test(dir) || existsSync(join(main, dir))) return null;
   const read = (root, d, f) => { try { return JSON.parse(readFileSync(join(root, d, f), 'utf8')); } catch { return null; } };
@@ -390,10 +408,11 @@ export const GATE_SCRIPTS = ['scripts/pr-check.mjs', 'scripts/gate-sandbox.mjs',
 export const gateScripts = (root) => [...GATE_SCRIPTS, ...walk(root, '.claude/hooks')];
 /**
  * Audit AB-203: what the site trusts (which contract code, which addresses and fee wallets), compared with main:
- * js/code-pin.js, js/pools-config.js and every *_WASM_SHA256 fingerprint in js/ and contracts/. A change is no failure,
+ * js/code-pin.js, js/pools-config.js, the official token list, the builds that may not be uploaded, the code the bot accepts,
+ * the contracts the alerts watch (AB-225), and every *_WASM_SHA256 fingerprint in js/ and contracts/. A change is no failure,
  * but the PASS line names it and the step prints every line of it, so Carl can't miss one. [{ name, lines }]
  */
-export const TRUST_FILES = ['js/code-pin.js', 'js/pools-config.js'];
+export const TRUST_FILES = ['js/code-pin.js', 'js/pools-config.js', 'js/official-tokens.js', 'js/prepared-upload.js', 'bot/src/code-check.js', 'workers/alerts/chain-watch.mjs'];
 const trustSources = (root) => walk(root).filter((f) => TRUST_FILES.includes(f) || /^(js|contracts\/[^/]+)\/[^/]+\.[cm]?js$/.test(f));
 export function trustChanges(pr, main) {
   const out = []; const text = (root, f) => String(readOr(join(root, f)) || '').split(/\r?\n/);
@@ -454,7 +473,7 @@ export function steps(pr, main, { chain = false, ktDir = null, allow = [], hashe
   // tests leave it out. All hashes are of the files as they are now, before anything ran.
   const grant = (k, hash) => allowed(k) && (!hashes[k] || hashes[k] === hash);
   const named = (k, hash) => `${allowed(k) && hashes[k] ? `--allow ${k}:${hashes[k]} was given for another change; now ` : ''}--allow ${k}:${hash}`;
-  const filesHash = (files) => createHash('sha256').update(JSON.stringify([...new Set(files)].sort().map((f) => [f, fileSha(join(judge, f)), fileSha(join(pr, f))]))).digest('hex').slice(0, 16);
+  const filesHash = (files) => createHash('sha256').update(JSON.stringify([...new Set(files)].sort().map((f) => [f, fileSha(join(judge, f)), fileSha(join(pr, f))]))).digest('hex').slice(0, ALLOW_HEX);
   const judged = () => filesHash([...SNAPSHOTS.get(judge).guards, ...pkgDirs.flatMap((d) => ['package.json', 'package-lock.json', ...TEST_SETUP].map((f) => `${d}/${f}`)), ...gateScripts(judge)]);
   const atStart = linksIn(pr).length ? null : judged();
   // before anything is downloaded or run: no .npmrc, packages only from the public registry
@@ -664,10 +683,13 @@ export function verdict(results, sha, chain, base = null, allow = []) {
 // pause.key) and wherever a key, login or bot settings file is found: anywhere in the home folder, dot folders included.
 export const HOME_CONFIGS = ['.gitconfig', '.npmrc', '.config/git/config', '.config/npm/npmrc', '.bashrc', '.profile', '.bash_profile',
   '.claude/settings.json', '.claude/settings.local.json'];
-const KEY_FILE = /(^|\/)(bot\/config\.json|[^/]*\.(key|pem|p12|pfx)|\.dev\.vars(\.[\w-]+)?|\.env(\.[\w-]+)?|id_(rsa|dsa|ecdsa|ed25519)(_sk)?|\.git-credentials|\.netrc|gh\/hosts\.yml|\.?wrangler\/(.+\/)?[^/]+\.toml)$/i;
+const KEY_FILE = /(^|\/)(bot\/config\.json|[^/]*\.(key|pem|p12|pfx)|\.dev\.vars(\.[\w-]+)?|\.env(\.[\w-]+)?|id_(rsa|dsa|ecdsa|ed25519)(_sk)?|\.git-credentials|\.netrc|gh\/hosts\.yml|\.aws\/credentials|\.claude\/\.credentials\.json|gcloud\/(credentials\.db|access_tokens\.db|application_default_credentials\.json|legacy_credentials\/.+)|\.?wrangler\/(.+\/)?[^/]+\.toml)$/i;
 const NOT_KEY = /(^|\/)\.env\.(example|sample|template)$|^\.claude\/sessions\/[^/]+\.key$/i; // the second: this Claude session's own, not Carl's
 /** A .pem that holds only public certificates (every Linux box has some). */
 const onlyCertificates = (f) => { try { const t = readFileSync(f, 'latin1'); return /-----BEGIN (TRUSTED )?CERTIFICATE-----/.test(t) && !/PRIVATE KEY/.test(t); } catch { return false; } };
+// AB-225: these are normal settings files that MAY hold a login: only the ones that do count
+const LOGIN_FILE = [[/(^|\/)\.npmrc$/i, /(_authToken|_auth|_password)\s*=\s*[^\s$]/i], [/(^|\/)\.docker\/config\.json$/i, /"(auth|identitytoken|registrytoken)"\s*:\s*"[^"]/i]];
+const holdsLogin = (root, rel) => LOGIN_FILE.some(([name, login]) => { if (!name.test(rel)) return false; try { return login.test(readFileSync(join(root, rel), 'utf8')); } catch { return true; } });
 /** Key-like files anywhere under root, dot folders included (only node_modules is skipped: public packages). */
 export function keyFiles(root) {
   const out = [];
@@ -678,6 +700,7 @@ export function keyFiles(root) {
       const rel = dir ? `${dir}/${e.name}` : e.name;
       if (e.isDirectory()) look(rel);
       else if (KEY_FILE.test(rel) && !NOT_KEY.test(rel) && !(/\.pem$/i.test(rel) && onlyCertificates(join(root, rel)))) out.push(rel);
+      else if (holdsLogin(root, rel)) out.push(rel);
     }
   };
   look('');
@@ -703,7 +726,7 @@ export function parseAllow(text) {
   for (const item of String(text || '').split(',').filter(Boolean)) {
     const [kind, hash, more] = item.split(':');
     if (!kinds.includes(kind)) return { problem: `--allow takes: ${kinds.map((k) => `${k}:<hash>`).join(', ')}` };
-    if (more !== undefined || !/^[0-9a-f]{16}$/.test(hash || '')) return { problem: `--allow ${kind} needs the hash of the change Carl read: run the gate without it first, it prints --allow ${kind}:<hash>` };
+    if (more !== undefined || !ALLOW_HASH.test(hash || '')) return { problem: `--allow ${kind} needs the hash of the change Carl read: run the gate without it first, it prints --allow ${kind}:<hash>` };
     if (hashes[kind] && hashes[kind] !== hash) return { problem: `--allow names two different ${kind} changes` };
     hashes[kind] = hash;
   }

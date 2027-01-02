@@ -3,7 +3,7 @@
 //   add --dry to only show what it would send
 // <token> is KOIN, VHP, vETH, vUSDT, vUSDC, UP, RLE, DRUGS, KOINDX or MK (any other token address only with --any-token). The bot window must be closed first
 // (the same lock the bot uses). Unlike rescue-bot.bat it sends only this one token and does not stop the bot.
-// It asks you to type the last 6 characters of the address before it signs. With the Bot Guard off it sends a token
+// It asks you to type the first 6 and the last 6 characters of the address before it signs. With the Bot Guard off it sends a token
 // only while it runs the contract code the bot checked (AB-107, code-check.js); KOIN and VHP always.
 const fs = require('fs');
 const { readConfig } = require('./config-file');
@@ -11,7 +11,7 @@ const path = require('path');
 const readline = require('readline');
 const { Provider, Contract } = require('koilib');
 const { makeChain, loadSigner, ADDR } = require('./chain');
-const { checkDestination, checkNotContract, KNOWN, START_TOKENS, RC_KOIN, MARGIN, manaFor } = require('./rescue');
+const { checkDestination, checkNotContract, confirmEnds, KNOWN, START_TOKENS, RC_KOIN, MARGIN, manaFor } = require('./rescue');
 const { tokenCodeCheck, readPins } = require('./code-check');
 
 const RLE = '1Ee4FLRyLWEhmhGZzwiRe82yXtJmq5J7yJ';
@@ -114,9 +114,10 @@ async function main() {
   };
   const confirm = async dest => {
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-    const a = await new Promise(r => rl.question('\nCheck the address above against your wallet. Type its LAST 6 characters to send: ', r));
+    console.log('\nCheck the address above against your wallet.');
+    const ok = await confirmEnds(dest, q => new Promise(r => rl.question(q, r)));
     rl.close();
-    return a.trim() === dest.slice(-6);
+    return ok;
   };
   try {
     await runWithdraw({ chain: makeChain(cfg.rpc), signer, tokenArg, amountArg, to, confirm, decimals, dry: args.includes('--dry'), anyToken: args.includes('--any-token'),

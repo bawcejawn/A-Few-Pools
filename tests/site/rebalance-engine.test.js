@@ -120,10 +120,12 @@ test('split across venues sharing our pool: the second route\'s own-pool minimum
   const ownHop = (rin, rout, x) => ctx.LoopCore.hopOut({ rin, rout, venue: 'own', feeBps: 30 }, x);
   const m1 = ownHop(R, R, a.amt), m2 = ownHop(R + a.amt, R - m1, b.amt);
   assert.strictEqual(ops[0].args.spender, 'OWNPOOL'); assert.strictEqual(ops[0].args.value, ops[1].args.amount_in);
-  assert.strictEqual(ops[1].args.min_out, String(m1 * k / 10000n));
-  assert.strictEqual(ops[5].args.min_out, String(m2 * k / 10000n), 'second route: priced after the first moved our pool');
+  // two steps: the first gives up half of the room between the quote and the route's minimum (swap-hop-room.test.js)
+  const step1 = (m, p) => String(m - m * (p.out - p.out * k / 10000n) / (p.out * 2n));
+  assert.strictEqual(ops[1].args.min_out, step1(m1, a));
+  assert.strictEqual(ops[5].args.min_out, step1(m2, b), 'second route: priced after the first moved our pool');
   assert.strictEqual(ops[5].args.amount_in, String(b.amt));
-  assert.strictEqual(ops[3].args.amountIn, String(m1 * k / 10000n), 'the KoinDX segment takes only the guaranteed amount');
+  assert.strictEqual(ops[3].args.amountIn, step1(m1, a), 'the KoinDX segment takes only the guaranteed amount');
   assert.strictEqual(ops[3].args.amountOutMin, String(a.out * k / 10000n));
   assert.strictEqual(leftovers.length, 2);
 });
@@ -353,6 +355,7 @@ test('send flow: an unconfirmed transaction stops the next one, and the last one
   const F = loadFlow({ confirmed: false });
   await assert.rejects(F.R.go(), /not confirmed yet/);
   assert.strictEqual(F.sends.length, 1);
+  assert.doesNotMatch(F.el('rbStatus').textContent, /Already done/, 'an unconfirmed transaction is not called done');
   const G = loadFlow({ confirmed: false });
   G.R.set('KOIN', [{ to: 'AAA', pct: '50' }, { to: 'BBB', pct: '50' }]);
   await G.R.go();

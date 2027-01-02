@@ -37,6 +37,21 @@
 .pgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:12px}
 .tradeGrid{display:grid;gap:14px;grid-template-columns:1fr;grid-template-areas:"swap" "liq" "chart" "owner"}
 .swapCell{grid-area:swap}.liqCell{grid-area:liq}.chartCell{grid-area:chart}.ownerCell{grid-area:owner}
+/* Swap box lines: must-know numbers in view, the route behind Details */
+.swapCell .kv{grid-template-columns:fit-content(52%) minmax(0,1fr);align-items:baseline;gap:8px 16px;line-height:1.4}
+.swapCell #sInfo,.swapCell #eInfo{margin:12px 0 14px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.025)}
+.swapCell .kv:empty{display:none}
+.swapCell .kv b{white-space:normal;text-align:right;overflow-wrap:break-word;min-width:0}
+#sMore{grid-column:1/-1;min-width:0;border-top:1px solid var(--line);padding-top:4px}
+#sMore>summary{display:flex;align-items:center;gap:10px;min-height:40px;cursor:pointer;list-style:none}
+#sMore>summary::-webkit-details-marker{display:none}
+#sMore>summary b{flex:1}
+#sMore>summary::after{content:"Details";color:var(--acc);font-size:15px}
+#sMore[open]>summary::after{content:"Hide"}
+html[lang=es] #sMore>summary::after{content:"Detalles"}
+html[lang=es] #sMore[open]>summary::after{content:"Ocultar"}
+.sLegs{display:flex;flex-direction:column;gap:6px;margin:2px 0 12px;font-size:15px;line-height:1.5}
+.sShareBtn.btn{background:none;border-color:transparent;color:var(--acc);margin-top:4px;min-height:40px}
 /* Liquidity panel summary (Add, One token, Remove): label left, value right; long values wrap inside the box instead of
    squeezing the label to one word per line or spilling out of the panel */
 .liqCell .kv{grid-template-columns:fit-content(52%) minmax(0,1fr);align-items:baseline;gap:10px 16px;margin:12px 0 14px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.025)}
@@ -131,17 +146,17 @@ input[type=range]{width:100%;accent-color:var(--up)}
 .faq p{margin:8px 0 0;color:var(--mute)}
 </style>
 <link rel="stylesheet" href="css/theme.css?v=202612050154">
-<link rel="stylesheet" href="css/app.css?v=202612191939">
+<link rel="stylesheet" href="css/app.css?v=202701021533">
 <link rel="stylesheet" href="css/views.css?v=202612161757">
 </head>
 <body>
 <script src="js/views.js?v=202612081345"></script>
-<script src="js/i18n-es.js?v=202612191940"></script>
+<script src="js/i18n-es.js?v=202612311845"></script>
 <script src="js/i18n.js?v=202612170120"></script>
-<script src="js/koin-value.js?v=202612170031"></script>
-<script src="js/site-nav.js?v=202612191943"></script>
+<script src="js/koin-value.js?v=202701021600"></script>
+<script src="js/site-nav.js?v=202612311830"></script>
 <script src="js/welcome.js?v=202612031720"></script>
-<script src="js/app.js?v=202612161900"></script>
+<script src="js/app.js?v=202612311830"></script>
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <div class="top">
 <header>
@@ -168,7 +183,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
     <div class="welHead"><h2>New to Koinos? Your first swap in 3 steps</h2><button type="button" class="welX" id="welX" aria-label="Close these steps" title="Close">&times;</button></div>
     <ol class="welSteps">
       <li data-i18n="wel.1"><b>Get a Koinos wallet.</b> On a computer, install <a href="https://github.com/joticajulian/kondor" target="_blank" rel="noopener">Kondor</a> (use the link on its official page; copies with similar names exist). On a phone, tap <b>Connect wallet</b> above to see the phone options.</li>
-      <li data-i18n="wel.2"><b>Get a little KOIN.</b> The <a href="route.html">Best route</a> page finds the cheapest way from cash, ETH, USDT or USDC. Keep some KOIN unspent: Koinos has no gas fees, it uses your KOIN's “mana” instead, which refills by itself.</li>
+      <li data-i18n="wel.2"><b>Get a little KOIN.</b> The <a href="route.html">Best route</a> page shows the best price for coins you already hold. Don't use the Vortex bridge or buy vKOIN: the bridge is paused after a hack. Keep some KOIN unspent: Koinos has no gas fees, it uses your KOIN's “mana” instead, which refills by itself.</li>
       <li><b>Try a small swap.</b> <a class="btn primary" id="welTry" href="./?from=12VoHz41a4HtfiyhTWbg9RXqGMRbYk6pXh&amp;to=19GYjDBVXU7keLbYvMLazsGQn3GTWHjHkK&amp;amount=10">Swap 10 vUSDT to KOIN</a> You see every fee and the minimum you get before you sign.</li>
     </ol>
   </div>
@@ -208,12 +223,12 @@ input[type=range]{width:100%;accent-color:var(--up)}
     <div class="panel swapCell">
       <div class="swapHead"><h3 style="margin:0">Swap</h3><div class="seg" id="netTabs" role="tablist" aria-label="Network"><button type="button" class="on" data-n="k">Koinos</button><button type="button" data-n="e">Ethereum</button></div></div>
       <div id="swapK">
-      <p class="status" style="margin:0 0 6px">Best price across KoinDX and A Few Pools. Each pool charges its own trading fee; all fees are shown before you sign.</p>
+      <p class="status" style="margin:0 0 6px">Best price across KoinDX and A Few Pools.</p>
       <div class="field"><label for="sIn">You pay</label>
         <div class="inrow"><input id="sIn" inputmode="decimal" placeholder="0.0" autocomplete="off"><button type="button" class="tokBtn" id="sFromBtn" aria-haspopup="dialog"></button></div>
         <div class="hint"><span id="sFromBal"></span><button type="button" id="sMax">Max</button></div></div>
       <button class="flip" id="sFlip" type="button" aria-label="Swap direction">⇅</button>
-      <div class="field"><label for="sOut">You get (or type the amount you want)</label>
+      <div class="field"><label for="sOut">You get</label>
         <div class="inrow"><input id="sOut" readonly placeholder="0.0"><button type="button" class="tokBtn" id="sToBtn" aria-haspopup="dialog"></button></div></div>
       <div class="kv" id="sInfo"></div>
       <div id="sSafety" hidden></div>
@@ -232,12 +247,12 @@ input[type=range]{width:100%;accent-color:var(--up)}
       </div>
       <div id="swapE" hidden>
         <div id="eWallet" class="status small" style="margin:0 0 8px" hidden></div>
-        <p class="status" style="margin:0 0 6px">Swap ETH, USDT or USDC for vKOIN (KOIN on Ethereum), or back, through Uniswap with MetaMask. Every swap is simulated before you sign; approvals are for the exact amount only. 0.1% aggregator fee, sent in the token you pay with.</p>
+        <p class="status" style="margin:0 0 6px">Sell vKOIN (KOIN on Ethereum) for ETH, USDT or USDC through Uniswap. Every swap is simulated before you sign. Buying vKOIN is turned off: the Vortex bridge behind it is paused after a hack.</p>
         <div class="field"><label for="eIn">You pay</label>
           <div class="inrow"><input id="eIn" inputmode="decimal" placeholder="0.0" autocomplete="off"><select id="eFrom" class="tokSel" aria-label="Token you pay"></select></div>
           <div class="hint"><span id="eBal"></span><button type="button" id="eMax">Max</button></div></div>
         <button class="flip" id="eFlip" type="button" aria-label="Swap direction">⇅</button>
-        <div class="field"><label for="eOut">You get (or type the amount you want)</label>
+        <div class="field"><label for="eOut">You get</label>
           <div class="inrow"><input id="eOut" readonly placeholder="0.0"><select id="eTo" class="tokSel" aria-label="Token you get"></select></div></div>
         <div class="kv" id="eInfo"></div>
         <button class="btn primary wide" id="eGo" type="button">Connect MetaMask</button>
@@ -384,6 +399,8 @@ input[type=range]{width:100%;accent-color:var(--up)}
             <h3 class="sub">Share lock</h3>
             <p class="status" style="margin:0 0 6px">The one contract that may lock liquidity providers' shares when they sign for it. Setting it to none is instant.</p>
             <p class="status" id="slkNow" style="margin:0 0 6px;overflow-wrap:anywhere"></p>
+            <button class="btn wide" id="slkName" type="button">Name the Share lock</button>
+            <button class="btn wide" id="slkAccept" type="button">Switch the waiting Share lock on</button>
             <button class="btn wide" id="slkOff" type="button">Set the Share lock to none</button>
           </div>
           <div class="ownCard" id="ownLimits" data-v5 data-danger hidden>
@@ -453,7 +470,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
             <input type="file" id="vtFile" accept=".json,application/json" hidden>
           </div>
           <div id="slSetup" class="ownCard">
-            <h3 class="sub">Liquidity lock contract (one time, after the pool v4 upgrade)</h3>
+            <h3 class="sub">Liquidity lock contract (one time, before the pool v5 upload)</h3>
             <p class="status" style="margin:0 0 6px">Claude gives you a file made by contracts/sharelock/deploy.js (sharelock-deploy-tx.json). This button checks it, your owner wallet signs it in Kondor and pays its mana, and the page sends it. The lock contract has no owner and can never be changed.</p>
             <button class="btn wide" id="slSend" type="button">Send prepared liquidity lock setup</button>
             <input type="file" id="slFile" accept=".json,application/json" hidden>
@@ -463,6 +480,12 @@ input[type=range]{width:100%;accent-color:var(--up)}
             <p class="status" style="margin:0 0 6px">For the Escrow swap and Cross-chain swap pages. Claude gives you a file made by contracts/offers/deploy.js (offers-deploy-tx.json). This button checks it, your owner wallet signs it in Kondor and pays its mana, and the page sends it.</p>
             <button class="btn wide" id="obSend" type="button">Send prepared offer board setup</button>
             <input type="file" id="obFile" accept=".json,application/json" hidden>
+          </div>
+          <div id="swSetup" class="ownCard" hidden>
+            <h3 class="sub">Swap lock contract (one time)</h3>
+            <p class="status" style="margin:0 0 6px">For the Cross-chain swap page. Claude gives you a file made by contracts/swaplock/deploy.js (swaplock-deploy-tx.json). This button checks it, your owner wallet signs it in Kondor and pays its mana, and the page sends it. The lock has no owner and can never be changed.</p>
+            <button class="btn wide" id="swSend" type="button">Send prepared swap lock setup</button>
+            <input type="file" id="swFile" accept=".json,application/json" hidden>
           </div>
           <p class="status ownNone">All one-time setups are done.</p>
         </div>
@@ -603,7 +626,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
       <div class="field"><label for="lnLock">Lock</label><select id="lnLock"></select></div>
       <button class="btn wide primary" id="lnGo" type="button" disabled>Add the first liquidity</button>
     </div>
-    <p class="status small">The rules: the first deposit must be worth at least 5,000 KOIN on the base side plus the other token, and 80% of it is locked for at least 12 months. Only that first deposit is locked: after it, anyone can add and withdraw freely. The pools list shows how much of a launched pool is locked right now, and until when. A lock does not stop a launcher from selling their own tokens. Only the token's own check decides; A Few Pools does not vouch for any project.</p>
+    <p class="status small">The rules for a pair launched on this page (a pool A Few Pools opens itself has no minimum and no lock): the first deposit must be worth at least 10,000 KOIN on the base side plus the other token, and it is locked forever: it can never be taken out again, and neither can the trading fees it collects. Only that first deposit is locked: after it, anyone can add liquidity and take their own out again. The pools list shows how much of a launched pool is locked right now, and until when. A lock does not stop a launcher from selling their own tokens. Only the token's own check decides; A Few Pools does not vouch for any project.</p>
   </div>
 </section>
 
@@ -634,7 +657,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
     <li><b>Guided first swap:</b> step-by-step help the first time you trade.</li>
     <li><b>Share a swap:</b> a Share button and a QR code on the swap box, and a ready-to-post line right after your swap. The link opens the same swap for a friend and never shows your wallet.</li>
     <li><b>Swap links and Buy buttons:</b> a link can open the swap with the tokens and amount filled in, and Explorer, Holders and Tokens have Buy buttons.</li>
-    <li><b>Best route:</b> the cheapest way from cash or Ethereum into KOIN.</li>
+    <li><b>Best route:</b> the best price for the coins you hold, every swap compared.</li>
     <li><b>Ethereum tab:</b> swap on Ethereum through Uniswap without leaving the site.</li>
     <li><b>Swap box for your site:</b> other websites can add a KOIN swap box with one line of code.</li>
   </ul>
@@ -643,7 +666,7 @@ input[type=range]{width:100%;accent-color:var(--up)}
   <ul class="rmDone">
     <li><b>Our own pool contract</b>, now on version 4. The pool's own key can no longer move the tokens in it.</li>
     <li><b>Move your pool shares to another wallet</b> without taking your liquidity out first.</li>
-    <li><b>Launch a pair:</b> start a new pool for a checked token against KOIN or an official token. Most of the first deposit is locked for at least 12 months.</li>
+    <li><b>Launch a pair:</b> start a new pool for a checked token against KOIN or an official token. The first deposit is locked forever.</li>
     <li><b>Liquidity locks:</b> lock pool shares in a lock contract that has no owner, so nobody can change it or open a lock early. Anyone can see how long a lock lasts.</li>
     <li><b>Add liquidity</b> with both tokens, from either side, or with just one token.</li>
     <li><b>Take liquidity out into one token</b> in a single step.</li>
@@ -773,45 +796,47 @@ input[type=range]{width:100%;accent-color:var(--up)}
 <script src="vendor/kondor-js-0.4.3.min.js"></script>
 <script src="js/abi.js?v=202611301000"></script>
 <script src="js/poolabi.js?v=202612221319"></script>
-<script src="js/loopcore.js?v=202611301000"></script>
+<script src="js/loopcore.js?v=202612300334"></script>
 <script src="js/pools-config.js?v=202612221310"></script>
 <script src="js/terms-gate.js?v=202612191939"></script>
 <script src="js/rpc-failover.js?v=202612021930"></script>
 <script src="js/pool-discovery.js?v=202612100640"></script>
-<script src="js/prepared-upload.js?v=202612100648"></script>
+<script src="js/prepared-upload.js?v=202612312100"></script>
 <script src="js/basketsabi.js?v=202612192130"></script>
 <script src="js/votesabi.js?v=202612220555"></script>
 <script src="js/sharelockabi.js?v=202612192300"></script>
 <script src="js/offersabi.js?v=202612090101"></script>
-<script src="js/koinprice.js?v=202612051546"></script>
-<script src="js/mana-msg.js?v=202612042216"></script>
-<script src="js/pools-list.js?v=202612221533"></script>
+<script src="js/swaplockabi.js?v=202612220408"></script>
+<script src="js/koinprice.js?v=202701021600"></script>
+<script src="js/koindx-pools.js?v=202612301750"></script>
+<script src="js/mana-msg.js?v=202612301604"></script>
+<script src="js/pools-list.js?v=202612301633"></script>
 <script src="js/pool-volume.js?v=202612080718"></script>
 <script src="js/activity-list.js?v=202612161757"></script>
-<script src="js/signed-check.js?v=202612212348"></script>
-<script src="js/code-pin.js?v=202612221319"></script>
+<script src="js/signed-check.js?v=202612312100"></script>
+<script src="js/code-pin.js?v=202612312100"></script>
 <script type="module" src="js/pocket.js?v=202612191939"></script>
-<script src="js/pools.js?v=202612222002"></script>
-<script src="js/token-safety.js?v=202612222002"></script>
-<script src="js/swap.js?v=202612222002"></script>
+<script src="js/pools.js?v=202701021600"></script>
+<script src="js/token-safety.js?v=202612301750"></script>
+<script src="js/swap.js?v=202612312100"></script>
 <script src="js/basket-perf.js?v=202612151518"></script>
 <script src="js/my-baskets.js?v=202612100348"></script>
-<script src="js/rebalance.js?v=202612222002"></script>
+<script src="js/rebalance.js?v=202612222033"></script>
 <script src="js/baskets.js?v=202612221640"></script>
-<script src="js/roadmap-votes.js?v=202612221636"></script>
-<script src="js/vote-recount.js?v=202612221636"></script>
-<script src="js/dust.js?v=202612152040"></script>
-<script src="js/launch-rules.js?v=202612221917"></script>
-<script src="js/launch.js?v=202612221917"></script>
-<script src="js/official-tokens.js?v=202612161541"></script>
+<script src="js/roadmap-votes.js?v=202701021930"></script>
+<script src="js/vote-recount.js?v=202701021930"></script>
+<script src="js/dust.js?v=202612222033"></script>
+<script src="js/launch-rules.js?v=202701021533"></script>
+<script src="js/launch.js?v=202701021533"></script>
+<script src="js/official-tokens.js?v=202612311845"></script>
 <script src="js/eth-abi.js?v=202611301800"></script>
-<script src="js/eth-swap.js?v=202612052030"></script>
+<script src="js/eth-swap.js?v=202612311830"></script>
 <script src="js/chart-view.js?v=202612041700"></script>
 <script src="js/chart-history.js?v=202612042116"></script>
 <script src="js/pools-insights.js?v=202612152010"></script>
 <script src="js/owner-income.js?v=202612160020"></script>
-<script src="js/embed.js?v=202612060624"></script>
+<script src="js/embed.js?v=202701021600"></script>
 <script src="js/deep-links.js?v=202612060624"></script>
-<script src="js/swap-share-box.js?v=202612050423"></script>
+<script src="js/swap-share-box.js?v=202612222033"></script>
 </body>
 </html>
